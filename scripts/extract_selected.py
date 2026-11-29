@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import capstone
 import pefile
-from fr3_common import verified_exe
+from fr3_common import verified_demo_exe
 from extract_tag_registry import read_va
 
 # These names are analyst-assigned. Bounds delimit byte exports, not a claim
@@ -733,7 +733,7 @@ def main():
     parser.add_argument("executable", type=Path)
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    spans, evidence = export_selected(verified_exe(args.executable), args.output)
+    spans, evidence = export_selected(verified_demo_exe(args.executable), args.output)
     print(f"Exported {spans} spans and verified {len(evidence)} byte-checked sites")
 
 if __name__ == "__main__":

@@ -28,7 +28,7 @@ build consistency, not independent publisher signature authentication.
 
 Unshield extracted 813 installer-component files without executing game code.
 The game-file component contains 773 files totaling 36,701,680 bytes.
-[Its manifest](../analysis/game-file-manifest.json) records every SHA-256.
+[Its manifest](../analysis/demo-file-manifest.json) records every SHA-256.
 Retail and console builds are outside this analysis.
 
 ## Code exports and ABI corrections
@@ -976,7 +976,7 @@ The script refuses to write the page when `CARDATA.DAT` does not match
 bases `car_reference_bases()` derives from the given evidence (so a dangling or
 ambiguous name is refused, and so is a reference called byte-checked whose sites
 are not), and when two ids on the page coincide. For the demo's `CARDATA.DAT`,
-by the game-file manifest, it also requires 55 cars with six `CAR_PERFORMANCE`
+by the demo file manifest, it also requires 55 cars with six `CAR_PERFORMANCE`
 lines each and the distinct referenced records in `CAR_REFERENCE_TARGETS`: 52
 engines, 14 gearboxes, 53 front and 53 back tyres. In the research directory,
 `build_research.py` parses `CARDATA.DAT` with the bases derived from the
@@ -1110,7 +1110,7 @@ differs" table has one row per tag: the distinct effective values and the
 engines that hold each (numbers grouped by the parsed number, enum words by the
 exact word, torque tables by source record and line), the unresolved cells
 counted apart, and how the 52 inheriting engines get the field. When `ENGDATA.DAT` is the demo's, by the SHA-256 in
-`analysis/game-file-manifest.json`, those declared and inherited counts must
+`analysis/demo-file-manifest.json`, those declared and inherited counts must
 equal `ENGINE_FIELD_COUNTS`. The engine section claims no units, enum meanings
 or physics, computes no derived `+0x2c` or `+0xa4` value and does not apply
 `TORQUE_MODIFIER` to the table. The script also exits non-zero without writing
@@ -1147,7 +1147,7 @@ gives, per scalar tag, the distinct effective values grouped by the parsed
 number (`1` and `1.0` are one value, both forms shown) and the tyres that hold
 each, zero-filled cells apart, and how the 108 inheriting tyres get the field;
 per table, the source records and the tyres that read each. When
-`TYREDATA.DAT` is the demo's by `analysis/game-file-manifest.json`, the
+`TYREDATA.DAT` is the demo's by `analysis/demo-file-manifest.json`, the
 inheriting tyres' counts must equal `TYRE_SCALAR_COUNTS` and the table source
 counts `TYRE_TABLE_SOURCES` (109 `DEFAULT_ROAD` for both combined tables;
 73/23/13 `DEFAULT_ROAD`/`DEFAULT_OFFROAD`/`DEFAULT_TRACK` for vertical load,

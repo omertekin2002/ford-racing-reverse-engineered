@@ -1,6 +1,7 @@
 """Synthetic tests for demo acquisition; nothing here downloads or reads the real demo."""
 import hashlib
 import io
+import json
 from pathlib import Path
 import re
 import struct
@@ -13,13 +14,17 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import acquire_demo
-from acquire_demo import DEMO_PAGE, acquire, download_links, extract_zip, fetch
+from acquire_demo import DEMO_PAGE, acquire, download_links, extract_zip, fetch, verify_repo_game
+import fr3_common
+from fr3_common import verified_demo_exe, verified_exe
 from setup_tools import HTTPSRedirect
 
 START = "https://www.moddb.com/downloads/start/123"
 MIRROR = "https://www.moddb.com/downloads/mirror/123/456"
 FINAL = "https://mirror.example/files/fordracing3demo.zip"
 PAYLOAD = b"synthetic Ford Racing 3 demo archive"
+DEMO_EXE = b"synthetic 2004 demo fr3.exe"
+SHUFFLE_EXE = b"synthetic Ford Racing 3 Shuffle fr3.exe"
 
 
 def network_reached(*args, **kwargs):
@@ -42,6 +47,15 @@ def patch_identity(test, payload):
         patcher = mock.patch.object(acquire_demo, name, value)
         patcher.start()
         test.addCleanup(patcher.stop)
+
+
+def patch_executables(test):
+    """Give the demo and Shuffle executable identities synthetic bytes, so the real binaries are never needed."""
+    for name, data in (("DEMO_EXE", DEMO_EXE), ("EXE", SHUFFLE_EXE)):
+        for suffix, value in (("_SIZE", len(data)), ("_SHA256", hashlib.sha256(data).hexdigest())):
+            patcher = mock.patch.object(fr3_common, name + suffix, value)
+            patcher.start()
+            test.addCleanup(patcher.stop)
 
 
 class NetworkGuardTests(unittest.TestCase):
@@ -326,6 +340,131 @@ class ExtractZipTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Existing installer file differs"):
             extract_zip(self.archive, self.destination)
         self.assertEqual(existing.read_bytes(), b"owner's file")
+
+
+class ExecutableIdentityTests(unittest.TestCase):
+    def setUp(self):
+        patch_executables(self)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.demo, self.shuffle = Path(directory.name) / "demo.exe", Path(directory.name) / "shuffle.exe"
+        self.demo.write_bytes(DEMO_EXE)
+        self.shuffle.write_bytes(SHUFFLE_EXE)
+
+    def test_the_demo_identity_accepts_only_the_demo(self):
+        self.assertEqual(verified_demo_exe(self.demo), DEMO_EXE)
+        with self.assertRaisesRegex(ValueError, "Identity mismatch"):
+            verified_demo_exe(self.shuffle)
+
+    def test_the_shuffle_identity_accepts_only_shuffle(self):
+        self.assertEqual(verified_exe(self.shuffle), SHUFFLE_EXE)
+        with self.assertRaisesRegex(ValueError, "Identity mismatch"):
+            verified_exe(self.demo)
+
+
+class PinnedIdentityTests(unittest.TestCase):
+    def test_the_demo_and_shuffle_pins_are_two_different_builds(self):
+        self.assertEqual((fr3_common.DEMO_EXE_SIZE, fr3_common.DEMO_EXE_SHA256),
+                         (1_782_784, "87cc71d881a2723784097108ce2923fe8d0384ea6a8b03fad3e95c5cda52e8b3"))
+        self.assertEqual((fr3_common.EXE_SIZE, fr3_common.EXE_SHA256),
+                         (1_773_056, "6397bbb0fd09948cc1f91eb29f27767cd0621aa765ba748440e7a637ad6b41fb"))
+        self.assertEqual(fr3_common.DEMO_MANIFEST, fr3_common.REPO_ROOT / "analysis/demo-file-manifest.json")
+        self.assertEqual(fr3_common.SHUFFLE_MANIFEST, fr3_common.REPO_ROOT / "analysis/game-file-manifest.json")
+
+
+class RepoGameTests(unittest.TestCase):
+    def setUp(self):
+        patch_executables(self)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.game = self.root / "game"
+        self.game.mkdir()
+
+    def manifest(self, data):
+        path = self.root / "manifest.json"
+        path.write_text(json.dumps([{"path": "fr3.exe", "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}]))
+        return path
+
+    def test_verify_repo_game_accepts_shuffle(self):
+        (self.game / "fr3.exe").write_bytes(SHUFFLE_EXE)
+        self.assertEqual(verify_repo_game(self.game, self.manifest(SHUFFLE_EXE)), 1)
+
+    def test_verify_repo_game_refuses_the_demo(self):
+        (self.game / "fr3.exe").write_bytes(DEMO_EXE)
+        with self.assertRaisesRegex(ValueError, "Identity mismatch"):
+            verify_repo_game(self.game, self.manifest(DEMO_EXE))
+
+    def test_verify_repo_game_defaults_to_the_shuffle_manifest(self):
+        self.assertEqual(verify_repo_game.__defaults__, (fr3_common.DEFAULT_GAME_DIR, None))
+        self.assertEqual(acquire_demo.SHUFFLE_MANIFEST, fr3_common.REPO_ROOT / "analysis/game-file-manifest.json")
+
+
+class MainTests(unittest.TestCase):
+    """acquire_demo.py's command line, with the CAB extraction faked and no network."""
+
+    def setUp(self):
+        patch_executables(self)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.inputs = self.root / "inputs"
+        self.supplied = self.root / "supplied.zip"
+        self.supplied.write_bytes(zip_bytes(("Setup/data1.cab", b"cab"), ("readme.txt", b"text")))
+        patch_identity(self, self.supplied.read_bytes())
+        self.unshield_calls = []
+        self.unshield_output = DEMO_EXE
+        patcher = mock.patch.object(acquire_demo.subprocess, "run", self.unshield)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.shuffle_verified = []
+        patcher = mock.patch.object(acquire_demo, "verify_repo_game", lambda root: self.shuffle_verified.append(root) or 1)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def unshield(self, argv, check):
+        self.unshield_calls.append(argv)
+        game = Path(argv[argv.index("-d") + 1]) / "Program_Executable_Files"
+        game.mkdir(parents=True)
+        (game / "fr3.exe").write_bytes(self.unshield_output)
+
+    def main(self, *argv):
+        output = io.StringIO()
+        with mock.patch.object(sys, "argv", ["acquire_demo.py", *map(str, argv)]), \
+                mock.patch("sys.stdout", output):
+            acquire_demo.main()
+        return output.getvalue()
+
+    def test_fresh_inputs_then_a_reuse_run(self):
+        self.main(self.inputs, "--legacy-demo", "--archive", self.supplied)
+        self.assertEqual(len(self.unshield_calls), 1)
+        self.assertEqual((self.inputs / "fr3.exe").read_bytes(), DEMO_EXE)
+        self.assertEqual(json.loads((self.inputs / "provenance.json").read_text())["mode"], "verified_local_archive")
+        out = self.main(self.inputs, "--legacy-demo")
+        self.assertIn("Reusing existing extraction", out)
+        self.assertEqual(len(self.unshield_calls), 1, "a reuse run does not extract again")
+        self.assertEqual(self.shuffle_verified, [])
+
+    def test_a_reused_demo_destination_is_never_checked_as_shuffle(self):
+        self.main(self.inputs, "--legacy-demo", "--archive", self.supplied)
+        out = self.main(self.inputs)
+        self.assertIn("Reusing existing extraction", out)
+        self.assertEqual(self.shuffle_verified, [])
+
+    def test_a_shuffle_executable_in_the_demo_is_refused(self):
+        self.unshield_output = SHUFFLE_EXE
+        with self.assertRaisesRegex(ValueError, "Identity mismatch"):
+            self.main(self.inputs, "--legacy-demo", "--archive", self.supplied)
+        self.assertFalse((self.inputs / "fr3.exe").exists())
+
+    def test_a_game_tree_is_verified_as_shuffle(self):
+        game = self.root / "game"
+        game.mkdir()
+        (game / "fr3.exe").write_bytes(SHUFFLE_EXE)
+        out = self.main(game)
+        self.assertEqual(self.shuffle_verified, [game])
+        self.assertIn("Verified Ford Racing 3 Shuffle", out)
+        self.assertEqual(self.unshield_calls, [])
 
 
 if __name__ == "__main__":

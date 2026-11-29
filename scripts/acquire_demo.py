@@ -1,4 +1,10 @@
-"""Acquire the public demo; extract ZIP/CAB without running game code."""
+"""Verify Shuffle's game/, or acquire the 2004 public demo; extract its ZIP/CAB without running game code.
+
+  acquire_demo.py [game]                 verify Ford Racing 3 Shuffle's game/ against analysis/game-file-manifest.json
+  acquire_demo.py inputs --legacy-demo   download (or reuse), verify and extract the 2004 demo the research edition uses
+
+A destination that already holds the demo's layout (fordracing3demo.zip or extracted/) is always treated as the demo.
+"""
 import argparse
 import hashlib
 import html.parser
@@ -12,14 +18,15 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-from fr3_common import ARCHIVE_SHA256, ARCHIVE_SIZE, DEFAULT_GAME_DIR, DEMO_PAGE, verified_bytes, verified_exe
+from fr3_common import (ARCHIVE_SHA256, ARCHIVE_SIZE, DEFAULT_GAME_DIR, DEMO_PAGE, SHUFFLE_MANIFEST, verified_bytes,
+                        verified_demo_exe, verified_exe)
 from setup_tools import HTTPSRedirect
 
 
 def verify_repo_game(game_dir=DEFAULT_GAME_DIR, manifest_path=None):
     """Verify the in-repository Ford Racing 3 Shuffle game directory against analysis/game-file-manifest.json."""
     game = Path(game_dir).resolve()
-    manifest_file = Path(manifest_path) if manifest_path is not None else Path(__file__).resolve().parents[1] / "analysis/game-file-manifest.json"
+    manifest_file = Path(manifest_path) if manifest_path is not None else SHUFFLE_MANIFEST
     if not game.is_dir():
         raise ValueError(f"Game directory not found: {game}")
     verified_exe(game / "fr3.exe")
@@ -37,6 +44,11 @@ def verify_repo_game(game_dir=DEFAULT_GAME_DIR, manifest_path=None):
         if path.stat().st_size != entry["size"] or digest != entry["sha256"]:
             raise ValueError(f"Game file changed: {entry['path']}")
     return len(recorded)
+
+
+def holds_demo(root):
+    """True when root already holds the 2004 demo's acquisition layout, which is never a Shuffle game/ tree."""
+    return (root / "fordracing3demo.zip").exists() or (root / "extracted").exists()
 
 
 class Links(html.parser.HTMLParser):
@@ -146,7 +158,8 @@ def main():
                         help="Acquire and extract the legacy 2004 ModDB demo ZIP/CAB instead of verifying game/")
     args = parser.parse_args()
     root = args.destination.resolve()
-    if not args.legacy_demo and not args.url and not args.archive and (root / "fr3.exe").is_file():
+    demo = args.legacy_demo or args.url or args.archive or holds_demo(root)
+    if not demo and (root / "fr3.exe").is_file():
         count = verify_repo_game(root)
         print(f"Verified Ford Racing 3 Shuffle in {root} ({count} files)")
         return
@@ -168,16 +181,16 @@ def main():
         existing = [p for p in extracted.rglob("*") if p.name.lower() == "fr3.exe"]
         if len(existing) != 1:
             raise ValueError("Existing extraction is incomplete; preserve it and choose a new destination")
-        verified_exe(existing[0])
-        print("Reusing existing extraction; verify_findings checks the complete game-file manifest")
+        verified_demo_exe(existing[0])
+        print("Reusing existing extraction; verify_findings checks it against analysis/demo-file-manifest.json")
     else:
         subprocess.run([args.unshield, "-d", str(extracted), "x", str(cabs[0])], check=True)
     exes = [p for p in (root / "extracted").rglob("*") if p.name.lower() == "fr3.exe"]
     if len(exes) != 1:
         raise ValueError(f"Expected one fr3.exe; found {len(exes)}")
-    verified_exe(exes[0])
+    verified_demo_exe(exes[0])
     if (root / "fr3.exe").exists():
-        verified_exe(root / "fr3.exe")
+        verified_demo_exe(root / "fr3.exe")
     else:
         shutil.copyfile(exes[0], root / "fr3.exe")
     provenance.update(archive_sha256=ARCHIVE_SHA256, archive_size=ARCHIVE_SIZE)

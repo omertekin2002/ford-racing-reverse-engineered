@@ -1,11 +1,11 @@
-"""Reproduce the verified demo analysis using the prepared toolchain."""
+"""Reproduce the verified analysis of the 2004 demo (not Shuffle's game/) using the prepared toolchain."""
 import argparse
 import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
-from fr3_common import EXE_SHA256, tools_root, verified_exe
+from fr3_common import DEMO_EXE_SHA256, tools_root, verified_demo_exe
 
 
 def main():
@@ -36,12 +36,12 @@ def main():
             raise RuntimeError(f"Ghidra did not complete the requested operation; see {logfile}")
         print(expected_marker)
 
-    run([python, "scripts/acquire_demo.py", "inputs", "--unshield", tools / "bin/unshield"])
-    verified_exe(root / "inputs/fr3.exe")
+    run([python, "scripts/acquire_demo.py", "inputs", "--legacy-demo", "--unshield", tools / "bin/unshield"])
+    verified_demo_exe(root / "inputs/fr3.exe")
     game = root / "inputs/extracted/Program_Executable_Files"
     manifest = [{"path": p.relative_to(game).as_posix(), "size": p.stat().st_size, "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
                 for p in sorted(game.rglob("*")) if p.is_file()]
-    recorded = root / "analysis/game-file-manifest.json"
+    recorded = root / "analysis/demo-file-manifest.json"
     if recorded.exists() and json.loads(recorded.read_text()) != manifest:
         raise ValueError("Extracted game files differ from recorded manifest; existing files preserved")
     recorded.write_text(json.dumps(manifest, indent=2) + "\n")
@@ -58,7 +58,7 @@ def main():
     baseline = root / "artifacts/ghidra/status.json"
     if baseline.exists() and (root / "artifacts/ghidra/decompiled.c").is_file():
         status = json.loads(baseline.read_text())
-        if status["executable_sha256"] != EXE_SHA256 or status["compiler_spec"] != "windows" or status["failures"]:
+        if status["executable_sha256"] != DEMO_EXE_SHA256 or status["compiler_spec"] != "windows" or status["failures"]:
             raise ValueError("Existing baseline is unsuitable; preserve it and inspect its status")
         print("Reusing completed, identity-matching baseline exports")
     else:

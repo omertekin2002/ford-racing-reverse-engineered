@@ -11,7 +11,7 @@ the sibling engine, gearbox and tyre pages. Inputs, all produced elsewhere and o
     which car_reference_bases() decides each reference's basis.
   * analysis/selected/*.asm: the disassembly files the page links, under evidence/ in the research directory.
   * analysis/pe-metadata.json: the executable's identity.
-  * analysis/game-file-manifest.json, whose CARDATA.DAT SHA-256 says whether it is the demo's.
+  * analysis/demo-file-manifest.json, whose CARDATA.DAT SHA-256 says whether it is the demo's.
 
 The page has:
   * a summary table, one row per car in CARDATA.DAT order, naming the four records it references, each linked to its
@@ -38,7 +38,7 @@ The script refuses to write the page, and exits non-zero, when an input is missi
 not match cars.json or a written token does not parse to the value cars.json holds, when `references` differ from
 what text_database.resolve_car_references() gives against the three target databases with the bases the evidence
 supports (a dangling or ambiguous reference is refused there, and so is a reference called byte-checked whose sites
-are not), when two ids on the page coincide, and, when CARDATA.DAT is the demo's by the game-file manifest (or
+are not), when two ids on the page coincide, and, when CARDATA.DAT is the demo's by the demo file manifest (or
 `targets` is given), when the car count, the CAR_PERFORMANCE entries per car or the distinct records referenced per
 tag differ from the demo's: 55 cars, 6 entries each, CAR_REFERENCE_TARGETS (52 engines, 14 gearboxes, 53 front and
 53 back tyres). The page has inline CSS, no JavaScript and no external resources other than the rights-holder

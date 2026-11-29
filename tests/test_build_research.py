@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import build_research
@@ -96,7 +97,7 @@ def write_analysis(root):
     """
     shutil.copytree(REPO_ROOT / "analysis/selected", root / "selected")
     shutil.copytree(REPO_ROOT / "analysis/annotated", root / "annotated")
-    for name in ("pe-metadata.json", "tags.json", "game-file-manifest.json"):
+    for name in ("pe-metadata.json", "tags.json", "demo-file-manifest.json"):
         shutil.copyfile(REPO_ROOT / "analysis" / name, root / name)
     for name, data in (("pcg-index.json", question_pcg_index()), ("unpacked-manifest.json", question_manifest()),
                        ("verification.json", question_verification())):
@@ -119,6 +120,26 @@ class ResearchTestCase(unittest.TestCase):
 
     def build(self, **kwargs):
         return build_research.build(self.game, self.output, self.analysis, revision="0123abcd", **kwargs)
+
+
+class DemoManifestTests(ResearchTestCase):
+    def test_the_compare_and_car_pages_check_against_the_demo_manifest(self):
+        self.assertEqual(build_research.GAME_MANIFEST, "demo-file-manifest.json")
+        calls = {}
+
+        def recording(module, original):
+            def build(*args, **kwargs):
+                calls[module.__name__] = kwargs["manifest_path"]
+                return original(*args, **kwargs)
+            return build
+
+        for module in (build_research.car_page, build_research.record_compare):
+            patcher = mock.patch.object(module, "build", recording(module, module.build))
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.build()
+        self.assertEqual(calls, {"car_page": self.analysis / "demo-file-manifest.json",
+                                 "record_compare": self.analysis / "demo-file-manifest.json"})
 
 
 class BuildTests(ResearchTestCase):
