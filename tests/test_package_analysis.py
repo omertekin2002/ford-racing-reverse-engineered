@@ -399,7 +399,7 @@ class CommandTests(BundleTestCase):
         shutil.rmtree(self.root / "inputs")
         code, _, err = self.run_main()
         self.assertEqual(code, package_analysis.EXIT_UNAVAILABLE)
-        self.assertIn("inputs/fr3.exe: run `python3 scripts/acquire_demo.py inputs`", err)
+        self.assertIn("inputs/fr3.exe: run `python3 scripts/acquire_demo.py inputs --legacy-demo`", err)
         self.assertFalse(self.default.exists())
 
     def test_missing_research_exits_3(self):

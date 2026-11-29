@@ -1,8 +1,13 @@
-"""Game build identity and shared tool/cache path resolution.
+"""Game build identities and shared tool/cache path resolution.
 
-The repository ships Ford Racing 3 Shuffle game assets under `game/` (manifested
-in `analysis/game-file-manifest.json`). Legacy demo archive constants remain
-available for historical static-analysis tooling.
+Two builds, kept apart:
+  * Ford Racing 3 Shuffle, the game under `game/` that the WebGL2 build and the
+    Wine packages use: EXE_SIZE/EXE_SHA256, verified_exe() and
+    analysis/game-file-manifest.json (SHUFFLE_MANIFEST).
+  * The 2004 public Windows demo, which every byte-checked finding under
+    analysis/ and the research edition are about: ARCHIVE_*, DEMO_EXE_SIZE/
+    DEMO_EXE_SHA256, verified_demo_exe() and analysis/demo-file-manifest.json
+    (DEMO_MANIFEST), acquired into inputs/ by `acquire_demo.py inputs --legacy-demo`.
 
 Also resolves the tool and download-cache roots shared by the setup and build
 scripts: an explicit flag wins, then FR3_TOOLS / FR3_CACHE, then XDG defaults.
@@ -13,13 +18,15 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_GAME_DIR = REPO_ROOT / "game"
+SHUFFLE_MANIFEST = REPO_ROOT / "analysis/game-file-manifest.json"
+DEMO_MANIFEST = REPO_ROOT / "analysis/demo-file-manifest.json"
 
 # Ford Racing 3 Shuffle executable identity (game/fr3.exe).
 EXE_SIZE = 1_773_056
 EXE_SHA256 = "6397bbb0fd09948cc1f91eb29f27767cd0621aa765ba748440e7a637ad6b41fb"
 SHUFFLE_PAGE = "https://github.com/ZippyZolton/Ford-Racing-3-Shuffle"
 
-# Legacy 2004 public Windows demo archive identity.
+# 2004 public Windows demo identity: the archive and its fr3.exe (inputs/fr3.exe).
 ARCHIVE_SIZE = 37_080_961
 ARCHIVE_SHA256 = "4bf96967022195519817d91f143c5e1c62e5879a95dd70f5a1cd00ba89b1f84c"
 DEMO_EXE_SIZE = 1_782_784
@@ -36,8 +43,13 @@ def verified_bytes(path, size, sha256):
 
 
 def verified_exe(path):
+    """Return the bytes of Ford Racing 3 Shuffle's fr3.exe, refusing any other build."""
     return verified_bytes(path, EXE_SIZE, EXE_SHA256)
 
+
+def verified_demo_exe(path):
+    """Return the bytes of the 2004 demo's fr3.exe, refusing any other build."""
+    return verified_bytes(path, DEMO_EXE_SIZE, DEMO_EXE_SHA256)
 
 
 def _env_path(environ, name):

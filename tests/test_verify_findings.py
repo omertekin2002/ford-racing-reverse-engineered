@@ -1,5 +1,6 @@
 """Synthetic verify_findings level tests; these use no game data and no Ghidra outputs."""
 import contextlib
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -10,6 +11,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import fr3_common
 import verify_findings
 from verify_findings import (CHECKS, DATA_CHECKS, EXIT_FAILED, EXIT_UNAVAILABLE, GHIDRA_CHECKS, INSTRUCTION_CHECKS, LEVELS,
                              compare_directories, main)
@@ -164,7 +166,7 @@ class UnavailableLevelTests(unittest.TestCase):
 
     def test_missing_demo_names_acquire_demo(self):
         for level in ("data", "instructions", "full"):
-            stderr = self.assert_unavailable(Checkout(self, demo=False), level, "inputs/fr3.exe", "scripts/acquire_demo.py inputs")
+            stderr = self.assert_unavailable(Checkout(self, demo=False), level, "inputs/fr3.exe", "scripts/acquire_demo.py inputs --legacy-demo")
             self.assertEqual("inputs/fordracing3demo.zip" in stderr, level != "instructions")
 
     def test_full_without_ghidra_outputs_names_run_analysis(self):
@@ -202,7 +204,7 @@ class ReportTests(unittest.TestCase):
         self.assertEqual([check["name"] for check in data["checks_performed"]], list(DATA_CHECKS))
         self.assertTrue(all(isinstance(check["counts"], dict) for check in data["checks_performed"]))
         self.assertEqual(data["archive_sha256"], verify_findings.ARCHIVE_SHA256)
-        self.assertEqual(data["executable_sha256"], verify_findings.EXE_SHA256)
+        self.assertEqual(data["executable_sha256"], verify_findings.DEMO_EXE_SHA256)
         self.assertEqual(data["levels_not_performed"], ["instructions", "full"])
         self.assertFalse(data["writes_analysis_verification"])
         self.assertEqual(set(data["tool_versions"]), {"python", "pefile", "capstone"})
@@ -212,7 +214,7 @@ class ReportTests(unittest.TestCase):
         data = self.report("instructions")
         self.assertEqual([check["name"] for check in data["checks_performed"]], list(INSTRUCTION_CHECKS))
         self.assertIsNone(data["archive_sha256"], "the instructions level never reads the archive")
-        self.assertEqual(data["executable_sha256"], verify_findings.EXE_SHA256)
+        self.assertEqual(data["executable_sha256"], verify_findings.DEMO_EXE_SHA256)
         self.assertEqual(data["levels_not_performed"], ["data", "full"])
 
     def test_producer_revision_records_commit_and_dirty_flag(self):
@@ -229,6 +231,38 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(data["producer_revision"], {"commit": git("rev-parse", "HEAD"), "dirty": False})
         (checkout.root / "notes.txt").write_text("uncommitted")
         self.assertTrue(self.report("data", checkout)["producer_revision"]["dirty"])
+
+
+class DemoIdentityTests(unittest.TestCase):
+    """Every check reads the 2004 demo's identity, never Shuffle's game/ build."""
+
+    def setUp(self):
+        self.checkout = Checkout(self)
+        self.root = self.checkout.root
+        for name, data in (("DEMO_EXE", b"demo exe"), ("EXE", b"shuffle exe")):
+            for suffix, value in (("_SIZE", len(data)), ("_SHA256", hashlib.sha256(data).hexdigest())):
+                patcher = mock.patch.object(fr3_common, name + suffix, value)
+                patcher.start()
+                self.addCleanup(patcher.stop)
+
+    def test_the_executable_must_be_the_demos(self):
+        (self.root / "inputs/fr3.exe").write_bytes(b"demo exe")
+        self.assertEqual(verify_findings.Context(self.root).executable, b"demo exe")
+        (self.root / "inputs/fr3.exe").write_bytes(b"shuffle exe")
+        with self.assertRaisesRegex(ValueError, "Identity mismatch"):
+            self.assertIsNone(verify_findings.Context(self.root).executable)
+
+    def test_the_game_manifest_is_the_demos(self):
+        (self.root / "analysis/demo-file-manifest.json").write_text('[{"path": "demo"}]')
+        (self.root / "analysis/game-file-manifest.json").write_text('[{"path": "shuffle"}]')
+        self.assertEqual(verify_findings.Context(self.root).game_manifest, [{"path": "demo"}])
+
+    def test_the_baseline_and_record_name_the_demo_executable(self):
+        self.assertEqual(verify_findings.DEMO_EXE_SHA256,
+                         "87cc71d881a2723784097108ce2923fe8d0384ea6a8b03fad3e95c5cda52e8b3")
+        recorded = json.loads((Path(__file__).resolve().parents[1] / "analysis/verification.json").read_text())
+        self.assertEqual(recorded["executable_sha256"], verify_findings.DEMO_EXE_SHA256)
+        self.assertEqual(recorded["game_files_verified"], 773)
 
 
 class CompareDirectoriesTests(unittest.TestCase):

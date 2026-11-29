@@ -67,9 +67,9 @@ ANALYSIS = REPO_ROOT / "analysis"
 DEFAULT_GAME = REPO_ROOT / "inputs/extracted/Program_Executable_Files"
 DEFAULT_OUTPUT = REPO_ROOT / "artifacts/research"
 EVIDENCE_DIR = "evidence"
-# The demo's game files and SHA-256s, under analysis/; the compare page checks ENGDATA.DAT's and TYREDATA.DAT's counts
-# only for the demo's.
-GAME_MANIFEST = "game-file-manifest.json"
+# The demo's game files and SHA-256s, under analysis/ (not Shuffle's game-file-manifest.json); the compare and car pages
+# check ENGDATA.DAT's, TYREDATA.DAT's and CARDATA.DAT's counts only for the demo's.
+GAME_MANIFEST = "demo-file-manifest.json"
 RESEARCH_PAGES = tuple(page for page, _ in PAGES)
 # The analysis/ files the pages link to, by the hrefs key each generator uses, as paths under analysis/.
 TYRE_EVIDENCE = {"accessors": tyre_dossier.ACCESSORS_ASM.relative_to(ANALYSIS),
@@ -175,7 +175,7 @@ def render_index(counts, pe, revision, evidence, answers=""):
 def build(game_dir=DEFAULT_GAME, output=DEFAULT_OUTPUT, analysis=ANALYSIS, revision=None):
     """Build and verify the research directory; return the counts shown on the entrance page."""
     game_dir, output, analysis = Path(game_dir), Path(output), Path(analysis)
-    require(game_dir.is_dir(), f"Game directory does not exist: {game_dir} (run scripts/acquire_demo.py inputs first)")
+    require(game_dir.is_dir(), f"Game directory does not exist: {game_dir} (run scripts/acquire_demo.py inputs --legacy-demo first)")
     check_output(output)
     revision = revision or producer_revision()
     pe_path = analysis / "pe-metadata.json"

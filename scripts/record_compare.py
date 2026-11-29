@@ -10,7 +10,7 @@ only read here:
     The page shows each value exactly as written there (0.2 and 0.20 stay distinct), which the parsed numbers in the
     JSON no longer record; each written token must parse to the value the JSON holds.
   * analysis/pe-metadata.json: the executable's identity.
-  * analysis/game-file-manifest.json, whose ENGDATA.DAT and TYREDATA.DAT SHA-256s say whether those are the demo's.
+  * analysis/demo-file-manifest.json, whose ENGDATA.DAT and TYREDATA.DAT SHA-256s say whether those are the demo's.
   * analysis/annotated/status.json: the labels of the tyre table accessors, which the tyre columns link on
     routines.html.
 
@@ -47,7 +47,7 @@ declarations). It has two tables:
   * What differs: per tag, the distinct effective values and the engines that hold each. Numbers are grouped by the
     parsed number, enum words by the exact word and torque tables by source record and line; zero-filled cells are
     listed apart. It counts how the inheriting engines get each field (declared, inherited or zero-filled, as
-    engines.json resolves it); when ENGDATA.DAT is the demo's by the game-file manifest, those counts must equal
+    engines.json resolves it); when ENGDATA.DAT is the demo's by the demo file manifest, those counts must equal
     ENGINE_FIELD_COUNTS.
 INDIGO's colon-less `INHERIT_TYPE DEFAULT_TRACK` line is applied, as engines.json applies it, on static instruction
 evidence: INDIGO's row is marked as inheriting through that line, and every cell whose INHERIT_TYPE path crosses it
@@ -81,7 +81,7 @@ The tyre section shows each tyre's effective scalar values, the declarations the
   * What differs: per scalar tag, the distinct effective values grouped by the parsed number, each written form shown,
     and the tyres that hold each, with zero-filled cells apart; per table, the source records and the tyres that read
     each. It counts how the inheriting tyres get each scalar (declared, inherited or zero-filled) and how many tyres
-    read each table from each source; when TYREDATA.DAT is the demo's by the game-file manifest, those counts must
+    read each table from each source; when TYREDATA.DAT is the demo's by the demo file manifest, those counts must
     equal TYRE_SCALAR_COUNTS and TYRE_TABLE_SOURCES.
 Tyre values are declarations as written, not physical quantities: no units, compound meanings or physics, and the
 grip scale the loader applies to the two grip numbers is not applied. The script refuses to write the page when
@@ -123,9 +123,9 @@ ENGINE_PAGE = DATABASES["engines"]["page"]
 TYRE_PAGE = tyre_dossier.PAGE
 # The demo's counts the tyre section checks: the inheriting tyres' scalar statuses and every tyre's table sources.
 TYRE_COUNTS = {"scalars": TYRE_SCALAR_COUNTS, "tables": TYRE_TABLE_SOURCES}
-# The committed list of the demo's game files and their SHA-256s; it identifies the demo's ENGDATA.DAT, whose
-# effective field counts ENGINE_FIELD_COUNTS records.
-GAME_MANIFEST = REPO_ROOT / "analysis/game-file-manifest.json"
+# The committed list of the demo's game files and their SHA-256s (not Shuffle's game-file-manifest.json); it identifies
+# the demo's ENGDATA.DAT, whose effective field counts ENGINE_FIELD_COUNTS records.
+GAME_MANIFEST = REPO_ROOT / "analysis/demo-file-manifest.json"
 UNRESOLVED = "unresolved"
 DEFAULT_GAME = REPO_ROOT / "inputs/extracted/Program_Executable_Files"
 FLOAT_KINDS = frozenset({"float", "float_to_byte"})
@@ -328,7 +328,7 @@ def is_enum(tag):
 
 def demo_engine_counts(database, manifest_path=GAME_MANIFEST):
     """ENGINE_FIELD_COUNTS when engines.json was parsed from the demo's ENGDATA.DAT, by the SHA-256 the committed
-    game-file manifest records for its path; None for any other file, whose counts nothing records."""
+    demo file manifest records for its path; None for any other file, whose counts nothing records."""
     return ENGINE_FIELD_COUNTS if is_demo(database, manifest_path) else None
 
 
@@ -689,10 +689,10 @@ def engines_section(engines, counts_checked, users=None):
 
 
 def is_demo(database, manifest_path=GAME_MANIFEST):
-    """True when `database` was parsed from the demo's file, by the SHA-256 the committed game-file manifest records
+    """True when `database` was parsed from the demo's file, by the SHA-256 the committed demo file manifest records
     for its path."""
-    manifest = load_json(manifest_path, "Game file manifest (analysis/game-file-manifest.json)")
-    require(isinstance(manifest, list), "game-file-manifest.json must be a list")
+    manifest = load_json(manifest_path, "Demo file manifest (analysis/demo-file-manifest.json)")
+    require(isinstance(manifest, list), "demo-file-manifest.json must be a list")
     recorded = {item.get("path"): item.get("sha256") for item in manifest if isinstance(item, dict)}
     return recorded.get(database["source"]) == database["sha256"]
 
@@ -1065,7 +1065,7 @@ def game_file(database, label, game_dir):
     require(isinstance(database, dict) and isinstance(database.get("source"), str),
             f"{label} must be an object with a 'source'")
     source = Path(game_dir) / database["source"]
-    require(source.is_file(), f"{database['source']} not found under {game_dir} (run scripts/acquire_demo.py inputs)")
+    require(source.is_file(), f"{database['source']} not found under {game_dir} (run scripts/acquire_demo.py inputs --legacy-demo)")
     return source.read_bytes()
 
 
