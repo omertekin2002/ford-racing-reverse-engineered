@@ -37,3 +37,38 @@ jobs:
           npm --prefix engine run typecheck
           npm --prefix engine run build
           npm --prefix engine test
+
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: rust
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the toolchain pinned in rust/rust-toolchain.toml
+        run: rustup toolchain install && rustc --version
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Write the TypeScript oracle
+        working-directory: .
+        run: |
+          npm --prefix engine ci
+          npx --prefix engine tsx engine/scripts/rust-oracle.ts > "$RUNNER_TEMP/rust-oracle.jsonl"
+          echo "FR3_TS_ORACLE=$RUNNER_TEMP/rust-oracle.jsonl" >> "$GITHUB_ENV"
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo test --workspace --release --locked -- --nocapture
+      - name: Check the I/O-free core for wasm32
+        run: cargo check -p fr3-vfs --no-default-features --target wasm32-unknown-unknown --locked
