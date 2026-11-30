@@ -86,7 +86,7 @@ export interface CompileOptions {
 }
 
 /** Default XZ cell edge for merging static batches: coarse enough to merge, fine enough to frustum-cull. */
-export const STATIC_CELL_SIZE = 256;
+export const STATIC_CELL_SIZE = 512;
 
 const STRIDE = 14;
 const WHITE: Rgba = [1, 1, 1, 1];
@@ -672,7 +672,10 @@ interface DrawState {
   vao: WebGLVertexArrayObject | null;
   frontFace: GLenum;
   textures: (WebGLTexture | null | undefined)[];
+  /** Pipelines used so far this frame, with the per-draw uniform values they hold. */
   uniforms: Map<MeshPipeline, UniformState>;
+  /** Per-frame uniforms, set on each mesh pipeline's first draw of the frame. */
+  frame?: { view: Mat4; projection: Mat4; camera: Vec3; horizon: Rgb; sun: Rgb; fogRange: Rgba };
 }
 
 function sameValues(a: ArrayLike<number> | undefined, b: ArrayLike<number>): boolean {
@@ -914,7 +917,14 @@ export class SceneRenderer {
     }
     sections.opaque.sort(compareOpaque);
     sections.alpha.sort((a, b) => b.depth - a.depth);
-    this.state = { vao: null, frontFace: 0, textures: [], uniforms: new Map() };
+    const sunLength = Math.hypot(...sun) || 1;
+    this.state = {
+      vao: null, frontFace: 0, textures: [], uniforms: new Map(),
+      frame: {
+        view, projection, camera, horizon, sun: [sun[0] / sunLength, sun[1] / sunLength, sun[2] / sunLength],
+        fogRange: [fog.start ?? 45, fog.end ?? 550, fog.density, fog.mode === "exp" ? 1 : 0],
+      },
+    };
 
     const previousViewport = gl.getParameter(gl.VIEWPORT) as Int32Array;
     const previousScissor = gl.getParameter(gl.SCISSOR_BOX) as Int32Array;
@@ -941,21 +951,6 @@ export class SceneRenderer {
         gl.uniform3f(this.sky.uniforms.horizon, ...horizon);
         gl.uniform3f(this.sky.uniforms.zenith, ...skyColour);
         this.context.drawArrays(gl.TRIANGLES, 0, 3);
-      }
-
-      for (const pipeline of [this.world, this.vehicle]) {
-        const u = pipeline.uniforms;
-        this.context.useProgram(pipeline.program);
-        gl.uniformMatrix4fv(u.view, false, view);
-        gl.uniformMatrix4fv(u.projection, false, projection);
-        gl.uniform3f(u.camera, ...camera);
-        const sunLength = Math.hypot(...sun) || 1;
-        gl.uniform3f(u.sun, sun[0] / sunLength, sun[1] / sunLength, sun[2] / sunLength);
-        gl.uniform3f(u.fogColour, ...horizon);
-        gl.uniform4f(u.fogRange, fog.start ?? 45, fog.end ?? 550, fog.density, fog.mode === "exp" ? 1 : 0);
-        gl.uniform1i(u.baseTexture, 0);
-        gl.uniform1i(u.detailTexture, 1);
-        gl.uniform1i(u.darkTexture, 2);
       }
 
       gl.enable(gl.DEPTH_TEST);
@@ -1004,13 +999,26 @@ export class SceneRenderer {
     const { material } = batch;
     const state = this.state;
     let set = state.uniforms.get(pipeline);
-    if (!set) state.uniforms.set(pipeline, set = {});
     let normal: Mat3 | null = null;
-    if (set.transform !== transform) {
+    if (set?.transform !== transform) {
       normal = mat3NormalFromMat4(transform);
       if (!normal) return;
     }
     this.context.useProgram(pipeline.program);
+    if (!set) {
+      // The first draw with this program in the frame sets its per-frame uniforms, saving a separate program switch.
+      const frame = state.frame!;
+      gl.uniformMatrix4fv(u.view, false, frame.view);
+      gl.uniformMatrix4fv(u.projection, false, frame.projection);
+      gl.uniform3f(u.camera, ...frame.camera);
+      gl.uniform3f(u.sun, ...frame.sun);
+      gl.uniform3f(u.fogColour, ...frame.horizon);
+      gl.uniform4f(u.fogRange, ...frame.fogRange);
+      gl.uniform1i(u.baseTexture, 0);
+      gl.uniform1i(u.detailTexture, 1);
+      gl.uniform1i(u.darkTexture, 2);
+      state.uniforms.set(pipeline, set = {});
+    }
     // Positive-depth views show outward-facing XBX triangles clockwise.
     const frontFace = matrixHandedness(transform) * viewSign < 0 ? gl.CCW : gl.CW;
     if (state.frontFace !== frontFace) gl.frontFace(state.frontFace = frontFace);
@@ -1020,34 +1028,42 @@ export class SceneRenderer {
       gl.uniformMatrix3fv(u.normalMatrix, false, normal);
       set.transform = transform;
     }
-    const flag = (name: "prelit" | "additive" | "projectShadow" | "hasDetail" | "hasDark", value: boolean) => {
-      if (set[name] !== value) gl.uniform1i(u[name], Number(set[name] = value));
-    };
-    const scalar = (name: "groundY" | "shine" | "cutoff", value: number) => {
-      if (set[name] !== value) gl.uniform1f(u[name], set[name] = value);
-    };
-    flag("prelit", material.prelit);
-    flag("additive", Boolean(material.additive));
-    flag("projectShadow", material.pass === "shadow");
-    scalar("groundY", (car?.groundY ?? car?.transform?.[13] ?? 0) + 0.025);
+    this.setFlag(pipeline, set, "prelit", material.prelit);
+    this.setFlag(pipeline, set, "additive", Boolean(material.additive));
+    this.setFlag(pipeline, set, "projectShadow", material.pass === "shadow");
+    this.setScalar(pipeline, set, "groundY", (car?.groundY ?? car?.transform?.[13] ?? 0) + 0.025);
     if (!sameValues(set.colour, material.colour)) gl.uniform4f(u.colour, ...(set.colour = material.colour));
     const tint = car?.paintTint ?? WHITE_RGB;
     if (!sameValues(set.tint, tint)) gl.uniform3f(u.tint, ...(set.tint = tint));
     if (!sameValues(set.emissive, emissive)) gl.uniform3f(u.emissive, ...(set.emissive = emissive));
-    scalar("shine", material.shine);
-    scalar("cutoff", material.pass === "cutout" ? 0.45 : 0);
+    this.setScalar(pipeline, set, "shine", material.shine);
+    this.setScalar(pipeline, set, "cutoff", material.pass === "cutout" ? 0.45 : 0);
     const base = material.textureIndex === null ? this.white : model.textures[material.textureIndex] ?? this.white;
     const detail = material.detailTextureIndex === null ? null : model.textures[material.detailTextureIndex];
     const dark = material.darkTextureIndex === undefined ? null : model.textures[material.darkTextureIndex];
-    flag("hasDetail", Boolean(detail));
-    flag("hasDark", Boolean(dark));
-    const units = [gl.TEXTURE0, gl.TEXTURE1, gl.TEXTURE2];
-    [base, detail ?? this.white, dark ?? this.white].forEach((texture, unit) => {
-      if (state.textures[unit] === texture) return;
-      gl.activeTexture(units[unit]!);
-      gl.bindTexture(gl.TEXTURE_2D, state.textures[unit] = texture);
-    });
+    this.setFlag(pipeline, set, "hasDetail", Boolean(detail));
+    this.setFlag(pipeline, set, "hasDark", Boolean(dark));
+    this.bindTexture(0, gl.TEXTURE0, base);
+    this.bindTexture(1, gl.TEXTURE1, detail ?? this.white);
+    this.bindTexture(2, gl.TEXTURE2, dark ?? this.white);
     this.context.drawElements(gl.TRIANGLES, batch.indexCount, gl.UNSIGNED_INT, batch.firstIndex * 4);
+  }
+
+  private setFlag(
+    pipeline: MeshPipeline, set: UniformState, name: "prelit" | "additive" | "projectShadow" | "hasDetail" | "hasDark",
+    value: boolean,
+  ): void {
+    if (set[name] !== value) this.context.gl.uniform1i(pipeline.uniforms[name], Number(set[name] = value));
+  }
+
+  private setScalar(pipeline: MeshPipeline, set: UniformState, name: "groundY" | "shine" | "cutoff", value: number): void {
+    if (set[name] !== value) this.context.gl.uniform1f(pipeline.uniforms[name], set[name] = value);
+  }
+
+  private bindTexture(unit: number, target: GLenum, texture: WebGLTexture): void {
+    if (this.state.textures[unit] === texture) return;
+    this.context.gl.activeTexture(target);
+    this.context.gl.bindTexture(this.context.gl.TEXTURE_2D, this.state.textures[unit] = texture);
   }
 
   private drawContactShadow(car: CarInstance, viewProjection: Mat4): void {

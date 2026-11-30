@@ -899,9 +899,10 @@ test("frame stats count the scene's draw calls, triangles, program switches and 
   assert.equal(draws.length, 4);
   assert.equal(context.stats.drawCalls, 4);
   assert.equal(context.stats.triangles, 1 + 2 + 2 + 3);
-  // sky -> world (uniforms) -> vehicle (uniforms, opaque draw) -> shadow -> vehicle (alpha draw).
-  assert.equal(calls.filter(call => call.name === "useProgram").length, 6);
-  assert.equal(context.stats.programSwitches, 5);
+  // sky -> vehicle (frame uniforms, opaque draw) -> shadow -> vehicle (alpha draw). The world program draws nothing,
+  // so it is never bound.
+  assert.equal(calls.filter(call => call.name === "useProgram").length, 4);
+  assert.equal(context.stats.programSwitches, 4);
   assert.equal(context.stats.textureUploads, 0);
   // Counting issues no GL queries beyond the frame's own viewport/scissor save.
   assert.deepEqual(calls.filter(call => call.name === "getParameter" || call.name === "getError").length, 2);
@@ -910,7 +911,7 @@ test("frame stats count the scene's draw calls, triangles, program switches and 
   assert.equal(counters.drawCalls.max, 4);
   assert.equal(counters.triangles.max, 8);
   assert.equal(counters.bufferUploads.max, 2);
-  assert.equal(counters.programSwitches.max, 5);
+  assert.equal(counters.programSwitches.max, 4);
   assert.equal(context.stats.drawCalls, 0);
   assert.equal(context.stats.triangles, 0);
 });
@@ -1101,6 +1102,8 @@ test("static tracks draw merged batches; alpha, car, transformed and hidden-node
     draws.filter(draw => draw.vao === vao).map(({ first, count }) => [first, count]);
   const alphaFirsts = new Set(geometry.batches.filter(b => b.material.pass === "alpha").map(b => b.firstIndex));
   const mergedDraws = frame(track);
+  // sky -> world (track opaque) -> vehicle (car opaque) -> shadow -> alpha: track, car, track, car.
+  assert.equal(context.stats.programSwitches, 8);
   const baseline = frame(perNode);
   // Five merged opaque/cutout draws replace six per-node ones; the two alpha batches stay.
   assert.equal(strip(mergedDraws, track.vao).length, 5 + 2);
