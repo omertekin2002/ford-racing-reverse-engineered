@@ -1,6 +1,7 @@
 import { decodeTextureMip, type TextureRecord } from "../formats/dxt.js";
 import type { FontAtlas } from "../formats/fonts.js";
 import { decodePcgEntryRgba, type PcgEntry } from "../formats/pcg.js";
+import { FrameStats } from "./frameStats.js";
 
 type GLResource = WebGLBuffer | WebGLVertexArrayObject | WebGLProgram | WebGLTexture;
 
@@ -10,8 +11,10 @@ export class GlContext {
   readonly s3tc: WEBGL_compressed_texture_s3tc | null;
   private readonly resources = new Map<GLResource, () => void>();
   private disposed = false;
+  /** The program last bound through {@link useProgram}, tracked in JS so counting needs no GL query. */
+  private boundProgram: WebGLProgram | null = null;
 
-  constructor(canvas: HTMLCanvasElement | OffscreenCanvas) {
+  constructor(canvas: HTMLCanvasElement | OffscreenCanvas, readonly stats: FrameStats = new FrameStats()) {
     const gl = canvas.getContext("webgl2", {
       alpha: false, antialias: true, depth: true, powerPreference: "high-performance",
     }) as WebGL2RenderingContext | null;
@@ -49,6 +52,47 @@ export class GlContext {
     this.disposed = true;
   }
 
+  /** `gl.useProgram`, counting a program switch when the program changes. */
+  useProgram(program: WebGLProgram | null): void {
+    if (program !== this.boundProgram) {
+      this.stats.programSwitches++;
+      this.boundProgram = program;
+    }
+    this.gl.useProgram(program);
+  }
+
+  /** `gl.drawArrays`, counted as one draw call. */
+  drawArrays(mode: GLenum, first: GLint, count: GLsizei): void {
+    this.gl.drawArrays(mode, first, count);
+    this.countDraw(mode, count);
+  }
+
+  /** `gl.drawElements`, counted as one draw call. */
+  drawElements(mode: GLenum, count: GLsizei, type: GLenum, offset: GLintptr): void {
+    this.gl.drawElements(mode, count, type, offset);
+    this.countDraw(mode, count);
+  }
+
+  /** `gl.bufferData` with a data view, counted as one buffer upload of its byte length. */
+  bufferData(target: GLenum, data: ArrayBufferView, usage: GLenum): void {
+    this.gl.bufferData(target, data, usage);
+    this.stats.bufferUploads++;
+    this.stats.bufferUploadBytes += data.byteLength;
+  }
+
+  private countDraw(mode: GLenum, count: number): void {
+    const gl = this.gl;
+    const stats = this.stats;
+    stats.drawCalls++;
+    if (mode === gl.TRIANGLES) stats.triangles += Math.floor(count / 3);
+    else if (mode === gl.TRIANGLE_STRIP || mode === gl.TRIANGLE_FAN) stats.triangles += Math.max(0, count - 2);
+  }
+
+  private countTextureUpload(bytes: number): void {
+    this.stats.textureUploads++;
+    this.stats.textureUploadBytes += bytes;
+  }
+
   createProgram(vertexSource: string, fragmentSource: string): WebGLProgram {
     const gl = this.gl;
     const compile = (stage: number, source: string): WebGLShader => {
@@ -69,6 +113,7 @@ export class GlContext {
       fragment = compile(gl.FRAGMENT_SHADER, fragmentSource);
       program = this.own(gl.createProgram(), value => {
         if (gl.getParameter(gl.CURRENT_PROGRAM) === value) gl.useProgram(null);
+        if (this.boundProgram === value) this.boundProgram = null;
         gl.deleteProgram(value);
       });
       gl.attachShader(program, vertex);
@@ -135,6 +180,7 @@ export class GlContext {
           const format = record.storage === "dxt3" ? extension.COMPRESSED_RGBA_S3TC_DXT3_EXT
             : extension.COMPRESSED_RGBA_S3TC_DXT1_EXT;
           gl.compressedTexImage2D(gl.TEXTURE_2D, level, format, width, height, 0, data);
+          this.countTextureUpload(data.byteLength);
         } else {
           this.writeRgba(level, width, height, decodeTextureMip(record, level));
         }
@@ -145,6 +191,7 @@ export class GlContext {
   private writeRgba(level: number, width: number, height: number, rgba: Uint8Array): void {
     const gl = this.gl;
     gl.texImage2D(gl.TEXTURE_2D, level, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+    this.countTextureUpload(rgba.byteLength);
   }
 
   uploadRgba(width: number, height: number, rgba: Uint8Array, nearest = false): WebGLTexture {

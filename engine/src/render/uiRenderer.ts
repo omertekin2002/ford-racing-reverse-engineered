@@ -593,12 +593,12 @@ export class UiRenderer {
     gl.disable(gl.CULL_FACE);
     gl.disable(gl.SCISSOR_TEST);
     gl.colorMask(true, true, true, true);
-    gl.useProgram(this.program);
+    this.context.useProgram(this.program);
     gl.activeTexture(gl.TEXTURE0);
     gl.uniform1i(this.image, 0);
     gl.bindVertexArray(this.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, batch.vertices, gl.STREAM_DRAW);
+    this.context.bufferData(gl.ARRAY_BUFFER, batch.vertices, gl.STREAM_DRAW);
     gl.blendEquation(gl.FUNC_ADD);
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     try {
@@ -608,7 +608,7 @@ export class UiRenderer {
         gl.bindTexture(gl.TEXTURE_2D, this.texture(command.texture));
         gl.uniform1i(this.textureAlpha, Number(command.textureAlpha));
         gl.uniform1f(this.alphaRef, command.alphaTest ?? -1);
-        gl.drawArrays(gl.TRIANGLES, command.firstVertex, command.vertexCount);
+        this.context.drawArrays(gl.TRIANGLES, command.firstVertex, command.vertexCount);
       }
     } finally {
       gl.bindVertexArray(null);
