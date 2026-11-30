@@ -158,6 +158,8 @@ fn parses_and_decodes_every_dxt_archive_like_the_typescript_engine() {
         paths.len()
     );
     assert_eq!(mismatches, 0);
+    // Every archive in the game parses; matching rejections would hide a regression shared by both engines.
+    assert_eq!(rejected, 0);
 
     // The edge cases engine/tests/dxt.test.ts checks are really in the corpus.
     let read = |path: &str| vfs.read_unpacked(path).unwrap();

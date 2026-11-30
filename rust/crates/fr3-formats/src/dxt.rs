@@ -405,7 +405,7 @@ pub fn parse_textures_dxt(bytes: &[u8]) -> Result<TextureArchive<'_>, Error> {
     let _name_bytes = reader.u32()?;
 
     let mut textures = Vec::new();
-    // Bounded by the archive's size: every record takes at least 10 bytes.
+    // Bounded by the archive's size: every record takes at least 9 bytes.
     for index in 0..count {
         textures.push(reader.record(index as usize, index == count - 1, false)?);
     }
@@ -446,7 +446,7 @@ fn decode_blocks(data: &[u8], width: u32, height: u32, explicit_alpha: bool) -> 
     if data.len() as u128 != columns as u128 * rows as u128 * block_bytes as u128 {
         return Err(Error::InvalidPayloadSize("DXT"));
     }
-    // The payload check above bounds the output to 32× the payload, so this fits in memory.
+    // The payload check above bounds the output to 8× the payload, so this fits in memory.
     let output_size = usize::try_from(output_size).map_err(|_| Error::InvalidDxtDimensions)?;
     let (width, height) = (width as usize, height as usize);
 

@@ -457,3 +457,32 @@ fn error_messages_match_typescript() {
     };
     assert_eq!(mip.to_string(), "Invalid mip dimensions 6x4 for P");
 }
+
+#[test]
+fn plausible_records_have_a_printable_name_and_sane_header() {
+    let plausible = |bytes: &[u8]| is_plausible_record_at(bytes, 0);
+    assert!(plausible(&reference("REF", 1)));
+    assert!(plausible(&record("TEX", 0, 3, 16, (8192, 8192), &[])));
+    assert!(plausible(&record("TEX", 0x10, 5, 0, (1, 1), &[])));
+    for bad in [
+        record("TEX", 0, 3, 17, (4, 4), &[]),
+        record("TEX", 0, 3, 0, (8193, 4), &[]),
+        record("TEX", 0, 3, 0, (4, 8193), &[]),
+        record("TEX", 0, 3, 0, (0, 4), &[]),
+        record("TEX", 0, 3, 0, (4, 0), &[]),
+        record("TEX", 0, 4, 0, (4, 4), &[]),
+        record("TAB\t", 0, 3, 0, (4, 4), &[]),
+        record("", 0, 3, 0, (4, 4), &[]),
+        reference(&"N".repeat(256), 1),
+    ] {
+        assert!(!plausible(&bad), "{bad:?}");
+    }
+    assert!(plausible(&reference(&"N".repeat(255), 1)));
+    // Every field must be in the archive.
+    let whole = record("TEX", 0, 3, 0, (4, 4), &[]);
+    assert!(plausible(&whole));
+    for len in 0..whole.len() {
+        assert!(!plausible(&whole[..len]), "a {len}-byte prefix");
+    }
+    assert!(!is_plausible_record_at(&whole, whole.len()));
+}

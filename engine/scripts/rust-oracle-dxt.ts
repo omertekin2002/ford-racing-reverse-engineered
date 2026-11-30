@@ -24,6 +24,7 @@ const vfs = await NodeVfs.open(root);
 
 const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 
+// Through a JS double, so a signalling NaN scalar would come back quieted; the game's archives have none.
 function f32Bits(value: number): number {
   const view = new DataView(new ArrayBuffer(4));
   view.setFloat32(0, value, true);
