@@ -48,8 +48,9 @@ npm --prefix engine run bench -- --all               # all 125 installed tracks
 
 For each track the benchmark serves the site from `127.0.0.1` and opens
 `native.html` in a fresh headless Chromium context. It launches a Quick Race on
-that track and waits until the race is running on it. It then runs 120 more
-frames (`--warmup-frames`), resets the stats and samples 300 frames
+that track and waits until the race on it has passed the intro and countdown
+and reached the `RACING` phase. It then runs 120 more frames
+(`--warmup-frames`), resets the stats and samples 300 frames
 (`--sample-frames`, at most 600). The player's car is not driven, and the AI
 cars race. `--width` and `--height` set the browser viewport (default
 1280×720). Run `npm --prefix engine run bench -- --help` for every option.

@@ -158,7 +158,9 @@ async function measureTrack(browser, base, trackId, options) {
     await page.waitForFunction(id => {
       const snapshot = window.__fr3.getSnapshot();
       if (/^(load failed|engine error|webgl2 context lost)/i.test(snapshot.status)) throw new Error(snapshot.status);
-      return snapshot.state === "IN_GAME" && snapshot.trackId?.toLowerCase() === id.toLowerCase();
+      // IN_GAME starts with the intro and countdown; measure the race itself.
+      return snapshot.state === "IN_GAME" && snapshot.phase === "RACING"
+        && snapshot.trackId?.toLowerCase() === id.toLowerCase();
     }, trackId, { timeout: remaining(), polling: 100 });
     const loadMs = Date.now() - started;
     await page.evaluate(FRAMES, options.warmupFrames);
@@ -244,10 +246,11 @@ async function main() {
     throw new Error("Playwright is missing: run `npm --prefix engine ci`, then `npx --prefix engine playwright install chromium`");
   }
   const { server, base } = await serve(options.site);
-  // SwiftShader keeps WebGL2 available in headless Chromium without a GPU; on a machine with one, the renderer
-  // string in the report says which was used.
-  const browser = await chromium.launch({ headless: true, args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"] });
+  let browser;
   try {
+    // SwiftShader keeps WebGL2 available in headless Chromium without a GPU; on a machine with one, the renderer
+    // string in the report says which was used.
+    browser = await chromium.launch({ headless: true, args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"] });
     const gl = await rendererInfo(browser, base);
     const results = [];
     for (const [index, trackId] of tracks.entries()) {
@@ -285,7 +288,7 @@ async function main() {
     }
     return 0;
   } finally {
-    await browser.close();
+    await browser?.close();
     // Drop keep-alive sockets too, or they hold the process open until they time out.
     server.closeAllConnections();
     server.close();
