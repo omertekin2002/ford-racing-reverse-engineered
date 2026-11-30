@@ -1,0 +1,13 @@
+[package]
+name = "fr3-formats"
+version = "0.1.0"
+description = "Parsers and decoders for Ford Racing 3 game file formats, starting with textures.DXT."
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+fr3-vfs = { path = "../fr3-vfs" }
+serde_json = "1"
+sha2 = "0.10"
