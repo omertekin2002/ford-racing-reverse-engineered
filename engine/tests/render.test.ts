@@ -540,6 +540,8 @@ test("demo FORDGT, 04LIGHT and ENGAF compile LOD, named parts and textured trian
       }
       const span = geometry.bounds.max.map((value, axis) => value - geometry.bounds.min[axis]!);
       if (dir.startsWith("cars/")) {
+        // Cars are always drawn transformed, so they get no merged static batches.
+        assert.equal(geometry.static, undefined);
         assert.ok(geometry.subObjects.has("BODY"));
         for (const side of ["FRONT_LEFT", "FRONT_RIGHT", "BACK_LEFT", "BACK_RIGHT"]) {
           assert.equal(geometry.subObjects.get(`WHEEL_${side}`)?.length, 1);
@@ -743,7 +745,9 @@ async function compileTrack(vfs: NodeVfs, id: string) {
   );
   const archive = parseTexturesDxt(textureData!);
   const names = parseBinInfo(info!);
-  const geometry = compileModelGeometry(parseXbx(meshData!, vertices!), archive, names, parse3dObjDb(db!, names));
+  const geometry = compileModelGeometry(
+    parseXbx(meshData!, vertices!), archive, names, parse3dObjDb(db!, names), { mergeStatic: true },
+  );
   return { geometry, archive };
 }
 

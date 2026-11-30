@@ -81,6 +81,11 @@ export interface CompiledGeometry {
 export interface CompileOptions {
   rootNames?: readonly string[];
   livery?: string | number;
+  /**
+   * Also build {@link CompiledGeometry.static}, for a model drawn at its own static pose such as a track. Cars and other
+   * transformed models never use it, so it is off by default.
+   */
+  mergeStatic?: boolean;
   /** Edge of the XZ grid cells static batches are merged within, in world units (default {@link STATIC_CELL_SIZE}). */
   staticCellSize?: number;
 }
@@ -322,7 +327,7 @@ export function compileModelGeometry(
     vertices: Float32Array.from(vertices), indices: Uint32Array.from(indices), batches, nodes, subObjects, bounds: modelBounds,
     ...(darkUvs && { darkUvs: Float32Array.from(darkUvs) }),
   };
-  const merged = mergeStaticBatches(geometry, options.staticCellSize ?? STATIC_CELL_SIZE);
+  const merged = options.mergeStatic ? mergeStaticBatches(geometry, options.staticCellSize ?? STATIC_CELL_SIZE) : undefined;
   if (merged) geometry.static = merged;
   return geometry;
 }

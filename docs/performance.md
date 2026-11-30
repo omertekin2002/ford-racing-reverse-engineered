@@ -82,10 +82,11 @@ on any of these numbers.
 
 ## How the scene renderer batches the track
 
-`compileModelGeometry` builds one batch per node and material. For a track
-drawn at its own static pose (passed as a bare `CompiledModel`, with no
-instance transform, `nodeTransforms` or `hiddenNodes`), it also builds merged
-static batches (`CompiledGeometry.static`):
+`compileModelGeometry` builds one batch per node and material. With
+`mergeStatic: true`, which the app passes for tracks but not for cars, it also
+builds merged static batches (`CompiledGeometry.static`). They are drawn when
+the model is at its own static pose: passed as a bare `CompiledModel`, with no
+instance transform, `nodeTransforms` or `hiddenNodes`.
 
 - The opaque and cutout batches of every non-shadow node are grouped by
   material and by a 512-unit XZ grid cell (`STATIC_CELL_SIZE`), taken at each
