@@ -52,6 +52,11 @@ npm --prefix engine run build
 npm --prefix engine test
 ```
 
+The engine counts each frame's draw calls, triangles, GL uploads and CPU time
+(`window.__fr3.getFrameStats()`). `npm --prefix engine run bench` records a
+per-track baseline in headless Chromium; see
+[measuring the native engine's frame cost](docs/performance.md).
+
 ## Historical static analysis (2004 demo baseline)
 
 The committed static analysis under `analysis/` and `docs/analysis.md` was

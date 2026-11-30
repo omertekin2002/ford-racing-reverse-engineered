@@ -16,7 +16,7 @@ import {
 import { GlContext } from "../src/render/glContext.js";
 import {
   buildHudBatch, drawLoadingScreen, drawUiDrawItems, justifyOffset, stepLoadingPhase, uiTextMeasurer, UiBatchBuilder,
-  type HudState, type NumeralGlyphs,
+  UiRenderer, type HudState, type NumeralGlyphs,
 } from "../src/render/uiRenderer.js";
 import {
   BONNET_NEEDLE, boostSegmentColours, buildHudDrawList, cameraModeToHudGroup, CHASE_NEEDLE, COUNTDOWN_DURATION,
@@ -25,6 +25,7 @@ import {
   type HudAtlas, type HudDrawOp, type HudModelInput, type HudRgba,
 } from "../src/ui/hudModel.js";
 import { NodeVfs } from "../src/vfs/nodeVfs.js";
+import { identity } from "../src/math/mat4.js";
 import { DemoAssets } from "../src/demoAssets.js";
 import type { ResolvedUiDrawItem } from "../src/ui/uiRuntime.js";
 import { decodePcgEntryRgba } from "../src/formats/pcg.js";
@@ -864,4 +865,83 @@ test("car turntable keeps the CAR.PSD background: depth-only clear and no sky pa
   const scissor = overlay.find(call => call.name === "scissor")!.args;
   assert.deepEqual(scissor, [576, 720 - 158 - 274, 678, 274]);
   assert.equal(skyDraws(frame(true)), 1);
+});
+
+test("frame stats count the scene's draw calls, triangles, program switches and model uploads", () => {
+  const { calls, context } = recordingGl();
+  const scene = new SceneRenderer(context);
+  // The renderer's 1x1 white texture is one RGBA upload.
+  assert.equal(context.stats.textureUploads, 1);
+  assert.equal(context.stats.textureUploadBytes, 4);
+  context.stats.reset();
+  const node = { id: 0, name: "BODY", aliases: [], parent: null, meshSlotId: 0,
+    localTransform: identity(), worldTransform: identity() };
+  const material = { textureIndex: null, detailTextureIndex: null, colour: [1, 1, 1, 1] as const, prelit: false, shine: 0 };
+  const geometry: CompiledGeometry = {
+    vertices: new Float32Array(14 * 9), indices: Uint32Array.from({ length: 15 }, (_, i) => i % 9),
+    batches: [
+      { nodeId: 0, material: { ...material, pass: "opaque" }, firstIndex: 0, indexCount: 6, center: [0, 0.5, 0], halfExtent: [1, 0.5, 2] },
+      { nodeId: 0, material: { ...material, pass: "alpha" }, firstIndex: 6, indexCount: 9, center: [0, 0.5, 0], halfExtent: [1, 0.5, 2] },
+    ],
+    nodes: [node], subObjects: new Map([["BODY", [node]]]), bounds: { min: [-1, 0, -2], max: [1, 1, 2] },
+  };
+  const archive: TextureArchive = { palettes256: [], palettes16: [], supplementaryPalettes256: [], textures: [] };
+  context.stats.beginFrame();
+  const car = scene.uploadModel(geometry, archive);
+  // Vertex and index buffers.
+  assert.equal(context.stats.bufferUploads, 2);
+  assert.equal(context.stats.bufferUploadBytes, 14 * 9 * 4 + 15 * 4);
+  calls.length = 0;
+  scene.renderCarTurntable(car, 0.3, { x: 0, y: 0, width: 1, height: 1 }, 640, 480, true);
+  const draws = calls.filter(call => call.name === "drawArrays" || call.name === "drawElements");
+  // Sky (1 triangle), opaque body (2), contact shadow strip (2), alpha batch (3).
+  assert.equal(draws.length, 4);
+  assert.equal(context.stats.drawCalls, 4);
+  assert.equal(context.stats.triangles, 1 + 2 + 2 + 3);
+  // sky -> world (uniforms) -> vehicle (uniforms, opaque draw) -> shadow -> vehicle (alpha draw).
+  assert.equal(calls.filter(call => call.name === "useProgram").length, 6);
+  assert.equal(context.stats.programSwitches, 5);
+  assert.equal(context.stats.textureUploads, 0);
+  // Counting issues no GL queries beyond the frame's own viewport/scissor save.
+  assert.deepEqual(calls.filter(call => call.name === "getParameter" || call.name === "getError").length, 2);
+  context.stats.endFrame();
+  const { counters } = context.stats.summary();
+  assert.equal(counters.drawCalls.max, 4);
+  assert.equal(counters.triangles.max, 8);
+  assert.equal(counters.bufferUploads.max, 2);
+  assert.equal(counters.programSwitches.max, 5);
+  assert.equal(context.stats.drawCalls, 0);
+  assert.equal(context.stats.triangles, 0);
+});
+
+test("frame stats count a UI batch's draws, its vertex upload and lazily uploaded textures", () => {
+  const { calls, context } = recordingGl();
+  const ui = new UiRenderer(context);
+  context.stats.reset();
+  const builder = new UiBatchBuilder();
+  builder.graphic(full, pcg());
+  builder.solidQuad(full, [1, 0, 0, 1]);
+  builder.gradientQuad(full, [0, 0, 0, 1], [1, 1, 1, 0]);
+  const batch = builder.build();
+  const vertices = batch.commands.reduce((sum, command) => sum + command.vertexCount, 0);
+  calls.length = 0;
+  ui.render(batch, 640, 480);
+  assert.equal(context.stats.drawCalls, batch.commands.length);
+  assert.equal(calls.filter(call => call.name === "drawArrays").length, batch.commands.length);
+  assert.equal(context.stats.triangles, vertices / 3);
+  assert.equal(context.stats.bufferUploads, 1);
+  assert.equal(context.stats.bufferUploadBytes, batch.vertices.byteLength);
+  // The PCG tile is uploaded on first use (16x16 RGBA); the second frame reuses it.
+  assert.equal(context.stats.textureUploads, 1);
+  assert.equal(context.stats.textureUploadBytes, 16 * 16 * 4);
+  assert.equal(context.stats.programSwitches, 1);
+  context.stats.beginFrame();
+  context.stats.endFrame();
+  context.stats.beginFrame();
+  ui.render(batch, 640, 480);
+  assert.equal(context.stats.textureUploads, 0);
+  // Same program as the previous frame: no switch.
+  assert.equal(context.stats.programSwitches, 0);
+  context.stats.endFrame();
+  assert.equal(context.stats.summary().counters.textureUploads.max, 1);
 });

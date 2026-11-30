@@ -396,6 +396,8 @@ export class MenuController {
   private readonly carGroups: readonly string[];
   private readonly trackGroups: readonly string[];
   private quickRaceIndex = 0;
+  /** Set only for the duration of {@link activateQuickRace}: the track that replaces the preset's. */
+  private quickRaceTrackOverride?: string;
   private requestId = 0;
   private activeSetup?: RaceSetup;
   private loadingProgress = 0;
@@ -548,6 +550,21 @@ export class MenuController {
     this.reset("MAIN_MENU");
   }
 
+  /**
+   * `activate("quick-race")`, with the preset's track replaced by `trackId` when it names one of the menu's
+   * tracks (case-insensitive). Without a `trackId`, or with an unknown one, it is exactly `activate("quick-race")`.
+   */
+  activateQuickRace(trackId?: string): boolean {
+    const key = trackId?.toLowerCase();
+    const track = key === undefined ? undefined : this.tracks.find(t => t.id.toLowerCase() === key);
+    this.quickRaceTrackOverride = track?.id;
+    try {
+      return this.activate("quick-race");
+    } finally {
+      this.quickRaceTrackOverride = undefined;
+    }
+  }
+
   activate(action: MenuAction): boolean {
     if (!allowedActions[this.state].includes(action)) return false;
     if (this.state === "START") {
@@ -562,7 +579,8 @@ export class MenuController {
         const setup = presets[this.quickRaceIndex];
         if (!setup) return false;
         this.quickRaceIndex = (this.quickRaceIndex + 1) % presets.length;
-        this.launch({ ...setup, transmission: this.settings.transmission }, false);
+        const trackId = this.quickRaceTrackOverride ?? setup.trackId;
+        this.launch({ ...setup, trackId, transmission: this.settings.transmission }, false);
         break;
       }
       case "single-player":

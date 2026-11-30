@@ -975,3 +975,41 @@ test("pointer-only players walk CAR (bar, turntable halves) and TRACK pages thro
   click(.9);
   assert.equal(controller.getView().state, "RACE_OPTIONS");
 });
+
+test("activateQuickRace swaps in an installed track and otherwise launches the preset unchanged", () => {
+  const options = menuOptions({
+    quickRaces: [preset, { ...preset, carId: secondCar.id }],
+    tracks: [{ id: "club", name: "Club" }, { id: "Canyon_Pass", name: "Canyon Pass" }],
+  });
+  const launchSetup = (controller: MenuController) => {
+    const launch = controller.drainCommands().at(-1);
+    assert.ok(launch?.type === "LaunchRaceRequest");
+    assert.equal(controller.completeLoad(launch.requestId), true);
+    controller.finishRace([]);
+    assert.equal(controller.activate("quit"), true);
+    controller.drainCommands();
+    return launch.setup;
+  };
+  const plain = new MenuController(options);
+  const picked = new MenuController(options);
+  for (const controller of [plain, picked]) controller.continueFromStart();
+
+  // No id, or an unknown one, is exactly activate("quick-race").
+  assert.equal(plain.activate("quick-race"), true);
+  assert.equal(picked.activateQuickRace(), true);
+  assert.deepEqual(launchSetup(picked), launchSetup(plain));
+  assert.equal(plain.activate("quick-race"), true);
+  assert.equal(picked.activateQuickRace("no-such-track"), true);
+  assert.deepEqual(launchSetup(picked), launchSetup(plain));
+
+  // A known id (any case) replaces only the track; the preset rotation carries on.
+  assert.equal(plain.activate("quick-race"), true);
+  assert.equal(picked.activateQuickRace("canyon_pass"), true);
+  const expected = launchSetup(plain);
+  const setup = launchSetup(picked);
+  assert.equal(setup.trackId, "Canyon_Pass");
+  assert.deepEqual({ ...setup, trackId: expected.trackId }, expected);
+  // The override does not leak into the next plain quick race.
+  assert.equal(picked.activateQuickRace(), true);
+  assert.equal(launchSetup(picked).trackId, "club");
+});

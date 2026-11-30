@@ -573,9 +573,9 @@ export class SceneRenderer {
       owned.push(indexBuffer);
       gl.bindVertexArray(vao);
       gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
-      gl.bufferData(gl.ARRAY_BUFFER, geometry.vertices, gl.STATIC_DRAW);
+      this.context.bufferData(gl.ARRAY_BUFFER, geometry.vertices, gl.STATIC_DRAW);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
-      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, geometry.indices, gl.STATIC_DRAW);
+      this.context.bufferData(gl.ELEMENT_ARRAY_BUFFER, geometry.indices, gl.STATIC_DRAW);
       let offset = 0;
       [3, 3, 4, 2, 2].forEach((size, location) => {
         gl.enableVertexAttribArray(location);
@@ -586,7 +586,7 @@ export class SceneRenderer {
         const darkUvBuffer = this.context.createBuffer();
         owned.push(darkUvBuffer);
         gl.bindBuffer(gl.ARRAY_BUFFER, darkUvBuffer);
-        gl.bufferData(gl.ARRAY_BUFFER, geometry.darkUvs, gl.STATIC_DRAW);
+        this.context.bufferData(gl.ARRAY_BUFFER, geometry.darkUvs, gl.STATIC_DRAW);
         gl.enableVertexAttribArray(5);
         gl.vertexAttribPointer(5, 2, gl.FLOAT, false, 0, 0);
       }
@@ -741,17 +741,17 @@ export class SceneRenderer {
       // The sky pass paints every pixel of the viewport; overlays (the CAR.UI turntable) skip it so the UI
       // already drawn underneath stays visible.
       if (sky) {
-        gl.useProgram(this.sky.program);
+        this.context.useProgram(this.sky.program);
         gl.uniformMatrix4fv(this.sky.uniforms.inverseViewProjection, false, inverseViewProjection);
         gl.uniform3f(this.sky.uniforms.camera, ...camera);
         gl.uniform3f(this.sky.uniforms.horizon, ...horizon);
         gl.uniform3f(this.sky.uniforms.zenith, ...skyColour);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        this.context.drawArrays(gl.TRIANGLES, 0, 3);
       }
 
       for (const pipeline of [this.world, this.vehicle]) {
         const u = pipeline.uniforms;
-        gl.useProgram(pipeline.program);
+        this.context.useProgram(pipeline.program);
         gl.uniformMatrix4fv(u.view, false, view);
         gl.uniformMatrix4fv(u.projection, false, projection);
         gl.uniform3f(u.camera, ...camera);
@@ -809,7 +809,7 @@ export class SceneRenderer {
     const { material } = batch;
     const normal = mat3NormalFromMat4(transform);
     if (!normal) return;
-    gl.useProgram(pipeline.program);
+    this.context.useProgram(pipeline.program);
     // Positive-depth views show outward-facing XBX triangles clockwise.
     gl.frontFace(matrixHandedness(transform) * viewSign < 0 ? gl.CCW : gl.CW);
     gl.bindVertexArray(model.vao);
@@ -835,7 +835,7 @@ export class SceneRenderer {
     gl.bindTexture(gl.TEXTURE_2D, detail ?? this.white);
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, dark ?? this.white);
-    gl.drawElements(gl.TRIANGLES, batch.indexCount, gl.UNSIGNED_INT, batch.firstIndex * 4);
+    this.context.drawElements(gl.TRIANGLES, batch.indexCount, gl.UNSIGNED_INT, batch.firstIndex * 4);
   }
 
   private drawContactShadow(car: CarInstance, viewProjection: Mat4): void {
@@ -854,11 +854,11 @@ export class SceneRenderer {
     model[12] = center[0];
     model[13] = (car.groundY ?? car.transform?.[13] ?? 0) + 0.025;
     model[14] = center[2];
-    gl.useProgram(this.shadow.program);
+    this.context.useProgram(this.shadow.program);
     gl.bindVertexArray(this.emptyVao);
     gl.uniformMatrix4fv(this.shadow.uniforms.model, false, model);
     gl.uniformMatrix4fv(this.shadow.uniforms.viewProjection, false, viewProjection);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    this.context.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
   /**
