@@ -2331,7 +2331,7 @@ export class FordRacing3App {
       let trackModel = this.trackModelCache.get(trackKey);
       if (!trackModel || trackModel.isDisposed) {
         trackModel = this.scene.compileModel(
-          trackBundle.xbx, trackBundle.textures, trackBundle.binInfo, trackBundle.scene,
+          trackBundle.xbx, trackBundle.textures, trackBundle.binInfo, trackBundle.scene, { mergeStatic: true },
         );
         this.trackModelCache.set(trackKey, trackModel);
       }
