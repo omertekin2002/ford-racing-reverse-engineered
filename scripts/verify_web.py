@@ -166,10 +166,15 @@ def verify_sums(root):
     return listed
 
 
-def verify_relative_urls(root, html_path):
-    """Require every local src/href in a page to be relative and to resolve to a file inside the site."""
+def verify_relative_urls(root, html_path, absent=()):
+    """Require every local src/href in a page to be relative and to resolve to a file inside the site.
+
+    A link to one of the absent paths (or below one) may point nowhere: verify() passes the research edition's
+    paths here when a local Shuffle-only build did not produce them.
+    """
     page = html_path.relative_to(root).as_posix()
     site = root.resolve()
+    absent = [path.resolve() for path in absent]
     parser = References()
     parser.feed(html_path.read_text(encoding="utf-8"))
     for reference in parser.paths:
@@ -181,6 +186,8 @@ def verify_relative_urls(root, html_path):
         path = (html_path.parent / url.path).resolve()
         if not path.is_relative_to(site):
             raise ValueError(f"URL in {page} escapes the site: {reference}")
+        if not path.exists() and any(path.is_relative_to(skipped) for skipped in absent):
+            continue
         if not path.exists():
             raise ValueError(f"URL in {page} points to a missing file: {reference}")
 
@@ -207,13 +214,12 @@ def links_to_packet(html):
 
 
 def verify_research_site(root, listed):
-    """Check the published research directory when index.html links to it or it exists."""
+    """Check the published research directory whenever it exists (require_research() demands that it does)."""
     research = root / RESEARCH_DIR
-    linked = links_to_research((root / "index.html").read_text(encoding="utf-8"))
-    if not linked and not research.exists():
+    if not research.exists():
         return 0
     if not (research / "index.html").is_file():
-        raise ValueError(f"index.html links to {RESEARCH_DIR}/ but the site has no {RESEARCH_DIR}/index.html; "
+        raise ValueError(f"The site has {RESEARCH_DIR}/ but no {RESEARCH_DIR}/index.html; "
                          f"run scripts/build_research.py --output <site>/{RESEARCH_DIR} before build_web.py")
     from build_research import verify_research
     try:
@@ -230,15 +236,13 @@ def verify_research_site(root, listed):
 
 
 def verify_packet(root, listed):
-    """Check the published research packet when index.html links to it or it exists."""
+    """Check the published research packet whenever it exists (require_research() demands that it does)."""
     packet = root / PACKET
-    linked = links_to_packet((root / "index.html").read_text(encoding="utf-8"))
-    if not linked and not packet.exists():
+    if not packet.exists():
         return 0
     if not packet.is_file():
-        raise ValueError(f"index.html links to {PACKET} but the site has no such file; run "
-                         f"scripts/package_research.py --research <site>/{RESEARCH_DIR} --output <site>/{PACKET} "
-                         "before build_web.py")
+        raise ValueError(f"{PACKET} is not a file; run scripts/package_research.py --research <site>/{RESEARCH_DIR} "
+                         f"--output <site>/{PACKET} before build_web.py")
     if PACKET not in listed:
         raise ValueError(f"SHA256SUMS does not list the research packet: {PACKET}")
     research = root / RESEARCH_DIR
@@ -291,6 +295,28 @@ def verify_packet(root, listed):
     except (ValueError, KeyError, TypeError) as error:
         raise ValueError(f"{PACKET}: {error}") from error
     return len(files)
+
+
+def require_research(root):
+    """Require the published research edition: research/index.html and the packet, both linked from index.html.
+
+    The Pages workflow passes --require-research, so a workflow edit that drops the research steps or a landing
+    page that loses its links fails the deploy instead of publishing a Shuffle-only site.
+    """
+    html = (root / "index.html").read_text(encoding="utf-8")
+    problems = []
+    if not (root / RESEARCH_DIR / "index.html").is_file():
+        problems.append(f"the site has no {RESEARCH_DIR}/index.html (run scripts/build_research.py --output "
+                        f"<site>/{RESEARCH_DIR} before build_web.py)")
+    if not (root / PACKET).is_file():
+        problems.append(f"the site has no {PACKET} (run scripts/package_research.py --research <site>/{RESEARCH_DIR} "
+                        f"--output <site>/{PACKET} before build_web.py)")
+    if not links_to_research(html):
+        problems.append(f"index.html does not link to {RESEARCH_DIR}/")
+    if not links_to_packet(html):
+        problems.append(f"index.html does not link to {PACKET}")
+    if problems:
+        raise ValueError("--require-research: " + "; ".join(problems))
 
 
 def verify_script_order(html):
@@ -360,8 +386,11 @@ def verify_http_game(root, manifest):
             raise ValueError(f"runtime/{base}/{item['path']} does not match its manifest SHA-256")
 
 
-def verify(root, manifest=None):
-    """Run every check on a built site; the manifest defaults to analysis/game-file-manifest.json."""
+def verify(root, manifest=None, research_required=False):
+    """Run every check on a built site; the manifest defaults to analysis/game-file-manifest.json.
+
+    research_required also demands the research edition and its packet (see require_research()).
+    """
     if manifest is None:
         manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
     record = json.loads((root / "build.json").read_text(encoding="utf-8"))
@@ -372,9 +401,14 @@ def verify(root, manifest=None):
         raise ValueError("The site lacks native.html, the page the Play button opens")
     verify_native_notice(native.read_text(encoding="utf-8"))
     listed = verify_sums(root)
+    if research_required:
+        require_research(root)
     research = verify_research_site(root, listed)
     packet = verify_packet(root, listed)
-    verify_relative_urls(root, root / "index.html")
+    index = (root / "index.html").read_text(encoding="utf-8")
+    absent = [root / name for name, linked in ((RESEARCH_DIR, links_to_research(index)), (PACKET, links_to_packet(index)))
+              if linked and not (root / name).exists()]
+    verify_relative_urls(root, root / "index.html", absent)
     game_html = root / "runtime/game.html"
     if game_html.is_file():
         verify_relative_urls(root, game_html)
@@ -391,9 +425,18 @@ def verify(root, manifest=None):
     pages += " plus the research packet" if packet else ""
     print(f"Verified static Pages build, rights notice, relative URLs, manifests{pages} "
           f"and all {len(manifest)} game files")
+    if absent:
+        names = " and ".join(path.relative_to(root).as_posix() + ("/" if path.name == RESEARCH_DIR else "")
+                             for path in absent)
+        print(f"Not built here: {names}, which index.html links to. The Pages workflow builds the research "
+              "edition and passes --require-research; see docs/browser.md")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("site", type=Path)
-    verify(parser.parse_args().site.resolve())
+    parser.add_argument("--require-research", action="store_true",
+                        help=f"Fail unless the site has {RESEARCH_DIR}/index.html and {PACKET}, both linked from "
+                             "index.html (the Pages workflow uses this; local Shuffle-only builds omit it)")
+    args = parser.parse_args()
+    verify(args.site.resolve(), research_required=args.require_research)

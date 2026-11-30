@@ -53,11 +53,21 @@ class VerifyNoticeTests(unittest.TestCase):
     def test_repository_page_links_to_research(self):
         html = (ROOT / "web/index.html").read_text(encoding="utf-8")
         self.assertIn(SHUFFLE_PAGE, html)
-        self.assertFalse(links_to_research(html))
+        self.assertTrue(links_to_research(html))
+        intro = html.split('<section class="intro">', 1)[1].split("</section>", 1)[0]
+        # The research edition is about the 2004 demo's files, while Play runs Shuffle.
+        self.assertIn("2004 PC demo", intro)
+        self.assertIn('<a href="research/">Explore findings</a>', intro)
 
     def test_repository_page_links_to_packet_in_intro_and_footer(self):
         html = (ROOT / "web/index.html").read_text(encoding="utf-8")
-        self.assertFalse(links_to_packet(html))
+        self.assertTrue(links_to_packet(html))
+        intro = html.split('<section class="intro">', 1)[1].split("</section>", 1)[0]
+        footer = html.split("<footer>", 1)[1].split("</footer>", 1)[0]
+        for part in (intro, footer):
+            self.assertTrue(links_to_research(part))
+            self.assertTrue(links_to_packet(part))
+        self.assertIn("2004 demo", footer)
         self.assertIn('<a href="build.json">Build details</a>', html)
 
     def test_reject_missing_notice(self):
@@ -489,11 +499,28 @@ class ResearchSiteTests(ResearchSiteTestCase):
         self.assertTrue(set(self.research_files()) <= listed)
         self.assertEqual(verify_research_site(self.root, listed), len(self.research_files()))
 
-    def test_reject_link_to_missing_research(self):
+    def test_local_build_without_research_still_passes(self):
+        # A local Shuffle-only build links to research/ (web/index.html does) without building it.
         shutil.rmtree(self.root / "research")
         write_sums(self.root)
-        with self.assertRaisesRegex(ValueError, r"index\.html links to research/ but the site has no "
-                                                r"research/index\.html"):
+        self.assertEqual(self.verify(), "Verified static Pages build, rights notice, relative URLs, manifests and "
+                                        "all 2 game files\nNot built here: research/, which index.html links to. "
+                                        "The Pages workflow builds the research edition and passes "
+                                        "--require-research; see docs/browser.md\n")
+
+    def test_reject_research_directory_without_entrance(self):
+        (self.root / "research/index.html").unlink()
+        write_sums(self.root)
+        with self.assertRaisesRegex(ValueError, r"The site has research/ but no research/index\.html"):
+            self.verify()
+
+    def test_link_into_absent_research_must_still_be_relative(self):
+        shutil.rmtree(self.root / "research")
+        index = self.root / "index.html"
+        index.write_text(index.read_text(encoding="utf-8").replace("</main>", '<a href="/research/">x</a></main>'),
+                         encoding="utf-8")
+        write_sums(self.root)
+        with self.assertRaisesRegex(ValueError, "Root URL breaks project Pages in index.html: /research/"):
             self.verify()
 
     def test_reject_research_page_without_notice(self):
@@ -567,7 +594,7 @@ def write_packet(path, research, revision, edition=None, change=None):
     package_research.write_zip(path, edition, entries, package_research.DEFAULT_EPOCH)
 
 
-class PacketSiteTests(ResearchSiteTestCase):
+class PacketSiteTestCase(ResearchSiteTestCase):
     """The research site above, plus the packet of its research/ at downloads/, linked from index.html."""
 
     REVISION = "0123abcd"
@@ -590,6 +617,8 @@ class PacketSiteTests(ResearchSiteTestCase):
         with self.assertRaisesRegex(ValueError, pattern):
             self.verify()
 
+
+class PacketSiteTests(PacketSiteTestCase):
     def test_accept_site_with_packet(self):
         files = self.research_files()
         self.assertEqual(self.verify(), f"Verified static Pages build, rights notice, relative URLs, manifests and "
@@ -617,10 +646,18 @@ class PacketSiteTests(ResearchSiteTestCase):
         self.assertEqual(verify_packet(self.root, verify_sums(self.root)), 0)
         self.assertNotIn("packet", self.verify())
 
-    def test_reject_missing_linked_packet(self):
+    def test_local_build_without_packet_still_passes(self):
         self.packet.unlink()
         write_sums(self.root)
-        self.refuse(r"index\.html links to downloads/fr3-research-latest\.zip but the site has no such file")
+        self.assertTrue(self.verify().endswith("Not built here: downloads/fr3-research-latest.zip, which index.html "
+                                               "links to. The Pages workflow builds the research edition and passes "
+                                               "--require-research; see docs/browser.md\n"))
+
+    def test_reject_packet_that_is_not_a_file(self):
+        self.packet.unlink()
+        self.packet.mkdir()
+        write_sums(self.root)
+        self.refuse(r"downloads/fr3-research-latest\.zip is not a file")
 
     def test_reject_unlinked_packet_that_fails(self):
         # The packet is checked whenever it exists, even if index.html does not link to it.
@@ -693,6 +730,62 @@ class PacketSiteTests(ResearchSiteTestCase):
                 self.assertEqual(links_to_packet(html), expected)
 
 
+class RequireResearchTests(PacketSiteTestCase):
+    """verify_web.py --require-research, as the Pages workflow runs it, on the research site plus its packet."""
+
+    def verify(self):
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            verify(self.root, self.manifest, research_required=True)
+        return output.getvalue()
+
+    def unlink_from_index(self, link):
+        index = self.root / "index.html"
+        index.write_text(index.read_text(encoding="utf-8").replace(link, ""), encoding="utf-8")
+        write_sums(self.root)
+
+    def test_accept_complete_site(self):
+        self.assertIn("research files plus the research packet", self.verify())
+        self.assertNotIn("Not built here", self.verify())
+
+    def test_reject_site_without_research(self):
+        shutil.rmtree(self.root / "research")
+        write_sums(self.root)
+        self.refuse(r"--require-research: the site has no research/index\.html \(run scripts/build_research\.py")
+
+    def test_reject_site_without_packet(self):
+        self.packet.unlink()
+        write_sums(self.root)
+        self.refuse(r"--require-research: the site has no downloads/fr3-research-latest\.zip "
+                    r"\(run scripts/package_research")
+
+    def test_reject_unlinked_research_entrance(self):
+        self.unlink_from_index(RESEARCH_LINK)
+        self.refuse(r"--require-research: index\.html does not link to research/$")
+
+    def test_reject_unlinked_packet(self):
+        self.unlink_from_index(PACKET_LINK)
+        self.refuse(r"--require-research: index\.html does not link to downloads/fr3-research-latest\.zip$")
+
+    def test_report_every_missing_part_at_once(self):
+        shutil.rmtree(self.root / "research")
+        shutil.rmtree(self.root / "downloads")
+        self.unlink_from_index(RESEARCH_LINK)
+        self.unlink_from_index(PACKET_LINK)
+        with self.assertRaises(ValueError) as caught:
+            self.verify()
+        self.assertEqual(str(caught.exception).count(";"), 3)
+
+    def test_command_line_flag_fails_a_shuffle_only_site(self):
+        shutil.rmtree(self.root / "research")
+        shutil.rmtree(self.root / "downloads")
+        write_sums(self.root)
+        result = subprocess.run([sys.executable, str(ROOT / "scripts/verify_web.py"), "--require-research",
+                                 str(self.root)], capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ValueError: --require-research: the site has no research/index.html", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+
 class CacheBustingTests(unittest.TestCase):
     def test_copy_web_assets_stamps_native_bundle_chain(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -732,7 +825,8 @@ class CacheBustingTests(unittest.TestCase):
             # Stamped index.html still passes verify_notice and verify_relative_urls (for existing targets).
             verify_notice(index1)
             (out1 / "build.json").write_text("{}", encoding="utf-8")
-            verify_relative_urls(out1, out1 / "index.html")
+            # The research edition is not built here, as in a local Shuffle-only build.
+            verify_relative_urls(out1, out1 / "index.html", [out1 / "research", out1 / PACKET])
 
 
 if __name__ == "__main__":

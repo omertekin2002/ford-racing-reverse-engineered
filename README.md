@@ -32,6 +32,11 @@ alongside the on-demand HTTP manifest, or omit `--symlink-game` for a
 self-contained static site copy suitable for deployment (see
 [browser guide](docs/browser.md)).
 
+The GitHub Pages site carries both this Shuffle build and the research edition
+of the 2004 PC demo (`research/` and its ZIP packet, linked from the landing
+page); [the browser guide](docs/browser.md#research-edition-on-the-same-site)
+shows how to build both locally.
+
 ## Native engine (`engine/`)
 
 `engine/` holds the independent TypeScript + WebGL2 engine. It builds one ES
