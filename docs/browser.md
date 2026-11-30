@@ -34,6 +34,30 @@ Omit `--symlink-game` when building a self-contained static copy for upload or
 deployment. Open `http://localhost:8000/` in a desktop browser with WebGL2 and
 keyboard input.
 
+## Research edition on the same site
+
+GitHub Pages carries both the Shuffle WebGL2 build and the research edition
+(`research/` and `downloads/fr3-research-latest.zip`), which documents the
+**2004 PC demo's** files, not Shuffle's. The landing page links both. A local
+Shuffle-only build leaves those links unbuilt and `verify_web.py` says so; to
+build the whole Pages site, as `.github/workflows/pages.yml` does, acquire the
+demo (needs `unshield` and `scripts/requirements.txt`) and build the research
+pages before `build_web.py`, so its `SHA256SUMS` covers them:
+
+```sh
+python3 scripts/acquire_demo.py inputs --legacy-demo
+python3 scripts/verify_findings.py . --level instructions
+python3 scripts/build_research.py --output artifacts/web/research
+SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" python3 scripts/package_research.py \
+  --research artifacts/web/research --output artifacts/web/downloads/fr3-research-latest.zip
+python3 scripts/build_web.py --game game --output artifacts/web
+python3 scripts/verify_web.py --require-research artifacts/web
+```
+
+`--require-research` fails unless `research/index.html` and the packet exist
+and `index.html` links to both; Pages uses it so a workflow edit cannot drop
+the research edition silently.
+
 ## Tests
 
 ```sh
