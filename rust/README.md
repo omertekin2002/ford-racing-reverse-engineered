@@ -4,7 +4,8 @@ This Cargo workspace is the start of a complete Rust rewrite of the Ford Racing 
 the TypeScript + WebGL2 engine in `engine/` and is ported from it bottom-up, one crate at a time:
 
 1. `fr3-vfs`: game file lookup and FR3 resource unpacking (done)
-2. `fr3-formats`: file format parsers (started: `textures.DXT` archives and XBX meshes, see below)
+2. `fr3-formats`: file format parsers (started: `textures.DXT` archives, XBX meshes and the `bininfo.BIN`/`3dobjdb.BIN`
+   scene files, see below)
 3. physics and simulation
 4. rendering
 5. the app and its web build
@@ -45,7 +46,23 @@ with the normals and colours unpacked from them, `uv0` for textured parts and th
 down to V8's `Math.hypot` and JavaScript's `offsetX || offsetZ` test. Malformed input, including trailing bytes in
 either file, is an `Err`, never a panic.
 
-Other formats (BININFO, 3dobjdb, PCG, SPC, fonts, TLATE, UI scripts, text databases) are later slices.
+The `scene` module ports the scene half of `engine/src/formats/xbx.ts`. `parse_bininfo` reads `bininfo.BIN`'s
+length header and its 11 string tables (`shapes`, `subObjects`, ... `textureNames`), following the absolute string
+offsets strictly and decoding each string as fatal UTF-8 that keeps a leading byte order mark. UI track previews and
+FR2 tracks omit the 11th table, which shows as the offsets ending at the end of the file or at the first string.
+`parse_3dobjdb` reads `3dobjdb.BIN` versions 17 and 18 (17- and 18-word headers), checking the root count against
+`bininfo.BIN`'s shapes when given one, and places each root at `roots[shape_id]` whatever the file order, rejecting
+bad sentinels, out-of-range shape ids and duplicates. Each root's fields are read with TypeScript's count masks and
+`mode` bits (1 indirect children, 2 cameras, 4 mode boundaries, 8 mode pairs), with recursive inline children and
+108-byte cameras, then the animation groups (packed two-byte band counts), the planar boundary groups and the named
+records, with every total checked. Names, raw records and word and float arrays borrow from the input. Malformed
+input, including trailing bytes, is an `Err`, never a panic; no count read from a file allocates more than the input
+could hold, and children or cameras nested more than `MAX_NESTING` (256) deep are an `Err` where TypeScript would run
+out of stack (the game nests them at most 6 deep).
+
+The borrowed little-endian arrays (`U16s`, `U32s`, `F32s`, `WordPairs`) live in the `le` module.
+
+Other formats (PCG, SPC, fonts, TLATE, UI scripts, text databases) are later slices.
 
 ## Corpus tests
 
@@ -53,16 +70,20 @@ Each crate's corpus test compares what it reads from `game/` with what the TypeS
 covers every file, `fr3-formats`'s parses and decodes all 462 `*.DXT` archives, comparing every record, raw mip
 payload and decoded RGBA mip, and parses all 462 `3dobjs.XBX`/`3dobjsp.XBX` pairs (plus the lone
 `3ddata/cars/mach1a/3dobjs1.xbx`), comparing every slot's header fields and every part's descriptor and hashed
-strips, triangles and vertex streams. They need oracles written by the TypeScript engine, and skip themselves without
-them (outside CI):
+strips, triangles and vertex streams, and parses all 462 `bininfo.BIN`/`3dobjdb.BIN` pairs, comparing every
+name table and, for every root, its scalar fields and hashed arrays, inline children and cameras, plus the hashed
+animation, planar boundary and named record sections. They need oracles written by the TypeScript engine, and skip
+themselves without them (outside CI):
 
 ```sh
 npm --prefix engine ci
 npx --prefix engine tsx engine/scripts/rust-oracle.ts > /tmp/rust-oracle.jsonl
 npx --prefix engine tsx engine/scripts/rust-oracle-dxt.ts > /tmp/rust-oracle-dxt.jsonl
 npx --prefix engine tsx engine/scripts/rust-oracle-xbx.ts > /tmp/rust-oracle-xbx.jsonl
+npx --prefix engine tsx engine/scripts/rust-oracle-scene.ts > /tmp/rust-oracle-scene.jsonl
 cd rust && FR3_TS_ORACLE=/tmp/rust-oracle.jsonl FR3_TS_DXT_ORACLE=/tmp/rust-oracle-dxt.jsonl \
-  FR3_TS_XBX_ORACLE=/tmp/rust-oracle-xbx.jsonl cargo test --workspace --release --locked -- --nocapture
+  FR3_TS_XBX_ORACLE=/tmp/rust-oracle-xbx.jsonl FR3_TS_SCENE_ORACLE=/tmp/rust-oracle-scene.jsonl \
+  cargo test --workspace --release --locked -- --nocapture
 ```
 
 CI runs all of this in the `rust` job of `.github/workflows/tests.yml`.
