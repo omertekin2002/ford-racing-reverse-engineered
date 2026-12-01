@@ -8,6 +8,7 @@ import {
 } from "../src/game/aiDriver";
 import { QuickRaceSelector, RaceManager, type RaceObservation } from "../src/game/raceManager";
 import { CameraController, cameraPresetFromDefinition, type CameraView } from "../src/game/cameraController";
+import { GoldenHash, goldenFor } from "./goldenHash";
 
 function circuit(radius = 100, curveRadius = radius, width = 16): RacingLine {
   return {
@@ -394,4 +395,82 @@ test("camera adapts a synthetic authored lens and follows the vehicle rotation o
   approximate(view.fovYRad, 47 * Math.PI / 180);
   assert.equal(view.showPlayerCar, false);
   checkMatrices(view);
+});
+
+// Recorded at the commit before the race loop's allocation cuts (#138), per V8 version (see goldenHash.ts).
+const AI_RACE_GOLDEN = goldenFor({
+  "12.4": ["04156de8ade32f89", "101ab765337d7fd8", "f7089a3cdb285ba5", "c7d59755711a4605", "b8512ec3c71d57e5", "4f70a836012fc2a2"],
+  "13.6": ["04156de8ade32f89", "101ab765337d7fd8", "f7089a3cdb285ba5", "c7d59755711a4605", "b8512ec3c71d57e5", "4f70a836012fc2a2"],
+});
+
+test("golden: four AI cars race a boost circuit around a stalled car and a pinned car bit-identically", { skip: AI_RACE_GOLDEN.skip }, () => {
+  const radius = 120;
+  const course = circuit(radius, radius, 14);
+  const entrants = ["p", "a", "b", "c"].map((id, i) => ({ id, carId: `car-${i}`, isPlayer: i === 0 }));
+  const race = new RaceManager({
+    line: course, entrants, laps: 2, mode: "RACING_BOOST", introSeconds: 0.5, countdownStepSeconds: 0.5,
+    boostChargesPerLap: 1, boostDuration: 2,
+  });
+  const cars = race.grid.map((grid, slot) => ({
+    id: grid.id, position: [...grid.position] as Vec3, heading: Math.atan2(grid.forward[0], grid.forward[2]), speed: 0,
+    driver: new AiDriver(course, {
+      difficulty, mode: "RACING_BOOST", packSlot: [-1, -0.3, 0.3, 1][slot]!, trackScales: [1, 1.05, 0.95],
+      maxSpeed: 40 + slot * 3, halfWidth: 1, halfLength: 2.2,
+    }),
+  }));
+  const progress = (position: Readonly<Vec3>) => {
+    const angle = Math.atan2(position[2], radius - position[0]);
+    return {
+      u: angle / (2 * Math.PI) - Math.floor(angle / (2 * Math.PI)),
+      lateralOffset: radius - Math.hypot(position[0] - radius, position[2]),
+    };
+  };
+  const stalled = { u: 0.3, lateralOffset: 0, speed: 0, halfWidth: 1.1, halfLength: 2.4 };
+  const dt = 1 / 60;
+  const hash = new GoldenHash();
+  const checkpoints: string[] = [];
+  let reversed = 0, boosted = 0;
+  for (let frame = 0; frame < 1200; frame++) {
+    const standings = race.standings;
+    const player = standings.find(row => row.isPlayer)!;
+    const samples = cars.map(car => ({ ...progress(car.position), speed: car.speed }));
+    const outputs = cars.map((car, i) => {
+      const standing = standings.find(row => row.id === car.id)!;
+      const pinned = i === 3 && frame >= 500 && frame < 700;
+      const output = car.driver.update(dt, {
+        car: {
+          position: car.position, forward: [Math.sin(car.heading), 0, Math.cos(car.heading)], speed: car.speed,
+          blocked: pinned, grip: 8 + i, brakingDeceleration: 9,
+        },
+        track: samples[i]!,
+        obstacles: [...samples.filter((_, j) => j !== i), stalled],
+        referenceGap: (standing.progress - player.progress) * course.length,
+        boostCharges: standing.boostCharges, boostActive: standing.boostActive,
+      });
+      if (output.boost && race.tryBoost(car.id)) boosted++;
+      if (output.driveDirection < 0) reversed++;
+      return output;
+    });
+    hash.add(outputs);
+    if (race.canMove) {
+      cars.forEach((car, i) => {
+        const output = outputs[i]!;
+        const boost = standings.find(row => row.id === car.id)!.boostActive ? 1.3 : 1;
+        car.speed += (output.driveDirection * output.throttle * 7 * output.powerMultiplier * boost
+          - output.brake * 12 * Math.sign(car.speed)) * dt;
+        if (i === 3 && frame >= 500 && frame < 700) car.speed = 0;
+        car.heading += output.steer * car.speed * dt / 6;
+        car.position[0] += Math.sin(car.heading) * car.speed * dt;
+        car.position[2] += Math.cos(car.heading) * car.speed * dt;
+      });
+    }
+    race.update(dt, cars.map(car => ({
+      id: car.id, track: progress(car.position),
+      car: { position: car.position, forward: [Math.sin(car.heading), 0, Math.cos(car.heading)], speed: Math.abs(car.speed) },
+    })));
+    hash.add(race.phase).add(race.standings);
+    if (frame % 200 === 199) checkpoints.push(hash.digest());
+  }
+  assert.ok(reversed > 0 && boosted > 0, `reversed ${reversed}, boosted ${boosted}`);
+  assert.deepEqual(checkpoints, AI_RACE_GOLDEN.golden);
 });

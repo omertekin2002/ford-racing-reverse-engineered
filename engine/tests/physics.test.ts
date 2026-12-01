@@ -16,6 +16,7 @@ import { NodeVfs } from "../src/vfs/nodeVfs";
 import { AiDriver, trackProgressDelta } from "../src/game/aiDriver";
 import { RaceManager } from "../src/game/raceManager";
 import { aiControlToDrivingInput, isAiCarBlocked } from "../src/app";
+import { GoldenHash, goldenFor } from "./goldenHash";
 
 const near = (value: number, expected: number, tolerance = 1e-6) =>
   assert.ok(Math.abs(value - expected) <= tolerance, `expected ${value} ≈ ${expected} (±${tolerance})`);
@@ -781,3 +782,108 @@ test("the classic lineup races up the PACBF hill and the ICECR/WATAF grids witho
 });
 
 const clampTrackScale = (value: number) => Math.min(1.5, Math.max(0.5, value));
+
+/** One directed scene wall from (x, z) along (dirX, dirZ); its normal (-dirZ, dirX) points into the permitted side. */
+function wallRoot(x: number, z: number, dirX: number, dirZ: number, length: number): SceneRoot {
+  const raw = Buffer.alloc(28);
+  raw.writeFloatLE(x, 4);
+  raw.writeFloatLE(z, 8);
+  raw.writeFloatLE(dirX, 12);
+  raw.writeFloatLE(dirZ, 16);
+  raw.writeFloatLE(length, 20);
+  return {
+    shapeId: 1, meshSlotId: 0, mode: 0, transforms: [], boundaries: [raw], modeBoundaries: [],
+    points: new Float32Array(), references: [], secondaryRecords: [], cameras: [], modePairs: [],
+    lodValues: new Float32Array(), declaredInlineChildren: 0, declaredChildPairs: 0, preMeshWords: new Uint32Array(),
+    controlWords: [0, 0], meshPairs: [], children: { kind: "inline", nodes: [] },
+  };
+}
+
+/** The multi-maneuver input script of the golden runs, per 60 Hz frame. */
+function goldenInput(frame: number): DrivingInput {
+  return {
+    ...idle,
+    throttle: frame < 30 ? 0 : frame < 210 ? 1 : frame < 270 ? 0 : frame < 480 ? 1 : frame < 540 ? 0.5
+      : frame < 600 ? 0 : 1,
+    brake: frame < 30 ? 1 : frame >= 210 && frame < 270 ? 0.9 : frame >= 540 && frame < 600 ? 1 : 0,
+    steer: frame >= 300 && frame < 480 ? 0.6 : frame >= 480 && frame < 540 ? -1 : frame >= 600 ? 0.3 : 0,
+    boost: frame >= 330 && frame < 336,
+    handbrake: frame >= 500 && frame < 516,
+    gearUpPressed: frame === 620,
+  };
+}
+
+// Recorded at the commit before the race loop's allocation cuts (#138). The rewritten integrator, contact, tyre and
+// collision paths must evaluate the same floating-point operations in the same order, so these never change unless
+// the physics deliberately does.
+const SYNTHETIC_GOLDEN = goldenFor({
+  "12.4": ["0b68f474c30ca64f", "60997eba7ef8e964", "3acae6ef3b4607ed", "bb76ed71dd7c916b", "f5a784ebb2fbf1d7", "0188994733ea4ca4"],
+  "13.6": ["52b46b9cf4183d78", "a24cdfaf46118a41", "64045d57ba08e9ac", "98a71103e0e0f425", "8f1f92e2dbe34eac", "d8a5db5511535655"],
+});
+const ENGAF_GOLDEN = goldenFor({
+  "12.4": ["11273596a8174e10", "ae41a75d00320fd7", "f7518767c4602ecb", "7d920b9e706e63f3", "861670a41f1ca6e5", "1ea34e36217ec2a4"],
+  "13.6": ["9f50b7438a98ddab", "59edeb8c060e2804", "87108742952590bd", "0eca061f6ced137d", "d25253dc182903ea", "76d2821bdc0fccbf"],
+});
+
+test("golden: two synthetic cars launch uphill, collide, brake, steer into walls, boost and reverse bit-identically", { skip: SYNTHETIC_GOLDEN.skip }, () => {
+  // A 4% uphill plane between two directed walls 16 m apart, so launches use the hill-start aid.
+  const slope = 0.04;
+  const ground = mesh([[-120, -150 * slope, -150], [-120, 800 * slope, 800], [120, 800 * slope, 800], [120, -150 * slope, -150]],
+    [0, 1, 2, 0, 2, 3]);
+  const scene: SceneDatabase = {
+    version: 18, header: new Uint32Array(), roots: [wallRoot(8, -100, 0, 1, 800), wallRoot(-8, 700, 0, -1, 800)],
+    animationGroups: [], boundaryGroups: [], namedRecords: [],
+  };
+  const track = new TrackSpatial(ground, scene, openLine);
+  const turbo: ResolvedCarConfig = {
+    ...baseConfig,
+    engine: { ...baseConfig.engine, fields: { ...baseConfig.engine.fields, ASPIRATION_TYPE: "TURBO", MAX_TURBO_PRESSURE: 1.2, NUMBER_OF_TURBOS: 1, ROUGHNESS: 0.3 } },
+    gearbox: { ...baseConfig.gearbox, fields: { ...baseConfig.gearbox.fields, DIFF_TYPE: "TORSEN", ANTI_WHEELSPIN: 1, ANTI_WHEELSKID: 1 } },
+    setup: { ...baseConfig.setup, fields: { ANTI_ROLLBAR_STIFFNESS: [8000, 6000], ANTI_DIVE_STIFFNESS: [3000, 3000], RELAXATION_LENGTH: 0.5 } },
+  };
+  const a = new VehiclePhysics(turbo, track, { position: [0, 0, 0] });
+  const b = new VehiclePhysics(baseConfig, track, { position: [0.5, 24 * slope, 24], yaw: 0.1 });
+  const hash = new GoldenHash();
+  const checkpoints: string[] = [];
+  let substeps = 0, wallHits = 0, carHits = 0, boosted = 0;
+  for (let frame = 0; frame < 720; frame++) {
+    const before = a.state.boostCharges;
+    a.step(1 / 60, goldenInput(frame));
+    b.step(1 / 60, { ...idle, handbrake: frame < 400, throttle: frame >= 400 ? 0.7 : 0, steer: frame >= 400 ? -0.4 : 0 });
+    if (a.state.lastImpactImpulse > 0 || b.state.lastImpactImpulse > 0) wallHits++;
+    if (a.collideWith(b) > 0) carHits++;
+    if (a.state.boostCharges < before) boosted++;
+    substeps += 2;
+    hash.add(a.state).add(b.state);
+    if (frame % 120 === 119) checkpoints.push(hash.digest());
+  }
+  assert.ok(substeps >= 1200);
+  assert.ok(wallHits > 0 && carHits > 0 && boosted === 1, `walls ${wallHits}, cars ${carHits}, boosts ${boosted}`);
+  assert.deepEqual(checkpoints, SYNTHETIC_GOLDEN.golden);
+});
+
+test("golden: an installed car runs the multi-maneuver script on ENGAF bit-identically", { skip: !fs.existsSync(demo) || ENGAF_GOLDEN.skip }, async () => {
+  const ascii = (file: string) => fs.readFileSync(path.join(demo, "DATA/ASCII", file), "utf8");
+  const vfs = await NodeVfs.open(demo);
+  const dir = "3ddata/tracks/engaf";
+  const [binInfo, sceneData, meshes, vertices, db] = await Promise.all([
+    vfs.readUnpacked(`${dir}/bininfo.bin`), vfs.readUnpacked(`${dir}/3dobjdb.bin`),
+    vfs.readUnpacked(`${dir}/3dobjs.xbx`), vfs.readUnpacked(`${dir}/3dobjsp.xbx`),
+    loadVehicleDatabases({ readText: async file => fs.readFileSync(path.join(demo, file), "utf8") }),
+  ]);
+  const route = parseRacingLine(ascii("TRACKS/ENGAF.DAT"));
+  const track = new TrackSpatial(parseXbx(meshes, vertices), parse3dObjDb(sceneData, parseBinInfo(binInfo)), route, {
+    surfaces: parseSurfaceDatabase(ascii("SURFACE.DAT")),
+    defaultSurfaceName: parseTrackDatabase(ascii("TRACKS.DAT")).get("engaf")!.DEFAULT_TRACK_SURFACE,
+  });
+  const [x, , z] = route.points[0]!.position;
+  const car = new VehiclePhysics(resolveCarConfig(db, "focus_svt"), track);
+  car.resetToTrack(track.queryProgress(x, z));
+  const hash = new GoldenHash();
+  const checkpoints: string[] = [];
+  for (let frame = 0; frame < 720; frame++) {
+    hash.add(car.step(1 / 60, goldenInput(frame)));
+    if (frame % 120 === 119) checkpoints.push(hash.digest());
+  }
+  assert.deepEqual(checkpoints, ENGAF_GOLDEN.golden);
+});
