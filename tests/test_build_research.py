@@ -36,14 +36,15 @@ COUNTS = {"cars": 3, "engines": 7, "gearboxes": 3, "compared_gearboxes": 3, "com
           "questions": 3}
 
 
-# Three cars whose references resolve against the engines, gearboxes and tyres below; cars.html shows them, and the
-# analysis bundle packages cars.json. COUPE names a record of each kind another car names too, so the entrance
+# Three cars whose references resolve against the engines, gearboxes, tyres and brakes below; cars.html shows them,
+# and the analysis bundle packages cars.json. COUPE names a record of each kind another car names too, so the entrance
 # page's #car-shared-records answer has records to show: it traces the engine BASE, which ROADSTER also names.
 CARS = """:CAR_TYPE ROADSTER
 :CAR_ENGINE_TYPE BASE
 :CAR_GEARBOX_TYPE ROAD
 :CAR_FRONT_TYRE_TYPE ROOT
 :CAR_BACK_TYRE_TYPE MID
+:CAR_BRAKE_TYPE ROAD
 :CAR_PERFORMANCE AGILITY 0.5
 :CAR_PERFORMANCE SPEED 0.2
 :CAR_TYPE RALLY_CAR
@@ -51,17 +52,20 @@ CARS = """:CAR_TYPE ROADSTER
 :CAR_GEARBOX_TYPE RALLY
 :CAR_FRONT_TYRE_TYPE CHILD
 :CAR_BACK_TYRE_TYPE CHILD
+:CAR_BRAKE_TYPE TRACK
 :VALID_LIVERY DEFAULT RALLYD
 :CAR_TYPE COUPE
 :CAR_ENGINE_TYPE BASE
 :CAR_GEARBOX_TYPE RALLY
 :CAR_FRONT_TYRE_TYPE CHILD
 :CAR_BACK_TYRE_TYPE MID
+:CAR_BRAKE_TYPE road
 :END
 """
 
 
-# Two brakes. No page reads them; the analysis bundle packages brakes.json.
+# Two brakes, which the cars name (COUPE in lower case, as the brake lookup compares). No page shows them; the cars page
+# checks the cars' brake references against them and the analysis bundle packages brakes.json.
 BRAKES = """:TYPE ROAD
 :BRAKE_SPEED 5.0
 :BRAKE_RADIUS 0.24 0.24
@@ -380,14 +384,14 @@ class BuildTests(ResearchTestCase):
         self.assertIn("The 3 cars in DATA/ASCII/CARS/CARDATA.DAT name 2 engines, 2 gearboxes, 2 front tyres and 2 back "
                       "tyres.", text)
         self.assertIn("Traced example: BASE", text)
-        self.assertIn("ROADSTER names it on line 2 : :CAR_ENGINE_TYPE BASE , and COUPE on line 15 :", text)
-        self.assertIn(":CAR_PERFORMANCE AGILITY 0.5 ( line 6 ) none", text)
+        self.assertIn("ROADSTER names it on line 2 : :CAR_ENGINE_TYPE BASE , and COUPE on line 17 :", text)
+        self.assertIn(":CAR_PERFORMANCE AGILITY 0.5 ( line 7 ) none", text)
         # Every link names a page and id the build wrote: verify_research() checked them, and these are the ones the
         # answer must carry.
         links = set(re.findall(r'href="([^"#]+)#([^"]+)"', answer))
         self.assertEqual({page for page, _ in links}, {"cars.html", "engines.html", "gearboxes.html", "tyres.html",
                                                        "routines.html"})
-        for link in (("cars.html", "car-ROADSTER-line-2"), ("cars.html", "car-COUPE-line-15"),
+        for link in (("cars.html", "car-ROADSTER-line-2"), ("cars.html", "car-COUPE-line-17"),
                      ("cars.html", "car-store-CAR_ENGINE_TYPE"), ("routines.html", "site-00520ece"),
                      ("engines.html", "engine-BASE"), ("engines.html", "engine-BASE-used-by"),
                      ("gearboxes.html", "gearbox-RALLY-used-by"), ("tyres.html", "tyre-MID-used-by")):
@@ -446,7 +450,7 @@ class BuildTests(ResearchTestCase):
                      "evidence/selected/field-evidence.json", *ASM):
             self.assertIn(f'href="{href}"', routines)
         self.assertEqual(routines.count('<section class="routine"'), 25)
-        self.assertEqual(routines.count('<tr class="site"'), 638)
+        self.assertEqual(routines.count('<tr class="site"'), 662)
         self.assertIn('<a href="index.html">Explore findings</a>', routines)
         # Each routine's anchor is a real id: verify_research() accepts a deep link to it from another page.
         index = self.output / INDEX_PAGE

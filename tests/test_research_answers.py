@@ -14,7 +14,7 @@ import car_page
 from dossier_common import routine_labels
 import research_answers
 from text_database import (BYTE_CHECKED, CAR_REFERENCE_STORES, DECLARED, REPO_ROOT, SCALAR_COPY_CALL, ZERO_FILLED,
-                           car_usage, load_known_tags, parse, parse_cars, resolve_car_references)
+                           car_usage, load_known_tags, parse, parse_brakes, parse_cars, resolve_car_references)
 
 from test_record_dossier import TAGS, engines_json as dossier_engines_json, gearboxes_json, with_engine_fields
 from test_tyre_dossier import TYRES, tyres_json
@@ -399,13 +399,20 @@ CARS = """:CAR_TYPE ALPHA
 :CAR_FRONT_TYRE_TYPE CHILD
 :CAR_BACK_TYRE_TYPE MID
 :CAR_PERFORMANCE AGILITY 0.7
+:CAR_BRAKE_TYPE DISC
 :CAR_TYPE GAMMA
 :CAR_ENGINE_TYPE LONER
 :CAR_GEARBOX_TYPE ROAD_OLD
 :CAR_FRONT_TYRE_TYPE ROOT
 :CAR_BACK_TYRE_TYPE CHILD
+:CAR_BRAKE_TYPE DRUM
 :END
 """
+# The brakes the cars name. ALPHA and BETA share DISC, but the answers compare only the paged references, so no brake
+# is counted or shown.
+BRAKES = parse_brakes(b"".join(b":TYPE %s\n:BRAKE_SPEED 5.0\n:BRAKE_RADIUS 0.24 0.24\n:BRAKE_MAX_FORCE 400.0 6000.0\n"
+                               b":ADDITIONAL_BRAKING 11000.0\n" % name for name in (b"DISC", b"DRUM")) + b":END\n",
+                      KNOWN_TAGS)
 
 
 def cars_json(text=CARS, bases=CAR_BASES):
@@ -413,7 +420,7 @@ def cars_json(text=CARS, bases=CAR_BASES):
     data = text.encode("ascii")
     records = parse_cars(text, KNOWN_TAGS)
     targets = {"engines": dossier_engines_json()["records"], "gearboxes": gearboxes_json()["records"],
-               "tyres": tyres_json()["records"]}
+               "tyres": tyres_json()["records"], "brakes": BRAKES}
     cars = {"source": "DATA/ASCII/CARS/CARDATA.DAT", "sha256": hashlib.sha256(data).hexdigest(), "records": records,
             "references": resolve_car_references(records, targets, bases)}
     return cars, car_page.check_cars(cars, data)
@@ -434,6 +441,7 @@ class CarSharingSelectionTests(unittest.TestCase):
     def test_counts_come_from_the_reverse_index(self):
         cars, _ = cars_json()
         counts = research_answers.sharing_counts(cars, car_usage(cars["references"]))
+        # The brake DISC, which ALPHA and BETA share, is not counted: no page shows brakes yet.
         self.assertEqual(counts, {"CAR_ENGINE_TYPE": (2, 1, 2), "CAR_FRONT_TYRE_TYPE": (3, 0, 0),
                                   "CAR_GEARBOX_TYPE": (2, 1, 2), "CAR_BACK_TYRE_TYPE": (2, 1, 2)})
 
@@ -619,7 +627,7 @@ def roots_data(text=CARS, tyre_text=TYRES, bases=CAR_BASES):
     tyres = tyres_json(tyre_text)
     records = parse_cars(text, KNOWN_TAGS)
     targets = {"engines": dossier_engines_json()["records"], "gearboxes": gearboxes_json()["records"],
-               "tyres": tyres["records"]}
+               "tyres": tyres["records"], "brakes": BRAKES}
     cars = {"source": "DATA/ASCII/CARS/CARDATA.DAT", "sha256": hashlib.sha256(text.encode()).hexdigest(),
             "records": records, "references": resolve_car_references(records, targets, bases)}
     return cars, tyres

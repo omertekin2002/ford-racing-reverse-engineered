@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import record_compare
 import record_dossier
 from text_database import (BYTE_CHECKED, CAR_REFERENCE_STORES, DECLARED, REPO_ROOT, car_reference_targets, car_usage,
-                           check_car_usage, load_known_tags, parse_cars, resolve_car_references)
+                           check_car_usage, load_known_tags, parse_brakes, parse_cars, resolve_car_references)
 import tyre_dossier
 
 from test_record_compare import CompareTestCase
@@ -22,25 +22,30 @@ BASES = {tag: BYTE_CHECKED for tag in CAR_REFERENCE_STORES}
 CHECKED = BYTE_CHECKED.replace("'", "&#x27;")
 # ALPHA names its engine in lower case, which resolves to CHILD, and both its tyres MID; BETA's front tyre is CHILD and
 # its back tyre MID. No car names the engine BASE, which CHILD inherits, or the tyre ROOT, which MID inherits, or the
-# gearbox ROAD_OLD.
+# gearbox ROAD_OLD. Both name the brake ROAD, which no page shows: the record pages only read their own database's
+# entry of the index.
 CARS = """:CAR_TYPE ALPHA
 :CAR_ENGINE_TYPE child
 :CAR_GEARBOX_TYPE TRACK
 :CAR_FRONT_TYRE_TYPE MID
 :CAR_BACK_TYRE_TYPE MID
+:CAR_BRAKE_TYPE ROAD
 :CAR_TYPE BETA
 :CAR_ENGINE_TYPE CHILD
 :CAR_GEARBOX_TYPE TRACK
 :CAR_FRONT_TYRE_TYPE CHILD
 :CAR_BACK_TYRE_TYPE MID
+:CAR_BRAKE_TYPE road
 :END
 """
+BRAKES = parse_brakes(b":TYPE ROAD\n:BRAKE_SPEED 5.0\n:BRAKE_RADIUS 0.24 0.24\n:BRAKE_MAX_FORCE 400.0 6000.0\n"
+                      b":ADDITIONAL_BRAKING 11000.0\n:END\n", KNOWN_TAGS)
 
 
 def references(bases=BASES, engines=None, gearboxes=None, tyres=None):
-    """The cars' references, resolved against the dossier tests' engines, gearboxes and tyres."""
+    """The cars' references, resolved against the dossier tests' engines, gearboxes and tyres, and BRAKES."""
     targets = {"engines": (engines or engines_json())["records"], "gearboxes": (gearboxes or gearboxes_json())["records"],
-               "tyres": (tyres or tyres_json())["records"]}
+               "tyres": (tyres or tyres_json())["records"], "brakes": BRAKES}
     return resolve_car_references(parse_cars(CARS, KNOWN_TAGS), targets, bases)
 
 
@@ -66,7 +71,8 @@ class CarUsageTests(unittest.TestCase):
             # A car whose front and back tyre are one record is listed once per tag.
             "tyres": {"MID": [("ALPHA", "CAR_FRONT_TYRE_TYPE", BYTE_CHECKED), ("ALPHA", "CAR_BACK_TYRE_TYPE", BYTE_CHECKED),
                               ("BETA", "CAR_BACK_TYRE_TYPE", BYTE_CHECKED)],
-                      "CHILD": [("BETA", "CAR_FRONT_TYRE_TYPE", BYTE_CHECKED)]}})
+                      "CHILD": [("BETA", "CAR_FRONT_TYRE_TYPE", BYTE_CHECKED)]},
+            "brakes": {"ROAD": [("ALPHA", "CAR_BRAKE_TYPE", BYTE_CHECKED), ("BETA", "CAR_BRAKE_TYPE", BYTE_CHECKED)]}})
 
     def test_index_agrees_with_the_forward_references(self):
         forward = references()

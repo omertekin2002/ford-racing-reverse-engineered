@@ -215,9 +215,10 @@ basis ([details](docs/analysis.md#engine-inheritance)). The meaning of the sound
 table's first fifteen words is unknown.
 `cars.json` lists the 55 cars, keeping each repeated `:CAR_PERFORMANCE` and
 `:VALID_LIVERY` line. Under `references` it gives the engine, gearbox, front
-tyre and back tyre record each car names. The car loader resolves all four
+tyre, back tyre and brake record each car names. The car loader resolves all five
 through lookups whose dispatch, name compare and stores are byte-checked
-([details](docs/analysis.md#new-finding-car-references)).
+([details](docs/analysis.md#new-finding-car-references)); the pages do not show
+the brake links yet.
 `brakes.json` lists the 12 brakes with each declaration as written. Each brake
 tag's dispatch compare, float reads and stores, and the `INHERIT_TYPE` copy at
 `0x005209d0`, are byte-checked and mapped to `Fr3BrakeRecord`; the parser

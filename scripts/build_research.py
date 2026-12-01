@@ -190,12 +190,14 @@ def build(game_dir=DEFAULT_GAME, output=DEFAULT_OUTPUT, analysis=ANALYSIS, revis
             work = Path(work)
             evidence_path = analysis / ROUTINE_EVIDENCE["evidence"]
             bases = car_reference_bases(load_json(evidence_path, "Field evidence"), load_tag_ids(analysis / "tags.json"))
-            # No page reads brakes.json yet, so BRAKDATA.DAT is not parsed here.
+            # No page shows brakes yet; car_page.build() reads brakes.json only to check cars.json's CAR_BRAKE_TYPE
+            # references.
             write_databases(game_dir, work, load_known_tags(analysis / "tags.json"),
-                            ("engines", "gearboxes", "tyres", "cars"), bases=bases)
+                            ("engines", "gearboxes", "tyres", "brakes", "cars"), bases=bases)
             counts = {"cars": car_page.build(work / "cars.json", work / "engines.json", work / "gearboxes.json",
-                                             work / "tyres.json", game_dir, pe_path, staging / car_page.PAGE,
-                                             revision, hrefs=routine_hrefs, entrance=True, evidence_path=evidence_path,
+                                             work / "tyres.json", work / "brakes.json", game_dir, pe_path,
+                                             staging / car_page.PAGE, revision, hrefs=routine_hrefs, entrance=True,
+                                             evidence_path=evidence_path,
                                              tags_path=analysis / "tags.json", selected=analysis / "selected",
                                              manifest_path=analysis / GAME_MANIFEST)}
             # car_page.build() has accepted cars.json's references; the engine, gearbox, tyre and compare pages show
