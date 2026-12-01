@@ -606,22 +606,29 @@ function matrixHandedness(m: Mat4): number {
     + c * (m[1]! * m[6]! - m[5]! * m[2]!);
 }
 
-function frustumPlanes(matrix: Mat4): Rgba[] {
-  const planes: Rgba[] = [];
+type Plane = [number, number, number, number];
+
+/** The six clip planes of a view-projection matrix, written into `out` (six reused planes). */
+function frustumPlanes(matrix: Mat4, out: Plane[]): Plane[] {
   // Clip-space limits are -w <= x, y, z <= w.
   for (let axis = 0; axis < 3; axis++) {
-    for (const sign of [1, -1]) {
-      planes.push([
-        matrix[3]! + sign * matrix[axis]!, matrix[7]! + sign * matrix[axis + 4]!,
-        matrix[11]! + sign * matrix[axis + 8]!, matrix[15]! + sign * matrix[axis + 12]!,
-      ]);
+    for (let side = 0; side < 2; side++) {
+      const sign = side === 0 ? 1 : -1;
+      const plane = out[axis * 2 + side] ??= [0, 0, 0, 0];
+      plane[0] = matrix[3]! + sign * matrix[axis]!;
+      plane[1] = matrix[7]! + sign * matrix[axis + 4]!;
+      plane[2] = matrix[11]! + sign * matrix[axis + 8]!;
+      plane[3] = matrix[15]! + sign * matrix[axis + 12]!;
     }
   }
-  return planes;
+  out.length = 6;
+  return out;
 }
 
 function outsideFrustum(planes: readonly Rgba[], world: Mat4, center: Vec3, halfExtent: Vec3): boolean {
-  for (const [x, y, z, w] of planes) {
+  for (let i = 0; i < planes.length; i++) {
+    const plane = planes[i]!;
+    const x = plane[0], y = plane[1], z = plane[2], w = plane[3];
     const distance = x * center[0] + y * center[1] + z * center[2] + w;
     const radius = Math.abs(x * world[0]! + y * world[1]! + z * world[2]!) * halfExtent[0]
       + Math.abs(x * world[4]! + y * world[5]! + z * world[6]!) * halfExtent[1]
@@ -640,6 +647,26 @@ const SUN: Rgb = [-0.46, 0.74, -0.49];
 const WHITE_RGB: Rgb = [1, 1, 1];
 const BLACK: Rgb = [0, 0, 0];
 const BASE_TRANSFORM = identity();
+const BRAKE_LIGHT_EMISSIVE: Rgb = [1.1, 0.15, 0.07];
+const LAMP_EMISSIVE: Rgb = [0.85, 0.81, 0.65];
+
+/** A car node name parsed as a light switch (`HEADLIGHTS_ON`), with the name of its opposite state. */
+interface LightNode {
+  kind: string;
+  on: boolean;
+  opposite: string;
+}
+/** Parsed light names by node name (null: not a light), so a frame runs no regex match per car node. */
+const lightNodes = new Map<string, LightNode | null>();
+function lightNode(name: string): LightNode | null {
+  let light = lightNodes.get(name);
+  if (light === undefined) {
+    const match = LIGHTS.exec(name);
+    light = match ? { kind: match[1]!, on: match[2] === "ON", opposite: `${match[1]}_${match[2] === "ON" ? "OFF" : "ON"}` } : null;
+    lightNodes.set(name, light);
+  }
+  return light;
+}
 
 const MESH_UNIFORMS = [
   "model", "view", "projection", "normalMatrix", "projectShadow", "groundY", "baseTexture", "detailTexture",
@@ -655,6 +682,64 @@ interface SceneDraw {
   car?: CarInstance;
   emissive: Rgb;
   depth: number;
+}
+
+/**
+ * Per-frame buffers `drawFrame` reuses: the draw records, the pass lists, the node matrices of cars and nodes with
+ * overrides, and the collect bookkeeping. Each is valid for one frame; `drawFrame` resets them at its start and drops
+ * the draw records' references when it ends.
+ */
+class FrameScratch {
+  readonly draws: SceneDraw[] = [];
+  drawCount = 0;
+  readonly opaque: SceneDraw[] = [];
+  readonly alpha: SceneDraw[] = [];
+  readonly shadow: SceneDraw[] = [];
+  private readonly matrices: Mat4[] = [];
+  private matrixCount = 0;
+  readonly planes: Plane[] = [];
+  readonly transforms: (Mat4 | undefined)[] = [];
+  readonly emissions: Rgb[] = [];
+  readonly steered: boolean[] = [];
+  readonly wheel = new Float32Array(16);
+  readonly normal = new Float32Array(9);
+  readonly shadowModel = new Float32Array(16);
+  readonly shadowCenter: Vec3 = [0, 0, 0];
+  readonly shadowFootprint: Vec3 = [0, 0, 0];
+
+  begin(): void {
+    this.drawCount = this.matrixCount = 0;
+    this.opaque.length = this.alpha.length = this.shadow.length = 0;
+  }
+
+  /** A node matrix distinct from every other one handed out this frame (draws compare transforms by identity). */
+  matrix(): Mat4 {
+    return this.matrices[this.matrixCount++] ??= new Float32Array(16);
+  }
+
+  draw(model: CompiledModel, batch: SceneDraw["batch"], transform: Mat4, car: CarInstance | undefined, depth: number,
+    emissive: Rgb): SceneDraw {
+    const draw = this.draws[this.drawCount++] ??= { model, batch, transform, car, depth, emissive };
+    draw.model = model;
+    draw.batch = batch;
+    draw.transform = transform;
+    draw.car = car;
+    draw.depth = depth;
+    draw.emissive = emissive;
+    return draw;
+  }
+
+  /** Drop references from the draw records so they cannot keep a disposed model or a stale car alive. */
+  end(): void {
+    for (let i = 0; i < this.drawCount; i++) {
+      const draw = this.draws[i]!;
+      draw.car = undefined;
+      (draw as { model: CompiledModel | null }).model = null;
+      (draw as { batch: SceneDraw["batch"] | null }).batch = null;
+    }
+    this.opaque.length = this.alpha.length = this.shadow.length = 0;
+    this.transforms.length = this.emissions.length = this.steered.length = 0;
+  }
 }
 
 /** Per-program uniform values set by the current frame's draws, to skip unchanged ones. */
@@ -718,6 +803,7 @@ export class SceneRenderer {
   private readonly models = new Set<CompiledModel>();
   private disposed = false;
   private state: DrawState = { vao: null, frontFace: 0, textures: [], uniforms: new Map() };
+  private readonly frame = new FrameScratch();
 
   constructor(private readonly context: GlContext) {
     const owned: WebGLProgram[] = [];
@@ -813,15 +899,14 @@ export class SceneRenderer {
     this.context.release(this.emptyVao);
   }
 
-  private collect(
-    instance: ModelInstance, view: Mat4, planes: readonly Rgba[], draws: SceneDraw[], car?: CarInstance,
-  ): void {
+  private collect(instance: ModelInstance, view: Mat4, planes: readonly Rgba[], car?: CarInstance): void {
     const { model } = instance;
     if (model.isDisposed) return;
+    const frame = this.frame;
     const { nodes, batches, subObjects } = model.geometry;
-    const transforms: (Mat4 | undefined)[] = [];
-    const emissions: Rgb[] = [];
-    const steered: boolean[] = [];
+    // Indexed by node id; emptied per instance.
+    const { transforms, emissions, steered } = frame;
+    transforms.length = emissions.length = steered.length = 0;
     const moving = Math.abs(car?.wheelSpeed ?? 0) >= (car?.wheelMovingThreshold ?? 12);
     const hasWheelAlternative = subObjects.has("WHEEL_STATIC") && subObjects.has("WHEEL_MOVING");
     const rootMatrix = instance.transform ?? BASE_TRANSFORM;
@@ -838,24 +923,23 @@ export class SceneRenderer {
         const name = node.name;
         if (hasWheelAlternative && (name === "WHEEL_STATIC" && moving || name === "WHEEL_MOVING" && !moving)) continue;
         if (EXHAUST.test(name) && !car.exhaust) continue;
-        const light = LIGHTS.exec(name);
+        const light = lightNode(name);
         if (light) {
-          const enabled = light[1] === "HEADLIGHTS" ? car.headlights : light[1] === "BRAKE_LIGHTS" ? car.braking : car.reversing;
-          const on = light[2] === "ON";
-          const opposite = `${light[1]}_${on ? "OFF" : "ON"}`;
-          if (Boolean(enabled) !== on && subObjects.has(opposite)) continue;
-          if (on && enabled) emissive = light[1] === "BRAKE_LIGHTS" ? [1.1, 0.15, 0.07] : [0.85, 0.81, 0.65];
+          const enabled = light.kind === "HEADLIGHTS" ? car.headlights : light.kind === "BRAKE_LIGHTS" ? car.braking : car.reversing;
+          const on = light.on;
+          if (Boolean(enabled) !== on && subObjects.has(light.opposite)) continue;
+          if (on && enabled) emissive = light.kind === "BRAKE_LIGHTS" ? BRAKE_LIGHT_EMISSIVE : LAMP_EMISSIVE;
         }
         if (WHEEL.test(name) || HUB.test(name)) {
           const spin = WHEEL.test(name) ? car.wheelSpin ?? 0 : 0;
           const steer = !parentSteered && name.includes("_FRONT_") ? car.steeringAngle ?? 0 : 0;
-          if (spin || steer) local = multiply(local, fromEulerYXZ(steer, spin, 0));
+          if (spin || steer) local = multiply(local, fromEulerYXZ(steer, spin, 0, frame.wheel), frame.matrix());
           parentSteered ||= steer !== 0;
         }
       }
       const override = instance.nodeTransforms?.get(node.id);
-      if (override) local = multiply(local, override);
-      transforms[node.id] = useStaticPoses ? node.worldTransform : multiply(parent, local);
+      if (override) local = multiply(local, override, frame.matrix());
+      transforms[node.id] = useStaticPoses ? node.worldTransform : multiply(parent, local, frame.matrix());
       emissions[node.id] = emissive;
       steered[node.id] = parentSteered;
     }
@@ -864,7 +948,7 @@ export class SceneRenderer {
       for (const batch of merged.batches) {
         if (outsideFrustum(planes, BASE_TRANSFORM, batch.center, batch.halfExtent)) continue;
         const depth = view[2]! * batch.center[0] + view[6]! * batch.center[1] + view[10]! * batch.center[2] + view[14]!;
-        draws.push({ model, batch, transform: BASE_TRANSFORM, depth, emissive: BLACK });
+        frame.draw(model, batch, BASE_TRANSFORM, undefined, depth, BLACK);
       }
     }
     for (const batch of batches) {
@@ -874,7 +958,7 @@ export class SceneRenderer {
       transformPoint(transform, batch.center, center);
       if (batch.material.pass !== "shadow" && outsideFrustum(planes, transform, center, batch.halfExtent)) continue;
       const depth = view[2]! * center[0] + view[6]! * center[1] + view[10]! * center[2] + view[14]!;
-      draws.push({ model, batch, transform, car, depth, emissive: emissions[batch.nodeId] ?? BLACK });
+      frame.draw(model, batch, transform, car, depth, emissions[batch.nodeId] ?? BLACK);
     }
   }
 
@@ -908,15 +992,17 @@ export class SceneRenderer {
     const horizon = byteRgb("color" in fog ? fog.color : fog.colour);
     const skyColour = byteRgb(fog.skyColor ?? [81, 140, 202]);
     const sun = fog.sunDirection ?? SUN;
-    const draws: SceneDraw[] = [];
+    const frame = this.frame;
+    frame.begin();
     const world: readonly ModelInstance[] = !track ? [] : track instanceof CompiledModel ? [{ model: track }]
       : "model" in track ? [track] : track;
-    const planes = frustumPlanes(viewProjection);
-    for (const instance of world) this.collect(instance, view, planes, draws);
-    for (const car of cars) this.collect(car, view, planes, draws, car);
+    const planes = frustumPlanes(viewProjection, frame.planes);
+    for (const instance of world) this.collect(instance, view, planes);
+    for (const car of cars) this.collect(car, view, planes, car);
 
-    const sections = { opaque: [] as SceneDraw[], alpha: [] as SceneDraw[], shadow: [] as SceneDraw[] };
-    for (const draw of draws) {
+    const sections = frame;
+    for (let i = 0; i < frame.drawCount; i++) {
+      const draw = frame.draws[i]!;
       const pass = draw.batch.material.pass;
       sections[pass === "cutout" ? "opaque" : pass].push(draw);
     }
@@ -970,9 +1056,8 @@ export class SceneRenderer {
       gl.depthMask(false);
       gl.disable(gl.CULL_FACE);
       for (const draw of sections.shadow) this.drawMesh(draw, viewSign);
-      const casters = new Set(sections.shadow.map(draw => draw.car));
       for (const car of cars) {
-        if (!car.model.isDisposed && !casters.has(car)) this.drawContactShadow(car, viewProjection);
+        if (!car.model.isDisposed && !sections.shadow.some(draw => draw.car === car)) this.drawContactShadow(car, viewProjection);
       }
       this.state.vao = null;
 
@@ -994,6 +1079,7 @@ export class SceneRenderer {
       gl.viewport(previousViewport[0]!, previousViewport[1]!, previousViewport[2]!, previousViewport[3]!);
       gl.scissor(previousScissor[0]!, previousScissor[1]!, previousScissor[2]!, previousScissor[3]!);
       if (!scissorEnabled) gl.disable(gl.SCISSOR_TEST);
+      frame.end();
     }
   }
 
@@ -1006,7 +1092,8 @@ export class SceneRenderer {
     let set = state.uniforms.get(pipeline);
     let normal: Mat3 | null = null;
     if (set?.transform !== transform) {
-      normal = mat3NormalFromMat4(transform);
+      // Uploaded below before the next draw reuses the buffer.
+      normal = mat3NormalFromMat4(transform, this.frame.normal);
       if (!normal) return;
     }
     this.context.useProgram(pipeline.program);
@@ -1074,8 +1161,12 @@ export class SceneRenderer {
   private drawContactShadow(car: CarInstance, viewProjection: Mat4): void {
     const gl = this.context.gl;
     const { min, max } = car.model.bounds;
-    const model = multiply(car.transform ?? BASE_TRANSFORM, BASE_TRANSFORM);
-    const center = transformPoint(model, [(min[0] + max[0]) / 2, 0, (min[2] + max[2]) / 2]);
+    const model = multiply(car.transform ?? BASE_TRANSFORM, BASE_TRANSFORM, this.frame.shadowModel);
+    const footprint = this.frame.shadowFootprint;
+    footprint[0] = (min[0] + max[0]) / 2;
+    footprint[1] = 0;
+    footprint[2] = (min[2] + max[2]) / 2;
+    const center = transformPoint(model, footprint, this.frame.shadowCenter);
     const halfWidth = (max[0] - min[0]) * 0.64;
     const halfLength = (max[2] - min[2]) * 0.59;
     model[0] = model[0]! * halfWidth;
