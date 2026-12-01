@@ -11,8 +11,55 @@ export const cross = (a: Vector, b: Vector): Vec3 => [
   a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0],
 ];
 export function normalize(v: Vector, fallback: Vec3): Vec3 {
-  const length = Math.hypot(...v);
+  const length = Math.hypot(v[0], v[1], v[2]);
   return length > 1e-9 ? scale(v, 1 / length) : fallback;
+}
+
+// In-place forms of the helpers above for per-substep code that reuses its vectors. Each computes exactly the same
+// floating-point operations in the same order as its allocating twin, and `out` may alias any input.
+
+export function addInto(out: Vec3, a: Vector, b: Vector): Vec3 {
+  const x = a[0] + b[0], y = a[1] + b[1], z = a[2] + b[2];
+  out[0] = x;
+  out[1] = y;
+  out[2] = z;
+  return out;
+}
+
+export function subInto(out: Vec3, a: Vector, b: Vector): Vec3 {
+  const x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
+  out[0] = x;
+  out[1] = y;
+  out[2] = z;
+  return out;
+}
+
+export function scaleInto(out: Vec3, v: Vector, s: number): Vec3 {
+  out[0] = v[0] * s;
+  out[1] = v[1] * s;
+  out[2] = v[2] * s;
+  return out;
+}
+
+export function crossInto(out: Vec3, a: Vector, b: Vector): Vec3 {
+  const x = a[1] * b[2] - a[2] * b[1], y = a[2] * b[0] - a[0] * b[2], z = a[0] * b[1] - a[1] * b[0];
+  out[0] = x;
+  out[1] = y;
+  out[2] = z;
+  return out;
+}
+
+export function copyInto(out: Vec3, v: Vector): Vec3 {
+  out[0] = v[0];
+  out[1] = v[1];
+  out[2] = v[2];
+  return out;
+}
+
+/** `normalize(v, fallback)` written into `out`. */
+export function normalizeInto(out: Vec3, v: Vector, fallback: Vector): Vec3 {
+  const length = Math.hypot(v[0], v[1], v[2]);
+  return length > 1e-9 ? scaleInto(out, v, 1 / length) : copyInto(out, fallback);
 }
 
 export interface CollisionBody {
