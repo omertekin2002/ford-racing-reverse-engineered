@@ -34,7 +34,8 @@ const GC_EVENTS = { MinorGC: "minor", MajorGC: "major" };
 const USAGE = `Usage: npm --prefix engine run bench -- [options]
 
   --site <dir>          Built static site (default: artifacts/web)
-  --out <file>          Report path (default: artifacts/bench/frame-stats.json)
+  --out <file>          Report path (default: artifacts/bench/frame-stats.json); relative paths are
+                        resolved from the directory npm was run in
   --tracks <A,B,...>    Track ids to measure (default: ${DEFAULT_TRACKS.join(",")})
   --all                 Measure every installed track in the site's game manifest
   --warmup-frames <n>   Frames to run after the race starts before sampling (default: 120)
@@ -71,10 +72,12 @@ export function parseOptions(argv) {
   const sampleFrames = positiveInt(values["sample-frames"] ?? 300, "--sample-frames");
   // The engine keeps the most recent 600 frames; a longer window would silently drop the oldest.
   if (sampleFrames > 600) throw new Error("--sample-frames must be at most 600 (the engine's frame window)");
+  // `npm --prefix engine run bench` runs in engine/; resolve relative paths against the directory npm was run from.
+  const cwd = process.env.INIT_CWD ?? process.cwd();
   return {
     help: Boolean(values.help),
-    site: path.resolve(values.site ?? path.join(ROOT, "artifacts/web")),
-    out: path.resolve(values.out ?? path.join(ROOT, "artifacts/bench/frame-stats.json")),
+    site: path.resolve(cwd, values.site ?? path.join(ROOT, "artifacts/web")),
+    out: path.resolve(cwd, values.out ?? path.join(ROOT, "artifacts/bench/frame-stats.json")),
     tracks: values.all ? "all" : (values.tracks ?? DEFAULT_TRACKS.join(",")).split(",").map(t => t.trim()).filter(Boolean),
     warmupFrames: positiveInt(values["warmup-frames"] ?? 120, "--warmup-frames"),
     sampleFrames,
