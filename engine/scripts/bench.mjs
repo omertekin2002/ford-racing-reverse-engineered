@@ -3,7 +3,9 @@
 //
 // Serves a built site (scripts/build_web.py output) from 127.0.0.1, opens native.html in headless Chromium through
 // Playwright, and for each track launches a Quick Race, lets it run past the start, resets the engine's frame stats,
-// samples a fixed window of frames and records `window.__fr3.getFrameStats()`. Writes one JSON report.
+// samples a fixed window of frames and records `window.__fr3.getFrameStats()`. Over the same window it records, through
+// the Chrome DevTools Protocol, the JavaScript heap bytes allocated (including objects already collected), the
+// garbage-collection pauses and the top allocation sites. Writes one JSON report.
 //
 //   npm --prefix engine run bench                         # default track set
 //   npm --prefix engine run bench -- --tracks ENGAF,TMONZA
@@ -13,7 +15,7 @@
 // real-GPU numbers; draw-call, triangle and upload counts are the stable baseline.
 
 import { execFileSync } from "node:child_process";
-import { createReadStream } from "node:fs";
+import { createReadStream, readFileSync } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
@@ -22,6 +24,12 @@ import { parseArgs } from "node:util";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 export const DEFAULT_TRACKS = ["ENGAF", "DTOWN1F", "TMONZA", "ICEAF"];
+/** Mean bytes between heap samples. Each sample is scaled to an unbiased estimate of the bytes allocated. */
+export const ALLOCATION_SAMPLING_INTERVAL = 8192;
+/** Allocation sites listed per track. */
+export const TOP_ALLOCATION_SITES = 10;
+/** Trace events V8 emits on the renderer main thread for each young- and old-generation collection. */
+const GC_EVENTS = { MinorGC: "minor", MajorGC: "major" };
 
 const USAGE = `Usage: npm --prefix engine run bench -- [options]
 
@@ -127,6 +135,225 @@ function isGlMessage(text) {
   return /\bWebGL\b|GL_[A-Z_]+|GL ERROR|CONTEXT_LOST/i.test(text);
 }
 
+const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/**
+ * Decode a source map's `mappings` into, per generated line, segments sorted by generated column:
+ * [generatedColumn, sourceIndex, originalLine, originalColumn] (all 0-based).
+ */
+export function decodeSourceMapMappings(mappings) {
+  const values = new Map([...BASE64].map((char, index) => [char, index]));
+  const lines = [];
+  let sourceIndex = 0, originalLine = 0, originalColumn = 0;
+  for (const text of mappings.split(";")) {
+    const segments = [];
+    let generatedColumn = 0;
+    for (const segment of text.split(",")) {
+      if (!segment) continue;
+      const fields = [];
+      let value = 0, shift = 0;
+      for (const char of segment) {
+        const digit = values.get(char);
+        if (digit === undefined) throw new Error(`Invalid source map mapping character ${JSON.stringify(char)}`);
+        value += (digit & 31) << shift;
+        if (digit & 32) {
+          shift += 5;
+        } else {
+          fields.push(value & 1 ? -(value >>> 1) : value >>> 1);
+          value = shift = 0;
+        }
+      }
+      generatedColumn += fields[0];
+      if (fields.length < 4) continue;
+      sourceIndex += fields[1];
+      originalLine += fields[2];
+      originalColumn += fields[3];
+      segments.push([generatedColumn, sourceIndex, originalLine, originalColumn]);
+    }
+    lines.push(segments);
+  }
+  return lines;
+}
+
+/** Map a 0-based generated line/column to `{ source, line, column }` (1-based line and column), or null. */
+export function originalPosition(map, decoded, line, column) {
+  const segments = decoded[line];
+  if (!segments?.length || line < 0 || column < 0) return null;
+  let low = 0, high = segments.length - 1, found = -1;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    if (segments[middle][0] <= column) {
+      found = middle;
+      low = middle + 1;
+    } else {
+      high = middle - 1;
+    }
+  }
+  if (found < 0) return null;
+  const [, sourceIndex, originalLine, originalColumn] = segments[found];
+  return { source: map.sources[sourceIndex], line: originalLine + 1, column: originalColumn + 1 };
+}
+
+/**
+ * The engine bundle's source map, with `sources` made repository-relative (`engine/src/...`). The built site does
+ * not publish the map, so it is read from engine/dist when that bundle is the one the site serves. Returns null when
+ * no matching map exists; allocation sites then keep their bundle positions only.
+ */
+async function loadBundleSourceMap(site) {
+  const served = await readFile(path.join(site, "native/fr3-engine.js"));
+  for (const bundle of [path.join(site, "native/fr3-engine.js"), path.join(ROOT, "engine/dist/fr3-engine.js")]) {
+    try {
+      if (!served.equals(await readFile(bundle))) continue;
+      const map = JSON.parse(await readFile(`${bundle}.map`, "utf8"));
+      const sources = map.sources.map(source => path.relative(ROOT, path.resolve(path.dirname(bundle), source)).split(path.sep).join("/"));
+      return { map: { ...map, sources }, decoded: decodeSourceMapMappings(map.mappings) };
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+    }
+  }
+  return null;
+}
+
+function scriptPath(url) {
+  if (!url) return "";
+  try {
+    return new URL(url).pathname.replace(/^\//, "");
+  } catch {
+    return url;
+  }
+}
+
+/**
+ * Summarise a CDP `HeapProfiler.stopSampling` profile: total sampled bytes (V8 scales each sample to an unbiased
+ * estimate, so the sum estimates every byte allocated) and the top sites by bytes. A site is the allocating function
+ * and its source position. Allocations made inside a built-in (Array.prototype.map, push, spread, Math.hypot with
+ * spread arguments) are charged to the nearest calling script function, with the built-in named in `via`.
+ */
+export function summarizeHeapProfile(profile, { frames, top = TOP_ALLOCATION_SITES, sourceMap = null } = {}) {
+  const sites = new Map();
+  let total = 0;
+  const visit = (node, caller) => {
+    const frame = node.callFrame;
+    const own = frame.url ? { functionName: frame.functionName || "(anonymous)", url: frame.url, lineNumber: frame.lineNumber, columnNumber: frame.columnNumber } : null;
+    const site = own ?? caller;
+    if (node.selfSize > 0) {
+      total += node.selfSize;
+      const via = own ? null : frame.functionName || "(builtin)";
+      const key = site ? `${site.url}|${site.lineNumber}|${site.columnNumber}|${site.functionName}|${via ?? ""}`
+        : `|||${via ?? ""}`;
+      let entry = sites.get(key);
+      if (!entry) sites.set(key, entry = { site, via, bytes: 0 });
+      entry.bytes += node.selfSize;
+    }
+    for (const child of node.children ?? []) visit(child, site);
+  };
+  visit(profile.head, null);
+  const perFrame = bytes => (frames > 0 ? bytes / frames : null);
+  const topSites = [...sites.values()].sort((a, b) => b.bytes - a.bytes).slice(0, top).map(({ site, via, bytes }) => {
+    const original = site && sourceMap ? originalPosition(sourceMap.map, sourceMap.decoded, site.lineNumber, site.columnNumber) : null;
+    return {
+      functionName: site?.functionName ?? via ?? "(unknown)",
+      ...(via && site ? { via } : {}),
+      script: scriptPath(site?.url),
+      line: site && site.lineNumber >= 0 ? site.lineNumber + 1 : null,
+      column: site && site.columnNumber >= 0 ? site.columnNumber + 1 : null,
+      source: original ? `${original.source}:${original.line}` : null,
+      bytes: Math.round(bytes),
+      bytesPerFrame: perFrame(bytes) === null ? null : Math.round(perFrame(bytes)),
+      share: total > 0 ? Number((bytes / total).toFixed(4)) : 0,
+    };
+  });
+  return {
+    allocatedBytes: Math.round(total),
+    allocatedBytesPerFrame: perFrame(total) === null ? null : Math.round(perFrame(total)),
+    frames,
+    samplingIntervalBytes: ALLOCATION_SAMPLING_INTERVAL,
+    samples: profile.samples?.length ?? null,
+    topSites,
+  };
+}
+
+/** Count MinorGC/MajorGC trace events on the renderer main thread and total their wall time. */
+export function summarizeGcEvents(events, { frames } = {}) {
+  const mainThreads = new Set(events.filter(event => event.ph === "M" && event.name === "thread_name"
+    && event.args?.name === "CrRendererMain").map(event => `${event.pid}:${event.tid}`));
+  const result = { count: 0, minor: 0, major: 0, totalMs: 0 };
+  const open = new Map();
+  const record = (kind, microseconds) => {
+    result.count++;
+    result[kind]++;
+    result.totalMs += microseconds / 1000;
+  };
+  for (const event of [...events].sort((a, b) => a.ts - b.ts)) {
+    const kind = GC_EVENTS[event.name];
+    if (!kind || !mainThreads.has(`${event.pid}:${event.tid}`)) continue;
+    const thread = `${event.pid}:${event.tid}:${event.name}`;
+    if (event.ph === "X") record(kind, event.dur ?? 0);
+    else if (event.ph === "B") open.set(thread, event.ts);
+    else if (event.ph === "E" && open.has(thread)) {
+      record(kind, event.ts - open.get(thread));
+      open.delete(thread);
+    }
+  }
+  if (!mainThreads.size) throw new Error("The trace has no CrRendererMain thread, so GC events cannot be attributed");
+  return {
+    ...result,
+    totalMs: Number(result.totalMs.toFixed(3)),
+    msPerFrame: frames > 0 ? Number((result.totalMs / frames).toFixed(4)) : null,
+  };
+}
+
+/** The browser cannot measure allocation or GC: the whole run fails rather than report numbers without them. */
+class MemoryProfileError extends Error {}
+
+/**
+ * Start recording heap allocations (sampling, including objects the minor and major GCs already collected) and GC
+ * trace events for one page. `stop()` ends both; its `summarize(frames)` returns `{ allocation, gc }`.
+ */
+async function startMemoryProfile(page, sourceMap) {
+  const session = await page.context().newCDPSession(page);
+  const events = [];
+  try {
+    await session.send("HeapProfiler.enable");
+    await session.send("HeapProfiler.startSampling", {
+      samplingInterval: ALLOCATION_SAMPLING_INTERVAL,
+      includeObjectsCollectedByMinorGC: true,
+      includeObjectsCollectedByMajorGC: true,
+    });
+    session.on("Tracing.dataCollected", ({ value }) => {
+      for (const event of value) if (event.ph === "M" || GC_EVENTS[event.name]) events.push(event);
+    });
+    await session.send("Tracing.start", {
+      transferMode: "ReportEvents",
+      traceConfig: { recordMode: "recordContinuously", includedCategories: ["devtools.timeline", "v8", "__metadata"] },
+    });
+  } catch (error) {
+    await session.detach().catch(() => {});
+    throw new MemoryProfileError(`Chromium's DevTools Protocol could not start heap sampling or GC tracing: ${error.message}`);
+  }
+  return {
+    async stop() {
+      try {
+        const { profile } = await session.send("HeapProfiler.stopSampling");
+        if (!profile?.head) throw new Error("HeapProfiler.stopSampling returned no profile");
+        const complete = new Promise(resolve => session.once("Tracing.tracingComplete", resolve));
+        await session.send("Tracing.end");
+        await complete;
+        return {
+          summarize: frames => ({
+            allocation: summarizeHeapProfile(profile, { frames, sourceMap }),
+            gc: summarizeGcEvents(events, { frames }),
+          }),
+        };
+      } catch (error) {
+        throw new MemoryProfileError(`Chromium's DevTools Protocol could not finish the allocation and GC profile: ${error.message}`);
+      } finally {
+        await session.detach().catch(() => {});
+      }
+    },
+  };
+}
+
 /** Resolve after `frames` animation frames in the page. */
 const FRAMES = frames => new Promise(resolve => {
   let seen = 0;
@@ -134,7 +361,7 @@ const FRAMES = frames => new Promise(resolve => {
   requestAnimationFrame(step);
 });
 
-async function measureTrack(browser, base, trackId, options) {
+async function measureTrack(browser, base, trackId, options, sourceMap) {
   const errors = [];
   const context = await browser.newContext({ viewport: { width: options.width, height: options.height } });
   const page = await context.newPage();
@@ -165,6 +392,7 @@ async function measureTrack(browser, base, trackId, options) {
     const loadMs = Date.now() - started;
     await page.evaluate(FRAMES, options.warmupFrames);
     const before = await page.evaluate(() => window.__fr3.getSnapshot());
+    const memory = await startMemoryProfile(page, sourceMap);
     await page.evaluate(() => window.__fr3.resetFrameStats());
     const sampleStart = Date.now();
     let timer;
@@ -177,7 +405,11 @@ async function measureTrack(browser, base, trackId, options) {
       clearTimeout(timer);
     }
     const wallMs = Date.now() - sampleStart;
+    const profile = await memory.stop();
     const stats = await page.evaluate(() => window.__fr3.getFrameStats());
+    // The profile starts just before the frame-stats reset and stops just before this read, so the frames committed
+    // since the reset are the frames it covers.
+    const { allocation, gc } = profile.summarize(stats.totalFrames);
     const after = await page.evaluate(() => window.__fr3.getSnapshot());
     const canvas = await page.evaluate(() => {
       const element = document.getElementById("fr3-canvas");
@@ -191,9 +423,10 @@ async function measureTrack(browser, base, trackId, options) {
     }
     return {
       trackId: after.trackId, carId: after.carId, participants: after.participants, canvas, loadMs, wallMs,
-      phase: { atSampleStart: before.phase, atSampleEnd: after.phase }, frameStats: stats, errors,
+      phase: { atSampleStart: before.phase, atSampleEnd: after.phase }, frameStats: stats, allocation, gc, errors,
     };
   } catch (error) {
+    if (error instanceof MemoryProfileError) throw error;
     errors.push(`race: ${trackId} never reached the race: ${error.message.split("\n")[0]}`);
     return { trackId, errors };
   } finally {
@@ -252,16 +485,20 @@ async function main() {
     // string in the report says which was used.
     browser = await chromium.launch({ headless: true, args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"] });
     const gl = await rendererInfo(browser, base);
+    const sourceMap = await loadBundleSourceMap(options.site);
+    if (!sourceMap) process.stderr.write("[bench] no source map matches the site's engine bundle; allocation sites keep bundle positions\n");
     const results = [];
     for (const [index, trackId] of tracks.entries()) {
       process.stderr.write(`[bench] ${index + 1}/${tracks.length} ${trackId} ... `);
-      const result = await measureTrack(browser, base, trackId, options);
+      const result = await measureTrack(browser, base, trackId, options, sourceMap);
       results.push(result);
       const draws = result.frameStats?.counters.drawCalls.p50;
       const tris = result.frameStats?.counters.triangles.p50;
       const frame = result.frameStats?.timings.frameMs.p50;
+      const allocated = result.allocation?.allocatedBytesPerFrame;
       process.stderr.write(result.errors.length ? `FAILED\n  ${result.errors.join("\n  ")}\n`
-        : `${draws} draws, ${tris} triangles, ${frame?.toFixed(1)} ms/frame (p50)\n`);
+        : `${draws} draws, ${tris} triangles, ${frame?.toFixed(1)} ms/frame (p50), `
+          + `${(allocated / 1024).toFixed(0)} KiB allocated/frame, ${result.gc.count} GCs (${result.gc.totalMs.toFixed(1)} ms)\n`);
     }
     const report = {
       generatedUtc: new Date().toISOString(),
