@@ -56,6 +56,9 @@ SELECTED = REPO_ROOT / "analysis/selected"
 ROUTINE_FILES = {"load": ("load_brake_database.asm", BRAKE_LOADER_SPAN[0]),
                  "copy": ("copy_brake_record.asm", BRAKE_COPY["span"][0]),
                  "lookup": ("find_brake_record.asm", int(BRAKE_LOOKUP["routine"], 16))}
+# Like the cars page: the store table scrolls on its own and long hashes wrap, so a phone-width page does not scroll
+# sideways.
+WIDE_STYLE = ".wide { overflow-x: auto; }\ndd code { overflow-wrap: anywhere; }\n"
 SCOPE = ("Scope: values are shown exactly as declared in <code>BRAKDATA.DAT</code>, in line order. The meaning, units "
          "and physics of the values are not established, and nothing is computed from them. Brake inheritance "
          "(<code>:INHERIT_TYPE</code>) is not resolved here: a brake that declares it is labelled unresolved and no "
@@ -195,8 +198,8 @@ def store_section(records):
             f"<code>+ 0x14</code> to <code>+ 0x33</code> from the parent: every offset below, plus {copied_only}, "
             "which no tag stores. It stores no parent address. That path and copy are byte-checked. "
             f"{inherit_summary(records)}</p>"
-            "<table><tr><th>Tag</th><th>Offsets</th><th>Width</th><th>Field</th><th>Compare</th><th>Read</th>"
-            f'<th>Store</th></tr>{"".join(rows)}</table>')
+            '<div class="wide"><table><tr><th>Tag</th><th>Offsets</th><th>Width</th><th>Field</th><th>Compare</th>'
+            f'<th>Read</th><th>Store</th></tr>{"".join(rows)}</table></div>')
 
 
 def render(database, pe, revision, entrance=False, users=None):
@@ -207,7 +210,7 @@ def render(database, pe, revision, entrance=False, users=None):
     """
     records = database["records"]
     inherits = bool(inheriting(records))
-    parts = [page_start("Ford Racing 3 demo brake dossier", PAGE, STYLE + EXTRA_STYLE, entrance),
+    parts = [page_start("Ford Racing 3 demo brake dossier", PAGE, STYLE + EXTRA_STYLE + WIDE_STYLE, entrance),
              "<h1>Ford Racing 3 demo: brake dossier</h1><dl>",
              f'<dt>Executable</dt><dd><code>{e(pe.get("file", "fr3.exe"))}</code> SHA-256 <code>{e(pe["sha256"])}</code>, '
              f'PE timestamp {e(pe.get("timestamp_header_utc", "unknown"))}</dd>',
