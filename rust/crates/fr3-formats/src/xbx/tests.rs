@@ -416,4 +416,3 @@ fn borrowed_arrays_read_little_endian_words() {
     );
     assert!(U32s::default().is_empty());
 }
-
