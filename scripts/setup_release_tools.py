@@ -15,8 +15,8 @@ RUNTIMES = {
         "wine-11.0-amd64-wow64",
     ),
     "macos": (
-        "https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.0_1/wine-stable-11.0_1-osx64.tar.xz",
-        "wine-stable-11.0_1-osx64.tar.xz",
+        "https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.0_1/wine-stable-11.0_1-macos-x64.tar.xz",
+        "wine-stable-11.0_1-macos-x64.tar.xz",
         "b50dc50ec7f41d58b115a6b685d4d1315ba3c797bd3aa0f49213f2703cb82388",
         "macos/Wine Stable.app/Contents/Resources/wine",
     ),
