@@ -11,12 +11,13 @@ import {
   type BinInfo, type MeshPartGeometry, type MeshSlot, type SceneChild, type SceneDatabase, type SceneRoot,
 } from "../src/formats/xbx.js";
 import {
-  compileModelGeometry, CompiledModel, parseFogConfig, SceneRenderer, type CompiledGeometry,
+  compileModelGeometry, CompiledModel, mergeStaticBatches, parseFogConfig, SceneRenderer, type CarInstance,
+  type CompiledGeometry, type GeometryBatch, type ModelNode, type RenderPass,
 } from "../src/render/sceneRenderer.js";
 import { GlContext } from "../src/render/glContext.js";
 import {
   buildHudBatch, drawLoadingScreen, drawUiDrawItems, justifyOffset, stepLoadingPhase, uiTextMeasurer, UiBatchBuilder,
-  type HudState, type NumeralGlyphs,
+  UiRenderer, type HudState, type NumeralGlyphs,
 } from "../src/render/uiRenderer.js";
 import {
   BONNET_NEEDLE, boostSegmentColours, buildHudDrawList, cameraModeToHudGroup, CHASE_NEEDLE, COUNTDOWN_DURATION,
@@ -25,6 +26,7 @@ import {
   type HudAtlas, type HudDrawOp, type HudModelInput, type HudRgba,
 } from "../src/ui/hudModel.js";
 import { NodeVfs } from "../src/vfs/nodeVfs.js";
+import { identity, lookAtLH, mat3NormalFromMat4, perspectiveLH, transformPoint, type Mat4 } from "../src/math/mat4.js";
 import { DemoAssets } from "../src/demoAssets.js";
 import type { ResolvedUiDrawItem } from "../src/ui/uiRuntime.js";
 import { decodePcgEntryRgba } from "../src/formats/pcg.js";
@@ -538,6 +540,8 @@ test("demo FORDGT, 04LIGHT and ENGAF compile LOD, named parts and textured trian
       }
       const span = geometry.bounds.max.map((value, axis) => value - geometry.bounds.min[axis]!);
       if (dir.startsWith("cars/")) {
+        // Cars are always drawn transformed, so they get no merged static batches.
+        assert.equal(geometry.static, undefined);
         assert.ok(geometry.subObjects.has("BODY"));
         for (const side of ["FRONT_LEFT", "FRONT_RIGHT", "BACK_LEFT", "BACK_RIGHT"]) {
           assert.equal(geometry.subObjects.get(`WHEEL_${side}`)?.length, 1);
@@ -741,7 +745,9 @@ async function compileTrack(vfs: NodeVfs, id: string) {
   );
   const archive = parseTexturesDxt(textureData!);
   const names = parseBinInfo(info!);
-  const geometry = compileModelGeometry(parseXbx(meshData!, vertices!), archive, names, parse3dObjDb(db!, names));
+  const geometry = compileModelGeometry(
+    parseXbx(meshData!, vertices!), archive, names, parse3dObjDb(db!, names), { mergeStatic: true },
+  );
   return { geometry, archive };
 }
 
@@ -864,4 +870,280 @@ test("car turntable keeps the CAR.PSD background: depth-only clear and no sky pa
   const scissor = overlay.find(call => call.name === "scissor")!.args;
   assert.deepEqual(scissor, [576, 720 - 158 - 274, 678, 274]);
   assert.equal(skyDraws(frame(true)), 1);
+});
+
+test("frame stats count the scene's draw calls, triangles, program switches and model uploads", () => {
+  const { calls, context } = recordingGl();
+  const scene = new SceneRenderer(context);
+  // The renderer's 1x1 white texture is one RGBA upload.
+  assert.equal(context.stats.textureUploads, 1);
+  assert.equal(context.stats.textureUploadBytes, 4);
+  context.stats.reset();
+  const node = { id: 0, name: "BODY", aliases: [], parent: null, meshSlotId: 0,
+    localTransform: identity(), worldTransform: identity() };
+  const material = { textureIndex: null, detailTextureIndex: null, colour: [1, 1, 1, 1] as const, prelit: false, shine: 0 };
+  const geometry: CompiledGeometry = {
+    vertices: new Float32Array(14 * 9), indices: Uint32Array.from({ length: 15 }, (_, i) => i % 9),
+    batches: [
+      { nodeId: 0, material: { ...material, pass: "opaque" }, firstIndex: 0, indexCount: 6, center: [0, 0.5, 0], halfExtent: [1, 0.5, 2] },
+      { nodeId: 0, material: { ...material, pass: "alpha" }, firstIndex: 6, indexCount: 9, center: [0, 0.5, 0], halfExtent: [1, 0.5, 2] },
+    ],
+    nodes: [node], subObjects: new Map([["BODY", [node]]]), bounds: { min: [-1, 0, -2], max: [1, 1, 2] },
+  };
+  const archive: TextureArchive = { palettes256: [], palettes16: [], supplementaryPalettes256: [], textures: [] };
+  context.stats.beginFrame();
+  const car = scene.uploadModel(geometry, archive);
+  // Vertex and index buffers.
+  assert.equal(context.stats.bufferUploads, 2);
+  assert.equal(context.stats.bufferUploadBytes, 14 * 9 * 4 + 15 * 4);
+  calls.length = 0;
+  scene.renderCarTurntable(car, 0.3, { x: 0, y: 0, width: 1, height: 1 }, 640, 480, true);
+  const draws = calls.filter(call => call.name === "drawArrays" || call.name === "drawElements");
+  // Sky (1 triangle), opaque body (2), contact shadow strip (2), alpha batch (3).
+  assert.equal(draws.length, 4);
+  assert.equal(context.stats.drawCalls, 4);
+  assert.equal(context.stats.triangles, 1 + 2 + 2 + 3);
+  // sky -> vehicle (frame uniforms, opaque draw) -> shadow -> vehicle (alpha draw). The world program draws nothing,
+  // so it is never bound.
+  assert.equal(calls.filter(call => call.name === "useProgram").length, 4);
+  assert.equal(context.stats.programSwitches, 4);
+  assert.equal(context.stats.textureUploads, 0);
+  // Counting issues no GL queries beyond the frame's own viewport/scissor save.
+  assert.deepEqual(calls.filter(call => call.name === "getParameter" || call.name === "getError").length, 2);
+  context.stats.endFrame();
+  const { counters } = context.stats.summary();
+  assert.equal(counters.drawCalls.max, 4);
+  assert.equal(counters.triangles.max, 8);
+  assert.equal(counters.bufferUploads.max, 2);
+  assert.equal(counters.programSwitches.max, 4);
+  assert.equal(context.stats.drawCalls, 0);
+  assert.equal(context.stats.triangles, 0);
+});
+
+test("frame stats count a UI batch's draws, its vertex upload and lazily uploaded textures", () => {
+  const { calls, context } = recordingGl();
+  const ui = new UiRenderer(context);
+  context.stats.reset();
+  const builder = new UiBatchBuilder();
+  builder.graphic(full, pcg());
+  builder.solidQuad(full, [1, 0, 0, 1]);
+  builder.gradientQuad(full, [0, 0, 0, 1], [1, 1, 1, 0]);
+  const batch = builder.build();
+  const vertices = batch.commands.reduce((sum, command) => sum + command.vertexCount, 0);
+  calls.length = 0;
+  ui.render(batch, 640, 480);
+  assert.equal(context.stats.drawCalls, batch.commands.length);
+  assert.equal(calls.filter(call => call.name === "drawArrays").length, batch.commands.length);
+  assert.equal(context.stats.triangles, vertices / 3);
+  assert.equal(context.stats.bufferUploads, 1);
+  assert.equal(context.stats.bufferUploadBytes, batch.vertices.byteLength);
+  // The PCG tile is uploaded on first use (16x16 RGBA); the second frame reuses it.
+  assert.equal(context.stats.textureUploads, 1);
+  assert.equal(context.stats.textureUploadBytes, 16 * 16 * 4);
+  assert.equal(context.stats.programSwitches, 1);
+  context.stats.beginFrame();
+  context.stats.endFrame();
+  context.stats.beginFrame();
+  ui.render(batch, 640, 480);
+  assert.equal(context.stats.textureUploads, 0);
+  // Same program as the previous frame: no switch.
+  assert.equal(context.stats.programSwitches, 0);
+  context.stats.endFrame();
+  assert.equal(context.stats.summary().counters.textureUploads.max, 1);
+});
+
+/** Every opaque and cutout triangle as world-space float32 corners (rotated to start at the smallest) plus material. */
+function staticTriangles(geometry: CompiledGeometry, merged: boolean): Map<string, number> {
+  const { vertices, indices, nodes } = geometry;
+  const staticPart = geometry.static!;
+  const corner = (index: number): number[] => {
+    if (index < vertices.length / 14) return [...vertices.subarray(index * 14, index * 14 + 3)];
+    const at = index - vertices.length / 14;
+    return [...staticPart.vertices.subarray(at * 14, at * 14 + 3)];
+  };
+  const indexAt = (i: number) => i < indices.length ? indices[i]! : staticPart.indices[i - indices.length]!;
+  const counts = new Map<string, number>();
+  const add = (points: number[][], material: GeometryBatch["material"]) => {
+    const keys = points.map(point => point.map(Math.fround).join(","));
+    const start = keys.indexOf([...keys].sort()[0]!);
+    const key = `${[0, 1, 2].map(k => keys[(start + k) % 3]).join(" ")}|${JSON.stringify(material)}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  };
+  if (merged) {
+    for (const batch of staticPart.batches) {
+      for (let i = batch.firstIndex; i < batch.firstIndex + batch.indexCount; i += 3) {
+        add([0, 1, 2].map(k => corner(indexAt(i + k))), batch.material);
+      }
+    }
+    return counts;
+  }
+  for (const batch of geometry.batches) {
+    if (batch.material.pass !== "opaque" && batch.material.pass !== "cutout") continue;
+    const world = nodes[batch.nodeId]!.worldTransform;
+    if (!mat3NormalFromMat4(world)) continue;
+    const a = world[0]!, b = world[4]!, c = world[8]!;
+    const mirrored = a * (world[5]! * world[10]! - world[9]! * world[6]!) - b * (world[1]! * world[10]! - world[9]! * world[2]!)
+      + c * (world[1]! * world[6]! - world[5]! * world[2]!) < 0;
+    for (let i = batch.firstIndex; i < batch.firstIndex + batch.indexCount; i += 3) {
+      const points = [0, 1, 2].map(k => transformPoint(world, corner(indices[i + k]!) as [number, number, number]));
+      // The per-node draw flips the front face for a mirroring transform; the merged copy swaps the winding.
+      add(mirrored ? [points[0]!, points[2]!, points[1]!] : points, batch.material);
+    }
+  }
+  return counts;
+}
+
+test("merged static batches draw exactly the per-node opaque and cutout triangles of real tracks",
+  { skip: !existsSync(demoPath) }, async () => {
+    const vfs = await NodeVfs.open(demoPath);
+    // JUNGA is a version-17 FR2 port.
+    for (const id of ["tmonza", "dtown1f", "engaf", "junga"]) {
+      const { geometry } = await compileTrack(vfs, id);
+      const merged = geometry.static;
+      assert.ok(merged, id);
+      const perNode = geometry.batches.filter(({ material }) => material.pass === "opaque" || material.pass === "cutout");
+      assert.ok(merged.batches.length * 2 <= perNode.length, `${id}: ${merged.batches.length} of ${perNode.length}`);
+      assert.ok(merged.batches.every(({ material }) => material.pass === "opaque" || material.pass === "cutout"), id);
+      assert.equal(merged.vertices.length % 14, 0, id);
+      assert.equal(merged.darkUvs?.length, geometry.darkUvs ? merged.vertices.length / 14 * 2 : undefined, id);
+      const vertexCount = (geometry.vertices.length + merged.vertices.length) / 14;
+      assert.ok(merged.indices.every(index => index < vertexCount), id);
+      // At most 2x the per-node buffers' bytes.
+      const extra = merged.vertices.byteLength + merged.indices.byteLength + (merged.darkUvs?.byteLength ?? 0);
+      assert.ok(extra <= 2 * (geometry.vertices.byteLength + geometry.indices.byteLength), id);
+      const expected = staticTriangles(geometry, false);
+      const actual = staticTriangles(geometry, true);
+      assert.equal(actual.size, expected.size, id);
+      for (const [key, count] of expected) assert.equal(actual.get(key), count, `${id}: ${key}`);
+    }
+  });
+
+function translated(x: number, mirror = false): Mat4 {
+  const m = identity();
+  if (mirror) m[0] = -1;
+  m[12] = x;
+  return m;
+}
+
+/** Nodes 0 and 3 share an XZ cell, node 1 sits 600 units away and node 2 mirrors X 1200 units away. */
+function syntheticTrack(): CompiledGeometry {
+  const nodes: ModelNode[] = [translated(0), translated(600), translated(1210, true), translated(20)].map((world, id) => ({
+    id, name: `N${id}`, aliases: [], parent: null, meshSlotId: id + 1, localTransform: world, worldTransform: world,
+  }));
+  const specs: [number, RenderPass, number][] = [
+    [0, "opaque", 0], [0, "alpha", 1], [1, "opaque", 0], [1, "cutout", 2], [2, "opaque", 0], [2, "alpha", 1],
+    [3, "opaque", 0], [0, "opaque", 3],
+  ];
+  const vertices: number[] = [];
+  const indices: number[] = [];
+  const batches: GeometryBatch[] = specs.map(([nodeId, pass, textureIndex], i) => {
+    const base = vertices.length / 14;
+    for (const [x, z] of [[0, 0], [10, 0], [0, 10]] as const) vertices.push(x, i, z, 0, 1, 0, 1, 1, 1, 1, 0, 0, 0, 0);
+    indices.push(base, base + 1, base + 2);
+    return { nodeId, material: { textureIndex, detailTextureIndex: null, colour: [1, 1, 1, 1], prelit: false, shine: 0, pass },
+      firstIndex: i * 3, indexCount: 3, center: [5, i, 5], halfExtent: [5, 0, 5] };
+  });
+  const geometry: CompiledGeometry = {
+    vertices: Float32Array.from(vertices), indices: Uint32Array.from(indices), batches, nodes, subObjects: new Map(),
+    bounds: { min: [0, 0, 0], max: [1210, 8, 30] },
+  };
+  geometry.static = mergeStaticBatches(geometry, 256);
+  return geometry;
+}
+
+/** The drawElements calls of a recording, with the vertex array bound at the time. */
+function elementDraws(calls: { name: string; args: unknown[] }[]): { vao: unknown; first: number; count: number }[] {
+  let vao: unknown = null;
+  const out: { vao: unknown; first: number; count: number }[] = [];
+  for (const { name, args } of calls) {
+    if (name === "bindVertexArray") vao = args[0];
+    if (name === "drawElements") out.push({ vao, first: (args[3] as number) / 4, count: args[1] as number });
+  }
+  return out;
+}
+
+test("static batches merge by material and cell, bake transforms and swap mirrored winding", () => {
+  const geometry = syntheticTrack();
+  const merged = geometry.static!;
+  // Cell 0 opaque texture 0 (nodes 0 and 3), node 1's opaque and cutout, node 2's opaque, node 0's texture 3.
+  assert.deepEqual(merged.batches.map(({ material, firstIndex, indexCount }) =>
+    [material.pass, material.textureIndex, firstIndex - geometry.indices.length, indexCount]),
+  [["opaque", 0, 0, 6], ["opaque", 0, 6, 3], ["cutout", 2, 9, 3], ["opaque", 0, 12, 3], ["opaque", 3, 15, 3]]);
+  // Node 0 is the identity and shares its vertices; nodes 3, 1 and 2 are baked in that order.
+  assert.deepEqual([...merged.indices], [0, 1, 2, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 35, 34, 21, 22, 23]);
+  assert.deepEqual([...merged.vertices.subarray(0, 3)], [20, 6, 0]);
+  assert.deepEqual([...merged.vertices.subarray(9 * 14, 9 * 14 + 3)], [1210, 4, 0]);
+  assert.deepEqual(merged.batches[0]!.center, [15, 3, 5]);
+  assert.deepEqual(merged.batches[0]!.halfExtent, [15, 3, 5]);
+  // Shadow, alpha and singular nodes never merge.
+  const flat = syntheticTrack();
+  flat.nodes[1]!.worldTransform = translated(600);
+  flat.nodes[1]!.worldTransform[5] = 0;
+  assert.equal(mergeStaticBatches(flat, 256)!.batches.length, 3);
+  assert.equal(mergeStaticBatches({ ...flat, batches: flat.batches.filter(b => b.material.pass === "alpha") }), undefined);
+});
+
+test("static tracks draw merged batches; alpha, car, transformed and hidden-node draws keep the per-node path", () => {
+  const { calls, context } = recordingGl();
+  const scene = new SceneRenderer(context);
+  const archive: TextureArchive = { palettes256: [], palettes16: [], supplementaryPalettes256: [], textures: [] };
+  const geometry = syntheticTrack();
+  const track = scene.uploadModel(geometry, archive);
+  const perNode = scene.uploadModel({ ...geometry, static: undefined }, archive);
+  const carGeometry = syntheticTrack();
+  delete carGeometry.static;
+  const carModel = scene.uploadModel(carGeometry, archive);
+  const car: CarInstance = { model: carModel, transform: translated(300) };
+  const view = lookAtLH([600, 900, -900], [600, 0, 10], [0, 1, 0]);
+  const projection = perspectiveLH(1.2, 16 / 9, 1, 5000);
+  const frame = (instance: Parameters<SceneRenderer["renderScene"]>[2]) => {
+    calls.length = 0;
+    context.stats.reset();
+    scene.renderScene(view, projection, instance, [car]);
+    return elementDraws(calls);
+  };
+  const strip = (draws: ReturnType<typeof elementDraws>, vao: unknown) =>
+    draws.filter(draw => draw.vao === vao).map(({ first, count }) => [first, count]);
+  const alphaFirsts = new Set(geometry.batches.filter(b => b.material.pass === "alpha").map(b => b.firstIndex));
+  const mergedDraws = frame(track);
+  // sky -> world (track opaque) -> vehicle (car opaque) -> shadow -> alpha: track, car, track, car.
+  assert.equal(context.stats.programSwitches, 8);
+  const baseline = frame(perNode);
+  // Five merged opaque/cutout draws replace six per-node ones; the two alpha batches stay.
+  assert.equal(strip(mergedDraws, track.vao).length, 5 + 2);
+  assert.equal(strip(baseline, perNode.vao).length, 6 + 2);
+  assert.ok(strip(mergedDraws, track.vao).slice(0, 5).every(([first]) => first! >= geometry.indices.length));
+  const alpha = (draws: ReturnType<typeof elementDraws>, vao: unknown) =>
+    strip(draws, vao).filter(([first]) => alphaFirsts.has(first!));
+  assert.deepEqual(alpha(mergedDraws, track.vao), alpha(baseline, perNode.vao));
+  assert.deepEqual(alpha(mergedDraws, track.vao), [[3, 3], [15, 3]]);
+  // Alpha draws come last, after every opaque draw of the track and the car.
+  assert.deepEqual(mergedDraws.slice(-4).filter(draw => draw.vao === track.vao).map(draw => draw.first), [3, 15]);
+  assert.deepEqual(strip(mergedDraws, carModel.vao), strip(baseline, carModel.vao));
+  assert.equal(strip(mergedDraws, carModel.vao).length, 8);
+  // Node overrides and hidden nodes use the per-node batches from the same buffers.
+  const override = strip(frame({ model: track, nodeTransforms: new Map([[1, identity()]]) }), track.vao);
+  assert.deepEqual(override, strip(baseline, perNode.vao));
+  const hidden = strip(frame({ model: track, hiddenNodes: new Set([3]) }), track.vao);
+  assert.deepEqual(hidden, strip(baseline, perNode.vao).filter(([first]) => first !== 18));
+  // Unchanged uniforms and bindings are skipped. Normal matrices: the five merged draws share one, the track's two
+  // alpha nodes add two, and the car's four nodes add seven (its last opaque and first alpha node match).
+  frame(track);
+  assert.equal(calls.filter(call => call.name === "uniformMatrix3fv").length, 1 + 2 + 7);
+  // Every material is untextured, so each texture unit is bound to the white texture once.
+  assert.equal(calls.filter(call => call.name === "bindTexture").length, 3);
+});
+
+test("merged static batches outside the view frustum are culled", () => {
+  const { calls, context } = recordingGl();
+  const scene = new SceneRenderer(context);
+  const archive: TextureArchive = { palettes256: [], palettes16: [], supplementaryPalettes256: [], textures: [] };
+  const geometry = syntheticTrack();
+  const track = scene.uploadModel(geometry, archive);
+  // Looking at cell 0 only: nodes 1 and 2 lie 600 and 1200 units to the side.
+  scene.renderScene(lookAtLH([15, 40, -60], [15, 0, 10], [0, 1, 0]), perspectiveLH(0.8, 1, 1, 400), track, []);
+  const merged = elementDraws(calls).filter(draw => draw.vao === track.vao && draw.first >= geometry.indices.length);
+  assert.ok(merged.length > 0);
+  assert.ok(merged.length < geometry.static!.batches.length);
+  assert.deepEqual(merged.map(draw => draw.first - geometry.indices.length).sort((a, b) => a - b), [0, 15]);
 });

@@ -707,7 +707,7 @@ class EngineDifferencesTests(CompareTestCase):
                       "in <code>ENGINE_FIELD_COUNTS</code>; the page is not written when they differ", page)
 
     def test_demo_counts_apply_only_to_the_demo_engdata(self):
-        manifest = json.loads((REPO_ROOT / "analysis/game-file-manifest.json").read_text())
+        manifest = json.loads((REPO_ROOT / "analysis/demo-file-manifest.json").read_text())
         demo = next(item["sha256"] for item in manifest if item["path"] == DATABASES["engines"])
         self.assertIs(record_compare.demo_engine_counts({"source": DATABASES["engines"], "sha256": demo}),
                       ENGINE_FIELD_COUNTS)
@@ -1005,7 +1005,7 @@ class TyreDifferencesTests(CompareTestCase):
         page = self.build(tyres=tyres, tyre_counts=tyre_counts(tyres))
         self.assertIn("the table source counts the ones in <code>TYRE_TABLE_SOURCES</code>; the page is not written "
                       "when they differ.", page)
-        manifest = json.loads((REPO_ROOT / "analysis/game-file-manifest.json").read_text())
+        manifest = json.loads((REPO_ROOT / "analysis/demo-file-manifest.json").read_text())
         demo = next(item["sha256"] for item in manifest if item["path"] == DATABASES["tyres"])
         self.assertIs(record_compare.demo_tyre_counts({"source": DATABASES["tyres"], "sha256": demo}),
                       record_compare.TYRE_COUNTS)
@@ -1076,6 +1076,40 @@ class TyreRefusalTests(CompareTestCase):
                           "{'ROOT': 1, 'OFFROAD': 2}, not {'ROOT': 3}", tyres=tyres,
                           tyre_counts={**counts, "tables": {**counts["tables"], "VERTICAL_LOAD": {"ROOT": 3}}})
         self.reject_tyres("TYRE_SCALAR_COUNTS: ROAD_MAGIC_GRIP_NUMBER", tyres=tyres, tyre_counts=record_compare.TYRE_COUNTS)
+
+
+class DemoManifestTests(unittest.TestCase):
+    """analysis/demo-file-manifest.json is the 2004 demo's, restored byte for byte; Shuffle's lives beside it."""
+
+    # The demo's text databases by the manifest restored from 00d16a1; the compare and car pages key on these.
+    DEMO_SHA256 = {
+        "DATA/ASCII/CARS/CARDATA.DAT": "57abd89d5b6ab2b2db72aef1995715fda9f3d6606701abb79b32e32a3c97f233",
+        "DATA/ASCII/CARS/ENGDATA.DAT": "ec3d07b55f5e69b824acf91c15ea639afa18debdee0482faa131d2049b0380f8",
+        "DATA/ASCII/CARS/TYREDATA.DAT": "2eb7b24b4a6869d0551c66caebd77799423082e815f07756a3cc8c30cc41af95",
+    }
+
+    def test_the_compare_and_car_pages_read_the_demo_manifest(self):
+        self.assertEqual(record_compare.GAME_MANIFEST, REPO_ROOT / "analysis/demo-file-manifest.json")
+
+    def test_the_demo_manifest_holds_the_demos_773_files_and_text_databases(self):
+        manifest = json.loads(record_compare.GAME_MANIFEST.read_text())
+        self.assertEqual(len(manifest), 773)
+        self.assertEqual(sum(item["size"] for item in manifest), 36_701_680)
+        recorded = {item["path"]: item["sha256"] for item in manifest}
+        for path, sha256 in self.DEMO_SHA256.items():
+            with self.subTest(path=path):
+                self.assertEqual(recorded[path], sha256)
+        for name in ("engines", "tyres", "cars"):
+            with self.subTest(database=name):
+                self.assertTrue(record_compare.is_demo({"source": DATABASES[name],
+                                                        "sha256": self.DEMO_SHA256[DATABASES[name]]}))
+
+    def test_shuffles_text_databases_are_not_the_demos(self):
+        shuffle = json.loads((REPO_ROOT / "analysis/game-file-manifest.json").read_text())
+        recorded = {item["path"]: item["sha256"] for item in shuffle}
+        for path in self.DEMO_SHA256:
+            with self.subTest(path=path):
+                self.assertFalse(record_compare.is_demo({"source": path, "sha256": recorded.get(path, "")}))
 
 
 class ScriptTests(unittest.TestCase):

@@ -1236,6 +1236,16 @@
     "claim": "Car loader calls the next-tag dispatcher at 0x0042e530 at the head of its tag loop"
   },
   {
+    "va": 5376727,
+    "bytes": "83f83e",
+    "claim": "Car tag dispatch compares the tag ID in EAX with 0x3e (CAR_BRAKE_TYPE)"
+  },
+  {
+    "va": 5376730,
+    "bytes": "0f8d66030000",
+    "claim": "Car tag dispatch jumps to 0x00520e46 when the tag ID is 0x3e or above"
+  },
+  {
     "va": 5377457,
     "bytes": "83f84d",
     "claim": "Car tag dispatch compares the tag ID in EAX with 0x4d (CAR_TYPE)"
@@ -1279,6 +1289,106 @@
     "va": 5377520,
     "bytes": "e8cbd9f0ff",
     "claim": "CAR_TYPE calls the string reader at 0x0042e7c0"
+  },
+  {
+    "va": 5377606,
+    "bytes": "7f4d",
+    "claim": "CAR_BRAKE_TYPE is selected when this jg, reached from the jge at 0x00520ada, does not jump: the tag ID equals 0x3e; above 0x3e it jumps to 0x00520e95"
+  },
+  {
+    "va": 5377608,
+    "bytes": "bb40000000",
+    "claim": "CAR_BRAKE_TYPE passes the name size EBX = 0x40 to the string reader"
+  },
+  {
+    "va": 5377613,
+    "bytes": "8d559c",
+    "claim": "CAR_BRAKE_TYPE passes the stack buffer at EBP - 0x64 in EDX to the string reader"
+  },
+  {
+    "va": 5377618,
+    "bytes": "e869d9f0ff",
+    "claim": "CAR_BRAKE_TYPE calls the string reader at 0x0042e7c0"
+  },
+  {
+    "va": 5377623,
+    "bytes": "8d459c",
+    "claim": "CAR_BRAKE_TYPE passes that buffer in EAX to the brake lookup"
+  },
+  {
+    "va": 5377626,
+    "bytes": "e8c1fbffff",
+    "claim": "CAR_BRAKE_TYPE calls the brake lookup at 0x00520a20"
+  },
+  {
+    "va": 5377631,
+    "bytes": "898698010000",
+    "claim": "CAR_BRAKE_TYPE stores the record the lookup returns (EAX) at car payload (ESI) + 0x198"
+  },
+  {
+    "va": 5377637,
+    "bytes": "85c0",
+    "claim": "CAR_BRAKE_TYPE tests the record the brake lookup returned (EAX), after storing it"
+  },
+  {
+    "va": 5377639,
+    "bytes": "0f8557fcffff",
+    "claim": "CAR_BRAKE_TYPE jumps back to the head of the tag loop at 0x00520ac4 when the brake lookup returned a record (EAX is not 0)"
+  },
+  {
+    "va": 5377645,
+    "bytes": "ba27010000",
+    "claim": "CAR_BRAKE_TYPE (brake lookup returned 0) passes EDX = 0x127 to 0x0040a580"
+  },
+  {
+    "va": 5377650,
+    "bytes": "b894185800",
+    "claim": "CAR_BRAKE_TYPE (brake lookup returned 0) passes the string at 0x00581894 in EAX to 0x0040a580"
+  },
+  {
+    "va": 5377655,
+    "bytes": "31db",
+    "claim": "CAR_BRAKE_TYPE (brake lookup returned 0) passes EBX = 0 to 0x0040a580"
+  },
+  {
+    "va": 5377657,
+    "bytes": "e80297eeff",
+    "claim": "CAR_BRAKE_TYPE (brake lookup returned 0) calls 0x0040a580"
+  },
+  {
+    "va": 5377662,
+    "bytes": "8d459c",
+    "claim": "CAR_BRAKE_TYPE (brake lookup returned 0) loads the address of the name buffer at EBP - 0x64 into EAX"
+  },
+  {
+    "va": 5377665,
+    "bytes": "50",
+    "claim": "CAR_BRAKE_TYPE (brake lookup returned 0) pushes that buffer (EAX)"
+  },
+  {
+    "va": 5377666,
+    "bytes": "ba54195800",
+    "claim": "CAR_BRAKE_TYPE (brake lookup returned 0) loads the string at 0x00581954 into EDX"
+  },
+  {
+    "va": 5377671,
+    "bytes": "52",
+    "claim": "CAR_BRAKE_TYPE (brake lookup returned 0) pushes that string (EDX)"
+  },
+  {
+    "va": 5377672,
+    "bytes": "e8b397eeff",
+    "claim": "CAR_BRAKE_TYPE (brake lookup returned 0) calls 0x0040a640 with the buffer and the string pushed"
+  },
+  {
+    "va": 5377677,
+    "bytes": "83c408",
+    "claim": "CAR_BRAKE_TYPE (brake lookup returned 0) removes the two pushed arguments (ESP + 8)"
+  },
+  {
+    "va": 5377680,
+    "bytes": "e92ffcffff",
+    "claim": "CAR_BRAKE_TYPE (brake lookup returned 0) jumps back to the head of the tag loop at 0x00520ac4"
   },
   {
     "va": 5377685,
@@ -3173,6 +3283,18 @@
     "va": 5773444,
     "bytes": "636172735c6361726461746100",
     "claim": "Data: the car loader's file name is \"cars\\cardata\"",
+    "kind": "data"
+  },
+  {
+    "va": 5773460,
+    "bytes": "5c6672335f64656d6f5c736f757263655c64617461626173655c64625f6361722e6300",
+    "claim": "Data: the string \"\\fr3_demo\\source\\database\\db_car.c\", which CAR_BRAKE_TYPE passes to 0x0040a580 when the brake lookup returns 0",
+    "kind": "data"
+  },
+  {
+    "va": 5773652,
+    "bytes": "43616e27742066696e64202573206272616b65206461746100",
+    "claim": "Data: the string \"Can't find %s brake data\", which CAR_BRAKE_TYPE pushes for 0x0040a640 when the brake lookup returns 0",
     "kind": "data"
   },
   {

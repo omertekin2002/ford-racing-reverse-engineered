@@ -8,3 +8,4 @@ engine/node_modules/
 engine/dist/
 
 
+rust/target/

@@ -28,7 +28,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -45,10 +45,35 @@ jobs:
           npm --prefix engine test
       - name: Verify in-repo Ford Racing 3 Shuffle game files
         run: python3 scripts/acquire_demo.py game
+      # The research edition (research/ and its packet) is about the 2004 PC demo's files, not Shuffle's game/.
+      # Its steps run before build_web.py, so the site's SHA256SUMS covers every research file and the packet.
+      - name: Install pinned research requirements
+        run: python -m pip install --require-hashes -r scripts/requirements.txt
+      - name: Restore the 2004 demo download
+        # acquire_demo.py checks the cached ZIP against its pinned size and SHA-256 before using it.
+        uses: actions/cache@v4
+        with:
+          path: inputs/fordracing3demo.zip
+          key: fr3-demo-v1-${{ runner.os }}-${{ hashFiles('scripts/acquire_demo.py', 'scripts/fr3_common.py') }}
+      - name: Install CAB extraction tool
+        run: sudo apt-get update && sudo apt-get install -y unshield
+      - name: Acquire and verify the 2004 public demo for the research edition
+        run: python3 scripts/acquire_demo.py inputs --legacy-demo --unshield unshield
+      - name: Verify the research findings against the demo's fr3.exe
+        # Fails the deploy if the demo's identity or the instruction evidence the pages cite has regressed.
+        run: python3 scripts/verify_findings.py . --level instructions
+      - name: Build the research pages into the site
+        run: python3 scripts/build_research.py --output artifacts/web/research
+      - name: Package the research pages as a citable download
+        # The commit time stamps its entries; the packet's folder and MANIFEST.json name the revision.
+        run: |
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          python3 scripts/package_research.py --research artifacts/web/research \
+            --output artifacts/web/downloads/fr3-research-latest.zip
       - name: Build the static Native WebGL2 site
         run: python3 scripts/build_web.py --game game --output artifacts/web
       - name: Verify packaged assets and project-page paths
-        run: python3 scripts/verify_web.py artifacts/web
+        run: python3 scripts/verify_web.py --require-research artifacts/web
       - name: Upload downloadable browser build
         uses: actions/upload-artifact@v4
         with:

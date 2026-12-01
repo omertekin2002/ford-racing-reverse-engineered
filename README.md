@@ -32,6 +32,11 @@ alongside the on-demand HTTP manifest, or omit `--symlink-game` for a
 self-contained static site copy suitable for deployment (see
 [browser guide](docs/browser.md)).
 
+The GitHub Pages site carries both this Shuffle build and the research edition
+of the 2004 PC demo (`research/` and its ZIP packet, linked from the landing
+page); [the browser guide](docs/browser.md#research-edition-on-the-same-site)
+shows how to build both locally.
+
 ## Native engine (`engine/`)
 
 `engine/` holds the independent TypeScript + WebGL2 engine. It builds one ES
@@ -47,12 +52,25 @@ npm --prefix engine run build
 npm --prefix engine test
 ```
 
+The engine counts each frame's draw calls, triangles, GL uploads and CPU time
+(`window.__fr3.getFrameStats()`). `npm --prefix engine run bench` records a
+per-track baseline in headless Chromium; see
+[measuring the native engine's frame cost](docs/performance.md).
+
 ## Historical static analysis (2004 demo baseline)
 
 The committed static analysis under `analysis/` and `docs/analysis.md` was
 generated from the 2004 public Windows demo (`4,922` detected functions, `4,770`
 decompiler exports, `25` annotated routines, `363` application tags). See
 [the verified findings and limitations](docs/analysis.md).
+
+The research tooling keeps that build's identity apart from Shuffle's:
+`acquire_demo.py inputs --legacy-demo` downloads the demo into `inputs/`, and
+`verify_findings.py`, `run_analysis.py`, `build_research.py` and the research
+pages check its `fr3.exe` (SHA-256 `87cc71d8…`) and its 773 files in
+[`analysis/demo-file-manifest.json`](analysis/demo-file-manifest.json). Only
+`game/`, the WebGL2 build and the Wine packages read Shuffle's `fr3.exe` and
+`analysis/game-file-manifest.json`.
 
 ## Reproduce
 
@@ -78,7 +96,7 @@ built research directory, at a clean commit, it writes the reproduction bundle
 `artifacts/fr3-analysis-<short revision>.zip`:
 
 ```sh
-python3 scripts/acquire_demo.py inputs
+python3 scripts/acquire_demo.py inputs --legacy-demo
 python3 scripts/build_research.py
 python3 scripts/package_analysis.py
 ```
@@ -197,9 +215,10 @@ basis ([details](docs/analysis.md#engine-inheritance)). The meaning of the sound
 table's first fifteen words is unknown.
 `cars.json` lists the 55 cars, keeping each repeated `:CAR_PERFORMANCE` and
 `:VALID_LIVERY` line. Under `references` it gives the engine, gearbox, front
-tyre and back tyre record each car names. The car loader resolves all four
+tyre, back tyre and brake record each car names. The car loader resolves all five
 through lookups whose dispatch, name compare and stores are byte-checked
-([details](docs/analysis.md#new-finding-car-references)).
+([details](docs/analysis.md#new-finding-car-references)); the pages do not show
+the brake links yet.
 `brakes.json` lists the 12 brakes with each declaration as written. Each brake
 tag's dispatch compare, float reads and stores, and the `INHERIT_TYPE` copy at
 `0x005209d0`, are byte-checked and mapped to `Fr3BrakeRecord`; the parser
@@ -208,7 +227,7 @@ units or meaning are claimed for brake values
 ([details](docs/analysis.md#new-finding-brake-stores)):
 
 ```sh
-python3 scripts/acquire_demo.py inputs
+python3 scripts/acquire_demo.py inputs --legacy-demo
 python3 scripts/text_database.py inputs/extracted/Program_Executable_Files --output artifacts/text-databases
 ```
 
@@ -225,7 +244,7 @@ does not resolve inside it (see
 [the analysis notes](docs/analysis.md#research-directory)):
 
 ```sh
-python3 scripts/acquire_demo.py inputs
+python3 scripts/acquire_demo.py inputs --legacy-demo
 python3 scripts/build_research.py
 ```
 
@@ -373,14 +392,14 @@ python3 scripts/open_questions.py
 the acquired demo and the pinned `scripts/requirements.txt`, not Ghidra:
 
 ```sh
-python3 scripts/acquire_demo.py inputs
+python3 scripts/acquire_demo.py inputs --legacy-demo
 python3 scripts/verify_findings.py . --level data
 python3 scripts/verify_findings.py . --level instructions
 ```
 
 | Level | Needs | Proves |
 | --- | --- | --- |
-| `data` | `inputs/` from `acquire_demo.py` | The archive's SHA-256 and the mirror's MD5, the `fr3.exe` identity, every file in `analysis/game-file-manifest.json`, the tag registry in `analysis/tags.json`, every compressed resource in `analysis/unpacked-manifest.json`, every PCG index and its two trailing-byte exceptions, the engine, gearbox, tyre, car and brake text-database checks and the tyre table dimensions |
+| `data` | `inputs/` from `acquire_demo.py` | The archive's SHA-256 and the mirror's MD5, the `fr3.exe` identity, every file in `analysis/demo-file-manifest.json`, the tag registry in `analysis/tags.json`, every compressed resource in `analysis/unpacked-manifest.json`, every PCG index and its two trailing-byte exceptions, the engine, gearbox, tyre, car and brake text-database checks and the tyre table dimensions |
 | `instructions` | `inputs/fr3.exe` | The PE build metadata and import counts, all 638 `field-evidence.json` sites (628 instructions, 10 data) byte-checked against `fr3.exe`, and `analysis/selected/` matching, byte for byte, a fresh `extract_selected.py` export written to a temporary directory |
 | `full` (default) | both of the above, plus the Ghidra outputs from `scripts/run_analysis.py` and `gcc` | Everything above, plus the Ghidra baseline and C export counts, the 25 annotated exports, the fresh snapshot import and the C layout assertions; only this level rewrites `analysis/verification.json` |
 

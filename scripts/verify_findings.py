@@ -1,7 +1,9 @@
-"""Verify actual demo bytes, all file/resource manifests and analysis exports.
+"""Verify the 2004 demo's actual bytes, all file/resource manifests and analysis exports.
+
+Every check reads the demo's identity (DEMO_EXE_SHA256, analysis/demo-file-manifest.json), not Shuffle's game/.
 
 Three levels, each a fixed list of checks:
-  data          the acquired demo files (scripts/acquire_demo.py inputs); no Ghidra
+  data          the acquired demo files (scripts/acquire_demo.py inputs --legacy-demo); no Ghidra
   instructions  inputs/fr3.exe only: PE metadata, the field-evidence sites and the regenerated bounded disassembly
   full          both, plus the Ghidra baseline, annotated export, snapshot import and C layout checks (the default)
 Only full writes analysis/verification.json. --report writes what was checked to a separate JSON file.
@@ -22,7 +24,7 @@ import subprocess
 import sys
 import tempfile
 import pefile
-from fr3_common import ARCHIVE_SHA256, ARCHIVE_SIZE, EXE_SHA256, verified_bytes, verified_exe
+from fr3_common import ARCHIVE_SHA256, ARCHIVE_SIZE, DEMO_EXE_SHA256, verified_bytes, verified_demo_exe
 from extract_selected import export_selected
 from extract_tag_registry import COUNT, TABLE_VA, read_va
 from index_pcg import index_pcg
@@ -32,7 +34,7 @@ from unpack_resources import decode, has_wrapper
 EXIT_FAILED = 1
 EXIT_UNAVAILABLE = 3
 
-ACQUIRE_HINT = "run `python3 scripts/acquire_demo.py inputs` to download and extract the public demo"
+ACQUIRE_HINT = "run `python3 scripts/acquire_demo.py inputs --legacy-demo` to download and extract the public demo"
 GHIDRA_HINT = "run `scripts/run_analysis.py` (after `scripts/setup_tools.py`) to produce the Ghidra outputs"
 
 
@@ -59,7 +61,7 @@ class Context:
 
     @functools.cached_property
     def executable(self):
-        return verified_exe(self.root / "inputs/fr3.exe")
+        return verified_demo_exe(self.root / "inputs/fr3.exe")
 
     @functools.cached_property
     def pe(self):
@@ -71,7 +73,7 @@ class Context:
 
     @functools.cached_property
     def game_manifest(self):
-        return load(self.root / "analysis/game-file-manifest.json")
+        return load(self.root / "analysis/demo-file-manifest.json")
 
     @functools.cached_property
     def tags(self):
@@ -238,7 +240,7 @@ def check_selected_disassembly(ctx):
 
 def check_ghidra_baseline(ctx):
     baseline = load(ctx.root / "artifacts/ghidra/status.json")
-    require(baseline["executable_sha256"] == EXE_SHA256 and baseline["compiler_spec"] == "windows", "Ghidra baseline identity mismatch")
+    require(baseline["executable_sha256"] == DEMO_EXE_SHA256 and baseline["compiler_spec"] == "windows", "Ghidra baseline identity mismatch")
     require(baseline["functions"] == 4922 and baseline["thunks"] == 152 and baseline["decompiled"] == 4770 and not baseline["failures"], "Baseline export outcome mismatch")
     c_count = len(re.findall(r"^/\* [0-9a-f]{8} ", (ctx.root / "artifacts/ghidra/decompiled.c").read_text(), re.MULTILINE))
     require(c_count == baseline["decompiled"], "Decompiler C export count mismatch")
@@ -354,7 +356,7 @@ def verification_record(ctx):
     baseline = ctx.verified["baseline"]
     return {
         "verified_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        "archive_sha256": ARCHIVE_SHA256, "executable_sha256": EXE_SHA256,
+        "archive_sha256": ARCHIVE_SHA256, "executable_sha256": DEMO_EXE_SHA256,
         "game_files_verified": len(game_manifest), "tag_entries_verified": len(ctx.tags),
         "resources_decoded_verified": len(wrapper_manifest), "decoded_bytes_verified": sum(x["decoded_size"] for x in wrapper_manifest),
         "pcg_collections_verified": len(pcgs), "pcg_entries_verified": sum(pcg["count"] for pcg in pcgs),
@@ -398,7 +400,7 @@ def build_report(level, result, revision, performed, failure=None, missing=()):
         "producer_revision": revision,
         # The pinned identities, reported only when a check performed at this level verified those bytes.
         "archive_sha256": ARCHIVE_SHA256 if "archive_identity" in names else None,
-        "executable_sha256": EXE_SHA256 if "executable_identity" in names else None,
+        "executable_sha256": DEMO_EXE_SHA256 if "executable_identity" in names else None,
         "tool_versions": tool_versions(),
         "checks_performed": [{"name": name, "counts": counts} for name, counts in performed],
         "failure": failure,

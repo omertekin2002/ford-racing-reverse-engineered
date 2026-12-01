@@ -1,4 +1,5 @@
 import { FordRacing3App, type EngineSnapshot } from "./app.js";
+import type { FrameStatsSummary } from "./render/frameStats.js";
 import { DemoAssets } from "./demoAssets.js";
 import { HttpVfs } from "./vfs/httpVfs.js";
 import type { VirtualFileSystem } from "./vfs/types.js";
@@ -22,19 +23,25 @@ export interface NativeEngineController {
   setMuted(muted: boolean): void;
   getSnapshot(): EngineSnapshot;
   continueFromStart(): void;
-  launchQuickRace(): void;
+  launchQuickRace(trackId?: string): void;
   launchCarRace(carId?: string): void;
   togglePause(): void;
   cycleCamera(): void;
+  /** Per-frame CPU time, draw call, triangle and GL upload statistics over the recent frame window. */
+  getFrameStats(): FrameStatsSummary;
+  resetFrameStats(): void;
 }
 
 export interface NativeEngineDiagnostics {
   getSnapshot(): EngineSnapshot;
   continueFromStart(): void;
-  launchQuickRace(): void;
+  launchQuickRace(trackId?: string): void;
   launchCarRace(carId?: string): void;
   togglePause(): void;
   cycleCamera(): void;
+  /** Per-frame CPU time, draw call, triangle and GL upload statistics over the recent frame window. */
+  getFrameStats(): FrameStatsSummary;
+  resetFrameStats(): void;
 }
 
 declare global {
@@ -157,10 +164,12 @@ export async function mountNativeEngine(options: NativeEngineOptions): Promise<N
     const diagnostics: NativeEngineDiagnostics = {
       getSnapshot: () => engine.getSnapshot(),
       continueFromStart: () => engine.continueFromStart(),
-      launchQuickRace: () => engine.launchQuickRace(),
+      launchQuickRace: (trackId?: string) => engine.launchQuickRace(trackId),
       launchCarRace: (carId?: string) => engine.launchCarRace(carId),
       togglePause: () => engine.togglePause(),
       cycleCamera: () => engine.cycleCamera(),
+      getFrameStats: () => engine.getFrameStats(),
+      resetFrameStats: () => engine.resetFrameStats(),
     };
     view.__fr3 = diagnostics;
     return {

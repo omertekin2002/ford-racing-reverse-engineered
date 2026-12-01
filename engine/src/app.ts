@@ -15,6 +15,7 @@ import { clamp, mat4FromQuatTranslation } from "./math/mat4.js";
 import { resolveCarCollision } from "./physics/collision.js";
 import { TrackSpatial } from "./physics/trackSpatial.js";
 import { VehiclePhysics } from "./physics/vehiclePhysics.js";
+import type { FrameStatsSummary } from "./render/frameStats.js";
 import { GlContext } from "./render/glContext.js";
 import { SceneRenderer, type CarInstance, type CompiledModel, type ViewportRect } from "./render/sceneRenderer.js";
 import {
@@ -1711,11 +1712,21 @@ export class FordRacing3App {
     this.syncStatusForState(prev, this.menu.getView().state);
   }
 
-  launchQuickRace(): void {
+  /** Start the next Quick Race preset; an installed `trackId` replaces the preset's track. */
+  launchQuickRace(trackId?: string): void {
     this.resumeAfterError();
     if (this.menu.getView().state === "START") this.menu.continueFromStart();
-    this.menu.activate("quick-race");
+    this.menu.activateQuickRace(trackId);
     this.processCommands();
+  }
+
+  /** Per-frame CPU time, draw call, triangle and upload statistics over the recent frame window. */
+  getFrameStats(): FrameStatsSummary {
+    return this.gl.stats.summary();
+  }
+
+  resetFrameStats(): void {
+    this.gl.stats.reset();
   }
 
   launchCarRace(carId?: string): void {
@@ -2320,7 +2331,7 @@ export class FordRacing3App {
       let trackModel = this.trackModelCache.get(trackKey);
       if (!trackModel || trackModel.isDisposed) {
         trackModel = this.scene.compileModel(
-          trackBundle.xbx, trackBundle.textures, trackBundle.binInfo, trackBundle.scene,
+          trackBundle.xbx, trackBundle.textures, trackBundle.binInfo, trackBundle.scene, { mergeStatic: true },
         );
         this.trackModelCache.set(trackKey, trackModel);
       }
@@ -2484,6 +2495,8 @@ export class FordRacing3App {
     if (elapsed > 0) this.fps += (1 / elapsed - this.fps) * Math.min(elapsed * 6, 1);
     const dt = Math.min(elapsed, 0.05);
     this.clock += dt;
+    const stats = this.gl.stats;
+    stats.beginFrame();
 
     try {
       const frame = this.input.poll(dt);
@@ -2506,9 +2519,12 @@ export class FordRacing3App {
       }
 
       this.syncStatusForState(stateBefore, this.menu.getView().state);
+      stats.markRenderStart();
       this.render();
+      stats.endFrame();
       this.tickErrors.success();
     } catch (cause) {
+      stats.endFrame();
       const contextLost = this.gl.gl.isContextLost();
       const { report, halt } = this.tickErrors.failure(contextLost);
       if (report) this.options.onError?.(asError(cause));

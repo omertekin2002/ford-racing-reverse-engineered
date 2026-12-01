@@ -1853,15 +1853,15 @@ def brake_file(count=12, tags=BRAKE_TAGS, inherit=None):
 
 
 def car_file(count=55):
-    """Mirror the demo's car database: each car references an engine, a gearbox and two tyres of the synthetic files
-    above (52, 14, 53 and 53 distinct ones, as CAR_REFERENCE_TARGETS counts), with six :CAR_PERFORMANCE lines and two
-    :VALID_LIVERY lines."""
+    """Mirror the demo's car database: each car references an engine, a gearbox, two tyres and a brake of the synthetic
+    files above (52, 14, 53, 53 and 12 distinct ones, as CAR_REFERENCE_TARGETS counts), with six :CAR_PERFORMANCE lines
+    and two :VALID_LIVERY lines."""
     engines = ["DEFAULT_CLASSIC", "DEFAULT_MODERN", "DEFAULT_OFFROAD", "DEFAULT_TRACK"] + [f"CHILD{i}" for i in range(51)]
     lines = []
     for i in range(count):
         lines += [f":CAR_TYPE CAR{i}", f":CAR_ENGINE_TYPE {engines[min(i, 51)]}", f":CAR_GEARBOX_TYPE GEAR{i % 14}",
                   f":CAR_FRONT_TYRE_TYPE TYRE{min(i, 52)}", f":CAR_BACK_TYRE_TYPE TYRE{53 + min(i, 52)}",
-                  ":CAR_BODY_TYPE 46_CONVERTIBLE", ":CAR_MODEL_YEAR 1949",
+                  f":CAR_BRAKE_TYPE BRAKE{i % 12}", ":CAR_BODY_TYPE 46_CONVERTIBLE", ":CAR_MODEL_YEAR 1949",
                   *(f":CAR_PERFORMANCE {word} 0.2" for word in ("AGILITY", "ACCELERATION", "SPEED", "WEIGHT", "BHP",
                                                                "WEIGHT_IN_KILOS")),
                   ":VALID_LIVERY DEFAULT MODELTD", ":VALID_LIVERY A MODELAA"]
@@ -1906,7 +1906,7 @@ class VerifyTextDatabaseTests(unittest.TestCase):
         self.assertEqual(summary["sound_info_entries"], 40)
         self.assertEqual(summary["sound_info_per_record"], SOUND_INFO_COUNTS)
         self.assertEqual(summary["car_records"], 55)
-        self.assertEqual(summary["car_mapped_references"], 4)
+        self.assertEqual(summary["car_mapped_references"], 5)
         self.assertEqual(summary["car_reference_targets"], CAR_REFERENCE_TARGETS)
         self.assertEqual((summary["brake_records"], summary["brake_mapped_tags"], summary["brake_inheritances"]),
                          (12, 4, 0))
@@ -2191,6 +2191,24 @@ class VerifyTextDatabaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Car references that match only ignoring case: CAR7 CAR_ENGINE_TYPE"):
             verify_text_databases(self.game, TAGS)
 
+    def test_reject_dangling_case_only_or_uncounted_brake_reference(self):
+        self.write("cars", car_file().replace(":CAR_BRAKE_TYPE BRAKE3\r\n", ":CAR_BRAKE_TYPE BRAKE99\r\n", 1))
+        with self.assertRaisesRegex(TextDatabaseError, "car 'CAR3' :CAR_BRAKE_TYPE 'BRAKE99' matches no brakes record"):
+            verify_text_databases(self.game, TAGS)
+        self.write("cars", car_file().replace(":CAR_BRAKE_TYPE BRAKE3\r\n", ":CAR_BRAKE_TYPE brake3\r\n", 1))
+        with self.assertRaisesRegex(ValueError, "Car references that match only ignoring case: CAR3 CAR_BRAKE_TYPE"):
+            verify_text_databases(self.game, TAGS)
+        # Every car naming BRAKE11 names BRAKE10 instead: 11 brakes are referenced, not the demo's 12.
+        self.write("cars", car_file().replace(":CAR_BRAKE_TYPE BRAKE11\r\n", ":CAR_BRAKE_TYPE BRAKE10\r\n"))
+        with self.assertRaisesRegex(ValueError, "Car reference target counts mismatch: .*'CAR_BRAKE_TYPE': 11"):
+            verify_text_databases(self.game, TAGS)
+
+    def test_reject_brake_reference_without_evidence(self):
+        evidence = [site for site in load_field_evidence() if site["va"] != 0x00581954]
+        with self.assertRaisesRegex(ValueError, "Car references lack byte-checked evidence: CAR_BRAKE_TYPE message "
+                                                "string: no byte-checked data \"Can't find %s brake data\" at 0x00581954"):
+            verify_text_databases(self.game, TAGS, evidence)
+
     def test_reject_car_reference_without_evidence(self):
         evidence = [site for site in load_field_evidence() if site["va"] != 0x00520f1b]
         with self.assertRaisesRegex(ValueError, "Car references lack byte-checked evidence: CAR_FRONT_TYRE_TYPE lookup "
@@ -2212,6 +2230,10 @@ class VerifyTextDatabaseTests(unittest.TestCase):
         self.assertEqual(cars["references"]["CAR0"]["CAR_FRONT_TYRE_TYPE"],
                          {"name": "TYRE0", "line": 4, "database": "tyres", "target": "TYRE0", "target_line": 680,
                           "match": "exact", "lookup": "0x005240e0", "record_offset": "0x1b4", "basis": BYTE_CHECKED})
+        self.assertEqual(cars["references"]["CAR0"]["CAR_BRAKE_TYPE"],
+                         {"name": "BRAKE0", "line": 6, "database": "brakes", "target": "BRAKE0", "target_line": 1,
+                          "match": "exact", "lookup": "0x00520a20", "record_offset": "0x198", "basis": BYTE_CHECKED})
+        self.assertEqual(list(cars["references"]["CAR0"]), list(CAR_REFERENCE_STORES))
         self.assertEqual(car_reference_targets(cars["references"]), CAR_REFERENCE_TARGETS)
 
 
@@ -2229,6 +2251,7 @@ CAR = """// Banner
 :VALID_LIVERY DEFAULT MODELTD
 :VALID_LIVERY A MODELAA
 :CAR_PERFORMANCE BHP 40.0
+:CAR_BRAKE_TYPE VINTAGE
 :END\t\t
 """
 
@@ -2311,7 +2334,7 @@ class ParseCarTests(unittest.TestCase):
                     ":CAR_PERFORMANCE needs one word and one number")
 
     def test_missing_end(self):
-        self.reject(CAR.replace(":END", ""), 16, "missing :END")
+        self.reject(CAR.replace(":END", ""), 17, "missing :END")
 
 
 def target_records(text):
@@ -2320,7 +2343,7 @@ def target_records(text):
 
 
 TARGETS = {"engines": ":TYPE DEFAULT\n:TYPE MODEL_T", "gearboxes": ":TYPE ROAD_OLD",
-           "tyres": ":TYPE DEFAULT_ROAD\n:TYPE ROAD_R385x140\n:TYPE ROAD_R385x141"}
+           "tyres": ":TYPE DEFAULT_ROAD\n:TYPE ROAD_R385x140\n:TYPE ROAD_R385x141", "brakes": ":TYPE CLASSIC\n:TYPE VINTAGE"}
 BASES = {tag: BYTE_CHECKED for tag in CAR_REFERENCE_STORES}
 
 
@@ -2339,7 +2362,9 @@ class ResolveCarReferenceTests(unittest.TestCase):
                          {"CAR_ENGINE_TYPE": ("MODEL_T", 2, "0x00522d70", "0x1a8"),
                           "CAR_GEARBOX_TYPE": ("ROAD_OLD", 1, "0x005234b0", "0x1ac"),
                           "CAR_FRONT_TYRE_TYPE": ("ROAD_R385x140", 2, "0x005240e0", "0x1b4"),
-                          "CAR_BACK_TYRE_TYPE": ("ROAD_R385x141", 3, "0x005240e0", "0x1b8")})
+                          "CAR_BACK_TYRE_TYPE": ("ROAD_R385x141", 3, "0x005240e0", "0x1b8"),
+                          "CAR_BRAKE_TYPE": ("VINTAGE", 2, "0x00520a20", "0x198")})
+        self.assertEqual(references["CAR_BRAKE_TYPE"]["line"], 15)
 
     def test_names_match_ignoring_case_of_a_to_z_only(self):
         entry = self.resolve(CAR.replace(":CAR_GEARBOX_TYPE ROAD_OLD", ":CAR_GEARBOX_TYPE road_old"))["MODEL_T"]
@@ -2359,6 +2384,21 @@ class ResolveCarReferenceTests(unittest.TestCase):
         self.assertEqual(caught.exception.line, 5)
         self.assertIn("matches 2 tyres records ignoring case: ROAD_R385x140 (line 1), ROAD_R385X140 (line 2)",
                       str(caught.exception))
+
+    def test_dangling_or_ambiguous_brake_is_refused(self):
+        with self.assertRaises(TextDatabaseError) as caught:
+            self.resolve(targets={"brakes": ":TYPE CLASSIC\n:TYPE ROAD"})
+        self.assertEqual(caught.exception.line, 15)
+        self.assertIn("car 'MODEL_T' :CAR_BRAKE_TYPE 'VINTAGE' matches no brakes record", str(caught.exception))
+        with self.assertRaises(TextDatabaseError) as caught:
+            self.resolve(targets={"brakes": ":TYPE VINTAGE\n:TYPE vintage"})
+        self.assertEqual(caught.exception.line, 15)
+        self.assertIn("matches 2 brakes records ignoring case: VINTAGE (line 1), vintage (line 2)", str(caught.exception))
+        with self.assertRaisesRegex(TextDatabaseError, "car 'MODEL_T' has no :CAR_BRAKE_TYPE"):
+            self.resolve(CAR.replace(":CAR_BRAKE_TYPE VINTAGE\n", ""))
+        # A tyre name is not a brake: each tag resolves only in its own database.
+        with self.assertRaisesRegex(TextDatabaseError, "'ROAD_OLD' matches no brakes record"):
+            self.resolve(CAR.replace(":CAR_BRAKE_TYPE VINTAGE", ":CAR_BRAKE_TYPE ROAD_OLD"))
 
     def test_reference_in_the_wrong_database_is_refused(self):
         with self.assertRaisesRegex(TextDatabaseError, "'ROAD_OLD' matches no engines record"):
@@ -2382,6 +2422,11 @@ class ResolveCarReferenceTests(unittest.TestCase):
         self.assertEqual(set(car_reference_bases(evidence).values()), {DECLARED})
         evidence = [site for site in load_field_evidence() if site["va"] != 0x00534987]
         self.assertEqual(set(car_reference_bases(evidence).values()), {DECLARED})
+        # A site of the brake path, the null-result report included, leaves only the brake declared by name.
+        for va in (0x00520e5f, 0x00520e88, 0x00581894):
+            with self.subTest(va=f"0x{va:08x}"):
+                evidence = [site for site in load_field_evidence() if site["va"] != va]
+                self.assertEqual(car_reference_bases(evidence), {**BASES, "CAR_BRAKE_TYPE": DECLARED})
 
     def test_target_counts(self):
         self.assertEqual(car_reference_targets(self.resolve()), dict.fromkeys(CAR_REFERENCE_STORES, 1))
@@ -2517,7 +2562,8 @@ class CarEvidenceTests(unittest.TestCase):
                          {"CAR_ENGINE_TYPE": (0x42, "engines", "0x00522d70", "0x1a8"),
                           "CAR_FRONT_TYRE_TYPE": (0x43, "tyres", "0x005240e0", "0x1b4"),
                           "CAR_GEARBOX_TYPE": (0x44, "gearboxes", "0x005234b0", "0x1ac"),
-                          "CAR_BACK_TYRE_TYPE": (0x3b, "tyres", "0x005240e0", "0x1b8")})
+                          "CAR_BACK_TYRE_TYPE": (0x3b, "tyres", "0x005240e0", "0x1b8"),
+                          "CAR_BRAKE_TYPE": (0x3e, "brakes", "0x00520a20", "0x198")})
         self.assertEqual({tag: self.tags[tag] for tag in CAR_REFERENCE_STORES},
                          {tag: entry["id"] for tag, entry in CAR_REFERENCE_STORES.items()})
 
@@ -2596,6 +2642,61 @@ class CarEvidenceTests(unittest.TestCase):
         self.assertReports("string compare + 0x0f: site 0x0053498f (0410) is not 0420",
                            self.problems(self.replaced(0x0053498f, bytes="0410")))
 
+    def test_brake_path_admits_only_0x3e_and_mutations_are_refused(self):
+        problems = []
+        by_va = {site["va"]: site["bytes"] for site in self.evidence}
+        self.assertEqual(selected_ids(by_va, CAR_REFERENCE_STORES["CAR_BRAKE_TYPE"]["select"], problems,
+                                      "CAR_BRAKE_TYPE"), ([0x3e], 0x00520e48))
+        self.assertEqual(problems, [])
+        # The compare, the jumps, the lookup call and the store, each mutated in the bytes.
+        for va, raw, fragment in (
+                (0x00520ad7, "83f83f", "CAR_BRAKE_TYPE: its select path admits 0x3f, not its registry ID 0x3e"),
+                (0x00520ada, "0f8c66030000",
+                 "CAR_BRAKE_TYPE: its select path admits more than 4096 IDs, not its registry ID 0x3e"),
+                (0x00520e46, "7d4d", "CAR_BRAKE_TYPE: its select path admits no ID, not its registry ID 0x3e"),
+                (0x00520e5a, "e881320000", "CAR_BRAKE_TYPE lookup call: site 0x00520e5a (e881320000) is not e8c1fbffff"),
+                (0x00520e5f, "89869c010000", "CAR_BRAKE_TYPE + 0x198: site 0x00520e5f (89869c010000) is not a kind store"),
+                (0x00520e65, "85c9", "CAR_BRAKE_TYPE test of the lookup result: site 0x00520e65 (85c9) is not 85c0"),
+                (0x00520e67, "0f8457fcffff", "CAR_BRAKE_TYPE: site 0x00520e67 is not a jne to the head of the tag loop"),
+                (0x00520e72, "b854195800", "CAR_BRAKE_TYPE file string: site 0x00520e72 (b854195800) is not b894185800"),
+                (0x00520e7e, "8d45a0", "CAR_BRAKE_TYPE: site 0x00520e7e does not load the buffer the name was read into"),
+                (0x00520e88, "e8b497eeff", "CAR_BRAKE_TYPE second call: site 0x00520e88 (e8b497eeff) is not e8b397eeff"),
+                (0x00520e90, "e933fcffff", "CAR_BRAKE_TYPE: site 0x00520e90 is not a jmp to the head of the tag loop"),
+                (0x00581954, "43616e27742066696e64202573206272616b6500",
+                 "CAR_BRAKE_TYPE message string: no byte-checked data \"Can't find %s brake data\" at 0x00581954")):
+            with self.subTest(va=f"0x{va:08x}"):
+                found = car_evidence_problems(self.replaced(va, bytes=raw), self.tags)
+                self.assertReports(fragment, found["CAR_BRAKE_TYPE"])
+                # Only the brake reference loses its basis.
+                self.assertEqual([tag for tag, items in found.items() if items], ["CAR_BRAKE_TYPE"])
+        # The map mutated instead: a wrong lookup, offset or step.
+        stores = drifted(CAR_REFERENCE_STORES, ("CAR_BRAKE_TYPE", "lookup", "target"), "0x005240e0")
+        self.assertIn("CAR_BRAKE_TYPE: it calls 0x005240e0, but the brakes lookup is 0x00520a20",
+                      self.problems(stores=stores))
+        stores = drifted(CAR_REFERENCE_STORES, ("CAR_BRAKE_TYPE", "offset"), "0x1a8")
+        problems = self.problems(stores=stores)
+        self.assertIn("CAR_BRAKE_TYPE + 0x1a8: CAR_ENGINE_TYPE stores there too", problems)
+        self.assertReports("CAR_BRAKE_TYPE + 0x1a8: site 0x00520e5f (898698010000) is not", problems)
+        stores = drifted(CAR_REFERENCE_STORES, ("CAR_BRAKE_TYPE", "missing", "pop"), "0x00520e8e")
+        self.assertReports("CAR_BRAKE_TYPE argument pop: site 0x00520e8e does not follow the previous one, which ends "
+                           "at 0x00520e8d", self.problems(stores=stores))
+        self.assertIn("CAR_BRAKE_TYPE first call: the claim at 0x00520e79 is not about CAR_BRAKE_TYPE",
+                      self.problems(self.replaced(0x00520e79, claim="Car loader calls 0x0040a580")))
+        lookups = drifted(CAR_LOOKUPS, ("brakes", "database"), "0x005973c8")
+        problems = self.problems(lookups=lookups)
+        self.assertReports("brakes lookup + 0x06: site 0x00520a26 (a1c4735900) is not a1c8735900", problems)
+        self.assertReports("brakes database created: site 0x00520851 (a3c4735900) is not a3c8735900", problems)
+        self.assertReports("brakes: 0x005208c5 (83c720) and 0x005208ca (89f2) are not `add r32, 0x20`",
+                           self.problems(self.replaced(0x005208ca, bytes="89f2")))
+        self.assertReports("brakes name size: site 0x005208c0 (bb20000000) is not bb14000000",
+                           self.problems(self.replaced(0x005208c0, bytes="bb20000000")))
+
+    def test_car_tag_loop_head_is_checked(self):
+        self.assertReports("Car tag loop next-tag read: no byte-checked car loader site at 0x00520acb",
+                           self.problems(self.without(0x00520acb)))
+        self.assertReports("Car tag loop head: site 0x00520ac4 (ba01000000) is not ba02000000",
+                           self.problems(self.replaced(0x00520ac4, bytes="ba01000000")))
+
     def test_unmapped_car_record_store_is_reported(self):
         evidence = self.evidence + [{"va": 0x00520d52, "bytes": "898660010000", "claim": "SPEECH_TYPE store"}]
         self.assertIn("byte-checked car record store at 0x00520d52 (898660010000) is in no mapped reference",
@@ -2615,7 +2716,7 @@ class CarEvidenceTests(unittest.TestCase):
                  *((int(entry["routine"], 16), int(entry["routine"], 16) + text_database.LOOKUP_SIZE)
                    for entry in CAR_LOOKUPS.values())]
         sites = [(va, raw) for va, raw, _ in EVIDENCE if any(start <= va < end for start, end in spans)]
-        self.assertEqual(len(sites), 51 + 7 + 3 * 13)
+        self.assertEqual(len(sites), 73 + 7 + 4 * 13)
         for va, raw in sites:
             with self.subTest(va=f"0x{va:08x}"):
                 mine, jump = memory_operand(raw), conditional_jump(raw, va)

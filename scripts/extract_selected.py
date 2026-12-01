@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import capstone
 import pefile
-from fr3_common import verified_exe
+from fr3_common import verified_demo_exe
 from extract_tag_registry import read_va
 
 # These names are analyst-assigned. Bounds delimit byte exports, not a claim
@@ -294,6 +294,8 @@ EVIDENCE = [
     (0x00520ac4, "ba02000000", "Car loader passes EDX = 2, the lookup mode, to the next-tag dispatcher"),
     (0x00520ac9, "89f8", "Car loader passes the reader (EDI) in EAX to the next-tag dispatcher"),
     (0x00520acb, "e860daf0ff", "Car loader calls the next-tag dispatcher at 0x0042e530 at the head of its tag loop"),
+    (0x00520ad7, "83f83e", "Car tag dispatch compares the tag ID in EAX with 0x3e (CAR_BRAKE_TYPE)"),
+    (0x00520ada, "0f8d66030000", "Car tag dispatch jumps to 0x00520e46 when the tag ID is 0x3e or above"),
     (0x00520db1, "83f84d", "Car tag dispatch compares the tag ID in EAX with 0x4d (CAR_TYPE)"),
     (0x00520db4, "0f8538fdffff", "CAR_TYPE is selected when this jne does not jump: the tag ID equals 0x4d"),
     (0x00520dc6, "e805e1f0ff", "CAR_TYPE calls the record allocation at 0x0042eed0"),
@@ -303,6 +305,26 @@ EVIDENCE = [
     (0x00520de4, "bb20000000", "CAR_TYPE passes the name size EBX = 0x20 to the string reader"),
     (0x00520de9, "8d5603", "CAR_TYPE passes the payload (ESI) + 3 in EDX, so the name is read into + 0x03..+ 0x22"),
     (0x00520df0, "e8cbd9f0ff", "CAR_TYPE calls the string reader at 0x0042e7c0"),
+    (0x00520e46, "7f4d", "CAR_BRAKE_TYPE is selected when this jg, reached from the jge at 0x00520ada, does not jump: the tag ID equals 0x3e; above 0x3e it jumps to 0x00520e95"),
+    (0x00520e48, "bb40000000", "CAR_BRAKE_TYPE passes the name size EBX = 0x40 to the string reader"),
+    (0x00520e4d, "8d559c", "CAR_BRAKE_TYPE passes the stack buffer at EBP - 0x64 in EDX to the string reader"),
+    (0x00520e52, "e869d9f0ff", "CAR_BRAKE_TYPE calls the string reader at 0x0042e7c0"),
+    (0x00520e57, "8d459c", "CAR_BRAKE_TYPE passes that buffer in EAX to the brake lookup"),
+    (0x00520e5a, "e8c1fbffff", "CAR_BRAKE_TYPE calls the brake lookup at 0x00520a20"),
+    (0x00520e5f, "898698010000", "CAR_BRAKE_TYPE stores the record the lookup returns (EAX) at car payload (ESI) + 0x198"),
+    (0x00520e65, "85c0", "CAR_BRAKE_TYPE tests the record the brake lookup returned (EAX), after storing it"),
+    (0x00520e67, "0f8557fcffff", "CAR_BRAKE_TYPE jumps back to the head of the tag loop at 0x00520ac4 when the brake lookup returned a record (EAX is not 0)"),
+    (0x00520e6d, "ba27010000", "CAR_BRAKE_TYPE (brake lookup returned 0) passes EDX = 0x127 to 0x0040a580"),
+    (0x00520e72, "b894185800", "CAR_BRAKE_TYPE (brake lookup returned 0) passes the string at 0x00581894 in EAX to 0x0040a580"),
+    (0x00520e77, "31db", "CAR_BRAKE_TYPE (brake lookup returned 0) passes EBX = 0 to 0x0040a580"),
+    (0x00520e79, "e80297eeff", "CAR_BRAKE_TYPE (brake lookup returned 0) calls 0x0040a580"),
+    (0x00520e7e, "8d459c", "CAR_BRAKE_TYPE (brake lookup returned 0) loads the address of the name buffer at EBP - 0x64 into EAX"),
+    (0x00520e81, "50", "CAR_BRAKE_TYPE (brake lookup returned 0) pushes that buffer (EAX)"),
+    (0x00520e82, "ba54195800", "CAR_BRAKE_TYPE (brake lookup returned 0) loads the string at 0x00581954 into EDX"),
+    (0x00520e87, "52", "CAR_BRAKE_TYPE (brake lookup returned 0) pushes that string (EDX)"),
+    (0x00520e88, "e8b397eeff", "CAR_BRAKE_TYPE (brake lookup returned 0) calls 0x0040a640 with the buffer and the string pushed"),
+    (0x00520e8d, "83c408", "CAR_BRAKE_TYPE (brake lookup returned 0) removes the two pushed arguments (ESP + 8)"),
+    (0x00520e90, "e92ffcffff", "CAR_BRAKE_TYPE (brake lookup returned 0) jumps back to the head of the tag loop at 0x00520ac4"),
     (0x00520e95, "83f842", "Car tag dispatch compares the tag ID in EAX with 0x42 (CAR_ENGINE_TYPE)"),
     (0x00520e98, "7d1b", "Car tag dispatch jumps to 0x00520eb5 when the tag ID is 0x42 or above"),
     (0x00520eb5, "7f4d", "CAR_ENGINE_TYPE is selected when this jg, reached from the jge at 0x00520e98, does not jump: the tag ID equals 0x42; above 0x42 it jumps to 0x00520f04"),
@@ -688,6 +710,10 @@ DATA_EVIDENCE = [
     (0x005817fc, "44425f4252414b453a20756e6b6e6f776e20646174612066696c652074616720256400",
      'Data: the brake loader\'s default branch message is "DB_BRAKE: unknown data file tag %d"'),
     (0x00581884, "636172735c6361726461746100", 'Data: the car loader\'s file name is "cars\\cardata"'),
+    (0x00581894, "5c6672335f64656d6f5c736f757263655c64617461626173655c64625f6361722e6300",
+     'Data: the string "\\fr3_demo\\source\\database\\db_car.c", which CAR_BRAKE_TYPE passes to 0x0040a580 when the brake lookup returns 0'),
+    (0x00581954, "43616e27742066696e64202573206272616b65206461746100",
+     'Data: the string "Can\'t find %s brake data", which CAR_BRAKE_TYPE pushes for 0x0040a640 when the brake lookup returns 0'),
     (0x00581cb4, "636172735c656e676461746100", 'Data: the engine loader\'s file name is "cars\\engdata"'),
     (0x00595004, "90435600", "Data: tag registry entry 0x9c (0x00594d94 + 4 * 0x9c) points to 0x00564390"),
     (0x00597aa7, "0c", "Data: the character table at 0x00597a6d holds 0x0c for ':' (0x3a): no 0xc0 or 0xe0 bit"),
@@ -733,7 +759,7 @@ def main():
     parser.add_argument("executable", type=Path)
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    spans, evidence = export_selected(verified_exe(args.executable), args.output)
+    spans, evidence = export_selected(verified_demo_exe(args.executable), args.output)
     print(f"Exported {spans} spans and verified {len(evidence)} byte-checked sites")
 
 if __name__ == "__main__":

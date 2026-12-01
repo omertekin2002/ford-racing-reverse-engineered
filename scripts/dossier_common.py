@@ -21,7 +21,7 @@ import re
 import subprocess
 
 from fr3_common import DEMO_PAGE
-from text_database import CAR_REFERENCE_STORES, REPO_ROOT, require
+from text_database import CAR_PAGED_REFERENCES, REPO_ROOT, require
 from verify_web import ISSUES_PAGE, RIGHTS_CREDIT
 
 STYLE = """
@@ -279,9 +279,9 @@ def car_store_anchor(tag):
 
 
 def car_tags(database):
-    """The car reference tags that name a record of `database` (engines, gearboxes, tyres), in CAR_REFERENCE_STORES
+    """The car reference tags that name a record of `database` (engines, gearboxes, tyres), in CAR_PAGED_REFERENCES
     order: CAR_FRONT_TYRE_TYPE before CAR_BACK_TYRE_TYPE."""
-    return tuple(tag for tag, entry in CAR_REFERENCE_STORES.items() if entry["database"] == database)
+    return tuple(tag for tag, entry in CAR_PAGED_REFERENCES.items() if entry["database"] == database)
 
 
 def used_by_anchor(prefix, name):

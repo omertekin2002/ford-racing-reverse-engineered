@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import struct
 import pefile
-from fr3_common import verified_exe
+from fr3_common import verified_demo_exe
 
 TABLE_VA = 0x00594D94
 COUNT = 363
@@ -26,7 +26,7 @@ def main():
     parser.add_argument("executable", type=Path)
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    data = verified_exe(args.executable)
+    data = verified_demo_exe(args.executable)
     pe = pefile.PE(data=data)
     pointers = struct.unpack(f"<{COUNT}I", read_va(pe, data, TABLE_VA, COUNT * 4))
     tags = []

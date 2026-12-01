@@ -2,7 +2,7 @@ import type { TextureArchive } from "../formats/dxt.js";
 import type { BinInfo, MeshPartGeometry, MeshSlot, SceneChild, SceneDatabase, SceneRoot } from "../formats/xbx.js";
 import {
   clamp, fromEulerYXZ, identity, invert, lookAtLH, mat3NormalFromMat4, multiply, perspectiveLH, transformPoint,
-  type Mat4, type Vec3,
+  type Mat3, type Mat4, type Vec3,
 } from "../math/mat4.js";
 import { GlContext } from "./glContext.js";
 
@@ -41,6 +41,30 @@ export interface GeometryBatch {
   center: Vec3;
   halfExtent: Vec3;
 }
+/** A world-space batch drawn with an identity model matrix; see {@link StaticGeometry}. */
+export interface StaticBatch {
+  material: RenderMaterial;
+  /** Offset into the combined index buffer: {@link CompiledGeometry.indices} followed by {@link StaticGeometry.indices}. */
+  firstIndex: number;
+  indexCount: number;
+  /** World-space culling box. */
+  center: Vec3;
+  halfExtent: Vec3;
+}
+/**
+ * The opaque and cutout batches of every non-shadow node, merged by material and XZ grid cell for drawing the model at
+ * its own static pose (no instance transform, node overrides or hidden nodes). Vertices of nodes whose world transform
+ * is the identity are shared with the per-node batches; other nodes get world-space copies here.
+ */
+export interface StaticGeometry {
+  /** World-space vertex copies, appended after {@link CompiledGeometry.vertices} in the same layout. */
+  vertices: Float32Array;
+  /** Dark-stage UVs for those copies, present whenever {@link CompiledGeometry.darkUvs} is. */
+  darkUvs?: Float32Array;
+  /** Indices into the combined vertex buffer, appended after {@link CompiledGeometry.indices}. */
+  indices: Uint32Array;
+  batches: StaticBatch[];
+}
 export interface CompiledGeometry {
   /** Interleaved position, normal, RGBA, UV0 and UV1 in that order. */
   vertices: Float32Array;
@@ -51,11 +75,23 @@ export interface CompiledGeometry {
   nodes: ModelNode[];
   subObjects: ReadonlyMap<string, readonly ModelNode[]>;
   bounds: Bounds;
+  /** Merged opaque and cutout batches for the static pose, when the model has any. */
+  static?: StaticGeometry;
 }
 export interface CompileOptions {
   rootNames?: readonly string[];
   livery?: string | number;
+  /**
+   * Also build {@link CompiledGeometry.static}, for a model drawn at its own static pose such as a track. Cars and other
+   * transformed models never use it, so it is off by default.
+   */
+  mergeStatic?: boolean;
+  /** Edge of the XZ grid cells static batches are merged within, in world units (default {@link STATIC_CELL_SIZE}). */
+  staticCellSize?: number;
 }
+
+/** Default XZ cell edge for merging static batches: coarse enough to merge, fine enough to frustum-cull. */
+export const STATIC_CELL_SIZE = 512;
 
 const STRIDE = 14;
 const WHITE: Rgba = [1, 1, 1, 1];
@@ -287,10 +323,107 @@ export function compileModelGeometry(
     if (!active || name && active.includes(name)) visitRoot(root, null, identity(), new Set());
   }
   const modelBounds = Number.isFinite(bounds.min[0]) ? bounds : { min: [0, 0, 0] as Vec3, max: [0, 0, 0] as Vec3 };
-  return {
+  const geometry: CompiledGeometry = {
     vertices: Float32Array.from(vertices), indices: Uint32Array.from(indices), batches, nodes, subObjects, bounds: modelBounds,
     ...(darkUvs && { darkUvs: Float32Array.from(darkUvs) }),
   };
+  const merged = options.mergeStatic ? mergeStaticBatches(geometry, options.staticCellSize ?? STATIC_CELL_SIZE) : undefined;
+  if (merged) geometry.static = merged;
+  return geometry;
+}
+
+function isIdentity(m: Mat4): boolean {
+  for (let i = 0; i < 16; i++) if (m[i] !== (i % 5 === 0 ? 1 : 0)) return false;
+  return true;
+}
+
+/**
+ * Merge the opaque and cutout batches of non-shadow nodes by material and XZ grid cell (see {@link StaticGeometry}).
+ * Each group keeps its batches' triangles in their original order. Nodes with a non-identity world transform get
+ * world-space vertex copies; a mirroring transform also swaps each triangle's winding, so the faces culled with an
+ * identity model matrix are the ones the per-node draw culls. Batches whose transform has no normal matrix are left
+ * out, as the per-node draw skips them too.
+ */
+export function mergeStaticBatches(geometry: CompiledGeometry, cellSize = STATIC_CELL_SIZE): StaticGeometry | undefined {
+  const { nodes, batches, indices, vertices, darkUvs, bounds } = geometry;
+  const groups = new Map<string, { material: RenderMaterial; batches: GeometryBatch[]; bounds: Bounds }>();
+  const corner: Vec3 = [0, 0, 0];
+  for (const batch of batches) {
+    const { pass } = batch.material;
+    if (pass !== "opaque" && pass !== "cutout") continue;
+    const world = nodes[batch.nodeId]!.worldTransform;
+    if (!mat3NormalFromMat4(world)) continue;
+    const center = transformPoint(world, batch.center);
+    const cellX = Math.floor((center[0] - bounds.min[0]) / cellSize);
+    const cellZ = Math.floor((center[2] - bounds.min[2]) / cellSize);
+    const key = `${cellX},${cellZ}|${JSON.stringify(batch.material)}`;
+    let group = groups.get(key);
+    if (!group) groups.set(key, group = { material: batch.material, batches: [], bounds: emptyBounds() });
+    group.batches.push(batch);
+    for (let i = 0; i < 8; i++) {
+      for (const axis of [0, 1, 2] as const) {
+        corner[axis] = batch.center[axis] + (i >> axis & 1 ? 1 : -1) * batch.halfExtent[axis];
+      }
+      expandBounds(group.bounds, transformPoint(world, corner));
+    }
+  }
+  if (!groups.size) return undefined;
+
+  const baseVertex = vertices.length / STRIDE;
+  const baked: number[] = [];
+  const bakedDark: number[] | undefined = darkUvs ? [] : undefined;
+  const merged: number[] = [];
+  const out: StaticBatch[] = [];
+  const point: Vec3 = [0, 0, 0];
+  const position: Vec3 = [0, 0, 0];
+  for (const group of groups.values()) {
+    const firstIndex = indices.length + merged.length;
+    for (const batch of group.batches) {
+      const world = nodes[batch.nodeId]!.worldTransform;
+      const end = batch.firstIndex + batch.indexCount;
+      if (isIdentity(world)) {
+        for (let i = batch.firstIndex; i < end; i++) merged.push(indices[i]!);
+        continue;
+      }
+      let low = Infinity, high = -Infinity;
+      for (let i = batch.firstIndex; i < end; i++) {
+        low = Math.min(low, indices[i]!);
+        high = Math.max(high, indices[i]!);
+      }
+      const normal = mat3NormalFromMat4(world)!;
+      const offset = baseVertex + baked.length / STRIDE - low;
+      for (let v = low; v <= high; v++) {
+        const at = v * STRIDE;
+        point[0] = vertices[at]!;
+        point[1] = vertices[at + 1]!;
+        point[2] = vertices[at + 2]!;
+        transformPoint(world, point, position);
+        baked.push(...position, ...transformNormal(normal, vertices[at + 3]!, vertices[at + 4]!, vertices[at + 5]!));
+        for (let k = 6; k < STRIDE; k++) baked.push(vertices[at + k]!);
+        bakedDark?.push(darkUvs![v * 2]!, darkUvs![v * 2 + 1]!);
+      }
+      const mirrored = matrixHandedness(world) < 0;
+      for (let i = batch.firstIndex; i < end; i += 3) {
+        const a = indices[i]! + offset, b = indices[i + 1]! + offset, c = indices[i + 2]! + offset;
+        if (mirrored) merged.push(a, c, b);
+        else merged.push(a, b, c);
+      }
+    }
+    const { min, max } = group.bounds;
+    out.push({
+      material: group.material, firstIndex, indexCount: indices.length + merged.length - firstIndex,
+      center: centerOf(group.bounds), halfExtent: [(max[0] - min[0]) / 2, (max[1] - min[1]) / 2, (max[2] - min[2]) / 2],
+    });
+  }
+  return {
+    vertices: Float32Array.from(baked), indices: Uint32Array.from(merged), batches: out,
+    ...(bakedDark && { darkUvs: Float32Array.from(bakedDark) }),
+  };
+}
+
+/** `normalMatrix * normal` as the vertex shader computes it (column-major 3×3). */
+function transformNormal(m: Mat3, x: number, y: number, z: number): Vec3 {
+  return [m[0]! * x + m[3]! * y + m[6]! * z, m[1]! * x + m[4]! * y + m[7]! * z, m[2]! * x + m[5]! * y + m[8]! * z];
 }
 
 const MESH_VERTEX = `#version 300 es
@@ -421,8 +554,12 @@ export function parseFogConfig(config: string): FogConfig | null {
   return { density: Math.max(0, fields[0]!), color: [fields[1]!, fields[2]!, fields[3]!] };
 }
 
+let nextModelId = 0;
+
 export class CompiledModel {
   private disposed = false;
+  /** Orders the opaque draws of different models. */
+  readonly id = nextModelId++;
 
   constructor(
     readonly geometry: CompiledGeometry,
@@ -513,11 +650,62 @@ type Pipeline<T extends string> = { program: WebGLProgram; uniforms: Record<T, W
 type MeshPipeline = Pipeline<typeof MESH_UNIFORMS[number]>;
 interface SceneDraw {
   model: CompiledModel;
-  batch: GeometryBatch;
+  batch: Pick<GeometryBatch, "material" | "firstIndex" | "indexCount">;
   transform: Mat4;
   car?: CarInstance;
   emissive: Rgb;
   depth: number;
+}
+
+/** Per-program uniform values set by the current frame's draws, to skip unchanged ones. */
+interface UniformState {
+  transform?: Mat4;
+  prelit?: boolean;
+  additive?: boolean;
+  projectShadow?: boolean;
+  groundY?: number;
+  colour?: Rgba;
+  tint?: Rgb;
+  emissive?: Rgb;
+  shine?: number;
+  cutoff?: number;
+  hasDetail?: boolean;
+  hasDark?: boolean;
+}
+/** GL bindings set by the current frame's draws. */
+interface DrawState {
+  vao: WebGLVertexArrayObject | null;
+  frontFace: GLenum;
+  textures: (WebGLTexture | null | undefined)[];
+  /** Pipelines used so far this frame, with the per-draw uniform values they hold. */
+  uniforms: Map<MeshPipeline, UniformState>;
+  /** Per-frame uniforms, set on each mesh pipeline's first draw of the frame. */
+  frame?: { view: Mat4; projection: Mat4; camera: Vec3; horizon: Rgb; sun: Rgb; fogRange: Rgba };
+}
+
+function sameValues(a: ArrayLike<number> | undefined, b: ArrayLike<number>): boolean {
+  if (!a || a.length !== b.length) return false;
+  for (let i = 0; i < b.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function concat(first: Float32Array, second?: Float32Array): Float32Array;
+function concat(first: Uint32Array, second?: Uint32Array): Uint32Array;
+function concat(first: Float32Array | undefined, second?: Float32Array): Float32Array | undefined;
+function concat<T extends Float32Array | Uint32Array>(first: T | undefined, second?: T): T | undefined {
+  if (!first || !second?.length) return first;
+  const out = new (first.constructor as { new(length: number): T })(first.length + second.length);
+  out.set(first);
+  out.set(second, first.length);
+  return out;
+}
+
+/** Opaque draws in pipeline, model and texture order, so consecutive draws share bindings. */
+function compareOpaque(a: SceneDraw, b: SceneDraw): number {
+  const ma = a.batch.material, mb = b.batch.material;
+  return Number(Boolean(a.car)) - Number(Boolean(b.car)) || a.model.id - b.model.id
+    || (ma.textureIndex ?? -1) - (mb.textureIndex ?? -1) || (ma.detailTextureIndex ?? -1) - (mb.detailTextureIndex ?? -1)
+    || (ma.darkTextureIndex ?? -1) - (mb.darkTextureIndex ?? -1);
 }
 
 export class SceneRenderer {
@@ -529,6 +717,7 @@ export class SceneRenderer {
   private readonly emptyVao: WebGLVertexArrayObject;
   private readonly models = new Set<CompiledModel>();
   private disposed = false;
+  private state: DrawState = { vao: null, frontFace: 0, textures: [], uniforms: new Map() };
 
   constructor(private readonly context: GlContext) {
     const owned: WebGLProgram[] = [];
@@ -571,11 +760,12 @@ export class SceneRenderer {
       owned.push(vertexBuffer);
       const indexBuffer = this.context.createBuffer();
       owned.push(indexBuffer);
+      const merged = geometry.static;
       gl.bindVertexArray(vao);
       gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
-      gl.bufferData(gl.ARRAY_BUFFER, geometry.vertices, gl.STATIC_DRAW);
+      this.context.bufferData(gl.ARRAY_BUFFER, concat(geometry.vertices, merged?.vertices), gl.STATIC_DRAW);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
-      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, geometry.indices, gl.STATIC_DRAW);
+      this.context.bufferData(gl.ELEMENT_ARRAY_BUFFER, concat(geometry.indices, merged?.indices), gl.STATIC_DRAW);
       let offset = 0;
       [3, 3, 4, 2, 2].forEach((size, location) => {
         gl.enableVertexAttribArray(location);
@@ -586,7 +776,7 @@ export class SceneRenderer {
         const darkUvBuffer = this.context.createBuffer();
         owned.push(darkUvBuffer);
         gl.bindBuffer(gl.ARRAY_BUFFER, darkUvBuffer);
-        gl.bufferData(gl.ARRAY_BUFFER, geometry.darkUvs, gl.STATIC_DRAW);
+        this.context.bufferData(gl.ARRAY_BUFFER, concat(geometry.darkUvs, merged?.darkUvs), gl.STATIC_DRAW);
         gl.enableVertexAttribArray(5);
         gl.vertexAttribPointer(5, 2, gl.FLOAT, false, 0, 0);
       }
@@ -636,6 +826,8 @@ export class SceneRenderer {
     const hasWheelAlternative = subObjects.has("WHEEL_STATIC") && subObjects.has("WHEEL_MOVING");
     const rootMatrix = instance.transform ?? BASE_TRANSFORM;
     const useStaticPoses = !car && rootMatrix === BASE_TRANSFORM && !instance.nodeTransforms;
+    // The merged static batches draw every visible node's opaque and cutout triangles at its static pose.
+    const merged = useStaticPoses && !instance.hiddenNodes ? model.geometry.static : undefined;
     for (const node of nodes) {
       const parent = node.parent === null ? rootMatrix : transforms[node.parent];
       if (!parent || instance.hiddenNodes?.has(node.id)) continue;
@@ -668,9 +860,17 @@ export class SceneRenderer {
       steered[node.id] = parentSteered;
     }
     const center: Vec3 = [0, 0, 0];
+    if (merged) {
+      for (const batch of merged.batches) {
+        if (outsideFrustum(planes, BASE_TRANSFORM, batch.center, batch.halfExtent)) continue;
+        const depth = view[2]! * batch.center[0] + view[6]! * batch.center[1] + view[10]! * batch.center[2] + view[14]!;
+        draws.push({ model, batch, transform: BASE_TRANSFORM, depth, emissive: BLACK });
+      }
+    }
     for (const batch of batches) {
       const transform = transforms[batch.nodeId];
-      if (!transform || batch.material.pass === "shadow" && !car) continue;
+      const { pass } = batch.material;
+      if (!transform || pass === "shadow" && !car || merged && (pass === "opaque" || pass === "cutout")) continue;
       transformPoint(transform, batch.center, center);
       if (batch.material.pass !== "shadow" && outsideFrustum(planes, transform, center, batch.halfExtent)) continue;
       const depth = view[2]! * center[0] + view[6]! * center[1] + view[10]! * center[2] + view[14]!;
@@ -720,7 +920,16 @@ export class SceneRenderer {
       const pass = draw.batch.material.pass;
       sections[pass === "cutout" ? "opaque" : pass].push(draw);
     }
+    sections.opaque.sort(compareOpaque);
     sections.alpha.sort((a, b) => b.depth - a.depth);
+    const sunLength = Math.hypot(...sun) || 1;
+    this.state = {
+      vao: null, frontFace: 0, textures: [], uniforms: new Map(),
+      frame: {
+        view, projection, camera, horizon, sun: [sun[0] / sunLength, sun[1] / sunLength, sun[2] / sunLength],
+        fogRange: [fog.start ?? 45, fog.end ?? 550, fog.density, fog.mode === "exp" ? 1 : 0],
+      },
+    };
 
     const previousViewport = gl.getParameter(gl.VIEWPORT) as Int32Array;
     const previousScissor = gl.getParameter(gl.SCISSOR_BOX) as Int32Array;
@@ -741,27 +950,12 @@ export class SceneRenderer {
       // The sky pass paints every pixel of the viewport; overlays (the CAR.UI turntable) skip it so the UI
       // already drawn underneath stays visible.
       if (sky) {
-        gl.useProgram(this.sky.program);
+        this.context.useProgram(this.sky.program);
         gl.uniformMatrix4fv(this.sky.uniforms.inverseViewProjection, false, inverseViewProjection);
         gl.uniform3f(this.sky.uniforms.camera, ...camera);
         gl.uniform3f(this.sky.uniforms.horizon, ...horizon);
         gl.uniform3f(this.sky.uniforms.zenith, ...skyColour);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
-      }
-
-      for (const pipeline of [this.world, this.vehicle]) {
-        const u = pipeline.uniforms;
-        gl.useProgram(pipeline.program);
-        gl.uniformMatrix4fv(u.view, false, view);
-        gl.uniformMatrix4fv(u.projection, false, projection);
-        gl.uniform3f(u.camera, ...camera);
-        const sunLength = Math.hypot(...sun) || 1;
-        gl.uniform3f(u.sun, sun[0] / sunLength, sun[1] / sunLength, sun[2] / sunLength);
-        gl.uniform3f(u.fogColour, ...horizon);
-        gl.uniform4f(u.fogRange, fog.start ?? 45, fog.end ?? 550, fog.density, fog.mode === "exp" ? 1 : 0);
-        gl.uniform1i(u.baseTexture, 0);
-        gl.uniform1i(u.detailTexture, 1);
-        gl.uniform1i(u.darkTexture, 2);
+        this.context.drawArrays(gl.TRIANGLES, 0, 3);
       }
 
       gl.enable(gl.DEPTH_TEST);
@@ -780,6 +974,7 @@ export class SceneRenderer {
       for (const car of cars) {
         if (!car.model.isDisposed && !casters.has(car)) this.drawContactShadow(car, viewProjection);
       }
+      this.state.vao = null;
 
       gl.enable(gl.CULL_FACE);
       let additiveBlend = false;
@@ -807,35 +1002,73 @@ export class SceneRenderer {
     const pipeline = car ? this.vehicle : this.world;
     const u = pipeline.uniforms;
     const { material } = batch;
-    const normal = mat3NormalFromMat4(transform);
-    if (!normal) return;
-    gl.useProgram(pipeline.program);
+    const state = this.state;
+    let set = state.uniforms.get(pipeline);
+    let normal: Mat3 | null = null;
+    if (set?.transform !== transform) {
+      normal = mat3NormalFromMat4(transform);
+      if (!normal) return;
+    }
+    this.context.useProgram(pipeline.program);
+    if (!set) {
+      // The first draw with this program in the frame sets its per-frame uniforms, saving a separate program switch.
+      const frame = state.frame!;
+      gl.uniformMatrix4fv(u.view, false, frame.view);
+      gl.uniformMatrix4fv(u.projection, false, frame.projection);
+      gl.uniform3f(u.camera, ...frame.camera);
+      gl.uniform3f(u.sun, ...frame.sun);
+      gl.uniform3f(u.fogColour, ...frame.horizon);
+      gl.uniform4f(u.fogRange, ...frame.fogRange);
+      gl.uniform1i(u.baseTexture, 0);
+      gl.uniform1i(u.detailTexture, 1);
+      gl.uniform1i(u.darkTexture, 2);
+      state.uniforms.set(pipeline, set = {});
+    }
     // Positive-depth views show outward-facing XBX triangles clockwise.
-    gl.frontFace(matrixHandedness(transform) * viewSign < 0 ? gl.CCW : gl.CW);
-    gl.bindVertexArray(model.vao);
-    gl.uniformMatrix4fv(u.model, false, transform);
-    gl.uniformMatrix3fv(u.normalMatrix, false, normal);
-    gl.uniform1i(u.prelit, Number(material.prelit));
-    gl.uniform1i(u.additive, Number(Boolean(material.additive)));
-    gl.uniform1i(u.projectShadow, Number(material.pass === "shadow"));
-    gl.uniform1f(u.groundY, (car?.groundY ?? car?.transform?.[13] ?? 0) + 0.025);
-    gl.uniform4f(u.colour, ...material.colour);
-    gl.uniform3f(u.tint, ...(car?.paintTint ?? WHITE_RGB));
-    gl.uniform3f(u.emissive, ...emissive);
-    gl.uniform1f(u.shine, material.shine);
-    gl.uniform1f(u.cutoff, material.pass === "cutout" ? 0.45 : 0);
+    const frontFace = matrixHandedness(transform) * viewSign < 0 ? gl.CCW : gl.CW;
+    if (state.frontFace !== frontFace) gl.frontFace(state.frontFace = frontFace);
+    if (state.vao !== model.vao) gl.bindVertexArray(state.vao = model.vao);
+    if (normal) {
+      gl.uniformMatrix4fv(u.model, false, transform);
+      gl.uniformMatrix3fv(u.normalMatrix, false, normal);
+      set.transform = transform;
+    }
+    this.setFlag(pipeline, set, "prelit", material.prelit);
+    this.setFlag(pipeline, set, "additive", Boolean(material.additive));
+    this.setFlag(pipeline, set, "projectShadow", material.pass === "shadow");
+    this.setScalar(pipeline, set, "groundY", (car?.groundY ?? car?.transform?.[13] ?? 0) + 0.025);
+    if (!sameValues(set.colour, material.colour)) gl.uniform4f(u.colour, ...(set.colour = material.colour));
+    const tint = car?.paintTint ?? WHITE_RGB;
+    if (!sameValues(set.tint, tint)) gl.uniform3f(u.tint, ...(set.tint = tint));
+    if (!sameValues(set.emissive, emissive)) gl.uniform3f(u.emissive, ...(set.emissive = emissive));
+    this.setScalar(pipeline, set, "shine", material.shine);
+    this.setScalar(pipeline, set, "cutoff", material.pass === "cutout" ? 0.45 : 0);
     const base = material.textureIndex === null ? this.white : model.textures[material.textureIndex] ?? this.white;
     const detail = material.detailTextureIndex === null ? null : model.textures[material.detailTextureIndex];
     const dark = material.darkTextureIndex === undefined ? null : model.textures[material.darkTextureIndex];
-    gl.uniform1i(u.hasDetail, Number(Boolean(detail)));
-    gl.uniform1i(u.hasDark, Number(Boolean(dark)));
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, base);
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, detail ?? this.white);
-    gl.activeTexture(gl.TEXTURE2);
-    gl.bindTexture(gl.TEXTURE_2D, dark ?? this.white);
-    gl.drawElements(gl.TRIANGLES, batch.indexCount, gl.UNSIGNED_INT, batch.firstIndex * 4);
+    this.setFlag(pipeline, set, "hasDetail", Boolean(detail));
+    this.setFlag(pipeline, set, "hasDark", Boolean(dark));
+    this.bindTexture(0, gl.TEXTURE0, base);
+    this.bindTexture(1, gl.TEXTURE1, detail ?? this.white);
+    this.bindTexture(2, gl.TEXTURE2, dark ?? this.white);
+    this.context.drawElements(gl.TRIANGLES, batch.indexCount, gl.UNSIGNED_INT, batch.firstIndex * 4);
+  }
+
+  private setFlag(
+    pipeline: MeshPipeline, set: UniformState, name: "prelit" | "additive" | "projectShadow" | "hasDetail" | "hasDark",
+    value: boolean,
+  ): void {
+    if (set[name] !== value) this.context.gl.uniform1i(pipeline.uniforms[name], Number(set[name] = value));
+  }
+
+  private setScalar(pipeline: MeshPipeline, set: UniformState, name: "groundY" | "shine" | "cutoff", value: number): void {
+    if (set[name] !== value) this.context.gl.uniform1f(pipeline.uniforms[name], set[name] = value);
+  }
+
+  private bindTexture(unit: number, target: GLenum, texture: WebGLTexture): void {
+    if (this.state.textures[unit] === texture) return;
+    this.context.gl.activeTexture(target);
+    this.context.gl.bindTexture(this.context.gl.TEXTURE_2D, this.state.textures[unit] = texture);
   }
 
   private drawContactShadow(car: CarInstance, viewProjection: Mat4): void {
@@ -854,11 +1087,11 @@ export class SceneRenderer {
     model[12] = center[0];
     model[13] = (car.groundY ?? car.transform?.[13] ?? 0) + 0.025;
     model[14] = center[2];
-    gl.useProgram(this.shadow.program);
+    this.context.useProgram(this.shadow.program);
     gl.bindVertexArray(this.emptyVao);
     gl.uniformMatrix4fv(this.shadow.uniforms.model, false, model);
     gl.uniformMatrix4fv(this.shadow.uniforms.viewProjection, false, viewProjection);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    this.context.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
   /**
