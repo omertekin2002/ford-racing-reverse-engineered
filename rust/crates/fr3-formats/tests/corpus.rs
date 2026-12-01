@@ -1,11 +1,14 @@
-//! Parses and decodes every `*.DXT` archive in the repo's `game/` and compares the result with the TypeScript
-//! engine's, as written by `engine/scripts/rust-oracle-dxt.ts` to the file named by `FR3_TS_DXT_ORACLE`. Skipped
-//! without `game/` or the oracle, except under CI, where either one missing is a failure.
+//! Parses every `*.DXT` archive and every `3dobjs.XBX`/`3dobjsp.XBX` mesh pair in the repo's `game/` and compares
+//! the result with the TypeScript engine's, as written by `engine/scripts/rust-oracle-dxt.ts` and
+//! `engine/scripts/rust-oracle-xbx.ts` to the files named by `FR3_TS_DXT_ORACLE` and `FR3_TS_XBX_ORACLE`. Each
+//! test is skipped without `game/` or its oracle, except under CI, where either one missing is a failure.
 
 use std::collections::BTreeMap;
+use std::io::BufRead;
 use std::path::Path;
 
 use fr3_formats::dxt::{TextureArchive, TextureRecord, decode_texture_mip, parse_textures_dxt};
+use fr3_formats::xbx::{MeshPart, MeshPartGeometry, MeshSlot, XbxVertexOptions, parse_3dobjs_xbx, parse_xbx};
 use fr3_vfs::{DirVfs, Vfs, unpack_fr3_resource};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -183,4 +186,231 @@ fn parses_and_decodes_every_dxt_archive_like_the_typescript_engine() {
     let tbirdm = parse_textures_dxt(&tbirdm).unwrap();
     let movie = texture_named(&tbirdm, "TBIRD_MOVIE_512");
     assert_eq!(decode_texture_mip(movie, 0).unwrap()[..4], [0xb2, 0x09, 0x0c, 255]);
+}
+
+/// `3dobjs.XBX`/`3dobjsp.XBX` pairs: 160 cars, 127 tracks, 173 UI, 1 debug and 1 misc.
+const XBX_PAIRS: usize = 462;
+/// The one `3dobjs*.XBX` file without a `3dobjsp.XBX` beside it.
+const LONE_MESHES: &str = "3ddata/cars/mach1a/3dobjs1.xbx";
+
+fn sha256_of<T, const N: usize>(values: &[T], bytes: impl Fn(&T) -> [u8; N]) -> String {
+    let mut hash = Sha256::new();
+    for value in values {
+        hash.update(bytes(value));
+    }
+    format!("{:x}", hash.finalize())
+}
+
+fn floats_sha256(values: &[f32]) -> String {
+    sha256_of(values, |value| value.to_le_bytes())
+}
+
+/// What the oracle records for a part's descriptor and strips.
+fn describe_part(part: &MeshPart<'_>) -> serde_json::Map<String, Value> {
+    let mut strips = Sha256::new();
+    for strip in &part.strips {
+        strips.update((strip.len() as u32).to_le_bytes());
+        strips.update(strip.as_bytes());
+    }
+    let line = json!({
+        "f": part.f,
+        "g": part.g,
+        "primaryTexture": part.primary_texture,
+        "vertexCount": part.vertex_count,
+        "stripCount": part.strip_count,
+        "word8": part.word8,
+        "word12": part.word12,
+        "descriptorExtension": part.descriptor_extension.to_vec(),
+        "stripsSha256": format!("{:x}", strips.finalize()),
+        "indicesSha256": sha256_of(&part.indices, |index| index.to_le_bytes()),
+    });
+    let Value::Object(line) = line else { unreachable!() };
+    line
+}
+
+/// What the oracle records for a part with its vertex streams.
+fn describe_geometry(part: &MeshPartGeometry<'_>) -> Value {
+    let mut line = describe_part(&part.part);
+    let optional = |uv: &Option<Vec<f32>>| uv.as_deref().map(floats_sha256);
+    let extension = part.vertex_extension.map(|[first, second]| {
+        let mut hash = Sha256::new();
+        hash.update(first);
+        hash.update(second);
+        format!("{:x}", hash.finalize())
+    });
+    let Value::Object(geometry) = json!({
+        "positionsSha256": floats_sha256(&part.positions),
+        "packedAttributesSha256": sha256(part.packed_attributes.as_bytes()),
+        "normalsSha256": floats_sha256(&part.normals),
+        "colorsSha256": sha256(part.colors),
+        "uv0Sha256": optional(&part.uv0),
+        "uv1Sha256": optional(&part.uv1),
+        "uv2Sha256": optional(&part.uv2),
+        "vertexExtensionSha256": extension,
+    }) else {
+        unreachable!()
+    };
+    line.extend(geometry);
+    Value::Object(line)
+}
+
+fn describe_slots<Part>(
+    path: &str,
+    slots: &[MeshSlot<'_, Part>],
+    geometry: bool,
+    part: impl Fn(&Part) -> Value,
+) -> Value {
+    let slots: Vec<Value> = slots
+        .iter()
+        .map(|slot| {
+            json!({
+                "radiusBits": slot.radius.to_bits(),
+                "boundsBits": slot.bounds.map(f32::to_bits),
+                "flags": slot.flags,
+                "group2Flags": slot.group2_flags,
+                "offsetXBits": slot.offset_x.to_bits(),
+                "offsetZBits": slot.offset_z.to_bits(),
+                "rawHeaderSha256": sha256(slot.raw_header),
+                "groups": slot.groups.iter().map(|group| group.iter().map(&part).collect::<Vec<_>>()).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    json!({ "path": path, "geometry": geometry, "slots": slots })
+}
+
+/// Counts of what the XBX corpus test compared, and of the branches it reached.
+#[derive(Default)]
+struct XbxCounts {
+    slots: usize,
+    parts: usize,
+    vertices: usize,
+    offset_slots: usize,
+    untextured: usize,
+    uv1: usize,
+    uv2: usize,
+    extended: usize,
+}
+
+impl XbxCounts {
+    fn add(&mut self, slots: &[MeshSlot<'_, MeshPartGeometry<'_>>]) {
+        for slot in slots {
+            self.slots += 1;
+            self.offset_slots += usize::from(slot.flags & 0x80 != 0 && (slot.offset_x != 0.0 || slot.offset_z != 0.0));
+            for part in slot.groups.iter().flatten() {
+                self.parts += 1;
+                self.vertices += usize::from(part.part.vertex_count);
+                self.untextured += usize::from(part.part.primary_texture.is_none());
+                self.uv1 += usize::from(part.uv1.is_some());
+                self.uv2 += usize::from(part.uv2.is_some());
+                self.extended += usize::from(part.vertex_extension.is_some());
+            }
+        }
+    }
+}
+
+#[test]
+fn parses_every_xbx_mesh_pair_like_the_typescript_engine() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let game = root.join("game");
+    let oracle = std::env::var_os("FR3_TS_XBX_ORACLE").filter(|path| Path::new(path).is_file());
+    let (Some(oracle), true) = (oracle, game.is_dir()) else {
+        let reason = "needs game/ and FR3_TS_XBX_ORACLE pointing at engine/scripts/rust-oracle-xbx.ts output";
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "XBX corpus test cannot run in CI: it {reason}"
+        );
+        eprintln!("skipping the XBX corpus test: it {reason}");
+        return;
+    };
+
+    let vfs = DirVfs::open(&game).unwrap();
+    // Like rust-oracle-xbx.ts: every 3dobjs*.xbx but 3dobjsp.xbx, paired with the 3dobjsp.xbx beside it.
+    let paths: Vec<String> = vfs
+        .list("")
+        .into_iter()
+        .filter(|path| {
+            let name = path.rsplit('/').next().unwrap();
+            name.starts_with("3dobjs") && name.ends_with(".xbx") && !path.ends_with("/3dobjsp.xbx")
+        })
+        .collect();
+    // The oracle is a few hundred megabytes, so it is read one line at a time.
+    let lines: Vec<String> = std::io::BufReader::new(std::fs::File::open(oracle).unwrap())
+        .lines()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(lines.len(), paths.len(), "DirVfs and NodeVfs list different XBX files");
+
+    let (mut mismatches, mut rejected, mut pairs, mut counts) = (0, 0, 0, XbxCounts::default());
+    for (path, line) in paths.iter().zip(&lines) {
+        let wanted: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(wanted["path"], **path, "DirVfs and NodeVfs list different XBX files");
+        let vertices = path.strip_suffix("/3dobjs.xbx").map(|dir| format!("{dir}/3dobjsp.xbx"));
+        let vertices = vertices.filter(|vertices| vfs.exists(vertices));
+        let unpack = |path: &str| unpack_fr3_resource(&vfs.read(path).unwrap()).map(|bytes| bytes.into_owned());
+        let actual = match (unpack(path), vertices.as_deref().map(unpack)) {
+            (Ok(meshes), Some(Ok(vertices))) => match parse_xbx(&meshes, &vertices, XbxVertexOptions::default()) {
+                Ok(slots) => {
+                    pairs += 1;
+                    counts.add(&slots);
+                    describe_slots(path, &slots, true, describe_geometry)
+                }
+                Err(error) => json!({ "path": path, "error": error.to_string() }),
+            },
+            (Ok(meshes), None) => match parse_3dobjs_xbx(&meshes) {
+                Ok(slots) => describe_slots(path, &slots, false, |part| Value::Object(describe_part(part))),
+                Err(error) => json!({ "path": path, "error": error.to_string() }),
+            },
+            (Err(error), _) | (_, Some(Err(error))) => json!({ "path": path, "error": error.to_string() }),
+        };
+        // Error messages can come from different decoders, so only whether there was an error is compared.
+        let same = match (wanted.get("error"), actual.get("error")) {
+            (Some(_), Some(_)) => {
+                rejected += 1;
+                true
+            }
+            (None, None) => wanted == actual,
+            _ => false,
+        };
+        if !same {
+            mismatches += 1;
+            let shorten = |value: &Value| value.to_string().chars().take(2000).collect::<String>();
+            eprintln!(
+                "mismatch for {path}:\n  typescript: {}\n  rust:       {}",
+                shorten(&wanted),
+                shorten(&actual)
+            );
+        }
+    }
+    let XbxCounts {
+        slots,
+        parts,
+        vertices,
+        offset_slots,
+        untextured,
+        uv1,
+        uv2,
+        extended,
+    } = counts;
+    println!(
+        "compared {} XBX files ({pairs} pairs, {rejected} rejected by both): {slots} slots, {parts} parts, \
+         {vertices} vertices; {offset_slots} offset slots, {untextured} untextured parts, {uv1} with uv1, {uv2} with \
+         uv2, {extended} with a vertex extension: {mismatches} mismatches",
+        paths.len()
+    );
+    assert_eq!(mismatches, 0);
+    // Every file in the game parses, including the five trailing-junk cars' pairs; matching rejections would hide
+    // a regression shared by both engines.
+    assert_eq!(rejected, 0);
+    assert_eq!((pairs, paths.len()), (XBX_PAIRS, XBX_PAIRS + 1));
+    assert!(paths.iter().any(|path| path == LONE_MESHES));
+    // The corpus reaches every optional branch of readVertices.
+    for (branch, count) in [
+        ("offset slots", offset_slots),
+        ("untextured parts", untextured),
+        ("uv1", uv1),
+        ("uv2", uv2),
+        ("vertex extensions", extended),
+    ] {
+        assert!(count > 0, "no {branch} in the corpus");
+    }
 }

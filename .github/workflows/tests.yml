@@ -66,6 +66,8 @@ jobs:
           echo "FR3_TS_ORACLE=$RUNNER_TEMP/rust-oracle.jsonl" >> "$GITHUB_ENV"
           npx --prefix engine tsx engine/scripts/rust-oracle-dxt.ts > "$RUNNER_TEMP/rust-oracle-dxt.jsonl"
           echo "FR3_TS_DXT_ORACLE=$RUNNER_TEMP/rust-oracle-dxt.jsonl" >> "$GITHUB_ENV"
+          npx --prefix engine tsx engine/scripts/rust-oracle-xbx.ts > "$RUNNER_TEMP/rust-oracle-xbx.jsonl"
+          echo "FR3_TS_XBX_ORACLE=$RUNNER_TEMP/rust-oracle-xbx.jsonl" >> "$GITHUB_ENV"
       - name: Format
         run: cargo fmt --check
       - name: Clippy
