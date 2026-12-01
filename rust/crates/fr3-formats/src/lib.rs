@@ -6,4 +6,6 @@
 #![forbid(unsafe_code)]
 
 pub mod dxt;
+pub mod le;
+pub mod scene;
 pub mod xbx;
