@@ -24,7 +24,7 @@ from test_tyre_dossier import ACCESSOR_SITES, LOADER_SITES, TYRES
 
 SCRIPT = REPO_ROOT / "scripts/build_research.py"
 PE = json.loads((REPO_ROOT / "analysis/pe-metadata.json").read_text())
-PAGES = ("index.html", "cars.html", "engines.html", "gearboxes.html", "compare.html", "tyres.html", "pcg.html", "routines.html",
+PAGES = ("index.html", "cars.html", "engines.html", "gearboxes.html", "compare.html", "tyres.html", "brakes.html", "pcg.html", "routines.html",
          "questions.html")
 ASM = tuple(sorted(f"evidence/selected/{path.name}" for path in (REPO_ROOT / "analysis/selected").glob("*.asm")))
 EVIDENCE = ("evidence/annotated/selected.c", "evidence/annotated/status.json", "evidence/pcg-index.json", *ASM,
@@ -32,7 +32,7 @@ EVIDENCE = ("evidence/annotated/selected.c", "evidence/annotated/status.json", "
 # The car loader's store of the back tyre record; without it in field-evidence.json, CAR_BACK_TYRE_TYPE is declared by
 # name.
 BACK_TYRE_STORE = 0x005210AC
-COUNTS = {"cars": 3, "engines": 7, "gearboxes": 3, "compared_gearboxes": 3, "compared_engines": 7, "compared_tyres": 3, "tyres": 3, "pcg_collections": 2, "pcg_graphics": 5, "routines": 25,
+COUNTS = {"cars": 3, "engines": 7, "gearboxes": 3, "compared_gearboxes": 3, "compared_engines": 7, "compared_tyres": 3, "tyres": 3, "brakes": 2, "pcg_collections": 2, "pcg_graphics": 5, "routines": 25,
           "questions": 3}
 
 
@@ -64,8 +64,8 @@ CARS = """:CAR_TYPE ROADSTER
 """
 
 
-# Two brakes, which the cars name (COUPE in lower case, as the brake lookup compares). No page shows them; the cars page
-# checks the cars' brake references against them and the analysis bundle packages brakes.json.
+# Two brakes, which the cars name (COUPE in lower case, as the brake lookup compares). brakes.html shows them with the
+# cars that name them; the cars page links each car's brake there, and the analysis bundle packages brakes.json.
 BRAKES = """:TYPE ROAD
 :BRAKE_SPEED 5.0
 :BRAKE_RADIUS 0.24 0.24
@@ -281,8 +281,11 @@ class BuildTests(ResearchTestCase):
         self.assertTrue({("engines.html", "engine-BASE"), ("engines.html", "engine-CHILD"),
                          ("gearboxes.html", "gearbox-ROAD"), ("gearboxes.html", "gearbox-RALLY"),
                          ("tyres.html", "tyre-ROOT"), ("tyres.html", "tyre-MID"), ("tyres.html", "tyre-CHILD"),
-                         ("routines.html", "site-00520ece"), ("routines.html", "asm-load_car_database")} <= linked)
-        self.assertEqual({page for page, _ in linked}, {"engines.html", "gearboxes.html", "tyres.html", "routines.html"})
+                         ("brakes.html", "brake-ROAD"), ("brakes.html", "brake-TRACK"),
+                         ("routines.html", "site-00520ece"), ("routines.html", "site-00520e5f"),
+                         ("routines.html", "asm-load_car_database")} <= linked)
+        self.assertEqual({page for page, _ in linked},
+                         {"engines.html", "gearboxes.html", "tyres.html", "brakes.html", "routines.html"})
         for href in re.findall(r'href="(evidence/[^"]+)"', cars):
             self.assertTrue((self.output / href).is_file(), href)
         self.assertIn('href="evidence/selected/load_car_database.asm"', cars)
@@ -319,7 +322,9 @@ class BuildTests(ResearchTestCase):
                     ("tyres.html", "tyre-ROOT"): [("ROADSTER", "CAR_FRONT_TYRE_TYPE")],
                     ("tyres.html", "tyre-MID"): [("ROADSTER", "CAR_BACK_TYRE_TYPE"), ("COUPE", "CAR_BACK_TYRE_TYPE")],
                     ("tyres.html", "tyre-CHILD"): [("RALLY_CAR", "CAR_FRONT_TYRE_TYPE"), ("COUPE", "CAR_FRONT_TYRE_TYPE"),
-                                                   ("RALLY_CAR", "CAR_BACK_TYRE_TYPE")]}
+                                                   ("RALLY_CAR", "CAR_BACK_TYRE_TYPE")],
+                    ("brakes.html", "brake-ROAD"): [("ROADSTER", "CAR_BRAKE_TYPE"), ("COUPE", "CAR_BRAKE_TYPE")],
+                    ("brakes.html", "brake-TRACK"): [("RALLY_CAR", "CAR_BRAKE_TYPE")]}
         for (page, prefix), cars in expected.items():
             with self.subTest(page=page, record=prefix):
                 text = pages[page]
@@ -335,7 +340,7 @@ class BuildTests(ResearchTestCase):
         self.assertEqual(pages["engines.html"].count("<p>Not named by any car in"), COUNTS["engines"] - 2)
         # Every cars.html link the record and compare pages carry names an id there.
         cars = pages["cars.html"]
-        for page in ("engines.html", "gearboxes.html", "tyres.html", "compare.html"):
+        for page in ("engines.html", "gearboxes.html", "tyres.html", "brakes.html", "compare.html"):
             fragments = set(re.findall(r'href="cars\.html#([^"]+)"', pages[page]))
             self.assertTrue(fragments or page == "compare.html", page)
             for fragment in fragments:
@@ -345,6 +350,28 @@ class BuildTests(ResearchTestCase):
         self.assertIn('<td>front <a href="tyres.html#tyre-CHILD-used-by">2</a><br>back '
                       '<a href="tyres.html#tyre-CHILD-used-by">1</a></td>', compare)
         self.assertIn('<td class="num"><a href="gearboxes.html#gearbox-TRACK-used-by">0</a></td>', compare)
+
+    def test_brake_page_links_its_routine_files_and_sites_on_the_routines_page(self):
+        self.build()
+        brakes = (self.output / "brakes.html").read_text(encoding="utf-8")
+        routines = (self.output / "routines.html").read_text(encoding="utf-8")
+        self.assertEqual(brakes.count('<section class="record" id="brake-'), 2)
+        self.assertEqual(re.findall(r'<tr id="brake-store-(\w+)">', brakes),
+                         ["BRAKE_SPEED", "BRAKE_RADIUS", "BRAKE_MAX_FORCE", "ADDITIONAL_BRAKING"])
+        fragments = set(re.findall(r'href="routines\.html#([^"]+)"', brakes))
+        self.assertTrue({"asm-load_brake_database", "asm-copy_brake_record", "asm-find_brake_record",
+                         "site-0052091e", "site-00520948"} <= fragments)
+        for fragment in fragments:
+            self.assertIn(f'id="{fragment}"', routines, fragment)
+        # The brake routines are not annotated, so the page links no routine section of theirs.
+        self.assertFalse({fragment for fragment in fragments if not fragment.startswith(("asm-", "site-"))})
+        index = (self.output / INDEX_PAGE).read_text(encoding="utf-8")
+        self.assertIn('<tr><td><a href="brakes.html">Brakes</a></td>', index)
+        self.assertIn("2 brake records", index)
+        (self.output / "routines.html").write_text(routines.replace('id="asm-find_brake_record"', ""), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "brakes.html has a broken local link: 'routines.html#asm-find_brake_record' "
+                                                "names no id in routines.html"):
+            build_research.verify_research(self.output)
 
     def test_a_reference_the_loader_evidence_does_not_check_is_declared_by_name_on_the_record_pages(self):
         path = self.analysis / "selected/field-evidence.json"
@@ -823,8 +850,8 @@ class CommandTests(unittest.TestCase):
         output = self.root / "research"
         result = self.run_script("--game", str(write_game(self.root / "game")), "--output", str(output))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Wrote 9 verified pages", result.stdout)
-        self.assertIn("3 cars, 7 engines (7 compared), 3 gearboxes (3 compared), 3 tyres (3 compared), 62 PCG collections, 654 graphics, 25 routines and "
+        self.assertIn("Wrote 10 verified pages", result.stdout)
+        self.assertIn("3 cars, 7 engines (7 compared), 3 gearboxes (3 compared), 3 tyres (3 compared), 2 brakes, 62 PCG collections, 654 graphics, 25 routines and "
                       "3 open questions", result.stdout)
         self.assertEqual(files_under(output), sorted((*PAGES, *EVIDENCE)))
         self.assertIn("62 collections, 654 graphics", (output / INDEX_PAGE).read_text(encoding="utf-8"))

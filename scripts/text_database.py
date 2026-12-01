@@ -124,9 +124,9 @@ payload, plus, for CAR_BRAKE_TYPE, the path taken when the lookup returns 0. car
 CAR_RECORD and the lookups against field-evidence.json and derives from the bytes the one tag ID each path admits.
 resolve_car_references() resolves each car's five names the way the lookups compare them (A-Z lower-cased), refusing
 a dangling or ambiguous name, and main() writes the result to cars.json as `references`, each labelled byte-checked or
-declared by name. No units or meaning are claimed for a reference or the pointer stored. The research pages show only
-CAR_PAGED_REFERENCES, the engine, gearbox and tyre references. Nothing interprets CAR_PERFORMANCE or the other car
-tags.
+declared by name. No units or meaning are claimed for a reference or the pointer stored. The research pages show
+CAR_PAGED_REFERENCES, the engine, gearbox, tyre and brake references. Nothing interprets CAR_PERFORMANCE or the other
+car tags.
 
 parse_brakes() reads BRAKDATA.DAT with parse(): :TYPE records, no blocks or untagged lines, and each tag but
 :INHERIT_TYPE must be one the brake loader stores, with exactly as many numbers as the loader reads for it.
@@ -592,10 +592,10 @@ CAR_REFERENCE_STORES = {
 }
 # The databases the car references resolve into, which write_databases() parses for cars.json.
 CAR_REFERENCE_DATABASES = tuple(dict.fromkeys(entry["database"] for entry in CAR_REFERENCE_STORES.values()))
-# The databases the research pages show records of, and the references into them that the pages iterate. cars.json
-# resolves every CAR_REFERENCE_STORES tag, CAR_BRAKE_TYPE included, but no page shows brakes yet, so the cars page,
-# the record pages, Compare records and the entrance answers read CAR_PAGED_REFERENCES.
-CAR_PAGED_DATABASES = ("engines", "gearboxes", "tyres")
+# The databases the research pages show records of, and the references into them that the pages iterate: the cars
+# page and the record pages read CAR_PAGED_REFERENCES. Compare records and the entrance answers compare the engine,
+# gearbox and tyre records only (scripts/research_answers.py's SHARED_REFERENCES).
+CAR_PAGED_DATABASES = ("engines", "gearboxes", "tyres", "brakes")
 CAR_PAGED_REFERENCES = {tag: entry for tag, entry in CAR_REFERENCE_STORES.items()
                         if entry["database"] in CAR_PAGED_DATABASES}
 # The lookup each referenced database is searched with, the global where its loader keeps the database (`created`,

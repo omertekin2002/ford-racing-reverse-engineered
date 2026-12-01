@@ -166,11 +166,12 @@ headless script errors can be reported without a failing process exit code.
 | `analysis/selected/` | Instruction evidence and explicitly bounded disassembly |
 | `recovered/fr3_database_layouts.h` | Engine, gearbox and tyre in-memory layouts |
 | `artifacts/text-databases/` | Parsed engine, gearbox, tyre, car and brake records from `scripts/text_database.py`, with source hashes |
-| `artifacts/research/` | Self-contained research directory from `scripts/build_research.py`: the "Explore findings" entrance page `index.html`, the eight pages below, and the `analysis/` files they link to under `evidence/`; every page carries the rights-holder notice |
+| `artifacts/research/` | Self-contained research directory from `scripts/build_research.py`: the "Explore findings" entrance page `index.html`, the nine pages below, and the `analysis/` files they link to under `evidence/`; every page carries the rights-holder notice |
 | `artifacts/fr3-research-<revision>.zip` | Citable research packet from `scripts/package_research.py`: the verified research directory in one folder, with a `MANIFEST.json` naming the input build, producer revision, Python version, the checks actually run and each file's SHA-256, plus `SHA256SUMS` |
-| `artifacts/dossier/cars.html` | Offline "Cars" page from `scripts/car_page.py`: each of the 55 demo cars' engine, gearbox and front and back tyre, linked to that record's section on `engines.html`, `gearboxes.html` or `tyres.html` and labelled with the basis `cars.json` gives it (resolved by the loader's lookup, byte-checked, or declared by name), the car loader's byte-checked dispatch, name read, lookup and store sites for each reference linked to `routines.html`, and every car declaration as written, repeated `CAR_PERFORMANCE` lines in file order, with no units or menu meaning claimed |
+| `artifacts/dossier/cars.html` | Offline "Cars" page from `scripts/car_page.py`: each of the 55 demo cars' engine, gearbox, front and back tyre and brake, linked to that record's section on `engines.html`, `gearboxes.html`, `tyres.html` or `brakes.html` and labelled with the basis `cars.json` gives it (resolved by the loader's lookup, byte-checked, or declared by name), the car loader's byte-checked dispatch, name read, lookup and store sites for each reference linked to `routines.html`, and every car declaration as written, repeated `CAR_PERFORMANCE` lines in file order, with no units or menu meaning claimed |
 | `artifacts/dossier/tyres.html` | Offline tyre dossier from `scripts/tyre_dossier.py`: each tyre's declarations beside its five table sources and their byte-checked evidence, each inheriting tyre's effective scalar fields with their source record and line, a "Where each field is stored" table of each scalar tag's offsets and store, scale and copy sites, and each site, accessor, the loader and the scalar copy linked to its section on `routines.html` |
 | `artifacts/dossier/engines.html`, `artifacts/dossier/gearboxes.html` | Offline engine and gearbox dossiers from `scripts/record_dossier.py`: each record's declarations as written, each inheriting engine's effective fields with their source record and line and store sites, each engine and gearbox field's offset, width, compare and store sites, `INDIGO`'s colon-less line applied on static instruction evidence and labelled with that basis, other untagged lines (and gearbox inheritance) labelled unresolved, and the database's load and copy routines linked to `routines.html` |
+| `artifacts/dossier/brakes.html` | Offline "Brakes" page from `scripts/brake_dossier.py`: each of the 12 demo brakes' declarations as written, where the brake loader stores each of the four brake tags with its compare, float reader call and store sites linked to `routines.html`, the byte-checked `INHERIT_TYPE` path and copy (no demo brake declares `:INHERIT_TYPE`; one that did would be labelled unresolved), and the brake loader, copy and lookup linked to their disassembly sections on `routines.html`; no units or physics are claimed |
 | `artifacts/dossier/compare.html` | Offline "Compare records" page from `scripts/record_compare.py`: the 14 demo gearboxes, and the 56 demo engines' and 109 demo tyres' effective values, field by field, each value as written in `GEARDATA.DAT`, `ENGDATA.DAT` or `TYREDATA.DAT` linked to its declaration row on `gearboxes.html`, `engines.html` or `tyres.html` (inherited values marked with their source record) and each field to its store row there, each tyre's five tables to the record they are read from, and, per field, how many distinct values the records hold and which records hold each; values that come through `INDIGO`'s colon-less line are marked with its basis, static instruction evidence |
 | `artifacts/dossier/pcg.html` | Offline PCG catalogue from `scripts/pcg_catalogue.py`: every PCG collection and graphic, its header fields, byte spans and decoding status |
 | `artifacts/dossier/routines.html` | Offline routine index from `scripts/routine_index.py`: each of the 25 analyst-labelled routines with its signature, Ghidra pseudocode, bounded disassembly and byte-checked sites |
@@ -233,7 +234,7 @@ python3 scripts/text_database.py inputs/extracted/Program_Executable_Files --out
 
 `scripts/build_research.py` builds every research page in one step, after
 `acquire_demo.py`. It parses the text databases into a temporary directory,
-writes the car, tyre, engine, gearbox, compare records, PCG, routines and open questions pages described below plus an "Explore
+writes the car, tyre, engine, gearbox, brake, compare records, PCG, routines and open questions pages described below plus an "Explore
 findings" entrance page, `index.html`, into `artifacts/research/`, and copies the
 committed `analysis/` files the pages link to into `artifacts/research/evidence/`,
 so the directory is self-contained. Every page carries the browser preview's
@@ -258,7 +259,7 @@ records only the checks it ran (see
 python3 scripts/package_research.py
 ```
 
-In the research directory the engine, gearbox and tyre pages also list, in each
+In the research directory the engine, gearbox, tyre and brake pages also list, in each
 record's "Used by cars" block, the cars whose `CARDATA.DAT` reference names that
 record directly (front and back tyre apart), each linked to `cars.html` with
 the car loader's row for the tag and the reference's basis; a parent that only
@@ -320,6 +321,24 @@ stay unresolved (see
 
 ```sh
 python3 scripts/record_dossier.py
+```
+
+`scripts/brake_dossier.py` writes `brakes.html` from `brakes.json`, the
+"Brakes" page: each of the 12 demo brakes' declarations as written, and a
+"Where each field is stored" table, one `brake-store-<TAG>` row per brake tag
+in payload offset order with its dispatch compare, float reader calls and
+stores, each linked to its byte-checked site on `routines.html`. It gives the
+byte-checked `INHERIT_TYPE` path and copy, and says from the data whether any
+brake declares `:INHERIT_TYPE` (none in the demo does; one that did would be
+labelled unresolved). The brake loader, copy and lookup are exported `.asm`
+files but not annotated routines, so it links their disassembly sections
+(`routines.html#asm-load_brake_database` and the like) and refuses to write the
+page when one of those files is missing. Values are shown as declared, with no
+units or physics (see
+[the analysis notes](docs/analysis.md#brake-dossier)):
+
+```sh
+python3 scripts/brake_dossier.py
 ```
 
 `scripts/record_compare.py` writes `compare.html` beside them, the "Compare
