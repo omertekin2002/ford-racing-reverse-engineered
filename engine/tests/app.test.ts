@@ -40,6 +40,7 @@ import {
 import { UiScreenInstance, type ResolvedUiDrawItem, type UiRect } from "../src/ui/uiRuntime.js";
 import { HttpVfs } from "../src/vfs/httpVfs.js";
 import { NodeVfs } from "../src/vfs/nodeVfs.js";
+import { goldenFor, goldenHash } from "./goldenHash.js";
 
 const demoRoot = fileURLToPath(new URL("../../game", import.meta.url));
 const demoOptions = { skip: !existsSync(demoRoot) };
@@ -1312,6 +1313,48 @@ test("the race HUD renders real GRAPHICS/HUD sprites from the atlas for both spe
     }
   }
 });
+
+// Recorded at the commit before the HUD batch builder stopped allocating per quad (#138), per V8 version.
+const HUD_BATCH_GOLDEN_RUN = ["ff37b545f1a87bf1", "95d06d9b82d836ba", "ed44a86aabeb368e", "07b71057e2801405"];
+const HUD_BATCH_GOLDEN = goldenFor({ "12.4": HUD_BATCH_GOLDEN_RUN, "13.6": HUD_BATCH_GOLDEN_RUN });
+
+test("golden: the race HUD batch is byte-identical for both units, boost, wrong way and the minimap",
+  { skip: demoOptions.skip || HUD_BATCH_GOLDEN.skip }, async () => {
+    const { assets } = await frontEnd();
+    const cfg = assets.installedCars.find(c => c.car.id === "FORD_GT")!;
+    const digests: string[] = [];
+    let reused: UiBatchBuilder | undefined;
+    for (const units of ["MPH", "KPH"] as const) {
+      const atlas = await assets.loadHudAtlas(units);
+      const names = new Map<unknown, string>([...atlas.sprites].map(([key, entry]) => [entry, key]));
+      names.set(assets.fonts[2]!, "font2");
+      for (const [frame, wrongWay] of [[0, false], [1, true]] as const) {
+        const input = buildRaceHudInput({
+          speedMps: 40 + frame * 7.3, rpm: 5200 - frame * 811, maxRpm: cfg.engine.fields.MAX_RPM!, gear: 4 - frame, units,
+          approxTopSpeedMph: cfg.car.fields.CAR_APPROXIMATE_TOP_SPEED!, cameraMode: "HOOD", forwardCameraMode: "HOOD",
+          position: 1 + frame, participants: 6, lap: 2, laps: 3, currentLapSeconds: 30.37 + frame, lastLapSeconds: 61.2,
+          bestLapSeconds: 60.5, mode: "RACING_BOOST", boostActive: frame === 1, boostTimer: 3.5 * frame, boostCharges: 2 - frame,
+          wrongWay, phase: "RACING", phaseElapsed: 20 + frame, mapEnabled: true,
+          course: assets.tables.racingLine.points.map(p => ({ x: p.position[0], z: p.position[2] })),
+          cars: [{ id: "player", x: 3 * frame, z: -2, local: true, active: true }, { id: "ai", x: 5, z: 5, active: true }],
+          labels: hudLabels(assets.translation),
+        });
+        const batch = buildHudBatch(input, 960, 720, { body: assets.fonts[2]! }, { atlas });
+        const summary = {
+          vertices: Array.from(batch.vertices),
+          commands: batch.commands.map(({ texture, ...command }) => ({ ...command, texture: texture && names.get(texture) })),
+        };
+        digests.push(goldenHash(summary));
+        // A builder reused across frames (as the renderer does) must produce the same batch.
+        reused ??= new UiBatchBuilder(1, 1);
+        const again = buildHudBatch(input, 960, 720, { body: assets.fonts[2]! }, { atlas }, reused);
+        assert.deepEqual(Array.from(again.vertices), summary.vertices);
+        assert.deepEqual(again.commands.map(({ texture, ...command }) => ({ ...command, texture: texture && names.get(texture) })),
+          summary.commands);
+      }
+    }
+    assert.deepEqual(digests, HUD_BATCH_GOLDEN.golden);
+  });
 
 // ─── FordRacing3App async guards (prototype harness: the private methods run against stub GL / assets) ─────
 
