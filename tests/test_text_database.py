@@ -25,7 +25,12 @@ from text_database import (BRAKE_COPIED_ONLY, BRAKE_COPY, BRAKE_DISPATCH, BRAKE_
                            BRAKE_RECORD, BRAKE_TAGS, asm_lines, brake_dispatch_problems, brake_evidence_problems,
                            brake_layout_problems, effective_brake_fields, follow_dispatch, load_brake_loader_lines,
                            parse_brakes, unmapped_brake_tags)
+from fractions import Fraction
 from text_database import (BODY_COPY, BODY_DEMO_TAGS, BODY_DISPATCH, BODY_DISPATCH_ONLY, BODY_FIELD_STORES,
+                           BODY_LIST_ELEMENTS, BODY_MASS_KINDS, BODY_MASS_SUM, body_list_dispatch_problems,
+                           body_list_evidence_problems, body_list_layout_problems, body_mass_kind,
+                           check_body_mass_sums, element_keeper_problems, load_body_list_exports,
+                           resolve_body_lists,
                            BODY_LOADER_SPAN, BODY_RECORD, body_copy_kinds, body_dispatch_problems,
                            body_evidence_problems, body_layout_problems, body_operand, body_value_count,
                            check_effective_body_fields, effective_body_fields, load_body_helper_lines,
@@ -52,7 +57,8 @@ TAGS = {"CAPACITY", "LOCATION_TYPE", "INHERIT_TYPE", "TORQUE_ARRAY", "MAX_RPM", 
         *ENGINE_FIELD_STORES,
         *TYRE_SCALAR_STORES, "SOUND_INFO", "START_RPM", *TYRE_TABLES,
         "CAR_TYPE", *CAR_REFERENCE_STORES, "CAR_PERFORMANCE", "VALID_LIVERY", "CAR_MODEL_YEAR", "CAR_BODY_TYPE",
-        *BRAKE_TAGS, "BRAKE_PAD_FRICTION", *BODY_FIELD_STORES, *BODY_DISPATCH_ONLY, "POSITION"}
+        *BRAKE_TAGS, "BRAKE_PAD_FRICTION", *BODY_FIELD_STORES, *BODY_DISPATCH_ONLY, *BODY_LIST_ELEMENTS,
+        "POSITION"}
 VALID = """//////////////////////
 // Banner comment
 //////////////////////
@@ -3206,14 +3212,21 @@ class VerifyBrakeTests(unittest.TestCase):
         self.assertEqual(brakes["effective_fields"]["BRAKE3"]["fields"]["BRAKE_SPEED"]["status"], "declared")
 
 
-def body_file(count=72, roots=22, aerofoils=12, early="POWERSTROKE", warn=None):
+MASS_WORDS = ("BODYWORK", "DRIVER", "ENGINE", "FUEL", "TRANSMISSION", "WHEEL", "ballast")
+
+
+def body_file(count=72, roots=22, aerofoils=12, early="POWERSTROKE", warn=None, masses=1330, spheres=336):
     """Mirror the demo's body database: `count` records, the first `roots` declaring every once-per-record tag but
     GENERIC_BODY_FLAG (which only the first declares), the rest inheriting a root and declaring OBJECT_3D_SHAPE before
     their INHERIT_TYPE and MODEL_CD_FACTOR after it; the first `aerofoils` inheriting records add an AEROFOIL block.
     The last record is `early`, which declares DIMENSIONS before its INHERIT_TYPE; `warn` (a record index) declares
-    MODEL_CD_FACTOR there instead, so the copy would warn."""
+    MODEL_CD_FACTOR there instead, so the copy would warn. Each inheriting record has one MASS line before its
+    INHERIT_TYPE and one after; the roots share the rest of `masses` MASS lines and all `spheres` COLLISION_SPHERE
+    lines, the first root taking the remainder."""
     lines = ["// banner", "//////"]
     names = [f"BODY{i}" for i in range(count - 1)] + [early]
+    root_masses, extra_masses = divmod(masses - 2 * (count - roots), roots)
+    root_spheres, extra_spheres = divmod(spheres, roots)
     for i, name in enumerate(names):
         lines += [f":TYPE {name}", "// menu_title"]
         if i < roots:
@@ -3222,15 +3235,19 @@ def body_file(count=72, roots=22, aerofoils=12, early="POWERSTROKE", warn=None):
             lines += [f":OBJECT_3D_SHAPE SHAPE{i}", ":OPEN_TOP 0", ":BUMPER_HEIGHT                  0.42, 0.42",
                       ":MODEL_CD_FACTOR 3.0", ":MODEL_DOWNFORCE_FACTOR 1.0", "",
                       ":MASS BODYWORK          40.0     -0.5    -0.5     0.5",
-                      ":MASS DRIVER  70.0\t0.0 0.5 0.0", ":COLLISION_SPHERE       0.33    -0.33   0.33    0.166",
-                      ":DIMENSIONS             0.0    0.0    0.0" if i == 1 else ":DIMENSIONS 1.8 1.4 4.2"]
+                      ":MASS DRIVER  70.0\t0.0 0.5 0.0", ":COLLISION_SPHERE       0.33    -0.33   0.33    0.166"]
+            lines += [f":MASS {MASS_WORDS[k % len(MASS_WORDS)]} {k % 9 + 0.1:.1f} 0.1 -0.2 {k / 8}"
+                      for k in range(root_masses - 2 + (extra_masses if i == 0 else 0))]
+            lines += [f":COLLISION_SPHERE {k / 4} -0.3 0.3 {k % 5 / 10 + 0.1:.1f}"
+                      for k in range(root_spheres - 1 + (extra_spheres if i == 0 else 0))]
+            lines.append(":DIMENSIONS             0.0    0.0    0.0" if i == 1 else ":DIMENSIONS 1.8 1.4 4.2")
             continue
         lines.append(f":OBJECT_3D_SHAPE SHAPE{i}")
         if name == early:
             lines.append(":DIMENSIONS 2.0 1.6 4.6")
         if i == warn:
             lines.append(":MODEL_CD_FACTOR 2.0")
-        lines += [":MASS BODYWORK 50.00 0.80 0.40 -2.0", f":INHERIT_TYPE BODY{i % roots}"]
+        lines += [":MASS BODYWORK 50.00 0.80 0.40 -2.0", f":INHERIT_TYPE BODY{i % roots}", ":MASS FUEL 0.3 0.0 0.0 0.1"]
         if i - roots < aerofoils:
             lines += [":AEROFOIL                       ", "        :TYPE FRONT_SPOILER             ",
                       *(f"        :POSITION {x} 0.06 2.25" for x in ("-0.8", "0.8", "0.8", "-0.8"))]
@@ -3280,8 +3297,11 @@ class ParseBodyTests(unittest.TestCase):
         cone, gt, derived = records
         self.assertEqual(cone["fields"], {"GENERIC_BODY_FLAG": {"line": 3, "values": [1]},
                                           "DIMENSIONS": {"line": 9, "values": [0.0, 0.0, 0.0]}})
-        self.assertEqual(cone["repeated"]["MASS"], [{"line": 5, "values": ["BODYWORK", 10.0, -0.25, 0.5, 0.25]},
-                                                    {"line": 6, "values": ["BODYWORK", 10.0, 0.25, 0.5, 0.25]}])
+        self.assertEqual(cone["repeated"]["MASS"], [
+            {"line": 5, "values": ["BODYWORK", 10.0, -0.25, 0.5, 0.25],
+             "written": ["BODYWORK", "10.0", "-0.25", "0.5", "0.25"]},
+            {"line": 6, "values": ["BODYWORK", 10.0, 0.25, 0.5, 0.25],
+             "written": ["BODYWORK", "10.0", "0.25", "0.5", "0.25"]}])
         self.assertEqual([item["line"] for item in cone["repeated"]["COLLISION_SPHERE"]], [7, 8])
         self.assertEqual(list(cone["repeated"]), ["COLLISION_SPHERE", "MASS"])
         self.assertEqual(gt["fields"]["OBJECT_3D_SHAPE"], {"line": 12, "values": ["04LIGHT"]})
@@ -3366,9 +3386,9 @@ class ParseBodyTests(unittest.TestCase):
         stores = drifted(BODY_FIELD_STORES, ("BUMPER_HEIGHT", "offsets", "0x34"), None)
         with self.assertRaisesRegex(TextDatabaseError, ":BUMPER_HEIGHT needs exactly 1 number"):
             parse_bodies(BODIES, TAGS, stores)
-        dispatch_only = drifted(BODY_DISPATCH_ONLY, ("MASS", "reads", "float"), 3)
+        lists = drifted(BODY_LIST_ELEMENTS, ("MASS", "reads", "float"), 3)
         with self.assertRaisesRegex(TextDatabaseError, ":MASS needs 1 word and 3 numbers"):
-            parse_bodies(BODIES, TAGS, dispatch_only=dispatch_only)
+            parse_bodies(BODIES, TAGS, lists=lists)
         with self.assertRaisesRegex(TextDatabaseError, ":AEROFOIL is not a tag the body loader dispatches"):
             parse_bodies(BODIES, TAGS, dispatch_only=drifted(BODY_DISPATCH_ONLY, ("AEROFOIL",), None))
 
@@ -3417,7 +3437,7 @@ class BodyDispatchTests(unittest.TestCase):
         self.assertIn("add eax, 0x5c", {self.text[va] for va in reached})
 
     def test_dispatch_only_tags_reach_their_recorded_handlers(self):
-        for tag, entry in BODY_DISPATCH_ONLY.items():
+        for tag, entry in {**BODY_DISPATCH_ONLY, **BODY_LIST_ELEMENTS}.items():
             with self.subTest(tag=tag):
                 self.assertEqual(self.tags[tag], entry["id"])
                 compares, reached = body_dispatch(self.lines, entry["id"])
@@ -3440,7 +3460,7 @@ class BodyDispatchTests(unittest.TestCase):
         self.assertIn("ret", {self.text[va] for va in reached})
 
     def test_every_other_registry_tag_reaches_the_default_branch(self):
-        handled = {*BODY_FIELD_STORES, *BODY_DISPATCH_ONLY, "INHERIT_TYPE"}
+        handled = {*BODY_FIELD_STORES, *BODY_DISPATCH_ONLY, *BODY_LIST_ELEMENTS, "INHERIT_TYPE"}
         for tag, tag_id in self.tags.items():
             if tag not in handled:
                 with self.subTest(tag=tag):
@@ -3462,15 +3482,14 @@ class BodyDispatchTests(unittest.TestCase):
         self.assertIn("the body loader writes 0x0051fab1 (mov byte ptr [edx + 0x1c], al), which is in no mapped tag "
                       "or dispatch-only handler", problems)
         problems = body_dispatch_problems(self.lines, self.tags,
-                                          dispatch_only=drifted(BODY_DISPATCH_ONLY, ("MASS", "reads", "float"), 3))
+                                          lists=drifted(BODY_LIST_ELEMENTS, ("MASS", "reads", "float"), 3))
         self.assertReports("MASS: its handler calls the readers", problems)
         problems = body_dispatch_problems(self.lines, self.tags,
                                           dispatch_only=drifted(BODY_DISPATCH_ONLY, ("AEROFOIL", "handler"),
                                                                 "0x0051fb61"))
         self.assertReports("AEROFOIL: its handler starts at 0x0051fb67", problems)
         problems = body_dispatch_problems(self.lines, self.tags,
-                                          dispatch_only=drifted(BODY_DISPATCH_ONLY, ("MASS", "record_writes", "0x44"),
-                                                                None))
+                                          lists=drifted(BODY_LIST_ELEMENTS, ("MASS", "record_writes", "0x44"), None))
         self.assertReports("MASS: its handler writes the record at", problems)
         self.assertIn("BRAKE_SPEED (0x1a) reaches the body loader's default branch, not a handler",
                       body_dispatch_problems(self.lines, self.tags,
@@ -3490,7 +3509,7 @@ class BodyDispatchTests(unittest.TestCase):
                       "its mapped stores", body_dispatch_problems(self.lines, self.tags, helper_lines=lines))
 
     def test_map_covers_exactly_the_dispatched_body_tags(self):
-        self.assertEqual(set(BODY_FIELD_STORES) | set(BODY_DISPATCH_ONLY) | {"INHERIT_TYPE"},
+        self.assertEqual(set(BODY_FIELD_STORES) | set(BODY_DISPATCH_ONLY) | set(BODY_LIST_ELEMENTS) | {"INHERIT_TYPE"},
                          BODY_DEMO_TAGS)
         records = parse_bodies(BODIES, TAGS)
         self.assertEqual(unmapped_body_tags(records), {})
@@ -3539,9 +3558,8 @@ class BodyEvidenceTests(unittest.TestCase):
         stores = drifted(BODY_FIELD_STORES, ("MODEL_CD_FACTOR", "offsets", "0x3c", "record"), "0x0051fa1e")
         self.assertReports("MODEL_CD_FACTOR + 0x3c: the record is loaded into eax at 0x0051fa1e, before the float read",
                            self.problems(stores=stores))
-        dispatch_only = drifted(BODY_DISPATCH_ONLY, ("MASS", "record_writes", "0x20", "site"), "0x0051fb59")
-        self.assertReports("MASS + 0x20: site 0x0051fb59 (d95844) is not a kind store",
-                           self.problems(dispatch_only=dispatch_only))
+        lists = drifted(BODY_LIST_ELEMENTS, ("MASS", "record_writes", "0x20", "site"), "0x0051fb59")
+        self.assertReports("MASS + 0x20: site 0x0051fb59 (d95844) is not a kind store", self.problems(lists=lists))
         copy_map = drifted(BODY_COPY, ("moves", "0x50", "store"), "0x00520272")
         problems = self.problems(copy=copy_map)
         self.assertReports("Body copy + 0x50 store: site 0x00520272 (894a54) is not", problems)
@@ -3571,7 +3589,7 @@ class BodyEvidenceTests(unittest.TestCase):
     def test_decoder_agrees_with_capstone_on_every_body_site(self):
         decoded = dict(decoded_evidence())
         body = [(va, raw) for va, raw, _ in EVIDENCE if BODY_LOADER_SPAN[0] <= va < BODY_COPY["span"][1]]
-        self.assertEqual(len(body), 208)
+        self.assertEqual(len(body), 292)
         for va, raw in body:
             mine = body_operand(raw)
             if mine is None:
@@ -3582,7 +3600,8 @@ class BodyEvidenceTests(unittest.TestCase):
                 self.assertIn(shown, decoded[va])
                 if mine["width"]:
                     self.assertIn(f"{mine['width']} ptr", decoded[va])
-        for tag, entry in [*BODY_FIELD_STORES.items(), *BODY_DISPATCH_ONLY.items(), ("INHERIT_TYPE", BODY_COPY)]:
+        for tag, entry in [*BODY_FIELD_STORES.items(), *BODY_DISPATCH_ONLY.items(), *BODY_LIST_ELEMENTS.items(),
+                           ("INHERIT_TYPE", BODY_COPY)]:
             with self.subTest(tag=tag):
                 self.assertEqual(decoded[int(entry["compare"], 16)],
                                  f"cmp eax, {entry['id'] if entry['id'] < 10 else hex(entry['id'])}")
@@ -3687,7 +3706,7 @@ class EffectiveBodyFieldsTests(unittest.TestCase):
         self.assertEqual(leaf["fields"]["OPEN_TOP"],
                          body_entry("inherited", ["LEAF", "MID", "ROOT"], "ROOT", 4, [1], ["0x1c"]))
         self.assertNotIn("recomputed_by", leaf["fields"]["DIMENSIONS"])
-        self.assertEqual(leaf["unresolved"], ["AEROFOIL", "COLLISION_SPHERE", "MASS"])
+        self.assertEqual(leaf["unresolved"], ["AEROFOIL"])
         check_effective_body_fields(records, fields)
 
     def test_the_check_refuses_a_tampered_entry(self):
@@ -3721,7 +3740,12 @@ class VerifyBodyTests(unittest.TestCase):
         summary = self.verify()
         self.assertEqual((summary["body_records"], summary["body_inheritances"], summary["body_aerofoils"],
                           summary["body_mapped_tags"]), (72, 50, 12, 7))
-        self.assertEqual(summary["body_dispatch_only_tags"], ["AEROFOIL", "COLLISION_SPHERE", "MASS"])
+        self.assertEqual(summary["body_dispatch_only_tags"], ["AEROFOIL"])
+        self.assertEqual(summary["body_list_tags"], ["COLLISION_SPHERE", "MASS"])
+        self.assertEqual(summary["body_list_lines"], {"MASS": 1330, "COLLISION_SPHERE": 336})
+        self.assertEqual(sum(summary["body_mass_words"].values()), 1330)
+        self.assertEqual(set(summary["body_mass_words"]),
+                         {"ballast", "BODYWORK", "DRIVER", "ENGINE", "FUEL", "TRANSMISSION", "WHEEL"})
         self.assertEqual((summary["body_inherit_warnings"], summary["body_overwritten"]),
                          ([], [("POWERSTROKE", "DIMENSIONS")]))
 
@@ -3735,6 +3759,32 @@ class VerifyBodyTests(unittest.TestCase):
         self.write("bodies", body_file(aerofoils=11))
         with self.assertRaisesRegex(ValueError, "Body AEROFOIL block count mismatch: 11"):
             self.verify()
+
+    def test_reject_list_counts_an_unlisted_word_or_list_disagreement(self):
+        self.write("bodies", body_file(masses=1329))
+        with self.assertRaisesRegex(ValueError, "Body list line counts mismatch: \\{'MASS': 1329, 'COLLISION_SPHERE': 336\\}"):
+            self.verify()
+        self.write("bodies", body_file(spheres=337))
+        with self.assertRaisesRegex(ValueError, "Body list line counts mismatch: \\{'MASS': 1330, 'COLLISION_SPHERE': 337\\}"):
+            self.verify()
+        self.write("bodies", body_file().replace(":MASS FUEL 0.3", ":MASS NOSE 0.3", 1))
+        with self.assertRaisesRegex(ValueError, "MASS words no BODY_MASS_KINDS entry matches: NOSE \\(BODY22, line "):
+            self.verify()
+        self.write("bodies", body_file())
+        evidence = [site for site in load_field_evidence() if site["va"] != 0x0051fb0a]
+        with self.assertRaisesRegex(ValueError, "Body list elements lack byte-checked evidence: .*MASS \\+ 0x14"):
+            self.verify(evidence=evidence)
+        lines = [(va, "mov dword ptr [ecx + 0x24], 0" if va == 0x0051fb40 else line)
+                 for va, line in load_body_loader_lines()]
+        with self.assertRaisesRegex(ValueError, "Body loader disagrees with the list element maps: MASS: its handler "
+                                                "writes 0x0051fb40"):
+            self.verify(body_loader=lines)
+        header = ENGINE_HEADER.replace('_Static_assert(offsetof(Fr3BodyMassElement, first) == 0x14', "_Static_assert(1")
+        with self.assertRaisesRegex(ValueError, "Body list elements disagree with recovered/fr3_database_layouts.h"):
+            self.verify(header=header)
+        with mock.patch.object(text_database, "body_mass_sum", return_value=0x41a00000):
+            with self.assertRaisesRegex(ValueError, "Body mass_sum disagrees with the exact derivation: BODY0 "):
+                self.verify()
 
     def test_reject_a_tag_set_change_a_warning_or_a_new_overwrite(self):
         self.write("bodies", body_file().replace(":GENERIC_BODY_FLAG 1", ""))
@@ -3776,8 +3826,10 @@ class VerifyBodyTests(unittest.TestCase):
             text_database.main()
         bodies = json.loads((output / "bodies.json").read_text())
         expected = read_database(self.game, text_database.DATABASES["bodies"], TAGS)
-        self.assertEqual(list(bodies), ["source", "sha256", "records", "effective_fields"])
+        self.assertEqual(list(bodies), ["source", "sha256", "records", "effective_fields", "lists"])
         self.assertEqual((bodies["source"], bodies["sha256"]), ("DATA/ASCII/CARS/BODYDATA.DAT", expected["sha256"]))
+        self.assertEqual(bodies["lists"], text_database.resolve_body_lists(expected["records"]))
+        self.assertEqual(len(bodies["lists"]), 72)
         self.assertEqual(bodies["records"], expected["records"])
         self.assertEqual(len(bodies["effective_fields"]), 50)
         self.assertEqual(bodies["effective_fields"]["POWERSTROKE"]["overwritten"],
@@ -3785,6 +3837,254 @@ class VerifyBodyTests(unittest.TestCase):
                            "values": [2.0, 1.6, 4.6]}])
         counts = text_database.write_databases(self.game, output, TAGS, ("bodies",))
         self.assertEqual(counts, {"bodies": 72})
+
+
+INHERITED_MASSES = BODIES.replace(":MODEL_DOWNFORCE_FACTOR 4.0\n:INHERIT_TYPE FORD_GT\n",
+                                  ":MODEL_DOWNFORCE_FACTOR 4.0\n:MASS fuel 16777216.0 0.0 0.0 0.0\n"
+                                  ":INHERIT_TYPE FORD_GT\n:MASS NOSE 1.0 0.0 0.0 0.0\n:MASS WHEEL 1.0 0.0 0.0 0.0\n"
+                                  ":COLLISION_SPHERE 0.1 0.2 0.3 0.4\n")
+
+
+def handler_lines(replacements):
+    """The committed body loader lines with some instructions replaced: {va: text}."""
+    return [(va, replacements.get(va, line)) for va, line in load_body_loader_lines()]
+
+
+def moved_store(lists, tag, old, new):
+    """BODY_LIST_ELEMENTS with one element store's offset key changed, as if the map had drifted."""
+    result = copy.deepcopy(lists)
+    stores = result[tag]["stores"]
+    stores[new] = stores.pop(old)
+    return result
+
+
+class BodyListTests(unittest.TestCase):
+    """MASS and COLLISION_SPHERE: their element maps against the committed disassembly, evidence and header, and the
+    lists and totals they resolve to; no game data needed."""
+
+    def setUp(self):
+        self.lines = load_body_loader_lines()
+        self.evidence = load_field_evidence()
+
+    def assertReports(self, fragment, problems):
+        self.assertTrue(any(fragment in problem for problem in problems), problems)
+
+    def test_committed_disassembly_evidence_and_header_agree_with_the_maps(self):
+        self.assertEqual(body_list_dispatch_problems(self.lines), [])
+        self.assertEqual(body_list_evidence_problems(self.evidence), [])
+        self.assertEqual(body_list_layout_problems(ENGINE_HEADER), [])
+        self.assertEqual(element_keeper_problems(), [])
+
+    def test_every_write_in_both_handlers_is_mapped(self):
+        for tag, entry in BODY_LIST_ELEMENTS.items():
+            with self.subTest(tag=tag):
+                reached = body_dispatch(self.lines, entry["id"])[1]
+                writes = {va for va in text_database.body_writes(self.lines, reached)}
+                mapped = {int(va, 16) for va in text_database.body_list_element_writes({tag: entry})}
+                mapped |= {int(write["site"], 16) for write in entry["record_writes"].values()}
+                if tag == BODY_MASS_SUM["tag"]:
+                    mapped.add(int(BODY_MASS_SUM["store"], 16))
+                self.assertEqual(writes, mapped)
+
+    def test_a_planted_unmapped_write_is_reported(self):
+        # The MASS handler clearing + 0x24 instead of + 0x10, and the COLLISION_SPHERE handler writing an extra field.
+        problems = body_list_dispatch_problems(handler_lines({0x0051fb40: "mov dword ptr [ecx + 0x24], 0"}))
+        self.assertReports("MASS: its handler writes 0x0051fb40 [ecx + 0x24] the map does not", problems)
+        self.assertReports("MASS + 0x10: 0x0051fb40 (mov dword ptr [ecx + 0x24], 0) is not mov dword ptr [ecx + 0x10], 0",
+                           problems)
+        problems = body_list_dispatch_problems(handler_lines({0x0052001e: "mov dword ptr [esi + 0x20], 0"}))
+        self.assertReports("COLLISION_SPHERE: its handler writes 0x0052001e [esi + 0x20] the map does not", problems)
+        # A store of the read value through a register the element is not in.
+        problems = body_list_dispatch_problems(handler_lines({0x0051fafd: "mov dword ptr [edx], eax"}))
+        self.assertReports("MASS: its handler writes 0x0051fafd [edx + 0x0] the map does not", problems)
+
+    def test_a_drifted_offset_is_reported(self):
+        lists = moved_store(BODY_LIST_ELEMENTS, "MASS", "0x14", "0x18")
+        self.assertReports("MASS: its handler writes", body_list_dispatch_problems(self.lines, lists))
+        self.assertReports("MASS + 0x18", body_list_evidence_problems(self.evidence, lists))
+        self.assertReports("MASS element + 0x18", body_list_layout_problems(ENGINE_HEADER, lists))
+        lists = moved_store(BODY_LIST_ELEMENTS, "COLLISION_SPHERE", "0x10", "0x0c")
+        self.assertReports("COLLISION_SPHERE", body_list_dispatch_problems(self.lines, lists))
+        lists = drifted(BODY_LIST_ELEMENTS, ("COLLISION_SPHERE", "link", "next", "offset"), "0x10")
+        self.assertReports("COLLISION_SPHERE element next + 0x10", body_list_layout_problems(ENGINE_HEADER, lists))
+        self.assertReports("COLLISION_SPHERE", body_list_dispatch_problems(self.lines, lists))
+        lists = drifted(BODY_LIST_ELEMENTS, ("MASS", "element", "size"), 0x18)
+        self.assertReports("MASS pool scale", body_list_evidence_problems(self.evidence, lists))
+        self.assertTrue(body_list_layout_problems(ENGINE_HEADER, lists))
+
+    def test_a_store_of_the_wrong_value_is_reported(self):
+        # The first number's fstp moved after the second read: it would store the second number.
+        problems = body_list_dispatch_problems(handler_lines({0x0051fb0a: "nop", 0x0051fb12: "fstp dword ptr [ecx + 0x14]"}))
+        self.assertReports("MASS + 0x14: 0x0051fb0a (nop) is not fstp dword ptr [ecx + 0x14]", problems)
+        self.assertReports("MASS + 0x04: another x87 instruction lies between its read and its fstp", problems)
+        lists = drifted(BODY_LIST_ELEMENTS, ("MASS", "stores", "0x04", "reload"), "0x0051fb2e")
+        self.assertReports("MASS + 0x04", body_list_dispatch_problems(self.lines, lists))
+
+    def test_the_sum_and_links_are_checked(self):
+        problems = body_list_dispatch_problems(handler_lines({0x0051fb53: "fld dword ptr [ecx + 0x4]"}))
+        self.assertReports("MASS sum: 0x0051fb53", problems)
+        problems = body_list_dispatch_problems(handler_lines({0x0051fb47: "mov eax, dword ptr [eax + 0x28]"}))
+        self.assertReports("MASS: 0x0051fb47", problems)
+        sums = drifted(BODY_MASS_SUM, ("term",), "0x04")
+        self.assertReports("MASS sum", body_list_dispatch_problems(self.lines, sums=sums))
+
+    def test_missing_or_drifted_evidence_is_reported(self):
+        without = [site for site in self.evidence if site["va"] != 0x0051fb0a]
+        self.assertReports("MASS + 0x14: no byte-checked body loader site at 0x0051fb0a",
+                           body_list_evidence_problems(without))
+        without = [site for site in self.evidence if site["va"] != 0x00593138]
+        self.assertReports("MASS word table: no byte-checked data at 0x00593138", body_list_evidence_problems(without))
+        kinds = drifted(BODY_MASS_KINDS, ("words",), BODY_MASS_KINDS["words"][:7])
+        self.assertReports("MASS enum entry count", body_list_evidence_problems(self.evidence, kinds=kinds))
+        without = [site for site in self.evidence if site["va"] != 0x0042da3e]
+        self.assertTrue(body_list_evidence_problems(without))
+
+    def test_the_word_table_resolves_words_ignoring_case(self):
+        self.assertEqual([word for word, _ in BODY_MASS_KINDS["words"]],
+                         ["INVALID", "BALLAST", "BODYWORK", "DRIVER", "ENGINE", "FUEL", "TRANSMISSION", "WHEEL"])
+        self.assertEqual(body_mass_kind("BODYWORK"), (2, True))
+        self.assertEqual(body_mass_kind("wheel"), (7, True))
+        self.assertEqual(body_mass_kind("Invalid"), (0, True))
+        # An unlisted word: the enum reader returns the entry count, 8, after its "Unrecognised Tag" message.
+        self.assertEqual(body_mass_kind("NOSE"), (8, False))
+        self.assertEqual(body_mass_kind("WHEELS"), (8, False))
+        self.assertEqual(text_database.ascii_casefold("Ab_Z9é"), "ab_z9é")
+
+    def test_short_or_malformed_list_lines_are_refused(self):
+        for text, fragment in ((BODIES.replace(":MASS ENGINE 90.0 0.0 0.4 -1.0", ":MASS ENGINE 90.0 0.0 0.4"),
+                                "line 17: :MASS needs 1 word and 4 numbers"),
+                               (BODIES.replace(":MASS ENGINE 90.0 0.0 0.4 -1.0", ":MASS ENGINE"),
+                                "line 17: :MASS needs 1 word and 4 numbers"),
+                               (BODIES.replace(":MASS ENGINE 90.0 0.0 0.4 -1.0", ":MASS ENGINE 90.0 0.0 0.4 -1.0 2"),
+                                "line 17: :MASS needs 1 word and 4 numbers"),
+                               (BODIES.replace(":COLLISION_SPHERE 0.0\t0.0     0.0     0.2", ":COLLISION_SPHERE"),
+                                "line 8: :COLLISION_SPHERE needs 0 words and 4 numbers"),
+                               (BODIES.replace(":COLLISION_SPHERE 0.0\t0.0     0.0     0.2",
+                                               ":COLLISION_SPHERE WHEEL 0.0 0.0 0.0"),
+                                "line 8: unparsable number 'WHEEL'")):
+            with self.subTest(fragment=fragment):
+                with self.assertRaisesRegex(TextDatabaseError, fragment):
+                    parse_bodies(text, TAGS)
+
+    def test_lists_keep_file_and_loader_order_and_every_stored_offset(self):
+        resolved = resolve_body_lists(parse_bodies(BODIES, TAGS))
+        cone = resolved["CONE"]
+        self.assertEqual((cone["MASS"]["file_order"], cone["MASS"]["loader_order"]), ([5, 6], [6, 5]))
+        self.assertEqual((cone["COLLISION_SPHERE"]["file_order"], cone["COLLISION_SPHERE"]["loader_order"]),
+                         ([7, 8], [7, 8]))
+        self.assertEqual(cone["MASS"]["elements"][1], {"line": 6, "stores": [
+            {"offset": "0x00", "field": "kind_index", "word": "BODYWORK", "stored": 2, "listed": True},
+            {"offset": "0x04", "field": "second", "value_index": 2, "written": "0.25", "value": 0.25},
+            {"offset": "0x08", "field": "third", "value_index": 3, "written": "0.5", "value": 0.5},
+            {"offset": "0x0c", "field": "fourth", "value_index": 4, "written": "0.25", "value": 0.25},
+            {"offset": "0x10", "field": "cleared_10", "stored": 0},
+            {"offset": "0x14", "field": "first", "value_index": 1, "written": "10.0", "value": 10.0}]})
+        self.assertEqual([store["offset"] for store in cone["COLLISION_SPHERE"]["elements"][0]["stores"]],
+                         ["0x00", "0x04", "0x08", "0x0c", "0x10"])
+        self.assertEqual(cone["mass_sum"], {"offset": "0x44", "value": 20.0, "bits": "0x41a00000", "terms": 2})
+        self.assertEqual(resolved["FORD_GT"]["mass_sum"]["value"], 90.0)
+        self.assertNotIn("inherit_type", cone)
+
+    def test_inheriting_bodies_keep_their_own_lines_before_and_after_inherit_type(self):
+        records = parse_bodies(INHERITED_MASSES, TAGS)
+        resolved = resolve_body_lists(records)
+        derived = resolved["FORD_GT_DERIVED"]
+        inherit = records[2]["fields"]["INHERIT_TYPE"]["line"]
+        self.assertEqual(derived["inherit_type"]["line"], inherit)
+        self.assertEqual(derived["inherit_type"]["parent"], "FORD_GT")
+        self.assertEqual(derived["inherit_type"]["MASS"], {"before": [inherit - 1], "after": [inherit + 1, inherit + 2]})
+        self.assertEqual(derived["inherit_type"]["COLLISION_SPHERE"], {"before": [], "after": [inherit + 3]})
+        self.assertEqual(derived["inherit_type"]["copy_leaves"],
+                         {"MASS": "+0x20..+0x23", "COLLISION_SPHERE": "+0x28..+0x2b", "mass_sum": "+0x44..+0x47"})
+        # FORD_GT's ENGINE line is not copied: the copy writes neither list head nor + 0x44.
+        self.assertEqual(derived["MASS"]["file_order"], [inherit - 1, inherit + 1, inherit + 2])
+        self.assertEqual(derived["MASS"]["loader_order"], [inherit + 2, inherit + 1, inherit - 1])
+        # NOSE is in no entry: the reader returns the entry count, 8, after its message; whether the handler goes on
+        # to store it is not claimed.
+        self.assertEqual([element["stores"][0] for element in derived["MASS"]["elements"]],
+                         [{"offset": "0x00", "field": "kind_index", "word": "fuel", "stored": 5, "listed": True},
+                          {"offset": "0x00", "field": "kind_index", "word": "NOSE", "returned": 8, "listed": False},
+                          {"offset": "0x00", "field": "kind_index", "word": "WHEEL", "stored": 7, "listed": True}])
+        # In file order, float32: 2^24 + 1 rounds back to 2^24 twice (ties to even), where a double sum would not.
+        self.assertEqual(derived["mass_sum"], {"offset": "0x44", "value": 16777216.0, "bits": "0x4b800000",
+                                               "terms": 3})
+        self.assertEqual(text_database.unlisted_mass_words(records), [("FORD_GT_DERIVED", inherit + 1, "NOSE")])
+        check_body_mass_sums(records, resolved)
+
+    def test_a_copy_that_wrote_a_list_head_or_the_total_would_raise(self):
+        copy_map = drifted(BODY_COPY, ("moves", "0x44"), BODY_COPY["moves"]["0x4c"])
+        with self.assertRaisesRegex(ValueError, "INHERIT_TYPE's copy writes \\+0x44\\.\\.\\+0x47, part of mass_sum"):
+            text_database.body_list_sources(copy=copy_map)
+        copy_map = drifted(BODY_COPY, ("block", "offset"), "0x1e")
+        with self.assertRaisesRegex(ValueError, "part of MASS"):
+            text_database.body_list_sources(copy=copy_map)
+
+    def test_a_planted_copy_write_is_reported(self):
+        lines = text_database.load_selected_lines("copy_body_record.asm")
+        self.assertEqual(text_database.copy_record_list_writes(lines), [])
+        planted = [(va, "fstp dword ptr [eax + 0x44]" if va == 0x005200e8 else line) for va, line in lines]
+        self.assertEqual(text_database.copy_record_list_writes(planted), ["0x005200e8 (fstp dword ptr [eax + 0x44])"])
+        self.assertReports("the body copy writes a list head or + 0x44 at 0x005200e8",
+                           body_list_dispatch_problems(self.lines, copy_lines=planted))
+        planted = [(va, "mov word ptr [eax + 0x2a], dx" if va == 0x005200e8 else line) for va, line in lines]
+        self.assertEqual(len(text_database.copy_record_list_writes(planted)), 1)
+
+    def test_mass_sum_is_checked_a_second_way(self):
+        records = parse_bodies(BODIES, TAGS)
+        resolved = resolve_body_lists(records)
+        check_body_mass_sums(records, resolved)
+        tampered = copy.deepcopy(resolved)
+        tampered["CONE"]["mass_sum"]["bits"] = "0x41a00001"
+        with self.assertRaisesRegex(ValueError, "Body mass_sum disagrees with the exact derivation: CONE 0x41a00001 "
+                                                "!= 0x41a00000"):
+            check_body_mass_sums(records, tampered)
+        # 0.1 ten times: summed in float32 it is 0x3f800001, not 1.0 as the double sum rounds; both derivations agree.
+        items = [{"values": ["FUEL", 0.1, 0, 0, 0], "written": ["FUEL", "0.1", "0", "0", "0"]}] * 10
+        self.assertEqual(text_database.body_mass_sum(items), 0x3f800001)
+        self.assertEqual(text_database.body_mass_sum_exact(items), 0x3f800001)
+        self.assertEqual(text_database.body_mass_sum([]), 0)
+
+    def test_float32_rounding_matches_struct(self):
+        cases = [Fraction(1), Fraction(-1, 3), Fraction(1, 10), Fraction(123456789, 1000), Fraction(3, 2 ** 149),
+                 Fraction(1, 2 ** 149), Fraction(16777217), Fraction(16777219), Fraction(2 ** 127) * Fraction(3, 2),
+                 Fraction(1) + Fraction(1, 2 ** 24), Fraction(1) + Fraction(3, 2 ** 24), Fraction(0)]
+        for value in cases:
+            with self.subTest(value=value):
+                bits = text_database.float32_nearest(value)
+                self.assertEqual(bits, text_database.float32_bits(float(value)))
+                self.assertEqual(text_database.float32_nearest(text_database.float32_exact(bits)), bits)
+        # Ties to even, at the subnormal edge too.
+        self.assertEqual(text_database.float32_nearest(Fraction(1, 2 ** 150)), 0)
+        self.assertEqual(text_database.float32_nearest(Fraction(3, 2 ** 150)), 2)
+        with self.assertRaisesRegex(ValueError, "beyond float32"):
+            text_database.float32_nearest(Fraction(2 ** 128))
+
+    def test_the_delimiter_test_ends_a_word_where_the_parser_does(self):
+        lines = text_database.load_selected_lines("is_ascii_delimiter.asm")
+        self.assertEqual(text_database.ascii_delimiters(lines), {9, 10, 13, 32, *map(ord, "),.:;[]")})
+        self.assertEqual(text_database.mass_word_delimiter_problems(lines), [])
+        # A test that also accepted '_' would cut DRIVER_X short.
+        planted = [(va, "cmp eax, 0x5f" if line == "cmp eax, 0x5d" else line) for va, line in lines]
+        self.assertIn("the delimiter test accepts word characters: _",
+                      text_database.mass_word_delimiter_problems(planted))
+
+    def test_register_saved_needs_a_push_and_a_pop_before_every_ret(self):
+        lines = text_database.load_selected_lines("fill_memory.asm")
+        self.assertTrue(text_database.register_saved(lines, "ecx"))
+        self.assertFalse(text_database.register_saved([(va, "nop" if line == "pop ecx" else line)
+                                                       for va, line in lines], "ecx"))
+        self.assertFalse(text_database.register_saved(lines, "esi"))
+        problems = element_keeper_problems(exports={**load_body_list_exports()["keepers"],
+                                                    "enum reader": [(va, "nop" if line == "pop ecx" else line)
+                                                                    for va, line in
+                                                                    text_database.load_selected_lines(
+                                                                        "read_enum_value.asm")]})
+        self.assertIn("the enum reader does not save and restore ECX on every return", problems)
+
+    def test_counts_match_the_demo_and_unlisted_words_are_refused(self):
+        self.assertEqual(text_database.BODY_DEMO_LIST_COUNTS, {"MASS": 1330, "COLLISION_SPHERE": 336})
+        self.assertEqual(text_database.body_list_counts(parse_bodies(body_file(), TAGS)),
+                         {"MASS": 1330, "COLLISION_SPHERE": 336})
 
 
 if __name__ == "__main__":
