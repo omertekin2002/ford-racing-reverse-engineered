@@ -256,13 +256,18 @@ export class TrackSpatial {
    * The closest upward mesh triangle under (x, z) to height y (ties to the higher), written into `out`. Returns false,
    * leaving `out` untouched, when no triangle covers (x, z).
    */
-  private meshGround(x: number, y: number, z: number, out: GroundHit): boolean {
+  private meshGround(x: number, y: number, z: number, out: GroundHit, below = false): boolean {
     this.bestTriangle = undefined;
     this.bestHeight = 0;
     this.bestGap = Infinity;
     const cell = this.ground.cell(x, z);
-    if (cell) this.scanTriangles(cell, x, y, z);
-    if (this.ground.oversized.length) this.scanTriangles(this.ground.oversized, x, y, z);
+    if (below) {
+      if (cell) this.scanTrianglesBelow(cell, x, y, z);
+      if (this.ground.oversized.length) this.scanTrianglesBelow(this.ground.oversized, x, y, z);
+    } else {
+      if (cell) this.scanTriangles(cell, x, y, z);
+      if (this.ground.oversized.length) this.scanTriangles(this.ground.oversized, x, y, z);
+    }
     // scanTriangles updated it; TypeScript still narrows the field to the undefined assigned above.
     const best = this.bestTriangle as Triangle | undefined;
     if (!best) return false;
@@ -291,6 +296,19 @@ export class TrackSpatial {
     }
   }
 
+  /** `scanTriangles` for `meshGround(..., below = true)`: the highest triangle at or below `top`. */
+  private scanTrianglesBelow(triangles: readonly Triangle[], x: number, top: number, z: number): void {
+    for (let i = 0; i < triangles.length; i++) {
+      const { a, b, c, normal } = triangles[i]!;
+      if (edgeSide(a, b, x, z) > 1e-7 || edgeSide(b, c, x, z) > 1e-7 || edgeSide(c, a, x, z) > 1e-7) continue;
+      const height = a[1] + ((a[0] - x) * normal[0] + (a[2] - z) * normal[2]) / normal[1];
+      if (height <= top && (!this.bestTriangle || height > this.bestHeight)) {
+        this.bestTriangle = triangles[i];
+        this.bestHeight = height;
+      }
+    }
+  }
+
   queryGround(x: number, y: number, z: number): GroundHit {
     return this.queryGroundInto(x, y, z, { hit: false, height: 0, normal: [0, 1, 0], surfaceName: "", surface: undefined });
   }
@@ -299,6 +317,20 @@ export class TrackSpatial {
    * `queryGround` written into `out` (its `normal` array is overwritten in place), for per-substep callers that reuse
    * one hit record.
    */
+  /**
+   * The ground a ray cast straight down from height `top` meets first at (x, z): the highest upward mesh triangle at or
+   * below `top`, written into `out`. Where no triangle lies below `top`, it is `queryGroundInto(x, top, z, out)`.
+   *
+   * `queryGroundInto` picks the triangle closest to its height, which is ambiguous where a sector stacks two ground
+   * surfaces a few tenths of a metre apart (DESDR's gravel at (625, 80): a hidden layer 0.14–0.41 m under the visible
+   * one, issue #157). A point that has sunk past half the gap snaps to the hidden layer. A wheel casts from its
+   * suspension mount instead, so it always stands on the top surface.
+   */
+  queryGroundBelowInto(x: number, top: number, z: number, out: GroundHit): GroundHit {
+    if (this.meshGround(x, top, z, out, true)) return out;
+    return this.queryGroundInto(x, top, z, out);
+  }
+
   queryGroundInto(x: number, y: number, z: number, out: GroundHit): GroundHit {
     if (this.meshGround(x, y, z, out)) return out;
     const progress = this.queryProgress(x, z);
