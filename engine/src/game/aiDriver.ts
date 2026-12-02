@@ -12,6 +12,8 @@ export interface CarTelemetryView {
   readonly grip?: number;
   readonly brakingDeceleration?: number;
   readonly blocked?: boolean;
+  /** World velocity in m/s; when present the driver catches slides (heading off the direction of travel). */
+  readonly velocity?: Readonly<Vec3>;
 }
 
 export interface TrackProgressSample {
@@ -66,6 +68,20 @@ const climbingStallSeconds = 6;
 /** Uphill feed-forward: throttle per unit grade (sine of pitch) added to the AI pedal, and its upper bound. */
 const uphillPedalGain = 2.5;
 const uphillPedalMax = 0.6;
+/** Fastest sideways rate (m/s) at which the AI moves its lane across the road to pass or rejoin the line. */
+const laneChangeSpeed = 1.5;
+/** Clearance (m) the AI keeps between its body and the road edge, passing or not: the edges are where kerbs and loose
+ * verges unsettle a car. */
+const laneEdgeMargin = 1;
+/** Speed (m/s, ~85 mph) above which the steering gain falls off as 1/speed. */
+const steerGainFadeSpeed = 38;
+/** Extra counter-steer (full lock per radian) per radian of slip, on top of what heading pursuit already gives. */
+const slideCounterSteer = 2.5;
+/** Slip angle (rad) at which the AI starts lifting off the throttle, and the further slip over which it lifts fully. */
+const slideLiftStart = 0.1;
+const slideLiftRange = 0.2;
+/** Speed (m/s) along the nose below which slip is not measured: at walking pace the direction of travel is noise. */
+const slideMinSpeed = 3;
 
 export function wrapTrackProgress(u: number): number {
   return u - Math.floor(u);
@@ -187,7 +203,7 @@ export class AiDriver {
     const halfWidth = this.options.halfWidth ?? 1;
     const halfLength = this.options.halfLength ?? 2.2;
     const clearance = Math.max(0, difficulty.DIFFICULTY_OVERTAKE_CLEARANCE);
-    const laneLimit = Math.max(0, look.halfWidth - halfWidth - 0.25);
+    const laneLimit = Math.max(0, look.halfWidth - halfWidth - laneEdgeMargin);
     let preferredLane = clamp(look.offset + packSlot * difficulty.DIFFICULTY_LINE_VARIATION, -laneLimit, laneLimit);
     // When pushed outside the normal lane boundary (e.g. rubbing a barrier), aim back toward track center.
     if (laneLimit > 0 && Math.abs(track.lateralOffset) > laneLimit) {
@@ -255,7 +271,11 @@ export class AiDriver {
     }
 
     const laneRate = leader ? 8 : 4;
-    this.laneOffset = clamp(lerp(this.laneOffset, targetLane, -Math.expm1(-laneRate * elapsed)), -laneLimit, laneLimit);
+    // Move the lane toward its target, but never faster sideways than a car can follow at racing speed: snapping the
+    // lane across the road to pass swings the steering hard enough to start a weave that ends in a spin.
+    const laneStep = lerp(this.laneOffset, targetLane, -Math.expm1(-laneRate * elapsed)) - this.laneOffset;
+    const maxLaneStep = laneChangeSpeed * elapsed;
+    this.laneOffset = clamp(this.laneOffset + clamp(laneStep, -maxLaneStep, maxLaneStep), -laneLimit, laneLimit);
     const steerLookahead = passingLeader && leader && leader.distance > 0
       ? Math.min(lookahead, Math.max(6, leader.distance * 0.75))
       : lookahead;
@@ -267,7 +287,12 @@ export class AiDriver {
     const derivative = this.previousError === undefined || elapsed <= 0
       ? 0 : clamp(wrapAngle(error - this.previousError) / elapsed, -4, 4);
     this.previousError = error;
-    this.steer = lerp(this.steer, clamp(1.6 * error + 0.08 * derivative, -1, 1), -Math.expm1(-10 * elapsed));
+    // The same heading error asks for far more yaw at top speed than in a hairpin, so ease the gain off above
+    // `steerGainFadeSpeed`; catch a slide by steering the wheels further toward the direction of travel.
+    const steerGain = 1.6 * steerGainFadeSpeed / Math.max(speed, steerGainFadeSpeed);
+    const slip = this.slipAngle(car);
+    const steerCommand = steerGain * error + 0.08 * derivative + slideCounterSteer * slip;
+    this.steer = lerp(this.steer, clamp(steerCommand, -1, 1), -Math.expm1(-10 * elapsed));
 
     const alignedSpeed = targetSpeed * lerp(1, 0.32, clamp(Math.abs(error) / 1.3, 0, 1));
     const speedError = alignedSpeed - speed;
@@ -326,13 +351,33 @@ export class AiDriver {
       }
     }
 
-    this.pedal = lerp(this.pedal, requestedPedal, -Math.expm1(-(requestedPedal < this.pedal ? 12 : 5) * elapsed));
+    // Lift off as the tail steps out (power keeps a sliding rear axle sliding), but never below the uphill hold
+    // pedal: a heavy car crabbing up a steep loose grid needs that throttle just to keep climbing.
+    const lift = clamp(1 - (Math.abs(slip) - slideLiftStart) / slideLiftRange, 0, 1);
+    const slidePedal = requestedPedal > 0 ? Math.max(requestedPedal * lift, Math.min(requestedPedal, holdPedal)) : requestedPedal;
+    this.pedal = lerp(this.pedal, slidePedal, -Math.expm1(-(slidePedal < this.pedal ? 12 : 5) * elapsed));
     const boost = this.options.mode === "RACING_BOOST" && (frame.boostCharges ?? 0) > 0 && !frame.boostActive
       && speed > 14 && alignedSpeed > speed + 6 && this.pedal > 0.65 && Math.abs(this.steer) < 0.2 && !leader;
     return {
       throttle: Math.max(0, this.pedal), brake: Math.max(0, -this.pedal), steer: this.steer,
       handbrake: false, boost, powerMultiplier, driveDirection: 1,
     };
+  }
+
+  /**
+   * The signed angle from the car's nose to its direction of travel, in the same sense as the heading error (a positive
+   * slip is caught by a positive steer). 0 without a velocity, below `slideMinSpeed` along the nose, when rolling
+   * backwards, or when facing up a steep grade (a slow car crabbing up a loose grid such as ICECR's needs its throttle
+   * and line, not a lift and counter-steer): none of those is a slide to catch.
+   */
+  private slipAngle(car: CarTelemetryView): number {
+    const v = car.velocity;
+    if (!v || car.forward[1] > climbingSlope) return 0;
+    const length = Math.hypot(car.forward[0], car.forward[2]);
+    if (!(length > 1e-6)) return 0;
+    const fx = car.forward[0] / length, fz = car.forward[2] / length;
+    const along = v[0] * fx + v[2] * fz;
+    return along > slideMinSpeed ? Math.atan2(v[0] * fz - v[2] * fx, along) : 0;
   }
 
   private cornerSpeed(radius: number, grip: number, topSpeed: number): number {

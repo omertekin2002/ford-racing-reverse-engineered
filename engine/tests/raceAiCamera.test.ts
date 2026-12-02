@@ -106,6 +106,47 @@ test("AI picks a free passing lane and brakes when clearance is unavailable", ()
   assert.ok(Math.abs(passing.steer) > 0.05, `expected steering around stopped car, got ${passing.steer}`);
 });
 
+test("AI lifts off and counter-steers when the car slides, but not when it rolls backwards", () => {
+  const line = circuit(2000);
+  const drive = (velocity?: Vec3) =>
+    new AiDriver(line, { difficulty }).update(0.5, { car: { ...baseCar, speed: 25, velocity }, track: baseTrack });
+  const gripping = drive();
+  assert.ok(gripping.throttle > 0.3, `expected throttle on a straight, got ${JSON.stringify(gripping)}`);
+  // Travelling along the nose is not a slide: identical to a car that reports no velocity.
+  assert.deepEqual(drive([0, 0, 25]), gripping);
+  // Travelling 0.35 rad off the nose (heading error sense negative): throttle off, steer toward the direction of travel.
+  const sliding = drive([25 * Math.sin(-0.35), 0, 25 * Math.cos(-0.35)]);
+  assert.equal(sliding.throttle, 0);
+  assert.ok(sliding.steer < gripping.steer - 0.3, `expected counter-steer, got ${sliding.steer} vs ${gripping.steer}`);
+  // A small slip only eases the throttle.
+  const twitch = drive([25 * Math.sin(0.2), 0, 25 * Math.cos(0.2)]);
+  assert.ok(twitch.throttle > 0 && twitch.throttle < gripping.throttle && twitch.steer > gripping.steer);
+  // Rolling backwards after a spin is not a slide to catch.
+  assert.deepEqual(drive([0, 0, -6]), gripping);
+});
+
+test("AI moves its lane across the road at no more than 1.5 m/s when it pulls out to pass", () => {
+  const line = circuit(2000);
+  const driver = new AiDriver(line, { difficulty });
+  const laneOffset = () => (driver as unknown as { laneOffset: number }).laneOffset;
+  const leader = { u: 25 / line.length, lateralOffset: 0, speed: 10 };
+  for (let step = 1; step <= 10; step++) {
+    driver.update(0.1, { car: baseCar, track: baseTrack, obstacles: [leader] });
+    approximate(Math.abs(laneOffset()), 0.15 * step, 1e-9);
+  }
+});
+
+test("AI eases its steering gain off above 38 m/s", () => {
+  const line = circuit(5000);
+  const steer = (speed: number) => new AiDriver(line, { difficulty }).update(0.1, {
+    car: { ...baseCar, speed, forward: [Math.sin(0.1), 0, Math.cos(0.1)] }, track: baseTrack,
+  }).steer;
+  const at20 = steer(20), at38 = steer(38), at76 = steer(76);
+  assert.ok(at20 < 0 && at38 < 0 && at76 < 0);
+  approximate(at38 / at20, 1, 0.05);
+  approximate(at76 / at38, 0.5, 0.05);
+});
+
 test("catchup power saturates behind and fades out ahead", () => {
   approximate(catchupPower(difficulty, 0), 1);
   approximate(catchupPower(difficulty, -40), 1.1);
@@ -397,11 +438,10 @@ test("camera adapts a synthetic authored lens and follows the vehicle rotation o
   checkMatrices(view);
 });
 
-// Recorded at the commit before the race loop's allocation cuts (#138), per V8 version (see goldenHash.ts).
-const AI_RACE_GOLDEN = goldenFor({
-  "12.4": ["04156de8ade32f89", "101ab765337d7fd8", "f7089a3cdb285ba5", "c7d59755711a4605", "b8512ec3c71d57e5", "4f70a836012fc2a2"],
-  "13.6": ["04156de8ade32f89", "101ab765337d7fd8", "f7089a3cdb285ba5", "c7d59755711a4605", "b8512ec3c71d57e5", "4f70a836012fc2a2"],
-});
+// Recorded per V8 version (see goldenHash.ts), last when the AI's lane-change rate cap, road-edge margin and
+// high-speed steering gain changed how it drives in traffic (#144).
+const AI_RACE_GOLDEN_RUN = ["80ddffd1c2b346c7", "9f2a1fb99a50a31a", "97acf2a30e7c35f3", "ae8ffe1b8f906f48", "9d9fab5cd40a5ff9", "663d516cc0097a89"];
+const AI_RACE_GOLDEN = goldenFor({ "12.4": AI_RACE_GOLDEN_RUN, "13.6": AI_RACE_GOLDEN_RUN });
 
 test("golden: four AI cars race a boost circuit around a stalled car and a pinned car bit-identically", { skip: AI_RACE_GOLDEN.skip }, () => {
   const radius = 120;

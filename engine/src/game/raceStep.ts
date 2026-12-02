@@ -164,6 +164,7 @@ export function driveAiRacer(
       rotation: state.orientation,
       speed: state.speedMps,
       blocked: isAiCarBlocked(state.lastImpactImpulse, state.speedMps, racer.lowSpeedTimer),
+      velocity: state.linearVelocity,
     },
     track: { u: sample.u, lateralOffset: sample.lateralOffset },
     obstacles: aiObstaclesFor(samples, self),
