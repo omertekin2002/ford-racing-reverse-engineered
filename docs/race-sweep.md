@@ -1,7 +1,8 @@
 # Measuring AI traffic stability: the race sweep
 
 The race sweep races six AI cars from the grid on every installed track, with no
-browser, and counts how often they lose control. It measures the browser build's
+browser, and counts how often they lose control. Its solo mode races each car
+alone instead, which isolates single-car handling from traffic. It measures the browser build's
 AI and physics: it runs the same race step as `FordRacing3App.stepRace`. The
 per-car AI step, the grid hold and the pairwise car collisions live in
 `engine/src/game/raceStep.ts`, and both the app and the sweep call them.
@@ -13,12 +14,15 @@ npm --prefix engine ci
 npm --prefix engine run race-sweep                                   # all 125 installed tracks
 npm --prefix engine run race-sweep -- --tracks ICECR,TMONZA,JUNGC    # only these tracks
 npm --prefix engine run race-sweep -- --out artifacts/race-sweep/after.json
+npm --prefix engine run race-sweep -- --solo --tracks TMONZA,SUN1R          # all 148 cars, each alone
+npm --prefix engine run race-sweep -- --solo --tracks TMONZA --cars MODEL_T,F150
 ```
 
 `--out` defaults to `artifacts/race-sweep/race-sweep.json` (git-ignored). A
 relative `--out` or `--game` is resolved from the directory npm was run in.
-`--seconds` changes the race length. The full sweep takes about 5 minutes on
-one core. Progress goes to stderr, one line per track. A track that fails to
+`--seconds` changes the race length. `--cars A,B,…` replaces the car list in
+either mode. The full sweep takes about 5 minutes on one core; a solo sweep of
+all 148 cars takes about 2 minutes per track. Progress goes to stderr, one line per track. A track that fails to
 load or race is reported as `ERR` with the message, and the command then exits
 non-zero.
 
@@ -38,9 +42,17 @@ Every track gets the same race:
   needs one, so every gap is measured against it. The race has 99 laps, so it
   never finishes and every car stays AI-driven.
 
+With `--solo`, every car in the list (by default all 148 installed cars, as the
+car menu lists them) races that same race alone: a one-car lineup from pole,
+pack slot 0, and no catch-up effect, since the only car is its own reference.
+
 ## What the report holds
 
-`totals` sums every car-track pair. `tracks` lists each car on each track:
+`sweep` is `traffic` or `solo`, and `cars` the car list (the traffic report
+also keeps it as `lineup`). `totals` sums every car-track pair. `carTotals` sums
+each car over every track: pairs, spin-outs (and those after contact), flip
+resets, wrong-way pairs, NaN pairs and distance. `tracks` lists each car on
+each track:
 
 | Field | Meaning |
 |---|---|
@@ -181,3 +193,168 @@ were tried and dropped:
 Goldens: the AI race golden (`raceAiCamera.test.ts`) and the synthetic two-car
 physics golden (`physics.test.ts`, which includes a car-to-car collision) were
 re-recorded for Node 22 and Node 24. The single-car ENGAF golden did not change.
+
+## Single-car spin-outs, before and after (#151)
+
+#144 fixed the traffic mechanisms. The cars that still spun with no contact
+spun alone too: `MODEL_T` on 9 of the 10 tracks where it spun in traffic, at the
+same race times. This section is about those single-car mechanisms.
+
+All runs were on 2026-12-02 with the solo mode above. "Before" is commit
+`5231517`, which only adds the solo mode and changes no behaviour: its default
+traffic sweep reproduces the #144 "after" totals exactly (60 / 13 on Node 24,
+68 / 12 on Node 22). The solo sample is all 148 cars alone on TMONZA, SANTA2F,
+SUN1R, THOCKEN3, TSEBRING, NTOWN2R, ICECR, JUNGA, DESDR, PACBF, TFUKUOKA and
+ALASCR: 1,776 races.
+
+```sh
+T=TMONZA,SANTA2F,SUN1R,THOCKEN3,TSEBRING,NTOWN2R,ICECR,JUNGA,DESDR,PACBF,TFUKUOKA,ALASCR
+npm --prefix engine run race-sweep -- --solo --tracks $T --out artifacts/race-sweep/solo-after.json
+npm --prefix engine run race-sweep -- --out artifacts/race-sweep/after.json
+```
+
+Node 22.23.5 and Node 24.22.0 give the same solo results, to the byte in every
+total, so the solo table has one column per side.
+
+| Solo sample, 1,776 races | Before | After | Change |
+|---|---|---|---|
+| Spin-outs | 366 | 89 | **−75.7%** |
+| … within 1.5 s of a contact | 344 | 81 | −76.5% |
+| Races with a spin-out | 280 | 65 | −76.8% |
+| Tracks with a spin-out | 11 | 5 | |
+| Wrong-way races (> 2 s) | 128 | 41 | −68% |
+| Wrong-way seconds | 651.7 | 171.9 | −74% |
+| Reversing seconds | 64.9 | 7.0 | −89% |
+| Flip resets | 11 | 5 | |
+| Races with NaN | 0 | 0 | |
+| Distance (m) | 1,826,459 | 1,885,625 | +3.2% |
+
+| Track | Spin-outs | Wrong-way races | Distance |
+|---|---|---|---|
+| ALASCR | 152 → 0 | 46 → 0 | +19.0% |
+| DESDR | 147 → 72 | 58 → 32 | +6.6% |
+| JUNGA | 12 → 14 | 8 → 6 | +2.3% |
+| SUN1R | 12 → 0 | 0 → 0 | +0.2% |
+| PACBF | 10 → 1 | 5 → 1 | +6.5% |
+| TMONZA | 8 → 0 | 0 → 0 | +1.0% |
+| TFUKUOKA | 7 → 0 | 4 → 0 | +2.2% |
+| NTOWN2R | 6 → 0 | 4 → 0 | +2.2% |
+| TSEBRING | 5 → 1 | 1 → 1 | +0.7% |
+| THOCKEN3 | 4 → 1 | 0 → 1 | 0.0% |
+| SANTA2F | 3 → 0 | 2 → 0 | +3.7% |
+| ICECR | 0 → 0 | 0 → 0 | 0.0% |
+
+`MODEL_T` goes from 12 spin-outs to 1 and `F1_1948_CLONE` from 13 to 2, all
+three on DESDR (see "What is left"). The 6 truck and SUV flip resets on NTOWN2R
+are gone; JUNGA now has 5, one each for five cars.
+
+| All 125 tracks, traffic, 750 car-track pairs | Node 24.22.0 before | after | Node 22.23.5 before | after |
+|---|---|---|---|---|
+| Spin-outs | 60 | 33 (**−45%**) | 68 | 34 (**−50%**) |
+| … within 1.5 s of a contact | 43 | 24 | 47 | 24 |
+| Wrong-way pairs (> 2 s) | 13 | 12 | 12 | 15 |
+| Wrong-way seconds | 86.9 | 56.1 | 92.6 | 63.3 |
+| Reversing seconds | 2.7 | 1.1 | 3.8 | 1.1 |
+| Flip resets | 0 | 0 | 0 | 0 |
+| Pairs with NaN | 0 | 0 | 0 | 0 |
+| Distance, all pairs (m) | 788,212 | 791,204 (+0.4%) | 787,878 | 791,336 (+0.4%) |
+
+`SHELBY_GR1` still has no spin-out on ICECR. In traffic, `MODEL_T` goes from 23
+to 5 spin-outs (Node 24) and from 25 to 4 (Node 22), and `F150` from 6 and 7 to
+0. On Node 22, wrong-way pairs went from 12 to 15 while wrong-way seconds fell by
+a third: 11 pairs crossed the 2 s line upwards and 8 downwards, mostly
+`FORD_GT` and `RS200` on tracks outside the solo sample. That is inside the
+±5 pairs a near-identical variant moves (see #144 above).
+
+### What was wrong
+
+Frame-by-frame traces of the first spins showed three single-car mechanisms.
+
+1. **Every car was driven as if it stopped and cornered alike.** The AI
+   planned braking points at 8 m/s² and corner speeds at about 9 m/s² of grip
+   for every car (the race step never passed it a car's own figures). Measured
+   on a flat road, `MODEL_T` stops at 5.6 m/s² and corners at 8.2 m/s²,
+   `F1_1948_CLONE` at 7.0 and 6.3, and the 1940s–60s classics, `BRONCO_66`,
+   `F100_1956`, `POWERSTROKE`, `F350` and `F150_2004` stop at 5–7.5 m/s²,
+   while a `FORD_GT` stops at 14.4. That list is the issue's list of solo
+   spinners. On TMONZA's chicane `MODEL_T` arrived at 21–28 m/s for a 25 m
+   corner (about 14 m/s), braked at 100% while turning in, locked its rear
+   wheels (slip ratio 1.0) and spun. `F1_1948_CLONE` on SUN1R shed only
+   2.4 m/s² at full brake, ran wide with its front tyres saturated and hit the
+   wall.
+2. **The pedal follows the braking curve late.** The pedal is proportional to
+   the speed error and only reaches full brake 6 m/s over the target. A braking
+   curve planned at a car's full deceleration therefore puts the car into the
+   corner several m/s too fast, and on a downhill grade gravity's share along
+   the slope (`g · sin(pitch)`) takes even more off. `MODEL_T` down PACBF's
+   descent, pitched about 20° down, could barely slow at all.
+3. **#144's lane-change cap also held the lane back from the racing line.**
+   #144 capped how fast the AI moves its lane across the road at 1.5 m/s,
+   which stopped passing manoeuvres from starting weaves. But the cap applied
+   to the whole lane, including following the authored racing-line offset. At
+   ALASCR's junction the authored offset swings from +7.6 m to −11.1 m within
+   about 35 m. The lane could not follow, so every car drove the centerline,
+   which jogs 17–32° per 11 m segment there, at the speed the racing line
+   allows (its authored radius is 300–1,500 m). 152 of the 366 spins were on
+   that one corner.
+
+### What changed
+
+All of it is AI driving. Single-car physics, tyres and handling are unchanged,
+and so is every golden.
+
+- `measureAiCarLimits` (`engine/src/game/aiCarLimits.ts`) measures a car's
+  braking (a full-pedal stop, timed from 25 to 12 m/s) and cornering (peak
+  lateral acceleration while the steering winds to full lock at 16 m/s) by
+  driving it through `VehiclePhysics` on a flat, featureless road. It is
+  deterministic, takes about 90 ms per car (320 ms at worst), and is cached per
+  car id. The app and the sweep pass it to every `AiDriver`.
+- `AiDriver` (`engine/src/game/aiDriver.ts`):
+  - It plans braking at 0.6 of the car's measured deceleration and corner
+    speeds at 0.85 of its measured grip, never above the old 8 and 9 m/s². A
+    typical road car stops at 12–14 m/s², so 0.6 leaves weak cars the same
+    headroom 8 m/s² left it. 91 of the 148 cars plan below 8 m/s², and 16 plan
+    below 9 m/s² of grip. Cars that stop and corner well, such as
+    `SHELBY_GR1`, `FORD_GT` and `CHAMP_CAR`, plan exactly as before.
+  - Pointing downhill, it takes `g · sin(pitch)` off its planned deceleration.
+  - The 1.5 m/s cap now applies only to how far the lane sits off the authored
+    racing line (passing, the pack spread). The authored offset itself is
+    followed as drawn.
+
+Tried and dropped:
+- A feed-forward brake pedal sized to the deceleration the next corner needs
+  (no measurable difference on top of the planning shares).
+- Corner radii measured from the line's points where tighter than the
+  authored ones. On the centerline this fixed ALASCR, but only because the
+  cars were driving the centerline. On the racing line the authored radii are
+  right, and the lane fix above is the real cause.
+- Scaling grip by the surface under the tyres (off-road grip share times
+  friction, `SURFACE_AI_GRIP_MODIFIER` is 1 everywhere). It changed none of
+  the DESDR spins.
+- An AI anti-lock that eases the brake when a grounded wheel locks. It did not
+  help on DESDR, where the locked wheels carry almost no load.
+- Capping how fast the lane follows the authored offset at 3–10 m/s. It cut a
+  few traffic wrong-way pairs but gave back most of the ALASCR fix.
+
+### What is left
+
+- **DESDR's ramp (72 of the 89 solo spins).** At about (631, 87), where the
+  road narrows from 24 m to 8.5 m into a left-hander, the gravel rises about
+  0.5 m over 6–8 m. Fast cars meet it with the front bumper ground probes
+  (`BUMPER_HEIGHT`), which lift the nose. All four suspensions sit past full
+  extension and the body takes ground impacts every frame, so even 0.1 brake
+  locks the unloaded front wheels and the car cannot steer: 19° of lock with
+  no yaw for 1.5 s. Planning at grip 4 everywhere still only just gets
+  `SHELBY_GR1` through, so this is a physics or track-geometry lead, not an AI
+  one. `MODEL_T` and `F1_1948_CLONE` are launched there at about 20 m/s. A
+  related lead on the same track: `CHAMP_CAR`'s 1→2 upshift is at 31.4 m/s,
+  which it never reaches on DESDR's high-drag gravel, so it races in 1st gear
+  on the limiter and every lift becomes heavy engine braking on the rear axle.
+- **JUNGA (14 spins, 5 flip resets)** and the five cars that now spin once or
+  twice where they did not before (`FAIRLANE_66`, `MACH1_AGENT`,
+  `EXPEDITION_98`, `SVT_THUNDER`, `RS200`, all on DESDR or JUNGA).
+- **Distance.** 23 of the 1,776 races lose more than 10% of their distance.
+  Most are DESDR and JUNGA races that now spin at a different moment. Three
+  are slow classics on TFUKUOKA (`46_CONVERTIBLE`, `49_COUPE`,
+  `49_COUPE_MOVIE`, 12–16%) that brake earlier than before and never spun
+  there.

@@ -4,10 +4,11 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { resolveCarConfig } from "../src/formats/databases";
+import { measureAiCarLimits } from "../src/game/aiCarLimits";
 import { EMPTY_DRIVING, type RaceStepRacer } from "../src/game/raceStep";
 import {
-  installedSweepTracks, loadSweepTables, loadSweepTrack, runSweepTrack, stepMobileSweepRacer, summarizeSweep,
-  SWEEP_DT, type SweepTrackResult,
+  installedSweepCars, installedSweepTracks, loadSweepTables, loadSweepTrack, runSoloSweepTrack, runSweepTrack,
+  stepMobileSweepRacer, summarizeSweep, summarizeSweepCars, SWEEP_DT, SWEEP_SECONDS, type SweepTrackResult,
 } from "../src/game/raceSweep";
 import { TrackSpatial } from "../src/physics/trackSpatial";
 import { VehiclePhysics } from "../src/physics/vehiclePhysics";
@@ -54,6 +55,62 @@ test("AI traffic on ICECR, TMONZA and JUNGC: spin-outs and wrong-way pairs halve
   assert.ok(totals.wrongWayPairs <= baseline!.wrongWayPairs * 0.5, detail);
   const shelby = results.find(r => r.track === "ICECR")!.cars.find(car => car.car === "SHELBY_GR1")!;
   assert.deepEqual(shelby.spinOuts, [], "SHELBY_GR1 spun out in ICECR traffic");
+});
+
+// Issue #151: these two cars spun on an empty road, MODEL_T on TMONZA at 24.95 s and F1_1948_CLONE on SUN1R at 27.5 s
+// (Node 24), because the AI planned their braking and corner speeds as if every car stopped and cornered alike.
+test("solo: MODEL_T alone on TMONZA and F1_1948_CLONE alone on SUN1R race 45 s without a spin-out", {
+  skip: !fs.existsSync(game) ? "game/ is absent" : false,
+}, async () => {
+  const vfs = await NodeVfs.open(game);
+  const tables = await loadSweepTables(vfs);
+  assert.equal(installedSweepCars(vfs, tables).length, 148);
+  for (const [trackId, car] of [["TMONZA", "MODEL_T"], ["SUN1R", "F1_1948_CLONE"]] as const) {
+    const result = runSoloSweepTrack(await loadSweepTrack(vfs, tables, trackId), tables, [car]);
+    assert.equal(result.cars.length, 1);
+    const [solo] = result.cars;
+    assert.equal(solo!.car, car);
+    assert.deepEqual(solo!.spinOuts, [], `${car} spun out alone on ${trackId}: ${JSON.stringify(solo)}`);
+    assert.equal(solo!.nan, false);
+    // 45 s of racing: well clear of the grid.
+    assert.ok(solo!.distance > SWEEP_SECONDS * 10, JSON.stringify(solo));
+  }
+});
+
+test("measureAiCarLimits finds the weak-braking cars the AI used to overdrive, deterministically", {
+  skip: !fs.existsSync(game) ? "game/ is absent" : false,
+}, async () => {
+  const vfs = await NodeVfs.open(game);
+  const tables = await loadSweepTables(vfs);
+  const limits = (car: string) => measureAiCarLimits(resolveCarConfig(tables.vehicles, car))!;
+  // The AI used to plan every car at 8 m/s² braking and 9 m/s² grip.
+  for (const car of ["MODEL_T", "F1_1948_CLONE", "BRONCO_66", "F100_1956"]) {
+    assert.ok(limits(car).braking < 7.5, `${car} ${JSON.stringify(limits(car))}`);
+  }
+  for (const car of ["MODEL_T", "F1_1948_CLONE"]) assert.ok(limits(car).cornering < 9, `${car} ${JSON.stringify(limits(car))}`);
+  for (const car of ["FORD_GT", "SHELBY_GR1"]) {
+    assert.ok(limits(car).braking > 13 && limits(car).cornering > 15, `${car} ${JSON.stringify(limits(car))}`);
+  }
+  // Measured once per car: every racer of the same car shares one result.
+  const config = resolveCarConfig(tables.vehicles, "MODEL_T");
+  assert.equal(measureAiCarLimits(config), measureAiCarLimits(config));
+});
+
+test("summarizeSweepCars totals each car over every track that raced", () => {
+  const spin = { time: 1, afterContact: false };
+  const car = (name: string, spins: number, distance: number, wrongWaySeconds = 0) => ({
+    car: name, distance, spinOuts: Array.from({ length: spins }, () => spin), wrongWaySeconds, reversingSeconds: 0,
+    flipResets: 0, nan: false,
+  });
+  const totals = summarizeSweepCars([
+    { track: "A", cars: [car("X", 1, 100), car("Y", 0, 50, 3)] },
+    { track: "B", error: "failed" },
+    { track: "C", cars: [car("Y", 2, 25)] },
+  ]);
+  assert.deepEqual(totals, [
+    { car: "X", pairs: 1, spinOuts: 1, spinOutsAfterContact: 0, flipResets: 0, wrongWayPairs: 0, nanPairs: 0, distance: 100 },
+    { car: "Y", pairs: 2, spinOuts: 2, spinOutsAfterContact: 0, flipResets: 0, wrongWayPairs: 1, nanPairs: 0, distance: 75 },
+  ]);
 });
 
 test("sweep flipResets counts both physics 1 s rollover auto-rights and AI 2 s resets", {
