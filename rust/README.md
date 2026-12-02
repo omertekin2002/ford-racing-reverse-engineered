@@ -5,7 +5,7 @@ the TypeScript + WebGL2 engine in `engine/` and is ported from it bottom-up, one
 
 1. `fr3-vfs`: game file lookup and FR3 resource unpacking (done)
 2. `fr3-formats`: file format parsers (started: `textures.DXT` archives, XBX meshes, the `bininfo.BIN`/`3dobjdb.BIN`
-   scene files and `graphics.pcg` UI textures, see below)
+   scene files, `graphics.pcg` UI textures and the SPC sound banks with their MPC/VPC cue indexes, see below)
 3. physics and simulation
 4. rendering
 5. the app and its web build
@@ -72,9 +72,20 @@ inverted alpha. `find_pcg_entry` matches names case-insensitively, then by their
 `resolve_ui_texture_ref` maps UI paths such as `GRAPHICS\GAME\STARTUS.PSD` to `graphics/game/graphics.pcg`, entry
 `startus`, registered as `graphics/game/startus.psd`.
 
+The `spc` module ports `engine/src/formats/spc.ts`, the sound formats the audio engine reads. `parse_wave_sample`
+walks a RIFF/WAVE file's chunks (padded to even sizes, unknown types skipped), reading the `fmt ` fields, the `data`
+slice, `smpl` loops and DLS `wsmp` loops (with optional header and loop record bytes). `parse_spc` reads a bank's
+count and 76-byte entries (a NUL-terminated printable-ASCII name, 36 metadata bytes, then the WAVE's offset, relative
+to the end of the table, and length), parses each entry's WAVE, rejects overlapping WAVE slices and counts the
+leftover bytes between and after them. `parse_mpc` reads the `*.mpc` music and `*.vpc` speech cue indexes: 64-byte
+records of a NUL-terminated stem and metadata, or the 128-byte cue/file stem pairs of `SND/SPEECH/<LANG>/*.vpc`, with
+`ParseMpcOptions` to accept fewer entries than declared or a partial last record, as the demo's files need. Names,
+stems, metadata and WAVE slices borrow from the input, offsets are summed in `u64`s so no bounds check wraps, and the
+errors carry TypeScript's messages (a bank's WAVE error names the entry and keeps the WAVE's own error as its source).
+
 The borrowed little-endian arrays (`U16s`, `U32s`, `F32s`, `WordPairs`) live in the `le` module.
 
-Other formats (SPC, fonts, TLATE, UI scripts, text databases) are later slices.
+Other formats (fonts, TLATE, UI scripts, text databases) are later slices.
 
 ## Corpus tests
 
@@ -86,7 +97,10 @@ strips, triangles and vertex streams, parses all 462 `bininfo.BIN`/`3dobjdb.BIN`
 name table and, for every root, its scalar fields and hashed arrays, inline children and cameras, plus the hashed
 animation, planar boundary and named record sections, and parses and decodes all 58 `graphics.pcg` collections,
 comparing every header field and, for all 1,222 entries, every parsed field, the hashed payload, extra bytes and
-decoded RGBA, and two lookups, plus what every UI texture path in the UI scripts resolves to. They need oracles
+decoded RGBA, and two lookups, plus what every UI texture path in the UI scripts resolves to, and parses all 119
+`*.spc` sound banks and the 6 `*.mpc`/`*.vpc` cue indexes, comparing every entry's name, hashed metadata, range, WAVE
+format, loops and hashed RIFF and data slices, and every cue's stems and hashed metadata, error messages included.
+They need oracles
 written by the TypeScript engine, and skip themselves without them (outside CI):
 
 ```sh
@@ -96,9 +110,11 @@ npx --prefix engine tsx engine/scripts/rust-oracle-dxt.ts > /tmp/rust-oracle-dxt
 npx --prefix engine tsx engine/scripts/rust-oracle-xbx.ts > /tmp/rust-oracle-xbx.jsonl
 npx --prefix engine tsx engine/scripts/rust-oracle-scene.ts > /tmp/rust-oracle-scene.jsonl
 npx --prefix engine tsx engine/scripts/rust-oracle-pcg.ts > /tmp/rust-oracle-pcg.jsonl
+npx --prefix engine tsx engine/scripts/rust-oracle-spc.ts > /tmp/rust-oracle-spc.jsonl
 cd rust && FR3_TS_ORACLE=/tmp/rust-oracle.jsonl FR3_TS_DXT_ORACLE=/tmp/rust-oracle-dxt.jsonl \
   FR3_TS_XBX_ORACLE=/tmp/rust-oracle-xbx.jsonl FR3_TS_SCENE_ORACLE=/tmp/rust-oracle-scene.jsonl \
-  FR3_TS_PCG_ORACLE=/tmp/rust-oracle-pcg.jsonl cargo test --workspace --release --locked -- --nocapture
+  FR3_TS_PCG_ORACLE=/tmp/rust-oracle-pcg.jsonl FR3_TS_SPC_ORACLE=/tmp/rust-oracle-spc.jsonl \
+  cargo test --workspace --release --locked -- --nocapture
 ```
 
 CI runs all of this in the `rust` job of `.github/workflows/tests.yml`.
