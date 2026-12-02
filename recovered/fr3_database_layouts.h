@@ -1,4 +1,16 @@
 /* In-memory layouts for the SHA-256-pinned Windows demo.
+ * Fr3BodyRecord's named fields are byte-checked: the body loader 0x0051f8d0
+ * stores generic_body_flag, open_top, both bumper_height values,
+ * model_cd_factor, model_downforce_factor, the dimensions values and
+ * object_3d_shape when it parses their tags, reads the name into +0x01, keeps
+ * the INHERIT_TYPE parent at +0x18, links its MASS, AEROFOIL and
+ * COLLISION_SPHERE elements at +0x20, +0x24 and +0x28 (their layout is not
+ * mapped yet), and sets +0x44, +0x48 and +0x70 when it creates the record. The
+ * copy 0x00520090 copies copied_only_2c, which no tag stores
+ * (BODY_FIELD_STORES, BODY_DISPATCH_ONLY, BODY_RECORD, BODY_COPY and
+ * BODY_COPIED_ONLY in scripts/text_database.py). unmapped_* and padding_*
+ * bytes are not byte-checked. The names are analyst labels; no units or
+ * meaning are claimed for any body value.
  * Every Fr3BrakeRecord field from +0x14 on is byte-checked: the brake loader
  * 0x00520820 stores brake_speed, both brake_radius values, both
  * brake_max_force values and additional_braking when it parses their tags,
@@ -54,6 +66,33 @@ typedef struct {
     float max_fuel_flow;
     float max_delta_fuel_flow;
 } Fr3EngineRecord;
+
+typedef struct {
+    uint8_t generic_body_flag;
+    char name[20];
+    uint8_t padding_15[3];
+    uint32_t inherited_address;
+    uint8_t open_top;
+    uint8_t padding_1d[3];
+    uint32_t mass_list;
+    uint32_t aerofoil_list;
+    uint32_t collision_sphere_list;
+    uint32_t copied_only_2c;
+    float bumper_height_first;
+    float bumper_height_second;
+    uint32_t unmapped_38;
+    float model_cd_factor;
+    float model_downforce_factor;
+    uint32_t mass_accumulator_44;
+    uint32_t initial_48;
+    float dimensions_first;
+    float dimensions_second;
+    float dimensions_third;
+    uint32_t dimensions_cleared_58;
+    char object_3d_shape[20];
+    uint32_t flags_70;
+    uint32_t unmapped_74;
+} Fr3BodyRecord;
 
 typedef struct {
     char name[20];
@@ -144,6 +183,27 @@ _Static_assert(offsetof(Fr3GearboxRecord, differential_type) == 0x28, "DIFF_TYPE
 _Static_assert(offsetof(Fr3GearboxRecord, drive_type) == 0x2c, "DRIVE_TYPE");
 _Static_assert(offsetof(Fr3GearboxRecord, anti_wheelspin) == 0x30, "ANTI_WHEELSPIN byte");
 _Static_assert(offsetof(Fr3GearboxRecord, anti_wheelskid) == 0x31, "ANTI_WHEELSKID byte, final gearbox field");
+_Static_assert(sizeof(Fr3BodyRecord) == 0x78, "Body record size");
+_Static_assert(offsetof(Fr3BodyRecord, generic_body_flag) == 0x00, "GENERIC_BODY_FLAG byte");
+_Static_assert(offsetof(Fr3BodyRecord, name) == 0x01, "Body name, read into payload + 1");
+_Static_assert(offsetof(Fr3BodyRecord, inherited_address) == 0x18, "INHERIT_TYPE parent address");
+_Static_assert(offsetof(Fr3BodyRecord, open_top) == 0x1c, "OPEN_TOP byte");
+_Static_assert(offsetof(Fr3BodyRecord, mass_list) == 0x20, "MASS links its elements here");
+_Static_assert(offsetof(Fr3BodyRecord, aerofoil_list) == 0x24, "AEROFOIL links its elements here");
+_Static_assert(offsetof(Fr3BodyRecord, collision_sphere_list) == 0x28, "COLLISION_SPHERE links its elements here");
+_Static_assert(offsetof(Fr3BodyRecord, copied_only_2c) == 0x2c, "Copied, stored by no tag");
+_Static_assert(offsetof(Fr3BodyRecord, bumper_height_first) == 0x30, "BUMPER_HEIGHT first value");
+_Static_assert(offsetof(Fr3BodyRecord, bumper_height_second) == 0x34, "BUMPER_HEIGHT second value");
+_Static_assert(offsetof(Fr3BodyRecord, model_cd_factor) == 0x3c, "MODEL_CD_FACTOR");
+_Static_assert(offsetof(Fr3BodyRecord, model_downforce_factor) == 0x40, "MODEL_DOWNFORCE_FACTOR");
+_Static_assert(offsetof(Fr3BodyRecord, mass_accumulator_44) == 0x44, "Zeroed at creation, added to by MASS");
+_Static_assert(offsetof(Fr3BodyRecord, initial_48) == 0x48, "0x3f800000 at creation");
+_Static_assert(offsetof(Fr3BodyRecord, dimensions_first) == 0x4c, "DIMENSIONS first value");
+_Static_assert(offsetof(Fr3BodyRecord, dimensions_second) == 0x50, "DIMENSIONS second value");
+_Static_assert(offsetof(Fr3BodyRecord, dimensions_third) == 0x54, "DIMENSIONS third value");
+_Static_assert(offsetof(Fr3BodyRecord, dimensions_cleared_58) == 0x58, "DIMENSIONS stores 0 here");
+_Static_assert(offsetof(Fr3BodyRecord, object_3d_shape) == 0x5c, "OBJECT_3D_SHAPE name");
+_Static_assert(offsetof(Fr3BodyRecord, flags_70) == 0x70, "Set at creation, copied by INHERIT_TYPE");
 _Static_assert(sizeof(Fr3BrakeRecord) == 0x34, "Brake record size");
 _Static_assert(offsetof(Fr3BrakeRecord, brake_speed) == 0x14, "BRAKE_SPEED");
 _Static_assert(offsetof(Fr3BrakeRecord, copied_only_18) == 0x18, "Copied, stored by no tag");

@@ -80,14 +80,35 @@ BRAKES = """:TYPE ROAD
 """
 
 
+# Two bodies. No page reads them; the analysis bundle packages bodies.json. COUPE_BODY inherits ROADSTER_BODY and
+# declares an AEROFOIL block, whose nested :TYPE does not start a record.
+BODIES = """:TYPE ROADSTER_BODY
+:OBJECT_3D_SHAPE ROADSTER
+:BUMPER_HEIGHT 0.42, 0.42
+:MASS BODYWORK 10.0 0.0 0.5 0.25
+:COLLISION_SPHERE 0.0 0.5 0.0 0.3
+:DIMENSIONS 0.0 0.0 0.0
+:TYPE COUPE_BODY
+:INHERIT_TYPE ROADSTER_BODY
+:MODEL_CD_FACTOR 3.0
+:AEROFOIL
+        :TYPE REAR_SPOILER
+        :POSITION -0.9 1.03 -1.3
+        :POSITION 0.9 1.03 -1.3
+        :POSITION 0.9 1.17 -2.25
+        :POSITION -0.9 1.17 -2.25
+:END
+"""
+
+
 def write_game(root):
-    """Write the five text databases, with the demo's CRLF line ends, under root; return root.
+    """Write the six text databases, with the demo's CRLF line ends, under root; return root.
 
     The engines include INDIGO's colon-less line, which the Open questions page requires, and every gearbox declares
     the nine mapped tags, which the Compare records page requires.
     """
     for stem, text in (("engines", QUESTION_ENGINES), ("gearboxes", COMPARE_GEARBOXES), ("tyres", TYRES),
-                       ("cars", CARS), ("brakes", BRAKES)):
+                       ("cars", CARS), ("brakes", BRAKES), ("bodies", BODIES)):
         path = root / DATABASES[stem]
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(text.replace("\n", "\r\n").encode("ascii"))
@@ -480,7 +501,7 @@ class BuildTests(ResearchTestCase):
                      "evidence/selected/field-evidence.json", *ASM):
             self.assertIn(f'href="{href}"', routines)
         self.assertEqual(routines.count('<section class="routine"'), 25)
-        self.assertEqual(routines.count('<tr class="site"'), 662)
+        self.assertEqual(routines.count('<tr class="site"'), 911)
         self.assertIn('<a href="index.html">Explore findings</a>', routines)
         # Each routine's anchor is a real id: verify_research() accepts a deep link to it from another page.
         index = self.output / INDEX_PAGE

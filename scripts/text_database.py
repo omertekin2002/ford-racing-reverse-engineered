@@ -1,4 +1,4 @@
-"""Strictly parse the engine, gearbox, tyre, car and brake text databases into JSON.
+"""Strictly parse the engine, gearbox, tyre, car, brake and body text databases into JSON.
 
 Grammar accepted by parse():
   * Input is ASCII text up to MAX_TEXT_BYTES, with CRLF or LF line endings.
@@ -160,7 +160,7 @@ NAME = re.compile(r"[A-Za-z0-9_]+\Z")
 CONTROL = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")
 DATABASES = {"engines": "DATA/ASCII/CARS/ENGDATA.DAT", "gearboxes": "DATA/ASCII/CARS/GEARDATA.DAT",
              "tyres": "DATA/ASCII/CARS/TYREDATA.DAT", "cars": "DATA/ASCII/CARS/CARDATA.DAT",
-             "brakes": "DATA/ASCII/CARS/BRAKDATA.DAT"}
+             "brakes": "DATA/ASCII/CARS/BRAKDATA.DAT", "bodies": "DATA/ASCII/CARS/BODYDATA.DAT"}
 SOUND_INFO_DATABASES = frozenset({"tyres"})
 TYRE_TABLES = {"LONGITUDINAL_COMBINED_VALUES": {"blocks": 1, "rows": 9, "columns": 11},
                "LATERAL_COMBINED_VALUES": {"blocks": 1, "rows": 10, "columns": 21},
@@ -495,6 +495,226 @@ BRAKE_COPY = {
 BRAKE_COPIED_ONLY = {"0x18": "copied_only_18", "0x24": "copied_only_24"}
 # The brake lookup INHERIT_TYPE calls (find_brake_record.asm): LOOKUP_SHAPE over the brake database.
 BRAKE_LOOKUP = {"routine": "0x00520a20", "database": "0x005973c4"}
+# BODYDATA.DAT (parse_bodies()) and the body loader at 0x0051f8d0 (load_body_database.asm). The loader keeps the
+# record it is filling at [ebp - 0x1c] (BODY_RECORD_SLOT) and every handler loads it from there into a register before
+# writing, so each store below names that load (`record`) as well as the store. Its compare tree is a range tree like
+# the brake loader's; GENERIC_BODY_FLAG, MODEL_CD_FACTOR and OBJECT_3D_SHAPE are selected by the jg at their range
+# compare's jge target not jumping (`after_range`).
+BODY_LOADER_SPAN = (0x0051F8D0, 0x0052002A)
+BODY_RECORD_SIZE = 0x78
+# The record-creating branch reads the name into payload + 1 with a 0x14-byte limit; + 0x00 is GENERIC_BODY_FLAG.
+BODY_NAME_OFFSET = 1
+BODY_NAME_BYTES = 0x14
+BODY_RECORD_SLOT = -0x1c
+INTEGER_READER = 0x0042E610
+STRING_COPY = 0x00401B20
+WARNING_CALL = 0x004F9600
+# How each store's value reaches the record, by `reader`: a float read with FLOAT_READER and stored from ST0 with fstp,
+# or spilled to a stack slot (`spill`), reloaded into EAX (`reload`) and stored from there; the integer reader's low
+# byte (AL); the constant `value`; or (`string`) a name of up to 0x14 bytes the string reader reads into a stack buffer,
+# which the string copy at 0x00401b20 then copies to the record. Every tag reads exactly one value per store that has a
+# reader call (`read`), so the value counts parse_bodies() demands come from these calls: one for GENERIC_BODY_FLAG,
+# OPEN_TOP, MODEL_CD_FACTOR, MODEL_DOWNFORCE_FACTOR and OBJECT_3D_SHAPE, two for BUMPER_HEIGHT and three for DIMENSIONS.
+# The field names are analyst labels for "the tag's first, second or third value"; no units or meaning are claimed.
+BODY_FIELD_STORES = {
+    "GENERIC_BODY_FLAG": {"id": 0x90, "compare": "0x0051f99d", "after_range": "0x0051f9d7",
+                          "offsets": {"0x00": _store("generic_body_flag", ["0x0051f9e4"], "byte", reader="integer",
+                                                     read="0x0051f9df", record="0x0051f9dc")}},
+    "OPEN_TOP": {"id": 0xcf, "compare": "0x0051fa9b",
+                 "offsets": {"0x1c": _store("open_top", ["0x0051fab1"], "byte", reader="integer", read="0x0051faac",
+                                            record="0x0051faa9")}},
+    "BUMPER_HEIGHT": {"id": 0x1d, "compare": "0x0051fe2a",
+                      "offsets": {"0x30": _store("bumper_height_first", ["0x0051fe3e"], reader="float", read="0x0051fe36",
+                                                 record="0x0051fe3b"),
+                                  "0x34": _store("bumper_height_second", ["0x0051fe4c"], reader="float",
+                                                 read="0x0051fe44", record="0x0051fe49")}},
+    "MODEL_CD_FACTOR": {"id": 0xb5, "compare": "0x0051f9e8", "after_range": "0x0051fa31",
+                        "offsets": {"0x3c": _store("model_cd_factor", ["0x0051fa3e"], reader="float", read="0x0051fa36",
+                                                   record="0x0051fa3b")}},
+    "MODEL_DOWNFORCE_FACTOR": {"id": 0xb6, "compare": "0x0051fa4d",
+                               "offsets": {"0x40": _store("model_downforce_factor", ["0x0051fa63"], reader="float",
+                                                          read="0x0051fa5b", record="0x0051fa60")}},
+    "DIMENSIONS": {"id": 0x73, "compare": "0x0051fee2",
+                   "offsets": {"0x4c": _store("dimensions_first", ["0x0051ff16"], reader="float", read="0x0051fef1",
+                                              record="0x0051feee", spill="0x0051fef9", reload="0x0051ff0c"),
+                               "0x50": _store("dimensions_second", ["0x0051ff1f"], reader="float", read="0x0051fefc",
+                                              record="0x0051feee", spill="0x0051ff04", reload="0x0051ff19"),
+                               "0x54": _store("dimensions_third", ["0x0051ff28"], reader="float", read="0x0051ff07",
+                                              record="0x0051feee", spill="0x0051ff1c", reload="0x0051ff22"),
+                               "0x58": _store("dimensions_cleared_58", ["0x0051ff0f"], reader="constant", value=0,
+                                              record="0x0051feee")},
+                   # When all three values are zero but for their sign bits, the handler calls BODY_DIMENSIONS_HELPER
+                   # with the record, which rewrites +0x4c..+0x58 from what the record's +0x28 list holds then.
+                   "when_zero": {"bits": "0x0051ff25", "tests": ["0x0051ff2b", "0x0051ff37", "0x0051ff44"],
+                                 "skips": ["0x0051ff31", "0x0051ff3e", "0x0051ff4b"], "record": "0x0051ff51",
+                                 "call": "0x0051ff54"}},
+    "OBJECT_3D_SHAPE": {"id": 0xc9, "compare": "0x0051fa46", "after_range": "0x0051fa6b",
+                        "offsets": {"0x5c": _store("object_3d_shape", ["0x0051fa91"], "name", reader="string",
+                                                   read="0x0051fa7b", record="0x0051fa80", size="0x0051fa6d",
+                                                   buffer="0x0051fa72", source="0x0051fa83",
+                                                   destination="0x0051fa8e")}},
+}
+# Store widths in bytes; "name" is the 0x14-byte name OBJECT_3D_SHAPE copies.
+BODY_WIDTHS = {"byte": 1, "dword": 4, "name": 0x14}
+# The body tags the loader dispatches to a handler that builds a list element rather than storing a field: each with
+# its compare, the jump that selects it, the first instruction of its handler, how many times the handler calls each
+# reader (FLOAT_READER, ENUM_READER, NEXT_TAG_READER), and the record offsets it writes, each after loading the record
+# from BODY_RECORD_SLOT. The element layout is left to the next slice, so only the dispatch, the reader counts and the
+# record writes are byte-checked here. AEROFOIL's handler reads the next five tags itself (its nested :TYPE and four
+# :POSITION lines) without comparing their IDs, so neither reaches the main dispatch.
+BODY_DISPATCH_ONLY = {
+    "MASS": {"id": 0xa8, "compare": "0x0051fab9", "select": "0x0051fabe", "handler": "0x0051fac4",
+             "reads": {"enum": 1, "float": 4}, "first_read": "0x0051faf8",
+             "record_writes": {"0x20": {"field": "mass_list", "record": "0x0051fb4d", "site": "0x0051fb50"},
+                               "0x44": {"field": "mass_accumulator_44", "record": "0x0051fb4d", "site": "0x0051fb59"}}},
+    "COLLISION_SPHERE": {"id": 0x61, "compare": "0x0051fe25", "after_range": "0x0051fe54", "handler": "0x0051fe5a",
+                         "reads": {"float": 4},
+                         "record_writes": {"0x28": {"field": "collision_sphere_list", "record": "0x00520018",
+                                                    "site": "0x0052001b"}}},
+    "AEROFOIL": {"id": 0x3, "compare": "0x0051f9a4", "after_range": "0x0051fb61", "handler": "0x0051fb67",
+                 "reads": {"next_tag": 5, "enum": 1, "float": 12}, "first_read": "0x0051fb9a",
+                 "second_read": "0x0051fba7",
+                 "record_writes": {"0x24": {"field": "aerofoil_list", "record": "0x0051fe1a", "site": "0x0051fe1d"}}},
+}
+# The block AEROFOIL opens in BODYDATA.DAT, in the order its handler reads it: one :TYPE word (the enum read after the
+# first next-tag read) and four :POSITION lines of three numbers each (a next-tag read and three float reads apiece).
+AEROFOIL_BLOCK = (("TYPE", "word", 1), ("POSITION", "numbers", 3), ("POSITION", "numbers", 3),
+                  ("POSITION", "numbers", 3), ("POSITION", "numbers", 3))
+# The BODYDATA.DAT words that are not dispatched fields: :TYPE and :END reach the record-creating and closing branches
+# (IDs -0xe and -0xb, below) and INHERIT_TYPE the copy.
+BODY_STRUCTURAL_TAGS = frozenset({"TYPE", "INHERIT_TYPE", "END"})
+# The body loader's database, its tag loop and its record-creating branch, which allocates and links a node, keeps
+# the payload (node + 0x20) in ECX and at BODY_RECORD_SLOT, reads the name into payload + 1 and writes `initial`.
+BODY_RECORD = {
+    "allocation": {"size": "0x0051f944", "call": "0x0051f94e"},
+    "file": {"site": "0x0051f95d", "va": "0x005816bc", "name": "cars\\bodydata"},
+    "database": {"site": "0x0051f962", "va": "0x005973b0"},
+    "reader": "0x0051f97c",
+    "next_tag": {"mode": "0x0051f98e", "reader": "0x0051f993", "call": "0x0051f996"},
+    "type": {"id": -0xe, "compare": "0x0051f9ad", "after_range": "0x0051ff5e"},
+    "end": {"id": -0xb, "compare": "0x0051ffdd"},
+    "allocate": "0x0051ff6c", "node_in_ecx": "0x0051ff79", "link": "0x0051ff7b", "payload_in_ecx": "0x0051ff85",
+    "kept": "0x0051ff8b",
+    "name": {"size": "0x0051ff80", "destination": "0x0051ff8e", "call": "0x0051ff91"},
+    "initial": {"0x44": {"field": "mass_accumulator_44", "width": 4, "sites": ["0x0051ff99"]},
+                "0x48": {"field": "initial_48", "width": 4, "sites": ["0x0051ffac"]},
+                "0x70": {"field": "flags_70", "width": 4,
+                         "sites": ["0x0051ffa3", "0x0051ffb6", "0x0051ffbe", "0x0051ffc6", "0x0051ffd5"]}},
+    "record_in_edx": "0x0051ffc4",
+}
+# The body loader's compare tree starts at `head`; every handler jumps back to `next_tag`, and any ID no compare
+# selects reaches `default`, which pushes the tag ID (kept in ESI) with the message and reads the next tag.
+BODY_DISPATCH = {
+    "head": "0x0051f99d", "next_tag": "0x0051f98e", "default": "0x0051f9b6",
+    "tag_in_esi": "0x0051f99b", "push_tag": "0x0051f9c7",
+    "message": {"site": "0x0051f9c8", "va": "0x005816f0", "text": "DB_BODY: unknown data file tag %d"},
+    "default_next_tag": "0x0051f9d5",
+}
+# INHERIT_TYPE in the body loader and the copy it calls (copy_body_record.asm). The loader reads the parent's name into
+# a stack buffer, looks the parent up (BODY_LOOKUP), keeps it in ECX, calls the copy with the parent in EDX and the
+# record in EAX, and then stores the parent at record + 0x18. The copy saves ECX, so the parent survives it. It keeps
+# the record at [ebp - 0x18] and the parent at [ebp - 0x14] and reloads them before each move. It writes:
+#  * `list`: only when the record's + 0x24 is 0 and the parent's is not, a copy of the parent's + 0x24 list, linked at
+#    record + 0x24 (AEROFOIL's list: left to the next slice);
+#  * `moves`: a load of parent + n and a store at record + n;
+#  * `block`: 0xc bytes from parent + 0x2c with an F2 movsd and movsb, as the brake copy does;
+#  * `factors`: MODEL_CD_FACTOR and MODEL_DOWNFORCE_FACTOR, each after a check that calls WARNING_CALL with its message
+#    when the record's value is above 0.0 (`fldz`, `fcomp` of the record's value, `jae` past the warning), and then a
+#    store of the parent's value whether or not it warned;
+#  * `shape`: OBJECT_3D_SHAPE's name, copied from the parent with the string copy only when the record's name at + 0x5c
+#    is empty (`repne scasb` length 0).
+# It never writes + 0x00 (GENERIC_BODY_FLAG), + 0x20, + 0x28 or + 0x44.
+BODY_COPY = {
+    "tag": "INHERIT_TYPE", "id": 0x9c, "compare": "0x0051f9ef", "after_range": "0x0051f9f6",
+    "read_name": {"size": "0x0051f9fc", "buffer": "0x0051fa01", "call": "0x0051fa0a"},
+    "find_parent": {"name": "0x0051fa0f", "call": "0x0051fa15", "target": "0x005202b0"},
+    "arguments": {"parent_in_ecx": "0x0051fa1a", "parent_in_edx": "0x0051fa1c", "record_in_eax": "0x0051fa1e"},
+    "call": "0x0051fa21",
+    "parent_store": {"offset": "0x18", "field": "inherited_address", "record": "0x0051fa26", "site": "0x0051fa29"},
+    "next_tag": "0x0051fa2c",
+    "span": (0x00520090, 0x005202AD),
+    "saves": {"push_ebx": "0x00520093", "push_ecx": "0x00520094", "push_esi": "0x00520095", "push_edi": "0x00520096",
+              "pop_ecx": ["0x0052028e", "0x005202a9"]},
+    "kept": {"record": "0x0052009a", "parent": "0x0052009d"},
+    "list": {"offset": "0x24", "test": "0x005200a0", "skip": "0x005200a4", "parent_list": "0x005200ad",
+             "parent_empty": "0x005200b2", "store": "0x0052019c"},
+    "moves": {"0x1c": {"width": "byte", "parent": "0x005201aa", "record": "0x005201ad", "load": "0x005201bb",
+                       "store": "0x005201c1"},
+              "0x70": {"width": "dword", "parent": "0x0052024f", "record": "0x00520252", "load": "0x00520255",
+                       "store": "0x0052025b"},
+              "0x4c": {"width": "dword", "parent": "0x0052025e", "record": "0x00520252", "load": "0x00520263",
+                       "store": "0x00520266"},
+              "0x50": {"width": "dword", "parent": "0x0052025e", "record": "0x00520252", "load": "0x00520269",
+                       "store": "0x0052026c"},
+              "0x54": {"width": "dword", "parent": "0x0052025e", "record": "0x00520252", "load": "0x0052026f",
+                       "store": "0x00520272"},
+              "0x58": {"width": "dword", "parent": "0x0052025e", "record": "0x00520252", "load": "0x00520275",
+                       "store": "0x00520278"}},
+    "block": {"offset": "0x2c", "size": 0xc, "parent": "0x005201b0", "record": "0x005201ad",
+              "sites": {"size": "0x005201b3", "source": "0x005201b8", "destination": "0x005201be",
+                        "save_edi": "0x005201c4", "keep_size": "0x005201c5", "dword_count": "0x005201c7",
+                        "movsd": "0x005201ca", "remainder": "0x005201cc", "remainder_mask": "0x005201ce",
+                        "movsb": "0x005201d1", "restore_edi": "0x005201d3"}},
+    "factors": {
+        "MODEL_CD_FACTOR": {
+            "offset": "0x3c",
+            "check": {"record": "0x005201ad", "zero": "0x005201d4", "compare": "0x005201d6", "status": "0x005201d9",
+                      "flags": "0x005201db", "skip": "0x005201dc"},
+            "warning": {"parent": "0x005201de", "new": "0x005201e4", "record": "0x005201ad", "current": "0x005201f0",
+                        "name": "0x005201ed", "push_name": "0x005201f6", "call": "0x005201fc",
+                        "message": {"site": "0x005201f7", "va": "0x00581718",
+                                    "text": "Possibly overwriting %s Cd factor when inheriting. Current value %f, "
+                                            "new %f"}},
+            "copy": {"parent": "0x00520204", "load": "0x00520207", "record": "0x0052020a", "store": "0x00520211"}},
+        "MODEL_DOWNFORCE_FACTOR": {
+            "offset": "0x40",
+            "check": {"record": "0x0052020a", "zero": "0x0052020d", "compare": "0x00520214", "status": "0x00520217",
+                      "flags": "0x00520219", "skip": "0x0052021a"},
+            "warning": {"parent": "0x0052021c", "new": "0x00520222", "record": "0x00520228", "current": "0x0052022e",
+                        "name": "0x00520231", "push_name": "0x00520235", "call": "0x0052023b",
+                        "message": {"site": "0x00520236", "va": "0x00581764",
+                                    "text": "Possibly overwriting %s Df factor when inheriting. Current value %f, "
+                                            "new %f"}},
+            "copy": {"parent": "0x00520243", "load": "0x00520246", "record": "0x00520249", "store": "0x0052024c"}}},
+    "shape": {"offset": "0x5c", "record": "0x00520252", "destination": "0x00520258", "scan_from": "0x00520261",
+              "scan": {"clear": "0x0052027b", "limit": "0x0052027d", "nul": "0x0052027e", "scasb": "0x00520280",
+                       "not": "0x00520282", "length": "0x00520284", "test": "0x00520285"},
+              "when_empty": "0x00520287", "parent": "0x00520292", "destination_in_eax": "0x0052029a",
+              "source": "0x0052029c", "call": "0x0052029f"},
+}
+# The dword the copy moves that no body tag stores, with its Fr3BodyRecord field (+0x70 is BODY_RECORD's `initial`).
+BODY_COPIED_ONLY = {"0x2c": "copied_only_2c"}
+# The body lookup INHERIT_TYPE calls (find_body_record.asm): the engine, gearbox and tyre lookup's walk, but it keeps the
+# name in EBX and the payload in ESI and compares the name at payload + 1, by relative address.
+BODY_LOOKUP = {"routine": "0x005202b0", "database": "0x005973b0", "span": (0x005202B0, 0x005202E8)}
+BODY_LOOKUP_SHAPE = {0x04: "89c3", 0x06: "DATABASE", 0x0b: "8b4810", 0x12: "8d7120", 0x15: "89da", 0x17: "8d4121",
+                     0x1a: "COMPARE", 0x1f: "85c0", 0x21: "740e", 0x23: "8b4910", 0x28: "75e8", 0x2a: "31c0",
+                     0x31: "89f0"}
+# The routine DIMENSIONS calls when its three values are zero (derive_body_dimensions.asm): it keeps the record in EBX,
+# walks the record's + 0x28 list (COLLISION_SPHERE's) and writes + 0x4c, + 0x50, + 0x54 and + 0x58 (0) and nothing else
+# in the record. What it computes is left to the next slice.
+BODY_DIMENSIONS_HELPER = {"span": (0x005206F0, 0x00520815), "record_in_ebx": "0x005206f9",
+                          "list": {"site": "0x0052070f", "offset": "0x28"},
+                          "stores": {"0x58": "0x005207d9", "0x4c": "0x005207fc", "0x50": "0x00520805",
+                                     "0x54": "0x0052080b"}}
+# The readers whose callers keep the record in EDX across the call save and restore EDX on every return path.
+READERS_KEEP_EDX = {"integer reader": {"routine": INTEGER_READER, "push": "0x0042e612",
+                                       "pops": ["0x0042e62f", "0x0042e65e", "0x0042e66e"]},
+                    "float reader": {"routine": FLOAT_READER, "push": "0x0042e685",
+                                     "pops": ["0x0042e6ab", "0x0042e6de", "0x0042e6f3"]}}
+# The string copy at 0x00401b20 (copy_string.asm): it copies bytes from EBX to EAX up to and including the first NUL
+# and ignores EDX, so OBJECT_3D_SHAPE writes at most the 0x14 bytes the string reader filled. By relative address.
+STRING_COPY_SHAPE = {0x02: "89de", 0x04: "89c7", 0x07: "8a06", 0x09: "8807", 0x0b: "3c00", 0x0d: "7410",
+                     0x0f: "8a4601", 0x15: "884701", 0x1b: "3c00", 0x1d: "75e8"}
+# The demo's BODYDATA.DAT: 72 records, 50 of them inheriting and 12 AEROFOIL blocks; no record declares
+# MODEL_CD_FACTOR or MODEL_DOWNFORCE_FACTOR before its INHERIT_TYPE, so the copy never warns, and only POWERSTROKE
+# declares a copied field (DIMENSIONS) before it, which the copy overwrites. It uses these tags.
+BODY_DEMO_COUNTS = {"records": 72, "inheritances": 50, "aerofoils": 12}
+BODY_DEMO_WARNINGS = []
+BODY_DEMO_OVERWRITTEN = [("POWERSTROKE", "DIMENSIONS")]
+BODY_DEMO_TAGS = frozenset({"GENERIC_BODY_FLAG", "OPEN_TOP", "OBJECT_3D_SHAPE", "MODEL_CD_FACTOR",
+                            "MODEL_DOWNFORCE_FACTOR", "BUMPER_HEIGHT", "DIMENSIONS", "MASS", "COLLISION_SPHERE",
+                            "AEROFOIL", "INHERIT_TYPE"})
 # CARDATA.DAT (parse_cars()): records start with :CAR_TYPE, whose name the loader reads into 0x20 bytes at payload + 3;
 # CAR_PERFORMANCE and VALID_LIVERY repeat within a record and every occurrence is kept.
 CAR_RECORD_TAG = "CAR_TYPE"
@@ -1664,22 +1884,7 @@ def follow_dispatch(lines, tag_id, head, next_tag, default):
     """
     order = [va for va, _ in lines]
     text = dict(lines)
-    va, compared, compares = head, None, []
-    while True:
-        mnemonic, _, operands = text[va].partition(" ")
-        if mnemonic == "cmp" and operands.startswith("eax, "):
-            value = int(operands[5:], 0) if not operands[5:].startswith("-") else -int(operands[6:], 0)
-            compared = (tag_id > value) - (tag_id < value)
-            compares.append((va, value))
-        elif mnemonic in SIGNED_JUMPS:
-            if compared is None:
-                raise ValueError(f"conditional jump at 0x{va:08x} before any compare")
-            if SIGNED_JUMPS[mnemonic](compared):
-                va = int(operands, 16)
-                continue
-        else:
-            break
-        va = order[order.index(va) + 1]
+    compares, va = dispatch_entry(lines, tag_id, head)
     if va == default:
         return compares, None
     reached, pending = set(), [va]
@@ -1947,6 +2152,1044 @@ def unmapped_brake_tags(stores=None):
     """Return the BRAKE_TAGS with no mapped store and the mapped tags outside BRAKE_TAGS, as two sorted lists."""
     stores = BRAKE_FIELD_STORES if stores is None else stores
     return sorted(BRAKE_TAGS - set(stores)), sorted(set(stores) - BRAKE_TAGS)
+
+
+def body_value_count(entry):
+    """How many values a BODY_FIELD_STORES tag's handler reads: one per store with a reader call."""
+    return sum(1 for store in entry["offsets"].values() if "read" in store)
+
+
+def body_dispatch_counts(entry):
+    """Return (words, numbers) a BODY_DISPATCH_ONLY tag's handler reads inline: its enum reads, then its float reads."""
+    return entry["reads"].get("enum", 0), entry["reads"].get("float", 0)
+
+
+def bumper_values(tokens, line):
+    """Return BUMPER_HEIGHT's numbers from its tokens, the first of which may end in the comma the demo writes."""
+    numbers = [token[:-1] if index == 0 and token.endswith(",") else token for index, token in enumerate(tokens)]
+    if any("," in token for token in numbers):
+        raise TextDatabaseError(line, ":BUMPER_HEIGHT allows one comma, after its first value")
+    return numbers
+
+
+def parse_bodies(text, known_tags, stores=None, dispatch_only=None):
+    """Return BODYDATA.DAT's records in file order.
+
+    The grammar is parse()'s for :TYPE records, comments, :INHERIT_TYPE and :END, with these differences:
+      * Every tag but :TYPE, :INHERIT_TYPE and :END must be one the body loader dispatches: a BODY_FIELD_STORES tag,
+        kept once per record in `fields`, or a BODY_DISPATCH_ONLY tag. A registered tag that reaches the loader's
+        default branch (`:POSITION` outside a block, say) is refused rather than dropped.
+      * A BODY_FIELD_STORES tag needs exactly as many values as its handler reads (body_value_count()): numbers, or
+        one name of letters, digits and underscores that fits the 0x14-byte read for OBJECT_3D_SHAPE. BUMPER_HEIGHT's
+        first value may end in a comma (`0.42, 0.42`); its tokens are also kept as `written`. A second declaration
+        of one in the same record is refused.
+      * MASS and COLLISION_SPHERE may repeat. Each line is kept, in file order, in the record's `repeated` lists: MASS
+        as one word and four numbers, COLLISION_SPHERE as four numbers, as many as their handlers read. The MASS word
+        is kept as written; nothing here resolves it.
+      * :AEROFOIL takes no values and opens a block that must hold exactly AEROFOIL_BLOCK: an indented `:TYPE <WORD>`
+        and four `:POSITION` lines of three numbers. That :TYPE does not start a record. Each block is kept in
+        `aerofoils` as its line and its declarations. A block cut short by another tag, :END or the end of the file
+        is refused.
+      * A line that does not start with a tag is refused.
+    """
+    stores = BODY_FIELD_STORES if stores is None else stores
+    dispatch_only = BODY_DISPATCH_ONLY if dispatch_only is None else dispatch_only
+    records, names = [], set()
+    record = block = ended = None
+    last = 0
+    for line, tokens in lines_of(text):
+        last = line
+        if not tokens:
+            continue
+        if ended:
+            raise TextDatabaseError(line, f"content after :END on line {ended}")
+        head = tokens[0]
+        if not head.startswith(":"):
+            raise TextDatabaseError(line, "line does not start with a :TAG")
+        tag, values = head[1:], tokens[1:]
+        if block is not None:
+            expected, kind, count = AEROFOIL_BLOCK[len(block["declarations"])]
+            if tag != expected:
+                raise TextDatabaseError(line, f":AEROFOIL block from line {block['line']} expects :{expected} here, "
+                                              f"not :{tag}")
+            if kind == "word":
+                if len(values) != count or not WORD.match(values[0]):
+                    raise TextDatabaseError(line, f":{tag} in an :AEROFOIL block needs exactly one word")
+                parsed = list(values)
+            else:
+                parsed = [number(token, line) for token in values]
+                if len(parsed) != count:
+                    raise TextDatabaseError(line, f":{tag} in an :AEROFOIL block needs exactly {count} numbers")
+            block["declarations"].append({"tag": tag, "line": line, "values": parsed})
+            if len(block["declarations"]) == len(AEROFOIL_BLOCK):
+                block = None
+            continue
+        if tag == "TYPE":
+            if len(values) != 1:
+                raise TextDatabaseError(line, ":TYPE needs exactly one name")
+            name = values[0]
+            if not NAME.match(name):
+                raise TextDatabaseError(line, f"record name {name!r} has characters other than A-Z, a-z, 0-9 and _")
+            if len(name.encode("ascii")) >= BODY_NAME_BYTES:
+                raise TextDatabaseError(line, f"record name {name!r} does not fit char[{BODY_NAME_BYTES}]")
+            if name in names:
+                raise TextDatabaseError(line, f"duplicate record name {name!r}")
+            record = {"type": name, "line": line, "fields": {},
+                      "repeated": {tag: [] for tag in sorted(dispatch_only) if tag != "AEROFOIL"}, "aerofoils": []}
+            records.append(record)
+            names.add(name)
+            continue
+        if tag == "END":
+            if values:
+                raise TextDatabaseError(line, ":END takes no values")
+            ended = line
+            continue
+        if record is None:
+            raise TextDatabaseError(line, "content before the first :TYPE")
+        if tag not in known_tags:
+            raise TextDatabaseError(line, f"unknown tag {tag!r}")
+        if tag == "AEROFOIL" and "AEROFOIL" in dispatch_only:
+            if values:
+                raise TextDatabaseError(line, ":AEROFOIL takes no inline values")
+            block = {"line": line, "declarations": []}
+            record["aerofoils"].append(block)
+            continue
+        if tag in dispatch_only:
+            words, numbers = body_dispatch_counts(dispatch_only[tag])
+            if (len(values) != words + numbers or not all(WORD.match(token) for token in values[:words])):
+                raise TextDatabaseError(line, f":{tag} needs {words} word{'s' if words != 1 else ''} and {numbers} "
+                                              f"numbers, as the body loader reads them")
+            parsed = values[:words] + [number(token, line) for token in values[words:]]
+            record["repeated"][tag].append({"line": line, "values": parsed})
+            continue
+        if tag != "INHERIT_TYPE" and tag not in stores:
+            raise TextDatabaseError(line, f":{tag} is not a tag the body loader dispatches")
+        if tag in record["fields"]:
+            raise TextDatabaseError(line, f"duplicate tag {tag!r} in record {record['type']!r}")
+        field = {"line": line}
+        if tag == "INHERIT_TYPE":
+            if len(values) != 1:
+                raise TextDatabaseError(line, ":INHERIT_TYPE needs exactly one name")
+            if values[0] not in names or values[0] == record["type"]:
+                raise TextDatabaseError(line, f"inherits {values[0]!r}, which is not an earlier record")
+            field["values"] = list(values)
+        elif any(store.get("reader") == "string" for store in stores[tag]["offsets"].values()):
+            if len(values) != 1 or not NAME.match(values[0]):
+                raise TextDatabaseError(line, f":{tag} needs exactly one name of A-Z, a-z, 0-9 and _")
+            if len(values[0].encode("ascii")) >= BODY_NAME_BYTES:
+                raise TextDatabaseError(line, f":{tag} name {values[0]!r} does not fit the {BODY_NAME_BYTES}-byte "
+                                              "read")
+            field["values"] = list(values)
+        else:
+            count = body_value_count(stores[tag])
+            tokens_ = bumper_values(values, line) if tag == "BUMPER_HEIGHT" else values
+            if len(tokens_) != count:
+                raise TextDatabaseError(line, f":{tag} needs exactly {count} number{'s' if count > 1 else ''}, as "
+                                              f"the body loader reads {count}")
+            field["values"] = [number(token, line) for token in tokens_]
+            if tokens_ != values:
+                field["written"] = list(values)
+        record["fields"][tag] = field
+    if block is not None:
+        raise TextDatabaseError(last, f"file ends inside the :AEROFOIL block from line {block['line']}")
+    if not ended:
+        raise TextDatabaseError(last, "missing :END")
+    return records
+
+
+def body_copy_kinds(stores=None, copy=None):
+    """Return {tag: how INHERIT_TYPE's copy treats it} for each BODY_FIELD_STORES tag, from the copy map.
+
+    "copied" when the copy's moves, block or factors write every byte the tag stores, "copied when empty" for the
+    `shape` name, "not copied" when the copy writes none of them. Anything else raises: a tag half copied would need
+    its own rule.
+    """
+    stores = BODY_FIELD_STORES if stores is None else stores
+    copy = BODY_COPY if copy is None else copy
+    copied = set(body_copy_bytes(copy))
+    shape = int(copy["shape"]["offset"], 16)
+    kinds = {}
+    for tag, entry in stores.items():
+        written = set(body_stored_bytes({tag: entry}))
+        if shape in written:
+            if written != set(range(shape, shape + BODY_WIDTHS["name"])):
+                raise ValueError(f"{tag}: the copy's conditional name copy does not cover exactly what it stores")
+            kinds[tag] = "copied when empty"
+        elif written <= copied:
+            kinds[tag] = "copied"
+        elif not written & copied:
+            kinds[tag] = "not copied"
+        else:
+            raise ValueError(f"{tag}: the copy writes {byte_ranges(written & copied)} of what it stores, not all")
+    return kinds
+
+
+def body_stored_bytes(stores=None):
+    """Return {payload byte offset: tag} for every byte BODY_FIELD_STORES says a tag writes."""
+    stores = BODY_FIELD_STORES if stores is None else stores
+    return {byte: tag for tag, entry in stores.items() for offset, store in entry["offsets"].items()
+            for byte in range(int(offset, 16), int(offset, 16) + BODY_WIDTHS[store["width"]])}
+
+
+def body_copy_bytes(copy=None):
+    """Return the payload bytes BODY_COPY writes unconditionally: its moves, block and factors (not `list`/`shape`)."""
+    copy = BODY_COPY if copy is None else copy
+    written = {byte for offset, move in copy["moves"].items()
+               for byte in range(int(offset, 16), int(offset, 16) + BODY_WIDTHS[move["width"]])}
+    block = int(copy["block"]["offset"], 16)
+    written |= set(range(block, block + copy["block"]["size"]))
+    return written | {byte for factor in copy["factors"].values()
+                      for byte in range(int(factor["offset"], 16), int(factor["offset"], 16) + 4)}
+
+
+def body_zero_dimensions(values):
+    """Whether DIMENSIONS's three values are all zero, which makes its handler call BODY_DIMENSIONS_HELPER."""
+    return all(value == 0 for value in values)
+
+
+def body_field(tag, origin, chain, stores=None):
+    """One effective body field: where its value comes from, or that nobody declares it (zero-filled)."""
+    stores = BODY_FIELD_STORES if stores is None else stores
+    entry = scalar_field(tag, origin, chain, stores)
+    if tag == "DIMENSIONS" and origin is not None and body_zero_dimensions(origin["values"]):
+        entry["recomputed_by"] = BODY_DIMENSIONS_ROUTINE
+    return entry
+
+
+BODY_DIMENSIONS_ROUTINE = "0x005206f0"
+BODY_LIST_TAGS = ("AEROFOIL", "COLLISION_SPHERE", "MASS")
+
+
+def effective_body_fields(records, stores=None, copy=None):
+    """Return, for each body with :INHERIT_TYPE, where each BODY_FIELD_STORES field's value comes from.
+
+    Replays the loader in file order. Each record starts zero-filled; each mapped tag stores its declaration; at
+    INHERIT_TYPE the copy (body_copy_kinds()) overwrites every "copied" field with the parent's effective one, listing
+    a declaration it replaces under `overwritten`; leaves OBJECT_3D_SHAPE alone when the record already declared one
+    (listed under `kept`) and copies the parent's otherwise; and never touches GENERIC_BODY_FLAG. A MODEL_CD_FACTOR or
+    MODEL_DOWNFORCE_FACTOR the record declared above 0.0 before the INHERIT_TYPE line makes the copy call its
+    "Possibly overwriting" warning: each is listed under `warnings`. A DIMENSIONS value whose declaration is all
+    zeros carries `recomputed_by`, the routine that rewrites it from the record's COLLISION_SPHERE list. The list tags
+    (BODY_LIST_TAGS) are listed under `unresolved`: how they combine with a parent's is left to the next slice.
+    """
+    stores = BODY_FIELD_STORES if stores is None else stores
+    copy = BODY_COPY if copy is None else copy
+    kinds = body_copy_kinds(stores, copy)
+    by_name = {record["type"]: record for record in records}
+    order = {record["type"]: i for i, record in enumerate(records)}
+    state, entries = {}, {}
+    for record in records:
+        name = record["type"]
+        current, overwritten, kept, warnings = {}, [], [], []
+        for tag, field in sorted(record["fields"].items(), key=lambda item: item[1]["line"]):
+            if tag != "INHERIT_TYPE":
+                current[tag] = {"source": name, "source_line": field["line"], "values": field["values"],
+                                "path": [name]}
+                continue
+            parent = field["values"][0]
+            if parent not in state:
+                raise TextDatabaseError(field["line"], f"{name!r} inherits {parent!r}, which is not an earlier record")
+            for key in stores:
+                if kinds[key] == "not copied":
+                    continue
+                if kinds[key] == "copied when empty" and key in current:
+                    kept.append({"tag": key, "line": current[key]["source_line"], "values": current[key]["values"]})
+                    continue
+                inherited = state[parent].get(key)
+                if key in copy["factors"] and key in current and current[key]["values"][0] > 0:
+                    warnings.append({"tag": key, "line": field["line"], "current": current[key]["values"][0],
+                                     "current_line": current[key]["source_line"],
+                                     "new": inherited["values"][0] if inherited else 0.0})
+                if key in current:
+                    overwritten.append({"tag": key, "line": current[key]["source_line"],
+                                        "values": current[key]["values"]})
+                if inherited is None:
+                    current.pop(key, None)
+                else:
+                    current[key] = {**inherited, "path": [name, *inherited["path"]]}
+        state[name] = current
+        inherit = record["fields"].get("INHERIT_TYPE")
+        if inherit is None:
+            continue
+        chain = inherit_chain(record, by_name, order)
+        entries[name] = {"inherit_type": {"line": inherit["line"], "parent": inherit["values"][0]},
+                         "fields": {tag: body_field(tag, current.get(tag), chain, stores) for tag in stores},
+                         "overwritten": sorted(overwritten, key=lambda item: item["line"]),
+                         "kept": kept, "warnings": warnings, "unresolved": list(BODY_LIST_TAGS)}
+    return entries
+
+
+def body_fields_by_recursion(records, stores=None, copy=None):
+    """Derive each inheriting body's effective fields a second way, parent first, independent of the replay.
+
+    A field the copy never writes is the record's own declaration or nothing. OBJECT_3D_SHAPE is the record's own
+    whenever it declares one (before INHERIT_TYPE the copy keeps it, after it the declaration replaces the copy) and
+    the parent's otherwise. Any other field is the record's own when declared after INHERIT_TYPE (or when the record
+    has none), and otherwise the parent's.
+    """
+    stores = BODY_FIELD_STORES if stores is None else stores
+    kinds = body_copy_kinds(stores, copy)
+    by_name = {record["type"]: record for record in records}
+    order = {record["type"]: i for i, record in enumerate(records)}
+
+    def origin(name, tag):
+        record = by_name[name]
+        inherit, own = record["fields"].get("INHERIT_TYPE"), record["fields"].get(tag)
+        mine = own and {"source": name, "source_line": own["line"], "values": own["values"], "path": [name]}
+        if kinds[tag] == "not copied" or inherit is None:
+            return mine
+        if own is not None and (kinds[tag] == "copied when empty" or own["line"] > inherit["line"]):
+            return mine
+        found = origin(inherit["values"][0], tag)
+        return found and {**found, "path": [name, *found["path"]]}
+
+    return {record["type"]: {tag: body_field(tag, origin(record["type"], tag), inherit_chain(record, by_name, order),
+                                             stores)
+                             for tag in stores}
+            for record in records if "INHERIT_TYPE" in record["fields"]}
+
+
+def check_effective_body_fields(records, effective, stores=None):
+    """Compare effective_body_fields() with body_fields_by_recursion(); refuse any difference."""
+    expected = body_fields_by_recursion(records, stores)
+    require(set(effective) == set(expected), "Body effective field record set mismatch")
+    for name, fields in expected.items():
+        require(effective[name]["fields"] == fields, "Body effective fields disagree with the parent-first "
+                                                     "derivation: " + name)
+
+
+def body_inherit_warnings(effective):
+    """Return [(record, tag, INHERIT_TYPE line)] for every "Possibly overwriting" warning the copy would give."""
+    return [(name, warning["tag"], warning["line"]) for name, entry in effective.items()
+            for warning in entry["warnings"]]
+
+
+def body_operand(raw):
+    """memory_operand(), plus the two forms only the body loader uses: `mov byte [base], reg8` with no displacement
+    (GENERIC_BODY_FLAG's `88 02`) and `mov word [base + disp], imm16` (66 c7 /0)."""
+    data = bytes.fromhex(raw)
+    if len(data) >= 4 and data[:2] == b"\x66\xc7":
+        mod, reg, rm = data[2] >> 6, (data[2] >> 3) & 7, data[2] & 7
+        size = 1 if mod == 1 else 4
+        if reg == 0 and mod in (1, 2) and rm != 4 and len(data) == 3 + size + 2:
+            return {"kind": "store", "width": "word", "base": REGISTERS[rm],
+                    "disp": int.from_bytes(data[3:3 + size], "little", signed=True),
+                    "register": int.from_bytes(data[3 + size:], "little")}
+        return None
+    if len(data) == 2 and data[0] in (0x88, 0x89, 0x8a, 0x8b):
+        mod, reg, rm = data[1] >> 6, (data[1] >> 3) & 7, data[1] & 7
+        if mod == 0 and rm not in (4, 5):
+            kind, width = MEMORY_OPCODES[data[0]]
+            return {"kind": kind, "width": width, "base": REGISTERS[rm], "disp": 0,
+                    "register": (BYTE_REGISTERS if width == "byte" else REGISTERS)[reg]}
+        return None
+    return memory_operand(raw)
+
+
+class BodyChecks(SiteChecks):
+    """SiteChecks decoding with body_operand(), with helpers for the body loader's record and stack-slot loads."""
+
+    def operand(self, label, va, expected, where=None):
+        raw = self.site(label, va, where)
+        decoded = raw and body_operand(raw)
+        if raw is not None and (not decoded or any(decoded[key] != value for key, value in expected.items())):
+            shown = ", ".join(f"{key} {value if isinstance(value, str) else hex(value)}" for key, value in expected.items())
+            self.problems.append(f"{label}: site {va} ({raw}) is not a {shown} instruction")
+            return None
+        return decoded
+
+    def slot_load(self, label, va, disp, where=None, register=None):
+        """A `mov <register>, dword [ebp + disp]`; returns the register it loads, or None."""
+        expected = {"kind": "load", "width": "dword", "base": "ebp", "disp": disp}
+        if register is not None:
+            expected["register"] = register
+        decoded = self.operand(label, va, expected, where)
+        return decoded and decoded["register"]
+
+    def jump_to(self, label, va, condition, target, where=None):
+        """A conditional jump (`condition` as in JUMP_CONDITIONS, or "ae" for 73 rel8) from va to target."""
+        raw = self.site(label, va, where)
+        if raw is None:
+            return
+        data = bytes.fromhex(raw)
+        if condition == "ae":
+            decoded = (("ae", va_int(va) + 2 + int.from_bytes(data[1:], "little", signed=True))
+                       if len(data) == 2 and data[0] == 0x73 else None)
+        else:
+            decoded = conditional_jump(raw, va_int(va))
+            decoded = decoded and decoded[:2]
+        if decoded != (condition, va_int(target)):
+            self.problems.append(f"{label}: site {va} ({raw}) is not a j{condition} to {target}")
+
+    def ordered(self, label, *sites):
+        """Each site comes before the next."""
+        values = [va_int(site) for site in sites]
+        if values != sorted(values) or len(set(values)) != len(values):
+            self.problems.append(f"{label}: sites {', '.join(sites)} are not in that order")
+
+
+def va_int(va):
+    return int(va, 16) if isinstance(va, str) else va
+
+
+def modrm_disp8(opcode, field, base, disp):
+    """The hex bytes of `<opcode> /field [base + disp8]`."""
+    return f"{opcode}{0x40 | field << 3 | REGISTERS.index(base):02x}{disp & 0xff:02x}"
+
+
+BODY_SLOTS = {"record": BODY_RECORD_SLOT, "copy record": -0x18, "copy parent": -0x14}
+READERS = {"float": FLOAT_READER, "integer": INTEGER_READER, "string": STRING_READER}
+
+
+def body_store_problems(checks, tag, entry, next_tag):
+    """Check one BODY_FIELD_STORES tag's compare, selecting jump and stores in checks's default (loader) span."""
+    problems = checks.problems
+    checks.compare(tag, entry)
+    if "after_range" in entry:
+        raw = checks.site(f"{tag} selecting jg", entry["after_range"])
+        if raw is not None and not (re.fullmatch(r"7f[0-9a-f]{2}|0f8f[0-9a-f]{8}", raw)
+                                    and checks.about(entry["after_range"], tag)):
+            problems.append(f"{tag}: selecting site {entry['after_range']} ({raw}) is not a jg whose claim is about "
+                            f"{tag}")
+    reads = [store["read"] for store in entry["offsets"].values() if "read" in store]
+    if [va_int(va) for va in reads] != sorted(va_int(va) for va in reads):
+        problems.append(f"{tag}: its reads are not in value order")
+    for offset, store in entry["offsets"].items():
+        label, disp, reader = f"{tag} + {offset}", int(offset, 16), store["reader"]
+        if store["width"] != {"integer": "byte", "string": "name"}.get(reader, "dword") or len(store["sites"]) != 1:
+            problems.append(f"{label}: a {reader} value is stored once, as a "
+                            + {"integer": "byte", "string": "name"}.get(reader, "dword"))
+            continue
+        site = store["sites"][0]
+        if va_int(site) in checks.by_va and not checks.about(site, tag):
+            problems.append(f"{label}: the claim at {site} is not about {tag}: {checks.claims.get(va_int(site))!r}")
+        register = checks.slot_load(f"{label} record", store["record"], BODY_RECORD_SLOT)
+        if reader in READERS:
+            checks.call(f"{label} {reader} read", store["read"], READERS[reader])
+        if reader in ("float", "integer") and register is not None:
+            if va_int(store["record"]) < va_int(store["read"]) and register != "edx":
+                problems.append(f"{label}: the record is loaded into {register} at {store['record']}, before the "
+                                f"{reader} read at {store['read']}, which keeps EDX only")
+        if reader == "integer":
+            checks.operand(label, site, {"kind": "store", "width": "byte", "base": register or "?", "disp": disp,
+                                         "register": "al"})
+            checks.ordered(f"{label} read and store", store["read"], site)
+        elif reader == "constant":
+            checks.operand(label, site, {"kind": "store", "width": "dword", "base": register or "?", "disp": disp,
+                                         "register": store["value"]})
+        elif reader == "float" and "spill" in store:
+            spilled = checks.operand(f"{label} spill", store["spill"], {"kind": "store", "width": "dword",
+                                                                        "base": "ebp", "register": "st0"})
+            if spilled:
+                checks.slot_load(f"{label} reload", store["reload"], spilled["disp"], register="eax")
+            checks.operand(label, site, {"kind": "store", "width": "dword", "base": register or "?", "disp": disp,
+                                         "register": "eax"})
+            checks.ordered(f"{label} read, spill, reload and store", store["read"], store["spill"], store["reload"],
+                           site)
+        elif reader == "float":
+            checks.operand(label, site, {"kind": "store", "width": "dword", "base": register or "?", "disp": disp,
+                                         "register": "st0"})
+            checks.ordered(f"{label} read, record and store", store["read"], store["record"], site)
+        elif reader == "string":
+            checks.exact(f"{label} name size", store["size"], "bb" + BODY_NAME_BYTES.to_bytes(4, "little").hex())
+            buffer = checks.operand(f"{label} buffer", store["buffer"], {"kind": "lea", "register": "edx",
+                                                                        "base": "ebp"})
+            if buffer:
+                checks.operand(f"{label} copy source", store["source"], {"kind": "lea", "register": "ebx",
+                                                                         "base": "ebp", "disp": buffer["disp"]})
+            if register != "eax":
+                problems.append(f"{label}: the string copy's destination is not the record loaded into EAX")
+            checks.exact(f"{label} copy destination", store["destination"], f"83c0{disp:02x}")
+            checks.call(f"{label} string copy", site, STRING_COPY)
+            checks.ordered(f"{label} read, record, destination and copy", store["read"], store["record"],
+                           store["destination"], site)
+            checks.ordered(f"{label} source and copy", store["source"], site)
+        else:
+            problems.append(f"{label}: unknown reader {reader!r}")
+    if "when_zero" in entry:
+        zero, spills = entry["when_zero"], [entry["offsets"][offset].get("spill") for offset in ("0x4c", "0x50", "0x54")]
+        disps = []
+        for spill in spills:
+            decoded = spill and body_operand(checks.by_va.get(va_int(spill), ""))
+            disps.append(decoded["disp"] if decoded else None)
+        if None in disps:
+            problems.append(f"{tag}: its zero test needs the three spilled values")
+            return
+        checks.slot_load(f"{tag} zero test bits", zero["bits"], disps[0], register="esi")
+        checks.exact(f"{tag} zero test of the first value", zero["tests"][0], "f7c6ffffff7f")
+        for index, disp in enumerate(disps[1:], 1):
+            checks.exact(f"{tag} zero test of value {index + 1}", zero["tests"][index], f"f745{disp & 0xff:02x}ffffff7f")
+        for index, skip in enumerate(zero["skips"]):
+            checks.jump_to(f"{tag} zero test {index + 1} skip", skip, "ne", next_tag)
+        checks.ordered(f"{tag} zero tests", zero["bits"], *(site for pair in zip(zero["tests"], zero["skips"],
+                                                                                 strict=True) for site in pair),
+                       zero["record"], zero["call"])
+        checks.slot_load(f"{tag} zero test record", zero["record"], BODY_RECORD_SLOT, register="eax")
+        checks.call(f"{tag} zero test call", zero["call"], BODY_DIMENSIONS_ROUTINE)
+
+
+def body_evidence_problems(evidence, tag_ids, stores=None, dispatch_only=None, record=None, dispatch=None, copy=None):
+    """List every way the body maps lack matching byte-checked sites in field-evidence.json.
+
+    tag_ids maps tag names to analysis/tags.json registry IDs. Every cited site must be byte-checked inside the routine
+    it belongs to: the loader, the copy, the lookup, the DIMENSIONS helper, the string copy or a reader. Checked:
+      * the record: the 0x78 allocation passed to 0x0042ed50, the file name and its data bytes, the database store,
+        the reader kept at [ebp - 0x18] and the next-tag read; the record-creating branch's compare (-0xe) and jg,
+        allocation, link, payload in ECX kept at BODY_RECORD_SLOT, 0x14-byte name read into payload + 1, and each
+        `initial` store; the closing compare (-0xb);
+      * the default branch: the tag ID kept in ESI and pushed with the message, whose bytes must match, and the jump
+        back;
+      * each BODY_FIELD_STORES tag (body_store_problems()): its compare against its registry ID, its selecting jg,
+        and for each offset its record load from BODY_RECORD_SLOT, its reader call and a store of that reader's value
+        at [record register + offset], in order; a record loaded before the read must be in EDX, which both readers
+        keep (READERS_KEEP_EDX); DIMENSIONS's zero test and helper call;
+      * each BODY_DISPATCH_ONLY tag: its compare, its selecting jump (a jg or jne whose claim names it), its listed
+        reader calls and each record write after a record load;
+      * INHERIT_TYPE: its compare and jg, the parent name read and lookup, the parent kept in ECX and passed in EDX,
+        the record passed in EAX, the copy call, the parent stored at record + 0x18 and the jump back; the lookup's
+        BODY_LOOKUP_SHAPE;
+      * the copy (body_copy_problems());
+      * the DIMENSIONS helper's record in EBX, its + 0x28 read and its four stores, and nothing else stored through
+        EBX; the string copy's STRING_COPY_SHAPE; each reader's EDX save and restores.
+    Every byte-checked store through a register other than EBP or ESP in the loader must be mapped.
+    """
+    stores = BODY_FIELD_STORES if stores is None else stores
+    dispatch_only = BODY_DISPATCH_ONLY if dispatch_only is None else dispatch_only
+    record = BODY_RECORD if record is None else record
+    dispatch = BODY_DISPATCH if dispatch is None else dispatch
+    copy = BODY_COPY if copy is None else copy
+    problems = []
+    helper = BODY_DIMENSIONS_HELPER
+    checks = BodyChecks(evidence, tag_ids, problems, {
+        "body loader": BODY_LOADER_SPAN, "body copy": copy["span"], "body lookup": BODY_LOOKUP["span"],
+        "dimensions helper": helper["span"], "string copy": (STRING_COPY, STRING_COPY + 0x25),
+        "integer reader": (INTEGER_READER, 0x0042E672), "float reader": (FLOAT_READER, 0x0042E6F8)})
+    next_tag = dispatch["next_tag"]
+
+    checks.exact("Body allocation size", record["allocation"]["size"], "ba" + BODY_RECORD_SIZE.to_bytes(4, "little").hex())
+    checks.call("Body allocation call", record["allocation"]["call"], CREATE_DATABASE)
+    file = record["file"]
+    checks.exact("Body file name", file["site"], "ba" + int(file["va"], 16).to_bytes(4, "little").hex())
+    problem = data_string_problem(checks, "Body file name", {"va": file["va"], "text": file["name"]})
+    if problem:
+        problems.append(problem)
+    database = int(record["database"]["va"], 16)
+    checks.exact("Body database store", record["database"]["site"], "a3" + database.to_bytes(4, "little").hex())
+    checks.operand("Body reader kept", record["reader"], {"kind": "store", "width": "dword", "base": "ebp",
+                                                          "disp": -0x18, "register": "eax"})
+    checks.exact("Body next-tag mode", record["next_tag"]["mode"], "ba02000000")
+    checks.slot_load("Body next-tag reader", record["next_tag"]["reader"], -0x18, register="eax")
+    checks.call("Body next-tag call", record["next_tag"]["call"], NEXT_TAG_READER)
+    if record["next_tag"]["mode"] != next_tag:
+        problems.append(f"Body dispatch: the loop head {next_tag} is not the next-tag read {record['next_tag']['mode']}")
+    for key in ("type", "end"):
+        raw = checks.site(f"Body {key} compare", record[key]["compare"])
+        if raw is not None and compare_immediate(raw) != record[key]["id"]:
+            problems.append(f"Body {key} compare: site {record[key]['compare']} ({raw}) is not cmp eax, "
+                            f"{record[key]['id']}")
+    raw = checks.site("Body record-creating jg", record["type"]["after_range"])
+    if raw is not None and not re.fullmatch(r"7f[0-9a-f]{2}|0f8f[0-9a-f]{8}", raw):
+        problems.append(f"Body record-creating jg: site {record['type']['after_range']} ({raw}) is not a jg")
+    checks.call("Body record allocation", record["allocate"], RECORD_ALLOCATOR)
+    checks.exact("Body record node in ECX", record["node_in_ecx"], "89c1")
+    checks.call("Body record link", record["link"], RECORD_LINK)
+    checks.exact("Body payload in ECX", record["payload_in_ecx"], "83c120")
+    checks.operand("Body record kept", record["kept"], {"kind": "store", "width": "dword", "base": "ebp",
+                                                        "disp": BODY_RECORD_SLOT, "register": "ecx"})
+    checks.exact("Body name size", record["name"]["size"], "bb" + BODY_NAME_BYTES.to_bytes(4, "little").hex())
+    checks.operand("Body name destination", record["name"]["destination"],
+                   {"kind": "lea", "register": "edx", "base": "ecx", "disp": BODY_NAME_OFFSET})
+    checks.call("Body name read", record["name"]["call"], STRING_READER)
+    checks.ordered("Body record-creating branch", record["allocate"], record["node_in_ecx"], record["link"],
+                   record["payload_in_ecx"], record["kept"], record["name"]["destination"], record["name"]["call"])
+    checks.exact("Body record copied into EDX", record["record_in_edx"], "89ca")
+    for offset, initial in record["initial"].items():
+        start = int(offset, 16)
+        for va in initial["sites"]:
+            decoded = checks.operand(f"Body initial + {offset}", va, {"kind": "store"})
+            if decoded and not (decoded["base"] in ("ecx", "edx") and start <= decoded["disp"] < start + initial["width"]
+                                and (decoded["base"] == "ecx" or va_int(va) > va_int(record["record_in_edx"]))):
+                problems.append(f"Body initial + {offset}: site {va} does not store into record + {offset}..+ "
+                                f"0x{start + initial['width'] - 1:x}")
+
+    checks.exact("Body dispatch keeps the tag ID in ESI", dispatch["tag_in_esi"], "89c6")
+    checks.exact("Body default branch tag ID", dispatch["push_tag"], "56")
+    message = dispatch["message"]
+    checks.exact("Body default branch message", message["site"], "68" + int(message["va"], 16).to_bytes(4, "little").hex())
+    problem = data_string_problem(checks, "Body default branch message", message)
+    if problem:
+        problems.append(problem)
+    checks.ordered("Body default branch", dispatch["default"], dispatch["push_tag"], message["site"],
+                   dispatch["default_next_tag"])
+    raw = checks.site("Body default branch next tag", dispatch["default_next_tag"])
+    if raw is not None and jump_target(raw, va_int(dispatch["default_next_tag"])) != va_int(next_tag):
+        problems.append(f"Body default branch: site {dispatch['default_next_tag']} ({raw}) is not a jump back to "
+                        + next_tag)
+
+    for tag, entry in stores.items():
+        body_store_problems(checks, tag, entry, next_tag)
+    reader_calls = {"float": FLOAT_READER, "enum": ENUM_READER, "next_tag": NEXT_TAG_READER}
+    for tag, entry in dispatch_only.items():
+        checks.compare(tag, entry)
+        jump = entry.get("after_range") or entry.get("select")
+        pattern = r"7f[0-9a-f]{2}|0f8f[0-9a-f]{8}" if "after_range" in entry else r"75[0-9a-f]{2}|0f85[0-9a-f]{8}"
+        raw = checks.site(f"{tag} selecting jump", jump)
+        if raw is not None and not (re.fullmatch(pattern, raw) and checks.about(jump, tag)):
+            problems.append(f"{tag}: selecting site {jump} ({raw}) is not a "
+                            f"{'jg' if 'after_range' in entry else 'jne'} whose claim is about {tag}")
+        elif raw is not None and len(raw) // 2 + va_int(jump) != va_int(entry["handler"]):
+            problems.append(f"{tag}: its handler {entry['handler']} does not follow its selecting jump {jump}")
+        for key in ("first_read", "second_read"):
+            if key in entry:
+                kind = "next_tag" if key == "first_read" and "next_tag" in entry["reads"] else "enum"
+                checks.call(f"{tag} {key.replace('_', ' ')}", entry[key], reader_calls[kind])
+        for offset, write in entry["record_writes"].items():
+            register = checks.slot_load(f"{tag} + {offset} record", write["record"], BODY_RECORD_SLOT)
+            checks.operand(f"{tag} + {offset}", write["site"], {"kind": "store", "width": "dword",
+                                                                "base": register or "?", "disp": int(offset, 16)})
+            checks.ordered(f"{tag} + {offset} record and write", write["record"], write["site"])
+            if va_int(write["site"]) in checks.by_va and not checks.about(write["site"], tag):
+                problems.append(f"{tag} + {offset}: the claim at {write['site']} is not about {tag}")
+
+    checks.compare(copy["tag"], copy)
+    raw = checks.site("INHERIT_TYPE selecting jg", copy["after_range"])
+    if raw is not None and not (re.fullmatch(r"7f[0-9a-f]{2}|0f8f[0-9a-f]{8}", raw)
+                                and checks.about(copy["after_range"], "INHERIT_TYPE")):
+        problems.append(f"INHERIT_TYPE: selecting site {copy['after_range']} ({raw}) is not a jg whose claim is about "
+                        "INHERIT_TYPE")
+    name = copy["read_name"]
+    checks.exact("INHERIT_TYPE name size", name["size"], "bb" + BODY_NAME_BYTES.to_bytes(4, "little").hex())
+    buffer = checks.operand("INHERIT_TYPE name buffer", name["buffer"], {"kind": "lea", "register": "edx",
+                                                                        "base": "ebp"})
+    checks.call("INHERIT_TYPE name read", name["call"], STRING_READER)
+    find = copy["find_parent"]
+    if buffer:
+        checks.operand("INHERIT_TYPE parent name", find["name"], {"kind": "lea", "register": "eax", "base": "ebp",
+                                                                  "disp": buffer["disp"]})
+    checks.call("INHERIT_TYPE parent lookup", find["call"], find["target"])
+    if find["target"] != BODY_LOOKUP["routine"]:
+        problems.append(f"INHERIT_TYPE: the parent lookup {find['target']} is not BODY_LOOKUP")
+    checks.exact("INHERIT_TYPE parent in ECX", copy["arguments"]["parent_in_ecx"], "89c1")
+    checks.exact("INHERIT_TYPE parent in EDX", copy["arguments"]["parent_in_edx"], "89c2")
+    checks.slot_load("INHERIT_TYPE record in EAX", copy["arguments"]["record_in_eax"], BODY_RECORD_SLOT, register="eax")
+    checks.call("INHERIT_TYPE copy call", copy["call"], copy["span"][0])
+    parent = copy["parent_store"]
+    checks.slot_load("INHERIT_TYPE parent store record", parent["record"], BODY_RECORD_SLOT, register="eax")
+    checks.operand("INHERIT_TYPE parent store", parent["site"], {"kind": "store", "width": "dword", "base": "eax",
+                                                                 "disp": int(parent["offset"], 16), "register": "ecx"})
+    checks.ordered("INHERIT_TYPE path", name["size"], name["call"], find["call"], copy["arguments"]["parent_in_ecx"],
+                   copy["arguments"]["parent_in_edx"], copy["arguments"]["record_in_eax"], copy["call"],
+                   parent["record"], parent["site"], copy["next_tag"])
+    raw = checks.site("INHERIT_TYPE next tag", copy["next_tag"])
+    if raw is not None and jump_target(raw, va_int(copy["next_tag"])) != va_int(next_tag):
+        problems.append(f"INHERIT_TYPE: site {copy['next_tag']} ({raw}) is not the jump back to {next_tag}")
+    lookup = va_int(BODY_LOOKUP["routine"])
+    for relative, expected in BODY_LOOKUP_SHAPE.items():
+        if expected == "DATABASE":
+            expected = "a1" + database.to_bytes(4, "little").hex()
+        elif expected == "COMPARE":
+            expected = call_bytes(lookup + relative, STRING_COMPARE)
+        checks.exact(f"body lookup + 0x{relative:02x}", f"0x{lookup + relative:08x}", expected, "body lookup")
+    if va_int(BODY_LOOKUP["database"]) != database:
+        problems.append("BODY_LOOKUP's database is not the one the body loader keeps")
+
+    body_copy_problems(checks, copy, stores)
+
+    where = "dimensions helper"
+    checks.exact("Dimensions helper record in EBX", helper["record_in_ebx"], "89c3", where)
+    checks.operand("Dimensions helper list read", helper["list"]["site"],
+                   {"kind": "load", "width": "dword", "base": "eax", "disp": int(helper["list"]["offset"], 16),
+                    "register": "edx"}, where)
+    if va_int(BODY_DIMENSIONS_ROUTINE) != helper["span"][0]:
+        problems.append("BODY_DIMENSIONS_ROUTINE is not BODY_DIMENSIONS_HELPER's start")
+    for offset, va in helper["stores"].items():
+        checks.operand(f"Dimensions helper + {offset}", va, {"kind": "store", "width": "dword", "base": "ebx",
+                                                             "disp": int(offset, 16),
+                                                             "register": 0 if offset == "0x58" else "eax"}, where)
+    if set(helper["stores"]) != {offset for offset in stores["DIMENSIONS"]["offsets"]}:
+        problems.append("the DIMENSIONS helper's stores are not DIMENSIONS's offsets")
+    for relative, expected in STRING_COPY_SHAPE.items():
+        checks.exact(f"string copy + 0x{relative:02x}", f"0x{STRING_COPY + relative:08x}", expected, "string copy")
+    for where, keeper in READERS_KEEP_EDX.items():
+        checks.exact(f"{where} saves EDX", keeper["push"], "52", where)
+        for va in keeper["pops"]:
+            checks.exact(f"{where} restores EDX", va, "5a", where)
+
+    mapped = {va_int(site) for entry in stores.values() for store in entry["offsets"].values()
+              for site in store["sites"] if store["reader"] != "string"}
+    mapped |= {va_int(va) for initial in record["initial"].values() for va in initial["sites"]}
+    mapped |= {va_int(parent["site"]), va_int(record["kept"]), va_int(record["reader"])}
+    mapped |= {va_int(write["site"]) for entry in dispatch_only.values() for write in entry["record_writes"].values()}
+    for va, raw in sorted(checks.by_va.items()):
+        decoded = body_operand(raw)
+        if (BODY_LOADER_SPAN[0] <= va < BODY_LOADER_SPAN[1] and decoded and decoded["kind"] == "store"
+                and decoded["base"] not in ("ebp", "esp") and va not in mapped):
+            problems.append(f"byte-checked body loader store at 0x{va:08x} ({raw}) is in no mapped tag")
+    return problems
+
+
+def body_copy_problems(checks, copy, stores):
+    """Check BODY_COPY's sites in the copy span: saves, kept arguments, `list`, `moves`, `block`, `factors` and `shape`,
+    each parent or record load from its stack slot; that the copy stores nothing else; and that the bytes it writes
+    are the bytes the copied tags store plus BODY_COPIED_ONLY and BODY_RECORD's + 0x70, past the name and inside the
+    record."""
+    problems, where = checks.problems, "body copy"
+    for key, expected in (("push_ebx", "53"), ("push_ecx", "51"), ("push_esi", "56"), ("push_edi", "57")):
+        checks.exact(f"Body copy {key.replace('_', ' ')}", copy["saves"][key], expected, where)
+    for va in copy["saves"]["pop_ecx"]:
+        checks.exact("Body copy pop ecx", va, "59", where)
+    for key, register, disp in (("record", "eax", -0x18), ("parent", "edx", -0x14)):
+        checks.operand(f"Body copy keeps the {key}", copy["kept"][key],
+                       {"kind": "store", "width": "dword", "base": "ebp", "disp": disp, "register": register}, where)
+
+    def load(label, va, slot, register=None):
+        return checks.slot_load(label, va, BODY_SLOTS[slot], where, register)
+
+    writes = set()
+    listed = copy["list"]
+    disp = int(listed["offset"], 16)
+    checks.exact("Body copy list test", listed["test"], modrm_disp8("83", 7, "eax", disp) + "00", where)
+    checks.jump_to("Body copy list skip", listed["skip"], "ne", copy["moves"]["0x1c"]["parent"], where)
+    checks.operand("Body copy parent list", listed["parent_list"], {"kind": "load", "width": "dword", "base": "eax",
+                                                                    "disp": disp, "register": "esi"}, where)
+    checks.jump_to("Body copy parent list empty", listed["parent_empty"], "e", copy["moves"]["0x1c"]["parent"], where)
+    checks.operand("Body copy list store", listed["store"], {"kind": "store", "width": "dword", "base": "eax",
+                                                             "disp": disp, "register": "ecx"}, where)
+    writes.add(va_int(listed["store"]))
+    for offset, move in copy["moves"].items():
+        label, disp = f"Body copy + {offset}", int(offset, 16)
+        parent, record = load(f"{label} parent", move["parent"], "copy parent"), load(f"{label} record", move["record"],
+                                                                                    "copy record")
+        loaded = checks.operand(f"{label} load", move["load"], {"kind": "load", "width": move["width"],
+                                                                "base": parent or "?", "disp": disp}, where)
+        checks.operand(f"{label} store", move["store"], {"kind": "store", "width": move["width"], "base": record or "?",
+                                                         "disp": disp, "register": loaded and loaded["register"]}, where)
+        checks.ordered(f"{label} parent, load and store", move["parent"], move["load"], move["store"])
+        checks.ordered(f"{label} record and store", move["record"], move["store"])
+        writes.add(va_int(move["store"]))
+    block, sites = copy["block"], copy["block"]["sites"]
+    disp, label = int(block["offset"], 16), f"Body copy block + {block['offset']}"
+    load(f"{label} parent", block["parent"], "copy parent", "esi")
+    record = load(f"{label} record", block["record"], "copy record")
+    checks.exact(f"{label} size", sites["size"], "b9" + block["size"].to_bytes(4, "little").hex(), where)
+    checks.exact(f"{label} source", sites["source"], f"83c6{disp:02x}", where)
+    checks.operand(f"{label} destination", sites["destination"], {"kind": "lea", "register": "edi",
+                                                                  "base": record or "?", "disp": disp}, where)
+    for key, expected in (("save_edi", "57"), ("keep_size", "89c8"), ("dword_count", "c1e902"), ("movsd", "f2a5"),
+                          ("remainder", "8ac8"), ("remainder_mask", "80e103"), ("movsb", "f2a4"),
+                          ("restore_edi", "5f")):
+        checks.exact(f"{label} {key.replace('_', ' ')}", sites[key], expected, where)
+    checks.ordered(label, block["parent"], sites["size"], sites["source"], sites["destination"], sites["save_edi"],
+                   sites["keep_size"], sites["dword_count"], sites["movsd"], sites["remainder"],
+                   sites["remainder_mask"], sites["movsb"], sites["restore_edi"])
+    for tag, factor in copy["factors"].items():
+        label, disp = f"{tag} inheritance", int(factor["offset"], 16)
+        if tag not in stores or factor["offset"] not in stores[tag]["offsets"]:
+            problems.append(f"{label}: {tag} + {factor['offset']} is not a mapped store")
+        check, warning, moved = factor["check"], factor["warning"], factor["copy"]
+        record = load(f"{label} check record", check["record"], "copy record")
+        checks.exact(f"{label} zero", check["zero"], "d9ee", where)
+        checks.exact(f"{label} compare", check["compare"], modrm_disp8("d8", 3, record or "eax", disp), where)
+        checks.exact(f"{label} status", check["status"], "dfe0", where)
+        checks.exact(f"{label} flags", check["flags"], "9e", where)
+        checks.jump_to(f"{label} skip", check["skip"], "ae", moved["parent"], where)
+        checks.ordered(f"{label} check", check["record"], check["zero"], check["compare"], check["status"],
+                       check["flags"], check["skip"], warning["parent"])
+        parent = load(f"{label} warning parent", warning["parent"], "copy parent")
+        checks.operand(f"{label} warning new value", warning["new"], {"kind": "load", "width": "dword",
+                                                                      "base": parent or "?", "disp": disp,
+                                                                      "register": "st0"}, where)
+        current = load(f"{label} warning record", warning["record"], "copy record")
+        checks.operand(f"{label} warning current value", warning["current"],
+                       {"kind": "load", "width": "dword", "base": current or "?", "disp": disp, "register": "st0"},
+                       where)
+        checks.exact(f"{label} warning name", warning["name"],
+                     "40" if current == "eax" else f"8d{0x40 | REGISTERS.index(current or 'eax'):02x}01", where)
+        checks.exact(f"{label} warning pushes the name", warning["push_name"], "50", where)
+        message = warning["message"]
+        checks.exact(f"{label} warning message", message["site"],
+                     "68" + int(message["va"], 16).to_bytes(4, "little").hex(), where)
+        problem = data_string_problem(checks, f"{label} warning message", message)
+        if problem:
+            problems.append(problem)
+        checks.call(f"{label} warning call", warning["call"], WARNING_CALL, where)
+        checks.ordered(f"{label} warning", warning["parent"], warning["new"], warning["current"], warning["push_name"],
+                       message["site"], warning["call"], moved["parent"])
+        parent = load(f"{label} parent", moved["parent"], "copy parent")
+        checks.operand(f"{label} load", moved["load"], {"kind": "load", "width": "dword", "base": parent or "?",
+                                                        "disp": disp, "register": "st0"}, where)
+        record = load(f"{label} record", moved["record"], "copy record")
+        checks.operand(f"{label} store", moved["store"], {"kind": "store", "width": "dword", "base": record or "?",
+                                                          "disp": disp, "register": "st0"}, where)
+        checks.ordered(f"{label} copy", moved["parent"], moved["load"], moved["record"], moved["store"])
+        if not all(checks.about(va, tag) for va in (check["compare"], warning["call"], moved["store"])
+                   if va_int(va) in checks.by_va):
+            problems.append(f"{label}: the claims at its compare, warning call and store are not all about {tag}")
+        writes.add(va_int(moved["store"]))
+    shape = copy["shape"]
+    disp, label = int(shape["offset"], 16), "OBJECT_3D_SHAPE inheritance"
+    record = load(f"{label} record", shape["record"], "copy record")
+    checks.operand(f"{label} destination", shape["destination"], {"kind": "lea", "register": "esi",
+                                                                  "base": record or "?", "disp": disp}, where)
+    checks.exact(f"{label} scan start", shape["scan_from"], "89f7", where)
+    for key, expected in (("clear", "29c9"), ("limit", "49"), ("nul", "31c0"), ("scasb", "f2ae"), ("not", "f7d1"),
+                          ("length", "49"), ("test", "85c9")):
+        checks.exact(f"{label} scan {key}", shape["scan"][key], expected, where)
+    checks.jump_to(f"{label} when empty", shape["when_empty"], "e", shape["parent"], where)
+    load(f"{label} parent", shape["parent"], "copy parent", "ebx")
+    checks.exact(f"{label} destination in EAX", shape["destination_in_eax"], "89f0", where)
+    checks.exact(f"{label} source", shape["source"], f"83c3{disp:02x}", where)
+    checks.call(f"{label} string copy", shape["call"], STRING_COPY, where)
+    checks.ordered(label, shape["record"], shape["destination"], shape["scan_from"], *shape["scan"].values(),
+                   shape["when_empty"], shape["parent"], shape["destination_in_eax"], shape["source"], shape["call"])
+    for va, raw in sorted(checks.by_va.items()):
+        decoded = body_operand(raw)
+        if (copy["span"][0] <= va < copy["span"][1] and decoded and decoded["kind"] == "store"
+                and decoded["base"] not in ("ebp", "esp") and va not in writes):
+            problems.append(f"byte-checked body copy store at 0x{va:08x} ({raw}) is in no mapped move")
+
+    stored = set(body_stored_bytes(stores))
+    shape_bytes = set(range(disp, disp + BODY_WIDTHS["name"]))
+    copied = body_copy_bytes(copy)
+    kinds = body_copy_kinds(stores, copy)
+    not_copied = {byte for byte, tag in body_stored_bytes(stores).items() if kinds[tag] == "not copied"}
+    only = {byte for offset in BODY_COPIED_ONLY for byte in range(int(offset, 16), int(offset, 16) + 4)}
+    initial = {byte for offset, entry in BODY_RECORD["initial"].items() if offset == "0x70"
+               for byte in range(int(offset, 16), int(offset, 16) + entry["width"])}
+    if stored - copied - shape_bytes != not_copied:
+        problems.append("mapped stores the copy misses: " + byte_ranges(stored - copied - shape_bytes - not_copied))
+    if copied - stored != only | initial:
+        problems.append(f"the copy writes {byte_ranges(copied - stored) or 'nothing'} that no mapped tag stores; "
+                        f"BODY_COPIED_ONLY and + 0x70 are {byte_ranges(only | initial)}")
+    name = set(range(BODY_NAME_OFFSET, BODY_NAME_OFFSET + BODY_NAME_BYTES))
+    outside = {byte for byte in copied | shape_bytes if byte in name or byte >= BODY_RECORD_SIZE}
+    if outside:
+        problems.append("the copy writes the name or past the record: " + byte_ranges(outside))
+
+
+# Any write to memory through a register: [reg] or [reg +/- n], including string moves through es:[edi].
+BODY_WRITE = re.compile(r"(?:rep\w* )?(?:mov|movs[bwd]|stos[bwd]|fstp?|fistp?|fbstp|inc|dec|add|sub|and|or|xor|neg|not|"
+                        r"shl|shr) (byte|word|dword|qword) ptr (?:es:)?\[(eax|ebx|ecx|edx|esi|edi|ebp|esp)"
+                        r"(?: ([+-]) (0x[0-9a-f]+))?\](?:, .*)?")
+REGISTER_WRITE = re.compile(r"(?:mov|lea|add|sub|xor|or|and|imul|inc|dec|pop|shr|shl|not|neg|movzx|movsx|xchg) "
+                            r"(e[a-d]x|e[sd]i|e[bs]p|[a-d][lh])(?:,|\Z)")
+
+
+def body_writes(lines, reached):
+    """Return {va: (width, base, offset)} for each write through a register other than EBP and ESP among reached."""
+    writes = {}
+    for va, text in lines:
+        match = BODY_WRITE.fullmatch(text) if va in reached else None
+        if match and match[2] not in ("ebp", "esp"):
+            writes[va] = (match[1], match[2], int(match[4], 16) * (-1 if match[3] == "-" else 1) if match[4] else 0)
+    return writes
+
+
+def holds_record(lines, reached, va, register):
+    """Whether, walking back from va through the reached instructions in address order, the last one to write
+    `register` is the load of the record from BODY_RECORD_SLOT. A call writes EAX only: the readers keep the others
+    (READERS_KEEP_EDX for EDX)."""
+    family = register_family(register)
+    for _, text in sorted(((at, text) for at, text in lines if at in reached and at < va), reverse=True):
+        match = REGISTER_WRITE.match(text)
+        if (match and register_family(match[1]) == family) or (text.startswith("call ") and family == "eax"):
+            return text == f"mov {family}, dword ptr [ebp - 0x{-BODY_RECORD_SLOT:x}]"
+    return False
+
+
+def dispatch_entry(lines, tag_id, head):
+    """Walk a loader's compare tree from head for one tag ID; return (the compares met, the VA the walk ends at)."""
+    order = [va for va, _ in lines]
+    text = dict(lines)
+    va, compared, compares = head, None, []
+    while True:
+        mnemonic, _, operands = text[va].partition(" ")
+        if mnemonic == "cmp" and operands.startswith("eax, "):
+            value = int(operands[5:], 0) if not operands[5:].startswith("-") else -int(operands[6:], 0)
+            compared = (tag_id > value) - (tag_id < value)
+            compares.append((va, value))
+        elif mnemonic in SIGNED_JUMPS:
+            if compared is None:
+                raise ValueError(f"conditional jump at 0x{va:08x} before any compare")
+            if SIGNED_JUMPS[mnemonic](compared):
+                va = int(operands, 16)
+                continue
+        else:
+            return compares, va
+        va = order[order.index(va) + 1]
+
+
+def load_body_loader_lines(path=REPO_ROOT / "analysis/selected/load_body_database.asm"):
+    return asm_lines(Path(path).read_text())
+
+
+def load_body_helper_lines(path=REPO_ROOT / "analysis/selected/derive_body_dimensions.asm"):
+    return asm_lines(Path(path).read_text())
+
+
+def body_dispatch_problems(lines, tag_ids, stores=None, dispatch_only=None, record=None, dispatch=None, copy=None,
+                           helper_lines=None):
+    """List every way the body loader's committed disassembly disagrees with the body maps.
+
+    Follows the compare tree from BODY_DISPATCH's head for every registry ID in tag_ids and for the record-creating and
+    closing IDs. A BODY_FIELD_STORES tag must reach a handler whose last compare is its own, whose reader calls are
+    exactly its mapped reads, and whose writes are exactly its mapped stores, each through a register that holds the
+    record (holds_record()); OBJECT_3D_SHAPE writes only through the string copy call. A BODY_DISPATCH_ONLY tag must
+    reach its handler, call each reader as often as mapped and write the record exactly at its record_writes.
+    INHERIT_TYPE must call the copy and write only the parent store; the record-creating branch only `initial`;
+    every other registry ID must reach the default branch. Every write through a register in the loader must be a
+    mapped site or lie in a BODY_DISPATCH_ONLY handler. In the DIMENSIONS helper (helper_lines, by default the
+    committed export), EBX is set only to the record, and every write through a register is one of its stores.
+    """
+    stores = BODY_FIELD_STORES if stores is None else stores
+    dispatch_only = BODY_DISPATCH_ONLY if dispatch_only is None else dispatch_only
+    record = BODY_RECORD if record is None else record
+    dispatch = BODY_DISPATCH if dispatch is None else dispatch
+    copy = BODY_COPY if copy is None else copy
+    head, next_tag, default = (int(dispatch[key], 16) for key in ("head", "next_tag", "default"))
+    text = dict(lines)
+    problems = []
+    calls = {"float": f"call 0x{FLOAT_READER:x}", "integer": f"call 0x{INTEGER_READER:x}",
+             "string": f"call 0x{STRING_READER:x}", "enum": f"call 0x{ENUM_READER:x}",
+             "next_tag": f"call 0x{NEXT_TAG_READER:x}"}
+    handled = {**stores, **dispatch_only, copy["tag"]: copy}
+    allowed = set()
+    for tag, tag_id in sorted(tag_ids.items(), key=lambda item: item[1]):
+        compares, reached = follow_dispatch(lines, tag_id, head, next_tag, default)
+        entry = handled.get(tag)
+        if reached is None:
+            if entry is not None:
+                problems.append(f"{tag} (0x{tag_id:x}) reaches the body loader's default branch, not a handler")
+            continue
+        if entry is None:
+            problems.append(f"registry tag {tag} (0x{tag_id:x}) reaches a body loader handler but is not mapped")
+            continue
+        if not compares or compares[-1] != (int(entry["compare"], 16), entry["id"]):
+            problems.append(f"{tag}: the last compare on its path is {compares[-1:]}, not cmp eax, 0x{entry['id']:x} "
+                            f"at {entry['compare']}")
+        writes = body_writes(lines, reached)
+        if tag in dispatch_only:
+            allowed |= reached
+            start = dispatch_entry(lines, tag_id, head)[1]
+            if start != int(entry["handler"], 16):
+                problems.append(f"{tag}: its handler starts at 0x{start:08x}, the map says {entry['handler']}")
+            counts = {kind: sum(1 for va in reached if text[va] == call) for kind, call in calls.items()}
+            counts = {kind: count for kind, count in counts.items() if count}
+            if counts != entry["reads"]:
+                problems.append(f"{tag}: its handler calls the readers {counts}, the map says {entry['reads']}")
+            found = {va: (offset, width) for va, (width, base, offset) in writes.items()
+                     if holds_record(lines, reached, va, base)}
+            expected = {int(write["site"], 16): (int(offset, 16), "dword")
+                        for offset, write in entry["record_writes"].items()}
+            if found != expected:
+                problems.append(f"{tag}: its handler writes the record at {sorted(hex(va) for va in found)}, the map "
+                                f"says {sorted(hex(va) for va in expected)}")
+            continue
+        if tag == copy["tag"]:
+            parent = copy["parent_store"]
+            expected = {int(parent["site"], 16): ("dword", "eax", int(parent["offset"], 16))}
+            if writes != expected or not holds_record(lines, reached, int(parent["site"], 16), "eax"):
+                problems.append(f"INHERIT_TYPE's handler writes {sorted(hex(va) for va in writes)}, not only the "
+                                f"parent store at {parent['site']}")
+            if text.get(int(copy["call"], 16)) != f"call 0x{copy['span'][0]:x}" or int(copy["call"], 16) not in reached:
+                problems.append(f"INHERIT_TYPE's handler does not call the copy at 0x{copy['span'][0]:08x} from "
+                                + copy["call"])
+            continue
+        expected = {int(store["sites"][0], 16): (store["width"], int(offset, 16))
+                    for offset, store in entry["offsets"].items() if store["reader"] != "string"}
+        found = {va: (width, offset) for va, (width, base, offset) in writes.items()}
+        if found != expected:
+            problems.append(f"{tag}: its handler writes {sorted((hex(va), *write) for va, write in found.items())}, "
+                            f"the map says {sorted((hex(va), *write) for va, write in expected.items())}")
+        for va, (_, base, _) in writes.items():
+            if not holds_record(lines, reached, va, base):
+                problems.append(f"{tag}: its write at 0x{va:08x} ({text[va]}) is not through the record loaded from "
+                                f"[ebp - 0x{-BODY_RECORD_SLOT:x}]")
+        reads = {va for va in reached if text[va] in (calls["float"], calls["integer"], calls["string"])}
+        mapped_reads = {int(store["read"], 16) for store in entry["offsets"].values() if "read" in store}
+        if reads != mapped_reads:
+            problems.append(f"{tag}: its handler calls the readers at {sorted(hex(va) for va in reads)}, the map says "
+                            f"{sorted(hex(va) for va in mapped_reads)}")
+        for offset, store in entry["offsets"].items():
+            if store["reader"] == "string" and text.get(int(store["sites"][0], 16)) != f"call 0x{STRING_COPY:x}":
+                problems.append(f"{tag} + {offset}: {store['sites'][0]} is not its handler's string copy call")
+        if ("when_zero" in entry and text.get(int(entry["when_zero"]["call"], 16))
+                != f"call 0x{int(BODY_DIMENSIONS_ROUTINE, 16):x}"):
+            problems.append(f"{tag}: its handler does not call {BODY_DIMENSIONS_ROUTINE} at {entry['when_zero']['call']}")
+    compares, reached = follow_dispatch(lines, record["type"]["id"], head, next_tag, default)
+    initial = {int(va, 16) for entry in record["initial"].values() for va in entry["sites"]}
+    if reached is None or set(body_writes(lines, reached)) != initial:
+        problems.append("the record-creating branch does not write exactly BODY_RECORD's initial stores")
+    if not compares or compares[-1] != (int(record["type"]["compare"], 16), record["type"]["id"]):
+        problems.append("the record-creating branch is not selected by its compare")
+    compares, reached = follow_dispatch(lines, record["end"]["id"], head, next_tag, default)
+    if reached is None or body_writes(lines, reached) or "ret" not in {text[va] for va in reached}:
+        problems.append("the closing branch does not return without writing")
+    mapped = {int(store["sites"][0], 16) for entry in stores.values() for store in entry["offsets"].values()}
+    mapped |= initial | {int(copy["parent_store"]["site"], 16)}
+    for va in sorted(body_writes(lines, set(text))):
+        if va not in mapped and va not in allowed:
+            problems.append(f"the body loader writes 0x{va:08x} ({text[va]}), which is in no mapped tag or "
+                            "dispatch-only handler")
+    helper_lines = load_body_helper_lines() if helper_lines is None else helper_lines
+    helper = BODY_DIMENSIONS_HELPER
+    stored = {int(va, 16): (int(offset, 16)) for offset, va in helper["stores"].items()}
+    helper_text = dict(helper_lines)
+    for va, (_, base, offset) in sorted(body_writes(helper_lines, set(helper_text)).items()):
+        if stored.get(va) != offset or base != "ebx":
+            problems.append(f"the DIMENSIONS helper writes 0x{va:08x} ({helper_text[va]}), which is not one of its "
+                            "mapped stores")
+    setters = sorted(va for va, line in helper_lines if (match := REGISTER_WRITE.match(line)) and match[1] in ("ebx", "bl", "bh"))
+    if [va for va in setters if helper_text[va] != "pop ebx"] != [int(helper["record_in_ebx"], 16)]:
+        problems.append("the DIMENSIONS helper sets EBX other than to the record at " + helper["record_in_ebx"])
+    return problems
+
+
+def body_layout_problems(header, stores=None, dispatch_only=None, record=None, copy=None):
+    """List every mapped body offset that disagrees with Fr3BodyRecord in recovered/fr3_database_layouts.h: each
+    stored field, the name at + 0x01, the INHERIT_TYPE parent at + 0x18, BODY_COPIED_ONLY, the dispatch-only record
+    writes and the record-creating branch's `initial` fields."""
+    stores = BODY_FIELD_STORES if stores is None else stores
+    dispatch_only = BODY_DISPATCH_ONLY if dispatch_only is None else dispatch_only
+    record = BODY_RECORD if record is None else record
+    copy = BODY_COPY if copy is None else copy
+    expected = [(f"{tag} + {offset}", offset, store["field"], BODY_WIDTHS[store["width"]])
+                for tag, entry in stores.items() for offset, store in entry["offsets"].items()]
+    expected.append(("TYPE name", f"0x{BODY_NAME_OFFSET:02x}", "name", BODY_NAME_BYTES))
+    parent = copy["parent_store"]
+    expected.append((f"INHERIT_TYPE + {parent['offset']}", parent["offset"], parent["field"], 4))
+    expected += [(f"copied only + {offset}", offset, field, 4) for offset, field in BODY_COPIED_ONLY.items()]
+    expected += [(f"{tag} record write + {offset}", offset, write["field"], 4)
+                 for tag, entry in dispatch_only.items() for offset, write in entry["record_writes"].items()]
+    expected += [(f"initial + {offset}", offset, entry["field"], entry["width"])
+                 for offset, entry in record["initial"].items()]
+    return layout_problems(header, "Fr3BodyRecord", BODY_RECORD_SIZE, list(dict.fromkeys(expected)))
+
+
+def unmapped_body_tags(records, stores=None, dispatch_only=None):
+    """Return {tag: (record, line)} for each tag the records use that is neither mapped nor structural."""
+    stores = BODY_FIELD_STORES if stores is None else stores
+    dispatch_only = BODY_DISPATCH_ONLY if dispatch_only is None else dispatch_only
+    known = set(stores) | set(dispatch_only) | BODY_STRUCTURAL_TAGS
+    unmapped = {}
+    for record in records:
+        used = [(tag, field["line"]) for tag, field in record["fields"].items()]
+        used += [(tag, items[0]["line"]) for tag, items in record["repeated"].items() if items]
+        used += [("AEROFOIL", block["line"]) for block in record["aerofoils"][:1]]
+        for tag, line in used:
+            if tag not in known:
+                unmapped.setdefault(tag, (record["type"], line))
+    return dict(sorted(unmapped.items()))
+
+
+def body_tags_used(records):
+    """Return the set of tags the records use: fields (INHERIT_TYPE included), non-empty repeated lists and AEROFOIL."""
+    used = set()
+    for record in records:
+        used |= set(record["fields"]) | {tag for tag, items in record["repeated"].items() if items}
+        if record["aerofoils"]:
+            used.add("AEROFOIL")
+    return used
 
 
 # Conditional jumps by their condition nibble (7x rel8, 0f 8x rel32): the signed compares the dispatch trees use.
@@ -2700,12 +3943,15 @@ def load_layout_header(path=REPO_ROOT / "recovered/fr3_database_layouts.h"):
 
 
 def read_database(game_dir, relative, known_tags, sound_info=False):
-    """Read and parse one database; CARDATA.DAT with parse_cars() and BRAKDATA.DAT with parse_brakes()."""
+    """Read and parse one database; CARDATA.DAT with parse_cars(), BRAKDATA.DAT with parse_brakes() and BODYDATA.DAT
+    with parse_bodies()."""
     data = (Path(game_dir) / relative).read_bytes()
     if relative == DATABASES["cars"]:
         records = parse_cars(data, known_tags)
     elif relative == DATABASES["brakes"]:
         records = parse_brakes(data, known_tags)
+    elif relative == DATABASES["bodies"]:
+        records = parse_bodies(data, known_tags)
     else:
         records = parse(data, known_tags, sound_info)
     return {"source": relative, "sha256": hashlib.sha256(data).hexdigest(), "records": records}
@@ -2727,12 +3973,14 @@ def table_dimensions(records, tag):
     return {"blocks": len(blocks), "rows": rows, "columns": columns}
 
 
-def verify_text_databases(game_dir, known_tags, evidence=None, tag_ids=None, header=None, brake_loader=None):
+def verify_text_databases(game_dir, known_tags, evidence=None, tag_ids=None, header=None, brake_loader=None,
+                          body_loader=None, body_helper=None):
     """Check the parsed demo databases against the counts observed in the data.
 
     evidence is the field-evidence.json site list, tag_ids the analysis/tags.json name-to-ID map, header the
-    text of recovered/fr3_database_layouts.h and brake_loader the asm_lines() of load_brake_database.asm; by default
-    the committed ones are read.
+    text of recovered/fr3_database_layouts.h and brake_loader, body_loader and body_helper the asm_lines() of
+    load_brake_database.asm, load_body_database.asm and derive_body_dimensions.asm; by default the committed ones are
+    read.
     """
     engines = read_database(game_dir, DATABASES["engines"], known_tags)["records"]
     gearboxes = read_database(game_dir, DATABASES["gearboxes"], known_tags)["records"]
@@ -2853,6 +4101,34 @@ def verify_text_databases(game_dir, known_tags, evidence=None, tag_ids=None, hea
     require(not problems, "Brake loader dispatch disagrees with BRAKE_FIELD_STORES: " + "; ".join(problems))
     problems = brake_layout_problems(load_layout_header() if header is None else header)
     require(not problems, "Brake stores disagree with recovered/fr3_database_layouts.h: " + "; ".join(problems))
+    bodies = read_database(game_dir, DATABASES["bodies"], known_tags)["records"]
+    require(len(bodies) == BODY_DEMO_COUNTS["records"], f"Body record count mismatch: {len(bodies)}")
+    body_inherits = [record["type"] for record in bodies if "INHERIT_TYPE" in record["fields"]]
+    require(len(body_inherits) == BODY_DEMO_COUNTS["inheritances"], f"Body inheritance count mismatch: "
+            f"{len(body_inherits)}")
+    aerofoils = sum(len(record["aerofoils"]) for record in bodies)
+    require(aerofoils == BODY_DEMO_COUNTS["aerofoils"], f"Body AEROFOIL block count mismatch: {aerofoils}")
+    unmapped = unmapped_body_tags(bodies)
+    require(not unmapped, "Body tags neither mapped nor structural: "
+            + ", ".join(f"{tag} (first in {name}, line {line})" for tag, (name, line) in unmapped.items()))
+    used = body_tags_used(bodies)
+    require(used == BODY_DEMO_TAGS, f"Body tag set mismatch: {sorted(used ^ BODY_DEMO_TAGS)}")
+    covered = set(BODY_FIELD_STORES) | set(BODY_DISPATCH_ONLY)
+    require(used - BODY_STRUCTURAL_TAGS <= covered, "Body tags with no mapped dispatch: "
+            + ", ".join(sorted(used - BODY_STRUCTURAL_TAGS - covered)))
+    body_fields = effective_body_fields(bodies)
+    check_effective_body_fields(bodies, body_fields)
+    warnings = body_inherit_warnings(body_fields)
+    require(warnings == BODY_DEMO_WARNINGS, f"Body inheritance warnings mismatch: {warnings}")
+    early = sorted((name, item["tag"]) for name, entry in body_fields.items() for item in entry["overwritten"])
+    require(early == BODY_DEMO_OVERWRITTEN, f"Body fields declared before INHERIT_TYPE and overwritten: {early}")
+    problems = body_evidence_problems(evidence, tag_ids)
+    require(not problems, "Body stores lack byte-checked evidence: " + "; ".join(problems))
+    problems = body_dispatch_problems(load_body_loader_lines() if body_loader is None else body_loader, tag_ids,
+                                      helper_lines=body_helper)
+    require(not problems, "Body loader dispatch disagrees with the body maps: " + "; ".join(problems))
+    problems = body_layout_problems(load_layout_header() if header is None else header)
+    require(not problems, "Body stores disagree with recovered/fr3_database_layouts.h: " + "; ".join(problems))
     return {"engine_records": len(engines), "gearbox_records": len(gearboxes), "torque_arrays": len(torque),
             "engine_mapped_tags": len(ENGINE_FIELD_STORES), "gearbox_mapped_tags": len(GEARBOX_FIELD_STORES),
             "torque_rows": [min(len(f["rows"]) for f in torque), max(len(f["rows"]) for f in torque)],
@@ -2868,17 +4144,21 @@ def verify_text_databases(game_dir, known_tags, evidence=None, tag_ids=None, hea
             "car_records": len(cars), "car_mapped_references": len(CAR_REFERENCE_STORES),
             "car_reference_targets": targets,
             "brake_records": len(brakes), "brake_mapped_tags": len(BRAKE_FIELD_STORES), "brake_tags": sorted(BRAKE_TAGS),
-            "brake_inheritances": len(brake_inherits)}
+            "brake_inheritances": len(brake_inherits),
+            "body_records": len(bodies), "body_inheritances": len(body_inherits), "body_aerofoils": aerofoils,
+            "body_mapped_tags": len(BODY_FIELD_STORES), "body_dispatch_only_tags": sorted(BODY_DISPATCH_ONLY),
+            "body_inherit_warnings": warnings, "body_overwritten": early}
 
 
 def write_databases(game_dir, output, known_tags, stems=tuple(DATABASES), bases=None):
-    """Parse the text databases under game_dir named by stems (by default all five) into <output>/<stem>.json;
+    """Parse the text databases under game_dir named by stems (by default all six) into <output>/<stem>.json;
     return the record count per stem.
 
     cars.json adds `references`, each car's resolve_car_references() against the engine, gearbox, tyre and brake
     databases, with `bases`, by
     default the basis car_reference_bases() gives on the committed field-evidence.json and tag registry.
-    brakes.json adds `effective_fields`, effective_brake_fields() of its records.
+    brakes.json adds `effective_fields`, effective_brake_fields() of its records, and bodies.json
+    effective_body_fields() of its.
     """
     require(Path(game_dir).is_dir(), f"Game directory does not exist: {game_dir}")
     require(set(stems) <= set(DATABASES), f"Unknown text databases: {sorted(set(stems) - set(DATABASES))}")
@@ -2901,6 +4181,8 @@ def write_databases(game_dir, output, known_tags, stems=tuple(DATABASES), bases=
             database["effective_scalars"] = effective_scalars(database["records"])
         if stem == "brakes":
             database["effective_fields"] = effective_brake_fields(database["records"])
+        if stem == "bodies":
+            database["effective_fields"] = effective_body_fields(database["records"])
         if stem == "engines":
             database["effective_fields"] = effective_engine_fields(database["records"])
             database["untagged_inherit_consequences"] = untagged_inherit_consequences(database["records"])
@@ -2913,7 +4195,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("game_dir", type=Path, help="Extracted Program_Executable_Files directory")
     parser.add_argument("--output", type=Path, default=Path("artifacts/text-databases"),
-                        help="Directory for engines.json, gearboxes.json, tyres.json, cars.json and brakes.json")
+                        help="Directory for engines.json, gearboxes.json, tyres.json, cars.json, brakes.json and "
+                             "bodies.json")
     parser.add_argument("--tags", type=Path, default=REPO_ROOT / "analysis/tags.json", help="Tag registry JSON")
     args = parser.parse_args()
     for stem, count in write_databases(args.game_dir, args.output, load_known_tags(args.tags)).items():
