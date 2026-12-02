@@ -4,6 +4,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { resolveCarConfig } from "../src/formats/databases";
+import { measureAiCarLimits } from "../src/game/aiCarLimits";
 import { EMPTY_DRIVING, type RaceStepRacer } from "../src/game/raceStep";
 import {
   installedSweepCars, installedSweepTracks, loadSweepTables, loadSweepTrack, runSoloSweepTrack, runSweepTrack,
@@ -74,6 +75,25 @@ test("solo: MODEL_T alone on TMONZA and F1_1948_CLONE alone on SUN1R race 45 s w
     // 45 s of racing: well clear of the grid.
     assert.ok(solo!.distance > SWEEP_SECONDS * 10, JSON.stringify(solo));
   }
+});
+
+test("measureAiCarLimits finds the weak-braking cars the AI used to overdrive, deterministically", {
+  skip: !fs.existsSync(game) ? "game/ is absent" : false,
+}, async () => {
+  const vfs = await NodeVfs.open(game);
+  const tables = await loadSweepTables(vfs);
+  const limits = (car: string) => measureAiCarLimits(resolveCarConfig(tables.vehicles, car))!;
+  // The AI used to plan every car at 8 m/s² braking and 9 m/s² grip.
+  for (const car of ["MODEL_T", "F1_1948_CLONE", "BRONCO_66", "F100_1956"]) {
+    assert.ok(limits(car).braking < 7.5, `${car} ${JSON.stringify(limits(car))}`);
+  }
+  for (const car of ["MODEL_T", "F1_1948_CLONE"]) assert.ok(limits(car).cornering < 9, `${car} ${JSON.stringify(limits(car))}`);
+  for (const car of ["FORD_GT", "SHELBY_GR1"]) {
+    assert.ok(limits(car).braking > 13 && limits(car).cornering > 15, `${car} ${JSON.stringify(limits(car))}`);
+  }
+  // Measured once per car: every racer of the same car shares one result.
+  const config = resolveCarConfig(tables.vehicles, "MODEL_T");
+  assert.equal(measureAiCarLimits(config), measureAiCarLimits(config));
 });
 
 test("summarizeSweepCars totals each car over every track that raced", () => {
