@@ -1,9 +1,10 @@
 //! Parses every `*.DXT` archive, every `3dobjs.XBX`/`3dobjsp.XBX` mesh pair, every `bininfo.BIN`/`3dobjdb.BIN`
-//! scene pair and every `graphics.pcg` collection in the repo's `game/` and compares the result with the TypeScript
-//! engine's, as written by `engine/scripts/rust-oracle-dxt.ts`, `engine/scripts/rust-oracle-xbx.ts`,
-//! `engine/scripts/rust-oracle-scene.ts` and `engine/scripts/rust-oracle-pcg.ts` to the files named by
-//! `FR3_TS_DXT_ORACLE`, `FR3_TS_XBX_ORACLE`, `FR3_TS_SCENE_ORACLE` and `FR3_TS_PCG_ORACLE`. Each test is skipped
-//! without `game/` or its oracle, except under CI, where either one missing is a failure.
+//! scene pair, every `graphics.pcg` collection and every `*.spc` sound bank and `*.mpc`/`*.vpc` cue index in the
+//! repo's `game/` and compares the result with the TypeScript engine's, as written by
+//! `engine/scripts/rust-oracle-dxt.ts`, `engine/scripts/rust-oracle-xbx.ts`, `engine/scripts/rust-oracle-scene.ts`,
+//! `engine/scripts/rust-oracle-pcg.ts` and `engine/scripts/rust-oracle-spc.ts` to the files named by
+//! `FR3_TS_DXT_ORACLE`, `FR3_TS_XBX_ORACLE`, `FR3_TS_SCENE_ORACLE`, `FR3_TS_PCG_ORACLE` and `FR3_TS_SPC_ORACLE`.
+//! Each test is skipped without `game/` or its oracle, except under CI, where either one missing is a failure.
 
 use std::collections::BTreeMap;
 use std::io::BufRead;
@@ -17,6 +18,7 @@ use fr3_formats::pcg::{
 use fr3_formats::scene::{
     BinInfo, SceneCamera, SceneChild, SceneChildren, SceneDatabase, SceneRoot, parse_3dobjdb, parse_bininfo,
 };
+use fr3_formats::spc::{MpcIndex, ParseMpcOptions, SpcBank, parse_mpc, parse_spc};
 use fr3_formats::xbx::{MeshPart, MeshPartGeometry, MeshSlot, XbxVertexOptions, parse_3dobjs_xbx, parse_xbx};
 use fr3_vfs::{DirVfs, Vfs, unpack_fr3_resource};
 use serde_json::{Value, json};
@@ -926,4 +928,191 @@ fn parses_and_decodes_every_pcg_collection_like_the_typescript_engine() {
         (paths.len(), entries, raw, extra),
         (PCG_COLLECTIONS, PCG_ENTRIES, 16, 16)
     );
+}
+
+/// `*.spc` sound banks.
+const SPC_BANKS: usize = 119;
+/// `*.mpc` music and `*.vpc` speech cue indexes.
+const MPC_INDEXES: usize = 6;
+
+/// The oracle's line for a parsed SPC bank.
+fn describe_spc(path: &str, bank: &SpcBank<'_>) -> Value {
+    let entries: Vec<Value> = bank
+        .entries
+        .iter()
+        .map(|entry| {
+            let wave = &entry.wave;
+            let format = wave.format;
+            let smpl_loops: Vec<Value> = wave
+                .smpl_loops
+                .iter()
+                .map(|found| {
+                    json!({
+                        "cueId": found.cue_id,
+                        "type": found.loop_type,
+                        "startFrame": found.start_frame,
+                        "endFrameInclusive": found.end_frame_inclusive,
+                        "fraction": found.fraction,
+                        "playCount": found.play_count,
+                    })
+                })
+                .collect();
+            let wsmp_loops: Vec<Value> = wave
+                .wsmp_loops
+                .iter()
+                .map(|found| {
+                    json!({
+                        "type": found.loop_type,
+                        "startFrame": found.start_frame,
+                        "frameCount": found.frame_count,
+                    })
+                })
+                .collect();
+            json!({
+                "name": entry.name,
+                "metadataSha256": sha256(entry.metadata),
+                "offset": entry.offset,
+                "length": entry.length,
+                "format": {
+                    "codec": format.codec,
+                    "channels": format.channels,
+                    "sampleRate": format.sample_rate,
+                    "byteRate": format.byte_rate,
+                    "blockAlign": format.block_align,
+                    "bitsPerSample": format.bits_per_sample,
+                },
+                "smplLoops": smpl_loops,
+                "wsmpLoops": wsmp_loops,
+                "riffSha256": sha256(wave.riff),
+                "dataSha256": sha256(wave.data),
+            })
+        })
+        .collect();
+    json!({
+        "path": path,
+        "payloadOffset": bank.payload_offset,
+        "leftoverBytes": bank.leftover_bytes,
+        "entries": entries,
+    })
+}
+
+/// The oracle's line for an MPC/VPC index: parsed strictly, or failing that with both tolerances.
+fn describe_mpc<'a>(path: &str, bytes: &'a [u8]) -> (Value, Option<MpcIndex<'a>>) {
+    let (strict_error, parsed) = match parse_mpc(bytes, ParseMpcOptions::default()) {
+        Ok(index) => (None, Ok(index)),
+        Err(error) => {
+            let tolerant = ParseMpcOptions {
+                allow_shortfall: true,
+                allow_partial_trailing_entry: true,
+            };
+            (Some(error.to_string()), parse_mpc(bytes, tolerant))
+        }
+    };
+    let index = match parsed {
+        Ok(index) => index,
+        Err(error) => return (json!({ "path": path, "error": error.to_string() }), None),
+    };
+    let entries: Vec<Value> = index
+        .entries
+        .iter()
+        .map(|entry| {
+            json!({
+                "stem": entry.stem,
+                "fileStem": entry.file_stem,
+                "metadataSha256": sha256(entry.metadata),
+            })
+        })
+        .collect();
+    let line = json!({
+        "path": path,
+        "mode": if strict_error.is_none() { "strict" } else { "tolerant" },
+        "strictError": strict_error,
+        "declaredCount": index.declared_count,
+        "shortfall": index.shortfall,
+        "entries": entries,
+    });
+    (line, Some(index))
+}
+
+#[test]
+fn parses_every_spc_bank_and_mpc_index_like_the_typescript_engine() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let game = root.join("game");
+    let oracle = std::env::var_os("FR3_TS_SPC_ORACLE").filter(|path| Path::new(path).is_file());
+    let (Some(oracle), true) = (oracle, game.is_dir()) else {
+        let reason = "needs game/ and FR3_TS_SPC_ORACLE pointing at engine/scripts/rust-oracle-spc.ts output";
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "SPC corpus test cannot run in CI: it {reason}"
+        );
+        eprintln!("skipping the SPC corpus test: it {reason}");
+        return;
+    };
+
+    let vfs = DirVfs::open(&game).unwrap();
+    let lines: Vec<Value> = std::io::BufReader::new(std::fs::File::open(oracle).unwrap())
+        .lines()
+        .map(|line| serde_json::from_str(&line.unwrap()).unwrap())
+        .collect();
+    let paths: Vec<String> = vfs
+        .list("")
+        .into_iter()
+        .filter(|path| path.ends_with(".spc") || path.ends_with(".mpc") || path.ends_with(".vpc"))
+        .collect();
+    assert_eq!(
+        paths,
+        lines
+            .iter()
+            .map(|line| line["path"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        "DirVfs and NodeVfs list different SPC, MPC and VPC files"
+    );
+
+    let (mut mismatches, mut rejected, mut banks, mut indexes) = (0, 0, 0, 0);
+    let (mut entries, mut smpl_loops, mut wsmp_loops, mut leftover) = (0, 0, 0, 0);
+    let (mut cues, mut paired, mut tolerant, mut shortfall) = (0, 0, 0, 0u64);
+    for (path, wanted) in paths.iter().zip(&lines) {
+        let actual = match vfs.read_unpacked(path) {
+            Ok(bytes) if path.ends_with(".spc") => match parse_spc(&bytes) {
+                Ok(bank) => {
+                    banks += 1;
+                    entries += bank.entries.len();
+                    leftover += bank.leftover_bytes;
+                    for entry in &bank.entries {
+                        smpl_loops += entry.wave.smpl_loops.len();
+                        wsmp_loops += entry.wave.wsmp_loops.len();
+                    }
+                    describe_spc(path, &bank)
+                }
+                Err(error) => json!({ "path": path, "error": error.to_string() }),
+            },
+            Ok(bytes) => {
+                let (line, index) = describe_mpc(path, &bytes);
+                if let Some(index) = index {
+                    indexes += 1;
+                    cues += index.entries.len();
+                    paired += usize::from(index.entries.iter().any(|entry| entry.file_stem.is_some()));
+                    tolerant += usize::from(!line["strictError"].is_null());
+                    shortfall += u64::from(index.shortfall);
+                }
+                line
+            }
+            Err(error) => json!({ "path": path, "error": error.to_string() }),
+        };
+        rejected += usize::from(wanted.get("error").is_some());
+        // Every field is compared, error messages included: both engines throw the same ones for these formats.
+        if *wanted != actual {
+            mismatches += 1;
+            eprintln!("mismatch for {path}:\n  typescript: {wanted}\n  rust:       {actual}");
+        }
+    }
+    println!(
+        "compared {banks} SPC banks ({entries} entries, {smpl_loops} smpl loops, {wsmp_loops} wsmp loops, {leftover} \
+         leftover bytes) and {indexes} MPC/VPC indexes ({cues} cues, {paired} paired, {tolerant} only parsed \
+         tolerantly with {shortfall} missing entries), {rejected} rejected by TypeScript: {mismatches} mismatches",
+    );
+    assert_eq!(mismatches, 0);
+    // Every file in the game parses; matching rejections would hide a regression shared by both engines.
+    assert_eq!(rejected, 0);
+    assert_eq!((banks, indexes), (SPC_BANKS, MPC_INDEXES));
 }
