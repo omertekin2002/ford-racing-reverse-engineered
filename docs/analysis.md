@@ -744,6 +744,186 @@ unit, physics or menu meaning is claimed for any brake value. `cars.json` links
 each car's `CAR_BRAKE_TYPE` to one of these records
 ([car references](#new-finding-car-references)); no page shows those links yet.
 
+## New finding: body stores
+
+The demo's `DATA/ASCII/CARS/BODYDATA.DAT` holds 72 `:TYPE` records, 50 of them
+with `:INHERIT_TYPE`. `parse_bodies()` in [the parser](../scripts/text_database.py)
+reads it with its own loop, because an `:AEROFOIL` block holds a nested `:TYPE`:
+
+- Every tag but `:TYPE`, `:INHERIT_TYPE` and `:END` must be one the body loader
+  dispatches (below). A registered tag that reaches its default branch, such as
+  `:POSITION` outside a block or `:BRAKE_SPEED`, is refused rather than
+  dropped.
+- `GENERIC_BODY_FLAG`, `OPEN_TOP`, `OBJECT_3D_SHAPE`, `MODEL_CD_FACTOR`,
+  `MODEL_DOWNFORCE_FACTOR`, `BUMPER_HEIGHT` and `DIMENSIONS` appear at most once
+  per record, kept in `fields`. Each needs exactly as many values as its handler
+  has reader calls: one, two for `BUMPER_HEIGHT`, three for `DIMENSIONS`.
+  `OBJECT_3D_SHAPE` takes one name that fits the loader's `0x14`-byte read.
+  `BUMPER_HEIGHT` is written `0.42, 0.42` in the demo: its first value may end in
+  a comma, and its tokens are kept as `written`. How the float reader treats
+  that comma is not byte-checked here.
+- `MASS` (1,330 lines) and `COLLISION_SPHERE` (336) repeat. Each line is kept in
+  file order in `repeated`: `MASS` as one word and four numbers, and
+  `COLLISION_SPHERE` as four numbers, the counts their handlers read. The `MASS`
+  word (`BODYWORK`, `DRIVER`, ...) is kept as written. The handler resolves it
+  through the enum reader and the table at `0x00593138`, which is not mapped yet.
+- `:AEROFOIL` takes no values and opens a block that must hold exactly a
+  `:TYPE <word>` and four `:POSITION` lines of three numbers. The handler reads
+  these five tags itself (below), so the nested `:TYPE` does not start a record.
+  The 12 blocks are kept in `aerofoils`. A block cut short by another tag, `:END`
+  or the end of the file is refused.
+
+`bodies.json` holds the records with each declaration's line and the source
+SHA-256, plus `effective_fields` (below). The engine, gearbox, tyre, car and
+brake outputs are byte-identical to before. No research page reads
+`bodies.json` yet.
+
+[The body loader](../analysis/selected/load_body_database.asm) at `0x0051f8d0`
+opens `"cars\bodydata"` (`0x0051f95d`, data at `0x005816bc`). It creates its
+database with a `0x78`-byte payload (`0x0051f944`, `call 0x0042ed50` at
+`0x0051f94e`) and keeps it at `0x005973b0` (`0x0051f962`). Its tag loop reads
+the next tag (`0x0051f98e`–`0x0051f996`) and keeps the ID in `ESI`
+(`0x0051f99b`). The record-creating branch (ID `-0xe`, compare `0x0051f9ad`)
+allocates and links a node, keeps the payload in `ECX` and at `EBP - 0x1c`
+(`0x0051ff8b`), and reads the name into payload `+ 0x01` with a `0x14`-byte limit
+(`0x0051ff8e`, `0x0051ff91`). `+ 0x00` is `GENERIC_BODY_FLAG`. The branch also
+stores 0 at `+ 0x44`, `0x3f800000` at `+ 0x48` and sets every bit of
+`+ 0x70`–`+ 0x73`. Every handler loads the record from `EBP - 0x1c` before it
+writes. The dispatch is a tree of range compares:
+
+| Tag | ID | Compare | Value | Read | Store | Offset |
+|---|---|---|---|---|---|---|
+| `GENERIC_BODY_FLAG` | `0x90` | `0x0051f99d`, then `jg` `0x0051f9d7` | byte | integer `0x0051f9df` | `mov [edx], al` `0x0051f9e4` | `+0x00` |
+| `OPEN_TOP` | `0xcf` | `0x0051fa9b` | byte | integer `0x0051faac` | `0x0051fab1` | `+0x1c` |
+| `BUMPER_HEIGHT` | `0x1d` | `0x0051fe2a` | first, second | float `0x0051fe36`, `0x0051fe44` | `0x0051fe3e`, `0x0051fe4c` | `+0x30`, `+0x34` |
+| `MODEL_CD_FACTOR` | `0xb5` | `0x0051f9e8`, then `jg` `0x0051fa31` | only | float `0x0051fa36` | `0x0051fa3e` | `+0x3c` |
+| `MODEL_DOWNFORCE_FACTOR` | `0xb6` | `0x0051fa4d` | only | float `0x0051fa5b` | `0x0051fa63` | `+0x40` |
+| `DIMENSIONS` | `0x73` | `0x0051fee2` | first, second, third | float `0x0051fef1`, `0x0051fefc`, `0x0051ff07` | via the stack, `0x0051ff16`, `0x0051ff1f`, `0x0051ff28`; 0 at `+0x58` (`0x0051ff0f`) | `+0x4c`, `+0x50`, `+0x54` |
+| `OBJECT_3D_SHAPE` | `0xc9` | `0x0051fa46`, then `jg` `0x0051fa6b` | name | string `0x0051fa7b` into a stack buffer | string copy `call 0x00401b20` at `0x0051fa91` | `+0x5c`–`+0x6f` |
+
+`GENERIC_BODY_FLAG`, `OPEN_TOP` and `DIMENSIONS` load the record into `EDX`
+before the reader call. Both readers save and restore `EDX` on every return path
+([`read_integer_value.asm`](../analysis/selected/read_integer_value.asm),
+[`read_float_value.asm`](../analysis/selected/read_float_value.asm)).
+`OBJECT_3D_SHAPE` keeps the name, not a resolved address.
+[The string copy](../analysis/selected/copy_string.asm) copies from `EBX` to
+`EAX` up to and including the NUL and ignores the `0x14` passed in `EDX`. When
+the three `DIMENSIONS` values are all zero apart from their sign bits
+(`0x0051ff2b`–`0x0051ff4b`), the handler calls
+[`0x005206f0`](../analysis/selected/derive_body_dimensions.asm) with the record
+(`0x0051ff54`). That routine walks the record's `+ 0x28` list (the one
+`COLLISION_SPHERE` builds) and rewrites `+ 0x4c`, `+ 0x50`, `+ 0x54` and `+ 0x58`.
+It writes nothing else in the record. What it computes is left to the next
+slice.
+
+Three tags are dispatched to handlers that build list elements. Their handlers
+are byte-checked; the element layout is not (`BODY_DISPATCH_ONLY`):
+
+| Tag | ID | Compare | Handler | Reader calls | Record writes |
+|---|---|---|---|---|---|
+| `MASS` | `0xa8` | `0x0051fab9`, `jne` `0x0051fabe` | `0x0051fac4` | 1 enum, 4 float | links its element at `+0x20` (`0x0051fb50`), adds to `+0x44` (`0x0051fb59`) |
+| `COLLISION_SPHERE` | `0x61` | `0x0051fe25`, `jg` `0x0051fe54` | `0x0051fe5a` | 4 float | `+0x28` when its list is empty (`0x0052001b`); otherwise appends to the list's tail |
+| `AEROFOIL` | `3` | `0x0051f9a4`, `jg` `0x0051fb61` | `0x0051fb67` | 5 next-tag, 1 enum, 12 float | links its element at `+0x24` (`0x0051fe1d`) |
+
+The `AEROFOIL` handler calls the next-tag reader five times and never compares
+the IDs it returns. That is why the block's `:TYPE` and four `:POSITION` lines
+never reach the main dispatch. Every other registry ID, `POSITION` included,
+reaches the default branch at `0x0051f9b6`. That branch pushes the ID
+(`0x0051f9c7`) with `"DB_BODY: unknown data file tag %d"` (`0x0051f9c8`, data at
+`0x005816f0`), stores nothing and reads the next tag (`0x0051f9d5`). `:END`
+(`-0xb`, `0x0051ffdd`) closes the reader and returns.
+
+`INHERIT_TYPE` (`0x9c`, compare `0x0051f9ef`, `jg` `0x0051f9f6`) reads the
+parent's name into a stack buffer and passes it to
+[the body lookup](../analysis/selected/find_body_record.asm) (`0x005202b0`). The
+lookup walks the database like the other lookups but compares, ignoring case,
+the name at payload `+ 0x01`. The loader keeps the parent in `ECX`, calls
+[the body copy](../analysis/selected/copy_body_record.asm) with the parent in
+`EDX` and the record in `EAX` (`0x0051fa21`), and then stores the parent at
+`+ 0x18` (`0x0051fa29`). The copy saves `ECX`. It keeps the record at
+`EBP - 0x18` and the parent at `EBP - 0x14`, and writes:
+
+| Copied | How | Sites |
+|---|---|---|
+| `+0x24` list | only when the record's `+0x24` is 0 and the parent's is not: a copy of each parent element, linked at `+0x24` (`AEROFOIL`'s list, left to the next slice) | `0x005200a0`–`0x0052019c` |
+| byte `+0x1c` (`OPEN_TOP`) | `mov al, [eax + 0x1c]`, `mov [edx + 0x1c], al` | `0x005201bb`, `0x005201c1` |
+| `+0x2c`–`+0x37` | `0xc` bytes with the F2 `movsd`/`movsb`: `copied_only_2c` and `BUMPER_HEIGHT` | `0x005201b3`–`0x005201d3` |
+| `+0x3c` (`MODEL_CD_FACTOR`) | warns when the record's value is above 0.0, then stores the parent's | `0x005201d4`–`0x00520211` |
+| `+0x40` (`MODEL_DOWNFORCE_FACTOR`) | the same | `0x0052020d`–`0x0052024c` |
+| dword `+0x70` | load and store | `0x00520255`, `0x0052025b` |
+| `+0x4c`–`+0x5b` (`DIMENSIONS`) | four dword loads and stores | `0x00520263`–`0x00520278` |
+| `+0x5c` (`OBJECT_3D_SHAPE`) | only when the record's name there is empty (`repne scasb` length 0), with the string copy | `0x00520258`–`0x0052029f` |
+
+The warning is `fldz`, `fcomp` of the record's value and a `jae` past a call of
+`0x004f9600` with `"Possibly overwriting %s Cd factor when inheriting. Current
+value %f, new %f"` (data at `0x00581718`, or the `Df` one at `0x00581764`), the
+record's name, its value and the parent's. The parent's value is stored whether
+or not the copy warned. The copy never writes `+0x00` (`GENERIC_BODY_FLAG`),
+`+0x20`, `+0x28` or `+0x44`.
+
+`effective_body_fields()` replays this in file order for each inheriting body.
+It starts from the record allocator's zero fill. At `:INHERIT_TYPE` it copies
+the parent's effective `OPEN_TOP`, `BUMPER_HEIGHT`, `MODEL_CD_FACTOR`,
+`MODEL_DOWNFORCE_FACTOR` and `DIMENSIONS` over the record's, and lists any
+earlier declaration under `overwritten`. It keeps an `OBJECT_3D_SHAPE` the record
+already declared (`kept`) and copies the parent's otherwise. It leaves
+`GENERIC_BODY_FLAG` alone. Each field is declared, inherited along a named path,
+or not declared (zero-filled), with its source line. A `DIMENSIONS` whose source
+is all zeros carries `recomputed_by: 0x005206f0`. A `MODEL_CD_FACTOR` or
+`MODEL_DOWNFORCE_FACTOR` declared above 0.0 before `:INHERIT_TYPE` is listed
+under `warnings`. `body_fields_by_recursion()` derives the same fields parent
+first, and the two must agree. `MASS`, `COLLISION_SPHERE` and `AEROFOIL` are
+listed under `unresolved`. The copy does not touch the `MASS` and
+`COLLISION_SPHERE` lists and copies the `AEROFOIL` list only into a record with
+none, but what that means for a body's masses is left to the next slice. In the
+demo:
+
+- 42 inheriting bodies declare `OBJECT_3D_SHAPE` before `:INHERIT_TYPE`, so the
+  copy keeps their own.
+- `POWERSTROKE` declares `DIMENSIONS 2.0 1.6 4.6` before `:INHERIT_TYPE FORD_GT`.
+  The copy overwrites it with the parent's.
+- No body declares `MODEL_CD_FACTOR` or `MODEL_DOWNFORCE_FACTOR` before its
+  `:INHERIT_TYPE`, so the copy never warns.
+- No inheriting body's `DIMENSIONS` comes from an all-zero declaration, and none
+  declares `GENERIC_BODY_FLAG`.
+
+`BODY_FIELD_STORES`, `BODY_DISPATCH_ONLY`, `BODY_RECORD`, `BODY_DISPATCH`,
+`BODY_COPY`, `BODY_LOOKUP` and `BODY_DIMENSIONS_HELPER` record all of this.
+[`field-evidence.json`](../analysis/selected/field-evidence.json) byte-checks
+every cited site against `fr3.exe`: 245 instruction sites and four strings,
+911 sites in all. `verify_text_databases()` checks on the real demo:
+
+- 72 records, 50 inheriting and 12 `AEROFOIL` blocks. The tags used are exactly
+  the seven stored, the three dispatch-only and `INHERIT_TYPE`. Any other tag
+  fails the build. There are no copy warnings, and the only overwritten field
+  is `POWERSTROKE`'s `DIMENSIONS`.
+- `body_evidence_problems()` checks the following. Each compare immediate equals
+  the tag's ID in `analysis/tags.json`, and each selecting jump's claim names
+  its tag. Each store follows its record load and reader call and writes that
+  reader's value at `[record + offset]`. A record loaded before a reader call
+  must be in `EDX`. The record, default branch, `INHERIT_TYPE` path, lookup,
+  copy, `DIMENSIONS` helper, string copy and reader `EDX` saves have the listed
+  bytes. No other byte-checked store through a register lies in the loader or
+  the copy. The bytes the copy writes are the copied tags' bytes plus
+  `copied_only_2c` and `+0x70`, past the name.
+- `body_dispatch_problems()` follows the compare tree of the committed
+  `load_body_database.asm` for every registry ID and for `-0xe` and `-0xb`. Each
+  stored tag reaches its handler and calls its readers exactly at the mapped
+  reads. It writes only its mapped offsets, through a register last loaded from
+  `EBP - 0x1c`. Each dispatch-only tag reaches its recorded handler with its
+  reader counts and record writes. Every other ID reaches the default branch.
+  Every write through a register anywhere in the loader is a mapped site or lies
+  in a dispatch-only handler. The `DIMENSIONS` helper writes only its four
+  stores.
+- `body_layout_problems()` checks every mapped offset against `Fr3BodyRecord` in
+  [the C header](../recovered/fr3_database_layouts.h). That includes the name at
+  `+0x01`, the parent at `+0x18`, the three list heads and the creation stores.
+  The header must `_Static_assert` each one and be `0x78` bytes.
+
+The field names are analyst labels. No unit, physics or menu meaning is claimed
+for any body value, and the `MASS` words and spoiler types are not resolved.
+`CAR_BODY_TYPE` is still shown on the Cars page as a declared name.
+
 ## New finding: tyre payload and tables
 
 The loader at `0x00523820` supplies size `0x58` when creating the tyre database.
@@ -921,7 +1101,7 @@ Engine inheritance is resolved the same way in
 instruction evidence only (see
 [The ASCII tag reader and INDIGO's line](#the-ascii-tag-reader-and-indigos-line)).
 
-The tyre sites among the [638 byte-checked sites](../analysis/selected/field-evidence.json)
+The tyre sites among the [911 byte-checked sites](../analysis/selected/field-evidence.json)
 and [the loader's disassembly](../analysis/selected/load_tyre_database.asm)
 preserve the concrete evidence for these new findings.
 
@@ -961,28 +1141,31 @@ research pages, for publishing per decision #46.
 ### Cars page
 
 `python3 scripts/car_page.py`, run after `text_database.py`, writes
-`artifacts/dossier/cars.html` beside the engine, gearbox and tyre pages; the
+`artifacts/dossier/cars.html` beside the engine, gearbox, tyre and brake pages; the
 research directory includes it. It reads `cars.json` and the engine, gearbox,
 tyre and brake databases, `CARDATA.DAT` itself, `field-evidence.json`, `tags.json`, the bounded
 `.asm` files and `pe-metadata.json`, and shows:
 
 - a summary, one row per car in file order, naming its engine, gearbox, front
-  tyre and back tyre, each linked to that record's section on `engines.html`
-  (`#engine-<name>`), `gearboxes.html` (`#gearbox-<name>`) or `tyres.html`
-  (`#tyre-<name>`);
+  tyre, back tyre and brake, each linked to that record's section on
+  `engines.html` (`#engine-<name>`), `gearboxes.html` (`#gearbox-<name>`),
+  `tyres.html` (`#tyre-<name>`) or `brakes.html` (`#brake-<name>`);
 - "How the car loader resolves each reference": per reference tag, a row
   `#car-store-<TAG>` with its registry ID, the compares and jumps that select
   its handler, the name read, the lookup and the car payload offset it stores
-  at (`+0x1a8`, `+0x1ac`, `+0x1b4`, `+0x1b8`), and a row `#car-lookup-<database>`
+  at (`+0x1a8`, `+0x1ac`, `+0x1b4`, `+0x1b8`, `+0x198`), and a row `#car-lookup-<database>`
   per lookup with its database and the bounded disassembly that holds it. The
   `:CAR_TYPE` record sites are listed above them. Every site in
   `field-evidence.json` links to its row on `routines.html`; a site that is not
-  there would be shown unlinked and labelled not byte-checked. None of the car
+  there would be shown unlinked and labelled not byte-checked. Under the table,
+  the instructions `CAR_BRAKE_TYPE`'s handler alone runs to test its lookup's
+  result are linked the same way, without claiming what the calls it makes when
+  the lookup returns 0 do. None of the car
   loader or lookups is an annotated routine, so `load_car_database.asm` is linked
   under `evidence/` and to its section on the routines page;
 - one section per car, `#car-<name>`, so a car never shares an id with an
   engine or body record of the same name (`MODEL_T` is both a car and an
-  engine). It lists the four references, each with its declaration line, the
+  engine). It lists the five references, each with its declaration line, the
   record it resolves to and the basis `cars.json` gives it: *resolved by the
   loader's lookup (byte-checked)* or *declared by name*. Then come all the
   car's declarations as written in `CARDATA.DAT`, each row with the id
@@ -994,9 +1177,9 @@ must parse to the value in `cars.json`. No units, menu meaning or physics are
 claimed for `CAR_PERFORMANCE`, `CAR_APPROXIMATE_TOP_SPEED`, `CAR_MODEL_YEAR` or
 any other value. Tags that name records of databases nobody parses, such as
 `CAR_BODY_TYPE`, `CAR_SETUP_TYPE` and `CAR_CONTROL_TYPE`, are shown as declared
-names, unlinked. So, for now, is `CAR_BRAKE_TYPE`: `cars.json` resolves it and
-the page checks it, but brakes have no page yet, so the page shows only
-`CAR_PAGED_REFERENCES`, the engine, gearbox and tyre references.
+names, unlinked. The page shows `CAR_PAGED_REFERENCES`, the engine, gearbox,
+tyre and brake references; the entrance page's "Which cars share an engine,
+gearbox or tyre record?" answer still compares only the first three.
 
 The script refuses to write the page when `CARDATA.DAT` does not match
 `cars.json`'s SHA-256 or a written token, when `references` differ from what
@@ -1072,12 +1255,53 @@ or a load or copy routine that is missing from
 data; [`build_research.py`](#research-directory) builds them with the other
 research pages, for publishing per decision #46.
 
+### Brake dossier
+
+`python3 scripts/brake_dossier.py`, run after `text_database.py`, writes
+`artifacts/dossier/brakes.html` from `brakes.json`. It lists the brakes in file
+order and shows each one's declarations exactly as written, in line order, each
+row with the id `#brake-<name>-line-<n>`.
+
+A "Where each field is stored" table has one row per tag in
+`BRAKE_FIELD_STORES`, in payload offset order, with the id
+`#brake-store-<TAG>`: `BRAKE_SPEED` at `+0x14`, `BRAKE_RADIUS` at `+0x1c` and
+`+0x20`, `BRAKE_MAX_FORCE` at `+0x28` and `+0x2c`, `ADDITIONAL_BRAKING` at
+`+0x30`. Each row gives the width and `Fr3BrakeRecord` field (analyst labels
+for a tag's first or second value), the `cmp eax, <id>` that selects the
+handler (with the `jg` after a range compare), and for each offset the float
+reader call and the `fstp` that stores it, each linked to
+`routines.html#site-<va>`. The paragraph above it links the `INHERIT_TYPE`
+path in `BRAKE_COPY` (compare, parent name read, brake lookup call, copy call),
+which is byte-checked, and says from the data how many brakes declare
+`:INHERIT_TYPE`: none in the demo. A brake that did would be labelled
+unresolved, as a gearbox is, with only its own declarations shown.
+
+A "Loaded by" line links the brake loader (`0x00520820`), record copy
+(`0x005209d0`) and lookup (`0x00520a20`). They are exported `.asm` files but not
+annotated routines in `status.json`, so the page links their file sections on
+the routines page (`#asm-load_brake_database`, `#asm-copy_brake_record`,
+`#asm-find_brake_record`), and refuses to write the page when one of those
+files is missing from `analysis/selected/` (`--selected`) or does not start at
+that entry VA. In the research directory each brake section also gets a "Used
+by cars" block, `#brake-<name>-used-by`, from `text_database.car_usage()`: the
+cars whose `CAR_BRAKE_TYPE` names it, linked to `cars.html#car-<name>` and
+`cars.html#car-store-CAR_BRAKE_TYPE` with the reference's basis. On the demo the
+12 brakes' blocks list 55 cars between them.
+
+The script also refuses duplicate brake names, an `:INHERIT_TYPE` that does not
+name an earlier brake, malformed records, a linked site missing from
+`field-evidence.json` and PE metadata without `sha256`. No units, physics or
+menu meaning are claimed for any brake value. The page is not committed because
+it holds game data; [`build_research.py`](#research-directory) builds it with
+the other research pages.
+
 ### Compare records
 
 `python3 scripts/record_compare.py`, run after `text_database.py`, writes
 `artifacts/dossier/compare.html` beside the engine and gearbox pages, the
 "Compare records" research page. Its first section compares the 14 demo
-gearboxes, its second the 56 demo engines and its third the 109 demo tyres. A
+gearboxes, its second the 56 demo engines, its third the 109 demo tyres and
+its fourth the 12 demo brakes. A
 jump link at the top leads to each section. The gearbox matrix has one row per
 gearbox, in `GEARDATA.DAT` order, and one column per tag in
 `GEARBOX_FIELD_STORES`, in payload offset order (`+0x14` to `+0x31`), so any
@@ -1190,9 +1414,41 @@ lists none for the root, whose unmapped declarations are listed all the same);
 when `resolved_tables`, `table_provenance` or `effective_scalars` differ from
 what `text_database.py` derives; when a mapped declaration is not one inline
 number or its written token does not parse to the value `tyres.json` holds; and
-when the demo counts differ. The page is not committed because it holds game
-data; [`build_research.py`](#research-directory) builds it with the other
-research pages.
+when the demo counts differ.
+
+The brake section is built like the gearbox section, because no demo brake
+inherits. Its matrix has one row per brake, in `BRAKDATA.DAT` order, and one
+column per payload offset in `BRAKE_FIELD_STORES`, in offset order: `+0x14`
+`BRAKE_SPEED`, `+0x1c` and `+0x20` `BRAKE_RADIUS`, `+0x28` and `+0x2c`
+`BRAKE_MAX_FORCE`, and `+0x30` `ADDITIONAL_BRAKING`, 12 × 6 in the demo.
+`BRAKE_RADIUS` and `BRAKE_MAX_FORCE` each read two floats and store them at two
+offsets (see [the brake stores](#new-finding-brake-stores)), so each gets a
+column per value, labelled 1st or 2nd of 2; one column per tag would hide which
+value is which. Each column
+header gives the tag, the value's position, its offset and width, and links the
+tag's `brake-store-<TAG>` row on `brakes.html`, which links the byte-checked
+compare, float reader call and store sites. Each cell shows the value exactly
+as written, read from `BRAKDATA.DAT` (whose SHA-256 must match `brakes.json`),
+so `0000.0` stays `0000.0`, and links its declaration row
+(`brake-<name>-line-<n>`). The brake "What differs" table gives, per stored
+value, the distinct values grouped by the parsed number, each written form
+shown, and the brakes that declare each. In the demo `BRAKE_SPEED` is the same
+in all 12 (`5.0`); each `BRAKE_RADIUS` value has 4 (`0.22` ×3, `0.24` ×7,
+`0.25` ×1, `0.3000` ×1); `BRAKE_MAX_FORCE` has 5 distinct 1st values and 7
+distinct 2nd values; and `ADDITIONAL_BRAKING` has 7, one of them `0000.0`. No
+units, physics, brake balance or front/rear reading of a tag's two values is
+claimed. The script exits non-zero without writing the page when
+`BRAKDATA.DAT` does not match `brakes.json`, and when a brake declares
+`:INHERIT_TYPE` (brake inheritance is not resolved on this page, so declared
+values need not be the stored ones), has an untagged line, lacks a mapped tag
+or declares an unmapped one, declares a mapped tag with rows or with a value
+count other than its number of stored offsets, declares a value that is not a
+number, or has a written token that does not parse to the value `brakes.json`
+holds.
+
+The page is not committed because it holds game data;
+[`build_research.py`](#research-directory) builds it with the other research
+pages.
 
 ### PCG catalogue
 
@@ -1235,15 +1491,16 @@ excluded) holds its entry VA; and the byte-checked sites placed under it. The
 six tyre accessors share `tyre_table_accessors.asm`, so a site in a file that
 holds several routine entries is listed under the routine with the nearest entry
 VA at or below it. That is a placement rule of the page, not an established
-routine boundary. The nine reader routines (`fr3_read_integer` and the like)
-lie in no committed span. The files that hold no routine entry (such as
+routine boundary. Of the nine reader routines, `fr3_read_integer` and
+`fr3_read_float` lie in `read_integer_value.asm` and `read_float_value.asm`; the
+other seven lie in no committed span. The files that hold no routine entry (such as
 `allocate_database_record`, `create_database`, `fill_memory` and the ASCII tag
-reader's `read_ascii_tag`, the car loader, tyre lookup and record link, and the brake loader, copy and lookup) get their own sections. The
+reader's `read_ascii_tag`, the car loader, tyre lookup and record link, the brake loader, copy and lookup, and the body loader, copy, lookup, `DIMENSIONS` helper and the string copy) get their own sections. The
 engine and gearbox lookups at `0x00522d70` and `0x005234b0` lie inside the copy exports, so their sites are
 listed under `fr3_copy_engine_record` and `fr3_copy_gearbox_record`. Any site in no span, or
-before every routine entry in its file, is listed apart: today the ten data
+before every routine entry in its file, is listed apart: today the sixteen data
 sites (`"kind": "data"`: the character table bytes, strings, the registry entry
-and a jump table). Each of the 638 sites is shown exactly once. The page says that every label is
+and a jump table). Each of the 911 sites is shown exactly once. The page says that every label is
 analyst-assigned, not an original symbol, and that the pseudocode is Ghidra
 output with unresolved callees and inferred types. The script exits non-zero
 without writing the page when an input is missing or malformed, the routines or
@@ -1325,16 +1582,16 @@ applies, or `engines.json` does not apply it.
 
 `python3 scripts/build_research.py`, run after `acquire_demo.py`, builds all of
 the pages above into one self-contained directory, `artifacts/research/` by
-default (`--game` and `--output` change the paths). It parses the four text
+default (`--game` and `--output` change the paths). It parses the five text
 databases with `text_database.py` into a temporary working directory, so no
-parsed JSON is published, and runs the car, tyre, engine and gearbox, compare records, PCG and
+parsed JSON is published, and runs the car, tyre, engine and gearbox, brake, compare records, PCG and
 routine and open questions generators with their usual checks. The `analysis/` files the pages link
-to, all 32 bounded `.asm` files, `field-evidence.json`, `tags.json`, `pcg-index.json`,
+to, all 42 bounded `.asm` files, `field-evidence.json`, `tags.json`, `pcg-index.json`,
 `unpacked-manifest.json` and the annotated `status.json` and `selected.c`, are copied unchanged
 to `evidence/` under their `analysis/` paths, and the pages link there instead
 of into the repository. It also writes `index.html`, the "Explore findings"
-entrance: it links the eight pages with a one-line description and the car count, the engine,
-gearbox and tyre record counts, the number of gearboxes compared, the PCG collection and graphic counts, the
+entrance: it links the nine pages with a one-line description and the car count, the engine,
+gearbox, tyre and brake record counts, the number of gearboxes compared, the PCG collection and graphic counts, the
 annotated routine count and the open question count, all computed from the inputs, and shows the `fr3.exe` SHA-256 and the producer
 revision. Its `#tyre-tables` section, generated by `scripts/research_answers.py`
 from the parsed `tyres.json`, answers "Do road, offroad and track tyres use
@@ -1412,19 +1669,20 @@ are one record listed once per tag. Only a record a car names directly counts:
 a parent such as `DEFAULT_ROAD`, which the named records inherit from, is not
 used by those cars. `check_car_usage()` refuses an index that drops, duplicates
 or moves any car's reference or changes its basis, so the distinct records per
-tag are the car page's: 52 engines, 14 gearboxes, 53 front and 53 back tyres in
-the demo, which the car page already checks against `CAR_REFERENCE_TARGETS`,
-with 55 links per tag. The engine, gearbox and tyre pages then give every record
-section a "Used by cars" block, `#<engine|gearbox|tyre>-<name>-used-by`: per tag
+tag are the car page's: 52 engines, 14 gearboxes, 53 front and 53 back tyres and
+12 brakes in the demo, which the car page already checks against
+`CAR_REFERENCE_TARGETS`, with 55 links per tag. The engine, gearbox, tyre and
+brake pages then give every record section a "Used by cars" block,
+`#<engine|gearbox|tyre|brake>-<name>-used-by`: per tag
 (front and back apart on the tyre page), each car that names the record, linked
 to its section on `cars.html` (`#car-<name>`), the tag linked to the car
 loader's row for it (`#car-store-<TAG>`) and the reference's basis, *resolved by
 the loader's lookup (byte-checked)* or, when that path's sites are not all in
 `field-evidence.json`, *declared by name*. A record no car names says "Not
 named by any car in `CARDATA.DAT`"; in the demo that is the four `DEFAULT_*`
-engines and the three `DEFAULT_*` tyres, while every gearbox is named. The
-Compare records page adds a "Used by cars" column to its gearbox, engine and
-tyre matrices: the number of cars that name each record (front and back apart
+engines and the three `DEFAULT_*` tyres, while every gearbox and brake is named. The
+Compare records page adds a "Used by cars" column to its gearbox, engine,
+tyre and brake matrices: the number of cars that name each record (front and back apart
 for tyres), `0` for none, linked to the record's block. No units, physics or
 menu meaning are claimed, and `CAR_PERFORMANCE` is not shown there. The
 generators take the index as an optional `car_usage` argument; run on their
@@ -1432,9 +1690,9 @@ own, they write the same pages as before, without the blocks or the column.
 
 Every research page, the entrance included, carries the browser preview's
 rights-holder notice (the credit, the official demo link and the removal-request
-link) before its main content, and a link bar to the other eight pages. The pages
+link) before its main content, and a link bar to the other nine pages. The pages
 are built in a staging directory next to the output; `verify_research()` then
-checks that all nine exist, that each has the notice before its `<h1>` and
+checks that all ten exist, that each has the notice before its `<h1>` and
 names the same producer revision as `index.html`, that
 none has a `<script>`, CSS `url()` or `@import`, or any external link or
 resource other than the notice's two links, that every local link, fragment
@@ -1581,7 +1839,7 @@ holds game data and stays out of Git.
 [Verification results](../analysis/verification.json) cover the exact executable,
 all game files, all tags, all identified compressed resources, every PCG index,
 the selected instruction sites, table dimensions, export counts and C layout
-assertions. All 638 sites (628 instructions, 10 data) were byte-checked against the pinned
+assertions. All 911 sites (895 instructions, 16 data) were byte-checked against the pinned
 `fr3.exe` at `field_instruction_sites_verified_utc`, with the comparison
 `verify_findings.py` makes; the other results date from `verified_utc`. Nine parser tests additionally reject malformed synthetic
 resources, and eight helper tests cover virtual-address bounds and file identity checks.

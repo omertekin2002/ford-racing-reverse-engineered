@@ -55,15 +55,70 @@ and reached the `RACING` phase. It then runs 120 more frames
 cars race. `--width` and `--height` set the browser viewport (default
 1280×720). Run `npm --prefix engine run bench -- --help` for every option.
 
-It writes `artifacts/bench/frame-stats.json` (git-ignored, `--out` to change).
+It writes `artifacts/bench/frame-stats.json` (git-ignored, `--out` to change;
+a relative `--out` or `--site` is resolved from the directory npm was run in).
 The file holds the browser version, the WebGL renderer string, whether that
 renderer is software GL (`softwareGl`), the engine revision (`-dirty` when
 `engine/src` has uncommitted changes) and, for each track, the canvas size, the
 car, the race phase at the start and end of sampling, load and sampling wall
-times, the frame-stats summary and any errors. The benchmark exits non-zero if
-WebGL2 is unavailable, if any console error, WebGL warning, failed request or
-HTTP error occurs, if a track never reaches the race, or if a track records no
-draw calls or triangles.
+times, the frame-stats summary, the JavaScript allocation and GC summary of the
+sampled window (`allocation`, `gc`, see below) and any errors. The benchmark
+exits non-zero if WebGL2 is unavailable, if any console error, WebGL warning,
+failed request or HTTP error occurs, if a track never reaches the race, or if a
+track records no draw calls or triangles. It stops with an error if Chromium's
+DevTools Protocol cannot sample the heap or trace GC events.
+
+## JavaScript allocation and garbage collection
+
+Over the same sampled window, the benchmark records how much JavaScript heap the
+race allocates and how often the garbage collector pauses it. Each track gets
+two more objects next to `frameStats`:
+
+| Field | Meaning |
+|---|---|
+| `allocation.allocatedBytes` | JavaScript heap bytes allocated during the window, including objects the garbage collector has already freed |
+| `allocation.allocatedBytesPerFrame` | `allocatedBytes` ÷ `allocation.frames` |
+| `allocation.frames` | Frames the window covered (the frame-stats `totalFrames` since the reset) |
+| `allocation.samplingIntervalBytes`, `allocation.samples` | Mean bytes between heap samples (8,192) and how many samples were taken |
+| `allocation.topSites` | The 10 allocation sites with the most bytes: `functionName`, `script`, bundle `line`/`column`, `source` (`engine/src/...:line`), `bytes`, `bytesPerFrame` and `share` of the total. An allocation made inside a built-in such as `Array.prototype.map`, `push` or `Math.hypot` is charged to the script function that called it, with the built-in named in `via` |
+| `gc.count`, `gc.minor`, `gc.major` | Garbage collections on the page's main thread during the window: young-generation (`MinorGC`) and full (`MajorGC`) |
+| `gc.totalMs`, `gc.msPerFrame` | Their total wall time, and that time ÷ frames |
+
+How it is measured, through Chromium's DevTools Protocol
+(`page.context().newCDPSession(page)`):
+
+- **Allocation.** `HeapProfiler.startSampling` with
+  `includeObjectsCollectedByMinorGC` and `includeObjectsCollectedByMajorGC`
+  samples an allocation about every 8 KiB and keeps samples of objects that
+  were freed again. V8 scales each sample so the profile's sizes are an unbiased
+  estimate of all bytes allocated. The benchmark sums them over the profile
+  from `HeapProfiler.stopSampling`. The profile covers the JavaScript heap only:
+  `ArrayBuffer` storage (typed arrays above 64 bytes) and GPU memory
+  are not in it. The benchmark holds `requestAnimationFrame` at both
+  boundaries, so frame stats, heap sampling and the GC trace cover the exact
+  same `sampleFrames` frames while CDP starts and flushes.
+- **Garbage collection.** A `Tracing` session with the `devtools.timeline` and
+  `v8` categories reports a `MinorGC` or `MajorGC` event for each collection.
+  The benchmark counts those on the renderer's main thread
+  (`CrRendererMain`) and adds up their durations.
+- **Sites.** Each profile node is a function and its bundle position. The
+  built site does not publish the bundle's source map, so the benchmark reads
+  `engine/dist/fr3-engine.js.map` when that bundle is byte-identical to the one
+  the site serves, and maps positions to `engine/src`. Otherwise `source` is
+  `null` and the bundle positions remain.
+
+The sampling profiler and the trace run during the timed window, so they add a
+little to that window's `updateMs` and `renderMs` on both sides of any
+comparison. The allocation estimate moves by about 1% from run to run, and the
+AI cars move, so compare it between runs of the same tracks.
+
+## AI traffic stability
+
+The frame cost is one measure of the race. How stably the AI drives in traffic is
+another. `npm --prefix engine run race-sweep` races six AI cars on every installed
+track without a browser and counts spin-outs, wrong-way time, reversing, flip
+resets and distance. [The race sweep](race-sweep.md) describes the report and
+records the AI traffic fix's before and after numbers.
 
 ## Reading the numbers
 
@@ -150,3 +205,84 @@ ICEAF. Triangles rise by 20–55%, because a 512-unit cell is culled as a whole
 where its batches used to be culled one by one. DTOWN1F's 657 alpha batches
 stay per node, as do the cars' draws. The AI cars move, so a track's counts
 vary by a few percent from run to run.
+
+## Before and after cutting the race loop's allocations
+
+The first profile showed the race allocating 3.6–4.0 MB of JavaScript heap per
+frame and pausing for a minor GC every 8–9 frames. Much of it came from the
+vehicle physics, which runs substeps of at most 1/120 s for each of the six cars,
+each with a 4-stage Runge–Kutta step: on TMONZA, `tyreForce`, `wheelContact`,
+`forces`, `cross`, `meshGround`, `transformDirection` and `pose` were 7 of the
+top 10 sites and 47% of all bytes. The HUD's UI batch builder came next
+(`writeQuad`, 16%), then the scene renderer's `collect` and `outsideFrustum`.
+The changes:
+
+- **Physics** (`vehiclePhysics.ts`, `collision.ts`, `trackSpatial.ts`). The
+  substep writes its pose, rigid states, RK4 derivatives, wheel contacts, loads,
+  tyre forces and probes into buffers each vehicle owns (`SubstepScratch`),
+  with in-place vector helpers (`addInto`, `crossInto` and so on) and plain loops
+  instead of `.map`, `.filter`, spreads and sampling closures. Ground queries can
+  fill the caller's hit record (`queryGroundInto`), and the spatial grid uses
+  numeric cell keys and reusable near-lists. `CarPhysicsState` vectors and
+  wheel positions are still fresh arrays every substep, because callers keep
+  them.
+- **UI** (`uiRenderer.ts`). `UiBatchBuilder` writes vertices straight into
+  float32 storage, with no per-quad arrays or spread pushes, and the renderer
+  reuses one HUD builder every frame.
+- **Scene renderer** (`sceneRenderer.ts`). Draw records, pass lists, car node
+  matrices, frustum planes and the normal and contact-shadow matrices are
+  reused from frame to frame, and car light names are parsed once.
+
+Every rewritten expression evaluates the same floating-point operations in the
+same order, so results are bit-identical. Golden tests recorded before the
+changes guard this. They hash every `CarPhysicsState` field after each step of
+two synthetic cars (a hill start, a car-to-car collision, both walls, boost,
+handbrake and reverse) and of an installed car on ENGAF, every `AiDriver`
+output and race standing in a four-car boost race, the HUD batch bytes, and
+the scene renderer's full GL call log on ENGAF. V8 versions round some `Math`
+functions differently, so each golden is recorded for Node 22 (CI) and
+Node 24.
+
+Both runs on 2026-12-02, back to back on the same machine: headless Chromium
+159.0.8154.6, renderer `ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device
+(Subzero) (0x0000C0DE)), SwiftShader driver)` (software GL), a 1280×720
+viewport and a 1280×681 canvas, 120 warm-up frames, then 306–313 sampled
+frames, all in the `RACING` phase, with no errors. "Before" is the engine at
+the base commit with only the benchmark change, built into a second site.
+MB here is 10⁶ bytes. **Timings are SwiftShader CPU rasterisation, not GPU
+numbers.**
+
+| Track | Allocated per frame | GCs (minor + major) | GC time | updateMs p50 / p95 | renderMs p50 / p95 |
+|---|---|---|---|---|---|
+| ENGAF | 3.62 → 0.83 MB (**−77%**) | 36 (35 + 1) → 10 (9 + 1) | 87.2 → 32.2 ms | 6.4 / 10.3 → 4.2 / 7.3 | 63.5 / 73.2 → 73.1 / 83.3 |
+| DTOWN1F | 3.99 → 0.91 MB (**−77%**) | 39 (38 + 1) → 11 (10 + 1) | 87.5 → 31.2 ms | 8.5 / 12.2 → 4.9 / 6.4 | 83.5 / 93.4 → 88.7 / 105.3 |
+| TMONZA | 3.70 → 0.86 MB (**−77%**) | 36 (35 + 1) → 11 (10 + 1) | 104.3 → 39.9 ms | 11.1 / 16.9 → 7.1 / 10.2 | 117.6 / 132.5 → 118.9 / 127.0 |
+| ICEAF | 3.65 → 0.84 MB (**−77%**) | 36 (35 + 1) → 9 (8 + 1) | 78.9 → 35.3 ms | 7.8 / 11.9 → 4.9 / 8.7 | 65.9 / 73.0 → 68.2 / 75.6 |
+| Mean | 3.74 → 0.86 MB (**−77%**) | 36.75 → 10.25 | 89.5 → 34.7 ms | | |
+
+An earlier pair of runs in the same session, about 25 minutes apart, gave the
+same −77% on every track.
+
+`updateMs` falls by 27–42% at p50 across both pairs. `renderMs` rose by 1–18%
+at p50 in both pairs. Under SwiftShader the render call also waits for the
+software rasteriser, so time saved in the update likely moves into that wait.
+`frameMs` p50 moved by up to 10 ms between two runs of the same build, and by no
+more than that between builds. The renderer's
+own JavaScript did not get slower: on a stand-in GL that does nothing, one
+`renderScene` of ENGAF with six FORDGTs took a median 418–459 µs before and
+364–372 µs after, in three of four alternating runs of each build. In the
+fourth, each build ran about twice as slow.
+
+The draw counts did not change beyond the AI cars' run-to-run variance:
+
+| Track | Draw calls p50 (max) | Triangles p50 | Program switches p50 | Buffer uploads p50 / bytes p50 |
+|---|---|---|---|---|
+| ENGAF | 126 (136) → 123 (137) | 29,747 → 30,717 | 6 → 6 | 1 / 30,336 → 1 / 30,336 |
+| DTOWN1F | 581 (590) → 557 (573) | 63,618 → 60,098 | 16 → 13 | 1 / 29,760 → 1 / 29,760 |
+| TMONZA | 369 (369) → 369 (369) | 123,341 → 123,341 | 8 → 8 | 1 / 29,952 → 1 / 29,952 |
+| ICEAF | 318 (344) → 317 (344) | 80,661 → 80,661 | 14 → 14 | 1 / 32,064 → 1 / 32,064 |
+
+The remaining top sites are `collect`, `tyreForce`, `normalizeInto`,
+`transformDirection` and `wheelContact`, at about 40–110 KB per frame each.
+What they still allocate was not traced further. A likely source is heap
+numbers: V8 boxes a double when it passes one to a call it did not inline.

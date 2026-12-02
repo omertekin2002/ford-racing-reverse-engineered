@@ -17,61 +17,7 @@ pub const SLOT_HEADER_BYTES: usize = 88;
 /// A primary texture selector of `0xffff` means the part has no primary texture, and no `uv0` stream.
 const NO_TEXTURE: u16 = 0xffff;
 
-macro_rules! le_array {
-    ($(#[$doc:meta])* $name:ident, $word:ty, $size:literal) => {
-        $(#[$doc])*
-        #[derive(Clone, Copy, PartialEq, Eq, Default)]
-        pub struct $name<'a>(&'a [u8]);
-
-        impl<'a> $name<'a> {
-            /// The little-endian bytes, `len() * size_of::<word>()` of them.
-            pub fn as_bytes(self) -> &'a [u8] {
-                self.0
-            }
-
-            pub fn len(self) -> usize {
-                self.0.len() / $size
-            }
-
-            pub fn is_empty(self) -> bool {
-                self.0.is_empty()
-            }
-
-            pub fn get(self, index: usize) -> Option<$word> {
-                let start = index.checked_mul($size)?;
-                let word = self.0.get(start..)?.first_chunk::<$size>()?;
-                Some(<$word>::from_le_bytes(*word))
-            }
-
-            pub fn iter(self) -> impl ExactSizeIterator<Item = $word> + 'a {
-                self.0.as_chunks::<$size>().0.iter().map(|word| <$word>::from_le_bytes(*word))
-            }
-
-            pub fn to_vec(self) -> Vec<$word> {
-                self.iter().collect()
-            }
-        }
-
-        impl fmt::Debug for $name<'_> {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.debug_list().entries(self.iter()).finish()
-            }
-        }
-    };
-}
-
-le_array!(
-    /// Little-endian `u16`s borrowed from the input, like a `Uint16Array` view of it.
-    U16s,
-    u16,
-    2
-);
-le_array!(
-    /// Little-endian `u32`s borrowed from the input, like a `Uint32Array` view of it.
-    U32s,
-    u32,
-    4
-);
+pub use crate::le::{U16s, U32s};
 
 /// One part of a mesh slot, as described in `3dobjs.XBX`. Like TypeScript's `MeshPart`.
 #[derive(Clone, Debug, PartialEq)]

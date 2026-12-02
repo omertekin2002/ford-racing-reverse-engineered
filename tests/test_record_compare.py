@@ -9,11 +9,13 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import brake_dossier
 from dossier_common import NOTICE_LINKS, rights_notice
 import record_compare
 import record_dossier
-from text_database import (DATABASES, ENGINE_FIELD_COUNTS, ENGINE_FIELD_STORES, GEARBOX_FIELD_STORES, REPO_ROOT,
-                           RESOLVED_TYRE_TABLES, TYRE_SCALAR_STORES, ZERO_FILLED, effective_engine_fields,
+from text_database import (BRAKE_FIELD_STORES, DATABASES, ENGINE_FIELD_COUNTS, ENGINE_FIELD_STORES,
+                           GEARBOX_FIELD_STORES, REPO_ROOT, RESOLVED_TYRE_TABLES, TYRE_SCALAR_STORES, ZERO_FILLED,
+                           effective_brake_fields, effective_engine_fields,
                            effective_scalars, engine_field_counts, load_known_tags, read_database,
                            resolve_tyre_tables, scalar_counts, table_sources, tyre_table_provenance,
                            untagged_inherit_consequences)
@@ -161,6 +163,38 @@ COMPARE_TYRES = """// Tyres for the compare page
 :END
 """
 TYRE_NAMES = ["ROOT", "OFFROAD", "CHILD"]
+# Brakes for the compare page. 5.0 and 5, 0000.0 and 0.0, 500.00 and 500, 6000.00 and 6000.0 are one number written two
+# ways; TRACK declares its tags out of payload order, so the columns cannot follow the file's order.
+COMPARE_BRAKES = """// Brakes for the compare page
+:TYPE ROAD
+:BRAKE_SPEED 5.0
+:BRAKE_RADIUS 0.24 0.24
+:BRAKE_MAX_FORCE 400.00 6000.00
+:ADDITIONAL_BRAKING 11000.0
+
+:TYPE TRACK
+:ADDITIONAL_BRAKING 0000.0
+:BRAKE_MAX_FORCE 500.00 6000.0
+:BRAKE_RADIUS 0.22 0.3000
+:BRAKE_SPEED 5
+
+:TYPE TRACK_STRONG
+:BRAKE_SPEED 5.0
+:BRAKE_RADIUS 0.22 0.22
+:BRAKE_MAX_FORCE 500 7000.00
+:ADDITIONAL_BRAKING 0.0
+:END
+"""
+BRAKE_NAMES = ["ROAD", "TRACK", "TRACK_STRONG"]
+# The six stored payload offsets, in order, with the tag and the value's position each holds.
+BRAKE_COLUMNS = [("BRAKE_SPEED", "0x14", "one value"), ("BRAKE_RADIUS", "0x1c", "1st of 2"),
+                 ("BRAKE_RADIUS", "0x20", "2nd of 2"), ("BRAKE_MAX_FORCE", "0x28", "1st of 2"),
+                 ("BRAKE_MAX_FORCE", "0x2c", "2nd of 2"), ("ADDITIONAL_BRAKING", "0x30", "one value")]
+# Each brake's values as written, in payload offset order, and the line each is on.
+BRAKE_WRITTEN = {"ROAD": ["5.0", "0.24", "0.24", "400.00", "6000.00", "11000.0"],
+                 "TRACK": ["5", "0.22", "0.3000", "500.00", "6000.0", "0000.0"],
+                 "TRACK_STRONG": ["5.0", "0.22", "0.22", "500", "7000.00", "0.0"]}
+BRAKE_LINES = {"ROAD": [3, 4, 4, 5, 5, 6], "TRACK": [12, 11, 11, 10, 10, 9], "TRACK_STRONG": [15, 16, 16, 17, 17, 18]}
 NAMES = ["ROAD", "TRACK", "RALLY"]
 # Each gearbox's declarations as written, in offset order, and the line each is on.
 WRITTEN = {"ROAD": ["0.2", "2000", "0.0", "0.5", "MANUAL", "TORSON", "FRONT_WHEELS", "1", "0"],
@@ -201,6 +235,13 @@ def write_engines(game, text=COMPARE_ENGINES):
     return with_engine_fields(read_database(game, DATABASES["engines"], KNOWN_TAGS))
 
 
+def write_brakes(game, text=COMPARE_BRAKES):
+    """Write BRAKDATA.DAT under game and return brakes.json as text_database.py writes it."""
+    write_database(game, "brakes", text)
+    database = read_database(game, DATABASES["brakes"], KNOWN_TAGS)
+    return {**database, "effective_fields": effective_brake_fields(database["records"])}
+
+
 def with_tyre_fields(database):
     """tyres.json with the resolved tables, provenance and effective scalars text_database.py adds."""
     records = database["records"]
@@ -237,30 +278,38 @@ class CompareTestCase(unittest.TestCase):
         """Write TYREDATA.DAT under the game directory and return tyres.json as text_database.py writes it."""
         return write_tyres(self.game, text)
 
-    def build(self, database=None, engines=None, engine_counts=None, tyres=None, tyre_counts=None):
+    def brakes(self, text=COMPARE_BRAKES):
+        """Write BRAKDATA.DAT under the game directory and return brakes.json as text_database.py writes it."""
+        return write_brakes(self.game, text)
+
+    def build(self, database=None, engines=None, engine_counts=None, tyres=None, tyre_counts=None, brakes=None):
         database = self.database() if database is None else database
         engines = self.engines() if engines is None else engines
         tyres = self.tyres() if tyres is None else tyres
+        brakes = self.brakes() if brakes is None else brakes
         path, engines_path = self.root / "gearboxes.json", self.root / "engines.json"
         tyres_path, status = self.root / "tyres.json", self.root / "status.json"
+        brakes_path = self.root / "brakes.json"
         path.write_text(json.dumps(database), encoding="utf-8")
         engines_path.write_text(json.dumps(engines), encoding="utf-8")
         tyres_path.write_text(json.dumps(tyres), encoding="utf-8")
+        brakes_path.write_text(json.dumps(brakes), encoding="utf-8")
         status.write_text(json.dumps(STATUS), encoding="utf-8")
-        counts = record_compare.build(path, engines_path, tyres_path, self.game, self.pe, self.output,
+        counts = record_compare.build(path, engines_path, tyres_path, brakes_path, self.game, self.pe, self.output,
                                       revision="0123abcd", engine_counts=engine_counts, tyre_counts=tyre_counts,
                                       status_path=status)
         self.assertEqual(counts, {"compared_gearboxes": len(database["records"]),
                                   "compared_engines": len(engines["records"]),
-                                  "compared_tyres": len(tyres["records"])})
+                                  "compared_tyres": len(tyres["records"]),
+                                  "compared_brakes": len(brakes["records"])})
         return self.output.read_text(encoding="utf-8")
 
     def reject(self, fragment, text=None, database=None, engines=None, engine_counts=None, tyres=None,
-               tyre_counts=None):
+               tyre_counts=None, brakes=None):
         if database is None:
             database = self.database(text)
         with self.assertRaises(ValueError) as caught:
-            self.build(database, engines, engine_counts, tyres, tyre_counts)
+            self.build(database, engines, engine_counts, tyres, tyre_counts, brakes)
         self.assertIn(fragment, str(caught.exception))
         self.assertFalse(self.output.exists())
 
@@ -380,12 +429,14 @@ class PageTests(CompareTestCase):
         for text in (f'SHA-256 <code>{PE["sha256"]}</code>', f'SHA-256 <code>{database["sha256"]}</code>',
                      "<dt>Producer revision</dt><dd><code>0123abcd</code> (<code>scripts/record_compare.py</code>)",
                      "<dt>Compared</dt><dd>3 gearboxes, 9 fields each; 6 engines, 20 fields each; 3 tyres, 9 scalar "
-                     "fields and 5 tables each</dd>", "claims no units",
+                     "fields and 5 tables each; 3 brakes, 6 stored values each</dd>", "claims no units",
+                     "<dt>Brake database</dt><dd><code>DATA/ASCII/CARS/BRAKDATA.DAT</code> SHA-256 <code>"
+                     f'{self.brakes()["sha256"]}</code></dd>',
                      "<dt>Tyre database</dt><dd><code>DATA/ASCII/CARS/TYREDATA.DAT</code> SHA-256 <code>"
                      f'{self.tyres()["sha256"]}</code></dd>',
-                     "Gearboxes, engines and tyres are compared.</p>",
+                     "Gearboxes, engines, tyres and brakes are compared.</p>",
                      '<p>Jump to: <a href="#gearboxes">Gearboxes</a> | <a href="#engines">Engines</a> | '
-                     '<a href="#tyres">Tyres</a></p>',
+                     '<a href="#tyres">Tyres</a> | <a href="#brakes">Brakes</a></p>',
                      "stores that integer's low byte; this page does not compute it",
                      "No demo gearbox declares <code>:INHERIT_TYPE</code>", "nothing is inherited"):
             self.assertIn(text, page)
@@ -399,8 +450,9 @@ class PageTests(CompareTestCase):
         self.assertNotIn("<script", page.lower())
         self.assertNotRegex(page.replace(rights_notice(), ""), r"https?://")
         self.assertEqual({href for href in Links(page).hrefs
-                          if not href.startswith(("#", "gearboxes.html#", "engines.html#", "tyres.html#"))},
-                         {"cars.html", "engines.html", "gearboxes.html", "tyres.html", "pcg.html", "routines.html", "questions.html",
+                          if not href.startswith(("#", "gearboxes.html#", "engines.html#", "tyres.html#",
+                                                  "brakes.html#"))},
+                         {"cars.html", "engines.html", "gearboxes.html", "tyres.html", "brakes.html", "pcg.html", "routines.html", "questions.html",
                           "questions.html#indigo", *NOTICE_LINKS,
                           *(f"routines.html#{label}" for label in TYRE_ACCESSOR_LABELS.values())})
 
@@ -1078,6 +1130,196 @@ class TyreRefusalTests(CompareTestCase):
         self.reject_tyres("TYRE_SCALAR_COUNTS: ROAD_MAGIC_GRIP_NUMBER", tyres=tyres, tyre_counts=record_compare.TYRE_COUNTS)
 
 
+# TRACK inherits ROAD, which no demo brake does.
+INHERITING_BRAKES = COMPARE_BRAKES.replace(":TYPE TRACK\n", ":TYPE TRACK\n:INHERIT_TYPE ROAD\n")
+
+
+def brake_matrix_of(page):
+    start = page.index('<table class="matrix brakes">')
+    return page[start:page.index("</table>", start)]
+
+
+def brake_differences_of(page):
+    start = page.index('<h3 id="brake-differences">')
+    return page[start:page.index("</table>", start)]
+
+
+class BrakeMatrixTests(CompareTestCase):
+    def test_one_row_per_brake_in_file_order(self):
+        rows = re.findall(r'<tr id="compare-brake-(\w+)"><td><a href="brakes\.html#brake-(\w+)">(\w+)</a></td>',
+                          brake_matrix_of(self.build()))
+        self.assertEqual(rows, [(name, name, name) for name in BRAKE_NAMES])
+
+    def test_one_column_per_stored_offset_in_payload_order(self):
+        header = brake_matrix_of(self.build()).split("</tr>")[0]
+        columns = re.findall(r'<th><a href="brakes\.html#brake-store-(\w+)"><code>(\w+)</code></a><br>'
+                             r'<small>([^<]+)<br><code>\+ (0x[0-9a-f]+)</code>, (\w+)<br>float</small></th>', header)
+        self.assertEqual([(tag, offset, position) for tag, _, position, offset, _ in columns], BRAKE_COLUMNS)
+        self.assertEqual([tag for tag, *_ in columns], [tag for _, tag, *_ in columns])
+        self.assertEqual([offset for *_, offset, _ in columns], ["0x14", "0x1c", "0x20", "0x28", "0x2c", "0x30"])
+        self.assertEqual(len(columns), sum(len(entry["offsets"]) for entry in BRAKE_FIELD_STORES.values()))
+        for tag, _, _, offset, width in columns:
+            with self.subTest(tag=tag, offset=offset):
+                self.assertEqual(width, BRAKE_FIELD_STORES[tag]["offsets"][offset]["width"])
+
+    def test_cells_show_the_value_as_written_and_link_its_declaration_row(self):
+        page = brake_matrix_of(self.build())
+        for name in BRAKE_NAMES:
+            with self.subTest(name=name):
+                row = page[page.index(f'<tr id="compare-brake-{name}">'):]
+                row = row[:row.index("</tr>")]
+                cells = re.findall(r'<td class="num"><a href="brakes\.html#brake-(\w+)-line-(\d+)" '
+                                   r'title="(\w+) line (\d+)">([^<]+)</a></td>', row)
+                self.assertEqual([(owner, int(line), title, int(title_line), written)
+                                  for owner, line, title, title_line, written in cells],
+                                 [(name, line, name, line, written)
+                                  for line, written in zip(BRAKE_LINES[name], BRAKE_WRITTEN[name], strict=True)])
+
+    def test_every_brake_page_link_names_an_id_on_the_brake_page(self):
+        brakes = self.brakes()
+        page = self.build(brakes=brakes)
+        brakes_path = self.root / "brakes.json"
+        brake_dossier.build(brakes_path, self.pe, self.output.parent / brake_dossier.PAGE, revision="0123abcd")
+        ids = set(Links((self.output.parent / brake_dossier.PAGE).read_text(encoding="utf-8")).ids)
+        links = Links(page)
+        fragments = [href.removeprefix("brakes.html#") for href in links.hrefs if href.startswith("brakes.html#")]
+        columns = len(BRAKE_COLUMNS)
+        self.assertEqual(len(fragments), len(BRAKE_NAMES) * (1 + columns) + columns)
+        self.assertEqual([fragment for fragment in fragments if fragment not in ids], [])
+        self.assertEqual(sum("-line-" in fragment for fragment in fragments), len(BRAKE_NAMES) * columns)
+        self.assertEqual(sum(fragment.startswith("brake-store-") for fragment in fragments), columns)
+        self.assertEqual([href for href in links.hrefs if href.startswith("#") and href[1:] not in links.ids], [])
+        self.assertEqual(len(links.ids), len(set(links.ids)))
+
+    def test_section_follows_tyres_and_sits_in_a_scrolling_wrapper(self):
+        page = self.build()
+        self.assertLess(page.index('<h2 id="tyres">'), page.index('<h2 id="brakes">'))
+        self.assertIn('<div class="wide"><table class="matrix brakes">', page)
+        brakes = page[page.index('<h2 id="brakes">'):]
+        for text in ("claims no units, no physics, no brake balance and no front or rear reading",
+                     "No brake here declares <code>:INHERIT_TYPE</code>"):
+            self.assertIn(text, brakes)
+
+    def test_other_sections_are_unchanged_by_the_brakes(self):
+        # Two different BRAKDATA.DAT files change only the shared header and the brake section.
+        first = self.build()
+        other = COMPARE_BRAKES.replace(":TYPE TRACK_STRONG", ":TYPE SPARE").replace("0.3000", "0.31")
+        second = self.build(brakes=self.brakes(other))
+        start, end = first.index('<h2 id="gearboxes">'), first.index('<h2 id="brakes">')
+        self.assertEqual(second[second.index('<h2 id="gearboxes">'):second.index('<h2 id="brakes">')],
+                         first[start:end])
+        self.assertNotEqual(second[end:], first[end:])
+
+
+class BrakeDifferencesTests(CompareTestCase):
+    def test_values_group_by_number_with_each_spelling(self):
+        brakes = record_compare.check_brakes(self.brakes(), (self.game / DATABASES["brakes"]).read_bytes())
+        groups = record_compare.brake_differences(brakes)
+        self.assertEqual(list(groups), [offset for _, offset, _ in BRAKE_COLUMNS])
+        shown = {offset: [(group["forms"], group["brakes"]) for group in value] for offset, value in groups.items()}
+        self.assertEqual(shown["0x14"], [(["5.0", "5"], BRAKE_NAMES)])
+        self.assertEqual(shown["0x1c"], [(["0.22"], ["TRACK", "TRACK_STRONG"]), (["0.24"], ["ROAD"])])
+        self.assertEqual(shown["0x20"], [(["0.22"], ["TRACK_STRONG"]), (["0.24"], ["ROAD"]), (["0.3000"], ["TRACK"])])
+        self.assertEqual(shown["0x28"], [(["400.00"], ["ROAD"]), (["500.00", "500"], ["TRACK", "TRACK_STRONG"])])
+        self.assertEqual(shown["0x2c"], [(["6000.00", "6000.0"], ["ROAD", "TRACK"]), (["7000.00"], ["TRACK_STRONG"])])
+        self.assertEqual(shown["0x30"], [(["0000.0", "0.0"], ["TRACK", "TRACK_STRONG"]), (["11000.0"], ["ROAD"])])
+
+    def test_table_has_one_row_per_stored_value(self):
+        table = brake_differences_of(self.build())
+        rows = re.findall(r'<tr id="differs-brake-(\w+)-(0x[0-9a-f]+)"><td><code>[\w<>]+</code><br><small>([^,]+), '
+                          r'<code>\+ (0x[0-9a-f]+)</code></small></td><td>(\d+), by number</td><td>(.*?)</td></tr>',
+                          table)
+        self.assertEqual([(tag, offset, position) for tag, offset, position, *_ in rows], BRAKE_COLUMNS)
+        self.assertEqual([offset for _, offset, _, shown, *_ in rows], [shown for _, _, _, shown, *_ in rows])
+        self.assertEqual([int(count) for *_, count, _ in rows], [1, 2, 3, 2, 2, 2])
+        values = {offset: shown for _, offset, *_, shown in rows}
+        self.assertEqual(values["0x14"], '<span class="label">same in all 3</span>: <code>5.0</code>, <code>5</code>')
+        self.assertEqual(sum("same in all" in shown for shown in values.values()), 1)
+        self.assertIn('<li><code>0000.0</code>, <code>0.0</code> (2): <a href="#compare-brake-TRACK">TRACK</a>, '
+                      '<a href="#compare-brake-TRACK_STRONG">TRACK_STRONG</a></li>', values["0x30"])
+        self.assertIn('<li><code>0.3000</code> (1): <a href="#compare-brake-TRACK">TRACK</a></li>', values["0x20"])
+
+
+class BrakeRefusalTests(CompareTestCase):
+    def reject_brakes(self, fragment, brakes):
+        self.reject(fragment, database=self.database(), brakes=brakes)
+
+    def tampered(self, name, change):
+        """brakes.json with `change` applied to brake `name`'s record."""
+        brakes = self.brakes()
+        change(next(record for record in brakes["records"] if record["type"] == name))
+        return brakes
+
+    def test_inherit_type(self):
+        self.reject_brakes("brake 'TRACK' (line 8) declares :INHERIT_TYPE on line 9; brake inheritance is not "
+                           "resolved on this page", self.brakes(INHERITING_BRAKES))
+
+    def test_untagged_line(self):
+        def change(record):
+            record["untagged"] = [{"line": 7, "tokens": ["BRAKE_SPEED", "6.0"]}]
+        self.reject_brakes("brake 'ROAD' (line 2) has untagged lines (7)", self.tampered("ROAD", change))
+
+    def test_missing_tag(self):
+        self.reject_brakes("brake 'TRACK' (line 8) does not declare BRAKE_SPEED",
+                           self.brakes(COMPARE_BRAKES.replace(":BRAKE_SPEED 5\n", "")))
+
+    def test_unmapped_tag(self):
+        def change(record):
+            record["fields"]["CAPACITY"] = {"line": 7, "values": [1.5], "rows": []}
+        self.reject_brakes("brake 'ROAD' (line 2) declares tags with no byte-checked store: CAPACITY",
+                           self.tampered("ROAD", change))
+
+    def test_wrong_value_count(self):
+        def one(record):
+            record["fields"]["BRAKE_RADIUS"]["values"] = [0.24]
+        self.reject_brakes("brake 'ROAD' (line 2): :BRAKE_RADIUS on line 4 is not 2 inline values",
+                           self.tampered("ROAD", one))
+
+        def two(record):
+            record["fields"]["BRAKE_SPEED"]["values"] = [5.0, 5.0]
+        self.reject_brakes("brake 'ROAD' (line 2): :BRAKE_SPEED on line 3 is not 1 inline value,",
+                           self.tampered("ROAD", two))
+
+    def test_rows(self):
+        def change(record):
+            record["fields"]["BRAKE_RADIUS"]["rows"] = [[0.1, 0.2]]
+        self.reject_brakes("brake 'ROAD' (line 2): :BRAKE_RADIUS on line 4 is not 2 inline values",
+                           self.tampered("ROAD", change))
+
+    def test_value_that_is_not_a_number(self):
+        def change(record):
+            record["fields"]["BRAKE_MAX_FORCE"]["values"] = [400.0, "FAST"]
+        self.reject_brakes("brake 'ROAD' (line 2): :BRAKE_MAX_FORCE on line 5 is read as a float, but 'FAST' is not a "
+                           "number", self.tampered("ROAD", change))
+
+    def test_brakdata_that_does_not_match_brakes_json(self):
+        brakes = self.brakes()
+        write_brakes(self.game, COMPARE_BRAKES.replace("0.3000", "0.3"))
+        self.reject_brakes("DATA/ASCII/CARS/BRAKDATA.DAT does not match brakes.json's SHA-256", brakes)
+
+    def test_written_token_that_disagrees_with_the_json(self):
+        def second(record):
+            record["fields"]["BRAKE_RADIUS"]["values"] = [0.22, 0.25]
+        self.reject_brakes("brake 'TRACK' (line 8): line 11 of DATA/ASCII/CARS/BRAKDATA.DAT declares '0.3000', but "
+                           "brakes.json holds 0.25", self.tampered("TRACK", second))
+
+        def kind(record):
+            record["fields"]["BRAKE_SPEED"]["values"] = [5.0]
+        self.reject_brakes("declares '5', but brakes.json holds 5.0", self.tampered("TRACK", kind))
+
+        def line(record):
+            record["fields"]["BRAKE_SPEED"]["line"] = 13
+        self.reject_brakes("brake 'TRACK' (line 8): line 13 of DATA/ASCII/CARS/BRAKDATA.DAT is not ':BRAKE_SPEED' and 1 "
+                           "value", self.tampered("TRACK", line))
+
+    def test_missing_brakdata(self):
+        brakes = self.brakes()
+        (self.game / DATABASES["brakes"]).unlink()
+        with self.assertRaisesRegex(ValueError, "BRAKDATA.DAT not found under"):
+            self.build(brakes=brakes)
+        self.assertFalse(self.output.exists())
+
+
 class DemoManifestTests(unittest.TestCase):
     """analysis/demo-file-manifest.json is the 2004 demo's, restored byte for byte; Shuffle's lives beside it."""
 
@@ -1128,9 +1370,11 @@ class ScriptTests(unittest.TestCase):
             engines.write_text(json.dumps(write_engines(game)), encoding="utf-8")
             tyres = root / "tyres.json"
             tyres.write_text(json.dumps(write_tyres(game)), encoding="utf-8")
+            brakes = root / "brakes.json"
+            brakes.write_text(json.dumps(write_brakes(game)), encoding="utf-8")
             output = root / "compare.html"
-            inputs = ("--gearboxes", str(gearboxes), "--engines", str(engines), "--tyres", str(tyres), "--game",
-                      str(game))
+            inputs = ("--gearboxes", str(gearboxes), "--engines", str(engines), "--tyres", str(tyres), "--brakes",
+                      str(brakes), "--game", str(game))
             result = self.run_script(*inputs, "--output", str(output))
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("record_compare.py: gearbox 'TRACK' (line 13) does not declare DIFF_TYPE", result.stderr)
@@ -1140,7 +1384,7 @@ class ScriptTests(unittest.TestCase):
             gearboxes.write_text(json.dumps(read_database(game, DATABASES["gearboxes"], KNOWN_TAGS)), encoding="utf-8")
             result = self.run_script(*inputs, "--output", str(output))
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("Compared 3 gearboxes, 6 engines and 3 tyres field by field", result.stdout)
+            self.assertIn("Compared 3 gearboxes, 6 engines, 3 tyres and 3 brakes field by field", result.stdout)
             self.assertTrue(output.is_file())
             output.unlink()
             # An engine refusal exits the same way.
@@ -1162,6 +1406,14 @@ class ScriptTests(unittest.TestCase):
                           result.stderr)
             self.assertNotIn("Traceback", result.stderr)
             self.assertFalse(output.exists())
+            # And a brake refusal.
+            tyres.write_text(json.dumps(write_tyres(game)), encoding="utf-8")
+            brakes.write_text(json.dumps(write_brakes(game, INHERITING_BRAKES)), encoding="utf-8")
+            result = self.run_script(*inputs, "--output", str(output))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("record_compare.py: brake 'TRACK' (line 8) declares :INHERIT_TYPE on line 9", result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertFalse(output.exists())
 
     def test_help_documents_flags_and_defaults(self):
         result = self.run_script("--help")
@@ -1170,6 +1422,7 @@ class ScriptTests(unittest.TestCase):
         self.assertRegex(text, r"--game .*default: [^)]*inputs/extracted/Program_Executable_Files\)")
         self.assertRegex(text, r"--engines .*default: [^)]*engines\.json\)")
         self.assertRegex(text, r"--tyres .*default: [^)]*tyres\.json\)")
+        self.assertRegex(text, r"--brakes .*default: [^)]*brakes\.json\)")
         self.assertRegex(text, r"--status .*default: [^)]*analysis/annotated/status\.json\)")
         self.assertRegex(text, r"--output .*default: [^)]*artifacts/dossier/compare\.html\)")
 

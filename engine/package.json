@@ -7,7 +7,8 @@
     "typecheck": "tsc --noEmit",
     "build": "esbuild src/main.ts --bundle --format=esm --target=es2022 --sourcemap --outfile=dist/fr3-engine.js",
     "test": "tsx --test tests/*.test.ts",
-    "bench": "node scripts/bench.mjs"
+    "bench": "node scripts/bench.mjs",
+    "race-sweep": "tsx scripts/race-sweep.ts"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

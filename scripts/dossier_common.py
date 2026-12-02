@@ -1,13 +1,13 @@
 """HTML and input helpers shared by the offline dossier generators.
 
-scripts/car_page.py, scripts/tyre_dossier.py, scripts/record_dossier.py, scripts/record_compare.py,
-scripts/pcg_catalogue.py, scripts/routine_index.py and scripts/open_questions.py write static pages
+scripts/car_page.py, scripts/tyre_dossier.py, scripts/record_dossier.py, scripts/brake_dossier.py,
+scripts/record_compare.py, scripts/pcg_catalogue.py, scripts/routine_index.py and scripts/open_questions.py write static pages
 with inline CSS, no JavaScript and no external resources other than the two links in
 the rights-holder notice. Every piece of input text goes through e() before it reaches
 the page. scripts/build_research.py writes all of them, plus the entrance page, into
 one directory.
 
-The car, tyre, engine and gearbox pages link the routines and byte-checked sites they cite
+The car, tyre, engine, gearbox and brake pages link the routines and byte-checked sites they cite
 to their sections on the sibling routines page with routine_link() and site_link().
 They look each routine's label up in analysis/annotated/status.json by entry VA with
 routine_labels() and routine_label(), which refuse a routine that is missing or
@@ -44,7 +44,7 @@ summary { cursor: pointer; }
 # "Explore findings" entrance that scripts/build_research.py writes.
 INDEX_PAGE = "index.html"
 PAGES = ((INDEX_PAGE, "Explore findings"), ("cars.html", "Cars"), ("engines.html", "Engines"), ("gearboxes.html", "Gearboxes"),
-         ("compare.html", "Compare records"), ("tyres.html", "Tyres"), ("pcg.html", "PCG catalogue"), ("routines.html", "Routines"),
+         ("compare.html", "Compare records"), ("tyres.html", "Tyres"), ("brakes.html", "Brakes"), ("pcg.html", "PCG catalogue"), ("routines.html", "Routines"),
          ("questions.html", "Open questions"))
 # The open questions that scripts/open_questions.py writes up, and what each one is about. The engine, tyre and PCG
 # pages link their unresolved label for each case to its anchor on QUESTIONS_PAGE; open_questions.py refuses to
@@ -55,7 +55,7 @@ INDIGO_RECORD = "INDIGO"
 INDIGO_TOKENS = ("INHERIT_TYPE", "DEFAULT_TRACK")
 PCG_QUESTION_ENTRIES = ("_loadbar", "_loadbr2")
 PCG_QUESTION_EXTRA = 1024
-# The cars page (scripts/car_page.py). The engine, gearbox and tyre pages and the Compare records page link the cars
+# The cars page (scripts/car_page.py). The engine, gearbox, tyre and brake pages and the Compare records page link the cars
 # that name each record to their sections there (car-<name>) and to the car loader's row for the tag (car-store-<TAG>).
 CARS_PAGE = "cars.html"
 USED_BY = "used-by"
@@ -238,12 +238,13 @@ def line_anchor(prefix, name, line):
     return anchor(prefix, name, f"line-{line}")
 
 
-def declarations(record, prefix, inherit_note="", untagged_note=UNTAGGED_NOTE, row_ids=False):
+def declarations(record, prefix, inherit_note="", untagged_note=UNTAGGED_NOTE, row_ids=False, written=None):
     """Return the record's fields, :SOUND_INFO entries and untagged lines as table rows, in line order.
 
     :INHERIT_TYPE links to the parent's `prefix` anchor, followed by inherit_note. Untagged lines are
     shown verbatim followed by untagged_note, or by untagged_note(record, item) when it is callable. Both notes are
-    HTML, not escaped here. row_ids=True gives each row the id line_anchor(prefix, record name, line).
+    HTML, not escaped here. row_ids=True gives each row the id line_anchor(prefix, record name, line). written, when
+    given, maps line numbers to exact source value tokens so formatting like `0000.0` or `0.3000` is preserved.
     """
     items = []
     for tag, field in record["fields"].items():
@@ -252,7 +253,8 @@ def declarations(record, prefix, inherit_note="", untagged_note=UNTAGGED_NOTE, r
         elif field["rows"]:
             shown = f'{len(field["rows"])} rows &times; {len(field["rows"][0])} columns' + rows_table(field["rows"])
         else:
-            shown = f'<span class="num">{e(" ".join(map(str, field["values"])))}</span>'
+            tokens = written[field["line"]] if written and field["line"] in written else map(str, field["values"])
+            shown = f'<span class="num">{e(" ".join(tokens))}</span>'
         items.append((field["line"], f":{tag}", shown))
     for entry in record.get("sound_info", []):
         shown = (f'type <code>{e(entry["type"])}</code>, {e(entry["value_count"])} values, '
@@ -279,7 +281,7 @@ def car_store_anchor(tag):
 
 
 def car_tags(database):
-    """The car reference tags that name a record of `database` (engines, gearboxes, tyres), in CAR_PAGED_REFERENCES
+    """The car reference tags that name a record of `database` (engines, gearboxes, tyres, brakes), in CAR_PAGED_REFERENCES
     order: CAR_FRONT_TYRE_TYPE before CAR_BACK_TYRE_TYPE."""
     return tuple(tag for tag, entry in CAR_PAGED_REFERENCES.items() if entry["database"] == database)
 

@@ -31,13 +31,13 @@ and links that basis.
 Finally it calls car_sharing_section() with the cars.json scripts/car_page.py has accepted, its reverse index from
 text_database.car_usage() and the declarations as written in CARDATA.DAT. That section answers "Which cars share an
 engine, gearbox or tyre record?", again with nothing written by hand:
-  * per CAR_PAGED_REFERENCES tag, how many distinct records the cars name (refused unless it equals
+  * per SHARED_REFERENCES tag (the engine, gearbox and tyre references), how many distinct records the cars name (refused unless it equals
     check_car_usage()'s count), how many of those more than one car names, and how many cars name them; only a record
     a car names directly counts, never one it reaches through :INHERIT_TYPE;
   * one table per tag of the shared records, in their database file's order, each with the cars that name it in
     CARDATA.DAT order, their declaration lines and each reference's basis; the front and back tyre are kept apart, and
     a line says how many cars name the same tyre record for both, listing those that do not;
-  * one traced example, chosen by sharing_example(): the first shared record in CAR_PAGED_REFERENCES order and then
+  * one traced example, chosen by sharing_example(): the first shared record in SHARED_REFERENCES order and then
     in file order, with its first two cars' declaration lines, the loader's car-store-<TAG> row and the byte-checked
     handler sites, each linked to its anchor on cars.html, routines.html or the record's page;
   * where the comparison ends: that pair's other references and CAR_PERFORMANCE lines as written, and a statement
@@ -569,8 +569,14 @@ def engine_torque_section(engines, evidence, labels):
 CAR_SECTION_ID = "car-shared-records"
 CAR_QUESTION = "Which cars share an engine, gearbox or tyre record?"
 CAR_PERFORMANCE = "CAR_PERFORMANCE"
-# The car tags that name records of databases these pages do not parse, so the answer does not compare them.
+# The car tags that name records the answers do not compare. Their wording on the entrance page predates the brakes
+# page (BRAKDATA.DAT is parsed and shown there); a brakes answer is a later slice.
 UNPARSED_CAR_TAGS = ("CAR_BRAKE_TYPE", "CAR_BODY_TYPE", "CAR_SETUP_TYPE", "CAR_CONTROL_TYPE")
+# The car references the #car-shared-records answer compares: the engine, gearbox and tyre ones, in the car loader's
+# tag order. The brakes page shows the CAR_BRAKE_TYPE references; this answer does not compare brakes.
+SHARED_DATABASES = ("engines", "gearboxes", "tyres")
+SHARED_REFERENCES = {tag: entry for tag, entry in CAR_PAGED_REFERENCES.items() if entry["database"] in SHARED_DATABASES}
+SHARED_TAGS = tuple(tag for tag in car_page.SUMMARY_TAGS if tag in SHARED_REFERENCES)
 
 
 def car_link(name, part=None, text=None):
@@ -608,7 +614,7 @@ def tag_users(cars, usage, tag):
     Records are in their database file's order (the line that declares them) and each record's cars in CARDATA.DAT
     order. Only a record a car names directly is in the index, so a parent reached through :INHERIT_TYPE is not here.
     """
-    database = CAR_PAGED_REFERENCES[tag]["database"]
+    database = SHARED_REFERENCES[tag]["database"]
     order = {record["type"]: i for i, record in enumerate(cars["records"])}
     found = []
     for record, users in usage.get(database, {}).items():
@@ -631,14 +637,14 @@ def sharing_counts(cars, usage):
     against cars.json's references; the build refuses when they disagree.
     """
     checked = check_car_usage(usage, cars["references"])
-    # cars.json also resolves references no page shows (CAR_BRAKE_TYPE); the answer counts the paged ones.
-    checked = {tag: count for tag, count in checked.items() if tag in CAR_PAGED_REFERENCES}
+    # cars.json also resolves CAR_BRAKE_TYPE, which this answer does not compare; it counts the shared ones.
+    checked = {tag: count for tag, count in checked.items() if tag in SHARED_REFERENCES}
     counts = {}
-    for tag in CAR_PAGED_REFERENCES:
+    for tag in SHARED_REFERENCES:
         named = tag_users(cars, usage, tag)
         shared = [users for _, users in named if len(users) > 1]
         counts[tag] = (len(named), len(shared), sum(len(users) for users in shared))
-    distinct = {tag: counts[tag][0] for tag in CAR_PAGED_REFERENCES}
+    distinct = {tag: counts[tag][0] for tag in SHARED_REFERENCES}
     require(distinct == checked, f"The #{CAR_SECTION_ID} answer's distinct records per tag, {distinct}, disagree "
                                  f"with check_car_usage()'s {checked}")
     return counts
@@ -647,11 +653,11 @@ def sharing_counts(cars, usage):
 def sharing_example(cars, usage):
     """Return (tag, record, cars) for the traced example.
 
-    The record is the first, in CAR_PAGED_REFERENCES order and then in its database file's order, that more than one
+    The record is the first, in SHARED_REFERENCES order and then in its database file's order, that more than one
     car names; cars lists every car that names it through `tag`, in CARDATA.DAT order, and the example traces the
     first two. Refuses data where no record is shared.
     """
-    for tag in CAR_PAGED_REFERENCES:
+    for tag in SHARED_REFERENCES:
         for record, named in tag_users(cars, usage, tag):
             if len(named) > 1:
                 return tag, record, named
@@ -669,16 +675,16 @@ def reference_html(cars, car, tag):
 def car_counts_table(counts):
     rows = "".join(f"<tr><td>{e(car_page.TAG_TITLES[tag])} ({store_link(tag)})</td>"
                    + "".join(f'<td class="num">{e(count)}</td>' for count in counts[tag]) + "</tr>"
-                   for tag in car_page.SUMMARY_TAGS)
+                   for tag in SHARED_TAGS)
     return ("<table><tr><th>Record (tag)</th><th>Distinct records</th><th>Shared</th><th>Cars naming a shared "
             f"record</th></tr>{rows}</table>")
 
 
 def car_sharing_summary(cars, counts):
     total = len(cars["records"])
-    named = names_list(f"{counts[tag][0]} {e(tag_noun(tag, counts[tag][0]))}" for tag in car_page.SUMMARY_TAGS)
+    named = names_list(f"{counts[tag][0]} {e(tag_noun(tag, counts[tag][0]))}" for tag in SHARED_TAGS)
     shared = names_list(f"{counts[tag][1]} {e(tag_noun(tag, counts[tag][1]))} named by {plural(counts[tag][2], 'car')}"
-                        for tag in car_page.SUMMARY_TAGS)
+                        for tag in SHARED_TAGS)
     return (f"<p>The {plural(total, 'car')} in <code>{e(cars['source'])}</code> name {named}. Of those records, "
             f"{shared} are shared: more than one car names them through the same tag. Counts come from the cars' "
             "references indexed the other way round, the index the record pages' \"Used by cars\" blocks show, "
@@ -689,8 +695,8 @@ def car_sharing_summary(cars, counts):
 def shared_tables(cars, usage):
     """One table per tag of the records more than one car names, each car on its own row, or a line saying none."""
     parts = []
-    for tag in car_page.SUMMARY_TAGS:
-        database = CAR_PAGED_REFERENCES[tag]["database"]
+    for tag in SHARED_TAGS:
+        database = SHARED_REFERENCES[tag]["database"]
         shared = [(record, named) for record, named in tag_users(cars, usage, tag) if len(named) > 1]
         title = car_page.TAG_TITLES[tag]
         parts.append(f"<h3>{e(title)} records named by more than one car</h3>")
@@ -736,7 +742,7 @@ def front_back_html(cars):
 
 def store_site_vas(tag):
     """Every byte-checked site the traced example links for `tag`: its handler's path, name read, lookup and store."""
-    entry = CAR_PAGED_REFERENCES[tag]
+    entry = SHARED_REFERENCES[tag]
     path = [step.get("compare") or step["jump"] for step in entry["select"]]
     read = [entry["read"][key] for key in ("size", "buffer", "call")]
     return [int(va, 16) for va in (*path, *read, entry["lookup"]["call"], entry["store"])]
@@ -744,7 +750,7 @@ def store_site_vas(tag):
 
 def car_trace(cars, tag, record, named):
     """Return the traced example: the first two cars' declarations, the loader's handler and its sites, the record."""
-    entry = CAR_PAGED_REFERENCES[tag]
+    entry = SHARED_REFERENCES[tag]
     database = entry["database"]
     first, second = named[:2]
     path = ", ".join(f"compare {site_link(int(step['compare'], 16))}" if "compare" in step else
@@ -752,7 +758,7 @@ def car_trace(cars, tag, record, named):
                      for step in entry["select"])
     read = ", ".join(site_link(int(entry["read"][key], 16)) for key in ("size", "buffer", "call"))
     target_line = cars["references"][first][tag]["target_line"]
-    order = ", ".join(f"<code>{e(name)}</code>" for name in CAR_PAGED_REFERENCES)
+    order = ", ".join(f"<code>{e(name)}</code>" for name in SHARED_REFERENCES)
     steps = [f"<li>{car_link(first)} names it on {reference_html(cars, first, tag)}, and {car_link(second)} on "
              f"{reference_html(cars, second, tag)}, in <code>{e(cars['source'])}</code>.</li>",
              f"<li>For each, the car loader's handler for <code>{e(tag)}</code> "
@@ -786,10 +792,10 @@ def car_comparison_ends(cars, written, tag, pair):
     """Return where the comparison ends: the pair's other references and their CAR_PERFORMANCE lines as written."""
     first, second = pair
     rows = []
-    for other in car_page.SUMMARY_TAGS:
+    for other in SHARED_TAGS:
         if other == tag:
             continue
-        database = CAR_PAGED_REFERENCES[other]["database"]
+        database = SHARED_REFERENCES[other]["database"]
         cells = "".join(f"<td>{record_link(database, cars['references'][car][other]['target'])} "
                         f"({car_line_link(car, cars['references'][car][other]['line'])})</td>" for car in pair)
         rows.append(f"<tr><td>{store_link(other)}</td>{cells}</tr>")
@@ -801,7 +807,7 @@ def car_comparison_ends(cars, written, tag, pair):
                     f"<td>{performance_html(second, b)}</td></tr>")
     unparsed = names_list(f"<code>{e(name)}</code>" for name in UNPARSED_CAR_TAGS)
     return (f"<h3>Where the comparison ends</h3><p>{car_link(first)} and {car_link(second)} both name "
-            f"{record_link(CAR_PAGED_REFERENCES[tag]['database'], cars['references'][first][tag]['target'])} through "
+            f"{record_link(SHARED_REFERENCES[tag]['database'], cars['references'][first][tag]['target'])} through "
             f"<code>{e(tag)}</code>. Their other references, and their <code>:{CAR_PERFORMANCE}</code> lines as "
             "written, in file order:</p>"
             f'<table><tr><th>Tag</th><th>{e(first)}</th><th>{e(second)}</th></tr>{"".join(rows)}'

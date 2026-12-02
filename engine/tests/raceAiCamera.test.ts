@@ -8,6 +8,7 @@ import {
 } from "../src/game/aiDriver";
 import { QuickRaceSelector, RaceManager, type RaceObservation } from "../src/game/raceManager";
 import { CameraController, cameraPresetFromDefinition, type CameraView } from "../src/game/cameraController";
+import { GoldenHash, goldenFor } from "./goldenHash";
 
 function circuit(radius = 100, curveRadius = radius, width = 16): RacingLine {
   return {
@@ -103,6 +104,47 @@ test("AI picks a free passing lane and brakes when clearance is unavailable", ()
   });
   assert.ok(passing.throttle > 0.1 && passing.brake === 0, `expected passing throttle, got ${JSON.stringify(passing)}`);
   assert.ok(Math.abs(passing.steer) > 0.05, `expected steering around stopped car, got ${passing.steer}`);
+});
+
+test("AI lifts off and counter-steers when the car slides, but not when it rolls backwards", () => {
+  const line = circuit(2000);
+  const drive = (velocity?: Vec3) =>
+    new AiDriver(line, { difficulty }).update(0.5, { car: { ...baseCar, speed: 25, velocity }, track: baseTrack });
+  const gripping = drive();
+  assert.ok(gripping.throttle > 0.3, `expected throttle on a straight, got ${JSON.stringify(gripping)}`);
+  // Travelling along the nose is not a slide: identical to a car that reports no velocity.
+  assert.deepEqual(drive([0, 0, 25]), gripping);
+  // Travelling 0.35 rad off the nose (heading error sense negative): throttle off, steer toward the direction of travel.
+  const sliding = drive([25 * Math.sin(-0.35), 0, 25 * Math.cos(-0.35)]);
+  assert.equal(sliding.throttle, 0);
+  assert.ok(sliding.steer < gripping.steer - 0.3, `expected counter-steer, got ${sliding.steer} vs ${gripping.steer}`);
+  // A small slip only eases the throttle.
+  const twitch = drive([25 * Math.sin(0.2), 0, 25 * Math.cos(0.2)]);
+  assert.ok(twitch.throttle > 0 && twitch.throttle < gripping.throttle && twitch.steer > gripping.steer);
+  // Rolling backwards after a spin is not a slide to catch.
+  assert.deepEqual(drive([0, 0, -6]), gripping);
+});
+
+test("AI moves its lane across the road at no more than 1.5 m/s when it pulls out to pass", () => {
+  const line = circuit(2000);
+  const driver = new AiDriver(line, { difficulty });
+  const laneOffset = () => (driver as unknown as { laneOffset: number }).laneOffset;
+  const leader = { u: 25 / line.length, lateralOffset: 0, speed: 10 };
+  for (let step = 1; step <= 10; step++) {
+    driver.update(0.1, { car: baseCar, track: baseTrack, obstacles: [leader] });
+    approximate(Math.abs(laneOffset()), 0.15 * step, 1e-9);
+  }
+});
+
+test("AI eases its steering gain off above 38 m/s", () => {
+  const line = circuit(5000);
+  const steer = (speed: number) => new AiDriver(line, { difficulty }).update(0.1, {
+    car: { ...baseCar, speed, forward: [Math.sin(0.1), 0, Math.cos(0.1)] }, track: baseTrack,
+  }).steer;
+  const at20 = steer(20), at38 = steer(38), at76 = steer(76);
+  assert.ok(at20 < 0 && at38 < 0 && at76 < 0);
+  approximate(at38 / at20, 1, 0.05);
+  approximate(at76 / at38, 0.5, 0.05);
 });
 
 test("catchup power saturates behind and fades out ahead", () => {
@@ -394,4 +436,81 @@ test("camera adapts a synthetic authored lens and follows the vehicle rotation o
   approximate(view.fovYRad, 47 * Math.PI / 180);
   assert.equal(view.showPlayerCar, false);
   checkMatrices(view);
+});
+
+// Recorded per V8 version (see goldenHash.ts), last when the AI's lane-change rate cap, road-edge margin and
+// high-speed steering gain changed how it drives in traffic (#144).
+const AI_RACE_GOLDEN_RUN = ["80ddffd1c2b346c7", "9f2a1fb99a50a31a", "97acf2a30e7c35f3", "ae8ffe1b8f906f48", "9d9fab5cd40a5ff9", "663d516cc0097a89"];
+const AI_RACE_GOLDEN = goldenFor({ "12.4": AI_RACE_GOLDEN_RUN, "13.6": AI_RACE_GOLDEN_RUN });
+
+test("golden: four AI cars race a boost circuit around a stalled car and a pinned car bit-identically", { skip: AI_RACE_GOLDEN.skip }, () => {
+  const radius = 120;
+  const course = circuit(radius, radius, 14);
+  const entrants = ["p", "a", "b", "c"].map((id, i) => ({ id, carId: `car-${i}`, isPlayer: i === 0 }));
+  const race = new RaceManager({
+    line: course, entrants, laps: 2, mode: "RACING_BOOST", introSeconds: 0.5, countdownStepSeconds: 0.5,
+    boostChargesPerLap: 1, boostDuration: 2,
+  });
+  const cars = race.grid.map((grid, slot) => ({
+    id: grid.id, position: [...grid.position] as Vec3, heading: Math.atan2(grid.forward[0], grid.forward[2]), speed: 0,
+    driver: new AiDriver(course, {
+      difficulty, mode: "RACING_BOOST", packSlot: [-1, -0.3, 0.3, 1][slot]!, trackScales: [1, 1.05, 0.95],
+      maxSpeed: 40 + slot * 3, halfWidth: 1, halfLength: 2.2,
+    }),
+  }));
+  const progress = (position: Readonly<Vec3>) => {
+    const angle = Math.atan2(position[2], radius - position[0]);
+    return {
+      u: angle / (2 * Math.PI) - Math.floor(angle / (2 * Math.PI)),
+      lateralOffset: radius - Math.hypot(position[0] - radius, position[2]),
+    };
+  };
+  const stalled = { u: 0.3, lateralOffset: 0, speed: 0, halfWidth: 1.1, halfLength: 2.4 };
+  const dt = 1 / 60;
+  const hash = new GoldenHash();
+  const checkpoints: string[] = [];
+  let reversed = 0, boosted = 0;
+  for (let frame = 0; frame < 1200; frame++) {
+    const standings = race.standings;
+    const player = standings.find(row => row.isPlayer)!;
+    const samples = cars.map(car => ({ ...progress(car.position), speed: car.speed }));
+    const outputs = cars.map((car, i) => {
+      const standing = standings.find(row => row.id === car.id)!;
+      const pinned = i === 3 && frame >= 500 && frame < 700;
+      const output = car.driver.update(dt, {
+        car: {
+          position: car.position, forward: [Math.sin(car.heading), 0, Math.cos(car.heading)], speed: car.speed,
+          blocked: pinned, grip: 8 + i, brakingDeceleration: 9,
+        },
+        track: samples[i]!,
+        obstacles: [...samples.filter((_, j) => j !== i), stalled],
+        referenceGap: (standing.progress - player.progress) * course.length,
+        boostCharges: standing.boostCharges, boostActive: standing.boostActive,
+      });
+      if (output.boost && race.tryBoost(car.id)) boosted++;
+      if (output.driveDirection < 0) reversed++;
+      return output;
+    });
+    hash.add(outputs);
+    if (race.canMove) {
+      cars.forEach((car, i) => {
+        const output = outputs[i]!;
+        const boost = standings.find(row => row.id === car.id)!.boostActive ? 1.3 : 1;
+        car.speed += (output.driveDirection * output.throttle * 7 * output.powerMultiplier * boost
+          - output.brake * 12 * Math.sign(car.speed)) * dt;
+        if (i === 3 && frame >= 500 && frame < 700) car.speed = 0;
+        car.heading += output.steer * car.speed * dt / 6;
+        car.position[0] += Math.sin(car.heading) * car.speed * dt;
+        car.position[2] += Math.cos(car.heading) * car.speed * dt;
+      });
+    }
+    race.update(dt, cars.map(car => ({
+      id: car.id, track: progress(car.position),
+      car: { position: car.position, forward: [Math.sin(car.heading), 0, Math.cos(car.heading)], speed: Math.abs(car.speed) },
+    })));
+    hash.add(race.phase).add(race.standings);
+    if (frame % 200 === 199) checkpoints.push(hash.digest());
+  }
+  assert.ok(reversed > 0 && boosted > 0, `reversed ${reversed}, boosted ${boosted}`);
+  assert.deepEqual(checkpoints, AI_RACE_GOLDEN.golden);
 });

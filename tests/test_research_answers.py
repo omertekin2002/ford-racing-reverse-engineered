@@ -441,9 +441,17 @@ class CarSharingSelectionTests(unittest.TestCase):
     def test_counts_come_from_the_reverse_index(self):
         cars, _ = cars_json()
         counts = research_answers.sharing_counts(cars, car_usage(cars["references"]))
-        # The brake DISC, which ALPHA and BETA share, is not counted: no page shows brakes yet.
+        # The brake DISC, which ALPHA and BETA share, is not counted: the brakes page shows it, this answer does not
+        # compare brakes.
         self.assertEqual(counts, {"CAR_ENGINE_TYPE": (2, 1, 2), "CAR_FRONT_TYRE_TYPE": (3, 0, 0),
                                   "CAR_GEARBOX_TYPE": (2, 1, 2), "CAR_BACK_TYRE_TYPE": (2, 1, 2)})
+
+    def test_the_answer_compares_engines_gearboxes_and_tyres_only(self):
+        self.assertEqual(research_answers.SHARED_TAGS, ("CAR_ENGINE_TYPE", "CAR_GEARBOX_TYPE", "CAR_FRONT_TYRE_TYPE",
+                                                        "CAR_BACK_TYRE_TYPE"))
+        self.assertEqual(list(research_answers.SHARED_REFERENCES), ["CAR_ENGINE_TYPE", "CAR_FRONT_TYRE_TYPE",
+                                                                    "CAR_GEARBOX_TYPE", "CAR_BACK_TYRE_TYPE"])
+        self.assertIn("CAR_BRAKE_TYPE", car_page.SUMMARY_TAGS)
 
     def test_counts_that_disagree_with_check_car_usage_are_refused(self):
         with mock.patch.object(research_answers, "check_car_usage",

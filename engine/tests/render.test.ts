@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import type { TextureArchive, TextureRecord } from "../src/formats/dxt.js";
@@ -26,7 +26,12 @@ import {
   type HudAtlas, type HudDrawOp, type HudModelInput, type HudRgba,
 } from "../src/ui/hudModel.js";
 import { NodeVfs } from "../src/vfs/nodeVfs.js";
-import { identity, lookAtLH, mat3NormalFromMat4, perspectiveLH, transformPoint, type Mat4 } from "../src/math/mat4.js";
+import {
+  identity, lookAtLH, mat3NormalFromMat4, mat4FromQuatTranslation, perspectiveLH, quatFromAxisAngle, transformPoint,
+  type Mat4, type Vec3,
+} from "../src/math/mat4.js";
+import { parseRacingLine } from "../src/formats/databases.js";
+import { GoldenHash, goldenFor } from "./goldenHash.js";
 import { DemoAssets } from "../src/demoAssets.js";
 import type { ResolvedUiDrawItem } from "../src/ui/uiRuntime.js";
 import { decodePcgEntryRgba } from "../src/formats/pcg.js";
@@ -826,7 +831,9 @@ function recordingGl() {
         return constants.get(property);
       }
       return (...args: unknown[]) => {
-        calls.push({ name: property, args });
+        // Like real GL, keep the values typed-array arguments held at the call, not the (possibly reused) buffers.
+        calls.push({ name: property, args: args.map(arg => ArrayBuffer.isView(arg) && !(arg instanceof DataView)
+          ? (arg as Float32Array).slice() : arg) });
         if (property.startsWith("create")) return objects(property);
         if (property === "getParameter") return new Int32Array(4);
         if (property === "getShaderParameter" || property === "getProgramParameter") return true;
@@ -1147,3 +1154,50 @@ test("merged static batches outside the view frustum are culled", () => {
   assert.ok(merged.length < geometry.static!.batches.length);
   assert.deepEqual(merged.map(draw => draw.first - geometry.indices.length).sort((a, b) => a - b), [0, 15]);
 });
+
+// Recorded at the commit before the scene renderer reused its draw list and matrices (#138), per V8 version.
+const SCENE_CALLS_GOLDEN_RUN = ["99b0dad73383f682", "2a2c0f43677bde4d", "f6291017b92d9279", "22477e59b4f619c5"];
+const SCENE_CALLS_GOLDEN = goldenFor({ "12.4": SCENE_CALLS_GOLDEN_RUN, "13.6": SCENE_CALLS_GOLDEN_RUN });
+
+test("golden: ENGAF with two FORDGTs issues the same GL calls, uniforms and draws frame after frame",
+  { skip: !existsSync(demoPath) || SCENE_CALLS_GOLDEN.skip }, async () => {
+    const vfs = await NodeVfs.open(demoPath);
+    const bundle = async (dir: string) => {
+      const read = (file: string) => vfs.readUnpacked(`3ddata/${dir}/${file}`);
+      const [textures, mesh, vertices, info, db] = await Promise.all(
+        ["textures.dxt", "3dobjs.xbx", "3dobjsp.xbx", "bininfo.bin", "3dobjdb.bin"].map(read),
+      );
+      const names = parseBinInfo(info!);
+      return { archive: parseTexturesDxt(textures!), xbx: parseXbx(mesh!, vertices!), names, scene: parse3dObjDb(db!, names) };
+    };
+    const { calls, context } = recordingGl();
+    const scene = new SceneRenderer(context);
+    const trackBundle = await bundle("tracks/engaf");
+    const carBundle = await bundle("cars/fordgt");
+    const track = scene.compileModel(trackBundle.xbx, trackBundle.archive, trackBundle.names, trackBundle.scene, { mergeStatic: true });
+    const car = scene.compileModel(carBundle.xbx, carBundle.archive, carBundle.names, carBundle.scene, { livery: "A" });
+    const line = parseRacingLine(readFileSync(`${demoPath}/DATA/ASCII/TRACKS/ENGAF.DAT`, "utf8")).points;
+    const at = (index: number, lift = 0) => {
+      const [x, y, z] = line[index]!.position;
+      return [x, y + lift, z] as Vec3;
+    };
+    const hash = new GoldenHash();
+    const digests: string[] = [];
+    for (let frame = 0; frame < 4; frame++) {
+      const yaw = Math.atan2(line[2]!.forward[0], line[2]!.forward[2]);
+      const cars: CarInstance[] = [0, 1].map(slot => ({
+        model: car,
+        transform: mat4FromQuatTranslation(quatFromAxisAngle([0, 1, 0], yaw + 0.1 * slot), at(2 + slot)),
+        wheelSpeed: [0, 20, 40, 5][frame]! + slot, wheelSpin: 0.7 * frame + slot, steeringAngle: [0, 0.3, -0.2, 0][frame]!,
+        headlights: frame % 2 === 0, braking: frame === 1 || slot === 1, reversing: frame === 3, exhaust: frame === 2,
+        groundY: at(2 + slot)[1] - 0.3,
+      }));
+      calls.length = 0;
+      scene.renderScene(lookAtLH(at(0, 3 + frame), at(4), [0, 1, 0]), perspectiveLH(1.0, 16 / 9, 0.5, 2000), track, cars,
+        undefined, { x: 0, y: 0, width: 1280, height: 720 });
+      assert.ok(calls.filter(call => call.name === "drawElements").length > 20);
+      assert.ok(calls.some(call => call.name === "bindVertexArray" && call.args[0] === car.vao), "the cars are in view");
+      digests.push(hash.add(calls).digest());
+    }
+    assert.deepEqual(digests, SCENE_CALLS_GOLDEN.golden);
+  });

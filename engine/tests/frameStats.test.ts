@@ -101,9 +101,10 @@ test("counters start at zero every frame and carry uploads made between frames i
   assert.equal(counters.textureUploadBytes.p50, 3);
 });
 
-test("reset forgets the window and the pending counters", () => {
-  const stats = new FrameStats(8, () => 0);
-  frames(stats, 5, 6);
+test("reset forgets the window, tick-to-tick baseline, and pending counters", () => {
+  const stats = new FrameStats(8, scriptedClock(0, 10, 20, 30, 500, 504, 510));
+  stats.beginFrame(); stats.endFrame();
+  stats.beginFrame(); stats.endFrame();
   stats.triangles = 99;
   stats.reset();
   const empty = stats.summary();
@@ -112,9 +113,12 @@ test("reset forgets the window and the pending counters", () => {
   for (const metric of FRAME_TIMINGS) assert.deepEqual(empty.timings[metric], { mean: 0, p50: 0, p95: 0, p99: 0, max: 0 });
   for (const metric of FRAME_COUNTERS) assert.deepEqual(empty.counters[metric], { mean: 0, p50: 0, p95: 0, p99: 0, max: 0 });
   assert.equal(stats.triangles, 0);
-  frames(stats, 2);
-  assert.equal(stats.summary().count, 1);
-  assert.equal(stats.summary().counters.drawCalls.max, 2);
+  // A pause across reset() must not inflate the next frame's frameMs with pre-reset timestamps.
+  stats.beginFrame(); stats.drawCalls = 2; stats.markRenderStart(); stats.endFrame();
+  const after = stats.summary();
+  assert.equal(after.count, 1);
+  assert.equal(after.counters.drawCalls.max, 2);
+  assert.equal(after.timings.frameMs.max, 10);
 });
 
 test("capacity must be a positive integer", () => {

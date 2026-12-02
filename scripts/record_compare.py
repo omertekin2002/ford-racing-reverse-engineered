@@ -1,12 +1,12 @@
 """Generate the offline "Compare records" research page, compare.html.
 
-It compares the demo's gearboxes, then its engines, then its tyres, field by field. Inputs, all produced elsewhere and
-only read here:
-  * gearboxes.json, engines.json and tyres.json from scripts/text_database.py: `records`, plus the GEARDATA.DAT,
-    ENGDATA.DAT or TYREDATA.DAT path and SHA-256; for engines, `effective_fields` and `untagged_inherit_consequences`;
-    for tyres, `resolved_tables`, `table_provenance` and `effective_scalars`.
-  * GEARDATA.DAT, ENGDATA.DAT and TYREDATA.DAT themselves, under the extracted game directory, whose SHA-256s must
-    match the JSON.
+It compares the demo's gearboxes, then its engines, then its tyres, then its brakes, field by field. Inputs, all
+produced elsewhere and only read here:
+  * gearboxes.json, engines.json, tyres.json and brakes.json from scripts/text_database.py: `records`, plus the
+    GEARDATA.DAT, ENGDATA.DAT, TYREDATA.DAT or BRAKDATA.DAT path and SHA-256; for engines, `effective_fields` and
+    `untagged_inherit_consequences`; for tyres, `resolved_tables`, `table_provenance` and `effective_scalars`.
+  * GEARDATA.DAT, ENGDATA.DAT, TYREDATA.DAT and BRAKDATA.DAT themselves, under the extracted game directory, whose
+    SHA-256s must match the JSON.
     The page shows each value exactly as written there (0.2 and 0.20 stay distinct), which the parsed numbers in the
     JSON no longer record; each written token must parse to the value the JSON holds.
   * analysis/pe-metadata.json: the executable's identity.
@@ -91,26 +91,45 @@ are listed under the matrix all the same), when resolved_tables, table_provenanc
 text_database.py derives, when a mapped declaration is not one inline number or its written token does not parse to
 the value tyres.json holds, and when the demo counts differ as above.
 
-Given the cars' reverse index (text_database.car_usage(), as scripts/build_research.py passes it), each of the three
+The brake section is built like the gearbox section, because no demo brake inherits. It has two tables:
+  * The matrix: one row per brake in BRAKDATA.DAT order, one column per payload offset in BRAKE_FIELD_STORES, in
+    offset order (+0x14 to +0x30): BRAKE_RADIUS and BRAKE_MAX_FORCE each read two floats and store them at two
+    offsets, so each has a column for its 1st and its 2nd value, six columns in all. Each cell shows the value as
+    written and links to its declaration row on brakes.html (brake-<name>-line-<n>); each column header shows the
+    tag, the value's position, its offset and width, and links to the tag's row in that page's "Where each field is
+    stored" table (brake-store-<TAG>), which links the byte-checked compare, float reader call and store sites.
+  * What differs: per stored value, how many distinct values the brakes declare and which brakes declare each,
+    grouped by the parsed number with each written form shown. A value with one group is labelled "same in all <n>".
+Brake values are not interpreted: no units, physics, brake balance or front/rear reading of a tag's two values. The
+script refuses to write the page when BRAKDATA.DAT does not match brakes.json, and when a brake
+  * declares :INHERIT_TYPE (brake inheritance is not resolved here, so declared values need not be the stored ones),
+  * has an untagged line,
+  * lacks one of the mapped tags or declares a tag that is not mapped,
+  * declares a mapped tag with rows, or with a value count other than the number of offsets BRAKE_FIELD_STORES maps
+    for it (1 or 2), or a value that is not a number, or
+  * has a written token on its line that does not parse to the value brakes.json holds.
+
+Given the cars' reverse index (text_database.car_usage(), as scripts/build_research.py passes it), each of the four
 matrices gets a "Used by cars" column after the record name: how many cars name the record directly, front and back
 apart for tyres, 0 for none, each count linked to the record's "Used by cars" block on its page
 (<prefix>-<name>-used-by). Without it, as from the command line, the page has no such column.
 
 It also refuses when an input is missing or malformed as record_dossier.py checks it. The page has inline CSS, no
 JavaScript and no external resources other than the rights-holder notice's two links. It links gearboxes.html,
-engines.html, tyres.html, routines.html and questions.html, so it belongs beside them.
+engines.html, tyres.html, brakes.html, routines.html and questions.html, so it belongs beside them.
 """
 import argparse
 import hashlib
 from pathlib import Path
 
+import brake_dossier
 from dossier_common import (CARS_PAGE, INDIGO_ANCHOR, QUESTIONS_PAGE, ROUTINE_STATUS, STYLE, anchor, basis_html,
                             car_tags, check_car_users, check_fields, check_pe, e, is_indigo_line, line_anchor,
                             load_json, page_start, producer_revision, routine_label, routine_labels, routine_link,
                             used_by_anchor)
 from record_dossier import (DATABASES, TORQUE, check_engine_fields, check_records, engine_store_anchor, engine_tags,
                             gearbox_tags, store_anchor)
-from text_database import (ENGINE_FIELD_COUNTS, ENGINE_FIELD_STORES, GEARBOX_FIELD_STORES, REPO_ROOT,
+from text_database import (BRAKE_FIELD_STORES, ENGINE_FIELD_COUNTS, ENGINE_FIELD_STORES, GEARBOX_FIELD_STORES, REPO_ROOT,
                            RESOLVED_TYRE_TABLES, TYRE_SCALAR_COUNTS, TYRE_SCALAR_STORES, TYRE_TABLE_ACCESSORS,
                            TYRE_TABLE_SOURCES, ZERO_FILLED, check_effective_scalars, described, effective_scalars,
                            engine_field_counts, lines_of, own_origin, require, resolve_tyre_tables, scalar_counts,
@@ -121,6 +140,7 @@ PAGE = "compare.html"
 GEARBOX_PAGE = DATABASES["gearboxes"]["page"]
 ENGINE_PAGE = DATABASES["engines"]["page"]
 TYRE_PAGE = tyre_dossier.PAGE
+BRAKE_PAGE = brake_dossier.PAGE
 # The demo's counts the tyre section checks: the inheriting tyres' scalar statuses and every tyre's table sources.
 TYRE_COUNTS = {"scalars": TYRE_SCALAR_COUNTS, "tables": TYRE_TABLE_SOURCES}
 # The committed list of the demo's game files and their SHA-256s (not Shuffle's game-file-manifest.json); it identifies
@@ -169,6 +189,11 @@ TYRE_SCOPE = ("Scope: each tyre's scalar values are its effective ones, the decl
               "(<code>ROAD_MAGIC_GRIP_NUMBER</code> and <code>OFFROAD_MAGIC_GRIP_NUMBER</code>) by the global float at "
               "<code>0x00597484</code> when it stores them; that scale is not applied here. Each table cell names only "
               "the record whose table the game reads; the table's contents are on the tyre page.")
+BRAKE_SCOPE = ("Scope: values are shown exactly as declared in <code>BRAKDATA.DAT</code>, and linked to their "
+               "declaration rows on the brake page. This page claims no units, no physics, no brake balance and no "
+               "front or rear reading of a tag's two values; the field names on the brake page are analyst labels. "
+               "No brake here declares <code>:INHERIT_TYPE</code> (the page is not written when one does), so the "
+               "declared values are the values the loader stores from the file, and nothing is inherited.")
 
 
 # The word each tyre reference tag's count is labelled with in the tyre matrix's "Used by cars" column.
@@ -1005,6 +1030,159 @@ def tyres_section(checked, accessors, counts_checked, users=None):
         tyre_differences_table(tyres)] if part)
 
 
+def brake_columns():
+    """One (tag, offset, position, count) per payload offset in BRAKE_FIELD_STORES, in offset order (+0x14 to +0x30).
+
+    position is the value's index in the tag's declaration: the loader reads a two-offset tag's values first then
+    second, in the order BRAKE_FIELD_STORES lists its offsets; count is how many values the tag reads.
+    """
+    columns = [(tag, offset, position, len(entry["offsets"])) for tag, entry in BRAKE_FIELD_STORES.items()
+               for position, offset in enumerate(entry["offsets"])]
+    return sorted(columns, key=lambda column: int(column[1], 16))
+
+
+def check_brakes(database, data):
+    """Check brakes.json against BRAKDATA.DAT's bytes; return its brakes for the page, in file order.
+
+    Each is {"name", "line", "cells": {offset: {"line", "written", "value"}}}, with a cell for every stored offset.
+    """
+    check_records(database, "brakes.json")
+    require(hashlib.sha256(data).hexdigest() == database["sha256"],
+            f"{database['source']} does not match brakes.json's SHA-256 (rerun scripts/text_database.py)")
+    lines = dict(lines_of(data))
+    brakes = []
+    for record in database["records"]:
+        name, fields = record["type"], record["fields"]
+        where = f"brake {name!r} (line {record['line']})"
+        if "INHERIT_TYPE" in fields:
+            raise ValueError(f"{where} declares :INHERIT_TYPE on line {fields['INHERIT_TYPE']['line']}; brake "
+                             "inheritance is not resolved on this page, so its declared values need not be the ones "
+                             "stored")
+        require(not record.get("untagged"), f"{where} has untagged lines ("
+                + ", ".join(str(item["line"]) for item in record.get("untagged", []))
+                + "); whether the game honours them is not established")
+        unmapped = sorted(set(fields) - set(BRAKE_FIELD_STORES))
+        require(not unmapped, f"{where} declares tags with no byte-checked store: " + ", ".join(unmapped))
+        missing = [tag for tag in brake_dossier.brake_tags() if tag not in fields]
+        require(not missing, f"{where} does not declare " + ", ".join(missing))
+        cells = {}
+        for tag in brake_dossier.brake_tags():
+            field, offsets = fields[tag], list(BRAKE_FIELD_STORES[tag]["offsets"])
+            line = field["line"]
+            require(not field["rows"] and len(field["values"]) == len(offsets),
+                    f"{where}: :{tag} on line {line} is not {len(offsets)} inline value"
+                    f"{'s' if len(offsets) > 1 else ''}, one per offset the loader stores")
+            for declared in field["values"]:
+                require(isinstance(declared, (int, float)) and not isinstance(declared, bool),
+                        f"{where}: :{tag} on line {line} is read as a float, but {declared!r} is not a number")
+            tokens = lines.get(line, [])
+            require(len(tokens) == 1 + len(offsets) and tokens[0] == f":{tag}",
+                    f"{where}: line {line} of {database['source']} is not ':{tag}' and {len(offsets)} value"
+                    f"{'s' if len(offsets) > 1 else ''} (rerun scripts/text_database.py)")
+            for offset, written, declared in zip(offsets, tokens[1:], field["values"], strict=True):
+                parsed = value(written, line)
+                require(type(parsed) is type(declared) and parsed == declared,
+                        f"{where}: line {line} of {database['source']} declares {written!r}, but brakes.json holds "
+                        f"{declared!r} (rerun scripts/text_database.py)")
+                cells[offset] = {"line": line, "written": written, "value": declared}
+        brakes.append({"name": name, "line": record["line"], "cells": cells})
+    return brakes
+
+
+def brake_differences(brakes):
+    """Per stored offset, in offset order: its distinct values, each {"forms", "brakes"}, in number order.
+
+    Values are grouped by the parsed number; `forms` lists each written form once, in file order, and `brakes` the
+    brakes in file order.
+    """
+    result = {}
+    for _, offset, _, _ in brake_columns():
+        groups = {}
+        for brake in brakes:
+            cell = brake["cells"][offset]
+            group = groups.setdefault(float(cell["value"]), {"forms": [], "brakes": []})
+            if cell["written"] not in group["forms"]:
+                group["forms"].append(cell["written"])
+            group["brakes"].append(brake["name"])
+        result[offset] = [groups[key] for key in sorted(groups)]
+    return result
+
+
+def brake_row_anchor(name):
+    return anchor("compare-brake", name)
+
+
+def brake_position(position, count):
+    """Which of the tag's values a column holds: "1st of 2", "2nd of 2", or "one value"."""
+    return f'{("1st", "2nd")[position]} of {count}' if count > 1 else "one value"
+
+
+def brake_column_header(tag, offset, position, count):
+    store = BRAKE_FIELD_STORES[tag]["offsets"][offset]
+    return (f'<th><a href="{e(BRAKE_PAGE)}#{e(brake_dossier.store_anchor(tag))}"><code>{e(tag)}</code></a><br>'
+            f'<small>{brake_position(position, count)}<br><code>+ {e(offset)}</code>, {e(store["width"])}<br>float'
+            "</small></th>")
+
+
+def brake_matrix(brakes, users=None):
+    columns = brake_columns()
+    header = ("<tr><th>Brake</th>" + ("" if users is None else used_by_header("brakes"))
+              + "".join(brake_column_header(*column) for column in columns) + "</tr>")
+    rows = []
+    for brake in brakes:
+        name = brake["name"]
+        cells = "".join(
+            f'<td class="num"><a href="{e(BRAKE_PAGE)}#{e(line_anchor("brake", name, cell["line"]))}" '
+            f'title="{e(name)} line {e(cell["line"])}">{e(cell["written"])}</a></td>'
+            for cell in (brake["cells"][offset] for _, offset, _, _ in columns))
+        used = "" if users is None else used_by_cell(BRAKE_PAGE, "brake", name, users, "brakes")
+        rows.append(f'<tr id="{e(brake_row_anchor(name))}"><td><a href="{e(BRAKE_PAGE)}#{e(anchor("brake", name))}">'
+                    f"{e(name)}</a></td>{used}{cells}</tr>")
+    return f'<div class="wide"><table class="matrix brakes">{header}{"".join(rows)}</table></div>'
+
+
+def brake_differences_table(brakes):
+    total = len(brakes)
+    found = brake_differences(brakes)
+    rows = []
+    for tag, offset, position, count in brake_columns():
+        groups = found[offset]
+        if len(groups) == 1:
+            values = (f'<span class="label">same in all {total}</span>: '
+                      + ", ".join(f"<code>{e(form)}</code>" for form in groups[0]["forms"]))
+        else:
+            values = "<ul>" + "".join(
+                "<li>" + ", ".join(f"<code>{e(form)}</code>" for form in group["forms"])
+                + f' ({len(group["brakes"])}): '
+                + ", ".join(f'<a href="#{e(brake_row_anchor(name))}">{e(name)}</a>' for name in group["brakes"])
+                + "</li>" for group in groups) + "</ul>"
+        # A long tag may break after an underscore, so that the table fits a phone's width.
+        rows.append(f'<tr id="{e(anchor("differs-brake", tag, offset))}"><td><code>{e(tag).replace("_", "_<wbr>")}'
+                    f"</code><br><small>{brake_position(position, count)}, <code>+ {e(offset)}</code></small></td>"
+                    f"<td>{len(groups)}, by number</td><td>{values}</td></tr>")
+    return ("<table><tr><th>Stored value</th><th>Distinct values</th><th>Values as written (brake count): brakes</th>"
+            f'</tr>{"".join(rows)}</table>')
+
+
+def brakes_section(brakes, users=None):
+    total = len(brakes)
+    return "\n".join([
+        '<h2 id="brakes">Brakes</h2>',
+        f'<p class="scope">{BRAKE_SCOPE}</p>',
+        '<h3 id="brake-matrix">Every brake, value by value</h3><p>One row per brake, in <code>BRAKDATA.DAT</code> '
+        "order, and one column per payload offset the loader stores a value at, in offset order. "
+        "<code>BRAKE_RADIUS</code> and <code>BRAKE_MAX_FORCE</code> each read two values and store them at two "
+        "offsets, so each has two columns, its 1st and its 2nd value. Each value is shown as written and links to "
+        f'its declaration row on <a href="{e(BRAKE_PAGE)}">the brake page</a>; each column header links to that '
+        "tag's row in its \"Where each field is stored\" table, with the byte-checked compare, float reader call and "
+        "store sites.</p>" + ("" if users is None else used_by_note("brakes", "brake", BRAKE_PAGE)),
+        brake_matrix(brakes, users),
+        f'<h3 id="brake-differences">What differs</h3><p>For each stored value, how many distinct values the {total} '
+        "brakes declare, and which brakes declare each, grouped by the number, so two spellings of one number (such "
+        "as <code>5</code> and <code>5.0</code>) are one value, with each spelling shown.</p>",
+        brake_differences_table(brakes)])
+
+
 def tyre_accessor_labels(labels):
     """{table: the status.json label of its accessor}, which the table column headers link on the routines page."""
     return {table: routine_label(labels, int(entry["accessor"], 16), f"{table} accessor {entry['accessor']}")
@@ -1012,12 +1190,13 @@ def tyre_accessor_labels(labels):
 
 
 def render(database, gearboxes, pe, revision, entrance=False, engine_database=None, engines=(), counts_checked=False,
-           tyre_database=None, tyres=None, accessors=None, tyre_counts_checked=False, users=None):
+           tyre_database=None, tyres=None, accessors=None, tyre_counts_checked=False, users=None,
+           brake_database=None, brakes=()):
     """Return the page. check_gearboxes() must have accepted the inputs and returned `gearboxes`, check_engines()
-    `engine_database` and `engines`, and check_tyres() `tyre_database` and `tyres`; counts_checked and
-    tyre_counts_checked say whether they checked the counts against the demo's. accessors is
-    tyre_accessor_labels(). users, when given, maps gearboxes, engines and tyres to check_car_users()'s
-    {record: [(car, tag, basis)]}: each matrix then has a "Used by cars" column."""
+    `engine_database` and `engines`, check_tyres() `tyre_database` and `tyres`, and check_brakes() `brake_database`
+    and `brakes`; counts_checked and tyre_counts_checked say whether they checked the counts against the demo's.
+    accessors is tyre_accessor_labels(). users, when given, maps gearboxes, engines, tyres and brakes to
+    check_car_users()'s {record: [(car, tag, basis)]}: each matrix then has a "Used by cars" column."""
     users = users or {}
     total = len(gearboxes)
     fields = len(GEARBOX_FIELD_STORES)
@@ -1032,14 +1211,17 @@ def render(database, gearboxes, pe, revision, entrance=False, engine_database=No
         f'<code>{e(engine_database["sha256"])}</code></dd>',
         f'<dt>Tyre database</dt><dd><code>{e(tyre_database["source"])}</code> SHA-256 '
         f'<code>{e(tyre_database["sha256"])}</code></dd>',
+        f'<dt>Brake database</dt><dd><code>{e(brake_database["source"])}</code> SHA-256 '
+        f'<code>{e(brake_database["sha256"])}</code></dd>',
         f"<dt>Producer revision</dt><dd><code>{e(revision)}</code> (<code>scripts/record_compare.py</code>)</dd>",
         f"<dt>Compared</dt><dd>{total} gearboxes, {fields} fields each; {len(engines)} engines, "
         f"{len(ENGINE_FIELD_STORES)} fields each; {len(tyres['tyres'])} tyres, {len(TYRE_SCALAR_STORES)} scalar fields "
-        f"and {len(RESOLVED_TYRE_TABLES)} tables each</dd></dl>",
+        f"and {len(RESOLVED_TYRE_TABLES)} tables each; {len(brakes)} brakes, {len(brake_columns())} stored values "
+        "each</dd></dl>",
         "<p>This page lines up records of one kind field by field, each value linked to the line that declares it "
-        "and each field to where the loader stores it. Gearboxes, engines and tyres are compared.</p>",
+        "and each field to where the loader stores it. Gearboxes, engines, tyres and brakes are compared.</p>",
         '<p>Jump to: <a href="#gearboxes">Gearboxes</a> | <a href="#engines">Engines</a> | <a href="#tyres">Tyres</a>'
-        "</p>",
+        ' | <a href="#brakes">Brakes</a></p>',
         f'<p class="scope">{SCOPE}</p>',
         '<h2 id="gearboxes">Gearboxes</h2>',
         f'<h3 id="gearbox-matrix">Every gearbox, field by field</h3><p>One row per gearbox, in '
@@ -1056,12 +1238,13 @@ def render(database, gearboxes, pe, revision, entrance=False, engine_database=No
         differences_table(gearboxes),
         engines_section(engines, counts_checked, users.get("engines")),
         tyres_section(tyres, accessors, tyre_counts_checked, users.get("tyres")),
+        brakes_section(brakes, users.get("brakes")),
         "</body></html>\n"])
 
 
 def game_file(database, label, game_dir):
-    """The bytes of the database file `database` (gearboxes.json, engines.json or tyres.json) was parsed from, under
-    game_dir."""
+    """The bytes of the database file `database` (gearboxes.json, engines.json, tyres.json or brakes.json) was parsed
+    from, under game_dir."""
     require(isinstance(database, dict) and isinstance(database.get("source"), str),
             f"{label} must be an object with a 'source'")
     source = Path(game_dir) / database["source"]
@@ -1069,13 +1252,14 @@ def game_file(database, label, game_dir):
     return source.read_bytes()
 
 
-def build(gearboxes_path, engines_path, tyres_path, game_dir, pe_path, output, revision=None, entrance=False,
-          engine_counts=None, manifest_path=GAME_MANIFEST, tyre_counts=None, status_path=ROUTINE_STATUS,
+def build(gearboxes_path, engines_path, tyres_path, brakes_path, game_dir, pe_path, output, revision=None,
+          entrance=False, engine_counts=None, manifest_path=GAME_MANIFEST, tyre_counts=None, status_path=ROUTINE_STATUS,
           car_usage=None):
-    """Read and check the inputs, then write the page to `output`; return the gearbox, engine and tyre counts compared.
+    """Read and check the inputs, then write the page to `output`; return the gearbox, engine, tyre and brake counts
+    compared.
 
-    game_dir is the extracted Program_Executable_Files directory holding the GEARDATA.DAT, ENGDATA.DAT and
-    TYREDATA.DAT the JSON files were parsed from. The inheriting engines' effective field counts must equal
+    game_dir is the extracted Program_Executable_Files directory holding the GEARDATA.DAT, ENGDATA.DAT,
+    TYREDATA.DAT and BRAKDATA.DAT the JSON files were parsed from. The inheriting engines' effective field counts must equal
     engine_counts when it is given, else ENGINE_FIELD_COUNTS when ENGDATA.DAT is the demo's by manifest_path's SHA-256;
     likewise the tyres' counts must equal tyre_counts ({"scalars", "tables"}) when given, else TYRE_COUNTS when
     TYREDATA.DAT is the demo's. status_path is the status.json whose labels the routines page beside `output` uses;
@@ -1087,6 +1271,7 @@ def build(gearboxes_path, engines_path, tyres_path, game_dir, pe_path, output, r
     database = load_json(gearboxes_path, "Gearbox database (run scripts/text_database.py first)")
     engine_database = load_json(engines_path, "Engine database (run scripts/text_database.py first)")
     tyre_database = load_json(tyres_path, "Tyre database (run scripts/text_database.py first)")
+    brake_database = load_json(brakes_path, "Brake database (run scripts/text_database.py first)")
     pe = load_json(pe_path, "PE metadata")
     check_pe(pe)
     gearboxes = check_gearboxes(database, game_file(database, "gearboxes.json", game_dir))
@@ -1098,16 +1283,19 @@ def build(gearboxes_path, engines_path, tyres_path, game_dir, pe_path, output, r
     check_fields(tyre_database, {"sha256": str}, "tyres.json")
     tyre_expected = tyre_counts if tyre_counts is not None else demo_tyre_counts(tyre_database, manifest_path)
     tyres = check_tyres(tyre_database, tyre_data, tyre_expected)
+    brakes = check_brakes(brake_database, game_file(brake_database, "brakes.json", game_dir))
     accessors = tyre_accessor_labels(routine_labels(status_path))
     users = None if car_usage is None else {
         kind: check_car_users(car_usage, kind, source["records"])
-        for kind, source in (("gearboxes", database), ("engines", engine_database), ("tyres", tyre_database))}
+        for kind, source in (("gearboxes", database), ("engines", engine_database), ("tyres", tyre_database),
+                             ("brakes", brake_database))}
     page = render(database, gearboxes, pe, revision or producer_revision(), entrance, engine_database, engines,
-                  expected is not None, tyre_database, tyres, accessors, tyre_expected is not None, users)
+                  expected is not None, tyre_database, tyres, accessors, tyre_expected is not None, users,
+                  brake_database, brakes)
     Path(output).parent.mkdir(parents=True, exist_ok=True)
     Path(output).write_text(page, encoding="utf-8")
     return {"compared_gearboxes": len(gearboxes), "compared_engines": len(engines),
-            "compared_tyres": len(tyres["tyres"])}
+            "compared_tyres": len(tyres["tyres"]), "compared_brakes": len(brakes)}
 
 
 def main():
@@ -1118,24 +1306,26 @@ def main():
                         help="engines.json written by scripts/text_database.py (default: %(default)s)")
     parser.add_argument("--tyres", type=Path, default=REPO_ROOT / "artifacts/text-databases/tyres.json",
                         help="tyres.json written by scripts/text_database.py (default: %(default)s)")
+    parser.add_argument("--brakes", type=Path, default=brake_dossier.DEFAULT_INPUT,
+                        help="brakes.json written by scripts/text_database.py (default: %(default)s)")
     parser.add_argument("--game", type=Path, default=DEFAULT_GAME,
-                        help="Extracted Program_Executable_Files directory gearboxes.json, engines.json and tyres.json "
-                             "were parsed from (default: %(default)s)")
+                        help="Extracted Program_Executable_Files directory gearboxes.json, engines.json, tyres.json and "
+                             "brakes.json were parsed from (default: %(default)s)")
     parser.add_argument("--status", type=Path, default=ROUTINE_STATUS,
                         help="Routine labels the tyre table columns link to on routines.html (default: %(default)s)")
     parser.add_argument("--pe", type=Path, default=REPO_ROOT / "analysis/pe-metadata.json",
                         help="fr3.exe identity (default: %(default)s)")
     parser.add_argument("--output", type=Path, default=REPO_ROOT / "artifacts/dossier" / PAGE,
-                        help="HTML file to write, beside gearboxes.html, engines.html and tyres.html; keep it out of Git, "
-                             "it holds game data (default: %(default)s)")
+                        help="HTML file to write, beside gearboxes.html, engines.html, tyres.html and brakes.html; keep "
+                             "it out of Git, it holds game data (default: %(default)s)")
     args = parser.parse_args()
     try:
-        counts = build(args.gearboxes, args.engines, args.tyres, args.game, args.pe, args.output,
+        counts = build(args.gearboxes, args.engines, args.tyres, args.brakes, args.game, args.pe, args.output,
                        status_path=args.status)
     except (ValueError, KeyError, TypeError, AttributeError, OSError) as error:
         raise SystemExit(f"record_compare.py: {error}") from None
-    print(f"Compared {counts['compared_gearboxes']} gearboxes, {counts['compared_engines']} engines and "
-          f"{counts['compared_tyres']} tyres field by field in {args.output}")
+    print(f"Compared {counts['compared_gearboxes']} gearboxes, {counts['compared_engines']} engines, "
+          f"{counts['compared_tyres']} tyres and {counts['compared_brakes']} brakes field by field in {args.output}")
 
 
 if __name__ == "__main__":

@@ -1,13 +1,22 @@
-//! Parses every `*.DXT` archive and every `3dobjs.XBX`/`3dobjsp.XBX` mesh pair in the repo's `game/` and compares
-//! the result with the TypeScript engine's, as written by `engine/scripts/rust-oracle-dxt.ts` and
-//! `engine/scripts/rust-oracle-xbx.ts` to the files named by `FR3_TS_DXT_ORACLE` and `FR3_TS_XBX_ORACLE`. Each
-//! test is skipped without `game/` or its oracle, except under CI, where either one missing is a failure.
+//! Parses every `*.DXT` archive, every `3dobjs.XBX`/`3dobjsp.XBX` mesh pair, every `bininfo.BIN`/`3dobjdb.BIN`
+//! scene pair and every `graphics.pcg` collection in the repo's `game/` and compares the result with the TypeScript
+//! engine's, as written by `engine/scripts/rust-oracle-dxt.ts`, `engine/scripts/rust-oracle-xbx.ts`,
+//! `engine/scripts/rust-oracle-scene.ts` and `engine/scripts/rust-oracle-pcg.ts` to the files named by
+//! `FR3_TS_DXT_ORACLE`, `FR3_TS_XBX_ORACLE`, `FR3_TS_SCENE_ORACLE` and `FR3_TS_PCG_ORACLE`. Each test is skipped
+//! without `game/` or its oracle, except under CI, where either one missing is a failure.
 
 use std::collections::BTreeMap;
 use std::io::BufRead;
 use std::path::Path;
 
 use fr3_formats::dxt::{TextureArchive, TextureRecord, decode_texture_mip, parse_textures_dxt};
+use fr3_formats::le::WordPairs;
+use fr3_formats::pcg::{
+    PcgCollection, PcgEncoding, decode_pcg_entry_rgba, find_pcg_entry, parse_pcg, resolve_ui_texture_ref,
+};
+use fr3_formats::scene::{
+    BinInfo, SceneCamera, SceneChild, SceneChildren, SceneDatabase, SceneRoot, parse_3dobjdb, parse_bininfo,
+};
 use fr3_formats::xbx::{MeshPart, MeshPartGeometry, MeshSlot, XbxVertexOptions, parse_3dobjs_xbx, parse_xbx};
 use fr3_vfs::{DirVfs, Vfs, unpack_fr3_resource};
 use serde_json::{Value, json};
@@ -413,4 +422,508 @@ fn parses_every_xbx_mesh_pair_like_the_typescript_engine() {
     ] {
         assert!(count > 0, "no {branch} in the corpus");
     }
+}
+
+/// `bininfo.BIN`/`3dobjdb.BIN` pairs: 160 cars, 127 tracks, 173 UI, 1 debug and 1 misc.
+const SCENE_PAIRS: usize = 462;
+
+/// Hashes little-endian bytes in file order, like rust-oracle-scene.ts's `Digest`.
+struct SceneDigest(Sha256);
+
+impl SceneDigest {
+    fn new() -> Self {
+        Self(Sha256::new())
+    }
+
+    fn u32(&mut self, value: u32) -> &mut Self {
+        self.0.update(value.to_le_bytes());
+        self
+    }
+
+    fn len(&mut self, len: usize) -> &mut Self {
+        self.u32(u32::try_from(len).unwrap())
+    }
+
+    fn bytes(&mut self, bytes: &[u8]) -> &mut Self {
+        self.0.update(bytes);
+        self
+    }
+
+    fn hex(&mut self) -> String {
+        format!("{:x}", std::mem::take(&mut self.0).finalize())
+    }
+}
+
+fn records_sha256<const N: usize>(records: &[[u8; N]]) -> String {
+    SceneDigest::new().bytes(records.as_flattened()).hex()
+}
+
+fn pairs_sha256(pairs: WordPairs<'_>) -> String {
+    sha256(pairs.as_bytes())
+}
+
+fn hash_child(digest: &mut SceneDigest, child: &SceneChild<'_>) {
+    digest
+        .u32(child.mesh_slot_id)
+        .u32(child.flags)
+        .bytes(child.transform.as_bytes());
+    digest.len(child.pairs.len()).bytes(child.pairs.as_bytes());
+    digest.len(child.children.len());
+    for nested in &child.children {
+        hash_child(digest, nested);
+    }
+}
+
+fn hash_camera(digest: &mut SceneDigest, camera: &SceneCamera<'_>) {
+    digest.bytes(camera.raw).len(camera.children.len());
+    for nested in &camera.children {
+        hash_camera(digest, nested);
+    }
+}
+
+/// What the oracle records for a root.
+fn describe_root(root: &SceneRoot<'_>) -> Value {
+    let mut transforms = SceneDigest::new();
+    for transform in &root.transforms {
+        transforms
+            .bytes(transform.first.as_bytes())
+            .bytes(transform.second.as_bytes())
+            .bytes(transform.words.as_bytes());
+    }
+    let mut cameras = SceneDigest::new();
+    for camera in &root.cameras {
+        hash_camera(&mut cameras, camera);
+    }
+    let children = match &root.children {
+        SceneChildren::Indirect(references) => json!({ "kind": "indirect", "references": references.to_vec() }),
+        SceneChildren::Inline(nodes) => {
+            let mut inline = SceneDigest::new();
+            for child in nodes {
+                hash_child(&mut inline, child);
+            }
+            json!({ "kind": "inline", "count": nodes.len(), "sha256": inline.hex() })
+        }
+    };
+    json!({
+        "shapeId": root.shape_id,
+        "mode": root.mode,
+        "cameraControl": root.camera_control,
+        "declaredInlineChildren": root.declared_inline_children,
+        "declaredChildPairs": root.declared_child_pairs,
+        "meshSlotId": root.mesh_slot_id,
+        "controlWords": root.control_words,
+        "transforms": root.transforms.len(),
+        "transformsSha256": transforms.hex(),
+        "boundaries": root.boundaries.len(),
+        "boundariesSha256": records_sha256(root.boundaries),
+        "points": root.points.len(),
+        "pointsSha256": sha256(root.points.as_bytes()),
+        "references": root.references.len(),
+        "referencesSha256": pairs_sha256(root.references),
+        "secondaryRecords": root.secondary_records.len(),
+        "secondaryRecordsSha256": records_sha256(root.secondary_records),
+        "modeBoundaries": root.mode_boundaries.len(),
+        "modeBoundariesSha256": records_sha256(root.mode_boundaries),
+        "cameras": root.cameras.len(),
+        "camerasSha256": cameras.hex(),
+        "modePairs": root.mode_pairs.len(),
+        "modePairsSha256": pairs_sha256(root.mode_pairs),
+        "lodValues": root.lod_values.len(),
+        "lodValuesSha256": sha256(root.lod_values.as_bytes()),
+        "preMeshWords": root.pre_mesh_words.len(),
+        "preMeshWordsSha256": sha256(root.pre_mesh_words.as_bytes()),
+        "meshPairs": root.mesh_pairs.len(),
+        "meshPairsSha256": pairs_sha256(root.mesh_pairs),
+        "children": children,
+    })
+}
+
+/// What the oracle records for a scene database.
+fn describe_scene(scene: &SceneDatabase<'_>) -> Value {
+    let mut animation = SceneDigest::new();
+    for group in &scene.animation_groups {
+        animation.len(group.len());
+        for band in group {
+            animation.bytes(&[band.option0, band.option1]).len(band.ranges.len());
+            for range in &band.ranges {
+                let [first, second] = range.trailing_words;
+                animation.bytes(range.values.as_bytes()).u32(first).u32(second);
+            }
+        }
+    }
+    let mut boundary = SceneDigest::new();
+    for group in &scene.boundary_groups {
+        boundary.len(group.len());
+        for entry in group {
+            boundary.bytes(entry.points.as_bytes()).u32(entry.last_word);
+        }
+    }
+    let mut named = SceneDigest::new();
+    for record in &scene.named_records {
+        named
+            .u32(record.identifier)
+            .u32(record.flags)
+            .len(record.name_bytes.len())
+            .bytes(record.name_bytes);
+        named
+            .len(record.name.len())
+            .bytes(record.name.as_bytes())
+            .bytes(record.fields);
+    }
+    json!({
+        "version": scene.version,
+        "header": scene.header.to_vec(),
+        "roots": scene.roots.iter().map(describe_root).collect::<Vec<_>>(),
+        "animationGroups": scene.animation_groups.len(),
+        "animationSha256": animation.hex(),
+        "boundaryGroups": scene.boundary_groups.len(),
+        "boundarySha256": boundary.hex(),
+        "namedRecords": scene.named_records.len(),
+        "namedRecordsSha256": named.hex(),
+    })
+}
+
+/// What the oracle records for a name table file.
+fn describe_bininfo(bininfo: &BinInfo<'_>) -> Value {
+    let tables = bininfo
+        .tables()
+        .into_iter()
+        .map(|(name, strings)| {
+            let line = json!({ "count": strings.len(), "sha256": sha256(strings.join("\0").as_bytes()) });
+            (name.to_owned(), line)
+        })
+        .collect();
+    Value::Object(tables)
+}
+
+/// Counts of what the scene corpus test compared, and of the branches it reached.
+#[derive(Default)]
+struct SceneCounts {
+    roots: usize,
+    inline_children: usize,
+    cameras: usize,
+    named_records: usize,
+    version17: usize,
+    indirect_roots: usize,
+    out_of_order: usize,
+    animation_ranges: usize,
+    planar_boundaries: usize,
+    max_depth: usize,
+}
+
+impl SceneCounts {
+    fn add_children(&mut self, children: &[SceneChild<'_>], depth: usize) {
+        for child in children {
+            self.inline_children += 1;
+            self.max_depth = self.max_depth.max(depth);
+            self.add_children(&child.children, depth + 1);
+        }
+    }
+
+    fn add_cameras(&mut self, cameras: &[SceneCamera<'_>], depth: usize) {
+        for camera in cameras {
+            self.cameras += 1;
+            self.max_depth = self.max_depth.max(depth);
+            self.add_cameras(&camera.children, depth + 1);
+        }
+    }
+
+    fn add(&mut self, scene: &SceneDatabase<'_>, in_file_order: bool) {
+        self.roots += scene.roots.len();
+        self.named_records += scene.named_records.len();
+        self.version17 += usize::from(scene.version == 17);
+        self.out_of_order += usize::from(!in_file_order);
+        self.animation_ranges += scene
+            .animation_groups
+            .iter()
+            .flatten()
+            .map(|band| band.ranges.len())
+            .sum::<usize>();
+        self.planar_boundaries += scene.boundary_groups.iter().map(Vec::len).sum::<usize>();
+        for root in &scene.roots {
+            self.add_cameras(&root.cameras, 1);
+            match &root.children {
+                SceneChildren::Inline(nodes) => self.add_children(nodes, 1),
+                SceneChildren::Indirect(_) => self.indirect_roots += 1,
+            }
+        }
+    }
+}
+
+/// Whether the file stores its roots in shape order: the first root's shape id, at byte 16 after the header, is 0.
+fn roots_in_file_order(bytes: &[u8], scene: &SceneDatabase<'_>) -> bool {
+    let first = scene.header.len() * 4 + 16;
+    scene.roots.is_empty() || bytes.get(first..first + 4) == Some(&[0, 0, 0, 0][..])
+}
+
+#[test]
+fn parses_every_scene_pair_like_the_typescript_engine() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let game = root.join("game");
+    let oracle = std::env::var_os("FR3_TS_SCENE_ORACLE").filter(|path| Path::new(path).is_file());
+    let (Some(oracle), true) = (oracle, game.is_dir()) else {
+        let reason = "needs game/ and FR3_TS_SCENE_ORACLE pointing at engine/scripts/rust-oracle-scene.ts output";
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "scene corpus test cannot run in CI: it {reason}"
+        );
+        eprintln!("skipping the scene corpus test: it {reason}");
+        return;
+    };
+
+    let vfs = DirVfs::open(&game).unwrap();
+    // Like rust-oracle-scene.ts: every directory with a bininfo.bin and a 3dobjdb.bin.
+    let dirs: Vec<String> = vfs
+        .list("")
+        .into_iter()
+        .filter_map(|path| path.strip_suffix("/bininfo.bin").map(str::to_owned))
+        .filter(|dir| vfs.exists(&format!("{dir}/3dobjdb.bin")))
+        .collect();
+    let lines: Vec<String> = std::io::BufReader::new(std::fs::File::open(oracle).unwrap())
+        .lines()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(lines.len(), dirs.len(), "DirVfs and NodeVfs list different scene pairs");
+
+    let (mut mismatches, mut typescript_errors, mut rust_errors, mut counts) = (0, 0, 0, SceneCounts::default());
+    for (dir, line) in dirs.iter().zip(&lines) {
+        let wanted: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(wanted["path"], **dir, "DirVfs and NodeVfs list different scene pairs");
+        let unpack = |name: &str| {
+            unpack_fr3_resource(&vfs.read(&format!("{dir}/{name}")).unwrap()).map(|bytes| bytes.into_owned())
+        };
+        let actual = match (unpack("bininfo.bin"), unpack("3dobjdb.bin")) {
+            (Ok(names), Ok(data)) => match parse_bininfo(&names) {
+                Ok(bininfo) => match parse_3dobjdb(&data, Some(&bininfo)) {
+                    Ok(scene) => {
+                        counts.add(&scene, roots_in_file_order(&data, &scene));
+                        json!({ "path": dir, "bininfo": describe_bininfo(&bininfo), "scene": describe_scene(&scene) })
+                    }
+                    Err(error) => json!({ "path": dir, "error": error.to_string() }),
+                },
+                Err(error) => json!({ "path": dir, "error": error.to_string() }),
+            },
+            (Err(error), _) | (_, Err(error)) => json!({ "path": dir, "error": error.to_string() }),
+        };
+        typescript_errors += usize::from(wanted.get("error").is_some());
+        rust_errors += usize::from(actual.get("error").is_some());
+        // Error messages can come from different decoders, so only whether there was an error is compared.
+        let same = match (wanted.get("error"), actual.get("error")) {
+            (Some(_), Some(_)) => true,
+            (None, None) => wanted == actual,
+            _ => false,
+        };
+        if !same {
+            mismatches += 1;
+            let shorten = |value: &Value| value.to_string().chars().take(2000).collect::<String>();
+            eprintln!(
+                "mismatch for {dir}:\n  typescript: {}\n  rust:       {}",
+                shorten(&wanted),
+                shorten(&actual)
+            );
+        }
+    }
+    let SceneCounts {
+        roots,
+        inline_children,
+        cameras,
+        named_records,
+        version17,
+        indirect_roots,
+        out_of_order,
+        animation_ranges,
+        planar_boundaries,
+        max_depth,
+    } = counts;
+    println!(
+        "compared {} scene pairs ({typescript_errors} rejected by TypeScript, {rust_errors} by Rust): {roots} roots, \
+         {inline_children} inline children, {cameras} cameras, {named_records} named records, {animation_ranges} \
+         animation ranges, {planar_boundaries} planar boundaries; {version17} version 17, {indirect_roots} indirect \
+         roots, {out_of_order} stored out of shape order, nesting \
+         {max_depth} deep: {mismatches} mismatches",
+        dirs.len()
+    );
+    assert_eq!(mismatches, 0);
+    // Every pair in the game parses; matching rejections would hide a regression shared by both engines.
+    assert_eq!((typescript_errors, rust_errors), (0, 0));
+    assert_eq!(dirs.len(), SCENE_PAIRS);
+    // The corpus reaches the branches the unit tests build by hand.
+    for (branch, count) in [
+        ("inline children", inline_children),
+        ("cameras", cameras),
+        ("named records", named_records),
+        ("version 17 files", version17),
+        ("indirect roots", indirect_roots),
+        ("animation ranges", animation_ranges),
+        ("planar boundaries", planar_boundaries),
+    ] {
+        assert!(count > 0, "no {branch} in the corpus");
+    }
+    assert!(max_depth <= fr3_formats::scene::MAX_NESTING);
+}
+
+/// `graphics.pcg` collections: boot, loading, HUD, menu and background graphics.
+const PCG_COLLECTIONS: usize = 58;
+/// The entries in them: 1,206 DXT3 and 16 raw.
+const PCG_ENTRIES: usize = 1222;
+
+/// The index `find_pcg_entry` returns, as rust-oracle-pcg.ts writes it.
+fn find_index(collection: &PcgCollection<'_>, name: &str) -> Value {
+    find_pcg_entry(collection, name)
+        .and_then(|found| collection.entries.iter().position(|entry| std::ptr::eq(entry, found)))
+        .map_or(Value::Null, Value::from)
+}
+
+/// The oracle's line for a parsed collection.
+fn describe_pcg(path: &str, bytes: &[u8], collection: &PcgCollection<'_>) -> Value {
+    let entries: Vec<Value> = collection
+        .entries
+        .iter()
+        .map(|entry| {
+            let rgba = match decode_pcg_entry_rgba(entry) {
+                Ok(rgba) => sha256(&rgba),
+                Err(error) => format!("decode error: {error}"),
+            };
+            let payload_end = entry.offset + 0x80 + entry.payload.len();
+            json!({
+                "name": entry.name,
+                "offset": entry.offset,
+                "spanSize": entry.span_size,
+                "paletteSelector": entry.palette_selector,
+                "encodingSelector": entry.encoding_selector,
+                "encoding": entry.encoding.as_str(),
+                "storedWidth": entry.stored_width,
+                "storedHeight": entry.stored_height,
+                "logicalWidth": entry.logical_width,
+                "logicalHeight": entry.logical_height,
+                "tileColumns": entry.tile_columns,
+                "tileRows": entry.tile_rows,
+                "alphaFlag": entry.alpha_flag,
+                "declaredPayloadBytes": entry.declared_payload_bytes,
+                "extraBytes": entry.extra_bytes,
+                "payloadSha256": sha256(entry.payload),
+                "extraSha256": sha256(&bytes[payload_end..entry.offset + entry.span_size]),
+                "rgbaSha256": rgba,
+                "findUpper": find_index(collection, &entry.name.to_uppercase()),
+                "findPrefix": find_index(collection, &format!("{}~", entry.name)),
+            })
+        })
+        .collect();
+    json!({
+        "path": path,
+        "count": collection.count,
+        "year": collection.year,
+        "creationMeta": collection.creation_meta,
+        "reserved": collection.reserved,
+        "payloadBase": collection.payload_base,
+        "entries": entries,
+    })
+}
+
+#[test]
+fn parses_and_decodes_every_pcg_collection_like_the_typescript_engine() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let game = root.join("game");
+    let oracle = std::env::var_os("FR3_TS_PCG_ORACLE").filter(|path| Path::new(path).is_file());
+    let (Some(oracle), true) = (oracle, game.is_dir()) else {
+        let reason = "needs game/ and FR3_TS_PCG_ORACLE pointing at engine/scripts/rust-oracle-pcg.ts output";
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "PCG corpus test cannot run in CI: it {reason}"
+        );
+        eprintln!("skipping the PCG corpus test: it {reason}");
+        return;
+    };
+
+    let vfs = DirVfs::open(&game).unwrap();
+    let mut lines: Vec<Value> = std::io::BufReader::new(std::fs::File::open(oracle).unwrap())
+        .lines()
+        .map(|line| serde_json::from_str(&line.unwrap()).unwrap())
+        .collect();
+    // The last line holds the UI texture paths and what they resolve to.
+    let wanted_refs = lines.pop().unwrap()["uiTextureRefs"].as_array().unwrap().clone();
+    let paths: Vec<String> = vfs.list("").into_iter().filter(|path| path.ends_with(".pcg")).collect();
+    assert_eq!(
+        paths,
+        lines
+            .iter()
+            .map(|line| line["path"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        "DirVfs and NodeVfs list different PCG collections"
+    );
+
+    // Resolved up front, so each collection's lookups run while it is parsed and none is kept: the corpus decodes
+    // to about 116 million pixels.
+    let mut refs: Vec<Value> = wanted_refs
+        .iter()
+        .map(|wanted| {
+            let raw = wanted["raw"].as_str().unwrap();
+            let target = resolve_ui_texture_ref(raw).map(|target| {
+                json!({
+                    "pcgPath": target.pcg_path,
+                    "entryName": target.entry_name,
+                    "registeredKey": target.registered_key,
+                })
+            });
+            json!({ "raw": raw, "target": target, "entryIndex": null })
+        })
+        .collect();
+
+    let (mut mismatches, mut rejected, mut entries, mut raw, mut extra, mut pixels) = (0, 0, 0, 0, 0, 0u64);
+    for (path, wanted) in paths.iter().zip(&lines) {
+        let actual = match vfs.read_unpacked(path) {
+            Ok(bytes) => match parse_pcg(&bytes) {
+                Ok(collection) => {
+                    entries += collection.entries.len();
+                    for entry in &collection.entries {
+                        raw += usize::from(entry.encoding == PcgEncoding::RawBgrInva);
+                        extra += usize::from(entry.extra_bytes > 0);
+                        pixels += u64::from(entry.stored_width) * u64::from(entry.stored_height);
+                    }
+                    for found in refs.iter_mut().filter(|found| found["target"]["pcgPath"] == **path) {
+                        let name = found["target"]["entryName"].as_str().unwrap().to_owned();
+                        found["entryIndex"] = find_index(&collection, &name);
+                    }
+                    describe_pcg(path, &bytes, &collection)
+                }
+                Err(error) => json!({ "path": path, "error": error.to_string() }),
+            },
+            Err(error) => json!({ "path": path, "error": error.to_string() }),
+        };
+        // Error messages can come from different decoders, so only whether there was an error is compared.
+        let same = match (wanted.get("error"), actual.get("error")) {
+            (Some(_), Some(_)) => {
+                rejected += 1;
+                true
+            }
+            (None, None) => *wanted == actual,
+            _ => false,
+        };
+        if !same {
+            mismatches += 1;
+            eprintln!("mismatch for {path}:\n  typescript: {wanted}\n  rust:       {actual}");
+        }
+    }
+    let mut ref_mismatches = 0;
+    for (wanted, actual) in wanted_refs.iter().zip(&refs) {
+        if wanted != actual {
+            ref_mismatches += 1;
+            eprintln!("UI texture ref mismatch:\n  typescript: {wanted}\n  rust:       {actual}");
+        }
+    }
+    let found = refs.iter().filter(|found| !found["entryIndex"].is_null()).count();
+    println!(
+        "compared {} PCG collections ({rejected} rejected by both), {entries} entries ({raw} raw, {extra} with extra \
+         bytes), {pixels} decoded pixels, and {} UI texture paths ({found} found in their collection): {mismatches} \
+         collection and {ref_mismatches} UI texture path mismatches",
+        paths.len(),
+        refs.len()
+    );
+    assert_eq!((mismatches, ref_mismatches), (0, 0));
+    // Every collection in the game parses; matching rejections would hide a regression shared by both engines.
+    assert_eq!(rejected, 0);
+    assert_eq!(
+        (paths.len(), entries, raw, extra),
+        (PCG_COLLECTIONS, PCG_ENTRIES, 16, 16)
+    );
 }
