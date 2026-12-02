@@ -375,6 +375,266 @@
     "claim": "Name lookup calls 0x0042e890 again, with mode 1, after a result of -0x12 in another mode"
   },
   {
+    "va": 4379702,
+    "bytes": "56",
+    "claim": "The ASCII float reader at 0x0042d430 saves ESI"
+  },
+  {
+    "va": 4380059,
+    "bytes": "5e",
+    "claim": "The ASCII float reader restores ESI before its only return"
+  },
+  {
+    "va": 4380064,
+    "bytes": "c3",
+    "claim": "The ASCII float reader returns"
+  },
+  {
+    "va": 4381011,
+    "bytes": "51",
+    "claim": "The ASCII enum reader at 0x0042d950 saves ECX"
+  },
+  {
+    "va": 4381022,
+    "bytes": "8955ec",
+    "claim": "The ASCII enum reader keeps the word table it is passed (EDX) at EBP - 0x14"
+  },
+  {
+    "va": 4381025,
+    "bytes": "895df0",
+    "claim": "The ASCII enum reader keeps the table's entry count it is passed (EBX) at EBP - 0x10"
+  },
+  {
+    "va": 4381028,
+    "bytes": "e857f6ffff",
+    "claim": "The ASCII enum reader first calls the separator skip at 0x0042cfc0"
+  },
+  {
+    "va": 4381033,
+    "bytes": "bb00010000",
+    "claim": "The ASCII enum reader passes the size EBX = 0x100 to the fill routine"
+  },
+  {
+    "va": 4381038,
+    "bytes": "8d85e8feffff",
+    "claim": "The ASCII enum reader passes its word buffer at EBP - 0x118 in EAX to the fill routine"
+  },
+  {
+    "va": 4381044,
+    "bytes": "31d2",
+    "claim": "The ASCII enum reader passes the fill value EDX = 0"
+  },
+  {
+    "va": 4381046,
+    "bytes": "e8156d1000",
+    "claim": "The ASCII enum reader calls the fill routine at 0x00534690, zeroing its 0x100-byte word buffer"
+  },
+  {
+    "va": 4381051,
+    "bytes": "31f6",
+    "claim": "The ASCII enum reader starts its table index (ESI) at 0"
+  },
+  {
+    "va": 4381064,
+    "bytes": "31c9",
+    "claim": "The ASCII enum reader starts its word length (ECX) at 0"
+  },
+  {
+    "va": 4381066,
+    "bytes": "e82140fdff",
+    "claim": "The ASCII enum reader calls 0x004019b0 to read one character into EBP - 0x18"
+  },
+  {
+    "va": 4381071,
+    "bytes": "31c0",
+    "claim": "The ASCII enum reader clears EAX"
+  },
+  {
+    "va": 4381073,
+    "bytes": "8a45e8",
+    "claim": "The ASCII enum reader loads the character it read into AL"
+  },
+  {
+    "va": 4381076,
+    "bytes": "e8a7f6ffff",
+    "claim": "The ASCII enum reader calls the delimiter test at 0x0042d040 on that character"
+  },
+  {
+    "va": 4381081,
+    "bytes": "85c0",
+    "claim": "The ASCII enum reader tests the delimiter test's result"
+  },
+  {
+    "va": 4381083,
+    "bytes": "7432",
+    "claim": "The ASCII enum reader jumps to add the character to the word at 0x0042d9cf when it is not a delimiter"
+  },
+  {
+    "va": 4381085,
+    "bytes": "85c9",
+    "claim": "The ASCII enum reader tests the word length at a delimiter"
+  },
+  {
+    "va": 4381087,
+    "bytes": "0f8e6a000000",
+    "claim": "The ASCII enum reader jumps to 0x0042da0f, which gives the entry count, when the word is empty"
+  },
+  {
+    "va": 4381093,
+    "bytes": "8b55ec",
+    "claim": "The ASCII enum reader loads the word table from EBP - 0x14"
+  },
+  {
+    "va": 4381096,
+    "bytes": "8d0cb500000000",
+    "claim": "The ASCII enum reader takes the table index times 4 into ECX"
+  },
+  {
+    "va": 4381103,
+    "bytes": "8b5df0",
+    "claim": "The ASCII enum reader loads the entry count from EBP - 0x10 into EBX"
+  },
+  {
+    "va": 4381106,
+    "bytes": "01d1",
+    "claim": "The ASCII enum reader points ECX at the table entry for the index"
+  },
+  {
+    "va": 4381108,
+    "bytes": "39de",
+    "claim": "The ASCII enum reader compares the index (ESI) with the entry count (EBX)"
+  },
+  {
+    "va": 4381110,
+    "bytes": "7d5a",
+    "claim": "The ASCII enum reader stops comparing at 0x0042da12 when the index reaches the entry count"
+  },
+  {
+    "va": 4381112,
+    "bytes": "8d85e8feffff",
+    "claim": "The ASCII enum reader passes its word buffer in EAX to the compare"
+  },
+  {
+    "va": 4381118,
+    "bytes": "8b11",
+    "claim": "The ASCII enum reader passes the entry's string address ([ECX]) in EDX to the compare"
+  },
+  {
+    "va": 4381120,
+    "bytes": "e8fb861000",
+    "claim": "The ASCII enum reader calls 0x005360c0, which jumps to the string compare at 0x00534980"
+  },
+  {
+    "va": 4381125,
+    "bytes": "85c0",
+    "claim": "The ASCII enum reader tests the compare result"
+  },
+  {
+    "va": 4381127,
+    "bytes": "7449",
+    "claim": "The ASCII enum reader stops at 0x0042da12 with this index when the compare returns 0"
+  },
+  {
+    "va": 4381129,
+    "bytes": "46",
+    "claim": "The ASCII enum reader moves to the next index"
+  },
+  {
+    "va": 4381130,
+    "bytes": "83c104",
+    "claim": "The ASCII enum reader moves to the next table entry"
+  },
+  {
+    "va": 4381133,
+    "bytes": "ebe5",
+    "claim": "The ASCII enum reader compares again at 0x0042d9b4"
+  },
+  {
+    "va": 4381135,
+    "bytes": "41",
+    "claim": "The ASCII enum reader counts a character that is not a delimiter"
+  },
+  {
+    "va": 4381136,
+    "bytes": "8a45e8",
+    "claim": "The ASCII enum reader loads that character into AL"
+  },
+  {
+    "va": 4381139,
+    "bytes": "888429e7feffff",
+    "claim": "The ASCII enum reader stores it in the word buffer at EBP - 0x118 + length - 1"
+  },
+  {
+    "va": 4381146,
+    "bytes": "81f900010000",
+    "claim": "The ASCII enum reader compares the word length with 0x100"
+  },
+  {
+    "va": 4381152,
+    "bytes": "770d",
+    "claim": "The ASCII enum reader jumps to its \"get next enum too long\" message when the length is above 0x100"
+  },
+  {
+    "va": 4381165,
+    "bytes": "eb9b",
+    "claim": "The ASCII enum reader reads the next character at 0x0042d98a"
+  },
+  {
+    "va": 4381199,
+    "bytes": "8b75f0",
+    "claim": "The ASCII enum reader sets the index (ESI) to the entry count for an empty word"
+  },
+  {
+    "va": 4381202,
+    "bytes": "3b75f0",
+    "claim": "The ASCII enum reader compares the index with the entry count"
+  },
+  {
+    "va": 4381205,
+    "bytes": "7d0a",
+    "claim": "The ASCII enum reader jumps to its \"Unrecognised Tag\" message at 0x0042da21 when no entry matched"
+  },
+  {
+    "va": 4381207,
+    "bytes": "89f0",
+    "claim": "The ASCII enum reader returns the index of the first matching entry in EAX"
+  },
+  {
+    "va": 4381214,
+    "bytes": "59",
+    "claim": "The ASCII enum reader restores ECX before its first return"
+  },
+  {
+    "va": 4381234,
+    "bytes": "8d85e8feffff",
+    "claim": "The ASCII enum reader points EAX at the word it read when no entry matched"
+  },
+  {
+    "va": 4381240,
+    "bytes": "50",
+    "claim": "The ASCII enum reader pushes that word"
+  },
+  {
+    "va": 4381241,
+    "bytes": "6820b95400",
+    "claim": "The ASCII enum reader pushes the message at 0x0054b920 with it"
+  },
+  {
+    "va": 4381246,
+    "bytes": "e8fdcbfdff",
+    "claim": "The ASCII enum reader calls 0x0040a640 with the message and the word"
+  },
+  {
+    "va": 4381254,
+    "bytes": "89f0",
+    "claim": "The ASCII enum reader then returns the index, which equals the entry count, in EAX"
+  },
+  {
+    "va": 4381261,
+    "bytes": "59",
+    "claim": "The ASCII enum reader restores ECX before its second return"
+  },
+  {
     "va": 4383487,
     "bytes": "b9f41a5900",
     "claim": "Tag table setup passes the table at 0x00591af4 in ECX for mode 1"
@@ -490,9 +750,54 @@
     "claim": "The integer reader restores EDX before its third return"
   },
   {
+    "va": 4384388,
+    "bytes": "51",
+    "claim": "The float reader at 0x0042e680 saves ECX"
+  },
+  {
     "va": 4384389,
     "bytes": "52",
     "claim": "The float reader at 0x0042e680 saves EDX"
+  },
+  {
+    "va": 4384397,
+    "bytes": "8b00",
+    "claim": "The float reader reads the reader's type dword at [EAX]"
+  },
+  {
+    "va": 4384402,
+    "bytes": "83f801",
+    "claim": "The float reader compares the type with 1"
+  },
+  {
+    "va": 4384405,
+    "bytes": "7319",
+    "claim": "The float reader jumps away from the ASCII call when the type is 1 or above"
+  },
+  {
+    "va": 4384407,
+    "bytes": "85c0",
+    "claim": "The float reader tests a type below 1 for zero"
+  },
+  {
+    "va": 4384409,
+    "bytes": "751c",
+    "claim": "The float reader jumps away from the ASCII call only when that type is not zero"
+  },
+  {
+    "va": 4384413,
+    "bytes": "e88eedffff",
+    "claim": "The float reader calls the ASCII float reader at 0x0042d430 for type 0"
+  },
+  {
+    "va": 4384418,
+    "bytes": "d95df0",
+    "claim": "The float reader stores the ASCII reader's value as a dword float (fstp) at EBP - 0x10"
+  },
+  {
+    "va": 4384421,
+    "bytes": "d945f0",
+    "claim": "The float reader returns that dword float (fld)"
   },
   {
     "va": 4384427,
@@ -500,14 +805,99 @@
     "claim": "The float reader restores EDX before its first return"
   },
   {
+    "va": 4384428,
+    "bytes": "59",
+    "claim": "The float reader restores ECX before its first return"
+  },
+  {
     "va": 4384478,
     "bytes": "5a",
     "claim": "The float reader restores EDX before its second return"
   },
   {
+    "va": 4384479,
+    "bytes": "59",
+    "claim": "The float reader restores ECX before its second return"
+  },
+  {
     "va": 4384499,
     "bytes": "5a",
     "claim": "The float reader restores EDX before its third return"
+  },
+  {
+    "va": 4384500,
+    "bytes": "59",
+    "claim": "The float reader restores ECX before its third return"
+  },
+  {
+    "va": 4384800,
+    "bytes": "51",
+    "claim": "The enum reader at 0x0042e820 saves ECX"
+  },
+  {
+    "va": 4384802,
+    "bytes": "89c1",
+    "claim": "The enum reader keeps the reader it is passed (EAX) in ECX"
+  },
+  {
+    "va": 4384804,
+    "bytes": "8b00",
+    "claim": "The enum reader reads the reader's type dword at [EAX]"
+  },
+  {
+    "va": 4384808,
+    "bytes": "83f801",
+    "claim": "The enum reader compares the type with 1"
+  },
+  {
+    "va": 4384811,
+    "bytes": "7312",
+    "claim": "The enum reader jumps away from the ASCII call when the type is 1 or above"
+  },
+  {
+    "va": 4384813,
+    "bytes": "85c0",
+    "claim": "The enum reader tests a type below 1 for zero"
+  },
+  {
+    "va": 4384815,
+    "bytes": "7515",
+    "claim": "The enum reader jumps away from the ASCII call only when that type is not zero"
+  },
+  {
+    "va": 4384817,
+    "bytes": "89c8",
+    "claim": "The enum reader passes the reader in EAX to the ASCII enum reader, with EDX and EBX as it was passed them"
+  },
+  {
+    "va": 4384819,
+    "bytes": "e818f1ffff",
+    "claim": "The enum reader calls the ASCII enum reader at 0x0042d950 for type 0"
+  },
+  {
+    "va": 4384824,
+    "bytes": "89c6",
+    "claim": "The enum reader keeps the ASCII enum reader's result in ESI"
+  },
+  {
+    "va": 4384826,
+    "bytes": "89f0",
+    "claim": "The enum reader returns that result in EAX"
+  },
+  {
+    "va": 4384829,
+    "bytes": "59",
+    "claim": "The enum reader restores ECX before its first return"
+  },
+  {
+    "va": 4384874,
+    "bytes": "59",
+    "claim": "The enum reader restores ECX before its second return"
+  },
+  {
+    "va": 4384888,
+    "bytes": "59",
+    "claim": "The enum reader restores ECX before its third return"
   },
   {
     "va": 4384896,
@@ -826,6 +1216,16 @@
     "claim": "Body loader keeps the database it created at 0x005973b0"
   },
   {
+    "va": 5372263,
+    "bytes": "31db",
+    "claim": "Body loader passes reader type EBX = 0 to the reader-opening wrapper"
+  },
+  {
+    "va": 5372276,
+    "bytes": "e83796fdff",
+    "claim": "Body loader calls the reader-opening wrapper at 0x004f8fb0 with that type"
+  },
+  {
     "va": 5372284,
     "bytes": "8945e8",
     "claim": "Body loader keeps the reader (EAX) at EBP - 0x18"
@@ -1091,9 +1491,189 @@
     "claim": "MASS is selected when this jne, after cmp eax, 0xa8 at 0x0051fab9, does not jump: the tag ID equals 0xa8"
   },
   {
+    "va": 5372612,
+    "bytes": "8b15b4735900",
+    "claim": "MASS loads its pool count from 0x005973b4 into EDX"
+  },
+  {
+    "va": 5372618,
+    "bytes": "6bca1c",
+    "claim": "MASS multiplies the pool count (EDX) by the element size 0x1c into ECX"
+  },
+  {
+    "va": 5372621,
+    "bytes": "a1b8735900",
+    "claim": "MASS loads its pool base from 0x005973b8 into EAX"
+  },
+  {
+    "va": 5372626,
+    "bytes": "8d5a01",
+    "claim": "MASS takes the pool count plus one into EBX"
+  },
+  {
+    "va": 5372629,
+    "bytes": "01c1",
+    "claim": "MASS adds the pool base (EAX) to ECX, which then holds the element it fills"
+  },
+  {
+    "va": 5372631,
+    "bytes": "891db4735900",
+    "claim": "MASS stores the pool count plus one (EBX) at 0x005973b4"
+  },
+  {
+    "va": 5372637,
+    "bytes": "89c8",
+    "claim": "MASS passes the element (ECX) in EAX to the fill routine"
+  },
+  {
+    "va": 5372639,
+    "bytes": "31d2",
+    "claim": "MASS passes the fill value EDX = 0"
+  },
+  {
+    "va": 5372641,
+    "bytes": "bb1c000000",
+    "claim": "MASS passes the fill size EBX = 0x1c"
+  },
+  {
+    "va": 5372646,
+    "bytes": "e8a54b0100",
+    "claim": "MASS calls the fill routine at 0x00534690, zeroing the element's 0x1c bytes"
+  },
+  {
+    "va": 5372651,
+    "bytes": "bb08000000",
+    "claim": "MASS passes the table's entry count EBX = 8 to the enum reader"
+  },
+  {
+    "va": 5372656,
+    "bytes": "ba38315900",
+    "claim": "MASS passes the word table at 0x00593138 in EDX to the enum reader"
+  },
+  {
+    "va": 5372661,
+    "bytes": "8b45e8",
+    "claim": "MASS passes the reader kept at EBP - 0x18 in EAX to the enum reader"
+  },
+  {
     "va": 5372664,
     "bytes": "e823edf0ff",
     "claim": "MASS calls the enum reader at 0x0042e820 for its first value"
+  },
+  {
+    "va": 5372669,
+    "bytes": "8901",
+    "claim": "MASS stores the enum reader's result (EAX) at element (ECX) + 0x00"
+  },
+  {
+    "va": 5372671,
+    "bytes": "8b45e8",
+    "claim": "MASS passes the reader kept at EBP - 0x18 in EAX to the float reader"
+  },
+  {
+    "va": 5372674,
+    "bytes": "e879ebf0ff",
+    "claim": "MASS calls the float reader at 0x0042e680 for its first number"
+  },
+  {
+    "va": 5372679,
+    "bytes": "8b45e8",
+    "claim": "MASS passes the reader in EAX to its next float read"
+  },
+  {
+    "va": 5372682,
+    "bytes": "d95914",
+    "claim": "MASS stores its first number (fstp) at element (ECX) + 0x14"
+  },
+  {
+    "va": 5372685,
+    "bytes": "e86eebf0ff",
+    "claim": "MASS calls the float reader at 0x0042e680 for its second number"
+  },
+  {
+    "va": 5372690,
+    "bytes": "8b45e8",
+    "claim": "MASS passes the reader in EAX to its next float read"
+  },
+  {
+    "va": 5372693,
+    "bytes": "d95db4",
+    "claim": "MASS stores its second number (fstp) at EBP - 0x4c"
+  },
+  {
+    "va": 5372696,
+    "bytes": "e863ebf0ff",
+    "claim": "MASS calls the float reader at 0x0042e680 for its third number"
+  },
+  {
+    "va": 5372701,
+    "bytes": "8b45e8",
+    "claim": "MASS passes the reader in EAX to its next float read"
+  },
+  {
+    "va": 5372704,
+    "bytes": "d95dbc",
+    "claim": "MASS stores its third number (fstp) at EBP - 0x44"
+  },
+  {
+    "va": 5372707,
+    "bytes": "e858ebf0ff",
+    "claim": "MASS calls the float reader at 0x0042e680 for its fourth number"
+  },
+  {
+    "va": 5372712,
+    "bytes": "8b45b4",
+    "claim": "MASS loads its second number from EBP - 0x4c into EAX"
+  },
+  {
+    "va": 5372715,
+    "bytes": "894104",
+    "claim": "MASS stores its second number (EAX) at element (ECX) + 0x04"
+  },
+  {
+    "va": 5372718,
+    "bytes": "8b45bc",
+    "claim": "MASS loads its third number from EBP - 0x44 into EAX"
+  },
+  {
+    "va": 5372721,
+    "bytes": "d95db8",
+    "claim": "MASS stores its fourth number (fstp) at EBP - 0x48"
+  },
+  {
+    "va": 5372724,
+    "bytes": "894108",
+    "claim": "MASS stores its third number (EAX) at element (ECX) + 0x08"
+  },
+  {
+    "va": 5372727,
+    "bytes": "8b45b8",
+    "claim": "MASS loads its fourth number from EBP - 0x48 into EAX"
+  },
+  {
+    "va": 5372730,
+    "bytes": "89410c",
+    "claim": "MASS stores its fourth number (EAX) at element (ECX) + 0x0c"
+  },
+  {
+    "va": 5372733,
+    "bytes": "8b45e4",
+    "claim": "MASS loads the record kept at EBP - 0x1c into EAX"
+  },
+  {
+    "va": 5372736,
+    "bytes": "c7411000000000",
+    "claim": "MASS stores 0 at element (ECX) + 0x10"
+  },
+  {
+    "va": 5372743,
+    "bytes": "8b4020",
+    "claim": "MASS loads the record's (EAX) + 0x20, the head of its MASS list, into EAX"
+  },
+  {
+    "va": 5372746,
+    "bytes": "894118",
+    "claim": "MASS stores that old head (EAX) at element (ECX) + 0x18, so the element links to it"
   },
   {
     "va": 5372749,
@@ -1106,9 +1686,24 @@
     "claim": "MASS links the element it filled (ECX) at record (EAX) + 0x20"
   },
   {
+    "va": 5372755,
+    "bytes": "d94114",
+    "claim": "MASS loads its first number from element (ECX) + 0x14 (fld)"
+  },
+  {
+    "va": 5372758,
+    "bytes": "d84044",
+    "claim": "MASS adds record (EAX) + 0x44 to it (fadd)"
+  },
+  {
     "va": 5372761,
     "bytes": "d95844",
-    "claim": "MASS stores a sum (fstp) at record (EAX) + 0x44"
+    "claim": "MASS stores that sum (fstp) at record (EAX) + 0x44"
+  },
+  {
+    "va": 5372764,
+    "bytes": "e92dfeffff",
+    "claim": "MASS jumps back to read the next tag"
   },
   {
     "va": 5372769,
@@ -1179,6 +1774,196 @@
     "va": 5373524,
     "bytes": "0f8f88000000",
     "claim": "COLLISION_SPHERE is selected when this jg, reached from the jge after cmp eax, 0x61 at 0x0051fe25, does not jump: the tag ID equals 0x61"
+  },
+  {
+    "va": 5373530,
+    "bytes": "8b0dbc735900",
+    "claim": "COLLISION_SPHERE loads its pool count from 0x005973bc into ECX"
+  },
+  {
+    "va": 5373536,
+    "bytes": "6bf118",
+    "claim": "COLLISION_SPHERE multiplies the pool count (ECX) by the element size 0x18 into ESI"
+  },
+  {
+    "va": 5373539,
+    "bytes": "a1c0735900",
+    "claim": "COLLISION_SPHERE loads its pool base from 0x005973c0 into EAX"
+  },
+  {
+    "va": 5373544,
+    "bytes": "31d2",
+    "claim": "COLLISION_SPHERE passes the fill value EDX = 0"
+  },
+  {
+    "va": 5373546,
+    "bytes": "8d5901",
+    "claim": "COLLISION_SPHERE takes the pool count plus one into EBX"
+  },
+  {
+    "va": 5373549,
+    "bytes": "01c6",
+    "claim": "COLLISION_SPHERE adds the pool base (EAX) to ESI, which then holds the element it fills"
+  },
+  {
+    "va": 5373551,
+    "bytes": "891dbc735900",
+    "claim": "COLLISION_SPHERE stores the pool count plus one (EBX) at 0x005973bc"
+  },
+  {
+    "va": 5373557,
+    "bytes": "89f0",
+    "claim": "COLLISION_SPHERE passes the element (ESI) in EAX to the fill routine"
+  },
+  {
+    "va": 5373559,
+    "bytes": "bb18000000",
+    "claim": "COLLISION_SPHERE passes the fill size EBX = 0x18"
+  },
+  {
+    "va": 5373564,
+    "bytes": "e80f480100",
+    "claim": "COLLISION_SPHERE calls the fill routine at 0x00534690, zeroing the element's 0x18 bytes"
+  },
+  {
+    "va": 5373569,
+    "bytes": "8b45e8",
+    "claim": "COLLISION_SPHERE passes the reader kept at EBP - 0x18 in EAX to the float reader"
+  },
+  {
+    "va": 5373572,
+    "bytes": "e8f7e7f0ff",
+    "claim": "COLLISION_SPHERE calls the float reader at 0x0042e680 for its first number"
+  },
+  {
+    "va": 5373577,
+    "bytes": "8b45e8",
+    "claim": "COLLISION_SPHERE passes the reader in EAX to its next float read"
+  },
+  {
+    "va": 5373580,
+    "bytes": "d95da4",
+    "claim": "COLLISION_SPHERE stores its first number (fstp) at EBP - 0x5c"
+  },
+  {
+    "va": 5373583,
+    "bytes": "e8ece7f0ff",
+    "claim": "COLLISION_SPHERE calls the float reader at 0x0042e680 for its second number"
+  },
+  {
+    "va": 5373588,
+    "bytes": "8b45e8",
+    "claim": "COLLISION_SPHERE passes the reader in EAX to its next float read"
+  },
+  {
+    "va": 5373591,
+    "bytes": "d95da8",
+    "claim": "COLLISION_SPHERE stores its second number (fstp) at EBP - 0x58"
+  },
+  {
+    "va": 5373594,
+    "bytes": "e8e1e7f0ff",
+    "claim": "COLLISION_SPHERE calls the float reader at 0x0042e680 for its third number"
+  },
+  {
+    "va": 5373599,
+    "bytes": "8b45a4",
+    "claim": "COLLISION_SPHERE loads its first number from EBP - 0x5c into EAX"
+  },
+  {
+    "va": 5373602,
+    "bytes": "8906",
+    "claim": "COLLISION_SPHERE stores its first number (EAX) at element (ESI) + 0x00"
+  },
+  {
+    "va": 5373604,
+    "bytes": "8b45a8",
+    "claim": "COLLISION_SPHERE loads its second number from EBP - 0x58 into EAX, before the third overwrites that slot"
+  },
+  {
+    "va": 5373607,
+    "bytes": "d95da8",
+    "claim": "COLLISION_SPHERE stores its third number (fstp) at EBP - 0x58, the slot its second number was in"
+  },
+  {
+    "va": 5373610,
+    "bytes": "894604",
+    "claim": "COLLISION_SPHERE stores its second number (EAX) at element (ESI) + 0x04"
+  },
+  {
+    "va": 5373613,
+    "bytes": "8b45a8",
+    "claim": "COLLISION_SPHERE loads its third number from EBP - 0x58 into EAX"
+  },
+  {
+    "va": 5373616,
+    "bytes": "894608",
+    "claim": "COLLISION_SPHERE stores its third number (EAX) at element (ESI) + 0x08"
+  },
+  {
+    "va": 5373619,
+    "bytes": "8b45e8",
+    "claim": "COLLISION_SPHERE passes the reader kept at EBP - 0x18 in EAX to the float reader"
+  },
+  {
+    "va": 5373622,
+    "bytes": "c7460c00000000",
+    "claim": "COLLISION_SPHERE stores 0 at element (ESI) + 0x0c"
+  },
+  {
+    "va": 5373629,
+    "bytes": "e8bee7f0ff",
+    "claim": "COLLISION_SPHERE calls the float reader at 0x0042e680 for its fourth number"
+  },
+  {
+    "va": 5373634,
+    "bytes": "8b45e4",
+    "claim": "COLLISION_SPHERE loads the record kept at EBP - 0x1c into EAX"
+  },
+  {
+    "va": 5373637,
+    "bytes": "d95e10",
+    "claim": "COLLISION_SPHERE stores its fourth number (fstp) at element (ESI) + 0x10"
+  },
+  {
+    "va": 5373640,
+    "bytes": "8b4028",
+    "claim": "COLLISION_SPHERE loads the record's (EAX) + 0x28, the head of its COLLISION_SPHERE list, into EAX"
+  },
+  {
+    "va": 5373643,
+    "bytes": "85c0",
+    "claim": "COLLISION_SPHERE tests the list head"
+  },
+  {
+    "va": 5373645,
+    "bytes": "0f8445010000",
+    "claim": "COLLISION_SPHERE jumps to 0x00520018 when the record's + 0x28 list is empty"
+  },
+  {
+    "va": 5373651,
+    "bytes": "8b7814",
+    "claim": "COLLISION_SPHERE loads the list element's (EAX) + 0x14, its next element, into EDI"
+  },
+  {
+    "va": 5373654,
+    "bytes": "85ff",
+    "claim": "COLLISION_SPHERE tests that next element"
+  },
+  {
+    "va": 5373656,
+    "bytes": "0f842b010000",
+    "claim": "COLLISION_SPHERE jumps to 0x00520009 when EAX is the list's last element"
+  },
+  {
+    "va": 5373662,
+    "bytes": "89f8",
+    "claim": "COLLISION_SPHERE moves EAX to the next element"
+  },
+  {
+    "va": 5373664,
+    "bytes": "ebf1",
+    "claim": "COLLISION_SPHERE repeats from 0x0051fed3"
   },
   {
     "va": 5373666,
@@ -1391,6 +2176,21 @@
     "claim": "Body tag dispatch compares the tag ID in EAX with -0xb, the ID that ends the file"
   },
   {
+    "va": 5373961,
+    "bytes": "897014",
+    "claim": "COLLISION_SPHERE stores the element it filled (ESI) at the last element (EAX) + 0x14, appending it at the list's tail"
+  },
+  {
+    "va": 5373964,
+    "bytes": "c7461400000000",
+    "claim": "COLLISION_SPHERE stores 0 at the appended element (ESI) + 0x14"
+  },
+  {
+    "va": 5373971,
+    "bytes": "e976f9ffff",
+    "claim": "COLLISION_SPHERE jumps back to read the next tag after appending"
+  },
+  {
     "va": 5373976,
     "bytes": "8b45e4",
     "claim": "COLLISION_SPHERE loads the record kept at EBP - 0x1c into EAX when the record's + 0x28 list is empty"
@@ -1399,6 +2199,16 @@
     "va": 5373979,
     "bytes": "897028",
     "claim": "COLLISION_SPHERE links the element it filled (ESI) at record (EAX) + 0x28 when that list is empty"
+  },
+  {
+    "va": 5373982,
+    "bytes": "c7461400000000",
+    "claim": "COLLISION_SPHERE stores 0 at the element (ESI) + 0x14 after linking it at record + 0x28"
+  },
+  {
+    "va": 5373989,
+    "bytes": "e964f9ffff",
+    "claim": "COLLISION_SPHERE jumps back to read the next tag after linking the first element"
   },
   {
     "va": 5374099,
@@ -4441,6 +5251,16 @@
     "claim": "Tyre lookup returns the first matching record's payload (EBX)"
   },
   {
+    "va": 5457552,
+    "bytes": "51",
+    "claim": "The fill routine at 0x00534690 saves ECX"
+  },
+  {
+    "va": 5457574,
+    "bytes": "59",
+    "claim": "The fill routine restores ECX before its return"
+  },
+  {
     "va": 5458311,
     "bytes": "3c41",
     "claim": "String compare tests the first string's character (AL) against 0x41 'A'"
@@ -4481,9 +5301,68 @@
     "claim": "String compare returns the first character minus the second"
   },
   {
+    "va": 5464256,
+    "bytes": "e9bbe8ffff",
+    "claim": "0x005360c0 jumps to the string compare at 0x00534980, which ignores case"
+  },
+  {
+    "va": 5552416,
+    "bytes": "46494c455f4153433a20556e7265636f676e697365642054616720257300",
+    "claim": "Data: the ASCII enum reader's message for a word no table entry matches is \"FILE_ASC: Unrecognised Tag %s\"",
+    "kind": "data"
+  },
+  {
     "va": 5552944,
     "bytes": "646174615c61736369695c25732e64617400",
     "claim": "Data: the reader type 0 format string is \"data\\ascii\\%s.dat\"",
+    "kind": "data"
+  },
+  {
+    "va": 5577000,
+    "bytes": "494e56414c494400",
+    "claim": "Data: MASS word table entry 0 (0x00593138 + 4 * 0) points to the string \"INVALID\"",
+    "kind": "data"
+  },
+  {
+    "va": 5577168,
+    "bytes": "42414c4c41535400",
+    "claim": "Data: MASS word table entry 1 (0x00593138 + 4 * 1) points to the string \"BALLAST\"",
+    "kind": "data"
+  },
+  {
+    "va": 5577176,
+    "bytes": "424f4459574f524b00",
+    "claim": "Data: MASS word table entry 2 (0x00593138 + 4 * 2) points to the string \"BODYWORK\"",
+    "kind": "data"
+  },
+  {
+    "va": 5577188,
+    "bytes": "44524956455200",
+    "claim": "Data: MASS word table entry 3 (0x00593138 + 4 * 3) points to the string \"DRIVER\"",
+    "kind": "data"
+  },
+  {
+    "va": 5577196,
+    "bytes": "454e47494e4500",
+    "claim": "Data: MASS word table entry 4 (0x00593138 + 4 * 4) points to the string \"ENGINE\"",
+    "kind": "data"
+  },
+  {
+    "va": 5577204,
+    "bytes": "4655454c00",
+    "claim": "Data: MASS word table entry 5 (0x00593138 + 4 * 5) points to the string \"FUEL\"",
+    "kind": "data"
+  },
+  {
+    "va": 5577212,
+    "bytes": "5452414e534d495353494f4e00",
+    "claim": "Data: MASS word table entry 6 (0x00593138 + 4 * 6) points to the string \"TRANSMISSION\"",
+    "kind": "data"
+  },
+  {
+    "va": 5577228,
+    "bytes": "574845454c00",
+    "claim": "Data: MASS word table entry 7 (0x00593138 + 4 * 7) points to the string \"WHEEL\"",
     "kind": "data"
   },
   {
@@ -4550,6 +5429,12 @@
     "va": 5774516,
     "bytes": "636172735c656e676461746100",
     "claim": "Data: the engine loader's file name is \"cars\\engdata\"",
+    "kind": "data"
+  },
+  {
+    "va": 5845304,
+    "bytes": "28195500d0195500d8195500e4195500ec195500f4195500fc1955000c1a5500",
+    "claim": "Data: the MASS word table at 0x00593138 holds 8 string addresses: 0x00551928, 0x005519d0, 0x005519d8, 0x005519e4, 0x005519ec, 0x005519f4, 0x005519fc and 0x00551a0c",
     "kind": "data"
   },
   {

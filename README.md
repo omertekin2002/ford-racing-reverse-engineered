@@ -232,9 +232,15 @@ its nested `:TYPE` and four `:POSITION` lines. The body loader at `0x0051f8d0`
 is byte-checked for its whole tag dispatch, the stores of its seven
 once-per-record tags (`Fr3BodyRecord`) and the `INHERIT_TYPE` copy at
 `0x00520090`, with its "Possibly overwriting" checks; `effective_fields` gives
-the 50 inheriting bodies' once-per-record fields with provenance. The element
-layout of `MASS`, `COLLISION_SPHERE` and `AEROFOIL` is not mapped yet, and no
-units or meaning are claimed ([details](docs/analysis.md#new-finding-body-stores)):
+the 50 inheriting bodies' once-per-record fields with provenance. The `MASS`
+and `COLLISION_SPHERE` elements are mapped too (`Fr3BodyMassElement`,
+`Fr3BodyCollisionSphere`): `lists` gives each body's elements with every stored
+offset, in file and loader order, each `MASS` word's index in the 8-entry table
+at `0x00593138`, and `mass_sum`, the record's `+0x44` float32 total of its own
+`MASS` lines, derived two ways
+([details](docs/analysis.md#new-finding-body-masses-and-collision-spheres)).
+`AEROFOIL`'s element layout is not mapped yet, and no units or meaning are
+claimed ([details](docs/analysis.md#new-finding-body-stores)):
 
 ```sh
 python3 scripts/acquire_demo.py inputs --legacy-demo
@@ -433,7 +439,7 @@ python3 scripts/verify_findings.py . --level instructions
 | Level | Needs | Proves |
 | --- | --- | --- |
 | `data` | `inputs/` from `acquire_demo.py` | The archive's SHA-256 and the mirror's MD5, the `fr3.exe` identity, every file in `analysis/demo-file-manifest.json`, the tag registry in `analysis/tags.json`, every compressed resource in `analysis/unpacked-manifest.json`, every PCG index and its two trailing-byte exceptions, the engine, gearbox, tyre, car, brake and body text-database checks and the tyre table dimensions |
-| `instructions` | `inputs/fr3.exe` | The PE build metadata and import counts, all 911 `field-evidence.json` sites (895 instructions, 16 data) byte-checked against `fr3.exe`, and `analysis/selected/` matching, byte for byte, a fresh `extract_selected.py` export written to a temporary directory |
+| `instructions` | `inputs/fr3.exe` | The PE build metadata and import counts, all 1,086 `field-evidence.json` sites (1,060 instructions, 26 data) byte-checked against `fr3.exe`, and `analysis/selected/` matching, byte for byte, a fresh `extract_selected.py` export written to a temporary directory |
 | `full` (default) | both of the above, plus the Ghidra outputs from `scripts/run_analysis.py` and `gcc` | Everything above, plus the Ghidra baseline and C export counts, the 25 annotated exports, the fresh snapshot import and the C layout assertions; only this level rewrites `analysis/verification.json` |
 
 `data` and `instructions` never write to the checkout. A level whose inputs are
