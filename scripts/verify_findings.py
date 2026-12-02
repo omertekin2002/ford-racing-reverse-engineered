@@ -28,7 +28,8 @@ from fr3_common import ARCHIVE_SHA256, ARCHIVE_SIZE, DEMO_EXE_SHA256, verified_b
 from extract_selected import export_selected
 from extract_tag_registry import COUNT, TABLE_VA, read_va
 from index_pcg import index_pcg
-from text_database import load_brake_loader_lines, verify_text_databases
+from text_database import (load_body_helper_lines, load_body_loader_lines, load_brake_loader_lines,
+                           verify_text_databases)
 from unpack_resources import decode, has_wrapper
 
 EXIT_FAILED = 1
@@ -178,12 +179,15 @@ def check_text_databases(ctx):
     summary = verify_text_databases(ctx.game, {tag["name"] for tag in ctx.tags}, ctx.field_evidence,
                                     {tag["name"]: tag["id"] for tag in ctx.tags},
                                     (ctx.root / "recovered/fr3_database_layouts.h").read_text(),
-                                    load_brake_loader_lines(ctx.root / "analysis/selected/load_brake_database.asm"))
+                                    load_brake_loader_lines(ctx.root / "analysis/selected/load_brake_database.asm"),
+                                    load_body_loader_lines(ctx.root / "analysis/selected/load_body_database.asm"),
+                                    load_body_helper_lines(ctx.root / "analysis/selected/derive_body_dimensions.asm"))
     ctx.verified["text_databases"] = summary
     return {key: summary[key] for key in ("engine_records", "gearbox_records", "tyre_records", "torque_arrays",
                                           "engine_mapped_tags", "engine_effective_field_records", "gearbox_mapped_tags",
                                           "tyre_effective_scalar_records", "sound_info_entries", "car_records",
-                                          "car_mapped_references", "brake_records", "brake_mapped_tags")}
+                                          "car_mapped_references", "brake_records", "brake_mapped_tags",
+                                          "body_records", "body_mapped_tags")}
 
 
 def check_tyre_table_dimensions(ctx):

@@ -1,5 +1,55 @@
 [
   {
+    "va": 4201250,
+    "bytes": "89de",
+    "claim": "String copy reads its source from EBX (into ESI); it never reads EDX"
+  },
+  {
+    "va": 4201252,
+    "bytes": "89c7",
+    "claim": "String copy writes to the destination in EAX (into EDI)"
+  },
+  {
+    "va": 4201255,
+    "bytes": "8a06",
+    "claim": "String copy loads a source byte"
+  },
+  {
+    "va": 4201257,
+    "bytes": "8807",
+    "claim": "String copy stores that byte at the destination"
+  },
+  {
+    "va": 4201259,
+    "bytes": "3c00",
+    "claim": "String copy tests the byte for NUL"
+  },
+  {
+    "va": 4201261,
+    "bytes": "7410",
+    "claim": "String copy stops after storing a NUL"
+  },
+  {
+    "va": 4201263,
+    "bytes": "8a4601",
+    "claim": "String copy loads the next source byte"
+  },
+  {
+    "va": 4201269,
+    "bytes": "884701",
+    "claim": "String copy stores that byte at the next destination byte"
+  },
+  {
+    "va": 4201275,
+    "bytes": "3c00",
+    "claim": "String copy tests that byte for NUL"
+  },
+  {
+    "va": 4201277,
+    "bytes": "75e8",
+    "claim": "String copy repeats until it has stored a NUL"
+  },
+  {
     "va": 4378582,
     "bytes": "e8d549fdff",
     "claim": "ASCII separator skip calls 0x004019b0 to read one character into [ebp - 0x10]"
@@ -420,6 +470,46 @@
     "claim": "0x0042e5a0 calls the colon search at 0x0042d2a0"
   },
   {
+    "va": 4384274,
+    "bytes": "52",
+    "claim": "The integer reader at 0x0042e610 saves EDX"
+  },
+  {
+    "va": 4384303,
+    "bytes": "5a",
+    "claim": "The integer reader restores EDX before its first return"
+  },
+  {
+    "va": 4384350,
+    "bytes": "5a",
+    "claim": "The integer reader restores EDX before its second return"
+  },
+  {
+    "va": 4384366,
+    "bytes": "5a",
+    "claim": "The integer reader restores EDX before its third return"
+  },
+  {
+    "va": 4384389,
+    "bytes": "52",
+    "claim": "The float reader at 0x0042e680 saves EDX"
+  },
+  {
+    "va": 4384427,
+    "bytes": "5a",
+    "claim": "The float reader restores EDX before its first return"
+  },
+  {
+    "va": 4384478,
+    "bytes": "5a",
+    "claim": "The float reader restores EDX before its second return"
+  },
+  {
+    "va": 4384499,
+    "bytes": "5a",
+    "claim": "The float reader restores EDX before its third return"
+  },
+  {
     "va": 4384896,
     "bytes": "8b00",
     "claim": "Name compare callback loads the token pointer from [EAX]"
@@ -714,6 +804,1141 @@
     "va": 5219460,
     "bytes": "e8b73ef3ff",
     "claim": "Application tag setup calls the table registration at 0x0042e340 for mode 2"
+  },
+  {
+    "va": 5372228,
+    "bytes": "ba78000000",
+    "claim": "Body payload allocation size: EDX = 0x78"
+  },
+  {
+    "va": 5372238,
+    "bytes": "e8fdf3f0ff",
+    "claim": "Body loader calls the database creation routine at 0x0042ed50 with that payload size in EDX"
+  },
+  {
+    "va": 5372253,
+    "bytes": "babc165800",
+    "claim": "Body loader passes the name at 0x005816bc in EDX to the reader opening"
+  },
+  {
+    "va": 5372258,
+    "bytes": "a3b0735900",
+    "claim": "Body loader keeps the database it created at 0x005973b0"
+  },
+  {
+    "va": 5372284,
+    "bytes": "8945e8",
+    "claim": "Body loader keeps the reader (EAX) at EBP - 0x18"
+  },
+  {
+    "va": 5372302,
+    "bytes": "ba02000000",
+    "claim": "Body loader passes EDX = 2, the lookup mode, to the next-tag dispatcher"
+  },
+  {
+    "va": 5372307,
+    "bytes": "8b45e8",
+    "claim": "Body loader passes the reader kept at EBP - 0x18 in EAX to the next-tag dispatcher"
+  },
+  {
+    "va": 5372310,
+    "bytes": "e895ebf0ff",
+    "claim": "Body loader calls the next-tag dispatcher at 0x0042e530 at the head of its tag loop"
+  },
+  {
+    "va": 5372315,
+    "bytes": "89c6",
+    "claim": "Body loader keeps the tag ID (EAX) in ESI, which its default branch passes to the message"
+  },
+  {
+    "va": 5372317,
+    "bytes": "3d90000000",
+    "claim": "Body tag dispatch compares the tag ID in EAX with 0x90 (GENERIC_BODY_FLAG)"
+  },
+  {
+    "va": 5372324,
+    "bytes": "83f803",
+    "claim": "Body tag dispatch compares the tag ID in EAX with 3 (AEROFOIL)"
+  },
+  {
+    "va": 5372333,
+    "bytes": "83f8f2",
+    "claim": "Body tag dispatch compares the tag ID in EAX with -0xe, the ID its record-creating branch handles"
+  },
+  {
+    "va": 5372359,
+    "bytes": "56",
+    "claim": "The body loader's default branch pushes the tag ID it kept in ESI"
+  },
+  {
+    "va": 5372360,
+    "bytes": "68f0165800",
+    "claim": "The body loader's default branch pushes the message at 0x005816f0 with it"
+  },
+  {
+    "va": 5372373,
+    "bytes": "ebb7",
+    "claim": "The body loader's default branch jumps back to read the next tag; it stores nothing in the record"
+  },
+  {
+    "va": 5372375,
+    "bytes": "7f0f",
+    "claim": "GENERIC_BODY_FLAG is selected when this jg, reached from the jge after cmp eax, 0x90 at 0x0051f99d, does not jump: the tag ID equals 0x90"
+  },
+  {
+    "va": 5372380,
+    "bytes": "8b55e4",
+    "claim": "GENERIC_BODY_FLAG loads the record kept at EBP - 0x1c into EDX"
+  },
+  {
+    "va": 5372383,
+    "bytes": "e82cecf0ff",
+    "claim": "GENERIC_BODY_FLAG calls the integer reader at 0x0042e610, which keeps EDX"
+  },
+  {
+    "va": 5372388,
+    "bytes": "8802",
+    "claim": "GENERIC_BODY_FLAG stores the integer reader's low byte (AL) at record (EDX) + 0x00"
+  },
+  {
+    "va": 5372392,
+    "bytes": "3db5000000",
+    "claim": "Body tag dispatch compares the tag ID in EAX with 0xb5 (MODEL_CD_FACTOR)"
+  },
+  {
+    "va": 5372399,
+    "bytes": "3d9c000000",
+    "claim": "Body tag dispatch compares the tag ID in EAX with 0x9c (INHERIT_TYPE)"
+  },
+  {
+    "va": 5372406,
+    "bytes": "0f8fbd000000",
+    "claim": "INHERIT_TYPE is selected when this jg, after the jl that follows cmp eax, 0x9c at 0x0051f9ef, does not jump: the tag ID equals 0x9c"
+  },
+  {
+    "va": 5372412,
+    "bytes": "bb14000000",
+    "claim": "INHERIT_TYPE passes the name size EBX = 0x14 to the string reader"
+  },
+  {
+    "va": 5372417,
+    "bytes": "8d955cffffff",
+    "claim": "INHERIT_TYPE passes the stack buffer at EBP - 0xa4 in EDX to the string reader"
+  },
+  {
+    "va": 5372426,
+    "bytes": "e8b1edf0ff",
+    "claim": "INHERIT_TYPE calls the string reader at 0x0042e7c0 to read the parent name into that buffer"
+  },
+  {
+    "va": 5372431,
+    "bytes": "8d855cffffff",
+    "claim": "INHERIT_TYPE passes the parent name buffer at EBP - 0xa4 in EAX to the parent lookup"
+  },
+  {
+    "va": 5372437,
+    "bytes": "e896080000",
+    "claim": "INHERIT_TYPE calls 0x005202b0 to look up the parent record by the name just read"
+  },
+  {
+    "va": 5372442,
+    "bytes": "89c1",
+    "claim": "INHERIT_TYPE keeps the parent record address in ECX"
+  },
+  {
+    "va": 5372444,
+    "bytes": "89c2",
+    "claim": "INHERIT_TYPE passes the parent record address in EDX to the body copy"
+  },
+  {
+    "va": 5372446,
+    "bytes": "8b45e4",
+    "claim": "INHERIT_TYPE passes the record kept at EBP - 0x1c in EAX to the body copy"
+  },
+  {
+    "va": 5372449,
+    "bytes": "e86a060000",
+    "claim": "INHERIT_TYPE calls the body copy at 0x00520090"
+  },
+  {
+    "va": 5372454,
+    "bytes": "8b45e4",
+    "claim": "INHERIT_TYPE loads the record kept at EBP - 0x1c into EAX again"
+  },
+  {
+    "va": 5372457,
+    "bytes": "894818",
+    "claim": "INHERIT_TYPE stores the parent record address (ECX) at record (EAX) + 0x18"
+  },
+  {
+    "va": 5372460,
+    "bytes": "e95dffffff",
+    "claim": "INHERIT_TYPE jumps back to read the next tag"
+  },
+  {
+    "va": 5372465,
+    "bytes": "7f13",
+    "claim": "MODEL_CD_FACTOR is selected when this jg, reached from the jge after cmp eax, 0xb5 at 0x0051f9e8, does not jump: the tag ID equals 0xb5"
+  },
+  {
+    "va": 5372470,
+    "bytes": "e845ecf0ff",
+    "claim": "MODEL_CD_FACTOR calls the float reader at 0x0042e680"
+  },
+  {
+    "va": 5372475,
+    "bytes": "8b45e4",
+    "claim": "MODEL_CD_FACTOR loads the record kept at EBP - 0x1c into EAX"
+  },
+  {
+    "va": 5372478,
+    "bytes": "d9583c",
+    "claim": "MODEL_CD_FACTOR stores its value (fstp) at record (EAX) + 0x3c"
+  },
+  {
+    "va": 5372486,
+    "bytes": "3dc9000000",
+    "claim": "Body tag dispatch compares the tag ID in EAX with 0xc9 (OBJECT_3D_SHAPE)"
+  },
+  {
+    "va": 5372493,
+    "bytes": "3db6000000",
+    "claim": "Body tag dispatch compares the tag ID in EAX with 0xb6 (MODEL_DOWNFORCE_FACTOR)"
+  },
+  {
+    "va": 5372507,
+    "bytes": "e820ecf0ff",
+    "claim": "MODEL_DOWNFORCE_FACTOR calls the float reader at 0x0042e680"
+  },
+  {
+    "va": 5372512,
+    "bytes": "8b45e4",
+    "claim": "MODEL_DOWNFORCE_FACTOR loads the record kept at EBP - 0x1c into EAX"
+  },
+  {
+    "va": 5372515,
+    "bytes": "d95840",
+    "claim": "MODEL_DOWNFORCE_FACTOR stores its value (fstp) at record (EAX) + 0x40"
+  },
+  {
+    "va": 5372523,
+    "bytes": "7f2e",
+    "claim": "OBJECT_3D_SHAPE is selected when this jg, reached from the jge after cmp eax, 0xc9 at 0x0051fa46, does not jump: the tag ID equals 0xc9"
+  },
+  {
+    "va": 5372525,
+    "bytes": "bb14000000",
+    "claim": "OBJECT_3D_SHAPE passes the name size EBX = 0x14 to the string reader"
+  },
+  {
+    "va": 5372530,
+    "bytes": "8d9570ffffff",
+    "claim": "OBJECT_3D_SHAPE passes the stack buffer at EBP - 0x90 in EDX to the string reader"
+  },
+  {
+    "va": 5372539,
+    "bytes": "e840edf0ff",
+    "claim": "OBJECT_3D_SHAPE calls the string reader at 0x0042e7c0 to read a name into that buffer"
+  },
+  {
+    "va": 5372544,
+    "bytes": "8b45e4",
+    "claim": "OBJECT_3D_SHAPE loads the record kept at EBP - 0x1c into EAX"
+  },
+  {
+    "va": 5372547,
+    "bytes": "8d9d70ffffff",
+    "claim": "OBJECT_3D_SHAPE passes the same buffer at EBP - 0x90 in EBX, the string copy's source"
+  },
+  {
+    "va": 5372558,
+    "bytes": "83c05c",
+    "claim": "OBJECT_3D_SHAPE points EAX, the string copy's destination, at record + 0x5c"
+  },
+  {
+    "va": 5372561,
+    "bytes": "e88a20eeff",
+    "claim": "OBJECT_3D_SHAPE calls the string copy at 0x00401b20, copying the name it read to record + 0x5c"
+  },
+  {
+    "va": 5372571,
+    "bytes": "3dcf000000",
+    "claim": "Body tag dispatch compares the tag ID in EAX with 0xcf (OPEN_TOP)"
+  },
+  {
+    "va": 5372585,
+    "bytes": "8b55e4",
+    "claim": "OPEN_TOP loads the record kept at EBP - 0x1c into EDX"
+  },
+  {
+    "va": 5372588,
+    "bytes": "e85febf0ff",
+    "claim": "OPEN_TOP calls the integer reader at 0x0042e610, which keeps EDX"
+  },
+  {
+    "va": 5372593,
+    "bytes": "88421c",
+    "claim": "OPEN_TOP stores the integer reader's low byte (AL) at record (EDX) + 0x1c"
+  },
+  {
+    "va": 5372601,
+    "bytes": "3da8000000",
+    "claim": "Body tag dispatch compares the tag ID in EAX with 0xa8 (MASS)"
+  },
+  {
+    "va": 5372606,
+    "bytes": "0f85f2feffff",
+    "claim": "MASS is selected when this jne, after cmp eax, 0xa8 at 0x0051fab9, does not jump: the tag ID equals 0xa8"
+  },
+  {
+    "va": 5372664,
+    "bytes": "e823edf0ff",
+    "claim": "MASS calls the enum reader at 0x0042e820 for its first value"
+  },
+  {
+    "va": 5372749,
+    "bytes": "8b45e4",
+    "claim": "MASS loads the record kept at EBP - 0x1c into EAX"
+  },
+  {
+    "va": 5372752,
+    "bytes": "894820",
+    "claim": "MASS links the element it filled (ECX) at record (EAX) + 0x20"
+  },
+  {
+    "va": 5372761,
+    "bytes": "d95844",
+    "claim": "MASS stores a sum (fstp) at record (EAX) + 0x44"
+  },
+  {
+    "va": 5372769,
+    "bytes": "0f8fbe020000",
+    "claim": "AEROFOIL is selected when this jg, reached from the jge after cmp eax, 3 at 0x0051f9a4, does not jump: the tag ID equals 3"
+  },
+  {
+    "va": 5372826,
+    "bytes": "e891e9f0ff",
+    "claim": "AEROFOIL calls the next-tag dispatcher at 0x0042e530 and does not compare the ID it returns"
+  },
+  {
+    "va": 5372839,
+    "bytes": "e874ecf0ff",
+    "claim": "AEROFOIL calls the enum reader at 0x0042e820 after that tag"
+  },
+  {
+    "va": 5373466,
+    "bytes": "8b45e4",
+    "claim": "AEROFOIL loads the record kept at EBP - 0x1c into EAX"
+  },
+  {
+    "va": 5373469,
+    "bytes": "894824",
+    "claim": "AEROFOIL links the element it filled (ECX) at record (EAX) + 0x24"
+  },
+  {
+    "va": 5373477,
+    "bytes": "83f861",
+    "claim": "Body tag dispatch compares the tag ID in EAX with 0x61 (COLLISION_SPHERE)"
+  },
+  {
+    "va": 5373482,
+    "bytes": "83f81d",
+    "claim": "Body tag dispatch compares the tag ID in EAX with 0x1d (BUMPER_HEIGHT)"
+  },
+  {
+    "va": 5373494,
+    "bytes": "e845e8f0ff",
+    "claim": "BUMPER_HEIGHT calls the float reader at 0x0042e680 for its first value"
+  },
+  {
+    "va": 5373499,
+    "bytes": "8b45e4",
+    "claim": "BUMPER_HEIGHT loads the record kept at EBP - 0x1c into EAX"
+  },
+  {
+    "va": 5373502,
+    "bytes": "d95830",
+    "claim": "BUMPER_HEIGHT stores its first value (fstp) at record (EAX) + 0x30"
+  },
+  {
+    "va": 5373508,
+    "bytes": "e837e8f0ff",
+    "claim": "BUMPER_HEIGHT calls the float reader at 0x0042e680 again for its second value"
+  },
+  {
+    "va": 5373513,
+    "bytes": "8b45e4",
+    "claim": "BUMPER_HEIGHT loads the record kept at EBP - 0x1c into EAX again"
+  },
+  {
+    "va": 5373516,
+    "bytes": "d95834",
+    "claim": "BUMPER_HEIGHT stores its second value (fstp) at record (EAX) + 0x34"
+  },
+  {
+    "va": 5373524,
+    "bytes": "0f8f88000000",
+    "claim": "COLLISION_SPHERE is selected when this jg, reached from the jge after cmp eax, 0x61 at 0x0051fe25, does not jump: the tag ID equals 0x61"
+  },
+  {
+    "va": 5373666,
+    "bytes": "83f873",
+    "claim": "Body tag dispatch compares the tag ID in EAX with 0x73 (DIMENSIONS)"
+  },
+  {
+    "va": 5373678,
+    "bytes": "8b55e4",
+    "claim": "DIMENSIONS loads the record kept at EBP - 0x1c into EDX, which the float reader keeps"
+  },
+  {
+    "va": 5373681,
+    "bytes": "e88ae7f0ff",
+    "claim": "DIMENSIONS calls the float reader at 0x0042e680 for its first value"
+  },
+  {
+    "va": 5373689,
+    "bytes": "d95da8",
+    "claim": "DIMENSIONS stores its first value (fstp) at EBP - 0x58"
+  },
+  {
+    "va": 5373692,
+    "bytes": "e87fe7f0ff",
+    "claim": "DIMENSIONS calls the float reader at 0x0042e680 for its second value"
+  },
+  {
+    "va": 5373700,
+    "bytes": "d95dcc",
+    "claim": "DIMENSIONS stores its second value (fstp) at EBP - 0x34"
+  },
+  {
+    "va": 5373703,
+    "bytes": "e874e7f0ff",
+    "claim": "DIMENSIONS calls the float reader at 0x0042e680 for its third value"
+  },
+  {
+    "va": 5373708,
+    "bytes": "8b45a8",
+    "claim": "DIMENSIONS loads its first value from EBP - 0x58 into EAX"
+  },
+  {
+    "va": 5373711,
+    "bytes": "c7425800000000",
+    "claim": "DIMENSIONS stores 0 at record (EDX) + 0x58"
+  },
+  {
+    "va": 5373718,
+    "bytes": "89424c",
+    "claim": "DIMENSIONS stores its first value (EAX) at record (EDX) + 0x4c"
+  },
+  {
+    "va": 5373721,
+    "bytes": "8b45cc",
+    "claim": "DIMENSIONS loads its second value from EBP - 0x34 into EAX"
+  },
+  {
+    "va": 5373724,
+    "bytes": "d95dc4",
+    "claim": "DIMENSIONS stores its third value (fstp) at EBP - 0x3c"
+  },
+  {
+    "va": 5373727,
+    "bytes": "894250",
+    "claim": "DIMENSIONS stores its second value (EAX) at record (EDX) + 0x50"
+  },
+  {
+    "va": 5373730,
+    "bytes": "8b45c4",
+    "claim": "DIMENSIONS loads its third value from EBP - 0x3c into EAX"
+  },
+  {
+    "va": 5373733,
+    "bytes": "8b75a8",
+    "claim": "DIMENSIONS loads its first value's bits from EBP - 0x58 into ESI"
+  },
+  {
+    "va": 5373736,
+    "bytes": "894254",
+    "claim": "DIMENSIONS stores its third value (EAX) at record (EDX) + 0x54"
+  },
+  {
+    "va": 5373739,
+    "bytes": "f7c6ffffff7f",
+    "claim": "DIMENSIONS tests the first value's bits other than the sign"
+  },
+  {
+    "va": 5373745,
+    "bytes": "0f8557faffff",
+    "claim": "DIMENSIONS jumps back to read the next tag when the first value is not zero"
+  },
+  {
+    "va": 5373751,
+    "bytes": "f745ccffffff7f",
+    "claim": "DIMENSIONS tests the second value's bits other than the sign"
+  },
+  {
+    "va": 5373758,
+    "bytes": "0f854afaffff",
+    "claim": "DIMENSIONS jumps back to read the next tag when the second value is not zero"
+  },
+  {
+    "va": 5373764,
+    "bytes": "f745c4ffffff7f",
+    "claim": "DIMENSIONS tests the third value's bits other than the sign"
+  },
+  {
+    "va": 5373771,
+    "bytes": "0f853dfaffff",
+    "claim": "DIMENSIONS jumps back to read the next tag when the third value is not zero"
+  },
+  {
+    "va": 5373777,
+    "bytes": "8b45e4",
+    "claim": "DIMENSIONS loads the record kept at EBP - 0x1c into EAX when all three values are zero"
+  },
+  {
+    "va": 5373780,
+    "bytes": "e897070000",
+    "claim": "DIMENSIONS calls 0x005206f0 with that record when all three values are zero"
+  },
+  {
+    "va": 5373790,
+    "bytes": "7f7d",
+    "claim": "The body record-creating branch is selected when this jg, reached from the jge after cmp eax, -0xe at 0x0051f9ad, does not jump: the tag ID equals -0xe"
+  },
+  {
+    "va": 5373804,
+    "bytes": "e85feff0ff",
+    "claim": "The body record-creating branch calls the record allocator at 0x0042eed0"
+  },
+  {
+    "va": 5373817,
+    "bytes": "89c1",
+    "claim": "The body record-creating branch keeps the record node returned by 0x0042eed0 in ECX"
+  },
+  {
+    "va": 5373819,
+    "bytes": "e850f0f0ff",
+    "claim": "The body record-creating branch calls the record link at 0x0042efd0"
+  },
+  {
+    "va": 5373824,
+    "bytes": "bb14000000",
+    "claim": "The body record-creating branch passes the name size EBX = 0x14 to the string reader"
+  },
+  {
+    "va": 5373829,
+    "bytes": "83c120",
+    "claim": "The body record-creating branch advances ECX by 0x20 past the node header to the payload"
+  },
+  {
+    "va": 5373835,
+    "bytes": "894de4",
+    "claim": "The body record-creating branch keeps the payload (ECX) at EBP - 0x1c, where every handler loads the record from"
+  },
+  {
+    "va": 5373838,
+    "bytes": "8d5101",
+    "claim": "The body record-creating branch passes payload + 1 in EDX, so the name is read into + 0x01..+ 0x14"
+  },
+  {
+    "va": 5373841,
+    "bytes": "e82ae8f0ff",
+    "claim": "The body record-creating branch calls the string reader at 0x0042e7c0"
+  },
+  {
+    "va": 5373849,
+    "bytes": "c7414400000000",
+    "claim": "The body record-creating branch stores 0 at record (ECX) + 0x44"
+  },
+  {
+    "va": 5373859,
+    "bytes": "885170",
+    "claim": "The body record-creating branch stores DL, the byte at + 0x70 with every bit set, at record (ECX) + 0x70"
+  },
+  {
+    "va": 5373868,
+    "bytes": "c741480000803f",
+    "claim": "The body record-creating branch stores 0x3f800000 at record (ECX) + 0x48"
+  },
+  {
+    "va": 5373878,
+    "bytes": "66c741720000",
+    "claim": "The body record-creating branch stores the word 0 at record (ECX) + 0x72"
+  },
+  {
+    "va": 5373886,
+    "bytes": "887171",
+    "claim": "The body record-creating branch stores DH at record (ECX) + 0x71"
+  },
+  {
+    "va": 5373892,
+    "bytes": "89ca",
+    "claim": "The body record-creating branch copies the record (ECX) into EDX"
+  },
+  {
+    "va": 5373894,
+    "bytes": "885971",
+    "claim": "The body record-creating branch stores BL at record (ECX) + 0x71"
+  },
+  {
+    "va": 5373909,
+    "bytes": "894a70",
+    "claim": "The body record-creating branch stores the dword at + 0x70, ORed with EBP - 0x54, at record (EDX) + 0x70"
+  },
+  {
+    "va": 5373917,
+    "bytes": "83f8f5",
+    "claim": "Body tag dispatch compares the tag ID in EAX with -0xb, the ID that ends the file"
+  },
+  {
+    "va": 5373976,
+    "bytes": "8b45e4",
+    "claim": "COLLISION_SPHERE loads the record kept at EBP - 0x1c into EAX when the record's + 0x28 list is empty"
+  },
+  {
+    "va": 5373979,
+    "bytes": "897028",
+    "claim": "COLLISION_SPHERE links the element it filled (ESI) at record (EAX) + 0x28 when that list is empty"
+  },
+  {
+    "va": 5374099,
+    "bytes": "53",
+    "claim": "Body copy saves EBX"
+  },
+  {
+    "va": 5374100,
+    "bytes": "51",
+    "claim": "Body copy saves ECX, which keeps the parent address INHERIT_TYPE stores after the copy"
+  },
+  {
+    "va": 5374101,
+    "bytes": "56",
+    "claim": "Body copy saves ESI"
+  },
+  {
+    "va": 5374102,
+    "bytes": "57",
+    "claim": "Body copy saves EDI"
+  },
+  {
+    "va": 5374106,
+    "bytes": "8945e8",
+    "claim": "Body copy keeps the record it is passed (EAX) at EBP - 0x18"
+  },
+  {
+    "va": 5374109,
+    "bytes": "8955ec",
+    "claim": "Body copy keeps the INHERIT_TYPE parent it is passed (EDX) at EBP - 0x14"
+  },
+  {
+    "va": 5374112,
+    "bytes": "83782400",
+    "claim": "Body copy tests whether record (EAX) + 0x24 is 0"
+  },
+  {
+    "va": 5374116,
+    "bytes": "0f8500010000",
+    "claim": "Body copy skips its + 0x24 list copy when record + 0x24 is not 0"
+  },
+  {
+    "va": 5374125,
+    "bytes": "8b7024",
+    "claim": "Body copy loads the parent's + 0x24 into ESI"
+  },
+  {
+    "va": 5374130,
+    "bytes": "0f84f2000000",
+    "claim": "Body copy skips its + 0x24 list copy when the parent's + 0x24 is 0"
+  },
+  {
+    "va": 5374364,
+    "bytes": "894824",
+    "claim": "Body copy links each element it allocated at record (EAX) + 0x24"
+  },
+  {
+    "va": 5374378,
+    "bytes": "8b45ec",
+    "claim": "Body copy loads the parent kept at EBP - 0x14 into EAX"
+  },
+  {
+    "va": 5374381,
+    "bytes": "8b55e8",
+    "claim": "Body copy loads the record kept at EBP - 0x18 into EDX"
+  },
+  {
+    "va": 5374384,
+    "bytes": "8b75ec",
+    "claim": "Body copy block + 0x2c loads the parent kept at EBP - 0x14 into ESI"
+  },
+  {
+    "va": 5374387,
+    "bytes": "b90c000000",
+    "claim": "Body copy block + 0x2c size: ECX = 0xc bytes"
+  },
+  {
+    "va": 5374392,
+    "bytes": "83c62c",
+    "claim": "Body copy block + 0x2c source: ESI = parent + 0x2c"
+  },
+  {
+    "va": 5374395,
+    "bytes": "8a401c",
+    "claim": "Body copy loads the parent (EAX) byte + 0x1c into AL"
+  },
+  {
+    "va": 5374398,
+    "bytes": "8d7a2c",
+    "claim": "Body copy block + 0x2c destination: EDI = record (EDX) + 0x2c"
+  },
+  {
+    "va": 5374401,
+    "bytes": "88421c",
+    "claim": "Body copy stores that byte (AL) at record (EDX) + 0x1c"
+  },
+  {
+    "va": 5374404,
+    "bytes": "57",
+    "claim": "Body copy block + 0x2c saves EDI"
+  },
+  {
+    "va": 5374405,
+    "bytes": "89c8",
+    "claim": "Body copy block + 0x2c keeps the size in EAX"
+  },
+  {
+    "va": 5374407,
+    "bytes": "c1e902",
+    "claim": "Body copy block + 0x2c dword count: ECX = 0xc >> 2 = 3"
+  },
+  {
+    "va": 5374410,
+    "bytes": "f2a5",
+    "claim": "Body copy block + 0x2c repeats movsd ECX times (F2 prefix): 3 dwords from parent + 0x2c to record + 0x2c"
+  },
+  {
+    "va": 5374412,
+    "bytes": "8ac8",
+    "claim": "Body copy block + 0x2c takes the size's low byte (AL) into CL"
+  },
+  {
+    "va": 5374414,
+    "bytes": "80e103",
+    "claim": "Body copy block + 0x2c keeps the size's remainder bytes (CL & 3)"
+  },
+  {
+    "va": 5374417,
+    "bytes": "f2a4",
+    "claim": "Body copy block + 0x2c repeats movsb CL times (F2 prefix): no bytes for 0xc"
+  },
+  {
+    "va": 5374419,
+    "bytes": "5f",
+    "claim": "Body copy block + 0x2c restores EDI"
+  },
+  {
+    "va": 5374420,
+    "bytes": "d9ee",
+    "claim": "MODEL_CD_FACTOR inheritance check loads 0.0 (fldz)"
+  },
+  {
+    "va": 5374422,
+    "bytes": "d85a3c",
+    "claim": "MODEL_CD_FACTOR inheritance check compares 0.0 with record (EDX) + 0x3c (fcomp)"
+  },
+  {
+    "va": 5374425,
+    "bytes": "dfe0",
+    "claim": "MODEL_CD_FACTOR inheritance check stores the FPU status in AX"
+  },
+  {
+    "va": 5374427,
+    "bytes": "9e",
+    "claim": "MODEL_CD_FACTOR inheritance check loads the compare's condition bits into the flags"
+  },
+  {
+    "va": 5374428,
+    "bytes": "7326",
+    "claim": "MODEL_CD_FACTOR inheritance check skips the warning when 0.0 is not below record + 0x3c"
+  },
+  {
+    "va": 5374430,
+    "bytes": "8b45ec",
+    "claim": "MODEL_CD_FACTOR inheritance warning loads the parent kept at EBP - 0x14 into EAX"
+  },
+  {
+    "va": 5374436,
+    "bytes": "d9403c",
+    "claim": "MODEL_CD_FACTOR inheritance warning loads the parent (EAX) + 0x3c, its last argument"
+  },
+  {
+    "va": 5374445,
+    "bytes": "8d4201",
+    "claim": "MODEL_CD_FACTOR inheritance warning points EAX at the record's name, record (EDX) + 1"
+  },
+  {
+    "va": 5374448,
+    "bytes": "d9423c",
+    "claim": "MODEL_CD_FACTOR inheritance warning loads record (EDX) + 0x3c, the argument before it"
+  },
+  {
+    "va": 5374454,
+    "bytes": "50",
+    "claim": "MODEL_CD_FACTOR inheritance warning pushes the record's name"
+  },
+  {
+    "va": 5374455,
+    "bytes": "6818175800",
+    "claim": "MODEL_CD_FACTOR inheritance warning pushes the message at 0x00581718"
+  },
+  {
+    "va": 5374460,
+    "bytes": "e8ff93fdff",
+    "claim": "MODEL_CD_FACTOR inheritance warning calls 0x004f9600 with the message"
+  },
+  {
+    "va": 5374468,
+    "bytes": "8b45ec",
+    "claim": "MODEL_CD_FACTOR inheritance loads the parent kept at EBP - 0x14 into EAX"
+  },
+  {
+    "va": 5374471,
+    "bytes": "d9403c",
+    "claim": "MODEL_CD_FACTOR inheritance loads the parent (EAX) + 0x3c (fld)"
+  },
+  {
+    "va": 5374474,
+    "bytes": "8b45e8",
+    "claim": "MODEL_CD_FACTOR inheritance loads the record kept at EBP - 0x18 into EAX"
+  },
+  {
+    "va": 5374477,
+    "bytes": "d9ee",
+    "claim": "MODEL_DOWNFORCE_FACTOR inheritance check loads 0.0 (fldz)"
+  },
+  {
+    "va": 5374481,
+    "bytes": "d9583c",
+    "claim": "MODEL_CD_FACTOR inheritance stores the parent's value (fstp) at record (EAX) + 0x3c, whether or not it warned"
+  },
+  {
+    "va": 5374484,
+    "bytes": "d85840",
+    "claim": "MODEL_DOWNFORCE_FACTOR inheritance check compares 0.0 with record (EAX) + 0x40 (fcomp)"
+  },
+  {
+    "va": 5374487,
+    "bytes": "dfe0",
+    "claim": "MODEL_DOWNFORCE_FACTOR inheritance check stores the FPU status in AX"
+  },
+  {
+    "va": 5374489,
+    "bytes": "9e",
+    "claim": "MODEL_DOWNFORCE_FACTOR inheritance check loads the compare's condition bits into the flags"
+  },
+  {
+    "va": 5374490,
+    "bytes": "7327",
+    "claim": "MODEL_DOWNFORCE_FACTOR inheritance check skips the warning when 0.0 is not below record + 0x40"
+  },
+  {
+    "va": 5374492,
+    "bytes": "8b45ec",
+    "claim": "MODEL_DOWNFORCE_FACTOR inheritance warning loads the parent kept at EBP - 0x14 into EAX"
+  },
+  {
+    "va": 5374498,
+    "bytes": "d94040",
+    "claim": "MODEL_DOWNFORCE_FACTOR inheritance warning loads the parent (EAX) + 0x40, its last argument"
+  },
+  {
+    "va": 5374504,
+    "bytes": "8b45e8",
+    "claim": "MODEL_DOWNFORCE_FACTOR inheritance warning loads the record kept at EBP - 0x18 into EAX"
+  },
+  {
+    "va": 5374510,
+    "bytes": "d94040",
+    "claim": "MODEL_DOWNFORCE_FACTOR inheritance warning loads record (EAX) + 0x40, the argument before it"
+  },
+  {
+    "va": 5374513,
+    "bytes": "40",
+    "claim": "MODEL_DOWNFORCE_FACTOR inheritance warning points EAX at the record's name, record + 1"
+  },
+  {
+    "va": 5374517,
+    "bytes": "50",
+    "claim": "MODEL_DOWNFORCE_FACTOR inheritance warning pushes the record's name"
+  },
+  {
+    "va": 5374518,
+    "bytes": "6864175800",
+    "claim": "MODEL_DOWNFORCE_FACTOR inheritance warning pushes the message at 0x00581764"
+  },
+  {
+    "va": 5374523,
+    "bytes": "e8c093fdff",
+    "claim": "MODEL_DOWNFORCE_FACTOR inheritance warning calls 0x004f9600 with the message"
+  },
+  {
+    "va": 5374531,
+    "bytes": "8b45ec",
+    "claim": "MODEL_DOWNFORCE_FACTOR inheritance loads the parent kept at EBP - 0x14 into EAX"
+  },
+  {
+    "va": 5374534,
+    "bytes": "d94040",
+    "claim": "MODEL_DOWNFORCE_FACTOR inheritance loads the parent (EAX) + 0x40 (fld)"
+  },
+  {
+    "va": 5374537,
+    "bytes": "8b45e8",
+    "claim": "MODEL_DOWNFORCE_FACTOR inheritance loads the record kept at EBP - 0x18 into EAX"
+  },
+  {
+    "va": 5374540,
+    "bytes": "d95840",
+    "claim": "MODEL_DOWNFORCE_FACTOR inheritance stores the parent's value (fstp) at record (EAX) + 0x40, whether or not it warned"
+  },
+  {
+    "va": 5374543,
+    "bytes": "8b45ec",
+    "claim": "Body copy loads the parent kept at EBP - 0x14 into EAX"
+  },
+  {
+    "va": 5374546,
+    "bytes": "8b55e8",
+    "claim": "Body copy loads the record kept at EBP - 0x18 into EDX"
+  },
+  {
+    "va": 5374549,
+    "bytes": "8b4070",
+    "claim": "Body copy loads the parent (EAX) dword + 0x70 into EAX"
+  },
+  {
+    "va": 5374552,
+    "bytes": "8d725c",
+    "claim": "OBJECT_3D_SHAPE inheritance points ESI at record (EDX) + 0x5c"
+  },
+  {
+    "va": 5374555,
+    "bytes": "894270",
+    "claim": "Body copy stores that dword (EAX) at record (EDX) + 0x70"
+  },
+  {
+    "va": 5374558,
+    "bytes": "8b45ec",
+    "claim": "Body copy loads the parent kept at EBP - 0x14 into EAX"
+  },
+  {
+    "va": 5374561,
+    "bytes": "89f7",
+    "claim": "OBJECT_3D_SHAPE inheritance points EDI at record + 0x5c to measure the name there"
+  },
+  {
+    "va": 5374563,
+    "bytes": "8b484c",
+    "claim": "Body copy loads the parent (EAX) dword + 0x4c into ECX"
+  },
+  {
+    "va": 5374566,
+    "bytes": "894a4c",
+    "claim": "Body copy stores that dword (ECX) at record (EDX) + 0x4c"
+  },
+  {
+    "va": 5374569,
+    "bytes": "8b4850",
+    "claim": "Body copy loads the parent (EAX) dword + 0x50 into ECX"
+  },
+  {
+    "va": 5374572,
+    "bytes": "894a50",
+    "claim": "Body copy stores that dword (ECX) at record (EDX) + 0x50"
+  },
+  {
+    "va": 5374575,
+    "bytes": "8b4854",
+    "claim": "Body copy loads the parent (EAX) dword + 0x54 into ECX"
+  },
+  {
+    "va": 5374578,
+    "bytes": "894a54",
+    "claim": "Body copy stores that dword (ECX) at record (EDX) + 0x54"
+  },
+  {
+    "va": 5374581,
+    "bytes": "8b4858",
+    "claim": "Body copy loads the parent (EAX) dword + 0x58 into ECX"
+  },
+  {
+    "va": 5374584,
+    "bytes": "894a58",
+    "claim": "Body copy stores that dword (ECX) at record (EDX) + 0x58"
+  },
+  {
+    "va": 5374587,
+    "bytes": "29c9",
+    "claim": "OBJECT_3D_SHAPE inheritance clears ECX"
+  },
+  {
+    "va": 5374589,
+    "bytes": "49",
+    "claim": "OBJECT_3D_SHAPE inheritance sets ECX to -1, the scan limit"
+  },
+  {
+    "va": 5374590,
+    "bytes": "31c0",
+    "claim": "OBJECT_3D_SHAPE inheritance scans for AL = 0, the NUL"
+  },
+  {
+    "va": 5374592,
+    "bytes": "f2ae",
+    "claim": "OBJECT_3D_SHAPE inheritance scans record + 0x5c for its NUL (repne scasb)"
+  },
+  {
+    "va": 5374594,
+    "bytes": "f7d1",
+    "claim": "OBJECT_3D_SHAPE inheritance turns the scan count into the length plus one"
+  },
+  {
+    "va": 5374596,
+    "bytes": "49",
+    "claim": "OBJECT_3D_SHAPE inheritance takes the length of the name at record + 0x5c"
+  },
+  {
+    "va": 5374597,
+    "bytes": "85c9",
+    "claim": "OBJECT_3D_SHAPE inheritance tests that length"
+  },
+  {
+    "va": 5374599,
+    "bytes": "7409",
+    "claim": "OBJECT_3D_SHAPE inheritance copies the parent's name only when the record's is empty"
+  },
+  {
+    "va": 5374606,
+    "bytes": "59",
+    "claim": "Body copy restores ECX before returning with the record's own + 0x5c name"
+  },
+  {
+    "va": 5374610,
+    "bytes": "8b5dec",
+    "claim": "OBJECT_3D_SHAPE inheritance loads the parent kept at EBP - 0x14 into EBX"
+  },
+  {
+    "va": 5374618,
+    "bytes": "89f0",
+    "claim": "OBJECT_3D_SHAPE inheritance passes record + 0x5c in EAX, the string copy's destination"
+  },
+  {
+    "va": 5374620,
+    "bytes": "83c35c",
+    "claim": "OBJECT_3D_SHAPE inheritance points EBX, the string copy's source, at the parent's + 0x5c"
+  },
+  {
+    "va": 5374623,
+    "bytes": "e87c18eeff",
+    "claim": "OBJECT_3D_SHAPE inheritance calls the string copy at 0x00401b20"
+  },
+  {
+    "va": 5374633,
+    "bytes": "59",
+    "claim": "Body copy restores ECX before returning after the + 0x5c copy"
+  },
+  {
+    "va": 5374644,
+    "bytes": "89c3",
+    "claim": "Body lookup keeps the name it is passed (EAX) in EBX"
+  },
+  {
+    "va": 5374646,
+    "bytes": "a1b0735900",
+    "claim": "Body lookup loads the database at 0x005973b0"
+  },
+  {
+    "va": 5374651,
+    "bytes": "8b4810",
+    "claim": "Body lookup starts at the database's first record node (database + 0x10)"
+  },
+  {
+    "va": 5374658,
+    "bytes": "8d7120",
+    "claim": "Body lookup points ESI 0x20 past the node header, at the record payload"
+  },
+  {
+    "va": 5374661,
+    "bytes": "89da",
+    "claim": "Body lookup passes the name it was given (EBX) in EDX to the string compare"
+  },
+  {
+    "va": 5374663,
+    "bytes": "8d4121",
+    "claim": "Body lookup passes the record's name, payload + 1 (node + 0x21), in EAX to the string compare"
+  },
+  {
+    "va": 5374666,
+    "bytes": "e8b1460100",
+    "claim": "Body lookup calls the string compare at 0x00534980, which ignores case"
+  },
+  {
+    "va": 5374671,
+    "bytes": "85c0",
+    "claim": "Body lookup tests the compare result"
+  },
+  {
+    "va": 5374673,
+    "bytes": "740e",
+    "claim": "Body lookup jumps to return the record when the compare returns 0"
+  },
+  {
+    "va": 5374675,
+    "bytes": "8b4910",
+    "claim": "Body lookup moves to the next record node (node + 0x10)"
+  },
+  {
+    "va": 5374680,
+    "bytes": "75e8",
+    "claim": "Body lookup compares again while there is a next node"
+  },
+  {
+    "va": 5374682,
+    "bytes": "31c0",
+    "claim": "Body lookup returns 0 when no record's name matches"
+  },
+  {
+    "va": 5374689,
+    "bytes": "89f0",
+    "claim": "Body lookup returns the first matching record's payload (ESI)"
+  },
+  {
+    "va": 5375737,
+    "bytes": "89c3",
+    "claim": "The DIMENSIONS helper at 0x005206f0 keeps the record it is passed (EAX) in EBX"
+  },
+  {
+    "va": 5375759,
+    "bytes": "8b5028",
+    "claim": "The DIMENSIONS helper reads the record (EAX) + 0x28 into EDX, the list COLLISION_SPHERE links"
+  },
+  {
+    "va": 5375961,
+    "bytes": "c7435800000000",
+    "claim": "The DIMENSIONS helper stores 0 at record (EBX) + 0x58"
+  },
+  {
+    "va": 5375996,
+    "bytes": "89434c",
+    "claim": "The DIMENSIONS helper stores a value it computed (EAX) at record (EBX) + 0x4c"
+  },
+  {
+    "va": 5376005,
+    "bytes": "894350",
+    "claim": "The DIMENSIONS helper stores a value it computed (EAX) at record (EBX) + 0x50"
+  },
+  {
+    "va": 5376011,
+    "bytes": "894354",
+    "claim": "The DIMENSIONS helper stores a value it computed (EAX) at record (EBX) + 0x54"
   },
   {
     "va": 5376052,
@@ -3265,6 +4490,30 @@
     "va": 5653392,
     "bytes": "494e48455249545f5459504500",
     "claim": "Data: the string \"INHERIT_TYPE\" that tag registry entry 0x9c points to",
+    "kind": "data"
+  },
+  {
+    "va": 5772988,
+    "bytes": "636172735c626f64796461746100",
+    "claim": "Data: the body loader's file name is \"cars\\bodydata\"",
+    "kind": "data"
+  },
+  {
+    "va": 5773040,
+    "bytes": "44425f424f44593a20756e6b6e6f776e20646174612066696c652074616720256400",
+    "claim": "Data: the body loader's default branch message is \"DB_BODY: unknown data file tag %d\"",
+    "kind": "data"
+  },
+  {
+    "va": 5773080,
+    "bytes": "506f737369626c79206f76657277726974696e6720257320436420666163746f72207768656e20696e6865726974696e672e2043757272656e742076616c75652025662c206e657720256600",
+    "claim": "Data: the MODEL_CD_FACTOR inheritance warning is \"Possibly overwriting %s Cd factor when inheriting. Current value %f, new %f\"",
+    "kind": "data"
+  },
+  {
+    "va": 5773156,
+    "bytes": "506f737369626c79206f76657277726974696e6720257320446620666163746f72207768656e20696e6865726974696e672e2043757272656e742076616c75652025662c206e657720256600",
+    "claim": "Data: the MODEL_DOWNFORCE_FACTOR inheritance warning is \"Possibly overwriting %s Df factor when inheriting. Current value %f, new %f\"",
     "kind": "data"
   },
   {
