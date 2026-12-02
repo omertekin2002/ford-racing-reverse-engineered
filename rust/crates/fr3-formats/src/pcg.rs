@@ -193,7 +193,7 @@ const WINDOWS_1252_HIGH: [char; 32] = [
 ];
 
 /// Decodes like WHATWG's `TextDecoder("ascii")`, which is windows-1252 and never fails. Borrows ASCII input.
-fn decode_windows_1252(bytes: &[u8]) -> Cow<'_, str> {
+pub(crate) fn decode_windows_1252(bytes: &[u8]) -> Cow<'_, str> {
     if bytes.is_ascii() {
         // ASCII is UTF-8, so this never fails.
         return std::str::from_utf8(bytes).map_or_else(|_| Cow::Owned(String::new()), Cow::Borrowed);
