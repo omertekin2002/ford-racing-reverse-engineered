@@ -132,6 +132,14 @@ function sphereContact(a: WorldSphere, b: WorldSphere, fallback: Vec3): SphereCo
   return { point: add(a.center, scale(normal, a.radius)), normal, penetration: radius - distance };
 }
 
+/**
+ * Share of the closing speed at the contact point that one car-to-car contact takes out per resolve. At 1.05 a single
+ * resolve stopped the closing speed outright (plus a 5% bounce): one instant kick, applied at the contact point far
+ * from the centre of mass, that could yaw the struck car into a spin. At 0.3 the shove plays out over a few frames while
+ * the penetration correction keeps the cars apart, so cars in a pack lean on each other instead (issue #144).
+ */
+export const carContactImpulseShare = 0.3;
+
 /** Resolve the deepest sphere contact once per pair per substep. */
 export function resolveCarCollision(a: CollisionBody, b: CollisionBody): number {
   if (a === b) return 0;
@@ -155,7 +163,7 @@ export function resolveCarCollision(a: CollisionBody, b: CollisionBody): number 
   if (closing > 0) {
     const denominator = effectiveInverseMass(a, point, normal) + effectiveInverseMass(b, point, normal);
     if (denominator > 0) {
-      j = saturateCollisionImpulse(1.05 * closing / denominator);
+      j = saturateCollisionImpulse(carContactImpulseShare * closing / denominator);
       a.applyImpulse(scale(normal, -j), point);
       b.applyImpulse(scale(normal, j), point);
     }

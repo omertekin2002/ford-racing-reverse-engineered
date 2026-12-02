@@ -9,7 +9,7 @@ import {
 import { parse3dObjDb, parseBinInfo, parseXbx, type MeshPartGeometry, type SceneDatabase, type SceneRoot } from "../src/formats/xbx";
 import type { DrivingInput } from "../src/input/inputManager";
 import type { Vec3 } from "../src/math/mat4";
-import { resolveBarrierContact, resolveCarCollision, saturateCollisionImpulse } from "../src/physics/collision";
+import { carContactImpulseShare, resolveBarrierContact, resolveCarCollision, saturateCollisionImpulse } from "../src/physics/collision";
 import { TrackSpatial, type XbxModel } from "../src/physics/trackSpatial";
 import { computeMassProperties, engineTorqueAtRpm, steeringTarget, VehiclePhysics } from "../src/physics/vehiclePhysics";
 import { NodeVfs } from "../src/vfs/nodeVfs";
@@ -336,8 +336,10 @@ test("car sphere impacts saturate the impulse and conserve linear momentum", () 
   const b = new VehiclePhysics(baseConfig, flat, { position: [0, 0, 1.4] });
   a.state.linearVelocity = [0, 0, 100];
   b.state.linearVelocity = [0, 0, -100];
-  const expected = 40000 * (1 - Math.exp(-105000 / 40000));
-  near(saturateCollisionImpulse(-105000), expected);
+  // Head-on through both centres of mass: the raw impulse takes the contact's share of the 200 m/s closing speed.
+  const raw = carContactImpulseShare * 200 / (a.inverseMass + b.inverseMass);
+  const expected = 40000 * (1 - Math.exp(-raw / 40000));
+  near(saturateCollisionImpulse(-raw), expected);
   const j = a.collideWith(b);
   near(j, expected);
   near(a.linearVelocity[2] + b.linearVelocity[2], 0);
@@ -762,7 +764,7 @@ test("the classic lineup races up the PACBF hill and the ICECR/WATAF grids witho
         r.low = frame > 60 && st.speedMps < 1.5 ? r.low + 1 / 60 : st.speedMps >= 2 ? 0 : r.low;
         const out = r.ai.update(1 / 60, {
           car: { position: st.position, forward: st.forward, rotation: st.orientation, speed: st.speedMps,
-            blocked: isAiCarBlocked(st.lastImpactImpulse, st.speedMps, r.low) },
+            blocked: isAiCarBlocked(st.lastImpactImpulse, st.speedMps, r.low), velocity: st.linearVelocity },
           track: views[i]!, obstacles: views.filter((_, k) => k !== i),
         });
         if (out.driveDirection < 0) r.reversing++;
@@ -815,10 +817,11 @@ function goldenInput(frame: number): DrivingInput {
 
 // Recorded at the commit before the race loop's allocation cuts (#138). The rewritten integrator, contact, tyre and
 // collision paths must evaluate the same floating-point operations in the same order, so these never change unless
-// the physics deliberately does.
+// the physics deliberately does. The synthetic run was re-recorded when the car-to-car contact impulse share fell from
+// 1.05 to 0.3 (#144); the single-car ENGAF run has no car contact and did not change.
 const SYNTHETIC_GOLDEN = goldenFor({
-  "12.4": ["0b68f474c30ca64f", "60997eba7ef8e964", "3acae6ef3b4607ed", "bb76ed71dd7c916b", "f5a784ebb2fbf1d7", "0188994733ea4ca4"],
-  "13.6": ["52b46b9cf4183d78", "a24cdfaf46118a41", "64045d57ba08e9ac", "98a71103e0e0f425", "8f1f92e2dbe34eac", "d8a5db5511535655"],
+  "12.4": ["0b68f474c30ca64f", "363005c0de720a3b", "1669e12e49ae1fce", "7073764384d10bc7", "8c593897c72daaad", "8dfe775a63f1c0f8"],
+  "13.6": ["52b46b9cf4183d78", "ba5efac52355f02d", "810d58be403ffac1", "6f03aa5fab551297", "f32027f18842ff6b", "46ee96f571135d4e"],
 });
 const ENGAF_GOLDEN = goldenFor({
   "12.4": ["11273596a8174e10", "ae41a75d00320fd7", "f7518767c4602ecb", "7d920b9e706e63f3", "861670a41f1ca6e5", "1ea34e36217ec2a4"],

@@ -7,12 +7,19 @@ import { measureTextLine, type FontAtlas } from "./formats/fonts.js";
 import type { PcgEntry } from "./formats/pcg.js";
 import type { SpcBank, SpcEntry } from "./formats/spc.js";
 import { lookupTranslation, type TranslationTable } from "./formats/tlate.js";
-import { AiDriver, type AiObstacle, type CarControlOutput } from "./game/aiDriver.js";
+import { AiDriver, type CarControlOutput } from "./game/aiDriver.js";
 import { CameraController, cameraPresetFromDefinition, type CameraMode, type CameraView } from "./game/cameraController.js";
 import { RaceManager, type RaceMode, type RaceObservation, type RacePhase } from "./game/raceManager.js";
+import {
+  AI_GRID_HOLD_THROTTLE, aiControlToDrivingInput, driveAiRacer, EMPTY_DRIVING, gridHoldInput, holdOnGrid, lineLateralOffset,
+  resolveRacerCollisions, resolveTrackDifficultyScales, sampleRacers, updateAiRecovery,
+} from "./game/raceStep.js";
+export {
+  AI_BLOCKED_IMPULSE_THRESHOLD, AI_FLIPPED_RESET_SECONDS, AI_FLIPPED_UP_THRESHOLD, aiControlToDrivingInput,
+  isAiCarBlocked, resolveTrackDifficultyScales, updateAiFlippedTimer,
+} from "./game/raceStep.js";
 import { InputManager, type DrivingInput, type InputFrame, type MenuInput } from "./input/inputManager.js";
 import { clamp, mat4FromQuatTranslation } from "./math/mat4.js";
-import { resolveCarCollision } from "./physics/collision.js";
 import { TrackSpatial } from "./physics/trackSpatial.js";
 import { VehiclePhysics } from "./physics/vehiclePhysics.js";
 import type { FrameStatsSummary } from "./render/frameStats.js";
@@ -117,90 +124,6 @@ const BOOST_BURN_SECONDS = 7;
 /** Menus stretch over the whole backbuffer like fr3.exe's drawGraphic (0x421520); the HUD keeps 4:3 ("fit"). */
 const MENU_VIEWPORT: UiViewportMode = "fullscreen";
 
-const EMPTY_DRIVING: DrivingInput = {
-  throttle: 0, brake: 0, steer: 0, handbrake: false, boost: false,
-  gearUpPressed: false, gearDownPressed: false, cameraNextPressed: false,
-  lookBack: false, pausePressed: false, resetPressed: false, isAnalogSteer: false,
-};
-
-/** TRACKS.DAT stores signed difficulty offsets around 0 (e.g. [0, -0.04, -0.15]); convert to positive AI multipliers. */
-export function resolveTrackDifficultyScales(
-  offsets?: readonly [number, number, number],
-): [number, number, number] {
-  if (!offsets) return [1, 1, 1];
-  return [
-    clamp(1 + offsets[0], 0.5, 1.5),
-    clamp(1 + offsets[1], 0.5, 1.5),
-    clamp(1 + offsets[2], 0.5, 1.5),
-  ];
-}
-
-/** Translate AI driving output into VehiclePhysics inputs, honoring driveDirection without tripping auto-reverse when braking. */
-export function aiControlToDrivingInput(
-  control: CarControlOutput,
-  state: { readonly gear: number; readonly speedMps: number },
-): DrivingInput {
-  if (control.driveDirection < 0) {
-    return {
-      ...EMPTY_DRIVING,
-      throttle: 0,
-      brake: control.throttle,
-      steer: control.steer,
-      handbrake: false,
-      boost: false,
-      isAnalogSteer: true,
-    };
-  }
-  if (state.gear < 0 && control.throttle === 0 && control.brake > 0) {
-    return {
-      ...EMPTY_DRIVING,
-      throttle: 0.25,
-      brake: 0,
-      steer: control.steer,
-      handbrake: true,
-      boost: false,
-      isAnalogSteer: true,
-    };
-  }
-  const holdStopped = state.gear >= 0 && state.speedMps < 2.2 && control.brake > 0.1 && control.throttle === 0;
-  return {
-    ...EMPTY_DRIVING,
-    throttle: control.throttle,
-    brake: control.brake,
-    steer: control.steer,
-    handbrake: control.handbrake || holdStopped,
-    boost: control.boost,
-    isAnalogSteer: true,
-  };
-}
-
-export const AI_BLOCKED_IMPULSE_THRESHOLD = 50;
-export const AI_FLIPPED_UP_THRESHOLD = 0.25;
-export const AI_FLIPPED_RESET_SECONDS = 2.0;
-
-/** Detect when an AI car is pinned against a barrier/car or stalled at low speed. */
-export function isAiCarBlocked(
-  lastImpactImpulse: number,
-  speedMps: number,
-  lowSpeedContactSeconds = 0,
-): boolean {
-  return (lastImpactImpulse > AI_BLOCKED_IMPULSE_THRESHOLD && speedMps < 2.0)
-    || (lowSpeedContactSeconds >= 1.0 && speedMps < 1.5);
-}
-
-/** Track how long an AI car has been overturned (`up[1] < 0.25`) and trigger upright recovery after 2s. */
-export function updateAiFlippedTimer(
-  currentTimer: number,
-  upY: number,
-  dt: number,
-): { timer: number; shouldReset: boolean } {
-  if (upY < AI_FLIPPED_UP_THRESHOLD) {
-    const next = currentTimer + Math.max(0, dt);
-    if (next >= AI_FLIPPED_RESET_SECONDS) return { timer: 0, shouldReset: true };
-    return { timer: next, shouldReset: false };
-  }
-  return { timer: 0, shouldReset: false };
-}
 
 const ENGINE_SPC_POSITIONAL_ROLES: readonly EngineLayerRole[] = [
   "HIGH_LOADED", "HIGH_UNLOADED", "LOW_LOADED", "LOW_UNLOADED", "TICKOVER",
@@ -2598,75 +2521,29 @@ export class FordRacing3App {
     const playerStand = active.race.standings.find(s => s.isPlayer);
     const playerProgressTotal = playerStand?.progress ?? 0;
 
-    const lineLateralOffset = (p: ReturnType<TrackSpatial["queryProgress"]>): number => {
-      const pt = racingLine.points[p.segmentIndex];
-      if (!pt) return p.lateralOffset;
-      const align = pt.lateral[0] * p.right[0] + pt.lateral[2] * p.right[2];
-      return align < 0 ? -p.lateralOffset : p.lateralOffset;
-    };
-
-    const tracks = active.racers.map(r => {
-      const p = active.spatial.queryProgress(r.physics.state.position[0], r.physics.state.position[2]);
-      return { u: p.interpolant, lateralOffset: lineLateralOffset(p), speed: r.physics.state.speedMps };
-    });
+    const tracks = sampleRacers(active.spatial, racingLine, active.racers);
 
     const observations: RaceObservation[] = [];
 
     for (let i = 0; i < active.racers.length; i++) {
       const r = active.racers[i]!;
-      const tr = tracks[i]!;
-      const st = r.physics.state;
       const standing = active.race.standings.find(s => s.id === r.id);
 
       let ctrl: DrivingInput;
       if (!mobile) {
-        ctrl = {
-          ...EMPTY_DRIVING,
-          throttle: r.isPlayer ? driving.throttle : 0.45,
-          brake: 1,
-          handbrake: true,
-        };
+        ctrl = gridHoldInput(r.isPlayer ? driving.throttle : AI_GRID_HOLD_THROTTLE);
       } else if (r.isPlayer && active.race.phase !== "FINISHED") {
         ctrl = playerDrivingInput(active.setup.mode, driving);
       } else {
-        if (!r.isPlayer) {
-          const flipped = updateAiFlippedTimer(r.flippedTimer, st.up[1], dt);
-          r.flippedTimer = flipped.timer;
-          if (flipped.shouldReset) {
-            r.physics.resetToTrack();
-            r.lowSpeedTimer = 0;
-          }
-          if (active.race.phase === "RACING" && active.race.phaseElapsed > 1.0 && st.speedMps < 1.5) {
-            r.lowSpeedTimer += dt;
-          } else if (st.speedMps >= 2.0) {
-            r.lowSpeedTimer = 0;
-          }
-        }
-        const curState = r.physics.state;
+        if (!r.isPlayer) updateAiRecovery(r, dt, active.race.phase, active.race.phaseElapsed);
         const ai = r.ai ?? (r.ai = new AiDriver(racingLine, {
           difficulty: this.assets.tables.game.difficulty[active.setup.difficulty],
           trackScales: resolveTrackDifficultyScales(this.assets.tables.tracks.get(active.trackId.toLowerCase())?.difficulty[active.setup.difficulty]),
           mode: active.setup.mode,
         }));
-        const obstacles: AiObstacle[] = tracks
-          .filter((_, idx) => idx !== i)
-          .map(o => ({ u: o.u, lateralOffset: o.lateralOffset, speed: o.speed }));
         const referenceGap = aiReferenceGap(active.setup,
           ((standing?.progress ?? 0) - playerProgressTotal) * racingLine.length);
-        const aiOut = ai.update(dt, {
-          car: {
-            position: curState.position,
-            forward: curState.forward,
-            rotation: curState.orientation,
-            speed: curState.speedMps,
-            blocked: isAiCarBlocked(curState.lastImpactImpulse, curState.speedMps, r.lowSpeedTimer),
-          },
-          track: { u: tr.u, lateralOffset: tr.lateralOffset },
-          obstacles,
-          referenceGap,
-          boostCharges: curState.boostCharges,
-          boostActive: curState.boostActive,
-        });
+        const aiOut = driveAiRacer(ai, r, dt, tracks, i, referenceGap);
         let finalOut: CarControlOutput = aiOut;
         if (r.isPlayer) {
           finalOut = active.race.finishControl({
@@ -2679,18 +2556,12 @@ export class FordRacing3App {
             driveDirection: 1,
           }, aiOut);
         }
-        ctrl = aiControlToDrivingInput(finalOut, curState);
+        ctrl = aiControlToDrivingInput(finalOut, r.physics.state);
       }
 
       r.physics.step(dt, ctrl);
 
-      if (!mobile) {
-        const gridSlot = active.race.grid[i]!;
-        r.physics.setPose(
-          [gridSlot.position[0], gridSlot.position[1] + 0.05, gridSlot.position[2]],
-          Math.atan2(gridSlot.forward[0], gridSlot.forward[2]),
-        );
-      }
+      if (!mobile) holdOnGrid(r.physics, active.race.grid[i]!);
 
       const after = r.physics.state;
       const prog = active.spatial.queryProgress(after.position[0], after.position[2]);
@@ -2700,19 +2571,14 @@ export class FordRacing3App {
       observations.push({
         id: r.id,
         car: { position: after.position, forward: after.forward, rotation: after.orientation, speed: after.speedMps },
-        track: { u: prog.interpolant, lateralOffset: lineLateralOffset(prog) },
+        track: { u: prog.interpolant, lateralOffset: lineLateralOffset(racingLine, prog) },
       });
     }
 
     if (mobile) {
-      for (let a = 0; a < active.racers.length; a++) {
-        for (let b = a + 1; b < active.racers.length; b++) {
-          const impulse = resolveCarCollision(active.racers[a]!.physics, active.racers[b]!.physics);
-          if (impulse > 150 && (a === 0 || b === 0)) {
-            this.audio.playCollision(impulse);
-          }
-        }
-      }
+      resolveRacerCollisions(active.racers, (a, b, impulse) => {
+        if (impulse > 150 && (a === 0 || b === 0)) this.audio.playCollision(impulse);
+      });
     }
 
     active.race.update(dt, observations);

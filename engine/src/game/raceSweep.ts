@@ -1,0 +1,305 @@
+// Headless AI race sweep: races a fixed lineup of AI cars from the grid on installed tracks, through the same
+// race-step functions as `FordRacing3App.stepRace`, and measures how stable the AI is in traffic. The CLI is
+// engine/scripts/race-sweep.ts; engine/tests/raceSweep.test.ts runs this core on a few tracks. Not part of the
+// browser bundle (nothing under src/main.ts imports it).
+
+import {
+  loadVehicleDatabases, parseGameData, parseRacingLine, parseSurfaceDatabase, parseTrackDatabase, resolveCarConfig,
+  type DifficultyLevel, type GameSettings, type RacingLine, type SurfaceRecord, type TrackRecord, type VehicleDatabases,
+} from "../formats/databases";
+import { parse3dObjDb, parseBinInfo, parseXbx } from "../formats/xbx";
+import { TrackSpatial } from "../physics/trackSpatial";
+import { VehiclePhysics } from "../physics/vehiclePhysics";
+import { COUNTDOWN_RACE_START_TIME } from "../ui/hudModel";
+import type { VirtualFileSystem } from "../vfs/types";
+import { AiDriver, trackProgressDelta } from "./aiDriver";
+import { RaceManager, type RaceMode, type RaceObservation } from "./raceManager";
+import {
+  AI_GRID_HOLD_THROTTLE, aiControlToDrivingInput, driveAiRacer, gridHoldInput, holdOnGrid, lineLateralOffset,
+  resolveRacerCollisions, resolveTrackDifficultyScales, sampleRacers, updateAiRecovery, type RaceStepRacer,
+} from "./raceStep";
+
+export const SWEEP_LINEUP = ["SHELBY_GR1", "FORD_GT", "MODEL_T", "RS200", "F150", "CHAMP_CAR"] as const;
+export const SWEEP_SECONDS = 45;
+export const SWEEP_DT = 1 / 60;
+
+/** A spin-out: heading more than this far off the velocity direction... */
+export const SPIN_ANGLE_RAD = 60 * Math.PI / 180;
+/** ...at more than this speed, while the AI drives forward. */
+export const SPIN_SPEED_MPS = 5;
+/** A spin-out ends once the heading is back within this angle of the velocity, or the car has slowed below SPIN_END_SPEED_MPS. */
+export const SPIN_END_ANGLE_RAD = 30 * Math.PI / 180;
+export const SPIN_END_SPEED_MPS = 2;
+/** An impact (wall/ground `lastImpactImpulse`, or a car-to-car impulse) above this counts as contact... */
+export const CONTACT_IMPULSE = 50;
+/** ...when it came at most this long before a spin-out started. */
+export const CONTACT_WINDOW_SECONDS = 1.5;
+/** A car-track pair counts as facing the wrong way when it spends more than this facing against the line. */
+export const WRONG_WAY_PAIR_SECONDS = 2;
+
+const ascii = "DATA/ASCII/";
+
+export interface SweepTables {
+  readonly vehicles: VehicleDatabases;
+  readonly tracks: ReadonlyMap<string, TrackRecord>;
+  readonly surfaces: ReadonlyMap<string, SurfaceRecord>;
+  readonly game: GameSettings;
+}
+
+export async function loadSweepTables(vfs: VirtualFileSystem): Promise<SweepTables> {
+  const [vehicles, tracks, surfaces, game] = await Promise.all([
+    loadVehicleDatabases(vfs),
+    vfs.readText(ascii + "TRACKS.DAT").then(parseTrackDatabase),
+    vfs.readText(ascii + "SURFACE.DAT").then(parseSurfaceDatabase),
+    vfs.readText(ascii + "GAMEDATA.DAT").then(parseGameData),
+  ]);
+  return { vehicles, tracks, surfaces, game };
+}
+
+/** Installed track ids, filtered exactly as DemoAssets lists them for the track menu. */
+export function installedSweepTracks(vfs: VirtualFileSystem, tables: SweepTables): string[] {
+  return [...tables.tracks.values()]
+    .filter(track => vfs.has(`3DDATA/TRACKS/${track.id}/3dobjs.xbx`) && vfs.has(`${ascii}TRACKS/${track.id}.DAT`))
+    .map(track => track.id.toUpperCase());
+}
+
+export interface SweepTrack {
+  readonly id: string;
+  readonly line: RacingLine;
+  readonly spatial: TrackSpatial;
+  readonly record?: TrackRecord;
+}
+
+/** The racing line and collision world of one track, built as `FordRacing3App.loadRace` builds them. */
+export async function loadSweepTrack(vfs: VirtualFileSystem, tables: SweepTables, trackId: string): Promise<SweepTrack> {
+  const dir = `3DDATA/TRACKS/${trackId}`;
+  const [objects, vertices, info, scene, lineText] = await Promise.all([
+    vfs.readUnpacked(`${dir}/3dobjs.xbx`), vfs.readUnpacked(`${dir}/3dobjsp.xbx`),
+    vfs.readUnpacked(`${dir}/bininfo.bin`), vfs.readUnpacked(`${dir}/3dobjdb.bin`),
+    vfs.readText(`${ascii}TRACKS/${trackId}.DAT`),
+  ]);
+  const line = parseRacingLine(lineText);
+  const record = tables.tracks.get(trackId.toLowerCase());
+  const spatial = new TrackSpatial(parseXbx(objects, vertices), parse3dObjDb(scene, parseBinInfo(info)), line, {
+    surfaces: tables.surfaces, defaultSurfaceName: record?.DEFAULT_TRACK_SURFACE,
+  });
+  return { id: trackId, line, spatial, record };
+}
+
+export interface SweepOptions {
+  readonly lineup?: readonly string[];
+  readonly seconds?: number;
+  readonly difficulty?: DifficultyLevel;
+  readonly mode?: RaceMode;
+}
+
+export interface SweepSpinOut {
+  /** Race seconds after GO. */
+  readonly time: number;
+  readonly afterContact: boolean;
+}
+
+export interface SweepCarResult {
+  readonly car: string;
+  /** Meters along the racing line from the grid, net of any backwards travel. */
+  readonly distance: number;
+  readonly spinOuts: readonly SweepSpinOut[];
+  readonly wrongWaySeconds: number;
+  readonly reversingSeconds: number;
+  readonly flipResets: number;
+  readonly nan: boolean;
+}
+
+export interface SweepTrackResult {
+  readonly track: string;
+  readonly cars: readonly SweepCarResult[];
+}
+
+interface SweepRacer extends RaceStepRacer {
+  readonly id: string;
+  readonly car: string;
+  readonly ai: AiDriver;
+  lastU: number;
+  distance: number;
+  spinOuts: SweepSpinOut[];
+  spinning: boolean;
+  lastContact: number;
+  wrongWaySeconds: number;
+  reversingSeconds: number;
+  flipResets: number;
+  nan: boolean;
+}
+
+const round = (value: number, digits = 3) => {
+  const scale = 10 ** digits;
+  return Math.round(value * scale) / scale;
+};
+
+const finite = (v: readonly number[]) => v.every(Number.isFinite);
+
+/** Horizontal angle between two vectors, in [0, π], or 0 when either has no horizontal length. */
+function horizontalAngle(a: readonly number[], b: readonly number[]): number {
+  const la = Math.hypot(a[0]!, a[2]!), lb = Math.hypot(b[0]!, b[2]!);
+  if (!(la > 1e-9 && lb > 1e-9)) return 0;
+  return Math.acos(Math.max(-1, Math.min(1, (a[0]! * b[0]! + a[2]! * b[2]!) / (la * lb))));
+}
+
+/** Race the lineup from the grid on one track for a fixed time after GO, at a fixed 60 Hz frame step. */
+export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: SweepOptions = {}): SweepTrackResult {
+  const lineup = options.lineup ?? SWEEP_LINEUP;
+  const seconds = options.seconds ?? SWEEP_SECONDS;
+  const difficultyLevel = options.difficulty ?? "MEDIUM";
+  const mode = options.mode ?? "RACING";
+  const { line, spatial } = track;
+  const ground = (x: number, z: number) => {
+    const p = spatial.queryProgress(x, z);
+    const h = spatial.queryGround(x, p.point[1] + 4, z);
+    return h.hit ? h.height : p.point[1];
+  };
+  // The first car stands in for the player: RaceManager needs one, and catch-up measures every gap against it. It
+  // never finishes inside the sweep (99 laps), so the race stays in RACING and every car stays AI-driven.
+  const race = new RaceManager({
+    line, ground, laps: 99, mode, startU: 0.02, introSeconds: 1.4, countdownStepSeconds: COUNTDOWN_RACE_START_TIME / 3,
+    entrants: lineup.map((carId, index) => ({ id: `car-${index}`, carId, isPlayer: index === 0 })),
+  });
+  const difficulty = tables.game.difficulty[difficultyLevel];
+  const trackScales = resolveTrackDifficultyScales(track.record?.difficulty[difficultyLevel]);
+  const racers: SweepRacer[] = lineup.map((carId, index) => {
+    const slot = race.grid[index]!;
+    const physics = new VehiclePhysics(resolveCarConfig(tables.vehicles, carId), spatial, {
+      position: [slot.position[0], slot.position[1] + 0.05, slot.position[2]],
+      yaw: Math.atan2(slot.forward[0], slot.forward[2]),
+      automatic: true,
+    });
+    return {
+      id: `car-${index}`, car: carId, physics, lowSpeedTimer: 0, flippedTimer: 0,
+      ai: new AiDriver(line, {
+        difficulty, trackScales, mode, packSlot: lineup.length > 1 ? (index / (lineup.length - 1)) * 2 - 1 : 0,
+      }),
+      lastU: slot.track.u, distance: 0, spinOuts: [], spinning: false, lastContact: -Infinity,
+      wrongWaySeconds: 0, reversingSeconds: 0, flipResets: 0, nan: false,
+    };
+  });
+
+  const dt = SWEEP_DT;
+  const forward = new Array<boolean>(racers.length).fill(false);
+  const carImpulse = new Array<number>(racers.length).fill(0);
+  for (let frame = 0; race.elapsedRaceTime < seconds && frame < (seconds + 30) / dt; frame++) {
+    const mobile = race.canMove;
+    const playerProgress = race.standings.find(s => s.isPlayer)?.progress ?? 0;
+    const samples = sampleRacers(spatial, line, racers);
+    const observations: RaceObservation[] = [];
+    for (let i = 0; i < racers.length; i++) {
+      const r = racers[i]!;
+      let input;
+      if (!mobile) {
+        input = gridHoldInput(AI_GRID_HOLD_THROTTLE);
+        forward[i] = false;
+      } else {
+        if (updateAiRecovery(r, dt, race.phase, race.phaseElapsed)) r.flipResets++;
+        const standing = race.standings.find(s => s.id === r.id);
+        const control = driveAiRacer(r.ai, r, dt, samples, i, ((standing?.progress ?? 0) - playerProgress) * line.length);
+        forward[i] = control.driveDirection > 0;
+        if (control.driveDirection < 0) r.reversingSeconds += dt;
+        input = aiControlToDrivingInput(control, r.physics.state);
+      }
+      r.physics.step(dt, input);
+      if (!mobile) holdOnGrid(r.physics, race.grid[i]!);
+      const after = r.physics.state;
+      const progress = spatial.queryProgress(after.position[0], after.position[2]);
+      observations.push({
+        id: r.id,
+        car: { position: after.position, forward: after.forward, rotation: after.orientation, speed: after.speedMps },
+        track: { u: progress.interpolant, lateralOffset: lineLateralOffset(line, progress) },
+      });
+    }
+    carImpulse.fill(0);
+    if (mobile) {
+      resolveRacerCollisions(racers, (a, b, impulse) => {
+        carImpulse[a] = Math.max(carImpulse[a]!, impulse);
+        carImpulse[b] = Math.max(carImpulse[b]!, impulse);
+      });
+    }
+    race.update(dt, observations);
+    if (!mobile) continue;
+
+    const time = race.elapsedRaceTime;
+    for (let i = 0; i < racers.length; i++) {
+      const r = racers[i]!;
+      const state = r.physics.state;
+      if (!finite(state.position) || !finite(state.linearVelocity) || !finite(state.angularVelocity)) r.nan = true;
+      if (state.lastImpactImpulse > CONTACT_IMPULSE || carImpulse[i]! > CONTACT_IMPULSE) r.lastContact = time;
+      const progress = spatial.queryProgress(state.position[0], state.position[2]);
+      r.distance += trackProgressDelta(r.lastU, progress.interpolant) * line.length;
+      r.lastU = progress.interpolant;
+
+      const speed = Math.hypot(state.linearVelocity[0], state.linearVelocity[2]);
+      const slip = horizontalAngle(state.forward, state.linearVelocity);
+      if (r.spinning) {
+        if (slip < SPIN_END_ANGLE_RAD || speed < SPIN_END_SPEED_MPS) r.spinning = false;
+      } else if (forward[i] && speed > SPIN_SPEED_MPS && slip > SPIN_ANGLE_RAD) {
+        r.spinning = true;
+        r.spinOuts.push({ time: round(time), afterContact: time - r.lastContact <= CONTACT_WINDOW_SECONDS });
+      }
+      if (forward[i] && horizontalAngle(state.forward, progress.forward) > Math.PI / 2) r.wrongWaySeconds += dt;
+    }
+  }
+
+  return {
+    track: track.id,
+    cars: racers.map(r => ({
+      car: r.car,
+      distance: round(r.distance, 1),
+      spinOuts: r.spinOuts,
+      wrongWaySeconds: round(r.wrongWaySeconds, 2),
+      reversingSeconds: round(r.reversingSeconds, 2),
+      flipResets: r.flipResets,
+      nan: r.nan,
+    })),
+  };
+}
+
+export interface SweepTotals {
+  readonly tracks: number;
+  readonly errors: number;
+  readonly pairs: number;
+  readonly tracksWithSpinOut: number;
+  readonly pairsWithSpinOut: number;
+  readonly spinOuts: number;
+  readonly spinOutsAfterContact: number;
+  readonly wrongWayPairs: number;
+  readonly wrongWaySeconds: number;
+  readonly reversingSeconds: number;
+  readonly flipResets: number;
+  readonly nanPairs: number;
+  readonly distance: number;
+}
+
+export function summarizeSweep(results: readonly (SweepTrackResult | { readonly track: string; readonly error: string })[]): SweepTotals {
+  let errors = 0, pairs = 0, tracksWithSpinOut = 0, pairsWithSpinOut = 0, spinOuts = 0, spinOutsAfterContact = 0;
+  let wrongWayPairs = 0, wrongWaySeconds = 0, reversingSeconds = 0, flipResets = 0, nanPairs = 0, distance = 0;
+  for (const result of results) {
+    if ("error" in result) {
+      errors++;
+      continue;
+    }
+    if (result.cars.some(car => car.spinOuts.length > 0)) tracksWithSpinOut++;
+    for (const car of result.cars) {
+      pairs++;
+      if (car.spinOuts.length) pairsWithSpinOut++;
+      spinOuts += car.spinOuts.length;
+      spinOutsAfterContact += car.spinOuts.filter(spin => spin.afterContact).length;
+      if (car.wrongWaySeconds > WRONG_WAY_PAIR_SECONDS) wrongWayPairs++;
+      wrongWaySeconds += car.wrongWaySeconds;
+      reversingSeconds += car.reversingSeconds;
+      flipResets += car.flipResets;
+      if (car.nan) nanPairs++;
+      distance += car.distance;
+    }
+  }
+  return {
+    tracks: results.length, errors, pairs, tracksWithSpinOut, pairsWithSpinOut, spinOuts, spinOutsAfterContact,
+    wrongWayPairs, wrongWaySeconds: round(wrongWaySeconds, 2), reversingSeconds: round(reversingSeconds, 2), flipResets,
+    nanPairs, distance: round(distance, 1),
+  };
+}

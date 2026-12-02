@@ -112,6 +112,14 @@ little to that window's `updateMs` and `renderMs` on both sides of any
 comparison. The allocation estimate moves by about 1% from run to run, and the
 AI cars move, so compare it between runs of the same tracks.
 
+## AI traffic stability
+
+The frame cost is one measure of the race. How stably the AI drives in traffic is
+another. `npm --prefix engine run race-sweep` races six AI cars on every installed
+track without a browser and counts spin-outs, wrong-way time, reversing, flip
+resets and distance. [The race sweep](race-sweep.md) describes the report and
+records the AI traffic fix's before and after numbers.
+
 ## Reading the numbers
 
 Headless Chromium on a machine without a GPU renders with SwiftShader, and Mesa
