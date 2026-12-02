@@ -331,7 +331,7 @@ class SubstepScratch {
   readonly probePoint = vec3();
   readonly probeNormal = vec3();
   /** Collision spheres in world space, rebuilt by each `resolveTrackContacts` query. */
-  worldSpheres: { center: Vec3; radius: number }[] = [];
+  readonly worldSpheres: { center: Vec3; radius: number }[] = [];
   /** Accumulated body force and torque in `forces`. */
   readonly force = vec3();
   readonly torque = vec3();
