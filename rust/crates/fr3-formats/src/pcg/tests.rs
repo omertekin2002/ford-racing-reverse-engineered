@@ -44,8 +44,8 @@ impl Graphic {
         header[1] = self.encoding;
         header[2] = self.width;
         header[3] = self.height;
-        header[4] = self.width + 1;
-        header[5] = self.height + 2;
+        header[4] = self.width.wrapping_add(1);
+        header[5] = self.height.wrapping_add(2);
         header[7] = 3;
         header[8] = 4;
         header[9] = 0xffff_fffd;
