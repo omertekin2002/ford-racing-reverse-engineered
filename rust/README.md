@@ -4,8 +4,8 @@ This Cargo workspace is the start of a complete Rust rewrite of the Ford Racing 
 the TypeScript + WebGL2 engine in `engine/` and is ported from it bottom-up, one crate at a time:
 
 1. `fr3-vfs`: game file lookup and FR3 resource unpacking (done)
-2. `fr3-formats`: file format parsers (started: `textures.DXT` archives, XBX meshes and the `bininfo.BIN`/`3dobjdb.BIN`
-   scene files, see below)
+2. `fr3-formats`: file format parsers (started: `textures.DXT` archives, XBX meshes, the `bininfo.BIN`/`3dobjdb.BIN`
+   scene files and `graphics.pcg` UI textures, see below)
 3. physics and simulation
 4. rendering
 5. the app and its web build
@@ -60,9 +60,21 @@ input, including trailing bytes, is an `Err`, never a panic; no count read from 
 could hold, and children or cameras nested more than `MAX_NESTING` (256) deep are an `Err` where TypeScript would run
 out of stack (the game nests them at most 6 deep).
 
+The `pcg` module ports `engine/src/formats/pcg.ts`, the UI texture collections behind menus, loading screens, HUD
+sprites and backgrounds. `parse_pcg` reads the 16-byte header and directory (a relative offset and a 12-byte name,
+decoded as windows-1252 as `TextDecoder("ascii")` does), rounds the directory end up to the 128-byte payload base, and
+gives each entry the span up to the next distinct offset (entries with the same offset share one) with its 0x80-byte
+header fields, its `dxt3` or `raw-bgr-inva` encoding, its borrowed payload (checked against the size its dimensions
+call for) and the count of extra bytes after it. It rejects paletted entries, unknown encodings, size mismatches and
+out-of-bounds or truncated entries with TypeScript's messages, including the payload base TypeScript's 32-bit `&`
+wraps for huge counts. `decode_pcg_entry_rgba` decodes DXT3 through `dxt::decode_dxt3` and raw entries as BGR plus
+inverted alpha. `find_pcg_entry` matches names case-insensitively, then by their first 8 UTF-16 code units, and
+`resolve_ui_texture_ref` maps UI paths such as `GRAPHICS\GAME\STARTUS.PSD` to `graphics/game/graphics.pcg`, entry
+`startus`, registered as `graphics/game/startus.psd`.
+
 The borrowed little-endian arrays (`U16s`, `U32s`, `F32s`, `WordPairs`) live in the `le` module.
 
-Other formats (PCG, SPC, fonts, TLATE, UI scripts, text databases) are later slices.
+Other formats (SPC, fonts, TLATE, UI scripts, text databases) are later slices.
 
 ## Corpus tests
 
@@ -70,10 +82,12 @@ Each crate's corpus test compares what it reads from `game/` with what the TypeS
 covers every file, `fr3-formats`'s parses and decodes all 462 `*.DXT` archives, comparing every record, raw mip
 payload and decoded RGBA mip, and parses all 462 `3dobjs.XBX`/`3dobjsp.XBX` pairs (plus the lone
 `3ddata/cars/mach1a/3dobjs1.xbx`), comparing every slot's header fields and every part's descriptor and hashed
-strips, triangles and vertex streams, and parses all 462 `bininfo.BIN`/`3dobjdb.BIN` pairs, comparing every
+strips, triangles and vertex streams, parses all 462 `bininfo.BIN`/`3dobjdb.BIN` pairs, comparing every
 name table and, for every root, its scalar fields and hashed arrays, inline children and cameras, plus the hashed
-animation, planar boundary and named record sections. They need oracles written by the TypeScript engine, and skip
-themselves without them (outside CI):
+animation, planar boundary and named record sections, and parses and decodes all 58 `graphics.pcg` collections,
+comparing every header field and, for all 1,222 entries, every parsed field, the hashed payload, extra bytes and
+decoded RGBA, and two lookups, plus what every UI texture path in the UI scripts resolves to. They need oracles
+written by the TypeScript engine, and skip themselves without them (outside CI):
 
 ```sh
 npm --prefix engine ci
@@ -81,9 +95,10 @@ npx --prefix engine tsx engine/scripts/rust-oracle.ts > /tmp/rust-oracle.jsonl
 npx --prefix engine tsx engine/scripts/rust-oracle-dxt.ts > /tmp/rust-oracle-dxt.jsonl
 npx --prefix engine tsx engine/scripts/rust-oracle-xbx.ts > /tmp/rust-oracle-xbx.jsonl
 npx --prefix engine tsx engine/scripts/rust-oracle-scene.ts > /tmp/rust-oracle-scene.jsonl
+npx --prefix engine tsx engine/scripts/rust-oracle-pcg.ts > /tmp/rust-oracle-pcg.jsonl
 cd rust && FR3_TS_ORACLE=/tmp/rust-oracle.jsonl FR3_TS_DXT_ORACLE=/tmp/rust-oracle-dxt.jsonl \
   FR3_TS_XBX_ORACLE=/tmp/rust-oracle-xbx.jsonl FR3_TS_SCENE_ORACLE=/tmp/rust-oracle-scene.jsonl \
-  cargo test --workspace --release --locked -- --nocapture
+  FR3_TS_PCG_ORACLE=/tmp/rust-oracle-pcg.jsonl cargo test --workspace --release --locked -- --nocapture
 ```
 
 CI runs all of this in the `rust` job of `.github/workflows/tests.yml`.
