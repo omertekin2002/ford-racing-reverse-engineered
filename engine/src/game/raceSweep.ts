@@ -1,5 +1,5 @@
-// Headless AI race sweep: races a fixed lineup of AI cars from the grid on installed tracks, through the same
-// race-step functions as `FordRacing3App.stepRace`, and measures how stable the AI is in traffic. The CLI is
+// Headless AI race sweep: races a fixed lineup of AI cars from the grid on installed tracks (or, in solo mode, each car
+// alone), through the same race-step functions as `FordRacing3App.stepRace`, and measures how stable the AI is. The CLI is
 // engine/scripts/race-sweep.ts; engine/tests/raceSweep.test.ts runs this core on a few tracks. Not part of the
 // browser bundle (nothing under src/main.ts imports it).
 
@@ -62,6 +62,13 @@ export function installedSweepTracks(vfs: VirtualFileSystem, tables: SweepTables
   return [...tables.tracks.values()]
     .filter(track => vfs.has(`3DDATA/TRACKS/${track.id}/3dobjs.xbx`) && vfs.has(`${ascii}TRACKS/${track.id}.DAT`))
     .map(track => track.id.toUpperCase());
+}
+
+/** Installed car ids, filtered exactly as DemoAssets lists them for the car menu. */
+export function installedSweepCars(vfs: VirtualFileSystem, tables: SweepTables): string[] {
+  return [...tables.vehicles.cars.values()]
+    .filter(car => vfs.has(`${resolveCarConfig(tables.vehicles, car.id).shapeFolder}/3dobjs.xbx`))
+    .map(car => car.id.toUpperCase());
 }
 
 export interface SweepTrack {
@@ -272,6 +279,16 @@ export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: S
   };
 }
 
+/**
+ * Race every car of `cars` alone on one track (a one-car `lineup` each, otherwise the same race as `runSweepTrack`), and
+ * report them together as one track result, in `cars` order.
+ */
+export function runSoloSweepTrack(
+  track: SweepTrack, tables: SweepTables, cars: readonly string[], options: Omit<SweepOptions, "lineup"> = {},
+): SweepTrackResult {
+  return { track: track.id, cars: cars.map(car => runSweepTrack(track, tables, { ...options, lineup: [car] }).cars[0]!) };
+}
+
 export interface SweepTotals {
   readonly tracks: number;
   readonly errors: number;
@@ -315,4 +332,43 @@ export function summarizeSweep(results: readonly (SweepTrackResult | { readonly 
     wrongWayPairs, wrongWaySeconds: round(wrongWaySeconds, 2), reversingSeconds: round(reversingSeconds, 2), flipResets,
     nanPairs, distance: round(distance, 1),
   };
+}
+
+export interface SweepCarTotals {
+  readonly car: string;
+  readonly pairs: number;
+  readonly spinOuts: number;
+  readonly spinOutsAfterContact: number;
+  readonly flipResets: number;
+  readonly wrongWayPairs: number;
+  readonly nanPairs: number;
+  readonly distance: number;
+}
+
+/** Per-car totals over every track that raced, in order of each car's first appearance. */
+export function summarizeSweepCars(
+  results: readonly (SweepTrackResult | { readonly track: string; readonly error: string })[],
+): SweepCarTotals[] {
+  const byCar = new Map<string, {
+    pairs: number; spinOuts: number; spinOutsAfterContact: number; flipResets: number; wrongWayPairs: number;
+    nanPairs: number; distance: number;
+  }>();
+  for (const result of results) {
+    if ("error" in result) continue;
+    for (const car of result.cars) {
+      let entry = byCar.get(car.car);
+      if (!entry) {
+        entry = { pairs: 0, spinOuts: 0, spinOutsAfterContact: 0, flipResets: 0, wrongWayPairs: 0, nanPairs: 0, distance: 0 };
+        byCar.set(car.car, entry);
+      }
+      entry.pairs++;
+      entry.spinOuts += car.spinOuts.length;
+      entry.spinOutsAfterContact += car.spinOuts.filter(spin => spin.afterContact).length;
+      entry.flipResets += car.flipResets;
+      if (car.wrongWaySeconds > WRONG_WAY_PAIR_SECONDS) entry.wrongWayPairs++;
+      if (car.nan) entry.nanPairs++;
+      entry.distance += car.distance;
+    }
+  }
+  return [...byCar].map(([car, entry]) => ({ car, ...entry, distance: round(entry.distance, 1) }));
 }
