@@ -8,12 +8,13 @@ import {
   type DifficultyLevel, type GameSettings, type RacingLine, type SurfaceRecord, type TrackRecord, type VehicleDatabases,
 } from "../formats/databases";
 import { parse3dObjDb, parseBinInfo, parseXbx } from "../formats/xbx";
+import type { DrivingInput } from "../input/inputManager";
 import { TrackSpatial } from "../physics/trackSpatial";
 import { VehiclePhysics } from "../physics/vehiclePhysics";
 import { COUNTDOWN_RACE_START_TIME } from "../ui/hudModel";
 import type { VirtualFileSystem } from "../vfs/types";
 import { AiDriver, trackProgressDelta } from "./aiDriver";
-import { RaceManager, type RaceMode, type RaceObservation } from "./raceManager";
+import { RaceManager, type RaceMode, type RaceObservation, type RacePhase } from "./raceManager";
 import {
   AI_GRID_HOLD_THROTTLE, aiControlToDrivingInput, driveAiRacer, gridHoldInput, holdOnGrid, lineLateralOffset,
   resolveRacerCollisions, resolveTrackDifficultyScales, sampleRacers, updateAiRecovery, type RaceStepRacer,
@@ -144,6 +145,19 @@ function horizontalAngle(a: readonly number[], b: readonly number[]): number {
   return Math.acos(Math.max(-1, Math.min(1, (a[0]! * b[0]! + a[2]! * b[2]!) / (la * lb))));
 }
 
+/**
+ * Run AI upright recovery, compute the frame's driving input, and step physics for one mobile racer.
+ * Returns how many upright resets occurred on this frame, counting both AI 2 s resets and physics 1 s auto-rights.
+ */
+export function stepMobileSweepRacer(
+  racer: RaceStepRacer, dt: number, phase: RacePhase, phaseElapsed: number, drive: () => DrivingInput,
+): number {
+  let resets = updateAiRecovery(racer, dt, phase, phaseElapsed) ? 1 : 0;
+  const rolloversBefore = racer.physics.rolloverResets;
+  racer.physics.step(dt, drive());
+  return resets + (racer.physics.rolloverResets - rolloversBefore);
+}
+
 /** Race the lineup from the grid on one track for a fixed time after GO, at a fixed 60 Hz frame step. */
 export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: SweepOptions = {}): SweepTrackResult {
   const lineup = options.lineup ?? SWEEP_LINEUP;
@@ -191,20 +205,19 @@ export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: S
     const observations: RaceObservation[] = [];
     for (let i = 0; i < racers.length; i++) {
       const r = racers[i]!;
-      let input;
       if (!mobile) {
-        input = gridHoldInput(AI_GRID_HOLD_THROTTLE);
         forward[i] = false;
+        r.physics.step(dt, gridHoldInput(AI_GRID_HOLD_THROTTLE));
+        holdOnGrid(r.physics, race.grid[i]!);
       } else {
-        if (updateAiRecovery(r, dt, race.phase, race.phaseElapsed)) r.flipResets++;
-        const standing = race.standings.find(s => s.id === r.id);
-        const control = driveAiRacer(r.ai, r, dt, samples, i, ((standing?.progress ?? 0) - playerProgress) * line.length);
-        forward[i] = control.driveDirection > 0;
-        if (control.driveDirection < 0) r.reversingSeconds += dt;
-        input = aiControlToDrivingInput(control, r.physics.state);
+        r.flipResets += stepMobileSweepRacer(r, dt, race.phase, race.phaseElapsed, () => {
+          const standing = race.standings.find(s => s.id === r.id);
+          const control = driveAiRacer(r.ai, r, dt, samples, i, ((standing?.progress ?? 0) - playerProgress) * line.length);
+          forward[i] = control.driveDirection > 0;
+          if (control.driveDirection < 0) r.reversingSeconds += dt;
+          return aiControlToDrivingInput(control, r.physics.state);
+        });
       }
-      r.physics.step(dt, input);
-      if (!mobile) holdOnGrid(r.physics, race.grid[i]!);
       const after = r.physics.state;
       const progress = spatial.queryProgress(after.position[0], after.position[2]);
       observations.push({

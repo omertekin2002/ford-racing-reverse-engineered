@@ -94,9 +94,9 @@ How it is measured, through Chromium's DevTools Protocol
   estimate of all bytes allocated. The benchmark sums them over the profile
   from `HeapProfiler.stopSampling`. The profile covers the JavaScript heap only:
   `ArrayBuffer` storage (typed arrays above 64 bytes) and GPU memory
-  are not in it. Sampling starts just before the frame-stats reset and stops
-  just before the stats are read, so the stats' `totalFrames` is the frame
-  count it covers.
+  are not in it. The benchmark holds `requestAnimationFrame` at both
+  boundaries, so frame stats, heap sampling and the GC trace cover the exact
+  same `sampleFrames` frames while CDP starts and flushes.
 - **Garbage collection.** A `Tracing` session with the `devtools.timeline` and
   `v8` categories reports a `MinorGC` or `MajorGC` event for each collection.
   The benchmark counts those on the renderer's main thread

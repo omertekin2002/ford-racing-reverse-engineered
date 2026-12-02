@@ -221,7 +221,7 @@ def build(game_dir=DEFAULT_GAME, output=DEFAULT_OUTPUT, analysis=ANALYSIS, revis
                                                evidence_path=analysis / TYRE_EVIDENCE["evidence"], car_usage=usage))
             counts["brakes"] = brake_dossier.build(work / "brakes.json", pe_path, staging / brake_dossier.PAGE, revision,
                                                    entrance=True, evidence_path=analysis / TYRE_EVIDENCE["evidence"],
-                                                   selected=analysis / "selected", car_usage=usage)
+                                                   selected=analysis / "selected", car_usage=usage, game_dir=game_dir)
             counts.update(record_compare.build(work / "gearboxes.json", work / "engines.json", work / "tyres.json",
                                                work / "brakes.json", game_dir, pe_path, staging / record_compare.PAGE, revision,
                                                entrance=True, manifest_path=analysis / GAME_MANIFEST,

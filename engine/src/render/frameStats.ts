@@ -142,11 +142,15 @@ export class FrameStats implements FrameCounters {
     this.renderStart = NaN;
   }
 
-  /** Forget recorded frames and the current frame's counters. Tick-to-tick timing carries on across a reset. */
+  /** Forget recorded frames, the tick-to-tick baseline, and the current frame's counters. */
   reset(): void {
     this.head = 0;
     this.count = 0;
     this.total = 0;
+    this.frameStart = NaN;
+    this.renderStart = NaN;
+    this.previousFrameStart = NaN;
+    this.open = false;
     this.clearCounters();
   }
 

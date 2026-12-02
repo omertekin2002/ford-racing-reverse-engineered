@@ -238,12 +238,13 @@ def line_anchor(prefix, name, line):
     return anchor(prefix, name, f"line-{line}")
 
 
-def declarations(record, prefix, inherit_note="", untagged_note=UNTAGGED_NOTE, row_ids=False):
+def declarations(record, prefix, inherit_note="", untagged_note=UNTAGGED_NOTE, row_ids=False, written=None):
     """Return the record's fields, :SOUND_INFO entries and untagged lines as table rows, in line order.
 
     :INHERIT_TYPE links to the parent's `prefix` anchor, followed by inherit_note. Untagged lines are
     shown verbatim followed by untagged_note, or by untagged_note(record, item) when it is callable. Both notes are
-    HTML, not escaped here. row_ids=True gives each row the id line_anchor(prefix, record name, line).
+    HTML, not escaped here. row_ids=True gives each row the id line_anchor(prefix, record name, line). written, when
+    given, maps line numbers to exact source value tokens so formatting like `0000.0` or `0.3000` is preserved.
     """
     items = []
     for tag, field in record["fields"].items():
@@ -252,7 +253,8 @@ def declarations(record, prefix, inherit_note="", untagged_note=UNTAGGED_NOTE, r
         elif field["rows"]:
             shown = f'{len(field["rows"])} rows &times; {len(field["rows"][0])} columns' + rows_table(field["rows"])
         else:
-            shown = f'<span class="num">{e(" ".join(map(str, field["values"])))}</span>'
+            tokens = written[field["line"]] if written and field["line"] in written else map(str, field["values"])
+            shown = f'<span class="num">{e(" ".join(tokens))}</span>'
         items.append((field["line"], f":{tag}", shown))
     for entry in record.get("sound_info", []):
         shown = (f'type <code>{e(entry["type"])}</code>, {e(entry["value_count"])} values, '

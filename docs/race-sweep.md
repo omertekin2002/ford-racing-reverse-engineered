@@ -48,7 +48,7 @@ Every track gets the same race:
 | `spinOuts` | Each spin-out's race time and `afterContact` (see below) |
 | `wrongWaySeconds` | Time spent facing more than 90° against the racing line while the AI drives forward (not during its reverse manoeuvre) |
 | `reversingSeconds` | Time spent in the AI's back-up manoeuvre (`driveDirection` −1) |
-| `flipResets` | Upright resets after 2 s on the roof |
+| `flipResets` | Upright resets after staying inverted (physics 1 s auto-right or AI 2 s reset) |
 | `nan` | Whether position or velocity ever became non-finite |
 
 A **spin-out** starts when the car's heading is more than 60° off its direction
@@ -65,13 +65,21 @@ differently, so Node 22 and Node 24 give slightly different races.
 
 ## Before and after the AI traffic fix (#144)
 
-All runs were on 2026-12-02. "Before" is commit `4d1f8f5`, which adds the sweep
-and changes no behaviour. "After" is the fix described below. Each Node 24
-report was written twice, and the two runs were byte-identical. Node 22 is what
-CI runs.
+All runs were on 2026-12-02. "After" is the fix described below, with both
+physics 1 s rollover auto-rights (`VehiclePhysics.rolloverResets`) and AI 2 s
+resets counted. "Before" is the pre-fix AI and collision code from commit
+`6c281fc` (`engine/src/game/aiDriver.ts` and `engine/src/physics/collision.ts`)
+measured with the same sweep runner and rollover counter, changing no behaviour.
+Node 22 is what CI runs.
 
 ```sh
-npm --prefix engine run race-sweep -- --out artifacts/race-sweep/before.json   # at 4d1f8f5
+# Before (from a clean checkout): restore 6c281fc's AI and collision code, run the sweep, then restore HEAD
+git show 6c281fc:engine/src/game/aiDriver.ts > engine/src/game/aiDriver.ts
+git show 6c281fc:engine/src/physics/collision.ts > engine/src/physics/collision.ts
+npm --prefix engine run race-sweep -- --out artifacts/race-sweep/before.json
+git checkout -- engine/src/game/aiDriver.ts engine/src/physics/collision.ts
+
+# After: at HEAD
 npm --prefix engine run race-sweep -- --out artifacts/race-sweep/after.json
 ```
 
@@ -84,7 +92,7 @@ npm --prefix engine run race-sweep -- --out artifacts/race-sweep/after.json
 | Wrong-way pairs (> 2 s) | 112 | 13 | **−88%** | 106 | 12 | **−89%** |
 | Wrong-way seconds | 544.6 | 86.9 | −84% | 534.8 | 92.6 | −83% |
 | Reversing seconds | 13.2 | 2.7 | −80% | 9.9 | 3.8 | −62% |
-| Flip resets | 0 | 0 | | 0 | 0 | |
+| Flip resets | 10 | 0 | −100% | 9 | 0 | −100% |
 | Pairs with NaN | 0 | 0 | | 0 | 0 | |
 | Distance, all pairs (m) | 731,036 | 788,212 | +7.8% | 732,358 | 787,878 | +7.6% |
 

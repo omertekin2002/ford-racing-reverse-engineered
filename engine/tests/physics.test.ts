@@ -470,8 +470,10 @@ test("inverted vehicles report flipped state and auto-right after staying upside
   car.state.up = [0, -1, 0];
   car.state.right = [-1, 0, 0];
   assert.equal(car.isFlipped, true);
+  assert.equal(car.rolloverResets, 0);
   run(car, 1.2, {});
   assert.equal(car.isFlipped, false);
+  assert.equal(car.rolloverResets, 1);
   assert.ok(car.state.up[1] > 0.9, `expected auto-upright up.y > 0.9, got ${car.state.up[1]}`);
 });
 

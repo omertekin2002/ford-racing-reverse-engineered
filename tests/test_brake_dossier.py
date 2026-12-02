@@ -87,6 +87,13 @@ class BrakeDossierTestCase(unittest.TestCase):
         path.write_text(json.dumps(data), encoding="utf-8")
         return path
 
+    def write_game(self, text=BRAKES):
+        game_dir = self.root / "game"
+        source = game_dir / "DATA/ASCII/CARS/BRAKDATA.DAT"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text(text, encoding="utf-8")
+        return game_dir
+
     def build(self, brakes=None, evidence=EVIDENCE, selected=SELECTED, car_usage=None, **kwargs):
         count = brake_dossier.build(self.write("brakes.json", brakes_json() if brakes is None else brakes),
                                     self.write("pe.json", PE), self.output, revision="0123abcd",
@@ -123,6 +130,20 @@ class PageTests(BrakeDossierTestCase):
                          [("ROAD", "2"), ("TRACK", "8")])
         self.assertIn("no units, physics or menu meaning", brake_dossier.__doc__)
         self.assertIn("The meaning, units and physics of the values are not established", page)
+
+    def test_exact_source_tokens_survive_when_game_dir_is_verified(self):
+        source = BRAKES.replace(":BRAKE_RADIUS 0.22 0.22", ":BRAKE_RADIUS 0.3000 0.3000").replace(
+            ":ADDITIONAL_BRAKING 0.0", ":ADDITIONAL_BRAKING 0000.0")
+        _, page = self.build(brakes_json(source), game_dir=self.write_game(source))
+        self.assertIn('<tr id="brake-ROAD-line-3"><td>3</td><td><code>:BRAKE_MAX_FORCE</code></td><td>'
+                      '<span class="num">400.00 6000.00</span></td></tr>', section(page, "ROAD"))
+        track = section(page, "TRACK")
+        self.assertIn('<tr id="brake-TRACK-line-9"><td>9</td><td><code>:BRAKE_SPEED</code></td><td>'
+                      '<span class="num">0.20</span></td></tr>', track)
+        self.assertIn('<tr id="brake-TRACK-line-10"><td>10</td><td><code>:BRAKE_RADIUS</code></td><td>'
+                      '<span class="num">0.3000 0.3000</span></td></tr>', track)
+        self.assertIn('<tr id="brake-TRACK-line-12"><td>12</td><td><code>:ADDITIONAL_BRAKING</code></td><td>'
+                      '<span class="num">0000.0</span></td></tr>', track)
 
     def test_store_table_has_one_row_per_tag_in_payload_order_linked_to_its_sites(self):
         _, page = self.build()
@@ -266,17 +287,30 @@ class RefusalTests(BrakeDossierTestCase):
                                 evidence_path=self.write("evidence.json", EVIDENCE))
         self.assertFalse(self.output.exists())
 
+    def test_source_hash_and_file_checks(self):
+        self.refuse("BRAKDATA.DAT not found under", game_dir=self.root / "empty-game")
+        self.refuse("does not match brakes.json's SHA-256",
+                    game_dir=self.write_game(BRAKES.replace("0.20", "0.25")))
+        brakes = brakes_json()
+        brakes["records"][1]["fields"]["BRAKE_SPEED"]["values"] = [0.25]
+        self.refuse(r"declares '0.20', but brakes.json holds 0.25", brakes=brakes, game_dir=self.write_game())
+
 
 class CommandTests(BrakeDossierTestCase):
     def test_writes_the_page_and_fails_loudly(self):
         brakes = self.write("brakes.json", brakes_json())
-        result = subprocess.run([sys.executable, str(SCRIPT), "--brakes", str(brakes), "--output", str(self.output)],
-                                capture_output=True, text=True, check=False)
+        game_dir = self.write_game()
+        result = subprocess.run([sys.executable, str(SCRIPT), "--brakes", str(brakes), "--game", str(game_dir),
+                                 "--output", str(self.output)], capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"Wrote 2 brakes to {self.output}", result.stdout)
-        self.assertIn('id="brake-store-ADDITIONAL_BRAKING"', self.output.read_text(encoding="utf-8"))
+        page = self.output.read_text(encoding="utf-8")
+        self.assertIn('id="brake-store-ADDITIONAL_BRAKING"', page)
+        self.assertIn('<span class="num">0.20</span>', page)
+        self.assertIn('<span class="num">400.00 6000.00</span>', page)
         result = subprocess.run([sys.executable, str(SCRIPT), "--brakes", str(self.root / "missing.json"),
-                                 "--output", str(self.root / "other.html")], capture_output=True, text=True, check=False)
+                                 "--game", str(game_dir), "--output", str(self.root / "other.html")],
+                                capture_output=True, text=True, check=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("brake_dossier.py: Brake database (run scripts/text_database.py first) not found", result.stderr)
         self.assertFalse((self.root / "other.html").exists())

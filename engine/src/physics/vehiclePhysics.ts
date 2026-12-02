@@ -461,7 +461,13 @@ export class VehiclePhysics implements CollisionBody {
   private enginePhase = 0;
   private engineLoad = 0;
   private flippedTime = 0;
+  private rolloverRecoveryCount = 0;
   private readonly scratch = new SubstepScratch();
+
+  /** How many times physics auto-righted this car after staying inverted for 1 s. */
+  get rolloverResets(): number {
+    return this.rolloverRecoveryCount;
+  }
 
   constructor(readonly config: ResolvedCarConfig, readonly track: TrackSpatial, options: VehiclePhysicsOptions = {}) {
     this.massProperties = computeMassProperties(config.body, config.setup);
@@ -1366,6 +1372,7 @@ export class VehiclePhysics implements CollisionBody {
         this.setPose([x, (ground.hit ? ground.height : y) + 0.08, z], yaw);
         state.linearVelocity = linearVelocity;
         this.updateSpeed();
+        this.rolloverRecoveryCount++;
       }
     } else {
       this.flippedTime = Math.max(0, this.flippedTime - dt * 2);

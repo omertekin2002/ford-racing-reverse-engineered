@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import {test} from "node:test";
 import {
-  ALLOCATION_SAMPLING_INTERVAL, DEFAULT_TRACKS, decodeSourceMapMappings, installedTracks, originalPosition, parseOptions,
-  summarizeGcEvents, summarizeHeapProfile,
+  ALLOCATION_SAMPLING_INTERVAL, DEFAULT_TRACKS, decodeSourceMapMappings, installFrameGate, installedTracks,
+  originalPosition, parseOptions, summarizeGcEvents, summarizeHeapProfile,
 } from "../../engine/scripts/bench.mjs";
 
 test("bench defaults to the fixed track set and the repository's artifacts", () => {
@@ -121,4 +121,69 @@ test("GC summaries count main-thread MinorGC and MajorGC events, complete or beg
   ];
   assert.deepEqual(summarizeGcEvents(events, {frames: 4}), {count: 2, minor: 1, major: 1, totalMs: 5.5, msPerFrame: 1.375});
   assert.throws(() => summarizeGcEvents(events.slice(2), {frames: 4}), /CrRendererMain/);
+});
+
+test("frame gate holds the animation loop at both measurement boundaries", async () => {
+  let nextNative = 1;
+  const nativeQueue = new Map();
+  const target = {
+    requestAnimationFrame(cb) {
+      const id = nextNative++;
+      nativeQueue.set(id, cb);
+      return id;
+    },
+    cancelAnimationFrame(id) {
+      nativeQueue.delete(id);
+    },
+  };
+  const flush = timestamp => {
+    const batch = [...nativeQueue.entries()];
+    nativeQueue.clear();
+    for (const [, cb] of batch) cb(timestamp);
+  };
+
+  const gate = installFrameGate(target);
+  const seenTimestamps = [];
+  let frameId;
+  const tick = timestamp => {
+    seenTimestamps.push(timestamp);
+    frameId = target.requestAnimationFrame(tick);
+  };
+  frameId = target.requestAnimationFrame(tick);
+
+  // Unheld: frames run normally.
+  flush(16);
+  flush(32);
+  assert.equal(seenTimestamps.length, 2);
+  assert.equal(nativeQueue.size, 1);
+
+  // Holding cancels the pending native callback so nothing runs while CDP starts.
+  gate.hold();
+  assert.equal(nativeQueue.size, 0);
+  flush(48);
+  assert.equal(seenTimestamps.length, 2);
+
+  // runFrames(3) runs exactly 3 ticks, strips the hold gap from resumed timestamps, and immediately re-holds.
+  let done = false;
+  const sampling = gate.runFrames(3).then(() => { done = true; });
+  assert.equal(nativeQueue.size, 1);
+  flush(532);
+  flush(548);
+  assert.equal(seenTimestamps.length, 4);
+  assert.equal(done, false);
+  flush(564);
+  await sampling;
+  assert.equal(done, true);
+  assert.equal(seenTimestamps.length, 5);
+  assert.ok(Math.abs((seenTimestamps[2] - seenTimestamps[1]) - 1000 / 60) < 1e-6);
+  assert.ok(Math.abs((seenTimestamps[3] - seenTimestamps[2]) - 16) < 1e-6);
+  assert.ok(Math.abs((seenTimestamps[4] - seenTimestamps[3]) - 16) < 1e-6);
+  assert.equal(nativeQueue.size, 0);
+  flush(580);
+  assert.equal(seenTimestamps.length, 5);
+
+  // Cancelling a parked callback removes it cleanly.
+  target.cancelAnimationFrame(frameId);
+  gate.runFrames(1);
+  assert.equal(nativeQueue.size, 0);
 });

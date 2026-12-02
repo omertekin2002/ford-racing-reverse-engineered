@@ -357,6 +357,94 @@ async function startMemoryProfile(page, sourceMap) {
   };
 }
 
+/**
+ * Wrap `target.requestAnimationFrame` / `cancelAnimationFrame` so the benchmark can hold the race loop cleanly
+ * between frames while starting and stopping CDP heap sampling and GC tracing. Self-contained so `page.addInitScript`
+ * can run it inside the browser page as well as unit tests calling it directly.
+ */
+export function installFrameGate(target) {
+  const nativeRequest = target.requestAnimationFrame.bind(target);
+  const nativeCancel = target.cancelAnimationFrame.bind(target);
+  let nextId = 1;
+  let holding = false;
+  let targetFrames = 0;
+  let ran = 0;
+  let onDone = null;
+  let lastDelivered = null;
+  let holdOffset = 0;
+  let resuming = false;
+  const active = new Map();
+  const parked = new Map();
+
+  const schedule = (id, callback) => {
+    const nativeId = nativeRequest(timestamp => {
+      active.delete(id);
+      if (holding) {
+        parked.set(id, callback);
+        return;
+      }
+      if (resuming) {
+        // Shift resumed timestamps back by the hold pause (keeping one nominal 1/60 s step) so the first sampled
+        // physics tick does not see the CDP setup wall-time gap.
+        holdOffset += Math.max(0, timestamp - holdOffset - lastDelivered - 1000 / 60);
+        resuming = false;
+      }
+      const adjusted = timestamp - holdOffset;
+      lastDelivered = adjusted;
+      callback(adjusted);
+      if (onDone && ++ran >= targetFrames) {
+        gate.hold();
+        const finish = onDone;
+        onDone = null;
+        finish();
+      }
+    });
+    active.set(id, { nativeId, callback });
+  };
+
+  target.requestAnimationFrame = callback => {
+    const id = nextId++;
+    if (holding) parked.set(id, callback);
+    else schedule(id, callback);
+    return id;
+  };
+
+  target.cancelAnimationFrame = id => {
+    parked.delete(id);
+    const entry = active.get(id);
+    if (entry) {
+      active.delete(id);
+      nativeCancel(entry.nativeId);
+    }
+  };
+
+  const gate = {
+    hold() {
+      holding = true;
+      for (const [id, entry] of active) {
+        nativeCancel(entry.nativeId);
+        parked.set(id, entry.callback);
+      }
+      active.clear();
+    },
+    runFrames(frames) {
+      if (!Number.isInteger(frames) || frames < 1) throw new RangeError("frames must be a positive integer");
+      if (onDone) throw new Error("Frame gate already running a sample");
+      return new Promise(resolve => {
+        targetFrames = frames;
+        ran = 0;
+        onDone = resolve;
+        resuming = lastDelivered !== null;
+        holding = false;
+        const queued = [...parked];
+        parked.clear();
+        for (const [id, callback] of queued) schedule(id, callback);
+      });
+    },
+  };
+  return gate;
+}
+
 /** Resolve after `frames` animation frames in the page. */
 const FRAMES = frames => new Promise(resolve => {
   let seen = 0;
@@ -368,6 +456,7 @@ async function measureTrack(browser, base, trackId, options, sourceMap) {
   const errors = [];
   const context = await browser.newContext({ viewport: { width: options.width, height: options.height } });
   const page = await context.newPage();
+  await page.addInitScript(`window.__fr3BenchGate = (${installFrameGate})(window);`);
   page.on("console", message => {
     const text = message.text();
     if (message.type() === "error") errors.push(`console: ${text}`);
@@ -394,14 +483,17 @@ async function measureTrack(browser, base, trackId, options, sourceMap) {
     }, trackId, { timeout: remaining(), polling: 100 });
     const loadMs = Date.now() - started;
     await page.evaluate(FRAMES, options.warmupFrames);
+    // Hold the animation loop at both boundaries so frame stats, heap sampling and the GC trace cover the exact same
+    // frames even while CDP starts and flushes.
+    await page.evaluate(() => window.__fr3BenchGate.hold());
     const before = await page.evaluate(() => window.__fr3.getSnapshot());
-    const memory = await startMemoryProfile(page, sourceMap);
     await page.evaluate(() => window.__fr3.resetFrameStats());
+    const memory = await startMemoryProfile(page, sourceMap);
     const sampleStart = Date.now();
     let timer;
     try {
       await Promise.race([
-        page.evaluate(FRAMES, options.sampleFrames),
+        page.evaluate(frames => window.__fr3BenchGate.runFrames(frames), options.sampleFrames),
         new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("sampling timed out")), remaining()); }),
       ]);
     } finally {
@@ -410,8 +502,6 @@ async function measureTrack(browser, base, trackId, options, sourceMap) {
     const wallMs = Date.now() - sampleStart;
     const profile = await memory.stop();
     const stats = await page.evaluate(() => window.__fr3.getFrameStats());
-    // The profile starts just before the frame-stats reset and stops just before this read, so the frames committed
-    // since the reset are the frames it covers.
     const { allocation, gc } = profile.summarize(stats.totalFrames);
     const after = await page.evaluate(() => window.__fr3.getSnapshot());
     const canvas = await page.evaluate(() => {
