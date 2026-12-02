@@ -139,18 +139,31 @@ export function canvasToUiPoint(
 
 /** Build a frame in normalized UI coordinates with a top-left origin. */
 export class UiBatchBuilder {
-  private readonly vertices: number[] = [];
+  /**
+   * Interleaved vertex floats (`STRIDE` per vertex), written straight into float32 storage that grows by doubling
+   * and is kept across `clear`/`reset`, so a reused builder stops allocating once it has held its largest frame.
+   * Storing into a Float32Array rounds exactly as `Float32Array.from` did for the number[] this replaced.
+   */
+  private vertices = new Float32Array(STRIDE * 6 * 64);
+  private vertexFloats = 0;
   private readonly commands: UiDrawCommand[] = [];
   private clip: ViewportRect | null = null;
 
   constructor(
-    private readonly canvasWidth = REF_WIDTH, private readonly canvasHeight = REF_HEIGHT,
+    private canvasWidth = REF_WIDTH, private canvasHeight = REF_HEIGHT,
     private readonly layoutWidth = REF_WIDTH, private readonly layoutHeight = REF_HEIGHT,
   ) {}
 
   clear(): void {
-    this.vertices.length = this.commands.length = 0;
+    this.vertexFloats = this.commands.length = 0;
     this.clip = null;
+  }
+
+  /** Clear for a new frame drawn onto a canvas of this size (the layout size is unchanged). */
+  reset(canvasWidth: number, canvasHeight: number): void {
+    this.canvasWidth = canvasWidth;
+    this.canvasHeight = canvasHeight;
+    this.clear();
   }
 
   /**
@@ -169,7 +182,43 @@ export class UiBatchBuilder {
   }
 
   build(): UiBatch {
-    return { vertices: Float32Array.from(this.vertices), commands: this.commands.map(command => ({ ...command })) };
+    return {
+      vertices: this.vertices.slice(0, this.vertexFloats),
+      commands: this.commands.map(command => ({ ...command })),
+    };
+  }
+
+  /**
+   * The batch without copying: the vertices view and the command list are this builder's own storage, valid only
+   * until its next `clear`/`reset` or draw call. For a caller that uploads it at once (`UiRenderer.renderHud`).
+   */
+  view(): UiBatch {
+    return { vertices: this.vertices.subarray(0, this.vertexFloats), commands: this.commands };
+  }
+
+  /** Make room for `floats` more vertex floats and return the write offset. */
+  private reserve(floats: number): number {
+    const needed = this.vertexFloats + floats;
+    if (needed > this.vertices.length) {
+      const grown = new Float32Array(Math.max(needed, this.vertices.length * 2));
+      grown.set(this.vertices.subarray(0, this.vertexFloats));
+      this.vertices = grown;
+    }
+    return this.vertexFloats;
+  }
+
+  /** Append one vertex at float offset `at`; returns the next offset. */
+  private vertex(at: number, x: number, y: number, u: number, v: number, colour: Readonly<UiColor>): number {
+    const data = this.vertices;
+    data[at] = x;
+    data[at + 1] = y;
+    data[at + 2] = u;
+    data[at + 3] = v;
+    data[at + 4] = colour[0];
+    data[at + 5] = colour[1];
+    data[at + 6] = colour[2];
+    data[at + 7] = colour[3];
+    return at + STRIDE;
   }
 
   private command(
@@ -183,7 +232,7 @@ export class UiBatchBuilder {
       last.vertexCount += count;
     } else {
       const command: UiDrawCommand = {
-        texture, textureAlpha, blend, firstVertex: this.vertices.length / STRIDE, vertexCount: count,
+        texture, textureAlpha, blend, firstVertex: this.vertexFloats / STRIDE, vertexCount: count,
       };
       if (test !== undefined) command.alphaTest = test;
       this.commands.push(command);
@@ -194,10 +243,17 @@ export class UiBatchBuilder {
     points: readonly [Point, Point, Point, Point], uv: UiUvRect, colors: readonly [UiColor, UiColor, UiColor, UiColor],
     texture: UiTexture | null, textureAlpha: boolean, alphaTest?: number,
   ): void {
-    const [u0, v0, u1, v1] = uv;
-    const uvs = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]] as const;
-    this.command(texture, textureAlpha, colors.some(color => color[3] < 1), 6, alphaTest);
-    for (const index of QUAD_INDICES) this.vertices.push(...points[index], ...uvs[index], ...colors[index]);
+    const u0 = uv[0], v0 = uv[1], u1 = uv[2], v1 = uv[3];
+    this.command(texture, textureAlpha,
+      colors[0][3] < 1 || colors[1][3] < 1 || colors[2][3] < 1 || colors[3][3] < 1, 6, alphaTest);
+    let at = this.reserve(6 * STRIDE);
+    // Corners 0..3 run clockwise from the top left; their UVs are (u0, v0), (u1, v0), (u1, v1), (u0, v1).
+    for (let k = 0; k < QUAD_INDICES.length; k++) {
+      const index = QUAD_INDICES[k]!;
+      const point = points[index];
+      at = this.vertex(at, point[0], point[1], index === 0 || index === 3 ? u0 : u1, index < 2 ? v0 : v1, colors[index]);
+    }
+    this.vertexFloats = at;
   }
 
   private rect(
@@ -401,13 +457,16 @@ export class UiBatchBuilder {
     sides = Math.floor(sides);
     if (radius <= 0 || !Number.isFinite(sides) || sides < 3) return;
     this.command(null, false, colour[3] < 1, sides * 3);
+    let at = this.reserve(sides * 3 * STRIDE);
     for (let i = 0; i < sides; i++) {
-      this.vertices.push(...center, ...ZERO_UV, ...colour);
-      for (const angle of [i, i + 1].map(step => step * 2 * Math.PI / sides)) {
-        this.vertices.push(center[0] + Math.cos(angle) * radius / this.layoutWidth,
-          center[1] + Math.sin(angle) * radius / this.layoutHeight, ...ZERO_UV, ...colour);
+      at = this.vertex(at, center[0], center[1], ZERO_UV[0], ZERO_UV[1], colour);
+      for (let step = i; step <= i + 1; step++) {
+        const angle = step * 2 * Math.PI / sides;
+        at = this.vertex(at, center[0] + Math.cos(angle) * radius / this.layoutWidth,
+          center[1] + Math.sin(angle) * radius / this.layoutHeight, ZERO_UV[0], ZERO_UV[1], colour);
       }
     }
+    this.vertexFloats = at;
   }
 
   /**
@@ -512,6 +571,8 @@ export class UiRenderer {
   private readonly textureAlpha: WebGLUniformLocation | null;
   private readonly alphaRef: WebGLUniformLocation | null;
   private readonly textures = new Map<UiTexture, WebGLTexture>();
+  /** The HUD's batch builder, reset every frame so its vertex storage is reused. */
+  private readonly hudBatch = new UiBatchBuilder();
   private disposed = false;
 
   constructor(private readonly context: GlContext) {
@@ -626,7 +687,7 @@ export class UiRenderer {
     textures: HudTextures = {}, mode: UiViewportMode = "fit",
   ): void {
     const vp = uiViewportFor(canvasWidth, canvasHeight, mode);
-    this.render(buildHudBatch(state, vp.width || canvasWidth, vp.height || canvasHeight, fonts, textures),
+    this.render(buildHudBatch(state, vp.width || canvasWidth, vp.height || canvasHeight, fonts, textures, this.hudBatch),
       canvasWidth, canvasHeight, mode);
   }
 }
@@ -699,16 +760,20 @@ function isModelInput(state: HudState | HudModelInput): state is HudModelInput {
   return "cameraGroup" in state && "maxRpm" in state && "units" in state;
 }
 
-/** Build the fr3.exe HUD (hud.c `0x52bcd0` frame order) for one 640×480 viewport. */
+/**
+ * Build the fr3.exe HUD (hud.c `0x52bcd0` frame order) for one 640×480 viewport. With `into` (a builder with the
+ * default 640×480 layout), the builder is reset and its uncopied `view()` is returned, valid until its next use.
+ */
 export function buildHudBatch(
   state: HudState | HudModelInput, canvasWidth: number, canvasHeight: number, fonts: HudFonts,
-  textures: HudTextures = {},
+  textures: HudTextures = {}, into?: UiBatchBuilder,
 ): UiBatch {
-  const batch = new UiBatchBuilder(canvasWidth, canvasHeight);
+  const batch = into ?? new UiBatchBuilder(canvasWidth, canvasHeight);
+  into?.reset(canvasWidth, canvasHeight);
   const input = isModelInput(state) ? state : hudInputFromLegacyState(state);
   const measureText = (text: string) => measureTextLine(fonts.body.font, text);
   executeHudDrawOps(batch, buildHudDrawList({ measureText, ...input }), fonts, textures.atlas);
-  return batch.build();
+  return into ? batch.view() : batch.build();
 }
 
 export interface UiItemResources {

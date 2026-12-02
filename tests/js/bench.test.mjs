@@ -1,8 +1,12 @@
-// Option parsing and track discovery in engine/scripts/bench.mjs (the browser run itself is manual: see docs/performance.md).
+// Option parsing, track discovery and the allocation/GC summaries in engine/scripts/bench.mjs (the browser run itself
+// is manual: see docs/performance.md).
 import assert from "node:assert/strict";
 import path from "node:path";
 import {test} from "node:test";
-import {DEFAULT_TRACKS, installedTracks, parseOptions} from "../../engine/scripts/bench.mjs";
+import {
+  ALLOCATION_SAMPLING_INTERVAL, DEFAULT_TRACKS, decodeSourceMapMappings, installedTracks, originalPosition, parseOptions,
+  summarizeGcEvents, summarizeHeapProfile,
+} from "../../engine/scripts/bench.mjs";
 
 test("bench defaults to the fixed track set and the repository's artifacts", () => {
   const options = parseOptions([]);
@@ -41,4 +45,80 @@ test("every default track is installed in the recorded game manifest", async () 
   const tracks = installedTracks(manifest.map(entry => entry.path));
   for (const id of DEFAULT_TRACKS) assert.ok(tracks.includes(id), id);
   assert.equal(tracks.length, 125);
+});
+
+test("relative --out and --site paths resolve from the directory npm was run in", () => {
+  const saved = process.env.INIT_CWD;
+  try {
+    process.env.INIT_CWD = path.resolve("/tmp/fr3-root");
+    const options = parseOptions(["--out", "artifacts/bench/before.json", "--site", "site"]);
+    assert.equal(options.out, path.resolve("/tmp/fr3-root/artifacts/bench/before.json"));
+    assert.equal(options.site, path.resolve("/tmp/fr3-root/site"));
+    assert.equal(parseOptions(["--out", "/abs/report.json"]).out, path.resolve("/abs/report.json"));
+  } finally {
+    if (saved === undefined) delete process.env.INIT_CWD;
+    else process.env.INIT_CWD = saved;
+  }
+});
+
+test("source map mappings decode to 1-based original positions", () => {
+  // Line 0: column 0 → source 0 line 0 col 0; column 4 → source 0 line 2 col 1. Line 1: column 2 → source 1 line 4 col 0.
+  const map = {sources: ["engine/src/a.ts", "engine/src/b.ts"]};
+  const decoded = decodeSourceMapMappings("AAAA,IAEC;ECED");
+  assert.deepEqual(decoded, [[[0, 0, 0, 0], [4, 0, 2, 1]], [[2, 1, 4, 0]]]);
+  assert.deepEqual(originalPosition(map, decoded, 0, 3), {source: "engine/src/a.ts", line: 1, column: 1});
+  assert.deepEqual(originalPosition(map, decoded, 0, 9), {source: "engine/src/a.ts", line: 3, column: 2});
+  assert.deepEqual(originalPosition(map, decoded, 1, 5), {source: "engine/src/b.ts", line: 5, column: 1});
+  assert.equal(originalPosition(map, decoded, 1, 1), null);
+  assert.equal(originalPosition(map, decoded, 7, 0), null);
+  assert.throws(() => decodeSourceMapMappings("A!AA"), /Invalid source map/);
+});
+
+test("heap profiles total every sampled byte and charge built-in allocations to their caller", () => {
+  const frame = (functionName, url, lineNumber, columnNumber) => ({functionName, url, lineNumber, columnNumber});
+  const bundle = "http://127.0.0.1:1/native/fr3-engine.js?v=1";
+  const profile = {
+    head: {callFrame: frame("(root)", "", -1, -1), selfSize: 0, children: [
+      {callFrame: frame("tick", bundle, 0, 0), selfSize: 100, children: [
+        {callFrame: frame("tyreForce", bundle, 0, 4), selfSize: 3000, children: [
+          {callFrame: frame("hypot", "", -1, -1), selfSize: 500, children: []},
+        ]},
+        {callFrame: frame("push", "", -1, -1), selfSize: 400, children: []},
+      ]},
+      {callFrame: frame("(garbage collector)", "", -1, -1), selfSize: 50, children: []},
+    ]},
+    samples: [{size: 1}, {size: 2}],
+  };
+  const sourceMap = {map: {sources: ["engine/src/physics/vehiclePhysics.ts"]}, decoded: decodeSourceMapMappings("AAAA,IAEC")};
+  const summary = summarizeHeapProfile(profile, {frames: 10, top: 3, sourceMap});
+  assert.equal(summary.allocatedBytes, 4050);
+  assert.equal(summary.allocatedBytesPerFrame, 405);
+  assert.equal(summary.frames, 10);
+  assert.equal(summary.samples, 2);
+  assert.equal(summary.samplingIntervalBytes, ALLOCATION_SAMPLING_INTERVAL);
+  assert.deepEqual(summary.topSites.map(site => [site.functionName, site.via ?? null, site.bytes, site.source]), [
+    ["tyreForce", null, 3000, "engine/src/physics/vehiclePhysics.ts:3"],
+    ["tyreForce", "hypot", 500, "engine/src/physics/vehiclePhysics.ts:3"],
+    ["tick", "push", 400, "engine/src/physics/vehiclePhysics.ts:1"],
+  ]);
+  assert.deepEqual({...summary.topSites[0], source: undefined}, {
+    functionName: "tyreForce", script: "native/fr3-engine.js", line: 1, column: 5, source: undefined,
+    bytes: 3000, bytesPerFrame: 300, share: 0.7407,
+  });
+  // Without a matching source map the sites keep their bundle positions.
+  assert.equal(summarizeHeapProfile(profile, {frames: 10}).topSites[0].source, null);
+});
+
+test("GC summaries count main-thread MinorGC and MajorGC events, complete or begin/end", () => {
+  const meta = (pid, tid, name) => ({ph: "M", name: "thread_name", pid, tid, ts: 0, args: {name}});
+  const events = [
+    meta(1, 1, "CrRendererMain"), meta(1, 2, "ThreadPoolForegroundWorker"),
+    {ph: "X", name: "MinorGC", pid: 1, tid: 1, ts: 10, dur: 1500},
+    {ph: "X", name: "MinorGC", pid: 1, tid: 2, ts: 11, dur: 9000},
+    {ph: "B", name: "MajorGC", pid: 1, tid: 1, ts: 100},
+    {ph: "E", name: "MajorGC", pid: 1, tid: 1, ts: 4100},
+    {ph: "X", name: "V8.GCScavenger", pid: 1, tid: 1, ts: 20, dur: 700},
+  ];
+  assert.deepEqual(summarizeGcEvents(events, {frames: 4}), {count: 2, minor: 1, major: 1, totalMs: 5.5, msPerFrame: 1.375});
+  assert.throws(() => summarizeGcEvents(events.slice(2), {frames: 4}), /CrRendererMain/);
 });

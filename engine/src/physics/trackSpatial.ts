@@ -57,46 +57,85 @@ type Triangle = {
 type Segment = { x: number; z: number; dx: number; dz: number; length: number; nx: number; nz: number };
 
 class Grid<T> {
-  private readonly cells = new Map<string, T[]>();
-  private readonly oversized: T[] = [];
+  /** Cells by X index, then by Z index (numeric keys, so a lookup builds no string). */
+  private readonly cells = new Map<number, Map<number, T[]>>();
+  /** Every cell in creation order: the order `near` walks when its window is unbounded. */
+  private readonly allCells: T[][] = [];
+  /** Values whose bounds span too many cells to index; every query lists them. */
+  readonly oversized: T[] = [];
+  /** `near` lists each value once per query: a value's id indexes the query that last listed it. */
+  private readonly ids = new Map<T, number>();
+  private readonly listedBy: number[] = [];
+  private query = 0;
 
   constructor(private readonly size: number) {}
 
   insert(minX: number, minZ: number, maxX: number, maxZ: number, value: T): void {
+    if (!this.ids.has(value)) {
+      this.ids.set(value, this.listedBy.length);
+      this.listedBy.push(0);
+    }
     const [left, near, right, far] = [minX, minZ, maxX, maxZ].map(n => Math.floor(n / this.size)) as [number, number, number, number];
     if (![left, near, right, far].every(Number.isSafeInteger) || (right - left + 1) * (far - near + 1) > 1024) {
       this.oversized.push(value);
       return;
     }
     for (let x = left; x <= right; x++) {
+      let column = this.cells.get(x);
+      if (!column) this.cells.set(x, column = new Map());
       for (let z = near; z <= far; z++) {
-        const key = `${x},${z}`;
-        const cell = this.cells.get(key);
-        if (cell) cell.push(value);
-        else this.cells.set(key, [value]);
+        const cell = column.get(z);
+        if (cell) {
+          cell.push(value);
+        } else {
+          const created = [value];
+          column.set(z, created);
+          this.allCells.push(created);
+        }
       }
     }
   }
 
-  at(x: number, z: number): readonly T[] {
-    const cell = this.cells.get(`${Math.floor(x / this.size)},${Math.floor(z / this.size)}`) ?? [];
-    return this.oversized.length ? [...cell, ...this.oversized] : cell;
+  /** The values indexed in the cell containing (x, z), without `oversized`. */
+  cell(x: number, z: number): readonly T[] | undefined {
+    return this.cells.get(Math.floor(x / this.size))?.get(Math.floor(z / this.size));
   }
 
-  near(x: number, z: number, radius: number): Set<T> {
-    const result = new Set(this.oversized);
+  /**
+   * Write the distinct values within `radius` of (x, z) into `out`, oversized values first and then cell by cell
+   * (X outer, Z inner), each value at its first occurrence, and return how many. `out` is the caller's reused buffer;
+   * entries past the returned count are stale.
+   */
+  near(x: number, z: number, radius: number, out: T[]): number {
+    const query = ++this.query;
+    let count = this.list(this.oversized, query, out, 0);
     const left = Math.floor((x - radius) / this.size), right = Math.floor((x + radius) / this.size);
     const near = Math.floor((z - radius) / this.size), far = Math.floor((z + radius) / this.size);
-    if (![left, near, right, far].every(Number.isSafeInteger) || (right - left + 1) * (far - near + 1) > 1024) {
-      for (const values of this.cells.values()) for (const value of values) result.add(value);
-      return result;
+    if (!(Number.isSafeInteger(left) && Number.isSafeInteger(near) && Number.isSafeInteger(right) && Number.isSafeInteger(far))
+      || (right - left + 1) * (far - near + 1) > 1024) {
+      for (const cell of this.allCells) count = this.list(cell, query, out, count);
+      return count;
     }
     for (let cx = left; cx <= right; cx++) {
+      const column = this.cells.get(cx);
+      if (!column) continue;
       for (let cz = near; cz <= far; cz++) {
-        for (const value of this.cells.get(`${cx},${cz}`) ?? []) result.add(value);
+        const cell = column.get(cz);
+        if (cell) count = this.list(cell, query, out, count);
       }
     }
-    return result;
+    return count;
+  }
+
+  private list(values: readonly T[], query: number, out: T[], count: number): number {
+    for (let i = 0; i < values.length; i++) {
+      const value = values[i]!;
+      const id = this.ids.get(value)!;
+      if (this.listedBy[id] === query) continue;
+      this.listedBy[id] = query;
+      out[count++] = value;
+    }
+    return count;
   }
 }
 
@@ -105,6 +144,23 @@ const unit = (x: number, y: number, z: number): Vec3 => {
   return length > 1e-9 ? [x / length, y / length, z / length] : [0, 1, 0];
 };
 const wrap = (value: number, count: number) => ((value % count) + count) % count;
+/** Which side of the XZ edge p → q the point (x, z) lies on (positive: outside a counter-clockwise triangle). */
+const edgeSide = (p: Readonly<Vec3>, q: Readonly<Vec3>, x: number, z: number) =>
+  (q[0] - p[0]) * (z - p[2]) - (q[2] - p[2]) * (x - p[0]);
+/** `unit(x, y, z)` written into `out`. */
+function unitInto(out: Vec3, x: number, y: number, z: number): Vec3 {
+  const length = Math.hypot(x, y, z);
+  if (length > 1e-9) {
+    out[0] = x / length;
+    out[1] = y / length;
+    out[2] = z / length;
+  } else {
+    out[0] = 0;
+    out[1] = 1;
+    out[2] = 0;
+  }
+  return out;
+}
 
 export class TrackSpatial {
   private readonly ground: Grid<Triangle>;
@@ -118,6 +174,13 @@ export class TrackSpatial {
   private readonly corridorMargin: number;
   private readonly cellSize: number;
   private hasSceneBarriers = false;
+  /** Reused `Grid.near` buffers (valid until the next query of the same grid). */
+  private readonly nearSegments: number[] = [];
+  private readonly nearBarriers: Segment[] = [];
+  /** `meshGround` scan state, so the per-triangle loop allocates nothing. */
+  private bestTriangle: Triangle | undefined;
+  private bestHeight = 0;
+  private bestGap = Infinity;
 
   constructor(
     model: XbxModel,
@@ -171,7 +234,8 @@ export class TrackSpatial {
       }
     }
 
-    this.positions = racingLine.points.map(({ position: [x, y, z] }) => [x, this.meshGround(x, y, z)?.height ?? y, z]);
+    const ground: GroundHit = { hit: false, height: 0, normal: [0, 1, 0], surfaceName: "", surface: undefined };
+    this.positions = racingLine.points.map(({ position: [x, y, z] }) => [x, this.meshGround(x, y, z, ground) ? ground.height : y, z]);
     this.segmentCount = this.positions.length === 2 ? 1 : this.positions.length;
     let geometricLength = 0;
     for (let i = 0; i < this.segmentCount; i++) {
@@ -188,33 +252,70 @@ export class TrackSpatial {
     return this.positions[wrap(index, this.positions.length)]!;
   }
 
-  private meshGround(x: number, y: number, z: number): GroundHit | undefined {
-    let closest: GroundHit | undefined;
-    let distance = Infinity;
-    for (const { a, b, c, normal, surfaceName, surface } of this.ground.at(x, z)) {
-      const edge = (p: Vec3, q: Vec3) => (q[0] - p[0]) * (z - p[2]) - (q[2] - p[2]) * (x - p[0]);
-      if (edge(a, b) > 1e-7 || edge(b, c) > 1e-7 || edge(c, a) > 1e-7) continue;
+  /**
+   * The closest upward mesh triangle under (x, z) to height y (ties to the higher), written into `out`. Returns false,
+   * leaving `out` untouched, when no triangle covers (x, z).
+   */
+  private meshGround(x: number, y: number, z: number, out: GroundHit): boolean {
+    this.bestTriangle = undefined;
+    this.bestHeight = 0;
+    this.bestGap = Infinity;
+    const cell = this.ground.cell(x, z);
+    if (cell) this.scanTriangles(cell, x, y, z);
+    if (this.ground.oversized.length) this.scanTriangles(this.ground.oversized, x, y, z);
+    // scanTriangles updated it; TypeScript still narrows the field to the undefined assigned above.
+    const best = this.bestTriangle as Triangle | undefined;
+    if (!best) return false;
+    out.hit = true;
+    out.height = this.bestHeight;
+    out.normal[0] = best.normal[0];
+    out.normal[1] = best.normal[1];
+    out.normal[2] = best.normal[2];
+    out.surfaceName = best.surfaceName;
+    out.surface = best.surface;
+    this.bestTriangle = undefined;
+    return true;
+  }
+
+  private scanTriangles(triangles: readonly Triangle[], x: number, y: number, z: number): void {
+    for (let i = 0; i < triangles.length; i++) {
+      const { a, b, c, normal } = triangles[i]!;
+      if (edgeSide(a, b, x, z) > 1e-7 || edgeSide(b, c, x, z) > 1e-7 || edgeSide(c, a, x, z) > 1e-7) continue;
       const height = a[1] + ((a[0] - x) * normal[0] + (a[2] - z) * normal[2]) / normal[1];
       const gap = Math.abs(y - height);
-      if (gap < distance || (gap === distance && height > (closest?.height ?? -Infinity))) {
-        closest = { hit: true, height, normal: [...normal], surfaceName, surface };
-        distance = gap;
+      if (gap < this.bestGap || (gap === this.bestGap && height > (this.bestTriangle ? this.bestHeight : -Infinity))) {
+        this.bestTriangle = triangles[i];
+        this.bestHeight = height;
+        this.bestGap = gap;
       }
     }
-    return closest;
   }
 
   queryGround(x: number, y: number, z: number): GroundHit {
-    const mesh = this.meshGround(x, y, z);
-    if (mesh) return mesh;
+    return this.queryGroundInto(x, y, z, { hit: false, height: 0, normal: [0, 1, 0], surfaceName: "", surface: undefined });
+  }
+
+  /**
+   * `queryGround` written into `out` (its `normal` array is overwritten in place), for per-substep callers that reuse
+   * one hit record.
+   */
+  queryGroundInto(x: number, y: number, z: number, out: GroundHit): GroundHit {
+    if (this.meshGround(x, y, z, out)) return out;
     const progress = this.queryProgress(x, z);
     const distance = Math.hypot(x - progress.point[0], z - progress.point[2]);
     const hit = this.positions.length > 0 && distance <= this.corridorHalfWidth(progress) + 2;
     const { forward, point } = progress;
-    return {
-      hit, height: hit ? point[1] : y, normal: hit ? unit(-forward[0] * forward[1], 1 - forward[1] ** 2, -forward[2] * forward[1]) : [0, 1, 0],
-      surfaceName: hit ? this.defaultSurfaceName : "", surface: hit ? this.defaultSurface : undefined,
-    };
+    out.hit = hit;
+    out.height = hit ? point[1] : y;
+    if (hit) unitInto(out.normal, -forward[0] * forward[1], 1 - forward[1] ** 2, -forward[2] * forward[1]);
+    else {
+      out.normal[0] = 0;
+      out.normal[1] = 1;
+      out.normal[2] = 0;
+    }
+    out.surfaceName = hit ? this.defaultSurfaceName : "";
+    out.surface = hit ? this.defaultSurface : undefined;
+    return out;
   }
 
   private corridorHalfWidth(progress: TrackProgress): number {
@@ -253,7 +354,8 @@ export class TrackSpatial {
     };
     if (count) {
       if (hintIndex !== undefined && Number.isFinite(hintIndex)) test(wrap(Math.trunc(hintIndex), segmentCount));
-      for (const i of this.segments.near(x, z, this.cellSize)) test(i);
+      const nearby = this.nearSegments;
+      for (let k = 0, count = this.segments.near(x, z, this.cellSize, nearby); k < count; k++) test(nearby[k]!);
       if (best > this.cellSize ** 2) for (let i = 0; i < segmentCount; i++) test(i);
     }
     if (count >= 3) {
@@ -349,8 +451,10 @@ export class TrackSpatial {
     // A wall has infinite height in this index. Reject projected crossings
     // such as ENGBF's stone spans and telegraph links with no type table.
     const dx = endX - x, dz = endZ - z;
-    const candidates = this.segments.near((x + endX) / 2, (z + endZ) / 2, Math.max(Math.abs(dx), Math.abs(dz)) / 2);
-    for (const i of candidates) {
+    const candidates = this.nearSegments;
+    const count = this.segments.near((x + endX) / 2, (z + endZ) / 2, Math.max(Math.abs(dx), Math.abs(dz)) / 2, candidates);
+    for (let k = 0; k < count; k++) {
+      const i = candidates[k]!;
       const [ax, , az] = this.position(i);
       const [bx, , bz] = this.position(i + 1);
       const sideA = dx * (az - z) - dz * (ax - x);
@@ -365,9 +469,13 @@ export class TrackSpatial {
 
   queryBarrierContacts(spheres: readonly WorldSphere[]): BarrierContact[] {
     const contacts: BarrierContact[] = [];
-    for (const [sphereIndex, { center: [x, y, z], radius }] of spheres.entries()) {
+    const nearby = this.nearBarriers;
+    for (let sphereIndex = 0; sphereIndex < spheres.length; sphereIndex++) {
+      const { center, radius } = spheres[sphereIndex]!;
+      const x = center[0], y = center[1], z = center[2];
       if (!(radius > 0) || !Number.isFinite(x + y + z + radius)) continue;
-      for (const s of this.barriers.near(x, z, radius)) {
+      for (let k = 0, count = this.barriers.near(x, z, radius, nearby); k < count; k++) {
+        const s = nearby[k]!;
         const deltaX = x - s.x, deltaZ = z - s.z;
         const along = deltaX * s.dx + deltaZ * s.dz;
         const signed = deltaX * s.nx + deltaZ * s.nz;
