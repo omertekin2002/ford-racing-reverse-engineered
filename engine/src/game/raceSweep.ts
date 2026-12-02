@@ -13,6 +13,7 @@ import { TrackSpatial } from "../physics/trackSpatial";
 import { VehiclePhysics } from "../physics/vehiclePhysics";
 import { COUNTDOWN_RACE_START_TIME } from "../ui/hudModel";
 import type { VirtualFileSystem } from "../vfs/types";
+import { measureAiCarLimits } from "./aiCarLimits";
 import { AiDriver, trackProgressDelta } from "./aiDriver";
 import { RaceManager, type RaceMode, type RaceObservation, type RacePhase } from "./raceManager";
 import {
@@ -187,7 +188,8 @@ export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: S
   const trackScales = resolveTrackDifficultyScales(track.record?.difficulty[difficultyLevel]);
   const racers: SweepRacer[] = lineup.map((carId, index) => {
     const slot = race.grid[index]!;
-    const physics = new VehiclePhysics(resolveCarConfig(tables.vehicles, carId), spatial, {
+    const config = resolveCarConfig(tables.vehicles, carId);
+    const physics = new VehiclePhysics(config, spatial, {
       position: [slot.position[0], slot.position[1] + 0.05, slot.position[2]],
       yaw: Math.atan2(slot.forward[0], slot.forward[2]),
       automatic: true,
@@ -196,6 +198,7 @@ export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: S
       id: `car-${index}`, car: carId, physics, lowSpeedTimer: 0, flippedTimer: 0,
       ai: new AiDriver(line, {
         difficulty, trackScales, mode, packSlot: lineup.length > 1 ? (index / (lineup.length - 1)) * 2 - 1 : 0,
+        carLimits: measureAiCarLimits(config),
       }),
       lastU: slot.track.u, distance: 0, spinOuts: [], spinning: false, lastContact: -Infinity,
       wrongWaySeconds: 0, reversingSeconds: 0, flipResets: 0, nan: false,

@@ -67,6 +67,33 @@ test("AI brakes in advance of a tight corner and accounts for grip and track sca
   assert.ok(slippery.brake > precaution.brake);
 });
 
+test("AI follows the authored racing line across the road at once, and caps only how fast it moves off it", () => {
+  // A wide straight whose authored racing line sits 6 m right of the centerline.
+  const line = circuit(5000, 5000, 30);
+  const swung = { ...line, points: line.points.map(point => ({ ...point, offset: 6 })) };
+  const driver = new AiDriver(swung, { difficulty });
+  const laneOffset = () => (driver as unknown as { laneOffset: number }).laneOffset;
+  driver.update(0.1, { car: baseCar, track: baseTrack });
+  approximate(laneOffset(), 6, 1e-9);
+  // Pulling out to pass a car on that line still moves the lane off it at no more than 1.5 m/s.
+  const leader = { u: 25 / line.length, lateralOffset: 6, speed: 10 };
+  for (let step = 1; step <= 5; step++) {
+    driver.update(0.1, { car: baseCar, track: { ...baseTrack, lateralOffset: 6 }, obstacles: [leader] });
+    approximate(Math.abs(laneOffset() - 6), 0.15 * step, 1e-9);
+  }
+});
+
+test("AI plans braking points and corner speeds from the car's measured limits, never above its defaults", () => {
+  const line = circuit(180);
+  const frame = { car: { ...baseCar, speed: 36 }, track: baseTrack };
+  const typical = new AiDriver(line, { difficulty }).update(0.25, frame);
+  const strong = new AiDriver(line, { difficulty, carLimits: { braking: 20, cornering: 25 } }).update(0.25, frame);
+  const weak = new AiDriver(line, { difficulty, carLimits: { braking: 5.6, cornering: 7.5 } }).update(0.25, frame);
+  assert.deepEqual(strong, typical);
+  assert.ok(typical.throttle > 0 && typical.brake === 0, JSON.stringify(typical));
+  assert.ok(weak.brake > 0 && weak.throttle === 0, JSON.stringify(weak));
+});
+
 test("AI picks a free passing lane and brakes when clearance is unavailable", () => {
   const line = circuit();
   const leader = { u: 8 / line.length, lateralOffset: 0, speed: 2 };

@@ -57,6 +57,11 @@ export interface AiDriverOptions {
   readonly mode?: "RACING" | "RACING_BOOST";
   readonly halfWidth?: number;
   readonly halfLength?: number;
+  /**
+   * The car's own braking and cornering limits on a nominal road (`measureAiCarLimits`). Without them the AI plans as
+   * if every car could stop at 8 m/s² and corner at 9 m/s².
+   */
+  readonly carLimits?: { readonly braking: number; readonly cornering: number };
 }
 
 /** Forward track progress (m/s) above which a slow AI car counts as advancing rather than stalled. */
@@ -68,7 +73,22 @@ const climbingStallSeconds = 6;
 /** Uphill feed-forward: throttle per unit grade (sine of pitch) added to the AI pedal, and its upper bound. */
 const uphillPedalGain = 2.5;
 const uphillPedalMax = 0.6;
-/** Fastest sideways rate (m/s) at which the AI moves its lane across the road to pass or rejoin the line. */
+/** Braking deceleration (m/s²) and lateral grip (m/s²) the AI plans with for a car it knows nothing about, and the most
+ * it plans with for any car. */
+const defaultPlannedDeceleration = 8;
+const defaultPlannedGrip = 9;
+/**
+ * Shares of a car's measured limits the AI plans braking points and corner speeds with. The pedal is proportional to
+ * the speed error and only reaches full brake 6 m/s over the target, so a braking curve planned at the car's full
+ * deceleration is followed late and the car reaches the corner too fast; 0.6 leaves the same headroom the 8 m/s²
+ * default leaves a typical road car (which stops at about 12–14 m/s² here). The cornering share keeps a margin for load
+ * transfer and the bumps and crests a skidpad does not have.
+ */
+const plannedDecelerationShare = 0.6;
+const plannedGripShare = 0.85;
+/** The simulation's gravity (m/s², as in VehiclePhysics): downhill, its share along the slope works against the brakes. */
+const gravity = 12.7530002594;
+/** Fastest sideways rate (m/s) at which the AI moves away from the authored racing line to pass, or back onto it. */
 const laneChangeSpeed = 1.5;
 /** Clearance (m) the AI keeps between its body and the road edge, passing or not: the edges are where kerbs and loose
  * verges unsettle a car. */
@@ -152,6 +172,8 @@ export function catchupPower(difficulty: GameDataDifficulty, gap: number, packSl
 
 export class AiDriver {
   private laneOffset = 0;
+  /** How far the lane sits off the authored racing line (passing, or the pack spread), in meters. */
+  private laneDeviation = 0;
   private steer = 0;
   private pedal = 0;
   private previousError?: number;
@@ -167,7 +189,7 @@ export class AiDriver {
   }
 
   reset(): void {
-    this.laneOffset = this.steer = this.pedal = this.blockedTime = this.stallTime = this.reverseTime = this.reverseSteer = 0;
+    this.laneOffset = this.laneDeviation = this.steer = this.pedal = this.blockedTime = this.stallTime = this.reverseTime = this.reverseSteer = 0;
     this.reverseAttempts = 0;
     this.previousError = undefined;
     this.lastU = undefined;
@@ -182,8 +204,15 @@ export class AiDriver {
     const powerMultiplier = frame.referenceGap === undefined ? 1 : catchupPower(difficulty, frame.referenceGap, packSlot);
     const [gripScale, speedScale, brakeScale] = this.options.trackScales ?? [1, 1, 1];
     const skill = clamp(difficulty.CAR_BASE_DIFFICULTY_LEVEL + packSlot * difficulty.CAR_DIFFICULTY_LEVEL_SPREAD, 0, 1);
-    const grip = Math.max(0.1, (car.grip ?? 9) * gripScale * lerp(0.8, 1.1, skill));
-    const deceleration = Math.max(0.5, (car.brakingDeceleration ?? 8) * brakeScale);
+    // A car that stops or corners worse than the defaults assume gets braking points and corner speeds it can make.
+    const limits = this.options.carLimits;
+    const plannedGrip = Math.min(defaultPlannedGrip, (limits?.cornering ?? Infinity) * plannedGripShare);
+    const plannedDeceleration = Math.min(defaultPlannedDeceleration, (limits?.braking ?? Infinity) * plannedDecelerationShare);
+    const grip = Math.max(0.1, (car.grip ?? plannedGrip) * gripScale * lerp(0.8, 1.1, skill));
+    // Pointing downhill, gravity takes `g · sin(pitch)` off whatever the brakes do: a weak-braking car on a steep descent
+    // (PACBF) can barely slow at all, so it has to plan for that or it runs into the next corner on locked wheels.
+    const deceleration = Math.max(0.5, (car.brakingDeceleration ?? plannedDeceleration) * brakeScale
+      + gravity * Math.min(0, car.forward[1]));
     const topSpeed = Math.max(0, (this.options.maxSpeed ?? 65) * speedScale);
     const lookahead = clamp(5 + 0.55 * speed, 5, 55);
     const horizon = Math.min(this.line.length, Math.max(lookahead, speed * speed / (2 * deceleration) + 5));
@@ -271,11 +300,15 @@ export class AiDriver {
     }
 
     const laneRate = leader ? 8 : 4;
-    // Move the lane toward its target, but never faster sideways than a car can follow at racing speed: snapping the
-    // lane across the road to pass swings the steering hard enough to start a weave that ends in a spin.
-    const laneStep = lerp(this.laneOffset, targetLane, -Math.expm1(-laneRate * elapsed)) - this.laneOffset;
+    // Follow the authored racing line as it is drawn, but move off it (to pass, or to the pack spread) and back no faster
+    // sideways than a car can follow at racing speed: snapping the lane across the road to pass swings the steering hard
+    // enough to start a weave that ends in a spin. Capping the whole lane instead left the car on the centerline wherever
+    // the authored offset swings across the road, e.g. ALASCR's kinked junction, which it then took far too fast.
+    const authoredLane = clamp(look.offset, -laneLimit, laneLimit);
+    const deviationStep = lerp(this.laneDeviation, targetLane - authoredLane, -Math.expm1(-laneRate * elapsed)) - this.laneDeviation;
     const maxLaneStep = laneChangeSpeed * elapsed;
-    this.laneOffset = clamp(this.laneOffset + clamp(laneStep, -maxLaneStep, maxLaneStep), -laneLimit, laneLimit);
+    this.laneDeviation += clamp(deviationStep, -maxLaneStep, maxLaneStep);
+    this.laneOffset = clamp(authoredLane + this.laneDeviation, -laneLimit, laneLimit);
     const steerLookahead = passingLeader && leader && leader.distance > 0
       ? Math.min(lookahead, Math.max(6, leader.distance * 0.75))
       : lookahead;
