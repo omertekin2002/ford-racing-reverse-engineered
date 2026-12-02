@@ -1,9 +1,10 @@
 //! Parses every `*.DXT` archive, every `3dobjs.XBX`/`3dobjsp.XBX` mesh pair, every `bininfo.BIN`/`3dobjdb.BIN`
-//! scene pair, every `graphics.pcg` collection and every `*.spc` sound bank and `*.mpc`/`*.vpc` cue index in the
-//! repo's `game/` and compares the result with the TypeScript engine's, as written by
-//! `engine/scripts/rust-oracle-dxt.ts`, `engine/scripts/rust-oracle-xbx.ts`, `engine/scripts/rust-oracle-scene.ts`,
-//! `engine/scripts/rust-oracle-pcg.ts` and `engine/scripts/rust-oracle-spc.ts` to the files named by
-//! `FR3_TS_DXT_ORACLE`, `FR3_TS_XBX_ORACLE`, `FR3_TS_SCENE_ORACLE`, `FR3_TS_PCG_ORACLE` and `FR3_TS_SPC_ORACLE`.
+//! scene pair, every `graphics.pcg` collection, every `*.spc` sound bank and `*.mpc`/`*.vpc` cue index, the fonts and
+//! their atlases and every `LANGUAGE/*.DAT` translation table in the repo's `game/` and compares the result with the
+//! TypeScript engine's, as written by `engine/scripts/rust-oracle-dxt.ts`, `engine/scripts/rust-oracle-xbx.ts`,
+//! `engine/scripts/rust-oracle-scene.ts`, `engine/scripts/rust-oracle-pcg.ts`, `engine/scripts/rust-oracle-spc.ts`
+//! and `engine/scripts/rust-oracle-fonts.ts` to the files named by `FR3_TS_DXT_ORACLE`, `FR3_TS_XBX_ORACLE`,
+//! `FR3_TS_SCENE_ORACLE`, `FR3_TS_PCG_ORACLE`, `FR3_TS_SPC_ORACLE` and `FR3_TS_FONTS_ORACLE`.
 //! Each test is skipped without `game/` or its oracle, except under CI, where either one missing is a failure.
 
 use std::collections::BTreeMap;
@@ -11,6 +12,7 @@ use std::io::BufRead;
 use std::path::Path;
 
 use fr3_formats::dxt::{TextureArchive, TextureRecord, decode_texture_mip, parse_textures_dxt};
+use fr3_formats::fonts::{FontAtlas, ParsedFont, build_font_atlas, parse_fonts};
 use fr3_formats::le::WordPairs;
 use fr3_formats::pcg::{
     PcgCollection, PcgEncoding, decode_pcg_entry_rgba, find_pcg_entry, parse_pcg, resolve_ui_texture_ref,
@@ -19,6 +21,7 @@ use fr3_formats::scene::{
     BinInfo, SceneCamera, SceneChild, SceneChildren, SceneDatabase, SceneRoot, parse_3dobjdb, parse_bininfo,
 };
 use fr3_formats::spc::{MpcIndex, ParseMpcOptions, SpcBank, parse_mpc, parse_spc};
+use fr3_formats::tlate::{TranslationTable, parse_translation_table};
 use fr3_formats::xbx::{MeshPart, MeshPartGeometry, MeshSlot, XbxVertexOptions, parse_3dobjs_xbx, parse_xbx};
 use fr3_vfs::{DirVfs, Vfs, unpack_fr3_resource};
 use serde_json::{Value, json};
@@ -1115,4 +1118,214 @@ fn parses_every_spc_bank_and_mpc_index_like_the_typescript_engine() {
     // Every file in the game parses; matching rejections would hide a regression shared by both engines.
     assert_eq!(rejected, 0);
     assert_eq!((banks, indexes), (SPC_BANKS, MPC_INDEXES));
+}
+
+/// The fonts in `FONTS/fontbase.dat`.
+const FONTS: usize = 6;
+/// The glyphs in each of them.
+const GLYPHS_PER_FONT: usize = 134;
+/// The 12 `TLATE_*.DAT` tables and `ADDON.DAT`.
+const TRANSLATION_TABLES: usize = 13;
+
+fn f64_bits(value: f64) -> String {
+    format!("{:016x}", value.to_bits())
+}
+
+/// The oracle's `atlas` for a font.
+fn describe_atlas(atlas: &FontAtlas) -> Value {
+    let glyphs: Vec<Value> = atlas
+        .glyphs
+        .values()
+        .map(|metrics| {
+            json!({
+                "codePoint": metrics.code_point,
+                "glyph": metrics.glyph,
+                "cellX": metrics.cell_x,
+                "cellY": metrics.cell_y,
+                "u0": f64_bits(metrics.u0),
+                "v0": f64_bits(metrics.v0),
+                "u1": f64_bits(metrics.u1),
+                "v1": f64_bits(metrics.v1),
+            })
+        })
+        .collect();
+    json!({
+        "width": atlas.width,
+        "height": atlas.height,
+        "rgbaSha256": sha256(&atlas.rgba),
+        "glyphs": glyphs,
+        "fallback": atlas.fallback.map(|metrics| metrics.glyph),
+    })
+}
+
+/// The oracle's line for a parsed font.
+fn describe_font(font: &ParsedFont<'_>) -> Value {
+    let descriptor = &font.descriptor;
+    let atlas = match build_font_atlas(font) {
+        Ok(atlas) => describe_atlas(&atlas),
+        Err(error) => json!({ "error": error.to_string() }),
+    };
+    let glyphs: Vec<Value> = font
+        .glyphs
+        .iter()
+        .map(|glyph| {
+            json!({
+                "codePoint": glyph.code_point,
+                "width": glyph.width,
+                "height": glyph.height,
+                "leftBearing": glyph.left_bearing,
+                "bodyWidth": glyph.body_width,
+                "rightBearing": glyph.right_bearing,
+                "advance": glyph.advance,
+                "coverageSha256": sha256(glyph.coverage),
+            })
+        })
+        .collect();
+    let kerning: Vec<Value> = font
+        .kerning
+        .iter()
+        .map(|pair| json!({ "left": pair.left, "right": pair.right, "adjustment": pair.adjustment }))
+        .collect();
+    json!({
+        "font": descriptor.index,
+        "name": descriptor.name,
+        "rasterMode": descriptor.raster_mode,
+        "glyphCount": descriptor.glyph_count,
+        "cellWidth": descriptor.cell_width,
+        "cellHeight": descriptor.cell_height,
+        "requestedHeight": descriptor.requested_height,
+        "requestedWidth": descriptor.requested_width,
+        "italic": descriptor.italic,
+        "kerningCount": descriptor.kerning_count,
+        "weightBits": descriptor.weight.to_bits(),
+        "kerningOffset": descriptor.kerning_offset,
+        "glyphOffset": descriptor.glyph_offset,
+        "glyphs": glyphs,
+        "glyphMap": font.glyph_map.iter().map(|(code_point, glyph)| json!([code_point, glyph])).collect::<Vec<_>>(),
+        "kerning": kerning,
+        "kerningMap": font.kerning_map.iter().map(|(key, adjustment)| json!([key, adjustment])).collect::<Vec<_>>(),
+        "atlas": atlas,
+    })
+}
+
+/// The oracle's line for a parsed translation table.
+fn describe_table(path: &str, table: &TranslationTable) -> Value {
+    let pairs = |map: &fr3_formats::js_map::JsMap<String, String>| -> Vec<Value> {
+        map.iter().map(|(key, value)| json!([key, value])).collect()
+    };
+    json!({
+        "path": path,
+        "lineCount": table.line_count,
+        "commentLines": table.comment_lines,
+        "blankLines": table.blank_lines,
+        "entries": pairs(&table.entries),
+        "lowerIndex": pairs(&table.lower_index),
+    })
+}
+
+#[test]
+fn parses_the_fonts_and_every_translation_table_like_the_typescript_engine() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let game = root.join("game");
+    let oracle = std::env::var_os("FR3_TS_FONTS_ORACLE").filter(|path| Path::new(path).is_file());
+    let (Some(oracle), true) = (oracle, game.is_dir()) else {
+        let reason = "needs game/ and FR3_TS_FONTS_ORACLE pointing at engine/scripts/rust-oracle-fonts.ts output";
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "fonts and TLATE corpus test cannot run in CI: it {reason}"
+        );
+        eprintln!("skipping the fonts and TLATE corpus test: it {reason}");
+        return;
+    };
+
+    let vfs = DirVfs::open(&game).unwrap();
+    let lines: Vec<Value> = std::io::BufReader::new(std::fs::File::open(oracle).unwrap())
+        .lines()
+        .map(|line| serde_json::from_str(&line.unwrap()).unwrap())
+        .collect();
+    let (wanted_fonts, wanted_tables) =
+        lines.split_at(lines.iter().take_while(|line| line.get("path").is_none()).count());
+
+    let mut actual_fonts = Vec::new();
+    let (mut glyphs, mut atlas_pixels, mut kerning_pairs) = (0, 0u64, 0);
+    let read = |path: &str| vfs.read_unpacked(path).map_err(|error| error.to_string());
+    match read("FONTS/fontbase.dat").and_then(|base| Ok((base, read("FONTS/fontdata.dat")?))) {
+        Ok((base, data)) => match parse_fonts(&base, &data) {
+            Ok(fonts) => {
+                for font in &fonts {
+                    glyphs += font.glyphs.len();
+                    kerning_pairs += font.kerning.len();
+                    assert_eq!(font.glyphs.len(), GLYPHS_PER_FONT, "font {}", font.descriptor.index);
+                    if let Ok(atlas) = build_font_atlas(font) {
+                        atlas_pixels += u64::from(atlas.width) * u64::from(atlas.height);
+                    }
+                    actual_fonts.push(describe_font(font));
+                }
+            }
+            Err(error) => actual_fonts.push(json!({ "error": error.to_string() })),
+        },
+        Err(error) => actual_fonts.push(json!({ "error": error })),
+    }
+
+    let paths: Vec<String> = vfs
+        .list("language/")
+        .into_iter()
+        .filter(|path| path.to_ascii_lowercase().ends_with(".dat"))
+        .collect();
+    assert_eq!(
+        paths,
+        wanted_tables
+            .iter()
+            .map(|line| line["path"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        "DirVfs and NodeVfs list different LANGUAGE/*.DAT files"
+    );
+
+    // Every field is compared, error messages included: both engines throw the same ones for these formats.
+    let mut mismatches = 0;
+    if actual_fonts.len() != wanted_fonts.len() {
+        mismatches += 1;
+        eprintln!(
+            "TypeScript read {} font lines, Rust {}",
+            wanted_fonts.len(),
+            actual_fonts.len()
+        );
+    }
+    for (wanted, actual) in wanted_fonts.iter().zip(&actual_fonts) {
+        if wanted != actual {
+            mismatches += 1;
+            eprintln!("font mismatch:\n  typescript: {wanted}\n  rust:       {actual}");
+        }
+    }
+
+    let (mut tables, mut entries, mut duplicates, mut rejected) = (0, 0, 0, 0);
+    for (path, wanted) in paths.iter().zip(wanted_tables) {
+        let actual = match vfs.read_unpacked(path) {
+            Ok(bytes) => match parse_translation_table(&bytes) {
+                Ok(table) => {
+                    tables += 1;
+                    entries += table.entries.len();
+                    duplicates += table.line_count - table.comment_lines - table.blank_lines - table.entries.len();
+                    describe_table(path, &table)
+                }
+                Err(error) => json!({ "path": path, "error": error.to_string() }),
+            },
+            Err(error) => json!({ "path": path, "error": error.to_string() }),
+        };
+        rejected += usize::from(wanted.get("error").is_some());
+        if *wanted != actual {
+            mismatches += 1;
+            eprintln!("mismatch for {path}:\n  typescript: {wanted}\n  rust:       {actual}");
+        }
+    }
+    println!(
+        "compared {} fonts ({glyphs} glyphs, {kerning_pairs} kerning pairs, {atlas_pixels} atlas pixels) and {tables} \
+         translation tables ({entries} entries, {duplicates} repeated keys), {rejected} tables rejected by TypeScript: \
+         {mismatches} mismatches",
+        actual_fonts.len(),
+    );
+    assert_eq!(mismatches, 0);
+    // Every file in the game parses; matching rejections would hide a regression shared by both engines.
+    assert_eq!(rejected, 0);
+    assert_eq!((actual_fonts.len(), tables), (FONTS, TRANSLATION_TABLES));
 }
