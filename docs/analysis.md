@@ -1120,7 +1120,8 @@ the other research pages.
 `python3 scripts/record_compare.py`, run after `text_database.py`, writes
 `artifacts/dossier/compare.html` beside the engine and gearbox pages, the
 "Compare records" research page. Its first section compares the 14 demo
-gearboxes, its second the 56 demo engines and its third the 109 demo tyres. A
+gearboxes, its second the 56 demo engines, its third the 109 demo tyres and
+its fourth the 12 demo brakes. A
 jump link at the top leads to each section. The gearbox matrix has one row per
 gearbox, in `GEARDATA.DAT` order, and one column per tag in
 `GEARBOX_FIELD_STORES`, in payload offset order (`+0x14` to `+0x31`), so any
@@ -1233,9 +1234,41 @@ lists none for the root, whose unmapped declarations are listed all the same);
 when `resolved_tables`, `table_provenance` or `effective_scalars` differ from
 what `text_database.py` derives; when a mapped declaration is not one inline
 number or its written token does not parse to the value `tyres.json` holds; and
-when the demo counts differ. The page is not committed because it holds game
-data; [`build_research.py`](#research-directory) builds it with the other
-research pages.
+when the demo counts differ.
+
+The brake section is built like the gearbox section, because no demo brake
+inherits. Its matrix has one row per brake, in `BRAKDATA.DAT` order, and one
+column per payload offset in `BRAKE_FIELD_STORES`, in offset order: `+0x14`
+`BRAKE_SPEED`, `+0x1c` and `+0x20` `BRAKE_RADIUS`, `+0x28` and `+0x2c`
+`BRAKE_MAX_FORCE`, and `+0x30` `ADDITIONAL_BRAKING`, 12 × 6 in the demo.
+`BRAKE_RADIUS` and `BRAKE_MAX_FORCE` each read two floats and store them at two
+offsets (see [the brake stores](#new-finding-brake-stores)), so each gets a
+column per value, labelled 1st or 2nd of 2; one column per tag would hide which
+value is which. Each column
+header gives the tag, the value's position, its offset and width, and links the
+tag's `brake-store-<TAG>` row on `brakes.html`, which links the byte-checked
+compare, float reader call and store sites. Each cell shows the value exactly
+as written, read from `BRAKDATA.DAT` (whose SHA-256 must match `brakes.json`),
+so `0000.0` stays `0000.0`, and links its declaration row
+(`brake-<name>-line-<n>`). The brake "What differs" table gives, per stored
+value, the distinct values grouped by the parsed number, each written form
+shown, and the brakes that declare each. In the demo `BRAKE_SPEED` is the same
+in all 12 (`5.0`); each `BRAKE_RADIUS` value has 4 (`0.22` ×3, `0.24` ×7,
+`0.25` ×1, `0.3000` ×1); `BRAKE_MAX_FORCE` has 5 distinct 1st values and 7
+distinct 2nd values; and `ADDITIONAL_BRAKING` has 7, one of them `0000.0`. No
+units, physics, brake balance or front/rear reading of a tag's two values is
+claimed. The script exits non-zero without writing the page when
+`BRAKDATA.DAT` does not match `brakes.json`, and when a brake declares
+`:INHERIT_TYPE` (brake inheritance is not resolved on this page, so declared
+values need not be the stored ones), has an untagged line, lacks a mapped tag
+or declares an unmapped one, declares a mapped tag with rows or with a value
+count other than its number of stored offsets, declares a value that is not a
+number, or has a written token that does not parse to the value `brakes.json`
+holds.
+
+The page is not committed because it holds game data;
+[`build_research.py`](#research-directory) builds it with the other research
+pages.
 
 ### PCG catalogue
 
@@ -1467,8 +1500,8 @@ the loader's lookup (byte-checked)* or, when that path's sites are not all in
 `field-evidence.json`, *declared by name*. A record no car names says "Not
 named by any car in `CARDATA.DAT`"; in the demo that is the four `DEFAULT_*`
 engines and the three `DEFAULT_*` tyres, while every gearbox and brake is named. The
-Compare records page adds a "Used by cars" column to its gearbox, engine and
-tyre matrices: the number of cars that name each record (front and back apart
+Compare records page adds a "Used by cars" column to its gearbox, engine,
+tyre and brake matrices: the number of cars that name each record (front and back apart
 for tyres), `0` for none, linked to the record's block. No units, physics or
 menu meaning are claimed, and `CAR_PERFORMANCE` is not shown there. The
 generators take the index as an optional `car_usage` argument; run on their
