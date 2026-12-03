@@ -95,6 +95,10 @@ const plannedGripShare = 0.85;
 const gravity = 12.7530002594;
 /** Fastest sideways rate (m/s) at which the AI moves away from the authored racing line to pass, or back onto it. */
 const laneChangeSpeed = 1.5;
+/** Seconds of closing speed on a car ahead within which the AI plans to pass it. */
+const passClosingSeconds = 2;
+/** Share of the road's speed under which following a car ahead counts as being held up by it, worth passing. */
+const heldUpShare = 0.8;
 /** Clearance (m) the AI keeps between its body and the road edge, passing or not: the edges are where kerbs and loose
  * verges unsettle a car. */
 const laneEdgeMargin = 1;
@@ -300,10 +304,25 @@ export class AiDriver {
         length: halfLength + (obstacle.halfLength ?? 2.2),
       };
     });
+    // A car ahead is only worth pulling out for once this car closes on it (within the distance it needs to slow to the
+    // other car's speed, plus `passClosingSeconds` of closing, or within its own lookahead), or once following it would
+    // hold this car well under the speed the road allows.
+    const worthPassing = (other: { readonly speed?: number; readonly distance: number; readonly length: number }) => {
+      const gap = other.distance - other.length;
+      if (gap > horizon) return false;
+      const otherSpeed = Math.max(0, other.speed ?? 0);
+      const closing = Math.max(0, speed - otherSpeed);
+      if (gap <= Math.max(lookahead,
+        (speed * speed - otherSpeed * otherSpeed) / (2 * deceleration) + closing * passClosingSeconds)) return true;
+      // The speed the traffic braking below would allow behind it: a proportional pedal settles there far back, at the
+      // other car's speed, and never closes in, so a car it is not yet closing on can still be holding it up.
+      const following = Math.sqrt(otherSpeed ** 2 + 2 * deceleration * Math.max(0, gap - 3 - speed * 0.3));
+      return following < heldUpShare * targetSpeed;
+    };
     let targetLane = preferredLane;
     let passingLeader = false;
     const leader = obstacles
-      .filter(other => other.distance > -other.length * 0.5 && other.distance - other.length <= horizon
+      .filter(other => other.distance > -other.length * 0.5 && worthPassing(other)
         && Math.abs(other.lateralOffset - preferredLane) < other.clearance)
       .sort((a, b) => a.distance - a.length - (b.distance - b.length))[0];
     if (leader) {
