@@ -19,7 +19,11 @@
  * helper 0x0042b950, and links the element at the record's +0x24; the
  * INHERIT_TYPE copy writes every field of each element it copies
  * (BODY_AEROFOIL_ELEMENT and BODY_AEROFOIL_COPY). What the derived fields hold
- * is not computed. unmapped_* and padding_* bytes are not byte-checked. The
+ * is byte-checked instruction by instruction (BODY_AEROFOIL_ARITHMETIC): the
+ * handler and the helpers 0x0042b690, 0x0042b830 and 0x0042b950 compute them
+ * from the four :POSITION lines, and bodies.json gives each element's values
+ * at x87 precision control 24, 53 and 64 bits. unmapped_* and padding_*
+ * bytes are not byte-checked. The
  * names are analyst labels; no units or meaning are claimed for any body
  * value.
  * Every Fr3BrakeRecord field from +0x14 on is byte-checked: the brake loader
@@ -288,10 +292,10 @@ _Static_assert(offsetof(Fr3BodyCollisionSphere, fourth) == 0x10, "COLLISION_SPHE
 _Static_assert(offsetof(Fr3BodyCollisionSphere, next_address) == 0x14, "Next element of the COLLISION_SPHERE list");
 _Static_assert(sizeof(Fr3BodyAerofoil) == 0x7c, "AEROFOIL element size");
 _Static_assert(offsetof(Fr3BodyAerofoil, kind_index) == 0x00, "AEROFOIL :TYPE word's table index");
-_Static_assert(offsetof(Fr3BodyAerofoil, derived_04) == 0x04, "Written twice by the handler, not computed");
-_Static_assert(offsetof(Fr3BodyAerofoil, derived_08) == 0x08, "Written by 0x0042b950, not computed");
-_Static_assert(offsetof(Fr3BodyAerofoil, derived_0c) == 0x0c, "Written by 0x0042b950, not computed");
-_Static_assert(offsetof(Fr3BodyAerofoil, derived_10) == 0x10, "Written by 0x0042b950, not computed");
+_Static_assert(offsetof(Fr3BodyAerofoil, derived_04) == 0x04, "Written twice by the handler (BODY_AEROFOIL_ARITHMETIC)");
+_Static_assert(offsetof(Fr3BodyAerofoil, derived_08) == 0x08, "Written by 0x0042b950 (BODY_AEROFOIL_ARITHMETIC)");
+_Static_assert(offsetof(Fr3BodyAerofoil, derived_0c) == 0x0c, "Written by 0x0042b950 (BODY_AEROFOIL_ARITHMETIC)");
+_Static_assert(offsetof(Fr3BodyAerofoil, derived_10) == 0x10, "Written by 0x0042b950 (BODY_AEROFOIL_ARITHMETIC)");
 _Static_assert(offsetof(Fr3BodyAerofoil, derived_14) == 0x14, "0, stored by 0x0042b950");
 _Static_assert(offsetof(Fr3BodyAerofoil, position1_copy_first) == 0x18, "movsd copy of the first :POSITION run");
 _Static_assert(offsetof(Fr3BodyAerofoil, position1_copy_second) == 0x1c, "movsd copy of the first :POSITION run");

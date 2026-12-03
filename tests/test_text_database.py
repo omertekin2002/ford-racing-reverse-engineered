@@ -4,6 +4,7 @@ from collections import Counter
 import hashlib
 import re
 import json
+import math
 from pathlib import Path
 import sys
 import tempfile
@@ -33,6 +34,10 @@ from text_database import (BODY_AEROFOIL_COPY, BODY_AEROFOIL_ELEMENT, BODY_AEROF
                            body_aerofoil_helper_problems, body_aerofoil_kind, body_aerofoil_layout_problems,
                            body_aerofoils_by_recursion, check_body_aerofoils, resolve_body_aerofoils,
                            unlisted_aerofoil_words)
+from text_database import (BODY_AEROFOIL_ARITHMETIC, X87Arithmetic, body_aerofoil_arithmetic_problems,
+                           body_aerofoil_arithmetic_program, body_aerofoil_derived, body_aerofoil_formulas,
+                           body_aerofoil_positions, check_body_aerofoil_derived, derive_body_aerofoil,
+                           load_body_aerofoil_exports, run_body_aerofoil, run_body_aerofoil_arithmetic)
 from text_database import (BODY_DEMO_DERIVED_DIMENSIONS, BODY_DIMENSIONS_HELPER, X87_PRECISIONS,
                            body_dimensions_helper_problems, body_dimensions_program, body_dimensions_spheres,
                            check_body_dimensions, derive_body_dimensions, run_body_dimensions_helper)
@@ -3257,8 +3262,8 @@ def body_file(count=72, roots=22, aerofoils=12, early="POWERSTROKE", warn=None, 
             for k in range(2 * i, min(2 * i + 2, aerofoils)):
                 lines += [":AEROFOIL                       ",
                           f"        :TYPE {('FRONT_SPOILER', 'REAR_SPOILER')[k % 2]}             ",
-                          *(f"        :POSITION {x} {0.06 + k / 100:.2f} {(2.25, -2.1)[k % 2]}"
-                            for x in ("-0.8", "0.8", "0.8", "-0.8"))]
+                          *(f"        :POSITION {x} {0.06 + k / 100 + rise:.2f} {(2.25, -2.1)[k % 2] - rise * 5:.2f}"
+                            for x, rise in (("-0.8", 0), ("0.8", 0), ("0.8", 0.24), ("-0.8", 0.24)))]
             lines.append(":DIMENSIONS             0.0    0.0    0.0" if name in derived else ":DIMENSIONS 1.8 1.4 4.2")
             continue
         lines.append(f":OBJECT_3D_SHAPE SHAPE{i}")
@@ -3609,7 +3614,7 @@ class BodyEvidenceTests(unittest.TestCase):
     def test_decoder_agrees_with_capstone_on_every_body_site(self):
         decoded = dict(decoded_evidence())
         body = [(va, raw) for va, raw, _ in EVIDENCE if BODY_LOADER_SPAN[0] <= va < BODY_COPY["span"][1]]
-        self.assertEqual(len(body), 481)
+        self.assertEqual(len(body), 570)
         for va, raw in body:
             mine = body_operand(raw)
             if mine is None:
@@ -3822,14 +3827,22 @@ class ResolveBodyAerofoilTests(unittest.TestCase):
         self.assertEqual(stores["0x74"]["stored"], 0)
         self.assertEqual((stores["0x1c"]["copy_of"], stores["0x1c"]["written"]), ("0x3c", "0.06"))
         self.assertEqual((stores["0x28"]["copy_of"], stores["0x28"]["line"]), ("0x48", 21))
-        # The derived offsets are described by the instructions that write them; no value is claimed.
+        # The derived offsets: the sites that write them and the values the arithmetic leaves (the demo DEFAULT's
+        # first block, so the same bits as docs/analysis.md gives for it).
         self.assertEqual(stores["0x04"], {"offset": "0x04", "field": "derived_04", "sites": ["0x0051fe08", "0x0051fe11"],
-                                          "routine": "0x0051f8d0", "status": text_database.AEROFOIL_NOT_COMPUTED})
-        self.assertEqual(stores["0x08"]["routine"], "0x0042b950")
+                                          "routine": "0x0051f8d0", "value": 2.005113363265991, "bits": "0x400053c7",
+                                          "same_at_precisions": [24, 53, 64]})
+        self.assertEqual((stores["0x08"]["routine"], stores["0x08"]["bits"]), ("0x0042b950", "0x80000000"))
+        self.assertEqual(stores["0x0c"]["by_precision"], {"24": {"value": 0.9814906716346741, "bits": "0x3f7b42f9"},
+                                                          "53": {"value": 0.9814906120300293, "bits": "0x3f7b42f8"},
+                                                          "64": {"value": 0.9814906120300293, "bits": "0x3f7b42f8"}})
         self.assertEqual(stores["0x14"]["stored"], 0)
         derived = resolved["FORD_GT_DERIVED"]
+        own = [{key: value for key, value in store.items() if key not in ("field", "sites", "routine")}
+               for store in gt["elements"][0]["stores"][1:6]]
+        self.assertEqual(gt["loader_order"][0]["derived"], own)
         self.assertEqual(derived["loader_order"], [{"record": "FORD_GT", "line": 18,
-                                                    "path": ["FORD_GT_DERIVED", "FORD_GT"]}])
+                                                    "path": ["FORD_GT_DERIVED", "FORD_GT"], "derived": own}])
         self.assertEqual((derived["provenance"], derived["inherit_type"]),
                          ("copied", {"line": 28, "parent": "FORD_GT", "before": [], "after": [], "copied": 1}))
         self.assertEqual(resolved["CONE"]["provenance"], "none")
@@ -4007,6 +4020,7 @@ class VerifyBodyTests(unittest.TestCase):
         self.assertEqual(summary["body_dispatch_only_tags"], [])
         self.assertEqual(summary["body_aerofoil_words"], {"FRONT_SPOILER": 6, "REAR_SPOILER": 6})
         self.assertEqual(summary["body_aerofoil_provenance"], {"copied": 50, "none": 16, "own": 6})
+        self.assertEqual(summary["body_aerofoil_derived"], {"own": 12, "copied": 100})
         self.assertEqual(summary["body_list_tags"], ["COLLISION_SPHERE", "MASS"])
         self.assertEqual(summary["body_list_lines"], {"MASS": 1330, "COLLISION_SPHERE": 336})
         self.assertEqual(sum(summary["body_mass_words"].values()), 1330)
@@ -4633,6 +4647,383 @@ class DerivedDimensionsInBodiesTests(unittest.TestCase):
                                                 "bits"):
             check_body_dimensions(records)
         self.assertEqual(check_body_dimensions(self.records), ["EMPTY", "ROOT", "EARLY", "LATE"])
+
+
+LOADER_ASM = (text_database.REPO_ROOT / "analysis/selected/load_body_database.asm").read_text()
+AEROFOIL_EXPORTS = load_body_aerofoil_exports()
+
+
+def mutated_arithmetic(old, new, file="load_body_database.asm"):
+    """(loader lines, helper exports) with one committed line replaced (new=None drops it), as a changed export reads."""
+    if file == "load_body_database.asm":
+        rows = LOADER_ASM.split("\n")
+        found = [index for index, row in enumerate(rows) if row.rstrip() == old]
+        assert len(found) == 1, old
+        rows[found[0]:found[0] + 1] = [new] if new is not None else []
+        return asm_lines("\n".join(rows)), AEROFOIL_EXPORTS
+    exports = copy.deepcopy(AEROFOIL_EXPORTS)
+    name = {"normalize_vector3.asm": "normalize", "vector3_length.asm": "length",
+            "cross_product3.asm": "cross product"}[file]
+    found = asm_lines(old)[0]
+    assert found in exports[name], old
+    exports[name] = [line for line in exports[name] if line != found] + (asm_lines(new) if new is not None else [])
+    exports[name].sort()
+    return load_body_loader_lines(), exports
+
+
+def arithmetic_problems(old, new, file="load_body_database.asm", evidence=None):
+    lines, exports = mutated_arithmetic(old, new, file)
+    return body_aerofoil_arithmetic_problems(lines, exports, evidence)
+
+
+def bits(*triples):
+    """Four :POSITION lines as float32 bit triples, from Python numbers."""
+    return [tuple(text_database.float32_bits(number) for number in triple) for triple in triples]
+
+
+def run_all(positions, lines=None, exports=None):
+    """{precision: run_body_aerofoil()} for each x87 precision, after checking derive_body_aerofoil() agrees."""
+    runs = {}
+    for precision in X87_PRECISIONS:
+        runs[precision] = run_body_aerofoil(load_body_loader_lines() if lines is None else lines,
+                                            AEROFOIL_EXPORTS if exports is None else exports, positions, precision)
+    return runs
+
+
+# The demo's first DEFAULT block (BODYDATA.DAT line 512) and what the arithmetic leaves for it at 24 and 53/64 bits.
+DEMO_BLOCK = bits((-0.8, 0.06, 2.25), (0.8, 0.06, 2.25), (0.8, 0.30, 1.02), (-0.8, 0.30, 1.02))
+DEMO_AT_24 = {0x04: 0x400053c7, 0x08: 0x80000000, 0x0C: 0x3f7b42f9, 0x10: 0x3e441b4c, 0x14: 0}
+DEMO_AT_53 = {0x04: 0x400053c7, 0x08: 0x80000000, 0x0C: 0x3f7b42f8, 0x10: 0x3e441b4b, 0x14: 0}
+
+
+class BodyAerofoilArithmeticTests(unittest.TestCase):
+    def test_the_committed_range_and_helpers_are_the_mapped_program(self):
+        lines = load_body_loader_lines()
+        self.assertEqual(body_aerofoil_arithmetic_problems(lines, AEROFOIL_EXPORTS), [])
+        programs = body_aerofoil_arithmetic_program()
+        start, end = BODY_AEROFOIL_ARITHMETIC["span"]
+        span = {va: line for va, line in lines if start <= va < end}
+        # Every instruction from 0x0051fcd5 to 0x0051fe11 is a step, but the four BODY_AEROFOIL_ELEMENT already maps:
+        # the fourth :POSITION line's last two stores and the reload between them, and the record reload for the link.
+        self.assertEqual(sorted(set(span) - set(programs["body loader"])), [0x0051fcd8, 0x0051fcdb, 0x0051fce1,
+                                                                            0x0051fe0e])
+        self.assertEqual({va: span[va] for va in programs["body loader"]}, programs["body loader"])
+        for name in ("normalize", "length", "cross product"):
+            self.assertEqual(programs[name], dict(AEROFOIL_EXPORTS[name]))
+        self.assertEqual({name: len(program) for name, program in programs.items()},
+                         {"body loader": 103, "normalize": 30, "length": 17, "cross product": 20})
+        evidence = {site["va"] for site in load_field_evidence()}
+        self.assertTrue(all(set(program) <= evidence for program in programs.values()))
+
+    def test_the_names_run_gives_the_planning_read(self):
+        stores, problems = run_body_aerofoil_arithmetic(load_body_loader_lines(), AEROFOIL_EXPORTS,
+                                                        text_database.X87Names(), text_database.body_aerofoil_names())
+        self.assertEqual(problems, [])
+        formulas = body_aerofoil_formulas()
+        self.assertEqual({offset: stores[offset] for offset in formulas}, formulas)
+        self.assertEqual(stores[0x14], ("int", 0))
+        # + 0x04: the float32 product of the stored sqrt of the spreads' squares and the lengths' mean.
+        self.assertEqual(stores[0x04][0], "f32")
+        self.assertEqual(stores[0x04][1][0], "*")
+        def spread(component):
+            return ("f32", ("*", ("+", ("abs", ("-", ("p", 2, component), ("p", 1, component))),
+                                       ("abs", ("-", ("p", 3, component), ("p", 4, component)))), ("half",)))
+
+        self.assertIn(("f32", ("sqrt", ("+", ("*", spread(0), spread(0)), ("*", spread(1), spread(1))))),
+                      stores[0x04][1][1:])
+        self.assertEqual(text_database.x87_name_text(("f32", ("-", ("p", 2, 0), ("p", 1, 0)))), "f32((p2.x - p1.x))")
+        # The position stores in the span write what the element already holds.
+        self.assertEqual((stores[0x6c], stores[0x70]), (("p", 4, 1), ("p", 4, 2)))
+
+    def test_a_changed_element_offset_is_refused(self):
+        problems = arithmetic_problems("0051fcde d86138                   fsub dword ptr [ecx + 0x38]",
+                                       "0051fcde d8613c                   fsub dword ptr [ecx + 0x3c]")
+        self.assertIn("the AEROFOIL handler has 'fsub dword ptr [ecx + 0x3c]' at 0x0051fcde, the map says "
+                      "'fsub dword ptr [ecx + 0x38]'", problems)
+        self.assertTrue(any(problem.startswith("the AEROFOIL arithmetic leaves f32(") and "element + 0x08" in problem
+                            for problem in problems), problems)
+
+    def test_a_swapped_fsub_operand_order_is_refused(self):
+        lines, exports = mutated_arithmetic("0051fcd5 d94148                   fld dword ptr [ecx + 0x48]",
+                                            "0051fcd5 d94138                   fld dword ptr [ecx + 0x38]")
+        text = "\n".join(f"{va:08x} 00 {line}" for va, line in lines)
+        lines = asm_lines(text.replace("0051fcde 00 fsub dword ptr [ecx + 0x38]", "0051fcde 00 fsub dword ptr [ecx + 0x48]"))
+        problems = body_aerofoil_arithmetic_problems(lines, exports)
+        self.assertIn("the AEROFOIL handler has 'fld dword ptr [ecx + 0x38]' at 0x0051fcd5, the map says "
+                      "'fld dword ptr [ecx + 0x48]'", problems)
+        self.assertIn("the AEROFOIL handler has 'fsub dword ptr [ecx + 0x48]' at 0x0051fcde, the map says "
+                      "'fsub dword ptr [ecx + 0x38]'", problems)
+        # p1 - p2 instead of p2 - p1 changes the cross product's sign, and so what the names run leaves.
+        self.assertTrue(any("element + 0x08" in problem and "(p1.x - p2.x)" in problem for problem in problems))
+        # The same swap in the helper: v.y*u.z - u.y*v.z.
+        problems = arithmetic_problems("0042b95c dee9                     fsubp st(1)",
+                                       "0042b95c dee1                     fsubrp st(1)", "cross_product3.asm")
+        self.assertIn("the cross product helper has 'fsubrp st(1)' at 0x0042b95c, the map says 'fsubp st(1)'", problems)
+        self.assertIn("the AEROFOIL arithmetic has an instruction the machine does not execute at 0x0042b95c "
+                      "(fsubrp st(1))", problems)
+
+    def test_a_dropped_fabs_is_refused(self):
+        problems = arithmetic_problems("0051fdb5 d9e1                     fabs", None)
+        self.assertIn("the AEROFOIL handler's mapped step 0x0051fdb5 (fabs) is not in the export", problems)
+        self.assertTrue(any(problem.startswith("the AEROFOIL arithmetic leaves") and "element + 0x04" in problem
+                            for problem in problems), problems)
+
+    def test_a_changed_stack_slot_is_refused(self):
+        problems = arithmetic_problems("0051fdd3 d95dc8                   fstp dword ptr [ebp - 0x38]",
+                                       "0051fdd3 d95dcc                   fstp dword ptr [ebp - 0x34]")
+        self.assertIn("the AEROFOIL handler has 'fstp dword ptr [ebp - 0x34]' at 0x0051fdd3, the map says "
+                      "'fstp dword ptr [ebp - 0x38]'", problems)
+        self.assertIn("the AEROFOIL arithmetic writes the stack slot EBP - 0x34, which the map does not name at "
+                      "0x0051fdd3 (fstp dword ptr [ebp - 0x34])", problems)
+        # A named slot read before any write: the first length, loaded before the length helper has run.
+        problems = arithmetic_problems("0051fcd5 d94148                   fld dword ptr [ecx + 0x48]",
+                                       "0051fcd5 d945c0                   fld dword ptr [ebp - 0x40]")
+        self.assertIn("the AEROFOIL arithmetic reads EBP - 0x40 before any write at 0x0051fcd5 "
+                      "(fld dword ptr [ebp - 0x40])", problems)
+
+    def test_an_extra_store_is_refused(self):
+        problems = arithmetic_problems("0051fd95 d95dc0                   fstp dword ptr [ebp - 0x40]",
+                                       "0051fd95 d9591c                   fstp dword ptr [ecx + 0x1c]")
+        self.assertIn("the AEROFOIL arithmetic writes element + 0x1c, which is not a mapped store at 0x0051fd95 "
+                      "(fstp dword ptr [ecx + 0x1c])", problems)
+        problems = arithmetic_problems("0042b97b c7400c00000000           mov dword ptr [eax + 0xc], 0",
+                                       "0042b97b c7401000000000           mov dword ptr [eax + 0x10], 0",
+                                       "cross_product3.asm")
+        self.assertIn("the AEROFOIL arithmetic writes element + 0x18, which is not a mapped store at 0x0042b97b "
+                      "(mov dword ptr [eax + 0x10], 0)", problems)
+
+    def test_evidence_must_cover_every_step_and_nothing_else(self):
+        lines = load_body_loader_lines()
+        evidence = [site for site in load_field_evidence() if site["va"] != 0x0051fdb5]
+        self.assertEqual(body_aerofoil_arithmetic_problems(lines, AEROFOIL_EXPORTS, evidence),
+                         ["the AEROFOIL handler's step 0x0051fdb5 (fabs) is not byte-checked"])
+        evidence = [dict(site, bytes="d9") if site["va"] == 0x0042b6b6 else site for site in load_field_evidence()]
+        self.assertEqual(body_aerofoil_arithmetic_problems(lines, AEROFOIL_EXPORTS, evidence),
+                         ["the normalize helper's byte-checked step 0x0042b6b6 has 1 bytes, its instruction 2"])
+        evidence = load_field_evidence() + [{"va": 0x0042b951, "bytes": "42", "claim": "stray"}]
+        self.assertEqual(body_aerofoil_arithmetic_problems(lines, AEROFOIL_EXPORTS, evidence),
+                         ["byte-checked site 0x0042b951 in the cross product helper is not a BODY_AEROFOIL_ARITHMETIC "
+                          "step"])
+
+    def test_a_drifted_map_is_refused(self):
+        lines = load_body_loader_lines()
+        arithmetic = copy.deepcopy(BODY_AEROFOIL_ARITHMETIC)
+        arithmetic["slots"]["spread_first"] = -0x34
+        self.assertIn("the AEROFOIL handler has 'fstp dword ptr [ebp - 0x38]' at 0x0051fdd3, the map says "
+                      "'fstp dword ptr [ebp - 0x34]'", body_aerofoil_arithmetic_problems(lines, AEROFOIL_EXPORTS,
+                                                                                         arithmetic=arithmetic))
+        arithmetic = copy.deepcopy(BODY_AEROFOIL_ARITHMETIC)
+        arithmetic["steps"].append(("0x0051fcd8", "fabs", ()))
+        self.assertIn("the AEROFOIL handler's step 0x0051fcd8 is one of BODY_AEROFOIL_ELEMENT's :POSITION or link "
+                      "sites", body_aerofoil_arithmetic_problems(lines, AEROFOIL_EXPORTS, arithmetic=arithmetic))
+        arithmetic["steps"].append(("0x0051fcd5", "fabs", ()))
+        self.assertEqual(body_aerofoil_arithmetic_problems(lines, AEROFOIL_EXPORTS, arithmetic=arithmetic),
+                         ["BODY_AEROFOIL_ARITHMETIC does not render: 0x0051fcd5 is mapped twice"])
+
+
+class X87ArithmeticTests(unittest.TestCase):
+    """The rational x87 model against Python's IEEE double (53 bits) and float32 through a double (24 bits)."""
+
+    def test_operations_round_like_ieee_hardware(self):
+        import random
+        import struct
+        rng = random.Random(172)
+        x53, x24 = X87Arithmetic(53), X87Arithmetic(24)
+
+        def f32(value):
+            return struct.unpack("<f", struct.pack("<f", value))[0]
+
+        for _ in range(3000):
+            a, b = (f32(rng.uniform(-1, 1) * 2.0 ** rng.randint(-60, 60)) for _ in range(2))
+            ea, eb = (x53.load(text_database.float32_bits(value)) for value in (a, b))
+            for operation, native in ((x53.add, a + b), (x53.subtract, a - b), (x53.multiply, a * b),
+                                      (x53.divide, a / b)):
+                self.assertEqual(operation(ea, eb)[0], Fraction(native))
+            self.assertEqual(x53.sqrt((Fraction(abs(a)), False))[0], Fraction(math.sqrt(abs(a))))
+            # A float32 operation through a double is rounded once more to float32: the 24-bit result.
+            for operation, native in ((x24.add, a + b), (x24.multiply, a * b), (x24.divide, a / b)):
+                self.assertEqual(operation(ea, eb)[0], Fraction(f32(native)))
+            self.assertEqual(x24.sqrt((Fraction(abs(a)), False))[0], Fraction(f32(math.sqrt(abs(a)))))
+        self.assertEqual(x53.raised, set())
+        # 64 bits: sqrt(2) and 1/3 to 64 significant bits, ties to even.
+        x64 = X87Arithmetic(64)
+        self.assertEqual(x64.sqrt((Fraction(2), False))[0], Fraction(0xb504f333f9de6484, 1 << 63))
+        self.assertEqual(x64.divide(x64.one(), (Fraction(3), False))[0], Fraction(0xaaaaaaaaaaaaaaab, 1 << 65))
+
+    def test_signed_zeros_and_conditions(self):
+        x = X87Arithmetic(64)
+        zero, minus_zero, one = x.load(0), x.load(0x80000000), x.load(0x3f800000)
+        self.assertEqual(x.store(x.subtract(minus_zero, zero)), 0x80000000)
+        self.assertEqual(x.store(x.subtract(one, one)), 0)
+        self.assertEqual(x.store(x.multiply(zero, x.load(0xbf800000))), 0x80000000)
+        self.assertEqual(x.store(x.sqrt(minus_zero)), 0x80000000)
+        self.assertEqual(x.store(x.absolute(minus_zero)), 0)
+        self.assertEqual(x.raised, set())
+        self.assertEqual(x.divide(one, zero), (None, False))
+        self.assertEqual(x.raised, {"zero divide"})
+        self.assertEqual(x.divide(zero, zero), (None, False))
+        self.assertEqual(x.sqrt((Fraction(-1), False)), (None, False))
+        self.assertEqual(x.raised, {"zero divide", "invalid operation"})
+        x = X87Arithmetic(24)
+        self.assertEqual(x.load(1), (Fraction(1, 1 << 149), False))
+        self.assertEqual(x.raised, {"denormal operand"})
+        x = X87Arithmetic(24)
+        self.assertEqual(x.store((Fraction(3, 1 << 128), False)), 0x00600000)
+        self.assertEqual(x.raised, {"underflow"})
+        self.assertIsNone(x.store((Fraction(1 << 128), False)))
+        self.assertEqual(x.raised, {"underflow", "overflow"})
+
+
+def random_blocks(rng, count):
+    """Seeded random :POSITION blocks of every kind the tests need: ordinary, wide-exponent, subnormal-adjacent,
+    large-exponent and near-tie numbers, and degenerate blocks."""
+    def number(kind):
+        if kind == "small":
+            return text_database.float32_bits(rng.uniform(-3, 3))
+        if kind == "wide":
+            return text_database.float32_bits(rng.uniform(-1, 1) * 2.0 ** rng.randint(-60, 60))
+        if kind == "subnormal":
+            return text_database.float32_bits(rng.uniform(-1, 1) * 2.0 ** rng.randint(-149, -120))
+        if kind == "large":
+            return text_database.float32_bits(rng.uniform(-1, 1) * 2.0 ** rng.randint(100, 127))
+        return rng.choice([0, 0x80000000, 0x3f800000, 0x3f800001, 0x3f7fffff, 0xbf800000, 0x00800000, 0x007fffff])
+
+    blocks = []
+    for _ in range(count):
+        kind = rng.choice(["small", "small", "wide", "subnormal", "large", "tie"])
+        block = [tuple(number(kind) for _ in range(3)) for _ in range(4)]
+        if rng.random() < 0.05:
+            block[1] = block[0]
+        if rng.random() < 0.05:
+            block[3] = block[0]
+        blocks.append(block)
+    return blocks
+
+
+class DeriveBodyAerofoilTests(unittest.TestCase):
+    def test_the_demo_block(self):
+        runs = run_all(DEMO_BLOCK)
+        self.assertEqual({offset: bits for offset, (bits, _) in runs[24].items()}, DEMO_AT_24)
+        for precision in (53, 64):
+            self.assertEqual({offset: bits for offset, (bits, _) in runs[precision].items()}, DEMO_AT_53)
+        for precision, run in runs.items():
+            self.assertEqual(run, derive_body_aerofoil(DEMO_BLOCK, precision))
+            self.assertTrue(all(not conditions for _, conditions in run.values()))
+
+    def test_the_routine_and_the_derivation_agree_on_random_blocks(self):
+        # The committed instructions, run, against the planning read, computed: bit for bit and condition for
+        # condition, at every precision control, on 1,000 seeded random blocks.
+        import random
+        rng = random.Random(172)
+        conditions, differ = Counter(), 0
+        lines = load_body_loader_lines()
+        for block in random_blocks(rng, 1000):
+            runs = run_all(block, lines)
+            for precision, run in runs.items():
+                self.assertEqual(run, derive_body_aerofoil(block, precision), (block, precision))
+                conditions.update(run[0x04][1])
+            differ += len({tuple(bits for bits, _ in run.values()) for run in runs.values()}) > 1
+        # The random blocks reach every condition and every kind of precision dependence.
+        self.assertEqual(set(conditions), {"denormal operand", "zero divide", "overflow", "underflow"})
+        self.assertGreater(differ, 100)
+
+    def test_precision_control_changes_stored_values(self):
+        # Unlike the DIMENSIONS helper's sums of two float32 values, the AEROFOIL arithmetic multiplies, divides and
+        # takes square roots: the stored float32 can depend on whether the x87 rounds to 24, 53 or 64 bits. The demo
+        # block's + 0x0c and + 0x10 differ in their last bit at 24 bits; bodies.json gives each precision's value.
+        derived = body_aerofoil_derived(DEMO_BLOCK)
+        self.assertEqual(derived["0x04"], {"value": text_database.float32_value(0x400053c7), "bits": "0x400053c7",
+                                           "same_at_precisions": [24, 53, 64]})
+        self.assertEqual(derived["0x10"], {"by_precision": {
+            "24": {"value": text_database.float32_value(0x3e441b4c), "bits": "0x3e441b4c"},
+            "53": {"value": text_database.float32_value(0x3e441b4b), "bits": "0x3e441b4b"},
+            "64": {"value": text_database.float32_value(0x3e441b4b), "bits": "0x3e441b4b"}}})
+        self.assertEqual(derived["0x14"], {"stored": 0})
+        # At 24 bits 1 / sqrt(1.0) * 1.0 is 1.0, but 1 / sqrt(2.89) * 1.7 rounds below 1.0: + 0x10 is 0.99999994
+        # there and 1.0 at 53 and 64 bits.
+        block = bits((1.0, 0.0, 0.0), (2.0, 0.0, 0.0), (2.0, 3.0, 0.0), (1.0, 1.7, 0.0))
+        runs = run_all(block)
+        self.assertEqual([runs[precision][0x10][0] for precision in X87_PRECISIONS],
+                         [0x3f7fffff, 0x3f800000, 0x3f800000])
+        self.assertEqual([runs[precision][0x04][0] for precision in X87_PRECISIONS],
+                         [0x40336145, 0x40336147, 0x40336147])
+
+    def test_a_degenerate_block_is_not_established(self):
+        # p2 = p1: normalize gets a zero vector and divides 1 by 0. Whether that traps depends on the exception masks,
+        # so nothing the handler stores after it is established, + 0x04 included.
+        for block in (bits((0.5, 0.1, 1.0), (0.5, 0.1, 1.0), (0.5, 0.3, 1.0), (0.4, 0.4, 1.0)),
+                      bits((0.5, 0.1, 1.0), (0.6, 0.2, 1.0), (0.5, 0.3, 1.0), (0.5, 0.1, 1.0))):
+            runs = run_all(block)
+            for precision, run in runs.items():
+                self.assertEqual(run, derive_body_aerofoil(block, precision))
+                self.assertEqual(run[0x08], (None, frozenset({"zero divide"})))
+                self.assertEqual(run[0x14], (0, frozenset({"zero divide"})))
+            derived = body_aerofoil_derived(block)
+            for offset in ("0x04", "0x08", "0x0c", "0x10", "0x14"):
+                self.assertEqual(derived[offset], {
+                    "status": "not established", "raised": {"24": ["zero divide"], "53": ["zero divide"],
+                                                            "64": ["zero divide"]},
+                    "reason": "the x87 raises zero divide before this store; whether it traps depends on the "
+                              "exception masks at load time, which are not established"})
+        text = ":TYPE FLAT\n:AEROFOIL\n:TYPE ROOF\n" + ":POSITION 0.5 0.1 1.0\n" * 2 + ":POSITION 0.5 0.3 1.0\n" * 2
+        records = parse_bodies(text + ":END\n", TAGS)
+        resolved = resolve_body_aerofoils(records)
+        self.assertEqual(resolved["FLAT"]["elements"][0]["stores"][1]["status"], "not established")
+        self.assertEqual(check_body_aerofoil_derived(records, resolved), (1, 0))
+
+    def test_equal_first_numbers(self):
+        # Every first number 0.5: u = (0, 0.1, 0) and v = (0, 0.3, 0) normalize to (0, 1, 0), so the cross product is
+        # +0.0; the first spread is 0, so + 0x04 is about (0.3 + 0.1) / 2 * sqrt(0 + 0.1 * 0.1) = 0.02.
+        block = bits((0.5, 0.1, 1.0), (0.5, 0.2, 1.0), (0.5, 0.3, 1.0), (0.5, 0.4, 1.0))
+        runs = run_all(block)
+        for precision, run in runs.items():
+            self.assertEqual(run, derive_body_aerofoil(block, precision))
+            self.assertEqual({offset: bits for offset, (bits, _) in run.items()},
+                             {0x04: 0x3ca3d70b if precision == 24 else 0x3ca3d70a, 0x08: 0, 0x0C: 0, 0x10: 0, 0x14: 0})
+
+    def test_negative_and_negative_zero_coordinates(self):
+        block = bits((-0.0, 0.0, -2.0), (-1.0, -0.0, -2.0), (-1.0, 0.5, -1.0), (-0.0, 0.5, -1.0))
+        runs = run_all(block)
+        for precision, run in runs.items():
+            self.assertEqual(run, derive_body_aerofoil(block, precision))
+            # u = (-1 - -0, -0 - 0, -2 - -2) = (-1, -0, +0) and v = (-0 - -0, 0.5, 1) = (+0, 0.5, 1); normalized,
+            # u.y*v.z - v.y*u.z = -0 - +0 = -0.0, u.z*v.x - v.z*u.x = +0 - -0.894 and u.x*v.y - v.x*u.y = -0.447 - -0.
+            self.assertEqual({offset: bits for offset, (bits, _) in run.items()},
+                             {0x04: 0x3f8f1bbd, 0x08: 0x80000000, 0x0C: 0x3f64f92e, 0x10: 0xbee4f92e, 0x14: 0})
+        # -0.0 written in the file keeps its sign in the exact path too.
+        block = {"declarations": [{"values": ["ROOF"]}, *({"values": [-0.0, -1.0, 2.0], "written": ["-0.0", "-1", "2"]}
+                                                           for _ in range(4))]}
+        self.assertEqual(body_aerofoil_positions(block, exact=True), body_aerofoil_positions(block))
+        self.assertEqual(body_aerofoil_positions(block)[0][0], 0x80000000)
+
+    def test_copied_elements_carry_their_source_values(self):
+        text = (":TYPE ROOT\n" + aerofoil_block("FRONT_SPOILER") + aerofoil_block("REAR_SPOILER", 0.5, 0.6, 0.9, 0.7)
+                + ":TYPE CHILD\n:INHERIT_TYPE ROOT\n:TYPE GRANDCHILD\n:INHERIT_TYPE CHILD\n:END\n")
+        records = parse_bodies(text, TAGS)
+        resolved = resolve_body_aerofoils(records)
+        own = {element["line"]: element for element in resolved["ROOT"]["loader_order"]}
+        self.assertNotEqual(own[2]["derived"], own[8]["derived"])
+        for name, depth in (("CHILD", 2), ("GRANDCHILD", 3)):
+            for element in resolved[name]["loader_order"]:
+                self.assertEqual(len(element["path"]), depth)
+                self.assertEqual(element["derived"], own[element["line"]]["derived"])
+        self.assertEqual(check_body_aerofoil_derived(records, resolved), (2, 4))
+        tampered = copy.deepcopy(resolved)
+        entry = tampered["GRANDCHILD"]["loader_order"][0]
+        entry["derived"] = [dict(entry["derived"][0], bits="0x3f800000"), *entry["derived"][1:]]
+        with self.assertRaisesRegex(ValueError, "Body AEROFOIL list entry of GRANDCHILD from ROOT line 8 does not "
+                                                "carry its source block's derived values"):
+            check_body_aerofoil_derived(records, tampered)
+        tampered = copy.deepcopy(resolved)
+        tampered["ROOT"]["elements"][0]["stores"][5]["stored"] = 1
+        with self.assertRaisesRegex(ValueError, r"Body AEROFOIL \+ 0x14 of ROOT line 2 disagrees with the routine run "
+                                                "at 24 bits"):
+            check_body_aerofoil_derived(records, tampered)
+
+    def test_the_demo_shaped_file(self):
+        records = parse_bodies(body_file(), TAGS)
+        resolved = resolve_body_aerofoils(records)
+        self.assertEqual(check_body_aerofoil_derived(records, resolved), text_database.BODY_DEMO_AEROFOIL_DERIVED)
 
 
 if __name__ == "__main__":

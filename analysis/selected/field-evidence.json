@@ -145,9 +145,99 @@
     "claim": "0x0042b690 saves ECX"
   },
   {
+    "va": 4372113,
+    "bytes": "55",
+    "claim": "0x0042b690 saves EBP"
+  },
+  {
+    "va": 4372114,
+    "bytes": "89e5",
+    "claim": "0x0042b690 sets up its frame: EBP = ESP"
+  },
+  {
+    "va": 4372116,
+    "bytes": "83ec10",
+    "claim": "0x0042b690 reserves 0x10 bytes of stack"
+  },
+  {
     "va": 4372119,
     "bytes": "89c1",
     "claim": "0x0042b690 writes through ECX = EAX, the vector it was passed in EAX"
+  },
+  {
+    "va": 4372121,
+    "bytes": "d902",
+    "claim": "0x0042b690 loads [EDX + 0x00] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372123,
+    "bytes": "d8c8",
+    "claim": "0x0042b690 squares ST0 (fmul st(0))"
+  },
+  {
+    "va": 4372125,
+    "bytes": "d94204",
+    "claim": "0x0042b690 loads [EDX + 0x04] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372128,
+    "bytes": "d8c8",
+    "claim": "0x0042b690 squares ST0 (fmul st(0))"
+  },
+  {
+    "va": 4372130,
+    "bytes": "d94208",
+    "claim": "0x0042b690 loads [EDX + 0x08] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372133,
+    "bytes": "d9ca",
+    "claim": "0x0042b690 swaps ST0 and ST2 (fxch st(2))"
+  },
+  {
+    "va": 4372135,
+    "bytes": "dec1",
+    "claim": "0x0042b690 adds ST0 to ST1 and pops (faddp st(1))"
+  },
+  {
+    "va": 4372137,
+    "bytes": "d9c9",
+    "claim": "0x0042b690 swaps ST0 and ST1 (fxch st(1))"
+  },
+  {
+    "va": 4372139,
+    "bytes": "d84a08",
+    "claim": "0x0042b690 multiplies ST0 by [EDX + 0x08] (fmul)"
+  },
+  {
+    "va": 4372142,
+    "bytes": "dec1",
+    "claim": "0x0042b690 adds ST0 to ST1 and pops (faddp st(1))"
+  },
+  {
+    "va": 4372144,
+    "bytes": "d9fa",
+    "claim": "0x0042b690 takes the square root of ST0 (fsqrt)"
+  },
+  {
+    "va": 4372146,
+    "bytes": "d902",
+    "claim": "0x0042b690 loads [EDX + 0x00] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372148,
+    "bytes": "d9e8",
+    "claim": "0x0042b690 loads 1.0 onto the x87 stack (fld1)"
+  },
+  {
+    "va": 4372150,
+    "bytes": "def2",
+    "claim": "0x0042b690 divides ST0 by ST2 into ST2 and pops (fdivrp st(2)): 1 / the square root"
+  },
+  {
+    "va": 4372152,
+    "bytes": "d8c9",
+    "claim": "0x0042b690 multiplies ST0 by ST1 (fmul st(1))"
   },
   {
     "va": 4372154,
@@ -155,9 +245,24 @@
     "claim": "0x0042b690 stores a computed value (fstp) at [ECX + 0x00]"
   },
   {
+    "va": 4372156,
+    "bytes": "d94204",
+    "claim": "0x0042b690 loads [EDX + 0x04] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372159,
+    "bytes": "d8c9",
+    "claim": "0x0042b690 multiplies ST0 by ST1 (fmul st(1))"
+  },
+  {
     "va": 4372161,
     "bytes": "d95904",
     "claim": "0x0042b690 stores a computed value (fstp) at [ECX + 0x04]"
+  },
+  {
+    "va": 4372164,
+    "bytes": "d84a08",
+    "claim": "0x0042b690 multiplies ST0 by [EDX + 0x08] (fmul)"
   },
   {
     "va": 4372167,
@@ -165,9 +270,104 @@
     "claim": "0x0042b690 stores a computed value (fstp) at [ECX + 0x08]"
   },
   {
+    "va": 4372170,
+    "bytes": "89ec",
+    "claim": "0x0042b690 releases its frame: ESP = EBP"
+  },
+  {
+    "va": 4372172,
+    "bytes": "5d",
+    "claim": "0x0042b690 restores EBP"
+  },
+  {
     "va": 4372173,
     "bytes": "59",
     "claim": "0x0042b690 restores ECX before its only return"
+  },
+  {
+    "va": 4372174,
+    "bytes": "c3",
+    "claim": "0x0042b690 returns"
+  },
+  {
+    "va": 4372528,
+    "bytes": "55",
+    "claim": "0x0042b830 saves EBP"
+  },
+  {
+    "va": 4372529,
+    "bytes": "89e5",
+    "claim": "0x0042b830 sets up its frame: EBP = ESP"
+  },
+  {
+    "va": 4372531,
+    "bytes": "83ec0c",
+    "claim": "0x0042b830 reserves 0xc bytes of stack"
+  },
+  {
+    "va": 4372534,
+    "bytes": "d900",
+    "claim": "0x0042b830 loads [EAX + 0x00] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372536,
+    "bytes": "d8c8",
+    "claim": "0x0042b830 squares ST0 (fmul st(0))"
+  },
+  {
+    "va": 4372538,
+    "bytes": "d94004",
+    "claim": "0x0042b830 loads [EAX + 0x04] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372541,
+    "bytes": "d8c8",
+    "claim": "0x0042b830 squares ST0 (fmul st(0))"
+  },
+  {
+    "va": 4372543,
+    "bytes": "d94008",
+    "claim": "0x0042b830 loads [EAX + 0x08] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372546,
+    "bytes": "d9ca",
+    "claim": "0x0042b830 swaps ST0 and ST2 (fxch st(2))"
+  },
+  {
+    "va": 4372548,
+    "bytes": "dec1",
+    "claim": "0x0042b830 adds ST0 to ST1 and pops (faddp st(1))"
+  },
+  {
+    "va": 4372550,
+    "bytes": "d9c9",
+    "claim": "0x0042b830 swaps ST0 and ST1 (fxch st(1))"
+  },
+  {
+    "va": 4372552,
+    "bytes": "d84808",
+    "claim": "0x0042b830 multiplies ST0 by [EAX + 0x08] (fmul)"
+  },
+  {
+    "va": 4372555,
+    "bytes": "dec1",
+    "claim": "0x0042b830 adds ST0 to ST1 and pops (faddp st(1))"
+  },
+  {
+    "va": 4372557,
+    "bytes": "d9fa",
+    "claim": "0x0042b830 takes the square root of ST0 (fsqrt)"
+  },
+  {
+    "va": 4372559,
+    "bytes": "89ec",
+    "claim": "0x0042b830 releases its frame: ESP = EBP"
+  },
+  {
+    "va": 4372561,
+    "bytes": "5d",
+    "claim": "0x0042b830 restores EBP"
   },
   {
     "va": 4372562,
@@ -175,14 +375,89 @@
     "claim": "0x0042b830 returns here, its only return; it stores to no memory"
   },
   {
+    "va": 4372816,
+    "bytes": "d94204",
+    "claim": "0x0042b950 loads [EDX + 0x04] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372819,
+    "bytes": "d84b08",
+    "claim": "0x0042b950 multiplies ST0 by [EBX + 0x08] (fmul)"
+  },
+  {
+    "va": 4372822,
+    "bytes": "d94304",
+    "claim": "0x0042b950 loads [EBX + 0x04] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372825,
+    "bytes": "d84a08",
+    "claim": "0x0042b950 multiplies ST0 by [EDX + 0x08] (fmul)"
+  },
+  {
+    "va": 4372828,
+    "bytes": "dee9",
+    "claim": "0x0042b950 subtracts ST0 from ST1 and pops (fsubp st(1))"
+  },
+  {
     "va": 4372830,
     "bytes": "d918",
     "claim": "0x0042b950 stores a computed value (fstp) at [EAX + 0x00]"
   },
   {
+    "va": 4372832,
+    "bytes": "d94208",
+    "claim": "0x0042b950 loads [EDX + 0x08] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372835,
+    "bytes": "d80b",
+    "claim": "0x0042b950 multiplies ST0 by [EBX + 0x00] (fmul)"
+  },
+  {
+    "va": 4372837,
+    "bytes": "d94308",
+    "claim": "0x0042b950 loads [EBX + 0x08] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372840,
+    "bytes": "d80a",
+    "claim": "0x0042b950 multiplies ST0 by [EDX + 0x00] (fmul)"
+  },
+  {
+    "va": 4372842,
+    "bytes": "dee9",
+    "claim": "0x0042b950 subtracts ST0 from ST1 and pops (fsubp st(1))"
+  },
+  {
     "va": 4372844,
     "bytes": "d95804",
     "claim": "0x0042b950 stores a computed value (fstp) at [EAX + 0x04]"
+  },
+  {
+    "va": 4372847,
+    "bytes": "d902",
+    "claim": "0x0042b950 loads [EDX + 0x00] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372849,
+    "bytes": "d84b04",
+    "claim": "0x0042b950 multiplies ST0 by [EBX + 0x04] (fmul)"
+  },
+  {
+    "va": 4372852,
+    "bytes": "d903",
+    "claim": "0x0042b950 loads [EBX + 0x00] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372854,
+    "bytes": "d84a04",
+    "claim": "0x0042b950 multiplies ST0 by [EDX + 0x04] (fmul)"
+  },
+  {
+    "va": 4372857,
+    "bytes": "dee9",
+    "claim": "0x0042b950 subtracts ST0 from ST1 and pops (fsubp st(1))"
   },
   {
     "va": 4372859,
@@ -2401,6 +2676,11 @@
     "claim": "AEROFOIL loads its fourth :POSITION line's second number from EBP - 0x28 into EAX"
   },
   {
+    "va": 5373141,
+    "bytes": "d94148",
+    "claim": "AEROFOIL loads its second :POSITION line's first number (element + 0x48) onto the x87 stack (fld)"
+  },
+  {
     "va": 5373144,
     "bytes": "89416c",
     "claim": "AEROFOIL stores its fourth :POSITION line's second number (EAX) at element (ECX) + 0x6c"
@@ -2411,9 +2691,44 @@
     "claim": "AEROFOIL loads its fourth :POSITION line's third number from EBP - 0x24 into EAX"
   },
   {
+    "va": 5373150,
+    "bytes": "d86138",
+    "claim": "AEROFOIL subtracts its first :POSITION line's first number (element + 0x38) from ST0 (fsub)"
+  },
+  {
     "va": 5373153,
     "bytes": "894170",
     "claim": "AEROFOIL stores its fourth :POSITION line's third number (EAX) at element (ECX) + 0x70"
+  },
+  {
+    "va": 5373156,
+    "bytes": "d95d94",
+    "claim": "AEROFOIL stores ST0 as float32 at the first component of the stack vector at EBP - 0x6c and pops it (fstp)"
+  },
+  {
+    "va": 5373159,
+    "bytes": "d9414c",
+    "claim": "AEROFOIL loads its second :POSITION line's second number (element + 0x4c) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373162,
+    "bytes": "d8613c",
+    "claim": "AEROFOIL subtracts its first :POSITION line's second number (element + 0x3c) from ST0 (fsub)"
+  },
+  {
+    "va": 5373165,
+    "bytes": "d95d98",
+    "claim": "AEROFOIL stores ST0 as float32 at the second component of the stack vector at EBP - 0x6c and pops it (fstp)"
+  },
+  {
+    "va": 5373168,
+    "bytes": "d94150",
+    "claim": "AEROFOIL loads its second :POSITION line's third number (element + 0x50) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373171,
+    "bytes": "d86140",
+    "claim": "AEROFOIL subtracts its first :POSITION line's third number (element + 0x40) from ST0 (fsub)"
   },
   {
     "va": 5373174,
@@ -2421,9 +2736,29 @@
     "claim": "AEROFOIL points EDX at a stack vector for the call of 0x0042b690 at 0x0051fd08"
   },
   {
+    "va": 5373177,
+    "bytes": "d95d9c",
+    "claim": "AEROFOIL stores ST0 as float32 at the third component of the stack vector at EBP - 0x6c and pops it (fstp)"
+  },
+  {
+    "va": 5373180,
+    "bytes": "d94154",
+    "claim": "AEROFOIL loads the 0 stored after its second :POSITION line (element + 0x54) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373183,
+    "bytes": "d86144",
+    "claim": "AEROFOIL subtracts the 0 stored after its first :POSITION line (element + 0x44) from ST0 (fsub)"
+  },
+  {
     "va": 5373186,
     "bytes": "8d4594",
     "claim": "AEROFOIL points EAX at a stack vector for the call of 0x0042b690 at 0x0051fd08"
+  },
+  {
+    "va": 5373189,
+    "bytes": "d95da0",
+    "claim": "AEROFOIL stores ST0 as float32 at the fourth component of the stack vector at EBP - 0x6c and pops it (fstp)"
   },
   {
     "va": 5373192,
@@ -2431,9 +2766,69 @@
     "claim": "AEROFOIL calls 0x0042b690 with EAX and EDX at the same stack vector"
   },
   {
+    "va": 5373197,
+    "bytes": "d94168",
+    "claim": "AEROFOIL loads its fourth :POSITION line's first number (element + 0x68) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373200,
+    "bytes": "d86138",
+    "claim": "AEROFOIL subtracts its first :POSITION line's first number (element + 0x38) from ST0 (fsub)"
+  },
+  {
+    "va": 5373203,
+    "bytes": "d95d84",
+    "claim": "AEROFOIL stores ST0 as float32 at the first component of the stack vector at EBP - 0x7c and pops it (fstp)"
+  },
+  {
+    "va": 5373206,
+    "bytes": "d9416c",
+    "claim": "AEROFOIL loads its fourth :POSITION line's second number (element + 0x6c) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373209,
+    "bytes": "d8613c",
+    "claim": "AEROFOIL subtracts its first :POSITION line's second number (element + 0x3c) from ST0 (fsub)"
+  },
+  {
+    "va": 5373212,
+    "bytes": "8d5d84",
+    "claim": "AEROFOIL points EBX at the first component of the stack vector at EBP - 0x7c"
+  },
+  {
+    "va": 5373215,
+    "bytes": "d95d88",
+    "claim": "AEROFOIL stores ST0 as float32 at the second component of the stack vector at EBP - 0x7c and pops it (fstp)"
+  },
+  {
+    "va": 5373218,
+    "bytes": "d94170",
+    "claim": "AEROFOIL loads its fourth :POSITION line's third number (element + 0x70) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373221,
+    "bytes": "d86140",
+    "claim": "AEROFOIL subtracts its first :POSITION line's third number (element + 0x40) from ST0 (fsub)"
+  },
+  {
     "va": 5373224,
     "bytes": "8d5584",
     "claim": "AEROFOIL points EDX at a stack vector for the call of 0x0042b690 at 0x0051fd3a"
+  },
+  {
+    "va": 5373227,
+    "bytes": "d95d8c",
+    "claim": "AEROFOIL stores ST0 as float32 at the third component of the stack vector at EBP - 0x7c and pops it (fstp)"
+  },
+  {
+    "va": 5373230,
+    "bytes": "d94174",
+    "claim": "AEROFOIL loads the 0 stored after its fourth :POSITION line (element + 0x74) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373233,
+    "bytes": "d86144",
+    "claim": "AEROFOIL subtracts the 0 stored after its first :POSITION line (element + 0x44) from ST0 (fsub)"
   },
   {
     "va": 5373236,
@@ -2441,9 +2836,19 @@
     "claim": "AEROFOIL points EAX at a stack vector for the call of 0x0042b690 at 0x0051fd3a"
   },
   {
+    "va": 5373239,
+    "bytes": "d95d90",
+    "claim": "AEROFOIL stores ST0 as float32 at the fourth component of the stack vector at EBP - 0x7c and pops it (fstp)"
+  },
+  {
     "va": 5373242,
     "bytes": "e851b9f0ff",
     "claim": "AEROFOIL calls 0x0042b690 with EAX and EDX at the same stack vector"
+  },
+  {
+    "va": 5373247,
+    "bytes": "8d5594",
+    "claim": "AEROFOIL points EDX at the first component of the stack vector at EBP - 0x6c"
   },
   {
     "va": 5373250,
@@ -2456,9 +2861,164 @@
     "claim": "AEROFOIL calls 0x0042b950, which writes [EAX] to [EAX + 0xc]: element + 0x08 to + 0x14"
   },
   {
+    "va": 5373258,
+    "bytes": "d94168",
+    "claim": "AEROFOIL loads its fourth :POSITION line's first number (element + 0x68) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373261,
+    "bytes": "d86138",
+    "claim": "AEROFOIL subtracts its first :POSITION line's first number (element + 0x38) from ST0 (fsub)"
+  },
+  {
+    "va": 5373264,
+    "bytes": "d95d84",
+    "claim": "AEROFOIL stores ST0 as float32 at the first component of the stack vector at EBP - 0x7c and pops it (fstp)"
+  },
+  {
+    "va": 5373267,
+    "bytes": "d9416c",
+    "claim": "AEROFOIL loads its fourth :POSITION line's second number (element + 0x6c) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373270,
+    "bytes": "d8613c",
+    "claim": "AEROFOIL subtracts its first :POSITION line's second number (element + 0x3c) from ST0 (fsub)"
+  },
+  {
+    "va": 5373273,
+    "bytes": "d95d88",
+    "claim": "AEROFOIL stores ST0 as float32 at the second component of the stack vector at EBP - 0x7c and pops it (fstp)"
+  },
+  {
+    "va": 5373276,
+    "bytes": "d94170",
+    "claim": "AEROFOIL loads its fourth :POSITION line's third number (element + 0x70) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373279,
+    "bytes": "d86140",
+    "claim": "AEROFOIL subtracts its first :POSITION line's third number (element + 0x40) from ST0 (fsub)"
+  },
+  {
+    "va": 5373282,
+    "bytes": "31f6",
+    "claim": "AEROFOIL zeroes ESI"
+  },
+  {
+    "va": 5373284,
+    "bytes": "d95d8c",
+    "claim": "AEROFOIL stores ST0 as float32 at the third component of the stack vector at EBP - 0x7c and pops it (fstp)"
+  },
+  {
+    "va": 5373287,
+    "bytes": "d94174",
+    "claim": "AEROFOIL loads the 0 stored after its fourth :POSITION line (element + 0x74) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373290,
+    "bytes": "d86144",
+    "claim": "AEROFOIL subtracts the 0 stored after its first :POSITION line (element + 0x44) from ST0 (fsub)"
+  },
+  {
+    "va": 5373293,
+    "bytes": "8d4584",
+    "claim": "AEROFOIL points EAX at the first component of the stack vector at EBP - 0x7c"
+  },
+  {
+    "va": 5373296,
+    "bytes": "d95d90",
+    "claim": "AEROFOIL stores ST0 as float32 at the fourth component of the stack vector at EBP - 0x7c and pops it (fstp)"
+  },
+  {
+    "va": 5373299,
+    "bytes": "897584",
+    "claim": "AEROFOIL overwrites the first component of the stack vector at EBP - 0x7c with 0 (ESI)"
+  },
+  {
     "va": 5373302,
     "bytes": "e8b5baf0ff",
     "claim": "AEROFOIL calls 0x0042b830, which writes no memory and returns in ST0"
+  },
+  {
+    "va": 5373307,
+    "bytes": "d94158",
+    "claim": "AEROFOIL loads its third :POSITION line's first number (element + 0x58) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373310,
+    "bytes": "d86148",
+    "claim": "AEROFOIL subtracts its second :POSITION line's first number (element + 0x48) from ST0 (fsub)"
+  },
+  {
+    "va": 5373313,
+    "bytes": "d95d84",
+    "claim": "AEROFOIL stores ST0 as float32 at the first component of the stack vector at EBP - 0x7c and pops it (fstp)"
+  },
+  {
+    "va": 5373316,
+    "bytes": "d9415c",
+    "claim": "AEROFOIL loads its third :POSITION line's second number (element + 0x5c) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373319,
+    "bytes": "d8614c",
+    "claim": "AEROFOIL subtracts its second :POSITION line's second number (element + 0x4c) from ST0 (fsub)"
+  },
+  {
+    "va": 5373322,
+    "bytes": "d95d88",
+    "claim": "AEROFOIL stores ST0 as float32 at the second component of the stack vector at EBP - 0x7c and pops it (fstp)"
+  },
+  {
+    "va": 5373325,
+    "bytes": "d94160",
+    "claim": "AEROFOIL loads its third :POSITION line's third number (element + 0x60) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373328,
+    "bytes": "d86150",
+    "claim": "AEROFOIL subtracts its second :POSITION line's third number (element + 0x50) from ST0 (fsub)"
+  },
+  {
+    "va": 5373331,
+    "bytes": "d9c9",
+    "claim": "AEROFOIL swaps ST0 and ST1 (fxch st(1))"
+  },
+  {
+    "va": 5373333,
+    "bytes": "d95dc0",
+    "claim": "AEROFOIL stores ST0 as float32 at EBP - 0x40, where it keeps the first length and pops it (fstp)"
+  },
+  {
+    "va": 5373336,
+    "bytes": "d95d8c",
+    "claim": "AEROFOIL stores ST0 as float32 at the third component of the stack vector at EBP - 0x7c and pops it (fstp)"
+  },
+  {
+    "va": 5373339,
+    "bytes": "d94164",
+    "claim": "AEROFOIL loads the 0 stored after its third :POSITION line (element + 0x64) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373342,
+    "bytes": "d86154",
+    "claim": "AEROFOIL subtracts the 0 stored after its second :POSITION line (element + 0x54) from ST0 (fsub)"
+  },
+  {
+    "va": 5373345,
+    "bytes": "8d4584",
+    "claim": "AEROFOIL points EAX at the first component of the stack vector at EBP - 0x7c"
+  },
+  {
+    "va": 5373348,
+    "bytes": "d95d90",
+    "claim": "AEROFOIL stores ST0 as float32 at the fourth component of the stack vector at EBP - 0x7c and pops it (fstp)"
+  },
+  {
+    "va": 5373351,
+    "bytes": "897584",
+    "claim": "AEROFOIL overwrites the first component of the stack vector at EBP - 0x7c with 0 (ESI)"
   },
   {
     "va": 5373354,
@@ -2466,9 +3026,159 @@
     "claim": "AEROFOIL calls 0x0042b830, which writes no memory and returns in ST0"
   },
   {
+    "va": 5373359,
+    "bytes": "d94148",
+    "claim": "AEROFOIL loads its second :POSITION line's first number (element + 0x48) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373362,
+    "bytes": "d86138",
+    "claim": "AEROFOIL subtracts its first :POSITION line's first number (element + 0x38) from ST0 (fsub)"
+  },
+  {
+    "va": 5373365,
+    "bytes": "d9e1",
+    "claim": "AEROFOIL takes the absolute value of ST0 (fabs)"
+  },
+  {
+    "va": 5373367,
+    "bytes": "d94158",
+    "claim": "AEROFOIL loads its third :POSITION line's first number (element + 0x58) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373370,
+    "bytes": "d86168",
+    "claim": "AEROFOIL subtracts its fourth :POSITION line's first number (element + 0x68) from ST0 (fsub)"
+  },
+  {
+    "va": 5373373,
+    "bytes": "d9e1",
+    "claim": "AEROFOIL takes the absolute value of ST0 (fabs)"
+  },
+  {
+    "va": 5373375,
+    "bytes": "dec1",
+    "claim": "AEROFOIL adds ST0 to ST1 and pops (faddp st(1))"
+  },
+  {
     "va": 5373377,
     "bytes": "d90514175800",
     "claim": "AEROFOIL uses the float32 at 0x00581714 while computing element + 0x04"
+  },
+  {
+    "va": 5373383,
+    "bytes": "d9c9",
+    "claim": "AEROFOIL swaps ST0 and ST1 (fxch st(1))"
+  },
+  {
+    "va": 5373385,
+    "bytes": "d8c9",
+    "claim": "AEROFOIL multiplies ST0 by ST1 (fmul st(1))"
+  },
+  {
+    "va": 5373387,
+    "bytes": "d9414c",
+    "claim": "AEROFOIL loads its second :POSITION line's second number (element + 0x4c) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373390,
+    "bytes": "d8613c",
+    "claim": "AEROFOIL subtracts its first :POSITION line's second number (element + 0x3c) from ST0 (fsub)"
+  },
+  {
+    "va": 5373393,
+    "bytes": "d9c9",
+    "claim": "AEROFOIL swaps ST0 and ST1 (fxch st(1))"
+  },
+  {
+    "va": 5373395,
+    "bytes": "d95dc8",
+    "claim": "AEROFOIL stores ST0 as float32 at EBP - 0x38, where it keeps the first spread and pops it (fstp)"
+  },
+  {
+    "va": 5373398,
+    "bytes": "d9e1",
+    "claim": "AEROFOIL takes the absolute value of ST0 (fabs)"
+  },
+  {
+    "va": 5373400,
+    "bytes": "d9415c",
+    "claim": "AEROFOIL loads its third :POSITION line's second number (element + 0x5c) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373403,
+    "bytes": "d8616c",
+    "claim": "AEROFOIL subtracts its fourth :POSITION line's second number (element + 0x6c) from ST0 (fsub)"
+  },
+  {
+    "va": 5373406,
+    "bytes": "d9e1",
+    "claim": "AEROFOIL takes the absolute value of ST0 (fabs)"
+  },
+  {
+    "va": 5373408,
+    "bytes": "dec1",
+    "claim": "AEROFOIL adds ST0 to ST1 and pops (faddp st(1))"
+  },
+  {
+    "va": 5373410,
+    "bytes": "dec9",
+    "claim": "AEROFOIL multiplies ST1 by ST0 and pops (fmulp st(1))"
+  },
+  {
+    "va": 5373412,
+    "bytes": "d9c9",
+    "claim": "AEROFOIL swaps ST0 and ST1 (fxch st(1))"
+  },
+  {
+    "va": 5373414,
+    "bytes": "d95db0",
+    "claim": "AEROFOIL stores ST0 as float32 at EBP - 0x50, where it keeps the second length and pops it (fstp)"
+  },
+  {
+    "va": 5373417,
+    "bytes": "d95dd0",
+    "claim": "AEROFOIL stores ST0 as float32 at EBP - 0x30, where it keeps the second spread and pops it (fstp)"
+  },
+  {
+    "va": 5373420,
+    "bytes": "d945c8",
+    "claim": "AEROFOIL loads EBP - 0x38, where it keeps the first spread onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373423,
+    "bytes": "dcc8",
+    "claim": "AEROFOIL squares ST0 (fmul st(0), st(0))"
+  },
+  {
+    "va": 5373425,
+    "bytes": "d945d0",
+    "claim": "AEROFOIL loads EBP - 0x30, where it keeps the second spread onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373428,
+    "bytes": "dcc8",
+    "claim": "AEROFOIL squares ST0 (fmul st(0), st(0))"
+  },
+  {
+    "va": 5373430,
+    "bytes": "dec1",
+    "claim": "AEROFOIL adds ST0 to ST1 and pops (faddp st(1))"
+  },
+  {
+    "va": 5373432,
+    "bytes": "d9fa",
+    "claim": "AEROFOIL takes the square root of ST0 (fsqrt)"
+  },
+  {
+    "va": 5373434,
+    "bytes": "d945c0",
+    "claim": "AEROFOIL loads EBP - 0x40, where it keeps the first length onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373437,
+    "bytes": "d845b0",
+    "claim": "AEROFOIL adds EBP - 0x50, where it keeps the second length to ST0 (fadd)"
   },
   {
     "va": 5373440,
@@ -2476,9 +3186,19 @@
     "claim": "AEROFOIL uses the float32 at 0x00581714 while computing element + 0x04"
   },
   {
+    "va": 5373446,
+    "bytes": "d9c9",
+    "claim": "AEROFOIL swaps ST0 and ST1 (fxch st(1))"
+  },
+  {
     "va": 5373448,
     "bytes": "d95904",
     "claim": "AEROFOIL stores a computed value (fstp ST0) at element (ECX) + 0x04"
+  },
+  {
+    "va": 5373451,
+    "bytes": "d84904",
+    "claim": "AEROFOIL multiplies ST0 by element + 0x04 (fmul)"
   },
   {
     "va": 5373454,
