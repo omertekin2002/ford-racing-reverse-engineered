@@ -123,6 +123,17 @@ export function sampleRacers(spatial: TrackSpatial, line: RacingLine, racers: re
   });
 }
 
+/**
+ * The racers still in the race. A car an ELIMINATION cut knocked out leaves it: it is no longer stepped, collided
+ * with, rendered or seen as traffic by the AI. The player's car stays (the race has ended for it, and the camera and
+ * the results hold still follow it).
+ */
+export function racersStillRacing<T extends { readonly id: string; readonly isPlayer?: boolean }>(
+  racers: readonly T[], race: { isEliminated(id: string): boolean },
+): T[] {
+  return racers.filter(racer => racer.isPlayer === true || !race.isEliminated(racer.id));
+}
+
 /** The other racers as AiDriver obstacles for racer `self`. */
 export function aiObstaclesFor(samples: readonly RacerTrackSample[], self: number): AiObstacle[] {
   return samples

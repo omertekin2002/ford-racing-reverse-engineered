@@ -54,7 +54,7 @@ export interface AiDriverOptions {
   readonly maxSpeed?: number;
   /** Stable position within the pack, in [-1, 1]. */
   readonly packSlot?: number;
-  readonly mode?: "RACING" | "RACING_BOOST";
+  readonly mode?: "RACING" | "RACING_BOOST" | "ELIMINATION";
   readonly halfWidth?: number;
   readonly halfLength?: number;
   /**

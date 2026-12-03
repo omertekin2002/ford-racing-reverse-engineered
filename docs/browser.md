@@ -3,6 +3,8 @@
 This static site runs the independent TypeScript + WebGL2 engine (`engine/`)
 against the **Ford Racing 3 Shuffle** game files in `game/` (4,446 files,
 148 cars, 125 tracks). Boxedwine is not built for Shuffle.
+[Race modes](game-modes.md) lists the modes it plays (Racing, Boost and
+Elimination) and the rules it chose for them.
 
 ## How assets are loaded
 

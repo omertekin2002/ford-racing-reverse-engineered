@@ -2,7 +2,7 @@ import { AudioEngine, type CountdownStep, type EngineLayer, type EngineLayerRole
 import {
   CODE_SET_UI_TEXTURES, DemoAssets, trackDirectory, type LoadingSprites, type TrackRuntimeData,
 } from "./demoAssets.js";
-import type { EngineSoundRecord, ResolvedCarConfig, TrackRecord } from "./formats/databases.js";
+import type { EngineSoundRecord, RaceDefinition, ResolvedCarConfig, TrackRecord } from "./formats/databases.js";
 import { measureTextLine, type FontAtlas } from "./formats/fonts.js";
 import type { PcgEntry } from "./formats/pcg.js";
 import type { SpcBank, SpcEntry } from "./formats/spc.js";
@@ -10,10 +10,12 @@ import { lookupTranslation, type TranslationTable } from "./formats/tlate.js";
 import { measureAiCarLimits } from "./game/aiCarLimits.js";
 import { AiDriver, type CarControlOutput } from "./game/aiDriver.js";
 import { CameraController, cameraPresetFromDefinition, type CameraMode, type CameraView } from "./game/cameraController.js";
-import { RaceManager, type RaceMode, type RaceObservation, type RacePhase } from "./game/raceManager.js";
+import {
+  ELIMINATION_CARS, ELIMINATION_LAPS, isSupportedRaceMode, RaceManager, type RaceMode, type RaceObservation, type RacePhase,
+} from "./game/raceManager.js";
 import {
   AI_GRID_HOLD_THROTTLE, aiControlToDrivingInput, driveAiRacer, EMPTY_DRIVING, gridHoldInput, holdOnGrid, lineLateralOffset,
-  resolveRacerCollisions, resolveTrackDifficultyScales, sampleRacers, updateAiRecovery,
+  racersStillRacing, resolveRacerCollisions, resolveTrackDifficultyScales, sampleRacers, updateAiRecovery,
 } from "./game/raceStep.js";
 export {
   AI_BLOCKED_IMPULSE_THRESHOLD, AI_FLIPPED_RESET_SECONDS, AI_FLIPPED_UP_THRESHOLD, aiControlToDrivingInput,
@@ -32,8 +34,8 @@ import {
 } from "./render/uiRenderer.js";
 import {
   cameraModeToHudGroup, COUNTDOWN_DURATION, COUNTDOWN_RACE_START_TIME, countdownFrame, formatResultsRowTimes,
-  HUD_LABEL_KEYS, type HudAtlas, type HudLabelKey, type HudModelInput, type HudPoint, type HudVehicle,
-  type LaunchResult, type SpeedUnits,
+  HUD_LABEL_KEYS, type HudAtlas, type HudEliminationNotice, type HudLabelKey, type HudModelInput, type HudPoint,
+  type HudVehicle, type LaunchResult, type SpeedUnits,
 } from "./ui/hudModel.js";
 import {
   MENU_SCREEN_SCRIPTS, MENU_SCREEN_TITLES, MenuController, type MenuCar, type MenuCommand, type MenuScene,
@@ -59,6 +61,12 @@ export interface EngineSnapshot {
   laps: number;
   position: number;
   participants: number;
+  /** Race mode of the active race (null in the front end). */
+  mode: RaceMode | null;
+  /** Cars an ELIMINATION cut has not knocked out (every car in other modes). */
+  stillRacing: number;
+  /** ELIMINATION: whether the player has been knocked out. */
+  playerEliminated: boolean;
   boostCharges: number;
   boostActive: boolean;
   cameraMode: CameraMode;
@@ -117,6 +125,9 @@ interface ActiveRace {
   finishedReported: boolean;
   /** Index of the player's row in the frozen results (RCRES highlight). */
   resultsPlayerIndex?: number;
+  /** ELIMINATION: knock-outs already announced, and the latest cut's HUD notice (seconds since the cut). */
+  eliminationsSeen: number;
+  eliminationNotice?: { player: boolean; names: readonly string[]; time: number };
 }
 
 /** CARDATA physics burns boost for 7 s (`VehiclePhysics` sets `boostTimer = 7`). */
@@ -245,6 +256,8 @@ export interface ResultStandingInput {
   readonly totalRaceTime: number;
   readonly bestLapTime: number | null;
   readonly finishTime: number | null;
+  /** ELIMINATION: the lap whose cut knocked the racer out. */
+  readonly eliminatedOnLap?: number;
 }
 
 /**
@@ -259,11 +272,15 @@ export function buildRaceResultRows(
 ): RaceStanding[] {
   const leaderTime = standings.find(s => s.finishTime !== null)?.finishTime ?? null;
   const raceLaps = Math.max(1, laps);
+  // ELIMINATION: a knock-out of the player freezes results before anyone finished; the cars still racing are mid-race,
+  // not laps down. Knocked-out rows show no gap or laps down either: the standings already order them by cut.
+  const playerOutEarly = leaderTime === null && standings.some(s => s.eliminatedOnLap !== undefined);
   return standings.map((s, index) => {
     const finished = s.finishTime !== null;
+    const stillRacing = playerOutEarly && !finished && s.eliminatedOnLap === undefined;
     let lapsDown = 0;
     let estimatedGapSeconds: number | null = null;
-    if (!finished) {
+    if (!finished && !stillRacing && s.eliminatedOnLap === undefined) {
       const remaining = Math.max(0, raceLaps - s.progress);
       lapsDown = Math.floor(remaining + 1e-9);
       if (lapsDown < 1 && leaderTime !== null && s.progress > 0.05 && s.totalRaceTime > 0) {
@@ -280,6 +297,8 @@ export function buildRaceResultRows(
       gapSeconds: leaderTime !== null && s.finishTime !== null ? Math.max(0, s.finishTime - leaderTime) : estimatedGapSeconds,
       finished,
       lapsDown,
+      ...(s.eliminatedOnLap === undefined ? {} : { eliminatedOnLap: s.eliminatedOnLap }),
+      ...(stillRacing ? { stillRacing } : {}),
     };
   });
 }
@@ -460,11 +479,13 @@ const FORD_RACE_LOGO = "GRAPHICS\\GAME\\COMMON\\FORDRACE.PSD";
 export const MODE_ICON_TEXTURES: Readonly<Record<RaceMode, string>> = {
   RACING: "GRAPHICS\\GAME\\COMMON\\MODEICON\\RACING.PSD",
   RACING_BOOST: "GRAPHICS\\GAME\\COMMON\\MODEICON\\BOOST.PSD",
+  ELIMINATION: "GRAPHICS\\GAME\\COMMON\\MODEICON\\ELIMINAT.PSD",
 };
 /** Race-type names and CMODE.UI descriptions. */
 export const MODE_TEXT_KEYS: Readonly<Record<RaceMode, { name: string; description: string }>> = {
   RACING: { name: "TXT_GAME_MODE_STANDARD", description: "TXT_GAME_MODE_STANDARD_RACE_DES" },
   RACING_BOOST: { name: "TXT_GAMEMODE_BOOST", description: "TXT_GAMEMODE_BOOST_DES" },
+  ELIMINATION: { name: "TXT_GAME_MODE_ELIMINATION", description: "TXT_GAME_MODE_ELIMINATION_RACE_DES" },
 };
 /** fr3.exe overrides the MENU_RNG pulse TIME_LENGTH with 0.266667 s (`0x4a2af0`). */
 const MENU_PULSE_SECONDS = 0.266667;
@@ -842,7 +863,7 @@ function buildScreenScene(state: MenuState, view: MenuView, ctx: MenuSceneContex
     }
 
     case "MODE_SELECT": {
-      const modes: [string, RaceMode][] = [["BUTTON1", "RACING"], ["BUTTON2", "RACING_BOOST"]];
+      const modes: [string, RaceMode][] = [["BUTTON1", "RACING"], ["BUTTON2", "RACING_BOOST"], ["BUTTON3", "ELIMINATION"]];
       for (let i = 1; i <= 17; i++) reveal(`BUTTON${i}`, i <= modes.length);
       for (const [id, mode] of modes) screen.setNodeTexture(id, MODE_ICON_TEXTURES[mode]);
       pinMenuBar(screen, screen.id, 0.1392, 0.4521);
@@ -993,6 +1014,10 @@ function buildScreenScene(state: MenuState, view: MenuView, ctx: MenuSceneContex
       ];
       const update = (v: MenuView) => {
         const o = v.raceOptions;
+        // Elimination fixes LAPS (3) and OPPONENTS (5): the rows show the values but cannot be focused.
+        const fixed = o.mode === "ELIMINATION";
+        for (const id of ["LAPS", "OPPS"]) screen.setNodeEnabled(id, !fixed);
+        if (fixed && ["laps", "opps"].includes(screen.getFocusedId()?.toLowerCase() ?? "")) screen.setFocus("FIELD");
         screen.setNodeTextRaw("LAPSNUMBER", String(o.laps));
         screen.setNodeTextRaw("OPPSNUMBER", String(o.opponents));
         screen.setNodeText("FIELDNUMBER", o.fieldType === "MATCH" ? "TXT_RACE_OPTIONS_AI_TYPE_SAME" : "TXT_RACE_OPTIONS_AI_TYPE_MIXED");
@@ -1220,15 +1245,20 @@ function buildScreenScene(state: MenuState, view: MenuView, ctx: MenuSceneContex
       screen.setNodeTexture("MODEICON", MODE_ICON_TEXTURES[mode]);
       screen.setNodeText("MODETITLE", MODE_TEXT_KEYS[mode].name);
       armVerticalBar(screen, "VERTICAL_BOTTOM_BAR");
+      const eliminatedText = lookupTranslation(ctx.translation, "TXT_INRACE_ELIMINATED") ?? "ELIMINATED";
       const update = (v: MenuView) => {
         const player = ctx.resultsPlayerIndex?.() ?? -1;
-        screen.setNodeTextRaw("BUTTON1", player >= 0 ? formatFinishingPosition(ctx.translation, player + 1) : null);
+        // A player knocked out of an ELIMINATION race reads TXT_RACE_RESULTS_PLAYER_ELIMINATED instead of a place.
+        const playerOut = v.standings[player]?.eliminatedOnLap !== undefined;
+        screen.setNodeTextRaw("BUTTON1", player < 0 ? null : playerOut
+          ? lookupTranslation(ctx.translation, "TXT_RACE_RESULTS_PLAYER_ELIMINATED") ?? "ELIMINATED!"
+          : formatFinishingPosition(ctx.translation, player + 1));
         // The player's row uses the highlighted gold (255,249,135) the front end uses for focus.
         screen.setListItems("LISTBOX1", v.standings.map((row, i) => ({
           text: `${i + 1}  ${row.carName}`, colour: i === player ? [255, 249, 135, 255] : undefined,
         })));
         screen.setListItems("LISTBOX2", v.standings.map((row, i) => ({
-          text: formatResultsRowTimes(row).time, colour: i === player ? [255, 249, 135, 255] : undefined,
+          text: formatResultsRowTimes(row, eliminatedText).time, colour: i === player ? [255, 249, 135, 255] : undefined,
         })));
       };
       update(view);
@@ -1374,6 +1404,8 @@ export interface RaceHudSource {
   readonly phase: RacePhase;
   readonly phaseElapsed: number;
   readonly launchBanner?: { result: LaunchResult; time: number };
+  /** ELIMINATION: the latest cut's knock-out notice. */
+  readonly eliminationNotice?: HudEliminationNotice;
   readonly mapEnabled: boolean;
   readonly course: readonly HudPoint[];
   readonly cars: readonly HudVehicle[];
@@ -1401,6 +1433,7 @@ export function buildRaceHudInput(source: RaceHudSource): HudModelInput {
     wrongWay: source.wrongWay,
     countdownTime: raceCountdownTime(source.phase, source.phaseElapsed),
     launchBanner: source.launchBanner,
+    ...(source.eliminationNotice ? { eliminationNotice: source.eliminationNotice } : {}),
     map: { enabled: source.mapEnabled, course: source.course, cars: source.cars, localPlayers: 1 },
     labels: source.labels,
   };
@@ -1414,6 +1447,47 @@ export function buildRaceHudInput(source: RaceHudSource): HudModelInput {
     };
   }
   return input;
+}
+
+/**
+ * Quick Race setups from the QRACE presets, kept in fr3.exe's rotation order (QRACE_5 -> QRACE_6 -> QRACE_4 -> 1..3).
+ * Each preset plays its own GAMEPLAY mode. A preset whose mode the engine does not play yet (QRACE_6's DUEL) leaves
+ * the rotation instead of being raced as another mode.
+ */
+export function buildQuickRaceSetups(
+  presets: readonly RaceDefinition[],
+  options: {
+    readonly hasCar: (carId: string) => boolean;
+    readonly installedTrackIds: ReadonlySet<string>;
+    readonly defaultTrackId: string;
+    readonly fallbackCarId: string;
+  },
+): RaceSetup[] {
+  const setups: RaceSetup[] = [];
+  for (const preset of presets) {
+    const mode = preset.gameplayId.toUpperCase();
+    if (!isSupportedRaceMode(mode)) continue;
+    const player = preset.participants.find(p => p.control === "PLAYER_ACTIVE") ?? preset.participants[0];
+    const opponentIds = preset.participants
+      .filter(p => p !== player && options.hasCar(p.carId))
+      .map(p => p.carId);
+    const carId = player && options.hasCar(player.carId) ? player.carId : options.fallbackCarId;
+    if (!options.hasCar(carId)) continue;
+    const trackId = preset.trackId && options.installedTrackIds.has(preset.trackId.toLowerCase())
+      ? preset.trackId
+      : options.defaultTrackId;
+    setups.push({
+      trackId,
+      carId,
+      laps: mode === "ELIMINATION" ? ELIMINATION_LAPS : Math.max(1, preset.laps || 2),
+      difficulty: "MEDIUM",
+      mode,
+      transmission: "AUTO",
+      opponentIds,
+      ...(mode === "ELIMINATION" ? { opponents: ELIMINATION_CARS - 1 } : {}),
+    });
+  }
+  return setups;
 }
 
 /** Spread `count` picks evenly over `pool` (keeps a MIX field varied instead of the first cars in CARDATA). */
@@ -1520,28 +1594,12 @@ export class FordRacing3App {
     }));
     const installedTrackIds = new Set(assets.installedTracks.map(t => t.id.toLowerCase()));
 
-    // Build Quick Race presets in fr3.exe's exact rotation order (QRACE_5 -> QRACE_6 -> QRACE_4 -> 1..3).
-    const quickRaces: RaceSetup[] = assets.quickRaces
-      .map(preset => {
-        const player = preset.participants.find(p => p.control === "PLAYER_ACTIVE") ?? preset.participants[0];
-        const opponents = preset.participants
-          .filter(p => p !== player && this.carConfigs.has(p.carId))
-          .map(p => p.carId);
-        const carId = player && this.carConfigs.has(player.carId) ? player.carId : menuCars[0]!.id;
-        const trackId = preset.trackId && installedTrackIds.has(preset.trackId.toLowerCase())
-          ? preset.trackId
-          : assets.defaultTrackId;
-        return {
-          trackId,
-          carId,
-          laps: Math.max(1, preset.laps || 2),
-          difficulty: "MEDIUM" as const,
-          mode: (preset.gameplayId === "RACING" ? "RACING" : "RACING_BOOST") as RaceMode,
-          transmission: "AUTO" as const,
-          opponentIds: opponents,
-        };
-      })
-      .filter(p => this.carConfigs.has(p.carId));
+    const quickRaces = buildQuickRaceSetups(assets.quickRaces, {
+      hasCar: id => this.carConfigs.has(id),
+      installedTrackIds,
+      defaultTrackId: assets.defaultTrackId,
+      fallbackCarId: menuCars[0]!.id,
+    });
 
     const sceneContext: MenuSceneContext = {
       readFile: assets.readUiScript,
@@ -1713,6 +1771,9 @@ export class FordRacing3App {
       laps: race?.setup.laps ?? view.raceOptions.laps,
       position: standing?.place ?? 1,
       participants: race?.racers.length ?? 0,
+      mode: race?.setup.mode ?? null,
+      stillRacing: race?.race.racingCount ?? 0,
+      playerEliminated: standing?.eliminatedOnLap !== undefined,
       boostCharges: player?.physics.state.boostCharges ?? 0,
       boostActive: player?.physics.state.boostActive ?? false,
       cameraMode: race?.camera.mode ?? "CHASE_FAR",
@@ -2212,7 +2273,7 @@ export class FordRacing3App {
 
   /** ROPT.UI OPPS / FIELD: the opponent field (preset ids first, then a MIX spread or same-class MATCH cars). */
   private pickOpponents(setup: RaceSetup, player: ResolvedCarConfig): string[] {
-    const count = clamp(Math.trunc(setup.opponents ?? 5), 0, 5);
+    const count = setup.mode === "ELIMINATION" ? ELIMINATION_CARS - 1 : clamp(Math.trunc(setup.opponents ?? 5), 0, 5);
     const preset = (setup.opponentIds ?? []).filter(id => this.carConfigs.has(id) && id !== player.car.id);
     const others = this.assets.installedCars.map(c => c.car.id).filter(id => id !== player.car.id && !preset.includes(id));
     const group = player.car.fields.CAR_GROUP_TYPE;
@@ -2300,7 +2361,7 @@ export class FordRacing3App {
       const race = new RaceManager({
         line: racingLine,
         entrants,
-        laps: setup.laps,
+        laps: setup.mode === "ELIMINATION" ? ELIMINATION_LAPS : setup.laps,
         mode: setup.mode,
         ground,
         startU: 0.02,
@@ -2368,7 +2429,7 @@ export class FordRacing3App {
       const courseMap = racingLine.points.map(pt => ({ x: pt.position[0], z: pt.position[2] }));
 
       const activeRace: ActiveRace = {
-        setup: { ...setup, trackId },
+        setup: { ...setup, trackId, laps: race.laps },
         trackId,
         trackName,
         trackData,
@@ -2386,6 +2447,7 @@ export class FordRacing3App {
         playerLapStart: 0,
         finishHoldTimer: 0,
         finishedReported: false,
+        eliminationsSeen: 0,
       };
       this.menu.setLoadProgress(requestId, 1);
       prepared = { activeRace, hudUnits, hudResult, playerCfg };
@@ -2525,12 +2587,14 @@ export class FordRacing3App {
     const playerStand = active.race.standings.find(s => s.isPlayer);
     const playerProgressTotal = playerStand?.progress ?? 0;
 
-    const tracks = sampleRacers(active.spatial, racingLine, active.racers);
+    // Cars an ELIMINATION cut knocked out leave the race: no stepping, collisions, AI traffic or rendering.
+    const racing = racersStillRacing(active.racers, active.race);
+    const tracks = sampleRacers(active.spatial, racingLine, racing);
 
     const observations: RaceObservation[] = [];
 
-    for (let i = 0; i < active.racers.length; i++) {
-      const r = active.racers[i]!;
+    for (let i = 0; i < racing.length; i++) {
+      const r = racing[i]!;
       const standing = active.race.standings.find(s => s.id === r.id);
 
       let ctrl: DrivingInput;
@@ -2567,7 +2631,7 @@ export class FordRacing3App {
 
       r.physics.step(dt, ctrl);
 
-      if (!mobile) holdOnGrid(r.physics, active.race.grid[i]!);
+      if (!mobile) holdOnGrid(r.physics, active.race.grid[active.racers.indexOf(r)]!);
 
       const after = r.physics.state;
       const prog = active.spatial.queryProgress(after.position[0], after.position[2]);
@@ -2582,12 +2646,13 @@ export class FordRacing3App {
     }
 
     if (mobile) {
-      resolveRacerCollisions(active.racers, (a, b, impulse) => {
+      resolveRacerCollisions(racing, (a, b, impulse) => {
         if (impulse > 150 && (a === 0 || b === 0)) this.audio.playCollision(impulse);
       });
     }
 
     active.race.update(dt, observations);
+    this.announceEliminations(active, dt);
 
     // Countdown sounds fire at each chain step's keyframe a (0x68 / 0x69 / 0x67 / 0x66).
     const countdownTime = raceCountdownTime(active.race.phase, active.race.phaseElapsed);
@@ -2678,6 +2743,20 @@ export class FordRacing3App {
     }
   }
 
+  /** ELIMINATION: queue the HUD notice for a new cut (the player's own, or the knocked-out AI cars' names). */
+  private announceEliminations(active: ActiveRace, dt: number): void {
+    if (active.eliminationNotice) active.eliminationNotice.time += dt;
+    const all = active.race.eliminations;
+    if (all.length === active.eliminationsSeen) return;
+    const fresh = all.slice(active.eliminationsSeen);
+    active.eliminationsSeen = all.length;
+    active.eliminationNotice = {
+      player: fresh.some(out => out.isPlayer),
+      names: fresh.map(out => active.racers.find(r => r.id === out.id)?.carName ?? out.id),
+      time: 0,
+    };
+  }
+
   private render(): void {
     const gl = this.gl.gl;
     const width = gl.drawingBufferWidth;
@@ -2715,6 +2794,7 @@ export class FordRacing3App {
     for (let i = 0; i < active.racers.length; i++) {
       const r = active.racers[i]!;
       if (i === 0 && !camView.showPlayerCar) continue;
+      if (!r.isPlayer && active.race.isEliminated(r.id)) continue;
       const st = r.physics.state;
       const ground = active.spatial.queryGround(st.position[0], st.position[1] + 1.5, st.position[2]);
       const avgSpin = (st.wheels[0].spinAngle + st.wheels[1].spinAngle + st.wheels[2].spinAngle + st.wheels[3].spinAngle) * 0.25;
@@ -2758,7 +2838,8 @@ export class FordRacing3App {
       cameraMode: active.cameraView.modeName,
       forwardCameraMode: active.camera.mode,
       position: playerStanding.place,
-      participants: active.racers.length,
+      // Position reads against the cars still racing; once the player is out, against the whole grid.
+      participants: playerStanding.eliminatedOnLap === undefined ? active.race.racingCount : active.racers.length,
       lap: playerStanding.lap,
       laps: active.setup.laps,
       currentLapSeconds: playerStanding.lapTime,
@@ -2772,10 +2853,12 @@ export class FordRacing3App {
       phase: active.race.phase,
       phaseElapsed: active.race.phaseElapsed,
       launchBanner: banner && { result: banner.result, time: active.race.elapsedRaceTime - banner.start },
+      eliminationNotice: active.eliminationNotice,
       mapEnabled: settings.trackMap,
       course: active.courseMap,
       cars: active.racers.map(r => ({
-        id: r.id, x: r.physics.state.position[0], z: r.physics.state.position[2], local: r.isPlayer, active: true,
+        id: r.id, x: r.physics.state.position[0], z: r.physics.state.position[2], local: r.isPlayer,
+        active: r.isPlayer || !active.race.isEliminated(r.id),
       })),
       labels: this.currentHudLabels(),
     });

@@ -170,6 +170,7 @@ export const CODE_SET_UI_TEXTURES = [
   "GRAPHICS\\GAME\\COMMON\\FORDRACE.PSD",
   "GRAPHICS\\GAME\\COMMON\\MODEICON\\RACING.PSD",
   "GRAPHICS\\GAME\\COMMON\\MODEICON\\BOOST.PSD",
+  "GRAPHICS\\GAME\\COMMON\\MODEICON\\ELIMINAT.PSD",
 ] as const;
 
 /** `graphics\\loading\\graphics` entries drawn by the loading screen (`0x4b7400`). */

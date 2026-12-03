@@ -1013,3 +1013,18 @@ test("activateQuickRace swaps in an installed track and otherwise launches the p
   assert.equal(picked.activateQuickRace(), true);
   assert.equal(launchSetup(picked).trackId, "club");
 });
+
+test("ELIMINATION is a race mode whose options fix 5 opponents over 3 laps", () => {
+  const controller = new MenuController(menuOptions());
+  controller.updateRaceOptions({ laps: 7, opponents: 2, mode: "RACING" });
+  controller.updateRaceOptions({ mode: "ELIMINATION" });
+  const fixed = controller.getView().raceOptions;
+  assert.deepEqual([fixed.mode, fixed.laps, fixed.opponents], ["ELIMINATION", 3, 5]);
+  // LAPS / OPPS cannot move while Elimination is the mode; the other rows still do.
+  controller.updateRaceOptions({ laps: 9, opponents: 1, difficulty: "HARD" });
+  const after = controller.getView().raceOptions;
+  assert.deepEqual([after.laps, after.opponents, after.difficulty], [3, 5, "HARD"]);
+  // Another mode frees the rows again.
+  controller.updateRaceOptions({ mode: "RACING", laps: 5 });
+  assert.equal(controller.getView().raceOptions.laps, 5);
+});
