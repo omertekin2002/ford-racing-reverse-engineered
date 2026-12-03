@@ -5,6 +5,7 @@
 //! matches it exactly, bugs included: malformed input returns an error instead of panicking.
 #![forbid(unsafe_code)]
 
+pub mod databases;
 pub mod dxt;
 pub mod fonts;
 pub mod js_map;

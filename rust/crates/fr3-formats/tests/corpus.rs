@@ -8,13 +8,25 @@
 //! unit, every translation, hand-picked and fuzzed strings with each font and compares that with the TypeScript
 //! engine's text shaping, as written by `engine/scripts/rust-oracle-text.ts` to the file named by `FR3_TS_TEXT_ORACLE`,
 //! and parses every `*.UI` script and fuzzed ones like the TypeScript engine's UI script parser, as written by
-//! `engine/scripts/rust-oracle-ui.ts` to the file named by `FR3_TS_UI_ORACLE`.
+//! `engine/scripts/rust-oracle-ui.ts` to the file named by `FR3_TS_UI_ORACLE`, and reads the ten vehicle databases,
+//! every car, every other `DATA/**/*.DAT` and `*.TXT` text database and fuzzed vehicle files like the TypeScript
+//! engine's database readers, as written by `engine/scripts/rust-oracle-db.ts` to the file named by
+//! `FR3_TS_DB_ORACLE`.
 //! Each test is skipped without `game/` or its oracle, except under CI, where either one missing is a failure.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::BufRead;
 use std::path::Path;
 
+use fr3_formats::databases::grammar::{FieldValue, Schema};
+use fr3_formats::databases::{
+    BodyRecord, BrakeRecord, CarRecord, CollisionSphere, ControlRecord, Database, DatabaseText, EngineRecord,
+    Error as DbError, GearboxRecord, MaterialRecord, OverlayRecord, Pair, PointMass, ResolvedCarConfig, SetupRecord,
+    TextRow, TyreRecord, VEHICLE_FILES, decode_database_text, load_vehicle_databases, parse_body_database,
+    parse_brake_database, parse_car_database, parse_control_database, parse_engine_database, parse_gearbox_database,
+    parse_material_database, parse_overlay_database, parse_setup_database, parse_tyre_database, read_database_text,
+    resolve_car_config,
+};
 use fr3_formats::dxt::{TextureArchive, TextureRecord, decode_texture_mip, parse_textures_dxt};
 use fr3_formats::fonts::{FontAtlas, ParsedFont, build_font_atlas, parse_fonts};
 use fr3_formats::js_map::JsMap;
@@ -1892,4 +1904,428 @@ fn parses_every_ui_script_like_the_typescript_engine() {
         );
     }
     assert!(long_numbers > 0 && negative_zeros > 0 && non_ascii > 0 && invalid_utf8 > 0);
+}
+
+/// The car ids in `CARDATA.DAT`.
+const CARS: usize = 148;
+/// The `DATA/**/*.DAT` and `*.TXT` files other than the ten vehicle databases.
+const OTHER_TEXT_DATABASES: usize = 676;
+/// The oracle's generated vehicle files.
+const DB_FUZZ_CASES: usize = 3000;
+
+fn bits(values: &[f64]) -> Value {
+    values.iter().map(|value| json!(f64_bits(*value))).collect()
+}
+
+fn pair_bits(values: &[Pair]) -> Value {
+    values.iter().map(|pair| bits(pair)).collect()
+}
+
+/// A schema's values in its tag order, as the database oracle's `fields` writes them.
+fn describe_fields<S: Schema>(fields: &S) -> Value {
+    fields
+        .values()
+        .into_iter()
+        .map(|(_, value)| match value {
+            None => Value::Null,
+            Some(FieldValue::Number(value)) => json!(f64_bits(value)),
+            Some(FieldValue::Identifier(value)) => json!(value),
+            Some(FieldValue::Flag(value)) => json!(value),
+            Some(FieldValue::Numbers(values)) => bits(values),
+            Some(FieldValue::Curve(values)) => pair_bits(values),
+        })
+        .collect()
+}
+
+fn describe_mass(mass: &PointMass) -> Value {
+    json!([mass.component, f64_bits(mass.mass), bits(&mass.position)])
+}
+
+fn describe_spheres(spheres: &[CollisionSphere]) -> Value {
+    spheres
+        .iter()
+        .map(|sphere| json!([bits(&sphere.position), f64_bits(sphere.radius)]))
+        .collect()
+}
+
+fn describe_engine(r: &EngineRecord) -> Value {
+    json!([
+        r.id,
+        r.parent_id,
+        describe_fields(&r.fields),
+        pair_bits(&r.torque_curve),
+        bits(&r.torque),
+        f64_bits(r.peak_power_rpm),
+        f64_bits(r.inverse_turbo_mass)
+    ])
+}
+
+fn describe_gearbox(r: &GearboxRecord) -> Value {
+    json!([r.id, r.parent_id, describe_fields(&r.fields)])
+}
+
+fn describe_tyre(r: &TyreRecord) -> Value {
+    let table = |rows: &Option<Vec<Vec<f64>>>| {
+        rows.as_ref()
+            .map(|rows| rows.iter().map(|row| bits(row)).collect::<Value>())
+    };
+    let sounds: Vec<Value> = r
+        .sounds
+        .iter()
+        .map(|s| json!([s.sound_type, pair_bits(&s.values), f64_bits(s.start_rpm)]))
+        .collect();
+    json!([
+        r.id,
+        r.parent_id,
+        describe_fields(&r.fields),
+        table(&r.longitudinal_slip),
+        table(&r.lateral_slip),
+        r.vertical_load.as_deref().map(pair_bits),
+        r.camber_thrust.as_deref().map(pair_bits),
+        sounds
+    ])
+}
+
+fn describe_car(r: &CarRecord) -> Value {
+    let performance: Vec<Value> = r
+        .performance
+        .iter()
+        .map(|p| json!([p.performance_type, f64_bits(p.value)]))
+        .collect();
+    let liveries: Vec<Value> = r.liveries.iter().map(|l| json!([l.livery_type, l.stem])).collect();
+    json!([r.id, describe_fields(&r.fields), performance, liveries])
+}
+
+fn describe_body(r: &BodyRecord) -> Value {
+    let masses: Vec<Value> = r.masses.iter().map(describe_mass).collect();
+    let aerofoils: Vec<Value> = r
+        .aerofoils
+        .iter()
+        .map(|a| json!([a.aerofoil_type, a.vertices.iter().map(|v| bits(v)).collect::<Value>()]))
+        .collect();
+    json!([
+        r.id,
+        r.parent_id,
+        describe_fields(&r.fields),
+        masses,
+        describe_spheres(&r.collision_spheres),
+        aerofoils
+    ])
+}
+
+fn describe_brake(r: &BrakeRecord) -> Value {
+    json!([
+        r.id,
+        r.parent_id,
+        f64_bits(r.brake_speed),
+        bits(&r.brake_radius),
+        bits(&r.brake_max_force),
+        f64_bits(r.additional_braking)
+    ])
+}
+
+fn describe_setup(r: &SetupRecord) -> Value {
+    let gears: Vec<Value> = r
+        .gear_ratios
+        .iter()
+        .map(|g| json!([f64_bits(g.index), f64_bits(g.ratio)]))
+        .collect();
+    json!([
+        r.id,
+        r.parent_id,
+        describe_fields(&r.fields),
+        gears,
+        r.ballast.as_ref().map(describe_mass)
+    ])
+}
+
+fn describe_control(r: &ControlRecord) -> Value {
+    json!([r.id, describe_fields(&r.fields)])
+}
+
+fn describe_material(r: &MaterialRecord) -> Value {
+    json!([r.id, describe_fields(&r.fields)])
+}
+
+fn describe_overlay(r: &OverlayRecord) -> Value {
+    let gauges: Vec<Value> = r
+        .gauges
+        .iter()
+        .map(|g| {
+            json!([
+                g.kind.name(),
+                g.asset,
+                f64_bits(g.maximum),
+                describe_fields(&g.placement)
+            ])
+        })
+        .collect();
+    json!([r.id, describe_fields(&r.fields), gauges])
+}
+
+/// `[entries]` with each entry `[key, record]`, or `[message]`.
+fn describe_database<T>(
+    parsed: Result<Database<T>, DbError>,
+    describe: fn(&T) -> Value,
+) -> (Value, Result<(), String>) {
+    match parsed {
+        Ok(db) => {
+            let entries: Vec<Value> = db.iter().map(|(key, record)| json!([key, describe(record)])).collect();
+            (json!([entries]), Ok(()))
+        }
+        Err(error) => (json!([error.to_string()]), Err(error.to_string())),
+    }
+}
+
+/// Parses a vehicle file with its parser and describes the result, with the error message if it failed.
+fn parse_vehicle_file(file: &str, text: &str) -> (Value, Result<(), String>) {
+    match file {
+        "CARDATA.DAT" => describe_database(parse_car_database(text), describe_car),
+        "BODYDATA.DAT" => describe_database(parse_body_database(text), describe_body),
+        "ENGDATA.DAT" => describe_database(parse_engine_database(text), describe_engine),
+        "GEARDATA.DAT" => describe_database(parse_gearbox_database(text), describe_gearbox),
+        "TYREDATA.DAT" => describe_database(parse_tyre_database(text), describe_tyre),
+        "BRAKDATA.DAT" => describe_database(parse_brake_database(text), describe_brake),
+        "CARSETUP.DAT" => describe_database(parse_setup_database(text), describe_setup),
+        "CTRLDATA.DAT" => describe_database(parse_control_database(text), describe_control),
+        "MATDATA.DAT" => describe_database(parse_material_database(text), describe_material),
+        "OVERDATA.DAT" => describe_database(parse_overlay_database(text), describe_overlay),
+        other => panic!("{other} is not a vehicle database"),
+    }
+}
+
+fn describe_text_rows(rows: &[TextRow]) -> Value {
+    rows.iter().map(|row| json!([row.line, row.tokens])).collect()
+}
+
+/// `[preamble, directives]`, or `[message]`.
+fn describe_grammar(read: &Result<DatabaseText, DbError>) -> Value {
+    match read {
+        Ok(read) => {
+            let directives: Vec<Value> = read
+                .directives
+                .iter()
+                .map(|d| json!([d.tag, d.line, d.tokens, describe_text_rows(&d.rows)]))
+                .collect();
+            json!([describe_text_rows(&read.preamble), directives])
+        }
+        Err(error) => json!([error.to_string()]),
+    }
+}
+
+fn describe_resolved(resolved: Result<ResolvedCarConfig<'_>, DbError>) -> Value {
+    match resolved {
+        Ok(c) => {
+            let masses: Vec<Value> = c.body.masses.iter().map(describe_mass).collect();
+            json!([
+                c.car.id,
+                c.body.id,
+                c.body.parent_id,
+                masses,
+                describe_spheres(&c.body.collision_spheres),
+                c.shape_folder,
+                c.engine.id,
+                c.gearbox.id,
+                c.front_tyre.id,
+                c.rear_tyre.id,
+                c.brakes.id,
+                c.setup.id,
+                c.control.id,
+                c.overlay.map(|overlay| &overlay.id)
+            ])
+        }
+        Err(error) => json!([error.to_string()]),
+    }
+}
+
+/// A value's JSON, cut to its first 2000 characters for a failure message.
+fn clip(value: &Value) -> String {
+    value.to_string().chars().take(2000).collect()
+}
+
+fn digest16(value: &Value) -> String {
+    format!("{:x}", Sha256::digest(serde_json::to_string(value).unwrap()))[..16].to_owned()
+}
+
+/// The kind of a fuzzed parse error the test requires the fuzz to reach.
+fn database_error_kind(message: &str) -> &'static str {
+    [
+        ("duplicate record", "duplicate record"),
+        ("Missing :", "missing field"),
+        ("must be declared earlier", "undeclared parent"),
+        ("invalid real number", "bad number"),
+        ("invalid integer", "bad number"),
+        (" rows, got ", "row count"),
+        ("unterminated quoted value", "unterminated quote"),
+    ]
+    .into_iter()
+    .find(|(needle, _)| message.contains(needle))
+    .map_or("other", |(_, kind)| kind)
+}
+
+#[test]
+fn reads_every_text_database_like_the_typescript_engine() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let game = root.join("game");
+    let oracle = std::env::var_os("FR3_TS_DB_ORACLE").filter(|path| Path::new(path).is_file());
+    let (Some(oracle), true) = (oracle, game.is_dir()) else {
+        let reason = "needs game/ and FR3_TS_DB_ORACLE pointing at engine/scripts/rust-oracle-db.ts output";
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "text database corpus test cannot run in CI: it {reason}"
+        );
+        eprintln!("skipping the text database corpus test: it {reason}");
+        return;
+    };
+
+    // Read as TypeScript's vfs.readText reads them.
+    let vfs = DirVfs::open(&game).unwrap();
+    let read_text = |path: &str| vfs.read_unpacked(path).map(|bytes| decode_database_text(&bytes));
+    let db = load_vehicle_databases(read_text).unwrap();
+
+    let lines = std::io::BufReader::new(std::fs::File::open(oracle).unwrap())
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(&line.unwrap()).unwrap());
+    let mut mismatches = 0;
+    let mut report = |what: String, wanted: &Value, actual: &Value| {
+        if wanted != actual {
+            mismatches += 1;
+            if mismatches <= 5 {
+                eprintln!(
+                    "{what} mismatch:\n  typescript: {}\n  rust:       {}",
+                    clip(wanted),
+                    clip(actual)
+                );
+            }
+        }
+    };
+    let mut texts: HashMap<String, String> = HashMap::new();
+    let (mut records, mut car_lines, mut resolved) = (0, Vec::new(), 0);
+    let (mut other_paths, mut other_directives, mut other_errors) = (Vec::new(), 0, 0);
+    let mut fuzz_lines = Vec::new();
+    for line in lines {
+        if line.get("fuzz").is_some() {
+            fuzz_lines.push(line);
+        } else if let Some(file) = line.get("file").and_then(Value::as_str) {
+            let text = read_text(&format!("DATA/ASCII/CARS/{file}")).unwrap();
+            report(
+                format!("{file} grammar"),
+                &line["grammar"],
+                &describe_grammar(&read_database_text(&text)),
+            );
+            let (parsed, outcome) = parse_vehicle_file(file, &text);
+            assert_eq!(outcome, Ok(()), "{file} does not parse");
+            records += parsed[0].as_array().unwrap().len();
+            report(format!("{file} records"), &line["parsed"], &parsed);
+            texts.insert(file.to_owned(), text);
+        } else if let Some(car) = line.get("car").and_then(Value::as_str) {
+            let actual = describe_resolved(resolve_car_config(&db, car));
+            resolved += usize::from(actual.as_array().unwrap().len() > 1);
+            report(format!("car {car:?}"), &line["resolved"], &actual);
+            car_lines.push(car.to_owned());
+        } else if let Some(path) = line.get("path").and_then(Value::as_str) {
+            let read = read_database_text(&read_text(path).unwrap());
+            match &read {
+                Ok(read) => other_directives += read.directives.len(),
+                Err(_) => other_errors += 1,
+            }
+            report(
+                path.to_owned(),
+                &line["digest"],
+                &json!(digest16(&describe_grammar(&read))),
+            );
+            other_paths.push(path.to_owned());
+        } else {
+            panic!("unexpected oracle line {}", clip(&line));
+        }
+    }
+    assert_eq!(
+        texts.len(),
+        VEHICLE_FILES.len(),
+        "the oracle did not cover every vehicle database"
+    );
+    let ids: Vec<String> = db.cars.values().map(|car| car.id.clone()).collect();
+    assert_eq!(car_lines[..ids.len()], ids, "the oracle and Rust list different cars");
+    let vehicle_paths: Vec<String> = VEHICLE_FILES
+        .iter()
+        .map(|file| normalize_game_path(&format!("DATA/ASCII/CARS/{file}")))
+        .collect();
+    let listed: Vec<String> = vfs
+        .list("data/")
+        .into_iter()
+        .filter(|path| {
+            let lower = path.to_ascii_lowercase();
+            (lower.ends_with(".dat") || lower.ends_with(".txt")) && !vehicle_paths.contains(path)
+        })
+        .collect();
+    assert_eq!(listed, other_paths, "DirVfs and NodeVfs list different text databases");
+
+    let mut fuzz_mismatches = 0;
+    let mut outcomes: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+    let mut errors: BTreeMap<&str, usize> = BTreeMap::new();
+    for line in &fuzz_lines {
+        let file = VEHICLE_FILES.iter().find(|file| **file == line["file"]).unwrap();
+        let base: Vec<&str> = texts[*file].split('\n').collect();
+        let mut lines = Vec::new();
+        for segment in line["segments"].as_array().unwrap() {
+            match segment {
+                Value::String(line) => lines.push(line.as_str()),
+                range => {
+                    let (start, end) = (range[0].as_u64().unwrap() as usize, range[1].as_u64().unwrap() as usize);
+                    lines.extend_from_slice(&base[start..end]);
+                }
+            }
+        }
+        let (parsed, outcome) = parse_vehicle_file(file, &lines.join("\n"));
+        let counts = outcomes.entry(file).or_default();
+        match outcome {
+            Ok(()) => counts.0 += 1,
+            Err(message) => {
+                counts.1 += 1;
+                *errors.entry(database_error_kind(&message)).or_default() += 1;
+            }
+        }
+        if digest16(&parsed) != line["digest"] {
+            fuzz_mismatches += 1;
+            if fuzz_mismatches <= 5 {
+                eprintln!("fuzz case {} ({file}) mismatch: rust {}", line["fuzz"], clip(&parsed));
+            }
+        }
+    }
+
+    println!(
+        "compared {} vehicle databases ({records} records) and {} cars ({resolved} resolved, {} more ids), and read \
+         {} other text databases ({other_directives} directives, {other_errors} errors): {mismatches} mismatches; {} \
+         fuzz cases (ok, error by file {outcomes:?}; errors {errors:?}): {fuzz_mismatches} mismatches",
+        texts.len(),
+        ids.len(),
+        car_lines.len() - ids.len(),
+        other_paths.len(),
+        fuzz_lines.len(),
+    );
+    assert_eq!((mismatches, fuzz_mismatches), (0, 0));
+    assert_eq!(
+        (ids.len(), other_paths.len(), fuzz_lines.len()),
+        (CARS, OTHER_TEXT_DATABASES, DB_FUZZ_CASES)
+    );
+    for file in VEHICLE_FILES {
+        let (ok, failed) = outcomes.get(file).copied().unwrap_or_default();
+        assert!(
+            ok > 0 && failed > 0,
+            "the fuzz needs both parses and errors for {file}: {ok} parsed, {failed} failed"
+        );
+    }
+    for kind in [
+        "duplicate record",
+        "missing field",
+        "undeclared parent",
+        "bad number",
+        "row count",
+        "unterminated quote",
+    ] {
+        assert!(
+            errors.get(kind).is_some_and(|&count| count > 0),
+            "no fuzz case hit the {kind} error"
+        );
+    }
 }

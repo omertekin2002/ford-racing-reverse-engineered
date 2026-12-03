@@ -6,7 +6,8 @@ the TypeScript + WebGL2 engine in `engine/` and is ported from it bottom-up, one
 1. `fr3-vfs`: game file lookup and FR3 resource unpacking (done)
 2. `fr3-formats`: file format parsers (started: `textures.DXT` archives, XBX meshes, the `bininfo.BIN`/`3dobjdb.BIN`
    scene files, `graphics.pcg` UI textures, the SPC sound banks with their MPC/VPC cue indexes, the bitmap fonts with
-   their text shaping, the TLATE translation tables and the `.UI` scripts, see below)
+   their text shaping, the TLATE translation tables, the `.UI` scripts and the text database grammar with the ten
+   vehicle databases, see below)
 3. physics and simulation
 4. rendering
 5. the app and its web build
@@ -140,7 +141,26 @@ matched with JavaScript's `toUpperCase` and ids, paths and `none` with its `toLo
 and `text::to_lower_case` reproduce from Node's tables (multi-unit and astral mappings and the Final_Sigma context
 included), so `:ſize` is `:SIZE` and `ΑΣ` matches `ας` as in TypeScript.
 
-The text databases are the next slice.
+The `databases` module ports the first half of `engine/src/formats/databases.ts`, the `DATA/ASCII/**/*.DAT` text
+databases. `read_database_text` reads the grammar they share: lines split on `\r?\n` and trimmed, blank and `//`
+lines skipped, `:TAG`, `TAG:` and `BEGIN:EFFECT`/`END:EFFECT` lines starting directives with their inline tokens
+(quoted values kept whole, `//` ending a line), other lines becoming rows of the last directive, and the raw
+`TRACK_TOOL_SCENE_NAME`/`TRACK_TOOL_CREATION_DATE` descriptions. It follows JavaScript's string rules: `trim` and `\s`
+are JavaScript's whitespace (U+FEFF and U+00A0 in, U+0085 out), while tags, identifiers and numbers are ASCII-only,
+as TypeScript's regular expressions have no `u` flag. The `grammar` submodule has the readers the parsers are built
+from (the `Directives` cursor, `real` and `integer` with `Number()`'s rounding and the safe-integer check, `fields`
+with its duplicate and missing-field errors, `records` with lowercased keys in `Map` order and `parent`), public for
+the later slices. The ten vehicle parsers (`parse_engine_database` ... `parse_overlay_database`) read `CARDATA.DAT`,
+`BODYDATA.DAT`, `ENGDATA.DAT`, `GEARDATA.DAT`, `TYREDATA.DAT`, `BRAKDATA.DAT`, `CARSETUP.DAT`, `CTRLDATA.DAT`,
+`MATDATA.DAT` and `OVERDATA.DAT` into typed records with TypeScript's inheritance rules, including the colon-less
+engine tags, the 18-slot torque table with `peak_power_rpm` and `inverse_turbo_mass` (every `Math.fround` kept), the
+tyre tables that fall back to the parent's and the setup file's two fix-ups. Numbers are `f64`s, integers included, so
+`-0` survives as it does in TypeScript. `load_vehicle_databases` takes a closure that reads each
+`DATA/ASCII/CARS/<file>` (nothing touches the filesystem; `decode_database_text` decodes bytes as `TextDecoder` does)
+and wraps errors as `Failed to load <path>` with the cause as their source, and `resolve_car_config` looks a car up
+by JavaScript's `toLowerCase`, resolves its records and walks the body's parents for masses and collision spheres.
+Malformed input is an `Err` carrying TypeScript's exact message (`Line N: ...`, `Missing :TAG`, ...), never a panic.
+The track, camera, race, sound and career databases are the next slices.
 
 ## Corpus tests
 
@@ -164,8 +184,12 @@ surrogates and astral pairs included), and the bits of every line's text, width 
 `layoutText` box sizes, justify values, scales and wrap settings, and parses all 92 `UI/*.UI` scripts, alone and with
 the `COMOBJ.UI`/`STD_OBJS.UI` templates and includes `collectUiTextureRefs` uses, comparing every node field (doubles bit
 for bit), connection, resource, diagnostic and block count, plus 3,000 generated scripts (malformed and huge numbers,
-`-0`, unknown and Unicode-cased tags, unbalanced blocks, invalid UTF-8, include cycles and depth overflows) by digest.
-They need oracles
+`-0`, unknown and Unicode-cased tags, unbalanced blocks, invalid UTF-8, include cycles and depth overflows) by digest,
+and reads the ten vehicle databases, comparing `read_database_text`'s rows and tokens and every record, field, table
+and derived value (doubles bit for bit), resolves all 148 cars and a few unknown or differently cased ids, reads the
+676 other `DATA/**/*.DAT` and `*.TXT` files through the grammar by digest, and parses 3,000 vehicle files with lines
+dropped, duplicated, swapped, retagged, renumbered or cut and quotes, comments, `\r`, Unicode whitespace and byte
+order marks inserted, by digest. They need oracles
 written by the TypeScript engine, and skip themselves without them (outside CI):
 
 ```sh
@@ -179,11 +203,12 @@ npx --prefix engine tsx engine/scripts/rust-oracle-spc.ts > /tmp/rust-oracle-spc
 npx --prefix engine tsx engine/scripts/rust-oracle-fonts.ts > /tmp/rust-oracle-fonts.jsonl
 npx --prefix engine tsx engine/scripts/rust-oracle-text.ts > /tmp/rust-oracle-text.jsonl
 npx --prefix engine tsx engine/scripts/rust-oracle-ui.ts > /tmp/rust-oracle-ui.jsonl
+npx --prefix engine tsx engine/scripts/rust-oracle-db.ts > /tmp/rust-oracle-db.jsonl
 cd rust && FR3_TS_ORACLE=/tmp/rust-oracle.jsonl FR3_TS_DXT_ORACLE=/tmp/rust-oracle-dxt.jsonl \
   FR3_TS_XBX_ORACLE=/tmp/rust-oracle-xbx.jsonl FR3_TS_SCENE_ORACLE=/tmp/rust-oracle-scene.jsonl \
   FR3_TS_PCG_ORACLE=/tmp/rust-oracle-pcg.jsonl FR3_TS_SPC_ORACLE=/tmp/rust-oracle-spc.jsonl \
   FR3_TS_FONTS_ORACLE=/tmp/rust-oracle-fonts.jsonl FR3_TS_TEXT_ORACLE=/tmp/rust-oracle-text.jsonl \
-  FR3_TS_UI_ORACLE=/tmp/rust-oracle-ui.jsonl \
+  FR3_TS_UI_ORACLE=/tmp/rust-oracle-ui.jsonl FR3_TS_DB_ORACLE=/tmp/rust-oracle-db.jsonl \
   cargo test --workspace --release --locked -- --nocapture
 ```
 
