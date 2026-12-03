@@ -143,11 +143,13 @@ empty. No units or meaning are claimed for any brake value.
 import argparse
 from collections import Counter
 from copy import deepcopy
+from fractions import Fraction
 import hashlib
 import json
 import math
 from pathlib import Path
 import re
+import struct
 
 from indigo_evidence import INDIGO_EVIDENCE_SITES, INDIGO_GAPS
 
@@ -556,25 +558,347 @@ BODY_FIELD_STORES = {
 }
 # Store widths in bytes; "name" is the 0x14-byte name OBJECT_3D_SHAPE copies.
 BODY_WIDTHS = {"byte": 1, "dword": 4, "name": 0x14}
-# The body tags the loader dispatches to a handler that builds a list element rather than storing a field: each with
-# its compare, the jump that selects it, the first instruction of its handler, how many times the handler calls each
+# The body tags the loader dispatches to a handler that builds a list element whose layout is not mapped yet: its
+# compare, the jump that selects it, the first instruction of its handler, how many times the handler calls each
 # reader (FLOAT_READER, ENUM_READER, NEXT_TAG_READER), and the record offsets it writes, each after loading the record
-# from BODY_RECORD_SLOT. The element layout is left to the next slice, so only the dispatch, the reader counts and the
-# record writes are byte-checked here. AEROFOIL's handler reads the next five tags itself (its nested :TYPE and four
-# :POSITION lines) without comparing their IDs, so neither reaches the main dispatch.
-BODY_DISPATCH_ONLY = {
-    "MASS": {"id": 0xa8, "compare": "0x0051fab9", "select": "0x0051fabe", "handler": "0x0051fac4",
-             "reads": {"enum": 1, "float": 4}, "first_read": "0x0051faf8",
-             "record_writes": {"0x20": {"field": "mass_list", "record": "0x0051fb4d", "site": "0x0051fb50"},
-                               "0x44": {"field": "mass_accumulator_44", "record": "0x0051fb4d", "site": "0x0051fb59"}}},
-    "COLLISION_SPHERE": {"id": 0x61, "compare": "0x0051fe25", "after_range": "0x0051fe54", "handler": "0x0051fe5a",
-                         "reads": {"float": 4},
-                         "record_writes": {"0x28": {"field": "collision_sphere_list", "record": "0x00520018",
-                                                    "site": "0x0052001b"}}},
-    "AEROFOIL": {"id": 0x3, "compare": "0x0051f9a4", "after_range": "0x0051fb61", "handler": "0x0051fb67",
-                 "reads": {"next_tag": 5, "enum": 1, "float": 12}, "first_read": "0x0051fb9a",
-                 "second_read": "0x0051fba7",
-                 "record_writes": {"0x24": {"field": "aerofoil_list", "record": "0x0051fe1a", "site": "0x0051fe1d"}}},
+# from BODY_RECORD_SLOT. Only the dispatch, the reader counts and the record writes are byte-checked. None is left:
+# AEROFOIL, the last one, is mapped in BODY_AEROFOIL_ELEMENT.
+BODY_DISPATCH_ONLY = {}
+# The body tags whose handlers fill a list element: MASS and COLLISION_SPHERE. Each has BODY_DISPATCH_ONLY's dispatch
+# keys (compare, selecting jump, handler, reader counts, record writes) and its element:
+#  * `element`: the register the handler keeps the element in, its size and its struct in the C header, and its pool.
+#    The handler loads the pool count from `count` (`count_load`), multiplies it by the size (`scale`), adds the base it
+#    loads from `base` (`base_load`, `add`), so the register holds base + count * size, and stores the count plus one
+#    (`increment`, `count_store`). `fill` then zeroes the element's `size` bytes with FILL_MEMORY before any store.
+#  * `enum`: for MASS, the entry count and word table it passes to ENUM_READER, and the reader (BODY_MASS_KINDS).
+#  * `stores`: every element offset the handler writes, with its struct field. `index` is the position, in the line's
+#    values as parse_bodies() keeps them, of the value the store writes: the `read` call reads it and `site` stores it,
+#    from ST0 (fstp) or EAX, or after a spill to a stack slot (`spill`, fstp) and a reload into EAX (`reload`). The
+#    handler reads the values in line order, so the n-th reader call reads the value at index n - 1. A `constant`
+#    store writes `value`.
+#  * `link`: how the element joins the record's list, whose head is at record + `record_offset`, through the element's
+#    `next` field. MASS links it at the `head`: it loads the old head and stores it in the element's next field
+#    (`old_head`, `next_store`), then stores the element at the head (`head_store`), so the list runs in reverse file
+#    order. COLLISION_SPHERE appends it at the `tail`: when the head is 0 (`empty_jump`) it stores the element at the
+#    head (`head_store`); otherwise it walks the next fields to the last element (`walk`) and stores it there
+#    (`tail_store`). Either way it stores 0 in the element's next field afterwards (`clears`), so the list runs in file
+#    order.
+#  * `next_tag`: the jumps back to the tag loop.
+# The value names (first, second, ...) are analyst labels for "the line's n-th number"; no units or meaning are claimed.
+BODY_LIST_ELEMENTS = {
+    "MASS": {
+        "id": 0xa8, "compare": "0x0051fab9", "select": "0x0051fabe", "handler": "0x0051fac4",
+        "reads": {"enum": 1, "float": 4}, "first_read": "0x0051faf8",
+        "record_writes": {"0x20": {"field": "mass_list", "record": "0x0051fb4d", "site": "0x0051fb50"},
+                          "0x44": {"field": "mass_sum", "record": "0x0051fb4d", "site": "0x0051fb59"}},
+        "element": {"register": "ecx", "size": 0x1c, "struct": "Fr3BodyMassElement",
+                    "pool": {"count": "0x005973b4", "base": "0x005973b8", "count_load": "0x0051fac4",
+                             "scale": "0x0051faca", "base_load": "0x0051facd", "increment": "0x0051fad2",
+                             "add": "0x0051fad5", "count_store": "0x0051fad7"},
+                    "fill": {"element": "0x0051fadd", "value": "0x0051fadf", "size": "0x0051fae1",
+                             "call": "0x0051fae6"}},
+        "enum": {"count": "0x0051faeb", "table": "0x0051faf0", "reader": "0x0051faf5"},
+        "stores": {
+            "0x00": {"field": "kind_index", "index": 0, "reader": "enum", "read": "0x0051faf8", "site": "0x0051fafd"},
+            "0x04": {"field": "second", "index": 2, "reader": "float", "read": "0x0051fb0d", "spill": "0x0051fb15",
+                     "reload": "0x0051fb28", "site": "0x0051fb2b"},
+            "0x08": {"field": "third", "index": 3, "reader": "float", "read": "0x0051fb18", "spill": "0x0051fb20",
+                     "reload": "0x0051fb2e", "site": "0x0051fb34"},
+            "0x0c": {"field": "fourth", "index": 4, "reader": "float", "read": "0x0051fb23", "spill": "0x0051fb31",
+                     "reload": "0x0051fb37", "site": "0x0051fb3a"},
+            "0x10": {"field": "cleared_10", "reader": "constant", "value": 0, "site": "0x0051fb40"},
+            "0x14": {"field": "first", "index": 1, "reader": "float", "read": "0x0051fb02", "site": "0x0051fb0a"}},
+        "link": {"at": "head", "record_offset": "0x20", "next": {"offset": "0x18", "field": "next_address"},
+                 "record": "0x0051fb3d", "old_head": "0x0051fb47", "next_store": "0x0051fb4a",
+                 "head_store": "0x0051fb50", "clears": []},
+        "next_tag": ["0x0051fb5c"]},
+    "COLLISION_SPHERE": {
+        "id": 0x61, "compare": "0x0051fe25", "after_range": "0x0051fe54", "handler": "0x0051fe5a",
+        "reads": {"float": 4},
+        "record_writes": {"0x28": {"field": "collision_sphere_list", "record": "0x00520018", "site": "0x0052001b"}},
+        "element": {"register": "esi", "size": 0x18, "struct": "Fr3BodyCollisionSphere",
+                    "pool": {"count": "0x005973bc", "base": "0x005973c0", "count_load": "0x0051fe5a",
+                             "scale": "0x0051fe60", "base_load": "0x0051fe63", "increment": "0x0051fe6a",
+                             "add": "0x0051fe6d", "count_store": "0x0051fe6f"},
+                    "fill": {"element": "0x0051fe75", "value": "0x0051fe68", "size": "0x0051fe77",
+                             "call": "0x0051fe7c"}},
+        "stores": {
+            "0x00": {"field": "first", "index": 0, "reader": "float", "read": "0x0051fe84", "spill": "0x0051fe8c",
+                     "reload": "0x0051fe9f", "site": "0x0051fea2"},
+            "0x04": {"field": "second", "index": 1, "reader": "float", "read": "0x0051fe8f", "spill": "0x0051fe97",
+                     "reload": "0x0051fea4", "site": "0x0051feaa"},
+            "0x08": {"field": "third", "index": 2, "reader": "float", "read": "0x0051fe9a", "spill": "0x0051fea7",
+                     "reload": "0x0051fead", "site": "0x0051feb0"},
+            "0x0c": {"field": "cleared_0c", "reader": "constant", "value": 0, "site": "0x0051feb6"},
+            "0x10": {"field": "fourth", "index": 3, "reader": "float", "read": "0x0051febd", "site": "0x0051fec5"}},
+        "link": {"at": "tail", "record_offset": "0x28", "next": {"offset": "0x14", "field": "next_address"},
+                 "record": "0x0051fec2", "head_load": "0x0051fec8", "empty_test": "0x0051fecb",
+                 "empty_jump": "0x0051fecd",
+                 "walk": {"next_load": "0x0051fed3", "test": "0x0051fed6", "last_jump": "0x0051fed8",
+                          "advance": "0x0051fede", "repeat": "0x0051fee0"},
+                 "tail_store": "0x00520009", "head_record": "0x00520018", "head_store": "0x0052001b",
+                 "clears": ["0x0052000c", "0x0052001e"]},
+        "next_tag": ["0x00520013", "0x00520025"]},
+}
+# The word table MASS passes to the enum reader (0x00593138, 8 entries), as read from fr3.exe: each entry's string and
+# the address the table holds for it. The enum reader returns the index of the first entry equal to the word,
+# ignoring the case of A-Z (ENUM_READER_PATH), and MASS stores that index at element + 0x00. For a word no entry
+# matches it pushes the word with `unlisted`'s message, calls 0x0040a640 and then returns the index it stopped at,
+# which equals the entry count (8); what 0x0040a640 does, and so whether MASS then stores 8, is not established.
+BODY_MASS_KINDS = {
+    "table": "0x00593138",
+    "words": [("INVALID", "0x00551928"), ("BALLAST", "0x005519d0"), ("BODYWORK", "0x005519d8"),
+              ("DRIVER", "0x005519e4"), ("ENGINE", "0x005519ec"), ("FUEL", "0x005519f4"),
+              ("TRANSMISSION", "0x005519fc"), ("WHEEL", "0x00551a0c")],
+    "unlisted": {"message": {"site": "0x0042da39", "va": "0x0054b920", "text": "FILE_ASC: Unrecognised Tag %s"},
+                 "push_word": "0x0042da38", "call": "0x0042da3e", "returns": "0x0042da46"},
+}
+# MASS's running total at record + 0x44: the record-creating branch stores 0 there (BODY_RECORD's `initial`), and each
+# MASS line loads the element's `term` (its first number, at + 0x14), adds record + 0x44 to it and stores the float32
+# sum back. INHERIT_TYPE's copy never writes + 0x44, so the total is the record's own MASS lines' first numbers,
+# accumulated in file order. The field name is an analyst label; no unit or meaning is claimed.
+BODY_MASS_SUM = {"tag": "MASS", "offset": "0x44", "term": "0x14", "record": "0x0051fb4d", "load": "0x0051fb53",
+                 "add": "0x0051fb56", "store": "0x0051fb59"}
+# The enum reader at 0x0042e820 (read_enum_value.asm) and the ASCII enum reader it calls (read_ascii_enum.asm), by
+# address relative to each routine. The enum reader saves ECX, keeps the reader in ECX, reads its type dword, and for
+# type 0 (the body loader's reader, opened with EBX = 0 at `reader_type`) passes it in EAX to the ASCII enum reader
+# with EDX (the table) and EBX (the entry count) untouched, and returns that routine's result. The ASCII enum reader
+# keeps the table and count, skips separators, zeroes a 0x100-byte word buffer and reads characters into it until the
+# delimiter test at 0x0042d040 says one ends the word. It then compares the word with each table entry in turn, from
+# index 0, through 0x005360c0, which jumps to the string compare at 0x00534980 (case-insensitive for A-Z), and
+# returns the index of the first entry that compares equal. An empty word, or one no entry matches, leaves the index
+# at the entry count; for both it pushes the word with BODY_MASS_KINDS's `unlisted` message and returns the count.
+ENUM_READER_PATH = {
+    "reader_type": {"type": "0x0051f967", "call": "0x0051f974", "target": "0x004f8fb0"},
+    "span": (ENUM_READER, 0x0042E87A),
+    "shape": {0x00: "51", 0x02: "89c1", 0x04: "8b00", 0x08: "83f801", 0x0b: "7312", 0x0d: "85c0", 0x0f: "7515",
+              0x11: "89c8", 0x13: "CALL", 0x18: "89c6", 0x1a: "89f0", 0x1d: "59", 0x4a: "59", 0x58: "59"},
+    "ascii": 0x0042D950,
+    "ascii_span": (0x0042D950, 0x0042DA50),
+    "ascii_shape": {0x03: "51", 0x0e: "8955ec", 0x11: "895df0", 0x14: "e857f6ffff", 0x19: "bb00010000",
+                    0x1e: "8d85e8feffff", 0x24: "31d2", 0x26: "e8156d1000", 0x2b: "31f6", 0x38: "31c9",
+                    0x3a: "e82140fdff", 0x3f: "31c0", 0x41: "8a45e8", 0x44: "e8a7f6ffff", 0x49: "85c0", 0x4b: "7432",
+                    0x4d: "85c9", 0x4f: "0f8e6a000000", 0x55: "8b55ec", 0x58: "8d0cb500000000", 0x5f: "8b5df0",
+                    0x62: "01d1", 0x64: "39de", 0x66: "7d5a", 0x68: "8d85e8feffff", 0x6e: "8b11", 0x70: "e8fb861000",
+                    0x75: "85c0", 0x77: "7449", 0x79: "46", 0x7a: "83c104", 0x7d: "ebe5", 0x7f: "41", 0x80: "8a45e8",
+                    0x83: "888429e7feffff", 0x8a: "81f900010000", 0x90: "770d", 0x9d: "eb9b", 0xbf: "8b75f0",
+                    0xc2: "3b75f0", 0xc5: "7d0a", 0xc7: "89f0", 0xce: "59", 0xe2: "8d85e8feffff", 0xe8: "50",
+                    0xe9: "6820b95400", 0xee: "e8fdcbfdff", 0xf6: "89f0", 0xfd: "59"},
+    "compare_jump": {"site": "0x005360c0", "span": (0x005360C0, 0x005360C5), "target": 0x00534980},
+}
+# How the MASS and COLLISION_SPHERE handlers keep their element across the calls they make between filling it and
+# their last store into it. MASS keeps it in ECX: the fill routine, the enum reader and the float reader each save ECX
+# and restore it before every return (`saves`: the push and the pops). COLLISION_SPHERE keeps it in ESI: the fill
+# routine and its body (fill_memory.asm, fill_memory_body.asm) and the float reader (read_float_value.asm) write no
+# ESI in their exports, and for reader type 0 the float reader calls only the ASCII float reader (`type_0`), which
+# saves ESI and restores it before its only return. ELEMENT_KEEPER_EXPORTS names each export.
+ELEMENT_KEEPERS = {
+    "ecx": {"saves": {"fill routine": {"push": "0x00534690", "pops": ["0x005346a6"]},
+                      "enum reader": {"push": "0x0042e820", "pops": ["0x0042e83d", "0x0042e86a", "0x0042e878"]},
+                      "float reader": {"push": "0x0042e684", "pops": ["0x0042e6ac", "0x0042e6df", "0x0042e6f4"]}}},
+    "esi": {"saves": {"ASCII float reader": {"push": "0x0042d436", "pops": ["0x0042d59b"]}},
+            "never_written": ["fill routine", "fill routine body", "float reader"],
+            "type_0": {"routine": "float reader", "type": "0x0042e68d", "compare": "0x0042e692", "above": "0x0042e695",
+                       "test": "0x0042e697", "nonzero": "0x0042e699", "call": "0x0042e69d",
+                       "target": "ASCII float reader", "round": "0x0042e6a2", "returns": "0x0042e6a5"}},
+}
+ELEMENT_KEEPER_EXPORTS = {"fill routine": ("fill_memory.asm", (0x00534690, 0x005346A8)),
+                          "fill routine body": ("fill_memory_body.asm", (0x00537240, 0x005372E3)),
+                          "enum reader": ("read_enum_value.asm", (ENUM_READER, 0x0042E87A)),
+                          "float reader": ("read_float_value.asm", (FLOAT_READER, 0x0042E6F8)),
+                          "ASCII float reader": ("read_ascii_float.asm", (0x0042D430, 0x0042D5B8))}
+
+
+def _aerofoil_position(number, base, next_tag, values, cleared):
+    """One :POSITION line of BODY_AEROFOIL_ELEMENT: its next-tag read and its three values, each (offset, read, spill,
+    reload, store), and the constant 0 stored after them."""
+    stores = {offset: {"field": f"position{number}_{ORDINALS[index]}", "position": number - 1, "index": index,
+                       "reader": "float", "read": read, "spill": spill, "reload": reload, "site": site, "base": base}
+              for index, (offset, read, spill, reload, site) in enumerate(values)}
+    offset, site = cleared
+    stores[offset] = {"field": f"position{number}_cleared", "position": number - 1, "reader": "constant", "value": 0,
+                      "site": site, "base": base}
+    return {"next_tag": next_tag, "stores": stores}
+
+
+ORDINALS = ("first", "second", "third", "fourth")
+# AEROFOIL's handler (0x0051fb67, load_body_database.asm) and the 0x7c-byte element it builds for each block. It keeps
+# BODY_DISPATCH_ONLY's dispatch keys (compare, selecting jump, handler, reader counts, record writes) and:
+#  * `element`: the allocation, which takes no pool: the handler passes EAX = 8 to 0x004f8f80 (`service`, `lookup`),
+#    which only loads the dword at 0x008e3830 + 4 * EAX, and calls the allocator at 0x0040b6e0 with that in EAX, the
+#    size 0x7c in EDX and EBX = 0 (`size`, `third`, `call`). The allocator (allocate_memory.asm) returns the block in
+#    EAX. The handler keeps it in ESI and ECX (`kept`) and zeroes its 0x7c bytes with FILL_MEMORY (EAX = the block,
+#    EDX = 0, EBX = 0x7c) before any store.
+#  * `next_tags`: the five next-tag reads (EDX = 2, the reader in EAX), whose IDs it never compares: the block's
+#    :TYPE and four :POSITION lines.
+#  * `enum`: the :TYPE word's read. EBX = 0xe is loaded before the first next-tag read, which saves and restores EBX
+#    (next_tag.asm), so the enum reader gets 14 entries of the table at 0x00593158 (BODY_AEROFOIL_KINDS) in EDX.
+#  * `stores`: every element offset the handler stores a read value or constant at, with its struct field and the
+#    register it writes through (`base`). ESI holds the element until 0x0051fbf8 and ECX throughout. Each :POSITION
+#    number is read with FLOAT_READER, spilled from ST0 to a stack slot, reloaded into EAX and stored; `position` and
+#    `index` say which line and which number. After each line's numbers it stores 0 (`cleared`).
+#  * `copies`: two runs of four `movsd` (no rep) that copy the first and second :POSITION's four dwords (with the 0)
+#    from `source` to the element offset they are keyed by: `edi` and `esi` are the lea that set the destination and
+#    the source from the element register, and `movsd` the four instructions. The direction flag is not set anywhere
+#    in the handler, so each movsd moves the next dword up.
+#  * `derived`: the offsets written with computed values, by site: + 0x04 twice in the handler (fstp from ST0), and
+#    + 0x08 to + 0x14 inside the helper at 0x0042b950 (cross_product3.asm), which the handler calls with EAX = element
+#    + 8 (`helper_call`). What they hold is not computed here (left to the next slice); BODY_AEROFOIL_HELPERS gives
+#    every helper the handler calls and what each writes.
+#  * `link`: the element joins the record's + 0x24 list at the head: the record's old head goes in the element's next
+#    field at + 0x78, then the element goes at + 0x24, so the loader's list holds the blocks in reverse file order.
+# The field names are analyst labels for "the line's n-th number"; no units or meaning are claimed.
+BODY_AEROFOIL_ELEMENT = {
+    "tag": "AEROFOIL", "id": 0x3, "compare": "0x0051f9a4", "after_range": "0x0051fb61", "handler": "0x0051fb67",
+    "reads": {"next_tag": 5, "enum": 1, "float": 12}, "first_read": "0x0051fb9a", "second_read": "0x0051fba7",
+    "record_writes": {"0x24": {"field": "aerofoil_list", "record": "0x0051fe1a", "site": "0x0051fe1d"}},
+    "element": {"size": 0x7c, "struct": "Fr3BodyAerofoil",
+                "allocation": {"service": "0x0051fb67", "size": "0x0051fb6c", "third": "0x0051fb71",
+                               "lookup": "0x0051fb73", "call": "0x0051fb78"},
+                "kept": {"esi": "0x0051fb82", "ecx": "0x0051fb86"},
+                "fill": {"size": "0x0051fb7d", "value": "0x0051fb84", "call": "0x0051fb88"}},
+    "next_tags": [{"mode": "0x0051fb8d", "reader": "0x0051fb92", "call": "0x0051fb9a"},
+                  {"mode": "0x0051fbac", "reader": "0x0051fbb3", "call": "0x0051fbb6"},
+                  {"mode": "0x0051fbfb", "reader": "0x0051fc00", "call": "0x0051fc07"},
+                  {"mode": "0x0051fc4c", "reader": "0x0051fc51", "call": "0x0051fc58"},
+                  {"mode": "0x0051fc8d", "reader": "0x0051fc95", "call": "0x0051fc9f"}],
+    "enum": {"count": "0x0051fb95", "table": "0x0051fb9f", "reader": "0x0051fba4", "call": "0x0051fba7"},
+    "positions": [
+        _aerofoil_position(1, "esi", 1, [("0x38", "0x0051fbbe", "0x0051fbc6", "0x0051fbd9", "0x0051fbe3"),
+                                         ("0x3c", "0x0051fbc9", "0x0051fbd1", "0x0051fbe6", "0x0051fbec"),
+                                         ("0x40", "0x0051fbd4", "0x0051fbe9", "0x0051fbef", "0x0051fbf2")],
+                           ("0x44", "0x0051fbdc")),
+        _aerofoil_position(2, "ecx", 2, [("0x48", "0x0051fc0f", "0x0051fc17", "0x0051fc2a", "0x0051fc34"),
+                                         ("0x4c", "0x0051fc1a", "0x0051fc22", "0x0051fc37", "0x0051fc3d"),
+                                         ("0x50", "0x0051fc25", "0x0051fc3a", "0x0051fc40", "0x0051fc43")],
+                           ("0x54", "0x0051fc2d")),
+        _aerofoil_position(3, "ecx", 3, [("0x58", "0x0051fc60", "0x0051fc68", "0x0051fc7b", "0x0051fc7e"),
+                                         ("0x5c", "0x0051fc6b", "0x0051fc73", "0x0051fc81", "0x0051fc87"),
+                                         ("0x60", "0x0051fc76", "0x0051fc84", "0x0051fc8a", "0x0051fc92")],
+                           ("0x64", "0x0051fc98")),
+        _aerofoil_position(4, "ecx", 4, [("0x68", "0x0051fca7", "0x0051fcaf", "0x0051fcc5", "0x0051fccf"),
+                                         ("0x6c", "0x0051fcb2", "0x0051fcba", "0x0051fcd2", "0x0051fcd8"),
+                                         ("0x70", "0x0051fcbd", "0x0051fcc2", "0x0051fcdb", "0x0051fce1")],
+                           ("0x74", "0x0051fcc8")),
+    ],
+    "type_store": {"offset": "0x00", "field": "kind_index", "site": "0x0051fbb1", "base": "esi"},
+    "copies": {
+        "0x18": {"source": "0x38", "base": "esi", "edi": "0x0051fbf5", "esi": "0x0051fbf8",
+                 "movsd": ["0x0051fc03", "0x0051fc04", "0x0051fc05", "0x0051fc06"],
+                 "fields": ["position1_copy_first", "position1_copy_second", "position1_copy_third",
+                            "position1_copy_cleared"]},
+        "0x28": {"source": "0x48", "base": "ecx", "edi": "0x0051fc46", "esi": "0x0051fc49",
+                 "movsd": ["0x0051fc54", "0x0051fc55", "0x0051fc56", "0x0051fc57"],
+                 "fields": ["position2_copy_first", "position2_copy_second", "position2_copy_third",
+                            "position2_copy_cleared"]}},
+    "derived": {
+        "0x04": {"field": "derived_04", "where": "body loader", "base": "ecx", "sites": ["0x0051fe08", "0x0051fe11"]},
+        "0x08": {"field": "derived_08", "where": "cross product", "base": "eax", "sites": ["0x0042b95e"]},
+        "0x0c": {"field": "derived_0c", "where": "cross product", "base": "eax", "sites": ["0x0042b96c"]},
+        "0x10": {"field": "derived_10", "where": "cross product", "base": "eax", "sites": ["0x0042b982"]},
+        "0x14": {"field": "derived_14", "where": "cross product", "base": "eax", "sites": ["0x0042b97b"],
+                 "value": 0}},
+    "helper_call": {"element": "0x0051fd42", "call": "0x0051fd45", "disp": 0x08},
+    "link": {"at": "head", "record_offset": "0x24", "next": {"offset": "0x78", "field": "next_address"},
+             "record": "0x0051fe0e", "old_head": "0x0051fe14", "next_store": "0x0051fe17", "head_store": "0x0051fe1d"},
+    "next_tag": ["0x0051fe20"],
+}
+# The routines the AEROFOIL handler calls besides the readers and the fill, by analyst label: the export (span) each
+# lies in, each call site, and what each writes in memory. `allocator lookup` (0x004f8f80, the first instruction of
+# open_database_file.asm) only loads EAX. The allocator saves ECX, ESI and EDI, fills the block it gets from 0x00401190
+# with 0xdd (`fill`: EDX = 0xdd, EBX = the size it got in EDX, kept in ESI) and returns it in EAX; its other writes are
+# to its own stack and to absolute counters, none through the block. `normalize` (normalize_vector3.asm) saves ECX,
+# sets ECX = EAX and writes [ECX], [ECX + 4] and [ECX + 8] only; the handler calls it with EAX and EDX at a stack
+# vector. `length` (vector3_length.asm) writes no memory but its frame and returns in ST0. `cross product`
+# (cross_product3.asm) writes [EAX] to [EAX + 0xc] only (`writes`, by offset) and changes no register but through
+# the x87 stack. None of them writes ECX, where the handler keeps the element.
+BODY_AEROFOIL_HELPERS = {
+    "allocator lookup": {"file": "open_database_file.asm", "span": (0x004F8F80, 0x004F8F88),
+                         "calls": ["0x0051fb73"], "shape": {0x00: "8b048530388e00", 0x07: "c3"}},
+    "allocator": {"file": "allocate_memory.asm", "span": (0x0040B6E0, 0x0040B794), "calls": ["0x0051fb78"],
+                  "saves": {"push_ecx": "0x0040b6e3", "push_esi": "0x0040b6e4", "push_edi": "0x0040b6e5",
+                            "pops": {"edi": ["0x0040b77f", "0x0040b78f"], "esi": ["0x0040b780", "0x0040b790"],
+                                     "ecx": ["0x0040b781", "0x0040b791"]}},
+                  "size_in_esi": "0x0040b6e9", "block": {"call": "0x0040b6f4", "kept": "0x0040b6f9"},
+                  "fill": {"value": "0x0040b747", "size": "0x0040b74d", "block": "0x0040b754", "call": "0x0040b756"},
+                  "returns": ["0x0040b77a", "0x0040b78a"]},
+    "normalize": {"file": "normalize_vector3.asm", "span": (0x0042B690, 0x0042B6CF),
+                  "calls": ["0x0051fd08", "0x0051fd3a"],
+                  "arguments": {"0x0051fd08": {"eax": "0x0051fd02", "edx": "0x0051fcf6"},
+                                "0x0051fd3a": {"eax": "0x0051fd34", "edx": "0x0051fd28"}},
+                  "saves": {"push_ecx": "0x0042b690", "pops": {"ecx": ["0x0042b6cd"]}},
+                  "destination": "0x0042b697", "writes": {"0x00": "0x0042b6ba", "0x04": "0x0042b6c1",
+                                                          "0x08": "0x0042b6c7"}},
+    "length": {"file": "vector3_length.asm", "span": (0x0042B830, 0x0042B853), "calls": ["0x0051fd76", "0x0051fdaa"],
+               "writes": {}, "returns": "0x0042b852"},
+    "cross product": {"file": "cross_product3.asm", "span": (0x0042B950, 0x0042B986), "calls": ["0x0051fd45"],
+                      "writes": {"0x00": "0x0042b95e", "0x04": "0x0042b96c", "0x08": "0x0042b982",
+                                 "0x0c": "0x0042b97b"}, "returns": "0x0042b985"},
+}
+# How the AEROFOIL handler's registers survive its calls, beyond ELEMENT_KEEPERS (the fill, enum and float readers
+# keep ECX; the fill, its body and the float reader keep ESI): the next-tag dispatcher saves EBX (so the enum reader
+# still gets the 0xe the handler loads before it), ECX and ESI, and the enum reader saves ESI, each with a push and a
+# pop before every return. The allocator's saves are in BODY_AEROFOIL_HELPERS.
+BODY_AEROFOIL_KEEPERS = {
+    "next-tag dispatcher": {"file": "next_tag.asm", "span": (NEXT_TAG_READER, 0x0042E5A0),
+                            "saves": {"ebx": {"push": "0x0042e530", "pops": ["0x0042e552", "0x0042e580", "0x0042e58f"]},
+                                      "ecx": {"push": "0x0042e531", "pops": ["0x0042e551", "0x0042e57f", "0x0042e58e"]},
+                                      "esi": {"push": "0x0042e532", "pops": ["0x0042e550", "0x0042e57e", "0x0042e58d"]}}},
+    "enum reader": {"file": "read_enum_value.asm", "span": (ENUM_READER, 0x0042E87A),
+                    "saves": {"esi": {"push": "0x0042e821", "pops": ["0x0042e83c", "0x0042e869", "0x0042e877"]}}},
+}
+# The float32 the handler multiplies by twice while computing + 0x04 (`fld` at 0x0051fdc1, `fmul` at 0x0051fe00),
+# as read from fr3.exe. No meaning is claimed for it.
+BODY_AEROFOIL_FLOAT_CONSTANT = {"va": "0x00581714", "bytes": "0000003f", "value": 0.5,
+                                "sites": {"0x0051fdc1": "d90514175800", "0x0051fe00": "d80d14175800"}}
+# The word table AEROFOIL's :TYPE passes to the enum reader (0x00593158, 14 entries, the count in EBX), as read from
+# fr3.exe: each entry's string and the address the table holds for it. Entry 0 shares BODY_MASS_KINDS's "INVALID".
+# The enum reader returns the index of the first entry equal to the word, ignoring the case of A-Z, and the handler
+# stores it at element + 0x00. For a word no entry matches the ASCII enum reader pushes it with BODY_MASS_KINDS's
+# `unlisted` message, calls 0x0040a640 and then returns the entry count, 14; whether 0x0040a640 returns, and so
+# whether 14 is stored, is not established. The words are names in the executable; no meaning is claimed for them.
+BODY_AEROFOIL_KINDS = {
+    "table": "0x00593158", "count": 0xe,
+    "words": [("INVALID", "0x00551928"), ("FRONT_SPOILER", "0x00551a14"), ("FRONT_GRILL", "0x00551a24"),
+              ("BONNET", "0x00551a30"), ("FRONT_SCREEN", "0x00551a38"), ("ROOF", "0x00551a48"),
+              ("REAR_SCREEN", "0x00551a50"), ("BOOT_SPOILER", "0x00551a5c"), ("REAR_SPOILER", "0x00551a6c"),
+              ("BACK", "0x00551a7c"), ("FLOOR_PAN", "0x00551a84"), ("GROUND_EFFECT_SPOILER", "0x00551a90"),
+              ("LEFT_SIDE", "0x00551aa8"), ("RIGHT_SIDE", "0x00551ab4")],
+}
+# INHERIT_TYPE's copy of the parent's + 0x24 list (copy_body_record.asm), extending BODY_COPY["list"]. Only when the
+# record's + 0x24 is 0 (`test`, `skip`) and the parent's is not (`parent`, `parent_list` into ESI, `parent_empty`), it
+# walks the parent's list from its head. For each element it allocates a 0x7c-byte element as the handler does
+# (`allocation`; EBX = EDI, which is 0 from `zero` and which the allocator and the fill keep) and fills it with EDX =
+# EDI = 0 (`fill`), keeps it in ECX, and copies (`moves`, keyed by the new element's offset): a dword load from the
+# parent element's `source` and a store, through EDX (EAX for + 0x00), or for + 0x38 an fld and fstp of the float32.
+# + 0x18 to + 0x24 and + 0x28 to + 0x34 are copied from the parent element's + 0x38 to + 0x44 and + 0x48 to + 0x54,
+# the dwords the handler's movsd runs copy there. It then links the copy at the head (`link`: the record kept at
+# [ebp - 0x18] is in EAX from `record`, its old head goes in the copy's + 0x78, the copy at + 0x24) and moves to the
+# parent element's next (`walk`). So the copied list runs in the reverse of the parent's list order.
+BODY_AEROFOIL_COPY = {
+    "test": "0x005200a0", "skip": "0x005200a4", "parent": "0x005200aa", "parent_list": "0x005200ad",
+    "parent_test": "0x005200b0", "parent_empty": "0x005200b2", "zero": "0x005200b8",
+    "allocation": {"service": "0x005200ba", "size": "0x005200bf", "third": "0x005200c4", "lookup": "0x005200c6",
+                   "call": "0x005200cb"},
+    "fill": {"size": "0x005200d0", "value": "0x005200d5", "element": "0x005200d7", "call": "0x005200d9"},
+    "record": "0x005200e5",
+    "moves": {"0x00": {"source": "0x00", "load": "0x005200de", "store": "0x005200e0", "register": "eax"},
+              "0x38": {"source": "0x38", "load": "0x005200e2", "store": "0x005200e8", "register": "st0"},
+              **{f"0x{offset:02x}": {"source": f"0x{source:02x}", "load": f"0x{load:08x}", "store": f"0x{load + 3:08x}",
+                                     "register": "edx"}
+                 for offset, source, load in (
+                     (0x3c, 0x3c, 0x005200eb), (0x40, 0x40, 0x005200f1), (0x44, 0x44, 0x005200f7),
+                     (0x18, 0x38, 0x005200fd), (0x1c, 0x3c, 0x00520103), (0x20, 0x40, 0x00520109),
+                     (0x24, 0x44, 0x0052010f), (0x48, 0x48, 0x00520115), (0x4c, 0x4c, 0x0052011b),
+                     (0x50, 0x50, 0x00520121), (0x54, 0x54, 0x00520127), (0x28, 0x48, 0x0052012d),
+                     (0x2c, 0x4c, 0x00520133), (0x30, 0x50, 0x00520139), (0x34, 0x54, 0x0052013f),
+                     (0x68, 0x68, 0x00520145), (0x6c, 0x6c, 0x0052014b), (0x70, 0x70, 0x00520151),
+                     (0x74, 0x74, 0x00520157), (0x58, 0x58, 0x0052015d), (0x5c, 0x5c, 0x00520163),
+                     (0x60, 0x60, 0x00520169), (0x64, 0x64, 0x0052016f), (0x08, 0x08, 0x00520175),
+                     (0x0c, 0x0c, 0x0052017b), (0x10, 0x10, 0x00520181), (0x14, 0x14, 0x00520187),
+                     (0x04, 0x04, 0x0052018d))}},
+    "link": {"old_head": "0x00520193", "next_store": "0x00520196", "record": "0x00520199", "head_store": "0x0052019c"},
+    "walk": {"next": "0x0052019f", "test": "0x005201a2", "repeat": "0x005201a4"},
 }
 # The block AEROFOIL opens in BODYDATA.DAT, in the order its handler reads it: one :TYPE word (the enum read after the
 # first next-tag read) and four :POSITION lines of three numbers each (a next-tag read and three float reads apiece).
@@ -596,7 +920,7 @@ BODY_RECORD = {
     "allocate": "0x0051ff6c", "node_in_ecx": "0x0051ff79", "link": "0x0051ff7b", "payload_in_ecx": "0x0051ff85",
     "kept": "0x0051ff8b",
     "name": {"size": "0x0051ff80", "destination": "0x0051ff8e", "call": "0x0051ff91"},
-    "initial": {"0x44": {"field": "mass_accumulator_44", "width": 4, "sites": ["0x0051ff99"]},
+    "initial": {"0x44": {"field": "mass_sum", "width": 4, "sites": ["0x0051ff99"]},
                 "0x48": {"field": "initial_48", "width": 4, "sites": ["0x0051ffac"]},
                 "0x70": {"field": "flags_70", "width": 4,
                          "sites": ["0x0051ffa3", "0x0051ffb6", "0x0051ffbe", "0x0051ffc6", "0x0051ffd5"]}},
@@ -710,6 +1034,11 @@ STRING_COPY_SHAPE = {0x02: "89de", 0x04: "89c7", 0x07: "8a06", 0x09: "8807", 0x0
 # MODEL_CD_FACTOR or MODEL_DOWNFORCE_FACTOR before its INHERIT_TYPE, so the copy never warns, and only POWERSTROKE
 # declares a copied field (DIMENSIONS) before it, which the copy overwrites. It uses these tags.
 BODY_DEMO_COUNTS = {"records": 72, "inheritances": 50, "aerofoils": 12}
+# The demo's MASS and COLLISION_SPHERE lines over all records; every MASS word is in BODY_MASS_KINDS.
+BODY_DEMO_LIST_COUNTS = {"MASS": 1330, "COLLISION_SPHERE": 336}
+# The demo's AEROFOIL :TYPE words, every one in BODY_AEROFOIL_KINDS, and how many bodies end up with each provenance.
+BODY_DEMO_AEROFOIL_WORDS = {"FRONT_SPOILER": 6, "REAR_SPOILER": 6}
+BODY_DEMO_AEROFOIL_PROVENANCE = {"copied": 50, "none": 16, "own": 6}
 BODY_DEMO_WARNINGS = []
 BODY_DEMO_OVERWRITTEN = [("POWERSTROKE", "DIMENSIONS")]
 BODY_DEMO_TAGS = frozenset({"GENERIC_BODY_FLAG", "OPEN_TOP", "OBJECT_3D_SHAPE", "MODEL_CD_FACTOR",
@@ -1594,8 +1923,9 @@ def engine_evidence_problems(evidence, tag_ids, stores=None, copy=None):
     return problems
 
 
-LAYOUT_MEMBER = re.compile(r"\b(char|uint8_t|uint32_t|float) (\w+)(?:\[(\d+)\])?;")
-LAYOUT_SIZES = {"char": 1, "uint8_t": 1, "uint32_t": 4, "float": 4}
+# Fr3BodyAerofoilAddress is the header's uint32_t for the address of an Fr3BodyAerofoil in the demo's 32-bit memory.
+LAYOUT_MEMBER = re.compile(r"\b(char|uint8_t|uint32_t|float|Fr3BodyAerofoilAddress) (\w+)(?:\[(\d+)\])?;")
+LAYOUT_SIZES = {"char": 1, "uint8_t": 1, "uint32_t": 4, "float": 4, "Fr3BodyAerofoilAddress": 4}
 
 
 def struct_layout(header, name):
@@ -2154,6 +2484,18 @@ def unmapped_brake_tags(stores=None):
     return sorted(BRAKE_TAGS - set(stores)), sorted(set(stores) - BRAKE_TAGS)
 
 
+def body_dispatched(dispatch_only=None, lists=None, aerofoil=None):
+    """{tag: dispatch map} for every body tag whose handler builds a list element: BODY_DISPATCH_ONLY's,
+    BODY_LIST_ELEMENTS's and BODY_AEROFOIL_ELEMENT's, each with the dispatch keys (compare, selecting jump, handler,
+    reader counts, record writes) the dispatch checks read."""
+    lists = BODY_LIST_ELEMENTS if lists is None else lists
+    aerofoil = BODY_AEROFOIL_ELEMENT if aerofoil is None else aerofoil
+    dispatched = {**(BODY_DISPATCH_ONLY if dispatch_only is None else dispatch_only), **lists}
+    if aerofoil:
+        dispatched[aerofoil["tag"]] = aerofoil
+    return dispatched
+
+
 def body_value_count(entry):
     """How many values a BODY_FIELD_STORES tag's handler reads: one per store with a reader call."""
     return sum(1 for store in entry["offsets"].values() if "read" in store)
@@ -2172,28 +2514,32 @@ def bumper_values(tokens, line):
     return numbers
 
 
-def parse_bodies(text, known_tags, stores=None, dispatch_only=None):
+def parse_bodies(text, known_tags, stores=None, dispatch_only=None, lists=None, aerofoil=None):
     """Return BODYDATA.DAT's records in file order.
 
     The grammar is parse()'s for :TYPE records, comments, :INHERIT_TYPE and :END, with these differences:
       * Every tag but :TYPE, :INHERIT_TYPE and :END must be one the body loader dispatches: a BODY_FIELD_STORES tag,
-        kept once per record in `fields`, or a BODY_DISPATCH_ONLY tag. A registered tag that reaches the loader's
+        kept once per record in `fields`, a BODY_LIST_ELEMENTS tag or a BODY_DISPATCH_ONLY tag. A registered tag that
+        reaches the loader's
         default branch (`:POSITION` outside a block, say) is refused rather than dropped.
       * A BODY_FIELD_STORES tag needs exactly as many values as its handler reads (body_value_count()): numbers, or
         one name of letters, digits and underscores that fits the 0x14-byte read for OBJECT_3D_SHAPE. BUMPER_HEIGHT's
         first value may end in a comma (`0.42, 0.42`); its tokens are also kept as `written`. A second declaration
         of one in the same record is refused.
-      * MASS and COLLISION_SPHERE may repeat. Each line is kept, in file order, in the record's `repeated` lists: MASS
-        as one word and four numbers, COLLISION_SPHERE as four numbers, as many as their handlers read. The MASS word
-        is kept as written; nothing here resolves it.
-      * :AEROFOIL takes no values and opens a block that must hold exactly AEROFOIL_BLOCK: an indented `:TYPE <WORD>`
-        and four `:POSITION` lines of three numbers. That :TYPE does not start a record. Each block is kept in
-        `aerofoils` as its line and its declarations. A block cut short by another tag, :END or the end of the file
-        is refused.
+      * The BODY_LIST_ELEMENTS tags, MASS and COLLISION_SPHERE, may repeat. Each line is kept, in file order, in the
+        record's `repeated` lists: MASS as one word and four numbers, COLLISION_SPHERE as four numbers, as many as
+        their handlers read, with the tokens as `written`. The MASS word is kept as written;
+        resolve_body_lists() resolves it.
+      * :AEROFOIL (BODY_AEROFOIL_ELEMENT's tag) takes no values and opens a block that must hold exactly
+        AEROFOIL_BLOCK: an indented `:TYPE <WORD>` and four `:POSITION` lines of three numbers, whose tokens are also
+        kept as `written`. That :TYPE does not start a record. Each block is kept in `aerofoils` as its line and its
+        declarations. A block cut short by another tag, :END or the end of the file is refused.
       * A line that does not start with a tag is refused.
     """
     stores = BODY_FIELD_STORES if stores is None else stores
     dispatch_only = BODY_DISPATCH_ONLY if dispatch_only is None else dispatch_only
+    lists = BODY_LIST_ELEMENTS if lists is None else lists
+    aerofoil = BODY_AEROFOIL_ELEMENT if aerofoil is None else aerofoil
     records, names = [], set()
     record = block = ended = None
     last = 0
@@ -2220,7 +2566,10 @@ def parse_bodies(text, known_tags, stores=None, dispatch_only=None):
                 parsed = [number(token, line) for token in values]
                 if len(parsed) != count:
                     raise TextDatabaseError(line, f":{tag} in an :AEROFOIL block needs exactly {count} numbers")
-            block["declarations"].append({"tag": tag, "line": line, "values": parsed})
+            declaration = {"tag": tag, "line": line, "values": parsed}
+            if kind == "numbers":
+                declaration["written"] = list(values)
+            block["declarations"].append(declaration)
             if len(block["declarations"]) == len(AEROFOIL_BLOCK):
                 block = None
             continue
@@ -2235,7 +2584,7 @@ def parse_bodies(text, known_tags, stores=None, dispatch_only=None):
             if name in names:
                 raise TextDatabaseError(line, f"duplicate record name {name!r}")
             record = {"type": name, "line": line, "fields": {},
-                      "repeated": {tag: [] for tag in sorted(dispatch_only) if tag != "AEROFOIL"}, "aerofoils": []}
+                      "repeated": {tag: [] for tag in sorted(lists)}, "aerofoils": []}
             records.append(record)
             names.add(name)
             continue
@@ -2248,19 +2597,21 @@ def parse_bodies(text, known_tags, stores=None, dispatch_only=None):
             raise TextDatabaseError(line, "content before the first :TYPE")
         if tag not in known_tags:
             raise TextDatabaseError(line, f"unknown tag {tag!r}")
-        if tag == "AEROFOIL" and "AEROFOIL" in dispatch_only:
+        if tag == aerofoil.get("tag"):
             if values:
                 raise TextDatabaseError(line, ":AEROFOIL takes no inline values")
             block = {"line": line, "declarations": []}
             record["aerofoils"].append(block)
             continue
-        if tag in dispatch_only:
-            words, numbers = body_dispatch_counts(dispatch_only[tag])
+        if tag in lists or tag in dispatch_only:
+            words, numbers = body_dispatch_counts((lists if tag in lists else dispatch_only)[tag])
             if (len(values) != words + numbers or not all(WORD.match(token) for token in values[:words])):
                 raise TextDatabaseError(line, f":{tag} needs {words} word{'s' if words != 1 else ''} and {numbers} "
                                               f"numbers, as the body loader reads them")
             parsed = values[:words] + [number(token, line) for token in values[words:]]
-            record["repeated"][tag].append({"line": line, "values": parsed})
+            if tag not in lists:
+                raise TextDatabaseError(line, f":{tag} has no list in BODY_LIST_ELEMENTS to keep it in")
+            record["repeated"][tag].append({"line": line, "values": parsed, "written": list(values)})
             continue
         if tag != "INHERIT_TYPE" and tag not in stores:
             raise TextDatabaseError(line, f":{tag} is not a tag the body loader dispatches")
@@ -2370,7 +2721,8 @@ def effective_body_fields(records, stores=None, copy=None):
     MODEL_DOWNFORCE_FACTOR the record declared above 0.0 before the INHERIT_TYPE line makes the copy call its
     "Possibly overwriting" warning: each is listed under `warnings`. A DIMENSIONS value whose declaration is all
     zeros carries `recomputed_by`, the routine that rewrites it from the record's COLLISION_SPHERE list. The list tags
-    (BODY_LIST_TAGS) are listed under `unresolved`: how they combine with a parent's is left to the next slice.
+    (BODY_LIST_TAGS) whose elements are not mapped (neither BODY_LIST_ELEMENTS nor BODY_AEROFOIL_ELEMENT) are listed
+    under `unresolved`: none is left. resolve_body_lists() gives the mapped ones.
     """
     stores = BODY_FIELD_STORES if stores is None else stores
     copy = BODY_COPY if copy is None else copy
@@ -2415,7 +2767,9 @@ def effective_body_fields(records, stores=None, copy=None):
         entries[name] = {"inherit_type": {"line": inherit["line"], "parent": inherit["values"][0]},
                          "fields": {tag: body_field(tag, current.get(tag), chain, stores) for tag in stores},
                          "overwritten": sorted(overwritten, key=lambda item: item["line"]),
-                         "kept": kept, "warnings": warnings, "unresolved": list(BODY_LIST_TAGS)}
+                         "kept": kept, "warnings": warnings,
+                         "unresolved": [tag for tag in BODY_LIST_TAGS
+                                        if tag not in BODY_LIST_ELEMENTS and tag != BODY_AEROFOIL_ELEMENT["tag"]]}
     return entries
 
 
@@ -2628,7 +2982,8 @@ def body_store_problems(checks, tag, entry, next_tag):
         checks.call(f"{tag} zero test call", zero["call"], BODY_DIMENSIONS_ROUTINE)
 
 
-def body_evidence_problems(evidence, tag_ids, stores=None, dispatch_only=None, record=None, dispatch=None, copy=None):
+def body_evidence_problems(evidence, tag_ids, stores=None, dispatch_only=None, record=None, dispatch=None, copy=None,
+                           lists=None, aerofoil=None):
     """List every way the body maps lack matching byte-checked sites in field-evidence.json.
 
     tag_ids maps tag names to analysis/tags.json registry IDs. Every cited site must be byte-checked inside the routine
@@ -2643,8 +2998,9 @@ def body_evidence_problems(evidence, tag_ids, stores=None, dispatch_only=None, r
         and for each offset its record load from BODY_RECORD_SLOT, its reader call and a store of that reader's value
         at [record register + offset], in order; a record loaded before the read must be in EDX, which both readers
         keep (READERS_KEEP_EDX); DIMENSIONS's zero test and helper call;
-      * each BODY_DISPATCH_ONLY tag: its compare, its selecting jump (a jg or jne whose claim names it), its listed
-        reader calls and each record write after a record load;
+      * each BODY_DISPATCH_ONLY and BODY_LIST_ELEMENTS tag: its compare, its selecting jump (a jg or jne whose claim
+        names it), its listed reader calls and each record write after a record load (body_list_evidence_problems()
+        checks the list elements themselves);
       * INHERIT_TYPE: its compare and jg, the parent name read and lookup, the parent kept in ECX and passed in EDX,
         the record passed in EAX, the copy call, the parent stored at record + 0x18 and the jump back; the lookup's
         BODY_LOOKUP_SHAPE;
@@ -2654,7 +3010,8 @@ def body_evidence_problems(evidence, tag_ids, stores=None, dispatch_only=None, r
     Every byte-checked store through a register other than EBP or ESP in the loader must be mapped.
     """
     stores = BODY_FIELD_STORES if stores is None else stores
-    dispatch_only = BODY_DISPATCH_ONLY if dispatch_only is None else dispatch_only
+    lists = BODY_LIST_ELEMENTS if lists is None else lists
+    dispatch_only = body_dispatched(dispatch_only, lists, aerofoil)
     record = BODY_RECORD if record is None else record
     dispatch = BODY_DISPATCH if dispatch is None else dispatch
     copy = BODY_COPY if copy is None else copy
@@ -2793,7 +3150,7 @@ def body_evidence_problems(evidence, tag_ids, stores=None, dispatch_only=None, r
     if va_int(BODY_LOOKUP["database"]) != database:
         problems.append("BODY_LOOKUP's database is not the one the body loader keeps")
 
-    body_copy_problems(checks, copy, stores)
+    body_copy_problems(checks, copy, stores, BODY_AEROFOIL_COPY if aerofoil != {} else None)
 
     where = "dimensions helper"
     checks.exact("Dimensions helper record in EBX", helper["record_in_ebx"], "89c3", where)
@@ -2820,6 +3177,8 @@ def body_evidence_problems(evidence, tag_ids, stores=None, dispatch_only=None, r
     mapped |= {va_int(va) for initial in record["initial"].values() for va in initial["sites"]}
     mapped |= {va_int(parent["site"]), va_int(record["kept"]), va_int(record["reader"])}
     mapped |= {va_int(write["site"]) for entry in dispatch_only.values() for write in entry["record_writes"].values()}
+    mapped |= {va_int(va) for va in body_list_element_writes(lists)}
+    mapped |= set(body_aerofoil_loader_writes(aerofoil)) if aerofoil != {} else set()
     for va, raw in sorted(checks.by_va.items()):
         decoded = body_operand(raw)
         if (BODY_LOADER_SPAN[0] <= va < BODY_LOADER_SPAN[1] and decoded and decoded["kind"] == "store"
@@ -2828,11 +3187,12 @@ def body_evidence_problems(evidence, tag_ids, stores=None, dispatch_only=None, r
     return problems
 
 
-def body_copy_problems(checks, copy, stores):
+def body_copy_problems(checks, copy, stores, aerofoil_copy=None):
     """Check BODY_COPY's sites in the copy span: saves, kept arguments, `list`, `moves`, `block`, `factors` and `shape`,
-    each parent or record load from its stack slot; that the copy stores nothing else; and that the bytes it writes
-    are the bytes the copied tags store plus BODY_COPIED_ONLY and BODY_RECORD's + 0x70, past the name and inside the
-    record."""
+    each parent or record load from its stack slot; that the copy stores nothing else but aerofoil_copy's stores into
+    the elements it copies (BODY_AEROFOIL_COPY, which body_aerofoil_evidence_problems() checks); and that the bytes it
+    writes are the bytes the copied tags store plus BODY_COPIED_ONLY and BODY_RECORD's + 0x70, past the name and inside
+    the record."""
     problems, where = checks.problems, "body copy"
     for key, expected in (("push_ebx", "53"), ("push_ecx", "51"), ("push_esi", "56"), ("push_edi", "57")):
         checks.exact(f"Body copy {key.replace('_', ' ')}", copy["saves"][key], expected, where)
@@ -2856,6 +3216,9 @@ def body_copy_problems(checks, copy, stores):
     checks.operand("Body copy list store", listed["store"], {"kind": "store", "width": "dword", "base": "eax",
                                                              "disp": disp, "register": "ecx"}, where)
     writes.add(va_int(listed["store"]))
+    if aerofoil_copy:
+        writes |= {va_int(move["store"]) for move in aerofoil_copy["moves"].values()}
+        writes.add(va_int(aerofoil_copy["link"]["next_store"]))
     for offset, move in copy["moves"].items():
         label, disp = f"Body copy + {offset}", int(offset, 16)
         parent, record = load(f"{label} parent", move["parent"], "copy parent"), load(f"{label} record", move["record"],
@@ -2967,10 +3330,11 @@ def body_copy_problems(checks, copy, stores):
         problems.append("the copy writes the name or past the record: " + byte_ranges(outside))
 
 
-# Any write to memory through a register: [reg] or [reg +/- n], including string moves through es:[edi].
+# Any write to memory through a register: [reg] or [reg +/- n], including string moves through es:[edi]. Capstone
+# writes a displacement below 10 in decimal.
 BODY_WRITE = re.compile(r"(?:rep\w* )?(?:mov|movs[bwd]|stos[bwd]|fstp?|fistp?|fbstp|inc|dec|add|sub|and|or|xor|neg|not|"
                         r"shl|shr) (byte|word|dword|qword) ptr (?:es:)?\[(eax|ebx|ecx|edx|esi|edi|ebp|esp)"
-                        r"(?: ([+-]) (0x[0-9a-f]+))?\](?:, .*)?")
+                        r"(?: ([+-]) (0x[0-9a-f]+|[0-9]))?\](?:, .*)?")
 REGISTER_WRITE = re.compile(r"(?:mov|lea|add|sub|xor|or|and|imul|inc|dec|pop|shr|shl|not|neg|movzx|movsx|xchg) "
                             r"(e[a-d]x|e[sd]i|e[bs]p|[a-d][lh])(?:,|\Z)")
 
@@ -2981,7 +3345,7 @@ def body_writes(lines, reached):
     for va, text in lines:
         match = BODY_WRITE.fullmatch(text) if va in reached else None
         if match and match[2] not in ("ebp", "esp"):
-            writes[va] = (match[1], match[2], int(match[4], 16) * (-1 if match[3] == "-" else 1) if match[4] else 0)
+            writes[va] = (match[1], match[2], int(match[4], 0) * (-1 if match[3] == "-" else 1) if match[4] else 0)
     return writes
 
 
@@ -3028,21 +3392,23 @@ def load_body_helper_lines(path=REPO_ROOT / "analysis/selected/derive_body_dimen
 
 
 def body_dispatch_problems(lines, tag_ids, stores=None, dispatch_only=None, record=None, dispatch=None, copy=None,
-                           helper_lines=None):
+                           helper_lines=None, lists=None, aerofoil=None):
     """List every way the body loader's committed disassembly disagrees with the body maps.
 
     Follows the compare tree from BODY_DISPATCH's head for every registry ID in tag_ids and for the record-creating and
     closing IDs. A BODY_FIELD_STORES tag must reach a handler whose last compare is its own, whose reader calls are
     exactly its mapped reads, and whose writes are exactly its mapped stores, each through a register that holds the
     record (holds_record()); OBJECT_3D_SHAPE writes only through the string copy call. A BODY_DISPATCH_ONLY tag must
-    reach its handler, call each reader as often as mapped and write the record exactly at its record_writes.
+    reach its handler, call each reader as often as mapped and write the record exactly at its record_writes; so must a
+    BODY_LIST_ELEMENTS tag, whose element writes body_list_dispatch_problems() checks.
     INHERIT_TYPE must call the copy and write only the parent store; the record-creating branch only `initial`;
     every other registry ID must reach the default branch. Every write through a register in the loader must be a
     mapped site or lie in a BODY_DISPATCH_ONLY handler. In the DIMENSIONS helper (helper_lines, by default the
     committed export), EBX is set only to the record, and every write through a register is one of its stores.
     """
     stores = BODY_FIELD_STORES if stores is None else stores
-    dispatch_only = BODY_DISPATCH_ONLY if dispatch_only is None else dispatch_only
+    lists = BODY_LIST_ELEMENTS if lists is None else lists
+    dispatch_only = body_dispatched(dispatch_only, lists, aerofoil)
     record = BODY_RECORD if record is None else record
     dispatch = BODY_DISPATCH if dispatch is None else dispatch
     copy = BODY_COPY if copy is None else copy
@@ -3145,12 +3511,13 @@ def body_dispatch_problems(lines, tag_ids, stores=None, dispatch_only=None, reco
     return problems
 
 
-def body_layout_problems(header, stores=None, dispatch_only=None, record=None, copy=None):
+def body_layout_problems(header, stores=None, dispatch_only=None, record=None, copy=None, lists=None, aerofoil=None):
     """List every mapped body offset that disagrees with Fr3BodyRecord in recovered/fr3_database_layouts.h: each
     stored field, the name at + 0x01, the INHERIT_TYPE parent at + 0x18, BODY_COPIED_ONLY, the dispatch-only record
     writes and the record-creating branch's `initial` fields."""
     stores = BODY_FIELD_STORES if stores is None else stores
-    dispatch_only = BODY_DISPATCH_ONLY if dispatch_only is None else dispatch_only
+    lists = BODY_LIST_ELEMENTS if lists is None else lists
+    dispatch_only = body_dispatched(dispatch_only, lists, aerofoil)
     record = BODY_RECORD if record is None else record
     copy = BODY_COPY if copy is None else copy
     expected = [(f"{tag} + {offset}", offset, store["field"], BODY_WIDTHS[store["width"]])
@@ -3166,11 +3533,10 @@ def body_layout_problems(header, stores=None, dispatch_only=None, record=None, c
     return layout_problems(header, "Fr3BodyRecord", BODY_RECORD_SIZE, list(dict.fromkeys(expected)))
 
 
-def unmapped_body_tags(records, stores=None, dispatch_only=None):
+def unmapped_body_tags(records, stores=None, dispatch_only=None, lists=None, aerofoil=None):
     """Return {tag: (record, line)} for each tag the records use that is neither mapped nor structural."""
     stores = BODY_FIELD_STORES if stores is None else stores
-    dispatch_only = BODY_DISPATCH_ONLY if dispatch_only is None else dispatch_only
-    known = set(stores) | set(dispatch_only) | BODY_STRUCTURAL_TAGS
+    known = set(stores) | set(body_dispatched(dispatch_only, lists, aerofoil)) | BODY_STRUCTURAL_TAGS
     unmapped = {}
     for record in records:
         used = [(tag, field["line"]) for tag, field in record["fields"].items()]
@@ -3190,6 +3556,1744 @@ def body_tags_used(records):
         if record["aerofoils"]:
             used.add("AEROFOIL")
     return used
+
+
+def body_list_element_writes(lists=None):
+    """Return the VAs of every write BODY_LIST_ELEMENTS maps into an element: each store, the head link's next-field
+    store, the tail append's store into the last element and the stores that clear a next field."""
+    lists = BODY_LIST_ELEMENTS if lists is None else lists
+    writes = []
+    for entry in lists.values():
+        writes += [store["site"] for store in entry["stores"].values()]
+        link = entry["link"]
+        writes += [link[key] for key in ("next_store", "tail_store") if key in link] + link["clears"]
+    return writes
+
+
+def ascii_casefold(text):
+    """Lower-case A-Z only, as the string compare at 0x00534980 does to both strings."""
+    return "".join(chr(ord(character) + 0x20) if "A" <= character <= "Z" else character for character in text)
+
+
+def body_mass_kind(word, kinds=None):
+    """Return (the value the enum reader returns for a MASS word, whether a table entry matched).
+
+    It is the index of the first BODY_MASS_KINDS entry equal to the word ignoring the case of A-Z, or the entry count
+    when none is (after the "Unrecognised Tag" message).
+    """
+    kinds = BODY_MASS_KINDS if kinds is None else kinds
+    for index, (entry, _) in enumerate(kinds["words"]):
+        if ascii_casefold(entry) == ascii_casefold(word):
+            return index, True
+    return len(kinds["words"]), False
+
+
+FLOAT32_MANTISSA = 23
+FLOAT32_MIN_EXPONENT = -126
+FLOAT32_MAX_EXPONENT = 127
+
+
+def float32_bits(value):
+    """The bits of a Python number rounded to float32 by struct (round to nearest, ties to even)."""
+    return struct.unpack("<I", struct.pack("<f", value))[0]
+
+
+def float32_value(bits):
+    return struct.unpack("<f", struct.pack("<I", bits))[0]
+
+
+def float32_nearest(exact):
+    """Round an exact rational to the nearest float32, ties to even, with integer arithmetic only; return its bits.
+
+    Independent of struct and of Python's float: used to check body_mass_sum() a second way. Zero rounds to +0.0.
+    """
+    exact = Fraction(exact)
+    sign = 1 if exact < 0 else 0
+    magnitude = abs(exact)
+    if magnitude == 0:
+        return 0
+    exponent = magnitude.numerator.bit_length() - magnitude.denominator.bit_length()
+    if Fraction(2) ** exponent > magnitude:
+        exponent -= 1
+    exponent = max(exponent, FLOAT32_MIN_EXPONENT)
+    scaled = magnitude * Fraction(2) ** (FLOAT32_MANTISSA - exponent)
+    mantissa, remainder = divmod(scaled.numerator, scaled.denominator)
+    twice = 2 * remainder
+    if twice > scaled.denominator or (twice == scaled.denominator and mantissa % 2):
+        mantissa += 1
+    if mantissa == 1 << (FLOAT32_MANTISSA + 1):
+        mantissa, exponent = mantissa >> 1, exponent + 1
+    if exponent > FLOAT32_MAX_EXPONENT:
+        raise ValueError(f"{exact} is beyond float32")
+    if mantissa < 1 << FLOAT32_MANTISSA:
+        return sign << 31 | mantissa
+    return sign << 31 | (exponent + FLOAT32_MAX_EXPONENT) << FLOAT32_MANTISSA | (mantissa - (1 << FLOAT32_MANTISSA))
+
+
+def float32_exact(bits):
+    """The exact rational value of finite float32 bits."""
+    sign, exponent, mantissa = bits >> 31, (bits >> FLOAT32_MANTISSA) & 0xff, bits & ((1 << FLOAT32_MANTISSA) - 1)
+    if exponent == 0xff:
+        raise ValueError(f"0x{bits:08x} is not finite")
+    if exponent:
+        mantissa |= 1 << FLOAT32_MANTISSA
+    value = Fraction(mantissa) * Fraction(2) ** (max(exponent, 1) - FLOAT32_MAX_EXPONENT - FLOAT32_MANTISSA)
+    return -value if sign else value
+
+
+def body_mass_term_index(lists=None, sums=None):
+    """The position, in a MASS line's values, of the number BODY_MASS_SUM adds: the one stored at its `term` offset."""
+    lists = BODY_LIST_ELEMENTS if lists is None else lists
+    sums = BODY_MASS_SUM if sums is None else sums
+    return lists[sums["tag"]]["stores"][sums["term"]]["index"]
+
+
+def body_mass_sum(items, lists=None, sums=None):
+    """The record's + 0x44 as the loader leaves it: 0 from the record-creating branch, then, for each MASS line in file
+    order, the float32 sum of the total and the line's term (its first number, rounded to float32 as the float reader
+    returns it). Each step is a double addition of two float32 values rounded to float32, which equals the correctly
+    rounded float32 sum. Returns the float32 bits."""
+    index = body_mass_term_index(lists, sums)
+    total = 0.0
+    for item in items:
+        total = float32_value(float32_bits(total + float32_value(float32_bits(item["values"][index]))))
+    return float32_bits(total)
+
+
+def body_mass_sum_exact(items, lists=None, sums=None):
+    """body_mass_sum() a second way: from each term's written decimal, in exact rational arithmetic, rounding each term
+    and each partial sum to float32 with float32_nearest()."""
+    index = body_mass_term_index(lists, sums)
+    total = 0
+    for item in items:
+        term = float32_exact(float32_nearest(Fraction(item["written"][index])))
+        total = float32_nearest(float32_exact(total) + term)
+    return total
+
+
+def body_list_copy_bytes(copy=None):
+    """Every record byte INHERIT_TYPE's copy may write: its moves, block and factors, its `list` head and `shape`."""
+    copy = BODY_COPY if copy is None else copy
+    written = set(body_copy_bytes(copy))
+    written |= set(range(int(copy["list"]["offset"], 16), int(copy["list"]["offset"], 16) + 4))
+    shape = int(copy["shape"]["offset"], 16)
+    return written | set(range(shape, shape + BODY_WIDTHS["name"]))
+
+
+def body_list_sources(lists=None, sums=None, copy=None):
+    """Return {tag or "mass_sum": record bytes} for each list head and the + 0x44 total, after checking INHERIT_TYPE's
+    copy writes none of them; a copy that did would need its own rule, so that raises."""
+    lists = BODY_LIST_ELEMENTS if lists is None else lists
+    sums = BODY_MASS_SUM if sums is None else sums
+    written = body_list_copy_bytes(copy)
+    heads = {tag: int(entry["link"]["record_offset"], 16) for tag, entry in lists.items()}
+    heads["mass_sum"] = int(sums["offset"], 16)
+    sources = {}
+    for key, offset in heads.items():
+        own = set(range(offset, offset + 4))
+        if own & written:
+            raise ValueError(f"INHERIT_TYPE's copy writes {byte_ranges(own & written)}, part of {key}")
+        sources[key] = byte_ranges(own)
+    return sources
+
+
+def body_list_element(tag, entry, item, kinds=None):
+    """One list line as the handler stores it: each element offset with the value it gets."""
+    stores = []
+    for offset, store in sorted(entry["stores"].items(), key=lambda pair: int(pair[0], 16)):
+        stored = {"offset": offset, "field": store["field"]}
+        if store["reader"] == "constant":
+            stored["stored"] = store["value"]
+        elif store["reader"] == "enum":
+            index, listed = body_mass_kind(item["values"][store["index"]], kinds)
+            # For an unlisted word the reader returns the entry count after calling 0x0040a640, which may not return.
+            stored.update({"word": item["values"][store["index"]], "stored" if listed else "returned": index,
+                           "listed": listed})
+        else:
+            stored.update({"value_index": store["index"], "written": item["written"][store["index"]],
+                           "value": item["values"][store["index"]]})
+        stores.append(stored)
+    return {"line": item["line"], "stores": stores}
+
+
+def resolve_body_lists(records, lists=None, kinds=None, sums=None, copy=None, aerofoil=None):
+    """Return, for every body, its MASS and COLLISION_SPHERE lines as the loader stores them.
+
+    Each list gives its elements in file order, each with every element offset the handler writes and the value it
+    gets (the MASS word with the BODY_MASS_KINDS index the enum reader returns, each number as written, each constant),
+    and the order of the lines in file order and in the order the loader's list holds them (`loader_order`: reverse
+    file order for MASS, linked at the head; file order for COLLISION_SPHERE, appended at the tail). `mass_sum` is the
+    record's + 0x44 total, body_mass_sum(). INHERIT_TYPE's copy writes neither list head nor + 0x44
+    (body_list_sources()), so for an inheriting body both lists and the total come from its own lines alone, before
+    and after its INHERIT_TYPE line; `inherit_type` says which lines came before and after it. AEROFOIL's list, which
+    the copy does write, is resolve_body_aerofoils().
+    """
+    lists = BODY_LIST_ELEMENTS if lists is None else lists
+    sums = BODY_MASS_SUM if sums is None else sums
+    sources = body_list_sources(lists, sums, copy)
+    aerofoils = resolve_body_aerofoils(records, aerofoil)
+    resolved = {}
+    for record in records:
+        entry = {}
+        for tag, spec in lists.items():
+            items = record["repeated"][tag]
+            order = [item["line"] for item in items]
+            entry[tag] = {"elements": [body_list_element(tag, spec, item, kinds) for item in items],
+                          "file_order": order,
+                          "loader_order": order[::-1] if spec["link"]["at"] == "head" else order}
+        terms = record["repeated"][sums["tag"]]
+        bits = body_mass_sum(terms, lists, sums)
+        entry["mass_sum"] = {"offset": sums["offset"], "value": float32_value(bits), "bits": f"0x{bits:08x}",
+                             "terms": len(terms)}
+        inherit = record["fields"].get("INHERIT_TYPE")
+        if inherit is not None:
+            entry["inherit_type"] = {"line": inherit["line"], "parent": inherit["values"][0],
+                                     "copy_leaves": sources,
+                                     **{tag: {"before": [line for line in entry[tag]["file_order"] if line < inherit["line"]],
+                                              "after": [line for line in entry[tag]["file_order"]
+                                                        if line > inherit["line"]]}
+                                        for tag in lists}}
+        entry["AEROFOIL"] = aerofoils[record["type"]]
+        resolved[record["type"]] = entry
+    return resolved
+
+
+def check_body_mass_sums(records, resolved, lists=None, sums=None):
+    """Compare each record's `mass_sum` with body_mass_sum_exact(); refuse any difference."""
+    sums = BODY_MASS_SUM if sums is None else sums
+    for record in records:
+        expected = body_mass_sum_exact(record["repeated"][sums["tag"]], lists, sums)
+        found = int(resolved[record["type"]]["mass_sum"]["bits"], 16)
+        require(found == expected, f"Body mass_sum disagrees with the exact derivation: {record['type']} "
+                                   f"0x{found:08x} != 0x{expected:08x}")
+
+
+def body_list_counts(records, lists=None):
+    """Return {tag: lines} over every record for each BODY_LIST_ELEMENTS tag."""
+    lists = BODY_LIST_ELEMENTS if lists is None else lists
+    return {tag: sum(len(record["repeated"][tag]) for record in records) for tag in lists}
+
+
+def unlisted_mass_words(records, kinds=None):
+    """Return [(record, line, word)] for each MASS word no BODY_MASS_KINDS entry matches."""
+    return [(record["type"], item["line"], item["values"][0]) for record in records for item in record["repeated"]["MASS"]
+            if not body_mass_kind(item["values"][0], kinds)[1]]
+
+
+def modrm_byte(mod, reg, rm):
+    """A ModRM byte from its fields; reg and rm are register names or numbers."""
+    reg = REGISTERS.index(reg) if isinstance(reg, str) else reg
+    rm = REGISTERS.index(rm) if isinstance(rm, str) else rm
+    return f"{mod << 6 | reg << 3 | rm:02x}"
+
+
+def le32(va):
+    return va_int(va).to_bytes(4, "little").hex()
+
+
+def body_list_evidence_problems(evidence, lists=None, kinds=None, sums=None, enum_path=None, keepers=None,
+                                record=None):
+    """List every way BODY_LIST_ELEMENTS, BODY_MASS_SUM, BODY_MASS_KINDS, ENUM_READER_PATH and ELEMENT_KEEPERS lack
+    matching byte-checked sites in field-evidence.json. Each site must be byte-checked inside its routine. Checked:
+      * the pool: the count load from `count` into a register, the multiply of that register by the element size into
+        the element register, the base load from `base` into EAX and its add to the element register, and the store
+        of the count plus one back at `count`; the fill: the element passed in EAX, the value 0 in EDX, the size in
+        EBX and the call of FILL_MEMORY, after the add and before every store;
+      * each store: a store at [element register + offset] of the reader's value from ST0 or EAX, or of a stack slot
+        spilled from ST0 and reloaded into EAX, after its reader call and with no other mapped read between the call and
+        the spill or store, and no other spill to the slot between the spill and the reload; a constant store of its
+        value; the reads are the line's values in order; every store's claim names the tag;
+      * MASS's enum arguments: the entry count of BODY_MASS_KINDS in EBX, the table address in EDX and the reader in EAX;
+      * the link: for `head`, the record load, the old head loaded from record + offset, stored at the element's next
+        field, the record reloaded and the element stored at the head; for `tail`, the record load, the head load,
+        test and jump to the empty branch, the walk along the next fields to the last element, the store there, the
+        empty branch's store at the head (a record write), and each store of 0 in the element's next field; and the
+        jumps back to the tag loop;
+      * BODY_MASS_SUM: the fld of the element's term, the fadd of record + offset and the fstp back, after the record
+        load; the term is the line's first number; the record-creating branch's 0 at the offset;
+      * BODY_MASS_KINDS: the table's data bytes are the entries' addresses and each address holds its word; the
+        unlisted word's push, message and call;
+      * ENUM_READER_PATH: the body loader's reader type 0, the enum reader's and ASCII enum reader's shapes and the jump
+        to the string compare;
+      * ELEMENT_KEEPERS: each push and pop of the register the element is kept in, and the float reader's type 0 path.
+    """
+    lists = BODY_LIST_ELEMENTS if lists is None else lists
+    kinds = BODY_MASS_KINDS if kinds is None else kinds
+    sums = BODY_MASS_SUM if sums is None else sums
+    enum_path = ENUM_READER_PATH if enum_path is None else enum_path
+    keepers = ELEMENT_KEEPERS if keepers is None else keepers
+    record = BODY_RECORD if record is None else record
+    problems = []
+    spans = {"body loader": BODY_LOADER_SPAN, "enum reader": enum_path["span"],
+             "ASCII enum reader": enum_path["ascii_span"], "compare jump": enum_path["compare_jump"]["span"]}
+    spans.update({name: span for name, (_, span) in ELEMENT_KEEPER_EXPORTS.items()})
+    checks = BodyChecks(evidence, {}, problems, spans)
+    readers = {"float": FLOAT_READER, "enum": ENUM_READER}
+    for tag, entry in lists.items():
+        element, register = entry["element"], entry["element"]["register"]
+        pool, fill = element["pool"], element["fill"]
+        raw = checks.site(f"{tag} pool count load", pool["count_load"])
+        counted = None
+        if raw is not None:
+            data = bytes.fromhex(raw)
+            if len(data) == 6 and data[0] == 0x8b and data[1] & 0xc7 == 0x05 and raw[4:] == le32(pool["count"]):
+                counted = REGISTERS[(data[1] >> 3) & 7]
+            else:
+                problems.append(f"{tag} pool count load: site {pool['count_load']} ({raw}) is not a load from "
+                                f"{pool['count']}")
+        if counted:
+            checks.exact(f"{tag} pool scale", pool["scale"], "6b" + modrm_byte(3, register, counted)
+                         + f"{element['size']:02x}")
+            checks.exact(f"{tag} pool count plus one", pool["increment"], "8d" + modrm_byte(1, "ebx", counted) + "01")
+        checks.exact(f"{tag} pool base load", pool["base_load"], "a1" + le32(pool["base"]))
+        checks.exact(f"{tag} pool add", pool["add"], "01" + modrm_byte(3, "eax", register))
+        checks.exact(f"{tag} pool count store", pool["count_store"], "891d" + le32(pool["count"]))
+        checks.ordered(f"{tag} pool", pool["count_load"], pool["scale"], pool["add"])
+        checks.ordered(f"{tag} pool base", pool["base_load"], pool["add"])
+        checks.exact(f"{tag} fill element", fill["element"], "89" + modrm_byte(3, register, "eax"))
+        checks.exact(f"{tag} fill value", fill["value"], "31d2")
+        checks.exact(f"{tag} fill size", fill["size"], "bb" + le32(element["size"]))
+        checks.call(f"{tag} fill call", fill["call"], FILL_MEMORY)
+        checks.ordered(f"{tag} fill", pool["add"], fill["element"], fill["call"])
+        checks.ordered(f"{tag} fill", fill["size"], fill["call"])
+        stores = entry["stores"]
+        reads = sorted((va_int(store["read"]), store["index"]) for store in stores.values() if "read" in store)
+        if [index for _, index in reads] != list(range(len(reads))):
+            problems.append(f"{tag}: its reads do not read the line's values in order")
+        if {kind: sum(1 for store in stores.values() if store["reader"] == kind) for kind in entry["reads"]} \
+                != entry["reads"]:
+            problems.append(f"{tag}: its stores do not account for its reads {entry['reads']}")
+        spills = {va_int(store["spill"]): store for store in stores.values() if "spill" in store}
+        for offset, store in stores.items():
+            label, disp = f"{tag} + {offset}", int(offset, 16)
+            site = store["site"]
+            if va_int(site) in checks.by_va and not checks.about(site, tag):
+                problems.append(f"{label}: the claim at {site} is not about {tag}")
+            checks.ordered(f"{label} fill and store", fill["call"], site)
+            if store["reader"] == "constant":
+                checks.operand(label, site, {"kind": "store", "width": "dword", "base": register, "disp": disp,
+                                             "register": store["value"]})
+                continue
+            checks.call(f"{label} {store['reader']} read", store["read"], readers[store["reader"]])
+            between = [va for va, _ in reads if va_int(store["read"]) < va < va_int(store.get("spill", site))]
+            if between:
+                problems.append(f"{label}: another read at 0x{between[0]:08x} lies between its read and its "
+                                f"{'spill' if 'spill' in store else 'store'}")
+            if store["reader"] == "enum":
+                checks.operand(label, site, {"kind": "store", "width": "dword", "base": register, "disp": disp,
+                                             "register": "eax"})
+                checks.ordered(f"{label} read and store", store["read"], site)
+            elif "spill" in store:
+                spilled = checks.operand(f"{label} spill", store["spill"], {"kind": "store", "width": "dword",
+                                                                             "base": "ebp", "register": "st0"})
+                if spilled:
+                    checks.slot_load(f"{label} reload", store["reload"], spilled["disp"], register="eax")
+                    for va, other in spills.items():
+                        decoded = body_operand(checks.by_va.get(va, ""))
+                        if (other is not store and decoded and decoded["disp"] == spilled["disp"]
+                                and va_int(store["spill"]) < va < va_int(store["reload"])):
+                            problems.append(f"{label}: the spill at 0x{va:08x} overwrites its slot before the reload")
+                checks.operand(label, site, {"kind": "store", "width": "dword", "base": register, "disp": disp,
+                                             "register": "eax"})
+                checks.ordered(f"{label} read, spill, reload and store", store["read"], store["spill"],
+                               store["reload"], site)
+            else:
+                checks.operand(label, site, {"kind": "store", "width": "dword", "base": register, "disp": disp,
+                                             "register": "st0"})
+                checks.ordered(f"{label} read and store", store["read"], site)
+        if "enum" in entry:
+            arguments = entry["enum"]
+            checks.exact(f"{tag} enum entry count", arguments["count"], "bb" + le32(len(kinds["words"])))
+            checks.exact(f"{tag} enum table", arguments["table"], "ba" + le32(kinds["table"]))
+            checks.slot_load(f"{tag} enum reader", arguments["reader"], -0x18, register="eax")
+            enum_read = next(store["read"] for store in stores.values() if store["reader"] == "enum")
+            for key in ("count", "table", "reader"):
+                checks.ordered(f"{tag} enum {key} and read", arguments[key], enum_read)
+            if enum_read != entry.get("first_read"):
+                problems.append(f"{tag}: its enum read is not its dispatch map's first_read")
+        link = entry["link"]
+        head, after = int(link["record_offset"], 16), int(link["next"]["offset"], 16)
+        if link["record_offset"] not in entry["record_writes"] or \
+                entry["record_writes"][link["record_offset"]]["site"] != link["head_store"]:
+            problems.append(f"{tag}: its head store is not its record write at + {link['record_offset']}")
+        if after in {int(offset, 16) for offset in stores} or not after + 4 <= element["size"]:
+            problems.append(f"{tag}: its next field + {link['next']['offset']} overlaps a store or the element's end")
+        checks.slot_load(f"{tag} link record", link["record"], BODY_RECORD_SLOT, register="eax")
+        if link["at"] == "head":
+            checks.operand(f"{tag} old head", link["old_head"], {"kind": "load", "width": "dword", "base": "eax",
+                                                                 "disp": head, "register": "eax"})
+            checks.operand(f"{tag} next field", link["next_store"], {"kind": "store", "width": "dword",
+                                                                     "base": register, "disp": after,
+                                                                     "register": "eax"})
+            relink = entry["record_writes"][link["record_offset"]]["record"]
+            checks.ordered(f"{tag} head link", link["record"], link["old_head"], link["next_store"], relink,
+                           link["head_store"])
+        elif link["at"] == "tail":
+            walk = link["walk"]
+            checks.operand(f"{tag} head load", link["head_load"], {"kind": "load", "width": "dword", "base": "eax",
+                                                                   "disp": head, "register": "eax"})
+            checks.exact(f"{tag} empty test", link["empty_test"], "85c0")
+            checks.jump_to(f"{tag} empty jump", link["empty_jump"], "e", link["head_record"])
+            checks.operand(f"{tag} walk next", walk["next_load"], {"kind": "load", "width": "dword", "base": "eax",
+                                                                   "disp": after, "register": "edi"})
+            checks.exact(f"{tag} walk test", walk["test"], "85ff")
+            checks.jump_to(f"{tag} walk last", walk["last_jump"], "e", link["tail_store"])
+            checks.exact(f"{tag} walk advance", walk["advance"], "89f8")
+            raw = checks.site(f"{tag} walk repeat", walk["repeat"])
+            if raw is not None and jump_target(raw, va_int(walk["repeat"])) != va_int(walk["next_load"]):
+                problems.append(f"{tag} walk repeat: site {walk['repeat']} ({raw}) is not a jump to {walk['next_load']}")
+            checks.ordered(f"{tag} tail link", link["record"], link["head_load"], link["empty_test"],
+                           link["empty_jump"], walk["next_load"], walk["test"], walk["last_jump"], walk["advance"],
+                           walk["repeat"])
+            checks.operand(f"{tag} tail store", link["tail_store"], {"kind": "store", "width": "dword", "base": "eax",
+                                                                      "disp": after, "register": register})
+            if entry["record_writes"][link["record_offset"]]["record"] != link["head_record"]:
+                problems.append(f"{tag}: its empty branch's record load is not its record write's")
+        else:
+            problems.append(f"{tag}: unknown link {link['at']!r}")
+        for va in link["clears"]:
+            checks.operand(f"{tag} next field cleared", va, {"kind": "store", "width": "dword", "base": register,
+                                                             "disp": after, "register": 0})
+        for va in entry["next_tag"]:
+            raw = checks.site(f"{tag} next tag", va)
+            if raw is not None and jump_target(raw, va_int(va)) != va_int(BODY_DISPATCH["next_tag"]):
+                problems.append(f"{tag} next tag: site {va} ({raw}) is not a jump back to {BODY_DISPATCH['next_tag']}")
+
+    entry = lists[sums["tag"]]
+    register, term = entry["element"]["register"], int(sums["term"], 16)
+    write = entry["record_writes"].get(sums["offset"])
+    if write is None or write["site"] != sums["store"] or write["record"] != sums["record"]:
+        problems.append(f"BODY_MASS_SUM's store is not {sums['tag']}'s record write at + {sums['offset']}")
+    numbers = [store["index"] for store in entry["stores"].values() if store["reader"] == "float"]
+    if entry["stores"].get(sums["term"], {}).get("reader") != "float" or \
+            entry["stores"][sums["term"]]["index"] != min(numbers):
+        problems.append("BODY_MASS_SUM's term is not the line's first number")
+    checks.exact("Mass sum load", sums["load"], "d9" + modrm_byte(1, 0, register) + f"{term:02x}")
+    checks.exact("Mass sum add", sums["add"], "d8" + modrm_byte(1, 0, "eax") + f"{int(sums['offset'], 16):02x}")
+    checks.operand("Mass sum store", sums["store"], {"kind": "store", "width": "dword", "base": "eax",
+                                                     "disp": int(sums["offset"], 16), "register": "st0"})
+    checks.slot_load("Mass sum record", sums["record"], BODY_RECORD_SLOT, register="eax")
+    checks.ordered("Mass sum", sums["record"], sums["load"], sums["add"], sums["store"])
+    if sums["offset"] not in record["initial"]:
+        problems.append(f"the record-creating branch does not initialise + {sums['offset']}")
+    else:
+        for va in record["initial"][sums["offset"]]["sites"]:
+            checks.operand("Mass sum initial", va, {"kind": "store", "width": "dword", "base": "ecx",
+                                                    "disp": int(sums["offset"], 16), "register": 0})
+
+    table = int(kinds["table"], 16)
+    if checks.by_va.get(table) != "".join(le32(va) for _, va in kinds["words"]):
+        problems.append(f"MASS word table: no byte-checked data at {kinds['table']} holding the entries' addresses")
+    for index, (word, va) in enumerate(kinds["words"]):
+        problem = data_string_problem(checks, f"MASS word table entry {index}", {"va": va, "text": word})
+        if problem:
+            problems.append(problem)
+    unlisted = kinds["unlisted"]
+    message = unlisted["message"]
+    checks.exact("Unlisted MASS word message", message["site"], "68" + le32(message["va"]), "ASCII enum reader")
+    problem = data_string_problem(checks, "Unlisted MASS word message", message)
+    if problem:
+        problems.append(problem)
+    checks.exact("Unlisted MASS word pushed", unlisted["push_word"], "50", "ASCII enum reader")
+    checks.call("Unlisted MASS word message call", unlisted["call"], 0x0040A640, "ASCII enum reader")
+    checks.exact("Unlisted MASS word result", unlisted["returns"], "89f0", "ASCII enum reader")
+
+    reader_type = enum_path["reader_type"]
+    checks.exact("Body reader type", reader_type["type"], "31db")
+    checks.call("Body reader opening", reader_type["call"], reader_type["target"])
+    checks.ordered("Body reader type and opening", reader_type["type"], reader_type["call"])
+    for where, base, shape in (("enum reader", enum_path["span"][0], enum_path["shape"]),
+                               ("ASCII enum reader", enum_path["ascii"], enum_path["ascii_shape"])):
+        for relative, expected in shape.items():
+            va = base + relative
+            if expected == "CALL":
+                expected = call_bytes(va, enum_path["ascii"])
+            checks.exact(f"{where} + 0x{relative:02x}", f"0x{va:08x}", expected, where)
+    jump = enum_path["compare_jump"]
+    raw = checks.site("Enum word compare jump", jump["site"], "compare jump")
+    if raw is not None and jump_target(raw, va_int(jump["site"])) != jump["target"]:
+        problems.append(f"Enum word compare jump: site {jump['site']} ({raw}) is not a jump to 0x{jump['target']:08x}")
+
+    for register, keeper in keepers.items():
+        for where, saved in keeper.get("saves", {}).items():
+            checks.exact(f"{where} saves {register.upper()}", saved["push"], f"{0x50 + REGISTERS.index(register):02x}",
+                         where)
+            for va in saved["pops"]:
+                checks.exact(f"{where} restores {register.upper()}", va, f"{0x58 + REGISTERS.index(register):02x}",
+                             where)
+        if "type_0" in keeper:
+            path, where = keeper["type_0"], keeper["type_0"]["routine"]
+            for key, expected in (("type", "8b00"), ("compare", "83f801"), ("test", "85c0")):
+                checks.exact(f"{where} type 0 {key}", path[key], expected, where)
+            raw = checks.site(f"{where} type 0 above", path["above"], where)
+            if raw is not None and not re.fullmatch(r"73[0-9a-f]{2}", raw):
+                problems.append(f"{where} type 0: site {path['above']} ({raw}) is not a jae")
+            raw = checks.site(f"{where} type 0 nonzero", path["nonzero"], where)
+            if raw is not None and not re.fullmatch(r"75[0-9a-f]{2}", raw):
+                problems.append(f"{where} type 0: site {path['nonzero']} ({raw}) is not a jne")
+            target = ELEMENT_KEEPER_EXPORTS[path["target"]][1][0]
+            checks.call(f"{where} type 0 call", path["call"], target, where)
+            checks.exact(f"{where} type 0 rounds to float32", path["round"], "d95df0", where)
+            checks.exact(f"{where} type 0 returns the float32", path["returns"], "d945f0", where)
+            checks.ordered(f"{where} type 0 path", path["type"], path["compare"], path["above"], path["test"],
+                           path["nonzero"], path["call"], path["round"], path["returns"])
+    return problems
+
+
+# Any write to an absolute address: [0x...].
+ABSOLUTE_WRITE = re.compile(r"(?:mov|add|sub|inc|dec|or|and|xor|fstp?|fistp?) (?:byte|word|dword|qword) ptr "
+                            r"\[0x[0-9a-f]+\](?:, .*)?")
+# Instructions that write registers they do not name: string moves and scans (ESI, EDI and, repeated, ECX), loop (ECX),
+# cdq (EDX), mul, div and their signed forms (EAX, EDX).
+IMPLICIT_WRITES = ((re.compile(r"(?:rep\w* )?(?:movs|lods|cmps)"), ("esi", "edi")),
+                   (re.compile(r"(?:rep\w* )?(?:stos|scas)"), ("edi",)), (re.compile(r"rep\w* "), ("ecx",)),
+                   (re.compile(r"loop"), ("ecx",)), (re.compile(r"cdq"), ("edx",)),
+                   (re.compile(r"i?(?:mul|div) [^,]*\Z"), ("eax", "edx")))
+
+
+# Register writes REGISTER_WRITE does not list: shifts, rotates, carries, setcc, cmovcc and bswap of a register.
+OTHER_REGISTER_WRITE = re.compile(r"(?:sar|sal|rol|ror|rcl|rcr|adc|sbb|set\w+|cmov\w+|bswap|bsf|bsr) "
+                                  r"(e[a-d]x|e[sd]i|e[bs]p|[a-d][lh])(?:,|\Z)")
+
+
+def writes_register(text, register):
+    """Whether one instruction writes the 32-bit register `register` or a part of it, named or implied."""
+    family = register_family(register)
+    for pattern in (REGISTER_WRITE, OTHER_REGISTER_WRITE):
+        match = pattern.match(text)
+        if match and register_family(match[1]) == family:
+            return True
+    if text.startswith("xchg ") and family in {register_family(name.strip()) for name in text[5:].split(",")}:
+        return True
+    return any(pattern.match(text) and family in registers for pattern, registers in IMPLICIT_WRITES)
+
+
+def instruction_order(lines, reached):
+    return [va for va, _ in lines if va in reached]
+
+
+def last_before(order, text, va, predicate):
+    """The last VA before va in order whose instruction satisfies predicate, or None."""
+    found = None
+    for at in order:
+        if at >= va:
+            break
+        if predicate(text[at]):
+            found = at
+    return found
+
+
+def between(order, start, end):
+    """The VAs strictly between start and end in order."""
+    return [va for va in order if start < va < end]
+
+
+def memory_text(register, disp):
+    """[register + disp] as capstone writes it: no displacement for 0, and decimal below 10."""
+    if disp == 0:
+        return f"[{register}]"
+    return f"[{register} + {disp}]" if disp < 10 else f"[{register} + 0x{disp:x}]"
+
+
+def is_call_text(line):
+    return line.startswith("call ")
+
+
+def is_x87_text(line):
+    return line.startswith("f")
+
+
+def stack_write_disp(line):
+    """The displacement of a write to [ebp - n] or [ebp + n], or None."""
+    match = BODY_WRITE.fullmatch(line)
+    if not match or match[2] != "ebp":
+        return None
+    return int(match[4], 0) * (-1 if match[3] == "-" else 1) if match[4] else 0
+
+
+def body_list_handler_problems(lines, tag, entry, sums, next_tag, reached):
+    """Check one BODY_LIST_ELEMENTS handler's reached instructions in the committed loader disassembly."""
+    problems = []
+    text = dict(lines)
+    order = instruction_order(lines, reached)
+    element, register = entry["element"], entry["element"]["register"]
+    pool, fill, stores, link = element["pool"], element["fill"], entry["stores"], entry["link"]
+    after = int(link["next"]["offset"], 16)
+    expected = {int(store["site"], 16): ("dword", register, int(offset, 16)) for offset, store in stores.items()}
+    if link["at"] == "head":
+        expected[int(link["next_store"], 16)] = ("dword", register, after)
+    else:
+        expected[int(link["tail_store"], 16)] = ("dword", "eax", after)
+    expected.update({int(va, 16): ("dword", register, after) for va in link["clears"]})
+    expected.update({int(write["site"], 16): ("dword", "eax", int(offset, 16))
+                     for offset, write in entry["record_writes"].items()})
+    writes = body_writes(lines, reached)
+    if writes != expected:
+        shown = sorted(f"0x{va:08x} [{write[1]} + 0x{write[2]:x}]" for va, write in writes.items()
+                       if expected.get(va) != write)
+        missing = sorted(f"0x{va:08x}" for va in expected if va not in writes)
+        problems.append(f"{tag}: its handler writes {', '.join(shown) or 'nothing'} the map does not, and not "
+                        f"{', '.join(missing) or 'nothing'} the map does")
+    for write in entry["record_writes"].values():
+        if not holds_record(lines, reached, int(write["site"], 16), "eax"):
+            problems.append(f"{tag}: its record write at {write['site']} is not through the record")
+    setters = {va for va in reached if writes_register(text[va], register)}
+    if setters != {int(pool["scale"], 16), int(pool["add"], 16)}:
+        problems.append(f"{tag}: its handler sets {register.upper()} at {sorted(hex(va) for va in setters)}, not only "
+                        f"at its pool scale {pool['scale']} and add {pool['add']}")
+    spills = {int(store["spill"], 16) for store in stores.values() if "spill" in store}
+    stack = {va for va in reached if (match := BODY_WRITE.fullmatch(text[va])) and match[2] == "ebp"}
+    if stack != spills:
+        problems.append(f"{tag}: its handler writes the stack at {sorted(hex(va) for va in stack)}, the map spills at "
+                        f"{sorted(hex(va) for va in spills)}")
+    absolute = {va for va in reached if ABSOLUTE_WRITE.fullmatch(text[va])}
+    count_store = int(pool["count_store"], 16)
+    if absolute != {count_store} or text.get(count_store) != f"mov dword ptr [0x{int(pool['count'], 16):x}], ebx":
+        problems.append(f"{tag}: its handler writes absolute addresses at {sorted(hex(va) for va in absolute)}, not "
+                        f"only its pool count store at {pool['count_store']}")
+    readers = {"float": FLOAT_READER, "enum": ENUM_READER}
+    calls = {va: text[va] for va in reached if text[va].startswith("call ")}
+    wanted = {int(fill["call"], 16): f"call 0x{FILL_MEMORY:x}"}
+    wanted.update({int(store["read"], 16): f"call 0x{readers[store['reader']]:x}"
+                   for store in stores.values() if "read" in store})
+    if calls != wanted:
+        problems.append(f"{tag}: its handler calls {sorted((hex(va), call) for va, call in calls.items())}, the map "
+                        f"says {sorted((hex(va), call) for va, call in wanted.items())}")
+    for offset, store in stores.items():
+        label, site = f"{tag} + {offset}", int(store["site"], 16)
+        target = memory_text(register, int(offset, 16))
+        if site < int(fill["call"], 16):
+            problems.append(f"{label}: its store at {store['site']} comes before the fill")
+        if store["reader"] == "constant":
+            if text.get(site) != f"mov dword ptr {target}, {store['value']}":
+                problems.append(f"{label}: {store['site']} ({text.get(site)}) is not mov dword ptr {target}, "
+                                f"{store['value']}")
+            continue
+        read = int(store["read"], 16)
+        stored_from = int(store.get("spill", store["site"]), 16)
+        if last_before(order, text, stored_from, is_call_text) != read:
+            problems.append(f"{label}: the last call before {store.get('spill', store['site'])} is not its read at "
+                            f"{store['read']}")
+        if store["reader"] == "enum":
+            if text.get(site) != f"mov dword ptr {target}, eax":
+                problems.append(f"{label}: {store['site']} ({text.get(site)}) is not mov dword ptr {target}, eax")
+            if any(writes_register(text[va], "eax") for va in between(order, read, site)):
+                problems.append(f"{label}: EAX changes between its read and its store")
+            continue
+        if any(is_x87_text(text[va]) for va in between(order, read, stored_from)):
+            problems.append(f"{label}: another x87 instruction lies between its read and its fstp")
+        if "spill" in store:
+            spill, reload = int(store["spill"], 16), int(store["reload"], 16)
+            slot = re.fullmatch(r"fstp dword ptr \[ebp - (0x[0-9a-f]+)\]", text.get(spill, ""))
+            if not slot:
+                problems.append(f"{label}: {store['spill']} ({text.get(spill)}) is not an fstp to a stack slot")
+                continue
+            if text.get(reload) != f"mov eax, dword ptr [ebp - {slot[1]}]":
+                problems.append(f"{label}: {store['reload']} ({text.get(reload)}) does not reload [ebp - {slot[1]}]")
+            if any(stack_write_disp(text[va]) == -int(slot[1], 16) for va in between(order, spill, reload)):
+                problems.append(f"{label}: its stack slot is overwritten between {store['spill']} and {store['reload']}")
+            if any(writes_register(text[va], "eax") for va in between(order, reload, site)):
+                problems.append(f"{label}: EAX changes between its reload and its store")
+            if text.get(site) != f"mov dword ptr {target}, eax":
+                problems.append(f"{label}: {store['site']} ({text.get(site)}) is not mov dword ptr {target}, eax")
+        elif text.get(site) != f"fstp dword ptr {target}":
+            problems.append(f"{label}: {store['site']} ({text.get(site)}) is not fstp dword ptr {target}")
+    if tag == sums["tag"]:
+        load, add, store = (int(sums[key], 16) for key in ("load", "add", "store"))
+        offset = int(sums["offset"], 16)
+        if text.get(load) != f"fld dword ptr {memory_text(register, int(sums['term'], 16))}":
+            problems.append(f"MASS sum: {sums['load']} ({text.get(load)}) does not load the element's term")
+        if text.get(add) != f"fadd dword ptr [eax + 0x{offset:x}]" or not holds_record(lines, reached, add, "eax"):
+            problems.append(f"MASS sum: {sums['add']} ({text.get(add)}) does not add the record's + 0x{offset:x}")
+        if text.get(store) != f"fstp dword ptr [eax + 0x{offset:x}]" or \
+                [va for va in between(order, load, store) if is_x87_text(text[va])] != [add]:
+            problems.append(f"MASS sum: {sums['store']} ({text.get(store)}) does not store the sum it loads and adds")
+    head = int(link["record_offset"], 16)
+    if link["at"] == "head":
+        old, nxt = int(link["old_head"], 16), int(link["next_store"], 16)
+        if text.get(old) != f"mov eax, dword ptr [eax + 0x{head:x}]" or not holds_record(lines, reached, old, "eax"):
+            problems.append(f"{tag}: {link['old_head']} ({text.get(old)}) does not load the record's list head")
+        if last_before(order, text, nxt, lambda line: writes_register(line, "eax")) != old:
+            problems.append(f"{tag}: the next field stored at {link['next_store']} is not the old head")
+        if text.get(nxt) != f"mov dword ptr {memory_text(register, after)}, eax":
+            problems.append(f"{tag}: {link['next_store']} ({text.get(nxt)}) does not store the old head in the "
+                            "element's next field")
+    else:
+        walk = link["walk"]
+        checks = {link["head_load"]: f"mov eax, dword ptr [eax + 0x{head:x}]",
+                  link["empty_test"]: "test eax, eax",
+                  link["empty_jump"]: f"je 0x{int(link['head_record'], 16):x}",
+                  walk["next_load"]: f"mov edi, dword ptr {memory_text('eax', after)}",
+                  walk["test"]: "test edi, edi",
+                  walk["last_jump"]: f"je 0x{int(link['tail_store'], 16):x}",
+                  walk["advance"]: "mov eax, edi",
+                  walk["repeat"]: f"jmp 0x{int(walk['next_load'], 16):x}",
+                  link["tail_store"]: f"mov dword ptr {memory_text('eax', after)}, {register}"}
+        for va, want in checks.items():
+            if text.get(int(va, 16)) != want:
+                problems.append(f"{tag}: {va} ({text.get(int(va, 16))}) is not {want}")
+        if not holds_record(lines, reached, int(link["head_load"], 16), "eax"):
+            problems.append(f"{tag}: its head load at {link['head_load']} is not through the record")
+    for va in link["clears"]:
+        if text.get(int(va, 16)) != f"mov dword ptr {memory_text(register, after)}, 0":
+            problems.append(f"{tag}: {va} ({text.get(int(va, 16))}) does not clear the element's next field")
+    for va in entry["next_tag"]:
+        if text.get(int(va, 16)) != f"jmp 0x{next_tag:x}":
+            problems.append(f"{tag}: {va} ({text.get(int(va, 16))}) is not the jump back to 0x{next_tag:08x}")
+    return problems
+
+
+def register_saved(lines, register):
+    """Whether a routine's committed export pushes `register` before it first writes it and pops it in the run of pops
+    (and `lea esp`) before every ret, with every jump inside the export."""
+    family = register_family(register)
+    order = [text for _, text in lines]
+    first, last = lines[0][0], lines[-1][0]
+    push = next((index for index, text in enumerate(order) if text == f"push {family}"), None)
+    write = next((index for index, text in enumerate(order) if writes_register(text, family)), None)
+    if push is None or (write is not None and write < push):
+        return False
+    rets = [index for index, text in enumerate(order) if text == "ret" or text.startswith("ret ")]
+    for index in rets:
+        popped, at = False, index - 1
+        while at >= 0 and (order[at].startswith("pop ") or order[at].startswith("lea esp, ")):
+            popped |= order[at] == f"pop {family}"
+            at -= 1
+        if not popped:
+            return False
+    for _, text in lines:
+        match = re.fullmatch(r"j\w+ (0x[0-9a-f]+)", text)
+        if match and not first <= int(match[1], 16) <= last:
+            return False
+    return bool(rets)
+
+
+def load_selected_lines(name, selected=None):
+    return asm_lines((Path(selected) if selected else REPO_ROOT / "analysis/selected").joinpath(name).read_text())
+
+
+def load_body_list_exports(selected=None):
+    """The committed exports body_list_dispatch_problems() and body_aerofoil_dispatch_problems() read besides the
+    loader: the body copy, the delimiter test, each ELEMENT_KEEPER_EXPORTS routine and load_body_aerofoil_exports(),
+    from selected (by default analysis/selected)."""
+    return {"copy": load_selected_lines("copy_body_record.asm", selected),
+            "delimiter": load_selected_lines("is_ascii_delimiter.asm", selected),
+            "keepers": {name: load_selected_lines(file, selected) for name, (file, _) in ELEMENT_KEEPER_EXPORTS.items()},
+            "aerofoil": load_body_aerofoil_exports(selected)}
+
+
+def element_keeper_problems(keepers=None, exports=None, selected=None):
+    """Check ELEMENT_KEEPERS against the committed exports: each routine listed under `saves` pushes the register and
+    pops it before every return (register_saved()); each one under `never_written` writes it nowhere in its export,
+    and calls only routines that keep it, or (for the float reader) only `type_0`'s call on the straight path from its
+    type test to its return. exports maps a routine to its asm_lines(); by default the committed files."""
+    keepers = ELEMENT_KEEPERS if keepers is None else keepers
+    if exports is None:
+        exports = {name: load_selected_lines(file, selected) for name, (file, _) in ELEMENT_KEEPER_EXPORTS.items()}
+    starts = {span[0]: name for name, (_, span) in ELEMENT_KEEPER_EXPORTS.items()}
+    problems = []
+    for register, keeper in keepers.items():
+        saved = set(keeper.get("saves", {}))
+        for name in saved:
+            if not register_saved(exports[name], register):
+                problems.append(f"the {name} does not save and restore {register.upper()} on every return")
+        never = set(keeper.get("never_written", ()))
+        path = keeper.get("type_0")
+        for name in never:
+            lines = exports[name]
+            if any(writes_register(text, register) for _, text in lines):
+                problems.append(f"the {name} writes {register.upper()}")
+            first, last = lines[0][0], lines[-1][0]
+            for va, text in lines:
+                match = re.fullmatch(r"call (0x[0-9a-f]+)", text)
+                if not match or first <= int(match[1], 16) <= last:
+                    continue
+                callee = starts.get(int(match[1], 16))
+                if path and path["routine"] == name:
+                    continue
+                if callee not in saved | never:
+                    problems.append(f"the {name} calls {match[1]} at 0x{va:08x}, which is not known to keep "
+                                    + register.upper())
+        if path:
+            lines = exports[path["routine"]]
+            text = dict(lines)
+            order = [va for va, _ in lines]
+            start = order.index(int(path["nonzero"], 16)) + 1
+            straight = []
+            for va in order[start:]:
+                straight.append(va)
+                if text[va] == "ret":
+                    break
+            calls = {va: text[va] for va in straight if text[va].startswith("call ")}
+            target = ELEMENT_KEEPER_EXPORTS[path["target"]][1][0]
+            if calls != {int(path["call"], 16): f"call 0x{target:x}"} or \
+                    any(text[va].startswith("j") for va in straight) or path["target"] not in saved:
+                problems.append(f"the {path['routine']}'s type 0 path does not call only the {path['target']}, which "
+                                f"saves {register.upper()}")
+            prefix = order[:start]
+            if any(text[va].startswith("call ") or writes_register(text[va], register) for va in prefix):
+                problems.append(f"the {path['routine']} calls or writes {register.upper()} before its type test")
+    return problems
+
+
+def copy_record_list_writes(copy_lines, lists=None, sums=None, slot=-0x18):
+    """List each write in the committed body copy (copy_body_record.asm) that may reach a list head or the + 0x44
+    total: a write through a register last set from the record's stack slot, or from an lea of it, whose bytes meet
+    them."""
+    lists = BODY_LIST_ELEMENTS if lists is None else lists
+    sums = BODY_MASS_SUM if sums is None else sums
+    guarded = set()
+    for entry in lists.values():
+        offset = int(entry["link"]["record_offset"], 16)
+        guarded |= set(range(offset, offset + 4))
+    guarded |= set(range(int(sums["offset"], 16), int(sums["offset"], 16) + 4))
+    text = dict(copy_lines)
+    order = [va for va, _ in copy_lines]
+    found = []
+    for va, line in copy_lines:
+        match = BODY_WRITE.fullmatch(line)
+        if not match or match[2] in ("ebp", "esp"):
+            continue
+        base, disp = match[2], (int(match[4], 0) * (-1 if match[3] == "-" else 1) if match[4] else 0)
+        setter = last_before(order, text, va, lambda candidate, base=base: writes_register(candidate, base))
+        source = text.get(setter, "")
+        if source == f"mov {base}, dword ptr [ebp - 0x{-slot:x}]":
+            start = disp
+        elif (lea := re.fullmatch(rf"lea {base}, \[(\w+)(?: \+ (0x[0-9a-f]+))?\]", source)):
+            inner = last_before(order, text, setter, lambda candidate, reg=lea[1]: writes_register(candidate, reg))
+            if text.get(inner, "") != f"mov {lea[1]}, dword ptr [ebp - 0x{-slot:x}]":
+                continue
+            start = disp + (int(lea[2], 16) if lea[2] else 0)
+        else:
+            continue
+        width = {"byte": 1, "word": 2, "dword": 4, "qword": 8}[match[1]]
+        if set(range(start, start + width)) & guarded:
+            found.append(f"0x{va:08x} ({line})")
+    return found
+
+
+def ascii_delimiters(lines):
+    """Return the characters (0..255) the committed delimiter test (is_ascii_delimiter.asm) returns 1 for, by following
+    its compares and jumps for each one."""
+    text = dict(lines)
+    order = [va for va, _ in lines]
+    delimiters = set()
+    for character in range(256):
+        va, compared = order[0], None
+        for _ in range(len(order)):
+            line = text[va]
+            mnemonic, _, operands = line.partition(" ")
+            if mnemonic == "cmp" and operands.startswith("eax, "):
+                value = int(operands[5:], 0) if not operands[5:].startswith("-") else -int(operands[6:], 0)
+                compared = (character > value) - (character < value)
+            elif mnemonic in SIGNED_JUMPS:
+                if SIGNED_JUMPS[mnemonic](compared):
+                    va = int(operands, 16)
+                    continue
+            elif mnemonic == "jmp":
+                va = int(operands, 16)
+                continue
+            elif line == "mov eax, 1":
+                delimiters.add(character)
+                break
+            elif line == "xor eax, eax":
+                break
+            else:
+                raise ValueError(f"the delimiter test reaches 0x{va:08x} ({line})")
+            va = order[order.index(va) + 1]
+    return delimiters
+
+
+# The characters parse_bodies() sees between a MASS word and what follows it: space or tab, or the line's end (CR, LF).
+MASS_WORD_ENDS = frozenset({0x20, 0x09, 0x0d, 0x0a})
+
+
+def mass_word_delimiter_problems(delimiter_lines):
+    """The enum reader ends a word at the first character the delimiter test accepts: every character a MASS word can
+    hold (WORD: letters, digits and _) must not be one, and every character that can follow it must be."""
+    delimiters = ascii_delimiters(delimiter_lines)
+    problems = []
+    inside = {ord(character) for character in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_"}
+    if inside & delimiters:
+        problems.append("the delimiter test accepts word characters: " + "".join(sorted(map(chr, inside & delimiters))))
+    if MASS_WORD_ENDS - delimiters:
+        problems.append(f"the delimiter test does not end a word at {sorted(MASS_WORD_ENDS - delimiters)}")
+    return problems
+
+
+def body_list_dispatch_problems(lines, lists=None, sums=None, dispatch=None, copy_lines=None, delimiter_lines=None,
+                                keeper_exports=None):
+    """List every way the committed disassembly disagrees with BODY_LIST_ELEMENTS and BODY_MASS_SUM.
+
+    For each list tag, follows the loader's compare tree (lines, the committed load_body_database.asm) to its handler
+    and checks every instruction it can reach (body_list_handler_problems()): its writes through registers are exactly
+    the mapped element stores, link stores and record writes; it sets the element register only at its pool multiply
+    and add; it writes the stack only at its spills and an absolute address only at its pool count store; it calls
+    exactly the fill routine and its mapped reads; each store writes the value its read returned, through any spill
+    and reload, with no other call, x87 instruction or EAX change in between; the sum and the links are as mapped.
+    Also: the routines it calls keep its element register (element_keeper_problems()); the body copy
+    (copy_lines, copy_body_record.asm) writes neither list head nor + 0x44 (copy_record_list_writes()); and the
+    delimiter test (delimiter_lines, is_ascii_delimiter.asm) ends a MASS word where parse_bodies() does.
+    """
+    lists = BODY_LIST_ELEMENTS if lists is None else lists
+    sums = BODY_MASS_SUM if sums is None else sums
+    dispatch = BODY_DISPATCH if dispatch is None else dispatch
+    head, next_tag, default = (int(dispatch[key], 16) for key in ("head", "next_tag", "default"))
+    problems = []
+    for tag, entry in lists.items():
+        compares, reached = follow_dispatch(lines, entry["id"], head, next_tag, default)
+        if reached is None:
+            problems.append(f"{tag} (0x{entry['id']:x}) reaches the body loader's default branch, not its handler")
+            continue
+        problems += body_list_handler_problems(lines, tag, entry, sums, next_tag, reached)
+    problems += element_keeper_problems(exports=keeper_exports)
+    copy_lines = load_selected_lines("copy_body_record.asm") if copy_lines is None else copy_lines
+    problems += [f"the body copy writes a list head or + {sums['offset']} at {write}"
+                 for write in copy_record_list_writes(copy_lines, lists, sums)]
+    delimiter_lines = load_selected_lines("is_ascii_delimiter.asm") if delimiter_lines is None else delimiter_lines
+    problems += mass_word_delimiter_problems(delimiter_lines)
+    return problems
+
+
+def body_list_layout_problems(header, lists=None):
+    """List every mapped element offset that disagrees with its struct in recovered/fr3_database_layouts.h: each store
+    and the next field, each asserted, and the struct the element size."""
+    lists = BODY_LIST_ELEMENTS if lists is None else lists
+    problems = []
+    for tag, entry in lists.items():
+        element, link = entry["element"], entry["link"]
+        expected = [(f"{tag} element + {offset}", offset, store["field"], 4) for offset, store in entry["stores"].items()]
+        expected.append((f"{tag} element next + {link['next']['offset']}", link["next"]["offset"],
+                         link["next"]["field"], 4))
+        problems += layout_problems(header, element["struct"], element["size"], expected)
+    return problems
+
+
+def body_aerofoil_stores(aerofoil=None):
+    """{offset: store} for every element offset the AEROFOIL handler stores a read value or a constant at: the :TYPE
+    word's index (`reader` enum) and each :POSITION number and 0."""
+    aerofoil = BODY_AEROFOIL_ELEMENT if aerofoil is None else aerofoil
+    typed = aerofoil["type_store"]
+    stores = {typed["offset"]: {**typed, "reader": "enum", "read": aerofoil["enum"]["call"]}}
+    for position in aerofoil["positions"]:
+        stores.update(position["stores"])
+    return stores
+
+
+def body_aerofoil_copied(aerofoil=None):
+    """{offset: copy} for each dword the handler's movsd runs write: its `source` offset, field, movsd `site` and the
+    register the run's lea instructions are based on."""
+    aerofoil = BODY_AEROFOIL_ELEMENT if aerofoil is None else aerofoil
+    copied = {}
+    for destination, run in aerofoil["copies"].items():
+        for index, va in enumerate(run["movsd"]):
+            copied[f"0x{int(destination, 16) + 4 * index:02x}"] = {
+                "source": f"0x{int(run['source'], 16) + 4 * index:02x}", "field": run["fields"][index], "site": va,
+                "base": run["base"]}
+    return copied
+
+
+def body_aerofoil_loader_writes(aerofoil=None):
+    """{va: (base register, element offset)} for every write the AEROFOIL handler makes through a register: each
+    store, each movsd (through EDI), each derived store in the handler, the next field and the record's head."""
+    aerofoil = BODY_AEROFOIL_ELEMENT if aerofoil is None else aerofoil
+    writes = {va_int(store["site"]): (store["base"], int(offset, 16))
+              for offset, store in body_aerofoil_stores(aerofoil).items()}
+    writes.update({va_int(copy["site"]): ("edi", int(offset, 16))
+                   for offset, copy in body_aerofoil_copied(aerofoil).items()})
+    writes.update({va_int(va): (derived["base"], int(offset, 16)) for offset, derived in aerofoil["derived"].items()
+                   if derived["where"] == "body loader" for va in derived["sites"]})
+    link = aerofoil["link"]
+    writes[va_int(link["next_store"])] = ("ecx", int(link["next"]["offset"], 16))
+    for offset, write in aerofoil["record_writes"].items():
+        writes[va_int(write["site"])] = ("eax", int(offset, 16))
+    return writes
+
+
+def body_aerofoil_layout_fields(aerofoil=None):
+    """[(label, offset, field)] for every element offset BODY_AEROFOIL_ELEMENT maps, in offset order."""
+    aerofoil = BODY_AEROFOIL_ELEMENT if aerofoil is None else aerofoil
+    fields = [(f"AEROFOIL + {offset}", offset, store["field"]) for offset, store in body_aerofoil_stores(aerofoil).items()]
+    fields += [(f"AEROFOIL copy + {offset}", offset, copy["field"])
+               for offset, copy in body_aerofoil_copied(aerofoil).items()]
+    fields += [(f"AEROFOIL derived + {offset}", offset, derived["field"])
+               for offset, derived in aerofoil["derived"].items()]
+    link = aerofoil["link"]["next"]
+    fields.append((f"AEROFOIL next + {link['offset']}", link["offset"], link["field"]))
+    return sorted(fields, key=lambda item: int(item[1], 16))
+
+
+def body_aerofoil_evidence_problems(evidence, aerofoil=None, kinds=None, copy=None, helpers=None, constant=None,
+                                    keepers=None):
+    """List every way BODY_AEROFOIL_ELEMENT, BODY_AEROFOIL_KINDS, BODY_AEROFOIL_COPY, BODY_AEROFOIL_HELPERS,
+    BODY_AEROFOIL_FLOAT_CONSTANT and BODY_AEROFOIL_KEEPERS lack matching byte-checked sites in field-evidence.json,
+    each inside its routine. Checked: the allocation (EAX = 8, the size in EDX, EBX = 0, both calls), the element kept
+    in ESI and ECX and the fill's arguments and call; each next-tag read's EDX = 2, reader and call; the enum read's
+    entry count, table, reader and call and the store of its result; each :POSITION number's read, spill (fstp to an
+    EBP slot no other spill overwrites before the reload), reload into EAX and store at [base + offset], in line
+    order, with no other mapped read between the read and the spill; each 0; both movsd runs' lea instructions and
+    four movsd, after the stores of what they copy; the derived stores in the handler and in the helper; the helper
+    calls and their arguments; the float constant's data and uses; the head link and the jump back; the word table's
+    addresses and strings; each helper's and each keeper's bytes; and the copy's list branch: both guards, the zero in
+    EDI, its allocation and fill, each load and store with the source the handler's copies imply, the head link and
+    the walk. Every store's claim must be about AEROFOIL.
+    """
+    aerofoil = BODY_AEROFOIL_ELEMENT if aerofoil is None else aerofoil
+    kinds = BODY_AEROFOIL_KINDS if kinds is None else kinds
+    copy = BODY_AEROFOIL_COPY if copy is None else copy
+    helpers = BODY_AEROFOIL_HELPERS if helpers is None else helpers
+    constant = BODY_AEROFOIL_FLOAT_CONSTANT if constant is None else constant
+    keepers = BODY_AEROFOIL_KEEPERS if keepers is None else keepers
+    problems = []
+    spans = {"body loader": BODY_LOADER_SPAN, "body copy": BODY_COPY["span"]}
+    spans.update({name: helper["span"] for name, helper in helpers.items()})
+    spans.update({name: keeper["span"] for name, keeper in keepers.items()})
+    checks = BodyChecks(evidence, {}, problems, spans)
+    tag, element = aerofoil["tag"], aerofoil["element"]
+    size, allocation, fill, kept = element["size"], element["allocation"], element["fill"], element["kept"]
+    checks.exact(f"{tag} allocation service", allocation["service"], "b8" + le32(8))
+    checks.exact(f"{tag} allocation size", allocation["size"], "ba" + le32(size))
+    checks.exact(f"{tag} allocation EBX", allocation["third"], "31db")
+    checks.call(f"{tag} allocation lookup", allocation["lookup"], helpers["allocator lookup"]["span"][0])
+    checks.call(f"{tag} allocation", allocation["call"], helpers["allocator"]["span"][0])
+    checks.exact(f"{tag} fill size", fill["size"], "bb" + le32(size))
+    checks.exact(f"{tag} fill value", fill["value"], "31d2")
+    checks.call(f"{tag} fill call", fill["call"], FILL_MEMORY)
+    for register, va in kept.items():
+        checks.exact(f"{tag} element in {register.upper()}", va, "89" + modrm_byte(3, "eax", register))
+    checks.ordered(f"{tag} allocation and fill", allocation["service"], allocation["size"], allocation["third"],
+                   allocation["lookup"], allocation["call"], fill["size"], kept["esi"], fill["value"], kept["ecx"],
+                   fill["call"])
+    for count, read in enumerate(aerofoil["next_tags"]):
+        label = f"{tag} next-tag read {count + 1}"
+        checks.exact(f"{label} mode", read["mode"], "ba" + le32(2))
+        checks.slot_load(f"{label} reader", read["reader"], -0x18, register="eax")
+        checks.call(label, read["call"], NEXT_TAG_READER)
+        checks.ordered(label, read["mode"], read["reader"], read["call"])
+    if len(aerofoil["next_tags"]) != aerofoil["reads"]["next_tag"] or \
+            aerofoil["next_tags"][0]["call"] != aerofoil["first_read"]:
+        problems.append(f"{tag}: its next-tag reads are not its dispatch map's {aerofoil['reads']['next_tag']}, from "
+                        f"{aerofoil['first_read']}")
+    enum = aerofoil["enum"]
+    if kinds["count"] != len(kinds["words"]):
+        problems.append(f"{tag} word table: {len(kinds['words'])} words, the reader gets {kinds['count']}")
+    checks.exact(f"{tag} enum entry count", enum["count"], "bb" + le32(kinds["count"]))
+    checks.exact(f"{tag} enum table", enum["table"], "ba" + le32(kinds["table"]))
+    checks.slot_load(f"{tag} enum reader", enum["reader"], -0x18, register="eax")
+    checks.call(f"{tag} enum read", enum["call"], ENUM_READER)
+    checks.ordered(f"{tag} enum arguments", enum["count"], aerofoil["next_tags"][0]["call"], enum["table"],
+                   enum["reader"], enum["call"], aerofoil["next_tags"][1]["call"])
+    if enum["call"] != aerofoil["second_read"]:
+        problems.append(f"{tag}: its enum read is not its dispatch map's second_read")
+    stores = body_aerofoil_stores(aerofoil)
+    reads = sorted((va_int(store["read"]), (store["position"], store["index"])) for store in stores.values()
+                   if store["reader"] == "float")
+    if [key for _, key in reads] != sorted(key for _, key in reads) or len(reads) != aerofoil["reads"]["float"]:
+        problems.append(f"{tag}: its float reads do not read the four :POSITION lines' numbers in order")
+    spills = {va_int(store["spill"]): store for store in stores.values() if "spill" in store}
+    for offset, store in stores.items():
+        label, disp, site = f"{tag} + {offset}", int(offset, 16), store["site"]
+        if va_int(site) in checks.by_va and not checks.about(site, tag):
+            problems.append(f"{label}: the claim at {site} is not about {tag}")
+        checks.ordered(f"{label} fill and store", fill["call"], site)
+        expected = {"kind": "store", "width": "dword", "base": store["base"], "disp": disp}
+        if store["reader"] == "constant":
+            checks.operand(label, site, {**expected, "register": store["value"]})
+            continue
+        if store["reader"] == "enum":
+            checks.operand(label, site, {**expected, "register": "eax"})
+            checks.ordered(f"{label} read and store", store["read"], site)
+            continue
+        position = aerofoil["positions"][store["position"]]
+        checks.call(f"{label} float read", store["read"], FLOAT_READER)
+        checks.ordered(f"{label} line and read", aerofoil["next_tags"][position["next_tag"]]["call"], store["read"])
+        between_reads = [va for va, _ in reads if va_int(store["read"]) < va < va_int(store["spill"])]
+        if between_reads:
+            problems.append(f"{label}: another read at 0x{between_reads[0]:08x} lies between its read and its spill")
+        spilled = checks.operand(f"{label} spill", store["spill"], {"kind": "store", "width": "dword", "base": "ebp",
+                                                                   "register": "st0"})
+        if spilled:
+            checks.slot_load(f"{label} reload", store["reload"], spilled["disp"], register="eax")
+            for va, other in spills.items():
+                decoded = body_operand(checks.by_va.get(va, ""))
+                if (other is not store and decoded and decoded["disp"] == spilled["disp"]
+                        and va_int(store["spill"]) < va < va_int(store["reload"])):
+                    problems.append(f"{label}: the spill at 0x{va:08x} overwrites its slot before the reload")
+        checks.operand(label, site, {**expected, "register": "eax"})
+        checks.ordered(f"{label} read, spill, reload and store", store["read"], store["spill"], store["reload"], site)
+    for destination, run in aerofoil["copies"].items():
+        label, base = f"{tag} copy to + {destination}", run["base"]
+        checks.operand(f"{label} destination", run["edi"], {"kind": "lea", "register": "edi", "base": base,
+                                                            "disp": int(destination, 16)})
+        checks.operand(f"{label} source", run["esi"], {"kind": "lea", "register": "esi", "base": base,
+                                                      "disp": int(run["source"], 16)})
+        for va in run["movsd"]:
+            checks.exact(f"{label} movsd", va, "a5")
+        if [va_int(va) - va_int(run["movsd"][0]) for va in run["movsd"]] != list(range(4)):
+            problems.append(f"{label}: its four movsd are not one run")
+        sources = [stores.get(f"0x{int(run['source'], 16) + 4 * index:02x}") for index in range(4)]
+        if not all(sources):
+            problems.append(f"{label}: it copies + {run['source']}..+ 0x{int(run['source'], 16) + 0xf:02x}, which the "
+                            "handler does not all store")
+        else:
+            checks.ordered(f"{label} after what it copies", max((source["site"] for source in sources), key=va_int),
+                           run["edi"], run["esi"], run["movsd"][0])
+    call = aerofoil["helper_call"]
+    for offset, derived in aerofoil["derived"].items():
+        label = f"{tag} derived + {offset}"
+        if derived["where"] == "body loader":
+            for va in derived["sites"]:
+                checks.operand(label, va, {"kind": "store", "width": "dword", "base": derived["base"],
+                                           "disp": int(offset, 16), "register": "st0"})
+                if va_int(va) in checks.by_va and not checks.about(va, tag):
+                    problems.append(f"{label}: the claim at {va} is not about {tag}")
+            continue
+        relative = int(offset, 16) - call["disp"]
+        written = helpers[derived["where"]]["writes"].get(f"0x{relative:02x}")
+        if derived["sites"] != [written]:
+            problems.append(f"{label}: its site is not the {derived['where']}'s write at + 0x{relative:02x}")
+        if "value" in derived:
+            expected = "c740" + f"{relative:02x}" + le32(derived["value"])
+        else:
+            expected = "d918" if relative == 0 else f"d958{relative:02x}"
+        checks.exact(label, derived["sites"][0], expected, derived["where"])
+    checks.operand(f"{tag} helper argument", call["element"], {"kind": "lea", "register": "eax", "base": "ecx",
+                                                              "disp": call["disp"]})
+    checks.call(f"{tag} helper call", call["call"], helpers["cross product"]["span"][0])
+    checks.ordered(f"{tag} helper call", call["element"], call["call"])
+    if helpers["cross product"]["calls"] != [call["call"]]:
+        problems.append(f"{tag}: the cross product's call sites are not its helper call {call['call']}")
+    for name in ("normalize", "length"):
+        helper = helpers[name]
+        for va in helper["calls"]:
+            checks.call(f"{tag} {name} call", va, helper["span"][0])
+            for register, argument in helper.get("arguments", {}).get(va, {}).items():
+                checks.operand(f"{tag} {name} argument {register.upper()}", argument,
+                               {"kind": "lea", "register": register, "base": "ebp"})
+                checks.ordered(f"{tag} {name} argument", argument, va)
+    if checks.by_va.get(va_int(constant["va"])) != constant["bytes"]:
+        problems.append(f"{tag} float constant: no byte-checked data {constant['bytes']} at {constant['va']}")
+    elif float32_value(int.from_bytes(bytes.fromhex(constant["bytes"]), "little")) != constant["value"]:
+        problems.append(f"{tag} float constant: {constant['bytes']} is not {constant['value']}")
+    for va, expected in constant["sites"].items():
+        checks.exact(f"{tag} float constant use", va, expected)
+        if expected[-8:] != le32(constant["va"]):
+            problems.append(f"{tag} float constant use at {va} does not read {constant['va']}")
+    link = aerofoil["link"]
+    head, after = int(link["record_offset"], 16), int(link["next"]["offset"], 16)
+    write = aerofoil["record_writes"].get(link["record_offset"])
+    if write is None or write["site"] != link["head_store"]:
+        problems.append(f"{tag}: its head store is not its record write at + {link['record_offset']}")
+    if not after + 4 <= size or after in {int(offset, 16) for offset in stores}:
+        problems.append(f"{tag}: its next field + {link['next']['offset']} overlaps a store or the element's end")
+    checks.slot_load(f"{tag} link record", link["record"], BODY_RECORD_SLOT, register="eax")
+    checks.operand(f"{tag} old head", link["old_head"], {"kind": "load", "width": "dword", "base": "eax", "disp": head,
+                                                         "register": "eax"})
+    checks.operand(f"{tag} next field", link["next_store"], {"kind": "store", "width": "dword", "base": "ecx",
+                                                             "disp": after, "register": "eax"})
+    checks.ordered(f"{tag} head link", link["record"], link["old_head"], link["next_store"], write["record"]
+                   if write else link["head_store"], link["head_store"])
+    for va in aerofoil["next_tag"]:
+        raw = checks.site(f"{tag} next tag", va)
+        if raw is not None and jump_target(raw, va_int(va)) != va_int(BODY_DISPATCH["next_tag"]):
+            problems.append(f"{tag} next tag: site {va} ({raw}) is not a jump back to {BODY_DISPATCH['next_tag']}")
+
+    table = int(kinds["table"], 16)
+    if checks.by_va.get(table) != "".join(le32(va) for _, va in kinds["words"]):
+        problems.append(f"{tag} word table: no byte-checked data at {kinds['table']} holding the entries' addresses")
+    for index, (word, va) in enumerate(kinds["words"]):
+        problem = data_string_problem(checks, f"{tag} word table entry {index}", {"va": va, "text": word})
+        if problem:
+            problems.append(problem)
+
+    lookup = helpers["allocator lookup"]
+    for relative, expected in lookup["shape"].items():
+        checks.exact(f"allocator lookup + 0x{relative:02x}", f"0x{lookup['span'][0] + relative:08x}", expected,
+                     "allocator lookup")
+    allocator, where = helpers["allocator"], "allocator"
+    for key, register in (("push_ecx", "ecx"), ("push_esi", "esi"), ("push_edi", "edi")):
+        checks.exact(f"allocator saves {register.upper()}", allocator["saves"][key], f"{0x50 + REGISTERS.index(register):02x}",
+                     where)
+    for register, pops in allocator["saves"]["pops"].items():
+        for va in pops:
+            checks.exact(f"allocator restores {register.upper()}", va, f"{0x58 + REGISTERS.index(register):02x}", where)
+    checks.exact("allocator size in ESI", allocator["size_in_esi"], "89d6", where)
+    checks.call("allocator block call", allocator["block"]["call"], 0x00401190, where)
+    checks.exact("allocator block in EDI", allocator["block"]["kept"], "89c7", where)
+    for key, expected in (("value", "ba" + le32(0xdd)), ("size", "89f3"), ("block", "89f8")):
+        checks.exact(f"allocator fill {key}", allocator["fill"][key], expected, where)
+    checks.call("allocator fill call", allocator["fill"]["call"], FILL_MEMORY, where)
+    for va in allocator["returns"]:
+        checks.exact("allocator returns the block", va, "89f8", where)
+    normalize, where = helpers["normalize"], "normalize"
+    checks.exact("normalize saves ECX", normalize["saves"]["push_ecx"], "51", where)
+    for va in normalize["saves"]["pops"]["ecx"]:
+        checks.exact("normalize restores ECX", va, "59", where)
+    checks.exact("normalize destination in ECX", normalize["destination"], "89c1", where)
+    for offset, va in normalize["writes"].items():
+        relative = int(offset, 16)
+        checks.exact(f"normalize write + {offset}", va, "d919" if relative == 0 else f"d959{relative:02x}", where)
+    for name in ("length", "cross product"):
+        checks.exact(f"{name} return", helpers[name]["returns"], "c3", name)
+    for where, keeper in keepers.items():
+        for register, saved in keeper["saves"].items():
+            checks.exact(f"{where} saves {register.upper()}", saved["push"], f"{0x50 + REGISTERS.index(register):02x}",
+                         where)
+            for va in saved["pops"]:
+                checks.exact(f"{where} restores {register.upper()}", va, f"{0x58 + REGISTERS.index(register):02x}",
+                             where)
+
+    where, listed = "body copy", BODY_COPY["list"]
+    for key, mine in (("test", "test"), ("skip", "skip"), ("parent_list", "parent_list"),
+                      ("parent_empty", "parent_empty")):
+        if copy[mine] != listed[key]:
+            problems.append(f"{tag} copy: its {mine} is not BODY_COPY's list {key}")
+    checks.slot_load(f"{tag} copy parent", copy["parent"], BODY_SLOTS["copy parent"], where, "eax")
+    checks.exact(f"{tag} copy parent test", copy["parent_test"], "85f6", where)
+    checks.exact(f"{tag} copy zero", copy["zero"], "31ff", where)
+    checks.ordered(f"{tag} copy guards", copy["test"], copy["skip"], copy["parent"], copy["parent_list"],
+                   copy["parent_test"], copy["parent_empty"], copy["zero"], copy["allocation"]["service"])
+    allocation, fill = copy["allocation"], copy["fill"]
+    checks.exact(f"{tag} copy allocation service", allocation["service"], "b8" + le32(8), where)
+    checks.exact(f"{tag} copy allocation size", allocation["size"], "ba" + le32(size), where)
+    checks.exact(f"{tag} copy allocation EBX", allocation["third"], "89" + modrm_byte(3, "edi", "ebx"), where)
+    checks.call(f"{tag} copy allocation lookup", allocation["lookup"], helpers["allocator lookup"]["span"][0], where)
+    checks.call(f"{tag} copy allocation", allocation["call"], helpers["allocator"]["span"][0], where)
+    checks.exact(f"{tag} copy fill size", fill["size"], "bb" + le32(size), where)
+    checks.exact(f"{tag} copy fill value", fill["value"], "89" + modrm_byte(3, "edi", "edx"), where)
+    checks.exact(f"{tag} copy element in ECX", fill["element"], "89" + modrm_byte(3, "eax", "ecx"), where)
+    checks.call(f"{tag} copy fill call", fill["call"], FILL_MEMORY, where)
+    checks.ordered(f"{tag} copy allocation and fill", *allocation.values(), fill["size"], fill["value"],
+                   fill["element"], fill["call"])
+    checks.slot_load(f"{tag} copy record", copy["record"], BODY_SLOTS["copy record"], where, "eax")
+    copied = body_aerofoil_copied(aerofoil)
+    if set(copy["moves"]) != {f"0x{offset:02x}" for offset in range(0, int(link["next"]["offset"], 16), 4)}:
+        problems.append(f"{tag} copy: its moves do not cover every element dword before the next field")
+    for offset, move in copy["moves"].items():
+        label = f"{tag} copy + {offset}"
+        if move["source"] != copied.get(offset, {}).get("source", offset):
+            problems.append(f"{label}: it copies + {move['source']}, the handler's element holds that dword at "
+                            f"+ {copied.get(offset, {}).get('source', offset)}")
+        loaded = checks.operand(f"{label} load", move["load"], {"kind": "load", "width": "dword", "base": "esi",
+                                                                "disp": int(move["source"], 16),
+                                                                "register": move["register"]}, where)
+        checks.operand(f"{label} store", move["store"], {"kind": "store", "width": "dword", "base": "ecx",
+                                                         "disp": int(offset, 16),
+                                                         "register": loaded and loaded["register"]}, where)
+        checks.ordered(f"{label} after the fill", fill["call"], move["load"], move["store"], copy["link"]["old_head"])
+    link = copy["link"]
+    checks.operand(f"{tag} copy old head", link["old_head"], {"kind": "load", "width": "dword", "base": "eax",
+                                                              "disp": head, "register": "eax"}, where)
+    checks.operand(f"{tag} copy next field", link["next_store"], {"kind": "store", "width": "dword", "base": "ecx",
+                                                                  "disp": after, "register": "eax"}, where)
+    checks.slot_load(f"{tag} copy head record", link["record"], BODY_SLOTS["copy record"], where, "eax")
+    if link["head_store"] != listed["store"]:
+        problems.append(f"{tag} copy: its head store is not BODY_COPY's list store")
+    checks.ordered(f"{tag} copy head link", copy["record"], link["old_head"], link["next_store"], link["record"],
+                   link["head_store"])
+    walk = copy["walk"]
+    checks.operand(f"{tag} copy walk", walk["next"], {"kind": "load", "width": "dword", "base": "esi", "disp": after,
+                                                      "register": "esi"}, where)
+    checks.exact(f"{tag} copy walk test", walk["test"], "85f6", where)
+    checks.jump_to(f"{tag} copy walk repeat", walk["repeat"], "ne", allocation["service"], where)
+    checks.ordered(f"{tag} copy walk", link["head_store"], walk["next"], walk["test"], walk["repeat"])
+    return problems
+
+
+def last_writer(order, text, va, register):
+    """The last VA before va in order whose instruction writes `register` or is a call (which may write EAX), or None."""
+    family = register_family(register)
+    return last_before(order, text, va, lambda line: writes_register(line, family)
+                       or (family == "eax" and is_call_text(line)))
+
+
+def body_aerofoil_handler_problems(lines, aerofoil, reached, helpers=None):
+    """Check the AEROFOIL handler's reached instructions in the committed loader disassembly against
+    BODY_AEROFOIL_ELEMENT: its writes through registers are exactly the mapped stores, movsd, derived stores, next
+    field and head (body_aerofoil_loader_writes()); ECX is set only to the allocator's result, and ESI holds it at every
+    store through ESI; each movsd run follows the lea instructions that point EDI and ESI into the element, and no std
+    is reached; it writes no absolute address; its calls are exactly the allocation, the fill, the mapped reads and the
+    helper calls; EBX and EDX reach the enum reader as mapped; each store writes the value its own read returned,
+    through its spill and reload; the derived helper gets EAX = element + its offset; the link is as mapped."""
+    helpers = BODY_AEROFOIL_HELPERS if helpers is None else helpers
+    tag = aerofoil["tag"]
+    problems = []
+    text = dict(lines)
+    order = instruction_order(lines, reached)
+    expected = {va: ("dword", base, 0 if base == "edi" else offset)
+                for va, (base, offset) in body_aerofoil_loader_writes(aerofoil).items()}
+    writes = body_writes(lines, reached)
+    if writes != expected:
+        shown = sorted(f"0x{va:08x} [{write[1]} + 0x{write[2]:x}]" for va, write in writes.items()
+                       if expected.get(va) != write)
+        missing = sorted(f"0x{va:08x}" for va in expected if va not in writes)
+        problems.append(f"{tag}: its handler writes {', '.join(shown) or 'nothing'} the map does not, and not "
+                        f"{', '.join(missing) or 'nothing'} the map does")
+    for write in aerofoil["record_writes"].values():
+        if not holds_record(lines, reached, int(write["site"], 16), "eax"):
+            problems.append(f"{tag}: its record write at {write['site']} is not through the record")
+    element = aerofoil["element"]
+    allocation, fill, kept = element["allocation"], element["fill"], element["kept"]
+    allocated = int(allocation["call"], 16)
+    wanted = {allocated: f"call 0x{helpers['allocator']['span'][0]:x}",
+              int(allocation["lookup"], 16): f"call 0x{helpers['allocator lookup']['span'][0]:x}",
+              int(fill["call"], 16): f"call 0x{FILL_MEMORY:x}",
+              int(aerofoil["enum"]["call"], 16): f"call 0x{ENUM_READER:x}"}
+    wanted.update({int(read["call"], 16): f"call 0x{NEXT_TAG_READER:x}" for read in aerofoil["next_tags"]})
+    stores = body_aerofoil_stores(aerofoil)
+    wanted.update({int(store["read"], 16): f"call 0x{FLOAT_READER:x}" for store in stores.values()
+                   if store["reader"] == "float"})
+    for name in ("normalize", "length", "cross product"):
+        wanted.update({int(va, 16): f"call 0x{helpers[name]['span'][0]:x}" for va in helpers[name]["calls"]})
+    calls = {va: text[va] for va in reached if is_call_text(text[va])}
+    if calls != wanted:
+        problems.append(f"{tag}: its handler calls {sorted((hex(va), call) for va, call in calls.items())}, the map "
+                        f"says {sorted((hex(va), call) for va, call in wanted.items())}")
+    if text.get(int(allocation["service"], 16)) != "mov eax, 8" or \
+            last_writer(order, text, allocated, "eax") != int(allocation["lookup"], 16):
+        problems.append(f"{tag}: the allocator does not get the dword 0x004f8f80 loads for EAX = 8")
+    for key, register, value in (("size", "edx", f"0x{element['size']:x}"), ("third", "ebx", None)):
+        va = int(allocation[key], 16)
+        if text.get(va) != (f"mov {register}, {value}" if value else f"xor {register}, {register}") or \
+                last_writer(order, text, allocated, register) != va:
+            problems.append(f"{tag}: the allocator's {register.upper()} is not set at {allocation[key]}")
+    for register, va in kept.items():
+        if text.get(int(va, 16)) != f"mov {register}, eax" or last_writer(order, text, int(va, 16), "eax") != allocated:
+            problems.append(f"{tag}: {va} does not keep the allocator's result in {register.upper()}")
+    called = int(fill["call"], 16)
+    for register, key, value in (("ebx", "size", f"0x{element['size']:x}"), ("edx", "value", None)):
+        va = int(fill[key], 16)
+        if text.get(va) != (f"mov {register}, {value}" if value else f"xor {register}, {register}") or \
+                last_writer(order, text, called, register) != va:
+            problems.append(f"{tag}: the fill's {register.upper()} is not set at {fill[key]}")
+    if last_writer(order, text, called, "eax") != allocated:
+        problems.append(f"{tag}: the fill does not get the element in EAX")
+    setters = {va for va in reached if writes_register(text[va], "ecx")}
+    if setters != {int(kept["ecx"], 16)}:
+        problems.append(f"{tag}: its handler sets ECX at {sorted(hex(va) for va in setters)}, not only at {kept['ecx']}")
+    if any(text[va] == "std" for va in reached):
+        problems.append(f"{tag}: its handler sets the direction flag")
+    absolute = sorted(hex(va) for va in reached if ABSOLUTE_WRITE.fullmatch(text[va]))
+    if absolute:
+        problems.append(f"{tag}: its handler writes absolute addresses at {absolute}")
+    for offset, store in stores.items():
+        label, site = f"{tag} + {offset}", int(store["site"], 16)
+        base, target = store["base"], memory_text(store["base"], int(offset, 16))
+        if site < called:
+            problems.append(f"{label}: its store at {store['site']} comes before the fill")
+        if last_writer(order, text, site, base) != int(kept[base], 16):
+            problems.append(f"{label}: {base.upper()} does not hold the element at {store['site']}")
+        if store["reader"] == "constant":
+            if text.get(site) != f"mov dword ptr {target}, {store['value']}":
+                problems.append(f"{label}: {store['site']} ({text.get(site)}) is not mov dword ptr {target}, "
+                                f"{store['value']}")
+            continue
+        read = int(store["read"], 16)
+        if text.get(site) != f"mov dword ptr {target}, eax":
+            problems.append(f"{label}: {store['site']} ({text.get(site)}) is not mov dword ptr {target}, eax")
+        if store["reader"] == "enum":
+            if last_writer(order, text, site, "eax") != read:
+                problems.append(f"{label}: EAX changes between its read and its store")
+            continue
+        spill, reload = int(store["spill"], 16), int(store["reload"], 16)
+        if last_before(order, text, spill, is_call_text) != read:
+            problems.append(f"{label}: the last call before {store['spill']} is not its read at {store['read']}")
+        if any(is_x87_text(text[va]) for va in between(order, read, spill)):
+            problems.append(f"{label}: another x87 instruction lies between its read and its fstp")
+        slot = re.fullmatch(r"fstp dword ptr \[ebp - (0x[0-9a-f]+)\]", text.get(spill, ""))
+        if not slot:
+            problems.append(f"{label}: {store['spill']} ({text.get(spill)}) is not an fstp to a stack slot")
+            continue
+        if text.get(reload) != f"mov eax, dword ptr [ebp - {slot[1]}]":
+            problems.append(f"{label}: {store['reload']} ({text.get(reload)}) does not reload [ebp - {slot[1]}]")
+        if any(stack_write_disp(text[va]) == -int(slot[1], 16) for va in between(order, spill, reload)):
+            problems.append(f"{label}: its stack slot is overwritten between {store['spill']} and {store['reload']}")
+        if last_writer(order, text, site, "eax") != reload:
+            problems.append(f"{label}: EAX changes between its reload and its store")
+    enum = aerofoil["enum"]
+    read = int(enum["call"], 16)
+    for register, key, value in (("ebx", "count", f"0x{BODY_AEROFOIL_KINDS['count']:x}"),
+                                 ("edx", "table", f"0x{int(BODY_AEROFOIL_KINDS['table'], 16):x}")):
+        va = int(enum[key], 16)
+        if text.get(va) != f"mov {register}, {value}" or last_writer(order, text, read, register) != va:
+            problems.append(f"{tag}: the enum reader's {register.upper()} is not {value} from {enum[key]}")
+    if [va for va in between(order, int(enum["count"], 16), read) if is_call_text(text[va])] != \
+            [int(aerofoil["next_tags"][0]["call"], 16)]:
+        problems.append(f"{tag}: calls other than its first next-tag read lie between its enum count and its read")
+    for destination, run in aerofoil["copies"].items():
+        label, base = f"{tag} copy to + {destination}", run["base"]
+        edi, esi = int(run["edi"], 16), int(run["esi"], 16)
+        sites = [int(va, 16) for va in run["movsd"]]
+        if text.get(edi) != f"lea edi, {memory_text(base, int(destination, 16))}" or \
+                text.get(esi) != f"lea esi, {memory_text(base, int(run['source'], 16))}":
+            problems.append(f"{label}: {run['edi']} and {run['esi']} do not point EDI and ESI at + {destination} and "
+                            f"+ {run['source']}")
+        if last_writer(order, text, edi, base) != int(kept[base], 16) or \
+                last_writer(order, text, esi, base) != int(kept[base], 16):
+            problems.append(f"{label}: {base.upper()} does not hold the element at its lea instructions")
+        if last_writer(order, text, sites[0], "edi") != edi or last_writer(order, text, sites[0], "esi") != esi or \
+                [va for va in order if sites[0] <= va <= sites[-1]] != sites or \
+                any(text[va] != "movsd dword ptr es:[edi], dword ptr [esi]" for va in sites):
+            problems.append(f"{label}: its movsd run at {run['movsd'][0]} does not follow its lea instructions")
+    for offset, derived in aerofoil["derived"].items():
+        if derived["where"] != "body loader":
+            continue
+        for va in derived["sites"]:
+            if text.get(int(va, 16)) != f"fstp dword ptr {memory_text(derived['base'], int(offset, 16))}":
+                problems.append(f"{tag} derived + {offset}: {va} ({text.get(int(va, 16))}) is not an fstp there")
+    call = aerofoil["helper_call"]
+    lea = int(call["element"], 16)
+    if text.get(lea) != f"lea eax, {memory_text('ecx', call['disp'])}" or \
+            last_writer(order, text, int(call["call"], 16), "eax") != lea:
+        problems.append(f"{tag}: the cross product does not get EAX = element + 0x{call['disp']:x}")
+    for va, arguments in helpers["normalize"]["arguments"].items():
+        for register, argument in arguments.items():
+            at = int(argument, 16)
+            if not re.fullmatch(rf"lea {register}, \[ebp - 0x[0-9a-f]+\]", text.get(at, "")) or \
+                    last_writer(order, text, int(va, 16), register) != at:
+                problems.append(f"{tag}: the normalize call at {va} does not get {register.upper()} at a stack slot "
+                                f"from {argument}")
+    link = aerofoil["link"]
+    head, after = int(link["record_offset"], 16), int(link["next"]["offset"], 16)
+    old, nxt = int(link["old_head"], 16), int(link["next_store"], 16)
+    if text.get(old) != f"mov eax, dword ptr [eax + 0x{head:x}]" or not holds_record(lines, reached, old, "eax"):
+        problems.append(f"{tag}: {link['old_head']} ({text.get(old)}) does not load the record's list head")
+    if last_writer(order, text, nxt, "eax") != old or text.get(nxt) != f"mov dword ptr {memory_text('ecx', after)}, eax":
+        problems.append(f"{tag}: {link['next_store']} ({text.get(nxt)}) does not store the old head in the element's "
+                        "next field")
+    for va in aerofoil["next_tag"]:
+        if text.get(int(va, 16)) != f"jmp 0x{int(BODY_DISPATCH['next_tag'], 16):x}":
+            problems.append(f"{tag}: {va} ({text.get(int(va, 16))}) is not the jump back to {BODY_DISPATCH['next_tag']}")
+    return problems
+
+
+def body_aerofoil_copy_problems(copy_lines, copy=None, aerofoil=None, helpers=None):
+    """Check the body copy's + 0x24 list branch in the committed copy_body_record.asm against BODY_AEROFOIL_COPY: from
+    its record test to its walk's jump back, its writes through registers are exactly the mapped stores into the new
+    element, its next field and the record's head; the record (in EAX on entry) is tested before any instruction
+    writes EAX, and the parent's list head loaded into ESI; ECX is set only to the allocator's result; each store
+    writes what its own load read from the parent element (ESI), with no other write to the register between, and
+    the fld/fstp pair has no other x87 instruction between; EDI, zeroed before the loop, is written nowhere in it;
+    the loop calls only the allocation lookup, the allocator and the fill; the link and the walk are as mapped."""
+    copy = BODY_AEROFOIL_COPY if copy is None else copy
+    aerofoil = BODY_AEROFOIL_ELEMENT if aerofoil is None else aerofoil
+    helpers = BODY_AEROFOIL_HELPERS if helpers is None else helpers
+    head, after = int(aerofoil["link"]["record_offset"], 16), int(aerofoil["link"]["next"]["offset"], 16)
+    text = dict(copy_lines)
+    first, last = int(copy["test"], 16), int(copy["walk"]["repeat"], 16)
+    order = [va for va, _ in copy_lines if va <= last]
+    region = [va for va in order if va >= first]
+    problems = []
+    expected = {int(move["store"], 16): ("dword", "ecx", int(offset, 16)) for offset, move in copy["moves"].items()}
+    expected[int(copy["link"]["next_store"], 16)] = ("dword", "ecx", after)
+    expected[int(copy["link"]["head_store"], 16)] = ("dword", "eax", head)
+    writes = body_writes(copy_lines, set(region))
+    if writes != expected:
+        shown = sorted(f"0x{va:08x} [{write[1]} + 0x{write[2]:x}]" for va, write in writes.items()
+                       if expected.get(va) != write)
+        missing = sorted(f"0x{va:08x}" for va in expected if va not in writes)
+        problems.append(f"the body copy's + 0x{head:x} list branch writes {', '.join(shown) or 'nothing'} the map "
+                        f"does not, and not {', '.join(missing) or 'nothing'} the map does")
+    guards = {copy["test"]: f"cmp dword ptr [eax + 0x{head:x}], 0",
+              copy["parent"]: f"mov eax, dword ptr [ebp - 0x{-BODY_SLOTS['copy parent']:x}]",
+              copy["parent_list"]: f"mov esi, dword ptr [eax + 0x{head:x}]",
+              copy["parent_test"]: "test esi, esi", copy["zero"]: "xor edi, edi"}
+    for va, want in guards.items():
+        if text.get(int(va, 16)) != want:
+            problems.append(f"the body copy's list branch: {va} ({text.get(int(va, 16))}) is not {want}")
+    if any(writes_register(text[va], "eax") for va in order if va < first):
+        problems.append("the body copy writes EAX before its list test, so it may not test the record")
+    for va in (copy["skip"], copy["parent_empty"]):
+        if not re.fullmatch(r"j(?:ne|e) 0x[0-9a-f]+", text.get(int(va, 16), "")) or \
+                int(text[int(va, 16)].split()[1], 16) <= last:
+            problems.append(f"the body copy's list branch: {va} ({text.get(int(va, 16))}) does not skip past the loop")
+    start = int(copy["allocation"]["service"], 16)
+    loop = [va for va in region if va >= start]
+    allocated = int(copy["allocation"]["call"], 16)
+    wanted = {int(copy["allocation"]["lookup"], 16): f"call 0x{helpers['allocator lookup']['span'][0]:x}",
+              allocated: f"call 0x{helpers['allocator']['span'][0]:x}",
+              int(copy["fill"]["call"], 16): f"call 0x{FILL_MEMORY:x}"}
+    calls = {va: text[va] for va in region if is_call_text(text[va])}
+    if calls != wanted:
+        problems.append(f"the body copy's list branch calls {sorted(calls.items())}, the map says "
+                        f"{sorted(wanted.items())}")
+    element = int(copy["fill"]["element"], 16)
+    if {va for va in region if writes_register(text[va], "ecx")} != {element} or \
+            text.get(element) != "mov ecx, eax" or last_writer(order, text, element, "eax") != allocated:
+        problems.append("the body copy's list branch does not keep only the allocator's result in ECX")
+    if any(writes_register(text[va], "edi") for va in loop):
+        problems.append("the body copy's list loop writes EDI, which it passes as 0")
+    if {va for va in region if writes_register(text[va], "esi")} != {int(copy["parent_list"], 16),
+                                                                    int(copy["walk"]["next"], 16)}:
+        problems.append("the body copy's list branch sets ESI other than to the parent's elements")
+    for offset, move in copy["moves"].items():
+        load, store = int(move["load"], 16), int(move["store"], 16)
+        source, target = memory_text("esi", int(move["source"], 16)), memory_text("ecx", int(offset, 16))
+        if move["register"] == "st0":
+            ok = text.get(load) == f"fld dword ptr {source}" and text.get(store) == f"fstp dword ptr {target}" and \
+                not any(is_x87_text(text[va]) for va in between(order, load, store))
+        else:
+            register = move["register"]
+            ok = (text.get(load) == f"mov {register}, dword ptr {source}"
+                  and text.get(store) == f"mov dword ptr {target}, {register}"
+                  and last_writer(order, text, store, register) == load)
+        if not ok:
+            problems.append(f"the body copy's + {offset} move ({text.get(load)}; {text.get(store)}) does not copy "
+                            f"+ {move['source']} of the parent element")
+    link, walk = copy["link"], copy["walk"]
+    record = int(copy["record"], 16)
+    old, nxt, again = (int(link[key], 16) for key in ("old_head", "next_store", "record"))
+    slot = f"mov eax, dword ptr [ebp - 0x{-BODY_SLOTS['copy record']:x}]"
+    if text.get(record) != slot or text.get(again) != slot or last_writer(order, text, old, "eax") != record or \
+            text.get(old) != f"mov eax, dword ptr [eax + 0x{head:x}]" or last_writer(order, text, nxt, "eax") != old or \
+            last_writer(order, text, int(link["head_store"], 16), "eax") != again:
+        problems.append("the body copy's list branch does not link each new element at the record's head")
+    checks = {walk["next"]: f"mov esi, dword ptr {memory_text('esi', after)}", walk["test"]: "test esi, esi",
+              walk["repeat"]: f"jne 0x{start:x}"}
+    for va, want in checks.items():
+        if text.get(int(va, 16)) != want:
+            problems.append(f"the body copy's list walk: {va} ({text.get(int(va, 16))}) is not {want}")
+    return problems
+
+
+def body_aerofoil_helper_problems(exports, helpers=None, keepers=None):
+    """Check the routines the AEROFOIL handler and the body copy's list branch call, from their committed exports
+    (exports maps a BODY_AEROFOIL_HELPERS or BODY_AEROFOIL_KEEPERS name to its asm_lines()): the allocator lookup is one
+    load of EAX and a ret; the allocator saves ECX, ESI and EDI on every return and writes memory through no register;
+    normalize saves ECX, sets it only from EAX and writes only its three mapped stores through it; length writes no
+    memory and no ECX; the cross product writes only its four mapped stores through EAX and no EAX or ECX; none of the
+    last three calls anything; and each keeper saves its registers on every return."""
+    helpers = BODY_AEROFOIL_HELPERS if helpers is None else helpers
+    keepers = BODY_AEROFOIL_KEEPERS if keepers is None else keepers
+    problems = []
+    lookup = exports["allocator lookup"]
+    if [text for _, text in lookup[:2]] != ["mov eax, dword ptr [eax*4 + 0x8e3830]", "ret"]:
+        problems.append("the allocator lookup at 0x004f8f80 is not one load of EAX and a ret")
+    allocator = exports["allocator"]
+    for register in ("ecx", "esi", "edi"):
+        if not register_saved(allocator, register):
+            problems.append(f"the allocator does not save and restore {register.upper()} on every return")
+    if body_writes(allocator, {va for va, _ in allocator}):
+        problems.append("the allocator writes memory through a register")
+    for name, base in (("normalize", "ecx"), ("length", None), ("cross product", "eax")):
+        lines = exports[name]
+        text = dict(lines)
+        expected = {int(va, 16): ("dword", base, int(offset, 16)) for offset, va in helpers[name]["writes"].items()}
+        found = body_writes(lines, set(text))
+        if found != expected:
+            problems.append(f"the {name} helper writes {sorted((hex(va), *write) for va, write in found.items())}, "
+                            f"the map says {sorted((hex(va), *write) for va, write in expected.items())}")
+        if any(is_call_text(line) for _, line in lines):
+            problems.append(f"the {name} helper calls another routine")
+        if name == "normalize":
+            setters = [va for va, line in lines if writes_register(line, "ecx") and line != "pop ecx"]
+            if not register_saved(lines, "ecx") or setters != [int(helpers[name]["destination"], 16)] or \
+                    text[setters[0]] != "mov ecx, eax":
+                problems.append("the normalize helper does not keep the caller's ECX and write through ECX = EAX only")
+        elif any(writes_register(line, "ecx") for _, line in lines):
+            problems.append(f"the {name} helper writes ECX")
+        if name == "cross product" and any(writes_register(line, "eax") for _, line in lines):
+            problems.append("the cross product helper writes EAX, through which it stores")
+    for where, keeper in keepers.items():
+        for register in keeper["saves"]:
+            if not register_saved(exports[where], register):
+                problems.append(f"the {where} does not save and restore {register.upper()} on every return")
+    return problems
+
+
+def load_body_aerofoil_exports(selected=None):
+    """The committed exports body_aerofoil_helper_problems() reads, by BODY_AEROFOIL_HELPERS and BODY_AEROFOIL_KEEPERS
+    name, from selected (by default analysis/selected); each is cut to its span."""
+    exports = {}
+    for name, entry in {**BODY_AEROFOIL_HELPERS, **BODY_AEROFOIL_KEEPERS}.items():
+        start, end = entry["span"]
+        exports[name] = [(va, text) for va, text in load_selected_lines(entry["file"], selected) if start <= va < end]
+    return exports
+
+
+def body_aerofoil_dispatch_problems(lines, aerofoil=None, dispatch=None, copy_lines=None, exports=None):
+    """List every way the committed disassembly disagrees with BODY_AEROFOIL_ELEMENT and BODY_AEROFOIL_COPY: follows
+    the loader's compare tree (lines, the committed load_body_database.asm) to the AEROFOIL handler and checks what it
+    reaches (body_aerofoil_handler_problems()), the body copy's list branch (copy_lines, copy_body_record.asm;
+    body_aerofoil_copy_problems()) and the routines they call (exports, load_body_aerofoil_exports();
+    body_aerofoil_helper_problems())."""
+    aerofoil = BODY_AEROFOIL_ELEMENT if aerofoil is None else aerofoil
+    dispatch = BODY_DISPATCH if dispatch is None else dispatch
+    head, next_tag, default = (int(dispatch[key], 16) for key in ("head", "next_tag", "default"))
+    problems = []
+    _, reached = follow_dispatch(lines, aerofoil["id"], head, next_tag, default)
+    if reached is None:
+        problems.append(f"{aerofoil['tag']} (0x{aerofoil['id']:x}) reaches the body loader's default branch, not its "
+                        "handler")
+    else:
+        problems += body_aerofoil_handler_problems(lines, aerofoil, reached)
+    copy_lines = load_selected_lines("copy_body_record.asm") if copy_lines is None else copy_lines
+    problems += body_aerofoil_copy_problems(copy_lines, aerofoil=aerofoil)
+    problems += body_aerofoil_helper_problems(load_body_aerofoil_exports() if exports is None else exports)
+    return problems
+
+
+def body_aerofoil_layout_problems(header, aerofoil=None):
+    """List every way Fr3BodyAerofoil in recovered/fr3_database_layouts.h disagrees with BODY_AEROFOIL_ELEMENT: each
+    mapped offset's field, asserted, the size, every dword of the element mapped, and both list links (the record's
+    + 0x24 and the element's next field) typed Fr3BodyAerofoilAddress."""
+    aerofoil = BODY_AEROFOIL_ELEMENT if aerofoil is None else aerofoil
+    element = aerofoil["element"]
+    fields = body_aerofoil_layout_fields(aerofoil)
+    problems = layout_problems(header, element["struct"], element["size"],
+                               [(label, offset, field, 4) for label, offset, field in fields])
+    mapped = {int(offset, 16) for _, offset, _ in fields}
+    if mapped != set(range(0, element["size"], 4)):
+        problems.append(f"{element['struct']}: the map leaves {sorted(set(range(0, element['size'], 4)) - mapped)} "
+                        "unmapped")
+    for name, field in (("Fr3BodyRecord", aerofoil["record_writes"][aerofoil["link"]["record_offset"]]["field"]),
+                          (element["struct"], aerofoil["link"]["next"]["field"])):
+        end = header.find(f"}} {name};")
+        body = header[:end].rsplit("typedef struct {", 1)[-1] if end >= 0 else ""
+        if not re.search(rf"\bFr3BodyAerofoilAddress {field};", body):
+            problems.append(f"{name}.{field} is not typed Fr3BodyAerofoilAddress")
+    return problems
+
+
+def body_aerofoil_kind(word, kinds=None):
+    """(the value the enum reader returns for an AEROFOIL :TYPE word, whether a BODY_AEROFOIL_KINDS entry matched)."""
+    return body_mass_kind(word, BODY_AEROFOIL_KINDS if kinds is None else kinds)
+
+
+AEROFOIL_NOT_COMPUTED = "not computed in this slice"
+
+
+def body_aerofoil_element(block, aerofoil=None, kinds=None, helpers=None):
+    """One AEROFOIL block as the handler stores it: every element offset it writes, in offset order, with what it
+    gets. The :TYPE word with the index the enum reader returns (`stored`, or `returned` with `listed: false` for a
+    word no entry matches); each :POSITION number with its line, the line's position (1-4), its index in the line, its
+    token as written and its value; each 0; each movsd copy with the offset it copies (`copy_of`) and that value; and
+    each derived offset with the sites that write it and `status`, or, for + 0x14, the 0 the helper stores."""
+    aerofoil = BODY_AEROFOIL_ELEMENT if aerofoil is None else aerofoil
+    helpers = BODY_AEROFOIL_HELPERS if helpers is None else helpers
+    declarations = block["declarations"]
+    stores = {}
+    for offset, store in body_aerofoil_stores(aerofoil).items():
+        stored = {"offset": offset, "field": store["field"], "site": store["site"]}
+        if store["reader"] == "enum":
+            word = declarations[0]["values"][0]
+            index, listed = body_aerofoil_kind(word, kinds)
+            stored.update({"line": declarations[0]["line"], "word": word, "stored" if listed else "returned": index,
+                           "listed": listed})
+        else:
+            line = declarations[1 + store["position"]]
+            stored.update({"line": line["line"], "position": store["position"] + 1})
+            if store["reader"] == "constant":
+                stored["stored"] = store["value"]
+            else:
+                stored.update({"value_index": store["index"], "written": line["written"][store["index"]],
+                               "value": line["values"][store["index"]]})
+        stores[offset] = stored
+    for offset, copied in body_aerofoil_copied(aerofoil).items():
+        source = stores[copied["source"]]
+        stores[offset] = {"offset": offset, "field": copied["field"], "site": copied["site"],
+                          "copy_of": copied["source"],
+                          **{key: source[key] for key in ("line", "position", "value_index", "written", "value",
+                                                          "stored") if key in source}}
+    for offset, derived in aerofoil["derived"].items():
+        routine = BODY_LOADER_SPAN[0] if derived["where"] == "body loader" else helpers[derived["where"]]["span"][0]
+        entry = {"offset": offset, "field": derived["field"], "sites": derived["sites"], "routine": f"0x{routine:08x}"}
+        if "value" in derived:
+            entry["stored"] = derived["value"]
+        else:
+            entry["status"] = AEROFOIL_NOT_COMPUTED
+        stores[offset] = entry
+    return {"line": block["line"], "stores": [stores[offset] for offset in sorted(stores, key=lambda key: int(key, 16))]}
+
+
+def resolve_body_aerofoils(records, aerofoil=None, kinds=None):
+    """Return, for every body, its AEROFOIL list as the loader leaves it, by replaying the handler and INHERIT_TYPE's
+    copy in file order.
+
+    Each record's + 0x24 starts at 0 (the record allocator's zero fill). Each AEROFOIL block links a new element at
+    the head. At INHERIT_TYPE the copy runs only when the record's list is empty: it walks the parent's list from its
+    head and links a copy of each element at the head, so the copies run in the reverse of the parent's list order;
+    when the record already has elements, or the parent has none, it copies nothing. Each entry gives the record's own
+    blocks (`elements`, body_aerofoil_element(), and `file_order`), its whole list from the head (`loader_order`: each
+    element's source record and block line and the `path` of records it was copied along), and `provenance`: "own",
+    "copied", "both" or "none". An inheriting body's `inherit_type` adds its line, its parent, which own blocks come
+    before and after it, and what the copy did (`copied`: the number of elements, and `skipped` with the reason).
+    """
+    lists, resolved = {}, {}
+    for record in records:
+        name = record["type"]
+        inherit = record["fields"].get("INHERIT_TYPE")
+        events = [(block["line"], block) for block in record["aerofoils"]]
+        if inherit is not None:
+            events.append((inherit["line"], None))
+        current, copied, skipped = [], 0, None
+        for line, block in sorted(events, key=lambda event: event[0]):
+            if block is not None:
+                current.insert(0, {"record": name, "line": line, "path": [name]})
+                continue
+            parent = inherit["values"][0]
+            if parent not in lists:
+                raise TextDatabaseError(line, f"{name!r} inherits {parent!r}, which is not an earlier record")
+            if current:
+                skipped = "the record's list is not empty"
+            elif not lists[parent]:
+                skipped = "the parent's list is empty"
+            for element in lists[parent] if not current else []:
+                current.insert(0, {**element, "path": [name, *element["path"]]})
+                copied += 1
+        lists[name] = current
+        own = {element["record"] == name for element in current}
+        entry = {"elements": [body_aerofoil_element(block, aerofoil, kinds) for block in record["aerofoils"]],
+                 "file_order": [block["line"] for block in record["aerofoils"]],
+                 "loader_order": current,
+                 "provenance": {frozenset(): "none", frozenset({True}): "own", frozenset({False}): "copied",
+                                frozenset({True, False}): "both"}[frozenset(own)]}
+        if inherit is not None:
+            entry["inherit_type"] = {"line": inherit["line"], "parent": inherit["values"][0],
+                                     "before": [line for line in entry["file_order"] if line < inherit["line"]],
+                                     "after": [line for line in entry["file_order"] if line > inherit["line"]],
+                                     "copied": copied, **({"skipped": skipped} if skipped else {})}
+        resolved[name] = entry
+    return resolved
+
+
+def body_aerofoils_by_recursion(records):
+    """Derive each body's AEROFOIL list a second way, parent first: [(source record, block line)] from the head.
+
+    Without INHERIT_TYPE the list is the record's blocks in reverse file order. With it, the blocks after
+    INHERIT_TYPE, in reverse file order, come first; then, when blocks come before INHERIT_TYPE, those in reverse file
+    order, and otherwise the parent's list reversed.
+    """
+    by_name = {record["type"]: record for record in records}
+
+    def chain(name):
+        record = by_name[name]
+        own = [block["line"] for block in record["aerofoils"]]
+        inherit = record["fields"].get("INHERIT_TYPE")
+        if inherit is None:
+            return [(name, line) for line in reversed(own)]
+        before = [line for line in own if line < inherit["line"]]
+        after = [(name, line) for line in reversed(own) if line > inherit["line"]]
+        return after + ([(name, line) for line in reversed(before)] if before
+                        else list(reversed(chain(inherit["values"][0]))))
+
+    return {record["type"]: chain(record["type"]) for record in records}
+
+
+def check_body_aerofoils(records, resolved):
+    """Compare resolve_body_aerofoils() with body_aerofoils_by_recursion(); refuse any difference."""
+    expected = body_aerofoils_by_recursion(records)
+    require(set(resolved) == set(expected), "Body AEROFOIL list record set mismatch")
+    for name, chain in expected.items():
+        found = [(element["record"], element["line"]) for element in resolved[name]["loader_order"]]
+        require(found == chain, f"Body AEROFOIL list disagrees with the parent-first derivation: {name}")
+
+
+def unlisted_aerofoil_words(records, kinds=None):
+    """Return [(record, line, word)] for each AEROFOIL :TYPE word no BODY_AEROFOIL_KINDS entry matches."""
+    return [(record["type"], block["declarations"][0]["line"], block["declarations"][0]["values"][0])
+            for record in records for block in record["aerofoils"]
+            if not body_aerofoil_kind(block["declarations"][0]["values"][0], kinds)[1]]
 
 
 # Conditional jumps by their condition nibble (7x rel8, 0f 8x rel32): the signed compares the dispatch trees use.
@@ -3974,12 +6078,13 @@ def table_dimensions(records, tag):
 
 
 def verify_text_databases(game_dir, known_tags, evidence=None, tag_ids=None, header=None, brake_loader=None,
-                          body_loader=None, body_helper=None):
+                          body_loader=None, body_helper=None, body_exports=None):
     """Check the parsed demo databases against the counts observed in the data.
 
     evidence is the field-evidence.json site list, tag_ids the analysis/tags.json name-to-ID map, header the
     text of recovered/fr3_database_layouts.h and brake_loader, body_loader and body_helper the asm_lines() of
-    load_brake_database.asm, load_body_database.asm and derive_body_dimensions.asm; by default the committed ones are
+    load_brake_database.asm, load_body_database.asm and derive_body_dimensions.asm, and body_exports
+    load_body_list_exports(); by default the committed ones are
     read.
     """
     engines = read_database(game_dir, DATABASES["engines"], known_tags)["records"]
@@ -4113,7 +6218,7 @@ def verify_text_databases(game_dir, known_tags, evidence=None, tag_ids=None, hea
             + ", ".join(f"{tag} (first in {name}, line {line})" for tag, (name, line) in unmapped.items()))
     used = body_tags_used(bodies)
     require(used == BODY_DEMO_TAGS, f"Body tag set mismatch: {sorted(used ^ BODY_DEMO_TAGS)}")
-    covered = set(BODY_FIELD_STORES) | set(BODY_DISPATCH_ONLY)
+    covered = set(BODY_FIELD_STORES) | set(body_dispatched())
     require(used - BODY_STRUCTURAL_TAGS <= covered, "Body tags with no mapped dispatch: "
             + ", ".join(sorted(used - BODY_STRUCTURAL_TAGS - covered)))
     body_fields = effective_body_fields(bodies)
@@ -4129,6 +6234,39 @@ def verify_text_databases(game_dir, known_tags, evidence=None, tag_ids=None, hea
     require(not problems, "Body loader dispatch disagrees with the body maps: " + "; ".join(problems))
     problems = body_layout_problems(load_layout_header() if header is None else header)
     require(not problems, "Body stores disagree with recovered/fr3_database_layouts.h: " + "; ".join(problems))
+    list_counts = body_list_counts(bodies)
+    require(list_counts == BODY_DEMO_LIST_COUNTS, f"Body list line counts mismatch: {list_counts}")
+    unlisted = unlisted_mass_words(bodies)
+    require(not unlisted, "MASS words no BODY_MASS_KINDS entry matches: "
+            + ", ".join(f"{word} ({name}, line {line})" for name, line, word in unlisted))
+    lists = resolve_body_lists(bodies)
+    check_body_mass_sums(bodies, lists)
+    problems = body_list_evidence_problems(evidence)
+    require(not problems, "Body list elements lack byte-checked evidence: " + "; ".join(problems))
+    exports = load_body_list_exports() if body_exports is None else body_exports
+    problems = body_list_dispatch_problems(load_body_loader_lines() if body_loader is None else body_loader,
+                                           copy_lines=exports["copy"], delimiter_lines=exports["delimiter"],
+                                           keeper_exports=exports["keepers"])
+    require(not problems, "Body loader disagrees with the list element maps: " + "; ".join(problems))
+    problems = body_list_layout_problems(load_layout_header() if header is None else header)
+    require(not problems, "Body list elements disagree with recovered/fr3_database_layouts.h: " + "; ".join(problems))
+    kinds = Counter(element["stores"][0]["word"] for entry in lists.values() for element in entry["MASS"]["elements"])
+    unlisted = unlisted_aerofoil_words(bodies)
+    require(not unlisted, "AEROFOIL words no BODY_AEROFOIL_KINDS entry matches: "
+            + ", ".join(f"{word} ({name}, line {line})" for name, line, word in unlisted))
+    aerofoil_words = Counter(block["declarations"][0]["values"][0] for record in bodies for block in record["aerofoils"])
+    require(aerofoil_words == BODY_DEMO_AEROFOIL_WORDS, f"Body AEROFOIL word counts mismatch: {dict(aerofoil_words)}")
+    aerofoil_lists = {name: entry["AEROFOIL"] for name, entry in lists.items()}
+    check_body_aerofoils(bodies, aerofoil_lists)
+    provenance = Counter(entry["provenance"] for entry in aerofoil_lists.values())
+    require(provenance == BODY_DEMO_AEROFOIL_PROVENANCE, f"Body AEROFOIL provenance counts mismatch: {dict(provenance)}")
+    problems = body_aerofoil_evidence_problems(evidence)
+    require(not problems, "Body AEROFOIL element lacks byte-checked evidence: " + "; ".join(problems))
+    problems = body_aerofoil_dispatch_problems(load_body_loader_lines() if body_loader is None else body_loader,
+                                               copy_lines=exports["copy"], exports=exports["aerofoil"])
+    require(not problems, "Body loader disagrees with the AEROFOIL element map: " + "; ".join(problems))
+    problems = body_aerofoil_layout_problems(load_layout_header() if header is None else header)
+    require(not problems, "Body AEROFOIL element disagrees with recovered/fr3_database_layouts.h: " + "; ".join(problems))
     return {"engine_records": len(engines), "gearbox_records": len(gearboxes), "torque_arrays": len(torque),
             "engine_mapped_tags": len(ENGINE_FIELD_STORES), "gearbox_mapped_tags": len(GEARBOX_FIELD_STORES),
             "torque_rows": [min(len(f["rows"]) for f in torque), max(len(f["rows"]) for f in torque)],
@@ -4147,7 +6285,10 @@ def verify_text_databases(game_dir, known_tags, evidence=None, tag_ids=None, hea
             "brake_inheritances": len(brake_inherits),
             "body_records": len(bodies), "body_inheritances": len(body_inherits), "body_aerofoils": aerofoils,
             "body_mapped_tags": len(BODY_FIELD_STORES), "body_dispatch_only_tags": sorted(BODY_DISPATCH_ONLY),
-            "body_inherit_warnings": warnings, "body_overwritten": early}
+            "body_inherit_warnings": warnings, "body_overwritten": early,
+            "body_list_lines": list_counts, "body_list_tags": sorted(BODY_LIST_ELEMENTS),
+            "body_mass_words": dict(sorted(kinds.items())), "body_aerofoil_words": dict(sorted(aerofoil_words.items())),
+            "body_aerofoil_provenance": dict(sorted(provenance.items()))}
 
 
 def write_databases(game_dir, output, known_tags, stems=tuple(DATABASES), bases=None):
@@ -4158,7 +6299,7 @@ def write_databases(game_dir, output, known_tags, stems=tuple(DATABASES), bases=
     databases, with `bases`, by
     default the basis car_reference_bases() gives on the committed field-evidence.json and tag registry.
     brakes.json adds `effective_fields`, effective_brake_fields() of its records, and bodies.json
-    effective_body_fields() of its.
+    effective_body_fields() of its and `lists`, resolve_body_lists() of its.
     """
     require(Path(game_dir).is_dir(), f"Game directory does not exist: {game_dir}")
     require(set(stems) <= set(DATABASES), f"Unknown text databases: {sorted(set(stems) - set(DATABASES))}")
@@ -4183,6 +6324,7 @@ def write_databases(game_dir, output, known_tags, stems=tuple(DATABASES), bases=
             database["effective_fields"] = effective_brake_fields(database["records"])
         if stem == "bodies":
             database["effective_fields"] = effective_body_fields(database["records"])
+            database["lists"] = resolve_body_lists(database["records"])
         if stem == "engines":
             database["effective_fields"] = effective_engine_fields(database["records"])
             database["untagged_inherit_consequences"] = untagged_inherit_consequences(database["records"])

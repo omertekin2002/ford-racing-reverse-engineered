@@ -7,6 +7,7 @@ import { measureTextLine, type FontAtlas } from "./formats/fonts.js";
 import type { PcgEntry } from "./formats/pcg.js";
 import type { SpcBank, SpcEntry } from "./formats/spc.js";
 import { lookupTranslation, type TranslationTable } from "./formats/tlate.js";
+import { measureAiCarLimits } from "./game/aiCarLimits.js";
 import { AiDriver, type CarControlOutput } from "./game/aiDriver.js";
 import { CameraController, cameraPresetFromDefinition, type CameraMode, type CameraView } from "./game/cameraController.js";
 import { RaceManager, type RaceMode, type RaceObservation, type RacePhase } from "./game/raceManager.js";
@@ -2311,6 +2312,7 @@ export class FordRacing3App {
       const difficulty = this.assets.tables.game.difficulty[setup.difficulty];
       const trackScales = resolveTrackDifficultyScales(trackRecord?.difficulty[setup.difficulty]);
       const automatic = setup.transmission === "AUTO";
+      const lineHeights = spatial.lineHeights();
 
       const racers: RacerSlot[] = lineupCfgs.map((cfg, index) => {
         const gridSlot = race.grid[index]!;
@@ -2333,6 +2335,8 @@ export class FordRacing3App {
             trackScales,
             packSlot,
             mode: setup.mode,
+            carLimits: measureAiCarLimits(cfg),
+            lineHeights,
           }),
           model: models[index]!,
           lastGear: physics.state.gear,
@@ -2540,6 +2544,8 @@ export class FordRacing3App {
           difficulty: this.assets.tables.game.difficulty[active.setup.difficulty],
           trackScales: resolveTrackDifficultyScales(this.assets.tables.tracks.get(active.trackId.toLowerCase())?.difficulty[active.setup.difficulty]),
           mode: active.setup.mode,
+          carLimits: measureAiCarLimits(r.config),
+          lineHeights: active.spatial.lineHeights(),
         }));
         const referenceGap = aiReferenceGap(active.setup,
           ((standing?.progress ?? 0) - playerProgressTotal) * racingLine.length);

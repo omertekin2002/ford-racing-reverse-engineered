@@ -5,7 +5,8 @@ the TypeScript + WebGL2 engine in `engine/` and is ported from it bottom-up, one
 
 1. `fr3-vfs`: game file lookup and FR3 resource unpacking (done)
 2. `fr3-formats`: file format parsers (started: `textures.DXT` archives, XBX meshes, the `bininfo.BIN`/`3dobjdb.BIN`
-   scene files and `graphics.pcg` UI textures, see below)
+   scene files, `graphics.pcg` UI textures, the SPC sound banks with their MPC/VPC cue indexes, the bitmap fonts with
+   their text shaping and the TLATE translation tables, see below)
 3. physics and simulation
 4. rendering
 5. the app and its web build
@@ -72,9 +73,57 @@ inverted alpha. `find_pcg_entry` matches names case-insensitively, then by their
 `resolve_ui_texture_ref` maps UI paths such as `GRAPHICS\GAME\STARTUS.PSD` to `graphics/game/graphics.pcg`, entry
 `startus`, registered as `graphics/game/startus.psd`.
 
-The borrowed little-endian arrays (`U16s`, `U32s`, `F32s`, `WordPairs`) live in the `le` module.
+The `spc` module ports `engine/src/formats/spc.ts`, the sound formats the audio engine reads. `parse_wave_sample`
+walks a RIFF/WAVE file's chunks (padded to even sizes, unknown types skipped), reading the `fmt ` fields, the `data`
+slice, `smpl` loops and DLS `wsmp` loops (with optional header and loop record bytes). `parse_spc` reads a bank's
+count and 76-byte entries (a NUL-terminated printable-ASCII name, 36 metadata bytes, then the WAVE's offset, relative
+to the end of the table, and length), parses each entry's WAVE, rejects overlapping WAVE slices and counts the
+leftover bytes between and after them. `parse_mpc` reads the `*.mpc` music and `*.vpc` speech cue indexes: 64-byte
+records of a NUL-terminated stem and metadata, or the 128-byte cue/file stem pairs of `SND/SPEECH/<LANG>/*.vpc`, with
+`ParseMpcOptions` to accept fewer entries than declared or a partial last record, as the demo's files need. Names,
+stems, metadata and WAVE slices borrow from the input, offsets are summed in `u64`s so no bounds check wraps, and the
+errors carry TypeScript's messages (a bank's WAVE error names the entry and keeps the WAVE's own error as its source).
 
-Other formats (SPC, fonts, TLATE, UI scripts, text databases) are later slices.
+The `fonts` module ports the parsing and atlas half of `engine/src/formats/fonts.ts`, the bitmap fonts every menu and
+HUD draws its text with. `parse_font_base` reads `fontbase.dat`'s 172-byte descriptors (a NUL-terminated name in the
+first 128 bytes, decoded as windows-1252, then the raster mode, glyph count, cell size, requested size, italic flag,
+kerning count, `f32` weight and the kerning and glyph offsets), rejecting a file that is empty or not a multiple of 172
+bytes. `parse_fonts` reads each font's glyphs from `fontdata.dat` (a 24-byte header of code point, size and the three
+signed bearings, then `width * height` coverage bytes, none for U+0020, with the advance summed without overflow) and
+its 8-byte kerning pairs, with TypeScript's three truncation errors. The glyph and kerning maps keep JavaScript `Map`
+semantics (a repeated code point keeps its first position and its last glyph), and the kerning key is TypeScript's
+signed 32-bit `(left << 16) | right`. `build_font_atlas` lays the glyphs out in a grid of `ceil(sqrt(n))` columns of
+cells padded to powers of two, draws each as white with its coverage as alpha, clipped to its cell, computes the UVs in
+`f64`s exactly as TypeScript does, and picks U+25A1 as the fallback glyph, else the first code point. An atlas more
+than 2^30 pixels on a side, where TypeScript's `nextPowerOfTwo` never returns, or too big to allocate is an `Err`.
+Coverage borrows from the input and offsets are summed in `u64`s.
+
+The `text` module ports the other half of `fonts.ts`, the text shaping every UI label passes through. Like TypeScript,
+which walks strings with `charCodeAt`, it works on UTF-16 code units (`&[u16]`, with `_str` wrappers): a character
+outside the BMP is two surrogates shaped one at a time. `transliterate_for_font` keeps the units a font has (and `~`,
+`|`, LF and CR) and replaces each other one with its `FALLBACK_TRANSLITERATION` entry (punctuation, Ł, Æ, ß, Russian
+to ASCII, Ъ/ъ to nothing) or its NFD with U+0300–U+036F removed, in whichever case the font has; `lookup_glyph` maps
+`~` to the space glyph, then tries the unit, the first unit of its replacement and U+25A1. `measure_text_line` sums
+advances and signed-key kerning in `f64`s, and `layout_text` breaks at `|`, wraps greedily at spaces (never at `~`)
+within `box_width / scale`, and places the lines with the 9-case justify dispatch (truncated, clamped to 0..8, NaN
+aligning right and bottom), every position computed in TypeScript's order of operations so it matches bit for bit.
+JavaScript's single-unit Unicode data (`normalize("NFD")`, `toUpperCase`, `toLowerCase`) is in `text/tables.rs`,
+generated from Node's ICU by `engine/scripts/gen-rust-text-tables.ts`, so it does not depend on the Unicode version of
+Rust's standard library; Hangul syllables decompose arithmetically. CI reruns the generator with `--check` and fails
+when the committed tables no longer match Node's.
+
+The `tlate` module ports `engine/src/formats/tlate.ts`, the `LANGUAGE/TLATE_*.DAT` tables every label is looked up
+in. `parse_translation_table` requires the `FF FE` byte order mark, decodes the rest as UTF-16LE exactly as
+`TextDecoder` does (a second byte order mark dropped, unpaired surrogates and an odd final byte replaced with U+FFFD),
+splits lines on CRLF or LF, drops one trailing empty line, trims leading spaces, counts blank and `//` comment lines
+and splits each other line into a key (up to the first space) and value. Entries and the lowercased key index keep
+JavaScript `Map` order: a repeated key keeps its first position and takes its last value. `lookup_translation`
+matches a key exactly, then by its lowercase, and finds nothing for an empty key or `"0"`.
+
+The borrowed little-endian arrays (`U16s`, `U32s`, `F32s`, `WordPairs`) live in the `le` module, and `JsMap`, the
+insertion-ordered map with JavaScript `Map` semantics, in the `js_map` module.
+
+The UI scripts are the next slice, then the text databases.
 
 ## Corpus tests
 
@@ -86,7 +135,16 @@ strips, triangles and vertex streams, parses all 462 `bininfo.BIN`/`3dobjdb.BIN`
 name table and, for every root, its scalar fields and hashed arrays, inline children and cameras, plus the hashed
 animation, planar boundary and named record sections, and parses and decodes all 58 `graphics.pcg` collections,
 comparing every header field and, for all 1,222 entries, every parsed field, the hashed payload, extra bytes and
-decoded RGBA, and two lookups, plus what every UI texture path in the UI scripts resolves to. They need oracles
+decoded RGBA, and two lookups, plus what every UI texture path in the UI scripts resolves to, and parses all 119
+`*.spc` sound banks and the 6 `*.mpc`/`*.vpc` cue indexes, comparing every entry's name, hashed metadata, range, WAVE
+format, loops and hashed RIFF and data slices, and every cue's stems and hashed metadata, and parses the 6 fonts and
+builds their atlases, comparing every descriptor field, all 804 glyphs' metrics and hashed coverage, the glyph and
+kerning maps in `Map` order, each atlas's hashed RGBA and every glyph's cell and UV bits, and parses all 13
+`LANGUAGE/*.DAT` tables, comparing the line counts and every entry and lowercased key in `Map` order, error messages
+included, and shapes text with each font, comparing the transliteration and glyph of all 65,536 code units, the
+transliteration and width of all 21,038 translations and of hand-picked and 2,000 fuzzed UTF-16 strings (lone
+surrogates and astral pairs included), and the bits of every line's text, width and position over a grid of
+`layoutText` box sizes, justify values, scales and wrap settings. They need oracles
 written by the TypeScript engine, and skip themselves without them (outside CI):
 
 ```sh
@@ -96,9 +154,14 @@ npx --prefix engine tsx engine/scripts/rust-oracle-dxt.ts > /tmp/rust-oracle-dxt
 npx --prefix engine tsx engine/scripts/rust-oracle-xbx.ts > /tmp/rust-oracle-xbx.jsonl
 npx --prefix engine tsx engine/scripts/rust-oracle-scene.ts > /tmp/rust-oracle-scene.jsonl
 npx --prefix engine tsx engine/scripts/rust-oracle-pcg.ts > /tmp/rust-oracle-pcg.jsonl
+npx --prefix engine tsx engine/scripts/rust-oracle-spc.ts > /tmp/rust-oracle-spc.jsonl
+npx --prefix engine tsx engine/scripts/rust-oracle-fonts.ts > /tmp/rust-oracle-fonts.jsonl
+npx --prefix engine tsx engine/scripts/rust-oracle-text.ts > /tmp/rust-oracle-text.jsonl
 cd rust && FR3_TS_ORACLE=/tmp/rust-oracle.jsonl FR3_TS_DXT_ORACLE=/tmp/rust-oracle-dxt.jsonl \
   FR3_TS_XBX_ORACLE=/tmp/rust-oracle-xbx.jsonl FR3_TS_SCENE_ORACLE=/tmp/rust-oracle-scene.jsonl \
-  FR3_TS_PCG_ORACLE=/tmp/rust-oracle-pcg.jsonl cargo test --workspace --release --locked -- --nocapture
+  FR3_TS_PCG_ORACLE=/tmp/rust-oracle-pcg.jsonl FR3_TS_SPC_ORACLE=/tmp/rust-oracle-spc.jsonl \
+  FR3_TS_FONTS_ORACLE=/tmp/rust-oracle-fonts.jsonl FR3_TS_TEXT_ORACLE=/tmp/rust-oracle-text.jsonl \
+  cargo test --workspace --release --locked -- --nocapture
 ```
 
 CI runs all of this in the `rust` job of `.github/workflows/tests.yml`.

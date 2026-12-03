@@ -141,17 +141,35 @@ class DispatchTests(unittest.TestCase):
         (checkout.root / "analysis/selected/load_brake_database.asm").write_text("00520820 90 nop\n")
         (checkout.root / "analysis/selected/load_body_database.asm").write_text("0051f8d0 90 nop\n")
         (checkout.root / "analysis/selected/derive_body_dimensions.asm").write_text("005206f0 90 nop\n")
+        list_exports = {"copy_body_record.asm": 0x00520180, "is_ascii_delimiter.asm": 0x0042d360,
+                        "fill_memory.asm": 0x00534690, "fill_memory_body.asm": 0x00537240,
+                        "read_enum_value.asm": 0x0042e820, "read_float_value.asm": 0x0042e680,
+                        "read_ascii_float.asm": 0x0042d430, "open_database_file.asm": 0x004f8f80,
+                        "allocate_memory.asm": 0x0040b6e0, "normalize_vector3.asm": 0x0042b690,
+                        "vector3_length.asm": 0x0042b830, "cross_product3.asm": 0x0042b950,
+                        "next_tag.asm": 0x0042e530}
+        for name, va in list_exports.items():
+            (checkout.root / "analysis/selected" / name).write_text(f"{va:08x} 90 nop\n")
         (checkout.root / "recovered").mkdir()
         (checkout.root / "recovered/fr3_database_layouts.h").write_text("/* header */\n")
         summary = {key: 0 for key in ("engine_records", "gearbox_records", "tyre_records", "torque_arrays",
                                       "engine_mapped_tags", "engine_effective_field_records", "gearbox_mapped_tags",
                                       "tyre_effective_scalar_records", "sound_info_entries", "car_records",
                                       "car_mapped_references", "brake_records", "brake_mapped_tags",
-                                      "body_records", "body_mapped_tags")}
+                                      "body_records", "body_mapped_tags", "body_list_lines",
+                                      "body_aerofoil_words", "body_aerofoil_provenance")}
         with mock.patch.object(verify_findings, "verify_text_databases", return_value=summary) as verify_mock:
             verify_findings.check_text_databases(verify_findings.Context(checkout.root))
-        self.assertEqual(verify_mock.call_args.args[5:], ([(0x00520820, "nop")], [(0x0051f8d0, "nop")],
-                                                          [(0x005206f0, "nop")]))
+        self.assertEqual(verify_mock.call_args.args[5:8], ([(0x00520820, "nop")], [(0x0051f8d0, "nop")],
+                                                           [(0x005206f0, "nop")]))
+        exports = verify_mock.call_args.args[8]
+        self.assertEqual(exports["copy"], [(0x00520180, "nop")])
+        self.assertEqual(exports["delimiter"], [(0x0042d360, "nop")])
+        self.assertEqual(exports["keepers"]["enum reader"], [(0x0042e820, "nop")])
+        self.assertEqual(len(exports["keepers"]), 5)
+        self.assertEqual(exports["aerofoil"]["allocator"], [(0x0040b6e0, "nop")])
+        self.assertEqual(exports["aerofoil"]["cross product"], [(0x0042b950, "nop")])
+        self.assertEqual(exports["aerofoil"]["next-tag dispatcher"], [(0x0042e530, "nop")])
 
 
 class UnavailableLevelTests(unittest.TestCase):

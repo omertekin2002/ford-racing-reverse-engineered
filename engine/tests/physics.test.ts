@@ -239,6 +239,24 @@ test("ground selects the closest upward plane at XZ and resolves surface data", 
   assert.equal(track.queryGround(8, 8, 8).hit, false);
 });
 
+test("a downward ground cast takes the highest plane at or below its top, not the closest to it", () => {
+  // Two stacked planes 0.2 m apart, as DESDR stacks a hidden ground layer under its visible gravel (#157).
+  const model = mesh([[0, 0, 0], [0, 0, 8], [8, 0, 8], [0, 0.2, 0], [0, 0.2, 8], [8, 0.2, 8]], [0, 1, 2, 3, 4, 5]);
+  const track = new TrackSpatial(model, undefined, openLine, { cellSize: 2 });
+  const out = () => ({ hit: false, height: 0, normal: [0, 1, 0] as Vec3, surfaceName: "", surface: undefined });
+  // A point sunk 0.12 m into the upper plane is closer to the lower one, so the closest-plane query snaps to it.
+  near(track.queryGround(2, 0.08, 6).height, 0);
+  near(track.queryGroundBelowInto(2, 0.08, 6, out()).height, 0);
+  // Cast from above both planes, the upper one is the first surface met.
+  near(track.queryGroundBelowInto(2, 1.2, 6, out()).height, 0.2, 1e-6);
+  near(track.queryGroundBelowInto(2, 0.25, 6, out()).height, 0.2, 1e-6);
+  // Below every plane, it falls back to the closest one.
+  const under = track.queryGroundBelowInto(2, -3, 6, out());
+  assert.equal(under.hit, true);
+  near(under.height, 0);
+  assert.equal(track.queryGroundBelowInto(8, 1, 1, out()).hit, false);
+});
+
 test("racing line projection provides a smooth fallback, progress and inward corridor normals", () => {
   const route = line([[0, 0, -30], [0, 3, 0], [0, 6, 30], [0, 9, 60], [100, 9, 60], [100, 0, -30]], 14, 300);
   const track = new TrackSpatial([], undefined, route);
@@ -519,6 +537,7 @@ test("representative local cars stay upright, do not creep at idle, and brake wi
   }
 });
 
+const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
 const yawDegrees = (car: VehiclePhysics) => Math.atan2(car.state.forward[0], car.state.forward[2]) * 180 / Math.PI;
 
 test("an off-centre CoM and a traction-limited axle still track dead straight at full throttle with zero steering", () => {
@@ -550,6 +569,68 @@ test("an off-centre CoM and a traction-limited axle still track dead straight at
     rawYaw = Math.max(rawYaw, Math.abs(yawDegrees(raw)));
   }
   assert.ok(rawYaw > maxYaw, `aids should improve straight-line stability (${rawYaw} vs ${maxYaw})`);
+});
+
+/**
+ * A straight road onto a gravel bed that starts 0.15 m up and ramps up 0.5 m over 7 m, as DESDR's gravel does at
+ * (625, 80). With `hidden`, a second ground surface runs 0.15–0.2 m under the visible one from the bed's edge, as on
+ * DESDR, where the sector mesh carries both (#157).
+ */
+function gravelRamp(hidden: boolean): TrackSpatial {
+  const vertices: Vec3[] = [];
+  const indices: number[] = [];
+  const quad = (z0: number, y0: number, z1: number, y1: number) => {
+    const n = vertices.length;
+    vertices.push([-60, y0, z0], [-60, y1, z1], [60, y1, z1], [60, y0, z0]);
+    indices.push(n, n + 1, n + 2, n, n + 2, n + 3);
+  };
+  quad(-150, 0, 200, 0);
+  quad(200, 0.15, 210, 0.15);
+  quad(210, 0.15, 217, 0.65);
+  quad(217, 0.65, 600, 0.65);
+  if (hidden) {
+    quad(200, 0, 210, 0);
+    quad(210, 0, 217, 0.45);
+    quad(217, 0.45, 600, 0.45);
+  }
+  return new TrackSpatial(mesh(vertices, indices), undefined, openLine);
+}
+
+test("a hidden ground layer under the visible gravel neither lifts the body off its wheels nor takes the steering (#157)", () => {
+  const drive = (track: TrackSpatial) => {
+    const car = new VehiclePhysics(baseConfig, track, { position: [0, 0.05, 0], yaw: 0 });
+    // Hold about 20 m/s up to the ramp's foot.
+    while (car.state.position[2] < 210) {
+      const error = 20 - car.state.speedMps;
+      car.step(1 / 60, { ...idle, throttle: clamp01(error), brake: error < -0.5 ? 0.2 : 0 });
+    }
+    const states: string[] = [];
+    let hanging = 0, impacts = 0, maxSlip = 0;
+    const heading = yawDegrees(car);
+    // Up the ramp and onto the plateau with a little brake, then steer.
+    for (let frame = 0; frame < 90; frame++) {
+      car.step(1 / 60, { ...idle, brake: 0.1, steer: frame >= 20 ? 0.4 : 0 });
+      const { wheels, linearVelocity: v, forward } = car.state;
+      if (wheels.every(wheel => wheel.compression < 0)) hanging++;
+      if (car.state.lastImpactImpulse > 0) impacts++;
+      const slip = Math.acos(Math.min(1, (v[0] * forward[0] + v[2] * forward[2]) / Math.hypot(v[0], v[2]) / Math.hypot(forward[0], forward[2])));
+      maxSlip = Math.max(maxSlip, slip * 180 / Math.PI);
+      states.push(JSON.stringify([car.state.position, car.state.linearVelocity, car.state.angularVelocity]));
+    }
+    return { states, hanging, impacts, maxSlip, turned: yawDegrees(car) - heading, speed: car.state.speedMps };
+  };
+  const plain = drive(gravelRamp(false));
+  const layered = drive(gravelRamp(true));
+  // Before the fix the wheels found the hidden layer, every suspension hung past its natural length, the body rode on
+  // its floor probes with a ground impact every frame, the brake locked the unloaded front wheels and the car spun.
+  for (const run of [plain, layered]) {
+    assert.equal(run.hanging, 0, `frames with all four wheels past natural length: ${run.hanging}`);
+    assert.equal(run.impacts, 0, `frames with a body ground impact: ${run.impacts}`);
+    assert.ok(run.maxSlip < 15, `slid ${run.maxSlip.toFixed(1)}° off the direction of travel`);
+    assert.ok(run.turned > 20 && run.turned < 90, `steering turned the car ${run.turned.toFixed(1)}°`);
+  }
+  // The wheels stand on the visible surface, so the hidden layer changes nothing at all.
+  assert.deepEqual(layered.states, plain.states);
 });
 
 test("automatic gearbox climbs through every gear without hunting and drag calibrates to the rated top speed", () => {
@@ -891,4 +972,32 @@ test("golden: an installed car runs the multi-maneuver script on ENGAF bit-ident
     if (frame % 120 === 119) checkpoints.push(hash.digest());
   }
   assert.deepEqual(checkpoints, ENGAF_GOLDEN.golden);
+});
+
+/**
+ * A flat road with a kerb running along it: the ground steps up 0.15 m over 0.1 m at x = 2 (normal (−0.83, 0.55, 0)), as
+ * DTOWN1R's tarmac does at (10.5, −261.9).
+ */
+function kerb(): TrackSpatial {
+  const vertices: Vec3[] = [[-60, 0, -150], [-60, 0, 800], [2, 0, 800], [2, 0, -150],
+    [2.1, 0.15, -150], [2.1, 0.15, 800], [60, 0.15, 800], [60, 0.15, -150]];
+  return new TrackSpatial(mesh(vertices, [0, 1, 2, 0, 2, 3, 3, 2, 5, 3, 5, 4, 4, 5, 6, 4, 6, 7]), undefined, openLine);
+}
+
+test("a car crossing a kerb at speed climbs it on its wheels; the kerb's face does not kick the body (#163)", () => {
+  const car = new VehiclePhysics(baseConfig, kerb(), { position: [-8, 0.05, 0], yaw: Math.atan2(0.45, 0.9) });
+  for (let frame = 0; frame < 30; frame++) car.step(1 / 60, idle);
+  const speed = 29.5;
+  car.state.linearVelocity = [speed * 0.45 / Math.hypot(0.45, 0.9), 0, speed * 0.9 / Math.hypot(0.45, 0.9)];
+  let impulse = 0, roll = 0, lowestUp = 1;
+  while (car.state.position[0] < 8) {
+    car.step(1 / 60, idle);
+    impulse = Math.max(impulse, car.state.lastImpactImpulse);
+    roll = Math.max(roll, Math.abs(car.state.angularVelocity.reduce((sum, w, k) => sum + w * car.state.forward[k]!, 0)));
+    lowestUp = Math.min(lowestUp, car.state.up[1]);
+  }
+  assert.ok(car.state.position[1] > 0.1, `the car climbed the kerb: ${car.state.position[1]}`);
+  assert.ok(impulse < 2000, `impulse ${impulse}`);
+  assert.ok(roll < 1.5, `roll rate ${roll}`);
+  assert.ok(lowestUp > 0.95, `up ${lowestUp}`);
 });

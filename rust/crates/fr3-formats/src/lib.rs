@@ -6,7 +6,12 @@
 #![forbid(unsafe_code)]
 
 pub mod dxt;
+pub mod fonts;
+pub mod js_map;
 pub mod le;
 pub mod pcg;
 pub mod scene;
+pub mod spc;
+pub mod text;
+pub mod tlate;
 pub mod xbx;

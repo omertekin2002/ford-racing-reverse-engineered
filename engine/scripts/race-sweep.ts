@@ -1,8 +1,9 @@
 // Headless AI race sweep (docs/race-sweep.md): races six AI cars from the grid on every installed track through the
 // app's race step, and writes a JSON report of how often they spin out, face the wrong way, reverse, flip or stall.
+// With --solo, it races each car alone instead (by default every installed car).
 //
-//   npm --prefix engine run race-sweep -- [--tracks ICECR,TMONZA] [--out artifacts/race-sweep/race-sweep.json]
-//                                         [--seconds 45] [--game game]
+//   npm --prefix engine run race-sweep -- [--solo] [--tracks ICECR,TMONZA] [--cars MODEL_T,F150]
+//                                         [--out artifacts/race-sweep/race-sweep.json] [--seconds 45] [--game game]
 //
 // Relative paths resolve against the directory npm was started from. The report holds no timestamps or timings, so
 // two runs on the same Node version write identical files.
@@ -13,8 +14,8 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import {
-  installedSweepTracks, loadSweepTables, loadSweepTrack, runSweepTrack, summarizeSweep, SWEEP_DT, SWEEP_LINEUP,
-  SWEEP_SECONDS, type SweepTrackResult,
+  installedSweepCars, installedSweepTracks, loadSweepTables, loadSweepTrack, runSoloSweepTrack, runSweepTrack,
+  summarizeSweep, summarizeSweepCars, SWEEP_DT, SWEEP_LINEUP, SWEEP_SECONDS, type SweepTrackResult,
 } from "../src/game/raceSweep.js";
 import { NodeVfs } from "../src/vfs/nodeVfs.js";
 
@@ -22,7 +23,9 @@ const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const cwd = process.env.INIT_CWD ?? process.cwd();
 const { values } = parseArgs({
   options: {
+    solo: { type: "boolean", default: false },
     tracks: { type: "string" },
+    cars: { type: "string" },
     out: { type: "string", default: "artifacts/race-sweep/race-sweep.json" },
     seconds: { type: "string", default: String(SWEEP_SECONDS) },
     game: { type: "string", default: path.join(repo, "game") },
@@ -39,12 +42,21 @@ const tracks = values.tracks
   : installed;
 const unknown = tracks.filter(id => !installed.includes(id));
 if (unknown.length) throw new Error(`Not installed: ${unknown.join(", ")}`);
+const solo = values.solo!;
+const installedCars = installedSweepCars(vfs, tables);
+const cars: readonly string[] = values.cars
+  ? values.cars.split(",").map(id => id.trim().toUpperCase()).filter(Boolean)
+  : solo ? installedCars : SWEEP_LINEUP;
+const unknownCars = cars.filter(id => !installedCars.includes(id));
+if (unknownCars.length) throw new Error(`Cars not installed: ${unknownCars.join(", ")}`);
+if (!cars.length) throw new Error("--cars lists no cars");
 
 const results: (SweepTrackResult | { track: string; error: string })[] = [];
 for (const id of tracks) {
   const started = performance.now();
   try {
-    const result = runSweepTrack(await loadSweepTrack(vfs, tables, id), tables, { seconds });
+    const track = await loadSweepTrack(vfs, tables, id);
+    const result = solo ? runSoloSweepTrack(track, tables, cars, { seconds }) : runSweepTrack(track, tables, { lineup: cars, seconds });
     results.push(result);
     const spins = result.cars.reduce((sum, car) => sum + car.spinOuts.length, 0);
     const wrongWay = result.cars.reduce((sum, car) => sum + car.wrongWaySeconds, 0);
@@ -63,12 +75,15 @@ const report = {
   version: 1,
   node: process.version,
   v8: process.versions.v8,
-  lineup: SWEEP_LINEUP,
+  sweep: solo ? "solo" : "traffic",
+  cars,
+  lineup: solo ? undefined : cars,
   difficulty: "MEDIUM",
   mode: "RACING",
   seconds,
   dt: SWEEP_DT,
   totals,
+  carTotals: summarizeSweepCars(results),
   tracks: results,
 };
 const out = path.resolve(cwd, values.out!);

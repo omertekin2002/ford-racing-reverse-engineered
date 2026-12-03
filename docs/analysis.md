@@ -764,18 +764,22 @@ reads it with its own loop, because an `:AEROFOIL` block holds a nested `:TYPE`:
   that comma is not byte-checked here.
 - `MASS` (1,330 lines) and `COLLISION_SPHERE` (336) repeat. Each line is kept in
   file order in `repeated`: `MASS` as one word and four numbers, and
-  `COLLISION_SPHERE` as four numbers, the counts their handlers read. The `MASS`
-  word (`BODYWORK`, `DRIVER`, ...) is kept as written. The handler resolves it
-  through the enum reader and the table at `0x00593138`, which is not mapped yet.
+  `COLLISION_SPHERE` as four numbers, the counts their handlers read, with the
+  tokens as `written`. The `MASS` word (`BODYWORK`, `DRIVER`, ...) is kept as
+  written; `lists` resolves it through the table at `0x00593138`
+  ([below](#new-finding-body-masses-and-collision-spheres)).
 - `:AEROFOIL` takes no values and opens a block that must hold exactly a
   `:TYPE <word>` and four `:POSITION` lines of three numbers. The handler reads
   these five tags itself (below), so the nested `:TYPE` does not start a record.
-  The 12 blocks are kept in `aerofoils`. A block cut short by another tag, `:END`
-  or the end of the file is refused.
+  The 12 blocks are kept in `aerofoils`, each `:POSITION` line with its tokens as
+  `written`. A block cut short by another tag, `:END` or the end of the file is
+  refused, and so is a `:POSITION` line without exactly three numbers.
 
 `bodies.json` holds the records with each declaration's line and the source
-SHA-256, plus `effective_fields` (below). The engine, gearbox, tyre, car and
-brake outputs are byte-identical to before. No research page reads
+SHA-256, plus `effective_fields` (below) and `lists`
+([next section](#new-finding-body-masses-and-collision-spheres) and
+[body aerofoils](#new-finding-body-aerofoils)). The engine,
+gearbox, tyre, car and brake outputs are byte-identical to before. No research page reads
 `bodies.json` yet.
 
 [The body loader](../analysis/selected/load_body_database.asm) at `0x0051f8d0`
@@ -816,8 +820,12 @@ the three `DIMENSIONS` values are all zero apart from their sign bits
 It writes nothing else in the record. What it computes is left to the next
 slice.
 
-Three tags are dispatched to handlers that build list elements. Their handlers
-are byte-checked; the element layout is not (`BODY_DISPATCH_ONLY`):
+Three tags are dispatched to handlers that build list elements. The `MASS` and
+`COLLISION_SPHERE` elements are mapped in
+[the next section](#new-finding-body-masses-and-collision-spheres)
+(`BODY_LIST_ELEMENTS`) and the `AEROFOIL` element in
+[body aerofoils](#new-finding-body-aerofoils) (`BODY_AEROFOIL_ELEMENT`).
+`BODY_DISPATCH_ONLY` is now empty:
 
 | Tag | ID | Compare | Handler | Reader calls | Record writes |
 |---|---|---|---|---|---|
@@ -845,7 +853,7 @@ the name at payload `+ 0x01`. The loader keeps the parent in `ECX`, calls
 
 | Copied | How | Sites |
 |---|---|---|
-| `+0x24` list | only when the record's `+0x24` is 0 and the parent's is not: a copy of each parent element, linked at `+0x24` (`AEROFOIL`'s list, left to the next slice) | `0x005200a0`–`0x0052019c` |
+| `+0x24` list | only when the record's `+0x24` is 0 and the parent's is not: a copy of each parent element, linked at `+0x24` (`AEROFOIL`'s list, [mapped below](#new-finding-body-aerofoils)) | `0x005200a0`–`0x0052019c` |
 | byte `+0x1c` (`OPEN_TOP`) | `mov al, [eax + 0x1c]`, `mov [edx + 0x1c], al` | `0x005201bb`, `0x005201c1` |
 | `+0x2c`–`+0x37` | `0xc` bytes with the F2 `movsd`/`movsb`: `copied_only_2c` and `BUMPER_HEIGHT` | `0x005201b3`–`0x005201d3` |
 | `+0x3c` (`MODEL_CD_FACTOR`) | warns when the record's value is above 0.0, then stores the parent's | `0x005201d4`–`0x00520211` |
@@ -872,10 +880,11 @@ or not declared (zero-filled), with its source line. A `DIMENSIONS` whose source
 is all zeros carries `recomputed_by: 0x005206f0`. A `MODEL_CD_FACTOR` or
 `MODEL_DOWNFORCE_FACTOR` declared above 0.0 before `:INHERIT_TYPE` is listed
 under `warnings`. `body_fields_by_recursion()` derives the same fields parent
-first, and the two must agree. `MASS`, `COLLISION_SPHERE` and `AEROFOIL` are
-listed under `unresolved`. The copy does not touch the `MASS` and
-`COLLISION_SPHERE` lists and copies the `AEROFOIL` list only into a record with
-none, but what that means for a body's masses is left to the next slice. In the
+first, and the two must agree. `unresolved` is empty. The `AEROFOIL` list, which
+the copy copies only into a record with none, is resolved in `lists`
+([body aerofoils](#new-finding-body-aerofoils)), as are the `MASS` and
+`COLLISION_SPHERE` lists, which the copy does not touch
+([next section](#new-finding-body-masses-and-collision-spheres)). In the
 demo:
 
 - 42 inheriting bodies declare `OBJECT_3D_SHAPE` before `:INHERIT_TYPE`, so the
@@ -887,14 +896,14 @@ demo:
 - No inheriting body's `DIMENSIONS` comes from an all-zero declaration, and none
   declares `GENERIC_BODY_FLAG`.
 
-`BODY_FIELD_STORES`, `BODY_DISPATCH_ONLY`, `BODY_RECORD`, `BODY_DISPATCH`,
+`BODY_FIELD_STORES`, `BODY_RECORD`, `BODY_DISPATCH`,
 `BODY_COPY`, `BODY_LOOKUP` and `BODY_DIMENSIONS_HELPER` record all of this.
 [`field-evidence.json`](../analysis/selected/field-evidence.json) byte-checks
-every cited site against `fr3.exe`: 245 instruction sites and four strings,
-911 sites in all. `verify_text_databases()` checks on the real demo:
+every cited site against `fr3.exe`: 245 instruction sites and four strings for
+the body stores. `verify_text_databases()` checks on the real demo:
 
 - 72 records, 50 inheriting and 12 `AEROFOIL` blocks. The tags used are exactly
-  the seven stored, the three dispatch-only and `INHERIT_TYPE`. Any other tag
+  the seven stored, `MASS`, `COLLISION_SPHERE`, `AEROFOIL` and `INHERIT_TYPE`. Any other tag
   fails the build. There are no copy warnings, and the only overwritten field
   is `POWERSTROKE`'s `DIMENSIONS`.
 - `body_evidence_problems()` checks the following. Each compare immediate equals
@@ -910,19 +919,309 @@ every cited site against `fr3.exe`: 245 instruction sites and four strings,
   `load_body_database.asm` for every registry ID and for `-0xe` and `-0xb`. Each
   stored tag reaches its handler and calls its readers exactly at the mapped
   reads. It writes only its mapped offsets, through a register last loaded from
-  `EBP - 0x1c`. Each dispatch-only tag reaches its recorded handler with its
-  reader counts and record writes. Every other ID reaches the default branch.
-  Every write through a register anywhere in the loader is a mapped site or lies
-  in a dispatch-only handler. The `DIMENSIONS` helper writes only its four
-  stores.
+  `EBP - 0x1c`. `AEROFOIL`, `MASS` and `COLLISION_SPHERE` reach their recorded
+  handlers with their reader counts and record writes. Every other ID reaches
+  the default branch. Every write through a register anywhere in the loader is
+  a mapped site or lies in one of those three handlers, whose writes the next
+  two sections check. The `DIMENSIONS` helper writes only its four stores.
 - `body_layout_problems()` checks every mapped offset against `Fr3BodyRecord` in
   [the C header](../recovered/fr3_database_layouts.h). That includes the name at
   `+0x01`, the parent at `+0x18`, the three list heads and the creation stores.
   The header must `_Static_assert` each one and be `0x78` bytes.
 
 The field names are analyst labels. No unit, physics or menu meaning is claimed
-for any body value, and the `MASS` words and spoiler types are not resolved.
+for any body value.
 `CAR_BODY_TYPE` is still shown on the Cars page as a declared name.
+
+## New finding: body masses and collision spheres
+
+Each `:MASS` and `:COLLISION_SPHERE` line makes one list element. Both handlers
+take the element from a pool: they load the pool's count, multiply it by the
+element size, add the pool's base, store the count plus one back, and fill the
+element with zeros (`call 0x00534690`). `BODY_LIST_ELEMENTS` in
+[the parser](../scripts/text_database.py) maps every write, and
+`Fr3BodyMassElement` and `Fr3BodyCollisionSphere` in
+[the C header](../recovered/fr3_database_layouts.h) `_Static_assert` each offset
+and the size. The field names are analyst labels: `first` is the line's first
+number, and so on.
+
+| | `MASS` (`0xa8`, handler `0x0051fac4`) | `COLLISION_SPHERE` (`0x61`, handler `0x0051fe5a`) |
+|---|---|---|
+| Element | `0x1c` bytes, kept in `ECX`; pool count `0x005973b4`, base `0x005973b8` | `0x18` bytes, kept in `ESI`; pool count `0x005973bc`, base `0x005973c0` |
+| Reads | enum `0x0051faf8`, float `0x0051fb02`, `0x0051fb0d`, `0x0051fb18`, `0x0051fb23` | float `0x0051fe84`, `0x0051fe8f`, `0x0051fe9a`, `0x0051febd` |
+| `+0x00` | the word's table index, `mov [ecx], eax` (`0x0051fafd`) | first number, via the stack (`0x0051fea2`) |
+| `+0x04` | second number, via the stack (`0x0051fb2b`) | second number, via the stack (`0x0051feaa`) |
+| `+0x08` | third number, via the stack (`0x0051fb34`) | third number, via the stack (`0x0051feb0`) |
+| `+0x0c` | fourth number, via the stack (`0x0051fb3a`) | 0 (`0x0051feb6`) |
+| `+0x10` | 0 (`0x0051fb40`) | fourth number, `fstp` (`0x0051fec5`) |
+| `+0x14` | first number, `fstp` (`0x0051fb0a`) | next element: 0 (`0x0052000c`, `0x0052001e`) |
+| `+0x18` | next element: the old head (`0x0051fb4a`) | |
+| Record | head `+0x20` (`0x0051fb50`); adds `+0x14` to `+0x44` (`0x0051fb53`–`0x0051fb59`) | head `+0x28` when empty (`0x0052001b`), else the last element's `+0x14` (`0x00520009`) |
+
+"Via the stack" means the reader's value is stored from `ST0` to an `EBP` slot
+and reloaded into `EAX` for the store; nothing else writes that slot in between.
+`MASS` links each element at the head of the record's `+0x20` list, so the
+loader's list holds the lines in reverse file order. `COLLISION_SPHERE` walks
+`+0x28` to the element whose `+0x14` is 0 and appends there, so its list holds
+the lines in file order. The `+0x28` list is the one the `DIMENSIONS` helper at
+`0x005206f0` walks.
+
+The handlers keep the element in a register across their calls. `MASS` keeps it
+in `ECX`: the fill routine, [the enum reader](../analysis/selected/read_enum_value.asm)
+and [the float reader](../analysis/selected/read_float_value.asm) each push
+`ECX` and pop it before every return. `COLLISION_SPHERE` keeps it in `ESI`: the
+fill routine and its body and the float reader write no `ESI`, and for the body
+loader's reader (type 0, `0x0051f967`) the float reader calls only
+[the ASCII float reader](../analysis/selected/read_ascii_float.asm), which
+pushes `ESI` and pops it before its only return. That call's result is stored
+as a float32 and reloaded (`fstp dword` `0x0042e6a2`, `fld dword`
+`0x0042e6a5`). How the ASCII float reader turns the text into a number is not
+analyzed.
+
+[The enum reader](../analysis/selected/read_enum_value.asm) at `0x0042e820`
+gets the word table in `EDX` and its entry count in `EBX`. `MASS` passes
+`0x00593138` and 8 (`0x0051faf0`, `0x0051faeb`). For reader type 0 the enum
+reader calls [the ASCII enum reader](../analysis/selected/read_ascii_enum.asm)
+at `0x0042d950`, which reads the word up to the first character the delimiter
+test at `0x0042d040` accepts. The test, followed for every byte value, accepts
+tab, LF, CR, space, `)`, `,`, `.`, `:`, `;`, `[` and `]`. It then compares the
+word with each entry from index 0, through the jump at `0x005360c0` to the
+string compare at `0x00534980`, which ignores the case of A–Z, and returns the
+index of the first match. The table's 8 entries, byte-checked with their
+strings:
+
+| Index | Word | Address |
+|---|---|---|
+| 0 | `INVALID` | `0x00551928` |
+| 1 | `BALLAST` | `0x005519d0` |
+| 2 | `BODYWORK` | `0x005519d8` |
+| 3 | `DRIVER` | `0x005519e4` |
+| 4 | `ENGINE` | `0x005519ec` |
+| 5 | `FUEL` | `0x005519f4` |
+| 6 | `TRANSMISSION` | `0x005519fc` |
+| 7 | `WHEEL` | `0x00551a0c` |
+
+For a word no entry matches, or an empty word, the reader pushes the word with
+`"FILE_ASC: Unrecognised Tag %s"` (`0x0042da39`, data at `0x0054b920`), calls
+`0x0040a640` (`0x0042da3e`) and returns the entry count, 8. Whether
+`0x0040a640` returns is not established, so for such a word `lists` gives
+`returned: 8` and `listed: false`, not a stored value. Every `MASS` word in the
+demo is listed: `BODYWORK` 750, `WHEEL` 208, `DRIVER` 104, `ENGINE` 104,
+`TRANSMISSION` 60, `BALLAST` 52 and `FUEL` 52, 1,330 lines in all.
+
+`bodies.json` gains `lists`, one entry per body:
+
+- `MASS` and `COLLISION_SPHERE`: each line's element with every offset the
+  handler writes and what it gets (the word and its index, each number's
+  value index, its token as written and its value, each constant), and the
+  lines in `file_order` and `loader_order`.
+- `mass_sum`: the record's `+0x44` as the loader leaves it. The record-creating
+  branch stores 0 there, and each `MASS` line adds its first number in float32,
+  in file order. `body_mass_sum()` rounds each number to float32 and each
+  partial sum to float32. `body_mass_sum_exact()` derives it again from each
+  token in exact rational arithmetic, rounding with its own integer
+  round-to-nearest-even; the two must agree for every body. Both assume the
+  ASCII float reader returns the float32 nearest the written decimal.
+- `inherit_type`, for an inheriting body: its line, its parent, the record bytes
+  the copy leaves (`+0x20`, `+0x28`, `+0x44`), and which list lines came before
+  and after `:INHERIT_TYPE`. The copy writes none of those bytes
+  (`body_list_sources()` refuses a copy map that would), so an inheriting body's
+  lists and total come from its own lines alone. In the demo all 1,063 `MASS`
+  and 237 `COLLISION_SPHERE` lines of inheriting bodies come before their
+  `:INHERIT_TYPE`. `FOCUS_WRC`, `MACH1_SIXTY`, `MUSTANG_68B` and
+  `THUNDERBIRD_MOVIE` inherit and declare no `MASS` line, so their `MASS` list
+  is empty and their total 0; the last three also have no `COLLISION_SPHERE`.
+
+`verify_text_databases()` also checks on the real demo: 1,330 `MASS` and 336
+`COLLISION_SPHERE` lines, every `MASS` word listed, and the two `mass_sum`
+derivations agreeing. `body_list_evidence_problems()` checks
+[`field-evidence.json`](../analysis/selected/field-evidence.json): each pool,
+fill, read, spill, reload, store, link and sum site, the enum arguments, the
+table and its strings, the unlisted-word message, the enum reader's and ASCII
+enum reader's bytes, the jump to the string compare and each `ECX` and `ESI`
+save. `body_list_dispatch_problems()` follows the committed
+`load_body_database.asm` to each handler and checks every instruction it can
+reach. Its writes through registers are exactly the mapped stores, links and
+record writes. It sets its element register only at its pool multiply and add,
+writes the stack only at its spills and an absolute address only at its pool
+count store, and calls only the fill routine and its mapped reads. Each store
+writes the value its own read returned, with no other call, x87 instruction or
+`EAX` change in between. The same check reads the committed exports of the
+routines the handlers call for the `ECX` and `ESI` saves, the body copy for
+writes that meet `+0x20`, `+0x28` or `+0x44`, and the delimiter test.
+`body_list_layout_problems()` checks each offset against the header. The new
+exports add 175 byte-checked sites (1,086 in all).
+
+No unit, physics or gameplay meaning is claimed for any number, for the word
+index or for `mass_sum`.
+
+## New finding: body aerofoils
+
+Each `:AEROFOIL` block makes one `0x7c`-byte element. `BODY_AEROFOIL_ELEMENT` in
+[the parser](../scripts/text_database.py) maps every write the handler makes, and
+`Fr3BodyAerofoil` in [the C header](../recovered/fr3_database_layouts.h)
+`_Static_asserts` each offset and the size. The record's `+0x24` and the
+element's `+0x78` are typed `Fr3BodyAerofoilAddress`, a 32-bit address. The
+field names are analyst labels: `position2_third` is the second `:POSITION`
+line's third number, and `derived_08` is the dword at `+0x08`.
+
+The handler (`0x0051fb67`) gets its element from
+[the allocator](../analysis/selected/allocate_memory.asm) at `0x0040b6e0`: `EAX`
+is the value `0x004f8f80` loads from `[8 * 4 + 0x008e3830]`, `EDX` is `0x7c` and
+`EBX` is 0 (`0x0051fb67`–`0x0051fb78`). The allocator saves `ECX`, `ESI` and
+`EDI` and pops them before both returns, fills the block with `0xdd` and returns
+it in `EAX`. The handler keeps the element in `ESI` (`0x0051fb82`) and `ECX`
+(`0x0051fb86`) and fills it with zeros (`call 0x00534690`, `0x0051fb88`). It then
+reads the block itself:
+
+| Step | Reads | Writes |
+|---|---|---|
+| `:TYPE` | next tag `0x0051fb9a` (ID not compared); enum `0x0051fba7` with the table `0x00593158` in `EDX` and 14 in `EBX` | `+0x00` the word's index, `mov [esi], eax` (`0x0051fbb1`) |
+| first `:POSITION` | next tag `0x0051fbb6`; float `0x0051fbbe`, `0x0051fbc9`, `0x0051fbd4` | `+0x38`, `+0x3c`, `+0x40` via the stack (`0x0051fbe3`, `0x0051fbec`, `0x0051fbf2`); 0 at `+0x44` (`0x0051fbdc`); `movsd` × 4 copies `+0x38`–`+0x44` to `+0x18`–`+0x24` (`0x0051fc03`–`0x0051fc06`) |
+| second `:POSITION` | next tag `0x0051fc07`; float `0x0051fc0f`, `0x0051fc1a`, `0x0051fc25` | `+0x48`, `+0x4c`, `+0x50` via the stack (`0x0051fc34`, `0x0051fc3d`, `0x0051fc43`); 0 at `+0x54` (`0x0051fc2d`); `movsd` × 4 copies `+0x48`–`+0x54` to `+0x28`–`+0x34` (`0x0051fc54`–`0x0051fc57`) |
+| third `:POSITION` | next tag `0x0051fc58`; float `0x0051fc60`, `0x0051fc6b`, `0x0051fc76` | `+0x58`, `+0x5c`, `+0x60` via the stack (`0x0051fc7e`, `0x0051fc87`, `0x0051fc92`); 0 at `+0x64` (`0x0051fc98`) |
+| fourth `:POSITION` | next tag `0x0051fc9f`; float `0x0051fca7`, `0x0051fcb2`, `0x0051fcbd` | `+0x68`, `+0x6c`, `+0x70` via the stack (`0x0051fccf`, `0x0051fcd8`, `0x0051fce1`); 0 at `+0x74` (`0x0051fcc8`) |
+| derived | | `+0x08`, `+0x0c`, `+0x10`, `+0x14` by `0x0042b950`; `+0x04` (`0x0051fe08`, `0x0051fe11`) |
+| link | | `+0x78` the record's old `+0x24` (`0x0051fe17`); record `+0x24` the element (`0x0051fe1d`) |
+
+The first `movsd` run's `lea edi, [esi + 0x18]` and `lea esi, [esi + 0x38]`
+(`0x0051fbf5`, `0x0051fbf8`) end the element's use of `ESI`. From the second
+`:POSITION` on, the handler writes through `ECX`; the second run's `lea`
+instructions are based on `ECX` (`0x0051fc46`, `0x0051fc49`). "Via the stack"
+means what it means for `MASS`: the reader's value is stored from `ST0` to an
+`EBP` slot that nothing else writes before it is reloaded into `EAX` for the
+store.
+
+The derived offsets are described only by the instructions that write them; no
+value, unit or meaning is claimed for them:
+
+- `0x0042b950` ([`cross_product3.asm`](../analysis/selected/cross_product3.asm);
+  the name is a label) is called at `0x0051fd45` with `EAX` = element `+ 8`
+  (`lea eax, [ecx + 8]`, `0x0051fd42`). It
+  stores three `fstp` results at `[EAX]`, `[EAX + 4]` and `[EAX + 8]` (element
+  `+0x08`, `+0x0c`, `+0x10`) and 0 at `[EAX + 0x0c]` (`+0x14`), and returns.
+- `+0x04` is stored twice in the handler: once with `fstp` (`0x0051fe08`), and
+  again (`0x0051fe11`) after an `fmul` by the value just stored. The handler
+  computes it on the x87 stack from the four positions, two results of
+  `0x0042b830` and the float32 at `0x00581714` (`0x3f000000`, 0.5; used at
+  `0x0051fdc1` and `0x0051fe00`). That arithmetic is not mapped instruction by
+  instruction.
+- The handler also calls `0x0042b690`
+  ([`normalize_vector3.asm`](../analysis/selected/normalize_vector3.asm)) twice
+  and `0x0042b830`
+  ([`vector3_length.asm`](../analysis/selected/vector3_length.asm)) twice. The
+  first saves `ECX`, writes only through `ECX` = the `EAX` it was passed (a stack
+  vector here) and restores `ECX` before its only return. The second writes no
+  memory. So neither writes the element, and `ECX` still holds it.
+
+The element survives the calls in a register. The next-tag dispatcher
+([`next_tag.asm`](../analysis/selected/next_tag.asm)) saves `EBX`, `ECX` and
+`ESI` and pops them before each of its three returns, so the enum reader gets the
+14 in `EBX`. The enum reader saves `ESI` as well as `ECX`, and the float reader
+keeps both, as the `MASS` and `COLLISION_SPHERE` handlers rely on.
+
+The table at `0x00593158` holds 14 addresses, each byte-checked with its string
+(`BODY_AEROFOIL_KINDS`):
+
+| Index | Word | Address |
+|---|---|---|
+| 0 | `INVALID` | `0x00551928` |
+| 1 | `FRONT_SPOILER` | `0x00551a14` |
+| 2 | `FRONT_GRILL` | `0x00551a24` |
+| 3 | `BONNET` | `0x00551a30` |
+| 4 | `FRONT_SCREEN` | `0x00551a38` |
+| 5 | `ROOF` | `0x00551a48` |
+| 6 | `REAR_SCREEN` | `0x00551a50` |
+| 7 | `BOOT_SPOILER` | `0x00551a5c` |
+| 8 | `REAR_SPOILER` | `0x00551a6c` |
+| 9 | `BACK` | `0x00551a7c` |
+| 10 | `FLOOR_PAN` | `0x00551a84` |
+| 11 | `GROUND_EFFECT_SPOILER` | `0x00551a90` |
+| 12 | `LEFT_SIDE` | `0x00551aa8` |
+| 13 | `RIGHT_SIDE` | `0x00551ab4` |
+
+The enum reader matches as it does for `MASS`. For a word no entry matches it
+returns the entry count, 14, after the "Unrecognised Tag" message, so `lists`
+gives `returned: 14` and `listed: false` for such a word. The demo uses only
+`FRONT_SPOILER` and `REAR_SPOILER`, six blocks each.
+
+`:INHERIT_TYPE`'s copy has a list branch (`BODY_AEROFOIL_COPY`,
+`0x005200a0`–`0x005201a4` in
+[the body copy](../analysis/selected/copy_body_record.asm)). It compares the
+record's `+0x24` with 0 (`0x005200a0`) and skips the branch if it is not
+(`0x005200a4`). It loads the parent's `+0x24` into `ESI` (`0x005200ad`) and skips
+if that is 0 (`0x005200b2`). Otherwise, for each parent element from the head,
+it allocates and zero-fills a `0x7c`-byte element the same way, with `EBX` and
+`EDX` from `EDI` = 0 (`0x005200b8`–`0x005200d9`), and keeps it in `ECX`. It
+copies 30 dwords from the parent element: every offset from `+0x00` to `+0x74`.
+`+0x38` goes through `fld`/`fstp` (`0x005200e2`, `0x005200e8`), and the rest
+through `EAX` or `EDX`. `+0x18`–`+0x24` come from the parent element's
+`+0x38`–`+0x44`, and `+0x28`–`+0x34` from its `+0x48`–`+0x54`; the handler's
+`movsd` runs made those equal. It then links the copy at the head: the record's
+old `+0x24` into the copy's `+0x78` (`0x00520196`) and the copy into the
+record's `+0x24` (`0x0052019c`). It loads the parent element's `+0x78`
+(`0x0052019f`) and repeats while that is not 0 (`0x005201a4`). Because each copy
+goes to the head, a copied list runs in the reverse of the parent's.
+
+`bodies.json`'s `lists` gains `AEROFOIL` for every body:
+
+- `elements`: each of the record's own blocks, with every offset the handler
+  writes, in offset order. That covers the word with `stored` (or `returned` and
+  `listed: false`) and each number with its line, its position (1–4), its index
+  in the line, its token as written and its value. Each 0 is listed, and each
+  `movsd` copy with the offset it copies (`copy_of`) and that value. Each derived
+  offset is listed with its write sites, its routine and
+  `status: "not computed in this slice"`, except `+0x14`, which is `stored: 0`.
+- `file_order` and `loader_order`: the blocks' lines, and the whole list from
+  the head, each entry with its source record and block line and the `path` of
+  records it was copied along.
+- `provenance`: `own`, `copied`, `both` or `none`.
+- `inherit_type`, for an inheriting body: its line, its parent, which of its own
+  blocks come before and after it, and what the copy did (`copied`, and
+  `skipped` with the reason when the record's list is not empty or the
+  parent's is).
+
+`resolve_body_aerofoils()` replays the handler and the copy in file order.
+`body_aerofoils_by_recursion()` derives each list again parent first, and
+`check_body_aerofoils()` requires the two to agree. In the demo:
+
+- `DEFAULT`, `LIGHTNING_SVT`, `LIGHTNING_SVT_2004`, `EX`, `FORD_GT` and `GT70`
+  each declare a `FRONT_SPOILER` block and then a `REAR_SPOILER` block, so
+  their lists run `REAR_SPOILER`, `FRONT_SPOILER` from the head. None of them
+  inherits.
+- No inheriting body declares a block, and each of the 50 inherits a non-empty
+  list, so each copies two elements. 35 copy from one of those six directly
+  (`FRONT_SPOILER` first), 12 through one other body (`REAR_SPOILER` first) and
+  3 through two (`FRONT_SPOILER` first).
+- The other 16 bodies, `CONE` among them, neither inherit nor declare a block,
+  and their lists are empty.
+
+`verify_text_databases()` checks on the real demo: every `:TYPE` word listed,
+six of each word, the two derivations agreeing, and provenance copied 50, none
+16 and own 6. `body_aerofoil_evidence_problems()` checks
+[`field-evidence.json`](../analysis/selected/field-evidence.json): the
+allocation and fill, each next-tag read, the enum arguments and store, each
+read, spill, reload and store in line order, each 0, both `movsd` runs after the
+stores they copy, the derived stores and the helper call's arguments, the float
+constant, the link, the table and its strings, the helpers' and keepers' bytes
+and every site of the copy's list branch. Every store's claim must name
+`AEROFOIL`. `body_aerofoil_dispatch_problems()` follows the committed
+`load_body_database.asm` to the handler and checks every instruction it can
+reach. Its writes through registers must be exactly the mapped stores, `movsd`
+runs, derived stores, next field and head. `ECX` must be set only to the
+allocator's result, and `ESI` must hold it at every store through `ESI`. The
+handler must write no absolute address and make no call but the allocation, the
+fill, the mapped reads and the helper calls. Each store must write the value its
+own read returned. The same check walks the copy's list branch in
+`copy_body_record.asm`, which must write only the mapped stores, the next field
+and the head, and the helpers' exports. `body_aerofoil_layout_problems()`
+checks each offset against `Fr3BodyAerofoil` and requires every dword of the
+element to be mapped. The new exports (`allocate_memory.asm`,
+`normalize_vector3.asm`, `vector3_length.asm`, `cross_product3.asm`) and sites
+add 251 byte-checked sites (1,337 in all).
+
+No unit, physics or gameplay meaning is claimed for any number, for the word
+index or for the derived offsets.
 
 ## New finding: tyre payload and tables
 
@@ -1101,7 +1400,7 @@ Engine inheritance is resolved the same way in
 instruction evidence only (see
 [The ASCII tag reader and INDIGO's line](#the-ascii-tag-reader-and-indigos-line)).
 
-The tyre sites among the [911 byte-checked sites](../analysis/selected/field-evidence.json)
+The tyre sites among the [1,337 byte-checked sites](../analysis/selected/field-evidence.json)
 and [the loader's disassembly](../analysis/selected/load_tyre_database.asm)
 preserve the concrete evidence for these new findings.
 
@@ -1491,16 +1790,19 @@ excluded) holds its entry VA; and the byte-checked sites placed under it. The
 six tyre accessors share `tyre_table_accessors.asm`, so a site in a file that
 holds several routine entries is listed under the routine with the nearest entry
 VA at or below it. That is a placement rule of the page, not an established
-routine boundary. Of the nine reader routines, `fr3_read_integer` and
-`fr3_read_float` lie in `read_integer_value.asm` and `read_float_value.asm`; the
-other seven lie in no committed span. The files that hold no routine entry (such as
+routine boundary. Of the nine reader routines, `fr3_read_integer`,
+`fr3_read_float`, `fr3_read_enum`, `fr3_ascii_read_float` and `fr3_next_tag` lie
+in `read_integer_value.asm`, `read_float_value.asm`, `read_enum_value.asm`,
+`read_ascii_float.asm` and `next_tag.asm`; the other four lie in no committed
+span. The files that hold no routine entry (such as
 `allocate_database_record`, `create_database`, `fill_memory` and the ASCII tag
-reader's `read_ascii_tag`, the car loader, tyre lookup and record link, the brake loader, copy and lookup, and the body loader, copy, lookup, `DIMENSIONS` helper and the string copy) get their own sections. The
+reader's `read_ascii_tag`, the car loader, tyre lookup and record link, the brake loader, copy and lookup, the body loader, copy, lookup, `DIMENSIONS` helper and the string copy, the ASCII enum reader and the jump to the name compare, and the allocator and three vector helpers `AEROFOIL` calls) get their own sections. The
 engine and gearbox lookups at `0x00522d70` and `0x005234b0` lie inside the copy exports, so their sites are
 listed under `fr3_copy_engine_record` and `fr3_copy_gearbox_record`. Any site in no span, or
-before every routine entry in its file, is listed apart: today the sixteen data
-sites (`"kind": "data"`: the character table bytes, strings, the registry entry
-and a jump table). Each of the 911 sites is shown exactly once. The page says that every label is
+before every routine entry in its file, is listed apart: today the 41 data
+sites (`"kind": "data"`: the character table bytes, strings, the registry entry,
+a jump table, the `MASS` and `AEROFOIL` word tables and the `AEROFOIL` float
+constant). Each of the 1,337 sites is shown exactly once. The page says that every label is
 analyst-assigned, not an original symbol, and that the pseudocode is Ghidra
 output with unresolved callees and inferred types. The script exits non-zero
 without writing the page when an input is missing or malformed, the routines or
@@ -1586,7 +1888,7 @@ default (`--game` and `--output` change the paths). It parses the five text
 databases with `text_database.py` into a temporary working directory, so no
 parsed JSON is published, and runs the car, tyre, engine and gearbox, brake, compare records, PCG and
 routine and open questions generators with their usual checks. The `analysis/` files the pages link
-to, all 42 bounded `.asm` files, `field-evidence.json`, `tags.json`, `pcg-index.json`,
+to, all 50 bounded `.asm` files, `field-evidence.json`, `tags.json`, `pcg-index.json`,
 `unpacked-manifest.json` and the annotated `status.json` and `selected.c`, are copied unchanged
 to `evidence/` under their `analysis/` paths, and the pages link there instead
 of into the repository. It also writes `index.html`, the "Explore findings"
@@ -1839,7 +2141,7 @@ holds game data and stays out of Git.
 [Verification results](../analysis/verification.json) cover the exact executable,
 all game files, all tags, all identified compressed resources, every PCG index,
 the selected instruction sites, table dimensions, export counts and C layout
-assertions. All 911 sites (895 instructions, 16 data) were byte-checked against the pinned
+assertions. All 1,337 sites (1,296 instructions, 41 data) were byte-checked against the pinned
 `fr3.exe` at `field_instruction_sites_verified_utc`, with the comparison
 `verify_findings.py` makes; the other results date from `verified_utc`. Nine parser tests additionally reject malformed synthetic
 resources, and eight helper tests cover virtual-address bounds and file identity checks.

@@ -50,6 +50,156 @@
     "claim": "String copy repeats until it has stored a NUL"
   },
   {
+    "va": 4241123,
+    "bytes": "51",
+    "claim": "Allocator 0x0040b6e0 saves ECX"
+  },
+  {
+    "va": 4241124,
+    "bytes": "56",
+    "claim": "Allocator 0x0040b6e0 saves ESI"
+  },
+  {
+    "va": 4241125,
+    "bytes": "57",
+    "claim": "Allocator 0x0040b6e0 saves EDI"
+  },
+  {
+    "va": 4241129,
+    "bytes": "89d6",
+    "claim": "Allocator 0x0040b6e0 keeps the size it was passed in EDX in ESI"
+  },
+  {
+    "va": 4241140,
+    "bytes": "e8975affff",
+    "claim": "Allocator 0x0040b6e0 calls 0x00401190 with the size in EAX"
+  },
+  {
+    "va": 4241145,
+    "bytes": "89c7",
+    "claim": "Allocator 0x0040b6e0 keeps the block 0x00401190 returned in EDI"
+  },
+  {
+    "va": 4241223,
+    "bytes": "badd000000",
+    "claim": "Allocator 0x0040b6e0 passes the fill routine the value 0xdd in EDX"
+  },
+  {
+    "va": 4241229,
+    "bytes": "89f3",
+    "claim": "Allocator 0x0040b6e0 passes the fill routine the size (ESI) in EBX"
+  },
+  {
+    "va": 4241236,
+    "bytes": "89f8",
+    "claim": "Allocator 0x0040b6e0 passes the fill routine the block (EDI) in EAX"
+  },
+  {
+    "va": 4241238,
+    "bytes": "e8358f1200",
+    "claim": "Allocator 0x0040b6e0 fills the block with 0xdd"
+  },
+  {
+    "va": 4241274,
+    "bytes": "89f8",
+    "claim": "Allocator 0x0040b6e0 returns the block (EDI) in EAX"
+  },
+  {
+    "va": 4241279,
+    "bytes": "5f",
+    "claim": "Allocator 0x0040b6e0 restores EDI before a return"
+  },
+  {
+    "va": 4241280,
+    "bytes": "5e",
+    "claim": "Allocator 0x0040b6e0 restores ESI before a return"
+  },
+  {
+    "va": 4241281,
+    "bytes": "59",
+    "claim": "Allocator 0x0040b6e0 restores ECX before a return"
+  },
+  {
+    "va": 4241290,
+    "bytes": "89f8",
+    "claim": "Allocator 0x0040b6e0 returns the block (EDI) in EAX"
+  },
+  {
+    "va": 4241295,
+    "bytes": "5f",
+    "claim": "Allocator 0x0040b6e0 restores EDI before a return"
+  },
+  {
+    "va": 4241296,
+    "bytes": "5e",
+    "claim": "Allocator 0x0040b6e0 restores ESI before a return"
+  },
+  {
+    "va": 4241297,
+    "bytes": "59",
+    "claim": "Allocator 0x0040b6e0 restores ECX before a return"
+  },
+  {
+    "va": 4372112,
+    "bytes": "51",
+    "claim": "0x0042b690 saves ECX"
+  },
+  {
+    "va": 4372119,
+    "bytes": "89c1",
+    "claim": "0x0042b690 writes through ECX = EAX, the vector it was passed in EAX"
+  },
+  {
+    "va": 4372154,
+    "bytes": "d919",
+    "claim": "0x0042b690 stores a computed value (fstp) at [ECX + 0x00]"
+  },
+  {
+    "va": 4372161,
+    "bytes": "d95904",
+    "claim": "0x0042b690 stores a computed value (fstp) at [ECX + 0x04]"
+  },
+  {
+    "va": 4372167,
+    "bytes": "d95908",
+    "claim": "0x0042b690 stores a computed value (fstp) at [ECX + 0x08]"
+  },
+  {
+    "va": 4372173,
+    "bytes": "59",
+    "claim": "0x0042b690 restores ECX before its only return"
+  },
+  {
+    "va": 4372562,
+    "bytes": "c3",
+    "claim": "0x0042b830 returns here, its only return; it stores to no memory"
+  },
+  {
+    "va": 4372830,
+    "bytes": "d918",
+    "claim": "0x0042b950 stores a computed value (fstp) at [EAX + 0x00]"
+  },
+  {
+    "va": 4372844,
+    "bytes": "d95804",
+    "claim": "0x0042b950 stores a computed value (fstp) at [EAX + 0x04]"
+  },
+  {
+    "va": 4372859,
+    "bytes": "c7400c00000000",
+    "claim": "0x0042b950 stores 0 at [EAX + 0x0c]"
+  },
+  {
+    "va": 4372866,
+    "bytes": "d95808",
+    "claim": "0x0042b950 stores a computed value (fstp) at [EAX + 0x08]"
+  },
+  {
+    "va": 4372869,
+    "bytes": "c3",
+    "claim": "0x0042b950 returns here, its only return"
+  },
+  {
     "va": 4378582,
     "bytes": "e8d549fdff",
     "claim": "ASCII separator skip calls 0x004019b0 to read one character into [ebp - 0x10]"
@@ -375,6 +525,266 @@
     "claim": "Name lookup calls 0x0042e890 again, with mode 1, after a result of -0x12 in another mode"
   },
   {
+    "va": 4379702,
+    "bytes": "56",
+    "claim": "The ASCII float reader at 0x0042d430 saves ESI"
+  },
+  {
+    "va": 4380059,
+    "bytes": "5e",
+    "claim": "The ASCII float reader restores ESI before its only return"
+  },
+  {
+    "va": 4380064,
+    "bytes": "c3",
+    "claim": "The ASCII float reader returns"
+  },
+  {
+    "va": 4381011,
+    "bytes": "51",
+    "claim": "The ASCII enum reader at 0x0042d950 saves ECX"
+  },
+  {
+    "va": 4381022,
+    "bytes": "8955ec",
+    "claim": "The ASCII enum reader keeps the word table it is passed (EDX) at EBP - 0x14"
+  },
+  {
+    "va": 4381025,
+    "bytes": "895df0",
+    "claim": "The ASCII enum reader keeps the table's entry count it is passed (EBX) at EBP - 0x10"
+  },
+  {
+    "va": 4381028,
+    "bytes": "e857f6ffff",
+    "claim": "The ASCII enum reader first calls the separator skip at 0x0042cfc0"
+  },
+  {
+    "va": 4381033,
+    "bytes": "bb00010000",
+    "claim": "The ASCII enum reader passes the size EBX = 0x100 to the fill routine"
+  },
+  {
+    "va": 4381038,
+    "bytes": "8d85e8feffff",
+    "claim": "The ASCII enum reader passes its word buffer at EBP - 0x118 in EAX to the fill routine"
+  },
+  {
+    "va": 4381044,
+    "bytes": "31d2",
+    "claim": "The ASCII enum reader passes the fill value EDX = 0"
+  },
+  {
+    "va": 4381046,
+    "bytes": "e8156d1000",
+    "claim": "The ASCII enum reader calls the fill routine at 0x00534690, zeroing its 0x100-byte word buffer"
+  },
+  {
+    "va": 4381051,
+    "bytes": "31f6",
+    "claim": "The ASCII enum reader starts its table index (ESI) at 0"
+  },
+  {
+    "va": 4381064,
+    "bytes": "31c9",
+    "claim": "The ASCII enum reader starts its word length (ECX) at 0"
+  },
+  {
+    "va": 4381066,
+    "bytes": "e82140fdff",
+    "claim": "The ASCII enum reader calls 0x004019b0 to read one character into EBP - 0x18"
+  },
+  {
+    "va": 4381071,
+    "bytes": "31c0",
+    "claim": "The ASCII enum reader clears EAX"
+  },
+  {
+    "va": 4381073,
+    "bytes": "8a45e8",
+    "claim": "The ASCII enum reader loads the character it read into AL"
+  },
+  {
+    "va": 4381076,
+    "bytes": "e8a7f6ffff",
+    "claim": "The ASCII enum reader calls the delimiter test at 0x0042d040 on that character"
+  },
+  {
+    "va": 4381081,
+    "bytes": "85c0",
+    "claim": "The ASCII enum reader tests the delimiter test's result"
+  },
+  {
+    "va": 4381083,
+    "bytes": "7432",
+    "claim": "The ASCII enum reader jumps to add the character to the word at 0x0042d9cf when it is not a delimiter"
+  },
+  {
+    "va": 4381085,
+    "bytes": "85c9",
+    "claim": "The ASCII enum reader tests the word length at a delimiter"
+  },
+  {
+    "va": 4381087,
+    "bytes": "0f8e6a000000",
+    "claim": "The ASCII enum reader jumps to 0x0042da0f, which gives the entry count, when the word is empty"
+  },
+  {
+    "va": 4381093,
+    "bytes": "8b55ec",
+    "claim": "The ASCII enum reader loads the word table from EBP - 0x14"
+  },
+  {
+    "va": 4381096,
+    "bytes": "8d0cb500000000",
+    "claim": "The ASCII enum reader takes the table index times 4 into ECX"
+  },
+  {
+    "va": 4381103,
+    "bytes": "8b5df0",
+    "claim": "The ASCII enum reader loads the entry count from EBP - 0x10 into EBX"
+  },
+  {
+    "va": 4381106,
+    "bytes": "01d1",
+    "claim": "The ASCII enum reader points ECX at the table entry for the index"
+  },
+  {
+    "va": 4381108,
+    "bytes": "39de",
+    "claim": "The ASCII enum reader compares the index (ESI) with the entry count (EBX)"
+  },
+  {
+    "va": 4381110,
+    "bytes": "7d5a",
+    "claim": "The ASCII enum reader stops comparing at 0x0042da12 when the index reaches the entry count"
+  },
+  {
+    "va": 4381112,
+    "bytes": "8d85e8feffff",
+    "claim": "The ASCII enum reader passes its word buffer in EAX to the compare"
+  },
+  {
+    "va": 4381118,
+    "bytes": "8b11",
+    "claim": "The ASCII enum reader passes the entry's string address ([ECX]) in EDX to the compare"
+  },
+  {
+    "va": 4381120,
+    "bytes": "e8fb861000",
+    "claim": "The ASCII enum reader calls 0x005360c0, which jumps to the string compare at 0x00534980"
+  },
+  {
+    "va": 4381125,
+    "bytes": "85c0",
+    "claim": "The ASCII enum reader tests the compare result"
+  },
+  {
+    "va": 4381127,
+    "bytes": "7449",
+    "claim": "The ASCII enum reader stops at 0x0042da12 with this index when the compare returns 0"
+  },
+  {
+    "va": 4381129,
+    "bytes": "46",
+    "claim": "The ASCII enum reader moves to the next index"
+  },
+  {
+    "va": 4381130,
+    "bytes": "83c104",
+    "claim": "The ASCII enum reader moves to the next table entry"
+  },
+  {
+    "va": 4381133,
+    "bytes": "ebe5",
+    "claim": "The ASCII enum reader compares again at 0x0042d9b4"
+  },
+  {
+    "va": 4381135,
+    "bytes": "41",
+    "claim": "The ASCII enum reader counts a character that is not a delimiter"
+  },
+  {
+    "va": 4381136,
+    "bytes": "8a45e8",
+    "claim": "The ASCII enum reader loads that character into AL"
+  },
+  {
+    "va": 4381139,
+    "bytes": "888429e7feffff",
+    "claim": "The ASCII enum reader stores it in the word buffer at EBP - 0x118 + length - 1"
+  },
+  {
+    "va": 4381146,
+    "bytes": "81f900010000",
+    "claim": "The ASCII enum reader compares the word length with 0x100"
+  },
+  {
+    "va": 4381152,
+    "bytes": "770d",
+    "claim": "The ASCII enum reader jumps to its \"get next enum too long\" message when the length is above 0x100"
+  },
+  {
+    "va": 4381165,
+    "bytes": "eb9b",
+    "claim": "The ASCII enum reader reads the next character at 0x0042d98a"
+  },
+  {
+    "va": 4381199,
+    "bytes": "8b75f0",
+    "claim": "The ASCII enum reader sets the index (ESI) to the entry count for an empty word"
+  },
+  {
+    "va": 4381202,
+    "bytes": "3b75f0",
+    "claim": "The ASCII enum reader compares the index with the entry count"
+  },
+  {
+    "va": 4381205,
+    "bytes": "7d0a",
+    "claim": "The ASCII enum reader jumps to its \"Unrecognised Tag\" message at 0x0042da21 when no entry matched"
+  },
+  {
+    "va": 4381207,
+    "bytes": "89f0",
+    "claim": "The ASCII enum reader returns the index of the first matching entry in EAX"
+  },
+  {
+    "va": 4381214,
+    "bytes": "59",
+    "claim": "The ASCII enum reader restores ECX before its first return"
+  },
+  {
+    "va": 4381234,
+    "bytes": "8d85e8feffff",
+    "claim": "The ASCII enum reader points EAX at the word it read when no entry matched"
+  },
+  {
+    "va": 4381240,
+    "bytes": "50",
+    "claim": "The ASCII enum reader pushes that word"
+  },
+  {
+    "va": 4381241,
+    "bytes": "6820b95400",
+    "claim": "The ASCII enum reader pushes the message at 0x0054b920 with it"
+  },
+  {
+    "va": 4381246,
+    "bytes": "e8fdcbfdff",
+    "claim": "The ASCII enum reader calls 0x0040a640 with the message and the word"
+  },
+  {
+    "va": 4381254,
+    "bytes": "89f0",
+    "claim": "The ASCII enum reader then returns the index, which equals the entry count, in EAX"
+  },
+  {
+    "va": 4381261,
+    "bytes": "59",
+    "claim": "The ASCII enum reader restores ECX before its second return"
+  },
+  {
     "va": 4383487,
     "bytes": "b9f41a5900",
     "claim": "Tag table setup passes the table at 0x00591af4 in ECX for mode 1"
@@ -420,6 +830,21 @@
     "claim": "Table registration stores the table address (ECX) at 0x0073d72c + 16 * mode"
   },
   {
+    "va": 4384048,
+    "bytes": "53",
+    "claim": "Next-tag dispatcher saves EBX"
+  },
+  {
+    "va": 4384049,
+    "bytes": "51",
+    "claim": "Next-tag dispatcher saves ECX"
+  },
+  {
+    "va": 4384050,
+    "bytes": "56",
+    "claim": "Next-tag dispatcher saves ESI"
+  },
+  {
     "va": 4384053,
     "bytes": "8b00",
     "claim": "Next-tag dispatcher reads the reader's type dword at [EAX]"
@@ -450,6 +875,21 @@
     "claim": "Next-tag dispatcher calls the ASCII tag reader at 0x0042d0a0 for type 0 (and type 2), with EDX unchanged"
   },
   {
+    "va": 4384080,
+    "bytes": "5e",
+    "claim": "Next-tag dispatcher restores ESI before a return"
+  },
+  {
+    "va": 4384081,
+    "bytes": "59",
+    "claim": "Next-tag dispatcher restores ECX before a return"
+  },
+  {
+    "va": 4384082,
+    "bytes": "5b",
+    "claim": "Next-tag dispatcher restores EBX before a return"
+  },
+  {
     "va": 4384084,
     "bytes": "762c",
     "claim": "Next-tag dispatcher jumps to the call at 0x0042e584 when the type equals 1"
@@ -460,9 +900,39 @@
     "claim": "Next-tag dispatcher jumps to the call at 0x0042e545 when the type equals 2"
   },
   {
+    "va": 4384126,
+    "bytes": "5e",
+    "claim": "Next-tag dispatcher restores ESI before a return"
+  },
+  {
+    "va": 4384127,
+    "bytes": "59",
+    "claim": "Next-tag dispatcher restores ECX before a return"
+  },
+  {
+    "va": 4384128,
+    "bytes": "5b",
+    "claim": "Next-tag dispatcher restores EBX before a return"
+  },
+  {
     "va": 4384132,
     "bytes": "e8c7f4ffff",
     "claim": "Next-tag dispatcher calls 0x0042da50 for type 1"
+  },
+  {
+    "va": 4384141,
+    "bytes": "5e",
+    "claim": "Next-tag dispatcher restores ESI before a return"
+  },
+  {
+    "va": 4384142,
+    "bytes": "59",
+    "claim": "Next-tag dispatcher restores ECX before a return"
+  },
+  {
+    "va": 4384143,
+    "bytes": "5b",
+    "claim": "Next-tag dispatcher restores EBX before a return"
   },
   {
     "va": 4384255,
@@ -490,9 +960,54 @@
     "claim": "The integer reader restores EDX before its third return"
   },
   {
+    "va": 4384388,
+    "bytes": "51",
+    "claim": "The float reader at 0x0042e680 saves ECX"
+  },
+  {
     "va": 4384389,
     "bytes": "52",
     "claim": "The float reader at 0x0042e680 saves EDX"
+  },
+  {
+    "va": 4384397,
+    "bytes": "8b00",
+    "claim": "The float reader reads the reader's type dword at [EAX]"
+  },
+  {
+    "va": 4384402,
+    "bytes": "83f801",
+    "claim": "The float reader compares the type with 1"
+  },
+  {
+    "va": 4384405,
+    "bytes": "7319",
+    "claim": "The float reader jumps away from the ASCII call when the type is 1 or above"
+  },
+  {
+    "va": 4384407,
+    "bytes": "85c0",
+    "claim": "The float reader tests a type below 1 for zero"
+  },
+  {
+    "va": 4384409,
+    "bytes": "751c",
+    "claim": "The float reader jumps away from the ASCII call only when that type is not zero"
+  },
+  {
+    "va": 4384413,
+    "bytes": "e88eedffff",
+    "claim": "The float reader calls the ASCII float reader at 0x0042d430 for type 0"
+  },
+  {
+    "va": 4384418,
+    "bytes": "d95df0",
+    "claim": "The float reader stores the ASCII reader's value as a dword float (fstp) at EBP - 0x10"
+  },
+  {
+    "va": 4384421,
+    "bytes": "d945f0",
+    "claim": "The float reader returns that dword float (fld)"
   },
   {
     "va": 4384427,
@@ -500,14 +1015,119 @@
     "claim": "The float reader restores EDX before its first return"
   },
   {
+    "va": 4384428,
+    "bytes": "59",
+    "claim": "The float reader restores ECX before its first return"
+  },
+  {
     "va": 4384478,
     "bytes": "5a",
     "claim": "The float reader restores EDX before its second return"
   },
   {
+    "va": 4384479,
+    "bytes": "59",
+    "claim": "The float reader restores ECX before its second return"
+  },
+  {
     "va": 4384499,
     "bytes": "5a",
     "claim": "The float reader restores EDX before its third return"
+  },
+  {
+    "va": 4384500,
+    "bytes": "59",
+    "claim": "The float reader restores ECX before its third return"
+  },
+  {
+    "va": 4384800,
+    "bytes": "51",
+    "claim": "The enum reader at 0x0042e820 saves ECX"
+  },
+  {
+    "va": 4384801,
+    "bytes": "56",
+    "claim": "The enum reader saves ESI"
+  },
+  {
+    "va": 4384802,
+    "bytes": "89c1",
+    "claim": "The enum reader keeps the reader it is passed (EAX) in ECX"
+  },
+  {
+    "va": 4384804,
+    "bytes": "8b00",
+    "claim": "The enum reader reads the reader's type dword at [EAX]"
+  },
+  {
+    "va": 4384808,
+    "bytes": "83f801",
+    "claim": "The enum reader compares the type with 1"
+  },
+  {
+    "va": 4384811,
+    "bytes": "7312",
+    "claim": "The enum reader jumps away from the ASCII call when the type is 1 or above"
+  },
+  {
+    "va": 4384813,
+    "bytes": "85c0",
+    "claim": "The enum reader tests a type below 1 for zero"
+  },
+  {
+    "va": 4384815,
+    "bytes": "7515",
+    "claim": "The enum reader jumps away from the ASCII call only when that type is not zero"
+  },
+  {
+    "va": 4384817,
+    "bytes": "89c8",
+    "claim": "The enum reader passes the reader in EAX to the ASCII enum reader, with EDX and EBX as it was passed them"
+  },
+  {
+    "va": 4384819,
+    "bytes": "e818f1ffff",
+    "claim": "The enum reader calls the ASCII enum reader at 0x0042d950 for type 0"
+  },
+  {
+    "va": 4384824,
+    "bytes": "89c6",
+    "claim": "The enum reader keeps the ASCII enum reader's result in ESI"
+  },
+  {
+    "va": 4384826,
+    "bytes": "89f0",
+    "claim": "The enum reader returns that result in EAX"
+  },
+  {
+    "va": 4384828,
+    "bytes": "5e",
+    "claim": "The enum reader restores ESI before a return"
+  },
+  {
+    "va": 4384829,
+    "bytes": "59",
+    "claim": "The enum reader restores ECX before its first return"
+  },
+  {
+    "va": 4384873,
+    "bytes": "5e",
+    "claim": "The enum reader restores ESI before a return"
+  },
+  {
+    "va": 4384874,
+    "bytes": "59",
+    "claim": "The enum reader restores ECX before its second return"
+  },
+  {
+    "va": 4384887,
+    "bytes": "5e",
+    "claim": "The enum reader restores ESI before a return"
+  },
+  {
+    "va": 4384888,
+    "bytes": "59",
+    "claim": "The enum reader restores ECX before its third return"
   },
   {
     "va": 4384896,
@@ -766,6 +1386,11 @@
     "claim": "0x004f8f80 loads EAX from the dword at 0x008e3830 + 4 * EAX, its only instruction before ret"
   },
   {
+    "va": 5214087,
+    "bytes": "c3",
+    "claim": "0x004f8f80 returns after its one load"
+  },
+  {
     "va": 5214132,
     "bytes": "8b7508",
     "claim": "File-opening wrapper loads its stack argument into ESI"
@@ -824,6 +1449,16 @@
     "va": 5372258,
     "bytes": "a3b0735900",
     "claim": "Body loader keeps the database it created at 0x005973b0"
+  },
+  {
+    "va": 5372263,
+    "bytes": "31db",
+    "claim": "Body loader passes reader type EBX = 0 to the reader-opening wrapper"
+  },
+  {
+    "va": 5372276,
+    "bytes": "e83796fdff",
+    "claim": "Body loader calls the reader-opening wrapper at 0x004f8fb0 with that type"
   },
   {
     "va": 5372284,
@@ -1091,9 +1726,189 @@
     "claim": "MASS is selected when this jne, after cmp eax, 0xa8 at 0x0051fab9, does not jump: the tag ID equals 0xa8"
   },
   {
+    "va": 5372612,
+    "bytes": "8b15b4735900",
+    "claim": "MASS loads its pool count from 0x005973b4 into EDX"
+  },
+  {
+    "va": 5372618,
+    "bytes": "6bca1c",
+    "claim": "MASS multiplies the pool count (EDX) by the element size 0x1c into ECX"
+  },
+  {
+    "va": 5372621,
+    "bytes": "a1b8735900",
+    "claim": "MASS loads its pool base from 0x005973b8 into EAX"
+  },
+  {
+    "va": 5372626,
+    "bytes": "8d5a01",
+    "claim": "MASS takes the pool count plus one into EBX"
+  },
+  {
+    "va": 5372629,
+    "bytes": "01c1",
+    "claim": "MASS adds the pool base (EAX) to ECX, which then holds the element it fills"
+  },
+  {
+    "va": 5372631,
+    "bytes": "891db4735900",
+    "claim": "MASS stores the pool count plus one (EBX) at 0x005973b4"
+  },
+  {
+    "va": 5372637,
+    "bytes": "89c8",
+    "claim": "MASS passes the element (ECX) in EAX to the fill routine"
+  },
+  {
+    "va": 5372639,
+    "bytes": "31d2",
+    "claim": "MASS passes the fill value EDX = 0"
+  },
+  {
+    "va": 5372641,
+    "bytes": "bb1c000000",
+    "claim": "MASS passes the fill size EBX = 0x1c"
+  },
+  {
+    "va": 5372646,
+    "bytes": "e8a54b0100",
+    "claim": "MASS calls the fill routine at 0x00534690, zeroing the element's 0x1c bytes"
+  },
+  {
+    "va": 5372651,
+    "bytes": "bb08000000",
+    "claim": "MASS passes the table's entry count EBX = 8 to the enum reader"
+  },
+  {
+    "va": 5372656,
+    "bytes": "ba38315900",
+    "claim": "MASS passes the word table at 0x00593138 in EDX to the enum reader"
+  },
+  {
+    "va": 5372661,
+    "bytes": "8b45e8",
+    "claim": "MASS passes the reader kept at EBP - 0x18 in EAX to the enum reader"
+  },
+  {
     "va": 5372664,
     "bytes": "e823edf0ff",
     "claim": "MASS calls the enum reader at 0x0042e820 for its first value"
+  },
+  {
+    "va": 5372669,
+    "bytes": "8901",
+    "claim": "MASS stores the enum reader's result (EAX) at element (ECX) + 0x00"
+  },
+  {
+    "va": 5372671,
+    "bytes": "8b45e8",
+    "claim": "MASS passes the reader kept at EBP - 0x18 in EAX to the float reader"
+  },
+  {
+    "va": 5372674,
+    "bytes": "e879ebf0ff",
+    "claim": "MASS calls the float reader at 0x0042e680 for its first number"
+  },
+  {
+    "va": 5372679,
+    "bytes": "8b45e8",
+    "claim": "MASS passes the reader in EAX to its next float read"
+  },
+  {
+    "va": 5372682,
+    "bytes": "d95914",
+    "claim": "MASS stores its first number (fstp) at element (ECX) + 0x14"
+  },
+  {
+    "va": 5372685,
+    "bytes": "e86eebf0ff",
+    "claim": "MASS calls the float reader at 0x0042e680 for its second number"
+  },
+  {
+    "va": 5372690,
+    "bytes": "8b45e8",
+    "claim": "MASS passes the reader in EAX to its next float read"
+  },
+  {
+    "va": 5372693,
+    "bytes": "d95db4",
+    "claim": "MASS stores its second number (fstp) at EBP - 0x4c"
+  },
+  {
+    "va": 5372696,
+    "bytes": "e863ebf0ff",
+    "claim": "MASS calls the float reader at 0x0042e680 for its third number"
+  },
+  {
+    "va": 5372701,
+    "bytes": "8b45e8",
+    "claim": "MASS passes the reader in EAX to its next float read"
+  },
+  {
+    "va": 5372704,
+    "bytes": "d95dbc",
+    "claim": "MASS stores its third number (fstp) at EBP - 0x44"
+  },
+  {
+    "va": 5372707,
+    "bytes": "e858ebf0ff",
+    "claim": "MASS calls the float reader at 0x0042e680 for its fourth number"
+  },
+  {
+    "va": 5372712,
+    "bytes": "8b45b4",
+    "claim": "MASS loads its second number from EBP - 0x4c into EAX"
+  },
+  {
+    "va": 5372715,
+    "bytes": "894104",
+    "claim": "MASS stores its second number (EAX) at element (ECX) + 0x04"
+  },
+  {
+    "va": 5372718,
+    "bytes": "8b45bc",
+    "claim": "MASS loads its third number from EBP - 0x44 into EAX"
+  },
+  {
+    "va": 5372721,
+    "bytes": "d95db8",
+    "claim": "MASS stores its fourth number (fstp) at EBP - 0x48"
+  },
+  {
+    "va": 5372724,
+    "bytes": "894108",
+    "claim": "MASS stores its third number (EAX) at element (ECX) + 0x08"
+  },
+  {
+    "va": 5372727,
+    "bytes": "8b45b8",
+    "claim": "MASS loads its fourth number from EBP - 0x48 into EAX"
+  },
+  {
+    "va": 5372730,
+    "bytes": "89410c",
+    "claim": "MASS stores its fourth number (EAX) at element (ECX) + 0x0c"
+  },
+  {
+    "va": 5372733,
+    "bytes": "8b45e4",
+    "claim": "MASS loads the record kept at EBP - 0x1c into EAX"
+  },
+  {
+    "va": 5372736,
+    "bytes": "c7411000000000",
+    "claim": "MASS stores 0 at element (ECX) + 0x10"
+  },
+  {
+    "va": 5372743,
+    "bytes": "8b4020",
+    "claim": "MASS loads the record's (EAX) + 0x20, the head of its MASS list, into EAX"
+  },
+  {
+    "va": 5372746,
+    "bytes": "894118",
+    "claim": "MASS stores that old head (EAX) at element (ECX) + 0x18, so the element links to it"
   },
   {
     "va": 5372749,
@@ -1106,9 +1921,24 @@
     "claim": "MASS links the element it filled (ECX) at record (EAX) + 0x20"
   },
   {
+    "va": 5372755,
+    "bytes": "d94114",
+    "claim": "MASS loads its first number from element (ECX) + 0x14 (fld)"
+  },
+  {
+    "va": 5372758,
+    "bytes": "d84044",
+    "claim": "MASS adds record (EAX) + 0x44 to it (fadd)"
+  },
+  {
     "va": 5372761,
     "bytes": "d95844",
-    "claim": "MASS stores a sum (fstp) at record (EAX) + 0x44"
+    "claim": "MASS stores that sum (fstp) at record (EAX) + 0x44"
+  },
+  {
+    "va": 5372764,
+    "bytes": "e92dfeffff",
+    "claim": "MASS jumps back to read the next tag"
   },
   {
     "va": 5372769,
@@ -1116,14 +1946,559 @@
     "claim": "AEROFOIL is selected when this jg, reached from the jge after cmp eax, 3 at 0x0051f9a4, does not jump: the tag ID equals 3"
   },
   {
+    "va": 5372775,
+    "bytes": "b808000000",
+    "claim": "AEROFOIL passes EAX = 8 to 0x004f8f80 before allocating its element"
+  },
+  {
+    "va": 5372780,
+    "bytes": "ba7c000000",
+    "claim": "AEROFOIL passes the allocator the element size 0x7c in EDX"
+  },
+  {
+    "va": 5372785,
+    "bytes": "31db",
+    "claim": "AEROFOIL passes the allocator EBX = 0"
+  },
+  {
+    "va": 5372787,
+    "bytes": "e80894fdff",
+    "claim": "AEROFOIL calls 0x004f8f80, which loads EAX from the dword at 0x008e3830 + 4 * 8"
+  },
+  {
+    "va": 5372792,
+    "bytes": "e863bbeeff",
+    "claim": "AEROFOIL calls the allocator at 0x0040b6e0 with that EAX, which returns the 0x7c-byte element in EAX"
+  },
+  {
+    "va": 5372797,
+    "bytes": "bb7c000000",
+    "claim": "AEROFOIL passes the fill routine the size 0x7c in EBX"
+  },
+  {
+    "va": 5372802,
+    "bytes": "89c6",
+    "claim": "AEROFOIL keeps the element (EAX) in ESI"
+  },
+  {
+    "va": 5372804,
+    "bytes": "31d2",
+    "claim": "AEROFOIL passes the fill routine the value 0 in EDX"
+  },
+  {
+    "va": 5372806,
+    "bytes": "89c1",
+    "claim": "AEROFOIL also keeps the element (EAX) in ECX"
+  },
+  {
+    "va": 5372808,
+    "bytes": "e8034b0100",
+    "claim": "AEROFOIL calls the fill routine at 0x00534690 with the element in EAX, zeroing its 0x7c bytes"
+  },
+  {
+    "va": 5372813,
+    "bytes": "ba02000000",
+    "claim": "AEROFOIL passes EDX = 2 to the next-tag dispatcher before its :TYPE line"
+  },
+  {
+    "va": 5372818,
+    "bytes": "8b45e8",
+    "claim": "AEROFOIL passes the reader kept at EBP - 0x18 in EAX to the next-tag dispatcher before its :TYPE line"
+  },
+  {
+    "va": 5372821,
+    "bytes": "bb0e000000",
+    "claim": "AEROFOIL loads EBX = 0xe before the next-tag read, which keeps EBX: the entry count the enum reader gets"
+  },
+  {
     "va": 5372826,
     "bytes": "e891e9f0ff",
     "claim": "AEROFOIL calls the next-tag dispatcher at 0x0042e530 and does not compare the ID it returns"
   },
   {
+    "va": 5372831,
+    "bytes": "ba58315900",
+    "claim": "AEROFOIL passes the word table at 0x00593158 in EDX to the enum reader"
+  },
+  {
+    "va": 5372836,
+    "bytes": "8b45e8",
+    "claim": "AEROFOIL passes the reader kept at EBP - 0x18 in EAX to the enum reader"
+  },
+  {
     "va": 5372839,
     "bytes": "e874ecf0ff",
     "claim": "AEROFOIL calls the enum reader at 0x0042e820 after that tag"
+  },
+  {
+    "va": 5372844,
+    "bytes": "ba02000000",
+    "claim": "AEROFOIL passes EDX = 2 to the next-tag dispatcher before its first :POSITION line"
+  },
+  {
+    "va": 5372849,
+    "bytes": "8906",
+    "claim": "AEROFOIL stores the :TYPE word's table index (EAX, from the enum reader) at element (ESI) + 0x00"
+  },
+  {
+    "va": 5372851,
+    "bytes": "8b45e8",
+    "claim": "AEROFOIL passes the reader kept at EBP - 0x18 in EAX to the next-tag dispatcher before its first :POSITION line"
+  },
+  {
+    "va": 5372854,
+    "bytes": "e875e9f0ff",
+    "claim": "AEROFOIL calls the next-tag dispatcher at 0x0042e530 for its first :POSITION line and does not compare the ID it returns"
+  },
+  {
+    "va": 5372862,
+    "bytes": "e8bdeaf0ff",
+    "claim": "AEROFOIL reads its first :POSITION line's first number with the float reader at 0x0042e680"
+  },
+  {
+    "va": 5372870,
+    "bytes": "d95da4",
+    "claim": "AEROFOIL stores its first :POSITION line's first number (fstp) at EBP - 0x5c"
+  },
+  {
+    "va": 5372873,
+    "bytes": "e8b2eaf0ff",
+    "claim": "AEROFOIL reads its first :POSITION line's second number with the float reader at 0x0042e680"
+  },
+  {
+    "va": 5372881,
+    "bytes": "d95da8",
+    "claim": "AEROFOIL stores its first :POSITION line's second number (fstp) at EBP - 0x58"
+  },
+  {
+    "va": 5372884,
+    "bytes": "e8a7eaf0ff",
+    "claim": "AEROFOIL reads its first :POSITION line's third number with the float reader at 0x0042e680"
+  },
+  {
+    "va": 5372889,
+    "bytes": "8b45a4",
+    "claim": "AEROFOIL loads its first :POSITION line's first number from EBP - 0x5c into EAX"
+  },
+  {
+    "va": 5372892,
+    "bytes": "c7464400000000",
+    "claim": "AEROFOIL stores 0 at element (ESI) + 0x44 after its first :POSITION numbers"
+  },
+  {
+    "va": 5372899,
+    "bytes": "894638",
+    "claim": "AEROFOIL stores its first :POSITION line's first number (EAX) at element (ESI) + 0x38"
+  },
+  {
+    "va": 5372902,
+    "bytes": "8b45a8",
+    "claim": "AEROFOIL loads its first :POSITION line's second number from EBP - 0x58 into EAX"
+  },
+  {
+    "va": 5372905,
+    "bytes": "d95da8",
+    "claim": "AEROFOIL stores its first :POSITION line's third number (fstp) at EBP - 0x58"
+  },
+  {
+    "va": 5372908,
+    "bytes": "89463c",
+    "claim": "AEROFOIL stores its first :POSITION line's second number (EAX) at element (ESI) + 0x3c"
+  },
+  {
+    "va": 5372911,
+    "bytes": "8b45a8",
+    "claim": "AEROFOIL loads its first :POSITION line's third number from EBP - 0x58 into EAX"
+  },
+  {
+    "va": 5372914,
+    "bytes": "894640",
+    "claim": "AEROFOIL stores its first :POSITION line's third number (EAX) at element (ESI) + 0x40"
+  },
+  {
+    "va": 5372917,
+    "bytes": "8d7e18",
+    "claim": "AEROFOIL points EDI at element (ESI) + 0x18, the destination of the movsd run that follows"
+  },
+  {
+    "va": 5372920,
+    "bytes": "8d7638",
+    "claim": "AEROFOIL points ESI at element (ESI) + 0x38, the source of that movsd run"
+  },
+  {
+    "va": 5372923,
+    "bytes": "ba02000000",
+    "claim": "AEROFOIL passes EDX = 2 to the next-tag dispatcher before its second :POSITION line"
+  },
+  {
+    "va": 5372928,
+    "bytes": "8b45e8",
+    "claim": "AEROFOIL passes the reader kept at EBP - 0x18 in EAX to the next-tag dispatcher before its second :POSITION line"
+  },
+  {
+    "va": 5372931,
+    "bytes": "a5",
+    "claim": "AEROFOIL copies element + 0x38 to element + 0x18 (movsd 1 of 4, no rep)"
+  },
+  {
+    "va": 5372932,
+    "bytes": "a5",
+    "claim": "AEROFOIL copies element + 0x3c to element + 0x1c (movsd 2 of 4, no rep)"
+  },
+  {
+    "va": 5372933,
+    "bytes": "a5",
+    "claim": "AEROFOIL copies element + 0x40 to element + 0x20 (movsd 3 of 4, no rep)"
+  },
+  {
+    "va": 5372934,
+    "bytes": "a5",
+    "claim": "AEROFOIL copies element + 0x44 to element + 0x24 (movsd 4 of 4, no rep)"
+  },
+  {
+    "va": 5372935,
+    "bytes": "e824e9f0ff",
+    "claim": "AEROFOIL calls the next-tag dispatcher at 0x0042e530 for its second :POSITION line and does not compare the ID it returns"
+  },
+  {
+    "va": 5372943,
+    "bytes": "e86ceaf0ff",
+    "claim": "AEROFOIL reads its second :POSITION line's first number with the float reader at 0x0042e680"
+  },
+  {
+    "va": 5372951,
+    "bytes": "d95de0",
+    "claim": "AEROFOIL stores its second :POSITION line's first number (fstp) at EBP - 0x20"
+  },
+  {
+    "va": 5372954,
+    "bytes": "e861eaf0ff",
+    "claim": "AEROFOIL reads its second :POSITION line's second number with the float reader at 0x0042e680"
+  },
+  {
+    "va": 5372962,
+    "bytes": "d95dd8",
+    "claim": "AEROFOIL stores its second :POSITION line's second number (fstp) at EBP - 0x28"
+  },
+  {
+    "va": 5372965,
+    "bytes": "e856eaf0ff",
+    "claim": "AEROFOIL reads its second :POSITION line's third number with the float reader at 0x0042e680"
+  },
+  {
+    "va": 5372970,
+    "bytes": "8b45e0",
+    "claim": "AEROFOIL loads its second :POSITION line's first number from EBP - 0x20 into EAX"
+  },
+  {
+    "va": 5372973,
+    "bytes": "c7415400000000",
+    "claim": "AEROFOIL stores 0 at element (ECX) + 0x54 after its second :POSITION numbers"
+  },
+  {
+    "va": 5372980,
+    "bytes": "894148",
+    "claim": "AEROFOIL stores its second :POSITION line's first number (EAX) at element (ECX) + 0x48"
+  },
+  {
+    "va": 5372983,
+    "bytes": "8b45d8",
+    "claim": "AEROFOIL loads its second :POSITION line's second number from EBP - 0x28 into EAX"
+  },
+  {
+    "va": 5372986,
+    "bytes": "d95ddc",
+    "claim": "AEROFOIL stores its second :POSITION line's third number (fstp) at EBP - 0x24"
+  },
+  {
+    "va": 5372989,
+    "bytes": "89414c",
+    "claim": "AEROFOIL stores its second :POSITION line's second number (EAX) at element (ECX) + 0x4c"
+  },
+  {
+    "va": 5372992,
+    "bytes": "8b45dc",
+    "claim": "AEROFOIL loads its second :POSITION line's third number from EBP - 0x24 into EAX"
+  },
+  {
+    "va": 5372995,
+    "bytes": "894150",
+    "claim": "AEROFOIL stores its second :POSITION line's third number (EAX) at element (ECX) + 0x50"
+  },
+  {
+    "va": 5372998,
+    "bytes": "8d7928",
+    "claim": "AEROFOIL points EDI at element (ECX) + 0x28, the destination of the movsd run that follows"
+  },
+  {
+    "va": 5373001,
+    "bytes": "8d7148",
+    "claim": "AEROFOIL points ESI at element (ECX) + 0x48, the source of that movsd run"
+  },
+  {
+    "va": 5373004,
+    "bytes": "ba02000000",
+    "claim": "AEROFOIL passes EDX = 2 to the next-tag dispatcher before its third :POSITION line"
+  },
+  {
+    "va": 5373009,
+    "bytes": "8b45e8",
+    "claim": "AEROFOIL passes the reader kept at EBP - 0x18 in EAX to the next-tag dispatcher before its third :POSITION line"
+  },
+  {
+    "va": 5373012,
+    "bytes": "a5",
+    "claim": "AEROFOIL copies element + 0x48 to element + 0x28 (movsd 1 of 4, no rep)"
+  },
+  {
+    "va": 5373013,
+    "bytes": "a5",
+    "claim": "AEROFOIL copies element + 0x4c to element + 0x2c (movsd 2 of 4, no rep)"
+  },
+  {
+    "va": 5373014,
+    "bytes": "a5",
+    "claim": "AEROFOIL copies element + 0x50 to element + 0x30 (movsd 3 of 4, no rep)"
+  },
+  {
+    "va": 5373015,
+    "bytes": "a5",
+    "claim": "AEROFOIL copies element + 0x54 to element + 0x34 (movsd 4 of 4, no rep)"
+  },
+  {
+    "va": 5373016,
+    "bytes": "e8d3e8f0ff",
+    "claim": "AEROFOIL calls the next-tag dispatcher at 0x0042e530 for its third :POSITION line and does not compare the ID it returns"
+  },
+  {
+    "va": 5373024,
+    "bytes": "e81beaf0ff",
+    "claim": "AEROFOIL reads its third :POSITION line's first number with the float reader at 0x0042e680"
+  },
+  {
+    "va": 5373032,
+    "bytes": "d95de0",
+    "claim": "AEROFOIL stores its third :POSITION line's first number (fstp) at EBP - 0x20"
+  },
+  {
+    "va": 5373035,
+    "bytes": "e810eaf0ff",
+    "claim": "AEROFOIL reads its third :POSITION line's second number with the float reader at 0x0042e680"
+  },
+  {
+    "va": 5373043,
+    "bytes": "d95dd8",
+    "claim": "AEROFOIL stores its third :POSITION line's second number (fstp) at EBP - 0x28"
+  },
+  {
+    "va": 5373046,
+    "bytes": "e805eaf0ff",
+    "claim": "AEROFOIL reads its third :POSITION line's third number with the float reader at 0x0042e680"
+  },
+  {
+    "va": 5373051,
+    "bytes": "8b45e0",
+    "claim": "AEROFOIL loads its third :POSITION line's first number from EBP - 0x20 into EAX"
+  },
+  {
+    "va": 5373054,
+    "bytes": "894158",
+    "claim": "AEROFOIL stores its third :POSITION line's first number (EAX) at element (ECX) + 0x58"
+  },
+  {
+    "va": 5373057,
+    "bytes": "8b45d8",
+    "claim": "AEROFOIL loads its third :POSITION line's second number from EBP - 0x28 into EAX"
+  },
+  {
+    "va": 5373060,
+    "bytes": "d95ddc",
+    "claim": "AEROFOIL stores its third :POSITION line's third number (fstp) at EBP - 0x24"
+  },
+  {
+    "va": 5373063,
+    "bytes": "89415c",
+    "claim": "AEROFOIL stores its third :POSITION line's second number (EAX) at element (ECX) + 0x5c"
+  },
+  {
+    "va": 5373066,
+    "bytes": "8b45dc",
+    "claim": "AEROFOIL loads its third :POSITION line's third number from EBP - 0x24 into EAX"
+  },
+  {
+    "va": 5373069,
+    "bytes": "ba02000000",
+    "claim": "AEROFOIL passes EDX = 2 to the next-tag dispatcher before its fourth :POSITION line"
+  },
+  {
+    "va": 5373074,
+    "bytes": "894160",
+    "claim": "AEROFOIL stores its third :POSITION line's third number (EAX) at element (ECX) + 0x60"
+  },
+  {
+    "va": 5373077,
+    "bytes": "8b45e8",
+    "claim": "AEROFOIL passes the reader kept at EBP - 0x18 in EAX to the next-tag dispatcher before its fourth :POSITION line"
+  },
+  {
+    "va": 5373080,
+    "bytes": "c7416400000000",
+    "claim": "AEROFOIL stores 0 at element (ECX) + 0x64 after its third :POSITION numbers"
+  },
+  {
+    "va": 5373087,
+    "bytes": "e88ce8f0ff",
+    "claim": "AEROFOIL calls the next-tag dispatcher at 0x0042e530 for its fourth :POSITION line and does not compare the ID it returns"
+  },
+  {
+    "va": 5373095,
+    "bytes": "e8d4e9f0ff",
+    "claim": "AEROFOIL reads its fourth :POSITION line's first number with the float reader at 0x0042e680"
+  },
+  {
+    "va": 5373103,
+    "bytes": "d95de0",
+    "claim": "AEROFOIL stores its fourth :POSITION line's first number (fstp) at EBP - 0x20"
+  },
+  {
+    "va": 5373106,
+    "bytes": "e8c9e9f0ff",
+    "claim": "AEROFOIL reads its fourth :POSITION line's second number with the float reader at 0x0042e680"
+  },
+  {
+    "va": 5373114,
+    "bytes": "d95dd8",
+    "claim": "AEROFOIL stores its fourth :POSITION line's second number (fstp) at EBP - 0x28"
+  },
+  {
+    "va": 5373117,
+    "bytes": "e8bee9f0ff",
+    "claim": "AEROFOIL reads its fourth :POSITION line's third number with the float reader at 0x0042e680"
+  },
+  {
+    "va": 5373122,
+    "bytes": "d95ddc",
+    "claim": "AEROFOIL stores its fourth :POSITION line's third number (fstp) at EBP - 0x24"
+  },
+  {
+    "va": 5373125,
+    "bytes": "8b45e0",
+    "claim": "AEROFOIL loads its fourth :POSITION line's first number from EBP - 0x20 into EAX"
+  },
+  {
+    "va": 5373128,
+    "bytes": "c7417400000000",
+    "claim": "AEROFOIL stores 0 at element (ECX) + 0x74 after its fourth :POSITION numbers"
+  },
+  {
+    "va": 5373135,
+    "bytes": "894168",
+    "claim": "AEROFOIL stores its fourth :POSITION line's first number (EAX) at element (ECX) + 0x68"
+  },
+  {
+    "va": 5373138,
+    "bytes": "8b45d8",
+    "claim": "AEROFOIL loads its fourth :POSITION line's second number from EBP - 0x28 into EAX"
+  },
+  {
+    "va": 5373144,
+    "bytes": "89416c",
+    "claim": "AEROFOIL stores its fourth :POSITION line's second number (EAX) at element (ECX) + 0x6c"
+  },
+  {
+    "va": 5373147,
+    "bytes": "8b45dc",
+    "claim": "AEROFOIL loads its fourth :POSITION line's third number from EBP - 0x24 into EAX"
+  },
+  {
+    "va": 5373153,
+    "bytes": "894170",
+    "claim": "AEROFOIL stores its fourth :POSITION line's third number (EAX) at element (ECX) + 0x70"
+  },
+  {
+    "va": 5373174,
+    "bytes": "8d5594",
+    "claim": "AEROFOIL points EDX at a stack vector for the call of 0x0042b690 at 0x0051fd08"
+  },
+  {
+    "va": 5373186,
+    "bytes": "8d4594",
+    "claim": "AEROFOIL points EAX at a stack vector for the call of 0x0042b690 at 0x0051fd08"
+  },
+  {
+    "va": 5373192,
+    "bytes": "e883b9f0ff",
+    "claim": "AEROFOIL calls 0x0042b690 with EAX and EDX at the same stack vector"
+  },
+  {
+    "va": 5373224,
+    "bytes": "8d5584",
+    "claim": "AEROFOIL points EDX at a stack vector for the call of 0x0042b690 at 0x0051fd3a"
+  },
+  {
+    "va": 5373236,
+    "bytes": "8d4584",
+    "claim": "AEROFOIL points EAX at a stack vector for the call of 0x0042b690 at 0x0051fd3a"
+  },
+  {
+    "va": 5373242,
+    "bytes": "e851b9f0ff",
+    "claim": "AEROFOIL calls 0x0042b690 with EAX and EDX at the same stack vector"
+  },
+  {
+    "va": 5373250,
+    "bytes": "8d4108",
+    "claim": "AEROFOIL passes EAX = element (ECX) + 8 to 0x0042b950"
+  },
+  {
+    "va": 5373253,
+    "bytes": "e806bcf0ff",
+    "claim": "AEROFOIL calls 0x0042b950, which writes [EAX] to [EAX + 0xc]: element + 0x08 to + 0x14"
+  },
+  {
+    "va": 5373302,
+    "bytes": "e8b5baf0ff",
+    "claim": "AEROFOIL calls 0x0042b830, which writes no memory and returns in ST0"
+  },
+  {
+    "va": 5373354,
+    "bytes": "e881baf0ff",
+    "claim": "AEROFOIL calls 0x0042b830, which writes no memory and returns in ST0"
+  },
+  {
+    "va": 5373377,
+    "bytes": "d90514175800",
+    "claim": "AEROFOIL uses the float32 at 0x00581714 while computing element + 0x04"
+  },
+  {
+    "va": 5373440,
+    "bytes": "d80d14175800",
+    "claim": "AEROFOIL uses the float32 at 0x00581714 while computing element + 0x04"
+  },
+  {
+    "va": 5373448,
+    "bytes": "d95904",
+    "claim": "AEROFOIL stores a computed value (fstp ST0) at element (ECX) + 0x04"
+  },
+  {
+    "va": 5373454,
+    "bytes": "8b45e4",
+    "claim": "AEROFOIL loads the record kept at EBP - 0x1c into EAX before linking"
+  },
+  {
+    "va": 5373457,
+    "bytes": "d95904",
+    "claim": "AEROFOIL stores a computed value (fstp ST0) at element (ECX) + 0x04 again, after multiplying by the first"
+  },
+  {
+    "va": 5373460,
+    "bytes": "8b4024",
+    "claim": "AEROFOIL loads the record's old list head from record (EAX) + 0x24 into EAX"
+  },
+  {
+    "va": 5373463,
+    "bytes": "894178",
+    "claim": "AEROFOIL stores that old head (EAX) at element (ECX) + 0x78, so the element links to it"
   },
   {
     "va": 5373466,
@@ -1134,6 +2509,11 @@
     "va": 5373469,
     "bytes": "894824",
     "claim": "AEROFOIL links the element it filled (ECX) at record (EAX) + 0x24"
+  },
+  {
+    "va": 5373472,
+    "bytes": "e969fbffff",
+    "claim": "AEROFOIL jumps back to the tag loop at 0x0051f98e"
   },
   {
     "va": 5373477,
@@ -1179,6 +2559,196 @@
     "va": 5373524,
     "bytes": "0f8f88000000",
     "claim": "COLLISION_SPHERE is selected when this jg, reached from the jge after cmp eax, 0x61 at 0x0051fe25, does not jump: the tag ID equals 0x61"
+  },
+  {
+    "va": 5373530,
+    "bytes": "8b0dbc735900",
+    "claim": "COLLISION_SPHERE loads its pool count from 0x005973bc into ECX"
+  },
+  {
+    "va": 5373536,
+    "bytes": "6bf118",
+    "claim": "COLLISION_SPHERE multiplies the pool count (ECX) by the element size 0x18 into ESI"
+  },
+  {
+    "va": 5373539,
+    "bytes": "a1c0735900",
+    "claim": "COLLISION_SPHERE loads its pool base from 0x005973c0 into EAX"
+  },
+  {
+    "va": 5373544,
+    "bytes": "31d2",
+    "claim": "COLLISION_SPHERE passes the fill value EDX = 0"
+  },
+  {
+    "va": 5373546,
+    "bytes": "8d5901",
+    "claim": "COLLISION_SPHERE takes the pool count plus one into EBX"
+  },
+  {
+    "va": 5373549,
+    "bytes": "01c6",
+    "claim": "COLLISION_SPHERE adds the pool base (EAX) to ESI, which then holds the element it fills"
+  },
+  {
+    "va": 5373551,
+    "bytes": "891dbc735900",
+    "claim": "COLLISION_SPHERE stores the pool count plus one (EBX) at 0x005973bc"
+  },
+  {
+    "va": 5373557,
+    "bytes": "89f0",
+    "claim": "COLLISION_SPHERE passes the element (ESI) in EAX to the fill routine"
+  },
+  {
+    "va": 5373559,
+    "bytes": "bb18000000",
+    "claim": "COLLISION_SPHERE passes the fill size EBX = 0x18"
+  },
+  {
+    "va": 5373564,
+    "bytes": "e80f480100",
+    "claim": "COLLISION_SPHERE calls the fill routine at 0x00534690, zeroing the element's 0x18 bytes"
+  },
+  {
+    "va": 5373569,
+    "bytes": "8b45e8",
+    "claim": "COLLISION_SPHERE passes the reader kept at EBP - 0x18 in EAX to the float reader"
+  },
+  {
+    "va": 5373572,
+    "bytes": "e8f7e7f0ff",
+    "claim": "COLLISION_SPHERE calls the float reader at 0x0042e680 for its first number"
+  },
+  {
+    "va": 5373577,
+    "bytes": "8b45e8",
+    "claim": "COLLISION_SPHERE passes the reader in EAX to its next float read"
+  },
+  {
+    "va": 5373580,
+    "bytes": "d95da4",
+    "claim": "COLLISION_SPHERE stores its first number (fstp) at EBP - 0x5c"
+  },
+  {
+    "va": 5373583,
+    "bytes": "e8ece7f0ff",
+    "claim": "COLLISION_SPHERE calls the float reader at 0x0042e680 for its second number"
+  },
+  {
+    "va": 5373588,
+    "bytes": "8b45e8",
+    "claim": "COLLISION_SPHERE passes the reader in EAX to its next float read"
+  },
+  {
+    "va": 5373591,
+    "bytes": "d95da8",
+    "claim": "COLLISION_SPHERE stores its second number (fstp) at EBP - 0x58"
+  },
+  {
+    "va": 5373594,
+    "bytes": "e8e1e7f0ff",
+    "claim": "COLLISION_SPHERE calls the float reader at 0x0042e680 for its third number"
+  },
+  {
+    "va": 5373599,
+    "bytes": "8b45a4",
+    "claim": "COLLISION_SPHERE loads its first number from EBP - 0x5c into EAX"
+  },
+  {
+    "va": 5373602,
+    "bytes": "8906",
+    "claim": "COLLISION_SPHERE stores its first number (EAX) at element (ESI) + 0x00"
+  },
+  {
+    "va": 5373604,
+    "bytes": "8b45a8",
+    "claim": "COLLISION_SPHERE loads its second number from EBP - 0x58 into EAX, before the third overwrites that slot"
+  },
+  {
+    "va": 5373607,
+    "bytes": "d95da8",
+    "claim": "COLLISION_SPHERE stores its third number (fstp) at EBP - 0x58, the slot its second number was in"
+  },
+  {
+    "va": 5373610,
+    "bytes": "894604",
+    "claim": "COLLISION_SPHERE stores its second number (EAX) at element (ESI) + 0x04"
+  },
+  {
+    "va": 5373613,
+    "bytes": "8b45a8",
+    "claim": "COLLISION_SPHERE loads its third number from EBP - 0x58 into EAX"
+  },
+  {
+    "va": 5373616,
+    "bytes": "894608",
+    "claim": "COLLISION_SPHERE stores its third number (EAX) at element (ESI) + 0x08"
+  },
+  {
+    "va": 5373619,
+    "bytes": "8b45e8",
+    "claim": "COLLISION_SPHERE passes the reader kept at EBP - 0x18 in EAX to the float reader"
+  },
+  {
+    "va": 5373622,
+    "bytes": "c7460c00000000",
+    "claim": "COLLISION_SPHERE stores 0 at element (ESI) + 0x0c"
+  },
+  {
+    "va": 5373629,
+    "bytes": "e8bee7f0ff",
+    "claim": "COLLISION_SPHERE calls the float reader at 0x0042e680 for its fourth number"
+  },
+  {
+    "va": 5373634,
+    "bytes": "8b45e4",
+    "claim": "COLLISION_SPHERE loads the record kept at EBP - 0x1c into EAX"
+  },
+  {
+    "va": 5373637,
+    "bytes": "d95e10",
+    "claim": "COLLISION_SPHERE stores its fourth number (fstp) at element (ESI) + 0x10"
+  },
+  {
+    "va": 5373640,
+    "bytes": "8b4028",
+    "claim": "COLLISION_SPHERE loads the record's (EAX) + 0x28, the head of its COLLISION_SPHERE list, into EAX"
+  },
+  {
+    "va": 5373643,
+    "bytes": "85c0",
+    "claim": "COLLISION_SPHERE tests the list head"
+  },
+  {
+    "va": 5373645,
+    "bytes": "0f8445010000",
+    "claim": "COLLISION_SPHERE jumps to 0x00520018 when the record's + 0x28 list is empty"
+  },
+  {
+    "va": 5373651,
+    "bytes": "8b7814",
+    "claim": "COLLISION_SPHERE loads the list element's (EAX) + 0x14, its next element, into EDI"
+  },
+  {
+    "va": 5373654,
+    "bytes": "85ff",
+    "claim": "COLLISION_SPHERE tests that next element"
+  },
+  {
+    "va": 5373656,
+    "bytes": "0f842b010000",
+    "claim": "COLLISION_SPHERE jumps to 0x00520009 when EAX is the list's last element"
+  },
+  {
+    "va": 5373662,
+    "bytes": "89f8",
+    "claim": "COLLISION_SPHERE moves EAX to the next element"
+  },
+  {
+    "va": 5373664,
+    "bytes": "ebf1",
+    "claim": "COLLISION_SPHERE repeats from 0x0051fed3"
   },
   {
     "va": 5373666,
@@ -1391,6 +2961,21 @@
     "claim": "Body tag dispatch compares the tag ID in EAX with -0xb, the ID that ends the file"
   },
   {
+    "va": 5373961,
+    "bytes": "897014",
+    "claim": "COLLISION_SPHERE stores the element it filled (ESI) at the last element (EAX) + 0x14, appending it at the list's tail"
+  },
+  {
+    "va": 5373964,
+    "bytes": "c7461400000000",
+    "claim": "COLLISION_SPHERE stores 0 at the appended element (ESI) + 0x14"
+  },
+  {
+    "va": 5373971,
+    "bytes": "e976f9ffff",
+    "claim": "COLLISION_SPHERE jumps back to read the next tag after appending"
+  },
+  {
     "va": 5373976,
     "bytes": "8b45e4",
     "claim": "COLLISION_SPHERE loads the record kept at EBP - 0x1c into EAX when the record's + 0x28 list is empty"
@@ -1399,6 +2984,16 @@
     "va": 5373979,
     "bytes": "897028",
     "claim": "COLLISION_SPHERE links the element it filled (ESI) at record (EAX) + 0x28 when that list is empty"
+  },
+  {
+    "va": 5373982,
+    "bytes": "c7461400000000",
+    "claim": "COLLISION_SPHERE stores 0 at the element (ESI) + 0x14 after linking it at record + 0x28"
+  },
+  {
+    "va": 5373989,
+    "bytes": "e964f9ffff",
+    "claim": "COLLISION_SPHERE jumps back to read the next tag after linking the first element"
   },
   {
     "va": 5374099,
@@ -1441,9 +3036,19 @@
     "claim": "Body copy skips its + 0x24 list copy when record + 0x24 is not 0"
   },
   {
+    "va": 5374122,
+    "bytes": "8b45ec",
+    "claim": "Body copy loads the parent kept at EBP - 0x14 into EAX for its + 0x24 list copy"
+  },
+  {
     "va": 5374125,
     "bytes": "8b7024",
     "claim": "Body copy loads the parent's + 0x24 into ESI"
+  },
+  {
+    "va": 5374128,
+    "bytes": "85f6",
+    "claim": "Body copy tests the parent's + 0x24 (ESI)"
   },
   {
     "va": 5374130,
@@ -1451,9 +3056,394 @@
     "claim": "Body copy skips its + 0x24 list copy when the parent's + 0x24 is 0"
   },
   {
+    "va": 5374136,
+    "bytes": "31ff",
+    "claim": "Body copy sets EDI = 0 before its + 0x24 list copy loop"
+  },
+  {
+    "va": 5374138,
+    "bytes": "b808000000",
+    "claim": "Body copy passes EAX = 8 to 0x004f8f80 for each element of the parent's + 0x24 list"
+  },
+  {
+    "va": 5374143,
+    "bytes": "ba7c000000",
+    "claim": "Body copy passes the allocator the size 0x7c in EDX"
+  },
+  {
+    "va": 5374148,
+    "bytes": "89fb",
+    "claim": "Body copy passes the allocator EBX = EDI (0)"
+  },
+  {
+    "va": 5374150,
+    "bytes": "e8b58efdff",
+    "claim": "Body copy calls 0x004f8f80"
+  },
+  {
+    "va": 5374155,
+    "bytes": "e810b6eeff",
+    "claim": "Body copy calls the allocator at 0x0040b6e0, which returns a 0x7c-byte element in EAX"
+  },
+  {
+    "va": 5374160,
+    "bytes": "bb7c000000",
+    "claim": "Body copy passes the fill routine the size 0x7c in EBX"
+  },
+  {
+    "va": 5374165,
+    "bytes": "89fa",
+    "claim": "Body copy passes the fill routine the value EDI (0) in EDX"
+  },
+  {
+    "va": 5374167,
+    "bytes": "89c1",
+    "claim": "Body copy keeps the new element (EAX) in ECX"
+  },
+  {
+    "va": 5374169,
+    "bytes": "e8b2450100",
+    "claim": "Body copy calls the fill routine at 0x00534690 with the new element in EAX"
+  },
+  {
+    "va": 5374174,
+    "bytes": "8b06",
+    "claim": "Body copy loads parent element (ESI) + 0x00 into EAX"
+  },
+  {
+    "va": 5374176,
+    "bytes": "8901",
+    "claim": "Body copy stores it (EAX) at new element (ECX) + 0x00"
+  },
+  {
+    "va": 5374178,
+    "bytes": "d94638",
+    "claim": "Body copy loads the float32 at parent element (ESI) + 0x38 (fld)"
+  },
+  {
+    "va": 5374181,
+    "bytes": "8b45e8",
+    "claim": "Body copy loads the record kept at EBP - 0x18 into EAX"
+  },
+  {
+    "va": 5374184,
+    "bytes": "d95938",
+    "claim": "Body copy stores it (fstp) at new element (ECX) + 0x38"
+  },
+  {
+    "va": 5374187,
+    "bytes": "8b563c",
+    "claim": "Body copy loads parent element (ESI) + 0x3c into EDX"
+  },
+  {
+    "va": 5374190,
+    "bytes": "89513c",
+    "claim": "Body copy stores it (EDX) at new element (ECX) + 0x3c"
+  },
+  {
+    "va": 5374193,
+    "bytes": "8b5640",
+    "claim": "Body copy loads parent element (ESI) + 0x40 into EDX"
+  },
+  {
+    "va": 5374196,
+    "bytes": "895140",
+    "claim": "Body copy stores it (EDX) at new element (ECX) + 0x40"
+  },
+  {
+    "va": 5374199,
+    "bytes": "8b5644",
+    "claim": "Body copy loads parent element (ESI) + 0x44 into EDX"
+  },
+  {
+    "va": 5374202,
+    "bytes": "895144",
+    "claim": "Body copy stores it (EDX) at new element (ECX) + 0x44"
+  },
+  {
+    "va": 5374205,
+    "bytes": "8b5638",
+    "claim": "Body copy loads parent element (ESI) + 0x38 into EDX"
+  },
+  {
+    "va": 5374208,
+    "bytes": "895118",
+    "claim": "Body copy stores it (EDX) at new element (ECX) + 0x18"
+  },
+  {
+    "va": 5374211,
+    "bytes": "8b563c",
+    "claim": "Body copy loads parent element (ESI) + 0x3c into EDX"
+  },
+  {
+    "va": 5374214,
+    "bytes": "89511c",
+    "claim": "Body copy stores it (EDX) at new element (ECX) + 0x1c"
+  },
+  {
+    "va": 5374217,
+    "bytes": "8b5640",
+    "claim": "Body copy loads parent element (ESI) + 0x40 into EDX"
+  },
+  {
+    "va": 5374220,
+    "bytes": "895120",
+    "claim": "Body copy stores it (EDX) at new element (ECX) + 0x20"
+  },
+  {
+    "va": 5374223,
+    "bytes": "8b5644",
+    "claim": "Body copy loads parent element (ESI) + 0x44 into EDX"
+  },
+  {
+    "va": 5374226,
+    "bytes": "895124",
+    "claim": "Body copy stores it (EDX) at new element (ECX) + 0x24"
+  },
+  {
+    "va": 5374229,
+    "bytes": "8b5648",
+    "claim": "Body copy loads parent element (ESI) + 0x48 into EDX"
+  },
+  {
+    "va": 5374232,
+    "bytes": "895148",
+    "claim": "Body copy stores it (EDX) at new element (ECX) + 0x48"
+  },
+  {
+    "va": 5374235,
+    "bytes": "8b564c",
+    "claim": "Body copy loads parent element (ESI) + 0x4c into EDX"
+  },
+  {
+    "va": 5374238,
+    "bytes": "89514c",
+    "claim": "Body copy stores it (EDX) at new element (ECX) + 0x4c"
+  },
+  {
+    "va": 5374241,
+    "bytes": "8b5650",
+    "claim": "Body copy loads parent element (ESI) + 0x50 into EDX"
+  },
+  {
+    "va": 5374244,
+    "bytes": "895150",
+    "claim": "Body copy stores it (EDX) at new element (ECX) + 0x50"
+  },
+  {
+    "va": 5374247,
+    "bytes": "8b5654",
+    "claim": "Body copy loads parent element (ESI) + 0x54 into EDX"
+  },
+  {
+    "va": 5374250,
+    "bytes": "895154",
+    "claim": "Body copy stores it (EDX) at new element (ECX) + 0x54"
+  },
+  {
+    "va": 5374253,
+    "bytes": "8b5648",
+    "claim": "Body copy loads parent element (ESI) + 0x48 into EDX"
+  },
+  {
+    "va": 5374256,
+    "bytes": "895128",
+    "claim": "Body copy stores it (EDX) at new element (ECX) + 0x28"
+  },
+  {
+    "va": 5374259,
+    "bytes": "8b564c",
+    "claim": "Body copy loads parent element (ESI) + 0x4c into EDX"
+  },
+  {
+    "va": 5374262,
+    "bytes": "89512c",
+    "claim": "Body copy stores it (EDX) at new element (ECX) + 0x2c"
+  },
+  {
+    "va": 5374265,
+    "bytes": "8b5650",
+    "claim": "Body copy loads parent element (ESI) + 0x50 into EDX"
+  },
+  {
+    "va": 5374268,
+    "bytes": "895130",
+    "claim": "Body copy stores it (EDX) at new element (ECX) + 0x30"
+  },
+  {
+    "va": 5374271,
+    "bytes": "8b5654",
+    "claim": "Body copy loads parent element (ESI) + 0x54 into EDX"
+  },
+  {
+    "va": 5374274,
+    "bytes": "895134",
+    "claim": "Body copy stores it (EDX) at new element (ECX) + 0x34"
+  },
+  {
+    "va": 5374277,
+    "bytes": "8b5668",
+    "claim": "Body copy loads parent element (ESI) + 0x68 into EDX"
+  },
+  {
+    "va": 5374280,
+    "bytes": "895168",
+    "claim": "Body copy stores it (EDX) at new element (ECX) + 0x68"
+  },
+  {
+    "va": 5374283,
+    "bytes": "8b566c",
+    "claim": "Body copy loads parent element (ESI) + 0x6c into EDX"
+  },
+  {
+    "va": 5374286,
+    "bytes": "89516c",
+    "claim": "Body copy stores it (EDX) at new element (ECX) + 0x6c"
+  },
+  {
+    "va": 5374289,
+    "bytes": "8b5670",
+    "claim": "Body copy loads parent element (ESI) + 0x70 into EDX"
+  },
+  {
+    "va": 5374292,
+    "bytes": "895170",
+    "claim": "Body copy stores it (EDX) at new element (ECX) + 0x70"
+  },
+  {
+    "va": 5374295,
+    "bytes": "8b5674",
+    "claim": "Body copy loads parent element (ESI) + 0x74 into EDX"
+  },
+  {
+    "va": 5374298,
+    "bytes": "895174",
+    "claim": "Body copy stores it (EDX) at new element (ECX) + 0x74"
+  },
+  {
+    "va": 5374301,
+    "bytes": "8b5658",
+    "claim": "Body copy loads parent element (ESI) + 0x58 into EDX"
+  },
+  {
+    "va": 5374304,
+    "bytes": "895158",
+    "claim": "Body copy stores it (EDX) at new element (ECX) + 0x58"
+  },
+  {
+    "va": 5374307,
+    "bytes": "8b565c",
+    "claim": "Body copy loads parent element (ESI) + 0x5c into EDX"
+  },
+  {
+    "va": 5374310,
+    "bytes": "89515c",
+    "claim": "Body copy stores it (EDX) at new element (ECX) + 0x5c"
+  },
+  {
+    "va": 5374313,
+    "bytes": "8b5660",
+    "claim": "Body copy loads parent element (ESI) + 0x60 into EDX"
+  },
+  {
+    "va": 5374316,
+    "bytes": "895160",
+    "claim": "Body copy stores it (EDX) at new element (ECX) + 0x60"
+  },
+  {
+    "va": 5374319,
+    "bytes": "8b5664",
+    "claim": "Body copy loads parent element (ESI) + 0x64 into EDX"
+  },
+  {
+    "va": 5374322,
+    "bytes": "895164",
+    "claim": "Body copy stores it (EDX) at new element (ECX) + 0x64"
+  },
+  {
+    "va": 5374325,
+    "bytes": "8b5608",
+    "claim": "Body copy loads parent element (ESI) + 0x08 into EDX"
+  },
+  {
+    "va": 5374328,
+    "bytes": "895108",
+    "claim": "Body copy stores it (EDX) at new element (ECX) + 0x08"
+  },
+  {
+    "va": 5374331,
+    "bytes": "8b560c",
+    "claim": "Body copy loads parent element (ESI) + 0x0c into EDX"
+  },
+  {
+    "va": 5374334,
+    "bytes": "89510c",
+    "claim": "Body copy stores it (EDX) at new element (ECX) + 0x0c"
+  },
+  {
+    "va": 5374337,
+    "bytes": "8b5610",
+    "claim": "Body copy loads parent element (ESI) + 0x10 into EDX"
+  },
+  {
+    "va": 5374340,
+    "bytes": "895110",
+    "claim": "Body copy stores it (EDX) at new element (ECX) + 0x10"
+  },
+  {
+    "va": 5374343,
+    "bytes": "8b5614",
+    "claim": "Body copy loads parent element (ESI) + 0x14 into EDX"
+  },
+  {
+    "va": 5374346,
+    "bytes": "895114",
+    "claim": "Body copy stores it (EDX) at new element (ECX) + 0x14"
+  },
+  {
+    "va": 5374349,
+    "bytes": "8b5604",
+    "claim": "Body copy loads parent element (ESI) + 0x04 into EDX"
+  },
+  {
+    "va": 5374352,
+    "bytes": "895104",
+    "claim": "Body copy stores it (EDX) at new element (ECX) + 0x04"
+  },
+  {
+    "va": 5374355,
+    "bytes": "8b4024",
+    "claim": "Body copy loads the record's old + 0x24 head (record in EAX) into EAX"
+  },
+  {
+    "va": 5374358,
+    "bytes": "894178",
+    "claim": "Body copy stores that old head (EAX) at new element (ECX) + 0x78"
+  },
+  {
+    "va": 5374361,
+    "bytes": "8b45e8",
+    "claim": "Body copy reloads the record kept at EBP - 0x18 into EAX"
+  },
+  {
     "va": 5374364,
     "bytes": "894824",
     "claim": "Body copy links each element it allocated at record (EAX) + 0x24"
+  },
+  {
+    "va": 5374367,
+    "bytes": "8b7678",
+    "claim": "Body copy moves ESI to the parent element's next element at + 0x78"
+  },
+  {
+    "va": 5374370,
+    "bytes": "85f6",
+    "claim": "Body copy tests that next element (ESI)"
+  },
+  {
+    "va": 5374372,
+    "bytes": "0f8510ffffff",
+    "claim": "Body copy repeats its + 0x24 list copy at 0x005200ba while that next element is not 0"
   },
   {
     "va": 5374378,
@@ -4441,6 +6431,16 @@
     "claim": "Tyre lookup returns the first matching record's payload (EBX)"
   },
   {
+    "va": 5457552,
+    "bytes": "51",
+    "claim": "The fill routine at 0x00534690 saves ECX"
+  },
+  {
+    "va": 5457574,
+    "bytes": "59",
+    "claim": "The fill routine restores ECX before its return"
+  },
+  {
     "va": 5458311,
     "bytes": "3c41",
     "claim": "String compare tests the first string's character (AL) against 0x41 'A'"
@@ -4481,9 +6481,146 @@
     "claim": "String compare returns the first character minus the second"
   },
   {
+    "va": 5464256,
+    "bytes": "e9bbe8ffff",
+    "claim": "0x005360c0 jumps to the string compare at 0x00534980, which ignores case"
+  },
+  {
+    "va": 5552416,
+    "bytes": "46494c455f4153433a20556e7265636f676e697365642054616720257300",
+    "claim": "Data: the ASCII enum reader's message for a word no table entry matches is \"FILE_ASC: Unrecognised Tag %s\"",
+    "kind": "data"
+  },
+  {
     "va": 5552944,
     "bytes": "646174615c61736369695c25732e64617400",
     "claim": "Data: the reader type 0 format string is \"data\\ascii\\%s.dat\"",
+    "kind": "data"
+  },
+  {
+    "va": 5577000,
+    "bytes": "494e56414c494400",
+    "claim": "Data: MASS word table entry 0 (0x00593138 + 4 * 0) points to the string \"INVALID\"",
+    "kind": "data"
+  },
+  {
+    "va": 5577168,
+    "bytes": "42414c4c41535400",
+    "claim": "Data: MASS word table entry 1 (0x00593138 + 4 * 1) points to the string \"BALLAST\"",
+    "kind": "data"
+  },
+  {
+    "va": 5577176,
+    "bytes": "424f4459574f524b00",
+    "claim": "Data: MASS word table entry 2 (0x00593138 + 4 * 2) points to the string \"BODYWORK\"",
+    "kind": "data"
+  },
+  {
+    "va": 5577188,
+    "bytes": "44524956455200",
+    "claim": "Data: MASS word table entry 3 (0x00593138 + 4 * 3) points to the string \"DRIVER\"",
+    "kind": "data"
+  },
+  {
+    "va": 5577196,
+    "bytes": "454e47494e4500",
+    "claim": "Data: MASS word table entry 4 (0x00593138 + 4 * 4) points to the string \"ENGINE\"",
+    "kind": "data"
+  },
+  {
+    "va": 5577204,
+    "bytes": "4655454c00",
+    "claim": "Data: MASS word table entry 5 (0x00593138 + 4 * 5) points to the string \"FUEL\"",
+    "kind": "data"
+  },
+  {
+    "va": 5577212,
+    "bytes": "5452414e534d495353494f4e00",
+    "claim": "Data: MASS word table entry 6 (0x00593138 + 4 * 6) points to the string \"TRANSMISSION\"",
+    "kind": "data"
+  },
+  {
+    "va": 5577228,
+    "bytes": "574845454c00",
+    "claim": "Data: MASS word table entry 7 (0x00593138 + 4 * 7) points to the string \"WHEEL\"",
+    "kind": "data"
+  },
+  {
+    "va": 5577236,
+    "bytes": "46524f4e545f53504f494c455200",
+    "claim": "Data: AEROFOIL word table entry 1 (0x00593158 + 4 * 1) points to the string \"FRONT_SPOILER\"",
+    "kind": "data"
+  },
+  {
+    "va": 5577252,
+    "bytes": "46524f4e545f4752494c4c00",
+    "claim": "Data: AEROFOIL word table entry 2 (0x00593158 + 4 * 2) points to the string \"FRONT_GRILL\"",
+    "kind": "data"
+  },
+  {
+    "va": 5577264,
+    "bytes": "424f4e4e455400",
+    "claim": "Data: AEROFOIL word table entry 3 (0x00593158 + 4 * 3) points to the string \"BONNET\"",
+    "kind": "data"
+  },
+  {
+    "va": 5577272,
+    "bytes": "46524f4e545f53435245454e00",
+    "claim": "Data: AEROFOIL word table entry 4 (0x00593158 + 4 * 4) points to the string \"FRONT_SCREEN\"",
+    "kind": "data"
+  },
+  {
+    "va": 5577288,
+    "bytes": "524f4f4600",
+    "claim": "Data: AEROFOIL word table entry 5 (0x00593158 + 4 * 5) points to the string \"ROOF\"",
+    "kind": "data"
+  },
+  {
+    "va": 5577296,
+    "bytes": "524541525f53435245454e00",
+    "claim": "Data: AEROFOIL word table entry 6 (0x00593158 + 4 * 6) points to the string \"REAR_SCREEN\"",
+    "kind": "data"
+  },
+  {
+    "va": 5577308,
+    "bytes": "424f4f545f53504f494c455200",
+    "claim": "Data: AEROFOIL word table entry 7 (0x00593158 + 4 * 7) points to the string \"BOOT_SPOILER\"",
+    "kind": "data"
+  },
+  {
+    "va": 5577324,
+    "bytes": "524541525f53504f494c455200",
+    "claim": "Data: AEROFOIL word table entry 8 (0x00593158 + 4 * 8) points to the string \"REAR_SPOILER\"",
+    "kind": "data"
+  },
+  {
+    "va": 5577340,
+    "bytes": "4241434b00",
+    "claim": "Data: AEROFOIL word table entry 9 (0x00593158 + 4 * 9) points to the string \"BACK\"",
+    "kind": "data"
+  },
+  {
+    "va": 5577348,
+    "bytes": "464c4f4f525f50414e00",
+    "claim": "Data: AEROFOIL word table entry 10 (0x00593158 + 4 * 10) points to the string \"FLOOR_PAN\"",
+    "kind": "data"
+  },
+  {
+    "va": 5577360,
+    "bytes": "47524f554e445f4546464543545f53504f494c455200",
+    "claim": "Data: AEROFOIL word table entry 11 (0x00593158 + 4 * 11) points to the string \"GROUND_EFFECT_SPOILER\"",
+    "kind": "data"
+  },
+  {
+    "va": 5577384,
+    "bytes": "4c4546545f5349444500",
+    "claim": "Data: AEROFOIL word table entry 12 (0x00593158 + 4 * 12) points to the string \"LEFT_SIDE\"",
+    "kind": "data"
+  },
+  {
+    "va": 5577396,
+    "bytes": "52494748545f5349444500",
+    "claim": "Data: AEROFOIL word table entry 13 (0x00593158 + 4 * 13) points to the string \"RIGHT_SIDE\"",
     "kind": "data"
   },
   {
@@ -4502,6 +6639,12 @@
     "va": 5773040,
     "bytes": "44425f424f44593a20756e6b6e6f776e20646174612066696c652074616720256400",
     "claim": "Data: the body loader's default branch message is \"DB_BODY: unknown data file tag %d\"",
+    "kind": "data"
+  },
+  {
+    "va": 5773076,
+    "bytes": "0000003f",
+    "claim": "Data: the float32 at 0x00581714 the AEROFOIL handler uses is 0x3f000000 (0.5)",
     "kind": "data"
   },
   {
@@ -4550,6 +6693,18 @@
     "va": 5774516,
     "bytes": "636172735c656e676461746100",
     "claim": "Data: the engine loader's file name is \"cars\\engdata\"",
+    "kind": "data"
+  },
+  {
+    "va": 5845304,
+    "bytes": "28195500d0195500d8195500e4195500ec195500f4195500fc1955000c1a5500",
+    "claim": "Data: the MASS word table at 0x00593138 holds 8 string addresses: 0x00551928, 0x005519d0, 0x005519d8, 0x005519e4, 0x005519ec, 0x005519f4, 0x005519fc and 0x00551a0c",
+    "kind": "data"
+  },
+  {
+    "va": 5845336,
+    "bytes": "28195500141a5500241a5500301a5500381a5500481a5500501a55005c1a55006c1a55007c1a5500841a5500901a5500a81a5500b41a5500",
+    "claim": "Data: the AEROFOIL word table at 0x00593158 holds 14 string addresses: 0x00551928, 0x00551a14, 0x00551a24, 0x00551a30, 0x00551a38, 0x00551a48, 0x00551a50, 0x00551a5c, 0x00551a6c, 0x00551a7c, 0x00551a84, 0x00551a90, 0x00551aa8 and 0x00551ab4",
     "kind": "data"
   },
   {

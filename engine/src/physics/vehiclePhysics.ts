@@ -372,6 +372,13 @@ const tractionReserve = 0.85;
 const stabilityYawDamping = 4;
 /** Stability aid: bound on its yaw moment, as a share of weight times half-track (what selective braking can make). */
 const stabilityMomentShare = 0.3;
+/**
+ * Steepest ground a body probe rests on: the up component of the triangle's normal (cos 45°). A steeper ground triangle
+ * is the face of a kerb or step (DTOWN1R's 0.15 m step at (10.5, −261.9) has normal (−0.82, 0.57, 0)). The wheels climb
+ * it, as they cast down from their mounts onto the top surface; a body probe touching the face would take the whole
+ * step as a near-horizontal impact (13.9 kN·s at 0.001 m of penetration) and roll the car.
+ */
+const bodyProbeMinGroundUp = Math.SQRT1_2;
 /** Typical authored OFFROAD/ROAD magic-grip ratio, used when a tyre leaves its off-road grip unset (0). */
 const defaultOffroadGripRatio = 0.88;
 /** Absolute tread-speed margin (m/s) the traction aid permits so launches and hill starts keep full drive force. */
@@ -1080,7 +1087,7 @@ export class VehiclePhysics implements CollisionBody {
     const scratch = this.scratch;
     const mount = addInto(scratch.c, pose.origin, transformDirection(pose.rotation, wheel.mount, scratch.c));
     const probe = subInto(scratch.d, mount, scaleInto(scratch.d, pose.up, runtime.length + wheel.radius));
-    const hit = this.track.queryGroundInto(probe[0], probe[1], probe[2], scratch.ground);
+    const hit = this.track.queryGroundBelowInto(probe[0], mount[1], probe[2], scratch.ground);
     const normal = hit.normal;
     const offset = subInto(scratch.e, mount, probe);
     const planeDistance = (mount[1] - hit.height) * normal[1]
@@ -1347,7 +1354,7 @@ export class VehiclePhysics implements CollisionBody {
       this.bodyPointToWorld(probe, candidate);
       const ground = this.track.queryGroundInto(candidate[0], candidate[1], candidate[2], this.scratch.ground);
       const penetration = (ground.height - candidate[1]) * ground.normal[1];
-      if (ground.hit && penetration > deepest) {
+      if (ground.hit && ground.normal[1] >= bodyProbeMinGroundUp && penetration > deepest) {
         deepest = penetration;
         copyInto(normal, ground.normal);
         copyInto(point, candidate);

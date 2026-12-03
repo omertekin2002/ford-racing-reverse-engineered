@@ -4,7 +4,7 @@ import { parseCameraDatabase, type RacingLine, type RaceDefinition } from "../sr
 import { quatFromAxisAngle, transformPoint, type Vec3 } from "../src/math/mat4";
 import {
   AiDriver, catchupPower, sampleRacingLine,
-  type CarControlOutput, type CarTelemetryView, type GameDataDifficulty,
+  type AiObstacle, type CarControlOutput, type CarTelemetryView, type GameDataDifficulty,
 } from "../src/game/aiDriver";
 import { QuickRaceSelector, RaceManager, type RaceObservation } from "../src/game/raceManager";
 import { CameraController, cameraPresetFromDefinition, type CameraView } from "../src/game/cameraController";
@@ -65,6 +65,33 @@ test("AI brakes in advance of a tight corner and accounts for grip and track sca
   assert.ok(normal.throttle > 0 && normal.brake === 0);
   assert.ok(precaution.brake > 0 && precaution.throttle === 0);
   assert.ok(slippery.brake > precaution.brake);
+});
+
+test("AI follows the authored racing line across the road at once, and caps only how fast it moves off it", () => {
+  // A wide straight whose authored racing line sits 6 m right of the centerline.
+  const line = circuit(5000, 5000, 30);
+  const swung = { ...line, points: line.points.map(point => ({ ...point, offset: 6 })) };
+  const driver = new AiDriver(swung, { difficulty });
+  const laneOffset = () => (driver as unknown as { laneOffset: number }).laneOffset;
+  driver.update(0.1, { car: baseCar, track: baseTrack });
+  approximate(laneOffset(), 6, 1e-9);
+  // Pulling out to pass a car on that line still moves the lane off it at no more than 1.5 m/s.
+  const leader = { u: 25 / line.length, lateralOffset: 6, speed: 10 };
+  for (let step = 1; step <= 5; step++) {
+    driver.update(0.1, { car: baseCar, track: { ...baseTrack, lateralOffset: 6 }, obstacles: [leader] });
+    approximate(Math.abs(laneOffset() - 6), 0.15 * step, 1e-9);
+  }
+});
+
+test("AI plans braking points and corner speeds from the car's measured limits, never above its defaults", () => {
+  const line = circuit(180);
+  const frame = { car: { ...baseCar, speed: 36 }, track: baseTrack };
+  const typical = new AiDriver(line, { difficulty }).update(0.25, frame);
+  const strong = new AiDriver(line, { difficulty, carLimits: { braking: 20, cornering: 25 } }).update(0.25, frame);
+  const weak = new AiDriver(line, { difficulty, carLimits: { braking: 5.6, cornering: 7.5 } }).update(0.25, frame);
+  assert.deepEqual(strong, typical);
+  assert.ok(typical.throttle > 0 && typical.brake === 0, JSON.stringify(typical));
+  assert.ok(weak.brake > 0 && weak.throttle === 0, JSON.stringify(weak));
 });
 
 test("AI picks a free passing lane and brakes when clearance is unavailable", () => {
@@ -145,6 +172,81 @@ test("AI eases its steering gain off above 38 m/s", () => {
   assert.ok(at20 < 0 && at38 < 0 && at76 < 0);
   approximate(at38 / at20, 1, 0.05);
   approximate(at76 / at38, 0.5, 0.05);
+});
+
+// Issue #163: over a crest the car is lighter by v² · crest / g of its weight, so a corner on a crest allows less speed.
+test("AI plans a corner on a crest slower than the same corner on the flat", () => {
+  const line = circuit(300);
+  const spacing = line.length / line.points.length;
+  // A bump at point 2 (47 m ahead) with 0.01/m of convex curvature: the second difference is 2h / spacing².
+  const crested = line.points.map((_, i) => i === 2 ? 0.01 * spacing * spacing / 2 : 0);
+  const frame = { car: { ...baseCar, speed: 40 }, track: baseTrack };
+  const flat = new AiDriver(line, { difficulty, lineHeights: line.points.map(() => 0) }).update(0.5, frame);
+  const crest = new AiDriver(line, { difficulty, lineHeights: crested }).update(0.5, frame);
+  // On the flat the 300 m corner allows about 51 m/s; over the crest about 29 m/s, braking from 47 m out.
+  assert.ok(flat.throttle > 0.3 && flat.brake === 0, `expected throttle on the flat, got ${JSON.stringify(flat)}`);
+  assert.ok(crest.brake > 0.2 && crest.throttle === 0, `expected braking for the crest, got ${JSON.stringify(crest)}`);
+  // The crest speed cap must hold through the approach and while crossing the crest sample, not vanish at point 2.
+  const atU = (u: number, heights: readonly number[]) => {
+    const sample = sampleRacingLine(line, u);
+    return new AiDriver(line, { difficulty, lineHeights: heights }).update(0.5, {
+      car: { ...baseCar, position: sample.position, forward: sample.forward, speed: 40 },
+      track: { u, lateralOffset: 0 },
+    });
+  };
+  const count = line.points.length;
+  const approaching = atU(1.99 / count, crested);
+  const onCrest = atU(2 / count, crested);
+  const crossing = atU(2.05 / count, crested);
+  const crossingFlat = atU(2.05 / count, line.points.map(() => 0));
+  assert.ok(crossingFlat.throttle > 0.3 && crossingFlat.brake === 0, `expected throttle on flat crossing, got ${JSON.stringify(crossingFlat)}`);
+  for (const [label, out] of [["approaching", approaching], ["on crest", onCrest], ["crossing", crossing]] as const) {
+    assert.ok(out.brake > 0.5 && out.throttle === 0, `expected braking while ${label}, got ${JSON.stringify(out)}`);
+  }
+  // Level ground at any height, or heights that do not match the line's points, change nothing.
+  assert.deepEqual(new AiDriver(line, { difficulty, lineHeights: line.points.map(() => -45) }).update(0.5, frame), flat);
+  assert.deepEqual(new AiDriver(line, { difficulty, lineHeights: [0, 1, 2] }).update(0.5, frame), flat);
+  assert.deepEqual(new AiDriver(line, { difficulty }).update(0.5, frame), flat);
+});
+
+// Issue #163: the AI steers its direction of travel, not its nose, at the target; the counter-steer stays on top.
+test("AI pursues with its direction of travel: a car crabbing outward steers less toward that direction", () => {
+  const line = circuit(5000);
+  const slip = 0.05;
+  const speed = 40;
+  const steer = (velocity?: Vec3) => new AiDriver(line, { difficulty }).update(0.5, {
+    car: { ...baseCar, speed, velocity }, track: baseTrack,
+  }).steer;
+  const straight = steer();
+  const crabbing = steer([speed * Math.sin(slip), 0, speed * Math.cos(slip)]);
+  // Steering per radian of slip: 2.5 of counter-steer, less the pursuit gain (1.6 × 38 / 40) on the course error.
+  const smoothing = -Math.expm1(-10 * 0.5);
+  approximate(crabbing - straight, smoothing * (2.5 - 1.6 * 38 / speed) * slip, 2e-3);
+});
+
+// Issue #163: drifting outward past the lane limit at racing speed, the AI steers back toward the centre; holding its
+// line, moving back in, or at a speed where heading pursuit still has its full gain, it does not.
+test("AI steers back toward the centre while it drifts outward past its lane limit at speed", () => {
+  const line = circuit(5000);
+  // 16 m road: half-width 8, lane limit 8 − 1 (half car) − 1 (edge margin) = 6.
+  const run = (from: number, to: number, speed = 40, obstacles: AiObstacle[] = []) => {
+    const driver = new AiDriver(line, { difficulty });
+    const car = { ...baseCar, speed };
+    driver.update(0.1, { car: { ...car, position: [from, 0, 0] }, track: { u: 0, lateralOffset: from }, obstacles });
+    return driver.update(0.1, { car: { ...car, position: [to, 0, 0] }, track: { u: 0, lateralOffset: to }, obstacles });
+  };
+  const outward = run(6.3, 6.5), inward = run(6.7, 6.5), holding = run(6.5, 6.5);
+  // Positive offsets are toward +x; facing +z, steering toward the centre is negative. Outward at 2 m/s, 0.5 s ahead:
+  // 6.5 + 1 − 6 = 1.5 m past the limit, 0.45 of lock before smoothing.
+  assert.ok(outward.steer < inward.steer - 0.2, `expected edge steering, got ${outward.steer} vs ${inward.steer}`);
+  approximate(holding.steer, inward.steer, 0.05);
+  // Well inside the lane limit, drifting outward changes nothing.
+  approximate(run(2.3, 2.5).steer, run(2.7, 2.5).steer, 0.05);
+  // At 20 m/s pursuit corrects the drift itself, and the guard stays out of it.
+  approximate(run(6.3, 6.5, 20).steer, run(6.7, 6.5, 20).steer, 0.05);
+  // With a car 30 m behind on the other side of the road, the lane is the passing logic's, and the guard stays out of it.
+  const behind = [{ u: 1 - 30 / line.length, lateralOffset: -4, speed: 40 }];
+  approximate(run(6.3, 6.5, 40, behind).steer, run(6.7, 6.5, 40, behind).steer, 0.05);
 });
 
 test("catchup power saturates behind and fades out ahead", () => {
