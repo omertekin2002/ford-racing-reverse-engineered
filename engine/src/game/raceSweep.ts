@@ -102,10 +102,25 @@ export interface SweepOptions {
   readonly mode?: RaceMode;
 }
 
+/**
+ * The contact that came at most `CONTACT_WINDOW_SECONDS` before a spin-out: a car-to-car impulse, a wall or ground impact
+ * (`lastImpactImpulse`), both, or none.
+ */
+export type SweepContact = "car" | "wall" | "both" | null;
+
 export interface SweepSpinOut {
   /** Race seconds after GO. */
   readonly time: number;
+  /** Whether any contact (`contact` is not null) preceded the spin-out. */
   readonly afterContact: boolean;
+  readonly contact: SweepContact;
+}
+
+/** Which kind of contact a spin-out at `time` followed, from the race time of each kind's last contact. */
+export function spinOutContact(time: number, lastCarContact: number, lastWallContact: number): SweepContact {
+  const car = time - lastCarContact <= CONTACT_WINDOW_SECONDS;
+  const wall = time - lastWallContact <= CONTACT_WINDOW_SECONDS;
+  return car && wall ? "both" : car ? "car" : wall ? "wall" : null;
 }
 
 export interface SweepCarResult {
@@ -132,7 +147,8 @@ interface SweepRacer extends RaceStepRacer {
   distance: number;
   spinOuts: SweepSpinOut[];
   spinning: boolean;
-  lastContact: number;
+  lastCarContact: number;
+  lastWallContact: number;
   wrongWaySeconds: number;
   reversingSeconds: number;
   flipResets: number;
@@ -201,7 +217,7 @@ export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: S
         difficulty, trackScales, mode, packSlot: lineup.length > 1 ? (index / (lineup.length - 1)) * 2 - 1 : 0,
         carLimits: measureAiCarLimits(config), lineHeights,
       }),
-      lastU: slot.track.u, distance: 0, spinOuts: [], spinning: false, lastContact: -Infinity,
+      lastU: slot.track.u, distance: 0, spinOuts: [], spinning: false, lastCarContact: -Infinity, lastWallContact: -Infinity,
       wrongWaySeconds: 0, reversingSeconds: 0, flipResets: 0, nan: false,
     };
   });
@@ -252,7 +268,8 @@ export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: S
       const r = racers[i]!;
       const state = r.physics.state;
       if (!finite(state.position) || !finite(state.linearVelocity) || !finite(state.angularVelocity)) r.nan = true;
-      if (state.lastImpactImpulse > CONTACT_IMPULSE || carImpulse[i]! > CONTACT_IMPULSE) r.lastContact = time;
+      if (state.lastImpactImpulse > CONTACT_IMPULSE) r.lastWallContact = time;
+      if (carImpulse[i]! > CONTACT_IMPULSE) r.lastCarContact = time;
       const progress = spatial.queryProgress(state.position[0], state.position[2]);
       r.distance += trackProgressDelta(r.lastU, progress.interpolant) * line.length;
       r.lastU = progress.interpolant;
@@ -263,7 +280,8 @@ export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: S
         if (slip < SPIN_END_ANGLE_RAD || speed < SPIN_END_SPEED_MPS) r.spinning = false;
       } else if (forward[i] && speed > SPIN_SPEED_MPS && slip > SPIN_ANGLE_RAD) {
         r.spinning = true;
-        r.spinOuts.push({ time: round(time), afterContact: time - r.lastContact <= CONTACT_WINDOW_SECONDS });
+        const contact = spinOutContact(time, r.lastCarContact, r.lastWallContact);
+        r.spinOuts.push({ time: round(time), afterContact: contact !== null, contact });
       }
       if (forward[i] && horizontalAngle(state.forward, progress.forward) > Math.PI / 2) r.wrongWaySeconds += dt;
     }
@@ -301,6 +319,7 @@ export interface SweepTotals {
   readonly pairsWithSpinOut: number;
   readonly spinOuts: number;
   readonly spinOutsAfterContact: number;
+  readonly spinOutsByContact: SweepContactCounts;
   readonly wrongWayPairs: number;
   readonly wrongWaySeconds: number;
   readonly reversingSeconds: number;
@@ -309,9 +328,34 @@ export interface SweepTotals {
   readonly distance: number;
 }
 
+/**
+ * Spin-outs by the contact that preceded them: `car` only, `wall` only, `both`, or `none`. `afterCar` (car or both) and
+ * `afterWall` (wall or both) count each kind whether or not the other came too.
+ */
+export interface SweepContactCounts {
+  readonly car: number;
+  readonly wall: number;
+  readonly both: number;
+  readonly none: number;
+  readonly afterCar: number;
+  readonly afterWall: number;
+}
+
+function countContacts(spinOuts: Iterable<SweepSpinOut>): SweepContactCounts {
+  let car = 0, wall = 0, both = 0, none = 0;
+  for (const spin of spinOuts) {
+    if (spin.contact === "car") car++;
+    else if (spin.contact === "wall") wall++;
+    else if (spin.contact === "both") both++;
+    else none++;
+  }
+  return { car, wall, both, none, afterCar: car + both, afterWall: wall + both };
+}
+
 export function summarizeSweep(results: readonly (SweepTrackResult | { readonly track: string; readonly error: string })[]): SweepTotals {
   let errors = 0, pairs = 0, tracksWithSpinOut = 0, pairsWithSpinOut = 0, spinOuts = 0, spinOutsAfterContact = 0;
   let wrongWayPairs = 0, wrongWaySeconds = 0, reversingSeconds = 0, flipResets = 0, nanPairs = 0, distance = 0;
+  const allSpinOuts: SweepSpinOut[] = [];
   for (const result of results) {
     if ("error" in result) {
       errors++;
@@ -323,6 +367,7 @@ export function summarizeSweep(results: readonly (SweepTrackResult | { readonly 
       if (car.spinOuts.length) pairsWithSpinOut++;
       spinOuts += car.spinOuts.length;
       spinOutsAfterContact += car.spinOuts.filter(spin => spin.afterContact).length;
+      allSpinOuts.push(...car.spinOuts);
       if (car.wrongWaySeconds > WRONG_WAY_PAIR_SECONDS) wrongWayPairs++;
       wrongWaySeconds += car.wrongWaySeconds;
       reversingSeconds += car.reversingSeconds;
@@ -333,7 +378,7 @@ export function summarizeSweep(results: readonly (SweepTrackResult | { readonly 
   }
   return {
     tracks: results.length, errors, pairs, tracksWithSpinOut, pairsWithSpinOut, spinOuts, spinOutsAfterContact,
-    wrongWayPairs, wrongWaySeconds: round(wrongWaySeconds, 2), reversingSeconds: round(reversingSeconds, 2), flipResets,
+    spinOutsByContact: countContacts(allSpinOuts), wrongWayPairs, wrongWaySeconds: round(wrongWaySeconds, 2), reversingSeconds: round(reversingSeconds, 2), flipResets,
     nanPairs, distance: round(distance, 1),
   };
 }
@@ -343,6 +388,7 @@ export interface SweepCarTotals {
   readonly pairs: number;
   readonly spinOuts: number;
   readonly spinOutsAfterContact: number;
+  readonly spinOutsByContact: SweepContactCounts;
   readonly flipResets: number;
   readonly wrongWayPairs: number;
   readonly nanPairs: number;
@@ -354,25 +400,33 @@ export function summarizeSweepCars(
   results: readonly (SweepTrackResult | { readonly track: string; readonly error: string })[],
 ): SweepCarTotals[] {
   const byCar = new Map<string, {
-    pairs: number; spinOuts: number; spinOutsAfterContact: number; flipResets: number; wrongWayPairs: number;
-    nanPairs: number; distance: number;
+    pairs: number; spinOuts: number; spinOutsAfterContact: number; contacts: SweepSpinOut[]; flipResets: number;
+    wrongWayPairs: number; nanPairs: number; distance: number;
   }>();
   for (const result of results) {
     if ("error" in result) continue;
     for (const car of result.cars) {
       let entry = byCar.get(car.car);
       if (!entry) {
-        entry = { pairs: 0, spinOuts: 0, spinOutsAfterContact: 0, flipResets: 0, wrongWayPairs: 0, nanPairs: 0, distance: 0 };
+        entry = {
+          pairs: 0, spinOuts: 0, spinOutsAfterContact: 0, contacts: [], flipResets: 0, wrongWayPairs: 0, nanPairs: 0,
+          distance: 0,
+        };
         byCar.set(car.car, entry);
       }
       entry.pairs++;
       entry.spinOuts += car.spinOuts.length;
       entry.spinOutsAfterContact += car.spinOuts.filter(spin => spin.afterContact).length;
+      entry.contacts.push(...car.spinOuts);
       entry.flipResets += car.flipResets;
       if (car.wrongWaySeconds > WRONG_WAY_PAIR_SECONDS) entry.wrongWayPairs++;
       if (car.nan) entry.nanPairs++;
       entry.distance += car.distance;
     }
   }
-  return [...byCar].map(([car, entry]) => ({ car, ...entry, distance: round(entry.distance, 1) }));
+  return [...byCar].map(([car, { contacts, ...entry }]) => ({
+    car, pairs: entry.pairs, spinOuts: entry.spinOuts, spinOutsAfterContact: entry.spinOutsAfterContact,
+    spinOutsByContact: countContacts(contacts), flipResets: entry.flipResets, wrongWayPairs: entry.wrongWayPairs,
+    nanPairs: entry.nanPairs, distance: round(entry.distance, 1),
+  }));
 }

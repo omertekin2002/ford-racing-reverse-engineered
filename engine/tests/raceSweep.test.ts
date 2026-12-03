@@ -7,8 +7,9 @@ import { resolveCarConfig } from "../src/formats/databases";
 import { measureAiCarLimits } from "../src/game/aiCarLimits";
 import { EMPTY_DRIVING, type RaceStepRacer } from "../src/game/raceStep";
 import {
-  installedSweepCars, installedSweepTracks, loadSweepTables, loadSweepTrack, runSoloSweepTrack, runSweepTrack,
-  stepMobileSweepRacer, summarizeSweep, summarizeSweepCars, SWEEP_DT, SWEEP_SECONDS, type SweepTrackResult,
+  CONTACT_WINDOW_SECONDS, installedSweepCars, installedSweepTracks, loadSweepTables, loadSweepTrack, runSoloSweepTrack,
+  runSweepTrack, spinOutContact, stepMobileSweepRacer, summarizeSweep, summarizeSweepCars, SWEEP_DT, SWEEP_SECONDS,
+  type SweepContact, type SweepTrackResult,
 } from "../src/game/raceSweep";
 import { TrackSpatial } from "../src/physics/trackSpatial";
 import { VehiclePhysics } from "../src/physics/vehiclePhysics";
@@ -115,21 +116,52 @@ test("measureAiCarLimits finds the weak-braking cars the AI used to overdrive, d
   assert.equal(measureAiCarLimits(config), measureAiCarLimits(config));
 });
 
-test("summarizeSweepCars totals each car over every track that raced", () => {
-  const spin = { time: 1, afterContact: false };
-  const car = (name: string, spins: number, distance: number, wrongWaySeconds = 0) => ({
-    car: name, distance, spinOuts: Array.from({ length: spins }, () => spin), wrongWaySeconds, reversingSeconds: 0,
-    flipResets: 0, nan: false,
-  });
+test("spinOutContact tells a car contact from a wall or ground impact within the 1.5 s window", () => {
+  assert.equal(CONTACT_WINDOW_SECONDS, 1.5);
+  assert.equal(spinOutContact(10, -Infinity, -Infinity), null);
+  assert.equal(spinOutContact(10, 9, -Infinity), "car");
+  assert.equal(spinOutContact(10, 8.5, 2), "car");
+  assert.equal(spinOutContact(10, 8.4, 9.9), "wall");
+  assert.equal(spinOutContact(10, 9.5, 10), "both");
+  assert.equal(spinOutContact(10, 8.4, 8.4), null);
+});
+
+const spinOut = (contact: SweepContact) => ({ time: 1, afterContact: contact !== null, contact });
+const sweepCar = (name: string, spinOuts: readonly SweepContact[], distance: number, wrongWaySeconds = 0) => ({
+  car: name, distance, spinOuts: spinOuts.map(spinOut), wrongWaySeconds, reversingSeconds: 0, flipResets: 0, nan: false,
+});
+
+test("summarizeSweepCars totals each car over every track that raced, with its spin-outs by contact", () => {
   const totals = summarizeSweepCars([
-    { track: "A", cars: [car("X", 1, 100), car("Y", 0, 50, 3)] },
+    { track: "A", cars: [sweepCar("X", ["car"], 100), sweepCar("Y", [], 50, 3)] },
     { track: "B", error: "failed" },
-    { track: "C", cars: [car("Y", 2, 25)] },
+    { track: "C", cars: [sweepCar("Y", ["both", null], 25)] },
   ]);
   assert.deepEqual(totals, [
-    { car: "X", pairs: 1, spinOuts: 1, spinOutsAfterContact: 0, flipResets: 0, wrongWayPairs: 0, nanPairs: 0, distance: 100 },
-    { car: "Y", pairs: 2, spinOuts: 2, spinOutsAfterContact: 0, flipResets: 0, wrongWayPairs: 1, nanPairs: 0, distance: 75 },
+    {
+      car: "X", pairs: 1, spinOuts: 1, spinOutsAfterContact: 1,
+      spinOutsByContact: { car: 1, wall: 0, both: 0, none: 0, afterCar: 1, afterWall: 0 },
+      flipResets: 0, wrongWayPairs: 0, nanPairs: 0, distance: 100,
+    },
+    {
+      car: "Y", pairs: 2, spinOuts: 2, spinOutsAfterContact: 1,
+      spinOutsByContact: { car: 0, wall: 0, both: 1, none: 1, afterCar: 1, afterWall: 1 },
+      flipResets: 0, wrongWayPairs: 1, nanPairs: 0, distance: 75,
+    },
   ]);
+});
+
+test("summarizeSweep counts spin-outs by the contact that preceded them", () => {
+  const totals = summarizeSweep([
+    { track: "A", cars: [sweepCar("X", ["car", "wall", null], 100), sweepCar("Y", ["both"], 50)] },
+    { track: "B", error: "failed" },
+    { track: "C", cars: [sweepCar("X", ["car"], 10)] },
+  ]);
+  assert.equal(totals.spinOuts, 5);
+  assert.equal(totals.spinOutsAfterContact, 4);
+  assert.deepEqual(totals.spinOutsByContact, { car: 2, wall: 1, both: 1, none: 1, afterCar: 3, afterWall: 2 });
+  const { car, wall, both, none } = totals.spinOutsByContact;
+  assert.equal(car + wall + both + none, totals.spinOuts);
 });
 
 test("sweep flipResets counts both physics 1 s rollover auto-rights and AI 2 s resets", {
