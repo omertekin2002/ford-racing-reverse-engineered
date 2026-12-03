@@ -2312,6 +2312,7 @@ export class FordRacing3App {
       const difficulty = this.assets.tables.game.difficulty[setup.difficulty];
       const trackScales = resolveTrackDifficultyScales(trackRecord?.difficulty[setup.difficulty]);
       const automatic = setup.transmission === "AUTO";
+      const lineHeights = spatial.lineHeights();
 
       const racers: RacerSlot[] = lineupCfgs.map((cfg, index) => {
         const gridSlot = race.grid[index]!;
@@ -2335,6 +2336,7 @@ export class FordRacing3App {
             packSlot,
             mode: setup.mode,
             carLimits: measureAiCarLimits(cfg),
+            lineHeights,
           }),
           model: models[index]!,
           lastGear: physics.state.gear,
@@ -2543,6 +2545,7 @@ export class FordRacing3App {
           trackScales: resolveTrackDifficultyScales(this.assets.tables.tracks.get(active.trackId.toLowerCase())?.difficulty[active.setup.difficulty]),
           mode: active.setup.mode,
           carLimits: measureAiCarLimits(r.config),
+          lineHeights: active.spatial.lineHeights(),
         }));
         const referenceGap = aiReferenceGap(active.setup,
           ((standing?.progress ?? 0) - playerProgressTotal) * racingLine.length);

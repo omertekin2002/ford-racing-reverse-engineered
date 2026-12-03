@@ -62,6 +62,11 @@ export interface AiDriverOptions {
    * if every car could stop at 8 m/s² and corner at 9 m/s².
    */
   readonly carLimits?: { readonly braking: number; readonly cornering: number };
+  /**
+   * The ground height under each racing-line point (`TrackSpatial.lineHeights`). With it the AI plans corner speeds
+   * with the grip a car has left over a crest; without it every point counts as flat.
+   */
+  readonly lineHeights?: readonly number[];
 }
 
 /** Forward track progress (m/s) above which a slow AI car counts as advancing rather than stalled. */
@@ -97,6 +102,17 @@ const laneEdgeMargin = 1;
 const steerGainFadeSpeed = 38;
 /** Extra counter-steer (full lock per radian) per radian of slip, on top of what heading pursuit already gives. */
 const slideCounterSteer = 2.5;
+/**
+ * Edge guard (issue #163): while the car moves outward, steering (full lock per metre) toward the road's centre for
+ * every metre its lateral offset, projected `edgePreviewSeconds` ahead at its current outward rate, lies past the lane
+ * limit. Heading pursuit at racing speed corrects a few metres of drift too gently: its lookahead grows with speed and its
+ * gain falls above `steerGainFadeSpeed`. So the guard fades in from `edgeGuardFromSpeed` to `steerGainFadeSpeed`: below
+ * that, pursuit has the gain to bring the car back, and a car shoved wide by traffic at low speed (or racing a line whose
+ * authored width leaves no lane, as on ICECR) is not yanked back into the cars beside it.
+ */
+const edgeSteerPerMetre = 0.3;
+const edgePreviewSeconds = 0.5;
+const edgeGuardFromSpeed = 25;
 /** Slip angle (rad) at which the AI starts lifting off the throttle, and the further slip over which it lifts fully. */
 const slideLiftStart = 0.1;
 const slideLiftRange = 0.2;
@@ -120,6 +136,8 @@ export function validateCircuit(line: RacingLine): void {
 interface LineSample {
   readonly position: Vec3;
   readonly forward: Vec3;
+  /** The line's lateral axis (unnormalized), along which `lateralOffset`s are measured. */
+  readonly lateral: Vec3;
   readonly offset: number;
   readonly halfWidth: number;
   readonly curvatureRadius: number;
@@ -153,7 +171,10 @@ export function sampleRacingLine(line: RacingLine, u: number, lane = 0, useAutho
     position[axis] = curve + lateral * lerp(a.lateral[axis], b.lateral[axis], t) / lateralLength;
     forward[axis] = lerp(a.forward[axis], b.forward[axis], t);
   }
-  return { position, forward, offset, halfWidth: width, curvatureRadius: Math.abs(lerp(a.curvatureRadius, b.curvatureRadius, t)) };
+  return {
+    position, forward, lateral: [lateralX, lerp(a.lateral[1], b.lateral[1], t), lateralZ], offset, halfWidth: width,
+    curvatureRadius: Math.abs(lerp(a.curvatureRadius, b.curvatureRadius, t)),
+  };
 }
 
 /** Bounded power adjustment with a separate fading window for cars ahead. */
@@ -170,6 +191,21 @@ export function catchupPower(difficulty: GameDataDifficulty, gap: number, packSl
   return clamp(1 - Math.abs(difficulty.CATCHUP_SUBTRACTIVE_POWER) * amount * fade, 0, 2);
 }
 
+/**
+ * How sharply the ground along the line crests at each point (1/m, 0 where it is flat or sags): the convex part of the
+ * vertical curvature, from the heights' second difference over the line's point spacing.
+ */
+function crestCurvatures(line: RacingLine, heights: readonly number[] | undefined): number[] | undefined {
+  const count = line.points.length;
+  if (!heights || heights.length !== count) return undefined;
+  const spacing = line.length / count;
+  return heights.map((height, i) => {
+    const before = heights[(i + count - 1) % count]!, after = heights[(i + 1) % count]!;
+    const curvature = -(before - 2 * height + after) / (spacing * spacing);
+    return Number.isFinite(curvature) ? Math.max(0, curvature) : 0;
+  });
+}
+
 export class AiDriver {
   private laneOffset = 0;
   /** How far the lane sits off the authored racing line (passing, or the pack spread), in meters. */
@@ -183,9 +219,12 @@ export class AiDriver {
   private reverseSteer = 0;
   private reverseAttempts = 0;
   private lastU?: number;
+  private lastLateralOffset?: number;
+  private readonly crests: readonly number[] | undefined;
 
   constructor(private readonly line: RacingLine, private readonly options: AiDriverOptions) {
     validateCircuit(line);
+    this.crests = crestCurvatures(line, options.lineHeights);
   }
 
   reset(): void {
@@ -193,6 +232,7 @@ export class AiDriver {
     this.reverseAttempts = 0;
     this.previousError = undefined;
     this.lastU = undefined;
+    this.lastLateralOffset = undefined;
   }
 
   update(dt: number, frame: AiDriverFrame): CarControlOutput {
@@ -222,7 +262,8 @@ export class AiDriver {
     const sampleIndex = wrapTrackProgress(track.u) * points.length;
     for (let index = Math.floor(sampleIndex) + 1; index <= sampleIndex + horizon / spacing; index++) {
       const distance = (index - sampleIndex) * spacing;
-      const cornerSpeed = this.cornerSpeed(Math.abs(points[index % points.length]!.curvatureRadius), grip, topSpeed);
+      const cornerSpeed = this.cornerSpeed(Math.abs(points[index % points.length]!.curvatureRadius), grip, topSpeed,
+        this.crests?.[index % points.length]);
       const brakingDistance = Math.max(0, distance - speed * 0.15);
       targetSpeed = Math.min(targetSpeed, Math.sqrt(cornerSpeed ** 2 + 2 * deceleration * brakingDistance));
     }
@@ -324,7 +365,11 @@ export class AiDriver {
     // `steerGainFadeSpeed`; catch a slide by steering the wheels further toward the direction of travel.
     const steerGain = 1.6 * steerGainFadeSpeed / Math.max(speed, steerGainFadeSpeed);
     const slip = this.slipAngle(car);
-    const steerCommand = steerGain * error + 0.08 * derivative + slideCounterSteer * slip;
+    // Pursue with the direction of travel, not the nose: a car crabbing a few degrees outward (light over a crest, or
+    // understeering) must turn further in than its nose suggests. The counter-steer on top still catches slides.
+    const courseError = error - slip;
+    const steerCommand = steerGain * courseError + 0.08 * derivative + slideCounterSteer * slip
+      + this.edgeSteer(car, track, look, laneLimit, elapsed);
     this.steer = lerp(this.steer, clamp(steerCommand, -1, 1), -Math.expm1(-10 * elapsed));
 
     const alignedSpeed = targetSpeed * lerp(1, 0.32, clamp(Math.abs(error) / 1.3, 0, 1));
@@ -413,8 +458,39 @@ export class AiDriver {
     return along > slideMinSpeed ? Math.atan2(v[0] * fz - v[2] * fx, along) : 0;
   }
 
-  private cornerSpeed(radius: number, grip: number, topSpeed: number): number {
-    return radius > 0 ? Math.min(topSpeed, Math.sqrt(grip * radius)) : topSpeed;
+  /**
+   * The speed a corner of `radius` allows with `grip`. Over a crest of curvature `crest` the car is lighter by
+   * `v² · crest / g` of its weight, and has that much less grip: v² = grip · r · (1 − v² · crest / g), so
+   * v² = grip · r / (1 + grip · r · crest / g). On a long radius this tends to the speed at which the car leaves the ground.
+   */
+  private cornerSpeed(radius: number, grip: number, topSpeed: number, crest = 0): number {
+    if (!(radius > 0)) return topSpeed;
+    const gripRadius = grip * radius;
+    return Math.min(topSpeed, Math.sqrt(gripRadius / (1 + gripRadius * Math.max(0, crest) / gravity)));
+  }
+
+  /**
+   * Steering back toward the road's centre while the car drifts outward toward the edge: `edgeSteerPerMetre` for each
+   * metre its lateral offset, `edgePreviewSeconds` ahead at its current outward rate, lies past `laneLimit`, faded in
+   * between `edgeGuardFromSpeed` and `steerGainFadeSpeed`. Nothing inside the lane the AI aims for, and nothing while the
+   * car holds its line or already moves back in, so a car parked past the limit (a wide grid slot, a car
+   * rubbing a wall on ice) is left to the lane recovery instead of being yanked across.
+   */
+  private edgeSteer(car: CarTelemetryView, track: TrackProgressSample, look: LineSample, laneLimit: number, elapsed: number): number {
+    const previous = this.lastLateralOffset;
+    this.lastLateralOffset = track.lateralOffset;
+    if (previous === undefined || !(elapsed > 0)) return 0;
+    const side = Math.sign(track.lateralOffset);
+    const outwardRate = (track.lateralOffset - previous) / elapsed * side;
+    // Inside the lane it aims for, the car is where the AI put it: moving out to a passing lane at the limit is a lane
+    // change, not a drift.
+    if (!(outwardRate > 0) || !((track.lateralOffset - this.laneOffset) * side > 0)) return 0;
+    const excess = Math.abs(track.lateralOffset) + outwardRate * edgePreviewSeconds - laneLimit;
+    if (!(excess > 0)) return 0;
+    // Positive steer turns the nose toward (forward.z, −forward.x); the road's centre lies along −side · lateral.
+    const turn = Math.sign(car.forward[2] * look.lateral[0] - car.forward[0] * look.lateral[2]);
+    const fade = clamp((car.speed - edgeGuardFromSpeed) / (steerGainFadeSpeed - edgeGuardFromSpeed), 0, 1);
+    return -side * turn * edgeSteerPerMetre * excess * fade;
   }
 
   private reverseControl(powerMultiplier: number): CarControlOutput {
