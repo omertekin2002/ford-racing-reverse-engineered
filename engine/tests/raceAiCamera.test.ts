@@ -186,6 +186,23 @@ test("AI plans a corner on a crest slower than the same corner on the flat", () 
   // On the flat the 300 m corner allows about 51 m/s; over the crest about 29 m/s, braking from 47 m out.
   assert.ok(flat.throttle > 0.3 && flat.brake === 0, `expected throttle on the flat, got ${JSON.stringify(flat)}`);
   assert.ok(crest.brake > 0.2 && crest.throttle === 0, `expected braking for the crest, got ${JSON.stringify(crest)}`);
+  // The crest speed cap must hold through the approach and while crossing the crest sample, not vanish at point 2.
+  const atU = (u: number, heights: readonly number[]) => {
+    const sample = sampleRacingLine(line, u);
+    return new AiDriver(line, { difficulty, lineHeights: heights }).update(0.5, {
+      car: { ...baseCar, position: sample.position, forward: sample.forward, speed: 40 },
+      track: { u, lateralOffset: 0 },
+    });
+  };
+  const count = line.points.length;
+  const approaching = atU(1.99 / count, crested);
+  const onCrest = atU(2 / count, crested);
+  const crossing = atU(2.05 / count, crested);
+  const crossingFlat = atU(2.05 / count, line.points.map(() => 0));
+  assert.ok(crossingFlat.throttle > 0.3 && crossingFlat.brake === 0, `expected throttle on flat crossing, got ${JSON.stringify(crossingFlat)}`);
+  for (const [label, out] of [["approaching", approaching], ["on crest", onCrest], ["crossing", crossing]] as const) {
+    assert.ok(out.brake > 0.5 && out.throttle === 0, `expected braking while ${label}, got ${JSON.stringify(out)}`);
+  }
   // Level ground at any height, or heights that do not match the line's points, change nothing.
   assert.deepEqual(new AiDriver(line, { difficulty, lineHeights: line.points.map(() => -45) }).update(0.5, frame), flat);
   assert.deepEqual(new AiDriver(line, { difficulty, lineHeights: [0, 1, 2] }).update(0.5, frame), flat);

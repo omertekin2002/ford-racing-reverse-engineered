@@ -264,9 +264,13 @@ export class AiDriver {
     const horizon = Math.min(this.line.length, Math.max(lookahead, speed * speed / (2 * deceleration) + 5));
     const points = this.line.points;
     const spacing = this.line.length / points.length;
-    let targetSpeed = this.cornerSpeed(sampleRacingLine(this.line, track.u).curvatureRadius, grip, topSpeed);
     const sampleIndex = wrapTrackProgress(track.u) * points.length;
-    for (let index = Math.floor(sampleIndex) + 1; index <= sampleIndex + horizon / spacing; index++) {
+    const baseIndex = Math.floor(sampleIndex);
+    const currentCrest = this.crests
+      ? lerp(this.crests[baseIndex % points.length]!, this.crests[(baseIndex + 1) % points.length]!, sampleIndex - baseIndex)
+      : 0;
+    let targetSpeed = this.cornerSpeed(sampleRacingLine(this.line, track.u).curvatureRadius, grip, topSpeed, currentCrest);
+    for (let index = baseIndex + 1; index <= sampleIndex + horizon / spacing; index++) {
       const distance = (index - sampleIndex) * spacing;
       const cornerSpeed = this.cornerSpeed(Math.abs(points[index % points.length]!.curvatureRadius), grip, topSpeed,
         this.crests?.[index % points.length]);
