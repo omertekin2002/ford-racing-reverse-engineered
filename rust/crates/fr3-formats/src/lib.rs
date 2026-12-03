@@ -14,4 +14,5 @@ pub mod scene;
 pub mod spc;
 pub mod text;
 pub mod tlate;
+pub mod ui_script;
 pub mod xbx;
