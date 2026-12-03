@@ -817,8 +817,9 @@ the three `DIMENSIONS` values are all zero apart from their sign bits
 [`0x005206f0`](../analysis/selected/derive_body_dimensions.asm) with the record
 (`0x0051ff54`). That routine walks the record's `+ 0x28` list (the one
 `COLLISION_SPHERE` builds) and rewrites `+ 0x4c`, `+ 0x50`, `+ 0x54` and `+ 0x58`.
-It writes nothing else in the record. What it computes is left to the next
-slice.
+It writes nothing else in the record. What it computes, and the values it gives
+the 15 demo bodies declared as `0, 0, 0`, are in
+[body derived dimensions](#new-finding-body-derived-dimensions).
 
 Three tags are dispatched to handlers that build list elements. The `MASS` and
 `COLLISION_SPHERE` elements are mapped in
@@ -877,7 +878,8 @@ earlier declaration under `overwritten`. It keeps an `OBJECT_3D_SHAPE` the recor
 already declared (`kept`) and copies the parent's otherwise. It leaves
 `GENERIC_BODY_FLAG` alone. Each field is declared, inherited along a named path,
 or not declared (zero-filled), with its source line. A `DIMENSIONS` whose source
-is all zeros carries `recomputed_by: 0x005206f0`. A `MODEL_CD_FACTOR` or
+is all zeros carries `recomputed_by: 0x005206f0` and the values that routine
+stored ([body derived dimensions](#new-finding-body-derived-dimensions)). A `MODEL_CD_FACTOR` or
 `MODEL_DOWNFORCE_FACTOR` declared above 0.0 before `:INHERIT_TYPE` is listed
 under `warnings`. `body_fields_by_recursion()` derives the same fields parent
 first, and the two must agree. `unresolved` is empty. The `AEROFOIL` list, which
@@ -1223,6 +1225,130 @@ add 251 byte-checked sites (1,337 in all).
 No unit, physics or gameplay meaning is claimed for any number, for the word
 index or for the derived offsets.
 
+## New finding: body derived dimensions
+
+When a body's `DIMENSIONS` values are all zero, the handler calls
+[`0x005206f0`](../analysis/selected/derive_body_dimensions.asm) with the record
+([body stores](#new-finding-body-stores)). Every one of its 115 instructions,
+`0x005206f0`–`0x00520814`, is now mapped (`BODY_DIMENSIONS_HELPER`) and
+byte-checked. It makes no call and reads nothing but the record's `+ 0x28` list
+head and, for each element, the `Fr3BodyCollisionSphere` fields `first`
+(`+0x00`), `second` (`+0x04`), `third` (`+0x08`), `fourth` (`+0x10`) and
+`next_address` (`+0x14`). It writes only its own stack slots and the record's
+`+0x4c`, `+0x50`, `+0x54` and `+0x58`. What it computes:
+
+- **Start.** Six float32 stack slots, a lower and an upper bound for each of
+  the first, second and third numbers, are set to 0 (`xor edx, edx` at
+  `0x005206fb`, stores `0x005206fd`–`0x0052070c`). A flag in `ECX` is set to 1
+  (`0x00520712`). An empty list skips the walk (`je` at `0x00520719`).
+- **Flag.** For each element, the first number is loaded into `EAX`, kept at
+  `EBP - 0x10` (`0x0052071f`, `0x00520721`) and compared with 0.0 (`fldz`,
+  `fcomp`, `fnstsw ax`, `sahf`, `0x00520724`–`0x0052072b`). `jbe` at
+  `0x0052072c` keeps the flag when 0.0 is below or equal to the number;
+  otherwise `xor ecx, ecx` at `0x0052072e` clears it. So a first number below
+  0 clears it, and 0 or `-0.0` does not.
+- **Bounds.** For each of the first, second and third numbers, the routine
+  loads the number (the first from `EBP - 0x10`) and subtracts the element's
+  fourth number for the lower bound (`fsub`) or adds it for the upper bound
+  (`fadd`). It stores the result as float32 in a scratch slot (`fst`, which
+  leaves the unrounded value in `ST0`), compares `ST0` with the bound slot and
+  pops it (`fcomp`). `jae` skips the copy unless the value is below the lower
+  bound and `jbe` skips it unless the value is above the upper bound. The copy
+  moves the scratch slot's float32 to the bound slot through `EAX`. The six
+  blocks run `0x00520730`–`0x005207b6`. Then the walk follows `+0x14`
+  (`0x005207b9`) and repeats from `0x0052071f` while it is not 0 (`jne` at
+  `0x005207be`).
+- **Mirror.** If the flag is still set (`test ecx, ecx` and `je` at
+  `0x005207c4`, `0x005207c6`), the first lower bound becomes the negated first
+  upper bound (`fld`, `fchs`, `fstp`, `0x005207c8`–`0x005207cd`).
+- **Results.** It loads the three upper bounds (`0x005207d0`–`0x005207d6`) and
+  stores 0 at `+0x58` (`0x005207d9`). Through `fxch st(2)`, `fsub`,
+  `fxch st(1)`, `fsub`, `fxch st(2)`, `fsub`, `fxch st(1)`
+  (`0x005207e0`–`0x005207ef`), each upper bound has its own lower bound
+  subtracted. Each difference is stored as float32 with `fstp` to a stack slot,
+  reloaded into `EAX` and stored. The first value goes to `+0x4c`
+  (`0x005207fc`), the second to `+0x50` (`0x00520805`) and the third to `+0x54`
+  (`0x0052080b`).
+
+`body_dimensions_program()` renders each mapped site as the instruction text
+capstone gives it, from the map's slots, branch targets and the element offsets
+in `BODY_LIST_ELEMENTS`. `body_dimensions_helper_problems()` walks every
+instruction reachable from the entry, following both sides of each branch. Each
+must be a mapped site with exactly the rendered text. Every mapped site must be
+reached and byte-checked with as many bytes as its instruction. No other site in
+the span may be byte-checked. Independently of the rendering, the check refuses
+any call, any write through a register other than the four mapped stores through
+`EBX`, any element offset the map does not read, any `[eax]` access but the
+list head, and any stack slot the map does not name. It also evaluates the
+`fxch`/`fsub`/`fstp` sequence by name and requires `+0x4c`, `+0x50` and `+0x54`
+to receive the first, second and third numbers' upper minus lower bound. A
+mutated copy of the export (a changed offset, a swapped `jae`/`jbe`, an extra
+store, a call) is refused in the tests.
+
+`parse_bodies()` computes the values when it reads an all-zero `DIMENSIONS`
+line. It runs `derive_body_dimensions()` on the record's `COLLISION_SPHERE`
+lines above that line, in loader order, which is file order. Each number is the
+float32 the loader stored. The declaration keeps its zeros and gains
+`recomputed_by: 0x005206f0`, `derived` (the three float32 values),
+`derived_bits`, `derived_58` (0), `derived_flag` and `derived_from` (the lines
+walked). `effective_fields` carries the same keys for an inheriting body whose
+`DIMENSIONS` comes from such a declaration, since the copy moves the dwords
+the routine stored. A body that derives and then inherits gets the parent's
+values, and `overwritten` lists its declaration. A zero `DIMENSIONS` after
+`INHERIT_TYPE` walks the body's own list, which the copy does not write. In the
+demo the 15 bodies with a zero declaration are exactly the ones in the table. None
+of them inherits, each declares all its `COLLISION_SPHERE` lines above
+`DIMENSIONS`, and no inheriting body's `DIMENSIONS` comes from one of them
+(`verify_text_databases()` checks all three). Every other body's `DIMENSIONS`
+entry is unchanged.
+
+| Body | `DIMENSIONS` line | `COLLISION_SPHERE` lines walked | Flag | `+0x4c` | `+0x50` | `+0x54` |
+| --- | --- | --- | --- | --- | --- | --- |
+| `CONE` | 42 | 3 (38–40) | 1 | 0.6 (`0x3f19999a`) | 1.5 (`0x3fc00000`) | 0.6 (`0x3f19999a`) |
+| `CUBE` | 71 | 4 (66–69) | 1 | 0.992 (`0x3f7df3b6`) | 0.992 (`0x3f7df3b6`) | 0.992 (`0x3f7df3b6`) |
+| `RECTANGLE_X` | 101 | 5 (95–99) | 1 | 0.992 (`0x3f7df3b6`) | 0.992 (`0x3f7df3b6`) | 1.992 (`0x3ffef9db`) |
+| `RECTANGLE_Y` | 133 | 6 (125–131) | 1 | 1.0600001 (`0x3f87ae15`) | 2.06 (`0x4003d70a`) | 0.46 (`0x3eeb851f`) |
+| `CYLINDER` | 162 | 4 (157–160) | 1 | 2 (`0x40000000`) | 2.5 (`0x40200000`) | 2 (`0x40000000`) |
+| `SPHERE` | 190 | 1 (188) | 1 | 2 (`0x40000000`) | 2 (`0x40000000`) | 2 (`0x40000000`) |
+| `TEST_TOWER_TOP` | 222 | 4 (214–220) | 1 | 5 (`0x40a00000`) | 6.75 (`0x40d80000`) | 5 (`0x40a00000`) |
+| `TEST_TOWER_LEG` | 257 | 10 (246–255) | 1 | 1 (`0x3f800000`) | 12.4 (`0x41466666`) | 1 (`0x3f800000`) |
+| `TYRE_SINGLE` | 285 | 3 (281–283) | 1 | 0.69 (`0x3f30a3d7`) | 0.34 (`0x3eae147b`) | 0.69 (`0x3f30a3d7`) |
+| `TYRE_STACK` | 312 | 2 (309–310) | 1 | 0.7 (`0x3f333333`) | 1.4 (`0x3fb33333`) | 0.7 (`0x3f333333`) |
+| `VERTICAL_FENCE` | 341 | 3 (336–338) | 1 | 0.2 (`0x3e4ccccd`) | 1.1 (`0x3f8ccccd`) | 0.2 (`0x3e4ccccd`) |
+| `HORIZONTAL_FENCE` | 369 | 3 (365–367) | 1 | 0.15 (`0x3e19999a`) | 0.15 (`0x3e19999a`) | 1.81 (`0x3fe7ae14`) |
+| `FENCE_PANEL` | 403 | 7 (393–401) | 1 | 0.97999996 (`0x3f7ae147`) | 0.97999996 (`0x3f7ae147`) | 0.08 (`0x3da3d70a`) |
+| `SMALL_BOAT` | 461 | 4 (456–459) | 1 | 1.5 (`0x3fc00000`) | 1.5 (`0x3fc00000`) | 5.5 (`0x40b00000`) |
+| `BIG_BOAT` | 494 | 6 (485–492) | 0 | 6 (`0x40c00000`) | 3 (`0x40400000`) | 8 (`0x41000000`) |
+
+The flag stays set for 14 of the 15, whose first numbers are all 0 or above, so
+their first value is twice the largest first number plus fourth. `BIG_BOAT` has
+negative first numbers. Values are shown as the shortest decimal that reads back
+to the same float32.
+
+**Precision control.** The routine runs on the x87 stack, and the
+precision-control setting at load time is not established. Every `fadd`, `fsub`
+here combines two float32 values, and each result is either stored with `fst` or
+`fstp` (rounded to float32) or compared with a float32 slot. Rounded to 24, 53
+or 64 bits first, the comparison can come out differently only when the
+rounded value equals the slot, and then the float32 the copy would store is that
+slot's value. So the stored bounds and results are the same bit for bit under
+all three settings. A float32 sum that falls in the float32 subnormal range is
+exact. `run_body_dimensions_helper()` executes the committed export's own
+instructions in exact rational arithmetic, rounding every `fadd` and `fsub`
+result to 24, 53 or 64 bits. `check_body_dimensions()` runs it on every derived
+body's written decimals at all three settings and requires `derived_bits`. The
+tests do the same on synthetic lists and on random lists with wide exponents,
+subnormals and near-ties. They include a case where the compare differs by
+precision (`1.0 + 2**-30` equals the slot `1.0` only at 24 bits) and the stored
+value does not.
+
+The new sites take the helper from 6 to 115 byte-checked sites (1,446 in all).
+The bound and flag names are analyst labels for what the instructions compute.
+No unit, physics or gameplay meaning is claimed for the derived numbers or the
+flag. `BODYDATA.DAT`'s header comment says "Leaving DIMENSIONS as 0,0,0 means
+the system will automatically calculate the dimensions based on the collision
+spheres"; it is quoted here as data, not as evidence.
+
 ## New finding: tyre payload and tables
 
 The loader at `0x00523820` supplies size `0x58` when creating the tyre database.
@@ -1400,7 +1526,7 @@ Engine inheritance is resolved the same way in
 instruction evidence only (see
 [The ASCII tag reader and INDIGO's line](#the-ascii-tag-reader-and-indigos-line)).
 
-The tyre sites among the [1,337 byte-checked sites](../analysis/selected/field-evidence.json)
+The tyre sites among the [1,446 byte-checked sites](../analysis/selected/field-evidence.json)
 and [the loader's disassembly](../analysis/selected/load_tyre_database.asm)
 preserve the concrete evidence for these new findings.
 
@@ -1802,7 +1928,7 @@ listed under `fr3_copy_engine_record` and `fr3_copy_gearbox_record`. Any site in
 before every routine entry in its file, is listed apart: today the 41 data
 sites (`"kind": "data"`: the character table bytes, strings, the registry entry,
 a jump table, the `MASS` and `AEROFOIL` word tables and the `AEROFOIL` float
-constant). Each of the 1,337 sites is shown exactly once. The page says that every label is
+constant). Each of the 1,446 sites is shown exactly once. The page says that every label is
 analyst-assigned, not an original symbol, and that the pseudocode is Ghidra
 output with unresolved callees and inferred types. The script exits non-zero
 without writing the page when an input is missing or malformed, the routines or
@@ -2141,7 +2267,7 @@ holds game data and stays out of Git.
 [Verification results](../analysis/verification.json) cover the exact executable,
 all game files, all tags, all identified compressed resources, every PCG index,
 the selected instruction sites, table dimensions, export counts and C layout
-assertions. All 1,337 sites (1,296 instructions, 41 data) were byte-checked against the pinned
+assertions. All 1,446 sites (1,405 instructions, 41 data) were byte-checked against the pinned
 `fr3.exe` at `field_instruction_sites_verified_utc`, with the comparison
 `verify_findings.py` makes; the other results date from `verified_utc`. Nine parser tests additionally reject malformed synthetic
 resources, and eight helper tests cover virtual-address bounds and file identity checks.

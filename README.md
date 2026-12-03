@@ -244,7 +244,13 @@ aerofoil list with each block's word index in the 14-entry table at
 `0x00593158`, its numbers and the offsets they are stored at, in file and loader
 order, and, for the 50 inheriting bodies, the elements `INHERIT_TYPE`'s copy
 links, each with the path it was copied along
-([details](docs/analysis.md#new-finding-body-aerofoils)). No units or meaning
+([details](docs/analysis.md#new-finding-body-aerofoils)). The routine
+`0x005206f0`, which the loader calls for a `DIMENSIONS` declared as `0, 0, 0`,
+is byte-checked instruction by instruction, and each of the 15 such bodies'
+`DIMENSIONS` carries the three float32 values it stores, computed from the
+body's `COLLISION_SPHERE` lines and checked by running the routine's own
+instructions at each x87 precision
+([details](docs/analysis.md#new-finding-body-derived-dimensions)). No units or meaning
 are claimed ([details](docs/analysis.md#new-finding-body-stores)):
 
 ```sh
@@ -444,7 +450,7 @@ python3 scripts/verify_findings.py . --level instructions
 | Level | Needs | Proves |
 | --- | --- | --- |
 | `data` | `inputs/` from `acquire_demo.py` | The archive's SHA-256 and the mirror's MD5, the `fr3.exe` identity, every file in `analysis/demo-file-manifest.json`, the tag registry in `analysis/tags.json`, every compressed resource in `analysis/unpacked-manifest.json`, every PCG index and its two trailing-byte exceptions, the engine, gearbox, tyre, car, brake and body text-database checks and the tyre table dimensions |
-| `instructions` | `inputs/fr3.exe` | The PE build metadata and import counts, all 1,337 `field-evidence.json` sites (1,296 instructions, 41 data) byte-checked against `fr3.exe`, and `analysis/selected/` matching, byte for byte, a fresh `extract_selected.py` export written to a temporary directory |
+| `instructions` | `inputs/fr3.exe` | The PE build metadata and import counts, all 1,446 `field-evidence.json` sites (1,405 instructions, 41 data) byte-checked against `fr3.exe`, and `analysis/selected/` matching, byte for byte, a fresh `extract_selected.py` export written to a temporary directory |
 | `full` (default) | both of the above, plus the Ghidra outputs from `scripts/run_analysis.py` and `gcc` | Everything above, plus the Ghidra baseline and C export counts, the 25 annotated exports, the fresh snapshot import and the C layout assertions; only this level rewrites `analysis/verification.json` |
 
 `data` and `instructions` never write to the checkout. A level whose inputs are
