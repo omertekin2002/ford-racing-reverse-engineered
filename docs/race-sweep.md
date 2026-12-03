@@ -513,3 +513,252 @@ and the fix built into two sites and run alternately twice under SwiftShader):
 5.1/5.2 against 5.1/5.2 on DTOWN1F, 7.8/7.7 against 7.5/7.4 on TMONZA, and
 4.7/5.0 against 4.8/4.9 on ICEAF: within run-to-run noise. The wheel query
 scans the same triangles as before.
+
+## JUNGA's verge and crests (#163)
+
+After #157, JUNGA was the track with the most single-car trouble in the solo
+sample: 14 spin-outs and all 5 flip resets (`ESCORT_RS2000_73`, `SVT_THUNDER`,
+`FOCUS_FR200`, `F150` and `2001_ESCAPE`). This section traces both and fixes
+them in the AI's speed plan and steering. It also fixes the one flip the AI
+changes exposed in traffic: a kerb face that the body's ground probes took as
+a wall.
+
+### What was wrong
+
+Both happen on the same stretch: a fast left-hander from u ≈ 0.20 to 0.22
+(authored radius 300–700 m) that ends on a crest, then a short straight that
+drops off a second crest at u ≈ 0.2575. The heights below are the ground under
+the racing line (`TrackSpatial.lineHeights()`, 259 points 14.3 m apart); the
+authored line points sit near y = 0 and carry no usable height.
+
+| Racing-line point | u | Ground height (m) | Crest radius (m) | Speed at which a car goes weightless (m/s) |
+|---|---|---|---|---|
+| 56 | 0.216 | 3.15 | 380 | 70 |
+| 57 | 0.220 | 3.99 | 240 | 55 |
+| 58 | 0.224 | 3.97 | 165 | 46 |
+| 59 | 0.228 | 2.70 | 250 | 56 |
+| 65 | 0.251 | −5.99 | 276 | 59 |
+| 66 | 0.255 | −6.75 | 137 | 42 |
+| 67 | 0.259 | −9.01 | 107 | 37 |
+
+Over a crest of radius R a car keeps 1 − v²/(g·R) of its weight, and goes
+weightless at √(g·R) (the simulation's g is 12.75 m/s²). The AI planned its
+speed from the corner's horizontal radius alone. It took the first crest at
+42–44 m/s, keeping about 16% of its weight, and the second at 42–56 m/s, off
+which it flew.
+
+**The flips.** All five happen at one place, (1110.2–1110.7, 409–410.4),
+u ≈ 0.233, just past the first crest. Through the left-hander the authored
+offset swings from −2.4 m to −6.5 m, and the cars drift outward of the lane they
+aim for: `F150` (base commit, Node 24) is at −5.9 m against a lane of −4.0 m at
+u = 0.2006 and at −9.8 m against −5.8 m at the crest. Three things let the
+drift build up:
+
+- The car's velocity points a few degrees outward of its nose (it crabs
+  through the corner; `F150` 1.3–1.7°). Heading pursuit aimed the nose at the
+  lookahead point, so the car's actual course ran wide of it, and the
+  counter-steer on that slip (`slideCounterSteer`, 2.5 × slip) cancelled part
+  of the pursuit steering.
+- At 42 m/s the lookahead is 28 m and the steering gain is 1.45, so 4 m of
+  lateral error asks for only about 0.2 of lock.
+- Over the crest the wheels unload and cannot correct anything.
+
+So the cars reach u ≈ 0.233 at line-lateral −10.2 to −10.5 m. The road's
+half-width there is 11.0 m and the lane limit 9 m. The right-hand wheels run
+onto a raised verge mound. Its plateau triangles have normal
+(−0.091, 0.995, −0.037), tilted 12° against the road's (0.027, 0.990, 0.141),
+so a car crossing onto it at 42 m/s meets it at about 8.6 m/s along its
+normal; its ridge triangles have normal (−0.317, 0.923, 0.216). `F150`, at
+t = 24.50 s, (1110.4, 409.1), 42.7 m/s, −10.36 m: the right wheel-station
+ground probe takes an impulse of 10,343 N·s in one frame and the roll rate goes
+from 0.07 to 4.03 rad/s. The right wheels then ride the ridge, the car keeps
+rolling at 2.4–3.9 rad/s, and 0.25 s later its up vector is at 46° (up.y 0.69).
+Across the five cars the probe impulse is 3.8–10.3 kN·s and the roll rate
+4–6.7 rad/s.
+
+**The spins.** Every JUNGA spin at u 0.27–0.35 follows a flight off the second
+crest. `RS200` (base commit) leaves the ground at u = 0.2578 at 51.4 m/s and
+flies for 74 frames (1.23 s). Its velocity is fixed in the air, but heading
+pursuit keeps steering the wheels (−1.4° to −9.7°) and the car keeps yawing,
+so it lands 11.4° off its direction of travel. The AI then counter-steers and
+brakes at 0.5–0.9, the car weaves across the road (line-lateral +2.9 m to
++10.6 m) and spins at 26.9 s, sliding to a stop at 126° of slip.
+
+### What changed
+
+Three changes to AI driving (`engine/src/game/aiDriver.ts`), and one to the
+body's ground probes:
+
+- **Crest-aware corner speeds.** `TrackSpatial.lineHeights()` returns the
+  ground height under each racing-line point, and the app and the sweep pass it
+  to `AiDriver` as `lineHeights`. The driver turns it into a crest curvature
+  per point, c = −(h[i−1] − 2·h[i] + h[i+1]) / spacing², kept only where it is
+  positive (a crest, not a dip). Over a crest the car's weight, and so its
+  grip, falls as g − v²·c, so the corner speed it plans with grip a and radius r
+  is v² = a·r / (1 + a·r·c / g) instead of a·r. On a straight this is the
+  weightless speed √(g / c); on the flat it is unchanged. Without line heights
+  (or with a list of the wrong length) nothing changes.
+- **Course pursuit.** The steering command pursues with the direction of
+  travel instead of the nose: course error = heading error − slip. The
+  counter-steer on slip stays on top of it. Below `slideMinSpeed` (3 m/s) and
+  without a velocity, slip is 0 and nothing changes.
+- **Edge guard.** While the car moves outward, it steers back toward the
+  centre with 0.3 of lock for every metre its lateral offset, projected 0.5 s
+  ahead at its outward rate, lies past the lane limit. Three rules keep it to
+  the drift it is for:
+  - It acts only when the car is outward of the lane it aims for, so a lane
+    change out to a passing lane at the limit is left alone.
+  - It fades in from 25 m/s to 38 m/s (`steerGainFadeSpeed`). Below that,
+    pursuit has the gain to bring the car back. Without the fade, it fired on
+    slow cars shoved wide by contacts, and on ICECR, whose authored widths
+    leave a lane limit of 0–2 m. It cost 17% of the distance on ICECR, TMONZA
+    and JUNGC in traffic.
+  - It stands down while another car is within 60 m along the track. Next to
+    traffic it turned contacts into second contacts. On SUN1F, a car shoved
+    sideways at 10 m/s asked for 1.7 of lock at 36 m/s. Over the full traffic
+    sweep it took spin-outs from 34 to 43 and wrong-way pairs from 13 to 24
+    (Node 24). On nine of the worst tracks, a cap on its output (0.3–0.4 of
+    lock) or on the outward rate (3 m/s) still left 15–22 spin-outs, against 6
+    without the guard and 7 with the 60 m rule.
+
+With the fix, `F150` slows from 42 to 38.5 m/s before the first crest (30% of
+its weight left on it instead of 16%), peaks at
+−9.6 m against a lane of −5.7 m on the crest (u = 0.224) and passes u = 0.233
+at −8.6 m, 1.8 m inside where it rolled, with a roll rate under 0.15 rad/s.
+`RS200` reaches the second crest at 33.3 m/s instead of 51.4, flies for 33
+frames (0.55 s) instead of 74, and lands 0.7° off its direction of travel.
+
+**A kerb face under the body probes** (`engine/src/physics/vehiclePhysics.ts`).
+With the AI changes and the guard out of traffic, the full traffic sweep had one
+flip: `SHELBY_GR1` on DTOWN1R. At (10.5, −261.9), 2.3 m off the racing line,
+the tarmac steps up 0.153 m, from 0.860 m to 1.013 m, through one triangle with
+normal (−0.824, 0.566, 0), a 55° face. The car crossed it diagonally at
+29.5 m/s with about 14 m/s of velocity across the step. A side floor probe met the
+face 0.001 m deep and `resolveStaticContact` took the whole step as an impact
+along the face's normal: 13,874 N·s in one frame, after which the car turned at
+8.6 rad/s about a horizontal axis and went over. On the base commit the same
+car hits the same kerb (5,730 N·s) and spins; that is one of DTOWN1R's three
+base spin-outs. The ground set holds every triangle whose normal has an up
+component of at least 0.05, so a kerb's face is ground to the probes.
+
+Body probes now rest only on ground no steeper than 45° (normal up component
+≥ cos 45°). The wheels are unchanged: they cast down from their suspension
+mounts onto the top surface (#157), so they climb the kerb. A synthetic kerb in
+`engine/tests/physics.test.ts` (0.15 m over 0.1 m, crossed at 29.5 m/s, 27°
+across): on the base commit the face takes a 4,252 N·s impulse; with the fix it
+takes none, the car climbs the kerb on its wheels and its roll rate stays under
+0.73 rad/s.
+
+Tried and dropped:
+
+- Raising the wheel-station probes to the full-bump height (a physics change).
+  It took JUNGA's flips from 5 to 2 but left the spins at 13, and
+  `ESCORT_RS2000_73` still flipped.
+- A dead band on the counter-steer (no counter-steer below 0.05 rad of slip):
+  7 spins and 3 flips.
+- Proportional or integral feedback on the lateral error from the lane: worse
+  in every variant, up to 23 flips.
+- The edge guard without the outward-only rule: ICECR went from 0 to 56 solo
+  spin-outs, as cars parked against its walls were yanked across the road.
+
+Player handling: the AI changes do not touch the player's car. The physics
+change does, only where a body probe meets ground steeper than 45°: the face of
+a kerb or step. There the car no longer takes a near-horizontal impulse from
+the face, and climbs it on its wheels. On road no steeper than 45° nothing
+changes. `TrackSpatial` gains only the read-only
+`lineHeights()`. The ENGAF single-car golden, the synthetic two-car golden, the
+AI race golden, the hill-start tests and the DESDR ramp test did not change on
+Node 22 or Node 24. The AI race golden reports no velocity or line heights, so
+only the edge guard could touch its steering, and it came out identical.
+
+### Before and after
+
+All runs were on 2026-12-03. "Before" is commit `b829bd3`, the base of this
+change. Its sweeps reproduce the #157 "after" figures.
+
+```sh
+T=TMONZA,SANTA2F,SUN1R,THOCKEN3,TSEBRING,NTOWN2R,ICECR,JUNGA,DESDR,PACBF,TFUKUOKA,ALASCR
+npm --prefix engine run race-sweep -- --solo --tracks JUNGA --out artifacts/race-sweep/junga.json
+npm --prefix engine run race-sweep -- --solo --tracks $T --out artifacts/race-sweep/solo.json
+npm --prefix engine run race-sweep -- --out artifacts/race-sweep/traffic.json
+```
+
+| JUNGA solo, 148 races | Before | After |
+|---|---|---|
+| Spin-outs | 14 | 0 |
+| … within 1.5 s of a contact | 8 | 0 |
+| Races with a spin-out | 10 | 0 |
+| Flip resets | 5 | 0 |
+| Wrong-way races (> 2 s) | 6 | 0 |
+| Wrong-way seconds | 31.7 | 0 |
+| Distance (m) | 223,685 | 225,959 (+1.0%) |
+
+| Solo sample, 1,776 races | Before | After |
+|---|---|---|
+| Spin-outs | 31 | 1 (**−97%**) |
+| … within 1.5 s of a contact | 22 | 1 |
+| Races with a spin-out | 23 | 1 |
+| Tracks with a spin-out | 5 | 1 |
+| Wrong-way races (> 2 s) | 16 | 1 |
+| Wrong-way seconds | 76.2 | 5.1 |
+| Reversing seconds | 1.3 | 2.2 |
+| Flip resets | 5 | 0 |
+| Races with NaN | 0 | 0 |
+| Distance (m) | 1,893,562 | 1,910,577 (+0.9%) |
+
+Node 22.23.5 gives the same results, except for 0.1 m of distance in one PACBF
+race. JUNGA solo is identical on both.
+
+| Track | Spin-outs |
+|---|---|
+| DESDR | 14 → 1 |
+| JUNGA | 14 → 0 |
+| THOCKEN3 | 1 → 0 |
+| TSEBRING | 1 → 0 |
+| PACBF | 1 → 0 |
+| the other seven | 0 → 0 |
+
+The one spin left is `F150_STX` on DESDR at 39.8 s, after a contact. DESDR's
+other 13 spin-outs are gone too; they were not traced one by one. The reversing seconds are `F1_1948_CLONE` on
+NTOWN2R and `F150_STX` on DESDR, 1.1 s each.
+
+| All 125 tracks, traffic, 750 car-track pairs | Node 24.22.0 before | after | Node 22.23.5 before | after |
+|---|---|---|---|---|
+| Spin-outs | 34 | 28 | 33 | 31 |
+| … within 1.5 s of a contact | 25 | 24 | 23 | 26 |
+| Wrong-way pairs (> 2 s) | 13 | 15 | 16 | 13 |
+| Wrong-way seconds | 58.1 | 63.5 | 63.6 | 70.1 |
+| Reversing seconds | 1.1 | 2.2 | 1.1 | 6.6 |
+| Flip resets | 0 | 0 | 0 | 0 |
+| Pairs with NaN | 0 | 0 | 0 | 0 |
+| Distance, all pairs (m) | 791,281 | 794,836 (+0.45%) | 791,449 | 795,026 (+0.45%) |
+
+Every track's races change, since the corner speeds and the steering change
+everywhere. On Node 24, JUNGA's traffic spin-outs go from 5 to 0, DTOWN1R's
+from 3 to 0 and PACCR keeps 5. The largest gains are NTOWN3R (0 → 4) and ENGBR
+(0 → 3). `SHELBY_GR1` has no spin-out on ICECR.
+
+Benchmark (`npm --prefix engine run bench`, the four default tracks, the base
+and the fix built into two sites and run alternately twice under SwiftShader):
+`updateMs` p50 was 3.8 and 4.3 ms before against 4.2 and 4.0 ms after on ENGAF,
+4.9/5.3 against 5.4/5.5 on DTOWN1F, 6.9/7.7 against 7.5/7.4 on TMONZA, and
+5.0/5.0 against 5.2/4.9 on ICEAF: within run-to-run noise. The crest
+curvatures are computed once per driver; per frame the AI adds one array read
+per planned point and a scan of the other cars for the edge guard.
+
+### What is left
+
+- **Running wide at the grip limit.** Through JUNGA's left-hander, the heavy
+  trucks and saloons (`LIGHTNING_SVT`, `MUSTANG_2005_V6_CLONE`) still run up to
+  4 m outside their lane at 44–45 m/s with their front tyres saturated (4–4.5°
+  of slip angle at a flat lateral force). The edge guard catches them before
+  the verge, but the plan's grip share (0.85 of the grip measured at 16 m/s on
+  a flat road) is optimistic for them at 45 m/s on a climbing, bumpy road.
+- **Traffic contacts.** 24–26 of the 28–31 traffic spin-outs follow a contact,
+  most on PACCR, NTOWN3R, ENGBR and NTOWN1R. The AI does not yet plan around a
+  car it is about to touch beyond braking for it.
+- **Verges and slopes under 45°.** The body probes still rest on them. JUNGA's
+  verge ridge (normal (−0.317, 0.923, 0.216), 23°) is one: the AI now keeps
+  cars off it, but a car pushed onto it at speed still takes the probe impulse
+  that rolled the five cars here.
+- **DESDR's one spin** (`F150_STX` at 39.8 s, after a contact).
