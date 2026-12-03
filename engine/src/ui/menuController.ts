@@ -106,7 +106,7 @@ export interface MenuTrack {
   readonly group?: string;
 }
 
-export type RaceMode = "RACING" | "RACING_BOOST";
+export type RaceMode = "RACING" | "RACING_BOOST" | "ELIMINATION";
 export type RaceDifficulty = "EASY" | "MEDIUM" | "HARD";
 export type RaceFieldType = "MIX" | "MATCH";
 
@@ -148,6 +148,10 @@ export interface RaceStanding {
   readonly finished?: boolean;
   /** Whole laps the unfinished racer still had to complete when results froze. */
   readonly lapsDown?: number;
+  /** ELIMINATION: the lap whose cut knocked the racer out. */
+  readonly eliminatedOnLap?: number;
+  /** ELIMINATION: still racing when the player's knock-out froze the results (no time, gap or laps down). */
+  readonly stillRacing?: boolean;
 }
 
 export type MenuCommand =
@@ -262,11 +266,13 @@ const volumeKeys = [
 ] as const;
 const toggleKeys = ["autosave", "trackMap", "positionScreen"] as const;
 const difficulties: readonly RaceDifficulty[] = ["EASY", "MEDIUM", "HARD"];
-const modes: readonly RaceMode[] = ["RACING", "RACING_BOOST"];
+const modes: readonly RaceMode[] = ["RACING", "RACING_BOOST", "ELIMINATION"];
 const fieldTypes: readonly RaceFieldType[] = ["MIX", "MATCH"];
 const qualities: readonly MenuSettings["graphicsQuality"][] = ["LOW", "MEDIUM", "HIGH"];
 export const MAX_LAPS = 9;
 export const MAX_OPPONENTS = 5;
+/** ELIMINATION always runs 5 opponents over 3 laps (RULES.DAT MIN_CARS = MAX_CARS = 6; its HELP text). */
+export const ELIMINATION_RACE_OPTIONS = { laps: 3, opponents: 5 } as const;
 const VOLUME_STEP = 0.1;
 const FOV_STEP = 5;
 
@@ -353,13 +359,16 @@ function validateSettings(
 }
 
 function validateRaceOptions(current: RaceOptions, values: Partial<RaceOptions>): RaceOptions {
+  const mode = oneOf(values.mode, modes, current.mode);
   return {
     laps: Math.trunc(numberInRange(values.laps, 1, MAX_LAPS, current.laps)),
     difficulty: oneOf(values.difficulty, difficulties, current.difficulty),
-    mode: oneOf(values.mode, modes, current.mode),
+    mode,
     opponents: Math.trunc(numberInRange(values.opponents, 0, MAX_OPPONENTS, current.opponents)),
     fieldType: oneOf(values.fieldType, fieldTypes, current.fieldType),
     catchUp: typeof values.catchUp === "boolean" ? values.catchUp : current.catchUp,
+    // Elimination fixes the field and the distance: LAPS and OPPS cannot move while it is the mode.
+    ...(mode === "ELIMINATION" ? ELIMINATION_RACE_OPTIONS : {}),
   };
 }
 
