@@ -1014,13 +1014,76 @@ BODY_LOOKUP = {"routine": "0x005202b0", "database": "0x005973b0", "span": (0x005
 BODY_LOOKUP_SHAPE = {0x04: "89c3", 0x06: "DATABASE", 0x0b: "8b4810", 0x12: "8d7120", 0x15: "89da", 0x17: "8d4121",
                      0x1a: "COMPARE", 0x1f: "85c0", 0x21: "740e", 0x23: "8b4910", 0x28: "75e8", 0x2a: "31c0",
                      0x31: "89f0"}
-# The routine DIMENSIONS calls when its three values are zero (derive_body_dimensions.asm): it keeps the record in EBX,
-# walks the record's + 0x28 list (COLLISION_SPHERE's) and writes + 0x4c, + 0x50, + 0x54 and + 0x58 (0) and nothing else
-# in the record. What it computes is left to the next slice.
-BODY_DIMENSIONS_HELPER = {"span": (0x005206F0, 0x00520815), "record_in_ebx": "0x005206f9",
-                          "list": {"site": "0x0052070f", "offset": "0x28"},
-                          "stores": {"0x58": "0x005207d9", "0x4c": "0x005207fc", "0x50": "0x00520805",
-                                     "0x54": "0x0052080b"}}
+# The routine DIMENSIONS calls when its three values are zero (derive_body_dimensions.asm), mapped instruction by
+# instruction. It keeps the record in EBX and six float32 stack slots, a lower and an upper bound for each of the
+# element's first, second and third numbers (`slots`), all 0 at the start (`zero`), and a flag in ECX, 1 at the start
+# (`flag`). It walks the record's + 0x28 list (COLLISION_SPHERE's, in file order) through each element's + 0x14:
+#  * `flag`: the element's first number (+ 0x00, loaded into EAX and spilled to EBP - 0x10) is compared with 0
+#    (fldz, fcomp); the flag is cleared when the number is below 0, and kept when it is 0 (-0.0 too) or above.
+#  * `bounds`: for each of the first, second and third numbers, the routine loads it (the first from the spill),
+#    subtracts (`lower`) or adds (`upper`) the element's fourth number (+ 0x10), stores the float32 result in a scratch
+#    slot (fst, which keeps the unrounded value in ST0), compares ST0 with the bound slot and pops it (fcomp), and
+#    copies the scratch slot to the bound slot when ST0 is below the lower bound (jae skips the copy) or above the
+#    upper bound (jbe skips it).
+#  * `mirror`: after the walk, if the flag is still set (no first number below 0, or an empty list), the first lower
+#    bound becomes the negation of the first upper bound (fld, fchs, fstp).
+#  * `result`: it stores 0 at + 0x58 and, through an fxch sequence and EBP slots, each upper bound minus its lower
+#    bound (float32 operands, rounded to float32 by the fstp) at + 0x4c (first), + 0x50 (second) and + 0x54 (third).
+# `spread` names the element field each bound subtracts or adds (COLLISION_SPHERE's fourth number, + 0x10); the
+# value names are COLLISION_SPHERE's store fields in BODY_LIST_ELEMENTS, which give each read's element offset.
+# body_dimensions_program() renders every mapped site as the instruction text capstone gives it, and
+# body_dimensions_helper_problems() requires the committed export to be exactly that program, every instruction
+# reached from the entry mapped and byte-checked. derive_body_dimensions() computes the same in Python;
+# run_body_dimensions_helper() executes the committed instructions themselves. The bound and flag names are analyst
+# labels for what the instructions compute; no unit, physics or gameplay meaning is claimed for them or the results.
+BODY_DIMENSIONS_HELPER = {
+    "span": (0x005206F0, 0x00520815), "record_in_ebx": "0x005206f9",
+    "frame": {"saves": [("0x005206f0", "ebx"), ("0x005206f1", "ecx"), ("0x005206f2", "edx"), ("0x005206f3", "ebp")],
+              "base": "0x005206f4", "reserve": {"site": "0x005206f6", "bytes": 0x3c}, "release": "0x0052080e",
+              "restores": [("0x00520810", "ebp"), ("0x00520811", "edx"), ("0x00520812", "ecx"), ("0x00520813", "ebx")],
+              "ret": "0x00520814"},
+    "slots": {"first_lower": -0x28, "first_upper": -0x2c, "second_lower": -0x08, "second_upper": -0x30,
+              "third_lower": -0x04, "third_upper": -0x38},
+    "zero": {"site": "0x005206fb", "register": "edx",
+             "stores": [("0x005206fd", "first_upper"), ("0x00520700", "second_lower"), ("0x00520703", "second_upper"),
+                        ("0x00520706", "third_lower"), ("0x00520709", "third_upper"), ("0x0052070c", "first_lower")]},
+    "list": {"site": "0x0052070f", "offset": "0x28", "test": "0x00520717", "empty_jump": "0x00520719"},
+    "flag": {"register": "ecx", "set": "0x00520712", "load": "0x0052071f", "spill": "0x00520721", "slot": -0x10,
+             "zero": "0x00520724", "compare": "0x00520726", "status": "0x00520729", "flags": "0x0052072b",
+             "keep": "0x0052072c", "clear": "0x0052072e"},
+    "spread": "fourth",
+    "bounds": [
+        {"value": "first", "side": "lower", "load": "0x00520730", "from_spill": True, "op": "0x00520733",
+         "keep": "0x00520736", "scratch": -0x10, "compare": "0x00520739", "status": "0x0052073c",
+         "flags": "0x0052073e", "skip": "0x0052073f", "copy_load": "0x00520741", "copy_store": "0x00520744"},
+        {"value": "first", "side": "upper", "load": "0x00520747", "op": "0x00520749", "keep": "0x0052074c",
+         "scratch": -0x20, "compare": "0x0052074f", "status": "0x00520752", "flags": "0x00520754", "skip": "0x00520755",
+         "copy_load": "0x00520757", "copy_store": "0x0052075a"},
+        {"value": "second", "side": "lower", "load": "0x0052075d", "op": "0x00520760", "keep": "0x00520763",
+         "scratch": -0x1c, "compare": "0x00520766", "status": "0x00520769", "flags": "0x0052076b", "skip": "0x0052076c",
+         "copy_load": "0x0052076e", "copy_store": "0x00520771"},
+        {"value": "second", "side": "upper", "load": "0x00520774", "op": "0x00520777", "keep": "0x0052077a",
+         "scratch": -0x18, "compare": "0x0052077d", "status": "0x00520780", "flags": "0x00520782", "skip": "0x00520783",
+         "copy_load": "0x00520785", "copy_store": "0x00520788"},
+        {"value": "third", "side": "lower", "load": "0x0052078b", "op": "0x0052078e", "keep": "0x00520791",
+         "scratch": -0x14, "compare": "0x00520794", "status": "0x00520797", "flags": "0x00520799", "skip": "0x0052079a",
+         "copy_load": "0x0052079c", "copy_store": "0x0052079f"},
+        {"value": "third", "side": "upper", "load": "0x005207a2", "op": "0x005207a5", "keep": "0x005207a8",
+         "scratch": -0x24, "compare": "0x005207ab", "status": "0x005207ae", "flags": "0x005207b0", "skip": "0x005207b1",
+         "copy_load": "0x005207b3", "copy_store": "0x005207b6"}],
+    "next": {"load": "0x005207b9", "test": "0x005207bc", "repeat": "0x005207be"},
+    "mirror": {"test": "0x005207c4", "skip": "0x005207c6", "load": "0x005207c8", "negate": "0x005207cb",
+               "store": "0x005207cd"},
+    "result": {"loads": [("0x005207d0", "first_upper"), ("0x005207d3", "second_upper"), ("0x005207d6", "third_upper")],
+               "steps": [("0x005207e0", "fxch", 2), ("0x005207e2", "fsub", "first_lower"), ("0x005207e5", "fxch", 1),
+                         ("0x005207e7", "fsub", "second_lower"), ("0x005207ea", "fxch", 2),
+                         ("0x005207ec", "fsub", "third_lower"), ("0x005207ef", "fxch", 1),
+                         ("0x005207f1", "fstp", -0x3c), ("0x005207f4", "reload", -0x3c), ("0x005207f7", "fxch", 1),
+                         ("0x005207f9", "fstp", -0x0c), ("0x005207ff", "reload", -0x0c),
+                         ("0x00520802", "fstp", -0x34), ("0x00520808", "reload", -0x34)],
+               "values": {"0x4c": "first", "0x50": "second", "0x54": "third"}},
+    "stores": {"0x58": "0x005207d9", "0x4c": "0x005207fc", "0x50": "0x00520805", "0x54": "0x0052080b"},
+}
 # The readers whose callers keep the record in EDX across the call save and restore EDX on every return path.
 READERS_KEEP_EDX = {"integer reader": {"routine": INTEGER_READER, "push": "0x0042e612",
                                        "pops": ["0x0042e62f", "0x0042e65e", "0x0042e66e"]},
@@ -1041,6 +1104,12 @@ BODY_DEMO_AEROFOIL_WORDS = {"FRONT_SPOILER": 6, "REAR_SPOILER": 6}
 BODY_DEMO_AEROFOIL_PROVENANCE = {"copied": 50, "none": 16, "own": 6}
 BODY_DEMO_WARNINGS = []
 BODY_DEMO_OVERWRITTEN = [("POWERSTROKE", "DIMENSIONS")]
+# The demo bodies whose DIMENSIONS is declared 0, 0, 0, in file order: none inherits, each declares all its
+# COLLISION_SPHERE lines above it, and no inheriting body's DIMENSIONS comes from one of them, so these are the only
+# records whose stored DIMENSIONS BODY_DIMENSIONS_HELPER derives.
+BODY_DEMO_DERIVED_DIMENSIONS = ["CONE", "CUBE", "RECTANGLE_X", "RECTANGLE_Y", "CYLINDER", "SPHERE", "TEST_TOWER_TOP",
+                                "TEST_TOWER_LEG", "TYRE_SINGLE", "TYRE_STACK", "VERTICAL_FENCE", "HORIZONTAL_FENCE",
+                                "FENCE_PANEL", "SMALL_BOAT", "BIG_BOAT"]
 BODY_DEMO_TAGS = frozenset({"GENERIC_BODY_FLAG", "OPEN_TOP", "OBJECT_3D_SHAPE", "MODEL_CD_FACTOR",
                             "MODEL_DOWNFORCE_FACTOR", "BUMPER_HEIGHT", "DIMENSIONS", "MASS", "COLLISION_SPHERE",
                             "AEROFOIL", "INHERIT_TYPE"})
@@ -2535,6 +2604,11 @@ def parse_bodies(text, known_tags, stores=None, dispatch_only=None, lists=None, 
         kept as `written`. That :TYPE does not start a record. Each block is kept in `aerofoils` as its line and its
         declarations. A block cut short by another tag, :END or the end of the file is refused.
       * A line that does not start with a tag is refused.
+    A DIMENSIONS declaration whose three values are all zero makes the loader call BODY_DIMENSIONS_HELPER on the
+    record's COLLISION_SPHERE list as it stands then: the lines above it in the record, in loader (file) order. The
+    field gets body_derived_dimensions() of those lines beside its declared zeros: `recomputed_by`, the `derived`
+    values (and `derived_bits`) the helper stores at + 0x4c, + 0x50 and + 0x54, `derived_58` (0), its `derived_flag`
+    and the lines it walked (`derived_from`).
     """
     stores = BODY_FIELD_STORES if stores is None else stores
     dispatch_only = BODY_DISPATCH_ONLY if dispatch_only is None else dispatch_only
@@ -2640,6 +2714,8 @@ def parse_bodies(text, known_tags, stores=None, dispatch_only=None, lists=None, 
             field["values"] = [number(token, line) for token in tokens_]
             if tokens_ != values:
                 field["written"] = list(values)
+            if tag == "DIMENSIONS" and body_zero_dimensions(field["values"]):
+                field.update(body_derived_dimensions(record["repeated"].get("COLLISION_SPHERE", [])))
         record["fields"][tag] = field
     if block is not None:
         raise TextDatabaseError(last, f"file ends inside the :AEROFOIL block from line {block['line']}")
@@ -2699,12 +2775,22 @@ def body_zero_dimensions(values):
 
 
 def body_field(tag, origin, chain, stores=None):
-    """One effective body field: where its value comes from, or that nobody declares it (zero-filled)."""
+    """One effective body field: where its value comes from, or that nobody declares it (zero-filled). A DIMENSIONS
+    field whose source declared all zeros keeps that declaration's BODY_DERIVED_KEYS: the copy moves the values the
+    helper stored in the source record."""
     stores = BODY_FIELD_STORES if stores is None else stores
     entry = scalar_field(tag, origin, chain, stores)
     if tag == "DIMENSIONS" and origin is not None and body_zero_dimensions(origin["values"]):
         entry["recomputed_by"] = BODY_DIMENSIONS_ROUTINE
+        entry.update({key: origin[key] for key in BODY_DERIVED_KEYS if key in origin})
     return entry
+
+
+def body_origin(name, field):
+    """Where a body declaration comes from, as effective_body_fields() and body_fields_by_recursion() carry it."""
+    origin = {"source": name, "source_line": field["line"], "values": field["values"], "path": [name]}
+    origin.update({key: field[key] for key in BODY_DERIVED_KEYS if key in field})
+    return origin
 
 
 BODY_DIMENSIONS_ROUTINE = "0x005206f0"
@@ -2720,7 +2806,8 @@ def effective_body_fields(records, stores=None, copy=None):
     (listed under `kept`) and copies the parent's otherwise; and never touches GENERIC_BODY_FLAG. A MODEL_CD_FACTOR or
     MODEL_DOWNFORCE_FACTOR the record declared above 0.0 before the INHERIT_TYPE line makes the copy call its
     "Possibly overwriting" warning: each is listed under `warnings`. A DIMENSIONS value whose declaration is all
-    zeros carries `recomputed_by`, the routine that rewrites it from the record's COLLISION_SPHERE list. The list tags
+    zeros carries `recomputed_by`, the routine that rewrites it from the record's COLLISION_SPHERE list, and the
+    values it stored there (body_derived_dimensions(), from the declaring record's lines above it). The list tags
     (BODY_LIST_TAGS) whose elements are not mapped (neither BODY_LIST_ELEMENTS nor BODY_AEROFOIL_ELEMENT) are listed
     under `unresolved`: none is left. resolve_body_lists() gives the mapped ones.
     """
@@ -2735,8 +2822,7 @@ def effective_body_fields(records, stores=None, copy=None):
         current, overwritten, kept, warnings = {}, [], [], []
         for tag, field in sorted(record["fields"].items(), key=lambda item: item[1]["line"]):
             if tag != "INHERIT_TYPE":
-                current[tag] = {"source": name, "source_line": field["line"], "values": field["values"],
-                                "path": [name]}
+                current[tag] = body_origin(name, field)
                 continue
             parent = field["values"][0]
             if parent not in state:
@@ -2789,7 +2875,7 @@ def body_fields_by_recursion(records, stores=None, copy=None):
     def origin(name, tag):
         record = by_name[name]
         inherit, own = record["fields"].get("INHERIT_TYPE"), record["fields"].get(tag)
-        mine = own and {"source": name, "source_line": own["line"], "values": own["values"], "path": [name]}
+        mine = own and body_origin(name, own)
         if kinds[tag] == "not copied" or inherit is None:
             return mine
         if own is not None and (kinds[tag] == "copied when empty" or own["line"] > inherit["line"]):
@@ -3389,6 +3475,458 @@ def load_body_loader_lines(path=REPO_ROOT / "analysis/selected/load_body_databas
 
 def load_body_helper_lines(path=REPO_ROOT / "analysis/selected/derive_body_dimensions.asm"):
     return asm_lines(Path(path).read_text())
+
+
+def capstone_memory(base, disp):
+    """A dword memory operand as capstone writes it: `dword ptr [ebp - 0x2c]`, `[edx + 4]`, `[edx]`."""
+    if not disp:
+        return f"dword ptr [{base}]"
+    shown = f"0x{abs(disp):x}" if abs(disp) > 9 else str(abs(disp))
+    return f"dword ptr [{base} {'-' if disp < 0 else '+'} {shown}]"
+
+
+def body_dimensions_offsets(lists=None):
+    """{COLLISION_SPHERE element field: offset} for the fields the DIMENSIONS helper reads, with `next`."""
+    entry = (BODY_LIST_ELEMENTS if lists is None else lists)["COLLISION_SPHERE"]
+    offsets = {store["field"]: int(offset, 16) for offset, store in entry["stores"].items()
+               if store["reader"] != "constant"}
+    offsets["next"] = int(entry["link"]["next"]["offset"], 16)
+    return offsets
+
+
+def body_dimensions_program(helper=None, lists=None):
+    """Return {va: instruction text} for every BODY_DIMENSIONS_HELPER site, rendered from the map as capstone writes it
+    (operands from `slots`, the element offsets from BODY_LIST_ELEMENTS's COLLISION_SPHERE stores, and each branch
+    target the mapped site the map says it reaches)."""
+    helper = BODY_DIMENSIONS_HELPER if helper is None else helper
+    offsets = body_dimensions_offsets(lists)
+    slot = {name: capstone_memory("ebp", disp) for name, disp in helper["slots"].items()}
+    element = {name: capstone_memory("edx", disp) for name, disp in offsets.items()}
+    program = {}
+
+    def put(va, text):
+        if va_int(va) in program:
+            raise ValueError(f"BODY_DIMENSIONS_HELPER maps {va} twice")
+        program[va_int(va)] = text
+
+    frame = helper["frame"]
+    for va, register in frame["saves"]:
+        put(va, f"push {register}")
+    put(frame["base"], "mov ebp, esp")
+    put(frame["reserve"]["site"], f"sub esp, 0x{frame['reserve']['bytes']:x}")
+    put(helper["record_in_ebx"], "mov ebx, eax")
+    zero = helper["zero"]
+    put(zero["site"], f"xor {zero['register']}, {zero['register']}")
+    for va, name in zero["stores"]:
+        put(va, f"mov {slot[name]}, {zero['register']}")
+    put(helper["list"]["site"], f"mov edx, {capstone_memory('eax', int(helper['list']['offset'], 16))}")
+    flag = helper["flag"]
+    put(flag["set"], f"mov {flag['register']}, 1")
+    put(helper["list"]["test"], "test edx, edx")
+    put(helper["list"]["empty_jump"], f"je 0x{va_int(helper['mirror']['test']):x}")
+    spill = capstone_memory("ebp", flag["slot"])
+    put(flag["load"], f"mov eax, {element['first']}")
+    put(flag["spill"], f"mov {spill}, eax")
+    put(flag["zero"], "fldz")
+    put(flag["compare"], f"fcomp {spill}")
+    put(flag["status"], "fnstsw ax")
+    put(flag["flags"], "sahf")
+    put(flag["keep"], f"jbe 0x{va_int(helper['bounds'][0]['load']):x}")
+    put(flag["clear"], f"xor {flag['register']}, {flag['register']}")
+    bounds = helper["bounds"]
+    for index, bound in enumerate(bounds):
+        after = bounds[index + 1]["load"] if index + 1 < len(bounds) else helper["next"]["load"]
+        scratch = capstone_memory("ebp", bound["scratch"])
+        bound_slot = slot[f"{bound['value']}_{bound['side']}"]
+        put(bound["load"], f"fld {spill if bound.get('from_spill') else element[bound['value']]}")
+        put(bound["op"], f"{'fsub' if bound['side'] == 'lower' else 'fadd'} {element[helper['spread']]}")
+        put(bound["keep"], f"fst {scratch}")
+        put(bound["compare"], f"fcomp {bound_slot}")
+        put(bound["status"], "fnstsw ax")
+        put(bound["flags"], "sahf")
+        put(bound["skip"], f"{'jae' if bound['side'] == 'lower' else 'jbe'} 0x{va_int(after):x}")
+        put(bound["copy_load"], f"mov eax, {scratch}")
+        put(bound["copy_store"], f"mov {bound_slot}, eax")
+    step = helper["next"]
+    put(step["load"], f"mov edx, {element['next']}")
+    put(step["test"], "test edx, edx")
+    put(step["repeat"], f"jne 0x{va_int(flag['load']):x}")
+    mirror = helper["mirror"]
+    put(mirror["test"], f"test {flag['register']}, {flag['register']}")
+    put(mirror["skip"], f"je 0x{va_int(helper['result']['loads'][0][0]):x}")
+    put(mirror["load"], f"fld {slot['first_upper']}")
+    put(mirror["negate"], "fchs")
+    put(mirror["store"], f"fstp {slot['first_lower']}")
+    result = helper["result"]
+    for va, name in result["loads"]:
+        put(va, f"fld {slot[name]}")
+    for va, kind, operand in result["steps"]:
+        if kind == "fxch":
+            put(va, f"fxch st({operand})")
+        elif kind == "fsub":
+            put(va, f"fsub {slot[operand]}")
+        elif kind == "fstp":
+            put(va, f"fstp {capstone_memory('ebp', operand)}")
+        elif kind == "reload":
+            put(va, f"mov eax, {capstone_memory('ebp', operand)}")
+        else:
+            raise ValueError(f"BODY_DIMENSIONS_HELPER's result step at {va} has an unknown kind {kind!r}")
+    for offset, va in helper["stores"].items():
+        put(va, f"mov {capstone_memory('ebx', int(offset, 16))}, {0 if offset == '0x58' else 'eax'}")
+    put(frame["release"], "mov esp, ebp")
+    for va, register in frame["restores"]:
+        put(va, f"pop {register}")
+    put(frame["ret"], "ret")
+    return program
+
+
+def body_dimensions_result_problems(helper=None):
+    """Evaluate the map's `result` sequence on the x87 stack by name and check that each of + 0x4c, + 0x50 and + 0x54
+    gets its value's upper bound minus its lower bound, as `values` says, and + 0x58 the 0."""
+    helper = BODY_DIMENSIONS_HELPER if helper is None else helper
+    result = helper["result"]
+    events = [(va_int(va), "load", name) for va, name in result["loads"]]
+    events += [(va_int(va), kind, operand) for va, kind, operand in result["steps"]]
+    events += [(va_int(va), "store", offset) for offset, va in helper["stores"].items()]
+    stack, frame, eax, stored = [], {}, None, {}
+    try:
+        for _, kind, operand in sorted(events):
+            if kind == "load":
+                stack.insert(0, (operand,))
+            elif kind == "fxch":
+                stack[0], stack[operand] = stack[operand], stack[0]
+            elif kind == "fsub":
+                stack[0] = stack[0] + ("-", operand)
+            elif kind == "fstp":
+                frame[operand] = stack.pop(0)
+            elif kind == "reload":
+                eax = frame[operand]
+            else:
+                stored[operand] = 0 if operand == "0x58" else eax
+    except (IndexError, KeyError) as error:
+        return [f"the DIMENSIONS helper's result sequence does not evaluate: {error!r}"]
+    expected = {offset: (f"{value}_upper", "-", f"{value}_lower") for offset, value in result["values"].items()}
+    expected["0x58"] = 0
+    problems = []
+    if stored != expected:
+        problems.append(f"the DIMENSIONS helper's result sequence stores {stored}, the map says {expected}")
+    if stack:
+        problems.append(f"the DIMENSIONS helper's result sequence leaves {len(stack)} values on the x87 stack")
+    return problems
+
+
+DIMENSIONS_MEMORY = re.compile(r"dword ptr \[(\w+)(?: ([+-]) (0x[0-9a-f]+|\d+))?\]")
+DIMENSIONS_BRANCH = re.compile(r"(j\w+) 0x([0-9a-f]+)")
+
+
+def body_dimensions_reached(lines, start):
+    """The VAs reached from start through the committed lines: fall through, take every branch, stop at ret."""
+    order = [va for va, _ in lines]
+    text = dict(lines)
+    reached, pending = set(), [start]
+    while pending:
+        va = pending.pop()
+        if va in reached or va not in text:
+            continue
+        reached.add(va)
+        branch = DIMENSIONS_BRANCH.fullmatch(text[va])
+        if branch:
+            pending.append(int(branch[2], 16))
+        if text[va] != "ret" and not (branch and branch[1] == "jmp") and order.index(va) + 1 < len(order):
+            pending.append(order[order.index(va) + 1])
+    return reached
+
+
+def body_dimensions_helper_problems(lines, evidence=None, helper=None, lists=None):
+    """List every way the committed derive_body_dimensions.asm (lines, asm_lines()) and field-evidence.json disagree
+    with BODY_DIMENSIONS_HELPER.
+
+    Walks every instruction reachable from the entry, following both sides of each branch: each must be a mapped site
+    whose text is what body_dimensions_program() renders, so a changed offset, a swapped jae/jbe or an extra
+    instruction is refused. Independently of the rendering, it refuses any call, any write through a register that is
+    not one of the four mapped stores through EBX, any read through EDX of an element offset the map does not read, any
+    access through EAX but the + 0x28 list head, and any EBP slot outside the map. Every mapped site must be reached
+    and byte-checked in field-evidence.json, with as many bytes as the instruction runs to the next one, and every
+    byte-checked site in the span must be mapped. The `result` sequence must leave each value's upper minus lower
+    bound at its offset (body_dimensions_result_problems()), and `bounds` must cover each value's lower and upper bound
+    once.
+    """
+    helper = BODY_DIMENSIONS_HELPER if helper is None else helper
+    evidence = load_field_evidence() if evidence is None else evidence
+    problems = []
+    try:
+        program = body_dimensions_program(helper, lists)
+    except (KeyError, ValueError) as error:
+        return [f"BODY_DIMENSIONS_HELPER does not render: {error}"]
+    offsets = body_dimensions_offsets(lists)
+    pairs = sorted((bound["value"], bound["side"]) for bound in helper["bounds"])
+    if pairs != sorted((value, side) for value in ("first", "second", "third") for side in ("lower", "upper")):
+        problems.append(f"the DIMENSIONS helper's bounds are {pairs}, not each value's lower and upper bound once")
+    if int(helper["list"]["offset"], 16) != int(BODY_LIST_ELEMENTS["COLLISION_SPHERE"]["link"]["record_offset"], 16):
+        problems.append("the DIMENSIONS helper's list is not the record's COLLISION_SPHERE list")
+    problems += body_dimensions_result_problems(helper)
+    text = dict(lines)
+    start, end = helper["span"]
+    reached = body_dimensions_reached(lines, start)
+    for va in sorted(reached):
+        if va not in program:
+            problems.append(f"the DIMENSIONS helper reaches 0x{va:08x} ({text[va]}), which is not a mapped site")
+        elif text[va] != program[va]:
+            problems.append(f"the DIMENSIONS helper has {text[va]!r} at 0x{va:08x}, the map says {program[va]!r}")
+    for va in sorted(set(program) - reached):
+        problems.append(f"the DIMENSIONS helper's mapped site 0x{va:08x} ({program[va]}) is not reached from its entry")
+    read = {offsets[name] for name in ("first", "second", "third", helper["spread"], "next")}
+    stores = {(int(offset, 16), va_int(va)) for offset, va in helper["stores"].items()}
+    frame = set(helper["slots"].values()) | {helper["flag"]["slot"]} | {bound["scratch"] for bound in helper["bounds"]}
+    frame |= {operand for _, kind, operand in helper["result"]["steps"] if kind in ("fstp", "reload")}
+    for va in sorted(reached):
+        line = text[va]
+        if is_call_text(line):
+            problems.append(f"the DIMENSIONS helper calls at 0x{va:08x} ({line})")
+        match = DIMENSIONS_MEMORY.search(line)
+        if not match:
+            continue
+        base, disp = match[1], (int(match[3], 0) * (-1 if match[2] == "-" else 1) if match[3] else 0)
+        written = BODY_WRITE.fullmatch(line) is not None
+        if base == "ebx" and (not written or (disp, va) not in stores):
+            problems.append(f"the DIMENSIONS helper accesses the record at 0x{va:08x} ({line}), which is not one of "
+                            "its mapped stores")
+        elif base == "edx" and (written or disp not in read):
+            problems.append(f"the DIMENSIONS helper {'writes' if written else 'reads'} element + 0x{disp:02x} at "
+                            f"0x{va:08x} ({line}), which the map does not read")
+        elif base == "eax" and (written or va != va_int(helper["list"]["site"])):
+            problems.append(f"the DIMENSIONS helper accesses [eax] at 0x{va:08x} ({line}), not the list head")
+        elif base == "ebp" and disp not in frame:
+            problems.append(f"the DIMENSIONS helper uses the stack slot at 0x{va:08x} ({line}), which the map does "
+                            "not name")
+        elif base not in ("ebx", "edx", "eax", "ebp"):
+            problems.append(f"the DIMENSIONS helper accesses memory through {base} at 0x{va:08x} ({line})")
+    by_va = {site["va"]: site["bytes"] for site in evidence}
+    order = sorted(program)
+    for index, va in enumerate(order):
+        size = (order[index + 1] if index + 1 < len(order) else end) - va
+        if va not in by_va:
+            problems.append(f"the DIMENSIONS helper's site 0x{va:08x} ({program[va]}) is not byte-checked")
+        elif len(by_va[va]) // 2 != size:
+            problems.append(f"the DIMENSIONS helper's byte-checked site 0x{va:08x} has {len(by_va[va]) // 2} bytes, "
+                            f"its instruction {size}")
+    for va in sorted(set(by_va) - set(program)):
+        if start <= va < end:
+            problems.append(f"byte-checked DIMENSIONS helper site 0x{va:08x} is not in BODY_DIMENSIONS_HELPER")
+    return problems
+
+
+def x87_round(value, bits):
+    """Round an exact rational to `bits` significant bits, ties to even, with the x87's wide exponent range."""
+    if value == 0:
+        return Fraction(0)
+    magnitude = abs(value)
+    exponent = magnitude.numerator.bit_length() - magnitude.denominator.bit_length()
+    if Fraction(2) ** exponent > magnitude:
+        exponent -= 1
+    scaled = magnitude * Fraction(2) ** (bits - 1 - exponent)
+    mantissa, remainder = divmod(scaled.numerator, scaled.denominator)
+    if 2 * remainder > scaled.denominator or (2 * remainder == scaled.denominator and mantissa % 2):
+        mantissa += 1
+    rounded = mantissa / Fraction(2) ** (bits - 1 - exponent)
+    return -rounded if value < 0 else rounded
+
+
+# x87 precision control: the significand bits each arithmetic result is rounded to (PC = 00, 10 and 11).
+X87_PRECISIONS = (24, 53, 64)
+DIMENSIONS_RECORD, DIMENSIONS_ELEMENTS, DIMENSIONS_STACK = 0x1000, 0x2000, 0x8000
+
+
+def run_body_dimensions_helper(lines, spheres, precision=64, start=None, limit=100_000):
+    """Execute the committed derive_body_dimensions.asm (lines, asm_lines()) on a record whose + 0x28 list holds
+    spheres, each a COLLISION_SPHERE line's four numbers as float32 bits in loader order, and return {record offset:
+    dword} for every dword it writes in the record.
+
+    A small interpreter for exactly the instructions the routine uses: x87 values are kept as exact rationals with
+    their sign of zero, every fadd and fsub result is rounded to `precision` bits (X87_PRECISIONS) with the x87's
+    exponent range, fld of a float32 is exact, and fst and fstp round to float32 with float32_nearest(). Comparisons
+    see the unrounded register value. Any other instruction, a non-finite value or a run past `limit` raises
+    ValueError. It shares no code with derive_body_dimensions(): it is the routine's own instructions, run.
+    """
+    text = dict(lines)
+    order = sorted(text)
+    regs = {"eax": DIMENSIONS_RECORD, "ebx": 0, "ecx": 0, "edx": 0, "ebp": 0, "esp": DIMENSIONS_STACK}
+    memory = {DIMENSIONS_RECORD + 0x28: DIMENSIONS_ELEMENTS if spheres else 0}
+    for index, values in enumerate(spheres):
+        address = DIMENSIONS_ELEMENTS + 0x18 * index
+        for offset, bits in zip((0x00, 0x04, 0x08, 0x10), values, strict=True):
+            memory[address + offset] = bits
+        memory[address + 0x14] = address + 0x18 if index + 1 < len(spheres) else 0
+    fpu, flags, written, status = [], {"zf": False, "cf": False}, {}, 0
+
+    def address(operand):
+        match = DIMENSIONS_MEMORY.fullmatch(operand)
+        if not match:
+            raise ValueError(f"unsupported operand {operand!r}")
+        disp = int(match[3], 0) * (-1 if match[2] == "-" else 1) if match[3] else 0
+        return (regs[match[1]] + disp) & 0xffffffff
+
+    def load(bits):
+        return (float32_exact(bits), bits == 0x80000000)
+
+    def store(value):
+        exact, negative_zero = value
+        return (0x80000000 if negative_zero else 0) if exact == 0 else float32_nearest(exact)
+
+    def add(a, b):
+        exact = a[0] + b[0]
+        if exact == 0:
+            return (Fraction(0), a[0] == 0 and b[0] == 0 and a[1] and b[1])
+        return (x87_round(exact, precision), False)
+
+    def negate(a):
+        return (-a[0], not a[1] if a[0] == 0 else False)
+
+    def value(operand):
+        return regs[operand] if operand in regs else int(operand, 0)
+
+    va = order[0] if start is None else start
+    for _ in range(limit):
+        mnemonic, _, rest = text[va].partition(" ")
+        operands = rest.split(", ") if rest else []
+        following = order[order.index(va) + 1] if order.index(va) + 1 < len(order) else None
+        jump = None
+        if mnemonic == "push":
+            regs["esp"] -= 4
+            memory[regs["esp"]] = regs[operands[0]]
+        elif mnemonic == "pop":
+            regs[operands[0]] = memory.get(regs["esp"], 0)
+            regs["esp"] += 4
+        elif mnemonic == "ret":
+            if regs["esp"] != DIMENSIONS_STACK:
+                raise ValueError("the routine returns with an unbalanced stack")
+            return written
+        elif mnemonic in ("mov", "sub", "xor", "test"):
+            target, source = operands
+            if mnemonic == "mov" and target.startswith("dword ptr"):
+                at = address(target)
+                memory[at] = value(source)
+                if DIMENSIONS_RECORD <= at < DIMENSIONS_RECORD + BODY_RECORD_SIZE:
+                    written[at - DIMENSIONS_RECORD] = memory[at]
+            elif mnemonic == "mov":
+                regs[target] = memory.get(address(source), 0) if source.startswith("dword ptr") else value(source)
+            elif mnemonic == "sub":
+                regs[target] = (regs[target] - value(source)) & 0xffffffff
+            elif mnemonic == "xor":
+                regs[target] ^= value(source)
+            else:
+                flags.update(zf=(regs[target] & value(source)) == 0, cf=False)
+        elif mnemonic == "fldz":
+            fpu.insert(0, (Fraction(0), False))
+        elif mnemonic == "fld":
+            fpu.insert(0, load(memory.get(address(operands[0]), 0)))
+        elif mnemonic in ("fadd", "fsub"):
+            operand = load(memory.get(address(operands[0]), 0))
+            fpu[0] = add(fpu[0], operand if mnemonic == "fadd" else negate(operand))
+        elif mnemonic in ("fst", "fstp"):
+            memory[address(operands[0])] = store(fpu[0])
+            if mnemonic == "fstp":
+                fpu.pop(0)
+        elif mnemonic == "fcomp":
+            right = load(memory.get(address(operands[0]), 0))[0]
+            left = fpu.pop(0)[0]
+            status = (left < right) << 8 | (left == right) << 14  # C0 and C3; C2 stays 0 for ordered values
+        elif mnemonic == "fnstsw" and operands == ["ax"]:
+            regs["eax"] = (regs["eax"] & 0xffff0000) | status
+        elif mnemonic == "sahf":
+            flags.update(cf=bool(regs["eax"] >> 8 & 1), zf=bool(regs["eax"] >> 14 & 1))
+        elif mnemonic == "fchs":
+            fpu[0] = negate(fpu[0])
+        elif mnemonic == "fxch":
+            index = int(operands[0][3:-1])
+            fpu[0], fpu[index] = fpu[index], fpu[0]
+        elif mnemonic in ("je", "jne", "jae", "jbe", "jmp"):
+            taken = {"je": flags["zf"], "jne": not flags["zf"], "jae": not flags["cf"],
+                     "jbe": flags["cf"] or flags["zf"], "jmp": True}[mnemonic]
+            jump = int(operands[0], 16) if taken else None
+        else:
+            raise ValueError(f"unsupported instruction at 0x{va:08x}: {text[va]}")
+        if jump is None and following is None:
+            raise ValueError("the routine runs past its export")
+        va = jump if jump is not None else following
+    raise ValueError(f"the routine did not return within {limit} instructions")
+
+
+def body_dimensions_spheres(items, exact=False):
+    """A COLLISION_SPHERE list's lines (parse_bodies()'s `repeated` items, in loader order) as the float32 bits the
+    loader stores for their four numbers: from each value through struct, or with exact=True from the written
+    decimal with float32_nearest()."""
+    if exact:
+        return [tuple(float32_nearest(Fraction(token)) for token in item["written"]) for item in items]
+    return [tuple(float32_bits(number) for number in item["values"]) for item in items]
+
+
+def derive_body_dimensions(items):
+    """What 0x005206f0 stores at + 0x4c, + 0x50 and + 0x54 for a record whose COLLISION_SPHERE list holds items (in
+    loader order, which is file order), and its flag: return ([three float32 bits], flag).
+
+    Each number is the float32 the loader stored. Every bound starts at 0 and the flag at 1. For each line, the flag is
+    cleared when its first number is below 0; then for its first, second and third numbers, the number minus the
+    fourth number replaces the lower bound when it is below it, and the number plus the fourth replaces the upper bound
+    when it is above it (each compare sees the unrounded result, each stored bound is its float32). If the flag is
+    still set, the first lower bound becomes the negated first upper bound. Each result is the float32 of upper minus
+    lower. A sum or difference of two float32 values is computed exactly enough in a double that comparing it and
+    rounding it to float32 give what the x87 gives at any precision control (run_body_dimensions_helper() checks this
+    against the routine's instructions). A result beyond float32 raises ValueError.
+    """
+    def f32(value):
+        try:
+            return float32_value(float32_bits(value))
+        except OverflowError as error:
+            raise ValueError(f"a DIMENSIONS bound {value!r} is beyond float32") from error
+
+    lower, upper, flag = [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], 1
+    for bits in body_dimensions_spheres(items):
+        numbers = [float32_value(value) for value in bits]
+        if numbers[0] < 0:
+            flag = 0
+        for axis in range(3):
+            low, high = numbers[axis] - numbers[3], numbers[axis] + numbers[3]
+            if not low >= lower[axis]:
+                lower[axis] = f32(low)
+            if high > upper[axis]:
+                upper[axis] = f32(high)
+    if flag:
+        lower[0] = -upper[0]
+    return [float32_bits(f32(upper[axis] - lower[axis])) for axis in range(3)], flag
+
+
+def body_derived_dimensions(items):
+    """The `derived` keys a zero DIMENSIONS declaration gets: the helper, the three float32 values and bits it stores,
+    the 0 it stores at + 0x58, its flag and the COLLISION_SPHERE lines it walked, in loader order."""
+    bits, flag = derive_body_dimensions(items)
+    return {"recomputed_by": BODY_DIMENSIONS_ROUTINE, "derived": [float32_value(value) for value in bits],
+            "derived_bits": [f"0x{value:08x}" for value in bits], "derived_58": 0, "derived_flag": flag,
+            "derived_from": [item["line"] for item in items]}
+
+
+BODY_DERIVED_KEYS = ("recomputed_by", "derived", "derived_bits", "derived_58", "derived_flag", "derived_from")
+
+
+def check_body_dimensions(records, lines=None, precisions=X87_PRECISIONS):
+    """Run the committed routine (run_body_dimensions_helper()) on the written decimals of every record's
+    COLLISION_SPHERE lines before its zero DIMENSIONS, at each x87 precision, and require the bits parse_bodies()
+    gave; return the names of the records checked."""
+    lines = load_body_helper_lines() if lines is None else lines
+    checked = []
+    for record in records:
+        field = record["fields"].get("DIMENSIONS")
+        if field is None or "derived" not in field:
+            continue
+        items = [item for item in record["repeated"]["COLLISION_SPHERE"] if item["line"] in field["derived_from"]]
+        expected = {0x4c + 4 * axis: int(bits, 16) for axis, bits in enumerate(field["derived_bits"])}
+        expected[0x58] = field["derived_58"]
+        for precision in precisions:
+            found = run_body_dimensions_helper(lines, body_dimensions_spheres(items, exact=True), precision)
+            require(found == expected, f"Body DIMENSIONS derived for {record['type']} disagree with 0x005206f0 run at "
+                                       f"{precision} bits: {({hex(k): hex(v) for k, v in found.items()})}")
+        checked.append(record["type"])
+    return checked
 
 
 def body_dispatch_problems(lines, tag_ids, stores=None, dispatch_only=None, record=None, dispatch=None, copy=None,
@@ -6232,6 +6770,18 @@ def verify_text_databases(game_dir, known_tags, evidence=None, tag_ids=None, hea
     problems = body_dispatch_problems(load_body_loader_lines() if body_loader is None else body_loader, tag_ids,
                                       helper_lines=body_helper)
     require(not problems, "Body loader dispatch disagrees with the body maps: " + "; ".join(problems))
+    helper_lines = load_body_helper_lines() if body_helper is None else body_helper
+    problems = body_dimensions_helper_problems(helper_lines, evidence)
+    require(not problems, "The DIMENSIONS helper disagrees with BODY_DIMENSIONS_HELPER: " + "; ".join(problems))
+    derived = check_body_dimensions(bodies, helper_lines)
+    require(derived == BODY_DEMO_DERIVED_DIMENSIONS, f"Bodies with a derived DIMENSIONS mismatch: {derived}")
+    partial = [record["type"] for record in bodies if record["type"] in derived and
+               record["fields"]["DIMENSIONS"]["derived_from"] != [item["line"] for item in
+                                                                  record["repeated"]["COLLISION_SPHERE"]]]
+    require(not partial, "Bodies whose zero DIMENSIONS comes before some of their COLLISION_SPHERE lines: "
+            + ", ".join(partial))
+    copied = sorted(name for name, entry in body_fields.items() if "derived" in entry["fields"]["DIMENSIONS"])
+    require(not copied, "Inheriting bodies whose DIMENSIONS the helper derived: " + ", ".join(copied))
     problems = body_layout_problems(load_layout_header() if header is None else header)
     require(not problems, "Body stores disagree with recovered/fr3_database_layouts.h: " + "; ".join(problems))
     list_counts = body_list_counts(bodies)
@@ -6288,7 +6838,7 @@ def verify_text_databases(game_dir, known_tags, evidence=None, tag_ids=None, hea
             "body_inherit_warnings": warnings, "body_overwritten": early,
             "body_list_lines": list_counts, "body_list_tags": sorted(BODY_LIST_ELEMENTS),
             "body_mass_words": dict(sorted(kinds.items())), "body_aerofoil_words": dict(sorted(aerofoil_words.items())),
-            "body_aerofoil_provenance": dict(sorted(provenance.items()))}
+            "body_aerofoil_provenance": dict(sorted(provenance.items())), "body_derived_dimensions": len(derived)}
 
 
 def write_databases(game_dir, output, known_tags, stems=tuple(DATABASES), bases=None):
