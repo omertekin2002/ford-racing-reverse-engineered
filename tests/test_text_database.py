@@ -4996,6 +4996,18 @@ class DeriveBodyAerofoilTests(unittest.TestCase):
         self.assertEqual(body_aerofoil_positions(block, exact=True), body_aerofoil_positions(block))
         self.assertEqual(body_aerofoil_positions(block)[0][0], 0x80000000)
 
+    def test_derived_values_come_from_the_written_decimals(self):
+        # 1.0000000596046448 lies just above the midpoint between 1.0 and the next float32, but its nearest double is
+        # the midpoint, so going through a double first would round it to 1.0 (ties to even). bodies.json's derived
+        # values and check_body_aerofoil_derived() must take the same float32: the one nearest the written decimal.
+        text = (":TYPE ROOT\n:AEROFOIL\n:TYPE FRONT_SPOILER\n:POSITION 0 0 0\n:POSITION 1.0000000596046448 0 0\n"
+                ":POSITION 1.0000000596046448 1 0\n:POSITION 0 1 0\n:END\n")
+        records = parse_bodies(text, TAGS)
+        resolved = resolve_body_aerofoils(records)
+        stores = {store["offset"]: store for store in resolved["ROOT"]["elements"][0]["stores"]}
+        self.assertEqual(stores["0x04"]["bits"], "0x3f800001")
+        self.assertEqual(check_body_aerofoil_derived(records, resolved), (1, 0))
+
     def test_copied_elements_carry_their_source_values(self):
         text = (":TYPE ROOT\n" + aerofoil_block("FRONT_SPOILER") + aerofoil_block("REAR_SPOILER", 0.5, 0.6, 0.9, 0.7)
                 + ":TYPE CHILD\n:INHERIT_TYPE ROOT\n:TYPE GRANDCHILD\n:INHERIT_TYPE CHILD\n:END\n")

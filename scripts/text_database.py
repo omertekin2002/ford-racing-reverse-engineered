@@ -5956,7 +5956,7 @@ def body_aerofoil_element(block, aerofoil=None, kinds=None, helpers=None):
                           "copy_of": copied["source"],
                           **{key: source[key] for key in ("line", "position", "value_index", "written", "value",
                                                           "stored") if key in source}}
-    values = body_aerofoil_derived(body_aerofoil_positions(block))
+    values = body_aerofoil_derived(body_aerofoil_positions(block, exact=True))
     for offset, derived in aerofoil["derived"].items():
         routine = BODY_LOADER_SPAN[0] if derived["where"] == "body loader" else helpers[derived["where"]]["span"][0]
         stores[offset] = {"offset": offset, "field": derived["field"], "sites": derived["sites"],
