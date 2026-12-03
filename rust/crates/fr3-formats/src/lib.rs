@@ -12,5 +12,6 @@ pub mod le;
 pub mod pcg;
 pub mod scene;
 pub mod spc;
+pub mod text;
 pub mod tlate;
 pub mod xbx;

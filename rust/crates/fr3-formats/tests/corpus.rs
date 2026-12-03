@@ -4,7 +4,9 @@
 //! TypeScript engine's, as written by `engine/scripts/rust-oracle-dxt.ts`, `engine/scripts/rust-oracle-xbx.ts`,
 //! `engine/scripts/rust-oracle-scene.ts`, `engine/scripts/rust-oracle-pcg.ts`, `engine/scripts/rust-oracle-spc.ts`
 //! and `engine/scripts/rust-oracle-fonts.ts` to the files named by `FR3_TS_DXT_ORACLE`, `FR3_TS_XBX_ORACLE`,
-//! `FR3_TS_SCENE_ORACLE`, `FR3_TS_PCG_ORACLE`, `FR3_TS_SPC_ORACLE` and `FR3_TS_FONTS_ORACLE`.
+//! `FR3_TS_SCENE_ORACLE`, `FR3_TS_PCG_ORACLE`, `FR3_TS_SPC_ORACLE` and `FR3_TS_FONTS_ORACLE`. It also shapes every code
+//! unit, every translation, hand-picked and fuzzed strings with each font and compares that with the TypeScript
+//! engine's text shaping, as written by `engine/scripts/rust-oracle-text.ts` to the file named by `FR3_TS_TEXT_ORACLE`.
 //! Each test is skipped without `game/` or its oracle, except under CI, where either one missing is a failure.
 
 use std::collections::BTreeMap;
@@ -21,6 +23,7 @@ use fr3_formats::scene::{
     BinInfo, SceneCamera, SceneChild, SceneChildren, SceneDatabase, SceneRoot, parse_3dobjdb, parse_bininfo,
 };
 use fr3_formats::spc::{MpcIndex, ParseMpcOptions, SpcBank, parse_mpc, parse_spc};
+use fr3_formats::text::{layout_text, lookup_glyph, measure_text_line, transliterate_for_font};
 use fr3_formats::tlate::{TranslationTable, parse_translation_table};
 use fr3_formats::xbx::{MeshPart, MeshPartGeometry, MeshSlot, XbxVertexOptions, parse_3dobjs_xbx, parse_xbx};
 use fr3_vfs::{DirVfs, Vfs, unpack_fr3_resource};
@@ -1328,4 +1331,232 @@ fn parses_the_fonts_and_every_translation_table_like_the_typescript_engine() {
     // Every file in the game parses; matching rejections would hide a regression shared by both engines.
     assert_eq!(rejected, 0);
     assert_eq!((actual_fonts.len(), tables), (FONTS, TRANSLATION_TABLES));
+}
+
+/// The values in all 13 translation tables.
+const TRANSLATION_VALUES: usize = 21_038;
+
+/// The oracle's doubles are the hex bits of their encoding.
+fn f64_from_bits(value: &Value) -> f64 {
+    f64::from_bits(u64::from_str_radix(value.as_str().unwrap(), 16).unwrap())
+}
+
+fn code_units(value: &Value) -> Vec<u16> {
+    value
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|unit| u16::try_from(unit.as_u64().unwrap()).unwrap())
+        .collect()
+}
+
+/// The `layoutText` settings the oracle's `grid` line lists.
+struct LayoutGrid {
+    /// `[box_width, scale, word_wrap]`.
+    configs: Vec<(f64, f64, bool)>,
+    justify: Vec<f64>,
+    heights: Vec<f64>,
+}
+
+impl LayoutGrid {
+    fn from_oracle(grid: &Value) -> Self {
+        let doubles = |key: &str| grid[key].as_array().unwrap().iter().map(f64_from_bits).collect();
+        let configs = grid["configs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|config| {
+                (
+                    f64_from_bits(&config[0]),
+                    f64_from_bits(&config[1]),
+                    config[2].as_bool().unwrap(),
+                )
+            })
+            .collect();
+        Self {
+            configs,
+            justify: doubles("justify"),
+            heights: doubles("heights"),
+        }
+    }
+
+    /// The oracle's layout digest for the `index`th string of a set, and the number of layouts it covers.
+    fn digest(&self, font: &ParsedFont<'_>, text: &[u16], index: usize, full: bool) -> (String, usize) {
+        let mut hash = Sha256::new();
+        let mut layouts = 0;
+        let mut add = |box_width, box_height, justify, wrap, scale| {
+            let lines = layout_text(font, text, box_width, box_height, justify, wrap, scale);
+            hash.update((lines.len() as u32).to_le_bytes());
+            for line in &lines {
+                hash.update((line.text.len() as u32).to_le_bytes());
+                for unit in &line.text {
+                    hash.update(unit.to_le_bytes());
+                }
+                for value in [line.width, line.x, line.y] {
+                    hash.update(value.to_le_bytes());
+                }
+            }
+            layouts += 1;
+        };
+        for (k, &(box_width, scale, wrap)) in self.configs.iter().enumerate() {
+            if full {
+                for &justify in &self.justify {
+                    for &height in &self.heights {
+                        add(box_width, height, justify, wrap, scale);
+                    }
+                }
+            } else {
+                let justify = self.justify[(index + k) % self.justify.len()];
+                let height = self.heights[(index + 3 * k) % self.heights.len()];
+                add(box_width, height, justify, wrap, scale);
+            }
+        }
+        (format!("{:x}", hash.finalize())[..16].to_owned(), layouts)
+    }
+}
+
+/// Compares two lists element by element, printing the first few differences; returns the number of differences.
+fn count_differences(what: &str, wanted: &[Value], actual: &[Value]) -> usize {
+    let mut differences = usize::from(wanted.len() != actual.len());
+    if differences > 0 {
+        eprintln!("{what}: TypeScript has {} items, Rust {}", wanted.len(), actual.len());
+    }
+    for (index, (wanted, actual)) in wanted.iter().zip(actual).enumerate() {
+        if wanted != actual {
+            differences += 1;
+            if differences <= 5 {
+                eprintln!("{what} item {index}:\n  typescript: {wanted}\n  rust:       {actual}");
+            }
+        }
+    }
+    differences
+}
+
+#[test]
+fn shapes_text_like_the_typescript_engine() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let game = root.join("game");
+    let oracle = std::env::var_os("FR3_TS_TEXT_ORACLE").filter(|path| Path::new(path).is_file());
+    let (Some(oracle), true) = (oracle, game.is_dir()) else {
+        let reason = "needs game/ and FR3_TS_TEXT_ORACLE pointing at engine/scripts/rust-oracle-text.ts output";
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "text shaping corpus test cannot run in CI: it {reason}"
+        );
+        eprintln!("skipping the text shaping corpus test: it {reason}");
+        return;
+    };
+
+    let vfs = DirVfs::open(&game).unwrap();
+    let (base, data) = (
+        vfs.read_unpacked("FONTS/fontbase.dat").unwrap(),
+        vfs.read_unpacked("FONTS/fontdata.dat").unwrap(),
+    );
+    let fonts = parse_fonts(&base, &data).unwrap();
+    let tables: BTreeMap<String, Vec<Vec<u16>>> = vfs
+        .list("language/")
+        .into_iter()
+        .filter(|path| path.to_ascii_lowercase().ends_with(".dat"))
+        .map(|path| {
+            let table = parse_translation_table(&vfs.read_unpacked(&path).unwrap()).unwrap();
+            let values = table
+                .entries
+                .values()
+                .map(|value| value.encode_utf16().collect())
+                .collect();
+            (path, values)
+        })
+        .collect();
+
+    let mut lines = std::io::BufReader::new(std::fs::File::open(oracle).unwrap())
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(&line.unwrap()).unwrap());
+    let grid = LayoutGrid::from_oracle(&lines.next().unwrap()["grid"]);
+
+    let mut mismatches = 0;
+    let (mut unit_fonts, mut strings, mut layouts) = (0, 0, 0);
+    let mut tlate_values: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut sets = BTreeMap::new();
+    for line in lines {
+        if let Some(index) = line.get("units") {
+            let font = &fonts[index.as_u64().unwrap() as usize];
+            let (mut transliterated, mut lookup_runs) = (Vec::new(), Vec::new());
+            let mut last_glyph = None;
+            for unit in 0..=u16::MAX {
+                let result = transliterate_for_font(font, &[unit]);
+                if result != [unit] {
+                    transliterated.push(json!([unit, result]));
+                }
+                let glyph = lookup_glyph(font, unit).map_or(-1, |glyph| {
+                    font.glyphs.iter().position(|g| std::ptr::eq(g, glyph)).unwrap() as i64
+                });
+                if last_glyph != Some(glyph) {
+                    lookup_runs.push(json!([unit, glyph]));
+                    last_glyph = Some(glyph);
+                }
+            }
+            let what = format!("font {index}");
+            mismatches += count_differences(
+                &format!("{what} transliterated units"),
+                line["transliterated"].as_array().unwrap(),
+                &transliterated,
+            );
+            mismatches += count_differences(
+                &format!("{what} lookupGlyph runs"),
+                line["lookupRuns"].as_array().unwrap(),
+                &lookup_runs,
+            );
+            unit_fonts += 1;
+            continue;
+        }
+
+        let source = line["strings"].as_str().unwrap();
+        let font_index = line["font"].as_u64().unwrap() as usize;
+        let font = &fonts[font_index];
+        let full = line["full"].as_bool().unwrap();
+        let texts = match line.get("texts") {
+            Some(texts) => texts.as_array().unwrap().iter().map(code_units).collect(),
+            None => {
+                *tlate_values.entry(font_index).or_default() += tables[source].len();
+                tables[source].clone()
+            }
+        };
+        let set = sets.entry(source.to_owned()).or_insert((0, 0));
+        *set = (set.0 + 1, texts.len());
+        let actual: Vec<Value> = texts
+            .iter()
+            .enumerate()
+            .map(|(index, text)| {
+                let transliterated = transliterate_for_font(font, text);
+                let (digest, count) = grid.digest(font, text, index, full);
+                layouts += count;
+                json!([
+                    (transliterated != *text).then_some(transliterated),
+                    f64_bits(measure_text_line(font, text)),
+                    digest,
+                ])
+            })
+            .collect();
+        strings += texts.len();
+        mismatches += count_differences(
+            &format!("{source} in font {font_index}"),
+            line["results"].as_array().unwrap(),
+            &actual,
+        );
+    }
+
+    println!(
+        "compared {} code units in each of {unit_fonts} fonts, {strings} strings ({} TLATE values per font, {} \
+         handpicked and {} fuzz) and {layouts} layouts: {mismatches} mismatches",
+        u16::MAX as usize + 1,
+        tlate_values.values().next().copied().unwrap_or(0),
+        sets.get("handpicked").map_or(0, |set| set.1),
+        sets.get("fuzz").map_or(0, |set| set.1),
+    );
+    assert_eq!(mismatches, 0);
+    assert_eq!(unit_fonts, fonts.len());
+    assert_eq!(fonts.len(), FONTS);
+    assert_eq!(sets.len(), TRANSLATION_TABLES + 2);
+    assert!(sets.values().all(|&(fonts, _)| fonts == FONTS));
+    assert!(tlate_values.values().all(|&count| count == TRANSLATION_VALUES));
 }

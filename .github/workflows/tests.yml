@@ -76,6 +76,11 @@ jobs:
           echo "FR3_TS_SPC_ORACLE=$RUNNER_TEMP/rust-oracle-spc.jsonl" >> "$GITHUB_ENV"
           npx --prefix engine tsx engine/scripts/rust-oracle-fonts.ts > "$RUNNER_TEMP/rust-oracle-fonts.jsonl"
           echo "FR3_TS_FONTS_ORACLE=$RUNNER_TEMP/rust-oracle-fonts.jsonl" >> "$GITHUB_ENV"
+          npx --prefix engine tsx engine/scripts/rust-oracle-text.ts > "$RUNNER_TEMP/rust-oracle-text.jsonl"
+          echo "FR3_TS_TEXT_ORACLE=$RUNNER_TEMP/rust-oracle-text.jsonl" >> "$GITHUB_ENV"
+      - name: Check the generated Unicode tables match Node's
+        working-directory: .
+        run: npx --prefix engine tsx engine/scripts/gen-rust-text-tables.ts --check
       - name: Format
         run: cargo fmt --check
       - name: Clippy
