@@ -113,6 +113,12 @@ const slideCounterSteer = 2.5;
 const edgeSteerPerMetre = 0.3;
 const edgePreviewSeconds = 0.5;
 const edgeGuardFromSpeed = 25;
+/**
+ * The edge guard stands down while another car is within this distance along the track, ahead or behind: next to
+ * traffic, the lane a car holds is the passing logic's call, and steering toward the centre turns a shove or a pass
+ * into a second contact.
+ */
+const edgeGuardTrafficRange = 60;
 /** Slip angle (rad) at which the AI starts lifting off the throttle, and the further slip over which it lifts fully. */
 const slideLiftStart = 0.1;
 const slideLiftRange = 0.2;
@@ -369,7 +375,8 @@ export class AiDriver {
     // understeering) must turn further in than its nose suggests. The counter-steer on top still catches slides.
     const courseError = error - slip;
     const steerCommand = steerGain * courseError + 0.08 * derivative + slideCounterSteer * slip
-      + this.edgeSteer(car, track, look, laneLimit, elapsed);
+      + this.edgeSteer(car, track, look, laneLimit, elapsed,
+        obstacles.some(other => Math.abs(other.distance) < edgeGuardTrafficRange));
     this.steer = lerp(this.steer, clamp(steerCommand, -1, 1), -Math.expm1(-10 * elapsed));
 
     const alignedSpeed = targetSpeed * lerp(1, 0.32, clamp(Math.abs(error) / 1.3, 0, 1));
@@ -472,14 +479,18 @@ export class AiDriver {
   /**
    * Steering back toward the road's centre while the car drifts outward toward the edge: `edgeSteerPerMetre` for each
    * metre its lateral offset, `edgePreviewSeconds` ahead at its current outward rate, lies past `laneLimit`, faded in
-   * between `edgeGuardFromSpeed` and `steerGainFadeSpeed`. Nothing inside the lane the AI aims for, and nothing while the
-   * car holds its line or already moves back in, so a car parked past the limit (a wide grid slot, a car
-   * rubbing a wall on ice) is left to the lane recovery instead of being yanked across.
+   * between `edgeGuardFromSpeed` and `steerGainFadeSpeed`. Nothing with another car within `edgeGuardTrafficRange`,
+   * nothing inside the lane the AI aims for, and nothing while the car holds its line or already moves back in, so a car
+   * parked past the limit (a wide grid slot, a car rubbing a wall on ice) is left to the lane recovery instead of being
+   * yanked across.
    */
-  private edgeSteer(car: CarTelemetryView, track: TrackProgressSample, look: LineSample, laneLimit: number, elapsed: number): number {
+  private edgeSteer(
+    car: CarTelemetryView, track: TrackProgressSample, look: LineSample, laneLimit: number, elapsed: number,
+    trafficNear: boolean,
+  ): number {
     const previous = this.lastLateralOffset;
     this.lastLateralOffset = track.lateralOffset;
-    if (previous === undefined || !(elapsed > 0)) return 0;
+    if (previous === undefined || !(elapsed > 0) || trafficNear) return 0;
     const side = Math.sign(track.lateralOffset);
     const outwardRate = (track.lateralOffset - previous) / elapsed * side;
     // Inside the lane it aims for, the car is where the AI put it: moving out to a passing lane at the limit is a lane

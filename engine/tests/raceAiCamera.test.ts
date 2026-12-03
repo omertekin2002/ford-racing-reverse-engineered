@@ -4,7 +4,7 @@ import { parseCameraDatabase, type RacingLine, type RaceDefinition } from "../sr
 import { quatFromAxisAngle, transformPoint, type Vec3 } from "../src/math/mat4";
 import {
   AiDriver, catchupPower, sampleRacingLine,
-  type CarControlOutput, type CarTelemetryView, type GameDataDifficulty,
+  type AiObstacle, type CarControlOutput, type CarTelemetryView, type GameDataDifficulty,
 } from "../src/game/aiDriver";
 import { QuickRaceSelector, RaceManager, type RaceObservation } from "../src/game/raceManager";
 import { CameraController, cameraPresetFromDefinition, type CameraView } from "../src/game/cameraController";
@@ -212,11 +212,11 @@ test("AI pursues with its direction of travel: a car crabbing outward steers les
 test("AI steers back toward the centre while it drifts outward past its lane limit at speed", () => {
   const line = circuit(5000);
   // 16 m road: half-width 8, lane limit 8 − 1 (half car) − 1 (edge margin) = 6.
-  const run = (from: number, to: number, speed = 40) => {
+  const run = (from: number, to: number, speed = 40, obstacles: AiObstacle[] = []) => {
     const driver = new AiDriver(line, { difficulty });
     const car = { ...baseCar, speed };
-    driver.update(0.1, { car: { ...car, position: [from, 0, 0] }, track: { u: 0, lateralOffset: from } });
-    return driver.update(0.1, { car: { ...car, position: [to, 0, 0] }, track: { u: 0, lateralOffset: to } });
+    driver.update(0.1, { car: { ...car, position: [from, 0, 0] }, track: { u: 0, lateralOffset: from }, obstacles });
+    return driver.update(0.1, { car: { ...car, position: [to, 0, 0] }, track: { u: 0, lateralOffset: to }, obstacles });
   };
   const outward = run(6.3, 6.5), inward = run(6.7, 6.5), holding = run(6.5, 6.5);
   // Positive offsets are toward +x; facing +z, steering toward the centre is negative. Outward at 2 m/s, 0.5 s ahead:
@@ -227,6 +227,9 @@ test("AI steers back toward the centre while it drifts outward past its lane lim
   approximate(run(2.3, 2.5).steer, run(2.7, 2.5).steer, 0.05);
   // At 20 m/s pursuit corrects the drift itself, and the guard stays out of it.
   approximate(run(6.3, 6.5, 20).steer, run(6.7, 6.5, 20).steer, 0.05);
+  // With a car 30 m behind on the other side of the road, the lane is the passing logic's, and the guard stays out of it.
+  const behind = [{ u: 1 - 30 / line.length, lateralOffset: -4, speed: 40 }];
+  approximate(run(6.3, 6.5, 40, behind).steer, run(6.7, 6.5, 40, behind).steer, 0.05);
 });
 
 test("catchup power saturates behind and fades out ahead", () => {
