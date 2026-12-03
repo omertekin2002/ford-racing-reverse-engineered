@@ -50,14 +50,14 @@ pack slot 0, and no catch-up effect, since the only car is its own reference.
 
 `sweep` is `traffic` or `solo`, and `cars` the car list (the traffic report
 also keeps it as `lineup`). `totals` sums every car-track pair. `carTotals` sums
-each car over every track: pairs, spin-outs (and those after contact), flip
-resets, wrong-way pairs, NaN pairs and distance. `tracks` lists each car on
+each car over every track: pairs, spin-outs (and those after contact, and by
+contact kind), flip resets, wrong-way pairs, NaN pairs and distance. `tracks` lists each car on
 each track:
 
 | Field | Meaning |
 |---|---|
 | `distance` | Metres along the racing line from the grid, net of any backwards travel |
-| `spinOuts` | Each spin-out's race time and `afterContact` (see below) |
+| `spinOuts` | Each spin-out's race time, `afterContact` and `contact` (see below) |
 | `wrongWaySeconds` | Time spent facing more than 90° against the racing line while the AI drives forward (not during its reverse manoeuvre) |
 | `reversingSeconds` | Time spent in the AI's back-up manoeuvre (`driveDirection` −1) |
 | `flipResets` | Upright resets after staying inverted (physics 1 s auto-right or AI 2 s reset) |
@@ -68,7 +68,13 @@ of travel, at more than 5 m/s, while the AI drives forward. It ends when the
 heading is back within 30° of the travel direction, or the car slows below
 2 m/s. A spin-out counts as **after contact** when the car had a wall or ground
 impact (`lastImpactImpulse`) or a car-to-car impulse above 50 within the 1.5 s
-before it. A **wrong-way pair** is a car-track pair with more than 2 s of
+before it. Its `contact` says which: `"car"` (a car-to-car impulse only),
+`"wall"` (a wall or ground impact only, including the body's ground probes
+striking a bump or kerb), `"both"`, or `null` (no contact, and `afterContact`
+is false). `totals.spinOutsByContact` and each car's `spinOutsByContact` count
+them: `car`, `wall`, `both` and `none` add up to the spin-outs, and `afterCar`
+(`car` + `both`) and `afterWall` (`wall` + `both`) count each kind whether or
+not the other came too. A **wrong-way pair** is a car-track pair with more than 2 s of
 `wrongWaySeconds`.
 
 The report holds no timestamps or timings, so two runs on the same Node version
@@ -762,3 +768,187 @@ per planned point and a scan of the other cars for the edge guard.
   cars off it, but a car pushed onto it at speed still takes the probe impulse
   that rolled the five cars here.
 - **DESDR's one spin** (`F150_STX` at 39.8 s, after a contact).
+
+## Passing in traffic (#170)
+
+After #163 the solo sample had one spin-out left, and traffic was what remained.
+At `1db7cf1` the full traffic sweep (Node 24) had 32 spin-outs, 26 of them after a
+contact, and 17 wrong-way pairs. `FORD_GT` alone had seven of them on PACBR,
+with 18 s facing the wrong way. The same cars raced alone on PACBR, NTOWN3R and
+TSEBRING had none.
+
+The sweep now records which contact came before each spin-out (`contact`,
+`spinOutsByContact`; see [What the report holds](#what-the-report-holds)). At
+the base it splits the 32 into 13 after a car-to-car contact (6 with no wall or
+ground impact as well, 7 with one), 13 after a wall or ground impact only, and 6
+after none. The traces below show that most of them, including the wall-only
+ones, start with traffic.
+
+### What was wrong
+
+**Pulling out for cars it was not catching.** The AI chose a car to pass from
+every car in its lane within its braking distance to a standstill, plus 5 m:
+about 90 m for `FORD_GT` at 36 m/s. That distance fits a car stopped in the
+road, not one driving away at the same speed, yet it took the car to a passing
+lane at the edge of the road.
+
+- **`FORD_GT` on PACBR** (base, Node 24). From 7.5 s, at 35–37 m/s, it pulled
+  out to pass `SHELBY_GR1`, 40 m ahead and drawing away (45.5 m by 8.8 s). Its
+  passing lane switched sides twice as it crossed `SHELBY_GR1`'s line (+3.2 m,
+  then −3.3 m, then +2.7 m), and the lane itself reached +2.5 m, against a lane
+  limit narrowing from 3.4 to 2.6 m on a road 10 m wide. The car ran 1.5 m outward of that
+  lane to +3.9 m, its side at the road's edge. With another car within 60 m the
+  edge guard (#163) stands down. At u ≈ 0.073, (−400.4, 19.2, −249.3), where the
+  road rises over a crest, it took an impact of 12,752 N·s at 34 m/s, and its yaw
+  rate went to −4.2 rad/s. It spun at 9.2 s. Alone, the same car passes there
+  0.6 m to the other side of the line.
+- **Why `FORD_GT` spun seven times.** It came to rest facing backwards at
+  11.8 s, on a road 9 m wide there. It then turned round driving forwards on full
+  lock at 8–15 m/s, a circle (yaw rate about 1 rad/s at 10–11 m/s, so a radius
+  of 10–12 m) wider than the road. It hit the barrier at 13.3, 15.9, 19.9 and
+  23.0 s (11.6–19.9 kN·s), and every hit counted as another spin-out. Each hit
+  yawed it back past facing straight backwards. The heading error then wrapped
+  across ±180°, and the AI's full lock flipped to the other side, undoing the
+  turn. Two more spin-outs followed after 30 s: seven in all, with 18 s facing
+  the wrong way.
+- **`RS200` on TSEBRING** (base). At 20.5 s, at 44 m/s, it was pulling out to
+  pass `FORD_GT` 75 m ahead at 48 m/s, and sat at the lane limit (−3.0 m) on a
+  road narrowing from 10.6 to 9.6 m. It weaved, with slip growing from 6° to 38°,
+  left the road and hit a wall 16 m off the line at 23.2 s. At 26.25 s
+  `CHAMP_CAR`, at 52 m/s, met it rejoining across the road at 12 m/s. The AI
+  brakes only for cars inside its lane band, and `RS200` came in from 6 m to the
+  side. The side impact (1.4–1.6 kN·s) spun `CHAMP_CAR`.
+- **`RS200` and `MODEL_T` on NTOWN3R** (base). Both followed the authored line
+  from the road's left side to its right edge (authored offset 0.1 to 7.8 m,
+  lane limit 7.9 m), `RS200` at 17–30 m/s behind `MODEL_T` at about 20 m/s.
+  Around 16.5 s, for 0.5 s, `RS200`'s car to pass switched to `F150`, 35 m ahead
+  and faster (31 against 24 m/s), and its passing lane moved with it. It then
+  aimed 3.5 m inside `MODEL_T` as `MODEL_T` moved in to the lane limit, ran
+  0.8 m outward of its own lane, and touched `MODEL_T` at 17.75 s (31 against
+  20 m/s). Car-to-car impulses of 0.1–1.5 kN·s over 0.4 s took its yaw rate to
+  3 rad/s, and both cars spun at 18.3–18.4 s.
+
+The physics did what it should in each trace. A car that hits a barrier or
+another car at 30–50 m/s sideways spins. Car-to-car resolution
+(`resolveCarCollision`) is unchanged.
+
+### What changed
+
+`AiDriver` (`engine/src/game/aiDriver.ts`) now picks a car to pass only if one
+of two things holds. Cars it does not pass, it still brakes for, as before.
+
+- **It closes on that car.** The gap is within the distance this car needs to
+  slow to the other car's speed, (v² − v_other²) / (2·deceleration), plus 2 s
+  of the speed difference (`passClosingSeconds`), or within its steering
+  lookahead (5 + 0.55·v m).
+- **Following that car would hold it under 80% of the speed the road allows**
+  (`heldUpShare`). The speed it could follow at is the one the AI's traffic
+  braking already allows behind a car: √(v_other² + 2·deceleration·(gap − 3 −
+  0.3·v)).
+
+Both are capped, as before, at the braking distance to a standstill. A stopped
+or crawling car is picked just as before.
+
+The second rule is needed because of how the AI follows. Its pedal is
+proportional to the speed error, so behind a car at its own speed it levels off
+far back at that car's speed and never closes in. Under the closing rule alone,
+`F150` sat 43–68 m behind `MODEL_T` at 23–34 m/s for the last 25 s on THOCKEN,
+where the road allowed 61 m/s.
+
+`engine/tests/raceAiCamera.test.ts` drives the passing choice directly. On a
+road it may take at 46 m/s, a car at 36 m/s does not pull out for a car 45 m
+ahead at 36 or 40 m/s, and does pull out for one at 20 m/s or one within its
+lookahead. At 30 m/s on a road it may take at 65 m/s, it pulls out for a car
+60 m ahead at 30 m/s. The test fails on the base, and on the closing rule
+alone.
+
+Tried and dropped:
+
+- **The closing rule alone.** On Node 24 it gave 12 spin-outs, 3 after a car
+  contact and 7 wrong-way pairs. But `F150` lost 5.3% of its distance (more than
+  100 m on 25 tracks; THOCKEN 1,309 → 1,083 m), for the reason above.
+- **Capping speed while turning round.** While the car faced more than 90° off
+  its aim, its speed was capped at √(grip · free half-width of the road), so the
+  turn would fit. With the closing rule this gave 14 spin-outs against 12 and the
+  same 7 wrong-way pairs, so no gain. #144 found the same.
+
+Goldens: the AI race golden (`raceAiCamera.test.ts`) changes, identically on
+Node 22 and Node 24. Its first three checkpoints (frames 0–599) are unchanged;
+from then on a car stops pulling out for a car it neither closes on nor is held
+up by. The ENGAF single-car golden, the synthetic two-car golden, the hill-start
+tests and the DESDR ramp and kerb tests do not change. Neither does anything
+the player drives: only AI lane choice changed.
+
+### Before and after
+
+All runs were on 2026-12-03. "Before" is `1db7cf1` with only the sweep's new
+contact fields, which change no race. Two runs of each sweep on the same Node
+version wrote byte-identical reports.
+
+```sh
+npm --prefix engine run race-sweep -- --out artifacts/race-sweep/traffic.json
+npm --prefix engine run race-sweep -- --tracks PACBR,NTOWN3R,TSEBRING --out artifacts/race-sweep/clusters.json
+T=TMONZA,SANTA2F,SUN1R,THOCKEN3,TSEBRING,NTOWN2R,ICECR,JUNGA,DESDR,PACBF,TFUKUOKA,ALASCR
+npm --prefix engine run race-sweep -- --solo --tracks $T --out artifacts/race-sweep/solo.json
+```
+
+| All 125 tracks, traffic, 750 car-track pairs | Node 24.22.0 before | after | Node 22.23.5 before | after |
+|---|---|---|---|---|
+| Spin-outs | 32 | 8 (**−75%**) | 28 | 10 (−64%) |
+| … after a car-to-car contact (`afterCar`) | 13 | 3 (−77%) | 8 | 4 |
+| … after a wall or ground impact only | 13 | 4 | 13 | 6 |
+| … after no contact | 6 | 1 | 7 | 0 |
+| Car-track pairs with a spin-out | 22 | 8 | 20 | 9 |
+| Tracks with a spin-out | 18 | 7 | 17 | 7 |
+| Wrong-way pairs (> 2 s) | 17 | 4 (**−76%**) | 14 | 5 |
+| Wrong-way seconds | 73.8 | 17.8 | 68.8 | 27.1 |
+| Reversing seconds | 1.1 | 1.1 | 2.2 | 2.2 |
+| Flip resets | 0 | 0 | 0 | 0 |
+| Pairs with NaN | 0 | 0 | 0 | 0 |
+| Distance, all pairs (m) | 793,352 | 798,183 (+0.61%) | 794,244 | 798,258 (+0.51%) |
+
+| By car, Node 24 | Spin-outs | … after a car contact | Wrong-way pairs | Distance (m) |
+|---|---|---|---|---|
+| `SHELBY_GR1` | 2 → 2 | 0 → 0 | 1 → 1 | 159,110 → 159,295 |
+| `FORD_GT` | 8 → 0 | 0 → 0 | 2 → 0 | 148,697 → 149,779 |
+| `MODEL_T` | 7 → 2 | 6 → 1 | 4 → 2 | 101,334 → 103,051 |
+| `RS200` | 10 → 3 | 4 → 2 | 7 → 1 | 139,840 → 140,717 |
+| `F150` | 1 → 0 | 0 → 0 | 1 → 0 | 110,571 → 110,427 |
+| `CHAMP_CAR` | 4 → 1 | 3 → 0 | 2 → 0 | 133,801 → 134,915 |
+
+| The three clusters, Node 24 | Spin-outs | Wrong-way seconds | Distance (m) |
+|---|---|---|---|
+| PACBR | 7 → 0 | 18.0 → 0 | 4,472 → 5,495 |
+| NTOWN3R | 4 → 1 | 8.0 → 2.5 | 5,579 → 5,681 |
+| TSEBRING | 3 → 0 | 6.0 → 0 | 6,746 → 7,110 |
+
+`FORD_GT` on PACBR has no spin-out and no wrong-way time on either Node
+version. No track loses more than 5% of its distance on either version. Four
+tracks gain a spin-out on Node 24 (OVAL3, JAPAR, PACAF, HWOOD1F), 14 lose all
+of theirs.
+
+The solo sample is byte-identical before and after (1,776 races: 2 spin-outs,
+0 flips, 1,907,950 m), since a car racing alone has no car to pass. It has one
+more spin-out than #163's "after", already there at the base: `PILBEAM_MP84`
+on PACBF at 14.8 s, with no contact.
+
+Benchmark (`npm --prefix engine run bench`, the four default tracks, base and
+fix built into two sites and run alternately twice under SwiftShader):
+`updateMs` p50 was 3.9 and 4.6 ms before against 4.0 and 4.5 ms after on ENGAF,
+5.8/5.7 against 5.5/5.4 on DTOWN1F, 7.0/7.7 against 7.5/7.5 on TMONZA, and
+5.0/5.0 against 5.0/4.9 on ICEAF: within run-to-run noise. Per frame the AI
+does a few more multiplications for each other car.
+
+### What is left
+
+- **Turning round on a narrow road.** A car that ends up facing backwards
+  still turns round driving forwards on full lock, in a circle wider than a 9 m
+  road, and the heading-error wrap can reverse its lock. With fewer spins it
+  happens less often, but it is how one spin becomes several.
+- **Cars coming in from the side.** The AI brakes only for cars inside its lane
+  band, so a car rejoining across the road (TSEBRING's `CHAMP_CAR` before this
+  change) is seen too late. It does not project another car's sideways motion.
+- **The eight remaining spin-outs** (Node 24): `RS200` on OVAL3 (no contact),
+  JAPAR and NTOWN3R (car and wall), `SHELBY_GR1` on ENGBR and PACAF (wall, as
+  before), `MODEL_T` on PACAF (car) and PACBF (wall), and `CHAMP_CAR` on HWOOD1F
+  (wall). They were not traced one by one.

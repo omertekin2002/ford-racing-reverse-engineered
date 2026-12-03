@@ -133,6 +133,31 @@ test("AI picks a free passing lane and brakes when clearance is unavailable", ()
   assert.ok(Math.abs(passing.steer) > 0.05, `expected steering around stopped car, got ${passing.steer}`);
 });
 
+// Issue #170: FORD_GT in PACBR traffic pulled out to pass SHELBY_GR1 40-45 m ahead at the same 36 m/s, ran its passing
+// lane at the lane limit 1.5 m wide of its aim, met the crest at u ≈ 0.073 against the barrier and spun seven times.
+// Without the held-up rule, F150 then settled 60 m behind MODEL_T at MODEL_T's speed and never pulled out to pass.
+test("AI pulls out to pass a car it closes on or that holds it up, not one pulling away at its own speed", () => {
+  const line = circuit(2000);
+  const laneAfter = (leader: AiObstacle, speed: number, maxSpeed: number) => {
+    const driver = new AiDriver(line, { difficulty, maxSpeed });
+    const car = { ...baseCar, speed, velocity: [0, 0, speed] as Vec3 };
+    for (let step = 0; step < 10; step++) driver.update(0.1, { car, track: baseTrack, obstacles: [leader] });
+    return (driver as unknown as { laneOffset: number }).laneOffset;
+  };
+  const ahead = (distance: number, speed: number): AiObstacle => ({ u: distance / line.length, lateralOffset: 0, speed });
+  // On a road it may take at 46 m/s, a car 45 m ahead at its own 36 m/s, or pulling away, is no reason to leave the line.
+  approximate(laneAfter(ahead(1000, 0), 36, 46), 0);
+  approximate(laneAfter(ahead(45, 36), 36, 46), 0);
+  approximate(laneAfter(ahead(45, 40), 36, 46), 0);
+  // The same car 45 m ahead at 20 m/s is closing at 16 m/s: pull out (at 1.5 m/s for 1 s).
+  approximate(Math.abs(laneAfter(ahead(45, 20), 36, 46)), 1.5, 1e-9);
+  // Within its lookahead (5 + 0.55 · 36 m) a car at the same speed is still passed.
+  approximate(Math.abs(laneAfter(ahead(20, 36), 36, 46)), 1.5, 1e-9);
+  // 60 m behind a car at its own 30 m/s on a road it may take at 65 m/s, following would hold it to 40 m/s: pass.
+  approximate(Math.abs(laneAfter(ahead(60, 30), 30, 65)), 1.5, 1e-9);
+  approximate(laneAfter(ahead(60, 30), 30, 46), 0);
+});
+
 test("AI lifts off and counter-steers when the car slides, but not when it rolls backwards", () => {
   const line = circuit(2000);
   const drive = (velocity?: Vec3) =>
@@ -540,9 +565,9 @@ test("camera adapts a synthetic authored lens and follows the vehicle rotation o
   checkMatrices(view);
 });
 
-// Recorded per V8 version (see goldenHash.ts), last when the AI's lane-change rate cap, road-edge margin and
-// high-speed steering gain changed how it drives in traffic (#144).
-const AI_RACE_GOLDEN_RUN = ["80ddffd1c2b346c7", "9f2a1fb99a50a31a", "97acf2a30e7c35f3", "ae8ffe1b8f906f48", "9d9fab5cd40a5ff9", "663d516cc0097a89"];
+// Recorded per V8 version (see goldenHash.ts), last when the AI stopped pulling out to pass cars it neither closes on
+// nor is held up by (#170); before that, when its lane-change rate cap, road-edge margin and high-speed steering gain changed (#144).
+const AI_RACE_GOLDEN_RUN = ["80ddffd1c2b346c7", "9f2a1fb99a50a31a", "97acf2a30e7c35f3", "b3fa999007294c5e", "41c4edbf2f8a3578", "63cf8869431b8de1"];
 const AI_RACE_GOLDEN = goldenFor({ "12.4": AI_RACE_GOLDEN_RUN, "13.6": AI_RACE_GOLDEN_RUN });
 
 test("golden: four AI cars race a boost circuit around a stalled car and a pinned car bit-identically", { skip: AI_RACE_GOLDEN.skip }, () => {
