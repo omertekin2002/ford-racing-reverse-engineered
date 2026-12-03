@@ -3,8 +3,9 @@
 It gives each car in CARDATA.DAT its engine, gearbox, front and back tyre and brake, linked to those records'
 sections on the sibling engine, gearbox, tyre and brake pages. Inputs, all produced elsewhere and only read here:
   * cars.json from scripts/text_database.py: `records`, `references` and the CARDATA.DAT path and SHA-256; and
-    engines.json, gearboxes.json, tyres.json and brakes.json, whose records the references are resolved against
-    again. The page shows every CAR_PAGED_REFERENCES tag, CAR_BRAKE_TYPE included.
+    engines.json, gearboxes.json, tyres.json, brakes.json and bodies.json, whose records the references are resolved
+    against again. The page shows every CAR_PAGED_REFERENCES tag, CAR_BRAKE_TYPE included; cars.json's CAR_BODY_TYPE
+    references are checked but not shown here.
   * CARDATA.DAT itself, under the extracted game directory, whose SHA-256 must match cars.json. The page shows every
     declaration exactly as written there (0.2 and 0.20 stay distinct), which the parsed numbers no longer record; each
     written token must parse to the value cars.json holds.
@@ -39,12 +40,12 @@ shown as written, with no units or menu meaning, and the tags that name records 
 
 The script refuses to write the page, and exits non-zero, when an input is missing or malformed, when CARDATA.DAT does
 not match cars.json or a written token does not parse to the value cars.json holds, when `references` differ from
-what text_database.resolve_car_references() gives against the four target databases with the bases the evidence
+what text_database.resolve_car_references() gives against the five target databases with the bases the evidence
 supports (a dangling or ambiguous reference is refused there, and so is a reference called byte-checked whose sites
 are not), when two ids on the page coincide, and, when CARDATA.DAT is the demo's by the demo file manifest (or
 `targets` is given), when the car count, the CAR_PERFORMANCE entries per car or the distinct records referenced per
 tag differ from the demo's: 55 cars, 6 entries each, CAR_REFERENCE_TARGETS (52 engines, 14 gearboxes, 53 front and
-53 back tyres, 12 brakes). The page has inline CSS, no JavaScript and no external resources other than the rights-holder
+53 back tyres, 12 brakes, 55 bodies). The page has inline CSS, no JavaScript and no external resources other than the rights-holder
 notice's two links. It links engines.html, gearboxes.html, tyres.html, brakes.html and routines.html, so it belongs
 beside them.
 """
@@ -61,7 +62,7 @@ from record_compare import GAME_MANIFEST, game_file, is_demo
 from record_dossier import DATABASES as RECORD_PAGES, check_records
 import routine_index
 from text_database import (CAR_LOADER_SPAN, CAR_LOOKUPS, CAR_PERFORMANCE_ENTRIES, CAR_RECORD,
-                           CAR_PAGED_REFERENCES, CAR_RECORD_TAG, CAR_REFERENCE_TARGETS, LOOKUP_SHAPE, REPO_ROOT,
+                           CAR_PAGED_REFERENCES, CAR_RECORD_TAG, CAR_REFERENCE_TARGETS, REPO_ROOT,
                            car_reference_bases, car_reference_targets, lines_of, load_known_tags, load_tag_ids,
                            parse_cars, require, resolve_car_references)
 import tyre_dossier
@@ -85,6 +86,9 @@ TAG_TITLES = {"CAR_ENGINE_TYPE": "Engine", "CAR_GEARBOX_TYPE": "Gearbox", "CAR_F
 TAG_COUNTED = {"CAR_ENGINE_TYPE": ("engine", "engines"), "CAR_GEARBOX_TYPE": ("gearbox", "gearboxes"),
                "CAR_FRONT_TYRE_TYPE": ("front tyre", "front tyres"), "CAR_BACK_TYRE_TYPE": ("back tyre", "back tyres"),
                "CAR_BRAKE_TYPE": ("brake", "brakes")}
+# The target databases whose records the page does not show: only their names, which the references resolve to, are
+# checked (bodies.json's fields have no `rows`, unlike the four check_records() reads).
+NAME_ONLY_TARGETS = frozenset({"bodies"})
 # The summary's columns, in the order a reader expects them; every CAR_PAGED_REFERENCES tag appears once.
 SUMMARY_TAGS = ("CAR_ENGINE_TYPE", "CAR_GEARBOX_TYPE", "CAR_FRONT_TYRE_TYPE", "CAR_BACK_TYRE_TYPE", "CAR_BRAKE_TYPE")
 FIXED_IDS = ("summary", "how-loaded", "lookups", "cars")
@@ -136,13 +140,24 @@ def check_cars(database, data, known_tags=None):
     return written
 
 
+def check_record_names(database, label):
+    """Check what resolve_car_references() reads from a database the page does not show: named, numbered records."""
+    check_fields(database, {"source": str, "sha256": str, "records": list}, label)
+    require(database["records"], f"{label} has no records")
+    names = set()
+    for i, record in enumerate(database["records"]):
+        check_fields(record, {"type": str, "line": int}, f"{label}.records[{i}]")
+        require(record["type"] not in names, f"{label} has duplicate record name {record['type']!r}")
+        names.add(record["type"])
+
+
 def check_references(database, targets, bases):
     """Refuse `references` that differ from resolve_car_references() on the target databases with `bases`."""
     expected = resolve_car_references(database["records"], targets, bases)
     differ = sorted(name for name in expected.keys() | database["references"].keys()
                     if expected.get(name) != database["references"].get(name))
     require(not differ, "cars.json references differ from what scripts/text_database.py resolves against the engine, "
-                        "gearbox, tyre and brake databases with the bases field-evidence.json supports, for: "
+                        "gearbox, tyre, brake and body databases with the bases field-evidence.json supports, for: "
                         + ", ".join(differ) + " (rerun scripts/text_database.py)")
     return expected
 
@@ -228,7 +243,7 @@ def lookup_section(files, hrefs, checked):
         holders = [item for item in files if item["start"] <= routine < item["end"]]
         require(holders, f"No disassembly file's export span holds the {database} lookup at {entry['routine']}")
         held = ", ".join(f'<a href="{e(hrefs[item["name"]])}"><code>{e(item["name"])}</code></a>' for item in holders)
-        sites = ", ".join(site_html(f"0x{routine + offset:08x}", checked) for offset in sorted(LOOKUP_SHAPE))
+        sites = ", ".join(site_html(f"0x{routine + offset:08x}", checked) for offset in sorted(entry["shape"]))
         page, _ = TARGET_PAGES[database]
         rows.append(f'<tr id="{e(lookup_anchor(database))}"><td><code>{e(entry["routine"])}</code></td>'
                     f'<td><a href="{e(page)}">{e(database)}</a>, database at <code>{e(entry["database"])}</code></td>'
@@ -339,7 +354,8 @@ def default_hrefs(output, selected=SELECTED):
     return {path.name: relative_href(path.resolve(), output) for path in Path(selected).glob("*.asm")}
 
 
-def build(cars_path, engines_path, gearboxes_path, tyres_path, brakes_path, game_dir, pe_path, output, revision=None,
+def build(cars_path, engines_path, gearboxes_path, tyres_path, brakes_path, bodies_path, game_dir, pe_path, output,
+          revision=None,
           hrefs=None, entrance=False, evidence_path=FIELD_EVIDENCE, tags_path=TAGS, selected=SELECTED,
           manifest_path=GAME_MANIFEST, targets=None):
     """Read and check the inputs, then write the page to `output`; return the number of cars.
@@ -354,11 +370,12 @@ def build(cars_path, engines_path, gearboxes_path, tyres_path, brakes_path, game
     target_databases = {"engines": load_json(engines_path, "Engine database (run scripts/text_database.py first)"),
                         "gearboxes": load_json(gearboxes_path, "Gearbox database (run scripts/text_database.py first)"),
                         "tyres": load_json(tyres_path, "Tyre database (run scripts/text_database.py first)"),
-                        "brakes": load_json(brakes_path, "Brake database (run scripts/text_database.py first)")}
+                        "brakes": load_json(brakes_path, "Brake database (run scripts/text_database.py first)"),
+                        "bodies": load_json(bodies_path, "Body database (run scripts/text_database.py first)")}
     pe = load_json(pe_path, "PE metadata")
     check_pe(pe)
     for stem, target in target_databases.items():
-        check_records(target, f"{stem}.json")
+        (check_record_names if stem in NAME_ONLY_TARGETS else check_records)(target, f"{stem}.json")
     written = check_cars(database, game_file(database, "cars.json", game_dir), known_tags=load_known_tags(tags_path))
     evidence = load_json(evidence_path, "Field evidence (analysis/selected/field-evidence.json)")
     tyre_dossier.check_evidence(evidence)
@@ -385,7 +402,7 @@ def build(cars_path, engines_path, gearboxes_path, tyres_path, brakes_path, game
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     databases = REPO_ROOT / "artifacts/text-databases"
-    for stem in ("cars", "engines", "gearboxes", "tyres", "brakes"):
+    for stem in ("cars", "engines", "gearboxes", "tyres", "brakes", "bodies"):
         parser.add_argument(f"--{stem}", type=Path, default=databases / f"{stem}.json",
                             help=f"{stem}.json written by scripts/text_database.py (default: %(default)s)")
     parser.add_argument("--game", type=Path, default=REPO_ROOT / "inputs/extracted/Program_Executable_Files",
@@ -400,8 +417,8 @@ def main():
                              "it out of Git, it holds game data (default: %(default)s)")
     args = parser.parse_args()
     try:
-        count = build(args.cars, args.engines, args.gearboxes, args.tyres, args.brakes, args.game, args.pe, args.output,
-                      evidence_path=args.evidence, tags_path=args.tags)
+        count = build(args.cars, args.engines, args.gearboxes, args.tyres, args.brakes, args.bodies, args.game, args.pe,
+                      args.output, evidence_path=args.evidence, tags_path=args.tags)
     except (ValueError, KeyError, TypeError, AttributeError, OSError) as error:
         raise SystemExit(f"car_page.py: {error}") from None
     print(f"Wrote {count} cars to {args.output}")
