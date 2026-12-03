@@ -358,3 +358,158 @@ Tried and dropped:
   are slow classics on TFUKUOKA (`46_CONVERTIBLE`, `49_COUPE`,
   `49_COUPE_MOVIE`, 12–16%) that brake earlier than before and never spun
   there.
+
+## DESDR's hidden ground layer (#157)
+
+#151 left one lead: 72 of the 89 solo spin-outs were on DESDR, at one place,
+where the gravel rises about 0.5 m over 6–8 m into a left-hander. This section
+traces it and fixes it. The cause turned out not to be the ramp's slope, the
+bumper probes or the positional correction. It was which of two ground surfaces
+the wheels stand on.
+
+### What was wrong
+
+DESDR's sector mesh (slot 52) carries two opaque ground surfaces over the
+gravel from about (622, 69) to beyond (634, 120): part 3 (texture 5), the
+visible one, and part 0 (texture 6), which runs 0.14–0.41 m under it and is
+never seen. At (625, 80) the hidden surface is at 4.455 m and the visible one at
+4.599 m; at (630, 100), 4.698 and 4.987; at (634, 120), 5.306 and 5.720. Part 0
+is the same surface as the road before the gravel, so the visible gravel
+starts with a 0.15 m step up.
+
+`TrackSpatial.queryGroundInto` returns the triangle closest to the queried
+height. A wheel queried it at its own bottom. At the step, the wheel bottom was
+still at road level, nearer the hidden surface than the visible one, so every
+wheel stayed on the hidden surface. The body's floor probes (y = 0.08 m at the
+sides, y = 0.1 m at each wheel station, and the bumper probes on cars with no
+`BUMPER_HEIGHT`, which default to 0.08 m) sit above the body origin. The origin is
+at ground level at static ride height, so the probes met the visible surface and
+pushed the body up onto it. From then on:
+
+- The body rode on its floor probes, with a probe contact (`resolveStaticContact`
+  and a penetration correction) in most frames.
+- Every wheel reached down to the hidden surface, past its suspension's
+  natural length. Its spring force was negative, so its load was 0.
+- With no load, the tyres had no grip. Even 0.1 brake locked the front wheels,
+  and the steering produced no yaw.
+
+`MODEL_T`, frame by frame (base commit, solo on DESDR, 45 s race), from the
+foot of the ramp:
+
+| Where | Speed | Steer | Yaw rate | Wheel loads (N) | Wheel contact heights (m) | Deepest probe |
+|---|---|---|---|---|---|---|
+| (624.9, 79.1), before the ramp | 21.4 m/s | −0.5° | −0.17 rad/s | 1974, 1536, 798, 361 | 4.45 (hidden) | side floor probe, 0.001 m, normal (0, 1, 0) |
+| (625.6, 82.2), ramp foot | 21.2 | 0.0° | −0.18 | 0, 0, 0, 1876 | 4.43–4.45 | wheel-station probe, 0.006 m, normal (−0.005, 0.997, −0.077) |
+| (627.7, 91.2), on the ramp | 20.2 | −1.2° | −0.05 | 0, 0, 0, 0 | 4.69–4.78 | none this frame |
+| (631.8, 108.4), braking 0.18 | 19.1 | −12.2° | 0.01 | 0, 0, 0, 0 | 4.63–4.73 | wheel-station probe, 0.001 m, normal (−0.043, 0.999, −0.009) |
+| (634.2, 119.3), braking 0.71 | 18.0 | −23.3° | −0.02 | 0, 0, 0, 0 | 5.12–5.38 | side floor probe, 0.001 m, normal (0.026, 0.997, −0.077) |
+
+`MODEL_T` hung all four wheels for 132 of its 257 frames within 45 m of
+(631, 87), and a body probe touched the ground in 158 of them. It held 19–24° of
+lock for over a second with no yaw, ran into the wall at (634.8, 122), and spun
+(speed from 17.7 to 10.1 m/s in three frames, yaw rate −5.8 rad/s). The wheels
+hung so far because `MODEL_T`'s `SUSPENSION_MAX_EXTENSION` is 2.5 m, against a
+natural length of 0.82 m. `F1_1948_CLONE` hung all four wheels for 133 of 372
+frames there, with probe contacts in 172. It has no `BUMPER_HEIGHT`, so its
+bumper probes sit at 0.08 m and touched too: these are the bumper contacts #151
+saw. `SHELBY_GR1`, with 0.95 m of travel, hung all four for only 9 frames.
+
+The same profile without the hidden surface shows nothing of this. A synthetic
+road onto a gravel bed that starts 0.15 m up and rises 0.5 m over 7 m
+(`gravelRamp` in `engine/tests/physics.test.ts`), driven at 20 m/s with 0.1
+brake and then 0.4 steering: on the single surface, the base commit never hangs
+all four wheels, has no probe contact and turns the car. With a hidden surface
+0.15–0.2 m under the visible one, the base commit hangs all four wheels for 25
+of 90 frames, takes probe contacts, locks the front wheels (slip ratio 0.87)
+with the rear wheels unloaded, and the rear lets go: about 1 s into the steering
+the car has turned 95° and is still yawing at 3.2 rad/s. So the
+defect is in the ground query, not in the track's slope or in the probes.
+
+### What changed
+
+`TrackSpatial.queryGroundBelowInto(x, top, z)` returns the highest ground
+triangle at or below `top`: the first surface a ray cast straight down from
+`top` meets. Where no triangle lies below `top`, it falls back to the closest one,
+as `queryGroundInto` does. `VehiclePhysics.wheelContact` now casts from the
+wheel's suspension mount instead of querying at the wheel's bottom, so a wheel
+always stands on the top surface under it. The body's probes, the positional
+correction and every other ground query are unchanged.
+
+With the fix, `MODEL_T` keeps load on its wheels up the ramp (for example 4428,
+4861, 2892 and 3343 N at (624.8, 79.1)), the body touches the ground in 5
+frames instead of 158 (cresting the ramp), and it takes the left-hander
+with 0.2–0.4 rad/s of yaw and no spin.
+
+Player handling: where one ground triangle covers a wheel's spot, both queries
+return it, so nothing changes. The change shows only where ground triangles
+overlap under a wheel, and there the car now drives on the top surface, the one
+that is drawn. The ENGAF single-car golden, the synthetic two-car golden, the AI
+race golden and the hill-start tests did not change on Node 22 or Node 24.
+
+### Before and after
+
+All runs were on 2026-12-03. "Before" is commit `70b30d0`, the base of this
+change. Its sweeps reproduce the #151 "after" figures exactly.
+
+```sh
+T=TMONZA,SANTA2F,SUN1R,THOCKEN3,TSEBRING,NTOWN2R,ICECR,JUNGA,DESDR,PACBF,TFUKUOKA,ALASCR
+npm --prefix engine run race-sweep -- --solo --tracks DESDR --out artifacts/race-sweep/desdr.json
+npm --prefix engine run race-sweep -- --solo --tracks $T --out artifacts/race-sweep/solo.json
+npm --prefix engine run race-sweep -- --out artifacts/race-sweep/traffic.json
+```
+
+| DESDR solo, 148 races | Before | After |
+|---|---|---|
+| Spin-outs | 72 | 14 (**−81%**) |
+| … within 1.5 s of a contact | 72 | 13 |
+| Races with a spin-out | 52 | 10 |
+| Wrong-way races (> 2 s) | 32 | 7 |
+| Wrong-way seconds | 129.3 | 33.6 |
+| Distance (m) | 126,915 | 134,876 (+6.3%) |
+
+Node 22.23.5 and Node 24.22.0 give the same DESDR results. `MODEL_T` and
+`F1_1948_CLONE` no longer spin there. 13 of the 14 spin-outs left come within
+1.5 s of a contact. The four traced (`SHELBY_GR1`, `FALCON_XY_HO`, `F150FX4`,
+`RCODE`) spin later in the lap, at (608–628, 135–146), past the gravel.
+
+| Solo sample, 1,776 races | Before | After |
+|---|---|---|
+| Spin-outs | 89 | 31 (**−65%**) |
+| … within 1.5 s of a contact | 81 | 22 |
+| Races with a spin-out | 65 | 23 |
+| Tracks with a spin-out | 5 | 5 |
+| Wrong-way races (> 2 s) | 41 | 16 |
+| Wrong-way seconds | 171.9 | 76.2 |
+| Reversing seconds | 7.0 | 1.3 |
+| Flip resets | 5 | 5 |
+| Races with NaN | 0 | 0 |
+| Distance (m) | 1,885,625 | 1,893,562 (+0.4%) |
+
+Only DESDR's spin-outs change: JUNGA keeps its 14 spin-outs and 5 flip resets,
+and THOCKEN3, TSEBRING and PACBF keep one each. Races change at all on four of
+the twelve tracks: DESDR, TFUKUOKA, ICECR and NTOWN2R. Node 22 gives the same
+totals, except for 0.1 m of distance in one ICECR race.
+
+| All 125 tracks, traffic, 750 car-track pairs | Node 24.22.0 before | after | Node 22.23.5 before | after |
+|---|---|---|---|---|
+| Spin-outs | 33 | 34 | 34 | 33 |
+| … within 1.5 s of a contact | 24 | 25 | 24 | 23 |
+| Wrong-way pairs (> 2 s) | 12 | 13 | 15 | 16 |
+| Wrong-way seconds | 56.1 | 58.1 | 63.3 | 63.6 |
+| Reversing seconds | 1.1 | 1.1 | 1.1 | 1.1 |
+| Flip resets | 0 | 0 | 0 | 0 |
+| Pairs with NaN | 0 | 0 | 0 | 0 |
+| Distance, all pairs (m) | 791,204 | 791,281 (+0.01%) | 791,336 | 791,449 (+0.01%) |
+
+Races change on 20 of the 125 tracks, the same 20 on both versions, so ground
+triangles overlap under the racing line elsewhere too. On both versions the
+only spin and wrong-way change is one `FORD_GT` race on ICECR, which spins once
+after a contact at 42 s and spends 2.03 s facing the wrong way. On Node 22,
+DESDR's spin-outs go from 3 to 1. `SHELBY_GR1` still has no spin-out on ICECR.
+
+Benchmark (`npm --prefix engine run bench`, the four default tracks, the base
+and the fix built into two sites and run alternately twice under SwiftShader):
+`updateMs` p50 was 4.3 and 4.1 ms before against 3.7 and 4.5 ms after on ENGAF,
+5.1/5.2 against 5.1/5.2 on DTOWN1F, 7.8/7.7 against 7.5/7.4 on TMONZA, and
+4.7/5.0 against 4.8/4.9 on ICEAF: within run-to-run noise. The wheel query
+scans the same triangles as before.

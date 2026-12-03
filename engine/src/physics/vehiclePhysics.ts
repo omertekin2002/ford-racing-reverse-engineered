@@ -1080,7 +1080,7 @@ export class VehiclePhysics implements CollisionBody {
     const scratch = this.scratch;
     const mount = addInto(scratch.c, pose.origin, transformDirection(pose.rotation, wheel.mount, scratch.c));
     const probe = subInto(scratch.d, mount, scaleInto(scratch.d, pose.up, runtime.length + wheel.radius));
-    const hit = this.track.queryGroundInto(probe[0], probe[1], probe[2], scratch.ground);
+    const hit = this.track.queryGroundBelowInto(probe[0], mount[1], probe[2], scratch.ground);
     const normal = hit.normal;
     const offset = subInto(scratch.e, mount, probe);
     const planeDistance = (mount[1] - hit.height) * normal[1]
