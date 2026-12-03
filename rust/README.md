@@ -5,8 +5,8 @@ the TypeScript + WebGL2 engine in `engine/` and is ported from it bottom-up, one
 
 1. `fr3-vfs`: game file lookup and FR3 resource unpacking (done)
 2. `fr3-formats`: file format parsers (started: `textures.DXT` archives, XBX meshes, the `bininfo.BIN`/`3dobjdb.BIN`
-   scene files, `graphics.pcg` UI textures, the SPC sound banks with their MPC/VPC cue indexes, the bitmap fonts and
-   the TLATE translation tables, see below)
+   scene files, `graphics.pcg` UI textures, the SPC sound banks with their MPC/VPC cue indexes, the bitmap fonts with
+   their text shaping and the TLATE translation tables, see below)
 3. physics and simulation
 4. rendering
 5. the app and its web build
@@ -96,8 +96,21 @@ signed 32-bit `(left << 16) | right`. `build_font_atlas` lays the glyphs out in 
 cells padded to powers of two, draws each as white with its coverage as alpha, clipped to its cell, computes the UVs in
 `f64`s exactly as TypeScript does, and picks U+25A1 as the fallback glyph, else the first code point. An atlas more
 than 2^30 pixels on a side, where TypeScript's `nextPowerOfTwo` never returns, or too big to allocate is an `Err`.
-Coverage borrows from the input and offsets are summed in `u64`s. Text shaping and layout (`transliterateForFont`,
-`lookupGlyph`, `measureTextLine`, `layoutText`) are the next slice.
+Coverage borrows from the input and offsets are summed in `u64`s.
+
+The `text` module ports the other half of `fonts.ts`, the text shaping every UI label passes through. Like TypeScript,
+which walks strings with `charCodeAt`, it works on UTF-16 code units (`&[u16]`, with `_str` wrappers): a character
+outside the BMP is two surrogates shaped one at a time. `transliterate_for_font` keeps the units a font has (and `~`,
+`|`, LF and CR) and replaces each other one with its `FALLBACK_TRANSLITERATION` entry (punctuation, Ł, Æ, ß, Russian
+to ASCII, Ъ/ъ to nothing) or its NFD with U+0300–U+036F removed, in whichever case the font has; `lookup_glyph` maps
+`~` to the space glyph, then tries the unit, the first unit of its replacement and U+25A1. `measure_text_line` sums
+advances and signed-key kerning in `f64`s, and `layout_text` breaks at `|`, wraps greedily at spaces (never at `~`)
+within `box_width / scale`, and places the lines with the 9-case justify dispatch (truncated, clamped to 0..8, NaN
+aligning right and bottom), every position computed in TypeScript's order of operations so it matches bit for bit.
+JavaScript's single-unit Unicode data (`normalize("NFD")`, `toUpperCase`, `toLowerCase`) is in `text/tables.rs`,
+generated from Node's ICU by `engine/scripts/gen-rust-text-tables.ts`, so it does not depend on the Unicode version of
+Rust's standard library; Hangul syllables decompose arithmetically. CI reruns the generator with `--check` and fails
+when the committed tables no longer match Node's.
 
 The `tlate` module ports `engine/src/formats/tlate.ts`, the `LANGUAGE/TLATE_*.DAT` tables every label is looked up
 in. `parse_translation_table` requires the `FF FE` byte order mark, decodes the rest as UTF-16LE exactly as
@@ -110,7 +123,7 @@ matches a key exactly, then by its lowercase, and finds nothing for an empty key
 The borrowed little-endian arrays (`U16s`, `U32s`, `F32s`, `WordPairs`) live in the `le` module, and `JsMap`, the
 insertion-ordered map with JavaScript `Map` semantics, in the `js_map` module.
 
-Other formats (UI scripts, text databases) are later slices.
+The UI scripts are the next slice, then the text databases.
 
 ## Corpus tests
 
@@ -128,7 +141,10 @@ format, loops and hashed RIFF and data slices, and every cue's stems and hashed 
 builds their atlases, comparing every descriptor field, all 804 glyphs' metrics and hashed coverage, the glyph and
 kerning maps in `Map` order, each atlas's hashed RGBA and every glyph's cell and UV bits, and parses all 13
 `LANGUAGE/*.DAT` tables, comparing the line counts and every entry and lowercased key in `Map` order, error messages
-included. They need oracles
+included, and shapes text with each font, comparing the transliteration and glyph of all 65,536 code units, the
+transliteration and width of all 21,038 translations and of hand-picked and 2,000 fuzzed UTF-16 strings (lone
+surrogates and astral pairs included), and the bits of every line's text, width and position over a grid of
+`layoutText` box sizes, justify values, scales and wrap settings. They need oracles
 written by the TypeScript engine, and skip themselves without them (outside CI):
 
 ```sh
@@ -140,10 +156,11 @@ npx --prefix engine tsx engine/scripts/rust-oracle-scene.ts > /tmp/rust-oracle-s
 npx --prefix engine tsx engine/scripts/rust-oracle-pcg.ts > /tmp/rust-oracle-pcg.jsonl
 npx --prefix engine tsx engine/scripts/rust-oracle-spc.ts > /tmp/rust-oracle-spc.jsonl
 npx --prefix engine tsx engine/scripts/rust-oracle-fonts.ts > /tmp/rust-oracle-fonts.jsonl
+npx --prefix engine tsx engine/scripts/rust-oracle-text.ts > /tmp/rust-oracle-text.jsonl
 cd rust && FR3_TS_ORACLE=/tmp/rust-oracle.jsonl FR3_TS_DXT_ORACLE=/tmp/rust-oracle-dxt.jsonl \
   FR3_TS_XBX_ORACLE=/tmp/rust-oracle-xbx.jsonl FR3_TS_SCENE_ORACLE=/tmp/rust-oracle-scene.jsonl \
   FR3_TS_PCG_ORACLE=/tmp/rust-oracle-pcg.jsonl FR3_TS_SPC_ORACLE=/tmp/rust-oracle-spc.jsonl \
-  FR3_TS_FONTS_ORACLE=/tmp/rust-oracle-fonts.jsonl \
+  FR3_TS_FONTS_ORACLE=/tmp/rust-oracle-fonts.jsonl FR3_TS_TEXT_ORACLE=/tmp/rust-oracle-text.jsonl \
   cargo test --workspace --release --locked -- --nocapture
 ```
 
