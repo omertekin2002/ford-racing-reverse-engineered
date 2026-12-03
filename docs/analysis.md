@@ -1106,8 +1106,8 @@ value, unit or meaning is claimed for them:
   again (`0x0051fe11`) after an `fmul` by the value just stored. The handler
   computes it on the x87 stack from the four positions, two results of
   `0x0042b830` and the float32 at `0x00581714` (`0x3f000000`, 0.5; used at
-  `0x0051fdc1` and `0x0051fe00`). That arithmetic is not mapped instruction by
-  instruction.
+  `0x0051fdc1` and `0x0051fe00`). That arithmetic is mapped instruction by
+  instruction [below](#what-the-derived-offsets-hold).
 - The handler also calls `0x0042b690`
   ([`normalize_vector3.asm`](../analysis/selected/normalize_vector3.asm)) twice
   and `0x0042b830`
@@ -1172,11 +1172,14 @@ goes to the head, a copied list runs in the reverse of the parent's.
   `listed: false`) and each number with its line, its position (1–4), its index
   in the line, its token as written and its value. Each 0 is listed, and each
   `movsd` copy with the offset it copies (`copy_of`) and that value. Each derived
-  offset is listed with its write sites, its routine and
-  `status: "not computed in this slice"`, except `+0x14`, which is `stored: 0`.
+  offset is listed with its write sites, its routine and the float32 the
+  handler's arithmetic stores there
+  ([below](#what-the-derived-offsets-hold)), except `+0x14`, which is
+  `stored: 0`.
 - `file_order` and `loader_order`: the blocks' lines, and the whole list from
-  the head, each entry with its source record and block line and the `path` of
-  records it was copied along.
+  the head, each entry with its source record and block line, the `path` of
+  records it was copied along and its source block's `derived` offsets (the
+  copy takes all 30 dwords, so a copied element holds what its source holds).
 - `provenance`: `own`, `copied`, `both` or `none`.
 - `inherit_type`, for an inheriting body: its line, its parent, which of its own
   blocks come before and after it, and what the copy did (`copied`, and
@@ -1221,6 +1224,104 @@ checks each offset against `Fr3BodyAerofoil` and requires every dword of the
 element to be mapped. The new exports (`allocate_memory.asm`,
 `normalize_vector3.asm`, `vector3_length.asm`, `cross_product3.asm`) and sites
 add 251 byte-checked sites (1,337 in all).
+
+### What the derived offsets hold
+
+`BODY_AEROFOIL_ARITHMETIC` in [the parser](../scripts/text_database.py) maps
+every instruction from `0x0051fcd5` to `0x0051fe11` in
+[the body loader](../analysis/selected/load_body_database.asm) and every
+instruction of the three helpers it calls there: 103 handler steps besides the
+four `:POSITION` and link sites `BODY_AEROFOIL_ELEMENT` already maps
+(`0x0051fcd8`, `0x0051fcdb`, `0x0051fce1`, `0x0051fe0e`), 30 in
+[`normalize_vector3.asm`](../analysis/selected/normalize_vector3.asm), 17 in
+[`vector3_length.asm`](../analysis/selected/vector3_length.asm) and 20 in
+[`cross_product3.asm`](../analysis/selected/cross_product3.asm). Each step
+names its operands: an element field, a stack slot at `EBP - 0x30` to
+`EBP - 0x7c`, the float32 0.5, a register or an x87 register. `pN` below is the
+N-th `:POSITION` line, at `+0x38`, `+0x48`, `+0x58` and `+0x68`. Every
+subtraction, product and sum stored by an `fstp` to a float32 slot is rounded to
+float32 there; the rest stay on the x87 stack.
+
+- `u = p2 - p1` and `v = p4 - p1`, each component stored as a float32
+  (`0x0051fcd5`–`0x0051fd25`). `normalize` (`0x0042b690`, called at
+  `0x0051fd08` and `0x0051fd3a`) multiplies each of the first three components
+  by `1 / sqrt(x*x + y*y + z*z)` (`fsqrt`, `fld1`, `fdivrp`) and stores it back
+  as a float32.
+- `cross product` (`0x0042b950`, called at `0x0051fd45` with `EAX` = element
+  `+0x08`, `EDX` = normalized `u`, `EBX` = normalized `v`) stores
+  `u.y*v.z - v.y*u.z` at `+0x08`, `u.z*v.x - v.z*u.x` at `+0x0c`,
+  `u.x*v.y - v.x*u.y` at `+0x10` and 0 at `+0x14`.
+- `p4 - p1` is formed again with its first component replaced by 0 (`ESI` = 0);
+  `length` (`0x0042b830`, called at `0x0051fd76`) returns
+  `sqrt(x*x + y*y + z*z)` in `ST0`, kept as a float32 at `EBP - 0x40`. The same
+  for `p3 - p2` (`0x0051fdaa`) is kept at `EBP - 0x50`.
+- `(|p2.x - p1.x| + |p3.x - p4.x|) * 0.5` and
+  `0.5 * (|p2.y - p1.y| + |p3.y - p4.y|)` are kept as float32 at `EBP - 0x38` and
+  `EBP - 0x30`.
+- `sqrt` of the sum of their squares is stored at `+0x04` (`0x0051fe08`). Then
+  the sum of the two lengths, times 0.5, is multiplied by that stored float32
+  and the product is stored at `+0x04` again (`0x0051fe11`).
+
+`body_aerofoil_arithmetic_problems()` requires the committed handler range and
+helper exports to be exactly the program the map renders, every step and no
+other instruction, each step byte-checked with its full length in
+[`field-evidence.json`](../analysis/selected/field-evidence.json). Separately
+from that rendering, it runs the committed instructions on names
+(`run_body_aerofoil_arithmetic()`). The run follows the x87 stack, the
+registers and every memory access. It refuses element writes outside the
+mapped sites, a stack slot the map does not name, a slot read before it is
+written, a read of any other memory and an unbalanced x87 stack. Each derived
+offset must get the expression `body_aerofoil_formulas()` writes for it from the
+planning read. The tests refuse a changed element offset, a swapped `fsub`
+operand order (in the handler and in a helper), a dropped `fabs`, a changed
+stack slot and an extra store. The new sites are 144 (89 in the handler, 24 in
+`normalize`, 16 in `length` and 15 in `cross product`), which makes 1,590
+byte-checked sites in all.
+
+The same committed instructions run on numbers in exact rational arithmetic
+(`X87Arithmetic`, `run_body_aerofoil()`): the written decimals of each
+`:POSITION` line are rounded to float32 as the float reader stores them; every
+`fadd`, `fsub`, `fmul`, `fdivrp` and `fsqrt` result is rounded to nearest-even
+at an x87 precision control, 24, 53 or 64 bits, with the x87's exponent range;
+and every `fstp` to a float32 rounds again. `derive_body_aerofoil()` computes
+the same offsets from the formulas above without the instructions, and the two
+agree bit for bit on every demo block and on 1,000 seeded random blocks in the
+tests (with subnormal-adjacent, large-exponent and near-tie numbers), at all
+three precisions. `check_body_aerofoil_derived()` requires `bodies.json`'s
+values to be what the run gives for all 12 own blocks and the 100 copied
+elements.
+
+Which precision control the game sets is not established, so `bodies.json`
+gives one `value` and `bits` with `same_at_precisions` when the float32 stored is
+the same at all three, and `by_precision` otherwise. On the demo, 7 of the 12
+blocks get a different last bit at 24 bits than at 53 and 64 in at least one
+offset; 53 and 64 bits agree on every demo block, and in 6,000 seeded random
+blocks, which is not a proof that they always agree. When the arithmetic would
+raise an x87 exception other than precision before a store (denormal operand,
+zero divide, invalid operation, overflow or underflow), whether it traps depends
+on the exception masks the game sets, which are not established either. That
+store and every later one get `status: "not established"` with the exceptions
+raised at each precision. No demo block raises one.
+
+The demo's own blocks (each word index is from the table above; `24`, `53/64`
+where the precisions differ):
+
+| Body | Line | Word | `+0x04` | `+0x08` | `+0x0c` | `+0x10` |
+|---|---|---|---|---|---|---|
+| `DEFAULT` | 512 | 1 | `0x400053c7` | `0x80000000` | `0x3f7b42f9`, `0x3f7b42f8` | `0x3e441b4c`, `0x3e441b4b` |
+| `DEFAULT` | 519 | 8 | `0x3fdd3e76`, `0x3fdd3e77` | `0x80000000` | `0x3f7d43c0` | `0x3e154af7`, `0x3e154af6` |
+| `LIGHTNING_SVT` | 1883 | 1 | `0x3fd89842` | `0x80000000` | `0x3f79523a` | `0x3e686086` |
+| `LIGHTNING_SVT` | 1890 | 8 | `0x3fe8a5a0`, `0x3fe8a59e` | `0x80000000` | `0x3f7d8708`, `0x3f7d8709` | `0x3e0df9b2` |
+| `LIGHTNING_SVT_2004` | 1958 | 1 | `0x3fd89842` | `0x80000000` | `0x3f79523a` | `0x3e686086` |
+| `LIGHTNING_SVT_2004` | 1965 | 8 | `0x3fe8a5a0`, `0x3fe8a59e` | `0x80000000` | `0x3f7d8708`, `0x3f7d8709` | `0x3e0df9b2` |
+| `EX` | 2223 | 1 | `0x3fd89842` | `0x80000000` | `0x3f79523a` | `0x3e686086` |
+| `EX` | 2230 | 8 | `0x3fd1da92` | `0x80000000` | `0x3f7cf533` | `0x3e1d655e` |
+| `FORD_GT` | 3062 | 1 | `0x4026e43f` | `0x80000000` | `0x3f7f3ef7`, `0x3f7f3ef6` | `0x3d9d130d` |
+| `FORD_GT` | 3069 | 8 | `0x402ff3c8` | `0x80000000` | `0x3f7d46a3`, `0x3f7d46a4` | `0x3e14fc60`, `0x3e14fc61` |
+| `GT70` | 3133 | 1 | `0x40266667` | `0x80000000` | `0x3f800000` | `0x00000000` |
+| `GT70` | 3140 | 8 | `0x402ff3c8` | `0x80000000` | `0x3f7d46a3`, `0x3f7d46a4` | `0x3e14fc60`, `0x3e14fc61` |
+
+`+0x14` is 0 in every element. `+0x08` is -0.0 in every demo element.
 
 No unit, physics or gameplay meaning is claimed for any number, for the word
 index or for the derived offsets.
@@ -1928,7 +2029,7 @@ listed under `fr3_copy_engine_record` and `fr3_copy_gearbox_record`. Any site in
 before every routine entry in its file, is listed apart: today the 41 data
 sites (`"kind": "data"`: the character table bytes, strings, the registry entry,
 a jump table, the `MASS` and `AEROFOIL` word tables and the `AEROFOIL` float
-constant). Each of the 1,446 sites is shown exactly once. The page says that every label is
+constant). Each of the 1,590 sites is shown exactly once. The page says that every label is
 analyst-assigned, not an original symbol, and that the pseudocode is Ghidra
 output with unresolved callees and inferred types. The script exits non-zero
 without writing the page when an input is missing or malformed, the routines or
@@ -2267,7 +2368,7 @@ holds game data and stays out of Git.
 [Verification results](../analysis/verification.json) cover the exact executable,
 all game files, all tags, all identified compressed resources, every PCG index,
 the selected instruction sites, table dimensions, export counts and C layout
-assertions. All 1,446 sites (1,405 instructions, 41 data) were byte-checked against the pinned
+assertions. All 1,590 sites (1,549 instructions, 41 data) were byte-checked against the pinned
 `fr3.exe` at `field_instruction_sites_verified_utc`, with the comparison
 `verify_findings.py` makes; the other results date from `verified_utc`. Nine parser tests additionally reject malformed synthetic
 resources, and eight helper tests cover virtual-address bounds and file identity checks.
