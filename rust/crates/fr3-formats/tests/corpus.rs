@@ -6,15 +6,18 @@
 //! and `engine/scripts/rust-oracle-fonts.ts` to the files named by `FR3_TS_DXT_ORACLE`, `FR3_TS_XBX_ORACLE`,
 //! `FR3_TS_SCENE_ORACLE`, `FR3_TS_PCG_ORACLE`, `FR3_TS_SPC_ORACLE` and `FR3_TS_FONTS_ORACLE`. It also shapes every code
 //! unit, every translation, hand-picked and fuzzed strings with each font and compares that with the TypeScript
-//! engine's text shaping, as written by `engine/scripts/rust-oracle-text.ts` to the file named by `FR3_TS_TEXT_ORACLE`.
+//! engine's text shaping, as written by `engine/scripts/rust-oracle-text.ts` to the file named by `FR3_TS_TEXT_ORACLE`,
+//! and parses every `*.UI` script and fuzzed ones like the TypeScript engine's UI script parser, as written by
+//! `engine/scripts/rust-oracle-ui.ts` to the file named by `FR3_TS_UI_ORACLE`.
 //! Each test is skipped without `game/` or its oracle, except under CI, where either one missing is a failure.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::BufRead;
 use std::path::Path;
 
 use fr3_formats::dxt::{TextureArchive, TextureRecord, decode_texture_mip, parse_textures_dxt};
 use fr3_formats::fonts::{FontAtlas, ParsedFont, build_font_atlas, parse_fonts};
+use fr3_formats::js_map::JsMap;
 use fr3_formats::le::WordPairs;
 use fr3_formats::pcg::{
     PcgCollection, PcgEncoding, decode_pcg_entry_rgba, find_pcg_entry, parse_pcg, resolve_ui_texture_ref,
@@ -23,10 +26,14 @@ use fr3_formats::scene::{
     BinInfo, SceneCamera, SceneChild, SceneChildren, SceneDatabase, SceneRoot, parse_3dobjdb, parse_bininfo,
 };
 use fr3_formats::spc::{MpcIndex, ParseMpcOptions, SpcBank, parse_mpc, parse_spc};
-use fr3_formats::text::{layout_text, lookup_glyph, measure_text_line, transliterate_for_font};
+use fr3_formats::text::{layout_text, lookup_glyph, measure_text_line, to_lower_case, transliterate_for_font};
 use fr3_formats::tlate::{TranslationTable, parse_translation_table};
+use fr3_formats::ui_script::{
+    Error as UiError, ParsedUiScript, UiNode, UiScriptLoaderOptions, Vec2, collect_ui_nodes, decode_ui_source,
+    index_ui_templates, parse_ui_script, tokenize_ui,
+};
 use fr3_formats::xbx::{MeshPart, MeshPartGeometry, MeshSlot, XbxVertexOptions, parse_3dobjs_xbx, parse_xbx};
-use fr3_vfs::{DirVfs, Vfs, unpack_fr3_resource};
+use fr3_vfs::{DirVfs, Vfs, normalize_game_path, unpack_fr3_resource};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -1559,4 +1566,330 @@ fn shapes_text_like_the_typescript_engine() {
     assert_eq!(sets.len(), TRANSLATION_TABLES + 2);
     assert!(sets.values().all(|&(fonts, _)| fonts == FONTS));
     assert!(tlate_values.values().all(|&count| count == TRANSLATION_VALUES));
+}
+
+/// The `.UI` scripts under `UI/`.
+const UI_SCRIPTS: usize = 92;
+/// The oracle's generated scripts.
+const UI_FUZZ_CASES: usize = 3000;
+
+fn describe_pair(value: Vec2) -> Value {
+    json!([f64_bits(value[0]), f64_bits(value[1])])
+}
+
+/// A node as the UI oracle writes it: an array, in `describeNode`'s order.
+fn describe_ui_node(node: &UiNode) -> Value {
+    json!([
+        node.widget_type.name(),
+        node.object_id,
+        node.inherited_from,
+        node.children.len(),
+        f64_bits(node.animation_type),
+        f64_bits(node.autosize),
+        f64_bits(node.clear),
+        f64_bits(node.drawable),
+        f64_bits(node.stretch_graphic),
+        f64_bits(node.word_wrap),
+        describe_pair(node.flip_graphic),
+        f64_bits(node.font),
+        f64_bits(node.highlighted_font),
+        f64_bits(node.item_number),
+        node.text,
+        f64_bits(node.text_justify),
+        node.texture_enum,
+        node.colour,
+        node.colour_start,
+        node.colour_end,
+        node.highlighted_colour,
+        node.font_colour,
+        node.font_colour_start,
+        node.highlighted_font_colour,
+        node.highlighted_font_colour_start,
+        describe_pair(node.position_start),
+        describe_pair(node.position_end),
+        describe_pair(node.size),
+        node.size_start.map(describe_pair),
+        node.size_end.map(describe_pair),
+        describe_pair(node.justify_offset),
+        f64_bits(node.time_length),
+        f64_bits(node.offset_time),
+    ])
+}
+
+/// What the UI oracle's `describe` writes for a parse: `[nodes, connections, resources, diagnostics,
+/// balancedBlocks]`, or `[message]` for an error.
+fn describe_ui_parse(parsed: &Result<ParsedUiScript, UiError>) -> Value {
+    let parsed = match parsed {
+        Ok(parsed) => parsed,
+        Err(error) => return json!([error.to_string()]),
+    };
+    let nodes: Vec<Value> = collect_ui_nodes(&parsed.roots)
+        .into_iter()
+        .map(describe_ui_node)
+        .collect();
+    let connections: Vec<Value> = parsed
+        .connections
+        .iter()
+        .map(|c| json!([c.source_id, c.up, c.down, c.left, c.right]))
+        .collect();
+    let resources: Vec<Value> = parsed
+        .resources
+        .iter()
+        .map(|r| json!([r.kind.name(), r.path, f64_bits(r.arg0), f64_bits(r.arg1)]))
+        .collect();
+    json!([
+        nodes,
+        connections,
+        resources,
+        parsed.diagnostics,
+        parsed.balanced_blocks
+    ])
+}
+
+fn describe_ui_templates(templates: &JsMap<String, UiNode>) -> Value {
+    templates
+        .iter()
+        .map(|(key, node)| {
+            let nodes: Vec<Value> = collect_ui_nodes(std::slice::from_ref(node))
+                .into_iter()
+                .map(describe_ui_node)
+                .collect();
+            json!([key, nodes])
+        })
+        .collect()
+}
+
+fn from_hex(value: &Value) -> Vec<u8> {
+    let hex = value.as_str().unwrap();
+    (0..hex.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap())
+        .collect()
+}
+
+/// Tallies of what a UI parse produced, for the summary line.
+#[derive(Default)]
+struct UiCounts {
+    files: usize,
+    nodes: usize,
+    connections: usize,
+    resources: usize,
+    diagnostics: usize,
+    errors: usize,
+}
+
+impl UiCounts {
+    fn add(&mut self, parsed: &Result<ParsedUiScript, UiError>) {
+        self.files += 1;
+        match parsed {
+            Ok(parsed) => {
+                self.nodes += collect_ui_nodes(&parsed.roots).len();
+                self.connections += parsed.connections.len();
+                self.resources += parsed.resources.len();
+                self.diagnostics += parsed.diagnostics.len();
+            }
+            Err(_) => self.errors += 1,
+        }
+    }
+}
+
+impl std::fmt::Display for UiCounts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} scripts ({} nodes, {} connections, {} resources, {} diagnostics, {} errors)",
+            self.files, self.nodes, self.connections, self.resources, self.diagnostics, self.errors
+        )
+    }
+}
+
+#[test]
+fn parses_every_ui_script_like_the_typescript_engine() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let game = root.join("game");
+    let oracle = std::env::var_os("FR3_TS_UI_ORACLE").filter(|path| Path::new(path).is_file());
+    let (Some(oracle), true) = (oracle, game.is_dir()) else {
+        let reason = "needs game/ and FR3_TS_UI_ORACLE pointing at engine/scripts/rust-oracle-ui.ts output";
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "UI script corpus test cannot run in CI: it {reason}"
+        );
+        eprintln!("skipping the UI script corpus test: it {reason}");
+        return;
+    };
+
+    // Read as demoAssets.ts's loadInterfaceAssets and readUiScript read them.
+    let vfs = DirVfs::open(&game).unwrap();
+    let paths: Vec<String> = vfs
+        .list("ui/")
+        .into_iter()
+        .filter(|path| path.to_ascii_lowercase().ends_with(".ui"))
+        .collect();
+    let scripts: HashMap<String, String> = paths
+        .iter()
+        .map(|path| {
+            (
+                normalize_game_path(path),
+                decode_ui_source(&vfs.read_unpacked(path).unwrap()),
+            )
+        })
+        .collect();
+    let read_file = |path: &str| scripts.get(&normalize_game_path(path)).cloned();
+    let mut templates = JsMap::new();
+    for common in ["UI/COMOBJ/COMOBJ.UI", "UI/STD_OBJS.UI"] {
+        if let Some(source) = read_file(common) {
+            let options = UiScriptLoaderOptions {
+                read_file: Some(&read_file),
+                templates: Some(&templates),
+                ..UiScriptLoaderOptions::default()
+            };
+            let parsed = parse_ui_script(&source, &options).unwrap();
+            index_ui_templates(&parsed.roots, &mut templates);
+        }
+    }
+
+    let mut lines = std::io::BufReader::new(std::fs::File::open(oracle).unwrap())
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(&line.unwrap()).unwrap());
+    let mut mismatches = 0;
+    mismatches += count_differences(
+        "templates",
+        lines.next().unwrap()["templates"].as_array().unwrap(),
+        describe_ui_templates(&templates).as_array().unwrap(),
+    );
+
+    let options = UiScriptLoaderOptions {
+        read_file: Some(&read_file),
+        templates: Some(&templates),
+        ..UiScriptLoaderOptions::default()
+    };
+    let (mut bare_counts, mut templated_counts) = (UiCounts::default(), UiCounts::default());
+    let mut oracle_paths = Vec::new();
+    let mut fuzz_lines = Vec::new();
+    for line in lines {
+        if line.get("fuzz").is_some() {
+            fuzz_lines.push(line);
+            continue;
+        }
+        let path = line["path"].as_str().unwrap().to_owned();
+        let source = &scripts[&normalize_game_path(&path)];
+        let bare = parse_ui_script(source, &UiScriptLoaderOptions::default());
+        let templated = parse_ui_script(source, &options);
+        bare_counts.add(&bare);
+        templated_counts.add(&templated);
+        for (mode, actual) in [("bare", &bare), ("templated", &templated)] {
+            let actual = describe_ui_parse(actual);
+            if line[mode] != actual {
+                mismatches += 1;
+                eprintln!(
+                    "{mode} mismatch for {path}:\n  typescript: {}\n  rust:       {actual}",
+                    line[mode]
+                );
+            }
+        }
+        oracle_paths.push(path);
+    }
+    assert_eq!(paths, oracle_paths, "DirVfs and NodeVfs list different UI/*.UI files");
+
+    let mut fuzz_counts = UiCounts::default();
+    let mut fuzz_mismatches = 0;
+    let mut errors: BTreeMap<&str, usize> = BTreeMap::new();
+    let (mut long_numbers, mut negative_zeros, mut non_ascii, mut invalid_utf8) = (0, 0, 0, 0);
+    for line in &fuzz_lines {
+        let index = line["fuzz"].as_u64().unwrap();
+        let main = from_hex(&line["main"]);
+        let includes: HashMap<String, String> = line["includes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|include| {
+                (
+                    include[0].as_str().unwrap().to_owned(),
+                    decode_ui_source(&from_hex(&include[1])),
+                )
+            })
+            .collect();
+        let read_include = |path: &str| includes.get(&to_lower_case(&path.replace('\\', "/"))).cloned();
+        let read_file = line["readFile"]
+            .as_bool()
+            .unwrap()
+            .then_some(&read_include as &dyn Fn(&str) -> Option<String>);
+        let max_depth = line["maxDepth"].as_u64().map_or(20, |depth| depth as usize);
+        let mut templates = JsMap::new();
+        let mut template_results = Vec::new();
+        for source in line["templates"].as_array().unwrap() {
+            let options = UiScriptLoaderOptions {
+                read_file,
+                templates: Some(&templates),
+                max_depth,
+            };
+            let parsed = parse_ui_script(&decode_ui_source(&from_hex(source)), &options);
+            template_results.push(describe_ui_parse(&parsed));
+            if let Ok(parsed) = parsed {
+                index_ui_templates(&parsed.roots, &mut templates);
+            }
+        }
+        let options = UiScriptLoaderOptions {
+            read_file,
+            templates: Some(&templates),
+            max_depth,
+        };
+        let source = decode_ui_source(&main);
+        let parsed = parse_ui_script(&source, &options);
+        fuzz_counts.add(&parsed);
+        if let Err(error) = &parsed {
+            let kind = match error {
+                UiError::NestingDepth { .. } => "nesting depth",
+                UiError::CyclicInclude { .. } => "cyclic include",
+                UiError::IncludeDepth { .. } => "include depth",
+                _ => "other",
+            };
+            *errors.entry(kind).or_default() += 1;
+        }
+        let tokens = tokenize_ui(&source);
+        long_numbers += usize::from(tokens.iter().any(|token| {
+            token
+                .trim_start_matches(['+', '-'])
+                .bytes()
+                .take_while(u8::is_ascii_digit)
+                .count()
+                > 19
+        }));
+        negative_zeros += usize::from(tokens.contains(&"-0"));
+        non_ascii += usize::from(!main.is_ascii());
+        invalid_utf8 += usize::from(std::str::from_utf8(&main).is_err());
+
+        let description = json!([
+            template_results,
+            describe_ui_templates(&templates),
+            describe_ui_parse(&parsed)
+        ]);
+        let digest = format!("{:x}", Sha256::digest(serde_json::to_string(&description).unwrap()));
+        if digest[..16] != *line["digest"].as_str().unwrap() {
+            fuzz_mismatches += 1;
+            if fuzz_mismatches <= 5 {
+                eprintln!("fuzz case {index} mismatch: rust {description}");
+            }
+        }
+    }
+
+    println!(
+        "compared {UI_SCRIPTS} UI scripts bare ({bare_counts}) and with {} templates and includes ({templated_counts}): \
+         {mismatches} mismatches; {} fuzz cases ({fuzz_counts}; errors {errors:?}; {long_numbers} with numbers longer \
+         than i64, {negative_zeros} with -0, {non_ascii} with non-ASCII bytes, {invalid_utf8} with invalid UTF-8): \
+         {fuzz_mismatches} mismatches",
+        templates.len(),
+        fuzz_lines.len(),
+    );
+    assert_eq!((mismatches, fuzz_mismatches), (0, 0));
+    assert_eq!((paths.len(), fuzz_lines.len()), (UI_SCRIPTS, UI_FUZZ_CASES));
+    // Every game script parses; matching errors would hide a regression shared by both engines.
+    assert_eq!((bare_counts.errors, templated_counts.errors), (0, 0));
+    for kind in ["nesting depth", "cyclic include", "include depth"] {
+        assert!(
+            errors.get(kind).is_some_and(|&count| count > 0),
+            "no fuzz case hit the {kind} error"
+        );
+    }
+    assert!(long_numbers > 0 && negative_zeros > 0 && non_ascii > 0 && invalid_utf8 > 0);
 }
