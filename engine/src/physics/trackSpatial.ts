@@ -253,6 +253,15 @@ export class TrackSpatial {
   }
 
   /**
+   * The ground height under each racing-line point, in line order: the heights `queryProgress` interpolates. The
+   * authored line points carry no usable height (JUNGA's sit near y = 0 while its road falls from 4 m to −45 m), so this
+   * is the line's real vertical profile.
+   */
+  lineHeights(): number[] {
+    return this.positions.map(position => position[1]);
+  }
+
+  /**
    * The closest upward mesh triangle under (x, z) to height y (ties to the higher), written into `out`. Returns false,
    * leaving `out` untouched, when no triangle covers (x, z).
    */

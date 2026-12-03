@@ -186,6 +186,7 @@ export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: S
   });
   const difficulty = tables.game.difficulty[difficultyLevel];
   const trackScales = resolveTrackDifficultyScales(track.record?.difficulty[difficultyLevel]);
+  const lineHeights = spatial.lineHeights();
   const racers: SweepRacer[] = lineup.map((carId, index) => {
     const slot = race.grid[index]!;
     const config = resolveCarConfig(tables.vehicles, carId);
@@ -198,7 +199,7 @@ export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: S
       id: `car-${index}`, car: carId, physics, lowSpeedTimer: 0, flippedTimer: 0,
       ai: new AiDriver(line, {
         difficulty, trackScales, mode, packSlot: lineup.length > 1 ? (index / (lineup.length - 1)) * 2 - 1 : 0,
-        carLimits: measureAiCarLimits(config),
+        carLimits: measureAiCarLimits(config), lineHeights,
       }),
       lastU: slot.track.u, distance: 0, spinOuts: [], spinning: false, lastContact: -Infinity,
       wrongWaySeconds: 0, reversingSeconds: 0, flipResets: 0, nan: false,

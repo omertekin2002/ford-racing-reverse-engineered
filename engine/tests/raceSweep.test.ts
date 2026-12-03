@@ -77,6 +77,25 @@ test("solo: MODEL_T alone on TMONZA and F1_1948_CLONE alone on SUN1R race 45 s w
   }
 });
 
+// Issue #163: alone on JUNGA, F150 ran 6 m outside its lane through the fast left-hander at u ≈ 0.20–0.23, went light
+// over the crest that ends it, clipped the raised verge at (1110.5, 409.5) with its right wheels at 42 m/s and rolled
+// (flip reset at 25.9 s). RS200 flew 1.2 s off the crest at u ≈ 0.2575, landed 11° off its direction of travel and spun
+// at 26.9 s. Solo races are identical on Node 22 and Node 24.
+test("solo: F150 and RS200 alone on JUNGA race 30 s without a flip reset or a spin-out", {
+  skip: !fs.existsSync(game) ? "game/ is absent" : false,
+}, async () => {
+  const vfs = await NodeVfs.open(game);
+  const tables = await loadSweepTables(vfs);
+  const result = runSoloSweepTrack(await loadSweepTrack(vfs, tables, "JUNGA"), tables, ["F150", "RS200"], { seconds: 30 });
+  for (const solo of result.cars) {
+    const detail = JSON.stringify(solo);
+    assert.equal(solo.flipResets, 0, `${solo.car} flipped alone on JUNGA: ${detail}`);
+    assert.deepEqual(solo.spinOuts, [], `${solo.car} spun out alone on JUNGA: ${detail}`);
+    assert.equal(solo.nan, false);
+    assert.ok(solo.distance > 30 * 25, detail);
+  }
+});
+
 test("measureAiCarLimits finds the weak-braking cars the AI used to overdrive, deterministically", {
   skip: !fs.existsSync(game) ? "game/ is absent" : false,
 }, async () => {

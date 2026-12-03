@@ -973,3 +973,31 @@ test("golden: an installed car runs the multi-maneuver script on ENGAF bit-ident
   }
   assert.deepEqual(checkpoints, ENGAF_GOLDEN.golden);
 });
+
+/**
+ * A flat road with a kerb running along it: the ground steps up 0.15 m over 0.1 m at x = 2 (normal (−0.83, 0.55, 0)), as
+ * DTOWN1R's tarmac does at (10.5, −261.9).
+ */
+function kerb(): TrackSpatial {
+  const vertices: Vec3[] = [[-60, 0, -150], [-60, 0, 800], [2, 0, 800], [2, 0, -150],
+    [2.1, 0.15, -150], [2.1, 0.15, 800], [60, 0.15, 800], [60, 0.15, -150]];
+  return new TrackSpatial(mesh(vertices, [0, 1, 2, 0, 2, 3, 3, 2, 5, 3, 5, 4, 4, 5, 6, 4, 6, 7]), undefined, openLine);
+}
+
+test("a car crossing a kerb at speed climbs it on its wheels; the kerb's face does not kick the body (#163)", () => {
+  const car = new VehiclePhysics(baseConfig, kerb(), { position: [-8, 0.05, 0], yaw: Math.atan2(0.45, 0.9) });
+  for (let frame = 0; frame < 30; frame++) car.step(1 / 60, idle);
+  const speed = 29.5;
+  car.state.linearVelocity = [speed * 0.45 / Math.hypot(0.45, 0.9), 0, speed * 0.9 / Math.hypot(0.45, 0.9)];
+  let impulse = 0, roll = 0, lowestUp = 1;
+  while (car.state.position[0] < 8) {
+    car.step(1 / 60, idle);
+    impulse = Math.max(impulse, car.state.lastImpactImpulse);
+    roll = Math.max(roll, Math.abs(car.state.angularVelocity.reduce((sum, w, k) => sum + w * car.state.forward[k]!, 0)));
+    lowestUp = Math.min(lowestUp, car.state.up[1]);
+  }
+  assert.ok(car.state.position[1] > 0.1, `the car climbed the kerb: ${car.state.position[1]}`);
+  assert.ok(impulse < 2000, `impulse ${impulse}`);
+  assert.ok(roll < 1.5, `roll rate ${roll}`);
+  assert.ok(lowestUp > 0.95, `up ${lowestUp}`);
+});
