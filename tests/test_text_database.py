@@ -3748,6 +3748,7 @@ class BodyAerofoilEvidenceTests(unittest.TestCase):
         self.assertIn("AEROFOIL float constant: 0000003f is not 0.25",
                       body_aerofoil_evidence_problems(self.evidence, constant=constant))
 
+    @unittest.skipIf(capstone is None, "needs capstone and pefile from scripts/requirements.txt")
     def test_the_word_table_is_fourteen_addresses_of_the_listed_strings(self):
         data = {va: bytes.fromhex(raw) for va, raw, _ in DATA_EVIDENCE}
         table = data[int(BODY_AEROFOIL_KINDS["table"], 16)]
