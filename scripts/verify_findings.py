@@ -188,7 +188,8 @@ def check_text_databases(ctx):
                                           "engine_mapped_tags", "engine_effective_field_records", "gearbox_mapped_tags",
                                           "tyre_effective_scalar_records", "sound_info_entries", "car_records",
                                           "car_mapped_references", "brake_records", "brake_mapped_tags",
-                                          "body_records", "body_mapped_tags", "body_list_lines")}
+                                          "body_records", "body_mapped_tags", "body_list_lines",
+                                          "body_aerofoil_words", "body_aerofoil_provenance")}
 
 
 def check_tyre_table_dimensions(ctx):

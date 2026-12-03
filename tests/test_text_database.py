@@ -1,5 +1,6 @@
 """Synthetic text-database parser tests; these use no game data."""
 import copy
+from collections import Counter
 import hashlib
 import re
 import json
@@ -26,7 +27,13 @@ from text_database import (BRAKE_COPIED_ONLY, BRAKE_COPY, BRAKE_DISPATCH, BRAKE_
                            brake_layout_problems, effective_brake_fields, follow_dispatch, load_brake_loader_lines,
                            parse_brakes, unmapped_brake_tags)
 from fractions import Fraction
-from text_database import (BODY_COPY, BODY_DEMO_TAGS, BODY_DISPATCH, BODY_DISPATCH_ONLY, BODY_FIELD_STORES,
+from text_database import (BODY_AEROFOIL_COPY, BODY_AEROFOIL_ELEMENT, BODY_AEROFOIL_KINDS,
+                           BODY_AEROFOIL_FLOAT_CONSTANT, body_aerofoil_dispatch_problems,
+                           body_aerofoil_evidence_problems, body_aerofoil_handler_problems,
+                           body_aerofoil_helper_problems, body_aerofoil_kind, body_aerofoil_layout_problems,
+                           body_aerofoils_by_recursion, check_body_aerofoils, resolve_body_aerofoils,
+                           unlisted_aerofoil_words)
+from text_database import (BODY_COPY, BODY_DEMO_TAGS, BODY_DISPATCH, BODY_FIELD_STORES,
                            BODY_LIST_ELEMENTS, BODY_MASS_KINDS, BODY_MASS_SUM, body_list_dispatch_problems,
                            body_list_evidence_problems, body_list_layout_problems, body_mass_kind,
                            check_body_mass_sums, element_keeper_problems, load_body_list_exports,
@@ -57,8 +64,8 @@ TAGS = {"CAPACITY", "LOCATION_TYPE", "INHERIT_TYPE", "TORQUE_ARRAY", "MAX_RPM", 
         *ENGINE_FIELD_STORES,
         *TYRE_SCALAR_STORES, "SOUND_INFO", "START_RPM", *TYRE_TABLES,
         "CAR_TYPE", *CAR_REFERENCE_STORES, "CAR_PERFORMANCE", "VALID_LIVERY", "CAR_MODEL_YEAR", "CAR_BODY_TYPE",
-        *BRAKE_TAGS, "BRAKE_PAD_FRICTION", *BODY_FIELD_STORES, *BODY_DISPATCH_ONLY, *BODY_LIST_ELEMENTS,
-        "POSITION"}
+        *BRAKE_TAGS, "BRAKE_PAD_FRICTION", *BODY_FIELD_STORES, BODY_AEROFOIL_ELEMENT["tag"],
+        *BODY_LIST_ELEMENTS, "POSITION"}
 VALID = """//////////////////////
 // Banner comment
 //////////////////////
@@ -3215,10 +3222,11 @@ class VerifyBrakeTests(unittest.TestCase):
 MASS_WORDS = ("BODYWORK", "DRIVER", "ENGINE", "FUEL", "TRANSMISSION", "WHEEL", "ballast")
 
 
-def body_file(count=72, roots=22, aerofoils=12, early="POWERSTROKE", warn=None, masses=1330, spheres=336):
+def body_file(count=72, roots=22, aerofoils=12, early="POWERSTROKE", warn=None, masses=1330, spheres=336, owners=6):
     """Mirror the demo's body database: `count` records, the first `roots` declaring every once-per-record tag but
-    GENERIC_BODY_FLAG (which only the first declares), the rest inheriting a root and declaring OBJECT_3D_SHAPE before
-    their INHERIT_TYPE and MODEL_CD_FACTOR after it; the first `aerofoils` inheriting records add an AEROFOIL block.
+    GENERIC_BODY_FLAG (which only the first declares), the rest inheriting one of the first `owners` roots and
+    declaring OBJECT_3D_SHAPE before their INHERIT_TYPE and MODEL_CD_FACTOR after it; `aerofoils` AEROFOIL blocks go to
+    the first roots in FRONT_SPOILER, REAR_SPOILER pairs, so each of the `owners` roots owns two in the demo shape.
     The last record is `early`, which declares DIMENSIONS before its INHERIT_TYPE; `warn` (a record index) declares
     MODEL_CD_FACTOR there instead, so the copy would warn. Each inheriting record has one MASS line before its
     INHERIT_TYPE and one after; the roots share the rest of `masses` MASS lines and all `spheres` COLLISION_SPHERE
@@ -3240,6 +3248,11 @@ def body_file(count=72, roots=22, aerofoils=12, early="POWERSTROKE", warn=None, 
                       for k in range(root_masses - 2 + (extra_masses if i == 0 else 0))]
             lines += [f":COLLISION_SPHERE {k / 4} -0.3 0.3 {k % 5 / 10 + 0.1:.1f}"
                       for k in range(root_spheres - 1 + (extra_spheres if i == 0 else 0))]
+            for k in range(2 * i, min(2 * i + 2, aerofoils)):
+                lines += [":AEROFOIL                       ",
+                          f"        :TYPE {('FRONT_SPOILER', 'REAR_SPOILER')[k % 2]}             ",
+                          *(f"        :POSITION {x} {0.06 + k / 100:.2f} {(2.25, -2.1)[k % 2]}"
+                            for x in ("-0.8", "0.8", "0.8", "-0.8"))]
             lines.append(":DIMENSIONS             0.0    0.0    0.0" if i == 1 else ":DIMENSIONS 1.8 1.4 4.2")
             continue
         lines.append(f":OBJECT_3D_SHAPE SHAPE{i}")
@@ -3247,10 +3260,7 @@ def body_file(count=72, roots=22, aerofoils=12, early="POWERSTROKE", warn=None, 
             lines.append(":DIMENSIONS 2.0 1.6 4.6")
         if i == warn:
             lines.append(":MODEL_CD_FACTOR 2.0")
-        lines += [":MASS BODYWORK 50.00 0.80 0.40 -2.0", f":INHERIT_TYPE BODY{i % roots}", ":MASS FUEL 0.3 0.0 0.0 0.1"]
-        if i - roots < aerofoils:
-            lines += [":AEROFOIL                       ", "        :TYPE FRONT_SPOILER             ",
-                      *(f"        :POSITION {x} 0.06 2.25" for x in ("-0.8", "0.8", "0.8", "-0.8"))]
+        lines += [":MASS BODYWORK 50.00 0.80 0.40 -2.0", f":INHERIT_TYPE BODY{i % owners}", ":MASS FUEL 0.3 0.0 0.0 0.1"]
         if i != warn:
             lines.append(":MODEL_CD_FACTOR 3.0")
     return "\r\n".join(lines + [":END                            ", "//////"]) + "\r\n"
@@ -3308,10 +3318,10 @@ class ParseBodyTests(unittest.TestCase):
         self.assertEqual(gt["fields"]["BUMPER_HEIGHT"], {"line": 14, "values": [0.43, 0.46], "written": ["0.43,", "0.46"]})
         self.assertEqual(gt["aerofoils"], [{"line": 18, "declarations": [
             {"tag": "TYPE", "line": 19, "values": ["FRONT_SPOILER"]},
-            {"tag": "POSITION", "line": 20, "values": [-0.8, 0.06, 2.25]},
-            {"tag": "POSITION", "line": 21, "values": [0.8, 0.06, 2.25]},
-            {"tag": "POSITION", "line": 22, "values": [0.8, 0.3, 1.02]},
-            {"tag": "POSITION", "line": 23, "values": [-0.8, 0.3, 1.02]}]}])
+            {"tag": "POSITION", "line": 20, "values": [-0.8, 0.06, 2.25], "written": ["-0.8", "0.06", "2.25"]},
+            {"tag": "POSITION", "line": 21, "values": [0.8, 0.06, 2.25], "written": ["0.8", "0.06", "2.25"]},
+            {"tag": "POSITION", "line": 22, "values": [0.8, 0.3, 1.02], "written": ["0.8", "0.30", "1.02"]},
+            {"tag": "POSITION", "line": 23, "values": [-0.8, 0.3, 1.02], "written": ["-0.8", "0.30", "1.02"]}]}])
         # The block's :TYPE did not start a record, and DIMENSIONS after the block belongs to FORD_GT.
         self.assertEqual(gt["fields"]["DIMENSIONS"]["line"], 24)
         self.assertEqual(derived["fields"]["INHERIT_TYPE"], {"line": 28, "values": ["FORD_GT"]})
@@ -3390,7 +3400,7 @@ class ParseBodyTests(unittest.TestCase):
         with self.assertRaisesRegex(TextDatabaseError, ":MASS needs 1 word and 3 numbers"):
             parse_bodies(BODIES, TAGS, lists=lists)
         with self.assertRaisesRegex(TextDatabaseError, ":AEROFOIL is not a tag the body loader dispatches"):
-            parse_bodies(BODIES, TAGS, dispatch_only=drifted(BODY_DISPATCH_ONLY, ("AEROFOIL",), None))
+            parse_bodies(BODIES, TAGS, aerofoil={})
 
 
 BODY_HEAD, BODY_NEXT_TAG, BODY_DEFAULT = (int(BODY_DISPATCH[key], 16) for key in ("head", "next_tag", "default"))
@@ -3437,7 +3447,7 @@ class BodyDispatchTests(unittest.TestCase):
         self.assertIn("add eax, 0x5c", {self.text[va] for va in reached})
 
     def test_dispatch_only_tags_reach_their_recorded_handlers(self):
-        for tag, entry in {**BODY_DISPATCH_ONLY, **BODY_LIST_ELEMENTS}.items():
+        for tag, entry in text_database.body_dispatched().items():
             with self.subTest(tag=tag):
                 self.assertEqual(self.tags[tag], entry["id"])
                 compares, reached = body_dispatch(self.lines, entry["id"])
@@ -3460,7 +3470,7 @@ class BodyDispatchTests(unittest.TestCase):
         self.assertIn("ret", {self.text[va] for va in reached})
 
     def test_every_other_registry_tag_reaches_the_default_branch(self):
-        handled = {*BODY_FIELD_STORES, *BODY_DISPATCH_ONLY, *BODY_LIST_ELEMENTS, "INHERIT_TYPE"}
+        handled = {*BODY_FIELD_STORES, *text_database.body_dispatched(), "INHERIT_TYPE"}
         for tag, tag_id in self.tags.items():
             if tag not in handled:
                 with self.subTest(tag=tag):
@@ -3485,8 +3495,7 @@ class BodyDispatchTests(unittest.TestCase):
                                           lists=drifted(BODY_LIST_ELEMENTS, ("MASS", "reads", "float"), 3))
         self.assertReports("MASS: its handler calls the readers", problems)
         problems = body_dispatch_problems(self.lines, self.tags,
-                                          dispatch_only=drifted(BODY_DISPATCH_ONLY, ("AEROFOIL", "handler"),
-                                                                "0x0051fb61"))
+                                          aerofoil=drifted(BODY_AEROFOIL_ELEMENT, ("handler",), "0x0051fb61"))
         self.assertReports("AEROFOIL: its handler starts at 0x0051fb67", problems)
         problems = body_dispatch_problems(self.lines, self.tags,
                                           lists=drifted(BODY_LIST_ELEMENTS, ("MASS", "record_writes", "0x44"), None))
@@ -3509,7 +3518,7 @@ class BodyDispatchTests(unittest.TestCase):
                       "its mapped stores", body_dispatch_problems(self.lines, self.tags, helper_lines=lines))
 
     def test_map_covers_exactly_the_dispatched_body_tags(self):
-        self.assertEqual(set(BODY_FIELD_STORES) | set(BODY_DISPATCH_ONLY) | set(BODY_LIST_ELEMENTS) | {"INHERIT_TYPE"},
+        self.assertEqual(set(BODY_FIELD_STORES) | set(text_database.body_dispatched()) | {"INHERIT_TYPE"},
                          BODY_DEMO_TAGS)
         records = parse_bodies(BODIES, TAGS)
         self.assertEqual(unmapped_body_tags(records), {})
@@ -3589,7 +3598,7 @@ class BodyEvidenceTests(unittest.TestCase):
     def test_decoder_agrees_with_capstone_on_every_body_site(self):
         decoded = dict(decoded_evidence())
         body = [(va, raw) for va, raw, _ in EVIDENCE if BODY_LOADER_SPAN[0] <= va < BODY_COPY["span"][1]]
-        self.assertEqual(len(body), 292)
+        self.assertEqual(len(body), 481)
         for va, raw in body:
             mine = body_operand(raw)
             if mine is None:
@@ -3600,7 +3609,7 @@ class BodyEvidenceTests(unittest.TestCase):
                 self.assertIn(shown, decoded[va])
                 if mine["width"]:
                     self.assertIn(f"{mine['width']} ptr", decoded[va])
-        for tag, entry in [*BODY_FIELD_STORES.items(), *BODY_DISPATCH_ONLY.items(), *BODY_LIST_ELEMENTS.items(),
+        for tag, entry in [*BODY_FIELD_STORES.items(), *text_database.body_dispatched().items(),
                            ("INHERIT_TYPE", BODY_COPY)]:
             with self.subTest(tag=tag):
                 self.assertEqual(decoded[int(entry["compare"], 16)],
@@ -3643,6 +3652,249 @@ class BodyLayoutTests(unittest.TestCase):
 
     def test_header_provenance_names_the_body_maps(self):
         self.assertIn("Fr3BodyRecord's named fields are byte-checked", ENGINE_HEADER)
+
+
+def planted(lines, va, text):
+    return [(line_va, text if line_va == va else line) for line_va, line in lines]
+
+
+class BodyAerofoilDispatchTests(unittest.TestCase):
+    """Walk the AEROFOIL handler and the body copy's + 0x24 list branch in the committed disassembly."""
+
+    def setUp(self):
+        self.lines = load_body_loader_lines()
+        self.exports = load_body_list_exports()
+
+    def problems(self, lines=None, copy_lines=None, **kwargs):
+        return body_aerofoil_dispatch_problems(self.lines if lines is None else lines,
+                                               copy_lines=self.exports["copy"] if copy_lines is None else copy_lines,
+                                               exports=self.exports["aerofoil"], **kwargs)
+
+    def assertReports(self, fragment, problems):
+        self.assertTrue(any(fragment in problem for problem in problems), problems)
+
+    def test_committed_disassembly_agrees_with_the_maps(self):
+        self.assertEqual(self.problems(), [])
+        self.assertEqual(body_aerofoil_helper_problems(self.exports["aerofoil"]), [])
+
+    def test_the_handler_is_reached_and_reads_five_tags_one_word_and_twelve_numbers(self):
+        compares, reached = body_dispatch(self.lines, BODY_AEROFOIL_ELEMENT["id"])
+        self.assertEqual(compares[-1], (int(BODY_AEROFOIL_ELEMENT["compare"], 16), 3))
+        text = dict(self.lines)
+        calls = Counter(text[va] for va in reached if text[va].startswith("call "))
+        self.assertEqual((calls["call 0x42e530"], calls["call 0x42e820"], calls["call 0x42e680"]), (5, 1, 12))
+        self.assertEqual(body_aerofoil_handler_problems(self.lines, BODY_AEROFOIL_ELEMENT, reached), [])
+
+    def test_a_planted_write_or_a_drifted_offset_in_the_handler_is_reported(self):
+        self.assertReports("AEROFOIL: its handler writes 0x0051fbc6 [esi + 0x10] the map does not",
+                           self.problems(planted(self.lines, 0x0051fbc6, "fstp dword ptr [esi + 0x10]")))
+        self.assertReports("AEROFOIL + 0x00: 0x0051fbb1 (mov dword ptr [esi + 4], eax) is not mov dword ptr [esi], eax",
+                           self.problems(planted(self.lines, 0x0051fbb1, "mov dword ptr [esi + 4], eax")))
+        self.assertReports("does not store the old head in the element's next field",
+                           self.problems(planted(self.lines, 0x0051fe17, "mov dword ptr [ecx + 0x74], eax")))
+        self.assertReports("AEROFOIL: 0x0051fb86 does not keep the allocator's result in ECX",
+                           self.problems(planted(self.lines, 0x0051fb86, "mov ecx, edx")))
+
+    def test_a_drifted_map_is_reported(self):
+        self.assertReports("AEROFOIL: its handler starts at 0x0051fb67",
+                           body_dispatch_problems(self.lines, load_tag_ids(),
+                                                  aerofoil=drifted(BODY_AEROFOIL_ELEMENT, ("handler",), "0x0051fb61")))
+        aerofoil = drifted(BODY_AEROFOIL_ELEMENT, ("type_store", "site"), "0x0051fbb3")
+        self.assertReports("AEROFOIL: its handler writes 0x0051fbb1 [esi + 0x0] the map does not",
+                           self.problems(aerofoil=aerofoil))
+
+    def test_a_planted_write_or_a_drifted_move_in_the_copy_branch_is_reported(self):
+        copy_lines = planted(self.exports["copy"], 0x0052014e, "mov dword ptr [ecx + 0x10], edx")
+        self.assertReports("the body copy's + 0x24 list branch writes 0x0052014e [ecx + 0x10] the map does not",
+                           self.problems(copy_lines=copy_lines))
+        self.assertReports("does not copy + 0x6c of the parent element", self.problems(copy_lines=copy_lines))
+        copy_lines = planted(self.exports["copy"], 0x005200e5, "mov dword ptr [ecx + 0x7c], edx")
+        self.assertReports("the body copy's + 0x24 list branch writes 0x005200e5 [ecx + 0x7c] the map does not",
+                           self.problems(copy_lines=copy_lines))
+        self.assertReports("does not link each new element at the record's head", self.problems(copy_lines=copy_lines))
+
+    def test_the_copy_branch_copies_every_dword_but_the_next_field(self):
+        written = {int(offset, 16) for offset in BODY_AEROFOIL_COPY["moves"]}
+        self.assertEqual(written, set(range(0, 0x78, 4)))
+        self.assertEqual(int(BODY_AEROFOIL_COPY["moves"]["0x18"]["source"], 16), 0x38)
+        self.assertEqual(int(BODY_AEROFOIL_COPY["moves"]["0x28"]["source"], 16), 0x48)
+
+
+class BodyAerofoilEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        self.evidence = load_field_evidence()
+
+    def test_committed_evidence_covers_the_maps(self):
+        self.assertEqual(body_aerofoil_evidence_problems(self.evidence), [])
+
+    def test_a_missing_or_drifted_site_is_reported(self):
+        without = [site for site in self.evidence if site["va"] != 0x0051fbb1]
+        self.assertIn("AEROFOIL + 0x00: no byte-checked body loader site at 0x0051fbb1",
+                      body_aerofoil_evidence_problems(without))
+        without = [site for site in self.evidence if site["va"] != 0x005200e0]
+        self.assertIn("AEROFOIL copy + 0x00 store: no byte-checked body copy site at 0x005200e0",
+                      body_aerofoil_evidence_problems(without))
+        without = [site for site in self.evidence if site["va"] != 0x00593158]
+        self.assertIn("AEROFOIL word table: no byte-checked data at 0x00593158 holding the entries' addresses",
+                      body_aerofoil_evidence_problems(without))
+        renamed = [dict(site, claim="Something else") if site["va"] == 0x0051fbb1 else site for site in self.evidence]
+        self.assertIn("AEROFOIL + 0x00: the claim at 0x0051fbb1 is not about AEROFOIL",
+                      body_aerofoil_evidence_problems(renamed))
+        kinds = copy.deepcopy(BODY_AEROFOIL_KINDS)
+        kinds["words"][3] = ("BONNETX", kinds["words"][3][1])
+        self.assertIn("AEROFOIL word table entry 3: no byte-checked data 'BONNETX' at 0x00551a30",
+                      body_aerofoil_evidence_problems(self.evidence, kinds=kinds))
+        constant = drifted(BODY_AEROFOIL_FLOAT_CONSTANT, ("value",), 0.25)
+        self.assertIn("AEROFOIL float constant: 0000003f is not 0.25",
+                      body_aerofoil_evidence_problems(self.evidence, constant=constant))
+
+    def test_the_word_table_is_fourteen_addresses_of_the_listed_strings(self):
+        data = {va: bytes.fromhex(raw) for va, raw, _ in DATA_EVIDENCE}
+        table = data[int(BODY_AEROFOIL_KINDS["table"], 16)]
+        self.assertEqual(len(table), 4 * 14)
+        self.assertEqual(BODY_AEROFOIL_KINDS["count"], 14)
+        addresses = [int.from_bytes(table[i:i + 4], "little") for i in range(0, len(table), 4)]
+        self.assertEqual(addresses, [int(address, 16) for _, address in BODY_AEROFOIL_KINDS["words"]])
+        for word, address in BODY_AEROFOIL_KINDS["words"]:
+            self.assertEqual(data[int(address, 16)], word.encode() + b"\0")
+        self.assertEqual([word for word, _ in BODY_AEROFOIL_KINDS["words"]],
+                         ["INVALID", "FRONT_SPOILER", "FRONT_GRILL", "BONNET", "FRONT_SCREEN", "ROOF", "REAR_SCREEN",
+                          "BOOT_SPOILER", "REAR_SPOILER", "BACK", "FLOOR_PAN", "GROUND_EFFECT_SPOILER", "LEFT_SIDE",
+                          "RIGHT_SIDE"])
+
+
+class BodyAerofoilLayoutTests(unittest.TestCase):
+    def test_committed_header_agrees_with_the_map(self):
+        self.assertEqual(body_aerofoil_layout_problems(ENGINE_HEADER), [])
+        self.assertEqual(body_layout_problems(ENGINE_HEADER), [])
+
+    def test_disagreements_are_reported(self):
+        header = ENGINE_HEADER.replace("_Static_assert(offsetof(Fr3BodyAerofoil, position3_second) == 0x5c",
+                                       "_Static_assert(1")
+        self.assertEqual(body_aerofoil_layout_problems(header),
+                         ["AEROFOIL + 0x5c: the header does not _Static_assert offsetof(Fr3BodyAerofoil, "
+                          "position3_second) == 0x5c"])
+        self.assertIn("Fr3BodyAerofoil.next_address is not typed Fr3BodyAerofoilAddress",
+                      body_aerofoil_layout_problems(ENGINE_HEADER.replace("Fr3BodyAerofoilAddress next_address;",
+                                                                          "uint32_t next_address;")))
+        self.assertIn("Fr3BodyRecord.aerofoil_list is not typed Fr3BodyAerofoilAddress",
+                      body_aerofoil_layout_problems(ENGINE_HEADER.replace("Fr3BodyAerofoilAddress aerofoil_list;",
+                                                                          "uint32_t aerofoil_list;")))
+
+
+def aerofoil_block(word, *ys):
+    return ":AEROFOIL\n:TYPE " + word + "\n" + "".join(f":POSITION 0.5 {y} 1.0\n" for y in ys or (0.1, 0.2, 0.3, 0.4))
+
+
+class ResolveBodyAerofoilTests(unittest.TestCase):
+    def records(self, text):
+        return parse_bodies(text, TAGS)
+
+    def resolve(self, text):
+        records = self.records(text)
+        resolved = resolve_body_aerofoils(records)
+        check_body_aerofoils(records, resolved)
+        return resolved
+
+    def test_each_block_is_stored_as_the_handler_writes_it(self):
+        resolved = self.resolve(BODIES)
+        gt = resolved["FORD_GT"]
+        self.assertEqual((gt["file_order"], gt["provenance"]), ([18], "own"))
+        stores = {store["offset"]: store for store in gt["elements"][0]["stores"]}
+        self.assertEqual(list(stores), [f"0x{offset:02x}" for offset in range(0, 0x78, 4)])
+        self.assertEqual(stores["0x00"], {"offset": "0x00", "field": "kind_index", "site": "0x0051fbb1", "line": 19,
+                                          "word": "FRONT_SPOILER", "stored": 1, "listed": True})
+        self.assertEqual(stores["0x6c"], {"offset": "0x6c", "field": "position4_second", "site": "0x0051fcd8",
+                                          "line": 23, "position": 4, "value_index": 1, "written": "0.30",
+                                          "value": 0.3})
+        self.assertEqual(stores["0x74"]["stored"], 0)
+        self.assertEqual((stores["0x1c"]["copy_of"], stores["0x1c"]["written"]), ("0x3c", "0.06"))
+        self.assertEqual((stores["0x28"]["copy_of"], stores["0x28"]["line"]), ("0x48", 21))
+        # The derived offsets are described by the instructions that write them; no value is claimed.
+        self.assertEqual(stores["0x04"], {"offset": "0x04", "field": "derived_04", "sites": ["0x0051fe08", "0x0051fe11"],
+                                          "routine": "0x0051f8d0", "status": text_database.AEROFOIL_NOT_COMPUTED})
+        self.assertEqual(stores["0x08"]["routine"], "0x0042b950")
+        self.assertEqual(stores["0x14"]["stored"], 0)
+        derived = resolved["FORD_GT_DERIVED"]
+        self.assertEqual(derived["loader_order"], [{"record": "FORD_GT", "line": 18,
+                                                    "path": ["FORD_GT_DERIVED", "FORD_GT"]}])
+        self.assertEqual((derived["provenance"], derived["inherit_type"]),
+                         ("copied", {"line": 28, "parent": "FORD_GT", "before": [], "after": [], "copied": 1}))
+        self.assertEqual(resolved["CONE"]["provenance"], "none")
+        self.assertNotIn("inherit_type", resolved["CONE"])
+
+    def test_a_type_word_outside_the_table(self):
+        text = BODIES.replace("        :TYPE FRONT_SPOILER", "        :TYPE side_skirt")
+        self.assertEqual(body_aerofoil_kind("side_skirt"), (14, False))
+        self.assertEqual(body_aerofoil_kind("rear_spoiler"), (8, True))
+        records = self.records(text)
+        self.assertEqual(unlisted_aerofoil_words(records), [("FORD_GT", 19, "side_skirt")])
+        store = resolve_body_aerofoils(records)["FORD_GT"]["elements"][0]["stores"][0]
+        self.assertEqual(store, {"offset": "0x00", "field": "kind_index", "site": "0x0051fbb1", "line": 19,
+                                 "word": "side_skirt", "returned": 14, "listed": False})
+
+    def test_a_short_position_line_is_refused(self):
+        with self.assertRaisesRegex(TextDatabaseError, "line 22: :POSITION in an :AEROFOIL block needs exactly 3 numbers"):
+            parse_bodies(BODIES.replace(":POSITION 0.8   0.30    1.02", ":POSITION 0.8   0.30"), TAGS)
+
+    def test_blocks_before_and_after_inherit_type(self):
+        root = ":TYPE ROOT\n" + aerofoil_block("ROOF")
+        after = ":TYPE AFTER\n:INHERIT_TYPE ROOT\n" + aerofoil_block("BACK")
+        before = ":TYPE BEFORE\n" + aerofoil_block("BONNET") + ":INHERIT_TYPE ROOT\n"
+        both = ":TYPE BOTH\n" + aerofoil_block("BONNET") + ":INHERIT_TYPE ROOT\n" + aerofoil_block("BACK")
+        resolved = self.resolve(root + after + before + both + ":END\n")
+        # After INHERIT_TYPE: the parent's element is copied first, the own block is linked ahead of it.
+        self.assertEqual(resolved["AFTER"]["provenance"], "both")
+        self.assertEqual([(e["record"], e["line"]) for e in resolved["AFTER"]["loader_order"]],
+                         [("AFTER", 10), ("ROOT", 2)])
+        self.assertEqual(resolved["AFTER"]["inherit_type"],
+                         {"line": 9, "parent": "ROOT", "before": [], "after": [10], "copied": 1})
+        # Before INHERIT_TYPE: the list is not empty, so the copy is skipped.
+        self.assertEqual(resolved["BEFORE"]["provenance"], "own")
+        self.assertEqual(resolved["BEFORE"]["inherit_type"],
+                         {"line": 23, "parent": "ROOT", "before": [17], "after": [], "copied": 0,
+                          "skipped": "the record's list is not empty"})
+        self.assertEqual([e["record"] for e in resolved["BOTH"]["loader_order"]], ["BOTH", "BOTH"])
+        self.assertEqual([e["line"] for e in resolved["BOTH"]["loader_order"]], [32, 25])
+        self.assertEqual(resolved["BOTH"]["file_order"], [25, 32])
+        self.assertEqual(resolved["BOTH"]["inherit_type"],
+                         {"line": 31, "parent": "ROOT", "before": [25], "after": [32], "copied": 0,
+                          "skipped": "the record's list is not empty"})
+        empty = self.resolve(":TYPE BARE\n:TYPE KID\n:INHERIT_TYPE BARE\n:END\n")
+        self.assertEqual((empty["KID"]["provenance"], empty["KID"]["inherit_type"]["skipped"]),
+                         ("none", "the parent's list is empty"))
+
+    def test_a_parent_with_two_aerofoils_is_copied_in_reverse(self):
+        text = (":TYPE ROOT\n" + aerofoil_block("FRONT_SPOILER") + aerofoil_block("REAR_SPOILER")
+                + ":TYPE CHILD\n:INHERIT_TYPE ROOT\n:TYPE GRANDCHILD\n:INHERIT_TYPE CHILD\n:END\n")
+        resolved = self.resolve(text)
+        # The handler links each block at the head, so ROOT's list runs from its last block.
+        self.assertEqual([e["line"] for e in resolved["ROOT"]["loader_order"]], [8, 2])
+        # The copy walks the parent's list from the head and links each copy at the head: the order reverses...
+        self.assertEqual([e["line"] for e in resolved["CHILD"]["loader_order"]], [2, 8])
+        self.assertEqual(resolved["CHILD"]["loader_order"][0]["path"], ["CHILD", "ROOT"])
+        # ...and reverses again a generation later.
+        self.assertEqual([e["line"] for e in resolved["GRANDCHILD"]["loader_order"]], [8, 2])
+        self.assertEqual(resolved["GRANDCHILD"]["loader_order"][0]["path"], ["GRANDCHILD", "CHILD", "ROOT"])
+        self.assertEqual(resolved["GRANDCHILD"]["inherit_type"]["copied"], 2)
+        self.assertEqual(body_aerofoils_by_recursion(self.records(text))["GRANDCHILD"], [("ROOT", 8), ("ROOT", 2)])
+
+    def test_the_check_refuses_a_tampered_entry(self):
+        text = (":TYPE ROOT\n" + aerofoil_block("FRONT_SPOILER") + aerofoil_block("REAR_SPOILER")
+                + ":TYPE CHILD\n:INHERIT_TYPE ROOT\n:END\n")
+        records = self.records(text)
+        resolved = copy.deepcopy(resolve_body_aerofoils(records))
+        resolved["CHILD"]["loader_order"].reverse()
+        with self.assertRaisesRegex(ValueError, "Body AEROFOIL list disagrees with the parent-first derivation: CHILD"):
+            check_body_aerofoils(records, resolved)
+
+    def test_the_demo_shaped_file_resolves(self):
+        records = parse_bodies(body_file(), TAGS)
+        resolved = resolve_body_aerofoils(records)
+        check_body_aerofoils(records, resolved)
+        self.assertEqual(Counter(entry["provenance"] for entry in resolved.values()),
+                         text_database.BODY_DEMO_AEROFOIL_PROVENANCE)
+        self.assertEqual(resolve_body_lists(records)["BODY22"]["AEROFOIL"], resolved["BODY22"])
 
 
 def body_entry(status, path, source, line, values, offsets):
@@ -3706,7 +3958,7 @@ class EffectiveBodyFieldsTests(unittest.TestCase):
         self.assertEqual(leaf["fields"]["OPEN_TOP"],
                          body_entry("inherited", ["LEAF", "MID", "ROOT"], "ROOT", 4, [1], ["0x1c"]))
         self.assertNotIn("recomputed_by", leaf["fields"]["DIMENSIONS"])
-        self.assertEqual(leaf["unresolved"], ["AEROFOIL"])
+        self.assertEqual(leaf["unresolved"], [])
         check_effective_body_fields(records, fields)
 
     def test_the_check_refuses_a_tampered_entry(self):
@@ -3740,7 +3992,9 @@ class VerifyBodyTests(unittest.TestCase):
         summary = self.verify()
         self.assertEqual((summary["body_records"], summary["body_inheritances"], summary["body_aerofoils"],
                           summary["body_mapped_tags"]), (72, 50, 12, 7))
-        self.assertEqual(summary["body_dispatch_only_tags"], ["AEROFOIL"])
+        self.assertEqual(summary["body_dispatch_only_tags"], [])
+        self.assertEqual(summary["body_aerofoil_words"], {"FRONT_SPOILER": 6, "REAR_SPOILER": 6})
+        self.assertEqual(summary["body_aerofoil_provenance"], {"copied": 50, "none": 16, "own": 6})
         self.assertEqual(summary["body_list_tags"], ["COLLISION_SPHERE", "MASS"])
         self.assertEqual(summary["body_list_lines"], {"MASS": 1330, "COLLISION_SPHERE": 336})
         self.assertEqual(sum(summary["body_mass_words"].values()), 1330)
@@ -3830,6 +4084,8 @@ class VerifyBodyTests(unittest.TestCase):
         self.assertEqual((bodies["source"], bodies["sha256"]), ("DATA/ASCII/CARS/BODYDATA.DAT", expected["sha256"]))
         self.assertEqual(bodies["lists"], text_database.resolve_body_lists(expected["records"]))
         self.assertEqual(len(bodies["lists"]), 72)
+        self.assertEqual(bodies["lists"]["BODY0"]["AEROFOIL"]["provenance"], "own")
+        self.assertEqual(bodies["lists"]["BODY22"]["AEROFOIL"]["loader_order"][0]["path"], ["BODY22", "BODY4"])
         self.assertEqual(bodies["records"], expected["records"])
         self.assertEqual(len(bodies["effective_fields"]), 50)
         self.assertEqual(bodies["effective_fields"]["POWERSTROKE"]["overwritten"],
