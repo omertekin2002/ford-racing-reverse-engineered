@@ -6,8 +6,11 @@
 //! outside the BMP is two surrogates, each shaped on its own, and lone surrogates are allowed. The `_str` variants take
 //! and return `str`s for well-formed text, which shaping never makes ill-formed.
 //!
-//! The Unicode data JavaScript consults on one code unit (`normalize("NFD")`, `toUpperCase`, `toLowerCase`) is in the
-//! generated `tables` module, written by `engine/scripts/gen-rust-text-tables.ts` from Node's ICU so the two engines
+//! [`to_upper_case`] and [`to_lower_case`] are JavaScript's whole-string `toUpperCase` and `toLowerCase`, which the UI
+//! script parser matches tags and template ids with.
+//!
+//! The Unicode data JavaScript consults (`normalize("NFD")`, `toUpperCase`, `toLowerCase` and the Final_Sigma
+//! properties) is in the generated `tables` module, written by `engine/scripts/gen-rust-text-tables.ts` from Node's ICU so the two engines
 //! agree whatever Unicode version Rust's standard library has. Widths and positions are `f64`s computed in
 //! TypeScript's order of operations, so they match bit for bit.
 
@@ -397,6 +400,64 @@ pub fn layout_text_str(
             y: line.y,
         })
         .collect()
+}
+
+/// JavaScript's `text.toUpperCase()`: every code point's full uppercase mapping, as Node's ICU computes it ("ß" becomes
+/// "SS", "ŉ" becomes "ʼN"), whatever Unicode version Rust's standard library has.
+pub fn to_upper_case(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        push_case_mapping(&mut out, ch, tables::TO_UPPER, tables::UPPER_SPECIAL);
+    }
+    out
+}
+
+/// JavaScript's `text.toLowerCase()`: every code point's full lowercase mapping, as Node's ICU computes it ("İ"
+/// becomes "i̇"), with Unicode's Final_Sigma context: "Σ" becomes "ς" when a cased letter precedes it and none follows
+/// it, skipping case-ignorable characters both ways, and "σ" otherwise.
+pub fn to_lower_case(text: &str) -> String {
+    const CAPITAL_SIGMA: char = '\u{3a3}';
+    let mut out = String::with_capacity(text.len());
+    for (at, ch) in text.char_indices() {
+        if ch == CAPITAL_SIGMA {
+            let preceded = cased_after_case_ignorables(text[..at].chars().rev());
+            let followed = cased_after_case_ignorables(text[at + ch.len_utf8()..].chars());
+            out.push(if preceded && !followed { '\u{3c2}' } else { '\u{3c3}' });
+        } else {
+            push_case_mapping(&mut out, ch, tables::TO_LOWER, tables::LOWER_SPECIAL);
+        }
+    }
+    out
+}
+
+fn push_case_mapping(out: &mut String, ch: char, single: &[(u16, u16)], special: &[(u32, &str)]) {
+    let code_point = u32::from(ch);
+    if let Some(mapped) = u16::try_from(code_point)
+        .ok()
+        .and_then(|unit| single_unit_case(single, unit))
+        .and_then(|unit| char::from_u32(u32::from(unit)))
+    {
+        out.push(mapped);
+        return;
+    }
+    match special.binary_search_by_key(&code_point, |&(key, _)| key) {
+        Ok(index) => out.push_str(special[index].1),
+        Err(_) => out.push(ch),
+    }
+}
+
+fn in_ranges(ranges: &[(u32, u32)], ch: char) -> bool {
+    let code_point = u32::from(ch);
+    let index = ranges.partition_point(|&(_, last)| last < code_point);
+    ranges.get(index).is_some_and(|&(first, _)| first <= code_point)
+}
+
+/// Whether the first character of `chars` that is not Case_Ignorable is Cased, as ICU's Final_Sigma test checks
+/// (a character with both properties counts as case-ignorable).
+fn cased_after_case_ignorables(mut chars: impl Iterator<Item = char>) -> bool {
+    chars
+        .find(|&ch| !in_ranges(tables::CASE_IGNORABLE, ch))
+        .is_some_and(|ch| in_ranges(tables::CASED, ch))
 }
 
 fn utf16(text: &str) -> Vec<u16> {
