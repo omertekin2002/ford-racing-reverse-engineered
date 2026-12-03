@@ -3901,9 +3901,74 @@
     "claim": "Body lookup returns the first matching record's payload (ESI)"
   },
   {
+    "va": 5375728,
+    "bytes": "53",
+    "claim": "The DIMENSIONS helper saves EBX"
+  },
+  {
+    "va": 5375729,
+    "bytes": "51",
+    "claim": "The DIMENSIONS helper saves ECX"
+  },
+  {
+    "va": 5375730,
+    "bytes": "52",
+    "claim": "The DIMENSIONS helper saves EDX"
+  },
+  {
+    "va": 5375731,
+    "bytes": "55",
+    "claim": "The DIMENSIONS helper saves EBP"
+  },
+  {
+    "va": 5375732,
+    "bytes": "89e5",
+    "claim": "The DIMENSIONS helper sets up its frame: EBP = ESP"
+  },
+  {
+    "va": 5375734,
+    "bytes": "83ec3c",
+    "claim": "The DIMENSIONS helper reserves 0x3c bytes of stack slots"
+  },
+  {
     "va": 5375737,
     "bytes": "89c3",
     "claim": "The DIMENSIONS helper at 0x005206f0 keeps the record it is passed (EAX) in EBX"
+  },
+  {
+    "va": 5375739,
+    "bytes": "31d2",
+    "claim": "The DIMENSIONS helper zeroes EDX to initialise its six bound slots"
+  },
+  {
+    "va": 5375741,
+    "bytes": "8955d4",
+    "claim": "The DIMENSIONS helper starts the upper bound of the first numbers at EBP - 0x2c at 0 (EDX)"
+  },
+  {
+    "va": 5375744,
+    "bytes": "8955f8",
+    "claim": "The DIMENSIONS helper starts the lower bound of the second numbers at EBP - 0x8 at 0 (EDX)"
+  },
+  {
+    "va": 5375747,
+    "bytes": "8955d0",
+    "claim": "The DIMENSIONS helper starts the upper bound of the second numbers at EBP - 0x30 at 0 (EDX)"
+  },
+  {
+    "va": 5375750,
+    "bytes": "8955fc",
+    "claim": "The DIMENSIONS helper starts the lower bound of the third numbers at EBP - 0x4 at 0 (EDX)"
+  },
+  {
+    "va": 5375753,
+    "bytes": "8955c8",
+    "claim": "The DIMENSIONS helper starts the upper bound of the third numbers at EBP - 0x38 at 0 (EDX)"
+  },
+  {
+    "va": 5375756,
+    "bytes": "8955d8",
+    "claim": "The DIMENSIONS helper starts the lower bound of the first numbers at EBP - 0x28 at 0 (EDX)"
   },
   {
     "va": 5375759,
@@ -3911,9 +3976,444 @@
     "claim": "The DIMENSIONS helper reads the record (EAX) + 0x28 into EDX, the list COLLISION_SPHERE links"
   },
   {
+    "va": 5375762,
+    "bytes": "b901000000",
+    "claim": "The DIMENSIONS helper starts its flag in ECX at 1"
+  },
+  {
+    "va": 5375767,
+    "bytes": "85d2",
+    "claim": "The DIMENSIONS helper tests the list head"
+  },
+  {
+    "va": 5375769,
+    "bytes": "0f84a5000000",
+    "claim": "The DIMENSIONS helper skips the walk to 0x005207c4 when the record's + 0x28 list is empty"
+  },
+  {
+    "va": 5375775,
+    "bytes": "8b02",
+    "claim": "The DIMENSIONS helper loads the element's (EDX) + 0x00, its first number, into EAX"
+  },
+  {
+    "va": 5375777,
+    "bytes": "8945f0",
+    "claim": "The DIMENSIONS helper keeps the first number at EBP - 0x10"
+  },
+  {
+    "va": 5375780,
+    "bytes": "d9ee",
+    "claim": "The DIMENSIONS helper loads 0.0 (fldz) to compare with the first number"
+  },
+  {
+    "va": 5375782,
+    "bytes": "d85df0",
+    "claim": "The DIMENSIONS helper compares 0.0 with the first number at EBP - 0x10 and pops it (fcomp)"
+  },
+  {
+    "va": 5375785,
+    "bytes": "dfe0",
+    "claim": "The DIMENSIONS helper reads the x87 status word (fnstsw ax) after comparing 0.0 with the first number"
+  },
+  {
+    "va": 5375787,
+    "bytes": "9e",
+    "claim": "The DIMENSIONS helper copies that compare's C0 and C3 into CF and ZF (sahf)"
+  },
+  {
+    "va": 5375788,
+    "bytes": "7602",
+    "claim": "The DIMENSIONS helper keeps its flag (jbe 0x00520730) when 0.0 is below or equal to the first number"
+  },
+  {
+    "va": 5375790,
+    "bytes": "31c9",
+    "claim": "The DIMENSIONS helper clears its flag in ECX when the first number is below 0.0"
+  },
+  {
+    "va": 5375792,
+    "bytes": "d945f0",
+    "claim": "The DIMENSIONS helper loads its first number from EBP - 0x10 (fld) for the lower bound of the first numbers"
+  },
+  {
+    "va": 5375795,
+    "bytes": "d86210",
+    "claim": "The DIMENSIONS helper subtracts the element's (EDX) + 0x10, its fourth number (fsub): the first number minus the fourth"
+  },
+  {
+    "va": 5375798,
+    "bytes": "d955f0",
+    "claim": "The DIMENSIONS helper stores the first number minus the fourth as float32 (fst) at EBP - 0x10, keeping it in ST0"
+  },
+  {
+    "va": 5375801,
+    "bytes": "d85dd8",
+    "claim": "The DIMENSIONS helper compares ST0 with the lower bound of the first numbers at EBP - 0x28 and pops it (fcomp)"
+  },
+  {
+    "va": 5375804,
+    "bytes": "dfe0",
+    "claim": "The DIMENSIONS helper reads the x87 status word (fnstsw ax) after comparing with the lower bound of the first numbers"
+  },
+  {
+    "va": 5375806,
+    "bytes": "9e",
+    "claim": "The DIMENSIONS helper copies that compare's C0 and C3 into CF and ZF (sahf)"
+  },
+  {
+    "va": 5375807,
+    "bytes": "7306",
+    "claim": "The DIMENSIONS helper skips the copy (jae 0x00520747) unless the first number minus the fourth is below the lower bound of the first numbers"
+  },
+  {
+    "va": 5375809,
+    "bytes": "8b45f0",
+    "claim": "The DIMENSIONS helper loads the float32 at EBP - 0x10 into EAX"
+  },
+  {
+    "va": 5375812,
+    "bytes": "8945d8",
+    "claim": "The DIMENSIONS helper copies it (EAX) to the lower bound of the first numbers at EBP - 0x28"
+  },
+  {
+    "va": 5375815,
+    "bytes": "d902",
+    "claim": "The DIMENSIONS helper loads the element's (EDX) + 0x00, its first number (fld) for the upper bound of the first numbers"
+  },
+  {
+    "va": 5375817,
+    "bytes": "d84210",
+    "claim": "The DIMENSIONS helper adds the element's (EDX) + 0x10, its fourth number (fadd): the first number plus the fourth"
+  },
+  {
+    "va": 5375820,
+    "bytes": "d955e0",
+    "claim": "The DIMENSIONS helper stores the first number plus the fourth as float32 (fst) at EBP - 0x20, keeping it in ST0"
+  },
+  {
+    "va": 5375823,
+    "bytes": "d85dd4",
+    "claim": "The DIMENSIONS helper compares ST0 with the upper bound of the first numbers at EBP - 0x2c and pops it (fcomp)"
+  },
+  {
+    "va": 5375826,
+    "bytes": "dfe0",
+    "claim": "The DIMENSIONS helper reads the x87 status word (fnstsw ax) after comparing with the upper bound of the first numbers"
+  },
+  {
+    "va": 5375828,
+    "bytes": "9e",
+    "claim": "The DIMENSIONS helper copies that compare's C0 and C3 into CF and ZF (sahf)"
+  },
+  {
+    "va": 5375829,
+    "bytes": "7606",
+    "claim": "The DIMENSIONS helper skips the copy (jbe 0x0052075d) unless the first number plus the fourth is above the upper bound of the first numbers"
+  },
+  {
+    "va": 5375831,
+    "bytes": "8b45e0",
+    "claim": "The DIMENSIONS helper loads the float32 at EBP - 0x20 into EAX"
+  },
+  {
+    "va": 5375834,
+    "bytes": "8945d4",
+    "claim": "The DIMENSIONS helper copies it (EAX) to the upper bound of the first numbers at EBP - 0x2c"
+  },
+  {
+    "va": 5375837,
+    "bytes": "d94204",
+    "claim": "The DIMENSIONS helper loads the element's (EDX) + 0x04, its second number (fld) for the lower bound of the second numbers"
+  },
+  {
+    "va": 5375840,
+    "bytes": "d86210",
+    "claim": "The DIMENSIONS helper subtracts the element's (EDX) + 0x10, its fourth number (fsub): the second number minus the fourth"
+  },
+  {
+    "va": 5375843,
+    "bytes": "d955e4",
+    "claim": "The DIMENSIONS helper stores the second number minus the fourth as float32 (fst) at EBP - 0x1c, keeping it in ST0"
+  },
+  {
+    "va": 5375846,
+    "bytes": "d85df8",
+    "claim": "The DIMENSIONS helper compares ST0 with the lower bound of the second numbers at EBP - 0x8 and pops it (fcomp)"
+  },
+  {
+    "va": 5375849,
+    "bytes": "dfe0",
+    "claim": "The DIMENSIONS helper reads the x87 status word (fnstsw ax) after comparing with the lower bound of the second numbers"
+  },
+  {
+    "va": 5375851,
+    "bytes": "9e",
+    "claim": "The DIMENSIONS helper copies that compare's C0 and C3 into CF and ZF (sahf)"
+  },
+  {
+    "va": 5375852,
+    "bytes": "7306",
+    "claim": "The DIMENSIONS helper skips the copy (jae 0x00520774) unless the second number minus the fourth is below the lower bound of the second numbers"
+  },
+  {
+    "va": 5375854,
+    "bytes": "8b45e4",
+    "claim": "The DIMENSIONS helper loads the float32 at EBP - 0x1c into EAX"
+  },
+  {
+    "va": 5375857,
+    "bytes": "8945f8",
+    "claim": "The DIMENSIONS helper copies it (EAX) to the lower bound of the second numbers at EBP - 0x8"
+  },
+  {
+    "va": 5375860,
+    "bytes": "d94204",
+    "claim": "The DIMENSIONS helper loads the element's (EDX) + 0x04, its second number (fld) for the upper bound of the second numbers"
+  },
+  {
+    "va": 5375863,
+    "bytes": "d84210",
+    "claim": "The DIMENSIONS helper adds the element's (EDX) + 0x10, its fourth number (fadd): the second number plus the fourth"
+  },
+  {
+    "va": 5375866,
+    "bytes": "d955e8",
+    "claim": "The DIMENSIONS helper stores the second number plus the fourth as float32 (fst) at EBP - 0x18, keeping it in ST0"
+  },
+  {
+    "va": 5375869,
+    "bytes": "d85dd0",
+    "claim": "The DIMENSIONS helper compares ST0 with the upper bound of the second numbers at EBP - 0x30 and pops it (fcomp)"
+  },
+  {
+    "va": 5375872,
+    "bytes": "dfe0",
+    "claim": "The DIMENSIONS helper reads the x87 status word (fnstsw ax) after comparing with the upper bound of the second numbers"
+  },
+  {
+    "va": 5375874,
+    "bytes": "9e",
+    "claim": "The DIMENSIONS helper copies that compare's C0 and C3 into CF and ZF (sahf)"
+  },
+  {
+    "va": 5375875,
+    "bytes": "7606",
+    "claim": "The DIMENSIONS helper skips the copy (jbe 0x0052078b) unless the second number plus the fourth is above the upper bound of the second numbers"
+  },
+  {
+    "va": 5375877,
+    "bytes": "8b45e8",
+    "claim": "The DIMENSIONS helper loads the float32 at EBP - 0x18 into EAX"
+  },
+  {
+    "va": 5375880,
+    "bytes": "8945d0",
+    "claim": "The DIMENSIONS helper copies it (EAX) to the upper bound of the second numbers at EBP - 0x30"
+  },
+  {
+    "va": 5375883,
+    "bytes": "d94208",
+    "claim": "The DIMENSIONS helper loads the element's (EDX) + 0x08, its third number (fld) for the lower bound of the third numbers"
+  },
+  {
+    "va": 5375886,
+    "bytes": "d86210",
+    "claim": "The DIMENSIONS helper subtracts the element's (EDX) + 0x10, its fourth number (fsub): the third number minus the fourth"
+  },
+  {
+    "va": 5375889,
+    "bytes": "d955ec",
+    "claim": "The DIMENSIONS helper stores the third number minus the fourth as float32 (fst) at EBP - 0x14, keeping it in ST0"
+  },
+  {
+    "va": 5375892,
+    "bytes": "d85dfc",
+    "claim": "The DIMENSIONS helper compares ST0 with the lower bound of the third numbers at EBP - 0x4 and pops it (fcomp)"
+  },
+  {
+    "va": 5375895,
+    "bytes": "dfe0",
+    "claim": "The DIMENSIONS helper reads the x87 status word (fnstsw ax) after comparing with the lower bound of the third numbers"
+  },
+  {
+    "va": 5375897,
+    "bytes": "9e",
+    "claim": "The DIMENSIONS helper copies that compare's C0 and C3 into CF and ZF (sahf)"
+  },
+  {
+    "va": 5375898,
+    "bytes": "7306",
+    "claim": "The DIMENSIONS helper skips the copy (jae 0x005207a2) unless the third number minus the fourth is below the lower bound of the third numbers"
+  },
+  {
+    "va": 5375900,
+    "bytes": "8b45ec",
+    "claim": "The DIMENSIONS helper loads the float32 at EBP - 0x14 into EAX"
+  },
+  {
+    "va": 5375903,
+    "bytes": "8945fc",
+    "claim": "The DIMENSIONS helper copies it (EAX) to the lower bound of the third numbers at EBP - 0x4"
+  },
+  {
+    "va": 5375906,
+    "bytes": "d94208",
+    "claim": "The DIMENSIONS helper loads the element's (EDX) + 0x08, its third number (fld) for the upper bound of the third numbers"
+  },
+  {
+    "va": 5375909,
+    "bytes": "d84210",
+    "claim": "The DIMENSIONS helper adds the element's (EDX) + 0x10, its fourth number (fadd): the third number plus the fourth"
+  },
+  {
+    "va": 5375912,
+    "bytes": "d955dc",
+    "claim": "The DIMENSIONS helper stores the third number plus the fourth as float32 (fst) at EBP - 0x24, keeping it in ST0"
+  },
+  {
+    "va": 5375915,
+    "bytes": "d85dc8",
+    "claim": "The DIMENSIONS helper compares ST0 with the upper bound of the third numbers at EBP - 0x38 and pops it (fcomp)"
+  },
+  {
+    "va": 5375918,
+    "bytes": "dfe0",
+    "claim": "The DIMENSIONS helper reads the x87 status word (fnstsw ax) after comparing with the upper bound of the third numbers"
+  },
+  {
+    "va": 5375920,
+    "bytes": "9e",
+    "claim": "The DIMENSIONS helper copies that compare's C0 and C3 into CF and ZF (sahf)"
+  },
+  {
+    "va": 5375921,
+    "bytes": "7606",
+    "claim": "The DIMENSIONS helper skips the copy (jbe 0x005207b9) unless the third number plus the fourth is above the upper bound of the third numbers"
+  },
+  {
+    "va": 5375923,
+    "bytes": "8b45dc",
+    "claim": "The DIMENSIONS helper loads the float32 at EBP - 0x24 into EAX"
+  },
+  {
+    "va": 5375926,
+    "bytes": "8945c8",
+    "claim": "The DIMENSIONS helper copies it (EAX) to the upper bound of the third numbers at EBP - 0x38"
+  },
+  {
+    "va": 5375929,
+    "bytes": "8b5214",
+    "claim": "The DIMENSIONS helper loads the element's (EDX) + 0x14, its next element, into EDX"
+  },
+  {
+    "va": 5375932,
+    "bytes": "85d2",
+    "claim": "The DIMENSIONS helper tests the next element"
+  },
+  {
+    "va": 5375934,
+    "bytes": "0f855bffffff",
+    "claim": "The DIMENSIONS helper repeats from 0x0052071f while there is a next element"
+  },
+  {
+    "va": 5375940,
+    "bytes": "85c9",
+    "claim": "The DIMENSIONS helper tests its flag in ECX after the walk"
+  },
+  {
+    "va": 5375942,
+    "bytes": "7408",
+    "claim": "The DIMENSIONS helper skips to 0x005207d0 when its flag is clear"
+  },
+  {
+    "va": 5375944,
+    "bytes": "d945d4",
+    "claim": "The DIMENSIONS helper loads the upper bound of the first numbers at EBP - 0x2c when its flag is set"
+  },
+  {
+    "va": 5375947,
+    "bytes": "d9e0",
+    "claim": "The DIMENSIONS helper negates it (fchs)"
+  },
+  {
+    "va": 5375949,
+    "bytes": "d95dd8",
+    "claim": "The DIMENSIONS helper stores the negated upper bound as the lower bound of the first numbers at EBP - 0x28 (fstp)"
+  },
+  {
+    "va": 5375952,
+    "bytes": "d945d4",
+    "claim": "The DIMENSIONS helper loads the upper bound of the first numbers at EBP - 0x2c (fld)"
+  },
+  {
+    "va": 5375955,
+    "bytes": "d945d0",
+    "claim": "The DIMENSIONS helper loads the upper bound of the second numbers at EBP - 0x30 (fld)"
+  },
+  {
+    "va": 5375958,
+    "bytes": "d945c8",
+    "claim": "The DIMENSIONS helper loads the upper bound of the third numbers at EBP - 0x38 (fld)"
+  },
+  {
     "va": 5375961,
     "bytes": "c7435800000000",
     "claim": "The DIMENSIONS helper stores 0 at record (EBX) + 0x58"
+  },
+  {
+    "va": 5375968,
+    "bytes": "d9ca",
+    "claim": "The DIMENSIONS helper swaps ST0 with ST2, bringing the upper bound of the first numbers to ST0 (fxch st(2))"
+  },
+  {
+    "va": 5375970,
+    "bytes": "d865d8",
+    "claim": "The DIMENSIONS helper subtracts the lower bound of the first numbers at EBP - 0x28 from it (fsub)"
+  },
+  {
+    "va": 5375973,
+    "bytes": "d9c9",
+    "claim": "The DIMENSIONS helper swaps ST0 with ST1, bringing the upper bound of the second numbers to ST0 (fxch st(1))"
+  },
+  {
+    "va": 5375975,
+    "bytes": "d865f8",
+    "claim": "The DIMENSIONS helper subtracts the lower bound of the second numbers at EBP - 8 from it (fsub)"
+  },
+  {
+    "va": 5375978,
+    "bytes": "d9ca",
+    "claim": "The DIMENSIONS helper swaps ST0 with ST2, bringing the upper bound of the third numbers to ST0 (fxch st(2))"
+  },
+  {
+    "va": 5375980,
+    "bytes": "d865fc",
+    "claim": "The DIMENSIONS helper subtracts the lower bound of the third numbers at EBP - 4 from it (fsub)"
+  },
+  {
+    "va": 5375983,
+    "bytes": "d9c9",
+    "claim": "The DIMENSIONS helper swaps ST0 with ST1, bringing the first numbers' upper minus lower bound to ST0 (fxch st(1))"
+  },
+  {
+    "va": 5375985,
+    "bytes": "d95dc4",
+    "claim": "The DIMENSIONS helper stores the first numbers' upper minus lower bound as float32 at EBP - 0x3c and pops it (fstp)"
+  },
+  {
+    "va": 5375988,
+    "bytes": "8b45c4",
+    "claim": "The DIMENSIONS helper loads that float32 from EBP - 0x3c into EAX"
+  },
+  {
+    "va": 5375991,
+    "bytes": "d9c9",
+    "claim": "The DIMENSIONS helper swaps ST0 with ST1, bringing the second numbers' upper minus lower bound to ST0 (fxch st(1))"
+  },
+  {
+    "va": 5375993,
+    "bytes": "d95df4",
+    "claim": "The DIMENSIONS helper stores the second numbers' upper minus lower bound as float32 at EBP - 0xc and pops it (fstp)"
   },
   {
     "va": 5375996,
@@ -3921,14 +4421,59 @@
     "claim": "The DIMENSIONS helper stores a value it computed (EAX) at record (EBX) + 0x4c"
   },
   {
+    "va": 5375999,
+    "bytes": "8b45f4",
+    "claim": "The DIMENSIONS helper loads that float32 from EBP - 0xc into EAX"
+  },
+  {
+    "va": 5376002,
+    "bytes": "d95dcc",
+    "claim": "The DIMENSIONS helper stores the third numbers' upper minus lower bound as float32 at EBP - 0x34 and pops it (fstp)"
+  },
+  {
     "va": 5376005,
     "bytes": "894350",
     "claim": "The DIMENSIONS helper stores a value it computed (EAX) at record (EBX) + 0x50"
   },
   {
+    "va": 5376008,
+    "bytes": "8b45cc",
+    "claim": "The DIMENSIONS helper loads that float32 from EBP - 0x34 into EAX"
+  },
+  {
     "va": 5376011,
     "bytes": "894354",
     "claim": "The DIMENSIONS helper stores a value it computed (EAX) at record (EBX) + 0x54"
+  },
+  {
+    "va": 5376014,
+    "bytes": "89ec",
+    "claim": "The DIMENSIONS helper releases its stack slots (ESP = EBP)"
+  },
+  {
+    "va": 5376016,
+    "bytes": "5d",
+    "claim": "The DIMENSIONS helper restores EBP"
+  },
+  {
+    "va": 5376017,
+    "bytes": "5a",
+    "claim": "The DIMENSIONS helper restores EDX"
+  },
+  {
+    "va": 5376018,
+    "bytes": "59",
+    "claim": "The DIMENSIONS helper restores ECX"
+  },
+  {
+    "va": 5376019,
+    "bytes": "5b",
+    "claim": "The DIMENSIONS helper restores EBX"
+  },
+  {
+    "va": 5376020,
+    "bytes": "c3",
+    "claim": "The DIMENSIONS helper returns here, its only return"
   },
   {
     "va": 5376052,

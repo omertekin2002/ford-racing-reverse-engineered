@@ -33,6 +33,9 @@ from text_database import (BODY_AEROFOIL_COPY, BODY_AEROFOIL_ELEMENT, BODY_AEROF
                            body_aerofoil_helper_problems, body_aerofoil_kind, body_aerofoil_layout_problems,
                            body_aerofoils_by_recursion, check_body_aerofoils, resolve_body_aerofoils,
                            unlisted_aerofoil_words)
+from text_database import (BODY_DEMO_DERIVED_DIMENSIONS, BODY_DIMENSIONS_HELPER, X87_PRECISIONS,
+                           body_dimensions_helper_problems, body_dimensions_program, body_dimensions_spheres,
+                           check_body_dimensions, derive_body_dimensions, run_body_dimensions_helper)
 from text_database import (BODY_COPY, BODY_DEMO_TAGS, BODY_DISPATCH, BODY_FIELD_STORES,
                            BODY_LIST_ELEMENTS, BODY_MASS_KINDS, BODY_MASS_SUM, body_list_dispatch_problems,
                            body_list_evidence_problems, body_list_layout_problems, body_mass_kind,
@@ -3222,7 +3225,8 @@ class VerifyBrakeTests(unittest.TestCase):
 MASS_WORDS = ("BODYWORK", "DRIVER", "ENGINE", "FUEL", "TRANSMISSION", "WHEEL", "ballast")
 
 
-def body_file(count=72, roots=22, aerofoils=12, early="POWERSTROKE", warn=None, masses=1330, spheres=336, owners=6):
+def body_file(count=72, roots=22, aerofoils=12, early="POWERSTROKE", warn=None, masses=1330, spheres=336, owners=6,
+              derived=tuple(BODY_DEMO_DERIVED_DIMENSIONS)):
     """Mirror the demo's body database: `count` records, the first `roots` declaring every once-per-record tag but
     GENERIC_BODY_FLAG (which only the first declares), the rest inheriting one of the first `owners` roots and
     declaring OBJECT_3D_SHAPE before their INHERIT_TYPE and MODEL_CD_FACTOR after it; `aerofoils` AEROFOIL blocks go to
@@ -3230,9 +3234,11 @@ def body_file(count=72, roots=22, aerofoils=12, early="POWERSTROKE", warn=None, 
     The last record is `early`, which declares DIMENSIONS before its INHERIT_TYPE; `warn` (a record index) declares
     MODEL_CD_FACTOR there instead, so the copy would warn. Each inheriting record has one MASS line before its
     INHERIT_TYPE and one after; the roots share the rest of `masses` MASS lines and all `spheres` COLLISION_SPHERE
-    lines, the first root taking the remainder."""
+    lines, the first root taking the remainder. The last len(`derived`) roots, which no record inherits, take those
+    names and declare DIMENSIONS 0, 0, 0 after all their lines, as the demo's derived bodies do."""
     lines = ["// banner", "//////"]
     names = [f"BODY{i}" for i in range(count - 1)] + [early]
+    names[roots - len(derived):roots] = derived
     root_masses, extra_masses = divmod(masses - 2 * (count - roots), roots)
     root_spheres, extra_spheres = divmod(spheres, roots)
     for i, name in enumerate(names):
@@ -3253,7 +3259,7 @@ def body_file(count=72, roots=22, aerofoils=12, early="POWERSTROKE", warn=None, 
                           f"        :TYPE {('FRONT_SPOILER', 'REAR_SPOILER')[k % 2]}             ",
                           *(f"        :POSITION {x} {0.06 + k / 100:.2f} {(2.25, -2.1)[k % 2]}"
                             for x in ("-0.8", "0.8", "0.8", "-0.8"))]
-            lines.append(":DIMENSIONS             0.0    0.0    0.0" if i == 1 else ":DIMENSIONS 1.8 1.4 4.2")
+            lines.append(":DIMENSIONS             0.0    0.0    0.0" if name in derived else ":DIMENSIONS 1.8 1.4 4.2")
             continue
         lines.append(f":OBJECT_3D_SHAPE SHAPE{i}")
         if name == early:
@@ -3305,8 +3311,13 @@ class ParseBodyTests(unittest.TestCase):
         self.assertEqual([(record["type"], record["line"]) for record in records],
                          [("CONE", 2), ("FORD_GT", 11), ("FORD_GT_DERIVED", 25)])
         cone, gt, derived = records
+        # CONE's zero DIMENSIONS gets what 0x005206f0 stores from its two COLLISION_SPHERE lines above it.
         self.assertEqual(cone["fields"], {"GENERIC_BODY_FLAG": {"line": 3, "values": [1]},
-                                          "DIMENSIONS": {"line": 9, "values": [0.0, 0.0, 0.0]}})
+                                          "DIMENSIONS": {"line": 9, "values": [0.0, 0.0, 0.0],
+                                                         "recomputed_by": "0x005206f0",
+                                                         "derived": [0.6000000238418579, 1.0, 0.6000000238418579],
+                                                         "derived_bits": ["0x3f19999a", "0x3f800000", "0x3f19999a"],
+                                                         "derived_58": 0, "derived_flag": 1, "derived_from": [7, 8]}})
         self.assertEqual(cone["repeated"]["MASS"], [
             {"line": 5, "values": ["BODYWORK", 10.0, -0.25, 0.5, 0.25],
              "written": ["BODYWORK", "10.0", "-0.25", "0.5", "0.25"]},
@@ -4053,6 +4064,35 @@ class VerifyBodyTests(unittest.TestCase):
                                                 "\\[\\('BODY71', 'DIMENSIONS'\\)\\]"):
             self.verify()
 
+    def test_derived_dimensions_are_checked_against_the_routine(self):
+        self.assertEqual(self.verify()["body_derived_dimensions"], 15)
+        lines = mutated_helper("0052073f 7306                     jae 0x520747",
+                               "0052073f 7606                     jbe 0x520747")
+        with self.assertRaisesRegex(ValueError, "The DIMENSIONS helper disagrees with BODY_DIMENSIONS_HELPER: the "
+                                                "DIMENSIONS helper has 'jbe 0x520747' at 0x0052073f"):
+            self.verify(body_helper=lines)
+        with mock.patch.object(text_database, "derive_body_dimensions", return_value=([0, 0, 0], 1)):
+            with self.assertRaisesRegex(ValueError, "Body DIMENSIONS derived for CONE disagree with 0x005206f0 run "
+                                                    "at 24 bits"):
+                self.verify()
+        self.write("bodies", body_file(derived=tuple(BODY_DEMO_DERIVED_DIMENSIONS[:-1]) + ("OTHER",)))
+        with self.assertRaisesRegex(ValueError, "Bodies with a derived DIMENSIONS mismatch: .*'FENCE_PANEL', "
+                                                "'SMALL_BOAT', 'OTHER'\\]"):
+            self.verify()
+        # A zero DIMENSIONS above one of the record's COLLISION_SPHERE lines.
+        text = body_file()
+        start = text.index(":TYPE BIG_BOAT")
+        end = text.index(":DIMENSIONS             0.0    0.0    0.0", start)
+        first = text.index(":COLLISION_SPHERE", start)
+        moved = text[:first] + ":DIMENSIONS             0.0    0.0    0.0\r\n" + text[first:end] + text[end + 42:]
+        self.write("bodies", moved)
+        with self.assertRaisesRegex(ValueError, "Bodies whose zero DIMENSIONS comes before some of their "
+                                                "COLLISION_SPHERE lines: BIG_BOAT"):
+            self.verify()
+        self.write("bodies", body_file().replace(":INHERIT_TYPE BODY0", ":INHERIT_TYPE CONE", 1))
+        with self.assertRaisesRegex(ValueError, "Inheriting bodies whose DIMENSIONS the helper derived: BODY24"):
+            self.verify()
+
     def test_reject_an_undispatched_tag(self):
         self.write("bodies", body_file().replace(":OPEN_TOP 0", ":POSITION 0.0 0.0 0.0", 1))
         with self.assertRaisesRegex(TextDatabaseError, ":POSITION is not a tag the body loader dispatches"):
@@ -4342,6 +4382,257 @@ class BodyListTests(unittest.TestCase):
         self.assertEqual(text_database.BODY_DEMO_LIST_COUNTS, {"MASS": 1330, "COLLISION_SPHERE": 336})
         self.assertEqual(text_database.body_list_counts(parse_bodies(body_file(), TAGS)),
                          {"MASS": 1330, "COLLISION_SPHERE": 336})
+
+
+HELPER_ASM = (text_database.REPO_ROOT / "analysis/selected/derive_body_dimensions.asm").read_text()
+
+
+def mutated_helper(old, new):
+    """asm_lines() of derive_body_dimensions.asm with one line's text replaced, as a changed export would read."""
+    assert HELPER_ASM.count(old) == 1, old
+    return asm_lines(HELPER_ASM.replace(old, new))
+
+
+def sphere_bits(*spheres):
+    """COLLISION_SPHERE lines as float32 bits, from Python numbers."""
+    return [tuple(text_database.float32_bits(value) for value in sphere) for sphere in spheres]
+
+
+def sphere_items(*spheres, first_line=1):
+    """parse_bodies()-shaped COLLISION_SPHERE items for derive_body_dimensions(), from written decimals."""
+    return [{"line": first_line + index, "values": [float(token) for token in sphere], "written": list(sphere)}
+            for index, sphere in enumerate(spheres)]
+
+
+def run_bits(spheres, precision=64, lines=None):
+    """The three dimension dwords run_body_dimensions_helper() leaves, after checking the 0 at + 0x58."""
+    written = run_body_dimensions_helper(load_body_helper_lines() if lines is None else lines, spheres, precision)
+    assert written.pop(0x58) == 0 and sorted(written) == [0x4c, 0x50, 0x54], written
+    return [written[0x4c], written[0x50], written[0x54]]
+
+
+class BodyDimensionsHelperTests(unittest.TestCase):
+    def test_the_committed_routine_is_the_mapped_program(self):
+        lines = load_body_helper_lines()
+        self.assertEqual(body_dimensions_helper_problems(lines), [])
+        program = body_dimensions_program()
+        # Every instruction of 0x005206f0..0x00520815 is mapped, rendered exactly as the export has it.
+        self.assertEqual(program, dict(lines))
+        self.assertEqual(len(program), 115)
+        evidence = {site["va"] for site in load_field_evidence()}
+        self.assertTrue(set(program) <= evidence)
+
+    def test_a_mutated_export_is_refused(self):
+        # A changed element offset: the fourth number's + 0x10 read becomes + 0x0c.
+        problems = body_dimensions_helper_problems(mutated_helper(
+            "00520733 d86210                   fsub dword ptr [edx + 0x10]",
+            "00520733 d8620c                   fsub dword ptr [edx + 0xc]"))
+        self.assertIn("the DIMENSIONS helper has 'fsub dword ptr [edx + 0xc]' at 0x00520733, the map says "
+                      "'fsub dword ptr [edx + 0x10]'", problems)
+        self.assertIn("the DIMENSIONS helper reads element + 0x0c at 0x00520733 (fsub dword ptr [edx + 0xc]), which "
+                      "the map does not read", problems)
+        # A swapped jae/jbe on the first lower bound.
+        problems = body_dimensions_helper_problems(mutated_helper(
+            "0052073f 7306                     jae 0x520747", "0052073f 7606                     jbe 0x520747"))
+        self.assertEqual(problems, ["the DIMENSIONS helper has 'jbe 0x520747' at 0x0052073f, the map says "
+                                    "'jae 0x520747'"])
+        # An extra store into the record.
+        problems = body_dimensions_helper_problems(mutated_helper(
+            "00520808 8b45cc                   mov eax, dword ptr [ebp - 0x34]",
+            "00520808 89435c                   mov dword ptr [ebx + 0x5c], eax"))
+        self.assertIn("the DIMENSIONS helper accesses the record at 0x00520808 (mov dword ptr [ebx + 0x5c], eax), "
+                      "which is not one of its mapped stores", problems)
+        # A call, and an instruction the map does not have.
+        problems = body_dimensions_helper_problems(mutated_helper(
+            "005207cb d9e0                     fchs", "005207cb d9e0                     call 0x534690"))
+        self.assertIn("the DIMENSIONS helper calls at 0x005207cb (call 0x534690)", problems)
+        lines = sorted(load_body_helper_lines() + [(0x005207cc, "fchs")])
+        self.assertIn("the DIMENSIONS helper reaches 0x005207cc (fchs), which is not a mapped site",
+                      body_dimensions_helper_problems(lines))
+        # A branch that skips mapped sites leaves them unreached.
+        problems = body_dimensions_helper_problems(mutated_helper(
+            "005207c6 7408                     je 0x5207d0", "005207c6 7408                     jmp 0x5207d0"))
+        self.assertIn("the DIMENSIONS helper's mapped site 0x005207c8 (fld dword ptr [ebp - 0x2c]) is not reached "
+                      "from its entry", problems)
+
+    def test_a_mutated_export_also_computes_something_else(self):
+        # The interpreter runs the export's own text: swapping the first lower bound's jae for jbe changes the result.
+        spheres = sphere_bits((-1.0, 0.0, 0.0, 0.5), (-2.0, 0.0, 0.0, 0.25))
+        self.assertEqual(run_bits(spheres), derive_body_dimensions(sphere_items(*(
+            ("-1.0", "0.0", "0.0", "0.5"), ("-2.0", "0.0", "0.0", "0.25"))))[0])
+        swapped = mutated_helper("0052073f 7306                     jae 0x520747",
+                                 "0052073f 7606                     jbe 0x520747")
+        self.assertNotEqual(run_bits(spheres, lines=swapped), run_bits(spheres))
+        with self.assertRaisesRegex(ValueError, "unsupported instruction at 0x005207cb: call 0x534690"):
+            run_body_dimensions_helper(mutated_helper("005207cb d9e0                     fchs",
+                                                      "005207cb d9e0                     call 0x534690"),
+                                       sphere_bits((1.0, 0.0, 0.0, 0.5)))
+
+    def test_evidence_must_cover_every_site_and_nothing_else(self):
+        lines = load_body_helper_lines()
+        evidence = [site for site in load_field_evidence() if site["va"] != 0x0052074f]
+        self.assertEqual(body_dimensions_helper_problems(lines, evidence),
+                         ["the DIMENSIONS helper's site 0x0052074f (fcomp dword ptr [ebp - 0x2c]) is not byte-checked"])
+        evidence = [dict(site, bytes="d85d") if site["va"] == 0x0052074f else site for site in load_field_evidence()]
+        self.assertEqual(body_dimensions_helper_problems(lines, evidence),
+                         ["the DIMENSIONS helper's byte-checked site 0x0052074f has 2 bytes, its instruction 3"])
+        evidence = load_field_evidence() + [{"va": 0x00520750, "bytes": "5d", "claim": "stray"}]
+        self.assertEqual(body_dimensions_helper_problems(lines, evidence),
+                         ["byte-checked DIMENSIONS helper site 0x00520750 is not in BODY_DIMENSIONS_HELPER"])
+
+    def test_the_map_must_say_what_the_result_sequence_computes(self):
+        lines = load_body_helper_lines()
+        helper = copy.deepcopy(BODY_DIMENSIONS_HELPER)
+        helper["result"]["values"] = {"0x4c": "second", "0x50": "first", "0x54": "third"}
+        problems = body_dimensions_helper_problems(lines, helper=helper)
+        self.assertEqual(len(problems), 1)
+        self.assertRegex(problems[0], "the DIMENSIONS helper's result sequence stores .* the map says")
+        helper = copy.deepcopy(BODY_DIMENSIONS_HELPER)
+        helper["bounds"][1]["side"] = "lower"
+        self.assertIn("the DIMENSIONS helper's bounds are", body_dimensions_helper_problems(lines, helper=helper)[0])
+        helper = copy.deepcopy(BODY_DIMENSIONS_HELPER)
+        helper["slots"]["third_upper"] = -0x34
+        self.assertIn("the DIMENSIONS helper has 'fld dword ptr [ebp - 0x38]' at 0x005207d6, the map says "
+                      "'fld dword ptr [ebp - 0x34]'", body_dimensions_helper_problems(lines, helper=helper))
+
+
+class DeriveBodyDimensionsTests(unittest.TestCase):
+    def assertDerives(self, spheres, expected, flag):
+        """derive_body_dimensions() of written spheres is `expected` (Python numbers) with `flag`, and the committed
+        routine run on the written decimals gives the same bits at every x87 precision."""
+        items = sphere_items(*spheres)
+        bits, found_flag = derive_body_dimensions(items)
+        self.assertEqual(bits, [text_database.float32_bits(value) for value in expected])
+        self.assertEqual(found_flag, flag)
+        for precision in X87_PRECISIONS:
+            self.assertEqual(run_bits(body_dimensions_spheres(items, exact=True), precision), bits)
+
+    def test_an_empty_list_gives_three_zeros(self):
+        self.assertDerives([], [0.0, 0.0, 0.0], 1)
+        bits, _ = derive_body_dimensions([])
+        self.assertEqual(bits, [0, 0, 0])  # +0.0: the mirrored -0.0 lower bound is subtracted from +0.0
+
+    def test_first_numbers_all_at_or_above_zero_mirror_the_first_bound(self):
+        # The first lower bound would be -0.25 from the spheres, but the flag stays set, so it becomes -0.75.
+        self.assertDerives([("0.25", "-1.0", "2.0", "0.5"), ("0.0", "1.0", "-3.0", "0.25")], [1.5, 2.75, 5.75], 1)
+
+    def test_a_negative_first_number_keeps_the_first_lower_bound(self):
+        self.assertDerives([("0.25", "-1.0", "2.0", "0.5"), ("-0.5", "1.0", "-3.0", "0.25")], [1.5, 2.75, 5.75], 0)
+        self.assertDerives([("1.0", "0.0", "0.0", "0.5"), ("-0.25", "0.0", "0.0", "0.125")], [1.875, 1.0, 1.0], 0)
+
+    def test_negative_zero_as_a_first_number_keeps_the_flag(self):
+        # 0.0 compares equal to -0.0, so jbe keeps the flag and the first bound is mirrored.
+        # Unmirrored, the first lower bound would be -0.5 and the first value 1.75.
+        self.assertDerives([("-0.0", "0.0", "0.0", "0.5"), ("1.0", "0.0", "0.0", "0.25")], [2.5, 1.0, 1.0], 1)
+        self.assertDerives([("-0.0", "0.0", "0.0", "0.0")], [0.0, 0.0, 0.0], 1)
+
+    def test_every_precision_control_gives_the_same_stored_values(self):
+        # Every fadd or fsub result is a sum of two float32 values: rounded to 24, 53 or 64 bits, compared, and
+        # stored with fst, it leaves the same float32 in each slot, so the stored results agree bit for bit at all
+        # three precision controls, on random lists (wide exponents, subnormals, near-ties) as on the demo.
+        import random
+        rng = random.Random(165)
+
+        def number():
+            kind = rng.random()
+            if kind < 0.2:
+                return rng.choice([0.0, -0.0, 1.0, -1.0, 2.0 ** -126, -(2.0 ** -149), 1.0 + 2.0 ** -23])
+            if kind < 0.4:
+                return rng.uniform(-1.0, 1.0) * 2.0 ** rng.randint(-149, -120)
+            return rng.uniform(-1.0, 1.0) * 2.0 ** rng.randint(-40, 40)
+
+        for _ in range(120):
+            spheres = [tuple(text_database.float32_bits(number()) for _ in range(4))
+                       for _ in range(rng.randint(0, 5))]
+            items = [{"line": i + 1, "values": [text_database.float32_value(bits) for bits in sphere]}
+                     for i, sphere in enumerate(spheres)]
+            expected = derive_body_dimensions(items)[0]
+            self.assertEqual([run_bits(spheres, precision) for precision in X87_PRECISIONS], [expected] * 3)
+        # A compare that differs by precision: 1.0 + 2**-30 rounds to 1.0 at 24 bits, so the copy is skipped there,
+        # and copied (as the float32 1.0) at 53 and 64 bits; the stored bound is 1.0 either way.
+        spheres = sphere_bits((1.0, 0.0, 0.0, 0.0), (1.0, 0.0, 0.0, 2.0 ** -30))
+        self.assertEqual([run_bits(spheres, precision) for precision in X87_PRECISIONS],
+                         [[0x40000000, 0x31000000, 0x31000000]] * 3)
+
+    def test_a_result_beyond_float32_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "beyond float32"):
+            derive_body_dimensions(sphere_items(("3.0e38", "0.0", "0.0", "3.0e38")))
+
+
+DERIVED_BODIES = """:TYPE EMPTY
+:DIMENSIONS 0.0 -0.0 0.0
+:COLLISION_SPHERE 1.0 1.0 1.0 1.0
+:TYPE ROOT
+:COLLISION_SPHERE -0.5 0.0 0.0 0.5
+:DIMENSIONS 0 0 0
+:COLLISION_SPHERE 3.0 3.0 3.0 1.0
+:TYPE CHILD
+:COLLISION_SPHERE 0.0 0.0 0.0 0.25
+:INHERIT_TYPE ROOT
+:TYPE EARLY
+:COLLISION_SPHERE 0.0 0.0 0.0 0.25
+:DIMENSIONS 0.0 0.0 0.0
+:INHERIT_TYPE CHILD
+:TYPE LATE
+:INHERIT_TYPE EARLY
+:COLLISION_SPHERE 0.0 0.0 0.0 0.125
+:DIMENSIONS 0.0 0.0 0.0
+:TYPE OWN
+:INHERIT_TYPE ROOT
+:DIMENSIONS 1.0 2.0 3.0
+:END
+"""
+
+
+class DerivedDimensionsInBodiesTests(unittest.TestCase):
+    def setUp(self):
+        self.records = parse_bodies(DERIVED_BODIES, TAGS)
+        self.by_name = {record["type"]: record for record in self.records}
+        self.fields = effective_body_fields(self.records)
+
+    def test_the_list_as_it_stands_at_the_dimensions_line(self):
+        empty, root = self.by_name["EMPTY"]["fields"]["DIMENSIONS"], self.by_name["ROOT"]["fields"]["DIMENSIONS"]
+        # EMPTY declares DIMENSIONS before its only COLLISION_SPHERE line: the helper walks an empty list.
+        self.assertEqual(empty, {"line": 2, "values": [0.0, -0.0, 0.0], "recomputed_by": "0x005206f0",
+                                 "derived": [0.0, 0.0, 0.0], "derived_bits": ["0x00000000"] * 3, "derived_58": 0,
+                                 "derived_flag": 1, "derived_from": []})
+        # ROOT's line 7 comes after its DIMENSIONS and is not walked; line 5's first number is below 0.
+        self.assertEqual((root["derived"], root["derived_flag"], root["derived_from"]), ([1.0, 1.0, 1.0], 0, [5]))
+        self.assertNotIn("derived", self.by_name["OWN"]["fields"]["DIMENSIONS"])
+        check_body_dimensions(self.records)
+
+    def test_inheritance_from_and_after_a_derived_body(self):
+        root = self.by_name["ROOT"]["fields"]["DIMENSIONS"]
+        derived = {key: root[key] for key in text_database.BODY_DERIVED_KEYS}
+        # CHILD inherits ROOT's derived values; the copy moves the stored dwords, its own list is not walked.
+        self.assertEqual(self.fields["CHILD"]["fields"]["DIMENSIONS"],
+                         {**body_entry("inherited", ["CHILD", "ROOT"], "ROOT", 6, [0, 0, 0], ["0x4c", "0x50", "0x54",
+                                                                                              "0x58"]), **derived})
+        # EARLY derives its own (0.5 from its one line), then INHERIT_TYPE overwrites them with CHILD's, ROOT's.
+        early = self.by_name["EARLY"]["fields"]["DIMENSIONS"]
+        self.assertEqual((early["derived"], early["derived_from"]), ([0.5, 0.5, 0.5], [12]))
+        self.assertEqual(self.fields["EARLY"]["overwritten"], [{"tag": "DIMENSIONS", "line": 13,
+                                                               "values": [0.0, 0.0, 0.0]}])
+        self.assertEqual(self.fields["EARLY"]["fields"]["DIMENSIONS"]["path"], ["EARLY", "CHILD", "ROOT"])
+        self.assertEqual(self.fields["EARLY"]["fields"]["DIMENSIONS"]["derived"], root["derived"])
+        # LATE declares its zero DIMENSIONS after INHERIT_TYPE: the helper walks LATE's own list (the copy leaves
+        # + 0x28 alone), so LATE's value is its own.
+        late = self.fields["LATE"]["fields"]["DIMENSIONS"]
+        self.assertEqual((late["status"], late["derived"], late["derived_from"]), ("declared", [0.25, 0.25, 0.25], [17]))
+        self.assertNotIn("derived", self.fields["OWN"]["fields"]["DIMENSIONS"])
+        check_effective_body_fields(self.records, self.fields)
+        fields = copy.deepcopy(self.fields)
+        fields["CHILD"]["fields"]["DIMENSIONS"]["derived"] = [2.0, 2.0, 2.0]
+        with self.assertRaisesRegex(ValueError, "Body effective fields disagree with the parent-first derivation: CHILD"):
+            check_effective_body_fields(self.records, fields)
+
+    def test_the_check_runs_the_committed_routine(self):
+        records = copy.deepcopy(self.records)
+        records[1]["fields"]["DIMENSIONS"]["derived_bits"][1] = "0x3f800001"
+        with self.assertRaisesRegex(ValueError, "Body DIMENSIONS derived for ROOT disagree with 0x005206f0 run at 24 "
+                                                "bits"):
+            check_body_dimensions(records)
+        self.assertEqual(check_body_dimensions(self.records), ["EMPTY", "ROOT", "EARLY", "LATE"])
 
 
 if __name__ == "__main__":

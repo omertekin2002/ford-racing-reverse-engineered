@@ -330,7 +330,7 @@ class CommittedFilesTests(unittest.TestCase):
     def test_builds_from_the_committed_analysis_files(self):
         result = self.run_script("--output", str(self.output))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Wrote 25 routines, 50 disassembly files and 1337 byte-checked sites", result.stdout)
+        self.assertIn("Wrote 25 routines, 50 disassembly files and 1446 byte-checked sites", result.stdout)
         page = self.output.read_text(encoding="utf-8")
         committed = json.loads(routine_index.STATUS.read_text(encoding="utf-8"))
         self.assertEqual(page.count('<section class="routine"'), 25)
@@ -362,10 +362,11 @@ class CommittedFilesTests(unittest.TestCase):
         # So do the brake loader, its copy and its lookup.
         self.assertEqual([len(site_vas(found[f"asm-{name}"]))
                           for name in ("load_brake_database", "copy_brake_record", "find_brake_record")], [46, 36, 13])
-        # And the body loader, its copy, its lookup, the DIMENSIONS helper and the string copy OBJECT_3D_SHAPE uses.
+        # And the body loader, its copy, its lookup, the DIMENSIONS helper (every one of its 115 instructions) and the
+        # string copy OBJECT_3D_SHAPE uses.
         self.assertEqual([len(site_vas(found[f"asm-{name}"]))
                           for name in ("load_body_database", "copy_body_record", "find_body_record",
-                                       "derive_body_dimensions", "copy_string")], [313, 168, 13, 6, 10])
+                                       "derive_body_dimensions", "copy_string")], [313, 168, 13, 115, 10])
         # The readers whose callers keep the body record in EDX: their EDX save and restores; the float reader adds
         # its ECX save and restores and its type-0 path, which the MASS and COLLISION_SPHERE handlers rely on.
         self.assertEqual([len(site_vas(found[name])) for name in ("fr3_read_integer", "fr3_read_float")], [4, 16])
