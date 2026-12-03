@@ -330,7 +330,7 @@ class CommittedFilesTests(unittest.TestCase):
     def test_builds_from_the_committed_analysis_files(self):
         result = self.run_script("--output", str(self.output))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Wrote 25 routines, 50 disassembly files and 1446 byte-checked sites", result.stdout)
+        self.assertIn("Wrote 25 routines, 50 disassembly files and 1590 byte-checked sites", result.stdout)
         page = self.output.read_text(encoding="utf-8")
         committed = json.loads(routine_index.STATUS.read_text(encoding="utf-8"))
         self.assertEqual(page.count('<section class="routine"'), 25)
@@ -366,7 +366,7 @@ class CommittedFilesTests(unittest.TestCase):
         # string copy OBJECT_3D_SHAPE uses.
         self.assertEqual([len(site_vas(found[f"asm-{name}"]))
                           for name in ("load_body_database", "copy_body_record", "find_body_record",
-                                       "derive_body_dimensions", "copy_string")], [313, 168, 13, 115, 10])
+                                       "derive_body_dimensions", "copy_string")], [402, 168, 13, 115, 10])
         # The readers whose callers keep the body record in EDX: their EDX save and restores; the float reader adds
         # its ECX save and restores and its type-0 path, which the MASS and COLLISION_SPHERE handlers rely on.
         self.assertEqual([len(site_vas(found[name])) for name in ("fr3_read_integer", "fr3_read_float")], [4, 16])
@@ -379,11 +379,10 @@ class CommittedFilesTests(unittest.TestCase):
             self.assertIn(f"asm-{name}", found)
         # The routines the AEROFOIL handler and the copy's list branch call (the allocator lookup's sites sit in
         # open_database_file.asm): the allocator's saves and restores, size, block, fill and returns; the normalize
-        # helper's ECX save and restore, its destination and three stores; the length helper's return; the cross
-        # product's four stores and return.
+        # helper's, length helper's and cross product's every instruction (BODY_AEROFOIL_ARITHMETIC).
         self.assertEqual([len(site_vas(found[f"asm-{name}"]))
                           for name in ("allocate_memory", "normalize_vector3", "vector3_length", "cross_product3")],
-                         [18, 6, 1, 5])
+                         [18, 30, 17, 20])
         # The ASCII tag path: the next-tag dispatcher is an annotated routine; the files around it hold no routine
         # entry and get their own sections. Its data sites (the character table, strings, the registry entry and
         # the reader-opening jump table) lie in no export span.

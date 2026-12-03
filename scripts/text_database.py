@@ -743,8 +743,9 @@ ORDINALS = ("first", "second", "third", "fourth")
 #    in the handler, so each movsd moves the next dword up.
 #  * `derived`: the offsets written with computed values, by site: + 0x04 twice in the handler (fstp from ST0), and
 #    + 0x08 to + 0x14 inside the helper at 0x0042b950 (cross_product3.asm), which the handler calls with EAX = element
-#    + 8 (`helper_call`). What they hold is not computed here (left to the next slice); BODY_AEROFOIL_HELPERS gives
-#    every helper the handler calls and what each writes.
+#    + 8 (`helper_call`). BODY_AEROFOIL_ARITHMETIC maps every instruction that computes them from the four :POSITION
+#    lines, and body_aerofoil_derived() gives their values; BODY_AEROFOIL_HELPERS gives every helper the handler calls
+#    and what each writes.
 #  * `link`: the element joins the record's + 0x24 list at the head: the record's old head goes in the element's next
 #    field at + 0x78, then the element goes at + 0x24, so the loader's list holds the blocks in reverse file order.
 # The field names are analyst labels for "the line's n-th number"; no units or meaning are claimed.
@@ -811,7 +812,8 @@ BODY_AEROFOIL_ELEMENT = {
 # sets ECX = EAX and writes [ECX], [ECX + 4] and [ECX + 8] only; the handler calls it with EAX and EDX at a stack
 # vector. `length` (vector3_length.asm) writes no memory but its frame and returns in ST0. `cross product`
 # (cross_product3.asm) writes [EAX] to [EAX + 0xc] only (`writes`, by offset) and changes no register but through
-# the x87 stack. None of them writes ECX, where the handler keeps the element.
+# the x87 stack. None of them writes ECX, where the handler keeps the element. What the last three compute, instruction
+# by instruction, is in BODY_AEROFOIL_ARITHMETIC.
 BODY_AEROFOIL_HELPERS = {
     "allocator lookup": {"file": "open_database_file.asm", "span": (0x004F8F80, 0x004F8F88),
                          "calls": ["0x0051fb73"], "shape": {0x00: "8b048530388e00", 0x07: "c3"}},
@@ -851,6 +853,226 @@ BODY_AEROFOIL_KEEPERS = {
 # as read from fr3.exe. No meaning is claimed for it.
 BODY_AEROFOIL_FLOAT_CONSTANT = {"va": "0x00581714", "bytes": "0000003f", "value": 0.5,
                                 "sites": {"0x0051fdc1": "d90514175800", "0x0051fe00": "d80d14175800"}}
+
+
+def _arithmetic_steps(table):
+    """Parse a BODY_AEROFOIL_ARITHMETIC step table: one `<va> <mnemonic> [<operand>[, <operand>]]` per line."""
+    steps = []
+    for row in table.strip().splitlines():
+        va, mnemonic, *rest = row.split(None, 2)
+        steps.append((va, mnemonic, tuple(part.strip() for part in rest[0].split(",")) if rest else ()))
+    return steps
+
+
+# Every instruction of the AEROFOIL handler from 0x0051fcd5 to 0x0051fe11 (load_body_database.asm) and of the three
+# helpers it calls there, by analyst label. The handler range computes the five derived dwords from the element's
+# four :POSITION lines (`pN` below is the N-th line's dwords at + 0x38, + 0x48, + 0x58 and + 0x68, the fourth of each
+# the stored 0):
+#  * u = p2 - p1 and v = p4 - p1, four components each (fld, fsub, fstp: each rounded to float32 by its fstp), at the
+#    stack vectors `vector1` (EBP - 0x6c) and `vector2` (EBP - 0x7c). `normalize` (normalize_vector3.asm) normalizes
+#    the first three components of each in place: it multiplies each by 1 / sqrt(x*x + y*y + z*z) (fsqrt, fld1,
+#    fdivrp) and stores it as float32. `cross product` (cross_product3.asm), with EAX = element + 0x08, EDX = the
+#    normalized u and EBX = the normalized v, stores u.y*v.z - v.y*u.z, u.z*v.x - v.z*u.x and u.x*v.y - v.x*u.y at
+#    + 0x08, + 0x0c and + 0x10 and 0 at + 0x14.
+#  * `vector2` is formed again as p4 - p1 and its first component overwritten by 0 (ESI = 0); `length`
+#    (vector3_length.asm) returns sqrt(x*x + y*y + z*z) in ST0, kept as the float32 `length1`. The same for p3 - p2
+#    gives `length2`. `spread_first` = (|p2.x - p1.x| + |p3.x - p4.x|) * 0.5 and `spread_second` = 0.5 * (|p2.y -
+#    p1.y| + |p3.y - p4.y|), each stored as float32 (0.5 is BODY_AEROFOIL_FLOAT_CONSTANT, `half`).
+#  * S = sqrt(spread_first^2 + spread_second^2) is stored at + 0x04, then (length1 + length2) * 0.5 is multiplied by
+#    that stored float32 and the product stored at + 0x04 again.
+# `steps` maps each handler instruction outside BODY_AEROFOIL_ELEMENT's :POSITION stores and link, with its operands
+# by name: an element field (BODY_AEROFOIL_ELEMENT's store and derived fields, through ECX), a stack slot (`slots`,
+# through EBP), `half`, a register, an x87 register or a helper (`call`). Each helper's `steps` name memory through
+# its `pointers` (`in + 4` is [EDX + 4] in normalize). body_aerofoil_arithmetic_program() renders them as capstone
+# writes them, and body_aerofoil_arithmetic_problems() requires the committed exports to be exactly that program and
+# runs them (run_body_aerofoil_arithmetic()) on names to check what each derived dword is. The names cross product,
+# normalize and length describe the arithmetic only; no unit, physics or aerodynamic meaning is claimed.
+BODY_AEROFOIL_ARITHMETIC = {
+    "span": (0x0051FCD5, 0x0051FE14),
+    "slots": {"vector1_first": -0x6c, "vector1_second": -0x68, "vector1_third": -0x64, "vector1_fourth": -0x60,
+              "vector2_first": -0x7c, "vector2_second": -0x78, "vector2_third": -0x74, "vector2_fourth": -0x70,
+              "length1": -0x40, "length2": -0x50, "spread_first": -0x38, "spread_second": -0x30},
+    "steps": _arithmetic_steps("""
+        0x0051fcd5 fld position2_first
+        0x0051fcde fsub position1_first
+        0x0051fce4 fstp vector1_first
+        0x0051fce7 fld position2_second
+        0x0051fcea fsub position1_second
+        0x0051fced fstp vector1_second
+        0x0051fcf0 fld position2_third
+        0x0051fcf3 fsub position1_third
+        0x0051fcf6 lea edx, vector1_first
+        0x0051fcf9 fstp vector1_third
+        0x0051fcfc fld position2_cleared
+        0x0051fcff fsub position1_cleared
+        0x0051fd02 lea eax, vector1_first
+        0x0051fd05 fstp vector1_fourth
+        0x0051fd08 call normalize
+        0x0051fd0d fld position4_first
+        0x0051fd10 fsub position1_first
+        0x0051fd13 fstp vector2_first
+        0x0051fd16 fld position4_second
+        0x0051fd19 fsub position1_second
+        0x0051fd1c lea ebx, vector2_first
+        0x0051fd1f fstp vector2_second
+        0x0051fd22 fld position4_third
+        0x0051fd25 fsub position1_third
+        0x0051fd28 lea edx, vector2_first
+        0x0051fd2b fstp vector2_third
+        0x0051fd2e fld position4_cleared
+        0x0051fd31 fsub position1_cleared
+        0x0051fd34 lea eax, vector2_first
+        0x0051fd37 fstp vector2_fourth
+        0x0051fd3a call normalize
+        0x0051fd3f lea edx, vector1_first
+        0x0051fd42 lea eax, derived_08
+        0x0051fd45 call cross product
+        0x0051fd4a fld position4_first
+        0x0051fd4d fsub position1_first
+        0x0051fd50 fstp vector2_first
+        0x0051fd53 fld position4_second
+        0x0051fd56 fsub position1_second
+        0x0051fd59 fstp vector2_second
+        0x0051fd5c fld position4_third
+        0x0051fd5f fsub position1_third
+        0x0051fd62 xor esi, esi
+        0x0051fd64 fstp vector2_third
+        0x0051fd67 fld position4_cleared
+        0x0051fd6a fsub position1_cleared
+        0x0051fd6d lea eax, vector2_first
+        0x0051fd70 fstp vector2_fourth
+        0x0051fd73 mov vector2_first, esi
+        0x0051fd76 call length
+        0x0051fd7b fld position3_first
+        0x0051fd7e fsub position2_first
+        0x0051fd81 fstp vector2_first
+        0x0051fd84 fld position3_second
+        0x0051fd87 fsub position2_second
+        0x0051fd8a fstp vector2_second
+        0x0051fd8d fld position3_third
+        0x0051fd90 fsub position2_third
+        0x0051fd93 fxch st(1)
+        0x0051fd95 fstp length1
+        0x0051fd98 fstp vector2_third
+        0x0051fd9b fld position3_cleared
+        0x0051fd9e fsub position2_cleared
+        0x0051fda1 lea eax, vector2_first
+        0x0051fda4 fstp vector2_fourth
+        0x0051fda7 mov vector2_first, esi
+        0x0051fdaa call length
+        0x0051fdaf fld position2_first
+        0x0051fdb2 fsub position1_first
+        0x0051fdb5 fabs
+        0x0051fdb7 fld position3_first
+        0x0051fdba fsub position4_first
+        0x0051fdbd fabs
+        0x0051fdbf faddp st(1)
+        0x0051fdc1 fld half
+        0x0051fdc7 fxch st(1)
+        0x0051fdc9 fmul st(1)
+        0x0051fdcb fld position2_second
+        0x0051fdce fsub position1_second
+        0x0051fdd1 fxch st(1)
+        0x0051fdd3 fstp spread_first
+        0x0051fdd6 fabs
+        0x0051fdd8 fld position3_second
+        0x0051fddb fsub position4_second
+        0x0051fdde fabs
+        0x0051fde0 faddp st(1)
+        0x0051fde2 fmulp st(1)
+        0x0051fde4 fxch st(1)
+        0x0051fde6 fstp length2
+        0x0051fde9 fstp spread_second
+        0x0051fdec fld spread_first
+        0x0051fdef fmul st(0), st(0)
+        0x0051fdf1 fld spread_second
+        0x0051fdf4 fmul st(0), st(0)
+        0x0051fdf6 faddp st(1)
+        0x0051fdf8 fsqrt
+        0x0051fdfa fld length1
+        0x0051fdfd fadd length2
+        0x0051fe00 fmul half
+        0x0051fe06 fxch st(1)
+        0x0051fe08 fstp derived_04
+        0x0051fe0b fmul derived_04
+        0x0051fe11 fstp derived_04
+    """),
+    "helpers": {
+        "normalize": {"pointers": {"in": "edx", "out": "ecx"}, "steps": _arithmetic_steps("""
+            0x0042b690 push ecx
+            0x0042b691 push ebp
+            0x0042b692 mov ebp, esp
+            0x0042b694 sub esp, 0x10
+            0x0042b697 mov ecx, eax
+            0x0042b699 fld in + 0
+            0x0042b69b fmul st(0)
+            0x0042b69d fld in + 4
+            0x0042b6a0 fmul st(0)
+            0x0042b6a2 fld in + 8
+            0x0042b6a5 fxch st(2)
+            0x0042b6a7 faddp st(1)
+            0x0042b6a9 fxch st(1)
+            0x0042b6ab fmul in + 8
+            0x0042b6ae faddp st(1)
+            0x0042b6b0 fsqrt
+            0x0042b6b2 fld in + 0
+            0x0042b6b4 fld1
+            0x0042b6b6 fdivrp st(2)
+            0x0042b6b8 fmul st(1)
+            0x0042b6ba fstp out + 0
+            0x0042b6bc fld in + 4
+            0x0042b6bf fmul st(1)
+            0x0042b6c1 fstp out + 4
+            0x0042b6c4 fmul in + 8
+            0x0042b6c7 fstp out + 8
+            0x0042b6ca mov esp, ebp
+            0x0042b6cc pop ebp
+            0x0042b6cd pop ecx
+            0x0042b6ce ret
+        """)},
+        "length": {"pointers": {"in": "eax"}, "steps": _arithmetic_steps("""
+            0x0042b830 push ebp
+            0x0042b831 mov ebp, esp
+            0x0042b833 sub esp, 0xc
+            0x0042b836 fld in + 0
+            0x0042b838 fmul st(0)
+            0x0042b83a fld in + 4
+            0x0042b83d fmul st(0)
+            0x0042b83f fld in + 8
+            0x0042b842 fxch st(2)
+            0x0042b844 faddp st(1)
+            0x0042b846 fxch st(1)
+            0x0042b848 fmul in + 8
+            0x0042b84b faddp st(1)
+            0x0042b84d fsqrt
+            0x0042b84f mov esp, ebp
+            0x0042b851 pop ebp
+            0x0042b852 ret
+        """)},
+        "cross product": {"pointers": {"u": "edx", "v": "ebx", "out": "eax"}, "steps": _arithmetic_steps("""
+            0x0042b950 fld u + 4
+            0x0042b953 fmul v + 8
+            0x0042b956 fld v + 4
+            0x0042b959 fmul u + 8
+            0x0042b95c fsubp st(1)
+            0x0042b95e fstp out + 0
+            0x0042b960 fld u + 8
+            0x0042b963 fmul v + 0
+            0x0042b965 fld v + 8
+            0x0042b968 fmul u + 0
+            0x0042b96a fsubp st(1)
+            0x0042b96c fstp out + 4
+            0x0042b96f fld u + 0
+            0x0042b971 fmul v + 4
+            0x0042b974 fld v + 0
+            0x0042b976 fmul u + 4
+            0x0042b979 fsubp st(1)
+            0x0042b97b mov out + 12, 0
+            0x0042b982 fstp out + 8
+            0x0042b985 ret
+        """)},
+    },
+}
 # The word table AEROFOIL's :TYPE passes to the enum reader (0x00593158, 14 entries, the count in EBX), as read from
 # fr3.exe: each entry's string and the address the table holds for it. Entry 0 shares BODY_MASS_KINDS's "INVALID".
 # The enum reader returns the index of the first entry equal to the word, ignoring the case of A-Z, and the handler
@@ -1102,6 +1324,9 @@ BODY_DEMO_LIST_COUNTS = {"MASS": 1330, "COLLISION_SPHERE": 336}
 # The demo's AEROFOIL :TYPE words, every one in BODY_AEROFOIL_KINDS, and how many bodies end up with each provenance.
 BODY_DEMO_AEROFOIL_WORDS = {"FRONT_SPOILER": 6, "REAR_SPOILER": 6}
 BODY_DEMO_AEROFOIL_PROVENANCE = {"copied": 50, "none": 16, "own": 6}
+# The demo's own AEROFOIL elements (12 blocks) and the elements INHERIT_TYPE copies from them into 50 bodies (two
+# each); every one's derived values are established (no x87 exception besides precision at any precision control).
+BODY_DEMO_AEROFOIL_DERIVED = (12, 100)
 BODY_DEMO_WARNINGS = []
 BODY_DEMO_OVERWRITTEN = [("POWERSTROKE", "DIMENSIONS")]
 # The demo bodies whose DIMENSIONS is declared 0, 0, 0, in file order: none inherits, each declares all its
@@ -5698,15 +5923,13 @@ def body_aerofoil_kind(word, kinds=None):
     return body_mass_kind(word, BODY_AEROFOIL_KINDS if kinds is None else kinds)
 
 
-AEROFOIL_NOT_COMPUTED = "not computed in this slice"
-
-
 def body_aerofoil_element(block, aerofoil=None, kinds=None, helpers=None):
     """One AEROFOIL block as the handler stores it: every element offset it writes, in offset order, with what it
     gets. The :TYPE word with the index the enum reader returns (`stored`, or `returned` with `listed: false` for a
     word no entry matches); each :POSITION number with its line, the line's position (1-4), its index in the line, its
     token as written and its value; each 0; each movsd copy with the offset it copies (`copy_of`) and that value; and
-    each derived offset with the sites that write it and `status`, or, for + 0x14, the 0 the helper stores."""
+    each derived offset with the sites that write it, the routine they lie in and what body_aerofoil_derived() gives
+    for it from the block's four :POSITION lines."""
     aerofoil = BODY_AEROFOIL_ELEMENT if aerofoil is None else aerofoil
     helpers = BODY_AEROFOIL_HELPERS if helpers is None else helpers
     declarations = block["declarations"]
@@ -5733,14 +5956,11 @@ def body_aerofoil_element(block, aerofoil=None, kinds=None, helpers=None):
                           "copy_of": copied["source"],
                           **{key: source[key] for key in ("line", "position", "value_index", "written", "value",
                                                           "stored") if key in source}}
+    values = body_aerofoil_derived(body_aerofoil_positions(block, exact=True))
     for offset, derived in aerofoil["derived"].items():
         routine = BODY_LOADER_SPAN[0] if derived["where"] == "body loader" else helpers[derived["where"]]["span"][0]
-        entry = {"offset": offset, "field": derived["field"], "sites": derived["sites"], "routine": f"0x{routine:08x}"}
-        if "value" in derived:
-            entry["stored"] = derived["value"]
-        else:
-            entry["status"] = AEROFOIL_NOT_COMPUTED
-        stores[offset] = entry
+        stores[offset] = {"offset": offset, "field": derived["field"], "sites": derived["sites"],
+                          "routine": f"0x{routine:08x}", **values[offset]}
     return {"line": block["line"], "stores": [stores[offset] for offset in sorted(stores, key=lambda key: int(key, 16))]}
 
 
@@ -5753,10 +5973,12 @@ def resolve_body_aerofoils(records, aerofoil=None, kinds=None):
     head and links a copy of each element at the head, so the copies run in the reverse of the parent's list order;
     when the record already has elements, or the parent has none, it copies nothing. Each entry gives the record's own
     blocks (`elements`, body_aerofoil_element(), and `file_order`), its whole list from the head (`loader_order`: each
-    element's source record and block line and the `path` of records it was copied along), and `provenance`: "own",
+    element's source record and block line, the `path` of records it was copied along and its `derived` offsets, which
+    the copy moves dword for dword, so a copied element's are its source block's), and `provenance`: "own",
     "copied", "both" or "none". An inheriting body's `inherit_type` adds its line, its parent, which own blocks come
     before and after it, and what the copy did (`copied`: the number of elements, and `skipped` with the reason).
     """
+    aerofoil = BODY_AEROFOIL_ELEMENT if aerofoil is None else aerofoil
     lists, resolved = {}, {}
     for record in records:
         name = record["type"]
@@ -5765,9 +5987,14 @@ def resolve_body_aerofoils(records, aerofoil=None, kinds=None):
         if inherit is not None:
             events.append((inherit["line"], None))
         current, copied, skipped = [], 0, None
+        elements = [body_aerofoil_element(block, aerofoil, kinds) for block in record["aerofoils"]]
+        derived = {element["line"]: [{key: value for key, value in store.items()
+                                      if key not in ("field", "sites", "routine")}
+                                     for store in element["stores"] if store["offset"] in aerofoil["derived"]]
+                   for element in elements}
         for line, block in sorted(events, key=lambda event: event[0]):
             if block is not None:
-                current.insert(0, {"record": name, "line": line, "path": [name]})
+                current.insert(0, {"record": name, "line": line, "path": [name], "derived": derived[line]})
                 continue
             parent = inherit["values"][0]
             if parent not in lists:
@@ -5781,7 +6008,7 @@ def resolve_body_aerofoils(records, aerofoil=None, kinds=None):
                 copied += 1
         lists[name] = current
         own = {element["record"] == name for element in current}
-        entry = {"elements": [body_aerofoil_element(block, aerofoil, kinds) for block in record["aerofoils"]],
+        entry = {"elements": elements,
                  "file_order": [block["line"] for block in record["aerofoils"]],
                  "loader_order": current,
                  "provenance": {frozenset(): "none", frozenset({True}): "own", frozenset({False}): "copied",
@@ -5832,6 +6059,794 @@ def unlisted_aerofoil_words(records, kinds=None):
     return [(record["type"], block["declarations"][0]["line"], block["declarations"][0]["values"][0])
             for record in records for block in record["aerofoils"]
             if not body_aerofoil_kind(block["declarations"][0]["values"][0], kinds)[1]]
+
+
+AEROFOIL_POINTER_OPERAND = re.compile(r"(\w+) \+ (\d+)\Z")
+AEROFOIL_PLAIN_OPERAND = re.compile(r"e[a-z]{2}|st\(\d\)|0x[0-9a-f]+|\d+")
+AEROFOIL_HELPERS = ("normalize", "length", "cross product")
+
+
+def body_aerofoil_element_fields(aerofoil=None):
+    """{field: element offset} for every BODY_AEROFOIL_ELEMENT store and derived field."""
+    aerofoil = BODY_AEROFOIL_ELEMENT if aerofoil is None else aerofoil
+    fields = {store["field"]: int(offset, 16) for offset, store in body_aerofoil_stores(aerofoil).items()}
+    fields.update({derived["field"]: int(offset, 16) for offset, derived in aerofoil["derived"].items()})
+    return fields
+
+
+def body_aerofoil_arithmetic_program(arithmetic=None, aerofoil=None, helpers=None, constant=None):
+    """Return {routine: {va: instruction text}} for BODY_AEROFOIL_ARITHMETIC's handler steps (routine "body loader")
+    and each helper's steps, rendered from the map as capstone writes them: element fields through ECX at the offsets
+    BODY_AEROFOIL_ELEMENT gives, stack slots through EBP, `half` at BODY_AEROFOIL_FLOAT_CONSTANT's address, a helper's
+    pointer operands through the register its `pointers` name and each call to the helper's entry."""
+    arithmetic = BODY_AEROFOIL_ARITHMETIC if arithmetic is None else arithmetic
+    helpers = BODY_AEROFOIL_HELPERS if helpers is None else helpers
+    constant = BODY_AEROFOIL_FLOAT_CONSTANT if constant is None else constant
+    fields, slots = body_aerofoil_element_fields(aerofoil), arithmetic["slots"]
+
+    def render(mnemonic, operands, pointers):
+        shown = []
+        for operand in operands:
+            pointer = AEROFOIL_POINTER_OPERAND.fullmatch(operand)
+            if mnemonic == "call":
+                if operand not in helpers:
+                    raise ValueError(f"a call to the unknown helper {operand!r}")
+                shown.append(f"0x{helpers[operand]['span'][0]:x}")
+                continue
+            if operand in fields:
+                memory = capstone_memory("ecx", fields[operand])
+            elif operand in slots:
+                memory = capstone_memory("ebp", slots[operand])
+            elif operand == "half":
+                memory = f"dword ptr [0x{va_int(constant['va']):x}]"
+            elif pointer and pointer[1] in pointers:
+                memory = capstone_memory(pointers[pointer[1]], int(pointer[2]))
+            elif AEROFOIL_PLAIN_OPERAND.fullmatch(operand):
+                shown.append(operand)
+                continue
+            else:
+                raise ValueError(f"the unknown operand {operand!r}")
+            shown.append(memory.removeprefix("dword ptr ") if mnemonic == "lea" else memory)
+        return f"{mnemonic} {', '.join(shown)}" if shown else mnemonic
+
+    programs = {}
+    routines = [("body loader", arithmetic["steps"], {})]
+    routines += [(name, helper["steps"], helper["pointers"]) for name, helper in arithmetic["helpers"].items()]
+    for routine, steps, pointers in routines:
+        program = programs.setdefault(routine, {})
+        for va, mnemonic, operands in steps:
+            if va_int(va) in program:
+                raise ValueError(f"{va} is mapped twice")
+            program[va_int(va)] = render(mnemonic, operands, pointers)
+    return programs
+
+
+def body_aerofoil_position_sites(aerofoil=None):
+    """The handler VAs BODY_AEROFOIL_ELEMENT maps for its :POSITION stores (read, spill, reload, store) and its link."""
+    aerofoil = BODY_AEROFOIL_ELEMENT if aerofoil is None else aerofoil
+    sites = {va_int(store[key]) for store in body_aerofoil_stores(aerofoil).values()
+             for key in ("read", "spill", "reload", "site") if key in store and store["reader"] != "enum"}
+    link = aerofoil["link"]
+    return sites | {va_int(link[key]) for key in ("record", "old_head", "next_store", "head_store")}
+
+
+# Exceptions the x87 can raise in the AEROFOIL arithmetic besides precision (inexact), by IEEE name. Whether each traps
+# depends on the exception masks in the x87 control word at load time, which are not established.
+X87_CONDITIONS = ("denormal operand", "invalid operation", "zero divide", "overflow", "underflow")
+FLOAT32_MAX = Fraction((1 << 24) - 1) * Fraction(2) ** 104
+FLOAT32_MIN_NORMAL = Fraction(1, 1 << 126)
+
+
+def x87_sqrt(value, bits):
+    """The square root of a positive exact rational rounded to `bits` significant bits, ties to even, with the
+    x87's wide exponent range: an exact integer square root of the value scaled to `bits` bits and an exact
+    comparison with the halfway point."""
+    exponent = value.numerator.bit_length() - value.denominator.bit_length()
+    if Fraction(2) ** exponent > value:
+        exponent -= 1
+    shift = bits - 1 - exponent // 2  # sqrt(value) lies in [2 ** (exponent // 2), 2 ** (exponent // 2 + 1))
+    scaled = value * Fraction(2) ** (2 * shift)
+    root = math.isqrt(scaled.numerator // scaled.denominator)
+    above, halfway = 4 * scaled.numerator, (4 * root * root + 4 * root + 1) * scaled.denominator
+    if above > halfway or (above == halfway and root % 2):
+        root += 1
+    return root / Fraction(2) ** shift
+
+
+class X87Arithmetic:
+    """The x87 arithmetic the AEROFOIL handler and its helpers use, in exact rationals at one precision control.
+
+    A register value is (exact rational or None, negative zero). Every fadd, fsub, fmul, fdivr and fsqrt result is
+    rounded to `precision` significant bits (X87_PRECISIONS), ties to even, with the x87's exponent range, so none of
+    them overflows or underflows on float32 operands; fld of a float32 and fabs are exact. Signed zeros follow IEEE
+    754 (round to nearest: x - x is +0.0, a product's zero takes the product's sign, sqrt(-0.0) is -0.0). fstp to a
+    float32 rounds the register value once more (float32_nearest()). `raised` collects every exception condition
+    besides precision, as IEEE 754 and the x87 define them: an operand loaded from a subnormal float32 (denormal
+    operand), 1/0 (zero divide), 0/0 or the square root of a negative number (invalid operation), and a float32 store
+    whose value, rounded to 24 bits with an unbounded exponent, is above the largest float32 (overflow) or nonzero
+    below the smallest normal one (underflow, whether or not the stored value is exact). A zero divide, invalid
+    operation or overflow leaves no value (None); a store of None is None.
+    """
+
+    def __init__(self, precision):
+        if precision not in X87_PRECISIONS:
+            raise ValueError(f"{precision} is not an x87 precision control")
+        self.precision, self.raised = precision, set()
+
+    @staticmethod
+    def integer(value):
+        return value & 0xffffffff
+
+    @staticmethod
+    def constant(bits):
+        return bits
+
+    def load(self, bits):
+        if bits is None:
+            return (None, False)
+        if (bits >> FLOAT32_MANTISSA) & 0xff == 0 and bits & ((1 << FLOAT32_MANTISSA) - 1):
+            self.raised.add("denormal operand")
+        return (float32_exact(bits), bits == 0x80000000)
+
+    def store(self, value):
+        exact, negative_zero = value
+        if exact is None:
+            return None
+        if exact == 0:
+            return 0x80000000 if negative_zero else 0
+        rounded = abs(x87_round(exact, 24))
+        if rounded > FLOAT32_MAX:
+            self.raised.add("overflow")
+            return None
+        if rounded < FLOAT32_MIN_NORMAL:
+            self.raised.add("underflow")
+        return float32_nearest(exact)
+
+    def round(self, exact):
+        return (x87_round(exact, self.precision), False)
+
+    @staticmethod
+    def negative(value):
+        return value[0] < 0 or (value[0] == 0 and value[1])
+
+    @staticmethod
+    def one():
+        return (Fraction(1), False)
+
+    def add(self, a, b):
+        if a[0] is None or b[0] is None:
+            return (None, False)
+        exact = a[0] + b[0]
+        if exact == 0:
+            return (Fraction(0), a[0] == 0 and b[0] == 0 and a[1] and b[1])
+        return self.round(exact)
+
+    def subtract(self, a, b):
+        if b[0] is None:
+            return (None, False)
+        return self.add(a, (-b[0], not b[1] if b[0] == 0 else False))
+
+    def multiply(self, a, b):
+        if a[0] is None or b[0] is None:
+            return (None, False)
+        exact = a[0] * b[0]
+        if exact == 0:
+            return (Fraction(0), self.negative(a) != self.negative(b))
+        return self.round(exact)
+
+    def divide(self, a, b):
+        if a[0] is None or b[0] is None:
+            return (None, False)
+        if b[0] == 0:
+            self.raised.add("invalid operation" if a[0] == 0 else "zero divide")
+            return (None, False)
+        exact = a[0] / b[0]
+        if exact == 0:
+            return (Fraction(0), self.negative(a) != self.negative(b))
+        return self.round(exact)
+
+    def sqrt(self, a):
+        if a[0] is None:
+            return (None, False)
+        if a[0] < 0:
+            self.raised.add("invalid operation")
+            return (None, False)
+        return a if a[0] == 0 else (x87_sqrt(a[0], self.precision), False)
+
+    @staticmethod
+    def absolute(a):
+        return (None, False) if a[0] is None else (abs(a[0]), False)
+
+    def mark(self, bits):
+        """What an element store leaves: the dword and every condition raised before it."""
+        return (bits, frozenset(self.raised))
+
+
+class X87Names:
+    """The same operations on names: what run_body_aerofoil_arithmetic() computes, as an expression. A :POSITION
+    number is ("p", line, index), an integer dword ("int", value), the float constant ("half",) and 1.0 ("1",); fstp
+    wraps a computed value in ("f32", ...); the operands of + and * are sorted, since rounding is commutative."""
+
+    @staticmethod
+    def integer(value):
+        return ("int", value)
+
+    @staticmethod
+    def constant(bits):
+        return ("half",)
+
+    @staticmethod
+    def load(value):
+        return value
+
+    @staticmethod
+    def store(value):
+        return value if value[0] in ("p", "int", "half", "f32") else ("f32", value)
+
+    @staticmethod
+    def one():
+        return ("1",)
+
+    @staticmethod
+    def add(a, b):
+        return ("+", *sorted((a, b), key=repr))
+
+    @staticmethod
+    def subtract(a, b):
+        return ("-", a, b)
+
+    @staticmethod
+    def multiply(a, b):
+        return ("*", *sorted((a, b), key=repr))
+
+    @staticmethod
+    def divide(a, b):
+        return ("/", a, b)
+
+    @staticmethod
+    def sqrt(a):
+        return ("sqrt", a)
+
+    @staticmethod
+    def absolute(a):
+        return ("abs", a)
+
+    @staticmethod
+    def mark(value):
+        return value
+
+
+def x87_name_text(expression):
+    """An X87Names expression as infix text, for problem reports."""
+    kind = expression[0]
+    if kind == "p":
+        return f"p{expression[1]}.{'xyzw'[expression[2]]}"
+    if kind == "int":
+        return str(expression[1])
+    if kind in ("half", "1"):
+        return {"half": "0.5", "1": "1"}[kind]
+    if kind in ("f32", "sqrt", "abs"):
+        return f"{kind}({x87_name_text(expression[1])})"
+    return f"({x87_name_text(expression[1])} {kind} {x87_name_text(expression[2])})"
+
+
+AEROFOIL_MEMORY = re.compile(r"(?:dword ptr )?\[(?:(e[a-z]{2})(?: ([+-]) (0x[0-9a-f]+|\d+))?|0x([0-9a-f]+))\]\Z")
+AEROFOIL_X87_REGISTER = re.compile(r"st\(([0-7])\)\Z")
+
+
+def body_aerofoil_arithmetic_entry(lines, arithmetic=None, aerofoil=None):
+    """What the handler holds when it reaches BODY_AEROFOIL_ARITHMETIC's span, from BODY_AEROFOIL_ELEMENT and the
+    committed lines: ({"eax": (line, index)}, {stack slot: (line, index) or "record"}). EAX holds the :POSITION number
+    whose reload comes before the span and whose store comes in it; each number reloaded inside the span is in the
+    stack slot its spill (fstp) wrote; the record is at BODY_RECORD_SLOT. Raises ValueError if a spill is not an fstp
+    to a stack slot."""
+    arithmetic = BODY_AEROFOIL_ARITHMETIC if arithmetic is None else arithmetic
+    start = arithmetic["span"][0]
+    text = dict(lines)
+    registers, slots = {}, {BODY_RECORD_SLOT: "record"}
+    for store in body_aerofoil_stores(aerofoil).values():
+        if store["reader"] != "float":
+            continue
+        number = (store["position"] + 1, store["index"])
+        if va_int(store["reload"]) < start <= va_int(store["site"]):
+            registers["eax"] = number
+        elif va_int(store["reload"]) >= start:
+            spill = re.fullmatch(r"fstp dword ptr \[ebp - (0x[0-9a-f]+)\]", text.get(va_int(store["spill"]), ""))
+            if not spill:
+                raise ValueError(f"the spill at {store['spill']} is not an fstp to a stack slot")
+            slots[-int(spill[1], 16)] = number
+    return registers, slots
+
+
+def run_body_aerofoil_arithmetic(lines, exports, domain, positions, arithmetic=None, aerofoil=None, helpers=None,
+                                 constant=None, limit=10_000):
+    """Execute the committed AEROFOIL handler range (BODY_AEROFOIL_ARITHMETIC's span of lines, load_body_database.asm's
+    asm_lines()) and the helpers it calls (exports: their asm_lines() by BODY_AEROFOIL_HELPERS name) on one element,
+    in `domain` (X87Arithmetic or X87Names); return (stores, problems).
+
+    positions maps (line 1-4, index 0-2) to each :POSITION number as the domain loads it (float32 bits, or a name);
+    the element holds them, and the 0 after each line, at the offsets BODY_AEROFOIL_ELEMENT gives. The entry registers
+    and stack slots are body_aerofoil_arithmetic_entry()'s. A small machine for exactly the instructions the range
+    uses: pointers into the element, the handler's frame and the machine stack, push, pop, mov, lea, xor, sub esp,
+    call and ret into the helpers, and the x87 stack (fld, fld1, fstp, fadd, fsub, fmul with a float32 operand, the
+    register forms of fmul, faddp, fsubp, fmulp and fdivrp, fxch, fabs, fsqrt) with the domain's arithmetic.
+
+    `stores` gives {element offset: domain.mark(dword)} for every element dword written in the range (the last
+    write). `problems` lists every access the maps do not allow, and the run stops at any instruction it cannot
+    execute: an element write that is not a BODY_AEROFOIL_ELEMENT store or derived site, an element offset read before
+    it is written, a stack slot outside BODY_AEROFOIL_ARITHMETIC's `slots` and the entry's, or one read before any
+    write, a data read other than the float constant, any other memory, an x87 stack over 8 registers or popped empty,
+    a call to anything but a helper entry, and an x87 stack or machine stack not back where it started at the span's
+    end.
+    """
+    arithmetic = BODY_AEROFOIL_ARITHMETIC if arithmetic is None else arithmetic
+    aerofoil = BODY_AEROFOIL_ELEMENT if aerofoil is None else aerofoil
+    helpers = BODY_AEROFOIL_HELPERS if helpers is None else helpers
+    constant = BODY_AEROFOIL_FLOAT_CONSTANT if constant is None else constant
+    start, end = arithmetic["span"]
+    text, following = {}, {}
+    for routine in (lines, *(exports[name] for name in arithmetic["helpers"])):
+        text.update(routine)
+        following.update({va: routine[index + 1][0] for index, (va, _) in enumerate(routine[:-1])})
+    entries = {helpers[name]["span"][0] for name in arithmetic["helpers"]}
+    stores_map = body_aerofoil_stores(aerofoil)
+    allowed = {(va_int(store["site"]), int(offset, 16)) for offset, store in stores_map.items()}
+    allowed |= {(va_int(va), int(offset, 16)) for offset, derived in aerofoil["derived"].items()
+                for va in derived["sites"]}
+    problems, stores, fpu = [], {}, []
+    try:
+        registers, entry_slots = body_aerofoil_arithmetic_entry(lines, arithmetic, aerofoil)
+    except ValueError as error:
+        return stores, [f"the AEROFOIL arithmetic's entry is not established: {error}"]
+
+    def number(item):
+        return ("data", positions[item]) if isinstance(item, tuple) else ("ptr", "record", 0)
+
+    memory = {}
+    for offset, store in stores_map.items():
+        if store["reader"] == "float":
+            memory[("element", int(offset, 16))] = ("data", positions[(store["position"] + 1, store["index"])])
+        elif store["reader"] == "constant":
+            memory[("element", int(offset, 16))] = ("data", domain.integer(store["value"]))
+    memory.update({("frame", slot): number(item) for slot, item in entry_slots.items()})
+    regs = {"ecx": ("ptr", "element", 0), "ebp": ("ptr", "frame", 0), "esp": ("ptr", "stack", 0),
+            **{register: number(item) for register, item in registers.items()}}
+    slots = set(arithmetic["slots"].values()) | set(entry_slots)
+    data = va_int(constant["va"])
+
+    class Stop(Exception):
+        pass
+
+    def fail(va, message):
+        problems.append(f"the AEROFOIL arithmetic {message} at 0x{va:08x} ({text[va]})")
+        raise Stop
+
+    def register(va, name):
+        if name not in regs:
+            fail(va, f"uses {name.upper()}, which holds nothing it set")
+        return regs[name]
+
+    def address(va, operand):
+        match = AEROFOIL_MEMORY.fullmatch(operand)
+        if not match:
+            fail(va, f"has the operand {operand!r}, which is not memory")
+        if match[4]:
+            return ("data", int(match[4], 16))
+        held = register(va, match[1])
+        if held[0] != "ptr":
+            fail(va, f"addresses memory through {match[1].upper()}, which holds no pointer")
+        disp = int(match[3], 0) * (-1 if match[2] == "-" else 1) if match[3] else 0
+        return (held[1], held[2] + disp)
+
+    def check_slot(va, where, action):
+        if where[0] in ("stack", "record") or (where[0] == "data" and action == "writes"):
+            fail(va, f"{action} {where[0]} memory")
+        if where[0] == "frame" and where[1] not in slots:
+            fail(va, f"{action} the stack slot EBP - 0x{-where[1]:x}, which the map does not name")
+
+    def read(va, operand):
+        where = address(va, operand)
+        check_slot(va, where, "reads")
+        if where[0] == "data":
+            if where[1] != data:
+                fail(va, f"reads 0x{where[1]:08x}, which is not the float constant")
+            return ("data", domain.constant(int.from_bytes(bytes.fromhex(constant["bytes"]), "little")))
+        if where not in memory:
+            fail(va, f"reads {'element + 0x%02x' % where[1] if where[0] == 'element' else 'EBP - 0x%x' % -where[1]} "
+                     "before any write")
+        return memory[where]
+
+    def write(va, operand, value):
+        where = address(va, operand)
+        check_slot(va, where, "writes")
+        if where[0] == "element":
+            if (va, where[1]) not in allowed:
+                fail(va, f"writes element + 0x{where[1]:02x}, which is not a mapped store")
+            stores[where[1]] = domain.mark(value[1])
+        memory[where] = value
+
+    def value(va, held):
+        if held[0] != "data":
+            fail(va, "uses a pointer as a number")
+        return held[1]
+
+    def x87(va, index):
+        if index >= len(fpu):
+            fail(va, f"reads ST({index}) of an x87 stack holding {len(fpu)}")
+        return fpu[index]
+
+    def push(va, item):
+        if len(fpu) == 8:
+            fail(va, "overflows the x87 stack")
+        fpu.insert(0, item)
+
+    def pop(va):
+        x87(va, 0)
+        return fpu.pop(0)
+
+    def stack(va, shift):
+        held = register(va, "esp")
+        regs["esp"] = ("ptr", "stack", held[2] + shift)
+        return held[2] + shift
+
+    binary = {"fadd": domain.add, "fsub": domain.subtract, "fmul": domain.multiply}
+    popping = {"faddp": lambda a, b: domain.add(a, b), "fsubp": lambda a, b: domain.subtract(a, b),
+               "fmulp": lambda a, b: domain.multiply(a, b), "fdivrp": lambda a, b: domain.divide(b, a)}
+    va = start
+    try:
+        for _ in range(limit):
+            if va == end:
+                break
+            if va not in text:
+                problems.append(f"the AEROFOIL arithmetic runs to 0x{va:08x}, which no export holds")
+                raise Stop
+            mnemonic, _, rest = text[va].partition(" ")
+            operands = rest.split(", ") if rest else []
+            st = [AEROFOIL_X87_REGISTER.fullmatch(operand) for operand in operands]
+            jump = following.get(va)
+            if mnemonic == "push" and len(operands) == 1:
+                memory[("stack", stack(va, -4))] = register(va, operands[0])
+            elif mnemonic == "pop" and len(operands) == 1:
+                held = memory.get(("stack", register(va, "esp")[2]))
+                if held is None:
+                    fail(va, "pops what nothing pushed")
+                regs[operands[0]] = held
+                stack(va, 4)
+            elif mnemonic == "ret" and not operands:
+                held = memory.get(("stack", register(va, "esp")[2]))
+                if not held or held[0] != "return":
+                    fail(va, "returns to something no call pushed")
+                stack(va, 4)
+                jump = held[1]
+            elif mnemonic == "call" and len(operands) == 1:
+                target = int(operands[0], 16)
+                if target not in entries:
+                    fail(va, "calls something other than a helper")
+                memory[("stack", stack(va, -4))] = ("return", jump)
+                jump = target
+            elif mnemonic == "lea" and len(operands) == 2 and operands[0] in REGISTERS:
+                regs[operands[0]] = ("ptr", *address(va, operands[1]))
+            elif mnemonic == "xor" and len(operands) == 2 and operands[0] == operands[1] in REGISTERS:
+                regs[operands[0]] = ("data", domain.integer(0))
+            elif mnemonic == "sub" and operands[:1] == ["esp"] and len(operands) == 2:
+                stack(va, -int(operands[1], 0))
+            elif mnemonic == "mov" and len(operands) == 2:
+                target, source = operands
+                if source in REGISTERS:
+                    held = register(va, source)
+                elif AEROFOIL_PLAIN_OPERAND.fullmatch(source):
+                    held = ("data", domain.integer(int(source, 0)))
+                else:
+                    held = read(va, source)
+                if target in REGISTERS:
+                    regs[target] = held
+                elif source in REGISTERS or AEROFOIL_PLAIN_OPERAND.fullmatch(source):
+                    write(va, target, held)
+                else:
+                    fail(va, "moves memory to memory")
+            elif mnemonic == "fld" and len(operands) == 1:
+                push(va, domain.load(value(va, read(va, operands[0]))))
+            elif mnemonic == "fld1" and not operands:
+                push(va, domain.one())
+            elif mnemonic == "fstp" and len(operands) == 1 and not st[0]:
+                write(va, operands[0], ("data", domain.store(pop(va))))
+            elif mnemonic in binary and len(operands) == 1 and not st[0]:
+                fpu[0] = binary[mnemonic](x87(va, 0), domain.load(value(va, read(va, operands[0]))))
+            elif mnemonic == "fmul" and len(operands) == 1 and st[0]:
+                fpu[0] = domain.multiply(x87(va, 0), x87(va, int(st[0][1])))
+            elif mnemonic == "fmul" and len(operands) == 2 and all(st) and st[1][1] == "0":
+                index = int(st[0][1])
+                fpu[index] = domain.multiply(x87(va, index), x87(va, 0))
+            elif mnemonic in popping and len(operands) == 1 and st[0] and st[0][1] != "0":
+                index = int(st[0][1])
+                fpu[index] = popping[mnemonic](x87(va, index), x87(va, 0))
+                pop(va)
+            elif mnemonic == "fxch" and len(operands) == 1 and st[0]:
+                index = int(st[0][1])
+                fpu[0], fpu[index] = x87(va, index), x87(va, 0)
+            elif mnemonic == "fabs" and not operands:
+                fpu[0] = domain.absolute(x87(va, 0))
+            elif mnemonic == "fsqrt" and not operands:
+                fpu[0] = domain.sqrt(x87(va, 0))
+            else:
+                fail(va, "has an instruction the machine does not execute")
+            if jump is None:
+                problems.append(f"the AEROFOIL arithmetic runs past its export after 0x{va:08x}")
+                raise Stop
+            va = jump
+        else:
+            problems.append(f"the AEROFOIL arithmetic does not reach 0x{end:08x} within {limit} instructions")
+            raise Stop
+        if fpu:
+            problems.append(f"the AEROFOIL arithmetic leaves {len(fpu)} values on the x87 stack")
+        if regs["esp"] != ("ptr", "stack", 0):
+            problems.append("the AEROFOIL arithmetic leaves the machine stack unbalanced")
+    except Stop:
+        pass
+    return stores, problems
+
+
+AEROFOIL_DERIVED_OFFSETS = (0x04, 0x08, 0x0C, 0x10, 0x14)
+
+
+def body_aerofoil_formulas(domain=None):
+    """What the planning read in BODY_AEROFOIL_ARITHMETIC's comment says the five derived dwords are, built with
+    X87Names (or another domain): {element offset: expression}."""
+    x = X87Names() if domain is None else domain
+
+    def p(line, index):
+        return ("p", line, index) if index < 3 else ("int", 0)
+
+    def difference(a, b):
+        return [x.store(x.subtract(x.load(p(a, i)), x.load(p(b, i)))) for i in range(4)]
+
+    def squares(w):
+        return x.add(x.add(x.multiply(w[0], w[0]), x.multiply(w[1], w[1])), x.multiply(w[2], w[2]))
+
+    def normalize(w):
+        scale = x.divide(x.one(), x.sqrt(squares(w)))
+        return [x.store(x.multiply(w[i], scale)) for i in range(3)]
+
+    u, v = normalize(difference(2, 1)), normalize(difference(4, 1))
+    derived = {0x08: x.store(x.subtract(x.multiply(u[1], v[2]), x.multiply(v[1], u[2]))),
+               0x0C: x.store(x.subtract(x.multiply(u[2], v[0]), x.multiply(v[2], u[0]))),
+               0x10: x.store(x.subtract(x.multiply(u[0], v[1]), x.multiply(v[0], u[1]))), 0x14: x.integer(0)}
+    lengths = []
+    for a, b in ((4, 1), (3, 2)):
+        w = difference(a, b)
+        lengths.append(x.store(x.sqrt(squares([x.integer(0), *w[1:]]))))
+    half = ("half",)
+    spreads = [x.store(x.multiply(x.add(x.absolute(x.subtract(p(2, i), p(1, i))),
+                                        x.absolute(x.subtract(p(3, i), p(4, i)))), half)) for i in range(2)]
+    stored = x.store(x.sqrt(x.add(x.multiply(spreads[0], spreads[0]), x.multiply(spreads[1], spreads[1]))))
+    derived[0x04] = x.store(x.multiply(x.multiply(x.add(lengths[0], lengths[1]), half), stored))
+    return derived
+
+
+def body_aerofoil_names():
+    """The :POSITION numbers as X87Names names, by (line, index), for run_body_aerofoil_arithmetic()."""
+    return {(line, index): ("p", line, index) for line in range(1, 5) for index in range(3)}
+
+
+def body_aerofoil_arithmetic_problems(lines, exports, evidence=None, arithmetic=None, aerofoil=None, helpers=None,
+                                      constant=None):
+    """List every way the committed AEROFOIL handler range (lines, load_body_database.asm's asm_lines()), the helpers
+    it calls (exports, load_body_aerofoil_exports()) and field-evidence.json disagree with BODY_AEROFOIL_ARITHMETIC.
+
+    Every committed instruction in the handler's span and in each helper's export must be a mapped step whose text is
+    what body_aerofoil_arithmetic_program() renders, or (in the handler) one of BODY_AEROFOIL_ELEMENT's :POSITION and
+    link sites, and every step must be there, so a changed offset or slot, a swapped operand, an extra or a dropped
+    instruction is refused. Every step must be byte-checked with as many bytes as the instruction runs to the next one,
+    and every byte-checked site in the spans must be mapped. Independently of the rendering, the committed
+    instructions are run on names (run_body_aerofoil_arithmetic() with X87Names), which follows the x87 stack, the
+    registers and every memory access and refuses what the maps do not allow; each derived offset must get the
+    expression body_aerofoil_formulas() gives it.
+    """
+    arithmetic = BODY_AEROFOIL_ARITHMETIC if arithmetic is None else arithmetic
+    helpers = BODY_AEROFOIL_HELPERS if helpers is None else helpers
+    evidence = load_field_evidence() if evidence is None else evidence
+    problems = []
+    try:
+        programs = body_aerofoil_arithmetic_program(arithmetic, aerofoil, helpers, constant)
+    except (KeyError, ValueError) as error:
+        return [f"BODY_AEROFOIL_ARITHMETIC does not render: {error}"]
+    start, end = arithmetic["span"]
+    elsewhere = {va for va in body_aerofoil_position_sites(aerofoil) if start <= va < end}
+    committed = {"body loader": ([(va, line) for va, line in lines if start <= va < end], end)}
+    for name in arithmetic["helpers"]:
+        committed[name] = (exports[name], helpers[name]["span"][1])
+    by_va = {site["va"]: site["bytes"] for site in evidence}
+    for routine, program in programs.items():
+        found, stop = committed[routine]
+        text = dict(found)
+        where = "the AEROFOIL handler" if routine == "body loader" else f"the {routine} helper"
+        for va, line in found:
+            if va in program:
+                if line != program[va]:
+                    problems.append(f"{where} has {line!r} at 0x{va:08x}, the map says {program[va]!r}")
+            elif routine != "body loader" or va not in elsewhere:
+                problems.append(f"{where} has 0x{va:08x} ({line}), which is not a mapped step")
+        for va in sorted(set(program) - set(text)):
+            problems.append(f"{where}'s mapped step 0x{va:08x} ({program[va]}) is not in the export")
+        for va in sorted(set(program) & elsewhere):
+            problems.append(f"{where}'s step 0x{va:08x} is one of BODY_AEROFOIL_ELEMENT's :POSITION or link sites")
+        order = [va for va, _ in found]
+        for index, va in enumerate(order):
+            if va not in program:
+                continue
+            size = (order[index + 1] if index + 1 < len(order) else stop) - va
+            if va not in by_va:
+                problems.append(f"{where}'s step 0x{va:08x} ({program[va]}) is not byte-checked")
+            elif len(by_va[va]) // 2 != size:
+                problems.append(f"{where}'s byte-checked step 0x{va:08x} has {len(by_va[va]) // 2} bytes, its "
+                                f"instruction {size}")
+        low, high = (start, end) if routine == "body loader" else helpers[routine]["span"]
+        for va in sorted(by_va):
+            if low <= va < high and va not in program and (routine != "body loader" or va not in elsewhere):
+                problems.append(f"byte-checked site 0x{va:08x} in {where} is not a BODY_AEROFOIL_ARITHMETIC step")
+    stores, run = run_body_aerofoil_arithmetic(lines, exports, X87Names(), body_aerofoil_names(), arithmetic,
+                                               aerofoil, helpers, constant)
+    problems += run
+    if not run:
+        expected = body_aerofoil_formulas()
+        for offset in AEROFOIL_DERIVED_OFFSETS:
+            if stores.get(offset) != expected[offset]:
+                found = stores.get(offset)
+                problems.append(f"the AEROFOIL arithmetic leaves {x87_name_text(found) if found else 'nothing'} at "
+                                f"element + 0x{offset:02x}, the planning read says {x87_name_text(expected[offset])}")
+    return problems
+
+
+def run_body_aerofoil(lines, exports, positions, precision):
+    """The committed AEROFOIL arithmetic run in X87Arithmetic at `precision` on one element's :POSITION numbers
+    (positions: four (first, second, third) float32 bit triples): {derived offset: (bits or None, conditions)}.
+    Raises ValueError for any problem run_body_aerofoil_arithmetic() reports."""
+    numbers = {(line + 1, index): bits for line, triple in enumerate(positions) for index, bits in enumerate(triple)}
+    stores, problems = run_body_aerofoil_arithmetic(lines, exports, X87Arithmetic(precision), numbers)
+    if problems:
+        raise ValueError("; ".join(problems))
+    return {offset: stores.get(offset) for offset in AEROFOIL_DERIVED_OFFSETS}
+
+
+def derive_body_aerofoil(positions, precision):
+    """What the AEROFOIL handler and its helpers store at element + 0x04, + 0x08, + 0x0c, + 0x10 and + 0x14 for one
+    element's :POSITION numbers (positions: four (first, second, third) float32 bit triples, each line's fourth dword
+    the stored 0), at x87 precision control `precision`: {offset: (float32 bits or None, conditions)}.
+
+    Computed from the planning read, not by running instructions: u = p2 - p1 and v = p4 - p1, each component
+    rounded to float32; each normalized as w * (1 / sqrt((x*x + y*y) + z*z)), rounded to float32; + 0x08, + 0x0c and
+    + 0x10 the float32 of u.y*v.z - v.y*u.z, u.z*v.x - v.z*u.x and u.x*v.y - v.x*u.y, and + 0x14 the integer 0;
+    length1 and length2 the float32 lengths of p4 - p1 and p3 - p2 with their first component replaced by 0;
+    spread_first = float32((|p2.x - p1.x| + |p3.x - p4.x|) * 0.5) and spread_second the same of the second
+    components; + 0x04 = float32(float32(sqrt(spread_first^2 + spread_second^2)) * ((length1 + length2) * 0.5)). Each
+    register result is rounded to `precision` bits (X87Arithmetic, which this shares with run_body_aerofoil()). The
+    conditions of each offset are those raised by every operation the handler performs before that store, the
+    discarded first components of the length vectors included: whether any of them traps depends on the exception
+    masks, so a value with conditions is not established.
+    """
+    x = X87Arithmetic(precision)
+    p = [[*triple, 0] for triple in positions]
+
+    def difference(a, b):
+        return [x.store(x.subtract(x.load(p[a - 1][i]), x.load(p[b - 1][i]))) for i in range(4)]
+
+    def squares(w):
+        return x.add(x.add(x.multiply(x.load(w[0]), x.load(w[0])), x.multiply(x.load(w[1]), x.load(w[1]))),
+                     x.multiply(x.load(w[2]), x.load(w[2])))
+
+    def normalize(w):
+        scale = x.divide(x.one(), x.sqrt(squares(w)))
+        return [x.store(x.multiply(x.load(w[i]), scale)) for i in range(3)]
+
+    def cross(a, b, c, d):
+        return x.subtract(x.multiply(x.load(a), x.load(b)), x.multiply(x.load(c), x.load(d)))
+
+    u = normalize(difference(2, 1))
+    v = normalize(difference(4, 1))
+    derived = {0x08: x.mark(x.store(cross(u[1], v[2], v[1], u[2])))}
+    derived[0x0C] = x.mark(x.store(cross(u[2], v[0], v[2], u[0])))
+    last = cross(u[0], v[1], v[0], u[1])
+    derived[0x14] = x.mark(0)
+    derived[0x10] = x.mark(x.store(last))
+    lengths = []
+    for a, b in ((4, 1), (3, 2)):
+        w = difference(a, b)
+        lengths.append(x.store(x.sqrt(squares([0, *w[1:]]))))
+    half = x.load(int.from_bytes(bytes.fromhex(BODY_AEROFOIL_FLOAT_CONSTANT["bytes"]), "little"))
+    spreads = []
+    for i in range(2):
+        first = x.absolute(x.subtract(x.load(p[1][i]), x.load(p[0][i])))
+        second = x.absolute(x.subtract(x.load(p[2][i]), x.load(p[3][i])))
+        spreads.append(x.store(x.multiply(x.add(first, second), half)))
+    stored = x.store(x.sqrt(x.add(x.multiply(x.load(spreads[0]), x.load(spreads[0])),
+                                  x.multiply(x.load(spreads[1]), x.load(spreads[1])))))
+    mean = x.multiply(x.add(x.load(lengths[0]), x.load(lengths[1])), half)
+    derived[0x04] = x.mark(x.store(x.multiply(mean, x.load(stored))))
+    return derived
+
+
+AEROFOIL_NOT_ESTABLISHED = "not established"
+
+
+def body_aerofoil_positions(block, exact=False):
+    """An AEROFOIL block's four :POSITION lines as the float32 bits the loader stores: from each value through
+    struct, or with exact=True from the written decimal with float32_nearest() (a written -0 keeps its sign)."""
+    lines = block["declarations"][1:]
+    if not exact:
+        return [tuple(float32_bits(number) for number in line["values"]) for line in lines]
+    return [tuple(0x80000000 if token.lstrip().startswith("-") and Fraction(token) == 0
+                  else float32_nearest(Fraction(token)) for token in line["written"]) for line in lines]
+
+
+def body_aerofoil_derived(positions, precisions=X87_PRECISIONS):
+    """{offset ("0x04" ... "0x14"): what bodies.json gives for it} from derive_body_aerofoil() at each precision.
+
+    When no condition is raised at any precision and the float32 is the same at all of them: `value`, `bits` and
+    `same_at_precisions`. When the values differ by precision: `by_precision`, each precision's `value` and `bits`, with no
+    claim about which precision the game uses. When a condition is raised (`raised`, by precision): `status` "not
+    established" and `reason`, since whether it traps depends on the exception masks at load time. + 0x14 gives
+    `stored` 0 when nothing before it raises a condition.
+    """
+    results = {precision: derive_body_aerofoil(positions, precision) for precision in precisions}
+    entries = {}
+    for offset in AEROFOIL_DERIVED_OFFSETS:
+        per = {precision: results[precision][offset] for precision in precisions}
+        raised = {str(precision): sorted(conditions) for precision, (_, conditions) in per.items() if conditions}
+        if raised:
+            names = sorted({condition for conditions in raised.values() for condition in conditions})
+            entry = {"status": AEROFOIL_NOT_ESTABLISHED, "raised": raised,
+                     "reason": f"the x87 raises {' and '.join(names)} before this store; whether it traps depends on "
+                               "the exception masks at load time, which are not established"}
+        elif offset == 0x14:
+            entry = {"stored": 0}
+        elif len({bits for bits, _ in per.values()}) == 1:
+            bits = next(iter(per.values()))[0]
+            entry = {"value": float32_value(bits), "bits": f"0x{bits:08x}", "same_at_precisions": list(precisions)}
+        else:
+            entry = {"by_precision": {str(precision): {"value": float32_value(bits), "bits": f"0x{bits:08x}"}
+                                      for precision, (bits, _) in per.items()}}
+        entries[f"0x{offset:02x}"] = entry
+    return entries
+
+
+def check_body_aerofoil_derived(records, resolved, lines=None, exports=None, precisions=X87_PRECISIONS):
+    """Run the committed AEROFOIL arithmetic (run_body_aerofoil()) on the written decimals of every own AEROFOIL block
+    at each x87 precision and require what resolve_body_aerofoils() gave for its derived offsets; require every
+    loader_order entry's `derived` to be its source block's. Return the number of own and of copied elements checked.
+    """
+    lines = load_body_loader_lines() if lines is None else lines
+    exports = load_body_aerofoil_exports() if exports is None else exports
+    own = {}
+    for record in records:
+        entry = resolved[record["type"]]
+        for block, element in zip(record["aerofoils"], entry["elements"], strict=True):
+            derived = {store["offset"]: store for store in element["stores"]
+                       if int(store["offset"], 16) in AEROFOIL_DERIVED_OFFSETS}
+            positions = body_aerofoil_positions(block, exact=True)
+            runs = {precision: run_body_aerofoil(lines, exports, positions, precision) for precision in precisions}
+            for offset, store in derived.items():
+                label = f"Body AEROFOIL + {offset} of {record['type']} line {block['line']}"
+                for precision, run in runs.items():
+                    bits, conditions = run[int(offset, 16)]
+                    if store.get("status") == AEROFOIL_NOT_ESTABLISHED:
+                        require(sorted(conditions) == store["raised"].get(str(precision), []),
+                                f"{label}: the routine run at {precision} bits raises {sorted(conditions)}")
+                        continue
+                    want = store["stored"] if "stored" in store else \
+                        store["by_precision"][str(precision)]["bits"] if "by_precision" in store else store["bits"]
+                    require(not conditions and (bits == want if isinstance(want, int) else f"0x{bits:08x}" == want),
+                            f"{label} disagrees with the routine run at {precision} bits: {bits!r} {sorted(conditions)}")
+            own[(record["type"], block["line"])] = [{key: value for key, value in store.items()
+                                                     if key not in ("field", "sites", "routine")}
+                                                    for store in derived.values()]
+    copied = 0
+    for name, entry in resolved.items():
+        for element in entry["loader_order"]:
+            require(element.get("derived") == own[(element["record"], element["line"])],
+                    f"Body AEROFOIL list entry of {name} from {element['record']} line {element['line']} does not "
+                    "carry its source block's derived values")
+            copied += element["record"] != name
+    return len(own), copied
 
 
 # Conditional jumps by their condition nibble (7x rel8, 0f 8x rel32): the signed compares the dispatch trees use.
@@ -6817,6 +7832,16 @@ def verify_text_databases(game_dir, known_tags, evidence=None, tag_ids=None, hea
     require(not problems, "Body loader disagrees with the AEROFOIL element map: " + "; ".join(problems))
     problems = body_aerofoil_layout_problems(load_layout_header() if header is None else header)
     require(not problems, "Body AEROFOIL element disagrees with recovered/fr3_database_layouts.h: " + "; ".join(problems))
+    loader = load_body_loader_lines() if body_loader is None else body_loader
+    problems = body_aerofoil_arithmetic_problems(loader, exports["aerofoil"], evidence)
+    require(not problems, "The AEROFOIL arithmetic disagrees with BODY_AEROFOIL_ARITHMETIC: " + "; ".join(problems))
+    aerofoil_derived = check_body_aerofoil_derived(bodies, aerofoil_lists, loader, exports["aerofoil"])
+    require(aerofoil_derived == BODY_DEMO_AEROFOIL_DERIVED, f"Body AEROFOIL derived element counts mismatch: "
+            f"{aerofoil_derived}")
+    degenerate = sorted({(element["record"], element["line"]) for entry in aerofoil_lists.values()
+                         for element in entry["loader_order"] for derived in element["derived"]
+                         if "status" in derived})
+    require(not degenerate, f"Body AEROFOIL blocks whose derived values are not established: {degenerate}")
     return {"engine_records": len(engines), "gearbox_records": len(gearboxes), "torque_arrays": len(torque),
             "engine_mapped_tags": len(ENGINE_FIELD_STORES), "gearbox_mapped_tags": len(GEARBOX_FIELD_STORES),
             "torque_rows": [min(len(f["rows"]) for f in torque), max(len(f["rows"]) for f in torque)],
@@ -6838,7 +7863,8 @@ def verify_text_databases(game_dir, known_tags, evidence=None, tag_ids=None, hea
             "body_inherit_warnings": warnings, "body_overwritten": early,
             "body_list_lines": list_counts, "body_list_tags": sorted(BODY_LIST_ELEMENTS),
             "body_mass_words": dict(sorted(kinds.items())), "body_aerofoil_words": dict(sorted(aerofoil_words.items())),
-            "body_aerofoil_provenance": dict(sorted(provenance.items())), "body_derived_dimensions": len(derived)}
+            "body_aerofoil_provenance": dict(sorted(provenance.items())), "body_derived_dimensions": len(derived),
+            "body_aerofoil_derived": {"own": aerofoil_derived[0], "copied": aerofoil_derived[1]}}
 
 
 def write_databases(game_dir, output, known_tags, stems=tuple(DATABASES), bases=None):

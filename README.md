@@ -242,8 +242,10 @@ at `0x00593138`, and `mass_sum`, the record's `+0x44` float32 total of its own
 So is the `AEROFOIL` element (`Fr3BodyAerofoil`): `lists` gives each body's
 aerofoil list with each block's word index in the 14-entry table at
 `0x00593158`, its numbers and the offsets they are stored at, in file and loader
-order, and, for the 50 inheriting bodies, the elements `INHERIT_TYPE`'s copy
-links, each with the path it was copied along
+order, the float32 the handler's byte-checked arithmetic stores at each
+element's `+0x04` to `+0x14` (per x87 precision where they differ), and, for the
+50 inheriting bodies, the elements `INHERIT_TYPE`'s copy links, each with the
+path it was copied along
 ([details](docs/analysis.md#new-finding-body-aerofoils)). The routine
 `0x005206f0`, which the loader calls for a `DIMENSIONS` declared as `0, 0, 0`,
 is byte-checked instruction by instruction, and each of the 15 such bodies'
