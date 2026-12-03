@@ -28,7 +28,7 @@ PE = REPO_ROOT / "analysis/pe-metadata.json"
 CARS = """// Cars for the car page
 :CAR_TYPE BASE
 :CAR_SETUP_TYPE BASE
-:CAR_BODY_TYPE 46_CONVERTIBLE
+:CAR_BODY_TYPE ROADSTER_BODY
 :CAR_ENGINE_TYPE BASE
 :CAR_GEARBOX_TYPE ROAD
 :CAR_FRONT_TYRE_TYPE ROOT
@@ -46,6 +46,7 @@ CARS = """// Cars for the car page
 :CAR_FRONT_TYRE_TYPE CHILD
 :CAR_BACK_TYRE_TYPE CHILD
 :CAR_BRAKE_TYPE track
+:CAR_BODY_TYPE COUPE_BODY
 :END
 """
 BACK_TYRE_STORE = 0x005210AC
@@ -97,7 +98,8 @@ class CarPageTestCase(unittest.TestCase):
             self.parse(evidence)
         evidence_path = self.root / "field-evidence.json"
         evidence_path.write_text(json.dumps(evidence), encoding="utf-8")
-        count = car_page.build(*(self.work / f"{stem}.json" for stem in ("cars", "engines", "gearboxes", "tyres", "brakes")),
+        count = car_page.build(*(self.work / f"{stem}.json"
+                                 for stem in ("cars", "engines", "gearboxes", "tyres", "brakes", "bodies")),
                                self.game, PE, self.output, revision="0123abcd", evidence_path=evidence_path, **kwargs)
         self.assertEqual(count, 2)
         return self.output.read_text(encoding="utf-8")
@@ -192,7 +194,7 @@ class PageTests(CarPageTestCase):
             data["references"]["RALLY_CAR"]["CAR_BRAKE_TYPE"]["target"] = "ROAD"
         self.edit_cars_json(retarget)
         self.output.unlink()
-        with self.assertRaisesRegex(ValueError, "cars.json references differ .* brake databases .* for: RALLY_CAR "):
+        with self.assertRaisesRegex(ValueError, "cars.json references differ .* brake and body databases .* for: RALLY_CAR "):
             self.build(parse=False)
         self.assertFalse(self.output.exists())
 
@@ -210,11 +212,33 @@ class PageTests(CarPageTestCase):
             self.build()
         self.assertFalse(self.output.exists())
 
+    def test_body_references_are_checked_against_bodies_json_but_not_shown(self):
+        page = self.build()
+        # Each car's body is a declared name on the page, as before; no body link, row or lookup is shown.
+        self.assertNotIn("bodies.html", page)
+        self.assertNotIn("car-store-CAR_BODY_TYPE", page)
+        self.assertNotIn("car-lookup-bodies", page)
+        # cars.json's body references are still checked against bodies.json.
+        self.write_cars(CARS.replace(":CAR_BODY_TYPE COUPE_BODY", ":CAR_BODY_TYPE NOPE"))
+        with self.assertRaisesRegex(ValueError, "car 'RALLY_CAR' :CAR_BODY_TYPE 'NOPE' matches no bodies record"):
+            self.build()
+        self.write_cars(CARS)
+        self.parse()
+        bodies = json.loads((self.work / "bodies.json").read_text())
+        bodies["records"][1]["type"] = "ROADSTER_BODY"
+        (self.work / "bodies.json").write_text(json.dumps(bodies))
+        with self.assertRaisesRegex(ValueError, "bodies.json has duplicate record name 'ROADSTER_BODY'"):
+            self.build(parse=False)
+        del bodies["records"][1]["line"]
+        (self.work / "bodies.json").write_text(json.dumps(bodies))
+        with self.assertRaisesRegex(ValueError, r"bodies\.json\.records\[1\]"):
+            self.build(parse=False)
+
     def test_car_performance_lines_in_file_order_as_written_without_units(self):
         page = self.build()
         rows = re.findall(r'<tr id="car-BASE-line-(\d+)"><td>\d+</td><td><code>:([A-Z_]+)</code></td>'
                           r"<td><code>([^<]*)</code></td></tr>", section(page, "BASE"))
-        self.assertEqual(rows, [("3", "CAR_SETUP_TYPE", "BASE"), ("4", "CAR_BODY_TYPE", "46_CONVERTIBLE"),
+        self.assertEqual(rows, [("3", "CAR_SETUP_TYPE", "BASE"), ("4", "CAR_BODY_TYPE", "ROADSTER_BODY"),
                                 ("5", "CAR_ENGINE_TYPE", "BASE"), ("6", "CAR_GEARBOX_TYPE", "ROAD"),
                                 ("7", "CAR_FRONT_TYRE_TYPE", "ROOT"), ("8", "CAR_BACK_TYRE_TYPE", "MID"),
                                 ("9", "CAR_PERFORMANCE", "SPEED 0.20"), ("10", "CAR_APPROXIMATE_TOP_SPEED", "80"),
@@ -223,7 +247,7 @@ class PageTests(CarPageTestCase):
         self.assertIn("no units, menu meaning or physics are claimed", page)
         self.assertIn("no units or menu meaning are claimed", section(page, "BASE"))
         # The tags of databases nobody parses are not linked.
-        self.assertNotIn("46_CONVERTIBLE</a>", page)
+        self.assertNotIn("ROADSTER_BODY</a>", page)
 
     def test_refuses_cars_json_that_differs_from_cardata(self):
         self.parse()
@@ -356,7 +380,7 @@ class CommandTests(CarPageTestCase):
 
     def test_writes_the_page(self):
         self.parse()
-        args = [arg for stem in ("cars", "engines", "gearboxes", "tyres", "brakes")
+        args = [arg for stem in ("cars", "engines", "gearboxes", "tyres", "brakes", "bodies")
                 for arg in (f"--{stem}", str(self.work / f"{stem}.json"))]
         result = self.run_script(*args, "--game", str(self.game), "--output", str(self.output))
         self.assertEqual(result.returncode, 0, result.stderr)
