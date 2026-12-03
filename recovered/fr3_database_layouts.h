@@ -12,8 +12,14 @@
  * scripts/text_database.py). Every Fr3BodyMassElement and
  * Fr3BodyCollisionSphere field is byte-checked: the MASS and COLLISION_SPHERE
  * handlers zero the element, store each value and constant, and link it
- * through next_address (BODY_LIST_ELEMENTS). The AEROFOIL element at +0x24 is
- * not mapped yet. unmapped_* and padding_* bytes are not byte-checked. The
+ * through next_address (BODY_LIST_ELEMENTS). Every Fr3BodyAerofoil field is
+ * byte-checked: the AEROFOIL handler zeroes the element, stores the :TYPE
+ * word's table index and each :POSITION number and 0, copies two of those runs
+ * with movsd, writes derived_04 itself and derived_08..derived_14 through the
+ * helper 0x0042b950, and links the element at the record's +0x24; the
+ * INHERIT_TYPE copy writes every field of each element it copies
+ * (BODY_AEROFOIL_ELEMENT and BODY_AEROFOIL_COPY). What the derived fields hold
+ * is not computed. unmapped_* and padding_* bytes are not byte-checked. The
  * names are analyst labels; no units or meaning are claimed for any body
  * value.
  * Every Fr3BrakeRecord field from +0x14 on is byte-checked: the brake loader
@@ -72,6 +78,9 @@ typedef struct {
     float max_delta_fuel_flow;
 } Fr3EngineRecord;
 
+/* The address of an Fr3BodyAerofoil in the demo's 32-bit address space. */
+typedef uint32_t Fr3BodyAerofoilAddress;
+
 typedef struct {
     uint8_t generic_body_flag;
     char name[20];
@@ -80,7 +89,7 @@ typedef struct {
     uint8_t open_top;
     uint8_t padding_1d[3];
     uint32_t mass_list;
-    uint32_t aerofoil_list;
+    Fr3BodyAerofoilAddress aerofoil_list;
     uint32_t collision_sphere_list;
     uint32_t copied_only_2c;
     float bumper_height_first;
@@ -117,6 +126,40 @@ typedef struct {
     float fourth;
     uint32_t next_address;
 } Fr3BodyCollisionSphere;
+
+typedef struct {
+    uint32_t kind_index;
+    float derived_04;
+    float derived_08;
+    float derived_0c;
+    float derived_10;
+    uint32_t derived_14;
+    float position1_copy_first;
+    float position1_copy_second;
+    float position1_copy_third;
+    uint32_t position1_copy_cleared;
+    float position2_copy_first;
+    float position2_copy_second;
+    float position2_copy_third;
+    uint32_t position2_copy_cleared;
+    float position1_first;
+    float position1_second;
+    float position1_third;
+    uint32_t position1_cleared;
+    float position2_first;
+    float position2_second;
+    float position2_third;
+    uint32_t position2_cleared;
+    float position3_first;
+    float position3_second;
+    float position3_third;
+    uint32_t position3_cleared;
+    float position4_first;
+    float position4_second;
+    float position4_third;
+    uint32_t position4_cleared;
+    Fr3BodyAerofoilAddress next_address;
+} Fr3BodyAerofoil;
 
 typedef struct {
     char name[20];
@@ -243,6 +286,38 @@ _Static_assert(offsetof(Fr3BodyCollisionSphere, third) == 0x08, "COLLISION_SPHER
 _Static_assert(offsetof(Fr3BodyCollisionSphere, cleared_0c) == 0x0c, "COLLISION_SPHERE stores 0 here");
 _Static_assert(offsetof(Fr3BodyCollisionSphere, fourth) == 0x10, "COLLISION_SPHERE fourth number");
 _Static_assert(offsetof(Fr3BodyCollisionSphere, next_address) == 0x14, "Next element of the COLLISION_SPHERE list");
+_Static_assert(sizeof(Fr3BodyAerofoil) == 0x7c, "AEROFOIL element size");
+_Static_assert(offsetof(Fr3BodyAerofoil, kind_index) == 0x00, "AEROFOIL :TYPE word's table index");
+_Static_assert(offsetof(Fr3BodyAerofoil, derived_04) == 0x04, "Written twice by the handler, not computed");
+_Static_assert(offsetof(Fr3BodyAerofoil, derived_08) == 0x08, "Written by 0x0042b950, not computed");
+_Static_assert(offsetof(Fr3BodyAerofoil, derived_0c) == 0x0c, "Written by 0x0042b950, not computed");
+_Static_assert(offsetof(Fr3BodyAerofoil, derived_10) == 0x10, "Written by 0x0042b950, not computed");
+_Static_assert(offsetof(Fr3BodyAerofoil, derived_14) == 0x14, "0, stored by 0x0042b950");
+_Static_assert(offsetof(Fr3BodyAerofoil, position1_copy_first) == 0x18, "movsd copy of the first :POSITION run");
+_Static_assert(offsetof(Fr3BodyAerofoil, position1_copy_second) == 0x1c, "movsd copy of the first :POSITION run");
+_Static_assert(offsetof(Fr3BodyAerofoil, position1_copy_third) == 0x20, "movsd copy of the first :POSITION run");
+_Static_assert(offsetof(Fr3BodyAerofoil, position1_copy_cleared) == 0x24, "movsd copy of a 0");
+_Static_assert(offsetof(Fr3BodyAerofoil, position2_copy_first) == 0x28, "movsd copy of the second :POSITION run");
+_Static_assert(offsetof(Fr3BodyAerofoil, position2_copy_second) == 0x2c, "movsd copy of the second :POSITION run");
+_Static_assert(offsetof(Fr3BodyAerofoil, position2_copy_third) == 0x30, "movsd copy of the second :POSITION run");
+_Static_assert(offsetof(Fr3BodyAerofoil, position2_copy_cleared) == 0x34, "movsd copy of a 0");
+_Static_assert(offsetof(Fr3BodyAerofoil, position1_first) == 0x38, "AEROFOIL :POSITION 1 first number");
+_Static_assert(offsetof(Fr3BodyAerofoil, position1_second) == 0x3c, "AEROFOIL :POSITION 1 second number");
+_Static_assert(offsetof(Fr3BodyAerofoil, position1_third) == 0x40, "AEROFOIL :POSITION 1 third number");
+_Static_assert(offsetof(Fr3BodyAerofoil, position1_cleared) == 0x44, "AEROFOIL stores 0 here");
+_Static_assert(offsetof(Fr3BodyAerofoil, position2_first) == 0x48, "AEROFOIL :POSITION 2 first number");
+_Static_assert(offsetof(Fr3BodyAerofoil, position2_second) == 0x4c, "AEROFOIL :POSITION 2 second number");
+_Static_assert(offsetof(Fr3BodyAerofoil, position2_third) == 0x50, "AEROFOIL :POSITION 2 third number");
+_Static_assert(offsetof(Fr3BodyAerofoil, position2_cleared) == 0x54, "AEROFOIL stores 0 here");
+_Static_assert(offsetof(Fr3BodyAerofoil, position3_first) == 0x58, "AEROFOIL :POSITION 3 first number");
+_Static_assert(offsetof(Fr3BodyAerofoil, position3_second) == 0x5c, "AEROFOIL :POSITION 3 second number");
+_Static_assert(offsetof(Fr3BodyAerofoil, position3_third) == 0x60, "AEROFOIL :POSITION 3 third number");
+_Static_assert(offsetof(Fr3BodyAerofoil, position3_cleared) == 0x64, "AEROFOIL stores 0 here");
+_Static_assert(offsetof(Fr3BodyAerofoil, position4_first) == 0x68, "AEROFOIL :POSITION 4 first number");
+_Static_assert(offsetof(Fr3BodyAerofoil, position4_second) == 0x6c, "AEROFOIL :POSITION 4 second number");
+_Static_assert(offsetof(Fr3BodyAerofoil, position4_third) == 0x70, "AEROFOIL :POSITION 4 third number");
+_Static_assert(offsetof(Fr3BodyAerofoil, position4_cleared) == 0x74, "AEROFOIL stores 0 here");
+_Static_assert(offsetof(Fr3BodyAerofoil, next_address) == 0x78, "Previous head of the record's AEROFOIL list");
 _Static_assert(sizeof(Fr3BrakeRecord) == 0x34, "Brake record size");
 _Static_assert(offsetof(Fr3BrakeRecord, brake_speed) == 0x14, "BRAKE_SPEED");
 _Static_assert(offsetof(Fr3BrakeRecord, copied_only_18) == 0x18, "Copied, stored by no tag");
