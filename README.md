@@ -216,10 +216,10 @@ basis ([details](docs/analysis.md#engine-inheritance)). The meaning of the sound
 table's first fifteen words is unknown.
 `cars.json` lists the 55 cars, keeping each repeated `:CAR_PERFORMANCE` and
 `:VALID_LIVERY` line. Under `references` it gives the engine, gearbox, front
-tyre, back tyre and brake record each car names. The car loader resolves all five
-through lookups whose dispatch, name compare and stores are byte-checked
+tyre, back tyre, brake and body record each car names. The car loader resolves
+all six through lookups whose dispatch, name compare and stores are byte-checked
 ([details](docs/analysis.md#new-finding-car-references)); the pages do not show
-the brake links yet.
+the body links yet.
 `brakes.json` lists the 12 brakes with each declaration as written. Each brake
 tag's dispatch compare, float reads and stores, and the `INHERIT_TYPE` copy at
 `0x005209d0`, are byte-checked and mapped to `Fr3BrakeRecord`; the parser
@@ -452,7 +452,7 @@ python3 scripts/verify_findings.py . --level instructions
 | Level | Needs | Proves |
 | --- | --- | --- |
 | `data` | `inputs/` from `acquire_demo.py` | The archive's SHA-256 and the mirror's MD5, the `fr3.exe` identity, every file in `analysis/demo-file-manifest.json`, the tag registry in `analysis/tags.json`, every compressed resource in `analysis/unpacked-manifest.json`, every PCG index and its two trailing-byte exceptions, the engine, gearbox, tyre, car, brake and body text-database checks and the tyre table dimensions |
-| `instructions` | `inputs/fr3.exe` | The PE build metadata and import counts, all 1,446 `field-evidence.json` sites (1,405 instructions, 41 data) byte-checked against `fr3.exe`, and `analysis/selected/` matching, byte for byte, a fresh `extract_selected.py` export written to a temporary directory |
+| `instructions` | `inputs/fr3.exe` | The PE build metadata and import counts, all 1,612 `field-evidence.json` sites (1,570 instructions, 42 data) byte-checked against `fr3.exe`, and `analysis/selected/` matching, byte for byte, a fresh `extract_selected.py` export written to a temporary directory |
 | `full` (default) | both of the above, plus the Ghidra outputs from `scripts/run_analysis.py` and `gcc` | Everything above, plus the Ghidra baseline and C export counts, the 25 annotated exports, the fresh snapshot import and the C layout assertions; only this level rewrites `analysis/verification.json` |
 
 `data` and `instructions` never write to the checkout. A level whose inputs are

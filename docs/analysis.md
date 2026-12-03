@@ -493,7 +493,8 @@ registry ID reaches the default branch.
 ## New finding: car references
 
 The demo's `DATA/ASCII/CARS/CARDATA.DAT` holds 55 `:CAR_TYPE` records. Each
-names an engine, a gearbox, a front and back tyre and a brake. `parse_cars()` in
+names an engine, a gearbox, a front and back tyre, a brake and a body.
+`parse_cars()` in
 [the parser](../scripts/text_database.py) reads it with the same rules as the
 other databases, with these differences:
 
@@ -509,7 +510,7 @@ other databases, with these differences:
 the source SHA-256. Its `references` give, for each car and reference tag, the
 name as written and its line, the record it resolves to and the line that
 declares it, the lookup and record offset below, and the basis. The engine,
-gearbox, tyre and brake outputs are unchanged.
+gearbox, tyre, brake and body outputs are unchanged.
 
 [The car loader](../analysis/selected/load_car_database.asm) at `0x00520a60`
 opens `"cars\cardata"` (`0x00520a9c`, data at `0x00581884`). It creates its
@@ -538,30 +539,39 @@ The tag ID each path admits is derived from those bytes, not taken from a lead:
 | `CAR_GEARBOX_TYPE` | `0x44` | `cmp 0x44` (`0x00520f04`), `jge` taken (`0x00520f07`), `jg` not taken (`0x00520f56`) | `0x00520f58`–`0x00520f62` | `0x005234b0` (`0x00520f6a`) | `+0x1ac` | `0x00520f6f` |
 | `CAR_BACK_TYRE_TYPE` | `0x3b` | `cmp 0x3b` (`0x0052102e`), `jge` taken (`0x00521031`), `jg` not taken (`0x00521093`) | `0x00521095`–`0x0052109f` | `0x005240e0` (`0x005210a7`) | `+0x1b8` | `0x005210ac` |
 | `CAR_BRAKE_TYPE` | `0x3e` | `cmp 0x3e` (`0x00520ad7`), `jge` taken (`0x00520ada`), `jg` not taken (`0x00520e46`) | `0x00520e48`–`0x00520e52` | `0x00520a20` (`0x00520e5a`) | `+0x198` | `0x00520e5f` |
+| `CAR_BODY_TYPE` | `0x3d` | the same `cmp 0x3b` and `jge` as `CAR_BACK_TYRE_TYPE`, its `jg` taken (`0x00521093`: above `0x3b`), then `cmp 0x3d` (`0x005210e2`) and its `jne` not taken (`0x005210e5`) | `0x005210eb`–`0x005210f5` | `0x005202b0` (`0x005210fd`) | `+0x194` | `0x00521102` |
 
 `CAR_FRONT_TYRE_TYPE` has no compare of its own: its handler is the
 fall-through of the `jge` after `cmp eax, 0x44`, reached only from above
 `0x42`. The second call of `0x005240e0` belongs to `CAR_BACK_TYRE_TYPE` and
 stores `+0x1b8`, the record's last dword.
 
-Only `CAR_BRAKE_TYPE` tests what its lookup returned. After the store it runs
-`test eax, eax` (`0x00520e65`) and a `jne` back to the head of the tag loop at
-`0x00520ac4` (`0x00520e67`). When the lookup returned 0 it falls through to:
+For `CAR_BRAKE_TYPE` and `CAR_BODY_TYPE` the map also records what the
+handler does with what its lookup returned (`missing` in
+`CAR_REFERENCE_STORES`). After the store each runs `test eax, eax` and a `jne`
+back to the head of the tag loop at `0x00520ac4` (brake `0x00520e65` and
+`0x00520e67`, body `0x00521108` and `0x0052110a`). When the lookup returned 0
+it falls through to:
 
-- `mov edx, 0x127`, `mov eax, 0x00581894` and `xor ebx, ebx`, then
-  `call 0x0040a580` (`0x00520e6d`–`0x00520e79`). The data at `0x00581894` is
-  the string `"\fr3_demo\source\database\db_car.c"`.
+- `mov edx, <n>`, `mov eax, 0x00581894` and `xor ebx, ebx`, then
+  `call 0x0040a580` (brake `0x00520e6d`–`0x00520e79` with `0x127`, body
+  `0x00521110`–`0x0052111c` with `0x136`). The data at `0x00581894` is the
+  string `"\fr3_demo\source\database\db_car.c"`.
 - `lea eax, [ebp - 0x64]` (the buffer the name was read into) and `push eax`,
-  then `mov edx, 0x00581954` and `push edx`, then `call 0x0040a640`
-  (`0x00520e7e`–`0x00520e88`). The data at `0x00581954` is the string
-  `"Can't find %s brake data"`.
-- `add esp, 8` (`0x00520e8d`) and a `jmp` back to `0x00520ac4` (`0x00520e90`).
+  then `mov edx, <string>` and `push edx`, then `call 0x0040a640` (brake
+  `0x00520e7e`–`0x00520e88`, body `0x00521121`–`0x0052112b`). The brake's
+  string at `0x00581954` is `"Can't find %s brake data"`; the body's at
+  `0x00581970` is `"Can't find %s body data"`.
+- `add esp, 8` and a `jmp` back to `0x00520ac4` (brake `0x00520e8d` and
+  `0x00520e90`, body `0x00521130` and `0x00521133`).
 
 `missing_record_problems()` checks that each of these sites is byte-checked,
 follows the one before it and has a claim naming the tag, and that both strings
-are byte-checked data. Nothing more is claimed for this path: what `0x0040a580`
-and `0x0040a640` do, or what `0x127` means, is not established. The record
-pointer stays stored either way, as 0 when no brake matched.
+are byte-checked data read from `fr3.exe`. Nothing more is claimed for this
+path: what `0x0040a580` and `0x0040a640` do, or what `0x127` and `0x136` mean,
+is not established. The record pointer stays stored either way, as 0 when no
+record matched. The other handlers' instructions after their stores are not
+mapped here.
 
 The four lookups have the same shape:
 [`find_tyre_record.asm`](../analysis/selected/find_tyre_record.asm),
@@ -582,7 +592,28 @@ bytes (engine `0x00522c0a`–`0x00522c16`, gearbox `0x00523405`–`0x00523411`,
 tyre `0x005238dc`–`0x005238ec`, brake `0x005208c0`–`0x005208cc`). So the lookup
 finds a record by its name.
 
-All five links are therefore resolved by the loader on byte-checked evidence.
+The body lookup at `0x005202b0`
+([`find_body_record.asm`](../analysis/selected/find_body_record.asm)) walks the
+same list over the database at `0x005973b0`, which the body loader stores at
+`0x0051f962`, but it has its own shape (`BODY_LOOKUP_SHAPE`): it keeps the name
+in `EBX` and the payload in `ESI`, and it compares the name at payload `+1`
+(`lea eax, [ecx + 0x21]` at `0x005202c7`, node `+0x21`). The body loader reads
+the name into `0x14` bytes there: it advances `ECX` by `0x20` to the payload
+(`0x0051ff85`) and passes `lea edx, [ecx + 1]` to the string reader
+(`0x0051ff80`–`0x0051ff91`).
+
+Each `CAR_LOOKUPS` entry therefore carries its own shape and the payload offset
+of the name (`name_offset`): `LOOKUP_SHAPE` and 0 for the other four, and
+`BODY_LOOKUP_SHAPE` and 1 for bodies. `lookup_compared_offset()` decodes, from
+a shape's bytes, the offset the lookup compares (the `lea` of node `+ d` that
+reaches `EAX` before the compare call, so payload `+ d - 0x20`), and it must
+equal `name_offset`. The loader's name read must then pass payload
+`+ name_offset` to the string reader: `mov edx, r32` for `+0`, `lea edx,
+[r32 + n]` otherwise. A body entry checked against `LOOKUP_SHAPE`, or with any
+other name offset, is refused; so is an engine, gearbox, tyre or brake entry
+given the body's shape or offset.
+
+All six links are therefore resolved by the loader on byte-checked evidence.
 None is only declared by name. `resolve_car_references()` matches names the way
 the lookups do, equal once `A`–`Z` are lower-cased. On the demo every reference
 matches exactly. Which record comes first in a list is not established here,
@@ -603,16 +634,19 @@ fail the check.
   - that the call targets the lookup of the tag's database;
   - a dword store of `EAX` at `[esi + offset]`, inside the record and past the
     name;
-  - for `CAR_BRAKE_TYPE`, the null-result path above.
+  - for `CAR_BRAKE_TYPE` and `CAR_BODY_TYPE`, the null-result path above.
 
   Offsets must be distinct, and every byte-checked `[esi + n]` store in the
-  loader must be a mapped one. Each lookup's sites must match the shared shape,
-  its database must be the one its loader stores, and that loader must read
-  the name at the payload's start.
-- There are 55 cars, each with six `CAR_PERFORMANCE` entries. All five
+  loader must be a mapped one. Each lookup's sites must match its own shape,
+  the offset that shape compares must be its `name_offset`, its database must
+  be the one its loader stores, and that loader must read the name at payload
+  `+ name_offset`.
+- There are 55 cars, each with six `CAR_PERFORMANCE` entries. All six
   references resolve exactly, with no dangling or ambiguous name, to 52
-  engines, 14 gearboxes, 53 front tyres, 53 back tyres and all 12 brakes
-  (`CAR_REFERENCE_TARGETS`).
+  engines, 14 gearboxes, 53 front tyres, 53 back tyres, all 12 brakes and 55
+  of the 72 bodies (`CAR_REFERENCE_TARGETS`). Each car names a different
+  body; the other 17 bodies are only `INHERIT_TYPE` parents. These are checked
+  after the body database's own checks, since the bodies are a target.
 
 A unit test follows the compare tree in the committed `load_car_database.asm`
 without the demo. It checks that each reference ID reaches the handler its path
@@ -621,11 +655,13 @@ reader, its lookup and the error report. The handler must write the record only
 at its mapped offset, and no other registry ID may reach a reference handler.
 
 The C header has no car layout, and transcribing the rest of the `0x1bc` record
-is out of scope, so the five offsets are not added there. `CAR_PERFORMANCE`,
+is out of scope, so the six offsets are not added there. `CAR_PERFORMANCE`,
 `CAR_APPROXIMATE_TOP_SPEED` and the other car tags are parsed but not
 interpreted. No unit, physics or menu meaning is claimed for them, and their
-stores are not mapped. The [Cars page](#cars-page) shows each car's engine, gearbox and tyre references; the brake
-references are only in `cars.json` until a page shows brakes.
+stores are not mapped. The [Cars page](#cars-page) shows each car's engine, gearbox, tyre and brake references;
+the body references (`+0x194`, no unit or meaning claimed for the pointer) are only in `cars.json` until a page
+shows bodies. The pages are byte-identical with and without them: only `routines.html` gains the 22 new
+byte-checked sites (1,612 in all, 1,570 instructions and 42 data).
 
 ## New finding: brake stores
 
@@ -1709,13 +1745,13 @@ gearbox or tyre record?" answer still compares only the first three.
 
 The script refuses to write the page when `CARDATA.DAT` does not match
 `cars.json`'s SHA-256 or a written token, when `references` differ from what
-`resolve_car_references()` gives against the four target databases with the
-bases `car_reference_bases()` derives from the given evidence (so a dangling or
+`resolve_car_references()` gives against the five target databases
+(`bodies.json` too, whose records it checks by name only) with the bases `car_reference_bases()` derives from the given evidence (so a dangling or
 ambiguous name is refused, and so is a reference called byte-checked whose sites
 are not), and when two ids on the page coincide. For the demo's `CARDATA.DAT`,
 by the demo file manifest, it also requires 55 cars with six `CAR_PERFORMANCE`
 lines each and the distinct referenced records in `CAR_REFERENCE_TARGETS`: 52
-engines, 14 gearboxes, 53 front and 53 back tyres and 12 brakes. In the research
+engines, 14 gearboxes, 53 front and 53 back tyres, 12 brakes and 55 bodies. In the research
 directory, `build_research.py` parses `CARDATA.DAT` with the bases derived from the
 analysis directory it is given, and `verify_research()` checks that every
 record, site and `asm-load_car_database` fragment the page links exists.
@@ -2026,10 +2062,10 @@ span. The files that hold no routine entry (such as
 reader's `read_ascii_tag`, the car loader, tyre lookup and record link, the brake loader, copy and lookup, the body loader, copy, lookup, `DIMENSIONS` helper and the string copy, the ASCII enum reader and the jump to the name compare, and the allocator and three vector helpers `AEROFOIL` calls) get their own sections. The
 engine and gearbox lookups at `0x00522d70` and `0x005234b0` lie inside the copy exports, so their sites are
 listed under `fr3_copy_engine_record` and `fr3_copy_gearbox_record`. Any site in no span, or
-before every routine entry in its file, is listed apart: today the 41 data
+before every routine entry in its file, is listed apart: today the 42 data
 sites (`"kind": "data"`: the character table bytes, strings, the registry entry,
 a jump table, the `MASS` and `AEROFOIL` word tables and the `AEROFOIL` float
-constant). Each of the 1,590 sites is shown exactly once. The page says that every label is
+constant). Each of the 1,612 sites is shown exactly once. The page says that every label is
 analyst-assigned, not an original symbol, and that the pseudocode is Ghidra
 output with unresolved callees and inferred types. The script exits non-zero
 without writing the page when an input is missing or malformed, the routines or
@@ -2368,7 +2404,7 @@ holds game data and stays out of Git.
 [Verification results](../analysis/verification.json) cover the exact executable,
 all game files, all tags, all identified compressed resources, every PCG index,
 the selected instruction sites, table dimensions, export counts and C layout
-assertions. All 1,590 sites (1,549 instructions, 41 data) were byte-checked against the pinned
+assertions. All 1,612 sites (1,570 instructions, 42 data) were byte-checked against the pinned
 `fr3.exe` at `field_instruction_sites_verified_utc`, with the comparison
 `verify_findings.py` makes; the other results date from `verified_utc`. Nine parser tests additionally reject malformed synthetic
 resources, and eight helper tests cover virtual-address bounds and file identity checks.
