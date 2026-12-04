@@ -29,17 +29,31 @@ notice's two links. It has:
   * a "Where each list is stored" table: one row per list tag, MASS, COLLISION_SPHERE and AEROFOIL, with the id
     body-list-<TAG>: its dispatch compare and selecting jump, its handler, the element's size and struct (an analyst
     label), the record offsets the handler writes (the list head among them) and whether it links each element at
-    the head or appends it at the tail, each linked like the store rows. Element-by-element tables are not shown;
+    the head or appends it at the tail, each linked like the store rows;
   * a paragraph on INHERIT_TYPE from BODY_COPY: its byte-checked path and copy, and, from the data, how many bodies
     declare it and which fields the copy writes always, only when the record's own is empty, or never;
   * a summary table and one section per body, body-<name>, with its declarations exactly as written, in line order,
     each row with the id body-<name>-line-<n>; runs of MASS or COLLISION_SPHERE lines sit in a collapsed <details>
     block. A DIMENSIONS declared as 0, 0, 0 gives the values derive_body_dimensions stores instead, labelled
     "recomputed by derive_body_dimensions", with the COLLISION_SPHERE lines they come from. Each section then gives
-    its list element counts and, for a body with :INHERIT_TYPE, its parent and an "Effective fields" table
-    (body-<name>-effective) from effective_fields: each field's value and where it comes from (its own line, or
-    copied from body-<source>-line-<n> along its path, or zero-filled), with the declarations the copy overwrote or
-    kept.
+    its list element counts, its element tables and, for a body with :INHERIT_TYPE, its parent and an "Effective
+    fields" table (body-<name>-effective) from effective_fields: each field's value and where it comes from (its own
+    line, or copied from body-<source>-line-<n> along its path, or zero-filled), with the declarations the copy
+    overwrote or kept.
+
+The element tables, body-<name>-list-<TAG>, are built from `lists` alone, one row per element of the list as the
+loader leaves it, from the head (or an "empty" line), each row linked to its source line and each offset header to
+its body-list-<TAG> row:
+  * MASS (reverse file order) and COLLISION_SPHERE (file order): what the handler stores at each element offset, as
+    `stores` gives it: the MASS word with the BODY_MASS_KINDS index the enum reader returns and the entry it matched
+    (or that none did), each number as written and each constant. Under MASS, the record's + 0x44 total (`mass_sum`)
+    as value and float32 bits with its term count. For an inheriting body both say they hold its own lines only, as
+    :INHERIT_TYPE's copy leaves the list heads and + 0x44 alone (`copy_leaves`). Tables of more than one row sit in a
+    collapsed <details> block.
+  * AEROFOIL (`loader_order`): each element's source record and block line (with the path it was copied along, for an
+    element :INHERIT_TYPE copied), the :TYPE word's kind_index and the four :POSITION lines as stored, from the source
+    block's element, and the derived + 0x04 and + 0x08 to + 0x14 as the element carries them: one value where every x87
+    precision gives the same, each precision's where they differ, and no number where they are not established.
 
 Given the cars' reverse index (text_database.car_usage(), as scripts/build_research.py passes it), each body section
 also gets a "Used by cars" block, body-<name>-used-by: the cars whose CAR_BODY_TYPE names the body, in CARDATA.DAT
@@ -64,11 +78,11 @@ from dossier_common import (STYLE, anchor, check_car_users, check_fields, check_
                             page_start, producer_revision, site_link, used_by_scope, used_by_section)
 from record_dossier import EXTRA_STYLE, sites_html
 import routine_index
-from text_database import (BODY_AEROFOIL_ELEMENT, BODY_COPIED_ONLY, BODY_COPY, BODY_DIMENSIONS_HELPER,
-                           BODY_FIELD_STORES, BODY_LIST_ELEMENTS, BODY_LOADER_SPAN, BODY_LOOKUP, BODY_RECORD_SIZE,
-                           BODY_WIDTHS, REPO_ROOT, ZERO_FILLED, body_copy_kinds, body_derived_dimensions,
-                           body_zero_dimensions, effective_body_fields, lines_of,
-                           load_known_tags, parse_bodies, require, resolve_body_lists)
+from text_database import (AEROFOIL_NOT_ESTABLISHED, BODY_AEROFOIL_ELEMENT, BODY_AEROFOIL_KINDS, BODY_COPIED_ONLY,
+                           BODY_COPY, BODY_DIMENSIONS_HELPER, BODY_FIELD_STORES, BODY_LIST_ELEMENTS, BODY_LOADER_SPAN,
+                           BODY_LOOKUP, BODY_MASS_KINDS, BODY_RECORD_SIZE, BODY_WIDTHS, REPO_ROOT, ZERO_FILLED,
+                           body_copy_kinds, body_derived_dimensions, body_zero_dimensions, effective_body_fields,
+                           lines_of, load_known_tags, parse_bodies, require, resolve_body_lists)
 
 PAGE = "bodies.html"
 PREFIX = "body"
@@ -95,12 +109,16 @@ COPY_TEXT = {"copied": "copied", "copied when empty": "copied only when the body
              "not copied": "never copied"}
 WIDE_STYLE = (".wide { overflow-x: auto; }\ndd code { overflow-wrap: anywhere; }\n"
               ".recomputed { background: #eef6ee; border-left: 4px solid #4a9a4a; padding: 0.1em 0.5em; }\n")
+# The enum tables whose entries the element tables name for a kind_index.
+KINDS = {"MASS": BODY_MASS_KINDS, BODY_AEROFOIL_ELEMENT["tag"]: BODY_AEROFOIL_KINDS}
 SCOPE = ("Scope: values are shown exactly as declared in <code>BODYDATA.DAT</code>, in line order, or, where the "
          "loader's byte-checked code replaces them, as it stores them: a <code>DIMENSIONS</code> declared as "
          "<code>0 0 0</code> and the fields <code>:INHERIT_TYPE</code> copies. The meaning, units and physics of the "
-         "values are not established, and nothing else is computed from them. The <code>MASS</code>, "
-         "<code>COLLISION_SPHERE</code> and <code>AEROFOIL</code> lines are shown as written; their elements, element "
-         "by element, are not tabulated here.")
+         "values are not established. The <code>MASS</code>, <code>COLLISION_SPHERE</code> and <code>AEROFOIL</code> "
+         "lines are shown as written, and each body's list elements are tabulated as <code>bodies.json</code> gives "
+         "them: what the handler stores at each element offset, the <code>+ 0x44</code> total of the "
+         "<code>MASS</code> lines, and the <code>AEROFOIL</code> words derived from the <code>:POSITION</code> lines. "
+         "Nothing else is computed from them, and their field names are analyst labels.")
 
 
 def store_anchor(tag):
@@ -111,6 +129,11 @@ def store_anchor(tag):
 def list_anchor(tag):
     """The id of list tag `tag`'s row in the "Where each list is stored" table."""
     return anchor(PREFIX, "list", tag)
+
+
+def elements_anchor(name, tag):
+    """The id of body `name`'s element table for list tag `tag`."""
+    return anchor(PREFIX, name, f"list-{tag}")
 
 
 def effective_anchor(name):
@@ -370,7 +393,8 @@ def list_section():
             "is a record offset. Each row gives the compare and jump that select the handler, its first instruction, "
             "the element's size and struct (an analyst label), the record offset of the list head, every record "
             "offset the handler writes and how it links the element, each linked to its byte-checked site on the "
-            "routines page. The elements' own layouts are not tabulated here.</p>"
+            "routines page. Each body's section tabulates its elements, element offset by element offset, as "
+            "<code>bodies.json</code> gives them.</p>"
             '<div class="wide"><table><tr><th>Tag</th><th>Compare</th><th>Handler</th><th>Element</th>'
             f'<th>List head</th><th>Record writes</th><th>Linked</th></tr>{"".join(rows)}</table></div>')
 
@@ -511,7 +535,144 @@ def lists_html(record, lists):
     rows.append(f'<tr><td><a href="#{e(list_anchor("AEROFOIL"))}"><code>AEROFOIL</code></a></td><td>{own}</td>'
                 f"<td>{held}</td></tr>")
     return ('<h3>Lists</h3><div class="wide"><table><tr><th>Tag</th><th>Own lines or blocks</th>'
-            "<th>List as the loader leaves it</th></tr>" + "".join(rows) + "</table></div>")
+            "<th>List as the loader leaves it</th></tr>" + "".join(rows) + "</table></div>"
+            + "".join(elements_html(name, tag, resolved) for tag in COLLAPSED)
+            + aerofoil_elements_html(name, lists))
+
+
+def offset_header(tag, offset, field=None):
+    """A column header naming element offset `offset` of list `tag`, linked to the tag's "Where each list is stored"
+    row, with its field (an analyst label) under it."""
+    text = f'<a href="#{e(list_anchor(tag))}"><code>+ {e(offset)}</code></a>'
+    return f"<th>{text}<br><code>{e(field)}</code></th>" if field else f"<th>{text}</th>"
+
+
+def kind_html(tag, stored):
+    """A kind_index store: the word as written, the index the enum reader returns and the entry it matched."""
+    if stored["listed"]:
+        entry = KINDS[tag]["words"][stored["stored"]][0]
+        return (f'<code>{e(stored["word"])}</code>: index <code>{e(stored["stored"])}</code>, entry '
+                f"<code>{e(entry)}</code>")
+    return (f'<code>{e(stored["word"])}</code>: no entry matched; the reader returns '
+            f'<code>{e(stored["returned"])}</code>')
+
+
+def stored_html(tag, stored):
+    """What one element offset holds, as `stores` gives it: a kind_index, a number as written or a constant."""
+    if "word" in stored:
+        return kind_html(tag, stored)
+    if "written" in stored:
+        return f'<span class="num">{e(stored["written"])}</span>'
+    return f'<code>{e(stored["stored"])}</code> (constant)'
+
+
+def element_heading(name, tag, count, order):
+    """The heading of body `name`'s element table for `tag`, body-<name>-list-<TAG>, and its row order."""
+    return (f'<h4 id="{e(elements_anchor(name, tag))}"><a href="#{e(list_anchor(tag))}"><code>{e(tag)}</code></a> '
+            + (f"elements</h4><p>{count} element{'' if count == 1 else 's'}, from the list head ({order})."
+               if count else "elements</h4><p>Empty: the list holds no element."))
+
+
+def elements_html(name, tag, resolved):
+    """Body `name`'s MASS or COLLISION_SPHERE element table, in the loader's list order, from bodies.json's `lists`."""
+    entry = resolved[tag]
+    by_line = {element["line"]: element for element in entry["elements"]}
+    order = "reverse file order" if LISTS[tag]["link"]["at"] == "head" else "file order"
+    count = len(entry["loader_order"])
+    parts = [element_heading(name, tag, count, order)]
+    inherit = resolved.get("inherit_type")
+    if inherit is not None:
+        leaves = inherit["copy_leaves"]
+        kept = f'the list head (<code>{e(leaves[tag])}</code>)'
+        if tag == "MASS":
+            kept += f' or the total (<code>{e(leaves["mass_sum"])}</code>)'
+        parts.append(f' These are the body\'s own lines only: <code>:INHERIT_TYPE</code> on '
+                     f'{line_link(name, inherit["line"])} copies from {link(PREFIX, inherit["parent"])} but never '
+                     f"writes {kept}.")
+    parts.append("</p>")
+    if count:
+        stores = by_line[entry["loader_order"][0]]["stores"]
+        header = "<tr><th>From the head</th><th>Line</th>" + "".join(
+            offset_header(tag, stored["offset"], stored["field"]) for stored in stores) + "</tr>"
+        rows = "".join(f"<tr><td>{position}</td><td>{line_link(name, line, str(line))}</td>"
+                       + "".join(f"<td>{stored_html(tag, stored)}</td>" for stored in by_line[line]["stores"])
+                       + "</tr>" for position, line in enumerate(entry["loader_order"], start=1))
+        table = f'<div class="wide"><table>{header}{rows}</table></div>'
+        if count > 1:
+            table = (f"<details><summary>{count} <code>{e(tag)}</code> elements, from the head</summary>{table}"
+                     "</details>")
+        parts.append(table)
+    if tag == "MASS":
+        total = resolved["mass_sum"]
+        terms = total["terms"]
+        parts.append(f'<p><a href="#{e(list_anchor(tag))}"><code>+ {e(total["offset"])}</code></a> '
+                     f'(<code>mass_sum</code>): <span class="num">{e(total["value"])}</span> '
+                     f'(<code>{e(total["bits"])}</code>), the float32 running total of {terms} '
+                     f"term{'' if terms == 1 else 's'}, each line's first number, added in file order.</p>")
+    return "".join(parts)
+
+
+def derived_html(stored):
+    """A derived AEROFOIL word as bodies.json gives it: one value, each x87 precision's, a stored 0, or not
+    established (no number)."""
+    if stored.get("status") == AEROFOIL_NOT_ESTABLISHED:
+        return f'<span class="label">not established</span>: {e(stored["reason"])}'
+    if "stored" in stored:
+        return f'<code>{e(stored["stored"])}</code>'
+    if "by_precision" in stored:
+        return "<br>".join(f'{e(precision)}-bit precision: <span class="num">{e(item["value"])}</span> '
+                           f'(<code>{e(item["bits"])}</code>)' for precision, item in stored["by_precision"].items())
+    return f'<span class="num">{e(stored["value"])}</span> (<code>{e(stored["bits"])}</code>)'
+
+
+def position_header(tag, position, offsets):
+    """The header of a :POSITION line's column: the line's number and the element offsets it is stored at."""
+    return (f'<th>:POSITION {e(position)}<br><a href="#{e(list_anchor(tag))}"><code>+ {e(offsets[0])}</code> to '
+            f"<code>+ {e(offsets[-1])}</code></a></th>")
+
+
+def aerofoil_elements_html(name, lists):
+    """Body `name`'s AEROFOIL element table, `loader_order` from the head: each element's source block and copy path,
+    its kind_index and :POSITION lines as its source block's element stores them, and its derived words."""
+    tag = BODY_AEROFOIL_ELEMENT["tag"]
+    order = lists[name][tag]["loader_order"]
+    parts = [element_heading(name, tag, len(order), "as the loader leaves it") + "</p>"]
+    if not order:
+        return "".join(parts)
+    sources = {(record, element["line"]): element for record, entry in lists.items()
+               for element in entry[tag]["elements"]}
+    first = sources[(order[0]["record"], order[0]["line"])]["stores"]
+    positions = sorted({stored["position"] for stored in first if "position" in stored and "copy_of" not in stored})
+    copies = [stored for stored in first if "copy_of" in stored]
+    derived = [stored["offset"] for stored in order[0]["derived"]]
+    fields = {stored["offset"]: stored["field"] for stored in first}
+    if copies:
+        parts.append("<p>The handler also copies dwords within each element, not repeated in the table: "
+                     + ", ".join(f'<code>+ {e(stored["offset"])}</code> holds <code>+ {e(stored["copy_of"])}</code>'
+                                 for stored in copies) + ".</p>")
+    header = ("<tr><th>From the head</th><th>Block</th>" + offset_header(tag, first[0]["offset"], first[0]["field"])
+              + "".join(position_header(tag, position, [stored["offset"] for stored in first
+                                                        if stored.get("position") == position and "copy_of" not in stored])
+                        for position in positions)
+              + "".join(offset_header(tag, offset, fields.get(offset)) for offset in derived) + "</tr>")
+    rows = []
+    for index, element in enumerate(order, start=1):
+        source = element["record"]
+        stores = sources[(source, element["line"])]["stores"]
+        block = line_link(source, element["line"], f'{source} line {element["line"]}')
+        if source != name:
+            block += "<br>copied along " + " &rarr; ".join(e(item) for item in element["path"])
+        kind = next(stored for stored in stores if "word" in stored)
+        cells = [f"<td>{kind_html(tag, kind)}</td>"]
+        for position in positions:
+            held = [stored for stored in stores if stored.get("position") == position and "copy_of" not in stored]
+            cells.append(f"<td>{line_link(source, held[0]['line'], str(held[0]['line']))}: "
+                         + " ".join(f'<span class="num">{e(stored["written"])}</span>' if "written" in stored
+                                    else f'<code>{e(stored["stored"])}</code>' for stored in held) + "</td>")
+        cells += [f"<td>{derived_html(stored)}</td>" for stored in element["derived"]]
+        rows.append(f"<tr><td>{index}</td><td>{block}</td>{''.join(cells)}</tr>")
+    parts.append(f'<div class="wide"><table>{header}{"".join(rows)}</table></div>')
+    return "".join(parts)
 
 
 def origin_html(name, field, written):
