@@ -436,6 +436,23 @@ export class UiScreenInstance {
     return true;
   }
 
+  /** Code-set FONT (and HIGHLIGHTED_FONT): a fontbase.dat slot. List rows take their list's font. */
+  setNodeFont(id: string, slot: number): boolean {
+    const node = this.find(id);
+    if (!node || !Number.isInteger(slot) || slot < 0) return false;
+    node.source.font = slot;
+    node.source.highlightedFont = slot;
+    return true;
+  }
+
+  /** Code-set TEXT_JUSTIFY (same codes as the script: `% 3` 1 = left, 2 = right, 0 = centre). */
+  setNodeTextJustify(id: string, justify: number): boolean {
+    const node = this.find(id);
+    if (!node || !Number.isInteger(justify)) return false;
+    node.source.textJustify = justify;
+    return true;
+  }
+
   /** Override TIME_LENGTH (fr3 does this for the MENU_RNG pulse). */
   setNodeTimeLength(id: string, seconds: number): boolean {
     const node = this.find(id);

@@ -1,6 +1,6 @@
 import {
   loadVehicleDatabases, parseCameraDatabase, parseEngineSoundDatabase, parseGameData,
-  parseQuickRace, parseRacingLine, parseRulesDatabase, parseSurfaceDatabase, parseTrackConfig,
+  parseCompetitions, parseQuickRace, parseRacingLine, parseRulesDatabase, parseSurfaceDatabase, parseTrackConfig,
   parseTrackDatabase, parseVolumeDatabase, resolveCarConfig, type RacingLine, type ResolvedCarConfig,
   type TrackConfig, type TrackRecord,
 } from "./formats/databases.js";
@@ -75,7 +75,8 @@ async function loadTrackRuntimeData(vfs: VirtualFileSystem, trackId: string): Pr
 async function loadTables(vfs: VirtualFileSystem) {
   const readText = <T>(path: string, parse: (text: string) => T) =>
     readResource(path, async () => parse(await vfs.readText(path)));
-  const [vehicles, tracks, surfaces, cameras, game, rules, quickRaces, engineSounds, volumes] =
+  const competitionsPath = ascii + "COMP.DAT";
+  const [vehicles, tracks, surfaces, cameras, game, rules, quickRaces, engineSounds, volumes, competitions] =
     await Promise.all([
       loadVehicleDatabases(vfs),
       readText(ascii + "TRACKS.DAT", parseTrackDatabase),
@@ -89,6 +90,10 @@ async function loadTables(vfs: VirtualFileSystem) {
       }))),
       readText(ascii + "ENGSND.DAT", parseEngineSoundDatabase),
       readText(ascii + "VOLUMES.DAT", parseVolumeDatabase),
+      // Shuffle Competition cups; a catalog without COMP.DAT simply has none.
+      vfs.has(competitionsPath)
+        ? readText(competitionsPath, parseCompetitions)
+        : Promise.resolve(new Map() as ReturnType<typeof parseCompetitions>),
     ]);
   const installedTracks = [...tracks.values()].filter(
     track => vfs.has(`${trackDirectory(track.id)}/3dobjs.xbx`) && vfs.has(`${ascii}TRACKS/${track.id}.DAT`),
@@ -99,6 +104,7 @@ async function loadTables(vfs: VirtualFileSystem) {
   const defaultTrack = await loadTrackRuntimeData(vfs, defaultTrackId);
   return {
     vehicles, tracks, installedTracks, defaultTrackId, surfaces, cameras, game, rules, quickRaces, engineSounds, volumes,
+    competitions,
     racingLine: defaultTrack.racingLine,
     trackConfig: defaultTrack.trackConfig,
     fog: defaultTrack.fog,
@@ -245,6 +251,8 @@ export class DemoAssets {
 
   get fonts() { return this.interfaceAssets.fonts; }
   get quickRaces() { return this.tables.quickRaces; }
+  /** `DATA/ASCII/COMP.DAT` competitions in file order (empty when the catalog has no COMP.DAT). */
+  get competitions() { return this.tables.competitions; }
   get languages(): readonly string[] {
     const keys = [...this.interfaceAssets.translations.keys()];
     return keys.sort((a, b) => {
