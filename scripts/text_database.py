@@ -126,8 +126,8 @@ compares. car_evidence_problems() checks that map, CAR_RECORD and the lookups ag
 from the bytes the one tag ID each path admits. resolve_car_references() resolves each car's six names the way the
 lookups compare them (A-Z lower-cased), refusing a dangling or ambiguous name, and main() writes the result to
 cars.json as `references`, each labelled byte-checked or declared by name. No units or meaning are claimed for a
-reference or the pointer stored. The research pages show CAR_PAGED_REFERENCES, the engine, gearbox, tyre and brake
-references; CAR_BODY_TYPE is in cars.json only. Nothing interprets CAR_PERFORMANCE or the other car tags.
+reference or the pointer stored. The research pages show CAR_PAGED_REFERENCES, the engine, gearbox, tyre, brake and
+body references. Nothing interprets CAR_PERFORMANCE or the other car tags.
 
 parse_brakes() reads BRAKDATA.DAT with parse(): :TYPE records, no blocks or untagged lines, and each tag but
 :INHERIT_TYPE must be one the brake loader stores, with exactly as many numbers as the loader reads for it.
@@ -1457,7 +1457,7 @@ CAR_REFERENCE_DATABASES = tuple(dict.fromkeys(entry["database"] for entry in CAR
 # The databases the research pages show records of, and the references into them that the pages iterate: the cars
 # page and the record pages read CAR_PAGED_REFERENCES. Compare records and the entrance answers compare the engine,
 # gearbox and tyre records only (scripts/research_answers.py's SHARED_REFERENCES).
-CAR_PAGED_DATABASES = ("engines", "gearboxes", "tyres", "brakes")
+CAR_PAGED_DATABASES = ("engines", "gearboxes", "tyres", "brakes", "bodies")
 CAR_PAGED_REFERENCES = {tag: entry for tag, entry in CAR_REFERENCE_STORES.items()
                         if entry["database"] in CAR_PAGED_DATABASES}
 # The engine, gearbox, tyre and brake lookups share one shape (find_tyre_record.asm, find_brake_record.asm, and the
