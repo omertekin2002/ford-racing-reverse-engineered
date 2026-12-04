@@ -353,6 +353,11 @@ export interface VehiclePhysicsOptions {
   automatic?: boolean;
   /** Independent power scalar applied while boost is active. */
   boostTorqueMultiplier?: number;
+  /**
+   * RACELINE's AI power boost (`aiPowerMultiplier`): a constant scalar on the drive torque sent to the wheels and on the
+   * driven tyres' longitudinal grip while they drive the car forward. Default 1, which changes nothing.
+   */
+  powerMultiplier?: number;
   position?: Vec3;
   yaw?: number;
   /**
@@ -445,6 +450,7 @@ export class VehiclePhysics implements CollisionBody {
   private readonly driveWeights: WheelTuple<number>;
   private readonly drivenAxles: readonly [boolean, boolean];
   private readonly boostTorqueMultiplier: number;
+  private readonly powerMultiplier: number;
   private readonly groundProbes: readonly Vec3[];
   private readonly collisionSpheres: BodyRecord["collisionSpheres"];
   private readonly tractionControl: boolean;
@@ -502,6 +508,7 @@ export class VehiclePhysics implements CollisionBody {
     this.shiftDelay = Math.max(0.01, config.gearbox.fields.CLUTCH_SPEED ?? 0.2);
     this.automatic = options.automatic ?? true;
     this.boostTorqueMultiplier = Math.max(0, options.boostTorqueMultiplier ?? 1);
+    this.powerMultiplier = Number.isFinite(options.powerMultiplier) ? Math.max(0, options.powerMultiplier!) : 1;
 
     const drive = config.gearbox.fields.DRIVE_TYPE?.toUpperCase();
     const allWheels = drive === "4WD" || drive === "AWD" || drive === "ALL_WHEELS";
@@ -1013,7 +1020,9 @@ export class VehiclePhysics implements CollisionBody {
     const drivenTorque = throttle <= 1e-4 && torque > 0 ? 0 : torque;
     const transfer = Math.min(4 * engagement, 1) * Math.min(drivenTorque, gearbox.CLUTCH_MAX_POWER ?? Infinity);
     this.engineLoad = Math.max(0, transfer);
-    return transfer * ratio;
+    // The power multiplier scales what the clutch passes on: engine torque above CLUTCH_MAX_POWER never reaches the
+    // wheels, so scaling the engine alone would do nothing for most cars.
+    return transfer * ratio * this.powerMultiplier;
   }
 
   /** The body's rigid state (CoM, velocity, orientation, angular momentum), written into `out` (default: scratch.base). */
@@ -1167,7 +1176,11 @@ export class VehiclePhysics implements CollisionBody {
     const camber = clamp(dot(normal, crossInto(scratch.g, pose.up, wheelHeading)), -1, 1);
     const { capacity, longCapacity } = tyreCapacity(wheel, load, contact.friction, contact.road, camber, scratch.capacity);
     const rpm = Math.abs(state.angularVel) / rpmToRadians;
-    const boostLongScale = (this.state.boostActive ? 3 : 1) * (this.drivenAxles[i < 2 ? 0 : 1] ? this.launchGrip : 1);
+    const drivenAxle = this.drivenAxles[i < 2 ? 0 : 1];
+    // The power multiplier also lifts a driven tyre's longitudinal grip while it drives the car forward (tread ahead of
+    // the road): acceleration here is mostly grip-limited, so more wheel torque alone barely changes a car's pace.
+    const powerGrip = drivenAxle && deviation * forwardSpeed >= 0 ? this.powerMultiplier : 1;
+    const boostLongScale = (this.state.boostActive ? 3 : 1) * (drivenAxle ? this.launchGrip : 1) * powerGrip;
     const boostLatScale = this.state.boostActive ? 1.5625 : 1;
     const longitudinalLimit = lerp(combinedSlip(tyre.longitudinalSlip, slip, 0, false),
       combinedSlip(tyre.longitudinalSlip, slip, angle, false), blend)

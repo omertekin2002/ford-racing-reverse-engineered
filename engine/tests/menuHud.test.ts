@@ -1036,6 +1036,20 @@ test("ELIMINATION is a race mode whose options fix 5 opponents over 3 laps", () 
   assert.equal(controller.getView().raceOptions.laps, 5);
 });
 
+test("RACELINE is a race mode whose options fix 5 opponents and leave the laps free", () => {
+  const controller = new MenuController(menuOptions());
+  controller.updateRaceOptions({ laps: 7, opponents: 2, mode: "RACING" });
+  controller.updateRaceOptions({ mode: "RACELINE" });
+  const fixed = controller.getView().raceOptions;
+  assert.deepEqual([fixed.mode, fixed.laps, fixed.opponents], ["RACELINE", 7, 5]);
+  controller.updateRaceOptions({ laps: 9, opponents: 1 });
+  assert.deepEqual([controller.getView().raceOptions.laps, controller.getView().raceOptions.opponents], [9, 5]);
+  // From Elimination's fixed 3 laps, RACELINE keeps them but lets them move.
+  controller.updateRaceOptions({ mode: "ELIMINATION" });
+  controller.updateRaceOptions({ mode: "RACELINE", laps: 4 });
+  assert.equal(controller.getView().raceOptions.laps, 4);
+});
+
 // ─── Shuffle Competition cups (COMP.DAT): CMPSL -> CMPDS -> rounds -> RCRES -> CMPR -> ERND ... ENDC ───────────
 
 const cupDefinition = (patch: Partial<CupDefinition> = {}): CupDefinition => ({
@@ -1078,6 +1092,28 @@ function raceRound(controller: MenuController, order: readonly string[]) {
   assert.ok(controller.finishRace(rows(...order), order.indexOf("compact")));
   return launch;
 }
+
+test("a cup round with :GAMEPLAY_TYPE RACELINE launches the mode with the cup's car, field and laps", () => {
+  const raceline: MenuCup = {
+    definition: cupDefinition({ id: "COMPETITION13", number: 13, rounds: [
+      { trackId: "japcf", laps: 3, gameplayId: "RACING_BOOST" },
+      { trackId: "engcr", laps: 4, gameplayId: "RACELINE" },
+    ] }),
+    playable: true,
+  };
+  const controller = cupMenu({ cups: [raceline] });
+  assert.ok(controller.activate("cup-select"));
+  assert.ok(controller.activate("continue"));
+  raceRound(controller, ["a", "compact", "b", "c", "d", "e"]);
+  controller.activate("continue");
+  controller.activate("continue");
+  assert.ok(controller.activate("next-round"));
+  const second = raceRound(controller, ["compact", "a", "b", "c", "d", "e"]);
+  assert.deepEqual(second.setup, {
+    trackId: "engcr", carId: "compact", laps: 4, difficulty: "MEDIUM", mode: "RACELINE", transmission: "AUTO",
+    opponentIds: ["a", "b", "c", "d", "e"], opponents: 5, fieldType: "MIX", fixedField: true,
+  });
+});
 
 test("a cup runs CMPSL -> CMPDS -> every round with COMP.DAT's setup -> RCRES -> CMPR -> ERND, then ENDC", () => {
   const controller = cupMenu();

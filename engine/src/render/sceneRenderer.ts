@@ -537,6 +537,33 @@ void main() {
   pixel = vec4(0.02, 0.02, 0.03, 0.50 * (1.0 - smoothstep(0.30, 1.0, length(uv))));
 }`;
 
+/** Most vertices a {@link SceneRibbon} may hold (the ribbon program reads them from a uniform array). */
+export const MAX_RIBBON_VERTICES = 96;
+const RIBBON_VERTEX = `#version 300 es
+uniform mat4 viewProjection;
+uniform vec3 points[${MAX_RIBBON_VERTICES}];
+void main() {
+  gl_Position = viewProjection * vec4(points[gl_VertexID], 1.0);
+}`;
+const RIBBON_FRAGMENT = `#version 300 es
+precision highp float;
+uniform vec4 colour;
+out vec4 pixel;
+void main() {
+  pixel = colour;
+}`;
+
+/**
+ * A flat-coloured strip on the road, drawn after the opaque world and before alpha geometry: world-space triangle-strip
+ * vertices (left, right, left, right, ...) as x, y, z triples, at most {@link MAX_RIBBON_VERTICES} of them. The RACELINE
+ * racing-line marker (`buildRibbonStrip`).
+ */
+export interface SceneRibbon {
+  readonly vertices: Float32Array;
+  /** Linear RGBA in 0..1; alpha blends over the road. */
+  readonly colour: Rgba;
+}
+
 /** RGB read from the environment config, in byte units. */
 export type FogConfig = ({ color: Rgb } | { colour: Rgb }) & {
   density: number;
@@ -798,6 +825,8 @@ export class SceneRenderer {
   private readonly vehicle: MeshPipeline;
   private readonly sky: Pipeline<"inverseViewProjection" | "camera" | "horizon" | "zenith">;
   private readonly shadow: Pipeline<"model" | "viewProjection">;
+  /** Built on the first ribbon draw, so races without one compile nothing extra. */
+  private ribbon?: Pipeline<"viewProjection" | "points" | "colour">;
   private readonly white: WebGLTexture;
   private readonly emptyVao: WebGLVertexArrayObject;
   private readonly models = new Set<CompiledModel>();
@@ -895,6 +924,7 @@ export class SceneRenderer {
     this.disposed = true;
     for (const model of this.models) model.dispose();
     for (const pipeline of [this.world, this.vehicle, this.sky, this.shadow]) this.context.release(pipeline.program);
+    if (this.ribbon) this.context.release(this.ribbon.program);
     this.context.release(this.white);
     this.context.release(this.emptyVao);
   }
@@ -965,16 +995,18 @@ export class SceneRenderer {
   /** Render to a pixel rectangle measured from the drawing buffer's top-left corner. */
   renderScene(
     viewMat: Mat4, projMat: Mat4, track: CompiledModel | ModelInstance | readonly ModelInstance[] | null,
-    cars: readonly CarInstance[], fogConfig: FogConfig = DEFAULT_FOG, viewport?: ViewportRect,
+    cars: readonly CarInstance[], fogConfig: FogConfig = DEFAULT_FOG, viewport?: ViewportRect, ribbon?: SceneRibbon,
   ): void {
     const gl = this.context.gl;
     this.drawFrame(viewMat, projMat, track, cars, fogConfig,
-      viewport ?? { x: 0, y: 0, width: gl.drawingBufferWidth, height: gl.drawingBufferHeight }, gl.drawingBufferHeight);
+      viewport ?? { x: 0, y: 0, width: gl.drawingBufferWidth, height: gl.drawingBufferHeight }, gl.drawingBufferHeight,
+      true, ribbon);
   }
 
   private drawFrame(
     view: Mat4, projection: Mat4, track: CompiledModel | ModelInstance | readonly ModelInstance[] | null,
     cars: readonly CarInstance[], fog: FogConfig, viewport: ViewportRect, canvasHeight: number, sky = true,
+    ribbon?: SceneRibbon,
   ): void {
     if (this.disposed) throw new Error("Scene renderer has been disposed");
     const gl = this.context.gl;
@@ -1059,6 +1091,7 @@ export class SceneRenderer {
       for (const car of cars) {
         if (!car.model.isDisposed && !sections.shadow.some(draw => draw.car === car)) this.drawContactShadow(car, viewProjection);
       }
+      if (ribbon && ribbon.vertices.length >= 9) this.drawRibbon(ribbon, viewProjection);
       this.state.vao = null;
 
       gl.enable(gl.CULL_FACE);
@@ -1156,6 +1189,32 @@ export class SceneRenderer {
     if (this.state.textures[unit] === texture) return;
     this.context.gl.activeTexture(target);
     this.context.gl.bindTexture(this.context.gl.TEXTURE_2D, this.state.textures[unit] = texture);
+  }
+
+  private drawRibbon(ribbon: SceneRibbon, viewProjection: Mat4): void {
+    const gl = this.context.gl;
+    const count = Math.min(MAX_RIBBON_VERTICES, Math.floor(ribbon.vertices.length / 3));
+    if (!this.ribbon) {
+      const program = this.context.createProgram(RIBBON_VERTEX, RIBBON_FRAGMENT);
+      this.ribbon = { program, uniforms: {
+        viewProjection: gl.getUniformLocation(program, "viewProjection"),
+        points: gl.getUniformLocation(program, "points"),
+        colour: gl.getUniformLocation(program, "colour"),
+      } };
+    }
+    this.context.useProgram(this.ribbon.program);
+    gl.bindVertexArray(this.emptyVao);
+    gl.uniformMatrix4fv(this.ribbon.uniforms.viewProjection, false, viewProjection);
+    gl.uniform3fv(this.ribbon.uniforms.points, ribbon.vertices, 0, count * 3);
+    gl.uniform4f(this.ribbon.uniforms.colour, ...ribbon.colour);
+    // Pull the strip toward the camera in depth so it never fights the road surface it lies on.
+    gl.enable(gl.POLYGON_OFFSET_FILL);
+    gl.polygonOffset(-2, -4);
+    try {
+      this.context.drawArrays(gl.TRIANGLE_STRIP, 0, count);
+    } finally {
+      gl.disable(gl.POLYGON_OFFSET_FILL);
+    }
   }
 
   private drawContactShadow(car: CarInstance, viewProjection: Mat4): void {

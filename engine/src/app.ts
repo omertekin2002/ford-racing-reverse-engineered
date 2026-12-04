@@ -12,7 +12,9 @@ import { cupDefinitions, isCupPlayable, type CupDefinition } from "./game/cupSes
 import { AiDriver, type CarControlOutput } from "./game/aiDriver.js";
 import { CameraController, cameraPresetFromDefinition, type CameraMode, type CameraView } from "./game/cameraController.js";
 import {
-  ELIMINATION_CARS, ELIMINATION_LAPS, isSupportedRaceMode, RaceManager, type RaceMode, type RaceObservation, type RacePhase,
+  aiPowerMultiplier, ELIMINATION_CARS, ELIMINATION_LAPS, isSupportedRaceMode, RACELINE_CARS, RACELINE_RIBBON_OFF,
+  RACELINE_RIBBON_ON, RaceManager, racingLineOffset, racingLineRibbon, type GroundSampleFn, type RaceMode, type RaceObservation, type RacePhase,
+  type RacelineStatus,
 } from "./game/raceManager.js";
 import {
   AI_GRID_HOLD_THROTTLE, aiControlToDrivingInput, driveAiRacer, EMPTY_DRIVING, gridHoldInput, holdOnGrid, lineLateralOffset,
@@ -28,15 +30,17 @@ import { TrackSpatial } from "./physics/trackSpatial.js";
 import { VehiclePhysics } from "./physics/vehiclePhysics.js";
 import type { FrameStatsSummary } from "./render/frameStats.js";
 import { GlContext } from "./render/glContext.js";
-import { SceneRenderer, type CarInstance, type CompiledModel, type ViewportRect } from "./render/sceneRenderer.js";
+import {
+  SceneRenderer, type CarInstance, type CompiledModel, type SceneRibbon, type ViewportRect,
+} from "./render/sceneRenderer.js";
 import {
   canvasToUiPoint, drawLoadingScreen, drawUiDrawItems, stepLoadingPhase, UiBatchBuilder, UiRenderer,
   uiTextMeasurer, type UiItemResources, type UiViewportMode,
 } from "./render/uiRenderer.js";
 import {
   cameraModeToHudGroup, COUNTDOWN_DURATION, COUNTDOWN_RACE_START_TIME, countdownFrame, formatResultsRowTimes,
-  HUD_LABEL_KEYS, type HudAtlas, type HudEliminationNotice, type HudLabelKey, type HudModelInput, type HudPoint,
-  type HudVehicle, type LaunchResult, type SpeedUnits,
+  HUD_LABEL_KEYS, racelineBoostInput, type HudAtlas, type HudEliminationNotice, type HudLabelKey, type HudModelInput,
+  type HudPoint, type HudVehicle, type LaunchResult, type SpeedUnits,
 } from "./ui/hudModel.js";
 import {
   MENU_SCREEN_SCRIPTS, MENU_SCREEN_TITLES, MenuController, OVER_RACE_STATES, type MenuCar, type MenuCommand,
@@ -69,6 +73,11 @@ export interface EngineSnapshot {
   stillRacing: number;
   /** ELIMINATION: whether the player has been knocked out. */
   playerEliminated: boolean;
+  /**
+   * RACELINE: the player's boost energy (0..1), the current lap's on-line percentage, whether they are on the line,
+   * and their signed lateral offset (m) from it along the line's lateral axis.
+   */
+  raceline: { energy: number; lapPercent: number; onLine: boolean; lineOffset: number } | null;
   boostCharges: number;
   boostActive: boolean;
   cameraMode: CameraMode;
@@ -130,6 +139,9 @@ interface ActiveRace {
   /** ELIMINATION: knock-outs already announced, and the latest cut's HUD notice (seconds since the cut). */
   eliminationsSeen: number;
   eliminationNotice?: { player: boolean; names: readonly string[]; time: number };
+  /** RACELINE: the ground the racing-line ribbon sits on, and the ribbon's reused vertex buffer. */
+  ground: GroundSampleFn;
+  ribbonVertices?: Float32Array;
 }
 
 /** CARDATA physics burns boost for 7 s (`VehiclePhysics` sets `boostTimer = 7`). */
@@ -484,12 +496,14 @@ export const MODE_ICON_TEXTURES: Readonly<Record<RaceMode, string>> = {
   RACING: "GRAPHICS\\GAME\\COMMON\\MODEICON\\RACING.PSD",
   RACING_BOOST: "GRAPHICS\\GAME\\COMMON\\MODEICON\\BOOST.PSD",
   ELIMINATION: "GRAPHICS\\GAME\\COMMON\\MODEICON\\ELIMINAT.PSD",
+  RACELINE: "GRAPHICS\\GAME\\COMMON\\MODEICON\\RACELINE.PSD",
 };
 /** Race-type names and CMODE.UI descriptions. */
 export const MODE_TEXT_KEYS: Readonly<Record<RaceMode, { name: string; description: string }>> = {
   RACING: { name: "TXT_GAME_MODE_STANDARD", description: "TXT_GAME_MODE_STANDARD_RACE_DES" },
   RACING_BOOST: { name: "TXT_GAMEMODE_BOOST", description: "TXT_GAMEMODE_BOOST_DES" },
   ELIMINATION: { name: "TXT_GAME_MODE_ELIMINATION", description: "TXT_GAME_MODE_ELIMINATION_RACE_DES" },
+  RACELINE: { name: "TXT_GAME_MODE_RACING_LINE", description: "TXT_GAME_MODE_RACING_LINE_DES" },
 };
 /** fr3.exe overrides the MENU_RNG pulse TIME_LENGTH with 0.266667 s (`0x4a2af0`). */
 const MENU_PULSE_SECONDS = 0.266667;
@@ -537,9 +551,12 @@ export function isLargeUiTexture(entry: Pick<PcgEntry, "storedWidth" | "storedHe
   return entry.storedWidth * entry.storedHeight >= 1024 * 1024;
 }
 
-/** The player's driving input for a race mode: boost exists only in RACING_BOOST (standard RACING has no boost HUD). */
+/**
+ * The player's driving input for a race mode: boost exists only in RACING_BOOST and RACELINE (standard RACING and
+ * ELIMINATION have no boost HUD).
+ */
 export function playerDrivingInput(mode: RaceMode, driving: DrivingInput): DrivingInput {
-  return mode === "RACING_BOOST" || !driving.boost ? driving : { ...driving, boost: false };
+  return mode === "RACING_BOOST" || mode === "RACELINE" || !driving.boost ? driving : { ...driving, boost: false };
 }
 
 /**
@@ -884,7 +901,9 @@ function buildScreenScene(state: MenuState, view: MenuView, ctx: MenuSceneContex
     }
 
     case "MODE_SELECT": {
-      const modes: [string, RaceMode][] = [["BUTTON1", "RACING"], ["BUTTON2", "RACING_BOOST"], ["BUTTON3", "ELIMINATION"]];
+      const modes: [string, RaceMode][] = [
+        ["BUTTON1", "RACING"], ["BUTTON2", "RACING_BOOST"], ["BUTTON3", "ELIMINATION"], ["BUTTON4", "RACELINE"],
+      ];
       for (let i = 1; i <= 17; i++) reveal(`BUTTON${i}`, i <= modes.length);
       for (const [id, mode] of modes) screen.setNodeTexture(id, MODE_ICON_TEXTURES[mode]);
       pinMenuBar(screen, screen.id, 0.1392, 0.4521);
@@ -1035,10 +1054,12 @@ function buildScreenScene(state: MenuState, view: MenuView, ctx: MenuSceneContex
       ];
       const update = (v: MenuView) => {
         const o = v.raceOptions;
-        // Elimination fixes LAPS (3) and OPPONENTS (5): the rows show the values but cannot be focused.
-        const fixed = o.mode === "ELIMINATION";
-        for (const id of ["LAPS", "OPPS"]) screen.setNodeEnabled(id, !fixed);
-        if (fixed && ["laps", "opps"].includes(screen.getFocusedId()?.toLowerCase() ?? "")) screen.setFocus("FIELD");
+        // Elimination fixes LAPS (3) and OPPONENTS (5), Raceline OPPONENTS (5): fixed rows show their values but
+        // cannot be focused.
+        const fixed = o.mode === "ELIMINATION" ? ["LAPS", "OPPS"] : o.mode === "RACELINE" ? ["OPPS"] : [];
+        for (const id of ["LAPS", "OPPS"]) screen.setNodeEnabled(id, !fixed.includes(id));
+        const focused = screen.getFocusedId()?.toUpperCase() ?? "";
+        if (fixed.includes(focused)) screen.setFocus(fixed.includes("LAPS") ? "FIELD" : "LAPS");
         screen.setNodeTextRaw("LAPSNUMBER", String(o.laps));
         screen.setNodeTextRaw("OPPSNUMBER", String(o.opponents));
         screen.setNodeText("FIELDNUMBER", o.fieldType === "MATCH" ? "TXT_RACE_OPTIONS_AI_TYPE_SAME" : "TXT_RACE_OPTIONS_AI_TYPE_MIXED");
@@ -1537,11 +1558,13 @@ function buildCupDetailsScene(screen: UiScreenInstance, view: MenuView, ctx: Men
     return place !== undefined ? formatFinishingPosition(ctx.translation, place)
       : tr("TXT_COMPETITION_DETAILS_NOT_RACED", "NOT RACED");
   });
-  layoutCupDetailsTable(screen, places, ctx.fonts);
+  const nameWidth = layoutCupDetailsTable(screen, places, ctx.fonts);
+  const rowFont = ctx.fonts?.[CMPDS_FONT]?.font;
   screen.setListItems(CMPDS_LISTS.number, rounds.map((_, i) => ({ text: String(i + 1), colour: current(i) })));
-  screen.setListItems(CMPDS_LISTS.name, rounds.map((round, i) => ({
-    text: `${location(round.trackId)}, ${modeName(ctx.translation, round.gameplayId)}`, colour: current(i),
-  })));
+  screen.setListItems(CMPDS_LISTS.name, rounds.map((round, i) => {
+    const text = `${location(round.trackId)}, ${modeName(ctx.translation, round.gameplayId)}`;
+    return { text: rowFont ? fitTextLine(rowFont, text, nameWidth * CMPDS_TABLE.unit * 640) : text, colour: current(i) };
+  }));
   screen.setListItems(CMPDS_LISTS.place, places.map((text, i) => ({ text, colour: current(i) })));
   screen.setListItems(CMPDS_LISTS.points, rounds.map((_, i) => ({
     text: results[i]?.points !== undefined ? String(results[i]!.points) : "-", colour: current(i),
@@ -1577,14 +1600,16 @@ const CMPDS_PLACE_HEADER = "COMPETITION_TABLE_COLUMN_TYPE_PLACE_HEADER_TEXT";
  * (x 0.83437). One parent unit is 0.75625 of the screen width once TABLE_BACKGROUND has opened.
  */
 export const CMPDS_TABLE = { nameX: 0.03719, placeX: 0.606055, pointsX: 0.83437, unit: 0.75625, gap: 0.02 } as const;
+/** The table rows' font (the headers' FONT 2). */
+const CMPDS_FONT = 2;
 
 /**
  * Fit CMPDS's table to its rows [I]: the rows use the headers' FONT 2 (the lists have none, so they would use the
  * wide font 0), the place column right-aligns against the points column (header too), and the name column ends
  * where the widest place text starts, so a long round name is clipped rather than drawn under the place.
  */
-function layoutCupDetailsTable(screen: UiScreenInstance, places: readonly string[], fonts?: readonly FontAtlas[]): void {
-  const font = 2;
+function layoutCupDetailsTable(screen: UiScreenInstance, places: readonly string[], fonts?: readonly FontAtlas[]): number {
+  const font = CMPDS_FONT;
   for (const id of Object.values(CMPDS_LISTS)) screen.setNodeFont(id, font);
   const { nameX, placeX, pointsX, unit, gap } = CMPDS_TABLE;
   const placeWidth = pointsX - placeX - gap;
@@ -1594,7 +1619,23 @@ function layoutCupDetailsTable(screen: UiScreenInstance, places: readonly string
   }
   const atlas = fonts?.[font]?.font;
   const widest = atlas ? Math.max(0, ...places.map(text => measureTextLine(atlas, text) / 640 / unit)) : 0;
-  screen.setNodeSize(CMPDS_LISTS.name, Math.max(0.1, placeX + placeWidth - widest - gap / 2 - nameX));
+  const nameWidth = Math.max(0.1, placeX + placeWidth - widest - gap / 2 - nameX);
+  screen.setNodeSize(CMPDS_LISTS.name, nameWidth);
+  return nameWidth;
+}
+
+/**
+ * `text` cut to `maxWidth` reference pixels (640-wide screen) in `font`: unchanged when it fits, otherwise trimmed at
+ * the end and closed with "..." [I]. A CMPDS row such as "THE FISHING TOWN (REVERSE), STANDARD RACE" is wider than
+ * the name column, and the game strings have no shorter forms.
+ */
+export function fitTextLine(font: FontAtlas["font"], text: string, maxWidth: number): string {
+  if (measureTextLine(font, text) <= maxWidth) return text;
+  for (let length = text.length - 1; length > 0; length--) {
+    const cut = `${text.slice(0, length).trimEnd()}...`;
+    if (measureTextLine(font, cut) <= maxWidth) return cut;
+  }
+  return "...";
 }
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1685,13 +1726,28 @@ export interface RaceHudSource {
   readonly launchBanner?: { result: LaunchResult; time: number };
   /** ELIMINATION: the latest cut's knock-out notice. */
   readonly eliminationNotice?: HudEliminationNotice;
+  /** RACELINE: the player's line energy and lap share. */
+  readonly raceline?: RacelineStatus;
   readonly mapEnabled: boolean;
   readonly course: readonly HudPoint[];
   readonly cars: readonly HudVehicle[];
   readonly labels?: Partial<Record<HudLabelKey, string>>;
 }
 
-/** Assemble the authentic HUD input (§7.4): no total time, needle on MAX_RPM, boost bar only in RACING_BOOST. */
+/**
+ * The snapshot's RACELINE fields: energy 0..1, the current lap's on-line share as a whole percentage, on the line, and
+ * the signed offset from it.
+ */
+export function racelineSnapshot(status: RacelineStatus | undefined, lineOffset = 0): EngineSnapshot["raceline"] {
+  return status
+    ? { energy: status.energy, lapPercent: Math.round(100 * status.lapShare), onLine: status.onLine, lineOffset }
+    : null;
+}
+
+/**
+ * Assemble the authentic HUD input (§7.4): no total time, needle on MAX_RPM, boost bar only in RACING_BOOST and
+ * RACELINE (where it shows the line energy, with the lap's on-line percentage under it).
+ */
 export function buildRaceHudInput(source: RaceHudSource): HudModelInput {
   const input: HudModelInput = {
     speedMps: source.speedMps,
@@ -1724,6 +1780,11 @@ export function buildRaceHudInput(source: RaceHudSource): HudModelInput {
       energy: 0,
       charges: clamp(Math.trunc(source.boostCharges), 0, 2),
     };
+  }
+  if (source.mode === "RACELINE") {
+    input.boost = racelineBoostInput(source.raceline?.energy ?? 0, source.boostActive,
+      1 - source.boostTimer / BOOST_BURN_SECONDS);
+    if (source.raceline) input.raceline = { lapShare: source.raceline.lapShare, onLine: source.raceline.onLine };
   }
   return input;
 }
@@ -1763,7 +1824,7 @@ export function buildQuickRaceSetups(
       mode,
       transmission: "AUTO",
       opponentIds,
-      ...(mode === "ELIMINATION" ? { opponents: ELIMINATION_CARS - 1 } : {}),
+      ...(mode === "ELIMINATION" ? { opponents: ELIMINATION_CARS - 1 } : mode === "RACELINE" ? { opponents: RACELINE_CARS - 1 } : {}),
     });
   }
   return setups;
@@ -2061,6 +2122,7 @@ export class FordRacing3App {
       mode: race?.setup.mode ?? null,
       stillRacing: race?.race.racingCount ?? 0,
       playerEliminated: standing?.eliminatedOnLap !== undefined,
+      raceline: race ? racelineSnapshot(race.race.raceline("player"), this.playerLineOffset(race)) : null,
       boostCharges: player?.physics.state.boostCharges ?? 0,
       boostActive: player?.physics.state.boostActive ?? false,
       cameraMode: race?.camera.mode ?? "CHASE_FAR",
@@ -2566,7 +2628,8 @@ export class FordRacing3App {
   /** ROPT.UI OPPS / FIELD: the opponent field (preset ids first, then a MIX spread or same-class MATCH cars). */
   private pickOpponents(setup: RaceSetup, player: ResolvedCarConfig): string[] {
     if (setup.fixedField) return (setup.opponentIds ?? []).filter(id => this.carConfigs.has(id));
-    const count = setup.mode === "ELIMINATION" ? ELIMINATION_CARS - 1 : clamp(Math.trunc(setup.opponents ?? 5), 0, 5);
+    const count = setup.mode === "ELIMINATION" ? ELIMINATION_CARS - 1 : setup.mode === "RACELINE" ? RACELINE_CARS - 1
+      : clamp(Math.trunc(setup.opponents ?? 5), 0, 5);
     const preset = (setup.opponentIds ?? []).filter(id => this.carConfigs.has(id) && id !== player.car.id);
     const others = this.assets.installedCars.map(c => c.car.id).filter(id => id !== player.car.id && !preset.includes(id));
     const group = player.car.fields.CAR_GROUP_TYPE;
@@ -2661,6 +2724,8 @@ export class FordRacing3App {
         introSeconds: 1.4,
         // The fr3 countdown chain (§5.13) starts the race on GO's keyframe c, 2.9 s after "3" appears.
         countdownStepSeconds: COUNTDOWN_RACE_START_TIME / 3,
+        // A RACELINE burn runs as long as the physics burns it.
+        ...(setup.mode === "RACELINE" ? { boostDuration: BOOST_BURN_SECONDS } : {}),
       });
 
       const difficulty = this.assets.tables.game.difficulty[setup.difficulty];
@@ -2675,7 +2740,11 @@ export class FordRacing3App {
           position: [gridSlot.position[0], gridSlot.position[1] + 0.05, gridSlot.position[2]],
           yaw,
           automatic: index === 0 ? automatic : true,
+          // RACELINE: every AI car races with GAMEDATA's AI_RACELINE_POWER_BOOST for the difficulty (1 elsewhere).
+          ...(index === 0 ? {} : { powerMultiplier: aiPowerMultiplier(setup.mode, difficulty) }),
         });
+        // RACELINE's only boost is the player's line energy: no car starts with the physics' two charges.
+        if (setup.mode === "RACELINE") physics.state.boostCharges = 0;
         const packSlot = ((index - 1) / 4) * 2 - 1;
         return {
           id: entrants[index]!.id,
@@ -2741,6 +2810,7 @@ export class FordRacing3App {
         finishHoldTimer: 0,
         finishedReported: false,
         eliminationsSeen: 0,
+        ground,
       };
       this.menu.setLoadProgress(requestId, 1);
       prepared = { activeRace, hudUnits, hudResult, playerCfg };
@@ -2891,10 +2961,12 @@ export class FordRacing3App {
       const standing = active.race.standings.find(s => s.id === r.id);
 
       let ctrl: DrivingInput;
+      let racelineReady = false;
       if (!mobile) {
         ctrl = gridHoldInput(r.isPlayer ? driving.throttle : AI_GRID_HOLD_THROTTLE);
       } else if (r.isPlayer && active.race.phase !== "FINISHED") {
         ctrl = playerDrivingInput(active.setup.mode, driving);
+        racelineReady = active.setup.mode === "RACELINE" && active.race.canStartBoost(r.id);
       } else {
         if (!r.isPlayer) updateAiRecovery(r, dt, active.race.phase, active.race.phaseElapsed);
         const ai = r.ai ?? (r.ai = new AiDriver(racingLine, {
@@ -2922,7 +2994,10 @@ export class FordRacing3App {
         ctrl = aiControlToDrivingInput(finalOut, r.physics.state);
       }
 
+      // RACELINE: a full energy bar is the player's one physics charge; the press that burns it spends the bar.
+      if (r.isPlayer && active.setup.mode === "RACELINE") r.physics.state.boostCharges = racelineReady ? 1 : 0;
       r.physics.step(dt, ctrl);
+      if (racelineReady && r.physics.state.boostCharges === 0) active.race.tryBoost(r.id);
 
       if (!mobile) holdOnGrid(r.physics, active.race.grid[active.racers.indexOf(r)]!);
 
@@ -3112,7 +3187,26 @@ export class FordRacing3App {
       carInstances,
       active.trackData.fog ?? undefined,
       { x: 0, y: 0, width, height },
+      this.racelineRibbon(active),
     );
+  }
+
+  /** RACELINE: the player's signed lateral offset (m) from the racing line. */
+  private playerLineOffset(active: ActiveRace): number {
+    const ps = active.racers[0]!.physics.state;
+    const line = active.trackData.racingLine;
+    const progress = active.spatial.queryProgress(ps.position[0], ps.position[2]);
+    return racingLineOffset(line, { u: progress.interpolant, lateralOffset: lineLateralOffset(line, progress) });
+  }
+
+  /** RACELINE: the racing line on the road ahead of the player until they finish, green on the line and red off it. */
+  private racelineRibbon(active: ActiveRace): SceneRibbon | undefined {
+    const status = active.race.raceline("player");
+    if (!status || active.race.phase === "FINISHED") return undefined;
+    const ps = active.racers[0]!.physics.state;
+    const u = active.spatial.queryProgress(ps.position[0], ps.position[2]).interpolant;
+    active.ribbonVertices = racingLineRibbon(active.trackData.racingLine, u, active.ground, 48, active.ribbonVertices);
+    return { vertices: active.ribbonVertices, colour: status.onLine ? RACELINE_RIBBON_ON : RACELINE_RIBBON_OFF };
   }
 
   private renderRaceHud(active: ActiveRace, settings: Readonly<MenuSettings>, width: number, height: number): void {
@@ -3147,6 +3241,7 @@ export class FordRacing3App {
       phaseElapsed: active.race.phaseElapsed,
       launchBanner: banner && { result: banner.result, time: active.race.elapsedRaceTime - banner.start },
       eliminationNotice: active.eliminationNotice,
+      raceline: active.race.raceline("player"),
       mapEnabled: settings.trackMap,
       course: active.courseMap,
       cars: active.racers.map(r => ({

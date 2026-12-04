@@ -15,7 +15,7 @@ import { COUNTDOWN_RACE_START_TIME } from "../ui/hudModel";
 import type { VirtualFileSystem } from "../vfs/types";
 import { measureAiCarLimits } from "./aiCarLimits";
 import { AiDriver, trackProgressDelta } from "./aiDriver";
-import { RaceManager, type RaceObservation, type RacePhase } from "./raceManager";
+import { aiPowerMultiplier, RaceManager, type RaceObservation, type RacePhase } from "./raceManager";
 import {
   AI_GRID_HOLD_THROTTLE, aiControlToDrivingInput, driveAiRacer, gridHoldInput, holdOnGrid, lineLateralOffset,
   resolveRacerCollisions, resolveTrackDifficultyScales, sampleRacers, updateAiRecovery, type RaceStepRacer,
@@ -99,7 +99,8 @@ export interface SweepOptions {
   readonly lineup?: readonly string[];
   readonly seconds?: number;
   readonly difficulty?: DifficultyLevel;
-  readonly mode?: "RACING" | "RACING_BOOST";
+  /** RACELINE gives every car its AI power boost (`aiPowerMultiplier`); the lineup must then be six cars. */
+  readonly mode?: "RACING" | "RACING_BOOST" | "RACELINE";
 }
 
 /**
@@ -210,6 +211,7 @@ export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: S
       position: [slot.position[0], slot.position[1] + 0.05, slot.position[2]],
       yaw: Math.atan2(slot.forward[0], slot.forward[2]),
       automatic: true,
+      powerMultiplier: aiPowerMultiplier(mode, difficulty),
     });
     return {
       id: `car-${index}`, car: carId, physics, lowSpeedTimer: 0, flippedTimer: 0,

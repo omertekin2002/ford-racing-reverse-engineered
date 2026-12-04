@@ -1,13 +1,13 @@
-import type { DifficultyLevel, RaceDefinition, RaceRule, RacingLine } from "../formats/databases";
+import type { DifficultyLevel, GameSettings, RaceDefinition, RaceRule, RacingLine } from "../formats/databases";
 import { clamp, lerp, quatFromAxisAngle, type Quat, type Vec3 } from "../math/mat4";
 import {
   sampleRacingLine, trackProgressDelta, validateCircuit, wrapTrackProgress,
   type CarControlOutput, type CarTelemetryView, type TrackProgressSample,
 } from "./aiDriver";
 
-export type RaceMode = "RACING" | "RACING_BOOST" | "ELIMINATION";
+export type RaceMode = "RACING" | "RACING_BOOST" | "ELIMINATION" | "RACELINE";
 /** The RULES.DAT modes this engine plays; the others (OVERTAKE, DUEL, ...) are not implemented yet. */
-export const SUPPORTED_RACE_MODES: readonly RaceMode[] = ["RACING", "RACING_BOOST", "ELIMINATION"];
+export const SUPPORTED_RACE_MODES: readonly RaceMode[] = ["RACING", "RACING_BOOST", "ELIMINATION", "RACELINE"];
 
 export function isSupportedRaceMode(mode: string | undefined): mode is RaceMode {
   return SUPPORTED_RACE_MODES.includes(mode as RaceMode);
@@ -21,6 +21,87 @@ export function isSupportedRaceMode(mode: string | undefined): mode is RaceMode 
 export const ELIMINATION_CARS = 6;
 export const ELIMINATION_LAPS = 3;
 export const ELIMINATED_PER_LAP = 2;
+
+/**
+ * RACELINE (`TXT_GAME_MODE_RACING_LINE_DES`: "USE YOUR BOOST TO KEEP UP WITH THE PACK. CHARGE YOUR BOOST BY DRIVING ON
+ * THE TRACKS RACING LINE"). RULES.DAT fixes the grid at 6 (MIN_CARS = MAX_CARS = 6); the laps are free (MAX_LAPS 99).
+ * The tolerance, the charge rate and the minimum speed are reimplementation choices (docs/game-modes.md).
+ */
+export const RACELINE_CARS = 6;
+/** Lateral distance (m) from the racing line within which a car counts as on it. */
+export const RACELINE_TOLERANCE = 2.5;
+/** Seconds on the line, moving forward, that fill an empty boost bar. */
+export const RACELINE_CHARGE_SECONDS = 8;
+/** Speed (m/s, ~11 mph) below which time on the line charges nothing. */
+export const RACELINE_MIN_SPEED = 5;
+
+/** GAMEDATA.DAT `:AI_RACELINE_POWER_BOOST` ("AI's power boost on RaceLine mode") as an engine power multiplier. */
+export function aiPowerMultiplier(
+  mode: RaceMode, difficulty: Pick<GameSettings["difficulty"][DifficultyLevel], "AI_RACELINE_POWER_BOOST">,
+): number {
+  if (mode !== "RACELINE") return 1;
+  const boost = difficulty.AI_RACELINE_POWER_BOOST;
+  return Number.isFinite(boost) ? Math.max(0, 1 + boost) : 1;
+}
+
+/**
+ * Signed lateral offset (m, along the line's lateral axis) from the racing line the AI drives to a car: the corridor
+ * centre plus the line's authored offset at `track.u`, clamped to the road the way `sampleRacingLine` clamps it.
+ */
+export function racingLineOffset(line: RacingLine, track: TrackProgressSample): number {
+  const sample = sampleRacingLine(line, track.u, 0, true);
+  return track.lateralOffset - clamp(sample.offset, -sample.halfWidth, sample.halfWidth);
+}
+
+/** Lateral distance (m) from a car to the racing line ({@link racingLineOffset} without its sign). */
+export function racingLineDistance(line: RacingLine, track: TrackProgressSample): number {
+  return Math.abs(racingLineOffset(line, track));
+}
+
+/** RACELINE racing-line marker: distance (m) ahead of the car it starts and ends, its width (m) and lift (m). */
+export const RACELINE_RIBBON_START = 3;
+export const RACELINE_RIBBON_END = 63;
+export const RACELINE_RIBBON_WIDTH = 0.45;
+const ribbonLift = 0.06;
+/** Ribbon colours (linear RGBA): green on the line, red off it, as `TXT_GAME_MODE_RACING_LINE_HELP` describes [I]. */
+export const RACELINE_RIBBON_ON: readonly [number, number, number, number] = [0.2, 0.95, 0.3, 0.6];
+export const RACELINE_RIBBON_OFF: readonly [number, number, number, number] = [0.95, 0.18, 0.12, 0.6];
+
+/**
+ * World-space triangle strip of the racing line ahead of track progress `u`: `pairs` cross-sections from
+ * {@link RACELINE_RIBBON_START} to {@link RACELINE_RIBBON_END} metres ahead, each a left and a right vertex
+ * {@link RACELINE_RIBBON_WIDTH} apart across the line, lifted just above the ground `ground` reports (or the line's own
+ * height). Written into `out` when it holds exactly `pairs` cross-sections.
+ */
+export function racingLineRibbon(
+  line: RacingLine, u: number, ground?: GroundSampleFn, pairs = 48, out?: Float32Array,
+): Float32Array {
+  const count = Math.max(2, Math.trunc(pairs));
+  const vertices = out?.length === count * 6 ? out : new Float32Array(count * 6);
+  const half = RACELINE_RIBBON_WIDTH / 2;
+  for (let i = 0; i < count; i++) {
+    const distance = RACELINE_RIBBON_START + (RACELINE_RIBBON_END - RACELINE_RIBBON_START) * i / (count - 1);
+    const { position, lateral } = sampleRacingLine(line, u + distance / line.length, 0, true);
+    const length = Math.hypot(lateral[0], lateral[2]) || 1;
+    const x = lateral[0] / length * half;
+    const z = lateral[2] / length * half;
+    const y = (sampleGroundHeight(ground, position[0], position[2]) ?? position[1]) + ribbonLift;
+    vertices.set([position[0] - x, y, position[2] - z, position[0] + x, y, position[2] + z], i * 6);
+  }
+  return vertices;
+}
+
+/** RACELINE: the player's boost energy and the current lap's share driven on the line. */
+export interface RacelineStatus {
+  /** Boost energy, 0..1; a full bar (1) buys one burn. */
+  readonly energy: number;
+  /** Whether the car was within {@link RACELINE_TOLERANCE} of the line at the last update. */
+  readonly onLine: boolean;
+  /** Share (0..1) of the current lap's forward distance driven on the line; 0 before any distance. */
+  readonly lapShare: number;
+  /** The share of the last completed lap, once one is complete. */
+  readonly lastLapShare: number | null;
+}
 export type RacePhase = "INTRO" | "COUNTDOWN" | "RACING" | "FINISHED";
 export type GroundSampleFn = (x: number, z: number) => number | { readonly height: number } | null | undefined;
 
@@ -147,6 +228,12 @@ interface EntrantState {
   boostUntil: number;
   eliminatedOnLap: number | null;
   eliminatedPlace: number | null;
+  /** RACELINE (player only): boost energy, and the current lap's forward distance overall and on the line. */
+  energy: number;
+  onLine: boolean;
+  lapDistance: number;
+  lapLineDistance: number;
+  lastLapShare: number | null;
 }
 
 const goSeconds = 0.8;
@@ -184,6 +271,9 @@ export class RaceManager {
     if (options.mode === "ELIMINATION" && (entrants.length !== ELIMINATION_CARS || laps !== ELIMINATION_LAPS)) {
       throw new RangeError(`An elimination race runs ${ELIMINATION_CARS} cars over ${ELIMINATION_LAPS} laps`);
     }
+    if (options.mode === "RACELINE" && entrants.length !== RACELINE_CARS) {
+      throw new RangeError(`A raceline race runs ${RACELINE_CARS} cars`);
+    }
     this.checkpoints = [...new Set(options.checkpoints ?? [0.3, 0.65])].sort((a, b) => a - b);
     if (this.checkpoints.some(checkpoint => !(checkpoint > 0 && checkpoint < 1))) {
       throw new RangeError("Lap checkpoints must be between zero and one");
@@ -211,6 +301,7 @@ export class RaceManager {
         entrant: { ...entrant }, slot, u, progress, checkpointsPassed: 0, completedLaps: 0, lapStart: null,
         bestLapTime: null, finishTime: null, wrongWay: false, negativeTime: 0, boostCharges: this.boostChargesPerLap,
         boostUntil: 0, eliminatedOnLap: null, eliminatedPlace: null,
+        energy: 0, onLine: false, lapDistance: 0, lapLineDistance: 0, lastLapShare: null,
       });
       return {
         id: entrant.id, position, forward: heading, progress, track: { u, lateralOffset },
@@ -257,13 +348,37 @@ export class RaceManager {
     return this.states.get(id)?.eliminatedOnLap != null;
   }
 
+  /**
+   * Start a burn for `id`: RACING_BOOST spends one of the lap's charges; RACELINE spends a full energy bar (the
+   * player only). Refused before GO, after the car finished, while a burn is running, or with nothing to spend.
+   */
   tryBoost(id: string): boolean {
-    const state = this.states.get(id);
-    if (this.phase !== "RACING" || !state || state.finishTime !== null || state.boostCharges === 0
-      || state.boostUntil > this.raceTime || this.boostDuration === 0) return false;
-    state.boostCharges--;
+    if (!this.canStartBoost(id)) return false;
+    const state = this.states.get(id)!;
+    if (this.options.mode === "RACELINE") state.energy = 0;
+    else state.boostCharges--;
     state.boostUntil = this.raceTime + this.boostDuration;
     return true;
+  }
+
+  /** Whether {@link tryBoost} would start a burn for `id` now. */
+  canStartBoost(id: string): boolean {
+    const state = this.states.get(id);
+    if (this.phase !== "RACING" || !state || state.finishTime !== null || state.boostUntil > this.raceTime
+      || this.boostDuration === 0) return false;
+    return this.options.mode === "RACELINE" ? state.entrant.isPlayer === true && state.energy >= 1 : state.boostCharges > 0;
+  }
+
+  /** RACELINE: the player's energy and line share (undefined in other modes and for AI cars, which never charge). */
+  raceline(id: string): RacelineStatus | undefined {
+    const state = this.states.get(id);
+    if (this.options.mode !== "RACELINE" || !state?.entrant.isPlayer) return undefined;
+    return {
+      energy: state.energy,
+      onLine: state.onLine,
+      lapShare: state.lapDistance > 0 ? clamp(state.lapLineDistance / state.lapDistance, 0, 1) : 0,
+      lastLapShare: state.lastLapShare,
+    };
   }
 
   /** Resolve the player's controls after finishing, easing into the AI's controls. */
@@ -324,6 +439,8 @@ export class RaceManager {
       state.u = wrapTrackProgress(state.u + advance);
       state.progress += advance;
       this.updateWrongWay(state, observation.car, advance, racingElapsed);
+      const racelineStep = this.options.mode === "RACELINE" && state.entrant.isPlayer
+        ? this.chargeRaceline(state, observation, advance, racingElapsed) : undefined;
       if (advance <= 0) continue;
       const crossingTime = (distance: number) => startTime + racingElapsed * clamp((distance - previous) / advance, 0, 1);
       if (state.lapStart === null) {
@@ -341,6 +458,7 @@ export class RaceManager {
       if (state.checkpointsPassed !== this.checkpoints.length || state.progress < lap + 1 - 1e-12) continue;
 
       const finish = crossingTime(lap + 1);
+      if (racelineStep) this.closeRacelineLap(state, previous, lap + 1, racelineStep);
       const lapTime = finish - state.lapStart;
       state.bestLapTime = Math.min(state.bestLapTime ?? Infinity, lapTime);
       state.completedLaps++;
@@ -409,6 +527,38 @@ export class RaceManager {
         });
       });
     }
+  }
+
+  /**
+   * RACELINE: whether the player is on the line after this step, energy for the time spent on it moving forward (none
+   * while a burn runs), and the step's forward distance (past the start line) added to the current lap's totals.
+   */
+  private chargeRaceline(
+    state: EntrantState, observation: RaceObservation, advance: number, dt: number,
+  ): { readonly onLine: boolean; readonly distance: number } {
+    const onLine = Number.isFinite(observation.track.lateralOffset)
+      && racingLineDistance(this.options.line, observation.track) <= RACELINE_TOLERANCE;
+    state.onLine = onLine;
+    const forward = advance > 0 && !state.wrongWay && observation.car.speed >= RACELINE_MIN_SPEED;
+    if (onLine && forward && state.boostUntil <= this.raceTime) {
+      state.energy = Math.min(1, state.energy + dt / RACELINE_CHARGE_SECONDS);
+    }
+    const distance = advance > 0 ? Math.max(0, state.progress - Math.max(0, state.progress - advance)) : 0;
+    state.lapDistance += distance;
+    if (onLine) state.lapLineDistance += distance;
+    return { onLine, distance };
+  }
+
+  /** RACELINE: split a step that crossed the finish line at `boundary` between the lap it closed and the next one. */
+  private closeRacelineLap(
+    state: EntrantState, previous: number, boundary: number, step: { readonly onLine: boolean; readonly distance: number },
+  ): void {
+    const after = clamp(state.progress - Math.max(previous, boundary), 0, step.distance);
+    const closedDistance = state.lapDistance - after;
+    const closedLine = state.lapLineDistance - (step.onLine ? after : 0);
+    state.lastLapShare = closedDistance > 0 ? clamp(closedLine / closedDistance, 0, 1) : 0;
+    state.lapDistance = after;
+    state.lapLineDistance = step.onLine ? after : 0;
   }
 
   private updateWrongWay(state: EntrantState, car: CarTelemetryView, delta: number, dt: number): void {
