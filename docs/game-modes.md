@@ -93,3 +93,96 @@ on lap 1 and lap 2, the player winning, knocked-out cars leaving collisions and
 AI traffic, and no boost. `engine/tests/app.test.ts` and
 `engine/tests/menuHud.test.ts` cover CMODE, ROPT, the Quick Race rotation and
 RCRES.
+
+## Cups
+
+The front end's **SHUFFLE COMPETITION** entry runs the cups in
+`game/DATA/ASCII/COMP.DAT`. `COMPETITION1` to `COMPETITION6` can be played;
+`COMPETITION7` to `COMPETITION14` are shown but locked, because each has at
+least one round in a mode the engine does not play yet (`RACELINE`,
+`OVERTAKE` or `DRAFTING`). As with the modes above, everything below the data
+list is this engine's own reading, not byte-checked evidence of how `fr3.exe`
+runs cups.
+
+### What comes from the data
+
+- `COMP.DAT`, one `:NAME COMPETITIONn` record per cup: `:TYPE` (the title
+  string, `TXT_COMPETITION_TITLE_n`), `:ICON_FILENAME` (the CMPSL icon,
+  `GRAPHICS\GAME\CMPICON\<name>.PSD`), `:CUP_FILENAME` (a picture in
+  `GRAPHICS\GAME\CUPS\`), `:DIFFICULTY_LEVEL`, `:CAR_TYPE`, five
+  `:CAR` entries, and 3 to 6 rounds of `:TRACK`, `:NUMBER_OF_LAPS` and
+  `:GAMEPLAY_TYPE`. Parsed by `parseCompetitions` in
+  `engine/src/formats/databases.ts`.
+- The screens are the game's own scripts: `CMPSL.UI` (cup select), `CMPDS.UI`
+  (cup details), `CMPR.UI` (standings), `ERND.UI` (end of round) and `ENDC.UI`
+  (final result). Their texts are the `TXT_COMPETITION_*`, `TXT_COMP_*` and
+  `TXT_TITLE_COMPETITION_*` strings in `game/LANGUAGE/TLATE_*.DAT`.
+- `COMP.DAT` has no points table, and nothing in the data says what retiring
+  does.
+
+### Choices this engine makes
+
+- **Who drives what.** The player drives `:CAR_TYPE` against the five `:CAR`
+  entries: six cars, which is exactly Elimination's fixed grid. Cups 4, 5 and
+  6 list their `:CAR_TYPE` among the five `:CAR` entries as well, so in those
+  cups one AI rival drives the player's model. The field is used as listed:
+  no car is swapped out or added (`RaceSetup.fixedField`).
+- **Rounds.** Each round races its own track, lap count and mode with the
+  cup's difficulty and car. Catch-up stays on, as in Quick Race. Elimination
+  rounds play exactly as described above.
+- **Points.** 10, 8, 6, 4, 2 and 1 points for 1st to 6th (`CUP_POINTS` in
+  `engine/src/game/cupSession.ts`). The places are the round's RCRES order. A
+  car knocked out of an Elimination round scores from its locked place (5th
+  and 6th after lap 1, 3rd and 4th after lap 2). If the player is knocked out,
+  the cars still racing score in the order RCRES lists them.
+- **Ties.** Level on points, the car with more 1st places is ahead, then more
+  2nd places, and so on. If still level, the better place in the latest round
+  decides, then the round before. A car that never finished a round sorts
+  after those that did, in field order (the player, then the `:CAR` order).
+- **Flow.** GAMEF's SHUFFLE COMPETITION (the script's `BUTTON5`, below
+  OPTIONS) opens CMPSL. Left and right step through the 14 cups, and a click on
+  an icon selects it. CMPSL shows the cup's title, and `TXT_COMPETITION_DES_n`
+  for a playable cup or `TXT_CHALLENGE_DETAILS_LOCKED` for a locked one.
+  Locked icons are faded. Enter, or a click on the selected icon, opens CMPDS.
+  CMPDS lists each round's track and race type, with the player's place and
+  points so far, plus the difficulty, the car and the total points. The round
+  that ENTER COMPETITION (or, later, NEXT ROUND) starts is spelled out in full
+  under the car: full track name, race type and laps. A round's laps appear
+  only there, because the row "MOUNTAIN DRIVE (REVERSE), ELIMINATION, 3 LAPS"
+  does not fit before the place column. After the race, RCRES
+  continues to CMPR, which shows the standings after that round. CMPR then
+  goes to ERND, which offers NEXT ROUND (back to CMPDS), MAIN MENU and RETIRE
+  FROM COMPETITION. After the last round, CMPR goes to ENDC instead: the cup's
+  title, `TXT_COMP_RESULTS_1ST`/`2ND`/`3RD` (or `TXT_COMP_RESULTS_4TH`, "YOU
+  FINISHED OUT OF THE TOP THREE"), and, for a top-three finish, the cup's
+  icon in the laurel. Confirming ENDC returns to the main menu.
+- **Leaving a cup.** Nothing is saved, so a cup ends when you leave it: RETIRE
+  FROM COMPETITION (back to CMPSL), MAIN MENU, RETIRE from the pause menu, Esc
+  while a round loads, or Esc on CMPDS before round 1. Quick Race and Single
+  Player then run exactly as they do outside a cup. Esc on ERND goes back to
+  the standings rather than dropping the cup. The confirmation prompts
+  (`TXT_COMPETITION_CONFIRM_*`) are not shown.
+- **No retries.** A cup round's RCRES only continues to the standings. RCEND
+  (RETRY / EXIT) is not shown, so a round cannot be replayed for more points.
+  RESTART in the pause menu still restarts the round before it finishes.
+- **Not in this build.** VIEW REPLAY and SAVE GAME on ERND are greyed out and
+  cannot be selected. CMPDS's rewards rows and VIEW LEADERBOARD are hidden.
+  `REWARD.DAT` unlocks, prize money, trophies, the `CMPIN`/`RNDIN` intro
+  movies and saving cup progress are later work.
+- **Layout set by code.** `CMPSL.UI` writes `COMP_ICON_6`'s position without
+  the leading `:`, so the parser skips it and the icon would sit on top of cup
+  1. The engine places it at the coordinates those lines give. CMPDS's table
+  rows use font 2, the headers' font; the lists name no font, so they would
+  otherwise use the wide font 0. The place column is right-aligned against the
+  points column. The laurels on CMPDS and ENDC hold the cup's CMPSL icon,
+  which is round and transparent. The `CUPS\` pictures are opaque 60×44
+  photos and are not shown.
+
+### Checking it
+
+`engine/tests/cupSession.test.ts` covers the points, standings and
+tie-breaks, Elimination places, round progression, finishing, unknown cars,
+and the playable/locked check against the real `COMP.DAT`.
+`engine/tests/menuHud.test.ts` covers the cup states, back and Esc on each
+cup screen, and leaving a cup. `engine/tests/app.test.ts` opens every cup
+screen from the real scripts and paints it.

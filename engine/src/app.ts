@@ -8,6 +8,7 @@ import type { PcgEntry } from "./formats/pcg.js";
 import type { SpcBank, SpcEntry } from "./formats/spc.js";
 import { lookupTranslation, type TranslationTable } from "./formats/tlate.js";
 import { measureAiCarLimits } from "./game/aiCarLimits.js";
+import { cupDefinitions, isCupPlayable, type CupDefinition } from "./game/cupSession.js";
 import { AiDriver, type CarControlOutput } from "./game/aiDriver.js";
 import { CameraController, cameraPresetFromDefinition, type CameraMode, type CameraView } from "./game/cameraController.js";
 import {
@@ -38,7 +39,8 @@ import {
   type HudVehicle, type LaunchResult, type SpeedUnits,
 } from "./ui/hudModel.js";
 import {
-  MENU_SCREEN_SCRIPTS, MENU_SCREEN_TITLES, MenuController, type MenuCar, type MenuCommand, type MenuScene,
+  MENU_SCREEN_SCRIPTS, MENU_SCREEN_TITLES, MenuController, OVER_RACE_STATES, type MenuCar, type MenuCommand,
+  type MenuCup, type MenuScene,
   type MenuSceneAction, type MenuSelectPage, type MenuSettings, type MenuState, type MenuTrack, type MenuValueKey,
   type MenuView, type RaceSetup, type RaceStanding,
 } from "./ui/menuController.js";
@@ -575,6 +577,8 @@ export interface MenuSceneContext {
   readonly languages?: readonly string[];
   /** All selectable cars, for CAR.UI's FR3_PAGE_COUNTER. */
   readonly cars?: readonly MenuCar[];
+  /** All selectable tracks (CMPDS names each cup round's track). */
+  readonly tracks?: readonly MenuTrack[];
   /** Mode of the race whose results RCRES.UI shows. */
   readonly resultsMode?: () => RaceMode | undefined;
   /** Row of `view.standings` that belongs to the local player. */
@@ -593,7 +597,12 @@ export interface AppMenuScene extends MenuScene {
   readonly overRace?: boolean;
   /** Non-button nodes drawn in the disabled grey (e.g. DISP's SCREEN MODE value). */
   readonly dimmed?: readonly string[];
+  /** Graphics drawn at {@link FADED_GRAPHIC_ALPHA} of their alpha (CMPSL's locked cup icons). */
+  readonly faded?: readonly string[];
 }
+
+/** Alpha scale of a faded (unavailable) graphic [I]. */
+export const FADED_GRAPHIC_ALPHA = 0.35;
 
 export function carGroupLabel(translation: TranslationTable, group: string): string {
   const key = CAR_GROUP_TEXT_ALIASES[group.toUpperCase()] ?? `TXT_CAR_THEME_${group.toUpperCase()}`;
@@ -784,9 +793,13 @@ function clickBack(screen: UiScreenInstance, input: MenuInput): MenuInput {
 export function menuDrawItems(scene: AppMenuScene): ResolvedUiDrawItem[] {
   const screen = scene.screen;
   const dimmed = new Set((scene.dimmed ?? []).map(id => id.toLowerCase()));
+  const faded = new Set((scene.faded ?? []).map(id => id.toLowerCase()));
   const items: ResolvedUiDrawItem[] = [];
-  for (const item of screen.getDrawItems()) {
-    if (scene.overRace && item.id === screen.id) continue;
+  for (const raw of screen.getDrawItems()) {
+    if (scene.overRace && raw.id === screen.id) continue;
+    const item = raw.textureRef && faded.has(raw.id.toLowerCase())
+      ? { ...raw, color: [raw.color[0], raw.color[1], raw.color[2], Math.round(raw.color[3] * FADED_GRAPHIC_ALPHA)] as [number, number, number, number] }
+      : raw;
     if (item.text !== null && !item.listRow && (!item.enabled || dimmed.has(item.id.toLowerCase()))) {
       items.push({ ...item, textColor: [...DISABLED_TEXT_RGB, item.textColor[3]] });
     } else {
@@ -853,14 +866,20 @@ function buildScreenScene(state: MenuState, view: MenuView, ctx: MenuSceneContex
       for (const id of ["BUTTON1", "BUTTON2", "BUTTON3", "BUTTON4"]) reveal(id);
       // MULTIPLAYER stays visible but cannot be selected (no split screen); EXIT TO OS has no browser equivalent.
       screen.setNodeEnabled("BUTTON3", false);
-      for (const id of ["BUTTON5", "BUTTON6"]) reveal(id, false);
+      // BUTTON5 (EXIT TO OS in the script) becomes SHUFFLE COMPETITION when COMP.DAT has cups [I].
+      const cups = view.cups.length > 0;
+      reveal("BUTTON5", cups);
+      if (cups) screen.setNodeText("BUTTON5", "TXT_MENU_BUTTON_COMPETITION");
+      reveal("BUTTON6", false);
       screen.setNodeTextRaw("GAME_VERSION_INFO", null);
       screen.enableSelectionBar();
       screen.setFocus("BUTTON1");
-      returnFocus({ MODE_SELECT: "BUTTON2", OPTIONS: "BUTTON4" });
+      returnFocus({ MODE_SELECT: "BUTTON2", OPTIONS: "BUTTON4", CUP_SELECT: "BUTTON5" });
       return {
         screen,
-        actions: { BUTTON1: "quick-race", BUTTON2: "single-player", BUTTON4: "options" },
+        actions: {
+          BUTTON1: "quick-race", BUTTON2: "single-player", BUTTON4: "options", ...(cups ? { BUTTON5: "cup-select" } : {}),
+        },
       };
     }
 
@@ -1306,6 +1325,58 @@ function buildScreenScene(state: MenuState, view: MenuView, ctx: MenuSceneContex
       return { screen, actions: { BUTTON1: "continue" }, update, tick, filterInput };
     }
 
+    case "CUP_SELECT":
+      return buildCupSelectScene(screen, view, ctx);
+
+    case "CUP_DETAILS":
+      return buildCupDetailsScene(screen, view, ctx);
+
+    case "CUP_STANDINGS": {
+      const cup = view.cup;
+      if (cup) screen.setNodeText("TITLE", cup.definition.titleKey);
+      const raced = cup?.roundIndex ?? 0;
+      screen.setNodeTextRaw("RESULT_DESC", raced > 0
+        ? `${tr("TXT_COMPETITION_DETAILS_POSITION_AFTER", "POSITION AFTER")} ${tr(`TXT_COMP_ROUND_INTRO_${raced}`, `ROUND ${raced}`)}`
+        : null);
+      const rows = cup?.standings ?? [];
+      const colour = (row: { isPlayer: boolean }) => row.isPlayer ? PLAYER_ROW_RGBA : undefined;
+      screen.setListItems("POSITION_LIST", rows.map(row => ({ text: String(row.position), colour: colour(row) })));
+      screen.setListItems("CAR_NAME_LIST", rows.map(row => ({ text: row.carName, colour: colour(row) })));
+      screen.setListItems("POINTS_LIST", rows.map(row => ({ text: String(row.points), colour: colour(row) })));
+      armVerticalBar(screen, "VERTICAL_BOTTOM_BAR");
+      return { screen, actions: {}, filterInput: confirmOnBottomBar(screen) };
+    }
+
+    case "CUP_ROUND_END": {
+      // No replays or saves in this build: VIEW REPLAY and SAVE GAME are greyed out and skipped by focus.
+      screen.setNodeEnabled("VIEW_REPLAY_BUTTON", false);
+      screen.setNodeEnabled("SAVE_GAME_BUTTON", false);
+      screen.enableSelectionBar();
+      screen.setFocus("NEXT_ROUND_BUTTON");
+      return {
+        screen,
+        actions: {
+          NEXT_ROUND_BUTTON: "next-round", MAIN_MENU_BUTTON: "cup-main-menu", RETIRE_COMP_BUTTON: "retire-cup",
+        },
+      };
+    }
+
+    case "CUP_END": {
+      const cup = view.cup;
+      const position = cup?.playerPosition ?? 0;
+      const podium = position >= 1 && position <= 3;
+      if (cup) screen.setNodeText("COMPETITION_TITLE_TEXT_AREA", cup.definition.titleKey);
+      screen.setNodeText("FINAL_POSITION_TEXT_AREA_MOVING",
+        position < 1 ? null : podium ? `TXT_COMP_RESULTS_${["1ST", "2ND", "3RD"][position - 1]}` : "TXT_COMP_RESULTS_4TH");
+      // A podium finish shows the cup's icon inside the first laurel; the other two areas stay hidden [I].
+      const icon = podium && cup?.definition.icon ? cupIconTexture(cup.definition.icon) : null;
+      screen.setNodeVisible("COMPETITION_GRAPHIC_AREA_1", icon !== null);
+      if (icon) screen.setNodeTexture("COMPETITION_CENTRE_GRAPHIC_1", icon);
+      for (const id of ["COMPETITION_GRAPHIC_AREA_2", "COMPETITION_GRAPHIC_AREA_3"]) screen.setNodeVisible(id, false);
+      armVerticalBar(screen, "VERTICAL_BOTTOM_BAR");
+      return { screen, actions: {}, filterInput: confirmOnBottomBar(screen) };
+    }
+
     case "RACE_END": {
       screen.setNodeTexture("FORDLOGO", FORD_RACE_LOGO);
       // VIEW REPLAY is greyed out (no replay system).
@@ -1318,6 +1389,205 @@ function buildScreenScene(state: MenuState, view: MenuView, ctx: MenuSceneContex
     default:
       return undefined;
   }
+}
+
+/** The gold the front end uses for the player's row and focus (255,249,135). */
+const PLAYER_ROW_RGBA = [255, 249, 135, 255] as [number, number, number, number];
+/** COMP_ICON_6's position as CMPSL.UI writes it (on lines missing their ':' prefix). */
+export const CMPSL_ICON6_POSITION = { x: 0.314063, y: 0.510417 } as const;
+/** CMPSL.UI's fourteen cup icons. */
+export const CUP_ICON_NODES = Array.from({ length: 14 }, (_, i) => `COMP_ICON_${i + 1}`);
+
+/** `GRAPHICS\GAME\CMPICON\<ICON_FILENAME>.PSD`: a cup's CMPSL icon. */
+export function cupIconTexture(icon: string): string {
+  return `GRAPHICS\\GAME\\CMPICON\\${icon}.PSD`;
+}
+
+/**
+ * Every code-set texture the cup screens can show for these cups (preloaded with the front end). The laurels on
+ * CMPDS and ENDC hold the cup's round, transparent CMPSL icon; `:CUP_FILENAME`'s `CUPS\` photos are opaque 60×44
+ * cabinet pictures and are not shown in this slice [I].
+ */
+export function cupTextures(cups: readonly Pick<CupDefinition, "icon">[]): string[] {
+  return [...new Set(cups.flatMap(cup => cup.icon ? [cupIconTexture(cup.icon)] : []))];
+}
+
+/**
+ * COMP.DAT competitions as CMPSL cups: car and track ids resolve to the installed records' spelling, and a cup is
+ * playable only when every round is a mode the engine plays and its car, rivals and tracks are installed.
+ */
+export function buildMenuCups(
+  definitions: readonly CupDefinition[],
+  installed: { readonly carIds: readonly string[]; readonly trackIds: readonly string[] },
+): MenuCup[] {
+  const cars = new Map(installed.carIds.map(id => [id.toLowerCase(), id]));
+  const tracks = new Map(installed.trackIds.map(id => [id.toLowerCase(), id]));
+  return definitions.map(raw => {
+    const car = (id: string) => cars.get(id.toLowerCase()) ?? id;
+    const definition: CupDefinition = {
+      ...raw,
+      playerCarId: car(raw.playerCarId),
+      opponentCarIds: raw.opponentCarIds.map(car),
+      rounds: raw.rounds.map(round => ({ ...round, trackId: tracks.get(round.trackId.toLowerCase()) ?? round.trackId })),
+    };
+    const playable = isCupPlayable(definition, {
+      hasCar: id => cars.has(id.toLowerCase()), hasTrack: id => tracks.has(id.toLowerCase()),
+    });
+    return { definition, playable };
+  });
+}
+
+/** A confirm or a click on VERTICAL_BOTTOM_BAR's PCEnter prompt continues (CMPR, ENDC). */
+function confirmOnBottomBar(screen: UiScreenInstance): (input: MenuInput) => MenuInput {
+  return input => {
+    if (!input.pointerClicked) return input;
+    const hit = drawItemAt(screen, ["MENUBAR", "MENUBAR_ICON", "MENUBAR_PULSE"], input.pointerX, input.pointerY);
+    return hit ? { ...input, pointerClicked: false, confirm: true } : input;
+  };
+}
+
+/** A race mode's short name (RCRES MODETITLE strings). */
+function modeName(translation: TranslationTable, gameplayId: string): string {
+  const mode = isSupportedRaceMode(gameplayId) ? gameplayId : undefined;
+  return (mode && lookupTranslation(translation, MODE_TEXT_KEYS[mode].name)) ?? gameplayId.replaceAll("_", " ");
+}
+
+/**
+ * CMPSL.UI: the fourteen COMP_ICON graphics (CMPICON\<ICON_FILENAME>), the HALO on the selected cup, its title on
+ * MAIN_COM_BUTTON and its text in COMP_DESC_TEXT. Left/right (or a click on an icon) pick the cup; Enter or a click
+ * on the title enters it. Cups the engine cannot play yet are faded and read LOCKED [I].
+ */
+function buildCupSelectScene(screen: UiScreenInstance, view: MenuView, ctx: MenuSceneContext): AppMenuScene {
+  const tr = (key: string, fallback = key) => lookupTranslation(ctx.translation, key) ?? fallback;
+  const faded: string[] = [];
+  // CMPSL.UI writes COMP_ICON_6's position as `POSITION_START` / `POSITION_END` without the leading ':', so the
+  // script parser skips them and the icon would inherit COMP_ICON_1's spot under cup 1; use the script's values.
+  screen.setNodePosition("COMP_ICON_6", CMPSL_ICON6_POSITION.x, CMPSL_ICON6_POSITION.y);
+  CUP_ICON_NODES.forEach((id, index) => {
+    const cup = view.cups[index];
+    screen.setNodeVisible(id, cup?.definition.icon !== undefined);
+    if (cup?.definition.icon) screen.setNodeTexture(id, cupIconTexture(cup.definition.icon));
+    if (cup && !cup.playable) faded.push(id);
+  });
+  screen.enableSelectionBar();
+  screen.setFocus("MAIN_COM_BUTTON");
+  const dimmed: string[] = [];
+  const update = (v: MenuView) => {
+    const cup = v.cups[v.cupIndex];
+    const icon = cup ? screen.getNodeRect(CUP_ICON_NODES[v.cupIndex]!) : undefined;
+    const halo = screen.getNodeRect("COMP_HALO");
+    screen.setNodeVisible("COMP_HALO", icon !== undefined);
+    if (icon && halo) {
+      setNodeScreenPosition(screen, "COMP_HALO", icon.x + (icon.width - halo.width) / 2,
+        icon.y + (icon.height - halo.height) / 2);
+    }
+    screen.setNodeText("MAIN_COM_BUTTON", cup?.definition.titleKey ?? null);
+    dimmed.length = 0;
+    if (cup && !cup.playable) dimmed.push("MAIN_COM_BUTTON");
+    screen.setNodeTextRaw("COMP_DESC_TEXT", !cup ? null : cup.playable
+      ? lookupTranslation(ctx.translation, `TXT_COMPETITION_DES_${cup.definition.number}`) ?? null
+      : tr("TXT_CHALLENGE_DETAILS_LOCKED", "LOCKED"));
+  };
+  update(view);
+  return {
+    screen,
+    actions: { MAIN_COM_BUTTON: "continue" },
+    horizontal: "cup",
+    update,
+    faded,
+    dimmed,
+    pointerAction: (x, y) => {
+      const hit = drawItemAt(screen, CUP_ICON_NODES, x, y);
+      return hit ? { cup: CUP_ICON_NODES.indexOf(hit.toUpperCase()) } : undefined;
+    },
+  };
+}
+
+/**
+ * CMPDS.UI: the cup's rounds (track, race type, laps), the player's place and points per round, the difficulty,
+ * the cup's car and the points so far. ACCEPT starts the next round (ENTER COMPETITION / NEXT ROUND). Rewards and
+ * the leaderboard are not part of this build, so their rows are hidden.
+ */
+function buildCupDetailsScene(screen: UiScreenInstance, view: MenuView, ctx: MenuSceneContext): AppMenuScene {
+  const tr = (key: string, fallback = key) => lookupTranslation(ctx.translation, key) ?? fallback;
+  const cup = view.cup;
+  const definition = cup?.definition;
+  if (definition) screen.setNodeText("TITLE", definition.titleKey);
+  screen.setNodeText("ACCEPT", cup && cup.roundIndex > 0 ? "TXT_COMPETITION_DETAILS_NEXT_ROUND" : "TXT_TITLE_COMPETITION_ENTER");
+  screen.enableSelectionBar();
+  screen.setFocus("ACCEPT");
+  const fullTrackName = (id: string) => ctx.tracks?.find(track => track.id.toLowerCase() === id.toLowerCase())?.name ?? id;
+  // "ASUKA BATTLE - SUMMIT TRAILS": the table row names the location after the region.
+  const location = (id: string) => {
+    const name = fullTrackName(id);
+    return name.includes(" - ") ? name.slice(name.lastIndexOf(" - ") + 3) : name;
+  };
+  const rounds = definition?.rounds ?? [];
+  const results = cup?.rounds ?? [];
+  const current = (i: number) => cup !== undefined && i === cup.roundIndex ? PLAYER_ROW_RGBA : undefined;
+  const places = rounds.map((_, i) => {
+    const place = results[i]?.place;
+    return place !== undefined ? formatFinishingPosition(ctx.translation, place)
+      : tr("TXT_COMPETITION_DETAILS_NOT_RACED", "NOT RACED");
+  });
+  layoutCupDetailsTable(screen, places, ctx.fonts);
+  screen.setListItems(CMPDS_LISTS.number, rounds.map((_, i) => ({ text: String(i + 1), colour: current(i) })));
+  screen.setListItems(CMPDS_LISTS.name, rounds.map((round, i) => ({
+    text: `${location(round.trackId)}, ${modeName(ctx.translation, round.gameplayId)}`, colour: current(i),
+  })));
+  screen.setListItems(CMPDS_LISTS.place, places.map((text, i) => ({ text, colour: current(i) })));
+  screen.setListItems(CMPDS_LISTS.points, rounds.map((_, i) => ({
+    text: results[i]?.points !== undefined ? String(results[i]!.points) : "-", colour: current(i),
+  })));
+  screen.setNodeText("TABLE_DIFFICULTY", definition ? `TXT_OPTIONS_GAME_DIFFICULTY_${definition.difficulty}` : null);
+  screen.setNodeTextRaw("TABLE_FOOTER_TOTAL_POINTS_TEXT",
+    `${tr("TXT_COMPETITION_DETAILS_TOTAL_POINTS", "TOTAL POINTS")}  ${cup?.playerPoints ?? 0}`);
+  if (definition?.icon) screen.setNodeTexture("TABLE_BODY_GRAPHIC_CENTRE", cupIconTexture(definition.icon));
+  // Details strip: the cup's car, then the round ACCEPT starts in full (track, race type, laps). The script's second
+  // row is the rewards line, which this build does not have [I].
+  screen.setNodeText("VEHICLE_CLASS_TXT", "TXT_GENERAL_CAR");
+  const car = definition && ctx.cars?.find(c => c.id.toLowerCase() === definition.playerCarId.toLowerCase());
+  screen.setNodeTextRaw("COMPETITION_DETAIL_TYPE_VEHICLE_TEXT", car?.name ?? definition?.playerCarId ?? null);
+  const next = cup ? rounds[cup.roundIndex] : undefined;
+  screen.setNodeText("REWARDS_TITLE_TXT", next ? "TXT_COMPETITION_DETAILS_NEXT_ROUND" : null);
+  screen.setNodeTextRaw("COMPETITION_DETAIL_TYPE_AVAILABLE_TO_WIN_TEXT", next
+    ? `${fullTrackName(next.trackId)}, ${modeName(ctx.translation, next.gameplayId)}, ${
+      tr(`TXT_COMP_ROUND_INTRO_${next.laps}_LAP`, `${next.laps} LAPS`)}`
+    : null);
+  screen.setNodeVisible("TABLE_FOOTER_LEADER_BOARD_BUTTON_BACKGROUND", false);
+  return { screen, actions: { ACCEPT: "launch" } };
+}
+
+const CMPDS_LISTS = {
+  number: "COMPETITION_TABLE_COLUMN_TYPE_ROUND_NUMBER_LIST_BOX",
+  name: "COMPETITION_TABLE_COLUMN_TYPE_ROUND_NAME_LIST_BOX",
+  place: "COMPETITION_TABLE_COLUMN_TYPE_PLACE_LIST_BOX",
+  points: "COMPETITION_TABLE_COLUMN_TYPE_POINTS_LIST_BOX",
+} as const;
+const CMPDS_PLACE_HEADER = "COMPETITION_TABLE_COLUMN_TYPE_PLACE_HEADER_TEXT";
+/**
+ * CMPDS.UI's table columns, in their parent's units: the place column (x 0.606055) and the points column
+ * (x 0.83437). One parent unit is 0.75625 of the screen width once TABLE_BACKGROUND has opened.
+ */
+export const CMPDS_TABLE = { nameX: 0.03719, placeX: 0.606055, pointsX: 0.83437, unit: 0.75625, gap: 0.02 } as const;
+
+/**
+ * Fit CMPDS's table to its rows [I]: the rows use the headers' FONT 2 (the lists have none, so they would use the
+ * wide font 0), the place column right-aligns against the points column (header too), and the name column ends
+ * where the widest place text starts, so a long round name is clipped rather than drawn under the place.
+ */
+function layoutCupDetailsTable(screen: UiScreenInstance, places: readonly string[], fonts?: readonly FontAtlas[]): void {
+  const font = 2;
+  for (const id of Object.values(CMPDS_LISTS)) screen.setNodeFont(id, font);
+  const { nameX, placeX, pointsX, unit, gap } = CMPDS_TABLE;
+  const placeWidth = pointsX - placeX - gap;
+  for (const id of [CMPDS_LISTS.place, CMPDS_PLACE_HEADER]) {
+    screen.setNodeSize(id, placeWidth);
+    screen.setNodeTextJustify(id, 2);
+  }
+  const atlas = fonts?.[font]?.font;
+  const widest = atlas ? Math.max(0, ...places.map(text => measureTextLine(atlas, text) / 640 / unit)) : 0;
+  screen.setNodeSize(CMPDS_LISTS.name, Math.max(0.1, placeX + placeWidth - widest - gap / 2 - nameX));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1516,6 +1786,8 @@ export class FordRacing3App {
   /** Large (≥1024²) screen textures uploaded for the open screen; released when a screen stops using them. */
   private uploadedScreenTextures = new Set<PcgEntry>();
   private activeScene?: AppMenuScene;
+  /** CMPSL / CMPDS / ENDC cup graphics, preloaded with the front end. */
+  private readonly cupTexturePaths: readonly string[];
   private loadingSprites?: LoadingSprites;
   private loadingPhase = 0;
 
@@ -1595,6 +1867,10 @@ export class FordRacing3App {
       group: track.TRACK_GROUP_TYPE,
     }));
     const installedTrackIds = new Set(assets.installedTracks.map(t => t.id.toLowerCase()));
+    const cups = buildMenuCups(cupDefinitions(assets.competitions), {
+      carIds: assets.installedCars.map(cfg => cfg.car.id), trackIds: assets.installedTracks.map(t => t.id),
+    });
+    this.cupTexturePaths = cupTextures(cups.map(cup => cup.definition));
 
     const quickRaces = buildQuickRaceSetups(assets.quickRaces, {
       hasCar: id => this.carConfigs.has(id),
@@ -1610,6 +1886,7 @@ export class FordRacing3App {
       fonts: assets.fonts,
       languages: assets.languages,
       cars: menuCars,
+      tracks: menuTracks,
       resultsMode: () => this.activeRace?.setup.mode,
       resultsPlayerIndex: () => this.activeRace?.resultsPlayerIndex,
     };
@@ -1619,6 +1896,7 @@ export class FordRacing3App {
       trackId: assets.defaultTrackId,
       tracks: menuTracks,
       quickRaces,
+      cups,
       languages: assets.languages,
       input: this.input,
       createScene: (state, viewState) => {
@@ -1643,7 +1921,7 @@ export class FordRacing3App {
     this.setStatus("Loading interface graphics");
     const scripts = Object.values(MENU_SCREEN_SCRIPTS).filter((path): path is string => path !== null);
     const [, loading] = await Promise.allSettled([
-      this.assets.preloadUiTextures(scripts, CODE_SET_UI_TEXTURES),
+      this.assets.preloadUiTextures(scripts, [...CODE_SET_UI_TEXTURES, ...this.cupTexturePaths]),
       this.assets.loadLoadingSprites(),
     ]);
     if (loading?.status === "fulfilled") {
@@ -1833,6 +2111,11 @@ export class FordRacing3App {
       PAUSE: "Paused",
       RESULTS: "Race finished",
       RACE_END: "Race finished",
+      CUP_SELECT: "Select competition",
+      CUP_DETAILS: "Competition details",
+      CUP_STANDINGS: "Competition standings",
+      CUP_ROUND_END: "Competition round finished",
+      CUP_END: "Competition finished",
     };
     const text = status[next];
     if (text) this.setStatus(text);
@@ -2275,6 +2558,7 @@ export class FordRacing3App {
 
   /** ROPT.UI OPPS / FIELD: the opponent field (preset ids first, then a MIX spread or same-class MATCH cars). */
   private pickOpponents(setup: RaceSetup, player: ResolvedCarConfig): string[] {
+    if (setup.fixedField) return (setup.opponentIds ?? []).filter(id => this.carConfigs.has(id));
     const count = setup.mode === "ELIMINATION" ? ELIMINATION_CARS - 1 : clamp(Math.trunc(setup.opponents ?? 5), 0, 5);
     const preset = (setup.opponentIds ?? []).filter(id => this.carConfigs.has(id) && id !== player.car.id);
     const others = this.assets.installedCars.map(c => c.car.id).filter(id => id !== player.car.id && !preset.includes(id));
@@ -2738,7 +3022,7 @@ export class FordRacing3App {
           return active.racers.find(r => r.id === s.id)?.carName ?? s.carId;
         });
         active.resultsPlayerIndex = standings.findIndex(s => s.isPlayer);
-        this.menu.finishRace(resultRows);
+        this.menu.finishRace(resultRows, active.resultsPlayerIndex);
         this.audio.update({ rpm: 0, speedMps: 0, tyreSlip: 0 });
         this.setStatus("Race finished");
       }
@@ -2768,8 +3052,8 @@ export class FordRacing3App {
     const view = this.menu.getView();
     const race = this.activeRace;
     // PAUSE, RCRES, RCEND and in-game OPTS have no background: the race shows through.
-    const raceUnderneath = race !== undefined && (view.state === "IN_GAME" || view.state === "PAUSE"
-      || view.state === "RESULTS" || view.state === "RACE_END" || view.inGameOptions);
+    const raceUnderneath = race !== undefined && (view.state === "IN_GAME" || OVER_RACE_STATES.has(view.state)
+      || view.inGameOptions);
 
     if (raceUnderneath) {
       this.renderRace3d(race, width, height);
