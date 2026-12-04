@@ -3,9 +3,10 @@ import test from "node:test";
 import { parseTranslationTable } from "../src/formats/tlate";
 import { InputManager, type MenuInput } from "../src/input/inputManager";
 import { buildHudViewModel, formatRaceTime, formatResultsRowTimes } from "../src/ui/hudModel";
+import type { CupDefinition } from "../src/game/cupSession";
 import {
-  MENU_SCREEN_SCRIPTS, MenuController, type MenuAction, type MenuControllerOptions, type MenuSceneAction,
-  type MenuState, type RaceSetup,
+  MENU_SCREEN_SCRIPTS, MenuController, type MenuAction, type MenuCommand, type MenuControllerOptions, type MenuCup,
+  type MenuSceneAction, type MenuState, type RaceSetup, type RaceStanding,
 } from "../src/ui/menuController";
 import { UiScreenInstance } from "../src/ui/uiRuntime";
 
@@ -489,6 +490,8 @@ test("MENU_SCREEN_SCRIPTS maps every front-end state to its original .UI script"
     OPTIONS_AUDIO: "UI/AUDIO.UI", OPTIONS_DISPLAY: "UI/DISP.UI", OPTIONS_CONTROLS: "UI/CTRLS.UI",
     OPTIONS_CREDITS: "UI/CRED.UI", OPTIONS_LANGUAGE: "UI/LANG.UI", LOADING: null, IN_GAME: null,
     PAUSE: "UI/PAUSE.UI", RESULTS: "UI/RCRES.UI", RACE_END: "UI/RCEND.UI",
+    CUP_SELECT: "UI/CMPSL.UI", CUP_DETAILS: "UI/CMPDS.UI", CUP_STANDINGS: "UI/CMPR.UI", CUP_ROUND_END: "UI/ERND.UI",
+    CUP_END: "UI/ENDC.UI",
   });
   const controller = new MenuController(menuOptions());
   assert.equal(controller.getView().screenPath, "UI/START.UI");
@@ -1027,4 +1030,300 @@ test("ELIMINATION is a race mode whose options fix 5 opponents over 3 laps", () 
   // Another mode frees the rows again.
   controller.updateRaceOptions({ mode: "RACING", laps: 5 });
   assert.equal(controller.getView().raceOptions.laps, 5);
+});
+
+// ─── Shuffle Competition cups (COMP.DAT): CMPSL -> CMPDS -> rounds -> RCRES -> CMPR -> ERND ... ENDC ───────────
+
+const cupDefinition = (patch: Partial<CupDefinition> = {}): CupDefinition => ({
+  id: "COMPETITION2", number: 2, titleKey: "TXT_COMPETITION_TITLE_2", icon: "CMP_OFF", cup: "CMP_OFF",
+  difficulty: "MEDIUM", playerCarId: "compact", opponentCarIds: ["a", "b", "c", "d", "e"],
+  rounds: [
+    { trackId: "japcf", laps: 3, gameplayId: "RACING_BOOST" },
+    { trackId: "japaf", laps: 2, gameplayId: "RACING" },
+    { trackId: "engcr", laps: 3, gameplayId: "ELIMINATION" },
+  ],
+  ...patch,
+});
+const lockedCup: MenuCup = {
+  definition: cupDefinition({ id: "COMPETITION7", number: 7, rounds: [{ trackId: "engaf", laps: 4, gameplayId: "RACELINE" }] }),
+  playable: false,
+};
+const cups: MenuCup[] = [{ definition: cupDefinition(), playable: true }, lockedCup];
+const row = (carId: string): RaceStanding => ({
+  carId, carName: carId, totalSeconds: 100, bestLapSeconds: 30, gapSeconds: 0,
+});
+/** RCRES rows for car ids in finishing order; `compact` is the player's car. */
+const rows = (...ids: string[]) => ids.map(row);
+const launched = (controller: MenuController) => {
+  const launch = controller.drainCommands().find((c): c is Extract<MenuCommand, { type: "LaunchRaceRequest" }> =>
+    c.type === "LaunchRaceRequest");
+  assert.ok(launch, "a race launch");
+  return launch;
+};
+function cupMenu(patch: Partial<MenuControllerOptions> = {}) {
+  const controller = new MenuController(menuOptions({ cups, quickRaces: [preset], ...patch }));
+  controller.continueFromStart();
+  return controller;
+}
+/** Launch the cup's next round from CMPDS, load it and finish it with `order`. */
+function raceRound(controller: MenuController, order: readonly string[]) {
+  assert.equal(controller.getView().state, "CUP_DETAILS");
+  assert.ok(controller.activate("launch"));
+  const launch = launched(controller);
+  assert.ok(controller.completeLoad(launch.requestId));
+  assert.ok(controller.finishRace(rows(...order), order.indexOf("compact")));
+  return launch;
+}
+
+test("a cup runs CMPSL -> CMPDS -> every round with COMP.DAT's setup -> RCRES -> CMPR -> ERND, then ENDC", () => {
+  const controller = cupMenu();
+  assert.deepEqual(controller.getView().cups, cups);
+  assert.equal(controller.getView().cup, undefined);
+  assert.ok(controller.activate("cup-select"));
+  assert.equal(controller.getView().state, "CUP_SELECT");
+  assert.equal(controller.getView().cupIndex, 0);
+
+  // The locked cup can be looked at but not entered.
+  assert.ok(controller.activate("next-cup"));
+  assert.equal(controller.getView().cupIndex, 1);
+  assert.equal(controller.activate("continue"), false);
+  assert.equal(controller.getView().state, "CUP_SELECT");
+  assert.ok(controller.activate("next-cup"));
+  assert.equal(controller.getView().cupIndex, 0, "the cup list wraps");
+  assert.ok(controller.activate("continue"));
+  assert.equal(controller.getView().state, "CUP_DETAILS");
+  const fresh = controller.getView().cup!;
+  assert.equal(fresh.definition.id, "COMPETITION2");
+  assert.deepEqual([fresh.roundIndex, fresh.finished, fresh.playerPoints], [0, false, 0]);
+  assert.deepEqual(fresh.rounds, [{}, {}, {}]);
+
+  // Round 1: the cup's car, the five :CAR rivals as the whole field, the round's track, laps and mode.
+  const first = raceRound(controller, ["a", "compact", "b", "c", "d", "e"]);
+  assert.deepEqual(first.setup, {
+    trackId: "japcf", carId: "compact", laps: 3, difficulty: "MEDIUM", mode: "RACING_BOOST", transmission: "AUTO",
+    opponentIds: ["a", "b", "c", "d", "e"], opponents: 5, fieldType: "MIX", fixedField: true,
+  });
+  assert.equal(controller.getView().state, "RESULTS");
+  // RCRES in a cup only moves on: no retry (it would replay the round for points), quick race or car select.
+  for (const action of ["restart", "quick-race", "select-car", "quit"] as const) {
+    assert.equal(controller.activate(action), false, action);
+  }
+  assert.ok(controller.activate("continue"));
+  assert.equal(controller.getView().state, "CUP_STANDINGS");
+  const afterOne = controller.getView().cup!;
+  assert.deepEqual(afterOne.rounds, [{ place: 2, points: 8 }, {}, {}]);
+  assert.deepEqual(afterOne.standings.map(s => [s.carId, s.points, s.position, s.isPlayer]), [
+    ["a", 10, 1, false], ["compact", 8, 2, true], ["b", 6, 3, false], ["c", 4, 4, false], ["d", 2, 5, false],
+    ["e", 1, 6, false],
+  ]);
+  assert.equal(afterOne.standings[1]!.carName, "Compact");
+  assert.equal(afterOne.playerPosition, 2);
+  assert.ok(controller.activate("continue"));
+  assert.equal(controller.getView().state, "CUP_ROUND_END");
+
+  // NEXT ROUND opens CMPDS with the points so far; ACCEPT launches round 2.
+  assert.ok(controller.activate("next-round"));
+  assert.equal(controller.getView().state, "CUP_DETAILS");
+  assert.equal(controller.getView().cup!.roundIndex, 1);
+  const second = raceRound(controller, ["compact", "a", "b", "c", "d", "e"]);
+  assert.deepEqual([second.setup.trackId, second.setup.laps, second.setup.mode], ["japaf", 2, "RACING"]);
+  controller.activate("continue");
+  controller.activate("continue");
+  assert.equal(controller.getView().state, "CUP_ROUND_END");
+  controller.activate("next-round");
+
+  // Round 3 is Elimination: knocked-out cars score from their locked places (RCRES order).
+  const third = raceRound(controller, ["compact", "b", "a", "c", "e", "d"]);
+  assert.deepEqual([third.setup.trackId, third.setup.laps, third.setup.mode], ["engcr", 3, "ELIMINATION"]);
+  controller.drainCommands();
+  controller.activate("continue");
+  assert.equal(controller.getView().state, "CUP_STANDINGS");
+  const final = controller.getView().cup!;
+  assert.equal(final.finished, true);
+  assert.deepEqual(final.standings.map(s => [s.carId, s.points]), [
+    ["compact", 28], ["a", 24], ["b", 20], ["c", 12], ["d", 5], ["e", 4],
+  ]);
+  // After the last round CMPR goes to ENDC (the race underneath is released), and ENDC back to the main menu.
+  assert.ok(controller.activate("continue"));
+  assert.equal(controller.getView().state, "CUP_END");
+  assert.deepEqual(controller.drainCommands().filter(c => c.type === "QuitToMenu"), [{ type: "QuitToMenu" }]);
+  assert.equal(controller.getView().cup!.playerPosition, 1);
+  assert.ok(controller.activate("continue"));
+  assert.equal(controller.getView().state, "MAIN_MENU");
+  assert.equal(controller.getView().cup, undefined);
+});
+
+test("back and Esc on each cup screen", () => {
+  const controller = cupMenu();
+  const input = new InputManager();
+  const esc = () => {
+    const frame = input.poll(0);
+    controller.update(1 / 60, { driving: frame.driving, menu: { ...frame.menu, back: true } });
+  };
+  controller.activate("cup-select");
+  esc();
+  assert.equal(controller.getView().state, "MAIN_MENU", "CMPSL backs out to GAMEF");
+  controller.activate("cup-select");
+  controller.activate("continue");
+  assert.ok(controller.getView().cup);
+  esc();
+  assert.equal(controller.getView().state, "CUP_SELECT", "CMPDS before round 1 backs out to CMPSL");
+  assert.equal(controller.getView().cup, undefined, "and drops the cup it had not started");
+  controller.activate("continue");
+  raceRound(controller, ["compact", "a", "b", "c", "d", "e"]);
+  esc();
+  assert.equal(controller.getView().state, "CUP_STANDINGS", "Esc on a cup's RCRES opens CMPR");
+  esc();
+  assert.equal(controller.getView().state, "CUP_ROUND_END", "Esc on CMPR moves on like confirm");
+  esc();
+  assert.equal(controller.getView().state, "CUP_STANDINGS", "Esc on ERND goes back to the standings");
+  assert.ok(controller.getView().cup, "and never drops the cup");
+  controller.activate("continue");
+  controller.activate("next-round");
+  assert.equal(controller.getView().state, "CUP_DETAILS");
+  esc();
+  assert.equal(controller.getView().state, "CUP_ROUND_END", "CMPDS mid-cup backs out to ERND");
+  assert.equal(controller.getView().cup!.roundIndex, 1);
+  controller.activate("next-round");
+  raceRound(controller, ["compact", "a", "b", "c", "d", "e"]);
+  controller.activate("continue");
+  controller.activate("continue");
+  controller.activate("next-round");
+  raceRound(controller, ["compact", "a", "b", "c", "d", "e"]);
+  controller.activate("continue");
+  controller.activate("continue");
+  assert.equal(controller.getView().state, "CUP_END");
+  esc();
+  assert.equal(controller.getView().state, "MAIN_MENU", "Esc on ENDC returns to the main menu");
+  assert.equal(controller.getView().cup, undefined);
+});
+
+test("retiring, MAIN MENU, quitting a round or Esc while it loads all drop the cup; other races are unchanged", () => {
+  const quickAfter = (controller: MenuController) => {
+    controller.drainCommands();
+    assert.ok(controller.activate("quick-race"));
+    const launch = launched(controller);
+    assert.deepEqual(launch.setup, { ...preset, opponentIds: undefined }, "Quick Race launches its preset unchanged");
+    assert.ok(controller.completeLoad(launch.requestId));
+    controller.finishRace(rows("compact"), 0);
+    assert.equal(controller.getView().cup, undefined);
+    controller.activate("continue");
+    assert.equal(controller.getView().state, "RACE_END", "RCRES continues to RCEND again");
+    controller.activate("quit");
+  };
+  const toRoundEnd = (controller: MenuController) => {
+    controller.activate("cup-select");
+    controller.activate("continue");
+    raceRound(controller, ["compact", "a", "b", "c", "d", "e"]);
+    controller.activate("continue");
+    controller.activate("continue");
+    assert.equal(controller.getView().state, "CUP_ROUND_END");
+    controller.drainCommands();
+  };
+
+  // RETIRE FROM COMPETITION: back to CMPSL with nothing kept; BACK from there is GAMEF.
+  const retire = cupMenu();
+  toRoundEnd(retire);
+  assert.ok(retire.activate("retire-cup"));
+  assert.equal(retire.getView().state, "CUP_SELECT");
+  assert.equal(retire.getView().cup, undefined);
+  assert.deepEqual(retire.drainCommands().filter(c => c.type === "QuitToMenu"), [{ type: "QuitToMenu" }]);
+  assert.ok(retire.activate("continue"));
+  assert.equal(retire.getView().cup!.roundIndex, 0, "re-entering starts the cup over");
+  retire.activate("back");
+  retire.activate("back");
+  assert.equal(retire.getView().state, "MAIN_MENU");
+  quickAfter(retire);
+
+  // MAIN MENU: the cup is not saved in this build, so it ends too.
+  const mainMenu = cupMenu();
+  toRoundEnd(mainMenu);
+  assert.ok(mainMenu.activate("cup-main-menu"));
+  assert.equal(mainMenu.getView().state, "MAIN_MENU");
+  assert.equal(mainMenu.getView().cup, undefined);
+  quickAfter(mainMenu);
+
+  // PAUSE -> RETIRE in a cup round.
+  const quit = cupMenu();
+  quit.activate("cup-select");
+  quit.activate("continue");
+  quit.activate("launch");
+  quit.completeLoad(launched(quit).requestId);
+  quit.update(1 / 60, { driving: { ...new InputManager().poll(0).driving, pausePressed: true }, menu: new InputManager().poll(0).menu });
+  assert.equal(quit.getView().state, "PAUSE");
+  assert.ok(quit.activate("quit"));
+  assert.equal(quit.getView().cup, undefined);
+  quickAfter(quit);
+
+  // Esc on LOADING.
+  const loading = cupMenu();
+  loading.activate("cup-select");
+  loading.activate("continue");
+  loading.activate("launch");
+  assert.equal(loading.getView().state, "LOADING");
+  assert.ok(loading.activate("back"));
+  assert.equal(loading.getView().cup, undefined);
+  quickAfter(loading);
+
+  // Single player after a cup launches the menu's own setup (no cup field).
+  const single = cupMenu();
+  toRoundEnd(single);
+  single.activate("cup-main-menu");
+  single.activate("single-player");
+  single.activate("continue");
+  single.activate("continue");
+  single.activate("continue");
+  assert.equal(single.getView().state, "RACE_OPTIONS");
+  single.drainCommands();
+  assert.ok(single.activate("launch"));
+  const launch = launched(single);
+  assert.equal(launch.setup.fixedField, undefined);
+  assert.equal(launch.setup.opponentIds, undefined);
+});
+
+test("a pending cup round is recorded once, and a restart from PAUSE re-races the same round", () => {
+  const controller = cupMenu();
+  controller.activate("cup-select");
+  controller.activate("continue");
+  controller.activate("launch");
+  const launch = launched(controller);
+  controller.completeLoad(launch.requestId);
+  controller.update(1 / 60, { driving: { ...new InputManager().poll(0).driving, pausePressed: true }, menu: new InputManager().poll(0).menu });
+  assert.ok(controller.activate("restart"));
+  const restart = controller.drainCommands().find(c => c.type === "RestartRace");
+  assert.ok(restart && restart.type === "RestartRace");
+  assert.deepEqual(restart.setup, launch.setup);
+  controller.completeLoad(restart.requestId);
+  assert.ok(controller.finishRace(rows("b", "compact", "a", "c", "d", "e"), 1));
+  assert.equal(controller.getView().cup!.roundIndex, 1);
+  assert.deepEqual(controller.getView().cup!.rounds[0], { place: 2, points: 8 });
+  // Clicking a CMPSL icon selects it, and clicking the selected one enters it.
+  const pick = cupMenu({
+    createScene: state => state === "CUP_SELECT"
+      ? { screen: new UiScreenInstance(button("MAIN_COM_BUTTON", 0, 0)), actions: { MAIN_COM_BUTTON: "continue" },
+        pointerAction: (x: number) => ({ cup: x < 0.5 ? 0 : 1 }) }
+      : undefined,
+  });
+  pick.activate("cup-select");
+  const click = (x: number) => {
+    const frame = new InputManager().poll(0);
+    pick.update(1 / 60, { driving: frame.driving, menu: { ...frame.menu, pointerClicked: true, pointerX: x, pointerY: 0.9 } });
+  };
+  click(0.9);
+  assert.equal(pick.getView().cupIndex, 1);
+  click(0.9);
+  assert.equal(pick.getView().state, "CUP_SELECT", "the locked cup does not open");
+  click(0.1);
+  assert.equal(pick.getView().cupIndex, 0);
+  click(0.1);
+  assert.equal(pick.getView().state, "CUP_DETAILS");
+});
+
+test("without COMP.DAT cups GAMEF has no cup entry and the first playable cup is preselected", () => {
+  const none = new MenuController(menuOptions());
+  none.continueFromStart();
+  assert.equal(none.activate("cup-select"), false);
+  assert.deepEqual(none.getView().cups, []);
+  const lockedFirst = new MenuController(menuOptions({ cups: [lockedCup, cups[0]!] }));
+  assert.equal(lockedFirst.getView().cupIndex, 1);
 });
