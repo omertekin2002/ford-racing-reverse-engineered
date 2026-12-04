@@ -127,8 +127,8 @@ export function pointsForPlace(place: number): number {
 }
 
 /**
- * A cup in progress: the field, the rounds raced so far and the standings. Pure state (no menus, no race), so the
- * menu can drop it at any time and nothing else remembers the cup.
+ * A cup in progress: the field, the rounds raced so far and the standings. Pure state (no menus, no race, no
+ * storage): the menu saves it after each round through `cupProgress.ts` and rebuilds it with {@link restore}.
  */
 export class CupSession {
   readonly entrants: readonly CupEntrant[];
@@ -188,6 +188,36 @@ export class CupSession {
       order.push(entrant.id);
       places.set(entrant.id, index + 1);
     });
+    return this.pushRound(order, places);
+  }
+
+  /**
+   * Rebuild a session from saved rounds (see `cupProgress.ts`): each round is the entrant ids in finishing order,
+   * `null` for a row that matched no entrant (it still holds its place). The rounds go through the same scoring as
+   * {@link recordRound}, so the standings, points and tie-breaks equal those of a session that raced them live.
+   * Throws a RangeError for an id outside the field, an entrant placed twice, more places than the field has, or
+   * more rounds than the cup has.
+   */
+  static restore(definition: CupDefinition, rounds: readonly (readonly (string | null)[])[]): CupSession {
+    const session = new CupSession(definition);
+    if (rounds.length > session.roundCount) throw new RangeError(`${definition.id} has only ${session.roundCount} rounds`);
+    for (const saved of rounds) {
+      if (saved.length > session.entrants.length) throw new RangeError(`${definition.id}: place ${saved.length} is out of range`);
+      const order: string[] = [];
+      const places = new Map<string, number>();
+      saved.forEach((id, index) => {
+        if (id === null) return;
+        if (!session.entrants.some(entrant => entrant.id === id)) throw new RangeError(`${definition.id}: ${id} is not in the field`);
+        if (places.has(id)) throw new RangeError(`${definition.id}: ${id} is placed twice`);
+        order.push(id);
+        places.set(id, index + 1);
+      });
+      session.pushRound(order, places);
+    }
+    return session;
+  }
+
+  private pushRound(order: readonly string[], places: ReadonlyMap<string, number>): CupRoundResult {
     const points = new Map<string, number>();
     for (const entrant of this.entrants) {
       const place = places.get(entrant.id);

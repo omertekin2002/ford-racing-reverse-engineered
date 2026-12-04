@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { parseCompetitions } from "../src/formats/databases";
 import { parseTranslationTable } from "../src/formats/tlate";
 import { InputManager, type MenuInput } from "../src/input/inputManager";
 import { buildHudViewModel, formatRaceTime, formatResultsRowTimes } from "../src/ui/hudModel";
-import type { CupDefinition } from "../src/game/cupSession";
+import { CUP_PROGRESS_KEY } from "../src/game/cupProgress";
+import { cupDefinitions, isCupPlayable, type CupDefinition } from "../src/game/cupSession";
 import {
   MENU_SCREEN_SCRIPTS, MenuController, type MenuAction, type MenuCommand, type MenuControllerOptions, type MenuCup,
   type MenuSceneAction, type MenuState, type RaceSetup, type RaceStanding,
@@ -1235,7 +1239,7 @@ test("retiring, MAIN MENU, quitting a round or Esc while it loads all drop the c
   assert.equal(retire.getView().state, "MAIN_MENU");
   quickAfter(retire);
 
-  // MAIN MENU: the cup is not saved in this build, so it ends too.
+  // MAIN MENU: without storage nothing keeps the cup, so it ends too (with storage it is saved: see below).
   const mainMenu = cupMenu();
   toRoundEnd(mainMenu);
   assert.ok(mainMenu.activate("cup-main-menu"));
@@ -1326,4 +1330,244 @@ test("without COMP.DAT cups GAMEF has no cup entry and the first playable cup is
   assert.deepEqual(none.getView().cups, []);
   const lockedFirst = new MenuController(menuOptions({ cups: [lockedCup, cups[0]!] }));
   assert.equal(lockedFirst.getView().cupIndex, 1);
+});
+
+// ─── Cup progress saved in the browser (cupProgress.ts) ────────────────────────────────────────────────────────
+
+function cupStorage(initial: Record<string, string> = {}) {
+  const records = new Map(Object.entries(initial));
+  return {
+    records,
+    storage: {
+      getItem: (key: string) => records.get(key) ?? null,
+      setItem: (key: string, value: string) => { records.set(key, value); },
+      removeItem: (key: string) => { records.delete(key); },
+    },
+  };
+}
+const savedRounds = (records: Map<string, string>) => {
+  const text = records.get(CUP_PROGRESS_KEY);
+  return text === undefined ? undefined : JSON.parse(text) as { version: number; cupId: string; rounds: unknown[][] };
+};
+/** From GAMEF: enter the selected cup, race its next round with `order`, and stop on ERND. */
+function raceToRoundEnd(controller: MenuController, order: readonly string[]) {
+  if (controller.getView().state === "MAIN_MENU") controller.activate("cup-select");
+  if (controller.getView().state === "CUP_SELECT") controller.activate("continue");
+  if (controller.getView().state === "CUP_ROUND_END") controller.activate("next-round");
+  raceRound(controller, order);
+  controller.activate("continue");
+  if (controller.getView().cup!.finished) return;
+  controller.activate("continue");
+  assert.equal(controller.getView().state, "CUP_ROUND_END");
+}
+const pause = (controller: MenuController) => {
+  const input = new InputManager();
+  controller.update(1 / 60, { driving: { ...input.poll(0).driving, pausePressed: true }, menu: input.poll(0).menu });
+  assert.equal(controller.getView().state, "PAUSE");
+};
+
+const compPath = fileURLToPath(new URL("../../game/DATA/ASCII/COMP.DAT", import.meta.url));
+
+test("COMP.DAT: after each round a new menu on the same storage resumes the cup exactly where it was", { skip: !existsSync(compPath) }, () => {
+  const definitions = cupDefinitions(parseCompetitions(readFileSync(compPath, "latin1")));
+  const realCups: MenuCup[] = definitions.map(definition => ({ definition, playable: isCupPlayable(definition) }));
+  // COMPETITION4: four rounds, an Elimination round second, and one rival in the player's own Mustang.
+  const index = definitions.findIndex(definition => definition.id === "COMPETITION4");
+  const definition = definitions[index]!;
+  assert.equal(definition.rounds[1]!.gameplayId, "ELIMINATION");
+  const cars = [definition.playerCarId, ...definition.opponentCarIds].map(id => ({ id, name: id, liveries: [] }));
+  const { storage, records } = cupStorage();
+  const options = { cars, trackId: definition.rounds[0]!.trackId, languages: ["en"], cups: realCups, storage };
+  const live = new MenuController(options);
+  live.continueFromStart();
+  live.activate("cup-select");
+  for (let i = 0; i < index; i++) live.activate("next-cup");
+  live.activate("continue");
+  const field = [definition.playerCarId, ...definition.opponentCarIds];
+  for (let round = 0; round < definition.rounds.length; round++) {
+    // A different order each round; the player's row is flagged by index (a rival drives the same car).
+    const order = field.map((_, i) => field[(i + round * 3 + 1) % field.length]!);
+    const playerIndex = order.indexOf(definition.playerCarId);
+    if (round > 0) live.activate("next-round");
+    live.activate("launch");
+    const launch = launched(live);
+    live.completeLoad(launch.requestId);
+    live.finishRace(order.map(row), playerIndex);
+    live.activate("continue");
+    const cup = live.getView().cup!;
+    if (cup.finished) {
+      assert.equal(records.has(CUP_PROGRESS_KEY), false, "a finished cup leaves no save");
+      break;
+    }
+    live.activate("continue");
+    assert.equal(live.getView().state, "CUP_ROUND_END");
+    assert.equal(savedRounds(records)!.rounds.length, round + 1);
+
+    const resumed = new MenuController(options);
+    resumed.continueFromStart();
+    assert.deepEqual(resumed.getView().savedCup, { cupId: "COMPETITION4", roundIndex: round + 1 });
+    assert.ok(resumed.activate("cup-select"));
+    assert.equal(resumed.getView().cupIndex, index, "CMPSL opens on the saved cup");
+    assert.ok(resumed.activate("continue"));
+    assert.equal(resumed.getView().state, "CUP_DETAILS");
+    const view = resumed.getView().cup!;
+    assert.equal(view.roundIndex, round + 1);
+    assert.deepEqual(view.rounds, cup.rounds, `places and points after round ${round + 1}`);
+    assert.deepEqual(view.standings, cup.standings, `standings after round ${round + 1}`);
+    assert.deepEqual([view.playerPoints, view.playerPosition], [cup.playerPoints, cup.playerPosition]);
+    // ACCEPT starts the same next round the uninterrupted cup does.
+    resumed.drainCommands();
+    assert.ok(resumed.activate("launch"));
+    assert.deepEqual(launched(resumed).setup.trackId, definition.rounds[round + 1]!.trackId);
+  }
+});
+
+test("the save is kept by MAIN MENU and by leaving mid-round, and removed by RETIRE FROM COMPETITION and ENDC", () => {
+  // MAIN MENU on ERND pauses the cup: CMPSL marks it and entering it opens CMPDS at round 2.
+  const kept = cupStorage();
+  const mainMenu = cupMenu({ storage: kept.storage });
+  raceToRoundEnd(mainMenu, ["a", "compact", "b", "c", "d", "e"]);
+  assert.deepEqual(savedRounds(kept.records), {
+    version: 1, cupId: "COMPETITION2", rounds: [["a", "player", "b", "c", "d", "e"]],
+  });
+  assert.ok(mainMenu.activate("cup-main-menu"));
+  assert.equal(mainMenu.getView().cup, undefined);
+  assert.deepEqual(mainMenu.getView().savedCup, { cupId: "COMPETITION2", roundIndex: 1 });
+  assert.ok(kept.records.has(CUP_PROGRESS_KEY));
+  mainMenu.activate("cup-select");
+  mainMenu.activate("continue");
+  assert.equal(mainMenu.getView().state, "CUP_DETAILS");
+  assert.deepEqual(mainMenu.getView().cup!.rounds, [{ place: 2, points: 8 }, {}, {}]);
+  // BACK from a resumed CMPDS returns to CMPSL and keeps the save.
+  assert.ok(mainMenu.activate("back"));
+  assert.equal(mainMenu.getView().state, "CUP_SELECT");
+  assert.ok(kept.records.has(CUP_PROGRESS_KEY));
+
+  // PAUSE -> RETIRE in round 2 keeps round 1's save: the unfinished round is raced again.
+  mainMenu.activate("continue");
+  mainMenu.activate("launch");
+  mainMenu.completeLoad(launched(mainMenu).requestId);
+  pause(mainMenu);
+  assert.ok(mainMenu.activate("quit"));
+  assert.equal(mainMenu.getView().state, "MAIN_MENU");
+  assert.equal(savedRounds(kept.records)!.rounds.length, 1);
+  const reopened = cupMenu({ storage: kept.storage });
+  reopened.activate("cup-select");
+  reopened.activate("continue");
+  assert.equal(reopened.getView().cup!.roundIndex, 1, "round 2 is next again");
+
+  // Esc while round 2 loads keeps the save as well.
+  reopened.activate("launch");
+  assert.equal(reopened.getView().state, "LOADING");
+  assert.ok(reopened.activate("back"));
+  assert.equal(reopened.getView().state, "MAIN_MENU");
+  assert.equal(savedRounds(kept.records)!.rounds.length, 1);
+
+  // A tab closed mid-round (a new menu, nothing more written) resumes at the unfinished round too.
+  const crashed = cupMenu({ storage: kept.storage });
+  crashed.activate("cup-select");
+  crashed.activate("continue");
+  crashed.activate("launch");
+  assert.deepEqual(new MenuController(menuOptions({ cups, storage: kept.storage })).getView().savedCup,
+    { cupId: "COMPETITION2", roundIndex: 1 });
+
+  // RETIRE FROM COMPETITION removes the save; re-entering starts the cup over.
+  const retired = cupStorage();
+  const retire = cupMenu({ storage: retired.storage });
+  raceToRoundEnd(retire, ["compact", "a", "b", "c", "d", "e"]);
+  assert.ok(retired.records.has(CUP_PROGRESS_KEY));
+  assert.ok(retire.activate("retire-cup"));
+  assert.equal(retired.records.has(CUP_PROGRESS_KEY), false);
+  assert.equal(retire.getView().savedCup, undefined);
+  retire.activate("continue");
+  assert.equal(retire.getView().cup!.roundIndex, 0);
+
+  // The last round leaves nothing to resume; confirming ENDC leaves no save behind.
+  const done = cupStorage();
+  const finish = cupMenu({ storage: done.storage });
+  raceToRoundEnd(finish, ["compact", "a", "b", "c", "d", "e"]);
+  raceToRoundEnd(finish, ["compact", "a", "b", "c", "d", "e"]);
+  assert.equal(savedRounds(done.records)!.rounds.length, 2);
+  raceToRoundEnd(finish, ["compact", "b", "a", "c", "e", "d"]);
+  assert.equal(finish.getView().state, "CUP_STANDINGS");
+  assert.equal(done.records.has(CUP_PROGRESS_KEY), false);
+  finish.activate("continue");
+  assert.equal(finish.getView().state, "CUP_END");
+  done.records.set(CUP_PROGRESS_KEY, "stale");
+  assert.ok(finish.activate("continue"));
+  assert.equal(finish.getView().state, "MAIN_MENU");
+  assert.equal(done.records.has(CUP_PROGRESS_KEY), false, "confirming ENDC removes the save");
+  assert.equal(finish.getView().savedCup, undefined);
+});
+
+test("starting round 1 of a different cup replaces the saved cup", () => {
+  const other: MenuCup = { definition: cupDefinition({ id: "COMPETITION3", number: 3, titleKey: "TXT_COMPETITION_TITLE_3" }), playable: true };
+  const twoCups = [...cups, other];
+  const { storage, records } = cupStorage();
+  const controller = cupMenu({ cups: twoCups, storage });
+  raceToRoundEnd(controller, ["compact", "a", "b", "c", "d", "e"]);
+  controller.activate("cup-main-menu");
+  controller.activate("cup-select");
+  assert.equal(controller.getView().cupIndex, 0);
+  controller.activate("previous-cup");
+  assert.equal(controller.getView().cupIndex, 2);
+  controller.activate("continue");
+  assert.equal(controller.getView().cup!.definition.id, "COMPETITION3");
+  assert.equal(controller.getView().cup!.roundIndex, 0);
+  // Only looking at the other cup's CMPDS keeps the save.
+  assert.equal(savedRounds(records)!.cupId, "COMPETITION2");
+  controller.activate("back");
+  controller.activate("continue");
+  controller.activate("launch");
+  assert.equal(records.has(CUP_PROGRESS_KEY), false, "launching round 1 drops the other cup's save");
+  assert.equal(controller.getView().savedCup, undefined);
+  const launch = launched(controller);
+  controller.completeLoad(launch.requestId);
+  controller.finishRace(rows("a", "compact", "b", "c", "d", "e"), 1);
+  assert.equal(savedRounds(records)!.cupId, "COMPETITION3");
+  assert.deepEqual(controller.getView().savedCup, { cupId: "COMPETITION3", roundIndex: 1 });
+  // A new menu opens CMPSL on the cup now in progress.
+  assert.equal(cupMenu({ cups: twoCups, storage }).getView().cupIndex, 2);
+});
+
+test("an invalid save is removed on start, and storage that throws leaves the cup flow as without saves", () => {
+  const bad = cupStorage({ [CUP_PROGRESS_KEY]: JSON.stringify({ version: 1, cupId: "COMPETITION2", rounds: [["player", "zz"]] }) });
+  const discarded = cupMenu({ storage: bad.storage });
+  assert.equal(discarded.getView().savedCup, undefined);
+  assert.equal(bad.records.has(CUP_PROGRESS_KEY), false);
+  const locked = cupStorage({ [CUP_PROGRESS_KEY]: JSON.stringify({ version: 1, cupId: "COMPETITION7", rounds: [["player"]] }) });
+  assert.equal(cupMenu({ storage: locked.storage }).getView().savedCup, undefined);
+  assert.equal(locked.records.has(CUP_PROGRESS_KEY), false);
+
+  const throwing = {
+    getItem: () => { throw new Error("SecurityError"); },
+    setItem: () => { throw new Error("QuotaExceededError"); },
+    removeItem: () => { throw new Error("SecurityError"); },
+  };
+  const script = (controller: MenuController) => {
+    const views: unknown[] = [];
+    const step = () => {
+      const view = controller.getView();
+      views.push([view.state, view.cupIndex, view.savedCup, view.cup && { ...view.cup, standings: view.cup.standings }]);
+    };
+    raceToRoundEnd(controller, ["a", "compact", "b", "c", "d", "e"]); step();
+    controller.activate("cup-main-menu"); step();
+    controller.activate("cup-select"); step();
+    controller.activate("continue"); step();
+    raceToRoundEnd(controller, ["compact", "a", "b", "c", "d", "e"]); step();
+    controller.activate("next-round"); step();
+    controller.activate("launch"); step();
+    controller.completeLoad(launched(controller).requestId);
+    pause(controller);
+    controller.activate("quit"); step();
+    return views;
+  };
+  const withoutStorage = script(cupMenu());
+  const failing = script(cupMenu({ storage: throwing }));
+  assert.deepEqual(failing, withoutStorage);
+  // The read works but every write fails: still nothing saved, nothing thrown.
+  const readOnly = cupStorage();
+  const writeFails = { ...readOnly.storage, setItem: throwing.setItem };
+  assert.deepEqual(script(cupMenu({ storage: writeFails })), withoutStorage);
+  assert.equal(readOnly.records.size, 0);
 });

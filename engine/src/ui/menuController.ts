@@ -1,3 +1,6 @@
+import {
+  clearCupProgress, CUP_PROGRESS_KEY, cupProgressOf, loadCupProgress, saveCupProgress, type CupProgressStorage, type SavedCupProgress,
+} from "../game/cupProgress";
 import { CupSession, type CupDefinition } from "../game/cupSession";
 import type { InputAction, InputFrame, InputManager } from "../input/inputManager";
 import type { SpeedUnits } from "./hudModel";
@@ -12,7 +15,8 @@ import { UiScreenInstance, type UiDirection } from "./uiRuntime";
  *
  * Shuffle Competition cups (COMP.DAT): GAMEF -> CMPSL (cup select) -> CMPDS (cup details) -> a round's race ->
  * RCRES -> CMPR (standings) -> ERND (next round / main menu / retire), and after the last round ENDC (final
- * result). The cup screens' order is the engine's reading of the scripts, not traced in fr3.exe.
+ * result). The cup screens' order is the engine's reading of the scripts, not traced in fr3.exe. After each round the
+ * cup is saved in the browser (`cupProgress.ts`) so CMPSL can resume it; that is this engine's choice too.
  */
 export type MenuState =
   | "START" | "MAIN_MENU"
@@ -303,9 +307,11 @@ export interface MenuView {
   readonly cupIndex: number;
   /** The cup in progress, if any. */
   readonly cup?: CupView;
+  /** The cup saved in the browser between rounds (CMPSL marks it); `roundIndex` is its next round, 0-based. */
+  readonly savedCup?: { readonly cupId: string; readonly roundIndex: number };
 }
 
-type SettingsStorage = Pick<Storage, "getItem" | "setItem">;
+type SettingsStorage = CupProgressStorage;
 
 export interface MenuControllerOptions {
   readonly cars: readonly MenuCar[];
@@ -317,6 +323,8 @@ export interface MenuControllerOptions {
   readonly languages: readonly string[];
   readonly storage?: SettingsStorage;
   readonly storageKey?: string;
+  /** Key of the saved cup in `storage` (default {@link CUP_PROGRESS_KEY}). */
+  readonly cupStorageKey?: string;
   readonly input?: Pick<InputManager, "getBinding" | "setBinding"> & Partial<Pick<InputManager, "resetBindings">>;
   readonly createScene?: (state: MenuState, view: MenuView) => MenuScene | undefined;
 }
@@ -490,6 +498,8 @@ export class MenuController {
   private cupIndex = 0;
   /** The cup in progress; dropped on retire, main menu, quit, Esc on LOADING and any non-cup launch. */
   private cup?: CupSession;
+  /** The cup saved in storage after its last completed round (one at a time); CMPSL resumes it. */
+  private savedCup?: SavedCupProgress;
   /** True from a cup round's launch until its finishing order is recorded. */
   private cupRoundPending = false;
 
@@ -505,6 +515,9 @@ export class MenuController {
     this.cupIndex = Math.max(0, this.cups.findIndex(cup => cup.playable));
     this.storage = settingsStorage(options.storage);
     this.storageKey = options.storageKey ?? "racing.menu.settings.v1";
+    this.savedCup = loadCupProgress(this.storage, this.cups, this.cupStorageKey);
+    const savedIndex = this.savedCup ? this.cups.findIndex(cup => cup.definition.id === this.savedCup!.cupId) : -1;
+    if (savedIndex >= 0) this.cupIndex = savedIndex;
     this.settings = {
       masterVolume: 1, sfxVolume: 1, engineVolume: 1, speechVolume: 1, raceMusicVolume: 1, menuMusicVolume: 1,
       speedUnits: "MPH", transmission: "AUTO", autosave: true, trackMap: true, positionScreen: true,
@@ -575,7 +588,12 @@ export class MenuController {
       cups: this.cups,
       cupIndex: this.cupIndex,
       cup: this.cupView(),
+      savedCup: this.savedCup && { cupId: this.savedCup.cupId, roundIndex: this.savedCup.rounds.length },
     };
+  }
+
+  private get cupStorageKey(): string {
+    return this.options.cupStorageKey ?? CUP_PROGRESS_KEY;
   }
 
   private cupView(): CupView | undefined {
@@ -719,6 +737,7 @@ export class MenuController {
         break;
       case "retire-cup":
         this.endCup();
+        this.clearSavedCup();
         this.releaseRace();
         this.history = ["MAIN_MENU"];
         this.open("CUP_SELECT");
@@ -965,6 +984,7 @@ export class MenuController {
     if (this.cup && this.cupRoundPending && !this.cup.finished) {
       this.cup.recordRound(standings.map((row, index) => ({ carId: row.carId, isPlayer: index === playerIndex })));
       this.cupRoundPending = false;
+      this.saveCup(this.cup);
     }
     this.reset("RESULTS");
     return true;
@@ -1056,7 +1076,11 @@ export class MenuController {
       case "CUP_SELECT": {
         const cup = this.cups[this.cupIndex];
         if (!cup?.playable) return false;
-        this.cup = new CupSession(cup.definition);
+        // The saved cup resumes at its next round; any other cup starts over (and replaces the save once its
+        // round 1 is launched).
+        this.cup = this.savedCup?.cupId === cup.definition.id
+          ? CupSession.restore(cup.definition, this.savedCup.rounds)
+          : new CupSession(cup.definition);
         this.cupRoundPending = false;
         this.go("CUP_DETAILS");
         return true;
@@ -1073,6 +1097,7 @@ export class MenuController {
         return true;
       case "CUP_END":
         this.endCup();
+        this.clearSavedCup();
         this.releaseRace();
         this.reset("MAIN_MENU");
         return true;
@@ -1110,6 +1135,8 @@ export class MenuController {
     const round = cup?.currentRound;
     if (!cup || !round) return false;
     const definition = cup.definition;
+    // One cup in progress at a time: starting round 1 of a cup drops the save of any other.
+    if (cup.roundIndex === 0) this.clearSavedCup();
     this.cupRoundPending = true;
     this.launch({
       trackId: round.trackId,
@@ -1126,10 +1153,28 @@ export class MenuController {
     return true;
   }
 
-  /** Drop the cup in progress (nothing remembers it afterwards). */
+  /**
+   * Drop the cup in progress from the menu. Its save (the state after its last completed round) stays: only
+   * RETIRE FROM COMPETITION, confirming ENDC and starting another cup remove it.
+   */
   private endCup(): void {
     this.cup = undefined;
     this.cupRoundPending = false;
+  }
+
+  /** Save the cup after a completed round; a finished cup has nothing left to resume, so its save is removed. */
+  private saveCup(cup: CupSession): void {
+    if (cup.finished) {
+      this.clearSavedCup();
+      return;
+    }
+    const saved = saveCupProgress(this.storage, cup, this.cupStorageKey);
+    this.savedCup = saved ? cupProgressOf(cup) : undefined;
+  }
+
+  private clearSavedCup(): void {
+    clearCupProgress(this.storage, this.cupStorageKey);
+    this.savedCup = undefined;
   }
 
   private openTrackSelect(): void {
