@@ -6,6 +6,7 @@ use std::fmt;
 
 use super::Error;
 use crate::js_map::JsMap;
+use crate::text::to_lower_case;
 
 pub type Pair = [f64; 2];
 pub type Vec3 = [f64; 3];
@@ -240,8 +241,9 @@ pub fn fail(row: &(impl Row + ?Sized), message: impl fmt::Display) -> Error {
     Error::Parse(format!("Line {}: {message}", row.line()))
 }
 
-/// A JavaScript integer as `String(value)` writes it, for the counts in messages (all safe integers).
-fn js_integer(value: f64) -> String {
+/// A JavaScript integer as `String(value)` writes it, for the counts in messages (all below 10²¹, which `String`
+/// writes without an exponent, as Rust's shortest round-trip `Display` does).
+pub fn js_integer(value: f64) -> String {
     if value == 0.0 {
         "0".to_owned()
     } else {
@@ -548,8 +550,9 @@ pub fn fields<S: Schema>(input: &mut Directives<'_>, until: &[&str], optional: &
 }
 
 /// Reads records opened by `:opener <name>` (the name read by `name_reader`) up to `:END` and the end of the file,
-/// keyed by the lowercased name. A repeated name is an error unless `allow_duplicate`, which keeps the first record
-/// (after still parsing the later one). `parse` gets the name, the records so far (for parents) and the cursor.
+/// keyed by the name as JavaScript's `toLowerCase` lowers it. A repeated name is an error unless `allow_duplicate`,
+/// which keeps the first record (after still parsing the later one). `parse` gets the name, the records so far (for
+/// parents) and the cursor.
 pub fn records_with<T>(
     input: &mut Directives<'_>,
     opener: &str,
@@ -561,8 +564,8 @@ pub fn records_with<T>(
     while input.peek() != Some("END") {
         let start = input.take(Some(opener))?;
         let name = name_reader(inline(start)?)?;
-        // Names here are identifiers, which are ASCII, so this is JavaScript's `toLowerCase`.
-        let key = name.to_ascii_lowercase();
+        // Identifiers are ASCII, but `TRACKS.DAT` names its records with quoted labels, which need not be.
+        let key = to_lower_case(&name);
         if !allow_duplicate && result.contains_key(&key) {
             return Err(fail(start, format_args!("duplicate record \"{name}\"")));
         }

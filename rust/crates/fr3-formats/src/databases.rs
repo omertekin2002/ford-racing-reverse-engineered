@@ -3,8 +3,11 @@
 //!
 //! Every database shares one line-based grammar, ported in [`grammar`]: `:TAG` directives (or `TAG:`, or the
 //! `BEGIN:EFFECT`/`END:EFFECT` markers) with their inline tokens and the rows of tokens that follow them. This slice
-//! ports that grammar and the ten vehicle databases in `DATA/ASCII/CARS/` with [`resolve_car_config`], which gathers a
-//! car's records the way the physics needs them. The track, camera, race, sound and career databases come later.
+//! ports that grammar; the ten vehicle databases in `DATA/ASCII/CARS/` with [`resolve_car_config`], which gathers a
+//! car's records the way the physics needs them; the track databases (the racing lines in `DATA/ASCII/TRACKS/` and
+//! `AI_DFLT.DAT` with [`parse_racing_line`], `TRACKS.DAT`, the `GATE/MAIN/` gates, the `3DDATA/TRACKS/CONFIGS/*.cfg`
+//! configs and `SURFACE.DAT`); and the camera databases in `DATA/ASCII/CAMERAS/` (`CAMERAS.DAT`, `CA_VPORT.DAT` and the
+//! `CA_ALL.DAT`/`CA_DEBUG.DAT` overrides). The race, sound and career databases come next.
 //!
 //! Like TypeScript, the parsers work on text already decoded ([`decode_database_text`] decodes bytes the way
 //! `vfs.readText` does) and follow JavaScript's string rules: `trim` and `\s` cover Unicode whitespace (U+FEFF and
@@ -16,10 +19,11 @@
 use std::fmt;
 
 /// Defines a field schema: a struct with an optional field per tag, and its [`grammar::Schema`] implementation,
-/// like a TypeScript `FieldSchema` object and the `Partial<Fields<S>>` it fills. Each field names its decoder: the
-/// decoders in `vehicles` share their names with the [`grammar::FieldValue`] kinds.
+/// like a TypeScript `FieldSchema` object and the `Partial<Fields<S>>` it fills. Each field names its kind, which sets
+/// its type and [`grammar::FieldValue`], and is decoded by the function of the same name in scope, or by the one named
+/// after `=` (`"TAG" => field: numbers = camera_specific`).
 macro_rules! schema {
-    ($(#[$meta:meta])* $name:ident { $($tag:literal => $field:ident: $kind:ident),* $(,)? }) => {
+    ($(#[$meta:meta])* $name:ident { $($tag:literal => $field:ident: $kind:ident $(= $decode:path)?),* $(,)? }) => {
         $(#[$meta])*
         #[derive(Clone, Debug, Default, PartialEq)]
         pub struct $name {
@@ -34,7 +38,7 @@ macro_rules! schema {
                 directive: &$crate::databases::grammar::TextDirective,
             ) -> Result<(), $crate::databases::Error> {
                 match directive.tag.as_str() {
-                    $($tag => self.$field = Some($kind(directive)?),)*
+                    $($tag => self.$field = Some(schema!(@decode $kind $($decode)?)(directive)?),)*
                     _ => {
                         return Err($crate::databases::grammar::fail(
                             directive,
@@ -57,6 +61,8 @@ macro_rules! schema {
             }
         }
     };
+    (@decode $kind:ident) => { $kind };
+    (@decode $kind:ident $decode:path) => { $decode };
     (@type scalar) => { f64 };
     (@type whole) => { f64 };
     (@type id) => { String };
@@ -64,6 +70,8 @@ macro_rules! schema {
     (@type pair) => { $crate::databases::grammar::Pair };
     (@type vec3) => { $crate::databases::grammar::Vec3 };
     (@type rgb) => { $crate::databases::grammar::Vec3 };
+    (@type quad) => { $crate::databases::grammar::Quad };
+    (@type numbers) => { Vec<f64> };
     (@type curve) => { Vec<$crate::databases::grammar::Pair> };
     (@value scalar $value:ident) => { $crate::databases::grammar::FieldValue::Number(*$value) };
     (@value whole $value:ident) => { $crate::databases::grammar::FieldValue::Number(*$value) };
@@ -72,13 +80,19 @@ macro_rules! schema {
     (@value pair $value:ident) => { $crate::databases::grammar::FieldValue::Numbers(&$value[..]) };
     (@value vec3 $value:ident) => { $crate::databases::grammar::FieldValue::Numbers(&$value[..]) };
     (@value rgb $value:ident) => { $crate::databases::grammar::FieldValue::Numbers(&$value[..]) };
+    (@value quad $value:ident) => { $crate::databases::grammar::FieldValue::Numbers(&$value[..]) };
+    (@value numbers $value:ident) => { $crate::databases::grammar::FieldValue::Numbers(&$value[..]) };
     (@value curve $value:ident) => { $crate::databases::grammar::FieldValue::Curve($value) };
 }
 
+mod cameras;
 pub mod grammar;
+mod tracks;
 mod vehicles;
 
+pub use cameras::*;
 pub use grammar::{Database, DatabaseText, Pair, Quad, TextDirective, TextRow, Vec3, read_database_text};
+pub use tracks::*;
 pub use vehicles::*;
 
 /// Why a database could not be read or a car resolved. The message is TypeScript's.
