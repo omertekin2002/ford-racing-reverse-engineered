@@ -865,3 +865,253 @@ fn parses_camera_overrides_with_one_subtype() {
         "Line 3: unexpected directive after terminator"
     );
 }
+
+#[test]
+fn parses_game_data_with_levels_in_order() {
+    use super::grammar::Schema;
+    let ai = |value: &str| {
+        AiFields::TAGS
+            .iter()
+            .map(|tag| format!(":{tag} {value}\n"))
+            .collect::<String>()
+    };
+    let global = ":MULTIPLAYER_CATCHUP_LEADER_POWER_ADJUSTMENT -0.15\n:MULTIPLAYER_CATCHUP_LOSER_POWER_ADJUSTMENT 0.25\n\
+                  :MULTIPLAYER_CATCHUP_MIN_RANGE 40.0\n:MULTIPLAYER_CATCHUP_MAX_RANGE 100\n";
+    let text = |levels: [&str; 3]| {
+        let blocks: String = levels
+            .iter()
+            .enumerate()
+            .map(|(index, level)| format!(":DIFFICULTY_LEVEL {level}\n{}", ai(&index.to_string())))
+            .collect();
+        format!("{global}{blocks}:END")
+    };
+    let settings = parse_game_data(&text(["EASY", "MEDIUM", "HARD"])).unwrap();
+    assert_eq!(settings.global.multiplayer_catchup_leader_power_adjustment, Some(-0.15));
+    assert_eq!(
+        settings.difficulty.each_ref().map(|level| level.catchup_pack_shift),
+        [Some(0.0), Some(1.0), Some(2.0)]
+    );
+    assert_eq!(
+        message(parse_game_data(&text(["EASY", "HARD", "MEDIUM"]))),
+        "Line 24: expected MEDIUM difficulty"
+    );
+    assert_eq!(
+        message(parse_game_data(&text(["EASY", "MEDIUM", "NOPE"]))),
+        "Line 43: unknown difficulty \"NOPE\""
+    );
+    let short = text(["EASY", "MEDIUM", "HARD"]).replace(":CATCHUP_PACK_SHIFT 2\n", "");
+    assert_eq!(message(parse_game_data(&short)), "Missing :CATCHUP_PACK_SHIFT");
+    assert_eq!(
+        message(parse_game_data(&format!("{global}:END"))),
+        "Line 5: unexpected :END"
+    );
+}
+
+#[test]
+fn parses_difficulty_multipliers_by_kind() {
+    let text = "// EASY\n1.3 0.75\n// MEDIUM\n1.15 0.9\n1.1 1.0";
+    assert_eq!(
+        parse_difficulty_multipliers(text, DifficultyMultiplierKind::Seconds).unwrap(),
+        [vec![1.3, 0.75], vec![1.15, 0.9], vec![1.1, 1.0]]
+    );
+    assert_eq!(
+        message(parse_difficulty_multipliers(text, DifficultyMultiplierKind::Skills)),
+        "Line 2: expected 3 values, got 2"
+    );
+    for bad in ["1 2\n3 4", "1 2\n3 4\n5 6\n7 8", "1 2\n3 4\n:X\n5 6"] {
+        assert_eq!(
+            message(parse_difficulty_multipliers(bad, DifficultyMultiplierKind::Seconds)),
+            "Expected three untagged difficulty multiplier rows"
+        );
+    }
+}
+
+#[test]
+fn parses_rules_and_races_with_optional_fields() {
+    let rule = ":TYPE RACING\n:ICON_FILENAME RACING\n:INGAME_TEXT_ENUM A\n:CUP_TEXT B\n:HELP C\n:HOWTO D\n\
+                :DESCRIPTION_TEXT E\n:SPEECH_TYPE F\n:MIN_CARS 1\n:MAX_CARS 6\n:MAX_LAPS 99\n:MULTIPLAYER 1\n:UNLOCKED 0\n";
+    let rules = parse_rules_database(&format!("{rule}:END")).unwrap();
+    let racing = rules.get("racing").unwrap();
+    assert_eq!(
+        (racing.fields.max_cars, racing.fields.unlocked),
+        (Some(6.0), Some(false))
+    );
+    assert_eq!(
+        message(parse_rules_database(&format!("{rule}:MULTIPLAYER 1\n:END"))),
+        "Line 14: duplicate :MULTIPLAYER"
+    );
+
+    let race = ":TRACK JAPBF\n:GAMEPLAY RACING\n:PARTICIPANT\n:PLAYER_INDEX PLAYER_ONE\n:CAR CAPRI\n:CONTROL PLAYER_ACTIVE\n\
+                :PARTICIPANT\n:CAR COBRA\n:CONTROL AI_ACTIVE\n:TEAM -0\n:END";
+    let parsed = parse_race_definition(race).unwrap();
+    assert_eq!((parsed.track_id.as_str(), parsed.laps), ("JAPBF", None));
+    assert_eq!(
+        parsed.participants,
+        [
+            RaceParticipant {
+                car_id: "CAPRI".to_owned(),
+                control: "PLAYER_ACTIVE".to_owned(),
+                player_index: Some("PLAYER_ONE".to_owned()),
+                team: None,
+            },
+            RaceParticipant {
+                car_id: "COBRA".to_owned(),
+                control: "AI_ACTIVE".to_owned(),
+                player_index: None,
+                team: Some(-0.0),
+            },
+        ]
+    );
+    assert!(parsed.participants[1].team.unwrap().is_sign_negative());
+    assert_eq!(message(parse_quick_race(race)), "Missing :NUMBER_OF_LAPS");
+    let quick = parse_quick_race(&race.replace(":GAMEPLAY RACING", ":GAMEPLAY RACING\n:NUMBER_OF_LAPS 3")).unwrap();
+    assert_eq!(quick.laps, 3.0);
+    assert_eq!(
+        message(parse_race_definition(&race.replace(":CAR COBRA\n", ""))),
+        "Missing :CAR"
+    );
+    assert_eq!(
+        message(parse_race_definition(&race.replace(":END", ""))),
+        "Unexpected end of file (expected :PARTICIPANT)"
+    );
+    assert_eq!(
+        message(parse_race_definition(":TRACK A\n:GAMEPLAY B\n:CAR X")),
+        "Line 3: unexpected :CAR"
+    );
+}
+
+#[test]
+fn parses_world_ratings_in_map_order() {
+    let text = ":DRIVER_RATING_SCORES\n:DRIVER_RATING ROOKIE 0\n:DRIVER_RATING PRO 32\n:DRIVER_RATING ROOKIE 7\n\
+                :DRIVER_RATING_DIFFICULTY_LEVEL_POINTS\n:DIFFICULTY_LEVEL HARD 3\n:DIFFICULTY_LEVEL EASY 1\n:END";
+    let world = parse_world_ratings(text).unwrap();
+    let scores: Vec<(&str, f64)> = world.rating_scores.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+    assert_eq!(scores, [("ROOKIE", 7.0), ("PRO", 32.0)]);
+    let points: Vec<(DifficultyLevel, f64)> = world.difficulty_points.iter().map(|(k, v)| (*k, *v)).collect();
+    assert_eq!(points, [(DifficultyLevel::Hard, 3.0), (DifficultyLevel::Easy, 1.0)]);
+    assert_eq!(
+        message(parse_world_ratings(&text.replace("HARD 3", "HARD"))),
+        "Line 6: expected 2 values, got 1"
+    );
+    assert_eq!(
+        message(parse_world_ratings(&text.replace("HARD 3", "VERY_HARD 3"))),
+        "Line 6: unknown difficulty \"VERY_HARD\""
+    );
+}
+
+#[test]
+fn parses_competitions_with_cars_and_rounds() {
+    let comp = ":NAME COMPETITION1\n:ICON_FILENAME CMP_VIN\n:CUP_FILENAME CMP_VIN\n:TYPE T1\n:SPEECH_TYPE S\n\
+                :DIFFICULTY_LEVEL MEDIUM\n:CAR_TYPE RANCH\n:CAR MUSTANG\n:CAR GT70\n:TRACK JAPBF\n:NUMBER_OF_LAPS 2\n\
+                :GAMEPLAY_TYPE RACING\n:END";
+    let db = parse_competitions(comp).unwrap();
+    let cup = db.get("competition1").unwrap();
+    assert_eq!(cup.fields.difficulty_level, Some(DifficultyLevel::Medium));
+    assert_eq!(cup.cars, ["MUSTANG", "GT70"]);
+    assert_eq!(
+        cup.rounds,
+        [CompetitionRound {
+            track_id: "JAPBF".to_owned(),
+            laps: 2.0,
+            gameplay_id: "RACING".to_owned()
+        }]
+    );
+    assert_eq!(
+        message(parse_competitions(&comp.replace(":NUMBER_OF_LAPS 2\n", ""))),
+        "Line 11: expected :NUMBER_OF_LAPS, got :GAMEPLAY_TYPE"
+    );
+    assert_eq!(
+        message(parse_competitions(&comp.replace(":CAR GT70\n", ":CAR GT70\n:BOGUS\n"))),
+        "Line 10: expected :NAME, got :BOGUS"
+    );
+}
+
+#[test]
+fn parses_reward_objectives_and_fixes_the_colonless_mach1_row() {
+    let text = |row: &str| {
+        format!(
+            ":OBJECTIVE O1\n:GOAL\n:TYPE WIN\n:VALUE 3\n:VALUE -0\n:VALUE ESCORT\n:DIFFICULTY_LEVEL HARD\n:REWARD\n\
+             {row}\n:REWARD_END\n:END"
+        )
+    };
+    let db = parse_reward_objectives(&text("\t\tTYPE CHALLENGE MACH1_SIXTY")).unwrap();
+    let goal = &db.get("o1").unwrap().goals[0];
+    assert_eq!(goal.goal_type, "WIN");
+    assert_eq!(
+        goal.values,
+        [
+            RewardValue::Integer(3.0),
+            RewardValue::Integer(-0.0),
+            RewardValue::Identifier("ESCORT".to_owned())
+        ]
+    );
+    assert_eq!(
+        (goal.fields.name.as_deref(), goal.fields.difficulty_level),
+        (None, Some(DifficultyLevel::Hard))
+    );
+    assert_eq!(
+        goal.reward_groups,
+        [[Reward {
+            reward_type: "CHALLENGE".to_owned(),
+            target: "MACH1_SIXTY".to_owned()
+        }]]
+    );
+    // Only that row, at a line start, is fixed up.
+    for row in [
+        "TYPE CHALLENGE MACH1_SIXTYX",
+        "TYPE CAR MACH1_SIXTY",
+        "xTYPE CHALLENGE MACH1_SIXTY",
+    ] {
+        assert_eq!(
+            message(parse_reward_objectives(&text(row))),
+            "Line 9: unexpected row after :REWARD",
+            "{row}"
+        );
+    }
+    // `^` also matches after U+2028, and `\s*` spans it; trimming drops it again.
+    assert!(parse_reward_objectives(&text(" \u{2028} TYPE CHALLENGE MACH1_SIXTY")).is_ok());
+    assert_eq!(
+        message(parse_reward_objectives(
+            &text("TYPE CHALLENGE MACH1_SIXTY").replace(":VALUE 3", ":VALUE 99999999999999999")
+        )),
+        "Line 4: invalid integer \"99999999999999999\""
+    );
+    assert_eq!(
+        message(parse_reward_objectives(
+            &text("TYPE CHALLENGE MACH1_SIXTY").replace(":VALUE ESCORT", ":VALUE a/b")
+        )),
+        "Line 6: invalid identifier \"a/b\""
+    );
+}
+
+#[test]
+fn parses_collection_unlocks() {
+    let text = ":COLLECTION_TOTAL 3\n:DRIVER_RATING ROOKIE\n:END_OF_RECORD\n:COLLECTION_TOTAL 5\n:CHOICE\n\
+                :CHALLENGE_TYPE COBRA\n:CHALLENGE_TYPE GRAN_TORINO\n:END";
+    let unlocks = parse_collection_unlocks(text).unwrap();
+    assert_eq!(
+        unlocks,
+        [
+            CollectionUnlock {
+                collection_total: 3.0,
+                driver_rating: Some("ROOKIE".to_owned()),
+                choice: false,
+                challenges: vec![],
+            },
+            CollectionUnlock {
+                collection_total: 5.0,
+                driver_rating: None,
+                choice: true,
+                challenges: vec!["COBRA".to_owned(), "GRAN_TORINO".to_owned()],
+            },
+        ]
+    );
+    assert_eq!(
+        message(parse_collection_unlocks(&text.replace(":CHOICE", ":CHOICE 1"))),
+        "Line 5: expected 0 values, got 1"
+    );
+    assert_eq!(
+        message(parse_collection_unlocks(&text.replace(":END_OF_RECORD", ":CHOICE"))),
+        "Line 4: expected :END_OF_RECORD, got :COLLECTION_TOTAL"
+    );
+}
