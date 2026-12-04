@@ -9,7 +9,10 @@
 //! configs and `SURFACE.DAT`); and the camera databases in `DATA/ASCII/CAMERAS/` (`CAMERAS.DAT`, `CA_VPORT.DAT` and the
 //! `CA_ALL.DAT`/`CA_DEBUG.DAT` overrides); and the race and career databases (`GAMEDATA.DAT`, the `DIFFMULT/` tables,
 //! `GAMEPLAY/RULES.DAT`, the `GAMEPLAY/*.DAT` race definitions and quick races, `WORLD.DAT`, `COMP.DAT`, the `REWARD/`
-//! objectives and `UNLOCK/UNLOCK.DAT`). The sound and track-extras databases come next.
+//! objectives and `UNLOCK/UNLOCK.DAT`); the sound databases (`ENGSND.DAT`, `VOLUMES.DAT`, `SOUND/SND_TRKS.DAT`, each
+//! track's `STATIC.DAT`, `ANIMATED.DAT` and `REVERB.DAT`, and `SPEECH.DAT`); and the track extras (`TRK_PART.TPE`, the
+//! `BONUS/` and `CONES/` files, the `TIME/` and `TUNING/` group values and the `VIBRATE/` patterns). That is every
+//! parser `databases.ts` exports.
 //!
 //! Like TypeScript, the parsers work on text already decoded ([`decode_database_text`] decodes bytes the way
 //! `vfs.readText` does) and follow JavaScript's string rules: `trim` and `\s` cover Unicode whitespace (U+FEFF and
@@ -68,6 +71,7 @@ macro_rules! schema {
     (@type scalar) => { f64 };
     (@type whole) => { f64 };
     (@type id) => { String };
+    (@type label) => { String };
     (@type boolean) => { bool };
     (@type pair) => { $crate::databases::grammar::Pair };
     (@type vec3) => { $crate::databases::grammar::Vec3 };
@@ -79,6 +83,7 @@ macro_rules! schema {
     (@value scalar $value:ident) => { $crate::databases::grammar::FieldValue::Number(*$value) };
     (@value whole $value:ident) => { $crate::databases::grammar::FieldValue::Number(*$value) };
     (@value id $value:ident) => { $crate::databases::grammar::FieldValue::Identifier($value) };
+    (@value label $value:ident) => { $crate::databases::grammar::FieldValue::Identifier($value) };
     (@value boolean $value:ident) => { $crate::databases::grammar::FieldValue::Flag(*$value) };
     (@value pair $value:ident) => { $crate::databases::grammar::FieldValue::Numbers(&$value[..]) };
     (@value vec3 $value:ident) => { $crate::databases::grammar::FieldValue::Numbers(&$value[..]) };
@@ -90,14 +95,18 @@ macro_rules! schema {
 }
 
 mod cameras;
+mod extras;
 pub mod grammar;
 mod race;
+mod sound;
 mod tracks;
 mod vehicles;
 
 pub use cameras::*;
+pub use extras::*;
 pub use grammar::{Database, DatabaseText, Pair, Quad, TextDirective, TextRow, Vec3, read_database_text};
 pub use race::*;
+pub use sound::*;
 pub use tracks::*;
 pub use vehicles::*;
 
