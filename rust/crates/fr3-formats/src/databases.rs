@@ -7,7 +7,9 @@
 //! car's records the way the physics needs them; the track databases (the racing lines in `DATA/ASCII/TRACKS/` and
 //! `AI_DFLT.DAT` with [`parse_racing_line`], `TRACKS.DAT`, the `GATE/MAIN/` gates, the `3DDATA/TRACKS/CONFIGS/*.cfg`
 //! configs and `SURFACE.DAT`); and the camera databases in `DATA/ASCII/CAMERAS/` (`CAMERAS.DAT`, `CA_VPORT.DAT` and the
-//! `CA_ALL.DAT`/`CA_DEBUG.DAT` overrides). The race, sound and career databases come next.
+//! `CA_ALL.DAT`/`CA_DEBUG.DAT` overrides); and the race and career databases (`GAMEDATA.DAT`, the `DIFFMULT/` tables,
+//! `GAMEPLAY/RULES.DAT`, the `GAMEPLAY/*.DAT` race definitions and quick races, `WORLD.DAT`, `COMP.DAT`, the `REWARD/`
+//! objectives and `UNLOCK/UNLOCK.DAT`). The sound and track-extras databases come next.
 //!
 //! Like TypeScript, the parsers work on text already decoded ([`decode_database_text`] decodes bytes the way
 //! `vfs.readText` does) and follow JavaScript's string rules: `trim` and `\s` cover Unicode whitespace (U+FEFF and
@@ -71,6 +73,7 @@ macro_rules! schema {
     (@type vec3) => { $crate::databases::grammar::Vec3 };
     (@type rgb) => { $crate::databases::grammar::Vec3 };
     (@type quad) => { $crate::databases::grammar::Quad };
+    (@type difficulty) => { $crate::databases::DifficultyLevel };
     (@type numbers) => { Vec<f64> };
     (@type curve) => { Vec<$crate::databases::grammar::Pair> };
     (@value scalar $value:ident) => { $crate::databases::grammar::FieldValue::Number(*$value) };
@@ -81,17 +84,20 @@ macro_rules! schema {
     (@value vec3 $value:ident) => { $crate::databases::grammar::FieldValue::Numbers(&$value[..]) };
     (@value rgb $value:ident) => { $crate::databases::grammar::FieldValue::Numbers(&$value[..]) };
     (@value quad $value:ident) => { $crate::databases::grammar::FieldValue::Numbers(&$value[..]) };
+    (@value difficulty $value:ident) => { $crate::databases::grammar::FieldValue::Identifier($value.name()) };
     (@value numbers $value:ident) => { $crate::databases::grammar::FieldValue::Numbers(&$value[..]) };
     (@value curve $value:ident) => { $crate::databases::grammar::FieldValue::Curve($value) };
 }
 
 mod cameras;
 pub mod grammar;
+mod race;
 mod tracks;
 mod vehicles;
 
 pub use cameras::*;
 pub use grammar::{Database, DatabaseText, Pair, Quad, TextDirective, TextRow, Vec3, read_database_text};
+pub use race::*;
 pub use tracks::*;
 pub use vehicles::*;
 

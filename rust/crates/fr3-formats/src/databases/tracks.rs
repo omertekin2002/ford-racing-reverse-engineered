@@ -192,7 +192,7 @@ impl DifficultyLevel {
 }
 
 /// A row's single identifier, which must name a difficulty level (TypeScript's `difficultyId`).
-fn difficulty_id(row: &(impl Row + ?Sized)) -> Result<DifficultyLevel, Error> {
+pub(super) fn difficulty_id(row: &(impl Row + ?Sized)) -> Result<DifficultyLevel, Error> {
     let level = id(row)?;
     DifficultyLevel::ALL
         .into_iter()
