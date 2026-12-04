@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import body_dossier
 from dossier_common import INDEX_PAGE, NOTICE_LINKS, PAGES, rights_notice
 from text_database import (BODY_FIELD_STORES, BYTE_CHECKED, DECLARED, REPO_ROOT, effective_body_fields,
-                           load_known_tags, parse_bodies, resolve_body_lists)
+                           float32_bits, load_known_tags, parse_bodies, resolve_body_lists)
 
 SCRIPT = REPO_ROOT / "scripts/body_dossier.py"
 KNOWN_TAGS = load_known_tags(REPO_ROOT / "analysis/tags.json")
@@ -78,6 +78,19 @@ def section(page, name):
 def row(page, row_id):
     start = page.index(f'<tr id="{row_id}">')
     return page[start:page.index("</tr>", start)]
+
+
+def elements(page, name, tag):
+    """Body `name`'s element table for `tag`, from its heading to the next heading or the end of the section."""
+    table = section(page, name)
+    table = table[table.index(f'<h4 id="body-{name}-list-{tag}">'):]
+    end = re.search(r"<h[34][ >]", table[4:])
+    return table[:end.start() + 4] if end else table
+
+
+def element_rows(table):
+    """The table's data rows, each as its list of cell contents."""
+    return [re.findall(r"<td>(.*?)</td>", item) for item in re.findall(r"<tr><td>(?:.*?)</tr>", table)]
 
 
 def effective_row(page, name, tag):
@@ -322,6 +335,118 @@ class PageTests(BodyDossierTestCase):
                       "<td>0 elements, from the body's own lines</td></tr>", child)
         self.assertIn("<td>0</td><td>empty</td>", section(page, "LONE"))
 
+    def test_mass_and_collision_sphere_elements_in_loader_order_linked_to_their_lines(self):
+        _, page = self.build_written()
+        lists = bodies_json()["lists"]
+        mass = elements(page, "ROOT", "MASS")
+        self.assertIn('<h4 id="body-ROOT-list-MASS"><a href="#body-list-MASS"><code>MASS</code></a> elements</h4>'
+                      "<p>3 elements, from the list head (reverse file order).</p>", mass)
+        self.assertIn("<details><summary>3 <code>MASS</code> elements, from the head</summary>", mass)
+        rows = element_rows(mass)
+        self.assertEqual(len(rows), len(lists["ROOT"]["MASS"]["loader_order"]))
+        self.assertEqual([cells[1] for cells in rows],
+                         [f'<a href="#body-ROOT-line-{line}">{line}</a>' for line in (7, 6, 5)])
+        self.assertEqual(rows[0], ["1", '<a href="#body-ROOT-line-7">7</a>',
+                                   "<code>ENGINE</code>: index <code>4</code>, entry <code>ENGINE</code>",
+                                   '<span class="num">0.0</span>', '<span class="num">0.2</span>',
+                                   '<span class="num">1.0</span>', "<code>0</code> (constant)",
+                                   '<span class="num">100.0</span>'])
+        self.assertEqual(rows[2][-1], '<span class="num">20.00</span>')
+        # Each offset header links to its list's row in "Where each list is stored".
+        self.assertEqual(re.findall(r'<th><a href="#body-list-MASS"><code>\+ (0x\w+)</code></a><br><code>(\w+)</code>',
+                                    mass), [("0x00", "kind_index"), ("0x04", "second"), ("0x08", "third"),
+                                            ("0x0c", "fourth"), ("0x10", "cleared_10"), ("0x14", "first")])
+        self.assertIn('<p><a href="#body-list-MASS"><code>+ 0x44</code></a> (<code>mass_sum</code>): '
+                      '<span class="num">140.0</span> (<code>0x430c0000</code>), the float32 running total of 3 terms',
+                      mass)
+        self.assertNotIn("own lines only", mass)
+        sphere = elements(page, "ROOT", "COLLISION_SPHERE")
+        self.assertIn("2 elements, from the list head (file order).", sphere)
+        self.assertEqual([cells[1] for cells in element_rows(sphere)],
+                         ['<a href="#body-ROOT-line-9">9</a>', '<a href="#body-ROOT-line-10">10</a>'])
+        self.assertEqual(element_rows(sphere)[1][2:], ['<span class="num">0.0</span>', '<span class="num">0.5</span>',
+                                                       '<span class="num">-1.0</span>', "<code>0</code> (constant)",
+                                                       '<span class="num">0.25</span>'])
+        # CHILD's one MASS line is not collapsed; its lists hold its own lines only.
+        child = elements(page, "CHILD", "MASS")
+        self.assertNotIn("<details>", child)
+        self.assertEqual(len(element_rows(child)), 1)
+        self.assertIn("These are the body's own lines only: <code>:INHERIT_TYPE</code> on "
+                      '<a href="#body-CHILD-line-24">line 24</a> copies from <a href="#body-ROOT">ROOT</a> but never '
+                      "writes the list head (<code>+0x20..+0x23</code>) or the total (<code>+0x44..+0x47</code>).",
+                      child)
+        empty = elements(page, "CHILD", "COLLISION_SPHERE")
+        self.assertIn("<p>Empty: the list holds no element. These are the body's own lines only", empty)
+        self.assertIn("never writes the list head (<code>+0x28..+0x2b</code>).", empty)
+        self.assertEqual(element_rows(empty), [])
+        for tag in ("MASS", "COLLISION_SPHERE", "AEROFOIL"):
+            self.assertIn("<p>Empty: the list holds no element.", elements(page, "LONE", tag))
+        self.assertIn("(<code>0x00000000</code>), the float32 running total of 0 terms", elements(page, "LONE", "MASS"))
+        for name, entry in lists.items():
+            for tag in ("MASS", "COLLISION_SPHERE", "AEROFOIL"):
+                self.assertEqual(len(element_rows(elements(page, name, tag))), len(entry[tag]["loader_order"]),
+                                 (name, tag))
+
+    def test_unlisted_mass_word(self):
+        _, page = self.build(bodies_json(BODIES.replace(":MASS DRIVER", ":MASS GHOST")))
+        self.assertIn("<code>GHOST</code>: no entry matched; the reader returns <code>8</code>",
+                      element_rows(elements(page, "CHILD", "MASS"))[0][2])
+
+    def test_mass_total_is_the_float32_sum(self):
+        # In float32, 16777216 + 1 rounds back to 16777216 each time; in doubles the sum would be 16777218.
+        text = BODIES.replace(":MASS DRIVER 75.0 0.4 0.6 0.0", ":MASS BALLAST 16777216.0 0 0 0\n:MASS BALLAST 1.0 0 0 0\n"
+                              ":MASS BALLAST 1.0 0 0 0")
+        bodies = bodies_json(text)
+        self.assertEqual(bodies["lists"]["CHILD"]["mass_sum"]["bits"], "0x4b800000")
+        self.assertNotEqual(f"0x{float32_bits(16777216.0 + 1.0 + 1.0):08x}", "0x4b800000")
+        _, page = self.build(bodies)
+        self.assertIn('(<code>mass_sum</code>): <span class="num">16777216.0</span> (<code>0x4b800000</code>), the '
+                      "float32 running total of 3 terms", elements(page, "CHILD", "MASS"))
+
+    def test_aerofoil_elements_give_their_source_positions_and_derived_words(self):
+        _, page = self.build_written()
+        root = elements(page, "ROOT", "AEROFOIL")
+        self.assertIn("1 element, from the list head (as the loader leaves it).", root)
+        self.assertIn("<code>+ 0x18</code> holds <code>+ 0x38</code>", root)
+        self.assertIn('<th>:POSITION 1<br><a href="#body-list-AEROFOIL"><code>+ 0x38</code> to <code>+ 0x44</code></a>'
+                      '</th>', root)
+        self.assertIn('<th>:POSITION 4<br><a href="#body-list-AEROFOIL"><code>+ 0x68</code> to <code>+ 0x74</code></a>'
+                      '</th>', root)
+        derived = {item["offset"]: item for item in bodies_json()["lists"]["ROOT"]["AEROFOIL"]["loader_order"][0]["derived"]}
+        self.assertEqual(sorted(derived), ["0x04", "0x08", "0x0c", "0x10", "0x14"])
+        [cells] = element_rows(root)
+        self.assertEqual(cells[:4], ["1", '<a href="#body-ROOT-line-15">ROOT line 15</a>',
+                                     "<code>REAR_SPOILER</code>: index <code>8</code>, entry <code>REAR_SPOILER</code>",
+                                     '<a href="#body-ROOT-line-17">17</a>: <span class="num">-0.9</span> '
+                                     '<span class="num">1.03</span> <span class="num">-1.3</span> <code>0</code>'])
+        self.assertEqual(cells[6], '<a href="#body-ROOT-line-20">20</a>: <span class="num">-0.9</span> '
+                                   '<span class="num">1.17</span> <span class="num">-2.25</span> <code>0</code>')
+        # + 0x04's precisions disagree, so each is shown; + 0x08 is the same at all of them; + 0x14 stores 0.
+        self.assertEqual(len({item["bits"] for item in derived["0x04"]["by_precision"].values()}), 2)
+        self.assertEqual(cells[7], "<br>".join(f'{precision}-bit precision: <span class="num">{item["value"]}</span> '
+                                               f'(<code>{item["bits"]}</code>)'
+                                               for precision, item in derived["0x04"]["by_precision"].items()))
+        self.assertEqual(cells[8], f'<span class="num">{derived["0x08"]["value"]}</span> '
+                                   f'(<code>{derived["0x08"]["bits"]}</code>)')
+        self.assertEqual(cells[11], "<code>0</code>")
+        self.assertEqual(re.findall(r'<th><a href="#body-list-AEROFOIL"><code>\+ (0x\w+)</code></a><br><code>(\w+)</code>',
+                                    root), [("0x00", "kind_index"), ("0x04", "derived_04"), ("0x08", "derived_08"),
+                                            ("0x0c", "derived_0c"), ("0x10", "derived_10"), ("0x14", "derived_14")])
+        # CHILD's element is ROOT's block, copied by :INHERIT_TYPE, with ROOT's stores and derived words.
+        [copied] = element_rows(elements(page, "CHILD", "AEROFOIL"))
+        self.assertEqual(copied[1], '<a href="#body-ROOT-line-15">ROOT line 15</a><br>copied along CHILD &rarr; ROOT')
+        self.assertEqual(copied[2:], cells[2:])
+
+    def test_aerofoil_words_not_established_show_no_number(self):
+        # Two equal :POSITION lines give u = 0, so the x87 raises zero divide before every derived store.
+        _, page = self.build(bodies_json(BODIES.replace(":POSITION 0.9 1.03 -1.3", ":POSITION -0.9 1.03 -1.3")))
+        [cells] = element_rows(elements(page, "ROOT", "AEROFOIL"))
+        for cell in cells[7:]:
+            self.assertTrue(cell.startswith('<span class="label">not established</span>: the x87 raises zero divide'),
+                            cell)
+            self.assertNotIn('class="num"', cell)
+            self.assertNotIn("<code>", cell)
+
     def test_loaded_by_links_the_routines_pages_file_sections(self):
         _, page = self.build()
         loaded = page[page.index("<dt>Loaded by</dt>"):page.index("</dl>")]
@@ -349,6 +474,9 @@ class PageTests(BodyDossierTestCase):
         _, page = self.build_written(car_usage=USAGE)
         parsed = Links(page)
         self.assertEqual([name for name, count in Counter(parsed.ids).items() if count > 1], [])
+        self.assertEqual({item for item in parsed.ids if re.fullmatch(r"body-\w+-list-\w+", item)},
+                         {f"body-{name}-list-{tag}" for name in ("ROOT", "CHILD", "LONE")
+                          for tag in ("MASS", "COLLISION_SPHERE", "AEROFOIL")})
         internal = [href[1:] for href in parsed.hrefs if href.startswith("#")]
         self.assertTrue(internal)
         self.assertEqual([href for href in internal if href not in parsed.ids], [])
@@ -414,6 +542,13 @@ class RefusalTests(BodyDossierTestCase):
         bodies = bodies_json()
         del bodies["lists"]
         self.refuse("bodies.json has no 'lists'", bodies=bodies)
+        # A list element whose stores do not match its record's line.
+        bodies = bodies_json()
+        bodies["lists"]["ROOT"]["MASS"]["elements"][0]["stores"][5]["written"] = "21.00"
+        self.refuse("bodies.json lists disagree with the record declarations", bodies=bodies)
+        bodies = bodies_json()
+        bodies["lists"]["ROOT"]["mass_sum"]["bits"] = "0x430d0000"
+        self.refuse("bodies.json lists disagree with the record declarations", bodies=bodies)
 
     def test_linked_site_missing_from_field_evidence(self):
         self.refuse("These linked body sites are not in field-evidence.json: 0x0051ff54",
