@@ -156,19 +156,45 @@ runs cups.
   title, `TXT_COMP_RESULTS_1ST`/`2ND`/`3RD` (or `TXT_COMP_RESULTS_4TH`, "YOU
   FINISHED OUT OF THE TOP THREE"), and, for a top-three finish, the cup's
   icon in the laurel. Confirming ENDC returns to the main menu.
-- **Leaving a cup.** Nothing is saved, so a cup ends when you leave it: RETIRE
-  FROM COMPETITION (back to CMPSL), MAIN MENU, RETIRE from the pause menu, Esc
-  while a round loads, or Esc on CMPDS before round 1. Quick Race and Single
-  Player then run exactly as they do outside a cup. Esc on ERND goes back to
-  the standings rather than dropping the cup. The confirmation prompts
-  (`TXT_COMPETITION_CONFIRM_*`) are not shown.
+- **Saving a cup.** After each round, when its finishing order is
+  recorded, the cup is saved in the browser under one `localStorage` key,
+  `fr3.cupProgress.v1` (`engine/src/game/cupProgress.ts`). The save holds the
+  cup's id and, per round raced, the entrants in their RCRES places
+  (Elimination knock-outs in their locked places). Standings are not stored:
+  resuming replays the rounds through the same scoring
+  (`CupSession.restore`), so places, points and tie-breaks are identical to
+  the cup played without a break. This build has no driver profiles or save
+  slots (`FILE.UI`), so the one key and what it holds are the engine's own
+  choice, not how `fr3.exe` saves. Only one cup is in progress at a time.
+- **Resuming a cup.** CMPSL opens on the saved cup, and its text starts with
+  `TXT_COMPETITION_DETAILS_NEXT_ROUND` and `TXT_COMP_ROUND_INTRO_n` for the
+  round it resumes at ("NEXT ROUND: ROUND 2"). Entering it opens CMPDS with
+  the places and points so far and NEXT ROUND on the button. Entering a
+  different cup leaves the save alone until that cup's round 1 is launched,
+  which replaces it.
+- **Leaving a cup.** MAIN MENU on ERND keeps the save: the player is pausing
+  the cup, not retiring from it. RETIRE from the pause menu, Esc while a round
+  loads, or closing the tab mid-round also keep it, so the unfinished round is
+  raced again when the cup is resumed. RETIRE FROM COMPETITION (back to
+  CMPSL) removes the save. So does the last round, since nothing is left to
+  resume, and confirming ENDC. Esc on CMPDS before round 1 drops the cup it
+  had not started. Quick Race and Single Player run exactly as they do outside
+  a cup. Esc on ERND goes back to the standings rather than dropping the cup.
+  The confirmation prompts (`TXT_COMPETITION_CONFIRM_*`) are not shown.
+- **Bad or missing saves.** A save with an unknown version, a cup that is
+  not in `COMP.DAT` or cannot be played, no round raced or none left, an id
+  outside the cup's field, an entrant placed twice, more places than the
+  field, or JSON that does not parse is ignored and removed. If the browser's
+  storage is missing, blocked or full, cups play as they did before saving
+  existed: nothing is kept once the cup is left.
 - **No retries.** A cup round's RCRES only continues to the standings. RCEND
   (RETRY / EXIT) is not shown, so a round cannot be replayed for more points.
   RESTART in the pause menu still restarts the round before it finishes.
-- **Not in this build.** VIEW REPLAY and SAVE GAME on ERND are greyed out and
-  cannot be selected. CMPDS's rewards rows and VIEW LEADERBOARD are hidden.
-  `REWARD.DAT` unlocks, prize money, trophies, the `CMPIN`/`RNDIN` intro
-  movies and saving cup progress are later work.
+- **Not in this build.** VIEW REPLAY on ERND is greyed out and cannot be
+  selected. SAVE GAME is greyed out too, because the cup saves itself after
+  every round. CMPDS's rewards rows and VIEW LEADERBOARD are hidden.
+  `REWARD.DAT` unlocks, prize money, trophies, driver profiles and save slots,
+  and the `CMPIN`/`RNDIN` intro movies are later work.
 - **Layout set by code.** `CMPSL.UI` writes `COMP_ICON_6`'s position without
   the leading `:`, so the parser skips it and the icon would sit on top of cup
   1. The engine places it at the coordinates those lines give. CMPDS's table

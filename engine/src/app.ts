@@ -1455,7 +1455,8 @@ function modeName(translation: TranslationTable, gameplayId: string): string {
 /**
  * CMPSL.UI: the fourteen COMP_ICON graphics (CMPICON\<ICON_FILENAME>), the HALO on the selected cup, its title on
  * MAIN_COM_BUTTON and its text in COMP_DESC_TEXT. Left/right (or a click on an icon) pick the cup; Enter or a click
- * on the title enters it. Cups the engine cannot play yet are faded and read LOCKED [I].
+ * on the title enters it. Cups the engine cannot play yet are faded and read LOCKED [I]. The cup saved between rounds
+ * names its next round above its text, and entering it resumes there.
  */
 function buildCupSelectScene(screen: UiScreenInstance, view: MenuView, ctx: MenuSceneContext): AppMenuScene {
   const tr = (key: string, fallback = key) => lookupTranslation(ctx.translation, key) ?? fallback;
@@ -1484,9 +1485,15 @@ function buildCupSelectScene(screen: UiScreenInstance, view: MenuView, ctx: Menu
     screen.setNodeText("MAIN_COM_BUTTON", cup?.definition.titleKey ?? null);
     dimmed.length = 0;
     if (cup && !cup.playable) dimmed.push("MAIN_COM_BUTTON");
-    screen.setNodeTextRaw("COMP_DESC_TEXT", !cup ? null : cup.playable
+    const description = !cup ? null : cup.playable
       ? lookupTranslation(ctx.translation, `TXT_COMPETITION_DES_${cup.definition.number}`) ?? null
-      : tr("TXT_CHALLENGE_DETAILS_LOCKED", "LOCKED"));
+      : tr("TXT_CHALLENGE_DETAILS_LOCKED", "LOCKED");
+    // The cup saved between rounds leads its text with the round it resumes at, in the game's own strings:
+    // "NEXT ROUND: ROUND 2" [I].
+    const resume = cup?.playable && v.savedCup?.cupId === cup.definition.id
+      ? `${tr("TXT_COMPETITION_DETAILS_NEXT_ROUND")}: ${tr(`TXT_COMP_ROUND_INTRO_${v.savedCup.roundIndex + 1}`)}`
+      : undefined;
+    screen.setNodeTextRaw("COMP_DESC_TEXT", resume ? [resume, description].filter(Boolean).join("|") : description);
   };
   update(view);
   return {

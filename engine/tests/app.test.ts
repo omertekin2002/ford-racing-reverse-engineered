@@ -18,6 +18,7 @@ import {
   TRACK_CYCLE_RECT, buildQuickRaceSetups, MODE_TEXT_KEYS, buildMenuCups, cupTextures, CUP_ICON_NODES,
   FADED_GRAPHIC_ALPHA,
 } from "../src/app.js";
+import { CUP_PROGRESS_KEY } from "../src/game/cupProgress.js";
 import { cupDefinitions } from "../src/game/cupSession.js";
 import { CODE_SET_UI_TEXTURES } from "../src/demoAssets.js";
 import {
@@ -2343,6 +2344,51 @@ test("cup screens: GAMEF entry, CMPSL icons and locks, CMPDS rounds, CMPR standi
     assert.equal(item("COMPETITION_GRAPHIC_AREA_2"), undefined);
     press(menu, "confirm");
     assert.equal(menu.getView().state, "MAIN_MENU");
+  });
+
+test("CMPSL marks the cup saved between rounds with the game's strings, and CMPDS resumes it at NEXT ROUND",
+  demoOptions, async () => {
+    const { assets, ctx: baseCtx, cars, tracks } = await frontEnd();
+    const cups = buildMenuCups(cupDefinitions(assets.competitions), {
+      carIds: assets.installedCars.map(cfg => cfg.car.id), trackIds: assets.installedTracks.map(t => t.id),
+    });
+    await assets.preloadUiTextures([], cupTextures(cups.map(cup => cup.definition)));
+    const ctx: MenuSceneContext = { ...baseCtx, tracks };
+    const records = new Map([[CUP_PROGRESS_KEY, JSON.stringify({ version: 1, cupId: "COMPETITION2", rounds: [
+      ["RANCH_1975", "player", "46_CONVERTIBLE_CLASSIC", "49_COUPE_MOVIE_CLASSIC", "FAIRLANE_66", "THUNDERBIRD"],
+    ] })]]);
+    let scene: AppMenuScene | undefined;
+    const menu = new MenuController({
+      cars, tracks, cups, trackId: assets.defaultTrackId, languages: assets.languages,
+      storage: { getItem: key => records.get(key) ?? null, setItem: (key, value) => { records.set(key, value); } },
+      createScene: (state, view) => (scene = buildMenuScene(state, view, ctx)),
+    });
+    const text = (id: string) => scene!.screen.getDrawItems().find(item => item.id === id)?.text ?? null;
+    menu.continueFromStart();
+    menu.activate("cup-select");
+    settle(scene!, menu.getView(), 60);
+    assert.equal(menu.getView().cupIndex, 1, "CMPSL opens on the saved cup");
+    assert.equal(text("MAIN_COM_BUTTON"), "CHROME CARS");
+    const description = lookupTranslation(assets.translation, "TXT_COMPETITION_DES_2")!;
+    assert.equal(text("COMP_DESC_TEXT"), `NEXT ROUND: ROUND 2|${description}`);
+    // Every piece of the marker is a TLATE string.
+    assert.equal(lookupTranslation(assets.translation, "TXT_COMPETITION_DETAILS_NEXT_ROUND"), "NEXT ROUND");
+    assert.equal(lookupTranslation(assets.translation, "TXT_COMP_ROUND_INTRO_2"), "ROUND 2");
+    // Other cups keep their plain text.
+    press(menu, "left");
+    settle(scene!, menu.getView(), 60);
+    assert.equal(text("COMP_DESC_TEXT"), lookupTranslation(assets.translation, "TXT_COMPETITION_DES_1"));
+    press(menu, "right");
+    press(menu, "confirm");
+    assert.equal(menu.getView().state, "CUP_DETAILS");
+    settle(scene!, menu.getView(), 60);
+    assert.equal(text("ACCEPT"), "NEXT ROUND");
+    assert.deepEqual(scene!.screen.getListItems("COMPETITION_TABLE_COLUMN_TYPE_PLACE_LIST_BOX").map(row => row.text),
+      ["2ND", "NOT RACED", "NOT RACED"]);
+    assert.deepEqual(scene!.screen.getListItems("COMPETITION_TABLE_COLUMN_TYPE_POINTS_LIST_BOX").map(row => row.text),
+      ["8", "-", "-"]);
+    assert.equal(text("TABLE_FOOTER_TOTAL_POINTS_TEXT"), "TOTAL POINTS  8");
+    assert.equal(text("COMPETITION_DETAIL_TYPE_AVAILABLE_TO_WIN_TEXT"), "JAPAF, STANDARD RACE, 2 LAPS");
   });
 
 test("CMPDS rows of every playable cup fit their columns with the real track names", demoOptions, async () => {
