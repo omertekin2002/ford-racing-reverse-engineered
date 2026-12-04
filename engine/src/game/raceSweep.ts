@@ -15,7 +15,7 @@ import { COUNTDOWN_RACE_START_TIME } from "../ui/hudModel";
 import type { VirtualFileSystem } from "../vfs/types";
 import { measureAiCarLimits } from "./aiCarLimits";
 import { AiDriver, trackProgressDelta } from "./aiDriver";
-import { RaceManager, type RaceMode, type RaceObservation, type RacePhase } from "./raceManager";
+import { RaceManager, type RaceObservation, type RacePhase } from "./raceManager";
 import {
   AI_GRID_HOLD_THROTTLE, aiControlToDrivingInput, driveAiRacer, gridHoldInput, holdOnGrid, lineLateralOffset,
   resolveRacerCollisions, resolveTrackDifficultyScales, sampleRacers, updateAiRecovery, type RaceStepRacer,
@@ -99,7 +99,7 @@ export interface SweepOptions {
   readonly lineup?: readonly string[];
   readonly seconds?: number;
   readonly difficulty?: DifficultyLevel;
-  readonly mode?: RaceMode;
+  readonly mode?: "RACING" | "RACING_BOOST";
 }
 
 /**

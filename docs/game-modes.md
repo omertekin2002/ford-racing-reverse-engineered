@@ -51,6 +51,8 @@ reading of the rule above.
 - **Cut timing.** On laps 1 and 2, the cut happens in the frame where every car
   still racing except the last two has completed that lap. The two cars that
   have not are knocked out at once, without waiting for them to reach the line.
+  If the player finishes lap 3 before a cut has fallen, any pending cuts
+  resolve at the finish using the same crossing order and progress.
   (`RaceManager.applyEliminationCuts` in `engine/src/game/raceManager.ts`.)
 - **Locked places.** Knocked-out cars keep the bottom places: 5th and 6th after
   lap 1, 3rd and 4th after lap 2. The car further along the lap gets the better

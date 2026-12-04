@@ -364,8 +364,9 @@ export class RaceManager {
         }
       }
     }
-    if (this.options.mode === "ELIMINATION") this.applyEliminationCuts(crossed);
-    if (steps.some(({ state }) => state.entrant.isPlayer && (state.finishTime !== null || state.eliminatedOnLap !== null))) {
+    const playerFinished = steps.some(({ state }) => state.entrant.isPlayer && state.finishTime !== null);
+    if (this.options.mode === "ELIMINATION") this.applyEliminationCuts(crossed, playerFinished);
+    if (playerFinished || Array.from(this.states.values()).some(state => state.entrant.isPlayer && state.eliminatedOnLap !== null)) {
       this.currentPhase = "FINISHED";
       this.postRaceTime = elapsed - racingElapsed;
       this.frozenStandings = Object.freeze(this.snapshotStandings().map(standing => Object.freeze(standing)));
@@ -376,9 +377,10 @@ export class RaceManager {
   /**
    * Record this frame's lap crossings, then run every cut that is due, in lap order: on each lap but the last, once
    * all the cars still racing except the last {@link ELIMINATED_PER_LAP} have completed it, those last cars are out
-   * and their places (the bottom of the field) are locked.
+   * and their places (the bottom of the field) are locked. When `force` is set (the player finished the final lap
+   * before pending cuts fell), remaining cuts resolve immediately in crossing order followed by progress.
    */
-  private applyEliminationCuts(crossed: readonly EntrantState[]): void {
+  private applyEliminationCuts(crossed: readonly EntrantState[], force = false): void {
     const byProgress = (a: EntrantState, b: EntrantState) => b.progress - a.progress || a.slot - b.slot;
     for (const state of [...crossed].sort(byProgress)) {
       (this.lapCrossings[state.completedLaps - 1] ??= []).push(state);
@@ -389,14 +391,14 @@ export class RaceManager {
       const keep = racing.length - ELIMINATED_PER_LAP;
       if (keep < 1) return;
       const done = (this.lapCrossings[lap - 1] ?? []).filter(state => state.eliminatedOnLap === null);
-      if (done.length < keep) return;
+      if (!force && done.length < keep) return;
       this.cutLaps.add(lap);
-      const survivors = new Set(done.slice(0, keep));
-      // Cars that completed the lap too but not in time rank ahead of those still on it.
-      const out = [
-        ...done.slice(keep),
+      // Cars that completed the lap rank ahead of those still on it, in crossing order, then progress and grid slot.
+      const ordered = [
+        ...done,
         ...racing.filter(state => !done.includes(state)).sort(byProgress),
-      ].filter(state => !survivors.has(state));
+      ];
+      const out = ordered.slice(keep);
       out.forEach((state, index) => {
         state.eliminatedOnLap = lap;
         state.eliminatedPlace = keep + index + 1;

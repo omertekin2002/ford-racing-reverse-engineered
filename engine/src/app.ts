@@ -252,6 +252,7 @@ export function dedupeCarLiveries(
 /** Results-table row input: the race manager standing fields needed to build a results row. */
 export interface ResultStandingInput {
   readonly carId: string;
+  readonly isPlayer?: boolean;
   readonly progress: number;
   readonly totalRaceTime: number;
   readonly bestLapTime: number | null;
@@ -272,9 +273,10 @@ export function buildRaceResultRows(
 ): RaceStanding[] {
   const leaderTime = standings.find(s => s.finishTime !== null)?.finishTime ?? null;
   const raceLaps = Math.max(1, laps);
-  // ELIMINATION: a knock-out of the player freezes results before anyone finished; the cars still racing are mid-race,
-  // not laps down. Knocked-out rows show no gap or laps down either: the standings already order them by cut.
-  const playerOutEarly = leaderTime === null && standings.some(s => s.eliminatedOnLap !== undefined);
+  // ELIMINATION: a knock-out of the player freezes results while survivors are still mid-race (even if an AI leader
+  // already finished); unfinished survivors show no gap or laps down, and knocked-out rows are ordered by cut.
+  const playerOutEarly = standings.some(s => s.isPlayer && s.eliminatedOnLap !== undefined)
+    || (leaderTime === null && standings.some(s => s.eliminatedOnLap !== undefined));
   return standings.map((s, index) => {
     const finished = s.finishTime !== null;
     const stillRacing = playerOutEarly && !finished && s.eliminatedOnLap === undefined;

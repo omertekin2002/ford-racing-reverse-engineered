@@ -106,6 +106,48 @@ test("elimination cuts the last two cars on laps 1 and 2 and decides 1st and 2nd
   assert.deepEqual(rows.slice(2).map(r => formatResultsRowTimes(r).time), ["ELIMINATED", "ELIMINATED", "ELIMINATED", "ELIMINATED"]);
 });
 
+test("a fast player who finishes lap 3 before pending cuts resolves both cuts before freezing results", () => {
+  // Case 1: lap 1 cut happened normally, then player finishes lap 3 before any AI completes lap 2.
+  const beforeCut2 = eliminationRace();
+  drive(beforeCut2, { p: 0.12, a1: 0.062, a2: 0.055, a3: 0.05, a4: 0.035, a5: 0.03 }, () => false);
+  assert.equal(beforeCut2.phase, "FINISHED");
+  assert.equal(beforeCut2.racingCount, 2);
+  assert.equal(beforeCut2.eliminations.length, 4);
+  assert.deepEqual(places(beforeCut2), [
+    ["p", 1, null], ["a1", 2, null], ["a2", 3, 2], ["a3", 4, 2], ["a4", 5, 1], ["a5", 6, 1],
+  ]);
+
+  // Case 2: player laps the entire field and finishes lap 3 before either cut has fired.
+  const beforeCut1 = eliminationRace();
+  drive(beforeCut1, { p: 0.15, a1: 0.04, a2: 0.035, a3: 0.03, a4: 0.025, a5: 0.02 }, () => false);
+  assert.equal(beforeCut1.phase, "FINISHED");
+  assert.equal(beforeCut1.racingCount, 2);
+  assert.equal(beforeCut1.eliminations.length, 4);
+  assert.deepEqual(places(beforeCut1), [
+    ["p", 1, null], ["a1", 2, null], ["a2", 3, 2], ["a3", 4, 2], ["a4", 5, 1], ["a5", 6, 1],
+  ]);
+});
+
+test("when an AI leader finishes lap 3 before lap 2's cut knocks out the player, the unfinished survivor stays stillRacing", () => {
+  const race = eliminationRace();
+  // a1 finishes lap 3 while a2 is still completing lap 2; when a2 completes lap 2, the cut knocks out p and a3.
+  drive(race, { p: 0.06, a1: 0.15, a2: 0.09, a3: 0.055, a4: 0.04, a5: 0.035 }, () => false);
+  assert.equal(race.phase, "FINISHED");
+  const final = race.finalStandings!;
+  assert.equal(final[0]!.id, "a1");
+  assert.notEqual(final[0]!.finishTime, null);
+  assert.equal(final[1]!.id, "a2");
+  assert.equal(final[1]!.finishTime, null);
+  assert.equal(final.find(s => s.isPlayer)!.eliminatedOnLap, 2);
+  const rows = buildRaceResultRows(final, ELIMINATION_LAPS, carId => carId);
+  assert.equal(rows[0]!.finished, true);
+  assert.equal(rows[1]!.stillRacing, true);
+  assert.equal(rows[1]!.gapSeconds, null);
+  assert.equal(rows[1]!.lapsDown, 0);
+  assert.equal(formatResultsRowTimes(rows[1]!).time, "--:--.--");
+  assert.deepEqual(rows.slice(2).map(r => formatResultsRowTimes(r).time), ["ELIMINATED", "ELIMINATED", "ELIMINATED", "ELIMINATED"]);
+});
+
 test("elimination orders a same-frame crossing by progress along the lap, then grid slot, the same way every time", () => {
   const run = (aheadOfA3: number) => {
     const race = eliminationRace();
