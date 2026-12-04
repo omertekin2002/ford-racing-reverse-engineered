@@ -200,15 +200,22 @@ export interface ResultsRowTimes {
   readonly gapSeconds: number | null;
   readonly finished?: boolean;
   readonly lapsDown?: number;
+  /** ELIMINATION: the lap whose cut knocked the racer out. */
+  readonly eliminatedOnLap?: number;
+  /** ELIMINATION: still racing when the player's knock-out froze the results. */
+  readonly stillRacing?: boolean;
 }
 
 /**
  * Format the TIME / BEST columns of a results row. Finished racers show their finish time; unfinished
  * racers show `+N LAP(S)` when lapped, an estimated `+S.SSs` gap on the lead lap, or `DNF` — never a
- * borrowed finish time.
+ * borrowed finish time. A racer knocked out of an ELIMINATION race shows `eliminatedText`
+ * (`TXT_INRACE_ELIMINATED`) instead of a time.
  */
-export function formatResultsRowTimes(row: ResultsRowTimes): { time: string; best: string } {
+export function formatResultsRowTimes(row: ResultsRowTimes, eliminatedText = "ELIMINATED"): { time: string; best: string } {
   const best = row.bestLapSeconds !== null ? (formatRaceTime(row.bestLapSeconds) ?? "--:--.--") : "--:--.--";
+  if (row.eliminatedOnLap !== undefined) return { time: eliminatedText, best };
+  if (row.stillRacing) return { time: "--:--.--", best };
   const finished = row.finished ?? row.totalSeconds !== null;
   if (finished && row.totalSeconds !== null) {
     return { time: formatRaceTime(row.totalSeconds) ?? "--:--.--", best };
@@ -303,7 +310,7 @@ export function cameraModeToHudGroup(mode: string, forward: HudCameraGroup = "ch
 }
 
 export type HudLabelKey = "POSITION" | "LAP" | "CURRENT_LAP" | "LAST_LAP" | "BEST_LAP" | "BOOST"
-  | "SUPER_START" | "GOOD_START" | "OVER_REVS" | "SHORT_REVS";
+  | "SUPER_START" | "GOOD_START" | "OVER_REVS" | "SHORT_REVS" | "ELIMINATED" | "PLAYER_ELIMINATED";
 /** TLATE keys of the HUD's font-2 labels (pass translated strings through {@link HudModelInput.labels}). */
 export const HUD_LABEL_KEYS: Readonly<Record<HudLabelKey, string>> = {
   POSITION: "TXT_INRACE_POSITION",
@@ -316,11 +323,35 @@ export const HUD_LABEL_KEYS: Readonly<Record<HudLabelKey, string>> = {
   GOOD_START: "TXT_INRACE_GOOD_START",
   OVER_REVS: "TXT_INRACE_OVER_REVS",
   SHORT_REVS: "TXT_INRACE_SHORT_REVS",
+  ELIMINATED: "TXT_INRACE_ELIMINATED",
+  PLAYER_ELIMINATED: "TXT_RACE_RESULTS_PLAYER_ELIMINATED",
 };
 const DEFAULT_LABELS: Readonly<Record<HudLabelKey, string>> = {
   POSITION: "POSITION", LAP: "LAP", CURRENT_LAP: "LAP", LAST_LAP: "LAST", BEST_LAP: "BEST", BOOST: "BOOST",
   SUPER_START: "SUPER START!!!", GOOD_START: "GOOD START!", OVER_REVS: "OVER REVS...", SHORT_REVS: "SHORT REVS...",
+  ELIMINATED: "ELIMINATED", PLAYER_ELIMINATED: "ELIMINATED!",
 };
+
+/**
+ * ELIMINATION knock-out notice: the player's own `TXT_RACE_RESULTS_PLAYER_ELIMINATED`, or the knocked-out AI cars'
+ * names followed by `TXT_INRACE_ELIMINATED`. Shown on the launch banner's `colpan` panel and timeline [I].
+ */
+export interface HudEliminationNotice {
+  readonly player: boolean;
+  /** Display names of the AI cars this cut knocked out (ignored for the player's notice). */
+  readonly names?: readonly string[];
+  /** Seconds since the cut. */
+  readonly time: number;
+}
+
+export function eliminationNoticeText(
+  notice: Pick<HudEliminationNotice, "player" | "names">, labels: Partial<Record<HudLabelKey, string>> = {},
+): string {
+  const text = { ...DEFAULT_LABELS, ...labels };
+  if (notice.player) return text.PLAYER_ELIMINATED;
+  const names = (notice.names ?? []).filter(Boolean);
+  return names.length ? `${names.join(" & ")} ${text.ELIMINATED}` : text.ELIMINATED;
+}
 
 export type LaunchResult = "super" | "good" | "over" | "short";
 const LAUNCH_LABEL: Readonly<Record<LaunchResult, HudLabelKey>> = {
@@ -356,7 +387,7 @@ export interface HudModelInput {
   currentLapSeconds?: number;
   lastLapSeconds?: number;
   bestLapSeconds?: number;
-  mode?: "RACING" | "RACING_BOOST";
+  mode?: "RACING" | "RACING_BOOST" | "ELIMINATION";
   boost?: HudBoostInput;
   wrongWay?: boolean;
   /** Minimap; shown when `enabled !== false` and exactly one local player. */
@@ -371,6 +402,8 @@ export interface HudModelInput {
   countdownTime?: number;
   /** Launch-result banner and seconds since it was queued. */
   launchBanner?: { result: LaunchResult; time: number };
+  /** ELIMINATION: the latest cut's knock-out notice. */
+  eliminationNotice?: HudEliminationNotice;
   /** Translated label strings (defaults are English). */
   labels?: Partial<Record<HudLabelKey, string>>;
   /** Font-2 width in reference px, for the `colpan` banner x-scale. */
@@ -650,7 +683,7 @@ export function buildHudDrawList(input: HudModelInput): HudDrawOp[] {
     }
   }
 
-  // Game-mode HUD (RACING / RACING_BOOST).
+  // Game-mode HUD (RACING / RACING_BOOST / ELIMINATION).
   const participants = Math.max(0, Math.trunc(Number.isFinite(input.participants) ? input.participants : 0));
   const position = Math.min(participants, Math.max(0, Math.trunc(Number.isFinite(input.position) ? input.position : 0)));
   sprite("PANEL/panpos", 0, 36, 8, C.B8);
@@ -689,16 +722,17 @@ export function buildHudDrawList(input: HudModelInput): HudDrawOp[] {
     const frame = countdownFrame(input.countdownTime);
     if (frame?.visible) sprite(frame.sprite, frame.x, frame.y, 4, C.A4, frame.scale);
   }
-  if (input.launchBanner) {
-    const alpha = bannerAlpha(input.launchBanner.time);
-    if (alpha !== null) {
-      const message = labels[LAUNCH_LABEL[input.launchBanner.result]];
-      const width = input.measureText?.(message) ?? message.length * 9;
-      const fade = (colour: HudRgba): HudRgba => [colour[0], colour[1], colour[2], Math.round(colour[3] * alpha)];
-      sprite("PANEL/colpan", 320, 120, 4, fade(C.B8), 1, width / (512 * 0.78) + 0.05);
-      ops.push({ kind: "text", font: 2, text: message, x: 320, y: 122, justify: 4, colour: fade(C.C4) });
-    }
-  }
+  const banner = (message: string, time: number, y: number) => {
+    const alpha = bannerAlpha(time);
+    if (alpha === null) return;
+    const width = input.measureText?.(message) ?? message.length * 9;
+    const fade = (colour: HudRgba): HudRgba => [colour[0], colour[1], colour[2], Math.round(colour[3] * alpha)];
+    sprite("PANEL/colpan", 320, y, 4, fade(C.B8), 1, width / (512 * 0.78) + 0.05);
+    ops.push({ kind: "text", font: 2, text: message, x: 320, y: y + 2, justify: 4, colour: fade(C.C4) });
+  };
+  if (input.launchBanner) banner(labels[LAUNCH_LABEL[input.launchBanner.result]], input.launchBanner.time, 120);
+  // The knock-out notice sits one panel lower, so it never covers a launch banner still fading out [I].
+  if (input.eliminationNotice) banner(eliminationNoticeText(input.eliminationNotice, labels), input.eliminationNotice.time, 150);
   return ops;
 }
 

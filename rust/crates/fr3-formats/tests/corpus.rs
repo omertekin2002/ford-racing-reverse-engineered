@@ -6,15 +6,34 @@
 //! and `engine/scripts/rust-oracle-fonts.ts` to the files named by `FR3_TS_DXT_ORACLE`, `FR3_TS_XBX_ORACLE`,
 //! `FR3_TS_SCENE_ORACLE`, `FR3_TS_PCG_ORACLE`, `FR3_TS_SPC_ORACLE` and `FR3_TS_FONTS_ORACLE`. It also shapes every code
 //! unit, every translation, hand-picked and fuzzed strings with each font and compares that with the TypeScript
-//! engine's text shaping, as written by `engine/scripts/rust-oracle-text.ts` to the file named by `FR3_TS_TEXT_ORACLE`.
+//! engine's text shaping, as written by `engine/scripts/rust-oracle-text.ts` to the file named by `FR3_TS_TEXT_ORACLE`,
+//! and parses every `*.UI` script and fuzzed ones like the TypeScript engine's UI script parser, as written by
+//! `engine/scripts/rust-oracle-ui.ts` to the file named by `FR3_TS_UI_ORACLE`, and reads the ten vehicle databases,
+//! every car, every other `DATA/**/*.DAT` and `*.TXT` text database and fuzzed vehicle files like the TypeScript
+//! engine's database readers, as written by `engine/scripts/rust-oracle-db.ts` to the file named by
+//! `FR3_TS_DB_ORACLE`, and parses every racing line, `TRACKS.DAT`, every main gate file, every track config,
+//! `SURFACE.DAT`, the camera files and fuzzed ones like the TypeScript engine's track and camera parsers, as written by
+//! `engine/scripts/rust-oracle-tracks.ts` to the file named by `FR3_TS_TRACKS_ORACLE`.
 //! Each test is skipped without `game/` or its oracle, except under CI, where either one missing is a failure.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::BufRead;
 use std::path::Path;
 
+use fr3_formats::databases::grammar::{FieldValue, Schema};
+use fr3_formats::databases::{
+    BodyRecord, BrakeRecord, CameraDefinition, CarRecord, CollisionSphere, ControlRecord, Database, DatabaseText,
+    EngineRecord, Error as DbError, GearboxRecord, MaterialRecord, MountingSpecific, OverlayRecord, Pair, PointMass,
+    RacingLine, ResolvedCarConfig, SetupRecord, SurfaceRecord, TextRow, TrackConfig, TrackPath, TrackRecord,
+    TyreRecord, VEHICLE_FILES, ViewportConfiguration, decode_database_text, load_vehicle_databases,
+    parse_body_database, parse_brake_database, parse_camera_database, parse_camera_override, parse_camera_viewports,
+    parse_car_database, parse_control_database, parse_engine_database, parse_gearbox_database, parse_material_database,
+    parse_overlay_database, parse_racing_line, parse_setup_database, parse_surface_database, parse_track_config,
+    parse_track_database, parse_track_gates, parse_tyre_database, read_database_text, resolve_car_config,
+};
 use fr3_formats::dxt::{TextureArchive, TextureRecord, decode_texture_mip, parse_textures_dxt};
 use fr3_formats::fonts::{FontAtlas, ParsedFont, build_font_atlas, parse_fonts};
+use fr3_formats::js_map::JsMap;
 use fr3_formats::le::WordPairs;
 use fr3_formats::pcg::{
     PcgCollection, PcgEncoding, decode_pcg_entry_rgba, find_pcg_entry, parse_pcg, resolve_ui_texture_ref,
@@ -23,10 +42,14 @@ use fr3_formats::scene::{
     BinInfo, SceneCamera, SceneChild, SceneChildren, SceneDatabase, SceneRoot, parse_3dobjdb, parse_bininfo,
 };
 use fr3_formats::spc::{MpcIndex, ParseMpcOptions, SpcBank, parse_mpc, parse_spc};
-use fr3_formats::text::{layout_text, lookup_glyph, measure_text_line, transliterate_for_font};
+use fr3_formats::text::{layout_text, lookup_glyph, measure_text_line, to_lower_case, transliterate_for_font};
 use fr3_formats::tlate::{TranslationTable, parse_translation_table};
+use fr3_formats::ui_script::{
+    Error as UiError, ParsedUiScript, UiNode, UiScriptLoaderOptions, Vec2, collect_ui_nodes, decode_ui_source,
+    index_ui_templates, parse_ui_script, tokenize_ui,
+};
 use fr3_formats::xbx::{MeshPart, MeshPartGeometry, MeshSlot, XbxVertexOptions, parse_3dobjs_xbx, parse_xbx};
-use fr3_vfs::{DirVfs, Vfs, unpack_fr3_resource};
+use fr3_vfs::{DirVfs, Vfs, normalize_game_path, unpack_fr3_resource};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -1559,4 +1582,1054 @@ fn shapes_text_like_the_typescript_engine() {
     assert_eq!(sets.len(), TRANSLATION_TABLES + 2);
     assert!(sets.values().all(|&(fonts, _)| fonts == FONTS));
     assert!(tlate_values.values().all(|&count| count == TRANSLATION_VALUES));
+}
+
+/// The `.UI` scripts under `UI/`.
+const UI_SCRIPTS: usize = 92;
+/// The oracle's generated scripts.
+const UI_FUZZ_CASES: usize = 3000;
+
+fn describe_pair(value: Vec2) -> Value {
+    json!([f64_bits(value[0]), f64_bits(value[1])])
+}
+
+/// A node as the UI oracle writes it: an array, in `describeNode`'s order.
+fn describe_ui_node(node: &UiNode) -> Value {
+    json!([
+        node.widget_type.name(),
+        node.object_id,
+        node.inherited_from,
+        node.children.len(),
+        f64_bits(node.animation_type),
+        f64_bits(node.autosize),
+        f64_bits(node.clear),
+        f64_bits(node.drawable),
+        f64_bits(node.stretch_graphic),
+        f64_bits(node.word_wrap),
+        describe_pair(node.flip_graphic),
+        f64_bits(node.font),
+        f64_bits(node.highlighted_font),
+        f64_bits(node.item_number),
+        node.text,
+        f64_bits(node.text_justify),
+        node.texture_enum,
+        node.colour,
+        node.colour_start,
+        node.colour_end,
+        node.highlighted_colour,
+        node.font_colour,
+        node.font_colour_start,
+        node.highlighted_font_colour,
+        node.highlighted_font_colour_start,
+        describe_pair(node.position_start),
+        describe_pair(node.position_end),
+        describe_pair(node.size),
+        node.size_start.map(describe_pair),
+        node.size_end.map(describe_pair),
+        describe_pair(node.justify_offset),
+        f64_bits(node.time_length),
+        f64_bits(node.offset_time),
+    ])
+}
+
+/// What the UI oracle's `describe` writes for a parse: `[nodes, connections, resources, diagnostics,
+/// balancedBlocks]`, or `[message]` for an error.
+fn describe_ui_parse(parsed: &Result<ParsedUiScript, UiError>) -> Value {
+    let parsed = match parsed {
+        Ok(parsed) => parsed,
+        Err(error) => return json!([error.to_string()]),
+    };
+    let nodes: Vec<Value> = collect_ui_nodes(&parsed.roots)
+        .into_iter()
+        .map(describe_ui_node)
+        .collect();
+    let connections: Vec<Value> = parsed
+        .connections
+        .iter()
+        .map(|c| json!([c.source_id, c.up, c.down, c.left, c.right]))
+        .collect();
+    let resources: Vec<Value> = parsed
+        .resources
+        .iter()
+        .map(|r| json!([r.kind.name(), r.path, f64_bits(r.arg0), f64_bits(r.arg1)]))
+        .collect();
+    json!([
+        nodes,
+        connections,
+        resources,
+        parsed.diagnostics,
+        parsed.balanced_blocks
+    ])
+}
+
+fn describe_ui_templates(templates: &JsMap<String, UiNode>) -> Value {
+    templates
+        .iter()
+        .map(|(key, node)| {
+            let nodes: Vec<Value> = collect_ui_nodes(std::slice::from_ref(node))
+                .into_iter()
+                .map(describe_ui_node)
+                .collect();
+            json!([key, nodes])
+        })
+        .collect()
+}
+
+fn from_hex(value: &Value) -> Vec<u8> {
+    let hex = value.as_str().unwrap();
+    (0..hex.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap())
+        .collect()
+}
+
+/// Tallies of what a UI parse produced, for the summary line.
+#[derive(Default)]
+struct UiCounts {
+    files: usize,
+    nodes: usize,
+    connections: usize,
+    resources: usize,
+    diagnostics: usize,
+    errors: usize,
+}
+
+impl UiCounts {
+    fn add(&mut self, parsed: &Result<ParsedUiScript, UiError>) {
+        self.files += 1;
+        match parsed {
+            Ok(parsed) => {
+                self.nodes += collect_ui_nodes(&parsed.roots).len();
+                self.connections += parsed.connections.len();
+                self.resources += parsed.resources.len();
+                self.diagnostics += parsed.diagnostics.len();
+            }
+            Err(_) => self.errors += 1,
+        }
+    }
+}
+
+impl std::fmt::Display for UiCounts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} scripts ({} nodes, {} connections, {} resources, {} diagnostics, {} errors)",
+            self.files, self.nodes, self.connections, self.resources, self.diagnostics, self.errors
+        )
+    }
+}
+
+#[test]
+fn parses_every_ui_script_like_the_typescript_engine() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let game = root.join("game");
+    let oracle = std::env::var_os("FR3_TS_UI_ORACLE").filter(|path| Path::new(path).is_file());
+    let (Some(oracle), true) = (oracle, game.is_dir()) else {
+        let reason = "needs game/ and FR3_TS_UI_ORACLE pointing at engine/scripts/rust-oracle-ui.ts output";
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "UI script corpus test cannot run in CI: it {reason}"
+        );
+        eprintln!("skipping the UI script corpus test: it {reason}");
+        return;
+    };
+
+    // Read as demoAssets.ts's loadInterfaceAssets and readUiScript read them.
+    let vfs = DirVfs::open(&game).unwrap();
+    let paths: Vec<String> = vfs
+        .list("ui/")
+        .into_iter()
+        .filter(|path| path.to_ascii_lowercase().ends_with(".ui"))
+        .collect();
+    let scripts: HashMap<String, String> = paths
+        .iter()
+        .map(|path| {
+            (
+                normalize_game_path(path),
+                decode_ui_source(&vfs.read_unpacked(path).unwrap()),
+            )
+        })
+        .collect();
+    let read_file = |path: &str| scripts.get(&normalize_game_path(path)).cloned();
+    let mut templates = JsMap::new();
+    for common in ["UI/COMOBJ/COMOBJ.UI", "UI/STD_OBJS.UI"] {
+        if let Some(source) = read_file(common) {
+            let options = UiScriptLoaderOptions {
+                read_file: Some(&read_file),
+                templates: Some(&templates),
+                ..UiScriptLoaderOptions::default()
+            };
+            let parsed = parse_ui_script(&source, &options).unwrap();
+            index_ui_templates(&parsed.roots, &mut templates);
+        }
+    }
+
+    let mut lines = std::io::BufReader::new(std::fs::File::open(oracle).unwrap())
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(&line.unwrap()).unwrap());
+    let mut mismatches = 0;
+    mismatches += count_differences(
+        "templates",
+        lines.next().unwrap()["templates"].as_array().unwrap(),
+        describe_ui_templates(&templates).as_array().unwrap(),
+    );
+
+    let options = UiScriptLoaderOptions {
+        read_file: Some(&read_file),
+        templates: Some(&templates),
+        ..UiScriptLoaderOptions::default()
+    };
+    let (mut bare_counts, mut templated_counts) = (UiCounts::default(), UiCounts::default());
+    let mut oracle_paths = Vec::new();
+    let mut fuzz_lines = Vec::new();
+    for line in lines {
+        if line.get("fuzz").is_some() {
+            fuzz_lines.push(line);
+            continue;
+        }
+        let path = line["path"].as_str().unwrap().to_owned();
+        let source = &scripts[&normalize_game_path(&path)];
+        let bare = parse_ui_script(source, &UiScriptLoaderOptions::default());
+        let templated = parse_ui_script(source, &options);
+        bare_counts.add(&bare);
+        templated_counts.add(&templated);
+        for (mode, actual) in [("bare", &bare), ("templated", &templated)] {
+            let actual = describe_ui_parse(actual);
+            if line[mode] != actual {
+                mismatches += 1;
+                eprintln!(
+                    "{mode} mismatch for {path}:\n  typescript: {}\n  rust:       {actual}",
+                    line[mode]
+                );
+            }
+        }
+        oracle_paths.push(path);
+    }
+    assert_eq!(paths, oracle_paths, "DirVfs and NodeVfs list different UI/*.UI files");
+
+    let mut fuzz_counts = UiCounts::default();
+    let mut fuzz_mismatches = 0;
+    let mut errors: BTreeMap<&str, usize> = BTreeMap::new();
+    let (mut long_numbers, mut negative_zeros, mut non_ascii, mut invalid_utf8) = (0, 0, 0, 0);
+    for line in &fuzz_lines {
+        let index = line["fuzz"].as_u64().unwrap();
+        let main = from_hex(&line["main"]);
+        let includes: HashMap<String, String> = line["includes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|include| {
+                (
+                    include[0].as_str().unwrap().to_owned(),
+                    decode_ui_source(&from_hex(&include[1])),
+                )
+            })
+            .collect();
+        let read_include = |path: &str| includes.get(&to_lower_case(&path.replace('\\', "/"))).cloned();
+        let read_file = line["readFile"]
+            .as_bool()
+            .unwrap()
+            .then_some(&read_include as &dyn Fn(&str) -> Option<String>);
+        let max_depth = line["maxDepth"].as_u64().map_or(20, |depth| depth as usize);
+        let mut templates = JsMap::new();
+        let mut template_results = Vec::new();
+        for source in line["templates"].as_array().unwrap() {
+            let options = UiScriptLoaderOptions {
+                read_file,
+                templates: Some(&templates),
+                max_depth,
+            };
+            let parsed = parse_ui_script(&decode_ui_source(&from_hex(source)), &options);
+            template_results.push(describe_ui_parse(&parsed));
+            if let Ok(parsed) = parsed {
+                index_ui_templates(&parsed.roots, &mut templates);
+            }
+        }
+        let options = UiScriptLoaderOptions {
+            read_file,
+            templates: Some(&templates),
+            max_depth,
+        };
+        let source = decode_ui_source(&main);
+        let parsed = parse_ui_script(&source, &options);
+        fuzz_counts.add(&parsed);
+        if let Err(error) = &parsed {
+            let kind = match error {
+                UiError::NestingDepth { .. } => "nesting depth",
+                UiError::CyclicInclude { .. } => "cyclic include",
+                UiError::IncludeDepth { .. } => "include depth",
+                _ => "other",
+            };
+            *errors.entry(kind).or_default() += 1;
+        }
+        let tokens = tokenize_ui(&source);
+        long_numbers += usize::from(tokens.iter().any(|token| {
+            token
+                .trim_start_matches(['+', '-'])
+                .bytes()
+                .take_while(u8::is_ascii_digit)
+                .count()
+                > 19
+        }));
+        negative_zeros += usize::from(tokens.contains(&"-0"));
+        non_ascii += usize::from(!main.is_ascii());
+        invalid_utf8 += usize::from(std::str::from_utf8(&main).is_err());
+
+        let description = json!([
+            template_results,
+            describe_ui_templates(&templates),
+            describe_ui_parse(&parsed)
+        ]);
+        let digest = format!("{:x}", Sha256::digest(serde_json::to_string(&description).unwrap()));
+        if digest[..16] != *line["digest"].as_str().unwrap() {
+            fuzz_mismatches += 1;
+            if fuzz_mismatches <= 5 {
+                eprintln!("fuzz case {index} mismatch: rust {description}");
+            }
+        }
+    }
+
+    println!(
+        "compared {UI_SCRIPTS} UI scripts bare ({bare_counts}) and with {} templates and includes ({templated_counts}): \
+         {mismatches} mismatches; {} fuzz cases ({fuzz_counts}; errors {errors:?}; {long_numbers} with numbers longer \
+         than i64, {negative_zeros} with -0, {non_ascii} with non-ASCII bytes, {invalid_utf8} with invalid UTF-8): \
+         {fuzz_mismatches} mismatches",
+        templates.len(),
+        fuzz_lines.len(),
+    );
+    assert_eq!((mismatches, fuzz_mismatches), (0, 0));
+    assert_eq!((paths.len(), fuzz_lines.len()), (UI_SCRIPTS, UI_FUZZ_CASES));
+    // Every game script parses; matching errors would hide a regression shared by both engines.
+    assert_eq!((bare_counts.errors, templated_counts.errors), (0, 0));
+    for kind in ["nesting depth", "cyclic include", "include depth"] {
+        assert!(
+            errors.get(kind).is_some_and(|&count| count > 0),
+            "no fuzz case hit the {kind} error"
+        );
+    }
+    assert!(long_numbers > 0 && negative_zeros > 0 && non_ascii > 0 && invalid_utf8 > 0);
+}
+
+/// The car ids in `CARDATA.DAT`.
+const CARS: usize = 148;
+/// The `DATA/**/*.DAT` and `*.TXT` files other than the ten vehicle databases.
+const OTHER_TEXT_DATABASES: usize = 676;
+/// The oracle's generated vehicle files.
+const DB_FUZZ_CASES: usize = 3000;
+
+fn bits(values: &[f64]) -> Value {
+    values.iter().map(|value| json!(f64_bits(*value))).collect()
+}
+
+fn pair_bits(values: &[Pair]) -> Value {
+    values.iter().map(|pair| bits(pair)).collect()
+}
+
+/// A schema's values in its tag order, as the database oracle's `fields` writes them.
+fn describe_fields<S: Schema>(fields: &S) -> Value {
+    fields
+        .values()
+        .into_iter()
+        .map(|(_, value)| match value {
+            None => Value::Null,
+            Some(FieldValue::Number(value)) => json!(f64_bits(value)),
+            Some(FieldValue::Identifier(value)) => json!(value),
+            Some(FieldValue::Flag(value)) => json!(value),
+            Some(FieldValue::Numbers(values)) => bits(values),
+            Some(FieldValue::Curve(values)) => pair_bits(values),
+        })
+        .collect()
+}
+
+fn describe_mass(mass: &PointMass) -> Value {
+    json!([mass.component, f64_bits(mass.mass), bits(&mass.position)])
+}
+
+fn describe_spheres(spheres: &[CollisionSphere]) -> Value {
+    spheres
+        .iter()
+        .map(|sphere| json!([bits(&sphere.position), f64_bits(sphere.radius)]))
+        .collect()
+}
+
+fn describe_engine(r: &EngineRecord) -> Value {
+    json!([
+        r.id,
+        r.parent_id,
+        describe_fields(&r.fields),
+        pair_bits(&r.torque_curve),
+        bits(&r.torque),
+        f64_bits(r.peak_power_rpm),
+        f64_bits(r.inverse_turbo_mass)
+    ])
+}
+
+fn describe_gearbox(r: &GearboxRecord) -> Value {
+    json!([r.id, r.parent_id, describe_fields(&r.fields)])
+}
+
+fn describe_tyre(r: &TyreRecord) -> Value {
+    let table = |rows: &Option<Vec<Vec<f64>>>| {
+        rows.as_ref()
+            .map(|rows| rows.iter().map(|row| bits(row)).collect::<Value>())
+    };
+    let sounds: Vec<Value> = r
+        .sounds
+        .iter()
+        .map(|s| json!([s.sound_type, pair_bits(&s.values), f64_bits(s.start_rpm)]))
+        .collect();
+    json!([
+        r.id,
+        r.parent_id,
+        describe_fields(&r.fields),
+        table(&r.longitudinal_slip),
+        table(&r.lateral_slip),
+        r.vertical_load.as_deref().map(pair_bits),
+        r.camber_thrust.as_deref().map(pair_bits),
+        sounds
+    ])
+}
+
+fn describe_car(r: &CarRecord) -> Value {
+    let performance: Vec<Value> = r
+        .performance
+        .iter()
+        .map(|p| json!([p.performance_type, f64_bits(p.value)]))
+        .collect();
+    let liveries: Vec<Value> = r.liveries.iter().map(|l| json!([l.livery_type, l.stem])).collect();
+    json!([r.id, describe_fields(&r.fields), performance, liveries])
+}
+
+fn describe_body(r: &BodyRecord) -> Value {
+    let masses: Vec<Value> = r.masses.iter().map(describe_mass).collect();
+    let aerofoils: Vec<Value> = r
+        .aerofoils
+        .iter()
+        .map(|a| json!([a.aerofoil_type, a.vertices.iter().map(|v| bits(v)).collect::<Value>()]))
+        .collect();
+    json!([
+        r.id,
+        r.parent_id,
+        describe_fields(&r.fields),
+        masses,
+        describe_spheres(&r.collision_spheres),
+        aerofoils
+    ])
+}
+
+fn describe_brake(r: &BrakeRecord) -> Value {
+    json!([
+        r.id,
+        r.parent_id,
+        f64_bits(r.brake_speed),
+        bits(&r.brake_radius),
+        bits(&r.brake_max_force),
+        f64_bits(r.additional_braking)
+    ])
+}
+
+fn describe_setup(r: &SetupRecord) -> Value {
+    let gears: Vec<Value> = r
+        .gear_ratios
+        .iter()
+        .map(|g| json!([f64_bits(g.index), f64_bits(g.ratio)]))
+        .collect();
+    json!([
+        r.id,
+        r.parent_id,
+        describe_fields(&r.fields),
+        gears,
+        r.ballast.as_ref().map(describe_mass)
+    ])
+}
+
+fn describe_control(r: &ControlRecord) -> Value {
+    json!([r.id, describe_fields(&r.fields)])
+}
+
+fn describe_material(r: &MaterialRecord) -> Value {
+    json!([r.id, describe_fields(&r.fields)])
+}
+
+fn describe_overlay(r: &OverlayRecord) -> Value {
+    let gauges: Vec<Value> = r
+        .gauges
+        .iter()
+        .map(|g| {
+            json!([
+                g.kind.name(),
+                g.asset,
+                f64_bits(g.maximum),
+                describe_fields(&g.placement)
+            ])
+        })
+        .collect();
+    json!([r.id, describe_fields(&r.fields), gauges])
+}
+
+/// `[entries]` with each entry `[key, record]`, or `[message]`.
+fn describe_database<T>(
+    parsed: Result<Database<T>, DbError>,
+    describe: fn(&T) -> Value,
+) -> (Value, Result<(), String>) {
+    match parsed {
+        Ok(db) => {
+            let entries: Vec<Value> = db.iter().map(|(key, record)| json!([key, describe(record)])).collect();
+            (json!([entries]), Ok(()))
+        }
+        Err(error) => (json!([error.to_string()]), Err(error.to_string())),
+    }
+}
+
+/// Parses a vehicle file with its parser and describes the result, with the error message if it failed.
+fn parse_vehicle_file(file: &str, text: &str) -> (Value, Result<(), String>) {
+    match file {
+        "CARDATA.DAT" => describe_database(parse_car_database(text), describe_car),
+        "BODYDATA.DAT" => describe_database(parse_body_database(text), describe_body),
+        "ENGDATA.DAT" => describe_database(parse_engine_database(text), describe_engine),
+        "GEARDATA.DAT" => describe_database(parse_gearbox_database(text), describe_gearbox),
+        "TYREDATA.DAT" => describe_database(parse_tyre_database(text), describe_tyre),
+        "BRAKDATA.DAT" => describe_database(parse_brake_database(text), describe_brake),
+        "CARSETUP.DAT" => describe_database(parse_setup_database(text), describe_setup),
+        "CTRLDATA.DAT" => describe_database(parse_control_database(text), describe_control),
+        "MATDATA.DAT" => describe_database(parse_material_database(text), describe_material),
+        "OVERDATA.DAT" => describe_database(parse_overlay_database(text), describe_overlay),
+        other => panic!("{other} is not a vehicle database"),
+    }
+}
+
+fn describe_text_rows(rows: &[TextRow]) -> Value {
+    rows.iter().map(|row| json!([row.line, row.tokens])).collect()
+}
+
+/// `[preamble, directives]`, or `[message]`.
+fn describe_grammar(read: &Result<DatabaseText, DbError>) -> Value {
+    match read {
+        Ok(read) => {
+            let directives: Vec<Value> = read
+                .directives
+                .iter()
+                .map(|d| json!([d.tag, d.line, d.tokens, describe_text_rows(&d.rows)]))
+                .collect();
+            json!([describe_text_rows(&read.preamble), directives])
+        }
+        Err(error) => json!([error.to_string()]),
+    }
+}
+
+fn describe_resolved(resolved: Result<ResolvedCarConfig<'_>, DbError>) -> Value {
+    match resolved {
+        Ok(c) => {
+            let masses: Vec<Value> = c.body.masses.iter().map(describe_mass).collect();
+            json!([
+                c.car.id,
+                c.body.id,
+                c.body.parent_id,
+                masses,
+                describe_spheres(&c.body.collision_spheres),
+                c.shape_folder,
+                c.engine.id,
+                c.gearbox.id,
+                c.front_tyre.id,
+                c.rear_tyre.id,
+                c.brakes.id,
+                c.setup.id,
+                c.control.id,
+                c.overlay.map(|overlay| &overlay.id)
+            ])
+        }
+        Err(error) => json!([error.to_string()]),
+    }
+}
+
+/// A value's JSON, cut to its first 2000 characters for a failure message.
+fn clip(value: &Value) -> String {
+    value.to_string().chars().take(2000).collect()
+}
+
+fn digest16(value: &Value) -> String {
+    format!("{:x}", Sha256::digest(serde_json::to_string(value).unwrap()))[..16].to_owned()
+}
+
+/// The kind of a fuzzed parse error the test requires the fuzz to reach.
+fn database_error_kind(message: &str) -> &'static str {
+    [
+        ("duplicate record", "duplicate record"),
+        ("Missing :", "missing field"),
+        ("must be declared earlier", "undeclared parent"),
+        ("invalid real number", "bad number"),
+        ("invalid integer", "bad number"),
+        (" rows, got ", "row count"),
+        ("unterminated quoted value", "unterminated quote"),
+    ]
+    .into_iter()
+    .find(|(needle, _)| message.contains(needle))
+    .map_or("other", |(_, kind)| kind)
+}
+
+#[test]
+fn reads_every_text_database_like_the_typescript_engine() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let game = root.join("game");
+    let oracle = std::env::var_os("FR3_TS_DB_ORACLE").filter(|path| Path::new(path).is_file());
+    let (Some(oracle), true) = (oracle, game.is_dir()) else {
+        let reason = "needs game/ and FR3_TS_DB_ORACLE pointing at engine/scripts/rust-oracle-db.ts output";
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "text database corpus test cannot run in CI: it {reason}"
+        );
+        eprintln!("skipping the text database corpus test: it {reason}");
+        return;
+    };
+
+    // Read as TypeScript's vfs.readText reads them.
+    let vfs = DirVfs::open(&game).unwrap();
+    let read_text = |path: &str| vfs.read_unpacked(path).map(|bytes| decode_database_text(&bytes));
+    let db = load_vehicle_databases(read_text).unwrap();
+
+    let lines = std::io::BufReader::new(std::fs::File::open(oracle).unwrap())
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(&line.unwrap()).unwrap());
+    let mut mismatches = 0;
+    let mut report = |what: String, wanted: &Value, actual: &Value| {
+        if wanted != actual {
+            mismatches += 1;
+            if mismatches <= 5 {
+                eprintln!(
+                    "{what} mismatch:\n  typescript: {}\n  rust:       {}",
+                    clip(wanted),
+                    clip(actual)
+                );
+            }
+        }
+    };
+    let mut texts: HashMap<String, String> = HashMap::new();
+    let (mut records, mut car_lines, mut resolved) = (0, Vec::new(), 0);
+    let (mut other_paths, mut other_directives, mut other_errors) = (Vec::new(), 0, 0);
+    let mut fuzz_lines = Vec::new();
+    for line in lines {
+        if line.get("fuzz").is_some() {
+            fuzz_lines.push(line);
+        } else if let Some(file) = line.get("file").and_then(Value::as_str) {
+            let text = read_text(&format!("DATA/ASCII/CARS/{file}")).unwrap();
+            report(
+                format!("{file} grammar"),
+                &line["grammar"],
+                &describe_grammar(&read_database_text(&text)),
+            );
+            let (parsed, outcome) = parse_vehicle_file(file, &text);
+            assert_eq!(outcome, Ok(()), "{file} does not parse");
+            records += parsed[0].as_array().unwrap().len();
+            report(format!("{file} records"), &line["parsed"], &parsed);
+            texts.insert(file.to_owned(), text);
+        } else if let Some(car) = line.get("car").and_then(Value::as_str) {
+            let actual = describe_resolved(resolve_car_config(&db, car));
+            resolved += usize::from(actual.as_array().unwrap().len() > 1);
+            report(format!("car {car:?}"), &line["resolved"], &actual);
+            car_lines.push(car.to_owned());
+        } else if let Some(path) = line.get("path").and_then(Value::as_str) {
+            let read = read_database_text(&read_text(path).unwrap());
+            match &read {
+                Ok(read) => other_directives += read.directives.len(),
+                Err(_) => other_errors += 1,
+            }
+            report(
+                path.to_owned(),
+                &line["digest"],
+                &json!(digest16(&describe_grammar(&read))),
+            );
+            other_paths.push(path.to_owned());
+        } else {
+            panic!("unexpected oracle line {}", clip(&line));
+        }
+    }
+    assert_eq!(
+        texts.len(),
+        VEHICLE_FILES.len(),
+        "the oracle did not cover every vehicle database"
+    );
+    let ids: Vec<String> = db.cars.values().map(|car| car.id.clone()).collect();
+    assert_eq!(car_lines[..ids.len()], ids, "the oracle and Rust list different cars");
+    let vehicle_paths: Vec<String> = VEHICLE_FILES
+        .iter()
+        .map(|file| normalize_game_path(&format!("DATA/ASCII/CARS/{file}")))
+        .collect();
+    let listed: Vec<String> = vfs
+        .list("data/")
+        .into_iter()
+        .filter(|path| {
+            let lower = path.to_ascii_lowercase();
+            (lower.ends_with(".dat") || lower.ends_with(".txt")) && !vehicle_paths.contains(path)
+        })
+        .collect();
+    assert_eq!(listed, other_paths, "DirVfs and NodeVfs list different text databases");
+
+    let mut fuzz_mismatches = 0;
+    let mut outcomes: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+    let mut errors: BTreeMap<&str, usize> = BTreeMap::new();
+    for line in &fuzz_lines {
+        let file = VEHICLE_FILES.iter().find(|file| **file == line["file"]).unwrap();
+        let base: Vec<&str> = texts[*file].split('\n').collect();
+        let mut lines = Vec::new();
+        for segment in line["segments"].as_array().unwrap() {
+            match segment {
+                Value::String(line) => lines.push(line.as_str()),
+                range => {
+                    let (start, end) = (range[0].as_u64().unwrap() as usize, range[1].as_u64().unwrap() as usize);
+                    lines.extend_from_slice(&base[start..end]);
+                }
+            }
+        }
+        let (parsed, outcome) = parse_vehicle_file(file, &lines.join("\n"));
+        let counts = outcomes.entry(file).or_default();
+        match outcome {
+            Ok(()) => counts.0 += 1,
+            Err(message) => {
+                counts.1 += 1;
+                *errors.entry(database_error_kind(&message)).or_default() += 1;
+            }
+        }
+        if digest16(&parsed) != line["digest"] {
+            fuzz_mismatches += 1;
+            if fuzz_mismatches <= 5 {
+                eprintln!("fuzz case {} ({file}) mismatch: rust {}", line["fuzz"], clip(&parsed));
+            }
+        }
+    }
+
+    println!(
+        "compared {} vehicle databases ({records} records) and {} cars ({resolved} resolved, {} more ids), and read \
+         {} other text databases ({other_directives} directives, {other_errors} errors): {mismatches} mismatches; {} \
+         fuzz cases (ok, error by file {outcomes:?}; errors {errors:?}): {fuzz_mismatches} mismatches",
+        texts.len(),
+        ids.len(),
+        car_lines.len() - ids.len(),
+        other_paths.len(),
+        fuzz_lines.len(),
+    );
+    assert_eq!((mismatches, fuzz_mismatches), (0, 0));
+    assert_eq!(
+        (ids.len(), other_paths.len(), fuzz_lines.len()),
+        (CARS, OTHER_TEXT_DATABASES, DB_FUZZ_CASES)
+    );
+    for file in VEHICLE_FILES {
+        let (ok, failed) = outcomes.get(file).copied().unwrap_or_default();
+        assert!(
+            ok > 0 && failed > 0,
+            "the fuzz needs both parses and errors for {file}: {ok} parsed, {failed} failed"
+        );
+    }
+    for kind in [
+        "duplicate record",
+        "missing field",
+        "undeclared parent",
+        "bad number",
+        "row count",
+        "unterminated quote",
+    ] {
+        assert!(
+            errors.get(kind).is_some_and(|&count| count > 0),
+            "no fuzz case hit the {kind} error"
+        );
+    }
+}
+
+/// The racing lines: every `DATA/ASCII/TRACKS/` file and `DATA/ASCII/AI_DFLT.DAT`.
+const RACING_LINES: usize = 127;
+/// The `DATA/ASCII/GATE/MAIN/` files.
+const GATE_FILES: usize = 125;
+/// The `3DDATA/TRACKS/CONFIGS/*.cfg` files.
+const TRACK_CONFIGS: usize = 125;
+/// The `DATA/ASCII/CAMERAS/` files, each read with the three camera parsers.
+const CAMERA_FILES: usize = 4;
+/// The track oracle's generated files.
+const TRACK_FUZZ_CASES: usize = 3200;
+
+fn describe_path(path: Option<&TrackPath>) -> Value {
+    path.map_or(Value::Null, |path| {
+        json!([
+            f64_bits(path.length),
+            path.points.iter().map(|p| bits(p)).collect::<Value>()
+        ])
+    })
+}
+
+fn describe_racing_line(r: &RacingLine) -> Value {
+    let points: Vec<Value> = r
+        .points
+        .iter()
+        .map(|p| {
+            json!([
+                bits(&p.position),
+                bits(&p.lateral),
+                bits(&p.forward),
+                f64_bits(p.width),
+                f64_bits(p.offset),
+                f64_bits(p.curvature_radius)
+            ])
+        })
+        .collect();
+    json!([
+        f64_bits(r.version),
+        r.creation_date,
+        f64_bits(r.timestamp),
+        r.scene_name,
+        f64_bits(r.tolerance),
+        r.reverse,
+        f64_bits(r.length),
+        f64_bits(r.edge_modifier),
+        points,
+        describe_path(r.pit_lane.as_ref()),
+        describe_path(r.garage_line.as_ref()),
+        f64_bits(r.flying_lap_start_interpolant),
+        describe_fields(&r.metadata)
+    ])
+}
+
+fn describe_track(r: &TrackRecord) -> Value {
+    let difficulty: Vec<Value> = r.difficulty.iter().map(|values| bits(values)).collect();
+    json!([r.id, describe_fields(&r.fields), difficulty])
+}
+
+fn describe_track_config(c: &TrackConfig) -> Value {
+    json!([
+        [f64_bits(c.fog.density), bits(&c.fog.colour)],
+        f64_bits(c.car_headlight_strength),
+        f64_bits(c.track_wetness),
+        f64_bits(c.sun_flare_size),
+        c.heat_haze_strength.map(f64_bits),
+        c.snow_density.map(f64_bits)
+    ])
+}
+
+fn describe_surface(r: &SurfaceRecord) -> Value {
+    json!([r.id, describe_fields(&r.fields)])
+}
+
+fn describe_camera(c: &CameraDefinition) -> Value {
+    let specific = c.mounting.type_specific.as_ref().map(|specific| match specific {
+        MountingSpecific::Parameters(values) => json!(["parameters", bits(values)]),
+        MountingSpecific::SubjectBinding { binding, values } => json!(["subjectBinding", binding, bits(values)]),
+    });
+    let shake = c
+        .mounting
+        .shake
+        .as_ref()
+        .map(|shake| json!([shake.enabled, bits(&shake.values)]));
+    let scales: Vec<Value> = c
+        .subject_scales
+        .iter()
+        .map(|s| json!([s.subject_id, f64_bits(s.scale)]))
+        .collect();
+    json!([
+        c.subtype,
+        c.group,
+        c.label,
+        c.level,
+        describe_fields(&c.fields),
+        [c.mounting.offset.as_ref().map(|offset| bits(offset)), specific, shake],
+        scales
+    ])
+}
+
+fn describe_viewports(v: &ViewportConfiguration) -> Value {
+    let aspects: Vec<Value> = v
+        .aspects
+        .iter()
+        .map(|a| json!([a.aspect_ratio, bits(&a.single), [bits(&a.split[0]), bits(&a.split[1])]]))
+        .collect();
+    json!([v.viewport_type, aspects])
+}
+
+/// `[result]`, or `[message]`, with the error message if it failed.
+fn describe_result<T>(parsed: Result<T, DbError>, describe: impl FnOnce(T) -> Value) -> (Value, Result<(), String>) {
+    match parsed {
+        Ok(value) => (json!([describe(value)]), Ok(())),
+        Err(error) => (json!([error.to_string()]), Err(error.to_string())),
+    }
+}
+
+/// Parses a track or camera file with the oracle's parser `kind` and describes the result.
+fn parse_track_file(kind: &str, text: &str) -> (Value, Result<(), String>) {
+    fn entries<T>(db: &Database<T>, describe: fn(&T) -> Value) -> Value {
+        db.iter().map(|(key, record)| json!([key, describe(record)])).collect()
+    }
+    match kind {
+        "racingLine" => describe_result(parse_racing_line(text), |r| describe_racing_line(&r)),
+        "tracks" => describe_result(parse_track_database(text), |db| entries(&db, describe_track)),
+        "gates" => describe_result(parse_track_gates(text), |gates| {
+            gates.iter().map(describe_fields).collect()
+        }),
+        "config" => describe_result(parse_track_config(text), |c| describe_track_config(&c)),
+        "surface" => describe_result(parse_surface_database(text), |db| entries(&db, describe_surface)),
+        "cameras" => describe_result(parse_camera_database(text), |cameras| {
+            cameras.iter().map(describe_camera).collect()
+        }),
+        "viewports" => describe_result(parse_camera_viewports(text), |viewports| {
+            viewports.iter().map(describe_viewports).collect()
+        }),
+        "override" => describe_result(parse_camera_override(text), |o| {
+            json!([o.subtype, f64_bits(o.fov), o.source_token])
+        }),
+        other => panic!("unknown track oracle kind {other}"),
+    }
+}
+
+#[test]
+fn reads_every_track_and_camera_database_like_the_typescript_engine() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let game = root.join("game");
+    let oracle = std::env::var_os("FR3_TS_TRACKS_ORACLE").filter(|path| Path::new(path).is_file());
+    let (Some(oracle), true) = (oracle, game.is_dir()) else {
+        let reason = "needs game/ and FR3_TS_TRACKS_ORACLE pointing at engine/scripts/rust-oracle-tracks.ts output";
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "track database corpus test cannot run in CI: it {reason}"
+        );
+        eprintln!("skipping the track database corpus test: it {reason}");
+        return;
+    };
+
+    // Read as TypeScript's vfs.readText reads them.
+    let vfs = DirVfs::open(&game).unwrap();
+    let read_text = |path: &str| decode_database_text(&vfs.read_unpacked(path).unwrap());
+
+    let lines = std::io::BufReader::new(std::fs::File::open(oracle).unwrap())
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(&line.unwrap()).unwrap());
+    let mut mismatches = 0;
+    let mut texts: HashMap<String, String> = HashMap::new();
+    let mut corpus: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    // Per kind: files that parsed, files that failed, and records (points, tracks, gates, cameras, ...) compared.
+    let mut parsed_counts: BTreeMap<String, (usize, usize, usize)> = BTreeMap::new();
+    let mut fuzz_lines = Vec::new();
+    for line in lines {
+        if line.get("fuzz").is_some() {
+            fuzz_lines.push(line);
+            continue;
+        }
+        let (Some(kind), Some(path)) = (line["kind"].as_str(), line["path"].as_str()) else {
+            panic!("unexpected oracle line {}", clip(&line));
+        };
+        let text = texts.entry(path.to_owned()).or_insert_with(|| read_text(path));
+        let (actual, outcome) = parse_track_file(kind, text);
+        let counts = parsed_counts.entry(kind.to_owned()).or_default();
+        match outcome {
+            Ok(()) => {
+                counts.0 += 1;
+                let result = &actual[0];
+                counts.2 += match kind {
+                    "racingLine" => result[8].as_array().unwrap().len(),
+                    "config" | "override" => 1,
+                    _ => result.as_array().unwrap().len(),
+                };
+            }
+            Err(_) => counts.1 += 1,
+        }
+        if actual != line["parsed"] {
+            mismatches += 1;
+            if mismatches <= 5 {
+                eprintln!(
+                    "{kind} {path} mismatch:\n  typescript: {}\n  rust:       {}",
+                    clip(&line["parsed"]),
+                    clip(&actual)
+                );
+            }
+        }
+        corpus.entry(kind.to_owned()).or_default().push(path.to_owned());
+    }
+
+    // The oracle covered exactly the files DirVfs finds.
+    let listed = |prefix: &str| {
+        let mut files = vfs.list(prefix);
+        files.sort();
+        files
+    };
+    let mut racing_lines = listed("data/ascii/tracks/");
+    racing_lines.push(normalize_game_path("DATA/ASCII/AI_DFLT.DAT"));
+    let cameras = listed("data/ascii/cameras/");
+    let expected: BTreeMap<String, Vec<String>> = [
+        ("racingLine", racing_lines),
+        ("tracks", vec![normalize_game_path("DATA/ASCII/TRACKS.DAT")]),
+        ("gates", listed("data/ascii/gate/main/")),
+        ("config", listed("3ddata/tracks/configs/")),
+        ("surface", vec![normalize_game_path("DATA/ASCII/SURFACE.DAT")]),
+        ("cameras", cameras.clone()),
+        ("viewports", cameras.clone()),
+        ("override", cameras),
+    ]
+    .into_iter()
+    .map(|(kind, files)| (kind.to_owned(), files))
+    .collect();
+    assert_eq!(corpus, expected, "the oracle and DirVfs list different files");
+
+    let mut fuzz_mismatches = 0;
+    let mut outcomes: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    for line in &fuzz_lines {
+        let (kind, path) = (line["kind"].as_str().unwrap(), line["path"].as_str().unwrap());
+        let base: Vec<&str> = texts[path].split('\n').collect();
+        let mut lines = Vec::new();
+        for segment in line["segments"].as_array().unwrap() {
+            match segment {
+                Value::String(line) => lines.push(line.as_str()),
+                range => {
+                    let (start, end) = (range[0].as_u64().unwrap() as usize, range[1].as_u64().unwrap() as usize);
+                    lines.extend_from_slice(&base[start..end]);
+                }
+            }
+        }
+        let (parsed, outcome) = parse_track_file(kind, &lines.join("\n"));
+        let counts = outcomes.entry(kind.to_owned()).or_default();
+        match outcome {
+            Ok(()) => counts.0 += 1,
+            Err(_) => counts.1 += 1,
+        }
+        if digest16(&parsed) != line["digest"] {
+            fuzz_mismatches += 1;
+            if fuzz_mismatches <= 5 {
+                eprintln!(
+                    "fuzz case {} ({kind} {path}) mismatch: rust {}",
+                    line["fuzz"],
+                    clip(&parsed)
+                );
+            }
+        }
+    }
+
+    let files: usize = corpus.values().map(Vec::len).sum();
+    let records: usize = parsed_counts.values().map(|counts| counts.2).sum();
+    println!(
+        "compared {files} track and camera files ({records} records; parsed, failed, records by parser \
+         {parsed_counts:?}): {mismatches} mismatches; {} fuzz cases (parsed, failed by parser {outcomes:?}): \
+         {fuzz_mismatches} mismatches",
+        fuzz_lines.len(),
+    );
+    assert_eq!((mismatches, fuzz_mismatches), (0, 0));
+    assert_eq!(
+        (
+            corpus["racingLine"].len(),
+            corpus["gates"].len(),
+            corpus["config"].len(),
+            corpus["cameras"].len(),
+            fuzz_lines.len()
+        ),
+        (RACING_LINES, GATE_FILES, TRACK_CONFIGS, CAMERA_FILES, TRACK_FUZZ_CASES)
+    );
+    for (kind, (ok, failed)) in &outcomes {
+        assert!(
+            *ok > 0 && *failed > 0,
+            "the fuzz needs both parses and errors for {kind}: {ok} parsed, {failed} failed"
+        );
+    }
+    assert_eq!(outcomes.len(), 8, "the fuzz must cover every parser");
+    // Every file parses with its own parser; the three camera parsers reject each other's files.
+    let failed: BTreeMap<&str, usize> = parsed_counts
+        .iter()
+        .map(|(kind, counts)| (kind.as_str(), counts.1))
+        .filter(|(_, failed)| *failed > 0)
+        .collect();
+    assert_eq!(
+        failed,
+        BTreeMap::from([("cameras", 2), ("override", 3), ("viewports", 3)])
+    );
 }

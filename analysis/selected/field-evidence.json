@@ -145,9 +145,99 @@
     "claim": "0x0042b690 saves ECX"
   },
   {
+    "va": 4372113,
+    "bytes": "55",
+    "claim": "0x0042b690 saves EBP"
+  },
+  {
+    "va": 4372114,
+    "bytes": "89e5",
+    "claim": "0x0042b690 sets up its frame: EBP = ESP"
+  },
+  {
+    "va": 4372116,
+    "bytes": "83ec10",
+    "claim": "0x0042b690 reserves 0x10 bytes of stack"
+  },
+  {
     "va": 4372119,
     "bytes": "89c1",
     "claim": "0x0042b690 writes through ECX = EAX, the vector it was passed in EAX"
+  },
+  {
+    "va": 4372121,
+    "bytes": "d902",
+    "claim": "0x0042b690 loads [EDX + 0x00] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372123,
+    "bytes": "d8c8",
+    "claim": "0x0042b690 squares ST0 (fmul st(0))"
+  },
+  {
+    "va": 4372125,
+    "bytes": "d94204",
+    "claim": "0x0042b690 loads [EDX + 0x04] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372128,
+    "bytes": "d8c8",
+    "claim": "0x0042b690 squares ST0 (fmul st(0))"
+  },
+  {
+    "va": 4372130,
+    "bytes": "d94208",
+    "claim": "0x0042b690 loads [EDX + 0x08] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372133,
+    "bytes": "d9ca",
+    "claim": "0x0042b690 swaps ST0 and ST2 (fxch st(2))"
+  },
+  {
+    "va": 4372135,
+    "bytes": "dec1",
+    "claim": "0x0042b690 adds ST0 to ST1 and pops (faddp st(1))"
+  },
+  {
+    "va": 4372137,
+    "bytes": "d9c9",
+    "claim": "0x0042b690 swaps ST0 and ST1 (fxch st(1))"
+  },
+  {
+    "va": 4372139,
+    "bytes": "d84a08",
+    "claim": "0x0042b690 multiplies ST0 by [EDX + 0x08] (fmul)"
+  },
+  {
+    "va": 4372142,
+    "bytes": "dec1",
+    "claim": "0x0042b690 adds ST0 to ST1 and pops (faddp st(1))"
+  },
+  {
+    "va": 4372144,
+    "bytes": "d9fa",
+    "claim": "0x0042b690 takes the square root of ST0 (fsqrt)"
+  },
+  {
+    "va": 4372146,
+    "bytes": "d902",
+    "claim": "0x0042b690 loads [EDX + 0x00] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372148,
+    "bytes": "d9e8",
+    "claim": "0x0042b690 loads 1.0 onto the x87 stack (fld1)"
+  },
+  {
+    "va": 4372150,
+    "bytes": "def2",
+    "claim": "0x0042b690 divides ST0 by ST2 into ST2 and pops (fdivrp st(2)): 1 / the square root"
+  },
+  {
+    "va": 4372152,
+    "bytes": "d8c9",
+    "claim": "0x0042b690 multiplies ST0 by ST1 (fmul st(1))"
   },
   {
     "va": 4372154,
@@ -155,9 +245,24 @@
     "claim": "0x0042b690 stores a computed value (fstp) at [ECX + 0x00]"
   },
   {
+    "va": 4372156,
+    "bytes": "d94204",
+    "claim": "0x0042b690 loads [EDX + 0x04] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372159,
+    "bytes": "d8c9",
+    "claim": "0x0042b690 multiplies ST0 by ST1 (fmul st(1))"
+  },
+  {
     "va": 4372161,
     "bytes": "d95904",
     "claim": "0x0042b690 stores a computed value (fstp) at [ECX + 0x04]"
+  },
+  {
+    "va": 4372164,
+    "bytes": "d84a08",
+    "claim": "0x0042b690 multiplies ST0 by [EDX + 0x08] (fmul)"
   },
   {
     "va": 4372167,
@@ -165,9 +270,104 @@
     "claim": "0x0042b690 stores a computed value (fstp) at [ECX + 0x08]"
   },
   {
+    "va": 4372170,
+    "bytes": "89ec",
+    "claim": "0x0042b690 releases its frame: ESP = EBP"
+  },
+  {
+    "va": 4372172,
+    "bytes": "5d",
+    "claim": "0x0042b690 restores EBP"
+  },
+  {
     "va": 4372173,
     "bytes": "59",
     "claim": "0x0042b690 restores ECX before its only return"
+  },
+  {
+    "va": 4372174,
+    "bytes": "c3",
+    "claim": "0x0042b690 returns"
+  },
+  {
+    "va": 4372528,
+    "bytes": "55",
+    "claim": "0x0042b830 saves EBP"
+  },
+  {
+    "va": 4372529,
+    "bytes": "89e5",
+    "claim": "0x0042b830 sets up its frame: EBP = ESP"
+  },
+  {
+    "va": 4372531,
+    "bytes": "83ec0c",
+    "claim": "0x0042b830 reserves 0xc bytes of stack"
+  },
+  {
+    "va": 4372534,
+    "bytes": "d900",
+    "claim": "0x0042b830 loads [EAX + 0x00] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372536,
+    "bytes": "d8c8",
+    "claim": "0x0042b830 squares ST0 (fmul st(0))"
+  },
+  {
+    "va": 4372538,
+    "bytes": "d94004",
+    "claim": "0x0042b830 loads [EAX + 0x04] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372541,
+    "bytes": "d8c8",
+    "claim": "0x0042b830 squares ST0 (fmul st(0))"
+  },
+  {
+    "va": 4372543,
+    "bytes": "d94008",
+    "claim": "0x0042b830 loads [EAX + 0x08] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372546,
+    "bytes": "d9ca",
+    "claim": "0x0042b830 swaps ST0 and ST2 (fxch st(2))"
+  },
+  {
+    "va": 4372548,
+    "bytes": "dec1",
+    "claim": "0x0042b830 adds ST0 to ST1 and pops (faddp st(1))"
+  },
+  {
+    "va": 4372550,
+    "bytes": "d9c9",
+    "claim": "0x0042b830 swaps ST0 and ST1 (fxch st(1))"
+  },
+  {
+    "va": 4372552,
+    "bytes": "d84808",
+    "claim": "0x0042b830 multiplies ST0 by [EAX + 0x08] (fmul)"
+  },
+  {
+    "va": 4372555,
+    "bytes": "dec1",
+    "claim": "0x0042b830 adds ST0 to ST1 and pops (faddp st(1))"
+  },
+  {
+    "va": 4372557,
+    "bytes": "d9fa",
+    "claim": "0x0042b830 takes the square root of ST0 (fsqrt)"
+  },
+  {
+    "va": 4372559,
+    "bytes": "89ec",
+    "claim": "0x0042b830 releases its frame: ESP = EBP"
+  },
+  {
+    "va": 4372561,
+    "bytes": "5d",
+    "claim": "0x0042b830 restores EBP"
   },
   {
     "va": 4372562,
@@ -175,14 +375,89 @@
     "claim": "0x0042b830 returns here, its only return; it stores to no memory"
   },
   {
+    "va": 4372816,
+    "bytes": "d94204",
+    "claim": "0x0042b950 loads [EDX + 0x04] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372819,
+    "bytes": "d84b08",
+    "claim": "0x0042b950 multiplies ST0 by [EBX + 0x08] (fmul)"
+  },
+  {
+    "va": 4372822,
+    "bytes": "d94304",
+    "claim": "0x0042b950 loads [EBX + 0x04] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372825,
+    "bytes": "d84a08",
+    "claim": "0x0042b950 multiplies ST0 by [EDX + 0x08] (fmul)"
+  },
+  {
+    "va": 4372828,
+    "bytes": "dee9",
+    "claim": "0x0042b950 subtracts ST0 from ST1 and pops (fsubp st(1))"
+  },
+  {
     "va": 4372830,
     "bytes": "d918",
     "claim": "0x0042b950 stores a computed value (fstp) at [EAX + 0x00]"
   },
   {
+    "va": 4372832,
+    "bytes": "d94208",
+    "claim": "0x0042b950 loads [EDX + 0x08] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372835,
+    "bytes": "d80b",
+    "claim": "0x0042b950 multiplies ST0 by [EBX + 0x00] (fmul)"
+  },
+  {
+    "va": 4372837,
+    "bytes": "d94308",
+    "claim": "0x0042b950 loads [EBX + 0x08] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372840,
+    "bytes": "d80a",
+    "claim": "0x0042b950 multiplies ST0 by [EDX + 0x00] (fmul)"
+  },
+  {
+    "va": 4372842,
+    "bytes": "dee9",
+    "claim": "0x0042b950 subtracts ST0 from ST1 and pops (fsubp st(1))"
+  },
+  {
     "va": 4372844,
     "bytes": "d95804",
     "claim": "0x0042b950 stores a computed value (fstp) at [EAX + 0x04]"
+  },
+  {
+    "va": 4372847,
+    "bytes": "d902",
+    "claim": "0x0042b950 loads [EDX + 0x00] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372849,
+    "bytes": "d84b04",
+    "claim": "0x0042b950 multiplies ST0 by [EBX + 0x04] (fmul)"
+  },
+  {
+    "va": 4372852,
+    "bytes": "d903",
+    "claim": "0x0042b950 loads [EBX + 0x00] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372854,
+    "bytes": "d84a04",
+    "claim": "0x0042b950 multiplies ST0 by [EDX + 0x04] (fmul)"
+  },
+  {
+    "va": 4372857,
+    "bytes": "dee9",
+    "claim": "0x0042b950 subtracts ST0 from ST1 and pops (fsubp st(1))"
   },
   {
     "va": 4372859,
@@ -2401,6 +2676,11 @@
     "claim": "AEROFOIL loads its fourth :POSITION line's second number from EBP - 0x28 into EAX"
   },
   {
+    "va": 5373141,
+    "bytes": "d94148",
+    "claim": "AEROFOIL loads its second :POSITION line's first number (element + 0x48) onto the x87 stack (fld)"
+  },
+  {
     "va": 5373144,
     "bytes": "89416c",
     "claim": "AEROFOIL stores its fourth :POSITION line's second number (EAX) at element (ECX) + 0x6c"
@@ -2411,9 +2691,44 @@
     "claim": "AEROFOIL loads its fourth :POSITION line's third number from EBP - 0x24 into EAX"
   },
   {
+    "va": 5373150,
+    "bytes": "d86138",
+    "claim": "AEROFOIL subtracts its first :POSITION line's first number (element + 0x38) from ST0 (fsub)"
+  },
+  {
     "va": 5373153,
     "bytes": "894170",
     "claim": "AEROFOIL stores its fourth :POSITION line's third number (EAX) at element (ECX) + 0x70"
+  },
+  {
+    "va": 5373156,
+    "bytes": "d95d94",
+    "claim": "AEROFOIL stores ST0 as float32 at the first component of the stack vector at EBP - 0x6c and pops it (fstp)"
+  },
+  {
+    "va": 5373159,
+    "bytes": "d9414c",
+    "claim": "AEROFOIL loads its second :POSITION line's second number (element + 0x4c) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373162,
+    "bytes": "d8613c",
+    "claim": "AEROFOIL subtracts its first :POSITION line's second number (element + 0x3c) from ST0 (fsub)"
+  },
+  {
+    "va": 5373165,
+    "bytes": "d95d98",
+    "claim": "AEROFOIL stores ST0 as float32 at the second component of the stack vector at EBP - 0x6c and pops it (fstp)"
+  },
+  {
+    "va": 5373168,
+    "bytes": "d94150",
+    "claim": "AEROFOIL loads its second :POSITION line's third number (element + 0x50) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373171,
+    "bytes": "d86140",
+    "claim": "AEROFOIL subtracts its first :POSITION line's third number (element + 0x40) from ST0 (fsub)"
   },
   {
     "va": 5373174,
@@ -2421,9 +2736,29 @@
     "claim": "AEROFOIL points EDX at a stack vector for the call of 0x0042b690 at 0x0051fd08"
   },
   {
+    "va": 5373177,
+    "bytes": "d95d9c",
+    "claim": "AEROFOIL stores ST0 as float32 at the third component of the stack vector at EBP - 0x6c and pops it (fstp)"
+  },
+  {
+    "va": 5373180,
+    "bytes": "d94154",
+    "claim": "AEROFOIL loads the 0 stored after its second :POSITION line (element + 0x54) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373183,
+    "bytes": "d86144",
+    "claim": "AEROFOIL subtracts the 0 stored after its first :POSITION line (element + 0x44) from ST0 (fsub)"
+  },
+  {
     "va": 5373186,
     "bytes": "8d4594",
     "claim": "AEROFOIL points EAX at a stack vector for the call of 0x0042b690 at 0x0051fd08"
+  },
+  {
+    "va": 5373189,
+    "bytes": "d95da0",
+    "claim": "AEROFOIL stores ST0 as float32 at the fourth component of the stack vector at EBP - 0x6c and pops it (fstp)"
   },
   {
     "va": 5373192,
@@ -2431,9 +2766,69 @@
     "claim": "AEROFOIL calls 0x0042b690 with EAX and EDX at the same stack vector"
   },
   {
+    "va": 5373197,
+    "bytes": "d94168",
+    "claim": "AEROFOIL loads its fourth :POSITION line's first number (element + 0x68) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373200,
+    "bytes": "d86138",
+    "claim": "AEROFOIL subtracts its first :POSITION line's first number (element + 0x38) from ST0 (fsub)"
+  },
+  {
+    "va": 5373203,
+    "bytes": "d95d84",
+    "claim": "AEROFOIL stores ST0 as float32 at the first component of the stack vector at EBP - 0x7c and pops it (fstp)"
+  },
+  {
+    "va": 5373206,
+    "bytes": "d9416c",
+    "claim": "AEROFOIL loads its fourth :POSITION line's second number (element + 0x6c) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373209,
+    "bytes": "d8613c",
+    "claim": "AEROFOIL subtracts its first :POSITION line's second number (element + 0x3c) from ST0 (fsub)"
+  },
+  {
+    "va": 5373212,
+    "bytes": "8d5d84",
+    "claim": "AEROFOIL points EBX at the first component of the stack vector at EBP - 0x7c"
+  },
+  {
+    "va": 5373215,
+    "bytes": "d95d88",
+    "claim": "AEROFOIL stores ST0 as float32 at the second component of the stack vector at EBP - 0x7c and pops it (fstp)"
+  },
+  {
+    "va": 5373218,
+    "bytes": "d94170",
+    "claim": "AEROFOIL loads its fourth :POSITION line's third number (element + 0x70) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373221,
+    "bytes": "d86140",
+    "claim": "AEROFOIL subtracts its first :POSITION line's third number (element + 0x40) from ST0 (fsub)"
+  },
+  {
     "va": 5373224,
     "bytes": "8d5584",
     "claim": "AEROFOIL points EDX at a stack vector for the call of 0x0042b690 at 0x0051fd3a"
+  },
+  {
+    "va": 5373227,
+    "bytes": "d95d8c",
+    "claim": "AEROFOIL stores ST0 as float32 at the third component of the stack vector at EBP - 0x7c and pops it (fstp)"
+  },
+  {
+    "va": 5373230,
+    "bytes": "d94174",
+    "claim": "AEROFOIL loads the 0 stored after its fourth :POSITION line (element + 0x74) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373233,
+    "bytes": "d86144",
+    "claim": "AEROFOIL subtracts the 0 stored after its first :POSITION line (element + 0x44) from ST0 (fsub)"
   },
   {
     "va": 5373236,
@@ -2441,9 +2836,19 @@
     "claim": "AEROFOIL points EAX at a stack vector for the call of 0x0042b690 at 0x0051fd3a"
   },
   {
+    "va": 5373239,
+    "bytes": "d95d90",
+    "claim": "AEROFOIL stores ST0 as float32 at the fourth component of the stack vector at EBP - 0x7c and pops it (fstp)"
+  },
+  {
     "va": 5373242,
     "bytes": "e851b9f0ff",
     "claim": "AEROFOIL calls 0x0042b690 with EAX and EDX at the same stack vector"
+  },
+  {
+    "va": 5373247,
+    "bytes": "8d5594",
+    "claim": "AEROFOIL points EDX at the first component of the stack vector at EBP - 0x6c"
   },
   {
     "va": 5373250,
@@ -2456,9 +2861,164 @@
     "claim": "AEROFOIL calls 0x0042b950, which writes [EAX] to [EAX + 0xc]: element + 0x08 to + 0x14"
   },
   {
+    "va": 5373258,
+    "bytes": "d94168",
+    "claim": "AEROFOIL loads its fourth :POSITION line's first number (element + 0x68) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373261,
+    "bytes": "d86138",
+    "claim": "AEROFOIL subtracts its first :POSITION line's first number (element + 0x38) from ST0 (fsub)"
+  },
+  {
+    "va": 5373264,
+    "bytes": "d95d84",
+    "claim": "AEROFOIL stores ST0 as float32 at the first component of the stack vector at EBP - 0x7c and pops it (fstp)"
+  },
+  {
+    "va": 5373267,
+    "bytes": "d9416c",
+    "claim": "AEROFOIL loads its fourth :POSITION line's second number (element + 0x6c) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373270,
+    "bytes": "d8613c",
+    "claim": "AEROFOIL subtracts its first :POSITION line's second number (element + 0x3c) from ST0 (fsub)"
+  },
+  {
+    "va": 5373273,
+    "bytes": "d95d88",
+    "claim": "AEROFOIL stores ST0 as float32 at the second component of the stack vector at EBP - 0x7c and pops it (fstp)"
+  },
+  {
+    "va": 5373276,
+    "bytes": "d94170",
+    "claim": "AEROFOIL loads its fourth :POSITION line's third number (element + 0x70) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373279,
+    "bytes": "d86140",
+    "claim": "AEROFOIL subtracts its first :POSITION line's third number (element + 0x40) from ST0 (fsub)"
+  },
+  {
+    "va": 5373282,
+    "bytes": "31f6",
+    "claim": "AEROFOIL zeroes ESI"
+  },
+  {
+    "va": 5373284,
+    "bytes": "d95d8c",
+    "claim": "AEROFOIL stores ST0 as float32 at the third component of the stack vector at EBP - 0x7c and pops it (fstp)"
+  },
+  {
+    "va": 5373287,
+    "bytes": "d94174",
+    "claim": "AEROFOIL loads the 0 stored after its fourth :POSITION line (element + 0x74) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373290,
+    "bytes": "d86144",
+    "claim": "AEROFOIL subtracts the 0 stored after its first :POSITION line (element + 0x44) from ST0 (fsub)"
+  },
+  {
+    "va": 5373293,
+    "bytes": "8d4584",
+    "claim": "AEROFOIL points EAX at the first component of the stack vector at EBP - 0x7c"
+  },
+  {
+    "va": 5373296,
+    "bytes": "d95d90",
+    "claim": "AEROFOIL stores ST0 as float32 at the fourth component of the stack vector at EBP - 0x7c and pops it (fstp)"
+  },
+  {
+    "va": 5373299,
+    "bytes": "897584",
+    "claim": "AEROFOIL overwrites the first component of the stack vector at EBP - 0x7c with 0 (ESI)"
+  },
+  {
     "va": 5373302,
     "bytes": "e8b5baf0ff",
     "claim": "AEROFOIL calls 0x0042b830, which writes no memory and returns in ST0"
+  },
+  {
+    "va": 5373307,
+    "bytes": "d94158",
+    "claim": "AEROFOIL loads its third :POSITION line's first number (element + 0x58) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373310,
+    "bytes": "d86148",
+    "claim": "AEROFOIL subtracts its second :POSITION line's first number (element + 0x48) from ST0 (fsub)"
+  },
+  {
+    "va": 5373313,
+    "bytes": "d95d84",
+    "claim": "AEROFOIL stores ST0 as float32 at the first component of the stack vector at EBP - 0x7c and pops it (fstp)"
+  },
+  {
+    "va": 5373316,
+    "bytes": "d9415c",
+    "claim": "AEROFOIL loads its third :POSITION line's second number (element + 0x5c) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373319,
+    "bytes": "d8614c",
+    "claim": "AEROFOIL subtracts its second :POSITION line's second number (element + 0x4c) from ST0 (fsub)"
+  },
+  {
+    "va": 5373322,
+    "bytes": "d95d88",
+    "claim": "AEROFOIL stores ST0 as float32 at the second component of the stack vector at EBP - 0x7c and pops it (fstp)"
+  },
+  {
+    "va": 5373325,
+    "bytes": "d94160",
+    "claim": "AEROFOIL loads its third :POSITION line's third number (element + 0x60) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373328,
+    "bytes": "d86150",
+    "claim": "AEROFOIL subtracts its second :POSITION line's third number (element + 0x50) from ST0 (fsub)"
+  },
+  {
+    "va": 5373331,
+    "bytes": "d9c9",
+    "claim": "AEROFOIL swaps ST0 and ST1 (fxch st(1))"
+  },
+  {
+    "va": 5373333,
+    "bytes": "d95dc0",
+    "claim": "AEROFOIL stores ST0 as float32 at EBP - 0x40, where it keeps the first length and pops it (fstp)"
+  },
+  {
+    "va": 5373336,
+    "bytes": "d95d8c",
+    "claim": "AEROFOIL stores ST0 as float32 at the third component of the stack vector at EBP - 0x7c and pops it (fstp)"
+  },
+  {
+    "va": 5373339,
+    "bytes": "d94164",
+    "claim": "AEROFOIL loads the 0 stored after its third :POSITION line (element + 0x64) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373342,
+    "bytes": "d86154",
+    "claim": "AEROFOIL subtracts the 0 stored after its second :POSITION line (element + 0x54) from ST0 (fsub)"
+  },
+  {
+    "va": 5373345,
+    "bytes": "8d4584",
+    "claim": "AEROFOIL points EAX at the first component of the stack vector at EBP - 0x7c"
+  },
+  {
+    "va": 5373348,
+    "bytes": "d95d90",
+    "claim": "AEROFOIL stores ST0 as float32 at the fourth component of the stack vector at EBP - 0x7c and pops it (fstp)"
+  },
+  {
+    "va": 5373351,
+    "bytes": "897584",
+    "claim": "AEROFOIL overwrites the first component of the stack vector at EBP - 0x7c with 0 (ESI)"
   },
   {
     "va": 5373354,
@@ -2466,9 +3026,159 @@
     "claim": "AEROFOIL calls 0x0042b830, which writes no memory and returns in ST0"
   },
   {
+    "va": 5373359,
+    "bytes": "d94148",
+    "claim": "AEROFOIL loads its second :POSITION line's first number (element + 0x48) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373362,
+    "bytes": "d86138",
+    "claim": "AEROFOIL subtracts its first :POSITION line's first number (element + 0x38) from ST0 (fsub)"
+  },
+  {
+    "va": 5373365,
+    "bytes": "d9e1",
+    "claim": "AEROFOIL takes the absolute value of ST0 (fabs)"
+  },
+  {
+    "va": 5373367,
+    "bytes": "d94158",
+    "claim": "AEROFOIL loads its third :POSITION line's first number (element + 0x58) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373370,
+    "bytes": "d86168",
+    "claim": "AEROFOIL subtracts its fourth :POSITION line's first number (element + 0x68) from ST0 (fsub)"
+  },
+  {
+    "va": 5373373,
+    "bytes": "d9e1",
+    "claim": "AEROFOIL takes the absolute value of ST0 (fabs)"
+  },
+  {
+    "va": 5373375,
+    "bytes": "dec1",
+    "claim": "AEROFOIL adds ST0 to ST1 and pops (faddp st(1))"
+  },
+  {
     "va": 5373377,
     "bytes": "d90514175800",
     "claim": "AEROFOIL uses the float32 at 0x00581714 while computing element + 0x04"
+  },
+  {
+    "va": 5373383,
+    "bytes": "d9c9",
+    "claim": "AEROFOIL swaps ST0 and ST1 (fxch st(1))"
+  },
+  {
+    "va": 5373385,
+    "bytes": "d8c9",
+    "claim": "AEROFOIL multiplies ST0 by ST1 (fmul st(1))"
+  },
+  {
+    "va": 5373387,
+    "bytes": "d9414c",
+    "claim": "AEROFOIL loads its second :POSITION line's second number (element + 0x4c) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373390,
+    "bytes": "d8613c",
+    "claim": "AEROFOIL subtracts its first :POSITION line's second number (element + 0x3c) from ST0 (fsub)"
+  },
+  {
+    "va": 5373393,
+    "bytes": "d9c9",
+    "claim": "AEROFOIL swaps ST0 and ST1 (fxch st(1))"
+  },
+  {
+    "va": 5373395,
+    "bytes": "d95dc8",
+    "claim": "AEROFOIL stores ST0 as float32 at EBP - 0x38, where it keeps the first spread and pops it (fstp)"
+  },
+  {
+    "va": 5373398,
+    "bytes": "d9e1",
+    "claim": "AEROFOIL takes the absolute value of ST0 (fabs)"
+  },
+  {
+    "va": 5373400,
+    "bytes": "d9415c",
+    "claim": "AEROFOIL loads its third :POSITION line's second number (element + 0x5c) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373403,
+    "bytes": "d8616c",
+    "claim": "AEROFOIL subtracts its fourth :POSITION line's second number (element + 0x6c) from ST0 (fsub)"
+  },
+  {
+    "va": 5373406,
+    "bytes": "d9e1",
+    "claim": "AEROFOIL takes the absolute value of ST0 (fabs)"
+  },
+  {
+    "va": 5373408,
+    "bytes": "dec1",
+    "claim": "AEROFOIL adds ST0 to ST1 and pops (faddp st(1))"
+  },
+  {
+    "va": 5373410,
+    "bytes": "dec9",
+    "claim": "AEROFOIL multiplies ST1 by ST0 and pops (fmulp st(1))"
+  },
+  {
+    "va": 5373412,
+    "bytes": "d9c9",
+    "claim": "AEROFOIL swaps ST0 and ST1 (fxch st(1))"
+  },
+  {
+    "va": 5373414,
+    "bytes": "d95db0",
+    "claim": "AEROFOIL stores ST0 as float32 at EBP - 0x50, where it keeps the second length and pops it (fstp)"
+  },
+  {
+    "va": 5373417,
+    "bytes": "d95dd0",
+    "claim": "AEROFOIL stores ST0 as float32 at EBP - 0x30, where it keeps the second spread and pops it (fstp)"
+  },
+  {
+    "va": 5373420,
+    "bytes": "d945c8",
+    "claim": "AEROFOIL loads EBP - 0x38, where it keeps the first spread onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373423,
+    "bytes": "dcc8",
+    "claim": "AEROFOIL squares ST0 (fmul st(0), st(0))"
+  },
+  {
+    "va": 5373425,
+    "bytes": "d945d0",
+    "claim": "AEROFOIL loads EBP - 0x30, where it keeps the second spread onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373428,
+    "bytes": "dcc8",
+    "claim": "AEROFOIL squares ST0 (fmul st(0), st(0))"
+  },
+  {
+    "va": 5373430,
+    "bytes": "dec1",
+    "claim": "AEROFOIL adds ST0 to ST1 and pops (faddp st(1))"
+  },
+  {
+    "va": 5373432,
+    "bytes": "d9fa",
+    "claim": "AEROFOIL takes the square root of ST0 (fsqrt)"
+  },
+  {
+    "va": 5373434,
+    "bytes": "d945c0",
+    "claim": "AEROFOIL loads EBP - 0x40, where it keeps the first length onto the x87 stack (fld)"
+  },
+  {
+    "va": 5373437,
+    "bytes": "d845b0",
+    "claim": "AEROFOIL adds EBP - 0x50, where it keeps the second length to ST0 (fadd)"
   },
   {
     "va": 5373440,
@@ -2476,9 +3186,19 @@
     "claim": "AEROFOIL uses the float32 at 0x00581714 while computing element + 0x04"
   },
   {
+    "va": 5373446,
+    "bytes": "d9c9",
+    "claim": "AEROFOIL swaps ST0 and ST1 (fxch st(1))"
+  },
+  {
     "va": 5373448,
     "bytes": "d95904",
     "claim": "AEROFOIL stores a computed value (fstp ST0) at element (ECX) + 0x04"
+  },
+  {
+    "va": 5373451,
+    "bytes": "d84904",
+    "claim": "AEROFOIL multiplies ST0 by element + 0x04 (fmul)"
   },
   {
     "va": 5373454,
@@ -3901,9 +4621,74 @@
     "claim": "Body lookup returns the first matching record's payload (ESI)"
   },
   {
+    "va": 5375728,
+    "bytes": "53",
+    "claim": "The DIMENSIONS helper saves EBX"
+  },
+  {
+    "va": 5375729,
+    "bytes": "51",
+    "claim": "The DIMENSIONS helper saves ECX"
+  },
+  {
+    "va": 5375730,
+    "bytes": "52",
+    "claim": "The DIMENSIONS helper saves EDX"
+  },
+  {
+    "va": 5375731,
+    "bytes": "55",
+    "claim": "The DIMENSIONS helper saves EBP"
+  },
+  {
+    "va": 5375732,
+    "bytes": "89e5",
+    "claim": "The DIMENSIONS helper sets up its frame: EBP = ESP"
+  },
+  {
+    "va": 5375734,
+    "bytes": "83ec3c",
+    "claim": "The DIMENSIONS helper reserves 0x3c bytes of stack slots"
+  },
+  {
     "va": 5375737,
     "bytes": "89c3",
     "claim": "The DIMENSIONS helper at 0x005206f0 keeps the record it is passed (EAX) in EBX"
+  },
+  {
+    "va": 5375739,
+    "bytes": "31d2",
+    "claim": "The DIMENSIONS helper zeroes EDX to initialise its six bound slots"
+  },
+  {
+    "va": 5375741,
+    "bytes": "8955d4",
+    "claim": "The DIMENSIONS helper starts the upper bound of the first numbers at EBP - 0x2c at 0 (EDX)"
+  },
+  {
+    "va": 5375744,
+    "bytes": "8955f8",
+    "claim": "The DIMENSIONS helper starts the lower bound of the second numbers at EBP - 0x8 at 0 (EDX)"
+  },
+  {
+    "va": 5375747,
+    "bytes": "8955d0",
+    "claim": "The DIMENSIONS helper starts the upper bound of the second numbers at EBP - 0x30 at 0 (EDX)"
+  },
+  {
+    "va": 5375750,
+    "bytes": "8955fc",
+    "claim": "The DIMENSIONS helper starts the lower bound of the third numbers at EBP - 0x4 at 0 (EDX)"
+  },
+  {
+    "va": 5375753,
+    "bytes": "8955c8",
+    "claim": "The DIMENSIONS helper starts the upper bound of the third numbers at EBP - 0x38 at 0 (EDX)"
+  },
+  {
+    "va": 5375756,
+    "bytes": "8955d8",
+    "claim": "The DIMENSIONS helper starts the lower bound of the first numbers at EBP - 0x28 at 0 (EDX)"
   },
   {
     "va": 5375759,
@@ -3911,9 +4696,444 @@
     "claim": "The DIMENSIONS helper reads the record (EAX) + 0x28 into EDX, the list COLLISION_SPHERE links"
   },
   {
+    "va": 5375762,
+    "bytes": "b901000000",
+    "claim": "The DIMENSIONS helper starts its flag in ECX at 1"
+  },
+  {
+    "va": 5375767,
+    "bytes": "85d2",
+    "claim": "The DIMENSIONS helper tests the list head"
+  },
+  {
+    "va": 5375769,
+    "bytes": "0f84a5000000",
+    "claim": "The DIMENSIONS helper skips the walk to 0x005207c4 when the record's + 0x28 list is empty"
+  },
+  {
+    "va": 5375775,
+    "bytes": "8b02",
+    "claim": "The DIMENSIONS helper loads the element's (EDX) + 0x00, its first number, into EAX"
+  },
+  {
+    "va": 5375777,
+    "bytes": "8945f0",
+    "claim": "The DIMENSIONS helper keeps the first number at EBP - 0x10"
+  },
+  {
+    "va": 5375780,
+    "bytes": "d9ee",
+    "claim": "The DIMENSIONS helper loads 0.0 (fldz) to compare with the first number"
+  },
+  {
+    "va": 5375782,
+    "bytes": "d85df0",
+    "claim": "The DIMENSIONS helper compares 0.0 with the first number at EBP - 0x10 and pops it (fcomp)"
+  },
+  {
+    "va": 5375785,
+    "bytes": "dfe0",
+    "claim": "The DIMENSIONS helper reads the x87 status word (fnstsw ax) after comparing 0.0 with the first number"
+  },
+  {
+    "va": 5375787,
+    "bytes": "9e",
+    "claim": "The DIMENSIONS helper copies that compare's C0 and C3 into CF and ZF (sahf)"
+  },
+  {
+    "va": 5375788,
+    "bytes": "7602",
+    "claim": "The DIMENSIONS helper keeps its flag (jbe 0x00520730) when 0.0 is below or equal to the first number"
+  },
+  {
+    "va": 5375790,
+    "bytes": "31c9",
+    "claim": "The DIMENSIONS helper clears its flag in ECX when the first number is below 0.0"
+  },
+  {
+    "va": 5375792,
+    "bytes": "d945f0",
+    "claim": "The DIMENSIONS helper loads its first number from EBP - 0x10 (fld) for the lower bound of the first numbers"
+  },
+  {
+    "va": 5375795,
+    "bytes": "d86210",
+    "claim": "The DIMENSIONS helper subtracts the element's (EDX) + 0x10, its fourth number (fsub): the first number minus the fourth"
+  },
+  {
+    "va": 5375798,
+    "bytes": "d955f0",
+    "claim": "The DIMENSIONS helper stores the first number minus the fourth as float32 (fst) at EBP - 0x10, keeping it in ST0"
+  },
+  {
+    "va": 5375801,
+    "bytes": "d85dd8",
+    "claim": "The DIMENSIONS helper compares ST0 with the lower bound of the first numbers at EBP - 0x28 and pops it (fcomp)"
+  },
+  {
+    "va": 5375804,
+    "bytes": "dfe0",
+    "claim": "The DIMENSIONS helper reads the x87 status word (fnstsw ax) after comparing with the lower bound of the first numbers"
+  },
+  {
+    "va": 5375806,
+    "bytes": "9e",
+    "claim": "The DIMENSIONS helper copies that compare's C0 and C3 into CF and ZF (sahf)"
+  },
+  {
+    "va": 5375807,
+    "bytes": "7306",
+    "claim": "The DIMENSIONS helper skips the copy (jae 0x00520747) unless the first number minus the fourth is below the lower bound of the first numbers"
+  },
+  {
+    "va": 5375809,
+    "bytes": "8b45f0",
+    "claim": "The DIMENSIONS helper loads the float32 at EBP - 0x10 into EAX"
+  },
+  {
+    "va": 5375812,
+    "bytes": "8945d8",
+    "claim": "The DIMENSIONS helper copies it (EAX) to the lower bound of the first numbers at EBP - 0x28"
+  },
+  {
+    "va": 5375815,
+    "bytes": "d902",
+    "claim": "The DIMENSIONS helper loads the element's (EDX) + 0x00, its first number (fld) for the upper bound of the first numbers"
+  },
+  {
+    "va": 5375817,
+    "bytes": "d84210",
+    "claim": "The DIMENSIONS helper adds the element's (EDX) + 0x10, its fourth number (fadd): the first number plus the fourth"
+  },
+  {
+    "va": 5375820,
+    "bytes": "d955e0",
+    "claim": "The DIMENSIONS helper stores the first number plus the fourth as float32 (fst) at EBP - 0x20, keeping it in ST0"
+  },
+  {
+    "va": 5375823,
+    "bytes": "d85dd4",
+    "claim": "The DIMENSIONS helper compares ST0 with the upper bound of the first numbers at EBP - 0x2c and pops it (fcomp)"
+  },
+  {
+    "va": 5375826,
+    "bytes": "dfe0",
+    "claim": "The DIMENSIONS helper reads the x87 status word (fnstsw ax) after comparing with the upper bound of the first numbers"
+  },
+  {
+    "va": 5375828,
+    "bytes": "9e",
+    "claim": "The DIMENSIONS helper copies that compare's C0 and C3 into CF and ZF (sahf)"
+  },
+  {
+    "va": 5375829,
+    "bytes": "7606",
+    "claim": "The DIMENSIONS helper skips the copy (jbe 0x0052075d) unless the first number plus the fourth is above the upper bound of the first numbers"
+  },
+  {
+    "va": 5375831,
+    "bytes": "8b45e0",
+    "claim": "The DIMENSIONS helper loads the float32 at EBP - 0x20 into EAX"
+  },
+  {
+    "va": 5375834,
+    "bytes": "8945d4",
+    "claim": "The DIMENSIONS helper copies it (EAX) to the upper bound of the first numbers at EBP - 0x2c"
+  },
+  {
+    "va": 5375837,
+    "bytes": "d94204",
+    "claim": "The DIMENSIONS helper loads the element's (EDX) + 0x04, its second number (fld) for the lower bound of the second numbers"
+  },
+  {
+    "va": 5375840,
+    "bytes": "d86210",
+    "claim": "The DIMENSIONS helper subtracts the element's (EDX) + 0x10, its fourth number (fsub): the second number minus the fourth"
+  },
+  {
+    "va": 5375843,
+    "bytes": "d955e4",
+    "claim": "The DIMENSIONS helper stores the second number minus the fourth as float32 (fst) at EBP - 0x1c, keeping it in ST0"
+  },
+  {
+    "va": 5375846,
+    "bytes": "d85df8",
+    "claim": "The DIMENSIONS helper compares ST0 with the lower bound of the second numbers at EBP - 0x8 and pops it (fcomp)"
+  },
+  {
+    "va": 5375849,
+    "bytes": "dfe0",
+    "claim": "The DIMENSIONS helper reads the x87 status word (fnstsw ax) after comparing with the lower bound of the second numbers"
+  },
+  {
+    "va": 5375851,
+    "bytes": "9e",
+    "claim": "The DIMENSIONS helper copies that compare's C0 and C3 into CF and ZF (sahf)"
+  },
+  {
+    "va": 5375852,
+    "bytes": "7306",
+    "claim": "The DIMENSIONS helper skips the copy (jae 0x00520774) unless the second number minus the fourth is below the lower bound of the second numbers"
+  },
+  {
+    "va": 5375854,
+    "bytes": "8b45e4",
+    "claim": "The DIMENSIONS helper loads the float32 at EBP - 0x1c into EAX"
+  },
+  {
+    "va": 5375857,
+    "bytes": "8945f8",
+    "claim": "The DIMENSIONS helper copies it (EAX) to the lower bound of the second numbers at EBP - 0x8"
+  },
+  {
+    "va": 5375860,
+    "bytes": "d94204",
+    "claim": "The DIMENSIONS helper loads the element's (EDX) + 0x04, its second number (fld) for the upper bound of the second numbers"
+  },
+  {
+    "va": 5375863,
+    "bytes": "d84210",
+    "claim": "The DIMENSIONS helper adds the element's (EDX) + 0x10, its fourth number (fadd): the second number plus the fourth"
+  },
+  {
+    "va": 5375866,
+    "bytes": "d955e8",
+    "claim": "The DIMENSIONS helper stores the second number plus the fourth as float32 (fst) at EBP - 0x18, keeping it in ST0"
+  },
+  {
+    "va": 5375869,
+    "bytes": "d85dd0",
+    "claim": "The DIMENSIONS helper compares ST0 with the upper bound of the second numbers at EBP - 0x30 and pops it (fcomp)"
+  },
+  {
+    "va": 5375872,
+    "bytes": "dfe0",
+    "claim": "The DIMENSIONS helper reads the x87 status word (fnstsw ax) after comparing with the upper bound of the second numbers"
+  },
+  {
+    "va": 5375874,
+    "bytes": "9e",
+    "claim": "The DIMENSIONS helper copies that compare's C0 and C3 into CF and ZF (sahf)"
+  },
+  {
+    "va": 5375875,
+    "bytes": "7606",
+    "claim": "The DIMENSIONS helper skips the copy (jbe 0x0052078b) unless the second number plus the fourth is above the upper bound of the second numbers"
+  },
+  {
+    "va": 5375877,
+    "bytes": "8b45e8",
+    "claim": "The DIMENSIONS helper loads the float32 at EBP - 0x18 into EAX"
+  },
+  {
+    "va": 5375880,
+    "bytes": "8945d0",
+    "claim": "The DIMENSIONS helper copies it (EAX) to the upper bound of the second numbers at EBP - 0x30"
+  },
+  {
+    "va": 5375883,
+    "bytes": "d94208",
+    "claim": "The DIMENSIONS helper loads the element's (EDX) + 0x08, its third number (fld) for the lower bound of the third numbers"
+  },
+  {
+    "va": 5375886,
+    "bytes": "d86210",
+    "claim": "The DIMENSIONS helper subtracts the element's (EDX) + 0x10, its fourth number (fsub): the third number minus the fourth"
+  },
+  {
+    "va": 5375889,
+    "bytes": "d955ec",
+    "claim": "The DIMENSIONS helper stores the third number minus the fourth as float32 (fst) at EBP - 0x14, keeping it in ST0"
+  },
+  {
+    "va": 5375892,
+    "bytes": "d85dfc",
+    "claim": "The DIMENSIONS helper compares ST0 with the lower bound of the third numbers at EBP - 0x4 and pops it (fcomp)"
+  },
+  {
+    "va": 5375895,
+    "bytes": "dfe0",
+    "claim": "The DIMENSIONS helper reads the x87 status word (fnstsw ax) after comparing with the lower bound of the third numbers"
+  },
+  {
+    "va": 5375897,
+    "bytes": "9e",
+    "claim": "The DIMENSIONS helper copies that compare's C0 and C3 into CF and ZF (sahf)"
+  },
+  {
+    "va": 5375898,
+    "bytes": "7306",
+    "claim": "The DIMENSIONS helper skips the copy (jae 0x005207a2) unless the third number minus the fourth is below the lower bound of the third numbers"
+  },
+  {
+    "va": 5375900,
+    "bytes": "8b45ec",
+    "claim": "The DIMENSIONS helper loads the float32 at EBP - 0x14 into EAX"
+  },
+  {
+    "va": 5375903,
+    "bytes": "8945fc",
+    "claim": "The DIMENSIONS helper copies it (EAX) to the lower bound of the third numbers at EBP - 0x4"
+  },
+  {
+    "va": 5375906,
+    "bytes": "d94208",
+    "claim": "The DIMENSIONS helper loads the element's (EDX) + 0x08, its third number (fld) for the upper bound of the third numbers"
+  },
+  {
+    "va": 5375909,
+    "bytes": "d84210",
+    "claim": "The DIMENSIONS helper adds the element's (EDX) + 0x10, its fourth number (fadd): the third number plus the fourth"
+  },
+  {
+    "va": 5375912,
+    "bytes": "d955dc",
+    "claim": "The DIMENSIONS helper stores the third number plus the fourth as float32 (fst) at EBP - 0x24, keeping it in ST0"
+  },
+  {
+    "va": 5375915,
+    "bytes": "d85dc8",
+    "claim": "The DIMENSIONS helper compares ST0 with the upper bound of the third numbers at EBP - 0x38 and pops it (fcomp)"
+  },
+  {
+    "va": 5375918,
+    "bytes": "dfe0",
+    "claim": "The DIMENSIONS helper reads the x87 status word (fnstsw ax) after comparing with the upper bound of the third numbers"
+  },
+  {
+    "va": 5375920,
+    "bytes": "9e",
+    "claim": "The DIMENSIONS helper copies that compare's C0 and C3 into CF and ZF (sahf)"
+  },
+  {
+    "va": 5375921,
+    "bytes": "7606",
+    "claim": "The DIMENSIONS helper skips the copy (jbe 0x005207b9) unless the third number plus the fourth is above the upper bound of the third numbers"
+  },
+  {
+    "va": 5375923,
+    "bytes": "8b45dc",
+    "claim": "The DIMENSIONS helper loads the float32 at EBP - 0x24 into EAX"
+  },
+  {
+    "va": 5375926,
+    "bytes": "8945c8",
+    "claim": "The DIMENSIONS helper copies it (EAX) to the upper bound of the third numbers at EBP - 0x38"
+  },
+  {
+    "va": 5375929,
+    "bytes": "8b5214",
+    "claim": "The DIMENSIONS helper loads the element's (EDX) + 0x14, its next element, into EDX"
+  },
+  {
+    "va": 5375932,
+    "bytes": "85d2",
+    "claim": "The DIMENSIONS helper tests the next element"
+  },
+  {
+    "va": 5375934,
+    "bytes": "0f855bffffff",
+    "claim": "The DIMENSIONS helper repeats from 0x0052071f while there is a next element"
+  },
+  {
+    "va": 5375940,
+    "bytes": "85c9",
+    "claim": "The DIMENSIONS helper tests its flag in ECX after the walk"
+  },
+  {
+    "va": 5375942,
+    "bytes": "7408",
+    "claim": "The DIMENSIONS helper skips to 0x005207d0 when its flag is clear"
+  },
+  {
+    "va": 5375944,
+    "bytes": "d945d4",
+    "claim": "The DIMENSIONS helper loads the upper bound of the first numbers at EBP - 0x2c when its flag is set"
+  },
+  {
+    "va": 5375947,
+    "bytes": "d9e0",
+    "claim": "The DIMENSIONS helper negates it (fchs)"
+  },
+  {
+    "va": 5375949,
+    "bytes": "d95dd8",
+    "claim": "The DIMENSIONS helper stores the negated upper bound as the lower bound of the first numbers at EBP - 0x28 (fstp)"
+  },
+  {
+    "va": 5375952,
+    "bytes": "d945d4",
+    "claim": "The DIMENSIONS helper loads the upper bound of the first numbers at EBP - 0x2c (fld)"
+  },
+  {
+    "va": 5375955,
+    "bytes": "d945d0",
+    "claim": "The DIMENSIONS helper loads the upper bound of the second numbers at EBP - 0x30 (fld)"
+  },
+  {
+    "va": 5375958,
+    "bytes": "d945c8",
+    "claim": "The DIMENSIONS helper loads the upper bound of the third numbers at EBP - 0x38 (fld)"
+  },
+  {
     "va": 5375961,
     "bytes": "c7435800000000",
     "claim": "The DIMENSIONS helper stores 0 at record (EBX) + 0x58"
+  },
+  {
+    "va": 5375968,
+    "bytes": "d9ca",
+    "claim": "The DIMENSIONS helper swaps ST0 with ST2, bringing the upper bound of the first numbers to ST0 (fxch st(2))"
+  },
+  {
+    "va": 5375970,
+    "bytes": "d865d8",
+    "claim": "The DIMENSIONS helper subtracts the lower bound of the first numbers at EBP - 0x28 from it (fsub)"
+  },
+  {
+    "va": 5375973,
+    "bytes": "d9c9",
+    "claim": "The DIMENSIONS helper swaps ST0 with ST1, bringing the upper bound of the second numbers to ST0 (fxch st(1))"
+  },
+  {
+    "va": 5375975,
+    "bytes": "d865f8",
+    "claim": "The DIMENSIONS helper subtracts the lower bound of the second numbers at EBP - 8 from it (fsub)"
+  },
+  {
+    "va": 5375978,
+    "bytes": "d9ca",
+    "claim": "The DIMENSIONS helper swaps ST0 with ST2, bringing the upper bound of the third numbers to ST0 (fxch st(2))"
+  },
+  {
+    "va": 5375980,
+    "bytes": "d865fc",
+    "claim": "The DIMENSIONS helper subtracts the lower bound of the third numbers at EBP - 4 from it (fsub)"
+  },
+  {
+    "va": 5375983,
+    "bytes": "d9c9",
+    "claim": "The DIMENSIONS helper swaps ST0 with ST1, bringing the first numbers' upper minus lower bound to ST0 (fxch st(1))"
+  },
+  {
+    "va": 5375985,
+    "bytes": "d95dc4",
+    "claim": "The DIMENSIONS helper stores the first numbers' upper minus lower bound as float32 at EBP - 0x3c and pops it (fstp)"
+  },
+  {
+    "va": 5375988,
+    "bytes": "8b45c4",
+    "claim": "The DIMENSIONS helper loads that float32 from EBP - 0x3c into EAX"
+  },
+  {
+    "va": 5375991,
+    "bytes": "d9c9",
+    "claim": "The DIMENSIONS helper swaps ST0 with ST1, bringing the second numbers' upper minus lower bound to ST0 (fxch st(1))"
+  },
+  {
+    "va": 5375993,
+    "bytes": "d95df4",
+    "claim": "The DIMENSIONS helper stores the second numbers' upper minus lower bound as float32 at EBP - 0xc and pops it (fstp)"
   },
   {
     "va": 5375996,
@@ -3921,14 +5141,59 @@
     "claim": "The DIMENSIONS helper stores a value it computed (EAX) at record (EBX) + 0x4c"
   },
   {
+    "va": 5375999,
+    "bytes": "8b45f4",
+    "claim": "The DIMENSIONS helper loads that float32 from EBP - 0xc into EAX"
+  },
+  {
+    "va": 5376002,
+    "bytes": "d95dcc",
+    "claim": "The DIMENSIONS helper stores the third numbers' upper minus lower bound as float32 at EBP - 0x34 and pops it (fstp)"
+  },
+  {
     "va": 5376005,
     "bytes": "894350",
     "claim": "The DIMENSIONS helper stores a value it computed (EAX) at record (EBX) + 0x50"
   },
   {
+    "va": 5376008,
+    "bytes": "8b45cc",
+    "claim": "The DIMENSIONS helper loads that float32 from EBP - 0x34 into EAX"
+  },
+  {
     "va": 5376011,
     "bytes": "894354",
     "claim": "The DIMENSIONS helper stores a value it computed (EAX) at record (EBX) + 0x54"
+  },
+  {
+    "va": 5376014,
+    "bytes": "89ec",
+    "claim": "The DIMENSIONS helper releases its stack slots (ESP = EBP)"
+  },
+  {
+    "va": 5376016,
+    "bytes": "5d",
+    "claim": "The DIMENSIONS helper restores EBP"
+  },
+  {
+    "va": 5376017,
+    "bytes": "5a",
+    "claim": "The DIMENSIONS helper restores EDX"
+  },
+  {
+    "va": 5376018,
+    "bytes": "59",
+    "claim": "The DIMENSIONS helper restores ECX"
+  },
+  {
+    "va": 5376019,
+    "bytes": "5b",
+    "claim": "The DIMENSIONS helper restores EBX"
+  },
+  {
+    "va": 5376020,
+    "bytes": "c3",
+    "claim": "The DIMENSIONS helper returns here, its only return"
   },
   {
     "va": 5376052,
@@ -4738,7 +6003,7 @@
   {
     "va": 5378195,
     "bytes": "7f4d",
-    "claim": "CAR_BACK_TYRE_TYPE is selected when this jg, reached from the jge at 0x00521031, does not jump: the tag ID equals 0x3b"
+    "claim": "CAR_BACK_TYRE_TYPE is selected when this jg, reached from the jge at 0x00521031, does not jump: the tag ID equals 0x3b; above 0x3b it jumps to 0x005210e2"
   },
   {
     "va": 5378197,
@@ -4769,6 +6034,111 @@
     "va": 5378220,
     "bytes": "8986b8010000",
     "claim": "CAR_BACK_TYRE_TYPE stores the record the lookup returns (EAX) at car payload (ESI) + 0x1b8"
+  },
+  {
+    "va": 5378274,
+    "bytes": "83f83d",
+    "claim": "Car tag dispatch compares the tag ID in EAX with 0x3d (CAR_BODY_TYPE), reached through the jg at 0x00521093 when the tag ID is above 0x3b"
+  },
+  {
+    "va": 5378277,
+    "bytes": "0f8507faffff",
+    "claim": "CAR_BODY_TYPE is selected when this jne does not jump: the tag ID equals 0x3d; any other ID jumps to 0x00520af2"
+  },
+  {
+    "va": 5378283,
+    "bytes": "bb40000000",
+    "claim": "CAR_BODY_TYPE passes the name size EBX = 0x40 to the string reader"
+  },
+  {
+    "va": 5378288,
+    "bytes": "8d559c",
+    "claim": "CAR_BODY_TYPE passes the stack buffer at EBP - 0x64 in EDX to the string reader"
+  },
+  {
+    "va": 5378293,
+    "bytes": "e8c6d6f0ff",
+    "claim": "CAR_BODY_TYPE calls the string reader at 0x0042e7c0"
+  },
+  {
+    "va": 5378298,
+    "bytes": "8d459c",
+    "claim": "CAR_BODY_TYPE passes that buffer in EAX to the body lookup"
+  },
+  {
+    "va": 5378301,
+    "bytes": "e8aef1ffff",
+    "claim": "CAR_BODY_TYPE calls the body lookup at 0x005202b0"
+  },
+  {
+    "va": 5378306,
+    "bytes": "898694010000",
+    "claim": "CAR_BODY_TYPE stores the record the lookup returns (EAX) at car payload (ESI) + 0x194"
+  },
+  {
+    "va": 5378312,
+    "bytes": "85c0",
+    "claim": "CAR_BODY_TYPE tests the record the body lookup returned (EAX), after storing it"
+  },
+  {
+    "va": 5378314,
+    "bytes": "0f85b4f9ffff",
+    "claim": "CAR_BODY_TYPE jumps back to the head of the tag loop at 0x00520ac4 when the body lookup returned a record (EAX is not 0)"
+  },
+  {
+    "va": 5378320,
+    "bytes": "ba36010000",
+    "claim": "CAR_BODY_TYPE (body lookup returned 0) passes EDX = 0x136 to 0x0040a580"
+  },
+  {
+    "va": 5378325,
+    "bytes": "b894185800",
+    "claim": "CAR_BODY_TYPE (body lookup returned 0) passes the string at 0x00581894 in EAX to 0x0040a580"
+  },
+  {
+    "va": 5378330,
+    "bytes": "31db",
+    "claim": "CAR_BODY_TYPE (body lookup returned 0) passes EBX = 0 to 0x0040a580"
+  },
+  {
+    "va": 5378332,
+    "bytes": "e85f94eeff",
+    "claim": "CAR_BODY_TYPE (body lookup returned 0) calls 0x0040a580"
+  },
+  {
+    "va": 5378337,
+    "bytes": "8d459c",
+    "claim": "CAR_BODY_TYPE (body lookup returned 0) loads the address of the name buffer at EBP - 0x64 into EAX"
+  },
+  {
+    "va": 5378340,
+    "bytes": "50",
+    "claim": "CAR_BODY_TYPE (body lookup returned 0) pushes that buffer (EAX)"
+  },
+  {
+    "va": 5378341,
+    "bytes": "ba70195800",
+    "claim": "CAR_BODY_TYPE (body lookup returned 0) loads the string at 0x00581970 into EDX"
+  },
+  {
+    "va": 5378346,
+    "bytes": "52",
+    "claim": "CAR_BODY_TYPE (body lookup returned 0) pushes that string (EDX)"
+  },
+  {
+    "va": 5378347,
+    "bytes": "e81095eeff",
+    "claim": "CAR_BODY_TYPE (body lookup returned 0) calls 0x0040a640 with the buffer and the string pushed"
+  },
+  {
+    "va": 5378352,
+    "bytes": "83c408",
+    "claim": "CAR_BODY_TYPE (body lookup returned 0) removes the two pushed arguments (ESP + 8)"
+  },
+  {
+    "va": 5378355,
+    "bytes": "e98cf9ffff",
+    "claim": "CAR_BODY_TYPE (body lookup returned 0) jumps back to the head of the tag loop at 0x00520ac4"
   },
   {
     "va": 5384196,
@@ -6680,13 +8050,19 @@
   {
     "va": 5773460,
     "bytes": "5c6672335f64656d6f5c736f757263655c64617461626173655c64625f6361722e6300",
-    "claim": "Data: the string \"\\fr3_demo\\source\\database\\db_car.c\", which CAR_BRAKE_TYPE passes to 0x0040a580 when the brake lookup returns 0",
+    "claim": "Data: the string \"\\fr3_demo\\source\\database\\db_car.c\", which CAR_BRAKE_TYPE and CAR_BODY_TYPE pass to 0x0040a580 when their lookup returns 0",
     "kind": "data"
   },
   {
     "va": 5773652,
     "bytes": "43616e27742066696e64202573206272616b65206461746100",
     "claim": "Data: the string \"Can't find %s brake data\", which CAR_BRAKE_TYPE pushes for 0x0040a640 when the brake lookup returns 0",
+    "kind": "data"
+  },
+  {
+    "va": 5773680,
+    "bytes": "43616e27742066696e6420257320626f6479206461746100",
+    "claim": "Data: the string \"Can't find %s body data\", which CAR_BODY_TYPE pushes for 0x0040a640 when the body lookup returns 0",
     "kind": "data"
   },
   {

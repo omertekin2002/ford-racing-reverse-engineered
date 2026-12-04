@@ -10,7 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import record_compare
 import record_dossier
 from text_database import (BYTE_CHECKED, CAR_REFERENCE_STORES, DECLARED, REPO_ROOT, car_reference_targets, car_usage,
-                           check_car_usage, load_known_tags, parse_brakes, parse_cars, resolve_car_references)
+                           check_car_usage, load_known_tags, parse, parse_brakes, parse_cars,
+                           resolve_car_references)
 import tyre_dossier
 
 from test_record_compare import CompareTestCase
@@ -30,22 +31,26 @@ CARS = """:CAR_TYPE ALPHA
 :CAR_FRONT_TYRE_TYPE MID
 :CAR_BACK_TYRE_TYPE MID
 :CAR_BRAKE_TYPE ROAD
+:CAR_BODY_TYPE SEDAN
 :CAR_TYPE BETA
 :CAR_ENGINE_TYPE CHILD
 :CAR_GEARBOX_TYPE TRACK
 :CAR_FRONT_TYRE_TYPE CHILD
 :CAR_BACK_TYRE_TYPE MID
 :CAR_BRAKE_TYPE road
+:CAR_BODY_TYPE sedan
 :END
 """
 BRAKES = parse_brakes(b":TYPE ROAD\n:BRAKE_SPEED 5.0\n:BRAKE_RADIUS 0.24 0.24\n:BRAKE_MAX_FORCE 400.0 6000.0\n"
                       b":ADDITIONAL_BRAKING 11000.0\n:END\n", KNOWN_TAGS)
+# The body both cars name; no page shows it either.
+BODIES = parse(":TYPE SEDAN\n:END\n", KNOWN_TAGS)
 
 
 def references(bases=BASES, engines=None, gearboxes=None, tyres=None):
-    """The cars' references, resolved against the dossier tests' engines, gearboxes and tyres, and BRAKES."""
+    """The cars' references, resolved against the dossier tests' engines, gearboxes and tyres, BRAKES and BODIES."""
     targets = {"engines": (engines or engines_json())["records"], "gearboxes": (gearboxes or gearboxes_json())["records"],
-               "tyres": (tyres or tyres_json())["records"], "brakes": BRAKES}
+               "tyres": (tyres or tyres_json())["records"], "brakes": BRAKES, "bodies": BODIES}
     return resolve_car_references(parse_cars(CARS, KNOWN_TAGS), targets, bases)
 
 
@@ -72,7 +77,9 @@ class CarUsageTests(unittest.TestCase):
             "tyres": {"MID": [("ALPHA", "CAR_FRONT_TYRE_TYPE", BYTE_CHECKED), ("ALPHA", "CAR_BACK_TYRE_TYPE", BYTE_CHECKED),
                               ("BETA", "CAR_BACK_TYRE_TYPE", BYTE_CHECKED)],
                       "CHILD": [("BETA", "CAR_FRONT_TYRE_TYPE", BYTE_CHECKED)]},
-            "brakes": {"ROAD": [("ALPHA", "CAR_BRAKE_TYPE", BYTE_CHECKED), ("BETA", "CAR_BRAKE_TYPE", BYTE_CHECKED)]}})
+            "brakes": {"ROAD": [("ALPHA", "CAR_BRAKE_TYPE", BYTE_CHECKED), ("BETA", "CAR_BRAKE_TYPE", BYTE_CHECKED)]},
+            # BETA names its body in lower case, which resolves to SEDAN as the body lookup compares.
+            "bodies": {"SEDAN": [("ALPHA", "CAR_BODY_TYPE", BYTE_CHECKED), ("BETA", "CAR_BODY_TYPE", BYTE_CHECKED)]}})
 
     def test_index_agrees_with_the_forward_references(self):
         forward = references()

@@ -78,6 +78,12 @@ jobs:
           echo "FR3_TS_FONTS_ORACLE=$RUNNER_TEMP/rust-oracle-fonts.jsonl" >> "$GITHUB_ENV"
           npx --prefix engine tsx engine/scripts/rust-oracle-text.ts > "$RUNNER_TEMP/rust-oracle-text.jsonl"
           echo "FR3_TS_TEXT_ORACLE=$RUNNER_TEMP/rust-oracle-text.jsonl" >> "$GITHUB_ENV"
+          npx --prefix engine tsx engine/scripts/rust-oracle-ui.ts > "$RUNNER_TEMP/rust-oracle-ui.jsonl"
+          echo "FR3_TS_UI_ORACLE=$RUNNER_TEMP/rust-oracle-ui.jsonl" >> "$GITHUB_ENV"
+          npx --prefix engine tsx engine/scripts/rust-oracle-db.ts > "$RUNNER_TEMP/rust-oracle-db.jsonl"
+          echo "FR3_TS_DB_ORACLE=$RUNNER_TEMP/rust-oracle-db.jsonl" >> "$GITHUB_ENV"
+          npx --prefix engine tsx engine/scripts/rust-oracle-tracks.ts > "$RUNNER_TEMP/rust-oracle-tracks.jsonl"
+          echo "FR3_TS_TRACKS_ORACLE=$RUNNER_TEMP/rust-oracle-tracks.jsonl" >> "$GITHUB_ENV"
       - name: Check the generated Unicode tables match Node's
         working-directory: .
         run: npx --prefix engine tsx engine/scripts/gen-rust-text-tables.ts --check

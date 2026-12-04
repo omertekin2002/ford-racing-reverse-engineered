@@ -15,7 +15,7 @@ import {
   resolveEngineLayerRole, resolveGenEngineRole, resolveTrackDifficultyScales, stripDisplayNameMarkers, TickErrorGuard,
   menuDrawItems, RCRES_LAYOUT, trackGroupLabel, updateAiFlippedTimer, type AppMenuScene, type MenuSceneContext,
   type RaceHudSource, aiReferenceGap, drawItemAt, FordRacing3App, LAZY_UI_TEXTURE_RETRIES, playerDrivingInput,
-  TRACK_CYCLE_RECT,
+  TRACK_CYCLE_RECT, buildQuickRaceSetups, MODE_TEXT_KEYS,
 } from "../src/app.js";
 import { CODE_SET_UI_TEXTURES } from "../src/demoAssets.js";
 import {
@@ -2059,4 +2059,105 @@ test("CRED.UI scrolls past the last wrapped credits entry before resetting", dem
   }
   assert.ok(listTop >= 0);
   assert.equal(sawLastEntryVisible, true, "the final credits entry must scroll into the viewport before reset");
+});
+
+test("CMODE offers ELIMINATION with its icon and strings, and ROPT then fixes 5 opponents over 3 laps", demoOptions, async () => {
+  const { assets, ctx, cars, tracks } = await frontEnd();
+  const menu = new MenuController({
+    cars, tracks, trackId: assets.defaultTrackId, languages: assets.languages,
+    createScene: (state, view) => buildMenuScene(state, view, ctx),
+  });
+  press(menu, "anyKey");
+  press(menu, "down");
+  press(menu, "confirm");
+  assert.equal(menu.getView().state, "MODE_SELECT");
+  const icons = menu.screen!.getDrawItems().filter(item => /^BUTTON[1-4]$/.test(item.id));
+  assert.deepEqual(icons.map(item => [item.id, item.textureRef?.entryName]),
+    [["BUTTON1", "racing"], ["BUTTON2", "boost"], ["BUTTON3", "eliminat"]]);
+  assert.ok(MODE_ICON_TEXTURES.ELIMINATION.endsWith("MODEICON\\ELIMINAT.PSD"));
+  assert.ok(assets.getUiTextureSize(MODE_ICON_TEXTURES.ELIMINATION), "the ELIMINAT icon resolves in MODEICON/graphics.pcg");
+  press(menu, "right");
+  press(menu, "right");
+  const scene = buildMenuScene("MODE_SELECT", menu.getView(), ctx)!;
+  scene.screen.setFocus("BUTTON3");
+  scene.tick!(0, menu.getView());
+  const text = (id: string) => scene.screen.getDrawItems().find(item => item.id === id)?.text;
+  assert.equal(MODE_TEXT_KEYS.ELIMINATION.name, "TXT_GAME_MODE_ELIMINATION");
+  assert.equal(text("MODENAME"), "ELIMINATION");
+  assert.match(text("MODEDESC") ?? "", /EVERY LAP THE LAST TWO VEHICLES GET ELIMINATED/);
+  press(menu, "confirm");
+  assert.equal(menu.getView().raceOptions.mode, "ELIMINATION");
+  assert.equal(menu.getView().state, "CAR_SELECT");
+  press(menu, "confirm");
+  press(menu, "confirm");
+  assert.equal(menu.getView().state, "TRACK_SELECT");
+  press(menu, "confirm");
+  press(menu, "confirm");
+  assert.equal(menu.getView().state, "RACE_OPTIONS");
+  const ropt = menu.screen!;
+  const value = (id: string) => ropt.getDrawItems().find(item => item.id === id)?.text;
+  assert.deepEqual([value("LAPSNUMBER"), value("OPPSNUMBER")], ["3", "5"]);
+  // LAPS and OPPS show their fixed values but cannot be focused: focus starts on FIELD.
+  assert.equal(ropt.getFocusedId()?.toUpperCase(), "FIELD");
+  // Up from FIELD skips the fixed rows; nothing changes LAPS or OPPS.
+  press(menu, "up");
+  assert.ok(!["LAPS", "OPPS"].includes(ropt.getFocusedId()?.toUpperCase() ?? ""));
+  press(menu, "left");
+  assert.deepEqual([menu.getView().raceOptions.laps, menu.getView().raceOptions.opponents], [3, 5]);
+  for (let i = 0; i < 6 && ropt.getFocusedId()?.toUpperCase() !== "RACE"; i++) press(menu, "down");
+  assert.equal(ropt.getFocusedId()?.toUpperCase(), "RACE");
+  menu.drainCommands();
+  press(menu, "confirm");
+  const launch = menu.drainCommands().find(command => command.type === "LaunchRaceRequest");
+  assert.ok(launch && launch.type === "LaunchRaceRequest");
+  assert.deepEqual([launch.setup.mode, launch.setup.laps, launch.setup.opponents], ["ELIMINATION", 3, 5]);
+});
+
+test("Quick Race plays QRACE_4 as ELIMINATION on BAYAF and drops QRACE_6 (DUEL) instead of changing its mode", demoOptions, async () => {
+  const assets = await DemoAssets.load(await NodeVfs.open(demoRoot));
+  const ids = new Set(assets.installedCars.map(cfg => cfg.car.id));
+  const setups = buildQuickRaceSetups(assets.quickRaces, {
+    hasCar: id => ids.has(id),
+    installedTrackIds: new Set(assets.installedTracks.map(t => t.id.toLowerCase())),
+    defaultTrackId: assets.defaultTrackId,
+    fallbackCarId: assets.installedCars[0]!.car.id,
+  });
+  // fr3.exe's rotation (QRACE_5 -> 6 -> 4 -> 1 -> 2 -> 3) without DUEL.
+  assert.deepEqual(setups.map(s => [s.trackId.toUpperCase(), s.mode, s.laps]), [
+    ["ALASCF", "RACING", 2], ["BAYAF", "ELIMINATION", 3], ["JAPBF", "RACING", 2], ["FUKUOKA", "RACING", 2],
+    ["PACBF", "RACING_BOOST", 2],
+  ]);
+  const elimination = setups[1]!;
+  assert.equal(elimination.opponents, 5);
+  assert.equal(elimination.opponentIds?.length, 5);
+  assert.ok(!setups.some(s => s.trackId.toUpperCase() === "JAPAR"));
+  // Each preset keeps its own mode: nothing is turned into RACING_BOOST.
+  const presetModes = assets.quickRaces.filter(p => p.gameplayId !== "DUEL").map(p => p.gameplayId);
+  assert.deepEqual(setups.map(s => s.mode), presetModes);
+});
+
+test("RCRES marks a knocked-out player ELIMINATED! and eliminated rows ELIMINATED", demoOptions, async () => {
+  const { assets, ctx, cars, tracks } = await frontEnd();
+  const view = new MenuController({ cars, tracks, trackId: assets.defaultTrackId, languages: assets.languages }).getView();
+  const standings = buildRaceResultRows([
+    { carId: "C0", progress: 1.5, totalRaceTime: 80, bestLapTime: 40, finishTime: null },
+    { carId: "C1", progress: 1.4, totalRaceTime: 80, bestLapTime: 41, finishTime: null },
+    { carId: "C2", progress: 1.2, totalRaceTime: 80, bestLapTime: 42, finishTime: null },
+    { carId: "C3", progress: 1.1, totalRaceTime: 80, bestLapTime: 43, finishTime: null },
+    { carId: "C4", progress: 0.9, totalRaceTime: 40, bestLapTime: null, finishTime: null, eliminatedOnLap: 1 },
+    { carId: "C5", progress: 0.8, totalRaceTime: 40, bestLapTime: null, finishTime: null, eliminatedOnLap: 1 },
+  ], 3, id => `Car ${id}`);
+  const resultsView = { ...view, state: "RESULTS" as const, standings };
+  const scene = buildMenuScene("RESULTS", resultsView, {
+    ...ctx, resultsMode: () => "ELIMINATION", resultsPlayerIndex: () => 4,
+  })!;
+  settle(scene, resultsView);
+  assert.equal(drawn(scene, "BUTTON1")?.text, "ELIMINATED!");
+  assert.equal(drawn(scene, "MODETITLE")?.text, "ELIMINATION");
+  assert.equal(drawn(scene, "MODEICON")?.textureRef?.entryName, "eliminat");
+  scene.filterInput!({ ...idleInput, confirm: true });
+  settle(scene, resultsView);
+  const times = scene.screen.getDrawItems().filter(item => item.listRow?.listId === "LISTBOX2").map(item => item.text);
+  assert.deepEqual(times.slice(4), ["ELIMINATED", "ELIMINATED"]);
+  assert.ok(times.slice(0, 4).every(time => time !== "ELIMINATED"));
 });

@@ -493,7 +493,8 @@ registry ID reaches the default branch.
 ## New finding: car references
 
 The demo's `DATA/ASCII/CARS/CARDATA.DAT` holds 55 `:CAR_TYPE` records. Each
-names an engine, a gearbox, a front and back tyre and a brake. `parse_cars()` in
+names an engine, a gearbox, a front and back tyre, a brake and a body.
+`parse_cars()` in
 [the parser](../scripts/text_database.py) reads it with the same rules as the
 other databases, with these differences:
 
@@ -509,7 +510,7 @@ other databases, with these differences:
 the source SHA-256. Its `references` give, for each car and reference tag, the
 name as written and its line, the record it resolves to and the line that
 declares it, the lookup and record offset below, and the basis. The engine,
-gearbox, tyre and brake outputs are unchanged.
+gearbox, tyre, brake and body outputs are unchanged.
 
 [The car loader](../analysis/selected/load_car_database.asm) at `0x00520a60`
 opens `"cars\cardata"` (`0x00520a9c`, data at `0x00581884`). It creates its
@@ -538,30 +539,39 @@ The tag ID each path admits is derived from those bytes, not taken from a lead:
 | `CAR_GEARBOX_TYPE` | `0x44` | `cmp 0x44` (`0x00520f04`), `jge` taken (`0x00520f07`), `jg` not taken (`0x00520f56`) | `0x00520f58`–`0x00520f62` | `0x005234b0` (`0x00520f6a`) | `+0x1ac` | `0x00520f6f` |
 | `CAR_BACK_TYRE_TYPE` | `0x3b` | `cmp 0x3b` (`0x0052102e`), `jge` taken (`0x00521031`), `jg` not taken (`0x00521093`) | `0x00521095`–`0x0052109f` | `0x005240e0` (`0x005210a7`) | `+0x1b8` | `0x005210ac` |
 | `CAR_BRAKE_TYPE` | `0x3e` | `cmp 0x3e` (`0x00520ad7`), `jge` taken (`0x00520ada`), `jg` not taken (`0x00520e46`) | `0x00520e48`–`0x00520e52` | `0x00520a20` (`0x00520e5a`) | `+0x198` | `0x00520e5f` |
+| `CAR_BODY_TYPE` | `0x3d` | the same `cmp 0x3b` and `jge` as `CAR_BACK_TYRE_TYPE`, its `jg` taken (`0x00521093`: above `0x3b`), then `cmp 0x3d` (`0x005210e2`) and its `jne` not taken (`0x005210e5`) | `0x005210eb`–`0x005210f5` | `0x005202b0` (`0x005210fd`) | `+0x194` | `0x00521102` |
 
 `CAR_FRONT_TYRE_TYPE` has no compare of its own: its handler is the
 fall-through of the `jge` after `cmp eax, 0x44`, reached only from above
 `0x42`. The second call of `0x005240e0` belongs to `CAR_BACK_TYRE_TYPE` and
 stores `+0x1b8`, the record's last dword.
 
-Only `CAR_BRAKE_TYPE` tests what its lookup returned. After the store it runs
-`test eax, eax` (`0x00520e65`) and a `jne` back to the head of the tag loop at
-`0x00520ac4` (`0x00520e67`). When the lookup returned 0 it falls through to:
+For `CAR_BRAKE_TYPE` and `CAR_BODY_TYPE` the map also records what the
+handler does with what its lookup returned (`missing` in
+`CAR_REFERENCE_STORES`). After the store each runs `test eax, eax` and a `jne`
+back to the head of the tag loop at `0x00520ac4` (brake `0x00520e65` and
+`0x00520e67`, body `0x00521108` and `0x0052110a`). When the lookup returned 0
+it falls through to:
 
-- `mov edx, 0x127`, `mov eax, 0x00581894` and `xor ebx, ebx`, then
-  `call 0x0040a580` (`0x00520e6d`–`0x00520e79`). The data at `0x00581894` is
-  the string `"\fr3_demo\source\database\db_car.c"`.
+- `mov edx, <n>`, `mov eax, 0x00581894` and `xor ebx, ebx`, then
+  `call 0x0040a580` (brake `0x00520e6d`–`0x00520e79` with `0x127`, body
+  `0x00521110`–`0x0052111c` with `0x136`). The data at `0x00581894` is the
+  string `"\fr3_demo\source\database\db_car.c"`.
 - `lea eax, [ebp - 0x64]` (the buffer the name was read into) and `push eax`,
-  then `mov edx, 0x00581954` and `push edx`, then `call 0x0040a640`
-  (`0x00520e7e`–`0x00520e88`). The data at `0x00581954` is the string
-  `"Can't find %s brake data"`.
-- `add esp, 8` (`0x00520e8d`) and a `jmp` back to `0x00520ac4` (`0x00520e90`).
+  then `mov edx, <string>` and `push edx`, then `call 0x0040a640` (brake
+  `0x00520e7e`–`0x00520e88`, body `0x00521121`–`0x0052112b`). The brake's
+  string at `0x00581954` is `"Can't find %s brake data"`; the body's at
+  `0x00581970` is `"Can't find %s body data"`.
+- `add esp, 8` and a `jmp` back to `0x00520ac4` (brake `0x00520e8d` and
+  `0x00520e90`, body `0x00521130` and `0x00521133`).
 
 `missing_record_problems()` checks that each of these sites is byte-checked,
 follows the one before it and has a claim naming the tag, and that both strings
-are byte-checked data. Nothing more is claimed for this path: what `0x0040a580`
-and `0x0040a640` do, or what `0x127` means, is not established. The record
-pointer stays stored either way, as 0 when no brake matched.
+are byte-checked data read from `fr3.exe`. Nothing more is claimed for this
+path: what `0x0040a580` and `0x0040a640` do, or what `0x127` and `0x136` mean,
+is not established. The record pointer stays stored either way, as 0 when no
+record matched. The other handlers' instructions after their stores are not
+mapped here.
 
 The four lookups have the same shape:
 [`find_tyre_record.asm`](../analysis/selected/find_tyre_record.asm),
@@ -582,7 +592,28 @@ bytes (engine `0x00522c0a`–`0x00522c16`, gearbox `0x00523405`–`0x00523411`,
 tyre `0x005238dc`–`0x005238ec`, brake `0x005208c0`–`0x005208cc`). So the lookup
 finds a record by its name.
 
-All five links are therefore resolved by the loader on byte-checked evidence.
+The body lookup at `0x005202b0`
+([`find_body_record.asm`](../analysis/selected/find_body_record.asm)) walks the
+same list over the database at `0x005973b0`, which the body loader stores at
+`0x0051f962`, but it has its own shape (`BODY_LOOKUP_SHAPE`): it keeps the name
+in `EBX` and the payload in `ESI`, and it compares the name at payload `+1`
+(`lea eax, [ecx + 0x21]` at `0x005202c7`, node `+0x21`). The body loader reads
+the name into `0x14` bytes there: it advances `ECX` by `0x20` to the payload
+(`0x0051ff85`) and passes `lea edx, [ecx + 1]` to the string reader
+(`0x0051ff80`–`0x0051ff91`).
+
+Each `CAR_LOOKUPS` entry therefore carries its own shape and the payload offset
+of the name (`name_offset`): `LOOKUP_SHAPE` and 0 for the other four, and
+`BODY_LOOKUP_SHAPE` and 1 for bodies. `lookup_compared_offset()` decodes, from
+a shape's bytes, the offset the lookup compares (the `lea` of node `+ d` that
+reaches `EAX` before the compare call, so payload `+ d - 0x20`), and it must
+equal `name_offset`. The loader's name read must then pass payload
+`+ name_offset` to the string reader: `mov edx, r32` for `+0`, `lea edx,
+[r32 + n]` otherwise. A body entry checked against `LOOKUP_SHAPE`, or with any
+other name offset, is refused; so is an engine, gearbox, tyre or brake entry
+given the body's shape or offset.
+
+All six links are therefore resolved by the loader on byte-checked evidence.
 None is only declared by name. `resolve_car_references()` matches names the way
 the lookups do, equal once `A`–`Z` are lower-cased. On the demo every reference
 matches exactly. Which record comes first in a list is not established here,
@@ -603,16 +634,19 @@ fail the check.
   - that the call targets the lookup of the tag's database;
   - a dword store of `EAX` at `[esi + offset]`, inside the record and past the
     name;
-  - for `CAR_BRAKE_TYPE`, the null-result path above.
+  - for `CAR_BRAKE_TYPE` and `CAR_BODY_TYPE`, the null-result path above.
 
   Offsets must be distinct, and every byte-checked `[esi + n]` store in the
-  loader must be a mapped one. Each lookup's sites must match the shared shape,
-  its database must be the one its loader stores, and that loader must read
-  the name at the payload's start.
-- There are 55 cars, each with six `CAR_PERFORMANCE` entries. All five
+  loader must be a mapped one. Each lookup's sites must match its own shape,
+  the offset that shape compares must be its `name_offset`, its database must
+  be the one its loader stores, and that loader must read the name at payload
+  `+ name_offset`.
+- There are 55 cars, each with six `CAR_PERFORMANCE` entries. All six
   references resolve exactly, with no dangling or ambiguous name, to 52
-  engines, 14 gearboxes, 53 front tyres, 53 back tyres and all 12 brakes
-  (`CAR_REFERENCE_TARGETS`).
+  engines, 14 gearboxes, 53 front tyres, 53 back tyres, all 12 brakes and 55
+  of the 72 bodies (`CAR_REFERENCE_TARGETS`). Each car names a different
+  body; the other 17 bodies are only `INHERIT_TYPE` parents. These are checked
+  after the body database's own checks, since the bodies are a target.
 
 A unit test follows the compare tree in the committed `load_car_database.asm`
 without the demo. It checks that each reference ID reaches the handler its path
@@ -621,11 +655,13 @@ reader, its lookup and the error report. The handler must write the record only
 at its mapped offset, and no other registry ID may reach a reference handler.
 
 The C header has no car layout, and transcribing the rest of the `0x1bc` record
-is out of scope, so the five offsets are not added there. `CAR_PERFORMANCE`,
+is out of scope, so the six offsets are not added there. `CAR_PERFORMANCE`,
 `CAR_APPROXIMATE_TOP_SPEED` and the other car tags are parsed but not
 interpreted. No unit, physics or menu meaning is claimed for them, and their
-stores are not mapped. The [Cars page](#cars-page) shows each car's engine, gearbox and tyre references; the brake
-references are only in `cars.json` until a page shows brakes.
+stores are not mapped. The [Cars page](#cars-page) shows each car's engine, gearbox, tyre and brake references;
+the body references (`+0x194`, no unit or meaning claimed for the pointer) are only in `cars.json` until a page
+shows bodies. The pages are byte-identical with and without them: only `routines.html` gains the 22 new
+byte-checked sites (1,612 in all, 1,570 instructions and 42 data).
 
 ## New finding: brake stores
 
@@ -817,8 +853,9 @@ the three `DIMENSIONS` values are all zero apart from their sign bits
 [`0x005206f0`](../analysis/selected/derive_body_dimensions.asm) with the record
 (`0x0051ff54`). That routine walks the record's `+ 0x28` list (the one
 `COLLISION_SPHERE` builds) and rewrites `+ 0x4c`, `+ 0x50`, `+ 0x54` and `+ 0x58`.
-It writes nothing else in the record. What it computes is left to the next
-slice.
+It writes nothing else in the record. What it computes, and the values it gives
+the 15 demo bodies declared as `0, 0, 0`, are in
+[body derived dimensions](#new-finding-body-derived-dimensions).
 
 Three tags are dispatched to handlers that build list elements. The `MASS` and
 `COLLISION_SPHERE` elements are mapped in
@@ -877,7 +914,8 @@ earlier declaration under `overwritten`. It keeps an `OBJECT_3D_SHAPE` the recor
 already declared (`kept`) and copies the parent's otherwise. It leaves
 `GENERIC_BODY_FLAG` alone. Each field is declared, inherited along a named path,
 or not declared (zero-filled), with its source line. A `DIMENSIONS` whose source
-is all zeros carries `recomputed_by: 0x005206f0`. A `MODEL_CD_FACTOR` or
+is all zeros carries `recomputed_by: 0x005206f0` and the values that routine
+stored ([body derived dimensions](#new-finding-body-derived-dimensions)). A `MODEL_CD_FACTOR` or
 `MODEL_DOWNFORCE_FACTOR` declared above 0.0 before `:INHERIT_TYPE` is listed
 under `warnings`. `body_fields_by_recursion()` derives the same fields parent
 first, and the two must agree. `unresolved` is empty. The `AEROFOIL` list, which
@@ -1104,8 +1142,8 @@ value, unit or meaning is claimed for them:
   again (`0x0051fe11`) after an `fmul` by the value just stored. The handler
   computes it on the x87 stack from the four positions, two results of
   `0x0042b830` and the float32 at `0x00581714` (`0x3f000000`, 0.5; used at
-  `0x0051fdc1` and `0x0051fe00`). That arithmetic is not mapped instruction by
-  instruction.
+  `0x0051fdc1` and `0x0051fe00`). That arithmetic is mapped instruction by
+  instruction [below](#what-the-derived-offsets-hold).
 - The handler also calls `0x0042b690`
   ([`normalize_vector3.asm`](../analysis/selected/normalize_vector3.asm)) twice
   and `0x0042b830`
@@ -1170,11 +1208,14 @@ goes to the head, a copied list runs in the reverse of the parent's.
   `listed: false`) and each number with its line, its position (1–4), its index
   in the line, its token as written and its value. Each 0 is listed, and each
   `movsd` copy with the offset it copies (`copy_of`) and that value. Each derived
-  offset is listed with its write sites, its routine and
-  `status: "not computed in this slice"`, except `+0x14`, which is `stored: 0`.
+  offset is listed with its write sites, its routine and the float32 the
+  handler's arithmetic stores there
+  ([below](#what-the-derived-offsets-hold)), except `+0x14`, which is
+  `stored: 0`.
 - `file_order` and `loader_order`: the blocks' lines, and the whole list from
-  the head, each entry with its source record and block line and the `path` of
-  records it was copied along.
+  the head, each entry with its source record and block line, the `path` of
+  records it was copied along and its source block's `derived` offsets (the
+  copy takes all 30 dwords, so a copied element holds what its source holds).
 - `provenance`: `own`, `copied`, `both` or `none`.
 - `inherit_type`, for an inheriting body: its line, its parent, which of its own
   blocks come before and after it, and what the copy did (`copied`, and
@@ -1220,8 +1261,230 @@ element to be mapped. The new exports (`allocate_memory.asm`,
 `normalize_vector3.asm`, `vector3_length.asm`, `cross_product3.asm`) and sites
 add 251 byte-checked sites (1,337 in all).
 
+### What the derived offsets hold
+
+`BODY_AEROFOIL_ARITHMETIC` in [the parser](../scripts/text_database.py) maps
+every instruction from `0x0051fcd5` to `0x0051fe11` in
+[the body loader](../analysis/selected/load_body_database.asm) and every
+instruction of the three helpers it calls there: 103 handler steps besides the
+four `:POSITION` and link sites `BODY_AEROFOIL_ELEMENT` already maps
+(`0x0051fcd8`, `0x0051fcdb`, `0x0051fce1`, `0x0051fe0e`), 30 in
+[`normalize_vector3.asm`](../analysis/selected/normalize_vector3.asm), 17 in
+[`vector3_length.asm`](../analysis/selected/vector3_length.asm) and 20 in
+[`cross_product3.asm`](../analysis/selected/cross_product3.asm). Each step
+names its operands: an element field, a stack slot at `EBP - 0x30` to
+`EBP - 0x7c`, the float32 0.5, a register or an x87 register. `pN` below is the
+N-th `:POSITION` line, at `+0x38`, `+0x48`, `+0x58` and `+0x68`. Every
+subtraction, product and sum stored by an `fstp` to a float32 slot is rounded to
+float32 there; the rest stay on the x87 stack.
+
+- `u = p2 - p1` and `v = p4 - p1`, each component stored as a float32
+  (`0x0051fcd5`–`0x0051fd25`). `normalize` (`0x0042b690`, called at
+  `0x0051fd08` and `0x0051fd3a`) multiplies each of the first three components
+  by `1 / sqrt(x*x + y*y + z*z)` (`fsqrt`, `fld1`, `fdivrp`) and stores it back
+  as a float32.
+- `cross product` (`0x0042b950`, called at `0x0051fd45` with `EAX` = element
+  `+0x08`, `EDX` = normalized `u`, `EBX` = normalized `v`) stores
+  `u.y*v.z - v.y*u.z` at `+0x08`, `u.z*v.x - v.z*u.x` at `+0x0c`,
+  `u.x*v.y - v.x*u.y` at `+0x10` and 0 at `+0x14`.
+- `p4 - p1` is formed again with its first component replaced by 0 (`ESI` = 0);
+  `length` (`0x0042b830`, called at `0x0051fd76`) returns
+  `sqrt(x*x + y*y + z*z)` in `ST0`, kept as a float32 at `EBP - 0x40`. The same
+  for `p3 - p2` (`0x0051fdaa`) is kept at `EBP - 0x50`.
+- `(|p2.x - p1.x| + |p3.x - p4.x|) * 0.5` and
+  `0.5 * (|p2.y - p1.y| + |p3.y - p4.y|)` are kept as float32 at `EBP - 0x38` and
+  `EBP - 0x30`.
+- `sqrt` of the sum of their squares is stored at `+0x04` (`0x0051fe08`). Then
+  the sum of the two lengths, times 0.5, is multiplied by that stored float32
+  and the product is stored at `+0x04` again (`0x0051fe11`).
+
+`body_aerofoil_arithmetic_problems()` requires the committed handler range and
+helper exports to be exactly the program the map renders, every step and no
+other instruction, each step byte-checked with its full length in
+[`field-evidence.json`](../analysis/selected/field-evidence.json). Separately
+from that rendering, it runs the committed instructions on names
+(`run_body_aerofoil_arithmetic()`). The run follows the x87 stack, the
+registers and every memory access. It refuses element writes outside the
+mapped sites, a stack slot the map does not name, a slot read before it is
+written, a read of any other memory and an unbalanced x87 stack. Each derived
+offset must get the expression `body_aerofoil_formulas()` writes for it from the
+planning read. The tests refuse a changed element offset, a swapped `fsub`
+operand order (in the handler and in a helper), a dropped `fabs`, a changed
+stack slot and an extra store. The new sites are 144 (89 in the handler, 24 in
+`normalize`, 16 in `length` and 15 in `cross product`), which makes 1,590
+byte-checked sites in all.
+
+The same committed instructions run on numbers in exact rational arithmetic
+(`X87Arithmetic`, `run_body_aerofoil()`): the written decimals of each
+`:POSITION` line are rounded to float32 as the float reader stores them; every
+`fadd`, `fsub`, `fmul`, `fdivrp` and `fsqrt` result is rounded to nearest-even
+at an x87 precision control, 24, 53 or 64 bits, with the x87's exponent range;
+and every `fstp` to a float32 rounds again. `derive_body_aerofoil()` computes
+the same offsets from the formulas above without the instructions, and the two
+agree bit for bit on every demo block and on 1,000 seeded random blocks in the
+tests (with subnormal-adjacent, large-exponent and near-tie numbers), at all
+three precisions. `check_body_aerofoil_derived()` requires `bodies.json`'s
+values to be what the run gives for all 12 own blocks and the 100 copied
+elements.
+
+Which precision control the game sets is not established, so `bodies.json`
+gives one `value` and `bits` with `same_at_precisions` when the float32 stored is
+the same at all three, and `by_precision` otherwise. On the demo, 7 of the 12
+blocks get a different last bit at 24 bits than at 53 and 64 in at least one
+offset; 53 and 64 bits agree on every demo block, and in 6,000 seeded random
+blocks, which is not a proof that they always agree. When the arithmetic would
+raise an x87 exception other than precision before a store (denormal operand,
+zero divide, invalid operation, overflow or underflow), whether it traps depends
+on the exception masks the game sets, which are not established either. That
+store and every later one get `status: "not established"` with the exceptions
+raised at each precision. No demo block raises one.
+
+The demo's own blocks (each word index is from the table above; `24`, `53/64`
+where the precisions differ):
+
+| Body | Line | Word | `+0x04` | `+0x08` | `+0x0c` | `+0x10` |
+|---|---|---|---|---|---|---|
+| `DEFAULT` | 512 | 1 | `0x400053c7` | `0x80000000` | `0x3f7b42f9`, `0x3f7b42f8` | `0x3e441b4c`, `0x3e441b4b` |
+| `DEFAULT` | 519 | 8 | `0x3fdd3e76`, `0x3fdd3e77` | `0x80000000` | `0x3f7d43c0` | `0x3e154af7`, `0x3e154af6` |
+| `LIGHTNING_SVT` | 1883 | 1 | `0x3fd89842` | `0x80000000` | `0x3f79523a` | `0x3e686086` |
+| `LIGHTNING_SVT` | 1890 | 8 | `0x3fe8a5a0`, `0x3fe8a59e` | `0x80000000` | `0x3f7d8708`, `0x3f7d8709` | `0x3e0df9b2` |
+| `LIGHTNING_SVT_2004` | 1958 | 1 | `0x3fd89842` | `0x80000000` | `0x3f79523a` | `0x3e686086` |
+| `LIGHTNING_SVT_2004` | 1965 | 8 | `0x3fe8a5a0`, `0x3fe8a59e` | `0x80000000` | `0x3f7d8708`, `0x3f7d8709` | `0x3e0df9b2` |
+| `EX` | 2223 | 1 | `0x3fd89842` | `0x80000000` | `0x3f79523a` | `0x3e686086` |
+| `EX` | 2230 | 8 | `0x3fd1da92` | `0x80000000` | `0x3f7cf533` | `0x3e1d655e` |
+| `FORD_GT` | 3062 | 1 | `0x4026e43f` | `0x80000000` | `0x3f7f3ef7`, `0x3f7f3ef6` | `0x3d9d130d` |
+| `FORD_GT` | 3069 | 8 | `0x402ff3c8` | `0x80000000` | `0x3f7d46a3`, `0x3f7d46a4` | `0x3e14fc60`, `0x3e14fc61` |
+| `GT70` | 3133 | 1 | `0x40266667` | `0x80000000` | `0x3f800000` | `0x00000000` |
+| `GT70` | 3140 | 8 | `0x402ff3c8` | `0x80000000` | `0x3f7d46a3`, `0x3f7d46a4` | `0x3e14fc60`, `0x3e14fc61` |
+
+`+0x14` is 0 in every element. `+0x08` is -0.0 in every demo element.
+
 No unit, physics or gameplay meaning is claimed for any number, for the word
 index or for the derived offsets.
+
+## New finding: body derived dimensions
+
+When a body's `DIMENSIONS` values are all zero, the handler calls
+[`0x005206f0`](../analysis/selected/derive_body_dimensions.asm) with the record
+([body stores](#new-finding-body-stores)). Every one of its 115 instructions,
+`0x005206f0`–`0x00520814`, is now mapped (`BODY_DIMENSIONS_HELPER`) and
+byte-checked. It makes no call and reads nothing but the record's `+ 0x28` list
+head and, for each element, the `Fr3BodyCollisionSphere` fields `first`
+(`+0x00`), `second` (`+0x04`), `third` (`+0x08`), `fourth` (`+0x10`) and
+`next_address` (`+0x14`). It writes only its own stack slots and the record's
+`+0x4c`, `+0x50`, `+0x54` and `+0x58`. What it computes:
+
+- **Start.** Six float32 stack slots, a lower and an upper bound for each of
+  the first, second and third numbers, are set to 0 (`xor edx, edx` at
+  `0x005206fb`, stores `0x005206fd`–`0x0052070c`). A flag in `ECX` is set to 1
+  (`0x00520712`). An empty list skips the walk (`je` at `0x00520719`).
+- **Flag.** For each element, the first number is loaded into `EAX`, kept at
+  `EBP - 0x10` (`0x0052071f`, `0x00520721`) and compared with 0.0 (`fldz`,
+  `fcomp`, `fnstsw ax`, `sahf`, `0x00520724`–`0x0052072b`). `jbe` at
+  `0x0052072c` keeps the flag when 0.0 is below or equal to the number;
+  otherwise `xor ecx, ecx` at `0x0052072e` clears it. So a first number below
+  0 clears it, and 0 or `-0.0` does not.
+- **Bounds.** For each of the first, second and third numbers, the routine
+  loads the number (the first from `EBP - 0x10`) and subtracts the element's
+  fourth number for the lower bound (`fsub`) or adds it for the upper bound
+  (`fadd`). It stores the result as float32 in a scratch slot (`fst`, which
+  leaves the unrounded value in `ST0`), compares `ST0` with the bound slot and
+  pops it (`fcomp`). `jae` skips the copy unless the value is below the lower
+  bound and `jbe` skips it unless the value is above the upper bound. The copy
+  moves the scratch slot's float32 to the bound slot through `EAX`. The six
+  blocks run `0x00520730`–`0x005207b6`. Then the walk follows `+0x14`
+  (`0x005207b9`) and repeats from `0x0052071f` while it is not 0 (`jne` at
+  `0x005207be`).
+- **Mirror.** If the flag is still set (`test ecx, ecx` and `je` at
+  `0x005207c4`, `0x005207c6`), the first lower bound becomes the negated first
+  upper bound (`fld`, `fchs`, `fstp`, `0x005207c8`–`0x005207cd`).
+- **Results.** It loads the three upper bounds (`0x005207d0`–`0x005207d6`) and
+  stores 0 at `+0x58` (`0x005207d9`). Through `fxch st(2)`, `fsub`,
+  `fxch st(1)`, `fsub`, `fxch st(2)`, `fsub`, `fxch st(1)`
+  (`0x005207e0`–`0x005207ef`), each upper bound has its own lower bound
+  subtracted. Each difference is stored as float32 with `fstp` to a stack slot,
+  reloaded into `EAX` and stored. The first value goes to `+0x4c`
+  (`0x005207fc`), the second to `+0x50` (`0x00520805`) and the third to `+0x54`
+  (`0x0052080b`).
+
+`body_dimensions_program()` renders each mapped site as the instruction text
+capstone gives it, from the map's slots, branch targets and the element offsets
+in `BODY_LIST_ELEMENTS`. `body_dimensions_helper_problems()` walks every
+instruction reachable from the entry, following both sides of each branch. Each
+must be a mapped site with exactly the rendered text. Every mapped site must be
+reached and byte-checked with as many bytes as its instruction. No other site in
+the span may be byte-checked. Independently of the rendering, the check refuses
+any call, any write through a register other than the four mapped stores through
+`EBX`, any element offset the map does not read, any `[eax]` access but the
+list head, and any stack slot the map does not name. It also evaluates the
+`fxch`/`fsub`/`fstp` sequence by name and requires `+0x4c`, `+0x50` and `+0x54`
+to receive the first, second and third numbers' upper minus lower bound. A
+mutated copy of the export (a changed offset, a swapped `jae`/`jbe`, an extra
+store, a call) is refused in the tests.
+
+`parse_bodies()` computes the values when it reads an all-zero `DIMENSIONS`
+line. It runs `derive_body_dimensions()` on the record's `COLLISION_SPHERE`
+lines above that line, in loader order, which is file order. Each number is the
+float32 the loader stored. The declaration keeps its zeros and gains
+`recomputed_by: 0x005206f0`, `derived` (the three float32 values),
+`derived_bits`, `derived_58` (0), `derived_flag` and `derived_from` (the lines
+walked). `effective_fields` carries the same keys for an inheriting body whose
+`DIMENSIONS` comes from such a declaration, since the copy moves the dwords
+the routine stored. A body that derives and then inherits gets the parent's
+values, and `overwritten` lists its declaration. A zero `DIMENSIONS` after
+`INHERIT_TYPE` walks the body's own list, which the copy does not write. In the
+demo the 15 bodies with a zero declaration are exactly the ones in the table. None
+of them inherits, each declares all its `COLLISION_SPHERE` lines above
+`DIMENSIONS`, and no inheriting body's `DIMENSIONS` comes from one of them
+(`verify_text_databases()` checks all three). Every other body's `DIMENSIONS`
+entry is unchanged.
+
+| Body | `DIMENSIONS` line | `COLLISION_SPHERE` lines walked | Flag | `+0x4c` | `+0x50` | `+0x54` |
+| --- | --- | --- | --- | --- | --- | --- |
+| `CONE` | 42 | 3 (38–40) | 1 | 0.6 (`0x3f19999a`) | 1.5 (`0x3fc00000`) | 0.6 (`0x3f19999a`) |
+| `CUBE` | 71 | 4 (66–69) | 1 | 0.992 (`0x3f7df3b6`) | 0.992 (`0x3f7df3b6`) | 0.992 (`0x3f7df3b6`) |
+| `RECTANGLE_X` | 101 | 5 (95–99) | 1 | 0.992 (`0x3f7df3b6`) | 0.992 (`0x3f7df3b6`) | 1.992 (`0x3ffef9db`) |
+| `RECTANGLE_Y` | 133 | 6 (125–131) | 1 | 1.0600001 (`0x3f87ae15`) | 2.06 (`0x4003d70a`) | 0.46 (`0x3eeb851f`) |
+| `CYLINDER` | 162 | 4 (157–160) | 1 | 2 (`0x40000000`) | 2.5 (`0x40200000`) | 2 (`0x40000000`) |
+| `SPHERE` | 190 | 1 (188) | 1 | 2 (`0x40000000`) | 2 (`0x40000000`) | 2 (`0x40000000`) |
+| `TEST_TOWER_TOP` | 222 | 4 (214–220) | 1 | 5 (`0x40a00000`) | 6.75 (`0x40d80000`) | 5 (`0x40a00000`) |
+| `TEST_TOWER_LEG` | 257 | 10 (246–255) | 1 | 1 (`0x3f800000`) | 12.4 (`0x41466666`) | 1 (`0x3f800000`) |
+| `TYRE_SINGLE` | 285 | 3 (281–283) | 1 | 0.69 (`0x3f30a3d7`) | 0.34 (`0x3eae147b`) | 0.69 (`0x3f30a3d7`) |
+| `TYRE_STACK` | 312 | 2 (309–310) | 1 | 0.7 (`0x3f333333`) | 1.4 (`0x3fb33333`) | 0.7 (`0x3f333333`) |
+| `VERTICAL_FENCE` | 341 | 3 (336–338) | 1 | 0.2 (`0x3e4ccccd`) | 1.1 (`0x3f8ccccd`) | 0.2 (`0x3e4ccccd`) |
+| `HORIZONTAL_FENCE` | 369 | 3 (365–367) | 1 | 0.15 (`0x3e19999a`) | 0.15 (`0x3e19999a`) | 1.81 (`0x3fe7ae14`) |
+| `FENCE_PANEL` | 403 | 7 (393–401) | 1 | 0.97999996 (`0x3f7ae147`) | 0.97999996 (`0x3f7ae147`) | 0.08 (`0x3da3d70a`) |
+| `SMALL_BOAT` | 461 | 4 (456–459) | 1 | 1.5 (`0x3fc00000`) | 1.5 (`0x3fc00000`) | 5.5 (`0x40b00000`) |
+| `BIG_BOAT` | 494 | 6 (485–492) | 0 | 6 (`0x40c00000`) | 3 (`0x40400000`) | 8 (`0x41000000`) |
+
+The flag stays set for 14 of the 15, whose first numbers are all 0 or above, so
+their first value is twice the largest first number plus fourth. `BIG_BOAT` has
+negative first numbers. Values are shown as the shortest decimal that reads back
+to the same float32.
+
+**Precision control.** The routine runs on the x87 stack, and the
+precision-control setting at load time is not established. Every `fadd`, `fsub`
+here combines two float32 values, and each result is either stored with `fst` or
+`fstp` (rounded to float32) or compared with a float32 slot. Rounded to 24, 53
+or 64 bits first, the comparison can come out differently only when the
+rounded value equals the slot, and then the float32 the copy would store is that
+slot's value. So the stored bounds and results are the same bit for bit under
+all three settings. A float32 sum that falls in the float32 subnormal range is
+exact. `run_body_dimensions_helper()` executes the committed export's own
+instructions in exact rational arithmetic, rounding every `fadd` and `fsub`
+result to 24, 53 or 64 bits. `check_body_dimensions()` runs it on every derived
+body's written decimals at all three settings and requires `derived_bits`. The
+tests do the same on synthetic lists and on random lists with wide exponents,
+subnormals and near-ties. They include a case where the compare differs by
+precision (`1.0 + 2**-30` equals the slot `1.0` only at 24 bits) and the stored
+value does not.
+
+The new sites take the helper from 6 to 115 byte-checked sites (1,446 in all).
+The bound and flag names are analyst labels for what the instructions compute.
+No unit, physics or gameplay meaning is claimed for the derived numbers or the
+flag. `BODYDATA.DAT`'s header comment says "Leaving DIMENSIONS as 0,0,0 means
+the system will automatically calculate the dimensions based on the collision
+spheres"; it is quoted here as data, not as evidence.
 
 ## New finding: tyre payload and tables
 
@@ -1400,7 +1663,7 @@ Engine inheritance is resolved the same way in
 instruction evidence only (see
 [The ASCII tag reader and INDIGO's line](#the-ascii-tag-reader-and-indigos-line)).
 
-The tyre sites among the [1,337 byte-checked sites](../analysis/selected/field-evidence.json)
+The tyre sites among the [1,446 byte-checked sites](../analysis/selected/field-evidence.json)
 and [the loader's disassembly](../analysis/selected/load_tyre_database.asm)
 preserve the concrete evidence for these new findings.
 
@@ -1482,13 +1745,13 @@ gearbox or tyre record?" answer still compares only the first three.
 
 The script refuses to write the page when `CARDATA.DAT` does not match
 `cars.json`'s SHA-256 or a written token, when `references` differ from what
-`resolve_car_references()` gives against the four target databases with the
-bases `car_reference_bases()` derives from the given evidence (so a dangling or
+`resolve_car_references()` gives against the five target databases
+(`bodies.json` too, whose records it checks by name only) with the bases `car_reference_bases()` derives from the given evidence (so a dangling or
 ambiguous name is refused, and so is a reference called byte-checked whose sites
 are not), and when two ids on the page coincide. For the demo's `CARDATA.DAT`,
 by the demo file manifest, it also requires 55 cars with six `CAR_PERFORMANCE`
 lines each and the distinct referenced records in `CAR_REFERENCE_TARGETS`: 52
-engines, 14 gearboxes, 53 front and 53 back tyres and 12 brakes. In the research
+engines, 14 gearboxes, 53 front and 53 back tyres, 12 brakes and 55 bodies. In the research
 directory, `build_research.py` parses `CARDATA.DAT` with the bases derived from the
 analysis directory it is given, and `verify_research()` checks that every
 record, site and `asm-load_car_database` fragment the page links exists.
@@ -1799,10 +2062,10 @@ span. The files that hold no routine entry (such as
 reader's `read_ascii_tag`, the car loader, tyre lookup and record link, the brake loader, copy and lookup, the body loader, copy, lookup, `DIMENSIONS` helper and the string copy, the ASCII enum reader and the jump to the name compare, and the allocator and three vector helpers `AEROFOIL` calls) get their own sections. The
 engine and gearbox lookups at `0x00522d70` and `0x005234b0` lie inside the copy exports, so their sites are
 listed under `fr3_copy_engine_record` and `fr3_copy_gearbox_record`. Any site in no span, or
-before every routine entry in its file, is listed apart: today the 41 data
+before every routine entry in its file, is listed apart: today the 42 data
 sites (`"kind": "data"`: the character table bytes, strings, the registry entry,
 a jump table, the `MASS` and `AEROFOIL` word tables and the `AEROFOIL` float
-constant). Each of the 1,337 sites is shown exactly once. The page says that every label is
+constant). Each of the 1,612 sites is shown exactly once. The page says that every label is
 analyst-assigned, not an original symbol, and that the pseudocode is Ghidra
 output with unresolved callees and inferred types. The script exits non-zero
 without writing the page when an input is missing or malformed, the routines or
@@ -2141,7 +2404,7 @@ holds game data and stays out of Git.
 [Verification results](../analysis/verification.json) cover the exact executable,
 all game files, all tags, all identified compressed resources, every PCG index,
 the selected instruction sites, table dimensions, export counts and C layout
-assertions. All 1,337 sites (1,296 instructions, 41 data) were byte-checked against the pinned
+assertions. All 1,612 sites (1,570 instructions, 42 data) were byte-checked against the pinned
 `fr3.exe` at `field_instruction_sites_verified_utc`, with the comparison
 `verify_findings.py` makes; the other results date from `verified_utc`. Nine parser tests additionally reject malformed synthetic
 resources, and eight helper tests cover virtual-address bounds and file identity checks.

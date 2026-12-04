@@ -330,7 +330,7 @@ class CommittedFilesTests(unittest.TestCase):
     def test_builds_from_the_committed_analysis_files(self):
         result = self.run_script("--output", str(self.output))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Wrote 25 routines, 50 disassembly files and 1337 byte-checked sites", result.stdout)
+        self.assertIn("Wrote 25 routines, 50 disassembly files and 1612 byte-checked sites", result.stdout)
         page = self.output.read_text(encoding="utf-8")
         committed = json.loads(routine_index.STATUS.read_text(encoding="utf-8"))
         self.assertEqual(page.count('<section class="routine"'), 25)
@@ -358,14 +358,15 @@ class CommittedFilesTests(unittest.TestCase):
         self.assertEqual(len([va for va in engine_copy if 0x00522D70 <= int(va, 16) < 0x00522DA7]), 13)
         # The car loader, the tyre lookup and the record link hold no routine entry and get their own sections.
         self.assertEqual([len(site_vas(found[f"asm-{name}"]))
-                          for name in ("load_car_database", "find_tyre_record", "link_database_record")], [73, 13, 7])
+                          for name in ("load_car_database", "find_tyre_record", "link_database_record")], [94, 13, 7])
         # So do the brake loader, its copy and its lookup.
         self.assertEqual([len(site_vas(found[f"asm-{name}"]))
                           for name in ("load_brake_database", "copy_brake_record", "find_brake_record")], [46, 36, 13])
-        # And the body loader, its copy, its lookup, the DIMENSIONS helper and the string copy OBJECT_3D_SHAPE uses.
+        # And the body loader, its copy, its lookup, the DIMENSIONS helper (every one of its 115 instructions) and the
+        # string copy OBJECT_3D_SHAPE uses.
         self.assertEqual([len(site_vas(found[f"asm-{name}"]))
                           for name in ("load_body_database", "copy_body_record", "find_body_record",
-                                       "derive_body_dimensions", "copy_string")], [313, 168, 13, 6, 10])
+                                       "derive_body_dimensions", "copy_string")], [402, 168, 13, 115, 10])
         # The readers whose callers keep the body record in EDX: their EDX save and restores; the float reader adds
         # its ECX save and restores and its type-0 path, which the MASS and COLLISION_SPHERE handlers rely on.
         self.assertEqual([len(site_vas(found[name])) for name in ("fr3_read_integer", "fr3_read_float")], [4, 16])
@@ -378,11 +379,10 @@ class CommittedFilesTests(unittest.TestCase):
             self.assertIn(f"asm-{name}", found)
         # The routines the AEROFOIL handler and the copy's list branch call (the allocator lookup's sites sit in
         # open_database_file.asm): the allocator's saves and restores, size, block, fill and returns; the normalize
-        # helper's ECX save and restore, its destination and three stores; the length helper's return; the cross
-        # product's four stores and return.
+        # helper's, length helper's and cross product's every instruction (BODY_AEROFOIL_ARITHMETIC).
         self.assertEqual([len(site_vas(found[f"asm-{name}"]))
                           for name in ("allocate_memory", "normalize_vector3", "vector3_length", "cross_product3")],
-                         [18, 6, 1, 5])
+                         [18, 30, 17, 20])
         # The ASCII tag path: the next-tag dispatcher is an annotated routine; the files around it hold no routine
         # entry and get their own sections. Its data sites (the character table, strings, the registry entry and
         # the reader-opening jump table) lie in no export span.
@@ -397,8 +397,9 @@ class CommittedFilesTests(unittest.TestCase):
         unplaced = page[page.index('id="unplaced-sites"'):]
         data = sorted(f"{site['va']:08x}" for site in sites if site.get("kind") == "data")
         self.assertEqual(site_vas(unplaced), data)
-        # 26, plus AEROFOIL's word table, its 13 strings past INVALID and the float constant 0.5.
-        self.assertEqual(len(data), 41)
+        # 26, plus AEROFOIL's word table, its 13 strings past INVALID, the float constant 0.5 and CAR_BODY_TYPE's
+        # "Can't find %s body data".
+        self.assertEqual(len(data), 42)
 
     def test_asm_files_names_exactly_the_committed_disassembly(self):
         committed = sorted(path.name for path in routine_index.SELECTED.glob("*.asm"))
