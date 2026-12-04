@@ -440,6 +440,19 @@ pub fn flag(row: &(impl Row + ?Sized), index: usize) -> Result<bool, Error> {
     Ok(value == 1.0)
 }
 
+/// A real number that may end in one `f` or `F`, as C writes floats (TypeScript's `suffixedReal`).
+pub fn suffixed_real(row: &(impl Row + ?Sized), index: usize) -> Result<f64, Error> {
+    let token = token(row, index);
+    let value = token.strip_suffix(['f', 'F']).unwrap_or(token);
+    real(
+        &TextRow {
+            line: row.line(),
+            tokens: vec![value.to_owned()],
+        },
+        0,
+    )
+}
+
 /// One real number (TypeScript's `scalar`).
 pub fn scalar(row: &(impl Row + ?Sized)) -> Result<f64, Error> {
     arity(row, 1)?;

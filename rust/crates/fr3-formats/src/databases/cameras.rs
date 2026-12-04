@@ -4,8 +4,8 @@
 use super::Error;
 use super::grammar::{
     Directives, Quad, Row, Schema, TextDirective, TextRow, Vec3, arity, boolean, count_value, fail, flag, flattened,
-    id, identifier, inline, integer, mark, quad, quoted, read_database_text, real, rows, scalar, tagged, token_arity,
-    vec3,
+    id, identifier, inline, integer, mark, quad, quoted, read_database_text, real, rows, scalar, suffixed_real, tagged,
+    token_arity, vec3,
 };
 use super::vehicles::numeric_row;
 
@@ -246,19 +246,6 @@ pub struct CameraOverride {
     pub fov: f64,
     /// The field of view as written, suffix included.
     pub source_token: String,
-}
-
-/// A real number that may end in one `f` or `F` (TypeScript's `suffixedReal`).
-fn suffixed_real(row: &(impl Row + ?Sized), index: usize) -> Result<f64, Error> {
-    let token = row.tokens().get(index).map_or("", String::as_str);
-    let value = token.strip_suffix(['f', 'F']).unwrap_or(token);
-    real(
-        &TextRow {
-            line: row.line(),
-            tokens: vec![value.to_owned()],
-        },
-        0,
-    )
 }
 
 /// Parses a camera override, like TypeScript's `parseCameraOverride`: one subtype row before the directives, then

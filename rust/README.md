@@ -4,10 +4,9 @@ This Cargo workspace is the start of a complete Rust rewrite of the Ford Racing 
 the TypeScript + WebGL2 engine in `engine/` and is ported from it bottom-up, one crate at a time:
 
 1. `fr3-vfs`: game file lookup and FR3 resource unpacking (done)
-2. `fr3-formats`: file format parsers (started: `textures.DXT` archives, XBX meshes, the `bininfo.BIN`/`3dobjdb.BIN`
+2. `fr3-formats`: file format parsers (done: `textures.DXT` archives, XBX meshes, the `bininfo.BIN`/`3dobjdb.BIN`
    scene files, `graphics.pcg` UI textures, the SPC sound banks with their MPC/VPC cue indexes, the bitmap fonts with
-   their text shaping, the TLATE translation tables, the `.UI` scripts and the text database grammar with the ten
-   vehicle databases, the track and camera databases and the race and career databases, see below)
+   their text shaping, the TLATE translation tables, the `.UI` scripts and every text database, see below)
 3. physics and simulation
 4. rendering
 5. the app and its web build
@@ -141,7 +140,7 @@ matched with JavaScript's `toUpperCase` and ids, paths and `none` with its `toLo
 and `text::to_lower_case` reproduce from Node's tables (multi-unit and astral mappings and the Final_Sigma context
 included), so `:ſize` is `:SIZE` and `ΑΣ` matches `ας` as in TypeScript.
 
-The `databases` module ports `engine/src/formats/databases.ts` up to its race and career parsers, the
+The `databases` module ports all of `engine/src/formats/databases.ts`, the
 `DATA/ASCII/**/*.DAT` text databases. `read_database_text` reads the grammar they share: lines split on `\r?\n` and
 trimmed, blank and `//` lines skipped, `:TAG`, `TAG:` and `BEGIN:EFFECT`/`END:EFFECT` lines starting directives with
 their inline tokens (quoted values kept whole, `//` ending a line), other lines becoming rows of the last directive, and
@@ -149,8 +148,8 @@ the raw `TRACK_TOOL_SCENE_NAME`/`TRACK_TOOL_CREATION_DATE` descriptions. It foll
 and `\s` are JavaScript's whitespace (U+FEFF and U+00A0 in, U+0085 out), while tags, identifiers and numbers are
 ASCII-only, as TypeScript's regular expressions have no `u` flag. The `grammar` submodule has the readers the parsers
 are built from (the `Directives` cursor, `real` and `integer` with `Number()`'s rounding and the safe-integer check,
-`fields` with its duplicate and missing-field errors, `records` with lowercased keys in `Map` order and `parent`),
-public for the later slices. The ten vehicle parsers (`parse_engine_database` ... `parse_overlay_database`) read
+`suffixed_real` for C-style `1.0f` values, `fields` with its duplicate and missing-field errors, `records` with
+lowercased keys in `Map` order and `parent`), public for supplemental readers. The ten vehicle parsers (`parse_engine_database` ... `parse_overlay_database`) read
 `CARDATA.DAT`, `BODYDATA.DAT`, `ENGDATA.DAT`, `GEARDATA.DAT`, `TYREDATA.DAT`, `BRAKDATA.DAT`, `CARSETUP.DAT`,
 `CTRLDATA.DAT`, `MATDATA.DAT` and `OVERDATA.DAT` into typed records with TypeScript's inheritance rules, including the
 colon-less engine tags, the 18-slot torque table with `peak_power_rpm` and `inverse_turbo_mass` (every `Math.fround`
@@ -176,7 +175,17 @@ requires the lap count), `WORLD.DAT` (`parse_world_ratings`, in `Map` order), `C
 cup's cars and rounds), the `REWARD/` objectives (`parse_reward_objectives`, with integer-or-identifier values and
 TypeScript's fix-up for the demo's one colon-less `TYPE CHALLENGE MACH1_SIXTY` row) and `UNLOCK/UNLOCK.DAT`
 (`parse_collection_unlocks`). Malformed input is an `Err` carrying TypeScript's exact message (`Line N: ...`,
-`Missing :TAG`, ...), never a panic. The sound, speech and track-extras databases are the next slice.
+`Missing :TAG`, ...), never a panic. The sound parsers read `ENGSND.DAT` (`parse_engine_sound_database`: each
+profile's bank and pitch, its `SOUND_INFO` samples with optional edit points and its `CROSSFADE_INFO` values),
+`VOLUMES.DAT` (`parse_volume_database`, each mode's levels in `Map` order), `SOUND/SND_TRKS.DAT` (`parse_sound_tracks`,
+a counted list), each track's `STATIC.DAT` (`parse_static_sounds`, 11 or 12 values, the twelfth as `extra`),
+`ANIMATED.DAT` or `ANIM.DAT` (`parse_animated_sounds`) and `REVERB.DAT` (`parse_reverb_sounds`), and `SPEECH.DAT`
+(`parse_speech_database`). The track extras read `TRK_PART.TPE` (`parse_track_particles`, `BEGIN:EFFECT` blocks), the
+`BONUS/` files (`parse_track_bonuses`, ending at `:END_SUB_SCRIPT` with no `:END`), the `CONES/` files
+(`parse_track_cones`, `TrackCone::Cone` and `TrackCone::Trigger` with `f`-suffixed positions), `TIME/TIME.DAT` and the
+`TUNING/` tables (`parse_track_group_values`, three `f`-suffixed values per car group, `:END` optional) and the
+`VIBRATE/` patterns (`parse_vibration_patterns`, where the next `BEGIN_VIBRATION` closes an unclosed one, as in the
+demo's PS2 `SKID`). With these, every parser `databases.ts` exports has a Rust port.
 
 ## Corpus tests
 
@@ -210,7 +219,11 @@ configs, `SURFACE.DAT` and each of the 4 camera files with the three camera pars
 for bit) and error message, plus 3,200 generated track, gate, config, surface and camera files by digest, and parses
 `GAMEDATA.DAT`, each of the 3 `DIFFMULT/` files with all three multiplier kinds, `RULES.DAT`, each of the 41 race
 definitions as a race and as a quick race, `COMP.DAT`, `WORLD.DAT`, the 2 reward files and `UNLOCK.DAT`, comparing
-every value and error message, plus 3,300 generated race and career files by digest. They need oracles written by the
+every value and error message, plus 3,300 generated race and career files by digest, and parses `ENGSND.DAT`,
+`VOLUMES.DAT`, `SND_TRKS.DAT`, the 46 `STATIC.DAT` and `REVERB.DAT` files, the 47 `ANIMATED.DAT`/`ANIM.DAT` files,
+`SPEECH.DAT`, `TRK_PART.TPE`, the 125 bonus files, the 82 cone files, the 12 `TIME/` and `TUNING/` tables (TypeScript
+rejects `TUNING/DRTIME.DAT`'s repeated `ENGAR`, and so must Rust) and the 3 vibration files, comparing every value and
+error message, plus 3,600 generated sound and track-extras files by digest. They need oracles written by the
 TypeScript engine, and skip themselves without them (outside CI):
 
 ```sh
@@ -227,12 +240,14 @@ npx --prefix engine tsx engine/scripts/rust-oracle-ui.ts > /tmp/rust-oracle-ui.j
 npx --prefix engine tsx engine/scripts/rust-oracle-db.ts > /tmp/rust-oracle-db.jsonl
 npx --prefix engine tsx engine/scripts/rust-oracle-tracks.ts > /tmp/rust-oracle-tracks.jsonl
 npx --prefix engine tsx engine/scripts/rust-oracle-race.ts > /tmp/rust-oracle-race.jsonl
+npx --prefix engine tsx engine/scripts/rust-oracle-sound.ts > /tmp/rust-oracle-sound.jsonl
 cd rust && FR3_TS_ORACLE=/tmp/rust-oracle.jsonl FR3_TS_DXT_ORACLE=/tmp/rust-oracle-dxt.jsonl \
   FR3_TS_XBX_ORACLE=/tmp/rust-oracle-xbx.jsonl FR3_TS_SCENE_ORACLE=/tmp/rust-oracle-scene.jsonl \
   FR3_TS_PCG_ORACLE=/tmp/rust-oracle-pcg.jsonl FR3_TS_SPC_ORACLE=/tmp/rust-oracle-spc.jsonl \
   FR3_TS_FONTS_ORACLE=/tmp/rust-oracle-fonts.jsonl FR3_TS_TEXT_ORACLE=/tmp/rust-oracle-text.jsonl \
   FR3_TS_UI_ORACLE=/tmp/rust-oracle-ui.jsonl FR3_TS_DB_ORACLE=/tmp/rust-oracle-db.jsonl \
   FR3_TS_TRACKS_ORACLE=/tmp/rust-oracle-tracks.jsonl FR3_TS_RACE_ORACLE=/tmp/rust-oracle-race.jsonl \
+  FR3_TS_SOUND_ORACLE=/tmp/rust-oracle-sound.jsonl \
   cargo test --workspace --release --locked -- --nocapture
 ```
 
