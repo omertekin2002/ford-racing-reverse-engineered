@@ -11,7 +11,9 @@
 //! `engine/scripts/rust-oracle-ui.ts` to the file named by `FR3_TS_UI_ORACLE`, and reads the ten vehicle databases,
 //! every car, every other `DATA/**/*.DAT` and `*.TXT` text database and fuzzed vehicle files like the TypeScript
 //! engine's database readers, as written by `engine/scripts/rust-oracle-db.ts` to the file named by
-//! `FR3_TS_DB_ORACLE`.
+//! `FR3_TS_DB_ORACLE`, and parses every racing line, `TRACKS.DAT`, every main gate file, every track config,
+//! `SURFACE.DAT`, the camera files and fuzzed ones like the TypeScript engine's track and camera parsers, as written by
+//! `engine/scripts/rust-oracle-tracks.ts` to the file named by `FR3_TS_TRACKS_ORACLE`.
 //! Each test is skipped without `game/` or its oracle, except under CI, where either one missing is a failure.
 
 use std::collections::{BTreeMap, HashMap};
@@ -20,12 +22,14 @@ use std::path::Path;
 
 use fr3_formats::databases::grammar::{FieldValue, Schema};
 use fr3_formats::databases::{
-    BodyRecord, BrakeRecord, CarRecord, CollisionSphere, ControlRecord, Database, DatabaseText, EngineRecord,
-    Error as DbError, GearboxRecord, MaterialRecord, OverlayRecord, Pair, PointMass, ResolvedCarConfig, SetupRecord,
-    TextRow, TyreRecord, VEHICLE_FILES, decode_database_text, load_vehicle_databases, parse_body_database,
-    parse_brake_database, parse_car_database, parse_control_database, parse_engine_database, parse_gearbox_database,
-    parse_material_database, parse_overlay_database, parse_setup_database, parse_tyre_database, read_database_text,
-    resolve_car_config,
+    BodyRecord, BrakeRecord, CameraDefinition, CarRecord, CollisionSphere, ControlRecord, Database, DatabaseText,
+    EngineRecord, Error as DbError, GearboxRecord, MaterialRecord, MountingSpecific, OverlayRecord, Pair, PointMass,
+    RacingLine, ResolvedCarConfig, SetupRecord, SurfaceRecord, TextRow, TrackConfig, TrackPath, TrackRecord,
+    TyreRecord, VEHICLE_FILES, ViewportConfiguration, decode_database_text, load_vehicle_databases,
+    parse_body_database, parse_brake_database, parse_camera_database, parse_camera_override, parse_camera_viewports,
+    parse_car_database, parse_control_database, parse_engine_database, parse_gearbox_database, parse_material_database,
+    parse_overlay_database, parse_racing_line, parse_setup_database, parse_surface_database, parse_track_config,
+    parse_track_database, parse_track_gates, parse_tyre_database, read_database_text, resolve_car_config,
 };
 use fr3_formats::dxt::{TextureArchive, TextureRecord, decode_texture_mip, parse_textures_dxt};
 use fr3_formats::fonts::{FontAtlas, ParsedFont, build_font_atlas, parse_fonts};
@@ -2328,4 +2332,304 @@ fn reads_every_text_database_like_the_typescript_engine() {
             "no fuzz case hit the {kind} error"
         );
     }
+}
+
+/// The racing lines: every `DATA/ASCII/TRACKS/` file and `DATA/ASCII/AI_DFLT.DAT`.
+const RACING_LINES: usize = 127;
+/// The `DATA/ASCII/GATE/MAIN/` files.
+const GATE_FILES: usize = 125;
+/// The `3DDATA/TRACKS/CONFIGS/*.cfg` files.
+const TRACK_CONFIGS: usize = 125;
+/// The `DATA/ASCII/CAMERAS/` files, each read with the three camera parsers.
+const CAMERA_FILES: usize = 4;
+/// The track oracle's generated files.
+const TRACK_FUZZ_CASES: usize = 3200;
+
+fn describe_path(path: Option<&TrackPath>) -> Value {
+    path.map_or(Value::Null, |path| {
+        json!([
+            f64_bits(path.length),
+            path.points.iter().map(|p| bits(p)).collect::<Value>()
+        ])
+    })
+}
+
+fn describe_racing_line(r: &RacingLine) -> Value {
+    let points: Vec<Value> = r
+        .points
+        .iter()
+        .map(|p| {
+            json!([
+                bits(&p.position),
+                bits(&p.lateral),
+                bits(&p.forward),
+                f64_bits(p.width),
+                f64_bits(p.offset),
+                f64_bits(p.curvature_radius)
+            ])
+        })
+        .collect();
+    json!([
+        f64_bits(r.version),
+        r.creation_date,
+        f64_bits(r.timestamp),
+        r.scene_name,
+        f64_bits(r.tolerance),
+        r.reverse,
+        f64_bits(r.length),
+        f64_bits(r.edge_modifier),
+        points,
+        describe_path(r.pit_lane.as_ref()),
+        describe_path(r.garage_line.as_ref()),
+        f64_bits(r.flying_lap_start_interpolant),
+        describe_fields(&r.metadata)
+    ])
+}
+
+fn describe_track(r: &TrackRecord) -> Value {
+    let difficulty: Vec<Value> = r.difficulty.iter().map(|values| bits(values)).collect();
+    json!([r.id, describe_fields(&r.fields), difficulty])
+}
+
+fn describe_track_config(c: &TrackConfig) -> Value {
+    json!([
+        [f64_bits(c.fog.density), bits(&c.fog.colour)],
+        f64_bits(c.car_headlight_strength),
+        f64_bits(c.track_wetness),
+        f64_bits(c.sun_flare_size),
+        c.heat_haze_strength.map(f64_bits),
+        c.snow_density.map(f64_bits)
+    ])
+}
+
+fn describe_surface(r: &SurfaceRecord) -> Value {
+    json!([r.id, describe_fields(&r.fields)])
+}
+
+fn describe_camera(c: &CameraDefinition) -> Value {
+    let specific = c.mounting.type_specific.as_ref().map(|specific| match specific {
+        MountingSpecific::Parameters(values) => json!(["parameters", bits(values)]),
+        MountingSpecific::SubjectBinding { binding, values } => json!(["subjectBinding", binding, bits(values)]),
+    });
+    let shake = c
+        .mounting
+        .shake
+        .as_ref()
+        .map(|shake| json!([shake.enabled, bits(&shake.values)]));
+    let scales: Vec<Value> = c
+        .subject_scales
+        .iter()
+        .map(|s| json!([s.subject_id, f64_bits(s.scale)]))
+        .collect();
+    json!([
+        c.subtype,
+        c.group,
+        c.label,
+        c.level,
+        describe_fields(&c.fields),
+        [c.mounting.offset.as_ref().map(|offset| bits(offset)), specific, shake],
+        scales
+    ])
+}
+
+fn describe_viewports(v: &ViewportConfiguration) -> Value {
+    let aspects: Vec<Value> = v
+        .aspects
+        .iter()
+        .map(|a| json!([a.aspect_ratio, bits(&a.single), [bits(&a.split[0]), bits(&a.split[1])]]))
+        .collect();
+    json!([v.viewport_type, aspects])
+}
+
+/// `[result]`, or `[message]`, with the error message if it failed.
+fn describe_result<T>(parsed: Result<T, DbError>, describe: impl FnOnce(T) -> Value) -> (Value, Result<(), String>) {
+    match parsed {
+        Ok(value) => (json!([describe(value)]), Ok(())),
+        Err(error) => (json!([error.to_string()]), Err(error.to_string())),
+    }
+}
+
+/// Parses a track or camera file with the oracle's parser `kind` and describes the result.
+fn parse_track_file(kind: &str, text: &str) -> (Value, Result<(), String>) {
+    fn entries<T>(db: &Database<T>, describe: fn(&T) -> Value) -> Value {
+        db.iter().map(|(key, record)| json!([key, describe(record)])).collect()
+    }
+    match kind {
+        "racingLine" => describe_result(parse_racing_line(text), |r| describe_racing_line(&r)),
+        "tracks" => describe_result(parse_track_database(text), |db| entries(&db, describe_track)),
+        "gates" => describe_result(parse_track_gates(text), |gates| {
+            gates.iter().map(describe_fields).collect()
+        }),
+        "config" => describe_result(parse_track_config(text), |c| describe_track_config(&c)),
+        "surface" => describe_result(parse_surface_database(text), |db| entries(&db, describe_surface)),
+        "cameras" => describe_result(parse_camera_database(text), |cameras| {
+            cameras.iter().map(describe_camera).collect()
+        }),
+        "viewports" => describe_result(parse_camera_viewports(text), |viewports| {
+            viewports.iter().map(describe_viewports).collect()
+        }),
+        "override" => describe_result(parse_camera_override(text), |o| {
+            json!([o.subtype, f64_bits(o.fov), o.source_token])
+        }),
+        other => panic!("unknown track oracle kind {other}"),
+    }
+}
+
+#[test]
+fn reads_every_track_and_camera_database_like_the_typescript_engine() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let game = root.join("game");
+    let oracle = std::env::var_os("FR3_TS_TRACKS_ORACLE").filter(|path| Path::new(path).is_file());
+    let (Some(oracle), true) = (oracle, game.is_dir()) else {
+        let reason = "needs game/ and FR3_TS_TRACKS_ORACLE pointing at engine/scripts/rust-oracle-tracks.ts output";
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "track database corpus test cannot run in CI: it {reason}"
+        );
+        eprintln!("skipping the track database corpus test: it {reason}");
+        return;
+    };
+
+    // Read as TypeScript's vfs.readText reads them.
+    let vfs = DirVfs::open(&game).unwrap();
+    let read_text = |path: &str| decode_database_text(&vfs.read_unpacked(path).unwrap());
+
+    let lines = std::io::BufReader::new(std::fs::File::open(oracle).unwrap())
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(&line.unwrap()).unwrap());
+    let mut mismatches = 0;
+    let mut texts: HashMap<String, String> = HashMap::new();
+    let mut corpus: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    // Per kind: files that parsed, files that failed, and records (points, tracks, gates, cameras, ...) compared.
+    let mut parsed_counts: BTreeMap<String, (usize, usize, usize)> = BTreeMap::new();
+    let mut fuzz_lines = Vec::new();
+    for line in lines {
+        if line.get("fuzz").is_some() {
+            fuzz_lines.push(line);
+            continue;
+        }
+        let (Some(kind), Some(path)) = (line["kind"].as_str(), line["path"].as_str()) else {
+            panic!("unexpected oracle line {}", clip(&line));
+        };
+        let text = texts.entry(path.to_owned()).or_insert_with(|| read_text(path));
+        let (actual, outcome) = parse_track_file(kind, text);
+        let counts = parsed_counts.entry(kind.to_owned()).or_default();
+        match outcome {
+            Ok(()) => {
+                counts.0 += 1;
+                let result = &actual[0];
+                counts.2 += match kind {
+                    "racingLine" => result[8].as_array().unwrap().len(),
+                    "config" | "override" => 1,
+                    _ => result.as_array().unwrap().len(),
+                };
+            }
+            Err(_) => counts.1 += 1,
+        }
+        if actual != line["parsed"] {
+            mismatches += 1;
+            if mismatches <= 5 {
+                eprintln!(
+                    "{kind} {path} mismatch:\n  typescript: {}\n  rust:       {}",
+                    clip(&line["parsed"]),
+                    clip(&actual)
+                );
+            }
+        }
+        corpus.entry(kind.to_owned()).or_default().push(path.to_owned());
+    }
+
+    // The oracle covered exactly the files DirVfs finds.
+    let listed = |prefix: &str| {
+        let mut files = vfs.list(prefix);
+        files.sort();
+        files
+    };
+    let mut racing_lines = listed("data/ascii/tracks/");
+    racing_lines.push(normalize_game_path("DATA/ASCII/AI_DFLT.DAT"));
+    let cameras = listed("data/ascii/cameras/");
+    let expected: BTreeMap<String, Vec<String>> = [
+        ("racingLine", racing_lines),
+        ("tracks", vec![normalize_game_path("DATA/ASCII/TRACKS.DAT")]),
+        ("gates", listed("data/ascii/gate/main/")),
+        ("config", listed("3ddata/tracks/configs/")),
+        ("surface", vec![normalize_game_path("DATA/ASCII/SURFACE.DAT")]),
+        ("cameras", cameras.clone()),
+        ("viewports", cameras.clone()),
+        ("override", cameras),
+    ]
+    .into_iter()
+    .map(|(kind, files)| (kind.to_owned(), files))
+    .collect();
+    assert_eq!(corpus, expected, "the oracle and DirVfs list different files");
+
+    let mut fuzz_mismatches = 0;
+    let mut outcomes: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    for line in &fuzz_lines {
+        let (kind, path) = (line["kind"].as_str().unwrap(), line["path"].as_str().unwrap());
+        let base: Vec<&str> = texts[path].split('\n').collect();
+        let mut lines = Vec::new();
+        for segment in line["segments"].as_array().unwrap() {
+            match segment {
+                Value::String(line) => lines.push(line.as_str()),
+                range => {
+                    let (start, end) = (range[0].as_u64().unwrap() as usize, range[1].as_u64().unwrap() as usize);
+                    lines.extend_from_slice(&base[start..end]);
+                }
+            }
+        }
+        let (parsed, outcome) = parse_track_file(kind, &lines.join("\n"));
+        let counts = outcomes.entry(kind.to_owned()).or_default();
+        match outcome {
+            Ok(()) => counts.0 += 1,
+            Err(_) => counts.1 += 1,
+        }
+        if digest16(&parsed) != line["digest"] {
+            fuzz_mismatches += 1;
+            if fuzz_mismatches <= 5 {
+                eprintln!(
+                    "fuzz case {} ({kind} {path}) mismatch: rust {}",
+                    line["fuzz"],
+                    clip(&parsed)
+                );
+            }
+        }
+    }
+
+    let files: usize = corpus.values().map(Vec::len).sum();
+    let records: usize = parsed_counts.values().map(|counts| counts.2).sum();
+    println!(
+        "compared {files} track and camera files ({records} records; parsed, failed, records by parser \
+         {parsed_counts:?}): {mismatches} mismatches; {} fuzz cases (parsed, failed by parser {outcomes:?}): \
+         {fuzz_mismatches} mismatches",
+        fuzz_lines.len(),
+    );
+    assert_eq!((mismatches, fuzz_mismatches), (0, 0));
+    assert_eq!(
+        (
+            corpus["racingLine"].len(),
+            corpus["gates"].len(),
+            corpus["config"].len(),
+            corpus["cameras"].len(),
+            fuzz_lines.len()
+        ),
+        (RACING_LINES, GATE_FILES, TRACK_CONFIGS, CAMERA_FILES, TRACK_FUZZ_CASES)
+    );
+    for (kind, (ok, failed)) in &outcomes {
+        assert!(
+            *ok > 0 && *failed > 0,
+            "the fuzz needs both parses and errors for {kind}: {ok} parsed, {failed} failed"
+        );
+    }
+    assert_eq!(outcomes.len(), 8, "the fuzz must cover every parser");
+    // Every file parses with its own parser; the three camera parsers reject each other's files.
+    let failed: BTreeMap<&str, usize> = parsed_counts
+        .iter()
+        .map(|(kind, counts)| (kind.as_str(), counts.1))
+        .filter(|(_, failed)| *failed > 0)
+        .collect();
+    assert_eq!(
+        failed,
+        BTreeMap::from([("cameras", 2), ("override", 3), ("viewports", 3)])
+    );
 }

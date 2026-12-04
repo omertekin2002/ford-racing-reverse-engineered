@@ -294,7 +294,7 @@ pub struct TyreRecord {
     pub sounds: Vec<TyreSound>,
 }
 
-fn numeric_row(row: &(impl Row + ?Sized), columns: usize) -> Result<Vec<f64>, Error> {
+pub(super) fn numeric_row(row: &(impl Row + ?Sized), columns: usize) -> Result<Vec<f64>, Error> {
     arity(row, columns)?;
     (0..columns).map(|index| real(row, index)).collect()
 }
@@ -848,7 +848,7 @@ pub fn parse_control_database(text: &str) -> Result<Database<ControlRecord>, Err
 }
 
 /// Three integers from 0 to 255.
-fn rgb(row: &(impl Row + ?Sized)) -> Result<Vec3, Error> {
+pub(super) fn rgb(row: &(impl Row + ?Sized)) -> Result<Vec3, Error> {
     arity(row, 3)?;
     let values = [integer(row, 0)?, integer(row, 1)?, integer(row, 2)?];
     if values.iter().any(|value| *value < 0.0 || *value > 255.0) {

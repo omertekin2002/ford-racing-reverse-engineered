@@ -493,3 +493,375 @@ fn resolves_cars_and_walks_body_parents() {
 }
 
 use std::borrow::Cow;
+
+const RACING_LINE: &str = ":TRACK_TOOL_HEADER
+:TRACK_TOOL_VERSION_NUMBER 101002
+:TRACK_TOOL_CREATION_DATE Friday 1 // c
+:TRACK_TOOL_TOLERANCE 400
+:TRACK_TOOL_REVERSE_FLAG 1
+:TRACK_TOOL_DATA
+:TRACK_TOOL_NUM_RACING_LINE_POINTS 2
+:TRACK_TOOL_RACING_LINE_LENGTH 10
+:TRACK_TOOL_TRACK_EDGE_MODIFIER 1.2
+:TRACK_TOOL_RACING_LINE_POINTS_START
+1 2 3
+4 5 6
+7 8 9
+10
+11
+12
+-0 0 0 0 0 0 0 0 0 1 2 3
+:TRACK_TOOL_RACING_LINE_POINTS_END
+:TRACK_TOOL_NUM_PITLANE_POINTS 1
+:TRACK_TOOL_PITLANE_LENGTH 5
+:TRACK_TOOL_PITLANE_POINTS_START
+1 2 3
+:TRACK_TOOL_PITLANE_POINTS_END
+:TRACK_TOOL_FLYING_LAP_START_INTERPOLANT 0.25
+:TRACK_TOOL_PIT_SPHERE_POSITION 1 2 3
+:END";
+
+#[test]
+fn parses_racing_lines_and_requires_the_flying_lap_start() {
+    let line = parse_racing_line(RACING_LINE).unwrap();
+    assert_eq!(
+        (
+            line.version,
+            line.creation_date.as_str(),
+            line.timestamp,
+            line.scene_name.as_str()
+        ),
+        (101002.0, "Friday 1", 0.0, "")
+    );
+    assert!(line.reverse);
+    assert_eq!(line.points.len(), 2);
+    assert_eq!(line.points[0].forward, [7.0, 8.0, 9.0]);
+    assert_eq!(line.points[0].curvature_radius, 12.0);
+    assert_eq!(line.points[1].position[0].to_bits(), (-0.0f64).to_bits());
+    let pit_lane = line.pit_lane.as_ref().unwrap();
+    assert_eq!(
+        (pit_lane.length, pit_lane.points.as_slice()),
+        (5.0, &[[1.0, 2.0, 3.0]][..])
+    );
+    assert!(line.garage_line.is_none());
+    assert_eq!(line.flying_lap_start_interpolant, 0.25);
+    assert_eq!(line.metadata.pit_sphere_position, Some([1.0, 2.0, 3.0]));
+
+    let without = RACING_LINE.replace(":TRACK_TOOL_FLYING_LAP_START_INTERPOLANT 0.25\n", "");
+    assert_eq!(
+        message(parse_racing_line(&without)),
+        "Missing :TRACK_TOOL_FLYING_LAP_START_INTERPOLANT"
+    );
+    let three = RACING_LINE.replace("POINTS 2", "POINTS 3");
+    assert_eq!(
+        message(parse_racing_line(&three)),
+        "Line 10: expected 36 values, got 24"
+    );
+    // The expected count is a JavaScript number, written as `String` writes it.
+    let huge = RACING_LINE.replace("POINTS 2", "POINTS 9007199254740991");
+    assert_eq!(
+        message(parse_racing_line(&huge)),
+        "Line 10: expected 108086391056891890 values, got 24"
+    );
+    let bogus = RACING_LINE.replace(":END", ":TRACK_TOOL_BOGUS 1\n:END");
+    assert_eq!(
+        message(parse_racing_line(&bogus)),
+        "Line 26: unexpected :TRACK_TOOL_BOGUS"
+    );
+    let undated = RACING_LINE.replace("Friday 1 // c", "");
+    assert_eq!(message(parse_racing_line(&undated)), "Line 3: expected a description");
+    let quoted = RACING_LINE.replace("Friday 1 // c", "\"Friday, 1\"\n:TRACK_TOOL_SCENE_NAME a  b");
+    let line = parse_racing_line(&quoted).unwrap();
+    assert_eq!(
+        (line.creation_date.as_str(), line.scene_name.as_str()),
+        ("Friday, 1", "a  b")
+    );
+}
+
+fn track(name: &str, levels: [&str; 3]) -> String {
+    let mut text = format!(
+        ":TRACK \"{name}\"\n:TRACK_GROUP_TYPE G\n:ICON_FILENAME I\n:INGAME_TEXT_ENUM T\n:TRACK_TERRAIN_TYPE R\n\
+         :UNLOCKED 1\n:REVERSE 0\n:CAR_HEADLIGHTS_REQUIRED_FLAG 0\n:DEFAULT_TRACK_SURFACE S\n:DIFFICULTY_DATA\n"
+    );
+    for (index, level) in levels.iter().enumerate() {
+        text += &format!(":DIFFICULTY_LEVEL {level}\n{index}\n0\n-0.5\n");
+    }
+    text
+}
+
+#[test]
+fn parses_tracks_with_difficulties_in_order() {
+    let levels = ["EASY", "MEDIUM", "HARD"];
+    let db = parse_track_database(&format!("{}:END", track("Ünï", levels))).unwrap();
+    // The key is JavaScript's toLowerCase of the quoted label.
+    let record = db.get("ünï").unwrap();
+    assert_eq!(record.id, "Ünï");
+    assert_eq!(
+        record.difficulty,
+        [[0.0, 0.0, -0.5], [1.0, 0.0, -0.5], [2.0, 0.0, -0.5]]
+    );
+    assert_eq!(
+        (record.fields.unlocked, record.fields.default_track_surface.as_deref()),
+        (Some(true), Some("S"))
+    );
+
+    let swapped = format!("{}:END", track("A", ["EASY", "HARD", "MEDIUM"]));
+    assert_eq!(
+        message(parse_track_database(&swapped)),
+        "Line 15: expected MEDIUM difficulty"
+    );
+    let unknown = format!("{}:END", track("A", ["EASY", "NOPE", "HARD"]));
+    assert_eq!(
+        message(parse_track_database(&unknown)),
+        "Line 15: unknown difficulty \"NOPE\""
+    );
+    let twice = format!("{}{}:END", track("A", levels), track("a", levels));
+    assert_eq!(message(parse_track_database(&twice)), "Line 23: duplicate record \"a\"");
+    let unquoted = format!("{}:END", track("A", levels)).replace("\"A\"", "A");
+    assert_eq!(
+        message(parse_track_database(&unquoted)),
+        "Line 1: expected a quoted value"
+    );
+}
+
+#[test]
+fn parses_main_gates_and_rejects_other_gate_types() {
+    let gate = |kind: &str| format!(":TRIGGER\n:TYPE {kind}\n:INTERPOLANT 0.5\n:OFFSET -1\n:RADIUS 3.25\n");
+    let gates = parse_track_gates(&format!("{}{}:END", gate("GATE_MAIN"), gate("GATE_MAIN"))).unwrap();
+    assert_eq!(gates.len(), 2);
+    assert_eq!((gates[0].interpolant, gates[0].offset), (Some(0.5), Some(-1.0)));
+    assert_eq!(
+        parse_track_gates(&format!("{}:END_SUB_SCRIPT", gate("GATE_MAIN")))
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        message(parse_track_gates(&format!("{}:END", gate("GATE_SUB")))),
+        "Unexpected main gate type \"GATE_SUB\""
+    );
+    assert_eq!(
+        message(parse_track_gates(":END_SUB_SCRIPT\n:END")),
+        "Line 2: unexpected directive after terminator"
+    );
+    assert_eq!(
+        message(parse_track_gates(&gate("GATE_MAIN"))),
+        "Unexpected end of file (expected :TRIGGER)"
+    );
+    let partial = ":TRIGGER\n:TYPE GATE_MAIN\n:END";
+    assert_eq!(message(parse_track_gates(partial)), "Missing :INTERPOLANT");
+}
+
+#[test]
+fn parses_track_configs_and_rejects_duplicate_keys() {
+    let config = "FOG: 0.1 1 2 3\nCAR_HEADLIGHT_STRENGTH: 0.3\nTRACK_WETNESS: 0\nSUN_FLARE_SIZE: 0.3\n";
+    let parsed = parse_track_config(&format!("{config}SNOW_DENSITY: 1\nSNOW_DENSITY: 2")).unwrap();
+    assert_eq!((parsed.fog.density, parsed.fog.colour), (0.1, [1.0, 2.0, 3.0]));
+    assert_eq!((parsed.heat_haze_strength, parsed.snow_density), (None, Some(2.0)));
+    assert_eq!(
+        message(parse_track_config(&format!("{config}TRACK_WETNESS: 1"))),
+        "Line 5: duplicate :TRACK_WETNESS"
+    );
+    assert_eq!(
+        message(parse_track_config(&format!(
+            "{config}HEAT_HAZE_STRENGTH: 1\nHEAT_HAZE_STRENGTH: 1"
+        ))),
+        "Line 6: duplicate :HEAT_HAZE_STRENGTH"
+    );
+    assert_eq!(
+        message(parse_track_config(&config.replace("SUN_FLARE_SIZE: 0.3\n", ""))),
+        "Missing :SUN_FLARE_SIZE"
+    );
+    assert_eq!(
+        message(parse_track_config(&config.replace(" 3\n", " 256\n"))),
+        "Line 1: RGB component out of range"
+    );
+    assert_eq!(
+        message(parse_track_config(&format!("{config}FOGGY: 1"))),
+        "Line 5: unexpected :FOGGY"
+    );
+}
+
+#[test]
+fn parses_surfaces_with_an_optional_rumble() {
+    let surface = ":START\n:TYPE A\n:EFFECT_TYPE E\n:FRICTION 1\n:DRAG 0.5\n:SURFACE_AI_GRIP_MODIFIER 1\n\
+                   :SURFACE_SINK_FACTOR 0\n:BUMP_AMPLITUDE 0\n:BUMP_FREQUENCY 0\n:SURFACE_SCALE_BUMPS 0\n\
+                   :VALID_RACING_SURFACE 1\n:END";
+    let db = parse_surface_database(surface).unwrap();
+    let a = db.get("a").unwrap();
+    assert_eq!((a.fields.rumble.as_deref(), a.fields.drag), (None, Some(0.5)));
+    let rumbling = surface.replace(":DRAG", ":RUMBLE R\n:DRAG");
+    let rumbling = parse_surface_database(&rumbling).unwrap();
+    assert_eq!(rumbling.get("a").unwrap().fields.rumble.as_deref(), Some("R"));
+    assert_eq!(
+        message(parse_surface_database(&surface.replace(":START\n", ""))),
+        "Line 1: expected :START, got :TYPE"
+    );
+    assert_eq!(
+        message(parse_surface_database(&surface.replace(":DRAG 0.5\n", ""))),
+        "Missing :DRAG"
+    );
+}
+
+const CAMERA: &str = ":CAMERA_SYSTEM_CAMERA SUB
+  GROUP
+  \"Label\"
+  LEVEL
+:CAMERA_SYSTEM_CAMERA_FOV 70
+:CAMERA_SYSTEM_CAMERA_FOV
+  65
+:CAMERA_SYSTEM_CAMERA_TYPE_SPECIFIC 1 2
+:CAMERA_SYSTEM_CAMERA_CREATE
+:CAMERA_SYSTEM_MOUNTING_TYPE_SPECIFIC MOUNTING_SUBJECT_BINDING_TYPE_X 1 -0 3
+:CAMERA_SYSTEM_MOUNTING_SHAKE 1 0.1 0.2 0.3 0.4
+:CAMERA_SYSTEM_MOUNTING_SUBJECT_SCALE_VALUE 2
+  \"A\" 0.5
+  \"B\", 2
+:CAMERA_SYSTEM_MOUNTING_CREATE";
+
+#[test]
+fn parses_cameras_with_mounting_specifics_and_subject_scales() {
+    let cameras = parse_camera_database(CAMERA).unwrap();
+    let [camera] = cameras.as_slice() else {
+        panic!("expected one camera")
+    };
+    assert_eq!(
+        (
+            camera.subtype.as_str(),
+            camera.group.as_str(),
+            camera.label.as_str(),
+            camera.level.as_str()
+        ),
+        ("SUB", "GROUP", "Label", "LEVEL")
+    );
+    // A repeated camera field keeps its last value, and a field's rows join its line.
+    assert_eq!(camera.fields.fov, Some(65.0));
+    assert_eq!(camera.fields.type_specific.as_deref(), Some(&[1.0, 2.0][..]));
+    let Some(MountingSpecific::SubjectBinding { binding, values }) = &camera.mounting.type_specific else {
+        panic!("expected a subject binding");
+    };
+    assert_eq!(binding, "MOUNTING_SUBJECT_BINDING_TYPE_X");
+    assert_eq!(values[1].to_bits(), (-0.0f64).to_bits());
+    assert_eq!(
+        camera.mounting.shake,
+        Some(MountingShake {
+            enabled: true,
+            values: [0.1, 0.2, 0.3, 0.4]
+        })
+    );
+    let scales: Vec<(&str, f64)> = camera
+        .subject_scales
+        .iter()
+        .map(|s| (s.subject_id.as_str(), s.scale))
+        .collect();
+    assert_eq!(scales, [("A", 0.5), ("B", 2.0)]);
+
+    let parameters = CAMERA.replace("MOUNTING_SUBJECT_BINDING_TYPE_X 1 -0 3", "1 2 3 4 5");
+    assert_eq!(
+        parse_camera_database(&parameters).unwrap()[0].mounting.type_specific,
+        Some(MountingSpecific::Parameters(vec![1.0, 2.0, 3.0, 4.0, 5.0]))
+    );
+    let four = CAMERA.replace("MOUNTING_SUBJECT_BINDING_TYPE_X 1 -0 3", "1 2 3 4");
+    assert_eq!(
+        message(parse_camera_database(&four)),
+        "Line 10: expected 1, 2, 3, 5 values"
+    );
+    let short = CAMERA.replace("_TYPE_X 1 -0 3", "_TYPE_X 1 2");
+    assert_eq!(
+        message(parse_camera_database(&short)),
+        "Line 10: expected 4 values, got 3"
+    );
+    let three = CAMERA.replace("SPECIFIC 1 2\n", "SPECIFIC 1 2 3\n");
+    assert_eq!(message(parse_camera_database(&three)), "Line 8: expected 1, 2 values");
+    let misplaced = CAMERA.replace(":CAMERA_SYSTEM_MOUNTING_SHAKE", ":CAMERA_SYSTEM_CAMERA_TIME 1\n:X");
+    assert_eq!(
+        message(parse_camera_database(&misplaced)),
+        "Line 11: unexpected :CAMERA_SYSTEM_CAMERA_TIME"
+    );
+    let unlabelled = CAMERA.replace("  \"Label\"\n", "");
+    assert_eq!(
+        message(parse_camera_database(&unlabelled)),
+        "Line 1: expected 4 values, got 3"
+    );
+    let scales = CAMERA.replace("VALUE 2", "VALUE 3");
+    assert_eq!(
+        message(parse_camera_database(&scales)),
+        "Line 12: :CAMERA_SYSTEM_MOUNTING_SUBJECT_SCALE_VALUE expected 3 rows, got 2"
+    );
+}
+
+const VIEWPORT: &str = ":CAMERA_SYSTEM_DIRECTOR_VIEWPORT
+TYPE_STANDARD
+RATIO_4_3
+0, 0, 1, 1
+0, 0, 1, 0.5
+0, 0.5, 1, 1
+RATIO_16_9
+0, 0, 1, 1
+0, 0, 0.5, 1
+0.5, 0, 1, 1";
+
+#[test]
+fn parses_viewports_and_rejects_malformed_blocks() {
+    let viewports = parse_camera_viewports(&format!("{VIEWPORT}\n{VIEWPORT}")).unwrap();
+    assert_eq!(viewports.len(), 2);
+    let [standard, wide] = &viewports[0].aspects;
+    assert_eq!(
+        (
+            viewports[0].viewport_type.as_str(),
+            standard.aspect_ratio.as_str(),
+            wide.aspect_ratio.as_str()
+        ),
+        ("TYPE_STANDARD", "RATIO_4_3", "RATIO_16_9")
+    );
+    assert_eq!(wide.split, [[0.0, 0.0, 0.5, 1.0], [0.5, 0.0, 1.0, 1.0]]);
+
+    let short = VIEWPORT.replace("0.5, 0, 1, 1", "");
+    assert_eq!(
+        message(parse_camera_viewports(&short)),
+        "Line 1: expected a viewport type and two aspect-ratio groups"
+    );
+    let three = VIEWPORT.replace("0, 0, 1, 0.5", "0, 0, 1");
+    assert_eq!(
+        message(parse_camera_viewports(&three)),
+        "Line 5: expected 4 values, got 3"
+    );
+    let typed = VIEWPORT.replace("VIEWPORT\n", "VIEWPORT X\n");
+    assert_eq!(
+        message(parse_camera_viewports(&typed)),
+        "Line 1: expected 0 values, got 1"
+    );
+    assert_eq!(
+        message(parse_camera_viewports("TYPE_STANDARD")),
+        "Line 1: expected a directive"
+    );
+}
+
+#[test]
+fn parses_camera_overrides_with_one_subtype() {
+    let parsed = parse_camera_override("// c\nSUB\n:CAMERA_SYSTEM_CAMERA_FOV 1.0f").unwrap();
+    assert_eq!(
+        (parsed.subtype.as_str(), parsed.fov, parsed.source_token.as_str()),
+        ("SUB", 1.0, "1.0f")
+    );
+    assert_eq!(
+        parse_camera_override("SUB\n:CAMERA_SYSTEM_CAMERA_FOV 65").unwrap().fov,
+        65.0
+    );
+    assert_eq!(
+        message(parse_camera_override("A\nB\n:CAMERA_SYSTEM_CAMERA_FOV 1")),
+        "Expected one camera override subtype"
+    );
+    assert_eq!(
+        message(parse_camera_override("A B\n:CAMERA_SYSTEM_CAMERA_FOV 1")),
+        "Line 1: expected 1 values, got 2"
+    );
+    assert_eq!(
+        message(parse_camera_override("A\n:CAMERA_SYSTEM_CAMERA_FOV 1.0ff")),
+        "Line 2: invalid real number \"1.0f\""
+    );
+    assert_eq!(
+        message(parse_camera_override("A\n:CAMERA_SYSTEM_CAMERA_FOV 1\n:END")),
+        "Line 3: unexpected directive after terminator"
+    );
+}
