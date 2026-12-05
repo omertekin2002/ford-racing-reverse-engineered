@@ -138,14 +138,15 @@ def render_index(counts, pe, revision, evidence, answers=""):
              "other untagged line would be labelled unresolved.", f'{counts["engines"]} engine records'),
             ("gearboxes.html", "Gearboxes", "Each gearbox record's declarations as written.",
              f'{counts["gearboxes"]} gearbox records'),
-            ("compare.html", "Compare records", "Every gearbox and brake, and every engine's and tyre's effective "
-             "values, lined up field by field, each value linked to its declaration and each field to its byte-checked "
+            ("compare.html", "Compare records", "Every gearbox and brake, and every engine's, tyre's and body's "
+             "effective values, lined up field by field, each value linked to its declaration and each field to its byte-checked "
              "store, each tyre's tables to the record they are read from, and which fields differ across the records.",
              f'{counts["compared_gearboxes"]} gearboxes, {len(record_dossier.GEARBOX_FIELD_STORES)} fields each; '
              f'{counts["compared_engines"]} engines, {len(record_dossier.ENGINE_FIELD_STORES)} fields each; '
              f'{counts["compared_tyres"]} tyres, {len(TYRE_SCALAR_STORES)} scalar fields and '
              f'{len(RESOLVED_TYRE_TABLES)} tables each; {counts["compared_brakes"]} brakes, '
-             f'{len(record_compare.brake_columns())} stored values each'),
+             f'{len(record_compare.brake_columns())} stored values each; {counts["compared_bodies"]} bodies, '
+             f'{len(record_compare.body_columns())} stored values each'),
             ("tyres.html", "Tyres", "Each tyre's declarations beside the source of its five resolved tables, the "
              "declaration each inheriting tyre's scalar fields end up with, and the byte-checked instruction sites "
              "behind each.", f'{counts["tyres"]} tyre records'),
@@ -234,7 +235,8 @@ def build(game_dir=DEFAULT_GAME, output=DEFAULT_OUTPUT, analysis=ANALYSIS, revis
                                                   selected=analysis / "selected", car_usage=usage, game_dir=game_dir,
                                                   tags_path=analysis / "tags.json")
             counts.update(record_compare.build(work / "gearboxes.json", work / "engines.json", work / "tyres.json",
-                                               work / "brakes.json", game_dir, pe_path, staging / record_compare.PAGE, revision,
+                                               work / "brakes.json", work / "bodies.json", game_dir, pe_path,
+                                               staging / record_compare.PAGE, revision,
                                                entrance=True, manifest_path=analysis / GAME_MANIFEST,
                                                status_path=status_path, car_usage=usage))
             counts["questions"] = open_questions.build(
@@ -407,7 +409,7 @@ def main():
           f"({counts['compared_engines']} compared), "
           f"{counts['gearboxes']} gearboxes ({counts['compared_gearboxes']} compared), {counts['tyres']} tyres "
           f"({counts['compared_tyres']} compared), {counts['brakes']} brakes ({counts['compared_brakes']} compared), "
-          f"{counts['bodies']} bodies, "
+          f"{counts['bodies']} bodies ({counts['compared_bodies']} compared), "
           f"{counts['pcg_collections']} PCG collections, "
           f"{counts['pcg_graphics']} graphics, {counts['routines']} routines and {counts['questions']} open questions")
 

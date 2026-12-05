@@ -1330,6 +1330,19 @@ BODY_DEMO_AEROFOIL_PROVENANCE = {"copied": 50, "none": 16, "own": 6}
 BODY_DEMO_AEROFOIL_DERIVED = (12, 100)
 BODY_DEMO_WARNINGS = []
 BODY_DEMO_OVERWRITTEN = [("POWERSTROKE", "DIMENSIONS")]
+# How many of the 50 inheriting demo bodies end up with each status, per BODY_FIELD_STORES tag, as
+# effective_body_fields() resolves them (scripts/record_compare.py checks these on the demo's BODYDATA.DAT). The copy
+# never writes GENERIC_BODY_FLAG and no inheriting body declares it, so it is zero-filled in all 50; every inheriting
+# body declares its own OBJECT_3D_SHAPE, which the copy keeps.
+BODY_FIELD_COUNTS = {
+    "GENERIC_BODY_FLAG": {ZERO_FILLED: 50},
+    "OPEN_TOP": {"declared": 15, "inherited": 35},
+    "BUMPER_HEIGHT": {"declared": 14, "inherited": 36},
+    "MODEL_CD_FACTOR": {"declared": 48, "inherited": 2},
+    "MODEL_DOWNFORCE_FACTOR": {"declared": 3, "inherited": 47},
+    "DIMENSIONS": {"declared": 4, "inherited": 46},
+    "OBJECT_3D_SHAPE": {"declared": 50},
+}
 # The demo bodies whose DIMENSIONS is declared 0, 0, 0, in file order: none inherits, each declares all its
 # COLLISION_SPHERE lines above it, and no inheriting body's DIMENSIONS comes from one of them, so these are the only
 # records whose stored DIMENSIONS BODY_DIMENSIONS_HELPER derives.
