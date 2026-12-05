@@ -17,6 +17,7 @@ npm --prefix engine run race-sweep -- --out artifacts/race-sweep/after.json
 npm --prefix engine run race-sweep -- --solo --tracks TMONZA,SUN1R          # all 148 cars, each alone
 npm --prefix engine run race-sweep -- --solo --tracks TMONZA --cars MODEL_T,F150
 npm --prefix engine run race-sweep -- --mode RACELINE                # every car with RACELINE's AI power boost
+npm --prefix engine run race-sweep -- --mode RACELINE --difficulty HARD
 ```
 
 `--out` defaults to `artifacts/race-sweep/race-sweep.json` (git-ignored). A
@@ -24,7 +25,10 @@ relative `--out` or `--game` is resolved from the directory npm was run in.
 `--seconds` changes the race length. `--cars A,B,…` replaces the car list in
 either mode. `--mode` picks the race mode of the traffic sweep: `RACING` (the
 default), `RACING_BOOST` or `RACELINE`, where every car races with
-`AI_RACELINE_POWER_BOOST`. The solo sweep races `RACING` only. The full sweep takes about 5 minutes on one core; a solo sweep of
+`AI_RACELINE_POWER_BOOST`. The solo sweep races `RACING` only. `--difficulty`
+picks `EASY`, `MEDIUM` (the default) or `HARD` for either sweep: the AI's
+`GAMEDATA.DAT` difficulty block, the tracks' own difficulty scales and, in
+`RACELINE`, the boost. The full sweep takes about 5 minutes on one core; a solo sweep of
 all 148 cars takes about 2 minutes per track. Progress goes to stderr, one line per track. A track that fails to
 load or race is reported as `ERR` with the message, and the command then exits
 non-zero.
@@ -36,7 +40,7 @@ Every track gets the same race:
 - Lineup: `SHELBY_GR1`, `FORD_GT`, `MODEL_T`, `RS200`, `F150`, `CHAMP_CAR`, in
   grid order, all AI-driven, with the automatic gearbox.
 - Mode and difficulty: `RACING`, MEDIUM, and the track's own MEDIUM difficulty
-  scales.
+  scales, unless `--mode` or `--difficulty` says otherwise.
 - Pack slots: spread evenly from −1 to 1 along the grid.
 - Start: the app's grid, intro (1.4 s) and countdown, with the cars held on the
   grid as the app holds them.
@@ -955,3 +959,117 @@ does a few more multiplications for each other car.
   JAPAR and NTOWN3R (car and wall), `SHELBY_GR1` on ENGBR and PACAF (wall, as
   before), `MODEL_T` on PACAF (car) and PACBF (wall), and `CHAMP_CAR` on HWOOD1F
   (wall). They were not traced one by one.
+
+## RACELINE's boosted pack (#197)
+
+#196 made `RACELINE` playable: every AI car races with `VehiclePhysics`'s
+`powerMultiplier` at `1 + AI_RACELINE_POWER_BOOST` (1.15, 1.25 or 1.45 on
+EASY, MEDIUM, HARD). Its own sweep (MEDIUM) showed the cost: 33 spin-outs and
+80.8 s facing the wrong way, against 8 and 17.8 s for the same field in
+`RACING`. Seven cups race the mode. Everything below is this engine's own
+reimplementation choice, measured with this sweep; none of it is confirmed
+against `fr3.exe`.
+
+### What was wrong
+
+- **Not the car's limits.** A skidpad at 16 and 30 m/s, a lift-off and a
+  brake in a corner give no higher peak lateral acceleration and no more slip
+  at 1.25 and 1.45 than at 1 for any of the six sweep cars (`SHELBY_GR1` even
+  slides less at 30 m/s with the boost). Top speeds barely move either (THOCKEN: 57.0 against
+  57.4 m/s for `SHELBY_GR1`): the boost is acceleration, out of every corner.
+- **Not the speed plan.** Planning braking with the boosted car's deceleration
+  divided by the multiplier, or a longer reaction time, changed nothing.
+  Planning corners with grip divided by the multiplier cut the spin-outs (21)
+  but lost all of the pace (−5.5% distance). Longer following distances left
+  the car-to-car contacts where they were.
+- **Slides, caught late and released late.** Over all 125 tracks the boosted
+  field spent 1.8 times as many frames above 25 m/s sliding more than 0.15 rad
+  (0.37% against 0.20%). The spin-outs had one of two shapes: a slide that
+  grew steadily under full counter-lock (JUNGC's `FORD_GT` at 10.5 s, with no
+  contact), or a slide the counter-steer caught and then held: full lock still
+  on as the slip came back through zero, so the car swung into a slide the
+  other way (THOCKEN's `SHELBY_GR1` weaving at 56 m/s on the straight, then
+  spinning at 16.4 s). The AI's counter-steer is proportional to the slip
+  alone, so it can do neither: it does not know how fast the slip is changing.
+
+### What changed
+
+- **`AiDriver` damps the slip rate of a boosted car.** `AiDriverOptions` takes
+  the car's `powerMultiplier` (the app and the sweep pass `aiPowerMultiplier`).
+  Above 1, the AI steers `boostedSlipDamping` (0.8 full lock per rad/s) along
+  the rate of change of its slip angle, low-passed at 20/s and faded in from
+  0.03 to 0.08 rad of slip, so it does nothing while the car tracks its line.
+  A growing slide gets its counter-steer sooner; an unwinding one has it taken
+  off before the slip crosses zero. Gains of 1.0 and above made things worse
+  (37 spin-outs at 1.0, 61 at 1.6, with the unfiltered rate).
+- **The boost's drive grip stays inside the tyre's friction circle.**
+  `VehiclePhysics` still lifts a driven tyre's longitudinal grip by the
+  multiplier while it drives the car forward, but the combined planar force is
+  now bounded by the circle the tyre has at multiplier 1, so a tyre that is
+  also cornering gets no more combined grip than without the boost.
+- At multiplier 1 neither applies: the default sweep, the `RACING`,
+  `RACING_BOOST` and `ELIMINATION` goldens and the player's car (which never
+  has a multiplier) are unchanged, bit for bit.
+
+### Before and after
+
+All runs were on 2026-12-05, Node 24.22.0 unless marked. "Before" is
+`83d4f7a` (#196) with only this change's `--difficulty` flag, which changes no
+race.
+
+```sh
+npm --prefix engine run race-sweep -- --out artifacts/race-sweep/racing.json
+npm --prefix engine run race-sweep -- --mode RACELINE --out artifacts/race-sweep/raceline-medium.json
+npm --prefix engine run race-sweep -- --mode RACELINE --difficulty HARD --out artifacts/race-sweep/raceline-hard.json
+npm --prefix engine run race-sweep -- --difficulty HARD --out artifacts/race-sweep/racing-hard.json
+```
+
+| All 125 tracks, 750 pairs | `RACING` MEDIUM | `RACELINE` MEDIUM before | after | `RACING` HARD | `RACELINE` HARD before | after |
+|---|---|---|---|---|---|---|
+| Spin-outs | 8 | 33 | **9** | 16 | 27 | **21** |
+| … after a car-to-car contact | 3 | 9 | 2 | 8 | 11 | 8 |
+| … after a wall or ground impact only | 4 | 17 | 5 | 5 | 13 | 10 |
+| … after no contact | 1 | 7 | 2 | 3 | 3 | 3 |
+| Wrong-way pairs (> 2 s) | 4 | 19 | 5 | 8 | 15 | 10 |
+| Wrong-way seconds | 17.8 | 80.8 | **22.6** | 34.6 | 84.9 | **51.9** |
+| Flip resets | 0 | 0 | 0 | 1 | 1 | 0 |
+| Distance, all pairs (m) | 798,183 | 818,201 (+2.5%) | 825,630 (**+3.4%**) | 776,236 | 817,236 (+5.3%) | 817,939 (**+5.4%**) |
+
+Distances in brackets are against `RACING` at the same difficulty. The
+`RACING` report is byte-identical before and after. On Node 22.23.5 (CI's
+version), MEDIUM: `RACING` 10 spin-outs and 27.1 s wrong way; `RACELINE` 33 and
+75.6 s before, 12 and 29.6 s after, with 825,902 m against `RACING`'s 798,258
+(+3.5%).
+
+**One run is one draw.** The sweep is chaotic: the same code with the grid
+moved a few centimetres along the line (`startU` 0.021 and 0.023 instead of
+0.02 in `runSweepTrack`, not a sweep option) races differently. Over those
+three draws (Node 24):
+
+| Sum of three draws | Spin-outs | Wrong-way seconds |
+|---|---|---|
+| `RACING` MEDIUM (8, 16, 16) | 40 | 93.8 |
+| `RACELINE` MEDIUM before (33, 34, 24) | 91 | 209.0 |
+| `RACELINE` MEDIUM after (9, 16, 24) | 49 | 118.1 |
+| `RACING` HARD (16, 14, 15) | 45 | 91.7 |
+| `RACELINE` HARD before (27, 33, 28) | 88 | 270.4 |
+| `RACELINE` HARD after (21, 15, 31) | 67 | 177.8 |
+
+The default draw is a good one for `RACING` (8 against 16 and 16). Over the
+three, MEDIUM's boosted pack spins 1.2 times as often as `RACING`'s (2.3 times
+before), and HARD's 1.5 times (2.0 before); HARD's wrong-way time is still 1.9
+times `RACING`'s.
+
+`engine/tests/racelineMode.test.ts` races JUNGC for 15 s and THOCKEN for 18 s
+with the sweep's six cars in `RACELINE`: before this change both spun out on
+Node 22 and Node 24 alike, and now neither does.
+
+### What is left
+
+- **HARD.** At 1.45 the pack still spins out about 1.5 times as often as
+  `RACING` on HARD and faces the wrong way about twice as long; the default
+  draw's 51.9 s is exactly 1.5 times `RACING`'s 34.6 s. A larger damping gain
+  is not the answer (see above).
+- **Car contacts.** The boosted field has about a quarter to a third more
+  car-to-car contacts than `RACING`'s (760–800 per sweep): 1,040–1,090 before
+  this change, 960–1,020 after it.

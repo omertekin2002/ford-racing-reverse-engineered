@@ -164,13 +164,23 @@ reading of the sources above.
   passes to the wheels (engine torque above `CLUTCH_MAX_POWER` never gets
   there) and a driven tyre's longitudinal grip while it drives the car forward:
   launches and corner exits are mostly grip-limited, so torque alone gave the
-  AI almost no extra pace (+0.4% distance in the race sweep). With both, the
-  sweep's MEDIUM field (1.25) in `npm run race-sweep -- --mode RACELINE`
-  covers 2.5% more distance in 45 s over 125 tracks (median +3% per track) than
-  the same field in `RACING`, at the cost of more spins (33 against 8) and wrong-way time
-  (80.8 s against 17.8 s). The default sweep and every `RACING`,
-  `RACING_BOOST` and `ELIMINATION` race are unchanged, since the multiplier is
-  exactly 1 there.
+  AI almost no extra pace (+0.4% distance in the race sweep). That extra grip
+  stays inside the friction circle the tyre has at multiplier 1: a driven tyre
+  that is also cornering gets no more combined grip than without the boost. The AI
+  also knows its car's multiplier (`AiDriverOptions.powerMultiplier`): above 1
+  it adds steering along the rate at which its slip angle changes
+  (`boostedSlipDamping`), so it catches a growing slide sooner and lets off
+  the counter-steer as a slide unwinds instead of swinging into one the other
+  way. Without that (#196) the boosted pack spun out and faced the wrong way
+  two to four times as often as the same field in `RACING` (issue #197;
+  `docs/race-sweep.md` has the measurements). With it, on Node 24, the sweep's MEDIUM field
+  (1.25) in `npm run race-sweep -- --mode RACELINE` covers 3.4% more distance
+  in 45 s over 125 tracks than the same field in `RACING`, with 9 spin-outs
+  (against `RACING`'s 8), 22.6 s facing the wrong way (17.8 s) and no flips.
+  On HARD (1.45, `--difficulty HARD`) it covers 5.4% more than `RACING` on
+  HARD, with 21 spin-outs against 16 and 51.9 s wrong way against 34.6 s.
+  The default sweep and every `RACING`, `RACING_BOOST` and `ELIMINATION` race
+  are unchanged, since the multiplier is exactly 1 there.
   AI cars never boost and never charge energy. Other modes run every car at 1.
 - **Results.** RCRES and cup points work as they do for `RACING`: the finishing
   order decides, whatever the line percentage was.
@@ -180,8 +190,10 @@ reading of the sources above.
 `engine/tests/racelineMode.test.ts` covers charging on and off a synthetic
 line, the tolerance against an offset line, speed, reversing, spending and the
 burn, the percentage across a lap boundary, the AI multipliers from
-`GAMEDATA.DAT`, the physics with and without the multiplier, the HUD and the
-ribbon geometry. `engine/tests/app.test.ts` and `engine/tests/menuHud.test.ts`
+`GAMEDATA.DAT`, the physics with and without the multiplier, the boosted AI's
+slide damping (and that a multiplier of 1 steers bit for bit as before), two
+spin-outs the pack had before #197 (JUNGC and THOCKEN, short six-car races),
+the HUD and the ribbon geometry. `engine/tests/app.test.ts` and `engine/tests/menuHud.test.ts`
 cover CMODE, ROPT and a cup's Racing Line round; `engine/tests/render.test.ts`
 covers the ribbon draw.
 
