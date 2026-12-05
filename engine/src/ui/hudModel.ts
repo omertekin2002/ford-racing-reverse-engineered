@@ -733,7 +733,10 @@ export function buildHudDrawList(input: HudModelInput): HudDrawOp[] {
   const laps = Math.max(1, Math.trunc(Number.isFinite(input.laps) ? input.laps : 1));
   const lap = Math.min(laps, Math.max(1, Math.trunc(Number.isFinite(input.lap) ? input.lap : 1)));
   sprite("PANEL/panlap", 640, 36, 9, C.B8);
-  label(overtake ? labels.OVERTAKES : labels.LAP, 473, 39, 8);
+  // OVERTAKE's count label fills 473..640 in English and is wider in French, German and Spanish, so it moves left to
+  // end at the screen edge [I].
+  const lapLabel = overtake ? labels.OVERTAKES : labels.LAP;
+  label(lapLabel, overtake ? Math.min(473, 640 - (input.measureText?.(lapLabel) ?? 0)) : 473, 39, 8);
   numerals(overtake ? overtakeCountText(overtake.overtakes, overtake.required) : `>${lap}<D/${laps}`, 470, 58, 8);
 
   // Laps mean nothing in OVERTAKE, so it has no lap timer rows.

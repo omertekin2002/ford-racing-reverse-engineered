@@ -2287,6 +2287,27 @@ test("RCRES of an OVERTAKE race shows the result, the count, the target and the 
     assert.deepEqual(lists(scene, "LISTBOX1"), rows.map(([name]) => name));
     assert.deepEqual(lists(scene, "LISTBOX2"), rows.map(([, value]) => value));
   }
+  // German's REQUIRED NUMBER OF OVERTAKES (347 px) is wider than RCRES's half-width name column; it still starts on
+  // screen and ends before the values.
+  assets.setLanguage("GR");
+  const german = assets.translation;
+  assets.setLanguage("EN");
+  const scene = buildMenuScene("RESULTS", resultsView, {
+    ...ctx, translation: german, resultsMode: () => "OVERTAKE", resultsPlayerIndex: () => 0,
+    resultsOvertake: () => ({ timeLimit: 90, timeLeft: 0, overtakes: 9, required: 23, result: "LOST", recycles: 0 }),
+  })!;
+  settle(scene, resultsView);
+  scene.filterInput!({ ...idleInput, confirm: true });
+  settle(scene, resultsView);
+  const font = ctx.fonts![2]!.font;
+  const rows = scene.screen.getDrawItems().filter(item => item.listRow);
+  const valuesStart = Math.min(...rows.filter(item => item.listRow!.listId === "LISTBOX2").map(item => item.textRect.x * 640));
+  const labels = rows.filter(item => item.listRow!.listId === "LISTBOX1");
+  assert.equal(labels.length, 2);
+  for (const item of labels) {
+    const end = (item.textRect.x + item.textRect.width) * 640;
+    assert.ok(end - measureTextLine(font, item.text!) >= 0 && end < valuesStart, `${item.text}: ${end - measureTextLine(font, item.text!)}..${end}`);
+  }
 });
 
 // ─── Shuffle Competition cups on the real CMPSL / CMPDS / CMPR / ERND / ENDC scripts ─────────────────────────

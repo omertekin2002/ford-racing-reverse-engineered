@@ -1316,6 +1316,13 @@ function buildScreenScene(state: MenuState, view: MenuView, ctx: MenuSceneContex
       armVerticalBar(screen, "VERTICAL_BOTTOM_BAR");
       const eliminatedText = lookupTranslation(ctx.translation, "TXT_INRACE_ELIMINATED") ?? "ELIMINATED";
       const overtake = mode === "OVERTAKE" ? ctx.resultsOvertake?.() : undefined;
+      if (overtake) {
+        // German's TXT_GAME_RULE_OVERTAKE_NUMBER (347 px) outgrows the half-width name column, which ends near x 315:
+        // OVERTAKE's label column takes 0.6 of the list and its short values the rest [I].
+        screen.setNodeSize("LISTBOX1", 0.6);
+        screen.setNodePosition("LISTBOX2", 0.6, 0);
+        screen.setNodeSize("LISTBOX2", 0.4);
+      }
       const update = (v: MenuView) => {
         if (overtake) {
           // OVERTAKE has no finishing order: YOU WIN / YOU LOSE, then the count, the target and, on a win, the time left.

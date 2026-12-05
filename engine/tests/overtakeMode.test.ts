@@ -349,6 +349,11 @@ test("the HUD shows the time left and the count against the target in place of p
   assert.ok(!texts.includes("POSITION") && !texts.includes("LAP"), texts.join("|"));
   assert.ok(!ops.some(op => op.kind === "sprite" && op.key === "PANEL/pantimer"), "no lap timer rows");
   assert.ok(!ops.some(op => op.kind === "sprite" && op.key === "PANEL/boostbit"), "no boost bar");
+  // The count label fills 473..640 in English (167 px); German's (234 px) moves left so it still ends at 640.
+  const countLabel = (width: number) =>
+    buildHudDrawList({ ...input, measureText: () => width })
+      .flatMap(op => (op.kind === "text" && op.text === "NUMBER OF OVERTAKES:" ? [op] : []))[0];
+  assert.deepEqual([countLabel(167)?.x, countLabel(234)?.x], [473, 406]);
   assert.equal(overtakeTimeText(83), "1:23");
   assert.equal(overtakeTimeText(59.01), "1:00");
   assert.equal(overtakeTimeText(0), "0:00");
