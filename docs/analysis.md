@@ -1922,8 +1922,8 @@ pages.
 `python3 scripts/record_compare.py`, run after `text_database.py`, writes
 `artifacts/dossier/compare.html` beside the engine and gearbox pages, the
 "Compare records" research page. Its first section compares the 14 demo
-gearboxes, its second the 56 demo engines, its third the 109 demo tyres and
-its fourth the 12 demo brakes. A
+gearboxes, its second the 56 demo engines, its third the 109 demo tyres, its
+fourth the 12 demo brakes and its fifth the 72 demo bodies. A
 jump link at the top leads to each section. The gearbox matrix has one row per
 gearbox, in `GEARDATA.DAT` order, and one column per tag in
 `GEARBOX_FIELD_STORES`, in payload offset order (`+0x14` to `+0x31`), so any
@@ -2067,6 +2067,59 @@ or declares an unmapped one, declares a mapped tag with rows or with a value
 count other than its number of stored offsets, declares a value that is not a
 number, or has a written token that does not parse to the value `brakes.json`
 holds.
+
+The body section is built like the engine and tyre sections, because 50 of the
+72 demo bodies declare `:INHERIT_TYPE`: it shows each body's effective values,
+what the loader ends up storing once each `:INHERIT_TYPE` has copied the
+parent's fields, as `bodies.json` `effective_fields` resolve them (a root's are
+its own declarations); like the body page, it recomputes `effective_fields` and
+`lists` with `text_database.py` and refuses any difference. Its matrix has one
+row per body, in `BODYDATA.DAT` order (`compare-body-<name>`), each inheriting
+row naming its parent and linking its `body-<name>-effective` table on
+`bodies.html`, and one column per payload offset in `BODY_FIELD_STORES` that a
+tag reads a value into, in offset order: `+0x00` `GENERIC_BODY_FLAG`, `+0x1c`
+`OPEN_TOP`, `+0x30` and `+0x34` `BUMPER_HEIGHT`, `+0x3c` `MODEL_CD_FACTOR`,
+`+0x40` `MODEL_DOWNFORCE_FACTOR`, `+0x4c`, `+0x50` and `+0x54` `DIMENSIONS`,
+and `+0x5c` `OBJECT_3D_SHAPE`, ten in all; the constant `+0x58` store gets
+none. Each header gives the tag, the value's position, its offset and width,
+and links its `body-store-<TAG>` row. Each cell shows the effective value as
+written on its source line, read from `BODYDATA.DAT` (whose SHA-256 must match
+`bodies.json`), linked to that declaration's row (`body-<source>-line-<n>`) and
+marked declared or inherited from its source record, with the `INHERIT_TYPE`
+path when it is longer than one step; `BUMPER_HEIGHT`'s comma after its first
+value is a separator and is not shown. A zero-filled cell shows
+`not declared (zero-filled)` and no value; `GENERIC_BODY_FLAG` is zero-filled in
+all 50 inheriting bodies, because the copy never writes it. A `DIMENSIONS`
+declared as `0 0 0` (15 demo roots) shows the value `derive_body_dimensions`
+stores in its place, with its float32 bits, labelled "recomputed by
+`derive_body_dimensions`", beside the declaration as written. Three columns then
+count the `MASS`, `COLLISION_SPHERE` and `AEROFOIL` elements as the loader
+leaves each list (`lists`), each linked to the body's
+`body-<name>-list-<TAG>` element table; the element values, the `+0x44` `MASS`
+total and the derived aerofoil words stay on the body page. Under the matrix
+are the declarations the copy overwrote (in the demo, `POWERSTROKE`'s
+`DIMENSIONS` on line 2120) and any "Possibly overwriting" warnings (none in the
+demo). The body "What differs" table gives, per stored value, the distinct
+effective values grouped by the parsed number (`OBJECT_3D_SHAPE` by the exact
+name), each written form shown, and the bodies that hold each; recomputed
+`DIMENSIONS` values are grouped by their float32 bits and listed apart, as are
+zero-filled cells, and lists of more than ten bodies are collapsed. In the demo
+`GENERIC_BODY_FLAG` is zero-filled in 56 bodies, `OPEN_TOP`, both
+`BUMPER_HEIGHT` values, `MODEL_CD_FACTOR` and `MODEL_DOWNFORCE_FACTOR` in 16,
+`OBJECT_3D_SHAPE` in 17 and `DIMENSIONS` in none, 15 of whose cells per value
+are recomputed. The table also counts how the 50 inheriting bodies get each
+field; when `BODYDATA.DAT` is the demo's by `analysis/demo-file-manifest.json`,
+those counts must equal `BODY_FIELD_COUNTS`. No units, physics, aerodynamic or
+mass meaning is claimed. The script exits non-zero without writing the page
+when `BODYDATA.DAT` does not match `bodies.json`; when `effective_fields` or
+`lists` differ from what `text_database.py` derives; when an inheriting body has
+no `effective_fields` entry or its entry lists `unresolved` tags; when a body
+declares a tag that is neither in `BODY_FIELD_STORES`, a list tag nor
+`INHERIT_TYPE`, or has an untagged line; when a mapped tag is declared with rows
+or with a value count other than the number of values `BODY_FIELD_STORES` reads
+for it, or a number tag with a value that is not a number, or a written token
+does not parse to the value `bodies.json` holds; and when the demo counts
+differ.
 
 The page is not committed because it holds game data;
 [`build_research.py`](#research-directory) builds it with the other research
@@ -2307,7 +2360,7 @@ the loader's lookup (byte-checked)* or, when that path's sites are not all in
 named by any car in `CARDATA.DAT`"; in the demo that is the four `DEFAULT_*`
 engines and the three `DEFAULT_*` tyres, while every gearbox and brake is named. The
 Compare records page adds a "Used by cars" column to its gearbox, engine,
-tyre and brake matrices: the number of cars that name each record (front and back apart
+tyre, brake and body matrices: the number of cars that name each record (front and back apart
 for tyres), `0` for none, linked to the record's block. No units, physics or
 menu meaning are claimed, and `CAR_PERFORMANCE` is not shown there. The
 generators take the index as an optional `car_usage` argument; run on their

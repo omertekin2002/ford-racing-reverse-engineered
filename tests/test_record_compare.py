@@ -9,15 +9,16 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import body_dossier
 import brake_dossier
 from dossier_common import NOTICE_LINKS, rights_notice
 import record_compare
 import record_dossier
-from text_database import (BRAKE_FIELD_STORES, DATABASES, ENGINE_FIELD_COUNTS, ENGINE_FIELD_STORES,
+from text_database import (BODY_FIELD_COUNTS, BODY_FIELD_STORES, BRAKE_FIELD_STORES, DATABASES, ENGINE_FIELD_COUNTS, ENGINE_FIELD_STORES,
                            GEARBOX_FIELD_STORES, REPO_ROOT, RESOLVED_TYRE_TABLES, TYRE_SCALAR_STORES, ZERO_FILLED,
-                           effective_brake_fields, effective_engine_fields,
+                           effective_body_fields, effective_brake_fields, effective_engine_fields,
                            effective_scalars, engine_field_counts, load_known_tags, read_database,
-                           resolve_tyre_tables, scalar_counts, table_sources, tyre_table_provenance,
+                           resolve_body_lists, resolve_tyre_tables, scalar_counts, table_sources, tyre_table_provenance,
                            untagged_inherit_consequences)
 import tyre_dossier
 
@@ -186,6 +187,57 @@ COMPARE_BRAKES = """// Brakes for the compare page
 :END
 """
 BRAKE_NAMES = ["ROAD", "TRACK", "TRACK_STRONG"]
+# Bodies for the compare page. ROOT declares DIMENSIONS as zeros after its two COLLISION_SPHERE lines, so
+# derive_body_dimensions stores 1.0, 1.0 and 2.75 in their place; it declares no MODEL_DOWNFORCE_FACTOR, and its
+# BUMPER_HEIGHT writes a comma after its first value. OTHER is a second root, with 0.420 for ROOT's 0.42. CHILD inherits
+# ROOT: it keeps its own OBJECT_3D_SHAPE, its DIMENSIONS and MODEL_CD_FACTOR declared before INHERIT_TYPE are
+# overwritten (the second with a "Possibly overwriting" warning), and it declares MODEL_DOWNFORCE_FACTOR 2.00 (OTHER's 2
+# written another way) after it. GRANDCHILD inherits through CHILD and declares MODEL_CD_FACTOR 0.4200.
+COMPARE_BODIES = """// Bodies for the compare page
+:TYPE ROOT
+:GENERIC_BODY_FLAG 1
+:OPEN_TOP 0
+:MASS BODYWORK 20.00 0.5 0.5 0.5
+:COLLISION_SPHERE 0.0 0.5 1.0 0.5
+:COLLISION_SPHERE 0.0 0.5 -1.0 0.25
+:DIMENSIONS 0.0 0.0 0.0
+:OBJECT_3D_SHAPE ROOTSHAPE
+:BUMPER_HEIGHT 0.42, 0.42
+:MODEL_CD_FACTOR 0.42
+:AEROFOIL
+        :TYPE REAR_SPOILER
+        :POSITION -0.9 1.03 -1.3
+        :POSITION 0.9 1.03 -1.3
+        :POSITION 0.9 1.17 -2.25
+        :POSITION -0.9 1.17 -2.25
+:TYPE OTHER
+:OPEN_TOP 1
+:BUMPER_HEIGHT 0.420 0.5
+:MODEL_CD_FACTOR 0.420
+:MODEL_DOWNFORCE_FACTOR 2
+:DIMENSIONS 1.0 2.0 3.0
+:OBJECT_3D_SHAPE ROOTSHAPE
+:TYPE CHILD
+:OBJECT_3D_SHAPE CHILDSHAPE
+:DIMENSIONS 1.0 2.0 3.0
+:MODEL_CD_FACTOR 0.5
+:INHERIT_TYPE ROOT
+:MODEL_DOWNFORCE_FACTOR 2.00
+:MASS DRIVER 75.0 0.4 0.6 0.0
+:TYPE GRANDCHILD
+:INHERIT_TYPE CHILD
+:OBJECT_3D_SHAPE GRANDSHAPE
+:MODEL_CD_FACTOR 0.4200
+:END
+"""
+BODY_NAMES = ["ROOT", "OTHER", "CHILD", "GRANDCHILD"]
+# The ten stored payload offsets, in order, with the tag and the value's position each holds.
+BODY_COLUMNS = [("GENERIC_BODY_FLAG", "0x00", "one value"), ("OPEN_TOP", "0x1c", "one value"),
+                ("BUMPER_HEIGHT", "0x30", "1st of 2"), ("BUMPER_HEIGHT", "0x34", "2nd of 2"),
+                ("MODEL_CD_FACTOR", "0x3c", "one value"), ("MODEL_DOWNFORCE_FACTOR", "0x40", "one value"),
+                ("DIMENSIONS", "0x4c", "1st of 3"), ("DIMENSIONS", "0x50", "2nd of 3"), ("DIMENSIONS", "0x54", "3rd of 3"),
+                ("OBJECT_3D_SHAPE", "0x5c", "one value")]
+BODY_LISTS = ["MASS", "COLLISION_SPHERE", "AEROFOIL"]
 # The six stored payload offsets, in order, with the tag and the value's position each holds.
 BRAKE_COLUMNS = [("BRAKE_SPEED", "0x14", "one value"), ("BRAKE_RADIUS", "0x1c", "1st of 2"),
                  ("BRAKE_RADIUS", "0x20", "2nd of 2"), ("BRAKE_MAX_FORCE", "0x28", "1st of 2"),
@@ -242,6 +294,15 @@ def write_brakes(game, text=COMPARE_BRAKES):
     return {**database, "effective_fields": effective_brake_fields(database["records"])}
 
 
+def write_bodies(game, text=COMPARE_BODIES):
+    """Write BODYDATA.DAT under game and return bodies.json as text_database.py writes it."""
+    write_database(game, "bodies", text)
+    database = read_database(game, DATABASES["bodies"], KNOWN_TAGS)
+    records = database["records"]
+    return json.loads(json.dumps({**database, "effective_fields": effective_body_fields(records),
+                                  "lists": resolve_body_lists(records)}))
+
+
 def with_tyre_fields(database):
     """tyres.json with the resolved tables, provenance and effective scalars text_database.py adds."""
     records = database["records"]
@@ -282,34 +343,43 @@ class CompareTestCase(unittest.TestCase):
         """Write BRAKDATA.DAT under the game directory and return brakes.json as text_database.py writes it."""
         return write_brakes(self.game, text)
 
-    def build(self, database=None, engines=None, engine_counts=None, tyres=None, tyre_counts=None, brakes=None):
+    def bodies(self, text=COMPARE_BODIES):
+        """Write BODYDATA.DAT under the game directory and return bodies.json as text_database.py writes it."""
+        return write_bodies(self.game, text)
+
+    def build(self, database=None, engines=None, engine_counts=None, tyres=None, tyre_counts=None, brakes=None,
+              bodies=None, body_counts=None, manifest=None):
         database = self.database() if database is None else database
         engines = self.engines() if engines is None else engines
         tyres = self.tyres() if tyres is None else tyres
         brakes = self.brakes() if brakes is None else brakes
+        bodies = self.bodies() if bodies is None else bodies
         path, engines_path = self.root / "gearboxes.json", self.root / "engines.json"
         tyres_path, status = self.root / "tyres.json", self.root / "status.json"
-        brakes_path = self.root / "brakes.json"
+        brakes_path, bodies_path = self.root / "brakes.json", self.root / "bodies.json"
         path.write_text(json.dumps(database), encoding="utf-8")
         engines_path.write_text(json.dumps(engines), encoding="utf-8")
         tyres_path.write_text(json.dumps(tyres), encoding="utf-8")
         brakes_path.write_text(json.dumps(brakes), encoding="utf-8")
+        bodies_path.write_text(json.dumps(bodies), encoding="utf-8")
         status.write_text(json.dumps(STATUS), encoding="utf-8")
-        counts = record_compare.build(path, engines_path, tyres_path, brakes_path, self.game, self.pe, self.output,
-                                      revision="0123abcd", engine_counts=engine_counts, tyre_counts=tyre_counts,
-                                      status_path=status)
+        extra = {} if manifest is None else {"manifest_path": manifest}
+        counts = record_compare.build(path, engines_path, tyres_path, brakes_path, bodies_path, self.game, self.pe,
+                                      self.output, revision="0123abcd", engine_counts=engine_counts,
+                                      tyre_counts=tyre_counts, status_path=status, body_counts=body_counts, **extra)
         self.assertEqual(counts, {"compared_gearboxes": len(database["records"]),
                                   "compared_engines": len(engines["records"]),
                                   "compared_tyres": len(tyres["records"]),
-                                  "compared_brakes": len(brakes["records"])})
+                                  "compared_brakes": len(brakes["records"]),
+                                  "compared_bodies": len(bodies["records"])})
         return self.output.read_text(encoding="utf-8")
 
     def reject(self, fragment, text=None, database=None, engines=None, engine_counts=None, tyres=None,
-               tyre_counts=None, brakes=None):
+               tyre_counts=None, brakes=None, bodies=None, body_counts=None, manifest=None):
         if database is None:
             database = self.database(text)
         with self.assertRaises(ValueError) as caught:
-            self.build(database, engines, engine_counts, tyres, tyre_counts, brakes)
+            self.build(database, engines, engine_counts, tyres, tyre_counts, brakes, bodies, body_counts, manifest)
         self.assertIn(fragment, str(caught.exception))
         self.assertFalse(self.output.exists())
 
@@ -429,14 +499,17 @@ class PageTests(CompareTestCase):
         for text in (f'SHA-256 <code>{PE["sha256"]}</code>', f'SHA-256 <code>{database["sha256"]}</code>',
                      "<dt>Producer revision</dt><dd><code>0123abcd</code> (<code>scripts/record_compare.py</code>)",
                      "<dt>Compared</dt><dd>3 gearboxes, 9 fields each; 6 engines, 20 fields each; 3 tyres, 9 scalar "
-                     "fields and 5 tables each; 3 brakes, 6 stored values each</dd>", "claims no units",
+                     "fields and 5 tables each; 3 brakes, 6 stored values each; 4 bodies, 10 stored values each</dd>",
+                     "claims no units",
+                     "<dt>Body database</dt><dd><code>DATA/ASCII/CARS/BODYDATA.DAT</code> SHA-256 <code>"
+                     f'{self.bodies()["sha256"]}</code></dd>',
                      "<dt>Brake database</dt><dd><code>DATA/ASCII/CARS/BRAKDATA.DAT</code> SHA-256 <code>"
                      f'{self.brakes()["sha256"]}</code></dd>',
                      "<dt>Tyre database</dt><dd><code>DATA/ASCII/CARS/TYREDATA.DAT</code> SHA-256 <code>"
                      f'{self.tyres()["sha256"]}</code></dd>',
-                     "Gearboxes, engines, tyres and brakes are compared.</p>",
+                     "Gearboxes, engines, tyres, brakes and bodies are compared.</p>",
                      '<p>Jump to: <a href="#gearboxes">Gearboxes</a> | <a href="#engines">Engines</a> | '
-                     '<a href="#tyres">Tyres</a> | <a href="#brakes">Brakes</a></p>',
+                     '<a href="#tyres">Tyres</a> | <a href="#brakes">Brakes</a> | <a href="#bodies">Bodies</a></p>',
                      "stores that integer's low byte; this page does not compute it",
                      "No demo gearbox declares <code>:INHERIT_TYPE</code>", "nothing is inherited"):
             self.assertIn(text, page)
@@ -451,7 +524,7 @@ class PageTests(CompareTestCase):
         self.assertNotRegex(page.replace(rights_notice(), ""), r"https?://")
         self.assertEqual({href for href in Links(page).hrefs
                           if not href.startswith(("#", "gearboxes.html#", "engines.html#", "tyres.html#",
-                                                  "brakes.html#"))},
+                                                  "brakes.html#", "bodies.html#"))},
                          {"cars.html", "engines.html", "gearboxes.html", "tyres.html", "brakes.html", "bodies.html", "pcg.html", "routines.html", "questions.html",
                           "questions.html#indigo", *NOTICE_LINKS,
                           *(f"routines.html#{label}" for label in TYRE_ACCESSOR_LABELS.values())})
@@ -1320,6 +1393,363 @@ class BrakeRefusalTests(CompareTestCase):
         self.assertFalse(self.output.exists())
 
 
+def body_matrix_of(page):
+    start = page.index('<table class="matrix bodies">')
+    return page[start:page.index("</table>", start)]
+
+
+def body_cells(page, name):
+    """Body `name`'s matrix cells after its name, as their contents."""
+    row = body_matrix_of(page)
+    row = row[row.index(f'<tr id="compare-body-{name}">'):]
+    return re.findall(r"<td(?: class=\"num\")?>(.*?)</td>", row[:row.index("</tr>")])[1:]
+
+
+def body_differences_of(page):
+    start = page.index('<h3 id="body-differences">')
+    return page[start:page.index("</table>", start)]
+
+
+def body_line_link(name, line, text):
+    return f'<a href="bodies.html#body-{name}-line-{line}" title="{name} line {line}">{text}</a>'
+
+
+def body_value(name, line, text, note):
+    return f'<span class="num">{body_line_link(name, line, text)}</span><br><small>{note}</small>'
+
+
+RECOMPUTED = '<span class="label">recomputed by <code>derive_body_dimensions</code></span>'
+ZERO = f'<span class="label">{ZERO_FILLED}</span><br><small>no value'
+
+
+class BodyMatrixTests(CompareTestCase):
+    def test_one_row_per_body_in_file_order_naming_each_parent(self):
+        rows = re.findall(r'<tr id="compare-body-(\w+)"><td><a href="bodies\.html#body-(\w+)">(\w+)</a><br>'
+                          r"<small>(.*?)</small></td>", body_matrix_of(self.build()))
+        self.assertEqual([name for name, *_ in rows], BODY_NAMES)
+        self.assertEqual([(owner, text) for _, owner, text, _ in rows], [(name, name) for name in BODY_NAMES])
+        kinds = {name: kind for name, *_, kind in rows}
+        self.assertEqual(kinds["ROOT"], "root")
+        self.assertEqual(kinds["OTHER"], "root")
+        self.assertEqual(kinds["GRANDCHILD"], 'inherits <a href="#compare-body-CHILD">CHILD</a>; '
+                                              '<a href="bodies.html#body-GRANDCHILD-effective">effective fields</a>')
+
+    def test_ten_value_columns_in_payload_order_then_three_list_counts(self):
+        header = body_matrix_of(self.build()).split("</tr>")[0]
+        columns = re.findall(r'<th><a href="bodies\.html#body-store-(\w+)"><code>(\w+)</code></a><br>'
+                             r"<small>([^<]+)<br><code>\+ (0x[0-9a-f]+)</code>, ([^<]+)<br>([^<]+)</small></th>", header)
+        self.assertEqual([(tag, offset, position) for tag, _, position, offset, *_ in columns], BODY_COLUMNS)
+        self.assertEqual([tag for tag, *_ in columns], [tag for _, tag, *_ in columns])
+        self.assertEqual({(tag, width, kind) for tag, _, _, _, width, kind in columns if tag != "BUMPER_HEIGHT"
+                          and tag != "DIMENSIONS"},
+                         {("GENERIC_BODY_FLAG", "byte", "integer, low byte"), ("OPEN_TOP", "byte", "integer, low byte"),
+                          ("MODEL_CD_FACTOR", "dword", "float"), ("MODEL_DOWNFORCE_FACTOR", "dword", "float"),
+                          ("OBJECT_3D_SHAPE", "name (0x14 bytes)", "name")})
+        for tag, _, _, offset, width, _ in columns:
+            with self.subTest(tag=tag, offset=offset):
+                self.assertEqual(width, body_dossier.WIDTH_TEXT[BODY_FIELD_STORES[tag]["offsets"][offset]["width"]])
+        self.assertNotIn("0x58", header)
+        self.assertEqual(re.findall(r'<th><a href="bodies\.html#body-list-(\w+)"><code>\w+</code></a><br>'
+                                    r"<small>elements</small></th>", header), BODY_LISTS)
+        self.assertEqual(len(record_compare.body_columns()), 10)
+
+    def test_values_as_written_with_their_source_and_path(self):
+        page = self.build()
+        self.assertEqual(body_cells(page, "OTHER")[:7], [
+            f"{ZERO}</small>", body_value("OTHER", 19, "1", "declared"), body_value("OTHER", 20, "0.420", "declared"),
+            body_value("OTHER", 20, "0.5", "declared"), body_value("OTHER", 21, "0.420", "declared"),
+            body_value("OTHER", 22, "2", "declared"), body_value("OTHER", 23, "1.0", "declared")])
+        self.assertEqual(body_cells(page, "OTHER")[9], body_value("OTHER", 24, "ROOTSHAPE", "declared"))
+        # BUMPER_HEIGHT's first value is shown without the comma that separates it from the second.
+        self.assertEqual(body_cells(page, "ROOT")[2:6], [
+            body_value("ROOT", 10, "0.42", "declared"), body_value("ROOT", 10, "0.42", "declared"),
+            body_value("ROOT", 11, "0.42", "declared"), f"{ZERO}</small>"])
+        root = '<a href="#compare-body-ROOT">ROOT</a>'
+        grandchild = body_cells(page, "GRANDCHILD")
+        self.assertEqual(grandchild[0], f"{ZERO}; the copy never writes it</small>")
+        self.assertEqual(grandchild[1], body_value("ROOT", 4, "0", f"inherited from {root}, path GRANDCHILD &rarr; "
+                                                                    "CHILD &rarr; ROOT"))
+        self.assertEqual(grandchild[4], body_value("GRANDCHILD", 35, "0.4200", "declared"))
+        self.assertEqual(grandchild[5], body_value("CHILD", 30, "2.00",
+                                                   'inherited from <a href="#compare-body-CHILD">CHILD</a>'))
+        self.assertEqual(grandchild[9], body_value("GRANDCHILD", 34, "GRANDSHAPE", "declared"))
+        self.assertEqual(body_cells(page, "CHILD")[4], body_value("ROOT", 11, "0.42", f"inherited from {root}"))
+
+    def test_recomputed_dimensions_show_the_declaration_and_the_stored_values(self):
+        bodies = self.bodies()
+        page = self.build(bodies=bodies)
+        field = next(record for record in bodies["records"] if record["type"] == "ROOT")["fields"]["DIMENSIONS"]
+        self.assertEqual(field["derived"], [1.0, 1.0, 2.75])
+        self.assertEqual(field["derived_bits"], ["0x3f800000", "0x3f800000", "0x40300000"])
+        declared = f'<span class="num">{body_line_link("ROOT", 8, "0.0")}</span>'
+        for name, note in (("ROOT", "declared"), ("CHILD", 'inherited from <a href="#compare-body-ROOT">ROOT</a>'),
+                           ("GRANDCHILD", 'inherited from <a href="#compare-body-ROOT">ROOT</a>, path GRANDCHILD '
+                                          "&rarr; CHILD &rarr; ROOT")):
+            with self.subTest(name=name):
+                self.assertEqual(body_cells(page, name)[6:9], [
+                    f'<span class="num">{value}</span> (<code>{bits}</code>)<br><small>{RECOMPUTED}; declared '
+                    f"{declared}; {note}</small>" for value, bits in zip(field["derived"], field["derived_bits"],
+                                                                         strict=True)])
+        # The same values and bits, in the same wording, as the body page shows them.
+        body_dossier.build(self.root / "bodies.json", self.pe, self.output.parent / body_dossier.PAGE,
+                           revision="0123abcd", game_dir=self.game)
+        shown = (self.output.parent / body_dossier.PAGE).read_text(encoding="utf-8")
+        self.assertIn('<span class="num">1.0</span> (<code>0x3f800000</code>), <span class="num">1.0</span> (<code>'
+                      '0x3f800000</code>), <span class="num">2.75</span> (<code>0x40300000</code>)', shown)
+        self.assertIn(RECOMPUTED, shown)
+
+    def test_list_counts_link_the_element_tables(self):
+        page = self.build()
+        counts = {name: re.findall(r'<a href="bodies\.html#body-(\w+)-list-(\w+)">(\d+)</a>', "".join(
+            body_cells(page, name)[10:])) for name in BODY_NAMES}
+        self.assertEqual(counts["ROOT"], [("ROOT", "MASS", "1"), ("ROOT", "COLLISION_SPHERE", "2"),
+                                          ("ROOT", "AEROFOIL", "1")])
+        self.assertEqual(counts["OTHER"], [("OTHER", tag, "0") for tag in BODY_LISTS])
+        # INHERIT_TYPE copies the AEROFOIL list but never the MASS or COLLISION_SPHERE heads.
+        self.assertEqual(counts["CHILD"], [("CHILD", "MASS", "1"), ("CHILD", "COLLISION_SPHERE", "0"),
+                                           ("CHILD", "AEROFOIL", "1")])
+        self.assertEqual(counts["GRANDCHILD"], [("GRANDCHILD", "MASS", "0"), ("GRANDCHILD", "COLLISION_SPHERE", "0"),
+                                                ("GRANDCHILD", "AEROFOIL", "1")])
+
+    def test_overwritten_declarations_and_warnings_are_listed_under_the_matrix(self):
+        page = self.build()
+        self.assertIn('<p id="body-overwritten">Declared before <code>INHERIT_TYPE</code> and overwritten by the copy, '
+                      f'so shown in no cell: {body_line_link("CHILD", 27, "CHILD line 27")} (<code>:DIMENSIONS</code>), '
+                      f'{body_line_link("CHILD", 28, "CHILD line 28")} (<code>:MODEL_CD_FACTOR</code>).</p>', page)
+        self.assertIn('<p id="body-warnings">The copy calls its "Possibly overwriting" warning for '
+                      f'<code>:MODEL_CD_FACTOR</code> declared on {body_line_link("CHILD", 28, "CHILD line 28")}, '
+                      f'copied over on {body_line_link("CHILD", 29, "CHILD line 29")}.</p>', page)
+        self.assertNotIn("CHILD line 27", body_matrix_of(page))
+        quiet = self.build(bodies=self.bodies(COMPARE_BODIES.replace(":DIMENSIONS 1.0 2.0 3.0\n:MODEL_CD_FACTOR 0.5\n",
+                                                                     "")))
+        self.assertNotIn('id="body-overwritten"', quiet)
+        self.assertNotIn('id="body-warnings"', quiet)
+
+    def test_every_body_page_link_names_an_id_on_the_body_page(self):
+        page = self.build()
+        body_dossier.build(self.root / "bodies.json", self.pe, self.output.parent / body_dossier.PAGE,
+                           revision="0123abcd", game_dir=self.game)
+        ids = set(Links((self.output.parent / body_dossier.PAGE).read_text(encoding="utf-8")).ids)
+        links = Links(page)
+        fragments = [href.removeprefix("bodies.html#") for href in links.hrefs if href.startswith("bodies.html#")]
+        self.assertEqual([fragment for fragment in fragments if fragment not in ids], [])
+        # Per body: its name, 3 list counts and every cell with a value (the 4 zero-filled cells have none); per
+        # inheriting body its "Effective fields" table; per column its store row; and the 2 overwritten lines and the
+        # warning's 2 lines under the matrix.
+        values = len(BODY_NAMES) * 10 - 4
+        self.assertEqual(sum("-line-" in fragment for fragment in fragments), values + 2 + 2)
+        self.assertEqual(sum(fragment.endswith("-effective") for fragment in fragments), 2)
+        self.assertEqual(sum(fragment.startswith("body-store-") for fragment in fragments), 10)
+        self.assertEqual(sum(fragment.startswith("body-list-") for fragment in fragments), 3)
+        self.assertEqual(sum("-list-" in fragment and not fragment.startswith("body-list-") for fragment in fragments),
+                         len(BODY_NAMES) * 3)
+        self.assertEqual([href for href in links.hrefs if href.startswith("#") and href[1:] not in links.ids], [])
+        self.assertEqual(len(links.ids), len(set(links.ids)))
+
+    def test_section_follows_brakes_and_sits_in_a_scrolling_wrapper(self):
+        page = self.build()
+        self.assertLess(page.index('<h2 id="brakes">'), page.index('<h2 id="bodies">'))
+        self.assertIn('<div class="wide"><table class="matrix bodies">', page)
+        bodies = page[page.index('<h2 id="bodies">'):]
+        for text in ("This page claims no units and no physics, aerodynamic or mass meaning",
+                     "2 roots, which declare their own values, and 2 bodies that inherit",
+                     "This <code>BODYDATA.DAT</code> is not the demo's, so these counts are not checked against "
+                     "<code>BODY_FIELD_COUNTS</code>."):
+            self.assertIn(text, bodies)
+
+    def test_other_sections_are_unchanged_by_the_bodies(self):
+        # Two different BODYDATA.DAT files change only the shared header and the body section.
+        first = self.build()
+        second = self.build(bodies=self.bodies(COMPARE_BODIES.replace("0.4200", "0.43").replace("OTHER", "SPARE")))
+        start, end = first.index('<h2 id="gearboxes">'), first.index('<h2 id="bodies">')
+        self.assertEqual(second[second.index('<h2 id="gearboxes">'):second.index('<h2 id="bodies">')],
+                         first[start:end])
+        self.assertNotEqual(second[end:], first[end:])
+
+
+class BodyDifferencesTests(CompareTestCase):
+    def differences(self, text=COMPARE_BODIES):
+        bodies = self.bodies(text)
+        return record_compare.body_differences(
+            record_compare.check_bodies(bodies, (self.game / DATABASES["bodies"]).read_bytes())["bodies"])
+
+    def test_numbers_group_by_number_names_by_name_and_recomputed_values_by_bits(self):
+        found = self.differences()
+        self.assertEqual(list(found), [offset for _, offset, _ in BODY_COLUMNS])
+        shown = {offset: ([(group["forms"], group["bodies"]) for group in entry["groups"]],
+                          [(group["value"], group["bits"], group["forms"], group["bodies"]) for group in entry["recomputed"]],
+                          entry["zero_filled"]) for offset, entry in found.items()}
+        # 0.42 as written, 0.420 and the inherited and declared 0.4200 are one number, each spelling kept.
+        self.assertEqual(shown["0x3c"], ([(["0.42", "0.420", "0.4200"], BODY_NAMES)], [], []))
+        self.assertEqual(shown["0x30"], ([(["0.42", "0.420"], BODY_NAMES)], [], []))
+        self.assertEqual(shown["0x34"], ([(["0.42"], ["ROOT", "CHILD", "GRANDCHILD"]), (["0.5"], ["OTHER"])], [], []))
+        self.assertEqual(shown["0x40"], ([(["2", "2.00"], ["OTHER", "CHILD", "GRANDCHILD"])], [], ["ROOT"]))
+        self.assertEqual(shown["0x00"], ([(["1"], ["ROOT"])], [], ["OTHER", "CHILD", "GRANDCHILD"]))
+        self.assertEqual(shown["0x54"], ([(["3.0"], ["OTHER"])],
+                                         [(2.75, "0x40300000", ["0.0"], ["ROOT", "CHILD", "GRANDCHILD"])], []))
+        self.assertEqual(shown["0x5c"], ([(["CHILDSHAPE"], ["CHILD"]), (["GRANDSHAPE"], ["GRANDCHILD"]),
+                                          (["ROOTSHAPE"], ["ROOT", "OTHER"])], [], []))
+
+    def test_table_rows_counts_and_same_in_all(self):
+        table = body_differences_of(self.build())
+        rows = dict(re.findall(r'<tr id="differs-body-(\w+-0x[0-9a-f]+)">(.*?)</tr>', table))
+        self.assertEqual(list(rows), [f"{tag}-{offset}" for tag, offset, _ in BODY_COLUMNS])
+        self.assertIn('<td>1, by number</td><td><span class="label">same in all 4</span>: <code>0.42</code>, '
+                      "<code>0.420</code>, <code>0.4200</code></td><td>2 inheriting: 1 declared, 1 inherited, 0 "
+                      "zero-filled</td>", rows["MODEL_CD_FACTOR-0x3c"])
+        self.assertIn("<td>2 inheriting: 0 declared, 0 inherited, 2 zero-filled</td>", rows["GENERIC_BODY_FLAG-0x00"])
+        self.assertIn(f'<li><span class="label">{ZERO_FILLED}</span>, no value (1): '
+                      '<a href="#compare-body-ROOT">ROOT</a></li>', rows["MODEL_DOWNFORCE_FACTOR-0x40"])
+        self.assertIn("<td>2, by number, 1 recomputed by float32 bits</td>", rows["DIMENSIONS-0x54"])
+        self.assertIn(f'<li><span class="num">2.75</span> (<code>0x40300000</code>), {RECOMPUTED} from declared '
+                      '<code>0.0</code> (3): <a href="#compare-body-ROOT">ROOT</a>, <a href="#compare-body-CHILD">'
+                      'CHILD</a>, <a href="#compare-body-GRANDCHILD">GRANDCHILD</a></li>', rows["DIMENSIONS-0x54"])
+        self.assertIn("<td>3, by name</td>", rows["OBJECT_3D_SHAPE-0x5c"])
+        self.assertEqual(sum("same in all" in row for row in rows.values()), 2)
+
+    def test_long_body_lists_are_collapsed(self):
+        many = COMPARE_BODIES.replace(":END\n", "".join(f":TYPE EXTRA{i}\n:INHERIT_TYPE OTHER\n:OBJECT_3D_SHAPE X\n"
+                                                        for i in range(10)) + ":END\n")
+        table = body_differences_of(self.build(bodies=self.bodies(many)))
+        rows = dict(re.findall(r'<tr id="differs-body-(\w+-0x[0-9a-f]+)">(.*?)</tr>', table))
+        self.assertIn('<code>1</code> (11): <details><summary>11 bodies</summary><a href="#compare-body-OTHER">OTHER'
+                      "</a>, ", rows["OPEN_TOP-0x1c"])
+        self.assertNotIn("<details>", rows["OPEN_TOP-0x1c"].split("<li>")[1])
+
+    def test_demo_counts_are_checked_only_for_the_demo_bodydata(self):
+        bodies = self.bodies()
+        counts = record_compare.body_field_counts(bodies["effective_fields"])
+        self.assertEqual(counts["MODEL_CD_FACTOR"], {"inherited": 1, "declared": 1})
+        page = self.build(bodies=bodies, body_counts=counts)
+        self.assertIn("For the demo's <code>BODYDATA.DAT</code> these counts are the ones <code>scripts/text_database.py"
+                      "</code> records in <code>BODY_FIELD_COUNTS</code>; the page is not written when they differ.",
+                      page)
+        manifest = json.loads((REPO_ROOT / "analysis/demo-file-manifest.json").read_text())
+        demo = next(item["sha256"] for item in manifest if item["path"] == DATABASES["bodies"])
+        self.assertIs(record_compare.demo_body_counts({"source": DATABASES["bodies"], "sha256": demo}),
+                      BODY_FIELD_COUNTS)
+        self.assertIsNone(record_compare.demo_body_counts({"source": DATABASES["bodies"], "sha256": "0" * 64}))
+        self.assertIsNone(record_compare.demo_body_counts({"source": DATABASES["brakes"], "sha256": demo}))
+
+    def test_counts_that_differ_from_the_record_are_refused_only_for_the_demo(self):
+        bodies = self.bodies()
+        # A manifest that names this BODYDATA.DAT as the demo's: its counts are not BODY_FIELD_COUNTS.
+        manifest = self.root / "manifest.json"
+        manifest.write_text(json.dumps([{"path": DATABASES["bodies"], "sha256": bodies["sha256"]}]), encoding="utf-8")
+        with self.assertRaises(ValueError) as caught:
+            self.build(bodies=bodies, manifest=manifest)
+        self.assertIn("The inheriting bodies' effective field counts differ from BODY_FIELD_COUNTS: GENERIC_BODY_FLAG "
+                      f"{{'{ZERO_FILLED}': 2}}, not {{'{ZERO_FILLED}': 50}}", str(caught.exception))
+        self.assertFalse(self.output.exists())
+        # The same file under another manifest is not the demo's, so nothing records its counts.
+        manifest.write_text(json.dumps([{"path": DATABASES["bodies"], "sha256": "0" * 64}]), encoding="utf-8")
+        self.assertIn("not checked against <code>BODY_FIELD_COUNTS</code>", self.build(bodies=bodies, manifest=manifest))
+        counts = record_compare.body_field_counts(bodies["effective_fields"])
+        with self.assertRaises(ValueError) as caught:
+            self.build(bodies=bodies, body_counts={**counts, "OPEN_TOP": {"inherited": 1, "declared": 1}})
+        self.assertIn("OPEN_TOP {'inherited': 2}, not {'inherited': 1, 'declared': 1}", str(caught.exception))
+
+
+class BodyRefusalTests(CompareTestCase):
+    def reject_bodies(self, fragment, bodies):
+        self.reject(fragment, database=self.database(), bodies=bodies)
+
+    def tampered(self, name, change, key="records"):
+        """bodies.json with `change` applied to body `name`'s record (or its `effective_fields` entry)."""
+        bodies = self.bodies()
+        if key == "records":
+            change(next(record for record in bodies["records"] if record["type"] == name))
+        else:
+            change(bodies[key][name])
+        return bodies
+
+    def test_bodydata_that_does_not_match_bodies_json(self):
+        bodies = self.bodies()
+        write_bodies(self.game, COMPARE_BODIES.replace("0.4200", "0.43"))
+        self.reject_bodies("DATA/ASCII/CARS/BODYDATA.DAT does not match bodies.json's SHA-256", bodies)
+
+    def test_missing_bodydata(self):
+        bodies = self.bodies()
+        (self.game / DATABASES["bodies"]).unlink()
+        with self.assertRaisesRegex(ValueError, "BODYDATA.DAT not found under"):
+            self.build(bodies=bodies)
+        self.assertFalse(self.output.exists())
+
+    def test_effective_fields_or_lists_that_differ_from_text_database(self):
+        def fields(entry):
+            entry["fields"]["OPEN_TOP"]["source_line"] = 19
+        self.reject_bodies("bodies.json effective_fields disagrees with the record declarations",
+                           self.tampered("CHILD", fields, "effective_fields"))
+
+        def lists(entry):
+            entry["MASS"]["loader_order"] = []
+        self.reject_bodies("bodies.json lists disagree with the record declarations",
+                           self.tampered("CHILD", lists, "lists"))
+
+    def test_inheriting_body_without_effective_fields(self):
+        bodies = self.bodies()
+        del bodies["effective_fields"]["CHILD"]
+        self.reject_bodies("body 'CHILD' (line 25) declares :INHERIT_TYPE, but bodies.json gives it no "
+                           "effective_fields", bodies)
+
+    def test_unresolved_items(self):
+        def change(entry):
+            entry["unresolved"] = ["MASS"]
+        self.reject_bodies("body 'CHILD' (line 25): bodies.json lists unresolved tags MASS",
+                           self.tampered("CHILD", change, "effective_fields"))
+
+    def test_unmapped_tags_and_untagged_lines(self):
+        def field(record):
+            record["fields"]["CAPACITY"] = {"line": 5, "values": [1.5]}
+        self.reject_bodies("body 'ROOT' (line 2) declares tags with no byte-checked store: CAPACITY",
+                           self.tampered("ROOT", field))
+
+        def repeated(record):
+            record["repeated"]["BALLAST"] = []
+        self.reject_bodies("body 'ROOT' (line 2) declares tags with no byte-checked store: BALLAST",
+                           self.tampered("ROOT", repeated))
+
+        def untagged(record):
+            record["untagged"] = [{"line": 20, "tokens": ["OPEN_TOP", "1"]}]
+        self.reject_bodies("body 'OTHER' (line 18) has untagged lines (20)", self.tampered("OTHER", untagged))
+
+    def test_rows_or_the_wrong_value_count(self):
+        def rows(record):
+            record["fields"]["OPEN_TOP"]["rows"] = [[1]]
+        self.reject_bodies("body 'OTHER' (line 18): :OPEN_TOP on line 19 is not 1 inline value, one per value the "
+                           "loader reads", self.tampered("OTHER", rows))
+
+        def two(record):
+            record["fields"]["DIMENSIONS"]["values"] = [1.0, 2.0]
+        self.reject_bodies("body 'OTHER' (line 18): :DIMENSIONS on line 23 is not 3 inline values",
+                           self.tampered("OTHER", two))
+
+    def test_number_tag_that_is_not_a_number(self):
+        def change(record):
+            record["fields"]["BUMPER_HEIGHT"]["values"] = [0.42, "HIGH"]
+        self.reject_bodies("body 'OTHER' (line 18): :BUMPER_HEIGHT on line 20 is read as a number, but 'HIGH' is not "
+                           "a number", self.tampered("OTHER", change))
+
+    def test_written_token_that_disagrees_with_the_json(self):
+        def second(record):
+            record["fields"]["BUMPER_HEIGHT"]["values"] = [0.42, 0.6]
+        self.reject_bodies("body 'OTHER' (line 18): line 20 of DATA/ASCII/CARS/BODYDATA.DAT declares '0.5', but "
+                           "bodies.json holds 0.6", self.tampered("OTHER", second))
+
+        def kind(record):
+            record["fields"]["MODEL_DOWNFORCE_FACTOR"]["values"] = [2.0]
+        self.reject_bodies("declares '2', but bodies.json holds 2.0", self.tampered("OTHER", kind))
+
+        def name(record):
+            record["fields"]["OBJECT_3D_SHAPE"]["values"] = ["OTHERSHAPE"]
+        self.reject_bodies("declares 'ROOTSHAPE', but bodies.json holds 'OTHERSHAPE'", self.tampered("OTHER", name))
+
+        def line(record):
+            record["fields"]["OPEN_TOP"]["line"] = 20
+        self.reject_bodies("body 'OTHER' (line 18): line 20 of DATA/ASCII/CARS/BODYDATA.DAT is not ':OPEN_TOP' and 1 "
+                           "value", self.tampered("OTHER", line))
+
+
 class DemoManifestTests(unittest.TestCase):
     """analysis/demo-file-manifest.json is the 2004 demo's, restored byte for byte; Shuffle's lives beside it."""
 
@@ -1372,9 +1802,11 @@ class ScriptTests(unittest.TestCase):
             tyres.write_text(json.dumps(write_tyres(game)), encoding="utf-8")
             brakes = root / "brakes.json"
             brakes.write_text(json.dumps(write_brakes(game)), encoding="utf-8")
+            bodies = root / "bodies.json"
+            bodies.write_text(json.dumps(write_bodies(game)), encoding="utf-8")
             output = root / "compare.html"
             inputs = ("--gearboxes", str(gearboxes), "--engines", str(engines), "--tyres", str(tyres), "--brakes",
-                      str(brakes), "--game", str(game))
+                      str(brakes), "--bodies", str(bodies), "--game", str(game))
             result = self.run_script(*inputs, "--output", str(output))
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("record_compare.py: gearbox 'TRACK' (line 13) does not declare DIFF_TYPE", result.stderr)
@@ -1384,7 +1816,7 @@ class ScriptTests(unittest.TestCase):
             gearboxes.write_text(json.dumps(read_database(game, DATABASES["gearboxes"], KNOWN_TAGS)), encoding="utf-8")
             result = self.run_script(*inputs, "--output", str(output))
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("Compared 3 gearboxes, 6 engines, 3 tyres and 3 brakes field by field", result.stdout)
+            self.assertIn("Compared 3 gearboxes, 6 engines, 3 tyres, 3 brakes and 4 bodies field by field", result.stdout)
             self.assertTrue(output.is_file())
             output.unlink()
             # An engine refusal exits the same way.
@@ -1414,6 +1846,15 @@ class ScriptTests(unittest.TestCase):
             self.assertIn("record_compare.py: brake 'TRACK' (line 8) declares :INHERIT_TYPE on line 9", result.stderr)
             self.assertNotIn("Traceback", result.stderr)
             self.assertFalse(output.exists())
+            # And a body refusal.
+            brakes.write_text(json.dumps(write_brakes(game)), encoding="utf-8")
+            write_bodies(game, COMPARE_BODIES.replace("0.4200", "0.43"))
+            result = self.run_script(*inputs, "--output", str(output))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("record_compare.py: DATA/ASCII/CARS/BODYDATA.DAT does not match bodies.json's SHA-256",
+                          result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertFalse(output.exists())
 
     def test_help_documents_flags_and_defaults(self):
         result = self.run_script("--help")
@@ -1423,6 +1864,7 @@ class ScriptTests(unittest.TestCase):
         self.assertRegex(text, r"--engines .*default: [^)]*engines\.json\)")
         self.assertRegex(text, r"--tyres .*default: [^)]*tyres\.json\)")
         self.assertRegex(text, r"--brakes .*default: [^)]*brakes\.json\)")
+        self.assertRegex(text, r"--bodies .*default: [^)]*bodies\.json\)")
         self.assertRegex(text, r"--status .*default: [^)]*analysis/annotated/status\.json\)")
         self.assertRegex(text, r"--output .*default: [^)]*artifacts/dossier/compare\.html\)")
 

@@ -32,7 +32,7 @@ EVIDENCE = ("evidence/annotated/selected.c", "evidence/annotated/status.json", "
 # The car loader's store of the back tyre record; without it in field-evidence.json, CAR_BACK_TYRE_TYPE is declared by
 # name.
 BACK_TYRE_STORE = 0x005210AC
-COUNTS = {"cars": 3, "engines": 7, "gearboxes": 3, "compared_gearboxes": 3, "compared_engines": 7, "compared_tyres": 3, "tyres": 3, "brakes": 2, "compared_brakes": 2, "bodies": 2, "pcg_collections": 2, "pcg_graphics": 5, "routines": 25,
+COUNTS = {"cars": 3, "engines": 7, "gearboxes": 3, "compared_gearboxes": 3, "compared_engines": 7, "compared_tyres": 3, "tyres": 3, "brakes": 2, "compared_brakes": 2, "bodies": 2, "compared_bodies": 2, "pcg_collections": 2, "pcg_graphics": 5, "routines": 25,
           "questions": 3}
 
 
@@ -376,10 +376,12 @@ class BuildTests(ResearchTestCase):
             for fragment in fragments:
                 self.assertIn(f'id="{fragment}"', cars, (page, fragment))
         compare = pages["compare.html"]
-        self.assertEqual(compare.count("<th>Used by cars"), 4)
+        self.assertEqual(compare.count("<th>Used by cars"), 5)
         self.assertIn('<td class="num"><a href="brakes.html#brake-ROAD-used-by">2</a></td>', compare)
         self.assertIn('<td class="num"><a href="brakes.html#brake-TRACK-used-by">1</a></td>', compare)
         self.assertEqual(len(re.findall(r'<tr id="compare-brake-\w+">', compare)), COUNTS["compared_brakes"])
+        self.assertEqual(len(re.findall(r'<tr id="compare-body-\w+">', compare)), COUNTS["compared_bodies"])
+        self.assertIn('<td class="num"><a href="bodies.html#body-COUPE_BODY-used-by">', compare)
         self.assertIn('<td>front <a href="tyres.html#tyre-CHILD-used-by">2</a><br>back '
                       '<a href="tyres.html#tyre-CHILD-used-by">1</a></td>', compare)
         self.assertIn('<td class="num"><a href="gearboxes.html#gearbox-TRACK-used-by">0</a></td>', compare)
@@ -828,6 +830,16 @@ class VerifierTests(unittest.TestCase):
                 self.edit("brakes.html", f'id="{anchor}"', 'id="gone"')
                 self.reject(f"compare.html has a broken local link: 'brakes.html#{anchor}' names no id in brakes.html")
 
+    def test_compare_page_links_a_missing_body_page_anchor(self):
+        # A declaration row, a store-table row, an "Effective fields" table, an element table and a "Used by cars"
+        # block on the body page, each linked from the Compare records page's body section.
+        for anchor in ("body-ROADSTER_BODY-line-6", "body-store-DIMENSIONS", "body-COUPE_BODY-effective",
+                       "body-COUPE_BODY-list-AEROFOIL", "body-COUPE_BODY-used-by"):
+            with self.subTest(anchor=anchor):
+                self.setUp()
+                self.edit("bodies.html", f'id="{anchor}"', 'id="gone"')
+                self.reject(f"compare.html has a broken local link: 'bodies.html#{anchor}' names no id in bodies.html")
+
     def test_record_pages_link_a_missing_cars_page_anchor(self):
         # A car section and a car loader row on the cars page, each linked from the record pages' "Used by cars"
         # blocks and the compare page's counts link those blocks.
@@ -929,7 +941,7 @@ class CommandTests(unittest.TestCase):
         result = self.run_script("--game", str(write_game(self.root / "game")), "--output", str(output))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Wrote 11 verified pages", result.stdout)
-        self.assertIn("3 cars, 7 engines (7 compared), 3 gearboxes (3 compared), 3 tyres (3 compared), 2 brakes (2 compared), 2 bodies, 62 PCG collections, 654 graphics, 25 routines and "
+        self.assertIn("3 cars, 7 engines (7 compared), 3 gearboxes (3 compared), 3 tyres (3 compared), 2 brakes (2 compared), 2 bodies (2 compared), 62 PCG collections, 654 graphics, 25 routines and "
                       "3 open questions", result.stdout)
         self.assertEqual(files_under(output), sorted((*PAGES, *EVIDENCE)))
         self.assertIn("62 collections, 654 graphics", (output / INDEX_PAGE).read_text(encoding="utf-8"))
