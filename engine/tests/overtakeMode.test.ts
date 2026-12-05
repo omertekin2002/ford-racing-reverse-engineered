@@ -8,15 +8,15 @@ import { fileURLToPath } from "node:url";
 import {
   aiReferenceGap, buildRaceHudInput, overtakeResultRows, overtakeSnapshot, playerDrivingInput, type RaceHudSource,
 } from "../src/app";
-import { resolveCarConfig, type RacingLine } from "../src/formats/databases";
+import { loadOvertakeTables, resolveCarConfig, type RacingLine } from "../src/formats/databases";
 import type { TranslationTable } from "../src/formats/tlate";
 import { sampleRacingLine, wrapTrackProgress } from "../src/game/aiDriver";
 import {
-  aiPowerMultiplier, isSupportedRaceMode, OVERTAKE_CARS, OVERTAKE_LAPS, OVERTAKE_MAX_AHEAD, OVERTAKE_MIN_SPACING,
+  aiPowerMultiplier, isSupportedRaceMode, OVERTAKE_CARS, OVERTAKE_LAPS, OVERTAKE_MAX_AHEAD, OVERTAKE_MIN_SPACING, OVERTAKE_RECYCLE_HEADWAY,
   OVERTAKE_RECYCLE_BEHIND, overtakeCarGroup, overtakeRules, RaceManager, type OvertakeRules, type RaceEntrant,
   type RaceObservation,
 } from "../src/game/raceManager";
-import { applyOvertakeRecycle, EMPTY_DRIVING } from "../src/game/raceStep";
+import { applyOvertakeRecycle, EMPTY_DRIVING, overtakeTopSpeed } from "../src/game/raceStep";
 import { installedSweepTracks, loadSweepTables, loadSweepTrack, runSweepTrack, summarizeSweep } from "../src/game/raceSweep";
 import { VehiclePhysics } from "../src/physics/vehiclePhysics";
 import { buildHudDrawList, overtakeCountText, overtakeTimeText } from "../src/ui/hudModel";
@@ -145,6 +145,12 @@ test("the tables give the time limit, target and spacings per track, car group a
   assert.deepEqual([EASY, MEDIUM, HARD].map(d => aiPowerMultiplier("OVERTAKE", d)), [1, 1, 1]);
 });
 
+test("a game tree without the OVERTAKE tables still loads; OVERTAKE then has no rules to race", async () => {
+  const tables = await loadOvertakeTables({ has: () => false, readText: () => Promise.reject(new Error("missing")) });
+  assert.deepEqual(Object.values(tables).map(table => table.size), [0, 0, 0, 0, 0]);
+  assert.throws(() => overtakeRules(tables, "ENGAF", "MODERN", "MEDIUM"), RangeError);
+});
+
 test("the rivals start ahead of the player in single file on the racing line, startSpacing apart", () => {
   const line = circuit(100, 3);
   const race = new RaceManager({ line, entrants, laps: OVERTAKE_LAPS, mode: "OVERTAKE", overtake: rules, startU: 0.02 });
@@ -230,6 +236,40 @@ test("a rival OVERTAKE_RECYCLE_BEHIND metres behind the player moves raceSpacing
   field.metres.set("a1", recycle!.progress * line.length);
   field.drive("p", 200, 40);
   assert.ok(race.overtake!.overtakes >= 6, String(race.overtake!.overtakes));
+});
+
+test("a recycled car slower than the one it lands ahead of starts at its own top speed, further ahead", () => {
+  const line = circuit(200);
+  const slowEntrants = entrants.map(e => (e.id === "a1" ? { ...e, topSpeed: 21 } : e));
+  const race = new RaceManager({
+    line, entrants: slowEntrants, laps: OVERTAKE_LAPS, mode: "OVERTAKE", introSeconds: 0, overtake: rules,
+  });
+  race.update(3, []);
+  const field = new Field(line, race);
+  field.drive("p", 25, 10);
+  const frontBefore = field.progressOf("a5");
+  const recycles: ReturnType<RaceManager["takeRecycles"]> = [];
+  for (let i = 0; i < 40 && !recycles.length; i++) {
+    field.metres.set("p", field.metres.get("p")! + 1);
+    race.update(0.05, field.observations(31));
+    recycles.push(...race.takeRecycles());
+  }
+  assert.equal(recycles[0]?.id, "a1");
+  // 31 m/s capped to 21: 10 m/s of closing speed for OVERTAKE_RECYCLE_HEADWAY (2 s) adds 20 m to raceSpacing.
+  assert.equal(recycles[0]!.speed, 21);
+  assert.equal(OVERTAKE_RECYCLE_HEADWAY, 2);
+  assert.ok(Math.abs(recycles[0]!.progress * line.length - (frontBefore + rules.raceSpacing + 20)) < 1e-6);
+});
+
+test("a rival that starts past a lap checkpoint still completes its lap", () => {
+  const line = circuit(40); // 251 m: a5 starts at 91 m, past the 0.3 checkpoint (75 m)
+  const race = overtakeRace(line, { startSpacing: 20 });
+  const field = new Field(line, race);
+  assert.ok(field.progressOf("a5") > 0.3 * line.length);
+  field.drive("a5", 200, 40); // 291 m: over the line
+  const a5 = race.standings.find(s => s.id === "a5")!;
+  assert.equal(a5.completedLaps, 1);
+  assert.equal(race.phase, "RACING", "a rival's lap never ends an OVERTAKE race");
 });
 
 test("a rival that would land too far ahead of the player waits for room", () => {
@@ -360,16 +400,10 @@ test("a recycled body keeps rolling at the speed it was given, in a sensible gea
   assert.ok(physics.state.rpm > 2000 && physics.state.rpm <= physics.state.maxRpm, `rpm ${physics.state.rpm}`);
   for (let i = 0; i < 60; i++) physics.step(1 / 60, { ...EMPTY_DRIVING, throttle: 0.6 });
   assert.ok(physics.state.speedMps > 25, `${physics.state.speedMps} m/s after 1 s`);
-  // A car is never dropped in faster than its own CARDATA top speed (MODEL_T: 80 mph, 35.8 m/s).
-  const slow = resolveCarConfig(tables.vehicles, "MODEL_T");
-  const rated = slow.car.fields.CAR_APPROXIMATE_TOP_SPEED! * 0.44704;
-  const modelT = new VehiclePhysics(slow, track.spatial, { position: slot.position, yaw: 0 });
-  applyOvertakeRecycle({ physics: modelT, lowSpeedTimer: 0, flippedTimer: 0 }, {
-    id: "a4", u: slot.track.u, progress: slot.progress, position: slot.position, forward: slot.forward,
-    yaw: Math.atan2(slot.forward[0], slot.forward[2]), speed: 50,
-  });
-  assert.ok(rated > 0 && rated < 50);
-  assert.ok(Math.abs(modelT.state.speedMps - rated) < 1e-9, `${modelT.state.speedMps} vs ${rated}`);
+  // The cap RaceManager applies to a recycled car: its CARDATA top speed (MODEL_T: 80 mph, 35.8 m/s).
+  assert.ok(Math.abs(overtakeTopSpeed(resolveCarConfig(tables.vehicles, "MODEL_T"))! - 80 * 0.44704) < 1e-9);
+  assert.equal(overtakeTopSpeed({ car: { ...config.car, fields: { ...config.car.fields, CAR_APPROXIMATE_TOP_SPEED: 0 } } }),
+    undefined);
   // Placed at rest, it is exactly setPose.
   const still = new VehiclePhysics(config, track.spatial, { position: slot.position, yaw: 0 });
   const posed = new VehiclePhysics(config, track.spatial, { position: slot.position, yaw: 0 });

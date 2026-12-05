@@ -1107,14 +1107,14 @@ average; targets 23 on 78 tracks, 25 on 42, and 5, 13 or 18 on the rest):
 |---|---|---|
 | Errors | 0 | 0 |
 | NaN pairs | 0 | 0 |
-| Spin-outs | 8 | 72 (car 9, wall 28, both 5, none 30) |
-| Wrong-way seconds | 17.8 | 132.5 (25 pairs) |
-| Flip resets | – | 2 |
-| Distance, all pairs (m) | 798,183 | 1,678,057 |
-| Overtakes / required | – | 236 / 2,898; target reached on 0 tracks |
-| Rivals recycled ahead | – | 198 |
+| Spin-outs | 8 | 70 (car 8, wall 24, both 5, none 33) |
+| Wrong-way seconds | 17.8 | 143.0 (26 pairs) |
+| Flip resets | – | 3 |
+| Distance, all pairs (m) | 798,183 | 1,677,430 |
+| Overtakes / required | – | 222 / 2,898; target reached on 0 tracks |
+| Rivals recycled ahead | – | 187 |
 
-The AI stand-in made 0–5 overtakes per track (median 2). The `RACING` report
+The AI stand-in made 0–4 overtakes per track (median 2). The `RACING` report
 is byte-identical with and without this change.
 
 The races are about twice as long as the 45 s sweep, and an OVERTAKE race
@@ -1123,8 +1123,10 @@ A replay of the eight tracks with the most spins showed recycling caused only a
 few of them. Of 27 spins there, 3 came within 3 s of a recycle, all on
 `MODEL_T`. Each `MODEL_T` had been dropped in at the speed of the faster car
 ahead of it, 38–50 m/s. A recycled car now starts no faster than its own
-`CAR_APPROXIMATE_TOP_SPEED` (35.8 m/s for `MODEL_T`). That took `MODEL_T`
-from 33 spins to 22, and all spins from 78 to 72. The other spins match
+`CAR_APPROXIMATE_TOP_SPEED` (35.8 m/s for `MODEL_T`). When that cap slows
+it, it is placed further ahead, by 2 s of the speed difference. Before
+either change the sweep had 78 spin-outs, 33 of them `MODEL_T`'s. Now it has
+70, and 23 are `MODEL_T`'s. The other spins match
 `RACING`'s over a longer race: `MODEL_T`, `SHELBY_GR1` and `RS200` again spin
 most.
 

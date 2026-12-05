@@ -17,7 +17,7 @@ import {
   type GroundSampleFn, type OvertakeStatus, type RaceMode, type RaceObservation, type RacePhase, type RacelineStatus,
 } from "./game/raceManager.js";
 import {
-  AI_GRID_HOLD_THROTTLE, aiControlToDrivingInput, applyOvertakeRecycle, driveAiRacer, EMPTY_DRIVING, gridHoldInput, holdOnGrid, lineLateralOffset,
+  AI_GRID_HOLD_THROTTLE, aiControlToDrivingInput, applyOvertakeRecycle, driveAiRacer, overtakeTopSpeed, EMPTY_DRIVING, gridHoldInput, holdOnGrid, lineLateralOffset,
   racersStillRacing, resolveRacerCollisions, resolveTrackDifficultyScales, sampleRacers, updateAiRecovery,
 } from "./game/raceStep.js";
 export {
@@ -2767,6 +2767,7 @@ export class FordRacing3App {
         id: index === 0 ? "player" : `ai-${index}`,
         carId: cfg.car.id,
         isPlayer: index === 0,
+        ...(setup.mode === "OVERTAKE" ? { topSpeed: overtakeTopSpeed(cfg) } : {}),
       }));
       const race = new RaceManager({
         line: racingLine,

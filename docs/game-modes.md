@@ -220,7 +220,8 @@ covers the ribbon draw.
   - `OT_TIME.DAT`, "OVERTAKE TIME LIMIT", "used DIRECTLY to determine the time
     limit for an overtake race": 75–180 s.
   - `OTLIMIT.DAT`, headed "OVERTAKE NUM OPPONENTS: Defines the number of
-    opponents in each race": 5–40, mostly 20, 23 and 25.
+    opponents in each race": 5–100, mostly 20, 23 and 25. The largest are
+    ALASBF's `OFFROAD` row, 40, 70 and 100.
   - `OTSPC1.DAT`, headed "OVERTAKE INRACE SPACING", with the note "Defines the
     distance between opponent cars at the start of the race": 5–150.
   - `OTSPC2.DAT`, headed "OVERTAKE START SPACING", with the note "Defines the
@@ -286,10 +287,13 @@ reading of the sources above. The code is in `engine/src/game/raceManager.ts`
 - **Recycling.** A rival at least **40 m** behind the player
   (`OVERTAKE_RECYCLE_BEHIND`) moves ahead of the frontmost car, rival or player,
   by the in-race spacing: on the racing line, facing along it, rolling at that
-  car's speed (but no faster than its own `CAR_APPROXIMATE_TOP_SPEED`, so a
-  `MODEL_T` is not dropped in ahead of a GT at a GT's speed) in a gear the
-  automatic box would hold there (`VehiclePhysics.placeRolling`), with its AI
-  reset. It can then be counted
+  car's speed in a gear the automatic box would hold there
+  (`VehiclePhysics.placeRolling`), with its AI reset. A car is never placed
+  faster than its own `CAR_APPROXIMATE_TOP_SPEED` (`RaceEntrant.topSpeed`), so a
+  `MODEL_T` is not dropped in ahead of a GT at a GT's speed. When that cap
+  slows it, the spacing grows by 2 s of the speed difference
+  (`OVERTAKE_RECYCLE_HEADWAY`), so the faster car does not run into it at
+  once. It can then be counted
   again. A rival that would land more than **45%** of a lap ahead of the
   player (`OVERTAKE_MAX_AHEAD`) waits behind until there is room. Each rival
   moved is handed to the app (and the race sweep) through

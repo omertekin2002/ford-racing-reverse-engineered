@@ -1494,9 +1494,14 @@ export const OVERTAKE_TABLE_FILES: Readonly<Record<keyof OvertakeTables, string>
   time: "OT_TIME.DAT", limit: "OTLIMIT.DAT", startSpacing: "OTSPC1.DAT", raceSpacing: "OTSPC2.DAT", aiMod: "OTMOD.DAT",
 };
 
-export async function loadOvertakeTables(vfs: Pick<VirtualFileSystem, "readText">): Promise<OvertakeTables> {
+/**
+ * OVERTAKE's tuning tables. A missing file loads as an empty table, so a game tree without them still runs every other
+ * mode; OVERTAKE then fails when chosen (`overtakeRules` finds no row).
+ */
+export async function loadOvertakeTables(vfs: Pick<VirtualFileSystem, "has" | "readText">): Promise<OvertakeTables> {
   const entries = await Promise.all(Object.entries(OVERTAKE_TABLE_FILES).map(async ([key, file]) => {
     const path = `DATA/ASCII/TUNING/${file}`;
+    if (!vfs.has(path)) return [key, new Map()] as const;
     try {
       return [key, parseTrackGroupValues(await vfs.readText(path))] as const;
     } catch (cause) {

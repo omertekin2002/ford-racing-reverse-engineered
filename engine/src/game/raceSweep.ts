@@ -19,7 +19,7 @@ import {
   aiPowerMultiplier, OVERTAKE_LAPS, overtakeRules, RaceManager, type OvertakeRules, type RaceObservation, type RacePhase,
 } from "./raceManager";
 import {
-  AI_GRID_HOLD_THROTTLE, aiControlToDrivingInput, applyOvertakeRecycle, driveAiRacer, gridHoldInput, holdOnGrid, lineLateralOffset,
+  AI_GRID_HOLD_THROTTLE, aiControlToDrivingInput, applyOvertakeRecycle, driveAiRacer, overtakeTopSpeed, gridHoldInput, holdOnGrid, lineLateralOffset,
   resolveRacerCollisions, resolveTrackDifficultyScales, sampleRacers, updateAiRecovery, type RaceStepRacer,
 } from "./raceStep";
 
@@ -231,7 +231,10 @@ export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: S
   const race = new RaceManager({
     line, ground, laps: overtake ? OVERTAKE_LAPS : 99, mode, startU: 0.02, introSeconds: 1.4,
     countdownStepSeconds: COUNTDOWN_RACE_START_TIME / 3,
-    entrants: lineup.map((carId, index) => ({ id: `car-${index}`, carId, isPlayer: index === 0 })),
+    entrants: lineup.map((carId, index) => ({
+      id: `car-${index}`, carId, isPlayer: index === 0,
+      ...(overtake ? { topSpeed: overtakeTopSpeed(resolveCarConfig(tables.vehicles, carId)) } : {}),
+    })),
     ...(overtake ? { overtake } : {}),
   });
   const difficulty = tables.game.difficulty[difficultyLevel];

@@ -71,6 +71,11 @@ export const OVERTAKE_MIN_SPACING = 8;
 export const OVERTAKE_MAX_GRID_SPREAD = 0.4;
 /** A recycled rival is never placed more than this share of a lap ahead of the player; it waits until there is room. */
 export const OVERTAKE_MAX_AHEAD = 0.45;
+/**
+ * Seconds of closing speed added to the in-race spacing when a recycled rival starts slower than the car it lands
+ * ahead of (its own top speed is lower), so that car does not run into it the moment it appears.
+ */
+export const OVERTAKE_RECYCLE_HEADWAY = 2;
 /** `TIME_CAR_GROUP_TYPE`s the tuning tables lack, and the group the engine reads for them. */
 export const OVERTAKE_GROUP_FALLBACK: Readonly<Record<string, string>> = { HIGH_PERFORMANCE: "PERFORMANCE" };
 
@@ -244,6 +249,8 @@ export interface RaceEntrant {
   readonly id: string;
   readonly carId: string;
   readonly isPlayer?: boolean;
+  /** OVERTAKE: the fastest (m/s) this car is placed rolling when recycled; CARDATA `CAR_APPROXIMATE_TOP_SPEED`. */
+  readonly topSpeed?: number;
 }
 
 /** Rotate through caller-supplied presets in order, or resolve an explicit selection. */
@@ -452,7 +459,9 @@ export class RaceManager {
         place = linePlacement(options.line, u, options.ground, lateralOffset);
       }
       this.states.set(entrant.id, {
-        entrant: { ...entrant }, slot, u, progress, checkpointsPassed: 0, completedLaps: 0, lapStart: null,
+        // An OVERTAKE rival can start past the lap's first checkpoints; count those it starts beyond, as a recycle does.
+        entrant: { ...entrant }, slot, u, progress, completedLaps: 0, lapStart: null,
+        checkpointsPassed: this.checkpoints.filter(checkpoint => checkpoint <= progress).length,
         bestLapTime: null, finishTime: null, wrongWay: false, negativeTime: 0, boostCharges: this.boostChargesPerLap,
         boostUntil: 0, eliminatedOnLap: null, eliminatedPlace: null,
         energy: 0, onLine: false, lapDistance: 0, lapLineDistance: 0, lastLapShare: null, speed: 0, passCounted: false,
@@ -758,7 +767,10 @@ export class RaceManager {
       .sort((a, b) => a.progress - b.progress || a.slot - b.slot);
     for (const rival of due) {
       const front = states.filter(state => state !== rival).reduce((a, b) => (b.progress > a.progress ? b : a));
-      const progress = front.progress + rules.raceSpacing / line.length;
+      // A car slower than the one it lands ahead of starts at its own top speed, with room for the gap to close.
+      const speed = Math.min(front.speed, rival.entrant.topSpeed ?? Infinity);
+      const spacing = rules.raceSpacing + Math.max(0, front.speed - speed) * OVERTAKE_RECYCLE_HEADWAY;
+      const progress = front.progress + spacing / line.length;
       if (progress - player.progress > OVERTAKE_MAX_AHEAD) continue;
       rival.u = wrapTrackProgress(rival.u + (progress - rival.progress));
       rival.progress = progress;
@@ -769,12 +781,12 @@ export class RaceManager {
       rival.wrongWay = false;
       rival.negativeTime = 0;
       rival.passCounted = false;
-      rival.speed = front.speed;
+      rival.speed = speed;
       this.recycleCount++;
       const place = linePlacement(line, rival.u, this.options.ground);
       this.pendingRecycles.push({
         id: rival.entrant.id, u: rival.u, progress, position: place.position, forward: place.forward, yaw: place.yaw,
-        speed: front.speed,
+        speed,
       });
     }
   }
