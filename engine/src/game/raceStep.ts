@@ -197,16 +197,21 @@ export function resolveRacerCollisions(
   }
 }
 
+const MPH_TO_MPS = 0.44704;
+
 /**
  * OVERTAKE: put a recycled rival's body where `RaceManager` moved it, rolling at the speed of the car it was placed
- * ahead of, with its AI and recovery timers starting afresh.
+ * ahead of (capped at its own CARDATA top speed), with its AI and recovery timers starting afresh.
  */
 export function applyOvertakeRecycle(
   racer: RaceStepRacer & { readonly ai?: Pick<AiDriver, "reset"> }, recycle: OvertakeRecycle,
 ): void {
-  // The same 5 cm lift a grid slot gets, so the wheels settle onto the road instead of starting inside it.
+  // The same 5 cm lift a grid slot gets, so the wheels settle onto the road instead of starting inside it. The car it
+  // lands ahead of may be far faster (a MODEL_T ahead of a GT): the sweep showed slow cars dropped in at 38-50 m/s
+  // spinning, so never start a car above its own CAR_APPROXIMATE_TOP_SPEED.
   const [x, y, z] = recycle.position;
-  racer.physics.placeRolling([x, y + 0.05, z], recycle.yaw, recycle.speed);
+  const rated = (racer.physics.config.car.fields.CAR_APPROXIMATE_TOP_SPEED ?? 0) * MPH_TO_MPS;
+  racer.physics.placeRolling([x, y + 0.05, z], recycle.yaw, rated > 0 ? Math.min(recycle.speed, rated) : recycle.speed);
   racer.ai?.reset();
   racer.lowSpeedTimer = 0;
   racer.flippedTimer = 0;

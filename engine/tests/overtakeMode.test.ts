@@ -360,6 +360,16 @@ test("a recycled body keeps rolling at the speed it was given, in a sensible gea
   assert.ok(physics.state.rpm > 2000 && physics.state.rpm <= physics.state.maxRpm, `rpm ${physics.state.rpm}`);
   for (let i = 0; i < 60; i++) physics.step(1 / 60, { ...EMPTY_DRIVING, throttle: 0.6 });
   assert.ok(physics.state.speedMps > 25, `${physics.state.speedMps} m/s after 1 s`);
+  // A car is never dropped in faster than its own CARDATA top speed (MODEL_T: 80 mph, 35.8 m/s).
+  const slow = resolveCarConfig(tables.vehicles, "MODEL_T");
+  const rated = slow.car.fields.CAR_APPROXIMATE_TOP_SPEED! * 0.44704;
+  const modelT = new VehiclePhysics(slow, track.spatial, { position: slot.position, yaw: 0 });
+  applyOvertakeRecycle({ physics: modelT, lowSpeedTimer: 0, flippedTimer: 0 }, {
+    id: "a4", u: slot.track.u, progress: slot.progress, position: slot.position, forward: slot.forward,
+    yaw: Math.atan2(slot.forward[0], slot.forward[2]), speed: 50,
+  });
+  assert.ok(rated > 0 && rated < 50);
+  assert.ok(Math.abs(modelT.state.speedMps - rated) < 1e-9, `${modelT.state.speedMps} vs ${rated}`);
   // Placed at rest, it is exactly setPose.
   const still = new VehiclePhysics(config, track.spatial, { position: slot.position, yaw: 0 });
   const posed = new VehiclePhysics(config, track.spatial, { position: slot.position, yaw: 0 });

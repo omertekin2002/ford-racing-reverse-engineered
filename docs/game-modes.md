@@ -286,8 +286,10 @@ reading of the sources above. The code is in `engine/src/game/raceManager.ts`
 - **Recycling.** A rival at least **40 m** behind the player
   (`OVERTAKE_RECYCLE_BEHIND`) moves ahead of the frontmost car, rival or player,
   by the in-race spacing: on the racing line, facing along it, rolling at that
-  car's speed in a gear the automatic box would hold there
-  (`VehiclePhysics.placeRolling`), with its AI reset. It can then be counted
+  car's speed (but no faster than its own `CAR_APPROXIMATE_TOP_SPEED`, so a
+  `MODEL_T` is not dropped in ahead of a GT at a GT's speed) in a gear the
+  automatic box would hold there (`VehiclePhysics.placeRolling`), with its AI
+  reset. It can then be counted
   again. A rival that would land more than **45%** of a lap ahead of the
   player (`OVERTAKE_MAX_AHEAD`) waits behind until there is room. Each rival
   moved is handed to the app (and the race sweep) through

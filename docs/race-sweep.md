@@ -18,14 +18,17 @@ npm --prefix engine run race-sweep -- --solo --tracks TMONZA,SUN1R          # al
 npm --prefix engine run race-sweep -- --solo --tracks TMONZA --cars MODEL_T,F150
 npm --prefix engine run race-sweep -- --mode RACELINE                # every car with RACELINE's AI power boost
 npm --prefix engine run race-sweep -- --mode RACELINE --difficulty HARD
+npm --prefix engine run race-sweep -- --mode OVERTAKE                # each track's OVERTAKE race, to its result
 ```
 
 `--out` defaults to `artifacts/race-sweep/race-sweep.json` (git-ignored). A
 relative `--out` or `--game` is resolved from the directory npm was run in.
 `--seconds` changes the race length. `--cars A,B,…` replaces the car list in
 either mode. `--mode` picks the race mode of the traffic sweep: `RACING` (the
-default), `RACING_BOOST` or `RACELINE`, where every car races with
-`AI_RACELINE_POWER_BOOST`. The solo sweep races `RACING` only. `--difficulty`
+default), `RACING_BOOST`, `RACELINE`, where every car races with
+`AI_RACELINE_POWER_BOOST`, or `OVERTAKE` (see [below](#overtake-204)). An
+`OVERTAKE` race runs until it is won or its time limit runs out, unless
+`--seconds` cuts it shorter. The solo sweep races `RACING` only. `--difficulty`
 picks `EASY`, `MEDIUM` (the default) or `HARD` for either sweep: the AI's
 `GAMEDATA.DAT` difficulty block, the tracks' own difficulty scales and, in
 `RACELINE`, the boost. The full sweep takes about 5 minutes on one core; a solo sweep of
@@ -83,6 +86,13 @@ them: `car`, `wall`, `both` and `none` add up to the spin-outs, and `afterCar`
 (`car` + `both`) and `afterWall` (`wall` + `both`) count each kind whether or
 not the other came too. A **wrong-way pair** is a car-track pair with more than 2 s of
 `wrongWaySeconds`.
+
+An `OVERTAKE` report gives each track an `overtake` object: the `timeLimit` and
+`required` overtakes the tuning tables set for the first car's group, the
+`overtakes` it made, whether it `reached` the target, the `timeLeft`, and
+`recycles`, how many times a passed rival was moved back ahead. `totals.overtake` sums `tracks`, `reached`,
+`overtakes` and `required`. Its `seconds` is `null` when no `--seconds` was
+given. Other modes' reports have neither, and are unchanged.
 
 The report holds no timestamps or timings, so two runs on the same Node version
 write byte-identical files. Different V8 versions round some `Math` functions
@@ -1073,3 +1083,53 @@ Node 22 and Node 24 alike, and now neither does.
 - **Car contacts.** The boosted field has about a quarter to a third more
   car-to-car contacts than `RACING`'s (760–800 per sweep): 1,040–1,090 before
   this change, 960–1,020 after it.
+
+## OVERTAKE (#204)
+
+`--mode OVERTAKE` races each track's OVERTAKE race (see
+[game-modes.md](game-modes.md#overtake)): the six cars from a grid spread
+`OTSPC1` apart, one lap that never ends the race, the time limit and required
+overtakes from `OT_TIME` and `OTLIMIT` for `SHELBY_GR1`'s group (PERFORMANCE),
+and every rival the first car passes moved back ahead, `OTSPC2` in front of the
+leading car, once it is 40 m behind. The race runs until the first car reaches
+its target or the time runs out. The first car is AI-driven like the others, so
+its overtakes measure the AI, not what a player can do; the sweep checks that
+the mode races cleanly, not how hard it is.
+
+```sh
+npm --prefix engine run race-sweep -- --mode OVERTAKE --out artifacts/race-sweep/overtake.json
+```
+
+On Node 24.22.0, MEDIUM, all 125 tracks (time limits 75–150 s, 93.3 s on
+average; targets 23 on 78 tracks, 25 on 42, and 5, 13 or 18 on the rest):
+
+| | `RACING`, 45 s | `OVERTAKE`, to the result |
+|---|---|---|
+| Errors | 0 | 0 |
+| NaN pairs | 0 | 0 |
+| Spin-outs | 8 | 72 (car 9, wall 28, both 5, none 30) |
+| Wrong-way seconds | 17.8 | 132.5 (25 pairs) |
+| Flip resets | – | 2 |
+| Distance, all pairs (m) | 798,183 | 1,678,057 |
+| Overtakes / required | – | 236 / 2,898; target reached on 0 tracks |
+| Rivals recycled ahead | – | 198 |
+
+The AI stand-in made 0–5 overtakes per track (median 2). The `RACING` report
+is byte-identical with and without this change.
+
+The races are about twice as long as the 45 s sweep, and an OVERTAKE race
+keeps the cars bunched behind the leader. Spins are about nine times as common.
+A replay of the eight tracks with the most spins showed recycling caused only a
+few of them. Of 27 spins there, 3 came within 3 s of a recycle, all on
+`MODEL_T`. Each `MODEL_T` had been dropped in at the speed of the faster car
+ahead of it, 38–50 m/s. A recycled car now starts no faster than its own
+`CAR_APPROXIMATE_TOP_SPEED` (35.8 m/s for `MODEL_T`). That took `MODEL_T`
+from 33 spins to 22, and all spins from 78 to 72. The other spins match
+`RACING`'s over a longer race: `MODEL_T`, `SHELBY_GR1` and `RS200` again spin
+most.
+
+### What is left
+
+- **Longer races spin more.** The 45 s `RACING` sweep shows only part of what
+  a 75–150 s race does. ICECF's `RS200` spins about every 7 s from 89 s to
+  118 s, and that has nothing to do with OVERTAKE.
