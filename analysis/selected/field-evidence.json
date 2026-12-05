@@ -7801,6 +7801,2196 @@
     "claim": "Tyre lookup returns the first matching record's payload (EBX)"
   },
   {
+    "va": 5390660,
+    "bytes": "ba30010000",
+    "claim": "Setup payload allocation size: EDX = 0x130"
+  },
+  {
+    "va": 5390674,
+    "bytes": "e8f9abf0ff",
+    "claim": "Setup loader calls the database creation routine at 0x0042ed50 with that payload size in EDX"
+  },
+  {
+    "va": 5390689,
+    "bytes": "a34c785900",
+    "claim": "Setup loader keeps the database it created at 0x0059784c"
+  },
+  {
+    "va": 5390709,
+    "bytes": "ba54205800",
+    "claim": "Setup loader passes the name at 0x00582054 in EDX to the reader opening"
+  },
+  {
+    "va": 5390734,
+    "bytes": "ba02000000",
+    "claim": "Setup loader passes EDX = 2, the lookup mode, to the next-tag dispatcher"
+  },
+  {
+    "va": 5390739,
+    "bytes": "89f0",
+    "claim": "Setup loader passes the reader (ESI) in EAX to the next-tag dispatcher"
+  },
+  {
+    "va": 5390741,
+    "bytes": "e896a3f0ff",
+    "claim": "Setup loader calls the next-tag dispatcher at 0x0042e530 at the head of its tag loop"
+  },
+  {
+    "va": 5390746,
+    "bytes": "89c1",
+    "claim": "Setup loader keeps the tag ID (EAX) in ECX, which its default branch passes to the message"
+  },
+  {
+    "va": 5390748,
+    "bytes": "3dd6000000",
+    "claim": "Setup tag dispatch compares the tag ID in EAX with 0xd6 (RELAXATION_LENGTH)"
+  },
+  {
+    "va": 5390755,
+    "bytes": "83f818",
+    "claim": "Setup tag dispatch compares the tag ID in EAX with 0x18 (BRAKE_PAD_FRICTION)"
+  },
+  {
+    "va": 5390764,
+    "bytes": "83f80c",
+    "claim": "Setup tag dispatch compares the tag ID in EAX with 0xc (ANTI_DIVE_STIFFNESS)"
+  },
+  {
+    "va": 5390773,
+    "bytes": "83f8f5",
+    "claim": "Setup tag dispatch compares the tag ID in EAX with -0xb, the ID that reaches its closing branch"
+  },
+  {
+    "va": 5390776,
+    "bytes": "0f8d8c030000",
+    "claim": "Setup tag dispatch jumps to 0x0052454a when the tag ID is not below -0xb; below it, the ID reaches the default branch"
+  },
+  {
+    "va": 5390799,
+    "bytes": "51",
+    "claim": "The setup loader's default branch pushes the tag ID it kept in ECX"
+  },
+  {
+    "va": 5390800,
+    "bytes": "6870215800",
+    "claim": "The setup loader's default branch pushes the message at 0x00582170 with it"
+  },
+  {
+    "va": 5390813,
+    "bytes": "ebaf",
+    "claim": "The setup loader's default branch jumps back to read the next tag; it stores nothing in the record"
+  },
+  {
+    "va": 5390815,
+    "bytes": "7f0c",
+    "claim": "RELAXATION_LENGTH is selected when this jg, reached from the jge after cmp eax, 0xd6 at 0x0052419c, does not jump: the tag ID equals 0xd6"
+  },
+  {
+    "va": 5390819,
+    "bytes": "e898a4f0ff",
+    "claim": "RELAXATION_LENGTH calls the float reader at 0x0042e680"
+  },
+  {
+    "va": 5390824,
+    "bytes": "d95f18",
+    "claim": "RELAXATION_LENGTH stores its value (fstp) at record (EDI) + 0x18"
+  },
+  {
+    "va": 5390829,
+    "bytes": "3d0a010000",
+    "claim": "Setup tag dispatch compares the tag ID in EAX with 0x10a (SUSPENSION_MOE)"
+  },
+  {
+    "va": 5390834,
+    "bytes": "7d37",
+    "claim": "SUSPENSION_MIN_EXTENSION is below 0x10a when this jge after cmp eax, 0x10a at 0x005241ed does not jump"
+  },
+  {
+    "va": 5390836,
+    "bytes": "3d07010000",
+    "claim": "Setup tag dispatch compares the tag ID in EAX with 0x107 (SUSPENSION_LOWER_TIE_LENGTH)"
+  },
+  {
+    "va": 5390841,
+    "bytes": "0f8d13010000",
+    "claim": "SUSPENSION_INNER_TIE_SPACING is below 0x107 when this jge after cmp eax, 0x107 at 0x005241f4 does not jump"
+  },
+  {
+    "va": 5390847,
+    "bytes": "3d05010000",
+    "claim": "Setup tag dispatch compares the tag ID in EAX with 0x105 (SUSPENSION_DAMPING)"
+  },
+  {
+    "va": 5390854,
+    "bytes": "0f8f8b040000",
+    "claim": "SUSPENSION_INNER_TIE_SPACING is above 0x105 when this jg after cmp eax, 0x105 at 0x005241ff jumps to 0x00524697: no compare in the tree has its ID 0x106"
+  },
+  {
+    "va": 5390862,
+    "bytes": "e86da4f0ff",
+    "claim": "SUSPENSION_DAMPING calls the float reader at 0x0042e680 for its first value"
+  },
+  {
+    "va": 5390869,
+    "bytes": "d99f94000000",
+    "claim": "SUSPENSION_DAMPING stores its first value (fstp) at record (EDI) + 0x94"
+  },
+  {
+    "va": 5390875,
+    "bytes": "e860a4f0ff",
+    "claim": "SUSPENSION_DAMPING calls the float reader at 0x0042e680 again for its second value"
+  },
+  {
+    "va": 5390880,
+    "bytes": "d99f98000000",
+    "claim": "SUSPENSION_DAMPING stores its second value (fstp) at record (EDI) + 0x98"
+  },
+  {
+    "va": 5390891,
+    "bytes": "7f1f",
+    "claim": "SUSPENSION_MOE is selected when this jg, reached from the jge after cmp eax, 0x10a at 0x005241ed, does not jump: the tag ID equals 0x10a"
+  },
+  {
+    "va": 5390895,
+    "bytes": "e84ca4f0ff",
+    "claim": "SUSPENSION_MOE calls the float reader at 0x0042e680 for its first value"
+  },
+  {
+    "va": 5390902,
+    "bytes": "d99f88000000",
+    "claim": "SUSPENSION_MOE stores its first value (fstp) at record (EDI) + 0x88"
+  },
+  {
+    "va": 5390908,
+    "bytes": "e83fa4f0ff",
+    "claim": "SUSPENSION_MOE calls the float reader at 0x0042e680 again for its second value"
+  },
+  {
+    "va": 5390913,
+    "bytes": "d99f8c000000",
+    "claim": "SUSPENSION_MOE stores its second value (fstp) at record (EDI) + 0x8c"
+  },
+  {
+    "va": 5390924,
+    "bytes": "3d0d010000",
+    "claim": "Setup tag dispatch compares the tag ID in EAX with 0x10d (SUSPENSION_UPPER_TIE_LENGTH)"
+  },
+  {
+    "va": 5390929,
+    "bytes": "7d48",
+    "claim": "SUSPENSION_OUTER_TIE_SPACING is below 0x10d when this jge after cmp eax, 0x10d at 0x0052424c does not jump"
+  },
+  {
+    "va": 5390931,
+    "bytes": "3d0b010000",
+    "claim": "Setup tag dispatch compares the tag ID in EAX with 0x10b (SUSPENSION_NATURAL_LENGTH)"
+  },
+  {
+    "va": 5390936,
+    "bytes": "0f8f58040000",
+    "claim": "SUSPENSION_OUTER_TIE_SPACING is above 0x10b when this jg after cmp eax, 0x10b at 0x00524253 jumps to 0x005246b6: no compare in the tree has its ID 0x10c"
+  },
+  {
+    "va": 5390944,
+    "bytes": "e81ba4f0ff",
+    "claim": "SUSPENSION_NATURAL_LENGTH calls the float reader at 0x0042e680 for its first value"
+  },
+  {
+    "va": 5390951,
+    "bytes": "d99fa0000000",
+    "claim": "SUSPENSION_NATURAL_LENGTH stores its first value (fstp) at record (EDI) + 0xa0"
+  },
+  {
+    "va": 5390957,
+    "bytes": "e80ea4f0ff",
+    "claim": "SUSPENSION_NATURAL_LENGTH calls the float reader at 0x0042e680 again for its second value"
+  },
+  {
+    "va": 5390962,
+    "bytes": "d987a0000000",
+    "claim": "SUSPENSION_NATURAL_LENGTH loads record (EDI) + 0xa0 back onto the x87 stack (fld) after its second read"
+  },
+  {
+    "va": 5390968,
+    "bytes": "d9e8",
+    "claim": "SUSPENSION_NATURAL_LENGTH pushes 1.0 (fld1)"
+  },
+  {
+    "va": 5390970,
+    "bytes": "def1",
+    "claim": "SUSPENSION_NATURAL_LENGTH divides (fdivrp st(1)); this slice does not map the arithmetic"
+  },
+  {
+    "va": 5390974,
+    "bytes": "d997a4000000",
+    "claim": "SUSPENSION_NATURAL_LENGTH stores ST0 without popping (fst) at record (EDI) + 0xa4, after x87 arithmetic this slice does not map"
+  },
+  {
+    "va": 5390986,
+    "bytes": "d99fac000000",
+    "claim": "SUSPENSION_NATURAL_LENGTH stores ST0 (fstp) at record (EDI) + 0xac, after x87 arithmetic this slice does not map"
+  },
+  {
+    "va": 5390992,
+    "bytes": "d99fb0000000",
+    "claim": "SUSPENSION_NATURAL_LENGTH stores ST0 (fstp) at record (EDI) + 0xb0, after x87 arithmetic this slice does not map"
+  },
+  {
+    "va": 5391003,
+    "bytes": "7f1f",
+    "claim": "SUSPENSION_UPPER_TIE_LENGTH is selected when this jg, reached from the jge after cmp eax, 0x10d at 0x0052424c, does not jump: the tag ID equals 0x10d"
+  },
+  {
+    "va": 5391007,
+    "bytes": "e8dca3f0ff",
+    "claim": "SUSPENSION_UPPER_TIE_LENGTH calls the float reader at 0x0042e680 for its first value"
+  },
+  {
+    "va": 5391014,
+    "bytes": "d99fd0000000",
+    "claim": "SUSPENSION_UPPER_TIE_LENGTH stores its first value (fstp) at record (EDI) + 0xd0"
+  },
+  {
+    "va": 5391020,
+    "bytes": "e8cfa3f0ff",
+    "claim": "SUSPENSION_UPPER_TIE_LENGTH calls the float reader at 0x0042e680 again for its second value"
+  },
+  {
+    "va": 5391025,
+    "bytes": "d99fd4000000",
+    "claim": "SUSPENSION_UPPER_TIE_LENGTH stores its second value (fstp) at record (EDI) + 0xd4"
+  },
+  {
+    "va": 5391036,
+    "bytes": "3d68010000",
+    "claim": "Setup tag dispatch compares the tag ID in EAX with 0x168 (WHEEL_SPACING)"
+  },
+  {
+    "va": 5391051,
+    "bytes": "e8b0a3f0ff",
+    "claim": "WHEEL_SPACING calls the float reader at 0x0042e680 for its first value"
+  },
+  {
+    "va": 5391058,
+    "bytes": "d99f00010000",
+    "claim": "WHEEL_SPACING stores its first value (fstp) at record (EDI) + 0x100"
+  },
+  {
+    "va": 5391064,
+    "bytes": "e8a3a3f0ff",
+    "claim": "WHEEL_SPACING calls the float reader at 0x0042e680 again for its second value"
+  },
+  {
+    "va": 5391069,
+    "bytes": "d99f04010000",
+    "claim": "WHEEL_SPACING stores its second value (fstp) at record (EDI) + 0x104"
+  },
+  {
+    "va": 5391080,
+    "bytes": "3d69010000",
+    "claim": "Setup tag dispatch compares the tag ID in EAX with 0x169 (WHEEL_TOE_IN)"
+  },
+  {
+    "va": 5391093,
+    "bytes": "e886a3f0ff",
+    "claim": "WHEEL_TOE_IN calls the float reader at 0x0042e680 for its first value"
+  },
+  {
+    "va": 5391100,
+    "bytes": "d99f0c010000",
+    "claim": "WHEEL_TOE_IN stores its first value (fstp) at record (EDI) + 0x10c"
+  },
+  {
+    "va": 5391106,
+    "bytes": "e879a3f0ff",
+    "claim": "WHEEL_TOE_IN calls the float reader at 0x0042e680 again for its second value"
+  },
+  {
+    "va": 5391111,
+    "bytes": "d99f10010000",
+    "claim": "WHEEL_TOE_IN stores its second value (fstp) at record (EDI) + 0x110"
+  },
+  {
+    "va": 5391122,
+    "bytes": "7f1f",
+    "claim": "SUSPENSION_LOWER_TIE_LENGTH is selected when this jg, reached from the jge after cmp eax, 0x107 at 0x005241f4, does not jump: the tag ID equals 0x107"
+  },
+  {
+    "va": 5391126,
+    "bytes": "e865a3f0ff",
+    "claim": "SUSPENSION_LOWER_TIE_LENGTH calls the float reader at 0x0042e680 for its first value"
+  },
+  {
+    "va": 5391133,
+    "bytes": "d99fdc000000",
+    "claim": "SUSPENSION_LOWER_TIE_LENGTH stores its first value (fstp) at record (EDI) + 0xdc"
+  },
+  {
+    "va": 5391139,
+    "bytes": "e858a3f0ff",
+    "claim": "SUSPENSION_LOWER_TIE_LENGTH calls the float reader at 0x0042e680 again for its second value"
+  },
+  {
+    "va": 5391144,
+    "bytes": "d99fe0000000",
+    "claim": "SUSPENSION_LOWER_TIE_LENGTH stores its second value (fstp) at record (EDI) + 0xe0"
+  },
+  {
+    "va": 5391155,
+    "bytes": "3d08010000",
+    "claim": "Setup tag dispatch compares the tag ID in EAX with 0x108 (SUSPENSION_MAX_EXTENSION)"
+  },
+  {
+    "va": 5391160,
+    "bytes": "0f8f3a030000",
+    "claim": "SUSPENSION_MIN_EXTENSION is above 0x108 when this jg after cmp eax, 0x108 at 0x00524333 jumps to 0x00524678: no compare in the tree has its ID 0x109"
+  },
+  {
+    "va": 5391168,
+    "bytes": "e83ba3f0ff",
+    "claim": "SUSPENSION_MAX_EXTENSION calls the float reader at 0x0042e680 for its first value"
+  },
+  {
+    "va": 5391175,
+    "bytes": "d99fc4000000",
+    "claim": "SUSPENSION_MAX_EXTENSION stores its first value (fstp) at record (EDI) + 0xc4"
+  },
+  {
+    "va": 5391181,
+    "bytes": "e82ea3f0ff",
+    "claim": "SUSPENSION_MAX_EXTENSION calls the float reader at 0x0042e680 again for its second value"
+  },
+  {
+    "va": 5391186,
+    "bytes": "d99fc8000000",
+    "claim": "SUSPENSION_MAX_EXTENSION stores its second value (fstp) at record (EDI) + 0xc8"
+  },
+  {
+    "va": 5391197,
+    "bytes": "7f19",
+    "claim": "BRAKE_PAD_FRICTION is selected when this jg, reached from the jge after cmp eax, 0x18 at 0x005241a3, does not jump: the tag ID equals 0x18"
+  },
+  {
+    "va": 5391201,
+    "bytes": "e81aa3f0ff",
+    "claim": "BRAKE_PAD_FRICTION calls the float reader at 0x0042e680 for its first value"
+  },
+  {
+    "va": 5391208,
+    "bytes": "d95f48",
+    "claim": "BRAKE_PAD_FRICTION stores its first value (fstp) at record (EDI) + 0x48"
+  },
+  {
+    "va": 5391211,
+    "bytes": "e810a3f0ff",
+    "claim": "BRAKE_PAD_FRICTION calls the float reader at 0x0042e680 again for its second value"
+  },
+  {
+    "va": 5391216,
+    "bytes": "d95f4c",
+    "claim": "BRAKE_PAD_FRICTION stores its second value (fstp) at record (EDI) + 0x4c"
+  },
+  {
+    "va": 5391224,
+    "bytes": "3d8e000000",
+    "claim": "Setup tag dispatch compares the tag ID in EAX with 0x8e (GEARING_ARRAY)"
+  },
+  {
+    "va": 5391231,
+    "bytes": "83f845",
+    "claim": "Setup tag dispatch compares the tag ID in EAX with 0x45 (CAR_GROUND_CLEARANCE)"
+  },
+  {
+    "va": 5391248,
+    "bytes": "e8eba2f0ff",
+    "claim": "CAR_GROUND_CLEARANCE calls the float reader at 0x0042e680 for its first value"
+  },
+  {
+    "va": 5391255,
+    "bytes": "d95f64",
+    "claim": "CAR_GROUND_CLEARANCE stores its first value (fstp) at record (EDI) + 0x64"
+  },
+  {
+    "va": 5391258,
+    "bytes": "e8e1a2f0ff",
+    "claim": "CAR_GROUND_CLEARANCE calls the float reader at 0x0042e680 again for its second value"
+  },
+  {
+    "va": 5391263,
+    "bytes": "d95f68",
+    "claim": "CAR_GROUND_CLEARANCE stores its second value (fstp) at record (EDI) + 0x68"
+  },
+  {
+    "va": 5391271,
+    "bytes": "7f2c",
+    "claim": "GEARING_ARRAY is selected when this jg, reached from the jge after cmp eax, 0x8e at 0x00524378, does not jump: the tag ID equals 0x8e"
+  },
+  {
+    "va": 5391275,
+    "bytes": "e860a2f0ff",
+    "claim": "GEARING_ARRAY calls the integer reader at 0x0042e610 for the value on its tag line"
+  },
+  {
+    "va": 5391280,
+    "bytes": "89c2",
+    "claim": "GEARING_ARRAY keeps that value in EDX, the count its row loop runs down"
+  },
+  {
+    "va": 5391282,
+    "bytes": "885714",
+    "claim": "GEARING_ARRAY stores the count's low byte (DL) at record (EDI) + 0x14"
+  },
+  {
+    "va": 5391285,
+    "bytes": "85c0",
+    "claim": "GEARING_ARRAY tests the count"
+  },
+  {
+    "va": 5391287,
+    "bytes": "0f84d1fdffff",
+    "claim": "GEARING_ARRAY jumps back to read the next tag when the count is 0, and, after each row, when dec edx leaves 0"
+  },
+  {
+    "va": 5391295,
+    "bytes": "e84ca2f0ff",
+    "claim": "GEARING_ARRAY calls the integer reader at 0x0042e610 for a row's first value"
+  },
+  {
+    "va": 5391300,
+    "bytes": "8d4801",
+    "claim": "GEARING_ARRAY sets ECX to that value plus 1"
+  },
+  {
+    "va": 5391305,
+    "bytes": "e8b2a2f0ff",
+    "claim": "GEARING_ARRAY calls the float reader at 0x0042e680 for a row's second value"
+  },
+  {
+    "va": 5391310,
+    "bytes": "d95c8f1c",
+    "claim": "GEARING_ARRAY stores that value (fstp) at record (EDI) + ECX * 4 + 0x1c, a slot the row's first value selects"
+  },
+  {
+    "va": 5391314,
+    "bytes": "4a",
+    "claim": "GEARING_ARRAY decrements the count in EDX after each row"
+  },
+  {
+    "va": 5391315,
+    "bytes": "ebe2",
+    "claim": "GEARING_ARRAY jumps back to the je at 0x005243b7, which tests the flags dec edx set"
+  },
+  {
+    "va": 5391317,
+    "bytes": "3d9c000000",
+    "claim": "Setup tag dispatch compares the tag ID in EAX with 0x9c (INHERIT_TYPE)"
+  },
+  {
+    "va": 5391330,
+    "bytes": "bb14000000",
+    "claim": "INHERIT_TYPE passes the name size EBX = 0x14 to the string reader"
+  },
+  {
+    "va": 5391335,
+    "bytes": "8d55c0",
+    "claim": "INHERIT_TYPE passes the stack buffer at EBP - 0x40 in EDX to the string reader"
+  },
+  {
+    "va": 5391340,
+    "bytes": "e8cfa3f0ff",
+    "claim": "INHERIT_TYPE calls the string reader at 0x0042e7c0 to read the parent name into that buffer"
+  },
+  {
+    "va": 5391345,
+    "bytes": "8d45c0",
+    "claim": "INHERIT_TYPE passes the parent name buffer at EBP - 0x40 in EAX to the parent lookup"
+  },
+  {
+    "va": 5391348,
+    "bytes": "e8e7060000",
+    "claim": "INHERIT_TYPE calls 0x00524ae0 to look up the parent record by the name just read"
+  },
+  {
+    "va": 5391353,
+    "bytes": "89c2",
+    "claim": "INHERIT_TYPE passes the parent record address in EDX to the setup copy; nothing tests it for 0 first"
+  },
+  {
+    "va": 5391355,
+    "bytes": "89f8",
+    "claim": "INHERIT_TYPE passes the current record address (EDI) in EAX to the setup copy"
+  },
+  {
+    "va": 5391357,
+    "bytes": "e8fe020000",
+    "claim": "INHERIT_TYPE calls the setup copy at 0x00524700"
+  },
+  {
+    "va": 5391362,
+    "bytes": "e987fdffff",
+    "claim": "INHERIT_TYPE jumps back to read the next tag as soon as the copy returns; it stores no parent address in the record"
+  },
+  {
+    "va": 5391367,
+    "bytes": "3da8000000",
+    "claim": "Setup tag dispatch compares the tag ID in EAX with 0xa8 (MASS)"
+  },
+  {
+    "va": 5391378,
+    "bytes": "bb08000000",
+    "claim": "MASS passes EBX = 8, the entry count of its word table, to the enum reader"
+  },
+  {
+    "va": 5391383,
+    "bytes": "ba38315900",
+    "claim": "MASS passes the word table at 0x00593138 in EDX to the enum reader, the table the body loader's MASS passes"
+  },
+  {
+    "va": 5391390,
+    "bytes": "e8fda3f0ff",
+    "claim": "MASS calls the enum reader at 0x0042e820 for its first value"
+  },
+  {
+    "va": 5391395,
+    "bytes": "898714010000",
+    "claim": "MASS writes the enum reader's result (EAX) at record (EDI) + 0x114"
+  },
+  {
+    "va": 5391403,
+    "bytes": "e850a2f0ff",
+    "claim": "MASS calls the float reader at 0x0042e680"
+  },
+  {
+    "va": 5391410,
+    "bytes": "d99f28010000",
+    "claim": "MASS writes ST0 (fstp) at record (EDI) + 0x128"
+  },
+  {
+    "va": 5391416,
+    "bytes": "e843a2f0ff",
+    "claim": "MASS calls the float reader at 0x0042e680"
+  },
+  {
+    "va": 5391426,
+    "bytes": "e839a2f0ff",
+    "claim": "MASS calls the float reader at 0x0042e680"
+  },
+  {
+    "va": 5391436,
+    "bytes": "e82fa2f0ff",
+    "claim": "MASS calls the float reader at 0x0042e680"
+  },
+  {
+    "va": 5391444,
+    "bytes": "c7872401000000000000",
+    "claim": "MASS writes 0 at record (EDI) + 0x124"
+  },
+  {
+    "va": 5391454,
+    "bytes": "898718010000",
+    "claim": "MASS writes EAX, reloaded from the stack slot EBP - 0x24, at record (EDI) + 0x118"
+  },
+  {
+    "va": 5391466,
+    "bytes": "89871c010000",
+    "claim": "MASS writes EAX, reloaded from the stack slot EBP - 0x20, at record (EDI) + 0x11c"
+  },
+  {
+    "va": 5391475,
+    "bytes": "898720010000",
+    "claim": "MASS writes EAX, reloaded from the stack slot EBP - 0x2c, at record (EDI) + 0x120"
+  },
+  {
+    "va": 5391486,
+    "bytes": "83f84d",
+    "claim": "Setup tag dispatch compares the tag ID in EAX with 0x4d (CAR_TYPE), the tag that starts a record"
+  },
+  {
+    "va": 5391507,
+    "bytes": "e838aaf0ff",
+    "claim": "The setup record-creating branch calls the record allocator at 0x0042eed0"
+  },
+  {
+    "va": 5391520,
+    "bytes": "89c7",
+    "claim": "The setup record-creating branch keeps the record node returned by 0x0042eed0 in EDI"
+  },
+  {
+    "va": 5391522,
+    "bytes": "e829abf0ff",
+    "claim": "The setup record-creating branch calls the record link at 0x0042efd0"
+  },
+  {
+    "va": 5391527,
+    "bytes": "bb14000000",
+    "claim": "The setup record-creating branch passes the name size EBX = 0x14 to the string reader"
+  },
+  {
+    "va": 5391532,
+    "bytes": "83c720",
+    "claim": "The setup record-creating branch advances EDI by 0x20 past the node header to the payload"
+  },
+  {
+    "va": 5391537,
+    "bytes": "89fa",
+    "claim": "The setup record-creating branch passes the payload (EDI) in EDX, so the name is read into + 0x00..+ 0x13"
+  },
+  {
+    "va": 5391539,
+    "bytes": "e808a3f0ff",
+    "claim": "The setup record-creating branch calls the string reader at 0x0042e7c0"
+  },
+  {
+    "va": 5391544,
+    "bytes": "89f8",
+    "claim": "The setup record-creating branch passes the payload (EDI), which starts with the name just read, in EAX to the body lookup"
+  },
+  {
+    "va": 5391549,
+    "bytes": "e8eebdffff",
+    "claim": "The setup record-creating branch calls the body lookup at 0x005202b0 with the setup's own name"
+  },
+  {
+    "va": 5391555,
+    "bytes": "8945e8",
+    "claim": "The setup record-creating branch keeps the body lookup's result at EBP - 0x18, a stack slot, not in the record"
+  },
+  {
+    "va": 5391606,
+    "bytes": "7f1c",
+    "claim": "ANTI_DIVE_STIFFNESS is selected when this jg, reached from the jge after cmp eax, 0xc at 0x005241ac, does not jump: the tag ID equals 0xc"
+  },
+  {
+    "va": 5391610,
+    "bytes": "e881a1f0ff",
+    "claim": "ANTI_DIVE_STIFFNESS calls the float reader at 0x0042e680 for its first value"
+  },
+  {
+    "va": 5391617,
+    "bytes": "d95f7c",
+    "claim": "ANTI_DIVE_STIFFNESS stores its first value (fstp) at record (EDI) + 0x7c"
+  },
+  {
+    "va": 5391620,
+    "bytes": "e877a1f0ff",
+    "claim": "ANTI_DIVE_STIFFNESS calls the float reader at 0x0042e680 again for its second value"
+  },
+  {
+    "va": 5391625,
+    "bytes": "d99f80000000",
+    "claim": "ANTI_DIVE_STIFFNESS stores its second value (fstp) at record (EDI) + 0x80"
+  },
+  {
+    "va": 5391636,
+    "bytes": "83f80d",
+    "claim": "Setup tag dispatch compares the tag ID in EAX with 0xd (ANTI_ROLLBAR_STIFFNESS)"
+  },
+  {
+    "va": 5391643,
+    "bytes": "e860a1f0ff",
+    "claim": "ANTI_ROLLBAR_STIFFNESS calls the float reader at 0x0042e680 for its first value"
+  },
+  {
+    "va": 5391650,
+    "bytes": "d95f70",
+    "claim": "ANTI_ROLLBAR_STIFFNESS stores its first value (fstp) at record (EDI) + 0x70"
+  },
+  {
+    "va": 5391653,
+    "bytes": "e856a1f0ff",
+    "claim": "ANTI_ROLLBAR_STIFFNESS calls the float reader at 0x0042e680 again for its second value"
+  },
+  {
+    "va": 5391658,
+    "bytes": "d95f74",
+    "claim": "ANTI_ROLLBAR_STIFFNESS stores its second value (fstp) at record (EDI) + 0x74"
+  },
+  {
+    "va": 5391666,
+    "bytes": "83f816",
+    "claim": "Setup tag dispatch compares the tag ID in EAX with 0x16 (BRAKE_DISTRIBUTION)"
+  },
+  {
+    "va": 5391677,
+    "bytes": "e83ea1f0ff",
+    "claim": "BRAKE_DISTRIBUTION calls the float reader at 0x0042e680"
+  },
+  {
+    "va": 5391682,
+    "bytes": "d95f50",
+    "claim": "BRAKE_DISTRIBUTION stores its value (fstp) at record (EDI) + 0x50"
+  },
+  {
+    "va": 5391690,
+    "bytes": "0f8e06010000",
+    "claim": "Setup tag dispatch jumps to the closing branch at 0x00524656 when the tag ID, not below -0xb, is not above it: it equals -0xb"
+  },
+  {
+    "va": 5391696,
+    "bytes": "83f804",
+    "claim": "Setup tag dispatch compares the tag ID in EAX with 4 (AEROFOIL_ANGLES)"
+  },
+  {
+    "va": 5391715,
+    "bytes": "e818a1f0ff",
+    "claim": "AEROFOIL_ANGLES calls the float reader at 0x0042e680 for its first value"
+  },
+  {
+    "va": 5391722,
+    "bytes": "d95f58",
+    "claim": "AEROFOIL_ANGLES writes ST0 (fstp) at record (EDI) + 0x58"
+  },
+  {
+    "va": 5391725,
+    "bytes": "e80ea1f0ff",
+    "claim": "AEROFOIL_ANGLES calls the float reader at 0x0042e680 again for its second value"
+  },
+  {
+    "va": 5391730,
+    "bytes": "8b45e8",
+    "claim": "AEROFOIL_ANGLES loads the body lookup's result that the record-creating branch kept at EBP - 0x18 into EAX"
+  },
+  {
+    "va": 5391733,
+    "bytes": "d95f5c",
+    "claim": "AEROFOIL_ANGLES writes ST0 (fstp) at record (EDI) + 0x5c"
+  },
+  {
+    "va": 5391736,
+    "bytes": "e853fdfeff",
+    "claim": "AEROFOIL_ANGLES calls 0x005142d0 with that body record: the body match this slice does not map"
+  },
+  {
+    "va": 5391991,
+    "bytes": "c3",
+    "claim": "The setup loader's closing branch returns here"
+  },
+  {
+    "va": 5391994,
+    "bytes": "e801a0f0ff",
+    "claim": "SUSPENSION_MIN_EXTENSION calls the float reader at 0x0042e680 for its first value"
+  },
+  {
+    "va": 5392001,
+    "bytes": "d99fb8000000",
+    "claim": "SUSPENSION_MIN_EXTENSION stores its first value (fstp) at record (EDI) + 0xb8"
+  },
+  {
+    "va": 5392007,
+    "bytes": "e8f49ff0ff",
+    "claim": "SUSPENSION_MIN_EXTENSION calls the float reader at 0x0042e680 again for its second value"
+  },
+  {
+    "va": 5392012,
+    "bytes": "d99fbc000000",
+    "claim": "SUSPENSION_MIN_EXTENSION stores its second value (fstp) at record (EDI) + 0xbc"
+  },
+  {
+    "va": 5392025,
+    "bytes": "e8e29ff0ff",
+    "claim": "SUSPENSION_INNER_TIE_SPACING calls the float reader at 0x0042e680 for its first value"
+  },
+  {
+    "va": 5392032,
+    "bytes": "d99fe8000000",
+    "claim": "SUSPENSION_INNER_TIE_SPACING stores its first value (fstp) at record (EDI) + 0xe8"
+  },
+  {
+    "va": 5392038,
+    "bytes": "e8d59ff0ff",
+    "claim": "SUSPENSION_INNER_TIE_SPACING calls the float reader at 0x0042e680 again for its second value"
+  },
+  {
+    "va": 5392043,
+    "bytes": "d99fec000000",
+    "claim": "SUSPENSION_INNER_TIE_SPACING stores its second value (fstp) at record (EDI) + 0xec"
+  },
+  {
+    "va": 5392056,
+    "bytes": "e8c39ff0ff",
+    "claim": "SUSPENSION_OUTER_TIE_SPACING calls the float reader at 0x0042e680 for its first value"
+  },
+  {
+    "va": 5392063,
+    "bytes": "d99ff4000000",
+    "claim": "SUSPENSION_OUTER_TIE_SPACING stores its first value (fstp) at record (EDI) + 0xf4"
+  },
+  {
+    "va": 5392069,
+    "bytes": "e8b69ff0ff",
+    "claim": "SUSPENSION_OUTER_TIE_SPACING calls the float reader at 0x0042e680 again for its second value"
+  },
+  {
+    "va": 5392074,
+    "bytes": "d99ff8000000",
+    "claim": "SUSPENSION_OUTER_TIE_SPACING stores its second value (fstp) at record (EDI) + 0xf8"
+  },
+  {
+    "va": 5392128,
+    "bytes": "55",
+    "claim": "Setup copy saves EBP"
+  },
+  {
+    "va": 5392129,
+    "bytes": "89e5",
+    "claim": "Setup copy sets up its frame (EBP = ESP)"
+  },
+  {
+    "va": 5392131,
+    "bytes": "53",
+    "claim": "Setup copy saves EBX"
+  },
+  {
+    "va": 5392132,
+    "bytes": "51",
+    "claim": "Setup copy saves ECX"
+  },
+  {
+    "va": 5392133,
+    "bytes": "56",
+    "claim": "Setup copy saves ESI"
+  },
+  {
+    "va": 5392134,
+    "bytes": "57",
+    "claim": "Setup copy saves EDI, which holds the loader's record"
+  },
+  {
+    "va": 5392138,
+    "bytes": "8945ec",
+    "claim": "Setup copy keeps the record (EAX) at EBP - 0x14"
+  },
+  {
+    "va": 5392141,
+    "bytes": "d94218",
+    "claim": "Setup copy loads the INHERIT_TYPE parent (EDX) float + 0x18 (fld)"
+  },
+  {
+    "va": 5392144,
+    "bytes": "8b4dec",
+    "claim": "Setup copy loads the record from EBP - 0x14 into ECX"
+  },
+  {
+    "va": 5392147,
+    "bytes": "8d721c",
+    "claim": "Setup copy block + 0x1c source: ESI = parent (EDX) + 0x1c"
+  },
+  {
+    "va": 5392150,
+    "bytes": "d95818",
+    "claim": "Setup copy stores that float (fstp) at record (EAX) + 0x18"
+  },
+  {
+    "va": 5392153,
+    "bytes": "8a4214",
+    "claim": "Setup copy loads the parent's (EDX) byte + 0x14 into AL"
+  },
+  {
+    "va": 5392156,
+    "bytes": "8d791c",
+    "claim": "Setup copy block + 0x1c destination: EDI = record (ECX) + 0x1c"
+  },
+  {
+    "va": 5392159,
+    "bytes": "884114",
+    "claim": "Setup copy stores that byte (AL) at record (ECX) + 0x14"
+  },
+  {
+    "va": 5392162,
+    "bytes": "b928000000",
+    "claim": "Setup copy block + 0x1c size: ECX = 0x28 bytes"
+  },
+  {
+    "va": 5392168,
+    "bytes": "89c8",
+    "claim": "Setup copy block + 0x1c keeps the size in EAX"
+  },
+  {
+    "va": 5392170,
+    "bytes": "c1e902",
+    "claim": "Setup copy block + 0x1c dword count: ECX = 0x28 >> 2 = 10"
+  },
+  {
+    "va": 5392173,
+    "bytes": "f2a5",
+    "claim": "Setup copy block + 0x1c repeats movsd ECX times (F2 prefix): 10 dwords from parent + 0x1c to record + 0x1c"
+  },
+  {
+    "va": 5392175,
+    "bytes": "8ac8",
+    "claim": "Setup copy block + 0x1c takes the size's low byte (AL) into CL"
+  },
+  {
+    "va": 5392177,
+    "bytes": "80e103",
+    "claim": "Setup copy block + 0x1c keeps the size's remainder bytes (CL & 3)"
+  },
+  {
+    "va": 5392180,
+    "bytes": "f2a4",
+    "claim": "Setup copy block + 0x1c repeats movsb CL times (F2 prefix): no bytes for 0x28"
+  },
+  {
+    "va": 5392183,
+    "bytes": "8b7dec",
+    "claim": "Setup copy block + 0x44 reloads the record from EBP - 0x14 into EDI"
+  },
+  {
+    "va": 5392186,
+    "bytes": "b90c000000",
+    "claim": "Setup copy block + 0x44 size: ECX = 0xc bytes"
+  },
+  {
+    "va": 5392191,
+    "bytes": "8d7244",
+    "claim": "Setup copy block + 0x44 source: ESI = parent (EDX) + 0x44"
+  },
+  {
+    "va": 5392194,
+    "bytes": "83c744",
+    "claim": "Setup copy block + 0x44 destination: EDI = record + 0x44"
+  },
+  {
+    "va": 5392197,
+    "bytes": "57",
+    "claim": "Setup copy block + 0x44 saves EDI"
+  },
+  {
+    "va": 5392198,
+    "bytes": "89c8",
+    "claim": "Setup copy block + 0x44 keeps the size in EAX"
+  },
+  {
+    "va": 5392200,
+    "bytes": "c1e902",
+    "claim": "Setup copy block + 0x44 dword count: ECX = 0xc >> 2 = 3"
+  },
+  {
+    "va": 5392203,
+    "bytes": "f2a5",
+    "claim": "Setup copy block + 0x44 repeats movsd ECX times (F2 prefix): 3 dwords from parent + 0x44 to record + 0x44"
+  },
+  {
+    "va": 5392205,
+    "bytes": "8ac8",
+    "claim": "Setup copy block + 0x44 takes the size's low byte (AL) into CL"
+  },
+  {
+    "va": 5392207,
+    "bytes": "80e103",
+    "claim": "Setup copy block + 0x44 keeps the size's remainder bytes (CL & 3)"
+  },
+  {
+    "va": 5392210,
+    "bytes": "f2a4",
+    "claim": "Setup copy block + 0x44 repeats movsb CL times (F2 prefix): no bytes for 0xc"
+  },
+  {
+    "va": 5392212,
+    "bytes": "5f",
+    "claim": "Setup copy block + 0x44 restores EDI"
+  },
+  {
+    "va": 5392213,
+    "bytes": "d94250",
+    "claim": "Setup copy loads the INHERIT_TYPE parent (EDX) float + 0x50 (fld)"
+  },
+  {
+    "va": 5392216,
+    "bytes": "8b45ec",
+    "claim": "Setup copy reloads the record from EBP - 0x14 into EAX"
+  },
+  {
+    "va": 5392219,
+    "bytes": "b90c000000",
+    "claim": "Setup copy block + 0x54 size: ECX = 0xc bytes"
+  },
+  {
+    "va": 5392224,
+    "bytes": "8d7254",
+    "claim": "Setup copy block + 0x54 source: ESI = parent (EDX) + 0x54"
+  },
+  {
+    "va": 5392227,
+    "bytes": "8d7854",
+    "claim": "Setup copy block + 0x54 destination: EDI = record (EAX) + 0x54"
+  },
+  {
+    "va": 5392230,
+    "bytes": "d95850",
+    "claim": "Setup copy stores that float (fstp) at record (EAX) + 0x50"
+  },
+  {
+    "va": 5392234,
+    "bytes": "89c8",
+    "claim": "Setup copy block + 0x54 keeps the size in EAX"
+  },
+  {
+    "va": 5392236,
+    "bytes": "c1e902",
+    "claim": "Setup copy block + 0x54 dword count: ECX = 0xc >> 2 = 3"
+  },
+  {
+    "va": 5392239,
+    "bytes": "f2a5",
+    "claim": "Setup copy block + 0x54 repeats movsd ECX times (F2 prefix): 3 dwords from parent + 0x54 to record + 0x54"
+  },
+  {
+    "va": 5392241,
+    "bytes": "8ac8",
+    "claim": "Setup copy block + 0x54 takes the size's low byte (AL) into CL"
+  },
+  {
+    "va": 5392243,
+    "bytes": "80e103",
+    "claim": "Setup copy block + 0x54 keeps the size's remainder bytes (CL & 3)"
+  },
+  {
+    "va": 5392246,
+    "bytes": "f2a4",
+    "claim": "Setup copy block + 0x54 repeats movsb CL times (F2 prefix): no bytes for 0xc"
+  },
+  {
+    "va": 5392249,
+    "bytes": "8b7dec",
+    "claim": "Setup copy block + 0x60 reloads the record from EBP - 0x14 into EDI"
+  },
+  {
+    "va": 5392252,
+    "bytes": "b90c000000",
+    "claim": "Setup copy block + 0x60 size: ECX = 0xc bytes"
+  },
+  {
+    "va": 5392257,
+    "bytes": "8d7260",
+    "claim": "Setup copy block + 0x60 source: ESI = parent (EDX) + 0x60"
+  },
+  {
+    "va": 5392260,
+    "bytes": "83c760",
+    "claim": "Setup copy block + 0x60 destination: EDI = record + 0x60"
+  },
+  {
+    "va": 5392263,
+    "bytes": "57",
+    "claim": "Setup copy block + 0x60 saves EDI"
+  },
+  {
+    "va": 5392264,
+    "bytes": "89c8",
+    "claim": "Setup copy block + 0x60 keeps the size in EAX"
+  },
+  {
+    "va": 5392266,
+    "bytes": "c1e902",
+    "claim": "Setup copy block + 0x60 dword count: ECX = 0xc >> 2 = 3"
+  },
+  {
+    "va": 5392269,
+    "bytes": "f2a5",
+    "claim": "Setup copy block + 0x60 repeats movsd ECX times (F2 prefix): 3 dwords from parent + 0x60 to record + 0x60"
+  },
+  {
+    "va": 5392271,
+    "bytes": "8ac8",
+    "claim": "Setup copy block + 0x60 takes the size's low byte (AL) into CL"
+  },
+  {
+    "va": 5392273,
+    "bytes": "80e103",
+    "claim": "Setup copy block + 0x60 keeps the size's remainder bytes (CL & 3)"
+  },
+  {
+    "va": 5392276,
+    "bytes": "f2a4",
+    "claim": "Setup copy block + 0x60 repeats movsb CL times (F2 prefix): no bytes for 0xc"
+  },
+  {
+    "va": 5392278,
+    "bytes": "5f",
+    "claim": "Setup copy block + 0x60 restores EDI"
+  },
+  {
+    "va": 5392279,
+    "bytes": "8b7dec",
+    "claim": "Setup copy block + 0x6c reloads the record from EBP - 0x14 into EDI"
+  },
+  {
+    "va": 5392282,
+    "bytes": "b90c000000",
+    "claim": "Setup copy block + 0x6c size: ECX = 0xc bytes"
+  },
+  {
+    "va": 5392287,
+    "bytes": "8d726c",
+    "claim": "Setup copy block + 0x6c source: ESI = parent (EDX) + 0x6c"
+  },
+  {
+    "va": 5392290,
+    "bytes": "83c76c",
+    "claim": "Setup copy block + 0x6c destination: EDI = record + 0x6c"
+  },
+  {
+    "va": 5392293,
+    "bytes": "57",
+    "claim": "Setup copy block + 0x6c saves EDI"
+  },
+  {
+    "va": 5392294,
+    "bytes": "89c8",
+    "claim": "Setup copy block + 0x6c keeps the size in EAX"
+  },
+  {
+    "va": 5392296,
+    "bytes": "c1e902",
+    "claim": "Setup copy block + 0x6c dword count: ECX = 0xc >> 2 = 3"
+  },
+  {
+    "va": 5392299,
+    "bytes": "f2a5",
+    "claim": "Setup copy block + 0x6c repeats movsd ECX times (F2 prefix): 3 dwords from parent + 0x6c to record + 0x6c"
+  },
+  {
+    "va": 5392301,
+    "bytes": "8ac8",
+    "claim": "Setup copy block + 0x6c takes the size's low byte (AL) into CL"
+  },
+  {
+    "va": 5392303,
+    "bytes": "80e103",
+    "claim": "Setup copy block + 0x6c keeps the size's remainder bytes (CL & 3)"
+  },
+  {
+    "va": 5392306,
+    "bytes": "f2a4",
+    "claim": "Setup copy block + 0x6c repeats movsb CL times (F2 prefix): no bytes for 0xc"
+  },
+  {
+    "va": 5392308,
+    "bytes": "5f",
+    "claim": "Setup copy block + 0x6c restores EDI"
+  },
+  {
+    "va": 5392309,
+    "bytes": "8b7dec",
+    "claim": "Setup copy block + 0x78 reloads the record from EBP - 0x14 into EDI"
+  },
+  {
+    "va": 5392312,
+    "bytes": "b90c000000",
+    "claim": "Setup copy block + 0x78 size: ECX = 0xc bytes"
+  },
+  {
+    "va": 5392317,
+    "bytes": "8d7278",
+    "claim": "Setup copy block + 0x78 source: ESI = parent (EDX) + 0x78"
+  },
+  {
+    "va": 5392320,
+    "bytes": "83c778",
+    "claim": "Setup copy block + 0x78 destination: EDI = record + 0x78"
+  },
+  {
+    "va": 5392323,
+    "bytes": "57",
+    "claim": "Setup copy block + 0x78 saves EDI"
+  },
+  {
+    "va": 5392324,
+    "bytes": "89c8",
+    "claim": "Setup copy block + 0x78 keeps the size in EAX"
+  },
+  {
+    "va": 5392326,
+    "bytes": "c1e902",
+    "claim": "Setup copy block + 0x78 dword count: ECX = 0xc >> 2 = 3"
+  },
+  {
+    "va": 5392329,
+    "bytes": "f2a5",
+    "claim": "Setup copy block + 0x78 repeats movsd ECX times (F2 prefix): 3 dwords from parent + 0x78 to record + 0x78"
+  },
+  {
+    "va": 5392331,
+    "bytes": "8ac8",
+    "claim": "Setup copy block + 0x78 takes the size's low byte (AL) into CL"
+  },
+  {
+    "va": 5392333,
+    "bytes": "80e103",
+    "claim": "Setup copy block + 0x78 keeps the size's remainder bytes (CL & 3)"
+  },
+  {
+    "va": 5392336,
+    "bytes": "f2a4",
+    "claim": "Setup copy block + 0x78 repeats movsb CL times (F2 prefix): no bytes for 0xc"
+  },
+  {
+    "va": 5392338,
+    "bytes": "5f",
+    "claim": "Setup copy block + 0x78 restores EDI"
+  },
+  {
+    "va": 5392339,
+    "bytes": "8b7dec",
+    "claim": "Setup copy block + 0x84 reloads the record from EBP - 0x14 into EDI"
+  },
+  {
+    "va": 5392342,
+    "bytes": "b90c000000",
+    "claim": "Setup copy block + 0x84 size: ECX = 0xc bytes"
+  },
+  {
+    "va": 5392347,
+    "bytes": "8db284000000",
+    "claim": "Setup copy block + 0x84 source: ESI = parent (EDX) + 0x84"
+  },
+  {
+    "va": 5392353,
+    "bytes": "81c784000000",
+    "claim": "Setup copy block + 0x84 destination: EDI = record + 0x84"
+  },
+  {
+    "va": 5392359,
+    "bytes": "57",
+    "claim": "Setup copy block + 0x84 saves EDI"
+  },
+  {
+    "va": 5392360,
+    "bytes": "89c8",
+    "claim": "Setup copy block + 0x84 keeps the size in EAX"
+  },
+  {
+    "va": 5392362,
+    "bytes": "c1e902",
+    "claim": "Setup copy block + 0x84 dword count: ECX = 0xc >> 2 = 3"
+  },
+  {
+    "va": 5392365,
+    "bytes": "f2a5",
+    "claim": "Setup copy block + 0x84 repeats movsd ECX times (F2 prefix): 3 dwords from parent + 0x84 to record + 0x84"
+  },
+  {
+    "va": 5392367,
+    "bytes": "8ac8",
+    "claim": "Setup copy block + 0x84 takes the size's low byte (AL) into CL"
+  },
+  {
+    "va": 5392369,
+    "bytes": "80e103",
+    "claim": "Setup copy block + 0x84 keeps the size's remainder bytes (CL & 3)"
+  },
+  {
+    "va": 5392372,
+    "bytes": "f2a4",
+    "claim": "Setup copy block + 0x84 repeats movsb CL times (F2 prefix): no bytes for 0xc"
+  },
+  {
+    "va": 5392374,
+    "bytes": "5f",
+    "claim": "Setup copy block + 0x84 restores EDI"
+  },
+  {
+    "va": 5392375,
+    "bytes": "8b7dec",
+    "claim": "Setup copy block + 0x90 reloads the record from EBP - 0x14 into EDI"
+  },
+  {
+    "va": 5392378,
+    "bytes": "b90c000000",
+    "claim": "Setup copy block + 0x90 size: ECX = 0xc bytes"
+  },
+  {
+    "va": 5392383,
+    "bytes": "8db290000000",
+    "claim": "Setup copy block + 0x90 source: ESI = parent (EDX) + 0x90"
+  },
+  {
+    "va": 5392389,
+    "bytes": "81c790000000",
+    "claim": "Setup copy block + 0x90 destination: EDI = record + 0x90"
+  },
+  {
+    "va": 5392395,
+    "bytes": "57",
+    "claim": "Setup copy block + 0x90 saves EDI"
+  },
+  {
+    "va": 5392396,
+    "bytes": "89c8",
+    "claim": "Setup copy block + 0x90 keeps the size in EAX"
+  },
+  {
+    "va": 5392398,
+    "bytes": "c1e902",
+    "claim": "Setup copy block + 0x90 dword count: ECX = 0xc >> 2 = 3"
+  },
+  {
+    "va": 5392401,
+    "bytes": "f2a5",
+    "claim": "Setup copy block + 0x90 repeats movsd ECX times (F2 prefix): 3 dwords from parent + 0x90 to record + 0x90"
+  },
+  {
+    "va": 5392403,
+    "bytes": "8ac8",
+    "claim": "Setup copy block + 0x90 takes the size's low byte (AL) into CL"
+  },
+  {
+    "va": 5392405,
+    "bytes": "80e103",
+    "claim": "Setup copy block + 0x90 keeps the size's remainder bytes (CL & 3)"
+  },
+  {
+    "va": 5392408,
+    "bytes": "f2a4",
+    "claim": "Setup copy block + 0x90 repeats movsb CL times (F2 prefix): no bytes for 0xc"
+  },
+  {
+    "va": 5392410,
+    "bytes": "5f",
+    "claim": "Setup copy block + 0x90 restores EDI"
+  },
+  {
+    "va": 5392411,
+    "bytes": "8b7dec",
+    "claim": "Setup copy block + 0x9c reloads the record from EBP - 0x14 into EDI"
+  },
+  {
+    "va": 5392414,
+    "bytes": "b90c000000",
+    "claim": "Setup copy block + 0x9c size: ECX = 0xc bytes"
+  },
+  {
+    "va": 5392419,
+    "bytes": "8db29c000000",
+    "claim": "Setup copy block + 0x9c source: ESI = parent (EDX) + 0x9c"
+  },
+  {
+    "va": 5392425,
+    "bytes": "81c79c000000",
+    "claim": "Setup copy block + 0x9c destination: EDI = record + 0x9c"
+  },
+  {
+    "va": 5392431,
+    "bytes": "57",
+    "claim": "Setup copy block + 0x9c saves EDI"
+  },
+  {
+    "va": 5392432,
+    "bytes": "89c8",
+    "claim": "Setup copy block + 0x9c keeps the size in EAX"
+  },
+  {
+    "va": 5392434,
+    "bytes": "c1e902",
+    "claim": "Setup copy block + 0x9c dword count: ECX = 0xc >> 2 = 3"
+  },
+  {
+    "va": 5392437,
+    "bytes": "f2a5",
+    "claim": "Setup copy block + 0x9c repeats movsd ECX times (F2 prefix): 3 dwords from parent + 0x9c to record + 0x9c"
+  },
+  {
+    "va": 5392439,
+    "bytes": "8ac8",
+    "claim": "Setup copy block + 0x9c takes the size's low byte (AL) into CL"
+  },
+  {
+    "va": 5392441,
+    "bytes": "80e103",
+    "claim": "Setup copy block + 0x9c keeps the size's remainder bytes (CL & 3)"
+  },
+  {
+    "va": 5392444,
+    "bytes": "f2a4",
+    "claim": "Setup copy block + 0x9c repeats movsb CL times (F2 prefix): no bytes for 0xc"
+  },
+  {
+    "va": 5392446,
+    "bytes": "5f",
+    "claim": "Setup copy block + 0x9c restores EDI"
+  },
+  {
+    "va": 5392447,
+    "bytes": "8b7dec",
+    "claim": "Setup copy block + 0xa8 reloads the record from EBP - 0x14 into EDI"
+  },
+  {
+    "va": 5392450,
+    "bytes": "b90c000000",
+    "claim": "Setup copy block + 0xa8 size: ECX = 0xc bytes"
+  },
+  {
+    "va": 5392455,
+    "bytes": "8db2a8000000",
+    "claim": "Setup copy block + 0xa8 source: ESI = parent (EDX) + 0xa8"
+  },
+  {
+    "va": 5392461,
+    "bytes": "81c7a8000000",
+    "claim": "Setup copy block + 0xa8 destination: EDI = record + 0xa8"
+  },
+  {
+    "va": 5392467,
+    "bytes": "57",
+    "claim": "Setup copy block + 0xa8 saves EDI"
+  },
+  {
+    "va": 5392468,
+    "bytes": "89c8",
+    "claim": "Setup copy block + 0xa8 keeps the size in EAX"
+  },
+  {
+    "va": 5392470,
+    "bytes": "c1e902",
+    "claim": "Setup copy block + 0xa8 dword count: ECX = 0xc >> 2 = 3"
+  },
+  {
+    "va": 5392473,
+    "bytes": "f2a5",
+    "claim": "Setup copy block + 0xa8 repeats movsd ECX times (F2 prefix): 3 dwords from parent + 0xa8 to record + 0xa8"
+  },
+  {
+    "va": 5392475,
+    "bytes": "8ac8",
+    "claim": "Setup copy block + 0xa8 takes the size's low byte (AL) into CL"
+  },
+  {
+    "va": 5392477,
+    "bytes": "80e103",
+    "claim": "Setup copy block + 0xa8 keeps the size's remainder bytes (CL & 3)"
+  },
+  {
+    "va": 5392480,
+    "bytes": "f2a4",
+    "claim": "Setup copy block + 0xa8 repeats movsb CL times (F2 prefix): no bytes for 0xc"
+  },
+  {
+    "va": 5392482,
+    "bytes": "5f",
+    "claim": "Setup copy block + 0xa8 restores EDI"
+  },
+  {
+    "va": 5392483,
+    "bytes": "8b7dec",
+    "claim": "Setup copy block + 0xb4 reloads the record from EBP - 0x14 into EDI"
+  },
+  {
+    "va": 5392486,
+    "bytes": "b90c000000",
+    "claim": "Setup copy block + 0xb4 size: ECX = 0xc bytes"
+  },
+  {
+    "va": 5392491,
+    "bytes": "8db2b4000000",
+    "claim": "Setup copy block + 0xb4 source: ESI = parent (EDX) + 0xb4"
+  },
+  {
+    "va": 5392497,
+    "bytes": "81c7b4000000",
+    "claim": "Setup copy block + 0xb4 destination: EDI = record + 0xb4"
+  },
+  {
+    "va": 5392503,
+    "bytes": "57",
+    "claim": "Setup copy block + 0xb4 saves EDI"
+  },
+  {
+    "va": 5392504,
+    "bytes": "89c8",
+    "claim": "Setup copy block + 0xb4 keeps the size in EAX"
+  },
+  {
+    "va": 5392506,
+    "bytes": "c1e902",
+    "claim": "Setup copy block + 0xb4 dword count: ECX = 0xc >> 2 = 3"
+  },
+  {
+    "va": 5392509,
+    "bytes": "f2a5",
+    "claim": "Setup copy block + 0xb4 repeats movsd ECX times (F2 prefix): 3 dwords from parent + 0xb4 to record + 0xb4"
+  },
+  {
+    "va": 5392511,
+    "bytes": "8ac8",
+    "claim": "Setup copy block + 0xb4 takes the size's low byte (AL) into CL"
+  },
+  {
+    "va": 5392513,
+    "bytes": "80e103",
+    "claim": "Setup copy block + 0xb4 keeps the size's remainder bytes (CL & 3)"
+  },
+  {
+    "va": 5392516,
+    "bytes": "f2a4",
+    "claim": "Setup copy block + 0xb4 repeats movsb CL times (F2 prefix): no bytes for 0xc"
+  },
+  {
+    "va": 5392518,
+    "bytes": "5f",
+    "claim": "Setup copy block + 0xb4 restores EDI"
+  },
+  {
+    "va": 5392519,
+    "bytes": "8b7dec",
+    "claim": "Setup copy block + 0xc0 reloads the record from EBP - 0x14 into EDI"
+  },
+  {
+    "va": 5392522,
+    "bytes": "b90c000000",
+    "claim": "Setup copy block + 0xc0 size: ECX = 0xc bytes"
+  },
+  {
+    "va": 5392527,
+    "bytes": "8db2c0000000",
+    "claim": "Setup copy block + 0xc0 source: ESI = parent (EDX) + 0xc0"
+  },
+  {
+    "va": 5392533,
+    "bytes": "81c7c0000000",
+    "claim": "Setup copy block + 0xc0 destination: EDI = record + 0xc0"
+  },
+  {
+    "va": 5392539,
+    "bytes": "57",
+    "claim": "Setup copy block + 0xc0 saves EDI"
+  },
+  {
+    "va": 5392540,
+    "bytes": "89c8",
+    "claim": "Setup copy block + 0xc0 keeps the size in EAX"
+  },
+  {
+    "va": 5392542,
+    "bytes": "c1e902",
+    "claim": "Setup copy block + 0xc0 dword count: ECX = 0xc >> 2 = 3"
+  },
+  {
+    "va": 5392545,
+    "bytes": "f2a5",
+    "claim": "Setup copy block + 0xc0 repeats movsd ECX times (F2 prefix): 3 dwords from parent + 0xc0 to record + 0xc0"
+  },
+  {
+    "va": 5392547,
+    "bytes": "8ac8",
+    "claim": "Setup copy block + 0xc0 takes the size's low byte (AL) into CL"
+  },
+  {
+    "va": 5392549,
+    "bytes": "80e103",
+    "claim": "Setup copy block + 0xc0 keeps the size's remainder bytes (CL & 3)"
+  },
+  {
+    "va": 5392552,
+    "bytes": "f2a4",
+    "claim": "Setup copy block + 0xc0 repeats movsb CL times (F2 prefix): no bytes for 0xc"
+  },
+  {
+    "va": 5392554,
+    "bytes": "5f",
+    "claim": "Setup copy block + 0xc0 restores EDI"
+  },
+  {
+    "va": 5392555,
+    "bytes": "8b7dec",
+    "claim": "Setup copy block + 0xcc reloads the record from EBP - 0x14 into EDI"
+  },
+  {
+    "va": 5392558,
+    "bytes": "b90c000000",
+    "claim": "Setup copy block + 0xcc size: ECX = 0xc bytes"
+  },
+  {
+    "va": 5392563,
+    "bytes": "8db2cc000000",
+    "claim": "Setup copy block + 0xcc source: ESI = parent (EDX) + 0xcc"
+  },
+  {
+    "va": 5392569,
+    "bytes": "81c7cc000000",
+    "claim": "Setup copy block + 0xcc destination: EDI = record + 0xcc"
+  },
+  {
+    "va": 5392575,
+    "bytes": "57",
+    "claim": "Setup copy block + 0xcc saves EDI"
+  },
+  {
+    "va": 5392576,
+    "bytes": "89c8",
+    "claim": "Setup copy block + 0xcc keeps the size in EAX"
+  },
+  {
+    "va": 5392578,
+    "bytes": "c1e902",
+    "claim": "Setup copy block + 0xcc dword count: ECX = 0xc >> 2 = 3"
+  },
+  {
+    "va": 5392581,
+    "bytes": "f2a5",
+    "claim": "Setup copy block + 0xcc repeats movsd ECX times (F2 prefix): 3 dwords from parent + 0xcc to record + 0xcc"
+  },
+  {
+    "va": 5392583,
+    "bytes": "8ac8",
+    "claim": "Setup copy block + 0xcc takes the size's low byte (AL) into CL"
+  },
+  {
+    "va": 5392585,
+    "bytes": "80e103",
+    "claim": "Setup copy block + 0xcc keeps the size's remainder bytes (CL & 3)"
+  },
+  {
+    "va": 5392588,
+    "bytes": "f2a4",
+    "claim": "Setup copy block + 0xcc repeats movsb CL times (F2 prefix): no bytes for 0xc"
+  },
+  {
+    "va": 5392590,
+    "bytes": "5f",
+    "claim": "Setup copy block + 0xcc restores EDI"
+  },
+  {
+    "va": 5392591,
+    "bytes": "8b7dec",
+    "claim": "Setup copy block + 0xd8 reloads the record from EBP - 0x14 into EDI"
+  },
+  {
+    "va": 5392594,
+    "bytes": "b90c000000",
+    "claim": "Setup copy block + 0xd8 size: ECX = 0xc bytes"
+  },
+  {
+    "va": 5392599,
+    "bytes": "8db2d8000000",
+    "claim": "Setup copy block + 0xd8 source: ESI = parent (EDX) + 0xd8"
+  },
+  {
+    "va": 5392605,
+    "bytes": "81c7d8000000",
+    "claim": "Setup copy block + 0xd8 destination: EDI = record + 0xd8"
+  },
+  {
+    "va": 5392611,
+    "bytes": "57",
+    "claim": "Setup copy block + 0xd8 saves EDI"
+  },
+  {
+    "va": 5392612,
+    "bytes": "89c8",
+    "claim": "Setup copy block + 0xd8 keeps the size in EAX"
+  },
+  {
+    "va": 5392614,
+    "bytes": "c1e902",
+    "claim": "Setup copy block + 0xd8 dword count: ECX = 0xc >> 2 = 3"
+  },
+  {
+    "va": 5392617,
+    "bytes": "f2a5",
+    "claim": "Setup copy block + 0xd8 repeats movsd ECX times (F2 prefix): 3 dwords from parent + 0xd8 to record + 0xd8"
+  },
+  {
+    "va": 5392619,
+    "bytes": "8ac8",
+    "claim": "Setup copy block + 0xd8 takes the size's low byte (AL) into CL"
+  },
+  {
+    "va": 5392621,
+    "bytes": "80e103",
+    "claim": "Setup copy block + 0xd8 keeps the size's remainder bytes (CL & 3)"
+  },
+  {
+    "va": 5392624,
+    "bytes": "f2a4",
+    "claim": "Setup copy block + 0xd8 repeats movsb CL times (F2 prefix): no bytes for 0xc"
+  },
+  {
+    "va": 5392626,
+    "bytes": "5f",
+    "claim": "Setup copy block + 0xd8 restores EDI"
+  },
+  {
+    "va": 5392627,
+    "bytes": "8b7dec",
+    "claim": "Setup copy block + 0xe4 reloads the record from EBP - 0x14 into EDI"
+  },
+  {
+    "va": 5392630,
+    "bytes": "b90c000000",
+    "claim": "Setup copy block + 0xe4 size: ECX = 0xc bytes"
+  },
+  {
+    "va": 5392635,
+    "bytes": "8db2e4000000",
+    "claim": "Setup copy block + 0xe4 source: ESI = parent (EDX) + 0xe4"
+  },
+  {
+    "va": 5392641,
+    "bytes": "81c7e4000000",
+    "claim": "Setup copy block + 0xe4 destination: EDI = record + 0xe4"
+  },
+  {
+    "va": 5392647,
+    "bytes": "57",
+    "claim": "Setup copy block + 0xe4 saves EDI"
+  },
+  {
+    "va": 5392648,
+    "bytes": "89c8",
+    "claim": "Setup copy block + 0xe4 keeps the size in EAX"
+  },
+  {
+    "va": 5392650,
+    "bytes": "c1e902",
+    "claim": "Setup copy block + 0xe4 dword count: ECX = 0xc >> 2 = 3"
+  },
+  {
+    "va": 5392653,
+    "bytes": "f2a5",
+    "claim": "Setup copy block + 0xe4 repeats movsd ECX times (F2 prefix): 3 dwords from parent + 0xe4 to record + 0xe4"
+  },
+  {
+    "va": 5392655,
+    "bytes": "8ac8",
+    "claim": "Setup copy block + 0xe4 takes the size's low byte (AL) into CL"
+  },
+  {
+    "va": 5392657,
+    "bytes": "80e103",
+    "claim": "Setup copy block + 0xe4 keeps the size's remainder bytes (CL & 3)"
+  },
+  {
+    "va": 5392660,
+    "bytes": "f2a4",
+    "claim": "Setup copy block + 0xe4 repeats movsb CL times (F2 prefix): no bytes for 0xc"
+  },
+  {
+    "va": 5392662,
+    "bytes": "5f",
+    "claim": "Setup copy block + 0xe4 restores EDI"
+  },
+  {
+    "va": 5392663,
+    "bytes": "8b7dec",
+    "claim": "Setup copy block + 0xf0 reloads the record from EBP - 0x14 into EDI"
+  },
+  {
+    "va": 5392666,
+    "bytes": "b90c000000",
+    "claim": "Setup copy block + 0xf0 size: ECX = 0xc bytes"
+  },
+  {
+    "va": 5392671,
+    "bytes": "8db2f0000000",
+    "claim": "Setup copy block + 0xf0 source: ESI = parent (EDX) + 0xf0"
+  },
+  {
+    "va": 5392677,
+    "bytes": "81c7f0000000",
+    "claim": "Setup copy block + 0xf0 destination: EDI = record + 0xf0"
+  },
+  {
+    "va": 5392683,
+    "bytes": "57",
+    "claim": "Setup copy block + 0xf0 saves EDI"
+  },
+  {
+    "va": 5392684,
+    "bytes": "89c8",
+    "claim": "Setup copy block + 0xf0 keeps the size in EAX"
+  },
+  {
+    "va": 5392686,
+    "bytes": "c1e902",
+    "claim": "Setup copy block + 0xf0 dword count: ECX = 0xc >> 2 = 3"
+  },
+  {
+    "va": 5392689,
+    "bytes": "f2a5",
+    "claim": "Setup copy block + 0xf0 repeats movsd ECX times (F2 prefix): 3 dwords from parent + 0xf0 to record + 0xf0"
+  },
+  {
+    "va": 5392691,
+    "bytes": "8ac8",
+    "claim": "Setup copy block + 0xf0 takes the size's low byte (AL) into CL"
+  },
+  {
+    "va": 5392693,
+    "bytes": "80e103",
+    "claim": "Setup copy block + 0xf0 keeps the size's remainder bytes (CL & 3)"
+  },
+  {
+    "va": 5392696,
+    "bytes": "f2a4",
+    "claim": "Setup copy block + 0xf0 repeats movsb CL times (F2 prefix): no bytes for 0xc"
+  },
+  {
+    "va": 5392698,
+    "bytes": "5f",
+    "claim": "Setup copy block + 0xf0 restores EDI"
+  },
+  {
+    "va": 5392699,
+    "bytes": "8b7dec",
+    "claim": "Setup copy block + 0x108 reloads the record from EBP - 0x14 into EDI"
+  },
+  {
+    "va": 5392702,
+    "bytes": "b90c000000",
+    "claim": "Setup copy block + 0x108 size: ECX = 0xc bytes"
+  },
+  {
+    "va": 5392707,
+    "bytes": "8db208010000",
+    "claim": "Setup copy block + 0x108 source: ESI = parent (EDX) + 0x108"
+  },
+  {
+    "va": 5392713,
+    "bytes": "81c708010000",
+    "claim": "Setup copy block + 0x108 destination: EDI = record + 0x108"
+  },
+  {
+    "va": 5392719,
+    "bytes": "57",
+    "claim": "Setup copy block + 0x108 saves EDI"
+  },
+  {
+    "va": 5392720,
+    "bytes": "89c8",
+    "claim": "Setup copy block + 0x108 keeps the size in EAX"
+  },
+  {
+    "va": 5392722,
+    "bytes": "c1e902",
+    "claim": "Setup copy block + 0x108 dword count: ECX = 0xc >> 2 = 3"
+  },
+  {
+    "va": 5392725,
+    "bytes": "f2a5",
+    "claim": "Setup copy block + 0x108 repeats movsd ECX times (F2 prefix): 3 dwords from parent + 0x108 to record + 0x108"
+  },
+  {
+    "va": 5392727,
+    "bytes": "8ac8",
+    "claim": "Setup copy block + 0x108 takes the size's low byte (AL) into CL"
+  },
+  {
+    "va": 5392729,
+    "bytes": "80e103",
+    "claim": "Setup copy block + 0x108 keeps the size's remainder bytes (CL & 3)"
+  },
+  {
+    "va": 5392732,
+    "bytes": "f2a4",
+    "claim": "Setup copy block + 0x108 repeats movsb CL times (F2 prefix): no bytes for 0xc"
+  },
+  {
+    "va": 5392734,
+    "bytes": "5f",
+    "claim": "Setup copy block + 0x108 restores EDI"
+  },
+  {
+    "va": 5392735,
+    "bytes": "8b7dec",
+    "claim": "Setup copy block + 0xfc reloads the record from EBP - 0x14 into EDI"
+  },
+  {
+    "va": 5392738,
+    "bytes": "b90c000000",
+    "claim": "Setup copy block + 0xfc size: ECX = 0xc bytes"
+  },
+  {
+    "va": 5392743,
+    "bytes": "8db2fc000000",
+    "claim": "Setup copy block + 0xfc source: ESI = parent (EDX) + 0xfc"
+  },
+  {
+    "va": 5392749,
+    "bytes": "81c7fc000000",
+    "claim": "Setup copy block + 0xfc destination: EDI = record + 0xfc"
+  },
+  {
+    "va": 5392755,
+    "bytes": "57",
+    "claim": "Setup copy block + 0xfc saves EDI"
+  },
+  {
+    "va": 5392756,
+    "bytes": "89c8",
+    "claim": "Setup copy block + 0xfc keeps the size in EAX"
+  },
+  {
+    "va": 5392758,
+    "bytes": "c1e902",
+    "claim": "Setup copy block + 0xfc dword count: ECX = 0xc >> 2 = 3"
+  },
+  {
+    "va": 5392761,
+    "bytes": "f2a5",
+    "claim": "Setup copy block + 0xfc repeats movsd ECX times (F2 prefix): 3 dwords from parent + 0xfc to record + 0xfc"
+  },
+  {
+    "va": 5392763,
+    "bytes": "8ac8",
+    "claim": "Setup copy block + 0xfc takes the size's low byte (AL) into CL"
+  },
+  {
+    "va": 5392765,
+    "bytes": "80e103",
+    "claim": "Setup copy block + 0xfc keeps the size's remainder bytes (CL & 3)"
+  },
+  {
+    "va": 5392768,
+    "bytes": "f2a4",
+    "claim": "Setup copy block + 0xfc repeats movsb CL times (F2 prefix): no bytes for 0xc"
+  },
+  {
+    "va": 5392770,
+    "bytes": "5f",
+    "claim": "Setup copy block + 0xfc restores EDI"
+  },
+  {
+    "va": 5392771,
+    "bytes": "8b7dec",
+    "claim": "Setup copy block + 0x114 reloads the record from EBP - 0x14 into EDI"
+  },
+  {
+    "va": 5392774,
+    "bytes": "b91c000000",
+    "claim": "Setup copy block + 0x114 size: ECX = 0x1c bytes"
+  },
+  {
+    "va": 5392779,
+    "bytes": "8db214010000",
+    "claim": "Setup copy block + 0x114 source: ESI = parent (EDX) + 0x114"
+  },
+  {
+    "va": 5392785,
+    "bytes": "81c714010000",
+    "claim": "Setup copy block + 0x114 destination: EDI = record + 0x114"
+  },
+  {
+    "va": 5392791,
+    "bytes": "57",
+    "claim": "Setup copy block + 0x114 saves EDI"
+  },
+  {
+    "va": 5392792,
+    "bytes": "89c8",
+    "claim": "Setup copy block + 0x114 keeps the size in EAX"
+  },
+  {
+    "va": 5392794,
+    "bytes": "c1e902",
+    "claim": "Setup copy block + 0x114 dword count: ECX = 0x1c >> 2 = 7"
+  },
+  {
+    "va": 5392797,
+    "bytes": "f2a5",
+    "claim": "Setup copy block + 0x114 repeats movsd ECX times (F2 prefix): 7 dwords from parent + 0x114 to record + 0x114"
+  },
+  {
+    "va": 5392799,
+    "bytes": "8ac8",
+    "claim": "Setup copy block + 0x114 takes the size's low byte (AL) into CL"
+  },
+  {
+    "va": 5392801,
+    "bytes": "80e103",
+    "claim": "Setup copy block + 0x114 keeps the size's remainder bytes (CL & 3)"
+  },
+  {
+    "va": 5392804,
+    "bytes": "f2a4",
+    "claim": "Setup copy block + 0x114 repeats movsb CL times (F2 prefix): no bytes for 0x1c"
+  },
+  {
+    "va": 5392806,
+    "bytes": "5f",
+    "claim": "Setup copy block + 0x114 restores EDI"
+  },
+  {
+    "va": 5392807,
+    "bytes": "8b45ec",
+    "claim": "Setup copy reloads the record from EBP - 0x14 into EAX after its last block"
+  },
+  {
+    "va": 5392810,
+    "bytes": "e801b9ffff",
+    "claim": "Setup copy calls the body lookup at 0x005202b0 with the record, whose first bytes are its name: the body match this slice does not map"
+  },
+  {
+    "va": 5393035,
+    "bytes": "8d65f0",
+    "claim": "Setup copy exit 1 points ESP at the saved EDI (EBP - 0x10)"
+  },
+  {
+    "va": 5393038,
+    "bytes": "5f",
+    "claim": "Setup copy exit 1 restores EDI"
+  },
+  {
+    "va": 5393039,
+    "bytes": "5e",
+    "claim": "Setup copy exit 1 restores ESI"
+  },
+  {
+    "va": 5393040,
+    "bytes": "59",
+    "claim": "Setup copy exit 1 restores ECX"
+  },
+  {
+    "va": 5393041,
+    "bytes": "5b",
+    "claim": "Setup copy exit 1 restores EBX"
+  },
+  {
+    "va": 5393042,
+    "bytes": "5d",
+    "claim": "Setup copy exit 1 restores EBP"
+  },
+  {
+    "va": 5393043,
+    "bytes": "c3",
+    "claim": "Setup copy exit 1 returns"
+  },
+  {
+    "va": 5393064,
+    "bytes": "8d65f0",
+    "claim": "Setup copy exit 2 points ESP at the saved EDI (EBP - 0x10)"
+  },
+  {
+    "va": 5393067,
+    "bytes": "5f",
+    "claim": "Setup copy exit 2 restores EDI"
+  },
+  {
+    "va": 5393068,
+    "bytes": "5e",
+    "claim": "Setup copy exit 2 restores ESI"
+  },
+  {
+    "va": 5393069,
+    "bytes": "59",
+    "claim": "Setup copy exit 2 restores ECX"
+  },
+  {
+    "va": 5393070,
+    "bytes": "5b",
+    "claim": "Setup copy exit 2 restores EBX"
+  },
+  {
+    "va": 5393071,
+    "bytes": "5d",
+    "claim": "Setup copy exit 2 restores EBP"
+  },
+  {
+    "va": 5393072,
+    "bytes": "c3",
+    "claim": "Setup copy exit 2 returns"
+  },
+  {
+    "va": 5393107,
+    "bytes": "8d65f0",
+    "claim": "Setup copy exit 3 points ESP at the saved EDI (EBP - 0x10)"
+  },
+  {
+    "va": 5393110,
+    "bytes": "5f",
+    "claim": "Setup copy exit 3 restores EDI"
+  },
+  {
+    "va": 5393111,
+    "bytes": "5e",
+    "claim": "Setup copy exit 3 restores ESI"
+  },
+  {
+    "va": 5393112,
+    "bytes": "59",
+    "claim": "Setup copy exit 3 restores ECX"
+  },
+  {
+    "va": 5393113,
+    "bytes": "5b",
+    "claim": "Setup copy exit 3 restores EBX"
+  },
+  {
+    "va": 5393114,
+    "bytes": "5d",
+    "claim": "Setup copy exit 3 restores EBP"
+  },
+  {
+    "va": 5393115,
+    "bytes": "c3",
+    "claim": "Setup copy exit 3 returns"
+  },
+  {
+    "va": 5393124,
+    "bytes": "89c6",
+    "claim": "Setup lookup keeps the name it is passed (EAX) in ESI"
+  },
+  {
+    "va": 5393126,
+    "bytes": "a14c785900",
+    "claim": "Setup lookup loads the database at 0x0059784c"
+  },
+  {
+    "va": 5393131,
+    "bytes": "8b4810",
+    "claim": "Setup lookup starts at the database's first record node (database + 0x10)"
+  },
+  {
+    "va": 5393138,
+    "bytes": "8d5920",
+    "claim": "Setup lookup points EBX 0x20 past the node header, at the record payload, where the name is"
+  },
+  {
+    "va": 5393141,
+    "bytes": "89f2",
+    "claim": "Setup lookup passes the name it was given (ESI) in EDX to the string compare"
+  },
+  {
+    "va": 5393143,
+    "bytes": "89d8",
+    "claim": "Setup lookup passes the record's name (EBX) in EAX to the string compare"
+  },
+  {
+    "va": 5393145,
+    "bytes": "e882fe0000",
+    "claim": "Setup lookup calls the string compare at 0x00534980, which ignores case"
+  },
+  {
+    "va": 5393150,
+    "bytes": "85c0",
+    "claim": "Setup lookup tests the compare result"
+  },
+  {
+    "va": 5393152,
+    "bytes": "740e",
+    "claim": "Setup lookup jumps to return the record when the compare returns 0"
+  },
+  {
+    "va": 5393154,
+    "bytes": "8b4910",
+    "claim": "Setup lookup moves to the next record node (node + 0x10)"
+  },
+  {
+    "va": 5393159,
+    "bytes": "75e9",
+    "claim": "Setup lookup compares again while there is a next node"
+  },
+  {
+    "va": 5393161,
+    "bytes": "31c0",
+    "claim": "Setup lookup returns 0 when no record's name matches"
+  },
+  {
+    "va": 5393168,
+    "bytes": "89d8",
+    "claim": "Setup lookup returns the first matching record's payload (EBX)"
+  },
+  {
     "va": 5457552,
     "bytes": "51",
     "claim": "The fill routine at 0x00534690 saves ECX"
@@ -8069,6 +10259,18 @@
     "va": 5774516,
     "bytes": "636172735c656e676461746100",
     "claim": "Data: the engine loader's file name is \"cars\\engdata\"",
+    "kind": "data"
+  },
+  {
+    "va": 5775444,
+    "bytes": "636172735c636172736574757000",
+    "claim": "Data: the setup loader's file name is \"cars\\carsetup\"",
+    "kind": "data"
+  },
+  {
+    "va": 5775728,
+    "bytes": "44425f53455455503a20756e6b6e6f776e20646174612066696c652074616720256400",
+    "claim": "Data: the setup loader's default branch message is \"DB_SETUP: unknown data file tag %d\"",
     "kind": "data"
   },
   {

@@ -105,16 +105,30 @@ BODIES = """:TYPE ROADSTER_BODY
         :POSITION -0.9 1.17 -2.25
 :END
 """
+# Two car setups for the analysis bundle's setups.json: ROADSTER_SETUP declares a GEARING_ARRAY block with its two
+# rows and a MASS line; COUPE_SETUP inherits ROADSTER_SETUP and declares one mapped field.
+SETUPS = """:CAR_TYPE ROADSTER_SETUP
+:RELAXATION_LENGTH 0.75
+:GEARING_ARRAY 2
+	-1, -5.00
+	0, 2.70
+:BRAKE_DISTRIBUTION 0.80
+:MASS BALLAST, 100.00, 0.00, 0.4, 1.0
+:CAR_TYPE COUPE_SETUP
+:INHERIT_TYPE ROADSTER_SETUP
+:SUSPENSION_MIN_EXTENSION -0.675, -0.68
+:END
+"""
 
 
 def write_game(root):
-    """Write the six text databases, with the demo's CRLF line ends, under root; return root.
+    """Write the seven text databases, with the demo's CRLF line ends, under root; return root.
 
     The engines include INDIGO's colon-less line, which the Open questions page requires, and every gearbox declares
     the nine mapped tags, which the Compare records page requires.
     """
     for stem, text in (("engines", QUESTION_ENGINES), ("gearboxes", COMPARE_GEARBOXES), ("tyres", TYRES),
-                       ("cars", CARS), ("brakes", BRAKES), ("bodies", BODIES)):
+                       ("cars", CARS), ("brakes", BRAKES), ("bodies", BODIES), ("setups", SETUPS)):
         path = root / DATABASES[stem]
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(text.replace("\n", "\r\n").encode("ascii"))
@@ -548,7 +562,7 @@ class BuildTests(ResearchTestCase):
                      "evidence/selected/field-evidence.json", *ASM):
             self.assertIn(f'href="{href}"', routines)
         self.assertEqual(routines.count('<section class="routine"'), 25)
-        self.assertEqual(routines.count('<tr class="site"'), 1612)
+        self.assertEqual(routines.count('<tr class="site"'), 2052)
         self.assertIn('<a href="index.html">Explore findings</a>', routines)
         # Each routine's anchor is a real id: verify_research() accepts a deep link to it from another page.
         index = self.output / INDEX_PAGE
