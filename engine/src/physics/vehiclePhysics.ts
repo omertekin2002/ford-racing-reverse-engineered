@@ -686,6 +686,27 @@ export class VehiclePhysics implements CollisionBody {
     }
   }
 
+  /**
+   * {@link setPose}, then set the car rolling straight ahead at `speed` (m/s): every wheel turning at road speed, the
+   * clutch engaged, and the lowest forward gear whose road-speed rpm is still below its automatic upshift point (so
+   * the engine neither over-revs nor bogs). OVERTAKE moves a passed rival ahead with this.
+   */
+  placeRolling(position: Readonly<Vec3>, yaw: number, speed: number): void {
+    this.setPose(position, yaw);
+    const v = Number.isFinite(speed) ? Math.max(0, speed) : 0;
+    if (v === 0) return;
+    const state = this.state;
+    state.linearVelocity = [state.forward[0] * v, 0, state.forward[2] * v];
+    for (const i of wheelIndices) state.wheels[i].angularVel = v / this.wheelSetup[i].radius;
+    const rpmIn = (gear: number) => v / this.drivenRadius * Math.abs(this.rawRatio(gear)) / rpmToRadians;
+    let gear = 1;
+    while (gear < this.gearCount && this.rawRatio(gear + 1) !== 0 && rpmIn(gear) >= this.upshiftRpm[gear]!) gear++;
+    state.gear = gear;
+    state.rpm = clamp(rpmIn(gear), this.idleRpm, state.maxRpm);
+    this.clutch = 1;
+    this.updateSpeed();
+  }
+
   resetToTrack(progress: TrackProgress = this.track.queryProgress(this.state.position[0], this.state.position[2])): void {
     const { point: [x, y, z], forward } = progress;
     const ground = this.track.queryGround(x, y, z);

@@ -1,5 +1,5 @@
 import {
-  loadVehicleDatabases, parseCameraDatabase, parseEngineSoundDatabase, parseGameData,
+  loadOvertakeTables, loadVehicleDatabases, parseCameraDatabase, parseEngineSoundDatabase, parseGameData,
   parseCompetitions, parseQuickRace, parseRacingLine, parseRulesDatabase, parseSurfaceDatabase, parseTrackConfig,
   parseTrackDatabase, parseVolumeDatabase, resolveCarConfig, type RacingLine, type ResolvedCarConfig,
   type TrackConfig, type TrackRecord,
@@ -76,7 +76,7 @@ async function loadTables(vfs: VirtualFileSystem) {
   const readText = <T>(path: string, parse: (text: string) => T) =>
     readResource(path, async () => parse(await vfs.readText(path)));
   const competitionsPath = ascii + "COMP.DAT";
-  const [vehicles, tracks, surfaces, cameras, game, rules, quickRaces, engineSounds, volumes, competitions] =
+  const [vehicles, tracks, surfaces, cameras, game, rules, quickRaces, engineSounds, volumes, competitions, overtake] =
     await Promise.all([
       loadVehicleDatabases(vfs),
       readText(ascii + "TRACKS.DAT", parseTrackDatabase),
@@ -94,6 +94,8 @@ async function loadTables(vfs: VirtualFileSystem) {
       vfs.has(competitionsPath)
         ? readText(competitionsPath, parseCompetitions)
         : Promise.resolve(new Map() as ReturnType<typeof parseCompetitions>),
+      // OVERTAKE's time limits, targets and spacings (DATA/ASCII/TUNING/OT*.DAT).
+      loadOvertakeTables(vfs),
     ]);
   const installedTracks = [...tracks.values()].filter(
     track => vfs.has(`${trackDirectory(track.id)}/3dobjs.xbx`) && vfs.has(`${ascii}TRACKS/${track.id}.DAT`),
@@ -104,7 +106,7 @@ async function loadTables(vfs: VirtualFileSystem) {
   const defaultTrack = await loadTrackRuntimeData(vfs, defaultTrackId);
   return {
     vehicles, tracks, installedTracks, defaultTrackId, surfaces, cameras, game, rules, quickRaces, engineSounds, volumes,
-    competitions,
+    competitions, overtake,
     racingLine: defaultTrack.racingLine,
     trackConfig: defaultTrack.trackConfig,
     fog: defaultTrack.fog,
@@ -178,6 +180,7 @@ export const CODE_SET_UI_TEXTURES = [
   "GRAPHICS\\GAME\\COMMON\\MODEICON\\BOOST.PSD",
   "GRAPHICS\\GAME\\COMMON\\MODEICON\\ELIMINAT.PSD",
   "GRAPHICS\\GAME\\COMMON\\MODEICON\\RACELINE.PSD",
+  "GRAPHICS\\GAME\\COMMON\\MODEICON\\OVERT.PSD",
 ] as const;
 
 /** `graphics\\loading\\graphics` entries drawn by the loading screen (`0x4b7400`). */

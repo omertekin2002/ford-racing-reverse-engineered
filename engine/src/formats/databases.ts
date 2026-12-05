@@ -1473,6 +1473,44 @@ export function parseTrackGroupValues(text: string): Database<TrackGroupValues> 
   return tracks;
 }
 
+/**
+ * The five OVERTAKE tuning tables (`DATA/ASCII/TUNING/`), each keyed by lower-case track id, then by the car's
+ * `TIME_CAR_GROUP_TYPE`, with EASY / MEDIUM / HARD values.
+ */
+export interface OvertakeTables {
+  /** `OT_TIME.DAT`, "OVERTAKE TIME LIMIT": seconds. */
+  readonly time: Database<TrackGroupValues>;
+  /** `OTLIMIT.DAT`, headed "OVERTAKE NUM OPPONENTS"; read as the required number of overtakes. */
+  readonly limit: Database<TrackGroupValues>;
+  /** `OTSPC1.DAT`, "the distance between opponent cars at the start of the race". */
+  readonly startSpacing: Database<TrackGroupValues>;
+  /** `OTSPC2.DAT`, "the spacing between cars once the race has started". */
+  readonly raceSpacing: Database<TrackGroupValues>;
+  /** `OTMOD.DAT`, "OVERTAKE AI MOD": the extent of the AI's blocking (1.0 standard). */
+  readonly aiMod: Database<TrackGroupValues>;
+}
+
+export const OVERTAKE_TABLE_FILES: Readonly<Record<keyof OvertakeTables, string>> = {
+  time: "OT_TIME.DAT", limit: "OTLIMIT.DAT", startSpacing: "OTSPC1.DAT", raceSpacing: "OTSPC2.DAT", aiMod: "OTMOD.DAT",
+};
+
+/**
+ * OVERTAKE's tuning tables. A missing file loads as an empty table, so a game tree without them still runs every other
+ * mode; OVERTAKE then fails when chosen (`overtakeRules` finds no row).
+ */
+export async function loadOvertakeTables(vfs: Pick<VirtualFileSystem, "has" | "readText">): Promise<OvertakeTables> {
+  const entries = await Promise.all(Object.entries(OVERTAKE_TABLE_FILES).map(async ([key, file]) => {
+    const path = `DATA/ASCII/TUNING/${file}`;
+    if (!vfs.has(path)) return [key, new Map()] as const;
+    try {
+      return [key, parseTrackGroupValues(await vfs.readText(path))] as const;
+    } catch (cause) {
+      throw new Error(`Failed to load ${path}`, { cause });
+    }
+  }));
+  return Object.fromEntries(entries) as unknown as OvertakeTables;
+}
+
 export interface SpeechGroup extends NamedRecord {
   readonly samples: readonly string[];
 }

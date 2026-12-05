@@ -311,7 +311,7 @@ export function cameraModeToHudGroup(mode: string, forward: HudCameraGroup = "ch
 
 export type HudLabelKey = "POSITION" | "LAP" | "CURRENT_LAP" | "LAST_LAP" | "BEST_LAP" | "BOOST"
   | "SUPER_START" | "GOOD_START" | "OVER_REVS" | "SHORT_REVS" | "ELIMINATED" | "PLAYER_ELIMINATED"
-  | "RACING_LINE_PERCENT";
+  | "RACING_LINE_PERCENT" | "TIME" | "OVERTAKES";
 /** TLATE keys of the HUD's font-2 labels (pass translated strings through {@link HudModelInput.labels}). */
 export const HUD_LABEL_KEYS: Readonly<Record<HudLabelKey, string>> = {
   POSITION: "TXT_INRACE_POSITION",
@@ -327,12 +327,27 @@ export const HUD_LABEL_KEYS: Readonly<Record<HudLabelKey, string>> = {
   ELIMINATED: "TXT_INRACE_ELIMINATED",
   PLAYER_ELIMINATED: "TXT_RACE_RESULTS_PLAYER_ELIMINATED",
   RACING_LINE_PERCENT: "TXT_GAME_MODE_RACING_LINE_PERCENT",
+  TIME: "TXT_INRACE_TIME",
+  OVERTAKES: "TXT_GAME_RULE_OVERTAKE_NUMBER2",
 };
 const DEFAULT_LABELS: Readonly<Record<HudLabelKey, string>> = {
   POSITION: "POSITION", LAP: "LAP", CURRENT_LAP: "LAP", LAST_LAP: "LAST", BEST_LAP: "BEST", BOOST: "BOOST",
   SUPER_START: "SUPER START!!!", GOOD_START: "GOOD START!", OVER_REVS: "OVER REVS...", SHORT_REVS: "SHORT REVS...",
   ELIMINATED: "ELIMINATED", PLAYER_ELIMINATED: "ELIMINATED!", RACING_LINE_PERCENT: "% OF LAP ON THE LINE",
+  TIME: "TIME", OVERTAKES: "NUMBER OF OVERTAKES:",
 };
+
+/** OVERTAKE clock: whole seconds left, rounded up (so it reads 0:00 only once time is up), as `M:SS`. */
+export function overtakeTimeText(seconds: number): string {
+  const whole = Math.ceil(Math.max(0, Number.isFinite(seconds) ? seconds : 0) - 1e-9);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+}
+
+/** OVERTAKE count against the target, in the position readout's numeral markup (e.g. `>7<D/23`). */
+export function overtakeCountText(overtakes: number, required: number): string {
+  const whole = (value: number) => Math.max(0, Math.trunc(Number.isFinite(value) ? value : 0));
+  return `>${whole(overtakes)}<D/${whole(required)}`;
+}
 
 /**
  * RACELINE boost bar input from the player's line energy (0..1): the bar's energy path (`charges` 0, energy 0..7)
@@ -406,8 +421,10 @@ export interface HudModelInput {
   currentLapSeconds?: number;
   lastLapSeconds?: number;
   bestLapSeconds?: number;
-  mode?: "RACING" | "RACING_BOOST" | "ELIMINATION" | "RACELINE";
+  mode?: "RACING" | "RACING_BOOST" | "ELIMINATION" | "RACELINE" | "OVERTAKE";
   boost?: HudBoostInput;
+  /** OVERTAKE: seconds left on the clock and the count against the target (replace the position and lap readouts). */
+  overtake?: { readonly timeLeft: number; readonly overtakes: number; readonly required: number };
   /** RACELINE: the current lap's share (0..1) driven on the racing line, and whether the car is on it now. */
   raceline?: { readonly lapShare: number; readonly onLine: boolean };
   wrongWay?: boolean;
@@ -704,23 +721,28 @@ export function buildHudDrawList(input: HudModelInput): HudDrawOp[] {
     }
   }
 
-  // Game-mode HUD (RACING / RACING_BOOST / ELIMINATION).
+  // Game-mode HUD (RACING / RACING_BOOST / ELIMINATION / RACELINE).
   const participants = Math.max(0, Math.trunc(Number.isFinite(input.participants) ? input.participants : 0));
   const position = Math.min(participants, Math.max(0, Math.trunc(Number.isFinite(input.position) ? input.position : 0)));
+  const overtake = input.mode === "OVERTAKE" ? input.overtake : undefined;
   sprite("PANEL/panpos", 0, 36, 8, C.B8);
-  label(labels.POSITION, 166, 39, 9);
-  numerals(`>${position}<D/${participants}`, 160, 58, 9);
+  // OVERTAKE: the clock (TXT_INRACE_TIME) takes the position panel and the count against the target the lap panel [I].
+  label(overtake ? labels.TIME : labels.POSITION, 166, 39, 9);
+  numerals(overtake ? `>${overtakeTimeText(overtake.timeLeft)}` : `>${position}<D/${participants}`, 160, 58, 9);
 
   const laps = Math.max(1, Math.trunc(Number.isFinite(input.laps) ? input.laps : 1));
   const lap = Math.min(laps, Math.max(1, Math.trunc(Number.isFinite(input.lap) ? input.lap : 1)));
   sprite("PANEL/panlap", 640, 36, 9, C.B8);
-  label(labels.LAP, 473, 39, 8);
-  numerals(`>${lap}<D/${laps}`, 470, 58, 8);
+  label(overtake ? labels.OVERTAKES : labels.LAP, 473, 39, 8);
+  numerals(overtake ? overtakeCountText(overtake.overtakes, overtake.required) : `>${lap}<D/${laps}`, 470, 58, 8);
 
+  // Laps mean nothing in OVERTAKE, so it has no lap timer rows.
   const rows: [string, number][] = [];
-  if (input.currentLapSeconds !== undefined && input.currentLapSeconds >= 0) rows.push([labels.CURRENT_LAP, input.currentLapSeconds]);
-  if ((input.lastLapSeconds ?? 0) > 0) rows.push([labels.LAST_LAP, input.lastLapSeconds!]);
-  if ((input.bestLapSeconds ?? 0) > 0) rows.push([labels.BEST_LAP, input.bestLapSeconds!]);
+  if (!overtake) {
+    if (input.currentLapSeconds !== undefined && input.currentLapSeconds >= 0) rows.push([labels.CURRENT_LAP, input.currentLapSeconds]);
+    if ((input.lastLapSeconds ?? 0) > 0) rows.push([labels.LAST_LAP, input.lastLapSeconds!]);
+    if ((input.bestLapSeconds ?? 0) > 0) rows.push([labels.BEST_LAP, input.bestLapSeconds!]);
+  }
   rows.forEach(([name, seconds], i) => {
     const y = [91, 108, 125][i]!;
     const time = formatHudTime(seconds);

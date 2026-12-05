@@ -25,14 +25,16 @@ const cup = (patch: Partial<CupDefinition> = {}): CupDefinition => ({
 /** A finishing order as RCRES lists it: car ids, `P` is the player. */
 const order = (...ids: string[]) => ids.map(carId => ({ carId, isPlayer: carId === "P" }));
 
-test("COMP.DAT: cups 1-9 and 11-14 are playable with a 6-car field, 10 stays locked by OVERTAKE/DRAFTING", realData, () => {
+test("COMP.DAT: cups 1-9 and 11-14 are playable with a 6-car field, 10 stays locked by DRAFTING", realData, () => {
   const cups = realCups();
   assert.deepEqual(cups.map(c => c.id), Array.from({ length: 14 }, (_, i) => `COMPETITION${i + 1}`));
   assert.deepEqual(cups.map(c => c.number), Array.from({ length: 14 }, (_, i) => i + 1));
   const playable = cups.filter(c => isCupPlayable(c)).map(c => c.id);
   assert.deepEqual(playable, cups.filter(c => c.number !== 10).map(c => c.id));
   const locked = cups[9]!;
-  assert.deepEqual(unsupportedCupModes(locked).sort(), ["DRAFTING", "OVERTAKE"]);
+  // COMPETITION10 also races OVERTAKE, which the engine plays now; DRAFTING alone keeps it locked.
+  assert.ok(locked.rounds.some(round => round.gameplayId === "OVERTAKE"));
+  assert.deepEqual(unsupportedCupModes(locked), ["DRAFTING"]);
   assert.throws(() => new CupSession(locked), /unsupported modes/);
   // RACELINE unlocks cups 7-9 and 11-14: each has at least one RACELINE round and no other unplayed mode.
   const racelineCups = cups.filter(c => c.rounds.some(round => round.gameplayId === "RACELINE")).map(c => c.number);
@@ -167,9 +169,9 @@ test("finishing rows map to entrants by the player flag and by car id; strangers
 
 test("a cup without rounds, or with a mode the engine does not play, cannot start", () => {
   assert.throws(() => new CupSession(cup({ rounds: [] })), /no rounds/);
-  const overtake = cup({ rounds: [{ trackId: "ENGAF", laps: 4, gameplayId: "OVERTAKE" }] });
-  assert.deepEqual(unsupportedCupModes(overtake), ["OVERTAKE"]);
-  assert.equal(isCupPlayable(overtake), false);
+  const drafting = cup({ rounds: [{ trackId: "ENGAF", laps: 4, gameplayId: "DRAFTING" }] });
+  assert.deepEqual(unsupportedCupModes(drafting), ["DRAFTING"]);
+  assert.equal(isCupPlayable(drafting), false);
   // A RACELINE round plays: its round carries the mode, with the cup's laps.
   const raceline = cup({ rounds: [{ trackId: "ENGAF", laps: 4, gameplayId: "RACELINE" }] });
   assert.deepEqual(unsupportedCupModes(raceline), []);
