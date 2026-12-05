@@ -29,7 +29,8 @@ from extract_selected import export_selected
 from extract_tag_registry import COUNT, TABLE_VA, read_va
 from index_pcg import index_pcg
 from text_database import (load_body_helper_lines, load_body_list_exports, load_body_loader_lines,
-                           load_brake_loader_lines, verify_text_databases)
+                           load_brake_loader_lines, load_setup_copy_lines, load_setup_loader_lines,
+                           verify_text_databases)
 from unpack_resources import decode, has_wrapper
 
 EXIT_FAILED = 1
@@ -182,14 +183,17 @@ def check_text_databases(ctx):
                                     load_brake_loader_lines(ctx.root / "analysis/selected/load_brake_database.asm"),
                                     load_body_loader_lines(ctx.root / "analysis/selected/load_body_database.asm"),
                                     load_body_helper_lines(ctx.root / "analysis/selected/derive_body_dimensions.asm"),
-                                    load_body_list_exports(ctx.root / "analysis/selected"))
+                                    load_body_list_exports(ctx.root / "analysis/selected"),
+                                    load_setup_loader_lines(ctx.root / "analysis/selected/load_setup_database.asm"),
+                                    load_setup_copy_lines(ctx.root / "analysis/selected/copy_setup_record.asm"))
     ctx.verified["text_databases"] = summary
     return {key: summary[key] for key in ("engine_records", "gearbox_records", "tyre_records", "torque_arrays",
                                           "engine_mapped_tags", "engine_effective_field_records", "gearbox_mapped_tags",
                                           "tyre_effective_scalar_records", "sound_info_entries", "car_records",
                                           "car_mapped_references", "brake_records", "brake_mapped_tags",
                                           "body_records", "body_mapped_tags", "body_list_lines",
-                                          "body_aerofoil_words", "body_aerofoil_provenance")}
+                                          "body_aerofoil_words", "body_aerofoil_provenance", "setup_records",
+                                          "setup_mapped_tags", "setup_inheritances")}
 
 
 def check_tyre_table_dimensions(ctx):

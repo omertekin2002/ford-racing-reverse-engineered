@@ -34,6 +34,19 @@
  * (BRAKE_FIELD_STORES, BRAKE_COPY and BRAKE_COPIED_ONLY in
  * scripts/text_database.py). The names are analyst labels; no units or
  * meaning are claimed for any brake value.
+ * Fr3SetupRecord's named fields are byte-checked: the setup loader 0x00524130
+ * reads the name into +0x00 and stores each *_first, *_second,
+ * relaxation_length and brake_distribution float when it parses its tag
+ * (SETUP_FIELD_STORES). The gearing_array_*, mass_*, aerofoil_angles_* and
+ * suspension_natural_length_* fields are where the GEARING_ARRAY, MASS,
+ * AEROFOIL_ANGLES and SUSPENSION_NATURAL_LENGTH handlers write; which value
+ * each holds is not mapped (SETUP_DISPATCH_ONLY). GEARING_ARRAY's indexed
+ * store writes slots of gearing_array_slots_1c that its rows select. The copy
+ * 0x00524700 that INHERIT_TYPE calls copies +0x14 and +0x18..+0x12f,
+ * including each copied_only_* dword, which no tag writes (SETUP_COPY and
+ * SETUP_COPIED_ONLY in scripts/text_database.py). padding_15 is written by
+ * neither. The names are analyst labels; no units, physics or front/rear
+ * meaning are claimed for any setup value.
  * Every Fr3GearboxRecord field from +0x14 on is byte-checked: the gearbox
  * loader 0x00523220 stores each one when it parses its tag, and the copy
  * 0x00523470 that INHERIT_TYPE calls copies all nine; no parent address is
@@ -164,6 +177,73 @@ typedef struct {
     uint32_t position4_cleared;
     Fr3BodyAerofoilAddress next_address;
 } Fr3BodyAerofoil;
+
+typedef struct {
+    char name[20];
+    uint8_t gearing_array_14;
+    uint8_t padding_15[3];
+    float relaxation_length;
+    uint32_t gearing_array_slots_1c[10];
+    uint32_t copied_only_44;
+    float brake_pad_friction_first;
+    float brake_pad_friction_second;
+    float brake_distribution;
+    uint32_t copied_only_54;
+    float aerofoil_angles_58;
+    float aerofoil_angles_5c;
+    uint32_t copied_only_60;
+    float car_ground_clearance_first;
+    float car_ground_clearance_second;
+    uint32_t copied_only_6c;
+    float anti_rollbar_stiffness_first;
+    float anti_rollbar_stiffness_second;
+    uint32_t copied_only_78;
+    float anti_dive_stiffness_first;
+    float anti_dive_stiffness_second;
+    uint32_t copied_only_84;
+    float suspension_moe_first;
+    float suspension_moe_second;
+    uint32_t copied_only_90;
+    float suspension_damping_first;
+    float suspension_damping_second;
+    uint32_t copied_only_9c;
+    float suspension_natural_length_a0;
+    float suspension_natural_length_a4;
+    uint32_t copied_only_a8;
+    float suspension_natural_length_ac;
+    float suspension_natural_length_b0;
+    uint32_t copied_only_b4;
+    float suspension_min_extension_first;
+    float suspension_min_extension_second;
+    uint32_t copied_only_c0;
+    float suspension_max_extension_first;
+    float suspension_max_extension_second;
+    uint32_t copied_only_cc;
+    float suspension_upper_tie_length_first;
+    float suspension_upper_tie_length_second;
+    uint32_t copied_only_d8;
+    float suspension_lower_tie_length_first;
+    float suspension_lower_tie_length_second;
+    uint32_t copied_only_e4;
+    float suspension_inner_tie_spacing_first;
+    float suspension_inner_tie_spacing_second;
+    uint32_t copied_only_f0;
+    float suspension_outer_tie_spacing_first;
+    float suspension_outer_tie_spacing_second;
+    uint32_t copied_only_fc;
+    float wheel_spacing_first;
+    float wheel_spacing_second;
+    uint32_t copied_only_108;
+    float wheel_toe_in_first;
+    float wheel_toe_in_second;
+    uint32_t mass_114;
+    uint32_t mass_118;
+    uint32_t mass_11c;
+    uint32_t mass_120;
+    uint32_t mass_124;
+    float mass_128;
+    uint32_t copied_only_12c;
+} Fr3SetupRecord;
 
 typedef struct {
     char name[20];
@@ -322,6 +402,70 @@ _Static_assert(offsetof(Fr3BodyAerofoil, position4_second) == 0x6c, "AEROFOIL :P
 _Static_assert(offsetof(Fr3BodyAerofoil, position4_third) == 0x70, "AEROFOIL :POSITION 4 third number");
 _Static_assert(offsetof(Fr3BodyAerofoil, position4_cleared) == 0x74, "AEROFOIL stores 0 here");
 _Static_assert(offsetof(Fr3BodyAerofoil, next_address) == 0x78, "Previous head of the record's AEROFOIL list");
+_Static_assert(sizeof(Fr3SetupRecord) == 0x130, "Setup record size");
+_Static_assert(offsetof(Fr3SetupRecord, name) == 0x00, "CAR_TYPE name");
+_Static_assert(offsetof(Fr3SetupRecord, gearing_array_14) == 0x14, "GEARING_ARRAY handler write, value not mapped");
+_Static_assert(offsetof(Fr3SetupRecord, relaxation_length) == 0x18, "RELAXATION_LENGTH");
+_Static_assert(offsetof(Fr3SetupRecord, gearing_array_slots_1c) == 0x1c, "GEARING_ARRAY handler write, value not mapped");
+_Static_assert(offsetof(Fr3SetupRecord, copied_only_44) == 0x44, "Copied, written by no tag");
+_Static_assert(offsetof(Fr3SetupRecord, brake_pad_friction_first) == 0x48, "BRAKE_PAD_FRICTION first value");
+_Static_assert(offsetof(Fr3SetupRecord, brake_pad_friction_second) == 0x4c, "BRAKE_PAD_FRICTION second value");
+_Static_assert(offsetof(Fr3SetupRecord, brake_distribution) == 0x50, "BRAKE_DISTRIBUTION");
+_Static_assert(offsetof(Fr3SetupRecord, copied_only_54) == 0x54, "Copied, written by no tag");
+_Static_assert(offsetof(Fr3SetupRecord, aerofoil_angles_58) == 0x58, "AEROFOIL_ANGLES handler write, value not mapped");
+_Static_assert(offsetof(Fr3SetupRecord, aerofoil_angles_5c) == 0x5c, "AEROFOIL_ANGLES handler write, value not mapped");
+_Static_assert(offsetof(Fr3SetupRecord, copied_only_60) == 0x60, "Copied, written by no tag");
+_Static_assert(offsetof(Fr3SetupRecord, car_ground_clearance_first) == 0x64, "CAR_GROUND_CLEARANCE first value");
+_Static_assert(offsetof(Fr3SetupRecord, car_ground_clearance_second) == 0x68, "CAR_GROUND_CLEARANCE second value");
+_Static_assert(offsetof(Fr3SetupRecord, copied_only_6c) == 0x6c, "Copied, written by no tag");
+_Static_assert(offsetof(Fr3SetupRecord, anti_rollbar_stiffness_first) == 0x70, "ANTI_ROLLBAR_STIFFNESS first value");
+_Static_assert(offsetof(Fr3SetupRecord, anti_rollbar_stiffness_second) == 0x74, "ANTI_ROLLBAR_STIFFNESS second value");
+_Static_assert(offsetof(Fr3SetupRecord, copied_only_78) == 0x78, "Copied, written by no tag");
+_Static_assert(offsetof(Fr3SetupRecord, anti_dive_stiffness_first) == 0x7c, "ANTI_DIVE_STIFFNESS first value");
+_Static_assert(offsetof(Fr3SetupRecord, anti_dive_stiffness_second) == 0x80, "ANTI_DIVE_STIFFNESS second value");
+_Static_assert(offsetof(Fr3SetupRecord, copied_only_84) == 0x84, "Copied, written by no tag");
+_Static_assert(offsetof(Fr3SetupRecord, suspension_moe_first) == 0x88, "SUSPENSION_MOE first value");
+_Static_assert(offsetof(Fr3SetupRecord, suspension_moe_second) == 0x8c, "SUSPENSION_MOE second value");
+_Static_assert(offsetof(Fr3SetupRecord, copied_only_90) == 0x90, "Copied, written by no tag");
+_Static_assert(offsetof(Fr3SetupRecord, suspension_damping_first) == 0x94, "SUSPENSION_DAMPING first value");
+_Static_assert(offsetof(Fr3SetupRecord, suspension_damping_second) == 0x98, "SUSPENSION_DAMPING second value");
+_Static_assert(offsetof(Fr3SetupRecord, copied_only_9c) == 0x9c, "Copied, written by no tag");
+_Static_assert(offsetof(Fr3SetupRecord, suspension_natural_length_a0) == 0xa0, "SUSPENSION_NATURAL_LENGTH handler write, value not mapped");
+_Static_assert(offsetof(Fr3SetupRecord, suspension_natural_length_a4) == 0xa4, "SUSPENSION_NATURAL_LENGTH handler write, value not mapped");
+_Static_assert(offsetof(Fr3SetupRecord, copied_only_a8) == 0xa8, "Copied, written by no tag");
+_Static_assert(offsetof(Fr3SetupRecord, suspension_natural_length_ac) == 0xac, "SUSPENSION_NATURAL_LENGTH handler write, value not mapped");
+_Static_assert(offsetof(Fr3SetupRecord, suspension_natural_length_b0) == 0xb0, "SUSPENSION_NATURAL_LENGTH handler write, value not mapped");
+_Static_assert(offsetof(Fr3SetupRecord, copied_only_b4) == 0xb4, "Copied, written by no tag");
+_Static_assert(offsetof(Fr3SetupRecord, suspension_min_extension_first) == 0xb8, "SUSPENSION_MIN_EXTENSION first value");
+_Static_assert(offsetof(Fr3SetupRecord, suspension_min_extension_second) == 0xbc, "SUSPENSION_MIN_EXTENSION second value");
+_Static_assert(offsetof(Fr3SetupRecord, copied_only_c0) == 0xc0, "Copied, written by no tag");
+_Static_assert(offsetof(Fr3SetupRecord, suspension_max_extension_first) == 0xc4, "SUSPENSION_MAX_EXTENSION first value");
+_Static_assert(offsetof(Fr3SetupRecord, suspension_max_extension_second) == 0xc8, "SUSPENSION_MAX_EXTENSION second value");
+_Static_assert(offsetof(Fr3SetupRecord, copied_only_cc) == 0xcc, "Copied, written by no tag");
+_Static_assert(offsetof(Fr3SetupRecord, suspension_upper_tie_length_first) == 0xd0, "SUSPENSION_UPPER_TIE_LENGTH first value");
+_Static_assert(offsetof(Fr3SetupRecord, suspension_upper_tie_length_second) == 0xd4, "SUSPENSION_UPPER_TIE_LENGTH second value");
+_Static_assert(offsetof(Fr3SetupRecord, copied_only_d8) == 0xd8, "Copied, written by no tag");
+_Static_assert(offsetof(Fr3SetupRecord, suspension_lower_tie_length_first) == 0xdc, "SUSPENSION_LOWER_TIE_LENGTH first value");
+_Static_assert(offsetof(Fr3SetupRecord, suspension_lower_tie_length_second) == 0xe0, "SUSPENSION_LOWER_TIE_LENGTH second value");
+_Static_assert(offsetof(Fr3SetupRecord, copied_only_e4) == 0xe4, "Copied, written by no tag");
+_Static_assert(offsetof(Fr3SetupRecord, suspension_inner_tie_spacing_first) == 0xe8, "SUSPENSION_INNER_TIE_SPACING first value");
+_Static_assert(offsetof(Fr3SetupRecord, suspension_inner_tie_spacing_second) == 0xec, "SUSPENSION_INNER_TIE_SPACING second value");
+_Static_assert(offsetof(Fr3SetupRecord, copied_only_f0) == 0xf0, "Copied, written by no tag");
+_Static_assert(offsetof(Fr3SetupRecord, suspension_outer_tie_spacing_first) == 0xf4, "SUSPENSION_OUTER_TIE_SPACING first value");
+_Static_assert(offsetof(Fr3SetupRecord, suspension_outer_tie_spacing_second) == 0xf8, "SUSPENSION_OUTER_TIE_SPACING second value");
+_Static_assert(offsetof(Fr3SetupRecord, copied_only_fc) == 0xfc, "Copied, written by no tag");
+_Static_assert(offsetof(Fr3SetupRecord, wheel_spacing_first) == 0x100, "WHEEL_SPACING first value");
+_Static_assert(offsetof(Fr3SetupRecord, wheel_spacing_second) == 0x104, "WHEEL_SPACING second value");
+_Static_assert(offsetof(Fr3SetupRecord, copied_only_108) == 0x108, "Copied, written by no tag");
+_Static_assert(offsetof(Fr3SetupRecord, wheel_toe_in_first) == 0x10c, "WHEEL_TOE_IN first value");
+_Static_assert(offsetof(Fr3SetupRecord, wheel_toe_in_second) == 0x110, "WHEEL_TOE_IN second value");
+_Static_assert(offsetof(Fr3SetupRecord, mass_114) == 0x114, "MASS handler write, value not mapped");
+_Static_assert(offsetof(Fr3SetupRecord, mass_118) == 0x118, "MASS handler write, value not mapped");
+_Static_assert(offsetof(Fr3SetupRecord, mass_11c) == 0x11c, "MASS handler write, value not mapped");
+_Static_assert(offsetof(Fr3SetupRecord, mass_120) == 0x120, "MASS handler write, value not mapped");
+_Static_assert(offsetof(Fr3SetupRecord, mass_124) == 0x124, "MASS handler write, value not mapped");
+_Static_assert(offsetof(Fr3SetupRecord, mass_128) == 0x128, "MASS handler write, value not mapped");
+_Static_assert(offsetof(Fr3SetupRecord, copied_only_12c) == 0x12c, "Copied, written by no tag");
 _Static_assert(sizeof(Fr3BrakeRecord) == 0x34, "Brake record size");
 _Static_assert(offsetof(Fr3BrakeRecord, brake_speed) == 0x14, "BRAKE_SPEED");
 _Static_assert(offsetof(Fr3BrakeRecord, copied_only_18) == 0x18, "Copied, stored by no tag");
