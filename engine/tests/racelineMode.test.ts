@@ -14,7 +14,7 @@ import {
   racingLineDistance, racingLineOffset, racingLineRibbon, type RaceEntrant, type RaceObservation,
 } from "../src/game/raceManager";
 import { EMPTY_DRIVING } from "../src/game/raceStep";
-import { loadSweepTables, loadSweepTrack } from "../src/game/raceSweep";
+import { loadSweepTables, loadSweepTrack, runSweepTrack } from "../src/game/raceSweep";
 import { VehiclePhysics } from "../src/physics/vehiclePhysics";
 import { MAX_RIBBON_VERTICES } from "../src/render/sceneRenderer";
 import { buildHudDrawList, racelineBoostInput, racelinePercentText } from "../src/ui/hudModel";
@@ -191,6 +191,54 @@ test("the AI power multiplier lifts a launch from the grid; 1 leaves the physics
   assert.deepEqual(run(1), base);
   const boosted = run(1.45);
   assert.ok(boosted.speedMps > base.speedMps * 1.15, `${boosted.speedMps} vs ${base.speedMps} after 4 s`);
+});
+
+test("a boosted AI damps its slides by their rate; at multiplier 1 it steers exactly as without one (#197)", () => {
+  const line = circuit();
+  const difficulty: GameDataDifficulty = {
+    DIFFICULTY_LINE_VARIATION: 0, DIFFICULTY_OVERTAKE_CLEARANCE: 0.75,
+    CATCHUP_ADDITIONAL_START_POWER: 0, CATCHUP_SUBTRACTIVE_START_POWER: 0, CATCHUP_ADDITIONAL_POWER: 0,
+    CATCHUP_SUBTRACTIVE_POWER: 0, CATCHUP_RANGE_AHEAD: 40, CATCHUP_RANGE_BEHIND: 80, CATCHUP_START_FADEOUT: 50,
+    CATCHUP_STOP_FADEOUT: 100, CATCHUP_PACK_SPREAD: 0, CATCHUP_PACK_SHIFT: 0, CATCHUP_PACK_RATE_OF_CHANGE_PER_LAP: 0,
+    CAR_BASE_DIFFICULTY_LEVEL: 0.6, CAR_DIFFICULTY_LEVEL_SPREAD: 0, AI_OVERTAKE_POWER_MODIFIER: 0,
+    AI_DRAFTING_POWER_MODIFIER: 0, AI_RACELINE_POWER_BOOST: 0.25,
+  };
+  // A slide that grows to 0.4 rad over a second and unwinds over the next, at 30 m/s along the line.
+  const slips = Array.from({ length: 40 }, (_, i) => 0.4 * Math.sin(Math.PI * i / 40));
+  const run = (powerMultiplier?: number) => {
+    const ai = new AiDriver(line, {
+      difficulty, mode: "RACELINE", ...(powerMultiplier === undefined ? {} : { powerMultiplier }),
+    });
+    return slips.map(slip => {
+      const { position, forward } = sampleRacingLine(line, 0.1);
+      const n: [number, number, number] = [forward[2], 0, -forward[0]];
+      const velocity: [number, number, number] = [0, 1, 2].map(axis =>
+        30 * (Math.cos(slip) * forward[axis]! + Math.sin(slip) * n[axis]!)) as [number, number, number];
+      return ai.update(1 / 20, { car: { position, forward, speed: 30, velocity }, track: { u: 0.1, lateralOffset: 0 } });
+    });
+  };
+  const plain = run();
+  assert.deepEqual(run(1), plain, "multiplier 1 is the old driver, bit for bit");
+  const boosted = run(1.25);
+  // Growing slide: steer further into the counter-steer, sooner. Unwinding: let it off sooner, so the car does not
+  // swing through into a slide the other way.
+  assert.ok(boosted[10]!.steer > plain[10]!.steer, `growing: ${boosted[10]!.steer} vs ${plain[10]!.steer}`);
+  assert.ok(boosted[32]!.steer < plain[32]!.steer, `unwinding: ${boosted[32]!.steer} vs ${plain[32]!.steer}`);
+  assert.deepEqual(boosted.map(out => out.throttle), plain.map(out => out.throttle), "only the steering changes");
+});
+
+// Spins the RACELINE sweep (MEDIUM, 1.25) found before #197, on Node 22 and Node 24 alike: FORD_GT spinning out of a
+// JUNGC corner with no contact at 10.5 s (and SHELBY_GR1 at 12.7–12.9 s), and SHELBY_GR1 weaving into a spin at 56 m/s on
+// THOCKEN's straight at 16.4 s. A short headless race of the sweep's six cars reproduces each.
+test("the RACELINE pack no longer spins out on JUNGC and THOCKEN's straight (#197)", { skip: !existsSync(gameRoot) }, async () => {
+  const vfs = await NodeVfs.open(gameRoot);
+  const tables = await loadSweepTables(vfs);
+  for (const [id, seconds] of [["JUNGC", 15], ["THOCKEN", 18]] as const) {
+    const result = runSweepTrack(await loadSweepTrack(vfs, tables, id), tables, { mode: "RACELINE", seconds });
+    const spins = result.cars.filter(car => car.spinOuts.length).map(car => `${car.car} at ${car.spinOuts.map(s => s.time)}`);
+    assert.deepEqual(spins, [], id);
+    assert.deepEqual(result.cars.map(car => car.flipResets + (car.nan ? 1 : 0)), [0, 0, 0, 0, 0, 0], id);
+  }
 });
 
 test("the HUD shows the line energy on the boost bar and the lap's on-line percentage", () => {
