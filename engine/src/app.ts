@@ -2732,6 +2732,8 @@ export class FordRacing3App {
       const trackScales = resolveTrackDifficultyScales(trackRecord?.difficulty[setup.difficulty]);
       const automatic = setup.transmission === "AUTO";
       const lineHeights = spatial.lineHeights();
+      // RACELINE: every AI car races with GAMEDATA's AI_RACELINE_POWER_BOOST for the difficulty (1 elsewhere).
+      const aiPower = aiPowerMultiplier(setup.mode, difficulty);
 
       const racers: RacerSlot[] = lineupCfgs.map((cfg, index) => {
         const gridSlot = race.grid[index]!;
@@ -2740,8 +2742,7 @@ export class FordRacing3App {
           position: [gridSlot.position[0], gridSlot.position[1] + 0.05, gridSlot.position[2]],
           yaw,
           automatic: index === 0 ? automatic : true,
-          // RACELINE: every AI car races with GAMEDATA's AI_RACELINE_POWER_BOOST for the difficulty (1 elsewhere).
-          ...(index === 0 ? {} : { powerMultiplier: aiPowerMultiplier(setup.mode, difficulty) }),
+          ...(index === 0 ? {} : { powerMultiplier: aiPower }),
         });
         // RACELINE's only boost is the player's line energy: no car starts with the physics' two charges.
         if (setup.mode === "RACELINE") physics.state.boostCharges = 0;
@@ -2760,6 +2761,7 @@ export class FordRacing3App {
             mode: setup.mode,
             carLimits: measureAiCarLimits(cfg),
             lineHeights,
+            powerMultiplier: aiPower,
           }),
           model: models[index]!,
           lastGear: physics.state.gear,

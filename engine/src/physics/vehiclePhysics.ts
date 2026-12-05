@@ -355,7 +355,8 @@ export interface VehiclePhysicsOptions {
   boostTorqueMultiplier?: number;
   /**
    * RACELINE's AI power boost (`aiPowerMultiplier`): a constant scalar on the drive torque sent to the wheels and on the
-   * driven tyres' longitudinal grip while they drive the car forward. Default 1, which changes nothing.
+   * driven tyres' longitudinal grip while they drive the car forward, within each tyre's unboosted friction circle.
+   * Default 1, which changes nothing.
    */
   powerMultiplier?: number;
   position?: Vec3;
@@ -1180,7 +1181,8 @@ export class VehiclePhysics implements CollisionBody {
     // The power multiplier also lifts a driven tyre's longitudinal grip while it drives the car forward (tread ahead of
     // the road): acceleration here is mostly grip-limited, so more wheel torque alone barely changes a car's pace.
     const powerGrip = drivenAxle && deviation * forwardSpeed >= 0 ? this.powerMultiplier : 1;
-    const boostLongScale = (this.state.boostActive ? 3 : 1) * (drivenAxle ? this.launchGrip : 1) * powerGrip;
+    const tyreLongScale = (this.state.boostActive ? 3 : 1) * (drivenAxle ? this.launchGrip : 1);
+    const boostLongScale = tyreLongScale * powerGrip;
     const boostLatScale = this.state.boostActive ? 1.5625 : 1;
     const longitudinalLimit = lerp(combinedSlip(tyre.longitudinalSlip, slip, 0, false),
       combinedSlip(tyre.longitudinalSlip, slip, angle, false), blend)
@@ -1201,8 +1203,10 @@ export class VehiclePhysics implements CollisionBody {
         Math.max(Math.abs(targetLateral), capacity * 0.5 * clamp(Math.abs(sideSpeed), 0, 1)))
       : 0;
     let lateral = rpm <= 60 ? lockedLateral : relaxation ? lerp(previous, targetLateral, relax) : targetLateral;
-    // Bound combined planar tyre force to the tyre's friction circle.
-    const maxCombined = Math.max(capacity * boostLatScale, longCapacity * boostLongScale);
+    // Bound combined planar tyre force to the tyre's friction circle. The power multiplier's extra drive grip stays
+    // inside the circle the tyre has without it: a driven tyre that is also cornering gets no more combined grip than
+    // at multiplier 1, so the boost cannot change the car's balance mid-corner (issue #197).
+    const maxCombined = Math.max(capacity * boostLatScale, longCapacity * tyreLongScale);
     const combinedMag = Math.hypot(longitudinal, lateral);
     if (maxCombined > 0 && combinedMag > maxCombined) {
       const shrink = maxCombined / combinedMag;
