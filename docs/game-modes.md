@@ -1,8 +1,8 @@
 # Race modes in the WebGL build
 
 `game/DATA/ASCII/GAMEPLAY/RULES.DAT` defines 11 race modes. The TypeScript +
-WebGL2 engine (`engine/`) plays four of them: `RACING`, `RACING_BOOST`,
-`ELIMINATION` and `RACELINE`. Everything on this page describes how the engine plays them. It
+WebGL2 engine (`engine/`) plays five of them: `RACING`, `RACING_BOOST`,
+`ELIMINATION`, `RACELINE` and `OVERTAKE`. Everything on this page describes how the engine plays them. It
 is reimplementation behaviour, not byte-checked evidence of how `fr3.exe`
 plays them.
 
@@ -12,8 +12,9 @@ plays them.
 | `RACING_BOOST` | `MODEICON\BOOST.PSD` | `TXT_GAMEMODE_BOOST`, `TXT_GAMEMODE_BOOST_DES` | 1–6 | 1–9 (ROPT) |
 | `ELIMINATION` | `MODEICON\ELIMINAT.PSD` | `TXT_GAME_MODE_ELIMINATION`, `TXT_GAME_MODE_ELIMINATION_RACE_DES` | 6 | 3 |
 | `RACELINE` | `MODEICON\RACELINE.PSD` | `TXT_GAME_MODE_RACING_LINE`, `TXT_GAME_MODE_RACING_LINE_DES` | 6 | 1–9 (ROPT) |
+| `OVERTAKE` | `MODEICON\OVERT.PSD` | `TXT_GAMEMODE_OVERTAKE`, `TXT_GAMEMODE_OVERTAKE_DES` | 6 | none: time limit |
 
-The other modes (`OVERTAKE`, `DRAFTING`, `DUEL` and the locked ones) are not
+The other modes (`DRAFTING`, `DUEL` and the locked ones) are not
 implemented yet.
 
 ## Quick Race
@@ -197,13 +198,151 @@ the HUD and the ribbon geometry. `engine/tests/app.test.ts` and `engine/tests/me
 cover CMODE, ROPT and a cup's Racing Line round; `engine/tests/render.test.ts`
 covers the ribbon draw.
 
+## Overtake
+
+### The rule and its sources
+
+- `RULES.DAT` `:TYPE OVERTAKE`: icon `OVERT` (`MODEICON\OVERT.PSD`),
+  `:INGAME_TEXT_ENUM TXT_GAMEMODE_OVERTAKE` ("OVERTAKE"), `MIN_CARS 6`,
+  `MAX_CARS 6`, `MAX_LAPS 9`, `UNLOCKED 1`. Its `:HELP` is
+  `TXT_GAME_MODE_STANDARD_RACE_HELP`, the standard race's help, so it says
+  nothing about this mode.
+- `TXT_GAMEMODE_OVERTAKE_DES`: "OVERTAKE AS MANY VEHICLES AS YOU CAN BEFORE THE
+  TIME COUNTS DOWN. DO YOU HAVE THE SKILLS?"
+- `TXT_GAME_RULE_OVERTAKE_NUMBER` ("REQUIRED NUMBER OF OVERTAKES:"),
+  `TXT_GAME_RULE_OVERTAKE_NUMBER2` ("NUMBER OF OVERTAKES:"), `TXT_INRACE_TIME`
+  ("TIME") and `TXT_RACE_RESULTS_TIME_REMAINING` ("TIME REMAINING").
+- Five tables in `game/DATA/ASCII/TUNING/`. Each has one `:TRACK` per track
+  (127 tracks, every installed track among them) and, per track, one row for
+  each of `CLASSIC`, `MODERN`, `OFFROAD`, `PERFORMANCE` and `VINTAGE` with
+  EASY, MEDIUM and HARD values. They parse with `parseTrackGroupValues` and
+  load together through `loadOvertakeTables` (`engine/src/formats/databases.ts`).
+  - `OT_TIME.DAT`, "OVERTAKE TIME LIMIT", "used DIRECTLY to determine the time
+    limit for an overtake race": 75–180 s.
+  - `OTLIMIT.DAT`, headed "OVERTAKE NUM OPPONENTS: Defines the number of
+    opponents in each race": 5–40, mostly 20, 23 and 25.
+  - `OTSPC1.DAT`, headed "OVERTAKE INRACE SPACING", with the note "Defines the
+    distance between opponent cars at the start of the race": 5–150.
+  - `OTSPC2.DAT`, headed "OVERTAKE START SPACING", with the note "Defines the
+    spacing between cars once the race has started": 10–84.
+  - `OTMOD.DAT`, "OVERTAKE AI MOD": "the extent of blocking in overtake mode.
+    1.0 is standard": 0.0–1.4.
+- The row a race reads is the player car's `CARDATA.DAT`
+  `:TIME_CAR_GROUP_TYPE`. 146 of the 148 cars use one of the five groups.
+- `GAMEDATA.DAT` `:AI_OVERTAKE_POWER_MODIFIER`, "AI's power modifier for
+  overtake mode": 1.0 on EASY, MEDIUM and HARD.
+- No `QRACE_*.DAT` preset uses the mode, so it is not in the Quick Race
+  rotation. `COMPETITION10` races it in two rounds, alongside `DRAFTING`.
+
+**Three conflicts in the data.**
+
+- **`OTLIMIT`'s header.** It says the file holds "the number of opponents in
+  each race", but its values (mostly 20–25) are far above the 5 opponents that
+  `MIN_CARS 6` and `MAX_CARS 6` allow. The engine reads it as the required
+  number of overtakes, the number `TXT_GAME_RULE_OVERTAKE_NUMBER` names.
+- **The spacing headers.** Each file's title and note disagree: `OTSPC1`'s
+  title says "INRACE" while its note says "at the start", and `OTSPC2`'s title
+  says "START" while its note says "once the race has started". The engine
+  follows the notes: `OTSPC1` spaces the start grid, `OTSPC2` spaces cars moved
+  ahead during the race. The notes' values fit that reading: the start spacing
+  is the smaller one on most rows (20 m against 60 m for ENGAF's `CLASSIC`).
+- **`HIGH_PERFORMANCE`.** `SHELBY_SUPERSNAKE` and `RS200_EVOLUTION` have
+  `TIME_CAR_GROUP_TYPE HIGH_PERFORMANCE`, which no table has. The engine reads
+  their `PERFORMANCE` rows (`OVERTAKE_GROUP_FALLBACK`, `overtakeCarGroup`).
+
+### Choices this engine makes
+
+None of these are confirmed against `fr3.exe`; they are the engine's own
+reading of the sources above. The code is in `engine/src/game/raceManager.ts`
+(`overtakeRules`, `RaceManager.updateOvertake` and `recycleRivals`).
+
+- **Field.** Six cars: the player and five rivals. When it is the CMODE choice
+  (BUTTON5), ROPT shows OPPONENTS 5 and LAPS "-", and neither row can be
+  selected. Difficulty, FIELD and CATCH UP stay free, but catch-up never
+  applies: it would hold the pack around the player (`aiReferenceGap`).
+- **The numbers.** The time limit (`OT_TIME`), the target (`OTLIMIT`), the
+  start spacing (`OTSPC1`) and the in-race spacing (`OTSPC2`) come from the
+  row for the track, the player car's group and the race's difficulty. On
+  ENGBF a `MODERN` car gets 125 s and 18, 23 or 30 overtakes; a `PERFORMANCE`
+  car gets 100 s and 20, 23 or 25.
+- **Spacing limits.** Neither spacing goes below **8 m**
+  (`OVERTAKE_MIN_SPACING`; `OTSPC1` has a 5 m row, which would leave less than
+  a car's length between noses). The start spacing is also capped so the grid
+  spans at most **40%** of the lap (`OVERTAKE_MAX_GRID_SPREAD`), which only
+  matters on short tracks with large values.
+- **Start.** The player starts at the back, where the first slot of the usual
+  grid is. The rivals start ahead of them in single file on the racing line
+  (the line the AI drives), one start spacing apart: the first rival one
+  spacing ahead of the player, the fifth five spacings ahead.
+- **Time.** The clock counts down from the time limit once the race starts
+  (GO), and stops at 0. A frame that runs past 0 is cut short there.
+- **Counting.** An overtake counts when the player's race distance goes from
+  level with or behind a rival's to ahead of it within one frame, while the
+  player moves forward along the line and neither car faces the wrong way (the
+  wrong-way flag `RaceManager` keeps for every car). A pass that fails that
+  test does not count, and the rival can still be counted later. Once a rival
+  has counted, it cannot count again until it has been recycled, however often
+  it re-passes the player.
+- **Recycling.** A rival at least **40 m** behind the player
+  (`OVERTAKE_RECYCLE_BEHIND`) moves ahead of the frontmost car, rival or player,
+  by the in-race spacing: on the racing line, facing along it, rolling at that
+  car's speed in a gear the automatic box would hold there
+  (`VehiclePhysics.placeRolling`), with its AI reset. It can then be counted
+  again. A rival that would land more than **45%** of a lap ahead of the
+  player (`OVERTAKE_MAX_AHEAD`) waits behind until there is room. Each rival
+  moved is handed to the app (and the race sweep) through
+  `RaceManager.takeRecycles`, which places the car's body there before the next
+  frame.
+- **Win and loss.** Reaching the target wins, and the race ends at once.
+  Otherwise the race ends with a loss when the clock reaches 0. Laps never end
+  the race: an OVERTAKE race is built with one lap (`OVERTAKE_LAPS`), and
+  completing laps finishes no car. As in the other modes, the AI then takes
+  over the player's car and results open 2.2 s later.
+- **AI power.** `AI_OVERTAKE_POWER_MODIFIER` is read as the AI's power
+  multiplier itself (`aiPowerMultiplier`). It is 1.0 on every difficulty, so the
+  rivals race at normal power. `OTMOD` is parsed and exposed on the race's
+  rules (`aiMod`), but nothing uses it yet: AI blocking is the next Overtake
+  slice.
+- **No boost.** As in `RACING`, there are no boost charges, the player's boost
+  key does nothing, the AI never boosts, and the HUD has no boost bar.
+- **HUD.** The position panel shows `TXT_INRACE_TIME` and the time left in
+  whole seconds, rounded up (`1:23`, `overtakeTimeText` in
+  `engine/src/ui/hudModel.ts`). The lap panel shows
+  `TXT_GAME_RULE_OVERTAKE_NUMBER2` and the count against the target
+  (`7/23`). There are no lap timer rows.
+- **Results.** Places mean nothing in this mode, so RCRES shows no finishing
+  order. In place of the finishing position it shows `TXT_RACE_RESULTS_WON`
+  ("YOU WIN") or `TXT_RACE_RESULTS_LOST` ("YOU LOSE"). Its list then has the
+  rows `TXT_GAME_RULE_OVERTAKE_NUMBER2` with the count,
+  `TXT_GAME_RULE_OVERTAKE_NUMBER` with the target and, on a win,
+  `TXT_RACE_RESULTS_TIME_REMAINING` with the time left
+  (`overtakeResultRows` in `engine/src/app.ts`).
+- **Not yet.** The overtake bonus and its callouts (`TXT_INRACE_OVERTAKE_GOOD`
+  to `_PERFECT`, `OVERTAKE BONUS`, `CLEAN`, `SECONDS`) and the collision
+  penalty (`TXT_INRACE_OVERTAKE_COLLISION_PENALTY`) are not implemented: the
+  data has no amounts for them. How a cup scores an OVERTAKE round is open
+  too; `COMPETITION10`, the only cup with one, stays locked until `DRAFTING`
+  plays.
+
+### Checking it
+
+`engine/tests/overtakeMode.test.ts` covers the table lookups against the real
+files (ENGBF's `MODERN` and `PERFORMANCE` rows, `HIGH_PERFORMANCE`, and every
+installed track and group), the start grid and its clamps, counting a pass,
+not counting a re-pass or a wrong-way pass, recycling and waiting for room,
+the win, laps not ending the race, the loss at 0, the HUD, the RCRES rows,
+`placeRolling` and the race sweep's OVERTAKE mode. `engine/tests/app.test.ts`
+and `engine/tests/menuHud.test.ts` cover CMODE, ROPT and RCRES.
+`npm --prefix engine run race-sweep -- --mode OVERTAKE` races every installed
+track (`docs/race-sweep.md` has the results).
+
 ## Cups
 
 The front end's **SHUFFLE COMPETITION** entry runs the cups in
 `game/DATA/ASCII/COMP.DAT`. Thirteen of the 14 cups can be played:
 `COMPETITION1` to `COMPETITION9` and `COMPETITION11` to `COMPETITION14`.
-`COMPETITION10` is shown but locked, because it has rounds in modes the engine
-does not play yet (`OVERTAKE` and `DRAFTING`). As with the modes above, everything below the data
+`COMPETITION10` is shown but locked, because it has rounds in a mode the engine
+does not play yet (`DRAFTING`; its `OVERTAKE` rounds would play). As with the modes above, everything below the data
 list is this engine's own reading, not byte-checked evidence of how `fr3.exe`
 runs cups.
 

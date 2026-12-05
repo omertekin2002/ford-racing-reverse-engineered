@@ -1,13 +1,15 @@
-import type { DifficultyLevel, GameSettings, RaceDefinition, RaceRule, RacingLine } from "../formats/databases";
+import type {
+  DifficultyLevel, GameSettings, OvertakeTables, RaceDefinition, RaceRule, RacingLine, TrackGroupValues,
+} from "../formats/databases";
 import { clamp, lerp, quatFromAxisAngle, type Quat, type Vec3 } from "../math/mat4";
 import {
   sampleRacingLine, trackProgressDelta, validateCircuit, wrapTrackProgress,
   type CarControlOutput, type CarTelemetryView, type TrackProgressSample,
 } from "./aiDriver";
 
-export type RaceMode = "RACING" | "RACING_BOOST" | "ELIMINATION" | "RACELINE";
-/** The RULES.DAT modes this engine plays; the others (OVERTAKE, DUEL, ...) are not implemented yet. */
-export const SUPPORTED_RACE_MODES: readonly RaceMode[] = ["RACING", "RACING_BOOST", "ELIMINATION", "RACELINE"];
+export type RaceMode = "RACING" | "RACING_BOOST" | "ELIMINATION" | "RACELINE" | "OVERTAKE";
+/** The RULES.DAT modes this engine plays; the others (DRAFTING, DUEL, ...) are not implemented yet. */
+export const SUPPORTED_RACE_MODES: readonly RaceMode[] = ["RACING", "RACING_BOOST", "ELIMINATION", "RACELINE", "OVERTAKE"];
 
 export function isSupportedRaceMode(mode: string | undefined): mode is RaceMode {
   return SUPPORTED_RACE_MODES.includes(mode as RaceMode);
@@ -35,13 +37,113 @@ export const RACELINE_CHARGE_SECONDS = 8;
 /** Speed (m/s, ~11 mph) below which time on the line charges nothing. */
 export const RACELINE_MIN_SPEED = 5;
 
-/** GAMEDATA.DAT `:AI_RACELINE_POWER_BOOST` ("AI's power boost on RaceLine mode") as an engine power multiplier. */
+/**
+ * The AI's engine power multiplier for a mode: GAMEDATA.DAT `:AI_RACELINE_POWER_BOOST` ("AI's power boost on RaceLine
+ * mode") as `1 + boost` in RACELINE, `:AI_OVERTAKE_POWER_MODIFIER` read as a multiplier itself in OVERTAKE (1.0 on
+ * every difficulty, so unchanged power), and 1 everywhere else.
+ */
 export function aiPowerMultiplier(
-  mode: RaceMode, difficulty: Pick<GameSettings["difficulty"][DifficultyLevel], "AI_RACELINE_POWER_BOOST">,
+  mode: RaceMode,
+  difficulty: Pick<GameSettings["difficulty"][DifficultyLevel], "AI_RACELINE_POWER_BOOST" | "AI_OVERTAKE_POWER_MODIFIER">,
 ): number {
+  if (mode === "OVERTAKE") {
+    const modifier = difficulty.AI_OVERTAKE_POWER_MODIFIER;
+    return Number.isFinite(modifier) ? Math.max(0, modifier) : 1;
+  }
   if (mode !== "RACELINE") return 1;
   const boost = difficulty.AI_RACELINE_POWER_BOOST;
   return Number.isFinite(boost) ? Math.max(0, 1 + boost) : 1;
+}
+
+/**
+ * OVERTAKE (`TXT_GAMEMODE_OVERTAKE_DES`: "OVERTAKE AS MANY VEHICLES AS YOU CAN BEFORE THE TIME COUNTS DOWN"). RULES.DAT
+ * fixes the field at 6 (MIN_CARS = MAX_CARS = 6). The race ends on time or on the target, never on laps. The pass rule,
+ * the recycling distance and the spacing limits are reimplementation choices (docs/game-modes.md).
+ */
+export const OVERTAKE_CARS = 6;
+/** The lap count an OVERTAKE race is built with; laps never end the race. */
+export const OVERTAKE_LAPS = 1;
+/** A passed rival this far (m) behind the player is moved ahead of the field. */
+export const OVERTAKE_RECYCLE_BEHIND = 40;
+/** Spacing (m, nose to nose along the line) is never below this, so cars never start overlapping. */
+export const OVERTAKE_MIN_SPACING = 8;
+/** The start grid's spread from the player to the last rival is at most this share of a lap. */
+export const OVERTAKE_MAX_GRID_SPREAD = 0.4;
+/** A recycled rival is never placed more than this share of a lap ahead of the player; it waits until there is room. */
+export const OVERTAKE_MAX_AHEAD = 0.45;
+/** `TIME_CAR_GROUP_TYPE`s the tuning tables lack, and the group the engine reads for them. */
+export const OVERTAKE_GROUP_FALLBACK: Readonly<Record<string, string>> = { HIGH_PERFORMANCE: "PERFORMANCE" };
+
+/** One OVERTAKE race's numbers, from the tuning tables for its track, the player's car group and the difficulty. */
+export interface OvertakeRules {
+  /** `OT_TIME`: seconds on the clock. */
+  readonly timeLimit: number;
+  /** `OTLIMIT`: overtakes needed to win. */
+  readonly required: number;
+  /** `OTSPC1`: metres between the cars on the start grid. */
+  readonly startSpacing: number;
+  /** `OTSPC2`: metres a recycled rival is placed ahead of the frontmost car. */
+  readonly raceSpacing: number;
+  /** `OTMOD`: the AI's blocking strength. Parsed and exposed; nothing uses it yet. */
+  readonly aiMod: number;
+}
+
+/** The tuning-table group for a car's `TIME_CAR_GROUP_TYPE` (`HIGH_PERFORMANCE` reads `PERFORMANCE`). */
+export function overtakeCarGroup(timeCarGroup: string | undefined): string {
+  const group = (timeCarGroup ?? "").trim().toUpperCase();
+  return OVERTAKE_GROUP_FALLBACK[group] ?? group;
+}
+
+const difficultySlot: Readonly<Record<DifficultyLevel, 0 | 1 | 2>> = { EASY: 0, MEDIUM: 1, HARD: 2 };
+
+/** OVERTAKE's numbers for `trackId`, the player car's `TIME_CAR_GROUP_TYPE` and the difficulty. Throws if a table lacks them. */
+export function overtakeRules(
+  tables: OvertakeTables, trackId: string, timeCarGroup: string | undefined, difficulty: DifficultyLevel,
+): OvertakeRules {
+  const group = overtakeCarGroup(timeCarGroup);
+  const value = (name: keyof OvertakeTables, table: ReadonlyMap<string, TrackGroupValues>) => {
+    const row = table.get(trackId.toLowerCase())?.carGroups.get(group);
+    const v = row?.[difficultySlot[difficulty]];
+    if (v === undefined || !Number.isFinite(v)) {
+      throw new RangeError(`No OVERTAKE ${name} value for track ${trackId}, car group ${group || "(none)"}, ${difficulty}`);
+    }
+    return v;
+  };
+  return {
+    timeLimit: Math.max(1, value("time", tables.time)),
+    required: Math.max(1, Math.round(value("limit", tables.limit))),
+    startSpacing: value("startSpacing", tables.startSpacing),
+    raceSpacing: value("raceSpacing", tables.raceSpacing),
+    aiMod: value("aiMod", tables.aiMod),
+  };
+}
+
+/** OVERTAKE: the clock, the count against the target and, once the race ended, its result. */
+export interface OvertakeStatus {
+  readonly timeLimit: number;
+  /** Seconds left on the clock (the limit before GO). */
+  readonly timeLeft: number;
+  readonly overtakes: number;
+  readonly required: number;
+  /** "WON" once the target is reached, "LOST" when the clock ran out first, null while racing. */
+  readonly result: "WON" | "LOST" | null;
+  /** How many passed rivals have been moved ahead so far. */
+  readonly recycles: number;
+}
+
+/**
+ * OVERTAKE: a passed rival moved ahead of the field. The caller places the car's body here (`placeRolling`) right after
+ * the {@link RaceManager.update} that produced it; the manager already counts it at its new progress.
+ */
+export interface OvertakeRecycle {
+  readonly id: string;
+  readonly u: number;
+  readonly progress: number;
+  readonly position: Vec3;
+  readonly forward: Vec3;
+  readonly yaw: number;
+  /** The speed (m/s) of the car it was placed ahead of. */
+  readonly speed: number;
 }
 
 /**
@@ -111,6 +213,25 @@ export function sampleGroundHeight(ground: GroundSampleFn | undefined, x: number
   return Number.isFinite(height) ? height : undefined;
 }
 
+/**
+ * A car's pose at track progress `u`: `lateralOffset` metres off the corridor centre, or on the racing line the AI drives
+ * (the centre plus the authored offset, kept on the road) when it is omitted. Its height comes from `ground` when it
+ * reports one, and it faces along the line.
+ */
+function linePlacement(
+  line: RacingLine, u: number, ground: GroundSampleFn | undefined, lateralOffset?: number,
+): { position: Vec3; forward: Vec3; yaw: number; lateralOffset: number } {
+  const sample = sampleRacingLine(line, u, lateralOffset ?? 0, lateralOffset === undefined);
+  const { position, forward } = sample;
+  position[1] = sampleGroundHeight(ground, position[0], position[2]) ?? position[1];
+  const length = Math.hypot(forward[0], forward[2]);
+  const heading: Vec3 = length > 0 ? [forward[0] / length, 0, forward[2] / length] : [0, 0, 1];
+  return {
+    position, forward: heading, yaw: Math.atan2(heading[0], heading[2]),
+    lateralOffset: lateralOffset ?? clamp(sample.offset, -sample.halfWidth, sample.halfWidth),
+  };
+}
+
 export interface RaceSelection {
   readonly trackId: string;
   readonly mode: RaceMode;
@@ -171,6 +292,8 @@ export interface RaceManagerOptions {
   readonly boostChargesPerLap?: number;
   readonly boostDuration?: number;
   readonly onBoostReplenished?: (id: string, charges: number) => void;
+  /** OVERTAKE: the race's numbers (required in that mode). */
+  readonly overtake?: OvertakeRules;
 }
 
 export interface GridPosition {
@@ -234,6 +357,9 @@ interface EntrantState {
   lapDistance: number;
   lapLineDistance: number;
   lastLapShare: number | null;
+  /** OVERTAKE: the last observed speed (m/s), and (rivals) whether passing them has counted since their last recycle. */
+  speed: number;
+  passCounted: boolean;
 }
 
 const goSeconds = 0.8;
@@ -256,6 +382,12 @@ export class RaceManager {
   private readonly lapCrossings: EntrantState[][] = [];
   private readonly cutLaps = new Set<number>();
   private readonly knockedOut: RaceElimination[] = [];
+  /** OVERTAKE: the clamped rules, the count, the result and the recycles not yet taken by the caller. */
+  private readonly overtakeConfig?: OvertakeRules;
+  private overtakes = 0;
+  private overtakeResult: "WON" | "LOST" | null = null;
+  private recycleCount = 0;
+  private pendingRecycles: OvertakeRecycle[] = [];
 
   constructor(private readonly options: RaceManagerOptions) {
     validateCircuit(options.line);
@@ -274,6 +406,21 @@ export class RaceManager {
     if (options.mode === "RACELINE" && entrants.length !== RACELINE_CARS) {
       throw new RangeError(`A raceline race runs ${RACELINE_CARS} cars`);
     }
+    if (options.mode === "OVERTAKE") {
+      if (entrants.length !== OVERTAKE_CARS) throw new RangeError(`An overtake race runs ${OVERTAKE_CARS} cars`);
+      const rules = options.overtake;
+      if (!rules || !(rules.timeLimit > 0) || !(rules.required >= 1)
+        || !Number.isFinite(rules.startSpacing) || !Number.isFinite(rules.raceSpacing)) {
+        throw new RangeError("An overtake race needs its time limit, required overtakes and spacings");
+      }
+      const maxStart = OVERTAKE_MAX_GRID_SPREAD * options.line.length / (entrants.length - 1);
+      this.overtakeConfig = {
+        ...rules,
+        required: Math.max(1, Math.round(rules.required)),
+        startSpacing: clamp(rules.startSpacing, Math.min(OVERTAKE_MIN_SPACING, maxStart), maxStart),
+        raceSpacing: Math.max(OVERTAKE_MIN_SPACING, rules.raceSpacing),
+      };
+    }
     this.checkpoints = [...new Set(options.checkpoints ?? [0.3, 0.65])].sort((a, b) => a - b);
     if (this.checkpoints.some(checkpoint => !(checkpoint > 0 && checkpoint < 1))) {
       throw new RangeError("Lap checkpoints must be between zero and one");
@@ -287,25 +434,32 @@ export class RaceManager {
     this.boostDuration = Math.max(0, options.boostDuration ?? 4);
     const start = options.startU ?? 0;
     const gridSpacing = Math.min(9, options.line.length / (2 * entrants.length + 2));
+    const overtake = this.overtakeConfig;
+    let rivalIndex = 0;
     // Grid progress occupies less than half a lap, even on compact tracks.
     this.grid = entrants.map((entrant, slot) => {
-      const progress = -(gridSpacing * (slot + 1)) / options.line.length;
+      // OVERTAKE: the player at the back, the rivals ahead of them in single file on the racing line, startSpacing apart.
+      const progress = overtake
+        ? -(gridSpacing - (entrant.isPlayer ? 0 : ++rivalIndex * overtake.startSpacing)) / options.line.length
+        : -(gridSpacing * (slot + 1)) / options.line.length;
       const u = wrapTrackProgress(start + progress);
-      const line = sampleRacingLine(options.line, u, 0, false);
-      const lateralOffset = (slot % 2 === 0 ? -1 : 1) * Math.min(1.8, Math.max(0, line.halfWidth - 1));
-      const { position, forward } = sampleRacingLine(options.line, u, lateralOffset, false);
-      position[1] = sampleGroundHeight(options.ground, position[0], position[2]) ?? position[1];
-      const length = Math.hypot(forward[0], forward[2]);
-      const heading: Vec3 = length > 0 ? [forward[0] / length, 0, forward[2] / length] : [0, 0, 1];
+      let place: ReturnType<typeof linePlacement>;
+      if (overtake) {
+        place = linePlacement(options.line, u, options.ground);
+      } else {
+        const line = sampleRacingLine(options.line, u, 0, false);
+        const lateralOffset = (slot % 2 === 0 ? -1 : 1) * Math.min(1.8, Math.max(0, line.halfWidth - 1));
+        place = linePlacement(options.line, u, options.ground, lateralOffset);
+      }
       this.states.set(entrant.id, {
         entrant: { ...entrant }, slot, u, progress, checkpointsPassed: 0, completedLaps: 0, lapStart: null,
         bestLapTime: null, finishTime: null, wrongWay: false, negativeTime: 0, boostCharges: this.boostChargesPerLap,
         boostUntil: 0, eliminatedOnLap: null, eliminatedPlace: null,
-        energy: 0, onLine: false, lapDistance: 0, lapLineDistance: 0, lastLapShare: null,
+        energy: 0, onLine: false, lapDistance: 0, lapLineDistance: 0, lastLapShare: null, speed: 0, passCounted: false,
       });
       return {
-        id: entrant.id, position, forward: heading, progress, track: { u, lateralOffset },
-        rotation: quatFromAxisAngle([0, 1, 0], Math.atan2(heading[0], heading[2])),
+        id: entrant.id, position: place.position, forward: place.forward, progress, track: { u, lateralOffset: place.lateralOffset },
+        rotation: quatFromAxisAngle([0, 1, 0], place.yaw),
       };
     });
     if (this.introSeconds === 0) this.currentPhase = "COUNTDOWN";
@@ -343,6 +497,29 @@ export class RaceManager {
 
   /** Cars still racing: every entrant that no ELIMINATION cut has knocked out. */
   get racingCount(): number { return this.states.size - this.knockedOut.length; }
+
+  /** OVERTAKE: the rules this race runs, spacings clamped as raced (undefined in other modes). */
+  get overtakeRules(): OvertakeRules | undefined { return this.overtakeConfig; }
+
+  /** OVERTAKE: the clock, the count and the result (undefined in other modes). */
+  get overtake(): OvertakeStatus | undefined {
+    const rules = this.overtakeConfig;
+    if (!rules) return undefined;
+    return {
+      timeLimit: rules.timeLimit, timeLeft: Math.max(0, rules.timeLimit - this.raceTime), overtakes: this.overtakes,
+      required: rules.required, result: this.overtakeResult, recycles: this.recycleCount,
+    };
+  }
+
+  /**
+   * OVERTAKE: the rivals the last updates moved ahead, oldest first, each handed out once. The caller must place each
+   * car's body there before the next update, or the manager and the car disagree about where it is.
+   */
+  takeRecycles(): OvertakeRecycle[] {
+    const recycles = this.pendingRecycles;
+    this.pendingRecycles = [];
+    return recycles;
+  }
 
   isEliminated(id: string): boolean {
     return this.states.get(id)?.eliminatedOnLap != null;
@@ -424,10 +601,15 @@ export class RaceManager {
       const delta = trackProgressDelta(state.u, observation.track.u);
       steps.push({ state, observation, delta });
       const remaining = this.options.laps - state.progress;
-      if (state.entrant.isPlayer && state.lapStart !== null && remaining > 0 && delta >= remaining) {
+      if (!this.overtakeConfig && state.entrant.isPlayer && state.lapStart !== null && remaining > 0 && delta >= remaining) {
         fraction = remaining / delta;
       }
     }
+    // OVERTAKE: the clock stops at the time limit, part way through this step if need be.
+    if (this.overtakeConfig && this.raceTime + elapsed > this.overtakeConfig.timeLimit) {
+      fraction = clamp((this.overtakeConfig.timeLimit - this.raceTime) / elapsed, 0, 1);
+    }
+    const before = this.overtakeConfig ? new Map(Array.from(this.states.values(), state => [state, state.progress])) : undefined;
     const startTime = this.raceTime;
     const racingElapsed = elapsed * fraction;
     this.raceTime += racingElapsed;
@@ -438,6 +620,7 @@ export class RaceManager {
       const previous = state.progress;
       state.u = wrapTrackProgress(state.u + advance);
       state.progress += advance;
+      state.speed = Number.isFinite(observation.car.speed) ? observation.car.speed : 0;
       this.updateWrongWay(state, observation.car, advance, racingElapsed);
       const racelineStep = this.options.mode === "RACELINE" && state.entrant.isPlayer
         ? this.chargeRaceline(state, observation, advance, racingElapsed) : undefined;
@@ -465,7 +648,8 @@ export class RaceManager {
       state.checkpointsPassed = 0;
       state.lapStart = finish;
       crossed.push(state);
-      if (state.completedLaps >= this.options.laps) {
+      // OVERTAKE races on time and the target: completing laps never finishes a car.
+      if (state.completedLaps >= this.options.laps && !this.overtakeConfig) {
         state.finishTime = finish;
         state.progress = this.options.laps;
         state.wrongWay = false;
@@ -482,8 +666,9 @@ export class RaceManager {
         }
       }
     }
-    const playerFinished = steps.some(({ state }) => state.entrant.isPlayer && state.finishTime !== null);
+    let playerFinished = steps.some(({ state }) => state.entrant.isPlayer && state.finishTime !== null);
     if (this.options.mode === "ELIMINATION") this.applyEliminationCuts(crossed, playerFinished);
+    if (before) playerFinished = this.updateOvertake(before, steps);
     if (playerFinished || Array.from(this.states.values()).some(state => state.entrant.isPlayer && state.eliminatedOnLap !== null)) {
       this.currentPhase = "FINISHED";
       this.postRaceTime = elapsed - racingElapsed;
@@ -525,6 +710,71 @@ export class RaceManager {
         this.knockedOut.push({
           id: state.entrant.id, lap, place: state.eliminatedPlace, isPlayer: state.entrant.isPlayer === true,
         });
+      });
+    }
+  }
+
+  /**
+   * OVERTAKE: count this step's passes, settle the result, then move rivals that fell far enough behind ahead of the
+   * field. Returns whether the race is over: the target reached (a win) or the clock at zero (a loss).
+   */
+  private updateOvertake(before: ReadonlyMap<EntrantState, number>, steps: readonly { readonly state: EntrantState }[]): boolean {
+    const rules = this.overtakeConfig!;
+    const states = Array.from(this.states.values());
+    const player = states.find(state => state.entrant.isPlayer)!;
+    const playerBefore = before.get(player) ?? player.progress;
+    // Both racing forward: the player moved forward along the line this step, and neither car faces the wrong way.
+    const playerForward = steps.some(step => step.state === player) && player.progress > playerBefore && !player.wrongWay;
+    for (const rival of states) {
+      if (rival === player || rival.passCounted || rival.wrongWay || !playerForward) continue;
+      // A pass: the player goes from level with or behind the rival to ahead of it within this step.
+      if (playerBefore <= (before.get(rival) ?? rival.progress) && player.progress > rival.progress) {
+        rival.passCounted = true;
+        this.overtakes++;
+      }
+    }
+    if (this.overtakes >= rules.required) {
+      this.overtakeResult = "WON";
+      return true;
+    }
+    if (this.raceTime >= rules.timeLimit - 1e-9) {
+      this.overtakeResult = "LOST";
+      return true;
+    }
+    this.recycleRivals(player, states);
+    return false;
+  }
+
+  /**
+   * OVERTAKE: every rival at least {@link OVERTAKE_RECYCLE_BEHIND} metres behind the player, furthest back first, moves
+   * `raceSpacing` metres ahead of the frontmost car (rival or player), on the racing line, at that car's speed, and can
+   * be counted again. A rival that would land more than {@link OVERTAKE_MAX_AHEAD} of a lap ahead of the player waits.
+   */
+  private recycleRivals(player: EntrantState, states: readonly EntrantState[]): void {
+    const rules = this.overtakeConfig!;
+    const { line } = this.options;
+    const behind = OVERTAKE_RECYCLE_BEHIND / line.length;
+    const due = states.filter(state => state !== player && player.progress - state.progress >= behind)
+      .sort((a, b) => a.progress - b.progress || a.slot - b.slot);
+    for (const rival of due) {
+      const front = states.filter(state => state !== rival).reduce((a, b) => (b.progress > a.progress ? b : a));
+      const progress = front.progress + rules.raceSpacing / line.length;
+      if (progress - player.progress > OVERTAKE_MAX_AHEAD) continue;
+      rival.u = wrapTrackProgress(rival.u + (progress - rival.progress));
+      rival.progress = progress;
+      rival.completedLaps = Math.max(0, Math.floor(progress));
+      rival.checkpointsPassed = progress < 0 ? 0
+        : this.checkpoints.filter(checkpoint => rival.completedLaps + checkpoint <= progress).length;
+      if (rival.lapStart === null && progress >= 0) rival.lapStart = this.raceTime;
+      rival.wrongWay = false;
+      rival.negativeTime = 0;
+      rival.passCounted = false;
+      rival.speed = front.speed;
+      this.recycleCount++;
+      const place = linePlacement(line, rival.u, this.options.ground);
+      this.pendingRecycles.push({
+        id: rival.entrant.id, u: rival.u, progress, position: place.position, forward: place.forward, yaw: place.yaw,
+        speed: front.speed,
       });
     }
   }
