@@ -15,7 +15,7 @@ import { COUNTDOWN_RACE_START_TIME } from "../ui/hudModel";
 import type { VirtualFileSystem } from "../vfs/types";
 import { measureAiCarLimits } from "./aiCarLimits";
 import { AiDriver, trackProgressDelta } from "./aiDriver";
-import { RaceManager, type RaceObservation, type RacePhase } from "./raceManager";
+import { aiPowerMultiplier, RaceManager, type RaceObservation, type RacePhase } from "./raceManager";
 import {
   AI_GRID_HOLD_THROTTLE, aiControlToDrivingInput, driveAiRacer, gridHoldInput, holdOnGrid, lineLateralOffset,
   resolveRacerCollisions, resolveTrackDifficultyScales, sampleRacers, updateAiRecovery, type RaceStepRacer,
@@ -99,7 +99,8 @@ export interface SweepOptions {
   readonly lineup?: readonly string[];
   readonly seconds?: number;
   readonly difficulty?: DifficultyLevel;
-  readonly mode?: "RACING" | "RACING_BOOST";
+  /** RACELINE gives every car its AI power boost (`aiPowerMultiplier`); the lineup must then be six cars. */
+  readonly mode?: "RACING" | "RACING_BOOST" | "RACELINE";
 }
 
 /**
@@ -203,6 +204,7 @@ export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: S
   const difficulty = tables.game.difficulty[difficultyLevel];
   const trackScales = resolveTrackDifficultyScales(track.record?.difficulty[difficultyLevel]);
   const lineHeights = spatial.lineHeights();
+  const powerMultiplier = aiPowerMultiplier(mode, difficulty);
   const racers: SweepRacer[] = lineup.map((carId, index) => {
     const slot = race.grid[index]!;
     const config = resolveCarConfig(tables.vehicles, carId);
@@ -210,12 +212,13 @@ export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: S
       position: [slot.position[0], slot.position[1] + 0.05, slot.position[2]],
       yaw: Math.atan2(slot.forward[0], slot.forward[2]),
       automatic: true,
+      powerMultiplier,
     });
     return {
       id: `car-${index}`, car: carId, physics, lowSpeedTimer: 0, flippedTimer: 0,
       ai: new AiDriver(line, {
         difficulty, trackScales, mode, packSlot: lineup.length > 1 ? (index / (lineup.length - 1)) * 2 - 1 : 0,
-        carLimits: measureAiCarLimits(config), lineHeights,
+        carLimits: measureAiCarLimits(config), lineHeights, powerMultiplier,
       }),
       lastU: slot.track.u, distance: 0, spinOuts: [], spinning: false, lastCarContact: -Infinity, lastWallContact: -Infinity,
       wrongWaySeconds: 0, reversingSeconds: 0, flipResets: 0, nan: false,

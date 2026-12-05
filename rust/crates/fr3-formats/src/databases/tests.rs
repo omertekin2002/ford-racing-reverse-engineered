@@ -1,5 +1,6 @@
 use super::grammar::{Directives, flattened, label, quad, records, tagged};
 use super::*;
+use crate::js_map::JsMap;
 
 fn row(line: usize, tokens: &[&str]) -> TextRow {
     TextRow {
@@ -863,5 +864,595 @@ fn parses_camera_overrides_with_one_subtype() {
     assert_eq!(
         message(parse_camera_override("A\n:CAMERA_SYSTEM_CAMERA_FOV 1\n:END")),
         "Line 3: unexpected directive after terminator"
+    );
+}
+
+#[test]
+fn parses_game_data_with_levels_in_order() {
+    use super::grammar::Schema;
+    let ai = |value: &str| {
+        AiFields::TAGS
+            .iter()
+            .map(|tag| format!(":{tag} {value}\n"))
+            .collect::<String>()
+    };
+    let global = ":MULTIPLAYER_CATCHUP_LEADER_POWER_ADJUSTMENT -0.15\n:MULTIPLAYER_CATCHUP_LOSER_POWER_ADJUSTMENT 0.25\n\
+                  :MULTIPLAYER_CATCHUP_MIN_RANGE 40.0\n:MULTIPLAYER_CATCHUP_MAX_RANGE 100\n";
+    let text = |levels: [&str; 3]| {
+        let blocks: String = levels
+            .iter()
+            .enumerate()
+            .map(|(index, level)| format!(":DIFFICULTY_LEVEL {level}\n{}", ai(&index.to_string())))
+            .collect();
+        format!("{global}{blocks}:END")
+    };
+    let settings = parse_game_data(&text(["EASY", "MEDIUM", "HARD"])).unwrap();
+    assert_eq!(settings.global.multiplayer_catchup_leader_power_adjustment, Some(-0.15));
+    assert_eq!(
+        settings.difficulty.each_ref().map(|level| level.catchup_pack_shift),
+        [Some(0.0), Some(1.0), Some(2.0)]
+    );
+    assert_eq!(
+        message(parse_game_data(&text(["EASY", "HARD", "MEDIUM"]))),
+        "Line 24: expected MEDIUM difficulty"
+    );
+    assert_eq!(
+        message(parse_game_data(&text(["EASY", "MEDIUM", "NOPE"]))),
+        "Line 43: unknown difficulty \"NOPE\""
+    );
+    let short = text(["EASY", "MEDIUM", "HARD"]).replace(":CATCHUP_PACK_SHIFT 2\n", "");
+    assert_eq!(message(parse_game_data(&short)), "Missing :CATCHUP_PACK_SHIFT");
+    assert_eq!(
+        message(parse_game_data(&format!("{global}:END"))),
+        "Line 5: unexpected :END"
+    );
+}
+
+#[test]
+fn parses_difficulty_multipliers_by_kind() {
+    let text = "// EASY\n1.3 0.75\n// MEDIUM\n1.15 0.9\n1.1 1.0";
+    assert_eq!(
+        parse_difficulty_multipliers(text, DifficultyMultiplierKind::Seconds).unwrap(),
+        [vec![1.3, 0.75], vec![1.15, 0.9], vec![1.1, 1.0]]
+    );
+    assert_eq!(
+        message(parse_difficulty_multipliers(text, DifficultyMultiplierKind::Skills)),
+        "Line 2: expected 3 values, got 2"
+    );
+    for bad in ["1 2\n3 4", "1 2\n3 4\n5 6\n7 8", "1 2\n3 4\n:X\n5 6"] {
+        assert_eq!(
+            message(parse_difficulty_multipliers(bad, DifficultyMultiplierKind::Seconds)),
+            "Expected three untagged difficulty multiplier rows"
+        );
+    }
+}
+
+#[test]
+fn parses_rules_and_races_with_optional_fields() {
+    let rule = ":TYPE RACING\n:ICON_FILENAME RACING\n:INGAME_TEXT_ENUM A\n:CUP_TEXT B\n:HELP C\n:HOWTO D\n\
+                :DESCRIPTION_TEXT E\n:SPEECH_TYPE F\n:MIN_CARS 1\n:MAX_CARS 6\n:MAX_LAPS 99\n:MULTIPLAYER 1\n:UNLOCKED 0\n";
+    let rules = parse_rules_database(&format!("{rule}:END")).unwrap();
+    let racing = rules.get("racing").unwrap();
+    assert_eq!(
+        (racing.fields.max_cars, racing.fields.unlocked),
+        (Some(6.0), Some(false))
+    );
+    assert_eq!(
+        message(parse_rules_database(&format!("{rule}:MULTIPLAYER 1\n:END"))),
+        "Line 14: duplicate :MULTIPLAYER"
+    );
+
+    let race = ":TRACK JAPBF\n:GAMEPLAY RACING\n:PARTICIPANT\n:PLAYER_INDEX PLAYER_ONE\n:CAR CAPRI\n:CONTROL PLAYER_ACTIVE\n\
+                :PARTICIPANT\n:CAR COBRA\n:CONTROL AI_ACTIVE\n:TEAM -0\n:END";
+    let parsed = parse_race_definition(race).unwrap();
+    assert_eq!((parsed.track_id.as_str(), parsed.laps), ("JAPBF", None));
+    assert_eq!(
+        parsed.participants,
+        [
+            RaceParticipant {
+                car_id: "CAPRI".to_owned(),
+                control: "PLAYER_ACTIVE".to_owned(),
+                player_index: Some("PLAYER_ONE".to_owned()),
+                team: None,
+            },
+            RaceParticipant {
+                car_id: "COBRA".to_owned(),
+                control: "AI_ACTIVE".to_owned(),
+                player_index: None,
+                team: Some(-0.0),
+            },
+        ]
+    );
+    assert!(parsed.participants[1].team.unwrap().is_sign_negative());
+    assert_eq!(message(parse_quick_race(race)), "Missing :NUMBER_OF_LAPS");
+    let quick = parse_quick_race(&race.replace(":GAMEPLAY RACING", ":GAMEPLAY RACING\n:NUMBER_OF_LAPS 3")).unwrap();
+    assert_eq!(quick.laps, 3.0);
+    assert_eq!(
+        message(parse_race_definition(&race.replace(":CAR COBRA\n", ""))),
+        "Missing :CAR"
+    );
+    assert_eq!(
+        message(parse_race_definition(&race.replace(":END", ""))),
+        "Unexpected end of file (expected :PARTICIPANT)"
+    );
+    assert_eq!(
+        message(parse_race_definition(":TRACK A\n:GAMEPLAY B\n:CAR X")),
+        "Line 3: unexpected :CAR"
+    );
+}
+
+#[test]
+fn parses_world_ratings_in_map_order() {
+    let text = ":DRIVER_RATING_SCORES\n:DRIVER_RATING ROOKIE 0\n:DRIVER_RATING PRO 32\n:DRIVER_RATING ROOKIE 7\n\
+                :DRIVER_RATING_DIFFICULTY_LEVEL_POINTS\n:DIFFICULTY_LEVEL HARD 3\n:DIFFICULTY_LEVEL EASY 1\n:END";
+    let world = parse_world_ratings(text).unwrap();
+    let scores: Vec<(&str, f64)> = world.rating_scores.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+    assert_eq!(scores, [("ROOKIE", 7.0), ("PRO", 32.0)]);
+    let points: Vec<(DifficultyLevel, f64)> = world.difficulty_points.iter().map(|(k, v)| (*k, *v)).collect();
+    assert_eq!(points, [(DifficultyLevel::Hard, 3.0), (DifficultyLevel::Easy, 1.0)]);
+    assert_eq!(
+        message(parse_world_ratings(&text.replace("HARD 3", "HARD"))),
+        "Line 6: expected 2 values, got 1"
+    );
+    assert_eq!(
+        message(parse_world_ratings(&text.replace("HARD 3", "VERY_HARD 3"))),
+        "Line 6: unknown difficulty \"VERY_HARD\""
+    );
+}
+
+#[test]
+fn parses_competitions_with_cars_and_rounds() {
+    let comp = ":NAME COMPETITION1\n:ICON_FILENAME CMP_VIN\n:CUP_FILENAME CMP_VIN\n:TYPE T1\n:SPEECH_TYPE S\n\
+                :DIFFICULTY_LEVEL MEDIUM\n:CAR_TYPE RANCH\n:CAR MUSTANG\n:CAR GT70\n:TRACK JAPBF\n:NUMBER_OF_LAPS 2\n\
+                :GAMEPLAY_TYPE RACING\n:END";
+    let db = parse_competitions(comp).unwrap();
+    let cup = db.get("competition1").unwrap();
+    assert_eq!(cup.fields.difficulty_level, Some(DifficultyLevel::Medium));
+    assert_eq!(cup.cars, ["MUSTANG", "GT70"]);
+    assert_eq!(
+        cup.rounds,
+        [CompetitionRound {
+            track_id: "JAPBF".to_owned(),
+            laps: 2.0,
+            gameplay_id: "RACING".to_owned()
+        }]
+    );
+    assert_eq!(
+        message(parse_competitions(&comp.replace(":NUMBER_OF_LAPS 2\n", ""))),
+        "Line 11: expected :NUMBER_OF_LAPS, got :GAMEPLAY_TYPE"
+    );
+    assert_eq!(
+        message(parse_competitions(&comp.replace(":CAR GT70\n", ":CAR GT70\n:BOGUS\n"))),
+        "Line 10: expected :NAME, got :BOGUS"
+    );
+}
+
+#[test]
+fn parses_reward_objectives_and_fixes_the_colonless_mach1_row() {
+    let text = |row: &str| {
+        format!(
+            ":OBJECTIVE O1\n:GOAL\n:TYPE WIN\n:VALUE 3\n:VALUE -0\n:VALUE ESCORT\n:DIFFICULTY_LEVEL HARD\n:REWARD\n\
+             {row}\n:REWARD_END\n:END"
+        )
+    };
+    let db = parse_reward_objectives(&text("\t\tTYPE CHALLENGE MACH1_SIXTY")).unwrap();
+    let goal = &db.get("o1").unwrap().goals[0];
+    assert_eq!(goal.goal_type, "WIN");
+    assert_eq!(
+        goal.values,
+        [
+            RewardValue::Integer(3.0),
+            RewardValue::Integer(-0.0),
+            RewardValue::Identifier("ESCORT".to_owned())
+        ]
+    );
+    assert_eq!(
+        (goal.fields.name.as_deref(), goal.fields.difficulty_level),
+        (None, Some(DifficultyLevel::Hard))
+    );
+    assert_eq!(
+        goal.reward_groups,
+        [[Reward {
+            reward_type: "CHALLENGE".to_owned(),
+            target: "MACH1_SIXTY".to_owned()
+        }]]
+    );
+    // Only that row, at a line start, is fixed up.
+    for row in [
+        "TYPE CHALLENGE MACH1_SIXTYX",
+        "TYPE CAR MACH1_SIXTY",
+        "xTYPE CHALLENGE MACH1_SIXTY",
+    ] {
+        assert_eq!(
+            message(parse_reward_objectives(&text(row))),
+            "Line 9: unexpected row after :REWARD",
+            "{row}"
+        );
+    }
+    // `^` also matches after U+2028, and `\s*` spans it; trimming drops it again.
+    assert!(parse_reward_objectives(&text(" \u{2028} TYPE CHALLENGE MACH1_SIXTY")).is_ok());
+    assert_eq!(
+        message(parse_reward_objectives(
+            &text("TYPE CHALLENGE MACH1_SIXTY").replace(":VALUE 3", ":VALUE 99999999999999999")
+        )),
+        "Line 4: invalid integer \"99999999999999999\""
+    );
+    assert_eq!(
+        message(parse_reward_objectives(
+            &text("TYPE CHALLENGE MACH1_SIXTY").replace(":VALUE ESCORT", ":VALUE a/b")
+        )),
+        "Line 6: invalid identifier \"a/b\""
+    );
+}
+
+#[test]
+fn parses_collection_unlocks() {
+    let text = ":COLLECTION_TOTAL 3\n:DRIVER_RATING ROOKIE\n:END_OF_RECORD\n:COLLECTION_TOTAL 5\n:CHOICE\n\
+                :CHALLENGE_TYPE COBRA\n:CHALLENGE_TYPE GRAN_TORINO\n:END";
+    let unlocks = parse_collection_unlocks(text).unwrap();
+    assert_eq!(
+        unlocks,
+        [
+            CollectionUnlock {
+                collection_total: 3.0,
+                driver_rating: Some("ROOKIE".to_owned()),
+                choice: false,
+                challenges: vec![],
+            },
+            CollectionUnlock {
+                collection_total: 5.0,
+                driver_rating: None,
+                choice: true,
+                challenges: vec!["COBRA".to_owned(), "GRAN_TORINO".to_owned()],
+            },
+        ]
+    );
+    assert_eq!(
+        message(parse_collection_unlocks(&text.replace(":CHOICE", ":CHOICE 1"))),
+        "Line 5: expected 0 values, got 1"
+    );
+    assert_eq!(
+        message(parse_collection_unlocks(&text.replace(":END_OF_RECORD", ":CHOICE"))),
+        "Line 4: expected :END_OF_RECORD, got :COLLECTION_TOTAL"
+    );
+}
+
+/// A `JsMap` of the given entries, in order.
+fn js_map<V: Clone>(entries: &[(&str, V)]) -> JsMap<String, V> {
+    let mut map = JsMap::new();
+    for (key, value) in entries {
+        map.set((*key).to_owned(), value.clone());
+    }
+    map
+}
+
+#[test]
+fn parses_engine_sounds_with_samples_and_crossfades() {
+    let text = ":NAME A\n:BANK B\n:ENGINE_PITCH_MODIFIER 1\n:CROSSFADE_INFO\n:TYPE IN\n0 0.5\n1\n1\n:SOUND_INFO\n\
+                :TYPE HIGH\n:SOUND_SAMPLE_EDIT_POINTS 0.5\n0.8\n1 1\n:START_RPM 5603\n:RPM_TO_HZ 1\n\
+                :SOUND_SAMPLE_MAX_VOLUME 0.7\n:SOUND_INFO\n:TYPE LOW\n:START_RPM 1\n:RPM_TO_HZ 2\n\
+                :SOUND_SAMPLE_MAX_VOLUME 3\n:END";
+    let profiles = parse_engine_sound_database(text).unwrap();
+    assert_eq!(profiles.keys().collect::<Vec<_>>(), ["a"]);
+    assert_eq!(
+        profiles.get("a").unwrap(),
+        &EngineSoundRecord {
+            id: "A".to_owned(),
+            bank: "B".to_owned(),
+            pitch_modifier: 1.0,
+            samples: vec![
+                EngineSoundSample {
+                    sample_type: "HIGH".to_owned(),
+                    start_rpm: 5603.0,
+                    rpm_to_hz: 1.0,
+                    max_volume: 0.7,
+                    edit_points: Some([0.5, 0.8, 1.0, 1.0]),
+                },
+                EngineSoundSample {
+                    sample_type: "LOW".to_owned(),
+                    start_rpm: 1.0,
+                    rpm_to_hz: 2.0,
+                    max_volume: 3.0,
+                    edit_points: None,
+                },
+            ],
+            crossfades: vec![Crossfade {
+                crossfade_type: "IN".to_owned(),
+                values: [0.0, 0.5, 1.0, 1.0],
+            }],
+        }
+    );
+    let crossfade = ":NAME A\n:BANK B\n:ENGINE_PITCH_MODIFIER 1\n:CROSSFADE_INFO\n:TYPE IN\n0 0.5 1\n:END";
+    assert_eq!(
+        message(parse_engine_sound_database(crossfade)),
+        "Line 5: expected 4 values, got 3"
+    );
+    // A crossfade's values come only from the rows: the `:TYPE` line holds just the type.
+    assert_eq!(
+        message(parse_engine_sound_database(
+            &crossfade.replace("IN\n0 0.5 1", "IN 1 2 3 4")
+        )),
+        "Line 5: expected 1 values, got 5"
+    );
+    assert_eq!(
+        message(parse_engine_sound_database(
+            ":NAME A\n:BANK B\n:SOUND_INFO\n:TYPE X\n:END"
+        )),
+        "Missing :ENGINE_PITCH_MODIFIER"
+    );
+    let sample = ":NAME A\n:BANK B\n:ENGINE_PITCH_MODIFIER 1\n:SOUND_INFO\n:TYPE X\n:START_RPM 1\n:RPM_TO_HZ 1\n:END";
+    assert_eq!(
+        message(parse_engine_sound_database(sample)),
+        "Missing :SOUND_SAMPLE_MAX_VOLUME"
+    );
+}
+
+#[test]
+fn parses_volumes_and_rejects_duplicate_modes_and_types() {
+    let modes = parse_volume_database(":TYPE A\nENGINE 0.5\nMUSIC 1\n:TYPE B\n:END").unwrap();
+    assert_eq!(modes.keys().collect::<Vec<_>>(), ["a", "b"]);
+    assert_eq!(
+        modes.get("a").unwrap().levels,
+        js_map(&[("ENGINE", 0.5), ("MUSIC", 1.0)])
+    );
+    assert!(modes.get("b").unwrap().levels.is_empty());
+    // Modes are matched ignoring case, types exactly.
+    assert_eq!(
+        message(parse_volume_database(":TYPE A\nENGINE 0.5\n:TYPE a\n:END")),
+        "Line 3: duplicate volume mode \"a\""
+    );
+    assert_eq!(
+        message(parse_volume_database(":TYPE A\nENGINE 0.5\nENGINE 1\n:END")),
+        "Line 3: duplicate volume type \"ENGINE\""
+    );
+    let cased = parse_volume_database(":TYPE A\nENGINE 0.5\nengine 1\n:END").unwrap();
+    assert_eq!(cased.get("a").unwrap().levels.len(), 2);
+    assert_eq!(
+        message(parse_volume_database(":TYPE A\nENGINE 0.5")),
+        "Unexpected end of file (expected :TYPE)"
+    );
+}
+
+#[test]
+fn parses_sound_tracks_and_checks_the_count() {
+    assert_eq!(
+        parse_sound_tracks("// c\n2\nALASAF\nALASAR").unwrap(),
+        ["ALASAF", "ALASAR"]
+    );
+    for text in ["3\nALASAF\nALASAR", "0\n:END", "// nothing"] {
+        assert_eq!(
+            message(parse_sound_tracks(text)),
+            "Invalid sound track list",
+            "{text:?}"
+        );
+    }
+    assert_eq!(message(parse_sound_tracks("-1")), "Line 1: negative count");
+    assert_eq!(
+        message(parse_sound_tracks("1\nA B")),
+        "Line 2: expected 1 values, got 2"
+    );
+}
+
+#[test]
+fn parses_static_sounds_with_11_or_12_values() {
+    let eleven = ":SOUND_EFFECT \"S\" 0, 1, 2, 3, 0.5, 0.6, 20, 30, 0 1";
+    let sound = StaticSound {
+        sample_id: "S".to_owned(),
+        sample_index: 0.0,
+        position: [1.0, 2.0, 3.0],
+        parameters: [0.5, 0.6, 20.0, 30.0],
+        flag: 0.0,
+        value: 1.0,
+        extra: None,
+    };
+    assert_eq!(parse_static_sounds(eleven).unwrap(), std::slice::from_ref(&sound));
+    assert_eq!(
+        parse_static_sounds(&format!("{eleven} 7")).unwrap(),
+        [StaticSound {
+            extra: Some(7.0),
+            ..sound
+        }]
+    );
+    assert_eq!(
+        message(parse_static_sounds(&eleven.replace(" 0 1", " 0"))),
+        "Line 1: expected 11 or 12 static sound values"
+    );
+    assert_eq!(
+        message(parse_static_sounds(&eleven.replace("\"S\"", "S"))),
+        "Line 1: expected a quoted value"
+    );
+    assert_eq!(
+        message(parse_static_sounds(&format!("{eleven}\n5"))),
+        "Line 2: unexpected row after :SOUND_EFFECT"
+    );
+    assert_eq!(
+        message(parse_static_sounds(&format!("{eleven}\n:END"))),
+        "Line 2: expected :SOUND_EFFECT, got :END"
+    );
+}
+
+#[test]
+fn parses_animated_and_reverb_sounds() {
+    assert_eq!(
+        parse_animated_sounds(":SOUND_EFFECT TRAIN, \"ENV\", 1.0, 40.0, 200.0").unwrap(),
+        [AnimatedSound {
+            animation_type: "TRAIN".to_owned(),
+            sample_id: "ENV".to_owned(),
+            parameters: [1.0, 40.0, 200.0],
+        }]
+    );
+    assert_eq!(
+        message(parse_animated_sounds(
+            ":SOUND_EFFECT \"TRAIN\", \"ENV\", 1.0, 40.0, 200.0"
+        )),
+        "Line 1: invalid identifier \"\"TRAIN\"\""
+    );
+    assert_eq!(
+        parse_reverb_sounds(":SOUND_EFFECT 1, 0, -2, 20").unwrap(),
+        [[1.0, 0.0, -2.0, 20.0]]
+    );
+    assert_eq!(
+        message(parse_reverb_sounds(":SOUND_EFFECT 1, 0, -2, 20\n:SOUND_EFFECT 1 2 3")),
+        "Line 2: expected 4 values, got 3"
+    );
+}
+
+#[test]
+fn parses_speech_groups() {
+    let groups = parse_speech_database(":TYPE CHEAT\n:SOUND_SAMPLE S1\n:SOUND_SAMPLE S2\n:TYPE EMPTY\n:END").unwrap();
+    assert_eq!(groups.keys().collect::<Vec<_>>(), ["cheat", "empty"]);
+    assert_eq!(groups.get("cheat").unwrap().samples, ["S1", "S2"]);
+    assert!(groups.get("empty").unwrap().samples.is_empty());
+    assert_eq!(
+        message(parse_speech_database(":TYPE CHEAT\n:TYPE cheat\n:END")),
+        "Line 2: duplicate record \"cheat\""
+    );
+}
+
+#[test]
+fn parses_track_particles_between_effect_markers() {
+    let text = "BEGIN:EFFECT\n EFFECT_NAME:\"FIRE\"\n MAYA_NAME:\"FIRE 2\"\n VELOCITY_MAGNITUDE:5\nEND:EFFECT";
+    let particles = parse_track_particles(text).unwrap();
+    assert_eq!(
+        particles,
+        [TrackParticle {
+            effect_name: Some("FIRE".to_owned()),
+            maya_name: Some("FIRE 2".to_owned()),
+            velocity_magnitude: Some(5.0),
+        }]
+    );
+    assert_eq!(
+        message(parse_track_particles("BEGIN:EFFECT\n EFFECT_NAME:FIRE\nEND:EFFECT")),
+        "Line 2: expected a quoted value"
+    );
+    assert_eq!(
+        message(parse_track_particles(&text.replace(" VELOCITY_MAGNITUDE:5\n", ""))),
+        "Missing :VELOCITY_MAGNITUDE"
+    );
+}
+
+#[test]
+fn parses_track_bonuses_up_to_the_sub_script_end() {
+    let text = ":BONUS\n:TYPE T\n:INTERPOLANT 0.5\n:OFFSET -1\n:END_SUB_SCRIPT";
+    assert_eq!(
+        parse_track_bonuses(text).unwrap(),
+        [TrackBonus {
+            bonus_type: Some("T".to_owned()),
+            interpolant: Some(0.5),
+            offset: Some(-1.0),
+        }]
+    );
+    assert_eq!(parse_track_bonuses(":END_SUB_SCRIPT").unwrap(), []);
+    // No `:END`: the sub-script end is the last directive.
+    assert_eq!(
+        message(parse_track_bonuses(&format!("{text}\n:END"))),
+        "Line 6: unexpected directive after terminator"
+    );
+    assert_eq!(
+        message(parse_track_bonuses(&text.replace("\n:END_SUB_SCRIPT", ""))),
+        "Unexpected end of file (expected :END_SUB_SCRIPT)"
+    );
+}
+
+#[test]
+fn parses_cones_and_triggers_with_suffixed_positions() {
+    let text =
+        ":CONE\n:INTERPOLANT 0.25\n:POSITION 1.0f, -2F, 3\n:TRIGGER\n:TYPE CONE\n:POSITION 0.0f, 0.0f, 0.0f\n:END";
+    assert_eq!(
+        parse_track_cones(text).unwrap(),
+        [
+            TrackCone::Cone {
+                interpolant: 0.25,
+                position: [1.0, -2.0, 3.0],
+            },
+            TrackCone::Trigger {
+                trigger_type: "CONE".to_owned(),
+                position: [0.0, 0.0, 0.0],
+            },
+        ]
+    );
+    assert_eq!(
+        message(parse_track_cones(":BOLLARD\n:END")),
+        "Line 1: expected :CONE or :TRIGGER"
+    );
+    // The block is checked for values before its tag.
+    assert_eq!(
+        message(parse_track_cones(":BOLLARD 1\n:END")),
+        "Line 1: expected 0 values, got 1"
+    );
+    // Only positions take a suffix, and only one.
+    assert_eq!(
+        message(parse_track_cones(":CONE\n:INTERPOLANT 0.25f\n:POSITION 1, 2, 3\n:END")),
+        "Line 2: invalid real number \"0.25f\""
+    );
+    assert_eq!(
+        message(parse_track_cones(":CONE\n:INTERPOLANT 0.25\n:POSITION 1ff, 2, 3\n:END")),
+        "Line 3: invalid real number \"1f\""
+    );
+}
+
+#[test]
+fn parses_track_group_values_with_or_without_an_end() {
+    let text = ":TRACK ALASAF\n:CAR_GROUP_TYPE CLASSIC 85.0f, 0.0f, -1\n:CAR_GROUP_TYPE classic 1 2F 3\n:TRACK ALASAR";
+    let tracks = parse_track_group_values(&format!("{text}\n:END")).unwrap();
+    assert_eq!(tracks.keys().collect::<Vec<_>>(), ["alasaf", "alasar"]);
+    assert_eq!(
+        tracks.get("alasaf").unwrap(),
+        &TrackGroupValues {
+            id: "ALASAF".to_owned(),
+            car_groups: js_map(&[("CLASSIC", [85.0, 0.0, -1.0]), ("classic", [1.0, 2.0, 3.0])]),
+        }
+    );
+    assert_eq!(parse_track_group_values(text).unwrap(), tracks);
+    // Tracks are matched ignoring case, car groups exactly.
+    assert_eq!(
+        message(parse_track_group_values(":TRACK ALASAF\n:TRACK alasaf")),
+        "Line 2: duplicate track \"alasaf\""
+    );
+    assert_eq!(
+        message(parse_track_group_values(
+            ":TRACK A\n:CAR_GROUP_TYPE CLASSIC 1 2 3\n:CAR_GROUP_TYPE CLASSIC 1 2 3"
+        )),
+        "Line 3: duplicate car group \"CLASSIC\""
+    );
+    assert_eq!(
+        message(parse_track_group_values(":TRACK A\n:END\n:TRACK B")),
+        "Line 3: unexpected directive after terminator"
+    );
+    assert_eq!(
+        message(parse_track_group_values(":TRACK A\n:BOGUS")),
+        "Line 2: unexpected directive after terminator"
+    );
+    assert_eq!(
+        message(parse_track_group_values(":TRACK A\n:CAR_GROUP_TYPE CLASSIC 1 2 3f4")),
+        "Line 2: invalid real number \"3f4\""
+    );
+}
+
+#[test]
+fn closes_an_unclosed_vibration_pattern_at_the_next_one() {
+    let text =
+        ":BEGIN_VIBRATION SKID\n:STEP 2 0.00 0.10 0.60\n:BEGIN_VIBRATION THUMP\n:STEP 1 0 0.1 1\n:END_VIBRATION\n:END";
+    let patterns = parse_vibration_patterns(text).unwrap();
+    assert_eq!(patterns.keys().collect::<Vec<_>>(), ["skid", "thump"]);
+    assert_eq!(
+        patterns.get("skid").unwrap().steps,
+        [VibrationStep {
+            index: 2.0,
+            parameters: [0.0, 0.1, 0.6],
+        }]
+    );
+    // The last pattern must still be closed.
+    assert_eq!(
+        message(parse_vibration_patterns(
+            ":BEGIN_VIBRATION SKID\n:STEP 2 0.00 0.10 0.60\n:END"
+        )),
+        "Line 3: expected :END_VIBRATION, got :END"
+    );
+    assert_eq!(
+        message(parse_vibration_patterns(
+            ":BEGIN_VIBRATION SKID\n:STEP 1.5 0 0 0\n:END_VIBRATION\n:END"
+        )),
+        "Line 2: invalid integer \"1.5\""
     );
 }

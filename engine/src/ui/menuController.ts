@@ -1,3 +1,7 @@
+import {
+  clearCupProgress, CUP_PROGRESS_KEY, cupProgressOf, loadCupProgress, saveCupProgress, type CupProgressStorage, type SavedCupProgress,
+} from "../game/cupProgress";
+import { CupSession, type CupDefinition } from "../game/cupSession";
 import type { InputAction, InputFrame, InputManager } from "../input/inputManager";
 import type { SpeedUnits } from "./hudModel";
 import { UiScreenInstance, type UiDirection } from "./uiRuntime";
@@ -8,13 +12,19 @@ import { UiScreenInstance, type UiDirection } from "./uiRuntime";
  * fr3.exe's DONE table (0x49b644) fixes the single-player order:
  * CAR_SELECT -> TRACK_SELECT -> RACE_OPTIONS -> race, and RACE_RESULTS (RCRES) -> RACE_END (RCEND).
  * BACK pops the module stack, except GAME_FLOW (GAMEF), whose BACK opens START.
+ *
+ * Shuffle Competition cups (COMP.DAT): GAMEF -> CMPSL (cup select) -> CMPDS (cup details) -> a round's race ->
+ * RCRES -> CMPR (standings) -> ERND (next round / main menu / retire), and after the last round ENDC (final
+ * result). The cup screens' order is the engine's reading of the scripts, not traced in fr3.exe. After each round the
+ * cup is saved in the browser (`cupProgress.ts`) so CMPSL can resume it; that is this engine's choice too.
  */
 export type MenuState =
   | "START" | "MAIN_MENU"
   | "MODE_SELECT" | "CAR_SELECT" | "TRACK_SELECT" | "RACE_OPTIONS"
   | "OPTIONS" | "OPTIONS_GAME" | "OPTIONS_AUDIO" | "OPTIONS_DISPLAY" | "OPTIONS_CONTROLS"
   | "OPTIONS_CREDITS" | "OPTIONS_LANGUAGE"
-  | "LOADING" | "IN_GAME" | "PAUSE" | "RESULTS" | "RACE_END";
+  | "LOADING" | "IN_GAME" | "PAUSE" | "RESULTS" | "RACE_END"
+  | "CUP_SELECT" | "CUP_DETAILS" | "CUP_STANDINGS" | "CUP_ROUND_END" | "CUP_END";
 
 /** The `.UI` script each state opens (`null` = drawn by code: the LOADING chaser and the race HUD). */
 export const MENU_SCREEN_SCRIPTS: Readonly<Record<MenuState, string | null>> = {
@@ -36,6 +46,11 @@ export const MENU_SCREEN_SCRIPTS: Readonly<Record<MenuState, string | null>> = {
   PAUSE: "UI/PAUSE.UI", // UI_MODULE_PAUSE_OPTIONS_PLAYER_1
   RESULTS: "UI/RCRES.UI", // UI_MODULE_RACE_RESULTS
   RACE_END: "UI/RCEND.UI", // UI_MODULE_RACE_END
+  CUP_SELECT: "UI/CMPSL.UI", // competition select
+  CUP_DETAILS: "UI/CMPDS.UI", // competition details (rounds, places, points)
+  CUP_STANDINGS: "UI/CMPR.UI", // competition standings after a round
+  CUP_ROUND_END: "UI/ERND.UI", // end of round: next round / main menu / retire
+  CUP_END: "UI/ENDC.UI", // end of competition: final result
 };
 
 /** TITLE node text the exe sets from code, per screen. CAR_SELECT and TRACK_SELECT depend on the page. */
@@ -49,6 +64,8 @@ export const MENU_SCREEN_TITLES: Readonly<Partial<Record<MenuState, string>>> = 
   OPTIONS_DISPLAY: "TXT_TITLE_OPTIONS_DISPLAY",
   OPTIONS_CONTROLS: "TXT_TITLE_OPTIONS_CONTROL",
   OPTIONS_CREDITS: "TXT_TITLE_OPTIONS_CREDITS",
+  CUP_SELECT: "TXT_TITLE_COMPETITION_SELECT",
+  CUP_STANDINGS: "TXT_RACE_RESULTS_COMPETITION_RESULT",
 };
 
 const OPTIONS_STATES: ReadonlySet<MenuState> = new Set<MenuState>([
@@ -57,6 +74,10 @@ const OPTIONS_STATES: ReadonlySet<MenuState> = new Set<MenuState>([
 ]);
 const RACE_SETUP_STATES: ReadonlySet<MenuState> = new Set<MenuState>([
   "MODE_SELECT", "CAR_SELECT", "TRACK_SELECT", "RACE_OPTIONS",
+]);
+/** States that show their screen over the last race (it stays loaded underneath). */
+export const OVER_RACE_STATES: ReadonlySet<MenuState> = new Set<MenuState>([
+  "PAUSE", "RESULTS", "RACE_END", "CUP_STANDINGS", "CUP_ROUND_END",
 ]);
 
 export function isOptionsState(state: MenuState): boolean {
@@ -106,9 +127,36 @@ export interface MenuTrack {
   readonly group?: string;
 }
 
-export type RaceMode = "RACING" | "RACING_BOOST" | "ELIMINATION";
+export type RaceMode = "RACING" | "RACING_BOOST" | "ELIMINATION" | "RACELINE";
 export type RaceDifficulty = "EASY" | "MEDIUM" | "HARD";
 export type RaceFieldType = "MIX" | "MATCH";
+
+/** A COMP.DAT competition on CMPSL: playable when every round is a mode the engine plays and its assets exist. */
+export interface MenuCup {
+  readonly definition: CupDefinition;
+  readonly playable: boolean;
+}
+
+export interface CupStandingView {
+  readonly carId: string;
+  readonly carName: string;
+  readonly points: number;
+  readonly position: number;
+  readonly isPlayer: boolean;
+}
+
+/** The cup in progress (from CMPDS until the cup ends or is left). */
+export interface CupView {
+  readonly definition: CupDefinition;
+  /** Index of the next round to race (= rounds raced). */
+  readonly roundIndex: number;
+  readonly finished: boolean;
+  /** The player's result per round: place and points once raced. */
+  readonly rounds: readonly { readonly place?: number; readonly points?: number }[];
+  readonly standings: readonly CupStandingView[];
+  readonly playerPoints: number;
+  readonly playerPosition: number;
+}
 
 export interface RaceSetup {
   readonly trackId: string;
@@ -125,6 +173,11 @@ export interface RaceSetup {
   readonly fieldType?: RaceFieldType;
   /** ROPT.UI CATCH_UP_BUTTON. */
   readonly catchUp?: boolean;
+  /**
+   * `opponentIds` is the whole AI field, as listed: no fill cars, and a rival in the player's own car stays (COMP.DAT
+   * cups 4-6 list their CAR_TYPE among the five :CAR entries).
+   */
+  readonly fixedField?: boolean;
 }
 
 /** ROPT.UI values plus the race mode (CMODE.UI). */
@@ -166,7 +219,9 @@ export type MenuCommand =
 
 export type MenuAction =
   // GAMEF.UI
-  | "quick-race" | "single-player" | "select-car" | "options"
+  | "quick-race" | "single-player" | "select-car" | "options" | "cup-select"
+  // CMPSL.UI / ERND.UI
+  | "previous-cup" | "next-cup" | "next-round" | "cup-main-menu" | "retire-cup"
   // CAR.UI / TRACK.UI / ROPT.UI / CMODE.UI
   | "previous-car" | "next-car" | "previous-livery" | "next-livery"
   | "previous-car-group" | "next-car-group"
@@ -184,7 +239,7 @@ export type MenuAction =
 
 /** Values a focused row changes with left/right (ROPT LEFTARROW/RIGHTARROW, AUDIO sliders, GMOPT/DISP rows). */
 export type MenuValueKey =
-  | "car" | "livery" | "carGroup" | "track" | "trackGroup"
+  | "car" | "livery" | "carGroup" | "track" | "trackGroup" | "cup"
   | "laps" | "difficulty" | "mode" | "opponents" | "fieldType" | "catchUp"
   | "masterVolume" | "sfxVolume" | "engineVolume" | "speechVolume" | "raceMusicVolume" | "menuMusicVolume"
   | "speedUnits" | "transmission" | "autosave" | "trackMap" | "positionScreen" | "graphicsQuality" | "fov"
@@ -200,7 +255,9 @@ export type MenuSceneAction = MenuAction
   /** CAR.UI GROUPWINDOW class button: pick the class and open the car page. */
   | { carGroup: string }
   /** TRACK.UI GROUPWINDOW roster button: pick the roster and open the track page. */
-  | { trackGroup: string };
+  | { trackGroup: string }
+  /** CMPSL.UI COMP_ICON_n: select that cup (clicking the selected cup again enters it). */
+  | { cup: number };
 
 export interface MenuScene {
   readonly screen: UiScreenInstance;
@@ -244,18 +301,30 @@ export interface MenuView {
   readonly progress: number;
   readonly standings: readonly RaceStanding[];
   readonly loadingError?: string;
+  /** COMP.DAT competitions in file order (CMPSL's COMP_ICON_1..14). */
+  readonly cups: readonly MenuCup[];
+  /** The cup selected on CMPSL. */
+  readonly cupIndex: number;
+  /** The cup in progress, if any. */
+  readonly cup?: CupView;
+  /** The cup saved in the browser between rounds (CMPSL marks it); `roundIndex` is its next round, 0-based. */
+  readonly savedCup?: { readonly cupId: string; readonly roundIndex: number };
 }
 
-type SettingsStorage = Pick<Storage, "getItem" | "setItem">;
+type SettingsStorage = CupProgressStorage;
 
 export interface MenuControllerOptions {
   readonly cars: readonly MenuCar[];
   readonly trackId: string;
   readonly tracks?: readonly MenuTrack[];
   readonly quickRaces?: readonly RaceSetup[];
+  /** COMP.DAT competitions, in file order. */
+  readonly cups?: readonly MenuCup[];
   readonly languages: readonly string[];
   readonly storage?: SettingsStorage;
   readonly storageKey?: string;
+  /** Key of the saved cup in `storage` (default {@link CUP_PROGRESS_KEY}). */
+  readonly cupStorageKey?: string;
   readonly input?: Pick<InputManager, "getBinding" | "setBinding"> & Partial<Pick<InputManager, "resetBindings">>;
   readonly createScene?: (state: MenuState, view: MenuView) => MenuScene | undefined;
 }
@@ -266,13 +335,15 @@ const volumeKeys = [
 ] as const;
 const toggleKeys = ["autosave", "trackMap", "positionScreen"] as const;
 const difficulties: readonly RaceDifficulty[] = ["EASY", "MEDIUM", "HARD"];
-const modes: readonly RaceMode[] = ["RACING", "RACING_BOOST", "ELIMINATION"];
+const modes: readonly RaceMode[] = ["RACING", "RACING_BOOST", "ELIMINATION", "RACELINE"];
 const fieldTypes: readonly RaceFieldType[] = ["MIX", "MATCH"];
 const qualities: readonly MenuSettings["graphicsQuality"][] = ["LOW", "MEDIUM", "HIGH"];
 export const MAX_LAPS = 9;
 export const MAX_OPPONENTS = 5;
 /** ELIMINATION always runs 5 opponents over 3 laps (RULES.DAT MIN_CARS = MAX_CARS = 6; its HELP text). */
 export const ELIMINATION_RACE_OPTIONS = { laps: 3, opponents: 5 } as const;
+/** RACELINE always runs 5 opponents (RULES.DAT MIN_CARS = MAX_CARS = 6); its laps stay free. */
+export const RACELINE_RACE_OPTIONS = { opponents: 5 } as const;
 const VOLUME_STEP = 0.1;
 const FOV_STEP = 5;
 
@@ -291,7 +362,7 @@ const optionsSubActions: readonly MenuAction[] = ["continue", "back"];
 
 const allowedActions: Record<MenuState, readonly MenuAction[]> = {
   START: ["continue"],
-  MAIN_MENU: ["quick-race", "single-player", "select-car", "options", "back"],
+  MAIN_MENU: ["quick-race", "single-player", "select-car", "options", "cup-select", "back"],
   MODE_SELECT: ["continue", "back"],
   CAR_SELECT: [
     "previous-car", "next-car", "previous-livery", "next-livery", "previous-car-group", "next-car-group",
@@ -314,7 +385,14 @@ const allowedActions: Record<MenuState, readonly MenuAction[]> = {
   PAUSE: ["resume", "restart", "camera", "options", "quit", "back"],
   RESULTS: ["continue", "restart", "quick-race", "select-car", "quit", "back"],
   RACE_END: ["standings", "restart", "quick-race", "select-car", "quit", "back"],
+  CUP_SELECT: ["previous-cup", "next-cup", "continue", "back"],
+  CUP_DETAILS: ["launch", "continue", "back"],
+  CUP_STANDINGS: ["continue", "back"],
+  CUP_ROUND_END: ["next-round", "cup-main-menu", "retire-cup", "back"],
+  CUP_END: ["continue", "back"],
 };
+/** RCRES of a cup round only moves on to the standings: no retry, quick race or car select from it. */
+const CUP_RESULTS_ACTIONS: readonly MenuAction[] = ["continue", "back"];
 
 function numberInRange(value: unknown, min: number, max: number, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
@@ -367,8 +445,8 @@ function validateRaceOptions(current: RaceOptions, values: Partial<RaceOptions>)
     opponents: Math.trunc(numberInRange(values.opponents, 0, MAX_OPPONENTS, current.opponents)),
     fieldType: oneOf(values.fieldType, fieldTypes, current.fieldType),
     catchUp: typeof values.catchUp === "boolean" ? values.catchUp : current.catchUp,
-    // Elimination fixes the field and the distance: LAPS and OPPS cannot move while it is the mode.
-    ...(mode === "ELIMINATION" ? ELIMINATION_RACE_OPTIONS : {}),
+    // Elimination fixes the field and the distance (LAPS and OPPS cannot move while it is the mode); Raceline the field.
+    ...(mode === "ELIMINATION" ? ELIMINATION_RACE_OPTIONS : mode === "RACELINE" ? RACELINE_RACE_OPTIONS : {}),
   };
 }
 
@@ -418,6 +496,14 @@ export class MenuController {
   private readonly storage?: SettingsStorage;
   private readonly storageKey: string;
   private commands: MenuCommand[] = [];
+  private readonly cups: readonly MenuCup[];
+  private cupIndex = 0;
+  /** The cup in progress; dropped on retire, main menu, quit, Esc on LOADING and any non-cup launch. */
+  private cup?: CupSession;
+  /** The cup saved in storage after its last completed round (one at a time); CMPSL resumes it. */
+  private savedCup?: SavedCupProgress;
+  /** True from a cup round's launch until its finishing order is recorded. */
+  private cupRoundPending = false;
 
   constructor(private readonly options: MenuControllerOptions) {
     this.tracks = options.tracks && options.tracks.length > 0
@@ -427,8 +513,13 @@ export class MenuController {
     this.trackIndex = initialTrack >= 0 ? initialTrack : 0;
     this.carGroups = groupsOf(options.cars);
     this.trackGroups = groupsOf(this.tracks);
+    this.cups = options.cups ?? [];
+    this.cupIndex = Math.max(0, this.cups.findIndex(cup => cup.playable));
     this.storage = settingsStorage(options.storage);
     this.storageKey = options.storageKey ?? "racing.menu.settings.v1";
+    this.savedCup = loadCupProgress(this.storage, this.cups, this.cupStorageKey);
+    const savedIndex = this.savedCup ? this.cups.findIndex(cup => cup.definition.id === this.savedCup!.cupId) : -1;
+    if (savedIndex >= 0) this.cupIndex = savedIndex;
     this.settings = {
       masterVolume: 1, sfxVolume: 1, engineVolume: 1, speechVolume: 1, raceMusicVolume: 1, menuMusicVolume: 1,
       speedUnits: "MPH", transmission: "AUTO", autosave: true, trackMap: true, positionScreen: true,
@@ -496,6 +587,38 @@ export class MenuController {
       progress: this.loadingProgress,
       standings: this.standings.map(row => ({ ...row })),
       loadingError: this.loadingError,
+      cups: this.cups,
+      cupIndex: this.cupIndex,
+      cup: this.cupView(),
+      savedCup: this.savedCup && { cupId: this.savedCup.cupId, roundIndex: this.savedCup.rounds.length },
+    };
+  }
+
+  private get cupStorageKey(): string {
+    return this.options.cupStorageKey ?? CUP_PROGRESS_KEY;
+  }
+
+  private cupView(): CupView | undefined {
+    const cup = this.cup;
+    if (!cup) return undefined;
+    const nameOf = (carId: string) => this.options.cars.find(car => car.id.toLowerCase() === carId.toLowerCase())?.name
+      ?? carId;
+    const standings = cup.standings().map(row => ({
+      carId: row.entrant.carId, carName: nameOf(row.entrant.carId), points: row.points, position: row.position,
+      isPlayer: row.entrant.isPlayer,
+    }));
+    return {
+      definition: cup.definition,
+      roundIndex: cup.roundIndex,
+      finished: cup.finished,
+      rounds: cup.definition.rounds.map((_, index) => {
+        const result = cup.rounds[index];
+        if (!result) return {};
+        return { place: cup.placeIn(index), points: result.points.get("player") ?? 0 };
+      }),
+      standings,
+      playerPoints: cup.pointsOf(),
+      playerPosition: standings.findIndex(row => row.isPlayer) + 1,
     };
   }
 
@@ -576,6 +699,7 @@ export class MenuController {
 
   activate(action: MenuAction): boolean {
     if (!allowedActions[this.state].includes(action)) return false;
+    if (this.state === "RESULTS" && this.cup && !CUP_RESULTS_ACTIONS.includes(action)) return false;
     if (this.state === "START") {
       this.continueFromStart();
       return true;
@@ -588,12 +712,37 @@ export class MenuController {
         const setup = presets[this.quickRaceIndex];
         if (!setup) return false;
         this.quickRaceIndex = (this.quickRaceIndex + 1) % presets.length;
+        this.endCup();
         const trackId = this.quickRaceTrackOverride ?? setup.trackId;
         this.launch({ ...setup, trackId, transmission: this.settings.transmission }, false);
         break;
       }
       case "single-player":
         this.go("MODE_SELECT");
+        break;
+      case "cup-select":
+        if (!this.cups.length) return false;
+        this.go("CUP_SELECT");
+        break;
+      case "previous-cup":
+      case "next-cup":
+        if (!this.adjust("cup", action === "next-cup" ? 1 : -1, false)) return false;
+        break;
+      case "next-round":
+        if (!this.cup || this.cup.finished) return false;
+        this.go("CUP_DETAILS");
+        break;
+      case "cup-main-menu":
+        this.endCup();
+        this.releaseRace();
+        this.reset("MAIN_MENU");
+        break;
+      case "retire-cup":
+        this.endCup();
+        this.clearSavedCup();
+        this.releaseRace();
+        this.history = ["MAIN_MENU"];
+        this.open("CUP_SELECT");
         break;
       case "select-car":
         if (!this.options.cars.length) return false;
@@ -629,8 +778,13 @@ export class MenuController {
         if (!this.continueFlow()) return false;
         break;
       case "launch": {
+        if (this.state === "CUP_DETAILS") {
+          if (!this.launchCupRound()) return false;
+          break;
+        }
         const { car, track, livery } = this.getView();
         if (!car) return false;
+        this.endCup();
         this.launch({
           trackId: track?.id ?? this.options.trackId, carId: car.id, livery,
           ...this.raceOptions, transmission: this.settings.transmission,
@@ -664,6 +818,7 @@ export class MenuController {
         this.commands.push({ type: "CycleCamera" });
         break;
       case "quit":
+        this.endCup();
         this.releaseRace();
         this.reset("MAIN_MENU");
         break;
@@ -723,6 +878,11 @@ export class MenuController {
         const group = cycle(this.trackGroups, this.tracks[this.trackIndex]?.group, step);
         return this.selectTrackGroup(group, false);
       }
+      case "cup":
+        if (this.state !== "CUP_SELECT" || this.cups.length < 2) return false;
+        this.cupIndex = wrapInt(this.cupIndex, 0, this.cups.length - 1, step);
+        this.refreshScene();
+        return true;
       case "laps":
         return this.setRaceOptions({ laps: wrapInt(this.raceOptions.laps, 1, MAX_LAPS, step) });
       case "opponents":
@@ -815,10 +975,19 @@ export class MenuController {
     return true;
   }
 
-  /** The race finished: show RCRES.UI (results); its DONE opens RCEND.UI (retry / exit). */
-  finishRace(standings: readonly RaceStanding[]): boolean {
+  /**
+   * The race finished: show RCRES.UI (results); its DONE opens RCEND.UI (retry / exit), or in a cup CMPR.UI
+   * (standings). A cup round's finishing order is recorded here, once; `playerIndex` is the player's row (default:
+   * the first row with the player's car).
+   */
+  finishRace(standings: readonly RaceStanding[], playerIndex?: number): boolean {
     if (this.state !== "IN_GAME") return false;
     this.standings = standings.map(row => ({ ...row }));
+    if (this.cup && this.cupRoundPending && !this.cup.finished) {
+      this.cup.recordRound(standings.map((row, index) => ({ carId: row.carId, isPlayer: index === playerIndex })));
+      this.cupRoundPending = false;
+      this.saveCup(this.cup);
+    }
     this.reset("RESULTS");
     return true;
   }
@@ -851,6 +1020,7 @@ export class MenuController {
     if ("adjust" in action) return this.adjust(action.adjust, 1);
     if ("carGroup" in action) return this.selectCarGroup(action.carGroup, true);
     if ("trackGroup" in action) return this.selectTrackGroup(action.trackGroup, true);
+    if ("cup" in action) return this.selectCup(action.cup);
     if ("settings" in action) {
       if (this.state === "IN_GAME" || this.state === "LOADING") return false;
       this.commands.push({ type: "PlayUiSound", sound: "confirm" });
@@ -867,7 +1037,8 @@ export class MenuController {
   /** Confirm with nothing actionable focused: CAR/TRACK pages advance, RCRES continues to RCEND. */
   private confirmDefault(): void {
     if (this.state === "CAR_SELECT" || this.state === "TRACK_SELECT" || this.state === "MODE_SELECT"
-      || this.state === "RESULTS") {
+      || this.state === "RESULTS" || this.state === "CUP_SELECT" || this.state === "CUP_DETAILS"
+      || this.state === "CUP_STANDINGS" || this.state === "CUP_END") {
       this.activate("continue");
     } else if (this.state === "RACE_OPTIONS") {
       this.activate("launch");
@@ -880,6 +1051,7 @@ export class MenuController {
     if (this.scene?.horizontal !== undefined) return this.scene.horizontal ?? undefined;
     if (this.state === "CAR_SELECT" && this.carPage === "ITEM") return "car";
     if (this.state === "TRACK_SELECT" && this.trackPage === "ITEM") return "track";
+    if (this.state === "CUP_SELECT") return "cup";
     return undefined;
   }
 
@@ -901,7 +1073,35 @@ export class MenuController {
       case "RACE_OPTIONS":
         return this.activate("launch");
       case "RESULTS":
-        this.reset("RACE_END");
+        this.reset(this.cup ? "CUP_STANDINGS" : "RACE_END");
+        return true;
+      case "CUP_SELECT": {
+        const cup = this.cups[this.cupIndex];
+        if (!cup?.playable) return false;
+        // The saved cup resumes at its next round; any other cup starts over (and replaces the save once its
+        // round 1 is launched).
+        this.cup = this.savedCup?.cupId === cup.definition.id
+          ? CupSession.restore(cup.definition, this.savedCup.rounds)
+          : new CupSession(cup.definition);
+        this.cupRoundPending = false;
+        this.go("CUP_DETAILS");
+        return true;
+      }
+      case "CUP_DETAILS":
+        return this.launchCupRound();
+      case "CUP_STANDINGS":
+        if (this.cup?.finished) {
+          this.releaseRace();
+          this.reset("CUP_END");
+        } else {
+          this.reset("CUP_ROUND_END");
+        }
+        return true;
+      case "CUP_END":
+        this.endCup();
+        this.clearSavedCup();
+        this.releaseRace();
+        this.reset("MAIN_MENU");
         return true;
       default:
         // Options sub-screens: DONE returns to the hub, like BACK.
@@ -919,6 +1119,64 @@ export class MenuController {
       this.go("CAR_SELECT");
     }
     this.previewCar();
+  }
+
+  /** CMPSL: click a cup icon to select it; clicking the selected one enters it. */
+  private selectCup(index: number): boolean {
+    if (this.state !== "CUP_SELECT" || !this.cups[index]) return false;
+    if (index === this.cupIndex) return this.activate("continue");
+    this.cupIndex = index;
+    this.commands.push({ type: "PlayUiSound", sound: "move" });
+    this.refreshScene();
+    return true;
+  }
+
+  /** Launch the cup's next round with its car, field, track, laps, mode and difficulty (COMP.DAT). */
+  private launchCupRound(): boolean {
+    const cup = this.cup;
+    const round = cup?.currentRound;
+    if (!cup || !round) return false;
+    const definition = cup.definition;
+    // One cup in progress at a time: starting round 1 of a cup drops the save of any other.
+    if (cup.roundIndex === 0) this.clearSavedCup();
+    this.cupRoundPending = true;
+    this.launch({
+      trackId: round.trackId,
+      carId: definition.playerCarId,
+      laps: round.laps,
+      difficulty: definition.difficulty,
+      mode: round.mode,
+      transmission: this.settings.transmission,
+      opponentIds: [...definition.opponentCarIds],
+      opponents: definition.opponentCarIds.length,
+      fieldType: "MIX",
+      fixedField: true,
+    }, false);
+    return true;
+  }
+
+  /**
+   * Drop the cup in progress from the menu. Its save (the state after its last completed round) stays: only
+   * RETIRE FROM COMPETITION, confirming ENDC and starting another cup remove it.
+   */
+  private endCup(): void {
+    this.cup = undefined;
+    this.cupRoundPending = false;
+  }
+
+  /** Save the cup after a completed round; a finished cup has nothing left to resume, so its save is removed. */
+  private saveCup(cup: CupSession): void {
+    if (cup.finished) {
+      this.clearSavedCup();
+      return;
+    }
+    const saved = saveCupProgress(this.storage, cup, this.cupStorageKey);
+    this.savedCup = saved ? cupProgressOf(cup) : undefined;
+  }
+
+  private clearSavedCup(): void {
+    clearCupProgress(this.storage, this.cupStorageKey);
+    this.savedCup = undefined;
   }
 
   private openTrackSelect(): void {
@@ -1028,13 +1286,27 @@ export class MenuController {
         this.resume();
         return true;
       case "LOADING":
+        this.endCup();
         this.releaseRace();
         this.reset("MAIN_MENU");
         return true;
       case "RESULTS":
-        // RCRES has only the continue prompt; Esc moves on to RCEND as well.
-        this.reset("RACE_END");
+        // RCRES has only the continue prompt; Esc moves on to RCEND (in a cup, CMPR) as well.
+        this.reset(this.cup ? "CUP_STANDINGS" : "RACE_END");
         return true;
+      case "CUP_DETAILS":
+        // Before round 1 nothing has been raced: leaving drops the cup. Mid-cup, BACK returns to ERND.
+        if (this.cup?.roundIndex === 0) this.endCup();
+        break;
+      case "CUP_STANDINGS":
+        // CMPR has only the continue prompt; Esc moves on as well.
+        return this.continueFlow();
+      case "CUP_ROUND_END":
+        // Esc never drops a cup: it goes back to the standings (MAIN MENU / RETIRE leave the cup).
+        this.reset("CUP_STANDINGS");
+        return true;
+      case "CUP_END":
+        return this.continueFlow();
       case "RACE_END":
         // Esc on RCEND acts as EXIT.
         this.releaseRace();

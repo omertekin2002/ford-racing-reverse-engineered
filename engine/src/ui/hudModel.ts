@@ -310,7 +310,8 @@ export function cameraModeToHudGroup(mode: string, forward: HudCameraGroup = "ch
 }
 
 export type HudLabelKey = "POSITION" | "LAP" | "CURRENT_LAP" | "LAST_LAP" | "BEST_LAP" | "BOOST"
-  | "SUPER_START" | "GOOD_START" | "OVER_REVS" | "SHORT_REVS" | "ELIMINATED" | "PLAYER_ELIMINATED";
+  | "SUPER_START" | "GOOD_START" | "OVER_REVS" | "SHORT_REVS" | "ELIMINATED" | "PLAYER_ELIMINATED"
+  | "RACING_LINE_PERCENT";
 /** TLATE keys of the HUD's font-2 labels (pass translated strings through {@link HudModelInput.labels}). */
 export const HUD_LABEL_KEYS: Readonly<Record<HudLabelKey, string>> = {
   POSITION: "TXT_INRACE_POSITION",
@@ -325,12 +326,30 @@ export const HUD_LABEL_KEYS: Readonly<Record<HudLabelKey, string>> = {
   SHORT_REVS: "TXT_INRACE_SHORT_REVS",
   ELIMINATED: "TXT_INRACE_ELIMINATED",
   PLAYER_ELIMINATED: "TXT_RACE_RESULTS_PLAYER_ELIMINATED",
+  RACING_LINE_PERCENT: "TXT_GAME_MODE_RACING_LINE_PERCENT",
 };
 const DEFAULT_LABELS: Readonly<Record<HudLabelKey, string>> = {
   POSITION: "POSITION", LAP: "LAP", CURRENT_LAP: "LAP", LAST_LAP: "LAST", BEST_LAP: "BEST", BOOST: "BOOST",
   SUPER_START: "SUPER START!!!", GOOD_START: "GOOD START!", OVER_REVS: "OVER REVS...", SHORT_REVS: "SHORT REVS...",
-  ELIMINATED: "ELIMINATED", PLAYER_ELIMINATED: "ELIMINATED!",
+  ELIMINATED: "ELIMINATED", PLAYER_ELIMINATED: "ELIMINATED!", RACING_LINE_PERCENT: "% OF LAP ON THE LINE",
 };
+
+/**
+ * RACELINE boost bar input from the player's line energy (0..1): the bar's energy path (`charges` 0, energy 0..7)
+ * fills the lower row while charging, and a full bar shows as one stored charge. A running burn shows its elapsed
+ * fraction as in RACING_BOOST.
+ */
+export function racelineBoostInput(energy: number, active: boolean, elapsedFraction: number): HudBoostInput {
+  const value = Number.isFinite(energy) ? Math.min(1, Math.max(0, energy)) : 0;
+  if (active) return { active, elapsedFraction: Math.min(1, Math.max(0, elapsedFraction)), energy: 0, charges: 0 };
+  return value >= 1 ? { active, energy: 0, charges: 1 } : { active, energy: 7 * value, charges: 0 };
+}
+
+/** RACELINE HUD line: the current lap's on-line share as a whole percentage, then `TXT_GAME_MODE_RACING_LINE_PERCENT`. */
+export function racelinePercentText(share: number, labels: Partial<Record<HudLabelKey, string>> = {}): string {
+  const percent = Math.round(100 * (Number.isFinite(share) ? Math.min(1, Math.max(0, share)) : 0));
+  return `${percent}${labels.RACING_LINE_PERCENT ?? DEFAULT_LABELS.RACING_LINE_PERCENT}`;
+}
 
 /**
  * ELIMINATION knock-out notice: the player's own `TXT_RACE_RESULTS_PLAYER_ELIMINATED`, or the knocked-out AI cars'
@@ -387,8 +406,10 @@ export interface HudModelInput {
   currentLapSeconds?: number;
   lastLapSeconds?: number;
   bestLapSeconds?: number;
-  mode?: "RACING" | "RACING_BOOST" | "ELIMINATION";
+  mode?: "RACING" | "RACING_BOOST" | "ELIMINATION" | "RACELINE";
   boost?: HudBoostInput;
+  /** RACELINE: the current lap's share (0..1) driven on the racing line, and whether the car is on it now. */
+  raceline?: { readonly lapShare: number; readonly onLine: boolean };
   wrongWay?: boolean;
   /** Minimap; shown when `enabled !== false` and exactly one local player. */
   map?: {
@@ -707,12 +728,17 @@ export function buildHudDrawList(input: HudModelInput): HudDrawOp[] {
     if (time) label(`${name} ${time}`, 604, y, 9);
   });
 
-  if (input.mode === "RACING_BOOST" && input.boost) {
+  if ((input.mode === "RACING_BOOST" || input.mode === "RACELINE") && input.boost) {
     sprite("PANEL/panbst", 0, 91, 8, C.B8);
     const [upper, lower] = boostSegmentColours(input.boost);
     upper.forEach((colour, i) => sprite("PANEL/boostbit", 38 + i * 7, 96, 8, colour));
     lower.forEach((colour, i) => sprite("PANEL/boostbit", 38 + i * 7, 120, 8, colour));
     label(labels.BOOST, 37, 142, 8);
+  }
+  // RACELINE: the lap's on-line share under the boost bar, in the focus gold (255,249,135) while on the line [I].
+  if (input.mode === "RACELINE" && input.raceline) {
+    label(racelinePercentText(input.raceline.lapShare, labels), 37, 160, 8,
+      input.raceline.onLine ? [255, 249, 135, 255] : C.C4);
   }
 
   ops.push(...text);

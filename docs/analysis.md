@@ -658,10 +658,11 @@ The C header has no car layout, and transcribing the rest of the `0x1bc` record
 is out of scope, so the six offsets are not added there. `CAR_PERFORMANCE`,
 `CAR_APPROXIMATE_TOP_SPEED` and the other car tags are parsed but not
 interpreted. No unit, physics or menu meaning is claimed for them, and their
-stores are not mapped. The [Cars page](#cars-page) shows each car's engine, gearbox, tyre and brake references;
-the body references (`+0x194`, no unit or meaning claimed for the pointer) are only in `cars.json` until a page
-shows bodies. The pages are byte-identical with and without them: only `routines.html` gains the 22 new
-byte-checked sites (1,612 in all, 1,570 instructions and 42 data).
+stores are not mapped. The [Cars page](#cars-page) shows each car's engine, gearbox, tyre, brake and body
+references (`+0x194` for the body, no unit or meaning claimed for the pointer), the body linked to its section on
+the [Bodies page](#body-dossier). When the body references were first resolved the pages were byte-identical with
+and without them: only `routines.html` gained the 22 new byte-checked sites (1,612 in all, 1,570 instructions and
+42 data).
 
 ## New finding: brake stores
 
@@ -815,8 +816,8 @@ reads it with its own loop, because an `:AEROFOIL` block holds a nested `:TYPE`:
 SHA-256, plus `effective_fields` (below) and `lists`
 ([next section](#new-finding-body-masses-and-collision-spheres) and
 [body aerofoils](#new-finding-body-aerofoils)). The engine,
-gearbox, tyre, car and brake outputs are byte-identical to before. No research page reads
-`bodies.json` yet.
+gearbox, tyre, car and brake outputs are byte-identical to before. The
+[Bodies page](#body-dossier) shows `bodies.json`.
 
 [The body loader](../analysis/selected/load_body_database.asm) at `0x0051f8d0`
 opens `"cars\bodydata"` (`0x0051f95d`, data at `0x005816bc`). It creates its
@@ -1703,31 +1704,32 @@ research pages, for publishing per decision #46.
 ### Cars page
 
 `python3 scripts/car_page.py`, run after `text_database.py`, writes
-`artifacts/dossier/cars.html` beside the engine, gearbox, tyre and brake pages; the
+`artifacts/dossier/cars.html` beside the engine, gearbox, tyre, brake and body pages; the
 research directory includes it. It reads `cars.json` and the engine, gearbox,
-tyre and brake databases, `CARDATA.DAT` itself, `field-evidence.json`, `tags.json`, the bounded
+tyre, brake and body databases, `CARDATA.DAT` itself, `field-evidence.json`, `tags.json`, the bounded
 `.asm` files and `pe-metadata.json`, and shows:
 
 - a summary, one row per car in file order, naming its engine, gearbox, front
-  tyre, back tyre and brake, each linked to that record's section on
+  tyre, back tyre, brake and body, each linked to that record's section on
   `engines.html` (`#engine-<name>`), `gearboxes.html` (`#gearbox-<name>`),
-  `tyres.html` (`#tyre-<name>`) or `brakes.html` (`#brake-<name>`);
+  `tyres.html` (`#tyre-<name>`), `brakes.html` (`#brake-<name>`) or
+  `bodies.html` (`#body-<name>`);
 - "How the car loader resolves each reference": per reference tag, a row
   `#car-store-<TAG>` with its registry ID, the compares and jumps that select
   its handler, the name read, the lookup and the car payload offset it stores
-  at (`+0x1a8`, `+0x1ac`, `+0x1b4`, `+0x1b8`, `+0x198`), and a row `#car-lookup-<database>`
+  at (`+0x1a8`, `+0x1ac`, `+0x1b4`, `+0x1b8`, `+0x198`, `+0x194`), and a row `#car-lookup-<database>`
   per lookup with its database and the bounded disassembly that holds it. The
   `:CAR_TYPE` record sites are listed above them. Every site in
   `field-evidence.json` links to its row on `routines.html`; a site that is not
   there would be shown unlinked and labelled not byte-checked. Under the table,
-  the instructions `CAR_BRAKE_TYPE`'s handler alone runs to test its lookup's
+  the instructions `CAR_BRAKE_TYPE`'s and `CAR_BODY_TYPE`'s handlers run to test their lookup's
   result are linked the same way, without claiming what the calls it makes when
   the lookup returns 0 do. None of the car
   loader or lookups is an annotated routine, so `load_car_database.asm` is linked
   under `evidence/` and to its section on the routines page;
 - one section per car, `#car-<name>`, so a car never shares an id with an
   engine or body record of the same name (`MODEL_T` is both a car and an
-  engine). It lists the five references, each with its declaration line, the
+  engine). It lists the six references, each with its declaration line, the
   record it resolves to and the basis `cars.json` gives it: *resolved by the
   loader's lookup (byte-checked)* or *declared by name*. Then come all the
   car's declarations as written in `CARDATA.DAT`, each row with the id
@@ -1738,9 +1740,9 @@ Values are shown exactly as written (`0.20` stays `0.20`); each written token
 must parse to the value in `cars.json`. No units, menu meaning or physics are
 claimed for `CAR_PERFORMANCE`, `CAR_APPROXIMATE_TOP_SPEED`, `CAR_MODEL_YEAR` or
 any other value. Tags that name records of databases nobody parses, such as
-`CAR_BODY_TYPE`, `CAR_SETUP_TYPE` and `CAR_CONTROL_TYPE`, are shown as declared
+`CAR_SETUP_TYPE` and `CAR_CONTROL_TYPE`, are shown as declared
 names, unlinked. The page shows `CAR_PAGED_REFERENCES`, the engine, gearbox,
-tyre and brake references; the entrance page's "Which cars share an engine,
+tyre, brake and body references; the entrance page's "Which cars share an engine,
 gearbox or tyre record?" answer still compares only the first three.
 
 The script refuses to write the page when `CARDATA.DAT` does not match
@@ -1856,6 +1858,64 @@ name an earlier brake, malformed records, a linked site missing from
 menu meaning are claimed for any brake value. The page is not committed because
 it holds game data; [`build_research.py`](#research-directory) builds it with
 the other research pages.
+
+### Body dossier
+
+`python3 scripts/body_dossier.py`, run after `text_database.py`, writes
+`artifacts/dossier/bodies.html` from `bodies.json`. It publishes evidence that
+already exists and makes no new claim: it recomputes `effective_fields`
+(`effective_body_fields()`) and `lists` (`resolve_body_lists()`) from the
+records and refuses any difference, and with `--game` (the default, and as
+`build_research.py` runs it) it checks `BODYDATA.DAT` against the SHA-256 and
+parses it again, so the page shows each declaration's tokens exactly as written
+(`20.00`, `0.42,`).
+
+- A "Loaded by" line links the body loader (`0x0051f8d0`), record copy
+  (`0x00520090`), lookup (`0x005202b0`) and `derive_body_dimensions`
+  (`0x005206f0`). None is an annotated routine, so, as on the brake page, the
+  page links their file sections on the routines page (`#asm-load_body_database`
+  and the like) and refuses to write the page when one of those files is
+  missing or does not start at that entry VA.
+- "Where each field is stored" has one row per `BODY_FIELD_STORES` tag in
+  payload offset order, `#body-store-<TAG>`: offsets, width, `Fr3BodyRecord`
+  field (analyst labels), the dispatch compare (and the `jg` after a range
+  compare), the record load, each read (with `DIMENSIONS`'s spill and reload and
+  `OBJECT_3D_SHAPE`'s string read and copy) and each store. `DIMENSIONS`'s row
+  also gives its all-zero test and its call of `derive_body_dimensions`
+  (`0x0051ff54`).
+- "Where each list is stored" has one row each, `#body-list-<TAG>`, for
+  `MASS`, `COLLISION_SPHERE` and `AEROFOIL`: the compare and selecting jump, the
+  handler's first instruction, the element's size and struct, the record offset
+  of the list head, every record offset the handler writes, and whether it links
+  at the head (`MASS`, `AEROFOIL`) or appends at the tail (`COLLISION_SPHERE`).
+  Element-by-element tables are left to a later page.
+- An "Inheritance" paragraph links the `BODY_COPY` path (compare, parent name
+  read, lookup call, copy call, parent store at `+0x18`) and states, from
+  `body_copy_kinds()`, which fields the copy always overwrites, that it copies
+  `OBJECT_3D_SHAPE` only when the body's own name is empty, and that it never
+  writes `GENERIC_BODY_FLAG`, and from the data that 50 of the 72 demo bodies
+  declare `:INHERIT_TYPE`.
+- A summary and one section per body, `#body-<name>`, with its declarations in
+  line order, each row `#body-<name>-line-<n>`; each run of `MASS` or
+  `COLLISION_SPHERE` lines sits in a closed `<details>` block (the demo has 1,330
+  and 336 of them). A `DIMENSIONS` declared as `0 0 0` (15 demo bodies, none of
+  them inheriting) also shows the values `derive_body_dimensions` stores, labelled
+  "recomputed by `derive_body_dimensions`", with the `COLLISION_SPHERE` lines
+  they come from. A "Lists" table gives the body's own `MASS`,
+  `COLLISION_SPHERE` and `AEROFOIL` counts and the blocks its `AEROFOIL` list is
+  copied from, and each inheriting body gets an "Effective fields" table,
+  `#body-<name>-effective`: each field's value as written on the line it comes
+  from, the body's own line or `#body-<source>-line-<n>` along its
+  `INHERIT_TYPE` path, or the zero fill, with the declarations the copy
+  overwrote (`POWERSTROKE`'s `DIMENSIONS`) or kept.
+
+In the research directory each body section also gets a "Used by cars" block,
+`#body-<name>-used-by`, linked to `cars.html#car-<name>` and
+`cars.html#car-store-CAR_BODY_TYPE` with the reference's basis; on the demo the
+55 cars name 55 different bodies. No units, physics or menu meaning are claimed
+for any body value. The page is not committed because it holds game data;
+[`build_research.py`](#research-directory) builds it with the other research
+pages.
 
 ### Compare records
 
@@ -2149,14 +2209,14 @@ applies, or `engines.json` does not apply it.
 the pages above into one self-contained directory, `artifacts/research/` by
 default (`--game` and `--output` change the paths). It parses the five text
 databases with `text_database.py` into a temporary working directory, so no
-parsed JSON is published, and runs the car, tyre, engine and gearbox, brake, compare records, PCG and
+parsed JSON is published, and runs the car, tyre, engine and gearbox, brake, body, compare records, PCG and
 routine and open questions generators with their usual checks. The `analysis/` files the pages link
 to, all 50 bounded `.asm` files, `field-evidence.json`, `tags.json`, `pcg-index.json`,
 `unpacked-manifest.json` and the annotated `status.json` and `selected.c`, are copied unchanged
 to `evidence/` under their `analysis/` paths, and the pages link there instead
 of into the repository. It also writes `index.html`, the "Explore findings"
-entrance: it links the nine pages with a one-line description and the car count, the engine,
-gearbox, tyre and brake record counts, the number of gearboxes compared, the PCG collection and graphic counts, the
+entrance: it links the ten pages with a one-line description and the car count, the engine,
+gearbox, tyre, brake and body record counts, the number of gearboxes compared, the PCG collection and graphic counts, the
 annotated routine count and the open question count, all computed from the inputs, and shows the `fr3.exe` SHA-256 and the producer
 revision. Its `#tyre-tables` section, generated by `scripts/research_answers.py`
 from the parsed `tyres.json`, answers "Do road, offroad and track tyres use
@@ -2255,9 +2315,9 @@ own, they write the same pages as before, without the blocks or the column.
 
 Every research page, the entrance included, carries the browser preview's
 rights-holder notice (the credit, the official demo link and the removal-request
-link) before its main content, and a link bar to the other nine pages. The pages
+link) before its main content, and a link bar to the other ten pages. The pages
 are built in a staging directory next to the output; `verify_research()` then
-checks that all ten exist, that each has the notice before its `<h1>` and
+checks that all eleven exist, that each has the notice before its `<h1>` and
 names the same producer revision as `index.html`, that
 none has a `<script>`, CSS `url()` or `@import`, or any external link or
 resource other than the notice's two links, that every local link, fragment
@@ -2294,7 +2354,7 @@ for comparison). Before writing anything it re-runs
 as committed at the current producer revision (read with `git show`, so evidence
 copied from an uncommitted edit is refused), and checks that `index.html` names
 that revision and the `fr3.exe` SHA-256 in its `analysis/pe-metadata.json`. It then
-rebuilds all nine pages with the current generators and extracted game databases,
+rebuilds all the pages with the current generators and extracted game databases,
 reading every analysis input (including tags and verification metadata) from
 that Git revision into a temporary directory. Every page must match that fresh
 build byte for byte, so changing a finding or count while keeping the revision,

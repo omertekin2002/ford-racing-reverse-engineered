@@ -13,7 +13,14 @@
 //! engine's database readers, as written by `engine/scripts/rust-oracle-db.ts` to the file named by
 //! `FR3_TS_DB_ORACLE`, and parses every racing line, `TRACKS.DAT`, every main gate file, every track config,
 //! `SURFACE.DAT`, the camera files and fuzzed ones like the TypeScript engine's track and camera parsers, as written by
-//! `engine/scripts/rust-oracle-tracks.ts` to the file named by `FR3_TS_TRACKS_ORACLE`.
+//! `engine/scripts/rust-oracle-tracks.ts` to the file named by `FR3_TS_TRACKS_ORACLE`, and parses `GAMEDATA.DAT`, the
+//! `DIFFMULT/` tables, `RULES.DAT`, every race definition, `COMP.DAT`, `WORLD.DAT`, the reward objectives, `UNLOCK.DAT`
+//! and fuzzed ones like the TypeScript engine's race and career parsers, as written by
+//! `engine/scripts/rust-oracle-race.ts` to the file named by `FR3_TS_RACE_ORACLE`, and parses `ENGSND.DAT`,
+//! `VOLUMES.DAT`, `SND_TRKS.DAT`, every track's `STATIC.DAT`, `ANIMATED.DAT` and `REVERB.DAT`, `SPEECH.DAT`,
+//! `TRK_PART.TPE`, every `BONUS/`, `CONES/`, `TIME/`, `TUNING/` and `VIBRATE/` file and fuzzed ones like the TypeScript
+//! engine's sound and track-extras parsers, as written by `engine/scripts/rust-oracle-sound.ts` to the file named by
+//! `FR3_TS_SOUND_ORACLE`.
 //! Each test is skipped without `game/` or its oracle, except under CI, where either one missing is a failure.
 
 use std::collections::{BTreeMap, HashMap};
@@ -22,14 +29,20 @@ use std::path::Path;
 
 use fr3_formats::databases::grammar::{FieldValue, Schema};
 use fr3_formats::databases::{
-    BodyRecord, BrakeRecord, CameraDefinition, CarRecord, CollisionSphere, ControlRecord, Database, DatabaseText,
-    EngineRecord, Error as DbError, GearboxRecord, MaterialRecord, MountingSpecific, OverlayRecord, Pair, PointMass,
-    RacingLine, ResolvedCarConfig, SetupRecord, SurfaceRecord, TextRow, TrackConfig, TrackPath, TrackRecord,
-    TyreRecord, VEHICLE_FILES, ViewportConfiguration, decode_database_text, load_vehicle_databases,
+    BodyRecord, BrakeRecord, CameraDefinition, CarRecord, CollisionSphere, Competition, ControlRecord, Database,
+    DatabaseText, DifficultyMultiplierKind, EngineRecord, Error as DbError, GearboxRecord, MaterialRecord,
+    MountingSpecific, OverlayRecord, Pair, PointMass, RaceParticipant, RacingLine, ResolvedCarConfig, RewardObjective,
+    RewardValue, SetupRecord, SurfaceRecord, TextRow, TrackCone, TrackConfig, TrackPath, TrackRecord, TyreRecord,
+    VEHICLE_FILES, ViewportConfiguration, decode_database_text, load_vehicle_databases, parse_animated_sounds,
     parse_body_database, parse_brake_database, parse_camera_database, parse_camera_override, parse_camera_viewports,
-    parse_car_database, parse_control_database, parse_engine_database, parse_gearbox_database, parse_material_database,
-    parse_overlay_database, parse_racing_line, parse_setup_database, parse_surface_database, parse_track_config,
-    parse_track_database, parse_track_gates, parse_tyre_database, read_database_text, resolve_car_config,
+    parse_car_database, parse_collection_unlocks, parse_competitions, parse_control_database,
+    parse_difficulty_multipliers, parse_engine_database, parse_engine_sound_database, parse_game_data,
+    parse_gearbox_database, parse_material_database, parse_overlay_database, parse_quick_race, parse_race_definition,
+    parse_racing_line, parse_reverb_sounds, parse_reward_objectives, parse_rules_database, parse_setup_database,
+    parse_sound_tracks, parse_speech_database, parse_static_sounds, parse_surface_database, parse_track_bonuses,
+    parse_track_cones, parse_track_config, parse_track_database, parse_track_gates, parse_track_group_values,
+    parse_track_particles, parse_tyre_database, parse_vibration_patterns, parse_volume_database, parse_world_ratings,
+    read_database_text, resolve_car_config,
 };
 use fr3_formats::dxt::{TextureArchive, TextureRecord, decode_texture_mip, parse_textures_dxt};
 use fr3_formats::fonts::{FontAtlas, ParsedFont, build_font_atlas, parse_fonts};
@@ -2632,4 +2645,565 @@ fn reads_every_track_and_camera_database_like_the_typescript_engine() {
         failed,
         BTreeMap::from([("cameras", 2), ("override", 3), ("viewports", 3)])
     );
+}
+
+/// The `DATA/ASCII/DIFFMULT/` files, each read with the three multiplier kinds.
+const MULTIPLIER_FILES: usize = 3;
+/// The `DATA/ASCII/GAMEPLAY/` race definitions (every file but `RULES.DAT`), each read as a race and a quick race.
+const RACE_FILES: usize = 41;
+/// The `DATA/ASCII/REWARD/` files.
+const REWARD_FILES: usize = 2;
+/// The race oracle's generated files.
+const RACE_FUZZ_CASES: usize = 3300;
+
+fn describe_race(track_id: &str, gameplay_id: &str, laps: Option<f64>, participants: &[RaceParticipant]) -> Value {
+    let participants: Vec<Value> = participants
+        .iter()
+        .map(|p| json!([p.car_id, p.control, p.player_index, p.team.map(f64_bits)]))
+        .collect();
+    json!([track_id, gameplay_id, laps.map(f64_bits), participants])
+}
+
+fn describe_competition(c: &Competition) -> Value {
+    let rounds: Vec<Value> = c
+        .rounds
+        .iter()
+        .map(|round| json!([round.track_id, f64_bits(round.laps), round.gameplay_id]))
+        .collect();
+    json!([c.id, describe_fields(&c.fields), c.cars, rounds])
+}
+
+fn describe_reward(o: &RewardObjective) -> Value {
+    let goals: Vec<Value> = o
+        .goals
+        .iter()
+        .map(|g| {
+            let values: Vec<Value> = g
+                .values
+                .iter()
+                .map(|value| match value {
+                    RewardValue::Integer(value) => json!([f64_bits(*value)]),
+                    RewardValue::Identifier(value) => json!(value),
+                })
+                .collect();
+            let groups: Vec<Value> = g
+                .reward_groups
+                .iter()
+                .map(|group| {
+                    group
+                        .iter()
+                        .map(|reward| json!([reward.reward_type, reward.target]))
+                        .collect()
+                })
+                .collect();
+            json!([g.goal_type, values, describe_fields(&g.fields), groups])
+        })
+        .collect();
+    json!([o.id, goals])
+}
+
+/// Parses a race or career file with the oracle's parser `kind` and describes the result.
+fn parse_race_file(kind: &str, text: &str) -> (Value, Result<(), String>) {
+    fn entries<T>(db: &Database<T>, describe: fn(&T) -> Value) -> Value {
+        db.iter().map(|(key, record)| json!([key, describe(record)])).collect()
+    }
+    let multipliers = |kind: DifficultyMultiplierKind| {
+        describe_result(parse_difficulty_multipliers(text, kind), |levels| {
+            levels.iter().map(|values| bits(values)).collect()
+        })
+    };
+    match kind {
+        "gameData" => describe_result(parse_game_data(text), |g| {
+            let levels: Vec<Value> = g.difficulty.iter().map(describe_fields).collect();
+            json!([describe_fields(&g.global), levels])
+        }),
+        "seconds" => multipliers(DifficultyMultiplierKind::Seconds),
+        "skills" => multipliers(DifficultyMultiplierKind::Skills),
+        "timeAttack" => multipliers(DifficultyMultiplierKind::TimeAttack),
+        "rules" => describe_result(parse_rules_database(text), |db| {
+            entries(&db, |r| json!([r.id, describe_fields(&r.fields)]))
+        }),
+        "race" => describe_result(parse_race_definition(text), |r| {
+            describe_race(&r.track_id, &r.gameplay_id, r.laps, &r.participants)
+        }),
+        "quickRace" => describe_result(parse_quick_race(text), |r| {
+            describe_race(&r.track_id, &r.gameplay_id, Some(r.laps), &r.participants)
+        }),
+        "competitions" => describe_result(parse_competitions(text), |db| entries(&db, describe_competition)),
+        "world" => describe_result(parse_world_ratings(text), |w| {
+            let scores: Vec<Value> = w
+                .rating_scores
+                .iter()
+                .map(|(name, score)| json!([name, f64_bits(*score)]))
+                .collect();
+            let points: Vec<Value> = w
+                .difficulty_points
+                .iter()
+                .map(|(level, points)| json!([level.name(), f64_bits(*points)]))
+                .collect();
+            json!([scores, points])
+        }),
+        "rewards" => describe_result(parse_reward_objectives(text), |db| entries(&db, describe_reward)),
+        "unlocks" => describe_result(parse_collection_unlocks(text), |unlocks| {
+            unlocks
+                .iter()
+                .map(|u| json!([f64_bits(u.collection_total), u.driver_rating, u.choice, u.challenges]))
+                .collect()
+        }),
+        other => panic!("unknown race oracle kind {other}"),
+    }
+}
+
+#[test]
+fn reads_every_race_and_career_database_like_the_typescript_engine() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let game = root.join("game");
+    let oracle = std::env::var_os("FR3_TS_RACE_ORACLE").filter(|path| Path::new(path).is_file());
+    let (Some(oracle), true) = (oracle, game.is_dir()) else {
+        let reason = "needs game/ and FR3_TS_RACE_ORACLE pointing at engine/scripts/rust-oracle-race.ts output";
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "race database corpus test cannot run in CI: it {reason}"
+        );
+        eprintln!("skipping the race database corpus test: it {reason}");
+        return;
+    };
+
+    // Read as TypeScript's vfs.readText reads them.
+    let vfs = DirVfs::open(&game).unwrap();
+    let read_text = |path: &str| decode_database_text(&vfs.read_unpacked(path).unwrap());
+
+    let lines = std::io::BufReader::new(std::fs::File::open(oracle).unwrap())
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(&line.unwrap()).unwrap());
+    let mut mismatches = 0;
+    let mut texts: HashMap<String, String> = HashMap::new();
+    let mut corpus: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    // Per kind: files that parsed and files that failed.
+    let mut parsed_counts: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    let mut fuzz_lines = Vec::new();
+    for line in lines {
+        if line.get("fuzz").is_some() {
+            fuzz_lines.push(line);
+            continue;
+        }
+        let (Some(kind), Some(path)) = (line["kind"].as_str(), line["path"].as_str()) else {
+            panic!("unexpected oracle line {}", clip(&line));
+        };
+        let text = texts.entry(path.to_owned()).or_insert_with(|| read_text(path));
+        let (actual, outcome) = parse_race_file(kind, text);
+        let counts = parsed_counts.entry(kind.to_owned()).or_default();
+        match outcome {
+            Ok(()) => counts.0 += 1,
+            Err(_) => counts.1 += 1,
+        }
+        if actual != line["parsed"] {
+            mismatches += 1;
+            if mismatches <= 5 {
+                eprintln!(
+                    "{kind} {path} mismatch:\n  typescript: {}\n  rust:       {}",
+                    clip(&line["parsed"]),
+                    clip(&actual)
+                );
+            }
+        }
+        corpus.entry(kind.to_owned()).or_default().push(path.to_owned());
+    }
+
+    // The oracle covered exactly the files DirVfs finds.
+    let listed = |prefix: &str| {
+        let mut files = vfs.list(prefix);
+        files.sort();
+        files
+    };
+    let multiplier_files = listed("data/ascii/diffmult/");
+    let rules = normalize_game_path("DATA/ASCII/GAMEPLAY/RULES.DAT");
+    let race_files: Vec<String> = listed("data/ascii/gameplay/")
+        .into_iter()
+        .filter(|file| *file != rules)
+        .collect();
+    let expected: BTreeMap<String, Vec<String>> = [
+        ("gameData", vec![normalize_game_path("DATA/ASCII/GAMEDATA.DAT")]),
+        ("seconds", multiplier_files.clone()),
+        ("skills", multiplier_files.clone()),
+        ("timeAttack", multiplier_files),
+        ("rules", vec![rules]),
+        ("race", race_files.clone()),
+        ("quickRace", race_files),
+        ("competitions", vec![normalize_game_path("DATA/ASCII/COMP.DAT")]),
+        ("world", vec![normalize_game_path("DATA/ASCII/WORLD.DAT")]),
+        ("rewards", listed("data/ascii/reward/")),
+        ("unlocks", listed("data/ascii/unlock/")),
+    ]
+    .into_iter()
+    .map(|(kind, files)| (kind.to_owned(), files))
+    .collect();
+    assert_eq!(corpus, expected, "the oracle and DirVfs list different files");
+
+    let mut fuzz_mismatches = 0;
+    let mut outcomes: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    for line in &fuzz_lines {
+        let (kind, path) = (line["kind"].as_str().unwrap(), line["path"].as_str().unwrap());
+        let base: Vec<&str> = texts[path].split('\n').collect();
+        let mut lines = Vec::new();
+        for segment in line["segments"].as_array().unwrap() {
+            match segment {
+                Value::String(line) => lines.push(line.as_str()),
+                range => {
+                    let (start, end) = (range[0].as_u64().unwrap() as usize, range[1].as_u64().unwrap() as usize);
+                    lines.extend_from_slice(&base[start..end]);
+                }
+            }
+        }
+        let (parsed, outcome) = parse_race_file(kind, &lines.join("\n"));
+        let counts = outcomes.entry(kind.to_owned()).or_default();
+        match outcome {
+            Ok(()) => counts.0 += 1,
+            Err(_) => counts.1 += 1,
+        }
+        if digest16(&parsed) != line["digest"] {
+            fuzz_mismatches += 1;
+            if fuzz_mismatches <= 5 {
+                eprintln!(
+                    "fuzz case {} ({kind} {path}) mismatch: rust {}",
+                    line["fuzz"],
+                    clip(&parsed)
+                );
+            }
+        }
+    }
+
+    let files: usize = corpus.values().map(Vec::len).sum();
+    println!(
+        "compared {files} race and career files (parsed, failed by parser {parsed_counts:?}): {mismatches} \
+         mismatches; {} fuzz cases (parsed, failed by parser {outcomes:?}): {fuzz_mismatches} mismatches",
+        fuzz_lines.len(),
+    );
+    assert_eq!((mismatches, fuzz_mismatches), (0, 0));
+    assert_eq!(
+        (
+            corpus["seconds"].len(),
+            corpus["race"].len(),
+            corpus["rewards"].len(),
+            fuzz_lines.len()
+        ),
+        (MULTIPLIER_FILES, RACE_FILES, REWARD_FILES, RACE_FUZZ_CASES)
+    );
+    for (kind, (ok, failed)) in &outcomes {
+        assert!(
+            *ok > 0 && *failed > 0,
+            "the fuzz needs both parses and errors for {kind}: {ok} parsed, {failed} failed"
+        );
+    }
+    assert_eq!(outcomes.len(), 11, "the fuzz must cover every parser");
+    // Every file parses with its own parser; each multiplier kind rejects the other two files.
+    let failed: BTreeMap<&str, usize> = parsed_counts
+        .iter()
+        .map(|(kind, counts)| (kind.as_str(), counts.1))
+        .filter(|(_, failed)| *failed > 0)
+        .collect();
+    assert_eq!(
+        failed,
+        BTreeMap::from([("seconds", 2), ("skills", 2), ("timeAttack", 2)])
+    );
+}
+
+/// The `SOUND/<region>/<track>/` directories, each with a `STATIC.DAT` and a `REVERB.DAT`.
+const SOUND_TRACKS: usize = 46;
+/// The `ANIMATED.DAT` files and `SOUND/JAPAN/JAPBR/ANIM.DAT`.
+const ANIMATED_FILES: usize = 47;
+/// The `BONUS/` files.
+const BONUS_FILES: usize = 125;
+/// The `CONES/` files.
+const CONE_FILES: usize = 82;
+/// `TIME/TIME.DAT` and the `TUNING/` tables.
+const GROUP_VALUE_FILES: usize = 12;
+/// The `VIBRATE/` files.
+const VIBRATION_FILES: usize = 3;
+/// The sound oracle's generated files.
+const SOUND_FUZZ_CASES: usize = 3600;
+
+/// Parses a sound or track-extras file with the oracle's parser `kind` and describes the result.
+fn parse_sound_file(kind: &str, text: &str) -> (Value, Result<(), String>) {
+    fn entries<T>(db: &Database<T>, describe: fn(&T) -> Value) -> Value {
+        db.iter().map(|(key, record)| json!([key, describe(record)])).collect()
+    }
+    match kind {
+        "engineSound" => describe_result(parse_engine_sound_database(text), |db| {
+            entries(&db, |r| {
+                let samples: Vec<Value> = r
+                    .samples
+                    .iter()
+                    .map(|s| {
+                        json!([
+                            s.sample_type,
+                            f64_bits(s.start_rpm),
+                            f64_bits(s.rpm_to_hz),
+                            f64_bits(s.max_volume),
+                            s.edit_points.as_ref().map(|points| bits(points))
+                        ])
+                    })
+                    .collect();
+                let crossfades: Vec<Value> = r
+                    .crossfades
+                    .iter()
+                    .map(|c| json!([c.crossfade_type, bits(&c.values)]))
+                    .collect();
+                json!([r.id, r.bank, f64_bits(r.pitch_modifier), samples, crossfades])
+            })
+        }),
+        "volumes" => describe_result(parse_volume_database(text), |db| {
+            entries(&db, |m| {
+                let levels: Vec<Value> = m.levels.iter().map(|(t, level)| json!([t, f64_bits(*level)])).collect();
+                json!([m.id, levels])
+            })
+        }),
+        "soundTracks" => describe_result(parse_sound_tracks(text), |tracks| json!(tracks)),
+        "static" => describe_result(parse_static_sounds(text), |sounds| {
+            sounds
+                .iter()
+                .map(|s| {
+                    json!([
+                        s.sample_id,
+                        f64_bits(s.sample_index),
+                        bits(&s.position),
+                        bits(&s.parameters),
+                        f64_bits(s.flag),
+                        f64_bits(s.value),
+                        s.extra.map(f64_bits)
+                    ])
+                })
+                .collect()
+        }),
+        "animated" => describe_result(parse_animated_sounds(text), |sounds| {
+            sounds
+                .iter()
+                .map(|s| json!([s.animation_type, s.sample_id, bits(&s.parameters)]))
+                .collect()
+        }),
+        "reverb" => describe_result(parse_reverb_sounds(text), |sounds| {
+            sounds.iter().map(|values| bits(values)).collect()
+        }),
+        "speech" => describe_result(parse_speech_database(text), |db| {
+            entries(&db, |g| json!([g.id, g.samples]))
+        }),
+        "particles" => describe_result(parse_track_particles(text), |particles| {
+            particles.iter().map(describe_fields).collect()
+        }),
+        "bonuses" => describe_result(parse_track_bonuses(text), |bonuses| {
+            bonuses.iter().map(describe_fields).collect()
+        }),
+        "cones" => describe_result(parse_track_cones(text), |cones| {
+            cones
+                .iter()
+                .map(|cone| match cone {
+                    TrackCone::Cone { interpolant, position } => {
+                        json!(["cone", f64_bits(*interpolant), bits(position)])
+                    }
+                    TrackCone::Trigger { trigger_type, position } => json!(["trigger", trigger_type, bits(position)]),
+                })
+                .collect()
+        }),
+        "groupValues" => describe_result(parse_track_group_values(text), |db| {
+            entries(&db, |t| {
+                let groups: Vec<Value> = t
+                    .car_groups
+                    .iter()
+                    .map(|(group, values)| json!([group, bits(values)]))
+                    .collect();
+                json!([t.id, groups])
+            })
+        }),
+        "vibration" => describe_result(parse_vibration_patterns(text), |db| {
+            entries(&db, |p| {
+                let steps: Vec<Value> = p
+                    .steps
+                    .iter()
+                    .map(|step| json!([f64_bits(step.index), bits(&step.parameters)]))
+                    .collect();
+                json!([p.id, steps])
+            })
+        }),
+        other => panic!("unknown sound oracle kind {other}"),
+    }
+}
+
+#[test]
+fn reads_every_sound_and_track_extras_database_like_the_typescript_engine() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let game = root.join("game");
+    let oracle = std::env::var_os("FR3_TS_SOUND_ORACLE").filter(|path| Path::new(path).is_file());
+    let (Some(oracle), true) = (oracle, game.is_dir()) else {
+        let reason = "needs game/ and FR3_TS_SOUND_ORACLE pointing at engine/scripts/rust-oracle-sound.ts output";
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "sound database corpus test cannot run in CI: it {reason}"
+        );
+        eprintln!("skipping the sound database corpus test: it {reason}");
+        return;
+    };
+
+    // Read as TypeScript's vfs.readText reads them.
+    let vfs = DirVfs::open(&game).unwrap();
+    let read_text = |path: &str| decode_database_text(&vfs.read_unpacked(path).unwrap());
+
+    let lines = std::io::BufReader::new(std::fs::File::open(oracle).unwrap())
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(&line.unwrap()).unwrap());
+    let mut mismatches = 0;
+    let mut texts: HashMap<String, String> = HashMap::new();
+    let mut corpus: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    // Per kind: files that parsed and files that failed.
+    let mut parsed_counts: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    let mut fuzz_lines = Vec::new();
+    for line in lines {
+        if line.get("fuzz").is_some() {
+            fuzz_lines.push(line);
+            continue;
+        }
+        let (Some(kind), Some(path)) = (line["kind"].as_str(), line["path"].as_str()) else {
+            panic!("unexpected oracle line {}", clip(&line));
+        };
+        let text = texts.entry(path.to_owned()).or_insert_with(|| read_text(path));
+        let (actual, outcome) = parse_sound_file(kind, text);
+        let counts = parsed_counts.entry(kind.to_owned()).or_default();
+        match outcome {
+            Ok(()) => counts.0 += 1,
+            Err(_) => counts.1 += 1,
+        }
+        if actual != line["parsed"] {
+            mismatches += 1;
+            if mismatches <= 5 {
+                eprintln!(
+                    "{kind} {path} mismatch:\n  typescript: {}\n  rust:       {}",
+                    clip(&line["parsed"]),
+                    clip(&actual)
+                );
+            }
+        }
+        corpus.entry(kind.to_owned()).or_default().push(path.to_owned());
+    }
+
+    // The oracle covered exactly the files DirVfs finds.
+    let listed = |prefix: &str| {
+        let mut files = vfs.list(prefix);
+        files.sort();
+        files
+    };
+    let sound = listed("data/ascii/sound/");
+    let named = |names: &[&str]| -> Vec<String> {
+        let mut files: Vec<String> = sound
+            .iter()
+            .filter(|file| names.iter().any(|name| file.ends_with(&format!("/{name}"))))
+            .cloned()
+            .collect();
+        files.sort();
+        files
+    };
+    let mut group_files = listed("data/ascii/time/");
+    group_files.extend(listed("data/ascii/tuning/"));
+    let expected: BTreeMap<String, Vec<String>> = [
+        ("engineSound", vec![normalize_game_path("DATA/ASCII/ENGSND.DAT")]),
+        ("volumes", vec![normalize_game_path("DATA/ASCII/VOLUMES.DAT")]),
+        (
+            "soundTracks",
+            vec![normalize_game_path("DATA/ASCII/SOUND/SND_TRKS.DAT")],
+        ),
+        ("static", named(&["static.dat"])),
+        ("animated", named(&["animated.dat", "anim.dat"])),
+        ("reverb", named(&["reverb.dat"])),
+        ("speech", vec![normalize_game_path("DATA/ASCII/SPEECH.DAT")]),
+        ("particles", vec![normalize_game_path("DATA/ASCII/TRK_PART.TPE")]),
+        ("bonuses", listed("data/ascii/bonus/")),
+        ("cones", listed("data/ascii/cones/")),
+        ("groupValues", group_files),
+        ("vibration", listed("data/ascii/vibrate/")),
+    ]
+    .into_iter()
+    .map(|(kind, files)| (kind.to_owned(), files))
+    .collect();
+    assert_eq!(corpus, expected, "the oracle and DirVfs list different files");
+    // Every sound file is one of the above.
+    let covered: usize = ["snd_trks.dat", "static.dat", "animated.dat", "anim.dat", "reverb.dat"]
+        .iter()
+        .map(|name| named(&[name]).len())
+        .sum();
+    assert_eq!(covered, sound.len(), "a SOUND/ file no parser reads");
+
+    let mut fuzz_mismatches = 0;
+    let mut outcomes: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    for line in &fuzz_lines {
+        let (kind, path) = (line["kind"].as_str().unwrap(), line["path"].as_str().unwrap());
+        let base: Vec<&str> = texts[path].split('\n').collect();
+        let mut lines = Vec::new();
+        for segment in line["segments"].as_array().unwrap() {
+            match segment {
+                Value::String(line) => lines.push(line.as_str()),
+                range => {
+                    let (start, end) = (range[0].as_u64().unwrap() as usize, range[1].as_u64().unwrap() as usize);
+                    lines.extend_from_slice(&base[start..end]);
+                }
+            }
+        }
+        let (parsed, outcome) = parse_sound_file(kind, &lines.join("\n"));
+        let counts = outcomes.entry(kind.to_owned()).or_default();
+        match outcome {
+            Ok(()) => counts.0 += 1,
+            Err(_) => counts.1 += 1,
+        }
+        if digest16(&parsed) != line["digest"] {
+            fuzz_mismatches += 1;
+            if fuzz_mismatches <= 5 {
+                eprintln!(
+                    "fuzz case {} ({kind} {path}) mismatch: rust {}",
+                    line["fuzz"],
+                    clip(&parsed)
+                );
+            }
+        }
+    }
+
+    let files: usize = corpus.values().map(Vec::len).sum();
+    println!(
+        "compared {files} sound and track-extras files (parsed, failed by parser {parsed_counts:?}): {mismatches} \
+         mismatches; {} fuzz cases (parsed, failed by parser {outcomes:?}): {fuzz_mismatches} mismatches",
+        fuzz_lines.len(),
+    );
+    assert_eq!((mismatches, fuzz_mismatches), (0, 0));
+    assert_eq!(
+        (
+            corpus["static"].len(),
+            corpus["animated"].len(),
+            corpus["reverb"].len(),
+            corpus["bonuses"].len(),
+            corpus["cones"].len(),
+            corpus["groupValues"].len(),
+            corpus["vibration"].len(),
+            fuzz_lines.len()
+        ),
+        (
+            SOUND_TRACKS,
+            ANIMATED_FILES,
+            SOUND_TRACKS,
+            BONUS_FILES,
+            CONE_FILES,
+            GROUP_VALUE_FILES,
+            VIBRATION_FILES,
+            SOUND_FUZZ_CASES
+        )
+    );
+    for (kind, (ok, failed)) in &outcomes {
+        assert!(
+            *ok > 0 && *failed > 0,
+            "the fuzz needs both parses and errors for {kind}: {ok} parsed, {failed} failed"
+        );
+    }
+    assert_eq!(outcomes.len(), 12, "the fuzz must cover every parser");
+    // Every file parses but `TUNING/DRTIME.DAT`, which repeats its `ENGAR` track.
+    let failed: BTreeMap<&str, usize> = parsed_counts
+        .iter()
+        .map(|(kind, counts)| (kind.as_str(), counts.1))
+        .filter(|(_, failed)| *failed > 0)
+        .collect();
+    assert_eq!(failed, BTreeMap::from([("groupValues", 1)]));
 }

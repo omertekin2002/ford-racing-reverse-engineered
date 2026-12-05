@@ -54,7 +54,7 @@ export interface AiDriverOptions {
   readonly maxSpeed?: number;
   /** Stable position within the pack, in [-1, 1]. */
   readonly packSlot?: number;
-  readonly mode?: "RACING" | "RACING_BOOST" | "ELIMINATION";
+  readonly mode?: "RACING" | "RACING_BOOST" | "ELIMINATION" | "RACELINE";
   readonly halfWidth?: number;
   readonly halfLength?: number;
   /**
@@ -67,6 +67,11 @@ export interface AiDriverOptions {
    * with the grip a car has left over a crest; without it every point counts as flat.
    */
   readonly lineHeights?: readonly number[];
+  /**
+   * The car's own `VehiclePhysics` power multiplier (RACELINE's AI boost, `aiPowerMultiplier`). Above 1 the AI damps the
+   * rate at which a slide grows or unwinds (`boostedSlipDamping`); at 1 (the default) it drives exactly as without it.
+   */
+  readonly powerMultiplier?: number;
 }
 
 /** Forward track progress (m/s) above which a slow AI car counts as advancing rather than stalled. */
@@ -128,6 +133,18 @@ const slideLiftStart = 0.1;
 const slideLiftRange = 0.2;
 /** Speed (m/s) along the nose below which slip is not measured: at walking pace the direction of travel is noise. */
 const slideMinSpeed = 3;
+/**
+ * Issue #197: a car with a power multiplier above 1 (RACELINE's AI) steers `boostedSlipDamping` (full lock per rad/s)
+ * along the rate of change of its slip, on top of the counter-steer. The counter-steer is proportional to the slip
+ * alone, so it holds full lock while a slide unwinds and swings the car into a slide the other way, or catches a growing
+ * slide late; with the boost's harder acceleration out of every corner the pack spun out 2–4 times as often. The rate
+ * is low-passed at `slipRateResponse` (1/s) and the damping fades in between `slipDampingFrom` and `slipDampingFull`
+ * (rad of slip), so it does nothing while the car tracks its line.
+ */
+const boostedSlipDamping = 0.8;
+const slipRateResponse = 20;
+const slipDampingFrom = 0.03;
+const slipDampingFull = 0.08;
 
 export function wrapTrackProgress(u: number): number {
   return u - Math.floor(u);
@@ -230,6 +247,9 @@ export class AiDriver {
   private reverseAttempts = 0;
   private lastU?: number;
   private lastLateralOffset?: number;
+  private lastSlip?: number;
+  /** Low-passed rate of change of the slip angle (rad/s). */
+  private slipRate = 0;
   private readonly crests: readonly number[] | undefined;
 
   constructor(private readonly line: RacingLine, private readonly options: AiDriverOptions) {
@@ -243,6 +263,8 @@ export class AiDriver {
     this.previousError = undefined;
     this.lastU = undefined;
     this.lastLateralOffset = undefined;
+    this.lastSlip = undefined;
+    this.slipRate = 0;
   }
 
   update(dt: number, frame: AiDriverFrame): CarControlOutput {
@@ -397,9 +419,14 @@ export class AiDriver {
     // Pursue with the direction of travel, not the nose: a car crabbing a few degrees outward (light over a crest, or
     // understeering) must turn further in than its nose suggests. The counter-steer on top still catches slides.
     const courseError = error - slip;
-    const steerCommand = steerGain * courseError + 0.08 * derivative + slideCounterSteer * slip
+    let steerCommand = steerGain * courseError + 0.08 * derivative + slideCounterSteer * slip
       + this.edgeSteer(car, track, look, laneLimit, elapsed,
         obstacles.some(other => Math.abs(other.distance) < edgeGuardTrafficRange));
+    const slipRate = this.updateSlipRate(slip, elapsed);
+    if ((this.options.powerMultiplier ?? 1) > 1) {
+      steerCommand += boostedSlipDamping * slipRate
+        * clamp((Math.abs(slip) - slipDampingFrom) / (slipDampingFull - slipDampingFrom), 0, 1);
+    }
     this.steer = lerp(this.steer, clamp(steerCommand, -1, 1), -Math.expm1(-10 * elapsed));
 
     const alignedSpeed = targetSpeed * lerp(1, 0.32, clamp(Math.abs(error) / 1.3, 0, 1));
@@ -486,6 +513,14 @@ export class AiDriver {
     const fx = car.forward[0] / length, fz = car.forward[2] / length;
     const along = v[0] * fx + v[2] * fz;
     return along > slideMinSpeed ? Math.atan2(v[0] * fz - v[2] * fx, along) : 0;
+  }
+
+  /** Track how fast the slip angle changes (rad/s), low-passed at `slipRateResponse`, and return it. */
+  private updateSlipRate(slip: number, elapsed: number): number {
+    const raw = this.lastSlip === undefined || !(elapsed > 0) ? 0 : clamp((slip - this.lastSlip) / elapsed, -4, 4);
+    this.lastSlip = slip;
+    this.slipRate = lerp(this.slipRate, raw, -Math.expm1(-slipRateResponse * elapsed));
+    return this.slipRate;
   }
 
   /**

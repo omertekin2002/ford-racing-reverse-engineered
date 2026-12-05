@@ -15,8 +15,11 @@ import {
   resolveEngineLayerRole, resolveGenEngineRole, resolveTrackDifficultyScales, stripDisplayNameMarkers, TickErrorGuard,
   menuDrawItems, RCRES_LAYOUT, trackGroupLabel, updateAiFlippedTimer, type AppMenuScene, type MenuSceneContext,
   type RaceHudSource, aiReferenceGap, drawItemAt, FordRacing3App, LAZY_UI_TEXTURE_RETRIES, playerDrivingInput,
-  TRACK_CYCLE_RECT, buildQuickRaceSetups, MODE_TEXT_KEYS,
+  TRACK_CYCLE_RECT, buildQuickRaceSetups, MODE_TEXT_KEYS, buildMenuCups, cupTextures, CUP_ICON_NODES,
+  FADED_GRAPHIC_ALPHA,
 } from "../src/app.js";
+import { CUP_PROGRESS_KEY } from "../src/game/cupProgress.js";
+import { cupDefinitions } from "../src/game/cupSession.js";
 import { CODE_SET_UI_TEXTURES } from "../src/demoAssets.js";
 import {
   buildHudDrawList, COUNTDOWN_DURATION, COUNTDOWN_RACE_START_TIME, formatResultsRowTimes,
@@ -34,6 +37,7 @@ import {
   buildHudBatch, canvasToUiPoint, computeUiViewport, drawUiDrawItems, UiBatchBuilder,
 } from "../src/render/uiRenderer.js";
 import { measureTextLine } from "../src/formats/fonts.js";
+import { lookupTranslation } from "../src/formats/tlate.js";
 import {
   MENU_SCREEN_SCRIPTS, MenuController, type MenuCar, type MenuState, type MenuTrack, type MenuView,
 } from "../src/ui/menuController.js";
@@ -2073,7 +2077,7 @@ test("CMODE offers ELIMINATION with its icon and strings, and ROPT then fixes 5 
   assert.equal(menu.getView().state, "MODE_SELECT");
   const icons = menu.screen!.getDrawItems().filter(item => /^BUTTON[1-4]$/.test(item.id));
   assert.deepEqual(icons.map(item => [item.id, item.textureRef?.entryName]),
-    [["BUTTON1", "racing"], ["BUTTON2", "boost"], ["BUTTON3", "eliminat"]]);
+    [["BUTTON1", "racing"], ["BUTTON2", "boost"], ["BUTTON3", "eliminat"], ["BUTTON4", "raceline"]]);
   assert.ok(MODE_ICON_TEXTURES.ELIMINATION.endsWith("MODEICON\\ELIMINAT.PSD"));
   assert.ok(assets.getUiTextureSize(MODE_ICON_TEXTURES.ELIMINATION), "the ELIMINAT icon resolves in MODEICON/graphics.pcg");
   press(menu, "right");
@@ -2111,6 +2115,54 @@ test("CMODE offers ELIMINATION with its icon and strings, and ROPT then fixes 5 
   const launch = menu.drainCommands().find(command => command.type === "LaunchRaceRequest");
   assert.ok(launch && launch.type === "LaunchRaceRequest");
   assert.deepEqual([launch.setup.mode, launch.setup.laps, launch.setup.opponents], ["ELIMINATION", 3, 5]);
+});
+
+test("CMODE offers RACELINE on BUTTON4 with its icon and strings, and ROPT then fixes 5 opponents with free laps", demoOptions, async () => {
+  const { assets, ctx, cars, tracks } = await frontEnd();
+  const menu = new MenuController({
+    cars, tracks, trackId: assets.defaultTrackId, languages: assets.languages,
+    createScene: (state, view) => buildMenuScene(state, view, ctx),
+  });
+  press(menu, "anyKey");
+  press(menu, "down");
+  press(menu, "confirm");
+  assert.equal(menu.getView().state, "MODE_SELECT");
+  assert.ok(MODE_ICON_TEXTURES.RACELINE.endsWith("MODEICON\\RACELINE.PSD"));
+  assert.ok(assets.getUiTextureSize(MODE_ICON_TEXTURES.RACELINE), "the RACELINE icon resolves in MODEICON/graphics.pcg");
+  for (let i = 0; i < 3; i++) press(menu, "right");
+  assert.equal(menu.screen!.getFocusedId()?.toUpperCase(), "BUTTON4");
+  const scene = buildMenuScene("MODE_SELECT", menu.getView(), ctx)!;
+  scene.screen.setFocus("BUTTON4");
+  scene.tick!(0, menu.getView());
+  const text = (id: string) => scene.screen.getDrawItems().find(item => item.id === id)?.text;
+  assert.deepEqual(MODE_TEXT_KEYS.RACELINE, { name: "TXT_GAME_MODE_RACING_LINE", description: "TXT_GAME_MODE_RACING_LINE_DES" });
+  assert.equal(text("MODENAME"), "RACING LINE");
+  assert.match(text("MODEDESC") ?? "", /CHARGE YOUR BOOST BY DRIVING ON THE TRACKS RACING LINE/);
+  press(menu, "confirm");
+  assert.equal(menu.getView().raceOptions.mode, "RACELINE");
+  press(menu, "confirm");
+  press(menu, "confirm");
+  press(menu, "confirm");
+  press(menu, "confirm");
+  assert.equal(menu.getView().state, "RACE_OPTIONS");
+  const ropt = menu.screen!;
+  const value = (id: string) => ropt.getDrawItems().find(item => item.id === id)?.text;
+  assert.equal(value("OPPSNUMBER"), "5");
+  // LAPS stays free: focus starts there and right adds a lap. OPPS is skipped.
+  assert.equal(ropt.getFocusedId()?.toUpperCase(), "LAPS");
+  const laps = menu.getView().raceOptions.laps;
+  press(menu, "right");
+  assert.equal(menu.getView().raceOptions.laps, laps + 1);
+  press(menu, "down");
+  assert.notEqual(ropt.getFocusedId()?.toUpperCase(), "OPPS");
+  press(menu, "left");
+  assert.equal(menu.getView().raceOptions.opponents, 5);
+  for (let i = 0; i < 6 && ropt.getFocusedId()?.toUpperCase() !== "RACE"; i++) press(menu, "down");
+  menu.drainCommands();
+  press(menu, "confirm");
+  const launch = menu.drainCommands().find(command => command.type === "LaunchRaceRequest");
+  assert.ok(launch && launch.type === "LaunchRaceRequest");
+  assert.deepEqual([launch.setup.mode, launch.setup.laps, launch.setup.opponents], ["RACELINE", laps + 1, 5]);
 });
 
 test("Quick Race plays QRACE_4 as ELIMINATION on BAYAF and drops QRACE_6 (DUEL) instead of changing its mode", demoOptions, async () => {
@@ -2160,4 +2212,284 @@ test("RCRES marks a knocked-out player ELIMINATED! and eliminated rows ELIMINATE
   const times = scene.screen.getDrawItems().filter(item => item.listRow?.listId === "LISTBOX2").map(item => item.text);
   assert.deepEqual(times.slice(4), ["ELIMINATED", "ELIMINATED"]);
   assert.ok(times.slice(0, 4).every(time => time !== "ELIMINATED"));
+});
+
+// ─── Shuffle Competition cups on the real CMPSL / CMPDS / CMPR / ERND / ENDC scripts ─────────────────────────
+
+test("cup screens: GAMEF entry, CMPSL icons and locks, CMPDS rounds, CMPR standings, ERND buttons, ENDC result",
+  demoOptions, async () => {
+    const { assets, ctx: baseCtx, cars, tracks } = await frontEnd();
+    const cups = buildMenuCups(cupDefinitions(assets.competitions), {
+      carIds: assets.installedCars.map(cfg => cfg.car.id), trackIds: assets.installedTracks.map(t => t.id),
+    });
+    // Cups 1-9 and 11-14 play; COMPETITION10 needs OVERTAKE and DRAFTING.
+    assert.deepEqual(cups.map(cup => cup.playable), [...Array(9).fill(true), false, ...Array(4).fill(true)]);
+    await assets.preloadUiTextures([], cupTextures(cups.map(cup => cup.definition)));
+    const ctx: MenuSceneContext = { ...baseCtx, tracks, resultsMode: () => "RACING_BOOST", resultsPlayerIndex: () => 1 };
+    const scenes: AppMenuScene[] = [];
+    const menu = new MenuController({
+      cars, tracks, cups, trackId: assets.defaultTrackId, languages: assets.languages,
+      createScene: (state, view) => {
+        const built = buildMenuScene(state, view, ctx);
+        if (built) scenes.push(built);
+        return built;
+      },
+    });
+    const current = () => scenes.at(-1)!;
+    const text = (id: string) => current().screen.getDrawItems().find(item => item.id === id)?.text ?? null;
+    const item = (id: string) => current().screen.getDrawItems().find(entry => entry.id === id);
+    const paint = () => {
+      settle(current(), menu.getView());
+      const batch = new UiBatchBuilder(1280, 720);
+      drawUiDrawItems(batch, menuDrawItems(current()), {
+        texture: key => assets.getLoadedUiTexture(key), font: slot => assets.fonts[slot],
+        onMissingTexture: key => assert.fail(`${menu.getView().state} lazily requested ${key}`),
+      });
+      assert.ok(batch.build().commands.length > 0);
+    };
+
+    // GAMEF: SHUFFLE COMPETITION below OPTIONS.
+    menu.continueFromStart();
+    paint();
+    assert.equal(text("BUTTON5"), "SHUFFLE COMPETITION");
+    assert.equal(current().actions.BUTTON5, "cup-select");
+    current().screen.setFocus("BUTTON4");
+    assert.equal(current().screen.moveFocus("down"), "BUTTON5");
+    assert.equal(current().screen.moveFocus("down"), "BUTTON1", "the hidden BUTTON6 is skipped");
+
+    // CMPSL: every icon is its CMPICON graphic, the halo sits on the selected cup, 7-14 are faded and LOCKED.
+    assert.ok(menu.activate("cup-select"));
+    paint();
+    assert.equal(current().screen.path, "UI/CMPSL.UI");
+    assert.equal(text("TITLE"), "CHOOSE A COMPETITION");
+    CUP_ICON_NODES.forEach((id, index) => {
+      assert.equal(item(id)?.textureRef?.entryName, cups[index]!.definition.icon!.toLowerCase(), id);
+    });
+    // COMP_ICON_6 sits where the script means it to (its position lines lack ':'), not on top of COMP_ICON_1.
+    const icon6 = item("COMP_ICON_6")!.rect;
+    assert.deepEqual([icon6.x, icon6.y].map(v => Math.round(v * 1e4)), [3141, 5104]);
+    const rects = CUP_ICON_NODES.map(id => item(id)!.rect);
+    // The script's icons touch by a few pixels; no two share a spot.
+    rects.forEach((a, i) => rects.slice(i + 1).forEach(b => assert.ok(
+      Math.abs(a.x - b.x) >= a.width / 2 || Math.abs(a.y - b.y) >= a.height / 2, "no icon hides another")));
+    const centre = (rect: UiRect) => [rect.x + rect.width / 2, rect.y + rect.height / 2].map(v => Math.round(v * 1000));
+    assert.deepEqual(centre(item("COMP_HALO")!.rect), centre(item("COMP_ICON_1")!.rect));
+    assert.equal(text("MAIN_COM_BUTTON"), "QUALIFYING CUP");
+    assert.equal(text("COMP_DESC_TEXT"), "FORDS FAMOUS MOVIE CARS RACE TO BE CENTRE STAGE");
+    const drawnItems = menuDrawItems(current());
+    const alpha = (id: string) => drawnItems.find(entry => entry.id === id)!.color[3];
+    assert.equal(alpha("COMP_ICON_10"), Math.round(alpha("COMP_ICON_1") * FADED_GRAPHIC_ALPHA));
+    assert.equal(alpha("COMP_ICON_7"), alpha("COMP_ICON_1"), "cup 7 is playable now that RACELINE plays");
+    for (let i = 0; i < 6; i++) press(menu, "left");
+    assert.equal(menu.getView().cupIndex, 8, "left wraps from cup 1 to cup 14 and on to cup 9");
+    for (let i = 0; i < 2; i++) press(menu, "left");
+    assert.equal(menu.getView().cupIndex, 6);
+    paint();
+    assert.equal(text("MAIN_COM_BUTTON"), "NEW EDGE");
+    assert.equal(text("COMP_DESC_TEXT"), "RACE FORDS FROM ACROSS THE WORLD");
+    for (let i = 0; i < 3; i++) press(menu, "right");
+    assert.equal(menu.getView().cupIndex, 9);
+    paint();
+    assert.equal(text("MAIN_COM_BUTTON"), "CHALLENGE GAUNTLET");
+    assert.equal(text("COMP_DESC_TEXT"), "LOCKED");
+    assert.deepEqual(menuDrawItems(current()).find(entry => entry.id === "MAIN_COM_BUTTON")!.textColor.slice(0, 3),
+      [155, 155, 155]);
+    assert.deepEqual(centre(item("COMP_HALO")!.rect), centre(item("COMP_ICON_10")!.rect));
+    press(menu, "confirm");
+    assert.equal(menu.getView().state, "CUP_SELECT", "a locked cup cannot be entered");
+    // Clicking cup 2's icon selects it; clicking it again enters it.
+    const icon2 = item("COMP_ICON_2")!.rect;
+    const click = () => menu.update(1 / 60, { driving: noDriving, menu: {
+      ...idle, pointerClicked: true, pointerX: icon2.x + icon2.width / 2, pointerY: icon2.y + icon2.height / 2,
+    } });
+    click();
+    assert.equal(menu.getView().cupIndex, 1);
+    click();
+    assert.equal(menu.getView().state, "CUP_DETAILS");
+
+    // CMPDS: the cup's rounds, difficulty, car and points.
+    paint();
+    assert.equal(current().screen.path, "UI/CMPDS.UI");
+    assert.equal(text("TITLE"), "CHROME CARS");
+    assert.equal(text("ACCEPT"), "ENTER COMPETITION");
+    assert.equal(current().screen.getFocusedId(), "ACCEPT");
+    const list = (id: string) => current().screen.getListItems(id).map(row => row.text);
+    assert.deepEqual(list("COMPETITION_TABLE_COLUMN_TYPE_ROUND_NUMBER_LIST_BOX"), ["1", "2", "3"]);
+    // The fixture names tracks by id; the app uses the TXT_TRACK_SHUFFLE_* name's part after " - ".
+    assert.deepEqual(list("COMPETITION_TABLE_COLUMN_TYPE_ROUND_NAME_LIST_BOX"), [
+      "JAPCF, BOOST", "JAPAF, STANDARD RACE", "ENGCR, ELIMINATION",
+    ]);
+    // The round ACCEPT starts, in full, on the details strip.
+    assert.equal(text("REWARDS_TITLE_TXT"), "NEXT ROUND");
+    assert.equal(text("COMPETITION_DETAIL_TYPE_AVAILABLE_TO_WIN_TEXT"), "JAPCF, BOOST, 3 LAPS");
+    assert.deepEqual(list("COMPETITION_TABLE_COLUMN_TYPE_PLACE_LIST_BOX"), ["NOT RACED", "NOT RACED", "NOT RACED"]);
+    assert.deepEqual(list("COMPETITION_TABLE_COLUMN_TYPE_POINTS_LIST_BOX"), ["-", "-", "-"]);
+    assert.equal(text("TABLE_DIFFICULTY"), "MEDIUM");
+    assert.equal(text("TABLE_FOOTER_TOTAL_POINTS_TEXT"), "TOTAL POINTS  0");
+    assert.equal(text("COMPETITION_DETAIL_TYPE_VEHICLE_TEXT"), "THUNDERBIRD_66");
+    assert.equal(item("TABLE_BODY_GRAPHIC_CENTRE")?.textureRef?.entryName, "cmp_off");
+    for (const hidden of ["VIEW_LEADER_BOARD_TEXT", "VIEW_LEADER_BOARD_ICON"]) {
+      assert.equal(item(hidden), undefined, hidden);
+    }
+
+    // Round 1 -> RCRES -> CMPR.
+    menu.drainCommands();
+    press(menu, "confirm");
+    const launch = menu.drainCommands().find(command => command.type === "LaunchRaceRequest");
+    assert.ok(launch && launch.type === "LaunchRaceRequest" && menu.completeLoad(launch.requestId));
+    assert.deepEqual([launch.setup.carId, launch.setup.trackId, launch.setup.mode], ["THUNDERBIRD_66", "JAPCF", "RACING_BOOST"]);
+    const field = ["RANCH_1975", "THUNDERBIRD_66", "46_CONVERTIBLE_CLASSIC", "49_COUPE_MOVIE_CLASSIC", "FAIRLANE_66",
+      "THUNDERBIRD"];
+    assert.ok(menu.finishRace(field.map(carId => ({
+      carId, carName: carId, totalSeconds: 100, bestLapSeconds: 30, gapSeconds: 0,
+    })), 1));
+    // (`press` skips the scene's filterInput, so RCRES's list-reveal step is not needed here.)
+    press(menu, "confirm");
+    assert.equal(menu.getView().state, "CUP_STANDINGS");
+    paint();
+    assert.equal(current().screen.path, "UI/CMPR.UI");
+    assert.equal(text("TITLE"), "CHROME CARS");
+    assert.equal(text("RESULT_DESC"), "POSITION AFTER ROUND 1");
+    assert.deepEqual(current().screen.getListItems("POSITION_LIST").map(row => row.text), ["1", "2", "3", "4", "5", "6"]);
+    assert.deepEqual(current().screen.getListItems("CAR_NAME_LIST").map(row => row.text), field);
+    assert.deepEqual(current().screen.getListItems("POINTS_LIST").map(row => row.text), ["10", "8", "6", "4", "2", "1"]);
+    assert.deepEqual(current().screen.getListItems("POINTS_LIST")[1]!.colour, [255, 249, 135, 255]);
+    press(menu, "confirm");
+
+    // ERND: NEXT ROUND first; VIEW REPLAY and SAVE GAME are greyed out and skipped.
+    assert.equal(menu.getView().state, "CUP_ROUND_END");
+    paint();
+    assert.equal(current().screen.path, "UI/ERND.UI");
+    assert.equal(current().screen.getFocusedId(), "NEXT_ROUND_BUTTON");
+    assert.equal(current().screen.moveFocus("down"), "MAIN_MENU_BUTTON");
+    assert.equal(current().screen.moveFocus("down"), "RETIRE_COMP_BUTTON");
+    assert.equal(current().screen.moveFocus("down"), "NEXT_ROUND_BUTTON");
+    assert.deepEqual(current().actions, {
+      NEXT_ROUND_BUTTON: "next-round", MAIN_MENU_BUTTON: "cup-main-menu", RETIRE_COMP_BUTTON: "retire-cup",
+    });
+    press(menu, "confirm");
+    assert.equal(menu.getView().state, "CUP_DETAILS");
+    paint();
+    assert.equal(text("ACCEPT"), "NEXT ROUND");
+    assert.deepEqual(current().screen.getListItems("COMPETITION_TABLE_COLUMN_TYPE_PLACE_LIST_BOX").map(row => row.text),
+      ["2ND", "NOT RACED", "NOT RACED"]);
+    assert.equal(text("TABLE_FOOTER_TOTAL_POINTS_TEXT"), "TOTAL POINTS  8");
+    assert.equal(text("COMPETITION_DETAIL_TYPE_AVAILABLE_TO_WIN_TEXT"), "JAPAF, STANDARD RACE, 2 LAPS");
+
+    // Two more rounds won by the player -> ENDC.
+    for (let round = 0; round < 2; round++) {
+      menu.drainCommands();
+      press(menu, "confirm");
+      const next = menu.drainCommands().find(command => command.type === "LaunchRaceRequest");
+      assert.ok(next && next.type === "LaunchRaceRequest" && menu.completeLoad(next.requestId));
+      const order = ["THUNDERBIRD_66", ...field.filter(id => id !== "THUNDERBIRD_66")];
+      menu.finishRace(order.map(carId => ({ carId, carName: carId, totalSeconds: 1, bestLapSeconds: 1, gapSeconds: 0 })), 0);
+      press(menu, "confirm");
+      press(menu, "confirm");
+      if (round === 0) press(menu, "confirm");
+    }
+    assert.equal(menu.getView().state, "CUP_END");
+    paint();
+    assert.equal(current().screen.path, "UI/ENDC.UI");
+    assert.equal(text("COMPETITION_TITLE_TEXT_AREA"), "CHROME CARS");
+    assert.equal(text("COMPETITION_FINAL_RESULT_TITLE_TEXT_AREA"), "FINAL RESULT");
+    assert.equal(text("FINAL_POSITION_TEXT_AREA_MOVING"), "1ST PLACE");
+    assert.equal(item("COMPETITION_CENTRE_GRAPHIC_1")?.textureRef?.pcgPath, "graphics/game/cmpicon/graphics.pcg");
+    assert.equal(item("COMPETITION_CENTRE_GRAPHIC_1")?.textureRef?.entryName, "cmp_off");
+    assert.equal(item("COMPETITION_GRAPHIC_AREA_2"), undefined);
+    press(menu, "confirm");
+    assert.equal(menu.getView().state, "MAIN_MENU");
+  });
+
+test("CMPSL marks the cup saved between rounds with the game's strings, and CMPDS resumes it at NEXT ROUND",
+  demoOptions, async () => {
+    const { assets, ctx: baseCtx, cars, tracks } = await frontEnd();
+    const cups = buildMenuCups(cupDefinitions(assets.competitions), {
+      carIds: assets.installedCars.map(cfg => cfg.car.id), trackIds: assets.installedTracks.map(t => t.id),
+    });
+    await assets.preloadUiTextures([], cupTextures(cups.map(cup => cup.definition)));
+    const ctx: MenuSceneContext = { ...baseCtx, tracks };
+    const records = new Map([[CUP_PROGRESS_KEY, JSON.stringify({ version: 1, cupId: "COMPETITION2", rounds: [
+      ["RANCH_1975", "player", "46_CONVERTIBLE_CLASSIC", "49_COUPE_MOVIE_CLASSIC", "FAIRLANE_66", "THUNDERBIRD"],
+    ] })]]);
+    let scene: AppMenuScene | undefined;
+    const menu = new MenuController({
+      cars, tracks, cups, trackId: assets.defaultTrackId, languages: assets.languages,
+      storage: { getItem: key => records.get(key) ?? null, setItem: (key, value) => { records.set(key, value); } },
+      createScene: (state, view) => (scene = buildMenuScene(state, view, ctx)),
+    });
+    const text = (id: string) => scene!.screen.getDrawItems().find(item => item.id === id)?.text ?? null;
+    menu.continueFromStart();
+    menu.activate("cup-select");
+    settle(scene!, menu.getView(), 60);
+    assert.equal(menu.getView().cupIndex, 1, "CMPSL opens on the saved cup");
+    assert.equal(text("MAIN_COM_BUTTON"), "CHROME CARS");
+    const description = lookupTranslation(assets.translation, "TXT_COMPETITION_DES_2")!;
+    assert.equal(text("COMP_DESC_TEXT"), `NEXT ROUND: ROUND 2|${description}`);
+    // Every piece of the marker is a TLATE string.
+    assert.equal(lookupTranslation(assets.translation, "TXT_COMPETITION_DETAILS_NEXT_ROUND"), "NEXT ROUND");
+    assert.equal(lookupTranslation(assets.translation, "TXT_COMP_ROUND_INTRO_2"), "ROUND 2");
+    // Other cups keep their plain text.
+    press(menu, "left");
+    settle(scene!, menu.getView(), 60);
+    assert.equal(text("COMP_DESC_TEXT"), lookupTranslation(assets.translation, "TXT_COMPETITION_DES_1"));
+    press(menu, "right");
+    press(menu, "confirm");
+    assert.equal(menu.getView().state, "CUP_DETAILS");
+    settle(scene!, menu.getView(), 60);
+    assert.equal(text("ACCEPT"), "NEXT ROUND");
+    assert.deepEqual(scene!.screen.getListItems("COMPETITION_TABLE_COLUMN_TYPE_PLACE_LIST_BOX").map(row => row.text),
+      ["2ND", "NOT RACED", "NOT RACED"]);
+    assert.deepEqual(scene!.screen.getListItems("COMPETITION_TABLE_COLUMN_TYPE_POINTS_LIST_BOX").map(row => row.text),
+      ["8", "-", "-"]);
+    assert.equal(text("TABLE_FOOTER_TOTAL_POINTS_TEXT"), "TOTAL POINTS  8");
+    assert.equal(text("COMPETITION_DETAIL_TYPE_AVAILABLE_TO_WIN_TEXT"), "JAPAF, STANDARD RACE, 2 LAPS");
+  });
+
+test("CMPDS rows of every playable cup fit their columns with the real track names", demoOptions, async () => {
+  const { assets, ctx: baseCtx, cars, tracks } = await frontEnd();
+  const named = tracks.map(t => ({ ...t,
+    name: lookupTranslation(assets.translation, `TXT_TRACK_SHUFFLE_${t.id.toUpperCase()}`) ?? t.id }));
+  const cups = buildMenuCups(cupDefinitions(assets.competitions), {
+    carIds: assets.installedCars.map(cfg => cfg.car.id), trackIds: assets.installedTracks.map(t => t.id),
+  });
+  await assets.preloadUiTextures([], cupTextures(cups.map(cup => cup.definition)));
+  const ctx: MenuSceneContext = { ...baseCtx, tracks: named };
+  let checked = 0;
+  const trimmed: string[] = [];
+  for (const [index, cup] of cups.entries()) {
+    if (!cup.playable) continue;
+    let scene: AppMenuScene | undefined;
+    const menu = new MenuController({
+      cars, tracks: named, cups, trackId: assets.defaultTrackId, languages: assets.languages,
+      createScene: (state, view) => (scene = buildMenuScene(state, view, ctx)),
+    });
+    menu.continueFromStart();
+    menu.activate("cup-select");
+    for (let i = 0; i < index; i++) menu.activate("next-cup");
+    assert.ok(menu.activate("continue"));
+    settle(scene!, menu.getView(), 60);
+    const rows = scene!.screen.getDrawItems().filter(item => item.listRow);
+    const names = rows.filter(item => item.listRow!.listId.endsWith("ROUND_NAME_LIST_BOX"));
+    const placeRows = rows.filter(item => item.listRow!.listId.endsWith("PLACE_LIST_BOX"));
+    assert.equal(names.length, cup.definition.rounds.length, cup.definition.id);
+    for (const name of names) {
+      assert.equal(name.font, 2);
+      const [, right] = textSpan(assets, name);
+      const place = placeRows.find(row => row.listRow!.index === name.listRow!.index)!;
+      const [placeLeft] = textSpan(assets, place);
+      assert.ok(right < placeLeft, `${cup.definition.id} "${name.text}" ends at ${right}, the place starts at ${placeLeft}`);
+      assert.ok(right <= name.rect.x + name.rect.width + 1e-6, `${name.text} inside its column`);
+      if (name.text!.endsWith("...")) trimmed.push(`${cup.definition.id} ${name.text}`);
+      checked++;
+    }
+  }
+  // Cups 1-6 (3 + 3 + 3 + 4 + 4 + 4) and the RACELINE cups 7-9, 11-14 (5 + 4 + 5 + 6 + 6 + 3 + 6).
+  assert.equal(checked, 56, "every round of every playable cup");
+  // Three reverse-track rows are wider than the name column; they are cut with "..." rather than run under the place.
+  assert.deepEqual(trimmed, [
+    "COMPETITION8 SUMMIT TRAILS (REVERSE), STANDARD R...",
+    "COMPETITION9 LOGGING COMPANY (REVERSE), RACING LI...",
+    "COMPETITION12 THE FISHING TOWN (REVERSE), STANDAR...",
+  ]);
 });
