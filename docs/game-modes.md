@@ -1,8 +1,8 @@
 # Race modes in the WebGL build
 
 `game/DATA/ASCII/GAMEPLAY/RULES.DAT` defines 11 race modes. The TypeScript +
-WebGL2 engine (`engine/`) plays three of them: `RACING`, `RACING_BOOST` and
-`ELIMINATION`. Everything on this page describes how the engine plays them. It
+WebGL2 engine (`engine/`) plays four of them: `RACING`, `RACING_BOOST`,
+`ELIMINATION` and `RACELINE`. Everything on this page describes how the engine plays them. It
 is reimplementation behaviour, not byte-checked evidence of how `fr3.exe`
 plays them.
 
@@ -11,9 +11,10 @@ plays them.
 | `RACING` | `MODEICON\RACING.PSD` | `TXT_GAME_MODE_STANDARD`, `TXT_GAME_MODE_STANDARD_RACE_DES` | 1–6 | 1–9 (ROPT) |
 | `RACING_BOOST` | `MODEICON\BOOST.PSD` | `TXT_GAMEMODE_BOOST`, `TXT_GAMEMODE_BOOST_DES` | 1–6 | 1–9 (ROPT) |
 | `ELIMINATION` | `MODEICON\ELIMINAT.PSD` | `TXT_GAME_MODE_ELIMINATION`, `TXT_GAME_MODE_ELIMINATION_RACE_DES` | 6 | 3 |
+| `RACELINE` | `MODEICON\RACELINE.PSD` | `TXT_GAME_MODE_RACING_LINE`, `TXT_GAME_MODE_RACING_LINE_DES` | 6 | 1–9 (ROPT) |
 
-The other modes (`OVERTAKE`, `DRAFTING`, `RACELINE`, `DUEL` and the locked
-ones) are not implemented yet.
+The other modes (`OVERTAKE`, `DRAFTING`, `DUEL` and the locked ones) are not
+implemented yet.
 
 ## Quick Race
 
@@ -94,13 +95,103 @@ AI traffic, and no boost. `engine/tests/app.test.ts` and
 `engine/tests/menuHud.test.ts` cover CMODE, ROPT, the Quick Race rotation and
 RCRES.
 
+## Racing Line
+
+### The rule and its sources
+
+- `RULES.DAT` `:TYPE RACELINE`: icon `RACELINE`, `:INGAME_TEXT_ENUM
+  TXT_GAME_MODE_RACING_LINE` ("RACING LINE"), `MIN_CARS 6`, `MAX_CARS 6`,
+  `MAX_LAPS 99`, `UNLOCKED 0`.
+- `TXT_GAME_MODE_RACING_LINE_DES`: "USE YOUR BOOST TO KEEP UP WITH THE PACK.
+  CHARGE YOUR BOOST BY DRIVING ON THE TRACKS RACING LINE".
+- `TXT_GAME_MODE_RACING_LINE_PERCENT`: "% OF LAP ON THE LINE".
+- `GAMEDATA.DAT` `:AI_RACELINE_POWER_BOOST`, "AI's power boost on RaceLine
+  mode": 0.15 on EASY, 0.25 on MEDIUM, 0.45 on HARD.
+- No `QRACE_*.DAT` preset uses the mode, so it is not in the Quick Race
+  rotation. Cups 7, 8, 9, 11, 12, 13 and 14 race it.
+
+**A conflicting string.** `TXT_GAME_MODE_RACING_LINE_HELP` describes a
+different game: "BEAT THE TARGET TIME WHILE DRIVING ON THE 'BEST RACING LINE'
+THAT IS MARKED ON THE TRACK - WHEN YOU DRIVE OFF THE LINE IT CHANGES FROM GREEN
+TO RED AND YOU INCUR A TIME PENALTY!" A target time and time penalties do not
+fit a six-car race against a pack, and nothing else in the data gives the mode
+a target time. The engine follows `_DES`, `RULES.DAT` and `GAMEDATA.DAT`, and
+takes only the green and red line from `_HELP`.
+
+### Choices this engine makes
+
+None of these are confirmed against `fr3.exe`; they are the engine's own
+reading of the sources above.
+
+- **Field.** Six cars: the player and five rivals. When it is the CMODE choice,
+  ROPT shows OPPONENTS 5 and that row cannot be selected; LAPS stays free (1–9,
+  ROPT's own limit). A cup round uses the cup's car, its five `:CAR` rivals and
+  its laps.
+- **On the line.** The racing line is the line the AI drives: the track's
+  `TRACK_TOOL_RACING_LINE_POINTS` centre plus each point's authored offset,
+  kept on the road. The car is on it while its lateral distance from that line
+  is at most **2.5 m** (`RACELINE_TOLERANCE`; `racingLineDistance` in
+  `engine/src/game/raceManager.ts`).
+- **Charging.** The player's boost energy fills while they are on the line,
+  moving forward along the lap at **5 m/s** or more and not driving the wrong
+  way. **8 s** on the line fills an empty bar (`RACELINE_CHARGE_SECONDS`).
+  Nothing charges off the line, below that speed, backwards, during a burn, or
+  after the finish. There are no per-lap charges.
+- **Spending.** A full bar is one burn. The boost key starts it, it runs for
+  the same 7 s as a `RACING_BOOST` burn (`BOOST_BURN_SECONDS`), and it empties
+  the bar. A part-full bar cannot be spent.
+- **Boost bar.** The `PANEL/panbst` bar shows the energy on its energy path:
+  the lower row fills while charging, a full bar shows as one stored charge,
+  and a burn shows its elapsed time as in `RACING_BOOST`
+  (`racelineBoostInput` in `engine/src/ui/hudModel.ts`).
+- **Percentage.** Under the bar, the HUD shows the current lap's share of
+  distance driven on the line, in whole percent, followed by
+  `TXT_GAME_MODE_RACING_LINE_PERCENT` ("73% OF LAP ON THE LINE"). It reads in
+  the front end's focus gold while the car is on the line. The share counts
+  forward progress along the lap; a frame that crosses the finish line is split
+  between the lap it closes and the one it opens.
+- **The ribbon.** A 0.45 m wide strip marks the racing line on the road from
+  3 m to 63 m ahead of the player's car: green on the line, red off it (the
+  colours `_HELP` names). The game files have no line texture, so it is a flat
+  colour drawn just above the road. It is drawn only in this mode and only
+  until the player finishes (`racingLineRibbon` in `raceManager.ts`, the ribbon
+  pass in `engine/src/render/sceneRenderer.ts`).
+- **The pack.** Every AI car races with a power multiplier of `1 +
+  AI_RACELINE_POWER_BOOST` for the race's difficulty: 1.15, 1.25 or 1.45
+  (`aiPowerMultiplier`). `CarControlOutput.powerMultiplier` (the AI's
+  catch-up scalar) never reached the physics, so the boost goes through
+  `VehiclePhysics`'s own `powerMultiplier`. It scales the torque the clutch
+  passes to the wheels (engine torque above `CLUTCH_MAX_POWER` never gets
+  there) and a driven tyre's longitudinal grip while it drives the car forward:
+  launches and corner exits are mostly grip-limited, so torque alone gave the
+  AI almost no extra pace (+0.4% distance in the race sweep). With both, the
+  sweep's MEDIUM field (1.25) in `npm run race-sweep -- --mode RACELINE`
+  covers 2.5% more distance in 45 s over 125 tracks (median +3% per track) than
+  the same field in `RACING`, at the cost of more spins (33 against 8) and wrong-way time
+  (80.8 s against 17.8 s). The default sweep and every `RACING`,
+  `RACING_BOOST` and `ELIMINATION` race are unchanged, since the multiplier is
+  exactly 1 there.
+  AI cars never boost and never charge energy. Other modes run every car at 1.
+- **Results.** RCRES and cup points work as they do for `RACING`: the finishing
+  order decides, whatever the line percentage was.
+
+### Checking it
+
+`engine/tests/racelineMode.test.ts` covers charging on and off a synthetic
+line, the tolerance against an offset line, speed, reversing, spending and the
+burn, the percentage across a lap boundary, the AI multipliers from
+`GAMEDATA.DAT`, the physics with and without the multiplier, the HUD and the
+ribbon geometry. `engine/tests/app.test.ts` and `engine/tests/menuHud.test.ts`
+cover CMODE, ROPT and a cup's Racing Line round; `engine/tests/render.test.ts`
+covers the ribbon draw.
+
 ## Cups
 
 The front end's **SHUFFLE COMPETITION** entry runs the cups in
-`game/DATA/ASCII/COMP.DAT`. `COMPETITION1` to `COMPETITION6` can be played;
-`COMPETITION7` to `COMPETITION14` are shown but locked, because each has at
-least one round in a mode the engine does not play yet (`RACELINE`,
-`OVERTAKE` or `DRAFTING`). As with the modes above, everything below the data
+`game/DATA/ASCII/COMP.DAT`. Thirteen of the 14 cups can be played:
+`COMPETITION1` to `COMPETITION9` and `COMPETITION11` to `COMPETITION14`.
+`COMPETITION10` is shown but locked, because it has rounds in modes the engine
+does not play yet (`OVERTAKE` and `DRAFTING`). As with the modes above, everything below the data
 list is this engine's own reading, not byte-checked evidence of how `fr3.exe`
 runs cups.
 
@@ -123,13 +214,14 @@ runs cups.
 ### Choices this engine makes
 
 - **Who drives what.** The player drives `:CAR_TYPE` against the five `:CAR`
-  entries: six cars, which is exactly Elimination's fixed grid. Cups 4, 5 and
+  entries: six cars, which is exactly Elimination's and Racing Line's fixed
+  grid. Cups 4, 5 and
   6 list their `:CAR_TYPE` among the five `:CAR` entries as well, so in those
   cups one AI rival drives the player's model. The field is used as listed:
   no car is swapped out or added (`RaceSetup.fixedField`).
 - **Rounds.** Each round races its own track, lap count and mode with the
   cup's difficulty and car. Catch-up stays on, as in Quick Race. Elimination
-  rounds play exactly as described above.
+  and Racing Line rounds play exactly as described above.
 - **Points.** 10, 8, 6, 4, 2 and 1 points for 1st to 6th (`CUP_POINTS` in
   `engine/src/game/cupSession.ts`). The places are the round's RCRES order. A
   car knocked out of an Elimination round scores from its locked place (5th
@@ -199,8 +291,10 @@ runs cups.
   the leading `:`, so the parser skips it and the icon would sit on top of cup
   1. The engine places it at the coordinates those lines give. CMPDS's table
   rows use font 2, the headers' font; the lists name no font, so they would
-  otherwise use the wide font 0. The place column is right-aligned against the
-  points column. The laurels on CMPDS and ENDC hold the cup's CMPSL icon,
+  otherwise use the wide font 0. A row still wider than the name column is cut
+  at the end with "..." ("THE FISHING TOWN (REVERSE), STANDAR..."), since the
+  game strings have no shorter forms. The place column is right-aligned against
+  the points column. The laurels on CMPDS and ENDC hold the cup's CMPSL icon,
   which is round and transparent. The `CUPS\` pictures are opaque 60×44
   photos and are not shown.
 

@@ -53,8 +53,9 @@ test("COMP.DAT: a cup saved after each round resumes with identical places, poin
   const all = cupDefinitions(parseCompetitions(readFileSync(compPath, "latin1")));
   const menuCups = all.map(cup => ({ definition: cup, playable: isCupPlayable(cup) }));
   const playable = all.filter(cup => isCupPlayable(cup));
-  assert.equal(playable.length, 6);
+  assert.equal(playable.length, 13, "cups 1-9 and 11-14");
   let resumedAfterElimination = 0;
+  let resumedAfterRaceline = 0;
   for (const cup of playable) {
     const live = new CupSession(cup);
     const field = live.entrants.map(entrant => ({ carId: entrant.carId, isPlayer: entrant.isPlayer }));
@@ -71,10 +72,29 @@ test("COMP.DAT: a cup saved after each round resumes with identical places, poin
       assert.deepEqual(snapshot(resumed.session), snapshot(live), `${cup.id} after round ${round + 1}`);
       assert.deepEqual(resumed.session.currentRound, live.currentRound);
       if (cup.rounds[round]!.gameplayId === "ELIMINATION") resumedAfterElimination++;
+      if (cup.rounds[round]!.gameplayId === "RACELINE") resumedAfterRaceline++;
     }
   }
-  // COMPETITION3, 4 and 6 race an Elimination round before their last.
-  assert.equal(resumedAfterElimination, 3);
+  // Elimination rounds before the last: COMPETITION3, 4, 6, 7, 8, 11 (two), 12 and 14. RACELINE rounds before the
+  // last: COMPETITION7 (two), 8, 12 and 14 (two).
+  assert.equal(resumedAfterElimination, 9);
+  assert.equal(resumedAfterRaceline, 6);
+});
+
+test("COMP.DAT: a RACELINE cup's save is dropped if a rollback locks the cup again", realData, () => {
+  const all = cupDefinitions(parseCompetitions(readFileSync(compPath, "latin1")));
+  const cup13 = all.find(cup => cup.id === "COMPETITION13")!;
+  assert.ok(isCupPlayable(cup13));
+  const live = new CupSession(cup13);
+  live.recordRound(live.entrants.map(entrant => ({ carId: entrant.carId, isPlayer: entrant.isPlayer })));
+  const text = json({ version: 1, ...cupProgressOf(live) });
+  const playableNow = all.map(cup => ({ definition: cup, playable: isCupPlayable(cup) }));
+  assert.ok(parseCupProgress(text, playableNow), "resumes while RACELINE plays");
+  // A build without RACELINE reports the cup unplayable: the save must not resume it, and it is removed.
+  const lockedAgain = playableNow.map(cup => cup.definition.id === "COMPETITION13" ? { ...cup, playable: false } : cup);
+  const { storage, records } = memoryStorage({ [CUP_PROGRESS_KEY]: text });
+  assert.equal(loadCupProgress(storage, lockedAgain), undefined);
+  assert.equal(records.has(CUP_PROGRESS_KEY), false);
 });
 
 test("an Elimination round with the player knocked out resumes with the locked places", () => {

@@ -25,24 +25,30 @@ const cup = (patch: Partial<CupDefinition> = {}): CupDefinition => ({
 /** A finishing order as RCRES lists it: car ids, `P` is the player. */
 const order = (...ids: string[]) => ids.map(carId => ({ carId, isPlayer: carId === "P" }));
 
-test("COMP.DAT: cups 1-6 are playable with a 6-car field, 7-14 stay locked by RACELINE/OVERTAKE/DRAFTING", realData, () => {
+test("COMP.DAT: cups 1-9 and 11-14 are playable with a 6-car field, 10 stays locked by OVERTAKE/DRAFTING", realData, () => {
   const cups = realCups();
   assert.deepEqual(cups.map(c => c.id), Array.from({ length: 14 }, (_, i) => `COMPETITION${i + 1}`));
   assert.deepEqual(cups.map(c => c.number), Array.from({ length: 14 }, (_, i) => i + 1));
   const playable = cups.filter(c => isCupPlayable(c)).map(c => c.id);
-  assert.deepEqual(playable, ["COMPETITION1", "COMPETITION2", "COMPETITION3", "COMPETITION4", "COMPETITION5",
-    "COMPETITION6"]);
-  for (const locked of cups.slice(6)) {
-    const missing = unsupportedCupModes(locked);
-    assert.ok(missing.length > 0, locked.id);
-    assert.ok(missing.every(mode => ["RACELINE", "OVERTAKE", "DRAFTING"].includes(mode)), `${locked.id} ${missing}`);
-    assert.throws(() => new CupSession(locked), /unsupported modes/);
+  assert.deepEqual(playable, cups.filter(c => c.number !== 10).map(c => c.id));
+  const locked = cups[9]!;
+  assert.deepEqual(unsupportedCupModes(locked).sort(), ["DRAFTING", "OVERTAKE"]);
+  assert.throws(() => new CupSession(locked), /unsupported modes/);
+  // RACELINE unlocks cups 7-9 and 11-14: each has at least one RACELINE round and no other unplayed mode.
+  const racelineCups = cups.filter(c => c.rounds.some(round => round.gameplayId === "RACELINE")).map(c => c.number);
+  assert.deepEqual(racelineCups, [7, 8, 9, 11, 12, 13, 14]);
+  for (const cup of cups.filter(c => racelineCups.includes(c.number))) {
+    assert.deepEqual(unsupportedCupModes(cup), [], cup.id);
+    assert.ok(new CupSession(cup).currentRound, cup.id);
   }
-  // One CAR_TYPE plus five :CAR entries: exactly ELIMINATION's fixed six-car grid. Cups 4-6 also list the
-  // player's CAR_TYPE among the five, so one rival drives the player's model.
+  // One CAR_TYPE plus five :CAR entries: exactly ELIMINATION's and RACELINE's fixed six-car grid. Cups 4-6 also list
+  // the player's CAR_TYPE among the five, so one rival drives the player's model.
   for (const playableCup of cups.slice(0, 6)) {
     assert.equal(playableCup.opponentCarIds.length, 5, playableCup.id);
     assert.equal(playableCup.opponentCarIds.includes(playableCup.playerCarId), playableCup.number >= 4, playableCup.id);
+  }
+  for (const playableCup of cups.filter(c => racelineCups.includes(c.number))) {
+    assert.equal(playableCup.opponentCarIds.length, 5, playableCup.id);
   }
   const chrome = cups[1]!;
   assert.equal(chrome.titleKey, "TXT_COMPETITION_TITLE_2");
@@ -161,7 +167,12 @@ test("finishing rows map to entrants by the player flag and by car id; strangers
 
 test("a cup without rounds, or with a mode the engine does not play, cannot start", () => {
   assert.throws(() => new CupSession(cup({ rounds: [] })), /no rounds/);
+  const overtake = cup({ rounds: [{ trackId: "ENGAF", laps: 4, gameplayId: "OVERTAKE" }] });
+  assert.deepEqual(unsupportedCupModes(overtake), ["OVERTAKE"]);
+  assert.equal(isCupPlayable(overtake), false);
+  // A RACELINE round plays: its round carries the mode, with the cup's laps.
   const raceline = cup({ rounds: [{ trackId: "ENGAF", laps: 4, gameplayId: "RACELINE" }] });
-  assert.deepEqual(unsupportedCupModes(raceline), ["RACELINE"]);
-  assert.equal(isCupPlayable(raceline), false);
+  assert.deepEqual(unsupportedCupModes(raceline), []);
+  assert.equal(isCupPlayable(raceline), true);
+  assert.deepEqual(new CupSession(raceline).currentRound, { trackId: "ENGAF", laps: 4, gameplayId: "RACELINE", mode: "RACELINE" });
 });

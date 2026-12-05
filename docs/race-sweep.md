@@ -16,12 +16,15 @@ npm --prefix engine run race-sweep -- --tracks ICECR,TMONZA,JUNGC    # only thes
 npm --prefix engine run race-sweep -- --out artifacts/race-sweep/after.json
 npm --prefix engine run race-sweep -- --solo --tracks TMONZA,SUN1R          # all 148 cars, each alone
 npm --prefix engine run race-sweep -- --solo --tracks TMONZA --cars MODEL_T,F150
+npm --prefix engine run race-sweep -- --mode RACELINE                # every car with RACELINE's AI power boost
 ```
 
 `--out` defaults to `artifacts/race-sweep/race-sweep.json` (git-ignored). A
 relative `--out` or `--game` is resolved from the directory npm was run in.
 `--seconds` changes the race length. `--cars A,B,…` replaces the car list in
-either mode. The full sweep takes about 5 minutes on one core; a solo sweep of
+either mode. `--mode` picks the race mode of the traffic sweep: `RACING` (the
+default), `RACING_BOOST` or `RACELINE`, where every car races with
+`AI_RACELINE_POWER_BOOST`. The solo sweep races `RACING` only. The full sweep takes about 5 minutes on one core; a solo sweep of
 all 148 cars takes about 2 minutes per track. Progress goes to stderr, one line per track. A track that fails to
 load or race is reported as `ERR` with the message, and the command then exits
 non-zero.

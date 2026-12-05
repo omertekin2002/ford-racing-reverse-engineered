@@ -11,7 +11,7 @@ import {
   type BinInfo, type MeshPartGeometry, type MeshSlot, type SceneChild, type SceneDatabase, type SceneRoot,
 } from "../src/formats/xbx.js";
 import {
-  compileModelGeometry, CompiledModel, mergeStaticBatches, parseFogConfig, SceneRenderer, type CarInstance,
+  compileModelGeometry, CompiledModel, MAX_RIBBON_VERTICES, mergeStaticBatches, parseFogConfig, SceneRenderer, type CarInstance,
   type CompiledGeometry, type GeometryBatch, type ModelNode, type RenderPass,
 } from "../src/render/sceneRenderer.js";
 import { GlContext } from "../src/render/glContext.js";
@@ -877,6 +877,36 @@ test("car turntable keeps the CAR.PSD background: depth-only clear and no sky pa
   const scissor = overlay.find(call => call.name === "scissor")!.args;
   assert.deepEqual(scissor, [576, 720 - 158 - 274, 678, 274]);
   assert.equal(skyDraws(frame(true)), 1);
+});
+
+test("a RACELINE ribbon draws one flat strip with its own program, built on first use, depth-offset off the road", () => {
+  const { calls, constants, context } = recordingGl();
+  const scene = new SceneRenderer(context);
+  const view = lookAtLH([0, 10, -20], [0, 0, 10], [0, 1, 0]);
+  const projection = perspectiveLH(1.0, 16 / 9, 0.5, 2000);
+  calls.length = 0;
+  scene.renderScene(view, projection, null, []);
+  assert.equal(calls.filter(call => call.name === "createProgram").length, 0, "no ribbon, no extra program");
+  const vertices = new Float32Array(MAX_RIBBON_VERTICES * 3).map((_, i) => i);
+  calls.length = 0;
+  scene.renderScene(view, projection, null, [], undefined, undefined, { vertices, colour: [0.2, 0.9, 0.3, 0.6] });
+  assert.equal(calls.filter(call => call.name === "createProgram").length, 1);
+  const strip = calls.filter(call => call.name === "drawArrays" && call.args[0] === constants.get("TRIANGLE_STRIP"));
+  assert.deepEqual(strip.map(call => call.args.slice(1)), [[0, MAX_RIBBON_VERTICES]]);
+  const points = calls.find(call => call.name === "uniform3fv")!;
+  assert.deepEqual(points.args.slice(2), [0, MAX_RIBBON_VERTICES * 3]);
+  assert.deepEqual(calls.find(call => call.name === "uniform4f")!.args.slice(1), [0.2, 0.9, 0.3, 0.6]);
+  const offset = constants.get("POLYGON_OFFSET_FILL");
+  const toggles = calls.filter(call => (call.name === "enable" || call.name === "disable") && call.args[0] === offset);
+  assert.deepEqual(toggles.map(call => call.name), ["enable", "disable"]);
+  // The second ribbon frame reuses the program; a longer buffer draws at most MAX_RIBBON_VERTICES.
+  calls.length = 0;
+  scene.renderScene(view, projection, null, [], undefined, undefined,
+    { vertices: new Float32Array(MAX_RIBBON_VERTICES * 3 + 30), colour: [1, 0, 0, 1] });
+  assert.equal(calls.filter(call => call.name === "createProgram").length, 0);
+  assert.deepEqual(calls.filter(call => call.name === "drawArrays" && call.args[0] === constants.get("TRIANGLE_STRIP"))
+    .map(call => call.args[2]), [MAX_RIBBON_VERTICES]);
+  scene.dispose();
 });
 
 test("frame stats count the scene's draw calls, triangles, program switches and model uploads", () => {
