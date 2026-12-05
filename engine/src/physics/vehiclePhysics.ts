@@ -132,7 +132,7 @@ export function steeringTarget(
   return Math.sign(input) * command * maximum;
 }
 
-function combinedSlip(rows: TyreRecord["longitudinalSlip"], percent: number, angle: number, lateral: boolean): number {
+export function combinedSlip(rows: TyreRecord["longitudinalSlip"], percent: number, angle: number, lateral: boolean): number {
   if (!rows?.length) return lateral ? clamp(angle / 0.18, 0, 1) : clamp(percent / 15, 0, 1);
   const degrees = angle / degree;
   let upper = -1;
@@ -167,15 +167,15 @@ interface WheelSetup {
   peakLongitudinal: number;
 }
 
-interface TyreCapacity {
+export interface TyreCapacity {
   patch: number;
   capacity: number;
   longCapacity: number;
 }
 
 /** Tyre lateral and longitudinal force capacity at a vertical load, surface friction and camber. */
-function tyreCapacity(
-  wheel: WheelSetup, load: number, friction: number, road: boolean, camber = 0,
+export function tyreCapacity(
+  wheel: Pick<WheelSetup, "tyre" | "mass">, load: number, friction: number, road: boolean, camber = 0,
   out: TyreCapacity = { patch: 0, capacity: 0, longCapacity: 0 },
 ): TyreCapacity {
   const tyre = wheel.tyre;
@@ -412,7 +412,7 @@ const nominalSurfaceDrag = 0.001;
  * Applying the tyre coefficient through that cubic spin law made rally tyres on tarmac cost 20 kN at 180 mph, far
  * more than any engine delivers.
  */
-function wheelRollingResistance(wheel: WheelSetup, load: number, angularSpeed: number, surfaceDrag: number): number {
+export function wheelRollingResistance(wheel: Pick<WheelSetup, "tyre">, load: number, angularSpeed: number, surfaceDrag: number): number {
   const tyre = Math.max(0, wheel.tyre.fields.ROLLING_RESISTANCE ?? 0.001) * load;
   const spin = (angularSpeed / (2 * Math.PI)) ** 3 * (Math.max(0, surfaceDrag) * 0.1 + 0.001);
   return clamp(tyre + spin, 5, 100000);

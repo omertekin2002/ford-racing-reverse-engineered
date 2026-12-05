@@ -1,0 +1,13 @@
+[package]
+name = "fr3-physics"
+version = "0.1.0"
+description = "Vehicle physics for the Ford Racing 3 engine rewrite, starting with the vehicle model's pure functions: mass properties, engine torque, steering target, combined slip, tyre capacity and rolling resistance."
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+fr3-formats = { path = "../fr3-formats" }
+
+[dev-dependencies]
+fr3-vfs = { path = "../fr3-vfs" }
+serde_json = "1"
