@@ -133,7 +133,7 @@ class DispatchTests(unittest.TestCase):
         data = json.loads(report.read_text())
         self.assertEqual((data["result"], data["failure"]["check"]), ("failed", "field_instruction_sites"))
 
-    def test_text_databases_reads_brake_and_body_loaders_from_checkout_root(self):
+    def test_text_databases_reads_brake_body_and_setup_loaders_from_checkout_root(self):
         checkout = Checkout(self)
         (checkout.root / "analysis/tags.json").write_text("[]")
         (checkout.root / "analysis/selected").mkdir()
@@ -141,6 +141,8 @@ class DispatchTests(unittest.TestCase):
         (checkout.root / "analysis/selected/load_brake_database.asm").write_text("00520820 90 nop\n")
         (checkout.root / "analysis/selected/load_body_database.asm").write_text("0051f8d0 90 nop\n")
         (checkout.root / "analysis/selected/derive_body_dimensions.asm").write_text("005206f0 90 nop\n")
+        (checkout.root / "analysis/selected/load_setup_database.asm").write_text("00524130 90 nop\n")
+        (checkout.root / "analysis/selected/copy_setup_record.asm").write_text("00524700 90 nop\n")
         list_exports = {"copy_body_record.asm": 0x00520180, "is_ascii_delimiter.asm": 0x0042d360,
                         "fill_memory.asm": 0x00534690, "fill_memory_body.asm": 0x00537240,
                         "read_enum_value.asm": 0x0042e820, "read_float_value.asm": 0x0042e680,
@@ -157,7 +159,8 @@ class DispatchTests(unittest.TestCase):
                                       "tyre_effective_scalar_records", "sound_info_entries", "car_records",
                                       "car_mapped_references", "brake_records", "brake_mapped_tags",
                                       "body_records", "body_mapped_tags", "body_list_lines",
-                                      "body_aerofoil_words", "body_aerofoil_provenance")}
+                                      "body_aerofoil_words", "body_aerofoil_provenance", "setup_records",
+                                      "setup_mapped_tags", "setup_inheritances")}
         with mock.patch.object(verify_findings, "verify_text_databases", return_value=summary) as verify_mock:
             verify_findings.check_text_databases(verify_findings.Context(checkout.root))
         self.assertEqual(verify_mock.call_args.args[5:8], ([(0x00520820, "nop")], [(0x0051f8d0, "nop")],
@@ -170,6 +173,7 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(exports["aerofoil"]["allocator"], [(0x0040b6e0, "nop")])
         self.assertEqual(exports["aerofoil"]["cross product"], [(0x0042b950, "nop")])
         self.assertEqual(exports["aerofoil"]["next-tag dispatcher"], [(0x0042e530, "nop")])
+        self.assertEqual(verify_mock.call_args.args[9:11], ([(0x00524130, "nop")], [(0x00524700, "nop")]))
 
 
 class UnavailableLevelTests(unittest.TestCase):

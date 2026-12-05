@@ -1487,6 +1487,190 @@ flag. `BODYDATA.DAT`'s header comment says "Leaving DIMENSIONS as 0,0,0 means
 the system will automatically calculate the dimensions based on the collision
 spheres"; it is quoted here as data, not as evidence.
 
+## New finding: setup stores
+
+The demo's `DATA/ASCII/CARS/CARSETUP.DAT` holds 55 `:CAR_TYPE` records. Three
+inherit: `MACH1_SIXTY` from `MACH1_AGENT`, `MUSTANG_68B` from `MUSTANG_68` and
+`THUNDERBIRD_MOVIE` from `THUNDERBIRD_2002`. `parse_setups()` in
+[the parser](../scripts/text_database.py) reads it with the shared rules, with
+these differences:
+
+- `:CAR_TYPE` starts a record. Every other tag but `:INHERIT_TYPE` and `:END`
+  must be one the setup loader dispatches (below), at most once per record. A
+  registered tag that would reach the loader's default branch is refused, not
+  dropped.
+- Values are separated by commas (`0.5, 0.5`), and a line must hold exactly the
+  values its handler reads: one number per float read, and for `MASS` one word
+  and then four numbers. An empty value or two values with no comma between
+  them is refused. Each line keeps its tokens as written beside the parsed
+  values.
+- `:GEARING_ARRAY`'s one integer is the number of rows that follow it, each an
+  integer and a number, as the handler's loop reads them. It must fit the byte
+  the handler stores. A tag, `:END` or the end of the file before the last row
+  is refused, and so is a row past the count. The rows are kept as written,
+  with their lines; nothing interprets them.
+- Any other line that starts with no tag is refused, unless it starts with `/`
+  and none of its words is a registry tag name. Such a line is kept in the
+  record's `untagged`, not interpreted. The demo has one: line 1592,
+  `/ F150 1998`, in `F100_1965`.
+
+`text_database.py` writes `setups.json` beside the other six outputs, with the
+declarations in file order, their lines and the source SHA-256, and an
+`effective_fields` map (below). The other outputs are byte-identical to before.
+
+[The setup loader](../analysis/selected/load_setup_database.asm) at `0x00524130`
+creates its database with a `0x130`-byte payload (`0x00524144`, `call` at
+`0x00524152`), keeps it at `0x0059784c` (`0x00524161`) and opens
+`"cars\carsetup"` (`0x00524175`, data at `0x00582054`). Its tag loop reads the
+next tag (`0x0052418e`–`0x00524195`) and keeps the ID in `ECX` (`0x0052419a`).
+`CAR_TYPE` (`0x4d`, compare `0x0052447e`) allocates a node (`0x00524493`),
+keeps it in `EDI` (`0x005244a0`), links it (`0x005244a2`), moves `EDI` to the
+payload (`0x005244ac`) and reads the name into its first `0x14` bytes
+(`0x005244a7`–`0x005244b3`). It then passes the name to the body lookup
+(`call 0x005202b0` at `0x005244bd`) and keeps the result at `EBP - 0x18`
+(`0x005244c3`); that body match is not mapped here. `EDI` is set nowhere else in
+the loader except its zeroing at `0x0052417a` and its restore at `0x00524671`.
+The closing ID `-0xb` (compare `0x005241b5`) reaches the branch that returns at
+`0x00524677` and writes nothing.
+
+The dispatch is a tree of range compares, as in the brake loader. Three tags
+have no compare of their own: `SUSPENSION_INNER_TIE_SPACING` (`0x106`),
+`SUSPENSION_MIN_EXTENSION` (`0x109`) and `SUSPENSION_OUTER_TIE_SPACING`
+(`0x10c`) are the one ID a `jg` selects after a compare with the ID below them
+and a compare with the ID above them. Each mapped handler calls the float reader
+(`call 0x0042e680`) once per value and stores each value with `fstp` at
+`EDI + offset` before the next read:
+
+| Tag | ID | Compare | Value | Read | Store | Offset |
+|---|---|---|---|---|---|---|
+| `RELAXATION_LENGTH` | `0xd6` | `0x0052419c`, then `jg` `0x005241df` | only | `0x005241e3` | `0x005241e8` | `+0x18` |
+| `BRAKE_PAD_FRICTION` | `0x18` | `0x005241a3`, then `jg` `0x0052435d` | first | `0x00524361` | `0x00524368` | `+0x48` |
+| | | | second | `0x0052436b` | `0x00524370` | `+0x4c` |
+| `BRAKE_DISTRIBUTION` | `0x16` | `0x00524532` | only | `0x0052453d` | `0x00524542` | `+0x50` |
+| `CAR_GROUND_CLEARANCE` | `0x45` | `0x0052437f` | first | `0x00524390` | `0x00524397` | `+0x64` |
+| | | | second | `0x0052439a` | `0x0052439f` | `+0x68` |
+| `ANTI_ROLLBAR_STIFFNESS` | `0xd` | `0x00524514` | first | `0x0052451b` | `0x00524522` | `+0x70` |
+| | | | second | `0x00524525` | `0x0052452a` | `+0x74` |
+| `ANTI_DIVE_STIFFNESS` | `0xc` | `0x005241ac`, then `jg` `0x005244f6` | first | `0x005244fa` | `0x00524501` | `+0x7c` |
+| | | | second | `0x00524504` | `0x00524509` | `+0x80` |
+| `SUSPENSION_MOE` | `0x10a` | `0x005241ed`, then `jg` `0x0052422b` | first | `0x0052422f` | `0x00524236` | `+0x88` |
+| | | | second | `0x0052423c` | `0x00524241` | `+0x8c` |
+| `SUSPENSION_DAMPING` | `0x105` | `0x005241ff` | first | `0x0052420e` | `0x00524215` | `+0x94` |
+| | | | second | `0x0052421b` | `0x00524220` | `+0x98` |
+| `SUSPENSION_MIN_EXTENSION` | `0x109` | none: after `0x005241ed` and `0x00524333`, `jg` `0x00524338` | first | `0x0052467a` | `0x00524681` | `+0xb8` |
+| | | | second | `0x00524687` | `0x0052468c` | `+0xbc` |
+| `SUSPENSION_MAX_EXTENSION` | `0x108` | `0x00524333` | first | `0x00524340` | `0x00524347` | `+0xc4` |
+| | | | second | `0x0052434d` | `0x00524352` | `+0xc8` |
+| `SUSPENSION_UPPER_TIE_LENGTH` | `0x10d` | `0x0052424c`, then `jg` `0x0052429b` | first | `0x0052429f` | `0x005242a6` | `+0xd0` |
+| | | | second | `0x005242ac` | `0x005242b1` | `+0xd4` |
+| `SUSPENSION_LOWER_TIE_LENGTH` | `0x107` | `0x005241f4`, then `jg` `0x00524312` | first | `0x00524316` | `0x0052431d` | `+0xdc` |
+| | | | second | `0x00524323` | `0x00524328` | `+0xe0` |
+| `SUSPENSION_INNER_TIE_SPACING` | `0x106` | none: after `0x005241f4` and `0x005241ff`, `jg` `0x00524206` | first | `0x00524699` | `0x005246a0` | `+0xe8` |
+| | | | second | `0x005246a6` | `0x005246ab` | `+0xec` |
+| `SUSPENSION_OUTER_TIE_SPACING` | `0x10c` | none: after `0x0052424c` and `0x00524253`, `jg` `0x00524258` | first | `0x005246b8` | `0x005246bf` | `+0xf4` |
+| | | | second | `0x005246c5` | `0x005246ca` | `+0xf8` |
+| `WHEEL_SPACING` | `0x168` | `0x005242bc` | first | `0x005242cb` | `0x005242d2` | `+0x100` |
+| | | | second | `0x005242d8` | `0x005242dd` | `+0x104` |
+| `WHEEL_TOE_IN` | `0x169` | `0x005242e8` | first | `0x005242f5` | `0x005242fc` | `+0x10c` |
+| | | | second | `0x00524302` | `0x00524307` | `+0x110` |
+
+Four more tags reach handlers whose values this slice does not map. They are
+listed in `SETUP_DISPATCH_ONLY` with their compare, their reader calls and every
+record write, so that no write goes unaccounted for:
+
+- `GEARING_ARRAY` (`0x8e`, compare `0x00524378`) reads the count with the
+  integer reader (`0x005243ab`) and stores its low byte at `+0x14`
+  (`0x005243b2`). Its loop then reads an integer and a float per row and stores
+  the float at `EDI + ECX*4 + 0x1c`, with `ECX` the integer plus one
+  (`0x005243bf`–`0x005243ce`). The header names `+0x1c`–`+0x43` as ten
+  unlabelled slots; which slot a row uses is not checked here.
+- `MASS` (`0xa8`, compare `0x00524407`) reads one word through the enum reader
+  with the 8-entry table at `0x00593138`, the table the body loader's `MASS`
+  uses, and four floats. It writes `+0x114`, `+0x118`, `+0x11c`, `+0x120`,
+  `+0x124` (zero) and `+0x128`.
+- `AEROFOIL_ANGLES` (`0x4`, compare `0x00524550`) stores its two floats at
+  `+0x58` and `+0x5c`, then calls `0x005142d0` with the body found at
+  `CAR_TYPE` and goes on with x87 arithmetic that is not mapped here.
+- `SUSPENSION_NATURAL_LENGTH` (`0x10b`, compare `0x00524253`) stores its first
+  float at `+0xa0`, then derives `+0xa4`, `+0xac` and `+0xb0` from both values
+  with `fld1` and `fdivrp`.
+
+Every other registry ID reaches the default branch at `0x005241be`, which
+pushes the tag ID (`0x005241cf`) and the message
+`"DB_SETUP: unknown data file tag %d"` (`0x005241d0`, data at `0x00582170`),
+stores nothing and reads the next tag (`0x005241dd`).
+
+`INHERIT_TYPE` (`0x9c`, compare `0x005243d5`) reads a name of up to `0x14`
+bytes into a stack buffer (`0x005243e2`–`0x005243ec`), passes it to
+[the setup lookup](../analysis/selected/find_setup_record.asm) (`call 0x00524ae0`
+at `0x005243f4`), which walks the database at `0x0059784c`, and calls
+[the setup copy](../analysis/selected/copy_setup_record.asm) with the result in
+`EDX` and the record in `EAX` (`0x005243f9`–`0x005243fd`). It does not test the
+lookup's result. The copy keeps the record at `EBP - 0x14` (`0x0052470a`) and
+moves, from the parent to the record, the float at `+0x18`, the byte at
+`+0x14`, the float at `+0x50` and 19 blocks with the F2 `movsd`/`movsb` pair:
+`0x28` bytes from `+0x1c`, seventeen `0xc`-byte blocks from `+0x44` to
+`+0x113` (around the float at `+0x50`), and `0x1c` bytes from `+0x114`. Together that is `+0x14`
+and `+0x18`–`+0x12f`: every stored offset and every dispatch-only write, plus
+18 dwords no tag writes (`SETUP_COPIED_ONLY`, the `copied_only_*` fields in the
+header), and never the name. After its last block the copy reloads the record
+and calls the body lookup `0x005202b0` (`0x005249a7`, `0x005249aa`); what
+follows that call is not mapped here. It restores the registers on each of its
+three exits.
+
+Since the copy writes every stored offset, `effective_setup_fields()` replays
+the loader the way `effective_brake_fields()` does: for each of the three
+inheriting setups, each `SETUP_FIELD_STORES` field is declared, inherited along
+a named path, or zero-filled, with its source line. `MACH1_SIXTY` and
+`THUNDERBIRD_MOVIE` inherit all 16, and `MUSTANG_68B` declares
+`SUSPENSION_MIN_EXTENSION` and `WHEEL_SPACING` after its `:INHERIT_TYPE`. A
+dispatch-only declaration in an inheriting setup, `MASS` in `MACH1_SIXTY` and
+`MUSTANG_68B`, is listed under `unresolved` with no value, because its element
+layout is not mapped yet.
+
+`SETUP_FIELD_STORES`, `SETUP_DISPATCH_ONLY`, `SETUP_RECORD`, `SETUP_DISPATCH`
+and `SETUP_COPY` record all of this, and
+[`field-evidence.json`](../analysis/selected/field-evidence.json) byte-checks
+every cited site (438 instruction sites and the two strings; 2,052 sites in
+all) against `fr3.exe`. `verify_text_databases()` checks on the real demo:
+
+- 55 records, the three inheritances above, 52 `GEARING_ARRAY` blocks, 54
+  `MASS` lines (all `BALLAST`), the one untagged line, a tag set of exactly the
+  16 mapped tags, the four dispatch-only tags and `INHERIT_TYPE`, and no
+  mapped field declared before `:INHERIT_TYPE`.
+- `setup_evidence_problems()`: each compare immediate equals the tag's ID in
+  `analysis/tags.json`, each selecting `jg` names its tag and jumps to its
+  handler, and the three compare-less tags sit between their two compares. Each
+  value's read and `fstp` store are in value order, and every byte-checked
+  `[edi + n]` store in the loader is a mapped one or a dispatch-only write. The
+  allocation, file name, database, next-tag read, `CAR_TYPE` branch, closing
+  ID, default branch, the dispatch-only handlers' reads and writes, the `MASS`
+  table, the `INHERIT_TYPE` path, every copy move and block, and the lookup
+  must have the listed bytes.
+- `setup_dispatch_problems()` follows the compare tree of the committed
+  `load_setup_database.asm` for every registry ID: each mapped ID reaches its
+  handler, calls the float reader exactly at its mapped reads and writes the
+  record exactly at its mapped stores; each dispatch-only ID reaches its
+  handler and makes exactly its listed reader calls and writes; `INHERIT_TYPE`
+  and `CAR_TYPE` write nothing; every other ID reaches the default branch; and
+  every write through `EDI` anywhere in the loader belongs to a mapped or
+  dispatch-only handler.
+- `setup_copy_problems()` checks each move and block of the committed
+  `copy_setup_record.asm`, that `EDX` is never written and the record slot is
+  kept once, and that the bytes it writes are exactly the written bytes plus
+  `SETUP_COPIED_ONLY`, inside the record and past the name.
+- `setup_layout_problems()` checks every mapped offset, dispatch-only write and
+  copied-only dword against `Fr3SetupRecord` in
+  [the C header](../recovered/fr3_database_layouts.h), which must
+  `_Static_assert` each one and be `0x130` bytes.
+
+The field names are analyst labels for "the tag's first or second value". The
+first dword of each `0xc`-byte block is copied but written by no tag. No unit,
+physics or front and rear meaning is claimed for any setup value, and no
+`GEARING_ARRAY` row is interpreted. The car loader's resolution of
+`CAR_SETUP_TYPE` and the dispatch-only element layouts are not part of this
+slice, and no page shows `setups.json` yet.
+
 ## New finding: tyre payload and tables
 
 The loader at `0x00523820` supplies size `0x58` when creating the tyre database.
@@ -1922,8 +2106,8 @@ pages.
 `python3 scripts/record_compare.py`, run after `text_database.py`, writes
 `artifacts/dossier/compare.html` beside the engine and gearbox pages, the
 "Compare records" research page. Its first section compares the 14 demo
-gearboxes, its second the 56 demo engines, its third the 109 demo tyres and
-its fourth the 12 demo brakes. A
+gearboxes, its second the 56 demo engines, its third the 109 demo tyres, its
+fourth the 12 demo brakes and its fifth the 72 demo bodies. A
 jump link at the top leads to each section. The gearbox matrix has one row per
 gearbox, in `GEARDATA.DAT` order, and one column per tag in
 `GEARBOX_FIELD_STORES`, in payload offset order (`+0x14` to `+0x31`), so any
@@ -2068,6 +2252,59 @@ count other than its number of stored offsets, declares a value that is not a
 number, or has a written token that does not parse to the value `brakes.json`
 holds.
 
+The body section is built like the engine and tyre sections, because 50 of the
+72 demo bodies declare `:INHERIT_TYPE`: it shows each body's effective values,
+what the loader ends up storing once each `:INHERIT_TYPE` has copied the
+parent's fields, as `bodies.json` `effective_fields` resolve them (a root's are
+its own declarations); like the body page, it recomputes `effective_fields` and
+`lists` with `text_database.py` and refuses any difference. Its matrix has one
+row per body, in `BODYDATA.DAT` order (`compare-body-<name>`), each inheriting
+row naming its parent and linking its `body-<name>-effective` table on
+`bodies.html`, and one column per payload offset in `BODY_FIELD_STORES` that a
+tag reads a value into, in offset order: `+0x00` `GENERIC_BODY_FLAG`, `+0x1c`
+`OPEN_TOP`, `+0x30` and `+0x34` `BUMPER_HEIGHT`, `+0x3c` `MODEL_CD_FACTOR`,
+`+0x40` `MODEL_DOWNFORCE_FACTOR`, `+0x4c`, `+0x50` and `+0x54` `DIMENSIONS`,
+and `+0x5c` `OBJECT_3D_SHAPE`, ten in all; the constant `+0x58` store gets
+none. Each header gives the tag, the value's position, its offset and width,
+and links its `body-store-<TAG>` row. Each cell shows the effective value as
+written on its source line, read from `BODYDATA.DAT` (whose SHA-256 must match
+`bodies.json`), linked to that declaration's row (`body-<source>-line-<n>`) and
+marked declared or inherited from its source record, with the `INHERIT_TYPE`
+path when it is longer than one step; `BUMPER_HEIGHT`'s comma after its first
+value is a separator and is not shown. A zero-filled cell shows
+`not declared (zero-filled)` and no value; `GENERIC_BODY_FLAG` is zero-filled in
+all 50 inheriting bodies, because the copy never writes it. A `DIMENSIONS`
+declared as `0 0 0` (15 demo roots) shows the value `derive_body_dimensions`
+stores in its place, with its float32 bits, labelled "recomputed by
+`derive_body_dimensions`", beside the declaration as written. Three columns then
+count the `MASS`, `COLLISION_SPHERE` and `AEROFOIL` elements as the loader
+leaves each list (`lists`), each linked to the body's
+`body-<name>-list-<TAG>` element table; the element values, the `+0x44` `MASS`
+total and the derived aerofoil words stay on the body page. Under the matrix
+are the declarations the copy overwrote (in the demo, `POWERSTROKE`'s
+`DIMENSIONS` on line 2120) and any "Possibly overwriting" warnings (none in the
+demo). The body "What differs" table gives, per stored value, the distinct
+effective values grouped by the parsed number (`OBJECT_3D_SHAPE` by the exact
+name), each written form shown, and the bodies that hold each; recomputed
+`DIMENSIONS` values are grouped by their float32 bits and listed apart, as are
+zero-filled cells, and lists of more than ten bodies are collapsed. In the demo
+`GENERIC_BODY_FLAG` is zero-filled in 56 bodies, `OPEN_TOP`, both
+`BUMPER_HEIGHT` values, `MODEL_CD_FACTOR` and `MODEL_DOWNFORCE_FACTOR` in 16,
+`OBJECT_3D_SHAPE` in 17 and `DIMENSIONS` in none, 15 of whose cells per value
+are recomputed. The table also counts how the 50 inheriting bodies get each
+field; when `BODYDATA.DAT` is the demo's by `analysis/demo-file-manifest.json`,
+those counts must equal `BODY_FIELD_COUNTS`. No units, physics, aerodynamic or
+mass meaning is claimed. The script exits non-zero without writing the page
+when `BODYDATA.DAT` does not match `bodies.json`; when `effective_fields` or
+`lists` differ from what `text_database.py` derives; when an inheriting body has
+no `effective_fields` entry or its entry lists `unresolved` tags; when a body
+declares a tag that is neither in `BODY_FIELD_STORES`, a list tag nor
+`INHERIT_TYPE`, or has an untagged line; when a mapped tag is declared with rows
+or with a value count other than the number of values `BODY_FIELD_STORES` reads
+for it, or a number tag with a value that is not a number, or a written token
+does not parse to the value `bodies.json` holds; and when the demo counts
+differ.
+
 The page is not committed because it holds game data;
 [`build_research.py`](#research-directory) builds it with the other research
 pages.
@@ -2119,13 +2356,13 @@ in `read_integer_value.asm`, `read_float_value.asm`, `read_enum_value.asm`,
 `read_ascii_float.asm` and `next_tag.asm`; the other four lie in no committed
 span. The files that hold no routine entry (such as
 `allocate_database_record`, `create_database`, `fill_memory` and the ASCII tag
-reader's `read_ascii_tag`, the car loader, tyre lookup and record link, the brake loader, copy and lookup, the body loader, copy, lookup, `DIMENSIONS` helper and the string copy, the ASCII enum reader and the jump to the name compare, and the allocator and three vector helpers `AEROFOIL` calls) get their own sections. The
+reader's `read_ascii_tag`, the car loader, tyre lookup and record link, the brake loader, copy and lookup, the body loader, copy, lookup, `DIMENSIONS` helper and the string copy, the ASCII enum reader and the jump to the name compare, the allocator and three vector helpers `AEROFOIL` calls, and the setup loader, copy and lookup) get their own sections. The
 engine and gearbox lookups at `0x00522d70` and `0x005234b0` lie inside the copy exports, so their sites are
 listed under `fr3_copy_engine_record` and `fr3_copy_gearbox_record`. Any site in no span, or
-before every routine entry in its file, is listed apart: today the 42 data
+before every routine entry in its file, is listed apart: today the 44 data
 sites (`"kind": "data"`: the character table bytes, strings, the registry entry,
 a jump table, the `MASS` and `AEROFOIL` word tables and the `AEROFOIL` float
-constant). Each of the 1,612 sites is shown exactly once. The page says that every label is
+constant). Each of the 2,052 sites is shown exactly once. The page says that every label is
 analyst-assigned, not an original symbol, and that the pseudocode is Ghidra
 output with unresolved callees and inferred types. The script exits non-zero
 without writing the page when an input is missing or malformed, the routines or
@@ -2211,7 +2448,7 @@ default (`--game` and `--output` change the paths). It parses the five text
 databases with `text_database.py` into a temporary working directory, so no
 parsed JSON is published, and runs the car, tyre, engine and gearbox, brake, body, compare records, PCG and
 routine and open questions generators with their usual checks. The `analysis/` files the pages link
-to, all 50 bounded `.asm` files, `field-evidence.json`, `tags.json`, `pcg-index.json`,
+to, all 53 bounded `.asm` files, `field-evidence.json`, `tags.json`, `pcg-index.json`,
 `unpacked-manifest.json` and the annotated `status.json` and `selected.c`, are copied unchanged
 to `evidence/` under their `analysis/` paths, and the pages link there instead
 of into the repository. It also writes `index.html`, the "Explore findings"
@@ -2307,7 +2544,7 @@ the loader's lookup (byte-checked)* or, when that path's sites are not all in
 named by any car in `CARDATA.DAT`"; in the demo that is the four `DEFAULT_*`
 engines and the three `DEFAULT_*` tyres, while every gearbox and brake is named. The
 Compare records page adds a "Used by cars" column to its gearbox, engine,
-tyre and brake matrices: the number of cars that name each record (front and back apart
+tyre, brake and body matrices: the number of cars that name each record (front and back apart
 for tyres), `0` for none, linked to the record's block. No units, physics or
 menu meaning are claimed, and `CAR_PERFORMANCE` is not shown there. The
 generators take the index as an optional `car_usage` argument; run on their
@@ -2412,7 +2649,7 @@ it does not need Ghidra. The ZIP holds one folder,
   untracked file under those paths refuses the build, so the bundle never holds
   an edit its revision does not.
 - **Text databases:** `text-databases/engines.json`, `gearboxes.json`,
-  `tyres.json`, `cars.json` and `brakes.json`, regenerated from the extracted demo with
+  `tyres.json`, `cars.json`, `brakes.json`, `bodies.json` and `setups.json`, regenerated from the extracted demo with
   `text_database.write_databases()`.
 - **Research:** the research directory unchanged under `research/`, after
   `package_research.read_research()` has checked it as the research packet
@@ -2464,7 +2701,7 @@ holds game data and stays out of Git.
 [Verification results](../analysis/verification.json) cover the exact executable,
 all game files, all tags, all identified compressed resources, every PCG index,
 the selected instruction sites, table dimensions, export counts and C layout
-assertions. All 1,612 sites (1,570 instructions, 42 data) were byte-checked against the pinned
+assertions. All 2,052 sites (2,008 instructions, 44 data) were byte-checked against the pinned
 `fr3.exe` at `field_instruction_sites_verified_utc`, with the comparison
 `verify_findings.py` makes; the other results date from `verified_utc`. Nine parser tests additionally reject malformed synthetic
 resources, and eight helper tests cover virtual-address bounds and file identity checks.

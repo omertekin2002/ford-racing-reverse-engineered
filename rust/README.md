@@ -7,7 +7,7 @@ the TypeScript + WebGL2 engine in `engine/` and is ported from it bottom-up, one
 2. `fr3-formats`: file format parsers (done: `textures.DXT` archives, XBX meshes, the `bininfo.BIN`/`3dobjdb.BIN`
    scene files, `graphics.pcg` UI textures, the SPC sound banks with their MPC/VPC cue indexes, the bitmap fonts with
    their text shaping, the TLATE translation tables, the `.UI` scripts and every text database, see below)
-3. physics and simulation
+3. physics and simulation (started: `fr3-physics`, the vehicle model's pure functions, see below)
 4. rendering
 5. the app and its web build
 
@@ -25,6 +25,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --release --locked
 cargo check -p fr3-vfs --no-default-features --target wasm32-unknown-unknown --locked
 cargo check -p fr3-formats --target wasm32-unknown-unknown --locked
+cargo check -p fr3-physics --target wasm32-unknown-unknown --locked
 ```
 
 ## `fr3-formats`
@@ -187,6 +188,23 @@ a counted list), each track's `STATIC.DAT` (`parse_static_sounds`, 11 or 12 valu
 `VIBRATE/` patterns (`parse_vibration_patterns`, where the next `BEGIN_VIBRATION` closes an unclosed one, as in the
 demo's PS2 `SKID`). With these, every parser `databases.ts` exports has a Rust port.
 
+## `fr3-physics`
+
+`fr3-physics` ports `engine/src/physics/` bottom-up, starting with the vehicle model's pure, stateless functions in
+`vehiclePhysics.ts`, which take `fr3-formats` records and scalars: `compute_mass_properties` (the setup's ballast
+replacing or joining the `BALLAST` point masses, the 1,000 kg box fallback, the centre of mass and the origin inertia
+tensor), `engine_torque_at_rpm` (and `torque_at_rpm`, which takes the samples as a slice, as TypeScript reads
+`torque.length` and `torque[i] ?? 0`), `steering_target`, `combined_slip`, `tyre_capacity` and
+`wheel_rolling_resistance`, with the uniform-table `lookup_pairs` and the `GRAVITY`, `TYRE_GRIP_SCALE`,
+`DEFAULT_OFFROAD_GRIP_RATIO` and `MAX_PHYSICS_STEP` constants. The `js` module has the JavaScript number semantics they
+rely on: `Math.min`/`Math.max` (NaN and signed zeros), `clamp` and `lerp` as in `engine/src/math/mat4.ts`, `Math.sign`
+(-0 stays -0, unlike `f64::signum`), array reads at a number index (`undefined` behaving as NaN in arithmetic) and
+`**`. V8 13.6 (Node 24) computes `**` as glibc's `pow` does, which `f64::powf` calls on Linux; `powi`, binary
+exponentiation and the fdlibm-derived `libm` crate each round differently, and so does V8 12.4 (Node 22). Elsewhere,
+including `wasm32-unknown-unknown`, `powf` may differ in the last bit, so a web build that must match the TypeScript
+engine needs a port of glibc's `pow`. Every function returns the same `f64` as TypeScript, bit for bit, except where
+TypeScript throws (a table lookup at a NaN position, from a NaN speed, steering input or load): there it returns NaN.
+
 ## Corpus tests
 
 Each crate's corpus test compares what it reads from `game/` with what the TypeScript engine reads: `fr3-vfs`'s
@@ -223,8 +241,13 @@ every value and error message, plus 3,300 generated race and career files by dig
 `VOLUMES.DAT`, `SND_TRKS.DAT`, the 46 `STATIC.DAT` and `REVERB.DAT` files, the 47 `ANIMATED.DAT`/`ANIM.DAT` files,
 `SPEECH.DAT`, `TRK_PART.TPE`, the 125 bonus files, the 82 cone files, the 12 `TIME/` and `TUNING/` tables (TypeScript
 rejects `TUNING/DRTIME.DAT`'s repeated `ENGAR`, and so must Rust) and the 3 vibration files, comparing every value and
-error message, plus 3,600 generated sound and track-extras files by digest. They need oracles written by the
-TypeScript engine, and skip themselves without them (outside CI):
+error message, plus 3,600 generated sound and track-extras files by digest. `fr3-physics`'s oracle test computes,
+for all 148 cars (read from `game/` through `fr3-formats`), the mass properties, the engine torque over a grid of rpms
+and boundary values, and the steering target, combined slip (both tyres, both tables), tyre capacity and rolling
+resistance over fixed input grids, plus 2,000 fuzzed records (empty, one-row, short and ragged tables, missing fields)
+with edge-case inputs (`-0`, NaN, infinities, huge and tiny values), and compares all 1.2 million values with
+TypeScript's bit for bit (any NaN matching any NaN). They need oracles written by the TypeScript engine, the physics
+one with Node 24, and skip themselves without them (outside CI):
 
 ```sh
 npm --prefix engine ci
@@ -241,13 +264,14 @@ npx --prefix engine tsx engine/scripts/rust-oracle-db.ts > /tmp/rust-oracle-db.j
 npx --prefix engine tsx engine/scripts/rust-oracle-tracks.ts > /tmp/rust-oracle-tracks.jsonl
 npx --prefix engine tsx engine/scripts/rust-oracle-race.ts > /tmp/rust-oracle-race.jsonl
 npx --prefix engine tsx engine/scripts/rust-oracle-sound.ts > /tmp/rust-oracle-sound.jsonl
+npx --prefix engine tsx engine/scripts/rust-oracle-physics.ts > /tmp/rust-oracle-physics.jsonl  # Node 24 or later
 cd rust && FR3_TS_ORACLE=/tmp/rust-oracle.jsonl FR3_TS_DXT_ORACLE=/tmp/rust-oracle-dxt.jsonl \
   FR3_TS_XBX_ORACLE=/tmp/rust-oracle-xbx.jsonl FR3_TS_SCENE_ORACLE=/tmp/rust-oracle-scene.jsonl \
   FR3_TS_PCG_ORACLE=/tmp/rust-oracle-pcg.jsonl FR3_TS_SPC_ORACLE=/tmp/rust-oracle-spc.jsonl \
   FR3_TS_FONTS_ORACLE=/tmp/rust-oracle-fonts.jsonl FR3_TS_TEXT_ORACLE=/tmp/rust-oracle-text.jsonl \
   FR3_TS_UI_ORACLE=/tmp/rust-oracle-ui.jsonl FR3_TS_DB_ORACLE=/tmp/rust-oracle-db.jsonl \
   FR3_TS_TRACKS_ORACLE=/tmp/rust-oracle-tracks.jsonl FR3_TS_RACE_ORACLE=/tmp/rust-oracle-race.jsonl \
-  FR3_TS_SOUND_ORACLE=/tmp/rust-oracle-sound.jsonl \
+  FR3_TS_SOUND_ORACLE=/tmp/rust-oracle-sound.jsonl FR3_TS_PHYSICS_ORACLE=/tmp/rust-oracle-physics.jsonl \
   cargo test --workspace --release --locked -- --nocapture
 ```
 

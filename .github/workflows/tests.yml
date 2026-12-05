@@ -91,6 +91,16 @@ jobs:
       - name: Check the generated Unicode tables match Node's
         working-directory: .
         run: npx --prefix engine tsx engine/scripts/gen-rust-text-tables.ts --check
+      # V8 12.4 (Node 22) rounds `**` differently from V8 13.6 (Node 24) and glibc's pow, which fr3-physics reproduces,
+      # so the physics oracle is written with Node 24, after the steps above have run on Node 22.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Write the TypeScript physics oracle
+        working-directory: .
+        run: |
+          npx --prefix engine tsx engine/scripts/rust-oracle-physics.ts > "$RUNNER_TEMP/rust-oracle-physics.jsonl"
+          echo "FR3_TS_PHYSICS_ORACLE=$RUNNER_TEMP/rust-oracle-physics.jsonl" >> "$GITHUB_ENV"
       - name: Format
         run: cargo fmt --check
       - name: Clippy
@@ -101,3 +111,4 @@ jobs:
         run: |
           cargo check -p fr3-vfs --no-default-features --target wasm32-unknown-unknown --locked
           cargo check -p fr3-formats --target wasm32-unknown-unknown --locked
+          cargo check -p fr3-physics --target wasm32-unknown-unknown --locked

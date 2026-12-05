@@ -1,4 +1,4 @@
-"""Strictly parse the engine, gearbox, tyre, car, brake and body text databases into JSON.
+"""Strictly parse the engine, gearbox, tyre, car, brake, body and setup text databases into JSON.
 
 Grammar accepted by parse():
   * Input is ASCII text up to MAX_TEXT_BYTES, with CRLF or LF line endings.
@@ -140,6 +140,19 @@ tree of the committed load_brake_database.asm for every registry ID, brake_layou
 and unmapped_brake_tags() compares the map with BRAKE_TAGS. effective_brake_fields() resolves inheriting brakes the
 way effective_scalars() does for tyres; no demo brake declares INHERIT_TYPE, so brakes.json's `effective_fields` is
 empty. No units or meaning are claimed for any brake value.
+
+parse_setups() reads CARSETUP.DAT: :CAR_TYPE records, comma-separated values kept as written, each tag one the setup
+loader at 0x00524130 dispatches with exactly as many values as its handler reads, and :GEARING_ARRAY's count followed
+by exactly that many rows. SETUP_FIELD_STORES maps the 16 tags the loader stores directly to their selection (a
+compare, or for three tags the two compares around their ID) and per offset the float reader call and the fstp;
+SETUP_DISPATCH_ONLY gives GEARING_ARRAY, MASS, AEROFOIL_ANGLES and SUSPENSION_NATURAL_LENGTH their compare, handler,
+reader counts and record writes, leaving their values unmapped. SETUP_RECORD, SETUP_DISPATCH and SETUP_COPY hold the
+0x130-byte record, the default and closing branches and the INHERIT_TYPE path and copy at 0x00524700, which moves
++0x14 and +0x18..+0x12f. setup_evidence_problems(), setup_dispatch_problems(), setup_copy_problems() and
+setup_layout_problems() check them against field-evidence.json, the committed load_setup_database.asm and
+copy_setup_record.asm, and Fr3SetupRecord. effective_setup_fields() resolves the inheriting setups' stored fields as
+effective_brake_fields() does; dispatch-only declarations stay `unresolved`. No units, physics or front/rear meaning
+are claimed for any setup value, and nothing interprets GEARING_ARRAY's rows.
 """
 import argparse
 from collections import Counter
@@ -163,7 +176,8 @@ NAME = re.compile(r"[A-Za-z0-9_]+\Z")
 CONTROL = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")
 DATABASES = {"engines": "DATA/ASCII/CARS/ENGDATA.DAT", "gearboxes": "DATA/ASCII/CARS/GEARDATA.DAT",
              "tyres": "DATA/ASCII/CARS/TYREDATA.DAT", "cars": "DATA/ASCII/CARS/CARDATA.DAT",
-             "brakes": "DATA/ASCII/CARS/BRAKDATA.DAT", "bodies": "DATA/ASCII/CARS/BODYDATA.DAT"}
+             "brakes": "DATA/ASCII/CARS/BRAKDATA.DAT", "bodies": "DATA/ASCII/CARS/BODYDATA.DAT",
+             "setups": "DATA/ASCII/CARS/CARSETUP.DAT"}
 SOUND_INFO_DATABASES = frozenset({"tyres"})
 TYRE_TABLES = {"LONGITUDINAL_COMBINED_VALUES": {"blocks": 1, "rows": 9, "columns": 11},
                "LATERAL_COMBINED_VALUES": {"blocks": 1, "rows": 10, "columns": 21},
@@ -1330,6 +1344,19 @@ BODY_DEMO_AEROFOIL_PROVENANCE = {"copied": 50, "none": 16, "own": 6}
 BODY_DEMO_AEROFOIL_DERIVED = (12, 100)
 BODY_DEMO_WARNINGS = []
 BODY_DEMO_OVERWRITTEN = [("POWERSTROKE", "DIMENSIONS")]
+# How many of the 50 inheriting demo bodies end up with each status, per BODY_FIELD_STORES tag, as
+# effective_body_fields() resolves them (scripts/record_compare.py checks these on the demo's BODYDATA.DAT). The copy
+# never writes GENERIC_BODY_FLAG and no inheriting body declares it, so it is zero-filled in all 50; every inheriting
+# body declares its own OBJECT_3D_SHAPE, which the copy keeps.
+BODY_FIELD_COUNTS = {
+    "GENERIC_BODY_FLAG": {ZERO_FILLED: 50},
+    "OPEN_TOP": {"declared": 15, "inherited": 35},
+    "BUMPER_HEIGHT": {"declared": 14, "inherited": 36},
+    "MODEL_CD_FACTOR": {"declared": 48, "inherited": 2},
+    "MODEL_DOWNFORCE_FACTOR": {"declared": 3, "inherited": 47},
+    "DIMENSIONS": {"declared": 4, "inherited": 46},
+    "OBJECT_3D_SHAPE": {"declared": 50},
+}
 # The demo bodies whose DIMENSIONS is declared 0, 0, 0, in file order: none inherits, each declares all its
 # COLLISION_SPHERE lines above it, and no inheriting body's DIMENSIONS comes from one of them, so these are the only
 # records whose stored DIMENSIONS BODY_DIMENSIONS_HELPER derives.
@@ -1339,6 +1366,245 @@ BODY_DEMO_DERIVED_DIMENSIONS = ["CONE", "CUBE", "RECTANGLE_X", "RECTANGLE_Y", "C
 BODY_DEMO_TAGS = frozenset({"GENERIC_BODY_FLAG", "OPEN_TOP", "OBJECT_3D_SHAPE", "MODEL_CD_FACTOR",
                             "MODEL_DOWNFORCE_FACTOR", "BUMPER_HEIGHT", "DIMENSIONS", "MASS", "COLLISION_SPHERE",
                             "AEROFOIL", "INHERIT_TYPE"})
+# CARSETUP.DAT (parse_setups()) and the setup loader at 0x00524130 (load_setup_database.asm). The loader keeps the
+# record it is filling in EDI, as the brake loader does: its record-creating branch (`:CAR_TYPE`, registry ID 0x4d)
+# allocates and links a node, moves EDI 0x20 past the node header to the 0x130-byte payload and reads the name into its
+# first 0x14 bytes.
+SETUP_LOADER_SPAN = (0x00524130, 0x005246D5)
+SETUP_RECORD_SIZE = 0x130
+SETUP_NAME_BYTES = 0x14
+SETUP_RECORD_TAG = "CAR_TYPE"
+# The CARSETUP.DAT words that are not dispatched fields: :CAR_TYPE reaches the record-creating branch, INHERIT_TYPE the
+# copy and :END the closing branch.
+SETUP_STRUCTURAL_TAGS = frozenset({"CAR_TYPE", "INHERIT_TYPE", "END"})
+
+
+def _setup_stores(tag, reads, sites, offsets):
+    """{offset: store} for a setup tag with one FLOAT_READER call and one fstp at [edi + offset] per value."""
+    field = tag.lower()
+    names = ("first", "second") if len(offsets) == 2 else (None,)
+    return {offset: _store(f"{field}_{name}" if name else field, [site], read=read)
+            for offset, name, read, site in zip(offsets, names, reads, sites, strict=True)}
+
+
+# Each setup tag the loader stores directly (load_setup_database.asm): its registry ID, how the compare tree selects
+# it, and the payload offsets it writes, in the order it reads them. Each offset is one call of FLOAT_READER (`read`)
+# followed by an fstp of ST0 at [edi + offset] (`sites`), so a tag reads exactly as many values as it has offsets: one
+# for RELAXATION_LENGTH and BRAKE_DISTRIBUTION, two for the others. Most are selected as the brake tags are: `compare`
+# is the `cmp eax, <id>` that finally selects the tag and `after_range`, where present, the jg after that compare's
+# jge that selects it by not jumping. No compare in the tree has the ID of SUSPENSION_INNER_TIE_SPACING (0x106),
+# SUSPENSION_MIN_EXTENSION (0x109) or SUSPENSION_OUTER_TIE_SPACING (0x10c): each is selected `between` two compares,
+# the jg after `cmp eax, <id - 1>` jumping to its handler (`above`) and, earlier on its path, the jge after
+# `cmp eax, <id + 1>` not jumping (`below`). The field names are analyst labels for "the tag's first or second value";
+# no units, physics or front/rear meaning are claimed.
+SETUP_FIELD_STORES = {
+    "RELAXATION_LENGTH": {"id": 0xd6, "compare": "0x0052419c", "after_range": "0x005241df",
+                          "offsets": _setup_stores("RELAXATION_LENGTH", ["0x005241e3"], ["0x005241e8"], ["0x18"])},
+    "BRAKE_PAD_FRICTION": {"id": 0x18, "compare": "0x005241a3", "after_range": "0x0052435d",
+                           "offsets": _setup_stores("BRAKE_PAD_FRICTION", ["0x00524361", "0x0052436b"],
+                                                    ["0x00524368", "0x00524370"], ["0x48", "0x4c"])},
+    "BRAKE_DISTRIBUTION": {"id": 0x16, "compare": "0x00524532",
+                           "offsets": _setup_stores("BRAKE_DISTRIBUTION", ["0x0052453d"], ["0x00524542"], ["0x50"])},
+    "CAR_GROUND_CLEARANCE": {"id": 0x45, "compare": "0x0052437f",
+                             "offsets": _setup_stores("CAR_GROUND_CLEARANCE", ["0x00524390", "0x0052439a"],
+                                                      ["0x00524397", "0x0052439f"], ["0x64", "0x68"])},
+    "ANTI_ROLLBAR_STIFFNESS": {"id": 0xd, "compare": "0x00524514",
+                               "offsets": _setup_stores("ANTI_ROLLBAR_STIFFNESS", ["0x0052451b", "0x00524525"],
+                                                        ["0x00524522", "0x0052452a"], ["0x70", "0x74"])},
+    "ANTI_DIVE_STIFFNESS": {"id": 0xc, "compare": "0x005241ac", "after_range": "0x005244f6",
+                            "offsets": _setup_stores("ANTI_DIVE_STIFFNESS", ["0x005244fa", "0x00524504"],
+                                                     ["0x00524501", "0x00524509"], ["0x7c", "0x80"])},
+    "SUSPENSION_MOE": {"id": 0x10a, "compare": "0x005241ed", "after_range": "0x0052422b",
+                       "offsets": _setup_stores("SUSPENSION_MOE", ["0x0052422f", "0x0052423c"],
+                                                ["0x00524236", "0x00524241"], ["0x88", "0x8c"])},
+    "SUSPENSION_DAMPING": {"id": 0x105, "compare": "0x005241ff",
+                           "offsets": _setup_stores("SUSPENSION_DAMPING", ["0x0052420e", "0x0052421b"],
+                                                    ["0x00524215", "0x00524220"], ["0x94", "0x98"])},
+    "SUSPENSION_MIN_EXTENSION": {"id": 0x109,
+                                 "between": {"above": {"compare": "0x00524333", "jump": "0x00524338"},
+                                             "below": {"compare": "0x005241ed", "jump": "0x005241f2"}},
+                                 "offsets": _setup_stores("SUSPENSION_MIN_EXTENSION", ["0x0052467a", "0x00524687"],
+                                                          ["0x00524681", "0x0052468c"], ["0xb8", "0xbc"])},
+    "SUSPENSION_MAX_EXTENSION": {"id": 0x108, "compare": "0x00524333",
+                                 "offsets": _setup_stores("SUSPENSION_MAX_EXTENSION", ["0x00524340", "0x0052434d"],
+                                                          ["0x00524347", "0x00524352"], ["0xc4", "0xc8"])},
+    "SUSPENSION_UPPER_TIE_LENGTH": {"id": 0x10d, "compare": "0x0052424c", "after_range": "0x0052429b",
+                                    "offsets": _setup_stores("SUSPENSION_UPPER_TIE_LENGTH",
+                                                             ["0x0052429f", "0x005242ac"],
+                                                             ["0x005242a6", "0x005242b1"], ["0xd0", "0xd4"])},
+    "SUSPENSION_LOWER_TIE_LENGTH": {"id": 0x107, "compare": "0x005241f4", "after_range": "0x00524312",
+                                    "offsets": _setup_stores("SUSPENSION_LOWER_TIE_LENGTH",
+                                                             ["0x00524316", "0x00524323"],
+                                                             ["0x0052431d", "0x00524328"], ["0xdc", "0xe0"])},
+    "SUSPENSION_INNER_TIE_SPACING": {"id": 0x106,
+                                     "between": {"above": {"compare": "0x005241ff", "jump": "0x00524206"},
+                                                 "below": {"compare": "0x005241f4", "jump": "0x005241f9"}},
+                                     "offsets": _setup_stores("SUSPENSION_INNER_TIE_SPACING",
+                                                              ["0x00524699", "0x005246a6"],
+                                                              ["0x005246a0", "0x005246ab"], ["0xe8", "0xec"])},
+    "SUSPENSION_OUTER_TIE_SPACING": {"id": 0x10c,
+                                     "between": {"above": {"compare": "0x00524253", "jump": "0x00524258"},
+                                                 "below": {"compare": "0x0052424c", "jump": "0x00524251"}},
+                                     "offsets": _setup_stores("SUSPENSION_OUTER_TIE_SPACING",
+                                                              ["0x005246b8", "0x005246c5"],
+                                                              ["0x005246bf", "0x005246ca"], ["0xf4", "0xf8"])},
+    "WHEEL_SPACING": {"id": 0x168, "compare": "0x005242bc",
+                      "offsets": _setup_stores("WHEEL_SPACING", ["0x005242cb", "0x005242d8"],
+                                               ["0x005242d2", "0x005242dd"], ["0x100", "0x104"])},
+    "WHEEL_TOE_IN": {"id": 0x169, "compare": "0x005242e8",
+                     "offsets": _setup_stores("WHEEL_TOE_IN", ["0x005242f5", "0x00524302"],
+                                              ["0x005242fc", "0x00524307"], ["0x10c", "0x110"])},
+}
+# The setup tags whose handlers do more than store each value they read, so that what ends up in the record is left to
+# the next slice: GEARING_ARRAY loops over rows and stores each through an index its row selects, MASS resolves a word
+# with ENUM_READER and spills values through the stack, AEROFOIL_ANGLES goes on to the body match (0x005142d0 with
+# the body the record-creating branch looked up), and SUSPENSION_NATURAL_LENGTH runs x87 arithmetic on what it read
+# before its last three stores. Each has its compare (and selecting jg), the first instruction of its handler, how many
+# times the handler calls each reader, and every record write (`site`, the payload `offset`, the `width`, and for
+# GEARING_ARRAY's indexed store the `index` register and scale) with its Fr3SetupRecord field. Only the dispatch,
+# the reader counts and the record writes are byte-checked; no write is tied to a value.
+# `values` is how parse_setups() counts the tag line's values from the reads: `words` ENUM_READER words, then numbers.
+# GEARING_ARRAY's tag line holds one integer (the first INTEGER_READER call, whose result is the count its loop runs
+# down in EDX) and each of its count rows one integer and one number (the loop's INTEGER_READER and FLOAT_READER).
+SETUP_DISPATCH_ONLY = {
+    "GEARING_ARRAY": {"id": 0x8e, "compare": "0x00524378", "after_range": "0x005243a7", "handler": "0x005243a9",
+                      "reads": {"integer": 2, "float": 1},
+                      "block": {"line": "0x005243ab", "count_in_edx": "0x005243b0", "test": "0x005243b5",
+                                "exit": "0x005243b7", "row": ["0x005243bf", "0x005243c9"], "decrement": "0x005243d2",
+                                "loop": "0x005243d3"},
+                      "record_writes": {"0x005243b2": {"offset": "0x14", "width": "byte", "field": "gearing_array_14"},
+                                        "0x005243ce": {"offset": "0x1c", "width": "dword", "index": "ecx*4",
+                                                       "field": "gearing_array_slots_1c"}}},
+    "MASS": {"id": 0xa8, "compare": "0x00524407", "handler": "0x00524412", "reads": {"enum": 1, "float": 4},
+             "enum_table": {"count": "0x00524412", "va": "0x00593138", "site": "0x00524417", "entries": 8},
+             "record_writes": {"0x00524423": {"offset": "0x114", "width": "dword", "field": "mass_114"},
+                               "0x00524432": {"offset": "0x128", "width": "dword", "field": "mass_128"},
+                               "0x00524454": {"offset": "0x124", "width": "dword", "field": "mass_124"},
+                               "0x0052445e": {"offset": "0x118", "width": "dword", "field": "mass_118"},
+                               "0x0052446a": {"offset": "0x11c", "width": "dword", "field": "mass_11c"},
+                               "0x00524473": {"offset": "0x120", "width": "dword", "field": "mass_120"}}},
+    "AEROFOIL_ANGLES": {"id": 0x4, "compare": "0x00524550", "handler": "0x00524559", "reads": {"float": 2},
+                        "body_match": {"slot": "0x00524572", "call": "0x00524578", "target": "0x005142d0"},
+                        "record_writes": {"0x0052456a": {"offset": "0x58", "width": "dword",
+                                                         "field": "aerofoil_angles_58"},
+                                          "0x00524575": {"offset": "0x5c", "width": "dword",
+                                                         "field": "aerofoil_angles_5c"}}},
+    "SUSPENSION_NATURAL_LENGTH": {"id": 0x10b, "compare": "0x00524253", "handler": "0x0052425e",
+                                  "reads": {"float": 2},
+                                  "record_writes": {"0x00524267": {"offset": "0xa0", "width": "dword",
+                                                                   "field": "suspension_natural_length_a0"},
+                                                    "0x0052427e": {"offset": "0xa4", "width": "dword",
+                                                                   "field": "suspension_natural_length_a4"},
+                                                    "0x0052428a": {"offset": "0xac", "width": "dword",
+                                                                   "field": "suspension_natural_length_ac"},
+                                                    "0x00524290": {"offset": "0xb0", "width": "dword",
+                                                                   "field": "suspension_natural_length_b0"}}},
+}
+# The setup loader's database, its tag loop, its record-creating branch (`:CAR_TYPE`, 0x4d), which also looks the
+# setup's own name up in the body database (0x005202b0) and keeps the result in a stack slot (`body`), and its closing
+# branch (ID -0xb), selected when the jge after `cmp eax, -0xb` jumps and the jle at `end` jumps again. EDI holds the
+# record: the loader writes EDI only at `edi_writes`: it zeroes it before the loop, sets the node and steps to the
+# payload in the record-creating branch, and restores the caller's EDI before the closing branch returns.
+SETUP_RECORD = {
+    "allocation": {"size": "0x00524144", "call": "0x00524152"},
+    "file": {"site": "0x00524175", "va": "0x00582054", "name": "cars\\carsetup"},
+    "database": {"site": "0x00524161", "va": "0x0059784c"},
+    "next_tag": {"mode": "0x0052418e", "reader": "0x00524193", "call": "0x00524195"},
+    "type": {"id": 0x4d, "compare": "0x0052447e"},
+    "allocate": "0x00524493", "node_in_edi": "0x005244a0", "link": "0x005244a2", "payload_in_edi": "0x005244ac",
+    "name": {"size": "0x005244a7", "destination": "0x005244b1", "call": "0x005244b3"},
+    "body": {"name": "0x005244b8", "call": "0x005244bd", "target": "0x005202b0", "slot": "0x005244c3"},
+    "end": {"id": -0xb, "compare": "0x005241b5", "range": "0x005241b8", "jump": "0x0052454a", "ret": "0x00524677"},
+    "edi_writes": {"zero": "0x0052417a", "node": "0x005244a0", "payload": "0x005244ac", "restore": "0x00524671"},
+}
+# The setup loader's compare tree starts at `head`; every handler jumps back to `next_tag`, and any ID no compare
+# selects reaches `default`, which pushes the tag ID (kept in ECX) with the message and reads the next tag.
+SETUP_DISPATCH = {
+    "head": "0x0052419c", "next_tag": "0x0052418e", "default": "0x005241be",
+    "tag_in_ecx": "0x0052419a", "push_tag": "0x005241cf",
+    "message": {"site": "0x005241d0", "va": "0x00582170", "text": "DB_SETUP: unknown data file tag %d"},
+    "default_next_tag": "0x005241dd",
+}
+
+
+def _setup_block(start, offset, size):
+    """A SETUP_COPY block that reloads the record into EDI at `start` and adds the offset; its sites follow from the
+    lengths of its instructions (a 32-bit displacement from 0x80 on), as in extract_selected.SETUP_COPY_BLOCKS."""
+    near = offset < 0x80
+    sites, va = {}, start
+    for key, length in (("reload", 3), ("size", 5), ("source", 3 if near else 6), ("destination", 3 if near else 6),
+                        ("push", 1), ("keep_size", 2), ("dword_count", 3), ("movsd", 2), ("remainder", 2),
+                        ("remainder_mask", 3), ("movsb", 2), ("pop", 1)):
+        sites[key] = f"0x{va:08x}"
+        va += length
+    return {"size": size, "record": "edi", "sites": sites}
+
+
+# INHERIT_TYPE in the setup loader and the copy it calls (copy_setup_record.asm). As in the brake loader it reads the
+# parent's name into a stack buffer, looks the parent up with the setup lookup (SETUP_LOOKUP) and calls the copy with
+# the parent in EDX and the record in EAX; it stores no parent address and does not test the lookup's result. The copy
+# saves EBX, ECX, ESI and EDI and keeps the record at [ebp - 0x14] (`record_slot`). It writes, in this order:
+#  * `moves`: a load of parent [edx + n] (fld, or mov into AL) and a store at [record + n] through EAX (the record it
+#    was passed, or reloaded at `record_load`) or ECX (loaded at `record_load`);
+#  * `blocks`: `size` bytes from parent + n with an F2 movsd and movsb, as the brake copy does. The first two take EDI
+#    from `lea edi, [<record> + n]` (`destination`); the others reload the record into EDI (`reload`) and add n.
+# Together they write + 0x14 and + 0x18..+ 0x12f: every byte any setup tag writes, plus SETUP_COPIED_ONLY, which no tag
+# writes; never the name or + 0x15..+ 0x17. After the last block it reloads the record (`tail`) and calls the body
+# lookup with it: that body match, which writes no record field, is the next slice's.
+SETUP_COPY = {
+    "tag": "INHERIT_TYPE", "id": 0x9c, "compare": "0x005243d5",
+    "read_name": {"size": "0x005243e2", "buffer": "0x005243e7", "call": "0x005243ec"},
+    "find_parent": {"name": "0x005243f1", "call": "0x005243f4", "target": "0x00524ae0"},
+    "arguments": {"parent_in_edx": "0x005243f9", "record_in_eax": "0x005243fb"},
+    "call": "0x005243fd",
+    "next_tag": "0x00524402",
+    "span": (0x00524700, 0x00524ADC),
+    "saves": {"push_ebp": "0x00524700", "frame": "0x00524701", "push_ebx": "0x00524703", "push_ecx": "0x00524704",
+              "push_esi": "0x00524705", "push_edi": "0x00524706"},
+    "exits": ["0x00524a8b", "0x00524aa8", "0x00524ad3"],
+    "record_slot": "0x0052470a",
+    "moves": {"0x18": {"width": "dword", "register": "st0", "load": "0x0052470d", "store": "0x00524716",
+                       "record": "eax", "record_load": None},
+              "0x14": {"width": "byte", "register": "al", "load": "0x00524719", "store": "0x0052471f",
+                       "record": "ecx", "record_load": "0x00524710"},
+              "0x50": {"width": "dword", "register": "st0", "load": "0x00524755", "store": "0x00524766",
+                       "record": "eax", "record_load": "0x00524758"}},
+    "blocks": {"0x1c": {"size": 0x28, "record": "ecx", "record_load": "0x00524710",
+                        "sites": dict(zip(_BLOCK_SITES, ("0x00524722", "0x00524713", "0x0052471c", "0x00524728",
+                                                         "0x0052472a", "0x0052472d", "0x0052472f", "0x00524731",
+                                                         "0x00524734"), strict=True))},
+               "0x44": _setup_block(0x00524737, 0x44, 0xc),
+               "0x54": {"size": 0xc, "record": "eax", "record_load": "0x00524758",
+                        "sites": dict(zip(_BLOCK_SITES, ("0x0052475b", "0x00524760", "0x00524763", "0x0052476a",
+                                                         "0x0052476c", "0x0052476f", "0x00524771", "0x00524773",
+                                                         "0x00524776"), strict=True))},
+               **{f"0x{offset:x}": _setup_block(start, offset, size) for start, offset, size in (
+                   (0x00524779, 0x60, 0xc), (0x00524797, 0x6c, 0xc), (0x005247b5, 0x78, 0xc),
+                   (0x005247d3, 0x84, 0xc), (0x005247f7, 0x90, 0xc), (0x0052481b, 0x9c, 0xc),
+                   (0x0052483f, 0xa8, 0xc), (0x00524863, 0xb4, 0xc), (0x00524887, 0xc0, 0xc),
+                   (0x005248ab, 0xcc, 0xc), (0x005248cf, 0xd8, 0xc), (0x005248f3, 0xe4, 0xc),
+                   (0x00524917, 0xf0, 0xc), (0x0052493b, 0x108, 0xc), (0x0052495f, 0xfc, 0xc),
+                   (0x00524983, 0x114, 0x1c))}},
+    "tail": {"reload": "0x005249a7", "call": "0x005249aa", "target": "0x005202b0"},
+}
+# The dwords the copy writes that no setup tag writes, with their Fr3SetupRecord field. GEARING_ARRAY's indexed
+# store may write any of + 0x1c..+ 0x43 (gearing_array_slots_1c), so those bytes are not listed here.
+SETUP_COPIED_ONLY = {f"0x{offset:x}": f"copied_only_{offset:x}"
+                     for offset in (0x44, 0x54, 0x60, 0x6c, 0x78, 0x84, 0x90, 0x9c, 0xa8, 0xb4, 0xc0, 0xcc, 0xd8,
+                                    0xe4, 0xf0, 0xfc, 0x108, 0x12c)}
+# GEARING_ARRAY's indexed store's slots in Fr3SetupRecord: the dwords from + 0x1c that the copy's first block moves.
+SETUP_GEARING_SLOTS = {"offset": "0x1c", "field": "gearing_array_slots_1c", "count": 10}
+# The setup lookup INHERIT_TYPE calls (find_setup_record.asm): LOOKUP_SHAPE over the setup database.
+SETUP_LOOKUP = {"routine": "0x00524ae0", "database": "0x0059784c"}
+# The demo's CARSETUP.DAT: its record count, the records that inherit (and from which parent), its tag set, the
+# lines that start with no tag (kept in `untagged`, not interpreted) and its MASS words.
+SETUP_DEMO_COUNTS = {"records": 55, "gearing_arrays": 52}
+SETUP_DEMO_INHERITS = {"MACH1_SIXTY": "MACH1_AGENT", "MUSTANG_68B": "MUSTANG_68", "THUNDERBIRD_MOVIE": "THUNDERBIRD_2002"}
+SETUP_DEMO_TAGS = frozenset({*SETUP_FIELD_STORES, *SETUP_DISPATCH_ONLY, "INHERIT_TYPE"})
+SETUP_DEMO_UNTAGGED = [{"record": "F100_1965", "line": 1592, "tokens": ["/", "F150", "1998"]}]
+SETUP_DEMO_MASS_WORDS = {"BALLAST": 54}
+# The status effective_setup_fields() gives an inheriting record's SETUP_DISPATCH_ONLY declarations.
+SETUP_UNRESOLVED = "unresolved: a dispatch-only tag, whose element layout and inheritance are not mapped yet"
 # CARDATA.DAT (parse_cars()): records start with :CAR_TYPE, whose name the loader reads into 0x20 bytes at payload + 3;
 # CAR_PERFORMANCE and VALID_LIVERY repeat within a record and every occurrence is kept.
 CAR_RECORD_TAG = "CAR_TYPE"
@@ -7668,6 +7934,764 @@ def table_sources(resolved):
     return counts
 
 
+def setup_values(tokens, line, tag):
+    """Return the comma-separated values of a CARSETUP.DAT line as written: `0.5, 0.5` and `BALLAST, 100.00, ...` give
+    one string per value. Each value must be one token; an empty value (`0.5,, 0.5`, a trailing comma) or two values
+    with no comma between them is refused."""
+    parts = [part.strip() for part in " ".join(tokens).split(",")] if tokens else []
+    if any(not part or len(part.split()) != 1 for part in parts):
+        raise TextDatabaseError(line, f":{tag} values must be single tokens separated by commas, not {' '.join(tokens)!r}")
+    return parts
+
+
+def setup_value_counts(entry):
+    """Return (words, numbers) a SETUP_FIELD_STORES or SETUP_DISPATCH_ONLY tag's line holds, from its handler's
+    reads: one number per FLOAT_READER store, or the dispatch-only handler's ENUM_READER and FLOAT_READER calls.
+    GEARING_ARRAY's line holds the one integer its block's `line` read returns."""
+    if "offsets" in entry:
+        return 0, len(entry["offsets"])
+    if "block" in entry:
+        return 0, 1
+    return entry["reads"].get("enum", 0), entry["reads"].get("float", 0)
+
+
+def setup_stray(tokens, known_tags):
+    """Whether a line that starts with no tag is one parse_setups() keeps in `untagged`: its first token starts with
+    `/` (a comment marker that is not the `//` lines_of() strips), and no token, its slashes stripped, is a registry tag
+    name in any case, which the game's tag reader might dispatch."""
+    names = {tag.upper() for tag in known_tags}
+    return tokens[0].startswith("/") and not any(token.strip("/").upper() in names for token in tokens)
+
+
+def parse_setups(text, known_tags, stores=None, dispatch_only=None):
+    """Return CARSETUP.DAT's records in file order.
+
+    The grammar is parse()'s, with :CAR_TYPE starting a record, and these differences:
+      * Every tag but :CAR_TYPE, :INHERIT_TYPE and :END must be one the setup loader dispatches: a SETUP_FIELD_STORES
+        or SETUP_DISPATCH_ONLY tag, at most once per record. A registered tag that reaches the loader's default
+        branch is refused rather than dropped.
+      * Values are separated by commas (setup_values()) and kept as `written` beside the parsed `values`. A tag line
+        holds exactly the values its handler reads (setup_value_counts()): numbers, and for MASS first one word.
+      * :GEARING_ARRAY's one integer is the count of rows that must follow it: lines that start with no tag, each an
+        integer and a number, as its loop reads them. The count must fit the byte the handler stores; a tag, :END or
+        the end of the file before the last row, or a row beyond the count, is refused. The rows are kept as written
+        in the field's `rows`; nothing here interprets them.
+      * Any other line that starts with no tag is refused unless setup_stray() allows it; it is then kept in the
+        record's `untagged`, as tokens, and not interpreted.
+    Names must fit the loader's 0x14-byte name read (NUL included) and :INHERIT_TYPE must name an earlier record.
+    """
+    stores = SETUP_FIELD_STORES if stores is None else stores
+    dispatch_only = SETUP_DISPATCH_ONLY if dispatch_only is None else dispatch_only
+    records, names = [], set()
+    record = block = ended = None
+    last = 0
+    for line, tokens in lines_of(text):
+        last = line
+        if not tokens:
+            continue
+        if ended:
+            raise TextDatabaseError(line, f"content after :END on line {ended}")
+        head = tokens[0]
+        if not head.startswith(":"):
+            if record is None:
+                raise TextDatabaseError(line, f"content before the first :{SETUP_RECORD_TAG}")
+            if block is not None:
+                parts = setup_values(tokens, line, "GEARING_ARRAY")
+                if len(parts) != 2 or not INTEGER.match(parts[0]):
+                    raise TextDatabaseError(line, ":GEARING_ARRAY row needs an integer and a number, as its loop "
+                                                  "reads them")
+                block["rows"].append({"line": line, "values": [number(part, line) for part in parts],
+                                      "written": list(tokens)})
+                if len(block["rows"]) == block["values"][0]:
+                    block = None
+                continue
+            if not setup_stray(tokens, known_tags):
+                gearing = record["fields"].get("GEARING_ARRAY")
+                if gearing is not None and max(item["line"] for item in record["fields"].values()) == gearing["line"]:
+                    raise TextDatabaseError(line, f"row beyond the count {gearing['values'][0]} of the :GEARING_ARRAY "
+                                                  f"on line {gearing['line']}")
+                raise TextDatabaseError(line, "line does not start with a :TAG")
+            record["untagged"].append({"line": line, "tokens": tokens})
+            continue
+        tag, values = head[1:], tokens[1:]
+        if block is not None:
+            raise TextDatabaseError(line, f":GEARING_ARRAY on line {block['line']} has {len(block['rows'])} rows, its "
+                                          f"count says {block['values'][0]}")
+        if tag == SETUP_RECORD_TAG:
+            if len(values) != 1:
+                raise TextDatabaseError(line, f":{SETUP_RECORD_TAG} needs exactly one name")
+            name = values[0]
+            if not NAME.match(name):
+                raise TextDatabaseError(line, f"record name {name!r} has characters other than A-Z, a-z, 0-9 and _")
+            if len(name.encode("ascii")) >= SETUP_NAME_BYTES:
+                raise TextDatabaseError(line, f"record name {name!r} does not fit char[{SETUP_NAME_BYTES}]")
+            if name in names:
+                raise TextDatabaseError(line, f"duplicate record name {name!r}")
+            record = {"type": name, "line": line, "fields": {}, "untagged": []}
+            records.append(record)
+            names.add(name)
+            continue
+        if tag == "END":
+            if values:
+                raise TextDatabaseError(line, ":END takes no values")
+            ended = line
+            continue
+        if record is None:
+            raise TextDatabaseError(line, f"content before the first :{SETUP_RECORD_TAG}")
+        if tag not in known_tags:
+            raise TextDatabaseError(line, f"unknown tag {tag!r}")
+        if tag != "INHERIT_TYPE" and tag not in stores and tag not in dispatch_only:
+            raise TextDatabaseError(line, f":{tag} is not a tag the setup loader dispatches")
+        if tag in record["fields"]:
+            raise TextDatabaseError(line, f"duplicate tag {tag!r} in record {record['type']!r}")
+        if tag == "INHERIT_TYPE":
+            if len(values) != 1:
+                raise TextDatabaseError(line, ":INHERIT_TYPE needs exactly one name")
+            if values[0] not in names or values[0] == record["type"]:
+                raise TextDatabaseError(line, f"inherits {values[0]!r}, which is not an earlier record")
+            record["fields"][tag] = {"line": line, "values": list(values)}
+            continue
+        entry = stores[tag] if tag in stores else dispatch_only[tag]
+        words, count = setup_value_counts(entry)
+        parts = setup_values(values, line, tag)
+        if len(parts) != words + count or not all(WORD.match(part) for part in parts[:words]):
+            wanted = f"{words} word and {count} numbers" if words else f"{count} number{'s' if count > 1 else ''}"
+            raise TextDatabaseError(line, f":{tag} needs exactly {wanted}, as the setup loader reads them")
+        field = {"line": line, "values": parts[:words] + [number(part, line) for part in parts[words:]],
+                 "written": list(values)}
+        record["fields"][tag] = field
+        if "block" in entry:
+            rows = field["values"][0]
+            if not INTEGER.match(parts[0]) or not 0 <= rows <= 0xff:
+                raise TextDatabaseError(line, f":{tag} needs a row count from 0 to 255, the byte its handler stores, "
+                                              f"not {parts[0]!r}")
+            field["rows"] = []
+            if rows:
+                block = field
+    if block is not None:
+        raise TextDatabaseError(last, f"file ends inside the :GEARING_ARRAY rows from line {block['line']}")
+    if not ended:
+        raise TextDatabaseError(last, "missing :END")
+    return records
+
+
+def effective_setup_fields(records, stores=None):
+    """Return effective_scalars() over the setup store map: for each setup with :INHERIT_TYPE, where each
+    SETUP_FIELD_STORES field's value comes from. The setup copy writes every stored offset (setup_copy_problems()
+    checks it), so INHERIT_TYPE replaces all of the record's fields, as the brake copy does. The record's
+    SETUP_DISPATCH_ONLY declarations are listed under `unresolved`: what the copy leaves of them is the next slice's."""
+    entries = effective_scalars(records, SETUP_FIELD_STORES if stores is None else stores)
+    for entry in entries.values():
+        entry["unresolved"] = [{"tag": item["tag"], "line": item["line"], "status": SETUP_UNRESOLVED}
+                               for item in entry.pop("unmapped")]
+    return entries
+
+
+# Any instruction whose first operand is memory through EDI, with an optional index, and that writes it.
+SETUP_WRITE = re.compile(r"(?:rep\w* )?(?:mov|movs[bwd]|stos[bwd]|fstp?|fistp?|fbstp|inc|dec|add|sub|and|or|xor|neg|"
+                         r"not|shl|shr) (byte|word|dword|qword) ptr (?:es:)?\[edi(?: \+ (e[a-d]x|e[sd]i)\*([1248]))?"
+                         r"(?: ([+-]) (0x[0-9a-f]+|[0-9]))?\](?:, .*)?")
+
+
+def setup_writes(lines, reached):
+    """Return {va: (width, index, offset)} for each write through EDI among the reached VAs; index is `ecx*4` for an
+    indexed operand, else None."""
+    writes = {}
+    for va, text in lines:
+        match = SETUP_WRITE.fullmatch(text) if va in reached else None
+        if match:
+            width, index, scale, sign, offset = match.groups()
+            writes[va] = (width, f"{index}*{scale}" if index else None,
+                          int(offset, 0) * (-1 if sign == "-" else 1) if offset else 0)
+    return writes
+
+
+def load_setup_loader_lines(path=REPO_ROOT / "analysis/selected/load_setup_database.asm"):
+    return asm_lines(Path(path).read_text())
+
+
+def load_setup_copy_lines(path=REPO_ROOT / "analysis/selected/copy_setup_record.asm"):
+    return asm_lines(Path(path).read_text())
+
+
+def next_va(lines, va):
+    """The VA of the instruction after va in a committed disassembly, or None."""
+    order = [at for at, _ in lines]
+    return order[order.index(va) + 1] if va in order and order.index(va) + 1 < len(order) else None
+
+
+def setup_selection_problems(tag, entry, compares, start, lines):
+    """List how one setup tag's walk through the compare tree (follow_dispatch()), which ends at its handler's first
+    instruction `start`, disagrees with how the map says it is selected: by its own compare, last on the path, or
+    `between` two compares, the jg after the lower one jumping to `start`."""
+    problems = []
+    if "between" in entry:
+        above, below = entry["between"]["above"], entry["between"]["below"]
+        if not compares or compares[-1] != (int(above["compare"], 16), entry["id"] - 1):
+            problems.append(f"{tag}: the last compare on its path is {compares[-1:]}, not cmp eax, "
+                            f"0x{entry['id'] - 1:x} at {above['compare']}")
+        if (int(below["compare"], 16), entry["id"] + 1) not in compares:
+            problems.append(f"{tag}: its path meets no cmp eax, 0x{entry['id'] + 1:x} at {below['compare']}")
+        if jump_target_text(dict(lines).get(int(above["jump"], 16), "")) != start:
+            problems.append(f"{tag}: the jg at {above['jump']} does not jump to its handler")
+    elif not compares or compares[-1] != (int(entry["compare"], 16), entry["id"]):
+        problems.append(f"{tag}: the last compare on its path is {compares[-1:]}, not cmp eax, 0x{entry['id']:x} "
+                        f"at {entry['compare']}")
+    return problems
+
+
+def jump_target_text(text):
+    """The target of a jump written as capstone writes it (`jg 0x524697`), else None."""
+    mnemonic, _, operand = text.partition(" ")
+    return int(operand, 16) if mnemonic.startswith("j") and operand.startswith("0x") else None
+
+
+def setup_dispatch_problems(lines, tag_ids, stores=None, dispatch_only=None, record=None, dispatch=None, copy=None):
+    """List every way the setup loader's committed disassembly disagrees with the setup maps.
+
+    Follows the compare tree from SETUP_DISPATCH's head for every registry ID in tag_ids and for the closing ID. A
+    SETUP_FIELD_STORES tag must reach a handler selected as mapped (setup_selection_problems()), whose FLOAT_READER
+    calls are exactly its mapped reads and whose writes through EDI are exactly its mapped stores. A
+    SETUP_DISPATCH_ONLY tag must reach its handler, call each reader as often as mapped and write through EDI
+    exactly at its record_writes. INHERIT_TYPE's handler must call the copy and write nothing; the record-creating
+    branch (CAR_TYPE) must write nothing through EDI; the closing branch must return without writing; every other
+    registry ID must reach the default branch. Every write through EDI in the loader must be a mapped site or lie in a
+    SETUP_DISPATCH_ONLY handler, and the loader must set EDI only at SETUP_RECORD's edi_writes.
+    """
+    stores = SETUP_FIELD_STORES if stores is None else stores
+    dispatch_only = SETUP_DISPATCH_ONLY if dispatch_only is None else dispatch_only
+    record = SETUP_RECORD if record is None else record
+    dispatch = SETUP_DISPATCH if dispatch is None else dispatch
+    copy = SETUP_COPY if copy is None else copy
+    head, next_tag, default = (int(dispatch[key], 16) for key in ("head", "next_tag", "default"))
+    text = dict(lines)
+    problems = []
+    calls = {"float": f"call 0x{FLOAT_READER:x}", "integer": f"call 0x{INTEGER_READER:x}",
+             "string": f"call 0x{STRING_READER:x}", "enum": f"call 0x{ENUM_READER:x}"}
+    handled = {**stores, **dispatch_only, copy["tag"]: copy, SETUP_RECORD_TAG: record["type"]}
+    allowed = set()
+    for tag, tag_id in sorted(tag_ids.items(), key=lambda item: item[1]):
+        compares, reached = follow_dispatch(lines, tag_id, head, next_tag, default)
+        entry = handled.get(tag)
+        if reached is None:
+            if entry is not None:
+                problems.append(f"{tag} (0x{tag_id:x}) reaches the setup loader's default branch, not a handler")
+            continue
+        if entry is None:
+            problems.append(f"registry tag {tag} (0x{tag_id:x}) reaches a setup loader handler but is not mapped")
+            continue
+        start = dispatch_entry(lines, tag_id, head)[1]
+        problems += setup_selection_problems(tag, entry, compares, start, lines)
+        if "after_range" in entry and next_va(lines, int(entry["after_range"], 16)) != start:
+            problems.append(f"{tag}: its handler at 0x{start:08x} does not follow the selecting jg at "
+                            + entry["after_range"])
+        writes = setup_writes(lines, reached)
+        counts = {kind: sum(1 for va in reached if text[va] == call) for kind, call in calls.items()}
+        counts = {kind: count for kind, count in counts.items() if count}
+        if tag in (copy["tag"], SETUP_RECORD_TAG):
+            if writes:
+                problems.append(f"{tag}'s handler writes the record at {sorted(hex(va) for va in writes)}")
+            if tag == copy["tag"] and (int(copy["call"], 16) not in reached
+                                       or text[int(copy["call"], 16)] != f"call 0x{copy['span'][0]:x}"):
+                problems.append(f"INHERIT_TYPE's handler does not call the copy at 0x{copy['span'][0]:08x} from "
+                                + copy["call"])
+            continue
+        if tag in dispatch_only:
+            allowed |= reached
+            if start != int(entry["handler"], 16):
+                problems.append(f"{tag}: its handler starts at 0x{start:08x}, the map says {entry['handler']}")
+            if counts != entry["reads"]:
+                problems.append(f"{tag}: its handler calls the readers {counts}, the map says {entry['reads']}")
+            expected = {int(va, 16): (write["width"], write.get("index"), int(write["offset"], 16))
+                        for va, write in entry["record_writes"].items()}
+            if writes != expected:
+                problems.append(f"{tag}: its handler writes the record at "
+                                f"{sorted((hex(va), *write) for va, write in writes.items())}, the map says "
+                                f"{sorted((hex(va), *write) for va, write in expected.items())}")
+            continue
+        expected = {int(store["sites"][0], 16): (store["width"], None, int(offset, 16))
+                    for offset, store in entry["offsets"].items()}
+        if writes != expected:
+            problems.append(f"{tag}: its handler writes {sorted((hex(va), *write) for va, write in writes.items())}, "
+                            f"the map says {sorted((hex(va), *write) for va, write in expected.items())}")
+        reads = {va for va in reached if text[va] in calls.values()}
+        mapped_reads = {int(store["read"], 16) for store in entry["offsets"].values()}
+        if reads != mapped_reads or counts != {"float": len(mapped_reads)}:
+            problems.append(f"{tag}: its handler calls the readers at {sorted(hex(va) for va in reads)}, the map says "
+                            f"the float reader at {sorted(hex(va) for va in mapped_reads)}")
+    end = record["end"]
+    compares, reached = follow_dispatch(lines, end["id"], head, next_tag, default)
+    if (reached is None or setup_writes(lines, reached) or int(end["ret"], 16) not in reached
+            or jump_target_text(text.get(int(end["jump"], 16), "")) != dispatch_entry(lines, end["id"], head)[1]
+            or not compares or compares[-1] != (int(end["compare"], 16), end["id"])):
+        problems.append(f"the closing ID {end['id']} does not reach a branch that returns at {end['ret']} without "
+                        "writing the record")
+    mapped = {int(store["sites"][0], 16) for entry in stores.values() for store in entry["offsets"].values()}
+    for va in sorted(setup_writes(lines, set(text))):
+        if va not in mapped and va not in allowed:
+            problems.append(f"the setup loader writes the record at 0x{va:08x} ({text[va]}), which is in no mapped tag "
+                            "or dispatch-only handler")
+    setters = sorted(va for va, line in lines if (match := REGISTER_WRITE.match(line)) and match[1] == "edi")
+    if setters != sorted(int(va, 16) for va in record["edi_writes"].values()):
+        problems.append(f"the setup loader sets EDI at {[hex(va) for va in setters]}, not only at "
+                        f"{record['edi_writes']}")
+    return problems
+
+
+def setup_written_bytes(stores=None, dispatch_only=None):
+    """Return the set of payload bytes any setup tag writes: each SETUP_FIELD_STORES store, each SETUP_DISPATCH_ONLY
+    record write, and for GEARING_ARRAY's indexed store every byte of SETUP_GEARING_SLOTS."""
+    stores = SETUP_FIELD_STORES if stores is None else stores
+    dispatch_only = SETUP_DISPATCH_ONLY if dispatch_only is None else dispatch_only
+    written = set(engine_stored_bytes(stores))
+    for entry in dispatch_only.values():
+        for write in entry["record_writes"].values():
+            if write.get("index"):
+                start = int(SETUP_GEARING_SLOTS["offset"], 16)
+                written |= set(range(start, start + 4 * SETUP_GEARING_SLOTS["count"]))
+            else:
+                start = int(write["offset"], 16)
+                written |= set(range(start, start + BODY_WIDTHS[write["width"]]))
+    return written
+
+
+def setup_copy_bytes(copy=None):
+    """Return the set of payload bytes SETUP_COPY's moves and blocks write."""
+    copy = SETUP_COPY if copy is None else copy
+    copied = {byte for offset, move in copy["moves"].items()
+              for byte in range(int(offset, 16), int(offset, 16) + BODY_WIDTHS[move["width"]])}
+    return copied | {byte for offset, block in copy["blocks"].items()
+                     for byte in range(int(offset, 16), int(offset, 16) + block["size"])}
+
+
+def setup_copy_problems(lines, copy=None, stores=None, dispatch_only=None):
+    """List every way the setup copy's committed disassembly (copy_setup_record.asm) disagrees with SETUP_COPY.
+
+    Up to the tail's call the copy is straight-line code that never writes EDX, the parent. It keeps the record it is
+    passed in EAX at [ebp - 0x14] (`record_slot`) and writes that slot nowhere else. Each move loads parent + n and
+    stores at record + n through a register whose last writer is the mapped `record_load` of the slot (or, for
+    record_load None, nothing since the copy began, so EAX is still the record it was passed). Each block sets ECX to
+    its size, ESI to parent + n and EDI to record + n (an lea from a register holding the record, or a reload of the
+    slot then add n), and moves with F2 movsd and movsb exactly as the brake copy does. Every other memory write is to
+    the stack. The bytes it writes must be every byte a setup tag writes plus SETUP_COPIED_ONLY, inside the record and
+    past the name.
+    """
+    copy = SETUP_COPY if copy is None else copy
+    text = dict(lines)
+    order = [va for va, _ in lines]
+    problems = []
+    slot = "dword ptr [ebp - 0x14]"
+    tail = int(copy["tail"]["call"], 16)
+    start = copy["span"][0]
+
+    def writer(va, register):
+        """The VA of the last instruction before va that writes register, or None."""
+        found = None
+        for at in order:
+            if at >= va:
+                break
+            if writes_register(text[at], register):
+                found = at
+        return found
+
+    def expect(label, va, wanted):
+        if text.get(int(va, 16)) != wanted:
+            problems.append(f"{label}: {va} is {text.get(int(va, 16))!r}, not {wanted!r}")
+
+    def memory(base, disp):
+        return f"[{base} + 0x{disp:x}]"
+
+    before = [va for va in order if va < tail]
+    for va in before:
+        line = text[va]
+        if line.startswith(("j", "call", "ret", "loop")):
+            problems.append(f"the setup copy branches at 0x{va:08x} ({line}) before its tail")
+        if writes_register(line, "edx"):
+            problems.append(f"the setup copy writes EDX, the parent, at 0x{va:08x} ({line})")
+    expect("Setup copy record slot", copy["record_slot"], f"mov {slot}, eax")
+    if writer(int(copy["record_slot"], 16), "eax") is not None:
+        problems.append("the setup copy writes EAX before it keeps the record at [ebp - 0x14]")
+    for va, line in lines:
+        if line.startswith(f"mov {slot},") and va != int(copy["record_slot"], 16):
+            problems.append(f"the setup copy writes the record slot again at 0x{va:08x} ({line})")
+    writes = set()
+    for offset, move in copy["moves"].items():
+        disp, register, width, record = int(offset, 16), move["register"], move["width"], move["record"]
+        label = f"Setup copy + {offset}"
+        if register == "st0":
+            expect(f"{label} load", move["load"], f"fld {width} ptr {memory('edx', disp)}")
+            expect(f"{label} store", move["store"], f"fstp {width} ptr {memory(record, disp)}")
+        else:
+            expect(f"{label} load", move["load"], f"mov {register}, {width} ptr {memory('edx', disp)}")
+            expect(f"{label} store", move["store"], f"mov {width} ptr {memory(record, disp)}, {register}")
+        if not int(move["load"], 16) < int(move["store"], 16):
+            problems.append(f"{label}: the store {move['store']} does not follow the load {move['load']}")
+        holder = writer(int(move["store"], 16), record)
+        if move["record_load"] is None:
+            if holder is not None:
+                problems.append(f"{label}: {record.upper()} is written at 0x{holder:08x} before the store "
+                                f"{move['store']}, so it is no longer the record the copy was passed")
+        elif holder != int(move["record_load"], 16) or text.get(holder) != f"mov {record}, {slot}":
+            problems.append(f"{label}: the store {move['store']} is not through {record.upper()} as reloaded from the "
+                            f"record slot at {move['record_load']}")
+        if writer(int(move["store"], 16), register) != int(move["load"], 16) and register != "st0":
+            problems.append(f"{label}: {register} is written between the load {move['load']} and the store")
+        writes.add(int(move["store"], 16))
+    for offset, block in copy["blocks"].items():
+        disp, sites, label = int(offset, 16), block["sites"], f"Setup copy block + {offset}"
+        expect(f"{label} size", sites["size"], f"mov ecx, 0x{block['size']:x}")
+        expect(f"{label} source", sites["source"], f"lea esi, {memory('edx', disp)}")
+        if "reload" in sites:
+            expect(f"{label} reload", sites["reload"], f"mov edi, {slot}")
+            expect(f"{label} destination", sites["destination"], f"add edi, 0x{disp:x}")
+            if writer(int(sites["destination"], 16), "edi") != int(sites["reload"], 16):
+                problems.append(f"{label}: EDI is not the reloaded record when {sites['destination']} adds the offset")
+        else:
+            record = block["record"]
+            expect(f"{label} destination", sites["destination"], f"lea edi, {memory(record, disp)}")
+            holder = writer(int(sites["destination"], 16), record)
+            if holder != int(block["record_load"], 16) or text.get(holder) != f"mov {record}, {slot}":
+                problems.append(f"{label}: the destination {sites['destination']} is not from {record.upper()} as "
+                                f"reloaded from the record slot at {block['record_load']}")
+        for key, wanted in (("keep_size", "mov eax, ecx"), ("dword_count", "shr ecx, 2"),
+                            ("movsd", "movsd dword ptr es:[edi], dword ptr [esi]"), ("remainder", "mov cl, al"),
+                            ("remainder_mask", "and cl, 3"),
+                            ("movsb", "repne movsb byte ptr es:[edi], byte ptr [esi]")):
+            expect(f"{label} {key.replace('_', ' ')}", sites[key], wanted)
+        va = {key: int(site, 16) for key, site in sites.items()}
+        # Each register a step reads was last written by the step before it: the size by `size`, the dword count by
+        # `dword_count`, the remainder by `remainder` and `remainder_mask` (which write the CL they read).
+        for at, register, source in (("keep_size", "ecx", "size"), ("dword_count", "ecx", "size"),
+                                     ("movsd", "ecx", "dword_count"), ("movsd", "esi", "source"),
+                                     ("movsd", "edi", "destination"), ("remainder", "eax", "keep_size"),
+                                     ("remainder_mask", "ecx", "remainder"), ("movsb", "ecx", "remainder_mask")):
+            if writer(va[at], register) != va[source]:
+                problems.append(f"{label}: {register.upper()} at {sites[at]} is not the value set at {sites[source]}")
+        writes |= {va["movsd"], va["movsb"]}
+    for va, line in lines:
+        match = BODY_WRITE.fullmatch(line)
+        if not match or match[2] in ("ebp", "esp") or va in writes:
+            continue
+        problems.append(f"the setup copy writes 0x{va:08x} ({line}), which is no mapped move or block")
+    copied = setup_copy_bytes(copy)
+    written = setup_written_bytes(stores, dispatch_only)
+    only = {byte for offset in SETUP_COPIED_ONLY for byte in range(int(offset, 16), int(offset, 16) + 4)}
+    if written - copied:
+        problems.append("setup tag writes the copy misses: " + byte_ranges(written - copied))
+    if copied - written != only:
+        problems.append(f"the copy writes {byte_ranges(copied - written) or 'nothing'} that no setup tag writes; "
+                        f"SETUP_COPIED_ONLY lists {byte_ranges(only) or 'nothing'}")
+    outside = {byte for byte in copied if byte < SETUP_NAME_BYTES or byte >= SETUP_RECORD_SIZE}
+    if outside:
+        problems.append("the copy writes the name or past the record: " + byte_ranges(outside))
+    if order and order[0] != start:
+        problems.append(f"the setup copy export starts at 0x{order[0]:08x}, not 0x{start:08x}")
+    return problems
+
+
+def setup_evidence_problems(evidence, tag_ids, stores=None, dispatch_only=None, record=None, dispatch=None, copy=None):
+    """List every way the setup maps lack matching byte-checked sites in field-evidence.json.
+
+    Every cited site must be in field-evidence.json inside the setup loader, copy or lookup. The record: the 0x130
+    allocation passed to 0x0042ed50, the file name and its data bytes, the database store, the next-tag read, the
+    `cmp eax, 0x4d` of the record-creating branch and its allocation, link, payload step, 0x14-byte name read and body
+    lookup, and the closing branch's compare, jumps and ret. The default branch as for brakes. A SETUP_FIELD_STORES
+    tag's compare must be `cmp eax, <its registry ID>`, or for a `between` tag `cmp eax, <ID - 1>` with a jg and
+    `cmp eax, <ID + 1>` with a jge; an `after_range` site must be a jg whose claim names the tag; each offset needs a
+    call of the float reader followed, before the tag's next read, by an fstp of ST0 at [edi + offset] whose claim
+    names the tag. A SETUP_DISPATCH_ONLY tag needs its compare (and selecting jg) and each record write, decoded at its
+    offset and width through EDI, with a claim that names the tag. Every byte-checked store through EDI in the loader
+    must be mapped. The INHERIT_TYPE path as for brakes, the lookup LOOKUP_SHAPE over the setup database; in the
+    copy its saves and exits, the record slot, each move's load and store, each block's sites and the tail's call.
+    """
+    stores = SETUP_FIELD_STORES if stores is None else stores
+    dispatch_only = SETUP_DISPATCH_ONLY if dispatch_only is None else dispatch_only
+    record = SETUP_RECORD if record is None else record
+    dispatch = SETUP_DISPATCH if dispatch is None else dispatch
+    copy = SETUP_COPY if copy is None else copy
+    lookup = int(copy["find_parent"]["target"], 16)
+    problems = []
+    checks = SiteChecks(evidence, tag_ids, problems, {"setup loader": SETUP_LOADER_SPAN, "setup copy": copy["span"],
+                                                      "setup lookup": (lookup, lookup + LOOKUP_SIZE)})
+
+    def data(label, va, text):
+        if checks.by_va.get(int(va, 16)) != (text.encode("ascii") + b"\0").hex():
+            problems.append(f"{label}: no byte-checked data {text!r} at {va}")
+
+    def jump(label, va, condition, target=None):
+        raw = checks.site(label, va)
+        decoded = raw and conditional_jump(raw, int(va, 16))
+        if raw is not None and (not decoded or decoded[0] != condition
+                                or (target is not None and decoded[1] != int(target, 16))):
+            problems.append(f"{label}: site {va} ({raw}) is not a j{condition}"
+                            + (f" to {target}" if target is not None else ""))
+        return decoded
+
+    def about(label, va, tag):
+        if int(va, 16) in checks.by_va and not checks.about(va, tag):
+            problems.append(f"{label}: the claim at {va} is not about {tag}: {checks.claims[int(va, 16)]!r}")
+
+    checks.exact("Setup allocation size", record["allocation"]["size"], "ba" + le32(SETUP_RECORD_SIZE))
+    checks.call("Setup allocation call", record["allocation"]["call"], CREATE_DATABASE)
+    file = record["file"]
+    checks.exact("Setup file name", file["site"], "ba" + le32(int(file["va"], 16)))
+    data("Setup file name", file["va"], file["name"])
+    checks.exact("Setup database store", record["database"]["site"], "a3" + le32(int(record["database"]["va"], 16)))
+    checks.exact("Setup next-tag mode", record["next_tag"]["mode"], "ba02000000")
+    checks.exact("Setup next-tag reader", record["next_tag"]["reader"], "89f0")
+    checks.call("Setup next-tag call", record["next_tag"]["call"], NEXT_TAG_READER)
+    if record["next_tag"]["mode"] != dispatch["next_tag"]:
+        problems.append(f"Setup dispatch: the loop head {dispatch['next_tag']} is not the next-tag read "
+                        + record["next_tag"]["mode"])
+    checks.compare(SETUP_RECORD_TAG, record["type"])
+    checks.call("Setup record allocation", record["allocate"], RECORD_ALLOCATOR)
+    checks.exact("Setup record node in EDI", record["node_in_edi"], "89c7")
+    checks.call("Setup record link", record["link"], RECORD_LINK)
+    checks.exact("Setup payload in EDI", record["payload_in_edi"], "83c720")
+    checks.exact("Setup name size", record["name"]["size"], "bb" + le32(SETUP_NAME_BYTES))
+    checks.exact("Setup name destination", record["name"]["destination"], "89fa")
+    checks.call("Setup name read", record["name"]["call"], STRING_READER)
+    body = record["body"]
+    checks.exact("Setup body lookup name", body["name"], "89f8")
+    checks.call("Setup body lookup", body["call"], body["target"])
+    checks.operand("Setup body lookup result", body["slot"], {"kind": "store", "width": "dword", "base": "ebp",
+                                                              "disp": -0x18, "register": "eax"})
+    end = record["end"]
+    raw = checks.site("Setup closing compare", end["compare"])
+    if raw is not None and compare_immediate(raw) != end["id"]:
+        problems.append(f"Setup closing compare: site {end['compare']} ({raw}) is not cmp eax, {end['id']}")
+    taken = jump("Setup closing range", end["range"], "ge", end["jump"])
+    jump("Setup closing jump", end["jump"], "le")
+    checks.exact("Setup closing ret", end["ret"], "c3")
+    if taken and not int(end["compare"], 16) < int(end["range"], 16):
+        problems.append("Setup closing range: the jge does not follow its compare")
+
+    checks.exact("Setup dispatch keeps the tag ID in ECX", dispatch["tag_in_ecx"], "89c1")
+    checks.exact("Setup default branch tag ID", dispatch["push_tag"], "51")
+    message = dispatch["message"]
+    checks.exact("Setup default branch message", message["site"], "68" + le32(int(message["va"], 16)))
+    data("Setup default branch message", message["va"], message["text"])
+    if not int(dispatch["default"], 16) <= int(dispatch["push_tag"], 16) < int(message["site"], 16):
+        problems.append(f"Setup default branch: {dispatch['push_tag']} and {message['site']} do not follow "
+                        + dispatch["default"])
+    raw = checks.site("Setup default branch next tag", dispatch["default_next_tag"])
+    if raw is not None and jump_target(raw, int(dispatch["default_next_tag"], 16)) != int(dispatch["next_tag"], 16):
+        problems.append(f"Setup default branch: site {dispatch['default_next_tag']} ({raw}) is not a jump back to "
+                        + dispatch["next_tag"])
+
+    def selection(tag, entry):
+        if "between" not in entry:
+            checks.compare(tag, entry)
+        else:
+            if checks.tag_ids.get(tag) != entry["id"]:
+                problems.append(f"{tag}: analysis/tags.json gives {checks.tag_ids.get(tag)}, the map says "
+                                f"0x{entry['id']:x}")
+            for side, delta, condition in (("above", -1, "g"), ("below", 1, "ge")):
+                step = entry["between"][side]
+                raw = checks.site(f"{tag} {side} compare", step["compare"])
+                if raw is not None and compare_immediate(raw) != entry["id"] + delta:
+                    problems.append(f"{tag}: {side} compare site {step['compare']} ({raw}) is not cmp eax, "
+                                    f"0x{entry['id'] + delta:x}")
+                decoded = jump(f"{tag} {side} jump", step["jump"], condition)
+                about(f"{tag} {side} jump", step["jump"], tag)
+                if decoded and side == "above":
+                    first = min(int(store["read"], 16) for store in entry.get("offsets", {}).values())
+                    if not decoded[1] < first:
+                        problems.append(f"{tag}: the jg at {step['jump']} jumps to 0x{decoded[1]:08x}, past its first "
+                                        "read")
+        if "after_range" in entry:
+            raw = checks.site(f"{tag} selecting jg", entry["after_range"])
+            if raw is not None and not (re.fullmatch(r"7f[0-9a-f]{2}|0f8f[0-9a-f]{8}", raw)
+                                        and checks.about(entry["after_range"], tag)):
+                problems.append(f"{tag}: selecting site {entry['after_range']} ({raw}) is not a jg whose claim is "
+                                f"about {tag}")
+
+    for tag, entry in stores.items():
+        selection(tag, entry)
+        reads = [int(store["read"], 16) for store in entry["offsets"].values()]
+        if reads != sorted(reads):
+            problems.append(f"{tag}: its reads are not in value order")
+        for index, (offset, store) in enumerate(entry["offsets"].items()):
+            checks.call(f"{tag} + {offset} float read", store["read"], FLOAT_READER)
+            about(f"{tag} + {offset} float read", store["read"], tag)
+            if store["width"] != "dword" or len(store["sites"]) != 1:
+                problems.append(f"{tag} + {offset}: a float read is stored once as a dword")
+            following = reads[index + 1] if index + 1 < len(reads) else SETUP_LOADER_SPAN[1]
+            for va in store["sites"]:
+                checks.operand(f"{tag} + {offset}", va, {"kind": "store", "width": "dword", "base": "edi",
+                                                         "disp": int(offset, 16), "register": "st0"})
+                about(f"{tag} + {offset}", va, tag)
+                if not reads[index] < int(va, 16) < following:
+                    problems.append(f"{tag} + {offset}: store {va} does not follow its read {store['read']} before the "
+                                    "tag's next read")
+    for tag, entry in dispatch_only.items():
+        selection(tag, entry)
+        for va, write in entry["record_writes"].items():
+            disp = int(write["offset"], 16)
+            if write.get("index"):
+                # fstp dword ptr [edi + ecx*4 + disp8]: d9 /3, ModRM 0x5c (SIB, disp8), SIB 0x8f (ECX * 4 + EDI).
+                checks.exact(f"{tag} record write + {write['offset']}", va, f"d95c8f{disp:02x}")
+            else:
+                checks.operand(f"{tag} record write + {write['offset']}", va,
+                               {"kind": "store", "width": write["width"], "base": "edi", "disp": disp})
+            about(f"{tag} record write + {write['offset']}", va, tag)
+    gearing = dispatch_only.get("GEARING_ARRAY")
+    if gearing:
+        block = gearing["block"]
+        checks.call("GEARING_ARRAY count read", block["line"], INTEGER_READER)
+        checks.exact("GEARING_ARRAY count in EDX", block["count_in_edx"], "89c2")
+        checks.exact("GEARING_ARRAY count test", block["test"], "85c0")
+        exit_ = jump("GEARING_ARRAY exit", block["exit"], "e", dispatch["next_tag"])
+        for va, reader in zip(block["row"], (INTEGER_READER, FLOAT_READER), strict=True):
+            checks.call("GEARING_ARRAY row read", va, reader)
+        checks.exact("GEARING_ARRAY count decrement", block["decrement"], "4a")
+        raw = checks.site("GEARING_ARRAY loop", block["loop"])
+        if raw is not None and jump_target(raw, int(block["loop"], 16)) != int(block["exit"], 16):
+            problems.append(f"GEARING_ARRAY loop: site {block['loop']} ({raw}) is not a jump back to {block['exit']}")
+        if exit_ and not (int(block["line"], 16) < int(block["exit"], 16) < int(block["row"][0], 16)
+                          < int(block["decrement"], 16) < int(block["loop"], 16)):
+            problems.append("GEARING_ARRAY: its count read, exit test, row reads, decrement and loop are out of order")
+    mass = dispatch_only.get("MASS")
+    if mass:
+        table = mass["enum_table"]
+        checks.exact("MASS enum count", table["count"], "bb" + le32(table["entries"]))
+        checks.exact("MASS enum table", table["site"], "ba" + le32(int(table["va"], 16)))
+        if int(table["va"], 16) not in checks.by_va:
+            problems.append(f"MASS enum table: no byte-checked data at {table['va']}")
+    aerofoil = dispatch_only.get("AEROFOIL_ANGLES")
+    if aerofoil:
+        match = aerofoil["body_match"]
+        checks.operand("AEROFOIL_ANGLES body record", match["slot"], {"kind": "load", "width": "dword", "base": "ebp",
+                                                                      "disp": -0x18, "register": "eax"})
+        checks.call("AEROFOIL_ANGLES body match", match["call"], match["target"])
+
+    inherit_path_problems(checks, copy, SETUP_NAME_BYTES)
+    lookup_shape_problems(checks, "setup lookup", lookup, int(SETUP_LOOKUP["database"], 16))
+    if int(record["database"]["va"], 16) != int(SETUP_LOOKUP["database"], 16):
+        problems.append("SETUP_LOOKUP's database is not the one the setup loader keeps")
+    mapped = {int(va, 16) for entry in stores.values() for store in entry["offsets"].values() for va in store["sites"]}
+    mapped |= {int(va, 16) for entry in dispatch_only.values() for va in entry["record_writes"]}
+    for va, raw in sorted(checks.by_va.items()):
+        decoded = memory_operand(raw)
+        if (SETUP_LOADER_SPAN[0] <= va < SETUP_LOADER_SPAN[1] and decoded and decoded["kind"] == "store"
+                and decoded["base"] == "edi" and va not in mapped):
+            problems.append(f"byte-checked record store at 0x{va:08x} ({raw}) is in no mapped tag")
+
+    span = "setup copy"
+    for key, expected in (("push_ebp", "55"), ("frame", "89e5"), ("push_ebx", "53"), ("push_ecx", "51"),
+                          ("push_esi", "56"), ("push_edi", "57")):
+        checks.exact(f"Setup copy {key.replace('_', ' ')}", copy["saves"][key], expected, span)
+    for number_, exit_va in enumerate(copy["exits"], 1):
+        base = int(exit_va, 16)
+        for relative, expected in ((0, "8d65f0"), (3, "5f"), (4, "5e"), (5, "59"), (6, "5b"), (7, "5d"), (8, "c3")):
+            checks.exact(f"Setup copy exit {number_}", f"0x{base + relative:08x}", expected, span)
+    checks.operand("Setup copy record slot", copy["record_slot"], {"kind": "store", "width": "dword", "base": "ebp",
+                                                                   "disp": -0x14, "register": "eax"}, span)
+    for offset, move in copy["moves"].items():
+        disp, label = int(offset, 16), f"Setup copy + {offset}"
+        checks.operand(f"{label} load", move["load"], {"kind": "load", "width": move["width"], "base": "edx",
+                                                       "disp": disp, "register": move["register"]}, span)
+        checks.operand(f"{label} store", move["store"], {"kind": "store", "width": move["width"],
+                                                         "base": move["record"], "disp": disp,
+                                                         "register": move["register"]}, span)
+        if move["record_load"]:
+            checks.operand(f"{label} record", move["record_load"], {"kind": "load", "width": "dword", "base": "ebp",
+                                                                    "disp": -0x14, "register": move["record"]}, span)
+    for offset, block in copy["blocks"].items():
+        disp, sites, label = int(offset, 16), block["sites"], f"Setup copy block + {offset}"
+        checks.exact(f"{label} size", sites["size"], "b9" + le32(block["size"]), span)
+        checks.operand(f"{label} source", sites["source"], {"kind": "lea", "register": "esi", "base": "edx",
+                                                            "disp": disp}, span)
+        if "reload" in sites:
+            checks.operand(f"{label} reload", sites["reload"], {"kind": "load", "width": "dword", "base": "ebp",
+                                                                "disp": -0x14, "register": "edi"}, span)
+            checks.exact(f"{label} destination", sites["destination"],
+                         f"83c7{disp:02x}" if disp < 0x80 else "81c7" + le32(disp), span)
+        else:
+            checks.operand(f"{label} destination", sites["destination"],
+                           {"kind": "lea", "register": "edi", "base": block["record"], "disp": disp}, span)
+        for key, expected in (("keep_size", "89c8"), ("dword_count", "c1e902"), ("movsd", "f2a5"),
+                              ("remainder", "8ac8"), ("remainder_mask", "80e103"), ("movsb", "f2a4")):
+            checks.exact(f"{label} {key.replace('_', ' ')}", sites[key], expected, span)
+    tail = copy["tail"]
+    checks.operand("Setup copy tail record", tail["reload"], {"kind": "load", "width": "dword", "base": "ebp",
+                                                              "disp": -0x14, "register": "eax"}, span)
+    checks.call("Setup copy tail body lookup", tail["call"], tail["target"], span)
+    return problems
+
+
+def setup_layout_problems(header, stores=None, dispatch_only=None):
+    """List every mapped setup offset that disagrees with Fr3SetupRecord in recovered/fr3_database_layouts.h: the name,
+    each stored field, each dispatch-only record write, GEARING_ARRAY's indexed slots and SETUP_COPIED_ONLY."""
+    stores = SETUP_FIELD_STORES if stores is None else stores
+    dispatch_only = SETUP_DISPATCH_ONLY if dispatch_only is None else dispatch_only
+    expected = [("CAR_TYPE name", "0x00", "name", SETUP_NAME_BYTES)]
+    expected += [(f"{tag} + {offset}", offset, store["field"], 4)
+                 for tag, entry in stores.items() for offset, store in entry["offsets"].items()]
+    for tag, entry in dispatch_only.items():
+        for write in entry["record_writes"].values():
+            if write.get("index"):
+                expected.append((f"{tag} indexed write + {write['offset']}", SETUP_GEARING_SLOTS["offset"],
+                                 SETUP_GEARING_SLOTS["field"], 4 * SETUP_GEARING_SLOTS["count"]))
+            else:
+                expected.append((f"{tag} record write + {write['offset']}", write["offset"], write["field"],
+                                 BODY_WIDTHS[write["width"]]))
+    expected += [(f"copied only + {offset}", offset, field, 4) for offset, field in SETUP_COPIED_ONLY.items()]
+    return layout_problems(header, "Fr3SetupRecord", SETUP_RECORD_SIZE, expected)
+
+
+def setup_tags_used(records):
+    """Return the set of tags the setup records declare (INHERIT_TYPE included)."""
+    return {tag for record in records for tag in record["fields"]}
+
+
+def unmapped_setup_tags(records, stores=None, dispatch_only=None):
+    """Return {tag: (record, line)} for each tag the records use that is neither mapped, dispatch-only nor
+    structural."""
+    known = (set(SETUP_FIELD_STORES if stores is None else stores)
+             | set(SETUP_DISPATCH_ONLY if dispatch_only is None else dispatch_only) | SETUP_STRUCTURAL_TAGS)
+    unmapped = {}
+    for record in records:
+        for tag, field in record["fields"].items():
+            if tag not in known:
+                unmapped.setdefault(tag, (record["type"], field["line"]))
+    return dict(sorted(unmapped.items()))
+
+
+def verify_setups(records, evidence, tag_ids, header, loader, copy_lines):
+    """Check the parsed demo setups and the setup maps; return the summary verify_text_databases() adds."""
+    require(len(records) == SETUP_DEMO_COUNTS["records"], f"Setup record count mismatch: {len(records)}")
+    inherits = {record["type"]: record["fields"]["INHERIT_TYPE"]["values"][0]
+                for record in records if "INHERIT_TYPE" in record["fields"]}
+    require(inherits == SETUP_DEMO_INHERITS, f"Setup inheritance mismatch: {inherits}")
+    unmapped = unmapped_setup_tags(records)
+    require(not unmapped, "Setup tags neither mapped, dispatch-only nor structural: "
+            + ", ".join(f"{tag} (first in {name}, line {line})" for tag, (name, line) in unmapped.items()))
+    used = setup_tags_used(records)
+    require(used == SETUP_DEMO_TAGS, f"Setup tag set mismatch: {sorted(used ^ SETUP_DEMO_TAGS)}")
+    gearing = sum(1 for record in records if "GEARING_ARRAY" in record["fields"])
+    require(gearing == SETUP_DEMO_COUNTS["gearing_arrays"], f"Setup GEARING_ARRAY count mismatch: {gearing}")
+    untagged = [{"record": record["type"], **item} for record in records for item in record["untagged"]]
+    require(untagged == SETUP_DEMO_UNTAGGED, f"Setup untagged line mismatch: {untagged}")
+    words = dict(Counter(record["fields"]["MASS"]["values"][0] for record in records if "MASS" in record["fields"]))
+    require(words == SETUP_DEMO_MASS_WORDS, f"Setup MASS word counts mismatch: {words}")
+    fields = effective_setup_fields(records)
+    check_effective_scalars(records, fields, SETUP_FIELD_STORES, "Setup effective field")
+    early = sorted((name, item["tag"]) for name, entry in fields.items() for item in entry["overwritten"])
+    require(not early, f"Setup fields declared before INHERIT_TYPE: {early}")
+    problems = setup_evidence_problems(evidence, tag_ids)
+    require(not problems, "Setup stores lack byte-checked evidence: " + "; ".join(problems))
+    problems = setup_dispatch_problems(loader, tag_ids)
+    require(not problems, "Setup loader dispatch disagrees with the setup maps: " + "; ".join(problems))
+    problems = setup_copy_problems(copy_lines)
+    require(not problems, "Setup copy disagrees with SETUP_COPY: " + "; ".join(problems))
+    problems = setup_layout_problems(header)
+    require(not problems, "Setup stores disagree with recovered/fr3_database_layouts.h: " + "; ".join(problems))
+    return {"setup_records": len(records), "setup_inheritances": len(inherits),
+            "setup_mapped_tags": len(SETUP_FIELD_STORES), "setup_dispatch_only_tags": sorted(SETUP_DISPATCH_ONLY),
+            "setup_gearing_arrays": gearing, "setup_untagged_lines": untagged}
+
+
 def load_known_tags(path=REPO_ROOT / "analysis/tags.json"):
     return {tag["name"] for tag in json.loads(Path(path).read_text())}
 
@@ -7681,8 +8705,8 @@ def load_layout_header(path=REPO_ROOT / "recovered/fr3_database_layouts.h"):
 
 
 def read_database(game_dir, relative, known_tags, sound_info=False):
-    """Read and parse one database; CARDATA.DAT with parse_cars(), BRAKDATA.DAT with parse_brakes() and BODYDATA.DAT
-    with parse_bodies()."""
+    """Read and parse one database; CARDATA.DAT with parse_cars(), BRAKDATA.DAT with parse_brakes(), BODYDATA.DAT
+    with parse_bodies() and CARSETUP.DAT with parse_setups()."""
     data = (Path(game_dir) / relative).read_bytes()
     if relative == DATABASES["cars"]:
         records = parse_cars(data, known_tags)
@@ -7690,6 +8714,8 @@ def read_database(game_dir, relative, known_tags, sound_info=False):
         records = parse_brakes(data, known_tags)
     elif relative == DATABASES["bodies"]:
         records = parse_bodies(data, known_tags)
+    elif relative == DATABASES["setups"]:
+        records = parse_setups(data, known_tags)
     else:
         records = parse(data, known_tags, sound_info)
     return {"source": relative, "sha256": hashlib.sha256(data).hexdigest(), "records": records}
@@ -7712,14 +8738,14 @@ def table_dimensions(records, tag):
 
 
 def verify_text_databases(game_dir, known_tags, evidence=None, tag_ids=None, header=None, brake_loader=None,
-                          body_loader=None, body_helper=None, body_exports=None):
+                          body_loader=None, body_helper=None, body_exports=None, setup_loader=None, setup_copy=None):
     """Check the parsed demo databases against the counts observed in the data.
 
     evidence is the field-evidence.json site list, tag_ids the analysis/tags.json name-to-ID map, header the
-    text of recovered/fr3_database_layouts.h and brake_loader, body_loader and body_helper the asm_lines() of
-    load_brake_database.asm, load_body_database.asm and derive_body_dimensions.asm, and body_exports
-    load_body_list_exports(); by default the committed ones are
-    read.
+    text of recovered/fr3_database_layouts.h and brake_loader, body_loader, body_helper, setup_loader and setup_copy
+    the asm_lines() of load_brake_database.asm, load_body_database.asm, derive_body_dimensions.asm,
+    load_setup_database.asm and copy_setup_record.asm, and body_exports load_body_list_exports(); by default the
+    committed ones are read.
     """
     engines = read_database(game_dir, DATABASES["engines"], known_tags)["records"]
     gearboxes = read_database(game_dir, DATABASES["gearboxes"], known_tags)["records"]
@@ -7924,7 +8950,11 @@ def verify_text_databases(game_dir, known_tags, evidence=None, tag_ids=None, hea
     inexact = sorted(f"{car} {tag}" for car, entries in references.items() for tag, entry in entries.items()
                      if entry["match"] != "exact")
     require(not inexact, "Car references that match only ignoring case: " + ", ".join(inexact))
-    return {"engine_records": len(engines), "gearbox_records": len(gearboxes), "torque_arrays": len(torque),
+    setups = verify_setups(read_database(game_dir, DATABASES["setups"], known_tags)["records"], evidence, tag_ids,
+                           load_layout_header() if header is None else header,
+                           load_setup_loader_lines() if setup_loader is None else setup_loader,
+                           load_setup_copy_lines() if setup_copy is None else setup_copy)
+    return {**setups, "engine_records": len(engines), "gearbox_records": len(gearboxes), "torque_arrays": len(torque),
             "engine_mapped_tags": len(ENGINE_FIELD_STORES), "gearbox_mapped_tags": len(GEARBOX_FIELD_STORES),
             "torque_rows": [min(len(f["rows"]) for f in torque), max(len(f["rows"]) for f in torque)],
             "engine_inheritances": len(inherits), "engine_effective_field_records": len(fields),
@@ -7950,14 +8980,15 @@ def verify_text_databases(game_dir, known_tags, evidence=None, tag_ids=None, hea
 
 
 def write_databases(game_dir, output, known_tags, stems=tuple(DATABASES), bases=None):
-    """Parse the text databases under game_dir named by stems (by default all six) into <output>/<stem>.json;
+    """Parse the text databases under game_dir named by stems (by default all seven) into <output>/<stem>.json;
     return the record count per stem.
 
     cars.json adds `references`, each car's resolve_car_references() against the engine, gearbox, tyre, brake and
     body databases (each parsed once, whether or not stems writes it), with `bases`, by
     default the basis car_reference_bases() gives on the committed field-evidence.json and tag registry.
-    brakes.json adds `effective_fields`, effective_brake_fields() of its records, and bodies.json
-    effective_body_fields() of its and `lists`, resolve_body_lists() of its.
+    brakes.json adds `effective_fields`, effective_brake_fields() of its records, bodies.json
+    effective_body_fields() of its and `lists`, resolve_body_lists() of its, and setups.json
+    effective_setup_fields() of its.
     """
     require(Path(game_dir).is_dir(), f"Game directory does not exist: {game_dir}")
     require(set(stems) <= set(DATABASES), f"Unknown text databases: {sorted(set(stems) - set(DATABASES))}")
@@ -7986,6 +9017,8 @@ def write_databases(game_dir, output, known_tags, stems=tuple(DATABASES), bases=
         if stem == "bodies":
             database["effective_fields"] = effective_body_fields(database["records"])
             database["lists"] = resolve_body_lists(database["records"])
+        if stem == "setups":
+            database["effective_fields"] = effective_setup_fields(database["records"])
         if stem == "engines":
             database["effective_fields"] = effective_engine_fields(database["records"])
             database["untagged_inherit_consequences"] = untagged_inherit_consequences(database["records"])
@@ -7998,8 +9031,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("game_dir", type=Path, help="Extracted Program_Executable_Files directory")
     parser.add_argument("--output", type=Path, default=Path("artifacts/text-databases"),
-                        help="Directory for engines.json, gearboxes.json, tyres.json, cars.json, brakes.json and "
-                             "bodies.json")
+                        help="Directory for engines.json, gearboxes.json, tyres.json, cars.json, brakes.json, "
+                             "bodies.json and setups.json")
     parser.add_argument("--tags", type=Path, default=REPO_ROOT / "analysis/tags.json", help="Tag registry JSON")
     args = parser.parse_args()
     for stem, count in write_databases(args.game_dir, args.output, load_known_tags(args.tags)).items():

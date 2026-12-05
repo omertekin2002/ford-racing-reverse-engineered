@@ -221,17 +221,18 @@ class CompareUsageTests(CompareTestCase):
         database, engines, tyres, brakes = self.database(), self.engines(), self.tyres(), self.brakes()
         paths = {}
         for stem, data in (("gearboxes", database), ("engines", engines), ("tyres", tyres), ("brakes", brakes),
-                           ("status", STATUS)):
+                           ("bodies", self.bodies()), ("status", STATUS)):
             paths[stem] = self.root / f"{stem}.json"
             paths[stem].write_text(json.dumps(data), encoding="utf-8")
-        record_compare.build(paths["gearboxes"], paths["engines"], paths["tyres"], paths["brakes"], self.game, self.pe,
-                             self.output,
+        record_compare.build(paths["gearboxes"], paths["engines"], paths["tyres"], paths["brakes"], paths["bodies"],
+                             self.game, self.pe, self.output,
                              revision="0123abcd", status_path=paths["status"], car_usage=usage)
         return self.output.read_text(encoding="utf-8")
 
     def usage(self):
         """Cars naming the compare tests' records: two name the gearbox TRACK, the engine CHILD and the tyre OFFROAD
-        (one as both front and back), one the tyre CHILD as its front tyre; two name the brake ROAD, one TRACK."""
+        (one as both front and back), one the tyre CHILD as its front tyre; two name the brake ROAD, one TRACK; one
+        names the body CHILD."""
         return {"engines": {"CHILD": [("A", "CAR_ENGINE_TYPE", BYTE_CHECKED), ("B", "CAR_ENGINE_TYPE", BYTE_CHECKED)]},
                  "gearboxes": {"TRACK": [("A", "CAR_GEARBOX_TYPE", BYTE_CHECKED),
                                          ("B", "CAR_GEARBOX_TYPE", BYTE_CHECKED)]},
@@ -239,11 +240,12 @@ class CompareUsageTests(CompareTestCase):
                                        ("B", "CAR_BACK_TYRE_TYPE", BYTE_CHECKED)],
                            "CHILD": [("B", "CAR_FRONT_TYRE_TYPE", BYTE_CHECKED)]},
                  "brakes": {"ROAD": [("A", "CAR_BRAKE_TYPE", BYTE_CHECKED), ("B", "CAR_BRAKE_TYPE", BYTE_CHECKED)],
-                            "TRACK": [("C", "CAR_BRAKE_TYPE", BYTE_CHECKED)]}}
+                            "TRACK": [("C", "CAR_BRAKE_TYPE", BYTE_CHECKED)]},
+                 "bodies": {"CHILD": [("A", "CAR_BODY_TYPE", BYTE_CHECKED)]}}
 
     def test_each_matrix_counts_the_cars_and_links_the_record_block(self):
         page = self.build_with(self.usage())
-        self.assertEqual(page.count("<th>Used by cars"), 4)
+        self.assertEqual(page.count("<th>Used by cars"), 5)
         self.assertIn("<th>Used by cars<br><small><code>CAR_GEARBOX_TYPE</code></small></th>", page)
         self.assertIn("<th>Used by cars<br><small><code>CAR_ENGINE_TYPE</code></small></th>", page)
         self.assertIn("<th>Used by cars<br><small>front, back</small></th>", page)
@@ -262,7 +264,11 @@ class CompareUsageTests(CompareTestCase):
         brakes = dict(re.findall(r'<tr id="compare-brake-(\w+)"><td>.*?</td><td class="num">'
                                  r'<a href="brakes\.html#brake-\1-used-by">(\d+)</a></td>', page))
         self.assertEqual(brakes, {"ROAD": "2", "TRACK": "1", "TRACK_STRONG": "0"})
-        self.assertEqual(page.count('<p>The "Used by cars" column counts'), 4)
+        self.assertIn("<th>Used by cars<br><small><code>CAR_BODY_TYPE</code></small></th>", page)
+        bodies = dict(re.findall(r'<tr id="compare-body-(\w+)"><td>.*?</td><td class="num">'
+                                 r'<a href="bodies\.html#body-\1-used-by">(\d+)</a></td>', page))
+        self.assertEqual(bodies, {"ROOT": "0", "OTHER": "0", "CHILD": "1", "GRANDCHILD": "0"})
+        self.assertEqual(page.count('<p>The "Used by cars" column counts'), 5)
 
     def test_without_car_data_the_page_is_unchanged(self):
         before = self.build()

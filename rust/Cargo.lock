@@ -62,6 +62,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fr3-physics"
+version = "0.1.0"
+dependencies = [
+ "fr3-formats",
+ "fr3-vfs",
+ "serde_json",
+]
+
+[[package]]
 name = "fr3-vfs"
 version = "0.1.0"
 dependencies = [

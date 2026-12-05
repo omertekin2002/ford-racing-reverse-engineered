@@ -1,13 +1,13 @@
 // The per-frame race-step pieces that `FordRacing3App.stepRace` runs for every car, shared with the headless race
 // sweep (engine/scripts/race-sweep.ts) so the sweep measures exactly what the browser build drives.
 
-import type { RacingLine } from "../formats/databases";
+import type { RacingLine, ResolvedCarConfig } from "../formats/databases";
 import type { DrivingInput } from "../input/inputManager";
 import { resolveCarCollision } from "../physics/collision";
 import type { TrackProgress, TrackSpatial } from "../physics/trackSpatial";
 import type { VehiclePhysics } from "../physics/vehiclePhysics";
 import type { AiDriver, AiObstacle, CarControlOutput, TrackProgressSample } from "./aiDriver";
-import type { RacePhase } from "./raceManager";
+import type { OvertakeRecycle, RacePhase } from "./raceManager";
 import { clamp, type Vec3 } from "../math/mat4";
 
 export const EMPTY_DRIVING: DrivingInput = {
@@ -195,6 +195,29 @@ export function resolveRacerCollisions(
       onImpact?.(a, b, impulse);
     }
   }
+}
+
+const MPH_TO_MPS = 0.44704;
+
+/** OVERTAKE: the car's CARDATA `CAR_APPROXIMATE_TOP_SPEED` in m/s, the fastest it is recycled at (none if unauthored). */
+export function overtakeTopSpeed(config: Pick<ResolvedCarConfig, "car">): number | undefined {
+  const mph = config.car.fields.CAR_APPROXIMATE_TOP_SPEED ?? 0;
+  return mph > 0 ? mph * MPH_TO_MPS : undefined;
+}
+
+/**
+ * OVERTAKE: put a recycled rival's body where `RaceManager` moved it, rolling at the speed it chose (the car it was
+ * placed ahead of, capped at its own `topSpeed`), with its AI and recovery timers starting afresh.
+ */
+export function applyOvertakeRecycle(
+  racer: RaceStepRacer & { readonly ai?: Pick<AiDriver, "reset"> }, recycle: OvertakeRecycle,
+): void {
+  // The same 5 cm lift a grid slot gets, so the wheels settle onto the road instead of starting inside it.
+  const [x, y, z] = recycle.position;
+  racer.physics.placeRolling([x, y + 0.05, z], recycle.yaw, recycle.speed);
+  racer.ai?.reset();
+  racer.lowSpeedTimer = 0;
+  racer.flippedTimer = 0;
 }
 
 /** AI pedal while held on the grid before GO: revs up against the brakes, as the countdown shows. */

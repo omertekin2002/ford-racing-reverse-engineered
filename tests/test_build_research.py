@@ -32,7 +32,7 @@ EVIDENCE = ("evidence/annotated/selected.c", "evidence/annotated/status.json", "
 # The car loader's store of the back tyre record; without it in field-evidence.json, CAR_BACK_TYRE_TYPE is declared by
 # name.
 BACK_TYRE_STORE = 0x005210AC
-COUNTS = {"cars": 3, "engines": 7, "gearboxes": 3, "compared_gearboxes": 3, "compared_engines": 7, "compared_tyres": 3, "tyres": 3, "brakes": 2, "compared_brakes": 2, "bodies": 2, "pcg_collections": 2, "pcg_graphics": 5, "routines": 25,
+COUNTS = {"cars": 3, "engines": 7, "gearboxes": 3, "compared_gearboxes": 3, "compared_engines": 7, "compared_tyres": 3, "tyres": 3, "brakes": 2, "compared_brakes": 2, "bodies": 2, "compared_bodies": 2, "pcg_collections": 2, "pcg_graphics": 5, "routines": 25,
           "questions": 3}
 
 
@@ -105,16 +105,30 @@ BODIES = """:TYPE ROADSTER_BODY
         :POSITION -0.9 1.17 -2.25
 :END
 """
+# Two car setups for the analysis bundle's setups.json: ROADSTER_SETUP declares a GEARING_ARRAY block with its two
+# rows and a MASS line; COUPE_SETUP inherits ROADSTER_SETUP and declares one mapped field.
+SETUPS = """:CAR_TYPE ROADSTER_SETUP
+:RELAXATION_LENGTH 0.75
+:GEARING_ARRAY 2
+	-1, -5.00
+	0, 2.70
+:BRAKE_DISTRIBUTION 0.80
+:MASS BALLAST, 100.00, 0.00, 0.4, 1.0
+:CAR_TYPE COUPE_SETUP
+:INHERIT_TYPE ROADSTER_SETUP
+:SUSPENSION_MIN_EXTENSION -0.675, -0.68
+:END
+"""
 
 
 def write_game(root):
-    """Write the six text databases, with the demo's CRLF line ends, under root; return root.
+    """Write the seven text databases, with the demo's CRLF line ends, under root; return root.
 
     The engines include INDIGO's colon-less line, which the Open questions page requires, and every gearbox declares
     the nine mapped tags, which the Compare records page requires.
     """
     for stem, text in (("engines", QUESTION_ENGINES), ("gearboxes", COMPARE_GEARBOXES), ("tyres", TYRES),
-                       ("cars", CARS), ("brakes", BRAKES), ("bodies", BODIES)):
+                       ("cars", CARS), ("brakes", BRAKES), ("bodies", BODIES), ("setups", SETUPS)):
         path = root / DATABASES[stem]
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(text.replace("\n", "\r\n").encode("ascii"))
@@ -376,10 +390,12 @@ class BuildTests(ResearchTestCase):
             for fragment in fragments:
                 self.assertIn(f'id="{fragment}"', cars, (page, fragment))
         compare = pages["compare.html"]
-        self.assertEqual(compare.count("<th>Used by cars"), 4)
+        self.assertEqual(compare.count("<th>Used by cars"), 5)
         self.assertIn('<td class="num"><a href="brakes.html#brake-ROAD-used-by">2</a></td>', compare)
         self.assertIn('<td class="num"><a href="brakes.html#brake-TRACK-used-by">1</a></td>', compare)
         self.assertEqual(len(re.findall(r'<tr id="compare-brake-\w+">', compare)), COUNTS["compared_brakes"])
+        self.assertEqual(len(re.findall(r'<tr id="compare-body-\w+">', compare)), COUNTS["compared_bodies"])
+        self.assertIn('<td class="num"><a href="bodies.html#body-COUPE_BODY-used-by">', compare)
         self.assertIn('<td>front <a href="tyres.html#tyre-CHILD-used-by">2</a><br>back '
                       '<a href="tyres.html#tyre-CHILD-used-by">1</a></td>', compare)
         self.assertIn('<td class="num"><a href="gearboxes.html#gearbox-TRACK-used-by">0</a></td>', compare)
@@ -546,7 +562,7 @@ class BuildTests(ResearchTestCase):
                      "evidence/selected/field-evidence.json", *ASM):
             self.assertIn(f'href="{href}"', routines)
         self.assertEqual(routines.count('<section class="routine"'), 25)
-        self.assertEqual(routines.count('<tr class="site"'), 1612)
+        self.assertEqual(routines.count('<tr class="site"'), 2052)
         self.assertIn('<a href="index.html">Explore findings</a>', routines)
         # Each routine's anchor is a real id: verify_research() accepts a deep link to it from another page.
         index = self.output / INDEX_PAGE
@@ -828,6 +844,16 @@ class VerifierTests(unittest.TestCase):
                 self.edit("brakes.html", f'id="{anchor}"', 'id="gone"')
                 self.reject(f"compare.html has a broken local link: 'brakes.html#{anchor}' names no id in brakes.html")
 
+    def test_compare_page_links_a_missing_body_page_anchor(self):
+        # A declaration row, a store-table row, an "Effective fields" table, an element table and a "Used by cars"
+        # block on the body page, each linked from the Compare records page's body section.
+        for anchor in ("body-ROADSTER_BODY-line-6", "body-store-DIMENSIONS", "body-COUPE_BODY-effective",
+                       "body-COUPE_BODY-list-AEROFOIL", "body-COUPE_BODY-used-by"):
+            with self.subTest(anchor=anchor):
+                self.setUp()
+                self.edit("bodies.html", f'id="{anchor}"', 'id="gone"')
+                self.reject(f"compare.html has a broken local link: 'bodies.html#{anchor}' names no id in bodies.html")
+
     def test_record_pages_link_a_missing_cars_page_anchor(self):
         # A car section and a car loader row on the cars page, each linked from the record pages' "Used by cars"
         # blocks and the compare page's counts link those blocks.
@@ -929,7 +955,7 @@ class CommandTests(unittest.TestCase):
         result = self.run_script("--game", str(write_game(self.root / "game")), "--output", str(output))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Wrote 11 verified pages", result.stdout)
-        self.assertIn("3 cars, 7 engines (7 compared), 3 gearboxes (3 compared), 3 tyres (3 compared), 2 brakes (2 compared), 2 bodies, 62 PCG collections, 654 graphics, 25 routines and "
+        self.assertIn("3 cars, 7 engines (7 compared), 3 gearboxes (3 compared), 3 tyres (3 compared), 2 brakes (2 compared), 2 bodies (2 compared), 62 PCG collections, 654 graphics, 25 routines and "
                       "3 open questions", result.stdout)
         self.assertEqual(files_under(output), sorted((*PAGES, *EVIDENCE)))
         self.assertIn("62 collections, 654 graphics", (output / INDEX_PAGE).read_text(encoding="utf-8"))

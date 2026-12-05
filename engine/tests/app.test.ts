@@ -2214,6 +2214,102 @@ test("RCRES marks a knocked-out player ELIMINATED! and eliminated rows ELIMINATE
   assert.ok(times.slice(0, 4).every(time => time !== "ELIMINATED"));
 });
 
+test("CMODE offers OVERTAKE on BUTTON5 with its icon and strings, and ROPT then fixes 5 opponents with no laps", demoOptions, async () => {
+  const { assets, ctx, cars, tracks } = await frontEnd();
+  const menu = new MenuController({
+    cars, tracks, trackId: assets.defaultTrackId, languages: assets.languages,
+    createScene: (state, view) => buildMenuScene(state, view, ctx),
+  });
+  press(menu, "anyKey");
+  press(menu, "down");
+  press(menu, "confirm");
+  assert.equal(menu.getView().state, "MODE_SELECT");
+  const icons = menu.screen!.getDrawItems().filter(item => /^BUTTON[1-9]$/.test(item.id));
+  assert.deepEqual(icons.map(item => [item.id, item.textureRef?.entryName]), [
+    ["BUTTON1", "racing"], ["BUTTON2", "boost"], ["BUTTON3", "eliminat"], ["BUTTON4", "raceline"], ["BUTTON5", "overt"],
+  ]);
+  assert.ok(MODE_ICON_TEXTURES.OVERTAKE.endsWith("MODEICON\\OVERT.PSD"));
+  assert.ok(assets.getUiTextureSize(MODE_ICON_TEXTURES.OVERTAKE), "the OVERT icon resolves in MODEICON/graphics.pcg");
+  for (let i = 0; i < 4; i++) press(menu, "right");
+  assert.equal(menu.screen!.getFocusedId()?.toUpperCase(), "BUTTON5");
+  const scene = buildMenuScene("MODE_SELECT", menu.getView(), ctx)!;
+  scene.screen.setFocus("BUTTON5");
+  scene.tick!(0, menu.getView());
+  const text = (id: string) => scene.screen.getDrawItems().find(item => item.id === id)?.text;
+  assert.deepEqual(MODE_TEXT_KEYS.OVERTAKE, { name: "TXT_GAMEMODE_OVERTAKE", description: "TXT_GAMEMODE_OVERTAKE_DES" });
+  assert.equal(text("MODENAME"), "OVERTAKE");
+  assert.match(text("MODEDESC") ?? "", /OVERTAKE AS MANY VEHICLES AS YOU CAN BEFORE THE TIME COUNTS DOWN/);
+  press(menu, "confirm");
+  assert.equal(menu.getView().raceOptions.mode, "OVERTAKE");
+  for (let i = 0; i < 4; i++) press(menu, "confirm");
+  assert.equal(menu.getView().state, "RACE_OPTIONS");
+  const ropt = menu.screen!;
+  const value = (id: string) => ropt.getDrawItems().find(item => item.id === id)?.text;
+  // OPPONENTS reads 5 and LAPS "-": the race ends on time or its target, so neither row can be focused.
+  assert.deepEqual([value("LAPSNUMBER"), value("OPPSNUMBER")], ["-", "5"]);
+  assert.equal(ropt.getFocusedId()?.toUpperCase(), "FIELD");
+  press(menu, "up");
+  assert.ok(!["LAPS", "OPPS"].includes(ropt.getFocusedId()?.toUpperCase() ?? ""));
+  for (let i = 0; i < 6 && ropt.getFocusedId()?.toUpperCase() !== "RACE"; i++) press(menu, "down");
+  menu.drainCommands();
+  press(menu, "confirm");
+  const launch = menu.drainCommands().find(command => command.type === "LaunchRaceRequest");
+  assert.ok(launch && launch.type === "LaunchRaceRequest");
+  assert.deepEqual([launch.setup.mode, launch.setup.opponents], ["OVERTAKE", 5]);
+});
+
+test("RCRES of an OVERTAKE race shows the result, the count, the target and the time remaining, not an order", demoOptions, async () => {
+  const { assets, ctx, cars, tracks } = await frontEnd();
+  const view = new MenuController({ cars, tracks, trackId: assets.defaultTrackId, languages: assets.languages }).getView();
+  const standings = buildRaceResultRows([
+    { carId: "C0", isPlayer: true, progress: 0.9, totalRaceTime: 80, bestLapTime: null, finishTime: null },
+    { carId: "C1", progress: 0.8, totalRaceTime: 80, bestLapTime: null, finishTime: null },
+  ], 1, id => `Car ${id}`);
+  const resultsView = { ...view, state: "RESULTS" as const, standings };
+  const lists = (scene: AppMenuScene, id: string) =>
+    scene.screen.getDrawItems().filter(item => item.listRow?.listId === id).map(item => item.text);
+  for (const [result, timeLeft, title, rows] of [
+    ["WON", 12.5, "YOU WIN", [["NUMBER OF OVERTAKES:", "23"], ["REQUIRED NUMBER OF OVERTAKES:", "23"], ["TIME REMAINING", "00:12.50"]]],
+    ["LOST", 0, "YOU LOSE", [["NUMBER OF OVERTAKES:", "9"], ["REQUIRED NUMBER OF OVERTAKES:", "23"]]],
+  ] as const) {
+    const scene = buildMenuScene("RESULTS", resultsView, {
+      ...ctx, resultsMode: () => "OVERTAKE", resultsPlayerIndex: () => 0,
+      resultsOvertake: () => ({
+        timeLimit: 90, timeLeft, overtakes: result === "WON" ? 23 : 9, required: 23, result, recycles: 4,
+      }),
+    })!;
+    settle(scene, resultsView);
+    assert.equal(drawn(scene, "BUTTON1")?.text, title);
+    assert.equal(drawn(scene, "MODETITLE")?.text, "OVERTAKE");
+    assert.equal(drawn(scene, "MODEICON")?.textureRef?.entryName, "overt");
+    scene.filterInput!({ ...idleInput, confirm: true });
+    settle(scene, resultsView);
+    assert.deepEqual(lists(scene, "LISTBOX1"), rows.map(([name]) => name));
+    assert.deepEqual(lists(scene, "LISTBOX2"), rows.map(([, value]) => value));
+  }
+  // German's REQUIRED NUMBER OF OVERTAKES (347 px) is wider than RCRES's half-width name column; it still starts on
+  // screen and ends before the values.
+  assets.setLanguage("GR");
+  const german = assets.translation;
+  assets.setLanguage("EN");
+  const scene = buildMenuScene("RESULTS", resultsView, {
+    ...ctx, translation: german, resultsMode: () => "OVERTAKE", resultsPlayerIndex: () => 0,
+    resultsOvertake: () => ({ timeLimit: 90, timeLeft: 0, overtakes: 9, required: 23, result: "LOST", recycles: 0 }),
+  })!;
+  settle(scene, resultsView);
+  scene.filterInput!({ ...idleInput, confirm: true });
+  settle(scene, resultsView);
+  const font = ctx.fonts![2]!.font;
+  const rows = scene.screen.getDrawItems().filter(item => item.listRow);
+  const valuesStart = Math.min(...rows.filter(item => item.listRow!.listId === "LISTBOX2").map(item => item.textRect.x * 640));
+  const labels = rows.filter(item => item.listRow!.listId === "LISTBOX1");
+  assert.equal(labels.length, 2);
+  for (const item of labels) {
+    const end = (item.textRect.x + item.textRect.width) * 640;
+    assert.ok(end - measureTextLine(font, item.text!) >= 0 && end < valuesStart, `${item.text}: ${end - measureTextLine(font, item.text!)}..${end}`);
+  }
+});
+
 // ─── Shuffle Competition cups on the real CMPSL / CMPDS / CMPR / ERND / ENDC scripts ─────────────────────────
 
 test("cup screens: GAMEF entry, CMPSL icons and locks, CMPDS rounds, CMPR standings, ERND buttons, ENDC result",
@@ -2222,7 +2318,7 @@ test("cup screens: GAMEF entry, CMPSL icons and locks, CMPDS rounds, CMPR standi
     const cups = buildMenuCups(cupDefinitions(assets.competitions), {
       carIds: assets.installedCars.map(cfg => cfg.car.id), trackIds: assets.installedTracks.map(t => t.id),
     });
-    // Cups 1-9 and 11-14 play; COMPETITION10 needs OVERTAKE and DRAFTING.
+    // Cups 1-9 and 11-14 play; COMPETITION10 needs DRAFTING (its OVERTAKE rounds are playable now).
     assert.deepEqual(cups.map(cup => cup.playable), [...Array(9).fill(true), false, ...Array(4).fill(true)]);
     await assets.preloadUiTextures([], cupTextures(cups.map(cup => cup.definition)));
     const ctx: MenuSceneContext = { ...baseCtx, tracks, resultsMode: () => "RACING_BOOST", resultsPlayerIndex: () => 1 };
