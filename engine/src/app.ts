@@ -2453,15 +2453,23 @@ export class FordRacing3App {
   /** Resolve at the next idle moment of a front-end screen (never while a race loads, runs or shows over a race). */
   private frontEndIdle(): Promise<void> {
     return new Promise(resolve => {
+      const busy = () => {
+        const view = this.menu.getView();
+        return view.state === "LOADING" || view.state === "IN_GAME" || OVER_RACE_STATES.has(view.state) || view.inGameOptions;
+      };
+      // A race can start between scheduling the idle callback and running it, so check the state again there.
+      const settle = () => {
+        if (this.disposed || !busy()) resolve();
+        else this.view.setTimeout(check, 250);
+      };
       const check = () => {
         if (this.disposed) return resolve();
-        const view = this.menu.getView();
-        if (view.state === "LOADING" || view.state === "IN_GAME" || OVER_RACE_STATES.has(view.state) || view.inGameOptions) {
+        if (busy()) {
           this.view.setTimeout(check, 250);
         } else if (typeof (this.view as Partial<Window>).requestIdleCallback === "function") {
-          this.view.requestIdleCallback(() => resolve(), { timeout: 500 });
+          this.view.requestIdleCallback(settle, { timeout: 500 });
         } else {
-          this.view.setTimeout(resolve, 16);
+          this.view.setTimeout(settle, 16);
         }
       };
       check();
