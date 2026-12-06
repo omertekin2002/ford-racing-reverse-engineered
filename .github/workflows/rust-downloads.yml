@@ -160,6 +160,8 @@ jobs:
         with:
           workspaces: rust
           key: web
+      - name: Install ALSA's headers (the native fr3-play that writes the packs links ALSA)
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
       - name: Restore wasm-bindgen and wasm-opt
         id: tools
         uses: actions/cache@v4
