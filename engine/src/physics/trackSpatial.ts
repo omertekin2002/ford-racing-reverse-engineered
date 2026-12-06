@@ -108,13 +108,28 @@ class Grid<T> {
    * entries past the returned count are stale.
    */
   near(x: number, z: number, radius: number, out: T[]): number {
+    const args = this.nearArgs;
+    args[0] = x;
+    args[1] = z;
+    args[2] = radius;
+    return this.nearOfArgs(out);
+  }
+
+  /**
+   * `near(nearArgs[0], nearArgs[1], nearArgs[2], out)`. The per-substep queries pass their numbers this way: V8 boxed
+   * each number passed to a call it did not inline in a fresh heap number.
+   */
+  readonly nearArgs = new Float64Array(3);
+
+  nearOfArgs(out: T[]): number {
+    const x = this.nearArgs[0]!, z = this.nearArgs[1]!, radius = this.nearArgs[2]!;
     const query = ++this.query;
     let count = this.list(this.oversized, query, out, 0);
     const left = Math.floor((x - radius) / this.size), right = Math.floor((x + radius) / this.size);
     const near = Math.floor((z - radius) / this.size), far = Math.floor((z + radius) / this.size);
     if (!(Number.isSafeInteger(left) && Number.isSafeInteger(near) && Number.isSafeInteger(right) && Number.isSafeInteger(far))
       || (right - left + 1) * (far - near + 1) > 1024) {
-      for (const cell of this.allCells) count = this.list(cell, query, out, count);
+      for (let i = 0; i < this.allCells.length; i++) count = this.list(this.allCells[i]!, query, out, count);
       return count;
     }
     for (let cx = left; cx <= right; cx++) {
@@ -148,8 +163,9 @@ const wrap = (value: number, count: number) => ((value % count) + count) % count
 /** Which side of the XZ edge p → q the point (x, z) lies on (positive: outside a counter-clockwise triangle). */
 const edgeSide = (p: Readonly<Vec3>, q: Readonly<Vec3>, x: number, z: number) =>
   (q[0] - p[0]) * (z - p[2]) - (q[2] - p[2]) * (x - p[0]);
-/** `unit(x, y, z)` written into `out`. */
-function unitInto(out: Vec3, x: number, y: number, z: number): Vec3 {
+/** `unit(v[0], v[1], v[2])` written into `v`. It takes no numbers, so a call V8 does not inline boxes none. */
+function unitInPlace(out: Vec3): Vec3 {
+  const x = out[0], y = out[1], z = out[2];
   const length = hypot3(x, y, z);
   if (length > 1e-9) {
     out[0] = x / length;
@@ -184,7 +200,17 @@ export class TrackSpatial {
     interpolant: 0, segmentIndex: 0, distanceAlongTrack: 0, point: [0, 0, 0], forward: [0, 0, 0], right: [0, 0, 0],
     lateralOffset: 0, halfWidth: 0, curvatureRadius: 0,
   };
+  /** The result of `queryTransientProgress`. */
+  private readonly transientProgress: TrackProgress = {
+    interpolant: 0, segmentIndex: 0, distanceAlongTrack: 0, point: [0, 0, 0], forward: [0, 0, 0], right: [0, 0, 0],
+    lateralOffset: 0, halfWidth: 0, curvatureRadius: 0,
+  };
   private readonly nearBarriers: Segment[] = [];
+  /**
+   * The point of the current ground, progress or barrier query: [x, y, z, spline t]. The queries pass their numbers
+   * to their helpers through it, because V8 boxes each number passed to a call it does not inline in a fresh heap number.
+   */
+  private readonly q = new Float64Array(4);
   /** `meshGround` scan state, so the per-triangle loop allocates nothing. */
   private bestTriangle: Triangle | undefined;
   private bestHeight = 0;
@@ -274,16 +300,25 @@ export class TrackSpatial {
    * leaving `out` untouched, when no triangle covers (x, z).
    */
   private meshGround(x: number, y: number, z: number, out: GroundHit, below = false): boolean {
+    this.q[0] = x;
+    this.q[1] = y;
+    this.q[2] = z;
+    return this.meshGroundAtQuery(out, below);
+  }
+
+  /** `meshGround(q[0], q[1], q[2], out, below)`. */
+  private meshGroundAtQuery(out: GroundHit, below: boolean): boolean {
+    const x = this.q[0]!, z = this.q[2]!;
     this.bestTriangle = undefined;
     this.bestHeight = 0;
     this.bestGap = Infinity;
     const cell = this.ground.cell(x, z);
     if (below) {
-      if (cell) this.scanTrianglesBelow(cell, x, y, z);
-      if (this.ground.oversized.length) this.scanTrianglesBelow(this.ground.oversized, x, y, z);
+      if (cell) this.scanTrianglesBelow(cell);
+      if (this.ground.oversized.length) this.scanTrianglesBelow(this.ground.oversized);
     } else {
-      if (cell) this.scanTriangles(cell, x, y, z);
-      if (this.ground.oversized.length) this.scanTriangles(this.ground.oversized, x, y, z);
+      if (cell) this.scanTriangles(cell);
+      if (this.ground.oversized.length) this.scanTriangles(this.ground.oversized);
     }
     // scanTriangles updated it; TypeScript still narrows the field to the undefined assigned above.
     const best = this.bestTriangle as Triangle | undefined;
@@ -299,7 +334,9 @@ export class TrackSpatial {
     return true;
   }
 
-  private scanTriangles(triangles: readonly Triangle[], x: number, y: number, z: number): void {
+  /** Scan for the closest triangle to height q[1] under (q[0], q[2]). */
+  private scanTriangles(triangles: readonly Triangle[]): void {
+    const x = this.q[0]!, y = this.q[1]!, z = this.q[2]!;
     for (let i = 0; i < triangles.length; i++) {
       const { a, b, c, normal } = triangles[i]!;
       if (edgeSide(a, b, x, z) > 1e-7 || edgeSide(b, c, x, z) > 1e-7 || edgeSide(c, a, x, z) > 1e-7) continue;
@@ -313,8 +350,9 @@ export class TrackSpatial {
     }
   }
 
-  /** `scanTriangles` for `meshGround(..., below = true)`: the highest triangle at or below `top`. */
-  private scanTrianglesBelow(triangles: readonly Triangle[], x: number, top: number, z: number): void {
+  /** `scanTriangles` for `meshGround(..., below = true)`: the highest triangle at or below `top` (q[1]). */
+  private scanTrianglesBelow(triangles: readonly Triangle[]): void {
+    const x = this.q[0]!, top = this.q[1]!, z = this.q[2]!;
     for (let i = 0; i < triangles.length; i++) {
       const { a, b, c, normal } = triangles[i]!;
       if (edgeSide(a, b, x, z) > 1e-7 || edgeSide(b, c, x, z) > 1e-7 || edgeSide(c, a, x, z) > 1e-7) continue;
@@ -344,20 +382,61 @@ export class TrackSpatial {
    * suspension mount instead, so it always stands on the top surface.
    */
   queryGroundBelowInto(x: number, top: number, z: number, out: GroundHit): GroundHit {
-    if (this.meshGround(x, top, z, out, true)) return out;
-    return this.queryGroundInto(x, top, z, out);
+    const q = this.q;
+    q[0] = x;
+    q[1] = top;
+    q[2] = z;
+    return this.groundBelowAtQuery(out);
+  }
+
+  /** `queryGroundBelowInto(point[0], point[1], point[2], out)`, for per-substep callers (it takes no numbers). */
+  queryGroundBelowAt(point: Readonly<Vec3>, out: GroundHit): GroundHit {
+    const q = this.q;
+    q[0] = point[0];
+    q[1] = point[1];
+    q[2] = point[2];
+    return this.groundBelowAtQuery(out);
+  }
+
+  private groundBelowAtQuery(out: GroundHit): GroundHit {
+    if (this.meshGroundAtQuery(out, true)) return out;
+    return this.groundAtQuery(out);
   }
 
   queryGroundInto(x: number, y: number, z: number, out: GroundHit): GroundHit {
-    if (this.meshGround(x, y, z, out)) return out;
-    const progress = this.queryProgress(x, z, undefined, this.progressScratch);
+    const q = this.q;
+    q[0] = x;
+    q[1] = y;
+    q[2] = z;
+    return this.groundAtQuery(out);
+  }
+
+  /** `queryGroundInto(point[0], point[1], point[2], out)`, for per-substep callers (it takes no numbers). */
+  queryGroundAt(point: Readonly<Vec3>, out: GroundHit): GroundHit {
+    const q = this.q;
+    q[0] = point[0];
+    q[1] = point[1];
+    q[2] = point[2];
+    return this.groundAtQuery(out);
+  }
+
+  /** `queryGroundInto(q[0], q[1], q[2], out)`. */
+  private groundAtQuery(out: GroundHit): GroundHit {
+    if (this.meshGroundAtQuery(out, false)) return out;
+    const x = this.q[0]!, y = this.q[1]!, z = this.q[2]!;
+    const progress = this.progressAtQuery(undefined, this.progressScratch);
     const distance = hypot2(x - progress.point[0], z - progress.point[2]);
     const hit = this.positions.length > 0 && distance <= this.corridorHalfWidth(progress) + 2;
     const { forward, point } = progress;
     out.hit = hit;
     out.height = hit ? point[1] : y;
-    if (hit) unitInto(out.normal, -forward[0] * forward[1], 1 - forward[1] ** 2, -forward[2] * forward[1]);
-    else {
+    if (hit) {
+      const normal = out.normal;
+      normal[0] = -forward[0] * forward[1];
+      normal[1] = 1 - forward[1] ** 2;
+      normal[2] = -forward[2] * forward[1];
+      unitInPlace(normal);
+    } else {
       out.normal[0] = 0;
       out.normal[1] = 1;
       out.normal[2] = 0;
@@ -373,10 +452,11 @@ export class TrackSpatial {
   }
 
   /**
-   * The Catmull-Rom point and tangent of segment i at t, written into `point` and `tangent` (the per-axis arithmetic is
+   * The Catmull-Rom point and tangent of segment i at t = q[3], written into `point` and `tangent` (the per-axis arithmetic is
    * unchanged from the closure-and-tuple form this replaced, so results are bit-identical).
    */
-  private curve(i: number, t: number, point: Vec3, tangent: Vec3): void {
+  private curveAtQuery(i: number, point: Vec3, tangent: Vec3): void {
+    const t = this.q[3]!;
     const pa = this.position(i - 1), pb = this.position(i), pc = this.position(i + 1), pd = this.position(i + 2);
     for (let axis = 0; axis < 3; axis++) {
       const a = pa[axis]!, b = pb[axis]!, c = pc[axis]!, d = pd[axis]!;
@@ -392,7 +472,25 @@ export class TrackSpatial {
    * The racing-line position nearest (x, z). With `out`, the result is written into it (its vectors included) instead
    * of a new object: for the per-substep ground and barrier queries, which read it at once and keep nothing.
    */
+  /**
+   * `queryProgress(x, z)` into one progress this spatial reuses: valid only until the next `queryTransientProgress`.
+   * For a caller that reads the result straight away and keeps none of it.
+   */
+  queryTransientProgress(x: number, z: number): TrackProgress {
+    this.q[0] = x;
+    this.q[2] = z;
+    return this.progressAtQuery(undefined, this.transientProgress);
+  }
+
   queryProgress(x: number, z: number, hintIndex?: number, out?: TrackProgress): TrackProgress {
+    this.q[0] = x;
+    this.q[2] = z;
+    return this.progressAtQuery(hintIndex, out);
+  }
+
+  /** `queryProgress(q[0], q[2], hintIndex, out)`. */
+  private progressAtQuery(hintIndex: number | undefined, out: TrackProgress | undefined): TrackProgress {
+    const x = this.q[0]!, z = this.q[2]!;
     const count = this.positions.length;
     const segmentCount = this.segmentCount;
     let segmentIndex = 0, t = 0, best = Infinity;
@@ -404,7 +502,13 @@ export class TrackSpatial {
       const nearby = this.nearSegments;
       let nearCount = 0;
       for (let pass = 0; pass < 3; pass++) {
-        if (pass === 1) nearCount = this.segments.near(x, z, this.cellSize, nearby);
+        if (pass === 1) {
+          const args = this.segments.nearArgs;
+          args[0] = x;
+          args[1] = z;
+          args[2] = this.cellSize;
+          nearCount = this.segments.nearOfArgs(nearby);
+        }
         if (pass === 2 && !(best > this.cellSize ** 2)) break;
         const n = pass === 0 ? (hasHint ? 1 : 0) : pass === 1 ? nearCount : segmentCount;
         for (let k = 0; k < n; k++) {
@@ -432,7 +536,8 @@ export class TrackSpatial {
         const i = candidate === 0 ? initialIndex : wrap(initialIndex + (candidate === 1 ? -1 : 1), count);
         let fraction = candidate === 0 ? initialT : candidate === 1 ? 1 : 0;
         for (let iteration = 0; iteration < 4; iteration++) {
-          this.curve(i, fraction, point, tangent);
+          this.q[3] = fraction;
+          this.curveAtQuery(i, point, tangent);
           const dx = tangent[0], dz = tangent[2];
           const lengthSq = dx * dx + dz * dz;
           if (lengthSq < 1e-9) break;
@@ -440,7 +545,8 @@ export class TrackSpatial {
           if (Math.abs(next - fraction) < 1e-6) break;
           fraction = next;
         }
-        this.curve(i, fraction, point, tangent);
+        this.q[3] = fraction;
+        this.curveAtQuery(i, point, tangent);
         const distance = (x - point[0]) ** 2 + (z - point[2]) ** 2;
         if (distance < best) {
           best = distance;
@@ -462,7 +568,10 @@ export class TrackSpatial {
       lateralOffset: 0, halfWidth: 0, curvatureRadius: 0,
     } as TrackProgress;
     const point = progress.point, tangent = this.curveScratch.tangent;
-    if (count >= 3) this.curve(segmentIndex, t, point, tangent);
+    if (count >= 3) {
+      this.q[3] = t;
+      this.curveAtQuery(segmentIndex, point, tangent);
+    }
     else {
       const start = count ? this.position(segmentIndex) : undefined;
       const sx = start ? start[0] : x, sy = start ? start[1] : 0, sz = start ? start[2] : z;
@@ -481,20 +590,39 @@ export class TrackSpatial {
     const dy = useTangent ? tangent[1] : fallback ? fallback[1] : 0;
     const dz = useTangent ? tangent[2] : fallback ? fallback[2] : 1;
     const forward = progress.forward, right = progress.right;
-    if (hypot2(dx, dz) > 1e-9) unitInto(forward, dx, dy, dz);
-    else {
+    if (hypot2(dx, dz) > 1e-9) {
+      forward[0] = dx;
+      forward[1] = dy;
+      forward[2] = dz;
+      unitInPlace(forward);
+    } else {
       forward[0] = 0;
       forward[1] = 0;
       forward[2] = 1;
     }
-    unitInto(right, forward[2], 0, -forward[0]);
+    right[0] = forward[2];
+    right[1] = 0;
+    right[2] = -forward[0];
+    unitInPlace(right);
     const interpolant = segmentCount ? (segmentIndex + t) / segmentCount : 0;
     progress.interpolant = interpolant;
     progress.segmentIndex = segmentIndex;
     progress.distanceAlongTrack = interpolant * this.length;
     progress.lateralOffset = (x - point[0]) * right[0] + (z - point[2]) * right[2];
-    progress.halfWidth = Math.max(0, lerp(a?.width ?? 0, b?.width ?? a?.width ?? 0, t) / 2);
-    progress.curvatureRadius = lerp(a?.curvatureRadius ?? 0, b?.curvatureRadius ?? a?.curvatureRadius ?? 0, t);
+    // lerp(a?.width ?? 0, b?.width ?? a?.width ?? 0, t), and the same for the curvature radius, as branches: merging a
+    // point's number with the default boxed it in a fresh heap number.
+    let aWidth = 0, aRadius = 0;
+    if (a) {
+      aWidth = a.width;
+      aRadius = a.curvatureRadius;
+    }
+    let bWidth = aWidth, bRadius = aRadius;
+    if (b) {
+      bWidth = b.width;
+      bRadius = b.curvatureRadius;
+    }
+    progress.halfWidth = Math.max(0, (aWidth + (bWidth - aWidth) * t) / 2);
+    progress.curvatureRadius = aRadius + (bRadius - aRadius) * t;
     return progress;
   }
 
@@ -562,7 +690,11 @@ export class TrackSpatial {
       const { center, radius } = spheres[sphereIndex]!;
       const x = center[0], y = center[1], z = center[2];
       if (!(radius > 0) || !Number.isFinite(x + y + z + radius)) continue;
-      for (let k = 0, count = this.barriers.near(x, z, radius, nearby); k < count; k++) {
+      const args = this.barriers.nearArgs;
+      args[0] = x;
+      args[1] = z;
+      args[2] = radius;
+      for (let k = 0, count = this.barriers.nearOfArgs(nearby); k < count; k++) {
         const s = nearby[k]!;
         const deltaX = x - s.x, deltaZ = z - s.z;
         const along = deltaX * s.dx + deltaZ * s.dz;
@@ -592,7 +724,9 @@ export class TrackSpatial {
       }
 
       if (this.hasSceneBarriers || !this.positions.length) continue;
-      const progress = this.queryProgress(x, z, undefined, this.progressScratch);
+      this.q[0] = x;
+      this.q[2] = z;
+      const progress = this.progressAtQuery(undefined, this.progressScratch);
       const { point, right, lateralOffset } = progress;
       const halfWidth = this.corridorHalfWidth(progress);
       const side = lateralOffset < 0 ? -1 : 1;

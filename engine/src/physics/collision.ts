@@ -1,6 +1,6 @@
 import type { Vec3 } from "../math/mat4";
 import type { BarrierContact, WorldSphere } from "./trackSpatial";
-import { hypot3 } from "../math/hypot";
+import { hypot3, hypot3Of } from "../math/hypot";
 
 type Vector = Readonly<Vec3>;
 
@@ -59,8 +59,19 @@ export function copyInto(out: Vec3, v: Vector): Vec3 {
 
 /** `normalize(v, fallback)` written into `out`. */
 export function normalizeInto(out: Vec3, v: Vector, fallback: Vector): Vec3 {
-  const length = hypot3(v[0], v[1], v[2]);
-  return length > 1e-9 ? scaleInto(out, v, 1 / length) : copyInto(out, fallback);
+  const x = v[0], y = v[1], z = v[2];
+  const length = hypot3Of(v);
+  if (length > 1e-9) {
+    const s = 1 / length;
+    out[0] = x * s;
+    out[1] = y * s;
+    out[2] = z * s;
+  } else {
+    out[0] = fallback[0];
+    out[1] = fallback[1];
+    out[2] = fallback[2];
+  }
+  return out;
 }
 
 export interface CollisionBody {

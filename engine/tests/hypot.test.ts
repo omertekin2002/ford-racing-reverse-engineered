@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { hypot2, hypot3, hypot4 } from "../src/math/hypot.js";
+import { hypot2, hypot3, hypot3Of, hypot4 } from "../src/math/hypot.js";
 
 const scratch = new Float64Array(1);
 const words = new BigUint64Array(scratch.buffer);
@@ -35,6 +35,7 @@ test("hypot2/3/4 return Math.hypot's exact bits for every input", () => {
     // assert only on a mismatch: 600k assert calls would dominate the run.
     if (bits(hypot2(a, b)) !== bits(Math.hypot(a, b))) assert.fail(`hypot2(${a}, ${b})`);
     if (bits(hypot3(a, b, c)) !== bits(Math.hypot(a, b, c))) assert.fail(`hypot3(${a}, ${b}, ${c})`);
+    if (bits(hypot3Of([a, b, c])) !== bits(Math.hypot(a, b, c))) assert.fail(`hypot3Of([${a}, ${b}, ${c}])`);
     if (bits(hypot4(a, b, c, d)) !== bits(Math.hypot(a, b, c, d))) assert.fail(`hypot4(${a}, ${b}, ${c}, ${d})`);
   }
   // V8's Kahan-compensated sum is not the correctly rounded result; the Rust port pins the same two cases.

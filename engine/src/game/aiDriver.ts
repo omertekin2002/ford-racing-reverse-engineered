@@ -173,6 +173,29 @@ interface LineSample {
 
 /** Interpolate a closed, evenly sampled centerline and a bounded lateral offset. */
 export function sampleRacingLine(line: RacingLine, u: number, lane = 0, useAuthoredOffset = true): LineSample {
+  const out: MutableLineSample = newLineSample();
+  sampleRacingLineInto(line, u, lane, useAuthoredOffset, out);
+  return {
+    position: out.position, forward: out.forward, lateral: out.lateral, offset: out.offset, halfWidth: out.halfWidth,
+    curvatureRadius: out.curvatureRadius,
+  };
+}
+
+export interface MutableLineSample {
+  readonly position: Vec3;
+  readonly forward: Vec3;
+  readonly lateral: Vec3;
+  offset: number;
+  halfWidth: number;
+  curvatureRadius: number;
+}
+
+export function newLineSample(): MutableLineSample {
+  return { position: [0, 0, 0], forward: [0, 0, 0], lateral: [0, 0, 0], offset: 0.5, halfWidth: 0.5, curvatureRadius: 0.5 };
+}
+
+/** `sampleRacingLine` written into `out`'s arrays and fields (the same values; allocates nothing). */
+export function sampleRacingLineInto(line: RacingLine, u: number, lane: number, useAuthoredOffset: boolean, out: MutableLineSample): void {
   const count = line.points.length;
   const index = wrapTrackProgress(u) * count;
   const base = Math.floor(index);
@@ -187,9 +210,10 @@ export function sampleRacingLine(line: RacingLine, u: number, lane = 0, useAutho
   const lateralX = lerp(a.lateral[0], b.lateral[0], t);
   const lateralZ = lerp(a.lateral[2], b.lateral[2], t);
   const lateralLength = hypot2(lateralX, lateralZ) || 1;
-  const position: Vec3 = [0, 0, 0];
-  const forward: Vec3 = [0, 0, 0];
-  for (const axis of [0, 1, 2] as const) {
+  const position = out.position;
+  const forward = out.forward;
+  for (let k = 0; k < 3; k++) {
+    const axis = k as 0 | 1 | 2;
     const start = a.position[axis];
     const end = b.position[axis];
     const startSlope = (end - previous.position[axis]) / 2;
@@ -199,11 +223,28 @@ export function sampleRacingLine(line: RacingLine, u: number, lane = 0, useAutho
     position[axis] = curve + lateral * lerp(a.lateral[axis], b.lateral[axis], t) / lateralLength;
     forward[axis] = lerp(a.forward[axis], b.forward[axis], t);
   }
-  return {
-    position, forward, lateral: [lateralX, lerp(a.lateral[1], b.lateral[1], t), lateralZ], offset, halfWidth: width,
-    curvatureRadius: Math.abs(lerp(a.curvatureRadius, b.curvatureRadius, t)),
-  };
+  const lateralOut = out.lateral;
+  lateralOut[0] = lateralX;
+  lateralOut[1] = lerp(a.lateral[1], b.lateral[1], t);
+  lateralOut[2] = lateralZ;
+  out.offset = offset;
+  out.halfWidth = width;
+  out.curvatureRadius = Math.abs(lerp(a.curvatureRadius, b.curvatureRadius, t));
 }
+
+/** One obstacle as `update` sees it: the frame's obstacle plus its distance and clearances from this car. */
+interface ObstacleRecord {
+  lateralOffset: number;
+  /** The obstacle's speed, or 0 without one (`speed ?? 0`; kept as a plain number so it is stored unboxed). */
+  speed: number;
+  distance: number;
+  clearance: number;
+  minClearance: number;
+  length: number;
+}
+
+const DEFAULT_TRACK_SCALES: readonly [number, number, number] = [1, 1, 1];
+const NO_OBSTACLES: readonly AiObstacle[] = [];
 
 /** Bounded power adjustment with a separate fading window for cars ahead. */
 export function catchupPower(difficulty: GameDataDifficulty, gap: number, packSlot = 0): number {
@@ -252,6 +293,14 @@ export class AiDriver {
   /** Low-passed rate of change of the slip angle (rad/s). */
   private slipRate = 0;
   private readonly crests: readonly number[] | undefined;
+  /** Reused per update: the line samples, and the obstacle records (the first `obstacleCount` are this update's). */
+  private readonly here = newLineSample();
+  private readonly look = newLineSample();
+  private readonly aim = newLineSample();
+  private readonly obstacleRecords: ObstacleRecord[] = [];
+  private obstacleCount = 0;
+  /** This update's planning numbers, read by `worthPassing` and `isClear` (fields, so no number is boxed). */
+  private readonly plan = { horizon: 0.5, speed: 0.5, lookahead: 0.5, deceleration: 0.5, targetSpeed: 0.5, passHorizon: 0.5 };
 
   constructor(private readonly line: RacingLine, private readonly options: AiDriverOptions) {
     validateCircuit(line);
@@ -275,7 +324,8 @@ export class AiDriver {
     const difficulty = this.options.difficulty;
     const packSlot = clamp(this.options.packSlot ?? 0, -1, 1);
     const powerMultiplier = frame.referenceGap === undefined ? 1 : catchupPower(difficulty, frame.referenceGap, packSlot);
-    const [gripScale, speedScale, brakeScale] = this.options.trackScales ?? [1, 1, 1];
+    const trackScales = this.options.trackScales ?? DEFAULT_TRACK_SCALES;
+    const gripScale = trackScales[0], speedScale = trackScales[1], brakeScale = trackScales[2];
     const skill = clamp(difficulty.CAR_BASE_DIFFICULTY_LEVEL + packSlot * difficulty.CAR_DIFFICULTY_LEVEL_SPREAD, 0, 1);
     // A car that stops or corners worse than the defaults assume gets braking points and corner speeds it can make.
     const limits = this.options.carLimits;
@@ -296,17 +346,32 @@ export class AiDriver {
     const currentCrest = this.crests
       ? lerp(this.crests[baseIndex % points.length]!, this.crests[(baseIndex + 1) % points.length]!, sampleIndex - baseIndex)
       : 0;
-    let targetSpeed = this.cornerSpeed(sampleRacingLine(this.line, track.u).curvatureRadius, grip, topSpeed, currentCrest);
+    sampleRacingLineInto(this.line, track.u, 0, true, this.here);
+    let targetSpeed = this.cornerSpeed(this.here.curvatureRadius, grip, topSpeed, currentCrest);
+    const crests = this.crests;
     for (let index = baseIndex + 1; index <= sampleIndex + horizon / spacing; index++) {
       const distance = (index - sampleIndex) * spacing;
-      const cornerSpeed = this.cornerSpeed(Math.abs(points[index % points.length]!.curvatureRadius), grip, topSpeed,
-        this.crests?.[index % points.length]);
+      // `cornerSpeed` spelled out: this loop runs dozens of times per car per frame, and the call (not inlined into
+      // this large method) boxed each of its number arguments.
+      const radius = Math.abs(points[index % points.length]!.curvatureRadius);
+      let cornerSpeed = topSpeed;
+      if (radius > 0) {
+        // Without a phi of undefined and the crest (that merge boxed the number every iteration).
+        let crest = 0;
+        if (crests !== undefined) {
+          const value = crests[index % points.length];
+          if (value !== undefined) crest = value;
+        }
+        const gripRadius = grip * radius;
+        cornerSpeed = Math.min(topSpeed, Math.sqrt(gripRadius / (1 + gripRadius * Math.max(0, crest) / gravity)));
+      }
       const brakingDistance = Math.max(0, distance - speed * 0.15);
       targetSpeed = Math.min(targetSpeed, Math.sqrt(cornerSpeed ** 2 + 2 * deceleration * brakingDistance));
     }
 
     const targetU = track.u + lookahead / this.line.length;
-    const look = sampleRacingLine(this.line, targetU);
+    const look = this.look;
+    sampleRacingLineInto(this.line, targetU, 0, true, look);
     const halfWidth = this.options.halfWidth ?? 1;
     const halfLength = this.options.halfLength ?? 2.2;
     const clearance = Math.max(0, difficulty.DIFFICULTY_OVERTAKE_CLEARANCE);
@@ -317,65 +382,88 @@ export class AiDriver {
       const recovery = clamp((Math.abs(track.lateralOffset) - laneLimit) / Math.max(1, halfWidth * 2), 0, 1);
       preferredLane = lerp(preferredLane, 0, recovery);
     }
-    const obstacles = (frame.obstacles ?? []).map(obstacle => {
+    // Pooled records (one per obstacle, refilled every update), in the frame's order.
+    const frameObstacles = frame.obstacles ?? NO_OBSTACLES;
+    const obstacles = this.obstacleRecords;
+    const obstacleCount = this.obstacleCount = frameObstacles.length;
+    for (let i = 0; i < obstacleCount; i++) {
+      const obstacle = frameObstacles[i]!;
+      const record = obstacles[i] ??= { lateralOffset: 0.5, speed: 0.5, distance: 0.5, clearance: 0.5, minClearance: 0.5, length: 0.5 };
       const combinedHalfWidth = halfWidth + (obstacle.halfWidth ?? 1);
-      return {
-        ...obstacle,
-        distance: trackProgressDelta(track.u, obstacle.u) * this.line.length,
-        clearance: combinedHalfWidth + clearance,
-        minClearance: combinedHalfWidth + 0.4,
-        length: halfLength + (obstacle.halfLength ?? 2.2),
-      };
-    });
-    // A car ahead is only worth pulling out for once this car closes on it (within the distance it needs to slow to the
-    // other car's speed, plus `passClosingSeconds` of closing, or within its own lookahead), or once following it would
-    // hold this car well under the speed the road allows.
-    const worthPassing = (other: { readonly speed?: number; readonly distance: number; readonly length: number }) => {
-      const gap = other.distance - other.length;
-      if (gap > horizon) return false;
-      const otherSpeed = Math.max(0, other.speed ?? 0);
-      const closing = Math.max(0, speed - otherSpeed);
-      if (gap <= Math.max(lookahead,
-        (speed * speed - otherSpeed * otherSpeed) / (2 * deceleration) + closing * passClosingSeconds)) return true;
-      // The speed the traffic braking below would allow behind it: a proportional pedal settles there far back, at the
-      // other car's speed, and never closes in, so a car it is not yet closing on can still be holding it up.
-      const following = Math.sqrt(otherSpeed ** 2 + 2 * deceleration * Math.max(0, gap - 3 - speed * 0.3));
-      return following < heldUpShare * targetSpeed;
-    };
+      record.lateralOffset = obstacle.lateralOffset;
+      record.speed = obstacle.speed ?? 0;
+      record.distance = trackProgressDelta(track.u, obstacle.u) * this.line.length;
+      record.clearance = combinedHalfWidth + clearance;
+      record.minClearance = combinedHalfWidth + 0.4;
+      record.length = halfLength + (obstacle.halfLength ?? 2.2);
+    }
+    const plan = this.plan;
+    plan.horizon = horizon;
+    plan.speed = speed;
+    plan.lookahead = lookahead;
+    plan.deceleration = deceleration;
+    plan.targetSpeed = targetSpeed;
     let targetLane = preferredLane;
     let passingLeader = false;
-    const leader = obstacles
-      .filter(other => other.distance > -other.length * 0.5 && worthPassing(other)
-        && Math.abs(other.lateralOffset - preferredLane) < other.clearance)
-      .sort((a, b) => a.distance - a.length - (b.distance - b.length))[0];
+    // The nearest (smallest gap) car worth passing in the preferred lane; on a tie the first, as the stable sort this
+    // replaces picked.
+    let leader: ObstacleRecord | undefined;
+    for (let i = 0; i < obstacleCount; i++) {
+      const other = obstacles[i]!;
+      if (!(other.distance > -other.length * 0.5 && this.worthPassing(other)
+        && Math.abs(other.lateralOffset - preferredLane) < other.clearance)) continue;
+      if (leader === undefined || other.distance - other.length - (leader.distance - leader.length) < 0) leader = other;
+    }
     if (leader) {
-      const passHorizon = Math.max(leader.distance + leader.length + 12, lookahead);
-      const isClear = (lane: number, useMin: boolean) => obstacles.every(other =>
-        other.distance < -other.length - speed * 0.4 || other.distance > passHorizon + other.length
-        || Math.abs(lane - other.lateralOffset) >= (useMin ? other.minClearance : other.clearance));
-      const sortByNearest = (lanes: number[]) =>
-        lanes.sort((a, b) => Math.abs(a - track.lateralOffset) - Math.abs(b - track.lateralOffset));
-      const preferredPass = sortByNearest([leader.lateralOffset - leader.clearance, leader.lateralOffset + leader.clearance])
-        .find(lane => Math.abs(lane) <= laneLimit && isClear(lane, false));
-      const tightPass = preferredPass ?? sortByNearest([
-        clamp(leader.lateralOffset - leader.clearance, -laneLimit, laneLimit),
-        clamp(leader.lateralOffset + leader.clearance, -laneLimit, laneLimit),
-      ]).find(lane => Math.abs(lane) <= laneLimit && isClear(lane, true));
-      if (tightPass !== undefined) {
-        targetLane = tightPass;
+      plan.passHorizon = Math.max(leader.distance + leader.length + 12, lookahead);
+      // The two passing lanes, nearest the car's current offset first (a two-element stable sort swaps them only when
+      // the second is strictly nearer); the first clear one wins, then the same with tighter lanes and clearances.
+      const offset = track.lateralOffset;
+      let first = leader.lateralOffset - leader.clearance, second = leader.lateralOffset + leader.clearance;
+      if (Math.abs(second - offset) - Math.abs(first - offset) < 0) {
+        const swap = first;
+        first = second;
+        second = swap;
+      }
+      let found = false, pass = 0;
+      if (Math.abs(first) <= laneLimit && this.isClear(first, false)) {
+        found = true;
+        pass = first;
+      } else if (Math.abs(second) <= laneLimit && this.isClear(second, false)) {
+        found = true;
+        pass = second;
+      } else {
+        first = clamp(leader.lateralOffset - leader.clearance, -laneLimit, laneLimit);
+        second = clamp(leader.lateralOffset + leader.clearance, -laneLimit, laneLimit);
+        if (Math.abs(second - offset) - Math.abs(first - offset) < 0) {
+          const swap = first;
+          first = second;
+          second = swap;
+        }
+        if (Math.abs(first) <= laneLimit && this.isClear(first, true)) {
+          found = true;
+          pass = first;
+        } else if (Math.abs(second) <= laneLimit && this.isClear(second, true)) {
+          found = true;
+          pass = second;
+        }
+      }
+      if (found) {
+        targetLane = pass;
         passingLeader = true;
       }
     }
 
     // Brake for traffic in the lane we occupy or cross while changing lanes.
     let pinnedBehindStopped = false;
-    for (const other of obstacles) {
+    for (let i = 0; i < obstacleCount; i++) {
+      const other = obstacles[i]!;
       if (other.distance <= other.length * 0.4 || other.distance > horizon + other.length) continue;
       const passingCleanly = Math.abs(targetLane - other.lateralOffset) >= other.minClearance;
       if (passingCleanly) {
         if (Math.abs(track.lateralOffset - other.lateralOffset) >= other.minClearance) continue;
         const safeDistance = Math.max(0, other.distance - other.length - 1.5 - speed * 0.2);
-        const braked = Math.sqrt(Math.max(0, other.speed ?? 0) ** 2 + 2 * deceleration * safeDistance);
+        const braked = Math.sqrt(Math.max(0, other.speed) ** 2 + 2 * deceleration * safeDistance);
         // Keep enough maneuvering speed to steer out of the blocked lane instead of deadlocking at 0 m/s.
         const floor = other.distance > other.length + 0.5 ? Math.min(targetSpeed, 5) : 0;
         targetSpeed = Math.min(targetSpeed, Math.max(braked, floor));
@@ -384,10 +472,10 @@ export class AiDriver {
         const laneMax = Math.max(track.lateralOffset, targetLane);
         if (Math.abs(clamp(other.lateralOffset, laneMin, laneMax) - other.lateralOffset) >= other.clearance) continue;
         const safeDistance = Math.max(0, other.distance - other.length - 3 - speed * 0.3);
-        targetSpeed = Math.min(targetSpeed, Math.sqrt(Math.max(0, other.speed ?? 0) ** 2 + 2 * deceleration * safeDistance));
+        targetSpeed = Math.min(targetSpeed, Math.sqrt(Math.max(0, other.speed) ** 2 + 2 * deceleration * safeDistance));
       }
       if (other.distance < other.length + 2.5 && Math.abs(track.lateralOffset - other.lateralOffset) < other.minClearance
-        && (other.speed ?? 0) < 1.5) {
+        && other.speed < 1.5) {
         pinnedBehindStopped = true;
       }
     }
@@ -405,7 +493,8 @@ export class AiDriver {
     const steerLookahead = passingLeader && leader && leader.distance > 0
       ? Math.min(lookahead, Math.max(6, leader.distance * 0.75))
       : lookahead;
-    const target = sampleRacingLine(this.line, track.u + steerLookahead / this.line.length, this.laneOffset, false).position;
+    sampleRacingLineInto(this.line, track.u + steerLookahead / this.line.length, this.laneOffset, false, this.aim);
+    const target = this.aim.position;
     const dx = target[0] - car.position[0];
     const dz = target[2] - car.position[2];
     const heading = Math.atan2(car.forward[0], car.forward[2]);
@@ -420,9 +509,10 @@ export class AiDriver {
     // Pursue with the direction of travel, not the nose: a car crabbing a few degrees outward (light over a crest, or
     // understeering) must turn further in than its nose suggests. The counter-steer on top still catches slides.
     const courseError = error - slip;
+    let trafficNear = false;
+    for (let i = 0; i < obstacleCount && !trafficNear; i++) trafficNear = Math.abs(obstacles[i]!.distance) < edgeGuardTrafficRange;
     let steerCommand = steerGain * courseError + 0.08 * derivative + slideCounterSteer * slip
-      + this.edgeSteer(car, track, look, laneLimit, elapsed,
-        obstacles.some(other => Math.abs(other.distance) < edgeGuardTrafficRange));
+      + this.edgeSteer(car, track, look, laneLimit, elapsed, trafficNear);
     const slipRate = this.updateSlipRate(slip, elapsed);
     if ((this.options.powerMultiplier ?? 1) > 1) {
       steerCommand += boostedSlipDamping * slipRate
@@ -498,6 +588,37 @@ export class AiDriver {
       throttle: Math.max(0, this.pedal), brake: Math.max(0, -this.pedal), steer: this.steer,
       handbrake: false, boost, powerMultiplier, driveDirection: 1,
     };
+  }
+
+  /**
+   * A car ahead is only worth pulling out for once this car closes on it (within the distance it needs to slow to the
+   * other car's speed, plus `passClosingSeconds` of closing, or within its own lookahead), or once following it would
+   * hold this car well under the speed the road allows. Reads this update's `plan`.
+   */
+  private worthPassing(other: ObstacleRecord): boolean {
+    const { horizon, speed, lookahead, deceleration, targetSpeed } = this.plan;
+    const gap = other.distance - other.length;
+    if (gap > horizon) return false;
+    const otherSpeed = Math.max(0, other.speed);
+    const closing = Math.max(0, speed - otherSpeed);
+    if (gap <= Math.max(lookahead,
+      (speed * speed - otherSpeed * otherSpeed) / (2 * deceleration) + closing * passClosingSeconds)) return true;
+    // The speed the traffic braking below would allow behind it: a proportional pedal settles there far back, at the
+    // other car's speed, and never closes in, so a car it is not yet closing on can still be holding it up.
+    const following = Math.sqrt(otherSpeed ** 2 + 2 * deceleration * Math.max(0, gap - 3 - speed * 0.3));
+    return following < heldUpShare * targetSpeed;
+  }
+
+  /** Whether `lane` passes clear of every obstacle within this update's pass horizon. */
+  private isClear(lane: number, useMin: boolean): boolean {
+    const { speed, passHorizon } = this.plan;
+    const obstacles = this.obstacleRecords;
+    for (let i = 0; i < this.obstacleCount; i++) {
+      const other = obstacles[i]!;
+      if (!(other.distance < -other.length - speed * 0.4 || other.distance > passHorizon + other.length
+        || Math.abs(lane - other.lateralOffset) >= (useMin ? other.minClearance : other.clearance))) return false;
+    }
+    return true;
   }
 
   /**

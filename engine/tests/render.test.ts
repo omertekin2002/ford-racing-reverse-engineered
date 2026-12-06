@@ -893,7 +893,7 @@ test("a RACELINE ribbon draws one flat strip with its own program, built on firs
   assert.equal(calls.filter(call => call.name === "createProgram").length, 1);
   const strip = calls.filter(call => call.name === "drawArrays" && call.args[0] === constants.get("TRIANGLE_STRIP"));
   assert.deepEqual(strip.map(call => call.args.slice(1)), [[0, MAX_RIBBON_VERTICES]]);
-  const points = calls.find(call => call.name === "uniform3fv")!;
+  const points = calls.find(call => call.name === "uniform3fv" && (call.args[0] as { uniform: string }).uniform === "points")!;
   assert.deepEqual(points.args.slice(2), [0, MAX_RIBBON_VERTICES * 3]);
   assert.deepEqual(calls.find(call => call.name === "uniform4f")!.args.slice(1), [0.2, 0.9, 0.3, 0.6]);
   const offset = constants.get("POLYGON_OFFSET_FILL");
@@ -1186,7 +1186,10 @@ test("merged static batches outside the view frustum are culled", () => {
 });
 
 // Recorded at the commit before the scene renderer reused its draw list and matrices (#138), per V8 version.
-const SCENE_CALLS_GOLDEN_RUN = ["99b0dad73383f682", "2a2c0f43677bde4d", "f6291017b92d9279", "22477e59b4f619c5"];
+// Regenerated when the per-frame uniforms moved to uniform*fv from typed arrays and the viewport/scissor save stopped
+// calling getParameter: with uniformNf(…) written as uniformNfv(Float32Array.of(…)) and getParameter dropped, the call
+// stream is identical to the one these replaced (99b0dad73383f682, 2a2c0f43677bde4d, f6291017b92d9279, 22477e59b4f619c5).
+const SCENE_CALLS_GOLDEN_RUN = ["3063ea597327671b", "436e2c446158c926", "fd5b05fc6365521b", "dc58d04195e5479c"];
 const SCENE_CALLS_GOLDEN = goldenFor({ "12.4": SCENE_CALLS_GOLDEN_RUN, "13.6": SCENE_CALLS_GOLDEN_RUN });
 
 test("golden: ENGAF with two FORDGTs issues the same GL calls, uniforms and draws frame after frame",

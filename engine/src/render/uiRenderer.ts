@@ -148,10 +148,15 @@ export class UiBatchBuilder {
   private vertices = new Float32Array(STRIDE * 6 * 64);
   private vertexFloats = 0;
   private readonly commands: UiDrawCommand[] = [];
+  /** Reusable alpha-test-free commands; the first `pooledCommands` are in use since the last clear. */
+  private readonly commandPool: UiDrawCommand[] = [];
+  private pooledCommands = 0;
   private clip: ViewportRect | null = null;
   /** texturedLineStrip's deduplicated points and per-point offsets, reused every call. */
   private readonly stripPoints: Point[] = [];
-  private readonly stripOffsets: number[] = [];
+  private stripOffsets = new Float64Array(256);
+  /** The four corner colours of a clipped rectangle. */
+  private readonly clipColours: [number, number, number, number][] = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
 
   constructor(
     private canvasWidth = REF_WIDTH, private canvasHeight = REF_HEIGHT,
@@ -160,6 +165,7 @@ export class UiBatchBuilder {
 
   clear(): void {
     this.vertexFloats = this.commands.length = 0;
+    this.pooledCommands = 0;
     this.clip = null;
   }
 
@@ -234,11 +240,28 @@ export class UiBatchBuilder {
     if (last && last.texture === texture && last.textureAlpha === textureAlpha && last.blend === blend
       && last.alphaTest === test) {
       last.vertexCount += count;
+    } else if (test === undefined) {
+      // Commands without an alpha test come from a pool reused every frame (`view()` hands them out only until the
+      // next clear, and `build()` copies them); they never get an `alphaTest` key, so their shape is unchanged.
+      const firstVertex = this.vertexFloats / STRIDE;
+      let command = this.commandPool[this.pooledCommands];
+      if (command) {
+        command.texture = texture;
+        command.textureAlpha = textureAlpha;
+        command.blend = blend;
+        command.firstVertex = firstVertex;
+        command.vertexCount = count;
+      } else {
+        command = { texture, textureAlpha, blend, firstVertex, vertexCount: count };
+        this.commandPool.push(command);
+      }
+      this.pooledCommands++;
+      this.commands.push(command);
     } else {
       const command: UiDrawCommand = {
         texture, textureAlpha, blend, firstVertex: this.vertexFloats / STRIDE, vertexCount: count,
       };
-      if (test !== undefined) command.alphaTest = test;
+      command.alphaTest = test;
       this.commands.push(command);
     }
   }
@@ -276,16 +299,30 @@ export class UiBatchBuilder {
       if (left > x || top > y || right < x + width || bottom < y + height) {
         const s0 = (left - x) / width, s1 = (right - x) / width;
         const t0 = (top - y) / height, t1 = (bottom - y) / height;
-        const [u0, v0, u1, v1] = uv;
-        const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-        // Bilinear vertex colour at (s, t) over [top-left, top-right, bottom-right, bottom-left].
-        const at = (s: number, t: number): UiColor => {
-          const [c0, c1, c2, c3] = colors;
-          return [0, 1, 2, 3].map(i => lerp(lerp(c0[i]!, c1[i]!, s), lerp(c3[i]!, c2[i]!, s), t)) as unknown as UiColor;
-        };
-        this.writeQuad([[left, top], [right, top], [right, bottom], [left, bottom]],
-          [lerp(u0, u1, s0), lerp(v0, v1, t0), lerp(u0, u1, s1), lerp(v0, v1, t1)],
-          [at(s0, t0), at(s1, t0), at(s1, t1), at(s0, t1)], texture, textureAlpha, alphaTest);
+        // Written as writeQuad would write [[left, top], [right, top], [right, bottom], [left, bottom]] with the
+        // cropped UVs and the bilinear vertex colours at (s, t) over [top-left, top-right, bottom-right, bottom-left],
+        // in scratch colours instead of per-call arrays and closures.
+        const u0 = uv[0], v0 = uv[1], u1 = uv[2], v1 = uv[3];
+        const cu0 = u0 + (u1 - u0) * s0, cv0 = v0 + (v1 - v0) * t0, cu1 = u0 + (u1 - u0) * s1, cv1 = v0 + (v1 - v0) * t1;
+        const c0 = colors[0], c1 = colors[1], c2 = colors[2], c3 = colors[3];
+        const corners = this.clipColours;
+        for (let corner = 0; corner < 4; corner++) {
+          const s = corner === 0 || corner === 3 ? s0 : s1, t = corner < 2 ? t0 : t1;
+          const out = corners[corner]!;
+          for (let i = 0; i < 4; i++) {
+            const upper = c0[i]! + (c1[i]! - c0[i]!) * s, lower = c3[i]! + (c2[i]! - c3[i]!) * s;
+            out[i] = upper + (lower - upper) * t;
+          }
+        }
+        this.command(texture, textureAlpha,
+          corners[0]![3] < 1 || corners[1]![3] < 1 || corners[2]![3] < 1 || corners[3]![3] < 1, 6, alphaTest);
+        let at = this.reserve(6 * STRIDE);
+        for (let k = 0; k < QUAD_INDICES.length; k++) {
+          const index = QUAD_INDICES[k]!;
+          at = this.vertex(at, index === 0 || index === 3 ? left : right, index < 2 ? top : bottom,
+            index === 0 || index === 3 ? cu0 : cu1, index < 2 ? cv0 : cv1, corners[index]!);
+        }
+        this.vertexFloats = at;
         return;
       }
     }
@@ -419,23 +456,22 @@ export class UiBatchBuilder {
   texturedLineStrip(points: readonly Point[], width: number, entry: PcgEntry | null, colour: UiColor = WHITE): void {
     // Drawn every race frame (the minimap), so it works in reused scratch buffers rather than per-point arrays. The
     // arithmetic is unchanged from the array form: same normals, mitres and vertices.
+    // The first `count` entries of `pts` are this strip's (the array is overwritten, not truncated: truncating dropped
+    // its backing store every call).
     const pts = this.stripPoints;
-    pts.length = 0;
+    let count = 0;
     for (let i = 0; i < points.length; i++) {
       const p = points[i]!;
-      if (i === 0 || p[0] !== points[i - 1]![0] || p[1] !== points[i - 1]![1]) pts.push(p);
+      if (i === 0 || p[0] !== points[i - 1]![0] || p[1] !== points[i - 1]![1]) pts[count++] = p;
     }
-    if (pts.length < 2 || !(width > 0)) {
-      pts.length = 0;
-      return;
-    }
+    if (count < 2 || !(width > 0)) return;
     const half = width / 2;
+    if (this.stripOffsets.length < 2 * count) this.stripOffsets = new Float64Array(4 * count);
     const offsets = this.stripOffsets;
-    offsets.length = 2 * pts.length;
     let beforeX = 0, beforeY = 0;
-    for (let i = 0; i < pts.length; i++) {
+    for (let i = 0; i < count; i++) {
       const point = pts[i]!;
-      const hasAfter = i < pts.length - 1;
+      const hasAfter = i < count - 1;
       let afterX = 0, afterY = 0;
       if (hasAfter) {
         const next = pts[i + 1]!;
@@ -476,7 +512,7 @@ export class UiBatchBuilder {
     const u0 = uv[0], v0 = uv[1], u1 = uv[2], v1 = uv[3];
     const textureAlpha = entry?.alphaFlag ?? false;
     const lw = this.layoutWidth, lh = this.layoutHeight;
-    for (let i = 0; i < pts.length - 1; i++) {
+    for (let i = 0; i < count - 1; i++) {
       const a = pts[i]!;
       const b = pts[i + 1]!;
       const oax = offsets[2 * i]!, oay = offsets[2 * i + 1]!;
@@ -492,7 +528,6 @@ export class UiBatchBuilder {
       }
       this.vertexFloats = at;
     }
-    pts.length = 0;
   }
 
   /** Stroke using thickness measured in reference pixels. */
@@ -705,7 +740,7 @@ export class UiRenderer {
     const gl = this.context.gl;
     const mode: UiViewportMode = preserveAspect === true || preserveAspect === "fit" ? "fit" : "fullscreen";
     const vp = uiViewportFor(canvasWidth, canvasHeight, mode);
-    gl.viewport(vp.x, vp.y, vp.width, vp.height);
+    this.context.viewport(vp.x, vp.y, vp.width, vp.height);
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);
     gl.disable(gl.SCISSOR_TEST);

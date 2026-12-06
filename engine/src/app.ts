@@ -3140,7 +3140,7 @@ export class FordRacing3App {
       if (!mobile) holdOnGrid(r.physics, active.race.grid[active.racers.indexOf(r)]!);
 
       const after = r.physics.state;
-      const prog = active.spatial.queryProgress(after.position[0], after.position[2]);
+      const prog = active.spatial.queryTransientProgress(after.position[0], after.position[2]);
       if (r.isPlayer) {
         active.playerWrongWay = isHudWrongWay(prog.lateralOffset, prog.halfWidth, prog.forward, after.forward);
       }
@@ -3283,7 +3283,7 @@ export class FordRacing3App {
     if (raceUnderneath) {
       this.renderRace3d(race, width, height);
     } else {
-      gl.viewport(0, 0, width, height);
+      this.gl.viewport(0, 0, width, height);
       gl.clearColor(0, 0, 0, 1);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     }
@@ -3338,7 +3338,7 @@ export class FordRacing3App {
   private playerLineOffset(active: ActiveRace): number {
     const ps = active.racers[0]!.physics.state;
     const line = active.trackData.racingLine;
-    const progress = active.spatial.queryProgress(ps.position[0], ps.position[2]);
+    const progress = active.spatial.queryTransientProgress(ps.position[0], ps.position[2]);
     return racingLineOffset(line, { u: progress.interpolant, lateralOffset: lineLateralOffset(line, progress) });
   }
 
@@ -3347,7 +3347,7 @@ export class FordRacing3App {
     const status = active.race.raceline("player");
     if (!status || active.race.phase === "FINISHED") return undefined;
     const ps = active.racers[0]!.physics.state;
-    const u = active.spatial.queryProgress(ps.position[0], ps.position[2]).interpolant;
+    const u = active.spatial.queryTransientProgress(ps.position[0], ps.position[2]).interpolant;
     active.ribbonVertices = racingLineRibbon(active.trackData.racingLine, u, active.ground, 48, active.ribbonVertices);
     return { vertices: active.ribbonVertices, colour: status.onLine ? RACELINE_RIBBON_ON : RACELINE_RIBBON_OFF };
   }

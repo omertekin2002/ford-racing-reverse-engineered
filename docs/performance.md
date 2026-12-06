@@ -429,3 +429,60 @@ shrink the heap. That has not been measured here, since there is no GPU.
 Cutting allocation further (most of the remaining 360–450 KiB per frame is
 still boxed numbers in the vehicle physics, then the scene renderer, AI and
 HUD) lowers the GC count in either heap size.
+
+## Taking the race loop to under 100 KiB a frame
+
+The next pass went after what the last section left: boxed numbers in the
+vehicle physics, then the scene renderer, AI and HUD. The rules that worked:
+
+- **Pass objects, not numbers, across calls V8 may not inline.** The tyre and
+  ground code passes its numbers through scratch objects and `Float64Array`s
+  (`tyreCapacityOf` and its query object, `TrackSpatial`'s query array,
+  `scalarArg` and `depthArg` in the scene renderer), and spells out the small
+  vector helpers. `hypot2/3/4` are shorter, so they inline, and `hypot3Of`
+  reads a vector. `Pose.speed` is computed once per pose.
+- **No `x ?? constant` on a number that is used afterwards.** That merge keeps
+  the number boxed. The AI's crest lookup, the obstacle speed and the wheel
+  friction are written as branches or as plain numbers.
+- **Keep backing stores.** Sections, texture bindings, line strips and step
+  records are overwritten with counts kept alongside, not truncated, and
+  `Array.prototype.fill` and `sort` (both allocate on each call) are replaced
+  by a plain loop and a stable merge sort into a reused buffer (`stableSort`),
+  which gives the order `sort` gave.
+- **Pool what is rebuilt every frame.** Line samples and obstacle records in
+  `AiDriver` (the leader and pass-lane choices became loops that pick what the
+  stable sorts picked), the race manager's step records, the scene renderer's
+  per-pipeline uniform state, the UI builder's draw commands, and the minimap
+  layout (cached per course and centre). `race.standings` is computed once
+  until the race next changes. `queryTransientProgress` is `queryProgress` into
+  a reused result, for callers that read it at once.
+
+Nothing a test or the Rust port can see changed. All 310 engine tests pass, the
+six-car race sweeps (TMONZA, ICEAF, DTOWN1F and ENGAF for 30 s; TMONZA solo for
+every car) write byte-identical reports, the normalized WebGL call stream for
+two tracks, the ribbon and the turntable is identical, and 13 of the 14 Rust
+oracles write byte-identical output. The physics oracle differs only in the
+sign bit of 5 NaN results in 3 fuzz records. Run with `--jitless`, the old and
+new builds write byte-identical physics oracles, and the old build's own
+output has 485 negative NaNs without the JIT and 417 with it: the NaN sign
+depends on which code V8 optimized, not on the code. The Rust check treats any
+NaN as equal. Menu screenshots are pixel-identical; race screenshots differ
+only because the cars are elsewhere at the same wall time.
+
+Two alternating rounds per build on 2026-12-06 (Chromium, SwiftShader,
+1280×720, 120 warm-up frames, 300 sampled):
+
+| Track | KiB/frame | GCs | GC time (ms) | frameMs p50 | updateMs p50 | renderMs p50 |
+|---|---|---|---|---|---|---|
+| ENGAF | 375, 386 → 102, 92 | 63, 59 → 11, 20 | 72, 68 → 43, 62 | 88, 88 → 81, 88 | 2.3, 2.1 → 1.7, 1.8 | 1.4, 1.5 → 0.7, 0.8 |
+| DTOWN1F | 457, 431 → 95, 94 | 65, 66 → 19, 22 | 79, 81 → 49, 52 | 93, 95 → 88, 91 | 3.0, 2.9 → 2.4, 2.7 | 2.2, 2.2 → 1.3, 1.4 |
+| TMONZA | 374, 384 → 67, 66 | 65, 49 → 14, 19 | 92, 73 → 47, 53 | 100, 103 → 96, 104 | 4.1, 4.3 → 3.7, 4.0 | 1.7, 2.0 → 1.1, 1.1 |
+| ICEAF | 367, 369 → 71, 72 | 25, 27 → 7, 9 | 44, 56 → 36, 42 | 66, 71 → 64, 72 | 2.4, 2.9 → 2.1, 2.5 | 1.6, 1.8 → 0.8, 1.0 |
+
+Allocation is down 75–82%, the GC count 64–80%, and the JavaScript side of a
+frame by about 15% (update) and 40–50% (render). The whole frame is dominated by
+SwiftShader drawing, so its p50 is within run-to-run noise. The GC count is
+still above the 9 of the build before the first allocation pass on three of
+four tracks. What remains is spread thin: the HUD's per-frame draw list and
+text layout, the vehicle physics' remaining calls with number arguments (hill
+start, controls, powertrain), and the per-car AI frame and control objects.

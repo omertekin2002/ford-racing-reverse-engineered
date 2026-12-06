@@ -666,8 +666,19 @@ function outsideFrustum(planes: readonly Rgba[], world: Mat4, center: Vec3, half
   return false;
 }
 
-function byteRgb(rgb: Rgb): Rgb {
-  return [clamp(rgb[0] / 255, 0, 1), clamp(rgb[1] / 255, 0, 1), clamp(rgb[2] / 255, 0, 1)];
+/** A 0–255 colour as 0–1 floats, written into `out`. */
+function byteRgbInto(rgb: Rgb, out: Float32Array): void {
+  out[0] = clamp(rgb[0] / 255, 0, 1);
+  out[1] = clamp(rgb[1] / 255, 0, 1);
+  out[2] = clamp(rgb[2] / 255, 0, 1);
+}
+
+const DEFAULT_SKY: Rgb = [81, 140, 202];
+const EMPTY_INSTANCES: readonly ModelInstance[] = [];
+
+/** Alpha draws back to front: `b.depth - a.depth` as -1, 0 or 1, the same order (a whole number is never boxed). */
+function compareFarthestFirst(a: SceneDraw, b: SceneDraw): number {
+  return b.depth > a.depth ? 1 : b.depth < a.depth ? -1 : 0;
 }
 
 const DEFAULT_FOG: FogConfig = { density: 0, color: [179, 191, 209] };
@@ -723,6 +734,8 @@ class FrameScratch {
   readonly opaque: SceneDraw[] = [];
   readonly alpha: SceneDraw[] = [];
   readonly shadow: SceneDraw[] = [];
+  /** Merge space for sorting the sections. */
+  readonly sortBuffer: SceneDraw[] = [];
   private readonly matrices: Mat4[] = [];
   private matrixCount = 0;
   readonly planes: Plane[] = [];
@@ -732,13 +745,34 @@ class FrameScratch {
   readonly wheel = new Float32Array(16);
   readonly normal = new Float32Array(9);
   readonly shadowModel = new Float32Array(16);
+  /** The value argument of `setScalar`. */
+  readonly scalarArg = new Float64Array(1);
   readonly shadowCenter: Vec3 = [0, 0, 0];
   readonly shadowFootprint: Vec3 = [0, 0, 0];
   readonly center: Vec3 = [0, 0, 0];
 
+  /** The frame's view and projection, and scratch for its derived matrices, camera and per-frame uniform vectors. */
+  view: Mat4 = new Float32Array(16);
+  projection: Mat4 = new Float32Array(16);
+  readonly inverseView = new Float32Array(16);
+  readonly viewProjection = new Float32Array(16);
+  readonly inverseViewProjection = new Float32Array(16);
+  readonly camera: Vec3 = [0, 0, 0];
+  readonly cameraUniform = new Float32Array(3);
+  readonly horizon = new Float32Array(3);
+  readonly zenith = new Float32Array(3);
+  readonly sun = new Float32Array(3);
+  readonly fogRange = new Float32Array(4);
+  /** One float, three and four for per-draw uniforms: uniform*fv from a typed array passes WebGL no numbers to box. */
+  readonly uniform1 = new Float32Array(1);
+  readonly uniform3 = new Float32Array(3);
+  readonly uniform4 = new Float32Array(4);
+  /** The bare track model of `drawFrame(…, track: CompiledModel)`, as the one-instance list `collect` walks. */
+  readonly trackInstance: { model: CompiledModel } = { model: null as unknown as CompiledModel };
+  readonly trackInstances: readonly ModelInstance[] = [this.trackInstance];
+
   begin(): void {
     this.drawCount = this.matrixCount = 0;
-    this.opaque.length = this.alpha.length = this.shadow.length = 0;
   }
 
   /** A node matrix distinct from every other one handed out this frame (draws compare transforms by identity). */
@@ -746,8 +780,12 @@ class FrameScratch {
     return this.matrices[this.matrixCount++] ??= new Float32Array(16);
   }
 
-  draw(model: CompiledModel, batch: SceneDraw["batch"], transform: Mat4, car: CarInstance | undefined, depth: number,
-    emissive: Rgb): SceneDraw {
+  /** The `depth` argument of `draw`, passed through this array so the number is not boxed on each call. */
+  readonly depthArg = new Float64Array(1);
+
+  /** Record a draw at view depth `depthArg[0]`. */
+  draw(model: CompiledModel, batch: SceneDraw["batch"], transform: Mat4, car: CarInstance | undefined, emissive: Rgb): SceneDraw {
+    const depth = this.depthArg[0]!;
     const draw = this.draws[this.drawCount++] ??= { model, batch, transform, car, depth, emissive };
     draw.model = model;
     draw.batch = batch;
@@ -766,36 +804,72 @@ class FrameScratch {
       (draw as { model: CompiledModel | null }).model = null;
       (draw as { batch: SceneDraw["batch"] | null }).batch = null;
     }
-    this.opaque.length = this.alpha.length = this.shadow.length = 0;
-    // Keep the backing stores for the next frame; only drop the matrices they reference.
-    this.transforms.fill(undefined);
+    (this.trackInstance as { model: CompiledModel | null }).model = null;
+    // Keep the backing stores for the next frame (the sections are overwritten, not emptied: emptying an array drops
+    // its backing store, and every frame then regrew it); only drop the matrices they reference.
+    // A plain loop: Array.prototype.fill allocated on every call here (~3 MB per bench run).
+    const transforms = this.transforms;
+    for (let i = 0, n = transforms.length; i < n; i++) transforms[i] = undefined;
   }
 }
 
 /** Per-program uniform values set by the current frame's draws, to skip unchanged ones. */
 interface UniformState {
-  transform?: Mat4;
-  prelit?: boolean;
-  additive?: boolean;
-  projectShadow?: boolean;
-  groundY?: number;
-  colour?: Rgba;
-  tint?: Rgb;
-  emissive?: Rgb;
-  shine?: number;
-  cutoff?: number;
-  hasDetail?: boolean;
-  hasDark?: boolean;
+  transform: Mat4 | undefined;
+  prelit: boolean | undefined;
+  additive: boolean | undefined;
+  projectShadow: boolean | undefined;
+  groundY: number;
+  colour: Rgba | undefined;
+  tint: Rgb | undefined;
+  emissive: Rgb | undefined;
+  shine: number;
+  cutoff: number;
+  hasDetail: boolean | undefined;
+  hasDark: boolean | undefined;
 }
+
+/**
+ * Every field present (numbers as NaN, so the first draw still sets them): one stable shape whose number fields are
+ * stored unboxed.
+ */
+function newUniformState(): UniformState {
+  return {
+    transform: undefined, prelit: undefined, additive: undefined, projectShadow: undefined, groundY: NaN,
+    colour: undefined, tint: undefined, emissive: undefined, shine: NaN, cutoff: NaN, hasDetail: undefined,
+    hasDark: undefined,
+  };
+}
+
+/** Forget every value, as at the start of a frame. */
+function resetUniformState(set: UniformState): void {
+  set.transform = undefined;
+  set.prelit = undefined;
+  set.additive = undefined;
+  set.projectShadow = undefined;
+  set.groundY = set.shine = set.cutoff = canonicalNaN[0]!;
+  set.colour = undefined;
+  set.tint = undefined;
+  set.emissive = undefined;
+  set.hasDetail = undefined;
+  set.hasDark = undefined;
+}
+const canonicalNaN = new Float64Array([NaN]);
 /** GL bindings set by the current frame's draws. */
 interface DrawState {
   vao: WebGLVertexArrayObject | null;
   frontFace: GLenum;
   textures: (WebGLTexture | null | undefined)[];
-  /** Pipelines used so far this frame, with the per-draw uniform values they hold. */
-  uniforms: Map<MeshPipeline, UniformState>;
+  /**
+   * The per-draw uniform values each mesh pipeline holds. Kept across frames; reset on the pipeline's first draw of a
+   * frame (its `…Used` flag still false), so every value is set again then, as with a fresh object.
+   */
+  worldUniforms: UniformState;
+  vehicleUniforms: UniformState;
+  worldUsed: boolean;
+  vehicleUsed: boolean;
   /** Per-frame uniforms, set on each mesh pipeline's first draw of the frame. */
-  frame?: { view: Mat4; projection: Mat4; camera: Vec3; horizon: Rgb; sun: Rgb; fogRange: Rgba };
+  frame: FrameScratch | undefined;
 }
 
 function sameValues(a: ArrayLike<number> | undefined, b: ArrayLike<number>): boolean {
@@ -816,6 +890,40 @@ function concat<T extends Float32Array | Uint32Array>(first: T | undefined, seco
 }
 
 /** Opaque draws in pipeline, model and texture order, so consecutive draws share bindings. */
+/**
+ * Sort `items[0..count)` in place, stably (equal items keep their order, as with Array.prototype.sort), using `buffer`
+ * as merge space. Insertion-sorts runs of 8, then merges bottom-up; allocates only when `buffer` must grow.
+ */
+export function stableSort<T>(items: T[], count: number, compare: (a: T, b: T) => number, buffer: T[]): void {
+  const RUN = 8;
+  for (let start = 0; start < count; start += RUN) {
+    const end = Math.min(start + RUN, count);
+    for (let i = start + 1; i < end; i++) {
+      const item = items[i]!;
+      let j = i - 1;
+      while (j >= start && compare(items[j]!, item) > 0) {
+        items[j + 1] = items[j]!;
+        j--;
+      }
+      items[j + 1] = item;
+    }
+  }
+  let from = items, to = buffer;
+  for (let width = RUN; width < count; width *= 2) {
+    for (let left = 0; left < count; left += 2 * width) {
+      const middle = Math.min(left + width, count), right = Math.min(left + 2 * width, count);
+      let i = left, j = middle, k = left;
+      while (i < middle && j < right) to[k++] = compare(from[j]!, from[i]!) < 0 ? from[j++]! : from[i++]!;
+      while (i < middle) to[k++] = from[i++]!;
+      while (j < right) to[k++] = from[j++]!;
+    }
+    const swap = from;
+    from = to;
+    to = swap;
+  }
+  if (from !== items) for (let i = 0; i < count; i++) items[i] = from[i]!;
+}
+
 function compareOpaque(a: SceneDraw, b: SceneDraw): number {
   const ma = a.batch.material, mb = b.batch.material;
   return Number(Boolean(a.car)) - Number(Boolean(b.car)) || a.model.id - b.model.id
@@ -834,7 +942,12 @@ export class SceneRenderer {
   private readonly emptyVao: WebGLVertexArrayObject;
   private readonly models = new Set<CompiledModel>();
   private disposed = false;
-  private state: DrawState = { vao: null, frontFace: 0, textures: [], uniforms: new Map() };
+  private readonly state: DrawState = {
+    vao: null, frontFace: 0, textures: [], worldUniforms: newUniformState(), vehicleUniforms: newUniformState(),
+    worldUsed: false, vehicleUsed: false, frame: undefined,
+  };
+  /** The handedness of the current frame's view matrix (`matrixHandedness(view)`). */
+  private viewSign = 1;
   private readonly frame = new FrameScratch();
 
   constructor(private readonly context: GlContext) {
@@ -947,7 +1060,8 @@ export class SceneRenderer {
     const useStaticPoses = !car && rootMatrix === BASE_TRANSFORM && !instance.nodeTransforms;
     // The merged static batches draw every visible node's opaque and cutout triangles at its static pose.
     const merged = useStaticPoses && !instance.hiddenNodes ? model.geometry.static : undefined;
-    for (const node of nodes) {
+    for (let n = 0; n < nodes.length; n++) {
+      const node = nodes[n]!;
       transforms[node.id] = undefined;
       const parent = node.parent === null ? rootMatrix : transforms[node.parent];
       if (!parent || instance.hiddenNodes?.has(node.id)) continue;
@@ -980,20 +1094,23 @@ export class SceneRenderer {
     }
     const center = frame.center;
     if (merged) {
-      for (const batch of merged.batches) {
+      const mergedBatches = merged.batches;
+      for (let b = 0; b < mergedBatches.length; b++) {
+        const batch = mergedBatches[b]!;
         if (outsideFrustum(planes, BASE_TRANSFORM, batch.center, batch.halfExtent)) continue;
-        const depth = view[2]! * batch.center[0] + view[6]! * batch.center[1] + view[10]! * batch.center[2] + view[14]!;
-        frame.draw(model, batch, BASE_TRANSFORM, undefined, depth, BLACK);
+        frame.depthArg[0] = view[2]! * batch.center[0] + view[6]! * batch.center[1] + view[10]! * batch.center[2] + view[14]!;
+        frame.draw(model, batch, BASE_TRANSFORM, undefined, BLACK);
       }
     }
-    for (const batch of batches) {
+    for (let b = 0; b < batches.length; b++) {
+      const batch = batches[b]!;
       const transform = transforms[batch.nodeId];
       const { pass } = batch.material;
       if (!transform || pass === "shadow" && !car || merged && (pass === "opaque" || pass === "cutout")) continue;
       transformPoint(transform, batch.center, center);
       if (batch.material.pass !== "shadow" && outsideFrustum(planes, transform, center, batch.halfExtent)) continue;
-      const depth = view[2]! * center[0] + view[6]! * center[1] + view[10]! * center[2] + view[14]!;
-      frame.draw(model, batch, transform, car, depth, emissions[batch.nodeId] ?? BLACK);
+      frame.depthArg[0] = view[2]! * center[0] + view[6]! * center[1] + view[10]! * center[2] + view[14]!;
+      frame.draw(model, batch, transform, car, emissions[batch.nodeId] ?? BLACK);
     }
   }
 
@@ -1020,46 +1137,76 @@ export class SceneRenderer {
     const height = Math.round(viewport.y + viewport.height) - top;
     if (width <= 0 || height <= 0) return;
     const y = canvasHeight - top - height;
-    const inverseView = invert(view);
-    const viewProjection = multiply(projection, view);
-    const inverseViewProjection = invert(viewProjection);
-    if (!inverseView || !inverseViewProjection) throw new Error("Scene view and projection must be invertible");
-    const camera: Vec3 = [inverseView[12]!, inverseView[13]!, inverseView[14]!];
-    const viewSign = matrixHandedness(view);
-    const horizon = byteRgb("color" in fog ? fog.color : fog.colour);
-    const skyColour = byteRgb(fog.skyColor ?? [81, 140, 202]);
-    const sun = fog.sunDirection ?? SUN;
     const frame = this.frame;
+    const inverseView = invert(view, frame.inverseView);
+    const viewProjection = multiply(projection, view, frame.viewProjection);
+    const inverseViewProjection = invert(viewProjection, frame.inverseViewProjection);
+    if (!inverseView || !inverseViewProjection) throw new Error("Scene view and projection must be invertible");
+    const camera = frame.camera;
+    camera[0] = inverseView[12]!;
+    camera[1] = inverseView[13]!;
+    camera[2] = inverseView[14]!;
+    frame.cameraUniform.set(camera);
+    frame.view = view;
+    frame.projection = projection;
+    this.viewSign = matrixHandedness(view);
+    byteRgbInto("color" in fog ? fog.color : fog.colour, frame.horizon);
+    byteRgbInto(fog.skyColor ?? DEFAULT_SKY, frame.zenith);
+    const sun = fog.sunDirection ?? SUN;
+    const sunLength = hypot3(sun[0], sun[1], sun[2]) || 1;
+    frame.sun[0] = sun[0] / sunLength;
+    frame.sun[1] = sun[1] / sunLength;
+    frame.sun[2] = sun[2] / sunLength;
+    const fogRange = frame.fogRange;
+    fogRange[0] = fog.start ?? 45;
+    fogRange[1] = fog.end ?? 550;
+    fogRange[2] = fog.density;
+    fogRange[3] = fog.mode === "exp" ? 1 : 0;
     frame.begin();
-    const world: readonly ModelInstance[] = !track ? [] : track instanceof CompiledModel ? [{ model: track }]
-      : "model" in track ? [track] : track;
+    let world: readonly ModelInstance[] = EMPTY_INSTANCES;
+    if (track instanceof CompiledModel) {
+      frame.trackInstance.model = track;
+      world = frame.trackInstances;
+    } else if (track) {
+      world = "model" in track ? [track] : track;
+    }
     const planes = frustumPlanes(viewProjection, frame.planes);
-    for (const instance of world) this.collect(instance, view, planes);
-    for (const car of cars) this.collect(car, view, planes, car);
+    for (let i = 0; i < world.length; i++) this.collect(world[i]!, view, planes);
+    for (let i = 0; i < cars.length; i++) this.collect(cars[i]!, view, planes, cars[i]);
 
-    const sections = frame;
+    const { opaque, alpha, shadow } = frame;
+    let opaqueCount = 0, alphaCount = 0, shadowCount = 0;
     for (let i = 0; i < frame.drawCount; i++) {
       const draw = frame.draws[i]!;
       const pass = draw.batch.material.pass;
-      sections[pass === "cutout" ? "opaque" : pass].push(draw);
+      if (pass === "opaque" || pass === "cutout") opaque[opaqueCount++] = draw;
+      else if (pass === "alpha") alpha[alphaCount++] = draw;
+      else shadow[shadowCount++] = draw;
     }
-    sections.opaque.sort(compareOpaque);
-    sections.alpha.sort((a, b) => b.depth - a.depth);
-    const sunLength = hypot3(sun[0], sun[1], sun[2]) || 1;
-    this.state = {
-      vao: null, frontFace: 0, textures: [], uniforms: new Map(),
-      frame: {
-        view, projection, camera, horizon, sun: [sun[0] / sunLength, sun[1] / sunLength, sun[2] / sunLength],
-        fogRange: [fog.start ?? 45, fog.end ?? 550, fog.density, fog.mode === "exp" ? 1 : 0],
-      },
-    };
+    // The sections keep stale tail entries past their counts (truncating them dropped their backing stores), and are
+    // sorted with a stable merge sort into a reused buffer: Array.prototype.sort copied each array on every call. Both
+    // are stable, so the order is the one sort() gave.
+    stableSort(opaque, opaqueCount, compareOpaque, frame.sortBuffer);
+    stableSort(alpha, alphaCount, compareFarthestFirst, frame.sortBuffer);
+    const state = this.state;
+    state.vao = null;
+    state.frontFace = 0;
+    // Overwritten, not truncated (truncating dropped the backing store, regrown every frame).
+    for (let i = 0; i < state.textures.length; i++) state.textures[i] = undefined;
+    state.worldUsed = false;
+    state.vehicleUsed = false;
+    state.frame = frame;
 
-    const previousViewport = gl.getParameter(gl.VIEWPORT) as Int32Array;
-    const previousScissor = gl.getParameter(gl.SCISSOR_BOX) as Int32Array;
+    const context = this.context;
+    const previousViewport = context.currentViewport(), previousScissor = context.currentScissor();
+    const viewportX = previousViewport[0]!, viewportY = previousViewport[1]!;
+    const viewportWidth = previousViewport[2]!, viewportHeight = previousViewport[3]!;
+    const scissorX = previousScissor[0]!, scissorY = previousScissor[1]!;
+    const scissorWidth = previousScissor[2]!, scissorHeight = previousScissor[3]!;
     const scissorEnabled = gl.isEnabled(gl.SCISSOR_TEST);
-    gl.viewport(x, y, width, height);
+    context.viewport(x, y, width, height);
     gl.enable(gl.SCISSOR_TEST);
-    gl.scissor(x, y, width, height);
+    context.scissor(x, y, width, height);
     gl.colorMask(true, true, true, true);
     gl.depthMask(true);
     gl.clearDepth(1);
@@ -1075,9 +1222,9 @@ export class SceneRenderer {
       if (sky) {
         this.context.useProgram(this.sky.program);
         gl.uniformMatrix4fv(this.sky.uniforms.inverseViewProjection, false, inverseViewProjection);
-        gl.uniform3f(this.sky.uniforms.camera, ...camera);
-        gl.uniform3f(this.sky.uniforms.horizon, ...horizon);
-        gl.uniform3f(this.sky.uniforms.zenith, ...skyColour);
+        gl.uniform3fv(this.sky.uniforms.camera, frame.cameraUniform);
+        gl.uniform3fv(this.sky.uniforms.horizon, frame.horizon);
+        gl.uniform3fv(this.sky.uniforms.zenith, frame.zenith);
         this.context.drawArrays(gl.TRIANGLES, 0, 3);
       }
 
@@ -1085,78 +1232,81 @@ export class SceneRenderer {
       gl.depthFunc(gl.LEQUAL);
       gl.enable(gl.CULL_FACE);
       gl.cullFace(gl.BACK);
-      for (const draw of sections.opaque) this.drawMesh(draw, viewSign);
+      for (let i = 0; i < opaqueCount; i++) this.drawMesh(opaque[i]!);
 
       gl.enable(gl.BLEND);
       gl.blendEquation(gl.FUNC_ADD);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.depthMask(false);
       gl.disable(gl.CULL_FACE);
-      for (const draw of sections.shadow) this.drawMesh(draw, viewSign);
-      for (const car of cars) {
-        if (!car.model.isDisposed && !sections.shadow.some(draw => draw.car === car)) this.drawContactShadow(car, viewProjection);
+      for (let i = 0; i < shadowCount; i++) this.drawMesh(shadow[i]!);
+      for (let c = 0; c < cars.length; c++) {
+        const car = cars[c]!;
+        if (car.model.isDisposed) continue;
+        let projected = false;
+        for (let i = 0; i < shadowCount && !projected; i++) projected = shadow[i]!.car === car;
+        if (!projected) this.drawContactShadow(car, viewProjection);
       }
       if (ribbon && ribbon.vertices.length >= 9) this.drawRibbon(ribbon, viewProjection);
       this.state.vao = null;
 
       gl.enable(gl.CULL_FACE);
       let additiveBlend = false;
-      for (const draw of sections.alpha) {
+      for (let i = 0; i < alphaCount; i++) {
+        const draw = alpha[i]!;
         const additive = draw.batch.material.additive === true;
         if (additive !== additiveBlend) {
           if (additive) gl.blendFunc(gl.ONE, gl.ONE);
           else gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
           additiveBlend = additive;
         }
-        this.drawMesh(draw, viewSign);
+        this.drawMesh(draw);
       }
     } finally {
       gl.depthMask(true);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindVertexArray(null);
-      gl.viewport(previousViewport[0]!, previousViewport[1]!, previousViewport[2]!, previousViewport[3]!);
-      gl.scissor(previousScissor[0]!, previousScissor[1]!, previousScissor[2]!, previousScissor[3]!);
+      context.viewport(viewportX, viewportY, viewportWidth, viewportHeight);
+      context.scissor(scissorX, scissorY, scissorWidth, scissorHeight);
       if (!scissorEnabled) gl.disable(gl.SCISSOR_TEST);
       frame.end();
     }
   }
 
-  private drawMesh({ model, batch, transform, car, emissive }: SceneDraw, viewSign: number): void {
+  private drawMesh(draw: SceneDraw): void {
+    const { model, batch, transform, car, emissive } = draw;
     const gl = this.context.gl;
     const pipeline = car ? this.vehicle : this.world;
     const u = pipeline.uniforms;
     const { material } = batch;
     const state = this.state;
-    let set = state.uniforms.get(pipeline);
+    const set = car ? state.vehicleUniforms : state.worldUniforms;
+    const used = car ? state.vehicleUsed : state.worldUsed;
     let normal: Mat3 | null = null;
-    if (set?.transform !== transform) {
+    if (!used || set.transform !== transform) {
       // Uploaded below before the next draw reuses the buffer.
       normal = mat3NormalFromMat4(transform, this.frame.normal);
       if (!normal) return;
     }
     this.context.useProgram(pipeline.program);
-    if (!set) {
+    if (!used) {
       // The first draw with this program in the frame sets its per-frame uniforms, saving a separate program switch.
       const frame = state.frame!;
       gl.uniformMatrix4fv(u.view, false, frame.view);
       gl.uniformMatrix4fv(u.projection, false, frame.projection);
-      gl.uniform3f(u.camera, ...frame.camera);
-      gl.uniform3f(u.sun, ...frame.sun);
-      gl.uniform3f(u.fogColour, ...frame.horizon);
-      gl.uniform4f(u.fogRange, ...frame.fogRange);
+      gl.uniform3fv(u.camera, frame.cameraUniform);
+      gl.uniform3fv(u.sun, frame.sun);
+      gl.uniform3fv(u.fogColour, frame.horizon);
+      gl.uniform4fv(u.fogRange, frame.fogRange);
       gl.uniform1i(u.baseTexture, 0);
       gl.uniform1i(u.detailTexture, 1);
       gl.uniform1i(u.darkTexture, 2);
-      // Every field starts present (numbers as NaN, so the first draw still sets them): one stable shape whose number
-      // fields are stored unboxed, instead of a growing object that boxed each new uniform value.
-      state.uniforms.set(pipeline, set = {
-        transform: undefined, prelit: undefined, additive: undefined, projectShadow: undefined, groundY: NaN,
-        colour: undefined, tint: undefined, emissive: undefined, shine: NaN, cutoff: NaN, hasDetail: undefined,
-        hasDark: undefined,
-      });
+      resetUniformState(set);
+      if (car) state.vehicleUsed = true;
+      else state.worldUsed = true;
     }
     // Positive-depth views show outward-facing XBX triangles clockwise.
-    const frontFace = matrixHandedness(transform) * viewSign < 0 ? gl.CCW : gl.CW;
+    const frontFace = this.mirrored(transform) ? gl.CCW : gl.CW;
     if (state.frontFace !== frontFace) gl.frontFace(state.frontFace = frontFace);
     if (state.vao !== model.vao) gl.bindVertexArray(state.vao = model.vao);
     if (normal) {
@@ -1167,13 +1317,20 @@ export class SceneRenderer {
     this.setFlag(pipeline, set, "prelit", material.prelit);
     this.setFlag(pipeline, set, "additive", Boolean(material.additive));
     this.setFlag(pipeline, set, "projectShadow", material.pass === "shadow");
-    this.setScalar(pipeline, set, "groundY", (car?.groundY ?? car?.transform?.[13] ?? 0) + 0.025);
-    if (!sameValues(set.colour, material.colour)) gl.uniform4f(u.colour, ...(set.colour = material.colour));
+    const scalar = this.frame.scalarArg;
+    if (car) this.setGroundY(pipeline, set, car);
+    else {
+      scalar[0] = 0 + 0.025;
+      this.setScalar(pipeline, set, "groundY");
+    }
+    if (!sameValues(set.colour, material.colour)) this.uniform4(u.colour, set.colour = material.colour);
     const tint = car?.paintTint ?? WHITE_RGB;
-    if (!sameValues(set.tint, tint)) gl.uniform3f(u.tint, ...(set.tint = tint));
-    if (!sameValues(set.emissive, emissive)) gl.uniform3f(u.emissive, ...(set.emissive = emissive));
-    this.setScalar(pipeline, set, "shine", material.shine);
-    this.setScalar(pipeline, set, "cutoff", material.pass === "cutout" ? 0.45 : 0);
+    if (!sameValues(set.tint, tint)) this.uniform3(u.tint, set.tint = tint);
+    if (!sameValues(set.emissive, emissive)) this.uniform3(u.emissive, set.emissive = emissive);
+    scalar[0] = material.shine;
+    this.setScalar(pipeline, set, "shine");
+    scalar[0] = material.pass === "cutout" ? 0.45 : 0;
+    this.setScalar(pipeline, set, "cutoff");
     const base = material.textureIndex === null ? this.white : model.textures[material.textureIndex] ?? this.white;
     const detail = material.detailTextureIndex === null ? null : model.textures[material.detailTextureIndex];
     const dark = material.darkTextureIndex === undefined ? null : model.textures[material.darkTextureIndex];
@@ -1192,8 +1349,61 @@ export class SceneRenderer {
     if (set[name] !== value) this.context.gl.uniform1i(pipeline.uniforms[name], Number(set[name] = value));
   }
 
-  private setScalar(pipeline: MeshPipeline, set: UniformState, name: "groundY" | "shine" | "cutoff", value: number): void {
-    if (set[name] !== value) this.context.gl.uniform1f(pipeline.uniforms[name], set[name] = value);
+  /** Set a float uniform to `frame.scalarArg[0]` (passed through the array, so the number is never boxed). */
+  private setScalar(pipeline: MeshPipeline, set: UniformState, name: "groundY" | "shine" | "cutoff"): void {
+    const value = this.frame.scalarArg[0]!;
+    // Named stores (a keyed `set[name] = value` stored a boxed number).
+    if (name === "groundY") {
+      if (set.groundY === value) return;
+      set.groundY = value;
+    } else if (name === "shine") {
+      if (set.shine === value) return;
+      set.shine = value;
+    } else {
+      if (set.cutoff === value) return;
+      set.cutoff = value;
+    }
+    const scratch = this.frame.uniform1;
+    scratch[0] = value;
+    this.context.gl.uniform1fv(pipeline.uniforms[name], scratch);
+  }
+
+  /** The car's contact-shadow height uniform, `(groundY ?? transform[13] ?? 0) + 0.025`. Passes no numbers. */
+  private setGroundY(pipeline: MeshPipeline, set: UniformState, car: CarInstance): void {
+    const groundY = car.groundY, transform = car.transform;
+    let y = 0;
+    if (groundY !== undefined) y = groundY;
+    else if (transform !== undefined && transform[13] !== undefined) y = transform[13];
+    this.frame.scalarArg[0] = y + 0.025;
+    this.setScalar(pipeline, set, "groundY");
+  }
+
+  /** `uniform3f(location, ...values)` through a typed array (the same float32 values, no numbers to box). */
+  private uniform3(location: WebGLUniformLocation | null, values: ArrayLike<number>): void {
+    const scratch = this.frame.uniform3;
+    scratch[0] = values[0]!;
+    scratch[1] = values[1]!;
+    scratch[2] = values[2]!;
+    this.context.gl.uniform3fv(location, scratch);
+  }
+
+  /** `uniform4f(location, ...values)` through a typed array. */
+  private uniform4(location: WebGLUniformLocation | null, values: ArrayLike<number>): void {
+    const scratch = this.frame.uniform4;
+    scratch[0] = values[0]!;
+    scratch[1] = values[1]!;
+    scratch[2] = values[2]!;
+    scratch[3] = values[3]!;
+    this.context.gl.uniform4fv(location, scratch);
+  }
+
+  /** Whether `transform` flips the handedness the current view gives outward-facing triangles. Passes no numbers. */
+  private mirrored(transform: Mat4): boolean {
+    // matrixHandedness spelled out: its number result was boxed whenever the call was not inlined.
+    const m = transform;
+    const handedness = m[0]! * (m[5]! * m[10]! - m[9]! * m[6]!) - m[4]! * (m[1]! * m[10]! - m[9]! * m[2]!)
+      + m[8]! * (m[1]! * m[6]! - m[5]! * m[2]!);
+    return handedness * this.viewSign < 0;
   }
 
   private bindTexture(unit: number, target: GLenum, texture: WebGLTexture): void {
