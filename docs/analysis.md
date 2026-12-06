@@ -1578,17 +1578,15 @@ and a compare with the ID above them. Each mapped handler calls the float reader
 | | | | second | `0x00524302` | `0x00524307` | `+0x110` |
 
 Four more tags reach handlers that do more than one read and one `fstp` per
-value. Two of them, `GEARING_ARRAY` (`0x8e`, compare `0x00524378`) and
-`SUSPENSION_NATURAL_LENGTH` (`0x10b`, compare `0x00524253`), are mapped value
-by value in `SETUP_MAPPED_HANDLERS`
-([next section](#new-finding-setup-gearing-and-natural-length-writes)). The
-other two are listed in `SETUP_DISPATCH_ONLY` with their compare, their reader
-calls and every record write, so that no write goes unaccounted for:
+value. Three of them, `GEARING_ARRAY` (`0x8e`, compare `0x00524378`),
+`SUSPENSION_NATURAL_LENGTH` (`0x10b`, compare `0x00524253`) and `MASS`
+(`0xa8`, compare `0x00524407`), are mapped value by value in
+`SETUP_MAPPED_HANDLERS`
+([next section](#new-finding-setup-gearing-and-natural-length-writes) and
+[the `MASS` section](#new-finding-setup-mass-writes)). The fourth is listed in
+`SETUP_DISPATCH_ONLY` with its compare, its reader calls and every record
+write, so that no write goes unaccounted for:
 
-- `MASS` (`0xa8`, compare `0x00524407`) reads one word through the enum reader
-  with the 8-entry table at `0x00593138`, the table the body loader's `MASS`
-  uses, and four floats. It writes `+0x114`, `+0x118`, `+0x11c`, `+0x120`,
-  `+0x124` (zero) and `+0x128`.
 - `AEROFOIL_ANGLES` (`0x4`, compare `0x00524550`) stores its two floats at
   `+0x58` and `+0x5c`, then calls `0x005142d0` with the body found at
   `CAR_TYPE` and goes on with x87 arithmetic that is not mapped here.
@@ -1622,21 +1620,21 @@ inheriting setups, each `SETUP_FIELD_STORES` field is declared, inherited along
 a named path, or zero-filled, with its source line. `MACH1_SIXTY` and
 `THUNDERBIRD_MOVIE` inherit all 16, and `MUSTANG_68B` declares
 `SUSPENSION_MIN_EXTENSION` and `WHEEL_SPACING` after its `:INHERIT_TYPE`. The
-bytes the two mapped handlers write are resolved too (`handler_fields`, next
-section). A dispatch-only declaration in an inheriting setup, `MASS` in
-`MACH1_SIXTY` and `MUSTANG_68B`, is listed under `unresolved` with no value,
-because its element layout is not mapped yet.
+bytes the three mapped handlers write are resolved too (`handler_fields`, next
+sections). A dispatch-only declaration in an inheriting setup would be listed
+under `unresolved` with no value, because its element layout is not mapped
+yet; none of the demo's three declares `AEROFOIL_ANGLES`.
 
 `SETUP_FIELD_STORES`, `SETUP_MAPPED_HANDLERS`, `SETUP_DISPATCH_ONLY`,
 `SETUP_RECORD`, `SETUP_DISPATCH` and `SETUP_COPY` record all of this, and
 [`field-evidence.json`](../analysis/selected/field-evidence.json) byte-checks
-every cited site (448 instruction sites and the two strings; 2,062 sites in
+every cited site (462 instruction sites and the two strings; 2,076 sites in
 all) against `fr3.exe`. `verify_text_databases()` checks on the real demo:
 
 - 55 records, the three inheritances above, 52 `GEARING_ARRAY` blocks, 52
   `SUSPENSION_NATURAL_LENGTH` lines, 54 `MASS` lines (all `BALLAST`), the one
-  untagged line, a tag set of exactly the 16 mapped tags, the two
-  mapped-handler tags, the two dispatch-only tags and `INHERIT_TYPE`, and no
+  untagged line, a tag set of exactly the 16 mapped tags, the three
+  mapped-handler tags, the dispatch-only tag and `INHERIT_TYPE`, and no
   mapped field or handler declared before `:INHERIT_TYPE`.
 - `setup_evidence_problems()`: each compare immediate equals the tag's ID in
   `analysis/tags.json`, each selecting `jg` names its tag and jumps to its
@@ -1668,8 +1666,8 @@ The field names are analyst labels for "the tag's first or second value". The
 first dword of each `0xc`-byte block is copied but written by no tag. No unit,
 physics or front and rear meaning is claimed for any setup value, and no
 `GEARING_ARRAY` row is interpreted. The car loader's resolution of
-`CAR_SETUP_TYPE` and the dispatch-only element layouts are not part of this
-slice, and no page shows `setups.json` yet.
+`CAR_SETUP_TYPE` and the dispatch-only `AEROFOIL_ANGLES` layout are not part
+of this slice, and no page shows `setups.json` yet.
 
 ## New finding: setup gearing and natural-length writes
 
@@ -1789,9 +1787,86 @@ derivations of `handler_fields` agreeing.
 
 No `GEARING_ARRAY` row is read as a gear or a ratio, and no unit, physics or
 front and rear meaning is claimed for either the gearing slots or the
-natural-length values and reciprocals. `MASS` (its enum table at `0x00593138`)
-and `AEROFOIL_ANGLES` (its call to `0x005142d0` and what follows) stay
-dispatch-only and `unresolved`. They come next, with the setup-to-body match.
+natural-length values and reciprocals. `MASS` is mapped in the next section.
+`AEROFOIL_ANGLES` (its call to `0x005142d0` and what follows) stays
+dispatch-only and `unresolved`. It comes next, with the setup-to-body match.
+
+## New finding: setup MASS writes
+
+`SETUP_MAPPED_HANDLERS` also maps the `MASS` handler of
+[the setup loader](../analysis/selected/load_setup_database.asm), the same way:
+its `steps` run from `0x00524412` to the jump back to the tag loop at
+`0x00524479`, each the instruction after the one before, and every step is
+byte-checked in [`field-evidence.json`](../analysis/selected/field-evidence.json).
+The handler has no branches:
+
+| Site | Bytes | Instruction | What it does |
+|---|---|---|---|
+| `0x00524412`, `0x00524417` | `bb 08 00 00 00`, `ba 38 31 59 00` | `mov ebx, 8`; `mov edx, 0x593138` | passes the 8-entry word table the body loader's `MASS` uses (`BODY_MASS_KINDS`) |
+| `0x0052441c`, `0x0052441e` | `89 f0`, `e8…` | `mov eax, esi`; `call 0x42e820` (enum reader) | reads the word |
+| `0x00524423` | `89 87 14 01 00 00` | `mov dword ptr [edi + 0x114], eax` | stores the word's table index at `+0x114` |
+| `0x00524429`, `0x0052442b` | `89 f0`, `e8…` | `mov eax, esi`; `call 0x42e680` (float reader) | reads the first number |
+| `0x00524432` | `d9 9f 28 01 00 00` | `fstp dword ptr [edi + 0x128]` | stores the **first** number at `+0x128` |
+| `0x00524438`, `0x0052443f` | `e8…`, `d9 5d dc` | `call 0x42e680`; `fstp dword ptr [ebp - 0x24]` | spills the second number |
+| `0x00524442`, `0x00524449` | `e8…`, `d9 5d e0` | `call 0x42e680`; `fstp dword ptr [ebp - 0x20]` | spills the third number |
+| `0x0052444c` | `e8…` | `call 0x42e680` | the fourth number stays in ST0 |
+| `0x00524451` | `8b 45 dc` | `mov eax, dword ptr [ebp - 0x24]` | reloads the second number's bits |
+| `0x00524454` | `c7 87 24 01 00 00 00 00 00 00` | `mov dword ptr [edi + 0x124], 0` | stores a constant zero at `+0x124` |
+| `0x0052445e` | `89 87 18 01 00 00` | `mov dword ptr [edi + 0x118], eax` | stores the second number's bits at `+0x118` |
+| `0x00524464` | `8b 45 e0` | `mov eax, dword ptr [ebp - 0x20]` | reloads the third number's bits |
+| `0x00524467` | `d9 5d d4` | `fstp dword ptr [ebp - 0x2c]` | spills the fourth number, emptying the x87 stack |
+| `0x0052446a` | `89 87 1c 01 00 00` | `mov dword ptr [edi + 0x11c], eax` | stores the third number's bits at `+0x11c` |
+| `0x00524470`, `0x00524473` | `8b 45 d4`, `89 87 20 01 00 00` | `mov eax, dword ptr [ebp - 0x2c]`; `mov dword ptr [edi + 0x120], eax` | stores the fourth number's bits at `+0x120` |
+| `0x00524479` | `e9 10 fd ff ff` | `jmp 0x52418e` | back to the tag loop |
+
+(The `mov eax, esi` before each later float read, at `0x00524430`,
+`0x0052443d` and `0x00524447`, passes the reader again; the table lists only
+the first.) So a `:MASS W, a, b, c, d` line leaves `index(W)`, `b`, `c`, `d`,
+`0` and `a` at `+0x114`..`+0x128`: the first number goes to `+0x128`, not
+`+0x118`. `run_setup_moves()` decodes each step from its bytes
+(`decode_setup_move()`), requires its text to be what capstone writes for it,
+and replays the handler on names: it must store `word_index`, `second`,
+`third`, `fourth`, `zero` and `first` at `+0x114`..`+0x128`, each record
+write's `source` in the map, and pass the second to fourth numbers through
+exactly the mapped stack slots (`spills`: each `fstp` to `EBP - 0x24`,
+`- 0x20` or `- 0x2c`, its reload and its store). The enum reader call needs
+the reader in `EAX`, `EBX` = 8 and `EDX` = `0x00593138`, which must be
+`BODY_MASS_KINDS`'s table and entry count. The numbers move as float32 bits,
+by `fstp` and `mov`, with no x87 arithmetic: each is the float32 the float
+reader returns for it, as for the other setup tags.
+
+The word is resolved with the rule `ENUM_READER_PATH` maps for a reader of
+type 0: the index of the first `BODY_MASS_KINDS` entry equal to the word,
+ignoring the case of A-Z (`body_mass_kind()`). The setup loader opens its
+reader with type 0: it clears `EBX` at `0x00524168` (`31 db`) and calls the
+reader opening `0x004f8fb0` at `0x0052417c` without writing `EBX` in between
+(`reader_type`, checked in the committed disassembly and byte-checked). For a
+word no entry matches, the ASCII enum reader calls `0x0040a640` before it
+returns, and that routine is not mapped, so whether the handler goes on to
+store anything is not established: the declaration has `established: false`
+and no value for any of its six dwords, rather than the entry count 8 the
+reader would return.
+
+`setups.json`'s `handler_values` gives each setup that declares `MASS` its
+word as written, whether it is `listed`, its index and the table entry it
+matched (with the entry's address), the four numbers as written with their
+float32 bits, `established`, and the six stores in offset order, each with its
+field, `source`, value and bits (the index and the zero as integers).
+`effective_setup_fields()` resolves `MASS` for each inheriting setup in
+`handler_fields`, as declared, inherited along its `INHERIT_TYPE` path, or
+zero-filled, instead of listing it under `unresolved`. The copy's last block
+moves all six dwords (`0x1c` bytes from `+0x114`), so a `MASS` line before
+`:INHERIT_TYPE` would be overwritten. The header names the six dwords
+`mass_word_index`, `mass_value_2`, `mass_value_3`, `mass_value_4`, `mass_zero`
+and `mass_value_1`: positions on the line, nothing more.
+
+On the demo, 54 of the 55 setups declare `MASS`, every word is `BALLAST`
+(index 1), none is unlisted, and all three inheriting setups resolve all six
+dwords: `MACH1_SIXTY` and `MUSTANG_68B` declare their own `MASS` after
+`:INHERIT_TYPE`, and `THUNDERBIRD_MOVIE` inherits `THUNDERBIRD_2002`'s.
+`verify_text_databases()` checks those counts. No `MASS` value is read as a
+mass, weight, position or offset, and no unit or physics is claimed for any of
+them.
 
 ## New finding: tyre payload and tables
 
@@ -2484,7 +2559,7 @@ listed under `fr3_copy_engine_record` and `fr3_copy_gearbox_record`. Any site in
 before every routine entry in its file, is listed apart: today the 44 data
 sites (`"kind": "data"`: the character table bytes, strings, the registry entry,
 a jump table, the `MASS` and `AEROFOIL` word tables and the `AEROFOIL` float
-constant). Each of the 2,062 sites is shown exactly once. The page says that every label is
+constant). Each of the 2,076 sites is shown exactly once. The page says that every label is
 analyst-assigned, not an original symbol, and that the pseudocode is Ghidra
 output with unresolved callees and inferred types. The script exits non-zero
 without writing the page when an input is missing or malformed, the routines or
@@ -2823,7 +2898,7 @@ holds game data and stays out of Git.
 [Verification results](../analysis/verification.json) cover the exact executable,
 all game files, all tags, all identified compressed resources, every PCG index,
 the selected instruction sites, table dimensions, export counts and C layout
-assertions. All 2,062 sites (2,018 instructions, 44 data) were byte-checked against the pinned
+assertions. All 2,076 sites (2,032 instructions, 44 data) were byte-checked against the pinned
 `fr3.exe` at `field_instruction_sites_verified_utc`, with the comparison
 `verify_findings.py` makes; the other results date from `verified_utc`. Nine parser tests additionally reject malformed synthetic
 resources, and eight helper tests cover virtual-address bounds and file identity checks.

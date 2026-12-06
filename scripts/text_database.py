@@ -146,17 +146,19 @@ loader at 0x00524130 dispatches with exactly as many values as its handler reads
 by exactly that many rows. SETUP_FIELD_STORES maps the 16 tags the loader stores directly to their selection (a
 compare, or for three tags the two compares around their ID) and per offset the float reader call and the fstp.
 SETUP_MAPPED_HANDLERS maps GEARING_ARRAY (its count's low byte at +0x14 and each row's number at +0x1c + 4 * (index
-+ 1)) and SUSPENSION_NATURAL_LENGTH (its two values and the float32 of 1 / each, from the x87 sequence that
-run_setup_x87() replays from the instruction bytes); setup_handler_values() gives every declaration's writes as
-float32 bits. SETUP_DISPATCH_ONLY gives MASS and AEROFOIL_ANGLES their compare, handler, reader counts and record
-writes, leaving their values unmapped. SETUP_RECORD, SETUP_DISPATCH and SETUP_COPY hold the 0x130-byte record, the
++ 1)), SUSPENSION_NATURAL_LENGTH (its two values and the float32 of 1 / each, from the x87 sequence that
+run_setup_x87() replays from the instruction bytes) and MASS (its word's BODY_MASS_KINDS index at +0x114, its first
+number at +0x128, the second to fourth, moved through stack slots, at +0x118/+0x11c/+0x120 and 0 at +0x124, which
+run_setup_moves() replays from the instruction bytes); setup_handler_values() gives every declaration's writes as
+float32 or integer bits. SETUP_DISPATCH_ONLY gives AEROFOIL_ANGLES its compare, handler, reader counts and record
+writes, leaving its values unmapped. SETUP_RECORD, SETUP_DISPATCH and SETUP_COPY hold the 0x130-byte record, the
 default and closing branches and the INHERIT_TYPE path and copy at 0x00524700, which moves +0x14 and +0x18..+0x12f.
 setup_evidence_problems(), setup_dispatch_problems(), setup_copy_problems() and setup_layout_problems() check them
 against field-evidence.json, the committed load_setup_database.asm and copy_setup_record.asm, and Fr3SetupRecord.
 effective_setup_fields() resolves the inheriting setups' stored fields as effective_brake_fields() does, and every
-byte the two mapped handlers write per offset (setup_handler_state()); dispatch-only declarations stay `unresolved`.
-No units, physics, gear or front/rear meaning is claimed for any setup value, and no GEARING_ARRAY row is read as a
-gear.
+byte the three mapped handlers write per offset (setup_handler_state()); dispatch-only declarations stay `unresolved`.
+No units, physics, gear or front/rear meaning is claimed for any setup value, no GEARING_ARRAY row is read as a gear
+and no MASS value as a mass, weight or position.
 """
 import argparse
 from collections import Counter
@@ -1459,22 +1461,13 @@ SETUP_FIELD_STORES = {
                      "offsets": _setup_stores("WHEEL_TOE_IN", ["0x005242f5", "0x00524302"],
                                               ["0x005242fc", "0x00524307"], ["0x10c", "0x110"])},
 }
-# The setup tags whose handlers do more than store each value they read, so that what ends up in the record is left to
-# the next slice: MASS resolves a word with ENUM_READER and spills values through the stack, and AEROFOIL_ANGLES goes
-# on to the body match (0x005142d0 with the body the record-creating branch looked up). Each has its compare (and
-# selecting jg), the first instruction of its handler, how many times the handler calls each reader, and every record
-# write (`site`, the payload `offset` and the `width`) with its Fr3SetupRecord field. Only the dispatch, the reader
-# counts and the record writes are byte-checked; no write is tied to a value.
+# The setup tag whose handler does more than store each value it reads, so that what ends up in the record is left to
+# the next slice: AEROFOIL_ANGLES goes on to the body match (0x005142d0 with the body the record-creating branch
+# looked up). It has its compare (and selecting jg), the first instruction of its handler, how many times the handler
+# calls each reader, and every record write (`site`, the payload `offset` and the `width`) with its Fr3SetupRecord
+# field. Only the dispatch, the reader counts and the record writes are byte-checked; no write is tied to a value.
 # `values` is how parse_setups() counts the tag line's values from the reads: `words` ENUM_READER words, then numbers.
 SETUP_DISPATCH_ONLY = {
-    "MASS": {"id": 0xa8, "compare": "0x00524407", "handler": "0x00524412", "reads": {"enum": 1, "float": 4},
-             "enum_table": {"count": "0x00524412", "va": "0x00593138", "site": "0x00524417", "entries": 8},
-             "record_writes": {"0x00524423": {"offset": "0x114", "width": "dword", "field": "mass_114"},
-                               "0x00524432": {"offset": "0x128", "width": "dword", "field": "mass_128"},
-                               "0x00524454": {"offset": "0x124", "width": "dword", "field": "mass_124"},
-                               "0x0052445e": {"offset": "0x118", "width": "dword", "field": "mass_118"},
-                               "0x0052446a": {"offset": "0x11c", "width": "dword", "field": "mass_11c"},
-                               "0x00524473": {"offset": "0x120", "width": "dword", "field": "mass_120"}}},
     "AEROFOIL_ANGLES": {"id": 0x4, "compare": "0x00524550", "handler": "0x00524559", "reads": {"float": 2},
                         "body_match": {"slot": "0x00524572", "call": "0x00524578", "target": "0x005142d0"},
                         "record_writes": {"0x0052456a": {"offset": "0x58", "width": "dword",
@@ -1496,6 +1489,15 @@ SETUP_DISPATCH_ONLY = {
 #    float is stored at + 0xa0 and reloaded; each `fld1` then `fdivrp st(1)` (DE F1: ST(1) = ST(0) / ST(1), then pop,
 #    per the Intel SDM) leaves 1 / x; and the four stores leave `values`, by name: `first` and `second` are what the
 #    float reader returns for the tag's two values, each already a float32 (its fstp and fld at 0x0042e6a2/0x0042e6a5).
+#  * MASS passes the 8-entry word table the body loader's MASS passes (`enum_table`, BODY_MASS_KINDS) to the enum
+#    reader and stores the index it returns at + 0x114. The setup loader opens its reader with EBX = 0 (`reader_type`),
+#    so the enum reader takes the type 0 path ENUM_READER_PATH maps: the first entry equal to the word, ignoring the
+#    case of A-Z. It then reads four floats: the first is stored at + 0x128 with an fstp; the second and third are
+#    spilled to stack slots with fstp and the fourth stays in ST0 until it is spilled too (`spills`: the fstp to the
+#    slot, the mov that reloads it into EAX and the mov that stores EAX in the record), and + 0x124 gets a constant 0.
+#    Each record write's `source` names what it holds (run_setup_moves() replays the steps from their bytes on names):
+#    `word_index`, `first` .. `fourth` for the line's numbers in order, and `zero`. The moves copy the float32 bits the
+#    float reader returned, so no x87 arithmetic is involved.
 SETUP_MAPPED_HANDLERS = {
     "GEARING_ARRAY": {"id": 0x8e, "compare": "0x00524378", "after_range": "0x005243a7", "handler": "0x005243a9",
                       "reads": {"integer": 2, "float": 1},
@@ -1549,6 +1551,43 @@ SETUP_MAPPED_HANDLERS = {
                                                                    "field": "suspension_natural_length_reciprocal_first"},
                                                     "0x00524290": {"offset": "0xb0", "width": "dword",
                                                                    "field": "suspension_natural_length_reciprocal_second"}}},
+    "MASS": {"id": 0xa8, "compare": "0x00524407", "handler": "0x00524412", "reads": {"enum": 1, "float": 4},
+             "enum_table": {"count": "0x00524412", "va": "0x00593138", "site": "0x00524417", "entries": 8},
+             "reader_type": {"type": "0x00524168", "call": "0x0052417c", "target": "0x004f8fb0"},
+             "names": ["word_index", "first", "second", "third", "fourth"],
+             "spills": {"second": {"spill": "0x0052443f", "slot": "-0x24", "reload": "0x00524451", "store": "0x0052445e"},
+                        "third": {"spill": "0x00524449", "slot": "-0x20", "reload": "0x00524464", "store": "0x0052446a"},
+                        "fourth": {"spill": "0x00524467", "slot": "-0x2c", "reload": "0x00524470", "store": "0x00524473"}},
+             "steps": [("0x00524412", "bb08000000", "mov ebx, 8"), ("0x00524417", "ba38315900", "mov edx, 0x593138"),
+                       ("0x0052441c", "89f0", "mov eax, esi"), ("0x0052441e", None, "call enum"),
+                       ("0x00524423", "898714010000", "mov dword ptr [edi + 0x114], eax"),
+                       ("0x00524429", "89f0", "mov eax, esi"), ("0x0052442b", None, "call float"),
+                       ("0x00524430", "89f0", "mov eax, esi"),
+                       ("0x00524432", "d99f28010000", "fstp dword ptr [edi + 0x128]"),
+                       ("0x00524438", None, "call float"), ("0x0052443d", "89f0", "mov eax, esi"),
+                       ("0x0052443f", "d95ddc", "fstp dword ptr [ebp - 0x24]"), ("0x00524442", None, "call float"),
+                       ("0x00524447", "89f0", "mov eax, esi"), ("0x00524449", "d95de0", "fstp dword ptr [ebp - 0x20]"),
+                       ("0x0052444c", None, "call float"), ("0x00524451", "8b45dc", "mov eax, dword ptr [ebp - 0x24]"),
+                       ("0x00524454", "c7872401000000000000", "mov dword ptr [edi + 0x124], 0"),
+                       ("0x0052445e", "898718010000", "mov dword ptr [edi + 0x118], eax"),
+                       ("0x00524464", "8b45e0", "mov eax, dword ptr [ebp - 0x20]"),
+                       ("0x00524467", "d95dd4", "fstp dword ptr [ebp - 0x2c]"),
+                       ("0x0052446a", "89871c010000", "mov dword ptr [edi + 0x11c], eax"),
+                       ("0x00524470", "8b45d4", "mov eax, dword ptr [ebp - 0x2c]"),
+                       ("0x00524473", "898720010000", "mov dword ptr [edi + 0x120], eax"),
+                       ("0x00524479", None, "jmp next_tag")],
+             "record_writes": {"0x00524423": {"offset": "0x114", "width": "dword", "field": "mass_word_index",
+                                              "source": "word_index"},
+                               "0x0052445e": {"offset": "0x118", "width": "dword", "field": "mass_value_2",
+                                              "source": "second"},
+                               "0x0052446a": {"offset": "0x11c", "width": "dword", "field": "mass_value_3",
+                                              "source": "third"},
+                               "0x00524473": {"offset": "0x120", "width": "dword", "field": "mass_value_4",
+                                              "source": "fourth"},
+                               "0x00524454": {"offset": "0x124", "width": "dword", "field": "mass_zero",
+                                              "source": "zero"},
+                               "0x00524432": {"offset": "0x128", "width": "dword", "field": "mass_value_1",
+                                              "source": "first"}}},
 }
 
 # The setup loader's database, its tag loop, its record-creating branch (`:CAR_TYPE`, 0x4d), which also looks the
@@ -1655,8 +1694,8 @@ POP_BYTES = {"ecx": "59", "edx": "5a"}
 # The setup lookup INHERIT_TYPE calls (find_setup_record.asm): LOOKUP_SHAPE over the setup database.
 SETUP_LOOKUP = {"routine": "0x00524ae0", "database": "0x0059784c"}
 # The demo's CARSETUP.DAT: its record count, the records that inherit (and from which parent), its tag set, the
-# lines that start with no tag (kept in `untagged`, not interpreted) and its MASS words.
-SETUP_DEMO_COUNTS = {"records": 55, "gearing_arrays": 52, "suspension_natural_lengths": 52}
+# lines that start with no tag (kept in `untagged`, not interpreted) and its MASS declarations and words.
+SETUP_DEMO_COUNTS = {"records": 55, "gearing_arrays": 52, "suspension_natural_lengths": 52, "masses": 54}
 # The demo's GEARING_ARRAY rows: how many blocks have each count (none over the 255 the + 0x14 byte holds), how many
 # rows have each index (all inside the ten copied slots: + 0x1c for -1 to + 0x38 for 6) and the rows that select a
 # slot outside them (none).
@@ -1666,6 +1705,10 @@ SETUP_DEMO_INHERITS = {"MACH1_SIXTY": "MACH1_AGENT", "MUSTANG_68B": "MUSTANG_68"
 SETUP_DEMO_TAGS = frozenset({*SETUP_FIELD_STORES, *SETUP_MAPPED_HANDLERS, *SETUP_DISPATCH_ONLY, "INHERIT_TYPE"})
 SETUP_DEMO_UNTAGGED = [{"record": "F100_1965", "line": 1592, "tokens": ["/", "F150", "1998"]}]
 SETUP_DEMO_MASS_WORDS = {"BALLAST": 54}
+# The demo's MASS words by the BODY_MASS_KINDS index the enum reader returns (every one is BALLAST, entry 1), the words
+# no entry matches (none), and how many of the three inheriting setups resolve all six MASS dwords (each has a value
+# from a declaration on its INHERIT_TYPE path, or is zero-filled).
+SETUP_DEMO_MASS = {"indices": {1: 54}, "unlisted": [], "resolved_inheriting": 3}
 # The status effective_setup_fields() gives an inheriting record's SETUP_DISPATCH_ONLY declarations.
 SETUP_UNRESOLVED = "unresolved: a dispatch-only tag, whose element layout and inheritance are not mapped yet"
 # CARDATA.DAT (parse_cars()): records start with :CAR_TYPE, whose name the loader reads into 0x20 bytes at payload + 3;
@@ -8145,8 +8188,9 @@ def effective_setup_fields(records, stores=None, handlers=None):
     checks it), so INHERIT_TYPE replaces all of the record's fields, as the brake copy does. `handler_fields` gives,
     per SETUP_MAPPED_HANDLERS tag, every record byte its handler writes with where it comes from
     (setup_handler_state()); a handler declaration made before INHERIT_TYPE is listed under `overwritten`, since the
-    copy writes all of those bytes too. The record's SETUP_DISPATCH_ONLY declarations are listed under `unresolved`:
-    what the copy leaves of them is the next slice's."""
+    copy writes all of those bytes too. MASS is a mapped handler, so its six dwords are resolved there. The record's
+    SETUP_DISPATCH_ONLY declarations (AEROFOIL_ANGLES) are listed under `unresolved`: what the copy leaves of them is
+    the next slice's."""
     handlers = SETUP_MAPPED_HANDLERS if handlers is None else handlers
     entries = effective_scalars(records, SETUP_FIELD_STORES if stores is None else stores)
     _, effective = setup_handler_state(records, handlers)
@@ -8354,11 +8398,166 @@ def setup_suspension_writes(field, entry=None):
     return out
 
 
+def capstone_immediate(value):
+    """An immediate as capstone writes it: decimal up to 9, hex from 10 on."""
+    return str(value) if 0 <= value <= 9 else f"0x{value:x}"
+
+
+def decode_setup_move(raw):
+    """Decode one instruction run_setup_moves() executes from its hex bytes into (operation, operand, the text capstone
+    writes for it), or None: BB/BA imm32 mov ebx/edx, imm32 (`set`); 89 F0 mov eax, esi (`handle`); 89 /r with EAX
+    and C7 /0 imm32 stores of a dword at [edi + n] (`store`, `constant`); 8B /r loads of EAX from [ebp + n]
+    (`reload`); and D9 /3 fstp of a dword at [edi + n] or [ebp + n] (`fstp`)."""
+    data = bytes.fromhex(raw)
+    if len(data) == 5 and data[0] in (0xbb, 0xba):
+        register, value = "ebx" if data[0] == 0xbb else "edx", int.from_bytes(data[1:], "little")
+        return ("set", (register, value), f"mov {register}, {capstone_immediate(value)}")
+    if data == b"\x89\xf0":
+        return ("handle", None, "mov eax, esi")
+    decoded = memory_operand(raw)
+    if not decoded or decoded["width"] != "dword":
+        return None
+    base, disp = decoded["base"], decoded["disp"]
+    where = f"dword ptr [{base} {'-' if disp < 0 else '+'} 0x{abs(disp):x}]"
+    if data[0] == 0xd9:
+        if (data[1] >> 3) & 7 != 3 or base not in ("edi", "ebp"):
+            return None
+        return ("fstp", (base, disp), f"fstp {where}")
+    if decoded["kind"] == "store" and base == "edi" and data[0] == 0xc7:
+        return ("constant", (disp, decoded["register"]), f"mov {where}, {capstone_immediate(decoded['register'])}")
+    if decoded["kind"] == "store" and base == "edi" and decoded["register"] == "eax":
+        return ("store", disp, f"mov {where}, eax")
+    if decoded["kind"] == "load" and base == "ebp" and decoded["register"] == "eax":
+        return ("reload", disp, f"mov eax, {where}")
+    return None
+
+
+def run_setup_moves(steps, names, table):
+    """Execute MASS's `steps` (SETUP_MAPPED_HANDLERS) on names; return ({record offset: the name stored there},
+    {name: {spill, slot, reload, store}} for each value that reaches the record through a stack slot, problems).
+
+    Each instruction is decoded from its bytes with decode_setup_move(), not from its text, and its text must be how
+    capstone writes what the bytes decode to. `call enum` needs the reader in EAX (mov eax, esi) and `table`'s entry
+    count in EBX and address in EDX, and leaves the first of `names` in EAX. `call float` needs the reader in EAX,
+    pushes the next name on the x87 stack (the float reader returns its value in ST0) and leaves EAX unknown. fstp
+    stores ST0 at [edi + n] or in the stack slot [ebp + n] and pops; mov eax, [ebp + n] reloads a slot; mov [edi + n],
+    eax stores what EAX holds; mov [edi + n], 0 stores `zero`. It stops at the step whose text is a jump back to the
+    tag loop. Problems: any other instruction, a reader called without its arguments, a slot reloaded before it is
+    written, EAX stored while unknown, more reads than names, an x87 stack popped empty or not empty at the end, and
+    names never read."""
+    count, address = table["entries"], int(table["va"], 16)
+    pending, stack, slots, record, spills, problems = list(names), [], {}, {}, {}, []
+    registers = {"eax": None, "ebx": None, "edx": None}
+    reloaded = None
+
+    def fail(va, message):
+        problems.append(f"{va}: {message}")
+
+    for va, raw, text in steps:
+        if text.startswith("j"):
+            break
+        if text in ("call enum", "call float"):
+            if registers["eax"] != "reader":
+                fail(va, f"{text} without the reader in EAX")
+                break
+            if not pending:
+                fail(va, "calls a reader more often than the tag has values")
+                break
+            if text == "call enum":
+                if (registers["ebx"], registers["edx"]) != (count, address):
+                    fail(va, f"calls the enum reader without EBX = {count} and EDX = 0x{address:x}")
+                    break
+                registers["eax"], reloaded = pending.pop(0), None
+            else:
+                stack.insert(0, pending.pop(0))
+                registers["eax"] = reloaded = None
+            continue
+        decoded = raw and decode_setup_move(raw)
+        if not decoded:
+            fail(va, f"{raw} ({text}) is not an instruction the replay executes")
+            break
+        kind, operand, written = decoded
+        if written != text:
+            fail(va, f"{raw} decodes to {written!r}, not {text!r}")
+            break
+        if kind == "set":
+            registers[operand[0]] = operand[1]
+        elif kind == "handle":
+            registers["eax"], reloaded = "reader", None
+        elif kind == "fstp":
+            if not stack:
+                fail(va, f"{text} pops an empty x87 stack")
+                break
+            base, disp = operand
+            if base == "edi":
+                record[disp] = stack.pop(0)
+            else:
+                slots[disp] = (stack.pop(0), va)
+        elif kind == "reload":
+            if operand not in slots:
+                fail(va, f"reloads the stack slot ebp - 0x{-operand:x} before it is written")
+                break
+            registers["eax"] = slots[operand][0]
+            reloaded = {"spill": slots[operand][1], "slot": setup_offset_text(operand), "reload": va}
+        elif kind == "store":
+            if registers["eax"] in (None, "reader"):
+                fail(va, f"stores EAX at record + 0x{operand:x} while it holds no value")
+                break
+            record[operand] = registers["eax"]
+            if reloaded:
+                spills[registers["eax"]] = {**reloaded, "store": va}
+        elif kind == "constant":
+            disp, value = operand
+            record[disp] = "zero" if value == 0 else capstone_immediate(value)
+    if not problems and stack:
+        problems.append(f"the x87 stack holds {len(stack)} values at the end")
+    if not problems and pending:
+        problems.append(f"{len(pending)} values are never read")
+    return record, spills, problems
+
+
+def setup_mass_writes(field, entry=None, kinds=None):
+    """What one MASS declaration's handler stores, from its word and four numbers as written.
+
+    The word is resolved with body_mass_kind() over BODY_MASS_KINDS, the table the handler passes: `word` gives it as
+    written, whether an entry matched (`listed`, ignoring the case of A-Z), and for a listed word the index the enum
+    reader returns and the entry it matched. Each number is the float32 the float reader returns for it (`reads`, in
+    the line's order). `stores` gives every record write, in offset order, with its field, its `source` (the map's
+    names: `word_index`, `first` .. `fourth`, `zero`) and its value and float32 or integer bits: the index at + 0x114,
+    the second, third and fourth numbers at + 0x118/+ 0x11c/+ 0x120, 0 at + 0x124 and the first number at + 0x128.
+    For a word no entry matches, the ASCII enum reader calls 0x0040a640 before it returns, and what that routine does
+    is not mapped, so whether the handler returns to store anything is not established: `established` is False and
+    every store's value and bits are None."""
+    entry = SETUP_MAPPED_HANDLERS["MASS"] if entry is None else entry
+    kinds = BODY_MASS_KINDS if kinds is None else kinds
+    tokens = setup_values(field["written"], field["line"], "MASS")
+    word, numbers = tokens[0], tokens[1:]
+    index, listed = body_mass_kind(word, kinds)
+    reads = [setup_float32(token) for token in numbers]
+    names = entry["names"]
+    bits = {"zero": (0, 0)}
+    if listed:
+        bits[names[0]] = (index, index)
+    bits.update({name: (float32_value(read), read) for name, read in zip(names[1:], reads, strict=True)})
+    out = {"line": field["line"],
+           "word": {"written": word, "listed": listed,
+                    **({"index": index, "entry": kinds["words"][index][0], "entry_va": kinds["words"][index][1]}
+                       if listed else {})},
+           "reads": [{"written": token, "bits": f"0x{read:08x}", "value": float32_value(read)}
+                     for token, read in zip(numbers, reads, strict=True)],
+           "established": listed, "stores": []}
+    for write in sorted(entry["record_writes"].values(), key=lambda item: int(item["offset"], 16)):
+        value, raw = bits[write["source"]] if listed else (None, None)
+        out["stores"].append({"offset": write["offset"], "field": write["field"], "source": write["source"],
+                              "bits": None if raw is None else f"0x{raw:08x}", "value": value})
+    return out
+
+
 def setup_handler_writes(tag, field, handlers=None):
     """{record offset: (value, bits, line)} one SETUP_MAPPED_HANDLERS declaration leaves in the record: GEARING_ARRAY's
     count low byte (value only) and each row inside SETUP_GEARING_SLOTS, the last row per slot (rows outside the slots
-    are not applied; setup_gearing_writes() lists them), and SUSPENSION_NATURAL_LENGTH's four dwords (None where not
-    established)."""
+    are not applied; setup_gearing_writes() lists them), SUSPENSION_NATURAL_LENGTH's four dwords and MASS's six (None
+    where not established)."""
     handlers = SETUP_MAPPED_HANDLERS if handlers is None else handlers
     if tag == "GEARING_ARRAY":
         writes = setup_gearing_writes(field, handlers[tag])
@@ -8367,13 +8566,17 @@ def setup_handler_writes(tag, field, handlers=None):
             if row["in_slots"] and "overwritten_by" not in row:
                 out[int(row["offset"], 16)] = (row["value"], row["bits"], row["line"])
         return out
-    writes = setup_suspension_writes(field, handlers[tag])
+    if tag == "MASS":
+        writes = setup_mass_writes(field, handlers[tag])
+    else:
+        writes = setup_suspension_writes(field, handlers[tag])
     return {int(store["offset"], 16): (store["value"], store["bits"], field["line"]) for store in writes["stores"]}
 
 
 def setup_handler_offsets(handlers=None):
     """[(tag, record offset, Fr3SetupRecord field)] for every record byte or dword a SETUP_MAPPED_HANDLERS handler
-    writes: GEARING_ARRAY's + 0x14 and its ten SETUP_GEARING_SLOTS, then SUSPENSION_NATURAL_LENGTH's four dwords."""
+    writes: GEARING_ARRAY's + 0x14 and its ten SETUP_GEARING_SLOTS, SUSPENSION_NATURAL_LENGTH's four dwords and
+    MASS's six."""
     handlers = SETUP_MAPPED_HANDLERS if handlers is None else handlers
     offsets = []
     for tag, entry in handlers.items():
@@ -8484,7 +8687,7 @@ def setup_handler_values(records, handlers=None):
     """setups.json's `handler_values`: for each setup that declares a SETUP_MAPPED_HANDLERS tag, what that
     declaration's handler writes: GEARING_ARRAY's setup_gearing_writes() with `written_slots`, the slots its rows
     write, and `zero_slots`, the slots the record ends up with zero-filled (no declaration on its INHERIT_TYPE path
-    writes them); SUSPENSION_NATURAL_LENGTH's setup_suspension_writes()."""
+    writes them); SUSPENSION_NATURAL_LENGTH's setup_suspension_writes(); MASS's setup_mass_writes()."""
     handlers = SETUP_MAPPED_HANDLERS if handlers is None else handlers
     state, _ = setup_handler_state(records, handlers)
     first = int(SETUP_GEARING_SLOTS["offset"], 16)
@@ -8501,6 +8704,8 @@ def setup_handler_values(records, handlers=None):
                                            if state[record["type"]].get(offset) is None]}
             elif tag == "SUSPENSION_NATURAL_LENGTH" and tag in handlers:
                 own[tag] = setup_suspension_writes(field, handlers[tag])
+            elif tag == "MASS" and tag in handlers:
+                own[tag] = setup_mass_writes(field, handlers[tag])
         if own:
             values[record["type"]] = own
     return values
@@ -8565,13 +8770,17 @@ def jump_target_text(text):
     return int(operand, 16) if mnemonic.startswith("j") and operand.startswith("0x") else None
 
 
+# The reader each `call <name>` step of a SETUP_MAPPED_HANDLERS handler calls.
+SETUP_STEP_READERS = {"integer": INTEGER_READER, "float": FLOAT_READER, "enum": ENUM_READER}
+
+
 def setup_step_text(entry, text, next_tag):
-    """The instruction text the committed disassembly shows for one SETUP_MAPPED_HANDLERS step: `call integer` and
-    `call float` call the readers, `je next_tag` and `jmp next_tag` jump to the tag loop, `jmp exit` to the block's
-    exit; any other step is written as capstone writes it."""
+    """The instruction text the committed disassembly shows for one SETUP_MAPPED_HANDLERS step: `call integer`,
+    `call float` and `call enum` call the readers, `je next_tag` and `jmp next_tag` jump to the tag loop, `jmp exit`
+    to the block's exit; any other step is written as capstone writes it."""
     words = text.split()
-    if words[0] == "call" and words[1] in ("integer", "float"):
-        return f"call 0x{INTEGER_READER if words[1] == 'integer' else FLOAT_READER:x}"
+    if words[0] == "call" and words[1] in SETUP_STEP_READERS:
+        return f"call 0x{SETUP_STEP_READERS[words[1]]:x}"
     if words[-1] == "next_tag":
         return f"{words[0]} 0x{next_tag:x}"
     if words[-1] == "exit":
@@ -8585,7 +8794,9 @@ def setup_handler_problems(lines, tag, entry, dispatch=None):
     The first step must be at `handler`, each step's VA must hold its text (setup_step_text()) and each next step must
     be the instruction after the one before, so nothing else runs between them. GEARING_ARRAY's count store, slot and
     indexed store, and its block's sites, must be steps. SUSPENSION_NATURAL_LENGTH's steps, run with run_setup_x87()
-    on names, must store exactly its `values`, at exactly its record writes' offsets."""
+    on names, must store exactly its `values`, at exactly its record writes' offsets. MASS's steps, run with
+    run_setup_moves() on its `names`, must store each record write's `source` at its offset and pass through exactly
+    its `spills`, and its enum table's count and address must be steps."""
     dispatch = SETUP_DISPATCH if dispatch is None else dispatch
     next_tag = int(dispatch["next_tag"], 16)
     text = dict(lines)
@@ -8616,6 +8827,40 @@ def setup_handler_problems(lines, tag, entry, dispatch=None):
             problems.append(f"{tag}: its steps store {computed}, the map says {entry['values']}")
         if set(entry["values"]) != {write["offset"] for write in entry["record_writes"].values()}:
             problems.append(f"{tag}: its values are not at its record writes' offsets")
+    if "spills" in entry:
+        table = entry["enum_table"]
+        missing = sorted({table["count"], table["site"]} - steps)
+        if missing:
+            problems.append(f"{tag}: {missing} are not steps of its handler")
+        stores, spills, failures = run_setup_moves(entry["steps"], entry["names"], table)
+        problems += [f"{tag}: {failure}" for failure in failures]
+        computed = {f"0x{offset:x}": value for offset, value in sorted(stores.items())}
+        mapped = {write["offset"]: write["source"]
+                  for write in sorted(entry["record_writes"].values(), key=lambda item: int(item["offset"], 16))}
+        if not failures and computed != mapped:
+            problems.append(f"{tag}: its steps store {computed}, the map says {mapped}")
+        if not failures and spills != entry["spills"]:
+            problems.append(f"{tag}: its steps spill {spills}, the map says {entry['spills']}")
+    return problems
+
+
+def setup_reader_type_problems(lines, tag, reader_type):
+    """List how the setup loader's committed disassembly disagrees with MASS's `reader_type`: the loader must clear
+    EBX (`xor ebx, ebx`) at `type`, call the reader opening at `call`, and write no part of EBX in between, so that
+    it opens its reader with type 0, the path ENUM_READER_PATH maps."""
+    text = dict(lines)
+    start, call = int(reader_type["type"], 16), int(reader_type["call"], 16)
+    problems = []
+    if text.get(start) != "xor ebx, ebx":
+        problems.append(f"{tag}: the reader type at {reader_type['type']} is {text.get(start)!r}, not 'xor ebx, ebx'")
+    if text.get(call) != f"call 0x{int(reader_type['target'], 16):x}":
+        problems.append(f"{tag}: {reader_type['call']} is {text.get(call)!r}, not a call of the reader opening at "
+                        + reader_type["target"])
+    between = [va for va, line in lines if start < va < call and (match := REGISTER_WRITE.match(line))
+               and register_family(match[1]) == "ebx"]
+    if not start < call or between:
+        problems.append(f"{tag}: EBX is written at {[hex(va) for va in between]} between the reader type and the "
+                        "reader opening")
     return problems
 
 
@@ -8675,6 +8920,8 @@ def setup_dispatch_problems(lines, tag_ids, stores=None, dispatch_only=None, rec
             continue
         if tag in handlers:
             problems += setup_handler_problems(lines, tag, entry, dispatch)
+            if "reader_type" in entry:
+                problems += setup_reader_type_problems(lines, tag, entry["reader_type"])
         if tag in dispatch_only or tag in handlers:
             allowed |= reached
             if start != int(entry["handler"], 16):
@@ -8870,7 +9117,7 @@ def setup_copy_problems(lines, copy=None, stores=None, dispatch_only=None, handl
 
 
 def setup_evidence_problems(evidence, tag_ids, stores=None, dispatch_only=None, record=None, dispatch=None, copy=None,
-                            handlers=None):
+                            handlers=None, kinds=None):
     """List every way the setup maps lack matching byte-checked sites in field-evidence.json.
 
     Every cited site must be in field-evidence.json inside the setup loader, copy or lookup. The record: the 0x130
@@ -8885,7 +9132,9 @@ def setup_evidence_problems(evidence, tag_ids, stores=None, dispatch_only=None, 
     SETUP_MAPPED_HANDLERS handler must be byte-checked with a claim that names the tag: a step with bytes has exactly
     those, a reader call calls that reader, a jump goes to the tag loop or the block's exit, and each next step starts
     where the one before ends. GEARING_ARRAY's `slot` adds its bias (lea ecx, [eax + bias]), and the readers must save
-    and restore the registers its loop keeps across them (`preserved`). Every byte-checked store through EDI in the
+    and restore the registers its loop keeps across them (`preserved`). MASS's enum table count and address must be
+    byte-checked, the table must be BODY_MASS_KINDS's (`kinds`), and the loader must clear EBX before it opens its
+    reader (`reader_type`, the type 0 path ENUM_READER_PATH maps). Every byte-checked store through EDI in the
     loader must be mapped. The INHERIT_TYPE path as for brakes, the lookup LOOKUP_SHAPE over the setup database; in the
     copy its saves and exits, the record slot, each move's load and store, each block's sites and the tail's call.
     """
@@ -8895,6 +9144,7 @@ def setup_evidence_problems(evidence, tag_ids, stores=None, dispatch_only=None, 
     record = SETUP_RECORD if record is None else record
     dispatch = SETUP_DISPATCH if dispatch is None else dispatch
     copy = SETUP_COPY if copy is None else copy
+    kinds = BODY_MASS_KINDS if kinds is None else kinds
     lookup = int(copy["find_parent"]["target"], 16)
     problems = []
     checks = SiteChecks(evidence, tag_ids, problems, {"setup loader": SETUP_LOADER_SPAN, "setup copy": copy["span"],
@@ -9035,7 +9285,7 @@ def setup_evidence_problems(evidence, tag_ids, stores=None, dispatch_only=None, 
             if raw_bytes is not None and raw != raw_bytes:
                 problems.append(f"{label}: site {va} ({raw}) is not {raw_bytes} ({step})")
             elif words[0] == "call":
-                checks.call(label, va, INTEGER_READER if words[1] == "integer" else FLOAT_READER)
+                checks.call(label, va, SETUP_STEP_READERS[words[1]])
             elif words[0].startswith("j"):
                 target = int(dispatch["next_tag"] if words[-1] == "next_tag" else entry["block"]["exit"], 16)
                 decoded = conditional_jump(raw, int(va, 16))
@@ -9072,13 +9322,22 @@ def setup_evidence_problems(evidence, tag_ids, stores=None, dispatch_only=None, 
         if exit_ and not (int(block["line"], 16) < int(block["exit"], 16) < int(block["row"][0], 16)
                           < int(block["decrement"], 16) < int(block["loop"], 16)):
             problems.append("GEARING_ARRAY: its count read, exit test, row reads, decrement and loop are out of order")
-    mass = dispatch_only.get("MASS")
+    mass = handlers.get("MASS") or dispatch_only.get("MASS")
     if mass:
         table = mass["enum_table"]
         checks.exact("MASS enum count", table["count"], "bb" + le32(table["entries"]))
         checks.exact("MASS enum table", table["site"], "ba" + le32(int(table["va"], 16)))
         if int(table["va"], 16) not in checks.by_va:
             problems.append(f"MASS enum table: no byte-checked data at {table['va']}")
+        if (int(table["va"], 16), table["entries"]) != (int(kinds["table"], 16), len(kinds["words"])):
+            problems.append(f"MASS enum table: {table['va']} with {table['entries']} entries is not BODY_MASS_KINDS's "
+                            f"{kinds['table']} with {len(kinds['words'])}")
+    if mass and "reader_type" in mass:
+        reader_type = mass["reader_type"]
+        checks.exact("Setup reader type", reader_type["type"], "31db")
+        checks.call("Setup reader opening", reader_type["call"], reader_type["target"])
+        if not int(reader_type["type"], 16) < int(reader_type["call"], 16):
+            problems.append("Setup reader type: the xor ebx, ebx does not come before the reader opening")
     aerofoil = dispatch_only.get("AEROFOIL_ANGLES")
     if aerofoil:
         match = aerofoil["body_match"]
@@ -9220,7 +9479,19 @@ def verify_setups(records, evidence, tag_ids, header, loader, copy_lines):
             f"Setup SUSPENSION_NATURAL_LENGTH count mismatch: {len(suspensions)}")
     unsettled = sorted(name for name, entry in suspensions.items() if not entry["established"])
     require(not unsettled, f"Setup SUSPENSION_NATURAL_LENGTH stores not established at every x87 precision: {unsettled}")
+    masses = {name: entry["MASS"] for name, entry in values.items() if "MASS" in entry}
+    require(len(masses) == SETUP_DEMO_COUNTS["masses"], f"Setup MASS count mismatch: {len(masses)}")
+    mass_indices = dict(sorted(Counter(mass["word"]["index"] for mass in masses.values()
+                                       if mass["word"]["listed"]).items()))
+    mass_unlisted = [{"record": name, "line": mass["line"], "word": mass["word"]["written"]}
+                     for name, mass in masses.items() if not mass["word"]["listed"]]
     fields = effective_setup_fields(records)
+    resolved = sorted(name for name, entry in fields.items()
+                      if all(item["status"] == ZERO_FILLED or item["bits"] is not None
+                             for item in entry["handler_fields"]["MASS"]))
+    require({"indices": mass_indices, "unlisted": mass_unlisted, "resolved_inheriting": len(resolved)}
+            == SETUP_DEMO_MASS, f"Setup MASS words mismatch: indices {mass_indices}, unlisted {mass_unlisted}, "
+                                f"resolved inheriting setups {resolved}")
     check_effective_scalars(records, fields, SETUP_FIELD_STORES, "Setup effective field")
     check_effective_setup_handlers(records, fields)
     early = sorted((name, item["tag"]) for name, entry in fields.items() for item in entry["overwritten"])
@@ -9237,7 +9508,9 @@ def verify_setups(records, evidence, tag_ids, header, loader, copy_lines):
             "setup_mapped_tags": len(SETUP_FIELD_STORES), "setup_mapped_handler_tags": sorted(SETUP_MAPPED_HANDLERS),
             "setup_dispatch_only_tags": sorted(SETUP_DISPATCH_ONLY), "setup_gearing_arrays": gearing,
             "setup_gearing_outside_slots": outside, "setup_gearing_counts_over_byte": over,
-            "setup_suspension_natural_lengths": len(suspensions), "setup_untagged_lines": untagged}
+            "setup_suspension_natural_lengths": len(suspensions), "setup_masses": len(masses),
+            "setup_mass_word_indices": mass_indices, "setup_mass_unlisted_words": mass_unlisted,
+            "setup_mass_resolved_inheriting": resolved, "setup_untagged_lines": untagged}
 
 
 def load_known_tags(path=REPO_ROOT / "analysis/tags.json"):

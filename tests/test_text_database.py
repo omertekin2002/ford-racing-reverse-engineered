@@ -53,10 +53,11 @@ from text_database import (BODY_COPY, BODY_DEMO_TAGS, BODY_DISPATCH, BODY_FIELD_
 from text_database import (SETUP_COPY, SETUP_DEMO_INHERITS, SETUP_DEMO_TAGS, SETUP_DISPATCH,
                            SETUP_DISPATCH_ONLY, SETUP_FIELD_STORES, SETUP_GEARING_SLOTS, SETUP_MAPPED_HANDLERS,
                            SETUP_RECORD, SETUP_UNRESOLVED, X87SetupNames, check_effective_setup_handlers,
-                           decode_setup_x87, effective_setup_fields, load_setup_copy_lines, load_setup_loader_lines,
-                           parse_setups, run_setup_x87, setup_copy_problems, setup_dispatch_problems,
-                           setup_evidence_problems, setup_gearing_writes, setup_handler_fields_by_recursion,
-                           setup_handler_values, setup_layout_problems, setup_suspension_writes, setup_value_counts,
+                           decode_setup_move, decode_setup_x87, effective_setup_fields, load_setup_copy_lines,
+                           load_setup_loader_lines, parse_setups, run_setup_moves, run_setup_x87, setup_copy_problems,
+                           setup_dispatch_problems, setup_evidence_problems, setup_gearing_writes,
+                           setup_handler_fields_by_recursion, setup_handler_values, setup_layout_problems,
+                           setup_mass_writes, setup_reader_type_problems, setup_suspension_writes, setup_value_counts,
                            unmapped_setup_tags)
 from text_database import (BYTE_CHECKED, CAR_LOOKUPS, CAR_RECORD, CAR_REFERENCE_STORES, CAR_REFERENCE_TARGETS,
                            DECLARED, LOOKUP_SHAPE, BODY_LOOKUP_SHAPE, car_evidence_problems, car_reference_bases,
@@ -5346,13 +5347,41 @@ class EffectiveSetupFieldsTests(unittest.TestCase):
         self.assertEqual([item["field"] for item in entry["handler_fields"]["GEARING_ARRAY"]],
                          ["gearing_array_count_low_byte", *SETUP_GEARING_SLOTS["fields"]])
 
-    def test_mass_and_aerofoil_angles_stay_unresolved(self):
+    def test_aerofoil_angles_stays_unresolved_and_mass_resolves(self):
         records = parse_setup_text(SETUP_VALID.replace(":GEARING_ARRAY 0\n", ":MASS BALLAST, 1, 2, 3, 4\n"
                                                                              ":AEROFOIL_ANGLES 0.1, 0.2\n"))
         entry = effective_setup_fields(records)["CHILD"]
         self.assertEqual([(item["tag"], item["status"]) for item in entry["unresolved"]],
-                         [("MASS", SETUP_UNRESOLVED), ("AEROFOIL_ANGLES", SETUP_UNRESOLVED)])
-        self.assertEqual(set(entry["handler_fields"]), {"GEARING_ARRAY", "SUSPENSION_NATURAL_LENGTH"})
+                         [("AEROFOIL_ANGLES", SETUP_UNRESOLVED)])
+        self.assertEqual(set(entry["handler_fields"]), {"GEARING_ARRAY", "SUSPENSION_NATURAL_LENGTH", "MASS"})
+        mass = [(item["offset"], item["status"], item["bits"]) for item in entry["handler_fields"]["MASS"]]
+        self.assertEqual(mass, [("0x114", "declared", "0x00000001"), ("0x118", "declared", "0x40000000"),
+                                ("0x11c", "declared", "0x40400000"), ("0x120", "declared", "0x40800000"),
+                                ("0x124", "declared", "0x00000000"), ("0x128", "declared", "0x3f800000")])
+        check_effective_setup_handlers(records, effective_setup_fields(records))
+
+    def test_mass_is_inherited_along_the_path_or_zero_filled(self):
+        text = SETUP_VALID.replace(":END\n", ":CAR_TYPE GRANDCHILD\n:INHERIT_TYPE CHILD\n:CAR_TYPE OTHER\n"
+                                             ":CAR_TYPE BARE\n:INHERIT_TYPE OTHER\n:END\n")
+        records = parse_setup_text(text)
+        fields = effective_setup_fields(records)
+        grandchild = fields["GRANDCHILD"]["handler_fields"]["MASS"]
+        self.assertEqual({(item["status"], item["source"], item["source_line"]) for item in grandchild},
+                         {("inherited", "BASE", 9)})
+        self.assertEqual(grandchild[0]["path"], ["GRANDCHILD", "CHILD", "BASE"])
+        self.assertEqual([(item["field"], item["value"]) for item in grandchild],
+                         [("mass_word_index", 1), ("mass_value_2", 0.0), ("mass_value_3", 0.4000000059604645),
+                          ("mass_value_4", 1.0), ("mass_zero", 0), ("mass_value_1", 100.0)])
+        self.assertEqual({item["status"] for item in fields["BARE"]["handler_fields"]["MASS"]}, {ZERO_FILLED})
+        check_effective_setup_handlers(records, fields)
+
+    def test_a_mass_declaration_before_inherit_type_is_overwritten(self):
+        text = SETUP_VALID.replace(":CAR_TYPE CHILD\n:INHERIT_TYPE BASE\n",
+                                   ":CAR_TYPE CHILD\n:MASS WHEEL, 9, 9, 9, 9\n:INHERIT_TYPE BASE\n")
+        records = parse_setup_text(text)
+        entry = effective_setup_fields(records)["CHILD"]
+        self.assertEqual(entry["overwritten"], [{"tag": "MASS", "line": 12, "values": ["WHEEL", 9.0, 9.0, 9.0, 9.0]}])
+        self.assertEqual({item["source"] for item in entry["handler_fields"]["MASS"]}, {"BASE"})
 
     def test_a_handler_declaration_after_inherit_type_keeps_the_parents_other_slots(self):
         text = SETUP_VALID.replace(":GEARING_ARRAY 0\n", ":GEARING_ARRAY 1\n\t3, 9.5\n:SUSPENSION_NATURAL_LENGTH 0.5, 4\n")
@@ -5527,9 +5556,111 @@ class SetupSuspensionTests(unittest.TestCase):
                                                         "0xb0": "0x3f000000"})
 
 
+MASS = SETUP_MAPPED_HANDLERS["MASS"]
+
+
+def mass_field(written, line=9):
+    """A MASS field as parse_setups() keeps it, from its comma-separated values as written."""
+    tokens = [f"{token}," for token in written[:-1]] + [written[-1]]
+    return {"line": line, "values": [written[0], *(float(token) for token in written[1:])], "written": tokens}
+
+
+def mass_stores(writes):
+    return [(store["offset"], store["field"], store["source"], store["bits"], store["value"])
+            for store in writes["stores"]]
+
+
+class SetupMassTests(unittest.TestCase):
+    def test_moves_decode_from_their_bytes(self):
+        self.assertEqual(decode_setup_move("bb08000000"), ("set", ("ebx", 8), "mov ebx, 8"))
+        self.assertEqual(decode_setup_move("ba38315900"), ("set", ("edx", 0x593138), "mov edx, 0x593138"))
+        self.assertEqual(decode_setup_move("d95ddc"), ("fstp", ("ebp", -0x24), "fstp dword ptr [ebp - 0x24]"))
+        self.assertEqual(decode_setup_move("8b45dc"), ("reload", -0x24, "mov eax, dword ptr [ebp - 0x24]"))
+        self.assertEqual(decode_setup_move("898718010000"), ("store", 0x118, "mov dword ptr [edi + 0x118], eax"))
+        self.assertEqual(decode_setup_move("c7872401000000000000"),
+                         ("constant", (0x124, 0), "mov dword ptr [edi + 0x124], 0"))
+        self.assertIsNone(decode_setup_move("d955dc"))  # fst, not fstp
+        self.assertIsNone(decode_setup_move("898f18010000"))  # stores ECX
+
+    def test_the_steps_store_the_mapped_sources_through_the_mapped_slots(self):
+        stores, spills, problems = run_setup_moves(MASS["steps"], MASS["names"], MASS["enum_table"])
+        self.assertEqual(problems, [])
+        self.assertEqual({f"0x{offset:x}": name for offset, name in sorted(stores.items())},
+                         {"0x114": "word_index", "0x118": "second", "0x11c": "third", "0x120": "fourth",
+                          "0x124": "zero", "0x128": "first"})
+        self.assertEqual({write["offset"]: write["source"] for write in MASS["record_writes"].values()},
+                         {f"0x{offset:x}": name for offset, name in stores.items()})
+        self.assertEqual(spills, MASS["spills"])
+        self.assertEqual([step[0] for step in MASS["steps"]][::len(MASS["steps"]) - 1], ["0x00524412", "0x00524479"])
+
+    def test_the_replay_follows_the_bytes_not_the_map(self):
+        # Swapping the two reloads' slots sends the third number to + 0x118 and the second to + 0x11c.
+        swap = {"0x00524451": ("8b45e0", "mov eax, dword ptr [ebp - 0x20]"),
+                "0x00524464": ("8b45dc", "mov eax, dword ptr [ebp - 0x24]")}
+        steps = [(va, *swap[va]) if va in swap else (va, raw, text) for va, raw, text in MASS["steps"]]
+        stores, _, problems = run_setup_moves(steps, MASS["names"], MASS["enum_table"])
+        self.assertEqual((problems, stores[0x118], stores[0x11c]), ([], "third", "second"))
+        steps = [(va, "8b45e0", text) if va == "0x00524451" else (va, raw, text) for va, raw, text in MASS["steps"]]
+        self.assertEqual(run_setup_moves(steps, MASS["names"], MASS["enum_table"])[2],
+                         ["0x00524451: 8b45e0 decodes to 'mov eax, dword ptr [ebp - 0x20]', not "
+                          "'mov eax, dword ptr [ebp - 0x24]'"])
+
+    def test_replay_problems_are_reported(self):
+        table = {**MASS["enum_table"], "entries": 7}
+        self.assertIn("without EBX = 7", run_setup_moves(MASS["steps"], MASS["names"], table)[2][0])
+        steps = [step for step in MASS["steps"] if step[0] != "0x0052443f"]
+        self.assertIn("reloads the stack slot ebp - 0x24 before it is written",
+                      run_setup_moves(steps, MASS["names"], MASS["enum_table"])[2][0])
+        steps = [step for step in MASS["steps"] if step[0] != "0x00524429"]
+        self.assertIn("call float without the reader in EAX",
+                      run_setup_moves(steps, MASS["names"], MASS["enum_table"])[2][0])
+        self.assertEqual(run_setup_moves(MASS["steps"], [*MASS["names"], "fifth"], MASS["enum_table"])[2],
+                         ["1 values are never read"])
+
+    def test_distinct_numbers_land_first_at_0x128(self):
+        writes = setup_mass_writes(mass_field(["BALLAST", "1.5", "2.5", "3.5", "4.5"]))
+        self.assertTrue(writes["established"])
+        self.assertEqual(writes["word"], {"written": "BALLAST", "listed": True, "index": 1, "entry": "BALLAST",
+                                          "entry_va": "0x005519d0"})
+        self.assertEqual([read["bits"] for read in writes["reads"]],
+                         ["0x3fc00000", "0x40200000", "0x40600000", "0x40900000"])
+        self.assertEqual(mass_stores(writes), [
+            ("0x114", "mass_word_index", "word_index", "0x00000001", 1),
+            ("0x118", "mass_value_2", "second", "0x40200000", 2.5),
+            ("0x11c", "mass_value_3", "third", "0x40600000", 3.5),
+            ("0x120", "mass_value_4", "fourth", "0x40900000", 4.5),
+            ("0x124", "mass_zero", "zero", "0x00000000", 0),
+            ("0x128", "mass_value_1", "first", "0x3fc00000", 1.5)])
+
+    def test_a_lowercase_word_matches_ignoring_case(self):
+        writes = setup_mass_writes(mass_field(["wheel", "0.3", "-0.0", "0", "2"]))
+        self.assertEqual(writes["word"], {"written": "wheel", "listed": True, "index": 7, "entry": "WHEEL",
+                                          "entry_va": "0x00551a0c"})
+        self.assertEqual([store["bits"] for store in writes["stores"]],
+                         ["0x00000007", "0x80000000", "0x00000000", "0x40000000", "0x00000000", "0x3e99999a"])
+
+    def test_an_unlisted_word_is_left_unresolved_not_stored_as_the_entry_count(self):
+        writes = setup_mass_writes(mass_field(["NOSE", "1", "2", "3", "4"]))
+        self.assertFalse(writes["established"])
+        self.assertEqual(writes["word"], {"written": "NOSE", "listed": False})
+        self.assertEqual({(store["bits"], store["value"]) for store in writes["stores"]}, {(None, None)})
+        self.assertNotIn(8, [store["value"] for store in writes["stores"]])
+        records = parse_setup_text(SETUP_VALID.replace("BALLAST", "NOSE"))
+        child = effective_setup_fields(records)["CHILD"]["handler_fields"]["MASS"]
+        self.assertEqual({(item["status"], item["bits"], item["value"]) for item in child}, {("inherited", None, None)})
+
+    def test_the_word_table_is_body_mass_kinds(self):
+        self.assertEqual((int(MASS["enum_table"]["va"], 16), MASS["enum_table"]["entries"]),
+                         (int(BODY_MASS_KINDS["table"], 16), len(BODY_MASS_KINDS["words"])))
+
+
 def setup_loader_dispatch(lines, tag_id):
     return follow_dispatch(lines, tag_id, int(SETUP_DISPATCH["head"], 16), int(SETUP_DISPATCH["next_tag"], 16),
                            int(SETUP_DISPATCH["default"], 16))
+
+
+def setup_handler_problems_for(lines, handlers):
+    return setup_dispatch_problems(lines, load_tag_ids(), handlers=handlers)
 
 
 class SetupDispatchTests(unittest.TestCase):
@@ -5584,9 +5715,12 @@ class SetupDispatchTests(unittest.TestCase):
         problems = setup_dispatch_problems(self.lines, self.tags, stores)
         self.assertIn("registry tag RELAXATION_LENGTH (0xd6) reaches a setup loader handler but is not mapped", problems)
         self.assertReports("the setup loader writes the record at 0x005241e8", problems)
-        dispatch_only = drifted(SETUP_DISPATCH_ONLY, ("MASS", "reads", "float"), 3)
+        handlers = drifted(SETUP_MAPPED_HANDLERS, ("MASS", "reads", "float"), 3)
         self.assertReports("MASS: its handler calls the readers", setup_dispatch_problems(self.lines, self.tags,
-                                                                                          dispatch_only=dispatch_only))
+                                                                                          handlers=handlers))
+        dispatch_only = drifted(SETUP_DISPATCH_ONLY, ("AEROFOIL_ANGLES", "reads", "float"), 3)
+        self.assertReports("AEROFOIL_ANGLES: its handler calls the readers",
+                           setup_dispatch_problems(self.lines, self.tags, dispatch_only=dispatch_only))
         problems = setup_dispatch_problems(self.lines, {**self.tags, "CAPACITY": 0x1d},
                                            {**SETUP_FIELD_STORES, "CAPACITY": SETUP_FIELD_STORES["RELAXATION_LENGTH"]})
         self.assertIn("CAPACITY (0x1d) reaches the setup loader's default branch, not a handler", problems)
@@ -5613,6 +5747,38 @@ class SetupDispatchTests(unittest.TestCase):
         lines = [(va, "fxch st(2)" if va == fxch else line) for va, line in self.lines]
         self.assertReports("SUSPENSION_NATURAL_LENGTH: 0x0052427c is 'fxch st(2)', not 'fxch st(1)'",
                            setup_dispatch_problems(lines, self.tags))
+
+    def test_mass_chain_disagreements_are_reported(self):
+        # The committed disassembly with the + 0x118 and + 0x11c stores swapped.
+        swap = {0x0052445e: "mov dword ptr [edi + 0x11c], eax", 0x0052446a: "mov dword ptr [edi + 0x118], eax"}
+        lines = [(va, swap.get(va, line)) for va, line in self.lines]
+        problems = setup_dispatch_problems(lines, self.tags)
+        self.assertReports("MASS: 0x0052445e is 'mov dword ptr [edi + 0x11c], eax', not "
+                           "'mov dword ptr [edi + 0x118], eax'", problems)
+        self.assertReports("MASS: its handler writes the record at", problems)
+        # The map with the same swap, bytes and text alike: the replay stores second at + 0x11c.
+        steps = [(va, {"0x0052445e": "89871c010000", "0x0052446a": "898718010000"}.get(va, raw),
+                  {"0x0052445e": swap[0x0052445e], "0x0052446a": swap[0x0052446a]}.get(va, text))
+                 for va, raw, text in MASS["steps"]]
+        problems = setup_handler_problems_for(self.lines, drifted(SETUP_MAPPED_HANDLERS, ("MASS", "steps"), steps))
+        self.assertReports("MASS: its steps store", problems)
+        handlers = drifted(SETUP_MAPPED_HANDLERS, ("MASS", "record_writes", "0x00524432", "source"), "fourth")
+        self.assertReports("MASS: its steps store", setup_handler_problems_for(self.lines, handlers))
+        handlers = drifted(SETUP_MAPPED_HANDLERS, ("MASS", "spills", "third", "slot"), "-0x2c")
+        self.assertReports("MASS: its steps spill", setup_handler_problems_for(self.lines, handlers))
+        steps = [step for step in MASS["steps"] if step[0] != "0x00524454"]
+        handlers = drifted(SETUP_MAPPED_HANDLERS, ("MASS", "steps"), steps)
+        self.assertReports("MASS: step 0x0052445e is not the instruction after 0x00524451",
+                           setup_handler_problems_for(self.lines, handlers))
+
+    def test_the_setup_reader_is_opened_with_type_0(self):
+        self.assertEqual(setup_reader_type_problems(self.lines, "MASS", MASS["reader_type"]), [])
+        planted = int("0x00524175", 16)
+        lines = [(va, "mov ebx, 1" if va == planted else line) for va, line in self.lines]
+        self.assertReports("MASS: EBX is written at ['0x524175'] between the reader type and the reader opening",
+                           setup_dispatch_problems(lines, self.tags))
+        lines = [(va, "xor ecx, ecx" if va == 0x00524168 else line) for va, line in self.lines]
+        self.assertReports("MASS: the reader type at 0x00524168 is 'xor ecx, ecx'", setup_dispatch_problems(lines, self.tags))
 
     def test_copy_disagreements_are_reported(self):
         first = int(SETUP_COPY["blocks"]["0x44"]["sites"]["size"], 16)
@@ -5647,7 +5813,9 @@ class SetupEvidenceTests(unittest.TestCase):
 
     def test_missing_structure_sites_are_reported(self):
         for va in (SETUP_RECORD["type"]["compare"], SETUP_RECORD["end"]["compare"], SETUP_DISPATCH["push_tag"],
-                   SETUP_COPY["call"], SETUP_COPY["tail"]["call"], SETUP_DISPATCH_ONLY["MASS"]["compare"],
+                   SETUP_COPY["call"], SETUP_COPY["tail"]["call"], SETUP_MAPPED_HANDLERS["MASS"]["compare"],
+                   SETUP_DISPATCH_ONLY["AEROFOIL_ANGLES"]["compare"],
+                   SETUP_MAPPED_HANDLERS["MASS"]["reader_type"]["type"], SETUP_MAPPED_HANDLERS["MASS"]["reader_type"]["call"],
                    *SETUP_MAPPED_HANDLERS["GEARING_ARRAY"]["record_writes"]):
             with self.subTest(va=va):
                 evidence = [site for site in self.evidence if site["va"] != int(va, 16)]
@@ -5660,7 +5828,7 @@ class SetupEvidenceTests(unittest.TestCase):
         gearing = SETUP_MAPPED_HANDLERS["GEARING_ARRAY"]
         sites += [va for registers in gearing["preserved"].values() for register in registers.values()
                   for va in (register["save"], *register["restore"])]
-        self.assertEqual(len(sites), 42)
+        self.assertEqual(len(sites), 67)
         for va in sites:
             with self.subTest(va=va):
                 evidence = [site for site in self.evidence if site["va"] != int(va, 16)]
@@ -5679,6 +5847,17 @@ class SetupEvidenceTests(unittest.TestCase):
                            setup_evidence_problems(self.evidence, self.tags, handlers=handlers))
         handlers = drifted(SETUP_MAPPED_HANDLERS, ("GEARING_ARRAY", "preserved", "float", "ecx", "save"), "0x0042e685")
         self.assertReports("The float reader saves ECX: site 0x0042e685 (52) is not 51",
+                           setup_evidence_problems(self.evidence, self.tags, handlers=handlers))
+
+    def test_mass_evidence_disagreements_are_reported(self):
+        kinds = drifted(BODY_MASS_KINDS, ("words",), BODY_MASS_KINDS["words"][:7])
+        self.assertReports("MASS enum table: 0x00593138 with 8 entries is not BODY_MASS_KINDS's 0x00593138 with 7",
+                           setup_evidence_problems(self.evidence, self.tags, kinds=kinds))
+        handlers = drifted(SETUP_MAPPED_HANDLERS, ("MASS", "steps", 3), ("0x0052441e", None, "call float"))
+        self.assertReports("MASS step 0x0052441e: site 0x0052441e (e8fda3f0ff) is not e8",
+                           setup_evidence_problems(self.evidence, self.tags, handlers=handlers))
+        handlers = drifted(SETUP_MAPPED_HANDLERS, ("MASS", "reader_type", "type"), "0x00524175")
+        self.assertReports("Setup reader type: site 0x00524175 (ba54205800) is not 31db",
                            setup_evidence_problems(self.evidence, self.tags, handlers=handlers))
 
     def test_tag_id_drift_is_reported(self):
@@ -5723,8 +5902,11 @@ class VerifySetupTests(unittest.TestCase):
         summary = self.verify()
         self.assertEqual((summary["setup_records"], summary["setup_inheritances"], summary["setup_mapped_tags"],
                           summary["setup_gearing_arrays"]), (55, 3, 16, 52))
-        self.assertEqual(summary["setup_dispatch_only_tags"], ["AEROFOIL_ANGLES", "MASS"])
-        self.assertEqual(summary["setup_mapped_handler_tags"], ["GEARING_ARRAY", "SUSPENSION_NATURAL_LENGTH"])
+        self.assertEqual(summary["setup_dispatch_only_tags"], ["AEROFOIL_ANGLES"])
+        self.assertEqual(summary["setup_mapped_handler_tags"], ["GEARING_ARRAY", "MASS", "SUSPENSION_NATURAL_LENGTH"])
+        self.assertEqual((summary["setup_masses"], summary["setup_mass_word_indices"],
+                          summary["setup_mass_unlisted_words"], summary["setup_mass_resolved_inheriting"]),
+                         (54, {1: 54}, [], sorted(SETUP_DEMO_INHERITS)))
         self.assertEqual((summary["setup_suspension_natural_lengths"], summary["setup_gearing_outside_slots"],
                           summary["setup_gearing_counts_over_byte"]), (52, [], []))
         self.assertEqual(summary["setup_untagged_lines"], [{"record": "F100_1965", "line": 1592,
@@ -5748,12 +5930,25 @@ class VerifySetupTests(unittest.TestCase):
                   .replace("\r\n//\r\n", "\r\n", 1),
                   "Setup GEARING_ARRAY rows mismatch: counts {6: 4, 7: 43, 8: 5}"),
                  (setup_file().replace(":SUSPENSION_NATURAL_LENGTH 0.5, 0.5", ":SUSPENSION_NATURAL_LENGTH 0, 0.5", 1),
-                  "Setup SUSPENSION_NATURAL_LENGTH stores not established at every x87 precision: ['SETUP0']")]
+                  "Setup SUSPENSION_NATURAL_LENGTH stores not established at every x87 precision: ['SETUP0']"),
+                 (setup_file().replace(":MASS BALLAST", ":MASS ballast", 1), "Setup MASS word counts mismatch")]
         for text, message in cases:
             with self.subTest(message=message):
                 self.write("setups", text)
                 with self.assertRaisesRegex(ValueError, re.escape(message)):
                     self.verify()
+
+    def test_an_unlisted_mass_word_is_reported_and_leaves_its_setup_unresolved(self):
+        # The word counts are patched to match, so the MASS check itself must refuse the word.
+        text = setup_file().replace(":MASS BALLAST", ":MASS NOSE", 1)
+        self.write("setups", text)
+        with mock.patch.object(text_database, "SETUP_DEMO_MASS_WORDS", {"NOSE": 1, "BALLAST": 53}), \
+                self.assertRaisesRegex(ValueError, re.escape("Setup MASS words mismatch: indices {1: 53}, unlisted "
+                                                             "[{'record': 'SETUP0', 'line': ")):
+            self.verify()
+        records = parse_setups(text.encode("ascii"), TAGS)
+        values = setup_handler_values(records)["SETUP0"]["MASS"]
+        self.assertEqual((values["established"], values["word"]), (False, {"written": "NOSE", "listed": False}))
 
     def test_reject_evidence_dispatch_copy_or_header_disagreement(self):
         site = int(SETUP_FIELD_STORES["RELAXATION_LENGTH"]["offsets"]["0x18"]["sites"][0], 16)
@@ -5787,8 +5982,13 @@ class VerifySetupTests(unittest.TestCase):
         self.assertEqual(fields["SUSPENSION_MIN_EXTENSION"]["status"], "declared")
         self.assertEqual((fields["WHEEL_SPACING"]["status"], fields["WHEEL_SPACING"]["source"]),
                          ("inherited", "MUSTANG_68"))
-        self.assertEqual(setups["effective_fields"]["MACH1_SIXTY"]["unresolved"][0]["tag"], "MASS")
-        self.assertEqual(len(setups["handler_values"]), 52)
+        self.assertEqual(setups["effective_fields"]["MACH1_SIXTY"]["unresolved"], [])
+        mass = setups["effective_fields"]["MACH1_SIXTY"]["handler_fields"]["MASS"]
+        self.assertEqual({(item["status"], item["source"]) for item in mass}, {("declared", "MACH1_SIXTY")})
+        self.assertEqual(len(setups["handler_values"]), 54)
+        self.assertEqual(list(setups["handler_values"]["MACH1_SIXTY"]), ["MASS"])
+        self.assertEqual([store["bits"] for store in setups["handler_values"]["MACH1_SIXTY"]["MASS"]["stores"]],
+                         ["0x00000001", "0x40000000", "0x40000000", "0x40000000", "0x00000000", "0x40000000"])
         self.assertEqual(setups["handler_values"], setup_handler_values(expected["records"]))
         gearing = setups["handler_values"]["SETUP0"]["GEARING_ARRAY"]
         self.assertEqual((gearing["count"], gearing["written_slots"][-1], gearing["zero_slots"]),
