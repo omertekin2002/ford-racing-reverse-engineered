@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 fr3-formats = { path = "../fr3-formats" }
+libm = "0.2.16"
 
 [dev-dependencies]
 fr3-vfs = { path = "../fr3-vfs" }

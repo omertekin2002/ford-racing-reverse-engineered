@@ -11,7 +11,10 @@
 #![forbid(unsafe_code)]
 
 pub mod js;
+pub mod jsmath;
 pub mod setup;
+pub mod sim;
+pub mod track;
 pub mod vehicle;
 
 pub use js::{clamp, lerp};

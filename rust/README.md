@@ -7,8 +7,8 @@ the TypeScript + WebGL2 engine in `engine/` and is ported from it bottom-up, one
 2. `fr3-formats`: file format parsers (done: `textures.DXT` archives, XBX meshes, the `bininfo.BIN`/`3dobjdb.BIN`
    scene files, `graphics.pcg` UI textures, the SPC sound banks with their MPC/VPC cue indexes, the bitmap fonts with
    their text shaping, the TLATE translation tables, the `.UI` scripts and every text database, see below)
-3. physics and simulation (started: `fr3-physics`, the vehicle model's pure functions and the car setup the
-   `VehiclePhysics` constructor derives, see below)
+3. physics and simulation (started: `fr3-physics`, the vehicle model's pure functions, the car setup the
+   `VehiclePhysics` constructor derives and its per-step driving simulation on test planes, see below)
 4. rendering
 5. the app and its web build
 
@@ -200,11 +200,21 @@ tensor), `engine_torque_at_rpm` (and `torque_at_rpm`, which takes the samples as
 `DEFAULT_OFFROAD_GRIP_RATIO` and `MAX_PHYSICS_STEP` constants. The `js` module has the JavaScript number semantics they
 rely on: `Math.min`/`Math.max` (NaN and signed zeros), `clamp` and `lerp` as in `engine/src/math/mat4.ts`, `Math.sign`
 (-0 stays -0, unlike `f64::signum`), array reads at a number index (`undefined` behaving as NaN in arithmetic) and
-`**`. V8 13.6 (Node 24) computes `**` as glibc's `pow` does, which `f64::powf` calls on Linux; `powi`, binary
-exponentiation and the fdlibm-derived `libm` crate each round differently, and so does V8 12.4 (Node 22). Elsewhere,
-including `wasm32-unknown-unknown`, `powf` may differ in the last bit, so a web build that must match the TypeScript
-engine needs a port of glibc's `pow`. Every function returns the same `f64` as TypeScript, bit for bit, except where
-TypeScript throws (a table lookup at a NaN position, from a NaN speed, steering input or load): there it returns NaN.
+`**`. Every function returns the same `f64` as TypeScript, bit for bit, except where TypeScript throws (a table lookup
+at a NaN position, from a NaN speed, steering input or load): there it returns NaN.
+
+The `jsmath` module computes the `Math` functions the physics calls exactly as Node 24 (V8 13.6) does on x86-64 Linux,
+in portable Rust, so native and WebAssembly builds give the same bits. V8's `**` takes `x * x` for an exponent of 2 and
+`sqrt` for 0.5, and otherwise calls the C library's `pow`; on Linux with an FMA-capable CPU that is glibc's FMA build of
+Arm's optimized-routines `pow`, whose GCC-contracted multiply-adds `jsmath::c_pow` reproduces one `mul_add` per
+`vfmadd` of its machine code (`f64::mul_add` rounds once on every target, in software where the CPU has no FMA, as on
+wasm32). `Math.sin` and `Math.cos` are V8's fdlibm ports (Node 24 does not use the glibc copy V8 bundles), `Math.tan`
+and `Math.atan2` the `libm` crate's (which agree with V8's), and `Math.hypot` V8's scaled Kahan sum. Against Node 24,
+over 400,000 physics-range samples per function, these differ on no sample, where glibc's own `sin`, `cos`, `tan` and
+`atan2` (which `f64` calls natively) differ on 3.6% to 18%, the `libm` crate's `sin` and `cos` on about 1% and its
+`pow` on 10%. Other C libraries, CPUs without FMA and other JavaScript engines may round `**` differently, so the
+TypeScript engine is only reproducible to the bit on the platform it was measured on; the Rust build is the same
+everywhere.
 
 The `setup` module ports the rest of `VehiclePhysics`'s constructor, up to placing the car on the track:
 `VehicleSetup::new` takes a `ResolvedCarConfig` and the `VehicleOptions` (automatic gearbox, boost and power
@@ -223,9 +233,28 @@ where TypeScript's constructor throws (fuzzed records only): a NaN tyre load in 
 the named ones, with their gears and upshift points), with the speed at which the best gear's force meets the road
 resistance next to the authored top speed.
 
-On `wasm32-unknown-unknown`, `powf` is not glibc's: built for wasm and run in Node, the setup of every car matches the
-native build except 28 of 21,824 probed values, all `rolling_resistance` (its `x ** 3`), each 1 ulp apart. No drag
-coefficient or upshift point differs.
+The `sim` module is the per-step simulation: `Vehicle::new` builds a car's `VehicleSetup` and sets it down on a `Track`
+(`setPose`), and `Vehicle::step(track, dt, input)` is `VehiclePhysics.step`: the input edges (reset, boost, manual
+shifts), then equal substeps of at most 1/120 s, each running the controls (pedal ramps, the automatic box's reverse
+and drive selection, speed-dependent steering rate and return, Ackermann and toe), the powertrain (auto-shift with its
+dwell, hysteresis and drag check, the clutch, turbo and supercharger pressure, fuel flow, cut-off and roughness, engine
+braking, clutch slip and the torque it passes on), the hill-start aid, one RK4 step of the rigid body (each stage
+computing the wheel contacts and suspension loads with the anti-roll and anti-dive bars, each tyre's slip, combined
+slip, relaxation, friction circle, camber thrust and brake limits, aerodynamic drag and downforce, and the stability
+aid's yaw moment), barrier and ground-probe contacts with `collision.ts`'s impulses, rollover recovery, and the wheel
+spin (unsprung wheel prediction, differential bias, traction aid, rolling resistance, pedal, handbrake and pad braking,
+hill hold, anti-wheelspin and anti-skid). `place_rolling`, `reset_to_track`, `apply_impulse` and `replenish_boost`
+are ported too; car-to-car collisions are not yet. The rotation matrix rounds through `f32` as TypeScript's
+`Float32Array` does, and every expression keeps TypeScript's order of operations.
+
+The `track` module has the `Track` trait (the ground below a point, the ground nearest a height, barrier contacts and
+the reset point, as `TrackSpatial` answers them) and `PlaneTrack`, a flat or sloped plane of one surface with an
+optional wall, until the track mesh is ported.
+
+`cargo run --release -p fr3-physics --example drive -- ../game [car-id] [--svg path.svg]` drives a car (default
+`FORD_GT`) through a standing start, a part-throttle circle and a stop on a tarmac plane, printing its trajectory, 0-60
+and 0-100 times, and how long the steps took, and plotting the path when asked. Its final position after 2,400 frames
+has the same bits in TypeScript, natively and in WebAssembly.
 
 ## Corpus tests
 
@@ -271,8 +300,16 @@ with edge-case inputs (`-0`, NaN, infinities, huge and tiny values), and compare
 TypeScript's bit for bit (any NaN matching any NaN). Its setup oracle test builds `VehicleSetup` for all 148 cars with
 four option sets and for 1,500 fuzzed variants of them (gear tables with duplicate, zero, negative and missing indices,
 suspension, engine, gearbox, body, tyre and slip-table fields set to edge values or removed, no point masses), and
-compares 1.6 million values, the steady-state helpers over fixed grids included, with TypeScript's bit for bit. They need oracles written by the TypeScript engine, the physics
-one with Node 24, and skip themselves without them (outside CI):
+compares 1.6 million values, the steady-state helpers over fixed grids included, with TypeScript's bit for bit. Its drive
+oracle test steps `sim::Vehicle` side by side with TypeScript's `VehiclePhysics` for all 148 cars through six scripted
+scenarios each (a tarmac launch, stop, analog slalom and handbrake turn; gravel with digital steering, boosts, manual
+shifts on the automatic box, a stop into reverse and a reset; the manual box up a 12% grade into a wall; a dropped
+rolling start with no aids and full-lock swerves; kicks into roll-overs and the auto-righting; a 42° side slope), at
+step lengths of 1 to 6 substeps, and after each of the 518,000 frames compares the whole car state, the four wheels and
+the internals the step carries over (106 values) with TypeScript's bit for bit. `examples/drive_parity.rs` runs the same
+comparison as a program, which CI also builds for `wasm32-wasip1` and runs under Node's WASI with
+`node scripts/run-wasi.mjs`, so the WebAssembly build is held to the same bits. They need oracles written by the
+TypeScript engine, the physics ones with Node 24, and skip themselves without them (outside CI):
 
 ```sh
 npm --prefix engine ci
@@ -291,6 +328,7 @@ npx --prefix engine tsx engine/scripts/rust-oracle-race.ts > /tmp/rust-oracle-ra
 npx --prefix engine tsx engine/scripts/rust-oracle-sound.ts > /tmp/rust-oracle-sound.jsonl
 npx --prefix engine tsx engine/scripts/rust-oracle-physics.ts > /tmp/rust-oracle-physics.jsonl  # Node 24 or later
 npx --prefix engine tsx engine/scripts/rust-oracle-vehicle-setup.ts > /tmp/rust-oracle-vehicle-setup.jsonl  # Node 24+
+npx --prefix engine tsx engine/scripts/rust-oracle-drive.ts > /tmp/rust-oracle-drive.jsonl  # Node 24 or later
 cd rust && FR3_TS_ORACLE=/tmp/rust-oracle.jsonl FR3_TS_DXT_ORACLE=/tmp/rust-oracle-dxt.jsonl \
   FR3_TS_XBX_ORACLE=/tmp/rust-oracle-xbx.jsonl FR3_TS_SCENE_ORACLE=/tmp/rust-oracle-scene.jsonl \
   FR3_TS_PCG_ORACLE=/tmp/rust-oracle-pcg.jsonl FR3_TS_SPC_ORACLE=/tmp/rust-oracle-spc.jsonl \
@@ -298,7 +336,10 @@ cd rust && FR3_TS_ORACLE=/tmp/rust-oracle.jsonl FR3_TS_DXT_ORACLE=/tmp/rust-orac
   FR3_TS_UI_ORACLE=/tmp/rust-oracle-ui.jsonl FR3_TS_DB_ORACLE=/tmp/rust-oracle-db.jsonl \
   FR3_TS_TRACKS_ORACLE=/tmp/rust-oracle-tracks.jsonl FR3_TS_RACE_ORACLE=/tmp/rust-oracle-race.jsonl \
   FR3_TS_SOUND_ORACLE=/tmp/rust-oracle-sound.jsonl FR3_TS_PHYSICS_ORACLE=/tmp/rust-oracle-physics.jsonl \
-  FR3_TS_VEHICLE_SETUP_ORACLE=/tmp/rust-oracle-vehicle-setup.jsonl cargo test --workspace --release --locked -- --nocapture
+  FR3_TS_VEHICLE_SETUP_ORACLE=/tmp/rust-oracle-vehicle-setup.jsonl FR3_TS_DRIVE_ORACLE=/tmp/rust-oracle-drive.jsonl \
+  cargo test --workspace --release --locked -- --nocapture
+cargo build --release --locked -p fr3-physics --example drive_parity --target wasm32-wasip1
+node scripts/run-wasi.mjs target/wasm32-wasip1/release/examples/drive_parity.wasm ../game /tmp/rust-oracle-drive.jsonl
 ```
 
 CI runs all of this in the `rust` job of `.github/workflows/tests.yml`.
