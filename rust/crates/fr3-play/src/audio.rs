@@ -26,6 +26,9 @@ pub struct GameAudio {
     sample_rate: u32,
     /// Every race frame's state and one-shots, when recording (`fr3-play capture --audio-script`).
     pub log: Option<Vec<(DrivingAudioState, Vec<SessionEvent>)>>,
+    /// No device and nobody rendering: nothing is loaded or played, since voices only finish (and are freed) as the
+    /// engine renders.
+    disabled: bool,
 }
 
 impl GameAudio {
@@ -43,11 +46,15 @@ impl GameAudio {
                     bank_car: None,
                     sample_rate,
                     log: None,
+                    disabled: false,
                 }
             }
             Err(error) => {
                 log::warn!("audio unavailable: {error}");
-                GameAudio::offline(48_000)
+                GameAudio {
+                    disabled: true,
+                    ..GameAudio::offline(48_000)
+                }
             }
         }
     }
@@ -62,6 +69,7 @@ impl GameAudio {
             bank_car: None,
             sample_rate,
             log: None,
+            disabled: false,
         }
     }
 
@@ -87,6 +95,9 @@ impl GameAudio {
     /// `loadSharedAudioOnce` and `loadEngineBankForCar`: the wind, skid, impact and boost samples once, and the
     /// player car's engine bank when the car changes. Decoding happens outside the engine's lock.
     pub fn load_for_car(&mut self, vfs: &dyn Vfs, car_id: &str, car_sound_type: Option<&str>) {
+        if self.disabled {
+            return;
+        }
         self.load_shared(vfs);
         let mut read = |path: &str| vfs.read_unpacked(path);
         if self.bank_car.as_deref() != Some(car_id)
@@ -100,6 +111,9 @@ impl GameAudio {
 
     /// `ENGSND.DAT` and the samples every car shares, once.
     pub fn load_shared(&mut self, vfs: &dyn Vfs) {
+        if self.disabled {
+            return;
+        }
         let mut read = |path: &str| vfs.read_unpacked(path);
         if self.sounds.is_none() {
             match load_engine_sounds(&mut read) {
@@ -117,6 +131,9 @@ impl GameAudio {
     /// Feeds one frame of the race: the steps' one-shots and the player's driving state.
     pub fn race_frame(&mut self, game: &mut Game) {
         let events = game.session.take_events();
+        if self.disabled {
+            return;
+        }
         let session = &game.session;
         let player = session.player();
         let state = &player.step.physics.state;
@@ -225,6 +242,9 @@ impl GameAudio {
 
     /// The engine off and the wind and tyres quiet (the menus).
     pub fn silence(&self) {
+        if self.disabled {
+            return;
+        }
         let mut engine = self.engine();
         let state = engine.driving_state();
         engine.update(DrivingAudioState {
@@ -236,6 +256,9 @@ impl GameAudio {
     }
 
     pub fn menu(&self, sound: MenuSound) {
+        if self.disabled {
+            return;
+        }
         self.engine().play_menu(sound);
     }
 
