@@ -7406,6 +7406,16 @@
     "claim": "Car loader calls the next-tag dispatcher at 0x0042e530 at the head of its tag loop"
   },
   {
+    "va": 5376722,
+    "bytes": "83f848",
+    "claim": "Car tag dispatch compares the tag ID in EAX with 0x48"
+  },
+  {
+    "va": 5376725,
+    "bytes": "7d3c",
+    "claim": "Car tag dispatch jumps to 0x00520b13 when the tag ID is 0x48 or above"
+  },
+  {
     "va": 5376727,
     "bytes": "83f83e",
     "claim": "Car tag dispatch compares the tag ID in EAX with 0x3e (CAR_BRAKE_TYPE)"
@@ -7414,6 +7424,46 @@
     "va": 5376730,
     "bytes": "0f8d66030000",
     "claim": "Car tag dispatch jumps to 0x00520e46 when the tag ID is 0x3e or above"
+  },
+  {
+    "va": 5376787,
+    "bytes": "7f10",
+    "claim": "Car tag dispatch, reached through the jge at 0x00520ad5, jumps to 0x00520b25 when the tag ID is above 0x48"
+  },
+  {
+    "va": 5376805,
+    "bytes": "3d9a000000",
+    "claim": "Car tag dispatch compares the tag ID in EAX with 0x9a"
+  },
+  {
+    "va": 5376810,
+    "bytes": "7d47",
+    "claim": "Car tag dispatch jumps to 0x00520b73 when the tag ID is 0x9a or above"
+  },
+  {
+    "va": 5376812,
+    "bytes": "83f84c",
+    "claim": "Car tag dispatch compares the tag ID in EAX with 0x4c"
+  },
+  {
+    "va": 5376815,
+    "bytes": "0f8d28020000",
+    "claim": "Car tag dispatch jumps to 0x00520d5d when the tag ID is 0x4c or above"
+  },
+  {
+    "va": 5376821,
+    "bytes": "83f84a",
+    "claim": "Car tag dispatch compares the tag ID in EAX with 0x4a"
+  },
+  {
+    "va": 5376824,
+    "bytes": "7cb8",
+    "claim": "Car tag dispatch jumps to 0x00520af2 when the tag ID is below 0x4a"
+  },
+  {
+    "va": 5376826,
+    "bytes": "0f8f68060000",
+    "claim": "CAR_SETUP_TYPE is selected when this jg jumps to 0x005211a8: the tag ID is above 0x4a and, by the jge at 0x00520b2f not jumping, below 0x4c, so it equals 0x4b"
   },
   {
     "va": 5377457,
@@ -7829,6 +7879,106 @@
     "va": 5378355,
     "bytes": "e98cf9ffff",
     "claim": "CAR_BODY_TYPE (body lookup returned 0) jumps back to the head of the tag loop at 0x00520ac4"
+  },
+  {
+    "va": 5378472,
+    "bytes": "bb40000000",
+    "claim": "CAR_SETUP_TYPE passes the name size EBX = 0x40 to the string reader"
+  },
+  {
+    "va": 5378477,
+    "bytes": "8d559c",
+    "claim": "CAR_SETUP_TYPE passes the stack buffer at EBP - 0x64 in EDX to the string reader"
+  },
+  {
+    "va": 5378480,
+    "bytes": "89f8",
+    "claim": "CAR_SETUP_TYPE passes the reader (EDI) in EAX to the string reader"
+  },
+  {
+    "va": 5378482,
+    "bytes": "e809d6f0ff",
+    "claim": "CAR_SETUP_TYPE calls the string reader at 0x0042e7c0"
+  },
+  {
+    "va": 5378487,
+    "bytes": "8d459c",
+    "claim": "CAR_SETUP_TYPE passes that buffer in EAX to the setup lookup"
+  },
+  {
+    "va": 5378490,
+    "bytes": "e821390000",
+    "claim": "CAR_SETUP_TYPE calls the setup lookup at 0x00524ae0"
+  },
+  {
+    "va": 5378495,
+    "bytes": "89869c010000",
+    "claim": "CAR_SETUP_TYPE stores the record the lookup returns (EAX) at car payload (ESI) + 0x19c"
+  },
+  {
+    "va": 5378501,
+    "bytes": "85c0",
+    "claim": "CAR_SETUP_TYPE tests the record the setup lookup returned (EAX), after storing it"
+  },
+  {
+    "va": 5378503,
+    "bytes": "0f85f7f8ffff",
+    "claim": "CAR_SETUP_TYPE jumps back to the head of the tag loop at 0x00520ac4 when the setup lookup returned a record (EAX is not 0)"
+  },
+  {
+    "va": 5378509,
+    "bytes": "ba18010000",
+    "claim": "CAR_SETUP_TYPE (setup lookup returned 0) passes EDX = 0x118 to 0x0040a580"
+  },
+  {
+    "va": 5378514,
+    "bytes": "b894185800",
+    "claim": "CAR_SETUP_TYPE (setup lookup returned 0) passes the string at 0x00581894 in EAX to 0x0040a580"
+  },
+  {
+    "va": 5378519,
+    "bytes": "31db",
+    "claim": "CAR_SETUP_TYPE (setup lookup returned 0) passes EBX = 0 to 0x0040a580"
+  },
+  {
+    "va": 5378521,
+    "bytes": "e8a293eeff",
+    "claim": "CAR_SETUP_TYPE (setup lookup returned 0) calls 0x0040a580"
+  },
+  {
+    "va": 5378526,
+    "bytes": "8d459c",
+    "claim": "CAR_SETUP_TYPE (setup lookup returned 0) loads the address of the name buffer at EBP - 0x64 into EAX"
+  },
+  {
+    "va": 5378529,
+    "bytes": "50",
+    "claim": "CAR_SETUP_TYPE (setup lookup returned 0) pushes that buffer (EAX)"
+  },
+  {
+    "va": 5378530,
+    "bytes": "ba34195800",
+    "claim": "CAR_SETUP_TYPE (setup lookup returned 0) loads the string at 0x00581934 into EDX"
+  },
+  {
+    "va": 5378535,
+    "bytes": "52",
+    "claim": "CAR_SETUP_TYPE (setup lookup returned 0) pushes that string (EDX)"
+  },
+  {
+    "va": 5378536,
+    "bytes": "e85394eeff",
+    "claim": "CAR_SETUP_TYPE (setup lookup returned 0) calls 0x0040a640 with the buffer and the string pushed"
+  },
+  {
+    "va": 5378541,
+    "bytes": "83c408",
+    "claim": "CAR_SETUP_TYPE (setup lookup returned 0) removes the two pushed arguments (ESP + 8)"
+  },
+  {
+    "va": 5378544,
+    "bytes": "e9cff8ffff",
+    "claim": "CAR_SETUP_TYPE (setup lookup returned 0) jumps back to the head of the tag loop at 0x00520ac4"
   },
   {
     "va": 5384196,
@@ -13038,7 +13188,13 @@
   {
     "va": 5773460,
     "bytes": "5c6672335f64656d6f5c736f757263655c64617461626173655c64625f6361722e6300",
-    "claim": "Data: the string \"\\fr3_demo\\source\\database\\db_car.c\", which CAR_BRAKE_TYPE and CAR_BODY_TYPE pass to 0x0040a580 when their lookup returns 0",
+    "claim": "Data: the string \"\\fr3_demo\\source\\database\\db_car.c\", which CAR_BRAKE_TYPE, CAR_BODY_TYPE and CAR_SETUP_TYPE pass to 0x0040a580 when their lookup returns 0",
+    "kind": "data"
+  },
+  {
+    "va": 5773620,
+    "bytes": "43616e27742066696e64202573206361725f7365747570206461746100",
+    "claim": "Data: the string \"Can't find %s car_setup data\", which CAR_SETUP_TYPE pushes for 0x0040a640 when the setup lookup returns 0",
     "kind": "data"
   },
   {

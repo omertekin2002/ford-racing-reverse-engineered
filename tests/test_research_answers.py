@@ -394,6 +394,7 @@ CARS = """:CAR_TYPE ALPHA
 :CAR_PERFORMANCE AGILITY 0.50
 :CAR_PERFORMANCE SPEED 0.2
 :CAR_BODY_TYPE SEDAN
+:CAR_SETUP_TYPE SEDAN_SETUP
 :CAR_TYPE BETA
 :CAR_ENGINE_TYPE CHILD
 :CAR_GEARBOX_TYPE TRACK
@@ -402,6 +403,7 @@ CARS = """:CAR_TYPE ALPHA
 :CAR_PERFORMANCE AGILITY 0.7
 :CAR_BRAKE_TYPE DISC
 :CAR_BODY_TYPE SEDAN
+:CAR_SETUP_TYPE SEDAN_SETUP
 :CAR_TYPE GAMMA
 :CAR_ENGINE_TYPE LONER
 :CAR_GEARBOX_TYPE ROAD_OLD
@@ -409,6 +411,7 @@ CARS = """:CAR_TYPE ALPHA
 :CAR_BACK_TYRE_TYPE CHILD
 :CAR_BRAKE_TYPE DRUM
 :CAR_BODY_TYPE COUPE
+:CAR_SETUP_TYPE COUPE_SETUP
 :END
 """
 # The brakes the cars name. ALPHA and BETA share DISC, but the answers compare only the paged references, so no brake
@@ -418,6 +421,8 @@ BRAKES = parse_brakes(b"".join(b":TYPE %s\n:BRAKE_SPEED 5.0\n:BRAKE_RADIUS 0.24 
                       KNOWN_TAGS)
 # The bodies the cars name. ALPHA and BETA share SEDAN, which the answers do not compare either.
 BODIES = parse(":TYPE SEDAN\n:TYPE COUPE\n:END\n", KNOWN_TAGS)
+# The setups the cars name. ALPHA and BETA share SEDAN_SETUP, which the answers do not compare either.
+SETUPS = parse(":TYPE SEDAN_SETUP\n:TYPE COUPE_SETUP\n:END\n", KNOWN_TAGS)
 
 
 def cars_json(text=CARS, bases=CAR_BASES):
@@ -425,7 +430,7 @@ def cars_json(text=CARS, bases=CAR_BASES):
     data = text.encode("ascii")
     records = parse_cars(text, KNOWN_TAGS)
     targets = {"engines": dossier_engines_json()["records"], "gearboxes": gearboxes_json()["records"],
-               "tyres": tyres_json()["records"], "brakes": BRAKES, "bodies": BODIES}
+               "tyres": tyres_json()["records"], "brakes": BRAKES, "bodies": BODIES, "setups": SETUPS}
     cars = {"source": "DATA/ASCII/CARS/CARDATA.DAT", "sha256": hashlib.sha256(data).hexdigest(), "records": records,
             "references": resolve_car_references(records, targets, bases)}
     return cars, car_page.check_cars(cars, data)
@@ -557,7 +562,7 @@ class CarSharingSectionTests(unittest.TestCase):
         self.assertIn('<td><a href="cars.html#car-ALPHA">ALPHA</a></td><td><a href="cars.html#car-ALPHA-line-2">line 2'
                       "</a>: <code>:CAR_ENGINE_TYPE child</code> (matches ignoring case, as the lookup compares)</td>",
                       engine)
-        self.assertIn('<a href="cars.html#car-BETA-line-11">line 11</a>: <code>:CAR_ENGINE_TYPE CHILD</code></td>', engine)
+        self.assertIn('<a href="cars.html#car-BETA-line-12">line 12</a>: <code>:CAR_ENGINE_TYPE CHILD</code></td>', engine)
         self.assertIn('href="gearboxes.html#gearbox-TRACK-used-by"', shared_block(markup, "Gearbox"))
 
     def test_each_row_carries_its_reference_basis(self):
@@ -573,7 +578,7 @@ class CarSharingSectionTests(unittest.TestCase):
         trace = markup[markup.index("<h3>Traced example: CHILD</h3>"):markup.index("<h3>Where the comparison ends")]
         links = re.findall(r'href="([^"]+)"', trace)
         for href in ("cars.html#car-ALPHA", "cars.html#car-ALPHA-line-2", "cars.html#car-BETA",
-                     "cars.html#car-BETA-line-11", "cars.html#car-store-CAR_ENGINE_TYPE", "engines.html#engine-CHILD",
+                     "cars.html#car-BETA-line-12", "cars.html#car-store-CAR_ENGINE_TYPE", "engines.html#engine-CHILD",
                      "engines.html#engine-CHILD-used-by"):
             self.assertIn(href, links)
         sites = {f"routines.html#site-{va:08x}" for va in research_answers.store_site_vas("CAR_ENGINE_TYPE")}
@@ -581,7 +586,7 @@ class CarSharingSectionTests(unittest.TestCase):
         self.assertIn("routines.html#site-00520ece", sites)
         text = text_of(trace)
         self.assertIn("ALPHA names it on line 2 : :CAR_ENGINE_TYPE child (matches ignoring case, as the lookup "
-                      "compares), and BETA on line 11 : :CAR_ENGINE_TYPE CHILD", text)
+                      "compares), and BETA on line 12 : :CAR_ENGINE_TYPE CHILD", text)
         self.assertIn("stores the record it returns at car payload + 0x1a8 ( 0x00520ece )", text)
         self.assertIn("both names resolve to CHILD , declared at line 9 of ENGDATA.DAT", text)
 
@@ -590,12 +595,13 @@ class CarSharingSectionTests(unittest.TestCase):
         ends = markup[markup.index("<h3>Where the comparison ends"):]
         text = text_of(ends)
         self.assertIn("ALPHA and BETA both name CHILD through CAR_ENGINE_TYPE .", text)
-        self.assertIn("CAR_GEARBOX_TYPE TRACK ( line 3 ) TRACK ( line 12 )", text)
-        self.assertIn("CAR_FRONT_TYRE_TYPE MID ( line 5 ) CHILD ( line 13 )", text)
-        # As written: ALPHA's 0.50 stays 0.50; BETA has one line fewer. CAR_BODY_TYPE, which the answer does not
-        # compare, is not listed.
-        self.assertIn(":CAR_PERFORMANCE AGILITY 0.50 ( line 7 ) AGILITY 0.7 ( line 15 )", text)
+        self.assertIn("CAR_GEARBOX_TYPE TRACK ( line 3 ) TRACK ( line 13 )", text)
+        self.assertIn("CAR_FRONT_TYRE_TYPE MID ( line 5 ) CHILD ( line 14 )", text)
+        # As written: ALPHA's 0.50 stays 0.50; BETA has one line fewer. CAR_BODY_TYPE and CAR_SETUP_TYPE, which the answer does
+        # not compare, are not listed.
+        self.assertIn(":CAR_PERFORMANCE AGILITY 0.50 ( line 7 ) AGILITY 0.7 ( line 16 )", text)
         self.assertNotIn("SEDAN", text)
+        self.assertNotIn("SEDAN_SETUP", markup)
         self.assertIn(":CAR_PERFORMANCE SPEED 0.2 ( line 8 ) none", text)
         self.assertIn('href="cars.html#car-ALPHA-line-7"', ends)
         self.assertIn("Naming the same record does not establish that two cars have the same performance or handling",
@@ -642,7 +648,7 @@ def roots_data(text=CARS, tyre_text=TYRES, bases=CAR_BASES):
     tyres = tyres_json(tyre_text)
     records = parse_cars(text, KNOWN_TAGS)
     targets = {"engines": dossier_engines_json()["records"], "gearboxes": gearboxes_json()["records"],
-               "tyres": tyres["records"], "brakes": BRAKES, "bodies": BODIES}
+               "tyres": tyres["records"], "brakes": BRAKES, "bodies": BODIES, "setups": SETUPS}
     cars = {"source": "DATA/ASCII/CARS/CARDATA.DAT", "sha256": hashlib.sha256(text.encode()).hexdigest(),
             "records": records, "references": resolve_car_references(records, targets, bases)}
     return cars, tyres
@@ -741,10 +747,10 @@ class CarTyreRootsSelectionTests(unittest.TestCase):
                             ":CAR_BACK_TYRE_TYPE OTHER\n:CAR_PERFORMANCE AGILITY 0.7")
         markup = roots_block(roots_section(text, TYRES_WITH_OTHER), "Front and back on different roots")
         self.assertIn("1 car of 3 names a front and a back tyre whose chains end at different roots:", text_of(markup))
-        self.assertIn('<tr><td><a href="cars.html#car-BETA">BETA</a></td><td><a href="cars.html#car-BETA-line-13">'
-                      "line 13</a>: <code>:CAR_FRONT_TYRE_TYPE CHILD</code>", markup)
-        self.assertIn('<td><a href="tyres.html#tyre-ROOT">ROOT</a></td><td><a href="cars.html#car-BETA-line-14">'
-                      "line 14</a>: <code>:CAR_BACK_TYRE_TYPE OTHER</code>", markup)
+        self.assertIn('<tr><td><a href="cars.html#car-BETA">BETA</a></td><td><a href="cars.html#car-BETA-line-14">'
+                      "line 14</a>: <code>:CAR_FRONT_TYRE_TYPE CHILD</code>", markup)
+        self.assertIn('<td><a href="tyres.html#tyre-ROOT">ROOT</a></td><td><a href="cars.html#car-BETA-line-15">'
+                      "line 15</a>: <code>:CAR_BACK_TYRE_TYPE OTHER</code>", markup)
         self.assertIn('<td><a href="tyres.html#tyre-OTHER">OTHER</a></td></tr>', markup)
 
     def test_no_inheriting_tyre_is_refused(self):

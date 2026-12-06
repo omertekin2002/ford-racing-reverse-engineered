@@ -330,7 +330,7 @@ class CommittedFilesTests(unittest.TestCase):
     def test_builds_from_the_committed_analysis_files(self):
         result = self.run_script("--output", str(self.output))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Wrote 25 routines, 64 disassembly files and 2621 byte-checked sites", result.stdout)
+        self.assertIn("Wrote 25 routines, 64 disassembly files and 2652 byte-checked sites", result.stdout)
         page = self.output.read_text(encoding="utf-8")
         committed = json.loads(routine_index.STATUS.read_text(encoding="utf-8"))
         self.assertEqual(page.count('<section class="routine"'), 25)
@@ -358,7 +358,7 @@ class CommittedFilesTests(unittest.TestCase):
         self.assertEqual(len([va for va in engine_copy if 0x00522D70 <= int(va, 16) < 0x00522DA7]), 13)
         # The car loader, the tyre lookup and the record link hold no routine entry and get their own sections.
         self.assertEqual([len(site_vas(found[f"asm-{name}"]))
-                          for name in ("load_car_database", "find_tyre_record", "link_database_record")], [94, 13, 7])
+                          for name in ("load_car_database", "find_tyre_record", "link_database_record")], [124, 13, 7])
         # So do the brake loader, its copy and its lookup.
         self.assertEqual([len(site_vas(found[f"asm-{name}"]))
                           for name in ("load_brake_database", "copy_brake_record", "find_brake_record")], [46, 36, 13])
@@ -405,9 +405,10 @@ class CommittedFilesTests(unittest.TestCase):
         data = sorted(f"{site['va']:08x}" for site in sites if site.get("kind") == "data")
         self.assertEqual(site_vas(unplaced), data)
         # 26, plus AEROFOIL's word table, its 13 strings past INVALID, the float constant 0.5 and CAR_BODY_TYPE's
-        # "Can't find %s body data", the setup loader's file name and default-branch message, and AEROFOIL_ANGLES's
-        # six float32 constants, the clamp qword, the byte 0x00535fb3 tests and its five messages.
-        self.assertEqual(len(data), 57)
+        # "Can't find %s body data", CAR_SETUP_TYPE's "Can't find %s car_setup data", the setup loader's file name and
+        # default-branch message, and AEROFOIL_ANGLES's six float32 constants, the clamp qword, the byte 0x00535fb3
+        # tests and its five messages.
+        self.assertEqual(len(data), 58)
 
     def test_asm_files_names_exactly_the_committed_disassembly(self):
         committed = sorted(path.name for path in routine_index.SELECTED.glob("*.asm"))
