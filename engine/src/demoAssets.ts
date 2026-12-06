@@ -194,6 +194,16 @@ export interface LoadingSprites {
   bar2: PcgEntry;
 }
 
+const PACK_CHUNK_BYTES = 1 << 20;
+const NO_PIXELS = new Uint8Array(0);
+
+interface ParkedUiTexture {
+  entry: PcgEntry;
+  blob: Blob;
+  payloadBytes: number;
+  restoring?: Promise<PcgEntry>;
+}
+
 /** Share concurrent requests and allow a failed read to be retried. */
 function cached<T>(cache: Map<string, Promise<T>>, path: string, load: (path: string) => Promise<T>): Promise<T> {
   const key = normalizeGamePath(path);
@@ -219,6 +229,10 @@ export class DemoAssets {
   private readonly hudAtlases = new Map<string, Promise<HudAtlas>>();
   private readonly hudMapTextures = new Map<string, Promise<ReadonlyMap<string, PcgEntry>>>();
   private readonly loadedUiTextures = new Map<string, PcgEntry>();
+  /** Deflated copies of large front-end textures ({@link packUiTexture}), by registered key. */
+  private readonly packedUiTextures = new Map<string, Blob>();
+  /** Entries whose pixels {@link parkUiTextures} dropped, restored from their deflated copy on the next read. */
+  private readonly parkedUiTextures = new Map<string, ParkedUiTexture>();
   /** Per front-end PCG: the streaming pass reading it, and the next one collecting requests it came too late for. */
   private readonly uiEntryPasses = new Map<string, { running?: PcgStreamPass; queued?: PcgStreamPass }>();
   private languageCode: string;
@@ -290,6 +304,8 @@ export class DemoAssets {
     // A registered entry outlives its PCG once compactUiTextures has dropped the collection.
     const registered = this.loadedUiTextures.get(target.registeredKey);
     if (registered) return registered;
+    const parked = this.parkedUiTextures.get(target.registeredKey);
+    if (parked) return this.unparkUiTexture(target.registeredKey, parked);
     const entry = await this.readUiEntry(target);
     if (!entry) return undefined;
     // A concurrent read of the same key may have registered first: keep one entry per key.
@@ -545,6 +561,84 @@ export class DemoAssets {
     let collectionBytes = 0;
     for (const buffer of buffers) collectionBytes += buffer.byteLength;
     return { collectionBytes, retainedBytes };
+  }
+
+  /**
+   * Keep a deflated copy of a registered front-end texture (a Shuffle background: 8.3 MB of pixels, 0.6–1.8 MB
+   * deflated), so {@link parkUiTextures} can drop its pixels and {@link getPcgEntry} restore them without reading
+   * the PCG again. The input is fed 1 MiB at a time, each step in its own task, so menus keep drawing. Resolves
+   * false where `CompressionStream` is missing or the entry is gone.
+   */
+  async packUiTexture(registeredKey: string): Promise<boolean> {
+    const key = normalizeGamePath(registeredKey);
+    if (this.packedUiTextures.has(key)) return true;
+    const entry = this.loadedUiTextures.get(key);
+    if (!entry || typeof CompressionStream !== "function") return false;
+    const bytes = entry.payload;
+    let offset = 0;
+    const source = new ReadableStream<BufferSource>({
+      async pull(controller) {
+        if (offset > 0) await new Promise(resolve => setTimeout(resolve, 0));
+        if (offset >= bytes.length) {
+          controller.close();
+          return;
+        }
+        controller.enqueue(bytes.slice(offset, offset + PACK_CHUNK_BYTES));
+        offset += PACK_CHUNK_BYTES;
+      },
+    });
+    const packed = await new Response(source.pipeThrough(new CompressionStream("deflate-raw"))).blob();
+    // Parked or replaced meanwhile: the copy is of pixels nothing registers any more.
+    if (this.loadedUiTextures.get(key) !== entry || entry.payload !== bytes) return false;
+    this.packedUiTextures.set(key, packed);
+    return true;
+  }
+
+  /**
+   * Drop the pixels of the registered front-end textures `drop` selects that have a deflated copy
+   * ({@link packUiTexture}), and unregister them: each entry's `payload` is emptied, and the next
+   * {@link getPcgEntry} inflates it back into the same entry. Entries without a copy stay as they are, so nothing
+   * parked ever has to be downloaded again. Returns the parked keys and entries (to release their GPU textures).
+   */
+  parkUiTextures(drop: (entry: PcgEntry) => boolean): { key: string; entry: PcgEntry }[] {
+    const parked: { key: string; entry: PcgEntry }[] = [];
+    for (const [key, entry] of this.loadedUiTextures) {
+      const blob = this.packedUiTextures.get(key);
+      if (!blob || !drop(entry)) continue;
+      this.parkedUiTextures.set(key, { entry, blob, payloadBytes: entry.payload.byteLength });
+      entry.payload = NO_PIXELS;
+      parked.push({ key, entry });
+    }
+    for (const { key } of parked) this.loadedUiTextures.delete(key);
+    return parked;
+  }
+
+  /** Inflate a parked entry's pixels back into it and register it again (concurrent callers share one inflate). */
+  private unparkUiTexture(key: string, parked: ParkedUiTexture): Promise<PcgEntry> {
+    parked.restoring ??= (async () => {
+      try {
+        const inflated = new Response(parked.blob.stream().pipeThrough(new DecompressionStream("deflate-raw")));
+        const payload = new Uint8Array(await inflated.arrayBuffer());
+        if (payload.byteLength !== parked.payloadBytes) {
+          throw new Error(`Parked texture ${key} inflated to ${payload.byteLength} bytes, expected ${parked.payloadBytes}`);
+        }
+        parked.entry.payload = payload;
+      } catch {
+        // Should the copy fail to inflate, read the entry out of its PCG as if it had never been packed.
+        this.packedUiTextures.delete(key);
+        this.parkedUiTextures.delete(key);
+        const target = resolveUiTextureRef(key);
+        const entry = target && await this.readUiEntry(target);
+        if (!entry) throw new Error(`Missing UI texture ${key}`);
+        parked.entry.payload = entry.payload;
+        if (entry.payloadWidth !== undefined) parked.entry.payloadWidth = entry.payloadWidth;
+        if (entry.payloadHeight !== undefined) parked.entry.payloadHeight = entry.payloadHeight;
+      }
+      if (this.parkedUiTextures.get(key) === parked) this.parkedUiTextures.delete(key);
+      this.loadedUiTextures.set(key, parked.entry);
+      return parked.entry;
+    })();
+    return parked.restoring;
   }
 
   /** Synchronous lookup of a texture already resolved by {@link preloadUiTextures} / {@link getPcgEntry}. */

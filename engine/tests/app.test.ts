@@ -1397,8 +1397,13 @@ function appHarness(fields: Record<string, unknown> = {}) {
       releaseTexture: (source: unknown) => calls.released.push(source),
     },
     audio: { update() {}, resume: async () => false, playMenu() {} },
+    parkedFrontEndArt: new Set(),
+    // Several harnesses share one real DemoAssets with the menu tests: parking its art would empty theirs.
+    parkFrontEndArt: () => undefined,
     ...fields,
   });
+  // Asset fakes only implement what a test reads: releasing the track bundle is a no-op there.
+  if (app.assets && typeof app.assets === "object") app.assets.release3dBundle ??= () => undefined;
   return { app, calls };
 }
 
@@ -1503,6 +1508,54 @@ test("HUD atlas: MPH -> KPH -> MPH never attaches the stale KPH atlas, and swaps
   app.disposed = true;
   await app.ensureHudAtlas(race, "MPH");
   assert.equal(race.hudAtlas, kph);
+});
+
+test("a race parks the screen-sized menu art and inflates it back once the front end is idle", async () => {
+  const big = (name: string) => ({ name, storedWidth: 2048, storedHeight: 2048, payload: new Uint8Array(4) });
+  const registered = new Map<string, unknown>([
+    ["graphics/game/bkgnds/gamef.psd", big("gamef")], ["graphics/game/bkgnds/cmode.psd", big("cmode")],
+    ["graphics/game/dot.psd", { name: "dot", storedWidth: 64, storedHeight: 64, payload: new Uint8Array(4) }],
+  ]);
+  const reads: string[] = [];
+  let state = "LOADING";
+  const timers: (() => void)[] = [];
+  const { app, calls } = appHarness({
+    assets: {
+      parkUiTextures: (drop: (entry: { storedWidth: number; storedHeight: number }) => boolean) => {
+        const out = [...registered].filter(([, entry]) => drop(entry as never)).map(([key, entry]) => ({ key, entry }));
+        for (const { key } of out) registered.delete(key);
+        return out;
+      },
+      getPcgEntry: async (key: string) => { reads.push(key); registered.set(key, big(key)); return registered.get(key); },
+    },
+    menu: { getView: () => ({ state }) },
+    view: { setTimeout: (fn: () => void) => { timers.push(fn); return 0; } },
+  });
+  delete app.parkFrontEndArt;
+  const gamef = registered.get("graphics/game/bkgnds/gamef.psd");
+  app.uploadedScreenTextures.add(gamef);
+  app.parkFrontEndArt();
+  // Both backgrounds leave memory and the GPU; the small icon stays.
+  assert.deepEqual([...registered.keys()], ["graphics/game/dot.psd"]);
+  assert.equal(calls.released.length, 2);
+  assert.ok(!app.uploadedScreenTextures.has(gamef));
+  assert.equal(app.parkedFrontEndArt.size, 2);
+  // A second park while the first restore waits queues nothing twice.
+  app.parkFrontEndArt();
+  assert.equal(app.parkedFrontEndArt.size, 2);
+  // Nothing comes back while the race runs.
+  state = "IN_GAME";
+  for (let i = 0; i < 3; i++) timers.shift()?.();
+  await flush();
+  assert.deepEqual(reads, []);
+  // Back on the menus: one texture at a time.
+  state = "MAIN_MENU";
+  while (app.frontEndArtRestore) {
+    timers.shift()?.();
+    await flush();
+  }
+  assert.deepEqual(reads, ["graphics/game/bkgnds/gamef.psd", "graphics/game/bkgnds/cmode.psd"]);
+  assert.equal(app.parkedFrontEndArt.size, 0);
 });
 
 test("lazy UI textures retry a bounded number of times and skip big uploads once their screen closed", async () => {

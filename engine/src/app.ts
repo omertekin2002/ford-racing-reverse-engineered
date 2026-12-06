@@ -1952,6 +1952,9 @@ export class FordRacing3App {
   private loadingSprites?: LoadingSprites;
   private loadingSpritesRequest?: Promise<void>;
   private frontEndPrefetch?: Promise<void>;
+  /** Keys of the screen-sized menu textures dropped for a race, reloaded once the front end is idle again. */
+  private readonly parkedFrontEndArt = new Set<string>();
+  private frontEndArtRestore?: Promise<void>;
   private loadingPhase = 0;
 
   private readonly carConfigs = new Map<string, ResolvedCarConfig>();
@@ -2415,6 +2418,57 @@ export class FordRacing3App {
     return false;
   }
 
+  /**
+   * Drop the pixels of the screen-sized menu backgrounds (≈66 MB in Shuffle) from memory and the GPU while a race
+   * loads and runs: no race, pause or results screen draws them. Only those already deflated
+   * ({@link packFrontEndArt}) are parked, and they are inflated back once the front end is idle again
+   * ({@link restoreFrontEndArt}); a menu opened before that inflates its own (tens of milliseconds).
+   */
+  private parkFrontEndArt(): void {
+    for (const { key, entry } of this.assets.parkUiTextures(isLargeUiTexture)) {
+      this.ui.releaseTexture(entry);
+      this.uploadedScreenTextures.delete(entry);
+      this.parkedFrontEndArt.add(key);
+    }
+    if (this.parkedFrontEndArt.size) this.frontEndArtRestore ??= this.restoreFrontEndArt();
+  }
+
+  /**
+   * Keep a deflated copy of each of these screen-sized textures (8.3 MB of pixels to 0.6–1.8 MB each), made when
+   * the front end is idle, so a race can park their pixels ({@link parkFrontEndArt}).
+   */
+  private async packFrontEndArt(keys: Iterable<string>): Promise<void> {
+    const large = [...keys].filter(key => {
+      const entry = this.assets.getLoadedUiTexture(key);
+      return entry !== undefined && isLargeUiTexture(entry);
+    });
+    if (!large.length) return;
+    await this.frontEndIdle();
+    for (const key of large) {
+      if (this.disposed) return;
+      await this.assets.packUiTexture(key).catch(() => false);
+    }
+  }
+
+  /** Inflate the parked menu art back, one texture at a time, once the front end is idle (no race loading or running). */
+  private async restoreFrontEndArt(): Promise<void> {
+    try {
+      while (this.parkedFrontEndArt.size && !this.disposed) {
+        await this.frontEndIdle();
+        if (this.disposed) return;
+        const [key] = this.parkedFrontEndArt;
+        this.parkedFrontEndArt.delete(key!);
+        // A race that starts meanwhile parks it again, and queues it here.
+        await this.assets.getPcgEntry(key!).catch(() => undefined);
+      }
+    } catch {
+      // Whatever is still parked is inflated when a screen asks for it.
+      this.parkedFrontEndArt.clear();
+    } finally {
+      this.frontEndArtRestore = undefined;
+    }
+  }
+
   /** Load the loading-screen sprites once (the LOADING state draws its caption alone until they arrive). */
   private ensureLoadingSprites(): Promise<void> {
     this.loadingSpritesRequest ??= Promise.resolve().then(() => this.assets.loadLoadingSprites()).then(sprites => {
@@ -2429,8 +2483,9 @@ export class FordRacing3App {
    * After the first screen is up, load the rest of the front end's art in the background: the loading sprites,
    * then every texture of MENU_SCREEN_SCRIPTS, the code-set table and the cups, one PCG at a time in menu order.
    * Each PCG waits until the front end is idle and no race is loading or running, and is compacted to the
-   * entries the front end uses as soon as they are registered (BKGNDS: ~307 MB inflated, ~107 MB kept). A
-   * failed PCG is left to the lazy paths.
+   * entries the front end uses as soon as they are registered (BKGNDS: ~307 MB inflated, ~107 MB kept), then
+   * its screen-sized textures are deflated for races to park ({@link packFrontEndArt}). A failed PCG is left to
+   * the lazy paths.
    */
   private async prefetchFrontEnd(): Promise<void> {
     await this.frontEndIdle();
@@ -2452,6 +2507,7 @@ export class FordRacing3App {
       if (this.disposed) return;
       await this.assets.compactUiTextures([pcgPath]);
       this.assets.releaseUiPcgFile(pcgPath);
+      await this.packFrontEndArt(targets.map(target => target.registeredKey));
     }
     // Whole `:CREATE_TEXTURE_GRAPHIC_COLLECTION` PCGs, if a script declares any (registered entries need no read).
     await this.frontEndIdle();
@@ -2902,6 +2958,7 @@ export class FordRacing3App {
   private async loadRace(requestId: number, setup: RaceSetup): Promise<void> {
     const seq = ++this.loadRequestSeq;
     void this.ensureLoadingSprites();
+    this.parkFrontEndArt();
     const trackId = setup.trackId || this.assets.defaultTrackId;
     const trackKey = trackId.toLowerCase();
     const trackRecord = this.assets.tables.tracks.get(trackKey);
@@ -3101,6 +3158,8 @@ export class FordRacing3App {
     // accepts becomes the active race; nothing is attached, played or reported for a stale one.
     if (seq !== this.loadRequestSeq || this.disposed || !this.menu.completeLoad(requestId)) return;
     this.activeRace = prepared.activeRace;
+    // Menu art a screen streamed in while the race loaded (a stream pass that was already running) goes too.
+    this.parkFrontEndArt();
     const units = this.menu.getView().settings.speedUnits;
     if (prepared.hudResult.atlas?.units === units && !this.gl.gl.isContextLost()) {
       this.hudAtlasRequestSeq++;
