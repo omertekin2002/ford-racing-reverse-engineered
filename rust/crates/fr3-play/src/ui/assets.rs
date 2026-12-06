@@ -19,8 +19,19 @@ use super::runtime::{UiScreen, decode_script};
 pub const TRANSLATION: &str = "LANGUAGE/TLATE_EN.DAT";
 pub const FONT_FILES: [&str; 2] = ["FONTS/fontbase.dat", "FONTS/fontdata.dat"];
 /// The common templates every screen is parsed with.
-/// Where the browser's packs keep each collection's big backgrounds (a path prefix).
+/// Where packs keep the big backgrounds, apart from their collections: `uibig/<entry>/<collection path>`, a
+/// collection holding that one entry, so that each background can come in its own pack (see `pack::write_ui_packs`).
+/// `uibig/<collection path>` (a collection's big entries together) still reads.
 pub const LARGE_PREFIX: &str = "uibig/";
+
+/// Where a pack keeps the big background `entry` of the collection at `pcg_path`.
+pub fn large_path(entry: &str, pcg_path: &str) -> String {
+    format!(
+        "{LARGE_PREFIX}{}/{}",
+        entry.to_lowercase(),
+        normalize_game_path(pcg_path)
+    )
+}
 pub const COMMON_SCRIPTS: [&str; 2] = ["UI/COMOBJ/COMOBJ.UI", "UI/STD_OBJS.UI"];
 
 /// A UI graphic decoded for upload.
@@ -86,14 +97,31 @@ impl UiAssets {
             if let Ok(bytes) = vfs.read_unpacked(&path) {
                 assets.pcgs.insert(normalize_game_path(&path), bytes);
             }
-            // The browser's packs keep the big backgrounds of a collection apart (see `pack::write_ui_pack`).
-            if let Ok(bytes) = vfs.read_unpacked(&format!("{LARGE_PREFIX}{path}")) {
-                assets
-                    .pcgs
-                    .insert(format!("{LARGE_PREFIX}{}", normalize_game_path(&path)), bytes);
+        }
+        // The big backgrounds that came with the packs so far; the rest come later (`add_large`).
+        let large: Vec<(String, Vec<u8>)> = vfs
+            .list(LARGE_PREFIX)
+            .into_iter()
+            .filter_map(|path| Some((path.clone(), vfs.read_unpacked(&path).ok()?)))
+            .collect();
+        assets.add_large(large);
+        Ok(assets)
+    }
+
+    /// Adds big backgrounds (`uibig/...` files from a pack) that arrived after the screens loaded.
+    pub fn add_large(&mut self, files: Vec<(String, Vec<u8>)>) {
+        let mut added = false;
+        for (path, bytes) in files {
+            let path = normalize_game_path(&path);
+            if path.starts_with(LARGE_PREFIX) {
+                self.pcgs.insert(path, bytes);
+                added = true;
             }
         }
-        Ok(assets)
+        if added {
+            // Sizes looked up before they came are unknown no longer.
+            self.sizes.borrow_mut().retain(|_, size| size.is_some());
+        }
     }
 
     /// A script's text by game path (any case and slashes).
@@ -131,10 +159,23 @@ impl UiAssets {
     /// Runs `f` on a graphic's entry: by exact name in its collection or in the collection's big half, then by
     /// `findPcgEntry`'s rules in each.
     fn with_entry<R>(&self, target: &UiTextureTarget, f: impl Fn(&PcgEntry<'_>) -> R) -> Option<R> {
-        let parsed: Vec<_> = [target.pcg_path.clone(), format!("{LARGE_PREFIX}{}", target.pcg_path)]
+        let paths = [
+            target.pcg_path.clone(),
+            large_path(&target.entry_name, &target.pcg_path),
+            format!("{LARGE_PREFIX}{}", target.pcg_path),
+        ];
+        let mut parsed: Vec<_> = paths
             .iter()
             .filter_map(|path| parse_pcg(self.pcgs.get(path)?).ok())
             .collect();
+        // `findPcgEntry`'s looser matches may name another collection's big background.
+        let suffix = format!("/{}", target.pcg_path);
+        parsed.extend(
+            self.pcgs
+                .iter()
+                .filter(|(path, _)| path.starts_with(LARGE_PREFIX) && path.ends_with(&suffix) && !paths.contains(path))
+                .filter_map(|(_, bytes)| parse_pcg(bytes).ok()),
+        );
         let exact = parsed.iter().find_map(|pcg| {
             pcg.entries
                 .iter()

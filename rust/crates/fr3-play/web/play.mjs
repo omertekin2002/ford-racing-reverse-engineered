@@ -25,13 +25,25 @@ for (const mode of modes) {
   await page.goto(`${url}${url.includes("?") ? "&" : "?"}autopilot&menu`);
   const stats = () => page.evaluate(() => window.fr3Stats?.() ?? {});
   await page.waitForFunction(() => { const s = window.fr3Stats?.(); return s && (s.frames > 2 || s.error); }, undefined, { timeout: 120000 });
-  await page.locator("canvas").click();
+  // Focus the canvas without clicking it (a click is a pointer press on whatever the front end shows there).
+  await page.locator("canvas").focus();
+  const press = async (key, times = 1) => {
+    for (let i = 0; i < times; i++) {
+      await page.keyboard.press(key);
+      await page.waitForTimeout(400);
+    }
+  };
+  // The title, then the main menu: down to SINGLE PLAYER, into CMODE.UI.
+  await press("Enter");
   await page.screenshot({ path: `${out}/mode${mode}-1-menu.png` });
-  // Focus starts on START RACE: up to MODE, right `mode` times, then down to START RACE and Enter.
-  for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowUp");
-  for (let i = 0; i < mode; i++) await page.keyboard.press("ArrowRight");
-  await page.waitForTimeout(300);
+  await press("ArrowDown");
+  await press("Enter");
+  // CMODE.UI: right `mode` times, then on through the car (group, car) and the track (roster, track) to the race
+  // options, where up from LAPS wraps to LET'S RACE!!!.
+  await press("ArrowRight", mode);
   await page.screenshot({ path: `${out}/mode${mode}-2-picked.png` });
+  await press("Enter", 5);
+  await press("ArrowUp");
   await page.keyboard.press("Enter");
   const t0 = Date.now();
   await page.waitForFunction(() => { const s = window.fr3Stats?.(); return s && (s.screen === "race" || s.message || s.error); }, undefined, { timeout: 120000 });

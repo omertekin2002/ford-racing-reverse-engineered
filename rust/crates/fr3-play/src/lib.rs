@@ -14,6 +14,7 @@ pub mod menu;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod pack;
 pub mod session;
+pub mod turntable;
 pub mod ui;
 
 use app::Running;
@@ -237,15 +238,20 @@ mod web {
             .any(|name| param(name).is_some())
             && param("menu").is_none();
         let mut vfs = MemVfs::from_pack(&pack)?;
-        // The front end's pack, fetched with the base (the page starts both); without it the simple menu runs.
+        let mut loaded = std::collections::BTreeSet::new();
+        // The front end's pack, fetched with the base (the page starts both), with the title's background when the
+        // page opens on the menus; the other backgrounds come once the title is up. Without it the simple menu runs.
         if param("pack").is_none() {
             let mut packs = vec![crate::front::UI_PACK];
             if !race {
-                packs.push(crate::front::UI_LARGE_PACK);
+                packs.push(crate::front::UI_TITLE_PACK);
             }
             for name in packs {
                 match fetch_bytes(name).await.and_then(|bytes| MemVfs::from_pack(&bytes)) {
-                    Ok(ui) => vfs.extend(ui),
+                    Ok(ui) => {
+                        vfs.extend(ui);
+                        loaded.insert(name.to_owned());
+                    }
                     Err(error) => log::warn!("{error}"),
                 }
             }
@@ -253,11 +259,7 @@ mod web {
         let manifest = fr3_vfs::Vfs::read(&vfs, MANIFEST)
             .map(|bytes| Manifest::parse(&String::from_utf8_lossy(&bytes)))
             .unwrap_or_default();
-        let files = Files::Packs {
-            vfs,
-            manifest,
-            loaded: Default::default(),
-        };
+        let files = Files::Packs { vfs, manifest, loaded };
         let mut setup = RaceSetup::default();
         if let Some(track) = param("track") {
             setup.track = track;

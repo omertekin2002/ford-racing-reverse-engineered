@@ -488,10 +488,15 @@ templates, connections, focus, animations, list rows, text layout in the game's 
 its own images) and wires them as `menuController.ts` and `app.ts` do (`ui::menu`): the title screen, the main menu,
 quick race, mode, car (group, then car with its ratings) and track (roster, then track) select, race options (laps,
 opponents, opponent vehicles, difficulty, catch up), options (sound, display, controls, credits), pause, results and
-race end (retry, exit). Multiplayer and Shuffle Competition are shown but disabled (cups are not ported), and the car
-page has no turntable car yet. Without the front end's files (a pack set without `ui.pak`) the older bitmap-font
-picker (`menu`) runs instead. The `front` module runs the front end, the loading and the race, and keeps each track
-and car model it has loaded for later races.
+race end (retry, exit). Multiplayer and Shuffle Competition are shown but disabled (cups are not ported). The car page
+spins the selected car on its turntable (`turntable`, `renderCarTurntable`'s camera and viewport:
+`Renderer::render_inset` draws the menu, then the car over it in the viewport with no sky), loading the car's model
+(and, from a pack set, its pack) the first time it is shown and keeping it for its races; captured at the same angle
+(`capture --turntable-angle`), the car page differs from the web player's in 0.22% of pixels by more than 16 levels
+(1.77% without the car). The mouse works as in the web player: a click leaves the title, picks buttons and rows, and a
+click on the turntable's left or right half steps the car back or on (`tests/menu_pointer.rs`). Without the front end's
+files (a pack set without `ui.pak`) the older bitmap-font picker (`menu`) runs instead. The `front` module runs the
+front end, the loading and the race, and keeps each track and car model it has loaded for later races.
 The `session` module ports `FordRacing3App.loadRace` and `stepRace`: the player and five `AiDriver` cars on
 `RaceManager`'s grid, held through the intro and the countdown, then stepped with the same fr3-physics functions as
 the race sweep (the AI's recovery and catch-up, car-to-car collisions, RACING_BOOST's boost refills and RACELINE's
@@ -536,9 +541,9 @@ cargo run --release -p fr3-play -- capture --game ../game --out DIR [--seconds 4
 # A pack set: base.pak (databases, fonts, the wind and skid sounds, the AI lineup's cars and the PACKS.TXT manifest,
 # 1.6 MB), a pack per track (1.5 to 5.2 MB) and per car (its model unless the base has it, and its engine bank), and
 # effects.pak (the impact and boost sounds, 0.3 MB, fetched once a race has started), ui.pak (the front end's scripts,
-# English text and graphics, each graphics.pcg cut down to what the screens show, 0.24 MB) and ui-large.pak (the
-# menus' eight 1920×1080 backgrounds, 14.5 MB, fetched only when the page opens on the menus); by default 10 tracks
-# and 12 cars, 50.6 MB in all (--tracks all --cars all for everything)
+# English text and graphics, each graphics.pcg cut down to what the screens show, 0.24 MB), ui-title.pak (the title
+# screen's 1920×1080 background, 0.83 MB) and a ui-bg-<name>.pak for each of the other seven (0.42 to 1.46 MB, 6.4 MB
+# together); by default 10 tracks and 12 cars, 43.4 MB in all (--tracks all --cars all for everything)
 cargo run --release -p fr3-play -- packs --game ../game --out DIR [--tracks ENGAF,ICEAF] [--cars FORD_GT,GT90]
 # Play from a pack set (or from the single-race race.pak that `pack` writes); a base.pak or race.pak beside the
 # executable is used on its own (the downloads)
@@ -548,6 +553,16 @@ cargo run --release -p fr3-play -- --pack DIR/base.pak
 # or ?race skip the menu, ?menu keeps it, ?aniso=8)
 crates/fr3-play/web/build.sh ../game OUT
 ```
+
+Opened on the menus, the page fetches `ui.pak` and `ui-title.pak` beside `base.pak`, so the title needs 6.4 MB
+(wasm included) where it needed 20.0 MB, and fetches the other backgrounds once the title is up (`Request::FetchMenu`;
+a screen that shows one sooner asks for it first, and draws without it until it is in). Natively they are read when a
+screen first shows one. Each background is a 2048² BGR + inverted alpha `graphics.pcg` entry followed by a second
+plane as big that nothing reads (`PcgEntry::extra_bytes`, which TypeScript ignores too); the packs leave that plane out,
+which halves them (14.5 to 7.25 MB) with every menu screenshot byte-identical. Over a link throttled to 5 MB/s in
+headless Chromium (`web/menu-profile.mjs`, four runs each), the title's first frame came 2.09 to 2.23 s after
+navigation instead of 6.16 to 6.53 s, and natively, opening on the title from the pack set takes 0.9 s instead of 1.9 s
+with a peak of 294 MB instead of 942 MB.
 
 The browser page asks for WebGPU and falls back to WebGL2, fetches `base.pak` and then, when a race starts, the
 packs of its track and the player's car that it has not fetched yet (`Files::missing_packs`; natively the same packs

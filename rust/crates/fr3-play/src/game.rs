@@ -156,6 +156,30 @@ impl Library {
             hud: Hud::new(vfs, renderer)?,
         })
     }
+
+    /// A car model folder and livery loaded so far (by a race or the car-select turntable).
+    pub fn car_model(&self, folder: &str, livery: Option<&str>) -> Option<ModelHandle> {
+        self.models
+            .get(&(folder.to_lowercase(), livery.map(str::to_owned)))
+            .copied()
+    }
+
+    /// Loads a car model folder and livery, kept for the races and the turntable after.
+    pub fn load_car_model(
+        &mut self,
+        vfs: &dyn Vfs,
+        renderer: &mut Renderer,
+        folder: &str,
+        livery: Option<&str>,
+    ) -> Result<ModelHandle, String> {
+        if let Some(model) = self.car_model(folder, livery) {
+            return Ok(model);
+        }
+        let model = load_model(vfs, renderer, folder, livery, false)?;
+        self.models
+            .insert((folder.to_lowercase(), livery.map(str::to_owned)), model);
+        Ok(model)
+    }
 }
 
 pub struct Game {

@@ -16,16 +16,20 @@ use crate::game::{FrameTimes, Game, Library, RaceLoad};
 use crate::hud::RESULTS_AFTER;
 use crate::menu::{Menu, MenuAction, available_cars, available_tracks};
 use crate::session::{RaceSetup, display_name};
+use crate::turntable::Turntable;
 use crate::ui::FrontEnd;
 use crate::ui::menu::{Command, State};
 
-/// The list of packs a pack set's base pack carries: lines of `track <ID> <file>` and `car <ID> <file>`, `-` for
-/// what the base pack already holds, and `late <NAME> <file>` for packs no race waits for (the impact and boost
-/// sounds), which the browser fetches once a race has started.
 /// The front end's pack, beside `base.pak` (see `pack::write_ui_packs`).
 pub const UI_PACK: &str = "ui.pak";
-/// The menus' big backgrounds, fetched only when the page opens on the menus.
-pub const UI_LARGE_PACK: &str = "ui-large.pak";
+/// The title screen's big background, fetched with `ui.pak` when the page opens on the menus. The other screens'
+/// backgrounds each have a pack of their own (`ui <KEY> <file>` lines in the manifest), fetched once the title is up
+/// or when a screen needs one.
+pub const UI_TITLE_PACK: &str = "ui-title.pak";
+/// The list of packs a pack set's base pack carries: lines of `track <ID> <file>` and `car <ID> <file>`, `-` for
+/// what the base pack already holds, `late <NAME> <file>` for packs no race waits for (the impact and boost
+/// sounds), which the browser fetches once a race has started, and `ui <KEY> <file>` for the pack holding the menu
+/// graphic registered as KEY (the big backgrounds).
 pub const MANIFEST: &str = "PACKS.TXT";
 
 /// A pack set's packs: which file holds each track and car.
@@ -34,6 +38,7 @@ pub struct Manifest {
     pub tracks: Vec<(String, Option<String>)>,
     pub cars: Vec<(String, Option<String>)>,
     pub late: Vec<(String, Option<String>)>,
+    pub ui: Vec<(String, Option<String>)>,
 }
 
 impl Manifest {
@@ -49,6 +54,7 @@ impl Manifest {
                 "track" => manifest.tracks.push(entry),
                 "car" => manifest.cars.push(entry),
                 "late" => manifest.late.push(entry),
+                "ui" => manifest.ui.push(entry),
                 _ => {}
             }
         }
@@ -57,7 +63,12 @@ impl Manifest {
 
     pub fn write(&self) -> String {
         let mut out = String::new();
-        for (kind, list) in [("track", &self.tracks), ("car", &self.cars), ("late", &self.late)] {
+        for (kind, list) in [
+            ("track", &self.tracks),
+            ("car", &self.cars),
+            ("late", &self.late),
+            ("ui", &self.ui),
+        ] {
             for (id, file) in list {
                 out.push_str(&format!("{kind} {id} {}\n", file.as_deref().unwrap_or("-")));
             }
@@ -109,6 +120,52 @@ impl Files {
         .collect()
     }
 
+    /// The packs holding the menu graphics registered as `keys` that are not loaded yet.
+    pub fn missing_ui_packs<'k>(&self, keys: impl IntoIterator<Item = &'k str>) -> Vec<String> {
+        let Files::Packs { manifest, loaded, .. } = self else {
+            return Vec::new();
+        };
+        let mut out: Vec<String> = Vec::new();
+        for key in keys {
+            if let Some(file) = Manifest::pack_of(&manifest.ui, key)
+                && !loaded.contains(file)
+                && !out.iter().any(|f| f == file)
+            {
+                out.push(file.to_owned());
+            }
+        }
+        out
+    }
+
+    /// Every menu graphic pack not loaded yet.
+    pub fn all_missing_ui_packs(&self) -> Vec<String> {
+        let Files::Packs { manifest, .. } = self else {
+            return Vec::new();
+        };
+        self.missing_ui_packs(manifest.ui.iter().map(|(key, _)| key.as_str()))
+    }
+
+    /// The pack holding a car's model, when it is not loaded yet.
+    pub fn missing_car_pack(&self, car: &str) -> Option<String> {
+        let Files::Packs { manifest, loaded, .. } = self else {
+            return None;
+        };
+        Manifest::pack_of(&manifest.cars, car)
+            .filter(|file| !loaded.contains(*file))
+            .map(str::to_owned)
+    }
+
+    /// Takes the big menu backgrounds (`uibig/...`) out of the packs' files, for the front end to keep.
+    pub fn take_large(&mut self) -> Vec<(String, Vec<u8>)> {
+        let Files::Packs { vfs, .. } = self else {
+            return Vec::new();
+        };
+        vfs.list(crate::ui::assets::LARGE_PREFIX)
+            .into_iter()
+            .filter_map(|path| Some((path.clone(), vfs.remove(&path)?)))
+            .collect()
+    }
+
     /// The late packs not loaded yet.
     pub fn late_packs(&self) -> Vec<String> {
         let Files::Packs { manifest, loaded, .. } = self else {
@@ -140,7 +197,7 @@ impl Files {
 
     /// Natively, reads the packs from their directory.
     #[cfg(not(target_arch = "wasm32"))]
-    fn read_packs(&mut self, names: &[String]) -> Result<(), String> {
+    pub fn read_packs(&mut self, names: &[String]) -> Result<(), String> {
         for name in names {
             let path = match self {
                 Files::Packs { dir, .. } => dir.join(name),
@@ -178,6 +235,9 @@ pub enum Request {
     Fetch(Vec<String>),
     /// Fetch these packs without holding anything up, then hand them to [`Front::late_packs_arrived`].
     FetchLate(Vec<String>),
+    /// Fetch these packs for the menus (backgrounds, the turntable's car), then hand them to
+    /// [`Front::menu_packs_arrived`].
+    FetchMenu(Vec<String>),
 }
 
 pub struct Front {
@@ -197,6 +257,14 @@ pub struct Front {
     loading_drawn: Option<(RaceSetup, u32, u32)>,
     /// The game's own front end (its `.UI` screens), when the game files have it; else the simple [`Menu`].
     pub ui: Option<Box<FrontEnd>>,
+    /// CAR.UI's spinning car.
+    pub turntable: Turntable,
+    /// Menu packs asked for and not in yet (browser).
+    menu_pending: BTreeSet<String>,
+    /// Whether a menu has been drawn, so the other screens' backgrounds may be fetched (browser).
+    menu_drawn: bool,
+    /// Whether they have been asked for.
+    menu_prefetched: bool,
 }
 
 impl Front {
@@ -233,8 +301,15 @@ impl Front {
         };
         let menu = Menu::new(tracks, cars, &initial);
         let autopilot = initial.autopilot;
+        let mut files = files;
+        // The front end keeps the big backgrounds it read; the packs' copies go.
+        files.take_large();
         Ok(Front {
             ui,
+            turntable: Turntable::default(),
+            menu_pending: BTreeSet::new(),
+            menu_drawn: false,
+            menu_prefetched: false,
             files,
             library,
             menu,
@@ -459,6 +534,116 @@ impl Front {
         }
     }
 
+    /// The packs the menus brought (backgrounds, the turntable's car): the screens and the turntable use them from
+    /// the next frame.
+    /// Packs that fail are not asked for again.
+    pub fn menu_packs_arrived(&mut self, packs: Result<Vec<(String, Vec<u8>)>, String>) {
+        let added = packs.and_then(|packs| {
+            packs
+                .iter()
+                .try_for_each(|(name, bytes)| self.files.add_pack(name, bytes))
+        });
+        if let Err(error) = added {
+            log::warn!("menu packs: {error}");
+        }
+        let large = self.files.take_large();
+        if let Some(ui) = &mut self.ui
+            && !large.is_empty()
+        {
+            ui.add_large(large);
+        }
+    }
+
+    /// Gets the menu packs `names`: natively read at once, in the browser asked for (once each).
+    fn get_menu_packs(&mut self, names: Vec<String>) -> Request {
+        let names: Vec<String> = names.into_iter().filter(|n| !self.menu_pending.contains(n)).collect();
+        if names.is_empty() {
+            return Request::None;
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.menu_pending.extend(names.iter().cloned());
+            Request::FetchMenu(names)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let read = self.files.read_packs(&names);
+            if let Err(error) = &read {
+                log::warn!("menu packs: {error}");
+                // Not asked for again.
+                self.menu_pending.extend(names.iter().cloned());
+            }
+            self.menu_packs_arrived(Ok(Vec::new()));
+            Request::None
+        }
+    }
+
+    /// The packs the menus need now: the backgrounds of the screen on show (and any graphic it missed), then, in the
+    /// browser once a menu has been drawn, every other screen's; and the turntable car's.
+    fn menu_needs(&mut self, renderer: &mut Renderer, elapsed: f64) -> Request {
+        let Some(ui) = &mut self.ui else { return Request::None };
+        if !matches!(self.screen, Screen::Menu | Screen::Race) {
+            return Request::None;
+        }
+        let mut keys = ui.screen_textures();
+        keys.append(&mut ui.painter.missing);
+        let mut packs = self.files.missing_ui_packs(keys.iter().map(String::as_str));
+        if cfg!(target_arch = "wasm32") && self.menu_drawn && !self.menu_prefetched {
+            self.menu_prefetched = true;
+            for pack in self.files.all_missing_ui_packs() {
+                if !packs.contains(&pack) {
+                    packs.push(pack);
+                }
+            }
+        }
+        if let Some(pack) = self.turntable_needs(renderer, elapsed)
+            && !packs.contains(&pack)
+        {
+            packs.push(pack);
+        }
+        self.get_menu_packs(packs)
+    }
+
+    /// Spins the turntable while the car page shows and loads its car, unless its pack has to come first (returned).
+    fn turntable_needs(&mut self, renderer: &mut Renderer, elapsed: f64) -> Option<String> {
+        let ui = self.ui.as_ref()?;
+        if !matches!(self.screen, Screen::Menu) {
+            return None;
+        }
+        let (car, livery) = ui.menu.turntable_car()?;
+        self.turntable.spin(elapsed.min(0.1));
+        let wanted = (car.id.clone(), livery.cloned());
+        if self.turntable.wanted.as_ref() == Some(&wanted) {
+            return None;
+        }
+        let Ok(config) = fr3_formats::databases::resolve_car_config(&self.library.tables.vehicles, &wanted.0) else {
+            self.turntable.wanted = Some(wanted);
+            return None;
+        };
+        let folder = config.shape_folder.clone();
+        if let Some(model) = self.library.car_model(&folder, wanted.1.as_deref()) {
+            self.turntable.model = Some(model);
+            self.turntable.wanted = Some(wanted);
+            return None;
+        }
+        if let Some(pack) = self.files.missing_car_pack(&wanted.0) {
+            // Asked for (or being fetched): the car loads once it is in. A pack that failed is not asked for again.
+            if self.menu_pending.contains(&pack) {
+                return None;
+            }
+            return Some(pack);
+        }
+        match self
+            .library
+            .load_car_model(self.files.vfs(), renderer, &folder, wanted.1.as_deref())
+        {
+            Ok(model) => self.turntable.model = Some(model),
+            Err(error) => log::warn!("turntable: {error}"),
+        }
+        self.turntable.wanted = Some(wanted);
+        None
+    }
+
     /// Advances the screen by `elapsed` seconds.
     pub fn update(&mut self, renderer: &mut Renderer, elapsed: f64, aspect: f64) -> Request {
         if elapsed > 0.0 {
@@ -467,8 +652,9 @@ impl Front {
         if let Request::Quit = self.update_ui(elapsed) {
             return Request::Quit;
         }
+        let menu_request = self.menu_needs(renderer, elapsed);
         match &mut self.screen {
-            Screen::Menu | Screen::Fetching(_) => Request::None,
+            Screen::Menu | Screen::Fetching(_) => menu_request,
             Screen::Loading(_, frames) if *frames == 0 => {
                 // Draw the loading screen once before the load blocks.
                 *frames += 1;
@@ -546,7 +732,7 @@ impl Front {
                     self.audio.race_frame(game);
                 }
                 self.report_results();
-                Request::None
+                menu_request
             }
         }
     }
@@ -597,12 +783,27 @@ impl Front {
         }
         if let (Screen::Menu, Some(ui)) = (&self.screen, &mut self.ui) {
             ui.paint(renderer, width, height);
+            self.menu_drawn = true;
+            let target = RenderTarget {
+                view: target,
+                width,
+                height,
+            };
+            if ui.menu.turntable_car().is_some()
+                && let Some(model) = self.turntable.model
+                && let Some((scene, car)) = self.turntable.scene(renderer, model, width, height)
+            {
+                renderer.render_inset(
+                    &target,
+                    &scene,
+                    &[car],
+                    &ui.painter.quads,
+                    Turntable::viewport(width, height),
+                );
+                return;
+            }
             renderer.render(
-                &RenderTarget {
-                    view: target,
-                    width,
-                    height,
-                },
+                &target,
                 &SceneView {
                     view: glam::Mat4::IDENTITY,
                     projection: glam::Mat4::IDENTITY,

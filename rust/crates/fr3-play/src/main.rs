@@ -59,12 +59,17 @@ fn main() {
         Some(path) => {
             let bytes = std::fs::read(path).unwrap_or_else(|e| fail(format!("{}: {e}", path.display())));
             let mut vfs = MemVfs::from_pack(&bytes).unwrap_or_else(|e| fail(format!("{}: {e}", path.display())));
-            // The front end's packs beside it (a pack set's ui.pak and ui-large.pak); without them the simple menu runs.
-            for name in [fr3_play::front::UI_PACK, fr3_play::front::UI_LARGE_PACK] {
+            // The front end's packs beside it (a pack set's ui.pak and the title's background; the other
+            // backgrounds are read when a screen shows them); without them the simple menu runs.
+            let mut loaded = std::collections::BTreeSet::new();
+            for name in [fr3_play::front::UI_PACK, fr3_play::front::UI_TITLE_PACK] {
                 let ui = path.with_file_name(name);
                 if let Ok(bytes) = std::fs::read(&ui) {
                     match MemVfs::from_pack(&bytes) {
-                        Ok(pack) => vfs.extend(pack),
+                        Ok(pack) => {
+                            vfs.extend(pack);
+                            loaded.insert(name.to_owned());
+                        }
                         Err(e) => eprintln!("{}: {e}", ui.display()),
                     }
                 }
@@ -73,7 +78,7 @@ fn main() {
                 Ok(manifest) => Files::Packs {
                     vfs,
                     manifest: Manifest::parse(&String::from_utf8_lossy(&manifest)),
-                    loaded: Default::default(),
+                    loaded,
                     dir: path.parent().map(PathBuf::from).unwrap_or_default(),
                 },
                 Err(_) => Files::Whole(Box::new(vfs)),
@@ -151,6 +156,7 @@ fn main() {
                 audio_script: flag("--audio-script").map(PathBuf::from),
                 menu_frames: flag("--menu-frames").and_then(|v| v.parse().ok()).unwrap_or(10),
                 after_keys: flag("--after-keys"),
+                turntable_angle: flag("--turntable-angle").and_then(|v| v.parse().ok()),
             };
             match fr3_play::capture::run(files, setup, &options, &out) {
                 Ok(report) => println!("{report}"),

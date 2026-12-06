@@ -363,6 +363,8 @@ enum Key {
 enum Action {
     Act(Act),
     Adjust(Key),
+    /// Step a value by this much (the turntable's halves step the car back and on).
+    Step(Key, i64),
     CarGroup(String),
     TrackGroup(String),
     /// CMODE.UI: pick the mode, then continue.
@@ -629,6 +631,15 @@ impl MenuController {
         std::mem::take(&mut self.commands)
     }
 
+    /// The car and livery CAR.UI's turntable shows (`previewCar`): on the car page, not the group page.
+    pub fn turntable_car(&self) -> Option<(&MenuCar, Option<&String>)> {
+        if self.state != State::CarSelect || self.car_page != Page::Item {
+            return None;
+        }
+        let car = self.car()?;
+        Some((car, car.liveries.get(self.livery_index)))
+    }
+
     pub fn car(&self) -> Option<&MenuCar> {
         self.cars.get(self.car_index)
     }
@@ -774,6 +785,13 @@ impl MenuController {
                 }
                 changed
             }
+            Action::Step(key, step) => {
+                let changed = self.apply_adjust(assets, key, step);
+                if changed {
+                    self.sound(MenuSound::Navigate);
+                }
+                changed
+            }
             Action::CarGroup(group) => self.select_car_group(assets, Some(group), true),
             Action::TrackGroup(group) => self.select_track_group(assets, Some(group), true),
             Action::Mode(mode) => {
@@ -792,10 +810,15 @@ impl MenuController {
         }
     }
 
-    fn pointer_action(&self, _assets: &UiAssets, x: f64, _y: f64) -> Option<Action> {
-        // CAR/TRACK item pages step with a click on either half of the page (TRACK_CYCLE_RECT / the turntable).
+    fn pointer_action(&self, _assets: &UiAssets, x: f64, y: f64) -> Option<Action> {
+        // The car page steps the car back or on with a click on the turntable's left or right half; the track page
+        // steps with a click on its right half (TRACK_CYCLE_RECT).
         match self.state {
-            State::CarSelect if self.car_page == Page::Item => (x >= 0.5).then_some(Action::Adjust(Key::Car)),
+            State::CarSelect if self.car_page == Page::Item => {
+                let [rx, ry, rw, rh] = crate::turntable::RECT;
+                let inside = x >= rx && x <= rx + rw && y >= ry && y <= ry + rh;
+                inside.then(|| Action::Step(Key::Car, if x < rx + rw / 2.0 { -1 } else { 1 }))
+            }
             State::TrackSelect if self.track_page == Page::Item => (x >= 0.5).then_some(Action::Adjust(Key::Track)),
             _ => None,
         }

@@ -55,7 +55,7 @@
       return new Response(body, { status: response.status, headers: response.headers });
     });
     take(params.get("pack") ?? "base.pak");
-    if (!params.has("pack")) { take("ui.pak"); if (!race) take("ui-large.pak"); }
+    if (!params.has("pack")) { take("ui.pak"); if (!race) take("ui-title.pak"); }
     return wasm;
   })();
 </script>

@@ -44,6 +44,8 @@ pub struct CaptureOptions {
     /// Keys pressed once the race's seconds have run (the results, RETRY, EXIT...), each followed by `menu_frames`
     /// frames and a screenshot.
     pub after_keys: Option<String>,
+    /// Hold CAR.UI's turntable at this angle (radians) in the screenshots, to compare them with another build's.
+    pub turntable_angle: Option<f64>,
 }
 
 fn key_code(name: &str) -> Option<KeyCode> {
@@ -194,6 +196,9 @@ pub fn run(files: Files, setup: RaceSetup, options: &CaptureOptions, out: &Path)
         for _ in 0..options.menu_frames {
             front.update(&mut renderer, dt, aspect);
             audio_frame(&front, &mut wav);
+        }
+        if let Some(angle) = options.turntable_angle {
+            front.turntable.angle = angle;
         }
         front.render(&mut renderer, &view, options.width, options.height);
         saved.push(save(

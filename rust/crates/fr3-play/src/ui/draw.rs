@@ -33,6 +33,8 @@ pub struct UiPainter {
     width: f64,
     height: f64,
     clip: Option<UiRect>,
+    /// Graphics painted that are not in the files yet (a big background whose pack has not come), until taken.
+    pub missing: Vec<String>,
 }
 
 impl UiPainter {
@@ -66,13 +68,24 @@ impl UiPainter {
         }
     }
 
+    /// Forgets the graphics that were missing, so that they are looked up again (their pack has come).
+    pub fn forget_missing(&mut self) {
+        self.graphics.retain(|_, g| g.is_some());
+    }
+
     fn graphic(&mut self, renderer: &mut Renderer, assets: &UiAssets, key: &str) -> Option<&Graphic> {
+        if self.graphics.get(key).is_some_and(Option::is_none) && !self.missing.iter().any(|m| m == key) {
+            self.missing.push(key.to_owned());
+        }
         if !self.graphics.contains_key(key) {
             let graphic = assets.decode(key).map(|d| Graphic {
                 image: renderer.upload_overlay_image(d.stored_width, d.stored_height, &d.rgba, false),
                 stored: (d.stored_width, d.stored_height),
                 logical: (d.logical_width, d.logical_height),
             });
+            if graphic.is_none() && !self.missing.iter().any(|m| m == key) {
+                self.missing.push(key.to_owned());
+            }
             self.graphics.insert(key.to_owned(), graphic);
         }
         self.graphics.get(key).and_then(Option::as_ref)

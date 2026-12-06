@@ -1462,6 +1462,36 @@ impl Renderer {
         cars: &[CarInstance],
         overlay: &[OverlayQuad],
     ) {
+        self.render_frame(target, scene, track, cars, overlay, None);
+    }
+
+    /// Draws the overlay over the whole of `target`, then `cars` over it in `viewport` (`[x, y, width, height]` in
+    /// pixels from the top left) with no sky, so the overlay shows around them (`renderCarTurntable`: the CAR.UI
+    /// turntable over its menu screen), and submits it.
+    pub fn render_inset(
+        &mut self,
+        target: &RenderTarget<'_>,
+        scene: &SceneView,
+        cars: &[CarInstance],
+        overlay: &[OverlayQuad],
+        viewport: [u32; 4],
+    ) {
+        let [x, y, w, h] = viewport;
+        let x = x.min(target.width);
+        let y = y.min(target.height);
+        let clipped = [x, y, w.min(target.width - x), h.min(target.height - y)];
+        self.render_frame(target, scene, None, cars, overlay, Some(clipped));
+    }
+
+    fn render_frame(
+        &mut self,
+        target: &RenderTarget<'_>,
+        scene: &SceneView,
+        track: Option<ModelHandle>,
+        cars: &[CarInstance],
+        overlay: &[OverlayQuad],
+        inset: Option<[u32; 4]>,
+    ) {
         let RenderTarget {
             view: target,
             width,
@@ -1648,29 +1678,13 @@ impl Renderer {
             pass.set_bind_group(0, &self.frame_group, &[]);
             pass.set_bind_group(1, &self.draw_group, &[0]);
             pass.set_bind_group(2, &self.white_group, &[]);
-            pass.set_pipeline(&self.sky);
-            pass.draw(0..3, 0..1);
-
-            let mut binder = Binder::default();
-            let mut counts = (0usize, 0u64);
-            for item in opaque.iter().chain(&shadow) {
-                binder.draw(&mut pass, models, &self.pipelines, &self.draw_group, item, &mut counts);
-            }
-            if !contacts.is_empty() {
-                pass.set_pipeline(&self.contact);
-                binder.pipeline = None;
-                for slot in &contacts {
-                    pass.set_bind_group(1, &self.draw_group, &[(u64::from(*slot) * DRAW_STRIDE) as u32]);
-                    pass.draw(0..4, 0..1);
+            let draw_overlay = |pass: &mut wgpu::RenderPass<'_>| {
+                let Some((buffer, _)) = &self.overlay_buffer else {
+                    return;
+                };
+                if overlay_vertices.is_empty() {
+                    return;
                 }
-            }
-            for item in &alpha {
-                binder.draw(&mut pass, models, &self.pipelines, &self.draw_group, item, &mut counts);
-            }
-            (draws, triangles) = counts;
-            if let Some((buffer, _)) = &self.overlay_buffer
-                && !overlay_vertices.is_empty()
-            {
                 pass.set_pipeline(&self.overlay);
                 pass.set_bind_group(1, &self.draw_group, &[0]);
                 pass.set_vertex_buffer(0, buffer.slice(..));
@@ -1691,6 +1705,45 @@ impl Renderer {
                     pass.draw(start * 6..end * 6, 0..1);
                     start = end;
                 }
+            };
+            match inset {
+                None => {
+                    pass.set_pipeline(&self.sky);
+                    pass.draw(0..3, 0..1);
+                }
+                Some([x, y, w, h]) => {
+                    // The overlay first (it writes no depth), then the scene in its viewport over it.
+                    draw_overlay(&mut pass);
+                    pass.set_bind_group(2, &self.white_group, &[]);
+                    pass.set_viewport(x as f32, y as f32, w as f32, h as f32, 0.0, 1.0);
+                    pass.set_scissor_rect(x, y, w, h);
+                }
+            }
+
+            let mut binder = Binder::default();
+            let mut counts = (0usize, 0u64);
+            for item in opaque.iter().chain(&shadow) {
+                binder.draw(&mut pass, models, &self.pipelines, &self.draw_group, item, &mut counts);
+            }
+            if !contacts.is_empty() {
+                pass.set_pipeline(&self.contact);
+                binder.pipeline = None;
+                for slot in &contacts {
+                    pass.set_bind_group(1, &self.draw_group, &[(u64::from(*slot) * DRAW_STRIDE) as u32]);
+                    pass.draw(0..4, 0..1);
+                }
+            }
+            for item in &alpha {
+                binder.draw(&mut pass, models, &self.pipelines, &self.draw_group, item, &mut counts);
+            }
+            (draws, triangles) = counts;
+            if inset.is_none() {
+                draw_overlay(&mut pass);
+            } else {
+                // Leave the whole target set: wgpu's GL backend presents a WebGL canvas with a blit that the last
+                // scissor rect still cuts.
+                pass.set_viewport(0.0, 0.0, width as f32, height as f32, 0.0, 1.0);
+                pass.set_scissor_rect(0, 0, width, height);
             }
         }
         self.queue.submit([encoder.finish()]);

@@ -8,7 +8,7 @@ use fr3_render::Renderer;
 use fr3_render::wgpu;
 use web_time::Instant;
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, WindowEvent};
+use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 use winit::keyboard::PhysicalKey;
 use winit::window::{Window, WindowId};
@@ -39,6 +39,11 @@ pub async fn request_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wg
         .map_err(|e| format!("no GPU device: {e}"))
 }
 
+/// A position in physical pixels as a share of the surface (0 to 1 across and down).
+fn normalized(config: &wgpu::SurfaceConfiguration, x: f64, y: f64) -> (f64, f64) {
+    (x / f64::from(config.width.max(1)), y / f64::from(config.height.max(1)))
+}
+
 /// What a running window holds.
 pub struct Running {
     pub window: Arc<Window>,
@@ -58,6 +63,8 @@ pub enum UserEvent {
     Packs(FetchedPacks),
     /// Late packs, fetched while a race runs (browser).
     LatePacks(FetchedPacks),
+    /// Packs the menus asked for (browser).
+    MenuPacks(FetchedPacks),
 }
 
 /// Fetched packs by name, or the first error.
@@ -93,6 +100,8 @@ pub struct App {
     last: Option<Instant>,
     started: Option<Instant>,
     frames: u64,
+    /// Where the pointer is, in normalized window coordinates (for clicks).
+    cursor: Option<(f64, f64)>,
     #[cfg(target_arch = "wasm32")]
     pub canvas: Option<web_sys::HtmlCanvasElement>,
 }
@@ -171,6 +180,7 @@ impl App {
             last: None,
             started: None,
             frames: 0,
+            cursor: None,
             #[cfg(target_arch = "wasm32")]
             canvas: None,
         }
@@ -186,6 +196,7 @@ impl App {
             }
             Request::Fetch(names) => self.fetch(names, UserEvent::Packs),
             Request::FetchLate(names) => self.fetch(names, UserEvent::LatePacks),
+            Request::FetchMenu(names) => self.fetch(names, UserEvent::MenuPacks),
         }
         let _ = event_loop;
     }
@@ -335,6 +346,11 @@ impl ApplicationHandler<UserEvent> for App {
                     running.front.late_packs_arrived(packs);
                 }
             }
+            UserEvent::MenuPacks(packs) => {
+                if let Some(running) = self.running.as_mut() {
+                    running.front.menu_packs_arrived(packs);
+                }
+            }
         }
     }
 
@@ -360,6 +376,23 @@ impl ApplicationHandler<UserEvent> for App {
                 if let (Some(running), PhysicalKey::Code(code)) = (self.running.as_mut(), event.physical_key) {
                     let request = running.front.key(code, event.state == ElementState::Pressed);
                     self.handle(event_loop, request);
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                if let Some(running) = self.running.as_mut() {
+                    let (x, y) = normalized(&running.config, position.x, position.y);
+                    self.cursor = Some((x, y));
+                    running.front.pointer(x, y);
+                }
+            }
+            WindowEvent::CursorLeft { .. } => self.cursor = None,
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } => {
+                if let (Some(running), Some((x, y))) = (self.running.as_mut(), self.cursor) {
+                    running.front.click(x, y);
                 }
             }
             WindowEvent::RedrawRequested => self.frame(event_loop),

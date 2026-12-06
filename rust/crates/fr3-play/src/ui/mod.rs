@@ -311,6 +311,24 @@ impl FrontEnd {
         }
     }
 
+    /// The graphics the screen on show can paint (hidden ones included), by registered key.
+    pub fn screen_textures(&self) -> Vec<String> {
+        self.menu.scene.as_ref().map_or_else(Vec::new, |scene| {
+            scene
+                .screen
+                .all_texture_refs()
+                .into_iter()
+                .map(|t| t.registered_key)
+                .collect()
+        })
+    }
+
+    /// Big backgrounds that came in a pack after the screens loaded: screens that missed them paint them now.
+    pub fn add_large(&mut self, files: Vec<(String, Vec<u8>)>) {
+        self.assets.add_large(files);
+        self.painter.forget_missing();
+    }
+
     /// Whether the screen on show is drawn over the race.
     pub fn over_race(&self) -> bool {
         self.menu.state.over_race() || self.menu.in_game_options()
