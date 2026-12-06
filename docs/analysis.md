@@ -1508,14 +1508,17 @@ these differences:
   integer and a number, as the handler's loop reads them. It must fit the byte
   the handler stores. A tag, `:END` or the end of the file before the last row
   is refused, and so is a row past the count. The rows are kept as written,
-  with their lines; nothing interprets them.
+  with their lines; what the handler writes for them is in
+  [the next section](#new-finding-setup-gearing-and-natural-length-writes).
 - Any other line that starts with no tag is refused, unless it starts with `/`
   and none of its words is a registry tag name. Such a line is kept in the
   record's `untagged`, not interpreted. The demo has one: line 1592,
   `/ F150 1998`, in `F100_1965`.
 
 `text_database.py` writes `setups.json` beside the other six outputs, with the
-declarations in file order, their lines and the source SHA-256, and an
+declarations in file order, their lines and the source SHA-256, a
+`handler_values` map
+([next section](#new-finding-setup-gearing-and-natural-length-writes)) and an
 `effective_fields` map (below). The other outputs are byte-identical to before.
 
 [The setup loader](../analysis/selected/load_setup_database.asm) at `0x00524130`
@@ -1574,16 +1577,14 @@ and a compare with the ID above them. Each mapped handler calls the float reader
 | `WHEEL_TOE_IN` | `0x169` | `0x005242e8` | first | `0x005242f5` | `0x005242fc` | `+0x10c` |
 | | | | second | `0x00524302` | `0x00524307` | `+0x110` |
 
-Four more tags reach handlers whose values this slice does not map. They are
-listed in `SETUP_DISPATCH_ONLY` with their compare, their reader calls and every
-record write, so that no write goes unaccounted for:
+Four more tags reach handlers that do more than one read and one `fstp` per
+value. Two of them, `GEARING_ARRAY` (`0x8e`, compare `0x00524378`) and
+`SUSPENSION_NATURAL_LENGTH` (`0x10b`, compare `0x00524253`), are mapped value
+by value in `SETUP_MAPPED_HANDLERS`
+([next section](#new-finding-setup-gearing-and-natural-length-writes)). The
+other two are listed in `SETUP_DISPATCH_ONLY` with their compare, their reader
+calls and every record write, so that no write goes unaccounted for:
 
-- `GEARING_ARRAY` (`0x8e`, compare `0x00524378`) reads the count with the
-  integer reader (`0x005243ab`) and stores its low byte at `+0x14`
-  (`0x005243b2`). Its loop then reads an integer and a float per row and stores
-  the float at `EDI + ECX*4 + 0x1c`, with `ECX` the integer plus one
-  (`0x005243bf`–`0x005243ce`). The header names `+0x1c`–`+0x43` as ten
-  unlabelled slots; which slot a row uses is not checked here.
 - `MASS` (`0xa8`, compare `0x00524407`) reads one word through the enum reader
   with the 8-entry table at `0x00593138`, the table the body loader's `MASS`
   uses, and four floats. It writes `+0x114`, `+0x118`, `+0x11c`, `+0x120`,
@@ -1591,9 +1592,6 @@ record write, so that no write goes unaccounted for:
 - `AEROFOIL_ANGLES` (`0x4`, compare `0x00524550`) stores its two floats at
   `+0x58` and `+0x5c`, then calls `0x005142d0` with the body found at
   `CAR_TYPE` and goes on with x87 arithmetic that is not mapped here.
-- `SUSPENSION_NATURAL_LENGTH` (`0x10b`, compare `0x00524253`) stores its first
-  float at `+0xa0`, then derives `+0xa4`, `+0xac` and `+0xb0` from both values
-  with `fld1` and `fdivrp`.
 
 Every other registry ID reaches the default branch at `0x005241be`, which
 pushes the tag ID (`0x005241cf`) and the message
@@ -1623,21 +1621,23 @@ the loader the way `effective_brake_fields()` does: for each of the three
 inheriting setups, each `SETUP_FIELD_STORES` field is declared, inherited along
 a named path, or zero-filled, with its source line. `MACH1_SIXTY` and
 `THUNDERBIRD_MOVIE` inherit all 16, and `MUSTANG_68B` declares
-`SUSPENSION_MIN_EXTENSION` and `WHEEL_SPACING` after its `:INHERIT_TYPE`. A
-dispatch-only declaration in an inheriting setup, `MASS` in `MACH1_SIXTY` and
-`MUSTANG_68B`, is listed under `unresolved` with no value, because its element
-layout is not mapped yet.
+`SUSPENSION_MIN_EXTENSION` and `WHEEL_SPACING` after its `:INHERIT_TYPE`. The
+bytes the two mapped handlers write are resolved too (`handler_fields`, next
+section). A dispatch-only declaration in an inheriting setup, `MASS` in
+`MACH1_SIXTY` and `MUSTANG_68B`, is listed under `unresolved` with no value,
+because its element layout is not mapped yet.
 
-`SETUP_FIELD_STORES`, `SETUP_DISPATCH_ONLY`, `SETUP_RECORD`, `SETUP_DISPATCH`
-and `SETUP_COPY` record all of this, and
+`SETUP_FIELD_STORES`, `SETUP_MAPPED_HANDLERS`, `SETUP_DISPATCH_ONLY`,
+`SETUP_RECORD`, `SETUP_DISPATCH` and `SETUP_COPY` record all of this, and
 [`field-evidence.json`](../analysis/selected/field-evidence.json) byte-checks
-every cited site (438 instruction sites and the two strings; 2,052 sites in
+every cited site (448 instruction sites and the two strings; 2,062 sites in
 all) against `fr3.exe`. `verify_text_databases()` checks on the real demo:
 
-- 55 records, the three inheritances above, 52 `GEARING_ARRAY` blocks, 54
-  `MASS` lines (all `BALLAST`), the one untagged line, a tag set of exactly the
-  16 mapped tags, the four dispatch-only tags and `INHERIT_TYPE`, and no
-  mapped field declared before `:INHERIT_TYPE`.
+- 55 records, the three inheritances above, 52 `GEARING_ARRAY` blocks, 52
+  `SUSPENSION_NATURAL_LENGTH` lines, 54 `MASS` lines (all `BALLAST`), the one
+  untagged line, a tag set of exactly the 16 mapped tags, the two
+  mapped-handler tags, the two dispatch-only tags and `INHERIT_TYPE`, and no
+  mapped field or handler declared before `:INHERIT_TYPE`.
 - `setup_evidence_problems()`: each compare immediate equals the tag's ID in
   `analysis/tags.json`, each selecting `jg` names its tag and jumps to its
   handler, and the three compare-less tags sit between their two compares. Each
@@ -1670,6 +1670,128 @@ physics or front and rear meaning is claimed for any setup value, and no
 `GEARING_ARRAY` row is interpreted. The car loader's resolution of
 `CAR_SETUP_TYPE` and the dispatch-only element layouts are not part of this
 slice, and no page shows `setups.json` yet.
+
+## New finding: setup gearing and natural-length writes
+
+`SETUP_MAPPED_HANDLERS` maps what the `GEARING_ARRAY` and
+`SUSPENSION_NATURAL_LENGTH` handlers of
+[the setup loader](../analysis/selected/load_setup_database.asm) leave in the
+record. Each handler is mapped as `steps`, its whole instruction chain from its
+first instruction to its jump back to the tag loop. `setup_handler_problems()`
+requires each step to be the instruction after the one before in the
+committed disassembly, so nothing else runs between them, and
+`setup_evidence_problems()` requires each step's bytes in
+[`field-evidence.json`](../analysis/selected/field-evidence.json), with each
+step starting where the one before ends. Both readers save and restore `ECX`
+and `EDX` (the integer reader `EDX` at `0x0042e612`, the float reader `ECX` and
+`EDX` at `0x0042e684`/`0x0042e685`, each restored before all three returns),
+so the values the handlers keep in those registers survive the calls.
+
+`GEARING_ARRAY` (handler `0x005243a9`):
+
+| Step | Site | Instruction |
+|---|---|---|
+| count read | `0x005243a9`, `0x005243ab` | `mov eax, esi`; `call 0x42e610` (integer reader) |
+| count kept | `0x005243b0` | `mov edx, eax` |
+| count byte | `0x005243b2` | `mov byte ptr [edi + 0x14], dl` |
+| zero test | `0x005243b5`, `0x005243b7` | `test eax, eax`; `je 0x52418e` (next tag) |
+| row index | `0x005243bd`, `0x005243bf` | `mov eax, esi`; `call 0x42e610` |
+| slot | `0x005243c4` | `lea ecx, [eax + 1]` (`8d 48 01`) |
+| row number | `0x005243c7`, `0x005243c9` | `mov eax, esi`; `call 0x42e680` (float reader) |
+| store | `0x005243ce` | `fstp dword ptr [edi + ecx*4 + 0x1c]` (`d9 5c 8f 1c`) |
+| loop | `0x005243d2`, `0x005243d3` | `dec edx`; `jmp 0x5243b7` |
+
+So `+0x14` holds the count's low byte, and a row whose first value is `i`
+stores the float32 of its number at `+0x1c + 4 * (i + 1)`. The `je` at
+`0x005243b7` tests the flags `test eax, eax` set on the first pass and
+`dec edx` sets after each row, so the loop runs exactly count times. The header
+names the byte `gearing_array_count_low_byte` and the ten dwords the copy's
+first `0x28`-byte block moves `gearing_array_slot_index_m1` (`+0x1c`, index
+-1), `gearing_array_slot_index_0` (`+0x20`) and so on to
+`gearing_array_slot_index_8` (`+0x40`): positions named for the row index that
+selects them, nothing more. On the demo, the 52 blocks have 6 (5 blocks), 7
+(42) or 8 (5) rows, so no count is over 255. Every block's indices run from -1
+up: -1 to 4, 5 or 6, so each row lands in `+0x1c`..`+0x38` and none outside
+the ten copied slots, and no block repeats an index. `+0x3c` and `+0x40` are
+never written by any demo setup.
+
+`SUSPENSION_NATURAL_LENGTH` (handler `0x0052425e`) reads two floats, here
+`first` and `second`. The float reader returns each as a float32: it stores
+the ASCII reader's value with `fstp dword` and reloads it (`0x0042e6a2`,
+`0x0042e6a5`). The x87 sequence, with the stack after each step:
+
+| Site | Bytes | Instruction | ST0, ST1, ST2 after it |
+|---|---|---|---|
+| `0x00524260` | `e8…` | `call 0x42e680` | first |
+| `0x00524267` | `d9 9f a0 00 00 00` | `fstp dword ptr [edi + 0xa0]` | (empty); `+0xa0` = first |
+| `0x0052426d` | `e8…` | `call 0x42e680` | second |
+| `0x00524272` | `d9 87 a0 00 00 00` | `fld dword ptr [edi + 0xa0]` | first, second |
+| `0x00524278` | `d9 e8` | `fld1` | 1, first, second |
+| `0x0052427a` | `de f1` | `fdivrp st(1)` | 1 / first, second |
+| `0x0052427c` | `d9 c9` | `fxch st(1)` | second, 1 / first |
+| `0x0052427e` | `d9 97 a4 00 00 00` | `fst dword ptr [edi + 0xa4]` | unchanged; `+0xa4` = second |
+| `0x00524284` | `d9 e8` | `fld1` | 1, second, 1 / first |
+| `0x00524286` | `de f1` | `fdivrp st(1)` | 1 / second, 1 / first |
+| `0x00524288` | `d9 c9` | `fxch st(1)` | 1 / first, 1 / second |
+| `0x0052428a` | `d9 9f ac 00 00 00` | `fstp dword ptr [edi + 0xac]` | 1 / second; `+0xac` = f32(1 / first) |
+| `0x00524290` | `d9 9f b0 00 00 00` | `fstp dword ptr [edi + 0xb0]` | (empty); `+0xb0` = f32(1 / second) |
+
+The divide's operand order comes from its bytes, not from a disassembler's
+rendering. In the Intel SDM's opcode table for FDIVR/FDIVRP, `DE F0+i` is
+`FDIVRP ST(i), ST(0)`: divide ST(0) by ST(i), store the result in ST(i) and
+pop. `DE F8+i` is `FDIVP ST(i), ST(0)`, which divides ST(i) by ST(0). So
+`de f1` leaves ST(1) = ST(0) / ST(1) = 1 / first. (GNU `objdump` in AT&T syntax
+famously names these two encodings the other way round.)
+`run_setup_x87()` decodes each step from its bytes with that table
+(`decode_setup_x87()`), requires its text to be what capstone writes for the
+decoded instruction, and executes it. Run on names, it must store exactly
+`first`, `second`, `f32(1 / first)` and `f32(1 / second)`
+(`setup_handler_problems()` checks this against the committed disassembly).
+Run in exact rational arithmetic (`X87Arithmetic`), it gives the stored bits
+at each x87 precision control (24, 53 and 64 bits). The precision control at
+load time is not established, so a value counts as established only when all
+three give the same bits and no exception besides precision is raised. A zero
+value, for example, raises zero divide and leaves its reciprocal unestablished.
+All 52 demo declarations are established. A test checks a worked example by
+hand: `0.8, 3` stores `0x3f4ccccd`, `0x40400000`, `0x3fa00000` (1.25) and
+`0x3eaaaaab`. The header names the four dwords `suspension_natural_length_first`,
+`_second`, `_reciprocal_first` and `_reciprocal_second`.
+
+`setups.json` gains `handler_values`, one entry for each setup that declares
+either tag. Each entry gives what that declaration's handler writes:
+
+- `GEARING_ARRAY`: the count, `count_low_byte` (offset, value, and whether the
+  count `fits` the byte), each row with its line, index, slot, offset,
+  `in_slots`, float32 value and bits (and `overwritten_by` for a row a later
+  row with the same index replaces), `outside_slots`, `written_slots` and
+  `zero_slots`, the slots the record ends up with zero-filled.
+- `SUSPENSION_NATURAL_LENGTH`: both reads as written with their float32 bits,
+  `established`, and the four stores with their field, the expression each
+  computes, and its float32 value and bits. An unestablished declaration has
+  `by_precision` and `raised` instead.
+
+`effective_setup_fields()` gives each inheriting setup `handler_fields`: for
+each of the two tags, every byte or dword its handler writes (`+0x14`, the ten
+slots, the four dwords), each declared, inherited along a named path, or
+zero-filled, with its source line, value and bits. `setup_handler_state()`
+replays the records in file order. The copy writes all of these bytes, so a
+handler declaration before `:INHERIT_TYPE` is overwritten (listed under
+`overwritten`), while one after it writes only its own slots and keeps the
+parent's others. `setup_handler_fields_by_recursion()` derives the same fields
+parent first, and the two must agree. In the demo, `MACH1_SIXTY`,
+`MUSTANG_68B` and `THUNDERBIRD_MOVIE` declare neither tag, so all of their
+handler bytes are inherited from their parents or zero-filled.
+
+`verify_text_databases()` also checks on the real demo: the row counts and
+indices above, no row outside the slots, no count over 255, 52
+`SUSPENSION_NATURAL_LENGTH` declarations all established, and the two
+derivations of `handler_fields` agreeing.
+
+No `GEARING_ARRAY` row is read as a gear or a ratio, and no unit, physics or
+front and rear meaning is claimed for either the gearing slots or the
+natural-length values and reciprocals. `MASS` (its enum table at `0x00593138`)
+and `AEROFOIL_ANGLES` (its call to `0x005142d0` and what follows) stay
+dispatch-only and `unresolved`. They come next, with the setup-to-body match.
 
 ## New finding: tyre payload and tables
 
@@ -2362,7 +2484,7 @@ listed under `fr3_copy_engine_record` and `fr3_copy_gearbox_record`. Any site in
 before every routine entry in its file, is listed apart: today the 44 data
 sites (`"kind": "data"`: the character table bytes, strings, the registry entry,
 a jump table, the `MASS` and `AEROFOIL` word tables and the `AEROFOIL` float
-constant). Each of the 2,052 sites is shown exactly once. The page says that every label is
+constant). Each of the 2,062 sites is shown exactly once. The page says that every label is
 analyst-assigned, not an original symbol, and that the pseudocode is Ghidra
 output with unresolved callees and inferred types. The script exits non-zero
 without writing the page when an input is missing or malformed, the routines or
@@ -2701,7 +2823,7 @@ holds game data and stays out of Git.
 [Verification results](../analysis/verification.json) cover the exact executable,
 all game files, all tags, all identified compressed resources, every PCG index,
 the selected instruction sites, table dimensions, export counts and C layout
-assertions. All 2,052 sites (2,008 instructions, 44 data) were byte-checked against the pinned
+assertions. All 2,062 sites (2,018 instructions, 44 data) were byte-checked against the pinned
 `fr3.exe` at `field_instruction_sites_verified_utc`, with the comparison
 `verify_findings.py` makes; the other results date from `verified_utc`. Nine parser tests additionally reject malformed synthetic
 resources, and eight helper tests cover virtual-address bounds and file identity checks.
