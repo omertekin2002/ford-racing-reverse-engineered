@@ -493,7 +493,8 @@ registry ID reaches the default branch.
 ## New finding: car references
 
 The demo's `DATA/ASCII/CARS/CARDATA.DAT` holds 55 `:CAR_TYPE` records. Each
-names an engine, a gearbox, a front and back tyre, a brake and a body.
+names an engine, a gearbox, a front and back tyre, a brake, a body and a car
+setup.
 `parse_cars()` in
 [the parser](../scripts/text_database.py) reads it with the same rules as the
 other databases, with these differences:
@@ -510,7 +511,7 @@ other databases, with these differences:
 the source SHA-256. Its `references` give, for each car and reference tag, the
 name as written and its line, the record it resolves to and the line that
 declares it, the lookup and record offset below, and the basis. The engine,
-gearbox, tyre, brake and body outputs are unchanged.
+gearbox, tyre, brake, body and setup outputs are unchanged.
 
 [The car loader](../analysis/selected/load_car_database.asm) at `0x00520a60`
 opens `"cars\cardata"` (`0x00520a9c`, data at `0x00581884`). It creates its
@@ -540,36 +541,43 @@ The tag ID each path admits is derived from those bytes, not taken from a lead:
 | `CAR_BACK_TYRE_TYPE` | `0x3b` | `cmp 0x3b` (`0x0052102e`), `jge` taken (`0x00521031`), `jg` not taken (`0x00521093`) | `0x00521095`–`0x0052109f` | `0x005240e0` (`0x005210a7`) | `+0x1b8` | `0x005210ac` |
 | `CAR_BRAKE_TYPE` | `0x3e` | `cmp 0x3e` (`0x00520ad7`), `jge` taken (`0x00520ada`), `jg` not taken (`0x00520e46`) | `0x00520e48`–`0x00520e52` | `0x00520a20` (`0x00520e5a`) | `+0x198` | `0x00520e5f` |
 | `CAR_BODY_TYPE` | `0x3d` | the same `cmp 0x3b` and `jge` as `CAR_BACK_TYRE_TYPE`, its `jg` taken (`0x00521093`: above `0x3b`), then `cmp 0x3d` (`0x005210e2`) and its `jne` not taken (`0x005210e5`) | `0x005210eb`–`0x005210f5` | `0x005202b0` (`0x005210fd`) | `+0x194` | `0x00521102` |
+| `CAR_SETUP_TYPE` | `0x4b` | `cmp 0x48` (`0x00520ad2`), `jge` taken (`0x00520ad5`), `jg` taken (`0x00520b13`: above `0x48`), `cmp 0x9a` (`0x00520b25`) and its `jge` not taken (`0x00520b2a`), `cmp 0x4c` (`0x00520b2c`) and its `jge` not taken (`0x00520b2f`), `cmp 0x4a` (`0x00520b35`), its `jl` not taken (`0x00520b38`) and its `jg` taken (`0x00520b3a`): above `0x4a` and below `0x4c` | `0x005211a8`–`0x005211b2` | `0x00524ae0` (`0x005211ba`) | `+0x19c` | `0x005211bf` |
 
 `CAR_FRONT_TYRE_TYPE` has no compare of its own: its handler is the
 fall-through of the `jge` after `cmp eax, 0x44`, reached only from above
-`0x42`. The second call of `0x005240e0` belongs to `CAR_BACK_TYRE_TYPE` and
-stores `+0x1b8`, the record's last dword.
+`0x42`. `CAR_SETUP_TYPE` has none either: its handler is the target of the
+`jg` after `cmp eax, 0x4a`, reached only from below `0x4c`. The second call of
+`0x005240e0` belongs to `CAR_BACK_TYRE_TYPE` and stores `+0x1b8`, the record's
+last dword.
 
-For `CAR_BRAKE_TYPE` and `CAR_BODY_TYPE` the map also records what the
-handler does with what its lookup returned (`missing` in
+For `CAR_BRAKE_TYPE`, `CAR_BODY_TYPE` and `CAR_SETUP_TYPE` the map also records
+what the handler does with what its lookup returned (`missing` in
 `CAR_REFERENCE_STORES`). After the store each runs `test eax, eax` and a `jne`
 back to the head of the tag loop at `0x00520ac4` (brake `0x00520e65` and
-`0x00520e67`, body `0x00521108` and `0x0052110a`). When the lookup returned 0
-it falls through to:
+`0x00520e67`, body `0x00521108` and `0x0052110a`, setup `0x005211c5` and
+`0x005211c7`). When the lookup returned 0 it falls through to:
 
 - `mov edx, <n>`, `mov eax, 0x00581894` and `xor ebx, ebx`, then
   `call 0x0040a580` (brake `0x00520e6d`–`0x00520e79` with `0x127`, body
-  `0x00521110`–`0x0052111c` with `0x136`). The data at `0x00581894` is the
-  string `"\fr3_demo\source\database\db_car.c"`.
+  `0x00521110`–`0x0052111c` with `0x136`, setup `0x005211cd`–`0x005211d9` with
+  `0x118`). The data at `0x00581894` is the string
+  `"\fr3_demo\source\database\db_car.c"`.
 - `lea eax, [ebp - 0x64]` (the buffer the name was read into) and `push eax`,
   then `mov edx, <string>` and `push edx`, then `call 0x0040a640` (brake
-  `0x00520e7e`–`0x00520e88`, body `0x00521121`–`0x0052112b`). The brake's
-  string at `0x00581954` is `"Can't find %s brake data"`; the body's at
-  `0x00581970` is `"Can't find %s body data"`.
+  `0x00520e7e`–`0x00520e88`, body `0x00521121`–`0x0052112b`, setup
+  `0x005211de`–`0x005211e8`). The brake's string at `0x00581954` is
+  `"Can't find %s brake data"`, the body's at `0x00581970` is
+  `"Can't find %s body data"` and the setup's at `0x00581934` is
+  `"Can't find %s car_setup data"`.
 - `add esp, 8` and a `jmp` back to `0x00520ac4` (brake `0x00520e8d` and
-  `0x00520e90`, body `0x00521130` and `0x00521133`).
+  `0x00520e90`, body `0x00521130` and `0x00521133`, setup `0x005211ed` and
+  `0x005211f0`).
 
 `missing_record_problems()` checks that each of these sites is byte-checked,
 follows the one before it and has a claim naming the tag, and that both strings
 are byte-checked data read from `fr3.exe`. Nothing more is claimed for this
-path: what `0x0040a580` and `0x0040a640` do, or what `0x127` and `0x136` mean,
-is not established. The record pointer stays stored either way, as 0 when no
+path: what `0x0040a580` and `0x0040a640` do, or what `0x127`, `0x136` and
+`0x118` mean, is not established. The record pointer stays stored either way, as 0 when no
 record matched. The other handlers' instructions after their stores are not
 mapped here.
 
@@ -592,6 +600,15 @@ bytes (engine `0x00522c0a`–`0x00522c16`, gearbox `0x00523405`–`0x00523411`,
 tyre `0x005238dc`–`0x005238ec`, brake `0x005208c0`–`0x005208cc`). So the lookup
 finds a record by its name.
 
+The setup lookup at `0x00524ae0`
+([`find_setup_record.asm`](../analysis/selected/find_setup_record.asm)), which
+the setup loader's `INHERIT_TYPE` also calls, has the same shape
+(`LOOKUP_SHAPE`) over the database at `0x0059784c`, which the setup loader
+stores at `0x00524161`. The setup loader reads the name into the payload's
+first `0x14` bytes the same way: `add edi, 0x20` (`0x005244ac`) and
+`mov edx, edi` (`0x005244b1`), with the size at `0x005244a7` and the call at
+`0x005244b3`. So it compares the name at payload `+0`, where it was read.
+
 The body lookup at `0x005202b0`
 ([`find_body_record.asm`](../analysis/selected/find_body_record.asm)) walks the
 same list over the database at `0x005973b0`, which the body loader stores at
@@ -603,17 +620,18 @@ the name into `0x14` bytes there: it advances `ECX` by `0x20` to the payload
 (`0x0051ff80`–`0x0051ff91`).
 
 Each `CAR_LOOKUPS` entry therefore carries its own shape and the payload offset
-of the name (`name_offset`): `LOOKUP_SHAPE` and 0 for the other four, and
+of the name (`name_offset`): `LOOKUP_SHAPE` and 0 for the other five, and
 `BODY_LOOKUP_SHAPE` and 1 for bodies. `lookup_compared_offset()` decodes, from
 a shape's bytes, the offset the lookup compares (the `lea` of node `+ d` that
 reaches `EAX` before the compare call, so payload `+ d - 0x20`), and it must
 equal `name_offset`. The loader's name read must then pass payload
 `+ name_offset` to the string reader: `mov edx, r32` for `+0`, `lea edx,
 [r32 + n]` otherwise. A body entry checked against `LOOKUP_SHAPE`, or with any
-other name offset, is refused; so is an engine, gearbox, tyre or brake entry
-given the body's shape or offset.
+other name offset, is refused; so is an engine, gearbox, tyre, brake or setup
+entry given the body's shape or offset, and a setup entry over another
+database.
 
-All six links are therefore resolved by the loader on byte-checked evidence.
+All seven links are therefore resolved by the loader on byte-checked evidence.
 None is only declared by name. `resolve_car_references()` matches names the way
 the lookups do, equal once `A`–`Z` are lower-cased. On the demo every reference
 matches exactly. Which record comes first in a list is not established here,
@@ -634,19 +652,22 @@ fail the check.
   - that the call targets the lookup of the tag's database;
   - a dword store of `EAX` at `[esi + offset]`, inside the record and past the
     name;
-  - for `CAR_BRAKE_TYPE` and `CAR_BODY_TYPE`, the null-result path above.
+  - for `CAR_BRAKE_TYPE`, `CAR_BODY_TYPE` and `CAR_SETUP_TYPE`, the null-result
+    path above.
 
   Offsets must be distinct, and every byte-checked `[esi + n]` store in the
   loader must be a mapped one. Each lookup's sites must match its own shape,
   the offset that shape compares must be its `name_offset`, its database must
   be the one its loader stores, and that loader must read the name at payload
   `+ name_offset`.
-- There are 55 cars, each with six `CAR_PERFORMANCE` entries. All six
+- There are 55 cars, each with six `CAR_PERFORMANCE` entries. All seven
   references resolve exactly, with no dangling or ambiguous name, to 52
-  engines, 14 gearboxes, 53 front tyres, 53 back tyres, all 12 brakes and 55
-  of the 72 bodies (`CAR_REFERENCE_TARGETS`). Each car names a different
-  body; the other 17 bodies are only `INHERIT_TYPE` parents. These are checked
-  after the body database's own checks, since the bodies are a target.
+  engines, 14 gearboxes, 53 front tyres, 53 back tyres, all 12 brakes, 55
+  of the 72 bodies and all 55 setups (`CAR_REFERENCE_TARGETS`). Each car names
+  a different body; the other 17 bodies are only `INHERIT_TYPE` parents. Each
+  car names a different setup, so every setup is named by exactly one car.
+  These are checked after the body and setup databases' own checks, since both
+  are targets.
 
 A unit test follows the compare tree in the committed `load_car_database.asm`
 without the demo. It checks that each reference ID reaches the handler its path
@@ -655,14 +676,19 @@ reader, its lookup and the error report. The handler must write the record only
 at its mapped offset, and no other registry ID may reach a reference handler.
 
 The C header has no car layout, and transcribing the rest of the `0x1bc` record
-is out of scope, so the six offsets are not added there. `CAR_PERFORMANCE`,
+is out of scope, so the seven offsets are not added there. `CAR_PERFORMANCE`,
 `CAR_APPROXIMATE_TOP_SPEED` and the other car tags are parsed but not
 interpreted. No unit, physics or menu meaning is claimed for them, and their
 stores are not mapped. The [Cars page](#cars-page) shows each car's engine, gearbox, tyre, brake and body
 references (`+0x194` for the body, no unit or meaning claimed for the pointer), the body linked to its section on
 the [Bodies page](#body-dossier). When the body references were first resolved the pages were byte-identical with
 and without them: only `routines.html` gained the 22 new byte-checked sites (1,612 in all, 1,570 instructions and
-42 data).
+42 data). The setup references (`CAR_SETUP_TYPE`, `+0x19c`, no unit or meaning claimed for the pointer) are in
+`cars.json` only: no page shows setups yet, so the Cars page still shows each car's setup as a declared name. When
+they were resolved every page but `routines.html` stayed byte-identical; it gained 31 sites (2,652 in all, 2,594
+instructions and 58 data). After the tag loop the loader also tests the stored setup pointer
+(`cmp dword ptr [esi + 0x19c], 0` at `0x00521189`, `je` at `0x00521190`); like its tests of `+0x1a8` and `+0x1ac`
+just around it, that check is not mapped yet.
 
 ## New finding: brake stores
 
@@ -1629,7 +1655,7 @@ of the demo's three inheriting setups declares `AEROFOIL_ANGLES`.
 `SETUP_RECORD`, `SETUP_DISPATCH` and `SETUP_COPY` record all of this, and
 [`field-evidence.json`](../analysis/selected/field-evidence.json) byte-checks
 every cited site against `fr3.exe` (462 instruction sites and the two strings
-when this slice was written; 2,621 sites in all now). `verify_text_databases()` checks on the real demo:
+when this slice was written; 2,652 sites in all now). `verify_text_databases()` checks on the real demo:
 
 - 55 records, the three inheritances above, 52 `GEARING_ARRAY` blocks, 52
   `SUSPENSION_NATURAL_LENGTH` lines, 54 `MASS` lines (all `BALLAST`), the one
@@ -1666,8 +1692,8 @@ The field names are analyst labels for "the tag's first or second value". The
 first dword of each `0xc`-byte block is copied but written by no tag. No unit,
 physics or front and rear meaning is claimed for any setup value, and no
 `GEARING_ARRAY` row is interpreted. The car loader's resolution of
-`CAR_SETUP_TYPE` is not part of this slice, and no page shows `setups.json`
-yet.
+`CAR_SETUP_TYPE` came later ([car references](#new-finding-car-references)),
+and no page shows `setups.json` yet.
 
 ## New finding: setup gearing and natural-length writes
 
@@ -2284,21 +2310,22 @@ tyre, brake and body databases, `CARDATA.DAT` itself, `field-evidence.json`, `ta
 Values are shown exactly as written (`0.20` stays `0.20`); each written token
 must parse to the value in `cars.json`. No units, menu meaning or physics are
 claimed for `CAR_PERFORMANCE`, `CAR_APPROXIMATE_TOP_SPEED`, `CAR_MODEL_YEAR` or
-any other value. Tags that name records of databases nobody parses, such as
+any other value. Tags that name records no page shows, such as
 `CAR_SETUP_TYPE` and `CAR_CONTROL_TYPE`, are shown as declared
-names, unlinked. The page shows `CAR_PAGED_REFERENCES`, the engine, gearbox,
+names, unlinked (the page's own scope note still says their databases are not
+parsed; it changes when a page shows setups). The page shows `CAR_PAGED_REFERENCES`, the engine, gearbox,
 tyre, brake and body references; the entrance page's "Which cars share an engine,
 gearbox or tyre record?" answer still compares only the first three.
 
 The script refuses to write the page when `CARDATA.DAT` does not match
 `cars.json`'s SHA-256 or a written token, when `references` differ from what
-`resolve_car_references()` gives against the five target databases
-(`bodies.json` too, whose records it checks by name only) with the bases `car_reference_bases()` derives from the given evidence (so a dangling or
+`resolve_car_references()` gives against the six target databases
+(`setups.json` too, whose records it checks by name only) with the bases `car_reference_bases()` derives from the given evidence (so a dangling or
 ambiguous name is refused, and so is a reference called byte-checked whose sites
 are not), and when two ids on the page coincide. For the demo's `CARDATA.DAT`,
 by the demo file manifest, it also requires 55 cars with six `CAR_PERFORMANCE`
 lines each and the distinct referenced records in `CAR_REFERENCE_TARGETS`: 52
-engines, 14 gearboxes, 53 front and 53 back tyres, 12 brakes and 55 bodies. In the research
+engines, 14 gearboxes, 53 front and 53 back tyres, 12 brakes, 55 bodies and 55 setups. In the research
 directory, `build_research.py` parses `CARDATA.DAT` with the bases derived from the
 analysis directory it is given, and `verify_research()` checks that every
 record, site and `asm-load_car_database` fragment the page links exists.
