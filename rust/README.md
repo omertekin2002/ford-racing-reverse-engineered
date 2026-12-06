@@ -550,7 +550,16 @@ and `base.pak` at once and, for a page opened straight into a race, that race's 
 compiles and starts instead of after the game has started and read the manifest, and without slowing the wasm's own
 download; the game takes them from `window.fr3Prefetched` when it asks for them, and fetches a race's packs side by
 side. The race then loads a step at a time (`game::RaceLoad`: the track's collision world, its model, the session,
-each car model), as many steps a frame as fit in 20 ms, with the loading screen drawn in between. Measuring the AI
+each car model), as many steps a frame as fit in 20 ms. The loading screen is drawn once (`Front::needs_draw`; again
+if the window's size changes): a frame that draws waits for the GPU's earlier work, and the GPU has work then. Once
+the loading screen is up, `Renderer::warm_up` draws a few pixels into a throwaway 8×8 target with each pipeline,
+texture format and sampler a race's first frame uses (measured over the first second of a race on all ten tracks with
+four cars), so drivers that compile on first use, SwiftShader in headless Chromium and Mesa's llvmpipe natively,
+compile while the race's packs download and its steps run instead of in its first frame. That first frame had been a
+~270 ms stall in SwiftShader (median; about 100 ms is an ordinary frame there), and is now an ordinary frame; at 5 MB/s
+the first race frame came at 1.96 s instead of 2.06 s (eight runs each, interleaved), and in a native window on
+llvmpipe the slowest 1% of frames went from 101 ms to 47 ms. `tests/warm_up.rs` checks the warm-up draws without a
+validation error and leaves the next frame's pixels alone. Measuring the AI
 limits of a race's six cars (`measureAiCarLimits`, a drive on a test road per car) was most of the load, about 210 ms
 natively: `packs` now measures every car once and stores the results in `base.pak`'s `AILIMITS.TXT` as the f64s' bits
 (`session::AiLimits`; a car missing from it is measured and kept), and `tests/race.rs` reads them back bit for bit.

@@ -354,6 +354,7 @@ pub struct Renderer {
     draws: Vec<DrawItem>,
     uniforms: Vec<DrawUniform>,
     stats: FrameStats,
+    warmed: bool,
 }
 
 fn texture_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
@@ -657,6 +658,7 @@ impl Renderer {
             draws: Vec::new(),
             uniforms: Vec::new(),
             stats: FrameStats::default(),
+            warmed: false,
         }
     }
 
@@ -1158,6 +1160,197 @@ impl Renderer {
             item.slot = self.push_draw(uniform);
             self.draws.push(item);
         }
+    }
+
+    /// Draws a few pixels with each pipeline, texture format and sampler a race's first frame uses, into a throwaway
+    /// 8×8 target, so the GPU has compiled them before that frame. Only the first call does anything.
+    ///
+    /// Drivers that compile on first use pay for it in the first frame that draws with a new state: SwiftShader (the
+    /// browser's software WebGL, through ANGLE) builds a pipeline per blend and cull state, and a sampling routine
+    /// per texture format and sampler the first time a pixel samples it. That was about 250 ms of a race's first
+    /// frame in headless Chromium. The front end calls this once the loading screen is up and then draws nothing
+    /// until the race, so the GPU compiles while the race's packs download and its steps load. On a GPU that
+    /// compiles at `create_render_pipeline` it costs a few tiny draws. Nothing it draws reaches the screen.
+    pub fn warm_up(&mut self) {
+        if std::mem::replace(&mut self.warmed, true) {
+            return;
+        }
+        let device = &self.device;
+        let size = |side: u32| wgpu::Extent3d {
+            width: side,
+            height: side,
+            depth_or_array_layers: 1,
+        };
+        let target_texture = |format: wgpu::TextureFormat| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some("warm-up target"),
+                    size: size(8),
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                    texture_binding_view_dimension: None,
+                })
+                .create_view(&Default::default())
+        };
+        let colour = target_texture(self.format);
+        let depth = target_texture(DEPTH_FORMAT);
+        // The textures a race's first frame samples, each in every slot it is sampled in, with the sampler it is
+        // sampled with. Measured over the first second of a race on each of the 10 tracks with four different cars:
+        // DXT1 textures with the repeating sampler as a base layer and with the clamping one as a decal, DXT3 ones
+        // with the clamping sampler (decals, shadows and the cars' details), and the white texture. Each is a small
+        // texture of that format with a mip chain (8×8 and 4×4 block-compressed, or 4×4 to 1×1 RGBA8 where the
+        // device takes no BC textures and `upload_texture` decodes them).
+        let texture = |dxt3: bool| {
+            let (format, side, levels, bytes) = match (self.bc, dxt3) {
+                (true, false) => (wgpu::TextureFormat::Bc1RgbaUnorm, 8, 2, (4 + 1) * 8),
+                (true, true) => (wgpu::TextureFormat::Bc2RgbaUnorm, 8, 2, (4 + 1) * 16),
+                (false, _) => (wgpu::TextureFormat::Rgba8Unorm, 4, 3, (16 + 4 + 1) * 4),
+            };
+            device
+                .create_texture_with_data(
+                    &self.queue,
+                    &wgpu::TextureDescriptor {
+                        label: Some("warm-up texture"),
+                        size: size(side),
+                        mip_level_count: levels,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format,
+                        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                        view_formats: &[],
+                        texture_binding_view_dimension: None,
+                    },
+                    wgpu::util::TextureDataOrder::LayerMajor,
+                    &vec![0x80; bytes],
+                )
+                .create_view(&Default::default())
+        };
+        let (dxt1, dxt3) = (texture(false), texture(true));
+        let white = (&self.white, &self.clamp);
+        let materials = [
+            [(&dxt1, &self.repeat), (&dxt3, &self.clamp), white],
+            [(&dxt1, &self.clamp), white, white],
+            [(&dxt3, &self.clamp), white, white],
+        ]
+        .map(|textures| Self::material_group(device, &self.material_layout, textures));
+        let materials: Vec<&wgpu::BindGroup> = std::iter::once(&self.white_group).chain(&materials).collect();
+
+        // Clip space is world space: every matrix is the identity, so the triangles below cover the target at depth
+        // 0.5, both windings so either cull state draws one.
+        let identity = Mat4::IDENTITY.to_cols_array_2d();
+        let frame = FrameUniform {
+            view: identity,
+            projection: identity,
+            view_projection: identity,
+            inverse_view_projection: identity,
+            camera: [0.0, 0.0, -1.0, 1.0],
+            sun: [0.0, 1.0, 0.0, 0.0],
+            fog_colour: [0.5; 4],
+            zenith: [0.5; 4],
+            fog_range: [0.0, 1.0, 0.5, 0.0],
+            screen: [8.0, 8.0, 0.0, 0.0],
+        };
+        // `render` writes the frame uniforms again before it submits a frame, and queue writes and submissions
+        // run in order, so the warm-up's values are only seen by the warm-up.
+        self.queue
+            .write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame));
+        let mesh = DrawUniform {
+            model: identity,
+            normal: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
+            colour: [1.0; 4],
+            tint: [1.0; 4],
+            emissive: [0.0; 4],
+            params: [-1.0, 0.5, 0.0, 0.0],
+            flags: [0, 1, 1, 4],
+        };
+        let uniforms = bytemuck::bytes_of(&mesh);
+        let draw_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("warm-up draws"),
+            contents: uniforms,
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let draw_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("warm-up draws"),
+            layout: &self.draw_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &draw_buffer,
+                    offset: 0,
+                    size: wgpu::BufferSize::new(size_of::<DrawUniform>() as u64),
+                }),
+            }],
+        });
+        let corners = [[-1.0, -1.0], [3.0, -1.0], [-1.0, 3.0]];
+        let mut vertices = Vec::with_capacity(6 * STRIDE);
+        for corner in corners.iter().chain(corners.iter().rev()) {
+            let mut vertex = [0.0f32; STRIDE];
+            vertex[..3].copy_from_slice(&[corner[0], corner[1], 0.5]);
+            vertex[3..6].copy_from_slice(&[0.0, 1.0, 0.0]);
+            vertex[6..10].copy_from_slice(&[1.0; 4]);
+            for uv in [10, 12, 14] {
+                vertex[uv..uv + 2].copy_from_slice(&[corner[0] * 0.5 + 0.5, corner[1] * 0.5 + 0.5]);
+            }
+            vertices.extend_from_slice(&vertex);
+        }
+        let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("warm-up vertices"),
+            contents: bytemuck::cast_slice(&vertices),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("warm-up indices"),
+            contents: bytemuck::cast_slice(&[0u32, 1, 2, 3, 4, 5]),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("warm-up") });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("warm-up"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &colour,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, &self.frame_group, &[]);
+            pass.set_bind_group(1, &draw_group, &[0]);
+            pass.set_bind_group(2, &self.white_group, &[]);
+            pass.set_pipeline(&self.sky);
+            pass.draw(0..3, 0..1);
+            pass.set_vertex_buffer(0, vertex_buffer.slice(..));
+            pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+            // In the order a frame draws them: opaque, shadow, then the blended kinds. Races draw with the clockwise
+            // pipelines only (the same measurement).
+            for kind in [Kind::Opaque, Kind::Shadow, Kind::Alpha, Kind::Additive] {
+                pass.set_pipeline(&self.pipelines[&PipelineKey { kind, clockwise: true }]);
+                for group in &materials {
+                    pass.set_bind_group(2, *group, &[]);
+                    pass.draw_indexed(0..6, 0, 0..1);
+                }
+            }
+        }
+        self.queue.submit([encoder.finish()]);
     }
 
     fn ensure_depth(&mut self, width: u32, height: u32) {

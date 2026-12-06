@@ -187,6 +187,8 @@ pub struct Front {
     pub autopilot: bool,
     /// Whether the late packs have been asked for (browser).
     late_requested: bool,
+    /// The loading screen last drawn (its race and the window's size), which stays up until something changes.
+    loading_drawn: Option<(RaceSetup, u32, u32)>,
 }
 
 impl Front {
@@ -226,6 +228,7 @@ impl Front {
             show_fps: false,
             autopilot,
             late_requested: false,
+            loading_drawn: None,
         })
     }
 
@@ -338,6 +341,10 @@ impl Front {
             }
             Screen::Loading(setup, _) => {
                 let setup = setup.clone();
+                // Have the GPU compile what the race draws with now, after the loading screen is up: while the race's
+                // packs download and its steps load, nothing is drawn (`needs_draw`), so the GPU's work there runs
+                // alongside, rather than in the race's first frame.
+                renderer.warm_up();
                 #[allow(unused_mut, reason = "natively the late packs are read with the race's")]
                 let mut missing = self.files.missing_packs(&setup);
                 #[cfg(not(target_arch = "wasm32"))]
@@ -407,6 +414,26 @@ impl Front {
                 .load_for_car(self.files.vfs(), &car, config.car.fields.car_sound_type.as_deref());
         }
         self.screen = Screen::Building(Box::new(RaceLoad::new(setup)));
+    }
+
+    /// Whether this frame has anything new to draw. The loading screen does not change while a race downloads and
+    /// loads, so it is drawn once (again when the window's size changes): a frame that draws waits for the GPU's
+    /// earlier work, here the race's warm-up (`Renderer::warm_up`), and a frame that does not lets the load go on.
+    pub fn needs_draw(&mut self, width: u32, height: u32) -> bool {
+        let setup = match &self.screen {
+            Screen::Loading(setup, _) | Screen::Fetching(setup) => setup,
+            Screen::Building(load) => &load.setup,
+            Screen::Menu | Screen::Race => {
+                self.loading_drawn = None;
+                return true;
+            }
+        };
+        let key = (setup.clone(), width, height);
+        if self.loading_drawn.as_ref() == Some(&key) {
+            return false;
+        }
+        self.loading_drawn = Some(key);
+        true
     }
 
     /// Draws the screen into `target`.

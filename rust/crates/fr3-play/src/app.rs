@@ -239,6 +239,9 @@ impl App {
         let Some(running) = self.running.as_mut() else {
             return;
         };
+        if !running.front.needs_draw(running.config.width, running.config.height) {
+            return;
+        }
         let texture = match running.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(texture) | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
