@@ -13,7 +13,7 @@
 use std::sync::Arc;
 
 use crate::bank::SharedAudio;
-use crate::engine::{CountdownStep, DrivingAudioState, EngineBank, EngineLayer, MenuSound};
+use crate::engine::{AudioBus, CountdownStep, DrivingAudioState, EngineBank, EngineLayer, MenuSound};
 use crate::remote::{AudioControl, CommandWriter, apply_commands};
 
 /// The rate to load samples at to leave them at their files' own rates ([`Pcm::resampled`](crate::Pcm::resampled)
@@ -84,6 +84,9 @@ impl AudioControl for Resampler {
     }
     fn set_muted(&mut self, muted: bool) {
         self.out.set_muted(muted);
+    }
+    fn set_volume(&mut self, bus: AudioBus, value: f64) {
+        self.out.set_volume(bus, value);
     }
 }
 
