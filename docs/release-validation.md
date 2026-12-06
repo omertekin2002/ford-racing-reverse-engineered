@@ -1,5 +1,11 @@
 # Compatibility release validation
 
+This record covers the published v0.1.0-preview packages, which hold the 2004
+public Windows demo. The Ford Racing 3 Shuffle packages that
+`scripts/build_releases.py` builds now have only had CI's archive checks
+(`sha256sum -c SHA256SUMS`, the manifest re-verification and
+`./launch.sh --verify`); no run of them under Wine is recorded here.
+
 The 0.1.0 preview packages contain the public Windows demo and bundled Wine,
 not a native reconstruction of the engine. The installer was not executed;
 the extracted original demo files remain unchanged. The browser preview's

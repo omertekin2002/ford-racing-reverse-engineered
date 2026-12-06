@@ -1,10 +1,74 @@
 # Ford Racing 3 Shuffle — Reverse Engineering & Native WebGL2 Engine
 
-This repository contains the **Ford Racing 3 Shuffle** game assets under `game/`
+This repository contains the **Ford Racing 3 Shuffle** game files under `game/`
 (4,446 verified files, 148 cars, 125 tracks, manifested in
-[`analysis/game-file-manifest.json`](analysis/game-file-manifest.json)), an
-independent TypeScript + WebGL2 engine (`engine/`) that reads them on demand,
-and the static reverse-engineering analysis archive (`analysis/`).
+[`analysis/game-file-manifest.json`](analysis/game-file-manifest.json)), two
+independent rebuilds that read them (a playable TypeScript + WebGL2 engine in
+`engine/` and a Rust rewrite in progress in `rust/`), and the static
+reverse-engineering analysis of the 2004 public demo (`analysis/`).
+[Where everything lives](#where-everything-lives) maps every folder.
+
+## Where everything lives
+
+### The original game: two builds, kept apart
+
+| Build | Where | In Git | Used by |
+|---|---|---|---|
+| Ford Racing 3 Shuffle (full game) | `game/`, executable `game/fr3.exe` | Yes: all 4,446 files, each listed with its SHA-256 in [`analysis/game-file-manifest.json`](analysis/game-file-manifest.json) | Both rebuilds, the browser build and the Wine packages |
+| 2004 public Windows demo | `inputs/`, downloaded by `python3 scripts/acquire_demo.py inputs --legacy-demo` | No (ignored) | The static analysis (`analysis/`, `recovered/`) and the research edition |
+
+`game/fr3.exe` is a full-game build, not the demo: the source paths compiled
+into it start with `\fr3\source\`, where the demo's start with
+`\fr3_demo\source\`, and it was linked on 2004-10-06, before the demo
+(2004-12-21). Its PE header was edited after linking (relocation directory
+removed, `.reloc` section renamed to blanks, imports marked as bound). Whether
+its code was changed too is unknown, because the repository has no unmodified
+retail copy to compare against. Every byte-checked address in `analysis/` and
+`recovered/` refers to the demo's `fr3.exe`, not this one.
+`python3 scripts/acquire_demo.py game` re-checks `game/` against its manifest.
+
+### The rebuilds
+
+Nothing here recompiles `fr3.exe`. Both rebuilds are new code that reads the
+original game files.
+
+| Rebuild | Source | State | Build output (ignored) |
+|---|---|---|---|
+| TypeScript + WebGL2 engine | `engine/src/`, tests in `engine/tests/`, tools in `engine/scripts/` | Playable in the browser; plays 5 of the 11 race modes ([game modes](docs/game-modes.md)) | `engine/dist/fr3-engine.js` |
+| Rust rewrite | `rust/crates/`: `fr3-vfs`, `fr3-formats`, `fr3-physics` | File lookup and format parsers done, physics started, no rendering or app yet ([rust/README.md](rust/README.md)); not playable | `rust/target/` |
+
+Inside `engine/src/`, `main.ts` and `app.ts` tie the engine together;
+`vfs/` reads game files (over HTTP, from a ZIP or from disk), `formats/` parses
+them, `physics/` moves the cars, `game/` holds the race rules, AI, camera and
+cups, `render/` draws with WebGL2, `ui/` runs the menus and HUD, and `audio/`,
+`input/` and `math/` do what their names say. The Rust crates are ported from
+those files; `engine/scripts/rust-oracle*.ts` write the TypeScript engine's
+results for the Rust tests to match.
+
+### The browser build and website
+
+- `web/` holds the static pages: `index.html` is the landing page with
+  **Play**, and `native.html` mounts the engine.
+- `scripts/build_web.py` assembles `web/`, the engine (copied to
+  `native/fr3-engine.js`) and `game/` (as `runtime/game/` with
+  `runtime/game-manifest.json`) into `artifacts/web/`.
+- `.github/workflows/pages.yml` builds that site, with the demo's research
+  edition under `research/`, and publishes it at
+  <https://omertekin2002.github.io/ford-racing-reverse-engineered/>.
+
+### Everything else
+
+| Path | Contents | In Git |
+|---|---|---|
+| `analysis/` | Committed static-analysis results for the demo: verification records, annotated decompilations (`annotated/`), instruction evidence (`selected/`), the tag registry, the PCG index and both file manifests | Yes |
+| `recovered/` | `fr3_database_layouts.h`: the demo's in-memory database record layouts as C structs | Yes |
+| `docs/` | Write-ups: [analysis](docs/analysis.md), [browser build](docs/browser.md), [game modes](docs/game-modes.md), [performance](docs/performance.md), [race sweep](docs/race-sweep.md), [Wine releases](docs/releases.md), and the browser and release validation records | Yes |
+| `scripts/` | Python tools: game and demo verification, the Ghidra pipeline (`run_analysis.py` and the `*.java` Ghidra scripts), the text-database parser and research pages, `build_web.py` and `build_releases.py` | Yes |
+| `tests/` | Python tests for `scripts/`, and Node tests for the web launcher in `tests/js/` | Yes |
+| `release/` | Launch scripts and third-party notes for the Ford Racing 3 Shuffle Wine packages. `scripts/build_releases.py` bundles them with Wine and `game/` into `artifacts/releases/`. The one published Wine release, v0.1.0-preview, predates the switch and holds the 2004 demo ([Wine releases](docs/releases.md)) | Yes |
+| `.github/workflows/` | CI: `tests.yml` (lint, Python, Node, engine and Rust tests), `pages.yml` (the website), `releases.yml` (draft releases) | Yes |
+| `inputs/` | The downloaded demo: archive, extracted installer and its `fr3.exe` | No |
+| `artifacts/` | Every generated output: `web/` (browser build), `releases/`, `research/` and `dossier/` (research pages), `text-databases/`, `ghidra/`, `bench/`, and the analysis and research ZIPs (see [Outputs](#outputs)) | No |
 
 ## Play in the browser (Native WebGL2)
 

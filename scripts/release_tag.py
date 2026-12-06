@@ -62,8 +62,11 @@ def is_prerelease(version=None):
 
 
 def release_title(version=None):
-    """The release name, as v0.1.0-preview was titled: 0.1.0-preview -> 0.1.0 preview."""
-    return f"Ford Racing 3 Demo {(version or VERSION).replace('-', ' ', 1)} (Wine packages)"
+    """The release name: 0.1.0-preview -> Ford Racing 3 Shuffle 0.1.0 preview (Wine packages).
+
+    v0.1.0-preview, which holds the 2004 demo, was titled the same way with "Demo" in place of "Shuffle".
+    """
+    return f"Ford Racing 3 Shuffle {(version or VERSION).replace('-', ' ', 1)} (Wine packages)"
 
 
 def release_assets(directory, builds):
@@ -81,8 +84,8 @@ def release_assets(directory, builds):
 def release_notes(builds, tag, repository, run_url):
     """Markdown notes for the draft, generated from builds.json."""
     lines = [
-        "Wine compatibility packages that run the original, unchanged **public Windows demo** of Ford Racing 3 "
-        "on Linux and macOS. They are not a native port, and the retail game is not included.",
+        "Wine compatibility packages that run the original Windows game of **Ford Racing 3 Shuffle** on Linux "
+        "and macOS, with its game files copied unchanged from the repository's `game/`. They are not a native port.",
         "",
         "| Package | Platform | Bytes | Manifest files |",
         "|---|---|---:|---:|",

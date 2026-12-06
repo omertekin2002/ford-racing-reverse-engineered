@@ -17,14 +17,16 @@ import warnings
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from build_releases import manifest, package_metadata, source_identity, tar_tree, verify_archive, write_results, zip_tree
+from build_releases import (VERSION, check_launcher, manifest, package_metadata, source_identity, tar_tree,
+                            verify_archive, write_results, zip_tree)
+from fr3_common import DEMO_EXE_SHA256, EXE_SHA256
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 GIT = ("git", "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false",
        "-c", "init.defaultBranch=main")
-LINUX = "ford-racing-3-demo-test-linux-x86_64"
-MACOS = "ford-racing-3-demo-test-macos"
-BUNDLE = "Ford Racing 3 Demo.app"
+LINUX = "ford-racing-3-shuffle-test-linux-x86_64"
+MACOS = "ford-racing-3-shuffle-test-macos"
+BUNDLE = "Ford Racing 3 Shuffle.app"
 
 
 def git(repo, *args):
@@ -287,7 +289,7 @@ class VerifyArchiveTests(TemporaryDirectoryTestCase):
 
     def test_rejects_info_plist_without_bundle_executable(self):
         def change(package, resources):
-            (resources.parent / "Info.plist").write_bytes(plistlib.dumps({"CFBundleName": "Ford Racing 3 Demo"}))
+            (resources.parent / "Info.plist").write_bytes(plistlib.dumps({"CFBundleName": "Ford Racing 3 Shuffle"}))
         self.assertRejected(self.macos(change), "macOS Info.plist names no CFBundleExecutable")
 
     def test_ignores_bundles_inside_the_wine_runtime(self):
@@ -392,6 +394,25 @@ class BuildCommandTests(TemporaryDirectoryTestCase):
                 self.assertNotIn("uncommitted changes", result.stderr)
                 self.assertIn("fr3.exe", result.stderr)
                 self.assertTrue((self.repo / "artifacts/releases").is_dir())
+
+
+class LauncherTests(TemporaryDirectoryTestCase):
+    def launcher(self, *lines):
+        return write(self.root / "launch.sh", "\n".join(["#!/bin/bash", *lines, "exit 0"]) + "\n", 0o755)
+
+    def test_repository_launcher_names_the_packaged_game_and_version(self):
+        check_launcher(SCRIPTS.parent / "release/launch.sh")
+
+    def test_refuses_stale_or_missing_payload(self):
+        for lines in ((f"VERSION={VERSION}", f"PAYLOAD={DEMO_EXE_SHA256}"), (f"VERSION={VERSION}",),
+                      (f"VERSION={VERSION}", f"PAYLOAD={EXE_SHA256}", f"PAYLOAD={EXE_SHA256}")):
+            with self.subTest(lines=lines), self.assertRaisesRegex(ValueError, f"PAYLOAD={EXE_SHA256} exactly once"):
+                check_launcher(self.launcher(*lines))
+
+    def test_refuses_other_version(self):
+        with self.assertRaisesRegex(ValueError, f"VERSION={VERSION} exactly once; found \\['9.9.9'\\]"):
+            check_launcher(self.launcher("VERSION=9.9.9", f"PAYLOAD={EXE_SHA256}"))
+        check_launcher(self.launcher(f"VERSION={VERSION}", f"PAYLOAD={EXE_SHA256}"))
 
 
 class ResultsTests(TemporaryDirectoryTestCase):

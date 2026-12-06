@@ -3,12 +3,12 @@ set -euo pipefail
 
 ROOT=$(cd -- "$(dirname -- "$0")" && pwd)
 VERSION=0.1.0-preview
-PAYLOAD=87cc71d881a2723784097108ce2923fe8d0384ea6a8b03fad3e95c5cda52e8b3
+PAYLOAD=6397bbb0fd09948cc1f91eb29f27767cd0621aa765ba748440e7a637ad6b41fb
 ACTION=game
 case "${1:-}" in
     --help|-h)
         cat <<'HELP'
-Ford Racing 3 Demo — Wine compatibility release
+Ford Racing 3 Shuffle — Wine compatibility release
 Usage: launch.sh [--configure | --desktop | --fullscreen | --winecfg | --verify | --version] [game arguments]
   --configure   Open the original display/audio/game settings.
   --winecfg     Open Wine settings for this game's separate prefix.
@@ -25,7 +25,7 @@ HELP
         fi
         exec shasum -a 256 -c MANIFEST.sha256 ;;
     --version)
-        printf 'Ford Racing 3 Demo %s\n' "$VERSION"
+        printf 'Ford Racing 3 Shuffle %s\n' "$VERSION"
         exec "${FR3_WINE:-$ROOT/runtime/bin/wine}" --version ;;
     --configure) ACTION=config; shift ;;
     --winecfg) ACTION=winecfg; shift ;;
@@ -41,11 +41,11 @@ case "$(uname -s)" in
         if [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
             printf 'Start this game from a graphical desktop session.\n' >&2; exit 1
         fi
-        STATE=${FR3_DATA_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/ford-racing-3-demo}
+        STATE=${FR3_DATA_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/ford-racing-3-shuffle}
         DESKTOP=${FR3_VIRTUAL_DESKTOP:-1}
         ;;
     Darwin)
-        STATE=${FR3_DATA_HOME:-$HOME/Library/Application Support/Ford Racing 3 Demo}
+        STATE=${FR3_DATA_HOME:-$HOME/Library/Application Support/Ford Racing 3 Shuffle}
         DESKTOP=${FR3_VIRTUAL_DESKTOP:-0}
         ;;
     *) printf 'Supported platforms: macOS and Linux x86_64.\n' >&2; exit 1 ;;
@@ -75,7 +75,7 @@ if [ ! -f "$STATE/game/.fr3-payload" ]; then
     cleanup
     trap - EXIT
 elif [ "$(cat "$STATE/game/.fr3-payload")" != "$PAYLOAD" ]; then
-    printf 'The installed game belongs to a different demo build. Choose another FR3_DATA_HOME.\n' >&2
+    printf 'The installed game belongs to a different game build. Choose another FR3_DATA_HOME.\n' >&2
     exit 1
 fi
 
@@ -83,12 +83,12 @@ export WINEPREFIX="$STATE/prefix"
 export WINEARCH=win64
 export XDG_CACHE_HOME=${XDG_CACHE_HOME:-$STATE/cache}
 export WINEDEBUG=${WINEDEBUG:--all}
-# This demo does not use .NET or HTML. Avoid unrelated first-run downloads.
+# The game does not use .NET or HTML. Avoid unrelated first-run downloads.
 export WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d${WINEDLLOVERRIDES:+;$WINEDLLOVERRIDES}"
 mkdir -p "$XDG_CACHE_HOME"
 cd "$STATE/game"
 exec > "$STATE/last-run.log" 2>&1
-printf 'Ford Racing 3 Demo %s\n' "$VERSION"
+printf 'Ford Racing 3 Shuffle %s\n' "$VERSION"
 "$WINE" --version
 if [ ! -f "$WINEPREFIX/system.reg" ]; then
     "$WINE" wineboot.exe -u

@@ -1,9 +1,10 @@
 # Included software
 
-Ford Racing 3 Demo and its assets are © 2004 Empire Interactive Europe Ltd
-and their respective owners. The original README and manuals accompany the
-unchanged public demo files. This package does not change their licensing.
-Demo source: https://www.moddb.com/games/ford-racing/downloads/ford-racing-3-demo
+Ford Racing 3 and its assets are © 2004 Empire Interactive Europe Ltd and
+their respective owners. The game files in `game/`, including the game's
+original README files, are the Ford Racing 3 Shuffle files from the source
+repository, copied unchanged. This package does not change their licensing.
+Game source: https://github.com/ZippyZolton/Ford-Racing-3-Shuffle
 
 Wine is licensed under LGPL 2.1 or later; see COPYING.Wine.LIB. These packages
 include third-party builds of Wine, rather than a reconstructed native game.

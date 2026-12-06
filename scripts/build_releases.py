@@ -15,7 +15,7 @@ import tarfile
 import tempfile
 import zipfile
 
-from fr3_common import download_cache, runtime_root, verified_exe
+from fr3_common import EXE_SHA256, download_cache, runtime_root, verified_exe
 from setup_release_tools import RUNTIMES
 from setup_tools import download
 
@@ -82,6 +82,19 @@ def check_game(repository, game):
         if path.stat().st_size != entry["size"] or sha256(path) != entry["sha256"]:
             raise ValueError("Game payload changed: " + entry["path"])
     return len(recorded)
+
+
+def check_launcher(path):
+    """Refuse a launch.sh whose PAYLOAD or VERSION line does not name the game and version being packaged.
+
+    launch.sh writes PAYLOAD into the installed game copy's .fr3-payload marker and refuses an installed copy with
+    another marker, so a stale PAYLOAD would let a package start an earlier build's installed files.
+    """
+    lines = Path(path).read_text().splitlines()
+    for name, expected in (("PAYLOAD", EXE_SHA256), ("VERSION", VERSION)):
+        found = [line.partition("=")[2] for line in lines if line.startswith(name + "=")]
+        if found != [expected]:
+            raise ValueError(f"{path} must set {name}={expected} exactly once; found {found or 'none'}")
 
 
 def manifest(root):
@@ -240,6 +253,7 @@ def main():
     args.cache.mkdir(parents=True, exist_ok=True)
     game = args.game.resolve()
     game_count = check_game(repository, game)
+    check_launcher(repository / "release/launch.sh")
     license_file = download(args.cache, *WINE_LICENSE)
     results = []
     for platform, (url, name, digest, directory) in RUNTIMES.items():

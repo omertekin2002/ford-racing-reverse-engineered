@@ -24,9 +24,9 @@ WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/releases.yml
 def builds(revision=SHA, dirty=False, version="1.2.0-preview"):
     entries = []
     for platform, suffix, size in (("macos", "macos.zip", 2_000_000), ("linux", "linux-x86_64.tar.gz", 1_234_567)):
-        metadata = package_metadata(platform, 773, f"https://example.invalid/{platform}.tar.xz", "0" * 64,
+        metadata = package_metadata(platform, 4446, f"https://example.invalid/{platform}.tar.xz", "0" * 64,
                                     revision, dirty)
-        entries.append({"path": f"ford-racing-3-demo-{version}-{suffix}", "sha256": "1" * 64, "bytes": size,
+        entries.append({"path": f"ford-racing-3-shuffle-{version}-{suffix}", "sha256": "1" * 64, "bytes": size,
                         "manifest_files": 1500, **metadata})
     return entries
 
@@ -78,9 +78,9 @@ class RevisionTests(unittest.TestCase):
 
 
 class ReleaseTextTests(unittest.TestCase):
-    def test_title_follows_the_existing_release(self):
-        self.assertEqual(release_title("0.1.0-preview"), "Ford Racing 3 Demo 0.1.0 preview (Wine packages)")
-        self.assertEqual(release_title("1.0.0"), "Ford Racing 3 Demo 1.0.0 (Wine packages)")
+    def test_title_names_shuffle_and_the_version(self):
+        self.assertEqual(release_title("0.1.0-preview"), "Ford Racing 3 Shuffle 0.1.0 preview (Wine packages)")
+        self.assertEqual(release_title("1.0.0"), "Ford Racing 3 Shuffle 1.0.0 (Wine packages)")
 
     def test_prerelease_only_with_a_suffix(self):
         self.assertTrue(is_prerelease("0.1.0-preview"))
@@ -88,13 +88,15 @@ class ReleaseTextTests(unittest.TestCase):
 
     def test_notes_from_builds_json(self):
         notes = release_notes(builds(), "v1.2.0-preview", REPO, RUN)
-        self.assertIn("| `ford-racing-3-demo-1.2.0-preview-linux-x86_64.tar.gz` | linux | 1,234,567 | 1,500 |", notes)
-        self.assertIn("| `ford-racing-3-demo-1.2.0-preview-macos.zip` | macos | 2,000,000 | 1,500 |", notes)
+        self.assertIn("| `ford-racing-3-shuffle-1.2.0-preview-linux-x86_64.tar.gz` | linux | 1,234,567 | 1,500 |", notes)
+        self.assertIn("| `ford-racing-3-shuffle-1.2.0-preview-macos.zip` | macos | 2,000,000 | 1,500 |", notes)
         self.assertLess(notes.index("linux-x86_64"), notes.index("macos.zip"))
         self.assertIn(f"commit `{SHA}`", notes)
         self.assertIn(f"]({RUN})", notes)
         self.assertIn(f"https://github.com/{REPO}/blob/v1.2.0-preview/docs/releases.md", notes)
         self.assertIn("unsigned and not notarized", notes)
+        self.assertIn("**Ford Racing 3 Shuffle**", notes)
+        self.assertNotIn("demo", notes.lower())
 
 
 class AssetTests(unittest.TestCase):
@@ -108,8 +110,8 @@ class AssetTests(unittest.TestCase):
 
     def test_exactly_the_archives_sums_and_builds_json(self):
         assets = [path.name for path in release_assets(self.root, self.builds)]
-        self.assertEqual(assets, ["ford-racing-3-demo-1.2.0-preview-linux-x86_64.tar.gz",
-                                  "ford-racing-3-demo-1.2.0-preview-macos.zip", "SHA256SUMS", "builds.json"])
+        self.assertEqual(assets, ["ford-racing-3-shuffle-1.2.0-preview-linux-x86_64.tar.gz",
+                                  "ford-racing-3-shuffle-1.2.0-preview-macos.zip", "SHA256SUMS", "builds.json"])
 
     def test_extra_or_missing_files_are_refused(self):
         (self.root / "notes.md").write_text("x")
@@ -131,7 +133,7 @@ class AssetTests(unittest.TestCase):
         self.assertIn("--draft", command)
         self.assertIn("--verify-tag", command)
         self.assertIn("--prerelease", command)
-        self.assertEqual(command[command.index("--title") + 1], "Ford Racing 3 Demo 1.2.0 preview (Wine packages)")
+        self.assertEqual(command[command.index("--title") + 1], "Ford Racing 3 Shuffle 1.2.0 preview (Wine packages)")
         self.assertEqual(command[-4:], [str(path) for path in assets])
         self.assertNotIn("--prerelease", create_command("v1.0.0", assets, "notes.md", REPO, "1.0.0"))
         self.assertFalse(any(arg.startswith("--draft=") for arg in command))

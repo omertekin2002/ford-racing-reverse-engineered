@@ -134,7 +134,7 @@ jobs:
       - name: Upload the packages, SHA256SUMS and builds.json
         uses: actions/upload-artifact@v4
         with:
-          name: ford-racing-3-demo-wine-packages
+          name: ford-racing-3-shuffle-wine-packages
           path: |
             artifacts/releases/*.tar.gz
             artifacts/releases/*.zip
@@ -165,7 +165,7 @@ jobs:
       - name: Download the verified packages
         uses: actions/download-artifact@v4
         with:
-          name: ford-racing-3-demo-wine-packages
+          name: ford-racing-3-shuffle-wine-packages
           path: ${{ env.PACKAGES }}
       - name: Check the release checksums
         working-directory: ${{ env.PACKAGES }}
