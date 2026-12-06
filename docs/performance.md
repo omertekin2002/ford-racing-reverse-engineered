@@ -298,7 +298,7 @@ still downloading. The loading bar moves once per car and once for the track
 (which counts as three cars), and never moves backwards. Once the last car is
 in, the player's engine sound bank is requested, so it arrives during the
 intro instead of after the race starts. The AI cars' braking and cornering
-limits are still measured last (see below).
+limits are measured during the downloads too, one car per task (see below).
 
 Measured on 2026-12-06 with a headless Chromium 158 at 1280×720, with the
 title's background prefetch finished and a key pressed on the title (so the
@@ -322,20 +322,110 @@ a race match the old build's, except the animated credits title, the spinning
 turntable car and the moving AI cars, which differ just as much between two
 runs of the old build.
 
-### Why the AI limits are still measured last
+### Measuring the AI limits during the download
 
 `measureAiCarLimits` drives each AI car through a braking and a skidpad run in
-`VehiclePhysics` (about 100 ms per car here, cached per car id). Measuring it
-during the download, before the track compile, took the load to about 1.9 s.
-But the frame benchmark then showed 90–130 minor GCs in the 300-frame window
-instead of 8–10 (about 90 ms instead of 30 ms of GC), in 7 of 12 track runs, and in every
-run when all the AI cars were measured in one block up front. Frame times and
-allocation per frame did not change. Launching Chromium with
-`--js-flags=--min-semi-space-size=16` removed the extra GCs, so the cause is
-V8's young-generation sizing: the measurement allocates heavily, and when it
-is the last thing before the race, V8 enters the race with a grown young
-generation. When it runs earlier, the young generation has shrunk again by the
-time the race starts, and at about 0.85 MB per frame the race then scavenges
-every few frames. With the measurement left last, the final build shows 8–10
-GCs on every track, as before. Cutting the race's per-frame allocation further
-would remove this dependence and free the 0.6 s.
+`VehiclePhysics` (cached per car id). `loadRace` now runs it while the track
+and cars download, one car per task (`measureLineupLimits`) so the car
+compiles of the same load keep running in between, and waits for it before the
+race is built. An earlier attempt kept the measurement last because the
+frame benchmark's GC count rose when it moved; the next section explains why
+that count is V8's heap-sizing policy rather than a cost of the move.
+
+Measured on 2026-12-06 as above (headless Chromium 158, 5 MB/s with 40 ms
+latency, title prefetch finished, timer from `launchQuickRace` to `INTRO`),
+alternating the two builds, two runs each:
+
+| Track | Before | After |
+|---|---|---|
+| ENGAF | 3,186 / 2,884 ms | 2,001 / 1,945 ms (**−1.06 s** median) |
+| TMONZA | 3,170 / 2,747 ms | 2,588 / 2,082 ms (**−0.62 s**) |
+| DTOWN1F | 2,865 / 2,856 ms | 2,278 / 2,111 ms (**−0.67 s**) |
+
+The same 42–45 requests and bytes are made. The cars' downloads end at the
+same time (about 1 s); the gain is the measurement leaving the critical path,
+and the measurement itself allocating less (next section).
+
+## Cutting the race's remaining allocations
+
+After the first allocation pass the race still allocated 0.79–0.91 MB per
+frame. The top sites were `collect`, `tyreForce`, `normalizeInto`,
+`transformDirection` and `wheelContact`. Most of what remained was not new
+objects in the code but V8 internals:
+
+- **`Math.hypot` allocates.** It is a variadic builtin and allocates an array
+  for its arguments on every call that TurboFan does not lower. `math/hypot.ts`
+  adds `hypot2`, `hypot3` and `hypot4`, which run V8's own algorithm (largest
+  magnitude, Kahan-compensated sum of scaled squares; the Rust port's
+  `js_hypot` already does the same) on locals. `tests/hypot.test.ts` checks
+  600,000 argument sets, including NaN, infinities, ±0, subnormals and random
+  bit patterns, for the exact bits `Math.hypot` returns. Every call in the
+  engine uses them.
+- **Boxed numbers.** V8 passes and returns numbers as heap objects across any
+  call it does not inline, and it stops inlining once a function's budget is
+  spent (`tyreForce` spends it). In `tyreForce` and `wheelContact`, `clamp`,
+  `lerp` and `dot` are written out (the same operations in the same order), and
+  `combinedSlip` takes its arguments and returns its result through a
+  `Float64Array` (`combinedSlipIo`); the exported `combinedSlip` wraps it. A
+  closure that wrote `best`, `t` and `segmentIndex` in `queryProgress` boxed
+  them on every write and is now a loop.
+- **Arrays regrown or rebuilt.** `collect` truncated its three per-node arrays
+  for every model instance, which drops their backing stores; it now
+  overwrites them. Destructuring in the `mat4` helpers is plain indexing.
+  `queryProgress` can write into a caller's progress object, which the ground
+  and barrier queries reuse; its spline sampling writes into scratch vectors.
+  The minimap's `texturedLineStrip` and unclipped UI rectangles write vertices
+  straight from coordinates. Car-to-car contact reuses each car's sphere
+  buffers and builds vectors only for an actual contact. The race step reads
+  `race.standings` (which sorts and copies every row) once per step instead of
+  once per car, and the scene renderer's per-pipeline uniform state starts with
+  every field, so its numbers are stored unboxed.
+
+Results are unchanged, not just close. The physics, AI and HUD golden tests
+pass on Node 22 and Node 24, a 30-second six-car race sweep on TMONZA, ICEAF
+and DTOWN1F writes a byte-identical report, and the Rust oracles
+(`rust-oracle*.ts`) write byte-identical output, except that 45 NaN results
+in the physics oracle's fuzz cases now carry the other sign bit, which the Rust
+check treats as equal (JavaScript cannot observe it). Menu screenshots and the
+first race screenshot are pixel-identical to the old build's.
+
+Two alternating rounds per build on 2026-12-06, same setup as the batching
+runs (Chromium 158, SwiftShader, 1280×720, 120 warm-up frames, 300 sampled):
+
+| Track | Allocated per frame | GCs | GC time | frameMs p50 | updateMs p50 |
+|---|---|---|---|---|---|
+| ENGAF | 801 → 373 KiB (**−53%**) | 9, 8 → 78, 77 | 29, 25 → 80, 84 ms | 103 → 106 | 2.9 → 2.6 |
+| DTOWN1F | 897 → 446 KiB (**−50%**) | 9, 9 → 55, 81 | 30, 24 → 69, 73 ms | 110 → 116 | 3.6 → 3.5 |
+| TMONZA | 834 → 377 KiB (**−55%**) | 9, 9 → 56, 75 | 44, 41 → 78, 83 ms | 121 → 131 | 5.0 → 5.1 |
+| ICEAF | 788 → 367 KiB (**−53%**) | 9, 9 → 38, 74 | 26, 27 → 54, 98 ms | 82 → 93 | 3.2 → 3.5 |
+
+Frame times moved by up to 30 ms between two runs of the same build in this
+session, so the frame and update columns show no change either way.
+
+### Why the GC count went up
+
+Fewer bytes per frame gave more collections, not fewer. A `--trace-gc` run of
+each build on ICEAF shows why. The old build raced in a heap of about 100 MB:
+a young generation of about 30 MB, scavenged every few seconds for 0.5–4 ms.
+In the new build, 30 s into the page (during the race) V8's memory reducer
+runs an `Incremental Mark-Compact (reduce)`, and the heap drops from 90 MB to
+25 MB. From then on it scavenges every few frames for 0.4–1 ms each. The trace
+shows V8 counting under 0.1% of the time as spent in GC ("mu = 0.999") before
+it shrank the heap: V8 treats such a page as allocating slowly, and with half
+the allocation the race now counts as one. So the extra GC time is V8 trading
+it for a quarter of the memory, at about 0.2–0.3% of the frame time here.
+
+Two things did not change this. A warm-up that allocated 40 MB, with 4 MB of it
+live, just before the race (to grow the young generation the way the old
+measurement did) still gave 49–70 GCs: the reducer shrinks the heap later
+anyway. Keeping the AI measurement last also left it to chance: 2 of 4 tracks
+ran with 5 GCs and 2 with 53–58, because the cheaper measurement no longer
+grows the young generation reliably. The old build stayed at 9–10 GCs even on a
+second race after 20 s in the menus.
+
+On a real GPU at 60 frames a second, the same garbage comes six times as fast,
+so collection takes a larger share of the time and V8 is less likely to
+shrink the heap. That has not been measured here, since there is no GPU.
+Cutting allocation further (most of the remaining 360–450 KiB per frame is
+still boxed numbers in the vehicle physics, then the scene renderer, AI and
+HUD) lowers the GC count in either heap size.

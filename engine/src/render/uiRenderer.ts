@@ -6,6 +6,7 @@ import {
 import type { ResolvedUiDrawItem } from "../ui/uiRuntime.js";
 import { GlContext } from "./glContext.js";
 import type { ViewportRect } from "./sceneRenderer.js";
+import { hypot2 } from "../math/hypot.js";
 
 export type UiColor = readonly [number, number, number, number];
 type Point = readonly [number, number];
@@ -148,6 +149,9 @@ export class UiBatchBuilder {
   private vertexFloats = 0;
   private readonly commands: UiDrawCommand[] = [];
   private clip: ViewportRect | null = null;
+  /** texturedLineStrip's deduplicated points and per-point offsets, reused every call. */
+  private readonly stripPoints: Point[] = [];
+  private readonly stripOffsets: number[] = [];
 
   constructor(
     private canvasWidth = REF_WIDTH, private canvasHeight = REF_HEIGHT,
@@ -285,16 +289,26 @@ export class UiBatchBuilder {
         return;
       }
     }
-    this.writeQuad([[x, y], [x + width, y], [x + width, y + height], [x, y + height]], uv, colors, texture,
-      textureAlpha, alphaTest);
+    // The unclipped quad (nearly every UI rectangle) is written straight from its corners, without corner arrays.
+    const u0 = uv[0], v0 = uv[1], u1 = uv[2], v1 = uv[3];
+    const right = x + width, bottom = y + height;
+    this.command(texture, textureAlpha,
+      colors[0][3] < 1 || colors[1][3] < 1 || colors[2][3] < 1 || colors[3][3] < 1, 6, alphaTest);
+    let at = this.reserve(6 * STRIDE);
+    for (let k = 0; k < QUAD_INDICES.length; k++) {
+      const index = QUAD_INDICES[k]!;
+      at = this.vertex(at, index === 0 || index === 3 ? x : right, index < 2 ? y : bottom,
+        index === 0 || index === 3 ? u0 : u1, index < 2 ? v0 : v1, colors[index]);
+    }
+    this.vertexFloats = at;
   }
 
   /** Texture coordinates of an entry's logical sub-rectangle, honouring padded PCG tiles and flips. */
   private entryUv(entry: PcgEntry, crop: UiUvRect = FULL_UV, flip: GraphicStyle["flipGraphic"] = undefined): UiUvRect {
     const su = entry.logicalWidth / entry.storedWidth;
     const sv = entry.logicalHeight / entry.storedHeight;
-    const [c0, d0, c1, d1] = crop;
-    const [flipX, flipY] = flip ?? [];
+    const c0 = crop[0], d0 = crop[1], c1 = crop[2], d1 = crop[3];
+    const flipX = flip?.[0], flipY = flip?.[1];
     return [
       (flipX ? c1 : c0) * su, (flipY ? d1 : d0) * sv,
       (flipX ? c0 : c1) * su, (flipY ? d0 : d1) * sv,
@@ -403,47 +417,89 @@ export class UiBatchBuilder {
    * `width`, V along the strip, with mitred joints so consecutive segments share edges.
    */
   texturedLineStrip(points: readonly Point[], width: number, entry: PcgEntry | null, colour: UiColor = WHITE): void {
-    const pts = points.filter((p, i) => i === 0 || p[0] !== points[i - 1]![0] || p[1] !== points[i - 1]![1]);
-    if (pts.length < 2 || !(width > 0)) return;
+    // Drawn every race frame (the minimap), so it works in reused scratch buffers rather than per-point arrays. The
+    // arithmetic is unchanged from the array form: same normals, mitres and vertices.
+    const pts = this.stripPoints;
+    pts.length = 0;
+    for (let i = 0; i < points.length; i++) {
+      const p = points[i]!;
+      if (i === 0 || p[0] !== points[i - 1]![0] || p[1] !== points[i - 1]![1]) pts.push(p);
+    }
+    if (pts.length < 2 || !(width > 0)) {
+      pts.length = 0;
+      return;
+    }
     const half = width / 2;
-    const normal = (a: Point, b: Point): Point => {
-      const dx = b[0] - a[0];
-      const dy = b[1] - a[1];
-      const length = Math.hypot(dx, dy) || 1;
-      return [-dy / length, dx / length];
-    };
-    const offsets = pts.map((point, i): Point => {
-      const before = i > 0 ? normal(pts[i - 1]!, point) : undefined;
-      const after = i < pts.length - 1 ? normal(point, pts[i + 1]!) : undefined;
-      if (!before) return [after![0] * half, after![1] * half];
-      if (!after) return [before[0] * half, before[1] * half];
-      const mx = before[0] + after[0];
-      const my = before[1] + after[1];
-      const length = Math.hypot(mx, my);
-      if (length < 1e-6) return [after[0] * half, after[1] * half];
-      // Mitre length is half / cos(theta/2); clamp so hairpins don't spike.
-      const cosHalf = (mx * after[0] + my * after[1]) / length;
-      const mitre = half / Math.max(0.25, cosHalf);
-      return [mx / length * mitre, my / length * mitre];
-    });
-    const [u0, v0, u1, v1] = entry ? this.entryUv(entry) : FULL_UV;
+    const offsets = this.stripOffsets;
+    offsets.length = 2 * pts.length;
+    let beforeX = 0, beforeY = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const point = pts[i]!;
+      const hasAfter = i < pts.length - 1;
+      let afterX = 0, afterY = 0;
+      if (hasAfter) {
+        const next = pts[i + 1]!;
+        const dx = next[0] - point[0];
+        const dy = next[1] - point[1];
+        const length = hypot2(dx, dy) || 1;
+        afterX = -dy / length;
+        afterY = dx / length;
+      }
+      let ox: number, oy: number;
+      if (i === 0) {
+        ox = afterX * half;
+        oy = afterY * half;
+      } else if (!hasAfter) {
+        ox = beforeX * half;
+        oy = beforeY * half;
+      } else {
+        const mx = beforeX + afterX;
+        const my = beforeY + afterY;
+        const length = hypot2(mx, my);
+        if (length < 1e-6) {
+          ox = afterX * half;
+          oy = afterY * half;
+        } else {
+          // Mitre length is half / cos(theta/2); clamp so hairpins don't spike.
+          const cosHalf = (mx * afterX + my * afterY) / length;
+          const mitre = half / Math.max(0.25, cosHalf);
+          ox = mx / length * mitre;
+          oy = my / length * mitre;
+        }
+      }
+      offsets[2 * i] = ox;
+      offsets[2 * i + 1] = oy;
+      beforeX = afterX;
+      beforeY = afterY;
+    }
+    const uv = entry ? this.entryUv(entry) : FULL_UV;
+    const u0 = uv[0], v0 = uv[1], u1 = uv[2], v1 = uv[3];
+    const textureAlpha = entry?.alphaFlag ?? false;
+    const lw = this.layoutWidth, lh = this.layoutHeight;
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i]!;
       const b = pts[i + 1]!;
-      const oa = offsets[i]!;
-      const ob = offsets[i + 1]!;
-      this.writeQuad([
-        this.px(a[0] - oa[0], a[1] - oa[1]), this.px(a[0] + oa[0], a[1] + oa[1]),
-        this.px(b[0] + ob[0], b[1] + ob[1]), this.px(b[0] - ob[0], b[1] - ob[1]),
-      ], [u0, v0, u1, v1], [colour, colour, colour, colour], entry, entry?.alphaFlag ?? false);
+      const oax = offsets[2 * i]!, oay = offsets[2 * i + 1]!;
+      const obx = offsets[2 * i + 2]!, oby = offsets[2 * i + 3]!;
+      this.command(entry, textureAlpha, colour[3] < 1, 6);
+      let at = this.reserve(6 * STRIDE);
+      // Corners 0..3 as writeQuad orders them: a − oa, a + oa, b + ob, b − ob.
+      for (let k = 0; k < QUAD_INDICES.length; k++) {
+        const index = QUAD_INDICES[k]!;
+        const x = index === 0 ? a[0] - oax : index === 1 ? a[0] + oax : index === 2 ? b[0] + obx : b[0] - obx;
+        const y = index === 0 ? a[1] - oay : index === 1 ? a[1] + oay : index === 2 ? b[1] + oby : b[1] - oby;
+        at = this.vertex(at, x / lw, y / lh, index === 0 || index === 3 ? u0 : u1, index < 2 ? v0 : v1, colour);
+      }
+      this.vertexFloats = at;
     }
+    pts.length = 0;
   }
 
   /** Stroke using thickness measured in reference pixels. */
   line(start: Point, end: Point, thickness: number, colour: UiColor): void {
     const dx = (end[0] - start[0]) * this.layoutWidth;
     const dy = (end[1] - start[1]) * this.layoutHeight;
-    const length = Math.hypot(dx, dy);
+    const length = hypot2(dx, dy);
     if (!length || thickness <= 0) return;
     const x = -dy * thickness / (2 * length * this.layoutWidth);
     const y = dx * thickness / (2 * length * this.layoutHeight);

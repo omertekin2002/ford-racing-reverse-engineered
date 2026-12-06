@@ -1,6 +1,7 @@
 import type { GameSettings, DifficultyLevel, RacingLine } from "../formats/databases";
 import type { DrivingInput } from "../input/inputManager";
 import { clamp, lerp, wrapAngle, type Quat, type Vec3 } from "../math/mat4";
+import { hypot2 } from "../math/hypot";
 
 export interface CarTelemetryView {
   readonly position: Readonly<Vec3>;
@@ -185,7 +186,7 @@ export function sampleRacingLine(line: RacingLine, u: number, lane = 0, useAutho
   const lateral = clamp(lane + (useAuthoredOffset ? offset : 0), -width, width);
   const lateralX = lerp(a.lateral[0], b.lateral[0], t);
   const lateralZ = lerp(a.lateral[2], b.lateral[2], t);
-  const lateralLength = Math.hypot(lateralX, lateralZ) || 1;
+  const lateralLength = hypot2(lateralX, lateralZ) || 1;
   const position: Vec3 = [0, 0, 0];
   const forward: Vec3 = [0, 0, 0];
   for (const axis of [0, 1, 2] as const) {
@@ -408,7 +409,7 @@ export class AiDriver {
     const dx = target[0] - car.position[0];
     const dz = target[2] - car.position[2];
     const heading = Math.atan2(car.forward[0], car.forward[2]);
-    const error = Math.hypot(dx, dz) > 1e-6 ? wrapAngle(Math.atan2(dx, dz) - heading) : 0;
+    const error = hypot2(dx, dz) > 1e-6 ? wrapAngle(Math.atan2(dx, dz) - heading) : 0;
     const derivative = this.previousError === undefined || elapsed <= 0
       ? 0 : clamp(wrapAngle(error - this.previousError) / elapsed, -4, 4);
     this.previousError = error;
@@ -508,7 +509,7 @@ export class AiDriver {
   private slipAngle(car: CarTelemetryView): number {
     const v = car.velocity;
     if (!v || car.forward[1] > climbingSlope) return 0;
-    const length = Math.hypot(car.forward[0], car.forward[2]);
+    const length = hypot2(car.forward[0], car.forward[2]);
     if (!(length > 1e-6)) return 0;
     const fx = car.forward[0] / length, fz = car.forward[2] / length;
     const along = v[0] * fx + v[2] * fz;

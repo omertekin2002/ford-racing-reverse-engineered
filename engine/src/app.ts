@@ -49,6 +49,7 @@ import {
   type MenuView, type RaceSetup, type RaceStanding,
 } from "./ui/menuController.js";
 import { UiScreenInstance, type ResolvedUiDrawItem, type UiRect, type UiScreenOptions } from "./ui/uiRuntime.js";
+import { hypot2 } from "./math/hypot.js";
 
 /** How many cars' worth of the race-load bar the track (geometry, textures, collision) fills. */
 const TRACK_LOAD_WEIGHT = 3;
@@ -1727,7 +1728,7 @@ export function isHudWrongWay(
   pathForward: readonly [number, number, number], carForward: readonly [number, number, number],
 ): boolean {
   if (!(Math.abs(lateralOffset) - halfWidth < 25)) return false;
-  const length = Math.hypot(pathForward[0], pathForward[2]) * Math.hypot(carForward[0], carForward[2]);
+  const length = hypot2(pathForward[0], pathForward[2]) * hypot2(carForward[0], carForward[2]);
   if (!(length > 0)) return false;
   return (pathForward[0] * carForward[0] + pathForward[2] * carForward[2]) / length < -0.2;
 }
@@ -2747,6 +2748,22 @@ export class FordRacing3App {
     }
   }
 
+  /**
+   * Measure each AI car's braking and cornering limits (`measureAiCarLimits`, cached per car id), one car per task so
+   * the downloads and car compiles of the same load keep running in between. Stops early if a newer load started.
+   */
+  private async measureLineupLimits(cfgs: readonly ResolvedCarConfig[], seq: number): Promise<void> {
+    for (const cfg of cfgs) {
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+      if (seq !== this.loadRequestSeq || this.disposed) return;
+      try {
+        measureAiCarLimits(cfg);
+      } catch {
+        // Not cached: the race build measures this car again and reports the error there.
+      }
+    }
+  }
+
   private async loadRace(requestId: number, setup: RaceSetup): Promise<void> {
     const seq = ++this.loadRequestSeq;
     const trackId = setup.trackId || this.assets.defaultTrackId;
@@ -2768,11 +2785,11 @@ export class FordRacing3App {
         this.assets.loadTrackData(trackId),
         this.loadHudAtlasResult(hudUnits),
       ]);
-      // The field does not depend on the track: fetch and compile every car while the track downloads.
-      // (The AI cars' limits are still measured last, below. Measuring them earlier saves ~0.6 s of CPU here but
-      // leaves V8's young generation small for the race: ~10x more scavenges per frame, see docs/performance.md.)
+      // The field does not depend on the track: fetch and compile every car while the track downloads, and measure
+      // the AI cars' limits (CPU only, cached per car id) in the gaps between those downloads.
       const lineup = this.raceLineup(setup);
       const cars = lineup ? this.loadLineupModels(lineup.cfgs, setup) : undefined;
+      const limitsMeasured = lineup ? this.measureLineupLimits(lineup.cfgs.slice(1), seq) : undefined;
       // The bar moves as each piece lands: the track counts as TRACK_LOAD_WEIGHT cars.
       const totalWeight = TRACK_LOAD_WEIGHT + (lineup?.cfgs.length ?? 0);
       let doneWeight = 0;
@@ -2806,6 +2823,7 @@ export class FordRacing3App {
 
       const { cfgs: lineupCfgs, playerCfg } = lineup ?? this.raceLineup(setup, true)!;
       const models = await Promise.all(cars ?? this.loadLineupModels(lineupCfgs, setup));
+      await limitsMeasured;
       if (seq !== this.loadRequestSeq || this.disposed) return;
       // Every byte of the race is in: fetch the player's engine sound now, while the race is assembled, so it is
       // decoded by the intro instead of being requested only once the race starts.
@@ -3064,7 +3082,10 @@ export class FordRacing3App {
     const mobile = active.race.canMove;
     const playerSlot = active.racers[0]!;
     const racingLine = active.trackData.racingLine;
-    const playerStand = active.race.standings.find(s => s.isPlayer);
+    // One standings snapshot for the step: each read of `race.standings` sorts and copies every row, and nothing in the
+    // loop below changes a car's progress (the race only advances in `race.update`, after it).
+    const stepStandings = active.race.standings;
+    const playerStand = stepStandings.find(s => s.isPlayer);
     const playerProgressTotal = playerStand?.progress ?? 0;
 
     // Cars an ELIMINATION cut knocked out leave the race: no stepping, collisions, AI traffic or rendering.
@@ -3075,7 +3096,7 @@ export class FordRacing3App {
 
     for (let i = 0; i < racing.length; i++) {
       const r = racing[i]!;
-      const standing = active.race.standings.find(s => s.id === r.id);
+      const standing = stepStandings.find(s => s.id === r.id);
 
       let ctrl: DrivingInput;
       let racelineReady = false;

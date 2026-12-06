@@ -6,6 +6,7 @@ import type { ResolvedCarConfig } from "../formats/databases";
 import { TrackSpatial } from "../physics/trackSpatial";
 import { VehiclePhysics } from "../physics/vehiclePhysics";
 import { EMPTY_DRIVING } from "./raceStep";
+import { hypot2 } from "../math/hypot";
 
 export interface AiCarLimits {
   /** Average deceleration (m/s²) of a full pedal stop from `BRAKE_FROM_MPS` to `BRAKE_TO_MPS`. */
@@ -78,7 +79,7 @@ function measureCornering(config: ResolvedCarConfig): number | undefined {
     });
     if (!reached) continue;
     const v = car.state.linearVelocity;
-    const horizontal = Math.hypot(v[0], v[2]);
+    const horizontal = hypot2(v[0], v[2]);
     if (horizontal > SKIDPAD_MPS * 0.6) peak = Math.max(peak, Math.abs(horizontal * car.state.angularVelocity[1]));
     if (steer >= 1) break;
   }

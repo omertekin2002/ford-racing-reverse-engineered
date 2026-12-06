@@ -5,6 +5,7 @@ import {
   type Mat3, type Mat4, type Vec3,
 } from "../math/mat4.js";
 import { GlContext } from "./glContext.js";
+import { hypot3 } from "../math/hypot.js";
 
 type XbxModel = readonly MeshSlot<MeshPartGeometry>[];
 type Rgb = readonly [number, number, number];
@@ -733,6 +734,7 @@ class FrameScratch {
   readonly shadowModel = new Float32Array(16);
   readonly shadowCenter: Vec3 = [0, 0, 0];
   readonly shadowFootprint: Vec3 = [0, 0, 0];
+  readonly center: Vec3 = [0, 0, 0];
 
   begin(): void {
     this.drawCount = this.matrixCount = 0;
@@ -765,7 +767,8 @@ class FrameScratch {
       (draw as { batch: SceneDraw["batch"] | null }).batch = null;
     }
     this.opaque.length = this.alpha.length = this.shadow.length = 0;
-    this.transforms.length = this.emissions.length = this.steered.length = 0;
+    // Keep the backing stores for the next frame; only drop the matrices they reference.
+    this.transforms.fill(undefined);
   }
 }
 
@@ -934,9 +937,10 @@ export class SceneRenderer {
     if (model.isDisposed) return;
     const frame = this.frame;
     const { nodes, batches, subObjects } = model.geometry;
-    // Indexed by node id; emptied per instance.
+    // Indexed by node id. Every node's entries are written (or cleared) before any child reads them, so the arrays are
+    // overwritten rather than emptied per instance: truncating them dropped their backing stores, and every instance
+    // then regrew all three.
     const { transforms, emissions, steered } = frame;
-    transforms.length = emissions.length = steered.length = 0;
     const moving = Math.abs(car?.wheelSpeed ?? 0) >= (car?.wheelMovingThreshold ?? 12);
     const hasWheelAlternative = subObjects.has("WHEEL_STATIC") && subObjects.has("WHEEL_MOVING");
     const rootMatrix = instance.transform ?? BASE_TRANSFORM;
@@ -944,6 +948,7 @@ export class SceneRenderer {
     // The merged static batches draw every visible node's opaque and cutout triangles at its static pose.
     const merged = useStaticPoses && !instance.hiddenNodes ? model.geometry.static : undefined;
     for (const node of nodes) {
+      transforms[node.id] = undefined;
       const parent = node.parent === null ? rootMatrix : transforms[node.parent];
       if (!parent || instance.hiddenNodes?.has(node.id)) continue;
       let local = node.localTransform;
@@ -973,7 +978,7 @@ export class SceneRenderer {
       emissions[node.id] = emissive;
       steered[node.id] = parentSteered;
     }
-    const center: Vec3 = [0, 0, 0];
+    const center = frame.center;
     if (merged) {
       for (const batch of merged.batches) {
         if (outsideFrustum(planes, BASE_TRANSFORM, batch.center, batch.halfExtent)) continue;
@@ -1040,7 +1045,7 @@ export class SceneRenderer {
     }
     sections.opaque.sort(compareOpaque);
     sections.alpha.sort((a, b) => b.depth - a.depth);
-    const sunLength = Math.hypot(...sun) || 1;
+    const sunLength = hypot3(sun[0], sun[1], sun[2]) || 1;
     this.state = {
       vao: null, frontFace: 0, textures: [], uniforms: new Map(),
       frame: {
@@ -1142,7 +1147,13 @@ export class SceneRenderer {
       gl.uniform1i(u.baseTexture, 0);
       gl.uniform1i(u.detailTexture, 1);
       gl.uniform1i(u.darkTexture, 2);
-      state.uniforms.set(pipeline, set = {});
+      // Every field starts present (numbers as NaN, so the first draw still sets them): one stable shape whose number
+      // fields are stored unboxed, instead of a growing object that boxed each new uniform value.
+      state.uniforms.set(pipeline, set = {
+        transform: undefined, prelit: undefined, additive: undefined, projectShadow: undefined, groundY: NaN,
+        colour: undefined, tint: undefined, emissive: undefined, shine: NaN, cutoff: NaN, hasDetail: undefined,
+        hasDark: undefined,
+      });
     }
     // Positive-depth views show outward-facing XBX triangles clockwise.
     const frontFace = matrixHandedness(transform) * viewSign < 0 ? gl.CCW : gl.CW;
@@ -1260,7 +1271,7 @@ export class SceneRenderer {
     if (rect.width <= 0 || rect.height <= 0) return;
     const { min, max } = carModel.bounds;
     const center = centerOf(carModel.bounds);
-    const radius = Math.max(0.1, Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2);
+    const radius = Math.max(0.1, hypot3(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2);
     const fov = 1.13446;
     const aspect = rect.width / rect.height;
     const halfAngle = Math.min(fov / 2, Math.atan(Math.tan(fov / 2) * aspect));

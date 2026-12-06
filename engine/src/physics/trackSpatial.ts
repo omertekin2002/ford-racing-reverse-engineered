@@ -1,6 +1,7 @@
 import type { Database, RacingLine, SurfaceRecord } from "../formats/databases";
 import type { MeshPartGeometry, MeshSlot, SceneDatabase } from "../formats/xbx";
 import { clamp, lerp, type Vec3 } from "../math/mat4";
+import { hypot2, hypot3 } from "../math/hypot";
 
 export type XbxModel = readonly MeshSlot<MeshPartGeometry>[];
 
@@ -140,7 +141,7 @@ class Grid<T> {
 }
 
 const unit = (x: number, y: number, z: number): Vec3 => {
-  const length = Math.hypot(x, y, z);
+  const length = hypot3(x, y, z);
   return length > 1e-9 ? [x / length, y / length, z / length] : [0, 1, 0];
 };
 const wrap = (value: number, count: number) => ((value % count) + count) % count;
@@ -149,7 +150,7 @@ const edgeSide = (p: Readonly<Vec3>, q: Readonly<Vec3>, x: number, z: number) =>
   (q[0] - p[0]) * (z - p[2]) - (q[2] - p[2]) * (x - p[0]);
 /** `unit(x, y, z)` written into `out`. */
 function unitInto(out: Vec3, x: number, y: number, z: number): Vec3 {
-  const length = Math.hypot(x, y, z);
+  const length = hypot3(x, y, z);
   if (length > 1e-9) {
     out[0] = x / length;
     out[1] = y / length;
@@ -176,6 +177,13 @@ export class TrackSpatial {
   private hasSceneBarriers = false;
   /** Reused `Grid.near` buffers (valid until the next query of the same grid). */
   private readonly nearSegments: number[] = [];
+  /** The spline sample queryProgress refines its nearest point with (only the final sample is returned). */
+  private readonly curveScratch: { point: Vec3; tangent: Vec3 } = { point: [0, 0, 0], tangent: [0, 0, 0] };
+  /** The progress the ground and barrier queries read and drop (valid until the next such query). */
+  private readonly progressScratch: TrackProgress = {
+    interpolant: 0, segmentIndex: 0, distanceAlongTrack: 0, point: [0, 0, 0], forward: [0, 0, 0], right: [0, 0, 0],
+    lateralOffset: 0, halfWidth: 0, curvatureRadius: 0,
+  };
   private readonly nearBarriers: Segment[] = [];
   /** `meshGround` scan state, so the per-triangle loop allocates nothing. */
   private bestTriangle: Triangle | undefined;
@@ -241,7 +249,7 @@ export class TrackSpatial {
     for (let i = 0; i < this.segmentCount; i++) {
       const a = this.position(i);
       const b = this.position(i + 1);
-      geometricLength += Math.hypot(b[0] - a[0], b[2] - a[2]);
+      geometricLength += hypot2(b[0] - a[0], b[2] - a[2]);
       this.segments.insert(Math.min(a[0], b[0]), Math.min(a[2], b[2]), Math.max(a[0], b[0]), Math.max(a[2], b[2]), i);
     }
     this.length = racingLine.length > 0 ? racingLine.length : geometricLength;
@@ -342,8 +350,8 @@ export class TrackSpatial {
 
   queryGroundInto(x: number, y: number, z: number, out: GroundHit): GroundHit {
     if (this.meshGround(x, y, z, out)) return out;
-    const progress = this.queryProgress(x, z);
-    const distance = Math.hypot(x - progress.point[0], z - progress.point[2]);
+    const progress = this.queryProgress(x, z, undefined, this.progressScratch);
+    const distance = hypot2(x - progress.point[0], z - progress.point[2]);
     const hit = this.positions.length > 0 && distance <= this.corridorHalfWidth(progress) + 2;
     const { forward, point } = progress;
     out.hit = hit;
@@ -364,58 +372,75 @@ export class TrackSpatial {
     return Math.max(0, progress.halfWidth * edge + this.corridorMargin);
   }
 
-  private curve(i: number, t: number): { point: Vec3; tangent: Vec3 } {
-    const sample = (axis: 0 | 1 | 2) => {
-      const a = this.position(i - 1)[axis], b = this.position(i)[axis];
-      const c = this.position(i + 1)[axis], d = this.position(i + 2)[axis];
+  /**
+   * The Catmull-Rom point and tangent of segment i at t, written into `point` and `tangent` (the per-axis arithmetic is
+   * unchanged from the closure-and-tuple form this replaced, so results are bit-identical).
+   */
+  private curve(i: number, t: number, point: Vec3, tangent: Vec3): void {
+    const pa = this.position(i - 1), pb = this.position(i), pc = this.position(i + 1), pd = this.position(i + 2);
+    for (let axis = 0; axis < 3; axis++) {
+      const a = pa[axis]!, b = pb[axis]!, c = pc[axis]!, d = pd[axis]!;
       const m1 = (c - a) / 2, m2 = (d - b) / 2;
       const q = 3 * (c - b) - 2 * m1 - m2;
       const r = 2 * (b - c) + m1 + m2;
-      return [b + t * (m1 + t * (q + t * r)), m1 + t * (2 * q + t * 3 * r)];
-    };
-    const [x, dx] = sample(0), [y, dy] = sample(1), [z, dz] = sample(2);
-    return { point: [x!, y!, z!], tangent: [dx!, dy!, dz!] };
+      point[axis] = b + t * (m1 + t * (q + t * r));
+      tangent[axis] = m1 + t * (2 * q + t * 3 * r);
+    }
   }
 
-  queryProgress(x: number, z: number, hintIndex?: number): TrackProgress {
+  /**
+   * The racing-line position nearest (x, z). With `out`, the result is written into it (its vectors included) instead
+   * of a new object: for the per-substep ground and barrier queries, which read it at once and keep nothing.
+   */
+  queryProgress(x: number, z: number, hintIndex?: number, out?: TrackProgress): TrackProgress {
     const count = this.positions.length;
     const segmentCount = this.segmentCount;
     let segmentIndex = 0, t = 0, best = Infinity;
-    const test = (i: number) => {
-      const a = this.position(i), b = this.position(i + 1);
-      const dx = b[0] - a[0], dz = b[2] - a[2];
-      const lengthSq = dx * dx + dz * dz;
-      const fraction = lengthSq > 0 ? clamp(((x - a[0]) * dx + (z - a[2]) * dz) / lengthSq, 0, 1) : 0;
-      const distance = (x - a[0] - dx * fraction) ** 2 + (z - a[2] - dz * fraction) ** 2;
-      if (distance < best) {
-        best = distance;
-        segmentIndex = i;
-        t = fraction;
-      }
-    };
     if (count) {
-      if (hintIndex !== undefined && Number.isFinite(hintIndex)) test(wrap(Math.trunc(hintIndex), segmentCount));
+      // The nearest chord: the hinted segment, then the grid's nearby segments, then (if none is within a cell) all of
+      // them. Written as one loop rather than a closure, whose captured best/t/segmentIndex were boxed on every write.
+      const hasHint = hintIndex !== undefined && Number.isFinite(hintIndex);
+      const hint = hasHint ? wrap(Math.trunc(hintIndex), segmentCount) : 0;
       const nearby = this.nearSegments;
-      for (let k = 0, count = this.segments.near(x, z, this.cellSize, nearby); k < count; k++) test(nearby[k]!);
-      if (best > this.cellSize ** 2) for (let i = 0; i < segmentCount; i++) test(i);
+      let nearCount = 0;
+      for (let pass = 0; pass < 3; pass++) {
+        if (pass === 1) nearCount = this.segments.near(x, z, this.cellSize, nearby);
+        if (pass === 2 && !(best > this.cellSize ** 2)) break;
+        const n = pass === 0 ? (hasHint ? 1 : 0) : pass === 1 ? nearCount : segmentCount;
+        for (let k = 0; k < n; k++) {
+          const i = pass === 0 ? hint : pass === 1 ? nearby[k]! : k;
+          const a = this.position(i), b = this.position(i + 1);
+          const dx = b[0] - a[0], dz = b[2] - a[2];
+          const lengthSq = dx * dx + dz * dz;
+          const fraction = lengthSq > 0 ? clamp(((x - a[0]) * dx + (z - a[2]) * dz) / lengthSq, 0, 1) : 0;
+          const distance = (x - a[0] - dx * fraction) ** 2 + (z - a[2] - dz * fraction) ** 2;
+          if (distance < best) {
+            best = distance;
+            segmentIndex = i;
+            t = fraction;
+          }
+        }
+      }
     }
     if (count >= 3) {
       // Compare the adjacent cubics too: the closest chord may sit on the
       // opposite side of a join from the closest spline point.
       const initialIndex = segmentIndex, initialT = t;
       best = Infinity;
-      for (const [i, start] of [[initialIndex, initialT], [wrap(initialIndex - 1, count), 1],
-        [wrap(initialIndex + 1, count), 0]] as const) {
-        let fraction = start;
+      const { point, tangent } = this.curveScratch;
+      for (let candidate = 0; candidate < 3; candidate++) {
+        const i = candidate === 0 ? initialIndex : wrap(initialIndex + (candidate === 1 ? -1 : 1), count);
+        let fraction = candidate === 0 ? initialT : candidate === 1 ? 1 : 0;
         for (let iteration = 0; iteration < 4; iteration++) {
-          const { point, tangent: [dx, , dz] } = this.curve(i, fraction);
+          this.curve(i, fraction, point, tangent);
+          const dx = tangent[0], dz = tangent[2];
           const lengthSq = dx * dx + dz * dz;
           if (lengthSq < 1e-9) break;
           const next = clamp(fraction + ((x - point[0]) * dx + (z - point[2]) * dz) / lengthSq, 0, 1);
           if (Math.abs(next - fraction) < 1e-6) break;
           fraction = next;
         }
-        const { point } = this.curve(i, fraction);
+        this.curve(i, fraction, point, tangent);
         const distance = (x - point[0]) ** 2 + (z - point[2]) ** 2;
         if (distance < best) {
           best = distance;
@@ -431,24 +456,46 @@ export class TrackSpatial {
 
     const a = this.racingLine.points[segmentIndex];
     const b = this.racingLine.points[wrap(segmentIndex + 1, count)];
-    const start = count ? this.position(segmentIndex) : [x, 0, z] as Vec3;
-    const end = count >= 3 ? this.position(segmentIndex + 1) : this.positions[1] ?? start;
-    const curve = count >= 3 ? this.curve(segmentIndex, t) : {
-      point: start.map((value, i) => lerp(value, end[i]!, t)) as Vec3,
-      tangent: [end[0] - start[0], end[1] - start[1], end[2] - start[2]] as Vec3,
-    };
-    const { point } = curve;
-    const [dx, dy, dz] = Math.hypot(curve.tangent[0], curve.tangent[2]) > 1e-9
-      ? curve.tangent : a?.forward ?? [0, 0, 1];
-    const forward = Math.hypot(dx, dz) > 1e-9 ? unit(dx, dy, dz) : [0, 0, 1] as Vec3;
-    const right = unit(forward[2], 0, -forward[0]);
+    const progress = out ?? {
+      // The same key order as before, for anything that serialises a progress.
+      interpolant: 0, segmentIndex: 0, distanceAlongTrack: 0, point: [0, 0, 0], forward: [0, 0, 0], right: [0, 0, 0],
+      lateralOffset: 0, halfWidth: 0, curvatureRadius: 0,
+    } as TrackProgress;
+    const point = progress.point, tangent = this.curveScratch.tangent;
+    if (count >= 3) this.curve(segmentIndex, t, point, tangent);
+    else {
+      const start = count ? this.position(segmentIndex) : undefined;
+      const sx = start ? start[0] : x, sy = start ? start[1] : 0, sz = start ? start[2] : z;
+      const end = this.positions[1] ?? start;
+      const ex = end ? end[0] : x, ey = end ? end[1] : 0, ez = end ? end[2] : z;
+      point[0] = lerp(sx, ex, t);
+      point[1] = lerp(sy, ey, t);
+      point[2] = lerp(sz, ez, t);
+      tangent[0] = ex - sx;
+      tangent[1] = ey - sy;
+      tangent[2] = ez - sz;
+    }
+    const fallback = a?.forward;
+    const useTangent = hypot2(tangent[0], tangent[2]) > 1e-9;
+    const dx = useTangent ? tangent[0] : fallback ? fallback[0] : 0;
+    const dy = useTangent ? tangent[1] : fallback ? fallback[1] : 0;
+    const dz = useTangent ? tangent[2] : fallback ? fallback[2] : 1;
+    const forward = progress.forward, right = progress.right;
+    if (hypot2(dx, dz) > 1e-9) unitInto(forward, dx, dy, dz);
+    else {
+      forward[0] = 0;
+      forward[1] = 0;
+      forward[2] = 1;
+    }
+    unitInto(right, forward[2], 0, -forward[0]);
     const interpolant = segmentCount ? (segmentIndex + t) / segmentCount : 0;
-    return {
-      interpolant, segmentIndex, distanceAlongTrack: interpolant * this.length, point, forward, right,
-      lateralOffset: (x - point[0]) * right[0] + (z - point[2]) * right[2],
-      halfWidth: Math.max(0, lerp(a?.width ?? 0, b?.width ?? a?.width ?? 0, t) / 2),
-      curvatureRadius: lerp(a?.curvatureRadius ?? 0, b?.curvatureRadius ?? a?.curvatureRadius ?? 0, t),
-    };
+    progress.interpolant = interpolant;
+    progress.segmentIndex = segmentIndex;
+    progress.distanceAlongTrack = interpolant * this.length;
+    progress.lateralOffset = (x - point[0]) * right[0] + (z - point[2]) * right[2];
+    progress.halfWidth = Math.max(0, lerp(a?.width ?? 0, b?.width ?? a?.width ?? 0, t) / 2);
+    progress.curvatureRadius = lerp(a?.curvatureRadius ?? 0, b?.curvatureRadius ?? a?.curvatureRadius ?? 0, t);
+    return progress;
   }
 
   private addSceneBarriers(scene: SceneDatabase, boundaryTypes: readonly string[] | undefined): void {
@@ -456,7 +503,7 @@ export class TrackSpatial {
     const keyFor = (x: number, z: number, endX: number, endZ: number) =>
       `${Math.round(x * 100)},${Math.round(z * 100)}:${Math.round(endX * 100)},${Math.round(endZ * 100)}`;
     const add = (x: number, z: number, endX: number, endZ: number) => {
-      const length = Math.hypot(endX - x, endZ - z);
+      const length = hypot2(endX - x, endZ - z);
       if (!Number.isFinite(length) || length < 1e-5) return;
       const key = keyFor(x, z, endX, endZ);
       if (seen.has(key)) return;
@@ -545,7 +592,7 @@ export class TrackSpatial {
       }
 
       if (this.hasSceneBarriers || !this.positions.length) continue;
-      const progress = this.queryProgress(x, z);
+      const progress = this.queryProgress(x, z, undefined, this.progressScratch);
       const { point, right, lateralOffset } = progress;
       const halfWidth = this.corridorHalfWidth(progress);
       const side = lateralOffset < 0 ? -1 : 1;

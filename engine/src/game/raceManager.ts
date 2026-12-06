@@ -6,6 +6,7 @@ import {
   sampleRacingLine, trackProgressDelta, validateCircuit, wrapTrackProgress,
   type CarControlOutput, type CarTelemetryView, type TrackProgressSample,
 } from "./aiDriver";
+import { hypot2 } from "../math/hypot";
 
 export type RaceMode = "RACING" | "RACING_BOOST" | "ELIMINATION" | "RACELINE" | "OVERTAKE";
 /** The RULES.DAT modes this engine plays; the others (DRAFTING, DUEL, ...) are not implemented yet. */
@@ -189,7 +190,7 @@ export function racingLineRibbon(
   for (let i = 0; i < count; i++) {
     const distance = RACELINE_RIBBON_START + (RACELINE_RIBBON_END - RACELINE_RIBBON_START) * i / (count - 1);
     const { position, lateral } = sampleRacingLine(line, u + distance / line.length, 0, true);
-    const length = Math.hypot(lateral[0], lateral[2]) || 1;
+    const length = hypot2(lateral[0], lateral[2]) || 1;
     const x = lateral[0] / length * half;
     const z = lateral[2] / length * half;
     const y = (sampleGroundHeight(ground, position[0], position[2]) ?? position[1]) + ribbonLift;
@@ -229,7 +230,7 @@ function linePlacement(
   const sample = sampleRacingLine(line, u, lateralOffset ?? 0, lateralOffset === undefined);
   const { position, forward } = sample;
   position[1] = sampleGroundHeight(ground, position[0], position[2]) ?? position[1];
-  const length = Math.hypot(forward[0], forward[2]);
+  const length = hypot2(forward[0], forward[2]);
   const heading: Vec3 = length > 0 ? [forward[0] / length, 0, forward[2] / length] : [0, 0, 1];
   return {
     position, forward: heading, yaw: Math.atan2(heading[0], heading[2]),
@@ -825,7 +826,7 @@ export class RaceManager {
 
   private updateWrongWay(state: EntrantState, car: CarTelemetryView, delta: number, dt: number): void {
     const { forward } = sampleRacingLine(this.options.line, state.u, 0, false);
-    const length = Math.hypot(forward[0], forward[2]) * Math.hypot(car.forward[0], car.forward[2]);
+    const length = hypot2(forward[0], forward[2]) * hypot2(car.forward[0], car.forward[2]);
     const dot = length > 0 ? (forward[0] * car.forward[0] + forward[2] * car.forward[2]) / length : 0;
     const moving = car.speed > 1;
     state.negativeTime = moving && delta < -1e-5 ? state.negativeTime + dt : 0;
