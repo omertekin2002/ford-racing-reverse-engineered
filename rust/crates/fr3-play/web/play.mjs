@@ -1,4 +1,4 @@
-// Plays the browser build in headless Chromium through its menu: picks each race mode with the keyboard, starts the
+// Plays the browser build in headless Chromium through its menus: picks each race mode with the keyboard, starts the
 // race with the autopilot on, and checks that it renders, that the race runs in that mode, and that sound reaches
 // WebAudio's speakers (audio-tap.mjs measures, on the audio thread, everything the page connects to them). Writes a
 // screenshot per screen and the statistics. It also checks that the decoder worker answered every resample job,
@@ -25,30 +25,41 @@ for (const mode of modes) {
   await page.goto(`${url}${url.includes("?") ? "&" : "?"}autopilot&menu`);
   const stats = () => page.evaluate(() => window.fr3Stats?.() ?? {});
   await page.waitForFunction(() => { const s = window.fr3Stats?.(); return s && (s.frames > 2 || s.error); }, undefined, { timeout: 120000 });
-  // Focus the canvas without clicking it (a click is a pointer press on whatever the front end shows there).
+  // Focus the canvas without clicking it: the front end takes a click as a pointer press (on the title, as a key).
   await page.locator("canvas").focus();
-  const press = async (key, times = 1) => {
-    for (let i = 0; i < times; i++) {
-      await page.keyboard.press(key);
-      await page.waitForTimeout(400);
-    }
-  };
-  // The title, then the main menu: down to SINGLE PLAYER, into CMODE.UI.
-  await press("Enter");
   await page.screenshot({ path: `${out}/mode${mode}-1-menu.png` });
+  // The game's front end: any key on the title, SINGLE PLAYER, `mode` steps right on the mode icons, the first car
+  // group and car, the first roster and track, then up to LET'S RACE!!! on the race options. A key that changes
+  // the screen waits for the screen (`ui` in the stats); one within a screen waits a moment, as slow runners draw a
+  // few frames a second.
+  const press = async (key, screen) => {
+    await page.keyboard.press(key);
+    if (screen) await page.waitForFunction(ui => window.fr3Stats?.()?.ui === ui, `menu-${screen}`, { timeout: 60000, polling: 50 });
+    await page.waitForTimeout(screen ? 500 : 1000);
+  };
+  await press("Enter", "MainMenu");
   await press("ArrowDown");
-  await press("Enter");
-  // CMODE.UI: right `mode` times, then on through the car (group, car) and the track (roster, track) to the race
-  // options, where up from LAPS wraps to LET'S RACE!!!.
-  await press("ArrowRight", mode);
+  await press("Enter", "ModeSelect");
+  for (let i = 0; i < mode; i++) await press("ArrowRight");
   await page.screenshot({ path: `${out}/mode${mode}-2-picked.png` });
-  await press("Enter", 5);
+  await press("Enter", "CarSelect");
+  await press("Enter");
+  await press("Enter", "TrackSelect");
+  await press("Enter");
+  await press("Enter", "RaceOptions");
+  // Up from the first row wraps to the last, LET'S RACE!!!, however many rows the mode shows.
   await press("ArrowUp");
+  await page.screenshot({ path: `${out}/mode${mode}-2-options.png` });
   await page.keyboard.press("Enter");
   const t0 = Date.now();
   await page.waitForFunction(() => { const s = window.fr3Stats?.(); return s && (s.screen === "race" || s.message || s.error); }, undefined, { timeout: 120000 });
   const loadMs = Date.now() - t0;
-  await page.waitForTimeout(15000);
+  // Race until the car is past 20 mph on the autopilot (on a slow runner SwiftShader draws a few frames a second,
+  // so a fixed wait can end in the countdown), and at least 15 s, so the sound has played for a while either way.
+  const raceT0 = Date.now();
+  const movingMs = await page.waitForFunction(() => { const s = window.fr3Stats?.(); return s && ((s.phase === "Racing" && s.mph > 20) || s.error); },
+    undefined, { timeout: 120000, polling: 100 }).then(() => Date.now() - raceT0).catch(() => null);
+  await page.waitForTimeout(Math.max(3000, 15000 - (Date.now() - raceT0)));
   const s = await stats();
   const tap = await page.evaluate(() => window.__tapStats());
   const audio = { samples: tap.sound, rmsDb: tap.rmsDb, peak: tap.peak, state: tap.contexts };
@@ -64,10 +75,12 @@ for (const mode of modes) {
     && decoder.jobs >= 2 && decoder.answered === decoder.jobs && decoder.waiting === 0 && !decoder.errors
     && (!decoder.late || decoder.jobs >= 3);
   failed ||= !ok;
-  results.push({ mode, ok, loadMs, stats: s, audio, decoder, errors });
-  console.log(JSON.stringify({ mode: s.mode, ok, loadMs, phase: s.phase, mph: s.mph, place: s.place, stillRacing: s.stillRacing, overtakes: s.overtakes, audio, decoder, errors }));
+  results.push({ mode, ok, loadMs, movingMs, stats: s, audio, decoder, errors });
+  console.log(JSON.stringify({ mode: s.mode, ok, loadMs, movingMs, frameMs: s.meanMs, phase: s.phase, mph: s.mph, place: s.place, stillRacing: s.stillRacing, overtakes: s.overtakes, audio, decoder, errors }));
   await page.close();
 }
+// Each pick raced a different mode.
+if (new Set(results.map(r => r.stats.mode)).size !== results.length) { console.error("the modes picked were not all different"); failed = true; }
 writeFileSync(`${out}/play.json`, JSON.stringify(results, null, 1));
 await browser.close();
 if (failed) { console.error("play test failed"); process.exit(1); }

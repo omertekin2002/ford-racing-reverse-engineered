@@ -362,6 +362,11 @@ impl GameAudio {
         self.control(|engine| engine.set_muted(muted));
     }
 
+    /// A mixer bus's volume, 0 to 1.
+    pub fn set_volume(&mut self, bus: fr3_audio::AudioBus, value: f64) {
+        self.control(|engine| engine.set_volume(bus, value));
+    }
+
     pub fn muted(&self) -> bool {
         match &self.sink {
             Sink::Local(engine) => engine.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).muted(),

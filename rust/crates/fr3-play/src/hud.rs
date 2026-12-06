@@ -35,6 +35,8 @@ pub struct Hud {
     pub quads: Vec<OverlayQuad>,
     scale: f32,
     pub show_help: bool,
+    /// The options' speed units: KPH instead of MPH.
+    pub kph: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -138,6 +140,7 @@ impl Hud {
             quads: Vec::new(),
             scale: 1.0,
             show_help: true,
+            kph: false,
         })
     }
 
@@ -446,9 +449,15 @@ impl Hud {
         }
 
         // Speed, gear and revs, bottom right.
-        let mph = state.speed_mph.abs().round();
-        self.text(D, &format!("{mph}"), [w - 70.0, 392.0], 56.0, Align::Right, WHITE);
-        self.text(B, "MPH", [w - 64.0, 422.0], 18.0, Align::Left, YELLOW);
+        // `speedFromMetresPerSecond`: m/s × 3.6 for KPH, × 3600 × 0.0006215040339 for MPH.
+        let (speed, units) = if self.kph {
+            (state.speed_mph / 0.000_621_504_033_9 * 0.001, "KPH")
+        } else {
+            (state.speed_mph, "MPH")
+        };
+        let speed = speed.abs().round();
+        self.text(D, &format!("{speed}"), [w - 70.0, 392.0], 56.0, Align::Right, WHITE);
+        self.text(B, units, [w - 64.0, 422.0], 18.0, Align::Left, YELLOW);
         let gear = if state.gear < 0.0 {
             "R".to_owned()
         } else if state.gear == 0.0 {

@@ -379,6 +379,12 @@ impl Front {
                     }
                 }
                 Screen::Race if down => ui.key(key),
+                // A key let go over the pause menu still reaches the race, so it is not held when the race resumes.
+                Screen::Race => {
+                    if let Some(game) = &mut self.game {
+                        game.key(key, false);
+                    }
+                }
                 _ => {}
             }
             return Request::None;
@@ -443,6 +449,16 @@ impl Front {
         for command in commands {
             match command {
                 Command::Sound(sound) => self.audio.menu(sound),
+                Command::Settings(settings) => {
+                    // `applySettings`: ENGINE / EFFECTS drives both the engine and the effects buses.
+                    self.audio
+                        .set_volume(fr3_audio::AudioBus::Engine, settings.engine_volume);
+                    self.audio.set_volume(fr3_audio::AudioBus::Sfx, settings.engine_volume);
+                    self.library.hud.kph = settings.kph;
+                    if let Some(game) = &mut self.game {
+                        game.session.racers[0].step.physics.setup.automatic = settings.automatic;
+                    }
+                }
                 Command::Launch(launch) | Command::Restart(launch) => {
                     self.game = None;
                     self.audio.silence();

@@ -303,6 +303,8 @@ pub enum Command {
     Resume,
     QuitToMenu,
     Sound(MenuSound),
+    /// The options changed: the volumes, speed units and gearbox to apply (`applySettings`).
+    Settings(Settings),
     /// Escape on the title screen (natively the game closes).
     Quit,
 }
@@ -1138,6 +1140,9 @@ impl MenuController {
         let changed = changed && (self.race_options != o || self.settings != s || matches!(key, Key::Car | Key::Track));
         if changed {
             self.refresh(assets);
+        }
+        if self.settings != s {
+            self.commands.push(Command::Settings(self.settings));
         }
         changed
     }

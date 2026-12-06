@@ -91,9 +91,10 @@ mod report {
         let s = front.frame_times.summary().unwrap_or_default();
         let stats = running.renderer.stats();
         let mut json = format!(
-            "{{\"adapter\":\"{}\",\"frames\":{frames},\"screen\":\"{}\",\"meanMs\":{:.3},\"p50Ms\":{:.3},\"p95Ms\":{:.3},\"p99Ms\":{:.3},\"draws\":{},\"triangles\":{},\"size\":[{},{}],\"audio\":{}",
+            "{{\"adapter\":\"{}\",\"frames\":{frames},\"screen\":\"{}\",\"ui\":\"{}\",\"meanMs\":{:.3},\"p50Ms\":{:.3},\"p95Ms\":{:.3},\"p99Ms\":{:.3},\"draws\":{},\"triangles\":{},\"size\":[{},{}],\"audio\":{}",
             running.adapter,
             front.screen_name(),
+            front.state_name(),
             s[0],
             s[1],
             s[2],

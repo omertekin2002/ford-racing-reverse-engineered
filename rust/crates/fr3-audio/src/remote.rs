@@ -13,7 +13,8 @@ use std::sync::Arc;
 
 use crate::bank::SharedAudio;
 use crate::engine::{
-    AudioEngine, CountdownStep, DrivingAudioState, EngineBank, EngineLayer, EngineLayerRole, MenuSound, TyreSurface,
+    AudioBus, AudioEngine, CountdownStep, DrivingAudioState, EngineBank, EngineLayer, EngineLayerRole, MenuSound,
+    TyreSurface,
 };
 use crate::sample::{AudioSample, Pcm, SampleLoop};
 
@@ -31,6 +32,8 @@ pub trait AudioControl {
     fn play_collision(&mut self, impulse: f64);
     fn play_menu(&mut self, sound: MenuSound);
     fn set_muted(&mut self, muted: bool);
+    /// A bus's volume, 0 to 1 (the options' sliders).
+    fn set_volume(&mut self, bus: AudioBus, value: f64);
 }
 
 impl AudioControl for AudioEngine {
@@ -73,6 +76,9 @@ impl AudioControl for AudioEngine {
     fn set_muted(&mut self, muted: bool) {
         AudioEngine::set_muted(self, muted);
     }
+    fn set_volume(&mut self, bus: AudioBus, value: f64) {
+        AudioEngine::set_volume(self, bus, value);
+    }
 }
 
 mod op {
@@ -86,7 +92,10 @@ mod op {
     pub const COLLISION: u8 = 8;
     pub const MENU: u8 = 9;
     pub const MUTED: u8 = 10;
+    pub const VOLUME: u8 = 11;
 }
+
+const BUSES: [AudioBus; 4] = [AudioBus::Master, AudioBus::Sfx, AudioBus::Engine, AudioBus::Ui];
 
 const ROLES: [EngineLayerRole; 8] = [
     EngineLayerRole::HighLoaded,
@@ -243,6 +252,11 @@ impl AudioControl for CommandWriter {
     fn set_muted(&mut self, muted: bool) {
         self.u8(op::MUTED);
         self.u8(u8::from(muted));
+    }
+    fn set_volume(&mut self, bus: AudioBus, value: f64) {
+        self.u8(op::VOLUME);
+        self.u8(index_of(&BUSES, &bus));
+        self.f64(value);
     }
 }
 
@@ -404,6 +418,11 @@ pub fn apply_commands(target: &mut dyn AudioControl, bytes: &[u8]) -> Result<(),
             op::MUTED => {
                 let muted = r.flag()?;
                 target.set_muted(muted);
+            }
+            op::VOLUME => {
+                let bus = *BUSES.get(usize::from(r.u8()?)).ok_or("bad audio bus")?;
+                let value = r.f64()?;
+                target.set_volume(bus, value);
             }
             other => return Err(format!("unknown audio command {other}")),
         }
