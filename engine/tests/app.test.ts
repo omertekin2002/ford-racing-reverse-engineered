@@ -1511,14 +1511,14 @@ test("car select keeps at most eight compiled cars, dropping the least recently 
 
   // Cars browsed past whose loads finish after the selected car's are trimmed too.
   const slow = new Map<string, Deferred<unknown>>();
-  app.assets.load3dBundle = (dir: string) => {
+  app.assets.loadModelSource = (dir: string) => {
     if (!slow.has(dir)) slow.set(dir, deferred());
     return slow.get(dir)!.promise;
   };
   const passed = ["C11", "C12", "C13"].map(id => { app.carConfigs.set(id, cfg(id)); return app.loadTurntableCar(id); });
   app.carConfigs.set("C14", cfg("C14"));
   const selected = app.loadTurntableCar("C14");
-  const bundle = { xbx: {}, textures: { textures: [] }, binInfo: {}, scene: {} };
+  const bundle = { files: {}, textures: { textures: [] } };
   slow.get("3DDATA/CARS/C14")!.resolve(bundle);
   await selected;
   for (const id of ["C11", "C12", "C13"]) slow.get(`3DDATA/CARS/${id}`)!.resolve(bundle);
