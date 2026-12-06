@@ -286,3 +286,56 @@ The remaining top sites are `collect`, `tyreForce`, `normalizeInto`,
 `transformDirection` and `wheelContact`, at about 40–110 KB per frame each.
 What they still allocate was not traced further. A likely source is heap
 numbers: V8 boxes a double when it passes one to a call it did not inline.
+
+## Race loading
+
+`FordRacing3App.loadRace` used to fetch the track, compile it, and only then
+fetch and compile the six cars one after another, each waiting for the last.
+The field does not depend on the track, so it now picks the lineup first and
+requests every car's model together with the track, the track data and the
+HUD atlas. Each car compiles as soon as its bundle lands, while the track is
+still downloading. The loading bar moves once per car and once for the track
+(which counts as three cars), and never moves backwards. Once the last car is
+in, the player's engine sound bank is requested, so it arrives during the
+intro instead of after the race starts. The AI cars' braking and cornering
+limits are still measured last (see below).
+
+Measured on 2026-12-06 with a headless Chromium 158 at 1280×720, with the
+title's background prefetch finished and a key pressed on the title (so the
+menu's shared sound banks are already loaded, as for a player). The network
+was throttled through the DevTools Protocol to 5 MB/s with 40 ms latency, and
+the timer runs from `launchQuickRace` to the race's `INTRO` phase (the race
+attached and drawn). Medians of 3 runs after and 6 runs before, alternating:
+
+| Track | Race bytes | Before | After | Last race byte (before → after) |
+|---|---|---|---|---|
+| ENGAF | 5.10 MB, 42 requests | 3,051 ms | 2,427 ms (**−624 ms**) | 1,957 → 968 ms |
+| TMONZA | 5.06 MB, 44 requests | 3,138 ms | 2,607 ms (**−531 ms**) | 2,170 → 953 ms |
+| DTOWN1F | 5.72 MB, 44 requests | 3,259 ms | 2,602 ms (**−657 ms**) | 2,103 → 1,094 ms |
+
+The downloads now finish in half the time. What is left after the last byte
+is CPU: compiling the track (about 0.4 s here), measuring the AI cars' limits
+(about 0.6 s) and building the race. These are SwiftShader numbers on a
+shared cloud CPU, so a desktop will spend less on the CPU part. The same
+requests and bytes are made before and after. Screenshots of the menus and of
+a race match the old build's, except the animated credits title, the spinning
+turntable car and the moving AI cars, which differ just as much between two
+runs of the old build.
+
+### Why the AI limits are still measured last
+
+`measureAiCarLimits` drives each AI car through a braking and a skidpad run in
+`VehiclePhysics` (about 100 ms per car here, cached per car id). Measuring it
+during the download, before the track compile, took the load to about 1.9 s.
+But the frame benchmark then showed 90–130 minor GCs in the 300-frame window
+instead of 8–10 (about 90 ms instead of 30 ms of GC), in 7 of 12 track runs, and in every
+run when all the AI cars were measured in one block up front. Frame times and
+allocation per frame did not change. Launching Chromium with
+`--js-flags=--min-semi-space-size=16` removed the extra GCs, so the cause is
+V8's young-generation sizing: the measurement allocates heavily, and when it
+is the last thing before the race, V8 enters the race with a grown young
+generation. When it runs earlier, the young generation has shrunk again by the
+time the race starts, and at about 0.85 MB per frame the race then scavenges
+every few frames. With the measurement left last, the final build shows 8–10
+GCs on every track, as before. Cutting the race's per-frame allocation further
+would remove this dependence and free the 0.6 s.

@@ -1794,6 +1794,55 @@ test("a race load finishing after Esc (or after the menu moved on) never becomes
   }
 });
 
+test("a race load fetches every car and the engine sound alongside the track, and the bar moves per car", demoOptions, async () => {
+  const { assets, cars, tracks } = await frontEnd();
+  const menu = new MenuController({ cars, tracks, trackId: assets.defaultTrackId, languages: assets.languages });
+  const track = deferred<void>();
+  const requested: string[] = [];
+  const banks: string[] = [];
+  const raceAssets = Object.create(assets) as typeof assets;
+  raceAssets.load3dBundle = async (dir: string) => {
+    requested.push(dir.toUpperCase());
+    if (/TRACKS/i.test(dir)) await track.promise;
+    return assets.load3dBundle(dir);
+  };
+  raceAssets.loadSpc = (path: string) => { banks.push(path.toUpperCase()); return assets.loadSpc(path); };
+  const { app } = appHarness({ assets: raceAssets, menu, carConfigs: new Map(assets.installedCars.map(cfg => [cfg.car.id, cfg])) });
+  app.loadEngineBankForCar = async () => undefined;
+  const progress: number[] = [];
+  const setLoadProgress = menu.setLoadProgress.bind(menu);
+  menu.setLoadProgress = (id: number, value: number) => { progress.push(value); return setLoadProgress(id, value); };
+  let completedAt: { banks: number } | undefined;
+  const completeLoad = menu.completeLoad.bind(menu);
+  menu.completeLoad = (id: number) => { completedAt = { banks: banks.length }; return completeLoad(id); };
+
+  press(menu, "anyKey");
+  menu.updateRaceOptions({ opponents: 5 });
+  menu.activate("select-car");
+  menu.activate("launch");
+  const launch = menu.drainCommands().find(command => command.type === "LaunchRaceRequest");
+  assert.ok(launch && launch.type === "LaunchRaceRequest");
+  const loading = app.loadRace(launch.requestId, launch.setup);
+  await flush();
+
+  // With the track still downloading, all six cars are already requested and the bar has moved for those that landed.
+  const carDirs = requested.filter(dir => !/TRACKS/.test(dir));
+  assert.equal(carDirs.length, 6, `cars requested before the track arrived: ${carDirs.join(", ")}`);
+  assert.ok(progress.length >= 2, `per-car progress while the track loads (${progress.join(", ")})`);
+  track.resolve();
+  await loading;
+
+  assert.equal(menu.getView().state, "IN_GAME");
+  assert.equal(app.activeRace?.racers.length, 6);
+  // 0.08, one step per car, one for the track, then 1: never backwards.
+  assert.ok(progress.length >= 6 + 3, `progress steps: ${progress.join(", ")}`);
+  for (let i = 1; i < progress.length; i++) assert.ok(progress[i]! >= progress[i - 1]!, `progress went back: ${progress.join(", ")}`);
+  assert.equal(progress.at(-1), 1);
+  const { bankPath } = resolveCarEngineSound(app.activeRace!.racers[0]!.config, assets.tables.engineSounds);
+  assert.ok(completedAt && completedAt.banks > 0 && banks.includes(bankPath.toUpperCase()),
+    `the player's engine bank (${bankPath}) is requested before the race starts (${banks.join(", ")})`);
+});
+
 // ─── Pointer-only front end (scene.filterInput + MenuController, as FordRacing3App.stepMenu runs them) ─────
 
 function pointerMenu(ctx: MenuSceneContext, cars: MenuCar[], tracks: MenuTrack[], trackId: string, languages: readonly string[]) {

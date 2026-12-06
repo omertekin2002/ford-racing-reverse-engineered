@@ -50,6 +50,9 @@ import {
 } from "./ui/menuController.js";
 import { UiScreenInstance, type ResolvedUiDrawItem, type UiRect, type UiScreenOptions } from "./ui/uiRuntime.js";
 
+/** How many cars' worth of the race-load bar the track (geometry, textures, collision) fills. */
+const TRACK_LOAD_WEIGHT = 3;
+
 export interface EngineSnapshot {
   status: string;
   fps: number;
@@ -2706,6 +2709,44 @@ export class FordRacing3App {
     return [...preset, ...fill].slice(0, count);
   }
 
+  /**
+   * The race's cars, player first. `undefined` when the field cannot be resolved yet (no car tables), unless
+   * `required`, which lets the error surface where the race is assembled.
+   */
+  private raceLineup(setup: RaceSetup, required = false): { playerCfg: ResolvedCarConfig; cfgs: ResolvedCarConfig[] } | undefined {
+    try {
+      const playerCfg = this.carConfigs.get(setup.carId) ?? this.assets.installedCars[0]!;
+      const opponentIds = this.pickOpponents(setup, playerCfg);
+      return { playerCfg, cfgs: [playerCfg, ...opponentIds.map(id => this.carConfigs.get(id)!)] };
+    } catch (cause) {
+      if (required) throw cause;
+      return undefined;
+    }
+  }
+
+  /** Every lineup car's model, all requested at once (the player's livery first, then the AI cars' spread). */
+  private loadLineupModels(cfgs: readonly ResolvedCarConfig[], setup: RaceSetup): Promise<CompiledModel>[] {
+    return cfgs.map((cfg, i) => {
+      const livery = i === 0
+        ? (setup.livery ?? cfg.car.liveries[0]?.type)
+        : cfg.car.liveries[i % Math.max(1, cfg.car.liveries.length)]?.type;
+      const model = this.getOrCompileModel(cfg.shapeFolder, livery);
+      // A track failure ends the load before these are awaited; their own failure is reported there, not here.
+      model.catch(() => undefined);
+      return model;
+    });
+  }
+
+  /** Start downloading (and parsing) the car's engine sound bank; `loadEngineBankForCar` picks it up from the cache. */
+  private prefetchEngineBank(cfg: ResolvedCarConfig): void {
+    try {
+      const { bankPath } = resolveCarEngineSound(cfg, this.assets.tables.engineSounds);
+      void this.assets.loadSpc(bankPath).catch(() => undefined);
+    } catch {
+      // Audio is optional: the race starts with the procedural fallback.
+    }
+  }
+
   private async loadRace(requestId: number, setup: RaceSetup): Promise<void> {
     const seq = ++this.loadRequestSeq;
     const trackId = setup.trackId || this.assets.defaultTrackId;
@@ -2722,13 +2763,28 @@ export class FordRacing3App {
     };
     try {
       const hudUnits = this.menu.getView().settings.speedUnits;
-      const [trackBundle, trackData, hudResult] = await Promise.all([
+      const trackLoad = Promise.all([
         this.assets.load3dBundle(trackDirectory(trackId)),
         this.assets.loadTrackData(trackId),
         this.loadHudAtlasResult(hudUnits),
       ]);
+      // The field does not depend on the track: fetch and compile every car while the track downloads.
+      // (The AI cars' limits are still measured last, below. Measuring them earlier saves ~0.6 s of CPU here but
+      // leaves V8's young generation small for the race: ~10x more scavenges per frame, see docs/performance.md.)
+      const lineup = this.raceLineup(setup);
+      const cars = lineup ? this.loadLineupModels(lineup.cfgs, setup) : undefined;
+      // The bar moves as each piece lands: the track counts as TRACK_LOAD_WEIGHT cars.
+      const totalWeight = TRACK_LOAD_WEIGHT + (lineup?.cfgs.length ?? 0);
+      let doneWeight = 0;
+      const advance = (weight: number) => {
+        doneWeight += weight;
+        if (seq === this.loadRequestSeq && !this.disposed) {
+          this.menu.setLoadProgress(requestId, 0.08 + (doneWeight / totalWeight) * 0.86);
+        }
+      };
+      cars?.forEach(car => { car.then(() => advance(1), () => undefined); });
+      const [trackBundle, trackData, hudResult] = await trackLoad;
       if (seq !== this.loadRequestSeq || this.disposed) return;
-      this.menu.setLoadProgress(requestId, 0.35);
 
       let trackModel = this.trackModelCache.get(trackKey);
       if (!trackModel || trackModel.isDisposed) {
@@ -2746,22 +2802,14 @@ export class FordRacing3App {
         );
         this.trackSpatialCache.set(trackKey, spatial);
       }
-      this.menu.setLoadProgress(requestId, 0.52);
+      advance(TRACK_LOAD_WEIGHT);
 
-      const playerCfg = this.carConfigs.get(setup.carId) ?? this.assets.installedCars[0]!;
-      const opponentIds = this.pickOpponents(setup, playerCfg);
-
-      const lineupCfgs = [playerCfg, ...opponentIds.map(id => this.carConfigs.get(id)!)];
-      const models: CompiledModel[] = [];
-      for (let i = 0; i < lineupCfgs.length; i++) {
-        const cfg = lineupCfgs[i]!;
-        const livery = i === 0
-          ? (setup.livery ?? cfg.car.liveries[0]?.type)
-          : cfg.car.liveries[i % Math.max(1, cfg.car.liveries.length)]?.type;
-        models.push(await this.getOrCompileModel(cfg.shapeFolder, livery));
-        if (seq !== this.loadRequestSeq || this.disposed) return;
-        this.menu.setLoadProgress(requestId, 0.52 + ((i + 1) / lineupCfgs.length) * 0.42);
-      }
+      const { cfgs: lineupCfgs, playerCfg } = lineup ?? this.raceLineup(setup, true)!;
+      const models = await Promise.all(cars ?? this.loadLineupModels(lineupCfgs, setup));
+      if (seq !== this.loadRequestSeq || this.disposed) return;
+      // Every byte of the race is in: fetch the player's engine sound now, while the race is assembled, so it is
+      // decoded by the intro instead of being requested only once the race starts.
+      this.prefetchEngineBank(playerCfg);
 
       const racingLine = trackData.racingLine;
       const ground = (x: number, z: number) => {
