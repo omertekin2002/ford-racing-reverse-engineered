@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ford Racing 3 (Rust build)</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; outline: none; }
+  #status { position: fixed; left: 12px; bottom: 10px; color: #ccc; font: 13px system-ui, sans-serif; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="fr3" tabindex="0"></canvas>
+<div id="status">Loading race...</div>
+<script type="module">
+  import init, { fr3_stats } from "./fr3_play.js";
+  const status = document.getElementById("status");
+  init().then(() => { window.fr3Stats = () => JSON.parse(fr3_stats() || "{}"); })
+    .catch(error => { status.textContent = `Failed: ${error}`; });
+  const poll = setInterval(() => {
+    let stats = {};
+    if (!window.fr3Stats) return;
+    try { stats = window.fr3Stats(); } catch { return; }
+    if (stats.error) { status.textContent = `Failed: ${stats.error}`; clearInterval(poll); }
+    else if (stats.frames) { status.textContent = ""; document.getElementById("fr3").focus(); clearInterval(poll); }
+  }, 250);
+</script>
+</body>
+</html>

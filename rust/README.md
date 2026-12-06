@@ -11,8 +11,10 @@ the TypeScript + WebGL2 engine in `engine/` and is ported from it bottom-up, one
    `VehiclePhysics` constructor derives, its per-step driving simulation, the real tracks' collision worlds it
    drives on, the race rules, the car-to-car collisions and the AI driver, so a whole six-car AI race runs headless,
    see below)
-4. rendering
-5. the app and its web build
+4. rendering (started: `fr3-render`, the race scene drawn with wgpu on Vulkan, Metal, DX12, WebGPU or WebGL2, see
+   below)
+5. the app and its web build (started: `fr3-play`, one playable race on a real track against five AI rivals, as a
+   native window and as a browser page, see below)
 
 Core crates do no I/O and must build for `wasm32-unknown-unknown`. Host filesystem access sits behind
 features such as `fr3-vfs`'s default `std-fs`.
@@ -28,6 +30,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --release --locked
 cargo check -p fr3-vfs --no-default-features --target wasm32-unknown-unknown --locked
 cargo check -p fr3-formats --target wasm32-unknown-unknown --locked
+cargo check -p fr3-render -p fr3-play --target wasm32-unknown-unknown --locked
 cargo check -p fr3-physics --target wasm32-unknown-unknown --locked
 ```
 
@@ -331,6 +334,64 @@ a pure-pursuit driver aiming at the racing line, printing the lap time, speeds, 
 `FORD_GT`) through a standing start, a part-throttle circle and a stop on a tarmac plane, printing its trajectory, 0-60
 and 0-100 times, and how long the steps took, and plotting the path when asked. Its final position after 2,400 frames
 has the same bits in TypeScript, natively and in WebAssembly.
+
+## `fr3-render`
+
+`fr3-render` draws a race: a port of `engine/src/render/sceneRenderer.ts` onto wgpu, so one renderer runs natively
+(Vulkan, Metal, DX12, or GL) and in the browser (WebGPU, or WebGL2 where WebGPU is missing).
+
+The `geometry` module ports `compileModelGeometry` and `mergeStaticBatches` without any GPU dependency. A model's scene
+roots (a track's `*_CUT_UP` sectors and `*_OBJECTS`, or every root of a car) become nodes with local and world
+transforms (attachment poses from yaw, pitch and roll, secondary records, LOD roots keeping their first child), and each
+node's mesh parts are grouped by material into batches. The material is read from the part's descriptor words as
+TypeScript reads them: colour, shine, the subtractive "dark" layer, the detail layer, prelighting, additive blending and
+the opaque, cutout, alpha or shadow pass, with the texture chosen for the livery as `textureSelectors` chooses it. A
+track's opaque and cutout batches are also merged by material and 512-unit XZ cell into world space (mirroring nodes get
+their winding swapped): ENGAF's 1,330 nodes compile to 1,857 batches, whose opaque and cutout ones merge into 279. `tests/compile.rs` compiles ENGAF and the Ford GT from
+`game/` and checks every index, texture reference and merged triangle.
+
+The `renderer` module draws a frame as `SceneRenderer.drawFrame` does: the sky gradient, the opaque and cutout batches
+sorted by model and texture, the cars' projected shadow meshes (or a soft contact shadow), then the alpha batches back
+to front, with additive ones blended ONE/ONE, each frustum-culled. Cars draw per node: wheels spin and the front ones
+steer, the static or moving wheel, the brake, reverse and head lights and the boost exhaust show as TypeScript shows
+them. The WGSL shaders port the GLSL ones (hemisphere and sun lighting, the vehicle variant's Fresnel sky reflection
+and specular, linear or exponential fog). Textures upload as BC1/BC2 blocks when the device has
+`TEXTURE_COMPRESSION_BC` (the WebGL build's `WEBGL_compressed_texture_s3tc`), else decoded to RGBA8. Anisotropic
+filtering is a constructor argument: 1 draws as the WebGL build does; 8 sharpens the road at grazing angles at almost
+no cost on a real GPU, but multiplied a frame's time by 2.7 on SwiftShader. A HUD overlay of textured quads draws last.
+
+## `fr3-play`
+
+`fr3-play` is the playable build: one race (by default three laps of ENGAF in the Ford GT, against the race sweep's
+lineup) with the player's car on the keyboard, in a native window or a browser canvas (winit). The `session` module
+ports `FordRacing3App.loadRace` and `stepRace`: the player and five `AiDriver` cars on `RaceManager`'s grid, held
+through the intro and the countdown, then stepped with the same fr3-physics functions as the race sweep (the AI's
+recovery and catch-up, car-to-car collisions, RACING_BOOST's boost refills and RACELINE's line energy), at a fixed
+60 Hz however fast frames come (at most six steps a frame). RACING, RACING_BOOST and RACELINE are playable;
+ELIMINATION and OVERTAKE are not yet. The `camera` module ports `CameraController` (chase far and near with their
+damped yaw and height, hood, bumper, look-back, the intro and finish orbits) with `CAMERAS.DAT`'s presets, and `hud`
+draws place, lap, race time, best lap, speed, gear, revs, the countdown and the finish in the game's own bitmap
+fonts.
+
+Keys are `inputManager.ts`'s: arrows or WASD to drive, Space handbrake, Shift or X boost, E/Q gear up and down (with
+`--manual`), R reset, C camera, B look back, H hides the key help, F shows the frame rate, Escape quits natively.
+
+```sh
+cd rust
+cargo run --release -p fr3-play -- --game ../game [--track ENGAF] [--car FORD_GT] [--laps 3] [--mode RACING]
+    [--difficulty 0|1|2] [--manual] [--autopilot] [--anisotropy 1..16] [--quit-after SECONDS]
+# Offscreen, no window: a race at 60 Hz of race time per frame, screenshots and frame times in DIR/report.json
+cargo run --release -p fr3-play -- capture --game ../game --out DIR [--seconds 40] [--shots 1,4,10] [--width 1280]
+    [--height 720] [--hold-throttle] [--camera-switches 50,55] [--autopilot] [--laps 1]
+# The browser build: wasm (wasm-bindgen-cli 0.2.130), its glue, index.html and race.pak, the 53 files (5.3 MB) the
+# race reads, in OUT; serve OUT over HTTP and open index.html (?track=, ?car=, ?laps=, ?autopilot, ?aniso=8)
+crates/fr3-play/web/build.sh ../game OUT
+```
+
+The browser page asks for WebGPU and falls back to WebGL2, fetches `race.pak` (`fr3-play pack` writes it from the
+files a race actually reads) and exposes the latest frame's statistics as `fr3_stats()`. `tests/race.rs` drives the
+player's car with the keyboard's controls (5 s of throttle, then full lock) and runs a one-lap race on the autopilot
+from the grid to the finish, without a GPU.
 
 ## Corpus tests
 
