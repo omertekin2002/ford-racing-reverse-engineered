@@ -2908,6 +2908,7 @@ class CarEvidenceTests(unittest.TestCase):
                 (0x00520b3a, "0f8f69060000", "CAR_SETUP_TYPE: its select path ends at 0x005211a9, not at its handler "
                                              "0x005211a8"),
                 (0x005211a8, "bb20000000", "CAR_SETUP_TYPE name size: site 0x005211a8 (bb20000000) is not bb40000000"),
+                (0x005211b0, "89f0", "CAR_SETUP_TYPE name reader: site 0x005211b0 (89f0) is not 89f8"),
                 (0x005211b2, "e80ad6f0ff", "CAR_SETUP_TYPE name read: site 0x005211b2 (e80ad6f0ff) is not e809d6f0ff"),
                 (0x005211b7, "8d45a0", "CAR_SETUP_TYPE: the lookup at 0x005211ba is not passed the buffer the name was "
                                        "read into"),
@@ -2933,6 +2934,8 @@ class CarEvidenceTests(unittest.TestCase):
         # A missing site of the path, or one whose claim is not about the tag.
         self.assertReports("CAR_SETUP_TYPE: no byte-checked select site at 0x00520b38",
                            self.problems(self.without(0x00520b38)))
+        self.assertReports("CAR_SETUP_TYPE name reader: no byte-checked car loader site at 0x005211b0",
+                           self.problems(self.without(0x005211b0)))
         self.assertReports("CAR_SETUP_TYPE argument pop: no byte-checked car loader site at 0x005211ed",
                            self.problems(self.without(0x005211ed)))
         self.assertIn("CAR_SETUP_TYPE: the claim at its selecting jump 0x00520b3a is not about CAR_SETUP_TYPE",
@@ -2966,6 +2969,28 @@ class CarEvidenceTests(unittest.TestCase):
         stores = drifted(CAR_REFERENCE_STORES, ("CAR_SETUP_TYPE", "missing", "message", "text"), "Can't find %s setup data")
         self.assertIn("CAR_SETUP_TYPE message string: no byte-checked data \"Can't find %s setup data\" at 0x00581934",
                       self.problems(stores=stores))
+
+    def test_each_name_read_passes_the_reader(self):
+        # Every handler passes the reader (EDI) in EAX just before the string reader call, as the tag loop head does;
+        # without that site, or with other bytes or a claim about another tag, only that reference loses its basis.
+        for tag, entry in CAR_REFERENCE_STORES.items():
+            va = int(entry["read"]["reader"], 16)
+            with self.subTest(tag=tag):
+                self.assertEqual(va + 2, int(entry["read"]["call"], 16))
+                for evidence, fragment in (
+                        (self.without(va), f"{tag} name reader: no byte-checked car loader site at 0x{va:08x}"),
+                        (self.replaced(va, bytes="89f0"), f"{tag} name reader: site 0x{va:08x} (89f0) is not 89f8"),
+                        (self.replaced(va, claim="Car loader passes EDI"),
+                         f"{tag} name reader: the claim at 0x{va:08x} is not about {tag}")):
+                    found = car_evidence_problems(evidence, self.tags)
+                    self.assertIn(fragment, found[tag])
+                    self.assertEqual([name for name, items in found.items() if items], [tag])
+        # The map pointing the reader at another instruction of the handler.
+        stores = drifted(CAR_REFERENCE_STORES, ("CAR_ENGINE_TYPE", "read", "reader"), "0x00520ebc")
+        problems = self.problems(stores=stores)
+        self.assertIn("CAR_ENGINE_TYPE: the reader site 0x00520ebc is not the instruction just before the string reader "
+                      "call at 0x00520ec1", problems)
+        self.assertReports("CAR_ENGINE_TYPE name reader: site 0x00520ebc (8d559c) is not 89f8", problems)
 
     def test_lookup_compared_offset_is_decoded_from_the_shape(self):
         self.assertEqual(lookup_compared_offset(LOOKUP_SHAPE), 0)
@@ -3073,7 +3098,7 @@ class CarEvidenceTests(unittest.TestCase):
                  *((int(entry["routine"], 16), int(entry["routine"], 16) + entry["size"])
                    for entry in CAR_LOOKUPS.values())]
         sites = [(va, raw) for va, raw, _ in EVIDENCE if any(start <= va < end for start, end in spans)]
-        self.assertEqual(len(sites), 124 + 7 + 6 * 13)
+        self.assertEqual(len(sites), 130 + 7 + 6 * 13)
         for va, raw in sites:
             with self.subTest(va=f"0x{va:08x}"):
                 mine, jump = memory_operand(raw), conditional_jump(raw, va)

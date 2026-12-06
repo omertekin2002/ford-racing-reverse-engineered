@@ -648,7 +648,8 @@ fail the check.
   - the registry ID in `analysis/tags.json`;
   - that the select path follows on, site by site, and admits exactly that ID;
   - that the path ends at the handler and its last jump's claim names the tag;
-  - the name read, and that the lookup is passed the same buffer;
+  - the name read (size, buffer, and the reader passed in `EAX` just before the
+    call), and that the lookup is passed the same buffer;
   - that the call targets the lookup of the tag's database;
   - a dword store of `EAX` at `[esi + offset]`, inside the record and past the
     name;
@@ -685,10 +686,15 @@ the [Bodies page](#body-dossier). When the body references were first resolved t
 and without them: only `routines.html` gained the 22 new byte-checked sites (1,612 in all, 1,570 instructions and
 42 data). The setup references (`CAR_SETUP_TYPE`, `+0x19c`, no unit or meaning claimed for the pointer) are in
 `cars.json` only: no page shows setups yet, so the Cars page still shows each car's setup as a declared name. When
-they were resolved every page but `routines.html` stayed byte-identical; it gained 31 sites (2,652 in all, 2,594
-instructions and 58 data). After the tag loop the loader also tests the stored setup pointer
-(`cmp dword ptr [esi + 0x19c], 0` at `0x00521189`, `je` at `0x00521190`); like its tests of `+0x1a8` and `+0x1ac`
-just around it, that check is not mapped yet.
+they were resolved every page but `routines.html` stayed byte-identical; it gained 37 sites (2,658 in all, 2,600
+instructions and 58 data): the setup path's 30 and its string, and, for every reference handler, the
+`mov eax, edi` just before its string reader call, which passes the reader (`EDI`) in `EAX` as the head of the tag
+loop does. `car_evidence_problems()` now requires that site for each of the seven references. The loader also tests
+the stored setup pointer (`cmp dword ptr [esi + 0x19c], 0` at `0x00521189`, `je 0x0052104e` at `0x00521190`), but
+not after the tag loop: it is inside the handler that falls through the `jge` at `0x00521031`, which stores a float
+at `+0x164` and, when `+0x1b8` is not 0 (`0x00521048`), tests `+0x1a8`, `+0x19c` and `+0x1ac` in turn
+(`0x0052117c`–`0x0052119d`) before going on at `0x0052106c` and back to the tag loop at `0x0052108e`. Like the
+`+0x1a8` and `+0x1ac` tests beside it, that check is not mapped yet.
 
 ## New finding: brake stores
 
@@ -1655,7 +1661,7 @@ of the demo's three inheriting setups declares `AEROFOIL_ANGLES`.
 `SETUP_RECORD`, `SETUP_DISPATCH` and `SETUP_COPY` record all of this, and
 [`field-evidence.json`](../analysis/selected/field-evidence.json) byte-checks
 every cited site against `fr3.exe` (462 instruction sites and the two strings
-when this slice was written; 2,652 sites in all now). `verify_text_databases()` checks on the real demo:
+when this slice was written; 2,658 sites in all now). `verify_text_databases()` checks on the real demo:
 
 - 55 records, the three inheritances above, 52 `GEARING_ARRAY` blocks, 52
   `SUSPENSION_NATURAL_LENGTH` lines, 54 `MASS` lines (all `BALLAST`), the one

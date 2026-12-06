@@ -2401,8 +2401,9 @@ RECORD_LINK_SITES = {"push_ecx": "0x0042efd0", "pop_ecx": ["0x0042efeb", "0x0042
                      "first": {"node_next": "0x0042efe2", "database_first": "0x0042efe5"},
                      "after": {"previous_next": "0x0042eff0", "node_next": "0x0042effd"}}
 # Each car tag the loader resolves to another database's record (load_car_database.asm): its registry ID, the dispatch
-# path that selects its handler, the name read into the 0x40-byte buffer at EBP - 0x64, the lookup it calls with that
-# buffer and the car payload offset (ESI + offset) where it stores the record the lookup returns. `select` is the
+# path that selects its handler, the name read into the 0x40-byte buffer at EBP - 0x64 (`read`: the size in EBX, the
+# buffer in EDX and the reader in EAX, `mov eax, edi` as at the head of the tag loop, just before the call), the
+# lookup it calls with that buffer and the car payload offset (ESI + offset) where it stores the record the lookup returns. `select` is the
 # path, in order, from a `cmp eax, <imm>` through the conditional jumps that read its flags, each taken or not, to
 # the handler; car_evidence_problems() derives from it the only tag ID that reaches the handler. CAR_FRONT_TYRE_TYPE
 # has no compare of its own: it is the ID above 0x42 and below 0x44. CAR_SETUP_TYPE has none either: it is the ID
@@ -2417,7 +2418,7 @@ CAR_REFERENCE_STORES = {
         "id": 0x42, "database": "engines",
         "select": [{"compare": "0x00520e95"}, {"jump": "0x00520e98", "taken": True},
                    {"jump": "0x00520eb5", "taken": False}],
-        "read": {"size": "0x00520eb7", "buffer": "0x00520ebc", "call": "0x00520ec1"},
+        "read": {"size": "0x00520eb7", "buffer": "0x00520ebc", "reader": "0x00520ebf", "call": "0x00520ec1"},
         "lookup": {"name": "0x00520ec6", "call": "0x00520ec9", "target": "0x00522d70"},
         "offset": "0x1a8", "store": "0x00520ece"},
     "CAR_FRONT_TYRE_TYPE": {
@@ -2425,28 +2426,28 @@ CAR_REFERENCE_STORES = {
         "select": [{"compare": "0x00520e95"}, {"jump": "0x00520e98", "taken": True},
                    {"jump": "0x00520eb5", "taken": True}, {"compare": "0x00520f04"},
                    {"jump": "0x00520f07", "taken": False}],
-        "read": {"size": "0x00520f09", "buffer": "0x00520f0e", "call": "0x00520f13"},
+        "read": {"size": "0x00520f09", "buffer": "0x00520f0e", "reader": "0x00520f11", "call": "0x00520f13"},
         "lookup": {"name": "0x00520f18", "call": "0x00520f1b", "target": "0x005240e0"},
         "offset": "0x1b4", "store": "0x00520f20"},
     "CAR_GEARBOX_TYPE": {
         "id": 0x44, "database": "gearboxes",
         "select": [{"compare": "0x00520f04"}, {"jump": "0x00520f07", "taken": True},
                    {"jump": "0x00520f56", "taken": False}],
-        "read": {"size": "0x00520f58", "buffer": "0x00520f5d", "call": "0x00520f62"},
+        "read": {"size": "0x00520f58", "buffer": "0x00520f5d", "reader": "0x00520f60", "call": "0x00520f62"},
         "lookup": {"name": "0x00520f67", "call": "0x00520f6a", "target": "0x005234b0"},
         "offset": "0x1ac", "store": "0x00520f6f"},
     "CAR_BACK_TYRE_TYPE": {
         "id": 0x3b, "database": "tyres",
         "select": [{"compare": "0x0052102e"}, {"jump": "0x00521031", "taken": True},
                    {"jump": "0x00521093", "taken": False}],
-        "read": {"size": "0x00521095", "buffer": "0x0052109a", "call": "0x0052109f"},
+        "read": {"size": "0x00521095", "buffer": "0x0052109a", "reader": "0x0052109d", "call": "0x0052109f"},
         "lookup": {"name": "0x005210a4", "call": "0x005210a7", "target": "0x005240e0"},
         "offset": "0x1b8", "store": "0x005210ac"},
     "CAR_BRAKE_TYPE": {
         "id": 0x3e, "database": "brakes",
         "select": [{"compare": "0x00520ad7"}, {"jump": "0x00520ada", "taken": True},
                    {"jump": "0x00520e46", "taken": False}],
-        "read": {"size": "0x00520e48", "buffer": "0x00520e4d", "call": "0x00520e52"},
+        "read": {"size": "0x00520e48", "buffer": "0x00520e4d", "reader": "0x00520e50", "call": "0x00520e52"},
         "lookup": {"name": "0x00520e57", "call": "0x00520e5a", "target": "0x00520a20"},
         "offset": "0x198", "store": "0x00520e5f",
         "missing": {
@@ -2463,7 +2464,7 @@ CAR_REFERENCE_STORES = {
         "select": [{"compare": "0x0052102e"}, {"jump": "0x00521031", "taken": True},
                    {"jump": "0x00521093", "taken": True}, {"compare": "0x005210e2"},
                    {"jump": "0x005210e5", "taken": False}],
-        "read": {"size": "0x005210eb", "buffer": "0x005210f0", "call": "0x005210f5"},
+        "read": {"size": "0x005210eb", "buffer": "0x005210f0", "reader": "0x005210f3", "call": "0x005210f5"},
         "lookup": {"name": "0x005210fa", "call": "0x005210fd", "target": "0x005202b0"},
         "offset": "0x194", "store": "0x00521102",
         "missing": {
@@ -2482,7 +2483,7 @@ CAR_REFERENCE_STORES = {
                    {"jump": "0x00520b2a", "taken": False}, {"compare": "0x00520b2c"},
                    {"jump": "0x00520b2f", "taken": False}, {"compare": "0x00520b35"},
                    {"jump": "0x00520b38", "taken": False}, {"jump": "0x00520b3a", "taken": True}],
-        "read": {"size": "0x005211a8", "buffer": "0x005211ad", "call": "0x005211b2"},
+        "read": {"size": "0x005211a8", "buffer": "0x005211ad", "reader": "0x005211b0", "call": "0x005211b2"},
         "lookup": {"name": "0x005211b7", "call": "0x005211ba", "target": "0x00524ae0"},
         "offset": "0x19c", "store": "0x005211bf",
         "missing": {
@@ -8151,8 +8152,9 @@ def car_evidence_problems(evidence, tag_ids, stores=None, record=None, lookups=N
     past the node and reads 0x20 name bytes into ESI + 3; the head of the tag loop, `mov edx, 2`, `mov eax, edi`
     and the call of the next-tag reader; the link routine's ECX save, restores and list stores.
     Each tag: its registry ID, a select path admitting exactly that ID and ending at the handler (its name size
-    site), whose last jump's claim starts with the tag; `mov ebx, 0x40`, `lea edx, [ebp + n]`, the string reader
-    call, `lea eax` of the same buffer and the call of its database's lookup; a dword store of EAX at
+    site), whose last jump's claim starts with the tag; `mov ebx, 0x40`, `lea edx, [ebp + n]`, `mov eax, edi` (the
+    reader, as the tag loop head passes it) just before the string reader call, with a claim starting with the tag,
+    the string reader call, `lea eax` of the same buffer and the call of its database's lookup; a dword store of EAX at
     [esi + offset] whose claim starts with the tag, inside the record and past the name. Offsets must be distinct,
     and every byte-checked [esi + n] store in the car loader must be a mapped one. A tag with `missing` must have
     the null-result path missing_record_problems() checks. Each lookup used (setups' included): every site of its own
@@ -8221,6 +8223,13 @@ def car_evidence_problems(evidence, tag_ids, stores=None, record=None, lookups=N
         checks.exact(f"{tag} name size", read["size"], "bb" + CAR_REFERENCE_NAME_BYTES.to_bytes(4, "little").hex())
         buffer, passed = checks.site(f"{tag} name buffer", read["buffer"]), checks.site(f"{tag} lookup name", lookup["name"])
         checks.call(f"{tag} name read", read["call"], STRING_READER)
+        # mov eax, edi (89 /r), the reader the tag loop head passes the same way.
+        checks.exact(f"{tag} name reader", read["reader"], "89f8")
+        if int(read["reader"], 16) + 2 != int(read["call"], 16):
+            problems.append(f"{tag}: the reader site {read['reader']} is not the instruction just before the string "
+                            f"reader call at {read['call']}")
+        if int(read["reader"], 16) in checks.by_va and not checks.about(read["reader"], tag):
+            problems.append(f"{tag} name reader: the claim at {read['reader']} is not about {tag}")
         if buffer is not None and passed is not None:
             into, out = memory_operand(buffer), memory_operand(passed)
             if not (into and out and (into["kind"], into["register"], out["kind"], out["register"])

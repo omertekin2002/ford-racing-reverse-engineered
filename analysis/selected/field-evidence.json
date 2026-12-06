@@ -7526,6 +7526,11 @@
     "claim": "CAR_BRAKE_TYPE passes the stack buffer at EBP - 0x64 in EDX to the string reader"
   },
   {
+    "va": 5377616,
+    "bytes": "89f8",
+    "claim": "CAR_BRAKE_TYPE passes the reader (EDI) in EAX to the string reader"
+  },
+  {
     "va": 5377618,
     "bytes": "e869d9f0ff",
     "claim": "CAR_BRAKE_TYPE calls the string reader at 0x0042e7c0"
@@ -7636,6 +7641,11 @@
     "claim": "CAR_ENGINE_TYPE passes the stack buffer at EBP - 0x64 in EDX to the string reader"
   },
   {
+    "va": 5377727,
+    "bytes": "89f8",
+    "claim": "CAR_ENGINE_TYPE passes the reader (EDI) in EAX to the string reader"
+  },
+  {
     "va": 5377729,
     "bytes": "e8fad8f0ff",
     "claim": "CAR_ENGINE_TYPE calls the string reader at 0x0042e7c0"
@@ -7676,6 +7686,11 @@
     "claim": "CAR_FRONT_TYRE_TYPE passes the stack buffer at EBP - 0x64 in EDX to the string reader"
   },
   {
+    "va": 5377809,
+    "bytes": "89f8",
+    "claim": "CAR_FRONT_TYRE_TYPE passes the reader (EDI) in EAX to the string reader"
+  },
+  {
     "va": 5377811,
     "bytes": "e8a8d8f0ff",
     "claim": "CAR_FRONT_TYRE_TYPE calls the string reader at 0x0042e7c0"
@@ -7709,6 +7724,11 @@
     "va": 5377885,
     "bytes": "8d559c",
     "claim": "CAR_GEARBOX_TYPE passes the stack buffer at EBP - 0x64 in EDX to the string reader"
+  },
+  {
+    "va": 5377888,
+    "bytes": "89f8",
+    "claim": "CAR_GEARBOX_TYPE passes the reader (EDI) in EAX to the string reader"
   },
   {
     "va": 5377890,
@@ -7756,6 +7776,11 @@
     "claim": "CAR_BACK_TYRE_TYPE passes the stack buffer at EBP - 0x64 in EDX to the string reader"
   },
   {
+    "va": 5378205,
+    "bytes": "89f8",
+    "claim": "CAR_BACK_TYRE_TYPE passes the reader (EDI) in EAX to the string reader"
+  },
+  {
     "va": 5378207,
     "bytes": "e81cd7f0ff",
     "claim": "CAR_BACK_TYRE_TYPE calls the string reader at 0x0042e7c0"
@@ -7794,6 +7819,11 @@
     "va": 5378288,
     "bytes": "8d559c",
     "claim": "CAR_BODY_TYPE passes the stack buffer at EBP - 0x64 in EDX to the string reader"
+  },
+  {
+    "va": 5378291,
+    "bytes": "89f8",
+    "claim": "CAR_BODY_TYPE passes the reader (EDI) in EAX to the string reader"
   },
   {
     "va": 5378293,
