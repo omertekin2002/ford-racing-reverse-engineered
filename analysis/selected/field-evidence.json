@@ -140,6 +140,331 @@
     "claim": "Allocator 0x0040b6e0 restores ECX before a return"
   },
   {
+    "va": 4370288,
+    "bytes": "52",
+    "claim": "0x0042af70 pushes EDX"
+  },
+  {
+    "va": 4370289,
+    "bytes": "55",
+    "claim": "0x0042af70 pushes EBP"
+  },
+  {
+    "va": 4370290,
+    "bytes": "89e5",
+    "claim": "0x0042af70 copies ESP into EBP"
+  },
+  {
+    "va": 4370292,
+    "bytes": "83ec0c",
+    "claim": "0x0042af70 reserves 12 bytes of stack"
+  },
+  {
+    "va": 4370295,
+    "bytes": "83e4f8",
+    "claim": "0x0042af70 executes and esp, 0xfffffff8"
+  },
+  {
+    "va": 4370298,
+    "bytes": "8b4004",
+    "claim": "0x0042af70 loads [EAX + 4] into EAX"
+  },
+  {
+    "va": 4370301,
+    "bytes": "89442404",
+    "claim": "0x0042af70 stores EAX at [ESP + 4]"
+  },
+  {
+    "va": 4370305,
+    "bytes": "d9442404",
+    "claim": "0x0042af70 loads the float32 at [ESP + 4] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4370309,
+    "bytes": "dc1d14b75400",
+    "claim": "0x0042af70 executes fcomp qword ptr [0x54b714]"
+  },
+  {
+    "va": 4370315,
+    "bytes": "dfe0",
+    "claim": "0x0042af70 copies the x87 status word into AX (fnstsw)"
+  },
+  {
+    "va": 4370317,
+    "bytes": "9e",
+    "claim": "0x0042af70 copies AH into the flags (sahf): C0 into CF, C3 into ZF"
+  },
+  {
+    "va": 4370318,
+    "bytes": "7228",
+    "claim": "0x0042af70 executes jb 0x42afb8"
+  },
+  {
+    "va": 4370320,
+    "bytes": "8b542404",
+    "claim": "0x0042af70 loads [ESP + 4] into EDX"
+  },
+  {
+    "va": 4370324,
+    "bytes": "81fa0000803f",
+    "claim": "0x0042af70 compares EDX with 0x3f800000"
+  },
+  {
+    "va": 4370330,
+    "bytes": "7e25",
+    "claim": "0x0042af70 executes jle 0x42afc1"
+  },
+  {
+    "va": 4370332,
+    "bytes": "c74424080000803f",
+    "claim": "0x0042af70 stores 0X3F800000 at [ESP + 8]"
+  },
+  {
+    "va": 4370340,
+    "bytes": "8b442408",
+    "claim": "0x0042af70 loads [ESP + 8] into EAX"
+  },
+  {
+    "va": 4370344,
+    "bytes": "890424",
+    "claim": "0x0042af70 stores EAX at [ESP]"
+  },
+  {
+    "va": 4370347,
+    "bytes": "d90424",
+    "claim": "0x0042af70 loads the float32 at [ESP] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4370350,
+    "bytes": "e88db01000",
+    "claim": "0x0042af70 calls 0x00536040"
+  },
+  {
+    "va": 4370355,
+    "bytes": "89ec",
+    "claim": "0x0042af70 copies EBP into ESP"
+  },
+  {
+    "va": 4370357,
+    "bytes": "5d",
+    "claim": "0x0042af70 restores EBP"
+  },
+  {
+    "va": 4370358,
+    "bytes": "5a",
+    "claim": "0x0042af70 restores EDX"
+  },
+  {
+    "va": 4370359,
+    "bytes": "c3",
+    "claim": "0x0042af70 returns"
+  },
+  {
+    "va": 4370360,
+    "bytes": "c70424000080bf",
+    "claim": "0x0042af70 stores 0XBF800000 at [ESP]"
+  },
+  {
+    "va": 4370367,
+    "bytes": "ebea",
+    "claim": "0x0042af70 jumps to 0x0042afab"
+  },
+  {
+    "va": 4370369,
+    "bytes": "89542408",
+    "claim": "0x0042af70 stores EDX at [ESP + 8]"
+  },
+  {
+    "va": 4370373,
+    "bytes": "8b442408",
+    "claim": "0x0042af70 loads [ESP + 8] into EAX"
+  },
+  {
+    "va": 4370377,
+    "bytes": "890424",
+    "claim": "0x0042af70 stores EAX at [ESP]"
+  },
+  {
+    "va": 4370380,
+    "bytes": "d90424",
+    "claim": "0x0042af70 loads the float32 at [ESP] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4370383,
+    "bytes": "e86cb01000",
+    "claim": "0x0042af70 calls 0x00536040"
+  },
+  {
+    "va": 4370388,
+    "bytes": "89ec",
+    "claim": "0x0042af70 copies EBP into ESP"
+  },
+  {
+    "va": 4370390,
+    "bytes": "5d",
+    "claim": "0x0042af70 restores EBP"
+  },
+  {
+    "va": 4370391,
+    "bytes": "5a",
+    "claim": "0x0042af70 restores EDX"
+  },
+  {
+    "va": 4370392,
+    "bytes": "c3",
+    "claim": "0x0042af70 returns"
+  },
+  {
+    "va": 4370400,
+    "bytes": "55",
+    "claim": "0x0042afe0 pushes EBP"
+  },
+  {
+    "va": 4370401,
+    "bytes": "89e5",
+    "claim": "0x0042afe0 copies ESP into EBP"
+  },
+  {
+    "va": 4370403,
+    "bytes": "52",
+    "claim": "0x0042afe0 pushes EDX"
+  },
+  {
+    "va": 4370404,
+    "bytes": "83ec10",
+    "claim": "0x0042afe0 reserves 16 bytes of stack"
+  },
+  {
+    "va": 4370407,
+    "bytes": "89c2",
+    "claim": "0x0042afe0 copies EAX into EDX"
+  },
+  {
+    "va": 4370409,
+    "bytes": "8d45f0",
+    "claim": "0x0042afe0 sets EAX to EBP - 0x10 (lea)"
+  },
+  {
+    "va": 4370412,
+    "bytes": "50",
+    "claim": "0x0042afe0 pushes EAX"
+  },
+  {
+    "va": 4370413,
+    "bytes": "8d45ec",
+    "claim": "0x0042afe0 sets EAX to EBP - 0x14 (lea)"
+  },
+  {
+    "va": 4370416,
+    "bytes": "50",
+    "claim": "0x0042afe0 pushes EAX"
+  },
+  {
+    "va": 4370417,
+    "bytes": "ff7508",
+    "claim": "0x0042afe0 pushes [EBP + 8]"
+  },
+  {
+    "va": 4370420,
+    "bytes": "e8971f0000",
+    "claim": "0x0042afe0 calls 0x0042cf90"
+  },
+  {
+    "va": 4370425,
+    "bytes": "8d45f8",
+    "claim": "0x0042afe0 sets EAX to EBP - 8 (lea)"
+  },
+  {
+    "va": 4370428,
+    "bytes": "50",
+    "claim": "0x0042afe0 pushes EAX"
+  },
+  {
+    "va": 4370429,
+    "bytes": "8d45f4",
+    "claim": "0x0042afe0 sets EAX to EBP - 0xc (lea)"
+  },
+  {
+    "va": 4370432,
+    "bytes": "50",
+    "claim": "0x0042afe0 pushes EAX"
+  },
+  {
+    "va": 4370433,
+    "bytes": "ff750c",
+    "claim": "0x0042afe0 pushes [EBP + 0xc]"
+  },
+  {
+    "va": 4370436,
+    "bytes": "e8871f0000",
+    "claim": "0x0042afe0 calls 0x0042cf90"
+  },
+  {
+    "va": 4370441,
+    "bytes": "d945f8",
+    "claim": "0x0042afe0 loads the float32 at [EBP - 8] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4370444,
+    "bytes": "d84dec",
+    "claim": "0x0042afe0 multiplies ST0 by the float32 at [EBP - 0x14] (fmul)"
+  },
+  {
+    "va": 4370447,
+    "bytes": "d91a",
+    "claim": "0x0042afe0 stores ST0 as a float32 at [EDX] and pops it (fstp)"
+  },
+  {
+    "va": 4370449,
+    "bytes": "8b45f4",
+    "claim": "0x0042afe0 loads [EBP - 0xc] into EAX"
+  },
+  {
+    "va": 4370452,
+    "bytes": "894204",
+    "claim": "0x0042afe0 stores EAX at [EDX + 4]"
+  },
+  {
+    "va": 4370455,
+    "bytes": "d945f8",
+    "claim": "0x0042afe0 loads the float32 at [EBP - 8] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4370458,
+    "bytes": "d84df0",
+    "claim": "0x0042afe0 multiplies ST0 by the float32 at [EBP - 0x10] (fmul)"
+  },
+  {
+    "va": 4370461,
+    "bytes": "d95a08",
+    "claim": "0x0042afe0 stores ST0 as a float32 at [EDX + 8] and pops it (fstp)"
+  },
+  {
+    "va": 4370464,
+    "bytes": "c7420c00000000",
+    "claim": "0x0042afe0 stores 0 at [EDX + 0xc]"
+  },
+  {
+    "va": 4370471,
+    "bytes": "8d65fc",
+    "claim": "0x0042afe0 sets ESP to EBP - 4 (lea)"
+  },
+  {
+    "va": 4370474,
+    "bytes": "5a",
+    "claim": "0x0042afe0 restores EDX"
+  },
+  {
+    "va": 4370475,
+    "bytes": "5d",
+    "claim": "0x0042afe0 restores EBP"
+  },
+  {
+    "va": 4370476,
+    "bytes": "c20800",
+    "claim": "0x0042afe0 returns and pops 8 bytes of arguments"
+  },
+  {
     "va": 4372112,
     "bytes": "51",
     "claim": "0x0042b690 saves ECX"
@@ -288,6 +613,236 @@
     "va": 4372174,
     "bytes": "c3",
     "claim": "0x0042b690 returns"
+  },
+  {
+    "va": 4372176,
+    "bytes": "51",
+    "claim": "0x0042b6d0 pushes ECX"
+  },
+  {
+    "va": 4372177,
+    "bytes": "55",
+    "claim": "0x0042b6d0 pushes EBP"
+  },
+  {
+    "va": 4372178,
+    "bytes": "89e5",
+    "claim": "0x0042b6d0 copies ESP into EBP"
+  },
+  {
+    "va": 4372180,
+    "bytes": "83ec14",
+    "claim": "0x0042b6d0 reserves 20 bytes of stack"
+  },
+  {
+    "va": 4372183,
+    "bytes": "89c1",
+    "claim": "0x0042b6d0 copies EAX into ECX"
+  },
+  {
+    "va": 4372185,
+    "bytes": "d902",
+    "claim": "0x0042b6d0 loads the float32 at [EDX] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372187,
+    "bytes": "d8c8",
+    "claim": "0x0042b6d0 multiplies ST0 by ST(0) (fmul)"
+  },
+  {
+    "va": 4372189,
+    "bytes": "d94204",
+    "claim": "0x0042b6d0 loads the float32 at [EDX + 4] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372192,
+    "bytes": "d8c8",
+    "claim": "0x0042b6d0 multiplies ST0 by ST(0) (fmul)"
+  },
+  {
+    "va": 4372194,
+    "bytes": "d94208",
+    "claim": "0x0042b6d0 loads the float32 at [EDX + 8] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372197,
+    "bytes": "d9ca",
+    "claim": "0x0042b6d0 swaps ST0 and ST(2) (fxch)"
+  },
+  {
+    "va": 4372199,
+    "bytes": "dec1",
+    "claim": "0x0042b6d0 adds ST0 to ST(1) and pops (faddp)"
+  },
+  {
+    "va": 4372201,
+    "bytes": "d9c9",
+    "claim": "0x0042b6d0 swaps ST0 and ST(1) (fxch)"
+  },
+  {
+    "va": 4372203,
+    "bytes": "d84a08",
+    "claim": "0x0042b6d0 multiplies ST0 by the float32 at [EDX + 8] (fmul)"
+  },
+  {
+    "va": 4372206,
+    "bytes": "dec1",
+    "claim": "0x0042b6d0 adds ST0 to ST(1) and pops (faddp)"
+  },
+  {
+    "va": 4372208,
+    "bytes": "d9fa",
+    "claim": "0x0042b6d0 takes the square root of ST0 (fsqrt)"
+  },
+  {
+    "va": 4372210,
+    "bytes": "d9ee",
+    "claim": "0x0042b6d0 loads 0.0 onto the x87 stack (fldz)"
+  },
+  {
+    "va": 4372212,
+    "bytes": "d9c9",
+    "claim": "0x0042b6d0 swaps ST0 and ST(1) (fxch)"
+  },
+  {
+    "va": 4372214,
+    "bytes": "d95df4",
+    "claim": "0x0042b6d0 stores ST0 as a float32 at [EBP - 0xc] and pops it (fstp)"
+  },
+  {
+    "va": 4372217,
+    "bytes": "d85df4",
+    "claim": "0x0042b6d0 executes fcomp dword ptr [ebp - 0xc]"
+  },
+  {
+    "va": 4372220,
+    "bytes": "dfe0",
+    "claim": "0x0042b6d0 copies the x87 status word into AX (fnstsw)"
+  },
+  {
+    "va": 4372222,
+    "bytes": "9e",
+    "claim": "0x0042b6d0 copies AH into the flags (sahf): C0 into CF, C3 into ZF"
+  },
+  {
+    "va": 4372223,
+    "bytes": "7322",
+    "claim": "0x0042b6d0 jumps to 0x0042b723 when CF is clear (jae)"
+  },
+  {
+    "va": 4372225,
+    "bytes": "d9e8",
+    "claim": "0x0042b6d0 loads 1.0 onto the x87 stack (fld1)"
+  },
+  {
+    "va": 4372227,
+    "bytes": "d902",
+    "claim": "0x0042b6d0 loads the float32 at [EDX] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372229,
+    "bytes": "d9c9",
+    "claim": "0x0042b6d0 swaps ST0 and ST(1) (fxch)"
+  },
+  {
+    "va": 4372231,
+    "bytes": "d875f4",
+    "claim": "0x0042b6d0 divides ST0 by the float32 at [EBP - 0xc] (fdiv)"
+  },
+  {
+    "va": 4372234,
+    "bytes": "d9c9",
+    "claim": "0x0042b6d0 swaps ST0 and ST(1) (fxch)"
+  },
+  {
+    "va": 4372236,
+    "bytes": "d8c9",
+    "claim": "0x0042b6d0 multiplies ST0 by ST(1) (fmul)"
+  },
+  {
+    "va": 4372238,
+    "bytes": "d919",
+    "claim": "0x0042b6d0 stores ST0 as a float32 at [ECX] and pops it (fstp)"
+  },
+  {
+    "va": 4372240,
+    "bytes": "d94204",
+    "claim": "0x0042b6d0 loads the float32 at [EDX + 4] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372243,
+    "bytes": "d8c9",
+    "claim": "0x0042b6d0 multiplies ST0 by ST(1) (fmul)"
+  },
+  {
+    "va": 4372245,
+    "bytes": "d95904",
+    "claim": "0x0042b6d0 stores ST0 as a float32 at [ECX + 4] and pops it (fstp)"
+  },
+  {
+    "va": 4372248,
+    "bytes": "d84a08",
+    "claim": "0x0042b6d0 multiplies ST0 by the float32 at [EDX + 8] (fmul)"
+  },
+  {
+    "va": 4372251,
+    "bytes": "d95908",
+    "claim": "0x0042b6d0 stores ST0 as a float32 at [ECX + 8] and pops it (fstp)"
+  },
+  {
+    "va": 4372254,
+    "bytes": "89ec",
+    "claim": "0x0042b6d0 copies EBP into ESP"
+  },
+  {
+    "va": 4372256,
+    "bytes": "5d",
+    "claim": "0x0042b6d0 restores EBP"
+  },
+  {
+    "va": 4372257,
+    "bytes": "59",
+    "claim": "0x0042b6d0 restores ECX"
+  },
+  {
+    "va": 4372258,
+    "bytes": "c3",
+    "claim": "0x0042b6d0 returns"
+  },
+  {
+    "va": 4372259,
+    "bytes": "c7410400000000",
+    "claim": "0x0042b6d0 stores 0 at [ECX + 4]"
+  },
+  {
+    "va": 4372266,
+    "bytes": "c7410800000000",
+    "claim": "0x0042b6d0 stores 0 at [ECX + 8]"
+  },
+  {
+    "va": 4372273,
+    "bytes": "c70100000000",
+    "claim": "0x0042b6d0 stores 0 at [ECX]"
+  },
+  {
+    "va": 4372279,
+    "bytes": "89ec",
+    "claim": "0x0042b6d0 copies EBP into ESP"
+  },
+  {
+    "va": 4372281,
+    "bytes": "5d",
+    "claim": "0x0042b6d0 restores EBP"
+  },
+  {
+    "va": 4372282,
+    "bytes": "59",
+    "claim": "0x0042b6d0 restores ECX"
+  },
+  {
+    "va": 4372283,
+    "bytes": "c3",
+    "claim": "0x0042b6d0 returns"
   },
   {
     "va": 4372528,
@@ -473,6 +1028,311 @@
     "va": 4372869,
     "bytes": "c3",
     "claim": "0x0042b950 returns here, its only return"
+  },
+  {
+    "va": 4372880,
+    "bytes": "55",
+    "claim": "0x0042b990 pushes EBP"
+  },
+  {
+    "va": 4372881,
+    "bytes": "89e5",
+    "claim": "0x0042b990 copies ESP into EBP"
+  },
+  {
+    "va": 4372883,
+    "bytes": "d903",
+    "claim": "0x0042b990 loads the float32 at [EBX] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372885,
+    "bytes": "d822",
+    "claim": "0x0042b990 subtracts the float32 at [EDX] from ST0 (fsub)"
+  },
+  {
+    "va": 4372887,
+    "bytes": "d94508",
+    "claim": "0x0042b990 loads the float32 at [EBP + 8] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372890,
+    "bytes": "d9c9",
+    "claim": "0x0042b990 swaps ST0 and ST(1) (fxch)"
+  },
+  {
+    "va": 4372892,
+    "bytes": "d8c9",
+    "claim": "0x0042b990 multiplies ST0 by ST(1) (fmul)"
+  },
+  {
+    "va": 4372894,
+    "bytes": "d802",
+    "claim": "0x0042b990 adds the float32 at [EDX] to ST0 (fadd)"
+  },
+  {
+    "va": 4372896,
+    "bytes": "d918",
+    "claim": "0x0042b990 stores ST0 as a float32 at [EAX] and pops it (fstp)"
+  },
+  {
+    "va": 4372898,
+    "bytes": "d94304",
+    "claim": "0x0042b990 loads the float32 at [EBX + 4] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372901,
+    "bytes": "d86204",
+    "claim": "0x0042b990 subtracts the float32 at [EDX + 4] from ST0 (fsub)"
+  },
+  {
+    "va": 4372904,
+    "bytes": "d8c9",
+    "claim": "0x0042b990 multiplies ST0 by ST(1) (fmul)"
+  },
+  {
+    "va": 4372906,
+    "bytes": "d84204",
+    "claim": "0x0042b990 adds the float32 at [EDX + 4] to ST0 (fadd)"
+  },
+  {
+    "va": 4372909,
+    "bytes": "d95804",
+    "claim": "0x0042b990 stores ST0 as a float32 at [EAX + 4] and pops it (fstp)"
+  },
+  {
+    "va": 4372912,
+    "bytes": "d94308",
+    "claim": "0x0042b990 loads the float32 at [EBX + 8] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372915,
+    "bytes": "d86208",
+    "claim": "0x0042b990 subtracts the float32 at [EDX + 8] from ST0 (fsub)"
+  },
+  {
+    "va": 4372918,
+    "bytes": "d8c9",
+    "claim": "0x0042b990 multiplies ST0 by ST(1) (fmul)"
+  },
+  {
+    "va": 4372920,
+    "bytes": "d84208",
+    "claim": "0x0042b990 adds the float32 at [EDX + 8] to ST0 (fadd)"
+  },
+  {
+    "va": 4372923,
+    "bytes": "d95808",
+    "claim": "0x0042b990 stores ST0 as a float32 at [EAX + 8] and pops it (fstp)"
+  },
+  {
+    "va": 4372926,
+    "bytes": "d9430c",
+    "claim": "0x0042b990 loads the float32 at [EBX + 0xc] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4372929,
+    "bytes": "d8620c",
+    "claim": "0x0042b990 subtracts the float32 at [EDX + 0xc] from ST0 (fsub)"
+  },
+  {
+    "va": 4372932,
+    "bytes": "dec9",
+    "claim": "0x0042b990 multiplies ST(1) by ST0 and pops (fmulp)"
+  },
+  {
+    "va": 4372934,
+    "bytes": "d8420c",
+    "claim": "0x0042b990 adds the float32 at [EDX + 0xc] to ST0 (fadd)"
+  },
+  {
+    "va": 4372937,
+    "bytes": "d9580c",
+    "claim": "0x0042b990 stores ST0 as a float32 at [EAX + 0xc] and pops it (fstp)"
+  },
+  {
+    "va": 4372940,
+    "bytes": "5d",
+    "claim": "0x0042b990 restores EBP"
+  },
+  {
+    "va": 4372941,
+    "bytes": "c20400",
+    "claim": "0x0042b990 returns and pops 4 bytes of arguments"
+  },
+  {
+    "va": 4373040,
+    "bytes": "55",
+    "claim": "0x0042ba30 pushes EBP"
+  },
+  {
+    "va": 4373041,
+    "bytes": "89e5",
+    "claim": "0x0042ba30 copies ESP into EBP"
+  },
+  {
+    "va": 4373043,
+    "bytes": "83ec0c",
+    "claim": "0x0042ba30 reserves 12 bytes of stack"
+  },
+  {
+    "va": 4373046,
+    "bytes": "d900",
+    "claim": "0x0042ba30 loads the float32 at [EAX] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4373048,
+    "bytes": "d822",
+    "claim": "0x0042ba30 subtracts the float32 at [EDX] from ST0 (fsub)"
+  },
+  {
+    "va": 4373050,
+    "bytes": "dcc8",
+    "claim": "0x0042ba30 multiplies ST0 by ST(0) (fmul)"
+  },
+  {
+    "va": 4373052,
+    "bytes": "d94004",
+    "claim": "0x0042ba30 loads the float32 at [EAX + 4] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4373055,
+    "bytes": "d86204",
+    "claim": "0x0042ba30 subtracts the float32 at [EDX + 4] from ST0 (fsub)"
+  },
+  {
+    "va": 4373058,
+    "bytes": "dcc8",
+    "claim": "0x0042ba30 multiplies ST0 by ST(0) (fmul)"
+  },
+  {
+    "va": 4373060,
+    "bytes": "d94008",
+    "claim": "0x0042ba30 loads the float32 at [EAX + 8] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4373063,
+    "bytes": "d9c9",
+    "claim": "0x0042ba30 swaps ST0 and ST(1) (fxch)"
+  },
+  {
+    "va": 4373065,
+    "bytes": "dec2",
+    "claim": "0x0042ba30 adds ST0 to ST(2) and pops (faddp)"
+  },
+  {
+    "va": 4373067,
+    "bytes": "d86208",
+    "claim": "0x0042ba30 subtracts the float32 at [EDX + 8] from ST0 (fsub)"
+  },
+  {
+    "va": 4373070,
+    "bytes": "dcc8",
+    "claim": "0x0042ba30 multiplies ST0 by ST(0) (fmul)"
+  },
+  {
+    "va": 4373072,
+    "bytes": "dec1",
+    "claim": "0x0042ba30 adds ST0 to ST(1) and pops (faddp)"
+  },
+  {
+    "va": 4373074,
+    "bytes": "d9fa",
+    "claim": "0x0042ba30 takes the square root of ST0 (fsqrt)"
+  },
+  {
+    "va": 4373076,
+    "bytes": "89ec",
+    "claim": "0x0042ba30 copies EBP into ESP"
+  },
+  {
+    "va": 4373078,
+    "bytes": "5d",
+    "claim": "0x0042ba30 restores EBP"
+  },
+  {
+    "va": 4373079,
+    "bytes": "c3",
+    "claim": "0x0042ba30 returns"
+  },
+  {
+    "va": 4378512,
+    "bytes": "55",
+    "claim": "0x0042cf90 pushes EBP"
+  },
+  {
+    "va": 4378513,
+    "bytes": "89e5",
+    "claim": "0x0042cf90 copies ESP into EBP"
+  },
+  {
+    "va": 4378515,
+    "bytes": "83ec08",
+    "claim": "0x0042cf90 reserves 8 bytes of stack"
+  },
+  {
+    "va": 4378518,
+    "bytes": "d94508",
+    "claim": "0x0042cf90 loads the float32 at [EBP + 8] onto the x87 stack (fld)"
+  },
+  {
+    "va": 4378521,
+    "bytes": "d9c0",
+    "claim": "0x0042cf90 pushes a copy of ST(0) (fld)"
+  },
+  {
+    "va": 4378523,
+    "bytes": "d9fe",
+    "claim": "0x0042cf90 replaces ST0 with its sine (fsin)"
+  },
+  {
+    "va": 4378525,
+    "bytes": "d9c9",
+    "claim": "0x0042cf90 swaps ST0 and ST(1) (fxch)"
+  },
+  {
+    "va": 4378527,
+    "bytes": "d9ff",
+    "claim": "0x0042cf90 replaces ST0 with its cosine (fcos)"
+  },
+  {
+    "va": 4378529,
+    "bytes": "8b450c",
+    "claim": "0x0042cf90 loads [EBP + 0xc] into EAX"
+  },
+  {
+    "va": 4378532,
+    "bytes": "d9c9",
+    "claim": "0x0042cf90 swaps ST0 and ST(1) (fxch)"
+  },
+  {
+    "va": 4378534,
+    "bytes": "d918",
+    "claim": "0x0042cf90 stores ST0 as a float32 at [EAX] and pops it (fstp)"
+  },
+  {
+    "va": 4378536,
+    "bytes": "8b4510",
+    "claim": "0x0042cf90 loads [EBP + 0x10] into EAX"
+  },
+  {
+    "va": 4378539,
+    "bytes": "d918",
+    "claim": "0x0042cf90 stores ST0 as a float32 at [EAX] and pops it (fstp)"
+  },
+  {
+    "va": 4378541,
+    "bytes": "89ec",
+    "claim": "0x0042cf90 copies EBP into ESP"
+  },
+  {
+    "va": 4378543,
+    "bytes": "5d",
+    "claim": "0x0042cf90 restores EBP"
+  },
+  {
+    "va": 4378544,
+    "bytes": "c20c00",
+    "claim": "0x0042cf90 returns and pops 12 bytes of arguments"
   },
   {
     "va": 4378582,
@@ -1235,6 +2095,11 @@
     "claim": "The integer reader restores EDX before its third return"
   },
   {
+    "va": 4384387,
+    "bytes": "53",
+    "claim": "The float reader at 0x0042e680 saves EBX"
+  },
+  {
     "va": 4384388,
     "bytes": "51",
     "claim": "The float reader at 0x0042e680 saves ECX"
@@ -1295,6 +2160,11 @@
     "claim": "The float reader restores ECX before its first return"
   },
   {
+    "va": 4384429,
+    "bytes": "5b",
+    "claim": "The float reader restores EBX before its first return"
+  },
+  {
     "va": 4384478,
     "bytes": "5a",
     "claim": "The float reader restores EDX before its second return"
@@ -1305,6 +2175,11 @@
     "claim": "The float reader restores ECX before its second return"
   },
   {
+    "va": 4384480,
+    "bytes": "5b",
+    "claim": "The float reader restores EBX before its second return"
+  },
+  {
     "va": 4384499,
     "bytes": "5a",
     "claim": "The float reader restores EDX before its third return"
@@ -1313,6 +2188,11 @@
     "va": 4384500,
     "bytes": "59",
     "claim": "The float reader restores ECX before its third return"
+  },
+  {
+    "va": 4384501,
+    "bytes": "5b",
+    "claim": "The float reader restores EBX before its third return"
   },
   {
     "va": 4384800,
@@ -1704,6 +2584,816 @@
     "va": 5219460,
     "bytes": "e8b73ef3ff",
     "claim": "Application tag setup calls the table registration at 0x0042e340 for mode 2"
+  },
+  {
+    "va": 5325120,
+    "bytes": "55",
+    "claim": "0x00514140 pushes EBP"
+  },
+  {
+    "va": 5325121,
+    "bytes": "89e5",
+    "claim": "0x00514140 copies ESP into EBP"
+  },
+  {
+    "va": 5325123,
+    "bytes": "53",
+    "claim": "0x00514140 pushes EBX"
+  },
+  {
+    "va": 5325124,
+    "bytes": "51",
+    "claim": "0x00514140 pushes ECX"
+  },
+  {
+    "va": 5325125,
+    "bytes": "56",
+    "claim": "0x00514140 pushes ESI"
+  },
+  {
+    "va": 5325126,
+    "bytes": "57",
+    "claim": "0x00514140 pushes EDI"
+  },
+  {
+    "va": 5325127,
+    "bytes": "83ec4c",
+    "claim": "0x00514140 reserves 76 bytes of stack"
+  },
+  {
+    "va": 5325130,
+    "bytes": "8b4824",
+    "claim": "0x00514140 loads [EAX + 0x24] into ECX"
+  },
+  {
+    "va": 5325133,
+    "bytes": "85c9",
+    "claim": "0x00514140 tests ECX"
+  },
+  {
+    "va": 5325135,
+    "bytes": "740b",
+    "claim": "0x00514140 jumps to 0x0051415c when ZF is set (je)"
+  },
+  {
+    "va": 5325137,
+    "bytes": "3b11",
+    "claim": "0x00514140 compares EDX with [ECX]"
+  },
+  {
+    "va": 5325139,
+    "bytes": "7416",
+    "claim": "0x00514140 jumps to 0x0051416b when ZF is set (je)"
+  },
+  {
+    "va": 5325141,
+    "bytes": "8b4978",
+    "claim": "0x00514140 loads [ECX + 0x78] into ECX"
+  },
+  {
+    "va": 5325144,
+    "bytes": "85c9",
+    "claim": "0x00514140 tests ECX"
+  },
+  {
+    "va": 5325146,
+    "bytes": "75f5",
+    "claim": "0x00514140 jumps to 0x00514151 when ZF is clear (jne)"
+  },
+  {
+    "va": 5325148,
+    "bytes": "31d2",
+    "claim": "0x00514140 clears EDX"
+  },
+  {
+    "va": 5325150,
+    "bytes": "89d0",
+    "claim": "0x00514140 copies EDX into EAX"
+  },
+  {
+    "va": 5325152,
+    "bytes": "8d65f0",
+    "claim": "0x00514140 sets ESP to EBP - 0x10 (lea)"
+  },
+  {
+    "va": 5325155,
+    "bytes": "5f",
+    "claim": "0x00514140 restores EDI"
+  },
+  {
+    "va": 5325156,
+    "bytes": "5e",
+    "claim": "0x00514140 restores ESI"
+  },
+  {
+    "va": 5325157,
+    "bytes": "59",
+    "claim": "0x00514140 restores ECX"
+  },
+  {
+    "va": 5325158,
+    "bytes": "5b",
+    "claim": "0x00514140 restores EBX"
+  },
+  {
+    "va": 5325159,
+    "bytes": "5d",
+    "claim": "0x00514140 restores EBP"
+  },
+  {
+    "va": 5325160,
+    "bytes": "c20400",
+    "claim": "0x00514140 returns and pops 4 bytes of arguments"
+  },
+  {
+    "va": 5325163,
+    "bytes": "8d7128",
+    "claim": "0x00514140 sets ESI to ECX + 0x28 (lea)"
+  },
+  {
+    "va": 5325166,
+    "bytes": "8d45b4",
+    "claim": "0x00514140 sets EAX to EBP - 0x4c (lea)"
+  },
+  {
+    "va": 5325169,
+    "bytes": "8d7918",
+    "claim": "0x00514140 sets EDI to ECX + 0x18 (lea)"
+  },
+  {
+    "va": 5325172,
+    "bytes": "89f3",
+    "claim": "0x00514140 copies ESI into EBX"
+  },
+  {
+    "va": 5325174,
+    "bytes": "89fa",
+    "claim": "0x00514140 copies EDI into EDX"
+  },
+  {
+    "va": 5325176,
+    "bytes": "680000003f",
+    "claim": "0x00514140 pushes 0x3f000000"
+  },
+  {
+    "va": 5325181,
+    "bytes": "e80e78f1ff",
+    "claim": "0x00514140 calls 0x0042b990"
+  },
+  {
+    "va": 5325186,
+    "bytes": "8d5958",
+    "claim": "0x00514140 sets EBX to ECX + 0x58 (lea)"
+  },
+  {
+    "va": 5325189,
+    "bytes": "8d45c4",
+    "claim": "0x00514140 sets EAX to EBP - 0x3c (lea)"
+  },
+  {
+    "va": 5325192,
+    "bytes": "8d5168",
+    "claim": "0x00514140 sets EDX to ECX + 0x68 (lea)"
+  },
+  {
+    "va": 5325195,
+    "bytes": "680000003f",
+    "claim": "0x00514140 pushes 0x3f000000"
+  },
+  {
+    "va": 5325200,
+    "bytes": "e8fb77f1ff",
+    "claim": "0x00514140 calls 0x0042b990"
+  },
+  {
+    "va": 5325205,
+    "bytes": "89f2",
+    "claim": "0x00514140 copies ESI into EDX"
+  },
+  {
+    "va": 5325207,
+    "bytes": "89f8",
+    "claim": "0x00514140 copies EDI into EAX"
+  },
+  {
+    "va": 5325209,
+    "bytes": "e89278f1ff",
+    "claim": "0x00514140 calls 0x0042ba30"
+  },
+  {
+    "va": 5325214,
+    "bytes": "8d55c4",
+    "claim": "0x00514140 sets EDX to EBP - 0x3c (lea)"
+  },
+  {
+    "va": 5325217,
+    "bytes": "8d45b4",
+    "claim": "0x00514140 sets EAX to EBP - 0x4c (lea)"
+  },
+  {
+    "va": 5325220,
+    "bytes": "d95ddc",
+    "claim": "0x00514140 stores ST0 as a float32 at [EBP - 0x24] and pops it (fstp)"
+  },
+  {
+    "va": 5325223,
+    "bytes": "e88478f1ff",
+    "claim": "0x00514140 calls 0x0042ba30"
+  },
+  {
+    "va": 5325228,
+    "bytes": "d94508",
+    "claim": "0x00514140 loads the float32 at [EBP + 8] onto the x87 stack (fld)"
+  },
+  {
+    "va": 5325231,
+    "bytes": "d8057cfe5700",
+    "claim": "0x00514140 adds the float32 at 0x0057fe7c (1.5707964) to ST0 (fadd)"
+  },
+  {
+    "va": 5325237,
+    "bytes": "83ec04",
+    "claim": "0x00514140 reserves 4 bytes of stack"
+  },
+  {
+    "va": 5325240,
+    "bytes": "d91c24",
+    "claim": "0x00514140 stores ST0 as a float32 at [ESP] and pops it (fstp)"
+  },
+  {
+    "va": 5325243,
+    "bytes": "8d4108",
+    "claim": "0x00514140 sets EAX to ECX + 8 (lea)"
+  },
+  {
+    "va": 5325246,
+    "bytes": "6a00",
+    "claim": "0x00514140 pushes 0"
+  },
+  {
+    "va": 5325248,
+    "bytes": "d95dd4",
+    "claim": "0x00514140 stores ST0 as a float32 at [EBP - 0x2c] and pops it (fstp)"
+  },
+  {
+    "va": 5325251,
+    "bytes": "e8186ef1ff",
+    "claim": "0x00514140 calls 0x0042afe0"
+  },
+  {
+    "va": 5325256,
+    "bytes": "ff7508",
+    "claim": "0x00514140 pushes [EBP + 8]"
+  },
+  {
+    "va": 5325259,
+    "bytes": "8d45a4",
+    "claim": "0x00514140 sets EAX to EBP - 0x5c (lea)"
+  },
+  {
+    "va": 5325262,
+    "bytes": "6a00",
+    "claim": "0x00514140 pushes 0"
+  },
+  {
+    "va": 5325264,
+    "bytes": "e80b6ef1ff",
+    "claim": "0x00514140 calls 0x0042afe0"
+  },
+  {
+    "va": 5325269,
+    "bytes": "d945a4",
+    "claim": "0x00514140 loads the float32 at [EBP - 0x5c] onto the x87 stack (fld)"
+  },
+  {
+    "va": 5325272,
+    "bytes": "d84dd4",
+    "claim": "0x00514140 multiplies ST0 by the float32 at [EBP - 0x2c] (fmul)"
+  },
+  {
+    "va": 5325275,
+    "bytes": "d945a8",
+    "claim": "0x00514140 loads the float32 at [EBP - 0x58] onto the x87 stack (fld)"
+  },
+  {
+    "va": 5325278,
+    "bytes": "d84dd4",
+    "claim": "0x00514140 multiplies ST0 by the float32 at [EBP - 0x2c] (fmul)"
+  },
+  {
+    "va": 5325281,
+    "bytes": "d945ac",
+    "claim": "0x00514140 loads the float32 at [EBP - 0x54] onto the x87 stack (fld)"
+  },
+  {
+    "va": 5325284,
+    "bytes": "d84dd4",
+    "claim": "0x00514140 multiplies ST0 by the float32 at [EBP - 0x2c] (fmul)"
+  },
+  {
+    "va": 5325287,
+    "bytes": "d945b0",
+    "claim": "0x00514140 loads the float32 at [EBP - 0x50] onto the x87 stack (fld)"
+  },
+  {
+    "va": 5325290,
+    "bytes": "d84dd4",
+    "claim": "0x00514140 multiplies ST0 by the float32 at [EBP - 0x2c] (fmul)"
+  },
+  {
+    "va": 5325293,
+    "bytes": "8d55a4",
+    "claim": "0x00514140 sets EDX to EBP - 0x5c (lea)"
+  },
+  {
+    "va": 5325296,
+    "bytes": "d94118",
+    "claim": "0x00514140 loads the float32 at [ECX + 0x18] onto the x87 stack (fld)"
+  },
+  {
+    "va": 5325299,
+    "bytes": "d86128",
+    "claim": "0x00514140 subtracts the float32 at [ECX + 0x28] from ST0 (fsub)"
+  },
+  {
+    "va": 5325302,
+    "bytes": "8d45a4",
+    "claim": "0x00514140 sets EAX to EBP - 0x5c (lea)"
+  },
+  {
+    "va": 5325305,
+    "bytes": "d95da4",
+    "claim": "0x00514140 stores ST0 as a float32 at [EBP - 0x5c] and pops it (fstp)"
+  },
+  {
+    "va": 5325308,
+    "bytes": "d9411c",
+    "claim": "0x00514140 loads the float32 at [ECX + 0x1c] onto the x87 stack (fld)"
+  },
+  {
+    "va": 5325311,
+    "bytes": "d9cc",
+    "claim": "0x00514140 swaps ST0 and ST(4) (fxch)"
+  },
+  {
+    "va": 5325313,
+    "bytes": "d845c4",
+    "claim": "0x00514140 adds the float32 at [EBP - 0x3c] to ST0 (fadd)"
+  },
+  {
+    "va": 5325316,
+    "bytes": "d9cb",
+    "claim": "0x00514140 swaps ST0 and ST(3) (fxch)"
+  },
+  {
+    "va": 5325318,
+    "bytes": "d845c8",
+    "claim": "0x00514140 adds the float32 at [EBP - 0x38] to ST0 (fadd)"
+  },
+  {
+    "va": 5325321,
+    "bytes": "d9ca",
+    "claim": "0x00514140 swaps ST0 and ST(2) (fxch)"
+  },
+  {
+    "va": 5325323,
+    "bytes": "d845cc",
+    "claim": "0x00514140 adds the float32 at [EBP - 0x34] to ST0 (fadd)"
+  },
+  {
+    "va": 5325326,
+    "bytes": "d9c9",
+    "claim": "0x00514140 swaps ST0 and ST(1) (fxch)"
+  },
+  {
+    "va": 5325328,
+    "bytes": "d845d0",
+    "claim": "0x00514140 adds the float32 at [EBP - 0x30] to ST0 (fadd)"
+  },
+  {
+    "va": 5325331,
+    "bytes": "d9cb",
+    "claim": "0x00514140 swaps ST0 and ST(3) (fxch)"
+  },
+  {
+    "va": 5325333,
+    "bytes": "d95de0",
+    "claim": "0x00514140 stores ST0 as a float32 at [EBP - 0x20] and pops it (fstp)"
+  },
+  {
+    "va": 5325336,
+    "bytes": "d9cb",
+    "claim": "0x00514140 swaps ST0 and ST(3) (fxch)"
+  },
+  {
+    "va": 5325338,
+    "bytes": "d8612c",
+    "claim": "0x00514140 subtracts the float32 at [ECX + 0x2c] from ST0 (fsub)"
+  },
+  {
+    "va": 5325341,
+    "bytes": "d9c9",
+    "claim": "0x00514140 swaps ST0 and ST(1) (fxch)"
+  },
+  {
+    "va": 5325343,
+    "bytes": "d95de8",
+    "claim": "0x00514140 stores ST0 as a float32 at [EBP - 0x18] and pops it (fstp)"
+  },
+  {
+    "va": 5325346,
+    "bytes": "d95da8",
+    "claim": "0x00514140 stores ST0 as a float32 at [EBP - 0x58] and pops it (fstp)"
+  },
+  {
+    "va": 5325349,
+    "bytes": "d94120",
+    "claim": "0x00514140 loads the float32 at [ECX + 0x20] onto the x87 stack (fld)"
+  },
+  {
+    "va": 5325352,
+    "bytes": "d86130",
+    "claim": "0x00514140 subtracts the float32 at [ECX + 0x30] from ST0 (fsub)"
+  },
+  {
+    "va": 5325355,
+    "bytes": "d9ca",
+    "claim": "0x00514140 swaps ST0 and ST(2) (fxch)"
+  },
+  {
+    "va": 5325357,
+    "bytes": "d95dec",
+    "claim": "0x00514140 stores ST0 as a float32 at [EBP - 0x14] and pops it (fstp)"
+  },
+  {
+    "va": 5325360,
+    "bytes": "d9c9",
+    "claim": "0x00514140 swaps ST0 and ST(1) (fxch)"
+  },
+  {
+    "va": 5325362,
+    "bytes": "d95dac",
+    "claim": "0x00514140 stores ST0 as a float32 at [EBP - 0x54] and pops it (fstp)"
+  },
+  {
+    "va": 5325365,
+    "bytes": "d94124",
+    "claim": "0x00514140 loads the float32 at [ECX + 0x24] onto the x87 stack (fld)"
+  },
+  {
+    "va": 5325368,
+    "bytes": "d86134",
+    "claim": "0x00514140 subtracts the float32 at [ECX + 0x34] from ST0 (fsub)"
+  },
+  {
+    "va": 5325371,
+    "bytes": "d9c9",
+    "claim": "0x00514140 swaps ST0 and ST(1) (fxch)"
+  },
+  {
+    "va": 5325373,
+    "bytes": "d95de4",
+    "claim": "0x00514140 stores ST0 as a float32 at [EBP - 0x1c] and pops it (fstp)"
+  },
+  {
+    "va": 5325376,
+    "bytes": "d95db0",
+    "claim": "0x00514140 stores ST0 as a float32 at [EBP - 0x50] and pops it (fstp)"
+  },
+  {
+    "va": 5325379,
+    "bytes": "e88874f1ff",
+    "claim": "0x00514140 calls 0x0042b6d0"
+  },
+  {
+    "va": 5325384,
+    "bytes": "d945dc",
+    "claim": "0x00514140 loads the float32 at [EBP - 0x24] onto the x87 stack (fld)"
+  },
+  {
+    "va": 5325387,
+    "bytes": "d80d80fe5700",
+    "claim": "0x00514140 multiplies ST0 by the dword at 0x0057fe80 (fmul)"
+  },
+  {
+    "va": 5325393,
+    "bytes": "d945a4",
+    "claim": "0x00514140 loads the float32 at [EBP - 0x5c] onto the x87 stack (fld)"
+  },
+  {
+    "va": 5325396,
+    "bytes": "d8c9",
+    "claim": "0x00514140 multiplies ST0 by ST(1) (fmul)"
+  },
+  {
+    "va": 5325398,
+    "bytes": "d845e0",
+    "claim": "0x00514140 adds the float32 at [EBP - 0x20] to ST0 (fadd)"
+  },
+  {
+    "va": 5325401,
+    "bytes": "d95938",
+    "claim": "0x00514140 stores ST0 as a float32 at [ECX + 0x38] and pops it (fstp)"
+  },
+  {
+    "va": 5325404,
+    "bytes": "d945a8",
+    "claim": "0x00514140 loads the float32 at [EBP - 0x58] onto the x87 stack (fld)"
+  },
+  {
+    "va": 5325407,
+    "bytes": "d8c9",
+    "claim": "0x00514140 multiplies ST0 by ST(1) (fmul)"
+  },
+  {
+    "va": 5325409,
+    "bytes": "d845e8",
+    "claim": "0x00514140 adds the float32 at [EBP - 0x18] to ST0 (fadd)"
+  },
+  {
+    "va": 5325412,
+    "bytes": "d9593c",
+    "claim": "0x00514140 stores ST0 as a float32 at [ECX + 0x3c] and pops it (fstp)"
+  },
+  {
+    "va": 5325415,
+    "bytes": "d945ac",
+    "claim": "0x00514140 loads the float32 at [EBP - 0x54] onto the x87 stack (fld)"
+  },
+  {
+    "va": 5325418,
+    "bytes": "d8c9",
+    "claim": "0x00514140 multiplies ST0 by ST(1) (fmul)"
+  },
+  {
+    "va": 5325420,
+    "bytes": "d845ec",
+    "claim": "0x00514140 adds the float32 at [EBP - 0x14] to ST0 (fadd)"
+  },
+  {
+    "va": 5325423,
+    "bytes": "d95940",
+    "claim": "0x00514140 stores ST0 as a float32 at [ECX + 0x40] and pops it (fstp)"
+  },
+  {
+    "va": 5325426,
+    "bytes": "d84db0",
+    "claim": "0x00514140 multiplies ST0 by the float32 at [EBP - 0x50] (fmul)"
+  },
+  {
+    "va": 5325429,
+    "bytes": "d945dc",
+    "claim": "0x00514140 loads the float32 at [EBP - 0x24] onto the x87 stack (fld)"
+  },
+  {
+    "va": 5325432,
+    "bytes": "d9c9",
+    "claim": "0x00514140 swaps ST0 and ST(1) (fxch)"
+  },
+  {
+    "va": 5325434,
+    "bytes": "d845e4",
+    "claim": "0x00514140 adds the float32 at [EBP - 0x1c] to ST0 (fadd)"
+  },
+  {
+    "va": 5325437,
+    "bytes": "d9c9",
+    "claim": "0x00514140 swaps ST0 and ST(1) (fxch)"
+  },
+  {
+    "va": 5325439,
+    "bytes": "d80d84fe5700",
+    "claim": "0x00514140 multiplies ST0 by the dword at 0x0057fe84 (fmul)"
+  },
+  {
+    "va": 5325445,
+    "bytes": "d9c9",
+    "claim": "0x00514140 swaps ST0 and ST(1) (fxch)"
+  },
+  {
+    "va": 5325447,
+    "bytes": "d95944",
+    "claim": "0x00514140 stores ST0 as a float32 at [ECX + 0x44] and pops it (fstp)"
+  },
+  {
+    "va": 5325450,
+    "bytes": "d945a4",
+    "claim": "0x00514140 loads the float32 at [EBP - 0x5c] onto the x87 stack (fld)"
+  },
+  {
+    "va": 5325453,
+    "bytes": "d8c9",
+    "claim": "0x00514140 multiplies ST0 by ST(1) (fmul)"
+  },
+  {
+    "va": 5325455,
+    "bytes": "d845e0",
+    "claim": "0x00514140 adds the float32 at [EBP - 0x20] to ST0 (fadd)"
+  },
+  {
+    "va": 5325458,
+    "bytes": "d95948",
+    "claim": "0x00514140 stores ST0 as a float32 at [ECX + 0x48] and pops it (fstp)"
+  },
+  {
+    "va": 5325461,
+    "bytes": "d945a8",
+    "claim": "0x00514140 loads the float32 at [EBP - 0x58] onto the x87 stack (fld)"
+  },
+  {
+    "va": 5325464,
+    "bytes": "d8c9",
+    "claim": "0x00514140 multiplies ST0 by ST(1) (fmul)"
+  },
+  {
+    "va": 5325466,
+    "bytes": "d845e8",
+    "claim": "0x00514140 adds the float32 at [EBP - 0x18] to ST0 (fadd)"
+  },
+  {
+    "va": 5325469,
+    "bytes": "d9594c",
+    "claim": "0x00514140 stores ST0 as a float32 at [ECX + 0x4c] and pops it (fstp)"
+  },
+  {
+    "va": 5325472,
+    "bytes": "d945ac",
+    "claim": "0x00514140 loads the float32 at [EBP - 0x54] onto the x87 stack (fld)"
+  },
+  {
+    "va": 5325475,
+    "bytes": "d8c9",
+    "claim": "0x00514140 multiplies ST0 by ST(1) (fmul)"
+  },
+  {
+    "va": 5325477,
+    "bytes": "d845ec",
+    "claim": "0x00514140 adds the float32 at [EBP - 0x14] to ST0 (fadd)"
+  },
+  {
+    "va": 5325480,
+    "bytes": "d95950",
+    "claim": "0x00514140 stores ST0 as a float32 at [ECX + 0x50] and pops it (fstp)"
+  },
+  {
+    "va": 5325483,
+    "bytes": "d84db0",
+    "claim": "0x00514140 multiplies ST0 by the float32 at [EBP - 0x50] (fmul)"
+  },
+  {
+    "va": 5325486,
+    "bytes": "d845e4",
+    "claim": "0x00514140 adds the float32 at [EBP - 0x1c] to ST0 (fadd)"
+  },
+  {
+    "va": 5325489,
+    "bytes": "ba01000000",
+    "claim": "0x00514140 sets EDX to 1"
+  },
+  {
+    "va": 5325494,
+    "bytes": "d95954",
+    "claim": "0x00514140 stores ST0 as a float32 at [ECX + 0x54] and pops it (fstp)"
+  },
+  {
+    "va": 5325497,
+    "bytes": "89d0",
+    "claim": "0x00514140 copies EDX into EAX"
+  },
+  {
+    "va": 5325499,
+    "bytes": "8d65f0",
+    "claim": "0x00514140 sets ESP to EBP - 0x10 (lea)"
+  },
+  {
+    "va": 5325502,
+    "bytes": "5f",
+    "claim": "0x00514140 restores EDI"
+  },
+  {
+    "va": 5325503,
+    "bytes": "5e",
+    "claim": "0x00514140 restores ESI"
+  },
+  {
+    "va": 5325504,
+    "bytes": "59",
+    "claim": "0x00514140 restores ECX"
+  },
+  {
+    "va": 5325505,
+    "bytes": "5b",
+    "claim": "0x00514140 restores EBX"
+  },
+  {
+    "va": 5325506,
+    "bytes": "5d",
+    "claim": "0x00514140 restores EBP"
+  },
+  {
+    "va": 5325507,
+    "bytes": "c20400",
+    "claim": "0x00514140 returns and pops 4 bytes of arguments"
+  },
+  {
+    "va": 5325520,
+    "bytes": "8b4024",
+    "claim": "0x005142d0 loads [EAX + 0x24] into EAX"
+  },
+  {
+    "va": 5325523,
+    "bytes": "85c0",
+    "claim": "0x005142d0 tests EAX"
+  },
+  {
+    "va": 5325525,
+    "bytes": "740b",
+    "claim": "0x005142d0 jumps to 0x005142e2 when ZF is set (je)"
+  },
+  {
+    "va": 5325527,
+    "bytes": "3b10",
+    "claim": "0x005142d0 compares EDX with [EAX]"
+  },
+  {
+    "va": 5325529,
+    "bytes": "740a",
+    "claim": "0x005142d0 jumps to 0x005142e5 when ZF is set (je)"
+  },
+  {
+    "va": 5325531,
+    "bytes": "8b4078",
+    "claim": "0x005142d0 loads [EAX + 0x78] into EAX"
+  },
+  {
+    "va": 5325534,
+    "bytes": "85c0",
+    "claim": "0x005142d0 tests EAX"
+  },
+  {
+    "va": 5325536,
+    "bytes": "75f5",
+    "claim": "0x005142d0 jumps to 0x005142d7 when ZF is clear (jne)"
+  },
+  {
+    "va": 5325538,
+    "bytes": "31c0",
+    "claim": "0x005142d0 clears EAX"
+  },
+  {
+    "va": 5325540,
+    "bytes": "c3",
+    "claim": "0x005142d0 returns"
+  },
+  {
+    "va": 5325541,
+    "bytes": "83c008",
+    "claim": "0x005142d0 adds 8 to EAX"
+  },
+  {
+    "va": 5325544,
+    "bytes": "e8836cf1ff",
+    "claim": "0x005142d0 calls 0x0042af70"
+  },
+  {
+    "va": 5325549,
+    "bytes": "d90588fe5700",
+    "claim": "0x005142d0 loads the float32 at 0x0057fe88 (1.5707964) onto the x87 stack (fld)"
+  },
+  {
+    "va": 5325555,
+    "bytes": "d9c9",
+    "claim": "0x005142d0 swaps ST0 and ST(1) (fxch)"
+  },
+  {
+    "va": 5325557,
+    "bytes": "d91b",
+    "claim": "0x005142d0 stores ST0 as a float32 at [EBX] and pops it (fstp)"
+  },
+  {
+    "va": 5325559,
+    "bytes": "d823",
+    "claim": "0x005142d0 subtracts the float32 at [EBX] from ST0 (fsub)"
+  },
+  {
+    "va": 5325561,
+    "bytes": "b801000000",
+    "claim": "0x005142d0 sets EAX to 1"
+  },
+  {
+    "va": 5325566,
+    "bytes": "d9e0",
+    "claim": "0x005142d0 negates ST0 (fchs)"
+  },
+  {
+    "va": 5325568,
+    "bytes": "d91b",
+    "claim": "0x005142d0 stores ST0 as a float32 at [EBX] and pops it (fstp)"
+  },
+  {
+    "va": 5325570,
+    "bytes": "c3",
+    "claim": "0x005142d0 returns"
   },
   {
     "va": 5372228,
@@ -8576,6 +10266,41 @@
     "claim": "The setup record-creating branch keeps the body lookup's result at EBP - 0x18, a stack slot, not in the record"
   },
   {
+    "va": 5391561,
+    "bytes": "85c0",
+    "claim": "The setup record-creating branch tests the body lookup's result"
+  },
+  {
+    "va": 5391563,
+    "bytes": "0f85bdfcffff",
+    "claim": "The setup record-creating branch jumps to the tag loop at 0x0052418e when the body lookup found a body (jne)"
+  },
+  {
+    "va": 5391586,
+    "bytes": "57",
+    "claim": "The setup record-creating branch pushes the record (EDI), whose first bytes are its name, when the body lookup returned 0"
+  },
+  {
+    "va": 5391587,
+    "bytes": "ba8c205800",
+    "claim": "The setup record-creating branch sets EDX to the message at 0x0058208c, \"Can't match Car setup to Car body data. Name %s\""
+  },
+  {
+    "va": 5391592,
+    "bytes": "52",
+    "claim": "The setup record-creating branch pushes EDX, that message"
+  },
+  {
+    "va": 5391593,
+    "bytes": "e85261eeff",
+    "claim": "The setup record-creating branch calls 0x0040a640 with that message and the record"
+  },
+  {
+    "va": 5391601,
+    "bytes": "e998fcffff",
+    "claim": "The setup record-creating branch jumps to the tag loop at 0x0052418e after 0x0040a640 returns"
+  },
+  {
     "va": 5391606,
     "bytes": "7f1c",
     "claim": "ANTI_DIVE_STIFFNESS is selected when this jg, reached from the jge after cmp eax, 0xc at 0x005241ac, does not jump: the tag ID equals 0xc"
@@ -8651,9 +10376,29 @@
     "claim": "Setup tag dispatch compares the tag ID in EAX with 4 (AEROFOIL_ANGLES)"
   },
   {
+    "va": 5391705,
+    "bytes": "8d5dd8",
+    "claim": "AEROFOIL_ANGLES sets EBX to EBP - 0x28 (lea)"
+  },
+  {
+    "va": 5391708,
+    "bytes": "89f0",
+    "claim": "AEROFOIL_ANGLES copies ESI into EAX"
+  },
+  {
+    "va": 5391710,
+    "bytes": "ba01000000",
+    "claim": "AEROFOIL_ANGLES sets EDX to 1"
+  },
+  {
     "va": 5391715,
     "bytes": "e818a1f0ff",
     "claim": "AEROFOIL_ANGLES calls the float reader at 0x0042e680 for its first value"
+  },
+  {
+    "va": 5391720,
+    "bytes": "89f0",
+    "claim": "AEROFOIL_ANGLES copies ESI into EAX"
   },
   {
     "va": 5391722,
@@ -8678,7 +10423,337 @@
   {
     "va": 5391736,
     "bytes": "e853fdfeff",
-    "claim": "AEROFOIL_ANGLES calls 0x005142d0 with that body record: the body match this slice does not map"
+    "claim": "AEROFOIL_ANGLES calls get_body_aerofoil_value (0x005142d0) with the body (EAX), the out slot EBP - 0x28 (EBX) and kind 1, FRONT_SPOILER (EDX)"
+  },
+  {
+    "va": 5391741,
+    "bytes": "d945d8",
+    "claim": "AEROFOIL_ANGLES loads the float32 at [EBP - 0x28] onto the x87 stack (fld)"
+  },
+  {
+    "va": 5391744,
+    "bytes": "d80d94215800",
+    "claim": "AEROFOIL_ANGLES multiplies ST0 by the float32 at 0x00582194 (57.29578) (fmul)"
+  },
+  {
+    "va": 5391750,
+    "bytes": "d955d8",
+    "claim": "AEROFOIL_ANGLES stores ST0 as a float32 at [EBP - 0x28] (fst)"
+  },
+  {
+    "va": 5391753,
+    "bytes": "d86758",
+    "claim": "AEROFOIL_ANGLES subtracts the float32 at [EDI + 0x58] from ST0 (fsub)"
+  },
+  {
+    "va": 5391756,
+    "bytes": "d9e1",
+    "claim": "AEROFOIL_ANGLES takes the absolute value of ST0 (fabs)"
+  },
+  {
+    "va": 5391758,
+    "bytes": "d9e8",
+    "claim": "AEROFOIL_ANGLES loads 1.0 onto the x87 stack (fld1)"
+  },
+  {
+    "va": 5391760,
+    "bytes": "ded9",
+    "claim": "AEROFOIL_ANGLES compares ST0 with ST1 and pops both (fcompp): C0 when ST0 < ST1, C3 when equal"
+  },
+  {
+    "va": 5391762,
+    "bytes": "dfe0",
+    "claim": "AEROFOIL_ANGLES copies the x87 status word into AX (fnstsw)"
+  },
+  {
+    "va": 5391764,
+    "bytes": "9e",
+    "claim": "AEROFOIL_ANGLES copies AH into the flags (sahf): C0 into CF, C3 into ZF"
+  },
+  {
+    "va": 5391765,
+    "bytes": "7313",
+    "claim": "AEROFOIL_ANGLES jumps to 0x005245aa when CF is clear (jae)"
+  },
+  {
+    "va": 5391767,
+    "bytes": "8b45e8",
+    "claim": "AEROFOIL_ANGLES loads the body record kept at EBP - 0x18 into EAX"
+  },
+  {
+    "va": 5391770,
+    "bytes": "40",
+    "claim": "AEROFOIL_ANGLES adds 1 to EAX: body + 1, where the body's name is"
+  },
+  {
+    "va": 5391771,
+    "bytes": "50",
+    "claim": "AEROFOIL_ANGLES pushes EAX"
+  },
+  {
+    "va": 5391772,
+    "bytes": "babc205800",
+    "claim": "AEROFOIL_ANGLES sets EDX to the message at 0x005820bc, \"%s. Altering the Front spoiler by more than 1 deg. Perhaps a problem?\""
+  },
+  {
+    "va": 5391777,
+    "bytes": "52",
+    "claim": "AEROFOIL_ANGLES pushes EDX"
+  },
+  {
+    "va": 5391778,
+    "bytes": "e85950fdff",
+    "claim": "AEROFOIL_ANGLES calls the message routine 0x004f9600"
+  },
+  {
+    "va": 5391783,
+    "bytes": "83c408",
+    "claim": "AEROFOIL_ANGLES releases 8 bytes of stack"
+  },
+  {
+    "va": 5391786,
+    "bytes": "d94758",
+    "claim": "AEROFOIL_ANGLES loads the float32 at [EDI + 0x58] onto the x87 stack (fld)"
+  },
+  {
+    "va": 5391789,
+    "bytes": "d80d98215800",
+    "claim": "AEROFOIL_ANGLES multiplies ST0 by the float32 at 0x00582198 (0.017453292) (fmul)"
+  },
+  {
+    "va": 5391795,
+    "bytes": "83ec04",
+    "claim": "AEROFOIL_ANGLES reserves 4 bytes of stack"
+  },
+  {
+    "va": 5391798,
+    "bytes": "ba01000000",
+    "claim": "AEROFOIL_ANGLES sets EDX to 1"
+  },
+  {
+    "va": 5391803,
+    "bytes": "8b45e8",
+    "claim": "AEROFOIL_ANGLES loads the body record kept at EBP - 0x18 into EAX"
+  },
+  {
+    "va": 5391806,
+    "bytes": "d91c24",
+    "claim": "AEROFOIL_ANGLES stores ST0 as a float32 at [ESP] and pops it (fstp)"
+  },
+  {
+    "va": 5391809,
+    "bytes": "e87afbfeff",
+    "claim": "AEROFOIL_ANGLES calls set_body_aerofoil_value (0x00514140) with the body (EAX), kind 1 (EDX) and the float32 it stored at [ESP]"
+  },
+  {
+    "va": 5391814,
+    "bytes": "85c0",
+    "claim": "AEROFOIL_ANGLES tests EAX"
+  },
+  {
+    "va": 5391816,
+    "bytes": "7514",
+    "claim": "AEROFOIL_ANGLES jumps to 0x005245de when ZF is clear (jne)"
+  },
+  {
+    "va": 5391818,
+    "bytes": "8b1d5c315900",
+    "claim": "AEROFOIL_ANGLES loads AEROFOIL word table entry 1 (0x00593158 + 4 * 1, the address of \"FRONT_SPOILER\") into EBX"
+  },
+  {
+    "va": 5391824,
+    "bytes": "53",
+    "claim": "AEROFOIL_ANGLES pushes EBX"
+  },
+  {
+    "va": 5391825,
+    "bytes": "6804215800",
+    "claim": "AEROFOIL_ANGLES pushes the message at 0x00582104, \"DB_SETUP: doesnt have %s aerofoil\""
+  },
+  {
+    "va": 5391830,
+    "bytes": "e82550fdff",
+    "claim": "AEROFOIL_ANGLES calls the message routine 0x004f9600"
+  },
+  {
+    "va": 5391835,
+    "bytes": "83c408",
+    "claim": "AEROFOIL_ANGLES releases 8 bytes of stack"
+  },
+  {
+    "va": 5391838,
+    "bytes": "8d5dd8",
+    "claim": "AEROFOIL_ANGLES sets EBX to EBP - 0x28 (lea)"
+  },
+  {
+    "va": 5391841,
+    "bytes": "ba08000000",
+    "claim": "AEROFOIL_ANGLES sets EDX to 8"
+  },
+  {
+    "va": 5391846,
+    "bytes": "8b45e8",
+    "claim": "AEROFOIL_ANGLES loads the body record kept at EBP - 0x18 into EAX"
+  },
+  {
+    "va": 5391849,
+    "bytes": "e8e2fcfeff",
+    "claim": "AEROFOIL_ANGLES calls get_body_aerofoil_value (0x005142d0) with the body (EAX), the out slot EBP - 0x28 (EBX) and kind 8, REAR_SPOILER (EDX)"
+  },
+  {
+    "va": 5391854,
+    "bytes": "d945d8",
+    "claim": "AEROFOIL_ANGLES loads the float32 at [EBP - 0x28] onto the x87 stack (fld)"
+  },
+  {
+    "va": 5391857,
+    "bytes": "d80d94215800",
+    "claim": "AEROFOIL_ANGLES multiplies ST0 by the float32 at 0x00582194 (57.29578) (fmul)"
+  },
+  {
+    "va": 5391863,
+    "bytes": "d955d8",
+    "claim": "AEROFOIL_ANGLES stores ST0 as a float32 at [EBP - 0x28] (fst)"
+  },
+  {
+    "va": 5391866,
+    "bytes": "d8675c",
+    "claim": "AEROFOIL_ANGLES subtracts the float32 at [EDI + 0x5c] from ST0 (fsub)"
+  },
+  {
+    "va": 5391869,
+    "bytes": "d9e1",
+    "claim": "AEROFOIL_ANGLES takes the absolute value of ST0 (fabs)"
+  },
+  {
+    "va": 5391871,
+    "bytes": "d9e8",
+    "claim": "AEROFOIL_ANGLES loads 1.0 onto the x87 stack (fld1)"
+  },
+  {
+    "va": 5391873,
+    "bytes": "ded9",
+    "claim": "AEROFOIL_ANGLES compares ST0 with ST1 and pops both (fcompp): C0 when ST0 < ST1, C3 when equal"
+  },
+  {
+    "va": 5391875,
+    "bytes": "dfe0",
+    "claim": "AEROFOIL_ANGLES copies the x87 status word into AX (fnstsw)"
+  },
+  {
+    "va": 5391877,
+    "bytes": "9e",
+    "claim": "AEROFOIL_ANGLES copies AH into the flags (sahf): C0 into CF, C3 into ZF"
+  },
+  {
+    "va": 5391878,
+    "bytes": "7312",
+    "claim": "AEROFOIL_ANGLES jumps to 0x0052461a when CF is clear (jae)"
+  },
+  {
+    "va": 5391880,
+    "bytes": "8b45e8",
+    "claim": "AEROFOIL_ANGLES loads the body record kept at EBP - 0x18 into EAX"
+  },
+  {
+    "va": 5391883,
+    "bytes": "40",
+    "claim": "AEROFOIL_ANGLES adds 1 to EAX: body + 1, where the body's name is"
+  },
+  {
+    "va": 5391884,
+    "bytes": "50",
+    "claim": "AEROFOIL_ANGLES pushes EAX"
+  },
+  {
+    "va": 5391885,
+    "bytes": "6828215800",
+    "claim": "AEROFOIL_ANGLES pushes the message at 0x00582128, \"%s. Altering the Back spoiler by more than 1 deg. Perhaps a problem?\""
+  },
+  {
+    "va": 5391890,
+    "bytes": "e8e94ffdff",
+    "claim": "AEROFOIL_ANGLES calls the message routine 0x004f9600"
+  },
+  {
+    "va": 5391895,
+    "bytes": "83c408",
+    "claim": "AEROFOIL_ANGLES releases 8 bytes of stack"
+  },
+  {
+    "va": 5391898,
+    "bytes": "d9475c",
+    "claim": "AEROFOIL_ANGLES loads the float32 at [EDI + 0x5c] onto the x87 stack (fld)"
+  },
+  {
+    "va": 5391901,
+    "bytes": "d80d98215800",
+    "claim": "AEROFOIL_ANGLES multiplies ST0 by the float32 at 0x00582198 (0.017453292) (fmul)"
+  },
+  {
+    "va": 5391907,
+    "bytes": "83ec04",
+    "claim": "AEROFOIL_ANGLES reserves 4 bytes of stack"
+  },
+  {
+    "va": 5391910,
+    "bytes": "ba08000000",
+    "claim": "AEROFOIL_ANGLES sets EDX to 8"
+  },
+  {
+    "va": 5391915,
+    "bytes": "8b45e8",
+    "claim": "AEROFOIL_ANGLES loads the body record kept at EBP - 0x18 into EAX"
+  },
+  {
+    "va": 5391918,
+    "bytes": "d91c24",
+    "claim": "AEROFOIL_ANGLES stores ST0 as a float32 at [ESP] and pops it (fstp)"
+  },
+  {
+    "va": 5391921,
+    "bytes": "e80afbfeff",
+    "claim": "AEROFOIL_ANGLES calls set_body_aerofoil_value (0x00514140) with the body (EAX), kind 8 (EDX) and the float32 it stored at [ESP]"
+  },
+  {
+    "va": 5391926,
+    "bytes": "85c0",
+    "claim": "AEROFOIL_ANGLES tests EAX"
+  },
+  {
+    "va": 5391928,
+    "bytes": "0f8550fbffff",
+    "claim": "AEROFOIL_ANGLES jumps to 0x0052418e when ZF is clear (jne)"
+  },
+  {
+    "va": 5391934,
+    "bytes": "a178315900",
+    "claim": "AEROFOIL_ANGLES loads AEROFOIL word table entry 8 (0x00593158 + 4 * 8, the address of \"REAR_SPOILER\") into EAX"
+  },
+  {
+    "va": 5391939,
+    "bytes": "50",
+    "claim": "AEROFOIL_ANGLES pushes EAX"
+  },
+  {
+    "va": 5391940,
+    "bytes": "6804215800",
+    "claim": "AEROFOIL_ANGLES pushes the message at 0x00582104, \"DB_SETUP: doesnt have %s aerofoil\""
+  },
+  {
+    "va": 5391945,
+    "bytes": "e8b24ffdff",
+    "claim": "AEROFOIL_ANGLES calls the message routine 0x004f9600"
+  },
+  {
+    "va": 5391950,
+    "bytes": "83c408",
+    "claim": "AEROFOIL_ANGLES releases 8 bytes of stack"
+  },
+  {
+    "va": 5391953,
+    "bytes": "e938fbffff",
+    "claim": "AEROFOIL_ANGLES jumps to 0x0052418e"
   },
   {
     "va": 5391991,
@@ -9938,7 +12013,347 @@
   {
     "va": 5392810,
     "bytes": "e801b9ffff",
-    "claim": "Setup copy calls the body lookup at 0x005202b0 with the record, whose first bytes are its name: the body match this slice does not map"
+    "claim": "Setup copy calls the body lookup at 0x005202b0 with the record, whose first bytes are its name; its AEROFOIL_ANGLES tail works on the result"
+  },
+  {
+    "va": 5392815,
+    "bytes": "89c6",
+    "claim": "Setup copy AEROFOIL_ANGLES tail copies EAX into ESI"
+  },
+  {
+    "va": 5392817,
+    "bytes": "89c1",
+    "claim": "Setup copy AEROFOIL_ANGLES tail copies EAX into ECX"
+  },
+  {
+    "va": 5392819,
+    "bytes": "85c0",
+    "claim": "Setup copy AEROFOIL_ANGLES tail tests EAX"
+  },
+  {
+    "va": 5392821,
+    "bytes": "0f84f6000000",
+    "claim": "Setup copy AEROFOIL_ANGLES tail jumps to 0x00524ab1, the no-body branch, when the lookup returned 0 (je)"
+  },
+  {
+    "va": 5392827,
+    "bytes": "8d5de8",
+    "claim": "Setup copy AEROFOIL_ANGLES tail sets EBX to EBP - 0x18 (lea)"
+  },
+  {
+    "va": 5392830,
+    "bytes": "ba01000000",
+    "claim": "Setup copy AEROFOIL_ANGLES tail sets EDX to 1"
+  },
+  {
+    "va": 5392835,
+    "bytes": "e808f9feff",
+    "claim": "Setup copy AEROFOIL_ANGLES tail calls get_body_aerofoil_value (0x005142d0)"
+  },
+  {
+    "va": 5392840,
+    "bytes": "d945e8",
+    "claim": "Setup copy AEROFOIL_ANGLES tail loads the float32 at [EBP - 0x18] onto the x87 stack (fld)"
+  },
+  {
+    "va": 5392843,
+    "bytes": "d80dc8215800",
+    "claim": "Setup copy AEROFOIL_ANGLES tail multiplies ST0 by the float32 at 0x005821c8 (57.29578) (fmul)"
+  },
+  {
+    "va": 5392849,
+    "bytes": "8b45ec",
+    "claim": "Setup copy AEROFOIL_ANGLES tail reloads the record from EBP - 0x14 into EAX"
+  },
+  {
+    "va": 5392852,
+    "bytes": "d955e8",
+    "claim": "Setup copy AEROFOIL_ANGLES tail stores ST0 as a float32 at [EBP - 0x18] (fst)"
+  },
+  {
+    "va": 5392855,
+    "bytes": "d86058",
+    "claim": "Setup copy AEROFOIL_ANGLES tail subtracts the float32 at [EAX + 0x58] from ST0 (fsub)"
+  },
+  {
+    "va": 5392858,
+    "bytes": "d9e1",
+    "claim": "Setup copy AEROFOIL_ANGLES tail takes the absolute value of ST0 (fabs)"
+  },
+  {
+    "va": 5392860,
+    "bytes": "d9e8",
+    "claim": "Setup copy AEROFOIL_ANGLES tail loads 1.0 onto the x87 stack (fld1)"
+  },
+  {
+    "va": 5392862,
+    "bytes": "ded9",
+    "claim": "Setup copy AEROFOIL_ANGLES tail compares ST0 with ST1 and pops both (fcompp): C0 when ST0 < ST1, C3 when equal"
+  },
+  {
+    "va": 5392864,
+    "bytes": "dfe0",
+    "claim": "Setup copy AEROFOIL_ANGLES tail copies the x87 status word into AX (fnstsw)"
+  },
+  {
+    "va": 5392866,
+    "bytes": "9e",
+    "claim": "Setup copy AEROFOIL_ANGLES tail copies AH into the flags (sahf): C0 into CF, C3 into ZF"
+  },
+  {
+    "va": 5392867,
+    "bytes": "7311",
+    "claim": "Setup copy AEROFOIL_ANGLES tail jumps to 0x005249f6 when CF is clear (jae)"
+  },
+  {
+    "va": 5392869,
+    "bytes": "8d4601",
+    "claim": "Setup copy AEROFOIL_ANGLES tail sets EAX to ESI + 1 (lea): body + 1, where the body's name is"
+  },
+  {
+    "va": 5392872,
+    "bytes": "50",
+    "claim": "Setup copy AEROFOIL_ANGLES tail pushes EAX"
+  },
+  {
+    "va": 5392873,
+    "bytes": "68bc205800",
+    "claim": "Setup copy AEROFOIL_ANGLES tail pushes the message at 0x005820bc, \"%s. Altering the Front spoiler by more than 1 deg. Perhaps a problem?\""
+  },
+  {
+    "va": 5392878,
+    "bytes": "e80d4cfdff",
+    "claim": "Setup copy AEROFOIL_ANGLES tail calls the message routine 0x004f9600"
+  },
+  {
+    "va": 5392883,
+    "bytes": "83c408",
+    "claim": "Setup copy AEROFOIL_ANGLES tail releases 8 bytes of stack"
+  },
+  {
+    "va": 5392886,
+    "bytes": "8b45ec",
+    "claim": "Setup copy AEROFOIL_ANGLES tail reloads the record from EBP - 0x14 into EAX"
+  },
+  {
+    "va": 5392889,
+    "bytes": "d94058",
+    "claim": "Setup copy AEROFOIL_ANGLES tail loads the float32 at [EAX + 0x58] onto the x87 stack (fld)"
+  },
+  {
+    "va": 5392892,
+    "bytes": "d80dcc215800",
+    "claim": "Setup copy AEROFOIL_ANGLES tail multiplies ST0 by the float32 at 0x005821cc (0.017453292) (fmul)"
+  },
+  {
+    "va": 5392898,
+    "bytes": "83ec04",
+    "claim": "Setup copy AEROFOIL_ANGLES tail reserves 4 bytes of stack"
+  },
+  {
+    "va": 5392901,
+    "bytes": "ba01000000",
+    "claim": "Setup copy AEROFOIL_ANGLES tail sets EDX to 1"
+  },
+  {
+    "va": 5392906,
+    "bytes": "89c8",
+    "claim": "Setup copy AEROFOIL_ANGLES tail copies ECX into EAX"
+  },
+  {
+    "va": 5392908,
+    "bytes": "d91c24",
+    "claim": "Setup copy AEROFOIL_ANGLES tail stores ST0 as a float32 at [ESP] and pops it (fstp)"
+  },
+  {
+    "va": 5392911,
+    "bytes": "e82cf7feff",
+    "claim": "Setup copy AEROFOIL_ANGLES tail calls set_body_aerofoil_value (0x00514140)"
+  },
+  {
+    "va": 5392916,
+    "bytes": "85c0",
+    "claim": "Setup copy AEROFOIL_ANGLES tail tests EAX"
+  },
+  {
+    "va": 5392918,
+    "bytes": "7514",
+    "claim": "Setup copy AEROFOIL_ANGLES tail jumps to 0x00524a2c when ZF is clear (jne)"
+  },
+  {
+    "va": 5392920,
+    "bytes": "8b1d5c315900",
+    "claim": "Setup copy AEROFOIL_ANGLES tail loads AEROFOIL word table entry 1 (0x00593158 + 4 * 1) into EBX"
+  },
+  {
+    "va": 5392926,
+    "bytes": "53",
+    "claim": "Setup copy AEROFOIL_ANGLES tail pushes EBX"
+  },
+  {
+    "va": 5392927,
+    "bytes": "6804215800",
+    "claim": "Setup copy AEROFOIL_ANGLES tail pushes the message at 0x00582104, \"DB_SETUP: doesnt have %s aerofoil\""
+  },
+  {
+    "va": 5392932,
+    "bytes": "e8d74bfdff",
+    "claim": "Setup copy AEROFOIL_ANGLES tail calls the message routine 0x004f9600"
+  },
+  {
+    "va": 5392937,
+    "bytes": "83c408",
+    "claim": "Setup copy AEROFOIL_ANGLES tail releases 8 bytes of stack"
+  },
+  {
+    "va": 5392940,
+    "bytes": "8d5de8",
+    "claim": "Setup copy AEROFOIL_ANGLES tail sets EBX to EBP - 0x18 (lea)"
+  },
+  {
+    "va": 5392943,
+    "bytes": "ba08000000",
+    "claim": "Setup copy AEROFOIL_ANGLES tail sets EDX to 8"
+  },
+  {
+    "va": 5392948,
+    "bytes": "89c8",
+    "claim": "Setup copy AEROFOIL_ANGLES tail copies ECX into EAX"
+  },
+  {
+    "va": 5392950,
+    "bytes": "e895f8feff",
+    "claim": "Setup copy AEROFOIL_ANGLES tail calls get_body_aerofoil_value (0x005142d0)"
+  },
+  {
+    "va": 5392955,
+    "bytes": "d945e8",
+    "claim": "Setup copy AEROFOIL_ANGLES tail loads the float32 at [EBP - 0x18] onto the x87 stack (fld)"
+  },
+  {
+    "va": 5392958,
+    "bytes": "d80dc8215800",
+    "claim": "Setup copy AEROFOIL_ANGLES tail multiplies ST0 by the float32 at 0x005821c8 (57.29578) (fmul)"
+  },
+  {
+    "va": 5392964,
+    "bytes": "8b45ec",
+    "claim": "Setup copy AEROFOIL_ANGLES tail reloads the record from EBP - 0x14 into EAX"
+  },
+  {
+    "va": 5392967,
+    "bytes": "d955e8",
+    "claim": "Setup copy AEROFOIL_ANGLES tail stores ST0 as a float32 at [EBP - 0x18] (fst)"
+  },
+  {
+    "va": 5392970,
+    "bytes": "d8605c",
+    "claim": "Setup copy AEROFOIL_ANGLES tail subtracts the float32 at [EAX + 0x5c] from ST0 (fsub)"
+  },
+  {
+    "va": 5392973,
+    "bytes": "d9e1",
+    "claim": "Setup copy AEROFOIL_ANGLES tail takes the absolute value of ST0 (fabs)"
+  },
+  {
+    "va": 5392975,
+    "bytes": "d9e8",
+    "claim": "Setup copy AEROFOIL_ANGLES tail loads 1.0 onto the x87 stack (fld1)"
+  },
+  {
+    "va": 5392977,
+    "bytes": "ded9",
+    "claim": "Setup copy AEROFOIL_ANGLES tail compares ST0 with ST1 and pops both (fcompp): C0 when ST0 < ST1, C3 when equal"
+  },
+  {
+    "va": 5392979,
+    "bytes": "dfe0",
+    "claim": "Setup copy AEROFOIL_ANGLES tail copies the x87 status word into AX (fnstsw)"
+  },
+  {
+    "va": 5392981,
+    "bytes": "9e",
+    "claim": "Setup copy AEROFOIL_ANGLES tail copies AH into the flags (sahf): C0 into CF, C3 into ZF"
+  },
+  {
+    "va": 5392982,
+    "bytes": "7311",
+    "claim": "Setup copy AEROFOIL_ANGLES tail jumps to 0x00524a69 when CF is clear (jae)"
+  },
+  {
+    "va": 5392984,
+    "bytes": "8d4101",
+    "claim": "Setup copy AEROFOIL_ANGLES tail sets EAX to ECX + 1 (lea): body + 1, where the body's name is"
+  },
+  {
+    "va": 5392987,
+    "bytes": "50",
+    "claim": "Setup copy AEROFOIL_ANGLES tail pushes EAX"
+  },
+  {
+    "va": 5392988,
+    "bytes": "6828215800",
+    "claim": "Setup copy AEROFOIL_ANGLES tail pushes the message at 0x00582128, \"%s. Altering the Back spoiler by more than 1 deg. Perhaps a problem?\""
+  },
+  {
+    "va": 5392993,
+    "bytes": "e89a4bfdff",
+    "claim": "Setup copy AEROFOIL_ANGLES tail calls the message routine 0x004f9600"
+  },
+  {
+    "va": 5392998,
+    "bytes": "83c408",
+    "claim": "Setup copy AEROFOIL_ANGLES tail releases 8 bytes of stack"
+  },
+  {
+    "va": 5393001,
+    "bytes": "8b45ec",
+    "claim": "Setup copy AEROFOIL_ANGLES tail reloads the record from EBP - 0x14 into EAX"
+  },
+  {
+    "va": 5393004,
+    "bytes": "d9405c",
+    "claim": "Setup copy AEROFOIL_ANGLES tail loads the float32 at [EAX + 0x5c] onto the x87 stack (fld)"
+  },
+  {
+    "va": 5393007,
+    "bytes": "d80dcc215800",
+    "claim": "Setup copy AEROFOIL_ANGLES tail multiplies ST0 by the float32 at 0x005821cc (0.017453292) (fmul)"
+  },
+  {
+    "va": 5393013,
+    "bytes": "83ec04",
+    "claim": "Setup copy AEROFOIL_ANGLES tail reserves 4 bytes of stack"
+  },
+  {
+    "va": 5393016,
+    "bytes": "ba08000000",
+    "claim": "Setup copy AEROFOIL_ANGLES tail sets EDX to 8"
+  },
+  {
+    "va": 5393021,
+    "bytes": "89c8",
+    "claim": "Setup copy AEROFOIL_ANGLES tail copies ECX into EAX"
+  },
+  {
+    "va": 5393023,
+    "bytes": "d91c24",
+    "claim": "Setup copy AEROFOIL_ANGLES tail stores ST0 as a float32 at [ESP] and pops it (fstp)"
+  },
+  {
+    "va": 5393026,
+    "bytes": "e8b9f6feff",
+    "claim": "Setup copy AEROFOIL_ANGLES tail calls set_body_aerofoil_value (0x00514140)"
+  },
+  {
+    "va": 5393031,
+    "bytes": "85c0",
+    "claim": "Setup copy AEROFOIL_ANGLES tail tests EAX"
+  },
+  {
+    "va": 5393033,
+    "bytes": "7409",
+    "claim": "Setup copy AEROFOIL_ANGLES tail jumps to 0x00524a94 when ZF is set (je)"
   },
   {
     "va": 5393035,
@@ -9976,6 +12391,31 @@
     "claim": "Setup copy exit 1 returns"
   },
   {
+    "va": 5393044,
+    "bytes": "8b3578315900",
+    "claim": "Setup copy AEROFOIL_ANGLES tail loads AEROFOIL word table entry 8 (0x00593158 + 4 * 8) into ESI"
+  },
+  {
+    "va": 5393050,
+    "bytes": "56",
+    "claim": "Setup copy AEROFOIL_ANGLES tail pushes ESI"
+  },
+  {
+    "va": 5393051,
+    "bytes": "6804215800",
+    "claim": "Setup copy AEROFOIL_ANGLES tail pushes the message at 0x00582104, \"DB_SETUP: doesnt have %s aerofoil\""
+  },
+  {
+    "va": 5393056,
+    "bytes": "e85b4bfdff",
+    "claim": "Setup copy AEROFOIL_ANGLES tail calls the message routine 0x004f9600"
+  },
+  {
+    "va": 5393061,
+    "bytes": "83c408",
+    "claim": "Setup copy AEROFOIL_ANGLES tail releases 8 bytes of stack"
+  },
+  {
     "va": 5393064,
     "bytes": "8d65f0",
     "claim": "Setup copy exit 2 points ESP at the saved EDI (EBP - 0x10)"
@@ -10009,6 +12449,16 @@
     "va": 5393072,
     "bytes": "c3",
     "claim": "Setup copy exit 2 returns"
+  },
+  {
+    "va": 5393094,
+    "bytes": "689c215800",
+    "claim": "Setup copy pushes the message at 0x0058219c, \"Can't match Car setup to Car data. Name %s\", when its body lookup returned 0"
+  },
+  {
+    "va": 5393099,
+    "bytes": "e8705beeff",
+    "claim": "Setup copy calls 0x0040a640 with that message"
   },
   {
     "va": 5393107,
@@ -10161,9 +12611,225 @@
     "claim": "String compare returns the first character minus the second"
   },
   {
+    "va": 5463987,
+    "bytes": "d9c9",
+    "claim": "0x00535fb3 swaps ST0 and ST(1) (fxch)"
+  },
+  {
+    "va": 5463989,
+    "bytes": "f6051880590001",
+    "claim": "0x00535fb3 executes test byte ptr [0x598018], 1"
+  },
+  {
+    "va": 5463996,
+    "bytes": "7504",
+    "claim": "0x00535fb3 jumps to 0x00535fc2 when ZF is clear (jne)"
+  },
+  {
+    "va": 5463998,
+    "bytes": "d9f3",
+    "claim": "0x00535fb3 computes arctan(ST1 / ST0) and pops (fpatan)"
+  },
+  {
+    "va": 5464000,
+    "bytes": "eb05",
+    "claim": "0x00535fb3 jumps to 0x00535fc7"
+  },
+  {
+    "va": 5464002,
+    "bytes": "e88d530000",
+    "claim": "0x00535fb3 calls 0x0053b354 (not mapped)"
+  },
+  {
+    "va": 5464007,
+    "bytes": "c3",
+    "claim": "0x00535fb3 returns"
+  },
+  {
+    "va": 5464128,
+    "bytes": "d9c0",
+    "claim": "0x00536040 pushes a copy of ST(0) (fld)"
+  },
+  {
+    "va": 5464130,
+    "bytes": "d8c8",
+    "claim": "0x00536040 multiplies ST0 by ST(0) (fmul)"
+  },
+  {
+    "va": 5464132,
+    "bytes": "d9e8",
+    "claim": "0x00536040 loads 1.0 onto the x87 stack (fld1)"
+  },
+  {
+    "va": 5464134,
+    "bytes": "dee1",
+    "claim": "0x00536040 sets ST(1) to ST0 - ST(1) and pops (fsubrp)"
+  },
+  {
+    "va": 5464136,
+    "bytes": "b002",
+    "claim": "0x00536040 sets AL to 2"
+  },
+  {
+    "va": 5464138,
+    "bytes": "e86b530000",
+    "claim": "0x00536040 calls 0x0053b3ba"
+  },
+  {
+    "va": 5464143,
+    "bytes": "3c00",
+    "claim": "0x00536040 compares AL with 0"
+  },
+  {
+    "va": 5464145,
+    "bytes": "7507",
+    "claim": "0x00536040 jumps to 0x0053605a when ZF is clear (jne)"
+  },
+  {
+    "va": 5464147,
+    "bytes": "d9c9",
+    "claim": "0x00536040 swaps ST0 and ST(1) (fxch)"
+  },
+  {
+    "va": 5464149,
+    "bytes": "e859ffffff",
+    "claim": "0x00536040 calls 0x00535fb3"
+  },
+  {
+    "va": 5464154,
+    "bytes": "c3",
+    "claim": "0x00536040 returns"
+  },
+  {
     "va": 5464256,
     "bytes": "e9bbe8ffff",
     "claim": "0x005360c0 jumps to the string compare at 0x00534980, which ignores case"
+  },
+  {
+    "va": 5485498,
+    "bytes": "55",
+    "claim": "0x0053b3ba pushes EBP"
+  },
+  {
+    "va": 5485499,
+    "bytes": "89e5",
+    "claim": "0x0053b3ba copies ESP into EBP"
+  },
+  {
+    "va": 5485501,
+    "bytes": "d9e4",
+    "claim": "0x0053b3ba compares ST0 with 0.0 (ftst)"
+  },
+  {
+    "va": 5485503,
+    "bytes": "83ec10",
+    "claim": "0x0053b3ba reserves 16 bytes of stack"
+  },
+  {
+    "va": 5485506,
+    "bytes": "9b",
+    "claim": "0x0053b3ba waits for the x87 (wait)"
+  },
+  {
+    "va": 5485507,
+    "bytes": "dd7df8",
+    "claim": "0x0053b3ba executes fnstsw word ptr [ebp - 8]"
+  },
+  {
+    "va": 5485510,
+    "bytes": "9b",
+    "claim": "0x0053b3ba waits for the x87 (wait)"
+  },
+  {
+    "va": 5485511,
+    "bytes": "668745f8",
+    "claim": "0x0053b3ba executes xchg word ptr [ebp - 8], ax"
+  },
+  {
+    "va": 5485515,
+    "bytes": "9e",
+    "claim": "0x0053b3ba copies AH into the flags (sahf): C0 into CF, C3 into ZF"
+  },
+  {
+    "va": 5485516,
+    "bytes": "7319",
+    "claim": "0x0053b3ba jumps to 0x0053b3e7 when CF is clear (jae)"
+  },
+  {
+    "va": 5485518,
+    "bytes": "dd5df0",
+    "claim": "0x0053b3ba stores ST0 as a float32 at [EBP - 0x10] and pops it (fstp)"
+  },
+  {
+    "va": 5485521,
+    "bytes": "8b45f8",
+    "claim": "0x0053b3ba loads [EBP - 8] into EAX"
+  },
+  {
+    "va": 5485524,
+    "bytes": "3c03",
+    "claim": "0x0053b3ba compares AL with 3"
+  },
+  {
+    "va": 5485526,
+    "bytes": "7403",
+    "claim": "0x0053b3ba jumps to 0x0053b3db when ZF is set (je)"
+  },
+  {
+    "va": 5485528,
+    "bytes": "dd5df0",
+    "claim": "0x0053b3ba stores ST0 as a float32 at [EBP - 0x10] and pops it (fstp)"
+  },
+  {
+    "va": 5485531,
+    "bytes": "8955fc",
+    "claim": "0x0053b3ba stores EDX at [EBP - 4]"
+  },
+  {
+    "va": 5485534,
+    "bytes": "e8f0330000",
+    "claim": "0x0053b3ba calls 0x0053e7d3 (not mapped)"
+  },
+  {
+    "va": 5485539,
+    "bytes": "b001",
+    "claim": "0x0053b3ba sets AL to 1"
+  },
+  {
+    "va": 5485541,
+    "bytes": "eb04",
+    "claim": "0x0053b3ba jumps to 0x0053b3eb"
+  },
+  {
+    "va": 5485543,
+    "bytes": "d9fa",
+    "claim": "0x0053b3ba takes the square root of ST0 (fsqrt)"
+  },
+  {
+    "va": 5485545,
+    "bytes": "b000",
+    "claim": "0x0053b3ba sets AL to 0"
+  },
+  {
+    "va": 5485547,
+    "bytes": "89ec",
+    "claim": "0x0053b3ba copies EBP into ESP"
+  },
+  {
+    "va": 5485549,
+    "bytes": "5d",
+    "claim": "0x0053b3ba restores EBP"
+  },
+  {
+    "va": 5485550,
+    "bytes": "c3",
+    "claim": "0x0053b3ba returns"
+  },
+  {
+    "va": 5551892,
+    "bytes": "000000000000f0bf",
+    "claim": "Data: the qword 0x0042af70 compares its input with is -1.0 (0xbff0000000000000)",
+    "kind": "data"
   },
   {
     "va": 5552416,
@@ -10310,6 +12976,18 @@
     "kind": "data"
   },
   {
+    "va": 5766780,
+    "bytes": "db0fc93f",
+    "claim": "Data: the float32 set_body_aerofoil_value (0x00514140) adds to its argument is 0x3fc90fdb (1.5707964)",
+    "kind": "data"
+  },
+  {
+    "va": 5766792,
+    "bytes": "db0fc93f",
+    "claim": "Data: the float32 get_body_aerofoil_value (0x005142d0) subtracts its asin from is 0x3fc90fdb (1.5707964)",
+    "kind": "data"
+  },
+  {
     "va": 5772988,
     "bytes": "636172735c626f64796461746100",
     "claim": "Data: the body loader's file name is \"cars\\bodydata\"",
@@ -10388,9 +13066,63 @@
     "kind": "data"
   },
   {
+    "va": 5775500,
+    "bytes": "43616e2774206d617463682043617220736574757020746f2043617220626f647920646174612e204e616d6520257300",
+    "claim": "Data: the message at 0x0058208c is \"Can't match Car setup to Car body data. Name %s\"",
+    "kind": "data"
+  },
+  {
+    "va": 5775548,
+    "bytes": "25732e20416c746572696e67207468652046726f6e742073706f696c6572206279206d6f7265207468616e2031206465672e205065726861707320612070726f626c656d3f00",
+    "claim": "Data: the message at 0x005820bc is \"%s. Altering the Front spoiler by more than 1 deg. Perhaps a problem?\"",
+    "kind": "data"
+  },
+  {
+    "va": 5775620,
+    "bytes": "44425f53455455503a20646f65736e742068617665202573206165726f666f696c00",
+    "claim": "Data: the message at 0x00582104 is \"DB_SETUP: doesnt have %s aerofoil\"",
+    "kind": "data"
+  },
+  {
+    "va": 5775656,
+    "bytes": "25732e20416c746572696e6720746865204261636b2073706f696c6572206279206d6f7265207468616e2031206465672e205065726861707320612070726f626c656d3f00",
+    "claim": "Data: the message at 0x00582128 is \"%s. Altering the Back spoiler by more than 1 deg. Perhaps a problem?\"",
+    "kind": "data"
+  },
+  {
     "va": 5775728,
     "bytes": "44425f53455455503a20756e6b6e6f776e20646174612066696c652074616720256400",
     "claim": "Data: the setup loader's default branch message is \"DB_SETUP: unknown data file tag %d\"",
+    "kind": "data"
+  },
+  {
+    "va": 5775764,
+    "bytes": "e12e6542",
+    "claim": "Data: the float32 AEROFOIL_ANGLES multiplies the read value by is 0x42652ee1 (57.29578)",
+    "kind": "data"
+  },
+  {
+    "va": 5775768,
+    "bytes": "35fa8e3c",
+    "claim": "Data: the float32 AEROFOIL_ANGLES multiplies each declared value by before 0x00514140 is 0x3c8efa35 (0.017453292)",
+    "kind": "data"
+  },
+  {
+    "va": 5775772,
+    "bytes": "43616e2774206d617463682043617220736574757020746f2043617220646174612e204e616d6520257300",
+    "claim": "Data: the message at 0x0058219c is \"Can't match Car setup to Car data. Name %s\"",
+    "kind": "data"
+  },
+  {
+    "va": 5775816,
+    "bytes": "e12e6542",
+    "claim": "Data: the float32 the setup copy's AEROFOIL_ANGLES tail multiplies the read value by is 0x42652ee1 (57.29578)",
+    "kind": "data"
+  },
+  {
+    "va": 5775820,
+    "bytes": "35fa8e3c",
+    "claim": "Data: the float32 the setup copy's AEROFOIL_ANGLES tail multiplies each value by is 0x3c8efa35 (0.017453292)",
     "kind": "data"
   },
   {
@@ -10421,6 +13153,12 @@
     "va": 5864118,
     "bytes": "48",
     "claim": "Data: the character table at 0x00597a6d holds 0x48 for 'I' (0x49): bit 0x40 is set",
+    "kind": "data"
+  },
+  {
+    "va": 5865496,
+    "bytes": "00",
+    "claim": "Data: the byte 0x00535fb3 tests is 0 in the image, so its fpatan path runs unless 0x0053e6e0 has set bit 0",
     "kind": "data"
   }
 ]

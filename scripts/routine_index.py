@@ -50,20 +50,23 @@ PE_METADATA = ANALYSIS / "pe-metadata.json"
 # listed here, not read from the working tree, so that a missing file is refused instead of left off the page.
 # scripts/build_research.py copies each one beside the page.
 ASM_FILES = ("allocate_database_record.asm", "allocate_memory.asm", "binary_search.asm", "build_pcg_view.asm",
-             "compare_names_ignoring_case.asm", "copy_body_record.asm", "copy_brake_record.asm",
-             "copy_engine_record.asm", "copy_gearbox_record.asm", "copy_setup_record.asm", "copy_string.asm",
-             "copy_tyre_scalar_fields.asm", "create_database.asm", "cross_product3.asm", "derive_body_dimensions.asm",
-             "fill_memory.asm", "fill_memory_body.asm", "find_body_record.asm", "find_brake_record.asm",
-             "find_setup_record.asm", "find_tag_in_table.asm", "find_tyre_record.asm", "free_tyre_tables.asm",
-             "is_ascii_delimiter.asm", "jump_to_compare_names.asm", "link_database_record.asm",
+             "clamped_vector_asin.asm", "compare_names_ignoring_case.asm", "copy_body_record.asm",
+             "copy_brake_record.asm", "copy_engine_record.asm", "copy_gearbox_record.asm", "copy_setup_record.asm",
+             "copy_string.asm", "copy_tyre_scalar_fields.asm", "create_database.asm", "cross_product3.asm",
+             "derive_body_dimensions.asm", "direction_from_angles.asm", "distance3.asm", "fill_memory.asm",
+             "fill_memory_body.asm", "find_body_record.asm", "find_brake_record.asm", "find_setup_record.asm",
+             "find_tag_in_table.asm", "find_tyre_record.asm", "free_tyre_tables.asm", "get_body_aerofoil_value.asm",
+             "is_ascii_delimiter.asm", "jump_to_compare_names.asm", "lerp4.asm", "link_database_record.asm",
              "load_body_database.asm", "load_brake_database.asm", "load_car_database.asm",
              "load_compressed_resource.asm", "load_directx_libraries.asm", "load_engine_database.asm",
              "load_gearbox_database.asm", "load_setup_database.asm", "load_tyre_database.asm", "lookup_tag_name.asm",
-             "next_tag.asm", "normalize_vector3.asm", "open_database_file.asm", "open_database_reader.asm",
-             "read_ascii_enum.asm", "read_ascii_float.asm", "read_ascii_tag.asm", "read_enum_value.asm",
-             "read_float_value.asm", "read_integer_value.asm", "register_application_tags.asm",
-             "register_tag_tables.asm", "seek_tag.asm", "skip_ascii_separators.asm", "skip_to_colon_and_read_tag.asm",
-             "tyre_table_accessors.asm", "vector3_length.asm")
+             "next_tag.asm", "normalize3_to.asm", "normalize_vector3.asm", "open_database_file.asm",
+             "open_database_reader.asm", "read_ascii_enum.asm", "read_ascii_float.asm", "read_ascii_tag.asm",
+             "read_enum_value.asm", "read_float_value.asm", "read_integer_value.asm",
+             "register_application_tags.asm", "register_tag_tables.asm", "runtime_asin.asm", "runtime_atan2.asm",
+             "runtime_checked_sqrt.asm", "seek_tag.asm", "set_body_aerofoil_value.asm", "sine_and_cosine.asm",
+             "skip_ascii_separators.asm", "skip_to_colon_and_read_tag.asm", "tyre_table_accessors.asm",
+             "vector3_length.asm")
 BLOCK_HEADER = re.compile(r"^/\* ([0-9a-f]{8}) (\S+) \*/$", re.M)
 ASM_HEADER = re.compile(r"; Analyst label: (\S+); export span 0x([0-9a-f]{8})\.\.0x([0-9a-f]{8})")
 EXTRA_STYLE = """section.routine, section.asm { border-top: 2px solid #888; margin-top: 2em; }

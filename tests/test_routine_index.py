@@ -330,7 +330,7 @@ class CommittedFilesTests(unittest.TestCase):
     def test_builds_from_the_committed_analysis_files(self):
         result = self.run_script("--output", str(self.output))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Wrote 25 routines, 53 disassembly files and 2076 byte-checked sites", result.stdout)
+        self.assertIn("Wrote 25 routines, 64 disassembly files and 2621 byte-checked sites", result.stdout)
         page = self.output.read_text(encoding="utf-8")
         committed = json.loads(routine_index.STATUS.read_text(encoding="utf-8"))
         self.assertEqual(page.count('<section class="routine"'), 25)
@@ -340,7 +340,7 @@ class CommittedFilesTests(unittest.TestCase):
         self.assertEqual(sorted(site_vas(page)), sorted(f"{site['va']:08x}" for site in sites))
         asm = {Path(href).name for href in re.findall(r'href="([^"]+\.asm)"', page)}
         self.assertEqual(asm, set(routine_index.ASM_FILES))
-        self.assertEqual(len(routine_index.ASM_FILES), 53)
+        self.assertEqual(len(routine_index.ASM_FILES), 64)
         found = sections(page)
         self.assertEqual(site_vas(found["fr3_get_tyre_sound_info"]), ["00523f10", "00523f1c", "00523f27"])
         # 30 tyre loader sites, plus where it keeps its database and reads a record's name (the car references).
@@ -368,8 +368,9 @@ class CommittedFilesTests(unittest.TestCase):
                           for name in ("load_body_database", "copy_body_record", "find_body_record",
                                        "derive_body_dimensions", "copy_string")], [402, 168, 13, 115, 10])
         # The readers whose callers keep the body record in EDX: their EDX save and restores; the float reader adds
-        # its ECX save and restores and its type-0 path, which the MASS and COLLISION_SPHERE handlers rely on.
-        self.assertEqual([len(site_vas(found[name])) for name in ("fr3_read_integer", "fr3_read_float")], [4, 16])
+        # its ECX save and restores and its type-0 path, which the MASS and COLLISION_SPHERE handlers rely on, and its
+        # EBX save and restores, which AEROFOIL_ANGLES relies on.
+        self.assertEqual([len(site_vas(found[name])) for name in ("fr3_read_integer", "fr3_read_float")], [4, 20])
         # The enum reader MASS and AEROFOIL call (with its ESI save and restores, which AEROFOIL's element relies on),
         # its ASCII reader and the jump to the name compare; the ASCII float reader's ESI save and restore.
         self.assertEqual([len(site_vas(found[name])) for name in ("fr3_read_enum", "asm-read_ascii_enum",
@@ -394,12 +395,19 @@ class CommittedFilesTests(unittest.TestCase):
         self.assertIn("next_tag.asm", found["fr3_next_tag"])
         self.assertEqual(len(site_vas(found["asm-read_ascii_tag"])), 36)
         self.assertIn("0042d05e", site_vas(found["asm-is_ascii_delimiter"]))
+        # The setup AEROFOIL_ANGLES helpers and the routines they call get a file each, so none of their sites is
+        # left unplaced.
+        for name in ("get_body_aerofoil_value", "set_body_aerofoil_value", "clamped_vector_asin", "runtime_asin",
+                     "runtime_checked_sqrt", "runtime_atan2", "direction_from_angles", "sine_and_cosine", "lerp4",
+                     "distance3", "normalize3_to"):
+            self.assertTrue(site_vas(found[f"asm-{name}"]), name)
         unplaced = page[page.index('id="unplaced-sites"'):]
         data = sorted(f"{site['va']:08x}" for site in sites if site.get("kind") == "data")
         self.assertEqual(site_vas(unplaced), data)
         # 26, plus AEROFOIL's word table, its 13 strings past INVALID, the float constant 0.5 and CAR_BODY_TYPE's
-        # "Can't find %s body data", and the setup loader's file name and default-branch message.
-        self.assertEqual(len(data), 44)
+        # "Can't find %s body data", the setup loader's file name and default-branch message, and AEROFOIL_ANGLES's
+        # six float32 constants, the clamp qword, the byte 0x00535fb3 tests and its five messages.
+        self.assertEqual(len(data), 57)
 
     def test_asm_files_names_exactly_the_committed_disassembly(self):
         committed = sorted(path.name for path in routine_index.SELECTED.glob("*.asm"))
@@ -420,7 +428,7 @@ class CommittedFilesTests(unittest.TestCase):
         script = copy_root / "scripts/routine_index.py"
         result = self.run_script("--output", str(self.output), script=script)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("53 disassembly files", result.stdout)
+        self.assertIn("64 disassembly files", result.stdout)
         self.output.unlink()
         (copy_root / "analysis/selected/fill_memory_body.asm").unlink()
         for args in ((), ("--selected", str(copy_root / "analysis/selected"))):
