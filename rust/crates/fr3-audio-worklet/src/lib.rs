@@ -6,12 +6,17 @@
 //! asks [`fr3_audio_render`] for every 128-frame quantum, which comes back planar: the left channel, then the right.
 //! Rendering never allocates; the buffers grow only in `fr3_audio_input` and while commands run.
 //!
+//! The same module resamples the game's samples in the browser's Web Worker (`fr3-play/web/audio-decoder.js`): the
+//! worker copies a resample job ([`fr3_audio::job`]) into the buffer [`fr3_decode_input`] returns, runs it with
+//! [`fr3_decode_run`] and hands the commands [`fr3_decode_output`] points at back to the page, for the worklet. The
+//! worklet never calls these, and the worker never renders.
+//!
 //! WebAssembly runs a module on one thread, and each export runs to completion, so the state lives in a
 //! thread-local.
 
 use std::cell::RefCell;
 
-use fr3_audio::{AudioEngine, apply_commands};
+use fr3_audio::{AudioEngine, apply_commands, run_resample_job};
 
 struct State {
     engine: AudioEngine,
@@ -101,6 +106,55 @@ pub extern "C" fn fr3_audio_right_offset() -> u32 {
     MAX_FRAMES as u32
 }
 
+/// The Web Worker's resampling: the job's bytes in, the commands out.
+#[derive(Default)]
+struct Decoder {
+    input: Vec<u8>,
+    output: Vec<u8>,
+}
+
+thread_local! {
+    static DECODER: RefCell<Decoder> = RefCell::new(Decoder::default());
+}
+
+/// A buffer of `len` bytes for the next resample job.
+#[unsafe(no_mangle)]
+pub extern "C" fn fr3_decode_input(len: u32) -> *mut u8 {
+    DECODER.with(|d| {
+        let mut d = d.borrow_mut();
+        d.input.clear();
+        d.input.resize(len as usize, 0);
+        d.input.as_mut_ptr()
+    })
+}
+
+/// Runs the resample job in the input buffer; returns the length of the commands it wrote (at
+/// [`fr3_decode_output`]), or `u32::MAX` when the job is malformed.
+#[unsafe(no_mangle)]
+pub extern "C" fn fr3_decode_run() -> u32 {
+    DECODER.with(|d| {
+        let mut d = d.borrow_mut();
+        let job = run_resample_job(&d.input);
+        d.input = Vec::new();
+        match job {
+            Ok(commands) => {
+                d.output = commands;
+                d.output.len() as u32
+            }
+            Err(_) => {
+                d.output = Vec::new();
+                u32::MAX
+            }
+        }
+    })
+}
+
+/// The commands the last [`fr3_decode_run`] wrote.
+#[unsafe(no_mangle)]
+pub extern "C" fn fr3_decode_output() -> *const u8 {
+    DECODER.with(|d| d.borrow().output.as_ptr())
+}
+
 #[cfg(test)]
 mod tests {
     use fr3_audio::{AudioControl, CommandWriter, MenuSound};
@@ -135,5 +189,29 @@ mod tests {
         let input = fr3_audio_input(1);
         unsafe { *input = 250 };
         assert_eq!(fr3_audio_apply(), 1);
+    }
+
+    #[test]
+    fn resamples_a_job_into_its_commands() {
+        use fr3_audio::{Pcm, resample_job};
+        let mut writer = CommandWriter::default();
+        writer.set_shared_audio(fr3_audio::SharedAudio {
+            boost: Some(std::sync::Arc::new(Pcm {
+                sample_rate: 22_050,
+                channels: 1,
+                data: vec![0.25; 300],
+            })),
+            ..Default::default()
+        });
+        let job = resample_job(48_000, &writer.take());
+        let input = fr3_decode_input(job.len() as u32);
+        unsafe { std::ptr::copy_nonoverlapping(job.as_ptr(), input, job.len()) };
+        let len = fr3_decode_run();
+        let out = unsafe { std::slice::from_raw_parts(fr3_decode_output(), len as usize) };
+        assert_eq!(out, fr3_audio::run_resample_job(&job).unwrap().as_slice());
+        assert!(out.len() > 600 * 4);
+        let input = fr3_decode_input(1);
+        unsafe { *input = 99 };
+        assert_eq!(fr3_decode_run(), u32::MAX);
     }
 }

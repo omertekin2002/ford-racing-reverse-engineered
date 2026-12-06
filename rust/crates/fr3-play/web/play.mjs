@@ -1,7 +1,8 @@
 // Plays the browser build in headless Chromium through its menu: picks each race mode with the keyboard, starts the
 // race with the autopilot on, and checks that it renders, that the race runs in that mode, and that sound reaches
 // WebAudio's speakers (audio-tap.mjs measures, on the audio thread, everything the page connects to them). Writes a
-// screenshot per screen and the statistics.
+// screenshot per screen and the statistics. It also checks that the decoder worker answered every resample job,
+// including the impact and boost samples of the late pack.
 //
 //   node crates/fr3-play/web/play.mjs URL OUT_DIR [MODES]   (with playwright resolvable; MODES e.g. 0,2,4)
 import { createRequire } from "node:module";
@@ -39,11 +40,20 @@ for (const mode of modes) {
   const s = await stats();
   const tap = await page.evaluate(() => window.__tapStats());
   const audio = { samples: tap.sound, rmsDb: tap.rmsDb, peak: tap.peak, state: tap.contexts };
+  // The decoder worker answered every resample job (the car's bank, the shared loops, and the impact and boost
+  // samples from the late pack), and nothing waits behind one.
+  const decoder = await page.evaluate(async () => {
+    const stats = await window.__fr3Audio.stats();
+    const late = performance.getEntriesByType("resource").some(r => r.name.endsWith("effects.pak"));
+    return { jobs: stats.jobs, answered: stats.decodeMs.length, waiting: stats.waiting, errors: stats.errors, late };
+  });
   await page.screenshot({ path: `${out}/mode${mode}-3-race.png` });
-  const ok = !errors.length && s.screen === "race" && s.phase === "Racing" && s.mph > 20 && audio.samples > 48000 && audio.rmsDb > -40;
+  const ok = !errors.length && s.screen === "race" && s.phase === "Racing" && s.mph > 20 && audio.samples > 48000 && audio.rmsDb > -40
+    && decoder.jobs >= 2 && decoder.answered === decoder.jobs && decoder.waiting === 0 && !decoder.errors
+    && (!decoder.late || decoder.jobs >= 3);
   failed ||= !ok;
-  results.push({ mode, ok, loadMs, stats: s, audio, errors });
-  console.log(JSON.stringify({ mode: s.mode, ok, loadMs, phase: s.phase, mph: s.mph, place: s.place, stillRacing: s.stillRacing, overtakes: s.overtakes, audio, errors }));
+  results.push({ mode, ok, loadMs, stats: s, audio, decoder, errors });
+  console.log(JSON.stringify({ mode: s.mode, ok, loadMs, phase: s.phase, mph: s.mph, place: s.place, stillRacing: s.stillRacing, overtakes: s.overtakes, audio, decoder, errors }));
   await page.close();
 }
 writeFileSync(`${out}/play.json`, JSON.stringify(results, null, 1));

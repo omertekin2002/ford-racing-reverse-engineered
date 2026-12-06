@@ -21,7 +21,8 @@ cd "$rust"
 CARGO_PROFILE_DIST_OPT_LEVEL="${FR3_WASM_OPT_LEVEL:-s}" CARGO_PROFILE_DIST_STRIP=false \
   cargo build --profile dist --locked -p fr3-play -p fr3-audio-worklet --lib --target wasm32-unknown-unknown
 wasm-bindgen --target web --no-typescript --out-dir "$out" target/wasm32-unknown-unknown/dist/fr3_play.wasm
-# The audio mixer for the audio worklet: a bare module with no imports and no glue (see audio-worklet.js).
+# The audio mixer for the audio worklet, which also decodes samples in a Web Worker: a bare module with no imports and
+# no glue (see audio-worklet.js and audio-decoder.js).
 cp target/wasm32-unknown-unknown/dist/fr3_audio_worklet.wasm "$out/"
 if [ "${FR3_SKIP_WASM_OPT:-0}" != 1 ] && command -v wasm-opt >/dev/null; then
   # The features Rust's wasm32-unknown-unknown target enables by default, so wasm-opt keeps the code it emits.
@@ -33,6 +34,6 @@ else
   echo "wasm-opt not run (install it with: cargo install wasm-opt --locked)" >&2
 fi
 cargo run --profile dist --locked -p fr3-play -- packs --game "$game" --out "$out" "$@"
-cp "$here/index.html" "$here/audio-worklet.js" "$out/"
+cp "$here/index.html" "$here/audio-worklet.js" "$here/audio-decoder.js" "$out/"
 ls -l "$out"
 echo "Built $out"

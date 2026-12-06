@@ -143,3 +143,61 @@ fn every_profile_and_the_fallback_load_and_play() {
         assert!(rms > 1e-3 && rms < 1.0, "{}: rms {rms}", record.id);
     }
 }
+
+/// A resample job (what the browser's Web Worker runs) writes exactly the commands the game writes when it loads the
+/// samples at the output's rate itself: every profile's engine bank, the fallback, and the shared samples whole or
+/// in their two parts.
+#[test]
+fn resample_jobs_write_what_loading_at_the_output_rate_writes() {
+    use fr3_audio::job::SOURCE_RATE;
+    use fr3_audio::{
+        AudioControl, CommandWriter, load_effect_samples, load_shared_loops, resample_job, run_resample_job,
+    };
+
+    let Some(vfs) = game() else { return };
+    let mut read = |path: &str| vfs.read_unpacked(path);
+    let sounds = load_engine_sounds(&mut read).unwrap();
+    let mut profiles: Vec<Option<String>> = sounds.values().map(|r| Some(r.id.clone())).collect();
+    profiles.push(None);
+    profiles.push(Some("no_such_profile".to_owned()));
+    let via_job = |rate: u32, write: &dyn Fn(&mut CommandWriter)| {
+        let mut source = CommandWriter::default();
+        write(&mut source);
+        run_resample_job(&resample_job(rate, &source.take())).unwrap()
+    };
+    for rate in [44_100, 48_000] {
+        for profile in &profiles {
+            let mut direct = CommandWriter::default();
+            direct.set_engine_bank(load_engine_bank(&mut read, &sounds, profile.as_deref(), rate));
+            let job = via_job(rate, &|w| {
+                let mut read = |path: &str| vfs.read_unpacked(path);
+                w.set_engine_bank(load_engine_bank(&mut read, &sounds, profile.as_deref(), SOURCE_RATE));
+            });
+            assert_eq!(job, direct.take(), "profile {profile:?} at {rate} Hz");
+        }
+        type Read<'r> = &'r mut dyn FnMut(&str) -> Result<Vec<u8>, fr3_vfs::Error>;
+        type Loader = fn(Read<'_>, u32) -> fr3_audio::SharedAudio;
+        let loaders: [(&str, Loader); 3] = [
+            ("whole", |mut r, rate| load_shared_audio(&mut r, rate)),
+            ("loops", |mut r, rate| load_shared_loops(&mut r, rate)),
+            ("effects", |mut r, rate| load_effect_samples(&mut r, rate)),
+        ];
+        for (name, load) in loaders {
+            let mut direct = CommandWriter::default();
+            direct.set_shared_audio(load(&mut read, rate));
+            let job = via_job(rate, &|w| {
+                let mut read = |path: &str| vfs.read_unpacked(path);
+                w.set_shared_audio(load(&mut read, SOURCE_RATE));
+            });
+            assert_eq!(job, direct.take(), "shared {name} at {rate} Hz");
+        }
+    }
+    // The two parts together are the whole.
+    let whole = load_shared_audio(&mut read, 48_000);
+    let (loops, effects) = (
+        load_shared_loops(&mut read, 48_000),
+        load_effect_samples(&mut read, 48_000),
+    );
+    assert_eq!((whole.wind, whole.skid), (loops.wind, loops.skid));
+    assert_eq!((whole.collision, whole.boost), (effects.collision, effects.boost));
+}

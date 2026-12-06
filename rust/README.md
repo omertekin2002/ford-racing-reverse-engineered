@@ -405,15 +405,31 @@ browser only lets an `AudioContext` start in a user gesture, so call `resume()` 
 browser stream starts there; natively it starts at once).
 
 In the browser the mixer runs on WebAudio's own rendering thread. Crate `fr3-audio-worklet` is the engine as a bare
-60 kB wasm module (no imports, no glue) that `fr3-play/web/audio-worklet.js`, an `AudioWorkletProcessor`, instantiates
+67 kB wasm module (no imports, no glue) that `fr3-play/web/audio-worklet.js`, an `AudioWorkletProcessor`, instantiates
 and asks for every 128-frame quantum. The game drives it through `fr3_audio::remote`: the `AudioControl` calls
 (`set_engine_bank`, `update`, `play_boost`, ...), which `AudioEngine` implements directly and `CommandWriter` encodes
 into bytes that cross to the audio thread by `postMessage`, where `apply_commands` replays them in order. Samples cross
-decoded and resampled, once per car, so the audio thread never decodes. Before, cpal's browser backend refilled two
+decoded and resampled, once per car, so the audio thread never decodes. The resampling (a 32-tap windowed sinc over
+every frame, 10 to 70 ms a bank in Chromium) does not run on the page's main thread either: the game loads the samples
+at their files' own rates (`fr3_audio::job::SOURCE_RATE`, which only reads the banks and widens their PCM), wraps the
+calls in a resample job (`fr3_audio::job`), and `fr3-play/web/audio-decoder.js`, a Web Worker running the same wasm
+module's `fr3_decode_*` exports, converts every sample to the context's rate with the same code and writes the calls
+again. `web/audio_output.js` keeps everything in the order the game asked for it: a job holds its place, and the
+commands sent after it wait until the worker answers. The module grows from 60 to 67 kB for it. `tests/game_data.rs`
+checks that a job writes the very bytes loading at the output rate writes, for every `ENGSND.DAT` profile, the
+fallback and the shared samples, and `compare/decoder_check.mjs` runs jobs for the real banks
+(`examples/resample_jobs.rs`) through the real worker in Chromium: byte-identical to native. Before, cpal's browser backend refilled two
 1024-frame buffers from the page's main thread, so any frame slower than about 40 ms let the sound run dry. A test
 renders a session through the remote path and directly and finds the same samples, and `compare/worklet_render.mjs`
 plays `render_wav --commands`' batches through the real worklet module in Chromium: bit-identical to `render_wav`, and
 0.00 dB per window from the TypeScript engine.
+
+The impact and boost samples (misc.spc, 0.30 MB packed) are only heard on an impact or a boost, so a pack set keeps
+them out of `base.pak`, in `effects.pak`, a `late` pack in `PACKS.TXT` that the browser fetches once the first race has
+started (natively it is read with the race's packs). `load_shared_audio` is `load_shared_loops` (wind, skid) and
+`load_effect_samples` (impact, boost), and the game loads the second when misc.spc arrives. The countdown leaves
+seconds for 0.30 MB to arrive before anything can be heard from it; until then an impact or a boost would play the
+engine's procedural stand-in.
 
 ```rust
 let output = AudioOutput::open()?; // Err: no device, keep running silent
@@ -510,9 +526,10 @@ cargo run --release -p fr3-play -- --game ../game [--track ENGAF] [--car FORD_GT
 cargo run --release -p fr3-play -- capture --game ../game --out DIR [--seconds 40] [--shots 1,4,10] [--width 1280]
     [--height 720] [--hold-throttle] [--camera-switches 50,55] [--autopilot] [--laps 1] [--mode OVERTAKE]
     [--menu-keys Up,Up,Right,Enter] [--audio-script DIR/script.json]
-# A pack set: base.pak (databases, fonts, shared sounds, the AI lineup's cars and the PACKS.TXT manifest, 3.2 MB)
-# and a pack per track (1.5 to 5.2 MB) and per car (its model unless the base has it, and its engine bank); by default
-# 10 tracks and 12 cars, 39 MB in all (--tracks all --cars all for everything)
+# A pack set: base.pak (databases, fonts, the wind and skid sounds, the AI lineup's cars and the PACKS.TXT manifest,
+# 1.6 MB), a pack per track (1.5 to 5.2 MB) and per car (its model unless the base has it, and its engine bank), and
+# effects.pak (the impact and boost sounds, 0.3 MB, fetched once a race has started); by default 10 tracks and 12 cars,
+# 36 MB in all (--tracks all --cars all for everything)
 cargo run --release -p fr3-play -- packs --game ../game --out DIR [--tracks ENGAF,ICEAF] [--cars FORD_GT,GT90]
 # Play from a pack set (or from the single-race race.pak that `pack` writes); a base.pak or race.pak beside the
 # executable is used on its own (the downloads)
@@ -525,10 +542,15 @@ crates/fr3-play/web/build.sh ../game OUT
 
 The browser page asks for WebGPU and falls back to WebGL2, fetches `base.pak` and then, when a race starts, the
 packs of its track and the player's car that it has not fetched yet (`Files::missing_packs`; natively the same packs
-are read from beside `base.pak`), and exposes the latest frame's statistics (the screen, and in a race the mode,
+are read from beside `base.pak`), then, once the race is on, the late packs (`Files::late_packs`: `effects.pak`), and
+exposes the latest frame's statistics (the screen, and in a race the mode,
 phase, place, cars still racing, OVERTAKE's count and more) as `fr3_stats()`. The page preloads the wasm, its glue
 and `base.pak` together, so the pack does not wait for the wasm to start. The first race (ENGAF in the Ford GT) reads
-4.19 MB of packs (base 1.92, ENGAF 1.81, Ford GT 0.46). The sound banks are PCM, which compresses little, so packs
+3.89 MB of packs before its first frame (base 1.62, ENGAF 1.81, Ford GT 0.46), and `effects.pak`'s 0.30 MB after. Over
+a link throttled to 5 MB/s in headless Chromium (`web/load-profile.mjs`, five runs each), moving those sounds out and
+their resampling into the worker brought the first race frame from 2.66 s to 2.56 s after navigation (median), the
+race's own load from 505 ms to 463 ms of blocked main thread, and the main thread's long tasks before the race from
+960 ms to 797 ms in all. The sound banks are PCM, which compresses little, so packs
 keep only the SPC entries the audio plays (`fr3_audio::bank::used_spc_entries`: TYRES.SPC is 1.15 MB and the game
 plays one 49 kB loop of it) and store their 16-bit PCM delta coded with the bytes split into planes, which Zstandard
 compresses about 15% better and the reader restores exactly (`FR3PAKS` packs). That took the first race down from

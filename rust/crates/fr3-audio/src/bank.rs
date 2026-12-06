@@ -319,8 +319,18 @@ fn with_bank<T, E>(
 }
 
 /// `loadSharedAudioOnce`'s sample selection, decoded at `sample_rate` (the output's, as `decodeAudioData` decodes at
-/// its context's rate).
+/// its context's rate): [`load_shared_loops`] and [`load_effect_samples`] together.
 pub fn load_shared_audio<E>(read: &mut impl FnMut(&str) -> Result<Vec<u8>, E>, sample_rate: u32) -> SharedAudio {
+    let loops = load_shared_loops(read, sample_rate);
+    SharedAudio {
+        wind: loops.wind,
+        skid: loops.skid,
+        ..load_effect_samples(read, sample_rate)
+    }
+}
+
+/// The looped shared samples: wind (GEN_ENG.SPC) and tyre skid (TYRES.SPC).
+pub fn load_shared_loops<E>(read: &mut impl FnMut(&str) -> Result<Vec<u8>, E>, sample_rate: u32) -> SharedAudio {
     let wind = with_bank(read, GEN_ENGINE_SPC_PATH, |bank| {
         pick_wind_entry(&bank.entries).and_then(|entry| decode_sample(entry, sample_rate))
     })
@@ -329,6 +339,16 @@ pub fn load_shared_audio<E>(read: &mut impl FnMut(&str) -> Result<Vec<u8>, E>, s
         pick_skid_entry(&bank.entries).and_then(|entry| decode_sample(entry, sample_rate))
     })
     .flatten();
+    SharedAudio {
+        wind,
+        skid,
+        ..SharedAudio::default()
+    }
+}
+
+/// The one-shot shared samples: the collision and boost of misc.spc. The browser fetches misc.spc after the race has
+/// started (it is only heard on an impact or a boost), so these load on their own.
+pub fn load_effect_samples<E>(read: &mut impl FnMut(&str) -> Result<Vec<u8>, E>, sample_rate: u32) -> SharedAudio {
     let (collision, boost) = with_bank(read, MISC_SPC_PATH, |bank| {
         let decode = |entry: Option<&SpcEntry<'_>>| {
             entry
@@ -342,10 +362,9 @@ pub fn load_shared_audio<E>(read: &mut impl FnMut(&str) -> Result<Vec<u8>, E>, s
     })
     .unwrap_or_default();
     SharedAudio {
-        wind,
-        skid,
         collision,
         boost,
+        ..SharedAudio::default()
     }
 }
 

@@ -4,11 +4,13 @@
 //!   and the player car's sounds).
 //! - `fr3-play packs` writes a pack set the menus race from: `base.pak` with the databases, fonts, shared sounds, the
 //!   AI lineup's cars and a `PACKS.TXT` manifest, then `track-<ID>.pak` per track and `car-<ID>.pak` per car (its
-//!   model unless the base has it, and its engine sounds), which the browser fetches only when a race needs them.
+//!   model unless the base has it, and its engine sounds), which the browser fetches only when a race needs them,
+//!   and `effects.pak` with the impact and boost sounds (misc.spc), which it fetches once the first race has
+//!   started: they are not heard before an impact or a boost.
 
 use std::path::Path;
 
-use fr3_audio::bank::{load_engine_sounds, used_spc_entries};
+use fr3_audio::bank::{MISC_SPC_PATH, load_engine_sounds, used_spc_entries};
 use fr3_formats::databases::resolve_car_config;
 use fr3_formats::spc::{parse_spc, write_spc_subset};
 use fr3_physics::sweep::SWEEP_LINEUP;
@@ -96,6 +98,11 @@ pub fn write_pack(files: &MemVfs, plain: bool, level: i32) -> Result<Vec<u8>, St
         files.to_compressed_pack(level)
     }
 }
+
+/// The late pack of a pack set: the files of the base no race waits for (see [`write_pack_set`]).
+pub const LATE_PACK: &str = "effects.pak";
+/// What the late pack holds: the impact and boost samples.
+pub const LATE_FILES: [&str; 1] = [MISC_SPC_PATH];
 
 /// The files `recorded` read that `base` does not hold.
 fn without(recorded: MemVfs, base: &MemVfs) -> MemVfs {
@@ -208,6 +215,25 @@ pub fn write_pack_set(
             pack.len() as f64 / 1e6
         ));
         manifest.cars.push((id.clone(), Some(name)));
+    }
+    // The impact and boost sounds move from the base to a pack the browser fetches once a race has started (the
+    // track and car packs above were cut against the base with them, so none of them holds them either).
+    let mut late = MemVfs::default();
+    for path in LATE_FILES {
+        if let Some(bytes) = base.remove(path) {
+            late.insert(path, bytes);
+        }
+    }
+    if !late.is_empty() {
+        let pack = write_pack(&late, false, level)?;
+        std::fs::write(out.join(LATE_PACK), &pack).map_err(|e| e.to_string())?;
+        total += pack.len();
+        lines.push(format!(
+            "{LATE_PACK}: {} files, {:.2} MB, fetched once a race has started",
+            late.len(),
+            pack.len() as f64 / 1e6
+        ));
+        manifest.late.push(("EFFECTS".to_owned(), Some(LATE_PACK.to_owned())));
     }
     base.insert(MANIFEST, manifest.write().into_bytes());
     let pack = write_pack(&base, false, level)?;

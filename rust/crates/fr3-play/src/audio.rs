@@ -5,13 +5,19 @@
 //! In the browser the engine runs on WebAudio's rendering thread, in an `AudioWorkletProcessor`
 //! (`web/audio-worklet.js` around crate `fr3-audio-worklet`): the game sends it the same calls encoded
 //! (`fr3_audio::remote`), once per frame, so a slow frame on the page delays the next change of revs but never the
-//! sound itself. Samples are decoded and resampled here, on the game's side, and cross once per car.
+//! sound itself. Samples are read here at their files' rates and converted to the output's in a Web Worker
+//! (`web/audio-decoder.js`, running [`fr3_audio::job`]'s resample jobs), so the page does not stall for the
+//! resampling while a race loads; the commands the worker writes reach the audio thread in the order the game asked
+//! for them, and samples cross once per car.
+//!
+//! The impact and boost samples (misc.spc) come in a pack the browser fetches once the race has started
+//! (`Front::late_packs_arrived`), and [`GameAudio::load_shared`] picks them up then.
 
 use std::sync::{Arc, Mutex};
 
-use fr3_audio::bank::{load_engine_bank, load_engine_sounds, load_shared_audio};
+use fr3_audio::bank::{MISC_SPC_PATH, load_effect_samples, load_engine_bank, load_engine_sounds, load_shared_loops};
 use fr3_audio::{
-    AudioControl, AudioEngine, DrivingAudioState, MenuSound, countdown_step_sound, surface_to_tyre_surface,
+    AudioControl, AudioEngine, DrivingAudioState, MenuSound, SharedAudio, countdown_step_sound, surface_to_tyre_surface,
 };
 use fr3_formats::databases::{Database, EngineSoundRecord};
 use fr3_physics::race::RacePhase;
@@ -41,7 +47,9 @@ pub struct GameAudio {
     #[cfg(not(target_arch = "wasm32"))]
     output: Option<fr3_audio::AudioOutput>,
     sounds: Option<Database<EngineSoundRecord>>,
-    shared_loaded: bool,
+    /// Whether the wind and skid loops, and the impact and boost samples, have been loaded.
+    loops_loaded: bool,
+    effects_loaded: bool,
     /// The car whose engine bank is loaded.
     bank_car: Option<String>,
     sample_rate: u32,
@@ -71,10 +79,11 @@ impl GameAudio {
     }
 
     /// Starts an `AudioContext` with the mixer in an audio worklet (`audio-worklet.js` and
-    /// `fr3_audio_worklet.wasm`, next to the page); without WebAudio the game runs silent.
+    /// `fr3_audio_worklet.wasm`, next to the page), and the decoder worker (`audio-decoder.js`, running the same wasm);
+    /// without WebAudio the game runs silent.
     #[cfg(target_arch = "wasm32")]
     pub fn open() -> GameAudio {
-        match worklet::Output::new("audio-worklet.js", "fr3_audio_worklet.wasm") {
+        match worklet::Output::new("audio-worklet.js", "fr3_audio_worklet.wasm", "audio-decoder.js") {
             Ok(output) => {
                 let sample_rate = output.sample_rate();
                 log::info!("audio: {sample_rate} Hz in an audio worklet");
@@ -101,7 +110,8 @@ impl GameAudio {
             #[cfg(not(target_arch = "wasm32"))]
             output: None,
             sounds: None,
-            shared_loaded: false,
+            loops_loaded: false,
+            effects_loaded: false,
             bank_car: None,
             sample_rate,
             log: None,
@@ -152,20 +162,22 @@ impl GameAudio {
     }
 
     /// `loadSharedAudioOnce` and `loadEngineBankForCar`: the wind, skid, impact and boost samples once, and the
-    /// player car's engine bank when the car changes. Decoding happens on this thread, outside the engine's lock.
+    /// player car's engine bank when the car changes. Natively the decoding happens on this thread, outside the
+    /// engine's lock; in the browser the resampling, most of the work, happens in the decoder worker.
     pub fn load_for_car(&mut self, vfs: &dyn Vfs, car_id: &str, car_sound_type: Option<&str>) {
         self.load_shared(vfs);
-        let mut read = |path: &str| vfs.read_unpacked(path);
         if self.bank_car.as_deref() != Some(car_id)
             && let Some(sounds) = &self.sounds
         {
-            let bank = load_engine_bank(&mut read, sounds, car_sound_type, self.sample_rate);
-            self.control(|engine| engine.set_engine_bank(bank));
+            let mut read = |path: &str| vfs.read_unpacked(path);
+            let bank = load_engine_bank(&mut read, sounds, car_sound_type, self.load_rate());
+            self.hand_over(|engine| engine.set_engine_bank(bank));
             self.bank_car = Some(car_id.to_owned());
         }
     }
 
-    /// `ENGSND.DAT` and the samples every car shares, once.
+    /// `ENGSND.DAT` and the samples every car shares, once: the wind and skid loops, and the impact and boost
+    /// samples once misc.spc is there (the browser fetches it after the race has started).
     pub fn load_shared(&mut self, vfs: &dyn Vfs) {
         let mut read = |path: &str| vfs.read_unpacked(path);
         if self.sounds.is_none() {
@@ -174,11 +186,49 @@ impl GameAudio {
                 Err(error) => log::warn!("audio: {error}"),
             }
         }
-        if !self.shared_loaded {
-            self.shared_loaded = true;
-            let shared = load_shared_audio(&mut read, self.sample_rate);
-            self.control(|engine| engine.set_shared_audio(shared));
+        let loops = !self.loops_loaded;
+        let effects = !self.effects_loaded && vfs.exists(MISC_SPC_PATH);
+        if !loops && !effects {
+            return;
         }
+        self.loops_loaded = true;
+        self.effects_loaded |= effects;
+        let rate = self.load_rate();
+        let mut shared = SharedAudio::default();
+        if loops {
+            let found = load_shared_loops(&mut read, rate);
+            shared.wind = found.wind;
+            shared.skid = found.skid;
+        }
+        if effects {
+            let found = load_effect_samples(&mut read, rate);
+            shared.collision = found.collision;
+            shared.boost = found.boost;
+        }
+        self.hand_over(|engine| engine.set_shared_audio(shared));
+    }
+
+    /// The rate to load samples at: the output's, or their files' own when the browser's decoder worker converts
+    /// them.
+    fn load_rate(&self) -> u32 {
+        #[cfg(target_arch = "wasm32")]
+        if let Sink::Worklet { .. } = self.sink {
+            return fr3_audio::job::SOURCE_RATE;
+        }
+        self.sample_rate
+    }
+
+    /// Makes `calls`, which hand the engine samples loaded at [`GameAudio::load_rate`]: directly, or through the
+    /// decoder worker, whose commands reach the engine after every command sent before them.
+    fn hand_over(&mut self, calls: impl FnOnce(&mut dyn AudioControl)) {
+        #[cfg(target_arch = "wasm32")]
+        if let Sink::Worklet { output, .. } = &self.sink {
+            let mut writer = fr3_audio::CommandWriter::default();
+            calls(&mut writer);
+            output.decode(&fr3_audio::resample_job(self.sample_rate, &writer.take()));
+            return;
+        }
+        self.control(calls);
     }
 
     /// Feeds one frame of the race: the steps' one-shots and the player's driving state.
@@ -346,18 +396,20 @@ mod worklet {
         #[wasm_bindgen(js_name = Fr3AudioOutput)]
         pub type Output;
         #[wasm_bindgen(constructor, catch, js_class = Fr3AudioOutput)]
-        fn create(worklet_url: &str, wasm_url: &str) -> Result<Output, JsValue>;
+        fn create(worklet_url: &str, wasm_url: &str, decoder_url: &str) -> Result<Output, JsValue>;
         #[wasm_bindgen(method, js_class = Fr3AudioOutput, js_name = sampleRate)]
         fn rate(this: &Output) -> f64;
         #[wasm_bindgen(method, js_class = Fr3AudioOutput)]
         pub fn post(this: &Output, bytes: &[u8]);
         #[wasm_bindgen(method, js_class = Fr3AudioOutput)]
         pub fn resume(this: &Output);
+        #[wasm_bindgen(method, js_class = Fr3AudioOutput)]
+        pub fn decode(this: &Output, job: &[u8]);
     }
 
     impl Output {
-        pub fn new(worklet_url: &str, wasm_url: &str) -> Result<Output, String> {
-            Output::create(worklet_url, wasm_url).map_err(|e| format!("{e:?}"))
+        pub fn new(worklet_url: &str, wasm_url: &str, decoder_url: &str) -> Result<Output, String> {
+            Output::create(worklet_url, wasm_url, decoder_url).map_err(|e| format!("{e:?}"))
         }
 
         pub fn sample_rate(&self) -> u32 {

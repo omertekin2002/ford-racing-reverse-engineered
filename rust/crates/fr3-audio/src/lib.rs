@@ -10,13 +10,15 @@
 //!   the browser, where it needs [`AudioOutput::resume`](output::AudioOutput::resume) from a user gesture.
 //!
 //! - [`remote`] drives an engine that runs elsewhere, the browser's audio rendering thread (`fr3-audio-worklet`),
-//!   through the same [`AudioControl`] calls as a local one.
+//!   through the same [`AudioControl`] calls as a local one, and [`job`] resamples the samples in those calls
+//!   elsewhere (the browser's Web Worker).
 //!
 //! The core does no I/O and builds for `wasm32-unknown-unknown`.
 
 pub mod bank;
 pub mod biquad;
 pub mod engine;
+pub mod job;
 #[cfg(feature = "output")]
 pub mod output;
 pub mod param;
@@ -24,13 +26,14 @@ pub mod remote;
 pub mod sample;
 
 pub use bank::{
-    SharedAudio, audio_file_paths, countdown_step_sound, load_engine_bank, load_engine_sounds, load_shared_audio,
-    surface_to_tyre_surface,
+    SharedAudio, audio_file_paths, countdown_step_sound, load_effect_samples, load_engine_bank, load_engine_sounds,
+    load_shared_audio, load_shared_loops, surface_to_tyre_surface,
 };
 pub use engine::{
     AudioBus, AudioEngine, CountdownStep, DrivingAudioState, Effect, EngineBank, EngineLayer, EngineLayerRole,
     MenuSound, TyreSurface,
 };
+pub use job::{Resampler, resample_job, run_resample_job};
 #[cfg(feature = "output")]
 pub use output::{AudioOutput, SharedEngine};
 pub use remote::{AudioControl, CommandWriter, apply_commands};

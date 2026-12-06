@@ -55,8 +55,13 @@ pub enum UserEvent {
     Ready(Box<Running>),
     Failed(String),
     /// Packs fetched for the race about to load (browser).
-    Packs(Result<Vec<(String, Vec<u8>)>, String>),
+    Packs(FetchedPacks),
+    /// Late packs, fetched while a race runs (browser).
+    LatePacks(FetchedPacks),
 }
+
+/// Fetched packs by name, or the first error.
+pub type FetchedPacks = Result<Vec<(String, Vec<u8>)>, String>;
 
 /// Renderer settings, and how long to run (for unattended runs).
 #[derive(Clone, Copy, Debug)]
@@ -179,35 +184,39 @@ impl App {
                 #[cfg(not(target_arch = "wasm32"))]
                 event_loop.exit();
             }
-            Request::Fetch(names) => {
-                #[cfg(target_arch = "wasm32")]
-                {
-                    let proxy = self.proxy.clone();
-                    wasm_bindgen_futures::spawn_local(async move {
-                        let mut packs = Ok(Vec::new());
-                        for name in names {
-                            match crate::fetch_bytes(&name).await {
-                                Ok(bytes) => {
-                                    if let Ok(list) = &mut packs {
-                                        list.push((name, bytes));
-                                    }
-                                }
-                                Err(error) => {
-                                    packs = Err(error);
-                                    break;
-                                }
-                            }
-                        }
-                        let _ = proxy.send_event(UserEvent::Packs(packs));
-                    });
-                }
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    let _ = names;
-                }
-            }
+            Request::Fetch(names) => self.fetch(names, UserEvent::Packs),
+            Request::FetchLate(names) => self.fetch(names, UserEvent::LatePacks),
         }
         let _ = event_loop;
+    }
+
+    /// Fetches `names` in order, then sends the packs (or the first error) back as `event` (browser).
+    fn fetch(&self, names: Vec<String>, event: fn(FetchedPacks) -> UserEvent) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let proxy = self.proxy.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                let mut packs = Ok(Vec::new());
+                for name in names {
+                    match crate::fetch_bytes(&name).await {
+                        Ok(bytes) => {
+                            if let Ok(list) = &mut packs {
+                                list.push((name, bytes));
+                            }
+                        }
+                        Err(error) => {
+                            packs = Err(error);
+                            break;
+                        }
+                    }
+                }
+                let _ = proxy.send_event(event(packs));
+            });
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (names, event);
+        }
     }
 
     fn frame(&mut self, event_loop: &ActiveEventLoop) {
@@ -310,6 +319,11 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Packs(packs) => {
                 if let Some(running) = self.running.as_mut() {
                     running.front.packs_arrived(packs);
+                }
+            }
+            UserEvent::LatePacks(packs) => {
+                if let Some(running) = self.running.as_mut() {
+                    running.front.late_packs_arrived(packs);
                 }
             }
         }

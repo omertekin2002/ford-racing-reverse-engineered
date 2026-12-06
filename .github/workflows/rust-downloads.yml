@@ -190,8 +190,11 @@ jobs:
           NODE_PATH="$PWD/engine/node_modules" node rust/crates/fr3-play/web/play.mjs http://localhost:8765/index.html "$RUNNER_TEMP/web-smoke/play"
           # The sound must not drop out while the page's main thread is blocked (the mixer runs in an audio worklet).
           NODE_PATH="$PWD/engine/node_modules" node rust/crates/fr3-play/web/audio-jank.mjs http://localhost:8765/index.html "$RUNNER_TEMP/web-smoke/audio-jank.json" --expect-smooth
+          # The decoder worker resamples the real banks byte for byte as native loading at the output rate does.
+          (cd rust && cargo run --release --locked -p fr3-audio --example resample_jobs -- "$RUNNER_TEMP/jobs.bin" "$GITHUB_WORKSPACE/game")
+          NODE_PATH="$PWD/engine/node_modules" node rust/crates/fr3-audio/compare/decoder_check.mjs "$OUT/fr3_audio_worklet.wasm" "$RUNNER_TEMP/jobs.bin"
           {
-            echo "- web: wasm $(stat -c%s "$OUT/fr3_play_bg.wasm") bytes, base.pak $(stat -c%s "$OUT/base.pak") bytes"
+            echo "- web: wasm $(stat -c%s "$OUT/fr3_play_bg.wasm") bytes, base.pak $(stat -c%s "$OUT/base.pak") bytes, effects.pak $(stat -c%s "$OUT/effects.pak") bytes (after the race starts)"
             echo "- web: $(cat "$RUNNER_TEMP/web-smoke/stats.json" | python3 -c 'import json,sys;d=json.load(sys.stdin);print(f"first frame {d[\"firstFrameMs\"]} ms unthrottled, {d[\"stats\"][\"frames\"]} frames on {d[\"stats\"][\"adapter\"]}")')"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload the race screenshot

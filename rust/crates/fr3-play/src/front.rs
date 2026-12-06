@@ -17,7 +17,8 @@ use crate::menu::{Menu, MenuAction, available_cars, available_tracks};
 use crate::session::RaceSetup;
 
 /// The list of packs a pack set's base pack carries: lines of `track <ID> <file>` and `car <ID> <file>`, `-` for
-/// what the base pack already holds.
+/// what the base pack already holds, and `late <NAME> <file>` for packs no race waits for (the impact and boost
+/// sounds), which the browser fetches once a race has started.
 pub const MANIFEST: &str = "PACKS.TXT";
 
 /// A pack set's packs: which file holds each track and car.
@@ -25,6 +26,7 @@ pub const MANIFEST: &str = "PACKS.TXT";
 pub struct Manifest {
     pub tracks: Vec<(String, Option<String>)>,
     pub cars: Vec<(String, Option<String>)>,
+    pub late: Vec<(String, Option<String>)>,
 }
 
 impl Manifest {
@@ -39,6 +41,7 @@ impl Manifest {
             match kind {
                 "track" => manifest.tracks.push(entry),
                 "car" => manifest.cars.push(entry),
+                "late" => manifest.late.push(entry),
                 _ => {}
             }
         }
@@ -47,7 +50,7 @@ impl Manifest {
 
     pub fn write(&self) -> String {
         let mut out = String::new();
-        for (kind, list) in [("track", &self.tracks), ("car", &self.cars)] {
+        for (kind, list) in [("track", &self.tracks), ("car", &self.cars), ("late", &self.late)] {
             for (id, file) in list {
                 out.push_str(&format!("{kind} {id} {}\n", file.as_deref().unwrap_or("-")));
             }
@@ -99,6 +102,19 @@ impl Files {
         .collect()
     }
 
+    /// The late packs not loaded yet.
+    pub fn late_packs(&self) -> Vec<String> {
+        let Files::Packs { manifest, loaded, .. } = self else {
+            return Vec::new();
+        };
+        manifest
+            .late
+            .iter()
+            .filter_map(|(_, file)| file.clone())
+            .filter(|file| !loaded.contains(file))
+            .collect()
+    }
+
     pub fn add_pack(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
         if let Files::Packs { vfs, loaded, .. } = self {
             vfs.merge(MemVfs::from_pack(bytes).map_err(|e| format!("{name}: {e}"))?);
@@ -107,10 +123,11 @@ impl Files {
         Ok(())
     }
 
-    /// Natively, loads the packs a race needs (for runs that skip the front end).
+    /// Natively, loads the packs a race needs, and the late ones (for runs that skip the front end).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn prepare(&mut self, setup: &RaceSetup) -> Result<(), String> {
-        let missing = self.missing_packs(setup);
+        let mut missing = self.missing_packs(setup);
+        missing.extend(self.late_packs());
         self.read_packs(&missing)
     }
 
@@ -146,6 +163,8 @@ pub enum Request {
     Quit,
     /// Fetch these packs, then hand them to [`Front::packs_arrived`].
     Fetch(Vec<String>),
+    /// Fetch these packs without holding anything up, then hand them to [`Front::late_packs_arrived`].
+    FetchLate(Vec<String>),
 }
 
 pub struct Front {
@@ -159,6 +178,8 @@ pub struct Front {
     pub show_fps: bool,
     /// The car autopilot setting the races start with (unattended runs).
     pub autopilot: bool,
+    /// Whether the late packs have been asked for (browser).
+    late_requested: bool,
 }
 
 impl Front {
@@ -197,6 +218,7 @@ impl Front {
             frame_times: FrameTimes::default(),
             show_fps: false,
             autopilot,
+            late_requested: false,
         })
     }
 
@@ -282,6 +304,19 @@ impl Front {
         }
     }
 
+    /// The late packs a fetch brought (the impact and boost sounds): the audio picks them up at once.
+    pub fn late_packs_arrived(&mut self, packs: Result<Vec<(String, Vec<u8>)>, String>) {
+        let added = packs.and_then(|packs| {
+            packs
+                .iter()
+                .try_for_each(|(name, bytes)| self.files.add_pack(name, bytes))
+        });
+        match added {
+            Ok(()) => self.audio.load_shared(self.files.vfs()),
+            Err(error) => log::warn!("late packs: {error}"),
+        }
+    }
+
     /// Advances the screen by `elapsed` seconds.
     pub fn update(&mut self, renderer: &mut Renderer, elapsed: f64, aspect: f64) -> Request {
         if elapsed > 0.0 {
@@ -296,7 +331,10 @@ impl Front {
             }
             Screen::Loading(setup, _) => {
                 let setup = setup.clone();
-                let missing = self.files.missing_packs(&setup);
+                #[allow(unused_mut, reason = "natively the late packs are read with the race's")]
+                let mut missing = self.files.missing_packs(&setup);
+                #[cfg(not(target_arch = "wasm32"))]
+                missing.extend(self.files.late_packs());
                 if !missing.is_empty() {
                     #[cfg(target_arch = "wasm32")]
                     {
@@ -311,6 +349,12 @@ impl Front {
                     }
                 }
                 self.start_race(renderer, setup);
+                // The race is on: now fetch what no race waits for.
+                let late = self.files.late_packs();
+                if matches!(self.screen, Screen::Race) && !late.is_empty() && !self.late_requested {
+                    self.late_requested = true;
+                    return Request::FetchLate(late);
+                }
                 Request::None
             }
             Screen::Race => {
@@ -326,10 +370,13 @@ impl Front {
     fn start_race(&mut self, renderer: &mut Renderer, setup: RaceSetup) {
         let vfs = self.files.vfs();
         let car = setup.car.clone();
+        // The car's sounds first: in the browser they decode in a worker while the race loads here.
+        if let Ok(config) = fr3_formats::databases::resolve_car_config(&self.library.tables.vehicles, &car) {
+            self.audio
+                .load_for_car(vfs, &car, config.car.fields.car_sound_type.as_deref());
+        }
         match Game::load(vfs, renderer, &mut self.library, setup) {
             Ok(game) => {
-                let sound_type = game.session.player().sound_type.clone();
-                self.audio.load_for_car(vfs, &car, sound_type.as_deref());
                 self.game = Some(game);
                 self.screen = Screen::Race;
             }
@@ -372,5 +419,34 @@ impl Front {
             &[],
             quads,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifests_list_late_packs_and_round_trip() {
+        let text = "track ENGAF track-engaf.pak\ncar FORD_GT -\nlate EFFECTS effects.pak\nfuture KIND x.pak\n";
+        let manifest = Manifest::parse(text);
+        assert_eq!(
+            manifest.late,
+            vec![("EFFECTS".to_owned(), Some("effects.pak".to_owned()))]
+        );
+        assert_eq!(Manifest::parse(&manifest.write()), manifest);
+        let mut files = Files::Packs {
+            vfs: MemVfs::default(),
+            manifest,
+            loaded: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            dir: Default::default(),
+        };
+        assert_eq!(files.late_packs(), vec!["effects.pak".to_owned()]);
+        let mut late = MemVfs::default();
+        late.insert("SND/misc.spc", vec![1, 2, 3]);
+        files.add_pack("effects.pak", &late.to_pack()).unwrap();
+        assert!(files.late_packs().is_empty());
+        assert!(files.vfs().exists("snd/MISC.SPC"));
     }
 }

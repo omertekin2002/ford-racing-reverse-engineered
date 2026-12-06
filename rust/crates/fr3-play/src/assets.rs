@@ -44,6 +44,11 @@ impl MemVfs {
         self.files.insert(normalize_game_path(path), bytes);
     }
 
+    /// Takes the file at `path` out.
+    pub fn remove(&mut self, path: &str) -> Option<Vec<u8>> {
+        self.files.remove(&normalize_game_path(path))
+    }
+
     /// Reads a pack, plain or compressed.
     pub fn from_pack(pack: &[u8]) -> Result<MemVfs, String> {
         let filtered = pack.starts_with(MAGIC_ZSTD_PCM);
