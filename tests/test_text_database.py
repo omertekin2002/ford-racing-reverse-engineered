@@ -1489,8 +1489,8 @@ class EngineDecoderTests(unittest.TestCase):
     def test_decoder_agrees_with_capstone_on_every_engine_site(self):
         decoded = dict(decoded_evidence())
         engine = [(va, raw) for va, raw, _ in EVIDENCE if ENGINE_LOADER_SPAN[0] <= va < ENGINE_COPY["span"][1]]
-        # 138 engine sites, plus the engine database store and name read the car references cite.
-        self.assertEqual(len(engine), 142)
+        # 138 engine sites, plus the engine database store and name read (with its reader) the car references cite.
+        self.assertEqual(len(engine), 143)
         for va, raw in engine:
             mine = memory_operand(raw)
             if mine is None:
@@ -1743,8 +1743,9 @@ class GearboxEvidenceTests(unittest.TestCase):
     def test_decoder_agrees_with_capstone_on_every_gearbox_site(self):
         decoded = dict(decoded_evidence())
         gearbox = [(va, raw) for va, raw, _ in EVIDENCE if GEARBOX_LOADER_SPAN[0] <= va < GEARBOX_COPY["span"][1]]
-        # 80 gearbox sites, plus the gearbox database store the car references cite.
-        self.assertEqual(len(gearbox), 81)
+        # 80 gearbox sites, plus the gearbox database store, name reader and next-tag reader and call the car
+        # references cite.
+        self.assertEqual(len(gearbox), 84)
         for va, raw in gearbox:
             mine = memory_operand(raw)
             if mine is None:
@@ -3073,6 +3074,51 @@ class CarEvidenceTests(unittest.TestCase):
         self.assertReports("tyres: 0x005238e1 (83c120) and 0x005238e7 (89ca) are not `add r32, 0x20` and "
                            "`lea edx, [r32 + 0x1]`", problems)
 
+    def test_each_lookup_name_read_passes_its_loaders_reader(self):
+        # Each loader's name read passes the reader its tag loop head passes to the next-tag dispatcher: ESI, or the
+        # tyre and body loaders' stack slots.
+        self.assertEqual({name: (entry["next_tag"]["reader"], entry["name"]["reader"])
+                          for name, entry in CAR_LOOKUPS.items()},
+                         {"engines": ("0x0052284d", "0x00522c12"), "gearboxes": ("0x00523280", "0x0052340d"),
+                          "tyres": ("0x00523887", "0x005238e4"), "brakes": ("0x00520880", "0x005208c8"),
+                          "bodies": ("0x0051f993", "0x0051ff88"), "setups": ("0x00524193", "0x005244af")})
+        by_va = {site["va"]: site["bytes"] for site in self.evidence}
+        self.assertEqual({name: by_va[int(entry["name"]["reader"], 16)] for name, entry in CAR_LOOKUPS.items()},
+                         {"engines": "89f0", "gearboxes": "89f0", "tyres": "8b45e4", "brakes": "89f0",
+                          "bodies": "8b45e8", "setups": "89f0"})
+        # A name read that passes another register or slot than the tag loop's reader is refused, and every car
+        # reference loses its byte-checked basis.
+        problems = self.problems(self.replaced(0x005244af, bytes="89f8"))
+        self.assertIn("setups: the name read passes 89f8 at 0x005244af, not the reader the tag loop passes (89f0 at "
+                      "0x00524193)", problems)
+        self.assertEqual(set(car_reference_bases(self.replaced(0x005244af, bytes="89f8"), self.tags).values()),
+                         {DECLARED})
+        self.assertIn("tyres: the name read passes 8b45e8 at 0x005238e4, not the reader the tag loop passes (8b45e4 at "
+                      "0x00523887)", self.problems(self.replaced(0x005238e4, bytes="8b45e8")))
+        # Both readers changed alike is still refused: the loop head must pass a register or an EBP slot in EAX.
+        evidence = [{**site, "bytes": "89c2"} if site["va"] in (0x00522c12, 0x0052284d) else site
+                    for site in self.evidence]
+        self.assertIn("engines: the next-tag reader 0x0052284d (89c2) is not `mov eax, r32` or `mov eax, [ebp + n]`",
+                      self.problems(evidence))
+        # Missing sites, a moved next-tag call and a reader outside the name read.
+        self.assertReports("setups name reader: no byte-checked setup loader site at 0x005244af",
+                           self.problems(self.without(0x005244af)))
+        self.assertReports("gearboxes next-tag call: no byte-checked gearbox loader site at 0x00523282",
+                           self.problems(self.without(0x00523282)))
+        self.assertReports("brakes next-tag reader: no byte-checked brake loader site at 0x00520880",
+                           self.problems(self.without(0x00520880)))
+        problems = self.problems(lookups=drifted(CAR_LOOKUPS, ("engines", "next_tag", "call"), "0x00522c16"))
+        self.assertIn("engines: the next-tag reader 0x0052284d is not the instruction just before the call at "
+                      "0x00522c16", problems)
+        problems = self.problems(lookups=drifted(CAR_LOOKUPS, ("setups", "name", "reader"), "0x00524193"))
+        self.assertIn("setups: the name reader 0x00524193 is not between the name size and the call", problems)
+        # Only the destination or a store to memory may sit between the reader and the call: an unchecked or
+        # register-writing instruction there could replace EAX.
+        self.assertIn("tyres: 0x005238e9, between the name reader and the call, is not a byte-checked destination or "
+                      "store", self.problems(self.without(0x005238e9)))
+        self.assertIn("tyres: 0x005238e9, between the name reader and the call, is not a byte-checked destination or "
+                      "store", self.problems(self.replaced(0x005238e9, bytes="8b45e8")))
+
     def test_car_tag_loop_head_is_checked(self):
         self.assertReports("Car tag loop next-tag read: no byte-checked car loader site at 0x00520acb",
                            self.problems(self.without(0x00520acb)))
@@ -3406,7 +3452,7 @@ class BrakeEvidenceTests(unittest.TestCase):
     def test_decoder_agrees_with_capstone_on_every_brake_site(self):
         decoded = dict(decoded_evidence())
         brake = [(va, raw) for va, raw, _ in EVIDENCE if BRAKE_LOADER_SPAN[0] <= va < 0x00520A57]
-        self.assertEqual(len(brake), 95)
+        self.assertEqual(len(brake), 96)
         for va, raw in brake:
             mine = memory_operand(raw)
             if mine is None:
@@ -3973,7 +4019,7 @@ class BodyEvidenceTests(unittest.TestCase):
     def test_decoder_agrees_with_capstone_on_every_body_site(self):
         decoded = dict(decoded_evidence())
         body = [(va, raw) for va, raw, _ in EVIDENCE if BODY_LOADER_SPAN[0] <= va < BODY_COPY["span"][1]]
-        self.assertEqual(len(body), 570)
+        self.assertEqual(len(body), 571)
         for va, raw in body:
             mine = body_operand(raw)
             if mine is None:
@@ -6388,6 +6434,26 @@ class VerifySetupTests(unittest.TestCase):
                          {("inherited", "MACH1_AGENT")})
         self.assertEqual([item["bits"] for item in handlers["SUSPENSION_NATURAL_LENGTH"]],
                          ["0x3f000000", "0x3f000000", "0x40000000", "0x40000000"])
+
+    def test_bare_setups_skip_the_replays_but_still_resolve_the_car_references(self):
+        output = self.game / "out"
+        # A replay that would fail (as setup_aerofoil_angles() does on an unlisted aerofoil kind) is never run.
+        failing = mock.Mock(side_effect=KeyError("unlisted kind"))
+        with mock.patch.object(text_database, "setup_aerofoil_angles", failing), \
+                mock.patch.object(text_database, "setup_handler_values", failing), \
+                mock.patch.object(text_database, "effective_setup_fields", failing):
+            counts = text_database.write_databases(self.game, output, TAGS, ("setups", "cars"), bare=("setups",))
+            with self.assertRaises(KeyError):
+                text_database.write_databases(self.game, self.game / "full", TAGS, ("setups",))
+        self.assertEqual(counts, {"cars": 55, "setups": 55})
+        setups = json.loads((output / "setups.json").read_text())
+        expected = read_database(self.game, text_database.DATABASES["setups"], TAGS)
+        self.assertEqual(setups, json.loads(json.dumps(expected)))
+        cars = json.loads((output / "cars.json").read_text())
+        resolved = {references["CAR_SETUP_TYPE"]["target"] for references in cars["references"].values()}
+        self.assertEqual(len(resolved), 55)
+        with self.assertRaisesRegex(ValueError, r"Bare text databases not written: \['bodies'\]"):
+            text_database.write_databases(self.game, output, TAGS, ("setups",), bare=("bodies",))
 
 
 @unittest.skipIf(capstone is None, "needs capstone and pefile from scripts/requirements.txt")

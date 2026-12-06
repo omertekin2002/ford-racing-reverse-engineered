@@ -203,8 +203,11 @@ def build(game_dir=DEFAULT_GAME, output=DEFAULT_OUTPUT, analysis=ANALYSIS, revis
             work = Path(work)
             evidence_path = analysis / ROUTINE_EVIDENCE["evidence"]
             bases = car_reference_bases(load_json(evidence_path, "Field evidence"), load_tag_ids(analysis / "tags.json"))
+            # setups.json is written bare: car_page.build() reads only its record names, and the setup replays
+            # (setup_aerofoil_angles() and the rest) belong to scripts/text_database.py's own output.
             write_databases(game_dir, work, load_known_tags(analysis / "tags.json"),
-                            ("engines", "gearboxes", "tyres", "brakes", "bodies", "setups", "cars"), bases=bases)
+                            ("engines", "gearboxes", "tyres", "brakes", "bodies", "setups", "cars"), bases=bases,
+                            bare=("setups",))
             counts = {"cars": car_page.build(work / "cars.json", work / "engines.json", work / "gearboxes.json",
                                              work / "tyres.json", work / "brakes.json", work / "bodies.json",
                                              work / "setups.json", game_dir, pe_path, staging / car_page.PAGE, revision,

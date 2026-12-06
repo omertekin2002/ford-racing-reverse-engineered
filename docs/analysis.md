@@ -631,6 +631,20 @@ other name offset, is refused; so is an engine, gearbox, tyre, brake or setup
 entry given the body's shape or offset, and a setup entry over another
 database.
 
+Each loader's name read must also pass the loader's own reader in `EAX`
+(`reader_problems()`): the same `mov eax, esi` (engine `0x00522c12`, gearbox
+`0x0052340d`, brake `0x005208c8`, setup `0x005244af`) or `mov eax, [ebp + n]`
+(tyre `0x005238e4` from `EBP - 0x1c`, body `0x0051ff88` from `EBP - 0x18`) that
+the head of its tag loop passes to the next-tag dispatcher at `0x0042e530`
+(engine `0x0052284d`, gearbox `0x00523280`, tyre `0x00523887`, brake
+`0x00520880`, body `0x0051f993`, setup `0x00524193`, each just before its
+call). Between that reader and the string reader call only the name
+destination or a store to memory may sit (the tyre loader's
+`mov [ebp - 0x18], ecx` at `0x005238e9`, the body loader's
+`mov [ebp - 0x1c], ecx` at `0x0051ff8b`), and each must be byte-checked. A
+name read that passes anything else, or a reader that is not `mov eax, r32` or
+`mov eax, [ebp + n]`, removes the byte-checked basis of every link.
+
 All seven links are therefore resolved by the loader on byte-checked evidence.
 None is only declared by name. `resolve_car_references()` matches names the way
 the lookups do, equal once `A`–`Z` are lower-cased. On the demo every reference
@@ -686,10 +700,12 @@ the [Bodies page](#body-dossier). When the body references were first resolved t
 and without them: only `routines.html` gained the 22 new byte-checked sites (1,612 in all, 1,570 instructions and
 42 data). The setup references (`CAR_SETUP_TYPE`, `+0x19c`, no unit or meaning claimed for the pointer) are in
 `cars.json` only: no page shows setups yet, so the Cars page still shows each car's setup as a declared name. When
-they were resolved every page but `routines.html` stayed byte-identical; it gained 37 sites (2,658 in all, 2,600
+they were resolved every page but `routines.html` stayed byte-identical; it gained 48 sites (2,669 in all, 2,611
 instructions and 58 data): the setup path's 30 and its string, and, for every reference handler, the
 `mov eax, edi` just before its string reader call, which passes the reader (`EDI`) in `EAX` as the head of the tag
-loop does. `car_evidence_problems()` now requires that site for each of the seven references. The loader also tests
+loop does; and, for the six lookups' loaders, the reader each name read passes, the gearbox and tyre loaders'
+next-tag reader and call, and the tyre loader's store between its name reader and call. `car_evidence_problems()`
+now requires these sites for each of the seven references. The loader also tests
 the stored setup pointer (`cmp dword ptr [esi + 0x19c], 0` at `0x00521189`, `je 0x0052104e` at `0x00521190`), but
 not after the tag loop: it is inside the handler that falls through the `jge` at `0x00521031`, which stores a float
 at `+0x164` and, when `+0x1b8` is not 0 (`0x00521048`), tests `+0x1a8`, `+0x19c` and `+0x1ac` in turn
@@ -1661,7 +1677,7 @@ of the demo's three inheriting setups declares `AEROFOIL_ANGLES`.
 `SETUP_RECORD`, `SETUP_DISPATCH` and `SETUP_COPY` record all of this, and
 [`field-evidence.json`](../analysis/selected/field-evidence.json) byte-checks
 every cited site against `fr3.exe` (462 instruction sites and the two strings
-when this slice was written; 2,658 sites in all now). `verify_text_databases()` checks on the real demo:
+when this slice was written; 2,669 sites in all now). `verify_text_databases()` checks on the real demo:
 
 - 55 records, the three inheritances above, 52 `GEARING_ARRAY` blocks, 52
   `SUSPENSION_NATURAL_LENGTH` lines, 54 `MASS` lines (all `BALLAST`), the one
@@ -2333,7 +2349,10 @@ by the demo file manifest, it also requires 55 cars with six `CAR_PERFORMANCE`
 lines each and the distinct referenced records in `CAR_REFERENCE_TARGETS`: 52
 engines, 14 gearboxes, 53 front and 53 back tyres, 12 brakes, 55 bodies and 55 setups. In the research
 directory, `build_research.py` parses `CARDATA.DAT` with the bases derived from the
-analysis directory it is given, and `verify_research()` checks that every
+analysis directory it is given. It writes its working `setups.json` bare
+(`write_databases(..., bare=("setups",))`): the page reads only the setup
+names, so the setup replays (`setup_aerofoil_angles()` and the rest), which
+`text_database.py` still writes, cannot stop a research build. `verify_research()` checks that every
 record, site and `asm-load_car_database` fragment the page links exists.
 
 ### Engine and gearbox dossier

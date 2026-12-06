@@ -5311,6 +5311,11 @@
     "claim": "The body record-creating branch advances ECX by 0x20 past the node header to the payload"
   },
   {
+    "va": 5373832,
+    "bytes": "8b45e8",
+    "claim": "The body record-creating branch passes the reader kept at EBP - 0x18 in EAX to the string reader"
+  },
+  {
     "va": 5373835,
     "bytes": "894de4",
     "claim": "The body record-creating branch keeps the payload (ECX) at EBP - 0x1c, where every handler loads the record from"
@@ -6956,6 +6961,11 @@
     "claim": "The brake record-creating branch advances EDI by 0x20 past the node header to the payload"
   },
   {
+    "va": 5376200,
+    "bytes": "89f0",
+    "claim": "The brake record-creating branch passes the reader (ESI) in EAX to the string reader"
+  },
+  {
     "va": 5376202,
     "bytes": "89fa",
     "claim": "The brake record-creating branch passes the payload (EDI) in EDX, so the name is read into + 0x00..+ 0x13"
@@ -8431,6 +8441,11 @@
     "claim": "The record-creating branch advances EDI by 0x20 past the node header to the payload"
   },
   {
+    "va": 5385234,
+    "bytes": "89f0",
+    "claim": "The record-creating branch passes the engine loader's reader (ESI) in EAX to the string reader"
+  },
+  {
     "va": 5385236,
     "bytes": "89fa",
     "claim": "The record-creating branch passes the payload (EDI) in EDX, so the engine name is read into + 0x00..+ 0x13"
@@ -8801,6 +8816,16 @@
     "claim": "Gearbox loader keeps the database it created at 0x00597474"
   },
   {
+    "va": 5386880,
+    "bytes": "89f0",
+    "claim": "Gearbox loader passes the reader (ESI) in EAX to the next-tag dispatcher"
+  },
+  {
+    "va": 5386882,
+    "bytes": "e8a9b2f0ff",
+    "claim": "Gearbox loader calls the next-tag dispatcher at 0x0042e530 at the head of its tag loop"
+  },
+  {
     "va": 5386889,
     "bytes": "83f85f",
     "claim": "Gearbox tag dispatch compares the tag ID in EAX with 0x5f (CLUTCH_SPEED)"
@@ -9066,6 +9091,11 @@
     "claim": "The gearbox record-creating branch advances EDI by 0x20 past the node header to the payload"
   },
   {
+    "va": 5387277,
+    "bytes": "89f0",
+    "claim": "The gearbox record-creating branch passes the reader (ESI) in EAX to the string reader"
+  },
+  {
     "va": 5387279,
     "bytes": "89fa",
     "claim": "The gearbox record-creating branch passes the payload (EDI) in EDX, so the name is read into + 0x00..+ 0x13"
@@ -9266,6 +9296,16 @@
     "claim": "Tyre loader keeps the database it created at 0x0059747c"
   },
   {
+    "va": 5388423,
+    "bytes": "8b45e4",
+    "claim": "Tyre loader passes the reader kept at EBP - 0x1c in EAX to the next-tag dispatcher"
+  },
+  {
+    "va": 5388426,
+    "bytes": "e8a1acf0ff",
+    "claim": "Tyre loader calls the next-tag dispatcher at 0x0042e530 at the head of its tag loop"
+  },
+  {
     "va": 5388498,
     "bytes": "89c1",
     "claim": "The tyre record-creating branch keeps the record node returned by 0x0042eed0 in ECX"
@@ -9281,9 +9321,19 @@
     "claim": "The tyre record-creating branch advances ECX by 0x20 past the node header to the payload"
   },
   {
+    "va": 5388516,
+    "bytes": "8b45e4",
+    "claim": "The tyre record-creating branch passes the reader kept at EBP - 0x1c in EAX to the string reader"
+  },
+  {
     "va": 5388519,
     "bytes": "89ca",
     "claim": "The tyre record-creating branch passes the payload (ECX) in EDX, so the name is read into + 0x00..+ 0x13"
+  },
+  {
+    "va": 5388521,
+    "bytes": "894de8",
+    "claim": "The tyre record-creating branch stores the payload (ECX) at EBP - 0x18 before the string reader call; it does not write EAX"
   },
   {
     "va": 5388524,
@@ -10419,6 +10469,11 @@
     "va": 5391532,
     "bytes": "83c720",
     "claim": "The setup record-creating branch advances EDI by 0x20 past the node header to the payload"
+  },
+  {
+    "va": 5391535,
+    "bytes": "89f0",
+    "claim": "The setup record-creating branch passes the reader (ESI) in EAX to the string reader"
   },
   {
     "va": 5391537,
