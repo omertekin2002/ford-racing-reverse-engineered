@@ -1508,6 +1508,24 @@ test("car select keeps at most eight compiled cars, dropping the least recently 
   assert.equal(racing.isDisposed, false);
   assert.equal(app.turntableModel.isDisposed, false);
   assert.equal(app.turntableKey, "3DDATA/CARS/C10::");
+
+  // Cars browsed past whose loads finish after the selected car's are trimmed too.
+  const slow = new Map<string, Deferred<unknown>>();
+  app.assets.load3dBundle = (dir: string) => {
+    if (!slow.has(dir)) slow.set(dir, deferred());
+    return slow.get(dir)!.promise;
+  };
+  const passed = ["C11", "C12", "C13"].map(id => { app.carConfigs.set(id, cfg(id)); return app.loadTurntableCar(id); });
+  app.carConfigs.set("C14", cfg("C14"));
+  const selected = app.loadTurntableCar("C14");
+  const bundle = { xbx: {}, textures: { textures: [] }, binInfo: {}, scene: {} };
+  slow.get("3DDATA/CARS/C14")!.resolve(bundle);
+  await selected;
+  for (const id of ["C11", "C12", "C13"]) slow.get(`3DDATA/CARS/${id}`)!.resolve(bundle);
+  await Promise.all(passed);
+  assert.equal(app.compiledModels.size, 8);
+  assert.equal(app.turntableKey, "3DDATA/CARS/C14::");
+  assert.equal(app.turntableModel.isDisposed, false);
 });
 
 test("HUD atlas: MPH -> KPH -> MPH never attaches the stale KPH atlas, and swaps free only dial sprites", async () => {
