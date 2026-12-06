@@ -1,4 +1,4 @@
-// Plays the browser build in headless Chromium through its menu: picks each race mode with the keyboard, starts the
+// Plays the browser build in headless Chromium through its menus: picks each race mode with the keyboard, starts the
 // race with the autopilot on, and checks that it renders, that the race runs in that mode, and that sound reaches
 // WebAudio's speakers (audio-tap.mjs measures, on the audio thread, everything the page connects to them). Writes a
 // screenshot per screen and the statistics. It also checks that the decoder worker answered every resample job,
@@ -27,11 +27,28 @@ for (const mode of modes) {
   await page.waitForFunction(() => { const s = window.fr3Stats?.(); return s && (s.frames > 2 || s.error); }, undefined, { timeout: 120000 });
   await page.locator("canvas").click();
   await page.screenshot({ path: `${out}/mode${mode}-1-menu.png` });
-  // Focus starts on START RACE: up to MODE, right `mode` times, then down to START RACE and Enter.
-  for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowUp");
-  for (let i = 0; i < mode; i++) await page.keyboard.press("ArrowRight");
-  await page.waitForTimeout(300);
+  // The game's front end: any key on the title, SINGLE PLAYER, `mode` steps right on the mode icons, the first car
+  // group and car, the first roster and track, then up to LET'S RACE!!! on the race options. A key that changes
+  // the screen waits for the screen (`ui` in the stats); one within a screen waits a moment, as slow runners draw a
+  // few frames a second.
+  const press = async (key, screen) => {
+    await page.keyboard.press(key);
+    if (screen) await page.waitForFunction(ui => window.fr3Stats?.()?.ui === ui, `menu-${screen}`, { timeout: 60000, polling: 50 });
+    await page.waitForTimeout(screen ? 500 : 1000);
+  };
+  await press("Enter", "MainMenu");
+  await press("ArrowDown");
+  await press("Enter", "ModeSelect");
+  for (let i = 0; i < mode; i++) await press("ArrowRight");
   await page.screenshot({ path: `${out}/mode${mode}-2-picked.png` });
+  await press("Enter", "CarSelect");
+  await press("Enter");
+  await press("Enter", "TrackSelect");
+  await press("Enter");
+  await press("Enter", "RaceOptions");
+  // Up from the first row wraps to the last, LET'S RACE!!!, however many rows the mode shows.
+  await press("ArrowUp");
+  await page.screenshot({ path: `${out}/mode${mode}-2-options.png` });
   await page.keyboard.press("Enter");
   const t0 = Date.now();
   await page.waitForFunction(() => { const s = window.fr3Stats?.(); return s && (s.screen === "race" || s.message || s.error); }, undefined, { timeout: 120000 });
@@ -61,6 +78,8 @@ for (const mode of modes) {
   console.log(JSON.stringify({ mode: s.mode, ok, loadMs, movingMs, frameMs: s.meanMs, phase: s.phase, mph: s.mph, place: s.place, stillRacing: s.stillRacing, overtakes: s.overtakes, audio, decoder, errors }));
   await page.close();
 }
+// Each pick raced a different mode.
+if (new Set(results.map(r => r.stats.mode)).size !== results.length) { console.error("the modes picked were not all different"); failed = true; }
 writeFileSync(`${out}/play.json`, JSON.stringify(results, null, 1));
 await browser.close();
 if (failed) { console.error("play test failed"); process.exit(1); }
