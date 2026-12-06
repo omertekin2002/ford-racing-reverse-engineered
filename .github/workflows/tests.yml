@@ -96,11 +96,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Write the TypeScript physics oracle
+      - name: Write the TypeScript physics oracles
         working-directory: .
         run: |
           npx --prefix engine tsx engine/scripts/rust-oracle-physics.ts > "$RUNNER_TEMP/rust-oracle-physics.jsonl"
           echo "FR3_TS_PHYSICS_ORACLE=$RUNNER_TEMP/rust-oracle-physics.jsonl" >> "$GITHUB_ENV"
+          npx --prefix engine tsx engine/scripts/rust-oracle-vehicle-setup.ts > "$RUNNER_TEMP/rust-oracle-vehicle-setup.jsonl"
+          echo "FR3_TS_VEHICLE_SETUP_ORACLE=$RUNNER_TEMP/rust-oracle-vehicle-setup.jsonl" >> "$GITHUB_ENV"
       - name: Format
         run: cargo fmt --check
       - name: Clippy

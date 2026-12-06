@@ -7,7 +7,8 @@ the TypeScript + WebGL2 engine in `engine/` and is ported from it bottom-up, one
 2. `fr3-formats`: file format parsers (done: `textures.DXT` archives, XBX meshes, the `bininfo.BIN`/`3dobjdb.BIN`
    scene files, `graphics.pcg` UI textures, the SPC sound banks with their MPC/VPC cue indexes, the bitmap fonts with
    their text shaping, the TLATE translation tables, the `.UI` scripts and every text database, see below)
-3. physics and simulation (started: `fr3-physics`, the vehicle model's pure functions, see below)
+3. physics and simulation (started: `fr3-physics`, the vehicle model's pure functions and the car setup the
+   `VehiclePhysics` constructor derives, see below)
 4. rendering
 5. the app and its web build
 
@@ -205,6 +206,27 @@ including `wasm32-unknown-unknown`, `powf` may differ in the last bit, so a web 
 engine needs a port of glibc's `pow`. Every function returns the same `f64` as TypeScript, bit for bit, except where
 TypeScript throws (a table lookup at a NaN position, from a NaN speed, steering input or load): there it returns NaN.
 
+The `setup` module ports the rest of `VehiclePhysics`'s constructor, up to placing the car on the track:
+`VehicleSetup::new` takes a `ResolvedCarConfig` and the `VehicleOptions` (automatic gearbox, boost and power
+multipliers, traction and stability aids) and derives the inertia matrix and its inverse (as `Float32Array`s, through a
+port of `mat4.ts`'s `invert`, with the degenerate-tensor fallback), the gear map (with JavaScript `Map` semantics), gear
+count and final drive, the rpm limits, flywheel and shift delay, the drive weights and driven axles, the collision
+spheres, the four wheel setups (mounts, suspension lengths, spring, damper, tyre mass and peak longitudinal slip), the
+ten ground probes, the driven wheel radius, every gear's automatic upshift rpm and the drag coefficient calibrated to
+the authored top speed. Its `ratio`, `raw_ratio`, `steady_torque`, `steady_transfer`, `steady_wheel_force`,
+`rolling_resistance` and `road_resistance` are the steady-state helpers the calibration runs on. The setup owns copies of
+the few records it reads at run time, so a simulation can own it. Every value has the same bits as TypeScript's, except
+where TypeScript's constructor throws (fuzzed records only): a NaN tyre load in the drag calibration falls back to the
+`MODEL_CD_FACTOR` drag, and a singular raised tensor leaves `inverse_inertia` as `None`.
+
+`cargo run --release -p fr3-physics --example car_setup -- ../game [car-id ...]` prints the setup of every car (or
+the named ones, with their gears and upshift points), with the speed at which the best gear's force meets the road
+resistance next to the authored top speed.
+
+On `wasm32-unknown-unknown`, `powf` is not glibc's: built for wasm and run in Node, the setup of every car matches the
+native build except 28 of 21,824 probed values, all `rolling_resistance` (its `x ** 3`), each 1 ulp apart. No drag
+coefficient or upshift point differs.
+
 ## Corpus tests
 
 Each crate's corpus test compares what it reads from `game/` with what the TypeScript engine reads: `fr3-vfs`'s
@@ -246,7 +268,10 @@ for all 148 cars (read from `game/` through `fr3-formats`), the mass properties,
 and boundary values, and the steering target, combined slip (both tyres, both tables), tyre capacity and rolling
 resistance over fixed input grids, plus 2,000 fuzzed records (empty, one-row, short and ragged tables, missing fields)
 with edge-case inputs (`-0`, NaN, infinities, huge and tiny values), and compares all 1.2 million values with
-TypeScript's bit for bit (any NaN matching any NaN). They need oracles written by the TypeScript engine, the physics
+TypeScript's bit for bit (any NaN matching any NaN). Its setup oracle test builds `VehicleSetup` for all 148 cars with
+four option sets and for 1,500 fuzzed variants of them (gear tables with duplicate, zero, negative and missing indices,
+suspension, engine, gearbox, body, tyre and slip-table fields set to edge values or removed, no point masses), and
+compares 1.6 million values, the steady-state helpers over fixed grids included, with TypeScript's bit for bit. They need oracles written by the TypeScript engine, the physics
 one with Node 24, and skip themselves without them (outside CI):
 
 ```sh
@@ -265,6 +290,7 @@ npx --prefix engine tsx engine/scripts/rust-oracle-tracks.ts > /tmp/rust-oracle-
 npx --prefix engine tsx engine/scripts/rust-oracle-race.ts > /tmp/rust-oracle-race.jsonl
 npx --prefix engine tsx engine/scripts/rust-oracle-sound.ts > /tmp/rust-oracle-sound.jsonl
 npx --prefix engine tsx engine/scripts/rust-oracle-physics.ts > /tmp/rust-oracle-physics.jsonl  # Node 24 or later
+npx --prefix engine tsx engine/scripts/rust-oracle-vehicle-setup.ts > /tmp/rust-oracle-vehicle-setup.jsonl  # Node 24+
 cd rust && FR3_TS_ORACLE=/tmp/rust-oracle.jsonl FR3_TS_DXT_ORACLE=/tmp/rust-oracle-dxt.jsonl \
   FR3_TS_XBX_ORACLE=/tmp/rust-oracle-xbx.jsonl FR3_TS_SCENE_ORACLE=/tmp/rust-oracle-scene.jsonl \
   FR3_TS_PCG_ORACLE=/tmp/rust-oracle-pcg.jsonl FR3_TS_SPC_ORACLE=/tmp/rust-oracle-spc.jsonl \
@@ -272,7 +298,7 @@ cd rust && FR3_TS_ORACLE=/tmp/rust-oracle.jsonl FR3_TS_DXT_ORACLE=/tmp/rust-orac
   FR3_TS_UI_ORACLE=/tmp/rust-oracle-ui.jsonl FR3_TS_DB_ORACLE=/tmp/rust-oracle-db.jsonl \
   FR3_TS_TRACKS_ORACLE=/tmp/rust-oracle-tracks.jsonl FR3_TS_RACE_ORACLE=/tmp/rust-oracle-race.jsonl \
   FR3_TS_SOUND_ORACLE=/tmp/rust-oracle-sound.jsonl FR3_TS_PHYSICS_ORACLE=/tmp/rust-oracle-physics.jsonl \
-  cargo test --workspace --release --locked -- --nocapture
+  FR3_TS_VEHICLE_SETUP_ORACLE=/tmp/rust-oracle-vehicle-setup.jsonl cargo test --workspace --release --locked -- --nocapture
 ```
 
 CI runs all of this in the `rust` job of `.github/workflows/tests.yml`.

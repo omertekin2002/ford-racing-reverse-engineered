@@ -1,7 +1,7 @@
 [package]
 name = "fr3-physics"
 version = "0.1.0"
-description = "Vehicle physics for the Ford Racing 3 engine rewrite, starting with the vehicle model's pure functions: mass properties, engine torque, steering target, combined slip, tyre capacity and rolling resistance."
+description = "Vehicle physics for the Ford Racing 3 engine rewrite, starting with the vehicle model's pure functions (mass properties, engine torque, steering target, combined slip, tyre capacity and rolling resistance) and the car setup the vehicle model derives (gears, wheel setups, upshift points and drag calibration)."
 edition.workspace = true
 publish.workspace = true
 
