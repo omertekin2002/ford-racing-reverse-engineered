@@ -199,7 +199,20 @@ export class GlContext {
   }
 
   uploadPcg(entry: PcgEntry): WebGLTexture {
-    return this.uploadRgba(entry.storedWidth, entry.storedHeight, decodePcgEntryRgba(entry));
+    const rgba = decodePcgEntryRgba(entry);
+    const width = entry.payloadWidth ?? entry.storedWidth;
+    const height = entry.payloadHeight ?? entry.storedHeight;
+    if (width === entry.storedWidth && height === entry.storedHeight) {
+      return this.uploadRgba(entry.storedWidth, entry.storedHeight, rgba);
+    }
+    // A cropped entry keeps only the texels that can be sampled: allocate the stored size (zero-filled, so its
+    // UVs stay logical / stored) and write the kept region into its top-left corner.
+    const gl = this.gl;
+    return this.upload(1, false, false, () => {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, entry.storedWidth, entry.storedHeight, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+      this.countTextureUpload(rgba.byteLength);
+    });
   }
 
   uploadFont(atlas: FontAtlas): WebGLTexture {

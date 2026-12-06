@@ -84,6 +84,8 @@ export interface EngineSnapshot {
   boostActive: boolean;
   cameraMode: CameraMode;
   muted: boolean;
+  /** True while the open menu screen waits for its art (the last fully drawn screen is shown meanwhile). */
+  screenArtPending: boolean;
 }
 
 export interface EngineAppOptions {
@@ -2215,6 +2217,7 @@ export class FordRacing3App {
       boostActive: player?.physics.state.boostActive ?? false,
       cameraMode: race?.camera.mode ?? "CHASE_FAR",
       muted: this.audio.muted,
+      screenArtPending: this.screenArtWait !== undefined && this.menu.screen === this.screenArtWait.screen,
     };
   }
 
@@ -2444,6 +2447,7 @@ export class FordRacing3App {
       }
       if (this.disposed) return;
       await this.assets.compactUiTextures([pcgPath]);
+      this.assets.releaseUiPcgFile(pcgPath);
     }
     // Whole `:CREATE_TEXTURE_GRAPHIC_COLLECTION` PCGs, if a script declares any (registered entries need no read).
     await this.frontEndIdle();

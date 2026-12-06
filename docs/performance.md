@@ -385,3 +385,100 @@ In both builds the bench reports ENGAF as failed. Its first page logs four
 SwiftShader `GPU stall due to ReadPixels` performance messages, which the bench
 counts as WebGL warnings. The engine and the site's native page make no
 `readPixels` call.
+
+## Streaming the menus' art out of its PCGs
+
+Lazy loading (above) still inflated each front-end `.pcg` whole, once, in
+the background prefetch. For `GRAPHICS/GAME/BKGNDS/graphics.pcg` that is
+307 MB, plus the browser inflater's 64 KiB output chunks, which the garbage
+collector left alive for a while. Peak memory over a menu session did not
+fall. Now no front-end PCG is inflated whole:
+
+- **One streaming pass per file.** `PcgStreamPass`
+  (`engine/src/formats/pcgExtract.ts`) inflates a PCG and reads its
+  directory from the first bytes. It copies only the entries asked for
+  into buffers of their own, and stops once it has them all. Requests made
+  in the same tick share a pass. A request the running pass has not reached
+  yet joins it. Any other request waits for the next pass over that file,
+  so only one pass runs per file at a time. `DemoAssets.getPcgEntry` and
+  `preloadUiTextures` read `GRAPHICS/GAME/...` entries this way, and so does
+  `loadLoadingSprites` for `GRAPHICS/LOADING`. HUD PCGs and
+  `:CREATE_TEXTURE_GRAPHIC_COLLECTION` collections are still loaded whole.
+- **A garbage-free inflater.** `inflateZlibStream`
+  (`engine/src/vfs/inflateStream.ts`) decodes into one reused 256 KiB window
+  and hands each filled stretch to the pass. It checks the Adler-32 trailer
+  and the declared size. `DecompressionStream` returned a new
+  `ArrayBuffer` per chunk instead. Just streaming BKGNDS through it and
+  discarding the output raised the renderer's peak RSS by about 210 MB in
+  Chromium (182 → 404 MB). The new inflater raised it by 46 MB, and that
+  includes the 23 MB file. It is slower: about 1.0–1.2 s for BKGNDS in
+  Chromium against 0.4 s. The pass yields to the event loop every 8 MiB of
+  output, so menus keep drawing while it runs. If the inflater rejects a
+  file, the pass falls back to `unpackFr3Resource` (whole-file inflate).
+- **Crop to the texels that can be sampled.** UI textures clamp to their
+  edge and are sampled only up to `logical / stored`. Shuffle stores its
+  1920×1080 backgrounds and the loading screen as 2048×2048. A raw entry
+  now keeps its logical size plus 2 texels in each direction (1922×1082),
+  rows packed at that width (`PcgEntry.payloadWidth` / `payloadHeight`).
+  `GlContext.uploadPcg` allocates the texture at its stored size, which the
+  driver zero-fills, and writes the kept region into its top-left corner.
+  Each background keeps 8.3 MB instead of 16.8 MB, and so does LOAD (the
+  whole LOADING PCG inflated to 33.6 MB).
+- **Compressed bytes released.** `HttpVfs` kept every file it fetched. Once
+  the prefetch has every front-end entry it needs from a PCG,
+  `releaseUiPcgFile` drops that PCG's compressed bytes (22.9 MB for
+  BKGNDS). The loading sprites' file is dropped after they are read.
+- **Snapshot.** `getSnapshot().screenArtPending` is true while the open
+  screen waits for its art. The measurement scripts use it to time menu
+  transitions.
+
+Measured on 2026-12-06 on the same machine and setup as above. That is
+headless Chromium with SwiftShader at 1280×720, served from `127.0.0.1`.
+"Before" is PR 208's head (e7ab1cd) with only the `screenArtPending`
+snapshot field added. A session loads the page and waits for the title.
+It opens MAIN_MENU, OPTIONS and its six pages (GAME, AUDIO, DISPLAY,
+CONTROLS, CREDITS), MODE_SELECT and CAR_SELECT, going back each time. After
+each key it waits for the network to go quiet. Then it runs an ENGAF quick
+race to RACING plus 3 s. Memory was sampled every 100 ms: renderer and GPU
+process RSS and VmHWM from `/proc`, and the V8 heap and `ArrayBuffer`
+storage from `Runtime.getHeapUsage`. Steady values are taken after a
+forced GC. Three local runs of each build, plus one run of each at 5 MB/s
+(CDP throttle, 20 ms latency). The scripts are `session.mjs`,
+`transitions.mjs`, `raceload.mjs` and `shots.mjs` in the project's
+`iter5/` files.
+
+| Measure | Before | After |
+|---|---|---|
+| Peak renderer RSS over the menu session | 1,242–1,252 MB (1,057 at 5 MB/s) | 455–462 MB (457 at 5 MB/s), **−63%** |
+| Peak `ArrayBuffer` storage over the menu session | 967–972 MB (805) | 142–153 MB (145), **−85%** |
+| Peak V8 heap over the menu session | 15–19 MB | 15–17 MB |
+| Peak renderer RSS over the whole run, race load included | 1,248–1,252 MB (1,085) | 687–699 MB (660) |
+| Title, prefetch settled: `ArrayBuffer` / renderer RSS / GPU RSS | 213 / 503–508 / 218–221 MB | 118 / 397–399 / 195–198 MB |
+| End of the menus: `ArrayBuffer` / renderer RSS / GPU RSS | 218 / 537–539 / 240–242 MB | 123 / 427–430 / 221–222 MB |
+| In the race: `ArrayBuffer` / renderer RSS / GPU RSS | 256 / 613–616 / 261–264 MB | 161 / 504–505 / 244–246 MB |
+
+The whole-run peak is now set by the race load itself, about 690 MB, which
+this change does not touch.
+
+Menu transitions, from the key press to the first frame that shows the new
+screen with its art. Each walk visits 17 screens and pauses 0.4 s on each.
+
+| Walk | Before | After |
+|---|---|---|
+| 5 MB/s, starting the moment the title appears: MAIN_MENU (it waits for BKGNDS to download) | 7.78–7.89 s | 7.48–7.78 s |
+| The same walk, all 17 transitions | 8.62–8.74 s | 8.11–8.43 s |
+| 5 MB/s, after the prefetch settled: MAIN_MENU | 152–157 ms | 118–121 ms |
+| The same walk, all 17 transitions | 984–1,008 ms | 745–757 ms |
+
+Later screens open faster because each background uploads half the bytes.
+Race loads are unchanged within noise. From the settled title, ENGAF reached
+INTRO at 1.75, 1.83 and 1.76 s before and 1.69, 1.67 and 1.86 s after. It
+reached RACING at 10.1–10.8 s before and 10.2–10.6 s after.
+
+Screenshots of 18 screens from both builds match pixel for pixel. The
+screens are START, MAIN_MENU three times, OPTIONS and its six pages,
+MODE_SELECT, both CAR_SELECT pages, TRACK_SELECT, LOADING, an ENGAF race,
+PAUSE and the race after it. A second "before" run sets the noise floor,
+and it differs in the same places. Those places are the credits scroll, the
+car turntable, the race and pause frames, and the loading chaser's phase
+(25 pixels inside the chaser).

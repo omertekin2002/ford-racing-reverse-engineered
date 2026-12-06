@@ -17,6 +17,7 @@ import { parseFogConfig } from "./render/sceneRenderer.js";
 import {
   HUD_MAP_TEXTURES, HUD_SPRITE_MANIFEST, type HudAtlas, type SpeedUnits,
 } from "./ui/hudModel.js";
+import { extractPcgEntries, PcgStreamPass } from "./formats/pcgExtract.js";
 import { normalizeGamePath, type VirtualFileSystem } from "./vfs/types.js";
 
 const ascii = "DATA/ASCII/";
@@ -218,6 +219,8 @@ export class DemoAssets {
   private readonly hudAtlases = new Map<string, Promise<HudAtlas>>();
   private readonly hudMapTextures = new Map<string, Promise<ReadonlyMap<string, PcgEntry>>>();
   private readonly loadedUiTextures = new Map<string, PcgEntry>();
+  /** Per front-end PCG: the streaming pass reading it, and the next one collecting requests it came too late for. */
+  private readonly uiEntryPasses = new Map<string, { running?: PcgStreamPass; queued?: PcgStreamPass }>();
   private languageCode: string;
 
   private constructor(
@@ -287,9 +290,64 @@ export class DemoAssets {
     // A registered entry outlives its PCG once compactUiTextures has dropped the collection.
     const registered = this.loadedUiTextures.get(target.registeredKey);
     if (registered) return registered;
-    const entry = findPcgEntry(await this.loadPcg(target.pcgPath), target.entryName);
-    if (entry) this.loadedUiTextures.set(target.registeredKey, entry);
-    return entry;
+    const entry = await this.readUiEntry(target);
+    if (!entry) return undefined;
+    // A concurrent read of the same key may have registered first: keep one entry per key.
+    const winner = this.loadedUiTextures.get(target.registeredKey) ?? entry;
+    this.loadedUiTextures.set(target.registeredKey, winner);
+    return winner;
+  }
+
+  /**
+   * Read one UI texture entry. A front-end PCG (`GRAPHICS/GAME/...`) is not inflated whole: entries are copied out
+   * of the zlib stream as it inflates (`PcgStreamPass`), cropped to the texels that can be sampled, and requests
+   * made in the same tick share one pass, as do later ones the running pass has not reached yet. Other PCGs, and
+   * any PCG already loaded whole, are read through `loadPcg`.
+   */
+  private readUiEntry(target: UiTextureTarget): Promise<PcgEntry | undefined> {
+    const key = normalizeGamePath(target.pcgPath);
+    const whole = this.collections.get(key);
+    if (whole || !key.startsWith("graphics/game/")) {
+      return (whole ?? this.loadPcg(key)).then(collection => findPcgEntry(collection, target.entryName));
+    }
+    const passes = this.uiEntryPasses.get(key) ?? {};
+    this.uiEntryPasses.set(key, passes);
+    const joined = passes.running?.request(target.entryName);
+    if (joined) return joined;
+    if (!passes.queued) {
+      const pass = new PcgStreamPass({ cropToLogical: true });
+      passes.queued = pass;
+      // Start after this tick's requests have joined it, and after the running pass (one inflate per file).
+      const previous = passes.running?.finished ?? Promise.resolve();
+      void previous.then(() => this.runUiEntryPass(key, passes, pass));
+    }
+    return passes.queued.request(target.entryName)!;
+  }
+
+  private async runUiEntryPass(
+    key: string, passes: { running?: PcgStreamPass; queued?: PcgStreamPass }, pass: PcgStreamPass,
+  ): Promise<void> {
+    passes.running = pass;
+    if (passes.queued === pass) passes.queued = undefined;
+    try {
+      const file = await readResource(key, () => this.vfs.readBytes(key)).catch(error => {
+        pass.abort(error);
+        return undefined;
+      });
+      if (file) await pass.run(file).catch(() => undefined); // Each request rejects on its own.
+    } finally {
+      if (passes.running === pass) passes.running = undefined;
+      if (!passes.running && !passes.queued) this.uiEntryPasses.delete(key);
+    }
+  }
+
+  /**
+   * Let the file system drop its copy of a front-end PCG's compressed bytes (`HttpVfs` keeps every file it
+   * fetched), once the entries the front end needs from it are registered. A later read fetches it again.
+   */
+  releaseUiPcgFile(pcgPath: string): void {
+    const key = normalizeGamePath(pcgPath);
+    if (!this.uiEntryPasses.has(key)) this.vfs.forget?.(key);
   }
 
   async getLoadingSprite(name: string) {
@@ -302,9 +360,23 @@ export class DemoAssets {
 
   /** The three loading-screen sprites (`LOAD`, `_LOADBAR`, `_LOADBR2`). Throws if any is missing. */
   async loadLoadingSprites(): Promise<LoadingSprites> {
-    const pcg = await this.loadPcg("GRAPHICS/LOADING/graphics.pcg");
-    const get = (name: string) => {
-      const entry = findPcgEntry(pcg, name);
+    const path = "GRAPHICS/LOADING/graphics.pcg";
+    const names = ["Load", "_loadbar", "_loadbr2"] as const;
+    const whole = this.collections.get(normalizeGamePath(path));
+    // Streamed and cropped like the menus' art: LOAD is 1920×1080 stored as 2048×2048 with a second plane, so the
+    // inflated file is 33.6 MB and the three sprites keep 8.3 MB.
+    let found: ReadonlyMap<string, PcgEntry | undefined>;
+    if (whole) {
+      const pcg = await whole;
+      found = new Map(names.map(name => [name, findPcgEntry(pcg, name)]));
+    } else {
+      found = await readResource(path, async () => extractPcgEntries(await this.vfs.readBytes(path), names, {
+        cropToLogical: true,
+      }));
+    }
+    if (!whole) this.vfs.forget?.(path);
+    const get = (name: typeof names[number]) => {
+      const entry = found.get(name);
       if (!entry) throw new Error(`Missing GRAPHICS/LOADING/graphics.pcg entry ${name}`);
       return entry;
     };
@@ -411,8 +483,8 @@ export class DemoAssets {
     const results = await Promise.allSettled([
       ...targets.map(async target => {
         // A registered entry needs no read (its PCG may have been dropped by compactUiTextures).
-        const entry = this.loadedUiTextures.get(target.registeredKey)
-          ?? findPcgEntry(await this.loadPcg(target.pcgPath), target.entryName);
+        const read = this.loadedUiTextures.get(target.registeredKey) ?? await this.readUiEntry(target);
+        const entry = read && (this.loadedUiTextures.get(target.registeredKey) ?? read);
         if (entry) {
           loaded.set(target.registeredKey, entry);
           this.loadedUiTextures.set(target.registeredKey, entry);

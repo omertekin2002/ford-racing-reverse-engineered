@@ -1,5 +1,7 @@
 const MAX_TRAILING_INFLATE_BYTES = 64 * 1024 * 1024;
 const HARD_INFLATE_CAP_BYTES = 256 * 1024 * 1024;
+/** Compressed bytes handed to `DecompressionStream` at a time. */
+const INFLATE_INPUT_SLICE_BYTES = 1 << 20;
 
 const CODE_LENGTH_ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15] as const;
 const LENGTH_BASE = [
@@ -300,12 +302,14 @@ export async function inflate(
   format: "deflate" | "deflate-raw",
   expectedSize: number,
 ): Promise<Uint8Array> {
+  let offset = 0;
   const source = new ReadableStream<Uint8Array<ArrayBuffer>>({
-    start(controller) {
-      // Copy into an ordinary ArrayBuffer, including when the input is a Buffer
-      // subview or backed by SharedArrayBuffer.
-      controller.enqueue(new Uint8Array(bytes));
-      controller.close();
+    pull(controller) {
+      if (offset >= bytes.length) return controller.close();
+      // Copy into an ordinary ArrayBuffer (the input may be a Buffer subview or backed by SharedArrayBuffer), a
+      // slice at a time, so a large file is never copied whole.
+      controller.enqueue(bytes.slice(offset, offset + INFLATE_INPUT_SLICE_BYTES));
+      offset += INFLATE_INPUT_SLICE_BYTES;
     },
   });
   const reader = source.pipeThrough(new DecompressionStream(format)).getReader();

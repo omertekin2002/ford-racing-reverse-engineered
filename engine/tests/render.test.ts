@@ -740,6 +740,9 @@ test("real HUD atlas, loading sprites and MAP_TRACK/MAP_DOT load from the Shuffl
     }
     const loading = await assets.loadLoadingSprites();
     assert.deepEqual([loading.load.logicalWidth, loading.load.logicalHeight], [1920, 1080]);
+    // Streamed out of its PCG and cropped to the texels the loading screen can sample.
+    assert.deepEqual([loading.load.payloadWidth, loading.load.payloadHeight, loading.load.payload.byteLength],
+      [1922, 1082, 1922 * 1082 * 4]);
     assert.deepEqual([loading.bar.logicalWidth, loading.bar.logicalHeight, loading.bar2.logicalWidth], [13, 6, 13]);
   });
 
@@ -1231,3 +1234,34 @@ test("golden: ENGAF with two FORDGTs issues the same GL calls, uniforms and draw
     }
     assert.deepEqual(digests, SCENE_CALLS_GOLDEN.golden);
   });
+
+test("a cropped PCG entry uploads at its stored size with its kept texels in the top-left corner", () => {
+  const { calls, constants, context } = recordingGl();
+  const entry = (payloadWidth?: number, payloadHeight?: number): PcgEntry => {
+    const width = payloadWidth ?? 8;
+    const height = payloadHeight ?? 8;
+    return {
+      name: "bg", offset: 0, spanSize: 0, paletteSelector: 0, encodingSelector: 0, encoding: "raw-bgr-inva",
+      storedWidth: 8, storedHeight: 8, logicalWidth: 5, logicalHeight: 3, tileColumns: 1, tileRows: 1, alphaFlag: false,
+      declaredPayloadBytes: 8 * 8 * 4, extraBytes: 0, payload: new Uint8Array(width * height * 4).map((_, i) => i),
+      ...(payloadWidth === undefined ? {} : { payloadWidth, payloadHeight }),
+    };
+  };
+  calls.length = 0;
+  context.uploadPcg(entry());
+  const whole = calls.filter(call => call.name.startsWith("texImage2D") || call.name.startsWith("texSubImage2D"));
+  assert.deepEqual(whole.map(call => [call.name, ...call.args.slice(3, 5)]), [["texImage2D", 8, 8]]);
+
+  calls.length = 0;
+  const cropped = entry(7, 5);
+  context.uploadPcg(cropped);
+  const uploads = calls.filter(call => call.name.startsWith("texImage2D") || call.name.startsWith("texSubImage2D"));
+  assert.equal(uploads.length, 2);
+  const [allocate, write] = uploads as [typeof uploads[0], typeof uploads[0]];
+  assert.deepEqual([allocate.name, ...allocate.args.slice(3, 5), allocate.args[8]], ["texImage2D", 8, 8, null]);
+  assert.deepEqual(write.args.slice(0, 6), [constants.get("TEXTURE_2D"), 0, 0, 0, 7, 5]);
+  assert.deepEqual(write.args[8], decodePcgEntryRgba(cropped));
+  // Same wrap and filtering as an uncropped UI texture: clamp to edge, linear, one level.
+  const wraps = calls.filter(call => call.name === "texParameteri" && call.args[2] === constants.get("CLAMP_TO_EDGE"));
+  assert.equal(wraps.length, 2);
+});

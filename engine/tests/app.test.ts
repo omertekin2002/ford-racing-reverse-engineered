@@ -45,6 +45,7 @@ import { UiScreenInstance, type ResolvedUiDrawItem, type UiRect } from "../src/u
 import { HttpVfs } from "../src/vfs/httpVfs.js";
 import { NodeVfs } from "../src/vfs/nodeVfs.js";
 import { goldenFor, goldenHash } from "./goldenHash.js";
+import { findPcgEntry, parsePcg } from "../src/formats/pcg.js";
 
 const demoRoot = fileURLToPath(new URL("../../game", import.meta.url));
 const demoOptions = { skip: !existsSync(demoRoot) };
@@ -2597,7 +2598,7 @@ test("START loads only its own art; a BKGNDS screen loads its background when op
   const reads: string[] = [];
   const vfs = {
     has: (path: string) => base.has(path),
-    readBytes: (path: string) => base.readBytes(path),
+    readBytes: (path: string) => { reads.push(path.toLowerCase()); return base.readBytes(path); },
     readUnpacked: (path: string) => { reads.push(path.toLowerCase()); return base.readUnpacked(path); },
     readText: (path: string) => base.readText(path),
     list: (prefix?: string) => base.list(prefix),
@@ -2633,7 +2634,8 @@ test("START loads only its own art; a BKGNDS screen loads its background when op
       onMissingTexture: key => assert.fail(`${state} lazily requested ${key}`),
     });
   }
-  assert.equal(reads.filter(path => path === "graphics/game/bkgnds/graphics.pcg").length, 0, "OPTIONS reuses the loaded BKGNDS");
+  // MAIN_MENU copied only GAMEF out of BKGNDS, so OPTIONS streams the file once more for its own background.
+  assert.equal(reads.filter(path => path === "graphics/game/bkgnds/graphics.pcg").length, 1, "OPTIONS reads BKGNDS once");
   // Every other screen, opened lazily, draws exactly what the preloaded front end draws.
   for (const state of Object.keys(MENU_SCREEN_SCRIPTS) as MenuState[]) {
     if (MENU_SCREEN_SCRIPTS[state] === null) continue;
@@ -2641,14 +2643,21 @@ test("START loads only its own art; a BKGNDS screen loads its background when op
     assert.deepEqual(menuDrawItems(scene), menuDrawItems(buildMenuScene(state, { ...view, state }, preloadedCtx)!), state);
   }
 
-  // Compaction keeps each registered entry (same object, same bytes) in its own tight buffer and drops the PCGs.
+  // Front-end entries are streamed out of their PCG: no inflated collection is kept, each entry owns a tight
+  // buffer, and a 1920×1080 background stored as 2048×2048 keeps only the texels that can be sampled.
   const gamef = assets.getLoadedUiTexture("GRAPHICS\\GAME\\BKGNDS\\GAMEF.PSD")!;
-  const before = goldenHash(gamef.payload);
-  const { collectionBytes, retainedBytes } = await assets.compactUiTextures();
-  assert.ok(collectionBytes > 300_000_000 && retainedBytes < collectionBytes / 2, `${retainedBytes} of ${collectionBytes}`);
-  assert.equal(assets.getLoadedUiTexture("GRAPHICS\\GAME\\BKGNDS\\GAMEF.PSD"), gamef);
   assert.equal(gamef.payload.buffer.byteLength, gamef.payload.byteLength);
-  assert.equal(goldenHash(gamef.payload), before);
+  assert.deepEqual([gamef.storedWidth, gamef.storedHeight, gamef.logicalWidth, gamef.logicalHeight], [2048, 2048, 1920, 1080]);
+  assert.deepEqual([gamef.payloadWidth, gamef.payloadHeight], [1922, 1082]);
+  assert.equal(gamef.payload.byteLength, 1922 * 1082 * 4);
+  const whole = findPcgEntry(parsePcg(await base.readUnpacked("GRAPHICS/GAME/BKGNDS/graphics.pcg")), "gamef")!;
+  for (const row of [0, 539, 1081]) {
+    assert.deepEqual(gamef.payload.subarray(row * 1922 * 4, (row + 1) * 1922 * 4),
+      whole.payload.subarray(row * 2048 * 4, row * 2048 * 4 + 1922 * 4), `row ${row}`);
+  }
+  const { collectionBytes } = await assets.compactUiTextures();
+  assert.equal(collectionBytes, 0, "no front-end PCG was inflated whole");
+  assert.equal(assets.getLoadedUiTexture("GRAPHICS\\GAME\\BKGNDS\\GAMEF.PSD"), gamef);
   reads.length = 0;
   assert.equal(await assets.getPcgEntry("GRAPHICS\\GAME\\BKGNDS\\GAMEF.PSD"), gamef);
   assert.deepEqual(reads, [], "a registered entry needs no read after compaction");
