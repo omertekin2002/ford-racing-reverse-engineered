@@ -7,6 +7,7 @@ import { TrackSpatial } from "../physics/trackSpatial";
 import { VehiclePhysics } from "../physics/vehiclePhysics";
 import { EMPTY_DRIVING } from "./raceStep";
 import { hypot2 } from "../math/hypot";
+import { PRECOMPUTED_AI_CAR_LIMITS } from "./aiCarLimitsTable";
 
 export interface AiCarLimits {
   /** Average deceleration (m/s²) of a full pedal stop from `BRAKE_FROM_MPS` to `BRAKE_TO_MPS`. */
@@ -86,19 +87,51 @@ function measureCornering(config: ResolvedCarConfig): number | undefined {
   return reached && peak > 0 ? peak : undefined;
 }
 
+/**
+ * A 53-bit digest of everything the runs read: the whole resolved car (physics only reads the config and the flat road).
+ * A precomputed entry is used only when its digest matches, so edited or different car data is measured afresh.
+ */
+export function aiCarConfigDigest(config: ResolvedCarConfig): string {
+  const text = JSON.stringify(config);
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, "0");
+}
+
+/** Drive the two runs now, ignoring the cache and the precomputed table. */
+export function runAiCarLimits(config: ResolvedCarConfig): AiCarLimits | undefined {
+  const braking = measureBraking(config), cornering = measureCornering(config);
+  return braking !== undefined && cornering !== undefined && Number.isFinite(braking) && Number.isFinite(cornering)
+    ? { braking, cornering } : undefined;
+}
+
+/** The precomputed result for this exact car data: limits, null (the runs did not finish), or undefined (no entry). */
+function precomputed(key: string, config: ResolvedCarConfig): AiCarLimits | null | undefined {
+  const entry = PRECOMPUTED_AI_CAR_LIMITS[key];
+  if (!entry || entry[0] !== aiCarConfigDigest(config)) return undefined;
+  return entry.length === 3 ? { braking: entry[1], cornering: entry[2] } : null;
+}
+
 const cache = new Map<string, AiCarLimits | null>();
 
 /**
  * The car's measured braking and cornering limits, or undefined when it could not finish the runs (the AI then keeps
  * its default assumptions). Deterministic, and cached per car id: every racer of the same car shares one measurement.
+ * The shipped cars' results are precomputed (`aiCarLimitsTable.ts`, `npm run ai-car-limits`), so a race load only drives
+ * the runs for a car whose data differs from the table's.
  */
 export function measureAiCarLimits(config: ResolvedCarConfig): AiCarLimits | undefined {
   const key = config.car.id.toUpperCase();
   let limits = cache.get(key);
   if (limits === undefined) {
-    const braking = measureBraking(config), cornering = measureCornering(config);
-    limits = braking !== undefined && cornering !== undefined && Number.isFinite(braking) && Number.isFinite(cornering)
-      ? { braking, cornering } : null;
+    limits = precomputed(key, config);
+    if (limits === undefined) limits = runAiCarLimits(config) ?? null;
     cache.set(key, limits);
   }
   return limits ?? undefined;

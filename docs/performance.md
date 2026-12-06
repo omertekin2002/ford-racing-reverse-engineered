@@ -494,7 +494,8 @@ still downloading. The loading bar moves once per car and once for the track
 (which counts as three cars), and never moves backwards. Once the last car is
 in, the player's engine sound bank is requested, so it arrives during the
 intro instead of after the race starts. The AI cars' braking and cornering
-limits are measured during the downloads too, one car per task (see below).
+limits are measured during the downloads too, one car per task, and are
+now read from a precomputed table (see below).
 
 Measured on 2026-12-06 with a headless Chromium 158 at 1280×720, with the
 title's background prefetch finished and a key pressed on the title (so the
@@ -541,6 +542,60 @@ alternating the two builds, two runs each:
 The same 42–45 requests and bytes are made. The cars' downloads end at the
 same time (about 1 s); the gain is the measurement leaving the critical path,
 and the measurement itself allocating less (next section).
+
+### Precomputing the AI limits
+
+The measurement was still the biggest CPU cost of a race load: about 40 ms per
+car in V8 and about 0.6 s of a 1.9 s ENGAF load in a CPU profile, run as one
+long task per AI car while the loading screen tried to draw. It reads nothing
+but the car's resolved data and a flat road, so its result is fixed by the
+game data. `npm --prefix engine run ai-car-limits` now drives every car in the
+database (148) through the runs in Node and writes the results to
+`engine/src/game/aiCarLimitsTable.ts` (12 KB). Each entry carries a 53-bit
+digest of the car's resolved data (`aiCarConfigDigest`, `JSON.stringify` of
+the `ResolvedCarConfig`); `measureAiCarLimits` uses an entry only when the
+digest matches and otherwise drives the runs as before, so edited or
+different car data is still measured. `-- --check` fails when the table is
+stale, and an engine test re-measures every car against it.
+
+The values are exactly what Node 22 (V8 12.4) measures, so the race sweep is
+byte-identical. Chromium 158 rounds some `Math` functions differently: its own
+measurement matches the table's braking for every car and its cornering in the
+last one or two digits (at most 2×10⁻¹⁵ relative, 108 of 148 cars). The AI now
+plans with the same numbers in every browser, where before each JavaScript
+engine planned with its own last digits.
+
+Measured on 2026-12-06 with headless Chromium 158 and SwiftShader at 1280×720,
+from the settled title, `launchQuickRace` to `INTRO` (the loading screen),
+alternating the two builds, two runs each. "Before" is the race-load memory
+work above. Frames are the loading screen's `requestAnimationFrame` callbacks;
+long tasks are the `longtask` entries over the same window. The scripts are
+`loadjank.mjs` and `racemem.mjs` in the project's `raceload-smooth/` and
+`raceload-mem/` files.
+
+| Track, 5 MB/s | Launch → INTRO | Loading-screen frames | Frames over 100 ms | Long tasks | Longest task |
+|---|---|---|---|---|---|
+| ENGAF | 1.86, 1.68 → 1.69, 1.55 s | 12, 13 → 26, 25 | 8, 6 → 2, 1 | 691, 573 → 122, 131 ms | 193 → 122, 76 ms |
+| TMONZA | 1.80, 1.88 → 1.85, 1.78 | 12, 12 → 23, 26 | 7, 7 → 3, 2 | 632, 683 → 284, 147 | 205, 197 → 228, 147 |
+| DTOWN1F | 2.22, 2.22 → 2.31, 2.22 | 20, 24 → 35, 37 | 8, 7 → 3, 1 | 602, 508 → 238, 52 | 213 → 64, 52 |
+
+| Track, CPU ×4 slower, no throttle | Launch → INTRO | Long tasks |
+|---|---|---|
+| ENGAF | 5.96, 5.80 → 4.43, 4.38 s | 2.85, 3.37 → 1.56, 1.90 s |
+| TMONZA | 9.06, 7.46 → 4.94, 4.80 | 4.95, 3.10 → 1.59, 1.35 |
+| DTOWN1F | 6.24, 5.90 → 4.92, 4.28 | 3.47, 2.98 → 2.00, 1.47 |
+
+At 5 MB/s the load still waits on the network, so its length is unchanged,
+but the loading screen draws about twice the frames. On a slow CPU the load
+is 1.4–3.2 s shorter. The profiler's time in `measureAiCarLimits` falls from
+450–590 ms (1.7–2.8 s at ×4) to under 10 ms. Memory is unchanged (peak
+renderer RSS 479–548 MB before, 484–545 after; the race holds 391–404 MB
+after a GC, 396–411 before): the runs' garbage was collected before the
+track compile set the peak. The same 46–48 requests and bytes are made. Of
+21 screenshots (menus, loading, race, pause and the menus after a race), the
+race, pause and post-race frames are pixel-identical to a second run of the
+old build; the credits title and turntable car differ as much between two
+old-build runs, and the "loading" capture already shows the race intro.
 
 ## Cutting the race's remaining allocations
 

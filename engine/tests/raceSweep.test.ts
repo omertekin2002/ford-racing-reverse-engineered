@@ -4,7 +4,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { resolveCarConfig } from "../src/formats/databases";
-import { measureAiCarLimits } from "../src/game/aiCarLimits";
+import { aiCarConfigDigest, measureAiCarLimits, runAiCarLimits } from "../src/game/aiCarLimits";
+import { PRECOMPUTED_AI_CAR_LIMITS, PRECOMPUTED_AI_CAR_LIMITS_V8 } from "../src/game/aiCarLimitsTable";
 import { EMPTY_DRIVING, type RaceStepRacer } from "../src/game/raceStep";
 import {
   CONTACT_WINDOW_SECONDS, installedSweepCars, installedSweepTracks, loadSweepTables, loadSweepTrack, runSoloSweepTrack,
@@ -114,6 +115,37 @@ test("measureAiCarLimits finds the weak-braking cars the AI used to overdrive, d
   // Measured once per car: every racer of the same car shares one result.
   const config = resolveCarConfig(tables.vehicles, "MODEL_T");
   assert.equal(measureAiCarLimits(config), measureAiCarLimits(config));
+});
+
+test("the precomputed AI car limits are a fresh measurement of every car, and edited car data is measured afresh", {
+  skip: !fs.existsSync(game) ? "game/ is absent" : false,
+}, async () => {
+  const vfs = await NodeVfs.open(game);
+  const tables = await loadSweepTables(vfs);
+  const ids = [...tables.vehicles.cars.values()].map(car => car.id.toUpperCase());
+  assert.deepEqual(Object.keys(PRECOMPUTED_AI_CAR_LIMITS).sort(), [...ids].sort());
+  for (const id of ids) {
+    const config = resolveCarConfig(tables.vehicles, id);
+    const fresh = runAiCarLimits(config);
+    const entry = PRECOMPUTED_AI_CAR_LIMITS[id]!;
+    assert.equal(entry[0], aiCarConfigDigest(config), id);
+    const measured = fresh ? [fresh.braking, fresh.cornering] : [];
+    if (v8Version === PRECOMPUTED_AI_CAR_LIMITS_V8) {
+      // Exact doubles: the table is what this V8 measures (`npm run ai-car-limits` regenerates it).
+      assert.deepEqual(entry.slice(1), measured, id);
+    } else {
+      // Another V8 rounds some Math functions differently: the last digits may differ, nothing more.
+      assert.equal(entry.length - 1, measured.length, id);
+      (entry.slice(1) as number[]).forEach((value, i) => assert.ok(Math.abs(value - measured[i]!) <= 1e-12 * value, `${id} ${value} ${measured[i]}`));
+    }
+    assert.deepEqual(measureAiCarLimits(config), entry.length === 3 ? { braking: entry[1], cornering: entry[2] } : undefined, id);
+  }
+  // Car data that differs from the table's under a listed id has another digest, so it is driven through the runs.
+  const base = resolveCarConfig(tables.vehicles, "FORD_GT");
+  const edited = { ...base, car: { ...base.car, id: "FORD_GT_EDITED_FOR_TEST" } };
+  const renamed = { ...edited, car: { ...edited.car, id: "MODEL_T" } };
+  assert.notEqual(aiCarConfigDigest(renamed), PRECOMPUTED_AI_CAR_LIMITS.MODEL_T![0]);
+  assert.deepEqual(runAiCarLimits(renamed), runAiCarLimits(base));
 });
 
 test("spinOutContact tells a car contact from a wall or ground impact within the 1.5 s window", () => {
