@@ -682,3 +682,83 @@ still above the 9 of the build before the first allocation pass on three of
 four tracks. What remains is spread thin: the HUD's per-frame draw list and
 text layout, the vehicle physics' remaining calls with number arguments (hill
 start, controls, powertrain), and the per-car AI frame and control objects.
+
+## Cutting a race load's memory peak
+
+After the menus' art was streamed, a race load set the session's memory peak:
+about 630–740 MB of renderer RSS, against 430 MB for the menus. Sampling the
+allocations of one ENGAF load (DevTools heap sampling, garbage included) found
+414 MB allocated, about 280 MB of it by the track's geometry compile, which
+grew plain `number[]` arrays with `push(...)` and copied them into typed
+arrays at the end. Three changes:
+
+- **Geometry built in typed arrays.** `compileModelGeometry` and
+  `mergeStaticBatches` (`engine/src/render/sceneRenderer.ts`) append into
+  doubling `Float32Array` / `Uint32Array` builders and keep one exact-length
+  copy. The output is byte-identical: the vertices, indices, dark UVs and
+  merged static geometry of all 125 tracks (merged) and 40 cars hash the same
+  before and after. A load now allocates 181 MB.
+- **CPU copies dropped once uploaded.** `uploadModel` writes the per-node and
+  merged vertices into one buffer with `bufferData(size)` and two
+  `bufferSubData` calls instead of building a joined copy, and the
+  `CompiledModel` keeps only the drawing layout (nodes, batches, bounds) with
+  empty vertex and index arrays (≈15 MB for a track). A lost context reloads
+  the page, so nothing re-uploads from them. The track's parsed bundle
+  (meshes and DXT data, ≈8 MB) is released once its model and collision grid
+  are cached (`DemoAssets.release3dBundle`), and every file whose parsed
+  result `DemoAssets` caches (3D bundles, PCGs, sound banks, the HUD's minimap
+  textures) drops its compressed copy from `HttpVfs` once parsed.
+- **Menu backgrounds parked during races.** The eight screen-sized menu
+  backgrounds keep 66 MB of pixels. Once the front end's prefetch has
+  finished and the menus are idle, each gets a deflated copy
+  (`CompressionStream`, `DemoAssets.packUiTexture`: 66 MB → 9 MB, held as
+  `Blob`s), fed 1 MiB per task as views of the pixels so the menus keep
+  drawing. Deflating last matters: done between the prefetch's PCGs, it
+  delayed MAIN_MENU's art by 1.6 s at 5 MB/s. When a race starts loading, the backgrounds that have a copy are
+  unregistered, their GPU textures released and their pixels dropped
+  (`parkUiTextures`). Once the front end is idle again they are inflated back
+  into the same entries (about 50 ms each), and a menu opened before that
+  inflates its own through `getPcgEntry`. A background without a copy yet
+  stays in memory, so leaving a race never downloads or re-inflates a PCG. No
+  race, pause or results screen draws them.
+
+Measured on 2026-12-06 with headless Chromium and SwiftShader at 1280×720,
+served from `127.0.0.1`. "Before" is PR 219's stack (208) merged with PR
+216's (214, 209), the base of this change. From the title with the network
+quiet for 3 s (or 15 s more, "settled", by when every background is packed),
+`launchQuickRace` at 5 MB/s (CDP throttle, 40 ms latency), memory sampled
+every 100 ms to RACING plus 3 s, then a forced GC ("in the race"). Two
+alternating runs per build, track and wait. The scripts are `racemem.mjs`,
+`session.mjs`, `return.mjs`, `framestats.mjs`, `transitions.mjs` and
+`shots.mjs` in the project's `raceload-mem/` files.
+
+| Track (settled) | Peak renderer RSS | Peak V8 heap | Peak `ArrayBuffer` | RSS in the race | `ArrayBuffer` in the race | Launch → INTRO |
+|---|---|---|---|---|---|---|
+| ENGAF | 633, 617 → 448, 446 MB | 88, 78 → 38, 38 | 150 → 90 | 471 → 375, 372 | 132 → 36 | 1.59, 1.63 → 1.46, 1.68 s |
+| TMONZA | 723, 740 → 496, 483 | 162, 172 → 52 | 174 → 113, 99 | 499, 498 → 382, 380 | 145 → 36 | 1.88, 2.08 → 1.80, 1.74 |
+| DTOWN1F | 633, 635 → 456, 463 | 96, 113 → 41, 44 | 151 → 99 | 478, 480 → 376, 374 | 133 → 36 | 2.32, 2.34 → 2.21, 2.21 |
+
+Launched 3 s after the network went quiet, before every background is packed,
+the peaks are 494–528 MB (from 631–742) and the race holds 387–400 MB (from
+469–498). Over a whole session (title, every menu screen, an ENGAF race, no throttle),
+the renderer's peak went from 637 and 653 MB to 480 and 467 MB, and the race
+holds 376 MB after a GC instead of 477–479. The menus' own peak is unchanged
+(427 and 430 MB before, 428 and 423 after). Menu transitions at 5 MB/s match
+the old build: from the settled title, MAIN_MENU in 108–115 ms before and
+126–155 after, and the 17-screen walk in 733–956 ms before and 788–793 after;
+from the moment the title appears, MAIN_MENU waits for BKGNDS in 7.4–7.8 s
+with both builds. The deflated copies are 9 MB of `Blob` storage, which
+Chromium keeps in the browser process.
+
+The race itself is unchanged: the same 46–48 requests and bytes, the same draw
+calls, triangles and buffer uploads per frame, and the same 86 frames from
+INTRO to RACING. Frame times in the race are within run-to-run noise (p50 118
+and 110 ms after, 123 and 126 before). Leaving a race for the main menu takes
+as long as before (END RACE to the first frame with its art: 172–234 ms
+after, 132–230 ms before), and the main menu and OPTIONS opened after a race
+are pixel-identical to the old build's. All 21 screenshots match the old
+build except the credits title, the turntable car, the loading chaser and the
+race and pause frames, which also differ between two runs of the old build.
+All 324 engine tests and 52 Node tests pass, and the scene, PCG, SPC, fonts,
+text, UI, race and tracks oracles the Rust port checks against are
+byte-identical.

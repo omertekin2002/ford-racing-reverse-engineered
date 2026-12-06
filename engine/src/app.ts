@@ -2483,9 +2483,9 @@ export class FordRacing3App {
    * After the first screen is up, load the rest of the front end's art in the background: the loading sprites,
    * then every texture of MENU_SCREEN_SCRIPTS, the code-set table and the cups, one PCG at a time in menu order.
    * Each PCG waits until the front end is idle and no race is loading or running, and is compacted to the
-   * entries the front end uses as soon as they are registered (BKGNDS: ~307 MB inflated, ~107 MB kept), then
-   * its screen-sized textures are deflated for races to park ({@link packFrontEndArt}). A failed PCG is left to
-   * the lazy paths.
+   * entries the front end uses as soon as they are registered (BKGNDS: ~307 MB inflated, ~107 MB kept). A
+   * failed PCG is left to the lazy paths. Last, the screen-sized textures are deflated for races to park
+   * ({@link packFrontEndArt}).
    */
   private async prefetchFrontEnd(): Promise<void> {
     await this.frontEndIdle();
@@ -2507,11 +2507,12 @@ export class FordRacing3App {
       if (this.disposed) return;
       await this.assets.compactUiTextures([pcgPath]);
       this.assets.releaseUiPcgFile(pcgPath);
-      await this.packFrontEndArt(targets.map(target => target.registeredKey));
     }
     // Whole `:CREATE_TEXTURE_GRAPHIC_COLLECTION` PCGs, if a script declares any (registered entries need no read).
     await this.frontEndIdle();
     if (!this.disposed) await this.assets.preloadUiTextures(scripts, extra).catch(() => undefined);
+    // Only now, so deflating never delays a screen's art.
+    await this.packFrontEndArt([...byPcg.values()].flat().map(target => target.registeredKey));
   }
 
   /** Resolve at the next idle moment of a front-end screen (never while a race loads, runs or shows over a race). */

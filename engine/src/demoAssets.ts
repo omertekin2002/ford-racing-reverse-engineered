@@ -583,7 +583,8 @@ export class DemoAssets {
           controller.close();
           return;
         }
-        controller.enqueue(bytes.slice(offset, offset + PACK_CHUNK_BYTES));
+        // A view, not a copy: the compressor reads it before the next step.
+        controller.enqueue(bytes.subarray(offset, offset + PACK_CHUNK_BYTES) as Uint8Array<ArrayBuffer>);
         offset += PACK_CHUNK_BYTES;
       },
     });
