@@ -658,9 +658,16 @@ impl Vehicle {
         self.update_speed();
     }
 
-    /// `resetToTrack`.
+    /// `resetToTrack()`: back onto the track at the progress point nearest the car.
     pub fn reset_to_track(&mut self, track: &impl Track) {
-        let ([x, y, z], forward) = track.reset_point(self.state.position[0], self.state.position[2]);
+        let (point, forward) = track.reset_point(self.state.position[0], self.state.position[2]);
+        self.reset_to(track, point, forward);
+    }
+
+    /// `resetToTrack(progress)` with a progress `point` and `forward`, for example
+    /// [`crate::track_spatial::TrackSpatial::start_progress`]'s, where the constructor puts a car given no position.
+    pub fn reset_to(&mut self, track: &impl Track, point: Vec3, forward: Vec3) {
+        let [x, y, z] = point;
         let ground = track.ground(x, y, z);
         let height = if ground.hit { ground.height } else { y };
         self.set_pose(track, [x, height + 0.025, z], atan2(forward[0], forward[2]));

@@ -8,7 +8,8 @@ the TypeScript + WebGL2 engine in `engine/` and is ported from it bottom-up, one
    scene files, `graphics.pcg` UI textures, the SPC sound banks with their MPC/VPC cue indexes, the bitmap fonts with
    their text shaping, the TLATE translation tables, the `.UI` scripts and every text database, see below)
 3. physics and simulation (started: `fr3-physics`, the vehicle model's pure functions, the car setup the
-   `VehiclePhysics` constructor derives and its per-step driving simulation on test planes, see below)
+   `VehiclePhysics` constructor derives, its per-step driving simulation, and the real tracks' collision worlds it
+   drives on, see below)
 4. rendering
 5. the app and its web build
 
@@ -249,7 +250,29 @@ are ported too; car-to-car collisions are not yet. The rotation matrix rounds th
 
 The `track` module has the `Track` trait (the ground below a point, the ground nearest a height, barrier contacts and
 the reset point, as `TrackSpatial` answers them) and `PlaneTrack`, a flat or sloped plane of one surface with an
-optional wall, until the track mesh is ported.
+optional wall, for tests.
+
+The `track_spatial` module ports `engine/src/physics/trackSpatial.ts`, a real track's collision world, and implements
+`Track` with it. `TrackSpatial::new(model, scene, racing_line, options)` indexes the upward triangles of the track's
+sector meshes (only the `g & 2` ground parts where a track tags them, with the slot offsets put back when the model was
+parsed without them) in a grid whose cell is the authored sector spacing, snaps each racing-line point to the ground
+under it, indexes the line's chords, and reads the scene's boundary segments as barriers: telegraph links and typed
+records on object placement lists left out, duplicates (to the centimetre) dropped, and walls that cross the racing
+line rejected. `query_ground_below` (a wheel's ray: the highest triangle at or below the mount), `query_ground` (the
+closest triangle to a height, ties to the higher, else the racing line's corridor and its sloped normal),
+`query_progress` (the closest chord, from an optional hint, the grid's nearby chords or every chord, refined on the
+three adjacent Catmull-Rom cubics: the interpolant, distance along the track, lateral offset, half width, point,
+forward, right and curvature radius) and `query_barrier_contacts` (each sphere against the nearby segments' faces and
+end caps, or the corridor's edges on tracks with no scene barriers) return TypeScript's bits, in TypeScript's order: the
+grid lists each value at its first occurrence, worked out from its cell range rather than per-query stamps, so the
+queries take `&self` and the ground path allocates nothing. `start_progress` is where `new VehiclePhysics` puts a car
+given no position, for `Vehicle::reset_to`, and `track_progress_delta` and `wrap_track_progress` are `aiDriver.ts`'s
+lap-progress arithmetic. The `surfaceNameForPart` option is not ported (no caller passes it).
+
+`cargo run --release -p fr3-physics --example track_lap -- ../game [TRACK] [CAR] [--laps N] [--svg lap.svg]` loads a
+track (default `ICEAF`) as the race loader does and drives a car (default `FORD_GT`) around it from the start line with
+a pure-pursuit driver aiming at the racing line, printing the lap time, speeds, impacts and the stepping cost (about
+40 µs per 1/60 s frame), and plotting the barriers, the racing line and the path coloured by speed when asked.
 
 `cargo run --release -p fr3-physics --example drive -- ../game [car-id] [--svg path.svg]` drives a car (default
 `FORD_GT`) through a standing start, a part-throttle circle and a stop on a tarmac plane, printing its trajectory, 0-60
@@ -308,7 +331,15 @@ rolling start with no aids and full-lock swerves; kicks into roll-overs and the 
 step lengths of 1 to 6 substeps, and after each of the 518,000 frames compares the whole car state, the four wheels and
 the internals the step carries over (106 values) with TypeScript's bit for bit. `examples/drive_parity.rs` runs the same
 comparison as a program, which CI also builds for `wasm32-wasip1` and runs under Node's WASI with
-`node scripts/run-wasi.mjs`, so the WebAssembly build is held to the same bits. They need oracles written by the
+`node scripts/run-wasi.mjs`, so the WebAssembly build is held to the same bits. Its track oracle test builds all 125
+installed tracks' `TrackSpatial` from the game files and compares each one's line heights, length, cell size and
+triangle and barrier counts, then 400 queries per track at points on the road, past its edges, above and below it, far
+off and at NaN and huge coordinates (the ground below and nearest each point, its progress with and without a hint, and
+three spheres' barrier contacts), then a lap of every track by one car (cycling through the race sweep's lineup) from
+where the engine puts a car with no position, steered at the racing line by a pure-pursuit driver that runs wide into
+the barriers for two seconds in every fifteen and presses reset when stuck: about 900,000 frames, each comparing the car
+state, its track progress and the summed lap progress (113 values) with TypeScript's bit for bit;
+`examples/track_parity.rs` runs it in WebAssembly too. They need oracles written by the
 TypeScript engine, the physics ones with Node 24, and skip themselves without them (outside CI):
 
 ```sh
@@ -329,6 +360,7 @@ npx --prefix engine tsx engine/scripts/rust-oracle-sound.ts > /tmp/rust-oracle-s
 npx --prefix engine tsx engine/scripts/rust-oracle-physics.ts > /tmp/rust-oracle-physics.jsonl  # Node 24 or later
 npx --prefix engine tsx engine/scripts/rust-oracle-vehicle-setup.ts > /tmp/rust-oracle-vehicle-setup.jsonl  # Node 24+
 npx --prefix engine tsx engine/scripts/rust-oracle-drive.ts > /tmp/rust-oracle-drive.jsonl  # Node 24 or later
+npx --prefix engine tsx engine/scripts/rust-oracle-track.ts --drives > /tmp/rust-oracle-track.jsonl  # Node 24 or later
 cd rust && FR3_TS_ORACLE=/tmp/rust-oracle.jsonl FR3_TS_DXT_ORACLE=/tmp/rust-oracle-dxt.jsonl \
   FR3_TS_XBX_ORACLE=/tmp/rust-oracle-xbx.jsonl FR3_TS_SCENE_ORACLE=/tmp/rust-oracle-scene.jsonl \
   FR3_TS_PCG_ORACLE=/tmp/rust-oracle-pcg.jsonl FR3_TS_SPC_ORACLE=/tmp/rust-oracle-spc.jsonl \
@@ -337,9 +369,11 @@ cd rust && FR3_TS_ORACLE=/tmp/rust-oracle.jsonl FR3_TS_DXT_ORACLE=/tmp/rust-orac
   FR3_TS_TRACKS_ORACLE=/tmp/rust-oracle-tracks.jsonl FR3_TS_RACE_ORACLE=/tmp/rust-oracle-race.jsonl \
   FR3_TS_SOUND_ORACLE=/tmp/rust-oracle-sound.jsonl FR3_TS_PHYSICS_ORACLE=/tmp/rust-oracle-physics.jsonl \
   FR3_TS_VEHICLE_SETUP_ORACLE=/tmp/rust-oracle-vehicle-setup.jsonl FR3_TS_DRIVE_ORACLE=/tmp/rust-oracle-drive.jsonl \
-  cargo test --workspace --release --locked -- --nocapture
+  FR3_TS_TRACK_ORACLE=/tmp/rust-oracle-track.jsonl cargo test --workspace --release --locked -- --nocapture
 cargo build --release --locked -p fr3-physics --example drive_parity --target wasm32-wasip1
 node scripts/run-wasi.mjs target/wasm32-wasip1/release/examples/drive_parity.wasm ../game /tmp/rust-oracle-drive.jsonl
+cargo build --release --locked -p fr3-physics --example track_parity --target wasm32-wasip1
+node scripts/run-wasi.mjs target/wasm32-wasip1/release/examples/track_parity.wasm ../game /tmp/rust-oracle-track.jsonl
 ```
 
 CI runs all of this in the `rust` job of `.github/workflows/tests.yml`.

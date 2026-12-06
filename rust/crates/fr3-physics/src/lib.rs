@@ -15,6 +15,7 @@ pub mod jsmath;
 pub mod setup;
 pub mod sim;
 pub mod track;
+pub mod track_spatial;
 pub mod vehicle;
 
 pub use js::{clamp, lerp};
