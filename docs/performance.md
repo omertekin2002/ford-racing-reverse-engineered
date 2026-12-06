@@ -933,3 +933,73 @@ race and pause frames, which also differ between two runs of the old build.
 All 324 engine tests and 52 Node tests pass, and the scene, PCG, SPC, fonts,
 text, UI, race and tracks oracles the Rust port checks against are
 byte-identical.
+
+## Where a race frame's time goes
+
+Profiled on 2026-12-06 in headless Chromium with SwiftShader, a 1280×720
+viewport, six cars racing, at normal speed and with the main thread slowed 4×
+(`Emulation.setCPUThrottlingRate`). **Timings are SwiftShader, not GPU
+numbers.**
+
+- **SwiftShader frames (57–86 ms) are fill work.** JavaScript takes 2–4 ms of
+  them. Skipping the opaque world pass drops TMONZA from 84 to 17 ms (the 60 Hz
+  cap) and DTOWN1F from 75 to 37 ms. Within that pass, the cost is per pixel,
+  not per triangle: 4× MSAA adds about 25 ms (`antialias: false`: 85 → 60 ms on
+  TMONZA, 79 → 53 on DTOWN1F), and the mesh fragment shader about 26 ms (a
+  texture-only shader: 85 → 58 ms). None of these can change without changing
+  pixels.
+- **Tried and dropped, because frame time did not move.** Culling the merged
+  static batches in 128-triangle chunks cut the submitted triangles by 13–22%
+  (TMONZA 123,341 → 106,958, ICEAF 78,383 → 60,997) with no change in frame
+  time. Front-to-back opaque order, a discard-free opaque shader, drawing the
+  sky after the world, and compile-time shader flags in place of the boolean
+  uniforms each moved frame time by less than the run-to-run noise (the flags by
+  at most 9%, measured with every flag forced off).
+- **On a real GPU the frame is main-thread JavaScript.** At 4× slowdown the
+  scene renderer took 4–6 ms a frame. Its largest part was `collect`: on
+  DTOWN1F, 3.3 of drawFrame's 6.7 ms, mostly walking every node of the
+  track each frame. Physics costs about 0.4 ms per 1/120 s substep for six cars
+  at 4×, so about 0.8 ms a frame at 60 Hz; SwiftShader's long frames run 10–13
+  substeps each, which is why `updateMs` looks large in these runs.
+
+## Caching the static track's draw list
+
+For a model drawn at its own static pose, such as the track, `collect` used to
+walk every node and transform every per-node batch centre on every frame,
+although the result depends only on the model. `staticPoseDraws` builds that
+list once per compiled geometry: the per-node batches that pass the same tests
+(the node is reached, not a shadow, not already in a merged static batch), each
+with its node's world transform and its world-space centre. Each frame
+then runs only the frustum test and records the draw. Cars, models with an
+instance transform, `nodeTransforms` or `hiddenNodes` keep the general walk.
+
+The renderer issues the same GL calls as before: the ENGAF golden of the
+scene's full GL call log is unchanged. Rendering every frame of a race twice in
+the same page, once with the old walk and once with the cache, and comparing
+`readPixels` gave 0 differing bytes in all 957 frames from intro to race on
+ENGAF, DTOWN1F, TMONZA and ICEAF. Dropping every seventh per-node draw in
+the same harness, as a check that it finds differences, changed 213 of 240
+frames.
+
+Both runs on 2026-12-06 on the same machine, as above. `renderMs` is the CPU
+time of `render()`; draw calls and triangles are identical before and after.
+
+| Track | `renderMs` p50 / p95, 1× | `renderMs` p50 / p95, 4× (two runs) |
+|---|---|---|
+| ENGAF | 0.8 / 1.2 → 0.6 / 0.8 | 3.4 / 5.8, 3.3 / 5.1 → 2.4 / 4.1, 2.6 / 4.4 |
+| DTOWN1F | 1.3 / 2.0 → 0.9 / 1.5 | 5.4 / 9.2, 5.5 / 11.1 → 4.1 / 8.2, 4.3 / 8.3 |
+| TMONZA | 0.9 / 1.4 → 0.6 / 1.0 | 4.5 / 7.1, 4.3 / 7.4 → 3.2 / 5.9, 3.0 / 5.5 |
+
+In a 4× CPU profile of DTOWN1F, `collect` fell from 3.3 to 1.3 ms a frame
+(0.7 ms of it the track, the rest the six cars) and drawFrame from 6.7 to
+4.6 ms.
+
+The same change decodes DXT1 and DXT3 blocks and swaps BGRA texels a 32-bit
+word at a time on little-endian platforms (all browsers in practice; others
+keep the per-byte loops). The output is byte-identical: all 1,222 PCG entries
+and 99,172 `textures.DXT` mip levels in `game/` decode to the same bytes as
+before, and a test checks random blocks of every size from 1×1 to 13×13 and
+unaligned payloads against the old decoder. The race's HUD and loading art
+decodes went from 35 to 25 ms at 4× slowdown on TMONZA. The two 2048×2048
+title and loading backgrounds decode in about the same time as before (91 → 84 ms
+together at 4×): the work there is mostly allocating and copying 16 MB each.

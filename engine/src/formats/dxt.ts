@@ -228,6 +228,13 @@ function writeRgb565(palette: Uint8Array, offset: number, packed: number): void 
   palette[offset + 3] = 255;
 }
 
+/** Whether this platform stores multi-byte words little-endian, so RGBA bytes can be written as one 32-bit word. */
+export const LITTLE_ENDIAN = new Uint8Array(new Uint32Array([0x04030201]).buffer)[0] === 0x01;
+
+/**
+ * Decode DXT1 or DXT3 blocks to RGBA. Each block's four colours are built as in fr3's 8-bit palette (565 expanded,
+ * thirds truncated into bytes) and written as whole RGBA words, four texels per row of a block.
+ */
 function decodeBlocks(data: Uint8Array, width: number, height: number, explicitAlpha: boolean): Uint8Array {
   const outputSize = width * height * 4;
   if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0
@@ -238,9 +245,61 @@ function decodeBlocks(data: Uint8Array, width: number, height: number, explicitA
   const rows = Math.ceil(height / 4);
   const blockBytes = explicitAlpha ? 16 : 8;
   if (data.length !== columns * rows * blockBytes) throw new Error("Invalid DXT payload size");
-
-  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   const pixels = new Uint8Array(outputSize);
+  if (!LITTLE_ENDIAN) return decodeBlocksBytewise(data, width, height, explicitAlpha, pixels);
+
+  const words = new Uint32Array(pixels.buffer);
+  const palette = new Uint8Array(16);
+  const colours = new Uint32Array(4);
+  let offset = 0;
+  for (let row = 0; row < rows; row++) {
+    const blockRows = Math.min(4, height - row * 4);
+    for (let column = 0; column < columns; column++) {
+      const colorOffset = offset + (explicitAlpha ? 8 : 0);
+      const color0 = data[colorOffset]! | data[colorOffset + 1]! << 8;
+      const color1 = data[colorOffset + 2]! | data[colorOffset + 3]! << 8;
+      const selectors = (data[colorOffset + 4]! | data[colorOffset + 5]! << 8 | data[colorOffset + 6]! << 16
+        | data[colorOffset + 7]! << 24) >>> 0;
+      const transparent = !explicitAlpha && color0 <= color1;
+      writeRgb565(palette, 0, color0);
+      writeRgb565(palette, 4, color1);
+      for (let channel = 0; channel < 3; channel++) {
+        const a = palette[channel]!;
+        const b = palette[4 + channel]!;
+        palette[8 + channel] = transparent ? (a + b) / 2 : (2 * a + b) / 3;
+        palette[12 + channel] = transparent ? 0 : (a + 2 * b) / 3;
+      }
+      palette[11] = 255;
+      palette[15] = transparent ? 0 : 255;
+      for (let i = 0; i < 4; i++) {
+        // DXT3 takes alpha from the block's nibbles below, so its colour words leave the alpha byte clear.
+        const alpha = explicitAlpha ? 0 : palette[i * 4 + 3]! << 24;
+        colours[i] = palette[i * 4]! | palette[i * 4 + 1]! << 8 | palette[i * 4 + 2]! << 16 | alpha;
+      }
+      const blockColumns = Math.min(4, width - column * 4);
+      for (let y = 0; y < blockRows; y++) {
+        let target = (row * 4 + y) * width + column * 4;
+        // Sixteen alpha nibbles, four per row: texel x of row y is nibble 4y + x, low nibble first.
+        const alphaRow = explicitAlpha ? data[offset + y * 2]! | data[offset + y * 2 + 1]! << 8 : 0;
+        for (let x = 0; x < blockColumns; x++, target++) {
+          const colour = colours[(selectors >>> ((y * 4 + x) * 2)) & 3]!;
+          words[target] = explicitAlpha ? colour | ((alphaRow >>> (x * 4)) & 15) * 17 << 24 : colour;
+        }
+      }
+      offset += blockBytes;
+    }
+  }
+  return pixels;
+}
+
+/** {@link decodeBlocks} one byte at a time, for big-endian platforms. */
+function decodeBlocksBytewise(
+  data: Uint8Array, width: number, height: number, explicitAlpha: boolean, pixels: Uint8Array,
+): Uint8Array {
+  const columns = Math.ceil(width / 4);
+  const rows = Math.ceil(height / 4);
+  const blockBytes = explicitAlpha ? 16 : 8;
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   const palette = new Uint8Array(16);
   let offset = 0;
   for (let row = 0; row < rows; row++) {
@@ -292,6 +351,16 @@ export function decodeDxt3(data: Uint8Array, width: number, height: number): Uin
 export function decodeA8R8G8B8(data: Uint8Array): Uint8Array {
   if (data.length % 4 !== 0) throw new Error("Invalid A8R8G8B8 payload size");
   const pixels = new Uint8Array(data.length);
+  if (LITTLE_ENDIAN) {
+    // Copied first: a payload inside a file buffer need not be 4-byte aligned, the fresh copy is.
+    pixels.set(data);
+    const words = new Uint32Array(pixels.buffer);
+    for (let i = 0; i < words.length; i++) {
+      const word = words[i]!;
+      words[i] = word & 0xff00ff00 | (word >>> 16) & 0xff | (word & 0xff) << 16;
+    }
+    return pixels;
+  }
   for (let offset = 0; offset < data.length; offset += 4) {
     pixels[offset] = data[offset + 2]!;
     pixels[offset + 1] = data[offset + 1]!;
@@ -319,6 +388,13 @@ export function decodeR8G8B8(data: Uint8Array): Uint8Array {
 export function decodeR8G8B8T8(data: Uint8Array): Uint8Array {
   if (data.length % 4 !== 0) throw new Error("Invalid R8G8B8T8 payload size");
   const pixels = new Uint8Array(data.length);
+  if (LITTLE_ENDIAN) {
+    pixels.set(data);
+    const words = new Uint32Array(pixels.buffer);
+    // 255 - alpha is alpha ^ 255 for a byte.
+    for (let i = 0; i < words.length; i++) words[i] = words[i]! ^ 0xff000000;
+    return pixels;
+  }
   for (let offset = 0; offset < data.length; offset += 4) {
     pixels[offset] = data[offset]!;
     pixels[offset + 1] = data[offset + 1]!;

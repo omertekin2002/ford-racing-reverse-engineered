@@ -1,4 +1,4 @@
-import { decodeDxt3 } from "./dxt";
+import { decodeDxt3, LITTLE_ENDIAN } from "./dxt";
 
 export type PcgEncoding = "dxt3" | "raw-bgr-inva";
 
@@ -204,6 +204,17 @@ export function decodePcgEntryRgba(entry: PcgEntry): Uint8Array {
   }
   const src = entry.payload;
   const out = new Uint8Array(src.length);
+  if (LITTLE_ENDIAN && src.length % 4 === 0) {
+    // BGRA with inverted alpha to RGBA, a word at a time. Copied first: the payload sits inside the file's buffer and
+    // need not be 4-byte aligned; the fresh copy is.
+    out.set(src);
+    const words = new Uint32Array(out.buffer);
+    for (let i = 0; i < words.length; i++) {
+      const word = words[i]!;
+      words[i] = (word & 0x0000ff00 | (word >>> 16) & 0xff | (word & 0xff) << 16 | ~word & 0xff000000) >>> 0;
+    }
+    return out;
+  }
   for (let i = 0; i < src.length; i += 4) {
     out[i] = src[i + 2]!;
     out[i + 1] = src[i + 1]!;

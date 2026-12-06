@@ -682,6 +682,45 @@ export class CompiledModel {
   }
 }
 
+/**
+ * The per-node batches a model draws at its own static pose (no instance transform, node overrides or hidden nodes,
+ * not a car), in batch order: each with its node's world transform and its world-space centre. `collect` walked every
+ * node and transformed every batch centre on every frame to arrive at this same list; it depends only on the model.
+ */
+interface StaticPoseDraws {
+  readonly batches: GeometryBatch[];
+  readonly transforms: Mat4[];
+  readonly centers: Vec3[];
+}
+const staticPoseDrawCache = new WeakMap<CompiledGeometry, StaticPoseDraws>();
+
+/** {@link StaticPoseDraws} of `geometry`, built on first use. */
+function staticPoseDraws(geometry: CompiledGeometry): StaticPoseDraws {
+  let cached = staticPoseDrawCache.get(geometry);
+  if (cached) return cached;
+  const { nodes, batches } = geometry;
+  // As collect's node walk with no car, no overrides and no hidden nodes: a node is drawn at its world transform when
+  // its parent was reached earlier in the walk (every parent precedes its children, so that is every node).
+  const transforms: (Mat4 | undefined)[] = [];
+  for (const node of nodes) {
+    transforms[node.id] = undefined;
+    const parent = node.parent === null ? BASE_TRANSFORM : transforms[node.parent];
+    if (parent) transforms[node.id] = node.worldTransform;
+  }
+  const merged = geometry.static !== undefined;
+  cached = { batches: [], transforms: [], centers: [] };
+  for (const batch of batches) {
+    const transform = transforms[batch.nodeId];
+    const { pass } = batch.material;
+    if (!transform || pass === "shadow" || merged && (pass === "opaque" || pass === "cutout")) continue;
+    cached.batches.push(batch);
+    cached.transforms.push(transform);
+    cached.centers.push(transformPoint(transform, batch.center, [0, 0, 0]));
+  }
+  staticPoseDrawCache.set(geometry, cached);
+  return cached;
+}
+
 export interface ModelInstance {
   model: CompiledModel;
   transform?: Mat4;
@@ -1141,8 +1180,10 @@ export class SceneRenderer {
     const hasWheelAlternative = subObjects.has("WHEEL_STATIC") && subObjects.has("WHEEL_MOVING");
     const rootMatrix = instance.transform ?? BASE_TRANSFORM;
     const useStaticPoses = !car && rootMatrix === BASE_TRANSFORM && !instance.nodeTransforms;
-    // The merged static batches draw every visible node's opaque and cutout triangles at its static pose.
-    const merged = useStaticPoses && !instance.hiddenNodes ? model.geometry.static : undefined;
+    if (useStaticPoses && !instance.hiddenNodes) {
+      this.collectStaticPose(model, view, planes);
+      return;
+    }
     for (let n = 0; n < nodes.length; n++) {
       const node = nodes[n]!;
       transforms[node.id] = undefined;
@@ -1176,6 +1217,25 @@ export class SceneRenderer {
       steered[node.id] = parentSteered;
     }
     const center = frame.center;
+    for (let b = 0; b < batches.length; b++) {
+      const batch = batches[b]!;
+      const transform = transforms[batch.nodeId];
+      const { pass } = batch.material;
+      if (!transform || pass === "shadow" && !car) continue;
+      transformPoint(transform, batch.center, center);
+      if (batch.material.pass !== "shadow" && outsideFrustum(planes, transform, center, batch.halfExtent)) continue;
+      frame.depthArg[0] = view[2]! * center[0] + view[6]! * center[1] + view[10]! * center[2] + view[14]!;
+      frame.draw(model, batch, transform, car, emissions[batch.nodeId] ?? BLACK);
+    }
+  }
+
+  /**
+   * {@link collect} for a model at its own static pose: the merged batches, then the per-node ones its cached
+   * {@link StaticPoseDraws} lists, recorded exactly as the general walk records them.
+   */
+  private collectStaticPose(model: CompiledModel, view: Mat4, planes: readonly Rgba[]): void {
+    const frame = this.frame;
+    const merged = model.geometry.static;
     if (merged) {
       const mergedBatches = merged.batches;
       for (let b = 0; b < mergedBatches.length; b++) {
@@ -1185,15 +1245,12 @@ export class SceneRenderer {
         frame.draw(model, batch, BASE_TRANSFORM, undefined, BLACK);
       }
     }
+    const { batches, transforms, centers } = staticPoseDraws(model.geometry);
     for (let b = 0; b < batches.length; b++) {
-      const batch = batches[b]!;
-      const transform = transforms[batch.nodeId];
-      const { pass } = batch.material;
-      if (!transform || pass === "shadow" && !car || merged && (pass === "opaque" || pass === "cutout")) continue;
-      transformPoint(transform, batch.center, center);
-      if (batch.material.pass !== "shadow" && outsideFrustum(planes, transform, center, batch.halfExtent)) continue;
+      const batch = batches[b]!, transform = transforms[b]!, center = centers[b]!;
+      if (outsideFrustum(planes, transform, center, batch.halfExtent)) continue;
       frame.depthArg[0] = view[2]! * center[0] + view[6]! * center[1] + view[10]! * center[2] + view[14]!;
-      frame.draw(model, batch, transform, car, emissions[batch.nodeId] ?? BLACK);
+      frame.draw(model, batch, transform, undefined, BLACK);
     }
   }
 
