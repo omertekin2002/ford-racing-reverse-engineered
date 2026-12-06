@@ -37,11 +37,14 @@
  * Fr3SetupRecord's named fields are byte-checked: the setup loader 0x00524130
  * reads the name into +0x00 and stores each *_first, *_second,
  * relaxation_length and brake_distribution float when it parses its tag
- * (SETUP_FIELD_STORES). The gearing_array_*, mass_*, aerofoil_angles_* and
- * suspension_natural_length_* fields are where the GEARING_ARRAY, MASS,
- * AEROFOIL_ANGLES and SUSPENSION_NATURAL_LENGTH handlers write; which value
- * each holds is not mapped (SETUP_DISPATCH_ONLY). GEARING_ARRAY's indexed
- * store writes slots of gearing_array_slots_1c that its rows select. The copy
+ * (SETUP_FIELD_STORES). GEARING_ARRAY stores its row count's low byte in
+ * gearing_array_count_low_byte and each row's number in the slot its first
+ * value i selects, +0x1c + 4 * (i + 1): gearing_array_slot_index_m1 for -1,
+ * gearing_array_slot_index_0 for 0, and so on up to 8. SUSPENSION_NATURAL_LENGTH
+ * stores its first and second values and the float32 of 1 / each
+ * (SETUP_MAPPED_HANDLERS). The mass_* and aerofoil_angles_* fields are where
+ * the MASS and AEROFOIL_ANGLES handlers write; which value each holds is not
+ * mapped (SETUP_DISPATCH_ONLY). The copy
  * 0x00524700 that INHERIT_TYPE calls copies +0x14 and +0x18..+0x12f,
  * including each copied_only_* dword, which no tag writes (SETUP_COPY and
  * SETUP_COPIED_ONLY in scripts/text_database.py). padding_15 is written by
@@ -180,10 +183,19 @@ typedef struct {
 
 typedef struct {
     char name[20];
-    uint8_t gearing_array_14;
+    uint8_t gearing_array_count_low_byte;
     uint8_t padding_15[3];
     float relaxation_length;
-    uint32_t gearing_array_slots_1c[10];
+    float gearing_array_slot_index_m1;
+    float gearing_array_slot_index_0;
+    float gearing_array_slot_index_1;
+    float gearing_array_slot_index_2;
+    float gearing_array_slot_index_3;
+    float gearing_array_slot_index_4;
+    float gearing_array_slot_index_5;
+    float gearing_array_slot_index_6;
+    float gearing_array_slot_index_7;
+    float gearing_array_slot_index_8;
     uint32_t copied_only_44;
     float brake_pad_friction_first;
     float brake_pad_friction_second;
@@ -207,11 +219,11 @@ typedef struct {
     float suspension_damping_first;
     float suspension_damping_second;
     uint32_t copied_only_9c;
-    float suspension_natural_length_a0;
-    float suspension_natural_length_a4;
+    float suspension_natural_length_first;
+    float suspension_natural_length_second;
     uint32_t copied_only_a8;
-    float suspension_natural_length_ac;
-    float suspension_natural_length_b0;
+    float suspension_natural_length_reciprocal_first;
+    float suspension_natural_length_reciprocal_second;
     uint32_t copied_only_b4;
     float suspension_min_extension_first;
     float suspension_min_extension_second;
@@ -404,9 +416,18 @@ _Static_assert(offsetof(Fr3BodyAerofoil, position4_cleared) == 0x74, "AEROFOIL s
 _Static_assert(offsetof(Fr3BodyAerofoil, next_address) == 0x78, "Previous head of the record's AEROFOIL list");
 _Static_assert(sizeof(Fr3SetupRecord) == 0x130, "Setup record size");
 _Static_assert(offsetof(Fr3SetupRecord, name) == 0x00, "CAR_TYPE name");
-_Static_assert(offsetof(Fr3SetupRecord, gearing_array_14) == 0x14, "GEARING_ARRAY handler write, value not mapped");
+_Static_assert(offsetof(Fr3SetupRecord, gearing_array_count_low_byte) == 0x14, "GEARING_ARRAY row count, low byte");
 _Static_assert(offsetof(Fr3SetupRecord, relaxation_length) == 0x18, "RELAXATION_LENGTH");
-_Static_assert(offsetof(Fr3SetupRecord, gearing_array_slots_1c) == 0x1c, "GEARING_ARRAY handler write, value not mapped");
+_Static_assert(offsetof(Fr3SetupRecord, gearing_array_slot_index_m1) == 0x1c, "GEARING_ARRAY slot for row index -1");
+_Static_assert(offsetof(Fr3SetupRecord, gearing_array_slot_index_0) == 0x20, "GEARING_ARRAY slot for row index 0");
+_Static_assert(offsetof(Fr3SetupRecord, gearing_array_slot_index_1) == 0x24, "GEARING_ARRAY slot for row index 1");
+_Static_assert(offsetof(Fr3SetupRecord, gearing_array_slot_index_2) == 0x28, "GEARING_ARRAY slot for row index 2");
+_Static_assert(offsetof(Fr3SetupRecord, gearing_array_slot_index_3) == 0x2c, "GEARING_ARRAY slot for row index 3");
+_Static_assert(offsetof(Fr3SetupRecord, gearing_array_slot_index_4) == 0x30, "GEARING_ARRAY slot for row index 4");
+_Static_assert(offsetof(Fr3SetupRecord, gearing_array_slot_index_5) == 0x34, "GEARING_ARRAY slot for row index 5");
+_Static_assert(offsetof(Fr3SetupRecord, gearing_array_slot_index_6) == 0x38, "GEARING_ARRAY slot for row index 6");
+_Static_assert(offsetof(Fr3SetupRecord, gearing_array_slot_index_7) == 0x3c, "GEARING_ARRAY slot for row index 7");
+_Static_assert(offsetof(Fr3SetupRecord, gearing_array_slot_index_8) == 0x40, "GEARING_ARRAY slot for row index 8");
 _Static_assert(offsetof(Fr3SetupRecord, copied_only_44) == 0x44, "Copied, written by no tag");
 _Static_assert(offsetof(Fr3SetupRecord, brake_pad_friction_first) == 0x48, "BRAKE_PAD_FRICTION first value");
 _Static_assert(offsetof(Fr3SetupRecord, brake_pad_friction_second) == 0x4c, "BRAKE_PAD_FRICTION second value");
@@ -430,11 +451,11 @@ _Static_assert(offsetof(Fr3SetupRecord, copied_only_90) == 0x90, "Copied, writte
 _Static_assert(offsetof(Fr3SetupRecord, suspension_damping_first) == 0x94, "SUSPENSION_DAMPING first value");
 _Static_assert(offsetof(Fr3SetupRecord, suspension_damping_second) == 0x98, "SUSPENSION_DAMPING second value");
 _Static_assert(offsetof(Fr3SetupRecord, copied_only_9c) == 0x9c, "Copied, written by no tag");
-_Static_assert(offsetof(Fr3SetupRecord, suspension_natural_length_a0) == 0xa0, "SUSPENSION_NATURAL_LENGTH handler write, value not mapped");
-_Static_assert(offsetof(Fr3SetupRecord, suspension_natural_length_a4) == 0xa4, "SUSPENSION_NATURAL_LENGTH handler write, value not mapped");
+_Static_assert(offsetof(Fr3SetupRecord, suspension_natural_length_first) == 0xa0, "SUSPENSION_NATURAL_LENGTH first value");
+_Static_assert(offsetof(Fr3SetupRecord, suspension_natural_length_second) == 0xa4, "SUSPENSION_NATURAL_LENGTH second value");
 _Static_assert(offsetof(Fr3SetupRecord, copied_only_a8) == 0xa8, "Copied, written by no tag");
-_Static_assert(offsetof(Fr3SetupRecord, suspension_natural_length_ac) == 0xac, "SUSPENSION_NATURAL_LENGTH handler write, value not mapped");
-_Static_assert(offsetof(Fr3SetupRecord, suspension_natural_length_b0) == 0xb0, "SUSPENSION_NATURAL_LENGTH handler write, value not mapped");
+_Static_assert(offsetof(Fr3SetupRecord, suspension_natural_length_reciprocal_first) == 0xac, "SUSPENSION_NATURAL_LENGTH float32 of 1 / first value");
+_Static_assert(offsetof(Fr3SetupRecord, suspension_natural_length_reciprocal_second) == 0xb0, "SUSPENSION_NATURAL_LENGTH float32 of 1 / second value");
 _Static_assert(offsetof(Fr3SetupRecord, copied_only_b4) == 0xb4, "Copied, written by no tag");
 _Static_assert(offsetof(Fr3SetupRecord, suspension_min_extension_first) == 0xb8, "SUSPENSION_MIN_EXTENSION first value");
 _Static_assert(offsetof(Fr3SetupRecord, suspension_min_extension_second) == 0xbc, "SUSPENSION_MIN_EXTENSION second value");

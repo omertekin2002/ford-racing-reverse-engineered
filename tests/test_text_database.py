@@ -50,11 +50,14 @@ from text_database import (BODY_COPY, BODY_DEMO_TAGS, BODY_DISPATCH, BODY_FIELD_
                            body_evidence_problems, body_layout_problems, body_operand, body_value_count,
                            check_effective_body_fields, effective_body_fields, load_body_helper_lines,
                            load_body_loader_lines, parse_bodies, unmapped_body_tags)
-from text_database import (SETUP_COPY, SETUP_DEMO_INHERITS, SETUP_DEMO_TAGS, SETUP_DISPATCH, SETUP_DISPATCH_ONLY,
-                           SETUP_FIELD_STORES, SETUP_RECORD, SETUP_UNRESOLVED, effective_setup_fields,
-                           load_setup_copy_lines, load_setup_loader_lines, parse_setups, setup_copy_problems,
-                           setup_dispatch_problems, setup_evidence_problems, setup_layout_problems,
-                           setup_value_counts, unmapped_setup_tags)
+from text_database import (SETUP_COPY, SETUP_DEMO_INHERITS, SETUP_DEMO_TAGS, SETUP_DISPATCH,
+                           SETUP_DISPATCH_ONLY, SETUP_FIELD_STORES, SETUP_GEARING_SLOTS, SETUP_MAPPED_HANDLERS,
+                           SETUP_RECORD, SETUP_UNRESOLVED, X87SetupNames, check_effective_setup_handlers,
+                           decode_setup_x87, effective_setup_fields, load_setup_copy_lines, load_setup_loader_lines,
+                           parse_setups, run_setup_x87, setup_copy_problems, setup_dispatch_problems,
+                           setup_evidence_problems, setup_gearing_writes, setup_handler_fields_by_recursion,
+                           setup_handler_values, setup_layout_problems, setup_suspension_writes, setup_value_counts,
+                           unmapped_setup_tags)
 from text_database import (BYTE_CHECKED, CAR_LOOKUPS, CAR_RECORD, CAR_REFERENCE_STORES, CAR_REFERENCE_TARGETS,
                            DECLARED, LOOKUP_SHAPE, BODY_LOOKUP_SHAPE, car_evidence_problems, car_reference_bases,
                            car_reference_targets, conditional_jump, lookup_compared_offset, parse_cars,
@@ -79,7 +82,7 @@ TAGS = {"CAPACITY", "LOCATION_TYPE", "INHERIT_TYPE", "TORQUE_ARRAY", "MAX_RPM", 
         *TYRE_SCALAR_STORES, "SOUND_INFO", "START_RPM", *TYRE_TABLES,
         "CAR_TYPE", *CAR_REFERENCE_STORES, "CAR_PERFORMANCE", "VALID_LIVERY", "CAR_MODEL_YEAR", "CAR_BODY_TYPE",
         *BRAKE_TAGS, "BRAKE_PAD_FRICTION", *BODY_FIELD_STORES, BODY_AEROFOIL_ELEMENT["tag"],
-        *BODY_LIST_ELEMENTS, "POSITION", *SETUP_FIELD_STORES, *SETUP_DISPATCH_ONLY}
+        *BODY_LIST_ELEMENTS, "POSITION", *SETUP_FIELD_STORES, *SETUP_MAPPED_HANDLERS, *SETUP_DISPATCH_ONLY}
 VALID = """//////////////////////
 // Banner comment
 //////////////////////
@@ -1903,27 +1906,35 @@ def car_file(count=55):
     return "\r\n".join(lines + [":END"]) + "\r\n"
 
 
-def setup_tag_line(tag, value="0.5"):
-    """One setup tag line with as many comma-separated values as its handler reads; MASS's first is BALLAST."""
-    words, count = setup_value_counts(SETUP_FIELD_STORES.get(tag) or SETUP_DISPATCH_ONLY[tag])
-    if "block" in SETUP_DISPATCH_ONLY.get(tag, {}):
-        return [f":{tag} 2", "\t-1, -5.00", "\t0, 2.70"]
+def setup_tag_line(tag, value="0.5", rows=2):
+    """One setup tag line with as many comma-separated values as its handler reads; MASS's first is BALLAST. A
+    GEARING_ARRAY has `rows` rows with indices -1, 0, ... as the demo's do."""
+    entry = SETUP_FIELD_STORES.get(tag) or SETUP_MAPPED_HANDLERS.get(tag) or SETUP_DISPATCH_ONLY[tag]
+    words, count = setup_value_counts(entry)
+    if "block" in entry:
+        return [f":{tag} {rows}", *(f"\t{index}, {2.5 + index:.2f}" for index in range(-1, rows - 1))]
     return [f":{tag} " + ", ".join(["BALLAST"] * words + [value] * count)]
+
+
+def setup_gearing_rows(i):
+    """How many GEARING_ARRAY rows root i of setup_file() declares: 6 for the first five, 8 for the next five and 7
+    for the rest, the demo's counts."""
+    return 6 if i < 5 else 8 if i < 10 else 7
 
 
 def setup_file(gearing=52, masses=52, stray_line=1592, early=None):
     """Mirror the demo's setup database: 52 roots that declare every dispatched tag (the first `gearing` a
-    GEARING_ARRAY, the first `masses` a MASS line), the last F100_1965, whose `/ F150 1998` line sits on stray_line,
-    then the demo's three inheriting setups: MACH1_SIXTY and THUNDERBIRD_MOVIE declare MASS after INHERIT_TYPE and
-    MUSTANG_68B SUSPENSION_MIN_EXTENSION, or, when `early`, before it."""
+    GEARING_ARRAY, with the demo's row counts and indices, the first `masses` a MASS line), the last F100_1965, whose
+    `/ F150 1998` line sits on stray_line, then the demo's three inheriting setups: MACH1_SIXTY and THUNDERBIRD_MOVIE
+    declare MASS after INHERIT_TYPE and MUSTANG_68B SUSPENSION_MIN_EXTENSION, or, when `early`, before it."""
     roots = [f"SETUP{i}" for i in range(48)] + ["MACH1_AGENT", "MUSTANG_68", "THUNDERBIRD_2002", "F100_1965"]
     lines = []
     for i, name in enumerate(roots):
         lines.append(f":CAR_TYPE {name}")
-        for tag in sorted(SETUP_FIELD_STORES.keys() | SETUP_DISPATCH_ONLY.keys()):
+        for tag in sorted(SETUP_FIELD_STORES.keys() | SETUP_MAPPED_HANDLERS.keys() | SETUP_DISPATCH_ONLY.keys()):
             if (tag == "GEARING_ARRAY" and i >= gearing) or (tag == "MASS" and i >= masses):
                 continue
-            lines += setup_tag_line(tag)
+            lines += setup_tag_line(tag, rows=setup_gearing_rows(i))
     lines += ["//"] * (stray_line - 1 - len(lines)) + ["/ F150 1998"]
     for child, parent in SETUP_DEMO_INHERITS.items():
         declared = setup_tag_line("SUSPENSION_MIN_EXTENSION", "-0.7") if child == "MUSTANG_68B" else \
@@ -5303,7 +5314,7 @@ class ParseSetupTests(unittest.TestCase):
         self.assertEqual(len(records), 55)
         self.assertEqual(unmapped_setup_tags(records), {})
         stores = drifted(SETUP_FIELD_STORES, ("RELAXATION_LENGTH",), None)
-        self.assertEqual(unmapped_setup_tags(records, stores), {"RELAXATION_LENGTH": ("SETUP0", 12)})
+        self.assertEqual(unmapped_setup_tags(records, stores), {"RELAXATION_LENGTH": ("SETUP0", 16)})
 
 
 class EffectiveSetupFieldsTests(unittest.TestCase):
@@ -5320,8 +5331,188 @@ class EffectiveSetupFieldsTests(unittest.TestCase):
         self.assertEqual(set(entry["fields"]), set(SETUP_FIELD_STORES))
         self.assertNotIn("GEARING_ARRAY", entry["fields"])
         self.assertNotIn("MASS", entry["fields"])
-        self.assertEqual(entry["unresolved"], [{"tag": "GEARING_ARRAY", "line": 14, "status": SETUP_UNRESOLVED}])
+        self.assertEqual(entry["unresolved"], [])
         self.assertNotIn("unmapped", entry)
+        gearing = {item["offset"]: item for item in entry["handler_fields"]["GEARING_ARRAY"]}
+        self.assertEqual((gearing["0x14"]["status"], gearing["0x14"]["value"], gearing["0x14"]["source_line"]),
+                         ("declared", 0, 14))
+        self.assertEqual((gearing["0x1c"]["status"], gearing["0x1c"]["source"], gearing["0x1c"]["source_line"],
+                          gearing["0x1c"]["bits"]), ("inherited", "BASE", 6, "0xc0a00000"))
+        self.assertEqual((gearing["0x20"]["status"], gearing["0x20"]["bits"], gearing["0x20"]["path"]),
+                         ("inherited", "0x402ccccd", ["CHILD", "BASE"]))
+        self.assertEqual([gearing[f"0x{0x24 + 4 * n:x}"]["status"] for n in range(8)], [ZERO_FILLED] * 8)
+        self.assertEqual({item["status"] for item in entry["handler_fields"]["SUSPENSION_NATURAL_LENGTH"]},
+                         {ZERO_FILLED})
+        self.assertEqual([item["field"] for item in entry["handler_fields"]["GEARING_ARRAY"]],
+                         ["gearing_array_count_low_byte", *SETUP_GEARING_SLOTS["fields"]])
+
+    def test_mass_and_aerofoil_angles_stay_unresolved(self):
+        records = parse_setup_text(SETUP_VALID.replace(":GEARING_ARRAY 0\n", ":MASS BALLAST, 1, 2, 3, 4\n"
+                                                                             ":AEROFOIL_ANGLES 0.1, 0.2\n"))
+        entry = effective_setup_fields(records)["CHILD"]
+        self.assertEqual([(item["tag"], item["status"]) for item in entry["unresolved"]],
+                         [("MASS", SETUP_UNRESOLVED), ("AEROFOIL_ANGLES", SETUP_UNRESOLVED)])
+        self.assertEqual(set(entry["handler_fields"]), {"GEARING_ARRAY", "SUSPENSION_NATURAL_LENGTH"})
+
+    def test_a_handler_declaration_after_inherit_type_keeps_the_parents_other_slots(self):
+        text = SETUP_VALID.replace(":GEARING_ARRAY 0\n", ":GEARING_ARRAY 1\n\t3, 9.5\n:SUSPENSION_NATURAL_LENGTH 0.5, 4\n")
+        text = text.replace(":MASS BALLAST", ":SUSPENSION_NATURAL_LENGTH 0.8, 3\n:MASS BALLAST")
+        records = parse_setup_text(text)
+        fields = effective_setup_fields(records)
+        entry = fields["CHILD"]
+        gearing = {item["offset"]: item for item in entry["handler_fields"]["GEARING_ARRAY"]}
+        self.assertEqual((gearing["0x14"]["status"], gearing["0x14"]["value"]), ("declared", 1))
+        self.assertEqual([gearing[offset]["status"] for offset in ("0x1c", "0x20", "0x2c", "0x30")],
+                         ["inherited", "inherited", "declared", ZERO_FILLED])
+        self.assertEqual(gearing["0x2c"]["bits"], "0x41180000")
+        suspension = [(item["status"], item["bits"]) for item in entry["handler_fields"]["SUSPENSION_NATURAL_LENGTH"]]
+        self.assertEqual(suspension, [("declared", "0x3f000000"), ("declared", "0x40800000"),
+                                      ("declared", "0x40000000"), ("declared", "0x3e800000")])
+        check_effective_setup_handlers(records, fields)
+        self.assertEqual({name: entry["handler_fields"] for name, entry in fields.items()},
+                         setup_handler_fields_by_recursion(records))
+
+    def test_a_handler_declaration_before_inherit_type_is_overwritten(self):
+        text = SETUP_VALID.replace(":CAR_TYPE CHILD\n:INHERIT_TYPE BASE\n",
+                                   ":CAR_TYPE CHILD\n:SUSPENSION_NATURAL_LENGTH 0.5, 4\n:INHERIT_TYPE BASE\n")
+        records = parse_setup_text(text)
+        fields = effective_setup_fields(records)
+        entry = fields["CHILD"]
+        self.assertEqual(entry["overwritten"], [{"tag": "SUSPENSION_NATURAL_LENGTH", "line": 12, "values": [0.5, 4.0]}])
+        self.assertEqual({item["status"] for item in entry["handler_fields"]["SUSPENSION_NATURAL_LENGTH"]},
+                         {ZERO_FILLED})
+        check_effective_setup_handlers(records, fields)
+
+    def test_the_recursion_check_refuses_a_different_replay(self):
+        records = parse_setup_text(SETUP_VALID)
+        fields = effective_setup_fields(records)
+        fields["CHILD"]["handler_fields"]["GEARING_ARRAY"][1]["status"] = "declared"
+        with self.assertRaisesRegex(ValueError, "Setup handler fields disagree with the parent-first derivation: CHILD"):
+            check_effective_setup_handlers(records, fields)
+
+
+def gearing_field(count, indices, line=10):
+    """A GEARING_ARRAY field as parse_setups() keeps it, with `count` and one row per index (number 1.5 + index)."""
+    return {"line": line, "values": [count], "written": [str(count)],
+            "rows": [{"line": line + 1 + n, "values": [index, 1.5 + index], "written": [f"{index},", f"{1.5 + index}"]}
+                     for n, index in enumerate(indices)]}
+
+
+class SetupGearingTests(unittest.TestCase):
+    def test_each_row_writes_the_slot_its_index_plus_one_selects(self):
+        writes = setup_gearing_writes(gearing_field(3, [-1, 0, 8]))
+        self.assertEqual(writes["count_low_byte"], {"offset": "0x14", "value": 3, "fits": True})
+        self.assertEqual([(row["index"], row["slot"], row["offset"], row["in_slots"]) for row in writes["rows"]],
+                         [(-1, 0, "0x1c", True), (0, 1, "0x20", True), (8, 9, "0x40", True)])
+        self.assertEqual([row["bits"] for row in writes["rows"]], ["0x3f000000", "0x3fc00000", "0x41180000"])
+        self.assertEqual(writes["outside_slots"], [])
+
+    def test_a_row_outside_the_ten_copied_slots_is_reported(self):
+        writes = setup_gearing_writes(gearing_field(3, [9, -2, 0]))
+        self.assertEqual([(row["offset"], row["in_slots"]) for row in writes["rows"]],
+                         [("0x44", False), ("0x18", False), ("0x20", True)])
+        self.assertEqual(writes["outside_slots"], [11, 12])
+        records = [{"type": "BASE", "line": 1, "fields": {"GEARING_ARRAY": gearing_field(3, [9, -2, 0], 2)},
+                    "untagged": []}]
+        values = setup_handler_values(records)["BASE"]["GEARING_ARRAY"]
+        self.assertEqual(values["written_slots"], ["0x20"])
+        self.assertEqual(len(values["zero_slots"]), 9)
+
+    def test_a_count_over_255_keeps_only_its_low_byte(self):
+        writes = setup_gearing_writes(gearing_field(300, [n % 9 for n in range(300)]))
+        self.assertEqual(writes["count_low_byte"], {"offset": "0x14", "value": 44, "fits": False})
+        self.assertEqual(len(writes["rows"]), 300)
+
+    def test_a_later_row_with_the_same_index_replaces_the_earlier_one(self):
+        writes = setup_gearing_writes(gearing_field(2, [4, 4]))
+        self.assertEqual(writes["rows"][0]["overwritten_by"], 12)
+        self.assertNotIn("overwritten_by", writes["rows"][1])
+        records = [{"type": "BASE", "line": 1, "fields": {"GEARING_ARRAY": gearing_field(2, [4, 4], 2)},
+                    "untagged": []}]
+        self.assertEqual(setup_handler_values(records)["BASE"]["GEARING_ARRAY"]["written_slots"], ["0x30"])
+
+    def test_rows_must_number_the_count(self):
+        with self.assertRaisesRegex(ValueError, "has 1 rows, its count says 2"):
+            setup_gearing_writes(gearing_field(2, [0]))
+
+    def test_slot_fields_are_named_for_their_row_index(self):
+        self.assertEqual(SETUP_GEARING_SLOTS["fields"][:3], ["gearing_array_slot_index_m1", "gearing_array_slot_index_0",
+                                                             "gearing_array_slot_index_1"])
+        self.assertEqual(len(SETUP_GEARING_SLOTS["fields"]), SETUP_GEARING_SLOTS["count"])
+
+
+SUSPENSION = SETUP_MAPPED_HANDLERS["SUSPENSION_NATURAL_LENGTH"]
+
+
+def suspension_field(first, second, line=7):
+    return {"line": line, "values": [float(first), float(second)], "written": [f"{first},", f"{second}"]}
+
+
+class SetupSuspensionTests(unittest.TestCase):
+    def test_de_f1_decodes_as_fdivrp_and_de_f9_as_fdivp(self):
+        self.assertEqual(decode_setup_x87("def1"), ("fdivrp", 1, "fdivrp st(1)"))
+        self.assertEqual(decode_setup_x87("def9"), ("fdivp", 1, "fdivp st(1)"))
+        self.assertEqual(decode_setup_x87("d9c9"), ("fxch", 1, "fxch st(1)"))
+        self.assertEqual(decode_setup_x87("d997a4000000"), ("fst", 0xa4, "fst dword ptr [edi + 0xa4]"))
+        self.assertEqual(decode_setup_x87("d99fb0000000"), ("fstp", 0xb0, "fstp dword ptr [edi + 0xb0]"))
+        self.assertIsNone(decode_setup_x87("dec9"))
+
+    def test_the_steps_store_the_mapped_expressions(self):
+        stores, problems = run_setup_x87(SUSPENSION["steps"], X87SetupNames(), ["first", "second"])
+        self.assertEqual(problems, [])
+        self.assertEqual({f"0x{offset:x}": value for offset, value in stores.items()}, SUSPENSION["values"])
+        self.assertEqual(SUSPENSION["values"], {"0xa0": "first", "0xa4": "second", "0xac": "f32(1 / first)",
+                                                "0xb0": "f32(1 / second)"})
+
+    def test_worked_example_by_hand(self):
+        # first = 0.8 reads as float32 0x3f4ccccd = 13421773 / 2**24 = 0.800000011920928955078125, so 1 / first =
+        # 1.2499999813735485...; the float32 neighbours of 1.25 are 2**-23 (1.19e-7) apart, so it rounds to 1.25,
+        # 0x3fa00000. second = 3.0 (0x40400000), and 1 / 3 rounds to 0x3eaaaaab (0.3333333432674408).
+        writes = setup_suspension_writes(suspension_field("0.8", "3"))
+        self.assertTrue(writes["established"])
+        self.assertEqual([read["bits"] for read in writes["reads"]], ["0x3f4ccccd", "0x40400000"])
+        self.assertEqual([(store["offset"], store["field"], store["bits"]) for store in writes["stores"]],
+                         [("0xa0", "suspension_natural_length_first", "0x3f4ccccd"),
+                          ("0xa4", "suspension_natural_length_second", "0x40400000"),
+                          ("0xac", "suspension_natural_length_reciprocal_first", "0x3fa00000"),
+                          ("0xb0", "suspension_natural_length_reciprocal_second", "0x3eaaaaab")])
+        self.assertEqual(writes["stores"][3]["value"], 0.3333333432674408)
+
+    def test_each_precision_control_gives_the_same_bits(self):
+        for precision in X87_PRECISIONS:
+            with self.subTest(precision=precision):
+                stores, problems = run_setup_x87(SUSPENSION["steps"], X87Arithmetic(precision),
+                                                 [0x3f4ccccd, 0x40400000])
+                self.assertEqual((problems, stores), ([], {0xa0: 0x3f4ccccd, 0xa4: 0x40400000, 0xac: 0x3fa00000,
+                                                           0xb0: 0x3eaaaaab}))
+
+    def test_the_operand_order_comes_from_the_bytes(self):
+        steps = [(va, "def9", "fdivp st(1)") if raw == "def1" else (va, raw, text)
+                 for va, raw, text in SUSPENSION["steps"]]
+        stores, problems = run_setup_x87(steps, X87SetupNames(), ["first", "second"])
+        self.assertEqual(problems, [])
+        self.assertEqual((stores[0xac], stores[0xb0]), ("f32(first / 1)", "f32(second / 1)"))
+        steps = [(va, "def9", text) if raw == "def1" else (va, raw, text) for va, raw, text in SUSPENSION["steps"]]
+        problems = run_setup_x87(steps, X87SetupNames(), ["first", "second"])[1]
+        self.assertEqual(problems, ["0x0052427a: def9 decodes to 'fdivp st(1)', not 'fdivrp st(1)'"])
+
+    def test_replay_problems_are_reported(self):
+        self.assertIn("calls the float reader more often", run_setup_x87(SUSPENSION["steps"], X87SetupNames(),
+                                                                         ["first"])[1][0])
+        steps = [step for step in SUSPENSION["steps"] if step[0] != "0x00524290"]
+        self.assertEqual(run_setup_x87(steps, X87SetupNames(), ["first", "second"])[1],
+                         ["the x87 stack holds 1 values at the end"])
+        steps = [step for step in SUSPENSION["steps"] if step[0] != "0x00524267"]
+        self.assertIn("reads record + 0xa0 before the handler writes it",
+                      run_setup_x87(steps, X87SetupNames(), ["first", "second"])[1][0])
+
+    def test_a_zero_value_leaves_its_reciprocal_unestablished(self):
+        writes = setup_suspension_writes(suspension_field("0", "2"))
+        self.assertFalse(writes["established"])
+        self.assertEqual(writes["raised"], ["zero divide"])
+        self.assertEqual([store["bits"] for store in writes["stores"]], [None] * 4)
+        self.assertEqual(writes["by_precision"]["24"], {"0xa0": "0x00000000", "0xa4": "0x40000000", "0xac": None,
+                                                        "0xb0": "0x3f000000"})
 
 
 def setup_loader_dispatch(lines, tag_id):
@@ -5346,12 +5537,12 @@ class SetupDispatchTests(unittest.TestCase):
         self.assertEqual((self.copy[0][0], self.copy[-1][0] < SETUP_COPY["span"][1]), (SETUP_COPY["span"][0], True))
 
     def test_every_dispatched_tag_reaches_a_handler_and_every_other_the_default(self):
-        handled = {*SETUP_FIELD_STORES, *SETUP_DISPATCH_ONLY, "INHERIT_TYPE", "CAR_TYPE"}
+        handled = {*SETUP_FIELD_STORES, *SETUP_MAPPED_HANDLERS, *SETUP_DISPATCH_ONLY, "INHERIT_TYPE", "CAR_TYPE"}
         for tag, tag_id in self.tags.items():
             with self.subTest(tag=tag):
                 reached = setup_loader_dispatch(self.lines, tag_id)[1]
                 self.assertEqual(reached is not None, tag in handled)
-        for tag, entry in {**SETUP_FIELD_STORES, **SETUP_DISPATCH_ONLY}.items():
+        for tag, entry in {**SETUP_FIELD_STORES, **SETUP_MAPPED_HANDLERS, **SETUP_DISPATCH_ONLY}.items():
             self.assertEqual(self.tags[tag], entry["id"], tag)
 
     def test_each_mapped_handler_writes_exactly_its_mapped_offsets(self):
@@ -5395,6 +5586,22 @@ class SetupDispatchTests(unittest.TestCase):
         lines = [(va, "mov edi, eax" if va == default else line) for va, line in self.lines]
         self.assertReports("the setup loader sets EDI at", setup_dispatch_problems(lines, self.tags))
 
+    def test_mapped_handler_disagreements_are_reported(self):
+        handlers = drifted(SETUP_MAPPED_HANDLERS, ("GEARING_ARRAY", "steps", 8), ("0x005243c4", "8d4802", "lea ecx, [eax + 2]"))
+        self.assertReports("GEARING_ARRAY: 0x005243c4 is 'lea ecx, [eax + 1]', not 'lea ecx, [eax + 2]'",
+                           setup_dispatch_problems(self.lines, self.tags, handlers=handlers))
+        steps = [step for step in SETUP_MAPPED_HANDLERS["GEARING_ARRAY"]["steps"] if step[0] != "0x005243c7"]
+        handlers = drifted(SETUP_MAPPED_HANDLERS, ("GEARING_ARRAY", "steps"), steps)
+        self.assertReports("GEARING_ARRAY: step 0x005243c9 is not the instruction after 0x005243c4",
+                           setup_dispatch_problems(self.lines, self.tags, handlers=handlers))
+        handlers = drifted(SETUP_MAPPED_HANDLERS, ("SUSPENSION_NATURAL_LENGTH", "values", "0xac"), "f32(first / 1)")
+        self.assertReports("SUSPENSION_NATURAL_LENGTH: its steps store",
+                           setup_dispatch_problems(self.lines, self.tags, handlers=handlers))
+        fxch = int("0x0052427c", 16)
+        lines = [(va, "fxch st(2)" if va == fxch else line) for va, line in self.lines]
+        self.assertReports("SUSPENSION_NATURAL_LENGTH: 0x0052427c is 'fxch st(2)', not 'fxch st(1)'",
+                           setup_dispatch_problems(lines, self.tags))
+
     def test_copy_disagreements_are_reported(self):
         first = int(SETUP_COPY["blocks"]["0x44"]["sites"]["size"], 16)
         lines = [(va, "mov ecx, 8" if va == first else line) for va, line in self.copy]
@@ -5429,12 +5636,38 @@ class SetupEvidenceTests(unittest.TestCase):
     def test_missing_structure_sites_are_reported(self):
         for va in (SETUP_RECORD["type"]["compare"], SETUP_RECORD["end"]["compare"], SETUP_DISPATCH["push_tag"],
                    SETUP_COPY["call"], SETUP_COPY["tail"]["call"], SETUP_DISPATCH_ONLY["MASS"]["compare"],
-                   *SETUP_DISPATCH_ONLY["GEARING_ARRAY"]["record_writes"]):
+                   *SETUP_MAPPED_HANDLERS["GEARING_ARRAY"]["record_writes"]):
             with self.subTest(va=va):
                 evidence = [site for site in self.evidence if site["va"] != int(va, 16)]
                 self.assertNotEqual(setup_evidence_problems(evidence, self.tags), [])
         data = [site for site in self.evidence if site["va"] != int(SETUP_DISPATCH["message"]["va"], 16)]
         self.assertReports("no byte-checked data", setup_evidence_problems(data, self.tags))
+
+    def test_every_mapped_handler_step_and_preserved_register_is_byte_checked(self):
+        sites = [va for entry in SETUP_MAPPED_HANDLERS.values() for va, _, _ in entry["steps"]]
+        gearing = SETUP_MAPPED_HANDLERS["GEARING_ARRAY"]
+        sites += [va for registers in gearing["preserved"].values() for register in registers.values()
+                  for va in (register["save"], *register["restore"])]
+        self.assertEqual(len(sites), 42)
+        for va in sites:
+            with self.subTest(va=va):
+                evidence = [site for site in self.evidence if site["va"] != int(va, 16)]
+                self.assertNotEqual(setup_evidence_problems(evidence, self.tags), [])
+
+    def test_mapped_handler_evidence_disagreements_are_reported(self):
+        handlers = drifted(SETUP_MAPPED_HANDLERS, ("SUSPENSION_NATURAL_LENGTH", "steps", 7),
+                           ("0x0052427a", "def9", "fdivp st(1)"))
+        self.assertReports("SUSPENSION_NATURAL_LENGTH step 0x0052427a: site 0x0052427a (def1) is not def9",
+                           setup_evidence_problems(self.evidence, self.tags, handlers=handlers))
+        handlers = drifted(SETUP_MAPPED_HANDLERS, ("GEARING_ARRAY", "slot", "bias"), 2)
+        self.assertReports("GEARING_ARRAY slot: site 0x005243c4 (8d4801) is not 8d4802",
+                           setup_evidence_problems(self.evidence, self.tags, handlers=handlers))
+        handlers = drifted(SETUP_MAPPED_HANDLERS, ("GEARING_ARRAY", "steps", 13), ("0x005243d3", None, "jmp next_tag"))
+        self.assertReports("GEARING_ARRAY step 0x005243d3: site 0x005243d3 (ebe2) is not jmp to 0x0052418e",
+                           setup_evidence_problems(self.evidence, self.tags, handlers=handlers))
+        handlers = drifted(SETUP_MAPPED_HANDLERS, ("GEARING_ARRAY", "preserved", "float", "ecx", "save"), "0x0042e685")
+        self.assertReports("The float reader saves ECX: site 0x0042e685 (52) is not 51",
+                           setup_evidence_problems(self.evidence, self.tags, handlers=handlers))
 
     def test_tag_id_drift_is_reported(self):
         problems = setup_evidence_problems(self.evidence, {**self.tags, "RELAXATION_LENGTH": 0xd7})
@@ -5478,11 +5711,14 @@ class VerifySetupTests(unittest.TestCase):
         summary = self.verify()
         self.assertEqual((summary["setup_records"], summary["setup_inheritances"], summary["setup_mapped_tags"],
                           summary["setup_gearing_arrays"]), (55, 3, 16, 52))
-        self.assertEqual(summary["setup_dispatch_only_tags"], ["AEROFOIL_ANGLES", "GEARING_ARRAY", "MASS",
-                                                               "SUSPENSION_NATURAL_LENGTH"])
+        self.assertEqual(summary["setup_dispatch_only_tags"], ["AEROFOIL_ANGLES", "MASS"])
+        self.assertEqual(summary["setup_mapped_handler_tags"], ["GEARING_ARRAY", "SUSPENSION_NATURAL_LENGTH"])
+        self.assertEqual((summary["setup_suspension_natural_lengths"], summary["setup_gearing_outside_slots"],
+                          summary["setup_gearing_counts_over_byte"]), (52, [], []))
         self.assertEqual(summary["setup_untagged_lines"], [{"record": "F100_1965", "line": 1592,
                                                             "tokens": ["/", "F150", "1998"]}])
-        self.assertEqual(SETUP_DEMO_TAGS, {*SETUP_FIELD_STORES, *SETUP_DISPATCH_ONLY, "INHERIT_TYPE"})
+        self.assertEqual(SETUP_DEMO_TAGS, {*SETUP_FIELD_STORES, *SETUP_MAPPED_HANDLERS, *SETUP_DISPATCH_ONLY,
+                                           "INHERIT_TYPE"})
 
     def test_reject_demo_mismatches(self):
         cases = [(setup_file().replace(":CAR_TYPE SETUP47\r\n", ":CAR_TYPE SETUP47\r\n:INHERIT_TYPE SETUP46\r\n", 1),
@@ -5494,7 +5730,13 @@ class VerifySetupTests(unittest.TestCase):
                                                    "[('MUSTANG_68B', 'SUSPENSION_MIN_EXTENSION')]"),
                  (setup_file().replace(":CAR_TYPE THUNDERBIRD_MOVIE", ":CAR_TYPE EXTRA\r\n:CAR_TYPE THUNDERBIRD_MOVIE"),
                   "Setup record count mismatch: 56"),
-                 (setup_file().replace("BALLAST", "NOSE", 1), "Setup MASS word counts mismatch")]
+                 (setup_file().replace("BALLAST", "NOSE", 1), "Setup MASS word counts mismatch"),
+                 (setup_file().replace("\t5, 7.50", "\t9, 7.50", 1), "Setup GEARING_ARRAY rows mismatch"),
+                 (setup_file().replace(":GEARING_ARRAY 6\r\n\t-1, 1.50", ":GEARING_ARRAY 7\r\n\t-1, 1.50\r\n\t-1, 1.50", 1)
+                  .replace("\r\n//\r\n", "\r\n", 1),
+                  "Setup GEARING_ARRAY rows mismatch: counts {6: 4, 7: 43, 8: 5}"),
+                 (setup_file().replace(":SUSPENSION_NATURAL_LENGTH 0.5, 0.5", ":SUSPENSION_NATURAL_LENGTH 0, 0.5", 1),
+                  "Setup SUSPENSION_NATURAL_LENGTH stores not established at every x87 precision: ['SETUP0']")]
         for text, message in cases:
             with self.subTest(message=message):
                 self.write("setups", text)
@@ -5525,7 +5767,7 @@ class VerifySetupTests(unittest.TestCase):
         self.assertEqual(counts, {"setups": 55})
         setups = json.loads((output / "setups.json").read_text())
         expected = read_database(self.game, text_database.DATABASES["setups"], TAGS)
-        self.assertEqual(list(setups), ["source", "sha256", "records", "effective_fields"])
+        self.assertEqual(list(setups), ["source", "sha256", "records", "handler_values", "effective_fields"])
         self.assertEqual((setups["source"], setups["sha256"]), ("DATA/ASCII/CARS/CARSETUP.DAT", expected["sha256"]))
         self.assertEqual(setups["records"], expected["records"])
         self.assertEqual(list(setups["effective_fields"]), list(SETUP_DEMO_INHERITS))
@@ -5534,6 +5776,16 @@ class VerifySetupTests(unittest.TestCase):
         self.assertEqual((fields["WHEEL_SPACING"]["status"], fields["WHEEL_SPACING"]["source"]),
                          ("inherited", "MUSTANG_68"))
         self.assertEqual(setups["effective_fields"]["MACH1_SIXTY"]["unresolved"][0]["tag"], "MASS")
+        self.assertEqual(len(setups["handler_values"]), 52)
+        self.assertEqual(setups["handler_values"], setup_handler_values(expected["records"]))
+        gearing = setups["handler_values"]["SETUP0"]["GEARING_ARRAY"]
+        self.assertEqual((gearing["count"], gearing["written_slots"][-1], gearing["zero_slots"]),
+                         (6, "0x30", ["0x34", "0x38", "0x3c", "0x40"]))
+        handlers = setups["effective_fields"]["MACH1_SIXTY"]["handler_fields"]
+        self.assertEqual({(item["status"], item["source"]) for item in handlers["SUSPENSION_NATURAL_LENGTH"]},
+                         {("inherited", "MACH1_AGENT")})
+        self.assertEqual([item["bits"] for item in handlers["SUSPENSION_NATURAL_LENGTH"]],
+                         ["0x3f000000", "0x3f000000", "0x40000000", "0x40000000"])
 
 
 @unittest.skipIf(capstone is None, "needs capstone and pefile from scripts/requirements.txt")

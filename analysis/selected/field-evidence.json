@@ -7991,9 +7991,19 @@
     "claim": "SUSPENSION_OUTER_TIE_SPACING is above 0x10b when this jg after cmp eax, 0x10b at 0x00524253 jumps to 0x005246b6: no compare in the tree has its ID 0x10c"
   },
   {
+    "va": 5390942,
+    "bytes": "89f0",
+    "claim": "SUSPENSION_NATURAL_LENGTH passes the reader in EAX (mov eax, esi) to the float reader for its first value"
+  },
+  {
     "va": 5390944,
     "bytes": "e81ba4f0ff",
     "claim": "SUSPENSION_NATURAL_LENGTH calls the float reader at 0x0042e680 for its first value"
+  },
+  {
+    "va": 5390949,
+    "bytes": "89f0",
+    "claim": "SUSPENSION_NATURAL_LENGTH passes the reader in EAX (mov eax, esi) to the float reader for its second value"
   },
   {
     "va": 5390951,
@@ -8008,32 +8018,57 @@
   {
     "va": 5390962,
     "bytes": "d987a0000000",
-    "claim": "SUSPENSION_NATURAL_LENGTH loads record (EDI) + 0xa0 back onto the x87 stack (fld) after its second read"
+    "claim": "SUSPENSION_NATURAL_LENGTH loads record (EDI) + 0xa0 back onto the x87 stack (fld) after its second read: ST0 first, ST1 second"
   },
   {
     "va": 5390968,
     "bytes": "d9e8",
-    "claim": "SUSPENSION_NATURAL_LENGTH pushes 1.0 (fld1)"
+    "claim": "SUSPENSION_NATURAL_LENGTH pushes 1.0 (fld1): ST0 1, ST1 first, ST2 second"
   },
   {
     "va": 5390970,
     "bytes": "def1",
-    "claim": "SUSPENSION_NATURAL_LENGTH divides (fdivrp st(1)); this slice does not map the arithmetic"
+    "claim": "SUSPENSION_NATURAL_LENGTH divides with DE F1, FDIVRP ST(1), ST(0) in the Intel SDM: ST(1) = ST(0) / ST(1), then pop, leaving ST0 1 / first, ST1 second"
+  },
+  {
+    "va": 5390972,
+    "bytes": "d9c9",
+    "claim": "SUSPENSION_NATURAL_LENGTH exchanges ST0 and ST1 (fxch st(1)): ST0 second, ST1 1 / first"
   },
   {
     "va": 5390974,
     "bytes": "d997a4000000",
-    "claim": "SUSPENSION_NATURAL_LENGTH stores ST0 without popping (fst) at record (EDI) + 0xa4, after x87 arithmetic this slice does not map"
+    "claim": "SUSPENSION_NATURAL_LENGTH stores ST0, its second value, without popping (fst) at record (EDI) + 0xa4"
+  },
+  {
+    "va": 5390980,
+    "bytes": "d9e8",
+    "claim": "SUSPENSION_NATURAL_LENGTH pushes 1.0 (fld1): ST0 1, ST1 second, ST2 1 / first"
+  },
+  {
+    "va": 5390982,
+    "bytes": "def1",
+    "claim": "SUSPENSION_NATURAL_LENGTH divides with DE F1, FDIVRP ST(1), ST(0) in the Intel SDM: ST(1) = ST(0) / ST(1), then pop, leaving ST0 1 / second, ST1 1 / first"
+  },
+  {
+    "va": 5390984,
+    "bytes": "d9c9",
+    "claim": "SUSPENSION_NATURAL_LENGTH exchanges ST0 and ST1 (fxch st(1)): ST0 1 / first, ST1 1 / second"
   },
   {
     "va": 5390986,
     "bytes": "d99fac000000",
-    "claim": "SUSPENSION_NATURAL_LENGTH stores ST0 (fstp) at record (EDI) + 0xac, after x87 arithmetic this slice does not map"
+    "claim": "SUSPENSION_NATURAL_LENGTH stores ST0, 1 / first rounded to float32, (fstp) at record (EDI) + 0xac"
   },
   {
     "va": 5390992,
     "bytes": "d99fb0000000",
-    "claim": "SUSPENSION_NATURAL_LENGTH stores ST0 (fstp) at record (EDI) + 0xb0, after x87 arithmetic this slice does not map"
+    "claim": "SUSPENSION_NATURAL_LENGTH stores ST0, 1 / second rounded to float32, (fstp) at record (EDI) + 0xb0, leaving the x87 stack empty"
+  },
+  {
+    "va": 5390998,
+    "bytes": "e9f3feffff",
+    "claim": "SUSPENSION_NATURAL_LENGTH jumps back to read the next tag at 0x0052418e"
   },
   {
     "va": 5391003,
@@ -8226,6 +8261,11 @@
     "claim": "GEARING_ARRAY is selected when this jg, reached from the jge after cmp eax, 0x8e at 0x00524378, does not jump: the tag ID equals 0x8e"
   },
   {
+    "va": 5391273,
+    "bytes": "89f0",
+    "claim": "GEARING_ARRAY passes the reader in EAX (mov eax, esi) to the integer reader for the value on its tag line"
+  },
+  {
     "va": 5391275,
     "bytes": "e860a2f0ff",
     "claim": "GEARING_ARRAY calls the integer reader at 0x0042e610 for the value on its tag line"
@@ -8251,6 +8291,11 @@
     "claim": "GEARING_ARRAY jumps back to read the next tag when the count is 0, and, after each row, when dec edx leaves 0"
   },
   {
+    "va": 5391293,
+    "bytes": "89f0",
+    "claim": "GEARING_ARRAY passes the reader in EAX (mov eax, esi) to the integer reader for a row's first value"
+  },
+  {
     "va": 5391295,
     "bytes": "e84ca2f0ff",
     "claim": "GEARING_ARRAY calls the integer reader at 0x0042e610 for a row's first value"
@@ -8258,17 +8303,22 @@
   {
     "va": 5391300,
     "bytes": "8d4801",
-    "claim": "GEARING_ARRAY sets ECX to that value plus 1"
+    "claim": "GEARING_ARRAY sets ECX to that value plus 1 (lea ecx, [eax + 1])"
+  },
+  {
+    "va": 5391303,
+    "bytes": "89f0",
+    "claim": "GEARING_ARRAY passes the reader in EAX (mov eax, esi) to the float reader for a row's second value"
   },
   {
     "va": 5391305,
     "bytes": "e8b2a2f0ff",
-    "claim": "GEARING_ARRAY calls the float reader at 0x0042e680 for a row's second value"
+    "claim": "GEARING_ARRAY calls the float reader at 0x0042e680 for a row's second value, which saves and restores ECX and EDX"
   },
   {
     "va": 5391310,
     "bytes": "d95c8f1c",
-    "claim": "GEARING_ARRAY stores that value (fstp) at record (EDI) + ECX * 4 + 0x1c, a slot the row's first value selects"
+    "claim": "GEARING_ARRAY stores that value (fstp) at record (EDI) + ECX * 4 + 0x1c: a row with first value i writes + 0x1c + 4 * (i + 1)"
   },
   {
     "va": 5391314,
