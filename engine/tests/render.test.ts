@@ -1223,7 +1223,11 @@ test("uploadModel writes the per-node and merged vertices back to back and keeps
 // bufferSubData calls instead of one joined copy: the two extra recorded calls shift the ids recordingGl gives every
 // later GL object. Uploading the joined copy again reproduces the previous digests exactly (3063ea597327671b,
 // 436e2c446158c926, fd5b05fc6365521b, dc58d04195e5479c), so the draws themselves are unchanged.
-const SCENE_CALLS_GOLDEN_RUN = ["7e26230313030048", "db8e48c829221eaa", "7f8931ea5a1e7f5b", "76201341a974f80d"];
+// Regenerated when texture uploads stopped saving and restoring GL state with getParameter (and shaders stopped
+// reading their compile status before the link): recordingGl numbers its constants by first use and its objects by the
+// calls before them, so the dropped calls renumber both. With constants written by name and objects numbered by
+// creation, the four frames' call streams are identical to the previous ones (2,638 calls), so the draws are unchanged.
+const SCENE_CALLS_GOLDEN_RUN = ["5ed4a03b3abe7bfc", "89ab738ce523fe71", "7a9b76d881346a34", "44f1da9f1dc005be"];
 const SCENE_CALLS_GOLDEN = goldenFor({ "12.4": SCENE_CALLS_GOLDEN_RUN, "13.6": SCENE_CALLS_GOLDEN_RUN });
 
 test("golden: ENGAF with two FORDGTs issues the same GL calls, uniforms and draws frame after frame",

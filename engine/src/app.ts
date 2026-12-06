@@ -27,6 +27,9 @@ export {
 import { InputManager, type DrivingInput, type InputFrame, type MenuInput } from "./input/inputManager.js";
 import { clamp, mat4FromQuatTranslation } from "./math/mat4.js";
 import { TrackSpatial } from "./physics/trackSpatial.js";
+import { TrackCompiler } from "./render/trackCompiler.js";
+import { parseTexturesDxt } from "./formats/dxt.js";
+import { parse3dObjDb, parseBinInfo } from "./formats/xbx.js";
 import { VehiclePhysics } from "./physics/vehiclePhysics.js";
 import type { FrameStatsSummary } from "./render/frameStats.js";
 import { GlContext } from "./render/glContext.js";
@@ -52,6 +55,11 @@ import { UiScreenInstance, type ResolvedUiDrawItem, type UiRect, type UiScreenOp
 import { hypot2 } from "./math/hypot.js";
 
 /** How many cars' worth of the race-load bar the track (geometry, textures, collision) fills. */
+/**
+ * Compiled car models kept between car select and races: a full grid (six cars) and the turntable's, with one spare.
+ * Older ones are dropped by `trimModelCache`.
+ */
+const MODEL_CACHE_LIMIT = 8;
 const TRACK_LOAD_WEIGHT = 3;
 
 export interface EngineSnapshot {
@@ -1970,6 +1978,10 @@ export class FordRacing3App {
   private activeRace?: ActiveRace;
   private readonly trackSpatialCache = new Map<string, TrackSpatial>();
   private readonly trackModelCache = new Map<string, CompiledModel>();
+  /** Race loads still running: {@link trimModelCache} waits for them. */
+  private raceLoadsInFlight = 0;
+  /** Parses and compiles each new track off the main thread while the loading screen keeps drawing. */
+  private readonly trackCompiler = new TrackCompiler();
   private loadRequestSeq = 0;
   private sharedAudioLoaded = false;
   private loadedEngineBankKey = "";
@@ -2246,6 +2258,7 @@ export class FordRacing3App {
     for (const model of this.trackModelCache.values()) model.dispose();
     this.trackModelCache.clear();
     this.trackSpatialCache.clear();
+    this.trackCompiler.dispose();
     this.turntableModel = undefined;
     this.activeRace = undefined;
     this.ui.dispose();
@@ -2710,7 +2723,12 @@ export class FordRacing3App {
   private getOrCompileModel(dir: string, livery?: string): Promise<CompiledModel> {
     const key = `${dir.toLowerCase()}::${(livery ?? "").toLowerCase()}`;
     const existing = this.compiledModels.get(key);
-    if (existing && !existing.isDisposed) return Promise.resolve(existing);
+    if (existing && !existing.isDisposed) {
+      // Most recently used last, for trimModelCache.
+      this.compiledModels.delete(key);
+      this.compiledModels.set(key, existing);
+      return Promise.resolve(existing);
+    }
     const inFlight = this.pendingModels.get(key);
     if (inFlight) return inFlight;
     const pending = (async () => {
@@ -2728,6 +2746,28 @@ export class FordRacing3App {
     };
     pending.then(settle, settle);
     return pending;
+  }
+
+  /**
+   * Keep at most {@link MODEL_CACHE_LIMIT} compiled car models, dropping the least recently used with their parsed
+   * bundles: each car looked at on the car select screen stayed on the GPU (and parsed in memory) until the engine was
+   * disposed. The turntable's car and the racing cars stay, and nothing is dropped while a race loads (its models may
+   * still be on their way to it).
+   */
+  private trimModelCache(): void {
+    if (this.raceLoadsInFlight > 0 || this.compiledModels.size <= MODEL_CACHE_LIMIT) return;
+    const inUse = new Set<CompiledModel>(this.activeRace?.racers.map(racer => racer.model));
+    if (this.turntableModel) inUse.add(this.turntableModel);
+    let excess = this.compiledModels.size - MODEL_CACHE_LIMIT;
+    for (const [key, model] of [...this.compiledModels]) {
+      if (excess <= 0) break;
+      if (inUse.has(model)) continue;
+      this.compiledModels.delete(key);
+      model.dispose();
+      excess--;
+      const dir = key.slice(0, key.lastIndexOf("::"));
+      if (![...this.compiledModels.keys()].some(other => other.startsWith(`${dir}::`))) this.assets.release3dBundle(dir);
+    }
   }
 
   private async loadTurntableCar(carId: string, livery?: string): Promise<void> {
@@ -2753,6 +2793,7 @@ export class FordRacing3App {
       }
       this.turntableModel = model;
       this.turntableKey = key;
+      this.trimModelCache();
       this.setStatus(`Select Car: ${formatCarDisplayName(this.assets, cfg)}`);
     } catch (cause) {
       if (req === this.turntableRequest) this.options.onError?.(asError(cause));
@@ -2957,6 +2998,15 @@ export class FordRacing3App {
   }
 
   private async loadRace(requestId: number, setup: RaceSetup): Promise<void> {
+    this.raceLoadsInFlight++;
+    try {
+      await this.buildRace(requestId, setup);
+    } finally {
+      this.raceLoadsInFlight--;
+    }
+  }
+
+  private async buildRace(requestId: number, setup: RaceSetup): Promise<void> {
     const seq = ++this.loadRequestSeq;
     void this.ensureLoadingSprites();
     this.parkFrontEndArt();
@@ -2974,8 +3024,16 @@ export class FordRacing3App {
     };
     try {
       const hudUnits = this.menu.getView().settings.speedUnits;
+      // A track not compiled yet is parsed and compiled in the geometry worker as soon as its files are in, while
+      // the cars compile here; only its upload and collision grid run on this thread.
+      const cachedTrack = this.trackModelCache.get(trackKey);
+      const trackCached = cachedTrack !== undefined && !cachedTrack.isDisposed && this.trackSpatialCache.has(trackKey);
+      if (!trackCached) this.trackCompiler.warm();
       const trackLoad = Promise.all([
-        this.assets.load3dBundle(trackDirectory(trackId)),
+        trackCached ? undefined : this.assets.read3dBundleFiles(trackDirectory(trackId)).then(async files => {
+          const textures = parseTexturesDxt(files.textures);
+          return { files, textures, compiled: await this.trackCompiler.compile(files, textures) };
+        }),
         this.assets.loadTrackData(trackId),
         this.loadHudAtlasResult(hudUnits),
       ]);
@@ -2998,24 +3056,24 @@ export class FordRacing3App {
       if (seq !== this.loadRequestSeq || this.disposed) return;
 
       let trackModel = this.trackModelCache.get(trackKey);
-      if (!trackModel || trackModel.isDisposed) {
-        trackModel = this.scene.compileModel(
-          trackBundle.xbx, trackBundle.textures, trackBundle.binInfo, trackBundle.scene, { mergeStatic: true },
-        );
-        this.trackModelCache.set(trackKey, trackModel);
-      }
       let spatial = this.trackSpatialCache.get(trackKey);
-      if (!spatial) {
-        const defaultSurfaceName = trackRecord?.DEFAULT_TRACK_SURFACE;
-        spatial = new TrackSpatial(
-          trackBundle.xbx, trackBundle.scene, trackData.racingLine,
-          { surfaces: this.assets.tables.surfaces, defaultSurfaceName },
-        );
-        this.trackSpatialCache.set(trackKey, spatial);
+      if (trackBundle) {
+        if (!trackModel || trackModel.isDisposed) {
+          trackModel = this.scene.uploadModel(trackBundle.compiled.geometry, trackBundle.textures);
+          this.trackModelCache.set(trackKey, trackModel);
+        }
+        if (!spatial) {
+          const defaultSurfaceName = trackRecord?.DEFAULT_TRACK_SURFACE;
+          const { info, scene } = trackBundle.files;
+          spatial = new TrackSpatial(
+            trackBundle.compiled.spatial, parse3dObjDb(scene, parseBinInfo(info)), trackData.racingLine,
+            { surfaces: this.assets.tables.surfaces, defaultSurfaceName },
+          );
+          this.trackSpatialCache.set(trackKey, spatial);
+        }
       }
-      // The compiled model (on the GPU) and the collision grid are cached per track: the parsed meshes and textures
-      // are not needed again.
-      this.assets.release3dBundle(trackDirectory(trackId));
+      if (!trackModel || !spatial) throw new Error(`Track ${trackId} was not compiled`);
+      // The compiled model (on the GPU) and the collision grid are cached per track: the files are not needed again.
       advance(TRACK_LOAD_WEIGHT);
 
       const { cfgs: lineupCfgs, playerCfg } = lineup ?? this.raceLineup(setup, true)!;

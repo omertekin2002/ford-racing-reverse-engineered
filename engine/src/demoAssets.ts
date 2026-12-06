@@ -14,6 +14,7 @@ import { parseTranslationTable } from "./formats/tlate.js";
 import { collectUiNodes, indexUiTemplates, parseUiScript, type UiNode } from "./formats/uiScript.js";
 import { parse3dObjDb, parseBinInfo, parseXbx, type BinInfo, type SceneDatabase } from "./formats/xbx.js";
 import { parseFogConfig } from "./render/sceneRenderer.js";
+import type { TrackMeshBytes } from "./render/trackGeometry.js";
 import {
   HUD_MAP_TEXTURES, HUD_SPRITE_MANIFEST, type HudAtlas, type SpeedUnits,
 } from "./ui/hudModel.js";
@@ -668,6 +669,19 @@ export class DemoAssets {
         scene: parse3dObjDb(scene, binInfo),
       };
     });
+  }
+
+  /**
+   * A 3D bundle's files, unpacked but neither parsed nor cached: for the track, whose meshes the geometry worker parses
+   * and compiles (see `TrackCompiler`). `textures` is the bundle's `textures.dxt`.
+   */
+  async read3dBundleFiles(dir: string): Promise<TrackMeshBytes & { textures: Uint8Array }> {
+    const key = dir.replace(/[\\/]+$/, "");
+    const read = (file: string) => this.readUnpackedOnce(`${key}/${file}`);
+    const [objects, vertices, textures, info, scene] = await Promise.all([
+      read("3dobjs.xbx"), read("3dobjsp.xbx"), read("textures.dxt"), read("bininfo.bin"), read("3dobjdb.bin"),
+    ]);
+    return { objects, vertices, textures, info, scene };
   }
 
   loadSpc(path: string): Promise<SpcBank> {

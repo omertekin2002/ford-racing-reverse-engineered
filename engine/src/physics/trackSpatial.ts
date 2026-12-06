@@ -5,6 +5,34 @@ import { hypot2, hypot3 } from "../math/hypot";
 
 export type XbxModel = readonly MeshSlot<MeshPartGeometry>[];
 
+/** The part fields the collision grid reads: its ground flag, world-space positions and triangle indices. */
+export type SpatialPart = Pick<MeshPartGeometry, "g" | "positions" | "indices">;
+/** The slot fields the collision grid reads. A parsed {@link XbxModel} slot is one; see {@link spatialSourceModel}. */
+export interface SpatialSlot {
+  readonly flags: number;
+  readonly offsetX: number;
+  readonly offsetZ: number;
+  readonly groups: readonly (readonly SpatialPart[])[];
+}
+
+/**
+ * Only the slots and parts {@link TrackSpatial} reads from `model`, each trimmed to {@link SpatialSlot} /
+ * {@link SpatialPart}: the sector slots (every slot when there are none) and, when any of them tags ground parts, only
+ * those. A grid built from it is the grid built from `model`. The geometry worker sends this back instead of the
+ * whole parsed track.
+ */
+export function spatialSourceModel(model: readonly SpatialSlot[]): SpatialSlot[] {
+  const sectorSlots = model.filter(slot => slot.flags & 0x80);
+  const slots = sectorSlots.length ? sectorSlots : model;
+  const taggedGround = slots.some(slot => slot.groups.some(group => group.some(part => part.g & 2)));
+  return slots.map(({ flags, offsetX, offsetZ, groups }) => ({
+    flags, offsetX, offsetZ,
+    groups: groups.map(group => group
+      .filter(part => !taggedGround || (part.g & 2))
+      .map(({ g, positions, indices }) => ({ g, positions, indices }))),
+  }));
+}
+
 export interface WorldSphere {
   center: Readonly<Vec3>;
   radius: number;
@@ -42,7 +70,7 @@ export interface TrackSpatialOptions {
   surfaces?: Database<SurfaceRecord>;
   defaultSurfaceName?: string;
   /** Optional material join for track bundles that carry an external slot-to-surface table. */
-  surfaceNameForPart?: (part: MeshPartGeometry, slot: MeshSlot<MeshPartGeometry>) => string | undefined;
+  surfaceNameForPart?: (part: SpatialPart, slot: SpatialSlot) => string | undefined;
   cellSize?: number;
   /** parseXbx applies the serialized X/Z sector offsets by default. */
   slotOffsetsApplied?: boolean;
@@ -217,7 +245,7 @@ export class TrackSpatial {
   private bestGap = Infinity;
 
   constructor(
-    model: XbxModel,
+    model: readonly SpatialSlot[],
     scene: SceneDatabase | undefined,
     readonly racingLine: RacingLine,
     options: TrackSpatialOptions = {},

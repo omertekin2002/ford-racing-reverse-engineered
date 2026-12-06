@@ -597,6 +597,61 @@ race, pause and post-race frames are pixel-identical to a second run of the
 old build; the credits title and turntable car differ as much between two
 old-build runs, and the "loading" capture already shows the race intro.
 
+### Compiling the track in a worker
+
+With the AI limits precomputed, the track itself was the longest stall: parsing its meshes (`parseXbx`) and compiling
+and merging them (`compileModelGeometry`) ran as one 0.25–0.4 s task on the main thread, about 150 ms and 200 ms of
+it on TMONZA. A race load now reads the track's files unparsed (`DemoAssets.read3dBundleFiles`) and hands its mesh,
+vertex, name and scene files to a geometry worker (`TrackCompiler`, `src/render/trackCompiler.ts`), which parses and
+compiles them while the cars compile on the main thread. The worker sends back the compiled geometry, its vertex and
+index arrays transferred without a copy, and what the collision grid reads of the meshes (`spatialSourceModel`: the
+sector slots' ground parts, positions and indices only). The main thread then uploads the geometry, parses the small
+scene database and builds the collision grid as before. The worker's script (37 KiB) is bundled on its own and
+embedded in `fr3-engine.js` by `engine/scripts/build.mjs`, so the web player is still one file. It starts when a
+race load begins and stops once the track is compiled: an idle worker kept 60–80 MB of renderer memory through the
+race. Where no worker can run (Node, or a worker that fails to start) the track compiles on the main thread.
+
+The worker's result is the main thread's: in Chromium, the geometry of ENGAF, TMONZA and DTOWN1F compiled in the
+worker matches the main thread's byte for byte, and the collision grids built from either are deep-equal
+(`wcheck/` in the project's `raceload-worker/` files); `tests/trackGeometry.test.ts` checks the same in Node after a
+structured clone.
+
+Texture uploads also stopped saving and restoring GL state with six `getParameter` calls each, every one a round trip
+to the GPU process (40–75 ms of a 5 MB/s load, 115–250 ms at CPU ×4): only `GlContext` touches the unpack state, so
+it is set once, and uploads bind on texture unit 15, which no shader samples. Shaders read their compile status only
+when the link fails. The four golden frames issue the same 2,638 GL calls as before; only `recordingGl`'s numbering
+of constants and objects shifted.
+
+The car select screen kept every car looked at compiled on the GPU and parsed in memory. At most eight now stay (a
+full grid and the turntable's car, `MODEL_CACHE_LIMIT`), the least recently used dropped with its parsed bundle;
+the turntable's and racing cars are never dropped, and nothing is dropped while a race loads.
+
+Measured on 2026-12-06 as above, alternating PR 223's build and this one, two runs each. CPU throttling slows only
+the main thread, not the worker, so the ×4 rows flatter the worker on a uniformly slow machine.
+
+| Track, 5 MB/s | Launch → INTRO | Loading-screen frames | Long tasks | Main-thread `loadRace` CPU |
+|---|---|---|---|---|
+| ENGAF | 1.61, 1.59 → 1.54, 1.80 s | 26, 25 → 32, 33 | 107, 88 → 146, 0 ms | 264, 236 → 76, 106 ms |
+| TMONZA | 1.72, 1.89, 1.88 → 1.71, 1.93, 1.82 | 27, 20, 23 → 35, 28, 28 | 131, 373, 251 → 0, 60, 112 | 326, 398, 424 → 133, 166, 155 |
+| DTOWN1F | 2.13, 2.24 → 2.41, 2.14 | 39, 35 → 50, 65 | 0, 0 → 0, 0 | 294, 290 → 120, 103 |
+
+| Track, CPU ×4 slower, no throttle | Launch → INTRO | Longest task | Main-thread `loadRace` CPU |
+|---|---|---|---|
+| ENGAF | 3.40, 3.44 → 2.96, 3.43 s | 568, 530 → 115, 255 ms | 724, 903 → 482, 396 ms |
+| TMONZA | 4.03, 4.74 → 3.22, 3.04 | 522, 673 → 158, 139 | 1,341, 1,584 → 579, 685 |
+| DTOWN1F | 4.01, 3.77 → 3.07, 2.88 | 482, 513 → 189, 176 | 1,163, 995 → 235, 329 |
+
+At 5 MB/s the load still waits on the network, so its length is unchanged; the loading screen draws 20–60 % more
+frames. With nothing else running, the race holds the same memory after a GC (372–381 MB before, 377–399 after)
+and the peak JavaScript heap during the load is lower (37–50 MB before, 24–47 after). Browsing 30 cars across the
+classes on the car select screen ends with 14 MB of JavaScript heap and 103 MB of `ArrayBuffer` storage instead of
+29 and 134. The same 46–48 requests and bytes are made. All 21 screenshots of the menu walk match the old build
+except those that also differ between two old-build runs (credits title, turntable car) and the loading, race and
+pause frames, which land at a different moment of the race since the load is shorter. With Playwright's clock
+driving every frame at 16 ms, the countdown frame 90 frames into the race is pixel-identical across builds in 9 of
+12 pairs, as often as between two runs of one build (6 of 9). Three races in one session (ENGAF, TMONZA, ENGAF
+again from the cache) load and start with the worker stopped during each race.
+
 ## Cutting the race's remaining allocations
 
 After the first allocation pass the race still allocated 0.79–0.91 MB per

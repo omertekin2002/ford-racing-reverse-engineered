@@ -46,6 +46,7 @@ import { HttpVfs } from "../src/vfs/httpVfs.js";
 import { NodeVfs } from "../src/vfs/nodeVfs.js";
 import { goldenFor, goldenHash } from "./goldenHash.js";
 import { findPcgEntry, parsePcg } from "../src/formats/pcg.js";
+import { TrackCompiler } from "../src/render/trackCompiler.js";
 
 const demoRoot = fileURLToPath(new URL("../../game", import.meta.url));
 const demoOptions = { skip: !existsSync(demoRoot) };
@@ -1381,7 +1382,7 @@ function appHarness(fields: Record<string, unknown> = {}) {
     status: "", disposed: false,
     gl: { gl: { isContextLost: () => false, drawingBufferWidth: 1280, drawingBufferHeight: 720 } },
     compiledModels: new Map(), pendingModels: new Map(), carConfigs: new Map(),
-    trackModelCache: new Map(), trackSpatialCache: new Map(),
+    trackModelCache: new Map(), trackSpatialCache: new Map(), raceLoadsInFlight: 0,
     turntableRequest: 0, turntableKey: "", turntableAngle: 0, loadRequestSeq: 0,
     hudAtlasRequestSeq: 0, hudAtlasErrorReported: false,
     pendingUiTextures: new Set(), uiTextureFailures: new Map(), uploadedScreenTextures: new Set(),
@@ -1391,7 +1392,13 @@ function appHarness(fields: Record<string, unknown> = {}) {
         calls.compiled++;
         return { id: calls.compiled, isDisposed: false, dispose() {} };
       },
+      // The track: compiled by the (here main-thread) track compiler, then uploaded.
+      uploadModel: () => {
+        calls.compiled++;
+        return { id: calls.compiled, isDisposed: false, dispose() {} };
+      },
     },
+    trackCompiler: new TrackCompiler(),
     ui: {
       preloadTextures: (sources: Iterable<unknown>) => calls.preloaded.push(...sources),
       releaseTexture: (source: unknown) => calls.released.push(source),
@@ -1462,6 +1469,48 @@ test("turntable A -> B -> A invalidates the in-flight B request, so A stays on t
   await loadB;
   assert.equal(app.turntableModel, modelA, "the stale B load never replaces A");
   assert.equal(app.turntableKey, "3DDATA/CARS/A::");
+});
+
+test("car select keeps at most eight compiled cars, dropping the least recently used with their parsed bundles", async () => {
+  const ids = Array.from({ length: 11 }, (_, i) => `C${i}`);
+  const cfg = (id: string) => ({ shapeFolder: `3DDATA/CARS/${id}`, car: { id, liveries: [], fields: {} } });
+  const released: string[] = [];
+  const disposed: number[] = [];
+  const { app } = appHarness({
+    assets: {
+      translation: { entries: new Map() },
+      load3dBundle: async () => ({ xbx: {}, textures: { textures: [] }, binInfo: {}, scene: {} }),
+      release3dBundle: (dir: string) => released.push(dir),
+    },
+    carConfigs: new Map(ids.map(id => [id, cfg(id)])),
+  });
+  let next = 0;
+  app.scene.compileModel = () => {
+    const id = next++;
+    const model = { id, isDisposed: false, dispose() { model.isDisposed = true; disposed.push(id); } };
+    return model;
+  };
+  for (const id of ids.slice(0, 8)) await app.loadTurntableCar(id);
+  assert.equal(app.compiledModels.size, 8);
+  assert.deepEqual(disposed, []);
+  // Looking at C0 again makes it the most recently used: C1 is the oldest now.
+  await app.loadTurntableCar("C0");
+  await app.loadTurntableCar("C8");
+  assert.deepEqual(disposed, [1]);
+  assert.deepEqual(released, ["3ddata/cars/c1"]);
+  // The racing cars stay however old, and nothing is dropped while a race loads.
+  const racing = app.compiledModels.get("3ddata/cars/c2::");
+  app.activeRace = { racers: [{ model: racing }] };
+  app.raceLoadsInFlight = 1;
+  await app.loadTurntableCar("C9");
+  assert.equal(app.compiledModels.size, 9);
+  app.raceLoadsInFlight = 0;
+  await app.loadTurntableCar("C10");
+  assert.equal(app.compiledModels.size, 8);
+  assert.deepEqual(disposed, [1, 3, 4]);
+  assert.equal(racing.isDisposed, false);
+  assert.equal(app.turntableModel.isDisposed, false);
+  assert.equal(app.turntableKey, "3DDATA/CARS/C10::");
 });
 
 test("HUD atlas: MPH -> KPH -> MPH never attaches the stale KPH atlas, and swaps free only dial sprites", async () => {
@@ -1618,7 +1667,7 @@ test("Esc on LOADING cancels the in-flight race load: no failLoad, error or stat
   const { app, calls } = appHarness({
     assets: {
       defaultTrackId: "T1", tables: { tracks: new Map() }, translation: { entries: new Map() },
-      load3dBundle: () => track.promise, loadTrackData: () => new Promise(() => undefined),
+      read3dBundleFiles: () => track.promise, loadTrackData: () => new Promise(() => undefined),
       loadHudAtlas: () => Promise.resolve(undefined),
     },
     menu: {
@@ -1641,7 +1690,7 @@ test("Esc on LOADING cancels the in-flight race load: no failLoad, error or stat
 
   // A current load that fails is reported.
   const again = deferred<unknown>();
-  app.assets.load3dBundle = () => again.promise;
+  app.assets.read3dBundleFiles = () => again.promise;
   const current = app.loadRace(2, setup);
   again.reject(new Error("network down"));
   await current;
@@ -1652,7 +1701,7 @@ test("Esc on LOADING cancels the in-flight race load: no failLoad, error or stat
   const track3 = deferred<unknown>();
   const hud3 = deferred<unknown>();
   let failed3 = 0;
-  app.assets.load3dBundle = () => track3.promise;
+  app.assets.read3dBundleFiles = () => track3.promise;
   app.assets.loadHudAtlas = () => hud3.promise;
   app.menu.acceptsLoad = (id: number) => id === 3 && failed3 === 0;
   app.menu.failLoad = (id: number) => {
@@ -1674,7 +1723,7 @@ test("Esc on LOADING cancels the in-flight race load: no failLoad, error or stat
   const track3b = deferred<unknown>();
   const hud3b = deferred<unknown>();
   let failed3b = 0;
-  app.assets.load3dBundle = () => track3b.promise;
+  app.assets.read3dBundleFiles = () => track3b.promise;
   app.assets.loadHudAtlas = () => hud3b.promise;
   app.menu.acceptsLoad = (id: number) => id === 31 && failed3b === 0;
   app.menu.failLoad = (id: number) => {
@@ -1696,7 +1745,7 @@ test("Esc on LOADING cancels the in-flight race load: no failLoad, error or stat
   let accepts4 = true;
   const track4 = deferred<unknown>();
   const hud4 = deferred<unknown>();
-  app.assets.load3dBundle = () => track4.promise;
+  app.assets.read3dBundleFiles = () => track4.promise;
   app.assets.loadHudAtlas = () => hud4.promise;
   app.menu.getView = () => ({ state: accepts4 ? "LOADING" : "MAIN_MENU", settings: { speedUnits: units4 } });
   app.menu.acceptsLoad = (id: number) => id === 4 && accepts4;
@@ -1717,7 +1766,7 @@ test("Esc on LOADING cancels the in-flight race load: no failLoad, error or stat
   let accepts5 = true;
   const track5 = deferred<unknown>();
   const hud5 = deferred<unknown>();
-  app.assets.load3dBundle = () => track5.promise;
+  app.assets.read3dBundleFiles = () => track5.promise;
   app.assets.loadHudAtlas = () => hud5.promise;
   app.menu.getView = () => ({ state: accepts5 ? "LOADING" : "MAIN_MENU", settings: { speedUnits: "MPH" } });
   app.menu.acceptsLoad = (id: number) => id === 5 && accepts5;
@@ -1859,6 +1908,11 @@ test("a race load fetches every car and the engine sound alongside the track, an
     requested.push(dir.toUpperCase());
     if (/TRACKS/i.test(dir)) await track.promise;
     return assets.load3dBundle(dir);
+  };
+  raceAssets.read3dBundleFiles = async (dir: string) => {
+    requested.push(dir.toUpperCase());
+    await track.promise;
+    return assets.read3dBundleFiles(dir);
   };
   raceAssets.loadSpc = (path: string) => { banks.push(path.toUpperCase()); return assets.loadSpc(path); };
   const { app } = appHarness({ assets: raceAssets, menu, carConfigs: new Map(assets.installedCars.map(cfg => [cfg.car.id, cfg])) });
