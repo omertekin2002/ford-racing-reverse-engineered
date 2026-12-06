@@ -40,7 +40,8 @@ jobs:
 
   rust:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # The physics oracles alone (the AI and race-rules races) take about 8 minutes; 10 cancelled every run.
+    timeout-minutes: 40
     permissions:
       contents: read
     defaults:
