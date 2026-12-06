@@ -7816,9 +7816,19 @@
     "claim": "Setup loader keeps the database it created at 0x0059784c"
   },
   {
+    "va": 5390696,
+    "bytes": "31db",
+    "claim": "Setup loader clears EBX (xor ebx, ebx), the reader type it passes to the reader opening: type 0, the ASCII path the enum reader takes for MASS"
+  },
+  {
     "va": 5390709,
     "bytes": "ba54205800",
     "claim": "Setup loader passes the name at 0x00582054 in EDX to the reader opening"
+  },
+  {
+    "va": 5390716,
+    "bytes": "e82f4efdff",
+    "claim": "Setup loader calls the reader opening at 0x004f8fb0 with EBX = 0, which no instruction since 0x00524168 writes"
   },
   {
     "va": 5390734,
@@ -8396,39 +8406,79 @@
     "claim": "MASS passes the word table at 0x00593138 in EDX to the enum reader, the table the body loader's MASS passes"
   },
   {
+    "va": 5391388,
+    "bytes": "89f0",
+    "claim": "MASS passes the reader in EAX (mov eax, esi) to the enum reader for its word"
+  },
+  {
     "va": 5391390,
     "bytes": "e8fda3f0ff",
-    "claim": "MASS calls the enum reader at 0x0042e820 for its first value"
+    "claim": "MASS calls the enum reader at 0x0042e820 for its first value, the word"
   },
   {
     "va": 5391395,
     "bytes": "898714010000",
-    "claim": "MASS writes the enum reader's result (EAX) at record (EDI) + 0x114"
+    "claim": "MASS writes the enum reader's result (EAX), the word's index in its table, at record (EDI) + 0x114"
+  },
+  {
+    "va": 5391401,
+    "bytes": "89f0",
+    "claim": "MASS passes the reader in EAX (mov eax, esi) to the float reader for its first number"
   },
   {
     "va": 5391403,
     "bytes": "e850a2f0ff",
-    "claim": "MASS calls the float reader at 0x0042e680"
+    "claim": "MASS calls the float reader at 0x0042e680 for its first number"
+  },
+  {
+    "va": 5391408,
+    "bytes": "89f0",
+    "claim": "MASS passes the reader in EAX (mov eax, esi) to the float reader for its second number"
   },
   {
     "va": 5391410,
     "bytes": "d99f28010000",
-    "claim": "MASS writes ST0 (fstp) at record (EDI) + 0x128"
+    "claim": "MASS writes ST0, its first number, (fstp) at record (EDI) + 0x128"
   },
   {
     "va": 5391416,
     "bytes": "e843a2f0ff",
-    "claim": "MASS calls the float reader at 0x0042e680"
+    "claim": "MASS calls the float reader at 0x0042e680 for its second number"
+  },
+  {
+    "va": 5391421,
+    "bytes": "89f0",
+    "claim": "MASS passes the reader in EAX (mov eax, esi) to the float reader for its third number"
+  },
+  {
+    "va": 5391423,
+    "bytes": "d95ddc",
+    "claim": "MASS spills ST0, its second number, (fstp) to the stack slot EBP - 0x24"
   },
   {
     "va": 5391426,
     "bytes": "e839a2f0ff",
-    "claim": "MASS calls the float reader at 0x0042e680"
+    "claim": "MASS calls the float reader at 0x0042e680 for its third number"
+  },
+  {
+    "va": 5391431,
+    "bytes": "89f0",
+    "claim": "MASS passes the reader in EAX (mov eax, esi) to the float reader for its fourth number"
+  },
+  {
+    "va": 5391433,
+    "bytes": "d95de0",
+    "claim": "MASS spills ST0, its third number, (fstp) to the stack slot EBP - 0x20"
   },
   {
     "va": 5391436,
     "bytes": "e82fa2f0ff",
-    "claim": "MASS calls the float reader at 0x0042e680"
+    "claim": "MASS calls the float reader at 0x0042e680 for its fourth number, which stays in ST0"
+  },
+  {
+    "va": 5391441,
+    "bytes": "8b45dc",
+    "claim": "MASS reloads its second number's float32 bits from the stack slot EBP - 0x24 into EAX"
   },
   {
     "va": 5391444,
@@ -8438,17 +8488,37 @@
   {
     "va": 5391454,
     "bytes": "898718010000",
-    "claim": "MASS writes EAX, reloaded from the stack slot EBP - 0x24, at record (EDI) + 0x118"
+    "claim": "MASS writes EAX, its second number reloaded from the stack slot EBP - 0x24, at record (EDI) + 0x118"
+  },
+  {
+    "va": 5391460,
+    "bytes": "8b45e0",
+    "claim": "MASS reloads its third number's float32 bits from the stack slot EBP - 0x20 into EAX"
+  },
+  {
+    "va": 5391463,
+    "bytes": "d95dd4",
+    "claim": "MASS spills ST0, its fourth number, (fstp) to the stack slot EBP - 0x2c, leaving the x87 stack empty"
   },
   {
     "va": 5391466,
     "bytes": "89871c010000",
-    "claim": "MASS writes EAX, reloaded from the stack slot EBP - 0x20, at record (EDI) + 0x11c"
+    "claim": "MASS writes EAX, its third number reloaded from the stack slot EBP - 0x20, at record (EDI) + 0x11c"
+  },
+  {
+    "va": 5391472,
+    "bytes": "8b45d4",
+    "claim": "MASS reloads its fourth number's float32 bits from the stack slot EBP - 0x2c into EAX"
   },
   {
     "va": 5391475,
     "bytes": "898720010000",
-    "claim": "MASS writes EAX, reloaded from the stack slot EBP - 0x2c, at record (EDI) + 0x120"
+    "claim": "MASS writes EAX, its fourth number reloaded from the stack slot EBP - 0x2c, at record (EDI) + 0x120"
+  },
+  {
+    "va": 5391481,
+    "bytes": "e910fdffff",
+    "claim": "MASS jumps back to read the next tag at 0x0052418e"
   },
   {
     "va": 5391486,
