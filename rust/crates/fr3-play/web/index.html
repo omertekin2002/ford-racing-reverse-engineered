@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ford Racing 3 (Rust build)</title>
+<!-- Fetch the module, the wasm and the race's files at once, instead of the pack only after the wasm has started. -->
+<link rel="modulepreload" href="fr3_play.js">
+<link rel="preload" href="fr3_play_bg.wasm" as="fetch" type="application/wasm" crossorigin>
+<link rel="preload" href="race.pak" as="fetch" crossorigin>
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
   canvas { display: block; width: 100vw; height: 100vh; outline: none; }

@@ -27,7 +27,9 @@ fn heading(session: &RaceSession) -> f64 {
 
 #[test]
 fn the_player_drives_with_the_keyboard_controls() {
-    let Some(mut race) = session(RaceSetup::default()) else { return };
+    let Some(mut race) = session(RaceSetup::default()) else {
+        return;
+    };
     assert_eq!(race.racers.len(), 6);
     let idle = PlayerInput::default();
     while race.race.phase() != RacePhase::Racing {
@@ -43,7 +45,11 @@ fn the_player_drives_with_the_keyboard_controls() {
         race.step(throttle);
     }
     let state = &race.player().step.physics.state;
-    assert!(state.speed_mph > 30.0, "5 s of throttle reached only {} mph", state.speed_mph);
+    assert!(
+        state.speed_mph > 30.0,
+        "5 s of throttle reached only {} mph",
+        state.speed_mph
+    );
     assert!(race.player_standing().unwrap().progress > start + 0.01);
     let before = heading(&race);
     for _ in 0..30 {
@@ -53,7 +59,10 @@ fn the_player_drives_with_the_keyboard_controls() {
         });
     }
     let turned = heading(&race) - before;
-    assert!(turned.abs() > 0.05, "half a second of full left lock turned {turned} rad");
+    assert!(
+        turned.abs() > 0.05,
+        "half a second of full left lock turned {turned} rad"
+    );
     // The AI rivals raced off the grid meanwhile.
     assert!(race.racers[1..].iter().all(|r| r.step.physics.state.speed_mps > 5.0));
 }

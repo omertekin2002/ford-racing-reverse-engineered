@@ -383,13 +383,33 @@ cargo run --release -p fr3-play -- --game ../game [--track ENGAF] [--car FORD_GT
 # Offscreen, no window: a race at 60 Hz of race time per frame, screenshots and frame times in DIR/report.json
 cargo run --release -p fr3-play -- capture --game ../game --out DIR [--seconds 40] [--shots 1,4,10] [--width 1280]
     [--height 720] [--hold-throttle] [--camera-switches 50,55] [--autopilot] [--laps 1]
-# The browser build: wasm (wasm-bindgen-cli 0.2.130), its glue, index.html and race.pak, the 53 files (5.3 MB) the
-# race reads, in OUT; serve OUT over HTTP and open index.html (?track=, ?car=, ?laps=, ?autopilot, ?aniso=8)
+# Play from a pack instead of a game directory; a race.pak beside the executable is used on its own (the downloads)
+cargo run --release -p fr3-play -- --pack race.pak
+# The browser build: wasm (wasm-bindgen-cli 0.2.130, then wasm-opt if it is installed), its glue, index.html and
+# race.pak, the 53 files the race reads (3.2 MB compressed), in OUT; serve OUT over HTTP and open index.html
+# (?track=, ?car=, ?laps=, ?autopilot, ?aniso=8)
 crates/fr3-play/web/build.sh ../game OUT
 ```
 
 The browser page asks for WebGPU and falls back to WebGL2, fetches `race.pak` (`fr3-play pack` writes it from the
-files a race actually reads) and exposes the latest frame's statistics as `fr3_stats()`. `tests/race.rs` drives the
+files a race actually reads) and exposes the latest frame's statistics as `fr3_stats()`. The page preloads the wasm,
+its glue and `race.pak` together, so the pack no longer waits for the wasm to start.
+
+`race.pak` is compressed: `pack` stores each file unpacked (FR3's zlib undone) and compresses the whole pack as one
+Zstandard frame (level 19, `--level` to change, `--plain` for the old uncompressed format, which is still read), and
+the pure-Rust `ruzstd` decodes it in the browser and natively. ENGAF's race goes from 5.30 MB to 3.20 MB, and a race
+read from it renders the same pixels as one read from `game/`. The downloads and the browser build use the `dist`
+profile (fat LTO, one codegen unit, `panic = "abort"`, stripped); `web/build.sh` builds the wasm at opt-level `s` and
+runs `wasm-opt -Os`, taking it from 5.82 MB to 3.16 MB (1.70 to 1.27 MB gzipped) with no change in frame pacing.
+Measured with `web/smoke.mjs`'s setup in headless Chromium (SwiftShader WebGL2) over a link throttled to 5 MB/s, the
+first frame comes 2.5 s after navigation instead of 4.1 s from a server that does not compress (2.1 s instead of 2.6 s
+from one that gzips the wasm, as GitHub Pages does).
+
+`.github/workflows/rust-downloads.yml` builds the downloads: `fr3-play` for Linux x86_64, Windows x86_64 and macOS
+(a universal binary), each archived with `race.pak` and `dist/README.txt`, and the browser bundle. Before uploading
+them it races the Linux archive offscreen, extracted, on Mesa's software Vulkan, races the browser bundle in headless
+Chromium (`web/smoke.mjs`), and tries the same offscreen race on macOS and Windows. A pushed `rust-v*` tag drafts a
+release holding all four; the owner publishes it. `tests/race.rs` drives the
 player's car with the keyboard's controls (5 s of throttle, then full lock) and runs a one-lap race on the autopilot
 from the grid to the finish, without a GPU.
 

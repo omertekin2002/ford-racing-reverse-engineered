@@ -5,6 +5,12 @@
 //! `u32` byte length, then every file's bytes in the same order. Files are stored as they are on disk (FR3's own
 //! zlib wrapper included), so the browser unpacks them exactly as the native build does.
 //! [`RecordingVfs`] lists what a race reads, so `fr3-play pack` writes a pack that holds exactly that.
+//!
+//! A compressed pack (`FR3PAKZ\0`, what `fr3-play pack` writes) is that magic followed by one Zstandard frame holding
+//! a pack whose files are stored already unpacked, as [`Vfs::read_unpacked`] returns them. FR3's own zlib streams
+//! are undone before Zstandard sees the bytes, so it compresses the textures, meshes and text databases together:
+//! ENGAF's race is 5.3 MB as a plain pack and about 3.2 MB compressed. The decoder is `ruzstd`, pure Rust, so the
+//! browser needs nothing from the page or the server to read it.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -12,11 +18,15 @@ use std::collections::BTreeMap;
 use fr3_vfs::{Error, Vfs, normalize_game_path};
 
 const MAGIC: &[u8; 8] = b"FR3PAK1\0";
+const MAGIC_ZSTD: &[u8; 8] = b"FR3PAKZ\0";
 
 /// Files held in memory, looked up case-insensitively like the other file systems.
 #[derive(Default)]
 pub struct MemVfs {
     files: BTreeMap<String, Vec<u8>>,
+    /// Whether the files are stored unpacked (read from a compressed pack), so `read` returns what
+    /// `read_unpacked` would.
+    unpacked: bool,
 }
 
 impl MemVfs {
@@ -24,8 +34,21 @@ impl MemVfs {
         self.files.insert(normalize_game_path(path), bytes);
     }
 
-    /// Reads a pack.
+    /// Reads a pack, plain or compressed.
     pub fn from_pack(pack: &[u8]) -> Result<MemVfs, String> {
+        if let Some(frame) = pack.strip_prefix(MAGIC_ZSTD.as_slice()) {
+            let mut inner = Vec::new();
+            let mut decoder =
+                ruzstd::decoding::StreamingDecoder::new(frame).map_err(|e| format!("compressed pack: {e}"))?;
+            std::io::Read::read_to_end(&mut decoder, &mut inner).map_err(|e| format!("compressed pack: {e}"))?;
+            let mut vfs = MemVfs::from_plain_pack(&inner)?;
+            vfs.unpacked = true;
+            return Ok(vfs);
+        }
+        MemVfs::from_plain_pack(pack)
+    }
+
+    fn from_plain_pack(pack: &[u8]) -> Result<MemVfs, String> {
         let bad = || "not an FR3 pack, or a truncated one".to_owned();
         let rest = pack.strip_prefix(MAGIC.as_slice()).ok_or_else(bad)?;
         let mut at = 0usize;
@@ -64,6 +87,25 @@ impl MemVfs {
         out
     }
 
+    /// Writes every file unpacked, as a compressed pack at Zstandard `level` (1 to 22).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn to_compressed_pack(&self, level: i32) -> Result<Vec<u8>, String> {
+        let mut unpacked = MemVfs::default();
+        for path in self.files.keys() {
+            unpacked.insert(path, self.read_unpacked(path).map_err(|e| format!("{path}: {e}"))?);
+        }
+        let plain = unpacked.to_pack();
+        let mut out = MAGIC_ZSTD.to_vec();
+        let mut encoder = zstd::Encoder::new(&mut out, level).map_err(|e| e.to_string())?;
+        encoder.include_checksum(true).map_err(|e| e.to_string())?;
+        encoder
+            .set_pledged_src_size(Some(plain.len() as u64))
+            .map_err(|e| e.to_string())?;
+        std::io::Write::write_all(&mut encoder, &plain).map_err(|e| e.to_string())?;
+        encoder.finish().map_err(|e| e.to_string())?;
+        Ok(out)
+    }
+
     pub fn len(&self) -> usize {
         self.files.len()
     }
@@ -83,6 +125,14 @@ impl Vfs for MemVfs {
             .get(&normalize_game_path(path))
             .cloned()
             .ok_or_else(|| Error::NotFound(path.to_owned()))
+    }
+
+    fn read_unpacked(&self, path: &str) -> Result<Vec<u8>, Error> {
+        let bytes = self.read(path)?;
+        if self.unpacked || !fr3_vfs::has_fr3_wrapper(&bytes) {
+            return Ok(bytes);
+        }
+        fr3_vfs::unpack_fr3_resource(&bytes).map(std::borrow::Cow::into_owned)
     }
 
     fn list(&self, prefix: &str) -> Vec<String> {
@@ -142,5 +192,24 @@ mod tests {
         assert_eq!(back.read("3DDATA/TRACKS/ICEAF/3DOBJS.XBX").unwrap(), vec![1, 2, 3]);
         assert!(MemVfs::from_pack(&pack[..pack.len() - 1]).is_err());
         assert!(MemVfs::from_pack(b"nope").is_err());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn compressed_packs_hold_the_unpacked_files() {
+        // A wrapped resource: a u32 size, then a zlib stream of b"hello hello hello".
+        let body = b"hello hello hello";
+        let mut wrapped = (body.len() as u32).to_le_bytes().to_vec();
+        wrapped.extend(miniz_oxide::deflate::compress_to_vec_zlib(body, 9));
+        let mut vfs = MemVfs::default();
+        vfs.insert("3ddata/x/3dobjs.xbx", wrapped.clone());
+        vfs.insert("data/ascii/tracks.dat", b"tracks".to_vec());
+        assert_eq!(vfs.read_unpacked("3ddata/x/3dobjs.xbx").unwrap(), body);
+        let pack = vfs.to_compressed_pack(19).unwrap();
+        assert!(pack.starts_with(MAGIC_ZSTD));
+        let back = MemVfs::from_pack(&pack).unwrap();
+        assert_eq!(back.read_unpacked("3DDATA/X/3DOBJS.XBX").unwrap(), body);
+        assert_eq!(back.read_unpacked("data/ascii/tracks.dat").unwrap(), b"tracks");
+        assert!(MemVfs::from_pack(&pack[..pack.len() - 3]).is_err());
     }
 }

@@ -35,7 +35,7 @@ original game files.
 | Rebuild | Source | State | Build output (ignored) |
 |---|---|---|---|
 | TypeScript + WebGL2 engine | `engine/src/`, tests in `engine/tests/`, tools in `engine/scripts/` | Playable in the browser; plays 5 of the 11 race modes ([game modes](docs/game-modes.md)) | `engine/dist/fr3-engine.js` |
-| Rust rewrite | `rust/crates/`: `fr3-vfs`, `fr3-formats`, `fr3-physics` | File lookup and format parsers done, physics started, no rendering or app yet ([rust/README.md](rust/README.md)); not playable | `rust/target/` |
+| Rust rewrite | `rust/crates/`: `fr3-vfs`, `fr3-formats`, `fr3-physics`, `fr3-render`, `fr3-play` | Plays one race (ENGAF, five AI rivals) in a native window or a browser page; downloads for Linux, Windows and macOS and the browser bundle are built by `.github/workflows/rust-downloads.yml` ([rust/README.md](rust/README.md)) | `rust/target/` |
 
 Inside `engine/src/`, `main.ts` and `app.ts` tie the engine together;
 `vfs/` reads game files (over HTTP, from a ZIP or from disk), `formats/` parses
@@ -66,7 +66,7 @@ results for the Rust tests to match.
 | `scripts/` | Python tools: game and demo verification, the Ghidra pipeline (`run_analysis.py` and the `*.java` Ghidra scripts), the text-database parser and research pages, `build_web.py` and `build_releases.py` | Yes |
 | `tests/` | Python tests for `scripts/`, and Node tests for the web launcher in `tests/js/` | Yes |
 | `release/` | Launch scripts and third-party notes for the Ford Racing 3 Shuffle Wine packages. `scripts/build_releases.py` bundles them with Wine and `game/` into `artifacts/releases/`. The one published Wine release, v0.1.0-preview, predates the switch and holds the 2004 demo ([Wine releases](docs/releases.md)) | Yes |
-| `.github/workflows/` | CI: `tests.yml` (lint, Python, Node, engine and Rust tests), `pages.yml` (the website), `releases.yml` (draft releases) | Yes |
+| `.github/workflows/` | CI: `tests.yml` (lint, Python, Node, engine and Rust tests), `pages.yml` (the website), `releases.yml` (draft Wine releases), `rust-downloads.yml` (the Rust build's downloads and browser bundle) | Yes |
 | `inputs/` | The downloaded demo: archive, extracted installer and its `fr3.exe` | No |
 | `artifacts/` | Every generated output: `web/` (browser build), `releases/`, `research/` and `dossier/` (research pages), `text-databases/`, `ghidra/`, `bench/`, and the analysis and research ZIPs (see [Outputs](#outputs)) | No |
 

@@ -17,11 +17,16 @@ glam = "0.30"
 winit = "0.30"
 web-time = "1"
 log = "0.4"
+ruzstd = "0.8"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+miniz_oxide = "0.8"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 fr3-vfs = { path = "../fr3-vfs" }
 pollster = "0.4"
 png = "0.18"
+zstd = "0.13"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wgpu = { version = "31", features = ["webgl"] }

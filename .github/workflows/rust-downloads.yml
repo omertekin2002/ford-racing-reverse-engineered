@@ -1,0 +1,234 @@
+name: Rust downloads
+
+# Builds the Rust rebuild's downloads: fr3-play for Linux (x86_64), Windows (x86_64) and macOS (universal: Apple
+# silicon and Intel), each with race.pak (the game files one ENGAF race reads, compressed) and README.txt, plus the
+# browser build (wasm, glue, index.html, race.pak). Each one is smoke-tested before it is uploaded: the Linux binary
+# races offscreen on Mesa's software Vulkan from the extracted archive, the browser build races in headless Chromium,
+# and macOS and Windows try the same offscreen race where the runner has a GPU adapter.
+# The archives are kept as workflow artifacts. A pushed tag rust-v* also drafts a GitHub release holding them; it
+# never publishes: the owner reviews the draft and presses Publish.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - rust/**
+      - .github/workflows/rust-downloads.yml
+  push:
+    branches: [main]
+    tags: ['rust-v*']
+    paths:
+      - rust/**
+      - .github/workflows/rust-downloads.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-downloads-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  native:
+    name: native (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-24.04
+            targets: x86_64-unknown-linux-gnu
+            exe: fr3-play
+            archive: tar.gz
+          - name: windows-x86_64
+            os: windows-2025
+            targets: x86_64-pc-windows-msvc
+            exe: fr3-play.exe
+            archive: zip
+          - name: macos-universal
+            os: macos-15
+            targets: aarch64-apple-darwin x86_64-apple-darwin
+            exe: fr3-play
+            archive: tar.gz
+    env:
+      PACKAGE: fr3-play-${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the toolchain pinned in rust/rust-toolchain.toml
+        working-directory: rust
+        run: |
+          rustup toolchain install
+          for target in ${{ matrix.targets }}; do rustup target add "$target"; done
+          rustc --version
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: dist
+      - name: Build fr3-play (dist profile)
+        working-directory: rust
+        run: |
+          for target in ${{ matrix.targets }}; do
+            cargo build --profile dist --locked -p fr3-play --bin fr3-play --target "$target"
+          done
+      - name: Assemble the package
+        run: |
+          mkdir -p "dist/$PACKAGE"
+          set -- ${{ matrix.targets }}
+          if [ $# -gt 1 ]; then
+            lipo -create -output "dist/$PACKAGE/${{ matrix.exe }}" $(for t in "$@"; do echo "rust/target/$t/dist/fr3-play"; done)
+            lipo -info "dist/$PACKAGE/${{ matrix.exe }}"
+          else
+            cp "rust/target/$1/dist/${{ matrix.exe }}" "dist/$PACKAGE/"
+          fi
+          "dist/$PACKAGE/${{ matrix.exe }}" pack --game game --out "dist/$PACKAGE/race.pak"
+          cp rust/crates/fr3-play/dist/README.txt "dist/$PACKAGE/"
+          echo "source: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA" >> "dist/$PACKAGE/README.txt"
+          cd dist
+          if [ "${{ matrix.archive }}" = zip ]; then
+            7z a -tzip -mx=9 "$PACKAGE.zip" "$PACKAGE" > /dev/null
+          else
+            tar -czf "$PACKAGE.tar.gz" "$PACKAGE"
+          fi
+          ls -l "$PACKAGE" "$PACKAGE.${{ matrix.archive }}"
+      - name: Install Mesa's software Vulkan (lavapipe)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
+      - name: Race from the extracted archive
+        # The Linux package must race; macOS and Windows runners may have no usable GPU adapter, so a failure
+        # there is reported in the summary instead of failing the build.
+        continue-on-error: ${{ runner.os != 'Linux' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/extracted"
+          cd "$RUNNER_TEMP/extracted"
+          if [ "${{ matrix.archive }}" = zip ]; then 7z x "$GITHUB_WORKSPACE/dist/$PACKAGE.zip" > /dev/null
+          else tar -xzf "$GITHUB_WORKSPACE/dist/$PACKAGE.tar.gz"; fi
+          cd "$PACKAGE"
+          # No --game or --pack: the race.pak beside the executable is found on its own, as a player's would be.
+          ./${{ matrix.exe }} capture --out "$RUNNER_TEMP/capture" --seconds 15 --shots 12 --width 960 --height 540 \
+            --autopilot --laps 1 | tee "$RUNNER_TEMP/report.json"
+          py="$(command -v python3 || command -v python)"
+          "$py" - "$RUNNER_TEMP/report.json" "$GITHUB_STEP_SUMMARY" "${{ matrix.name }}" <<'PY'
+          import json, sys
+          report = json.load(open(sys.argv[1]))
+          line = f"{report['adapter']}: {report['phase']} at {report['raceSeconds']} s, {report['playerMaxMph']} mph max"
+          print(line)
+          assert report["phase"] == "Racing" and report["raceSeconds"] > 8 and report["playerMaxMph"] > 30, report
+          with open(sys.argv[2], "a") as summary:
+              summary.write(f"- {sys.argv[3]}: raced on {line}\n")
+          PY
+      - name: Upload the race screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-${{ matrix.name }}
+          path: ${{ runner.temp }}/capture
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Upload the package
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PACKAGE }}
+          path: dist/${{ env.PACKAGE }}.${{ matrix.archive }}
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      OUT: dist/fr3-play-web
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the toolchain pinned in rust/rust-toolchain.toml
+        working-directory: rust
+        run: rustup toolchain install && rustc --version
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: web
+      - name: Restore wasm-bindgen and wasm-opt
+        id: tools
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/wasm-bindgen
+            ~/.cargo/bin/wasm-opt
+          key: wasm-tools-${{ runner.os }}-wasm-bindgen-0.2.130-wasm-opt-0.133.0
+      - name: Install wasm-bindgen 0.2.130 (Cargo.lock's version) and wasm-opt
+        if: steps.tools.outputs.cache-hit != 'true'
+        run: |
+          cargo install wasm-bindgen-cli --version 0.2.130 --locked
+          cargo install wasm-opt --version 0.133.0 --locked
+      - name: Build the browser bundle
+        run: rust/crates/fr3-play/web/build.sh "$PWD/game" "$PWD/$OUT"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Race in headless Chromium
+        run: |
+          npm --prefix engine ci
+          npx --prefix engine playwright install --with-deps chromium
+          (cd "$OUT" && python3 -m http.server 8765 > /dev/null 2>&1 &)
+          sleep 1
+          NODE_PATH="$PWD/engine/node_modules" node rust/crates/fr3-play/web/smoke.mjs http://localhost:8765/index.html "$RUNNER_TEMP/web-smoke"
+          {
+            echo "- web: wasm $(stat -c%s "$OUT/fr3_play_bg.wasm") bytes, race.pak $(stat -c%s "$OUT/race.pak") bytes"
+            echo "- web: $(cat "$RUNNER_TEMP/web-smoke/stats.json" | python3 -c 'import json,sys;d=json.load(sys.stdin);print(f"first frame {d[\"firstFrameMs\"]} ms unthrottled, {d[\"stats\"][\"frames\"]} frames on {d[\"stats\"][\"adapter\"]}")')"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the race screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-web
+          path: ${{ runner.temp }}/web-smoke
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Archive the bundle
+        run: cd dist && zip -9 -r fr3-play-web.zip fr3-play-web && ls -l fr3-play-web fr3-play-web.zip
+      - name: Upload the bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: fr3-play-web
+          path: dist/fr3-play-web.zip
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+  draft-release:
+    # Tag pushes only. It creates a draft, never publishes, and refuses a tag that already has a release.
+    needs: [native, web]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/rust-v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: fr3-play-*
+          path: downloads
+          merge-multiple: true
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd downloads
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "A release for $GITHUB_REF_NAME already exists; not touching it." >&2
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "Rust rebuild $GITHUB_REF_NAME" \
+            --notes "fr3-play, the Rust rebuild: one race on ENGAF. Built by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID from $GITHUB_SHA." \
+            ./*

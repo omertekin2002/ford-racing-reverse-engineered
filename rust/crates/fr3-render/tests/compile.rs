@@ -23,8 +23,13 @@ fn game() -> Option<DirVfs> {
 
 fn compile(vfs: &DirVfs, dir: &str, options: &CompileOptions<'_>) -> CompiledGeometry {
     let read = |name: &str| vfs.read_unpacked(&format!("{dir}/{name}")).unwrap();
-    let (objects, vertices, textures, info, scene) =
-        (read("3dobjs.xbx"), read("3dobjsp.xbx"), read("textures.dxt"), read("bininfo.bin"), read("3dobjdb.bin"));
+    let (objects, vertices, textures, info, scene) = (
+        read("3dobjs.xbx"),
+        read("3dobjsp.xbx"),
+        read("textures.dxt"),
+        read("bininfo.bin"),
+        read("3dobjdb.bin"),
+    );
     let model = parse_xbx(&objects, &vertices, XbxVertexOptions::default()).unwrap();
     let archive = parse_textures_dxt(&textures).unwrap();
     let info = parse_bininfo(&info).unwrap();
@@ -32,11 +37,17 @@ fn compile(vfs: &DirVfs, dir: &str, options: &CompileOptions<'_>) -> CompiledGeo
     let geometry = compile_model_geometry(&model, &archive, &info, &scene, options).unwrap();
     let vertex_count = (geometry.vertices.len() / STRIDE) as u32;
     assert_eq!(geometry.vertices.len() % STRIDE, 0);
-    assert!(geometry.indices.iter().all(|&i| i < vertex_count), "{dir}: index past the vertices");
+    assert!(
+        geometry.indices.iter().all(|&i| i < vertex_count),
+        "{dir}: index past the vertices"
+    );
     for batch in &geometry.batches {
         assert!(batch.index_count > 0 && batch.index_count % 3 == 0);
         assert!((batch.first_index + batch.index_count) as usize <= geometry.indices.len());
-        for texture in [batch.material.texture, batch.material.detail, batch.material.dark].into_iter().flatten() {
+        for texture in [batch.material.texture, batch.material.detail, batch.material.dark]
+            .into_iter()
+            .flatten()
+        {
             assert!(texture < archive.textures.len());
         }
     }
@@ -66,7 +77,10 @@ fn compiles_a_track_and_merges_its_static_batches() {
     let got: u32 = merged.batches.iter().map(|b| b.index_count).sum();
     assert_eq!(got, expected);
     assert_eq!(got as usize, merged.indices.len());
-    assert!(merged.batches.len() < track.batches.len(), "merging should reduce the draws");
+    assert!(
+        merged.batches.len() < track.batches.len(),
+        "merging should reduce the draws"
+    );
     let size = track.bounds.max - track.bounds.min;
     assert!(size.x > 500.0 && size.z > 500.0, "ENGAF spans {size}");
     eprintln!(
@@ -82,10 +96,22 @@ fn compiles_a_track_and_merges_its_static_batches() {
 fn compiles_a_car_with_its_wheels_and_liveries() {
     let Some(vfs) = game() else { return };
     let car = compile(&vfs, "3DDATA/CARS/FORDGT", &CompileOptions::default());
-    for wheel in ["WHEEL_FRONT_LEFT", "WHEEL_FRONT_RIGHT", "WHEEL_BACK_LEFT", "WHEEL_BACK_RIGHT"] {
-        assert!(car.sub_objects.contains_key(wheel), "no {wheel} in {:?}", car.sub_objects.keys());
+    for wheel in [
+        "WHEEL_FRONT_LEFT",
+        "WHEEL_FRONT_RIGHT",
+        "WHEEL_BACK_LEFT",
+        "WHEEL_BACK_RIGHT",
+    ] {
+        assert!(
+            car.sub_objects.contains_key(wheel),
+            "no {wheel} in {:?}",
+            car.sub_objects.keys()
+        );
     }
     let size = car.bounds.max - car.bounds.min;
-    assert!(size.z > 3.5 && size.z < 6.0 && size.x > 1.5 && size.x < 2.5, "a Ford GT is {size}");
+    assert!(
+        size.z > 3.5 && size.z < 6.0 && size.x > 1.5 && size.x < 2.5,
+        "a Ford GT is {size}"
+    );
     assert!(car.merged.is_none());
 }
