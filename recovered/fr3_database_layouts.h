@@ -45,9 +45,11 @@
  * (SETUP_MAPPED_HANDLERS). MASS stores the index the enum reader returns for
  * its word in mass_word_index, its first number in mass_value_1 (+0x128), its
  * second, third and fourth in mass_value_2..mass_value_4 (+0x118..+0x120,
- * moved through stack slots) and 0 in mass_zero (SETUP_MAPPED_HANDLERS). The
- * aerofoil_angles_* fields are where the AEROFOIL_ANGLES handler writes; which
- * value each holds is not mapped (SETUP_DISPATCH_ONLY). The copy
+ * moved through stack slots) and 0 in mass_zero (SETUP_MAPPED_HANDLERS).
+ * AEROFOIL_ANGLES stores its first value in aerofoil_angles_58 and its second
+ * in aerofoil_angles_5c (SETUP_MAPPED_HANDLERS), then passes each, scaled, to
+ * 0x00514140, which rewrites the matched body's FRONT_SPOILER and REAR_SPOILER
+ * elements at +0x08..+0x14 and +0x38..+0x54 (SETUP_AEROFOIL_HELPERS). The copy
  * 0x00524700 that INHERIT_TYPE calls copies +0x14 and +0x18..+0x12f,
  * including each copied_only_* dword, which no tag writes (SETUP_COPY and
  * SETUP_COPIED_ONLY in scripts/text_database.py). padding_15 is written by
@@ -437,8 +439,8 @@ _Static_assert(offsetof(Fr3SetupRecord, brake_pad_friction_first) == 0x48, "BRAK
 _Static_assert(offsetof(Fr3SetupRecord, brake_pad_friction_second) == 0x4c, "BRAKE_PAD_FRICTION second value");
 _Static_assert(offsetof(Fr3SetupRecord, brake_distribution) == 0x50, "BRAKE_DISTRIBUTION");
 _Static_assert(offsetof(Fr3SetupRecord, copied_only_54) == 0x54, "Copied, written by no tag");
-_Static_assert(offsetof(Fr3SetupRecord, aerofoil_angles_58) == 0x58, "AEROFOIL_ANGLES handler write, value not mapped");
-_Static_assert(offsetof(Fr3SetupRecord, aerofoil_angles_5c) == 0x5c, "AEROFOIL_ANGLES handler write, value not mapped");
+_Static_assert(offsetof(Fr3SetupRecord, aerofoil_angles_58) == 0x58, "AEROFOIL_ANGLES first value");
+_Static_assert(offsetof(Fr3SetupRecord, aerofoil_angles_5c) == 0x5c, "AEROFOIL_ANGLES second value");
 _Static_assert(offsetof(Fr3SetupRecord, copied_only_60) == 0x60, "Copied, written by no tag");
 _Static_assert(offsetof(Fr3SetupRecord, car_ground_clearance_first) == 0x64, "CAR_GROUND_CLEARANCE first value");
 _Static_assert(offsetof(Fr3SetupRecord, car_ground_clearance_second) == 0x68, "CAR_GROUND_CLEARANCE second value");
