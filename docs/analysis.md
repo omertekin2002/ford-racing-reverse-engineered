@@ -1889,7 +1889,11 @@ site in a disassembly file. The labels are analyst names.
 The handler reads two floats and stores the first at `+0x58` and the second at
 `+0x5c` (`0x0052456a`, `0x00524575`), the float32 the reader returns, as for
 the other setup tags. The body is the one the `:CAR_TYPE` branch looked up by
-the setup's own name and kept at `EBP - 0x18` (`0x005244c3`). Then, for kind 1
+the setup's own name and kept at `EBP - 0x18` (`0x005244c3`). The body loader
+links each record at the head of its list (`EBX` cleared at `0x0051ff77`, then
+`0x0042efe2` and `0x0042efe5`), and the lookup walks from the head, so it meets
+the bodies in reverse file order: of two body names that differ only in case,
+the later one is found. Then, for kind 1
 (`FRONT_SPOILER`) with the first value and kind 8 (`REAR_SPOILER`) with the
 second, it:
 
@@ -1979,7 +1983,10 @@ What is not established:
   their error at under one unit in the 64-bit significand; the replay allows a
   relative 2^-61 around the exact value (90-digit decimal series). A float32
   store counts only when that whole interval rounds to one float32; otherwise
-  the value is null.
+  the value is null. The margin is taken to cover `fsin`'s argument reduction
+  only for arguments up to 3π/4 in magnitude, where at most one multiple of π/2
+  is removed and the sine is then at least sin(π/4); a larger argument leaves
+  the stored sine null.
 - The precision control, as before. Each value is replayed at 24, 53 and 64
   bits, and one that differs is given `by_precision`.
 

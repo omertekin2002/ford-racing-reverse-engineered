@@ -9234,11 +9234,15 @@ def setup_aerofoil_record_writes(field, entry=None):
 
 # The x87's FPATAN and FSIN results are taken to be within this relative distance of the exact value. The Intel SDM
 # (Vol. 1, 8.3.10) gives a worst-case error below 1 ulp of the 64-bit significand (2^-63) when rounding to nearest;
-# 2^-61 leaves room for FSIN's argument reduction on the small arguments here. A float32 store of such a result is
-# established only when every value within that distance rounds to the same float32 (aerofoil_float32_within()).
+# 2^-61 leaves room for FSIN's argument reduction on small arguments. That room is only taken for FSIN arguments up
+# to AEROFOIL_SIN_LIMIT (3*pi/4) in magnitude, where the reduction removes at most one multiple of pi/2 and, wherever
+# it removes one, |sin| is at least sin(pi/4); a larger argument leaves the stored sine unestablished. A float32 store
+# of such a result is established only when every value within that distance rounds to the same float32
+# (aerofoil_float32_within()).
 AEROFOIL_TRANSCENDENTAL_ERROR = Fraction(1, 1 << 61)
 AEROFOIL_DECIMAL_DIGITS = 90
 AEROFOIL_PI = Decimal("3.14159265358979323846264338327950288419716939937510582097494459230781640628620899862803482534211706798")
+AEROFOIL_SIN_LIMIT = Fraction(AEROFOIL_PI) * 3 / 4
 
 
 def _aerofoil_decimal(value):
@@ -9281,7 +9285,10 @@ def aerofoil_atan2(y, x):
 
 
 def aerofoil_sin(x):
-    """sin(x) for an exact rational x as a Decimal, by its Taylor series."""
+    """sin(x) for an exact rational x with |x| <= AEROFOIL_SIN_LIMIT as a Decimal, by its Taylor series (which loses
+    digits to cancellation for large |x|)."""
+    if abs(Fraction(x)) > AEROFOIL_SIN_LIMIT:
+        raise ValueError(f"aerofoil_sin() takes |x| <= 3*pi/4, not {float(x)!r}")
     value = _aerofoil_decimal(x)
     with localcontext() as context:
         context.prec = AEROFOIL_DECIMAL_DIGITS
@@ -9375,10 +9382,13 @@ def setup_aerofoil_written_y(argument_bits, precision):
     0x0042cf90 with each of its two arguments; its second call, with the stored sum, has fsin's result stored as a
     float32 through its second pointer, [ebp - 0xc] (fstp at 0x0042cfa6 after the fxch at 0x0042cfa4), which the
     mov at 0x0042b011 and 0x0042b014 copy to [edx + 4]: element + 0x0c. `y` is None when FSIN's result does not settle
-    that float32 (aerofoil_float32_within())."""
+    that float32 (aerofoil_float32_within()) or the stored sum is beyond AEROFOIL_SIN_LIMIT in magnitude."""
     domain = X87Arithmetic(precision)
     angle = domain.store(domain.add(domain.load(argument_bits), domain.load(_aerofoil_constant("0x0057fe7c"))))
-    y = None if angle is None else aerofoil_float32_within(aerofoil_sin(float32_exact(angle)))
+    if angle is None or abs(float32_exact(angle)) > AEROFOIL_SIN_LIMIT:
+        y = None
+    else:
+        y = aerofoil_float32_within(aerofoil_sin(float32_exact(angle)))
     return {"angle": angle, "y": y, "raised": sorted(domain.raised)}
 
 
@@ -9890,10 +9900,13 @@ def _aerofoil_merge(by_precision):
 
 
 def setup_aerofoil_lookup(name, bodies):
-    """find_body_record (0x005202b0) on a setup's name: the first body whose name equals it, ignoring the case of A-Z
-    (compare_names_ignoring_case.asm), or None. The body database is linked in file order (link_database_record.asm)
-    and the walk starts at its head."""
-    for body in bodies:
+    """find_body_record (0x005202b0) on a setup's name: the first body on the database's list whose name equals it,
+    ignoring the case of A-Z (compare_names_ignoring_case.asm), or None. The body loader clears EBX (0x0051ff77 in
+    load_body_database.asm) before it calls the record link (0x0051ff7b), which with EBX zero puts the record at the
+    head of the list (0x0042efe2, 0x0042efe5), and the walk starts at the head (0x005202bb) and follows + 0x10
+    (0x005202d3), so it meets the bodies in reverse file order: of two names that differ only in case, the later
+    declaration is found."""
+    for body in reversed(bodies):
         if ascii_casefold(body["type"]) == ascii_casefold(name):
             return body
     return None

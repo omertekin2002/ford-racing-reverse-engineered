@@ -5804,6 +5804,26 @@ class SetupAerofoilTests(unittest.TestCase):
         angles = self.angles(":CAR_TYPE A\n:AEROFOIL_ANGLES 1, 2\n:CAR_TYPE X\n:INHERIT_TYPE A\n:END\n")
         self.assertEqual((angles["X"]["events"][0]["ends"], angles["X"]["events"][0]["kinds"]), ("no_body", []))
 
+    def test_the_body_lookup_meets_the_bodies_in_reverse_file_order(self):
+        # The body loader puts each record at the head of the list, so of two names that differ only in case the
+        # lookup finds the later one.
+        angles = self.angles(":CAR_TYPE C\n:AEROFOIL_ANGLES -1.0, -1.0\n:END\n",
+                             ":TYPE C\n" + aerofoil_flat_block("FRONT_SPOILER") + ":TYPE c\n"
+                             + aerofoil_flat_block("FRONT_SPOILER") + aerofoil_flat_block("REAR_SPOILER") + ":END\n")
+        self.assertEqual(angles["C"]["body"]["name"], "c")
+        self.assertTrue(self.kinds(angles, "C")[8]["set_found"])
+
+    def test_a_sine_argument_beyond_three_quarters_pi_is_not_established(self):
+        for value in ("12000", "1" + "0" * 30):
+            with self.subTest(value=value):
+                angles = self.angles(f":CAR_TYPE C\n:AEROFOIL_ANGLES {value}, 0\n:END\n")
+                front = self.kinds(angles, "C")[1]
+                self.assertTrue(front["set_found"])
+                self.assertIsNone(front["y_after"])
+        self.assertIsNone(text_database.setup_aerofoil_written_y(0x40000000, 64)["y"])
+        with self.assertRaisesRegex(ValueError, r"aerofoil_sin\(\) takes \|x\| <= 3\*pi/4"):
+            text_database.aerofoil_sin(Fraction(3))
+
     def test_a_body_carries_what_an_earlier_setup_wrote(self):
         angles = self.angles(":CAR_TYPE c\n:AEROFOIL_ANGLES -1.0, -1.0\n:CAR_TYPE X\n:INHERIT_TYPE c\n:END\n",
                              ":TYPE C\n" + aerofoil_flat_block("FRONT_SPOILER") + aerofoil_flat_block("REAR_SPOILER")
