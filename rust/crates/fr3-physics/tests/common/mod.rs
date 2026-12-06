@@ -2,4 +2,5 @@
 #![allow(dead_code)]
 
 pub mod drive;
+pub mod race;
 pub mod track;

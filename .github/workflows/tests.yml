@@ -107,6 +107,8 @@ jobs:
           echo "FR3_TS_DRIVE_ORACLE=$RUNNER_TEMP/rust-oracle-drive.jsonl" >> "$GITHUB_ENV"
           npx --prefix engine tsx engine/scripts/rust-oracle-track.ts --drives > "$RUNNER_TEMP/rust-oracle-track.jsonl"
           echo "FR3_TS_TRACK_ORACLE=$RUNNER_TEMP/rust-oracle-track.jsonl" >> "$GITHUB_ENV"
+          npx --prefix engine tsx engine/scripts/rust-oracle-race-rules.ts --races > "$RUNNER_TEMP/rust-oracle-race-rules.jsonl"
+          echo "FR3_TS_RACE_RULES_ORACLE=$RUNNER_TEMP/rust-oracle-race-rules.jsonl" >> "$GITHUB_ENV"
       - name: Format
         run: cargo fmt --check
       - name: Clippy
@@ -128,3 +130,8 @@ jobs:
         run: |
           cargo build --release --locked -p fr3-physics --example track_parity --target wasm32-wasip1
           node scripts/run-wasi.mjs target/wasm32-wasip1/release/examples/track_parity.wasm ../game "$FR3_TS_TRACK_ORACLE"
+      # The race rules oracle test runs every scenario and race natively; this runs the same comparison in WebAssembly.
+      - name: Run the race rules and whole races in WebAssembly and compare with TypeScript
+        run: |
+          cargo build --release --locked -p fr3-physics --example race_parity --target wasm32-wasip1
+          node scripts/run-wasi.mjs target/wasm32-wasip1/release/examples/race_parity.wasm ../game "$FR3_TS_RACE_RULES_ORACLE"

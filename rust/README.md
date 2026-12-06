@@ -269,6 +269,26 @@ queries take `&self` and the ground path allocates nothing. `start_progress` is 
 given no position, for `Vehicle::reset_to`, and `track_progress_delta` and `wrap_track_progress` are `aiDriver.ts`'s
 lap-progress arithmetic. The `surfaceNameForPart` option is not ported (no caller passes it).
 
+The `race` module ports `engine/src/game/raceManager.ts`'s `RaceManager`, the race rules, with the racing-line
+sampling it reads (`sampleRacingLine` and `validateCircuit` from `aiDriver.ts`). `RaceManager::new(options)` rejects
+the setups TypeScript rejects, with the same messages (lap counts, one player, unique ids, RULES.DAT limits, each mode's
+field and laps, OVERTAKE's rules, checkpoints, intro and countdown lengths, too short a line), and builds the grid
+(staggered slots on the racing line, or OVERTAKE's single file with the player at the back). `update(dt, observations)`
+runs the phases (intro, the 3-2-1 countdown with "GO!", racing, finished, with a step split where the countdown ends),
+credits laps through ordered checkpoints from each car's observed track progress, times laps and the finish to the
+fraction of the step at which the line was crossed (and cuts the player's finishing step there), tracks wrong-way
+driving, and plays all five modes: RACING, RACING_BOOST (charges refilled each lap, `try_boost`), ELIMINATION (the last
+two cars cut on each lap but the last, places locked), RACELINE (the player's boost energy charged on the racing line,
+the lap's share on it) and OVERTAKE (the clock stopped at the limit part way through a step, passes counted, passed
+rivals recycled ahead of the field for the caller to place). `standings()`, `final_standings()`, `eliminations()`,
+`overtake()`, `raceline(id)`, `countdown_label()` and `finish_control()` (the player's controls easing into the AI's
+after the finish) return TypeScript's bits. `QuickRaceSelector` and `overtakeRules` (the OT_TIME/OTLIMIT/OTSPC table
+lookup, whose tables fr3-formats does not parse yet) are not ported; the caller passes an `OvertakeRules`.
+
+`cargo run --release -p fr3-physics --example race -- ../game [TRACK] [MODE] [--laps N]` runs a whole race in Rust:
+the race sweep's six cars on a real track, held on the grid through the countdown, then driven by the parity oracle's
+pure-pursuit driver under `RaceManager`'s rules to the finish, printing each lap, cut, pass and the final standings.
+
 `cargo run --release -p fr3-physics --example track_lap -- ../game [TRACK] [CAR] [--laps N] [--svg lap.svg]` loads a
 track (default `ICEAF`) as the race loader does and drives a car (default `FORD_GT`) around it from the start line with
 a pure-pursuit driver aiming at the racing line, printing the lap time, speeds, impacts and the stepping cost (about
@@ -339,7 +359,18 @@ three spheres' barrier contacts), then a lap of every track by one car (cycling 
 where the engine puts a car with no position, steered at the racing line by a pure-pursuit driver that runs wide into
 the barriers for two seconds in every fifteen and presses reset when stuck: about 900,000 frames, each comparing the car
 state, its track progress and the summed lap progress (113 values) with TypeScript's bit for bit;
-`examples/track_parity.rs` runs it in WebAssembly too. They need oracles written by the
+`examples/track_parity.rs` runs it in WebAssembly too. Its race rules oracle test checks that `RaceManager::new`
+rejects the same setups with the same messages, then runs three scenarios on every installed track, cycling through the
+five modes with random field sizes, player slots, laps, checkpoints, intro and countdown lengths, start progress, boost
+charges and durations, OVERTAKE rules and RULES.DAT limits, whose synthetic cars a seeded generator (the same one in
+both languages) drives forwards, backwards and in jumps, sometimes exactly onto the finish line, a checkpoint or the
+RACELINE tolerance, with skewed headings, threshold speeds, dropped, duplicated and NaN observations, boost requests,
+and zero, negative and NaN steps; then (with the script's `--races`) real races on every tenth track, one per mode in
+turn: six `sim::Vehicle` cars on `TrackSpatial` held on their grid slots through the countdown, driven and observed as
+the app observes them, recycled where OVERTAKE says, to two seconds after the finish. After every frame it compares the
+phase, the countdown label, the standings, the eliminations, OVERTAKE's and RACELINE's status, boost answers,
+recycles, `finish_control` and (in the races) every car's position and speed with TypeScript's bit for bit;
+`examples/race_parity.rs` runs it in WebAssembly too. They need oracles written by the
 TypeScript engine, the physics ones with Node 24, and skip themselves without them (outside CI):
 
 ```sh
@@ -361,6 +392,7 @@ npx --prefix engine tsx engine/scripts/rust-oracle-physics.ts > /tmp/rust-oracle
 npx --prefix engine tsx engine/scripts/rust-oracle-vehicle-setup.ts > /tmp/rust-oracle-vehicle-setup.jsonl  # Node 24+
 npx --prefix engine tsx engine/scripts/rust-oracle-drive.ts > /tmp/rust-oracle-drive.jsonl  # Node 24 or later
 npx --prefix engine tsx engine/scripts/rust-oracle-track.ts --drives > /tmp/rust-oracle-track.jsonl  # Node 24 or later
+npx --prefix engine tsx engine/scripts/rust-oracle-race-rules.ts --races > /tmp/rust-oracle-race-rules.jsonl  # Node 24+
 cd rust && FR3_TS_ORACLE=/tmp/rust-oracle.jsonl FR3_TS_DXT_ORACLE=/tmp/rust-oracle-dxt.jsonl \
   FR3_TS_XBX_ORACLE=/tmp/rust-oracle-xbx.jsonl FR3_TS_SCENE_ORACLE=/tmp/rust-oracle-scene.jsonl \
   FR3_TS_PCG_ORACLE=/tmp/rust-oracle-pcg.jsonl FR3_TS_SPC_ORACLE=/tmp/rust-oracle-spc.jsonl \
@@ -369,11 +401,14 @@ cd rust && FR3_TS_ORACLE=/tmp/rust-oracle.jsonl FR3_TS_DXT_ORACLE=/tmp/rust-orac
   FR3_TS_TRACKS_ORACLE=/tmp/rust-oracle-tracks.jsonl FR3_TS_RACE_ORACLE=/tmp/rust-oracle-race.jsonl \
   FR3_TS_SOUND_ORACLE=/tmp/rust-oracle-sound.jsonl FR3_TS_PHYSICS_ORACLE=/tmp/rust-oracle-physics.jsonl \
   FR3_TS_VEHICLE_SETUP_ORACLE=/tmp/rust-oracle-vehicle-setup.jsonl FR3_TS_DRIVE_ORACLE=/tmp/rust-oracle-drive.jsonl \
-  FR3_TS_TRACK_ORACLE=/tmp/rust-oracle-track.jsonl cargo test --workspace --release --locked -- --nocapture
+  FR3_TS_TRACK_ORACLE=/tmp/rust-oracle-track.jsonl FR3_TS_RACE_RULES_ORACLE=/tmp/rust-oracle-race-rules.jsonl \
+  cargo test --workspace --release --locked -- --nocapture
 cargo build --release --locked -p fr3-physics --example drive_parity --target wasm32-wasip1
 node scripts/run-wasi.mjs target/wasm32-wasip1/release/examples/drive_parity.wasm ../game /tmp/rust-oracle-drive.jsonl
 cargo build --release --locked -p fr3-physics --example track_parity --target wasm32-wasip1
 node scripts/run-wasi.mjs target/wasm32-wasip1/release/examples/track_parity.wasm ../game /tmp/rust-oracle-track.jsonl
+cargo build --release --locked -p fr3-physics --example race_parity --target wasm32-wasip1
+node scripts/run-wasi.mjs target/wasm32-wasip1/release/examples/race_parity.wasm ../game /tmp/rust-oracle-race-rules.jsonl
 ```
 
 CI runs all of this in the `rust` job of `.github/workflows/tests.yml`.
