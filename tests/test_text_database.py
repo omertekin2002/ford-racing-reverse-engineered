@@ -2989,9 +2989,29 @@ class CarEvidenceTests(unittest.TestCase):
         # The map pointing the reader at another instruction of the handler.
         stores = drifted(CAR_REFERENCE_STORES, ("CAR_ENGINE_TYPE", "read", "reader"), "0x00520ebc")
         problems = self.problems(stores=stores)
-        self.assertIn("CAR_ENGINE_TYPE: the reader site 0x00520ebc is not the instruction just before the string reader "
-                      "call at 0x00520ec1", problems)
+        self.assertIn("CAR_ENGINE_TYPE: the name read at 0x00520ec1 is not the instruction just after the name reader at "
+                      "0x00520ebc", problems)
         self.assertReports("CAR_ENGINE_TYPE name reader: site 0x00520ebc (8d559c) is not 89f8", problems)
+
+    def test_each_reference_handler_is_one_contiguous_run(self):
+        for tag, entry in CAR_REFERENCE_STORES.items():
+            read, lookup = entry["read"], entry["lookup"]
+            vas = [read["size"], read["buffer"], read["reader"], read["call"], lookup["name"], lookup["call"],
+                   entry["store"]]
+            by_va = {site["va"]: site["bytes"] for site in self.evidence}
+            self.assertEqual([int(va, 16) + len(by_va[int(va, 16)]) // 2 for va in vas[:-1]],
+                             [int(va, 16) for va in vas[1:]], tag)
+        # The setup map pointed at CAR_BODY_TYPE's identical buffer load while its own is not byte-checked: refused,
+        # and only CAR_SETUP_TYPE loses its basis.
+        stores = drifted(CAR_REFERENCE_STORES, ("CAR_SETUP_TYPE", "read", "buffer"), "0x005210f0")
+        found = car_evidence_problems(self.without(0x005211ad), self.tags, stores)
+        self.assertIn("CAR_SETUP_TYPE: the name buffer at 0x005210f0 is not the instruction just after the name size at "
+                      "0x005211a8", found["CAR_SETUP_TYPE"])
+        self.assertEqual([name for name, items in found.items() if items], ["CAR_SETUP_TYPE"])
+        # So is a lookup call or store borrowed from another handler.
+        stores = drifted(CAR_REFERENCE_STORES, ("CAR_SETUP_TYPE", "lookup", "name"), "0x005210fa")
+        self.assertIn("CAR_SETUP_TYPE: the lookup name at 0x005210fa is not the instruction just after the name read at "
+                      "0x005211b2", self.problems(stores=stores))
 
     def test_lookup_compared_offset_is_decoded_from_the_shape(self):
         self.assertEqual(lookup_compared_offset(LOOKUP_SHAPE), 0)
@@ -3111,13 +3131,37 @@ class CarEvidenceTests(unittest.TestCase):
         self.assertIn("engines: the next-tag reader 0x0052284d is not the instruction just before the call at "
                       "0x00522c16", problems)
         problems = self.problems(lookups=drifted(CAR_LOOKUPS, ("setups", "name", "reader"), "0x00524193"))
-        self.assertIn("setups: the name reader 0x00524193 is not between the name size and the call", problems)
+        self.assertIn("setups: 0x005244af, in the name read from 0x005244a7 to the call at 0x005244b3, is not a "
+                      "byte-checked name-read site or store", problems)
+        # A reader mapped outside the name read, with only a store where it was, is not passed to the call.
+        lookups = drifted(CAR_LOOKUPS, ("bodies", "name", "reader"), "0x0051f993")
+        self.assertIn("bodies: the name read from 0x0051ff80 to the call at 0x0051ff91 does not pass through its "
+                      "reader", self.problems(self.replaced(0x0051ff88, bytes="8945d0"), lookups=lookups))
         # Only the destination or a store to memory may sit between the reader and the call: an unchecked or
         # register-writing instruction there could replace EAX.
-        self.assertIn("tyres: 0x005238e9, between the name reader and the call, is not a byte-checked destination or "
-                      "store", self.problems(self.without(0x005238e9)))
-        self.assertIn("tyres: 0x005238e9, between the name reader and the call, is not a byte-checked destination or "
-                      "store", self.problems(self.replaced(0x005238e9, bytes="8b45e8")))
+        gap = ("tyres: 0x005238e9, in the name read from 0x005238dc to the call at 0x005238ec, is not a byte-checked "
+               "name-read site or store")
+        self.assertIn(gap, self.problems(self.without(0x005238e9)))
+        self.assertIn(gap, self.problems(self.replaced(0x005238e9, bytes="8b45e8")))
+        # The whole read, from the size to the call, is one run: a reader and call moved to INHERIT_TYPE's parent name
+        # read (which also passes ESI, but into a stack buffer) leave the record read's own reader unaccounted for.
+        evidence = sorted(self.evidence + [{"va": 0x00520935, "bytes": "89f0", "claim": "INHERIT_TYPE reader"}],
+                          key=lambda site: site["va"])
+        lookups = drifted(drifted(CAR_LOOKUPS, ("brakes", "name", "reader"), "0x00520935"),
+                          ("brakes", "name", "call"), "0x00520937")
+        self.assertIn("brakes: 0x005208c8, in the name read from 0x005208c0 to the call at 0x00520937, is not a "
+                      "byte-checked name-read site or store", self.problems(evidence, lookups=lookups))
+        # A payload step through EAX (with a destination from EAX to match) would clobber the reader.
+        evidence = [{**site, "bytes": {0x005208c5: "83c020", 0x005208ca: "89c2"}[site["va"]]}
+                    if site["va"] in (0x005208c5, 0x005208ca) else site for site in self.evidence]
+        self.assertIn("brakes: the payload step 0x005208c5 (83c020) advances EAX or EBX, which the string reader takes "
+                      "as the reader and the size", self.problems(evidence))
+        # A store to the reader's slot before the reader loads it.
+        evidence = [{**site, "bytes": {0x0051ff88: "8945e8", 0x0051ff8b: "8b45e8"}[site["va"]]}
+                    if site["va"] in (0x0051ff88, 0x0051ff8b) else site for site in self.evidence]
+        lookups = drifted(CAR_LOOKUPS, ("bodies", "name", "reader"), "0x0051ff8b")
+        self.assertIn("bodies: the store at 0x0051ff88 overwrites the reader's slot before 0x0051ff8b",
+                      self.problems(evidence, lookups=lookups))
 
     def test_car_tag_loop_head_is_checked(self):
         self.assertReports("Car tag loop next-tag read: no byte-checked car loader site at 0x00520acb",

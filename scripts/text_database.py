@@ -8239,9 +8239,11 @@ def car_evidence_problems(evidence, tag_ids, stores=None, record=None, lookups=N
         checks.call(f"{tag} name read", read["call"], STRING_READER)
         # mov eax, edi (89 /r), the reader the tag loop head passes the same way.
         checks.exact(f"{tag} name reader", read["reader"], "89f8")
-        if int(read["reader"], 16) + 2 != int(read["call"], 16):
-            problems.append(f"{tag}: the reader site {read['reader']} is not the instruction just before the string "
-                            f"reader call at {read['call']}")
+        # The handler is one run of byte-checked instructions, so no site can be borrowed from another handler.
+        problems += handler_run_problems(checks, tag, [
+            ("name size", read["size"]), ("name buffer", read["buffer"]), ("name reader", read["reader"]),
+            ("name read", read["call"]), ("lookup name", lookup["name"]), ("lookup call", lookup["call"]),
+            ("store", entry["store"])])
         if int(read["reader"], 16) in checks.by_va and not checks.about(read["reader"], tag):
             problems.append(f"{tag} name reader: the claim at {read['reader']} is not about {tag}")
         if buffer is not None and passed is not None:
@@ -8342,20 +8344,55 @@ def reader_problems(checks, name, entry, problems):
     if passed != head:
         problems.append(f"{name}: the name read passes {passed} at {reads['reader']}, not the reader the tag loop "
                         f"passes ({head} at {loop['reader']})")
-    va, call = int(reads["reader"], 16), int(reads["call"], 16)
-    if not int(reads["size"], 16) < va < call:
-        problems.append(f"{name}: the name reader {reads['reader']} is not between the name size and the call")
-        return
-    va += len(passed) // 2
-    # Nothing between the reader and the call may write EAX: only the destination or a store to memory.
+    problems += name_read_run_problems(checks, name, reads, passed)
+
+
+def handler_run_problems(checks, tag, sequence):
+    """Problems if the (label, va) sites in sequence, each byte-checked, are not one contiguous instruction run."""
+    problems = []
+    for (label, va), (next_label, next_va) in zip(sequence, sequence[1:], strict=False):
+        raw = checks.by_va.get(int(va, 16))
+        if raw is not None and int(next_va, 16) in checks.by_va and int(va, 16) + len(raw) // 2 != int(next_va, 16):
+            problems.append(f"{tag}: the {next_label} at {next_va} is not the instruction just after the {label} at {va}")
+    return problems
+
+
+def name_read_run_problems(checks, name, reads, passed):
+    """Problems if a CAR_LOOKUPS loader's name read, from its size to its call, is not one run of byte-checked
+    instructions made of its size, payload step, reader and destination, in that dependency order, and stores to
+    memory (none of which writes the reader's stack slot before the reader loads it)."""
+    problems = []
+    labels = {int(reads[key], 16): key for key in ("size", "payload", "reader", "destination")}
+    va, call = int(reads["size"], 16), int(reads["call"], 16)
+    reader_slot = memory_operand(passed)
+    seen = []
     while va < call:
-        raw_between = checks.by_va.get(va)
-        decoded = raw_between and memory_operand(raw_between)
-        if raw_between is None or not (va == int(reads["destination"], 16) or (decoded and decoded["kind"] == "store")):
-            problems.append(f"{name}: 0x{va:08x}, between the name reader and the call, is not a byte-checked "
-                            f"destination or store")
-            return
-        va += len(raw_between) // 2
+        raw = checks.by_va.get(va)
+        decoded = raw and memory_operand(raw)
+        if raw is None or not (va in labels or (decoded and decoded["kind"] == "store")):
+            problems.append(f"{name}: 0x{va:08x}, in the name read from {reads['size']} to the call at {reads['call']}, "
+                            f"is not a byte-checked name-read site or store")
+            return problems
+        if (va not in labels and reader_slot and "reader" not in seen
+                and (decoded["base"], decoded["disp"]) == (reader_slot["base"], reader_slot["disp"])):
+            problems.append(f"{name}: the store at 0x{va:08x} overwrites the reader's slot before {reads['reader']}")
+        seen.append(labels.get(va))
+        va += len(raw) // 2
+    if va != call:
+        problems.append(f"{name}: the name read from {reads['size']} does not end at the call at {reads['call']}")
+    missing = [key for key in ("payload", "reader", "destination") if key not in seen]
+    if missing:
+        problems.append(f"{name}: the name read from {reads['size']} to the call at {reads['call']} does not pass "
+                        f"through its {', '.join(missing)}")
+    elif seen.index("payload") > seen.index("destination"):
+        problems.append(f"{name}: the destination {reads['destination']} comes before the payload step "
+                        f"{reads['payload']}")
+    step = checks.by_va.get(int(reads["payload"], 16))
+    # The payload register must not be EAX or EBX, which carry the reader and the size to the call.
+    if step and len(step) == 6 and int(step[2:4], 16) & 7 in (0, 3):
+        problems.append(f"{name}: the payload step {reads['payload']} ({step}) advances EAX or EBX, which the string "
+                        f"reader takes as the reader and the size")
+    return problems
 
 
 def car_reference_bases(evidence=None, tag_ids=None):

@@ -638,12 +638,22 @@ Each loader's name read must also pass the loader's own reader in `EAX`
 the head of its tag loop passes to the next-tag dispatcher at `0x0042e530`
 (engine `0x0052284d`, gearbox `0x00523280`, tyre `0x00523887`, brake
 `0x00520880`, body `0x0051f993`, setup `0x00524193`, each just before its
-call). Between that reader and the string reader call only the name
-destination or a store to memory may sit (the tyre loader's
-`mov [ebp - 0x18], ecx` at `0x005238e9`, the body loader's
-`mov [ebp - 0x1c], ecx` at `0x0051ff8b`), and each must be byte-checked. A
-name read that passes anything else, or a reader that is not `mov eax, r32` or
-`mov eax, [ebp + n]`, removes the byte-checked basis of every link.
+call). The whole name read, from the name size to the string reader call,
+must be one run of byte-checked instructions (`name_read_run_problems()`): the
+size, the payload step, the reader and the destination, with the payload step
+before the destination and not through `EAX` or `EBX`, and otherwise only
+stores to memory that do not overwrite the reader's slot before it is loaded
+(the tyre loader's `mov [ebp - 0x18], ecx` at `0x005238e9`, the body loader's
+`mov [ebp - 0x1c], ecx` at `0x0051ff8b`). So a map pointed at another string
+read of the same loader, such as `INHERIT_TYPE`'s parent name read, is refused.
+A name read that passes anything else, or a reader that is not
+`mov eax, r32` or `mov eax, [ebp + n]`, removes the byte-checked basis of every
+link.
+
+Each car reference handler is likewise one run (`handler_run_problems()`):
+the name size, buffer, reader, string reader call, lookup name, lookup call
+and store follow one another with no gap, so a map that borrows a site from
+another handler removes that reference's byte-checked basis.
 
 All seven links are therefore resolved by the loader on byte-checked evidence.
 None is only declared by name. `resolve_car_references()` matches names the way
