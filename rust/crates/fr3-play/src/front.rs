@@ -304,6 +304,12 @@ impl Front {
                     }
                 }
                 Screen::Race if down => ui.key(key),
+                // A key let go over the pause menu still reaches the race, so it is not held when the race resumes.
+                Screen::Race => {
+                    if let Some(game) = &mut self.game {
+                        game.key(key, false);
+                    }
+                }
                 _ => {}
             }
             return Request::None;
