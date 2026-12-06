@@ -2783,7 +2783,13 @@ export class FordRacing3App {
     this.setStatus(`Loading ${formatCarDisplayName(this.assets, cfg)}`);
     try {
       const model = await this.getOrCompileModel(cfg.shapeFolder, livery);
-      if (req !== this.turntableRequest || this.disposed) return;
+      if (this.disposed) return;
+      if (req !== this.turntableRequest) {
+        // A car browsed past still compiled into the cache: trim it here too, or loads that finish after the
+        // selected car's would grow the cache past its limit.
+        this.trimModelCache();
+        return;
+      }
       if (cfg.car.liveries.length > 1) {
         // Cached by DemoAssets: inspect texture variants to hide no-op placeholder liveries.
         const bundle = await this.assets.load3dBundle(cfg.shapeFolder);
