@@ -5,7 +5,7 @@
 use fr3_formats::fonts::{AtlasGlyphMetrics, ParsedFont, build_font_atlas, parse_fonts};
 use fr3_formats::text::{lookup_glyph, transliterate_for_font_str};
 use fr3_physics::race::{OvertakeResult, RaceMode, RacePhase, RaceStanding};
-use fr3_render::{OverlayQuad, Renderer};
+use fr3_render::{OverlayQuad, OverlayTexture, Renderer};
 use fr3_vfs::Vfs;
 
 use crate::menu::Menu;
@@ -150,7 +150,7 @@ impl Hud {
             height: h * s,
             uv: [0.0; 4],
             colour,
-            font: false,
+            texture: OverlayTexture::None,
         });
     }
 
@@ -228,7 +228,7 @@ impl Hud {
                     height: glyph.height as f32 * scale * s,
                     uv: [m.u0 as f32, m.v0 as f32, m.u1 as f32, m.v1 as f32],
                     colour,
-                    font: true,
+                    texture: OverlayTexture::Font,
                 });
             }
             x += glyph.advance as f32 * scale;

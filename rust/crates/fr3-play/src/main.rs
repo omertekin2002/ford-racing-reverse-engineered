@@ -139,6 +139,8 @@ fn main() {
                 anisotropy,
                 menu_keys: flag("--menu-keys"),
                 audio_script: flag("--audio-script").map(PathBuf::from),
+                menu_frames: flag("--menu-frames").and_then(|v| v.parse().ok()).unwrap_or(10),
+                after_keys: flag("--after-keys"),
             };
             match fr3_play::capture::run(files, setup, &options, &out) {
                 Ok(report) => println!("{report}"),

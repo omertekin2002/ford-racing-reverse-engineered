@@ -348,12 +348,24 @@ impl Game {
         height: u32,
         fps: Option<f64>,
     ) {
+        hud.show_help = self.show_help;
+        hud.build(&self.session, width, height, fps);
+        self.render_with(renderer, &hud.quads, target, width, height);
+    }
+
+    /// Draws the race with `overlay` in place of the HUD (a menu screen over the race).
+    pub fn render_with(
+        &mut self,
+        renderer: &mut Renderer,
+        overlay: &[fr3_render::OverlayQuad],
+        target: &fr3_render::wgpu::TextureView,
+        width: u32,
+        height: u32,
+    ) {
         let Some(view) = self.view else {
             return;
         };
         let cars = self.car_instances();
-        hud.show_help = self.show_help;
-        hud.build(&self.session, width, height, fps);
         renderer.render(
             &RenderTarget {
                 view: target,
@@ -367,7 +379,7 @@ impl Game {
             },
             Some(self.track_model),
             &cars,
-            &hud.quads,
+            overlay,
         );
     }
 

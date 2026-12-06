@@ -1,0 +1,1904 @@
+//! The front end's screens and their flow: ports `engine/src/ui/menuController.ts` (`MenuController`, the screen
+//! stack and the values the screens change) and the screens `buildScreenScene` in `engine/src/app.ts` wires up: the
+//! title (START.UI), the main menu (GAMEF.UI), race mode (CMODE.UI), car (CAR.UI) and track (TRACK.UI) select, the
+//! race options (ROPT.UI), the options (OPTS.UI and its GMOPT, AUDIO, DISP, CTRLS and CRED pages), the pause screen
+//! (PAUSE.UI) and the results (RCRES.UI, then RCEND.UI). Each opens its real `.UI` script with the texts, textures
+//! and layout fr3.exe sets from code, as the TypeScript build does.
+
+use fr3_audio::MenuSound;
+use fr3_physics::race::RaceMode;
+
+use super::assets::UiAssets;
+use super::runtime::{Direction, DrawItem, ListRow, UiRect, UiScreen};
+
+/// Where the front end is (`MenuState`, the screens this build has).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum State {
+    Start,
+    MainMenu,
+    ModeSelect,
+    CarSelect,
+    TrackSelect,
+    RaceOptions,
+    Options,
+    OptionsGame,
+    OptionsAudio,
+    OptionsDisplay,
+    OptionsControls,
+    OptionsCredits,
+    Loading,
+    InGame,
+    Pause,
+    Results,
+    RaceEnd,
+}
+
+impl State {
+    /// The `.UI` script the state opens (`MENU_SCREEN_SCRIPTS`); `None` for what code draws.
+    pub fn script(self) -> Option<&'static str> {
+        Some(match self {
+            State::Start => "UI/START.UI",
+            State::MainMenu => "UI/GAMEF.UI",
+            State::ModeSelect => "UI/CMODE.UI",
+            State::CarSelect => "UI/CAR.UI",
+            State::TrackSelect => "UI/TRACK.UI",
+            State::RaceOptions => "UI/ROPT.UI",
+            State::Options => "UI/OPTS.UI",
+            State::OptionsGame => "UI/GMOPT.UI",
+            State::OptionsAudio => "UI/AUDIO.UI",
+            State::OptionsDisplay => "UI/DISP.UI",
+            State::OptionsControls => "UI/CTRLS.UI",
+            State::OptionsCredits => "UI/CRED.UI",
+            State::Pause => "UI/PAUSE.UI",
+            State::Results => "UI/RCRES.UI",
+            State::RaceEnd => "UI/RCEND.UI",
+            State::Loading | State::InGame => return None,
+        })
+    }
+
+    /// The TITLE text the exe sets (`MENU_SCREEN_TITLES`).
+    fn title(self) -> Option<&'static str> {
+        Some(match self {
+            State::MainMenu => "TXT_TITLE_MAIN_MENU",
+            State::ModeSelect => "TXT_TITLE_RACE_MODE_SELECT",
+            State::RaceOptions => "TXT_TITLE_RACE_SETTINGS",
+            State::Options => "TXT_TITLE_OPTIONS",
+            State::OptionsGame => "TXT_TITLE_OPTIONS_GAME",
+            State::OptionsAudio => "TXT_TITLE_OPTIONS_AUDIO",
+            State::OptionsDisplay => "TXT_TITLE_OPTIONS_DISPLAY",
+            State::OptionsControls => "TXT_TITLE_OPTIONS_CONTROL",
+            State::OptionsCredits => "TXT_TITLE_OPTIONS_CREDITS",
+            _ => return None,
+        })
+    }
+
+    pub fn is_options(self) -> bool {
+        matches!(
+            self,
+            State::Options
+                | State::OptionsGame
+                | State::OptionsAudio
+                | State::OptionsDisplay
+                | State::OptionsControls
+                | State::OptionsCredits
+        )
+    }
+
+    fn is_race_setup(self) -> bool {
+        matches!(
+            self,
+            State::ModeSelect | State::CarSelect | State::TrackSelect | State::RaceOptions
+        )
+    }
+
+    /// Screens drawn over the last race (`OVER_RACE_STATES`).
+    pub fn over_race(self) -> bool {
+        matches!(self, State::Pause | State::Results | State::RaceEnd)
+    }
+
+    pub const SCRIPTED: [State; 15] = [
+        State::Start,
+        State::MainMenu,
+        State::ModeSelect,
+        State::CarSelect,
+        State::TrackSelect,
+        State::RaceOptions,
+        State::Options,
+        State::OptionsGame,
+        State::OptionsAudio,
+        State::OptionsDisplay,
+        State::OptionsControls,
+        State::OptionsCredits,
+        State::Pause,
+        State::Results,
+        State::RaceEnd,
+    ];
+}
+
+pub const PC_ENTER_ICON: &str = "GRAPHICS\\GAME\\COMMON\\PC\\PCENTER.PSD";
+pub const PC_ESCAPE_ICON: &str = "GRAPHICS\\GAME\\COMMON\\PC\\PCESCAPE.PSD";
+pub const PC_KEY_C_ICON: &str = "GRAPHICS\\GAME\\COMMON\\PC\\PCKEYC.PSD";
+pub const CAR_BACKGROUND: &str = "GRAPHICS\\GAME\\BKGNDS\\CAR.PSD";
+pub const FORD_RACE_LOGO: &str = "GRAPHICS\\GAME\\COMMON\\FORDRACE.PSD";
+
+/// `GRAPHICS\GAME\COMMON\MODEICON\%s.PSD` per mode (CMODE.UI buttons, RCRES.UI MODEICON).
+pub fn mode_icon(mode: RaceMode) -> &'static str {
+    match mode {
+        RaceMode::Racing => "GRAPHICS\\GAME\\COMMON\\MODEICON\\RACING.PSD",
+        RaceMode::RacingBoost => "GRAPHICS\\GAME\\COMMON\\MODEICON\\BOOST.PSD",
+        RaceMode::Elimination => "GRAPHICS\\GAME\\COMMON\\MODEICON\\ELIMINAT.PSD",
+        RaceMode::Raceline => "GRAPHICS\\GAME\\COMMON\\MODEICON\\RACELINE.PSD",
+        RaceMode::Overtake => "GRAPHICS\\GAME\\COMMON\\MODEICON\\OVERT.PSD",
+    }
+}
+
+/// The mode's name and CMODE.UI description keys (`MODE_TEXT_KEYS`).
+pub fn mode_text(mode: RaceMode) -> (&'static str, &'static str) {
+    match mode {
+        RaceMode::Racing => ("TXT_GAME_MODE_STANDARD", "TXT_GAME_MODE_STANDARD_RACE_DES"),
+        RaceMode::RacingBoost => ("TXT_GAMEMODE_BOOST", "TXT_GAMEMODE_BOOST_DES"),
+        RaceMode::Elimination => ("TXT_GAME_MODE_ELIMINATION", "TXT_GAME_MODE_ELIMINATION_RACE_DES"),
+        RaceMode::Raceline => ("TXT_GAME_MODE_RACING_LINE", "TXT_GAME_MODE_RACING_LINE_DES"),
+        RaceMode::Overtake => ("TXT_GAMEMODE_OVERTAKE", "TXT_GAMEMODE_OVERTAKE_DES"),
+    }
+}
+
+/// Every graphic code sets on a screen, for loading and packing (`CODE_SET_UI_TEXTURES`).
+pub fn code_set_textures() -> Vec<&'static str> {
+    let mut out = vec![
+        PC_ENTER_ICON,
+        PC_ESCAPE_ICON,
+        PC_KEY_C_ICON,
+        CAR_BACKGROUND,
+        FORD_RACE_LOGO,
+    ];
+    out.extend(RaceMode::ALL.map(mode_icon));
+    out
+}
+
+const MENU_PULSE_SECONDS: f64 = 0.266667;
+const ARROW_PX: f64 = 19.0;
+const ARROW_GAP_PX: f64 = 5.0;
+const MENUBAR_ICON_NODES: [&str; 4] = ["MENUBAR_ICON", "MENUBAR_ICON2", "MENUBAR_PULSE", "MENUBAR_PULSE2"];
+const DISABLED_TEXT_RGB: [f64; 3] = [155.0, 155.0, 155.0];
+const PLAYER_ROW_RGBA: [u8; 4] = [255, 249, 135, 255];
+const VOLBAR_PX: f64 = 168.0;
+const VOLSLIDE_PX: f64 = 11.0;
+const HSC_TABLE_NODES: [&str; 8] = [
+    "HSC_TABLE_AREA",
+    "VEHICLE_CLASS_TXT",
+    "NAME_TITLE_TXT",
+    "CAR_TITLE_TXT",
+    "TIME_TITLE_TXT",
+    "NAME_LIST",
+    "CAR_LIST",
+    "TIME_LIST",
+];
+const HSC_INSTANT_SECONDS: f64 = 0.001;
+const CREDITS_SCROLL_RATE: f64 = 0.06;
+/// RCRES.UI's code-set layout (`RCRES_LAYOUT`): the intro, then the list after the first confirm.
+const RCRES_INTRO: (f64, f64) = (0.6, 0.652);
+const RCRES_LIST: (f64, f64, f64) = (0.419, 0.47, 0.51667);
+const RCRES_POSITION_HEIGHT: f64 = 0.042;
+const RCRES_MOVE_SECONDS: f64 = 0.2;
+
+pub const MAX_LAPS: u32 = 9;
+pub const MAX_OPPONENTS: u32 = 5;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldType {
+    Mix,
+    Match,
+}
+
+/// ROPT.UI's values plus the mode (`RaceOptions`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RaceOptions {
+    pub laps: u32,
+    /// 0 easy, 1 medium, 2 hard.
+    pub difficulty: usize,
+    pub mode: RaceMode,
+    pub opponents: u32,
+    pub field: FieldType,
+    pub catch_up: bool,
+}
+
+impl RaceOptions {
+    /// `validateRaceOptions`: ELIMINATION fixes 3 laps and 5 opponents, RACELINE and OVERTAKE 5 opponents.
+    fn fixed(mut self) -> RaceOptions {
+        self.laps = self.laps.clamp(1, MAX_LAPS);
+        self.opponents = self.opponents.min(MAX_OPPONENTS);
+        match self.mode {
+            RaceMode::Elimination => {
+                self.laps = 3;
+                self.opponents = 5;
+            }
+            RaceMode::Raceline | RaceMode::Overtake => self.opponents = 5,
+            _ => {}
+        }
+        self
+    }
+}
+
+/// The settings the options pages change (`MenuSettings`, the ones this build has).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Settings {
+    pub engine_volume: f64,
+    pub speech_volume: f64,
+    pub race_music_volume: f64,
+    pub menu_music_volume: f64,
+    pub kph: bool,
+    pub automatic: bool,
+    pub autosave: bool,
+    pub track_map: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            engine_volume: 1.0,
+            speech_volume: 1.0,
+            race_music_volume: 1.0,
+            menu_music_volume: 1.0,
+            kph: false,
+            automatic: true,
+            autosave: true,
+            track_map: true,
+        }
+    }
+}
+
+/// A car the menus offer (`MenuCar`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct MenuCar {
+    pub id: String,
+    pub name: String,
+    pub liveries: Vec<String>,
+    pub group: Option<String>,
+    /// CAR.UI's TOPSPEED, AGILITY, ACCELERATION and WEIGHT bars, 0..1.
+    pub ratings: [f64; 4],
+}
+
+/// A track the menus offer (`MenuTrack`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct MenuTrack {
+    pub id: String,
+    pub name: String,
+    pub group: Option<String>,
+}
+
+/// A row of the results (`RaceStanding`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResultRow {
+    pub car_name: String,
+    /// The time column as `formatResultsRowTimes` writes it.
+    pub time: String,
+    pub eliminated: bool,
+}
+
+/// What RCRES.UI shows for an OVERTAKE race.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OvertakeResult {
+    pub won: bool,
+    pub overtakes: u32,
+    pub required: f64,
+    pub time_left: f64,
+}
+
+/// A race to load.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Launch {
+    pub track: String,
+    pub car: String,
+    pub livery: Option<String>,
+    pub options: RaceOptions,
+    pub automatic: bool,
+}
+
+/// What the front end asks the game to do (`MenuCommand`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Command {
+    Launch(Launch),
+    Restart(Launch),
+    Resume,
+    QuitToMenu,
+    Sound(MenuSound),
+    /// Escape on the title screen (natively the game closes).
+    Quit,
+}
+
+/// One frame's menu keys (`MenuInput`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Input {
+    pub up: bool,
+    pub down: bool,
+    pub left: bool,
+    pub right: bool,
+    pub confirm: bool,
+    pub back: bool,
+    pub any_key: bool,
+    /// P or Escape during the race.
+    pub pause: bool,
+    /// A click at a point in normalized screen space.
+    pub click: Option<(f64, f64)>,
+    /// The pointer moved to a point in normalized screen space.
+    pub pointer: Option<(f64, f64)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Act {
+    QuickRace,
+    SinglePlayer,
+    Options,
+    Sub(State),
+    Continue,
+    Back,
+    Launch,
+    Resume,
+    Restart,
+    Quit,
+    ResetControls,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Key {
+    Car,
+    Track,
+    Laps,
+    Difficulty,
+    Opponents,
+    Field,
+    CatchUp,
+    EngineVolume,
+    SpeechVolume,
+    RaceMusicVolume,
+    MenuMusicVolume,
+    SpeedUnits,
+    Transmission,
+    Autosave,
+    TrackMap,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Action {
+    Act(Act),
+    Adjust(Key),
+    CarGroup(String),
+    TrackGroup(String),
+    /// CMODE.UI: pick the mode, then continue.
+    Mode(RaceMode),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Group,
+    Item,
+}
+
+struct ValueRow {
+    button: &'static str,
+    value: Option<&'static str>,
+    /// AUDIO's slider: the bar node and its knob.
+    slider: Option<(String, String)>,
+}
+
+struct Arrows {
+    rows: Vec<ValueRow>,
+    bar: &'static str,
+    last_focus: Option<Option<String>>,
+}
+
+#[derive(Default)]
+struct Extra {
+    /// CAR/TRACK: the page last shown (animations restart only when it changes).
+    page: Option<Page>,
+    /// CMODE: the focused button whose texts are shown.
+    shown: Option<Option<String>>,
+    arrows: Option<Arrows>,
+    /// RCRES: the list is open, and how far the titles have slid.
+    results: Option<(bool, f64)>,
+    /// CRED: the list's position and height.
+    credits: Option<(f64, f64)>,
+    dimmed: Vec<&'static str>,
+}
+
+/// An open screen (`AppMenuScene`).
+pub struct Scene {
+    pub state: State,
+    pub screen: UiScreen,
+    actions: Vec<(&'static str, Action)>,
+    extra: Extra,
+}
+
+impl Scene {
+    fn action(&self, id: &str) -> Option<&Action> {
+        self.actions
+            .iter()
+            .find(|(a, _)| a.eq_ignore_ascii_case(id))
+            .map(|(_, action)| action)
+    }
+}
+
+/// The front end's state machine.
+pub struct MenuController {
+    pub state: State,
+    previous: Option<State>,
+    history: Vec<State>,
+    pub scene: Option<Scene>,
+    pub cars: Vec<MenuCar>,
+    pub tracks: Vec<MenuTrack>,
+    car_groups: Vec<String>,
+    track_groups: Vec<String>,
+    car_index: usize,
+    track_index: usize,
+    livery_index: usize,
+    pub car_page: Page,
+    pub track_page: Page,
+    pub race_options: RaceOptions,
+    pub settings: Settings,
+    quick_races: Vec<Launch>,
+    quick_index: usize,
+    active: Option<Launch>,
+    standings: Vec<ResultRow>,
+    results_player: Option<usize>,
+    results_mode: Option<RaceMode>,
+    results_overtake: Option<OvertakeResult>,
+    commands: Vec<Command>,
+}
+
+fn groups_of<'a>(groups: impl Iterator<Item = Option<&'a String>>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for group in groups.flatten() {
+        if !out.contains(group) {
+            out.push(group.clone());
+        }
+    }
+    if out.len() >= 2 { out } else { Vec::new() }
+}
+
+fn wrap(value: i64, min: i64, max: i64, delta: i64) -> i64 {
+    let span = max - min + 1;
+    min + (value - min + delta).rem_euclid(span)
+}
+
+fn step_in_group(groups: &[Option<String>], index: usize, delta: i64, grouped: bool) -> usize {
+    let group = groups.get(index).cloned().flatten();
+    let members: Vec<usize> = (0..groups.len())
+        .filter(|&i| !grouped || groups[i] == group)
+        .collect();
+    if members.len() < 2 {
+        return index;
+    }
+    let at = members.iter().position(|&i| i == index).unwrap_or(0) as i64;
+    members[wrap(at, 0, members.len() as i64 - 1, delta) as usize]
+}
+
+/// Finishing position as fr3 prints it (`formatFinishingPosition`).
+pub fn format_finishing_position(assets: &UiAssets, place: usize) -> String {
+    let n = place.max(1);
+    let teen = (11..=13).contains(&(n % 100));
+    let suffix = if teen {
+        "TH"
+    } else {
+        ["TH", "ST", "ND", "RD"].get(n % 10).copied().unwrap_or("TH")
+    };
+    let ordinal = ["", "1ST", "2ND", "3RD", "4TH", "5TH", "6TH", "7TH", "8TH"].get(n).copied().unwrap_or("");
+    let digits = if ordinal.is_empty() {
+        None
+    } else {
+        assets
+            .lookup(&format!("TXT_GENERAL_POSITION_{ordinal}"))
+            .filter(|d| !d.is_empty())
+    };
+    let digits = digits.map_or_else(|| n.to_string(), str::to_owned);
+    let suffix = assets
+        .lookup(&format!("TXT_GENERAL_POSITION_{suffix}"))
+        .unwrap_or(suffix);
+    format!("{digits}{suffix}")
+}
+
+fn car_group_label(assets: &UiAssets, group: &str) -> String {
+    let upper = group.to_uppercase();
+    let key = match upper.as_str() {
+        "CLASSIC" => "TXT_CAR_THEME_ROAD_1".to_owned(),
+        "MODERN" => "TXT_CAR_THEME_ROAD_2".to_owned(),
+        "OFFROAD" => "TXT_CAR_THEME_OFF_ROAD".to_owned(),
+        _ => format!("TXT_CAR_THEME_{upper}"),
+    };
+    assets.lookup(&key).map_or_else(|| group.replace('_', " "), str::to_owned)
+}
+
+fn track_group_label(assets: &UiAssets, group: &str) -> String {
+    assets
+        .lookup(&format!("TXT_TRACKS_THEME_{}", group.to_uppercase()))
+        .map_or_else(|| group.replace('_', " "), str::to_owned)
+}
+
+/// Where a single-line draw item's text is painted (`drawnTextExtent`).
+fn drawn_text_extent(assets: &UiAssets, item: &DrawItem) -> Option<UiRect> {
+    let text = item.text.as_deref()?;
+    let width = assets
+        .measure_text(item.font, text)
+        .map_or(text.chars().count() as f64 * 9.0, |w| w)
+        / 640.0;
+    let h = if item.text_justify.is_nan() {
+        0
+    } else {
+        (item.text_justify.trunc().clamp(0.0, 8.0) as i32) % 3
+    };
+    let x = match h {
+        1 => item.text_rect.x,
+        2 => item.text_rect.x + item.text_rect.width - width,
+        _ => item.text_rect.x + (item.text_rect.width - width) / 2.0,
+    };
+    Some(UiRect {
+        x,
+        y: item.rect.y,
+        width,
+        height: item.rect.height,
+    })
+}
+
+/// Places a node at a screen position whatever its parent (`setNodeScreenPosition`).
+fn set_screen_position(screen: &mut UiScreen, assets: &UiAssets, id: &str, x: f64, y: f64) {
+    if !screen.set_position(id, 0.0, 0.0) {
+        return;
+    }
+    let Some(origin) = screen.node_rect(assets, id) else { return };
+    screen.set_position(id, 1.0, 1.0);
+    let Some(unit) = screen.node_rect(assets, id) else { return };
+    let sx = if unit.x - origin.x != 0.0 { unit.x - origin.x } else { 1.0 };
+    let sy = if unit.y - origin.y != 0.0 { unit.y - origin.y } else { 1.0 };
+    screen.set_position(id, (x - origin.x) / sx, (y - origin.y) / sy);
+}
+
+fn pin_menu_bar(screen: &mut UiScreen, scope: &str, x: f64, y: f64) {
+    screen.set_position(&format!("{scope}/MENUBAR"), x, y);
+    screen.set_texture(&format!("{scope}/MENUBAR_ICON"), Some(PC_ENTER_ICON));
+    screen.set_time_length(&format!("{scope}/MENUBAR_PULSE"), MENU_PULSE_SECONDS);
+    screen.set_visible(&format!("{scope}/MENUBAR_PULSE2"), false);
+    screen.set_visible(&format!("{scope}/MENUBAR_ICON2"), false);
+}
+
+fn arm_vertical_bar(screen: &mut UiScreen, scope: &str) {
+    screen.set_texture(&format!("{scope}/MENUBAR_ICON"), Some(PC_ENTER_ICON));
+    screen.set_time_length(&format!("{scope}/MENUBAR_PULSE"), MENU_PULSE_SECONDS);
+}
+
+impl MenuController {
+    pub fn new(cars: Vec<MenuCar>, tracks: Vec<MenuTrack>, default_track: &str, quick_races: Vec<Launch>) -> Self {
+        let track_index = tracks
+            .iter()
+            .position(|t| t.id.eq_ignore_ascii_case(default_track))
+            .unwrap_or(0);
+        MenuController {
+            state: State::Start,
+            previous: None,
+            history: Vec::new(),
+            scene: None,
+            car_groups: groups_of(cars.iter().map(|c| c.group.as_ref())),
+            track_groups: groups_of(tracks.iter().map(|t| t.group.as_ref())),
+            cars,
+            tracks,
+            car_index: 0,
+            track_index,
+            livery_index: 0,
+            car_page: Page::Item,
+            track_page: Page::Item,
+            race_options: RaceOptions {
+                laps: 3,
+                difficulty: 1,
+                mode: RaceMode::Racing,
+                opponents: MAX_OPPONENTS,
+                field: FieldType::Mix,
+                catch_up: false,
+            },
+            settings: Settings::default(),
+            quick_races,
+            quick_index: 0,
+            active: None,
+            standings: Vec::new(),
+            results_player: None,
+            results_mode: None,
+            results_overtake: None,
+            commands: Vec::new(),
+        }
+    }
+
+    /// Opens the title screen (call once the assets are in).
+    pub fn start(&mut self, assets: &UiAssets) {
+        self.open(assets, State::Start);
+    }
+
+    pub fn drain_commands(&mut self) -> Vec<Command> {
+        std::mem::take(&mut self.commands)
+    }
+
+    pub fn car(&self) -> Option<&MenuCar> {
+        self.cars.get(self.car_index)
+    }
+
+    pub fn track(&self) -> Option<&MenuTrack> {
+        self.tracks.get(self.track_index)
+    }
+
+    fn sound(&mut self, sound: MenuSound) {
+        self.commands.push(Command::Sound(sound));
+    }
+
+    /// One frame: animations, then the keys (`MenuController.update`), then the screen's per-frame hook.
+    pub fn update(&mut self, assets: &UiAssets, dt: f64, input: Input) {
+        if let Some(scene) = &mut self.scene {
+            scene.screen.update(dt);
+        }
+        let input = self.filter_input(assets, input);
+        self.handle(assets, input);
+        self.tick(assets, dt);
+    }
+
+    fn handle(&mut self, assets: &UiAssets, input: Input) {
+        match self.state {
+            State::InGame => {
+                if input.pause {
+                    self.reset(assets, State::Pause);
+                }
+                return;
+            }
+            State::Loading => {
+                return;
+            }
+            State::Start => {
+                if input.back {
+                    self.commands.push(Command::Quit);
+                } else if input.any_key || input.confirm || input.click.is_some() {
+                    self.sound(MenuSound::Confirm);
+                    self.reset(assets, State::MainMenu);
+                }
+                return;
+            }
+            _ => {}
+        }
+        if input.back {
+            self.activate(assets, Act::Back);
+            return;
+        }
+        if self.state == State::Pause && input.pause {
+            self.activate(assets, Act::Resume);
+            return;
+        }
+        let Some(scene) = &self.scene else { return };
+        let focused = scene.screen.focused_id().map(str::to_owned);
+        let horizontal = if input.left {
+            -1
+        } else if input.right {
+            1
+        } else {
+            0
+        };
+        let key = if horizontal != 0 { self.horizontal_key(focused.as_deref()) } else { None };
+        if let Some(key) = key {
+            if self.apply_adjust(assets, key, horizontal) {
+                self.sound(MenuSound::Navigate);
+            }
+        } else if let Some(scene) = &mut self.scene {
+            let direction = [
+                (input.up, Direction::Up),
+                (input.down, Direction::Down),
+                (input.left, Direction::Left),
+                (input.right, Direction::Right),
+            ]
+            .into_iter()
+            .find_map(|(on, d)| on.then_some(d));
+            if let Some(direction) = direction {
+                scene.screen.move_focus(direction);
+            }
+        }
+        if let (Some((x, y)), Some(scene)) = (input.pointer, &mut self.scene) {
+            scene.screen.pointer_move(assets, x, y);
+        }
+        let now = self.scene.as_ref().and_then(|s| s.screen.focused_id().map(str::to_owned));
+        if self.scene.is_some() && focused != now {
+            self.sound(MenuSound::Navigate);
+        }
+        if let Some((x, y)) = input.click {
+            let hit = self.scene.as_mut().and_then(|s| s.screen.pointer_move(assets, x, y));
+            let action = hit
+                .and_then(|id| self.scene.as_ref().and_then(|s| s.action(&id).cloned()))
+                .or_else(|| self.pointer_action(assets, x, y));
+            if let Some(action) = action {
+                self.run_action(assets, action);
+            }
+        } else if input.confirm {
+            let action = now.and_then(|id| self.scene.as_ref().and_then(|s| s.action(&id).cloned()));
+            match action {
+                Some(action) => {
+                    self.run_action(assets, action);
+                }
+                None => self.confirm_default(assets),
+            }
+        }
+    }
+
+    fn horizontal_key(&self, focused: Option<&str>) -> Option<Key> {
+        if let Some(Action::Adjust(key)) = focused.and_then(|id| self.scene.as_ref()?.action(id)) {
+            return Some(*key);
+        }
+        match self.state {
+            State::CarSelect if self.car_page == Page::Item => Some(Key::Car),
+            State::TrackSelect if self.track_page == Page::Item => Some(Key::Track),
+            _ => None,
+        }
+    }
+
+    fn confirm_default(&mut self, assets: &UiAssets) {
+        match self.state {
+            State::CarSelect | State::TrackSelect | State::ModeSelect | State::Results => {
+                self.activate(assets, Act::Continue);
+            }
+            State::RaceOptions => {
+                self.activate(assets, Act::Launch);
+            }
+            _ => {}
+        }
+    }
+
+    fn run_action(&mut self, assets: &UiAssets, action: Action) -> bool {
+        match action {
+            Action::Act(act) => self.activate(assets, act),
+            Action::Adjust(key) => {
+                let changed = self.apply_adjust(assets, key, 1);
+                if changed {
+                    self.sound(MenuSound::Navigate);
+                }
+                changed
+            }
+            Action::CarGroup(group) => self.select_car_group(assets, Some(group), true),
+            Action::TrackGroup(group) => self.select_track_group(assets, Some(group), true),
+            Action::Mode(mode) => {
+                if !self.state.is_race_setup() {
+                    return false;
+                }
+                self.sound(MenuSound::Confirm);
+                self.race_options = RaceOptions {
+                    mode,
+                    ..self.race_options
+                }
+                .fixed();
+                self.refresh(assets);
+                self.activate(assets, Act::Continue)
+            }
+        }
+    }
+
+    fn pointer_action(&self, _assets: &UiAssets, x: f64, _y: f64) -> Option<Action> {
+        // CAR/TRACK item pages step with a click on either half of the page (TRACK_CYCLE_RECT / the turntable).
+        match self.state {
+            State::CarSelect if self.car_page == Page::Item => {
+                Some(Action::Adjust(Key::Car)).filter(|_| x >= 0.5)
+            }
+            State::TrackSelect if self.track_page == Page::Item => {
+                Some(Action::Adjust(Key::Track)).filter(|_| x >= 0.5)
+            }
+            _ => None,
+        }
+    }
+
+    /// The race finished: RCRES.UI over it (`finishRace`).
+    pub fn finish_race(
+        &mut self,
+        assets: &UiAssets,
+        rows: Vec<ResultRow>,
+        player: Option<usize>,
+        mode: RaceMode,
+        overtake: Option<OvertakeResult>,
+    ) {
+        if self.state != State::InGame {
+            return;
+        }
+        self.standings = rows;
+        self.results_player = player;
+        self.results_mode = Some(mode);
+        self.results_overtake = overtake;
+        self.reset(assets, State::Results);
+    }
+
+    /// A race started without the menus (a command line or a page address that names one): the front end waits for
+    /// it as if it had launched it, so its results, RETRY and EXIT work.
+    pub fn external_launch(&mut self, assets: &UiAssets, setup: &crate::session::RaceSetup) {
+        let launch = Launch {
+            track: setup.track.clone(),
+            car: setup.car.clone(),
+            livery: None,
+            options: RaceOptions {
+                laps: setup.laps.max(1.0) as u32,
+                difficulty: setup.difficulty,
+                mode: setup.mode,
+                opponents: setup.opponent_count as u32,
+                field: FieldType::Mix,
+                catch_up: setup.catch_up,
+            },
+            automatic: setup.automatic,
+        };
+        self.race_options = launch.options;
+        self.active = Some(launch);
+        self.reset(assets, State::Loading);
+    }
+
+    /// The race is loaded and running.
+    pub fn race_started(&mut self, assets: &UiAssets) {
+        if self.state == State::Loading {
+            self.reset(assets, State::InGame);
+        }
+    }
+
+    /// The race failed to load: back to the main menu.
+    pub fn race_failed(&mut self, assets: &UiAssets) {
+        self.active = None;
+        self.reset(assets, State::MainMenu);
+    }
+
+    fn activate(&mut self, assets: &UiAssets, act: Act) -> bool {
+        let sound = if act == Act::Back { MenuSound::Back } else { MenuSound::Confirm };
+        let at = self.commands.len();
+        let done = match act {
+            Act::QuickRace => {
+                if self.quick_races.is_empty() {
+                    return false;
+                }
+                let mut launch = self.quick_races[self.quick_index].clone();
+                self.quick_index = (self.quick_index + 1) % self.quick_races.len();
+                launch.automatic = self.settings.automatic;
+                self.launch(assets, launch, false);
+                true
+            }
+            Act::SinglePlayer => {
+                self.go(assets, State::ModeSelect);
+                true
+            }
+            Act::Options => {
+                self.go(assets, State::Options);
+                true
+            }
+            Act::Sub(state) => {
+                self.go(assets, state);
+                true
+            }
+            Act::Continue => self.continue_flow(assets),
+            Act::Back => self.back(assets),
+            Act::Launch => {
+                let Some(car) = self.car() else { return false };
+                let launch = Launch {
+                    track: self.track().map_or_else(String::new, |t| t.id.clone()),
+                    car: car.id.clone(),
+                    livery: car.liveries.get(self.livery_index).cloned(),
+                    options: self.race_options,
+                    automatic: self.settings.automatic,
+                };
+                self.launch(assets, launch, false);
+                true
+            }
+            Act::Resume => {
+                self.commands.push(Command::Resume);
+                self.reset(assets, State::InGame);
+                true
+            }
+            Act::Restart => {
+                let Some(active) = self.active.clone() else { return false };
+                self.launch(assets, active, true);
+                true
+            }
+            Act::Quit => {
+                self.release_race();
+                self.reset(assets, State::MainMenu);
+                true
+            }
+            Act::ResetControls => {
+                self.refresh(assets);
+                true
+            }
+        };
+        if done {
+            self.commands.insert(at, Command::Sound(sound));
+        }
+        done
+    }
+
+    fn launch(&mut self, assets: &UiAssets, launch: Launch, restart: bool) {
+        self.active = Some(launch.clone());
+        self.standings.clear();
+        self.commands.push(if restart {
+            Command::Restart(launch)
+        } else {
+            Command::Launch(launch)
+        });
+        self.reset(assets, State::Loading);
+    }
+
+    fn release_race(&mut self) {
+        if self.active.take().is_some() {
+            self.commands.push(Command::QuitToMenu);
+        }
+        self.standings.clear();
+    }
+
+    fn continue_flow(&mut self, assets: &UiAssets) -> bool {
+        match self.state {
+            State::ModeSelect => {
+                if self.cars.is_empty() {
+                    return false;
+                }
+                self.open_car_select(assets);
+                true
+            }
+            State::CarSelect => {
+                if self.car_page == Page::Group {
+                    let group = self.car().and_then(|c| c.group.clone());
+                    return self.select_car_group(assets, group, true);
+                }
+                self.track_page = if self.track_groups.is_empty() { Page::Item } else { Page::Group };
+                self.go(assets, State::TrackSelect);
+                true
+            }
+            State::TrackSelect => {
+                if self.track_page == Page::Group {
+                    let group = self.track().and_then(|t| t.group.clone());
+                    return self.select_track_group(assets, group, true);
+                }
+                self.go(assets, State::RaceOptions);
+                true
+            }
+            State::RaceOptions => self.activate(assets, Act::Launch),
+            State::Results => {
+                self.reset(assets, State::RaceEnd);
+                true
+            }
+            s if s.is_options() => self.back(assets),
+            _ => false,
+        }
+    }
+
+    fn open_car_select(&mut self, assets: &UiAssets) {
+        self.car_page = if self.car_groups.is_empty() { Page::Item } else { Page::Group };
+        self.go(assets, State::CarSelect);
+    }
+
+    fn select_car_group(&mut self, assets: &UiAssets, group: Option<String>, open_item: bool) -> bool {
+        if self.state != State::CarSelect {
+            return false;
+        }
+        if !self.car_groups.is_empty()
+            && let Some(group) = &group
+            && self.car().and_then(|c| c.group.as_ref()) != Some(group)
+        {
+            let Some(first) = self.cars.iter().position(|c| c.group.as_ref() == Some(group)) else {
+                return false;
+            };
+            self.car_index = first;
+            self.livery_index = 0;
+        }
+        if open_item {
+            self.car_page = Page::Item;
+        }
+        self.refresh(assets);
+        true
+    }
+
+    fn select_track_group(&mut self, assets: &UiAssets, group: Option<String>, open_item: bool) -> bool {
+        if self.state != State::TrackSelect {
+            return false;
+        }
+        if !self.track_groups.is_empty()
+            && let Some(group) = &group
+            && self.track().and_then(|t| t.group.as_ref()) != Some(group)
+        {
+            let Some(first) = self.tracks.iter().position(|t| t.group.as_ref() == Some(group)) else {
+                return false;
+            };
+            self.track_index = first;
+        }
+        if open_item {
+            self.track_page = Page::Item;
+        }
+        self.refresh(assets);
+        true
+    }
+
+    fn apply_adjust(&mut self, assets: &UiAssets, key: Key, step: i64) -> bool {
+        let o = self.race_options;
+        let s = self.settings;
+        let changed = match key {
+            Key::Car => {
+                let groups: Vec<Option<String>> = self.cars.iter().map(|c| c.group.clone()).collect();
+                let next = step_in_group(&groups, self.car_index, step, !self.car_groups.is_empty());
+                if next == self.car_index {
+                    return false;
+                }
+                self.car_index = next;
+                self.livery_index = 0;
+                true
+            }
+            Key::Track => {
+                let groups: Vec<Option<String>> = self.tracks.iter().map(|t| t.group.clone()).collect();
+                let next = step_in_group(&groups, self.track_index, step, !self.track_groups.is_empty());
+                if next == self.track_index {
+                    return false;
+                }
+                self.track_index = next;
+                true
+            }
+            Key::Laps => {
+                self.race_options.laps = wrap(i64::from(o.laps), 1, i64::from(MAX_LAPS), step) as u32;
+                true
+            }
+            Key::Opponents => {
+                self.race_options.opponents = wrap(i64::from(o.opponents), 0, i64::from(MAX_OPPONENTS), step) as u32;
+                true
+            }
+            Key::Difficulty => {
+                self.race_options.difficulty = wrap(o.difficulty as i64, 0, 2, step) as usize;
+                true
+            }
+            Key::Field => {
+                self.race_options.field = if o.field == FieldType::Mix {
+                    FieldType::Match
+                } else {
+                    FieldType::Mix
+                };
+                true
+            }
+            Key::CatchUp => {
+                self.race_options.catch_up = !o.catch_up;
+                true
+            }
+            Key::EngineVolume | Key::SpeechVolume | Key::RaceMusicVolume | Key::MenuMusicVolume => {
+                let value = match key {
+                    Key::EngineVolume => &mut self.settings.engine_volume,
+                    Key::SpeechVolume => &mut self.settings.speech_volume,
+                    Key::RaceMusicVolume => &mut self.settings.race_music_volume,
+                    _ => &mut self.settings.menu_music_volume,
+                };
+                let next = (((*value + step as f64 * 0.1) * 100.0).round() / 100.0).clamp(0.0, 1.0);
+                let changed = next != *value;
+                *value = next;
+                changed
+            }
+            Key::SpeedUnits => {
+                self.settings.kph = !s.kph;
+                true
+            }
+            Key::Transmission => {
+                self.settings.automatic = !s.automatic;
+                true
+            }
+            Key::Autosave => {
+                self.settings.autosave = !s.autosave;
+                true
+            }
+            Key::TrackMap => {
+                self.settings.track_map = !s.track_map;
+                true
+            }
+        };
+        self.race_options = self.race_options.fixed();
+        let changed = changed && (self.race_options != o || self.settings != s || matches!(key, Key::Car | Key::Track));
+        if changed {
+            self.refresh(assets);
+        }
+        changed
+    }
+
+    fn back(&mut self, assets: &UiAssets) -> bool {
+        match self.state {
+            State::MainMenu => {
+                self.reset(assets, State::Start);
+                return true;
+            }
+            State::CarSelect if self.car_page == Page::Item && !self.car_groups.is_empty() => {
+                self.car_page = Page::Group;
+                self.refresh(assets);
+                return true;
+            }
+            State::TrackSelect if self.track_page == Page::Item && !self.track_groups.is_empty() => {
+                self.track_page = Page::Group;
+                self.refresh(assets);
+                return true;
+            }
+            State::Pause => {
+                self.commands.push(Command::Resume);
+                self.reset(assets, State::InGame);
+                return true;
+            }
+            State::Results => {
+                self.reset(assets, State::RaceEnd);
+                return true;
+            }
+            State::RaceEnd => {
+                self.release_race();
+                self.reset(assets, State::MainMenu);
+                return true;
+            }
+            State::Start | State::InGame | State::Loading => return false,
+            _ => {}
+        }
+        if let Some(previous) = self.history.pop() {
+            if previous == State::Pause {
+                self.reset(assets, State::Pause);
+            } else {
+                self.open(assets, previous);
+            }
+            return true;
+        }
+        if self.state.is_race_setup() || self.state.is_options() {
+            self.reset(assets, State::MainMenu);
+            return true;
+        }
+        false
+    }
+
+    fn go(&mut self, assets: &UiAssets, state: State) {
+        self.history.push(self.state);
+        self.open(assets, state);
+    }
+
+    fn reset(&mut self, assets: &UiAssets, state: State) {
+        self.history.clear();
+        self.open(assets, state);
+    }
+
+    fn open(&mut self, assets: &UiAssets, state: State) {
+        if state != self.state {
+            self.previous = Some(self.state);
+        }
+        self.state = state;
+        self.scene = match self.build(assets, state) {
+            Ok(scene) => scene,
+            Err(error) => {
+                log::warn!("menu: {error}");
+                None
+            }
+        };
+        self.refresh(assets);
+        self.tick(assets, 0.0);
+    }
+
+    /// Whether the options were opened from the pause screen (they then show over the race).
+    pub fn in_game_options(&self) -> bool {
+        self.state.is_options() && self.history.contains(&State::Pause)
+    }
+
+    fn reveal(screen: &mut UiScreen, id: &str, on: bool) {
+        screen.reveal(id, on);
+    }
+
+    fn build(&self, assets: &UiAssets, state: State) -> Result<Option<Scene>, String> {
+        let Some(path) = state.script() else { return Ok(None) };
+        let mut screen = UiScreen::load(assets, path)?;
+        if let Some(title) = state.title() {
+            screen.set_text("TITLE", Some(title));
+        }
+        screen.set_texture("BACK_ICON", Some(PC_ESCAPE_ICON));
+        // `view.inGameOptions`: the options opened from PAUSE run over the race.
+        let over_race = state.is_options() && self.history.contains(&State::Pause);
+        let in_game = |screen: &mut UiScreen| {
+            if over_race {
+                let id = screen.id.clone();
+                screen.set_texture(&id, None);
+            }
+            screen.set_visible("IN_GAME_DARK_STRIP", over_race);
+        };
+        let return_focus = |screen: &mut UiScreen, map: &[(State, &str)]| {
+            if let Some((_, id)) = map.iter().find(|(s, _)| Some(*s) == self.previous) {
+                screen.set_focus(Some(id));
+            }
+        };
+        let mut actions: Vec<(&'static str, Action)> = Vec::new();
+        let mut extra = Extra::default();
+        let value_rows = |rows: &[(&'static str, &'static str)]| -> Vec<ValueRow> {
+            rows.iter()
+                .map(|(b, v)| ValueRow {
+                    button: b,
+                    value: (!v.is_empty()).then_some(*v),
+                    slider: None,
+                })
+                .collect()
+        };
+        match state {
+            State::Start => {
+                screen.set_text("BUTTON1", Some("TXT_START_PRESS_ANY_KEY_PC"));
+                screen.set_text_raw("VERSION", None);
+            }
+            State::MainMenu => {
+                for id in ["BUTTON1", "BUTTON2", "BUTTON3", "BUTTON4"] {
+                    Self::reveal(&mut screen, id, true);
+                }
+                // MULTIPLAYER has no split screen here; SHUFFLE COMPETITION (COMP.DAT's cups) is the TypeScript build's.
+                screen.set_enabled("BUTTON3", false);
+                Self::reveal(&mut screen, "BUTTON5", true);
+                screen.set_text("BUTTON5", Some("TXT_MENU_BUTTON_COMPETITION"));
+                screen.set_enabled("BUTTON5", false);
+                Self::reveal(&mut screen, "BUTTON6", false);
+                screen.set_text_raw("GAME_VERSION_INFO", None);
+                screen.enable_selection_bar("MENUBAR");
+                screen.set_focus(Some("BUTTON1"));
+                return_focus(&mut screen, &[(State::ModeSelect, "BUTTON2"), (State::Options, "BUTTON4")]);
+                actions = vec![
+                    ("BUTTON1", Action::Act(Act::QuickRace)),
+                    ("BUTTON2", Action::Act(Act::SinglePlayer)),
+                    ("BUTTON4", Action::Act(Act::Options)),
+                ];
+            }
+            State::ModeSelect => {
+                let modes = [
+                    ("BUTTON1", RaceMode::Racing),
+                    ("BUTTON2", RaceMode::RacingBoost),
+                    ("BUTTON3", RaceMode::Elimination),
+                    ("BUTTON4", RaceMode::Raceline),
+                    ("BUTTON5", RaceMode::Overtake),
+                ];
+                for i in 1..=17 {
+                    Self::reveal(&mut screen, &format!("BUTTON{i}"), i <= modes.len());
+                }
+                for (id, mode) in modes {
+                    screen.set_texture(id, Some(mode_icon(mode)));
+                    actions.push((id, Action::Mode(mode)));
+                }
+                let id = screen.id.clone();
+                pin_menu_bar(&mut screen, &id, 0.1392, 0.4521);
+                let focus = modes
+                    .iter()
+                    .find(|(_, m)| *m == self.race_options.mode)
+                    .map_or("BUTTON1", |(id, _)| id);
+                screen.set_focus(Some(focus));
+            }
+            State::CarSelect => {
+                let id = screen.id.clone();
+                screen.set_texture(&id, Some(CAR_BACKGROUND));
+                screen.set_texture("GROUPWINDOW/BACK_ICON", Some(PC_ESCAPE_ICON));
+                screen.set_texture("CARINFOWINDOW/BACK_ICON", Some(PC_ESCAPE_ICON));
+                screen.set_text("GROUPWINDOW/TITLE", Some("TXT_TITLE_CAR_THEME"));
+                screen.set_text("CARINFOWINDOW/TITLE", Some("TXT_TITLE_CAR_SELECT"));
+                screen.set_texture("COLOUR_ICON", Some(PC_KEY_C_ICON));
+                screen.set_text_raw("LOCKEDTEXT", None);
+                screen.set_text_raw("FR3_PAGE_HELPER_TEXT", None);
+                pin_menu_bar(&mut screen, "CARNAMEWINDOW", 0.0579, 0.1687);
+                for i in 0..8 {
+                    let id: &'static str = ["BUTTON1", "BUTTON2", "BUTTON3", "BUTTON4", "BUTTON5", "BUTTON6", "BUTTON7", "BUTTON8"][i];
+                    let group = self.car_groups.get(i);
+                    Self::reveal(&mut screen, id, group.is_some());
+                    if let Some(group) = group {
+                        screen.set_text_raw(id, Some(&car_group_label(assets, group)));
+                        actions.push((id, Action::CarGroup(group.clone())));
+                    }
+                }
+                screen.enable_selection_bar("GROUPWINDOW/MENUBAR");
+            }
+            State::TrackSelect => {
+                screen.set_texture("GROUPWINDOW/BACK_ICON", Some(PC_ESCAPE_ICON));
+                screen.set_texture("TRACKINFOWINDOW/BACK_ICON", Some(PC_ESCAPE_ICON));
+                screen.set_text("GROUPWINDOW/TITLE", Some("TXT_TITLE_TRACK_THEME"));
+                screen.set_text("TRACKINFOWINDOW/TITLE", Some("TXT_TITLE_TRACK_SELECT"));
+                screen.set_text_raw("UNLOCKTEXT", None);
+                Self::reveal(&mut screen, "UNLOCKTEXT", false);
+                pin_menu_bar(&mut screen, "TRACKINFOWINDOW", 0.0781, 0.1479);
+                for i in 0..6 {
+                    let id: &'static str = ["BUTTON1", "BUTTON2", "BUTTON3", "BUTTON4", "BUTTON5", "BUTTON6"][i];
+                    let group = self.track_groups.get(i);
+                    Self::reveal(&mut screen, id, group.is_some());
+                    if let Some(group) = group {
+                        screen.set_text_raw(id, Some(&track_group_label(assets, group)));
+                        actions.push((id, Action::TrackGroup(group.clone())));
+                    }
+                }
+                screen.enable_selection_bar("GROUPWINDOW/MENUBAR");
+                for id in ["NAME_LIST", "CAR_LIST", "TIME_LIST"] {
+                    screen.set_list_items(id, Vec::new());
+                }
+                for id in HSC_TABLE_NODES {
+                    screen.set_time_length(id, HSC_INSTANT_SECONDS);
+                }
+            }
+            State::RaceOptions => {
+                screen.enable_selection_bar("MENUBAR");
+                extra.arrows = Some(Arrows {
+                    rows: value_rows(&[
+                        ("LAPS", "LAPSNUMBER"),
+                        ("OPPS", "OPPSNUMBER"),
+                        ("FIELD", "FIELDNUMBER"),
+                        ("DIFF", "DIFFNUMBER"),
+                        ("CATCH_UP_BUTTON", "CATCH_UP_BUTTONNUMBER"),
+                        ("RACE", ""),
+                    ]),
+                    bar: "MENUBAR",
+                    last_focus: None,
+                });
+                actions = vec![
+                    ("LAPS", Action::Adjust(Key::Laps)),
+                    ("OPPS", Action::Adjust(Key::Opponents)),
+                    ("FIELD", Action::Adjust(Key::Field)),
+                    ("DIFF", Action::Adjust(Key::Difficulty)),
+                    ("CATCH_UP_BUTTON", Action::Adjust(Key::CatchUp)),
+                    ("RACE", Action::Act(Act::Launch)),
+                ];
+            }
+            State::Options => {
+                for id in ["BUTTON1", "BUTTON2", "BUTTON3", "BUTTON4", "BUTTON5"] {
+                    Self::reveal(&mut screen, id, true);
+                }
+                in_game(&mut screen);
+                screen.enable_selection_bar("MENUBAR");
+                return_focus(
+                    &mut screen,
+                    &[
+                        (State::OptionsGame, "BUTTON1"),
+                        (State::OptionsAudio, "BUTTON2"),
+                        (State::OptionsDisplay, "BUTTON3"),
+                        (State::OptionsControls, "BUTTON4"),
+                        (State::OptionsCredits, "BUTTON5"),
+                    ],
+                );
+                actions = vec![
+                    ("BUTTON1", Action::Act(Act::Sub(State::OptionsGame))),
+                    ("BUTTON2", Action::Act(Act::Sub(State::OptionsAudio))),
+                    ("BUTTON3", Action::Act(Act::Sub(State::OptionsDisplay))),
+                    ("BUTTON4", Action::Act(Act::Sub(State::OptionsControls))),
+                    ("BUTTON5", Action::Act(Act::Sub(State::OptionsCredits))),
+                ];
+            }
+            State::OptionsAudio => {
+                for id in ["AUDIOOUTPUT", "AUDIOOUTPUTVALUE", "SOUNDTRACK", "SOUNDTRACKVALUE"] {
+                    Self::reveal(&mut screen, id, false);
+                }
+                let sliders: [(&'static str, Key); 4] = [
+                    ("ENGINE", Key::EngineVolume),
+                    ("SPEECH", Key::SpeechVolume),
+                    ("INGAMEMUSIC", Key::RaceMusicVolume),
+                    ("MENUMUSIC", Key::MenuMusicVolume),
+                ];
+                for (id, _) in sliders {
+                    screen.set_text_raw(&format!("{id}NUMBER"), None);
+                }
+                in_game(&mut screen);
+                screen.enable_selection_bar("MENUBAR");
+                screen.set_focus(Some("ENGINE"));
+                extra.arrows = Some(Arrows {
+                    rows: sliders
+                        .iter()
+                        .map(|(id, _)| ValueRow {
+                            button: id,
+                            value: None,
+                            slider: Some((format!("{id}_SLIDER_BAR_BKGND"), format!("{id}_SLIDER_BUTTON"))),
+                        })
+                        .collect(),
+                    bar: "MENUBAR",
+                    last_focus: None,
+                });
+                actions = sliders.iter().map(|(id, key)| (*id, Action::Adjust(*key))).collect();
+            }
+            State::OptionsGame => {
+                screen.set_text_raw("INSTRUCTIONS", None);
+                in_game(&mut screen);
+                screen.enable_selection_bar("MOVINGWINDOW/MENUBAR");
+                arm_vertical_bar(&mut screen, "VERTICAL_BOTTOM_BAR");
+                extra.arrows = Some(Arrows {
+                    rows: value_rows(&[("SAVE", "SAVENUMBER"), ("GEARS", "GEARSNUMBER")]),
+                    bar: "MOVINGWINDOW/MENUBAR",
+                    last_focus: None,
+                });
+                actions = vec![
+                    ("SAVE", Action::Adjust(Key::Autosave)),
+                    ("GEARS", Action::Adjust(Key::Transmission)),
+                ];
+            }
+            State::OptionsDisplay => {
+                in_game(&mut screen);
+                screen.set_enabled("SCREEN", false);
+                screen.set_enabled("POSSCREEN", false);
+                screen.set_text("SCREENNUMBER", Some("TXT_OPTIONS_DISPLAY_SCREEN_MODE_NORMAL"));
+                screen.enable_selection_bar("MENUBAR");
+                extra.arrows = Some(Arrows {
+                    rows: value_rows(&[
+                        ("SPEEDO", "SPEEDONUMBER"),
+                        ("TRACKMAP", "TRACKMAPNUMBER"),
+                        ("SCREEN", "SCREENNUMBER"),
+                    ]),
+                    bar: "MENUBAR",
+                    last_focus: None,
+                });
+                extra.dimmed = vec!["SCREENNUMBER"];
+                actions = vec![
+                    ("SPEEDO", Action::Adjust(Key::SpeedUnits)),
+                    ("TRACKMAP", Action::Adjust(Key::TrackMap)),
+                ];
+            }
+            State::OptionsControls => {
+                in_game(&mut screen);
+                screen.set_text("CONTROLTYPE", Some("TXT_OPTIONS_CONTROLS_CONTROLLER_TYPE"));
+                screen.set_text("CONTROLTYPENUMBER", Some("TXT_OPTIONS_CONTROLS_MAPPING_A"));
+                for id in [
+                    "DEVICE",
+                    "DEVICENUMBER",
+                    "DEVICE_HIGHLIGHT_LEFT_ARROW",
+                    "DEVICE_HIGHLIGHT_RIGHT_ARROW",
+                    "VIBRATION",
+                    "VIBRATION_VALUE",
+                ] {
+                    Self::reveal(&mut screen, id, false);
+                }
+                screen.set_enabled("SETTINGS", false);
+                screen.set_focus(Some("MAPPING"));
+                screen.enable_selection_bar("MENUBAR");
+                actions = vec![("MAPPING", Action::Act(Act::ResetControls))];
+            }
+            State::OptionsCredits => {
+                in_game(&mut screen);
+                let lines: Vec<ListRow> = assets
+                    .translation
+                    .entries
+                    .iter()
+                    .filter(|(key, _)| *key == "TXT_CREDITS" || key.starts_with("TXT_CREDITS_"))
+                    .map(|(_, text)| ListRow::new(text.clone()))
+                    .collect();
+                let count = lines.len();
+                screen.set_list_items("LISTBOX", lines);
+                let list_top = screen.node_rect(assets, "LISTBOX").map_or(0.0, |r| r.y);
+                let items = screen.draw_items(assets);
+                let last = items
+                    .iter()
+                    .filter(|i| i.list_row.as_ref().is_some_and(|(l, _)| l == "LISTBOX"))
+                    .last();
+                let line_height = assets.font_line_height(1).unwrap_or(23.0) / 480.0;
+                let height = last.map_or(count as f64 * line_height, |r| r.rect.y + r.rect.height - list_top);
+                screen.set_position("LISTBOX", 0.0969, 1.0);
+                extra.credits = Some((1.0, height));
+                actions = vec![("BUTTON1", Action::Act(Act::Back))];
+            }
+            State::Pause => {
+                for id in ["EXITREPLAY", "RULES"] {
+                    Self::reveal(&mut screen, id, false);
+                }
+                screen.enable_selection_bar("MENUBAR");
+                screen.set_focus(Some("RESUME"));
+                return_focus(&mut screen, &[(State::Options, "OPTIONS")]);
+                actions = vec![
+                    ("RESUME", Action::Act(Act::Resume)),
+                    ("RESTART", Action::Act(Act::Restart)),
+                    ("OPTIONS", Action::Act(Act::Options)),
+                    ("RETIRE", Action::Act(Act::Quit)),
+                ];
+            }
+            State::Results => {
+                let mode = self.results_mode.unwrap_or(self.race_options.mode);
+                screen.set_texture("MODEICON", Some(mode_icon(mode)));
+                screen.set_text("MODETITLE", Some(mode_text(mode).0));
+                arm_vertical_bar(&mut screen, "VERTICAL_BOTTOM_BAR");
+                if mode == RaceMode::Overtake && self.results_overtake.is_some() {
+                    screen.set_size("LISTBOX1", Some(0.6), None);
+                    screen.set_position("LISTBOX2", 0.6, 0.0);
+                    screen.set_size("LISTBOX2", Some(0.4), None);
+                }
+                screen.set_size("BUTTON1", Some(1.0), Some(RCRES_POSITION_HEIGHT));
+                screen.set_position("MODETITLE", 0.0, RCRES_INTRO.0);
+                screen.set_position("BUTTON1", 0.0, RCRES_INTRO.1);
+                screen.set_position("LISTBOXBKG", 0.0, RCRES_LIST.2);
+                screen.set_visible("LISTBOXBKG", false);
+                extra.results = Some((false, 0.0));
+                actions = vec![("BUTTON1", Action::Act(Act::Continue))];
+            }
+            State::RaceEnd => {
+                screen.set_texture("FORDLOGO", Some(FORD_RACE_LOGO));
+                screen.set_enabled("REPLAY", false);
+                screen.enable_selection_bar("MENUBAR");
+                screen.set_focus(Some("RETRY"));
+                actions = vec![
+                    ("RETRY", Action::Act(Act::Restart)),
+                    ("EXIT", Action::Act(Act::Quit)),
+                ];
+            }
+            State::Loading | State::InGame => return Ok(None),
+        }
+        Ok(Some(Scene {
+            state,
+            screen,
+            actions,
+            extra,
+        }))
+    }
+
+    /// The scene's `update(view)`: the texts and values that follow the controller's state.
+    fn refresh(&mut self, assets: &UiAssets) {
+        let Some(mut scene) = self.scene.take() else { return };
+        let screen = &mut scene.screen;
+        match scene.state {
+            State::CarSelect => {
+                let group_page = self.car_page == Page::Group;
+                if scene.extra.page != Some(self.car_page) {
+                    scene.extra.page = Some(self.car_page);
+                    screen.set_visible("GROUPWINDOW", group_page);
+                    for id in ["CARNAMEWINDOW", "CARINFOWINDOW", "MATRIXWINDOW"] {
+                        screen.set_visible(id, !group_page);
+                    }
+                    let restart: &[&str] = if group_page {
+                        &["GROUPWINDOW"]
+                    } else {
+                        &["CARNAMEWINDOW", "CARINFOWINDOW", "MATRIXWINDOW"]
+                    };
+                    for id in restart {
+                        screen.restart_animation(id);
+                    }
+                    if group_page
+                        && let Some(group) = self.car().and_then(|c| c.group.as_ref())
+                        && let Some(index) = self.car_groups.iter().take(8).position(|g| g == group)
+                    {
+                        screen.set_focus(Some(&format!("BUTTON{}", index + 1)));
+                    }
+                }
+                let car = self.cars.get(self.car_index);
+                screen.set_text_raw("CARNAME", Some(car.map_or("", |c| c.name.as_str())));
+                let ratings = car.map_or([0.5; 4], |c| c.ratings);
+                for (id, value) in ["TOPSPEED", "AGILITY", "ACCELERATION", "WEIGHT"].into_iter().zip(ratings) {
+                    screen.set_size(id, Some(value.clamp(0.0, 1.0)), Some(1.0));
+                }
+                let liveries = car.is_some_and(|c| c.liveries.len() > 1);
+                screen.set_visible("COLOUR_ICON", liveries);
+                screen.set_visible("COLOUR_TEXT", liveries);
+                let group = if self.car_groups.is_empty() { None } else { car.and_then(|c| c.group.clone()) };
+                let members: Vec<&MenuCar> = self
+                    .cars
+                    .iter()
+                    .filter(|c| group.is_none() || c.group == group)
+                    .collect();
+                let position = car.and_then(|car| members.iter().position(|c| c.id == car.id));
+                let counter = position.map(|p| format!("{}/{}", p + 1, members.len()));
+                screen.set_text_raw("FR3_PAGE_COUNTER", counter.as_deref());
+            }
+            State::TrackSelect => {
+                let group_page = self.track_page == Page::Group;
+                if scene.extra.page != Some(self.track_page) {
+                    scene.extra.page = Some(self.track_page);
+                    screen.set_visible("GROUPWINDOW", group_page);
+                    for id in ["TRACKINFOWINDOW", "HSC_TABLE_AREA", "MATRIXWINDOW"] {
+                        screen.set_visible(id, !group_page);
+                    }
+                    let restart: &[&str] = if group_page {
+                        &["GROUPWINDOW"]
+                    } else {
+                        &["TRACKINFOWINDOW", "HSC_TABLE_AREA"]
+                    };
+                    for id in restart {
+                        screen.restart_animation(id);
+                    }
+                    if group_page
+                        && let Some(group) = self.track().and_then(|t| t.group.as_ref())
+                        && let Some(index) = self.track_groups.iter().take(6).position(|g| g == group)
+                    {
+                        screen.set_focus(Some(&format!("BUTTON{}", index + 1)));
+                    }
+                }
+                screen.set_text_raw("TRACKNAME", Some(self.track().map_or("", |t| t.name.as_str())));
+                let class = self
+                    .car()
+                    .and_then(|c| c.group.as_deref())
+                    .map(|g| car_group_label(assets, g));
+                screen.set_text_raw("VEHICLE_CLASS_TXT", class.as_deref());
+            }
+            State::RaceOptions => {
+                let o = self.race_options;
+                let fixed: &[&str] = match o.mode {
+                    RaceMode::Elimination | RaceMode::Overtake => &["LAPS", "OPPS"],
+                    RaceMode::Raceline => &["OPPS"],
+                    _ => &[],
+                };
+                for id in ["LAPS", "OPPS"] {
+                    screen.set_enabled(id, !fixed.contains(&id));
+                }
+                let focused = screen.focused_id().unwrap_or("").to_uppercase();
+                if fixed.contains(&focused.as_str()) {
+                    screen.set_focus(Some(if fixed.contains(&"LAPS") { "FIELD" } else { "LAPS" }));
+                }
+                let laps = if o.mode == RaceMode::Overtake { "-".to_owned() } else { o.laps.to_string() };
+                screen.set_text_raw("LAPSNUMBER", Some(&laps));
+                screen.set_text_raw("OPPSNUMBER", Some(&o.opponents.to_string()));
+                screen.set_text(
+                    "FIELDNUMBER",
+                    Some(if o.field == FieldType::Match {
+                        "TXT_RACE_OPTIONS_AI_TYPE_SAME"
+                    } else {
+                        "TXT_RACE_OPTIONS_AI_TYPE_MIXED"
+                    }),
+                );
+                let difficulty = ["EASY", "MEDIUM", "HARD"][o.difficulty.min(2)];
+                screen.set_text(
+                    "DIFFNUMBER",
+                    Some(&format!("TXT_OPTIONS_GAME_DIFFICULTY_{difficulty}")),
+                );
+                screen.set_text(
+                    "CATCH_UP_BUTTONNUMBER",
+                    Some(if o.catch_up { "TXT_GENERAL_ON" } else { "TXT_GENERAL_OFF" }),
+                );
+            }
+            State::OptionsAudio => {
+                let s = self.settings;
+                for (id, value) in [
+                    ("ENGINE", s.engine_volume),
+                    ("SPEECH", s.speech_volume),
+                    ("INGAMEMUSIC", s.race_music_volume),
+                    ("MENUMUSIC", s.menu_music_volume),
+                ] {
+                    let value = value.clamp(0.0, 1.0);
+                    screen.set_size(&format!("{id}_SLIDER_BAR_VALUE"), Some(value), Some(1.0));
+                    let area = screen
+                        .node_rect(assets, &format!("{id}_SLIDER_BAR"))
+                        .map_or(0.2798, |r| r.width)
+                        * 640.0;
+                    let area = if area == 0.0 { 179.0 } else { area };
+                    screen.set_position(
+                        &format!("{id}_SLIDER_BUTTON"),
+                        value * (VOLBAR_PX - VOLSLIDE_PX).max(0.0) / area,
+                        0.0,
+                    );
+                }
+            }
+            State::OptionsGame => {
+                let s = self.settings;
+                screen.set_text("SAVENUMBER", Some(if s.autosave { "TXT_GENERAL_ON" } else { "TXT_GENERAL_OFF" }));
+                screen.set_text(
+                    "GEARSNUMBER",
+                    Some(if s.automatic {
+                        "TXT_OPTIONS_GAME_GEARS_AUTOMATIC"
+                    } else {
+                        "TXT_OPTIONS_GAME_GEARS_MANUAL"
+                    }),
+                );
+            }
+            State::OptionsDisplay => {
+                let s = self.settings;
+                screen.set_text("SPEEDONUMBER", Some(if s.kph { "TXT_GENERAL_KPH" } else { "TXT_GENERAL_MPH" }));
+                screen.set_text(
+                    "TRACKMAPNUMBER",
+                    Some(if s.track_map { "TXT_GENERAL_ON" } else { "TXT_GENERAL_OFF" }),
+                );
+            }
+            State::Results => {
+                if let Some(o) = &self.results_overtake {
+                    let mut rows = vec![
+                        (
+                            assets.lookup("TXT_GAME_RULE_OVERTAKE_NUMBER2").unwrap_or("NUMBER OF OVERTAKES:").to_owned(),
+                            o.overtakes.to_string(),
+                        ),
+                        (
+                            assets
+                                .lookup("TXT_GAME_RULE_OVERTAKE_NUMBER")
+                                .unwrap_or("REQUIRED NUMBER OF OVERTAKES:")
+                                .to_owned(),
+                            o.required.to_string(),
+                        ),
+                    ];
+                    if o.won {
+                        rows.push((
+                            assets.lookup("TXT_RACE_RESULTS_TIME_REMAINING").unwrap_or("TIME REMAINING").to_owned(),
+                            format_hud_time(o.time_left),
+                        ));
+                    }
+                    let title = if o.won {
+                        assets.lookup("TXT_RACE_RESULTS_WON").unwrap_or("YOU WIN")
+                    } else {
+                        assets.lookup("TXT_RACE_RESULTS_LOST").unwrap_or("YOU LOSE")
+                    };
+                    screen.set_text_raw("BUTTON1", Some(title));
+                    screen.set_list_items("LISTBOX1", rows.iter().map(|(n, _)| ListRow::new(n.clone())).collect());
+                    screen.set_list_items("LISTBOX2", rows.iter().map(|(_, v)| ListRow::new(v.clone())).collect());
+                } else {
+                    let player = self.results_player;
+                    let player_out = player.and_then(|p| self.standings.get(p)).is_some_and(|r| r.eliminated);
+                    let title = player.map(|p| {
+                        if player_out {
+                            assets
+                                .lookup("TXT_RACE_RESULTS_PLAYER_ELIMINATED")
+                                .unwrap_or("ELIMINATED!")
+                                .to_owned()
+                        } else {
+                            format_finishing_position(assets, p + 1)
+                        }
+                    });
+                    screen.set_text_raw("BUTTON1", title.as_deref());
+                    let colour = |i: usize| (Some(i) == player).then_some(PLAYER_ROW_RGBA);
+                    let names = self
+                        .standings
+                        .iter()
+                        .enumerate()
+                        .map(|(i, r)| ListRow {
+                            text: format!("{}  {}", i + 1, r.car_name),
+                            colour: colour(i),
+                        })
+                        .collect();
+                    let times = self
+                        .standings
+                        .iter()
+                        .enumerate()
+                        .map(|(i, r)| ListRow {
+                            text: r.time.clone(),
+                            colour: colour(i),
+                        })
+                        .collect();
+                    screen.set_list_items("LISTBOX1", names);
+                    screen.set_list_items("LISTBOX2", times);
+                }
+            }
+            _ => {}
+        }
+        self.scene = Some(scene);
+    }
+
+    /// RCRES: the first confirm opens the list, the second continues (`filterInput`).
+    fn filter_input(&mut self, assets: &UiAssets, mut input: Input) -> Input {
+        let Some(scene) = &mut self.scene else { return input };
+        if scene.state != State::Results || self.state != State::Results {
+            return input;
+        }
+        let click = input.click.is_some_and(|(x, y)| {
+            scene
+                .screen
+                .hit_test(assets, x, y)
+                .is_some_and(|id| id.eq_ignore_ascii_case("BUTTON1"))
+        });
+        if !(input.confirm || click) {
+            return input;
+        }
+        if let Some((shown, clock)) = &mut scene.extra.results
+            && !*shown
+        {
+            *shown = true;
+            *clock = 0.0;
+            scene.screen.set_visible("LISTBOXBKG", true);
+            scene.screen.restart_animation("LISTBOXBKG");
+            input.confirm = false;
+            input.click = None;
+            return input;
+        }
+        input.confirm = true;
+        input.click = None;
+        input
+    }
+
+    /// The scene's per-frame hook (`tick`): CMODE's texts, the value arrows, the results slide, the credits scroll.
+    fn tick(&mut self, assets: &UiAssets, dt: f64) {
+        let Some(scene) = &mut self.scene else { return };
+        let screen = &mut scene.screen;
+        if scene.state == State::ModeSelect {
+            let focused = screen.focused_id().map(str::to_owned);
+            if scene.extra.shown.as_ref() != Some(&focused) {
+                let modes = [
+                    RaceMode::Racing,
+                    RaceMode::RacingBoost,
+                    RaceMode::Elimination,
+                    RaceMode::Raceline,
+                    RaceMode::Overtake,
+                ];
+                let mode = focused.as_deref().and_then(|id| {
+                    let n: usize = id.to_uppercase().strip_prefix("BUTTON")?.parse().ok()?;
+                    modes.get(n.checked_sub(1)?).copied()
+                });
+                screen.set_text("MODENAME", mode.map(|m| mode_text(m).0));
+                screen.set_text("MODEDESC", mode.map(|m| mode_text(m).1));
+                for id in ["MODENAME", "MODEDESC", "MENUBAR"] {
+                    screen.restart_animation(id);
+                }
+                scene.extra.shown = Some(focused);
+            }
+        }
+        if let Some((shown, clock)) = &mut scene.extra.results
+            && *shown
+            && *clock < RCRES_MOVE_SECONDS
+        {
+            *clock = (*clock + dt.max(0.0)).min(RCRES_MOVE_SECONDS);
+            let t = *clock / RCRES_MOVE_SECONDS;
+            screen.set_position("MODETITLE", 0.0, RCRES_INTRO.0 + (RCRES_LIST.0 - RCRES_INTRO.0) * t);
+            screen.set_position("BUTTON1", 0.0, RCRES_INTRO.1 + (RCRES_LIST.1 - RCRES_INTRO.1) * t);
+        }
+        if let Some((y, height)) = &mut scene.extra.credits
+            && dt > 0.0
+        {
+            *y -= dt * CREDITS_SCROLL_RATE;
+            if *y + *height < 0.0 {
+                *y = 1.0;
+            }
+            screen.set_position("LISTBOX", 0.0969, *y);
+        }
+        if let Some(arrows) = &mut scene.extra.arrows {
+            let focused = screen.focused_id().map(str::to_ascii_lowercase);
+            let row = arrows
+                .rows
+                .iter()
+                .find(|r| Some(r.button.to_ascii_lowercase()) == focused);
+            let mut gap = ARROW_GAP_PX / 640.0;
+            let mut anchor: Option<UiRect> = None;
+            if let Some(row) = row {
+                if let Some((bar_id, knob_id)) = &row.slider {
+                    let bar = screen.node_rect(assets, bar_id);
+                    let knob = screen.node_rect(assets, knob_id);
+                    if let Some(bar) = bar {
+                        let left = bar.x.min(knob.map_or(bar.x, |k| k.x));
+                        let right = (bar.x + VOLBAR_PX / 640.0).max(knob.map_or(f64::NEG_INFINITY, |k| k.x + k.width));
+                        let top = bar.y.min(knob.map_or(bar.y, |k| k.y));
+                        let bottom = (bar.y + bar.height).max(knob.map_or(f64::NEG_INFINITY, |k| k.y + k.height));
+                        anchor = Some(UiRect {
+                            x: left,
+                            y: top,
+                            width: right - left,
+                            height: bottom - top,
+                        });
+                        gap = 0.0;
+                    }
+                } else if let Some(value) = row.value {
+                    let items = screen.draw_items(assets);
+                    anchor = items
+                        .iter()
+                        .find(|i| i.id.eq_ignore_ascii_case(value))
+                        .and_then(|i| drawn_text_extent(assets, i));
+                }
+            }
+            screen.set_visible("LEFTARROW", anchor.is_some());
+            screen.set_visible("RIGHTARROW", anchor.is_some());
+            for id in MENUBAR_ICON_NODES {
+                screen.set_visible(&format!("{}/{id}", arrows.bar), anchor.is_none());
+            }
+            if let Some(anchor) = anchor {
+                let y = anchor.y + (anchor.height - ARROW_PX / 480.0) / 2.0;
+                set_screen_position(screen, assets, "LEFTARROW", anchor.x - ARROW_PX / 640.0 - gap, y);
+                set_screen_position(screen, assets, "RIGHTARROW", anchor.x + anchor.width + gap, y);
+                if arrows.last_focus.as_ref() != Some(&focused) {
+                    screen.restart_animation("LEFTARROW");
+                    screen.restart_animation("RIGHTARROW");
+                }
+            }
+            arrows.last_focus = Some(focused);
+        }
+    }
+
+    /// What the screen paints (`menuDrawItems`): without its background over the race, with disabled and dimmed
+    /// rows in grey.
+    pub fn draw_items(&self, assets: &UiAssets) -> Vec<DrawItem> {
+        let Some(scene) = &self.scene else { return Vec::new() };
+        let over_race = scene.state.is_options() && self.in_game_options();
+        let mut items = scene.screen.draw_items(assets);
+        items.retain(|item| !(over_race && item.id == scene.screen.id));
+        for item in &mut items {
+            let dimmed = scene.extra.dimmed.iter().any(|d| d.eq_ignore_ascii_case(&item.id));
+            if item.text.is_some() && item.list_row.is_none() && (!item.enabled || dimmed) {
+                let a = item.text_color[3];
+                item.text_color = [DISABLED_TEXT_RGB[0], DISABLED_TEXT_RGB[1], DISABLED_TEXT_RGB[2], a];
+            }
+        }
+        items
+    }
+}
+
+/// `formatHudTime`: `MM:SS.cc`, truncated to centiseconds.
+pub fn format_hud_time(seconds: f64) -> String {
+    if !seconds.is_finite() {
+        return "--:--.--".to_owned();
+    }
+    let cs = (seconds.abs() * 100.0 + 1e-7).trunc() as u64;
+    format!(
+        "{}{:02}:{:02}.{:02}",
+        if seconds < 0.0 { "-" } else { "" },
+        cs / 6000,
+        (cs / 100) % 60,
+        cs % 100
+    )
+}
+
+/// `formatRaceTime`: `MM:SS.cc`, rounded to centiseconds.
+pub fn format_race_time(seconds: f64) -> String {
+    if !seconds.is_finite() {
+        return "--:--.--".to_owned();
+    }
+    let cs = fr3_formats::ui_script::js_round(seconds.abs() * 100.0) as u64;
+    format!(
+        "{}{:02}:{:02}.{:02}",
+        if seconds < 0.0 { "-" } else { "" },
+        cs / 6000,
+        (cs / 100) % 60,
+        cs % 100
+    )
+}

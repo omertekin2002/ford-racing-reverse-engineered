@@ -38,6 +38,12 @@ pub struct CaptureOptions {
     pub menu_keys: Option<String>,
     /// Also write the race's sound as a `fr3-audio/compare` script, for the TypeScript engine to play.
     pub audio_script: Option<std::path::PathBuf>,
+    /// Frames run after each menu key before its screenshot (10 by default; the screens' animations take up to a
+    /// second).
+    pub menu_frames: usize,
+    /// Keys pressed once the race's seconds have run (the results, RETRY, EXIT...), each followed by `menu_frames`
+    /// frames and a screenshot.
+    pub after_keys: Option<String>,
 }
 
 fn key_code(name: &str) -> Option<KeyCode> {
@@ -50,6 +56,9 @@ fn key_code(name: &str) -> Option<KeyCode> {
         "Enter" => Enter,
         "Escape" => Escape,
         "Space" => Space,
+        "Backspace" => Backspace,
+        "P" | "KeyP" => KeyP,
+        "C" | "KeyC" => KeyC,
         _ => return None,
     })
 }
@@ -86,6 +95,13 @@ pub fn run(files: Files, setup: RaceSetup, options: &CaptureOptions, out: &Path)
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut renderer = Renderer::new(&device, &queue, format, options.anisotropy);
     let menu_keys: Vec<KeyCode> = match &options.menu_keys {
+        Some(keys) => keys
+            .split(',')
+            .map(|k| key_code(k.trim()).ok_or_else(|| format!("unknown key {k}")))
+            .collect::<Result<_, _>>()?,
+        None => Vec::new(),
+    };
+    let after_keys: Vec<KeyCode> = match &options.after_keys {
         Some(keys) => keys
             .split(',')
             .map(|k| key_code(k.trim()).ok_or_else(|| format!("unknown key {k}")))
@@ -175,13 +191,13 @@ pub fn run(files: Files, setup: RaceSetup, options: &CaptureOptions, out: &Path)
         }
         front.key(*key, true);
         front.key(*key, false);
-        for _ in 0..10 {
+        for _ in 0..options.menu_frames {
             front.update(&mut renderer, dt, aspect);
             audio_frame(&front, &mut wav);
         }
         front.render(&mut renderer, &view, options.width, options.height);
         saved.push(save(
-            &format!("menu-{:02}-{key:?}-{}.png", index + 1, front.screen_name()).to_lowercase(),
+            &format!("menu-{:02}-{key:?}-{}.png", index + 1, front.state_name()).to_lowercase(),
             &no_wait,
         )?);
     }
@@ -317,5 +333,16 @@ pub fn run(files: Files, setup: RaceSetup, options: &CaptureOptions, out: &Path)
         standings.join(",")
     );
     std::fs::write(out.join("report.json"), &report).map_err(|e| e.to_string())?;
+    // After the race: keys through the screens over it (the results, RETRY, EXIT...).
+    for (index, key) in after_keys.iter().enumerate() {
+        front.key(*key, true);
+        front.key(*key, false);
+        for _ in 0..options.menu_frames.max(1) {
+            front.update(&mut renderer, dt, aspect);
+        }
+        front.render(&mut renderer, &view, options.width, options.height);
+        let name = format!("after-{:02}-{key:?}-{}.png", index + 1, front.state_name()).to_lowercase();
+        save(&name, &no_wait)?;
+    }
     Ok(report)
 }

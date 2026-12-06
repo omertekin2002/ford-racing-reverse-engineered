@@ -101,7 +101,7 @@ pub struct CarInstance {
     pub ground_y: f32,
 }
 
-/// One HUD rectangle in pixels from the top left, textured from the font atlas or flat.
+/// One HUD or menu rectangle in pixels from the top left, flat or textured (`uv` is `[u0, v0, u1, v1]`).
 #[derive(Clone, Copy, Debug)]
 pub struct OverlayQuad {
     pub x: f32,
@@ -110,8 +110,24 @@ pub struct OverlayQuad {
     pub height: f32,
     pub uv: [f32; 4],
     pub colour: [f32; 4],
-    pub font: bool,
+    pub texture: OverlayTexture,
 }
+
+/// What an [`OverlayQuad`] is textured with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OverlayTexture {
+    /// Flat colour.
+    #[default]
+    None,
+    /// The HUD font atlas ([`Renderer::set_font_atlas`]).
+    Font,
+    /// An image uploaded with [`Renderer::upload_overlay_image`].
+    Image(OverlayImage),
+}
+
+/// An overlay image on the GPU (a menu graphic or a font atlas), until [`Renderer::release_overlay_image`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct OverlayImage(u32);
 
 /// Where a frame is drawn: a colour view in the renderer's format and its size in pixels.
 #[derive(Clone, Copy, Debug)]
@@ -346,6 +362,10 @@ pub struct Renderer {
     overlay_buffer: Option<(wgpu::Buffer, u64)>,
     white_group: wgpu::BindGroup,
     font_group: Option<wgpu::BindGroup>,
+    /// Overlay images by [`OverlayImage`] index; `None` once released (the slot is reused).
+    overlay_images: Vec<Option<wgpu::BindGroup>>,
+    nearest: wgpu::Sampler,
+    linear: wgpu::Sampler,
     repeat: wgpu::Sampler,
     clamp: wgpu::Sampler,
     white: wgpu::TextureView,
@@ -506,6 +526,16 @@ impl Renderer {
         );
         let white = white_texture.create_view(&Default::default());
         let white_group = Self::material_group(device, &material_layout, [(&white, &clamp); 3]);
+        let nearest = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("overlay nearest"),
+            ..Default::default()
+        });
+        let linear = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("overlay linear"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
 
         let pipeline = |label: &str,
                         vs: &str,
@@ -650,6 +680,9 @@ impl Renderer {
             overlay_buffer: None,
             white_group,
             font_group: None,
+            overlay_images: Vec::new(),
+            nearest,
+            linear,
             repeat,
             clamp,
             white,
@@ -923,6 +956,51 @@ impl Renderer {
                 (&self.white, &self.clamp),
             ],
         ));
+    }
+
+    /// Uploads an overlay image (tightly packed RGBA8), sampled linearly or, for font atlases, by nearest texel.
+    pub fn upload_overlay_image(&mut self, width: u32, height: u32, rgba: &[u8], nearest: bool) -> OverlayImage {
+        let texture = self.device.create_texture_with_data(
+            &self.queue,
+            &wgpu::TextureDescriptor {
+                label: Some("overlay image"),
+                size: wgpu::Extent3d {
+                    width: width.max(1),
+                    height: height.max(1),
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            rgba,
+        );
+        let view = texture.create_view(&Default::default());
+        let sampler = if nearest { &self.nearest } else { &self.linear };
+        let group = Self::material_group(
+            &self.device,
+            &self.material_layout,
+            [(&view, sampler), (&self.white, &self.clamp), (&self.white, &self.clamp)],
+        );
+        if let Some(slot) = self.overlay_images.iter().position(Option::is_none) {
+            self.overlay_images[slot] = Some(group);
+            OverlayImage(slot as u32)
+        } else {
+            self.overlay_images.push(Some(group));
+            OverlayImage(self.overlay_images.len() as u32 - 1)
+        }
+    }
+
+    /// Frees an overlay image's GPU memory. Quads that still name it draw flat.
+    pub fn release_overlay_image(&mut self, image: OverlayImage) {
+        if let Some(slot) = self.overlay_images.get_mut(image.0 as usize) {
+            *slot = None;
+        }
     }
 
     fn push_draw(&mut self, uniform: DrawUniform) -> u32 {
@@ -1497,7 +1575,11 @@ impl Renderer {
         let mut overlay_vertices: Vec<OverlayVertex> = Vec::with_capacity(overlay.len() * 6);
         for quad in overlay {
             let (x0, y0, x1, y1) = (quad.x, quad.y, quad.x + quad.width, quad.y + quad.height);
-            let [u0, v0, u1, v1] = if quad.font { quad.uv } else { [0.0, 0.0, 1.0, 1.0] };
+            let [u0, v0, u1, v1] = if quad.texture == OverlayTexture::None {
+                [0.0, 0.0, 1.0, 1.0]
+            } else {
+                quad.uv
+            };
             let corner = |x, y, u, v| OverlayVertex {
                 position: [x, y],
                 uv: [u, v],
@@ -1592,20 +1674,19 @@ impl Renderer {
                 pass.set_pipeline(&self.overlay);
                 pass.set_bind_group(1, &self.draw_group, &[0]);
                 pass.set_vertex_buffer(0, buffer.slice(..));
+                let group_of = |quad: &OverlayQuad| match quad.texture {
+                    OverlayTexture::Font => self.font_group.as_ref(),
+                    OverlayTexture::Image(image) => self.overlay_images.get(image.0 as usize).and_then(Option::as_ref),
+                    OverlayTexture::None => None,
+                };
                 let mut start = 0u32;
                 while (start as usize) < overlay.len() {
-                    let font = overlay[start as usize].font && self.font_group.is_some();
+                    let texture = overlay[start as usize].texture;
                     let mut end = start + 1;
-                    while (end as usize) < overlay.len()
-                        && (overlay[end as usize].font && self.font_group.is_some()) == font
-                    {
+                    while (end as usize) < overlay.len() && overlay[end as usize].texture == texture {
                         end += 1;
                     }
-                    let group = if font {
-                        self.font_group.as_ref().expect("checked")
-                    } else {
-                        &self.white_group
-                    };
+                    let group = group_of(&overlay[start as usize]).unwrap_or(&self.white_group);
                     pass.set_bind_group(2, group, &[]);
                     pass.draw(start * 6..end * 6, 0..1);
                     start = end;

@@ -52,6 +52,10 @@ pub struct RaceSetup {
     pub automatic: bool,
     /// Let the AI drive the player's car too (for unattended runs and benchmarks).
     pub autopilot: bool,
+    /// How many of the lineup race when `opponents` is empty (ROPT.UI OPPONENTS, 0..=5).
+    pub opponent_count: usize,
+    /// The AI's catch-up (ROPT.UI CATCH UP); OVERTAKE never has it.
+    pub catch_up: bool,
 }
 
 impl Default for RaceSetup {
@@ -65,6 +69,8 @@ impl Default for RaceSetup {
             difficulty: 1,
             automatic: true,
             autopilot: false,
+            opponent_count: 5,
+            catch_up: true,
         }
     }
 }
@@ -367,7 +373,7 @@ impl RaceSession {
             SWEEP_LINEUP
                 .iter()
                 .filter(|id| !id.eq_ignore_ascii_case(&player.car.id))
-                .take(5)
+                .take(setup.opponent_count.min(5))
                 .map(|id| (*id).to_owned())
                 .collect()
         } else {
@@ -545,6 +551,7 @@ impl RaceSession {
             .collect();
         let samples = sample_racers(spatial, line, racing.iter().map(|&i| &self.racers[i].step));
         let mode = self.setup.mode;
+        let catch_up = self.setup.catch_up;
         let driving = DrivingInput {
             throttle: input.throttle,
             brake: input.brake,
@@ -578,7 +585,7 @@ impl RaceSession {
                 let standing = standings.iter().find(|s| s.entrant.id == r.id);
                 let gap = (standing.map_or(0.0, |s| s.progress) - player_progress) * line.length;
                 // `aiReferenceGap`: OVERTAKE has no catch-up (it would hold the rivals around the player).
-                let gap = (mode != RaceMode::Overtake).then_some(gap);
+                let gap = (mode != RaceMode::Overtake && catch_up).then_some(gap);
                 let ai = drive_ai_racer(&mut r.ai, &r.step, dt, &samples, k, gap);
                 let out = if r.is_player && !autopilot {
                     self.race.finish_control(

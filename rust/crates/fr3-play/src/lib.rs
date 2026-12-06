@@ -14,6 +14,7 @@ pub mod menu;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod pack;
 pub mod session;
+pub mod ui;
 
 use app::Running;
 

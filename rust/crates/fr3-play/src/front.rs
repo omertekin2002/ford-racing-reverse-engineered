@@ -15,7 +15,9 @@ use crate::audio::GameAudio;
 use crate::game::{FrameTimes, Game, Library, RaceLoad};
 use crate::hud::RESULTS_AFTER;
 use crate::menu::{Menu, MenuAction, available_cars, available_tracks};
-use crate::session::RaceSetup;
+use crate::session::{RaceSetup, display_name};
+use crate::ui::FrontEnd;
+use crate::ui::menu::{Command, State};
 
 /// The list of packs a pack set's base pack carries: lines of `track <ID> <file>` and `car <ID> <file>`, `-` for
 /// what the base pack already holds, and `late <NAME> <file>` for packs no race waits for (the impact and boost
@@ -189,6 +191,8 @@ pub struct Front {
     late_requested: bool,
     /// The loading screen last drawn (its race and the window's size), which stays up until something changes.
     loading_drawn: Option<(RaceSetup, u32, u32)>,
+    /// The game's own front end (its `.UI` screens), when the game files have it; else the simple [`Menu`].
+    pub ui: Option<Box<FrontEnd>>,
 }
 
 impl Front {
@@ -211,9 +215,22 @@ impl Front {
                 available_cars(files.vfs(), &library.tables),
             ),
         };
+        let ui = match FrontEnd::new(files.vfs(), &library.tables, &cars, &tracks, &initial.track) {
+            Ok(mut ui) => {
+                if race {
+                    ui.menu.external_launch(&ui.assets, &initial);
+                }
+                Some(Box::new(ui))
+            }
+            Err(error) => {
+                log::warn!("front end: {error}; using the simple menu");
+                None
+            }
+        };
         let menu = Menu::new(tracks, cars, &initial);
         let autopilot = initial.autopilot;
         Ok(Front {
+            ui,
             files,
             library,
             menu,
@@ -240,6 +257,14 @@ impl Front {
         }
     }
 
+    /// The screen's name, with the front end's state (`menu-main_menu`, `race-results`...).
+    pub fn state_name(&self) -> String {
+        match &self.ui {
+            Some(ui) => format!("{}-{:?}", self.screen_name(), ui.state()),
+            None => self.screen_name().to_owned(),
+        }
+    }
+
     fn results_showing(&self) -> bool {
         self.game
             .as_ref()
@@ -263,6 +288,21 @@ impl Front {
                 KeyCode::KeyF => self.show_fps = !self.show_fps,
                 _ => {}
             }
+        }
+        if let Some(ui) = &mut self.ui {
+            match self.screen {
+                Screen::Menu if down => ui.key(key),
+                Screen::Race if ui.state() == State::InGame => {
+                    if down && matches!(key, KeyCode::Escape | KeyCode::KeyP) {
+                        ui.key(key);
+                    } else if let Some(game) = &mut self.game {
+                        game.key(key, down);
+                    }
+                }
+                Screen::Race if down => ui.key(key),
+                _ => {}
+            }
+            return Request::None;
         }
         match self.screen {
             Screen::Menu if down => match self.menu.key(key) {
@@ -292,6 +332,84 @@ impl Front {
         Request::None
     }
 
+    /// A click at a point in normalized window coordinates (the front end's buttons).
+    pub fn click(&mut self, x: f64, y: f64) {
+        self.audio.resume();
+        if let Some(ui) = &mut self.ui
+            && matches!(self.screen, Screen::Menu | Screen::Race)
+            && ui.state() != State::InGame
+        {
+            ui.click(x, y);
+        }
+    }
+
+    /// The pointer moved to a point in normalized window coordinates.
+    pub fn pointer(&mut self, x: f64, y: f64) {
+        if let Some(ui) = &mut self.ui {
+            ui.pointer(x, y);
+        }
+    }
+
+    /// Runs the front end's frame and does what it asks.
+    fn update_ui(&mut self, elapsed: f64) -> Request {
+        let Some(ui) = &mut self.ui else { return Request::None };
+        // The menus run while no race loads (a launch waits for its race).
+        if !matches!(self.screen, Screen::Menu | Screen::Race) {
+            return Request::None;
+        }
+        let was_in_game = ui.state() == State::InGame;
+        let commands = ui.update(elapsed.min(0.1));
+        let autopilot = self.autopilot;
+        let mut request = Request::None;
+        for command in commands {
+            match command {
+                Command::Sound(sound) => self.audio.menu(sound),
+                Command::Launch(launch) | Command::Restart(launch) => {
+                    self.game = None;
+                    self.audio.silence();
+                    self.screen = Screen::Loading(crate::ui::race_setup(&launch, autopilot), 0);
+                }
+                Command::Resume => {}
+                Command::QuitToMenu => {
+                    self.game = None;
+                    self.audio.silence();
+                    self.screen = Screen::Menu;
+                }
+                Command::Quit => request = Request::Quit,
+            }
+        }
+        let Some(ui) = &self.ui else { return request };
+        if was_in_game && ui.state() != State::InGame {
+            // Paused: the race and its sound stop until RESUME.
+            self.audio.silence();
+        }
+        request
+    }
+
+    /// Hands a finished race's results to the front end once the finish banner has had its time.
+    fn report_results(&mut self) {
+        if !self.results_showing() {
+            return;
+        }
+        let (Some(ui), Some(game)) = (&mut self.ui, &self.game) else { return };
+        if ui.state() != State::InGame {
+            return;
+        }
+        let assets = &ui.assets;
+        let tables = &self.library.tables;
+        let name = |car: &str| {
+            crate::ui::menu_lists(assets, tables, &[car.to_owned()], &[])
+                .0
+                .first()
+                .map_or_else(|| display_name(car), |c| c.name.clone())
+        };
+        let eliminated = assets.lookup("TXT_INRACE_ELIMINATED").unwrap_or("ELIMINATED").to_owned();
+        let (rows, player, overtake) = crate::ui::race_results(&game.session, &name, &eliminated);
+        let mode = game.session.setup.mode;
+        ui.menu.finish_race(&ui.assets, rows, player, mode, overtake);
+        self.audio.silence();
+    }
+
     pub fn focus_lost(&mut self) {
         if let Some(game) = &mut self.game {
             game.keys.clear();
@@ -310,7 +428,12 @@ impl Front {
         });
         match added {
             Ok(()) => self.screen = Screen::Loading(setup, 1),
-            Err(error) => self.menu.message = Some(error),
+            Err(error) => {
+                self.menu.message = Some(error);
+                if let Some(ui) = &mut self.ui {
+                    ui.menu.race_failed(&ui.assets);
+                }
+            }
         }
     }
 
@@ -331,6 +454,9 @@ impl Front {
     pub fn update(&mut self, renderer: &mut Renderer, elapsed: f64, aspect: f64) -> Request {
         if elapsed > 0.0 {
             self.frame_times.push(elapsed);
+        }
+        if let Request::Quit = self.update_ui(elapsed) {
+            return Request::Quit;
         }
         match &mut self.screen {
             Screen::Menu | Screen::Fetching(_) => Request::None,
@@ -359,6 +485,9 @@ impl Front {
                     if let Err(error) = self.files.read_packs(&missing) {
                         self.menu.message = Some(error);
                         self.screen = Screen::Menu;
+                        if let Some(ui) = &mut self.ui {
+                            ui.menu.race_failed(&ui.assets);
+                        }
                         return Request::None;
                     }
                 }
@@ -379,11 +508,17 @@ impl Front {
                     Ok(game) => {
                         self.game = game;
                         self.screen = Screen::Race;
+                        if let Some(ui) = &mut self.ui {
+                            ui.menu.race_started(&ui.assets);
+                        }
                     }
                     Err(error) => {
                         log::warn!("race: {error}");
                         self.menu.message = Some(error.to_uppercase());
                         self.screen = Screen::Menu;
+                        if let Some(ui) = &mut self.ui {
+                            ui.menu.race_failed(&ui.assets);
+                        }
                         return Request::None;
                     }
                 }
@@ -396,10 +531,12 @@ impl Front {
                 Request::None
             }
             Screen::Race => {
-                if let Some(game) = &mut self.game {
+                let running = self.ui.as_ref().is_none_or(|ui| ui.state() == State::InGame);
+                if running && let Some(game) = &mut self.game {
                     game.update(elapsed.min(0.1), aspect);
                     self.audio.race_frame(game);
                 }
+                self.report_results();
                 Request::None
             }
         }
@@ -440,7 +577,35 @@ impl Front {
     pub fn render(&mut self, renderer: &mut Renderer, target: &fr3_render::wgpu::TextureView, width: u32, height: u32) {
         let fps = self.show_fps.then_some(self.frame_times.fps);
         if let (Screen::Race, Some(game)) = (&self.screen, &mut self.game) {
-            game.render(renderer, &mut self.library.hud, target, width, height, fps);
+            match &mut self.ui {
+                Some(ui) if ui.state() != State::InGame => {
+                    ui.paint(renderer, width, height);
+                    game.render_with(renderer, &ui.painter.quads, target, width, height);
+                }
+                _ => game.render(renderer, &mut self.library.hud, target, width, height, fps),
+            }
+            return;
+        }
+        if let (Screen::Menu, Some(ui)) = (&self.screen, &mut self.ui) {
+            ui.paint(renderer, width, height);
+            renderer.render(
+                &RenderTarget {
+                    view: target,
+                    width,
+                    height,
+                },
+                &SceneView {
+                    view: glam::Mat4::IDENTITY,
+                    projection: glam::Mat4::IDENTITY,
+                    fog: Fog {
+                        sky: [0.0, 0.0, 0.0],
+                        ..Fog::default()
+                    },
+                },
+                None,
+                &[],
+                &ui.painter.quads,
+            );
             return;
         }
         let hud = &mut self.library.hud;
