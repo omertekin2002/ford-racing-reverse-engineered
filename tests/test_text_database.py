@@ -5431,6 +5431,12 @@ class SetupGearingTests(unittest.TestCase):
                     "untagged": []}]
         self.assertEqual(setup_handler_values(records)["BASE"]["GEARING_ARRAY"]["written_slots"], ["0x30"])
 
+    def test_a_negative_zero_row_keeps_its_sign(self):
+        field = gearing_field(2, [0, 1])
+        field["rows"][0]["written"] = ["0,", "-0.0"]
+        field["rows"][1]["written"] = ["1,", "0.0"]
+        self.assertEqual([row["bits"] for row in setup_gearing_writes(field)["rows"]], ["0x80000000", "0x00000000"])
+
     def test_rows_must_number_the_count(self):
         with self.assertRaisesRegex(ValueError, "has 1 rows, its count says 2"):
             setup_gearing_writes(gearing_field(2, [0]))
@@ -5505,6 +5511,12 @@ class SetupSuspensionTests(unittest.TestCase):
         steps = [step for step in SUSPENSION["steps"] if step[0] != "0x00524267"]
         self.assertIn("reads record + 0xa0 before the handler writes it",
                       run_setup_x87(steps, X87SetupNames(), ["first", "second"])[1][0])
+
+    def test_a_negative_zero_value_is_stored_with_its_sign(self):
+        writes = setup_suspension_writes(suspension_field("-0.00", "2"))
+        self.assertEqual(writes["reads"][0]["bits"], "0x80000000")
+        self.assertEqual(writes["by_precision"]["53"]["0xa0"], "0x80000000")
+        self.assertEqual(writes["raised"], ["zero divide"])
 
     def test_a_zero_value_leaves_its_reciprocal_unestablished(self):
         writes = setup_suspension_writes(suspension_field("0", "2"))

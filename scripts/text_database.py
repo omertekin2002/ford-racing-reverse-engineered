@@ -8161,8 +8161,13 @@ def effective_setup_fields(records, stores=None, handlers=None):
 
 def setup_float32(token):
     """The float32 bits the float reader returns for one written value: the float32 nearest the decimal, as
-    body_mass_sum_exact() assumes (the reader rounds the ASCII reader's value with an fstp to a dword)."""
-    return float32_nearest(Fraction(token))
+    body_mass_sum_exact() assumes (the reader rounds the ASCII reader's value with an fstp to a dword). A zero written
+    with a minus sign is -0.0 (0x80000000): the ASCII reader multiplies the magnitude it read by its sign, -1 in EDI
+    (read_ascii_float.asm, 0x0042d4d1 and the fild and fmul at 0x0042d58b/0x0042d58e)."""
+    exact = Fraction(token)
+    if exact == 0:
+        return 0x80000000 if token.lstrip().startswith("-") else 0
+    return float32_nearest(exact)
 
 
 def setup_offset_text(offset):
