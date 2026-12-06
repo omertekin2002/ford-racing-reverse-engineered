@@ -16,7 +16,7 @@ import {
   menuDrawItems, RCRES_LAYOUT, trackGroupLabel, updateAiFlippedTimer, type AppMenuScene, type MenuSceneContext,
   type RaceHudSource, aiReferenceGap, drawItemAt, FordRacing3App, LAZY_UI_TEXTURE_RETRIES, playerDrivingInput,
   TRACK_CYCLE_RECT, buildQuickRaceSetups, MODE_TEXT_KEYS, buildMenuCups, cupTextures, CUP_ICON_NODES,
-  FADED_GRAPHIC_ALPHA,
+  FADED_GRAPHIC_ALPHA, SCREEN_ART_WAIT_SECONDS, screenArtToLoad,
 } from "../src/app.js";
 import { CUP_PROGRESS_KEY } from "../src/game/cupProgress.js";
 import { cupDefinitions } from "../src/game/cupSession.js";
@@ -2588,4 +2588,123 @@ test("CMPDS rows of every playable cup fit their columns with the real track nam
     "COMPETITION9 LOGGING COMPANY (REVERSE), RACING LI...",
     "COMPETITION12 THE FISHING TOWN (REVERSE), STANDAR...",
   ]);
+});
+
+// ─── Lazy front-end art: the first screen loads only its own PCGs, later screens load theirs on open ─────────
+
+test("START loads only its own art; a BKGNDS screen loads its background when opened and draws as if preloaded", demoOptions, async () => {
+  const base = await NodeVfs.open(demoRoot);
+  const reads: string[] = [];
+  const vfs = {
+    has: (path: string) => base.has(path),
+    readBytes: (path: string) => base.readBytes(path),
+    readUnpacked: (path: string) => { reads.push(path.toLowerCase()); return base.readUnpacked(path); },
+    readText: (path: string) => base.readText(path),
+    list: (prefix?: string) => base.list(prefix),
+  };
+  const assets = await DemoAssets.load(vfs);
+  reads.length = 0;
+  const { ctx: preloadedCtx, cars, tracks } = await frontEnd();
+  const ctx: MenuSceneContext = { ...preloadedCtx, getTextureSize: assets.getUiTextureSize, fonts: assets.fonts };
+  const view = new MenuController({ cars, tracks, trackId: assets.defaultTrackId, languages: assets.languages }).getView();
+  const open = async (state: MenuState) => {
+    const first = buildMenuScene(state, { ...view, state }, ctx)!;
+    const missing = screenArtToLoad(first.screen, assets);
+    await Promise.all(missing.map(target => assets.getPcgEntry(target.registeredKey)));
+    const scene = buildMenuScene(state, { ...view, state }, ctx)!;
+    assert.deepEqual(screenArtToLoad(scene.screen, assets), [], `${state} has all of its art after one load`);
+    return { scene, missing };
+  };
+
+  const start = await open("START");
+  assert.ok(start.missing.length > 0);
+  assert.deepEqual([...new Set(reads)], ["graphics/game/graphics.pcg"],
+    "the first screen reads neither BKGNDS, COMMON nor LOADING");
+
+  for (const [state, background] of [["MAIN_MENU", "gamef"], ["OPTIONS", "49"]] as const) {
+    reads.length = 0;
+    const { scene, missing } = await open(state);
+    assert.ok(missing.some(target => target.pcgPath === "graphics/game/bkgnds/graphics.pcg" && target.entryName === background), state);
+    // The lazily loaded screen resolves to exactly the draw items of the fully preloaded front end.
+    const preloaded = buildMenuScene(state, { ...view, state }, preloadedCtx)!;
+    assert.deepEqual(menuDrawItems(scene), menuDrawItems(preloaded), state);
+    drawUiDrawItems(new UiBatchBuilder(1280, 720), menuDrawItems(scene), {
+      texture: key => assets.getLoadedUiTexture(key), font: slot => assets.fonts[slot],
+      onMissingTexture: key => assert.fail(`${state} lazily requested ${key}`),
+    });
+  }
+  assert.equal(reads.filter(path => path === "graphics/game/bkgnds/graphics.pcg").length, 0, "OPTIONS reuses the loaded BKGNDS");
+  // Every other screen, opened lazily, draws exactly what the preloaded front end draws.
+  for (const state of Object.keys(MENU_SCREEN_SCRIPTS) as MenuState[]) {
+    if (MENU_SCREEN_SCRIPTS[state] === null) continue;
+    const { scene } = await open(state);
+    assert.deepEqual(menuDrawItems(scene), menuDrawItems(buildMenuScene(state, { ...view, state }, preloadedCtx)!), state);
+  }
+
+  // Compaction keeps each registered entry (same object, same bytes) in its own tight buffer and drops the PCGs.
+  const gamef = assets.getLoadedUiTexture("GRAPHICS\\GAME\\BKGNDS\\GAMEF.PSD")!;
+  const before = goldenHash(gamef.payload);
+  const { collectionBytes, retainedBytes } = await assets.compactUiTextures();
+  assert.ok(collectionBytes > 300_000_000 && retainedBytes < collectionBytes / 2, `${retainedBytes} of ${collectionBytes}`);
+  assert.equal(assets.getLoadedUiTexture("GRAPHICS\\GAME\\BKGNDS\\GAMEF.PSD"), gamef);
+  assert.equal(gamef.payload.buffer.byteLength, gamef.payload.byteLength);
+  assert.equal(goldenHash(gamef.payload), before);
+  reads.length = 0;
+  assert.equal(await assets.getPcgEntry("GRAPHICS\\GAME\\BKGNDS\\GAMEF.PSD"), gamef);
+  assert.deepEqual(reads, [], "a registered entry needs no read after compaction");
+  assert.ok(await assets.getPcgEntry("GRAPHICS\\GAME\\BKGNDS\\FORD.PSD"));
+  assert.deepEqual(reads, ["graphics/game/bkgnds/graphics.pcg"], "an unregistered entry reads its PCG again");
+});
+
+test("a screen opened before its art holds the last shown screen, then rebuilds once the art settles", async () => {
+  const loaded = new Set<string>();
+  const loads = new Map<string, Deferred<unknown>>();
+  let rebuilds = 0;
+  const ref = (key: string) => ({ pcgPath: "graphics/game/bkgnds/graphics.pcg", entryName: key, registeredKey: key });
+  const screen = { getTextureRefs: () => [ref("a"), ref("b")] };
+  const { app, calls } = appHarness({
+    clock: 0, unavailableScreenArt: new Set(),
+    assets: {
+      unloadedUiTextures: (targets: { registeredKey: string }[]) => targets.filter(t => !loaded.has(t.registeredKey)),
+      getPcgEntry: (key: string) => { const d = deferred<unknown>(); loads.set(key, d); return d.promise; },
+      getLoadedUiTexture: () => undefined,
+    },
+    menu: { screen, rebuildScene: () => { rebuilds++; } },
+  });
+  // A screen replaced in the same call stack (passed through on the way to another) loads nothing.
+  assert.equal(app.holdForScreenArt(screen), true);
+  app.menu.screen = {};
+  await flush();
+  assert.deepEqual([...loads.keys()], []);
+  app.menu.screen = screen;
+
+  assert.equal(app.holdForScreenArt(screen), true);
+  assert.equal(app.waitingForScreenArt(), true);
+  await flush();
+  assert.deepEqual([...loads.keys()], ["a", "b"]);
+  loaded.add("a");
+  loads.get("a")!.resolve({});
+  loads.get("b")!.resolve(undefined);
+  await flush();
+  assert.equal(rebuilds, 1, "the screen is rebuilt once its art settles");
+  assert.equal(app.waitingForScreenArt(), false);
+  assert.deepEqual([...app.unavailableScreenArt], ["b"], "an entry that is not there is not waited on again");
+  assert.deepEqual(screenArtToLoad(screen, app.assets, app.unavailableScreenArt), []);
+  assert.equal(app.holdForScreenArt(screen), false);
+
+  // A wait the menu moved away from never rebuilds; a wait that outlasts the limit shows the screen anyway.
+  loaded.clear();
+  app.unavailableScreenArt.clear();
+  assert.equal(app.holdForScreenArt(screen), true);
+  await flush();
+  app.menu.screen = {};
+  loads.get("a")!.resolve({});
+  await flush();
+  assert.equal(rebuilds, 1);
+  app.menu.screen = screen;
+  assert.equal(app.holdForScreenArt(screen), true);
+  app.clock = SCREEN_ART_WAIT_SECONDS + 1;
+  assert.equal(app.waitingForScreenArt(), false);
+  assert.equal(app.screenArtWait, undefined);
+  assert.deepEqual(calls.released, []);
 });

@@ -4,7 +4,7 @@ import {
 } from "./demoAssets.js";
 import type { EngineSoundRecord, RaceDefinition, ResolvedCarConfig, TrackRecord } from "./formats/databases.js";
 import { measureTextLine, type FontAtlas } from "./formats/fonts.js";
-import type { PcgEntry } from "./formats/pcg.js";
+import type { PcgEntry, UiTextureTarget } from "./formats/pcg.js";
 import type { SpcBank, SpcEntry } from "./formats/spc.js";
 import { lookupTranslation, type TranslationTable } from "./formats/tlate.js";
 import { measureAiCarLimits } from "./game/aiCarLimits.js";
@@ -549,6 +549,25 @@ const CREDITS_SCROLL_RATE = 0.06;
 export const CAR_TURNTABLE_RECT: ViewportRect = { x: 0.45, y: 0.22, width: 0.53, height: 0.38 };
 /** Retries a failed lazy UI texture load gets before the key is parked for the session. */
 export const LAZY_UI_TEXTURE_RETRIES = 2;
+/** Longest a newly opened screen waits for its art before it is shown anyway (its textures then fill in lazily). */
+export const SCREEN_ART_WAIT_SECONDS = 30;
+
+/**
+ * The textures a screen needs before it is shown: every texture its nodes reference (script and code-set) whose
+ * PCG is installed and which is neither loaded nor known to be unavailable.
+ */
+export function screenArtToLoad(
+  screen: Pick<UiScreenInstance, "getTextureRefs">,
+  assets: Pick<DemoAssets, "unloadedUiTextures">,
+  unavailable: ReadonlySet<string> = new Set(),
+): UiTextureTarget[] {
+  return assets.unloadedUiTextures(screen.getTextureRefs()).filter(target => !unavailable.has(target.registeredKey));
+}
+
+const IDLE_MENU_INPUT: MenuInput = {
+  up: false, down: false, left: false, right: false, confirm: false, back: false, anyKey: false,
+  pointerX: 0, pointerY: 0, pointerMoved: false, pointerClicked: false,
+};
 
 /** Screen-sized textures (≥ 1024²) are uploaded only for the screen that shows them. */
 export function isLargeUiTexture(entry: Pick<PcgEntry, "storedWidth" | "storedHeight">): boolean {
@@ -1913,9 +1932,20 @@ export class FordRacing3App {
   /** Large (≥1024²) screen textures uploaded for the open screen; released when a screen stops using them. */
   private uploadedScreenTextures = new Set<PcgEntry>();
   private activeScene?: AppMenuScene;
-  /** CMPSL / CMPDS / ENDC cup graphics, preloaded with the front end. */
+  /**
+   * The open screen while its art loads (see `holdForScreenArt`): the last screen shown in full stays on screen
+   * and menu input is held until the art arrives, then the screen is rebuilt with its texture sizes known.
+   */
+  private screenArtWait?: { screen: UiScreenInstance; since: number; done: Promise<void> };
+  /** The last screen drawn with all of its art, drawn in place of a screen that is waiting for its art. */
+  private shownScene?: { screen: UiScreenInstance; scene?: AppMenuScene };
+  /** Texture keys whose load failed or found no entry while a screen waited; screens no longer wait on them. */
+  private readonly unavailableScreenArt = new Set<string>();
+  /** CMPSL / CMPDS / ENDC cup graphics, prefetched with the front end. */
   private readonly cupTexturePaths: readonly string[];
   private loadingSprites?: LoadingSprites;
+  private loadingSpritesRequest?: Promise<void>;
+  private frontEndPrefetch?: Promise<void>;
   private loadingPhase = 0;
 
   private readonly carConfigs = new Map<string, ResolvedCarConfig>();
@@ -2030,6 +2060,8 @@ export class FordRacing3App {
       createScene: (state, viewState) => {
         const scene = buildMenuScene(state, viewState, sceneContext);
         this.activeScene = scene;
+        this.screenArtWait = undefined;
+        if (scene && this.holdForScreenArt(scene.screen)) return scene;
         this.uploadScreenTextures(scene?.screen);
         return scene;
       },
@@ -2041,26 +2073,21 @@ export class FordRacing3App {
   }
 
   /**
-   * Resolve every texture the front end can show (all MENU_SCREEN_SCRIPTS plus the code-set textures of table
-   * B-T) and the loading-screen sprites up front, so no menu or loading graphic pops in lazily.
+   * Load the art of the first screen (START.UI and its code-set textures) and nothing else, so "Press any key"
+   * appears after one small PCG instead of every menu's. The other screens' art, the cup icons and the loading
+   * sprites are then prefetched one PCG at a time while the front end is idle (`prefetchFrontEnd`); a screen
+   * opened before its art arrives waits for it (`holdForScreenArt`).
    */
   async prepare(): Promise<void> {
     if (!this.assets.installedCars.length) throw new Error("No installed car models were found");
     this.setStatus("Loading interface graphics");
-    const scripts = Object.values(MENU_SCREEN_SCRIPTS).filter((path): path is string => path !== null);
-    const [, loading] = await Promise.allSettled([
-      this.assets.preloadUiTextures(scripts, [...CODE_SET_UI_TEXTURES, ...this.cupTexturePaths]),
-      this.assets.loadLoadingSprites(),
-    ]);
-    if (loading?.status === "fulfilled") {
-      this.loadingSprites = loading.value;
-      this.ui.preloadTextures([loading.value.load, loading.value.bar, loading.value.bar2]);
-    }
+    await this.screenArtWait?.done;
     if (this.disposed) return;
     this.applySettings(this.menu.getView().settings);
     // Re-open the current screen now that AUTOSIZE / STRETCH_GRAPHIC 0 sizes are known and textures resolve.
     this.menu.rebuildScene();
     this.setStatus("Press any key or click to start");
+    this.frontEndPrefetch ??= this.prefetchFrontEnd();
   }
 
   start(): void {
@@ -2343,6 +2370,102 @@ export class FordRacing3App {
     const large = new Set(entries.filter(isLargeUiTexture));
     for (const entry of this.uploadedScreenTextures) if (!large.has(entry)) this.ui.releaseTexture(entry);
     this.uploadedScreenTextures = large;
+  }
+
+  /**
+   * Hold a newly built screen until its art is loaded: returns false when nothing is missing. Otherwise the art
+   * starts loading and, once it settles, the screen is rebuilt (sizes known, as `prepare` does for the first
+   * screen) and shown. Keys that fail are remembered so the rebuilt screen does not wait on them again.
+   */
+  private holdForScreenArt(screen: UiScreenInstance): boolean {
+    if (this.disposed) return false;
+    const missing = screenArtToLoad(screen, this.assets, this.unavailableScreenArt);
+    if (!missing.length) return false;
+    const current = () => !this.disposed && this.screenArtWait?.screen === screen && this.menu.screen === screen;
+    // Start loading after the current call stack, so a screen passed through on the way to another (START →
+    // GAMEF → LOADING in launchQuickRace) fetches nothing.
+    const done = Promise.resolve().then(async () => {
+      if (!current()) return;
+      const results = await Promise.allSettled(missing.map(target => this.assets.getPcgEntry(target.registeredKey)));
+      results.forEach((result, index) => {
+        if (result.status === "rejected" || !result.value) this.unavailableScreenArt.add(missing[index]!.registeredKey);
+      });
+      if (!current()) return;
+      this.screenArtWait = undefined;
+      this.menu.rebuildScene();
+    });
+    this.screenArtWait = { screen, since: this.clock, done };
+    return true;
+  }
+
+  /** True while the open screen is waiting for its art (and has not waited longer than SCREEN_ART_WAIT_SECONDS). */
+  private waitingForScreenArt(): boolean {
+    const wait = this.screenArtWait;
+    if (!wait || this.menu.screen !== wait.screen) return false;
+    if (this.clock - wait.since <= SCREEN_ART_WAIT_SECONDS) return true;
+    this.screenArtWait = undefined;
+    this.uploadScreenTextures(wait.screen);
+    return false;
+  }
+
+  /** Load the loading-screen sprites once (the LOADING state draws its caption alone until they arrive). */
+  private ensureLoadingSprites(): Promise<void> {
+    this.loadingSpritesRequest ??= Promise.resolve().then(() => this.assets.loadLoadingSprites()).then(sprites => {
+      if (this.disposed) return;
+      this.loadingSprites = sprites;
+      if (!this.gl.gl.isContextLost()) this.ui.preloadTextures([sprites.load, sprites.bar, sprites.bar2]);
+    }).catch(() => undefined); // Without them (or their upload) the loading screen draws its caption alone.
+    return this.loadingSpritesRequest;
+  }
+
+  /**
+   * After the first screen is up, load the rest of the front end's art in the background: the loading sprites,
+   * then every texture of MENU_SCREEN_SCRIPTS, the code-set table and the cups, one PCG at a time in menu order.
+   * Each PCG waits until the front end is idle and no race is loading or running, and is compacted to the
+   * entries the front end uses as soon as they are registered (BKGNDS: ~307 MB inflated, ~107 MB kept). A
+   * failed PCG is left to the lazy paths.
+   */
+  private async prefetchFrontEnd(): Promise<void> {
+    await this.frontEndIdle();
+    if (this.disposed) return;
+    await this.ensureLoadingSprites();
+    const scripts = Object.values(MENU_SCREEN_SCRIPTS).filter((path): path is string => path !== null);
+    const extra = [...CODE_SET_UI_TEXTURES, ...this.cupTexturePaths];
+    const byPcg = new Map<string, UiTextureTarget[]>();
+    for (const target of this.assets.collectUiTextureRefs(scripts, extra)) {
+      byPcg.set(target.pcgPath, [...byPcg.get(target.pcgPath) ?? [], target]);
+    }
+    for (const [pcgPath, targets] of byPcg) {
+      // A PCG whose entries a screen already loaded (START's, for one) needs no idle slot, only compaction.
+      if (this.assets.unloadedUiTextures(targets).length) {
+        await this.frontEndIdle();
+        if (this.disposed) return;
+        await Promise.allSettled(targets.map(target => this.assets.getPcgEntry(target.registeredKey)));
+      }
+      if (this.disposed) return;
+      await this.assets.compactUiTextures([pcgPath]);
+    }
+    // Whole `:CREATE_TEXTURE_GRAPHIC_COLLECTION` PCGs, if a script declares any (registered entries need no read).
+    await this.frontEndIdle();
+    if (!this.disposed) await this.assets.preloadUiTextures(scripts, extra).catch(() => undefined);
+  }
+
+  /** Resolve at the next idle moment of a front-end screen (never while a race loads, runs or shows over a race). */
+  private frontEndIdle(): Promise<void> {
+    return new Promise(resolve => {
+      const check = () => {
+        if (this.disposed) return resolve();
+        const view = this.menu.getView();
+        if (view.state === "LOADING" || view.state === "IN_GAME" || OVER_RACE_STATES.has(view.state) || view.inGameOptions) {
+          this.view.setTimeout(check, 250);
+        } else if (typeof (this.view as Partial<Window>).requestIdleCallback === "function") {
+          this.view.requestIdleCallback(() => resolve(), { timeout: 500 });
+        } else {
+          this.view.setTimeout(resolve, 16);
+        }
+      };
+      check();
+    });
   }
 
   private async loadSharedAudioOnce(): Promise<void> {
@@ -2708,6 +2831,7 @@ export class FordRacing3App {
 
   private async loadRace(requestId: number, setup: RaceSetup): Promise<void> {
     const seq = ++this.loadRequestSeq;
+    void this.ensureLoadingSprites();
     const trackId = setup.trackId || this.assets.defaultTrackId;
     const trackKey = trackId.toLowerCase();
     const trackRecord = this.assets.tables.tracks.get(trackKey);
@@ -3003,7 +3127,9 @@ export class FordRacing3App {
     );
     let menuInput: MenuInput = { ...frame.menu, pointerX: uiPointerX, pointerY: uiPointerY };
     const scene = this.currentScene();
-    if (scene?.filterInput) menuInput = scene.filterInput(menuInput);
+    // A screen waiting for its art is not on screen yet, so it takes no input.
+    if (this.waitingForScreenArt()) menuInput = IDLE_MENU_INPUT;
+    else if (scene?.filterInput) menuInput = scene.filterInput(menuInput);
     this.menu.update(dt, { driving: frame.driving, menu: menuInput });
     this.processCommands();
     this.activeScene?.tick?.(dt, this.menu.getView());
@@ -3220,10 +3346,12 @@ export class FordRacing3App {
     }
 
     if (view.state === "IN_GAME" && race) {
+      this.shownScene = undefined;
       this.renderRaceHud(race, view.settings, width, height);
       return;
     }
     if (view.state === "LOADING") {
+      this.shownScene = undefined;
       this.renderLoadingScreen(view, width, height);
       return;
     }
@@ -3364,14 +3492,18 @@ export class FordRacing3App {
    * (background first) is flushed before `renderCarTurntable`, which only clears depth in its viewport.
    */
   private renderMenuUi(view: MenuView, width: number, height: number): void {
-    const screen = this.menu.screen;
-    if (!screen) return;
+    const open = this.menu.screen;
+    if (!open) return;
+    // While the open screen waits for its art, the last screen shown in full stays up (as it is, without input).
+    const held = this.waitingForScreenArt() ? this.shownScene : undefined;
+    const screen = held?.screen ?? open;
+    const scene = held ? held.scene : this.currentScene();
+    if (!held) this.shownScene = { screen, scene };
     const batch = new UiBatchBuilder(width, height);
-    const scene = this.currentScene();
     drawUiDrawItems(batch, scene ? menuDrawItems(scene) : screen.getDrawItems(), this.uiResources);
-    this.requestPendingScreenTextures(screen);
+    if (!held) this.requestPendingScreenTextures(screen);
     this.ui.render(batch.build(), width, height, MENU_VIEWPORT);
-    if (view.state === "CAR_SELECT" && view.carSelectPage === "ITEM"
+    if (!held && view.state === "CAR_SELECT" && view.carSelectPage === "ITEM"
       && this.turntableModel && !this.turntableModel.isDisposed) {
       this.scene.renderCarTurntable(this.turntableModel, this.turntableAngle, CAR_TURNTABLE_RECT, width, height);
     }

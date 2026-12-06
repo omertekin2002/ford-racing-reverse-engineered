@@ -290,7 +290,11 @@ export function hasFr3Wrapper(bytes: Uint8Array): boolean {
   return (cmf & 0x0f) === 8 && (cmf >>> 4) <= 7 && ((cmf << 8) | flg) % 31 === 0;
 }
 
-/** Inflate a complete stream, checking the size before retaining each output chunk. */
+/**
+ * Inflate a complete stream into one buffer of the declared size, checking the size before copying each output
+ * chunk. Chunks are copied as they arrive, so a large file (BKGNDS inflates to ~307 MB) never holds both the chunk
+ * list and the joined copy at once.
+ */
 export async function inflate(
   bytes: Uint8Array,
   format: "deflate" | "deflate-raw",
@@ -305,18 +309,20 @@ export async function inflate(
     },
   });
   const reader = source.pipeThrough(new DecompressionStream(format)).getReader();
-  const chunks: Uint8Array[] = [];
+  let output: Uint8Array | undefined;
   let size = 0;
   try {
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
-      size += value.length;
-      if (size > expectedSize) {
+      if (size + value.length > expectedSize) {
         await reader.cancel();
         throw new Error(`Inflated data exceeds declared size ${expectedSize}`);
       }
-      chunks.push(value);
+      // Allocated on the first chunk, so an empty or failing stream allocates nothing.
+      output ??= new Uint8Array(expectedSize);
+      output.set(value, size);
+      size += value.length;
     }
   } finally {
     reader.releaseLock();
@@ -325,13 +331,7 @@ export async function inflate(
   if (size !== expectedSize) {
     throw new Error(`Inflated size ${size} does not match declared size ${expectedSize}`);
   }
-  const output = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    output.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return output;
+  return output ?? new Uint8Array(0);
 }
 
 export async function unpackFr3Resource(bytes: Uint8Array): Promise<Uint8Array> {

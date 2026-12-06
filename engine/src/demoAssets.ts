@@ -284,6 +284,9 @@ export class DemoAssets {
   async getPcgEntry(textureEnumPath: string) {
     const target = resolveUiTextureRef(textureEnumPath);
     if (!target || !this.vfs.has(target.pcgPath)) return undefined;
+    // A registered entry outlives its PCG once compactUiTextures has dropped the collection.
+    const registered = this.loadedUiTextures.get(target.registeredKey);
+    if (registered) return registered;
     const entry = findPcgEntry(await this.loadPcg(target.pcgPath), target.entryName);
     if (entry) this.loadedUiTextures.set(target.registeredKey, entry);
     return entry;
@@ -407,7 +410,9 @@ export class DemoAssets {
     // Each PCG loads independently: one unreadable collection must not keep every other texture unsized.
     const results = await Promise.allSettled([
       ...targets.map(async target => {
-        const entry = findPcgEntry(await this.loadPcg(target.pcgPath), target.entryName);
+        // A registered entry needs no read (its PCG may have been dropped by compactUiTextures).
+        const entry = this.loadedUiTextures.get(target.registeredKey)
+          ?? findPcgEntry(await this.loadPcg(target.pcgPath), target.entryName);
         if (entry) {
           loaded.set(target.registeredKey, entry);
           this.loadedUiTextures.set(target.registeredKey, entry);
@@ -428,6 +433,46 @@ export class DemoAssets {
       throw new AggregateError(failures, `Failed to preload ${failures.length} UI texture collection(s)`);
     }
     return loaded;
+  }
+
+  /** The targets whose PCG is installed but which are not registered yet (what a screen still has to load). */
+  unloadedUiTextures(targets: Iterable<UiTextureTarget>): UiTextureTarget[] {
+    return [...targets].filter(target => !this.loadedUiTextures.has(target.registeredKey) && this.vfs.has(target.pcgPath));
+  }
+
+  /**
+   * Copy every registered UI texture out of its inflated `GRAPHICS/GAME/...` PCG and drop those PCGs from the
+   * cache, so the entries nothing registered can be garbage collected (BKGNDS inflates to ~307 MB, of which the
+   * front end uses ~107 MB). Each entry keeps its identity, so textures the UI renderer has uploaded stay keyed by
+   * it; only `payload` becomes a tight copy. Collections still loading are awaited first. A later lookup of an
+   * entry that was never registered reads its PCG again. HUD and loading-screen PCGs are left as they are.
+   * `pcgPaths` limits it to those PCGs (call it once every entry the front end needs from them is registered).
+   * Returns the inflated bytes the dropped collections held and the bytes the copies keep.
+   */
+  async compactUiTextures(pcgPaths?: Iterable<string>): Promise<{ collectionBytes: number; retainedBytes: number }> {
+    const only = pcgPaths && new Set([...pcgPaths].map(normalizeGamePath));
+    const paths = new Set<string>();
+    for (const key of this.loadedUiTextures.keys()) {
+      const target = resolveUiTextureRef(key);
+      const path = target && normalizeGamePath(target.pcgPath);
+      if (path?.startsWith("graphics/game/") && this.collections.has(path) && (!only || only.has(path))) paths.add(path);
+    }
+    const settled = await Promise.allSettled([...paths].map(path => this.collections.get(path)!));
+    const buffers = new Set<ArrayBufferLike>();
+    for (const result of settled) {
+      const first = result.status === "fulfilled" ? result.value.entries[0] : undefined;
+      if (first) buffers.add(first.payload.buffer);
+    }
+    let retainedBytes = 0;
+    for (const entry of new Set(this.loadedUiTextures.values())) {
+      if (!buffers.has(entry.payload.buffer)) continue;
+      entry.payload = entry.payload.slice();
+      retainedBytes += entry.payload.byteLength;
+    }
+    for (const path of paths) this.collections.delete(path);
+    let collectionBytes = 0;
+    for (const buffer of buffers) collectionBytes += buffer.byteLength;
+    return { collectionBytes, retainedBytes };
   }
 
   /** Synchronous lookup of a texture already resolved by {@link preloadUiTextures} / {@link getPcgEntry}. */

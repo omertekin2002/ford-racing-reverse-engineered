@@ -286,3 +286,102 @@ The remaining top sites are `collect`, `tyreForce`, `normalizeInto`,
 `transformDirection` and `wheelContact`, at about 40–110 KB per frame each.
 What they still allocate was not traced further. A likely source is heap
 numbers: V8 boxes a double when it passes one to a call it did not inline.
+
+## Before and after lazy-loading menu art
+
+`prepare()` used to load every menu screen's textures and the loading-screen
+sprites before it showed "Press any key". That meant 30.5 MB of `.pcg` files,
+including `GRAPHICS/GAME/BKGNDS/graphics.pcg` (22.9 MB, which inflates to
+307 MB), and about 440 MB of inflated UI art held in memory. Each `.pcg` is
+one size-prefixed zlib stream, so one entry cannot be read without inflating
+the whole file. The fix loads less of them, and later:
+
+- **First screen only.** `prepare()` waits only for the textures the START
+  screen references (`GRAPHICS/GAME/graphics.pcg`, 2.1 MB).
+- **Background prefetch.** Once the title is up, `prefetchFrontEnd` loads the
+  loading sprites, then each front-end PCG in menu order, one at a time, each at
+  an idle moment (`requestIdleCallback`). It pauses while a race loads, runs or
+  shows a screen over the race.
+- **A screen waits for its art.** A screen opened before its art has arrived
+  (`holdForScreenArt`) keeps the last fully drawn screen up and ignores menu
+  input. When the art settles, the engine rebuilds the screen with its texture
+  sizes known, as `prepare` does for the first screen, and shows it. Failed keys
+  are not waited on again. After 30 s (`SCREEN_ART_WAIT_SECONDS`) the screen is
+  shown anyway and its textures fill in lazily. Loading starts after the current
+  call stack, so a screen passed through on the way to another (START → GAMEF →
+  LOADING in `launchQuickRace`) fetches nothing.
+- **Compaction.** When every entry the front end needs from a
+  `GRAPHICS/GAME/...` PCG is registered, `DemoAssets.compactUiTextures` copies
+  those entries' payloads out and drops the inflated PCG from memory. Each
+  `PcgEntry` keeps its identity, so uploaded GPU textures stay valid. BKGNDS
+  keeps 9 of its 18 backgrounds (about 107 of 307 MB). If something later asks
+  for an entry that was never registered, the engine reads that PCG again.
+- **Inflate.** `inflate` copies each chunk straight into an output buffer of the
+  declared size. Before, it kept every chunk and then joined them into a second
+  full-size copy.
+
+Every screen still draws the same pixels. A unit test opens every
+`MENU_SCREEN_SCRIPTS` screen from a fresh `DemoAssets` and loads only that
+screen's art. Its draw items equal those of the fully preloaded front end.
+Screenshots of 13 screens from both builds, from START through the options
+pages, mode select and car select to a race, are identical. The exceptions are
+the car turntable, whose rotation depends on timing, and the race's first
+"GO!" frame.
+
+Both builds were measured on 2026-12-06 on the same machine. Headless Chromium
+158.0.8127.88 rendered through SwiftShader (software GL), in a 1280×720
+viewport. The site was served from `127.0.0.1` by `python3 -m http.server`
+with no network throttling unless noted. "Before" is the base commit 8aaaf9b
+built into a second site. The before build ran three times on each track and the
+after build four times, back to back. One run of each waited for the prefetch
+to settle before it launched the race. Memory was read from Chromium's DevTools Protocol
+(`Runtime.getHeapUsage`: the V8 heap and its `ArrayBuffer` backing stores) and
+from the renderer process's `VmRSS` and `VmHWM` (peak RSS) in `/proc`. GPU
+process memory is not included. MB here is 10⁶ bytes. **Timings and memory are
+for a SwiftShader headless run on a shared machine, not real-GPU numbers.**
+
+| Measure | Before | After |
+|---|---|---|
+| Requests before "Press any key" | 148 | 141 |
+| Bytes before "Press any key" | 35.74 MB | 7.35 MB (**−79%**) |
+| Time to "Press any key", localhost | 1.53–1.87 s | 0.57–0.75 s |
+| Time to "Press any key", 5 MB/s and 20 ms latency (CDP throttle) | 8.6 s | 2.1 s |
+| `ArrayBuffer` storage at the title | 519–861 MB | 98 MB |
+| V8 heap used at the title | 7.0–8.0 MB | 7.3–7.6 MB |
+| Renderer RSS at the title (peak so far) | 713–1041 MB (1007–1083) | 295–297 MB (295–299) |
+| After the prefetch settles (no request for 3 s, then a forced GC): requests and bytes | 148, 35.74 MB | 148, 35.75 MB |
+| After the prefetch settles: `ArrayBuffer` storage and RSS | 485 MB, 663–666 MB | 213 MB, 402 MB |
+| Peak renderer RSS over the whole menu phase, prefetch included | 1017–1083 MB | 1004–1170 MB |
+
+The background prefetch still inflates BKGNDS, so peak RSS over a full menu
+session did not fall. That peak is one 307 MB inflate, its chunk garbage and
+the compacted copies. Memory once the prefetch has settled fell by about 40%.
+
+Race loads, timed from `launchQuickRace` on the title screen to the race's
+`INTRO` and `RACING` phases:
+
+| Track | When launched | INTRO before → after | RACING before → after | Peak RSS by RACING before → after | `ArrayBuffer` storage in the race before → after |
+|---|---|---|---|---|---|
+| ENGAF | as soon as the title is up | 2.29, 2.32 → 2.10, 2.35, 2.44 s | 11.4, 12.7 → 10.7, 11.3, 12.1 s | 1254–1258 → 595–616 MB | 527 → 125 MB |
+| TMONZA | as soon as the title is up | 2.55, 2.97 → 2.21, 2.53, 2.71 s | 12.7, 12.7 → 11.1, 12.1, 12.5 s | 1309–1318 → 640–708 MB | 540 → 138 MB |
+| ENGAF | after the prefetch settled | 2.61 → 2.07 s | 11.9 → 10.2 s | 1083 → 1170 MB | 527 → 255 MB |
+| TMONZA | after the prefetch settled | 2.58 → 2.37 s | 11.5 → 10.9 s | 1074 → 1004 MB | 540 → 268 MB |
+
+Race load times are within run-to-run noise. Pressing a key on the title the
+moment it appears, at 5 MB/s, holds START for about 7 s while the main menu's
+BKGNDS and COMMON PCGs download. The main menu then opens with its usual intro
+animation and its background in place. No frame shows a screen without its
+art. Before, the same main menu appeared at once, but only after an 8.6 s wait
+for the title.
+
+`npm --prefix engine run bench -- --tracks ENGAF,TMONZA` gives the same frame
+counts before and after: ENGAF 112 (121) draw calls p50 (max), 25,949
+triangles and 6 program switches; TMONZA 369 (369) draw calls, 123,341
+triangles and 8 program switches. `updateMs` p50 was 2.6 → 2.4 on ENGAF and
+4.9 → 4.9 on TMONZA. `renderMs` p50 was 1.3 → 1.4 and 1.9 → 1.8. Allocation
+per frame was 822 → 813 KB and 859 → 870 KB.
+
+In both builds the bench reports ENGAF as failed. Its first page logs four
+SwiftShader `GPU stall due to ReadPixels` performance messages, which the bench
+counts as WebGL warnings. The engine and the site's native page make no
+`readPixels` call.
