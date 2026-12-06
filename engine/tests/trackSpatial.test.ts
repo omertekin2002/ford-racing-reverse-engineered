@@ -101,3 +101,27 @@ test("no physical scene wall crosses the authored racing line on any installed t
       assert.ok(crossingTracks.includes(id), `${id} must exercise the crossing regression`);
     }
   });
+
+test("queryProgress writes the same progress into a reused object as it returns fresh",
+  { skip: !existsSync(game) }, async () => {
+    const vfs = await NodeVfs.open(game);
+    const assets = await DemoAssets.load(vfs);
+    for (const id of ["TMONZA", "ICEAF", "DTOWN1F"]) {
+      const { racingLine } = await assets.loadTrackData(id);
+      const track = new TrackSpatial([], undefined, racingLine);
+      const reused = track.queryProgress(0, 0);
+      const firstPoint = reused.point;
+      const points = racingLine.points;
+      for (let i = 0; i < points.length; i += 7) {
+        const [x, , z] = points[i]!.position;
+        for (const [ox, oz] of [[0, 0], [3.5, -2], [-11, 6]] as const) {
+          const fresh = track.queryProgress(x + ox, z + oz, i);
+          assert.equal(track.queryProgress(x + ox, z + oz, i, reused), reused);
+          assert.deepEqual({ ...reused }, { ...fresh }, `${id} point ${i} offset ${ox},${oz}`);
+          // Fresh results never share vectors with each other or with a reused one.
+          assert.notEqual(fresh.point, track.queryProgress(x + ox, z + oz, i).point);
+        }
+      }
+      assert.equal(reused.point, firstPoint, "the reused object keeps its own vectors");
+    }
+  });

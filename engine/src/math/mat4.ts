@@ -1,3 +1,4 @@
+import { hypot3, hypot4 } from "./hypot";
 export type Vec3 = [x: number, y: number, z: number];
 export type Quat = [x: number, y: number, z: number, w: number];
 
@@ -57,11 +58,11 @@ export function perspectiveLH(
 export function lookAtLH(
   eye: Vec3Input, target: Vec3Input, up: Vec3Input, out: Mat4 = new Float32Array(16),
 ): Mat4 {
-  const [ex, ey, ez] = eye;
+  const ex = eye[0], ey = eye[1], ez = eye[2];
   let fx = target[0] - ex;
   let fy = target[1] - ey;
   let fz = target[2] - ez;
-  const forwardLength = Math.hypot(fx, fy, fz);
+  const forwardLength = hypot3(fx, fy, fz);
   if (forwardLength === 0) {
     fz = 1;
   } else {
@@ -74,14 +75,14 @@ export function lookAtLH(
   let rx = uy * fz - uz * fy;
   let ry = uz * fx - ux * fz;
   let rz = ux * fy - uy * fx;
-  let rightLength = Math.hypot(rx, ry, rz);
-  if (rightLength <= 1e-8 * Math.hypot(ux, uy, uz)) {
+  let rightLength = hypot3(rx, ry, rz);
+  if (rightLength <= 1e-8 * hypot3(ux, uy, uz)) {
     // Use a world axis away from forward when up cannot define a right vector.
     const useY = Math.abs(fy) < 0.9;
     rx = useY ? fz : 0;
     ry = useY ? 0 : -fz;
     rz = useY ? -fx : fy;
-    rightLength = Math.hypot(rx, ry, rz);
+    rightLength = hypot3(rx, ry, rz);
   }
   rx /= rightLength;
   ry /= rightLength;
@@ -214,7 +215,7 @@ export function invert(a: Mat4, out?: Mat4): Mat4 | null {
 
 /** Transform a point (w=1) and divide by the resulting homogeneous w. */
 export function transformPoint(m: Mat4, point: Vec3Input, out: Vec3 = [0, 0, 0]): Vec3 {
-  const [x, y, z] = point;
+  const x = point[0], y = point[1], z = point[2];
   const w = m[3]! * x + m[7]! * y + m[11]! * z + m[15]!;
   out[0] = (m[0]! * x + m[4]! * y + m[8]! * z + m[12]!) / w;
   out[1] = (m[1]! * x + m[5]! * y + m[9]! * z + m[13]!) / w;
@@ -224,7 +225,7 @@ export function transformPoint(m: Mat4, point: Vec3Input, out: Vec3 = [0, 0, 0])
 
 /** Apply the linear part of a transform (w=0). */
 export function transformDirection(m: Mat4, direction: Vec3Input, out: Vec3 = [0, 0, 0]): Vec3 {
-  const [x, y, z] = direction;
+  const x = direction[0], y = direction[1], z = direction[2];
   out[0] = m[0]! * x + m[4]! * y + m[8]! * z;
   out[1] = m[1]! * x + m[5]! * y + m[9]! * z;
   out[2] = m[2]! * x + m[6]! * y + m[10]! * z;
@@ -232,8 +233,8 @@ export function transformDirection(m: Mat4, direction: Vec3Input, out: Vec3 = [0
 }
 
 export function quatFromAxisAngle(axis: Vec3Input, radians: number, out: Quat = [0, 0, 0, 1]): Quat {
-  const [x, y, z] = axis;
-  const length = Math.hypot(x, y, z);
+  const x = axis[0], y = axis[1], z = axis[2];
+  const length = hypot3(x, y, z);
   const half = radians / 2;
   const scale = length === 0 ? 0 : Math.sin(half) / length;
   out[0] = x * scale;
@@ -245,8 +246,8 @@ export function quatFromAxisAngle(axis: Vec3Input, radians: number, out: Quat = 
 
 /** Return a · b, applying rotation b first. */
 export function quatMultiply(a: QuatInput, b: QuatInput, out: Quat = [0, 0, 0, 1]): Quat {
-  const [ax, ay, az, aw] = a;
-  const [bx, by, bz, bw] = b;
+  const ax = a[0], ay = a[1], az = a[2], aw = a[3];
+  const bx = b[0], by = b[1], bz = b[2], bw = b[3];
   out[0] = aw * bx + ax * bw + ay * bz - az * by;
   out[1] = aw * by - ax * bz + ay * bw + az * bx;
   out[2] = aw * bz + ax * by - ay * bx + az * bw;
@@ -270,7 +271,7 @@ export function quatSlerp(a: QuatInput, b: QuatInput, t: number, out: Quat = [0,
   const y = left * a[1] + right * b[1];
   const z = left * a[2] + right * b[2];
   const w = left * a[3] + right * b[3];
-  const length = Math.hypot(x, y, z, w);
+  const length = hypot4(x, y, z, w);
   out[0] = x / length;
   out[1] = y / length;
   out[2] = z / length;
@@ -282,7 +283,7 @@ export function quatSlerp(a: QuatInput, b: QuatInput, t: number, out: Quat = [0,
 export function mat4FromQuatTranslation(
   rotation: QuatInput, translation: Vec3Input, out: Mat4 = new Float32Array(16),
 ): Mat4 {
-  const [x, y, z, w] = rotation;
+  const x = rotation[0], y = rotation[1], z = rotation[2], w = rotation[3];
   const xx = 2 * x * x, xy = 2 * x * y, xz = 2 * x * z;
   const yy = 2 * y * y, yz = 2 * y * z, zz = 2 * z * z;
   const wx = 2 * w * x, wy = 2 * w * y, wz = 2 * w * z;

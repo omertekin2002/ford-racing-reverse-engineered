@@ -636,6 +636,33 @@ export function minimapLayout(course: readonly HudPoint[], centre: readonly [num
   return { outline, start: project(course[0]!), project };
 }
 
+/**
+ * `minimapLayout` and its outline's strips, kept for the last course and centre drawn: a race's course array never
+ * changes, so the HUD lays the map out once instead of every frame. Callers must not modify what it returns.
+ */
+interface MinimapCache {
+  course: readonly HudPoint[];
+  centreX: number;
+  centreY: number;
+  layout: MinimapLayout | null;
+  strips: readonly (readonly [number, number])[][];
+}
+let minimapCache: MinimapCache | undefined;
+
+function cachedMinimap(course: readonly HudPoint[], centre: readonly [number, number]): MinimapCache {
+  const cache = minimapCache;
+  if (cache && cache.course === course && cache.centreX === centre[0] && cache.centreY === centre[1]) return cache;
+  const layout = minimapLayout(course, centre);
+  const strips: [number, number][][] = [];
+  if (layout) {
+    const points = layout.outline;
+    for (let first = 0; first < points.length - 1; first += MAP_STRIP_BATCH - 1) {
+      strips.push(points.slice(first, first + MAP_STRIP_BATCH));
+    }
+  }
+  return minimapCache = { course, centreX: centre[0], centreY: centre[1], layout, strips };
+}
+
 /** Minimap centre (`0x52c420`): bonnet (85,310); chase and everything else (85,390). */
 export function minimapCentre(group: HudCameraGroup): [number, number] {
   return group === "bonnet" ? [85, 310] : [85, 390];
@@ -698,12 +725,11 @@ export function buildHudDrawList(input: HudModelInput): HudDrawOp[] {
   // Minimap (§5.12): no background panel.
   const map = input.map;
   if (map && map.enabled !== false && (map.localPlayers ?? 1) === 1) {
-    const layout = minimapLayout(map.course, minimapCentre(input.cameraGroup));
+    const minimap = cachedMinimap(map.course, minimapCentre(input.cameraGroup));
+    const layout = minimap.layout;
     if (layout) {
-      const points = layout.outline;
-      for (let first = 0; first < points.length - 1; first += MAP_STRIP_BATCH - 1) {
-        ops.push({ kind: "strip", key: "MISC/MAP_TRACK", width: 8, colour: [255, 255, 255, 255],
-          points: points.slice(first, first + MAP_STRIP_BATCH) });
+      for (const points of minimap.strips) {
+        ops.push({ kind: "strip", key: "MISC/MAP_TRACK", width: 8, colour: [255, 255, 255, 255], points });
       }
       const dot = (point: readonly [number, number], half: number, colour: HudRgba) => ops.push({
         kind: "quad", key: "MISC/MAP_DOT", x0: point[0] - half, y0: point[1] - half,

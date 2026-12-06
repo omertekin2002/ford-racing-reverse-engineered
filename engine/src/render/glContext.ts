@@ -52,6 +52,43 @@ export class GlContext {
     this.disposed = true;
   }
 
+  /**
+   * The viewport and scissor box last set through {@link viewport} and {@link scissor}, read from GL once. Tracking
+   * them here lets a renderer save and restore them without `getParameter`, which allocates a new array per call.
+   */
+  private viewportBox: Int32Array | null = null;
+  private scissorBox: Int32Array | null = null;
+
+  /** `gl.viewport`, tracked for {@link currentViewport}. */
+  viewport(x: GLint, y: GLint, width: GLsizei, height: GLsizei): void {
+    const box = this.currentViewport();
+    box[0] = x;
+    box[1] = y;
+    box[2] = width;
+    box[3] = height;
+    this.gl.viewport(x, y, width, height);
+  }
+
+  /** `gl.scissor`, tracked for {@link currentScissor}. */
+  scissor(x: GLint, y: GLint, width: GLsizei, height: GLsizei): void {
+    const box = this.currentScissor();
+    box[0] = x;
+    box[1] = y;
+    box[2] = width;
+    box[3] = height;
+    this.gl.scissor(x, y, width, height);
+  }
+
+  /** The current viewport [x, y, width, height]: a live view, valid until the next {@link viewport} call. */
+  currentViewport(): Int32Array {
+    return this.viewportBox ??= Int32Array.from(this.gl.getParameter(this.gl.VIEWPORT) as Int32Array);
+  }
+
+  /** The current scissor box [x, y, width, height]: a live view, valid until the next {@link scissor} call. */
+  currentScissor(): Int32Array {
+    return this.scissorBox ??= Int32Array.from(this.gl.getParameter(this.gl.SCISSOR_BOX) as Int32Array);
+  }
+
   /** `gl.useProgram`, counting a program switch when the program changes. */
   useProgram(program: WebGLProgram | null): void {
     if (program !== this.boundProgram) {

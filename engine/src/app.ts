@@ -49,6 +49,10 @@ import {
   type MenuView, type RaceSetup, type RaceStanding,
 } from "./ui/menuController.js";
 import { UiScreenInstance, type ResolvedUiDrawItem, type UiRect, type UiScreenOptions } from "./ui/uiRuntime.js";
+import { hypot2 } from "./math/hypot.js";
+
+/** How many cars' worth of the race-load bar the track (geometry, textures, collision) fills. */
+const TRACK_LOAD_WEIGHT = 3;
 
 export interface EngineSnapshot {
   status: string;
@@ -1745,7 +1749,7 @@ export function isHudWrongWay(
   pathForward: readonly [number, number, number], carForward: readonly [number, number, number],
 ): boolean {
   if (!(Math.abs(lateralOffset) - halfWidth < 25)) return false;
-  const length = Math.hypot(pathForward[0], pathForward[2]) * Math.hypot(carForward[0], carForward[2]);
+  const length = hypot2(pathForward[0], pathForward[2]) * hypot2(carForward[0], carForward[2]);
   if (!(length > 0)) return false;
   return (pathForward[0] * carForward[0] + pathForward[2] * carForward[2]) / length < -0.2;
 }
@@ -2841,6 +2845,60 @@ export class FordRacing3App {
     return [...preset, ...fill].slice(0, count);
   }
 
+  /**
+   * The race's cars, player first. `undefined` when the field cannot be resolved yet (no car tables), unless
+   * `required`, which lets the error surface where the race is assembled.
+   */
+  private raceLineup(setup: RaceSetup, required = false): { playerCfg: ResolvedCarConfig; cfgs: ResolvedCarConfig[] } | undefined {
+    try {
+      const playerCfg = this.carConfigs.get(setup.carId) ?? this.assets.installedCars[0]!;
+      const opponentIds = this.pickOpponents(setup, playerCfg);
+      return { playerCfg, cfgs: [playerCfg, ...opponentIds.map(id => this.carConfigs.get(id)!)] };
+    } catch (cause) {
+      if (required) throw cause;
+      return undefined;
+    }
+  }
+
+  /** Every lineup car's model, all requested at once (the player's livery first, then the AI cars' spread). */
+  private loadLineupModels(cfgs: readonly ResolvedCarConfig[], setup: RaceSetup): Promise<CompiledModel>[] {
+    return cfgs.map((cfg, i) => {
+      const livery = i === 0
+        ? (setup.livery ?? cfg.car.liveries[0]?.type)
+        : cfg.car.liveries[i % Math.max(1, cfg.car.liveries.length)]?.type;
+      const model = this.getOrCompileModel(cfg.shapeFolder, livery);
+      // A track failure ends the load before these are awaited; their own failure is reported there, not here.
+      model.catch(() => undefined);
+      return model;
+    });
+  }
+
+  /** Start downloading (and parsing) the car's engine sound bank; `loadEngineBankForCar` picks it up from the cache. */
+  private prefetchEngineBank(cfg: ResolvedCarConfig): void {
+    try {
+      const { bankPath } = resolveCarEngineSound(cfg, this.assets.tables.engineSounds);
+      void this.assets.loadSpc(bankPath).catch(() => undefined);
+    } catch {
+      // Audio is optional: the race starts with the procedural fallback.
+    }
+  }
+
+  /**
+   * Measure each AI car's braking and cornering limits (`measureAiCarLimits`, cached per car id), one car per task so
+   * the downloads and car compiles of the same load keep running in between. Stops early if a newer load started.
+   */
+  private async measureLineupLimits(cfgs: readonly ResolvedCarConfig[], seq: number): Promise<void> {
+    for (const cfg of cfgs) {
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+      if (seq !== this.loadRequestSeq || this.disposed) return;
+      try {
+        measureAiCarLimits(cfg);
+      } catch {
+        // Not cached: the race build measures this car again and reports the error there.
+      }
+    }
+  }
+
   private async loadRace(requestId: number, setup: RaceSetup): Promise<void> {
     const seq = ++this.loadRequestSeq;
     void this.ensureLoadingSprites();
@@ -2858,13 +2916,28 @@ export class FordRacing3App {
     };
     try {
       const hudUnits = this.menu.getView().settings.speedUnits;
-      const [trackBundle, trackData, hudResult] = await Promise.all([
+      const trackLoad = Promise.all([
         this.assets.load3dBundle(trackDirectory(trackId)),
         this.assets.loadTrackData(trackId),
         this.loadHudAtlasResult(hudUnits),
       ]);
+      // The field does not depend on the track: fetch and compile every car while the track downloads, and measure
+      // the AI cars' limits (CPU only, cached per car id) in the gaps between those downloads.
+      const lineup = this.raceLineup(setup);
+      const cars = lineup ? this.loadLineupModels(lineup.cfgs, setup) : undefined;
+      const limitsMeasured = lineup ? this.measureLineupLimits(lineup.cfgs.slice(1), seq) : undefined;
+      // The bar moves as each piece lands: the track counts as TRACK_LOAD_WEIGHT cars.
+      const totalWeight = TRACK_LOAD_WEIGHT + (lineup?.cfgs.length ?? 0);
+      let doneWeight = 0;
+      const advance = (weight: number) => {
+        doneWeight += weight;
+        if (seq === this.loadRequestSeq && !this.disposed) {
+          this.menu.setLoadProgress(requestId, 0.08 + (doneWeight / totalWeight) * 0.86);
+        }
+      };
+      cars?.forEach(car => { car.then(() => advance(1), () => undefined); });
+      const [trackBundle, trackData, hudResult] = await trackLoad;
       if (seq !== this.loadRequestSeq || this.disposed) return;
-      this.menu.setLoadProgress(requestId, 0.35);
 
       let trackModel = this.trackModelCache.get(trackKey);
       if (!trackModel || trackModel.isDisposed) {
@@ -2882,22 +2955,15 @@ export class FordRacing3App {
         );
         this.trackSpatialCache.set(trackKey, spatial);
       }
-      this.menu.setLoadProgress(requestId, 0.52);
+      advance(TRACK_LOAD_WEIGHT);
 
-      const playerCfg = this.carConfigs.get(setup.carId) ?? this.assets.installedCars[0]!;
-      const opponentIds = this.pickOpponents(setup, playerCfg);
-
-      const lineupCfgs = [playerCfg, ...opponentIds.map(id => this.carConfigs.get(id)!)];
-      const models: CompiledModel[] = [];
-      for (let i = 0; i < lineupCfgs.length; i++) {
-        const cfg = lineupCfgs[i]!;
-        const livery = i === 0
-          ? (setup.livery ?? cfg.car.liveries[0]?.type)
-          : cfg.car.liveries[i % Math.max(1, cfg.car.liveries.length)]?.type;
-        models.push(await this.getOrCompileModel(cfg.shapeFolder, livery));
-        if (seq !== this.loadRequestSeq || this.disposed) return;
-        this.menu.setLoadProgress(requestId, 0.52 + ((i + 1) / lineupCfgs.length) * 0.42);
-      }
+      const { cfgs: lineupCfgs, playerCfg } = lineup ?? this.raceLineup(setup, true)!;
+      const models = await Promise.all(cars ?? this.loadLineupModels(lineupCfgs, setup));
+      await limitsMeasured;
+      if (seq !== this.loadRequestSeq || this.disposed) return;
+      // Every byte of the race is in: fetch the player's engine sound now, while the race is assembled, so it is
+      // decoded by the intro instead of being requested only once the race starts.
+      this.prefetchEngineBank(playerCfg);
 
       const racingLine = trackData.racingLine;
       const ground = (x: number, z: number) => {
@@ -3154,7 +3220,10 @@ export class FordRacing3App {
     const mobile = active.race.canMove;
     const playerSlot = active.racers[0]!;
     const racingLine = active.trackData.racingLine;
-    const playerStand = active.race.standings.find(s => s.isPlayer);
+    // One standings snapshot for the step: each read of `race.standings` sorts and copies every row, and nothing in the
+    // loop below changes a car's progress (the race only advances in `race.update`, after it).
+    const stepStandings = active.race.standings;
+    const playerStand = stepStandings.find(s => s.isPlayer);
     const playerProgressTotal = playerStand?.progress ?? 0;
 
     // Cars an ELIMINATION cut knocked out leave the race: no stepping, collisions, AI traffic or rendering.
@@ -3165,7 +3234,7 @@ export class FordRacing3App {
 
     for (let i = 0; i < racing.length; i++) {
       const r = racing[i]!;
-      const standing = active.race.standings.find(s => s.id === r.id);
+      const standing = stepStandings.find(s => s.id === r.id);
 
       let ctrl: DrivingInput;
       let racelineReady = false;
@@ -3209,7 +3278,7 @@ export class FordRacing3App {
       if (!mobile) holdOnGrid(r.physics, active.race.grid[active.racers.indexOf(r)]!);
 
       const after = r.physics.state;
-      const prog = active.spatial.queryProgress(after.position[0], after.position[2]);
+      const prog = active.spatial.queryTransientProgress(after.position[0], after.position[2]);
       if (r.isPlayer) {
         active.playerWrongWay = isHudWrongWay(prog.lateralOffset, prog.halfWidth, prog.forward, after.forward);
       }
@@ -3352,7 +3421,7 @@ export class FordRacing3App {
     if (raceUnderneath) {
       this.renderRace3d(race, width, height);
     } else {
-      gl.viewport(0, 0, width, height);
+      this.gl.viewport(0, 0, width, height);
       gl.clearColor(0, 0, 0, 1);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     }
@@ -3409,7 +3478,7 @@ export class FordRacing3App {
   private playerLineOffset(active: ActiveRace): number {
     const ps = active.racers[0]!.physics.state;
     const line = active.trackData.racingLine;
-    const progress = active.spatial.queryProgress(ps.position[0], ps.position[2]);
+    const progress = active.spatial.queryTransientProgress(ps.position[0], ps.position[2]);
     return racingLineOffset(line, { u: progress.interpolant, lateralOffset: lineLateralOffset(line, progress) });
   }
 
@@ -3418,7 +3487,7 @@ export class FordRacing3App {
     const status = active.race.raceline("player");
     if (!status || active.race.phase === "FINISHED") return undefined;
     const ps = active.racers[0]!.physics.state;
-    const u = active.spatial.queryProgress(ps.position[0], ps.position[2]).interpolant;
+    const u = active.spatial.queryTransientProgress(ps.position[0], ps.position[2]).interpolant;
     active.ribbonVertices = racingLineRibbon(active.trackData.racingLine, u, active.ground, 48, active.ribbonVertices);
     return { vertices: active.ribbonVertices, colour: status.onLine ? RACELINE_RIBBON_ON : RACELINE_RIBBON_OFF };
   }

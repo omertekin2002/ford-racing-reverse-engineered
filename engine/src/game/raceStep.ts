@@ -118,7 +118,7 @@ export function lineLateralOffset(line: RacingLine, progress: TrackProgress): nu
 /** Every racer's line progress, lateral offset and speed at the start of the frame. */
 export function sampleRacers(spatial: TrackSpatial, line: RacingLine, racers: readonly RaceStepRacer[]): RacerTrackSample[] {
   return racers.map(r => {
-    const progress = spatial.queryProgress(r.physics.state.position[0], r.physics.state.position[2]);
+    const progress = spatial.queryTransientProgress(r.physics.state.position[0], r.physics.state.position[2]);
     return { u: progress.interpolant, lateralOffset: lineLateralOffset(line, progress), speed: r.physics.state.speedMps };
   });
 }
@@ -140,6 +140,18 @@ export function aiObstaclesFor(samples: readonly RacerTrackSample[], self: numbe
     .filter((_, index) => index !== self)
     .map(other => ({ u: other.u, lateralOffset: other.lateralOffset, speed: other.speed }));
 }
+
+/**
+ * `aiObstaclesFor` into a reused array, holding the samples themselves (they carry exactly the fields the copies did).
+ * Only for a synchronous `AiDriver.update`, which copies what it needs and keeps no reference to the frame.
+ */
+function aiObstaclesInto(samples: readonly RacerTrackSample[], self: number, out: AiObstacle[]): AiObstacle[] {
+  let count = 0;
+  for (let i = 0; i < samples.length; i++) if (i !== self) out[count++] = samples[i]!;
+  out.length = count;
+  return out;
+}
+const obstacleScratch: AiObstacle[] = [];
 
 /**
  * Upright recovery and the low-speed contact timer of an AI-driven car, run before its AI reads the car.
@@ -178,7 +190,7 @@ export function driveAiRacer(
       velocity: state.linearVelocity,
     },
     track: { u: sample.u, lateralOffset: sample.lateralOffset },
-    obstacles: aiObstaclesFor(samples, self),
+    obstacles: aiObstaclesInto(samples, self, obstacleScratch),
     referenceGap,
     boostCharges: state.boostCharges,
     boostActive: state.boostActive,

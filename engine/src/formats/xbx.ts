@@ -1,3 +1,4 @@
+import { hypot3 } from "../math/hypot";
 class Reader {
   private readonly view: DataView;
   offset = 0;
@@ -204,7 +205,7 @@ function readVertices(reader: Reader, part: MeshPart, offsetX: number, offsetZ: 
     const x = (packed << 24) >> 24;
     const y = (packed << 16) >> 24;
     const z = (packed << 8) >> 24;
-    const length = Math.hypot(x, y, z);
+    const length = hypot3(x, y, z);
     if (length !== 0) {
       normals[i * 3] = x / length;
       normals[i * 3 + 1] = y / length;

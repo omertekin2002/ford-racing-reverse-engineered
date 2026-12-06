@@ -5,6 +5,7 @@ import { clamp, identity, invert, lerp, mat4FromQuatTranslation, quatFromAxisAng
 import { add, addInto, copyInto, cross, crossInto, dot, normalizeInto, resolveBarrierContact, resolveCarCollision,
   resolveStaticContact, scale, scaleInto, sub, subInto, type CollisionBody } from "./collision";
 import { TrackSpatial, type GroundHit, type TrackProgress, type WorldSphere } from "./trackSpatial";
+import { hypot2, hypot3, hypot3Of, hypot4 } from "../math/hypot";
 
 const gravity = 12.7530002594;
 const degree = Math.PI / 180;
@@ -133,7 +134,26 @@ export function steeringTarget(
 }
 
 export function combinedSlip(rows: TyreRecord["longitudinalSlip"], percent: number, angle: number, lateral: boolean): number {
-  if (!rows?.length) return lateral ? clamp(angle / 0.18, 0, 1) : clamp(percent / 15, 0, 1);
+  slipIo[0] = percent;
+  slipIo[1] = angle;
+  combinedSlipIo(rows, lateral);
+  return slipIo[2]!;
+}
+
+/**
+ * `combinedSlip`'s arguments and result for the per-substep tyre code: [percent, angle, result]. Passing numbers through
+ * a Float64Array instead of call arguments keeps V8 from boxing each one in a fresh heap number on every call it does
+ * not inline (three per wheel per Runge-Kutta stage); the values, and so the results, are the same bits.
+ */
+const slipIo = new Float64Array(3);
+
+/** `combinedSlip(rows, slipIo[0], slipIo[1], lateral)`, written into slipIo[2]. clamp and lerp are spelled out. */
+function combinedSlipIo(rows: TyreRecord["longitudinalSlip"], lateral: boolean): void {
+  const percent = slipIo[0]!, angle = slipIo[1]!;
+  if (!rows?.length) {
+    slipIo[2] = lateral ? Math.min(1, Math.max(0, angle / 0.18)) : Math.min(1, Math.max(0, percent / 15));
+    return;
+  }
   const degrees = angle / degree;
   let upper = -1;
   for (let row = 0; row < rows.length; row++) {
@@ -142,15 +162,20 @@ export function combinedSlip(rows: TyreRecord["longitudinalSlip"], percent: numb
       break;
     }
   }
-  const index = clamp(upper === -1 ? rows.length - 2 : upper - 1, 0, rows.length - 1);
+  const index = Math.min(rows.length - 1, Math.max(0, upper === -1 ? rows.length - 2 : upper - 1));
   const a = rows[index]!, b = rows[index + 1] ?? a;
-  const t = b[0]! > a[0]! ? clamp((degrees - a[0]!) / (b[0]! - a[0]!), 0, 1) : 0;
+  const t = b[0]! > a[0]! ? Math.min(1, Math.max(0, (degrees - a[0]!) / (b[0]! - a[0]!))) : 0;
   // Interpolate the slip columns of rows a and b at t, then look the column table up at the slip percentage.
   const columns = Math.min(a.length - 1, b.length - 1, lateral ? 20 : 10);
   const x = percent * (lateral ? 0.19 : 0.1);
-  const cell = clamp(Math.trunc(x), 0, columns - 2);
-  return columns === 1 ? lerp(a[1]!, b[1]!, t)
-    : lerp(lerp(a[cell + 1]!, b[cell + 1]!, t), lerp(a[cell + 2]!, b[cell + 2]!, t), clamp(x - cell, 0, 1));
+  const cell = Math.min(columns - 2, Math.max(0, Math.trunc(x)));
+  if (columns === 1) {
+    slipIo[2] = a[1]! + (b[1]! - a[1]!) * t;
+    return;
+  }
+  const low = a[cell + 1]! + (b[cell + 1]! - a[cell + 1]!) * t;
+  const high = a[cell + 2]! + (b[cell + 2]! - a[cell + 2]!) * t;
+  slipIo[2] = low + (high - low) * Math.min(1, Math.max(0, x - cell));
 }
 
 interface WheelSetup {
@@ -178,23 +203,50 @@ export function tyreCapacity(
   wheel: Pick<WheelSetup, "tyre" | "mass">, load: number, friction: number, road: boolean, camber = 0,
   out: TyreCapacity = { patch: 0, capacity: 0, longCapacity: 0 },
 ): TyreCapacity {
+  const query = capacityQuery;
+  query.load = load;
+  query.friction = friction;
+  query.road = road;
+  query.camber = camber;
+  tyreCapacityOf(wheel, query);
+  out.patch = query.patch;
+  out.capacity = query.capacity;
+  out.longCapacity = query.longCapacity;
+  return out;
+}
+
+/** `tyreCapacity`'s inputs and result in one object, so the per-substep calls pass no numbers V8 could box. */
+interface TyreCapacityQuery extends TyreCapacity {
+  load: number;
+  friction: number;
+  road: boolean;
+  camber: number;
+}
+
+const newCapacityQuery = (): TyreCapacityQuery => ({
+  load: 0, friction: 0, road: true, camber: 0, patch: 0, capacity: 0, longCapacity: 0,
+});
+const capacityQuery = newCapacityQuery();
+
+/** `tyreCapacity(wheel, query.load, query.friction, query.road, query.camber)`, written into `query`. */
+function tyreCapacityOf(wheel: Pick<WheelSetup, "tyre" | "mass">, query: TyreCapacityQuery): void {
   const tyre = wheel.tyre;
+  const camber = query.camber;
   const patch = Math.max(0, (tyre.fields.TYRE_PATCH_LENGTH ?? 0.08) * (tyre.fields.WIDTH ?? 0.24)
     * Math.max(0, 1 - camber * camber) ** 54);
-  const grip = friction * (1 - 0.15 * clamp(patch / 0.1, 0, 1));
+  const grip = query.friction * (1 - 0.15 * clamp(patch / 0.1, 0, 1));
   const roadGrip = tyre.fields.ROAD_MAGIC_GRIP_NUMBER ?? 45;
   // A few road tyres author OFFROAD_MAGIC_GRIP_NUMBER 0, which would leave the car with no grip at all on gravel or
   // grass (sliding helplessly down any slope); treat a non-positive value as unspecified.
   const offroadGrip = tyre.fields.OFFROAD_MAGIC_GRIP_NUMBER ?? roadGrip;
-  const runtimeGrip = road ? roadGrip : offroadGrip > 0 ? offroadGrip : roadGrip * defaultOffroadGripRatio;
-  const loadProxy = Math.max(0, load / gravity + wheel.mass);
+  const runtimeGrip = query.road ? roadGrip : offroadGrip > 0 ? offroadGrip : roadGrip * defaultOffroadGripRatio;
+  const loadProxy = Math.max(0, query.load / gravity + wheel.mass);
   const capacity = (0.8 + 5.4 * patch) * runtimeGrip * (100 * tyreGripScale)
     * lookupPairs(tyre.verticalLoad, loadProxy * 0.01, loadProxy * 0.01) * grip;
   const longCapacity = runtimeGrip > 0 ? capacity * roadGrip / runtimeGrip : 0;
-  out.patch = patch;
-  out.capacity = capacity;
-  out.longCapacity = longCapacity;
-  return out;
+  query.patch = patch;
+  query.capacity = capacity;
+  query.longCapacity = longCapacity;
 }
 
 interface WheelContact {
@@ -236,6 +288,8 @@ interface RigidState {
 }
 
 interface Pose {
+  /** |velocity|, which `forces` reads: computing it here leaves `forces` no numbers to pass to a call. */
+  speed: number;
   center: Vec3;
   origin: Vec3;
   right: Vec3;
@@ -254,7 +308,7 @@ interface Derivative {
 }
 
 function qNormalize(q: Readonly<Quat>, out: Quat = [0, 0, 0, 1]): Quat {
-  const length = Math.hypot(q[0], q[1], q[2], q[3]);
+  const length = hypot4(q[0], q[1], q[2], q[3]);
   const x = q[0] / length, y = q[1] / length, z = q[2] / length, w = q[3] / length;
   out[0] = x;
   out[1] = y;
@@ -310,7 +364,7 @@ function transferLoad(loads: WheelTuple<number>, contacts: WheelTuple<WheelConta
 class SubstepScratch {
   /** The body pose of the current `forces`, `updateWheels`, `updateHillStart`, `applyPose` or `setPose` call. */
   readonly pose: Pose = {
-    center: vec3(), origin: vec3(), right: vec3(), up: vec3(), forward: vec3(), rotation: new Float32Array(16),
+    speed: 0.5, center: vec3(), origin: vec3(), right: vec3(), up: vec3(), forward: vec3(), rotation: new Float32Array(16),
     velocity: vec3(), omega: vec3(),
   };
   /** RK4: the substep's start state, the trial state of stages 2–4, and the integrated result. */
@@ -324,7 +378,7 @@ class SubstepScratch {
   readonly contacts: WheelTuple<WheelContact> = [newWheelContact(), newWheelContact(), newWheelContact(), newWheelContact()];
   readonly loads: WheelTuple<number> = [0, 0, 0, 0];
   readonly tyres: WheelTuple<TyreForce> = [newTyreForce(), newTyreForce(), newTyreForce(), newTyreForce()];
-  readonly capacity: TyreCapacity = { patch: 0, capacity: 0, longCapacity: 0 };
+  readonly capacity = newCapacityQuery();
   /** One ground query at a time (wheel probe or body probe). */
   readonly ground: GroundHit = { hit: false, height: 0, normal: [0, 1, 0], surfaceName: "", surface: undefined };
   /** The deepest body probe of `resolveTrackContacts`. */
@@ -457,6 +511,13 @@ export class VehiclePhysics implements CollisionBody {
   private readonly tractionControl: boolean;
   private readonly stabilityControl: boolean;
   private readonly drivenRadius: number;
+  /**
+   * Per axle: BRAKE_MAX_FORCE (default 3500), BRAKE_RADIUS (0.24) and BRAKE_PAD_FRICTION (1). Read once: merging an
+   * authored number with its default in the per-substep wheel code boxed it in a fresh heap number every time.
+   */
+  private readonly brakeMaxForce: Float64Array;
+  private readonly brakeRadius: Float64Array;
+  private readonly brakePadFriction: Float64Array;
   /** Aerodynamic drag coefficient applied to the DIMENSIONS frontal area. */
   readonly dragCoefficient: number;
   /** Per-gear automatic upshift rpm, indexed by forward gear (index 0 unused). */
@@ -556,6 +617,9 @@ export class VehiclePhysics implements CollisionBody {
       ...this.wheelSetup.map(({ mount: [x, , z] }): Vec3 => [x, 0.1, z]),
     ];
     this.wheelRuntime = this.wheelSetup.map(({ natural }) => ({ length: natural, extensionSpeed: 0, lateralForce: 0 })) as WheelTuple<WheelRuntime>;
+    this.brakeMaxForce = Float64Array.of(config.brakes.BRAKE_MAX_FORCE?.[0] ?? 3500, config.brakes.BRAKE_MAX_FORCE?.[1] ?? 3500);
+    this.brakeRadius = Float64Array.of(config.brakes.BRAKE_RADIUS?.[0] ?? 0.24, config.brakes.BRAKE_RADIUS?.[1] ?? 0.24);
+    this.brakePadFriction = Float64Array.of(setup.BRAKE_PAD_FRICTION?.[0] ?? 1, setup.BRAKE_PAD_FRICTION?.[1] ?? 1);
     this.tractionControl = options.tractionControl ?? true;
     this.stabilityControl = options.stabilityControl ?? true;
     const drivenWheels = wheelIndices.filter(i => this.driveWeights[i] > 0);
@@ -622,8 +686,8 @@ export class VehiclePhysics implements CollisionBody {
     }));
   }
 
-  /** `getWorldSpheres()` rebuilt into reused buffers, for the barrier query of each substep. */
-  private worldSpheresView(): readonly WorldSphere[] {
+  /** `getWorldSpheres()` rebuilt into reused buffers, for the barrier query of each substep and car-to-car contacts. */
+  worldSpheresView(): readonly WorldSphere[] {
     const spheres = this.scratch.worldSpheres;
     for (let i = 0; i < this.collisionSpheres.length; i++) {
       const { position, radius } = this.collisionSpheres[i]!;
@@ -776,7 +840,8 @@ export class VehiclePhysics implements CollisionBody {
     state.steerAngleRad += clamp(target - state.steerAngleRad, -rate * dt, rate * dt);
     const tangent = Math.tan(state.steerAngleRad);
     const wheelbase = this.wheelSetup[0].mount[2] - this.wheelSetup[2].mount[2];
-    for (const i of wheelIndices) {
+    for (let k = 0; k < 4; k++) {
+      const i = k as WheelIndex;
       const toe = (config.setup.fields.WHEEL_TOE_IN?.[i < 2 ? 0 : 1] ?? 0) * degree;
       const steer = i < 2 ? Math.atan2(wheelbase * tangent, wheelbase - tangent * this.wheelSetup[i].mount[0]) : 0;
       state.wheels[i].steerAngle = steer + (i % 2 === 0 ? toe : -toe);
@@ -984,7 +1049,7 @@ export class VehiclePhysics implements CollisionBody {
     const { state, config } = this;
     const engine = config.engine.fields;
     const gearbox = config.gearbox.fields;
-    const horizontalSpeed = Math.hypot(state.linearVelocity[0], state.linearVelocity[2]);
+    const horizontalSpeed = hypot2(state.linearVelocity[0], state.linearVelocity[2]);
     this.shiftRemaining = Math.max(0, this.shiftRemaining - dt);
     if (this.shiftRemaining === 0) {
       if (allowAutoShift && this.automatic) this.autoShift(dt);
@@ -1080,27 +1145,33 @@ export class VehiclePhysics implements CollisionBody {
     copyInto(out.velocity, state.velocity);
     subInto(out.origin, state.center, transformDirection(rotation, this.massProperties.centerOfMass, this.scratch.b));
     transformDirection(rotation, transformDirection(this.inverseInertia, localMomentum, this.scratch.b), out.omega);
+    VehiclePhysics.poseSpeed(out);
     return out;
+  }
+
+  /** pose.speed = |pose.velocity|, in a helper that passes V8 no numbers to box if it is not inlined. */
+  private static poseSpeed(pose: Pose): void {
+    pose.speed = hypot3Of(pose.velocity);
   }
 
   private applyPose(rigid: RigidState): void {
     const pose = this.pose(rigid);
     const state = this.state;
-    // State vectors are fresh arrays every substep: callers may hold on to the previous ones.
-    state.position = [pose.origin[0], pose.origin[1], pose.origin[2]];
-    state.orientation = qNormalize(rigid.orientation);
-    state.right = [pose.right[0], pose.right[1], pose.right[2]];
-    state.up = [pose.up[0], pose.up[1], pose.up[2]];
-    state.forward = [pose.forward[0], pose.forward[1], pose.forward[2]];
-    state.linearVelocity = [pose.velocity[0], pose.velocity[1], pose.velocity[2]];
-    state.angularVelocity = [pose.omega[0], pose.omega[1], pose.omega[2]];
+    // The state vectors are updated in place: a caller that keeps one across a step must copy it.
+    copyInto(state.position, pose.origin);
+    qNormalize(rigid.orientation, state.orientation);
+    copyInto(state.right, pose.right);
+    copyInto(state.up, pose.up);
+    copyInto(state.forward, pose.forward);
+    copyInto(state.linearVelocity, pose.velocity);
+    copyInto(state.angularVelocity, pose.omega);
     this.updateSpeed();
   }
 
   private updateSpeed(): void {
     const state = this.state;
     const velocity = state.linearVelocity;
-    state.speedMps = Math.hypot(velocity[0], velocity[1], velocity[2]);
+    state.speedMps = hypot3(velocity[0], velocity[1], velocity[2]);
     state.speedMph = state.speedMps * 2.236936292;
     state.speedKph = state.speedMps * 3.6;
   }
@@ -1108,7 +1179,10 @@ export class VehiclePhysics implements CollisionBody {
   /** All four wheel contacts of a pose, written into scratch.contacts. */
   private wheelContacts(pose: Pose): WheelTuple<WheelContact> {
     const contacts = this.scratch.contacts;
-    for (const i of wheelIndices) this.wheelContact(pose, i, contacts[i]);
+    for (let k = 0; k < 4; k++) {
+      const i = k as WheelIndex;
+      this.wheelContact(pose, i, contacts[i]);
+    }
     return contacts;
   }
 
@@ -1117,25 +1191,42 @@ export class VehiclePhysics implements CollisionBody {
     const runtime = this.wheelRuntime[i];
     const scratch = this.scratch;
     const mount = addInto(scratch.c, pose.origin, transformDirection(pose.rotation, wheel.mount, scratch.c));
-    const probe = subInto(scratch.d, mount, scaleInto(scratch.d, pose.up, runtime.length + wheel.radius));
-    const hit = this.track.queryGroundBelowInto(probe[0], mount[1], probe[2], scratch.ground);
+    const reach = runtime.length + wheel.radius, pu = pose.up;
+    const probe = scratch.d;
+    probe[0] = mount[0] - pu[0] * reach;
+    probe[1] = mount[1] - pu[1] * reach;
+    probe[2] = mount[2] - pu[2] * reach;
+    // The ray starts at the mount's height above the probe: queryGroundBelowInto(probe[0], mount[1], probe[2]).
+    const cast = scratch.f;
+    cast[0] = probe[0];
+    cast[1] = mount[1];
+    cast[2] = probe[2];
+    const hit = this.track.queryGroundBelowAt(cast, scratch.ground);
     const normal = hit.normal;
     const offset = subInto(scratch.e, mount, probe);
     const planeDistance = (mount[1] - hit.height) * normal[1]
       + (offset[0] * normal[0] + offset[1] * 0 + offset[2] * normal[2]);
-    const up = dot(pose.up, normal);
+    // dot and clamp are spelled out here and in tyreForce (same operations), so their results are not boxed.
+    const up = pu[0] * normal[0] + pu[1] * normal[1] + pu[2] * normal[2];
     const requiredLength = (planeDistance - wheel.radius) / Math.max(0.1, up);
     const grounded = hit.hit && up > 0.1 && requiredLength <= wheel.maximum
       && requiredLength <= runtime.length + (wheel.tyre.fields.TYRE_GRIP_DEPTH ?? 0.1);
-    const length = grounded ? clamp(requiredLength, wheel.minimum, wheel.maximum) : runtime.length;
-    const position = subInto(out.position, mount, scaleInto(scratch.e, pose.up, length));
-    subInto(out.point, position, scaleInto(scratch.e, normal, wheel.radius));
+    const length = grounded ? Math.min(wheel.maximum, Math.max(wheel.minimum, requiredLength)) : runtime.length;
+    // position = mount - up * length, point = position - normal * radius
+    const position = out.position, radius = wheel.radius;
+    position[0] = mount[0] - pu[0] * length;
+    position[1] = mount[1] - pu[1] * length;
+    position[2] = mount[2] - pu[2] * length;
+    const point = out.point;
+    point[0] = position[0] - normal[0] * radius;
+    point[1] = position[1] - normal[1] * radius;
+    point[2] = position[2] - normal[2] * radius;
     const compression = wheel.natural - length;
     const spring = wheel.spring * compression / wheel.natural;
     let lengthSpeed = runtime.extensionSpeed;
     if (grounded) {
       const mountVelocity = addInto(scratch.e, pose.velocity, crossInto(scratch.e, pose.omega, subInto(scratch.e, mount, pose.center)));
-      lengthSpeed = dot(mountVelocity, normal) / up;
+      lengthSpeed = (mountVelocity[0] * normal[0] + mountVelocity[1] * normal[1] + mountVelocity[2] * normal[2]) / up;
     }
     const bumpStop = grounded ? wheel.spring * Math.max(0, wheel.minimum - requiredLength) / wheel.natural : 0;
     copyInto(out.normal, normal);
@@ -1144,15 +1235,27 @@ export class VehiclePhysics implements CollisionBody {
     out.grounded = grounded;
     out.suspensionForce = spring - wheel.damper * lengthSpeed + bumpStop;
     out.surfaceName = grounded ? hit.surfaceName : "";
-    out.friction = clamp(hit.surface?.FRICTION ?? 1, 0, 1);
-    out.rollingDrag = Math.max(0, hit.surface?.DRAG ?? 0);
-    out.road = hit.surface?.VALID_RACING_SURFACE ?? true;
+    // `Math.min(1, Math.max(0, surface?.FRICTION ?? 1))` and `Math.max(0, surface?.DRAG ?? 0)`, as branches: merging
+    // the authored number with its default boxed it in a fresh heap number.
+    const surface = hit.surface;
+    let friction = 1, rollingDrag = 0;
+    if (surface) {
+      const authoredFriction = surface.FRICTION, authoredDrag = surface.DRAG;
+      if (authoredFriction != null) friction = Math.min(1, Math.max(0, authoredFriction));
+      if (authoredDrag != null) rollingDrag = Math.max(0, authoredDrag);
+    }
+    out.friction = friction;
+    out.rollingDrag = rollingDrag;
+    out.road = surface?.VALID_RACING_SURFACE ?? true;
     return out;
   }
 
   private contactLoads(contacts: WheelTuple<WheelContact>): WheelTuple<number> {
     const loads = this.scratch.loads;
-    for (const i of wheelIndices) loads[i] = contacts[i].suspensionForce;
+    for (let k = 0; k < 4; k++) {
+      const i = k as WheelIndex;
+      loads[i] = contacts[i].suspensionForce;
+    }
     const setup = this.config.setup.fields;
     transferLoad(loads, contacts, 0, 1, setup.ANTI_ROLLBAR_STIFFNESS?.[0] ?? 0);
     transferLoad(loads, contacts, 2, 3, setup.ANTI_ROLLBAR_STIFFNESS?.[1] ?? 0);
@@ -1165,38 +1268,75 @@ export class VehiclePhysics implements CollisionBody {
     return this.wheelSetup[i].mass + (this.drivenAxles[i < 2 ? 0 : 1] ? Math.abs(this.ratio()) * this.flywheel : 0);
   }
 
-  /** The tyre force of wheel i, written into scratch.tyres[i]. */
-  private tyreForce(pose: Pose, i: WheelIndex, contact: WheelContact, load: number, dt: number): TyreForce {
+  /**
+   * The tyre force of wheel i, written into scratch.tyres[i], at the suspension load `contactLoads` wrote into
+   * scratch.loads[i]. The load is read here rather than passed: V8 does not inline this function, and a number passed
+   * to a call it does not inline is boxed in a fresh heap number.
+   */
+  private tyreForce(pose: Pose, i: WheelIndex, contact: WheelContact, dt: number): TyreForce {
     const out = this.scratch.tyres[i];
     if (!contact.grounded) {
       out.force[0] = out.force[1] = out.force[2] = 0;
       out.longitudinal = out.lateral = out.slipRatio = out.slipAngle = out.forwardSpeed = out.tractionLimit = 0;
       return out;
     }
+    const load = Math.max(0, this.scratch.loads[i]);
     const wheel = this.wheelSetup[i];
     const tyre = wheel.tyre;
     const state = this.state.wheels[i];
     const scratch = this.scratch;
     const { point, normal } = contact;
     const steerCos = Math.cos(state.steerAngle), steerSin = Math.sin(state.steerAngle);
-    const wheelHeading = scratch.f;
-    wheelHeading[0] = pose.forward[0] * steerCos + pose.right[0] * steerSin;
-    wheelHeading[1] = pose.forward[1] * steerCos + pose.right[1] * steerSin;
-    wheelHeading[2] = pose.forward[2] * steerCos + pose.right[2] * steerSin;
-    const side = normalizeInto(scratch.c, crossInto(scratch.c, normal, wheelHeading), pose.right);
-    const forward = normalizeInto(scratch.d, crossInto(scratch.d, side, normal), pose.forward);
-    const velocity = addInto(scratch.e, pose.velocity, crossInto(scratch.e, pose.omega, subInto(scratch.e, point, pose.center)));
-    const forwardSpeed = dot(velocity, forward), sideSpeed = dot(velocity, side);
-    const speed = Math.hypot(forwardSpeed, sideSpeed);
+    // The vector helpers (cross, normalize, add, sub) are spelled out on scalars here, with the same operations in the
+    // same order: inlining them used up V8's inlining budget for this function, and the calls it then left out boxed
+    // every number they passed or returned in a fresh heap number.
+    const pf = pose.forward, pr = pose.right;
+    const hx = pf[0] * steerCos + pr[0] * steerSin;
+    const hy = pf[1] * steerCos + pr[1] * steerSin;
+    const hz = pf[2] * steerCos + pr[2] * steerSin;
+    const nx = normal[0], ny = normal[1], nz = normal[2];
+    // side = normalize(normal × heading, pose.right), forward = normalize(side × normal, pose.forward). normalizeInto
+    // takes and returns only vectors, so it boxes nothing whether V8 inlines it or not.
+    const side = scratch.c, forward = scratch.d;
+    side[0] = ny * hz - nz * hy;
+    side[1] = nz * hx - nx * hz;
+    side[2] = nx * hy - ny * hx;
+    normalizeInto(side, side, pr);
+    const sx = side[0], sy = side[1], sz = side[2];
+    forward[0] = sy * nz - sz * ny;
+    forward[1] = sz * nx - sx * nz;
+    forward[2] = sx * ny - sy * nx;
+    normalizeInto(forward, forward, pf);
+    const fx = forward[0], fy = forward[1], fz = forward[2];
+    // velocity = pose.velocity + pose.omega × (point - pose.center)
+    const omega = pose.omega, center = pose.center;
+    const rx = point[0] - center[0], ry = point[1] - center[1], rz = point[2] - center[2];
+    const vx = pose.velocity[0] + (omega[1] * rz - omega[2] * ry);
+    const vy = pose.velocity[1] + (omega[2] * rx - omega[0] * rz);
+    const vz = pose.velocity[2] + (omega[0] * ry - omega[1] * rx);
+    const forwardSpeed = vx * fx + vy * fy + vz * fz;
+    const sideSpeed = vx * sx + vy * sy + vz * sz;
+    const speed = hypot2(forwardSpeed, sideSpeed);
     const tread = state.angularVel * wheel.radius;
     const deviation = tread - forwardSpeed;
     const slip = Math.min(100, Math.abs(forwardSpeed) < 1e-6 ? 20 : Math.abs(1 - Math.abs(tread / forwardSpeed)) * 100);
     const angle = Math.atan2(Math.abs(sideSpeed), Math.abs(forwardSpeed));
-    const blend = clamp((0.4 * speed) ** 4, 0, 1);
+    // clamp and lerp are spelled out in this function (same operations): V8 runs out of inlining budget here, and
+    // every call it did not inline boxed its numbers.
+    const blend = Math.min(1, Math.max(0, (0.4 * speed) ** 4));
     const slipAngle = Math.sign(sideSpeed) * angle * blend;
 
-    const camber = clamp(dot(normal, crossInto(scratch.g, pose.up, wheelHeading)), -1, 1);
-    const { capacity, longCapacity } = tyreCapacity(wheel, load, contact.friction, contact.road, camber, scratch.capacity);
+    // tilt = pose.up × heading
+    const pu = pose.up;
+    const tx = pu[1] * hz - pu[2] * hy, ty = pu[2] * hx - pu[0] * hz, tz = pu[0] * hy - pu[1] * hx;
+    const camber = Math.min(1, Math.max(-1, nx * tx + ny * ty + nz * tz));
+    const query = scratch.capacity;
+    query.load = load;
+    query.friction = contact.friction;
+    query.road = contact.road;
+    query.camber = camber;
+    tyreCapacityOf(wheel, query);
+    const capacity = query.capacity, longCapacity = query.longCapacity;
     const rpm = Math.abs(state.angularVel) / rpmToRadians;
     const drivenAxle = this.drivenAxles[i < 2 ? 0 : 1];
     // The power multiplier also lifts a driven tyre's longitudinal grip while it drives the car forward (tread ahead of
@@ -1205,15 +1345,21 @@ export class VehiclePhysics implements CollisionBody {
     const tyreLongScale = (this.state.boostActive ? 3 : 1) * (drivenAxle ? this.launchGrip : 1);
     const boostLongScale = tyreLongScale * powerGrip;
     const boostLatScale = this.state.boostActive ? 1.5625 : 1;
-    const longitudinalLimit = lerp(combinedSlip(tyre.longitudinalSlip, slip, 0, false),
-      combinedSlip(tyre.longitudinalSlip, slip, angle, false), blend)
-      * longCapacity * boostLongScale;
+    slipIo[0] = slip;
+    slipIo[1] = 0;
+    combinedSlipIo(tyre.longitudinalSlip, false);
+    const straightSlip = slipIo[2]!;
+    slipIo[1] = angle;
+    combinedSlipIo(tyre.longitudinalSlip, false);
+    const longitudinalLimit = (straightSlip + (slipIo[2]! - straightSlip) * blend) * longCapacity * boostLongScale;
     const wheelMass = this.wheelEffectiveMass(i);
     const longitudinalConstraint = Math.abs(deviation) / (dt * (1 / wheelMass + this.inverseMass));
     let longitudinal = Math.sign(deviation) * Math.min(longitudinalConstraint,
-      Math.max(0, lerp(longCapacity * boostLongScale, longitudinalLimit, clamp(rpm / 300, 0, 1))));
-    const targetLateral = -Math.sign(sideSpeed) * combinedSlip(tyre.lateralSlip, slip, Math.abs(slipAngle), true)
-      * capacity * boostLatScale;
+      Math.max(0, longCapacity * boostLongScale
+        + (longitudinalLimit - longCapacity * boostLongScale) * Math.min(1, Math.max(0, rpm / 300))));
+    slipIo[1] = Math.abs(slipAngle);
+    combinedSlipIo(tyre.lateralSlip, true);
+    const targetLateral = -Math.sign(sideSpeed) * slipIo[2]! * capacity * boostLatScale;
     const relaxation = this.config.setup.fields.RELAXATION_LENGTH;
     const previous = this.wheelRuntime[i].lateralForce;
     const relax = Math.min(1, Math.abs(state.angularVel * dt / (2 * Math.PI) * (relaxation ?? 1))
@@ -1221,14 +1367,14 @@ export class VehiclePhysics implements CollisionBody {
     const lateralConstraint = Math.abs(sideSpeed) / (dt * this.inverseMass * 4);
     const lockedLateral = Math.abs(sideSpeed) > 1e-4
       ? -Math.sign(sideSpeed) * Math.min(lateralConstraint,
-        Math.max(Math.abs(targetLateral), capacity * 0.5 * clamp(Math.abs(sideSpeed), 0, 1)))
+        Math.max(Math.abs(targetLateral), capacity * 0.5 * Math.min(1, Math.max(0, Math.abs(sideSpeed)))))
       : 0;
-    let lateral = rpm <= 60 ? lockedLateral : relaxation ? lerp(previous, targetLateral, relax) : targetLateral;
+    let lateral = rpm <= 60 ? lockedLateral : relaxation ? previous + (targetLateral - previous) * relax : targetLateral;
     // Bound combined planar tyre force to the tyre's friction circle. The power multiplier's extra drive grip stays
     // inside the circle the tyre has without it: a driven tyre that is also cornering gets no more combined grip than
     // at multiplier 1, so the boost cannot change the car's balance mid-corner (issue #197).
     const maxCombined = Math.max(capacity * boostLatScale, longCapacity * tyreLongScale);
-    const combinedMag = Math.hypot(longitudinal, lateral);
+    const combinedMag = hypot2(longitudinal, lateral);
     if (maxCombined > 0 && combinedMag > maxCombined) {
       const shrink = maxCombined / combinedMag;
       longitudinal *= shrink;
@@ -1246,16 +1392,17 @@ export class VehiclePhysics implements CollisionBody {
     const additional = Math.sign(forwardSpeed) * Math.min(rawBrake, maxExtraBrake,
       Math.abs(forwardSpeed) / (dt * this.inverseMass * 4));
     const along = longitudinal - additional, across = lateral + camberForce;
-    out.force[0] = forward[0] * along + side[0] * across;
-    out.force[1] = forward[1] * along + side[1] * across;
-    out.force[2] = forward[2] * along + side[2] * across;
+    out.force[0] = fx * along + sx * across;
+    out.force[1] = fy * along + sy * across;
+    out.force[2] = fz * along + sz * across;
     out.longitudinal = longitudinal;
     out.lateral = lateral;
     out.forwardSpeed = forwardSpeed;
     out.slipRatio = -Math.sign(deviation) * slip / 100;
     out.slipAngle = slipAngle;
     // Mirrors the low-wheel-speed blend above: near standstill the tyre transmits its full capacity.
-    out.tractionLimit = lerp(1, wheel.peakLongitudinal, clamp(rpm / 300, 0, 1)) * longCapacity * boostLongScale;
+    out.tractionLimit = (1 + (wheel.peakLongitudinal - 1) * Math.min(1, Math.max(0, rpm / 300))) * longCapacity
+      * boostLongScale;
     return out;
   }
 
@@ -1268,7 +1415,7 @@ export class VehiclePhysics implements CollisionBody {
     const dimensions = this.config.body.fields.DIMENSIONS;
     const width = dimensions ? dimensions[0] : 2, height = dimensions ? dimensions[1] : 1.5;
     const velocity = rigid.velocity, center = rigid.center;
-    const speed = Math.hypot(velocity[0], velocity[1], velocity[2]);
+    const speed = pose.speed;
     // Conventional dynamic pressure (0.5 * rho * A * v^2 = 0.6125 * A * v^2) with the calibrated drag coefficient.
     const dynamicPressureArea = 0.6125 * width * height * speed ** 2;
     const drag = this.dragCoefficient * dynamicPressureArea;
@@ -1281,10 +1428,11 @@ export class VehiclePhysics implements CollisionBody {
     if (speed > 1e-9) addInto(force, force, scaleInto(scratch.a, velocity, -drag / speed));
     const torque = scaleInto(scratch.torque, rigid.momentum, -0.6);
     const spring = scratch.b, lever = scratch.c, tyrePoint = scratch.d, moment = scratch.e;
-    for (const i of wheelIndices) {
+    for (let k = 0; k < 4; k++) {
+      const i = k as WheelIndex;
       const contact = contacts[i];
       const suspension = contact.grounded ? Math.max(0, loads[i]) : 0;
-      const tyre = this.tyreForce(pose, i, contact, suspension, dt);
+      const tyre = this.tyreForce(pose, i, contact, dt);
       scaleInto(spring, contact.normal, suspension);
       // force += spring + tyre force
       force[0] = force[0] + (spring[0] + tyre.force[0]);
@@ -1325,7 +1473,10 @@ export class VehiclePhysics implements CollisionBody {
    */
   private stabilityTorque(pose: Pose, contacts: WheelTuple<WheelContact>, out: Vec3): Vec3 {
     let grounded = 0;
-    for (const i of wheelIndices) if (contacts[i].grounded) grounded++;
+    for (let k = 0; k < 4; k++) {
+      const i = k as WheelIndex;
+      if (contacts[i].grounded) grounded++;
+    }
     // A deliberate handbrake slide is the driver's call, so the aid stands down while the handbrake is held.
     if (grounded < 3 || this.handbrakeAmount > 0) return copyInto(out, zero);
     const forwardSpeed = dot(pose.velocity, pose.forward);
@@ -1442,13 +1593,15 @@ export class VehiclePhysics implements CollisionBody {
     const loads = this.contactLoads(contacts);
     const distribution = clamp(config.setup.fields.BRAKE_DISTRIBUTION ?? 0.6, 0, 1);
     const gearbox = config.gearbox.fields;
-    const brakeForce = config.brakes.BRAKE_MAX_FORCE;
-    const brakeRadius = config.brakes.BRAKE_RADIUS;
     const frontBias = this.axialBias(0, driveTorque), rearBias = this.axialBias(1, driveTorque);
     const tyres = this.scratch.tyres;
-    for (const i of wheelIndices) this.tyreForce(pose, i, contacts[i], Math.max(0, loads[i]), dt);
+    for (let k = 0; k < 4; k++) {
+      const i = k as WheelIndex;
+      this.tyreForce(pose, i, contacts[i], dt);
+    }
     const frontTraction = axleTraction(tyres, contacts, 0), rearTraction = axleTraction(tyres, contacts, 1);
-    for (const i of wheelIndices) {
+    for (let k = 0; k < 4; k++) {
+      const i = k as WheelIndex;
       const wheel = this.wheelSetup[i], runtime = this.wheelRuntime[i], w = state.wheels[i];
       const contact = contacts[i];
       const tyre = tyres[i];
@@ -1487,9 +1640,9 @@ export class VehiclePhysics implements CollisionBody {
 
       const pedal = state.brake * (axle === 0 ? 1 + (left ? -1 : 1) * 0.85 * Math.sin(state.steerAngleRad) : 1);
       const rearHandbrake = axle === 1 && this.handbrakeAmount > 0;
-      const pad = config.setup.fields.BRAKE_PAD_FRICTION?.[axle] ?? 1;
-      const brake = Math.max(0, 5.2 * (brakeForce?.[axle] ?? 3500) * (axle === 0 ? distribution : 1 - distribution)
-        * (brakeRadius?.[axle] ?? 0.24) / wheel.radius * pad * pedal);
+      const pad = this.brakePadFriction[axle]!;
+      const brake = Math.max(0, 5.2 * this.brakeMaxForce[axle]! * (axle === 0 ? distribution : 1 - distribution)
+        * this.brakeRadius[axle]! / wheel.radius * pad * pedal);
       const stop = rearHandbrake ? Math.abs(free) * 0.5 * this.handbrakeAmount
         : Math.min(Math.abs(free), brake / effectiveMass * dt);
       let tread = free - Math.sign(free) * stop;
@@ -1525,9 +1678,10 @@ export class VehiclePhysics implements CollisionBody {
       w.angularVel = clamp(tread / wheel.radius, -limit * rpmToRadians, limit * rpmToRadians);
       w.spinAngle = wrapAngle(w.spinAngle + w.angularVel * dt);
       const mount = addInto(this.scratch.a, pose.origin, transformDirection(pose.rotation, wheel.mount, this.scratch.a));
-      // A fresh array: callers may keep the previous substep's wheel position.
-      w.worldPos = [mount[0] - pose.up[0] * runtime.length, mount[1] - pose.up[1] * runtime.length,
-        mount[2] - pose.up[2] * runtime.length];
+      const worldPos = w.worldPos;
+      worldPos[0] = mount[0] - pose.up[0] * runtime.length;
+      worldPos[1] = mount[1] - pose.up[1] * runtime.length;
+      worldPos[2] = mount[2] - pose.up[2] * runtime.length;
       w.compression = wheel.natural - runtime.length;
       w.grounded = contact.grounded;
       w.surfaceName = contact.surfaceName;
