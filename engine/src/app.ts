@@ -27,7 +27,7 @@ export {
 import { InputManager, type DrivingInput, type InputFrame, type MenuInput } from "./input/inputManager.js";
 import { clamp, mat4FromQuatTranslation } from "./math/mat4.js";
 import { TrackSpatial } from "./physics/trackSpatial.js";
-import { TrackCompiler } from "./render/trackCompiler.js";
+import { GeometryCompiler } from "./render/geometryCompiler.js";
 import { parseTexturesDxt } from "./formats/dxt.js";
 import { parse3dObjDb, parseBinInfo } from "./formats/xbx.js";
 import { VehiclePhysics } from "./physics/vehiclePhysics.js";
@@ -1980,8 +1980,8 @@ export class FordRacing3App {
   private readonly trackModelCache = new Map<string, CompiledModel>();
   /** Race loads still running: {@link trimModelCache} waits for them. */
   private raceLoadsInFlight = 0;
-  /** Parses and compiles each new track off the main thread while the loading screen keeps drawing. */
-  private readonly trackCompiler = new TrackCompiler();
+  /** Parses and compiles each new track and car off the main thread while the loading and car select screens keep drawing. */
+  private readonly geometryCompiler = new GeometryCompiler();
   private loadRequestSeq = 0;
   private sharedAudioLoaded = false;
   private loadedEngineBankKey = "";
@@ -2258,7 +2258,7 @@ export class FordRacing3App {
     for (const model of this.trackModelCache.values()) model.dispose();
     this.trackModelCache.clear();
     this.trackSpatialCache.clear();
-    this.trackCompiler.dispose();
+    this.geometryCompiler.dispose();
     this.turntableModel = undefined;
     this.activeRace = undefined;
     this.ui.dispose();
@@ -2732,11 +2732,17 @@ export class FordRacing3App {
     const inFlight = this.pendingModels.get(key);
     if (inFlight) return inFlight;
     const pending = (async () => {
-      const bundle = await this.assets.load3dBundle(dir);
-      if (this.disposed || this.gl.gl.isContextLost()) throw new Error("Model compile cancelled: the engine was disposed or lost its WebGL context");
-      const cached = this.compiledModels.get(key);
+      const cancelled = () => this.disposed || this.gl.gl.isContextLost();
+      const source = await this.assets.loadModelSource(dir);
+      if (cancelled()) throw new Error("Model compile cancelled: the engine was disposed or lost its WebGL context");
+      let cached = this.compiledModels.get(key);
       if (cached && !cached.isDisposed) return cached;
-      const compiled = this.scene.compileModel(bundle.xbx, bundle.textures, bundle.binInfo, bundle.scene, { livery });
+      // Parsed and compiled in the geometry worker; only the upload runs here.
+      const geometry = await this.geometryCompiler.compileModel(source.files, source.textures, livery);
+      if (cancelled()) throw new Error("Model compile cancelled: the engine was disposed or lost its WebGL context");
+      cached = this.compiledModels.get(key);
+      if (cached && !cached.isDisposed) return cached;
+      const compiled = this.scene.uploadModel(geometry, source.textures);
       this.compiledModels.set(key, compiled);
       return compiled;
     })();
@@ -2786,9 +2792,9 @@ export class FordRacing3App {
       if (req !== this.turntableRequest || this.disposed) return;
       if (cfg.car.liveries.length > 1) {
         // Cached by DemoAssets: inspect texture variants to hide no-op placeholder liveries.
-        const bundle = await this.assets.load3dBundle(cfg.shapeFolder);
+        const { textures } = await this.assets.loadModelSource(cfg.shapeFolder);
         if (req !== this.turntableRequest || this.disposed) return;
-        const liveries = dedupeCarLiveries(cfg.car.liveries, hasLiveryTextureVariants(bundle.textures.textures));
+        const liveries = dedupeCarLiveries(cfg.car.liveries, hasLiveryTextureVariants(textures.textures));
         this.menu.setCarLiveries(carId, liveries);
       }
       this.turntableModel = model;
@@ -3024,15 +3030,15 @@ export class FordRacing3App {
     };
     try {
       const hudUnits = this.menu.getView().settings.speedUnits;
-      // A track not compiled yet is parsed and compiled in the geometry worker as soon as its files are in, while
-      // the cars compile here; only its upload and collision grid run on this thread.
+      // A track not compiled yet is parsed and compiled, with its collision grid, in the geometry worker as soon as its
+      // files are in, beside the cars (see getOrCompileModel); only the uploads run on this thread.
       const cachedTrack = this.trackModelCache.get(trackKey);
       const trackCached = cachedTrack !== undefined && !cachedTrack.isDisposed && this.trackSpatialCache.has(trackKey);
-      if (!trackCached) this.trackCompiler.warm();
+      if (!trackCached) this.geometryCompiler.warm();
       const trackLoad = Promise.all([
         trackCached ? undefined : this.assets.read3dBundleFiles(trackDirectory(trackId)).then(async files => {
           const textures = parseTexturesDxt(files.textures);
-          return { files, textures, compiled: await this.trackCompiler.compile(files, textures) };
+          return { files, textures, compiled: await this.geometryCompiler.compileTrack(files, textures) };
         }),
         this.assets.loadTrackData(trackId),
         this.loadHudAtlasResult(hudUnits),
@@ -3066,7 +3072,7 @@ export class FordRacing3App {
           const defaultSurfaceName = trackRecord?.DEFAULT_TRACK_SURFACE;
           const { info, scene } = trackBundle.files;
           spatial = new TrackSpatial(
-            trackBundle.compiled.spatial, parse3dObjDb(scene, parseBinInfo(info)), trackData.racingLine,
+            trackBundle.compiled.ground, parse3dObjDb(scene, parseBinInfo(info)), trackData.racingLine,
             { surfaces: this.assets.tables.surfaces, defaultSurfaceName },
           );
           this.trackSpatialCache.set(trackKey, spatial);

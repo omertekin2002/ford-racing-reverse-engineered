@@ -1,9 +1,9 @@
 import type { TextureArchive } from "../formats/dxt.js";
 import { parse3dObjDb, parseBinInfo, parseXbx } from "../formats/xbx.js";
-import { spatialSourceModel, type SpatialSlot } from "../physics/trackSpatial.js";
-import { compileModelGeometry, type CompiledGeometry } from "./sceneRenderer.js";
+import { buildGroundGrid, groundGridTransfers, type GroundGridData } from "../physics/trackSpatial.js";
+import { compileModelGeometry, type CompiledGeometry, type CompileOptions } from "./sceneRenderer.js";
 
-/** A track bundle's mesh, vertex, name and scene files, unpacked. Its textures stay on the main thread for upload. */
+/** A 3D bundle's mesh, vertex, name and scene files, unpacked. Its textures stay on the main thread for upload. */
 export interface TrackMeshBytes {
   objects: Uint8Array;
   vertices: Uint8Array;
@@ -11,11 +11,11 @@ export interface TrackMeshBytes {
   scene: Uint8Array;
 }
 
-/** A compiled track: its geometry (as `compileModel(..., { mergeStatic: true })` builds it) and its collision source. */
+/** A compiled track: its geometry (as `compileModel(..., { mergeStatic: true })` builds it) and its collision grid. */
 export interface CompiledTrack {
   geometry: CompiledGeometry;
-  /** What {@link TrackSpatial} reads of the parsed meshes; see {@link spatialSourceModel}. */
-  spatial: SpatialSlot[];
+  /** The ground triangles of its collision grid ({@link buildGroundGrid}), for `TrackSpatial`. */
+  ground: GroundGridData;
 }
 
 /**
@@ -31,17 +31,28 @@ export function textureNames(archive: TextureArchive): TextureArchive {
   };
 }
 
-/** Parse a track's meshes and compile them, merged for its static pose, with its collision source. */
+/** Parse a 3D bundle's meshes and compile them (a car: `compileModel(...)` without its upload). */
+export function compileModelFiles(bytes: TrackMeshBytes, textures: TextureArchive, options?: CompileOptions): CompiledGeometry {
+  const binInfo = parseBinInfo(bytes.info);
+  return compileModelGeometry(parseXbx(bytes.objects, bytes.vertices), textures, binInfo, parse3dObjDb(bytes.scene, binInfo), options);
+}
+
+/** Parse a track's meshes and compile them, merged for its static pose, with its collision grid. */
 export function compileTrack(bytes: TrackMeshBytes, textures: TextureArchive): CompiledTrack {
   const binInfo = parseBinInfo(bytes.info);
   const xbx = parseXbx(bytes.objects, bytes.vertices);
   const geometry = compileModelGeometry(xbx, textures, binInfo, parse3dObjDb(bytes.scene, binInfo), { mergeStatic: true });
-  return { geometry, spatial: spatialSourceModel(xbx) };
+  return { geometry, ground: buildGroundGrid(xbx) };
 }
 
-/** The distinct buffers a compiled track can hand over without a copy: its geometry's vertex, UV and index arrays. */
-export function compiledTrackTransfers({ geometry }: CompiledTrack): ArrayBuffer[] {
+/** The distinct buffers compiled geometry can hand over without a copy: its vertex, UV and index arrays. */
+export function geometryTransfers(geometry: CompiledGeometry): ArrayBuffer[] {
   const views = [geometry.vertices, geometry.darkUvs, geometry.indices,
     geometry.static?.vertices, geometry.static?.darkUvs, geometry.static?.indices];
   return [...new Set(views.flatMap(view => view && view.buffer instanceof ArrayBuffer ? [view.buffer] : []))];
+}
+
+/** The distinct buffers a compiled track can hand over without a copy: its geometry's and its collision grid's. */
+export function compiledTrackTransfers({ geometry, ground }: CompiledTrack): ArrayBuffer[] {
+  return [...new Set([...geometryTransfers(geometry), ...groundGridTransfers(ground)])];
 }

@@ -602,7 +602,8 @@ old-build runs, and the "loading" capture already shows the race intro.
 With the AI limits precomputed, the track itself was the longest stall: parsing its meshes (`parseXbx`) and compiling
 and merging them (`compileModelGeometry`) ran as one 0.25–0.4 s task on the main thread, about 150 ms and 200 ms of
 it on TMONZA. A race load now reads the track's files unparsed (`DemoAssets.read3dBundleFiles`) and hands its mesh,
-vertex, name and scene files to a geometry worker (`TrackCompiler`, `src/render/trackCompiler.ts`), which parses and
+vertex, name and scene files to a geometry worker (`TrackCompiler`, since grown into `GeometryCompiler`: see the next
+section), which parses and
 compiles them while the cars compile on the main thread. The worker sends back the compiled geometry, its vertex and
 index arrays transferred without a copy, and what the collision grid reads of the meshes (`spatialSourceModel`: the
 sector slots' ground parts, positions and indices only). The main thread then uploads the geometry, parses the small
@@ -651,6 +652,66 @@ pause frames, which land at a different moment of the race since the load is sho
 driving every frame at 16 ms, the countdown frame 90 frames into the race is pixel-identical across builds in 9 of
 12 pairs, as often as between two runs of one build (6 of 9). Three races in one session (ENGAF, TMONZA, ENGAF
 again from the cache) load and start with the worker stopped during each race.
+
+### Cars and the collision grid in the worker, and a faster mesh parser
+
+With the track compiled in the worker, the main thread still parsed and compiled every car (`parseXbx` and
+`compileModelGeometry`, 30–100 ms a car) and built the track's collision grid, which allocated a JavaScript object and
+four arrays per ground triangle. All three moved or shrank:
+
+- **Mesh parser.** `parseXbx` built every float, word and strip index through `Float32Array.from` with a per-value
+  callback. It now copies each little-endian block in one piece (`ArrayBuffer.slice`, viewed as words; a `DataView`
+  loop on a big-endian machine), copies a part's triangle strips in one block and views each strip in it, and writes
+  the triangle list into a preallocated `Uint16Array`. All 287 car and track bundles of the demo parse to deep-equal
+  results; in Node the parse is about three times faster (9.1 s → 3.2 s for all of them).
+- **Cars in the worker.** `getOrCompileModel` reads a car's files unparsed (`DemoAssets.loadModelSource`, cached until
+  the car is dropped, with its textures parsed for the upload) and has the geometry worker compile each livery
+  (`GeometryCompiler.compileModel`, `src/render/geometryCompiler.ts`); only the upload runs on the main thread. Up to
+  two workers run, so a race's track and its cars compile side by side, and both stop 1.5 s after their last job.
+- **Collision grid in the worker.** The ground triangles are now typed arrays (`GroundGridData`: corners and normal as
+  twelve float64s per triangle, a surface index, and each cell's triangle list), built by `buildGroundGrid` in the
+  worker with the track and transferred without a copy. `TrackSpatial` takes the built grid (or meshes, built on the
+  spot) and scans the arrays in the same order with the same arithmetic. On all 125 installed tracks, 2.96 million
+  ground queries (`queryGroundInto` and `queryGroundBelowInto` around every racing-line point) return the same height,
+  normal, surface name and record, bit for bit, as the object grid; building it on the main thread also takes half as
+  long (2.7 s → 1.4 s for all tracks in Node), and the in-race physics step is no slower.
+
+The engine tests check that a car compiled from its files and a track compiled with its grid equal the main thread's
+compile after a structured clone (`tests/trackGeometry.test.ts`).
+
+Measured on 2026-12-06 as above, alternating PR 225's build and this one, two runs each (the scripts and every run are
+in the project's `car-worker/` files). Main-thread CPU in the load window, per run:
+
+| Track | `parseXbx` | `compileModel` (cars) | `TrackSpatial` | GC |
+|---|---|---|---|---|
+| ENGAF, 5 MB/s | 52 → 0 ms | 31 → 2 | 20 → 11 | 15 → 6 |
+| TMONZA, 5 MB/s | 51 → 0 | 29 → 3 | 58 → 16 | 27 → 8 |
+| DTOWN1F, 5 MB/s | 47 → 0 | 31 → 3 | 30 → 16 | 21 → 10 |
+| ENGAF, CPU ×4 | 244 → 0 | 152 → 0 | 92 → 45 | 44 → 20 |
+| TMONZA, CPU ×4 | 282 → 0 | 186 → 0 | 280 → 110 | 82 → 35 |
+| DTOWN1F, CPU ×4 | 211 → 0 | 158 → 0 | 97 → 46 | 46 → 25 |
+
+| Track | Launch → INTRO, 5 MB/s | Launch → INTRO, CPU ×4 | Peak JS heap | Race RSS after GC | Peak renderer RSS |
+|---|---|---|---|---|---|
+| ENGAF | 1.60, 1.56 → 1.85, 1.46 s | 2.71, 2.68 → 2.53, 2.54 s | 25, 25 → 16, 16 MB | 378, 376 → 369, 367 MB | 450, 462 → 481, 501 MB |
+| TMONZA | 1.83, 1.89 → 1.71, 1.61 | 3.01, 4.05 → 2.64, 2.99 | 45, 43 → 18, 17 | 386, 393 → 375, 381 | 487, 523 → 531, 519 |
+| DTOWN1F | 2.20, 2.27 → 2.30, 2.23 | 2.85, 2.74 → 2.56, 3.00 | 31, 27 → 17, 19 | 381, 383 → 377, 375 | 474, 505 → 492, 499 |
+
+The 0.4–0.75 s of main-thread work removed at CPU ×4 (0.1–0.2 s unthrottled) shortens the slowed loads in five of six
+runs, but the loading screen's long tasks barely change: what is left of them is the loading screen's own art, the
+race scene's setup and audio, which the next steps should take on. Two workers running at once raise the load's peak
+renderer RSS by about 20 MB on average; the race itself holds slightly less, as no worker survives into it. On the car
+select screen, stepping through twelve cars cost the main thread 49–53 ms of parsing and compiling (227–320 ms at
+CPU ×4); it now costs 6–7 ms (26–32 ms) to post the files to the worker. Browsing 30 cars ends with 9.4 MB of
+JavaScript heap instead of 13.2 and 100 MB of `ArrayBuffer` storage instead of 103.
+
+Nothing else changed on screen: the 21 menu-walk screenshots match except those that also differ between two runs of
+the old build (credits title, turntable angle, the loading, race and pause frames) and one race-start frame caught at
+a different countdown number; under Playwright's clock the countdown frame is pixel-identical in 8 of 9 pairs (the
+ninth shows "1" instead of "2", the same scene a moment later). Three races in one session (ENGAF, TMONZA, ENGAF
+again) start with no worker alive. The in-race benchmark's physics step (p50 `updateMs`) is 2.1–4.7 ms before and
+2.1–4.0 ms after on the same tracks; its ENGAF run reports SwiftShader's `ReadPixels` stall warnings as errors on
+both builds.
 
 ## Cutting the race's remaining allocations
 

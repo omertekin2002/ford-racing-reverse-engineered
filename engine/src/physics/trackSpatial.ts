@@ -7,7 +7,7 @@ export type XbxModel = readonly MeshSlot<MeshPartGeometry>[];
 
 /** The part fields the collision grid reads: its ground flag, world-space positions and triangle indices. */
 export type SpatialPart = Pick<MeshPartGeometry, "g" | "positions" | "indices">;
-/** The slot fields the collision grid reads. A parsed {@link XbxModel} slot is one; see {@link spatialSourceModel}. */
+/** The slot fields the collision grid reads. A parsed {@link XbxModel} slot is one. */
 export interface SpatialSlot {
   readonly flags: number;
   readonly offsetX: number;
@@ -16,21 +16,203 @@ export interface SpatialSlot {
 }
 
 /**
- * Only the slots and parts {@link TrackSpatial} reads from `model`, each trimmed to {@link SpatialSlot} /
- * {@link SpatialPart}: the sector slots (every slot when there are none) and, when any of them tags ground parts, only
- * those. A grid built from it is the grid built from `model`. The geometry worker sends this back instead of the
- * whole parsed track.
+ * The ground triangles of a track's collision grid, in typed arrays a worker can hand over without a copy (see
+ * {@link buildGroundGrid}). Triangle `i`'s corners A, B, C and unit normal are `triangles[i * 12 .. i * 12 + 12]`; its
+ * surface is `surfaceNames[surfaces[i]]`, where `undefined` is the track's default surface. Cell `k` lists the triangles
+ * `cellTriangles[cellStart[k] .. cellStart[k + 1]]`, in the order they were added, and covers the cell
+ * (`cellX[k]`, `cellZ[k]`) of size `cellSize`. `oversized` lists the triangles too large to index, which every query scans.
  */
-export function spatialSourceModel(model: readonly SpatialSlot[]): SpatialSlot[] {
+export interface GroundGridData {
+  readonly cellSize: number;
+  readonly triangles: Float64Array;
+  readonly surfaces: Uint16Array;
+  readonly surfaceNames: readonly (string | undefined)[];
+  readonly cellX: Float64Array;
+  readonly cellZ: Float64Array;
+  readonly cellStart: Uint32Array;
+  readonly cellTriangles: Uint32Array;
+  readonly oversized: Uint32Array;
+}
+
+/** The buffers of a {@link GroundGridData}, to transfer it to another thread. */
+export function groundGridTransfers(grid: GroundGridData): ArrayBuffer[] {
+  const views = [grid.triangles, grid.surfaces, grid.cellX, grid.cellZ, grid.cellStart, grid.cellTriangles, grid.oversized];
+  return [...new Set(views.flatMap(view => view.buffer instanceof ArrayBuffer ? [view.buffer] : []))];
+}
+
+export interface GroundGridOptions {
+  cellSize?: number;
+  slotOffsetsApplied?: boolean;
+  /** A part's surface name; `undefined` (and no function) is the track's default surface. */
+  surfaceNameForPart?: (part: SpatialPart, slot: SpatialSlot) => string | undefined;
+}
+
+/** The cell size of a track's grids: its authored sector spacing (the distinct X/Z offsets of its cut-up meshes), else 64. */
+export function trackCellSize(model: readonly SpatialSlot[], override?: number): number {
+  const spacing = (axis: "offsetX" | "offsetZ") => {
+    const values = [...new Set(model.filter(slot => slot.flags & 0x80).map(slot => slot[axis]))].sort((a, b) => a - b);
+    return values.slice(1).reduce((min, value, i) => Math.min(min, value - values[i]!), Infinity);
+  };
+  const authored = Math.min(spacing("offsetX"), spacing("offsetZ"));
+  const cellSize = override ?? (Number.isFinite(authored) && authored >= 1 ? authored : 64);
+  if (!Number.isFinite(cellSize) || cellSize <= 0) throw new RangeError("Invalid track cell size");
+  return cellSize;
+}
+
+/** A growable typed array of float64 or uint32 values. */
+class Growable<T extends Float64Array | Uint32Array> {
+  length = 0;
+  constructor(private data: T, private readonly create: (length: number) => T) {}
+  push(value: number): void {
+    if (this.length === this.data.length) {
+      const grown = this.create(this.data.length * 2);
+      grown.set(this.data);
+      this.data = grown;
+    }
+    this.data[this.length++] = value;
+  }
+  finish(): T {
+    return this.data.slice(0, this.length) as T;
+  }
+}
+
+/**
+ * The ground triangles of `model` (its sector slots, else every slot; only its ground-tagged parts when any are tagged):
+ * the upward-facing ones, each listed in every grid cell its XZ bounds touch. Runs in the geometry worker for a track
+ * being loaded, and in {@link TrackSpatial} when it is given meshes.
+ */
+export function buildGroundGrid(model: readonly SpatialSlot[], options: GroundGridOptions = {}): GroundGridData {
+  const cellSize = trackCellSize(model, options.cellSize);
+  const triangles = new Growable(new Float64Array(12 * 1024), length => new Float64Array(length));
+  const surfaces: number[] = [];
+  const surfaceNames: (string | undefined)[] = [undefined];
+  const surfaceIndex = new Map<string | undefined, number>([[undefined, 0]]);
+  const cells = new Map<number, Map<number, number[]>>();
+  const cellOrder: [number, number, number[]][] = [];
+  const oversized: number[] = [];
+  const insert = (minX: number, minZ: number, maxX: number, maxZ: number, triangle: number) => {
+    // As Grid.insert.
+    const left = Math.floor(minX / cellSize), near = Math.floor(minZ / cellSize);
+    const right = Math.floor(maxX / cellSize), far = Math.floor(maxZ / cellSize);
+    if (!(Number.isSafeInteger(left) && Number.isSafeInteger(near) && Number.isSafeInteger(right) && Number.isSafeInteger(far))
+      || (right - left + 1) * (far - near + 1) > 1024) {
+      oversized.push(triangle);
+      return;
+    }
+    for (let x = left; x <= right; x++) {
+      let column = cells.get(x);
+      if (!column) cells.set(x, column = new Map());
+      for (let z = near; z <= far; z++) {
+        const cell = column.get(z);
+        if (cell) {
+          cell.push(triangle);
+        } else {
+          const created = [triangle];
+          column.set(z, created);
+          cellOrder.push([x, z, created]);
+        }
+      }
+    }
+  };
+
+  // Sector vertices from parseXbx are in world space. Other scene meshes are
+  // local props and can overlap the track origin before scene placement.
   const sectorSlots = model.filter(slot => slot.flags & 0x80);
   const slots = sectorSlots.length ? sectorSlots : model;
   const taggedGround = slots.some(slot => slot.groups.some(group => group.some(part => part.g & 2)));
-  return slots.map(({ flags, offsetX, offsetZ, groups }) => ({
-    flags, offsetX, offsetZ,
-    groups: groups.map(group => group
-      .filter(part => !taggedGround || (part.g & 2))
-      .map(({ g, positions, indices }) => ({ g, positions, indices }))),
-  }));
+  let count = 0;
+  for (const slot of slots) {
+    const x = options.slotOffsetsApplied === false && (slot.flags & 0x80) ? slot.offsetX : 0;
+    const z = options.slotOffsetsApplied === false && (slot.flags & 0x80) ? slot.offsetZ : 0;
+    for (const group of slot.groups) {
+      for (const part of group) {
+        if (taggedGround && !(part.g & 2)) continue;
+        const surfaceName = options.surfaceNameForPart?.(part, slot);
+        let surface = surfaceIndex.get(surfaceName);
+        if (surface === undefined) {
+          surfaceIndex.set(surfaceName, surface = surfaceNames.length);
+          surfaceNames.push(surfaceName);
+        }
+        const { positions, indices } = part;
+        for (let i = 0; i + 2 < indices.length; i += 3) {
+          const ia = indices[i]! * 3, ib = indices[i + 1]! * 3, ic = indices[i + 2]! * 3;
+          const ax = positions[ia]! + x, ay = positions[ia + 1]!, az = positions[ia + 2]! + z;
+          const bx = positions[ib]! + x, by = positions[ib + 1]!, bz = positions[ib + 2]! + z;
+          const cx = positions[ic]! + x, cy = positions[ic + 1]!, cz = positions[ic + 2]! + z;
+          const abx = bx - ax, aby = by - ay, abz = bz - az;
+          const acx = cx - ax, acy = cy - ay, acz = cz - az;
+          const ny = abz * acx - abx * acz;
+          if (!(ny > 1e-8) || !Number.isFinite(aby + acy + ny)) continue;
+          const normal = unit(aby * acz - abz * acy, ny, abx * acy - aby * acx);
+          if (normal[1] < 0.05) continue;
+          triangles.push(ax); triangles.push(ay); triangles.push(az);
+          triangles.push(bx); triangles.push(by); triangles.push(bz);
+          triangles.push(cx); triangles.push(cy); triangles.push(cz);
+          triangles.push(normal[0]); triangles.push(normal[1]); triangles.push(normal[2]);
+          surfaces.push(surface);
+          insert(Math.min(ax, bx, cx), Math.min(az, bz, cz), Math.max(ax, bx, cx), Math.max(az, bz, cz), count++);
+        }
+      }
+    }
+  }
+
+  const cellX = new Float64Array(cellOrder.length);
+  const cellZ = new Float64Array(cellOrder.length);
+  const cellStart = new Uint32Array(cellOrder.length + 1);
+  let listed = 0;
+  for (const [, , list] of cellOrder) listed += list.length;
+  const cellTriangles = new Uint32Array(listed);
+  listed = 0;
+  cellOrder.forEach(([x, z, list], k) => {
+    cellX[k] = x;
+    cellZ[k] = z;
+    cellStart[k] = listed;
+    cellTriangles.set(list, listed);
+    listed += list.length;
+  });
+  cellStart[cellOrder.length] = listed;
+  return {
+    cellSize, triangles: triangles.finish(), surfaces: Uint16Array.from(surfaces), surfaceNames,
+    cellX, cellZ, cellStart, cellTriangles, oversized: Uint32Array.from(oversized),
+  };
+}
+
+/** Looks up the cells of a {@link GroundGridData}. */
+class GroundGrid {
+  readonly triangles: Float64Array;
+  readonly cellTriangles: Uint32Array;
+  readonly oversized: Uint32Array;
+  /** Cell index by X index, then by Z index (numeric keys, so a lookup builds no string). */
+  private readonly cells = new Map<number, Map<number, number>>();
+  private readonly cellStart: Uint32Array;
+  private readonly size: number;
+
+  constructor(data: GroundGridData) {
+    this.triangles = data.triangles;
+    this.cellTriangles = data.cellTriangles;
+    this.oversized = data.oversized;
+    this.cellStart = data.cellStart;
+    this.size = data.cellSize;
+    for (let k = 0; k < data.cellX.length; k++) {
+      const x = data.cellX[k]!;
+      let column = this.cells.get(x);
+      if (!column) this.cells.set(x, column = new Map());
+      column.set(data.cellZ[k]!, k);
+    }
+  }
+
+  /** The cell containing (x, z), or -1 when no triangle touches it. */
+  cell(x: number, z: number): number {
+    return this.cells.get(Math.floor(x / this.size))?.get(Math.floor(z / this.size)) ?? -1;
+  }
+
+  start(cell: number): number {
+    return this.cellStart[cell]!;
+  }
+
+  end(cell: number): number {
+    return this.cellStart[cell + 1]!;
+  }
 }
 
 export interface WorldSphere {
@@ -80,9 +262,6 @@ export interface TrackSpatialOptions {
   boundaryTypes?: readonly string[];
 }
 
-type Triangle = {
-  a: Vec3; b: Vec3; c: Vec3; normal: Vec3; surfaceName: string; surface?: SurfaceRecord;
-};
 type Segment = { x: number; z: number; dx: number; dz: number; length: number; nx: number; nz: number };
 
 class Grid<T> {
@@ -188,9 +367,6 @@ const unit = (x: number, y: number, z: number): Vec3 => {
   return length > 1e-9 ? [x / length, y / length, z / length] : [0, 1, 0];
 };
 const wrap = (value: number, count: number) => ((value % count) + count) % count;
-/** Which side of the XZ edge p → q the point (x, z) lies on (positive: outside a counter-clockwise triangle). */
-const edgeSide = (p: Readonly<Vec3>, q: Readonly<Vec3>, x: number, z: number) =>
-  (q[0] - p[0]) * (z - p[2]) - (q[2] - p[2]) * (x - p[0]);
 /** `unit(v[0], v[1], v[2])` written into `v`. It takes no numbers, so a call V8 does not inline boxes none. */
 function unitInPlace(out: Vec3): Vec3 {
   const x = out[0], y = out[1], z = out[2];
@@ -208,7 +384,12 @@ function unitInPlace(out: Vec3): Vec3 {
 }
 
 export class TrackSpatial {
-  private readonly ground: Grid<Triangle>;
+  private readonly ground: GroundGrid;
+  /** Each ground triangle's surface index. */
+  private readonly groundSurfaces: Uint16Array;
+  /** Each ground surface's name and record, by its index in the grid's `surfaceNames`. */
+  private readonly surfaceNames: readonly string[];
+  private readonly surfaceRecords: readonly (SurfaceRecord | undefined)[];
   private readonly barriers: Grid<Segment>;
   private readonly segments: Grid<number>;
   private readonly positions: readonly Vec3[];
@@ -240,61 +421,32 @@ export class TrackSpatial {
    */
   private readonly q = new Float64Array(4);
   /** `meshGround` scan state, so the per-triangle loop allocates nothing. */
-  private bestTriangle: Triangle | undefined;
+  /** The best triangle's index in the ground grid, or -1. */
+  private bestTriangle = -1;
   private bestHeight = 0;
   private bestGap = Infinity;
 
+  /**
+   * `model` is the track's meshes, or their ground grid built ahead (in the geometry worker: see {@link buildGroundGrid},
+   * whose options then replace `cellSize`, `slotOffsetsApplied` and `surfaceNameForPart` here).
+   */
   constructor(
-    model: readonly SpatialSlot[],
+    model: readonly SpatialSlot[] | GroundGridData,
     scene: SceneDatabase | undefined,
     readonly racingLine: RacingLine,
     options: TrackSpatialOptions = {},
   ) {
-    // The authored sector spacing comes from the distinct X/Z offsets of the cut-up meshes.
-    const spacing = (axis: "offsetX" | "offsetZ") => {
-      const values = [...new Set(model.filter(slot => slot.flags & 0x80).map(slot => slot[axis]))].sort((a, b) => a - b);
-      return values.slice(1).reduce((min, value, i) => Math.min(min, value - values[i]!), Infinity);
-    };
-    const authored = Math.min(spacing("offsetX"), spacing("offsetZ"));
-    this.cellSize = options.cellSize ?? (Number.isFinite(authored) && authored >= 1 ? authored : 64);
-    if (!Number.isFinite(this.cellSize) || this.cellSize <= 0) throw new RangeError("Invalid track cell size");
-    this.ground = new Grid(this.cellSize);
+    const grid = Array.isArray(model) ? buildGroundGrid(model as readonly SpatialSlot[], options) : model as GroundGridData;
+    this.cellSize = grid.cellSize;
+    this.ground = new GroundGrid(grid);
+    this.groundSurfaces = grid.surfaces;
     this.barriers = new Grid(this.cellSize);
     this.segments = new Grid(this.cellSize);
     this.corridorMargin = options.corridorMargin ?? 0;
     this.defaultSurfaceName = options.defaultSurfaceName ?? "";
     this.defaultSurface = options.surfaces?.get(this.defaultSurfaceName.toLowerCase());
-
-    // Sector vertices from parseXbx are in world space. Other scene meshes are
-    // local props and can overlap the track origin before scene placement.
-    const sectorSlots = model.filter(slot => slot.flags & 0x80);
-    const slots = sectorSlots.length ? sectorSlots : model;
-    const taggedGround = slots.some(slot => slot.groups.some(group => group.some(part => part.g & 2)));
-    for (const slot of slots) {
-      const x = options.slotOffsetsApplied === false && (slot.flags & 0x80) ? slot.offsetX : 0;
-      const z = options.slotOffsetsApplied === false && (slot.flags & 0x80) ? slot.offsetZ : 0;
-      for (const group of slot.groups) {
-        for (const part of group) {
-          if (taggedGround && !(part.g & 2)) continue;
-          const surfaceName = options.surfaceNameForPart?.(part, slot) ?? this.defaultSurfaceName;
-          const surface = options.surfaces?.get(surfaceName.toLowerCase());
-          const vertex = (i: number): Vec3 => [part.positions[i * 3]! + x, part.positions[i * 3 + 1]!, part.positions[i * 3 + 2]! + z];
-          for (let i = 0; i + 2 < part.indices.length; i += 3) {
-            const a = vertex(part.indices[i]!);
-            const b = vertex(part.indices[i + 1]!);
-            const c = vertex(part.indices[i + 2]!);
-            const [abx, aby, abz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-            const [acx, acy, acz] = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-            const ny = abz * acx - abx * acz;
-            if (!(ny > 1e-8) || !Number.isFinite(aby + acy + ny)) continue;
-            const normal = unit(aby * acz - abz * acy, ny, abx * acy - aby * acx);
-            if (normal[1] < 0.05) continue;
-            this.ground.insert(Math.min(a[0], b[0], c[0]), Math.min(a[2], b[2], c[2]),
-              Math.max(a[0], b[0], c[0]), Math.max(a[2], b[2], c[2]), { a, b, c, normal, surfaceName, surface });
-          }
-        }
-      }
-    }
+    this.surfaceNames = grid.surfaceNames.map(name => name ?? this.defaultSurfaceName);
+    this.surfaceRecords = this.surfaceNames.map(name => options.surfaces?.get(name.toLowerCase()));
 
     const ground: GroundHit = { hit: false, height: 0, normal: [0, 1, 0], surfaceName: "", surface: undefined };
     this.positions = racingLine.points.map(({ position: [x, y, z] }) => [x, this.meshGround(x, y, z, ground) ? ground.height : y, z]);
@@ -337,41 +489,51 @@ export class TrackSpatial {
   /** `meshGround(q[0], q[1], q[2], out, below)`. */
   private meshGroundAtQuery(out: GroundHit, below: boolean): boolean {
     const x = this.q[0]!, z = this.q[2]!;
-    this.bestTriangle = undefined;
+    const ground = this.ground;
+    this.bestTriangle = -1;
     this.bestHeight = 0;
     this.bestGap = Infinity;
-    const cell = this.ground.cell(x, z);
+    const cell = ground.cell(x, z);
+    const list = ground.cellTriangles, oversized = ground.oversized;
     if (below) {
-      if (cell) this.scanTrianglesBelow(cell);
-      if (this.ground.oversized.length) this.scanTrianglesBelow(this.ground.oversized);
+      if (cell >= 0) this.scanTrianglesBelow(list, ground.start(cell), ground.end(cell));
+      if (oversized.length) this.scanTrianglesBelow(oversized, 0, oversized.length);
     } else {
-      if (cell) this.scanTriangles(cell);
-      if (this.ground.oversized.length) this.scanTriangles(this.ground.oversized);
+      if (cell >= 0) this.scanTriangles(list, ground.start(cell), ground.end(cell));
+      if (oversized.length) this.scanTriangles(oversized, 0, oversized.length);
     }
-    // scanTriangles updated it; TypeScript still narrows the field to the undefined assigned above.
-    const best = this.bestTriangle as Triangle | undefined;
-    if (!best) return false;
+    const best = this.bestTriangle;
+    if (best < 0) return false;
+    const triangles = ground.triangles, at = best * 12;
     out.hit = true;
     out.height = this.bestHeight;
-    out.normal[0] = best.normal[0];
-    out.normal[1] = best.normal[1];
-    out.normal[2] = best.normal[2];
-    out.surfaceName = best.surfaceName;
-    out.surface = best.surface;
-    this.bestTriangle = undefined;
+    out.normal[0] = triangles[at + 9]!;
+    out.normal[1] = triangles[at + 10]!;
+    out.normal[2] = triangles[at + 11]!;
+    const surface = this.groundSurfaces[best]!;
+    out.surfaceName = this.surfaceNames[surface]!;
+    out.surface = this.surfaceRecords[surface];
+    this.bestTriangle = -1;
     return true;
   }
 
-  /** Scan for the closest triangle to height q[1] under (q[0], q[2]). */
-  private scanTriangles(triangles: readonly Triangle[]): void {
+  /** Scan the triangles `list[from .. to]` for the closest to height q[1] under (q[0], q[2]). */
+  private scanTriangles(list: Uint32Array, from: number, to: number): void {
     const x = this.q[0]!, y = this.q[1]!, z = this.q[2]!;
-    for (let i = 0; i < triangles.length; i++) {
-      const { a, b, c, normal } = triangles[i]!;
-      if (edgeSide(a, b, x, z) > 1e-7 || edgeSide(b, c, x, z) > 1e-7 || edgeSide(c, a, x, z) > 1e-7) continue;
-      const height = a[1] + ((a[0] - x) * normal[0] + (a[2] - z) * normal[2]) / normal[1];
+    const t = this.ground.triangles;
+    for (let k = from; k < to; k++) {
+      const triangle = list[k]!, i = triangle * 12;
+      const ax = t[i]!, ay = t[i + 1]!, az = t[i + 2]!;
+      const bx = t[i + 3]!, bz = t[i + 5]!;
+      const cx = t[i + 6]!, cz = t[i + 8]!;
+      // edgeSide(a, b), edgeSide(b, c), edgeSide(c, a).
+      if ((bx - ax) * (z - az) - (bz - az) * (x - ax) > 1e-7
+        || (cx - bx) * (z - bz) - (cz - bz) * (x - bx) > 1e-7
+        || (ax - cx) * (z - cz) - (az - cz) * (x - cx) > 1e-7) continue;
+      const height = ay + ((ax - x) * t[i + 9]! + (az - z) * t[i + 11]!) / t[i + 10]!;
       const gap = Math.abs(y - height);
-      if (gap < this.bestGap || (gap === this.bestGap && height > (this.bestTriangle ? this.bestHeight : -Infinity))) {
-        this.bestTriangle = triangles[i];
+      if (gap < this.bestGap || (gap === this.bestGap && height > (this.bestTriangle >= 0 ? this.bestHeight : -Infinity))) {
+        this.bestTriangle = triangle;
         this.bestHeight = height;
         this.bestGap = gap;
       }
@@ -379,14 +541,20 @@ export class TrackSpatial {
   }
 
   /** `scanTriangles` for `meshGround(..., below = true)`: the highest triangle at or below `top` (q[1]). */
-  private scanTrianglesBelow(triangles: readonly Triangle[]): void {
+  private scanTrianglesBelow(list: Uint32Array, from: number, to: number): void {
     const x = this.q[0]!, top = this.q[1]!, z = this.q[2]!;
-    for (let i = 0; i < triangles.length; i++) {
-      const { a, b, c, normal } = triangles[i]!;
-      if (edgeSide(a, b, x, z) > 1e-7 || edgeSide(b, c, x, z) > 1e-7 || edgeSide(c, a, x, z) > 1e-7) continue;
-      const height = a[1] + ((a[0] - x) * normal[0] + (a[2] - z) * normal[2]) / normal[1];
-      if (height <= top && (!this.bestTriangle || height > this.bestHeight)) {
-        this.bestTriangle = triangles[i];
+    const t = this.ground.triangles;
+    for (let k = from; k < to; k++) {
+      const triangle = list[k]!, i = triangle * 12;
+      const ax = t[i]!, ay = t[i + 1]!, az = t[i + 2]!;
+      const bx = t[i + 3]!, bz = t[i + 5]!;
+      const cx = t[i + 6]!, cz = t[i + 8]!;
+      if ((bx - ax) * (z - az) - (bz - az) * (x - ax) > 1e-7
+        || (cx - bx) * (z - bz) - (cz - bz) * (x - bx) > 1e-7
+        || (ax - cx) * (z - cz) - (az - cz) * (x - cx) > 1e-7) continue;
+      const height = ay + ((ax - x) * t[i + 9]! + (az - z) * t[i + 11]!) / t[i + 10]!;
+      if (height <= top && (this.bestTriangle < 0 || height > this.bestHeight)) {
+        this.bestTriangle = triangle;
         this.bestHeight = height;
       }
     }

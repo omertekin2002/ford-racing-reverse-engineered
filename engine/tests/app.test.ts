@@ -46,7 +46,7 @@ import { HttpVfs } from "../src/vfs/httpVfs.js";
 import { NodeVfs } from "../src/vfs/nodeVfs.js";
 import { goldenFor, goldenHash } from "./goldenHash.js";
 import { findPcgEntry, parsePcg } from "../src/formats/pcg.js";
-import { TrackCompiler } from "../src/render/trackCompiler.js";
+import { GeometryCompiler } from "../src/render/geometryCompiler.js";
 
 const demoRoot = fileURLToPath(new URL("../../game", import.meta.url));
 const demoOptions = { skip: !existsSync(demoRoot) };
@@ -1388,17 +1388,14 @@ function appHarness(fields: Record<string, unknown> = {}) {
     pendingUiTextures: new Set(), uiTextureFailures: new Map(), uploadedScreenTextures: new Set(),
     sharedAudioLoaded: true, loadedEngineBankKey: "", engineBankRequestSeq: 0,
     scene: {
-      compileModel: () => {
-        calls.compiled++;
-        return { id: calls.compiled, isDisposed: false, dispose() {} };
-      },
-      // The track: compiled by the (here main-thread) track compiler, then uploaded.
+      // Cars and the track: compiled by the geometry compiler, then uploaded.
       uploadModel: () => {
         calls.compiled++;
         return { id: calls.compiled, isDisposed: false, dispose() {} };
       },
     },
-    trackCompiler: new TrackCompiler(),
+    // Tracks compile for real (on this thread: no worker under Node); the fake cars' meshes are never read.
+    geometryCompiler: Object.assign(new GeometryCompiler(), { compileModel: async () => ({}) }),
     ui: {
       preloadTextures: (sources: Iterable<unknown>) => calls.preloaded.push(...sources),
       releaseTexture: (source: unknown) => calls.released.push(source),
@@ -1418,12 +1415,12 @@ test("getOrCompileModel shares one in-flight compile per key and never compiles 
   const bundle = deferred<unknown>();
   let bundleLoads = 0;
   const { app, calls } = appHarness({
-    assets: { load3dBundle: () => { bundleLoads++; return bundle.promise; } },
+    assets: { loadModelSource: () => { bundleLoads++; return bundle.promise; } },
   });
   const first = app.getOrCompileModel("3DDATA/CARS/A", "red");
   const second = app.getOrCompileModel("3ddata/cars/a", "RED");
   assert.equal(app.pendingModels.size, 1);
-  bundle.resolve({ xbx: {}, textures: {}, binInfo: {}, scene: {} });
+  bundle.resolve({ files: {}, textures: {} });
   const [a, b] = await Promise.all([first, second]);
   assert.equal(a, b, "concurrent callers get the same compiled model");
   assert.equal(calls.compiled, 1, "one GPU compile");
@@ -1433,10 +1430,10 @@ test("getOrCompileModel shares one in-flight compile per key and never compiles 
 
   // Disposed (or context lost) while the bundle loads: nothing is compiled and the pending entry clears.
   const late = deferred<unknown>();
-  app.assets = { load3dBundle: () => late.promise };
+  app.assets = { loadModelSource: () => late.promise };
   const cancelled = app.getOrCompileModel("3DDATA/CARS/B");
   app.disposed = true;
-  late.resolve({ xbx: {}, textures: {}, binInfo: {}, scene: {} });
+  late.resolve({ files: {}, textures: {} });
   await assert.rejects(cancelled, /cancelled/);
   assert.equal(calls.compiled, 1);
   assert.equal(app.pendingModels.size, 0);
@@ -1448,14 +1445,14 @@ test("turntable A -> B -> A invalidates the in-flight B request, so A stays on t
   const { app } = appHarness({
     assets: {
       translation: { entries: new Map() },
-      load3dBundle: (dir: string) => {
+      loadModelSource: (dir: string) => {
         if (!bundles.has(dir)) bundles.set(dir, deferred());
         return bundles.get(dir)!.promise;
       },
     },
     carConfigs: new Map([["A", cfg("A")], ["B", cfg("B")]]),
   });
-  const empty = { xbx: {}, textures: { textures: [] }, binInfo: {}, scene: {} };
+  const empty = { files: {}, textures: { textures: [] } };
   const loadA = app.loadTurntableCar("A");
   bundles.get("3DDATA/CARS/A")!.resolve(empty);
   await loadA;
@@ -1479,13 +1476,13 @@ test("car select keeps at most eight compiled cars, dropping the least recently 
   const { app } = appHarness({
     assets: {
       translation: { entries: new Map() },
-      load3dBundle: async () => ({ xbx: {}, textures: { textures: [] }, binInfo: {}, scene: {} }),
+      loadModelSource: async () => ({ files: {}, textures: { textures: [] } }),
       release3dBundle: (dir: string) => released.push(dir),
     },
     carConfigs: new Map(ids.map(id => [id, cfg(id)])),
   });
   let next = 0;
-  app.scene.compileModel = () => {
+  app.scene.uploadModel = () => {
     const id = next++;
     const model = { id, isDisposed: false, dispose() { model.isDisposed = true; disposed.push(id); } };
     return model;
@@ -1904,10 +1901,10 @@ test("a race load fetches every car and the engine sound alongside the track, an
   const requested: string[] = [];
   const banks: string[] = [];
   const raceAssets = Object.create(assets) as typeof assets;
-  raceAssets.load3dBundle = async (dir: string) => {
+  raceAssets.loadModelSource = async (dir: string) => {
     requested.push(dir.toUpperCase());
     if (/TRACKS/i.test(dir)) await track.promise;
-    return assets.load3dBundle(dir);
+    return assets.loadModelSource(dir);
   };
   raceAssets.read3dBundleFiles = async (dir: string) => {
     requested.push(dir.toUpperCase());
@@ -2161,9 +2158,9 @@ test("canceled/obsolete HUD atlas rejections report no error, A->B->A restores t
     carConfigs: new Map([["CAR_A", carA], ["CAR_B", carB]]),
     assets: {
       translation: { entries: new Map() },
-      load3dBundle: (dir: string) => (dir === "3DDATA/CARS/A" ? Promise.resolve({}) : pendingB.promise),
+      loadModelSource: (dir: string) => (dir === "3DDATA/CARS/A" ? Promise.resolve({}) : pendingB.promise),
     },
-    scene: { compileModel: () => modelA },
+    scene: { uploadModel: () => modelA },
   });
   await ttApp.loadTurntableCar("CAR_A");
   const loadB = ttApp.loadTurntableCar("CAR_B");

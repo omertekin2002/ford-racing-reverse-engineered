@@ -51,6 +51,12 @@ export interface DemoModelBundle {
   scene: SceneDatabase;
 }
 
+/** A 3D bundle's mesh files, unparsed (the geometry worker parses them), and its parsed textures. */
+export interface ModelSource {
+  files: TrackMeshBytes;
+  textures: TextureArchive;
+}
+
 async function readResource<T>(path: string, read: () => Promise<T>): Promise<T> {
   try {
     return await read();
@@ -224,6 +230,7 @@ export class DemoAssets {
   readonly installedTracks: readonly TrackRecord[];
   readonly defaultTrackId: string;
   private readonly models = new Map<string, Promise<DemoModelBundle>>();
+  private readonly modelSources = new Map<string, Promise<ModelSource>>();
   private readonly trackData = new Map<string, Promise<TrackRuntimeData>>();
   private readonly collections = new Map<string, Promise<PcgCollection>>();
   private readonly banks = new Map<string, Promise<SpcBank>>();
@@ -672,6 +679,17 @@ export class DemoAssets {
   }
 
   /**
+   * A car's mesh files, unpacked but unparsed, and its parsed textures, cached until {@link release3dBundle}: what the
+   * geometry worker compiles each of its liveries from (see `GeometryCompiler`) and the main thread uploads.
+   */
+  loadModelSource(dir: string): Promise<ModelSource> {
+    return cached(this.modelSources, dir.replace(/[\\/]+$/, ""), async key => {
+      const { textures, ...files } = await this.read3dBundleFiles(key);
+      return { files, textures: parseTexturesDxt(textures) };
+    });
+  }
+
+  /**
    * A 3D bundle's files, unpacked but neither parsed nor cached: for the track, whose meshes the geometry worker parses
    * and compiles (see `TrackCompiler`). `textures` is the bundle's `textures.dxt`.
    */
@@ -689,11 +707,13 @@ export class DemoAssets {
   }
 
   /**
-   * Drop a parsed 3D bundle (the track's, once its model is compiled and its collision grid built), so its meshes
-   * and texture data can be collected. A later {@link load3dBundle} reads it again.
+   * Drop a parsed 3D bundle and its {@link loadModelSource} files (a car's, once its compiled models are dropped), so
+   * its meshes and texture data can be collected. A later {@link load3dBundle} or {@link loadModelSource} reads it again.
    */
   release3dBundle(dir: string): void {
-    this.models.delete(normalizeGamePath(dir.replace(/[\\/]+$/, "")));
+    const key = normalizeGamePath(dir.replace(/[\\/]+$/, ""));
+    this.models.delete(key);
+    this.modelSources.delete(key);
   }
 
   /**
