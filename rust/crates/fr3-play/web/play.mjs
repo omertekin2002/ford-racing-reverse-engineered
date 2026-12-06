@@ -36,7 +36,12 @@ for (const mode of modes) {
   const t0 = Date.now();
   await page.waitForFunction(() => { const s = window.fr3Stats?.(); return s && (s.screen === "race" || s.message || s.error); }, undefined, { timeout: 120000 });
   const loadMs = Date.now() - t0;
-  await page.waitForTimeout(15000);
+  // Race until the car is past 20 mph on the autopilot (on a slow runner SwiftShader draws a few frames a second,
+  // so a fixed wait can end in the countdown), and at least 15 s, so the sound has played for a while either way.
+  const raceT0 = Date.now();
+  const movingMs = await page.waitForFunction(() => { const s = window.fr3Stats?.(); return s && ((s.phase === "Racing" && s.mph > 20) || s.error); },
+    undefined, { timeout: 120000, polling: 100 }).then(() => Date.now() - raceT0).catch(() => null);
+  await page.waitForTimeout(Math.max(3000, 15000 - (Date.now() - raceT0)));
   const s = await stats();
   const tap = await page.evaluate(() => window.__tapStats());
   const audio = { samples: tap.sound, rmsDb: tap.rmsDb, peak: tap.peak, state: tap.contexts };
@@ -52,8 +57,8 @@ for (const mode of modes) {
     && decoder.jobs >= 2 && decoder.answered === decoder.jobs && decoder.waiting === 0 && !decoder.errors
     && (!decoder.late || decoder.jobs >= 3);
   failed ||= !ok;
-  results.push({ mode, ok, loadMs, stats: s, audio, decoder, errors });
-  console.log(JSON.stringify({ mode: s.mode, ok, loadMs, phase: s.phase, mph: s.mph, place: s.place, stillRacing: s.stillRacing, overtakes: s.overtakes, audio, decoder, errors }));
+  results.push({ mode, ok, loadMs, movingMs, stats: s, audio, decoder, errors });
+  console.log(JSON.stringify({ mode: s.mode, ok, loadMs, movingMs, frameMs: s.meanMs, phase: s.phase, mph: s.mph, place: s.place, stillRacing: s.stillRacing, overtakes: s.overtakes, audio, decoder, errors }));
   await page.close();
 }
 writeFileSync(`${out}/play.json`, JSON.stringify(results, null, 1));
