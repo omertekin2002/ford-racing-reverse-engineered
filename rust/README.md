@@ -557,8 +557,8 @@ texture format and sampler a race's first frame uses (measured over the first se
 four cars), so drivers that compile on first use, SwiftShader in headless Chromium and Mesa's llvmpipe natively,
 compile while the race's packs download and its steps run instead of in its first frame. That first frame had been a
 ~270 ms stall in SwiftShader (median; about 100 ms is an ordinary frame there), and is now an ordinary frame; at 5 MB/s
-the first race frame came at 1.96 s instead of 2.06 s (eight runs each, interleaved), and in a native window on
-llvmpipe the slowest 1% of frames went from 101 ms to 47 ms. `tests/warm_up.rs` checks the warm-up draws without a
+the first race frame came at 1.96 s instead of 2.06 s (eight runs each, interleaved). Natively on llvmpipe the
+difference is within run-to-run noise. `tests/warm_up.rs` checks the warm-up draws without a
 validation error and leaves the next frame's pixels alone. Measuring the AI
 limits of a race's six cars (`measureAiCarLimits`, a drive on a test road per car) was most of the load, about 210 ms
 natively: `packs` now measures every car once and stores the results in `base.pak`'s `AILIMITS.TXT` as the f64s' bits
