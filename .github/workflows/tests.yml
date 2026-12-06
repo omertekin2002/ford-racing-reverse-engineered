@@ -126,8 +126,8 @@ jobs:
           cargo check -p fr3-formats --target wasm32-unknown-unknown --locked
           cargo check -p fr3-physics --target wasm32-unknown-unknown --locked
           cargo check -p fr3-audio --target wasm32-unknown-unknown --locked
-      - name: Check the renderer, the audio and the playable build for wasm32
-        run: cargo clippy -p fr3-render -p fr3-audio -p fr3-play --lib --target wasm32-unknown-unknown --locked -- -D warnings
+      - name: Check the renderer, the audio, its worklet and the playable build for wasm32
+        run: cargo clippy -p fr3-render -p fr3-audio -p fr3-audio-worklet -p fr3-play --lib --target wasm32-unknown-unknown --locked -- -D warnings
       # The drive oracle test above steps every car natively; this runs the same comparison compiled to WebAssembly.
       - name: Step every car in WebAssembly and compare with TypeScript
         run: |

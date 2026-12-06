@@ -14,7 +14,8 @@
 use std::path::PathBuf;
 
 use fr3_audio::{
-    AudioEngine, CountdownStep, DrivingAudioState, TyreSurface, load_engine_bank, load_engine_sounds, load_shared_audio,
+    AudioControl, AudioEngine, CommandWriter, CountdownStep, DrivingAudioState, TyreSurface, load_engine_bank,
+    load_engine_sounds, load_shared_audio,
 };
 use fr3_vfs::{DirVfs, Vfs};
 use serde_json::Value;
@@ -83,7 +84,21 @@ fn main() -> Result<(), String> {
     let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     // `--procedural` loads no samples, so every sound takes the engine's procedural fallback.
     let procedural = std::env::args().any(|arg| arg == "--procedural");
-    let mut args = std::env::args().skip(1).filter(|arg| arg != "--procedural");
+    // `--commands FILE` also writes the same calls as `fr3_audio::remote` command batches, each after the frame it
+    // applies at (`u32` frame, `u32` length, the bytes), for `compare/worklet_render.mjs` to play through the
+    // browser build's audio worklet.
+    let all: Vec<String> = std::env::args().skip(1).collect();
+    let commands_path = all
+        .iter()
+        .position(|a| a == "--commands")
+        .and_then(|i| all.get(i + 1))
+        .map(PathBuf::from);
+    let mut args = all
+        .clone()
+        .into_iter()
+        .enumerate()
+        .filter(|(i, arg)| arg != "--procedural" && arg != "--commands" && !(*i > 0 && all[i - 1] == "--commands"))
+        .map(|(_, arg)| arg);
     let out = args
         .next()
         .map(PathBuf::from)
@@ -134,9 +149,22 @@ fn main() -> Result<(), String> {
 
     let started = std::time::Instant::now();
     let mut engine = AudioEngine::new(sample_rate);
+    let mut writer = CommandWriter::default();
+    let mut batches: Vec<u8> = Vec::new();
+    let mut flush = |writer: &mut CommandWriter, frame: u64| {
+        let bytes = writer.take();
+        if !bytes.is_empty() {
+            batches.extend_from_slice(&(frame as u32).to_le_bytes());
+            batches.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+            batches.extend_from_slice(&bytes);
+        }
+    };
     if !procedural {
-        engine.set_shared_audio(shared);
-        engine.set_engine_bank(Some(bank));
+        for target in [&mut engine as &mut dyn AudioControl, &mut writer] {
+            target.set_shared_audio(shared.clone());
+            target.set_engine_bank(Some(bank.clone()));
+        }
+        flush(&mut writer, 0);
     }
 
     let total_frames = (duration * rate).round() as u64;
@@ -150,36 +178,47 @@ fn main() -> Result<(), String> {
         let at = quantized_frame(time, rate).min(total_frames);
         engine.render_stereo(&mut output[rendered as usize * 2..at as usize * 2]);
         rendered = at;
-        engine.update(DrivingAudioState {
-            rpm: track(&tracks["rpm"], time),
-            idle_rpm: script["idleRpm"].as_f64().unwrap(),
-            redline_rpm: script["redlineRpm"].as_f64().unwrap(),
-            throttle: track(&tracks["throttle"], time),
-            speed_mps: track(&tracks["speedMps"], time),
-            tyre_slip: track(&tracks["tyreSlip"], time),
-            surface: surface(&script["surface"], time),
-        });
-        for event in events {
-            if (event["time"].as_f64().unwrap() * update_hz).round() as u64 != k {
-                continue;
-            }
-            match event["type"].as_str().unwrap() {
-                "countdown" => engine.play_countdown(match event["step"].as_str().unwrap() {
-                    "3" => CountdownStep::Three,
-                    "2" => CountdownStep::Two,
-                    "1" => CountdownStep::One,
-                    _ => CountdownStep::Go,
-                }),
-                "gearShift" => engine.play_gear_shift(),
-                "boost" => engine.play_boost(),
-                "collision" => engine.play_collision(event["impulse"].as_f64().unwrap()),
-                other => return Err(format!("unknown event {other}")),
+        for target in [&mut engine as &mut dyn AudioControl, &mut writer] {
+            target.update(DrivingAudioState {
+                rpm: track(&tracks["rpm"], time),
+                idle_rpm: script["idleRpm"].as_f64().unwrap(),
+                redline_rpm: script["redlineRpm"].as_f64().unwrap(),
+                throttle: track(&tracks["throttle"], time),
+                speed_mps: track(&tracks["speedMps"], time),
+                tyre_slip: track(&tracks["tyreSlip"], time),
+                surface: surface(&script["surface"], time),
+            });
+            for event in events {
+                if (event["time"].as_f64().unwrap() * update_hz).round() as u64 != k {
+                    continue;
+                }
+                match event["type"].as_str().unwrap() {
+                    "countdown" => target.play_countdown(match event["step"].as_str().unwrap() {
+                        "3" => CountdownStep::Three,
+                        "2" => CountdownStep::Two,
+                        "1" => CountdownStep::One,
+                        _ => CountdownStep::Go,
+                    }),
+                    "gearShift" => target.play_gear_shift(),
+                    "boost" => target.play_boost(),
+                    "collision" => target.play_collision(event["impulse"].as_f64().unwrap()),
+                    other => return Err(format!("unknown event {other}")),
+                }
             }
         }
+        flush(&mut writer, at);
     }
     engine.render_stereo(&mut output[rendered as usize * 2..]);
     let elapsed = started.elapsed();
     write_wav(&out, sample_rate, &output).map_err(|e| format!("{}: {e}", out.display()))?;
+    if let Some(path) = &commands_path {
+        std::fs::write(path, &batches).map_err(|e| format!("{}: {e}", path.display()))?;
+        eprintln!(
+            "wrote {} ({:.2} MB of commands)",
+            path.display(),
+            batches.len() as f64 / 1e6
+        );
+    }
     let peak = output.iter().fold(0.0f32, |m, s| m.max(s.abs()));
     eprintln!(
         "wrote {} ({total_frames} frames, peak {peak:.3}); rendered {duration} s in {:.1} ms",

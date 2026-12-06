@@ -16,7 +16,7 @@ the TypeScript + WebGL2 engine in `engine/` and is ported from it bottom-up, one
 5. the app and its web build (started: `fr3-play`, a menu to pick the mode, track and car, then a race in any of
    the five modes against five AI rivals with sound, as a native window and as a browser page, see below)
 6. audio (done: `fr3-audio`, the TypeScript engine's WebAudio mix on a software mixer, with the game's engine, wind,
-   skid, impact and boost samples, played through cpal natively and in the browser, see below)
+   skid, impact and boost samples, played through cpal natively and from an audio worklet in the browser, see below)
 
 Core crates do no I/O and must build for `wasm32-unknown-unknown`. Host filesystem access sits behind
 features such as `fr3-vfs`'s default `std-fs`.
@@ -397,12 +397,23 @@ packing the browser build. `tests/game_data.rs` checks the picks against the gam
 five layers plus GEN_ENG.SPC's gearbox whine and supercharger with the same reference RPMs, gains and loops as the
 TypeScript loader, and every one of `ENGSND.DAT`'s 62 profiles loads and plays.
 
-`AudioOutput` (the default `output` feature) plays an engine through cpal 0.18: the default device natively, a
-WebAudio `AudioContext` in the browser (cpal's `wasm-bindgen` backend). The engine sits behind an `Arc<Mutex<_>>`
+`AudioOutput` (the default `output` feature) plays an engine through cpal 0.18: the default device natively, or a
+WebAudio `AudioContext` through cpal's `wasm-bindgen` backend (which the browser build no longer uses, see below). The engine sits behind an `Arc<Mutex<_>>`
 that the device callback locks once per buffer; the game holds it only for control calls (decoding happens before,
 outside the lock). Opening is never fatal: without a device `open()` returns an error and the game runs silent. A
 browser only lets an `AudioContext` start in a user gesture, so call `resume()` from a key or pointer handler (the
 browser stream starts there; natively it starts at once).
+
+In the browser the mixer runs on WebAudio's own rendering thread. Crate `fr3-audio-worklet` is the engine as a bare
+60 kB wasm module (no imports, no glue) that `fr3-play/web/audio-worklet.js`, an `AudioWorkletProcessor`, instantiates
+and asks for every 128-frame quantum. The game drives it through `fr3_audio::remote`: the `AudioControl` calls
+(`set_engine_bank`, `update`, `play_boost`, ...), which `AudioEngine` implements directly and `CommandWriter` encodes
+into bytes that cross to the audio thread by `postMessage`, where `apply_commands` replays them in order. Samples cross
+decoded and resampled, once per car, so the audio thread never decodes. Before, cpal's browser backend refilled two
+1024-frame buffers from the page's main thread, so any frame slower than about 40 ms let the sound run dry. A test
+renders a session through the remote path and directly and finds the same samples, and `compare/worklet_render.mjs`
+plays `render_wav --commands`' batches through the real worklet module in Chromium: bit-identical to `render_wav`, and
+0.00 dB per window from the TypeScript engine.
 
 ```rust
 let output = AudioOutput::open()?; // Err: no device, keep running silent
@@ -434,6 +445,10 @@ cd rust
 cargo run --release -p fr3-audio --example render_wav -- /tmp/rust.wav [--procedural]
 node crates/fr3-audio/compare/ts_render.mjs /tmp/ts.wav [--procedural]   # needs engine/node_modules
 python3 crates/fr3-audio/compare/compare.py /tmp/ts.wav /tmp/rust.wav
+# the same drive through the browser build's audio worklet (fr3_audio_worklet.wasm from web/build.sh's OUT)
+cargo run --release -p fr3-audio --example render_wav -- --commands /tmp/drive.cmd /tmp/rust.wav
+node crates/fr3-audio/compare/worklet_render.mjs OUT/fr3_audio_worklet.wasm /tmp/drive.cmd /tmp/worklet.wav
+python3 crates/fr3-audio/compare/compare.py /tmp/ts.wav /tmp/worklet.wav
 ```
 
 | render | overall RMS | worst 0.5 s window RMS | worst 1/3-octave band | worst octave band per 2 s | worst centroid | waveform residual |
@@ -471,8 +486,8 @@ The `audio` module feeds `fr3-audio` as `stepRace` feeds the TypeScript `AudioEn
 throttle, speed, tyre slip (`(max slip - 0.18) * 1.4`) and surface, and the countdown steps, gear changes, boost
 starts and impacts over 150 N·s (the player's own and car-to-car) as one-shots, with the shared samples and the
 player car's `ENGSND.DAT` engine bank loaded as the race loads. It plays through the default output device natively
-(the game runs silent when there is none) and through WebAudio in the browser, where it starts at the first key
-press. `capture` renders it offline into `race.wav`, and `--audio-script` writes the race's audio state as a
+(the game runs silent when there is none) and from an audio worklet in the browser (see `fr3-audio`), where it
+starts at the first key press. `capture` renders it offline into `race.wav`, and `--audio-script` writes the race's audio state as a
 `fr3-audio/compare` script, so the TypeScript engine can play the very same race: on a 30 s RACING_BOOST race on
 ENGAF with the throttle held (32 one-shots: the countdown, shifts and wall and car impacts),
 `compare/ts_render.mjs` (TypeScript in Chromium) and `render_wav` (Rust) agree to 0.00 dB per 0.5 s window and
@@ -513,10 +528,17 @@ packs of its track and the player's car that it has not fetched yet (`Files::mis
 are read from beside `base.pak`), and exposes the latest frame's statistics (the screen, and in a race the mode,
 phase, place, cars still racing, OVERTAKE's count and more) as `fr3_stats()`. The page preloads the wasm, its glue
 and `base.pak` together, so the pack does not wait for the wasm to start. The first race (ENGAF in the Ford GT) reads
-5.65 MB of packs, against the single-race `race.pak`'s 3.2 MB without sound: the sound banks are PCM and compress
-little. `web/play.mjs` plays the page in headless Chromium through the menu in each of the five modes with the
-autopilot, and checks that the race runs in that mode and that sound reaches WebAudio (it sums the samples the page
-copies into WebAudio buffers): about -17 dBFS in every mode.
+4.19 MB of packs (base 1.92, ENGAF 1.81, Ford GT 0.46). The sound banks are PCM, which compresses little, so packs
+keep only the SPC entries the audio plays (`fr3_audio::bank::used_spc_entries`: TYRES.SPC is 1.15 MB and the game
+plays one 49 kB loop of it) and store their 16-bit PCM delta coded with the bytes split into planes, which Zstandard
+compresses about 15% better and the reader restores exactly (`FR3PAKS` packs). That took the first race down from
+5.65 MB; `tests/sound_packs.rs` decodes every engine profile's bank and the shared samples from packed banks and from
+`game/` and finds them equal, and a 30 s race's `race.wav` is byte-identical either way. `web/play.mjs` plays the page
+in headless Chromium through the menu in each of the five modes with the autopilot, and checks that the race runs in
+that mode and that sound reaches WebAudio's speakers (`web/audio-tap.mjs` records, on the audio thread, everything the
+page connects to them): about -17 dBFS in every mode. `web/audio-jank.mjs` races ENGAF and blocks the page's main
+thread for 120 ms of every 400 ms: the sound plays without a dropout (`--expect-smooth` fails otherwise; with cpal's
+backend the same race had sound only 37% of the time, and 54% with no blocking at SwiftShader's 25 fps).
 
 Packs are compressed: `pack` stores each file unpacked (FR3's zlib undone) and compresses the whole pack as one
 Zstandard frame (level 19, `--level` to change, `--plain` for the old uncompressed format, which is still read), and

@@ -1,11 +1,18 @@
 //! The race's sound: `fr3-audio`'s engine fed as `FordRacing3App.stepRace` feeds the TypeScript `AudioEngine` (the
 //! player's revs, load, speed, tyre slip and surface every frame, and the countdown, gear change, boost and impact
-//! one-shots), playing through a device natively or WebAudio in the browser, or rendered offline for captures.
+//! one-shots), playing through a device natively, or rendered offline for captures.
+//!
+//! In the browser the engine runs on WebAudio's rendering thread, in an `AudioWorkletProcessor`
+//! (`web/audio-worklet.js` around crate `fr3-audio-worklet`): the game sends it the same calls encoded
+//! (`fr3_audio::remote`), once per frame, so a slow frame on the page delays the next change of revs but never the
+//! sound itself. Samples are decoded and resampled here, on the game's side, and cross once per car.
 
 use std::sync::{Arc, Mutex};
 
 use fr3_audio::bank::{load_engine_bank, load_engine_sounds, load_shared_audio};
-use fr3_audio::{AudioEngine, DrivingAudioState, MenuSound, countdown_step_sound, surface_to_tyre_surface};
+use fr3_audio::{
+    AudioControl, AudioEngine, DrivingAudioState, MenuSound, countdown_step_sound, surface_to_tyre_surface,
+};
 use fr3_formats::databases::{Database, EngineSoundRecord};
 use fr3_physics::race::RacePhase;
 use fr3_physics::track::Track;
@@ -16,8 +23,22 @@ use crate::session::SessionEvent;
 
 pub type SharedEngine = Arc<Mutex<AudioEngine>>;
 
+/// Where the engine runs.
+enum Sink {
+    /// In this process: a native device's callback renders it, or nothing does and the caller renders it offline.
+    Local(SharedEngine),
+    /// On the browser's audio rendering thread.
+    #[cfg(target_arch = "wasm32")]
+    Worklet {
+        output: worklet::Output,
+        commands: fr3_audio::CommandWriter,
+        muted: bool,
+    },
+}
+
 pub struct GameAudio {
-    engine: SharedEngine,
+    sink: Sink,
+    #[cfg(not(target_arch = "wasm32"))]
     output: Option<fr3_audio::AudioOutput>,
     sounds: Option<Database<EngineSoundRecord>>,
     shared_loaded: bool,
@@ -30,19 +51,40 @@ pub struct GameAudio {
 
 impl GameAudio {
     /// Opens the default output device; without one the game runs silent (the engine still runs, unheard).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn open() -> GameAudio {
         match fr3_audio::AudioOutput::open() {
             Ok(output) => {
                 let sample_rate = output.sample_rate();
                 log::info!("audio: {sample_rate} Hz, {} channels", output.channels());
                 GameAudio {
-                    engine: output.shared_engine(),
+                    sink: Sink::Local(output.shared_engine()),
                     output: Some(output),
-                    sounds: None,
-                    shared_loaded: false,
-                    bank_car: None,
-                    sample_rate,
-                    log: None,
+                    ..GameAudio::offline(sample_rate)
+                }
+            }
+            Err(error) => {
+                log::warn!("audio unavailable: {error}");
+                GameAudio::offline(48_000)
+            }
+        }
+    }
+
+    /// Starts an `AudioContext` with the mixer in an audio worklet (`audio-worklet.js` and
+    /// `fr3_audio_worklet.wasm`, next to the page); without WebAudio the game runs silent.
+    #[cfg(target_arch = "wasm32")]
+    pub fn open() -> GameAudio {
+        match worklet::Output::new("audio-worklet.js", "fr3_audio_worklet.wasm") {
+            Ok(output) => {
+                let sample_rate = output.sample_rate();
+                log::info!("audio: {sample_rate} Hz in an audio worklet");
+                GameAudio {
+                    sink: Sink::Worklet {
+                        output,
+                        commands: Default::default(),
+                        muted: false,
+                    },
+                    ..GameAudio::offline(sample_rate)
                 }
             }
             Err(error) => {
@@ -55,7 +97,8 @@ impl GameAudio {
     /// An engine with no device, rendered by the caller with [`GameAudio::render`] (captures and tests).
     pub fn offline(sample_rate: u32) -> GameAudio {
         GameAudio {
-            engine: Arc::new(Mutex::new(AudioEngine::new(sample_rate))),
+            sink: Sink::Local(Arc::new(Mutex::new(AudioEngine::new(sample_rate)))),
+            #[cfg(not(target_arch = "wasm32"))]
             output: None,
             sounds: None,
             shared_loaded: false,
@@ -66,26 +109,50 @@ impl GameAudio {
     }
 
     pub fn has_device(&self) -> bool {
-        self.output.is_some()
+        match &self.sink {
+            #[cfg(target_arch = "wasm32")]
+            Sink::Worklet { .. } => true,
+            Sink::Local(_) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                return self.output.is_some();
+                #[cfg(target_arch = "wasm32")]
+                return false;
+            }
+        }
     }
 
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate
     }
 
-    fn engine(&self) -> std::sync::MutexGuard<'_, AudioEngine> {
-        self.engine.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    /// Makes `calls` on the engine: directly, or sent to the audio thread as one message.
+    fn control(&mut self, calls: impl FnOnce(&mut dyn AudioControl)) {
+        match &mut self.sink {
+            Sink::Local(engine) => calls(&mut *engine.lock().unwrap_or_else(|poisoned| poisoned.into_inner())),
+            #[cfg(target_arch = "wasm32")]
+            Sink::Worklet { output, commands, .. } => {
+                calls(commands);
+                if !commands.is_empty() {
+                    output.post(&commands.take());
+                }
+            }
+        }
     }
 
     /// Starts playback; in the browser this must run inside a key or pointer event (autoplay rules).
     pub fn resume(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(output) = &self.output {
+            output.resume();
+        }
+        #[cfg(target_arch = "wasm32")]
+        if let Sink::Worklet { output, .. } = &self.sink {
             output.resume();
         }
     }
 
     /// `loadSharedAudioOnce` and `loadEngineBankForCar`: the wind, skid, impact and boost samples once, and the
-    /// player car's engine bank when the car changes. Decoding happens outside the engine's lock.
+    /// player car's engine bank when the car changes. Decoding happens on this thread, outside the engine's lock.
     pub fn load_for_car(&mut self, vfs: &dyn Vfs, car_id: &str, car_sound_type: Option<&str>) {
         self.load_shared(vfs);
         let mut read = |path: &str| vfs.read_unpacked(path);
@@ -93,7 +160,7 @@ impl GameAudio {
             && let Some(sounds) = &self.sounds
         {
             let bank = load_engine_bank(&mut read, sounds, car_sound_type, self.sample_rate);
-            self.engine().set_engine_bank(bank);
+            self.control(|engine| engine.set_engine_bank(bank));
             self.bank_car = Some(car_id.to_owned());
         }
     }
@@ -110,7 +177,7 @@ impl GameAudio {
         if !self.shared_loaded {
             self.shared_loaded = true;
             let shared = load_shared_audio(&mut read, self.sample_rate);
-            self.engine().set_shared_audio(shared);
+            self.control(|engine| engine.set_shared_audio(shared));
         }
     }
 
@@ -121,15 +188,6 @@ impl GameAudio {
         let player = session.player();
         let state = &player.step.physics.state;
         let mobile = session.race.can_move();
-        let mut engine = self.engine.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        for event in events.iter().copied() {
-            match event {
-                SessionEvent::Countdown(step) => engine.play_countdown(countdown_step_sound(step)),
-                SessionEvent::GearShift => engine.play_gear_shift(),
-                SessionEvent::Boost => engine.play_boost(),
-                SessionEvent::Collision(impulse) => engine.play_collision(impulse),
-            }
-        }
         let max_slip = state
             .wheels
             .iter()
@@ -141,32 +199,46 @@ impl GameAudio {
             .find(|w| w.grounded)
             .map_or("tarmac", |w| session.track.spatial.surface_name(w.surface_name));
         let finished = session.race.phase() == RacePhase::Finished && session.race.phase_elapsed() >= 2.2;
-        let current = engine.driving_state();
-        let state = if finished {
-            DrivingAudioState {
-                rpm: 0.0,
-                speed_mps: 0.0,
-                tyre_slip: 0.0,
-                ..current
-            }
-        } else {
-            DrivingAudioState {
-                rpm: state.rpm,
-                idle_rpm: player.tickover_rpm.unwrap_or(1000.0),
-                redline_rpm: state.redline_rpm,
-                throttle: state.throttle,
-                speed_mps: state.speed_mps,
-                tyre_slip: if mobile {
-                    ((max_slip - 0.18) * 1.4).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                },
-                surface: surface_to_tyre_surface(surface),
-            }
+        let driving = DrivingAudioState {
+            rpm: state.rpm,
+            idle_rpm: player.tickover_rpm.unwrap_or(1000.0),
+            redline_rpm: state.redline_rpm,
+            throttle: state.throttle,
+            speed_mps: state.speed_mps,
+            tyre_slip: if mobile {
+                ((max_slip - 0.18) * 1.4).clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
+            surface: surface_to_tyre_surface(surface),
         };
-        engine.update(state);
-        if let Some(log) = &mut self.log {
-            log.push((state, events));
+        self.control(|engine| {
+            for event in events.iter().copied() {
+                match event {
+                    SessionEvent::Countdown(step) => engine.play_countdown(countdown_step_sound(step)),
+                    SessionEvent::GearShift => engine.play_gear_shift(),
+                    SessionEvent::Boost => engine.play_boost(),
+                    SessionEvent::Collision(impulse) => engine.play_collision(impulse),
+                }
+            }
+            // Past the finish the engine goes off and the wind and tyres quiet, whatever the car does.
+            if finished {
+                engine.silence();
+            } else {
+                engine.update(driving);
+            }
+        });
+        if self.log.is_some() {
+            let logged = match &self.sink {
+                Sink::Local(engine) if finished => engine
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .driving_state(),
+                _ => driving,
+            };
+            if let Some(log) = &mut self.log {
+                log.push((logged, events));
+            }
         }
     }
 
@@ -224,34 +296,73 @@ impl GameAudio {
     }
 
     /// The engine off and the wind and tyres quiet (the menus).
-    pub fn silence(&self) {
-        let mut engine = self.engine();
-        let state = engine.driving_state();
-        engine.update(DrivingAudioState {
-            rpm: 0.0,
-            speed_mps: 0.0,
-            tyre_slip: 0.0,
-            ..state
-        });
+    pub fn silence(&mut self) {
+        self.control(|engine| engine.silence());
     }
 
-    pub fn menu(&self, sound: MenuSound) {
-        self.engine().play_menu(sound);
+    pub fn menu(&mut self, sound: MenuSound) {
+        self.control(|engine| engine.play_menu(sound));
     }
 
-    pub fn set_muted(&self, muted: bool) {
-        self.engine().set_muted(muted);
+    pub fn set_muted(&mut self, muted: bool) {
+        #[cfg(target_arch = "wasm32")]
+        if let Sink::Worklet { muted: flag, .. } = &mut self.sink {
+            *flag = muted;
+        }
+        self.control(|engine| engine.set_muted(muted));
     }
 
     pub fn muted(&self) -> bool {
-        self.engine().muted()
+        match &self.sink {
+            Sink::Local(engine) => engine.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).muted(),
+            #[cfg(target_arch = "wasm32")]
+            Sink::Worklet { muted, .. } => *muted,
+        }
     }
 
-    /// Renders `frames` stereo frames offline (only meaningful without a device).
+    /// Renders `frames` stereo frames offline (only meaningful without a device; silence for a worklet).
+    #[allow(
+        irrefutable_let_patterns,
+        reason = "the worklet sink exists only in the browser build"
+    )]
     pub fn render(&self, frames: usize, out: &mut Vec<f32>) {
         let start = out.len();
         out.resize(start + frames * 2, 0.0);
-        self.engine().render_stereo(&mut out[start..]);
+        if let Sink::Local(engine) = &self.sink {
+            engine
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .render_stereo(&mut out[start..]);
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+mod worklet {
+    use wasm_bindgen::prelude::*;
+
+    #[wasm_bindgen(module = "/web/audio_output.js")]
+    extern "C" {
+        #[wasm_bindgen(js_name = Fr3AudioOutput)]
+        pub type Output;
+        #[wasm_bindgen(constructor, catch, js_class = Fr3AudioOutput)]
+        fn create(worklet_url: &str, wasm_url: &str) -> Result<Output, JsValue>;
+        #[wasm_bindgen(method, js_class = Fr3AudioOutput, js_name = sampleRate)]
+        fn rate(this: &Output) -> f64;
+        #[wasm_bindgen(method, js_class = Fr3AudioOutput)]
+        pub fn post(this: &Output, bytes: &[u8]);
+        #[wasm_bindgen(method, js_class = Fr3AudioOutput)]
+        pub fn resume(this: &Output);
+    }
+
+    impl Output {
+        pub fn new(worklet_url: &str, wasm_url: &str) -> Result<Output, String> {
+            Output::create(worklet_url, wasm_url).map_err(|e| format!("{e:?}"))
+        }
+
+        pub fn sample_rate(&self) -> u32 {
+            self.rate() as u32
+        }
     }
 }
 

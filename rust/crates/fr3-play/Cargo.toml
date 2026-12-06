@@ -9,7 +9,7 @@ publish.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-fr3-audio = { path = "../fr3-audio" }
+fr3-audio = { path = "../fr3-audio", default-features = false }
 fr3-formats = { path = "../fr3-formats" }
 fr3-physics = { path = "../fr3-physics" }
 fr3-render = { path = "../fr3-render" }
@@ -24,6 +24,8 @@ ruzstd = "0.8"
 miniz_oxide = "0.8"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Native builds play through cpal; the browser build mixes in an audio worklet (see `audio`).
+fr3-audio = { path = "../fr3-audio", features = ["output"] }
 fr3-vfs = { path = "../fr3-vfs" }
 pollster = "0.4"
 png = "0.18"

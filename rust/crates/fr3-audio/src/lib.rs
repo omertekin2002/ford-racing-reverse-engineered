@@ -9,6 +9,9 @@
 //! - `AudioOutput` (feature `output`, on by default) plays an engine through cpal: a native device, or WebAudio in
 //!   the browser, where it needs [`AudioOutput::resume`](output::AudioOutput::resume) from a user gesture.
 //!
+//! - [`remote`] drives an engine that runs elsewhere, the browser's audio rendering thread (`fr3-audio-worklet`),
+//!   through the same [`AudioControl`] calls as a local one.
+//!
 //! The core does no I/O and builds for `wasm32-unknown-unknown`.
 
 pub mod bank;
@@ -17,6 +20,7 @@ pub mod engine;
 #[cfg(feature = "output")]
 pub mod output;
 pub mod param;
+pub mod remote;
 pub mod sample;
 
 pub use bank::{
@@ -29,4 +33,5 @@ pub use engine::{
 };
 #[cfg(feature = "output")]
 pub use output::{AudioOutput, SharedEngine};
+pub use remote::{AudioControl, CommandWriter, apply_commands};
 pub use sample::{AudioSample, Pcm, SampleLoop};

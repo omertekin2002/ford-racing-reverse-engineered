@@ -598,6 +598,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "fr3-audio-worklet"
+version = "0.1.0"
+dependencies = [
+ "fr3-audio",
+]
+
+[[package]]
 name = "fr3-formats"
 version = "0.1.0"
 dependencies = [
