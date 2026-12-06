@@ -8,7 +8,9 @@
 
 use std::path::Path;
 
+use fr3_audio::bank::{load_engine_sounds, used_spc_entries};
 use fr3_formats::databases::resolve_car_config;
+use fr3_formats::spc::{parse_spc, write_spc_subset};
 use fr3_physics::sweep::SWEEP_LINEUP;
 use fr3_vfs::Vfs;
 
@@ -43,6 +45,30 @@ fn read_car_audio(vfs: &dyn Vfs, tables: &Tables, car: &str) -> Result<(), Strin
     Ok(())
 }
 
+/// Cuts every SPC sound bank in `files` down to the entries the audio plays ([`used_spc_entries`]): TYRES.SPC is
+/// 1.15 MB and the game plays one 49 kB loop of it, misc.spc 0.67 MB for two samples. A bank that does not parse is
+/// left as it is.
+pub fn trim_sound_banks(files: &mut MemVfs, vfs: &dyn Vfs) {
+    let Ok(engine_sounds) = load_engine_sounds(&mut |path: &str| vfs.read_unpacked(path)) else {
+        return;
+    };
+    for path in files.list("") {
+        if !path.to_lowercase().ends_with(".spc") {
+            continue;
+        }
+        let Ok(bytes) = files.read_unpacked(&path) else {
+            continue;
+        };
+        let Ok(bank) = parse_spc(&bytes) else { continue };
+        let keep = used_spc_entries(&path, &bank, &engine_sounds);
+        if keep.len() < bank.entries.len()
+            && let Ok(subset) = write_spc_subset(&bytes, &keep)
+        {
+            files.insert(&path, subset);
+        }
+    }
+}
+
 /// Reads, through `recording`, every file a race of `setup` reads, without a GPU.
 pub fn record_race(recording: &RecordingVfs<'_>, setup: &RaceSetup) -> Result<MemVfs, String> {
     let tables = Tables::load(recording)?;
@@ -57,7 +83,9 @@ pub fn record_race(recording: &RecordingVfs<'_>, setup: &RaceSetup) -> Result<Me
         recording.read(font).map_err(|e| e.to_string())?;
     }
     read_car_audio(recording, &tables, &setup.car)?;
-    Ok(std::mem::take(&mut *recording.read.borrow_mut()))
+    let mut files = std::mem::take(&mut *recording.read.borrow_mut());
+    trim_sound_banks(&mut files, recording);
+    Ok(files)
 }
 
 /// A pack's bytes: compressed (Zstandard at `level`) unless `plain`.
@@ -142,6 +170,7 @@ pub fn write_pack_set(
         read_model(&recording, &config.shape_folder)?;
     }
     let mut base = std::mem::take(&mut *recording.read.borrow_mut());
+    trim_sound_banks(&mut base, vfs);
 
     let mut manifest = Manifest::default();
     let mut lines = Vec::new();
@@ -167,7 +196,8 @@ pub fn write_pack_set(
         let recording = RecordingVfs::new(vfs);
         read_model(&recording, &config.shape_folder)?;
         read_car_audio(&recording, &tables, id)?;
-        let files = without(std::mem::take(&mut *recording.read.borrow_mut()), &base);
+        let mut files = without(std::mem::take(&mut *recording.read.borrow_mut()), &base);
+        trim_sound_banks(&mut files, vfs);
         let name = format!("car-{}.pak", id.to_lowercase());
         let pack = write_pack(&files, false, level)?;
         std::fs::write(out.join(&name), &pack).map_err(|e| e.to_string())?;

@@ -6,11 +6,13 @@
 //! zlib wrapper included), so the browser unpacks them exactly as the native build does.
 //! [`RecordingVfs`] lists what a race reads, so `fr3-play pack` writes a pack that holds exactly that.
 //!
-//! A compressed pack (`FR3PAKZ\0`, what `fr3-play pack` writes) is that magic followed by one Zstandard frame holding
+//! A compressed pack (`FR3PAKS\0`, what `fr3-play pack` writes; the older `FR3PAKZ\0` still reads) is that magic followed by one Zstandard frame holding
 //! a pack whose files are stored already unpacked, as [`Vfs::read_unpacked`] returns them. FR3's own zlib streams
 //! are undone before Zstandard sees the bytes, so it compresses the textures, meshes and text databases together:
 //! ENGAF's race is 5.3 MB as a plain pack and about 3.2 MB compressed. The decoder is `ruzstd`, pure Rust, so the
-//! browser needs nothing from the page or the server to read it.
+//! browser needs nothing from the page or the server to read it. In an `FR3PAKS` pack each SPC sound bank's 16-bit
+//! PCM is stored delta coded with its bytes split into planes (`fr3_formats::spc::filter_spc_pcm`), which Zstandard
+//! compresses about 15% better, and the reader restores the exact bytes.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -19,6 +21,14 @@ use fr3_vfs::{Error, Vfs, normalize_game_path};
 
 const MAGIC: &[u8; 8] = b"FR3PAK1\0";
 const MAGIC_ZSTD: &[u8; 8] = b"FR3PAKZ\0";
+/// A compressed pack whose SPC sound banks went through `filter_spc_pcm` before compression (what `fr3-play pack`
+/// writes now); `FR3PAKZ` packs still read.
+const MAGIC_ZSTD_PCM: &[u8; 8] = b"FR3PAKS\0";
+
+/// Whether a pack path is an SPC sound bank, whose 16-bit PCM a compressed pack stores filtered.
+fn is_sound_bank(path: &str) -> bool {
+    path.to_lowercase().ends_with(".spc")
+}
 
 /// Files held in memory, looked up case-insensitively like the other file systems.
 #[derive(Default)]
@@ -36,13 +46,27 @@ impl MemVfs {
 
     /// Reads a pack, plain or compressed.
     pub fn from_pack(pack: &[u8]) -> Result<MemVfs, String> {
-        if let Some(frame) = pack.strip_prefix(MAGIC_ZSTD.as_slice()) {
+        let filtered = pack.starts_with(MAGIC_ZSTD_PCM);
+        if let Some(frame) = pack
+            .strip_prefix(MAGIC_ZSTD.as_slice())
+            .or_else(|| pack.strip_prefix(MAGIC_ZSTD_PCM.as_slice()))
+        {
             let mut inner = Vec::new();
             let mut decoder =
                 ruzstd::decoding::StreamingDecoder::new(frame).map_err(|e| format!("compressed pack: {e}"))?;
             std::io::Read::read_to_end(&mut decoder, &mut inner).map_err(|e| format!("compressed pack: {e}"))?;
             let mut vfs = MemVfs::from_plain_pack(&inner)?;
             vfs.unpacked = true;
+            if filtered {
+                for (path, bytes) in vfs.files.iter_mut() {
+                    // A bank that does not parse was stored as it is (the filter reads the same headers).
+                    if is_sound_bank(path)
+                        && let Ok(original) = fr3_formats::spc::unfilter_spc_pcm(bytes)
+                    {
+                        *bytes = original;
+                    }
+                }
+            }
             return Ok(vfs);
         }
         MemVfs::from_plain_pack(pack)
@@ -92,10 +116,16 @@ impl MemVfs {
     pub fn to_compressed_pack(&self, level: i32) -> Result<Vec<u8>, String> {
         let mut unpacked = MemVfs::default();
         for path in self.files.keys() {
-            unpacked.insert(path, self.read_unpacked(path).map_err(|e| format!("{path}: {e}"))?);
+            let mut bytes = self.read_unpacked(path).map_err(|e| format!("{path}: {e}"))?;
+            if is_sound_bank(path)
+                && let Ok(filtered) = fr3_formats::spc::filter_spc_pcm(&bytes)
+            {
+                bytes = filtered;
+            }
+            unpacked.insert(path, bytes);
         }
         let plain = unpacked.to_pack();
-        let mut out = MAGIC_ZSTD.to_vec();
+        let mut out = MAGIC_ZSTD_PCM.to_vec();
         let mut encoder = zstd::Encoder::new(&mut out, level).map_err(|e| e.to_string())?;
         encoder.include_checksum(true).map_err(|e| e.to_string())?;
         encoder
@@ -243,7 +273,7 @@ mod tests {
         vfs.insert("data/ascii/tracks.dat", b"tracks".to_vec());
         assert_eq!(vfs.read_unpacked("3ddata/x/3dobjs.xbx").unwrap(), body);
         let pack = vfs.to_compressed_pack(19).unwrap();
-        assert!(pack.starts_with(MAGIC_ZSTD));
+        assert!(pack.starts_with(MAGIC_ZSTD_PCM));
         let back = MemVfs::from_pack(&pack).unwrap();
         assert_eq!(back.read_unpacked("3DDATA/X/3DOBJS.XBX").unwrap(), body);
         assert_eq!(back.read_unpacked("data/ascii/tracks.dat").unwrap(), b"tracks");

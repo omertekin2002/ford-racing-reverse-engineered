@@ -247,6 +247,57 @@ pub fn audio_file_paths(engine_sounds: &Database<EngineSoundRecord>) -> Vec<Stri
     paths
 }
 
+/// The entries of the SPC bank at `path` that the audio can play, as table indexes in bank order: the skid loop of
+/// TYRES.SPC, the impact and boost samples of misc.spc, the wind and the first turbo, supercharger and gearbox whine
+/// of GEN_ENG.SPC, and, in any bank a profile (or the default) names, every entry that gets a layer role. A bank with
+/// several of these uses keeps the union. Every pick is by name except two fallbacks, the skid's first entry and the
+/// first five layers' positions, and those entries stay first, so [`load_shared_audio`] and [`load_engine_bank`] pick
+/// the same samples from a bank cut down to these entries (with `fr3_formats::spc::write_spc_subset`).
+pub fn used_spc_entries(path: &str, bank: &SpcBank<'_>, engine_sounds: &Database<EngineSoundRecord>) -> Vec<usize> {
+    let entries = &bank.entries;
+    let index_of = |entry: &SpcEntry<'_>| entries.iter().position(|e| std::ptr::eq(e, entry));
+    let mut keep: Vec<usize> = Vec::new();
+    if path.eq_ignore_ascii_case(TYRES_SPC_PATH) {
+        keep.extend(pick_skid_entry(entries).and_then(index_of));
+    }
+    if path.eq_ignore_ascii_case(MISC_SPC_PATH) {
+        keep.extend(pick_collision_entry(entries).and_then(index_of));
+        keep.extend(pick_boost_entry(entries).and_then(index_of));
+    }
+    if path.eq_ignore_ascii_case(GEN_ENGINE_SPC_PATH) {
+        keep.extend(pick_wind_entry(entries).and_then(index_of));
+        for role in [
+            GenEngineRole::Turbo,
+            GenEngineRole::Supercharger,
+            GenEngineRole::GearboxWhine,
+        ] {
+            keep.extend(
+                entries
+                    .iter()
+                    .position(|e| resolve_gen_engine_role(e.name) == Some(role)),
+            );
+        }
+    }
+    let engine_bank = path.eq_ignore_ascii_case(DEFAULT_ENGINE_BANK_PATH)
+        || engine_sounds.values().any(|record| {
+            resolve_car_engine_sound(Some(&record.id), engine_sounds)
+                .0
+                .eq_ignore_ascii_case(path)
+        });
+    if engine_bank {
+        keep.extend(
+            entries
+                .iter()
+                .enumerate()
+                .filter(|(index, entry)| resolve_engine_layer_role(entry.name, Some(*index)).is_some())
+                .map(|(index, _)| index),
+        );
+    }
+    keep.sort_unstable();
+    keep.dedup();
+    keep
+}
+
 /// The shared samples `loadSharedAudioOnce` sets: wind (GEN_ENG.SPC), tyre skid (TYRES.SPC), and the collision and
 /// boost one-shots (misc.spc). A missing or unreadable bank leaves its sounds procedural.
 #[derive(Clone, Debug, Default, PartialEq)]
