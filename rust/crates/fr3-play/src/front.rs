@@ -7,11 +7,12 @@ use std::collections::BTreeSet;
 use fr3_audio::MenuSound;
 use fr3_render::{Fog, OverlayQuad, RenderTarget, Renderer, SceneView};
 use fr3_vfs::Vfs;
+use web_time::{Duration, Instant};
 use winit::keyboard::KeyCode;
 
 use crate::assets::MemVfs;
 use crate::audio::GameAudio;
-use crate::game::{FrameTimes, Game, Library};
+use crate::game::{FrameTimes, Game, Library, RaceLoad};
 use crate::hud::RESULTS_AFTER;
 use crate::menu::{Menu, MenuAction, available_cars, available_tracks};
 use crate::session::RaceSetup;
@@ -153,8 +154,14 @@ pub enum Screen {
     Loading(RaceSetup, u32),
     /// Waiting for packs from the network (browser).
     Fetching(RaceSetup),
+    /// Loading the race a few steps a frame.
+    Building(Box<RaceLoad>),
     Race,
 }
+
+/// How long a frame may spend loading a race before it draws the loading screen again: steps run until it is spent,
+/// so a step that costs less than a frame's worth shares one.
+const LOAD_BUDGET: Duration = Duration::from_millis(20);
 
 /// What the front end asks the app to do.
 #[derive(Debug, PartialEq)]
@@ -225,7 +232,7 @@ impl Front {
     pub fn screen_name(&self) -> &'static str {
         match self.screen {
             Screen::Menu => "menu",
-            Screen::Loading(..) | Screen::Fetching(_) => "loading",
+            Screen::Loading(..) | Screen::Fetching(_) | Screen::Building(_) => "loading",
             Screen::Race => "race",
         }
     }
@@ -348,10 +355,34 @@ impl Front {
                         return Request::None;
                     }
                 }
-                self.start_race(renderer, setup);
+                self.start_race(setup);
+                Request::None
+            }
+            Screen::Building(load) => {
+                // Load steps until this frame has spent its budget, then draw the loading screen again.
+                let started = Instant::now();
+                let loaded = loop {
+                    match load.step(self.files.vfs(), renderer, &mut self.library) {
+                        Ok(None) if started.elapsed() < LOAD_BUDGET => {}
+                        Ok(None) => return Request::None,
+                        result => break result,
+                    }
+                };
+                match loaded {
+                    Ok(game) => {
+                        self.game = game;
+                        self.screen = Screen::Race;
+                    }
+                    Err(error) => {
+                        log::warn!("race: {error}");
+                        self.menu.message = Some(error.to_uppercase());
+                        self.screen = Screen::Menu;
+                        return Request::None;
+                    }
+                }
                 // The race is on: now fetch what no race waits for.
                 let late = self.files.late_packs();
-                if matches!(self.screen, Screen::Race) && !late.is_empty() && !self.late_requested {
+                if !late.is_empty() && !self.late_requested {
                     self.late_requested = true;
                     return Request::FetchLate(late);
                 }
@@ -367,25 +398,15 @@ impl Front {
         }
     }
 
-    fn start_race(&mut self, renderer: &mut Renderer, setup: RaceSetup) {
-        let vfs = self.files.vfs();
+    /// Starts loading the race: its car's sounds first (in the browser they decode in a worker while the race
+    /// loads here), then the race's steps over the next frames.
+    fn start_race(&mut self, setup: RaceSetup) {
         let car = setup.car.clone();
-        // The car's sounds first: in the browser they decode in a worker while the race loads here.
         if let Ok(config) = fr3_formats::databases::resolve_car_config(&self.library.tables.vehicles, &car) {
             self.audio
-                .load_for_car(vfs, &car, config.car.fields.car_sound_type.as_deref());
+                .load_for_car(self.files.vfs(), &car, config.car.fields.car_sound_type.as_deref());
         }
-        match Game::load(vfs, renderer, &mut self.library, setup) {
-            Ok(game) => {
-                self.game = Some(game);
-                self.screen = Screen::Race;
-            }
-            Err(error) => {
-                log::warn!("race: {error}");
-                self.menu.message = Some(error.to_uppercase());
-                self.screen = Screen::Menu;
-            }
-        }
+        self.screen = Screen::Building(Box::new(RaceLoad::new(setup)));
     }
 
     /// Draws the screen into `target`.
@@ -398,6 +419,7 @@ impl Front {
         let hud = &mut self.library.hud;
         match &self.screen {
             Screen::Loading(setup, _) | Screen::Fetching(setup) => hud.loading(setup, width, height),
+            Screen::Building(load) => hud.loading(&load.setup, width, height),
             _ => hud.menu(&self.menu, self.audio.muted(), width, height),
         }
         let quads: &[OverlayQuad] = &hud.quads;

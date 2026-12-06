@@ -2,7 +2,8 @@
 # Builds the browser version of the Rust build into OUT (default: rust/target/fr3-play-web): the wasm module and its
 # JavaScript glue (wasm-bindgen-cli, the same version as the wasm-bindgen crate in Cargo.lock), this page, and a pack
 # set from the game directory (see `fr3-play packs`): base.pak, which the page loads first, and a pack per track and
-# car, which it fetches when a race needs them. Serve OUT over HTTP and open index.html.
+# car, which it fetches when a race needs them (packs.json lists them for the page). Serve OUT over HTTP and open
+# index.html.
 #
 #   crates/fr3-play/web/build.sh [GAME_DIR] [OUT] [--tracks ENGAF,ICEAF|all] [--cars FORD_GT,RS200|all]
 #

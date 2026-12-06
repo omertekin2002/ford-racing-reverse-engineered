@@ -169,49 +169,98 @@ pub struct Game {
     pub show_help: bool,
 }
 
+/// A race loading one step at a time: the track's collision world and racing line, its model, the session on the
+/// grid, then each car model it has not loaded yet. The front end runs a few steps a frame, so the page keeps drawing
+/// the loading screen and no frame stalls for the whole load.
+pub struct RaceLoad {
+    pub setup: RaceSetup,
+    track_id: String,
+    track: Option<&'static TrackData>,
+    track_model: Option<ModelHandle>,
+    session: Option<RaceSession>,
+    car_models: Vec<ModelHandle>,
+}
+
+impl RaceLoad {
+    pub fn new(setup: RaceSetup) -> RaceLoad {
+        RaceLoad {
+            track_id: setup.track.to_uppercase(),
+            setup,
+            track: None,
+            track_model: None,
+            session: None,
+            car_models: Vec::new(),
+        }
+    }
+
+    /// Runs the next step of the load, or as many as cost nothing (what `library` already holds); the game once
+    /// there is nothing left to load.
+    pub fn step(
+        &mut self,
+        vfs: &dyn Vfs,
+        renderer: &mut Renderer,
+        library: &mut Library,
+    ) -> Result<Option<Game>, String> {
+        if self.track.is_none()
+            && let Some((track, model)) = library.tracks.get(&self.track_id)
+        {
+            self.track = Some(*track);
+            self.track_model = Some(*model);
+        }
+        let Some(track) = self.track else {
+            let track = TrackData::load(vfs, &library.tables, &self.track_id)?;
+            self.track = Some(Box::leak(Box::new(track)));
+            return Ok(None);
+        };
+        let Some(track_model) = self.track_model else {
+            let model = load_model(vfs, renderer, &format!("3DDATA/TRACKS/{}", self.track_id), None, true)?;
+            library.tracks.insert(self.track_id.clone(), (track, model));
+            self.track_model = Some(model);
+            return Ok(None);
+        };
+        let Some(session) = &self.session else {
+            self.session = Some(RaceSession::on_track(&library.tables, track, self.setup.clone())?);
+            return Ok(None);
+        };
+        while let Some(racer) = session.racers.get(self.car_models.len()) {
+            let key = (racer.shape_folder.to_lowercase(), racer.livery.clone());
+            if let Some(model) = library.models.get(&key) {
+                self.car_models.push(*model);
+                continue;
+            }
+            let model = load_model(vfs, renderer, &racer.shape_folder, racer.livery.as_deref(), false)?;
+            library.models.insert(key, model);
+            self.car_models.push(model);
+            return Ok(None);
+        }
+        let session = self.session.take().ok_or("race already loaded")?;
+        Ok(Some(Game {
+            camera: CameraController::new(&library.tables.cameras),
+            session,
+            view: None,
+            track_model,
+            car_models: std::mem::take(&mut self.car_models),
+            fog: track.config.as_deref().and_then(Fog::parse_config).unwrap_or_default(),
+            keys: Keys::default(),
+            show_help: true,
+        }))
+    }
+}
+
 impl Game {
-    /// Loads a race into `library`: the track and cars it has not loaded yet, then the session on the grid.
+    /// Loads a race into `library` at once: the track and cars it has not loaded yet, then the session on the grid.
     pub fn load(
         vfs: &dyn Vfs,
         renderer: &mut Renderer,
         library: &mut Library,
         setup: RaceSetup,
     ) -> Result<Game, String> {
-        let track_id = setup.track.to_uppercase();
-        let (track, track_model) = match library.tracks.get(&track_id) {
-            Some(loaded) => *loaded,
-            None => {
-                let track: &'static TrackData = Box::leak(Box::new(TrackData::load(vfs, &library.tables, &track_id)?));
-                let model = load_model(vfs, renderer, &format!("3DDATA/TRACKS/{track_id}"), None, true)?;
-                library.tracks.insert(track_id.clone(), (track, model));
-                (track, model)
+        let mut load = RaceLoad::new(setup);
+        loop {
+            if let Some(game) = load.step(vfs, renderer, library)? {
+                return Ok(game);
             }
-        };
-        let fog = track.config.as_deref().and_then(Fog::parse_config).unwrap_or_default();
-        let session = RaceSession::on_track(&library.tables, track, setup)?;
-        let mut car_models = Vec::new();
-        for racer in &session.racers {
-            let key = (racer.shape_folder.to_lowercase(), racer.livery.clone());
-            let model = match library.models.get(&key) {
-                Some(model) => *model,
-                None => {
-                    let model = load_model(vfs, renderer, &racer.shape_folder, racer.livery.as_deref(), false)?;
-                    library.models.insert(key, model);
-                    model
-                }
-            };
-            car_models.push(model);
         }
-        Ok(Game {
-            camera: CameraController::new(&library.tables.cameras),
-            session,
-            view: None,
-            track_model,
-            car_models,
-            fog,
-            keys: Keys::default(),
-            show_help: true,
-        })
     }
 
     pub fn key(&mut self, key: KeyCode, down: bool) {

@@ -180,8 +180,14 @@ mod web {
         super::report::STATS.with(|s| s.borrow().clone())
     }
 
+    /// Fetches `url`'s bytes, taking the download the page started early if it started one: `index.html` puts a
+    /// promise of the `ArrayBuffer` for each file it prefetches in `window.fr3Prefetched` (a `Map` by URL). A
+    /// prefetch that failed is fetched again.
     pub async fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
         let window = web_sys::window().ok_or("no window")?;
+        if let Some(buffer) = take_prefetched(&window, url).await {
+            return Ok(js_sys::Uint8Array::new(&buffer).to_vec());
+        }
         let response = wasm_bindgen_futures::JsFuture::from(window.fetch_with_str(url))
             .await
             .map_err(|e| format!("fetch {url}: {e:?}"))?;
@@ -193,6 +199,18 @@ mod web {
             .await
             .map_err(|e| format!("{e:?}"))?;
         Ok(js_sys::Uint8Array::new(&buffer).to_vec())
+    }
+
+    async fn take_prefetched(window: &web_sys::Window, url: &str) -> Option<JsValue> {
+        let map: js_sys::Map = js_sys::Reflect::get(window, &"fr3Prefetched".into())
+            .ok()?
+            .dyn_into()
+            .ok()?;
+        let key = JsValue::from_str(url);
+        let promise: js_sys::Promise = map.get(&key).dyn_into().ok()?;
+        map.delete(&key);
+        let buffer = wasm_bindgen_futures::JsFuture::from(promise).await.ok()?;
+        buffer.is_instance_of::<js_sys::ArrayBuffer>().then_some(buffer)
     }
 
     #[wasm_bindgen(start)]

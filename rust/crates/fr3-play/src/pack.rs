@@ -3,10 +3,11 @@
 //! - `fr3-play pack` writes `race.pak`: every file one race reads (its track, its six cars, the databases, the fonts
 //!   and the player car's sounds).
 //! - `fr3-play packs` writes a pack set the menus race from: `base.pak` with the databases, fonts, shared sounds, the
-//!   AI lineup's cars and a `PACKS.TXT` manifest, then `track-<ID>.pak` per track and `car-<ID>.pak` per car (its
-//!   model unless the base has it, and its engine sounds), which the browser fetches only when a race needs them,
-//!   and `effects.pak` with the impact and boost sounds (misc.spc), which it fetches once the first race has
-//!   started: they are not heard before an impact or a boost.
+//!   AI lineup's cars, a `PACKS.TXT` manifest and every car's measured AI limits (`AILIMITS.TXT`), then
+//!   `track-<ID>.pak` per track and `car-<ID>.pak` per car (its model unless the base has it, and its engine sounds),
+//!   which the browser fetches only when a race needs them, and `effects.pak` with the impact and boost sounds (misc.spc), which it fetches once the first race has
+//!   started: they are not heard before an impact or a boost. Beside them goes `packs.json`, the page's list of the
+//!   packs, so that it can start fetching a race's packs before the game has started.
 
 use std::path::Path;
 
@@ -20,7 +21,7 @@ use crate::assets::{MemVfs, RecordingVfs};
 use crate::audio::GameAudio;
 use crate::front::{MANIFEST, Manifest};
 use crate::menu::{available_cars, available_tracks};
-use crate::session::{RaceSession, RaceSetup, Tables, TrackData};
+use crate::session::{AI_LIMITS, RaceSession, RaceSetup, Tables, TrackData};
 
 const MODEL_FILES: [&str; 5] = [
     "3dobjs.xbx",
@@ -87,6 +88,8 @@ pub fn record_race(recording: &RecordingVfs<'_>, setup: &RaceSetup) -> Result<Me
     read_car_audio(recording, &tables, &setup.car)?;
     let mut files = std::mem::take(&mut *recording.read.borrow_mut());
     trim_sound_banks(&mut files, recording);
+    // The race measured its cars' AI limits; the pack carries them so that loading it does not.
+    files.insert(AI_LIMITS, tables.ai_limits.write().into_bytes());
     Ok(files)
 }
 
@@ -103,6 +106,29 @@ pub fn write_pack(files: &MemVfs, plain: bool, level: i32) -> Result<Vec<u8>, St
 pub const LATE_PACK: &str = "effects.pak";
 /// What the late pack holds: the impact and boost samples.
 pub const LATE_FILES: [&str; 1] = [MISC_SPC_PATH];
+
+/// The page's list of a pack set's packs (see `web/index.html`): the base pack, the default race's track and car,
+/// and each track's and car's pack, so that a page opened straight into a race starts fetching that race's packs
+/// before the game's module has arrived, instead of after it has started and read the base pack's manifest.
+pub const PREFETCH_LIST: &str = "packs.json";
+
+fn prefetch_list(manifest: &Manifest) -> String {
+    let setup = RaceSetup::default();
+    let list = |entries: &[(String, Option<String>)]| {
+        entries
+            .iter()
+            .filter_map(|(id, file)| Some(format!("{id:?}:{:?}", file.as_ref()?)))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    format!(
+        "{{\"base\":\"base.pak\",\"track\":{:?},\"car\":{:?},\"tracks\":{{{}}},\"cars\":{{{}}}}}\n",
+        setup.track,
+        setup.car,
+        list(&manifest.tracks),
+        list(&manifest.cars)
+    )
+}
 
 /// The files `recorded` read that `base` does not hold.
 fn without(recorded: MemVfs, base: &MemVfs) -> MemVfs {
@@ -178,6 +204,12 @@ pub fn write_pack_set(
     }
     let mut base = std::mem::take(&mut *recording.read.borrow_mut());
     trim_sound_banks(&mut base, vfs);
+    // Every car's AI limits, measured once here instead of at every race load in the browser.
+    for id in SWEEP_LINEUP.iter().copied().chain(cars.iter().map(String::as_str)) {
+        let config = resolve_car_config(&tables.vehicles, id).map_err(|e| e.to_string())?;
+        tables.ai_limits.get(&config)?;
+    }
+    base.insert(AI_LIMITS, tables.ai_limits.write().into_bytes());
 
     let mut manifest = Manifest::default();
     let mut lines = Vec::new();
@@ -236,6 +268,7 @@ pub fn write_pack_set(
         manifest.late.push(("EFFECTS".to_owned(), Some(LATE_PACK.to_owned())));
     }
     base.insert(MANIFEST, manifest.write().into_bytes());
+    std::fs::write(out.join(PREFETCH_LIST), prefetch_list(&manifest)).map_err(|e| e.to_string())?;
     let pack = write_pack(&base, false, level)?;
     std::fs::write(out.join("base.pak"), &pack).map_err(|e| e.to_string())?;
     total += pack.len();

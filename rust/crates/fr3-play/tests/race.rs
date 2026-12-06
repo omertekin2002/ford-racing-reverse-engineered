@@ -87,3 +87,37 @@ fn an_autopilot_race_runs_to_the_finish() {
     eprintln!("ENGAF, one lap on autopilot: P{} in {time:.3} s", player.place);
     assert!(time > 60.0 && time < 180.0);
 }
+
+/// A pack set carries every car's AI limits measured (`AILIMITS.TXT`), so the browser does not measure six cars at
+/// every race load: what it reads back must be the measured limits bit for bit.
+#[test]
+fn the_ai_limits_table_reads_back_the_measured_limits_bit_for_bit() {
+    use fr3_formats::databases::resolve_car_config;
+    use fr3_physics::ai::{limits_road, measure_ai_car_limits};
+    use fr3_play::session::AiLimits;
+
+    let game = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../game");
+    if !game.is_dir() {
+        assert!(std::env::var_os("CI").is_none(), "the race test needs game/ in CI");
+        return;
+    }
+    let vfs = DirVfs::open(game).unwrap();
+    let tables = Tables::load(&vfs).unwrap();
+    assert!(tables.ai_limits.is_empty(), "a game directory has no table");
+    let cars = fr3_play::menu::available_cars(&vfs, &tables);
+    for id in &cars {
+        let config = resolve_car_config(&tables.vehicles, id).unwrap();
+        tables.ai_limits.get(&config).unwrap();
+    }
+    let table = AiLimits::parse(&tables.ai_limits.write());
+    assert_eq!(table.len(), cars.len());
+    let road = limits_road();
+    let bits = |l: Option<fr3_physics::ai::AiCarLimits>| l.map(|l| (l.braking.to_bits(), l.cornering.to_bits()));
+    for id in &cars {
+        let config = resolve_car_config(&tables.vehicles, id).unwrap();
+        let measured = measure_ai_car_limits(&config, &road).unwrap();
+        assert_eq!(bits(table.get(&config).unwrap()), bits(measured), "{id}");
+    }
+    // Every car the table holds was read, not measured again: a second write is the same text.
+    assert_eq!(table.write(), tables.ai_limits.write());
+}

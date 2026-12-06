@@ -5,15 +5,19 @@
 //! The race steps at a fixed 60 Hz (the sweep's and the oracles' step), however fast frames come, so a race plays
 //! the same at any frame rate.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use fr3_formats::databases::{
-    CameraDefinition, Database, GameSettings, RacingLine, SurfaceRecord, TrackGroupValues, TrackRecord,
-    VehicleDatabases, decode_database_text, load_vehicle_databases, parse_camera_database, parse_game_data,
-    parse_racing_line, parse_surface_database, parse_track_database, parse_track_group_values, resolve_car_config,
+    CameraDefinition, Database, GameSettings, RacingLine, ResolvedCarConfig, SurfaceRecord, TrackGroupValues,
+    TrackRecord, VehicleDatabases, decode_database_text, load_vehicle_databases, parse_camera_database,
+    parse_game_data, parse_racing_line, parse_surface_database, parse_track_database, parse_track_group_values,
+    resolve_car_config,
 };
 use fr3_formats::scene::{parse_3dobjdb, parse_bininfo};
 use fr3_formats::xbx::{XbxVertexOptions, parse_xbx};
 use fr3_physics::VehicleOptions;
-use fr3_physics::ai::{AiDifficulty, AiDriver, AiDriverOptions, limits_road, measure_ai_car_limits};
+use fr3_physics::ai::{AiCarLimits, AiDifficulty, AiDriver, AiDriverOptions, limits_road, measure_ai_car_limits};
 use fr3_physics::race::{
     CarControl, ELIMINATION_LAPS, OVERTAKE_LAPS, OvertakeRules, RaceEntrant, RaceManager, RaceMode, RaceObservation,
     RaceOptions, RacePhase, RaceStanding, ai_power_multiplier, js_round, overtake_car_group,
@@ -74,6 +78,72 @@ pub struct Tables {
     pub cameras: Vec<CameraDefinition>,
     /// OVERTAKE's tuning tables (`DATA/ASCII/TUNING/OT_*.DAT`); a missing file is an empty table, as in TypeScript.
     pub overtake: OvertakeTables,
+    /// The cars' AI limits: a pack set's [`AI_LIMITS`] table, and the cars measured since.
+    pub ai_limits: AiLimits,
+}
+
+/// The file in a pack set's base pack with its cars' AI limits, measured when the packs were written (see
+/// [`AiLimits`]).
+pub const AI_LIMITS: &str = "AILIMITS.TXT";
+
+/// Each car's AI braking and cornering limits by car id (`measureAiCarLimits`). Measuring drives the car on a test
+/// road, 30 to 60 ms a car natively, for each of a race's six cars, so a pack set carries them measured (the same
+/// function on the same data, bit for bit the same in WebAssembly), and a car not in the table is measured once and
+/// kept for the races after.
+#[derive(Default)]
+pub struct AiLimits(RefCell<HashMap<String, Option<AiCarLimits>>>);
+
+impl AiLimits {
+    /// Reads [`AiLimits::write`]'s lines: `<CAR_ID> <braking> <cornering>` as the f64s' bits in hex, or
+    /// `<CAR_ID> -` for a car with no limits. Lines it cannot read are skipped (those cars are measured).
+    pub fn parse(text: &str) -> AiLimits {
+        let bits = |word: &str| u64::from_str_radix(word, 16).ok().map(f64::from_bits);
+        let mut map = HashMap::new();
+        for line in text.lines() {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            let limits = match words[..] {
+                [_, "-"] => None,
+                [_, braking, cornering] => match (bits(braking), bits(cornering)) {
+                    (Some(braking), Some(cornering)) => Some(AiCarLimits { braking, cornering }),
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            map.insert(words[0].to_uppercase(), limits);
+        }
+        AiLimits(RefCell::new(map))
+    }
+
+    pub fn write(&self) -> String {
+        let map = self.0.borrow();
+        let mut ids: Vec<&String> = map.keys().collect();
+        ids.sort();
+        ids.iter()
+            .map(|id| match map[*id] {
+                Some(l) => format!("{id} {:016x} {:016x}\n", l.braking.to_bits(), l.cornering.to_bits()),
+                None => format!("{id} -\n"),
+            })
+            .collect()
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.borrow().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.borrow().is_empty()
+    }
+
+    /// The car's limits, measured if they are not known yet.
+    pub fn get(&self, config: &ResolvedCarConfig<'_>) -> Result<Option<AiCarLimits>, String> {
+        let id = config.car.id.to_uppercase();
+        if let Some(limits) = self.0.borrow().get(&id) {
+            return Ok(*limits);
+        }
+        let limits = measure_ai_car_limits(config, &limits_road()).map_err(|e| format!("{}: {e:?}", config.car.id))?;
+        self.0.borrow_mut().insert(id, limits);
+        Ok(limits)
+    }
 }
 
 /// `OvertakeTables`: OVERTAKE's time limit, target, spacings and AI blocking per track and car group.
@@ -159,6 +229,10 @@ impl Tables {
             cameras: parse_camera_database(&parse("DATA/ASCII/CAMERAS/CAMERAS.DAT")?)
                 .map_err(|e| format!("CAMERAS.DAT: {e}"))?,
             overtake: OvertakeTables::load(vfs)?,
+            ai_limits: match vfs.read(AI_LIMITS) {
+                Ok(bytes) => AiLimits::parse(&String::from_utf8_lossy(&bytes)),
+                Err(_) => AiLimits::default(),
+            },
         })
     }
 }
@@ -352,7 +426,6 @@ impl RaceSession {
             fields.ai_overtake_power_modifier.unwrap_or(f64::NAN),
         );
         let line_heights = spatial.line_heights();
-        let road = limits_road();
         let mut racers = Vec::with_capacity(lineup.len());
         for (index, config) in lineup.iter().enumerate() {
             let slot = &race.grid()[index];
@@ -373,7 +446,7 @@ impl RaceSession {
             if setup.mode == RaceMode::Raceline {
                 physics.state.boost_charges = 0.0;
             }
-            let limits = measure_ai_car_limits(config, &road).map_err(|e| format!("{}: {e:?}", config.car.id))?;
+            let limits = tables.ai_limits.get(config)?;
             let ai = AiDriver::new(
                 &track.line,
                 AiDriverOptions {
@@ -654,4 +727,27 @@ impl RaceSession {
 /// A record id as the menus and HUD show it: `FORD_GT` reads `FORD GT`.
 pub fn display_name(id: &str) -> String {
     id.replace('_', " ").to_uppercase()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ai_limits_tables_round_trip_and_skip_what_they_cannot_read() {
+        let text = "FORD_GT 4024000000000000 bff0000000000000\nmodel_t -\nBROKEN zz 1\nSHORT\n";
+        let table = AiLimits::parse(text);
+        assert_eq!(table.len(), 2);
+        let map = table.0.borrow();
+        assert_eq!(
+            map["FORD_GT"],
+            Some(AiCarLimits {
+                braking: 10.0,
+                cornering: -1.0
+            })
+        );
+        assert_eq!(map["MODEL_T"], None);
+        drop(map);
+        assert_eq!(table.write(), "FORD_GT 4024000000000000 bff0000000000000\nMODEL_T -\n");
+    }
 }

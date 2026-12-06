@@ -190,28 +190,34 @@ impl App {
         let _ = event_loop;
     }
 
-    /// Fetches `names` in order, then sends the packs (or the first error) back as `event` (browser).
+    /// Fetches `names` all at once, then sends the packs in order (or the first error) back as `event` (browser).
     fn fetch(&self, names: Vec<String>, event: fn(FetchedPacks) -> UserEvent) {
         #[cfg(target_arch = "wasm32")]
         {
-            let proxy = self.proxy.clone();
-            wasm_bindgen_futures::spawn_local(async move {
-                let mut packs = Ok(Vec::new());
-                for name in names {
-                    match crate::fetch_bytes(&name).await {
-                        Ok(bytes) => {
-                            if let Ok(list) = &mut packs {
-                                list.push((name, bytes));
-                            }
-                        }
-                        Err(error) => {
-                            packs = Err(error);
-                            break;
-                        }
+            use std::cell::RefCell;
+            use std::rc::Rc;
+            type Slots = Vec<Option<Result<Vec<u8>, String>>>;
+            if names.is_empty() {
+                let _ = self.proxy.send_event(event(Ok(Vec::new())));
+                return;
+            }
+            let slots: Rc<RefCell<Slots>> = Rc::new(RefCell::new(names.iter().map(|_| None).collect()));
+            for (index, name) in names.iter().enumerate() {
+                let (proxy, slots, names, name) = (self.proxy.clone(), slots.clone(), names.clone(), name.clone());
+                wasm_bindgen_futures::spawn_local(async move {
+                    let bytes = crate::fetch_bytes(&name).await;
+                    let mut slots = slots.borrow_mut();
+                    slots[index] = Some(bytes);
+                    if slots.iter().all(Option::is_some) {
+                        let packs = names
+                            .into_iter()
+                            .zip(slots.drain(..).flatten())
+                            .map(|(name, bytes)| bytes.map(|bytes| (name, bytes)))
+                            .collect();
+                        let _ = proxy.send_event(event(packs));
                     }
-                }
-                let _ = proxy.send_event(event(packs));
-            });
+                });
+            }
         }
         #[cfg(not(target_arch = "wasm32"))]
         {

@@ -544,13 +544,24 @@ The browser page asks for WebGPU and falls back to WebGL2, fetches `base.pak` an
 packs of its track and the player's car that it has not fetched yet (`Files::missing_packs`; natively the same packs
 are read from beside `base.pak`), then, once the race is on, the late packs (`Files::late_packs`: `effects.pak`), and
 exposes the latest frame's statistics (the screen, and in a race the mode,
-phase, place, cars still racing, OVERTAKE's count and more) as `fr3_stats()`. The page preloads the wasm, its glue
-and `base.pak` together, so the pack does not wait for the wasm to start. The first race (ENGAF in the Ford GT) reads
-3.89 MB of packs before its first frame (base 1.62, ENGAF 1.81, Ford GT 0.46), and `effects.pak`'s 0.30 MB after. Over
-a link throttled to 5 MB/s in headless Chromium (`web/load-profile.mjs`, five runs each), moving those sounds out and
-their resampling into the worker brought the first race frame from 2.66 s to 2.56 s after navigation (median), the
-race's own load from 505 ms to 463 ms of blocked main thread, and the main thread's long tasks before the race from
-960 ms to 797 ms in all. The sound banks are PCM, which compresses little, so packs
+phase, place, cars still racing, OVERTAKE's count and more) as `fr3_stats()`. The page's first script fetches the wasm
+and `base.pak` at once and, for a page opened straight into a race, that race's track and car packs (named in
+`packs.json`, which `packs` writes beside them) the moment the wasm's last byte is in, so they download while the wasm
+compiles and starts instead of after the game has started and read the manifest, and without slowing the wasm's own
+download; the game takes them from `window.fr3Prefetched` when it asks for them, and fetches a race's packs side by
+side. The race then loads a step at a time (`game::RaceLoad`: the track's collision world, its model, the session,
+each car model), as many steps a frame as fit in 20 ms, with the loading screen drawn in between. Measuring the AI
+limits of a race's six cars (`measureAiCarLimits`, a drive on a test road per car) was most of the load, about 210 ms
+natively: `packs` now measures every car once and stores the results in `base.pak`'s `AILIMITS.TXT` as the f64s' bits
+(`session::AiLimits`; a car missing from it is measured and kept), and `tests/race.rs` reads them back bit for bit.
+The first race (ENGAF in the Ford GT) reads 3.89 MB of packs before its first frame (base 1.62, ENGAF 1.81, Ford GT
+0.46), and `effects.pak`'s 0.30 MB after. Over a link throttled to 5 MB/s in headless Chromium
+(`web/load-profile.mjs`, seven runs each), the prefetch, the stored limits and the stepped load brought the first race
+frame from 2.81 s to 2.01 s after navigation (median; 1.27 s to 0.92 s unthrottled) and the race load's longest
+blocked stretch of main thread from 569 ms to 128 ms; a race started from the menu loads in 0.33 to 0.46 s instead of
+0.72 to 0.76 s, and natively in 0.13 s instead of 0.34 s, with byte-identical sound and screenshots. Before that,
+moving the impact and boost sounds out of `base.pak` and their resampling into the worker took the first race frame
+from 2.66 s to 2.56 s on another machine. The sound banks are PCM, which compresses little, so packs
 keep only the SPC entries the audio plays (`fr3_audio::bank::used_spc_entries`: TYRES.SPC is 1.15 MB and the game
 plays one 49 kB loop of it) and store their 16-bit PCM delta coded with the bytes split into planes, which Zstandard
 compresses about 15% better and the reader restores exactly (`FR3PAKS` packs). That took the first race down from

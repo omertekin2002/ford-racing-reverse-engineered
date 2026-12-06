@@ -187,7 +187,7 @@ pub fn run(files: Files, setup: RaceSetup, options: &CaptureOptions, out: &Path)
     }
     let load_started = Instant::now();
     while !matches!(front.screen, Screen::Race) {
-        if !matches!(front.screen, Screen::Loading(..)) {
+        if !matches!(front.screen, Screen::Loading(..) | Screen::Building(_)) {
             return Err(format!(
                 "no race started: {}",
                 front
