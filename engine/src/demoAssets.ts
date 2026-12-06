@@ -281,7 +281,7 @@ export class DemoAssets {
     this.interfaceAssets.scripts.get(normalizeGamePath(path));
 
   loadPcg(path: string): Promise<PcgCollection> {
-    return cached(this.collections, path, async key => parsePcg(await this.vfs.readUnpacked(key)));
+    return cached(this.collections, path, async key => parsePcg(await this.readUnpackedOnce(key)));
   }
 
   async getPcgEntry(textureEnumPath: string) {
@@ -417,7 +417,7 @@ export class DemoAssets {
    */
   private loadHudMapTextures(): Promise<ReadonlyMap<string, PcgEntry>> {
     return cached(this.hudMapTextures, "3DDATA/MISC/textures.DXT", async path => {
-      const misc = parseTexturesDxt(await this.vfs.readUnpacked(path));
+      const misc = parseTexturesDxt(await this.readUnpackedOnce(path));
       const entries = new Map<string, PcgEntry>();
       for (const name of HUD_MAP_TEXTURES) {
         const record = misc.textures.find(texture => texture.name === name && texture.kind === "texture");
@@ -561,7 +561,7 @@ export class DemoAssets {
 
   load3dBundle(dir: string): Promise<DemoModelBundle> {
     return cached(this.models, dir.replace(/[\\/]+$/, ""), async key => {
-      const read = (file: string) => this.vfs.readUnpacked(`${key}/${file}`);
+      const read = (file: string) => this.readUnpackedOnce(`${key}/${file}`);
       const [objects, vertices, textures, info, scene] = await Promise.all([
         read("3dobjs.xbx"), read("3dobjsp.xbx"), read("textures.dxt"), read("bininfo.bin"), read("3dobjdb.bin"),
       ]);
@@ -576,6 +576,24 @@ export class DemoAssets {
   }
 
   loadSpc(path: string): Promise<SpcBank> {
-    return cached(this.banks, path, async key => parseSpc(await this.vfs.readUnpacked(key)));
+    return cached(this.banks, path, async key => parseSpc(await this.readUnpackedOnce(key)));
+  }
+
+  /**
+   * Drop a parsed 3D bundle (the track's, once its model is compiled and its collision grid built), so its meshes
+   * and texture data can be collected. A later {@link load3dBundle} reads it again.
+   */
+  release3dBundle(dir: string): void {
+    this.models.delete(normalizeGamePath(dir.replace(/[\\/]+$/, "")));
+  }
+
+  /**
+   * Inflate a file for a parser whose result is cached here, and let the file system drop its compressed copy
+   * (`HttpVfs` keeps every file it fetched): the parsed result is what stays. A later read fetches it again.
+   */
+  private async readUnpackedOnce(path: string): Promise<Uint8Array> {
+    const bytes = await this.vfs.readUnpacked(path);
+    this.vfs.forget?.(path);
+    return bytes;
   }
 }

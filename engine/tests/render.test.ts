@@ -1188,11 +1188,42 @@ test("merged static batches outside the view frustum are culled", () => {
   assert.deepEqual(merged.map(draw => draw.first - geometry.indices.length).sort((a, b) => a - b), [0, 15]);
 });
 
+test("uploadModel writes the per-node and merged vertices back to back and keeps no CPU copy", () => {
+  const { calls, context } = recordingGl();
+  const scene = new SceneRenderer(context);
+  const archive: TextureArchive = { palettes256: [], palettes16: [], supplementaryPalettes256: [], textures: [] };
+  const geometry = syntheticTrack();
+  const merged = geometry.static!;
+  const track = scene.uploadModel(geometry, archive);
+  // One buffer sized for both, then each part at its offset: the same bytes as the joined copy, without making it.
+  const sized = calls.filter(call => call.name === "bufferData");
+  assert.deepEqual(sized.slice(0, 2).map(call => call.args[1]),
+    [geometry.vertices.byteLength + merged.vertices.byteLength, geometry.indices.byteLength + merged.indices.byteLength]);
+  const parts = calls.filter(call => call.name === "bufferSubData").map(call => [call.args[1], Array.from(call.args[2] as ArrayLike<number>)]);
+  assert.deepEqual(parts, [
+    [0, [...geometry.vertices]], [geometry.vertices.byteLength, [...merged.vertices]],
+    [0, [...geometry.indices]], [geometry.indices.byteLength, [...merged.indices]],
+  ]);
+  assert.equal(context.stats.bufferUploadBytes,
+    geometry.vertices.byteLength + merged.vertices.byteLength + geometry.indices.byteLength + merged.indices.byteLength);
+  // The model keeps the drawing layout only; the caller's geometry is untouched.
+  assert.equal(track.geometry.vertices.length, 0);
+  assert.equal(track.geometry.indices.length, 0);
+  assert.equal(track.geometry.static!.vertices.length, 0);
+  assert.equal(track.geometry.static!.batches, merged.batches);
+  assert.equal(track.geometry.batches, geometry.batches);
+  assert.ok(geometry.vertices.length > 0);
+});
+
 // Recorded at the commit before the scene renderer reused its draw list and matrices (#138), per V8 version.
 // Regenerated when the per-frame uniforms moved to uniform*fv from typed arrays and the viewport/scissor save stopped
 // calling getParameter: with uniformNf(…) written as uniformNfv(Float32Array.of(…)) and getParameter dropped, the call
 // stream is identical to the one these replaced (99b0dad73383f682, 2a2c0f43677bde4d, f6291017b92d9279, 22477e59b4f619c5).
-const SCENE_CALLS_GOLDEN_RUN = ["3063ea597327671b", "436e2c446158c926", "fd5b05fc6365521b", "dc58d04195e5479c"];
+// Regenerated when uploadModel started writing a track's per-node and merged vertices with bufferData(size) and two
+// bufferSubData calls instead of one joined copy: the two extra recorded calls shift the ids recordingGl gives every
+// later GL object. Uploading the joined copy again reproduces the previous digests exactly (3063ea597327671b,
+// 436e2c446158c926, fd5b05fc6365521b, dc58d04195e5479c), so the draws themselves are unchanged.
+const SCENE_CALLS_GOLDEN_RUN = ["7e26230313030048", "db8e48c829221eaa", "7f8931ea5a1e7f5b", "76201341a974f80d"];
 const SCENE_CALLS_GOLDEN = goldenFor({ "12.4": SCENE_CALLS_GOLDEN_RUN, "13.6": SCENE_CALLS_GOLDEN_RUN });
 
 test("golden: ENGAF with two FORDGTs issues the same GL calls, uniforms and draws frame after frame",

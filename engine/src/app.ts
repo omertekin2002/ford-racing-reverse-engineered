@@ -2955,6 +2955,9 @@ export class FordRacing3App {
         );
         this.trackSpatialCache.set(trackKey, spatial);
       }
+      // The compiled model (on the GPU) and the collision grid are cached per track: the parsed meshes and textures
+      // are not needed again.
+      this.assets.release3dBundle(trackDirectory(trackId));
       advance(TRACK_LOAD_WEIGHT);
 
       const { cfgs: lineupCfgs, playerCfg } = lineup ?? this.raceLineup(setup, true)!;

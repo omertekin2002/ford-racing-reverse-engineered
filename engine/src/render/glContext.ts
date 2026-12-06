@@ -117,6 +117,23 @@ export class GlContext {
     this.stats.bufferUploadBytes += data.byteLength;
   }
 
+  /**
+   * Upload `first` followed by `second` into the bound buffer without building a joined copy, counted as one buffer
+   * upload of their combined byte length.
+   */
+  bufferParts(target: GLenum, first: Float32Array | Uint32Array, second: Float32Array | Uint32Array | undefined, usage: GLenum): void {
+    if (!second?.length) {
+      this.bufferData(target, first, usage);
+      return;
+    }
+    const gl = this.gl;
+    gl.bufferData(target, first.byteLength + second.byteLength, usage);
+    gl.bufferSubData(target, 0, first);
+    gl.bufferSubData(target, first.byteLength, second);
+    this.stats.bufferUploads++;
+    this.stats.bufferUploadBytes += first.byteLength + second.byteLength;
+  }
+
   private countDraw(mode: GLenum, count: number): void {
     const gl = this.gl;
     const stats = this.stats;

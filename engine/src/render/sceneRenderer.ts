@@ -166,6 +166,35 @@ function textureSelectors(archive: TextureArchive, livery: number): (index: numb
   };
 }
 
+/** An append-only typed array that doubles its capacity; {@link finish} returns an exact-length copy. */
+class GrowableArray<T extends Float32Array | Uint32Array> {
+  data: T;
+  length = 0;
+  constructor(private readonly make: (length: number) => T, capacity = 1024) {
+    this.data = make(capacity);
+  }
+  /** Make room for `count` more values and return the offset to write them at (advancing the length). */
+  claim(count: number): number {
+    const at = this.length;
+    const needed = at + count;
+    if (needed > this.data.length) {
+      const grown = this.make(Math.max(needed, this.data.length * 2));
+      grown.set(this.data.subarray(0, at));
+      this.data = grown;
+    }
+    this.length = needed;
+    return at;
+  }
+  push(value: number): void {
+    this.data[this.claim(1)] = value;
+  }
+  finish(): T {
+    return this.data.slice(0, this.length) as T;
+  }
+}
+const floats = (capacity?: number) => new GrowableArray(length => new Float32Array(length), capacity);
+const uints = (capacity?: number) => new GrowableArray(length => new Uint32Array(length), capacity);
+
 /** Compile parsed meshes without DOM or WebGL dependencies. Select a root by name to place individual props. */
 export function compileModelGeometry(
   model: XbxModel, archive: TextureArchive, names: BinInfo, scene: SceneDatabase, options: CompileOptions = {},
@@ -178,9 +207,10 @@ export function compileModelGeometry(
   const nodes: ModelNode[] = [];
   const subObjects = new Map<string, ModelNode[]>();
   const batches: GeometryBatch[] = [];
-  const vertices: number[] = [];
-  let darkUvs: number[] | undefined;
-  const indices: number[] = [];
+  // Typed builders: number[] pushes boxed every value and grew a JS array per model (≈280 MB of garbage per track).
+  const vertices = floats(1 << 16);
+  let darkUvs: GrowableArray<Float32Array> | undefined;
+  const indices = uints(1 << 15);
   const bounds = emptyBounds();
 
   function addNode(
@@ -243,20 +273,45 @@ export function compileModelGeometry(
         const base = vertices.length / STRIDE;
         const detail = part.f & 0x80 ? part.uv2 : part.uv1;
         const dark = material.darkTextureIndex === undefined ? undefined : part.uv1;
-        if (dark && !darkUvs) darkUvs = new Array<number>(base * 2).fill(0);
-        for (let v = 0; v < part.vertexCount; v++) {
+        if (dark && !darkUvs) {
+          // Zero UVs for every vertex before the first one that has them.
+          darkUvs = floats(Math.max(1024, base * 4));
+          darkUvs.claim(base * 2);
+        }
+        let at = vertices.claim(part.vertexCount * STRIDE);
+        let darkAt = darkUvs ? darkUvs.claim(part.vertexCount * 2) : 0;
+        const data = vertices.data;
+        const uv0 = part.uv0;
+        for (let v = 0; v < part.vertexCount; v++, at += STRIDE) {
           const p = v * 3, c = v * 4, uv = v * 2;
           point[0] = part.positions[p]!;
           point[1] = part.positions[p + 1]!;
           point[2] = part.positions[p + 2]!;
           expandBounds(localBounds, point);
           if (!shadow) expandBounds(bounds, transformPoint(worldTransform, point, world));
-          vertices.push(...point, part.normals[p]!, part.normals[p + 1]!, part.normals[p + 2]!,
-            part.colors[c]! / 255, part.colors[c + 1]! / 255, part.colors[c + 2]! / 255, part.colors[c + 3]! / 255,
-            part.uv0?.[uv] ?? 0, part.uv0?.[uv + 1] ?? 0, detail?.[uv] ?? 0, detail?.[uv + 1] ?? 0);
-          darkUvs?.push(dark?.[uv] ?? 0, dark?.[uv + 1] ?? 0);
+          data[at] = point[0];
+          data[at + 1] = point[1];
+          data[at + 2] = point[2];
+          data[at + 3] = part.normals[p]!;
+          data[at + 4] = part.normals[p + 1]!;
+          data[at + 5] = part.normals[p + 2]!;
+          data[at + 6] = part.colors[c]! / 255;
+          data[at + 7] = part.colors[c + 1]! / 255;
+          data[at + 8] = part.colors[c + 2]! / 255;
+          data[at + 9] = part.colors[c + 3]! / 255;
+          data[at + 10] = uv0?.[uv] ?? 0;
+          data[at + 11] = uv0?.[uv + 1] ?? 0;
+          data[at + 12] = detail?.[uv] ?? 0;
+          data[at + 13] = detail?.[uv + 1] ?? 0;
+          if (darkUvs) {
+            darkUvs.data[darkAt++] = dark?.[uv] ?? 0;
+            darkUvs.data[darkAt++] = dark?.[uv + 1] ?? 0;
+          }
         }
-        for (const index of part.indices) indices.push(base + index);
+        const partIndices = part.indices;
+        let indexAt = indices.claim(partIndices.length);
+        const indexData = indices.data;
+        for (let i = 0; i < partIndices.length; i++) indexData[indexAt++] = base + partIndices[i]!;
       }
       const { min, max } = localBounds;
       batches.push({
@@ -325,8 +380,8 @@ export function compileModelGeometry(
   }
   const modelBounds = Number.isFinite(bounds.min[0]) ? bounds : { min: [0, 0, 0] as Vec3, max: [0, 0, 0] as Vec3 };
   const geometry: CompiledGeometry = {
-    vertices: Float32Array.from(vertices), indices: Uint32Array.from(indices), batches, nodes, subObjects, bounds: modelBounds,
-    ...(darkUvs && { darkUvs: Float32Array.from(darkUvs) }),
+    vertices: vertices.finish(), indices: indices.finish(), batches, nodes, subObjects, bounds: modelBounds,
+    ...(darkUvs && { darkUvs: darkUvs.finish() }),
   };
   const merged = options.mergeStatic ? mergeStaticBatches(geometry, options.staticCellSize ?? STATIC_CELL_SIZE) : undefined;
   if (merged) geometry.static = merged;
@@ -371,9 +426,10 @@ export function mergeStaticBatches(geometry: CompiledGeometry, cellSize = STATIC
   if (!groups.size) return undefined;
 
   const baseVertex = vertices.length / STRIDE;
-  const baked: number[] = [];
-  const bakedDark: number[] | undefined = darkUvs ? [] : undefined;
-  const merged: number[] = [];
+  const baked = floats(1 << 16);
+  const bakedDark = darkUvs ? floats(1 << 13) : undefined;
+  const merged = uints(Math.max(1024, indices.length));
+  const normalOut: Vec3 = [0, 0, 0];
   const out: StaticBatch[] = [];
   const point: Vec3 = [0, 0, 0];
   const position: Vec3 = [0, 0, 0];
@@ -383,7 +439,8 @@ export function mergeStaticBatches(geometry: CompiledGeometry, cellSize = STATIC
       const world = nodes[batch.nodeId]!.worldTransform;
       const end = batch.firstIndex + batch.indexCount;
       if (isIdentity(world)) {
-        for (let i = batch.firstIndex; i < end; i++) merged.push(indices[i]!);
+        merged.claim(batch.indexCount);
+        merged.data.set(indices.subarray(batch.firstIndex, end), merged.length - batch.indexCount);
         continue;
       }
       let low = Infinity, high = -Infinity;
@@ -393,21 +450,36 @@ export function mergeStaticBatches(geometry: CompiledGeometry, cellSize = STATIC
       }
       const normal = mat3NormalFromMat4(world)!;
       const offset = baseVertex + baked.length / STRIDE - low;
-      for (let v = low; v <= high; v++) {
+      let out = baked.claim((high - low + 1) * STRIDE);
+      let darkOut = bakedDark ? bakedDark.claim((high - low + 1) * 2) : 0;
+      const data = baked.data;
+      for (let v = low; v <= high; v++, out += STRIDE) {
         const at = v * STRIDE;
         point[0] = vertices[at]!;
         point[1] = vertices[at + 1]!;
         point[2] = vertices[at + 2]!;
         transformPoint(world, point, position);
-        baked.push(...position, ...transformNormal(normal, vertices[at + 3]!, vertices[at + 4]!, vertices[at + 5]!));
-        for (let k = 6; k < STRIDE; k++) baked.push(vertices[at + k]!);
-        bakedDark?.push(darkUvs![v * 2]!, darkUvs![v * 2 + 1]!);
+        transformNormal(normal, vertices[at + 3]!, vertices[at + 4]!, vertices[at + 5]!, normalOut);
+        data[out] = position[0];
+        data[out + 1] = position[1];
+        data[out + 2] = position[2];
+        data[out + 3] = normalOut[0];
+        data[out + 4] = normalOut[1];
+        data[out + 5] = normalOut[2];
+        data.set(vertices.subarray(at + 6, at + STRIDE), out + 6);
+        if (bakedDark) {
+          bakedDark.data[darkOut++] = darkUvs![v * 2]!;
+          bakedDark.data[darkOut++] = darkUvs![v * 2 + 1]!;
+        }
       }
       const mirrored = matrixHandedness(world) < 0;
+      let indexAt = merged.claim(batch.indexCount);
+      const indexData = merged.data;
       for (let i = batch.firstIndex; i < end; i += 3) {
         const a = indices[i]! + offset, b = indices[i + 1]! + offset, c = indices[i + 2]! + offset;
-        if (mirrored) merged.push(a, c, b);
-        else merged.push(a, b, c);
+        indexData[indexAt++] = a;
+        indexData[indexAt++] = mirrored ? c : b;
+        indexData[indexAt++] = mirrored ? b : c;
       }
     }
     const { min, max } = group.bounds;
@@ -417,14 +489,17 @@ export function mergeStaticBatches(geometry: CompiledGeometry, cellSize = STATIC
     });
   }
   return {
-    vertices: Float32Array.from(baked), indices: Uint32Array.from(merged), batches: out,
-    ...(bakedDark && { darkUvs: Float32Array.from(bakedDark) }),
+    vertices: baked.finish(), indices: merged.finish(), batches: out,
+    ...(bakedDark && { darkUvs: bakedDark.finish() }),
   };
 }
 
 /** `normalMatrix * normal` as the vertex shader computes it (column-major 3×3). */
-function transformNormal(m: Mat3, x: number, y: number, z: number): Vec3 {
-  return [m[0]! * x + m[3]! * y + m[6]! * z, m[1]! * x + m[4]! * y + m[7]! * z, m[2]! * x + m[5]! * y + m[8]! * z];
+function transformNormal(m: Mat3, x: number, y: number, z: number, out: Vec3): Vec3 {
+  out[0] = m[0]! * x + m[3]! * y + m[6]! * z;
+  out[1] = m[1]! * x + m[4]! * y + m[7]! * z;
+  out[2] = m[2]! * x + m[5]! * y + m[8]! * z;
+  return out;
 }
 
 const MESH_VERTEX = `#version 300 es
@@ -878,15 +953,21 @@ function sameValues(a: ArrayLike<number> | undefined, b: ArrayLike<number>): boo
   return true;
 }
 
-function concat(first: Float32Array, second?: Float32Array): Float32Array;
-function concat(first: Uint32Array, second?: Uint32Array): Uint32Array;
-function concat(first: Float32Array | undefined, second?: Float32Array): Float32Array | undefined;
-function concat<T extends Float32Array | Uint32Array>(first: T | undefined, second?: T): T | undefined {
-  if (!first || !second?.length) return first;
-  const out = new (first.constructor as { new(length: number): T })(first.length + second.length);
-  out.set(first);
-  out.set(second, first.length);
-  return out;
+const NO_FLOATS = new Float32Array(0);
+const NO_INDICES = new Uint32Array(0);
+
+/**
+ * The drawing layout of an uploaded geometry: the same nodes, batches, sub-objects and bounds, with empty vertex,
+ * index and dark-UV arrays, so the CPU copies (≈10–20 MB for a track) can be collected once the GPU has them.
+ */
+function withoutBuffers(geometry: CompiledGeometry): CompiledGeometry {
+  const { darkUvs: _dark, static: merged, ...rest } = geometry;
+  const layout: CompiledGeometry = { ...rest, vertices: NO_FLOATS, indices: NO_INDICES };
+  if (merged) {
+    const { darkUvs: _mergedDark, ...mergedRest } = merged;
+    layout.static = { ...mergedRest, vertices: NO_FLOATS, indices: NO_INDICES };
+  }
+  return layout;
 }
 
 /** Opaque draws in pipeline, model and texture order, so consecutive draws share bindings. */
@@ -994,9 +1075,9 @@ export class SceneRenderer {
       const merged = geometry.static;
       gl.bindVertexArray(vao);
       gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
-      this.context.bufferData(gl.ARRAY_BUFFER, concat(geometry.vertices, merged?.vertices), gl.STATIC_DRAW);
+      this.context.bufferParts(gl.ARRAY_BUFFER, geometry.vertices, merged?.vertices, gl.STATIC_DRAW);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
-      this.context.bufferData(gl.ELEMENT_ARRAY_BUFFER, concat(geometry.indices, merged?.indices), gl.STATIC_DRAW);
+      this.context.bufferParts(gl.ELEMENT_ARRAY_BUFFER, geometry.indices, merged?.indices, gl.STATIC_DRAW);
       let offset = 0;
       [3, 3, 4, 2, 2].forEach((size, location) => {
         gl.enableVertexAttribArray(location);
@@ -1007,7 +1088,7 @@ export class SceneRenderer {
         const darkUvBuffer = this.context.createBuffer();
         owned.push(darkUvBuffer);
         gl.bindBuffer(gl.ARRAY_BUFFER, darkUvBuffer);
-        this.context.bufferData(gl.ARRAY_BUFFER, concat(geometry.darkUvs, merged?.darkUvs), gl.STATIC_DRAW);
+        this.context.bufferParts(gl.ARRAY_BUFFER, geometry.darkUvs, merged?.darkUvs, gl.STATIC_DRAW);
         gl.enableVertexAttribArray(5);
         gl.vertexAttribPointer(5, 2, gl.FLOAT, false, 0, 0);
       }
@@ -1020,7 +1101,9 @@ export class SceneRenderer {
         textures[index] = texture;
         if (texture) owned.push(texture);
       }
-      const compiled = new CompiledModel(geometry, vao, textures, () => {
+      // The GPU holds the vertex and index data now: the model keeps only what drawing reads (nodes, batches, bounds).
+      // A lost context reloads the page, so nothing re-uploads from these copies.
+      const compiled = new CompiledModel(withoutBuffers(geometry), vao, textures, () => {
         release();
         this.models.delete(compiled);
       });
