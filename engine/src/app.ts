@@ -4,7 +4,7 @@ import {
 } from "./demoAssets.js";
 import type { EngineSoundRecord, RaceDefinition, ResolvedCarConfig, TrackRecord } from "./formats/databases.js";
 import { measureTextLine, type FontAtlas } from "./formats/fonts.js";
-import type { PcgEntry } from "./formats/pcg.js";
+import type { PcgEntry, UiTextureTarget } from "./formats/pcg.js";
 import type { SpcBank, SpcEntry } from "./formats/spc.js";
 import { lookupTranslation, type TranslationTable } from "./formats/tlate.js";
 import { measureAiCarLimits } from "./game/aiCarLimits.js";
@@ -27,6 +27,9 @@ export {
 import { InputManager, type DrivingInput, type InputFrame, type MenuInput } from "./input/inputManager.js";
 import { clamp, mat4FromQuatTranslation } from "./math/mat4.js";
 import { TrackSpatial } from "./physics/trackSpatial.js";
+import { GeometryCompiler } from "./render/geometryCompiler.js";
+import { parseTexturesDxt } from "./formats/dxt.js";
+import { parse3dObjDb, parseBinInfo } from "./formats/xbx.js";
 import { VehiclePhysics } from "./physics/vehiclePhysics.js";
 import type { FrameStatsSummary } from "./render/frameStats.js";
 import { GlContext } from "./render/glContext.js";
@@ -49,6 +52,15 @@ import {
   type MenuView, type RaceSetup, type RaceStanding,
 } from "./ui/menuController.js";
 import { UiScreenInstance, type ResolvedUiDrawItem, type UiRect, type UiScreenOptions } from "./ui/uiRuntime.js";
+import { hypot2 } from "./math/hypot.js";
+
+/** How many cars' worth of the race-load bar the track (geometry, textures, collision) fills. */
+/**
+ * Compiled car models kept between car select and races: a full grid (six cars) and the turntable's, with one spare.
+ * Older ones are dropped by `trimModelCache`.
+ */
+const MODEL_CACHE_LIMIT = 8;
+const TRACK_LOAD_WEIGHT = 3;
 
 export interface EngineSnapshot {
   status: string;
@@ -84,6 +96,8 @@ export interface EngineSnapshot {
   boostActive: boolean;
   cameraMode: CameraMode;
   muted: boolean;
+  /** True while the open menu screen waits for its art (the last fully drawn screen is shown meanwhile). */
+  screenArtPending: boolean;
 }
 
 export interface EngineAppOptions {
@@ -549,6 +563,25 @@ const CREDITS_SCROLL_RATE = 0.06;
 export const CAR_TURNTABLE_RECT: ViewportRect = { x: 0.45, y: 0.22, width: 0.53, height: 0.38 };
 /** Retries a failed lazy UI texture load gets before the key is parked for the session. */
 export const LAZY_UI_TEXTURE_RETRIES = 2;
+/** Longest a newly opened screen waits for its art before it is shown anyway (its textures then fill in lazily). */
+export const SCREEN_ART_WAIT_SECONDS = 30;
+
+/**
+ * The textures a screen needs before it is shown: every texture its nodes reference (script and code-set) whose
+ * PCG is installed and which is neither loaded nor known to be unavailable.
+ */
+export function screenArtToLoad(
+  screen: Pick<UiScreenInstance, "getTextureRefs">,
+  assets: Pick<DemoAssets, "unloadedUiTextures">,
+  unavailable: ReadonlySet<string> = new Set(),
+): UiTextureTarget[] {
+  return assets.unloadedUiTextures(screen.getTextureRefs()).filter(target => !unavailable.has(target.registeredKey));
+}
+
+const IDLE_MENU_INPUT: MenuInput = {
+  up: false, down: false, left: false, right: false, confirm: false, back: false, anyKey: false,
+  pointerX: 0, pointerY: 0, pointerMoved: false, pointerClicked: false,
+};
 
 /** Screen-sized textures (≥ 1024²) are uploaded only for the screen that shows them. */
 export function isLargeUiTexture(entry: Pick<PcgEntry, "storedWidth" | "storedHeight">): boolean {
@@ -1724,7 +1757,7 @@ export function isHudWrongWay(
   pathForward: readonly [number, number, number], carForward: readonly [number, number, number],
 ): boolean {
   if (!(Math.abs(lateralOffset) - halfWidth < 25)) return false;
-  const length = Math.hypot(pathForward[0], pathForward[2]) * Math.hypot(carForward[0], carForward[2]);
+  const length = hypot2(pathForward[0], pathForward[2]) * hypot2(carForward[0], carForward[2]);
   if (!(length > 0)) return false;
   return (pathForward[0] * carForward[0] + pathForward[2] * carForward[2]) / length < -0.2;
 }
@@ -1913,9 +1946,23 @@ export class FordRacing3App {
   /** Large (≥1024²) screen textures uploaded for the open screen; released when a screen stops using them. */
   private uploadedScreenTextures = new Set<PcgEntry>();
   private activeScene?: AppMenuScene;
-  /** CMPSL / CMPDS / ENDC cup graphics, preloaded with the front end. */
+  /**
+   * The open screen while its art loads (see `holdForScreenArt`): the last screen shown in full stays on screen
+   * and menu input is held until the art arrives, then the screen is rebuilt with its texture sizes known.
+   */
+  private screenArtWait?: { screen: UiScreenInstance; since: number; done: Promise<void> };
+  /** The last screen drawn with all of its art, drawn in place of a screen that is waiting for its art. */
+  private shownScene?: { screen: UiScreenInstance; scene?: AppMenuScene };
+  /** Texture keys whose load failed or found no entry while a screen waited; screens no longer wait on them. */
+  private readonly unavailableScreenArt = new Set<string>();
+  /** CMPSL / CMPDS / ENDC cup graphics, prefetched with the front end. */
   private readonly cupTexturePaths: readonly string[];
   private loadingSprites?: LoadingSprites;
+  private loadingSpritesRequest?: Promise<void>;
+  private frontEndPrefetch?: Promise<void>;
+  /** Keys of the screen-sized menu textures dropped for a race, reloaded once the front end is idle again. */
+  private readonly parkedFrontEndArt = new Set<string>();
+  private frontEndArtRestore?: Promise<void>;
   private loadingPhase = 0;
 
   private readonly carConfigs = new Map<string, ResolvedCarConfig>();
@@ -1931,6 +1978,10 @@ export class FordRacing3App {
   private activeRace?: ActiveRace;
   private readonly trackSpatialCache = new Map<string, TrackSpatial>();
   private readonly trackModelCache = new Map<string, CompiledModel>();
+  /** Race loads still running: {@link trimModelCache} waits for them. */
+  private raceLoadsInFlight = 0;
+  /** Parses and compiles each new track and car off the main thread while the loading and car select screens keep drawing. */
+  private readonly geometryCompiler = new GeometryCompiler();
   private loadRequestSeq = 0;
   private sharedAudioLoaded = false;
   private loadedEngineBankKey = "";
@@ -2030,6 +2081,8 @@ export class FordRacing3App {
       createScene: (state, viewState) => {
         const scene = buildMenuScene(state, viewState, sceneContext);
         this.activeScene = scene;
+        this.screenArtWait = undefined;
+        if (scene && this.holdForScreenArt(scene.screen)) return scene;
         this.uploadScreenTextures(scene?.screen);
         return scene;
       },
@@ -2041,26 +2094,21 @@ export class FordRacing3App {
   }
 
   /**
-   * Resolve every texture the front end can show (all MENU_SCREEN_SCRIPTS plus the code-set textures of table
-   * B-T) and the loading-screen sprites up front, so no menu or loading graphic pops in lazily.
+   * Load the art of the first screen (START.UI and its code-set textures) and nothing else, so "Press any key"
+   * appears after one small PCG instead of every menu's. The other screens' art, the cup icons and the loading
+   * sprites are then prefetched one PCG at a time while the front end is idle (`prefetchFrontEnd`); a screen
+   * opened before its art arrives waits for it (`holdForScreenArt`).
    */
   async prepare(): Promise<void> {
     if (!this.assets.installedCars.length) throw new Error("No installed car models were found");
     this.setStatus("Loading interface graphics");
-    const scripts = Object.values(MENU_SCREEN_SCRIPTS).filter((path): path is string => path !== null);
-    const [, loading] = await Promise.allSettled([
-      this.assets.preloadUiTextures(scripts, [...CODE_SET_UI_TEXTURES, ...this.cupTexturePaths]),
-      this.assets.loadLoadingSprites(),
-    ]);
-    if (loading?.status === "fulfilled") {
-      this.loadingSprites = loading.value;
-      this.ui.preloadTextures([loading.value.load, loading.value.bar, loading.value.bar2]);
-    }
+    await this.screenArtWait?.done;
     if (this.disposed) return;
     this.applySettings(this.menu.getView().settings);
     // Re-open the current screen now that AUTOSIZE / STRETCH_GRAPHIC 0 sizes are known and textures resolve.
     this.menu.rebuildScene();
     this.setStatus("Press any key or click to start");
+    this.frontEndPrefetch ??= this.prefetchFrontEnd();
   }
 
   start(): void {
@@ -2188,6 +2236,7 @@ export class FordRacing3App {
       boostActive: player?.physics.state.boostActive ?? false,
       cameraMode: race?.camera.mode ?? "CHASE_FAR",
       muted: this.audio.muted,
+      screenArtPending: this.screenArtWait !== undefined && this.menu.screen === this.screenArtWait.screen,
     };
   }
 
@@ -2209,6 +2258,7 @@ export class FordRacing3App {
     for (const model of this.trackModelCache.values()) model.dispose();
     this.trackModelCache.clear();
     this.trackSpatialCache.clear();
+    this.geometryCompiler.dispose();
     this.turntableModel = undefined;
     this.activeRace = undefined;
     this.ui.dispose();
@@ -2343,6 +2393,165 @@ export class FordRacing3App {
     const large = new Set(entries.filter(isLargeUiTexture));
     for (const entry of this.uploadedScreenTextures) if (!large.has(entry)) this.ui.releaseTexture(entry);
     this.uploadedScreenTextures = large;
+  }
+
+  /**
+   * Hold a newly built screen until its art is loaded: returns false when nothing is missing. Otherwise the art
+   * starts loading and, once it settles, the screen is rebuilt (sizes known, as `prepare` does for the first
+   * screen) and shown. Keys that fail are remembered so the rebuilt screen does not wait on them again.
+   */
+  private holdForScreenArt(screen: UiScreenInstance): boolean {
+    if (this.disposed) return false;
+    const missing = screenArtToLoad(screen, this.assets, this.unavailableScreenArt);
+    if (!missing.length) return false;
+    const current = () => !this.disposed && this.screenArtWait?.screen === screen && this.menu.screen === screen;
+    // Start loading after the current call stack, so a screen passed through on the way to another (START →
+    // GAMEF → LOADING in launchQuickRace) fetches nothing.
+    const done = Promise.resolve().then(async () => {
+      if (!current()) return;
+      const results = await Promise.allSettled(missing.map(target => this.assets.getPcgEntry(target.registeredKey)));
+      results.forEach((result, index) => {
+        if (result.status === "rejected" || !result.value) this.unavailableScreenArt.add(missing[index]!.registeredKey);
+      });
+      if (!current()) return;
+      this.screenArtWait = undefined;
+      this.menu.rebuildScene();
+    });
+    this.screenArtWait = { screen, since: this.clock, done };
+    return true;
+  }
+
+  /** True while the open screen is waiting for its art (and has not waited longer than SCREEN_ART_WAIT_SECONDS). */
+  private waitingForScreenArt(): boolean {
+    const wait = this.screenArtWait;
+    if (!wait || this.menu.screen !== wait.screen) return false;
+    if (this.clock - wait.since <= SCREEN_ART_WAIT_SECONDS) return true;
+    this.screenArtWait = undefined;
+    this.uploadScreenTextures(wait.screen);
+    return false;
+  }
+
+  /**
+   * Drop the pixels of the screen-sized menu backgrounds (≈66 MB in Shuffle) from memory and the GPU while a race
+   * loads and runs: no race, pause or results screen draws them. Only those already deflated
+   * ({@link packFrontEndArt}) are parked, and they are inflated back once the front end is idle again
+   * ({@link restoreFrontEndArt}); a menu opened before that inflates its own (tens of milliseconds).
+   */
+  private parkFrontEndArt(): void {
+    for (const { key, entry } of this.assets.parkUiTextures(isLargeUiTexture)) {
+      this.ui.releaseTexture(entry);
+      this.uploadedScreenTextures.delete(entry);
+      this.parkedFrontEndArt.add(key);
+    }
+    if (this.parkedFrontEndArt.size) this.frontEndArtRestore ??= this.restoreFrontEndArt();
+  }
+
+  /**
+   * Keep a deflated copy of each of these screen-sized textures (8.3 MB of pixels to 0.6–1.8 MB each), made when
+   * the front end is idle, so a race can park their pixels ({@link parkFrontEndArt}).
+   */
+  private async packFrontEndArt(keys: Iterable<string>): Promise<void> {
+    const large = [...keys].filter(key => {
+      const entry = this.assets.getLoadedUiTexture(key);
+      return entry !== undefined && isLargeUiTexture(entry);
+    });
+    if (!large.length) return;
+    await this.frontEndIdle();
+    for (const key of large) {
+      if (this.disposed) return;
+      await this.assets.packUiTexture(key).catch(() => false);
+    }
+  }
+
+  /** Inflate the parked menu art back, one texture at a time, once the front end is idle (no race loading or running). */
+  private async restoreFrontEndArt(): Promise<void> {
+    try {
+      while (this.parkedFrontEndArt.size && !this.disposed) {
+        await this.frontEndIdle();
+        if (this.disposed) return;
+        const [key] = this.parkedFrontEndArt;
+        this.parkedFrontEndArt.delete(key!);
+        // A race that starts meanwhile parks it again, and queues it here.
+        await this.assets.getPcgEntry(key!).catch(() => undefined);
+      }
+    } catch {
+      // Whatever is still parked is inflated when a screen asks for it.
+      this.parkedFrontEndArt.clear();
+    } finally {
+      this.frontEndArtRestore = undefined;
+    }
+  }
+
+  /** Load the loading-screen sprites once (the LOADING state draws its caption alone until they arrive). */
+  private ensureLoadingSprites(): Promise<void> {
+    this.loadingSpritesRequest ??= Promise.resolve().then(() => this.assets.loadLoadingSprites()).then(sprites => {
+      if (this.disposed) return;
+      this.loadingSprites = sprites;
+      if (!this.gl.gl.isContextLost()) this.ui.preloadTextures([sprites.load, sprites.bar, sprites.bar2]);
+    }).catch(() => undefined); // Without them (or their upload) the loading screen draws its caption alone.
+    return this.loadingSpritesRequest;
+  }
+
+  /**
+   * After the first screen is up, load the rest of the front end's art in the background: the loading sprites,
+   * then every texture of MENU_SCREEN_SCRIPTS, the code-set table and the cups, one PCG at a time in menu order.
+   * Each PCG waits until the front end is idle and no race is loading or running, and is compacted to the
+   * entries the front end uses as soon as they are registered (BKGNDS: ~307 MB inflated, ~107 MB kept). A
+   * failed PCG is left to the lazy paths. Last, the screen-sized textures are deflated for races to park
+   * ({@link packFrontEndArt}).
+   */
+  private async prefetchFrontEnd(): Promise<void> {
+    await this.frontEndIdle();
+    if (this.disposed) return;
+    await this.ensureLoadingSprites();
+    const scripts = Object.values(MENU_SCREEN_SCRIPTS).filter((path): path is string => path !== null);
+    const extra = [...CODE_SET_UI_TEXTURES, ...this.cupTexturePaths];
+    const byPcg = new Map<string, UiTextureTarget[]>();
+    for (const target of this.assets.collectUiTextureRefs(scripts, extra)) {
+      byPcg.set(target.pcgPath, [...byPcg.get(target.pcgPath) ?? [], target]);
+    }
+    for (const [pcgPath, targets] of byPcg) {
+      // A PCG whose entries a screen already loaded (START's, for one) needs no idle slot, only compaction.
+      if (this.assets.unloadedUiTextures(targets).length) {
+        await this.frontEndIdle();
+        if (this.disposed) return;
+        await Promise.allSettled(targets.map(target => this.assets.getPcgEntry(target.registeredKey)));
+      }
+      if (this.disposed) return;
+      await this.assets.compactUiTextures([pcgPath]);
+      this.assets.releaseUiPcgFile(pcgPath);
+    }
+    // Whole `:CREATE_TEXTURE_GRAPHIC_COLLECTION` PCGs, if a script declares any (registered entries need no read).
+    await this.frontEndIdle();
+    if (!this.disposed) await this.assets.preloadUiTextures(scripts, extra).catch(() => undefined);
+    // Only now, so deflating never delays a screen's art.
+    await this.packFrontEndArt([...byPcg.values()].flat().map(target => target.registeredKey));
+  }
+
+  /** Resolve at the next idle moment of a front-end screen (never while a race loads, runs or shows over a race). */
+  private frontEndIdle(): Promise<void> {
+    return new Promise(resolve => {
+      const busy = () => {
+        const view = this.menu.getView();
+        return view.state === "LOADING" || view.state === "IN_GAME" || OVER_RACE_STATES.has(view.state) || view.inGameOptions;
+      };
+      // A race can start between scheduling the idle callback and running it, so check the state again there.
+      const settle = () => {
+        if (this.disposed || !busy()) resolve();
+        else this.view.setTimeout(check, 250);
+      };
+      const check = () => {
+        if (this.disposed) return resolve();
+        if (busy()) {
+          this.view.setTimeout(check, 250);
+        } else if (typeof (this.view as Partial<Window>).requestIdleCallback === "function") {
+          this.view.requestIdleCallback(settle, { timeout: 500 });
+        } else {
+          this.view.setTimeout(settle, 16);
+        }
+      };
+      check();
+    });
   }
 
   private async loadSharedAudioOnce(): Promise<void> {
@@ -2514,15 +2723,26 @@ export class FordRacing3App {
   private getOrCompileModel(dir: string, livery?: string): Promise<CompiledModel> {
     const key = `${dir.toLowerCase()}::${(livery ?? "").toLowerCase()}`;
     const existing = this.compiledModels.get(key);
-    if (existing && !existing.isDisposed) return Promise.resolve(existing);
+    if (existing && !existing.isDisposed) {
+      // Most recently used last, for trimModelCache.
+      this.compiledModels.delete(key);
+      this.compiledModels.set(key, existing);
+      return Promise.resolve(existing);
+    }
     const inFlight = this.pendingModels.get(key);
     if (inFlight) return inFlight;
     const pending = (async () => {
-      const bundle = await this.assets.load3dBundle(dir);
-      if (this.disposed || this.gl.gl.isContextLost()) throw new Error("Model compile cancelled: the engine was disposed or lost its WebGL context");
-      const cached = this.compiledModels.get(key);
+      const cancelled = () => this.disposed || this.gl.gl.isContextLost();
+      const source = await this.assets.loadModelSource(dir);
+      if (cancelled()) throw new Error("Model compile cancelled: the engine was disposed or lost its WebGL context");
+      let cached = this.compiledModels.get(key);
       if (cached && !cached.isDisposed) return cached;
-      const compiled = this.scene.compileModel(bundle.xbx, bundle.textures, bundle.binInfo, bundle.scene, { livery });
+      // Parsed and compiled in the geometry worker; only the upload runs here.
+      const geometry = await this.geometryCompiler.compileModel(source.files, source.textures, livery);
+      if (cancelled()) throw new Error("Model compile cancelled: the engine was disposed or lost its WebGL context");
+      cached = this.compiledModels.get(key);
+      if (cached && !cached.isDisposed) return cached;
+      const compiled = this.scene.uploadModel(geometry, source.textures);
       this.compiledModels.set(key, compiled);
       return compiled;
     })();
@@ -2532,6 +2752,28 @@ export class FordRacing3App {
     };
     pending.then(settle, settle);
     return pending;
+  }
+
+  /**
+   * Keep at most {@link MODEL_CACHE_LIMIT} compiled car models, dropping the least recently used with their parsed
+   * bundles: each car looked at on the car select screen stayed on the GPU (and parsed in memory) until the engine was
+   * disposed. The turntable's car and the racing cars stay, and nothing is dropped while a race loads (its models may
+   * still be on their way to it).
+   */
+  private trimModelCache(): void {
+    if (this.raceLoadsInFlight > 0 || this.compiledModels.size <= MODEL_CACHE_LIMIT) return;
+    const inUse = new Set<CompiledModel>(this.activeRace?.racers.map(racer => racer.model));
+    if (this.turntableModel) inUse.add(this.turntableModel);
+    let excess = this.compiledModels.size - MODEL_CACHE_LIMIT;
+    for (const [key, model] of [...this.compiledModels]) {
+      if (excess <= 0) break;
+      if (inUse.has(model)) continue;
+      this.compiledModels.delete(key);
+      model.dispose();
+      excess--;
+      const dir = key.slice(0, key.lastIndexOf("::"));
+      if (![...this.compiledModels.keys()].some(other => other.startsWith(`${dir}::`))) this.assets.release3dBundle(dir);
+    }
   }
 
   private async loadTurntableCar(carId: string, livery?: string): Promise<void> {
@@ -2550,13 +2792,14 @@ export class FordRacing3App {
       if (req !== this.turntableRequest || this.disposed) return;
       if (cfg.car.liveries.length > 1) {
         // Cached by DemoAssets: inspect texture variants to hide no-op placeholder liveries.
-        const bundle = await this.assets.load3dBundle(cfg.shapeFolder);
+        const { textures } = await this.assets.loadModelSource(cfg.shapeFolder);
         if (req !== this.turntableRequest || this.disposed) return;
-        const liveries = dedupeCarLiveries(cfg.car.liveries, hasLiveryTextureVariants(bundle.textures.textures));
+        const liveries = dedupeCarLiveries(cfg.car.liveries, hasLiveryTextureVariants(textures.textures));
         this.menu.setCarLiveries(carId, liveries);
       }
       this.turntableModel = model;
       this.turntableKey = key;
+      this.trimModelCache();
       this.setStatus(`Select Car: ${formatCarDisplayName(this.assets, cfg)}`);
     } catch (cause) {
       if (req === this.turntableRequest) this.options.onError?.(asError(cause));
@@ -2706,8 +2949,73 @@ export class FordRacing3App {
     return [...preset, ...fill].slice(0, count);
   }
 
+  /**
+   * The race's cars, player first. `undefined` when the field cannot be resolved yet (no car tables), unless
+   * `required`, which lets the error surface where the race is assembled.
+   */
+  private raceLineup(setup: RaceSetup, required = false): { playerCfg: ResolvedCarConfig; cfgs: ResolvedCarConfig[] } | undefined {
+    try {
+      const playerCfg = this.carConfigs.get(setup.carId) ?? this.assets.installedCars[0]!;
+      const opponentIds = this.pickOpponents(setup, playerCfg);
+      return { playerCfg, cfgs: [playerCfg, ...opponentIds.map(id => this.carConfigs.get(id)!)] };
+    } catch (cause) {
+      if (required) throw cause;
+      return undefined;
+    }
+  }
+
+  /** Every lineup car's model, all requested at once (the player's livery first, then the AI cars' spread). */
+  private loadLineupModels(cfgs: readonly ResolvedCarConfig[], setup: RaceSetup): Promise<CompiledModel>[] {
+    return cfgs.map((cfg, i) => {
+      const livery = i === 0
+        ? (setup.livery ?? cfg.car.liveries[0]?.type)
+        : cfg.car.liveries[i % Math.max(1, cfg.car.liveries.length)]?.type;
+      const model = this.getOrCompileModel(cfg.shapeFolder, livery);
+      // A track failure ends the load before these are awaited; their own failure is reported there, not here.
+      model.catch(() => undefined);
+      return model;
+    });
+  }
+
+  /** Start downloading (and parsing) the car's engine sound bank; `loadEngineBankForCar` picks it up from the cache. */
+  private prefetchEngineBank(cfg: ResolvedCarConfig): void {
+    try {
+      const { bankPath } = resolveCarEngineSound(cfg, this.assets.tables.engineSounds);
+      void this.assets.loadSpc(bankPath).catch(() => undefined);
+    } catch {
+      // Audio is optional: the race starts with the procedural fallback.
+    }
+  }
+
+  /**
+   * Measure each AI car's braking and cornering limits (`measureAiCarLimits`, cached per car id), one car per task so
+   * the downloads and car compiles of the same load keep running in between. Stops early if a newer load started.
+   */
+  private async measureLineupLimits(cfgs: readonly ResolvedCarConfig[], seq: number): Promise<void> {
+    for (const cfg of cfgs) {
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+      if (seq !== this.loadRequestSeq || this.disposed) return;
+      try {
+        measureAiCarLimits(cfg);
+      } catch {
+        // Not cached: the race build measures this car again and reports the error there.
+      }
+    }
+  }
+
   private async loadRace(requestId: number, setup: RaceSetup): Promise<void> {
+    this.raceLoadsInFlight++;
+    try {
+      await this.buildRace(requestId, setup);
+    } finally {
+      this.raceLoadsInFlight--;
+    }
+  }
+
+  private async buildRace(requestId: number, setup: RaceSetup): Promise<void> {
     const seq = ++this.loadRequestSeq;
+    void this.ensureLoadingSprites();
+    this.parkFrontEndArt();
     const trackId = setup.trackId || this.assets.defaultTrackId;
     const trackKey = trackId.toLowerCase();
     const trackRecord = this.assets.tables.tracks.get(trackKey);
@@ -2722,46 +3030,65 @@ export class FordRacing3App {
     };
     try {
       const hudUnits = this.menu.getView().settings.speedUnits;
-      const [trackBundle, trackData, hudResult] = await Promise.all([
-        this.assets.load3dBundle(trackDirectory(trackId)),
+      // A track not compiled yet is parsed and compiled, with its collision grid, in the geometry worker as soon as its
+      // files are in, beside the cars (see getOrCompileModel); only the uploads run on this thread.
+      const cachedTrack = this.trackModelCache.get(trackKey);
+      const trackCached = cachedTrack !== undefined && !cachedTrack.isDisposed && this.trackSpatialCache.has(trackKey);
+      if (!trackCached) this.geometryCompiler.warm();
+      const trackLoad = Promise.all([
+        trackCached ? undefined : this.assets.read3dBundleFiles(trackDirectory(trackId)).then(async files => {
+          const textures = parseTexturesDxt(files.textures);
+          return { files, textures, compiled: await this.geometryCompiler.compileTrack(files, textures) };
+        }),
         this.assets.loadTrackData(trackId),
         this.loadHudAtlasResult(hudUnits),
       ]);
+      // The field does not depend on the track: fetch and compile every car while the track downloads, and measure
+      // the AI cars' limits (CPU only, cached per car id) in the gaps between those downloads.
+      const lineup = this.raceLineup(setup);
+      const cars = lineup ? this.loadLineupModels(lineup.cfgs, setup) : undefined;
+      const limitsMeasured = lineup ? this.measureLineupLimits(lineup.cfgs.slice(1), seq) : undefined;
+      // The bar moves as each piece lands: the track counts as TRACK_LOAD_WEIGHT cars.
+      const totalWeight = TRACK_LOAD_WEIGHT + (lineup?.cfgs.length ?? 0);
+      let doneWeight = 0;
+      const advance = (weight: number) => {
+        doneWeight += weight;
+        if (seq === this.loadRequestSeq && !this.disposed) {
+          this.menu.setLoadProgress(requestId, 0.08 + (doneWeight / totalWeight) * 0.86);
+        }
+      };
+      cars?.forEach(car => { car.then(() => advance(1), () => undefined); });
+      const [trackBundle, trackData, hudResult] = await trackLoad;
       if (seq !== this.loadRequestSeq || this.disposed) return;
-      this.menu.setLoadProgress(requestId, 0.35);
 
       let trackModel = this.trackModelCache.get(trackKey);
-      if (!trackModel || trackModel.isDisposed) {
-        trackModel = this.scene.compileModel(
-          trackBundle.xbx, trackBundle.textures, trackBundle.binInfo, trackBundle.scene, { mergeStatic: true },
-        );
-        this.trackModelCache.set(trackKey, trackModel);
-      }
       let spatial = this.trackSpatialCache.get(trackKey);
-      if (!spatial) {
-        const defaultSurfaceName = trackRecord?.DEFAULT_TRACK_SURFACE;
-        spatial = new TrackSpatial(
-          trackBundle.xbx, trackBundle.scene, trackData.racingLine,
-          { surfaces: this.assets.tables.surfaces, defaultSurfaceName },
-        );
-        this.trackSpatialCache.set(trackKey, spatial);
+      if (trackBundle) {
+        if (!trackModel || trackModel.isDisposed) {
+          trackModel = this.scene.uploadModel(trackBundle.compiled.geometry, trackBundle.textures);
+          this.trackModelCache.set(trackKey, trackModel);
+        }
+        if (!spatial) {
+          const defaultSurfaceName = trackRecord?.DEFAULT_TRACK_SURFACE;
+          const { info, scene } = trackBundle.files;
+          spatial = new TrackSpatial(
+            trackBundle.compiled.ground, parse3dObjDb(scene, parseBinInfo(info)), trackData.racingLine,
+            { surfaces: this.assets.tables.surfaces, defaultSurfaceName },
+          );
+          this.trackSpatialCache.set(trackKey, spatial);
+        }
       }
-      this.menu.setLoadProgress(requestId, 0.52);
+      if (!trackModel || !spatial) throw new Error(`Track ${trackId} was not compiled`);
+      // The compiled model (on the GPU) and the collision grid are cached per track: the files are not needed again.
+      advance(TRACK_LOAD_WEIGHT);
 
-      const playerCfg = this.carConfigs.get(setup.carId) ?? this.assets.installedCars[0]!;
-      const opponentIds = this.pickOpponents(setup, playerCfg);
-
-      const lineupCfgs = [playerCfg, ...opponentIds.map(id => this.carConfigs.get(id)!)];
-      const models: CompiledModel[] = [];
-      for (let i = 0; i < lineupCfgs.length; i++) {
-        const cfg = lineupCfgs[i]!;
-        const livery = i === 0
-          ? (setup.livery ?? cfg.car.liveries[0]?.type)
-          : cfg.car.liveries[i % Math.max(1, cfg.car.liveries.length)]?.type;
-        models.push(await this.getOrCompileModel(cfg.shapeFolder, livery));
-        if (seq !== this.loadRequestSeq || this.disposed) return;
-        this.menu.setLoadProgress(requestId, 0.52 + ((i + 1) / lineupCfgs.length) * 0.42);
-      }
+      const { cfgs: lineupCfgs, playerCfg } = lineup ?? this.raceLineup(setup, true)!;
+      const models = await Promise.all(cars ?? this.loadLineupModels(lineupCfgs, setup));
+      await limitsMeasured;
+      if (seq !== this.loadRequestSeq || this.disposed) return;
+      // Every byte of the race is in: fetch the player's engine sound now, while the race is assembled, so it is
+      // decoded by the intro instead of being requested only once the race starts.
+      this.prefetchEngineBank(playerCfg);
 
       const racingLine = trackData.racingLine;
       const ground = (x: number, z: number) => {
@@ -2896,6 +3223,8 @@ export class FordRacing3App {
     // accepts becomes the active race; nothing is attached, played or reported for a stale one.
     if (seq !== this.loadRequestSeq || this.disposed || !this.menu.completeLoad(requestId)) return;
     this.activeRace = prepared.activeRace;
+    // Menu art a screen streamed in while the race loaded (a stream pass that was already running) goes too.
+    this.parkFrontEndArt();
     const units = this.menu.getView().settings.speedUnits;
     if (prepared.hudResult.atlas?.units === units && !this.gl.gl.isContextLost()) {
       this.hudAtlasRequestSeq++;
@@ -3003,7 +3332,9 @@ export class FordRacing3App {
     );
     let menuInput: MenuInput = { ...frame.menu, pointerX: uiPointerX, pointerY: uiPointerY };
     const scene = this.currentScene();
-    if (scene?.filterInput) menuInput = scene.filterInput(menuInput);
+    // A screen waiting for its art is not on screen yet, so it takes no input.
+    if (this.waitingForScreenArt()) menuInput = IDLE_MENU_INPUT;
+    else if (scene?.filterInput) menuInput = scene.filterInput(menuInput);
     this.menu.update(dt, { driving: frame.driving, menu: menuInput });
     this.processCommands();
     this.activeScene?.tick?.(dt, this.menu.getView());
@@ -3016,7 +3347,10 @@ export class FordRacing3App {
     const mobile = active.race.canMove;
     const playerSlot = active.racers[0]!;
     const racingLine = active.trackData.racingLine;
-    const playerStand = active.race.standings.find(s => s.isPlayer);
+    // One standings snapshot for the step: each read of `race.standings` sorts and copies every row, and nothing in the
+    // loop below changes a car's progress (the race only advances in `race.update`, after it).
+    const stepStandings = active.race.standings;
+    const playerStand = stepStandings.find(s => s.isPlayer);
     const playerProgressTotal = playerStand?.progress ?? 0;
 
     // Cars an ELIMINATION cut knocked out leave the race: no stepping, collisions, AI traffic or rendering.
@@ -3027,7 +3361,7 @@ export class FordRacing3App {
 
     for (let i = 0; i < racing.length; i++) {
       const r = racing[i]!;
-      const standing = active.race.standings.find(s => s.id === r.id);
+      const standing = stepStandings.find(s => s.id === r.id);
 
       let ctrl: DrivingInput;
       let racelineReady = false;
@@ -3071,7 +3405,7 @@ export class FordRacing3App {
       if (!mobile) holdOnGrid(r.physics, active.race.grid[active.racers.indexOf(r)]!);
 
       const after = r.physics.state;
-      const prog = active.spatial.queryProgress(after.position[0], after.position[2]);
+      const prog = active.spatial.queryTransientProgress(after.position[0], after.position[2]);
       if (r.isPlayer) {
         active.playerWrongWay = isHudWrongWay(prog.lateralOffset, prog.halfWidth, prog.forward, after.forward);
       }
@@ -3214,16 +3548,18 @@ export class FordRacing3App {
     if (raceUnderneath) {
       this.renderRace3d(race, width, height);
     } else {
-      gl.viewport(0, 0, width, height);
+      this.gl.viewport(0, 0, width, height);
       gl.clearColor(0, 0, 0, 1);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     }
 
     if (view.state === "IN_GAME" && race) {
+      this.shownScene = undefined;
       this.renderRaceHud(race, view.settings, width, height);
       return;
     }
     if (view.state === "LOADING") {
+      this.shownScene = undefined;
       this.renderLoadingScreen(view, width, height);
       return;
     }
@@ -3269,7 +3605,7 @@ export class FordRacing3App {
   private playerLineOffset(active: ActiveRace): number {
     const ps = active.racers[0]!.physics.state;
     const line = active.trackData.racingLine;
-    const progress = active.spatial.queryProgress(ps.position[0], ps.position[2]);
+    const progress = active.spatial.queryTransientProgress(ps.position[0], ps.position[2]);
     return racingLineOffset(line, { u: progress.interpolant, lateralOffset: lineLateralOffset(line, progress) });
   }
 
@@ -3278,7 +3614,7 @@ export class FordRacing3App {
     const status = active.race.raceline("player");
     if (!status || active.race.phase === "FINISHED") return undefined;
     const ps = active.racers[0]!.physics.state;
-    const u = active.spatial.queryProgress(ps.position[0], ps.position[2]).interpolant;
+    const u = active.spatial.queryTransientProgress(ps.position[0], ps.position[2]).interpolant;
     active.ribbonVertices = racingLineRibbon(active.trackData.racingLine, u, active.ground, 48, active.ribbonVertices);
     return { vertices: active.ribbonVertices, colour: status.onLine ? RACELINE_RIBBON_ON : RACELINE_RIBBON_OFF };
   }
@@ -3364,14 +3700,18 @@ export class FordRacing3App {
    * (background first) is flushed before `renderCarTurntable`, which only clears depth in its viewport.
    */
   private renderMenuUi(view: MenuView, width: number, height: number): void {
-    const screen = this.menu.screen;
-    if (!screen) return;
+    const open = this.menu.screen;
+    if (!open) return;
+    // While the open screen waits for its art, the last screen shown in full stays up (as it is, without input).
+    const held = this.waitingForScreenArt() ? this.shownScene : undefined;
+    const screen = held?.screen ?? open;
+    const scene = held ? held.scene : this.currentScene();
+    if (!held) this.shownScene = { screen, scene };
     const batch = new UiBatchBuilder(width, height);
-    const scene = this.currentScene();
     drawUiDrawItems(batch, scene ? menuDrawItems(scene) : screen.getDrawItems(), this.uiResources);
-    this.requestPendingScreenTextures(screen);
+    if (!held) this.requestPendingScreenTextures(screen);
     this.ui.render(batch.build(), width, height, MENU_VIEWPORT);
-    if (view.state === "CAR_SELECT" && view.carSelectPage === "ITEM"
+    if (!held && view.state === "CAR_SELECT" && view.carSelectPage === "ITEM"
       && this.turntableModel && !this.turntableModel.isDisposed) {
       this.scene.renderCarTurntable(this.turntableModel, this.turntableAngle, CAR_TURNTABLE_RECT, width, height);
     }

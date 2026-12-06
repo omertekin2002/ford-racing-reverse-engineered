@@ -740,6 +740,9 @@ test("real HUD atlas, loading sprites and MAP_TRACK/MAP_DOT load from the Shuffl
     }
     const loading = await assets.loadLoadingSprites();
     assert.deepEqual([loading.load.logicalWidth, loading.load.logicalHeight], [1920, 1080]);
+    // Streamed out of its PCG and cropped to the texels the loading screen can sample.
+    assert.deepEqual([loading.load.payloadWidth, loading.load.payloadHeight, loading.load.payload.byteLength],
+      [1922, 1082, 1922 * 1082 * 4]);
     assert.deepEqual([loading.bar.logicalWidth, loading.bar.logicalHeight, loading.bar2.logicalWidth], [13, 6, 13]);
   });
 
@@ -893,7 +896,7 @@ test("a RACELINE ribbon draws one flat strip with its own program, built on firs
   assert.equal(calls.filter(call => call.name === "createProgram").length, 1);
   const strip = calls.filter(call => call.name === "drawArrays" && call.args[0] === constants.get("TRIANGLE_STRIP"));
   assert.deepEqual(strip.map(call => call.args.slice(1)), [[0, MAX_RIBBON_VERTICES]]);
-  const points = calls.find(call => call.name === "uniform3fv")!;
+  const points = calls.find(call => call.name === "uniform3fv" && (call.args[0] as { uniform: string }).uniform === "points")!;
   assert.deepEqual(points.args.slice(2), [0, MAX_RIBBON_VERTICES * 3]);
   assert.deepEqual(calls.find(call => call.name === "uniform4f")!.args.slice(1), [0.2, 0.9, 0.3, 0.6]);
   const offset = constants.get("POLYGON_OFFSET_FILL");
@@ -1185,8 +1188,46 @@ test("merged static batches outside the view frustum are culled", () => {
   assert.deepEqual(merged.map(draw => draw.first - geometry.indices.length).sort((a, b) => a - b), [0, 15]);
 });
 
+test("uploadModel writes the per-node and merged vertices back to back and keeps no CPU copy", () => {
+  const { calls, context } = recordingGl();
+  const scene = new SceneRenderer(context);
+  const archive: TextureArchive = { palettes256: [], palettes16: [], supplementaryPalettes256: [], textures: [] };
+  const geometry = syntheticTrack();
+  const merged = geometry.static!;
+  const track = scene.uploadModel(geometry, archive);
+  // One buffer sized for both, then each part at its offset: the same bytes as the joined copy, without making it.
+  const sized = calls.filter(call => call.name === "bufferData");
+  assert.deepEqual(sized.slice(0, 2).map(call => call.args[1]),
+    [geometry.vertices.byteLength + merged.vertices.byteLength, geometry.indices.byteLength + merged.indices.byteLength]);
+  const parts = calls.filter(call => call.name === "bufferSubData").map(call => [call.args[1], Array.from(call.args[2] as ArrayLike<number>)]);
+  assert.deepEqual(parts, [
+    [0, [...geometry.vertices]], [geometry.vertices.byteLength, [...merged.vertices]],
+    [0, [...geometry.indices]], [geometry.indices.byteLength, [...merged.indices]],
+  ]);
+  assert.equal(context.stats.bufferUploadBytes,
+    geometry.vertices.byteLength + merged.vertices.byteLength + geometry.indices.byteLength + merged.indices.byteLength);
+  // The model keeps the drawing layout only; the caller's geometry is untouched.
+  assert.equal(track.geometry.vertices.length, 0);
+  assert.equal(track.geometry.indices.length, 0);
+  assert.equal(track.geometry.static!.vertices.length, 0);
+  assert.equal(track.geometry.static!.batches, merged.batches);
+  assert.equal(track.geometry.batches, geometry.batches);
+  assert.ok(geometry.vertices.length > 0);
+});
+
 // Recorded at the commit before the scene renderer reused its draw list and matrices (#138), per V8 version.
-const SCENE_CALLS_GOLDEN_RUN = ["99b0dad73383f682", "2a2c0f43677bde4d", "f6291017b92d9279", "22477e59b4f619c5"];
+// Regenerated when the per-frame uniforms moved to uniform*fv from typed arrays and the viewport/scissor save stopped
+// calling getParameter: with uniformNf(…) written as uniformNfv(Float32Array.of(…)) and getParameter dropped, the call
+// stream is identical to the one these replaced (99b0dad73383f682, 2a2c0f43677bde4d, f6291017b92d9279, 22477e59b4f619c5).
+// Regenerated when uploadModel started writing a track's per-node and merged vertices with bufferData(size) and two
+// bufferSubData calls instead of one joined copy: the two extra recorded calls shift the ids recordingGl gives every
+// later GL object. Uploading the joined copy again reproduces the previous digests exactly (3063ea597327671b,
+// 436e2c446158c926, fd5b05fc6365521b, dc58d04195e5479c), so the draws themselves are unchanged.
+// Regenerated when texture uploads stopped saving and restoring GL state with getParameter (and shaders stopped
+// reading their compile status before the link): recordingGl numbers its constants by first use and its objects by the
+// calls before them, so the dropped calls renumber both. With constants written by name and objects numbered by
+// creation, the four frames' call streams are identical to the previous ones (2,638 calls), so the draws are unchanged.
+const SCENE_CALLS_GOLDEN_RUN = ["5ed4a03b3abe7bfc", "89ab738ce523fe71", "7a9b76d881346a34", "44f1da9f1dc005be"];
 const SCENE_CALLS_GOLDEN = goldenFor({ "12.4": SCENE_CALLS_GOLDEN_RUN, "13.6": SCENE_CALLS_GOLDEN_RUN });
 
 test("golden: ENGAF with two FORDGTs issues the same GL calls, uniforms and draws frame after frame",
@@ -1231,3 +1272,34 @@ test("golden: ENGAF with two FORDGTs issues the same GL calls, uniforms and draw
     }
     assert.deepEqual(digests, SCENE_CALLS_GOLDEN.golden);
   });
+
+test("a cropped PCG entry uploads at its stored size with its kept texels in the top-left corner", () => {
+  const { calls, constants, context } = recordingGl();
+  const entry = (payloadWidth?: number, payloadHeight?: number): PcgEntry => {
+    const width = payloadWidth ?? 8;
+    const height = payloadHeight ?? 8;
+    return {
+      name: "bg", offset: 0, spanSize: 0, paletteSelector: 0, encodingSelector: 0, encoding: "raw-bgr-inva",
+      storedWidth: 8, storedHeight: 8, logicalWidth: 5, logicalHeight: 3, tileColumns: 1, tileRows: 1, alphaFlag: false,
+      declaredPayloadBytes: 8 * 8 * 4, extraBytes: 0, payload: new Uint8Array(width * height * 4).map((_, i) => i),
+      ...(payloadWidth === undefined ? {} : { payloadWidth, payloadHeight }),
+    };
+  };
+  calls.length = 0;
+  context.uploadPcg(entry());
+  const whole = calls.filter(call => call.name.startsWith("texImage2D") || call.name.startsWith("texSubImage2D"));
+  assert.deepEqual(whole.map(call => [call.name, ...call.args.slice(3, 5)]), [["texImage2D", 8, 8]]);
+
+  calls.length = 0;
+  const cropped = entry(7, 5);
+  context.uploadPcg(cropped);
+  const uploads = calls.filter(call => call.name.startsWith("texImage2D") || call.name.startsWith("texSubImage2D"));
+  assert.equal(uploads.length, 2);
+  const [allocate, write] = uploads as [typeof uploads[0], typeof uploads[0]];
+  assert.deepEqual([allocate.name, ...allocate.args.slice(3, 5), allocate.args[8]], ["texImage2D", 8, 8, null]);
+  assert.deepEqual(write.args.slice(0, 6), [constants.get("TEXTURE_2D"), 0, 0, 0, 7, 5]);
+  assert.deepEqual(write.args[8], decodePcgEntryRgba(cropped));
+  // Same wrap and filtering as an uncropped UI texture: clamp to edge, linear, one level.
+  const wraps = calls.filter(call => call.name === "texParameteri" && call.args[2] === constants.get("CLAMP_TO_EDGE"));
+  assert.equal(wraps.length, 2);
+});

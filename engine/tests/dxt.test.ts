@@ -4,8 +4,9 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
-  decodeA8R8G8B8, decodeR8G8B8, decodeR8G8B8T8, decodeTextureMip, parseTexturesDxt,
+  decodeA8R8G8B8, decodeDxt1, decodeDxt3, decodeR8G8B8, decodeR8G8B8T8, decodeTextureMip, parseTexturesDxt,
 } from "../src/formats/dxt.js";
+import { decodePcgEntryRgba, type PcgEntry } from "../src/formats/pcg.js";
 import { NodeVfs } from "../src/vfs/nodeVfs.js";
 
 function words(...values: number[]): Buffer {
@@ -44,6 +45,79 @@ test("decoders handle 24-bit RGB, 32-bit inverted-alpha RGBT, and backward-compa
   assert.throws(() => decodeR8G8B8T8(Uint8Array.of(1, 2, 3)), /Invalid R8G8B8T8 payload size/);
 
   assert.deepEqual([...decodeA8R8G8B8(Uint8Array.of(1, 2, 3, 4))], [3, 2, 1, 4]);
+});
+
+/** The per-texel DXT1/DXT3 decoder the word-wise one replaced, kept as the reference it must match byte for byte. */
+function referenceDxt(data: Uint8Array, width: number, height: number, explicitAlpha: boolean): Uint8Array {
+  const pixels = new Uint8Array(width * height * 4);
+  const palette = new Uint8Array(16);
+  const expand = (offset: number, packed: number) => {
+    const r = packed >>> 11, g = (packed >>> 5) & 63, b = packed & 31;
+    palette[offset] = (r << 3) | (r >>> 2);
+    palette[offset + 1] = (g << 2) | (g >>> 4);
+    palette[offset + 2] = (b << 3) | (b >>> 2);
+    palette[offset + 3] = 255;
+  };
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  let offset = 0;
+  for (let row = 0; row < Math.ceil(height / 4); row++) {
+    for (let column = 0; column < Math.ceil(width / 4); column++) {
+      const colorOffset = offset + (explicitAlpha ? 8 : 0);
+      const color0 = view.getUint16(colorOffset, true), color1 = view.getUint16(colorOffset + 2, true);
+      const selectors = view.getUint32(colorOffset + 4, true);
+      const transparent = !explicitAlpha && color0 <= color1;
+      expand(0, color0);
+      expand(4, color1);
+      for (let channel = 0; channel < 3; channel++) {
+        const a = palette[channel]!, b = palette[4 + channel]!;
+        palette[8 + channel] = transparent ? (a + b) / 2 : (2 * a + b) / 3;
+        palette[12 + channel] = transparent ? 0 : (a + 2 * b) / 3;
+      }
+      palette[11] = 255;
+      palette[15] = transparent ? 0 : 255;
+      for (let y = 0; y < 4 && row * 4 + y < height; y++) {
+        for (let x = 0; x < 4 && column * 4 + x < width; x++) {
+          const texel = y * 4 + x;
+          const source = ((selectors >>> (texel * 2)) & 3) * 4;
+          const target = ((row * 4 + y) * width + column * 4 + x) * 4;
+          pixels[target] = palette[source]!;
+          pixels[target + 1] = palette[source + 1]!;
+          pixels[target + 2] = palette[source + 2]!;
+          pixels[target + 3] = explicitAlpha
+            ? ((data[offset + (texel >>> 1)]! >>> ((texel & 1) * 4)) & 15) * 17 : palette[source + 3]!;
+        }
+      }
+      offset += explicitAlpha ? 16 : 8;
+    }
+  }
+  return pixels;
+}
+
+test("word-wise DXT1, DXT3 and BGRA decoders match the per-byte decoders on every size and unaligned payloads", () => {
+  let seed = 12345;
+  const random = () => (seed = (seed * 1103515245 + 12345) >>> 0) >>> 24;
+  for (let width = 1; width <= 13; width++) {
+    for (let height = 1; height <= 13; height += 3) {
+      for (const explicitAlpha of [false, true]) {
+        const length = Math.ceil(width / 4) * Math.ceil(height / 4) * (explicitAlpha ? 16 : 8);
+        // Offset by one byte, as a payload inside a file buffer may be.
+        const data = new Uint8Array(length + 1).subarray(1);
+        for (let i = 0; i < length; i++) data[i] = random();
+        const decoded = explicitAlpha ? decodeDxt3(data, width, height) : decodeDxt1(data, width, height);
+        assert.deepEqual(decoded, referenceDxt(data, width, height, explicitAlpha), `${width}x${height} ${explicitAlpha}`);
+      }
+    }
+  }
+  const bgra = new Uint8Array(4 * 37 + 3).subarray(3);
+  for (let i = 0; i < bgra.length; i++) bgra[i] = random();
+  const swapped = decodeA8R8G8B8(bgra), inverted = decodeR8G8B8T8(bgra);
+  const entry = { encoding: "raw-bgr-inva", payload: bgra } as unknown as PcgEntry;
+  const pcg = decodePcgEntryRgba(entry);
+  for (let i = 0; i < bgra.length; i += 4) {
+    assert.deepEqual([...swapped.subarray(i, i + 4)], [bgra[i + 2], bgra[i + 1], bgra[i], bgra[i + 3]]);
+    assert.deepEqual([...inverted.subarray(i, i + 4)], [bgra[i], bgra[i + 1], bgra[i + 2], 255 - bgra[i + 3]!]);
+    assert.deepEqual([...pcg.subarray(i, i + 4)], [bgra[i + 2], bgra[i + 1], bgra[i], 255 - bgra[i + 3]!]);
+  }
 });
 
 test("parseTexturesDxt handles 24-bit class 1/5, format class 5 DXT1, omitted 0x10 flag, and trailing valid records", () => {

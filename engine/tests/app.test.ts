@@ -16,7 +16,7 @@ import {
   menuDrawItems, RCRES_LAYOUT, trackGroupLabel, updateAiFlippedTimer, type AppMenuScene, type MenuSceneContext,
   type RaceHudSource, aiReferenceGap, drawItemAt, FordRacing3App, LAZY_UI_TEXTURE_RETRIES, playerDrivingInput,
   TRACK_CYCLE_RECT, buildQuickRaceSetups, MODE_TEXT_KEYS, buildMenuCups, cupTextures, CUP_ICON_NODES,
-  FADED_GRAPHIC_ALPHA,
+  FADED_GRAPHIC_ALPHA, SCREEN_ART_WAIT_SECONDS, screenArtToLoad,
 } from "../src/app.js";
 import { CUP_PROGRESS_KEY } from "../src/game/cupProgress.js";
 import { cupDefinitions } from "../src/game/cupSession.js";
@@ -45,6 +45,8 @@ import { UiScreenInstance, type ResolvedUiDrawItem, type UiRect } from "../src/u
 import { HttpVfs } from "../src/vfs/httpVfs.js";
 import { NodeVfs } from "../src/vfs/nodeVfs.js";
 import { goldenFor, goldenHash } from "./goldenHash.js";
+import { findPcgEntry, parsePcg } from "../src/formats/pcg.js";
+import { GeometryCompiler } from "../src/render/geometryCompiler.js";
 
 const demoRoot = fileURLToPath(new URL("../../game", import.meta.url));
 const demoOptions = { skip: !existsSync(demoRoot) };
@@ -1380,24 +1382,32 @@ function appHarness(fields: Record<string, unknown> = {}) {
     status: "", disposed: false,
     gl: { gl: { isContextLost: () => false, drawingBufferWidth: 1280, drawingBufferHeight: 720 } },
     compiledModels: new Map(), pendingModels: new Map(), carConfigs: new Map(),
-    trackModelCache: new Map(), trackSpatialCache: new Map(),
+    trackModelCache: new Map(), trackSpatialCache: new Map(), raceLoadsInFlight: 0,
     turntableRequest: 0, turntableKey: "", turntableAngle: 0, loadRequestSeq: 0,
     hudAtlasRequestSeq: 0, hudAtlasErrorReported: false,
     pendingUiTextures: new Set(), uiTextureFailures: new Map(), uploadedScreenTextures: new Set(),
     sharedAudioLoaded: true, loadedEngineBankKey: "", engineBankRequestSeq: 0,
     scene: {
-      compileModel: () => {
+      // Cars and the track: compiled by the geometry compiler, then uploaded.
+      uploadModel: () => {
         calls.compiled++;
         return { id: calls.compiled, isDisposed: false, dispose() {} };
       },
     },
+    // Tracks compile for real (on this thread: no worker under Node); the fake cars' meshes are never read.
+    geometryCompiler: Object.assign(new GeometryCompiler(), { compileModel: async () => ({}) }),
     ui: {
       preloadTextures: (sources: Iterable<unknown>) => calls.preloaded.push(...sources),
       releaseTexture: (source: unknown) => calls.released.push(source),
     },
     audio: { update() {}, resume: async () => false, playMenu() {} },
+    parkedFrontEndArt: new Set(),
+    // Several harnesses share one real DemoAssets with the menu tests: parking its art would empty theirs.
+    parkFrontEndArt: () => undefined,
     ...fields,
   });
+  // Asset fakes only implement what a test reads: releasing the track bundle is a no-op there.
+  if (app.assets && typeof app.assets === "object") app.assets.release3dBundle ??= () => undefined;
   return { app, calls };
 }
 
@@ -1405,12 +1415,12 @@ test("getOrCompileModel shares one in-flight compile per key and never compiles 
   const bundle = deferred<unknown>();
   let bundleLoads = 0;
   const { app, calls } = appHarness({
-    assets: { load3dBundle: () => { bundleLoads++; return bundle.promise; } },
+    assets: { loadModelSource: () => { bundleLoads++; return bundle.promise; } },
   });
   const first = app.getOrCompileModel("3DDATA/CARS/A", "red");
   const second = app.getOrCompileModel("3ddata/cars/a", "RED");
   assert.equal(app.pendingModels.size, 1);
-  bundle.resolve({ xbx: {}, textures: {}, binInfo: {}, scene: {} });
+  bundle.resolve({ files: {}, textures: {} });
   const [a, b] = await Promise.all([first, second]);
   assert.equal(a, b, "concurrent callers get the same compiled model");
   assert.equal(calls.compiled, 1, "one GPU compile");
@@ -1420,10 +1430,10 @@ test("getOrCompileModel shares one in-flight compile per key and never compiles 
 
   // Disposed (or context lost) while the bundle loads: nothing is compiled and the pending entry clears.
   const late = deferred<unknown>();
-  app.assets = { load3dBundle: () => late.promise };
+  app.assets = { loadModelSource: () => late.promise };
   const cancelled = app.getOrCompileModel("3DDATA/CARS/B");
   app.disposed = true;
-  late.resolve({ xbx: {}, textures: {}, binInfo: {}, scene: {} });
+  late.resolve({ files: {}, textures: {} });
   await assert.rejects(cancelled, /cancelled/);
   assert.equal(calls.compiled, 1);
   assert.equal(app.pendingModels.size, 0);
@@ -1435,14 +1445,14 @@ test("turntable A -> B -> A invalidates the in-flight B request, so A stays on t
   const { app } = appHarness({
     assets: {
       translation: { entries: new Map() },
-      load3dBundle: (dir: string) => {
+      loadModelSource: (dir: string) => {
         if (!bundles.has(dir)) bundles.set(dir, deferred());
         return bundles.get(dir)!.promise;
       },
     },
     carConfigs: new Map([["A", cfg("A")], ["B", cfg("B")]]),
   });
-  const empty = { xbx: {}, textures: { textures: [] }, binInfo: {}, scene: {} };
+  const empty = { files: {}, textures: { textures: [] } };
   const loadA = app.loadTurntableCar("A");
   bundles.get("3DDATA/CARS/A")!.resolve(empty);
   await loadA;
@@ -1456,6 +1466,48 @@ test("turntable A -> B -> A invalidates the in-flight B request, so A stays on t
   await loadB;
   assert.equal(app.turntableModel, modelA, "the stale B load never replaces A");
   assert.equal(app.turntableKey, "3DDATA/CARS/A::");
+});
+
+test("car select keeps at most eight compiled cars, dropping the least recently used with their parsed bundles", async () => {
+  const ids = Array.from({ length: 11 }, (_, i) => `C${i}`);
+  const cfg = (id: string) => ({ shapeFolder: `3DDATA/CARS/${id}`, car: { id, liveries: [], fields: {} } });
+  const released: string[] = [];
+  const disposed: number[] = [];
+  const { app } = appHarness({
+    assets: {
+      translation: { entries: new Map() },
+      loadModelSource: async () => ({ files: {}, textures: { textures: [] } }),
+      release3dBundle: (dir: string) => released.push(dir),
+    },
+    carConfigs: new Map(ids.map(id => [id, cfg(id)])),
+  });
+  let next = 0;
+  app.scene.uploadModel = () => {
+    const id = next++;
+    const model = { id, isDisposed: false, dispose() { model.isDisposed = true; disposed.push(id); } };
+    return model;
+  };
+  for (const id of ids.slice(0, 8)) await app.loadTurntableCar(id);
+  assert.equal(app.compiledModels.size, 8);
+  assert.deepEqual(disposed, []);
+  // Looking at C0 again makes it the most recently used: C1 is the oldest now.
+  await app.loadTurntableCar("C0");
+  await app.loadTurntableCar("C8");
+  assert.deepEqual(disposed, [1]);
+  assert.deepEqual(released, ["3ddata/cars/c1"]);
+  // The racing cars stay however old, and nothing is dropped while a race loads.
+  const racing = app.compiledModels.get("3ddata/cars/c2::");
+  app.activeRace = { racers: [{ model: racing }] };
+  app.raceLoadsInFlight = 1;
+  await app.loadTurntableCar("C9");
+  assert.equal(app.compiledModels.size, 9);
+  app.raceLoadsInFlight = 0;
+  await app.loadTurntableCar("C10");
+  assert.equal(app.compiledModels.size, 8);
+  assert.deepEqual(disposed, [1, 3, 4]);
+  assert.equal(racing.isDisposed, false);
+  assert.equal(app.turntableModel.isDisposed, false);
+  assert.equal(app.turntableKey, "3DDATA/CARS/C10::");
 });
 
 test("HUD atlas: MPH -> KPH -> MPH never attaches the stale KPH atlas, and swaps free only dial sprites", async () => {
@@ -1502,6 +1554,54 @@ test("HUD atlas: MPH -> KPH -> MPH never attaches the stale KPH atlas, and swaps
   app.disposed = true;
   await app.ensureHudAtlas(race, "MPH");
   assert.equal(race.hudAtlas, kph);
+});
+
+test("a race parks the screen-sized menu art and inflates it back once the front end is idle", async () => {
+  const big = (name: string) => ({ name, storedWidth: 2048, storedHeight: 2048, payload: new Uint8Array(4) });
+  const registered = new Map<string, unknown>([
+    ["graphics/game/bkgnds/gamef.psd", big("gamef")], ["graphics/game/bkgnds/cmode.psd", big("cmode")],
+    ["graphics/game/dot.psd", { name: "dot", storedWidth: 64, storedHeight: 64, payload: new Uint8Array(4) }],
+  ]);
+  const reads: string[] = [];
+  let state = "LOADING";
+  const timers: (() => void)[] = [];
+  const { app, calls } = appHarness({
+    assets: {
+      parkUiTextures: (drop: (entry: { storedWidth: number; storedHeight: number }) => boolean) => {
+        const out = [...registered].filter(([, entry]) => drop(entry as never)).map(([key, entry]) => ({ key, entry }));
+        for (const { key } of out) registered.delete(key);
+        return out;
+      },
+      getPcgEntry: async (key: string) => { reads.push(key); registered.set(key, big(key)); return registered.get(key); },
+    },
+    menu: { getView: () => ({ state }) },
+    view: { setTimeout: (fn: () => void) => { timers.push(fn); return 0; } },
+  });
+  delete app.parkFrontEndArt;
+  const gamef = registered.get("graphics/game/bkgnds/gamef.psd");
+  app.uploadedScreenTextures.add(gamef);
+  app.parkFrontEndArt();
+  // Both backgrounds leave memory and the GPU; the small icon stays.
+  assert.deepEqual([...registered.keys()], ["graphics/game/dot.psd"]);
+  assert.equal(calls.released.length, 2);
+  assert.ok(!app.uploadedScreenTextures.has(gamef));
+  assert.equal(app.parkedFrontEndArt.size, 2);
+  // A second park while the first restore waits queues nothing twice.
+  app.parkFrontEndArt();
+  assert.equal(app.parkedFrontEndArt.size, 2);
+  // Nothing comes back while the race runs.
+  state = "IN_GAME";
+  for (let i = 0; i < 3; i++) timers.shift()?.();
+  await flush();
+  assert.deepEqual(reads, []);
+  // Back on the menus: one texture at a time.
+  state = "MAIN_MENU";
+  while (app.frontEndArtRestore) {
+    timers.shift()?.();
+    await flush();
+  }
+  assert.deepEqual(reads, ["graphics/game/bkgnds/gamef.psd", "graphics/game/bkgnds/cmode.psd"]);
+  assert.equal(app.parkedFrontEndArt.size, 0);
 });
 
 test("lazy UI textures retry a bounded number of times and skip big uploads once their screen closed", async () => {
@@ -1564,7 +1664,7 @@ test("Esc on LOADING cancels the in-flight race load: no failLoad, error or stat
   const { app, calls } = appHarness({
     assets: {
       defaultTrackId: "T1", tables: { tracks: new Map() }, translation: { entries: new Map() },
-      load3dBundle: () => track.promise, loadTrackData: () => new Promise(() => undefined),
+      read3dBundleFiles: () => track.promise, loadTrackData: () => new Promise(() => undefined),
       loadHudAtlas: () => Promise.resolve(undefined),
     },
     menu: {
@@ -1587,7 +1687,7 @@ test("Esc on LOADING cancels the in-flight race load: no failLoad, error or stat
 
   // A current load that fails is reported.
   const again = deferred<unknown>();
-  app.assets.load3dBundle = () => again.promise;
+  app.assets.read3dBundleFiles = () => again.promise;
   const current = app.loadRace(2, setup);
   again.reject(new Error("network down"));
   await current;
@@ -1598,7 +1698,7 @@ test("Esc on LOADING cancels the in-flight race load: no failLoad, error or stat
   const track3 = deferred<unknown>();
   const hud3 = deferred<unknown>();
   let failed3 = 0;
-  app.assets.load3dBundle = () => track3.promise;
+  app.assets.read3dBundleFiles = () => track3.promise;
   app.assets.loadHudAtlas = () => hud3.promise;
   app.menu.acceptsLoad = (id: number) => id === 3 && failed3 === 0;
   app.menu.failLoad = (id: number) => {
@@ -1620,7 +1720,7 @@ test("Esc on LOADING cancels the in-flight race load: no failLoad, error or stat
   const track3b = deferred<unknown>();
   const hud3b = deferred<unknown>();
   let failed3b = 0;
-  app.assets.load3dBundle = () => track3b.promise;
+  app.assets.read3dBundleFiles = () => track3b.promise;
   app.assets.loadHudAtlas = () => hud3b.promise;
   app.menu.acceptsLoad = (id: number) => id === 31 && failed3b === 0;
   app.menu.failLoad = (id: number) => {
@@ -1642,7 +1742,7 @@ test("Esc on LOADING cancels the in-flight race load: no failLoad, error or stat
   let accepts4 = true;
   const track4 = deferred<unknown>();
   const hud4 = deferred<unknown>();
-  app.assets.load3dBundle = () => track4.promise;
+  app.assets.read3dBundleFiles = () => track4.promise;
   app.assets.loadHudAtlas = () => hud4.promise;
   app.menu.getView = () => ({ state: accepts4 ? "LOADING" : "MAIN_MENU", settings: { speedUnits: units4 } });
   app.menu.acceptsLoad = (id: number) => id === 4 && accepts4;
@@ -1663,7 +1763,7 @@ test("Esc on LOADING cancels the in-flight race load: no failLoad, error or stat
   let accepts5 = true;
   const track5 = deferred<unknown>();
   const hud5 = deferred<unknown>();
-  app.assets.load3dBundle = () => track5.promise;
+  app.assets.read3dBundleFiles = () => track5.promise;
   app.assets.loadHudAtlas = () => hud5.promise;
   app.menu.getView = () => ({ state: accepts5 ? "LOADING" : "MAIN_MENU", settings: { speedUnits: "MPH" } });
   app.menu.acceptsLoad = (id: number) => id === 5 && accepts5;
@@ -1792,6 +1892,60 @@ test("a race load finishing after Esc (or after the menu moved on) never becomes
     assert.ok(!calls.statuses.some(status => status.startsWith("Racing")), cancel);
     assert.equal(calls.errors.length, 0, cancel);
   }
+});
+
+test("a race load fetches every car and the engine sound alongside the track, and the bar moves per car", demoOptions, async () => {
+  const { assets, cars, tracks } = await frontEnd();
+  const menu = new MenuController({ cars, tracks, trackId: assets.defaultTrackId, languages: assets.languages });
+  const track = deferred<void>();
+  const requested: string[] = [];
+  const banks: string[] = [];
+  const raceAssets = Object.create(assets) as typeof assets;
+  raceAssets.loadModelSource = async (dir: string) => {
+    requested.push(dir.toUpperCase());
+    if (/TRACKS/i.test(dir)) await track.promise;
+    return assets.loadModelSource(dir);
+  };
+  raceAssets.read3dBundleFiles = async (dir: string) => {
+    requested.push(dir.toUpperCase());
+    await track.promise;
+    return assets.read3dBundleFiles(dir);
+  };
+  raceAssets.loadSpc = (path: string) => { banks.push(path.toUpperCase()); return assets.loadSpc(path); };
+  const { app } = appHarness({ assets: raceAssets, menu, carConfigs: new Map(assets.installedCars.map(cfg => [cfg.car.id, cfg])) });
+  app.loadEngineBankForCar = async () => undefined;
+  const progress: number[] = [];
+  const setLoadProgress = menu.setLoadProgress.bind(menu);
+  menu.setLoadProgress = (id: number, value: number) => { progress.push(value); return setLoadProgress(id, value); };
+  let completedAt: { banks: number } | undefined;
+  const completeLoad = menu.completeLoad.bind(menu);
+  menu.completeLoad = (id: number) => { completedAt = { banks: banks.length }; return completeLoad(id); };
+
+  press(menu, "anyKey");
+  menu.updateRaceOptions({ opponents: 5 });
+  menu.activate("select-car");
+  menu.activate("launch");
+  const launch = menu.drainCommands().find(command => command.type === "LaunchRaceRequest");
+  assert.ok(launch && launch.type === "LaunchRaceRequest");
+  const loading = app.loadRace(launch.requestId, launch.setup);
+  await flush();
+
+  // With the track still downloading, all six cars are already requested and the bar has moved for those that landed.
+  const carDirs = requested.filter(dir => !/TRACKS/.test(dir));
+  assert.equal(carDirs.length, 6, `cars requested before the track arrived: ${carDirs.join(", ")}`);
+  assert.ok(progress.length >= 2, `per-car progress while the track loads (${progress.join(", ")})`);
+  track.resolve();
+  await loading;
+
+  assert.equal(menu.getView().state, "IN_GAME");
+  assert.equal(app.activeRace?.racers.length, 6);
+  // 0.08, one step per car, one for the track, then 1: never backwards.
+  assert.ok(progress.length >= 6 + 3, `progress steps: ${progress.join(", ")}`);
+  for (let i = 1; i < progress.length; i++) assert.ok(progress[i]! >= progress[i - 1]!, `progress went back: ${progress.join(", ")}`);
+  assert.equal(progress.at(-1), 1);
+  const { bankPath } = resolveCarEngineSound(app.activeRace!.racers[0]!.config, assets.tables.engineSounds);
+  assert.ok(completedAt && completedAt.banks > 0 && banks.includes(bankPath.toUpperCase()),
+    `the player's engine bank (${bankPath}) is requested before the race starts (${banks.join(", ")})`);
 });
 
 // ─── Pointer-only front end (scene.filterInput + MenuController, as FordRacing3App.stepMenu runs them) ─────
@@ -2004,9 +2158,9 @@ test("canceled/obsolete HUD atlas rejections report no error, A->B->A restores t
     carConfigs: new Map([["CAR_A", carA], ["CAR_B", carB]]),
     assets: {
       translation: { entries: new Map() },
-      load3dBundle: (dir: string) => (dir === "3DDATA/CARS/A" ? Promise.resolve({}) : pendingB.promise),
+      loadModelSource: (dir: string) => (dir === "3DDATA/CARS/A" ? Promise.resolve({}) : pendingB.promise),
     },
-    scene: { compileModel: () => modelA },
+    scene: { uploadModel: () => modelA },
   });
   await ttApp.loadTurntableCar("CAR_A");
   const loadB = ttApp.loadTurntableCar("CAR_B");
@@ -2588,4 +2742,131 @@ test("CMPDS rows of every playable cup fit their columns with the real track nam
     "COMPETITION9 LOGGING COMPANY (REVERSE), RACING LI...",
     "COMPETITION12 THE FISHING TOWN (REVERSE), STANDAR...",
   ]);
+});
+
+// ─── Lazy front-end art: the first screen loads only its own PCGs, later screens load theirs on open ─────────
+
+test("START loads only its own art; a BKGNDS screen loads its background when opened and draws as if preloaded", demoOptions, async () => {
+  const base = await NodeVfs.open(demoRoot);
+  const reads: string[] = [];
+  const vfs = {
+    has: (path: string) => base.has(path),
+    readBytes: (path: string) => { reads.push(path.toLowerCase()); return base.readBytes(path); },
+    readUnpacked: (path: string) => { reads.push(path.toLowerCase()); return base.readUnpacked(path); },
+    readText: (path: string) => base.readText(path),
+    list: (prefix?: string) => base.list(prefix),
+  };
+  const assets = await DemoAssets.load(vfs);
+  reads.length = 0;
+  const { ctx: preloadedCtx, cars, tracks } = await frontEnd();
+  const ctx: MenuSceneContext = { ...preloadedCtx, getTextureSize: assets.getUiTextureSize, fonts: assets.fonts };
+  const view = new MenuController({ cars, tracks, trackId: assets.defaultTrackId, languages: assets.languages }).getView();
+  const open = async (state: MenuState) => {
+    const first = buildMenuScene(state, { ...view, state }, ctx)!;
+    const missing = screenArtToLoad(first.screen, assets);
+    await Promise.all(missing.map(target => assets.getPcgEntry(target.registeredKey)));
+    const scene = buildMenuScene(state, { ...view, state }, ctx)!;
+    assert.deepEqual(screenArtToLoad(scene.screen, assets), [], `${state} has all of its art after one load`);
+    return { scene, missing };
+  };
+
+  const start = await open("START");
+  assert.ok(start.missing.length > 0);
+  assert.deepEqual([...new Set(reads)], ["graphics/game/graphics.pcg"],
+    "the first screen reads neither BKGNDS, COMMON nor LOADING");
+
+  for (const [state, background] of [["MAIN_MENU", "gamef"], ["OPTIONS", "49"]] as const) {
+    reads.length = 0;
+    const { scene, missing } = await open(state);
+    assert.ok(missing.some(target => target.pcgPath === "graphics/game/bkgnds/graphics.pcg" && target.entryName === background), state);
+    // The lazily loaded screen resolves to exactly the draw items of the fully preloaded front end.
+    const preloaded = buildMenuScene(state, { ...view, state }, preloadedCtx)!;
+    assert.deepEqual(menuDrawItems(scene), menuDrawItems(preloaded), state);
+    drawUiDrawItems(new UiBatchBuilder(1280, 720), menuDrawItems(scene), {
+      texture: key => assets.getLoadedUiTexture(key), font: slot => assets.fonts[slot],
+      onMissingTexture: key => assert.fail(`${state} lazily requested ${key}`),
+    });
+  }
+  // MAIN_MENU copied only GAMEF out of BKGNDS, so OPTIONS streams the file once more for its own background.
+  assert.equal(reads.filter(path => path === "graphics/game/bkgnds/graphics.pcg").length, 1, "OPTIONS reads BKGNDS once");
+  // Every other screen, opened lazily, draws exactly what the preloaded front end draws.
+  for (const state of Object.keys(MENU_SCREEN_SCRIPTS) as MenuState[]) {
+    if (MENU_SCREEN_SCRIPTS[state] === null) continue;
+    const { scene } = await open(state);
+    assert.deepEqual(menuDrawItems(scene), menuDrawItems(buildMenuScene(state, { ...view, state }, preloadedCtx)!), state);
+  }
+
+  // Front-end entries are streamed out of their PCG: no inflated collection is kept, each entry owns a tight
+  // buffer, and a 1920×1080 background stored as 2048×2048 keeps only the texels that can be sampled.
+  const gamef = assets.getLoadedUiTexture("GRAPHICS\\GAME\\BKGNDS\\GAMEF.PSD")!;
+  assert.equal(gamef.payload.buffer.byteLength, gamef.payload.byteLength);
+  assert.deepEqual([gamef.storedWidth, gamef.storedHeight, gamef.logicalWidth, gamef.logicalHeight], [2048, 2048, 1920, 1080]);
+  assert.deepEqual([gamef.payloadWidth, gamef.payloadHeight], [1922, 1082]);
+  assert.equal(gamef.payload.byteLength, 1922 * 1082 * 4);
+  const whole = findPcgEntry(parsePcg(await base.readUnpacked("GRAPHICS/GAME/BKGNDS/graphics.pcg")), "gamef")!;
+  for (const row of [0, 539, 1081]) {
+    assert.deepEqual(gamef.payload.subarray(row * 1922 * 4, (row + 1) * 1922 * 4),
+      whole.payload.subarray(row * 2048 * 4, row * 2048 * 4 + 1922 * 4), `row ${row}`);
+  }
+  const { collectionBytes } = await assets.compactUiTextures();
+  assert.equal(collectionBytes, 0, "no front-end PCG was inflated whole");
+  assert.equal(assets.getLoadedUiTexture("GRAPHICS\\GAME\\BKGNDS\\GAMEF.PSD"), gamef);
+  reads.length = 0;
+  assert.equal(await assets.getPcgEntry("GRAPHICS\\GAME\\BKGNDS\\GAMEF.PSD"), gamef);
+  assert.deepEqual(reads, [], "a registered entry needs no read after compaction");
+  assert.ok(await assets.getPcgEntry("GRAPHICS\\GAME\\BKGNDS\\FORD.PSD"));
+  assert.deepEqual(reads, ["graphics/game/bkgnds/graphics.pcg"], "an unregistered entry reads its PCG again");
+});
+
+test("a screen opened before its art holds the last shown screen, then rebuilds once the art settles", async () => {
+  const loaded = new Set<string>();
+  const loads = new Map<string, Deferred<unknown>>();
+  let rebuilds = 0;
+  const ref = (key: string) => ({ pcgPath: "graphics/game/bkgnds/graphics.pcg", entryName: key, registeredKey: key });
+  const screen = { getTextureRefs: () => [ref("a"), ref("b")] };
+  const { app, calls } = appHarness({
+    clock: 0, unavailableScreenArt: new Set(),
+    assets: {
+      unloadedUiTextures: (targets: { registeredKey: string }[]) => targets.filter(t => !loaded.has(t.registeredKey)),
+      getPcgEntry: (key: string) => { const d = deferred<unknown>(); loads.set(key, d); return d.promise; },
+      getLoadedUiTexture: () => undefined,
+    },
+    menu: { screen, rebuildScene: () => { rebuilds++; } },
+  });
+  // A screen replaced in the same call stack (passed through on the way to another) loads nothing.
+  assert.equal(app.holdForScreenArt(screen), true);
+  app.menu.screen = {};
+  await flush();
+  assert.deepEqual([...loads.keys()], []);
+  app.menu.screen = screen;
+
+  assert.equal(app.holdForScreenArt(screen), true);
+  assert.equal(app.waitingForScreenArt(), true);
+  await flush();
+  assert.deepEqual([...loads.keys()], ["a", "b"]);
+  loaded.add("a");
+  loads.get("a")!.resolve({});
+  loads.get("b")!.resolve(undefined);
+  await flush();
+  assert.equal(rebuilds, 1, "the screen is rebuilt once its art settles");
+  assert.equal(app.waitingForScreenArt(), false);
+  assert.deepEqual([...app.unavailableScreenArt], ["b"], "an entry that is not there is not waited on again");
+  assert.deepEqual(screenArtToLoad(screen, app.assets, app.unavailableScreenArt), []);
+  assert.equal(app.holdForScreenArt(screen), false);
+
+  // A wait the menu moved away from never rebuilds; a wait that outlasts the limit shows the screen anyway.
+  loaded.clear();
+  app.unavailableScreenArt.clear();
+  assert.equal(app.holdForScreenArt(screen), true);
+  await flush();
+  app.menu.screen = {};
+  loads.get("a")!.resolve({});
+  await flush();
+  assert.equal(rebuilds, 1);
+  app.menu.screen = screen;
+  assert.equal(app.holdForScreenArt(screen), true);
+  app.clock = SCREEN_ART_WAIT_SECONDS + 1;
+  assert.equal(app.waitingForScreenArt(), false);
+  assert.equal(app.screenArtWait, undefined);
+  assert.deepEqual(calls.released, []);
 });

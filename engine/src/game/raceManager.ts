@@ -3,9 +3,10 @@ import type {
 } from "../formats/databases";
 import { clamp, lerp, quatFromAxisAngle, type Quat, type Vec3 } from "../math/mat4";
 import {
-  sampleRacingLine, trackProgressDelta, validateCircuit, wrapTrackProgress,
+  newLineSample, sampleRacingLine, sampleRacingLineInto, trackProgressDelta, validateCircuit, wrapTrackProgress,
   type CarControlOutput, type CarTelemetryView, type TrackProgressSample,
 } from "./aiDriver";
+import { hypot2 } from "../math/hypot";
 
 export type RaceMode = "RACING" | "RACING_BOOST" | "ELIMINATION" | "RACELINE" | "OVERTAKE";
 /** The RULES.DAT modes this engine plays; the others (DRAFTING, DUEL, ...) are not implemented yet. */
@@ -189,7 +190,7 @@ export function racingLineRibbon(
   for (let i = 0; i < count; i++) {
     const distance = RACELINE_RIBBON_START + (RACELINE_RIBBON_END - RACELINE_RIBBON_START) * i / (count - 1);
     const { position, lateral } = sampleRacingLine(line, u + distance / line.length, 0, true);
-    const length = Math.hypot(lateral[0], lateral[2]) || 1;
+    const length = hypot2(lateral[0], lateral[2]) || 1;
     const x = lateral[0] / length * half;
     const z = lateral[2] / length * half;
     const y = (sampleGroundHeight(ground, position[0], position[2]) ?? position[1]) + ribbonLift;
@@ -229,7 +230,7 @@ function linePlacement(
   const sample = sampleRacingLine(line, u, lateralOffset ?? 0, lateralOffset === undefined);
   const { position, forward } = sample;
   position[1] = sampleGroundHeight(ground, position[0], position[2]) ?? position[1];
-  const length = Math.hypot(forward[0], forward[2]);
+  const length = hypot2(forward[0], forward[2]);
   const heading: Vec3 = length > 0 ? [forward[0] / length, 0, forward[2] / length] : [0, 0, 1];
   return {
     position, forward: heading, yaw: Math.atan2(heading[0], heading[2]),
@@ -395,6 +396,11 @@ export class RaceManager {
   private overtakeResult: "WON" | "LOST" | null = null;
   private recycleCount = 0;
   private pendingRecycles: OvertakeRecycle[] = [];
+  /** `snapshotStandings()` since the last change to any car's state or the clock; see `standings`. */
+  private standingsCache: readonly RaceStanding[] | undefined;
+  /** Reused by `update`: this step's moving cars, and the line sample `updateWrongWay` reads. */
+  private readonly steps: { state: EntrantState; observation: RaceObservation; delta: number }[] = [];
+  private readonly lineSample = newLineSample();
 
   constructor(private readonly options: RaceManagerOptions) {
     validateCircuit(options.line);
@@ -495,8 +501,12 @@ export class RaceManager {
     return this.phase === "RACING" && this.raceTime < goSeconds ? "GO!" : null;
   }
 
+  /**
+   * The current standings. The same array is handed out until the race next changes (`update`, a started boost), so
+   * reading it several times a frame sorts and copies the rows once.
+   */
   get standings(): readonly RaceStanding[] {
-    return this.frozenStandings ?? this.snapshotStandings();
+    return this.frozenStandings ?? (this.standingsCache ??= this.snapshotStandings());
   }
 
   get finalStandings(): readonly RaceStanding[] | undefined { return this.frozenStandings; }
@@ -540,6 +550,7 @@ export class RaceManager {
    */
   tryBoost(id: string): boolean {
     if (!this.canStartBoost(id)) return false;
+    this.standingsCache = undefined;
     const state = this.states.get(id)!;
     if (this.options.mode === "RACELINE") state.energy = 0;
     else state.boostCharges--;
@@ -582,6 +593,7 @@ export class RaceManager {
   }
 
   update(dt: number, observations: readonly RaceObservation[]): void {
+    this.standingsCache = undefined;
     let elapsed = Number.isFinite(dt) ? Math.max(0, dt) : 0;
     if (this.phase === "FINISHED") {
       this.postRaceTime += elapsed;
@@ -600,15 +612,26 @@ export class RaceManager {
     }
     if (elapsed === 0) return;
 
-    const byId = new Map(observations.map(observation => [observation.id, observation]));
-    const steps: { state: EntrantState; observation: RaceObservation; delta: number }[] = [];
+    // Pooled step records; the first `stepCount` are this update's, in the states' order.
+    const steps = this.steps;
+    let stepCount = 0;
     let fraction = 1;
     for (const state of this.states.values()) {
-      const observation = byId.get(state.entrant.id);
+      // The last observation with this id (as a Map built from them kept).
+      let observation: RaceObservation | undefined;
+      for (let i = observations.length - 1; i >= 0; i--) {
+        if (observations[i]!.id === state.entrant.id) {
+          observation = observations[i];
+          break;
+        }
+      }
       if (!observation || state.finishTime !== null || state.eliminatedOnLap !== null
         || !Number.isFinite(observation.track.u)) continue;
       const delta = trackProgressDelta(state.u, observation.track.u);
-      steps.push({ state, observation, delta });
+      const step = steps[stepCount++] ??= { state, observation, delta };
+      step.state = state;
+      step.observation = observation;
+      step.delta = delta;
       const remaining = this.options.laps - state.progress;
       if (!this.overtakeConfig && state.entrant.isPlayer && state.lapStart !== null && remaining > 0 && delta >= remaining) {
         fraction = remaining / delta;
@@ -624,7 +647,8 @@ export class RaceManager {
     this.raceTime += racingElapsed;
     const replenished: EntrantState[] = [];
     const crossed: EntrantState[] = [];
-    for (const { state, observation, delta } of steps) {
+    for (let s = 0; s < stepCount; s++) {
+      const { state, observation, delta } = steps[s]!;
       const advance = delta * fraction;
       const previous = state.progress;
       state.u = wrapTrackProgress(state.u + advance);
@@ -675,9 +699,17 @@ export class RaceManager {
         }
       }
     }
-    let playerFinished = steps.some(({ state }) => state.entrant.isPlayer && state.finishTime !== null);
+    let playerFinished = false;
+    for (let s = 0; s < stepCount && !playerFinished; s++) {
+      const state = steps[s]!.state;
+      playerFinished = state.entrant.isPlayer === true && state.finishTime !== null;
+    }
     if (this.options.mode === "ELIMINATION") this.applyEliminationCuts(crossed, playerFinished);
-    if (before) playerFinished = this.updateOvertake(before, steps);
+    if (before) playerFinished = this.updateOvertake(before, steps.slice(0, stepCount));
+    for (let s = 0; s < stepCount; s++) {
+      // Drop the references, so a removed car's observation is not kept alive.
+      (steps[s] as { observation: RaceObservation | undefined }).observation = undefined;
+    }
     if (playerFinished || Array.from(this.states.values()).some(state => state.entrant.isPlayer && state.eliminatedOnLap !== null)) {
       this.currentPhase = "FINISHED";
       this.postRaceTime = elapsed - racingElapsed;
@@ -824,8 +856,9 @@ export class RaceManager {
   }
 
   private updateWrongWay(state: EntrantState, car: CarTelemetryView, delta: number, dt: number): void {
-    const { forward } = sampleRacingLine(this.options.line, state.u, 0, false);
-    const length = Math.hypot(forward[0], forward[2]) * Math.hypot(car.forward[0], car.forward[2]);
+    sampleRacingLineInto(this.options.line, state.u, 0, false, this.lineSample);
+    const forward = this.lineSample.forward;
+    const length = hypot2(forward[0], forward[2]) * hypot2(car.forward[0], car.forward[2]);
     const dot = length > 0 ? (forward[0] * car.forward[0] + forward[2] * car.forward[2]) / length : 0;
     const moving = car.speed > 1;
     state.negativeTime = moving && delta < -1e-5 ? state.negativeTime + dt : 0;

@@ -22,6 +22,7 @@ import {
   AI_GRID_HOLD_THROTTLE, aiControlToDrivingInput, applyOvertakeRecycle, driveAiRacer, overtakeTopSpeed, gridHoldInput, holdOnGrid, lineLateralOffset,
   resolveRacerCollisions, resolveTrackDifficultyScales, sampleRacers, updateAiRecovery, type RaceStepRacer,
 } from "./raceStep";
+import { hypot2 } from "../math/hypot";
 
 export const SWEEP_LINEUP = ["SHELBY_GR1", "FORD_GT", "MODEL_T", "RS200", "F150", "CHAMP_CAR"] as const;
 export const SWEEP_SECONDS = 45;
@@ -199,7 +200,7 @@ const finite = (v: readonly number[]) => v.every(Number.isFinite);
 
 /** Horizontal angle between two vectors, in [0, π], or 0 when either has no horizontal length. */
 function horizontalAngle(a: readonly number[], b: readonly number[]): number {
-  const la = Math.hypot(a[0]!, a[2]!), lb = Math.hypot(b[0]!, b[2]!);
+  const la = hypot2(a[0]!, a[2]!), lb = hypot2(b[0]!, b[2]!);
   if (!(la > 1e-9 && lb > 1e-9)) return 0;
   return Math.acos(Math.max(-1, Math.min(1, (a[0]! * b[0]! + a[2]! * b[2]!) / (la * lb))));
 }
@@ -276,7 +277,9 @@ export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: S
   const carImpulse = new Array<number>(racers.length).fill(0);
   for (let frame = 0; race.elapsedRaceTime < raceSeconds && race.phase !== "FINISHED" && frame < (raceSeconds + 30) / dt; frame++) {
     const mobile = race.canMove;
-    const playerProgress = race.standings.find(s => s.isPlayer)?.progress ?? 0;
+    // One standings snapshot per step, as the app's race step takes (progress only changes in `race.update`).
+    const stepStandings = race.standings;
+    const playerProgress = stepStandings.find(s => s.isPlayer)?.progress ?? 0;
     const samples = sampleRacers(spatial, line, racers);
     const observations: RaceObservation[] = [];
     for (let i = 0; i < racers.length; i++) {
@@ -287,7 +290,7 @@ export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: S
         holdOnGrid(r.physics, race.grid[i]!);
       } else {
         r.flipResets += stepMobileSweepRacer(r, dt, race.phase, race.phaseElapsed, () => {
-          const standing = race.standings.find(s => s.id === r.id);
+          const standing = stepStandings.find(s => s.id === r.id);
           const gap = ((standing?.progress ?? 0) - playerProgress) * line.length;
           const control = driveAiRacer(r.ai, r, dt, samples, i, overtake ? undefined : gap);
           forward[i] = control.driveDirection > 0;
@@ -333,7 +336,7 @@ export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: S
       r.distance += trackProgressDelta(r.lastU, progress.interpolant) * line.length;
       r.lastU = progress.interpolant;
 
-      const speed = Math.hypot(state.linearVelocity[0], state.linearVelocity[2]);
+      const speed = hypot2(state.linearVelocity[0], state.linearVelocity[2]);
       const slip = horizontalAngle(state.forward, state.linearVelocity);
       if (r.spinning) {
         if (slip < SPIN_END_ANGLE_RAD || speed < SPIN_END_SPEED_MPS) r.spinning = false;

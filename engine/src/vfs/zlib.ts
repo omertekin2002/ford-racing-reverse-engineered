@@ -1,5 +1,7 @@
 const MAX_TRAILING_INFLATE_BYTES = 64 * 1024 * 1024;
 const HARD_INFLATE_CAP_BYTES = 256 * 1024 * 1024;
+/** Compressed bytes handed to `DecompressionStream` at a time. */
+const INFLATE_INPUT_SLICE_BYTES = 1 << 20;
 
 const CODE_LENGTH_ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15] as const;
 const LENGTH_BASE = [
@@ -290,33 +292,41 @@ export function hasFr3Wrapper(bytes: Uint8Array): boolean {
   return (cmf & 0x0f) === 8 && (cmf >>> 4) <= 7 && ((cmf << 8) | flg) % 31 === 0;
 }
 
-/** Inflate a complete stream, checking the size before retaining each output chunk. */
+/**
+ * Inflate a complete stream into one buffer of the declared size, checking the size before copying each output
+ * chunk. Chunks are copied as they arrive, so a large file (BKGNDS inflates to ~307 MB) never holds both the chunk
+ * list and the joined copy at once.
+ */
 export async function inflate(
   bytes: Uint8Array,
   format: "deflate" | "deflate-raw",
   expectedSize: number,
 ): Promise<Uint8Array> {
+  let offset = 0;
   const source = new ReadableStream<Uint8Array<ArrayBuffer>>({
-    start(controller) {
-      // Copy into an ordinary ArrayBuffer, including when the input is a Buffer
-      // subview or backed by SharedArrayBuffer.
-      controller.enqueue(new Uint8Array(bytes));
-      controller.close();
+    pull(controller) {
+      if (offset >= bytes.length) return controller.close();
+      // Copy into an ordinary ArrayBuffer (the input may be a Buffer subview or backed by SharedArrayBuffer), a
+      // slice at a time, so a large file is never copied whole.
+      controller.enqueue(bytes.slice(offset, offset + INFLATE_INPUT_SLICE_BYTES));
+      offset += INFLATE_INPUT_SLICE_BYTES;
     },
   });
   const reader = source.pipeThrough(new DecompressionStream(format)).getReader();
-  const chunks: Uint8Array[] = [];
+  let output: Uint8Array | undefined;
   let size = 0;
   try {
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
-      size += value.length;
-      if (size > expectedSize) {
+      if (size + value.length > expectedSize) {
         await reader.cancel();
         throw new Error(`Inflated data exceeds declared size ${expectedSize}`);
       }
-      chunks.push(value);
+      // Allocated on the first chunk, so an empty or failing stream allocates nothing.
+      output ??= new Uint8Array(expectedSize);
+      output.set(value, size);
+      size += value.length;
     }
   } finally {
     reader.releaseLock();
@@ -325,13 +335,7 @@ export async function inflate(
   if (size !== expectedSize) {
     throw new Error(`Inflated size ${size} does not match declared size ${expectedSize}`);
   }
-  const output = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    output.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return output;
+  return output ?? new Uint8Array(0);
 }
 
 export async function unpackFr3Resource(bytes: Uint8Array): Promise<Uint8Array> {
