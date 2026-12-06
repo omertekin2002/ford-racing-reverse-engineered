@@ -8,8 +8,9 @@ the TypeScript + WebGL2 engine in `engine/` and is ported from it bottom-up, one
    scene files, `graphics.pcg` UI textures, the SPC sound banks with their MPC/VPC cue indexes, the bitmap fonts with
    their text shaping, the TLATE translation tables, the `.UI` scripts and every text database, see below)
 3. physics and simulation (started: `fr3-physics`, the vehicle model's pure functions, the car setup the
-   `VehiclePhysics` constructor derives, its per-step driving simulation, and the real tracks' collision worlds it
-   drives on, see below)
+   `VehiclePhysics` constructor derives, its per-step driving simulation, the real tracks' collision worlds it
+   drives on, the race rules, the car-to-car collisions and the AI driver, so a whole six-car AI race runs headless,
+   see below)
 4. rendering
 5. the app and its web build
 
@@ -285,6 +286,38 @@ rivals recycled ahead of the field for the caller to place). `standings()`, `fin
 after the finish) return TypeScript's bits. `QuickRaceSelector` and `overtakeRules` (the OT_TIME/OTLIMIT/OTSPC table
 lookup, whose tables fr3-formats does not parse yet) are not ported; the caller passes an `OvertakeRules`.
 
+The `collision` module ports `resolveCarCollision` from `engine/src/physics/collision.ts` (the wall contacts were
+already on `Vehicle`): the deepest of every pair of the two cars' collision spheres, first one on a tie, with the normal
+falling back to the relative velocity (or [1, 0, 0]) when two centres coincide, a saturating impulse
+(`-40000 · expm1(-|raw| / 40000)`) of 0.3 of the closing speed at the contact point, and the penetration pushed out in
+inverse proportion to the masses.
+
+The `ai` module ports `engine/src/game/aiDriver.ts`'s `AiDriver` and `catchupPower`, and `measureAiCarLimits` from
+`aiCarLimits.ts` (the braking and skidpad runs on a featureless 2 km-wide road, `limits_road()`). Each
+`AiDriver::update(dt, frame)` plans corner speeds from the racing line's curvature and crests and braking points for the
+corners ahead, picks a passing lane around the nearest car worth passing (with V8's sort order on ties), brakes for the
+traffic in the lane it holds or crosses, eases its lane deviation at a capped sideways rate, steers by pure pursuit with
+a derivative term, slide counter-steer, the edge guard and RACELINE's slip-rate damping, lifts as the tail steps out,
+holds the uphill pedal, decides RACING_BOOST boosts, and runs the blocked and stall timers that back a stuck car out,
+alternating the steering. `jsmath` gained `expm1` and `acos`, the `libm` crate's fdlibm ports, which match Node 24 on
+1,000,000 samples each where `f64::exp_m1` and `f64::acos` differ on 0.16% and 2.2% of them.
+
+The `race_step` module ports `engine/src/game/raceStep.ts`, the per-frame pieces `FordRacing3App.stepRace` runs for every
+car: `ai_control_to_driving_input`, the flip and low-speed recovery timers (`update_ai_recovery`), `sample_racers` and
+`ai_obstacles_for` (what the AI sees of the others), `drive_ai_racer`, `resolve_racer_collisions` (every pair once, in
+order), `grid_hold_input`/`hold_on_grid`, `apply_overtake_recycle` and `overtake_top_speed`.
+
+The `sweep` module ports `raceSweep.ts`'s `runSweepTrack`, the headless race the TypeScript race sweep and its tests run
+through the same functions as the browser build: the lineup on `RaceManager`'s grid, held through the intro and
+countdown, then every car driven by its own `AiDriver` (the first one standing in for the player), with collisions,
+recovery, catch-up and OVERTAKE's recycles, measuring distance, spin-outs and the contact before each, wrong-way and
+reversing time, flip resets and NaN. `SweepOptions::laps` races to the finish (TypeScript's sweep runs 99 laps, so its
+race never ends; `raceSweep.ts` now takes the same `laps` option). ELIMINATION is not part of the sweep, as in TypeScript.
+
+`cargo run --release -p fr3-physics --example ai_race -- ../game [TRACK] [MODE] [--laps N] [--difficulty LEVEL]` runs a
+whole six-car AI race in Rust from the grid through 3-2-1-GO to the finish, printing each lap, OVERTAKE pass and the
+final standings with every car's spin-outs, flip resets and distance, then the stepping cost.
+
 `cargo run --release -p fr3-physics --example race -- ../game [TRACK] [MODE] [--laps N]` runs a whole race in Rust:
 the race sweep's six cars on a real track, held on the grid through the countdown, then driven by the parity oracle's
 pure-pursuit driver under `RaceManager`'s rules to the finish, printing each lap, cut, pass and the final standings.
@@ -370,7 +403,18 @@ turn: six `sim::Vehicle` cars on `TrackSpatial` held on their grid slots through
 the app observes them, recycled where OVERTAKE says, to two seconds after the finish. After every frame it compares the
 phase, the countdown label, the standings, the eliminations, OVERTAKE's and RACELINE's status, boost answers,
 recycles, `finish_control` and (in the races) every car's position and speed with TypeScript's bit for bit;
-`examples/race_parity.rs` runs it in WebAssembly too. They need oracles written by the
+`examples/race_parity.rs` runs it in WebAssembly too. Its AI oracle test measures every installed car's AI limits,
+then runs 20,000 cases of the race-step helpers with random and exact-threshold inputs (`ai_control_to_driving_input`,
+`is_ai_car_blocked`, the flip timer, the track difficulty scales and `update_ai_recovery` on a real body that resets
+onto the road when flipped), 4,000 car-to-car contacts between random installed cars in random poses (a fifth of them
+touching, some twins in the same pose whose sphere centres coincide and whose deepest contacts tie), two 240-frame AI
+driver sequences on every installed track (random options and synthetic cars that stop, slide, reverse, climb and park
+dead on the line, up to seven cars around them, some parked or level with each other, zero, negative, NaN and odd
+steps, resets), comparing the controls and all of the driver's state after every frame; then (with the script's
+`--races`) the engine's own `runSweepTrack` on every installed track, cycling through RACING, RACING_BOOST, RACELINE and
+OVERTAKE and the three difficulty levels, 45 s from GO, and on every tenth track a 2-lap race to the finish, comparing
+the race status and every car's body, recovery timers, AI state and car-to-car impulse after every frame, and the
+sweep's results; `examples/ai_parity.rs` runs it in WebAssembly too. They need oracles written by the
 TypeScript engine, the physics ones with Node 24, and skip themselves without them (outside CI):
 
 ```sh
@@ -393,6 +437,7 @@ npx --prefix engine tsx engine/scripts/rust-oracle-vehicle-setup.ts > /tmp/rust-
 npx --prefix engine tsx engine/scripts/rust-oracle-drive.ts > /tmp/rust-oracle-drive.jsonl  # Node 24 or later
 npx --prefix engine tsx engine/scripts/rust-oracle-track.ts --drives > /tmp/rust-oracle-track.jsonl  # Node 24 or later
 npx --prefix engine tsx engine/scripts/rust-oracle-race-rules.ts --races > /tmp/rust-oracle-race-rules.jsonl  # Node 24+
+npx --prefix engine tsx engine/scripts/rust-oracle-ai.ts --races > /tmp/rust-oracle-ai.jsonl  # Node 24 or later
 cd rust && FR3_TS_ORACLE=/tmp/rust-oracle.jsonl FR3_TS_DXT_ORACLE=/tmp/rust-oracle-dxt.jsonl \
   FR3_TS_XBX_ORACLE=/tmp/rust-oracle-xbx.jsonl FR3_TS_SCENE_ORACLE=/tmp/rust-oracle-scene.jsonl \
   FR3_TS_PCG_ORACLE=/tmp/rust-oracle-pcg.jsonl FR3_TS_SPC_ORACLE=/tmp/rust-oracle-spc.jsonl \
@@ -402,6 +447,7 @@ cd rust && FR3_TS_ORACLE=/tmp/rust-oracle.jsonl FR3_TS_DXT_ORACLE=/tmp/rust-orac
   FR3_TS_SOUND_ORACLE=/tmp/rust-oracle-sound.jsonl FR3_TS_PHYSICS_ORACLE=/tmp/rust-oracle-physics.jsonl \
   FR3_TS_VEHICLE_SETUP_ORACLE=/tmp/rust-oracle-vehicle-setup.jsonl FR3_TS_DRIVE_ORACLE=/tmp/rust-oracle-drive.jsonl \
   FR3_TS_TRACK_ORACLE=/tmp/rust-oracle-track.jsonl FR3_TS_RACE_RULES_ORACLE=/tmp/rust-oracle-race-rules.jsonl \
+  FR3_TS_AI_ORACLE=/tmp/rust-oracle-ai.jsonl \
   cargo test --workspace --release --locked -- --nocapture
 cargo build --release --locked -p fr3-physics --example drive_parity --target wasm32-wasip1
 node scripts/run-wasi.mjs target/wasm32-wasip1/release/examples/drive_parity.wasm ../game /tmp/rust-oracle-drive.jsonl
@@ -409,6 +455,8 @@ cargo build --release --locked -p fr3-physics --example track_parity --target wa
 node scripts/run-wasi.mjs target/wasm32-wasip1/release/examples/track_parity.wasm ../game /tmp/rust-oracle-track.jsonl
 cargo build --release --locked -p fr3-physics --example race_parity --target wasm32-wasip1
 node scripts/run-wasi.mjs target/wasm32-wasip1/release/examples/race_parity.wasm ../game /tmp/rust-oracle-race-rules.jsonl
+cargo build --release --locked -p fr3-physics --example ai_parity --target wasm32-wasip1
+node scripts/run-wasi.mjs target/wasm32-wasip1/release/examples/ai_parity.wasm ../game /tmp/rust-oracle-ai.jsonl
 ```
 
 CI runs all of this in the `rust` job of `.github/workflows/tests.yml`.

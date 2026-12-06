@@ -109,6 +109,8 @@ jobs:
           echo "FR3_TS_TRACK_ORACLE=$RUNNER_TEMP/rust-oracle-track.jsonl" >> "$GITHUB_ENV"
           npx --prefix engine tsx engine/scripts/rust-oracle-race-rules.ts --races > "$RUNNER_TEMP/rust-oracle-race-rules.jsonl"
           echo "FR3_TS_RACE_RULES_ORACLE=$RUNNER_TEMP/rust-oracle-race-rules.jsonl" >> "$GITHUB_ENV"
+          npx --prefix engine tsx engine/scripts/rust-oracle-ai.ts --races > "$RUNNER_TEMP/rust-oracle-ai.jsonl"
+          echo "FR3_TS_AI_ORACLE=$RUNNER_TEMP/rust-oracle-ai.jsonl" >> "$GITHUB_ENV"
       - name: Format
         run: cargo fmt --check
       - name: Clippy
@@ -135,3 +137,8 @@ jobs:
         run: |
           cargo build --release --locked -p fr3-physics --example race_parity --target wasm32-wasip1
           node scripts/run-wasi.mjs target/wasm32-wasip1/release/examples/race_parity.wasm ../game "$FR3_TS_RACE_RULES_ORACLE"
+      # The AI oracle test drives every AI car and resolves every contact natively; this runs the same comparison in WebAssembly.
+      - name: Drive the AI, resolve car contacts and run whole AI races in WebAssembly and compare with TypeScript
+        run: |
+          cargo build --release --locked -p fr3-physics --example ai_parity --target wasm32-wasip1
+          node scripts/run-wasi.mjs target/wasm32-wasip1/release/examples/ai_parity.wasm ../game "$FR3_TS_AI_ORACLE"

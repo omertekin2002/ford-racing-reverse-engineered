@@ -202,27 +202,27 @@ struct TyreForce {
 // Vector helpers with collision.ts's operation order.
 
 #[inline(always)]
-fn add(a: Vec3, b: Vec3) -> Vec3 {
+pub(crate) fn add(a: Vec3, b: Vec3) -> Vec3 {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
 
 #[inline(always)]
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
+pub(crate) fn sub(a: Vec3, b: Vec3) -> Vec3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
 #[inline(always)]
-fn scale(v: Vec3, s: f64) -> Vec3 {
+pub(crate) fn scale(v: Vec3, s: f64) -> Vec3 {
     [v[0] * s, v[1] * s, v[2] * s]
 }
 
 #[inline(always)]
-fn dot(a: Vec3, b: Vec3) -> f64 {
+pub(crate) fn dot(a: Vec3, b: Vec3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
 #[inline(always)]
-fn cross(a: Vec3, b: Vec3) -> Vec3 {
+pub(crate) fn cross(a: Vec3, b: Vec3) -> Vec3 {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
@@ -232,7 +232,7 @@ fn cross(a: Vec3, b: Vec3) -> Vec3 {
 
 /// `normalizeInto(out, v, fallback)`.
 #[inline(always)]
-fn normalize(v: Vec3, fallback: Vec3) -> Vec3 {
+pub(crate) fn normalize(v: Vec3, fallback: Vec3) -> Vec3 {
     let length = hypot(v);
     if length > 1e-9 {
         scale(v, 1.0 / length)
@@ -312,7 +312,7 @@ fn quat_from_y_angle(radians: f64) -> Quat {
 }
 
 /// `wrapAngle`: radians wrapped to [-π, π), with -0 as +0.
-fn wrap_angle(radians: f64) -> f64 {
+pub(crate) fn wrap_angle(radians: f64) -> f64 {
     let wrapped = radians % TAU;
     if wrapped >= PI {
         return wrapped - TAU;
@@ -489,6 +489,11 @@ impl Vehicle {
         add(self.state.position, self.to_world(v))
     }
 
+    /// `inverseMass`.
+    pub fn inverse_mass(&self) -> f64 {
+        self.setup.inverse_mass
+    }
+
     /// `centerOfMassWorld`.
     pub fn center_of_mass_world(&self) -> Vec3 {
         self.body_point_to_world(self.setup.mass_properties.center_of_mass)
@@ -516,7 +521,7 @@ impl Vehicle {
     }
 
     /// `translate`.
-    fn translate(&mut self, offset: Vec3) {
+    pub(crate) fn translate(&mut self, offset: Vec3) {
         self.state.position = add(self.state.position, offset);
         for wheel in &mut self.state.wheels {
             wheel.world_pos = add(wheel.world_pos, offset);
@@ -532,7 +537,7 @@ impl Vehicle {
     }
 
     /// collision.ts's `pointVelocity`.
-    fn point_velocity(&self, point: Vec3) -> Vec3 {
+    pub(crate) fn point_velocity(&self, point: Vec3) -> Vec3 {
         add(
             self.state.linear_velocity,
             cross(self.state.angular_velocity, sub(point, self.center_of_mass_world())),
@@ -540,7 +545,7 @@ impl Vehicle {
     }
 
     /// collision.ts's `effectiveInverseMass`.
-    fn effective_inverse_mass(&self, point: Vec3, direction: Vec3) -> f64 {
+    pub(crate) fn effective_inverse_mass(&self, point: Vec3, direction: Vec3) -> f64 {
         let r = sub(point, self.center_of_mass_world());
         self.setup.inverse_mass + dot(direction, cross(self.inverse_inertia_world(cross(r, direction)), r))
     }

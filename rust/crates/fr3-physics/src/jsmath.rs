@@ -48,6 +48,20 @@ pub fn tan(x: f64) -> f64 {
     libm::tan(x)
 }
 
+/// `Math.expm1`: the `libm` crate's, a port of the same fdlibm `expm1` V8 uses (0 of 1,000,000 samples of the AI's and
+/// the collisions' arguments differ from Node 24, where `f64::exp_m1` differs on 0.16% of them).
+#[inline]
+pub fn expm1(x: f64) -> f64 {
+    libm::expm1(x)
+}
+
+/// `Math.acos`: the `libm` crate's fdlibm port, as V8's (0 of 1,000,000 samples over [-1, 1] differ from Node 24, where
+/// `f64::acos` differs on 2.2% of them).
+#[inline]
+pub fn acos(x: f64) -> f64 {
+    libm::acos(x)
+}
+
 /// `Math.atan2(y, x)`.
 #[inline]
 pub fn atan2(y: f64, x: f64) -> f64 {
