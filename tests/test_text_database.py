@@ -1489,8 +1489,8 @@ class EngineDecoderTests(unittest.TestCase):
     def test_decoder_agrees_with_capstone_on_every_engine_site(self):
         decoded = dict(decoded_evidence())
         engine = [(va, raw) for va, raw, _ in EVIDENCE if ENGINE_LOADER_SPAN[0] <= va < ENGINE_COPY["span"][1]]
-        # 138 engine sites, plus the engine database store and name read the car references cite.
-        self.assertEqual(len(engine), 142)
+        # 138 engine sites, plus the engine database store and name read (with its reader) the car references cite.
+        self.assertEqual(len(engine), 143)
         for va, raw in engine:
             mine = memory_operand(raw)
             if mine is None:
@@ -1743,8 +1743,9 @@ class GearboxEvidenceTests(unittest.TestCase):
     def test_decoder_agrees_with_capstone_on_every_gearbox_site(self):
         decoded = dict(decoded_evidence())
         gearbox = [(va, raw) for va, raw, _ in EVIDENCE if GEARBOX_LOADER_SPAN[0] <= va < GEARBOX_COPY["span"][1]]
-        # 80 gearbox sites, plus the gearbox database store the car references cite.
-        self.assertEqual(len(gearbox), 81)
+        # 80 gearbox sites, plus the gearbox database store, name reader and next-tag reader and call the car
+        # references cite.
+        self.assertEqual(len(gearbox), 84)
         for va, raw in gearbox:
             mine = memory_operand(raw)
             if mine is None:
@@ -1889,18 +1890,21 @@ def brake_file(count=12, tags=BRAKE_TAGS, inherit=None):
 
 
 def car_file(count=55):
-    """Mirror the demo's car database: each car references an engine, a gearbox, two tyres, a brake and a body of the
-    synthetic files (52, 14, 53, 53, 12 and 55 distinct ones, as CAR_REFERENCE_TARGETS counts), with six
+    """Mirror the demo's car database: each car references an engine, a gearbox, two tyres, a brake, a body and a setup
+    of the synthetic files (52, 14, 53, 53, 12, 55 and 55 distinct ones, as CAR_REFERENCE_TARGETS counts), with six
     :CAR_PERFORMANCE lines and two :VALID_LIVERY lines. The bodies are body_file()'s BODY1..BODY6 roots and its
     BODY22..BODY70 children, whose names stay put when a test changes the derived or `early` names, so 17 bodies, as
-    in the demo, are named by no car."""
+    in the demo, are named by no car. The setups are setup_file()'s 55 records, one per car, as in the demo."""
     engines = ["DEFAULT_CLASSIC", "DEFAULT_MODERN", "DEFAULT_OFFROAD", "DEFAULT_TRACK"] + [f"CHILD{i}" for i in range(51)]
     bodies = [f"BODY{i}" for i in (*range(1, 7), *range(22, 71))]
+    setups = [f"SETUP{i}" for i in range(48)] + ["MACH1_AGENT", "MUSTANG_68", "THUNDERBIRD_2002", "F100_1965",
+                                                 *SETUP_DEMO_INHERITS]
     lines = []
     for i in range(count):
         lines += [f":CAR_TYPE CAR{i}", f":CAR_ENGINE_TYPE {engines[min(i, 51)]}", f":CAR_GEARBOX_TYPE GEAR{i % 14}",
                   f":CAR_FRONT_TYRE_TYPE TYRE{min(i, 52)}", f":CAR_BACK_TYRE_TYPE TYRE{53 + min(i, 52)}",
-                  f":CAR_BRAKE_TYPE BRAKE{i % 12}", f":CAR_BODY_TYPE {bodies[min(i, 54)]}", ":CAR_MODEL_YEAR 1949",
+                  f":CAR_BRAKE_TYPE BRAKE{i % 12}", f":CAR_BODY_TYPE {bodies[min(i, 54)]}",
+                  f":CAR_SETUP_TYPE {setups[min(i, 54)]}", ":CAR_MODEL_YEAR 1949",
                   *(f":CAR_PERFORMANCE {word} 0.2" for word in ("AGILITY", "ACCELERATION", "SPEED", "WEIGHT", "BHP",
                                                                "WEIGHT_IN_KILOS")),
                   ":VALID_LIVERY DEFAULT MODELTD", ":VALID_LIVERY A MODELAA"]
@@ -1985,7 +1989,7 @@ class VerifyTextDatabaseTests(unittest.TestCase):
         self.assertEqual(summary["sound_info_entries"], 40)
         self.assertEqual(summary["sound_info_per_record"], SOUND_INFO_COUNTS)
         self.assertEqual(summary["car_records"], 55)
-        self.assertEqual(summary["car_mapped_references"], 6)
+        self.assertEqual(summary["car_mapped_references"], 7)
         self.assertEqual(summary["car_reference_targets"], CAR_REFERENCE_TARGETS)
         self.assertEqual((summary["brake_records"], summary["brake_mapped_tags"], summary["brake_inheritances"]),
                          (12, 4, 0))
@@ -2331,6 +2335,7 @@ CAR = """// Banner
 :VALID_LIVERY A MODELAA
 :CAR_PERFORMANCE BHP 40.0
 :CAR_BRAKE_TYPE VINTAGE
+:CAR_SETUP_TYPE MODEL_T
 :END\t\t
 """
 
@@ -2413,7 +2418,7 @@ class ParseCarTests(unittest.TestCase):
                     ":CAR_PERFORMANCE needs one word and one number")
 
     def test_missing_end(self):
-        self.reject(CAR.replace(":END", ""), 17, "missing :END")
+        self.reject(CAR.replace(":END", ""), 18, "missing :END")
 
 
 def target_records(text):
@@ -2423,7 +2428,7 @@ def target_records(text):
 
 TARGETS = {"engines": ":TYPE DEFAULT\n:TYPE MODEL_T", "gearboxes": ":TYPE ROAD_OLD",
            "tyres": ":TYPE DEFAULT_ROAD\n:TYPE ROAD_R385x140\n:TYPE ROAD_R385x141", "brakes": ":TYPE CLASSIC\n:TYPE VINTAGE",
-           "bodies": ":TYPE 46_FORDOR\n:TYPE 46_CONVERTIBLE"}
+           "bodies": ":TYPE 46_FORDOR\n:TYPE 46_CONVERTIBLE", "setups": ":TYPE MODEL_A\n:TYPE MODEL_T"}
 BASES = {tag: BYTE_CHECKED for tag in CAR_REFERENCE_STORES}
 
 
@@ -2444,12 +2449,16 @@ class ResolveCarReferenceTests(unittest.TestCase):
                           "CAR_FRONT_TYRE_TYPE": ("ROAD_R385x140", 2, "0x005240e0", "0x1b4"),
                           "CAR_BACK_TYRE_TYPE": ("ROAD_R385x141", 3, "0x005240e0", "0x1b8"),
                           "CAR_BRAKE_TYPE": ("VINTAGE", 2, "0x00520a20", "0x198"),
-                          "CAR_BODY_TYPE": ("46_CONVERTIBLE", 2, "0x005202b0", "0x194")})
+                          "CAR_BODY_TYPE": ("46_CONVERTIBLE", 2, "0x005202b0", "0x194"),
+                          "CAR_SETUP_TYPE": ("MODEL_T", 2, "0x00524ae0", "0x19c")})
         self.assertEqual(references["CAR_BRAKE_TYPE"]["line"], 15)
         self.assertEqual(references["CAR_BODY_TYPE"],
                          {"name": "46_CONVERTIBLE", "line": 7, "database": "bodies", "target": "46_CONVERTIBLE",
                           "target_line": 2, "match": "exact", "lookup": "0x005202b0", "record_offset": "0x194",
                           "basis": BYTE_CHECKED})
+        self.assertEqual(references["CAR_SETUP_TYPE"],
+                         {"name": "MODEL_T", "line": 16, "database": "setups", "target": "MODEL_T", "target_line": 2,
+                          "match": "exact", "lookup": "0x00524ae0", "record_offset": "0x19c", "basis": BYTE_CHECKED})
 
     def test_names_match_ignoring_case_of_a_to_z_only(self):
         entry = self.resolve(CAR.replace(":CAR_GEARBOX_TYPE ROAD_OLD", ":CAR_GEARBOX_TYPE road_old"))["MODEL_T"]
@@ -2504,6 +2513,26 @@ class ResolveCarReferenceTests(unittest.TestCase):
         with self.assertRaisesRegex(TextDatabaseError, "'VINTAGE' matches no bodies record"):
             self.resolve(CAR.replace(":CAR_BODY_TYPE 46_CONVERTIBLE", ":CAR_BODY_TYPE VINTAGE"))
 
+    def test_dangling_or_ambiguous_setup_is_refused(self):
+        with self.assertRaises(TextDatabaseError) as caught:
+            self.resolve(targets={"setups": ":TYPE MODEL_A"})
+        self.assertEqual(caught.exception.line, 16)
+        self.assertIn("car 'MODEL_T' :CAR_SETUP_TYPE 'MODEL_T' matches no setups record", str(caught.exception))
+        with self.assertRaises(TextDatabaseError) as caught:
+            self.resolve(targets={"setups": ":TYPE MODEL_T\n:TYPE model_t"})
+        self.assertEqual(caught.exception.line, 16)
+        self.assertIn("matches 2 setups records ignoring case: MODEL_T (line 1), model_t (line 2)", str(caught.exception))
+        with self.assertRaisesRegex(TextDatabaseError, "car 'MODEL_T' has no :CAR_SETUP_TYPE"):
+            self.resolve(CAR.replace(":CAR_SETUP_TYPE MODEL_T\n", ""))
+        with self.assertRaisesRegex(TextDatabaseError, ":CAR_SETUP_TYPE needs exactly one name"):
+            self.resolve(CAR.replace(":CAR_SETUP_TYPE MODEL_T", ":CAR_SETUP_TYPE MODEL_T MODEL_A"))
+        # The setup lookup compares ignoring case, so a name differing only in case resolves, and says so.
+        entry = self.resolve(CAR.replace(":CAR_SETUP_TYPE MODEL_T", ":CAR_SETUP_TYPE model_a"))["MODEL_T"]["CAR_SETUP_TYPE"]
+        self.assertEqual((entry["target"], entry["target_line"], entry["match"]), ("MODEL_A", 1, "ignoring case"))
+        # An engine of the same name is not a setup: each tag resolves only in its own database.
+        with self.assertRaisesRegex(TextDatabaseError, "'DEFAULT' matches no setups record"):
+            self.resolve(CAR.replace(":CAR_SETUP_TYPE MODEL_T", ":CAR_SETUP_TYPE DEFAULT"))
+
     def test_reference_in_the_wrong_database_is_refused(self):
         with self.assertRaisesRegex(TextDatabaseError, "'ROAD_OLD' matches no engines record"):
             self.resolve(CAR.replace(":CAR_ENGINE_TYPE MODEL_T", ":CAR_ENGINE_TYPE ROAD_OLD"))
@@ -2527,16 +2556,20 @@ class ResolveCarReferenceTests(unittest.TestCase):
         evidence = [site for site in load_field_evidence() if site["va"] != 0x00534987]
         self.assertEqual(set(car_reference_bases(evidence).values()), {DECLARED})
         # A site of the brake path, the null-result report included, leaves only the brake declared by name; so does
-        # a site of the body path for the body. Both null-result paths pass the file string at 0x00581894.
+        # a site of the body path for the body and one of the setup path for the setup. All three null-result paths
+        # pass the file string at 0x00581894.
         for va, tags in ((0x00520e5f, {"CAR_BRAKE_TYPE"}), (0x00520e88, {"CAR_BRAKE_TYPE"}),
                          (0x005210e5, {"CAR_BODY_TYPE"}), (0x00521102, {"CAR_BODY_TYPE"}),
                          (0x0052112b, {"CAR_BODY_TYPE"}), (0x00581970, {"CAR_BODY_TYPE"}),
-                         (0x00581894, {"CAR_BRAKE_TYPE", "CAR_BODY_TYPE"})):
+                         (0x00520b25, {"CAR_SETUP_TYPE"}), (0x00520b3a, {"CAR_SETUP_TYPE"}),
+                         (0x005211ba, {"CAR_SETUP_TYPE"}), (0x005211bf, {"CAR_SETUP_TYPE"}),
+                         (0x005211e8, {"CAR_SETUP_TYPE"}), (0x00581934, {"CAR_SETUP_TYPE"}),
+                         (0x00581894, {"CAR_BRAKE_TYPE", "CAR_BODY_TYPE", "CAR_SETUP_TYPE"})):
             with self.subTest(va=f"0x{va:08x}"):
                 evidence = [site for site in load_field_evidence() if site["va"] != va]
                 self.assertEqual(car_reference_bases(evidence), {**BASES, **dict.fromkeys(tags, DECLARED)})
-        # The body lookup's sites and the body loader's name read are shared ones, like the other lookups'.
-        for va in (0x005202c7, 0x0051ff8e):
+        # The body and setup lookups' sites and their loaders' name reads are shared ones, like the other lookups'.
+        for va in (0x005202c7, 0x0051ff8e, 0x00524af7, 0x005244b1, 0x00524161):
             with self.subTest(va=f"0x{va:08x}"):
                 evidence = [site for site in load_field_evidence() if site["va"] != va]
                 self.assertEqual(set(car_reference_bases(evidence).values()), {DECLARED})
@@ -2677,7 +2710,8 @@ class CarEvidenceTests(unittest.TestCase):
                           "CAR_GEARBOX_TYPE": (0x44, "gearboxes", "0x005234b0", "0x1ac"),
                           "CAR_BACK_TYRE_TYPE": (0x3b, "tyres", "0x005240e0", "0x1b8"),
                           "CAR_BRAKE_TYPE": (0x3e, "brakes", "0x00520a20", "0x198"),
-                          "CAR_BODY_TYPE": (0x3d, "bodies", "0x005202b0", "0x194")})
+                          "CAR_BODY_TYPE": (0x3d, "bodies", "0x005202b0", "0x194"),
+                          "CAR_SETUP_TYPE": (0x4b, "setups", "0x00524ae0", "0x19c")})
         self.assertEqual({tag: self.tags[tag] for tag in CAR_REFERENCE_STORES},
                          {tag: entry["id"] for tag, entry in CAR_REFERENCE_STORES.items()})
 
@@ -2856,6 +2890,129 @@ class CarEvidenceTests(unittest.TestCase):
         self.assertReports("CAR_BODY_TYPE EDX: site 0x00521110 (ba36010000) is not ba27010000",
                            self.problems(stores=stores))
 
+    def test_setup_path_admits_only_0x4b_and_mutations_are_refused(self):
+        problems = []
+        by_va = {site["va"]: site["bytes"] for site in self.evidence}
+        self.assertEqual(selected_ids(by_va, CAR_REFERENCE_STORES["CAR_SETUP_TYPE"]["select"], problems,
+                                      "CAR_SETUP_TYPE"), ([0x4b], 0x005211a8))
+        self.assertEqual(problems, [])
+        # The compares, the jumps, the name read, the lookup call, the store and the null-result path, each mutated in
+        # the bytes.
+        for va, raw, fragment in (
+                (0x00520ad2, "83f84b", "CAR_SETUP_TYPE: its select path admits no ID, not its registry ID 0x4b"),
+                (0x00520b25, "3d4b000000", "CAR_SETUP_TYPE: its select path admits no ID, not its registry ID 0x4b"),
+                (0x00520b2c, "83f84d", "CAR_SETUP_TYPE: its select path admits 0x4b, 0x4c, not its registry ID 0x4b"),
+                (0x00520b35, "83f849", "CAR_SETUP_TYPE: its select path admits 0x4a, 0x4b, not its registry ID 0x4b"),
+                (0x00520b2f, "0f8c28020000", "CAR_SETUP_TYPE: its select path admits 0x4c, 0x4d, 0x4e,"),
+                (0x00520b38, "7fb8", "CAR_SETUP_TYPE: its select path admits no ID, not its registry ID 0x4b"),
+                (0x00520b3a, "0f8d68060000", "CAR_SETUP_TYPE: its select path admits 0x4a, 0x4b, not its registry ID 0x4b"),
+                (0x00520b3a, "0f8f69060000", "CAR_SETUP_TYPE: its select path ends at 0x005211a9, not at its handler "
+                                             "0x005211a8"),
+                (0x005211a8, "bb20000000", "CAR_SETUP_TYPE name size: site 0x005211a8 (bb20000000) is not bb40000000"),
+                (0x005211b0, "89f0", "CAR_SETUP_TYPE name reader: site 0x005211b0 (89f0) is not 89f8"),
+                (0x005211b2, "e80ad6f0ff", "CAR_SETUP_TYPE name read: site 0x005211b2 (e80ad6f0ff) is not e809d6f0ff"),
+                (0x005211b7, "8d45a0", "CAR_SETUP_TYPE: the lookup at 0x005211ba is not passed the buffer the name was "
+                                       "read into"),
+                (0x005211ba, "e821290000", "CAR_SETUP_TYPE lookup call: site 0x005211ba (e821290000) is not e821390000"),
+                (0x005211bf, "8986a8010000", "CAR_SETUP_TYPE + 0x19c: site 0x005211bf (8986a8010000) is not a kind store"),
+                (0x005211c5, "85c9", "CAR_SETUP_TYPE test of the lookup result: site 0x005211c5 (85c9) is not 85c0"),
+                (0x005211c7, "0f84f7f8ffff", "CAR_SETUP_TYPE: site 0x005211c7 is not a jne to the head of the tag loop"),
+                (0x005211cd, "ba36010000", "CAR_SETUP_TYPE EDX: site 0x005211cd (ba36010000) is not ba18010000"),
+                (0x005211d2, "b834195800", "CAR_SETUP_TYPE file string: site 0x005211d2 (b834195800) is not b894185800"),
+                (0x005211d9, "e8a393eeff", "CAR_SETUP_TYPE first call: site 0x005211d9 (e8a393eeff) is not e8a293eeff"),
+                (0x005211de, "8d45a0", "CAR_SETUP_TYPE: site 0x005211de does not load the buffer the name was read into"),
+                (0x005211e2, "ba70195800", "CAR_SETUP_TYPE message string: site 0x005211e2 (ba70195800) is not ba34195800"),
+                (0x005211e8, "e85494eeff", "CAR_SETUP_TYPE second call: site 0x005211e8 (e85494eeff) is not e85394eeff"),
+                (0x005211ed, "83c404", "CAR_SETUP_TYPE argument pop: site 0x005211ed (83c404) is not 83c408"),
+                (0x005211f0, "e9d0f8ffff", "CAR_SETUP_TYPE: site 0x005211f0 is not a jmp to the head of the tag loop"),
+                (0x00581934, "43616e27742066696e64202573206361725f736574757000",
+                 "CAR_SETUP_TYPE message string: no byte-checked data \"Can't find %s car_setup data\" at 0x00581934")):
+            with self.subTest(va=f"0x{va:08x}", raw=raw):
+                found = car_evidence_problems(self.replaced(va, bytes=raw), self.tags)
+                self.assertReports(fragment, found["CAR_SETUP_TYPE"])
+                # Only the setup reference loses its basis.
+                self.assertEqual([tag for tag, items in found.items() if items], ["CAR_SETUP_TYPE"])
+        # A missing site of the path, or one whose claim is not about the tag.
+        self.assertReports("CAR_SETUP_TYPE: no byte-checked select site at 0x00520b38",
+                           self.problems(self.without(0x00520b38)))
+        self.assertReports("CAR_SETUP_TYPE name reader: no byte-checked car loader site at 0x005211b0",
+                           self.problems(self.without(0x005211b0)))
+        self.assertReports("CAR_SETUP_TYPE argument pop: no byte-checked car loader site at 0x005211ed",
+                           self.problems(self.without(0x005211ed)))
+        self.assertIn("CAR_SETUP_TYPE: the claim at its selecting jump 0x00520b3a is not about CAR_SETUP_TYPE",
+                      self.problems(self.replaced(0x00520b3a, claim="Car tag dispatch")))
+        self.assertIn("CAR_SETUP_TYPE first call: the claim at 0x005211d9 is not about CAR_SETUP_TYPE",
+                      self.problems(self.replaced(0x005211d9, claim="Car loader calls 0x0040a580")))
+        # The registry ID and the map mutated instead: a wrong ID, lookup, offset or step.
+        self.assertIn("CAR_SETUP_TYPE: analysis/tags.json gives registry ID 0x4b, the map says 0x4a",
+                      self.problems(stores=drifted(CAR_REFERENCE_STORES, ("CAR_SETUP_TYPE", "id"), 0x4a)))
+        stores = drifted(CAR_REFERENCE_STORES, ("CAR_SETUP_TYPE", "lookup", "target"), "0x005202b0")
+        problems = self.problems(stores=stores)
+        self.assertIn("CAR_SETUP_TYPE: it calls 0x005202b0, but the setups lookup is 0x00524ae0", problems)
+        self.assertReports("CAR_SETUP_TYPE lookup call: site 0x005211ba (e821390000) is not", problems)
+        stores = drifted(CAR_REFERENCE_STORES, ("CAR_SETUP_TYPE", "database"), "bodies")
+        self.assertIn("CAR_SETUP_TYPE: it calls 0x00524ae0, but the bodies lookup is 0x005202b0",
+                      self.problems(stores=stores))
+        stores = drifted(CAR_REFERENCE_STORES, ("CAR_SETUP_TYPE", "offset"), "0x194")
+        problems = self.problems(stores=stores)
+        self.assertIn("CAR_SETUP_TYPE + 0x194: CAR_BODY_TYPE stores there too", problems)
+        self.assertReports("CAR_SETUP_TYPE + 0x194: site 0x005211bf (89869c010000) is not", problems)
+        stores = drifted(CAR_REFERENCE_STORES, ("CAR_SETUP_TYPE", "select", 8, "taken"), True)
+        self.assertIn("CAR_SETUP_TYPE: select site 0x00520b3a does not follow the previous step, which leads to "
+                      "0x00520af2", self.problems(stores=stores))
+        stores = drifted(CAR_REFERENCE_STORES, ("CAR_SETUP_TYPE", "select", 9, "taken"), False)
+        problems = self.problems(stores=stores)
+        self.assertIn("CAR_SETUP_TYPE: its select path admits 0x4a, not its registry ID 0x4b", problems)
+        self.assertIn("CAR_SETUP_TYPE: its select path ends at 0x00520b40, not at its handler 0x005211a8", problems)
+        stores = drifted(CAR_REFERENCE_STORES, ("CAR_SETUP_TYPE", "missing", "edx", "value"), 0x136)
+        self.assertReports("CAR_SETUP_TYPE EDX: site 0x005211cd (ba18010000) is not ba36010000",
+                           self.problems(stores=stores))
+        stores = drifted(CAR_REFERENCE_STORES, ("CAR_SETUP_TYPE", "missing", "message", "text"), "Can't find %s setup data")
+        self.assertIn("CAR_SETUP_TYPE message string: no byte-checked data \"Can't find %s setup data\" at 0x00581934",
+                      self.problems(stores=stores))
+
+    def test_each_name_read_passes_the_reader(self):
+        # Every handler passes the reader (EDI) in EAX just before the string reader call, as the tag loop head does;
+        # without that site, or with other bytes or a claim about another tag, only that reference loses its basis.
+        for tag, entry in CAR_REFERENCE_STORES.items():
+            va = int(entry["read"]["reader"], 16)
+            with self.subTest(tag=tag):
+                self.assertEqual(va + 2, int(entry["read"]["call"], 16))
+                for evidence, fragment in (
+                        (self.without(va), f"{tag} name reader: no byte-checked car loader site at 0x{va:08x}"),
+                        (self.replaced(va, bytes="89f0"), f"{tag} name reader: site 0x{va:08x} (89f0) is not 89f8"),
+                        (self.replaced(va, claim="Car loader passes EDI"),
+                         f"{tag} name reader: the claim at 0x{va:08x} is not about {tag}")):
+                    found = car_evidence_problems(evidence, self.tags)
+                    self.assertIn(fragment, found[tag])
+                    self.assertEqual([name for name, items in found.items() if items], [tag])
+        # The map pointing the reader at another instruction of the handler.
+        stores = drifted(CAR_REFERENCE_STORES, ("CAR_ENGINE_TYPE", "read", "reader"), "0x00520ebc")
+        problems = self.problems(stores=stores)
+        self.assertIn("CAR_ENGINE_TYPE: the name read at 0x00520ec1 is not the instruction just after the name reader at "
+                      "0x00520ebc", problems)
+        self.assertReports("CAR_ENGINE_TYPE name reader: site 0x00520ebc (8d559c) is not 89f8", problems)
+
+    def test_each_reference_handler_is_one_contiguous_run(self):
+        for tag, entry in CAR_REFERENCE_STORES.items():
+            read, lookup = entry["read"], entry["lookup"]
+            vas = [read["size"], read["buffer"], read["reader"], read["call"], lookup["name"], lookup["call"],
+                   entry["store"]]
+            by_va = {site["va"]: site["bytes"] for site in self.evidence}
+            self.assertEqual([int(va, 16) + len(by_va[int(va, 16)]) // 2 for va in vas[:-1]],
+                             [int(va, 16) for va in vas[1:]], tag)
+        # The setup map pointed at CAR_BODY_TYPE's identical buffer load while its own is not byte-checked: refused,
+        # and only CAR_SETUP_TYPE loses its basis.
+        stores = drifted(CAR_REFERENCE_STORES, ("CAR_SETUP_TYPE", "read", "buffer"), "0x005210f0")
+        found = car_evidence_problems(self.without(0x005211ad), self.tags, stores)
+        self.assertIn("CAR_SETUP_TYPE: the name buffer at 0x005210f0 is not the instruction just after the name size at "
+                      "0x005211a8", found["CAR_SETUP_TYPE"])
+        self.assertEqual([name for name, items in found.items() if items], ["CAR_SETUP_TYPE"])
+        # So is a lookup call or store borrowed from another handler.
+        stores = drifted(CAR_REFERENCE_STORES, ("CAR_SETUP_TYPE", "lookup", "name"), "0x005210fa")
+        self.assertIn("CAR_SETUP_TYPE: the lookup name at 0x005210fa is not the instruction just after the name read at "
+                      "0x005211b2", self.problems(stores=stores))
+
     def test_lookup_compared_offset_is_decoded_from_the_shape(self):
         self.assertEqual(lookup_compared_offset(LOOKUP_SHAPE), 0)
         self.assertEqual(lookup_compared_offset(BODY_LOOKUP_SHAPE), 1)
@@ -2869,7 +3026,7 @@ class CarEvidenceTests(unittest.TestCase):
         self.assertEqual({name: (entry["shape"] is BODY_LOOKUP_SHAPE, entry["name_offset"])
                           for name, entry in CAR_LOOKUPS.items()},
                          {"engines": (False, 0), "gearboxes": (False, 0), "tyres": (False, 0), "brakes": (False, 0),
-                          "bodies": (True, 1)})
+                          "bodies": (True, 1), "setups": (False, 0)})
         self.assertTrue(all(entry["shape"] is LOOKUP_SHAPE for name, entry in CAR_LOOKUPS.items() if name != "bodies"))
         # The body lookup checked against the other lookups' shape.
         problems = self.problems(lookups=drifted(CAR_LOOKUPS, ("bodies", "shape"), LOOKUP_SHAPE))
@@ -2897,7 +3054,36 @@ class CarEvidenceTests(unittest.TestCase):
         self.assertReports("bodies database created: site 0x0051f962 (a3b0735900) is not a3c4735900", problems)
         self.assertReports("bodies name size: site 0x0051ff80 (bb20000000) is not bb14000000",
                            self.problems(self.replaced(0x0051ff80, bytes="bb20000000")))
-        # The four other lookups are still held to LOOKUP_SHAPE and a name at payload + 0.
+        # The setup lookup is LOOKUP_SHAPE over the setup database 0x0059784c, compared and read at payload + 0.
+        self.assertEqual((CAR_LOOKUPS["setups"]["routine"], CAR_LOOKUPS["setups"]["database"],
+                          CAR_LOOKUPS["setups"]["created"]), ("0x00524ae0", "0x0059784c", "0x00524161"))
+        problems = self.problems(lookups=drifted(CAR_LOOKUPS, ("setups", "database"), "0x00597474"))
+        self.assertReports("setups lookup + 0x06: site 0x00524ae6 (a14c785900) is not a174745900", problems)
+        self.assertReports("setups database created: site 0x00524161 (a34c785900) is not a374745900", problems)
+        problems = self.problems(lookups=drifted(CAR_LOOKUPS, ("setups", "shape"), BODY_LOOKUP_SHAPE))
+        self.assertReports("setups lookup + 0x04: site 0x00524ae4 (89c6) is not 89c3", problems)
+        self.assertIn("setups: its lookup's shape compares the name at payload + 0x1, not at its name_offset 0x0",
+                      problems)
+        problems = self.problems(lookups=drifted(CAR_LOOKUPS, ("setups", "name_offset"), 1))
+        self.assertIn("setups: its lookup's shape compares the name at payload + 0x0, not at its name_offset 0x1",
+                      problems)
+        self.assertIn("setups: 0x005244ac (83c720) and 0x005244b1 (89fa) are not `add r32, 0x20` and "
+                      "`lea edx, [r32 + 0x1]` of the same register", problems)
+        self.assertReports("setups: 0x005244ac (83c720) and 0x005244b1 (89f2) are not `add r32, 0x20` and "
+                           "`mov edx, r32`", self.problems(self.replaced(0x005244b1, bytes="89f2")))
+        self.assertReports("setups name size: site 0x005244a7 (bb20000000) is not bb14000000",
+                           self.problems(self.replaced(0x005244a7, bytes="bb20000000")))
+        self.assertReports("setups name read: no byte-checked setup loader site at 0x005244b3",
+                           self.problems(self.without(0x005244b3)))
+        # The five other lookups are still held to LOOKUP_SHAPE and a name at payload + 0, the body lookup to
+        # BODY_LOOKUP_SHAPE and + 1: the setup lookup's entry changes none of them.
+        self.assertEqual({name: (entry["shape"] is BODY_LOOKUP_SHAPE, entry["name_offset"], entry["routine"],
+                                 entry["database"]) for name, entry in CAR_LOOKUPS.items() if name != "setups"},
+                         {"engines": (False, 0, "0x00522d70", "0x00597418"),
+                          "gearboxes": (False, 0, "0x005234b0", "0x00597474"),
+                          "tyres": (False, 0, "0x005240e0", "0x0059747c"),
+                          "brakes": (False, 0, "0x00520a20", "0x005973c4"),
+                          "bodies": (True, 1, "0x005202b0", "0x005973b0")})
         problems = self.problems(lookups=drifted(CAR_LOOKUPS, ("engines", "shape"), BODY_LOOKUP_SHAPE))
         self.assertReports("engines lookup + 0x04: site 0x00522d74 (89c6) is not 89c3", problems)
         self.assertIn("engines: its lookup's shape compares the name at payload + 0x1, not at its name_offset 0x0",
@@ -2907,6 +3093,75 @@ class CarEvidenceTests(unittest.TestCase):
                       problems)
         self.assertReports("tyres: 0x005238e1 (83c120) and 0x005238e7 (89ca) are not `add r32, 0x20` and "
                            "`lea edx, [r32 + 0x1]`", problems)
+
+    def test_each_lookup_name_read_passes_its_loaders_reader(self):
+        # Each loader's name read passes the reader its tag loop head passes to the next-tag dispatcher: ESI, or the
+        # tyre and body loaders' stack slots.
+        self.assertEqual({name: (entry["next_tag"]["reader"], entry["name"]["reader"])
+                          for name, entry in CAR_LOOKUPS.items()},
+                         {"engines": ("0x0052284d", "0x00522c12"), "gearboxes": ("0x00523280", "0x0052340d"),
+                          "tyres": ("0x00523887", "0x005238e4"), "brakes": ("0x00520880", "0x005208c8"),
+                          "bodies": ("0x0051f993", "0x0051ff88"), "setups": ("0x00524193", "0x005244af")})
+        by_va = {site["va"]: site["bytes"] for site in self.evidence}
+        self.assertEqual({name: by_va[int(entry["name"]["reader"], 16)] for name, entry in CAR_LOOKUPS.items()},
+                         {"engines": "89f0", "gearboxes": "89f0", "tyres": "8b45e4", "brakes": "89f0",
+                          "bodies": "8b45e8", "setups": "89f0"})
+        # A name read that passes another register or slot than the tag loop's reader is refused, and every car
+        # reference loses its byte-checked basis.
+        problems = self.problems(self.replaced(0x005244af, bytes="89f8"))
+        self.assertIn("setups: the name read passes 89f8 at 0x005244af, not the reader the tag loop passes (89f0 at "
+                      "0x00524193)", problems)
+        self.assertEqual(set(car_reference_bases(self.replaced(0x005244af, bytes="89f8"), self.tags).values()),
+                         {DECLARED})
+        self.assertIn("tyres: the name read passes 8b45e8 at 0x005238e4, not the reader the tag loop passes (8b45e4 at "
+                      "0x00523887)", self.problems(self.replaced(0x005238e4, bytes="8b45e8")))
+        # Both readers changed alike is still refused: the loop head must pass a register or an EBP slot in EAX.
+        evidence = [{**site, "bytes": "89c2"} if site["va"] in (0x00522c12, 0x0052284d) else site
+                    for site in self.evidence]
+        self.assertIn("engines: the next-tag reader 0x0052284d (89c2) is not `mov eax, r32` or `mov eax, [ebp + n]`",
+                      self.problems(evidence))
+        # Missing sites, a moved next-tag call and a reader outside the name read.
+        self.assertReports("setups name reader: no byte-checked setup loader site at 0x005244af",
+                           self.problems(self.without(0x005244af)))
+        self.assertReports("gearboxes next-tag call: no byte-checked gearbox loader site at 0x00523282",
+                           self.problems(self.without(0x00523282)))
+        self.assertReports("brakes next-tag reader: no byte-checked brake loader site at 0x00520880",
+                           self.problems(self.without(0x00520880)))
+        problems = self.problems(lookups=drifted(CAR_LOOKUPS, ("engines", "next_tag", "call"), "0x00522c16"))
+        self.assertIn("engines: the next-tag reader 0x0052284d is not the instruction just before the call at "
+                      "0x00522c16", problems)
+        problems = self.problems(lookups=drifted(CAR_LOOKUPS, ("setups", "name", "reader"), "0x00524193"))
+        self.assertIn("setups: 0x005244af, in the name read from 0x005244a7 to the call at 0x005244b3, is not a "
+                      "byte-checked name-read site or store", problems)
+        # A reader mapped outside the name read, with only a store where it was, is not passed to the call.
+        lookups = drifted(CAR_LOOKUPS, ("bodies", "name", "reader"), "0x0051f993")
+        self.assertIn("bodies: the name read from 0x0051ff80 to the call at 0x0051ff91 does not pass through its "
+                      "reader", self.problems(self.replaced(0x0051ff88, bytes="8945d0"), lookups=lookups))
+        # Only the destination or a store to memory may sit between the reader and the call: an unchecked or
+        # register-writing instruction there could replace EAX.
+        gap = ("tyres: 0x005238e9, in the name read from 0x005238dc to the call at 0x005238ec, is not a byte-checked "
+               "name-read site or store")
+        self.assertIn(gap, self.problems(self.without(0x005238e9)))
+        self.assertIn(gap, self.problems(self.replaced(0x005238e9, bytes="8b45e8")))
+        # The whole read, from the size to the call, is one run: a reader and call moved to INHERIT_TYPE's parent name
+        # read (which also passes ESI, but into a stack buffer) leave the record read's own reader unaccounted for.
+        evidence = sorted(self.evidence + [{"va": 0x00520935, "bytes": "89f0", "claim": "INHERIT_TYPE reader"}],
+                          key=lambda site: site["va"])
+        lookups = drifted(drifted(CAR_LOOKUPS, ("brakes", "name", "reader"), "0x00520935"),
+                          ("brakes", "name", "call"), "0x00520937")
+        self.assertIn("brakes: 0x005208c8, in the name read from 0x005208c0 to the call at 0x00520937, is not a "
+                      "byte-checked name-read site or store", self.problems(evidence, lookups=lookups))
+        # A payload step through EAX (with a destination from EAX to match) would clobber the reader.
+        evidence = [{**site, "bytes": {0x005208c5: "83c020", 0x005208ca: "89c2"}[site["va"]]}
+                    if site["va"] in (0x005208c5, 0x005208ca) else site for site in self.evidence]
+        self.assertIn("brakes: the payload step 0x005208c5 (83c020) advances EAX or EBX, which the string reader takes "
+                      "as the reader and the size", self.problems(evidence))
+        # A store to the reader's slot before the reader loads it.
+        evidence = [{**site, "bytes": {0x0051ff88: "8945e8", 0x0051ff8b: "8b45e8"}[site["va"]]}
+                    if site["va"] in (0x0051ff88, 0x0051ff8b) else site for site in self.evidence]
+        lookups = drifted(CAR_LOOKUPS, ("bodies", "name", "reader"), "0x0051ff8b")
+        self.assertIn("bodies: the store at 0x0051ff88 overwrites the reader's slot before 0x0051ff8b",
+                      self.problems(evidence, lookups=lookups))
 
     def test_car_tag_loop_head_is_checked(self):
         self.assertReports("Car tag loop next-tag read: no byte-checked car loader site at 0x00520acb",
@@ -2933,7 +3188,7 @@ class CarEvidenceTests(unittest.TestCase):
                  *((int(entry["routine"], 16), int(entry["routine"], 16) + entry["size"])
                    for entry in CAR_LOOKUPS.values())]
         sites = [(va, raw) for va, raw, _ in EVIDENCE if any(start <= va < end for start, end in spans)]
-        self.assertEqual(len(sites), 94 + 7 + 5 * 13)
+        self.assertEqual(len(sites), 130 + 7 + 6 * 13)
         for va, raw in sites:
             with self.subTest(va=f"0x{va:08x}"):
                 mine, jump = memory_operand(raw), conditional_jump(raw, va)
@@ -3241,7 +3496,7 @@ class BrakeEvidenceTests(unittest.TestCase):
     def test_decoder_agrees_with_capstone_on_every_brake_site(self):
         decoded = dict(decoded_evidence())
         brake = [(va, raw) for va, raw, _ in EVIDENCE if BRAKE_LOADER_SPAN[0] <= va < 0x00520A57]
-        self.assertEqual(len(brake), 95)
+        self.assertEqual(len(brake), 96)
         for va, raw in brake:
             mine = memory_operand(raw)
             if mine is None:
@@ -3808,7 +4063,7 @@ class BodyEvidenceTests(unittest.TestCase):
     def test_decoder_agrees_with_capstone_on_every_body_site(self):
         decoded = dict(decoded_evidence())
         body = [(va, raw) for va, raw, _ in EVIDENCE if BODY_LOADER_SPAN[0] <= va < BODY_COPY["span"][1]]
-        self.assertEqual(len(body), 570)
+        self.assertEqual(len(body), 571)
         for va, raw in body:
             mine = body_operand(raw)
             if mine is None:
@@ -6223,6 +6478,26 @@ class VerifySetupTests(unittest.TestCase):
                          {("inherited", "MACH1_AGENT")})
         self.assertEqual([item["bits"] for item in handlers["SUSPENSION_NATURAL_LENGTH"]],
                          ["0x3f000000", "0x3f000000", "0x40000000", "0x40000000"])
+
+    def test_bare_setups_skip_the_replays_but_still_resolve_the_car_references(self):
+        output = self.game / "out"
+        # A replay that would fail (as setup_aerofoil_angles() does on an unlisted aerofoil kind) is never run.
+        failing = mock.Mock(side_effect=KeyError("unlisted kind"))
+        with mock.patch.object(text_database, "setup_aerofoil_angles", failing), \
+                mock.patch.object(text_database, "setup_handler_values", failing), \
+                mock.patch.object(text_database, "effective_setup_fields", failing):
+            counts = text_database.write_databases(self.game, output, TAGS, ("setups", "cars"), bare=("setups",))
+            with self.assertRaises(KeyError):
+                text_database.write_databases(self.game, self.game / "full", TAGS, ("setups",))
+        self.assertEqual(counts, {"cars": 55, "setups": 55})
+        setups = json.loads((output / "setups.json").read_text())
+        expected = read_database(self.game, text_database.DATABASES["setups"], TAGS)
+        self.assertEqual(setups, json.loads(json.dumps(expected)))
+        cars = json.loads((output / "cars.json").read_text())
+        resolved = {references["CAR_SETUP_TYPE"]["target"] for references in cars["references"].values()}
+        self.assertEqual(len(resolved), 55)
+        with self.assertRaisesRegex(ValueError, r"Bare text databases not written: \['bodies'\]"):
+            text_database.write_databases(self.game, output, TAGS, ("setups",), bare=("bodies",))
 
 
 @unittest.skipIf(capstone is None, "needs capstone and pefile from scripts/requirements.txt")

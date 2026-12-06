@@ -117,17 +117,18 @@ gearbox inheritance: gearboxes.json holds the records as parsed.
 
 parse_cars() reads CARDATA.DAT with parse(): records start with :CAR_TYPE, names fit the car loader's 0x20-byte
 read, CAR_PERFORMANCE and VALID_LIVERY repeat (every occurrence kept in `repeated`), and no tag opens a block or is
-written without its colon. CAR_REFERENCE_STORES maps the six tags the car loader at 0x00520a60 resolves to another
-database's record (engine, gearbox, front and back tyre, brake, body): its select path through the dispatch's compares
-and jumps, the 0x40-byte name read, the lookup call (CAR_LOOKUPS) and the store of its result in the 0x1bc-byte car
-payload, plus, for CAR_BRAKE_TYPE and CAR_BODY_TYPE, the path taken when the lookup returns 0. Each CAR_LOOKUPS entry
-carries its lookup's shape (LOOKUP_SHAPE, or BODY_LOOKUP_SHAPE for bodies) and the payload offset of the name it
-compares. car_evidence_problems() checks that map, CAR_RECORD and the lookups against field-evidence.json and derives
-from the bytes the one tag ID each path admits. resolve_car_references() resolves each car's six names the way the
-lookups compare them (A-Z lower-cased), refusing a dangling or ambiguous name, and main() writes the result to
-cars.json as `references`, each labelled byte-checked or declared by name. No units or meaning are claimed for a
-reference or the pointer stored. The research pages show CAR_PAGED_REFERENCES, the engine, gearbox, tyre, brake and
-body references. Nothing interprets CAR_PERFORMANCE or the other car tags.
+written without its colon. CAR_REFERENCE_STORES maps the seven tags the car loader at 0x00520a60 resolves to another
+database's record (engine, gearbox, front and back tyre, brake, body, setup): its select path through the dispatch's
+compares and jumps, the 0x40-byte name read, the lookup call (CAR_LOOKUPS) and the store of its result in the
+0x1bc-byte car payload, plus, for CAR_BRAKE_TYPE, CAR_BODY_TYPE and CAR_SETUP_TYPE, the path taken when the lookup
+returns 0. Each CAR_LOOKUPS entry carries its lookup's shape (LOOKUP_SHAPE, or BODY_LOOKUP_SHAPE for bodies) and the
+payload offset of the name it compares. car_evidence_problems() checks that map, CAR_RECORD and the lookups against
+field-evidence.json and derives from the bytes the one tag ID each path admits. resolve_car_references() resolves each
+car's seven names the way the lookups compare them (A-Z lower-cased), refusing a dangling or ambiguous name, and
+main() writes the result to cars.json as `references`, each labelled byte-checked or declared by name. No units or
+meaning are claimed for a reference or the pointer stored. The research pages show CAR_PAGED_REFERENCES, the engine,
+gearbox, tyre, brake and body references; CAR_SETUP_TYPE is in cars.json only. Nothing interprets CAR_PERFORMANCE or
+the other car tags.
 
 parse_brakes() reads BRAKDATA.DAT with parse(): :TYPE records, no blocks or untagged lines, and each tag but
 :INHERIT_TYPE must be one the brake loader stores, with exactly as many numbers as the loader reads for it.
@@ -2400,12 +2401,14 @@ RECORD_LINK_SITES = {"push_ecx": "0x0042efd0", "pop_ecx": ["0x0042efeb", "0x0042
                      "first": {"node_next": "0x0042efe2", "database_first": "0x0042efe5"},
                      "after": {"previous_next": "0x0042eff0", "node_next": "0x0042effd"}}
 # Each car tag the loader resolves to another database's record (load_car_database.asm): its registry ID, the dispatch
-# path that selects its handler, the name read into the 0x40-byte buffer at EBP - 0x64, the lookup it calls with that
-# buffer and the car payload offset (ESI + offset) where it stores the record the lookup returns. `select` is the
+# path that selects its handler, the name read into the 0x40-byte buffer at EBP - 0x64 (`read`: the size in EBX, the
+# buffer in EDX and the reader in EAX, `mov eax, edi` as at the head of the tag loop, just before the call), the
+# lookup it calls with that buffer and the car payload offset (ESI + offset) where it stores the record the lookup returns. `select` is the
 # path, in order, from a `cmp eax, <imm>` through the conditional jumps that read its flags, each taken or not, to
 # the handler; car_evidence_problems() derives from it the only tag ID that reaches the handler. CAR_FRONT_TYRE_TYPE
-# has no compare of its own: it is the ID above 0x42 and below 0x44. For CAR_BRAKE_TYPE and CAR_BODY_TYPE the map
-# also records what the handler does with what its lookup returned: `missing` holds the instructions that follow the
+# has no compare of its own: it is the ID above 0x42 and below 0x44. CAR_SETUP_TYPE has none either: it is the ID
+# above 0x4a and below 0x4c. For CAR_BRAKE_TYPE, CAR_BODY_TYPE and CAR_SETUP_TYPE the map also records what the
+# handler does with what its lookup returned: `missing` holds the instructions that follow the
 # store, a jne back to the head of the tag loop (CAR_RECORD's next_tag) when the lookup returned a record and, when it
 # returned 0, a call of 0x0040a580 with EDX, EAX (a string) and EBX = 0, a call of 0x0040a640 with the name buffer and
 # a second string pushed, and a jump back to the head of the tag loop. Only those instructions and the strings' bytes
@@ -2415,7 +2418,7 @@ CAR_REFERENCE_STORES = {
         "id": 0x42, "database": "engines",
         "select": [{"compare": "0x00520e95"}, {"jump": "0x00520e98", "taken": True},
                    {"jump": "0x00520eb5", "taken": False}],
-        "read": {"size": "0x00520eb7", "buffer": "0x00520ebc", "call": "0x00520ec1"},
+        "read": {"size": "0x00520eb7", "buffer": "0x00520ebc", "reader": "0x00520ebf", "call": "0x00520ec1"},
         "lookup": {"name": "0x00520ec6", "call": "0x00520ec9", "target": "0x00522d70"},
         "offset": "0x1a8", "store": "0x00520ece"},
     "CAR_FRONT_TYRE_TYPE": {
@@ -2423,28 +2426,28 @@ CAR_REFERENCE_STORES = {
         "select": [{"compare": "0x00520e95"}, {"jump": "0x00520e98", "taken": True},
                    {"jump": "0x00520eb5", "taken": True}, {"compare": "0x00520f04"},
                    {"jump": "0x00520f07", "taken": False}],
-        "read": {"size": "0x00520f09", "buffer": "0x00520f0e", "call": "0x00520f13"},
+        "read": {"size": "0x00520f09", "buffer": "0x00520f0e", "reader": "0x00520f11", "call": "0x00520f13"},
         "lookup": {"name": "0x00520f18", "call": "0x00520f1b", "target": "0x005240e0"},
         "offset": "0x1b4", "store": "0x00520f20"},
     "CAR_GEARBOX_TYPE": {
         "id": 0x44, "database": "gearboxes",
         "select": [{"compare": "0x00520f04"}, {"jump": "0x00520f07", "taken": True},
                    {"jump": "0x00520f56", "taken": False}],
-        "read": {"size": "0x00520f58", "buffer": "0x00520f5d", "call": "0x00520f62"},
+        "read": {"size": "0x00520f58", "buffer": "0x00520f5d", "reader": "0x00520f60", "call": "0x00520f62"},
         "lookup": {"name": "0x00520f67", "call": "0x00520f6a", "target": "0x005234b0"},
         "offset": "0x1ac", "store": "0x00520f6f"},
     "CAR_BACK_TYRE_TYPE": {
         "id": 0x3b, "database": "tyres",
         "select": [{"compare": "0x0052102e"}, {"jump": "0x00521031", "taken": True},
                    {"jump": "0x00521093", "taken": False}],
-        "read": {"size": "0x00521095", "buffer": "0x0052109a", "call": "0x0052109f"},
+        "read": {"size": "0x00521095", "buffer": "0x0052109a", "reader": "0x0052109d", "call": "0x0052109f"},
         "lookup": {"name": "0x005210a4", "call": "0x005210a7", "target": "0x005240e0"},
         "offset": "0x1b8", "store": "0x005210ac"},
     "CAR_BRAKE_TYPE": {
         "id": 0x3e, "database": "brakes",
         "select": [{"compare": "0x00520ad7"}, {"jump": "0x00520ada", "taken": True},
                    {"jump": "0x00520e46", "taken": False}],
-        "read": {"size": "0x00520e48", "buffer": "0x00520e4d", "call": "0x00520e52"},
+        "read": {"size": "0x00520e48", "buffer": "0x00520e4d", "reader": "0x00520e50", "call": "0x00520e52"},
         "lookup": {"name": "0x00520e57", "call": "0x00520e5a", "target": "0x00520a20"},
         "offset": "0x198", "store": "0x00520e5f",
         "missing": {
@@ -2461,7 +2464,7 @@ CAR_REFERENCE_STORES = {
         "select": [{"compare": "0x0052102e"}, {"jump": "0x00521031", "taken": True},
                    {"jump": "0x00521093", "taken": True}, {"compare": "0x005210e2"},
                    {"jump": "0x005210e5", "taken": False}],
-        "read": {"size": "0x005210eb", "buffer": "0x005210f0", "call": "0x005210f5"},
+        "read": {"size": "0x005210eb", "buffer": "0x005210f0", "reader": "0x005210f3", "call": "0x005210f5"},
         "lookup": {"name": "0x005210fa", "call": "0x005210fd", "target": "0x005202b0"},
         "offset": "0x194", "store": "0x00521102",
         "missing": {
@@ -2473,12 +2476,32 @@ CAR_REFERENCE_STORES = {
             "message": {"site": "0x00521125", "va": "0x00581970", "text": "Can't find %s body data"},
             "push_message": "0x0052112a", "second_call": {"site": "0x0052112b", "target": "0x0040a640"},
             "pop": "0x00521130", "next_tag": "0x00521133"}},
+    "CAR_SETUP_TYPE": {
+        "id": 0x4b, "database": "setups",
+        "select": [{"compare": "0x00520ad2"}, {"jump": "0x00520ad5", "taken": True},
+                   {"jump": "0x00520b13", "taken": True}, {"compare": "0x00520b25"},
+                   {"jump": "0x00520b2a", "taken": False}, {"compare": "0x00520b2c"},
+                   {"jump": "0x00520b2f", "taken": False}, {"compare": "0x00520b35"},
+                   {"jump": "0x00520b38", "taken": False}, {"jump": "0x00520b3a", "taken": True}],
+        "read": {"size": "0x005211a8", "buffer": "0x005211ad", "reader": "0x005211b0", "call": "0x005211b2"},
+        "lookup": {"name": "0x005211b7", "call": "0x005211ba", "target": "0x00524ae0"},
+        "offset": "0x19c", "store": "0x005211bf",
+        "missing": {
+            "test": "0x005211c5", "found": "0x005211c7",
+            "edx": {"site": "0x005211cd", "value": 0x118},
+            "file": {"site": "0x005211d2", "va": "0x00581894", "text": "\\fr3_demo\\source\\database\\db_car.c"},
+            "ebx_zero": "0x005211d7", "first_call": {"site": "0x005211d9", "target": "0x0040a580"},
+            "name": "0x005211de", "push_name": "0x005211e1",
+            "message": {"site": "0x005211e2", "va": "0x00581934", "text": "Can't find %s car_setup data"},
+            "push_message": "0x005211e7", "second_call": {"site": "0x005211e8", "target": "0x0040a640"},
+            "pop": "0x005211ed", "next_tag": "0x005211f0"}},
 }
 # The databases the car references resolve into, which write_databases() parses for cars.json.
 CAR_REFERENCE_DATABASES = tuple(dict.fromkeys(entry["database"] for entry in CAR_REFERENCE_STORES.values()))
 # The databases the research pages show records of, and the references into them that the pages iterate: the cars
 # page and the record pages read CAR_PAGED_REFERENCES. Compare records and the entrance answers compare the engine,
-# gearbox and tyre records only (scripts/research_answers.py's SHARED_REFERENCES).
+# gearbox and tyre records only (scripts/research_answers.py's SHARED_REFERENCES). No page shows setups yet: the
+# CAR_SETUP_TYPE references are in cars.json only.
 CAR_PAGED_DATABASES = ("engines", "gearboxes", "tyres", "brakes", "bodies")
 CAR_PAGED_REFERENCES = {tag: entry for tag, entry in CAR_REFERENCE_STORES.items()
                         if entry["database"] in CAR_PAGED_DATABASES}
@@ -2495,36 +2518,57 @@ LOOKUP_SIZE = 0x37
 # covers), the global where its loader keeps the database (`created`, the store of the database creation result) and
 # where that loader reads a record's 0x14-byte name: `payload` advances the node register by 0x20 to the payload, and
 # `destination` passes payload + `name_offset` to the string reader (`mov edx, r32` for + 0, `lea edx, [r32 + n]`
-# otherwise), which must be the payload offset the shape compares (lookup_compared_offset()).
+# otherwise), which must be the payload offset the shape compares (lookup_compared_offset()). `reader` passes the
+# loader's reader handle in EAX: the same `mov eax, esi` or `mov eax, [ebp + n]` as `next_tag`, the reader the
+# loader's tag loop head passes to NEXT_TAG_READER, and only the destination or stores to memory may sit between it
+# and the call.
 CAR_LOOKUPS = {
     "engines": {"routine": "0x00522d70", "database": "0x00597418", "created": "0x00522821", "loader": "engine loader",
                 "shape": LOOKUP_SHAPE, "size": LOOKUP_SIZE, "name_offset": 0,
-                "name": {"size": "0x00522c0a", "payload": "0x00522c0f", "destination": "0x00522c14", "call": "0x00522c16"}},
+                "next_tag": {"reader": "0x0052284d", "call": "0x0052284f"},
+                "name": {"size": "0x00522c0a", "payload": "0x00522c0f", "reader": "0x00522c12",
+                         "destination": "0x00522c14", "call": "0x00522c16"}},
     "gearboxes": {"routine": "0x005234b0", "database": "0x00597474", "created": "0x00523251", "loader": "gearbox loader",
                   "shape": LOOKUP_SHAPE, "size": LOOKUP_SIZE, "name_offset": 0,
-                  "name": {"size": "0x00523405", "payload": "0x0052340a", "destination": "0x0052340f",
-                           "call": "0x00523411"}},
+                  "next_tag": {"reader": "0x00523280", "call": "0x00523282"},
+                  "name": {"size": "0x00523405", "payload": "0x0052340a", "reader": "0x0052340d",
+                           "destination": "0x0052340f", "call": "0x00523411"}},
     "tyres": {"routine": "0x005240e0", "database": "0x0059747c", "created": "0x00523851", "loader": "tyre loader",
               "shape": LOOKUP_SHAPE, "size": LOOKUP_SIZE, "name_offset": 0,
-              "name": {"size": "0x005238dc", "payload": "0x005238e1", "destination": "0x005238e7", "call": "0x005238ec"}},
+              "next_tag": {"reader": "0x00523887", "call": "0x0052388a"},
+              "name": {"size": "0x005238dc", "payload": "0x005238e1", "reader": "0x005238e4",
+                       "destination": "0x005238e7", "call": "0x005238ec"}},
     # BRAKE_LOOKUP and BRAKE_RECORD's database store and name read.
     "brakes": {"routine": BRAKE_LOOKUP["routine"], "database": BRAKE_LOOKUP["database"],
                "created": BRAKE_RECORD["database"]["site"], "loader": "brake loader",
                "shape": LOOKUP_SHAPE, "size": LOOKUP_SIZE, "name_offset": 0,
+               "next_tag": {"reader": BRAKE_RECORD["next_tag"]["reader"], "call": BRAKE_RECORD["next_tag"]["call"]},
                "name": {"size": BRAKE_RECORD["name"]["size"], "payload": BRAKE_RECORD["payload_in_edi"],
-                        "destination": BRAKE_RECORD["name"]["destination"], "call": BRAKE_RECORD["name"]["call"]}},
+                        "reader": "0x005208c8", "destination": BRAKE_RECORD["name"]["destination"],
+                        "call": BRAKE_RECORD["name"]["call"]}},
     # BODY_LOOKUP and BODY_RECORD's database store and name read: the body loader keeps the payload in ECX and reads
     # the name into payload + 1, where BODY_LOOKUP_SHAPE compares it.
     "bodies": {"routine": BODY_LOOKUP["routine"], "database": BODY_LOOKUP["database"],
                "created": BODY_RECORD["database"]["site"], "loader": "body loader",
                "shape": BODY_LOOKUP_SHAPE, "size": BODY_LOOKUP["span"][1] - BODY_LOOKUP["span"][0],
                "name_offset": BODY_NAME_OFFSET,
+               "next_tag": {"reader": BODY_RECORD["next_tag"]["reader"], "call": BODY_RECORD["next_tag"]["call"]},
                "name": {"size": BODY_RECORD["name"]["size"], "payload": BODY_RECORD["payload_in_ecx"],
-                        "destination": BODY_RECORD["name"]["destination"], "call": BODY_RECORD["name"]["call"]}},
+                        "reader": "0x0051ff88", "destination": BODY_RECORD["name"]["destination"],
+                        "call": BODY_RECORD["name"]["call"]}},
+    # SETUP_LOOKUP and SETUP_RECORD's database store and name read: the setup loader keeps the payload in EDI and
+    # reads the name into payload + 0, where LOOKUP_SHAPE compares it.
+    "setups": {"routine": SETUP_LOOKUP["routine"], "database": SETUP_LOOKUP["database"],
+               "created": SETUP_RECORD["database"]["site"], "loader": "setup loader",
+               "shape": LOOKUP_SHAPE, "size": LOOKUP_SIZE, "name_offset": 0,
+               "next_tag": {"reader": SETUP_RECORD["next_tag"]["reader"], "call": SETUP_RECORD["next_tag"]["call"]},
+               "name": {"size": SETUP_RECORD["name"]["size"], "payload": SETUP_RECORD["payload_in_edi"],
+                        "reader": "0x005244af", "destination": SETUP_RECORD["name"]["destination"],
+                        "call": SETUP_RECORD["name"]["call"]}},
 }
 # How many distinct records the 55 demo cars reference through each tag.
 CAR_REFERENCE_TARGETS = {"CAR_ENGINE_TYPE": 52, "CAR_FRONT_TYRE_TYPE": 53, "CAR_GEARBOX_TYPE": 14, "CAR_BACK_TYRE_TYPE": 53,
-                         "CAR_BRAKE_TYPE": 12, "CAR_BODY_TYPE": 55}
+                         "CAR_BRAKE_TYPE": 12, "CAR_BODY_TYPE": 55, "CAR_SETUP_TYPE": 55}
 CAR_PERFORMANCE_ENTRIES = 6
 BYTE_CHECKED = "resolved by the loader's lookup (byte-checked)"
 DECLARED = "declared by name"
@@ -8122,12 +8166,13 @@ def car_evidence_problems(evidence, tag_ids, stores=None, record=None, lookups=N
     past the node and reads 0x20 name bytes into ESI + 3; the head of the tag loop, `mov edx, 2`, `mov eax, edi`
     and the call of the next-tag reader; the link routine's ECX save, restores and list stores.
     Each tag: its registry ID, a select path admitting exactly that ID and ending at the handler (its name size
-    site), whose last jump's claim starts with the tag; `mov ebx, 0x40`, `lea edx, [ebp + n]`, the string reader
-    call, `lea eax` of the same buffer and the call of its database's lookup; a dword store of EAX at
+    site), whose last jump's claim starts with the tag; `mov ebx, 0x40`, `lea edx, [ebp + n]`, `mov eax, edi` (the
+    reader, as the tag loop head passes it) just before the string reader call, with a claim starting with the tag,
+    the string reader call, `lea eax` of the same buffer and the call of its database's lookup; a dword store of EAX at
     [esi + offset] whose claim starts with the tag, inside the record and past the name. Offsets must be distinct,
     and every byte-checked [esi + n] store in the car loader must be a mapped one. A tag with `missing` must have
-    the null-result path missing_record_problems() checks. Each lookup used: every site of its own shape (LOOKUP_SHAPE,
-    or BODY_LOOKUP_SHAPE for bodies), the payload offset that shape compares (lookup_compared_offset()) equal to its
+    the null-result path missing_record_problems() checks. Each lookup used (setups' included): every site of its own
+    shape (LOOKUP_SHAPE, or BODY_LOOKUP_SHAPE for bodies), the payload offset that shape compares (lookup_compared_offset()) equal to its
     `name_offset`, its database the one its loader stores from 0x0042ed50, and that loader's name read into the 0x14
     bytes at payload + `name_offset`.
     """
@@ -8136,7 +8181,8 @@ def car_evidence_problems(evidence, tag_ids, stores=None, record=None, lookups=N
     lookups = CAR_LOOKUPS if lookups is None else lookups
     spans = {"car loader": CAR_LOADER_SPAN, "record link": RECORD_LINK_SPAN, "engine loader": ENGINE_LOADER_SPAN,
              "gearbox loader": GEARBOX_LOADER_SPAN, "tyre loader": TYRE_LOADER_SPAN,
-             "brake loader": BRAKE_LOADER_SPAN, "body loader": BODY_LOADER_SPAN, "string compare": STRING_COMPARE_SPAN,
+             "brake loader": BRAKE_LOADER_SPAN, "body loader": BODY_LOADER_SPAN, "setup loader": SETUP_LOADER_SPAN,
+             "string compare": STRING_COMPARE_SPAN,
              **{f"{name} lookup": (int(entry["routine"], 16), int(entry["routine"], 16) + entry["size"])
                 for name, entry in lookups.items()}}
     found = {None: []}
@@ -8191,6 +8237,15 @@ def car_evidence_problems(evidence, tag_ids, stores=None, record=None, lookups=N
         checks.exact(f"{tag} name size", read["size"], "bb" + CAR_REFERENCE_NAME_BYTES.to_bytes(4, "little").hex())
         buffer, passed = checks.site(f"{tag} name buffer", read["buffer"]), checks.site(f"{tag} lookup name", lookup["name"])
         checks.call(f"{tag} name read", read["call"], STRING_READER)
+        # mov eax, edi (89 /r), the reader the tag loop head passes the same way.
+        checks.exact(f"{tag} name reader", read["reader"], "89f8")
+        # The handler is one run of byte-checked instructions, so no site can be borrowed from another handler.
+        problems += handler_run_problems(checks, tag, [
+            ("name size", read["size"]), ("name buffer", read["buffer"]), ("name reader", read["reader"]),
+            ("name read", read["call"]), ("lookup name", lookup["name"]), ("lookup call", lookup["call"]),
+            ("store", entry["store"])])
+        if int(read["reader"], 16) in checks.by_va and not checks.about(read["reader"], tag):
+            problems.append(f"{tag} name reader: the claim at {read['reader']} is not about {tag}")
         if buffer is not None and passed is not None:
             into, out = memory_operand(buffer), memory_operand(passed)
             if not (into and out and (into["kind"], into["register"], out["kind"], out["register"])
@@ -8261,11 +8316,83 @@ def car_evidence_problems(evidence, tag_ids, stores=None, record=None, lookups=N
                 found[None].append(f"{name}: {reads['payload']} ({advance}) and {reads['destination']} ({destination}) "
                                    f"are not `add r32, 0x20` and {form} of the same register")
         checks.call(f"{name} name read", reads["call"], STRING_READER, entry["loader"])
+        reader_problems(checks, name, entry, found[None])
     if used:
         for relative, expected in STRING_COMPARE_SHAPE.items():
             va = f"0x{STRING_COMPARE + relative:08x}"
             checks.exact(f"string compare + 0x{relative:02x}", va, expected, "string compare")
     return found
+
+
+def reader_problems(checks, name, entry, problems):
+    """Check that a CAR_LOOKUPS loader's name read passes the reader its tag loop head passes to NEXT_TAG_READER."""
+    loader, loop, reads = entry["loader"], entry["next_tag"], entry["name"]
+    head = checks.site(f"{name} next-tag reader", loop["reader"], loader)
+    checks.call(f"{name} next-tag call", loop["call"], NEXT_TAG_READER, loader)
+    passed = checks.site(f"{name} name reader", reads["reader"], loader)
+    if head is None or passed is None:
+        return
+    raw = bytes.fromhex(head)
+    # mov eax, r32 (89 /r, mod 3, r/m EAX) or mov eax, dword [ebp + disp8] (8b 45 ib).
+    if not ((len(raw) == 2 and raw[0] == 0x89 and raw[1] >> 6 == 3 and raw[1] & 7 == 0 and raw[1] >> 3 & 7 != 0)
+            or (len(raw) == 3 and raw[:2] == b"\x8b\x45")):
+        problems.append(f"{name}: the next-tag reader {loop['reader']} ({head}) is not `mov eax, r32` or "
+                        f"`mov eax, [ebp + n]`")
+    if int(loop["reader"], 16) + len(raw) != int(loop["call"], 16):
+        problems.append(f"{name}: the next-tag reader {loop['reader']} is not the instruction just before the call at "
+                        f"{loop['call']}")
+    if passed != head:
+        problems.append(f"{name}: the name read passes {passed} at {reads['reader']}, not the reader the tag loop "
+                        f"passes ({head} at {loop['reader']})")
+    problems += name_read_run_problems(checks, name, reads, passed)
+
+
+def handler_run_problems(checks, tag, sequence):
+    """Problems if the (label, va) sites in sequence, each byte-checked, are not one contiguous instruction run."""
+    problems = []
+    for (label, va), (next_label, next_va) in zip(sequence, sequence[1:], strict=False):
+        raw = checks.by_va.get(int(va, 16))
+        if raw is not None and int(next_va, 16) in checks.by_va and int(va, 16) + len(raw) // 2 != int(next_va, 16):
+            problems.append(f"{tag}: the {next_label} at {next_va} is not the instruction just after the {label} at {va}")
+    return problems
+
+
+def name_read_run_problems(checks, name, reads, passed):
+    """Problems if a CAR_LOOKUPS loader's name read, from its size to its call, is not one run of byte-checked
+    instructions made of its size, payload step, reader and destination, in that dependency order, and stores to
+    memory (none of which writes the reader's stack slot before the reader loads it)."""
+    problems = []
+    labels = {int(reads[key], 16): key for key in ("size", "payload", "reader", "destination")}
+    va, call = int(reads["size"], 16), int(reads["call"], 16)
+    reader_slot = memory_operand(passed)
+    seen = []
+    while va < call:
+        raw = checks.by_va.get(va)
+        decoded = raw and memory_operand(raw)
+        if raw is None or not (va in labels or (decoded and decoded["kind"] == "store")):
+            problems.append(f"{name}: 0x{va:08x}, in the name read from {reads['size']} to the call at {reads['call']}, "
+                            f"is not a byte-checked name-read site or store")
+            return problems
+        if (va not in labels and reader_slot and "reader" not in seen
+                and (decoded["base"], decoded["disp"]) == (reader_slot["base"], reader_slot["disp"])):
+            problems.append(f"{name}: the store at 0x{va:08x} overwrites the reader's slot before {reads['reader']}")
+        seen.append(labels.get(va))
+        va += len(raw) // 2
+    if va != call:
+        problems.append(f"{name}: the name read from {reads['size']} does not end at the call at {reads['call']}")
+    missing = [key for key in ("payload", "reader", "destination") if key not in seen]
+    if missing:
+        problems.append(f"{name}: the name read from {reads['size']} to the call at {reads['call']} does not pass "
+                        f"through its {', '.join(missing)}")
+    elif seen.index("payload") > seen.index("destination"):
+        problems.append(f"{name}: the destination {reads['destination']} comes before the payload step "
+                        f"{reads['payload']}")
+    step = checks.by_va.get(int(reads["payload"], 16))
+    # The payload register must not be EAX or EBX, which carry the reader and the size to the call.
+    if step and len(step) == 6 and int(step[2:4], 16) & 7 in (0, 3):
+        problems.append(f"{name}: the payload step {reads['payload']} ({step}) advances EAX or EBX, which the string "
+                        f"reader takes as the reader and the size")
+    return problems
 
 
 def car_reference_bases(evidence=None, tag_ids=None):
@@ -8283,7 +8410,7 @@ def fold_name(name):
 def resolve_car_references(cars, targets, bases=None):
     """Return {car: {tag: reference}} resolving each car's CAR_REFERENCE_STORES tags against `targets`.
 
-    targets maps each database name (engines, gearboxes, tyres, brakes, bodies) to its parsed records; bases is
+    targets maps each database name (engines, gearboxes, tyres, brakes, bodies, setups) to its parsed records; bases is
     car_reference_bases() (read from the committed evidence when None). Names match as the lookups compare them:
     equal once A-Z are lower-cased. A reference that is missing, has other than one value, does not fit the
     0x40-byte name read, matches no record or matches more than one is refused (the lookups return the first match
@@ -11552,15 +11679,6 @@ def verify_text_databases(game_dir, known_tags, evidence=None, tag_ids=None, hea
                          for element in entry["loader_order"] for derived in element["derived"]
                          if "status" in derived})
     require(not degenerate, f"Body AEROFOIL blocks whose derived values are not established: {degenerate}")
-    # The car references resolve into every database above, bodies included, so they are checked once all have been.
-    bases = {tag: BYTE_CHECKED for tag in CAR_REFERENCE_STORES}
-    references = resolve_car_references(cars, {"engines": engines, "gearboxes": gearboxes, "tyres": tyres,
-                                               "brakes": brakes, "bodies": bodies}, bases)
-    targets = car_reference_targets(references)
-    require(targets == CAR_REFERENCE_TARGETS, f"Car reference target counts mismatch: {targets}")
-    inexact = sorted(f"{car} {tag}" for car, entries in references.items() for tag, entry in entries.items()
-                     if entry["match"] != "exact")
-    require(not inexact, "Car references that match only ignoring case: " + ", ".join(inexact))
     setup_database = read_database(game_dir, DATABASES["setups"], known_tags)
     setups = verify_setups(setup_database["records"], evidence, tag_ids,
                            load_layout_header() if header is None else header,
@@ -11569,6 +11687,17 @@ def verify_text_databases(game_dir, known_tags, evidence=None, tag_ids=None, hea
                            setup_aerofoil,
                            SETUP_DEMO_AEROFOIL if demo_database(setup_database) and demo_database(body_database)
                            else None)
+    # The car references resolve into every database above, bodies and setups included, so they are checked once all
+    # have been.
+    bases = {tag: BYTE_CHECKED for tag in CAR_REFERENCE_STORES}
+    references = resolve_car_references(cars, {"engines": engines, "gearboxes": gearboxes, "tyres": tyres,
+                                               "brakes": brakes, "bodies": bodies,
+                                               "setups": setup_database["records"]}, bases)
+    targets = car_reference_targets(references)
+    require(targets == CAR_REFERENCE_TARGETS, f"Car reference target counts mismatch: {targets}")
+    inexact = sorted(f"{car} {tag}" for car, entries in references.items() for tag, entry in entries.items()
+                     if entry["match"] != "exact")
+    require(not inexact, "Car references that match only ignoring case: " + ", ".join(inexact))
     return {**setups, "engine_records": len(engines), "gearbox_records": len(gearboxes), "torque_arrays": len(torque),
             "engine_mapped_tags": len(ENGINE_FIELD_STORES), "gearbox_mapped_tags": len(GEARBOX_FIELD_STORES),
             "torque_rows": [min(len(f["rows"]) for f in torque), max(len(f["rows"]) for f in torque)],
@@ -11594,13 +11723,13 @@ def verify_text_databases(game_dir, known_tags, evidence=None, tag_ids=None, hea
             "body_aerofoil_derived": {"own": aerofoil_derived[0], "copied": aerofoil_derived[1]}}
 
 
-def write_databases(game_dir, output, known_tags, stems=tuple(DATABASES), bases=None):
+def write_databases(game_dir, output, known_tags, stems=tuple(DATABASES), bases=None, bare=()):
     """Parse the text databases under game_dir named by stems (by default all seven) into <output>/<stem>.json;
-    return the record count per stem.
+    return the record count per stem. Stems also in `bare` are written as parsed, without the derived data below.
 
-    cars.json adds `references`, each car's resolve_car_references() against the engine, gearbox, tyre, brake and
-    body databases (each parsed once, whether or not stems writes it), with `bases`, by
-    default the basis car_reference_bases() gives on the committed field-evidence.json and tag registry.
+    cars.json adds `references`, each car's resolve_car_references() against the engine, gearbox, tyre, brake, body
+    and setup databases (each parsed once, whether or not stems writes it, and shared with its own JSON), with `bases`,
+    by default the basis car_reference_bases() gives on the committed field-evidence.json and tag registry.
     brakes.json adds `effective_fields`, effective_brake_fields() of its records, bodies.json
     effective_body_fields() of its and `lists`, resolve_body_lists() of its, and setups.json `handler_values`,
     setup_handler_values() of its, `effective_fields`, effective_setup_fields() of its, and `aerofoil_angles`,
@@ -11608,6 +11737,7 @@ def write_databases(game_dir, output, known_tags, stems=tuple(DATABASES), bases=
     """
     require(Path(game_dir).is_dir(), f"Game directory does not exist: {game_dir}")
     require(set(stems) <= set(DATABASES), f"Unknown text databases: {sorted(set(stems) - set(DATABASES))}")
+    require(set(bare) <= set(stems), f"Bare text databases not written: {sorted(set(bare) - set(stems))}")
     Path(output).mkdir(parents=True, exist_ok=True)
     counts = {}
     parsed = {}
@@ -11617,10 +11747,7 @@ def write_databases(game_dir, output, known_tags, stems=tuple(DATABASES), bases=
             parsed[stem] = read_database(game_dir, DATABASES[stem], known_tags, stem in SOUND_INFO_DATABASES)
         return parsed[stem]
 
-    for stem in DATABASES:
-        if stem not in stems:
-            continue
-        database = parsed_once(stem)
+    def add_derived(stem, database):
         if stem == "cars":
             targets = {name: parsed_once(name)["records"] for name in CAR_REFERENCE_DATABASES}
             database["references"] = resolve_car_references(database["records"], targets, bases)
@@ -11641,6 +11768,13 @@ def write_databases(game_dir, output, known_tags, stems=tuple(DATABASES), bases=
         if stem == "engines":
             database["effective_fields"] = effective_engine_fields(database["records"])
             database["untagged_inherit_consequences"] = untagged_inherit_consequences(database["records"])
+
+    for stem in DATABASES:
+        if stem not in stems:
+            continue
+        database = parsed_once(stem)
+        if stem not in bare:
+            add_derived(stem, database)
         (Path(output) / f"{stem}.json").write_text(json.dumps(database, indent=2, allow_nan=False) + "\n")
         counts[stem] = len(database["records"])
     return counts

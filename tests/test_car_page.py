@@ -25,10 +25,11 @@ PE = REPO_ROOT / "analysis/pe-metadata.json"
 # BASE shares its name with the engine BASE. Its CAR_PERFORMANCE lines repeat SPEED, are interleaved with another tag
 # and write 0.20 and 1.0, which the page must keep as written. RALLY_CAR names its engine and brake in lower case,
 # which the lookups' compare matches ignoring case; both link to their record on the brakes page. Each car's body links
-# to its record on the bodies page.
+# to its record on the bodies page. Each car's setup (RALLY_CAR's in lower case) resolves in cars.json against
+# setups.json, but no page shows setups, so it is a declared name here.
 CARS = """// Cars for the car page
 :CAR_TYPE BASE
-:CAR_SETUP_TYPE BASE
+:CAR_SETUP_TYPE ROADSTER_SETUP
 :CAR_BODY_TYPE ROADSTER_BODY
 :CAR_ENGINE_TYPE BASE
 :CAR_GEARBOX_TYPE ROAD
@@ -48,6 +49,7 @@ CARS = """// Cars for the car page
 :CAR_BACK_TYRE_TYPE CHILD
 :CAR_BRAKE_TYPE track
 :CAR_BODY_TYPE COUPE_BODY
+:CAR_SETUP_TYPE coupe_setup
 :END
 """
 BACK_TYRE_STORE = 0x005210AC
@@ -100,7 +102,7 @@ class CarPageTestCase(unittest.TestCase):
         evidence_path = self.root / "field-evidence.json"
         evidence_path.write_text(json.dumps(evidence), encoding="utf-8")
         count = car_page.build(*(self.work / f"{stem}.json"
-                                 for stem in ("cars", "engines", "gearboxes", "tyres", "brakes", "bodies")),
+                                 for stem in ("cars", "engines", "gearboxes", "tyres", "brakes", "bodies", "setups")),
                                self.game, PE, self.output, revision="0123abcd", evidence_path=evidence_path, **kwargs)
         self.assertEqual(count, 2)
         return self.output.read_text(encoding="utf-8")
@@ -196,7 +198,7 @@ class PageTests(CarPageTestCase):
             data["references"]["RALLY_CAR"]["CAR_BRAKE_TYPE"]["target"] = "ROAD"
         self.edit_cars_json(retarget)
         self.output.unlink()
-        with self.assertRaisesRegex(ValueError, "cars.json references differ .* brake and body databases .* for: RALLY_CAR "):
+        with self.assertRaisesRegex(ValueError, "cars.json references differ .* brake, body and setup databases .* for: RALLY_CAR "):
             self.build(parse=False)
         self.assertFalse(self.output.exists())
 
@@ -256,7 +258,7 @@ class PageTests(CarPageTestCase):
         page = self.build()
         rows = re.findall(r'<tr id="car-BASE-line-(\d+)"><td>\d+</td><td><code>:([A-Z_]+)</code></td>'
                           r"<td><code>([^<]*)</code></td></tr>", section(page, "BASE"))
-        self.assertEqual(rows, [("3", "CAR_SETUP_TYPE", "BASE"), ("4", "CAR_BODY_TYPE", "ROADSTER_BODY"),
+        self.assertEqual(rows, [("3", "CAR_SETUP_TYPE", "ROADSTER_SETUP"), ("4", "CAR_BODY_TYPE", "ROADSTER_BODY"),
                                 ("5", "CAR_ENGINE_TYPE", "BASE"), ("6", "CAR_GEARBOX_TYPE", "ROAD"),
                                 ("7", "CAR_FRONT_TYRE_TYPE", "ROOT"), ("8", "CAR_BACK_TYRE_TYPE", "MID"),
                                 ("9", "CAR_PERFORMANCE", "SPEED 0.20"), ("10", "CAR_APPROXIMATE_TOP_SPEED", "80"),
@@ -264,9 +266,50 @@ class PageTests(CarPageTestCase):
                                 ("13", "VALID_LIVERY", "DEFAULT BASED"), ("14", "CAR_BRAKE_TYPE", "ROAD")])
         self.assertIn("no units, menu meaning or physics are claimed", page)
         self.assertIn("no units or menu meaning are claimed", section(page, "BASE"))
-        # The tags of databases nobody parses, such as CAR_SETUP_TYPE, are not linked.
-        self.assertIn("<td><code>:CAR_SETUP_TYPE</code></td><td><code>BASE</code></td>", page)
+        # The tags of databases no page shows, such as CAR_SETUP_TYPE, are not linked.
+        self.assertIn("<td><code>:CAR_SETUP_TYPE</code></td><td><code>ROADSTER_SETUP</code></td>", page)
         self.assertFalse([href for href in ids_and_links(page).hrefs if "setup" in href.lower()])
+
+    def test_setup_references_are_checked_against_setups_json_but_not_shown(self):
+        page = self.build()
+        # cars.json resolves each car's setup through the byte-checked path, RALLY_CAR's ignoring case.
+        references = json.loads((self.work / "cars.json").read_text())["references"]
+        self.assertEqual({car: (entries["CAR_SETUP_TYPE"]["target"], entries["CAR_SETUP_TYPE"]["match"],
+                                entries["CAR_SETUP_TYPE"]["basis"]) for car, entries in references.items()},
+                         {"BASE": ("ROADSTER_SETUP", "exact", BYTE_CHECKED),
+                          "RALLY_CAR": ("COUPE_SETUP", "ignoring case", BYTE_CHECKED)})
+        # The page shows the setup only as its declaration row, as written: no setup link, store row or lookup row,
+        # and the scope still names CAR_SETUP_TYPE among the tags shown as declared names.
+        self.assertNotIn("car-store-CAR_SETUP_TYPE", page)
+        self.assertNotIn("car-lookup-setups", page)
+        self.assertNotIn("0x19c", page)
+        self.assertNotIn("005211bf", page)
+        self.assertIn("<td><code>:CAR_SETUP_TYPE</code></td><td><code>coupe_setup</code></td>", section(page, "RALLY_CAR"))
+        self.assertIn("such as <code>CAR_SETUP_TYPE</code> and <code>CAR_CONTROL_TYPE</code>, are shown as declared "
+                      "names and not linked", page)
+        # cars.json's setup references are still checked against setups.json: a dangling name, a cars.json that
+        # differs from what setups.json resolves, a duplicate setup name and a malformed record are refused.
+        self.write_cars(CARS.replace(":CAR_SETUP_TYPE coupe_setup", ":CAR_SETUP_TYPE NOPE"))
+        with self.assertRaisesRegex(ValueError, "car 'RALLY_CAR' :CAR_SETUP_TYPE 'NOPE' matches no setups record"):
+            self.build()
+        self.write_cars(CARS)
+        self.parse()
+        self.edit_cars_json(lambda data: data["references"]["BASE"]["CAR_SETUP_TYPE"].update(target="COUPE_SETUP"))
+        with self.assertRaisesRegex(ValueError, "cars.json references differ .* body and setup databases .* for: BASE "):
+            self.build(parse=False)
+        self.parse()
+        setups = json.loads((self.work / "setups.json").read_text())
+        setups["records"][1]["type"] = "ROADSTER_SETUP"
+        (self.work / "setups.json").write_text(json.dumps(setups))
+        with self.assertRaisesRegex(ValueError, "setups.json has duplicate record name 'ROADSTER_SETUP'"):
+            self.build(parse=False)
+        del setups["records"][1]["line"]
+        (self.work / "setups.json").write_text(json.dumps(setups))
+        with self.assertRaisesRegex(ValueError, r"setups\.json\.records\[1\]"):
+            self.build(parse=False)
+        (self.work / "setups.json").unlink()
+        with self.assertRaisesRegex(ValueError, "Setup database"):
+            self.build(parse=False)
 
     def test_refuses_cars_json_that_differs_from_cardata(self):
         self.parse()
@@ -400,7 +443,7 @@ class CommandTests(CarPageTestCase):
 
     def test_writes_the_page(self):
         self.parse()
-        args = [arg for stem in ("cars", "engines", "gearboxes", "tyres", "brakes", "bodies")
+        args = [arg for stem in ("cars", "engines", "gearboxes", "tyres", "brakes", "bodies", "setups")
                 for arg in (f"--{stem}", str(self.work / f"{stem}.json"))]
         result = self.run_script(*args, "--game", str(self.game), "--output", str(self.output))
         self.assertEqual(result.returncode, 0, result.stderr)
