@@ -135,6 +135,12 @@ show up as lower counts on the same tracks. Compare timings only between runs
 on the same machine and renderer, and only as a rough guide. CI does not gate
 on any of these numbers.
 
+The bench launches Chromium with `--use-angle=vulkan` (SwiftShader through
+ANGLE's Vulkan backend, composited on the GPU). Reports from before
+2026-12-06 used `--use-angle=swiftshader`, which composites in software and
+failed the first track with `ReadPixels` warnings; see
+[The bench's `ReadPixels` failure](#the-benchs-readpixels-failure).
+
 ## How the scene renderer batches the track
 
 `compileModelGeometry` builds one batch per node and material. With
@@ -384,7 +390,8 @@ per frame was 822 → 813 KB and 859 → 870 KB.
 In both builds the bench reports ENGAF as failed. Its first page logs four
 SwiftShader `GPU stall due to ReadPixels` performance messages, which the bench
 counts as WebGL warnings. The engine and the site's native page make no
-`readPixels` call.
+`readPixels` call. (Later traced to the bench's browser flags and fixed: see
+[Ground queries through 4 m sub-cells](#ground-queries-through-4-m-sub-cells).)
 
 ## Streaming the menus' art out of its PCGs
 
@@ -1003,3 +1010,117 @@ unaligned payloads against the old decoder. The race's HUD and loading art
 decodes went from 35 to 25 ms at 4× slowdown on TMONZA. The two 2048×2048
 title and loading backgrounds decode in about the same time as before (91 → 84 ms
 together at 4×): the work there is mostly allocating and copying 16 MB each.
+
+## Ground queries through 4 m sub-cells
+
+Every physics substep asks the track for the ground under each wheel and the
+body of all six cars (`queryGroundBelowInto` and `queryGroundInto`). Each
+query scanned every ground triangle listed in its 64 m grid cell: on average
+111 along ENGAF's racing line, 250 on DTOWN1F and 401 on TMONZA (up to 841),
+almost all of them rejected by the point-in-triangle test. In a 4× CPU profile
+the scan was 40–65% of the physics step.
+
+`buildGroundGrid` now also splits each cell into 16 × 16 squares of 4 m
+(`subdivisions`, `subStart`, `subTriangles` in `GroundGridData`), and a query
+scans only its square's list. A square lists, in the cell's order, every
+triangle of the cell whose test can pass anywhere in it, so the scan sees the
+same candidates in the same order and returns the same triangle, height, normal
+and surface, bit for bit:
+
+- The test keeps a triangle when each of its three edge functions is at most
+  1e-7. The three always sum to minus twice the triangle's area `d`, so the
+  test passes exactly inside the triangle scaled about its centroid by
+  `1 + 3e-7 / d` (barycentric weights of at least `-1e-7 / d`). Each
+  triangle's squares come from the bounds of that scaled triangle, with a
+  hundred times the scan's worst rounding error added to the 1e-7 and another
+  millimetre around the bounds. A triangle too thin for this arithmetic is
+  listed in every square of its cells.
+- Cells stay as they were, so a triangle is still found only through the cells
+  its own bounds touch; `oversized` triangles are still scanned by every query.
+- The cell lookup reads a dense table over the cells' bounding rectangle
+  instead of two `Map` lookups (it falls back to the maps for a sparse grid).
+
+The grid is built in the geometry worker with the track, 2–10 ms more than
+before (ENGAF 7 → 6 ms, DTOWN1F 8 → 9, TMONZA 19 → 30, ICEAF 6 → 10 in Node),
+and takes 0.3–1.5 MB more (ENGAF 0.6 → 0.9 MB, TMONZA 4.1 → 5.6 MB).
+
+How it was checked, on 2026-12-06:
+
+- **Ground queries.** On all 125 installed tracks, 117.7 million queries
+  (both kinds, at 40 random points around every racing-line point and at the
+  corners, midpoints and random points of every third ground triangle's edges,
+  on the edge and 1e-12 to 1e-4 m either side of it) return the same hit,
+  height, normal, surface name and record as the previous build, bit for bit.
+  The same queries run 5.3 times faster (23.9 → 4.5 s).
+- **Races.** The race sweep (`npm --prefix engine run race-sweep`, six AI
+  cars for 45 s on all 125 tracks) writes a byte-identical report. The Rust
+  track and AI oracles' TypeScript side (`rust-oracle-track.ts --drives` and
+  `rust-oracle-ai.ts` from the Rust branch, run with Node 24 against this
+  engine) writes byte-identical files: 125 tracks' query sets, 125 one-lap
+  drives and the AI sequences.
+- **Tests.** A new test builds random ground with slivers, millimetre
+  triangles and corners on square borders, and checks at points on and a hair
+  either side of every edge that each triangle passing the test is in the
+  point's square, that each square keeps its cell's order, and that 40,000
+  queries match a grid scanned a whole cell at a time. With the tolerance
+  bounds removed it fails.
+
+Measured on the same machine, alternating builds. The race step of six AI
+cars (the race sweep's step) in Node, ms per simulated second, two runs:
+
+| Track | Before | After |
+|---|---|---|
+| ENGAF | 72.8, 51.3 | 28.1, 32.4 |
+| DTOWN1F | 70.0, 66.0 | 25.5, 27.9 |
+| TMONZA | 112.7, 100.4 | 24.0, 25.0 |
+| ICEAF | 53.2, 54.5 | 27.0, 21.3 |
+
+In headless Chromium (SwiftShader, 1280×720), CPU profiles of 200 race frames
+with six cars, ms a frame inclusive, two runs each. SwiftShader frames are
+long, so each runs 10–20 substeps; the frame totals are similar in both builds.
+
+| Track, CPU | Ground queries | Physics `step` | `stepRace` |
+|---|---|---|---|
+| ENGAF, 4× | 5.9, 5.9 → 0.9, 1.1 | 14.3, 14.0 → 9.0, 9.2 | 17.1, 16.7 → 11.7, 11.9 |
+| DTOWN1F, 4× | 10.5, 10.8 → 1.2, 1.2 | 18.3, 18.9 → 7.9, 7.5 | 21.3, 22.3 → 10.5, 10.1 |
+| TMONZA, 4× | 18.6, 17.9 → 1.4, 1.4 | 27.2, 25.9 → 7.5, 7.5 | 30.1, 28.5 → 9.9, 9.8 |
+| ENGAF, 1× | 1.3, 1.3 → 0.2, 0.2 | 3.0, 3.0 → 1.8, 1.9 | 3.5, 3.5 → 2.3, 2.5 |
+| DTOWN1F, 1× | 2.1, 2.1 → 0.2, 0.2 | 3.5, 3.7 → 1.6, 1.6 | 4.0, 4.2 → 2.2, 2.1 |
+| TMONZA, 1× | 3.6, 3.7 → 0.3, 0.3 | 5.0, 5.1 → 1.7, 1.6 | 5.5, 5.5 → 2.2, 2.0 |
+
+The physics step no longer depends much on the track: it was 2–3.5 times
+slower on TMONZA than on ENGAF, and is now about the same.
+
+### The bench's `ReadPixels` failure
+
+The bench failed ENGAF on every build because the page logged
+`GPU stall due to ReadPixels` four times. Nothing in the game reads pixels:
+with `--use-angle=swiftshader`, Chromium marks the GPU as software-only and
+composites the page in software (`chrome://gpu`: "Compositing: Software only"),
+so it reads every WebGL frame back to the CPU. A blank page that clears a
+WebGL2 canvas logs the same four messages, with any context attributes
+(antialiasing on or off, `alpha`, `preserveDrawingBuffer`, `desynchronized`).
+Chromium logs the message at most four times per browser, and the bench uses
+one browser for all tracks, so only the first track measured failed.
+
+The bench now launches Chromium with `--use-angle=vulkan`. ANGLE's Vulkan
+backend runs on the same SwiftShader device (the renderer string is unchanged:
+`ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)),
+SwiftShader driver)`), but Chromium then composites on the GPU and never
+reads the canvas back. The blank page logs nothing, and the bench passes on
+every track. Antialiasing and the context attributes are unchanged.
+
+Two alternating rounds on 2026-12-06, default tracks, 1280×720, p50 (draw
+calls and triangles are the same in every run):
+
+| Track | `frameMs`, old flag → new flag (previous build) | `updateMs`, old flag (previous build) → new flag (previous build) → new flag (this build) |
+|---|---|---|
+| ENGAF | 102.0, 111.9 → 102.3, 112.8 (old flag: failed) | 2.2, 2.8 → 2.2, 2.5 → 1.5, 1.5 |
+| DTOWN1F | 104.6, 135.3 → 106.4, 107.1 | 3.1, 3.9 → 2.9, 3.0 → 1.5, 1.5 |
+| TMONZA | 115.7, 149.0 → 123.4, 126.4 | 4.1, 5.1 → 4.4, 4.4 → 1.4, 1.4 |
+| ICEAF | 77.2, 78.7 → 77.7, 82.5 | 2.6, 2.6 → 2.6, 2.5 → 1.5, 1.5 |
+
+`updateMs` p95 fell from 4.4–7.8 ms to 2.0–2.7 ms. Frame times under the new
+flag are within the run-to-run noise of the old one (both are SwiftShader
+rasterisation); compare timings only between runs made with the same flag.
+

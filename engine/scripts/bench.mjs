@@ -575,8 +575,11 @@ async function main() {
   let browser;
   try {
     // SwiftShader keeps WebGL2 available in headless Chromium without a GPU; on a machine with one, the renderer
-    // string in the report says which was used.
-    browser = await chromium.launch({ headless: true, args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"] });
+    // string in the report says which was used. ANGLE's Vulkan backend runs on the same SwiftShader device as
+    // `--use-angle=swiftshader`, but Chromium then composites the page on the GPU instead of reading every WebGL frame
+    // back for software compositing. That readback logged "GPU stall due to ReadPixels" four times per browser, which
+    // failed the first track measured (any WebGL page does it; the engine makes no readPixels call).
+    browser = await chromium.launch({ headless: true, args: ["--enable-unsafe-swiftshader", "--use-angle=vulkan"] });
     const gl = await rendererInfo(browser, base);
     const sourceMap = await loadBundleSourceMap(options.site);
     if (!sourceMap) process.stderr.write("[bench] no source map matches the site's engine bundle; allocation sites keep bundle positions\n");

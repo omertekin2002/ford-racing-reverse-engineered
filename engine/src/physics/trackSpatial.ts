@@ -32,11 +32,22 @@ export interface GroundGridData {
   readonly cellStart: Uint32Array;
   readonly cellTriangles: Uint32Array;
   readonly oversized: Uint32Array;
+  /**
+   * Each cell split into `subdivisions` × `subdivisions` squares (X-major within a cell). Square `s` of cell `k` lists
+   * `subTriangles[subStart[q] .. subStart[q + 1]]`, `q = k * subdivisions² + s`: the triangles of the cell's list whose
+   * point-in-triangle test can pass anywhere in the square, in the cell's order (see {@link buildGroundGrid}).
+   */
+  readonly subdivisions: number;
+  readonly subStart: Uint32Array;
+  readonly subTriangles: Uint32Array;
 }
 
 /** The buffers of a {@link GroundGridData}, to transfer it to another thread. */
 export function groundGridTransfers(grid: GroundGridData): ArrayBuffer[] {
-  const views = [grid.triangles, grid.surfaces, grid.cellX, grid.cellZ, grid.cellStart, grid.cellTriangles, grid.oversized];
+  const views = [
+    grid.triangles, grid.surfaces, grid.cellX, grid.cellZ, grid.cellStart, grid.cellTriangles, grid.oversized,
+    grid.subStart, grid.subTriangles,
+  ];
   return [...new Set(views.flatMap(view => view.buffer instanceof ArrayBuffer ? [view.buffer] : []))];
 }
 
@@ -171,47 +182,189 @@ export function buildGroundGrid(model: readonly SpatialSlot[], options: GroundGr
     listed += list.length;
   });
   cellStart[cellOrder.length] = listed;
+  const triangleData = triangles.finish();
+  const subdivisions = groundSubdivisions(cellSize);
+  const { subStart, subTriangles } = buildSubCells(
+    triangleData, cellSize, subdivisions, cellX, cellZ, cellStart, cellTriangles);
   return {
-    cellSize, triangles: triangles.finish(), surfaces: Uint16Array.from(surfaces), surfaceNames,
-    cellX, cellZ, cellStart, cellTriangles, oversized: Uint32Array.from(oversized),
+    cellSize, triangles: triangleData, surfaces: Uint16Array.from(surfaces), surfaceNames,
+    cellX, cellZ, cellStart, cellTriangles, oversized: Uint32Array.from(oversized), subdivisions, subStart, subTriangles,
   };
 }
 
-/** Looks up the cells of a {@link GroundGridData}. */
+/** Sub-cells per cell side: about 4 m squares (16 for the usual 64 m sectors), at most 32. */
+export function groundSubdivisions(cellSize: number): number {
+  return Math.max(1, Math.min(32, Math.round(cellSize / 4)));
+}
+
+/**
+ * The XZ bounds `[minX, minZ, maxX, maxZ]` of every point where a ground query's point-in-triangle test can pass for
+ * triangle `i` (corners at `t[i * 12 ..]`), with room to spare.
+ *
+ * The query keeps a triangle when each of its three edge functions `e(p)` (twice the signed area of the edge and p, as
+ * the scan computes them) is at most 1e-7. The three sum to `-d`, twice the triangle's area, wherever p is, so with
+ * barycentric weights `-e / d` the test passes exactly where every weight is at least `-1e-7 / d`: the triangle scaled
+ * about its centroid by `1 + 3e-7 / d`. The scan's rounding moves an edge function by under 1e-11 times its edge
+ * length per metre of coordinate; `slack` allows a hundred times that, and the bounds grow by another millimetre for
+ * the rounding of the bounds and of the query's own sub-cell. A triangle with no area in this arithmetic gets no bounds
+ * (`NaN`), so every sub-cell of its cells lists it.
+ */
+function triangleQueryBounds(t: Float64Array, i: number, out: Float64Array): void {
+  const ax = t[i]!, az = t[i + 2]!, bx = t[i + 3]!, bz = t[i + 5]!, cx = t[i + 6]!, cz = t[i + 8]!;
+  const d = (cz - bz) * (ax - bx) - (cx - bx) * (az - bz);
+  const reach = Math.max(Math.abs(ax), Math.abs(az), Math.abs(bx), Math.abs(bz), Math.abs(cx), Math.abs(cz), 1);
+  const longest = Math.max(hypot2(bx - ax, bz - az), hypot2(cx - bx, cz - bz), hypot2(ax - cx, az - cz));
+  const slack = 1e-9 * longest * reach;
+  const scale = 1 + 3 * (1e-7 + slack) / d;
+  if (!(d > 0) || !Number.isFinite(scale) || scale > 1e6) {
+    out.fill(NaN);
+    return;
+  }
+  const gx = (ax + bx + cx) / 3, gz = (az + bz + cz) / 3;
+  const pad = 1e-3;
+  out[0] = gx + scale * (Math.min(ax, bx, cx) - gx) - pad;
+  out[1] = gz + scale * (Math.min(az, bz, cz) - gz) - pad;
+  out[2] = gx + scale * (Math.max(ax, bx, cx) - gx) + pad;
+  out[3] = gz + scale * (Math.max(az, bz, cz) - gz) + pad;
+}
+
+/** The sub-cell index (0 .. n - 1) along one axis of the cell starting at `origin`, for coordinate `value`. */
+function subIndex(value: number, origin: number, inverseWidth: number, n: number): number {
+  const index = Math.floor((value - origin) * inverseWidth);
+  return index < 0 ? 0 : index >= n ? n - 1 : index;
+}
+
+/** The sub-cell lists of {@link GroundGridData}: each cell's triangles split by {@link triangleQueryBounds}, in order. */
+function buildSubCells(
+  t: Float64Array, cellSize: number, n: number, cellX: Float64Array, cellZ: Float64Array, cellStart: Uint32Array,
+  cellTriangles: Uint32Array,
+): { subStart: Uint32Array; subTriangles: Uint32Array } {
+  const cells = cellX.length, perCell = n * n;
+  const inverseWidth = n / cellSize;
+  // Each listed triangle's sub-cell range in its cell: [left, near, right, far].
+  const ranges = new Uint8Array(cellTriangles.length * 4);
+  const bounds = new Float64Array(4);
+  const counts = new Uint32Array(cells * perCell + 1);
+  for (let k = 0; k < cells; k++) {
+    const originX = cellX[k]! * cellSize, originZ = cellZ[k]! * cellSize;
+    for (let j = cellStart[k]!; j < cellStart[k + 1]!; j++) {
+      triangleQueryBounds(t, cellTriangles[j]! * 12, bounds);
+      const whole = Number.isNaN(bounds[0]!);
+      const left = whole ? 0 : subIndex(bounds[0]!, originX, inverseWidth, n);
+      const near = whole ? 0 : subIndex(bounds[1]!, originZ, inverseWidth, n);
+      const right = whole ? n - 1 : subIndex(bounds[2]!, originX, inverseWidth, n);
+      const far = whole ? n - 1 : subIndex(bounds[3]!, originZ, inverseWidth, n);
+      ranges[j * 4] = left; ranges[j * 4 + 1] = near; ranges[j * 4 + 2] = right; ranges[j * 4 + 3] = far;
+      for (let sx = left; sx <= right; sx++) {
+        for (let sz = near; sz <= far; sz++) counts[k * perCell + sx * n + sz]!++;
+      }
+    }
+  }
+  const subStart = new Uint32Array(cells * perCell + 1);
+  for (let q = 0; q < cells * perCell; q++) subStart[q + 1] = subStart[q]! + counts[q]!;
+  const subTriangles = new Uint32Array(subStart[cells * perCell]!);
+  const next = subStart.slice(0, cells * perCell);
+  for (let k = 0; k < cells; k++) {
+    for (let j = cellStart[k]!; j < cellStart[k + 1]!; j++) {
+      const triangle = cellTriangles[j]!;
+      for (let sx = ranges[j * 4]!; sx <= ranges[j * 4 + 2]!; sx++) {
+        for (let sz = ranges[j * 4 + 1]!; sz <= ranges[j * 4 + 3]!; sz++) subTriangles[next[k * perCell + sx * n + sz]!++] = triangle;
+      }
+    }
+  }
+  return { subStart, subTriangles };
+}
+
+/**
+ * Looks up the cells of a {@link GroundGridData}: a dense table over the cells' bounding rectangle (a `Map` per column
+ * when that rectangle is huge), then the sub-cell of the point in its cell.
+ */
 class GroundGrid {
   readonly triangles: Float64Array;
-  readonly cellTriangles: Uint32Array;
+  readonly subTriangles: Uint32Array;
   readonly oversized: Uint32Array;
-  /** Cell index by X index, then by Z index (numeric keys, so a lookup builds no string). */
-  private readonly cells = new Map<number, Map<number, number>>();
-  private readonly cellStart: Uint32Array;
+  private readonly subStart: Uint32Array;
   private readonly size: number;
+  private readonly n: number;
+  private readonly inverseWidth: number;
+  /** Each cell's X and Z origin. */
+  private readonly originX: Float64Array;
+  private readonly originZ: Float64Array;
+  /** Cell index + 1 (0: none) at `(x - left) * depth + (z - near)`, when the table is dense. */
+  private readonly table: Int32Array | undefined;
+  private readonly left: number;
+  private readonly near: number;
+  private readonly width: number;
+  private readonly depth: number;
+  /** Cell index by X index, then by Z index, when the table is not dense. */
+  private readonly cells = new Map<number, Map<number, number>>();
+  /** The sub-cell list `[from, to)` of the last {@link find}. */
+  from = 0;
+  to = 0;
 
   constructor(data: GroundGridData) {
     this.triangles = data.triangles;
-    this.cellTriangles = data.cellTriangles;
+    this.subTriangles = data.subTriangles;
     this.oversized = data.oversized;
-    this.cellStart = data.cellStart;
+    this.subStart = data.subStart;
     this.size = data.cellSize;
-    for (let k = 0; k < data.cellX.length; k++) {
-      const x = data.cellX[k]!;
-      let column = this.cells.get(x);
-      if (!column) this.cells.set(x, column = new Map());
-      column.set(data.cellZ[k]!, k);
+    this.n = data.subdivisions;
+    this.inverseWidth = data.subdivisions / data.cellSize;
+    const count = data.cellX.length;
+    this.originX = new Float64Array(count);
+    this.originZ = new Float64Array(count);
+    let left = Infinity, near = Infinity, right = -Infinity, far = -Infinity;
+    for (let k = 0; k < count; k++) {
+      const x = data.cellX[k]!, z = data.cellZ[k]!;
+      this.originX[k] = x * this.size;
+      this.originZ[k] = z * this.size;
+      left = Math.min(left, x); near = Math.min(near, z); right = Math.max(right, x); far = Math.max(far, z);
+    }
+    const width = count ? right - left + 1 : 0, depth = count ? far - near + 1 : 0;
+    this.left = left;
+    this.near = near;
+    this.width = width;
+    this.depth = depth;
+    if (count && width * depth <= Math.max(1 << 16, count * 16)) {
+      const table = new Int32Array(width * depth);
+      for (let k = 0; k < count; k++) table[(data.cellX[k]! - left) * depth + (data.cellZ[k]! - near)] = k + 1;
+      this.table = table;
+    } else {
+      for (let k = 0; k < count; k++) {
+        const x = data.cellX[k]!;
+        let column = this.cells.get(x);
+        if (!column) this.cells.set(x, column = new Map());
+        column.set(data.cellZ[k]!, k);
+      }
     }
   }
 
   /** The cell containing (x, z), or -1 when no triangle touches it. */
   cell(x: number, z: number): number {
-    return this.cells.get(Math.floor(x / this.size))?.get(Math.floor(z / this.size)) ?? -1;
+    const cx = Math.floor(x / this.size), cz = Math.floor(z / this.size);
+    const table = this.table;
+    if (table) {
+      const i = cx - this.left, j = cz - this.near;
+      return i >= 0 && i < this.width && j >= 0 && j < this.depth ? table[i * this.depth + j]! - 1 : -1;
+    }
+    return this.cells.get(cx)?.get(cz) ?? -1;
   }
 
-  start(cell: number): number {
-    return this.cellStart[cell]!;
-  }
-
-  end(cell: number): number {
-    return this.cellStart[cell + 1]!;
+  /**
+   * Sets [`from`, `to`) to the `subTriangles` that can hold (x, z): the sub-cell of (x, z) in the cell containing it
+   * (an empty range when there is none). They are, in order, every triangle of that cell's list whose test can pass.
+   */
+  find(x: number, z: number): void {
+    const cell = this.cell(x, z);
+    if (cell < 0) {
+      this.from = this.to = 0;
+      return;
+    }
+    const n = this.n;
+    const q = cell * n * n + subIndex(x, this.originX[cell]!, this.inverseWidth, n) * n
+      + subIndex(z, this.originZ[cell]!, this.inverseWidth, n);
+    this.from = this.subStart[q]!;
+    this.to = this.subStart[q + 1]!;
   }
 }
 
@@ -493,13 +646,13 @@ export class TrackSpatial {
     this.bestTriangle = -1;
     this.bestHeight = 0;
     this.bestGap = Infinity;
-    const cell = ground.cell(x, z);
-    const list = ground.cellTriangles, oversized = ground.oversized;
+    ground.find(x, z);
+    const list = ground.subTriangles, oversized = ground.oversized;
     if (below) {
-      if (cell >= 0) this.scanTrianglesBelow(list, ground.start(cell), ground.end(cell));
+      if (ground.to > ground.from) this.scanTrianglesBelow(list, ground.from, ground.to);
       if (oversized.length) this.scanTrianglesBelow(oversized, 0, oversized.length);
     } else {
-      if (cell >= 0) this.scanTriangles(list, ground.start(cell), ground.end(cell));
+      if (ground.to > ground.from) this.scanTriangles(list, ground.from, ground.to);
       if (oversized.length) this.scanTriangles(oversized, 0, oversized.length);
     }
     const best = this.bestTriangle;
