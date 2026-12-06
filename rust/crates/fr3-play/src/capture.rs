@@ -5,12 +5,19 @@ use std::path::Path;
 
 use fr3_render::Renderer;
 use fr3_render::wgpu;
-use fr3_vfs::Vfs;
 use web_time::Instant;
 use winit::keyboard::KeyCode;
 
 use crate::app::request_device;
-use crate::game::Game;
+use crate::audio::GameAudio;
+use crate::front::{Files, Front, Screen};
+
+/// One frame (1/60 s) of the front end's sound, rendered offline.
+fn audio_frame(front: &Front, wav: &mut Vec<f32>) {
+    front.audio.render(AUDIO_RATE as usize / 60, wav);
+}
+
+const AUDIO_RATE: u32 = 48_000;
 use crate::session::RaceSetup;
 
 pub struct CaptureOptions {
@@ -26,6 +33,25 @@ pub struct CaptureOptions {
     pub camera_switches: Vec<f64>,
     /// Anisotropic filtering, 1 to 16.
     pub anisotropy: u16,
+    /// Start at the menu and press these keys (winit `KeyCode` names, comma-separated, one every 10 frames, a
+    /// screenshot after each); without them the race starts at once.
+    pub menu_keys: Option<String>,
+    /// Also write the race's sound as a `fr3-audio/compare` script, for the TypeScript engine to play.
+    pub audio_script: Option<std::path::PathBuf>,
+}
+
+fn key_code(name: &str) -> Option<KeyCode> {
+    use KeyCode::*;
+    Some(match name {
+        "Up" | "ArrowUp" => ArrowUp,
+        "Down" | "ArrowDown" => ArrowDown,
+        "Left" | "ArrowLeft" => ArrowLeft,
+        "Right" | "ArrowRight" => ArrowRight,
+        "Enter" => Enter,
+        "Escape" => Escape,
+        "Space" => Space,
+        _ => return None,
+    })
 }
 
 fn percentiles(samples: &mut [f64]) -> String {
@@ -44,7 +70,7 @@ fn percentiles(samples: &mut [f64]) -> String {
     )
 }
 
-pub fn run(vfs: &dyn Vfs, setup: RaceSetup, options: &CaptureOptions, out: &Path) -> Result<String, String> {
+pub fn run(files: Files, setup: RaceSetup, options: &CaptureOptions, out: &Path) -> Result<String, String> {
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -59,9 +85,24 @@ pub fn run(vfs: &dyn Vfs, setup: RaceSetup, options: &CaptureOptions, out: &Path
     let (device, queue) = pollster::block_on(request_device(&adapter))?;
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut renderer = Renderer::new(&device, &queue, format, options.anisotropy);
-    let loading = Instant::now();
-    let mut game = Game::load(vfs, &mut renderer, setup)?;
-    let load_seconds = loading.elapsed().as_secs_f64();
+    let menu_keys: Vec<KeyCode> = match &options.menu_keys {
+        Some(keys) => keys
+            .split(',')
+            .map(|k| key_code(k.trim()).ok_or_else(|| format!("unknown key {k}")))
+            .collect::<Result<_, _>>()?,
+        None => Vec::new(),
+    };
+    let mut front = Front::new(
+        files,
+        &mut renderer,
+        GameAudio::offline(AUDIO_RATE),
+        setup,
+        options.menu_keys.is_none(),
+    )?;
+    if options.audio_script.is_some() {
+        front.audio.log = Some(Vec::new());
+    }
+    let mut wav: Vec<f32> = Vec::new();
     let target = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("capture"),
         size: wgpu::Extent3d {
@@ -85,31 +126,103 @@ pub fn run(vfs: &dyn Vfs, setup: RaceSetup, options: &CaptureOptions, out: &Path
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
-    if options.hold_throttle {
-        game.key(KeyCode::ArrowUp, true);
-    }
     let dt = 1.0 / 60.0;
-    let frames = (options.seconds / dt).round() as usize;
+    let save = |name: &str, renderer_done: &dyn Fn() -> Result<(), String>| -> Result<String, String> {
+        renderer_done()?;
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            target.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row),
+                    rows_per_image: Some(options.height),
+                },
+            },
+            target.size(),
+        );
+        queue.submit([encoder.finish()]);
+        readback.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| e.to_string())?;
+        let pixels: Vec<u8> = (|| -> Result<Vec<u8>, String> {
+            let mapped = readback.slice(..).get_mapped_range().map_err(|e| e.to_string())?;
+            Ok((0..options.height as usize)
+                .flat_map(|y| mapped[y * row as usize..y * row as usize + options.width as usize * 4].to_vec())
+                .collect())
+        })()?;
+        readback.unmap();
+        let path = out.join(name);
+        let file = std::fs::File::create(&path).map_err(|e| e.to_string())?;
+        let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), options.width, options.height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+        writer.write_image_data(&pixels).map_err(|e| e.to_string())?;
+        Ok(name.to_owned())
+    };
+    let no_wait = || Ok(());
     let aspect = f64::from(options.width) / f64::from(options.height);
+    let mut saved = Vec::new();
+    // The menu, driven by keys, until the race loads.
+    for (index, key) in menu_keys.iter().enumerate() {
+        front.update(&mut renderer, dt, aspect);
+        front.render(&mut renderer, &view, options.width, options.height);
+        if index == 0 {
+            saved.push(save("menu-00-start.png", &no_wait)?);
+        }
+        front.key(*key, true);
+        front.key(*key, false);
+        for _ in 0..10 {
+            front.update(&mut renderer, dt, aspect);
+            audio_frame(&front, &mut wav);
+        }
+        front.render(&mut renderer, &view, options.width, options.height);
+        saved.push(save(
+            &format!("menu-{:02}-{key:?}-{}.png", index + 1, front.screen_name()).to_lowercase(),
+            &no_wait,
+        )?);
+    }
+    let load_started = Instant::now();
+    while !matches!(front.screen, Screen::Race) {
+        if !matches!(front.screen, Screen::Loading(..)) {
+            return Err(format!(
+                "no race started: {}",
+                front
+                    .menu
+                    .message
+                    .clone()
+                    .unwrap_or_else(|| front.screen_name().to_owned())
+            ));
+        }
+        front.update(&mut renderer, dt, aspect);
+    }
+    let load_seconds = load_started.elapsed().as_secs_f64();
+    if options.hold_throttle {
+        front.key(KeyCode::ArrowUp, true);
+    }
+    let frames = (options.seconds / dt).round() as usize;
     let mut update_ms = Vec::with_capacity(frames);
     let mut render_ms = Vec::with_capacity(frames);
     let mut encode_ms = Vec::with_capacity(frames);
     let mut shots = options.shots.clone();
     shots.sort_by(f64::total_cmp);
     let mut switches = options.camera_switches.clone();
-    let mut saved = Vec::new();
     let mut max_speed: f64 = 0.0;
     for frame in 0..frames {
         let time = (frame + 1) as f64 * dt;
         if let Some(i) = switches.iter().position(|s| *s <= time) {
             switches.remove(i);
-            game.key(KeyCode::KeyC, true);
-            game.key(KeyCode::KeyC, false);
+            front.key(KeyCode::KeyC, true);
+            front.key(KeyCode::KeyC, false);
         }
         let t0 = Instant::now();
-        game.update(dt, aspect);
+        front.update(&mut renderer, dt, aspect);
+        audio_frame(&front, &mut wav);
         let t1 = Instant::now();
-        game.render(&mut renderer, &view, options.width, options.height);
+        front.render(&mut renderer, &view, options.width, options.height);
         let t_submit = Instant::now();
         device
             .poll(wgpu::PollType::wait_indefinitely())
@@ -118,34 +231,10 @@ pub fn run(vfs: &dyn Vfs, setup: RaceSetup, options: &CaptureOptions, out: &Path
         update_ms.push((t1 - t0).as_secs_f64() * 1000.0);
         render_ms.push((t2 - t1).as_secs_f64() * 1000.0);
         encode_ms.push((t_submit - t1).as_secs_f64() * 1000.0);
+        let game = front.game.as_ref().ok_or("the race ended")?;
         max_speed = max_speed.max(game.session.player().step.physics.state.speed_mph);
         if shots.first().is_some_and(|s| *s <= time) {
             shots.remove(0);
-            let mut encoder = device.create_command_encoder(&Default::default());
-            encoder.copy_texture_to_buffer(
-                target.as_image_copy(),
-                wgpu::TexelCopyBufferInfo {
-                    buffer: &readback,
-                    layout: wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(row),
-                        rows_per_image: Some(options.height),
-                    },
-                },
-                target.size(),
-            );
-            queue.submit([encoder.finish()]);
-            readback.slice(..).map_async(wgpu::MapMode::Read, |_| {});
-            device
-                .poll(wgpu::PollType::wait_indefinitely())
-                .map_err(|e| e.to_string())?;
-            let pixels: Vec<u8> = (|| -> Result<Vec<u8>, String> {
-                let mapped = readback.slice(..).get_mapped_range().map_err(|e| e.to_string())?;
-                Ok((0..options.height as usize)
-                    .flat_map(|y| mapped[y * row as usize..y * row as usize + options.width as usize * 4].to_vec())
-                    .collect())
-            })()?;
-            readback.unmap();
             let race = &game.session.race;
             let name = format!(
                 "{:05.1}s-{:?}-{:?}.png",
@@ -154,30 +243,64 @@ pub fn run(vfs: &dyn Vfs, setup: RaceSetup, options: &CaptureOptions, out: &Path
                 game.view.map(|v| v.mode).unwrap_or(crate::camera::CameraMode::ChaseFar)
             )
             .to_lowercase();
-            let path = out.join(&name);
-            let file = std::fs::File::create(&path).map_err(|e| e.to_string())?;
-            let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), options.width, options.height);
-            encoder.set_color(png::ColorType::Rgba);
-            encoder.set_depth(png::BitDepth::Eight);
-            let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
-            writer.write_image_data(&pixels).map_err(|e| e.to_string())?;
-            saved.push(name);
+            saved.push(save(&name, &no_wait)?);
         }
     }
+    if let Some(path) = &options.audio_script {
+        let sound_type = front
+            .game
+            .as_ref()
+            .and_then(|g| g.session.player().sound_type.clone())
+            .unwrap_or_default();
+        let script = front.audio.script(&sound_type).ok_or("no audio log")?;
+        std::fs::write(path, script).map_err(|e| e.to_string())?;
+    }
+    crate::audio::write_wav(&out.join("race.wav"), AUDIO_RATE, &wav).map_err(|e| e.to_string())?;
+    let rms = |samples: &[f32]| {
+        let sum: f64 = samples.iter().map(|&x| f64::from(x) * f64::from(x)).sum();
+        10.0 * (sum / samples.len().max(1) as f64).max(1e-12).log10()
+    };
+    let audio_report = format!(
+        "{{\"wav\":\"race.wav\",\"seconds\":{:.2},\"rmsDbfs\":{:.2},\"peak\":{:.3}}}",
+        wav.len() as f64 / 2.0 / f64::from(AUDIO_RATE),
+        rms(&wav),
+        wav.iter().fold(0.0f32, |m, &x| m.max(x.abs()))
+    );
+    let game = front.game.as_ref().ok_or("the race ended")?;
     let race = &game.session.race;
+    let mode_report = match race.overtake() {
+        Some(o) => format!(
+            "{{\"overtakes\":{},\"required\":{},\"timeLeft\":{:.2},\"result\":\"{:?}\",\"recycles\":{}}}",
+            o.overtakes, o.required, o.time_left, o.result, o.recycles
+        ),
+        None => format!(
+            "{{\"eliminations\":[{}]}}",
+            race.eliminations()
+                .iter()
+                .map(|e| format!("{{\"id\":\"{}\",\"lap\":{},\"player\":{}}}", e.id, e.lap, e.is_player))
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
+    };
     let standings: Vec<String> = race
         .standings()
         .iter()
         .map(|s| {
             format!(
-                "{{\"place\":{},\"id\":\"{}\",\"car\":\"{}\",\"lap\":{},\"completed\":{},\"progress\":{:.3}}}",
-                s.place, s.entrant.id, s.entrant.car_id, s.lap, s.completed_laps, s.progress
+                "{{\"place\":{},\"id\":\"{}\",\"car\":\"{}\",\"lap\":{},\"completed\":{},\"progress\":{:.3},\"eliminatedOnLap\":{}}}",
+                s.place,
+                s.entrant.id,
+                s.entrant.car_id,
+                s.lap,
+                s.completed_laps,
+                s.progress,
+                s.eliminated_on_lap.map_or("null".to_owned(), |l| l.to_string())
             )
         })
         .collect();
     let stats = renderer.stats();
     let report = format!(
-        "{{\"adapter\":\"{adapter_name}\",\"compressedTextures\":{},\"size\":[{},{}],\"loadSeconds\":{load_seconds:.3},\"frames\":{frames},\"raceSeconds\":{:.3},\"phase\":\"{:?}\",\"playerMaxMph\":{max_speed:.1},\"lastFrame\":{{\"draws\":{},\"triangles\":{},\"culled\":{}}},\"updateMs\":{},\"renderMs\":{},\"renderCpuMs\":{},\"shots\":{:?},\"standings\":[{}]}}",
+        "{{\"adapter\":\"{adapter_name}\",\"compressedTextures\":{},\"size\":[{},{}],\"loadSeconds\":{load_seconds:.3},\"frames\":{frames},\"raceSeconds\":{:.3},\"phase\":\"{:?}\",\"playerMaxMph\":{max_speed:.1},\"lastFrame\":{{\"draws\":{},\"triangles\":{},\"culled\":{}}},\"updateMs\":{},\"renderMs\":{},\"renderCpuMs\":{},\"shots\":{:?},\"mode\":\"{}\",\"modeStatus\":{mode_report},\"audio\":{audio_report},\"standings\":[{}]}}",
         renderer.compressed_textures(),
         options.width,
         options.height,
@@ -190,6 +313,7 @@ pub fn run(vfs: &dyn Vfs, setup: RaceSetup, options: &CaptureOptions, out: &Path
         percentiles(&mut render_ms),
         percentiles(&mut encode_ms),
         saved,
+        game.session.setup.mode.name(),
         standings.join(",")
     );
     std::fs::write(out.join("report.json"), &report).map_err(|e| e.to_string())?;

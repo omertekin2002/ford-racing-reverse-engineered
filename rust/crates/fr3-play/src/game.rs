@@ -138,54 +138,79 @@ impl FrameTimes {
     }
 }
 
+/// What every race shares and keeps loaded: the databases, each track loaded so far (its collision world, racing
+/// line and model), each car model, and the HUD's fonts.
+pub struct Library {
+    pub tables: Tables,
+    tracks: HashMap<String, (&'static TrackData, ModelHandle)>,
+    models: HashMap<(String, Option<String>), ModelHandle>,
+    pub hud: Hud,
+}
+
+impl Library {
+    pub fn load(vfs: &dyn Vfs, renderer: &mut Renderer) -> Result<Library, String> {
+        Ok(Library {
+            tables: Tables::load(vfs)?,
+            tracks: HashMap::new(),
+            models: HashMap::new(),
+            hud: Hud::new(vfs, renderer)?,
+        })
+    }
+}
+
 pub struct Game {
     pub session: RaceSession,
     pub camera: CameraController,
     pub view: Option<CameraView>,
     track_model: ModelHandle,
     car_models: Vec<ModelHandle>,
-    pub hud: Hud,
     fog: Fog,
     pub keys: Keys,
-    pub show_fps: bool,
-    pub frame_times: FrameTimes,
+    pub show_help: bool,
 }
 
 impl Game {
-    /// Loads a race: tables, track, cars, models, fonts.
-    pub fn load(vfs: &dyn Vfs, renderer: &mut Renderer, setup: RaceSetup) -> Result<Game, String> {
-        let tables = Tables::load(vfs)?;
+    /// Loads a race into `library`: the track and cars it has not loaded yet, then the session on the grid.
+    pub fn load(
+        vfs: &dyn Vfs,
+        renderer: &mut Renderer,
+        library: &mut Library,
+        setup: RaceSetup,
+    ) -> Result<Game, String> {
         let track_id = setup.track.to_uppercase();
-        let track = TrackData::load(vfs, &tables, &track_id)?;
+        let (track, track_model) = match library.tracks.get(&track_id) {
+            Some(loaded) => *loaded,
+            None => {
+                let track: &'static TrackData = Box::leak(Box::new(TrackData::load(vfs, &library.tables, &track_id)?));
+                let model = load_model(vfs, renderer, &format!("3DDATA/TRACKS/{track_id}"), None, true)?;
+                library.tracks.insert(track_id.clone(), (track, model));
+                (track, model)
+            }
+        };
         let fog = track.config.as_deref().and_then(Fog::parse_config).unwrap_or_default();
-        let session = RaceSession::new(&tables, track, setup)?;
-        let track_model = load_model(vfs, renderer, &format!("3DDATA/TRACKS/{track_id}"), None, true)?;
-        let mut cache: HashMap<(String, Option<String>), ModelHandle> = HashMap::new();
+        let session = RaceSession::on_track(&library.tables, track, setup)?;
         let mut car_models = Vec::new();
         for racer in &session.racers {
             let key = (racer.shape_folder.to_lowercase(), racer.livery.clone());
-            let model = match cache.get(&key) {
+            let model = match library.models.get(&key) {
                 Some(model) => *model,
                 None => {
                     let model = load_model(vfs, renderer, &racer.shape_folder, racer.livery.as_deref(), false)?;
-                    cache.insert(key, model);
+                    library.models.insert(key, model);
                     model
                 }
             };
             car_models.push(model);
         }
-        let hud = Hud::new(vfs, renderer)?;
         Ok(Game {
-            camera: CameraController::new(&tables.cameras),
+            camera: CameraController::new(&library.tables.cameras),
             session,
             view: None,
             track_model,
             car_models,
-            hud,
             fog,
             keys: Keys::default(),
-            show_fps: false,
-            frame_times: FrameTimes::default(),
+            show_help: true,
         })
     }
 
@@ -193,8 +218,7 @@ impl Game {
         if down && !self.keys.down.contains(&key) {
             match key {
                 KeyCode::KeyC | KeyCode::Enter => self.camera.next_mode(),
-                KeyCode::KeyH => self.hud.show_help = !self.hud.show_help,
-                KeyCode::KeyF => self.show_fps = !self.show_fps,
+                KeyCode::KeyH => self.show_help = !self.show_help,
                 _ => {}
             }
         }
@@ -236,7 +260,9 @@ impl Game {
             .racers
             .iter()
             .zip(&self.car_models)
-            .filter(|(r, _)| show_player || !r.is_player)
+            .enumerate()
+            .filter(|(i, (r, _))| (show_player || !r.is_player) && self.session.is_racing(*i))
+            .map(|(_, pair)| pair)
             .map(|(r, model)| {
                 let st = &r.step.physics.state;
                 let ground = spatial.ground(st.position[0], st.position[1] + 1.5, st.position[2]);
@@ -264,13 +290,21 @@ impl Game {
     }
 
     /// Draws the frame into `target`.
-    pub fn render(&mut self, renderer: &mut Renderer, target: &fr3_render::wgpu::TextureView, width: u32, height: u32) {
+    pub fn render(
+        &mut self,
+        renderer: &mut Renderer,
+        hud: &mut Hud,
+        target: &fr3_render::wgpu::TextureView,
+        width: u32,
+        height: u32,
+        fps: Option<f64>,
+    ) {
         let Some(view) = self.view else {
             return;
         };
         let cars = self.car_instances();
-        let fps = self.show_fps.then_some(self.frame_times.fps);
-        self.hud.build(&self.session, width, height, fps);
+        hud.show_help = self.show_help;
+        hud.build(&self.session, width, height, fps);
         renderer.render(
             &RenderTarget {
                 view: target,
@@ -284,7 +318,7 @@ impl Game {
             },
             Some(self.track_model),
             &cars,
-            &self.hud.quads,
+            &hud.quads,
         );
     }
 

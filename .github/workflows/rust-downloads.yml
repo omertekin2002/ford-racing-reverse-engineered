@@ -1,10 +1,11 @@
 name: Rust downloads
 
 # Builds the Rust rebuild's downloads: fr3-play for Linux (x86_64), Windows (x86_64) and macOS (universal: Apple
-# silicon and Intel), each with race.pak (the game files one ENGAF race reads, compressed) and README.txt, plus the
-# browser build (wasm, glue, index.html, race.pak). Each one is smoke-tested before it is uploaded: the Linux binary
-# races offscreen on Mesa's software Vulkan from the extracted archive, the browser build races in headless Chromium,
-# and macOS and Windows try the same offscreen race where the runner has a GPU adapter.
+# silicon and Intel), each with a pack set (base.pak and a pack per track and car the menu offers, `fr3-play packs`)
+# and README.txt, plus the browser build (wasm, glue, index.html, the same packs). Each one is smoke-tested before it
+# is uploaded: the Linux binary races offscreen on Mesa's software Vulkan from the extracted archive, the browser
+# build races in headless Chromium and then plays all five modes through its menu with sound, and macOS and Windows
+# try the same offscreen race where the runner has a GPU adapter.
 # The archives are kept as workflow artifacts. A pushed tag rust-v* also drafts a GitHub release holding them; it
 # never publishes: the owner reviews the draft and presses Publish.
 on:
@@ -72,6 +73,9 @@ jobs:
         with:
           workspaces: rust
           key: dist
+      - name: Install ALSA's headers (the Linux build links ALSA for sound)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
       - name: Build fr3-play (dist profile)
         working-directory: rust
         run: |
@@ -88,7 +92,7 @@ jobs:
           else
             cp "rust/target/$1/dist/${{ matrix.exe }}" "dist/$PACKAGE/"
           fi
-          "dist/$PACKAGE/${{ matrix.exe }}" pack --game game --out "dist/$PACKAGE/race.pak"
+          "dist/$PACKAGE/${{ matrix.exe }}" packs --game game --out "dist/$PACKAGE"
           cp rust/crates/fr3-play/dist/README.txt "dist/$PACKAGE/"
           echo "source: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA" >> "dist/$PACKAGE/README.txt"
           cd dist
@@ -111,7 +115,7 @@ jobs:
           if [ "${{ matrix.archive }}" = zip ]; then 7z x "$GITHUB_WORKSPACE/dist/$PACKAGE.zip" > /dev/null
           else tar -xzf "$GITHUB_WORKSPACE/dist/$PACKAGE.tar.gz"; fi
           cd "$PACKAGE"
-          # No --game or --pack: the race.pak beside the executable is found on its own, as a player's would be.
+          # No --game or --pack: the base.pak beside the executable is found on its own, as a player's would be.
           ./${{ matrix.exe }} capture --out "$RUNNER_TEMP/capture" --seconds 15 --shots 12 --width 960 --height 540 \
             --autopilot --laps 1 | tee "$RUNNER_TEMP/report.json"
           py="$(command -v python3 || command -v python)"
@@ -121,6 +125,7 @@ jobs:
           line = f"{report['adapter']}: {report['phase']} at {report['raceSeconds']} s, {report['playerMaxMph']} mph max"
           print(line)
           assert report["phase"] == "Racing" and report["raceSeconds"] > 8 and report["playerMaxMph"] > 30, report
+          assert report["audio"]["rmsDbfs"] > -40, report["audio"]
           with open(sys.argv[2], "a") as summary:
               summary.write(f"- {sys.argv[3]}: raced on {line}\n")
           PY
@@ -180,8 +185,9 @@ jobs:
           (cd "$OUT" && python3 -m http.server 8765 > /dev/null 2>&1 &)
           sleep 1
           NODE_PATH="$PWD/engine/node_modules" node rust/crates/fr3-play/web/smoke.mjs http://localhost:8765/index.html "$RUNNER_TEMP/web-smoke"
+          NODE_PATH="$PWD/engine/node_modules" node rust/crates/fr3-play/web/play.mjs http://localhost:8765/index.html "$RUNNER_TEMP/web-smoke/play"
           {
-            echo "- web: wasm $(stat -c%s "$OUT/fr3_play_bg.wasm") bytes, race.pak $(stat -c%s "$OUT/race.pak") bytes"
+            echo "- web: wasm $(stat -c%s "$OUT/fr3_play_bg.wasm") bytes, base.pak $(stat -c%s "$OUT/base.pak") bytes"
             echo "- web: $(cat "$RUNNER_TEMP/web-smoke/stats.json" | python3 -c 'import json,sys;d=json.load(sys.stdin);print(f"first frame {d[\"firstFrameMs\"]} ms unthrottled, {d[\"stats\"][\"frames\"]} frames on {d[\"stats\"][\"adapter\"]}")')"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload the race screenshot
@@ -230,5 +236,5 @@ jobs:
           fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
             --title "Rust rebuild $GITHUB_REF_NAME" \
-            --notes "fr3-play, the Rust rebuild: one race on ENGAF. Built by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID from $GITHUB_SHA." \
+            --notes "fr3-play, the Rust rebuild: races in all five modes on the tracks and cars its menu offers, with sound. Built by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID from $GITHUB_SHA." \
             ./*

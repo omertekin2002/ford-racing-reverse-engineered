@@ -9,6 +9,7 @@ publish.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+fr3-audio = { path = "../fr3-audio" }
 fr3-formats = { path = "../fr3-formats" }
 fr3-physics = { path = "../fr3-physics" }
 fr3-render = { path = "../fr3-render" }

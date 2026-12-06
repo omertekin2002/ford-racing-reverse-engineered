@@ -13,8 +13,10 @@ the TypeScript + WebGL2 engine in `engine/` and is ported from it bottom-up, one
    see below)
 4. rendering (started: `fr3-render`, the race scene drawn with wgpu on Vulkan, Metal, DX12, WebGPU or WebGL2, see
    below)
-5. the app and its web build (started: `fr3-play`, one playable race on a real track against five AI rivals, as a
-   native window and as a browser page, see below)
+5. the app and its web build (started: `fr3-play`, a menu to pick the mode, track and car, then a race in any of
+   the five modes against five AI rivals with sound, as a native window and as a browser page, see below)
+6. audio (done: `fr3-audio`, the TypeScript engine's WebAudio mix on a software mixer, with the game's engine, wind,
+   skid, impact and boost samples, played through cpal natively and in the browser, see below)
 
 Core crates do no I/O and must build for `wasm32-unknown-unknown`. Host filesystem access sits behind
 features such as `fr3-vfs`'s default `std-fs`.
@@ -32,7 +34,11 @@ cargo check -p fr3-vfs --no-default-features --target wasm32-unknown-unknown --l
 cargo check -p fr3-formats --target wasm32-unknown-unknown --locked
 cargo check -p fr3-render -p fr3-play --target wasm32-unknown-unknown --locked
 cargo check -p fr3-physics --target wasm32-unknown-unknown --locked
+cargo check -p fr3-audio --target wasm32-unknown-unknown --locked
 ```
+
+`fr3-audio`'s default `output` feature links ALSA through cpal on Linux, so building it there needs `libasound2-dev`
+(and `pkg-config`).
 
 ## `fr3-formats`
 
@@ -360,42 +366,159 @@ and specular, linear or exponential fog). Textures upload as BC1/BC2 blocks when
 filtering is a constructor argument: 1 draws as the WebGL build does; 8 sharpens the road at grazing angles at almost
 no cost on a real GPU, but multiplied a frame's time by 2.7 on SwiftShader. A HUD overlay of textured quads draws last.
 
-## `fr3-play`
+## `fr3-audio`
 
-`fr3-play` is the playable build: one race (by default three laps of ENGAF in the Ford GT, against the race sweep's
-lineup) with the player's car on the keyboard, in a native window or a browser canvas (winit). The `session` module
-ports `FordRacing3App.loadRace` and `stepRace`: the player and five `AiDriver` cars on `RaceManager`'s grid, held
-through the intro and the countdown, then stepped with the same fr3-physics functions as the race sweep (the AI's
-recovery and catch-up, car-to-car collisions, RACING_BOOST's boost refills and RACELINE's line energy), at a fixed
-60 Hz however fast frames come (at most six steps a frame). RACING, RACING_BOOST and RACELINE are playable;
-ELIMINATION and OVERTAKE are not yet. The `camera` module ports `CameraController` (chase far and near with their
-damped yaw and height, hood, bumper, look-back, the intro and finish orbits) with `CAMERAS.DAT`'s presets, and `hud`
-draws place, lap, race time, best lap, speed, gear, revs, the countdown and the finish in the game's own bitmap
-fonts.
+`fr3-audio` ports `engine/src/audio/audioEngine.ts` and the bank selection of `engine/src/app.ts`. The TypeScript
+engine builds a fixed WebAudio graph and moves its parameters with `setTargetAtTime(value, now, 0.035)`; the `engine`
+module keeps the same nodes as plain structs and renders them sample by sample with the same constants and formulas:
+the engine layers crossfaded by `layerWeight` and pitched by RPM over each layer's reference RPM, the 0.56 engine
+gain, the wind loop (or lowpassed noise), the skid loop through the surface's bandpass (`SURFACES`), the collision
+and boost samples, and the procedural fallbacks (`playTone`, `playNoise` and `playEnvelope`'s linear attack and
+exponential decay, the sawtooth and triangle motor through its lowpass). `param` is `AudioParam` automation (the
+`setTargetAtTime` curve, and the spec's set, linear and exponential ramps), `biquad` the spec's lowpass, highpass and
+bandpass coefficients (lowpass and highpass `Q` in dB), `sample` the decoding: 8- and 16-bit PCM WAVs, `makeLoop`'s
+`smpl` loop points, and the conversion to the output rate that `decodeAudioData` does (a 32-tap Blackman-windowed
+sinc at 0.9 of the lower Nyquist, the length truncated as Chromium truncates it, so whole-buffer loops keep their
+period). Playback interpolates linearly like `AudioBufferSourceNode`, with `playbackRate` k-rate (held for each
+128-frame render quantum). Two Chromium timing details are kept so the waveforms line up: an event at `currentTime`
+whose time converts back to just below the current frame restarts its curve from the last computed value, and an
+oscillator started inside a render quantum plays that quantum's earlier frequencies until the next one. Time
+advances by rendered frames, so a call acts at the start of the next render, as a WebAudio call acts at the next
+render quantum. Rendering never allocates (`tests/render_no_alloc.rs` counts allocations); finished voices are dropped
+on the next control call, on the game thread.
 
-Keys are `inputManager.ts`'s: arrows or WASD to drive, Space handbrake, Shift or X boost, E/Q gear up and down (with
-`--manual`), R reset, C camera, B look back, H hides the key help, F shows the frame rate, Escape quits natively.
+`bank` ports the pickers (`resolveEngineLayerRole`, `defaultReferenceRpmForRole`, `resolveCarEngineSound`,
+`resolveGenEngineRole`, `pickGenEngineAuxEntries`, `pickWindEntry`, `pickSkidEntry`, `pickCollisionEntry`,
+`pickBoostEntry`, `surfaceToTyreSurface`, `countdownStepSound`) and the loaders over a caller's file reader:
+`load_engine_bank` is `loadEngineBankForCar` (the `CAR_SOUND_TYPE`'s `ENGSND.DAT` profile and bank, `SND/ENGINE1.SPC`
+as the fallback, the GEN_ENG.SPC turbo, supercharger and gearbox whine the profile asks for), `load_shared_audio` is
+`loadSharedAudioOnce` (wind, skid, collision, boost), and `audio_file_paths` lists every file they can read, for
+packing the browser build. `tests/game_data.rs` checks the picks against the game files: the Ford GT gets AI_Z06.SPC's
+five layers plus GEN_ENG.SPC's gearbox whine and supercharger with the same reference RPMs, gains and loops as the
+TypeScript loader, and every one of `ENGSND.DAT`'s 62 profiles loads and plays.
+
+`AudioOutput` (the default `output` feature) plays an engine through cpal 0.18: the default device natively, a
+WebAudio `AudioContext` in the browser (cpal's `wasm-bindgen` backend). The engine sits behind an `Arc<Mutex<_>>`
+that the device callback locks once per buffer; the game holds it only for control calls (decoding happens before,
+outside the lock). Opening is never fatal: without a device `open()` returns an error and the game runs silent. A
+browser only lets an `AudioContext` start in a user gesture, so call `resume()` from a key or pointer handler (the
+browser stream starts there; natively it starts at once).
+
+```rust
+let output = AudioOutput::open()?; // Err: no device, keep running silent
+let rate = output.sample_rate();
+let mut read = |path: &str| vfs.read_unpacked(path);
+let sounds = fr3_audio::load_engine_sounds(&mut read)?;
+let bank = fr3_audio::load_engine_bank(&mut read, &sounds, config.car.fields.car_sound_type.as_deref(), rate);
+let shared = fr3_audio::load_shared_audio(&mut read, rate);
+{
+    let mut engine = output.engine();
+    engine.set_shared_audio(shared);
+    engine.set_engine_bank(bank);
+}
+// every frame
+output.engine().update(DrivingAudioState { rpm, idle_rpm, redline_rpm, throttle, speed_mps, tyre_slip, surface });
+// keydown in the browser
+output.resume();
+```
+
+`compare/` checks the mix against the TypeScript engine itself. `drive_script.json` is a 12 s drive at 60 updates a
+second (idle with the countdown, a throttle ramp, RPM sweeps with three shifts, speed up to 70 m/s, slip on asphalt
+then gravel, boost at 6 s, a 3000 N·s impact at 8 s). `examples/render_wav.rs` renders it with the Ford GT's samples
+offline (12 s in about 55 ms); `compare/ts_render.mjs` renders it with the real `AudioEngine` in headless Chromium,
+in an `OfflineAudioContext` suspended at each update, loading the samples as `App` does; `compare/compare.py`
+compares the two by level and spectrum (the noise sources are random on both sides, so not sample by sample):
 
 ```sh
 cd rust
+cargo run --release -p fr3-audio --example render_wav -- /tmp/rust.wav [--procedural]
+node crates/fr3-audio/compare/ts_render.mjs /tmp/ts.wav [--procedural]   # needs engine/node_modules
+python3 crates/fr3-audio/compare/compare.py /tmp/ts.wav /tmp/rust.wav
+```
+
+| render | overall RMS | worst 0.5 s window RMS | worst 1/3-octave band | worst octave band per 2 s | worst centroid | waveform residual |
+| --- | --- | --- | --- | --- | --- | --- |
+| game samples | −12.32 dBFS both | 0.00 dB | 0.00 dB | 0.01 dB | 0.1 % | −42 dB |
+| `--procedural` (no samples) | −16.85 / −16.88 dBFS | 0.21 dB | 0.49 dB | 1.5 dB (the impact's random noise burst) | 4.2 % | random noise |
+
+(Tolerances: 1.5 dB per window, 3 dB per band within 30 dB of the loudest, 10 % centroid.) With the game's samples
+everything but the gear shift's noise burst is deterministic, and the waveforms agree to −42 dB overall (−55 to −84 dB
+in the first two seconds; what remains is the resampling kernel and float rounding, growing with frequency). The
+procedural render's motor oscillators agree to −50 dB (a PolyBLEP sawtooth against Chromium's wavetables, scaled to
+its 0.488 RMS). In the browser, a wasm build playing the Ford GT's bank through `AudioOutput` in headless Chromium
+rendered −23 dBFS at idle and −13 dBFS at 5500 RPM into the page's `AudioContext`, keeping pace with its clock.
+
+## `fr3-play`
+
+`fr3-play` is the playable build, in a native window or a browser canvas (winit). It opens on a menu (`menu`, drawn
+in the game's bitmap fonts; not the game's `.UI` menus, which only the TypeScript build has) that picks the mode,
+track, car, laps, difficulty and gearbox, then races; Escape (or Enter on the results) goes back to it. The `front`
+module runs the menu, the loading and the race, and keeps each track and car model it has loaded for later races.
+The `session` module ports `FordRacing3App.loadRace` and `stepRace`: the player and five `AiDriver` cars on
+`RaceManager`'s grid, held through the intro and the countdown, then stepped with the same fr3-physics functions as
+the race sweep (the AI's recovery and catch-up, car-to-car collisions, RACING_BOOST's boost refills and RACELINE's
+line energy), at a fixed 60 Hz however fast frames come (at most six steps a frame). All five modes play: ELIMINATION
+races three laps and the cars its cuts knock out leave the race (no stepping, collisions, AI traffic or drawing, as
+`racersStillRacing` does), and OVERTAKE races one timed lap with the time limit, target and spacings
+`DATA/ASCII/TUNING/OT_*.DAT` give for the track, the player car's group and the difficulty (`overtakeRules`), each
+rival's top speed (`overtakeTopSpeed`), no catch-up, and passed rivals moved ahead of the field. The `camera` module
+ports `CameraController` (chase far and near with their damped yaw and height, hood, bumper, look-back, the intro and
+finish orbits) with `CAMERAS.DAT`'s presets, and `hud` draws place, lap, race time, best lap, speed, gear, revs,
+boost, ELIMINATION's cars still racing and cut notices, OVERTAKE's clock and count, the countdown, the finish banner
+and then the results (finishing order and times, or knock-out laps, or OVERTAKE's count against the target).
+
+The `audio` module feeds `fr3-audio` as `stepRace` feeds the TypeScript `AudioEngine`: every frame the player's revs,
+throttle, speed, tyre slip (`(max slip - 0.18) * 1.4`) and surface, and the countdown steps, gear changes, boost
+starts and impacts over 150 N·s (the player's own and car-to-car) as one-shots, with the shared samples and the
+player car's `ENGSND.DAT` engine bank loaded as the race loads. It plays through the default output device natively
+(the game runs silent when there is none) and through WebAudio in the browser, where it starts at the first key
+press. `capture` renders it offline into `race.wav`, and `--audio-script` writes the race's audio state as a
+`fr3-audio/compare` script, so the TypeScript engine can play the very same race: on a 30 s RACING_BOOST race on
+ENGAF with the throttle held (32 one-shots: the countdown, shifts and wall and car impacts),
+`compare/ts_render.mjs` (TypeScript in Chromium) and `render_wav` (Rust) agree to 0.00 dB per 0.5 s window and
+0.02 dB per octave band, and the game's own `race.wav` (rendered a frame at a time and clipped) is within 1.2 dB of
+TypeScript's in every window.
+
+Keys are `inputManager.ts`'s: arrows or WASD to drive, Space handbrake, Shift or X boost, E/Q gear up and down (with
+the manual gearbox), R reset, C camera, B look back, M mutes, H hides the key help, F shows the frame rate, Escape
+back to the menu (and quits from the menu natively).
+
+```sh
+cd rust
+# The menu, from the game directory (every track whose racing line is a circuit, and every car with a model)
+cargo run --release -p fr3-play -- --game ../game
+# Straight into a race: any race option (or --race) skips the menu
 cargo run --release -p fr3-play -- --game ../game [--track ENGAF] [--car FORD_GT] [--laps 3] [--mode RACING]
     [--difficulty 0|1|2] [--manual] [--autopilot] [--anisotropy 1..16] [--quit-after SECONDS]
-# Offscreen, no window: a race at 60 Hz of race time per frame, screenshots and frame times in DIR/report.json
+# Offscreen, no window: a race at 60 Hz of race time per frame, screenshots, frame times, the mode's status and the
+# sound's level in DIR/report.json, the sound in DIR/race.wav; --menu-keys drives the menu first (a screenshot per key)
 cargo run --release -p fr3-play -- capture --game ../game --out DIR [--seconds 40] [--shots 1,4,10] [--width 1280]
-    [--height 720] [--hold-throttle] [--camera-switches 50,55] [--autopilot] [--laps 1]
-# Play from a pack instead of a game directory; a race.pak beside the executable is used on its own (the downloads)
-cargo run --release -p fr3-play -- --pack race.pak
-# The browser build: wasm (wasm-bindgen-cli 0.2.130, then wasm-opt if it is installed), its glue, index.html and
-# race.pak, the 53 files the race reads (3.2 MB compressed), in OUT; serve OUT over HTTP and open index.html
-# (?track=, ?car=, ?laps=, ?autopilot, ?aniso=8)
+    [--height 720] [--hold-throttle] [--camera-switches 50,55] [--autopilot] [--laps 1] [--mode OVERTAKE]
+    [--menu-keys Up,Up,Right,Enter] [--audio-script DIR/script.json]
+# A pack set: base.pak (databases, fonts, shared sounds, the AI lineup's cars and the PACKS.TXT manifest, 3.2 MB)
+# and a pack per track (1.5 to 5.2 MB) and per car (its model unless the base has it, and its engine bank); by default
+# 10 tracks and 12 cars, 39 MB in all (--tracks all --cars all for everything)
+cargo run --release -p fr3-play -- packs --game ../game --out DIR [--tracks ENGAF,ICEAF] [--cars FORD_GT,GT90]
+# Play from a pack set (or from the single-race race.pak that `pack` writes); a base.pak or race.pak beside the
+# executable is used on its own (the downloads)
+cargo run --release -p fr3-play -- --pack DIR/base.pak
+# The browser build: wasm (wasm-bindgen-cli 0.2.130, then wasm-opt if it is installed), its glue, index.html and a
+# pack set in OUT; serve OUT over HTTP and open index.html (?track=, ?car=, ?mode=, ?laps=, ?difficulty=, ?autopilot
+# or ?race skip the menu, ?menu keeps it, ?aniso=8)
 crates/fr3-play/web/build.sh ../game OUT
 ```
 
-The browser page asks for WebGPU and falls back to WebGL2, fetches `race.pak` (`fr3-play pack` writes it from the
-files a race actually reads) and exposes the latest frame's statistics as `fr3_stats()`. The page preloads the wasm,
-its glue and `race.pak` together, so the pack no longer waits for the wasm to start.
+The browser page asks for WebGPU and falls back to WebGL2, fetches `base.pak` and then, when a race starts, the
+packs of its track and the player's car that it has not fetched yet (`Files::missing_packs`; natively the same packs
+are read from beside `base.pak`), and exposes the latest frame's statistics (the screen, and in a race the mode,
+phase, place, cars still racing, OVERTAKE's count and more) as `fr3_stats()`. The page preloads the wasm, its glue
+and `base.pak` together, so the pack does not wait for the wasm to start. The first race (ENGAF in the Ford GT) reads
+5.65 MB of packs, against the single-race `race.pak`'s 3.2 MB without sound: the sound banks are PCM and compress
+little. `web/play.mjs` plays the page in headless Chromium through the menu in each of the five modes with the
+autopilot, and checks that the race runs in that mode and that sound reaches WebAudio (it sums the samples the page
+copies into WebAudio buffers): about -17 dBFS in every mode.
 
-`race.pak` is compressed: `pack` stores each file unpacked (FR3's zlib undone) and compresses the whole pack as one
+Packs are compressed: `pack` stores each file unpacked (FR3's zlib undone) and compresses the whole pack as one
 Zstandard frame (level 19, `--level` to change, `--plain` for the old uncompressed format, which is still read), and
 the pure-Rust `ruzstd` decodes it in the browser and natively. ENGAF's race goes from 5.30 MB to 3.20 MB, and a race
 read from it renders the same pixels as one read from `game/`. The downloads and the browser build use the `dist`
@@ -406,9 +529,11 @@ first frame comes 2.5 s after navigation instead of 4.1 s from a server that doe
 from one that gzips the wasm, as GitHub Pages does).
 
 `.github/workflows/rust-downloads.yml` builds the downloads: `fr3-play` for Linux x86_64, Windows x86_64 and macOS
-(a universal binary), each archived with `race.pak` and `dist/README.txt`, and the browser bundle. Before uploading
-them it races the Linux archive offscreen, extracted, on Mesa's software Vulkan, races the browser bundle in headless
-Chromium (`web/smoke.mjs`), and tries the same offscreen race on macOS and Windows. A pushed `rust-v*` tag drafts a
+(a universal binary), each archived with the default pack set and `dist/README.txt`, and the browser bundle. Before
+uploading them it races the Linux archive offscreen, extracted, on Mesa's software Vulkan (and checks that the race's
+sound is not silent), races the browser bundle in headless Chromium (`web/smoke.mjs`) and plays its five modes
+through the menu (`web/play.mjs`), and tries the same offscreen race on macOS and Windows. Linux builds need ALSA's
+headers (`libasound2-dev`) for the sound. A pushed `rust-v*` tag drafts a
 release holding all four; the owner publishes it. `tests/race.rs` drives the
 player's car with the keyboard's controls (5 s of throttle, then full lock) and runs a one-lap race on the autopilot
 from the grid to the finish, without a GPU.

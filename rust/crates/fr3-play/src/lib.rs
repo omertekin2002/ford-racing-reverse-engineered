@@ -3,11 +3,16 @@
 
 pub mod app;
 pub mod assets;
+pub mod audio;
 pub mod camera;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod capture;
+pub mod front;
 pub mod game;
 pub mod hud;
+pub mod menu;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod pack;
 pub mod session;
 
 use app::Running;
@@ -17,25 +22,43 @@ mod report {
     use super::Running;
 
     pub fn ready(running: &Running) {
-        println!("ready: {} on {}", running.game.session.track.id, running.adapter);
+        println!(
+            "ready: {} on {}, audio {}",
+            running.front.screen_name(),
+            running.adapter,
+            if running.front.audio.has_device() {
+                "on"
+            } else {
+                "unavailable"
+            }
+        );
     }
 
     pub fn frame(_running: &Running, _frames: u64) {}
 
     pub fn exit(running: &Running, frames: u64) {
-        let game = &running.game;
-        let s = game.frame_times.summary().unwrap_or_default();
-        let state = &game.session.player().step.physics.state;
-        println!(
-            "{frames} frames: mean {:.2} ms, p50 {:.2}, p95 {:.2}, p99 {:.2}; race {:?} at {:.1} s, player {:.0} mph",
+        let front = &running.front;
+        let s = front.frame_times.summary().unwrap_or_default();
+        print!(
+            "{frames} frames: mean {:.2} ms, p50 {:.2}, p95 {:.2}, p99 {:.2}; {}",
             s[0],
             s[1],
             s[2],
             s[3],
-            game.session.race.phase(),
-            game.session.race.elapsed_race_time(),
-            state.speed_mph
+            front.screen_name()
         );
+        match &front.game {
+            Some(game) => println!(
+                ", {} on {} in the {}: {:?} at {:.1} s, player {:.0} mph",
+                game.session.setup.mode.name(),
+                game.session.track.id,
+                game.session.player().car_id,
+                game.session.race.phase(),
+                game.session.race.elapsed_race_time(),
+                game.session.player().step.physics.state.speed_mph
+            ),
+            None => println!(),
+        }
     }
 
     pub fn error(message: &str) {
@@ -58,38 +81,58 @@ mod report {
     }
 
     pub fn ready(running: &Running) {
-        web_sys::console::log_1(
-            &format!("fr3: ready, {} on {}", running.game.session.track.id, running.adapter).into(),
-        );
+        web_sys::console::log_1(&format!("fr3: ready, {} on {}", running.front.screen_name(), running.adapter).into());
     }
 
     pub fn frame(running: &Running, frames: u64) {
-        let game = &running.game;
-        let s = game.frame_times.summary().unwrap_or_default();
-        let race = &game.session.race;
-        let state = &game.session.player().step.physics.state;
-        let standing = game.session.player_standing();
+        let front = &running.front;
+        let s = front.frame_times.summary().unwrap_or_default();
         let stats = running.renderer.stats();
-        set(format!(
-            "{{\"adapter\":\"{}\",\"frames\":{frames},\"steps\":{},\"meanMs\":{:.3},\"p50Ms\":{:.3},\"p95Ms\":{:.3},\"p99Ms\":{:.3},\"phase\":\"{:?}\",\"raceSeconds\":{:.3},\"mph\":{:.2},\"gear\":{},\"place\":{},\"lap\":{},\"progress\":{:.4},\"draws\":{},\"triangles\":{},\"size\":[{},{}]}}",
+        let mut json = format!(
+            "{{\"adapter\":\"{}\",\"frames\":{frames},\"screen\":\"{}\",\"meanMs\":{:.3},\"p50Ms\":{:.3},\"p95Ms\":{:.3},\"p99Ms\":{:.3},\"draws\":{},\"triangles\":{},\"size\":[{},{}],\"audio\":{}",
             running.adapter,
-            game.session.steps,
+            front.screen_name(),
             s[0],
             s[1],
             s[2],
             s[3],
-            race.phase(),
-            race.elapsed_race_time(),
-            state.speed_mph,
-            state.gear,
-            standing.as_ref().map_or(0, |s| s.place),
-            standing.as_ref().map_or(0.0, |s| s.lap),
-            standing.as_ref().map_or(0.0, |s| s.progress),
             stats.draws,
             stats.triangles,
             running.config.width,
             running.config.height,
-        ));
+            front.audio.has_device(),
+        );
+        if let Some(message) = &front.menu.message {
+            json.push_str(&format!(",\"message\":{message:?}"));
+        }
+        if let Some(game) = &front.game {
+            let race = &game.session.race;
+            let state = &game.session.player().step.physics.state;
+            let standing = game.session.player_standing();
+            json.push_str(&format!(
+                ",\"steps\":{},\"mode\":\"{}\",\"track\":\"{}\",\"car\":\"{}\",\"phase\":\"{:?}\",\"raceSeconds\":{:.3},\"mph\":{:.2},\"gear\":{},\"place\":{},\"lap\":{},\"progress\":{:.4},\"stillRacing\":{}",
+                game.session.steps,
+                game.session.setup.mode.name(),
+                game.session.track.id,
+                game.session.player().car_id,
+                race.phase(),
+                race.elapsed_race_time(),
+                state.speed_mph,
+                state.gear,
+                standing.as_ref().map_or(0, |s| s.place),
+                standing.as_ref().map_or(0.0, |s| s.lap),
+                standing.as_ref().map_or(0.0, |s| s.progress),
+                (0..game.session.racers.len()).filter(|&i| game.session.is_racing(i)).count(),
+            ));
+            if let Some(o) = race.overtake() {
+                json.push_str(&format!(
+                    ",\"overtakes\":{},\"required\":{},\"timeLeft\":{:.2}",
+                    o.overtakes, o.required, o.time_left
+                ));
+            }
+        }
+        json.push('}');
+        set(json);
     }
 
     pub fn exit(_running: &Running, _frames: u64) {}
@@ -99,6 +142,9 @@ mod report {
         set(format!("{{\"error\":{message:?}}}"));
     }
 }
+
+#[cfg(target_arch = "wasm32")]
+pub use web::fetch_bytes;
 
 fn report_ready(running: &Running) {
     report::ready(running);
@@ -125,6 +171,7 @@ mod web {
 
     use crate::app::{App, RunOptions, UserEvent};
     use crate::assets::MemVfs;
+    use crate::front::{Files, MANIFEST, Manifest};
     use crate::session::RaceSetup;
 
     /// The latest frame's statistics as JSON, for tests and the page.
@@ -133,7 +180,7 @@ mod web {
         super::report::STATS.with(|s| s.borrow().clone())
     }
 
-    async fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
+    pub async fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
         let window = web_sys::window().ok_or("no window")?;
         let response = wasm_bindgen_futures::JsFuture::from(window.fetch_with_str(url))
             .await
@@ -163,9 +210,22 @@ mod web {
         let params = web_sys::UrlSearchParams::new_with_str(&window.location().search().unwrap_or_default())
             .map_err(|e| format!("{e:?}"))?;
         let param = |name: &str| params.get(name);
-        let pack_url = param("pack").unwrap_or_else(|| "race.pak".to_owned());
+        let pack_url = param("pack").unwrap_or_else(|| "base.pak".to_owned());
         let pack = fetch_bytes(&pack_url).await?;
         let vfs = MemVfs::from_pack(&pack)?;
+        let manifest = fr3_vfs::Vfs::read(&vfs, MANIFEST)
+            .map(|bytes| Manifest::parse(&String::from_utf8_lossy(&bytes)))
+            .unwrap_or_default();
+        let files = Files::Packs {
+            vfs,
+            manifest,
+            loaded: Default::default(),
+        };
+        // Any race option skips the menu, unless `menu` asks for it.
+        let race = ["track", "car", "laps", "mode", "autopilot", "race"]
+            .iter()
+            .any(|name| param(name).is_some())
+            && param("menu").is_none();
         let mut setup = RaceSetup::default();
         if let Some(track) = param("track") {
             setup.track = track;
@@ -175,6 +235,13 @@ mod web {
         }
         if let Some(laps) = param("laps").and_then(|l| l.parse().ok()) {
             setup.laps = laps;
+        }
+        if let Some(mode) = param("mode") {
+            setup.mode =
+                fr3_physics::race::RaceMode::parse(&mode.to_uppercase()).ok_or(format!("unknown mode {mode}"))?;
+        }
+        if let Some(level) = param("difficulty").and_then(|d| d.parse().ok()) {
+            setup.difficulty = level;
         }
         setup.autopilot = param("autopilot").is_some();
         let canvas = window
@@ -186,9 +253,10 @@ mod web {
             .map_err(|e| e.to_string())?;
         let options = RunOptions {
             anisotropy: param("aniso").and_then(|a| a.parse().ok()).unwrap_or(1),
+            race,
             ..RunOptions::default()
         };
-        let mut app = App::new(Box::new(vfs), setup, options, event_loop.create_proxy());
+        let mut app = App::new(files, setup, options, event_loop.create_proxy());
         app.canvas = canvas;
         event_loop.spawn_app(app);
         Ok(())

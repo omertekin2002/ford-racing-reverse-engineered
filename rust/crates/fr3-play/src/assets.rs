@@ -106,6 +106,29 @@ impl MemVfs {
         Ok(out)
     }
 
+    /// Adds every file of `other` (a later pack: a track's or a car's), replacing files with the same path. Both
+    /// end up stored unpacked when either was.
+    pub fn merge(&mut self, other: MemVfs) {
+        if other.unpacked && !self.unpacked {
+            let paths: Vec<String> = self.files.keys().cloned().collect();
+            for path in paths {
+                if let Ok(bytes) = self.read_unpacked(&path) {
+                    self.files.insert(path, bytes);
+                }
+            }
+            self.unpacked = true;
+        }
+        for path in other.files.keys() {
+            if let Ok(bytes) = if self.unpacked {
+                other.read_unpacked(path)
+            } else {
+                other.read(path)
+            } {
+                self.files.insert(path.clone(), bytes);
+            }
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.files.len()
     }
@@ -192,6 +215,20 @@ mod tests {
         assert_eq!(back.read("3DDATA/TRACKS/ICEAF/3DOBJS.XBX").unwrap(), vec![1, 2, 3]);
         assert!(MemVfs::from_pack(&pack[..pack.len() - 1]).is_err());
         assert!(MemVfs::from_pack(b"nope").is_err());
+    }
+
+    #[test]
+    fn merged_packs_hold_both_packs_files() {
+        let mut base = MemVfs::default();
+        base.insert("a.dat", b"a".to_vec());
+        base.insert("b.dat", b"old".to_vec());
+        let mut more = MemVfs::default();
+        more.insert("B.DAT", b"new".to_vec());
+        more.insert("c.dat", b"c".to_vec());
+        base.merge(MemVfs::from_pack(&more.to_pack()).unwrap());
+        assert_eq!(base.len(), 3);
+        assert_eq!(base.read("b.dat").unwrap(), b"new");
+        assert_eq!(base.read_unpacked("c.dat").unwrap(), b"c");
     }
 
     #[cfg(not(target_arch = "wasm32"))]

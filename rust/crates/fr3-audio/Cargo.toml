@@ -1,0 +1,25 @@
+[package]
+name = "fr3-audio"
+version = "0.1.0"
+description = "The game's audio: a software mixer that reproduces the TypeScript engine's WebAudio graph (engine sample layers, wind, tyre skid, impacts, boost and the procedural fallbacks), the engine and effect bank selection from ENGSND.DAT and the SPC banks, and a cpal output for native builds and the browser."
+edition.workspace = true
+publish.workspace = true
+
+[features]
+default = ["output"]
+# `AudioOutput`, which plays the mixer through cpal (a native audio device, or WebAudio in the browser).
+output = ["dep:cpal", "dep:log"]
+
+[dependencies]
+fr3-formats = { path = "../fr3-formats" }
+log = { version = "0.4", optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+cpal = { version = "0.18.2", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+cpal = { version = "0.18.2", optional = true, features = ["wasm-bindgen"] }
+
+[dev-dependencies]
+fr3-vfs = { path = "../fr3-vfs" }
+serde_json = "1"

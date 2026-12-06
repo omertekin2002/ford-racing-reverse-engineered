@@ -6,22 +6,22 @@
 //! the same at any frame rate.
 
 use fr3_formats::databases::{
-    CameraDefinition, Database, GameSettings, RacingLine, SurfaceRecord, TrackRecord, VehicleDatabases,
-    decode_database_text, load_vehicle_databases, parse_camera_database, parse_game_data, parse_racing_line,
-    parse_surface_database, parse_track_database, resolve_car_config,
+    CameraDefinition, Database, GameSettings, RacingLine, SurfaceRecord, TrackGroupValues, TrackRecord,
+    VehicleDatabases, decode_database_text, load_vehicle_databases, parse_camera_database, parse_game_data,
+    parse_racing_line, parse_surface_database, parse_track_database, parse_track_group_values, resolve_car_config,
 };
 use fr3_formats::scene::{parse_3dobjdb, parse_bininfo};
 use fr3_formats::xbx::{XbxVertexOptions, parse_xbx};
 use fr3_physics::VehicleOptions;
 use fr3_physics::ai::{AiDifficulty, AiDriver, AiDriverOptions, limits_road, measure_ai_car_limits};
 use fr3_physics::race::{
-    CarControl, RaceEntrant, RaceManager, RaceMode, RaceObservation, RaceOptions, RacePhase, RaceStanding,
-    ai_power_multiplier,
+    CarControl, ELIMINATION_LAPS, OVERTAKE_LAPS, OvertakeRules, RaceEntrant, RaceManager, RaceMode, RaceObservation,
+    RaceOptions, RacePhase, RaceStanding, ai_power_multiplier, js_round, overtake_car_group,
 };
 use fr3_physics::race_step::{
     AI_GRID_HOLD_THROTTLE, RaceStepRacer, ai_control_to_driving_input, apply_overtake_recycle, drive_ai_racer,
-    grid_hold_input, hold_on_grid, observe, resolve_racer_collisions, resolve_track_difficulty_scales, sample_racers,
-    update_ai_recovery,
+    grid_hold_input, hold_on_grid, observe, overtake_top_speed, resolve_racer_collisions,
+    resolve_track_difficulty_scales, sample_racers, update_ai_recovery,
 };
 use fr3_physics::sim::DrivingInput;
 use fr3_physics::sweep::{SWEEP_COUNTDOWN_STEP, SWEEP_DT, SWEEP_LINEUP, sweep_ground};
@@ -34,7 +34,7 @@ const BOOST_BURN_SECONDS: f64 = 7.0;
 const MAX_STEPS_PER_FRAME: u32 = 6;
 
 /// What to race.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct RaceSetup {
     pub track: String,
     pub car: String,
@@ -72,6 +72,71 @@ pub struct Tables {
     pub surfaces: Database<SurfaceRecord>,
     pub game: GameSettings,
     pub cameras: Vec<CameraDefinition>,
+    /// OVERTAKE's tuning tables (`DATA/ASCII/TUNING/OT_*.DAT`); a missing file is an empty table, as in TypeScript.
+    pub overtake: OvertakeTables,
+}
+
+/// `OvertakeTables`: OVERTAKE's time limit, target, spacings and AI blocking per track and car group.
+#[derive(Default)]
+pub struct OvertakeTables {
+    pub time: Database<TrackGroupValues>,
+    pub limit: Database<TrackGroupValues>,
+    pub start_spacing: Database<TrackGroupValues>,
+    pub race_spacing: Database<TrackGroupValues>,
+    pub ai_mod: Database<TrackGroupValues>,
+}
+
+impl OvertakeTables {
+    /// `OVERTAKE_TABLE_FILES`.
+    pub const FILES: [&'static str; 5] = ["OT_TIME.DAT", "OTLIMIT.DAT", "OTSPC1.DAT", "OTSPC2.DAT", "OTMOD.DAT"];
+
+    fn load(vfs: &dyn Vfs) -> Result<OvertakeTables, String> {
+        let table = |file: &str| -> Result<Database<TrackGroupValues>, String> {
+            let path = format!("DATA/ASCII/TUNING/{file}");
+            if !vfs.exists(&path) {
+                return Ok(Database::new());
+            }
+            parse_track_group_values(&read_text(vfs, &path)?).map_err(|e| format!("{path}: {e}"))
+        };
+        Ok(OvertakeTables {
+            time: table(Self::FILES[0])?,
+            limit: table(Self::FILES[1])?,
+            start_spacing: table(Self::FILES[2])?,
+            race_spacing: table(Self::FILES[3])?,
+            ai_mod: table(Self::FILES[4])?,
+        })
+    }
+
+    /// `overtakeRules`: the numbers for a track, the player car's `TIME_CAR_GROUP_TYPE` and a difficulty (0 to 2).
+    pub fn rules(
+        &self,
+        track_id: &str,
+        time_car_group: Option<&str>,
+        difficulty: usize,
+    ) -> Result<OvertakeRules, String> {
+        let group = overtake_car_group(time_car_group);
+        let slot = difficulty.min(2);
+        let value = |name: &str, table: &Database<TrackGroupValues>| -> Result<f64, String> {
+            table
+                .get(&track_id.to_lowercase())
+                .and_then(|row| row.car_groups.get(&group))
+                .map(|v| v[slot])
+                .filter(|v| v.is_finite())
+                .ok_or_else(|| {
+                    format!(
+                        "No OVERTAKE {name} value for track {track_id}, car group {}, difficulty {slot}",
+                        if group.is_empty() { "(none)" } else { &group }
+                    )
+                })
+        };
+        Ok(OvertakeRules {
+            time_limit: value("time", &self.time)?.max(1.0),
+            required: js_round(value("limit", &self.limit)?).max(1.0),
+            start_spacing: value("startSpacing", &self.start_spacing)?,
+            race_spacing: value("raceSpacing", &self.race_spacing)?,
+            ai_mod: value("aiMod", &self.ai_mod)?,
+        })
+    }
 }
 
 pub fn read_text(vfs: &dyn Vfs, path: &str) -> Result<String, String> {
@@ -93,6 +158,7 @@ impl Tables {
             game: parse_game_data(&parse("DATA/ASCII/GAMEDATA.DAT")?).map_err(|e| format!("GAMEDATA.DAT: {e}"))?,
             cameras: parse_camera_database(&parse("DATA/ASCII/CAMERAS/CAMERAS.DAT")?)
                 .map_err(|e| format!("CAMERAS.DAT: {e}"))?,
+            overtake: OvertakeTables::load(vfs)?,
         })
     }
 }
@@ -159,6 +225,9 @@ pub struct Racer {
     /// `3DDATA/CARS/<shape>`.
     pub shape_folder: String,
     pub livery: Option<String>,
+    /// The engine's `TICKOVER_RPM` and the car's `CAR_SOUND_TYPE`, for the audio.
+    pub tickover_rpm: Option<f64>,
+    pub sound_type: Option<String>,
     pub step: RaceStepRacer,
     pub ai: AiDriver<'static>,
     last_lap: f64,
@@ -190,22 +259,35 @@ pub struct RaceSession {
     pub steps: u64,
     /// Edge-triggered presses wait for the next fixed step.
     pending: PlayerInput,
+    events: Vec<SessionEvent>,
+    /// ELIMINATION: the latest cut's HUD notice and the race seconds since it (`announceEliminations`).
+    pub elimination_notice: Option<(String, f64)>,
+    eliminations_seen: usize,
+    last_countdown: Option<&'static str>,
+    last_gear: f64,
+    last_boost_active: bool,
+}
+
+/// What the player hears happen during a step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SessionEvent {
+    /// A countdown step: 0 for "3", 1 for "2", 2 for "1", 3 for GO (`countdownStepSound`'s index).
+    Countdown(i32),
+    GearShift,
+    Boost,
+    /// An impact on the player's car, in N·s.
+    Collision(f64),
 }
 
 impl RaceSession {
     /// `loadRace`: the player and the AI on the grid. The track is kept for the rest of the process.
     pub fn new(tables: &Tables, track: TrackData, setup: RaceSetup) -> Result<RaceSession, String> {
-        let track: &'static TrackData = Box::leak(Box::new(track));
+        RaceSession::on_track(tables, Box::leak(Box::new(track)), setup)
+    }
+
+    /// `loadRace` on a track already loaded (the menus keep each track they load).
+    pub fn on_track(tables: &Tables, track: &'static TrackData, setup: RaceSetup) -> Result<RaceSession, String> {
         let spatial = &track.spatial;
-        if !matches!(
-            setup.mode,
-            RaceMode::Racing | RaceMode::RacingBoost | RaceMode::Raceline
-        ) {
-            return Err(format!(
-                "{} races are not playable in the Rust build yet",
-                setup.mode.name()
-            ));
-        }
         let player = resolve_car_config(&tables.vehicles, &setup.car).map_err(|e| e.to_string())?;
         let opponents: Vec<String> = if setup.opponents.is_empty() {
             SWEEP_LINEUP
@@ -232,10 +314,24 @@ impl RaceSession {
                 },
                 car_id: config.car.id.clone(),
                 is_player: index == 0,
-                top_speed: None,
+                top_speed: if setup.mode == RaceMode::Overtake {
+                    overtake_top_speed(config)
+                } else {
+                    None
+                },
             })
             .collect();
-        let mut options = RaceOptions::new(track.line.clone(), entrants.clone(), setup.laps, setup.mode);
+        let laps = match setup.mode {
+            RaceMode::Elimination => ELIMINATION_LAPS,
+            RaceMode::Overtake => OVERTAKE_LAPS,
+            _ => setup.laps,
+        };
+        let mut options = RaceOptions::new(track.line.clone(), entrants.clone(), laps, setup.mode);
+        if setup.mode == RaceMode::Overtake {
+            // The time limit, target and spacings for this track, the player car's group and the difficulty.
+            let group = lineup[0].car.fields.time_car_group_type.as_deref();
+            options.overtake = Some(tables.overtake.rules(&track.id, group, setup.difficulty)?);
+        }
         options.ground = Some(Box::new(move |x, z| sweep_ground(spatial, x, z)));
         options.start_u = Some(0.02);
         options.intro_seconds = Some(1.4);
@@ -303,6 +399,8 @@ impl RaceSession {
                 is_player,
                 shape_folder: config.shape_folder.clone(),
                 livery: livery.map(|l| l.livery_type.clone()),
+                tickover_rpm: config.engine.fields.tickover_rpm,
+                sound_type: config.car.fields.car_sound_type.clone(),
                 step: RaceStepRacer::new(physics),
                 ai,
                 last_lap: 1.0,
@@ -316,6 +414,12 @@ impl RaceSession {
             accumulator: 0.0,
             steps: 0,
             pending: PlayerInput::default(),
+            events: Vec::new(),
+            elimination_notice: None,
+            eliminations_seen: 0,
+            last_countdown: None,
+            last_gear: 0.0,
+            last_boost_active: false,
         })
     }
 
@@ -361,7 +465,12 @@ impl RaceSession {
             .iter()
             .find(|s| s.entrant.is_player)
             .map_or(0.0, |s| s.progress);
-        let samples = sample_racers(spatial, line, self.racers.iter().map(|r| &r.step));
+        // Cars an ELIMINATION cut knocked out leave the race: no stepping, collisions, AI traffic or rendering
+        // (`racersStillRacing`).
+        let racing: Vec<usize> = (0..self.racers.len())
+            .filter(|&i| self.racers[i].is_player || !self.race.is_eliminated(&self.racers[i].id))
+            .collect();
+        let samples = sample_racers(spatial, line, racing.iter().map(|&i| &self.racers[i].step));
         let mode = self.setup.mode;
         let driving = DrivingInput {
             throttle: input.throttle,
@@ -375,8 +484,8 @@ impl RaceSession {
             reset_pressed: input.reset,
             is_analog_steer: false,
         };
-        let mut observed = Vec::with_capacity(self.racers.len());
-        for i in 0..self.racers.len() {
+        let mut observed = Vec::with_capacity(racing.len());
+        for (k, &i) in racing.iter().enumerate() {
             let autopilot = self.setup.autopilot;
             let r = &mut self.racers[i];
             let mut raceline_ready = false;
@@ -395,7 +504,9 @@ impl RaceSession {
                 }
                 let standing = standings.iter().find(|s| s.entrant.id == r.id);
                 let gap = (standing.map_or(0.0, |s| s.progress) - player_progress) * line.length;
-                let ai = drive_ai_racer(&mut r.ai, &r.step, dt, &samples, i, Some(gap));
+                // `aiReferenceGap`: OVERTAKE has no catch-up (it would hold the rivals around the player).
+                let gap = (mode != RaceMode::Overtake).then_some(gap);
+                let ai = drive_ai_racer(&mut r.ai, &r.step, dt, &samples, k, gap);
                 let out = if r.is_player && !autopilot {
                     self.race.finish_control(
                         CarControl {
@@ -428,17 +539,33 @@ impl RaceSession {
                 hold_on_grid(&mut r.step.physics, spatial, slot.position, slot.forward);
             }
             let after = &r.step.physics.state;
-            observed.push((after.forward, after.speed_mps, observe(spatial, line, after.position)));
+            observed.push((
+                i,
+                after.forward,
+                after.speed_mps,
+                observe(spatial, line, after.position),
+            ));
         }
         if mobile {
-            let mut bodies: Vec<_> = self.racers.iter_mut().map(|r| &mut r.step.physics).collect();
-            resolve_racer_collisions(&mut bodies, |_, _, _| {});
+            let events = &mut self.events;
+            let player_index = racing.iter().position(|&i| self.racers[i].is_player);
+            let mut bodies: Vec<_> = self
+                .racers
+                .iter_mut()
+                .enumerate()
+                .filter(|(i, _)| racing.contains(i))
+                .map(|(_, r)| &mut r.step.physics)
+                .collect();
+            resolve_racer_collisions(&mut bodies, |a, b, impulse| {
+                if impulse > 150.0 && (Some(a) == player_index || Some(b) == player_index) {
+                    events.push(SessionEvent::Collision(impulse));
+                }
+            });
         }
         let observations: Vec<RaceObservation<'_>> = observed
             .iter()
-            .zip(&self.racers)
-            .map(|(&(forward, speed, track), r)| RaceObservation {
-                id: &r.id,
+            .map(|&(i, forward, speed, track)| RaceObservation {
+                id: &self.racers[i].id,
                 forward,
                 speed,
                 track,
@@ -460,11 +587,71 @@ impl RaceSession {
                 }
             }
         }
+        if let Some((_, time)) = &mut self.elimination_notice {
+            *time += dt;
+        }
+        let cuts = self.race.eliminations();
+        if cuts.len() > self.eliminations_seen {
+            let new = &cuts[self.eliminations_seen..];
+            let text = if new.iter().any(|e| e.is_player) {
+                "YOU ARE ELIMINATED".to_owned()
+            } else {
+                let names: Vec<String> = new
+                    .iter()
+                    .filter_map(|e| self.racers.iter().find(|r| r.id == e.id))
+                    .map(|r| display_name(&r.car_id))
+                    .collect();
+                format!("{} ELIMINATED", names.join(", "))
+            };
+            self.eliminations_seen = cuts.len();
+            self.elimination_notice = Some((text, 0.0));
+        }
+        // The player's sounds (`stepRace`): countdown steps, gear changes, boost starts and impacts.
+        let label = self.race.countdown_label();
+        if label != self.last_countdown {
+            if let Some(label) = label {
+                self.events.push(SessionEvent::Countdown(match label {
+                    "3" => 0,
+                    "2" => 1,
+                    "1" => 2,
+                    _ => 3,
+                }));
+            }
+            self.last_countdown = label;
+        }
+        let state = &self.racers[0].step.physics.state;
+        if state.gear != self.last_gear && mobile {
+            self.events.push(SessionEvent::GearShift);
+        }
+        self.last_gear = state.gear;
+        if state.boost_active && !self.last_boost_active {
+            self.events.push(SessionEvent::Boost);
+        }
+        self.last_boost_active = state.boost_active;
+        if state.last_impact_impulse > 150.0 {
+            self.events.push(SessionEvent::Collision(state.last_impact_impulse));
+        }
         self.steps += 1;
+    }
+
+    /// Takes the sound events of the steps run since the last call.
+    pub fn take_events(&mut self) -> Vec<SessionEvent> {
+        std::mem::take(&mut self.events)
+    }
+
+    /// Whether a car is still in the race (not knocked out of an ELIMINATION race).
+    pub fn is_racing(&self, index: usize) -> bool {
+        let r = &self.racers[index];
+        r.is_player || !self.race.is_eliminated(&r.id)
     }
 
     /// The ground height under a point (`ground`), for the camera.
     pub fn ground(&self, x: f64, z: f64) -> Option<f64> {
         sweep_ground(&self.track.spatial, x, z)
     }
+}
+
+/// A record id as the menus and HUD show it: `FORD_GT` reads `FORD GT`.
+pub fn display_name(id: &str) -> String {
+    id.replace('_', " ").to_uppercase()
 }

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Builds the browser version of the Rust build into OUT (default: rust/target/fr3-play-web): the wasm module and its
-# JavaScript glue (wasm-bindgen-cli, the same version as the wasm-bindgen crate in Cargo.lock), this page, and
-# race.pak with the files one race reads from the game directory, compressed (see `fr3-play pack`). Serve OUT over
-# HTTP and open index.html.
+# JavaScript glue (wasm-bindgen-cli, the same version as the wasm-bindgen crate in Cargo.lock), this page, and a pack
+# set from the game directory (see `fr3-play packs`): base.pak, which the page loads first, and a pack per track and
+# car, which it fetches when a race needs them. Serve OUT over HTTP and open index.html.
 #
-#   crates/fr3-play/web/build.sh [GAME_DIR] [OUT] [--track ENGAF] [--car FORD_GT]
+#   crates/fr3-play/web/build.sh [GAME_DIR] [OUT] [--tracks ENGAF,ICEAF|all] [--cars FORD_GT,RS200|all]
 #
 # The wasm is built with the `dist` profile (fat LTO, one codegen unit) at opt-level "s", then run through wasm-opt
 # (binaryen, `cargo install wasm-opt`) when it is on PATH: 5.8 MB becomes about 3.1 MB (1.27 MB gzipped).
@@ -28,7 +28,7 @@ if [ "${FR3_SKIP_WASM_OPT:-0}" != 1 ] && command -v wasm-opt >/dev/null; then
 else
   echo "wasm-opt not run (install it with: cargo install wasm-opt --locked)" >&2
 fi
-cargo run --profile dist --locked -p fr3-play -- pack --game "$game" --out "$out/race.pak" "$@"
+cargo run --profile dist --locked -p fr3-play -- packs --game "$game" --out "$out" "$@"
 cp "$here/index.html" "$out/"
 ls -l "$out"
 echo "Built $out"

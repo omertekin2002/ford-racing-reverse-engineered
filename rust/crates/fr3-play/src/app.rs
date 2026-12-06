@@ -6,7 +6,6 @@ use std::sync::Arc;
 
 use fr3_render::Renderer;
 use fr3_render::wgpu;
-use fr3_vfs::Vfs;
 use web_time::Instant;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, WindowEvent};
@@ -14,7 +13,8 @@ use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 use winit::keyboard::PhysicalKey;
 use winit::window::{Window, WindowId};
 
-use crate::game::Game;
+use crate::audio::GameAudio;
+use crate::front::{Files, Front, Request};
 use crate::session::RaceSetup;
 
 /// The device and queue with the features this build uses.
@@ -47,13 +47,15 @@ pub struct Running {
     pub queue: wgpu::Queue,
     pub config: wgpu::SurfaceConfiguration,
     pub renderer: Renderer,
-    pub game: Game,
+    pub front: Front,
     pub adapter: String,
 }
 
 pub enum UserEvent {
     Ready(Box<Running>),
     Failed(String),
+    /// Packs fetched for the race about to load (browser).
+    Packs(Result<Vec<(String, Vec<u8>)>, String>),
 }
 
 /// Renderer settings, and how long to run (for unattended runs).
@@ -62,6 +64,8 @@ pub struct RunOptions {
     pub quit_after: Option<f64>,
     /// Anisotropic filtering, 1 to 16 (see `Renderer::new`).
     pub anisotropy: u16,
+    /// Start racing the setup at once instead of showing the menu.
+    pub race: bool,
 }
 
 impl Default for RunOptions {
@@ -69,12 +73,13 @@ impl Default for RunOptions {
         RunOptions {
             quit_after: None,
             anisotropy: 1,
+            race: false,
         }
     }
 }
 
 pub struct App {
-    vfs: Option<Box<dyn Vfs>>,
+    files: Option<Files>,
     setup: RaceSetup,
     limits: RunOptions,
     proxy: EventLoopProxy<UserEvent>,
@@ -88,12 +93,7 @@ pub struct App {
 }
 
 /// Creates the GPU objects for a window and loads the race.
-async fn start(
-    window: Arc<Window>,
-    vfs: Box<dyn Vfs>,
-    setup: RaceSetup,
-    options: RunOptions,
-) -> Result<Running, String> {
+async fn start(window: Arc<Window>, files: Files, setup: RaceSetup, options: RunOptions) -> Result<Running, String> {
     #[cfg(target_arch = "wasm32")]
     let instance = wgpu::util::new_instance_with_webgpu_detection(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL,
@@ -140,7 +140,8 @@ async fn start(
     };
     surface.configure(&device, &config);
     let mut renderer = Renderer::new(&device, &queue, format, options.anisotropy);
-    let game = Game::load(vfs.as_ref(), &mut renderer, setup)?;
+    let audio = GameAudio::open();
+    let front = Front::new(files, &mut renderer, audio, setup, options.race)?;
     Ok(Running {
         window,
         surface,
@@ -148,15 +149,15 @@ async fn start(
         queue,
         config,
         renderer,
-        game,
+        front,
         adapter: adapter_name,
     })
 }
 
 impl App {
-    pub fn new(vfs: Box<dyn Vfs>, setup: RaceSetup, limits: RunOptions, proxy: EventLoopProxy<UserEvent>) -> Self {
+    pub fn new(files: Files, setup: RaceSetup, limits: RunOptions, proxy: EventLoopProxy<UserEvent>) -> Self {
         App {
-            vfs: Some(vfs),
+            files: Some(files),
             setup,
             limits,
             proxy,
@@ -170,6 +171,45 @@ impl App {
         }
     }
 
+    /// Acts on what the front end asked for.
+    fn handle(&mut self, event_loop: &ActiveEventLoop, request: Request) {
+        match request {
+            Request::None => {}
+            Request::Quit => {
+                #[cfg(not(target_arch = "wasm32"))]
+                event_loop.exit();
+            }
+            Request::Fetch(names) => {
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let proxy = self.proxy.clone();
+                    wasm_bindgen_futures::spawn_local(async move {
+                        let mut packs = Ok(Vec::new());
+                        for name in names {
+                            match crate::fetch_bytes(&name).await {
+                                Ok(bytes) => {
+                                    if let Ok(list) = &mut packs {
+                                        list.push((name, bytes));
+                                    }
+                                }
+                                Err(error) => {
+                                    packs = Err(error);
+                                    break;
+                                }
+                            }
+                        }
+                        let _ = proxy.send_event(UserEvent::Packs(packs));
+                    });
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let _ = names;
+                }
+            }
+        }
+        let _ = event_loop;
+    }
+
     fn frame(&mut self, event_loop: &ActiveEventLoop) {
         let Some(running) = self.running.as_mut() else {
             return;
@@ -178,11 +218,12 @@ impl App {
         let elapsed = self.last.map_or(0.0, |last| (now - last).as_secs_f64());
         self.last = Some(now);
         let started = *self.started.get_or_insert(now);
-        if elapsed > 0.0 {
-            running.game.frame_times.push(elapsed);
-        }
         let aspect = f64::from(running.config.width) / f64::from(running.config.height.max(1));
-        running.game.update(elapsed.min(0.1), aspect);
+        let request = running.front.update(&mut running.renderer, elapsed, aspect);
+        self.handle(event_loop, request);
+        let Some(running) = self.running.as_mut() else {
+            return;
+        };
         let texture = match running.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(texture) | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
@@ -193,7 +234,7 @@ impl App {
         };
         let view = texture.texture.create_view(&Default::default());
         let (width, height) = (running.config.width, running.config.height);
-        running.game.render(&mut running.renderer, &view, width, height);
+        running.front.render(&mut running.renderer, &view, width, height);
         running.window.pre_present_notify();
         running.queue.present(texture);
         self.frames += 1;
@@ -236,14 +277,14 @@ impl ApplicationHandler<UserEvent> for App {
             }
         };
         self.window = Some(window.clone());
-        let Some(vfs) = self.vfs.take() else {
+        let Some(files) = self.files.take() else {
             return;
         };
         let setup = self.setup.clone();
         let proxy = self.proxy.clone();
         let options = self.limits;
         let task = async move {
-            let event = match start(window, vfs, setup, options).await {
+            let event = match start(window, files, setup, options).await {
                 Ok(running) => UserEvent::Ready(Box::new(running)),
                 Err(error) => UserEvent::Failed(error),
             };
@@ -266,6 +307,11 @@ impl ApplicationHandler<UserEvent> for App {
                 crate::report_error(&error);
                 event_loop.exit();
             }
+            UserEvent::Packs(packs) => {
+                if let Some(running) = self.running.as_mut() {
+                    running.front.packs_arrived(packs);
+                }
+            }
         }
     }
 
@@ -284,16 +330,13 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::Focused(false) => {
                 if let Some(running) = self.running.as_mut() {
-                    running.game.keys.clear();
+                    running.front.focus_lost();
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let (Some(running), PhysicalKey::Code(code)) = (self.running.as_mut(), event.physical_key) {
-                    if code == winit::keyboard::KeyCode::Escape && event.state == ElementState::Pressed {
-                        #[cfg(not(target_arch = "wasm32"))]
-                        event_loop.exit();
-                    }
-                    running.game.key(code, event.state == ElementState::Pressed);
+                    let request = running.front.key(code, event.state == ElementState::Pressed);
+                    self.handle(event_loop, request);
                 }
             }
             WindowEvent::RedrawRequested => self.frame(event_loop),
