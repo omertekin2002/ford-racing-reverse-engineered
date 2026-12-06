@@ -22,7 +22,9 @@ export class Fr3AudioOutput {
     this.worker.onerror = event => {
       console.error(`fr3 audio decoder: ${event.message}`);
       this.workerFailed = true;
-      for (const entry of this.line) if (entry.job !== undefined) this.decoded({ id: entry.job, commands: null });
+      // Snapshot the waiting jobs first: answering one flushes the line, which would skip the next while iterating.
+      const waiting = this.line.filter(entry => entry.job !== undefined).map(entry => entry.job);
+      for (const id of waiting) this.decoded({ id, commands: null });
     };
     const wasm = fetch(wasmUrl).then(r => {
       if (!r.ok) throw new Error(`fetch ${wasmUrl}: HTTP ${r.status}`);
