@@ -9,8 +9,7 @@ use fr3_formats::js_map::JsMap;
 use fr3_formats::pcg::{UiTextureTarget, resolve_ui_texture_ref};
 use fr3_formats::tlate::lookup_translation;
 use fr3_formats::ui_script::{
-    RgbaColor, UiNode, UiScriptLoaderOptions, UiWidgetType, Vec2, decode_ui_source, index_ui_templates,
-    parse_ui_script,
+    RgbaColor, UiNode, UiScriptLoaderOptions, UiWidgetType, Vec2, decode_ui_source, index_ui_templates, parse_ui_script,
 };
 
 use super::assets::UiAssets;
@@ -161,7 +160,11 @@ fn color(c: RgbaColor) -> [f64; 4] {
 
 /// The text box of a node: TypeScript's `justifiedTextRect` (fr3.exe `0x48eb80`).
 pub fn justified_text_rect(rect: UiRect, justify: f64, offset: Vec2) -> UiRect {
-    let j = if justify.is_nan() { 0 } else { justify.trunc().clamp(0.0, 8.0) as i32 };
+    let j = if justify.is_nan() {
+        0
+    } else {
+        justify.trunc().clamp(0.0, 8.0) as i32
+    };
     let (h, v) = (j % 3, j / 3);
     let dx = match h {
         1 => offset[0] * rect.width,
@@ -184,7 +187,7 @@ pub fn justified_text_rect(rect: UiRect, justify: f64, offset: Vec2) -> UiRect {
 pub fn wrap_ui_text_lines(text: &str, max_width: f64, measure: &dyn Fn(&str) -> f64) -> Vec<String> {
     let mut lines = Vec::new();
     for segment in text.replace("\r\n", "|").replace('\n', "|").split('|') {
-        if !(max_width > 0.0) || !max_width.is_finite() {
+        if max_width.is_nan() || max_width <= 0.0 || !max_width.is_finite() {
             lines.push(segment.to_owned());
             continue;
         }
@@ -225,7 +228,9 @@ impl UiScreen {
     /// Loads `path` (`UI/GAMEF.UI`) with the common templates (`COMOBJ.UI`, `STD_OBJS.UI`), as `UiScreenInstance.load`
     /// does.
     pub fn load(assets: &UiAssets, path: &str) -> Result<UiScreen, String> {
-        let source = assets.read_script(path).ok_or_else(|| format!("missing UI script {path}"))?;
+        let source = assets
+            .read_script(path)
+            .ok_or_else(|| format!("missing UI script {path}"))?;
         let read = |p: &str| assets.read_script(p);
         let mut templates = JsMap::new();
         for common in ["UI/COMOBJ/COMOBJ.UI", "UI/STD_OBJS.UI"] {
@@ -315,7 +320,11 @@ impl UiScreen {
         if !delta.is_finite() || delta <= 0.0 {
             return;
         }
-        let dt = if delta > MAX_FRAME_STEP { CLAMPED_FRAME_STEP } else { delta };
+        let dt = if delta > MAX_FRAME_STEP {
+            CLAMPED_FRAME_STEP
+        } else {
+            delta
+        };
         if self.focus != self.last_focus {
             self.on_focus_changed();
         }
@@ -563,11 +572,10 @@ impl UiScreen {
         let rects = self.resolve_rects(&|_| None);
         let from = rects[origin];
         let mut nearest = f64::INFINITY;
-        for n in 0..self.nodes.len() {
+        for (n, &to) in rects.iter().enumerate().take(self.nodes.len()) {
             if n == origin || !self.can_focus(n) {
                 continue;
             }
-            let to = rects[n];
             let dx = to.x - from.x + (to.width - from.width) / 2.0;
             let dy = to.y - from.y + (to.height - from.height) / 2.0;
             let ahead = match direction {
@@ -630,7 +638,11 @@ impl UiScreen {
     }
 
     fn texture(&self, n: usize) -> Option<UiTextureTarget> {
-        self.nodes[n].source.texture_enum.as_deref().and_then(resolve_ui_texture_ref)
+        self.nodes[n]
+            .source
+            .texture_enum
+            .as_deref()
+            .and_then(resolve_ui_texture_ref)
     }
 
     fn is_visible(&self, n: usize) -> bool {
@@ -657,7 +669,11 @@ impl UiScreen {
                 let j = self.nodes[f].source.text_justify;
                 j.is_finite() && (j as i64) % 3 == 2
             });
-            return if right { bar.right.contains(&n) } else { bar.left.contains(&n) };
+            return if right {
+                bar.right.contains(&n)
+            } else {
+                bar.left.contains(&n)
+            };
         }
         true
     }
@@ -724,10 +740,10 @@ impl UiScreen {
             let target = rects[focus];
             let bar_rect = rects[bar.bar];
             let (dx, dy) = (target.x - bar_rect.x, target.y - bar_rect.y);
-            for n in 0..self.nodes.len() {
+            for (n, rect) in rects.iter_mut().enumerate() {
                 if self.is_within(n, bar.bar) {
-                    rects[n].x += dx;
-                    rects[n].y += dy;
+                    rect.x += dx;
+                    rect.y += dy;
                 }
             }
         }
@@ -767,19 +783,16 @@ impl UiScreen {
             let source = &node.source;
             let texture = self.texture(n);
             let key = source.text.as_deref().filter(|k| *k != "TXT_SYSTEM_INVALID");
-            let text = node.raw_text.clone().or_else(|| {
-                key.map(|k| {
-                    lookup_translation(&assets.translation, k)
-                        .unwrap_or(k)
-                        .to_owned()
-                })
-            });
+            let text = node
+                .raw_text
+                .clone()
+                .or_else(|| key.map(|k| lookup_translation(&assets.translation, k).unwrap_or(k).to_owned()));
             let button = self.can_focus(n);
             let clear = source.clear != 0.0;
             let code_cleared = source.widget_type == UiWidgetType::Screen && node.texture_cleared;
             let fill = !clear && texture.is_none() && source.widget_type != UiWidgetType::Text && !code_cleared;
-            let is_list = source.widget_type == UiWidgetType::ListBox
-                && node.list_rows.as_ref().is_some_and(|r| !r.is_empty());
+            let is_list =
+                source.widget_type == UiWidgetType::ListBox && node.list_rows.as_ref().is_some_and(|r| !r.is_empty());
             if texture.is_none() && text.is_none() && !button && !fill && !is_list {
                 continue;
             }
@@ -831,7 +844,11 @@ impl UiScreen {
                     uv_rect = Some([0.0, 0.0, u1, v1]);
                 }
             }
-            let font = if highlighted { source.highlighted_font } else { source.font };
+            let font = if highlighted {
+                source.highlighted_font
+            } else {
+                source.font
+            };
             let clip_rect = if source.widget_type == UiWidgetType::Text && source.word_wrap == 0.0 {
                 node.parent.map_or(UNIT_RECT, |p| clips[p])
             } else {
@@ -858,7 +875,11 @@ impl UiScreen {
                 list_row: None,
                 clip_rect,
             };
-            let rows = if is_list { self.list_row_items(assets, n, &item) } else { Vec::new() };
+            let rows = if is_list {
+                self.list_row_items(assets, n, &item)
+            } else {
+                Vec::new()
+            };
             items.push(item);
             items.extend(rows);
         }

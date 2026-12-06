@@ -463,9 +463,7 @@ fn wrap(value: i64, min: i64, max: i64, delta: i64) -> i64 {
 
 fn step_in_group(groups: &[Option<String>], index: usize, delta: i64, grouped: bool) -> usize {
     let group = groups.get(index).cloned().flatten();
-    let members: Vec<usize> = (0..groups.len())
-        .filter(|&i| !grouped || groups[i] == group)
-        .collect();
+    let members: Vec<usize> = (0..groups.len()).filter(|&i| !grouped || groups[i] == group).collect();
     if members.len() < 2 {
         return index;
     }
@@ -482,7 +480,10 @@ pub fn format_finishing_position(assets: &UiAssets, place: usize) -> String {
     } else {
         ["TH", "ST", "ND", "RD"].get(n % 10).copied().unwrap_or("TH")
     };
-    let ordinal = ["", "1ST", "2ND", "3RD", "4TH", "5TH", "6TH", "7TH", "8TH"].get(n).copied().unwrap_or("");
+    let ordinal = ["", "1ST", "2ND", "3RD", "4TH", "5TH", "6TH", "7TH", "8TH"]
+        .get(n)
+        .copied()
+        .unwrap_or("");
     let digits = if ordinal.is_empty() {
         None
     } else {
@@ -505,7 +506,9 @@ fn car_group_label(assets: &UiAssets, group: &str) -> String {
         "OFFROAD" => "TXT_CAR_THEME_OFF_ROAD".to_owned(),
         _ => format!("TXT_CAR_THEME_{upper}"),
     };
-    assets.lookup(&key).map_or_else(|| group.replace('_', " "), str::to_owned)
+    assets
+        .lookup(&key)
+        .map_or_else(|| group.replace('_', " "), str::to_owned)
 }
 
 fn track_group_label(assets: &UiAssets, group: &str) -> String {
@@ -519,7 +522,7 @@ fn drawn_text_extent(assets: &UiAssets, item: &DrawItem) -> Option<UiRect> {
     let text = item.text.as_deref()?;
     let width = assets
         .measure_text(item.font, text)
-        .map_or(text.chars().count() as f64 * 9.0, |w| w)
+        .unwrap_or(text.chars().count() as f64 * 9.0)
         / 640.0;
     let h = if item.text_justify.is_nan() {
         0
@@ -544,11 +547,23 @@ fn set_screen_position(screen: &mut UiScreen, assets: &UiAssets, id: &str, x: f6
     if !screen.set_position(id, 0.0, 0.0) {
         return;
     }
-    let Some(origin) = screen.node_rect(assets, id) else { return };
+    let Some(origin) = screen.node_rect(assets, id) else {
+        return;
+    };
     screen.set_position(id, 1.0, 1.0);
-    let Some(unit) = screen.node_rect(assets, id) else { return };
-    let sx = if unit.x - origin.x != 0.0 { unit.x - origin.x } else { 1.0 };
-    let sy = if unit.y - origin.y != 0.0 { unit.y - origin.y } else { 1.0 };
+    let Some(unit) = screen.node_rect(assets, id) else {
+        return;
+    };
+    let sx = if unit.x - origin.x != 0.0 {
+        unit.x - origin.x
+    } else {
+        1.0
+    };
+    let sy = if unit.y - origin.y != 0.0 {
+        unit.y - origin.y
+    } else {
+        1.0
+    };
     screen.set_position(id, (x - origin.x) / sx, (y - origin.y) / sy);
 }
 
@@ -675,7 +690,11 @@ impl MenuController {
         } else {
             0
         };
-        let key = if horizontal != 0 { self.horizontal_key(focused.as_deref()) } else { None };
+        let key = if horizontal != 0 {
+            self.horizontal_key(focused.as_deref())
+        } else {
+            None
+        };
         if let Some(key) = key {
             if self.apply_adjust(assets, key, horizontal) {
                 self.sound(MenuSound::Navigate);
@@ -696,7 +715,10 @@ impl MenuController {
         if let (Some((x, y)), Some(scene)) = (input.pointer, &mut self.scene) {
             scene.screen.pointer_move(assets, x, y);
         }
-        let now = self.scene.as_ref().and_then(|s| s.screen.focused_id().map(str::to_owned));
+        let now = self
+            .scene
+            .as_ref()
+            .and_then(|s| s.screen.focused_id().map(str::to_owned));
         if self.scene.is_some() && focused != now {
             self.sound(MenuSound::Navigate);
         }
@@ -773,12 +795,8 @@ impl MenuController {
     fn pointer_action(&self, _assets: &UiAssets, x: f64, _y: f64) -> Option<Action> {
         // CAR/TRACK item pages step with a click on either half of the page (TRACK_CYCLE_RECT / the turntable).
         match self.state {
-            State::CarSelect if self.car_page == Page::Item => {
-                Some(Action::Adjust(Key::Car)).filter(|_| x >= 0.5)
-            }
-            State::TrackSelect if self.track_page == Page::Item => {
-                Some(Action::Adjust(Key::Track)).filter(|_| x >= 0.5)
-            }
+            State::CarSelect if self.car_page == Page::Item => (x >= 0.5).then_some(Action::Adjust(Key::Car)),
+            State::TrackSelect if self.track_page == Page::Item => (x >= 0.5).then_some(Action::Adjust(Key::Track)),
             _ => None,
         }
     }
@@ -838,7 +856,11 @@ impl MenuController {
     }
 
     fn activate(&mut self, assets: &UiAssets, act: Act) -> bool {
-        let sound = if act == Act::Back { MenuSound::Back } else { MenuSound::Confirm };
+        let sound = if act == Act::Back {
+            MenuSound::Back
+        } else {
+            MenuSound::Confirm
+        };
         let at = self.commands.len();
         let done = match act {
             Act::QuickRace => {
@@ -883,7 +905,9 @@ impl MenuController {
                 true
             }
             Act::Restart => {
-                let Some(active) = self.active.clone() else { return false };
+                let Some(active) = self.active.clone() else {
+                    return false;
+                };
                 self.launch(assets, active, true);
                 true
             }
@@ -935,7 +959,11 @@ impl MenuController {
                     let group = self.car().and_then(|c| c.group.clone());
                     return self.select_car_group(assets, group, true);
                 }
-                self.track_page = if self.track_groups.is_empty() { Page::Item } else { Page::Group };
+                self.track_page = if self.track_groups.is_empty() {
+                    Page::Item
+                } else {
+                    Page::Group
+                };
                 self.go(assets, State::TrackSelect);
                 true
             }
@@ -958,7 +986,11 @@ impl MenuController {
     }
 
     fn open_car_select(&mut self, assets: &UiAssets) {
-        self.car_page = if self.car_groups.is_empty() { Page::Item } else { Page::Group };
+        self.car_page = if self.car_groups.is_empty() {
+            Page::Item
+        } else {
+            Page::Group
+        };
         self.go(assets, State::CarSelect);
     }
 
@@ -1220,7 +1252,10 @@ impl MenuController {
                 screen.set_text_raw("GAME_VERSION_INFO", None);
                 screen.enable_selection_bar("MENUBAR");
                 screen.set_focus(Some("BUTTON1"));
-                return_focus(&mut screen, &[(State::ModeSelect, "BUTTON2"), (State::Options, "BUTTON4")]);
+                return_focus(
+                    &mut screen,
+                    &[(State::ModeSelect, "BUTTON2"), (State::Options, "BUTTON4")],
+                );
                 actions = vec![
                     ("BUTTON1", Action::Act(Act::QuickRace)),
                     ("BUTTON2", Action::Act(Act::SinglePlayer)),
@@ -1262,7 +1297,9 @@ impl MenuController {
                 screen.set_text_raw("FR3_PAGE_HELPER_TEXT", None);
                 pin_menu_bar(&mut screen, "CARNAMEWINDOW", 0.0579, 0.1687);
                 for i in 0..8 {
-                    let id: &'static str = ["BUTTON1", "BUTTON2", "BUTTON3", "BUTTON4", "BUTTON5", "BUTTON6", "BUTTON7", "BUTTON8"][i];
+                    let id: &'static str = [
+                        "BUTTON1", "BUTTON2", "BUTTON3", "BUTTON4", "BUTTON5", "BUTTON6", "BUTTON7", "BUTTON8",
+                    ][i];
                     let group = self.car_groups.get(i);
                     Self::reveal(&mut screen, id, group.is_some());
                     if let Some(group) = group {
@@ -1444,8 +1481,7 @@ impl MenuController {
                 let items = screen.draw_items(assets);
                 let last = items
                     .iter()
-                    .filter(|i| i.list_row.as_ref().is_some_and(|(l, _)| l == "LISTBOX"))
-                    .last();
+                    .rfind(|i| i.list_row.as_ref().is_some_and(|(l, _)| l == "LISTBOX"));
                 let line_height = assets.font_line_height(1).unwrap_or(23.0) / 480.0;
                 let height = last.map_or(count as f64 * line_height, |r| r.rect.y + r.rect.height - list_top);
                 screen.set_position("LISTBOX", 0.0969, 1.0);
@@ -1489,10 +1525,7 @@ impl MenuController {
                 screen.set_enabled("REPLAY", false);
                 screen.enable_selection_bar("MENUBAR");
                 screen.set_focus(Some("RETRY"));
-                actions = vec![
-                    ("RETRY", Action::Act(Act::Restart)),
-                    ("EXIT", Action::Act(Act::Quit)),
-                ];
+                actions = vec![("RETRY", Action::Act(Act::Restart)), ("EXIT", Action::Act(Act::Quit))];
             }
             State::Loading | State::InGame => return Ok(None),
         }
@@ -1535,13 +1568,20 @@ impl MenuController {
                 let car = self.cars.get(self.car_index);
                 screen.set_text_raw("CARNAME", Some(car.map_or("", |c| c.name.as_str())));
                 let ratings = car.map_or([0.5; 4], |c| c.ratings);
-                for (id, value) in ["TOPSPEED", "AGILITY", "ACCELERATION", "WEIGHT"].into_iter().zip(ratings) {
+                for (id, value) in ["TOPSPEED", "AGILITY", "ACCELERATION", "WEIGHT"]
+                    .into_iter()
+                    .zip(ratings)
+                {
                     screen.set_size(id, Some(value.clamp(0.0, 1.0)), Some(1.0));
                 }
                 let liveries = car.is_some_and(|c| c.liveries.len() > 1);
                 screen.set_visible("COLOUR_ICON", liveries);
                 screen.set_visible("COLOUR_TEXT", liveries);
-                let group = if self.car_groups.is_empty() { None } else { car.and_then(|c| c.group.clone()) };
+                let group = if self.car_groups.is_empty() {
+                    None
+                } else {
+                    car.and_then(|c| c.group.clone())
+                };
                 let members: Vec<&MenuCar> = self
                     .cars
                     .iter()
@@ -1595,7 +1635,11 @@ impl MenuController {
                 if fixed.contains(&focused.as_str()) {
                     screen.set_focus(Some(if fixed.contains(&"LAPS") { "FIELD" } else { "LAPS" }));
                 }
-                let laps = if o.mode == RaceMode::Overtake { "-".to_owned() } else { o.laps.to_string() };
+                let laps = if o.mode == RaceMode::Overtake {
+                    "-".to_owned()
+                } else {
+                    o.laps.to_string()
+                };
                 screen.set_text_raw("LAPSNUMBER", Some(&laps));
                 screen.set_text_raw("OPPSNUMBER", Some(&o.opponents.to_string()));
                 screen.set_text(
@@ -1607,13 +1651,14 @@ impl MenuController {
                     }),
                 );
                 let difficulty = ["EASY", "MEDIUM", "HARD"][o.difficulty.min(2)];
-                screen.set_text(
-                    "DIFFNUMBER",
-                    Some(&format!("TXT_OPTIONS_GAME_DIFFICULTY_{difficulty}")),
-                );
+                screen.set_text("DIFFNUMBER", Some(&format!("TXT_OPTIONS_GAME_DIFFICULTY_{difficulty}")));
                 screen.set_text(
                     "CATCH_UP_BUTTONNUMBER",
-                    Some(if o.catch_up { "TXT_GENERAL_ON" } else { "TXT_GENERAL_OFF" }),
+                    Some(if o.catch_up {
+                        "TXT_GENERAL_ON"
+                    } else {
+                        "TXT_GENERAL_OFF"
+                    }),
                 );
             }
             State::OptionsAudio => {
@@ -1640,7 +1685,14 @@ impl MenuController {
             }
             State::OptionsGame => {
                 let s = self.settings;
-                screen.set_text("SAVENUMBER", Some(if s.autosave { "TXT_GENERAL_ON" } else { "TXT_GENERAL_OFF" }));
+                screen.set_text(
+                    "SAVENUMBER",
+                    Some(if s.autosave {
+                        "TXT_GENERAL_ON"
+                    } else {
+                        "TXT_GENERAL_OFF"
+                    }),
+                );
                 screen.set_text(
                     "GEARSNUMBER",
                     Some(if s.automatic {
@@ -1652,17 +1704,27 @@ impl MenuController {
             }
             State::OptionsDisplay => {
                 let s = self.settings;
-                screen.set_text("SPEEDONUMBER", Some(if s.kph { "TXT_GENERAL_KPH" } else { "TXT_GENERAL_MPH" }));
+                screen.set_text(
+                    "SPEEDONUMBER",
+                    Some(if s.kph { "TXT_GENERAL_KPH" } else { "TXT_GENERAL_MPH" }),
+                );
                 screen.set_text(
                     "TRACKMAPNUMBER",
-                    Some(if s.track_map { "TXT_GENERAL_ON" } else { "TXT_GENERAL_OFF" }),
+                    Some(if s.track_map {
+                        "TXT_GENERAL_ON"
+                    } else {
+                        "TXT_GENERAL_OFF"
+                    }),
                 );
             }
             State::Results => {
                 if let Some(o) = &self.results_overtake {
                     let mut rows = vec![
                         (
-                            assets.lookup("TXT_GAME_RULE_OVERTAKE_NUMBER2").unwrap_or("NUMBER OF OVERTAKES:").to_owned(),
+                            assets
+                                .lookup("TXT_GAME_RULE_OVERTAKE_NUMBER2")
+                                .unwrap_or("NUMBER OF OVERTAKES:")
+                                .to_owned(),
                             o.overtakes.to_string(),
                         ),
                         (
@@ -1675,7 +1737,10 @@ impl MenuController {
                     ];
                     if o.won {
                         rows.push((
-                            assets.lookup("TXT_RACE_RESULTS_TIME_REMAINING").unwrap_or("TIME REMAINING").to_owned(),
+                            assets
+                                .lookup("TXT_RACE_RESULTS_TIME_REMAINING")
+                                .unwrap_or("TIME REMAINING")
+                                .to_owned(),
                             format_hud_time(o.time_left),
                         ));
                     }

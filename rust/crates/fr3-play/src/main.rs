@@ -58,7 +58,17 @@ fn main() {
     let mut files = match &pack_path {
         Some(path) => {
             let bytes = std::fs::read(path).unwrap_or_else(|e| fail(format!("{}: {e}", path.display())));
-            let vfs = MemVfs::from_pack(&bytes).unwrap_or_else(|e| fail(format!("{}: {e}", path.display())));
+            let mut vfs = MemVfs::from_pack(&bytes).unwrap_or_else(|e| fail(format!("{}: {e}", path.display())));
+            // The front end's packs beside it (a pack set's ui.pak and ui-large.pak); without them the simple menu runs.
+            for name in [fr3_play::front::UI_PACK, fr3_play::front::UI_LARGE_PACK] {
+                let ui = path.with_file_name(name);
+                if let Ok(bytes) = std::fs::read(&ui) {
+                    match MemVfs::from_pack(&bytes) {
+                        Ok(pack) => vfs.extend(pack),
+                        Err(e) => eprintln!("{}: {e}", ui.display()),
+                    }
+                }
+            }
             match fr3_vfs::Vfs::read(&vfs, MANIFEST) {
                 Ok(manifest) => Files::Packs {
                     vfs,

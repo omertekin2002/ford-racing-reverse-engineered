@@ -22,6 +22,10 @@ use crate::ui::menu::{Command, State};
 /// The list of packs a pack set's base pack carries: lines of `track <ID> <file>` and `car <ID> <file>`, `-` for
 /// what the base pack already holds, and `late <NAME> <file>` for packs no race waits for (the impact and boost
 /// sounds), which the browser fetches once a race has started.
+/// The front end's pack, beside `base.pak` (see `pack::write_ui_packs`).
+pub const UI_PACK: &str = "ui.pak";
+/// The menus' big backgrounds, fetched only when the page opens on the menus.
+pub const UI_LARGE_PACK: &str = "ui-large.pak";
 pub const MANIFEST: &str = "PACKS.TXT";
 
 /// A pack set's packs: which file holds each track and car.
@@ -391,7 +395,9 @@ impl Front {
         if !self.results_showing() {
             return;
         }
-        let (Some(ui), Some(game)) = (&mut self.ui, &self.game) else { return };
+        let (Some(ui), Some(game)) = (&mut self.ui, &self.game) else {
+            return;
+        };
         if ui.state() != State::InGame {
             return;
         }
@@ -403,7 +409,10 @@ impl Front {
                 .first()
                 .map_or_else(|| display_name(car), |c| c.name.clone())
         };
-        let eliminated = assets.lookup("TXT_INRACE_ELIMINATED").unwrap_or("ELIMINATED").to_owned();
+        let eliminated = assets
+            .lookup("TXT_INRACE_ELIMINATED")
+            .unwrap_or("ELIMINATED")
+            .to_owned();
         let (rows, player, overtake) = crate::ui::race_results(&game.session, &name, &eliminated);
         let mode = game.session.setup.mode;
         ui.menu.finish_race(&ui.assets, rows, player, mode, overtake);

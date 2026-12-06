@@ -34,7 +34,12 @@ fn strip_markers(text: &str) -> Option<String> {
 }
 
 /// The cars and tracks the menus offer, named and grouped as `FordRacing3App` does.
-pub fn menu_lists(assets: &UiAssets, tables: &Tables, cars: &[String], tracks: &[String]) -> (Vec<MenuCar>, Vec<MenuTrack>) {
+pub fn menu_lists(
+    assets: &UiAssets,
+    tables: &Tables,
+    cars: &[String],
+    tracks: &[String],
+) -> (Vec<MenuCar>, Vec<MenuTrack>) {
     let name = |key: Option<&str>, id: &str| {
         key.and_then(|k| assets.lookup(k))
             .and_then(strip_markers)
@@ -59,7 +64,12 @@ pub fn menu_lists(assets: &UiAssets, tables: &Tables, cars: &[String], tracks: &
                 name: name(car.fields.ingame_text_enum.as_deref(), &car.id),
                 liveries: car.liveries.iter().map(|l| l.livery_type.clone()).collect(),
                 group: car.fields.car_group_type.clone(),
-                ratings: [rating("SPEED"), rating("AGILITY"), rating("ACCELERATION"), rating("WEIGHT")],
+                ratings: [
+                    rating("SPEED"),
+                    rating("AGILITY"),
+                    rating("ACCELERATION"),
+                    rating("WEIGHT"),
+                ],
             })
         })
         .collect();
@@ -155,7 +165,9 @@ pub fn race_results(
     let standings = session.race.standings();
     let leader = standings.iter().find_map(|s| s.finish_time);
     let laps = session.setup.laps.max(1.0);
-    let player_out_early = standings.iter().any(|s| s.entrant.is_player && s.eliminated_on_lap.is_some())
+    let player_out_early = standings
+        .iter()
+        .any(|s| s.entrant.is_player && s.eliminated_on_lap.is_some())
         || (leader.is_none() && standings.iter().any(|s| s.eliminated_on_lap.is_some()));
     let rows = standings
         .iter()
@@ -224,7 +236,13 @@ pub struct FrontEnd {
 }
 
 impl FrontEnd {
-    pub fn new(vfs: &dyn Vfs, tables: &Tables, cars: &[String], tracks: &[String], default_track: &str) -> Result<FrontEnd, String> {
+    pub fn new(
+        vfs: &dyn Vfs,
+        tables: &Tables,
+        cars: &[String],
+        tracks: &[String],
+        default_track: &str,
+    ) -> Result<FrontEnd, String> {
         let textures = menu::code_set_textures();
         let assets = UiAssets::load(vfs, &screen_scripts(), &textures)?;
         let (cars, tracks) = menu_lists(&assets, tables, cars, tracks);

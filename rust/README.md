@@ -481,10 +481,17 @@ rendered −23 dBFS at idle and −13 dBFS at 5500 RPM into the page's `AudioCon
 
 ## `fr3-play`
 
-`fr3-play` is the playable build, in a native window or a browser canvas (winit). It opens on a menu (`menu`, drawn
-in the game's bitmap fonts; not the game's `.UI` menus, which only the TypeScript build has) that picks the mode,
-track, car, laps, difficulty and gearbox, then races; Escape (or Enter on the results) goes back to it. The `front`
-module runs the menu, the loading and the race, and keeps each track and car model it has loaded for later races.
+`fr3-play` is the playable build, in a native window or a browser canvas (winit). It opens on the game's own front
+end, ported from the web player: the `ui` module runs the `.UI` scripts as `UiScreenInstance` does (`ui::runtime`:
+templates, connections, focus, animations, list rows, text layout in the game's bitmap fonts), draws them as
+`uiRenderer.ts` does (`ui::draw`, the 640×480 layout stretched over the window, through `fr3-render`'s overlay pass with
+its own images) and wires them as `menuController.ts` and `app.ts` do (`ui::menu`): the title screen, the main menu,
+quick race, mode, car (group, then car with its ratings) and track (roster, then track) select, race options (laps,
+opponents, opponent vehicles, difficulty, catch up), options (sound, display, controls, credits), pause, results and
+race end (retry, exit). Multiplayer and Shuffle Competition are shown but disabled (cups are not ported), and the car
+page has no turntable car yet. Without the front end's files (a pack set without `ui.pak`) the older bitmap-font
+picker (`menu`) runs instead. The `front` module runs the front end, the loading and the race, and keeps each track
+and car model it has loaded for later races.
 The `session` module ports `FordRacing3App.loadRace` and `stepRace`: the player and five `AiDriver` cars on
 `RaceManager`'s grid, held through the intro and the countdown, then stepped with the same fr3-physics functions as
 the race sweep (the AI's recovery and catch-up, car-to-car collisions, RACING_BOOST's boost refills and RACELINE's
@@ -525,11 +532,13 @@ cargo run --release -p fr3-play -- --game ../game [--track ENGAF] [--car FORD_GT
 # sound's level in DIR/report.json, the sound in DIR/race.wav; --menu-keys drives the menu first (a screenshot per key)
 cargo run --release -p fr3-play -- capture --game ../game --out DIR [--seconds 40] [--shots 1,4,10] [--width 1280]
     [--height 720] [--hold-throttle] [--camera-switches 50,55] [--autopilot] [--laps 1] [--mode OVERTAKE]
-    [--menu-keys Up,Up,Right,Enter] [--audio-script DIR/script.json]
+    [--menu-keys Up,Up,Right,Enter] [--menu-frames 10] [--after-keys Enter,Enter] [--audio-script DIR/script.json]
 # A pack set: base.pak (databases, fonts, the wind and skid sounds, the AI lineup's cars and the PACKS.TXT manifest,
 # 1.6 MB), a pack per track (1.5 to 5.2 MB) and per car (its model unless the base has it, and its engine bank), and
-# effects.pak (the impact and boost sounds, 0.3 MB, fetched once a race has started); by default 10 tracks and 12 cars,
-# 36 MB in all (--tracks all --cars all for everything)
+# effects.pak (the impact and boost sounds, 0.3 MB, fetched once a race has started), ui.pak (the front end's scripts,
+# English text and graphics, each graphics.pcg cut down to what the screens show, 0.24 MB) and ui-large.pak (the
+# menus' eight 1920×1080 backgrounds, 14.5 MB, fetched only when the page opens on the menus); by default 10 tracks
+# and 12 cars, 50.6 MB in all (--tracks all --cars all for everything)
 cargo run --release -p fr3-play -- packs --game ../game --out DIR [--tracks ENGAF,ICEAF] [--cars FORD_GT,GT90]
 # Play from a pack set (or from the single-race race.pak that `pack` writes); a base.pak or race.pak beside the
 # executable is used on its own (the downloads)

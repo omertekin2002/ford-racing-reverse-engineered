@@ -231,7 +231,25 @@ mod web {
         let param = |name: &str| params.get(name);
         let pack_url = param("pack").unwrap_or_else(|| "base.pak".to_owned());
         let pack = fetch_bytes(&pack_url).await?;
-        let vfs = MemVfs::from_pack(&pack)?;
+        // Any race option skips the menu, unless `menu` asks for it.
+        let race = ["track", "car", "laps", "mode", "autopilot", "race"]
+            .iter()
+            .any(|name| param(name).is_some())
+            && param("menu").is_none();
+        let mut vfs = MemVfs::from_pack(&pack)?;
+        // The front end's pack, fetched with the base (the page starts both); without it the simple menu runs.
+        if param("pack").is_none() {
+            let mut packs = vec![crate::front::UI_PACK];
+            if !race {
+                packs.push(crate::front::UI_LARGE_PACK);
+            }
+            for name in packs {
+                match fetch_bytes(name).await.and_then(|bytes| MemVfs::from_pack(&bytes)) {
+                    Ok(ui) => vfs.extend(ui),
+                    Err(error) => log::warn!("{error}"),
+                }
+            }
+        }
         let manifest = fr3_vfs::Vfs::read(&vfs, MANIFEST)
             .map(|bytes| Manifest::parse(&String::from_utf8_lossy(&bytes)))
             .unwrap_or_default();
@@ -240,11 +258,6 @@ mod web {
             manifest,
             loaded: Default::default(),
         };
-        // Any race option skips the menu, unless `menu` asks for it.
-        let race = ["track", "car", "laps", "mode", "autopilot", "race"]
-            .iter()
-            .any(|name| param(name).is_some())
-            && param("menu").is_none();
         let mut setup = RaceSetup::default();
         if let Some(track) = param("track") {
             setup.track = track;

@@ -45,6 +45,11 @@ impl MemVfs {
     }
 
     /// Takes the file at `path` out.
+    /// Adds every file of `other` (a pack read the same way), replacing any of the same path.
+    pub fn extend(&mut self, other: MemVfs) {
+        self.files.extend(other.files);
+    }
+
     pub fn remove(&mut self, path: &str) -> Option<Vec<u8>> {
         self.files.remove(&normalize_game_path(path))
     }

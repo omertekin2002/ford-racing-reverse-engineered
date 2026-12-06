@@ -79,11 +79,11 @@ impl UiPainter {
     }
 
     fn font(&mut self, renderer: &mut Renderer, assets: &UiAssets, slot: usize) -> Option<(OverlayImage, &FontAtlas)> {
-        if !self.fonts.contains_key(&slot) {
+        self.fonts.entry(slot).or_insert_with(|| {
             let atlas = assets.fonts.get(slot).and_then(|f| build_font_atlas(f).ok());
-            let entry = atlas.map(|a| (renderer.upload_overlay_image(a.width, a.height, &a.rgba, true), a));
-            self.fonts.insert(slot, entry);
-        }
+
+            atlas.map(|a| (renderer.upload_overlay_image(a.width, a.height, &a.rgba, true), a))
+        });
         self.fonts.get(&slot).and_then(Option::as_ref).map(|(i, a)| (*i, a))
     }
 
@@ -93,7 +93,12 @@ impl UiPainter {
             .iter()
             .filter_map(|i| i.texture.as_ref())
             .map(|t| t.registered_key.clone())
-            .filter(|k| self.graphics.get(k).and_then(Option::as_ref).is_some_and(|g| is_large(g.stored)))
+            .filter(|k| {
+                self.graphics
+                    .get(k)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|g| is_large(g.stored))
+            })
             .collect()
     }
 
@@ -219,7 +224,9 @@ impl UiPainter {
             let mut previous: Option<u32> = None;
             for &unit in &line.text {
                 let code = if unit == 0x7e { 0x20 } else { unit };
-                let Some(glyph) = lookup_glyph(font, code) else { continue };
+                let Some(glyph) = lookup_glyph(font, code) else {
+                    continue;
+                };
                 if let Some(p) = previous {
                     let key = ((p << 16) | glyph.code_point) as i32;
                     x += f64::from(font.kerning_map.get(&key).copied().unwrap_or(0));

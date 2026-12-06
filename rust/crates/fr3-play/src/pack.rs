@@ -19,7 +19,7 @@ use fr3_vfs::Vfs;
 
 use crate::assets::{MemVfs, RecordingVfs};
 use crate::audio::GameAudio;
-use crate::front::{MANIFEST, Manifest};
+use crate::front::{MANIFEST, Manifest, UI_LARGE_PACK, UI_PACK};
 use crate::menu::{available_cars, available_tracks};
 use crate::session::{AI_LIMITS, RaceSession, RaceSetup, Tables, TrackData};
 
@@ -267,6 +267,23 @@ pub fn write_pack_set(
         ));
         manifest.late.push(("EFFECTS".to_owned(), Some(LATE_PACK.to_owned())));
     }
+    // The front end's scripts, text and graphics: the page fetches them beside the base.
+    let packs = write_ui_packs(vfs, &base, &tables, level)?;
+    for ((files, pack), (name, what)) in packs.iter().zip([
+        (UI_PACK, "the menus' scripts, text and graphics"),
+        (
+            UI_LARGE_PACK,
+            "the menus' backgrounds, fetched when the page opens on the menus",
+        ),
+    ]) {
+        std::fs::write(out.join(name), pack).map_err(|e| e.to_string())?;
+        total += pack.len();
+        lines.push(format!(
+            "{name}: {} files, {:.2} MB, {what}",
+            files.len(),
+            pack.len() as f64 / 1e6
+        ));
+    }
     base.insert(MANIFEST, manifest.write().into_bytes());
     std::fs::write(out.join(PREFETCH_LIST), prefetch_list(&manifest)).map_err(|e| e.to_string())?;
     let pack = write_pack(&base, false, level)?;
@@ -283,4 +300,78 @@ pub fn write_pack_set(
         total as f64 / 1e6
     ));
     Ok(lines.join("\n"))
+}
+
+/// A `graphics.pcg` collection cut down to the entries named in `keep` (lowercase names; the rest are dropped). The
+/// layout is the one [`fr3_formats::pcg::parse_pcg`] reads: the header, the directory, padding to 128 bytes, then
+/// each kept entry's span.
+pub fn trim_pcg(
+    bytes: &[u8],
+    keep: &[String],
+    take: impl Fn(&fr3_formats::pcg::PcgEntry<'_>) -> bool,
+) -> Result<Vec<u8>, String> {
+    let pcg = fr3_formats::pcg::parse_pcg(bytes).map_err(|e| e.to_string())?;
+    let kept: Vec<_> = pcg
+        .entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| take(entry) && keep.iter().any(|name| name.eq_ignore_ascii_case(&entry.name)))
+        .collect();
+    let directory_end = 16 + 16 * kept.len();
+    let count = kept.len() as u32;
+    let payload_base = (directory_end + 127) & !127;
+    let mut out = bytes[..16].to_vec();
+    out[..4].copy_from_slice(&count.to_le_bytes());
+    let mut payload = Vec::new();
+    for (index, entry) in kept {
+        out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        out.extend_from_slice(&bytes[16 + 16 * index + 4..16 + 16 * index + 16]);
+        payload.extend_from_slice(&bytes[entry.offset..entry.offset + entry.span_size]);
+    }
+    out.resize(payload_base, 0);
+    out.extend_from_slice(&payload);
+    Ok(out)
+}
+
+/// Whether a UI graphic goes in [`UI_LARGE_PACK`]: the 2048² uncompressed backgrounds (16 MB each unpacked, 1.6 MB
+/// packed), which only the menus show.
+fn large_graphic(entry: &fr3_formats::pcg::PcgEntry<'_>) -> bool {
+    entry.encoding == fr3_formats::pcg::PcgEncoding::RawBgrInva
+        && entry.stored_width * entry.stored_height >= 1024 * 1024
+}
+
+/// The front end's packs: `ui.pak` with what it reads beyond the base (the `.UI` scripts, the English text and the
+/// graphics the screens show, each collection cut down to those graphics) and `ui-large.pak` with the big
+/// backgrounds, under [`crate::ui::assets::LARGE_PREFIX`], which the page fetches only when it opens on the menus.
+pub fn write_ui_packs(
+    vfs: &dyn Vfs,
+    base: &MemVfs,
+    tables: &Tables,
+    level: i32,
+) -> Result<[(MemVfs, Vec<u8>); 2], String> {
+    let recording = RecordingVfs::new(vfs);
+    let cars = available_cars(vfs, tables);
+    let tracks = available_tracks(vfs, tables);
+    let ui = crate::ui::FrontEnd::new(&recording, tables, &cars, &tracks, "")?;
+    let mut files = without(std::mem::take(&mut *recording.read.borrow_mut()), base);
+    let mut large = MemVfs::default();
+    let mut keep: std::collections::HashMap<String, Vec<String>> = Default::default();
+    for target in ui.assets.used_textures() {
+        keep.entry(target.pcg_path.clone())
+            .or_default()
+            .push(target.entry_name.clone());
+    }
+    for path in files.list("") {
+        if let Some(names) = keep.get(&fr3_vfs::normalize_game_path(&path)) {
+            let bytes = files.read_unpacked(&path).map_err(|e| e.to_string())?;
+            files.insert(&path, trim_pcg(&bytes, names, |e| !large_graphic(e))?);
+            let big = trim_pcg(&bytes, names, large_graphic)?;
+            if u32::from_le_bytes([big[0], big[1], big[2], big[3]]) > 0 {
+                large.insert(&format!("{}{path}", crate::ui::assets::LARGE_PREFIX), big);
+            }
+        }
+    }
+    let pack = write_pack(&files, false, level)?;
+    let large_pack = write_pack(&large, false, level)?;
+    Ok([(files, pack), (large, large_pack)])
 }
