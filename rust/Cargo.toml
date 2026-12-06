@@ -5,3 +5,13 @@ members = ["crates/*"]
 [workspace.package]
 edition = "2024"
 publish = false
+
+# What the downloads and the browser build ship: whole-program LTO in one codegen unit, symbols stripped. Tests and
+# day-to-day builds keep `release`, which compiles much faster. The browser build also runs `wasm-opt`
+# (`crates/fr3-play/web/build.sh`).
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"

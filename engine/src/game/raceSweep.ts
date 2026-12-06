@@ -109,7 +109,17 @@ export interface SweepOptions {
    * player) behind the others, counts its passes and recycles the cars it passed. Both need a six-car lineup.
    */
   readonly mode?: "RACING" | "RACING_BOOST" | "RACELINE" | "OVERTAKE";
+  /** The race's laps (default 99, so the race never finishes inside the sweep); OVERTAKE always runs OVERTAKE_LAPS. */
+  readonly laps?: number;
+  /**
+   * Called after every frame, once the race has updated and any recycles are placed: the Rust port's parity oracle
+   * (engine/scripts/rust-oracle-ai.ts) digests the race and every racer here.
+   */
+  readonly onFrame?: (frame: number, race: RaceManager, racers: readonly SweepFrameRacer[], carImpulse: readonly number[]) => void;
 }
+
+/** A sweep racer as `SweepOptions.onFrame` sees it. */
+export type SweepFrameRacer = RaceStepRacer & { readonly ai: AiDriver };
 
 /**
  * The contact that came at most `CONTACT_WINDOW_SECONDS` before a spin-out: a car-to-car impulse, a wall or ground impact
@@ -229,7 +239,7 @@ export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: S
   // never finishes inside the sweep (99 laps), so the race stays in RACING and every car stays AI-driven. OVERTAKE
   // has no catch-up and ends on its result; the loop stops there.
   const race = new RaceManager({
-    line, ground, laps: overtake ? OVERTAKE_LAPS : 99, mode, startU: 0.02, introSeconds: 1.4,
+    line, ground, laps: overtake ? OVERTAKE_LAPS : options.laps ?? 99, mode, startU: 0.02, introSeconds: 1.4,
     countdownStepSeconds: COUNTDOWN_RACE_START_TIME / 3,
     entrants: lineup.map((carId, index) => ({
       id: `car-${index}`, carId, isPlayer: index === 0,
@@ -309,6 +319,7 @@ export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: S
       r.lastU = recycle.u;
       r.spinning = false;
     }
+    options.onFrame?.(frame, race, racers, carImpulse);
     if (!mobile) continue;
 
     const time = race.elapsedRaceTime;

@@ -1,7 +1,8 @@
 //! JavaScript's number semantics, as the TypeScript physics relies on them.
 //!
 //! Rust's `f64::min`/`f64::max` ignore NaN and may return either zero for `min(0.0, -0.0)`, `f64::signum` returns 1
-//! for +0 and `powi` rounds differently from V8, so the ports use these instead.
+//! for +0 and `powf` rounds differently from V8 off Linux, so the ports use these instead. The `Math` functions with
+//! no exact Rust equivalent are in [`crate::jsmath`].
 
 /// `Math.max(a, b)`: NaN if either is NaN, and +0 over -0.
 #[inline]
@@ -58,23 +59,30 @@ pub fn sign(value: f64) -> f64 {
     }
 }
 
-/// `x ** y`.
+/// `x ** y` and `Math.pow(x, y)`, as V8 13.6 (Node 24) computes them (`math::pow` in `src/numbers/ieee754.cc`):
 ///
-/// V8 13.6 (Node 24) computes `**` and `Math.pow` exactly as glibc's `pow` does, and `f64::powf` calls the C
-/// library's `pow`, which is glibc's on Linux: 400,000 samples of each of the physics' `x ** 54` and `x ** 3` agreed
-/// bit for bit, while `powi`, binary exponentiation and the fdlibm-derived `libm` crate each differed from V8 on 6% to
-/// 64% of them. (V8 12.4, in Node 22, uses yet another `pow`, so the oracle is written with Node 24.) Off Linux,
-/// including `wasm32-unknown-unknown`, `powf` is another implementation and may differ in the last bit; a web build
-/// that must match the TypeScript engine there needs a port of glibc's `pow`.
+/// - NaN when `y` is NaN, or when `x` is ±1 and `y` is infinite (where C's `pow` returns 1);
+/// - `x * x` when `y` is 2, and `sqrt(x + 0)` (`+Infinity` for `-Infinity`) when `y` is 0.5, as its optimizing
+///   compilers lower them;
+/// - otherwise the C library's `pow`, which [`crate::jsmath::c_pow`] computes as glibc's x86-64 FMA build does.
 ///
-/// JavaScript's `**` differs from C's `pow` only where `y` is NaN (always NaN) or `x` is ±1 and `y` infinite (NaN,
-/// where C returns 1), which are handled here.
+/// It gives the same bits on every target, `wasm32-unknown-unknown` included, where `f64::powf` (another `pow`)
+/// differs in the last bit: 0 of 2,000,000 samples of the physics' `x ** 54`, `x ** 4`, `x ** 3`, `x ** 2` and
+/// `x ** y` differ from Node 24, where `powi`, binary exponentiation and the `libm` crate differ on 6% to 64% of them.
 #[inline]
 pub fn pow(x: f64, y: f64) -> f64 {
     if y.is_nan() || (y.is_infinite() && x.abs() == 1.0) {
         f64::NAN
+    } else if y == 2.0 {
+        x * x
+    } else if y == 0.5 {
+        if x.is_infinite() {
+            f64::INFINITY
+        } else {
+            (x + 0.0).sqrt()
+        }
     } else {
-        x.powf(y)
+        crate::jsmath::c_pow(x, y)
     }
 }
 
@@ -150,6 +158,19 @@ mod tests {
         assert!(same(pow(2.0, 3.0), 8.0));
         assert!(same(pow(-0.0, 3.0), -0.0));
         assert!(same(pow(0.0, 54.0), 0.0));
+        // V8's own special cases before calling the C library.
+        assert!(same(pow(f64::NEG_INFINITY, 0.5), f64::INFINITY));
+        assert!(same(pow(-0.0, 0.5), 0.0));
+        assert!(same(pow(1e200, 2.0), f64::INFINITY));
+        // Samples where glibc's pow(x, 2) is not x * x, nor its FMA build its plain one.
+        assert!(same(pow(218.55490033049136, 3.0), 10439546.796783017));
+        assert!(same(pow(165.20621390081942, 3.0), 4508988.578584083));
+        // Subnormal, overflowing, negative and tiny results.
+        assert!(same(pow(2.0, -1074.0), 5e-324));
+        assert!(same(pow(2.0, 1024.0), f64::INFINITY));
+        assert!(same(pow(-2.0, 3.0), -8.0));
+        assert!(pow(-2.0, 0.3).is_nan());
+        assert!(same(pow(0.5, 1e-30), 1.0));
     }
 
     #[test]
