@@ -246,9 +246,13 @@ impl App {
             wgpu::CurrentSurfaceTexture::Success(texture) | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 running.surface.configure(&running.device, &running.config);
+                running.front.draw_again();
                 return;
             }
-            _ => return,
+            _ => {
+                running.front.draw_again();
+                return;
+            }
         };
         let view = texture.texture.create_view(&Default::default());
         let (width, height) = (running.config.width, running.config.height);
