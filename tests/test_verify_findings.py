@@ -143,6 +143,8 @@ class DispatchTests(unittest.TestCase):
         (checkout.root / "analysis/selected/derive_body_dimensions.asm").write_text("005206f0 90 nop\n")
         (checkout.root / "analysis/selected/load_setup_database.asm").write_text("00524130 90 nop\n")
         (checkout.root / "analysis/selected/copy_setup_record.asm").write_text("00524700 90 nop\n")
+        (checkout.root / "analysis/selected/get_body_aerofoil_value.asm").write_text("005142d0 90 nop\n")
+        (checkout.root / "analysis/selected/set_body_aerofoil_value.asm").write_text("00514140 90 nop\n")
         list_exports = {"copy_body_record.asm": 0x00520180, "is_ascii_delimiter.asm": 0x0042d360,
                         "fill_memory.asm": 0x00534690, "fill_memory_body.asm": 0x00537240,
                         "read_enum_value.asm": 0x0042e820, "read_float_value.asm": 0x0042e680,
@@ -174,6 +176,7 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(exports["aerofoil"]["cross product"], [(0x0042b950, "nop")])
         self.assertEqual(exports["aerofoil"]["next-tag dispatcher"], [(0x0042e530, "nop")])
         self.assertEqual(verify_mock.call_args.args[9:11], ([(0x00524130, "nop")], [(0x00524700, "nop")]))
+        self.assertEqual(verify_mock.call_args.args[11], {"get": [(0x005142d0, "nop")], "set": [(0x00514140, "nop")]})
 
 
 class UnavailableLevelTests(unittest.TestCase):

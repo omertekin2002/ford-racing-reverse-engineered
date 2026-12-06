@@ -1578,18 +1578,17 @@ and a compare with the ID above them. Each mapped handler calls the float reader
 | | | | second | `0x00524302` | `0x00524307` | `+0x110` |
 
 Four more tags reach handlers that do more than one read and one `fstp` per
-value. Three of them, `GEARING_ARRAY` (`0x8e`, compare `0x00524378`),
-`SUSPENSION_NATURAL_LENGTH` (`0x10b`, compare `0x00524253`) and `MASS`
-(`0xa8`, compare `0x00524407`), are mapped value by value in
+value: `GEARING_ARRAY` (`0x8e`, compare `0x00524378`),
+`SUSPENSION_NATURAL_LENGTH` (`0x10b`, compare `0x00524253`), `MASS`
+(`0xa8`, compare `0x00524407`) and `AEROFOIL_ANGLES` (`0x4`, compare
+`0x00524550`). All four are mapped instruction by instruction in
 `SETUP_MAPPED_HANDLERS`
-([next section](#new-finding-setup-gearing-and-natural-length-writes) and
-[the `MASS` section](#new-finding-setup-mass-writes)). The fourth is listed in
-`SETUP_DISPATCH_ONLY` with its compare, its reader calls and every record
-write, so that no write goes unaccounted for:
-
-- `AEROFOIL_ANGLES` (`0x4`, compare `0x00524550`) stores its two floats at
-  `+0x58` and `+0x5c`, then calls `0x005142d0` with the body found at
-  `CAR_TYPE` and goes on with x87 arithmetic that is not mapped here.
+([next section](#new-finding-setup-gearing-and-natural-length-writes),
+[the `MASS` section](#new-finding-setup-mass-writes) and
+[the `AEROFOIL_ANGLES` section](#new-finding-setup-aerofoil-angles)).
+`SETUP_DISPATCH_ONLY`, which listed a tag's compare, reader calls and record
+writes until its handler was mapped, is now empty; the checks still accept an
+entry.
 
 Every other registry ID reaches the default branch at `0x005241be`, which
 pushes the tag ID (`0x005241cf`) and the message
@@ -1607,12 +1606,13 @@ moves, from the parent to the record, the float at `+0x18`, the byte at
 `+0x14`, the float at `+0x50` and 19 blocks with the F2 `movsd`/`movsb` pair:
 `0x28` bytes from `+0x1c`, seventeen `0xc`-byte blocks from `+0x44` to
 `+0x113` (around the float at `+0x50`), and `0x1c` bytes from `+0x114`. Together that is `+0x14`
-and `+0x18`–`+0x12f`: every stored offset and every dispatch-only write, plus
+and `+0x18`–`+0x12f`: every stored offset and every handler write, plus
 18 dwords no tag writes (`SETUP_COPIED_ONLY`, the `copied_only_*` fields in the
 header), and never the name. After its last block the copy reloads the record
 and calls the body lookup `0x005202b0` (`0x005249a7`, `0x005249aa`); what
-follows that call is not mapped here. It restores the registers on each of its
-three exits.
+follows that call repeats the `AEROFOIL_ANGLES` handler's work for the
+record's own body ([below](#new-finding-setup-aerofoil-angles)). It restores
+the registers on each of its three exits.
 
 Since the copy writes every stored offset, `effective_setup_fields()` replays
 the loader the way `effective_brake_fields()` does: for each of the three
@@ -1622,42 +1622,42 @@ a named path, or zero-filled, with its source line. `MACH1_SIXTY` and
 `SUSPENSION_MIN_EXTENSION` and `WHEEL_SPACING` after its `:INHERIT_TYPE`. The
 bytes the three mapped handlers write are resolved too (`handler_fields`, next
 sections). A dispatch-only declaration in an inheriting setup would be listed
-under `unresolved` with no value, because its element layout is not mapped
-yet; none of the demo's three declares `AEROFOIL_ANGLES`.
+under `unresolved` with no value; there are no dispatch-only tags now, and none
+of the demo's three inheriting setups declares `AEROFOIL_ANGLES`.
 
 `SETUP_FIELD_STORES`, `SETUP_MAPPED_HANDLERS`, `SETUP_DISPATCH_ONLY`,
 `SETUP_RECORD`, `SETUP_DISPATCH` and `SETUP_COPY` record all of this, and
 [`field-evidence.json`](../analysis/selected/field-evidence.json) byte-checks
-every cited site (462 instruction sites and the two strings; 2,076 sites in
-all) against `fr3.exe`. `verify_text_databases()` checks on the real demo:
+every cited site against `fr3.exe` (462 instruction sites and the two strings
+when this slice was written; 2,621 sites in all now). `verify_text_databases()` checks on the real demo:
 
 - 55 records, the three inheritances above, 52 `GEARING_ARRAY` blocks, 52
   `SUSPENSION_NATURAL_LENGTH` lines, 54 `MASS` lines (all `BALLAST`), the one
-  untagged line, a tag set of exactly the 16 mapped tags, the three
-  mapped-handler tags, the dispatch-only tag and `INHERIT_TYPE`, and no
+  untagged line, a tag set of exactly the 16 mapped tags, the four
+  mapped-handler tags and `INHERIT_TYPE`, and no
   mapped field or handler declared before `:INHERIT_TYPE`.
 - `setup_evidence_problems()`: each compare immediate equals the tag's ID in
   `analysis/tags.json`, each selecting `jg` names its tag and jumps to its
   handler, and the three compare-less tags sit between their two compares. Each
   value's read and `fstp` store are in value order, and every byte-checked
-  `[edi + n]` store in the loader is a mapped one or a dispatch-only write. The
-  allocation, file name, database, next-tag read, `CAR_TYPE` branch, closing
-  ID, default branch, the dispatch-only handlers' reads and writes, the `MASS`
-  table, the `INHERIT_TYPE` path, every copy move and block, and the lookup
-  must have the listed bytes.
+  `[edi + n]` store in the loader is a mapped one. The
+  allocation, file name, database, next-tag read, `CAR_TYPE` branch (with its
+  no-body message), closing ID, default branch, every mapped handler step, the
+  `MASS` table, the `INHERIT_TYPE` path, every copy move and block, and the
+  lookup must have the listed bytes.
 - `setup_dispatch_problems()` follows the compare tree of the committed
   `load_setup_database.asm` for every registry ID: each mapped ID reaches its
   handler, calls the float reader exactly at its mapped reads and writes the
-  record exactly at its mapped stores; each dispatch-only ID reaches its
-  handler and makes exactly its listed reader calls and writes; `INHERIT_TYPE`
+  record exactly at its mapped stores; each mapped-handler ID reaches its
+  handler and makes exactly its reader calls and writes; `INHERIT_TYPE`
   and `CAR_TYPE` write nothing; every other ID reaches the default branch; and
-  every write through `EDI` anywhere in the loader belongs to a mapped or
-  dispatch-only handler.
+  every write through `EDI` anywhere in the loader belongs to a mapped
+  handler.
 - `setup_copy_problems()` checks each move and block of the committed
   `copy_setup_record.asm`, that `EDX` is never written and the record slot is
   kept once, and that the bytes it writes are exactly the written bytes plus
   `SETUP_COPIED_ONLY`, inside the record and past the name.
-- `setup_layout_problems()` checks every mapped offset, dispatch-only write and
+- `setup_layout_problems()` checks every mapped offset, handler write and
   copied-only dword against `Fr3SetupRecord` in
   [the C header](../recovered/fr3_database_layouts.h), which must
   `_Static_assert` each one and be `0x130` bytes.
@@ -1666,8 +1666,8 @@ The field names are analyst labels for "the tag's first or second value". The
 first dword of each `0xc`-byte block is copied but written by no tag. No unit,
 physics or front and rear meaning is claimed for any setup value, and no
 `GEARING_ARRAY` row is interpreted. The car loader's resolution of
-`CAR_SETUP_TYPE` and the dispatch-only `AEROFOIL_ANGLES` layout are not part
-of this slice, and no page shows `setups.json` yet.
+`CAR_SETUP_TYPE` is not part of this slice, and no page shows `setups.json`
+yet.
 
 ## New finding: setup gearing and natural-length writes
 
@@ -1787,9 +1787,9 @@ derivations of `handler_fields` agreeing.
 
 No `GEARING_ARRAY` row is read as a gear or a ratio, and no unit, physics or
 front and rear meaning is claimed for either the gearing slots or the
-natural-length values and reciprocals. `MASS` is mapped in the next section.
-`AEROFOIL_ANGLES` (its call to `0x005142d0` and what follows) stays
-dispatch-only and `unresolved`. It comes next, with the setup-to-body match.
+natural-length values and reciprocals. `MASS` is mapped in the next section
+and `AEROFOIL_ANGLES`, with the setup-to-body match, in
+[the one after](#new-finding-setup-aerofoil-angles).
 
 ## New finding: setup MASS writes
 
@@ -1867,6 +1867,170 @@ dwords: `MACH1_SIXTY` and `MUSTANG_68B` declare their own `MASS` after
 `verify_text_databases()` checks those counts. No `MASS` value is read as a
 mass, weight, position or offset, and no unit or physics is claimed for any of
 them.
+
+## New finding: setup aerofoil angles
+
+`SETUP_MAPPED_HANDLERS` maps the `AEROFOIL_ANGLES` handler of
+[the setup loader](../analysis/selected/load_setup_database.asm) from
+`0x00524559` to the jump back to the tag loop at `0x00524651`, each step the
+instruction after the one before and byte-checked in
+[`field-evidence.json`](../analysis/selected/field-evidence.json). It also maps
+the two body helpers the handler calls, now exported as
+[`get_body_aerofoil_value`](../analysis/selected/get_body_aerofoil_value.asm)
+(`0x005142d0`) and
+[`set_body_aerofoil_value`](../analysis/selected/set_body_aerofoil_value.asm)
+(`0x00514140`), and the path their values take through the routines they call
+(`SETUP_AEROFOIL_HELPERS`). Those callees are exported too, one `.asm` file
+each: `clamped_vector_asin`, `runtime_asin`, `runtime_checked_sqrt`,
+`runtime_atan2`, `direction_from_angles`, `sine_and_cosine`, `lerp4`,
+`distance3` and `normalize3_to`, so the routines page places every instruction
+site in a disassembly file. The labels are analyst names.
+
+The handler reads two floats and stores the first at `+0x58` and the second at
+`+0x5c` (`0x0052456a`, `0x00524575`), the float32 the reader returns, as for
+the other setup tags. The body is the one the `:CAR_TYPE` branch looked up by
+the setup's own name and kept at `EBP - 0x18` (`0x005244c3`). The body loader
+links each record at the head of its list (`EBX` cleared at `0x0051ff77`, then
+`0x0042efe2` and `0x0042efe5`), and the lookup walks from the head, so it meets
+the bodies in reverse file order: of two body names that differ only in case,
+the later one is found. Then, for kind 1
+(`FRONT_SPOILER`) with the first value and kind 8 (`REAR_SPOILER`) with the
+second, it:
+
+1. calls `0x005142d0` with the body in `EAX`, the kind in `EDX` and `EBX`
+   pointing at a stack slot, `EBP - 0x28` (`0x00524578`, `0x005245e9`);
+2. multiplies what the slot holds by the float32 at `0x00582194`
+   (`0x42652ee1`, 57.29578), stores the float32 product back in the slot
+   (`fst`), subtracts the value and takes the absolute difference;
+3. compares 1.0 with it (`fld1`, `fcompp`, `fnstsw ax`, `sahf`, `jae` at
+   `0x00524595` and `0x00524606`). By the Intel SDM, `fcompp` sets C0 when
+   ST(0) < ST(1) and C3 when they are equal, and `sahf` copies them to CF and
+   ZF, so the `jae` skips the message exactly when 1 ≥ the difference. A
+   difference of exactly 1 prints nothing; anything above 1, or an unordered
+   compare, calls `0x004f9600` with the body's name (`body + 1`) and
+   `"%s. Altering the Front spoiler by more than 1 deg. Perhaps a problem?"`
+   (`0x005820bc`), or the `Back` message at `0x00582128` for kind 8;
+4. multiplies the value by the float32 at `0x00582198` (`0x3c8efa35`,
+   0.017453292), stores the float32 on the stack and calls `0x00514140` with
+   the body in `EAX` and the kind in `EDX` (`0x005245c1`, `0x00524631`);
+5. when that returns 0, calls `0x004f9600` with
+   `"DB_SETUP: doesnt have %s aerofoil"` (`0x00582104`) and the kind's word
+   table entry (`0x0059315c` or `0x00593178`).
+
+Both helpers walk the body's `AEROFOIL` list from `+0x24` through each
+element's `+0x78` and stop at the first element whose `+0x00` (the `:TYPE`
+word's index) equals `EDX`. With none, `0x005142d0` returns 0 and does not
+touch the slot, and `0x00514140` returns 0 (popping its argument).
+
+The issue that asked for this slice expected `0x005142d0` to read a stored
+value back. The bytes say otherwise. With an element, it passes element + 8 to
+`0x0042af70`, which loads the dword at element `+0x0c` and clamps it (below
+−1.0, the qword at `0x0054b714`, or unordered: −1.0; as a signed integer above
+`0x3f800000`: 1.0). It then calls `0x00536040`, which computes 1 − x²
+(`fld st(0)`, `fmul st(0)`, `fld1`, `fsubrp`), runs `fsqrt` in `0x0053b3ba`
+when `ftst` finds it not negative, and runs `fpatan` in `0x00535fb3`: the
+arcsine of x, as atan2(x, √(1 − x²)). That `fpatan` path needs bit 0 of the
+byte at `0x00598018` clear, as it is in the image (byte-checked); `0x0053e6e0`
+sets it after a check that is not mapped, and the other path (`0x0053b354`) is
+not mapped. Back in `0x005142d0`: `fld` of the float32 at `0x0057fe88`
+(`0x3fc90fdb`), `fxch`, `fstp [ebx]`, `fsub [ebx]`, `fchs`, `fstp [ebx]`. So
+the slot gets f32(f32(asin(y)) − 1.5707964), and the helper returns 1.
+
+With an element, `0x00514140` adds the float32 at `0x0057fe7c` (`0x3fc90fdb`)
+to its argument, stores the float32 sum and calls `0x0042afe0` with element + 8,
+which calls `0x0042cf90` (`fsin`, `fcos`) on 0 and on that sum and writes
+element `+0x08`..`+0x14`; `+0x0c` gets f32(sin(sum)). `0x00514140` then writes
+`+0x38`..`+0x54` with its own `fstp` through `ECX`, from other element dwords
+and what `0x0042b990`, `0x0042ba30` and `0x0042b6d0` compute. Those three
+write only through the stack addresses it passes them, or return in ST0. It
+returns 1.
+`setup_aerofoil_helper_problems()` checks that the two helpers' steps are
+exactly their committed exports, that both walk the list as described, and that
+the element offsets `0x00514140` writes are exactly those twelve dwords. Only
+`+0x0c` is replayed, because it is the only one the next read takes.
+
+`0x00514140` writes the body record, not the setup. Element `+0x0c` starts as
+the body loader left it
+([body aerofoils](#new-finding-body-aerofoils): `body_aerofoil_derived()`), so
+the read depends on the body's `:POSITION` data and on any earlier setup that
+wrote the same element. The loader calls the body loader (`0x0051f8d0`) before
+the setup loader (`0x00524130`) from `0x0051f830`.
+
+The `:INHERIT_TYPE` copy repeats all of this. After its last block it looks
+the record's own name up in the body database (`0x005249aa`), keeps the result
+in `ESI` and `ECX` and, when there is one, runs the same two kinds on the
+values it has just copied to `+0x58` and `+0x5c`. It uses its own slot
+(`EBP - 0x18` in its frame) and the constants at `0x005821c8` and
+`0x005821cc`, equal to the handler's (`SETUP_AEROFOIL_TAIL`). So an inheriting
+setup does write its own body, with its parent's values. The issue expected
+the opposite. With no body, the copy pushes the record with
+`"Can't match Car setup to Car data. Name %s"` (`0x0058219c`), calls
+`0x0040a640` and returns.
+
+What is not established:
+
+- A setup no body matches. The `:CAR_TYPE` branch tests the lookup's result
+  (`0x005244c9`) and, for 0, calls `0x0040a580` and then `0x0040a640` with the
+  record and `"Can't match Car setup to Car body data. Name %s"` (`0x0058208c`).
+  Neither is mapped. If `0x0040a640` returns, the loader goes on to the next
+  tag with 0 as the body, and `0x005142d0` would read the dword at address
+  `0x24`. `setups.json` gives such a declaration only its stores and this
+  status.
+- Every message path assumes `0x004f9600` returns and keeps `EBX`, `ECX`,
+  `ESI` and `EDI`. It saves `EBX` and `EDX` itself, but its callees
+  `0x005347d4` and `0x0040a860` are not mapped (`assumes`).
+- The x87 results of `fpatan` and `fsin`. The Intel SDM (Vol. 1, 8.3.10) bounds
+  their error at under one unit in the 64-bit significand; the replay allows a
+  relative 2^-61 around the exact value (90-digit decimal series). A float32
+  store counts only when that whole interval rounds to one float32; otherwise
+  the value is null. The margin is taken to cover `fsin`'s argument reduction
+  only for arguments up to 3π/4 in magnitude, where at most one multiple of π/2
+  is removed and the sine is then at least sin(π/4); a larger argument leaves
+  the stored sine null.
+- The precision control, as before. Each value is replayed at 24, 53 and 64
+  bits, and one that differs is given `by_precision`.
+
+The loader's slot `EBP - 0x28` is written only by the handler (checked on the
+committed disassembly), so a `0x005142d0` that finds no element compares
+whatever the previous declaration left there, which is unknown for the first.
+Each run is replayed with `run_setup_aerofoil()`. It decodes every step from
+its bytes, requires the text capstone writes for it, and executes the
+registers, stack, x87 and flags. `setup_handler_problems()` and
+`setup_aerofoil_tail_problems()` run it on two scenarios: one whose read gives
+each value back (no message), and one whose read is far from it and whose set
+finds nothing (all four messages). The calls, arguments and stores must be
+exactly those listed above.
+
+`setups.json` gains `aerofoil_angles`: for each of the 55 setups, the matched
+body (name and line), its `AEROFOIL` list (position, kind, word, source block),
+and in file order each declaration (its reads and stores) and each copy tail
+(its parent and the values copied). For each kind it gives the element found
+(position, source block, path) or null, `y` before the read, the clamped
+input, the float32 arcsine, the slot value read, the `product`, `over_one`
+(whether the message branch runs), the `warning` message and its argument,
+the `argument` passed to `0x00514140`, whether it finds the element, the
+stored sum (`angle`), `+0x0c` after (`y_after`), the offsets it writes, and
+the `missing` message.
+
+On the demo, `verify_text_databases()` pins these counts (`SETUP_DEMO_AEROFOIL`).
+It requires them only when `CARSETUP.DAT` and `BODYDATA.DAT` both have the
+SHA-256 the committed demo file manifest records (`demo_database()`), because
+they depend on the two files together:
+
+- 52 declarations (line 2388's `//:AEROFOIL_ANGLES` is commented out) and the
+  three inheriting setups' copy tails;
+- every setup matches a body, and every get and set finds its element;
+- 12 kinds whose difference is over 1 at every precision, so their message
+  runs: `RANCH_1972` (1), `COBRA` (8), `RS200` (1 and 8), `ESCORT_RS` (8),
+  `FORD_GT` (1 and 8), `GT70` (8), `GT90` (1), `INDIGO` (1), `MUSTANG_GTR` (8)
+  and `TAURUS_STOCK_A` (1);
+- no compare whose result depends on the precision or is unknown.
+
+Synthetic tests cover a body with no `FRONT_SPOILER` or `REAR_SPOILER`
+element, a setup with no body, differences of exactly 1 and just above it, and
+an inheriting setup whose copy tail writes its own body. Only the messages'
+own words mention spoilers and degrees. No unit, angle, physics or in-game
+behaviour is claimed for any of these values.
 
 ## New finding: tyre payload and tables
 
@@ -2645,7 +2809,7 @@ default (`--game` and `--output` change the paths). It parses the five text
 databases with `text_database.py` into a temporary working directory, so no
 parsed JSON is published, and runs the car, tyre, engine and gearbox, brake, body, compare records, PCG and
 routine and open questions generators with their usual checks. The `analysis/` files the pages link
-to, all 53 bounded `.asm` files, `field-evidence.json`, `tags.json`, `pcg-index.json`,
+to, all 64 bounded `.asm` files, `field-evidence.json`, `tags.json`, `pcg-index.json`,
 `unpacked-manifest.json` and the annotated `status.json` and `selected.c`, are copied unchanged
 to `evidence/` under their `analysis/` paths, and the pages link there instead
 of into the repository. It also writes `index.html`, the "Explore findings"

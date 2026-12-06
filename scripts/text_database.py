@@ -149,20 +149,24 @@ SETUP_MAPPED_HANDLERS maps GEARING_ARRAY (its count's low byte at +0x14 and each
 + 1)), SUSPENSION_NATURAL_LENGTH (its two values and the float32 of 1 / each, from the x87 sequence that
 run_setup_x87() replays from the instruction bytes) and MASS (its word's BODY_MASS_KINDS index at +0x114, its first
 number at +0x128, the second to fourth, moved through stack slots, at +0x118/+0x11c/+0x120 and 0 at +0x124, which
-run_setup_moves() replays from the instruction bytes); setup_handler_values() gives every declaration's writes as
-float32 or integer bits. SETUP_DISPATCH_ONLY gives AEROFOIL_ANGLES its compare, handler, reader counts and record
-writes, leaving its values unmapped. SETUP_RECORD, SETUP_DISPATCH and SETUP_COPY hold the 0x130-byte record, the
+run_setup_moves() replays from the instruction bytes) and AEROFOIL_ANGLES (its two values at +0x58/+0x5c, then for
+the body the :CAR_TYPE branch matched, per kind, a read through get_body_aerofoil_value (0x005142d0), a compare and a
+write through set_body_aerofoil_value (0x00514140), which run_setup_aerofoil() replays from the instruction bytes);
+setup_handler_values() gives every declaration's writes as float32 or integer bits, and setup_aerofoil_angles() what
+each AEROFOIL_ANGLES declaration and each INHERIT_TYPE copy's tail does with the body database. SETUP_DISPATCH_ONLY is
+empty. SETUP_RECORD, SETUP_DISPATCH and SETUP_COPY hold the 0x130-byte record, the
 default and closing branches and the INHERIT_TYPE path and copy at 0x00524700, which moves +0x14 and +0x18..+0x12f.
 setup_evidence_problems(), setup_dispatch_problems(), setup_copy_problems() and setup_layout_problems() check them
 against field-evidence.json, the committed load_setup_database.asm and copy_setup_record.asm, and Fr3SetupRecord.
 effective_setup_fields() resolves the inheriting setups' stored fields as effective_brake_fields() does, and every
-byte the three mapped handlers write per offset (setup_handler_state()); dispatch-only declarations stay `unresolved`.
-No units, physics, gear or front/rear meaning is claimed for any setup value, no GEARING_ARRAY row is read as a gear
-and no MASS value as a mass, weight or position.
+byte the four mapped handlers write per offset (setup_handler_state()). No units, physics, gear, angle or
+front/rear meaning is claimed for any setup value, no GEARING_ARRAY row is read as a gear and no MASS value as a mass,
+weight or position.
 """
 import argparse
 from collections import Counter
 from copy import deepcopy
+from decimal import Decimal, localcontext
 from fractions import Fraction
 import hashlib
 import json
@@ -1461,20 +1465,587 @@ SETUP_FIELD_STORES = {
                      "offsets": _setup_stores("WHEEL_TOE_IN", ["0x005242f5", "0x00524302"],
                                               ["0x005242fc", "0x00524307"], ["0x10c", "0x110"])},
 }
-# The setup tag whose handler does more than store each value it reads, so that what ends up in the record is left to
-# the next slice: AEROFOIL_ANGLES goes on to the body match (0x005142d0 with the body the record-creating branch
-# looked up). It has its compare (and selecting jg), the first instruction of its handler, how many times the handler
-# calls each reader, and every record write (`site`, the payload `offset` and the `width`) with its Fr3SetupRecord
-# field. Only the dispatch, the reader counts and the record writes are byte-checked; no write is tied to a value.
-# `values` is how parse_setups() counts the tag line's values from the reads: `words` ENUM_READER words, then numbers.
-SETUP_DISPATCH_ONLY = {
-    "AEROFOIL_ANGLES": {"id": 0x4, "compare": "0x00524550", "handler": "0x00524559", "reads": {"float": 2},
-                        "body_match": {"slot": "0x00524572", "call": "0x00524578", "target": "0x005142d0"},
-                        "record_writes": {"0x0052456a": {"offset": "0x58", "width": "dword",
-                                                         "field": "aerofoil_angles_58"},
-                                          "0x00524575": {"offset": "0x5c", "width": "dword",
-                                                         "field": "aerofoil_angles_5c"}}},
-}
+# The setup tags whose handler did more than store each value it read, kept here until their handler was mapped: each
+# had its compare (and selecting jg), the first instruction of its handler, how many times the handler calls each
+# reader, and every record write (`site`, the payload `offset` and the `width`) with its Fr3SetupRecord field. Every
+# one is now in SETUP_MAPPED_HANDLERS (AEROFOIL_ANGLES was the last), so the map is empty; the checks still take an
+# entry. `values` is how parse_setups() counts the tag line's values from the reads: `words` ENUM_READER words, then
+# numbers.
+SETUP_DISPATCH_ONLY = {}
+# AEROFOIL_ANGLES's code beyond its handler, as instruction lists (VA, bytes, the text capstone writes), every
+# instruction byte-checked in field-evidence.json (setup_aerofoil_evidence_problems()) and, for the two exported
+# helpers, equal to their committed disassembly (setup_aerofoil_helper_problems()):
+#  * `get` (0x005142d0, get_body_aerofoil_value.asm) walks the body's AEROFOIL list from + 0x24 through each
+#    element's + 0x78 and stops at the first element whose + 0x00 (its kind index, BODY_AEROFOIL_ELEMENT's
+#    kind_index) equals EDX. With none it returns 0 and writes nothing. With one it calls 0x0042af70 with the element
+#    + 8 and leaves f32(f32(the result) - the float32 at 0x0057fe88) at [EBX] (setup_aerofoil_read()), returning 1.
+#  * `set` (0x00514140, set_body_aerofoil_value.asm) walks the list the same way. With no element it returns 0. With
+#    one it writes the element offsets in `writes`: + 0x08..+ 0x14 through 0x0042afe0 (`direction`, called with EAX =
+#    element + 8, which it keeps in EDX) and + 0x38..+ 0x54 with its own fstp through ECX, and returns 1. Its other
+#    calls, `lerp` (0x0042b990) twice, `distance` (0x0042ba30) twice, `direction` once more and `normalize`
+#    (0x0042b6d0) once, write only through the stack addresses it hands them or return in ST0. What it stores at
+#    + 0x0c is setup_aerofoil_written_y(); no other written value is replayed.
+#  * `clamped asin` (0x0042af70), `asin` (0x00536040), `checked sqrt` (0x0053b3ba) and `atan2` (0x00535fb3) are the
+#    path 0x005142d0's value takes (setup_aerofoil_read()); `direction` and `sincos` (0x0042cf90) the path the set's
+#    + 0x0c takes (setup_aerofoil_written_y()). Only the instructions on those paths are listed for the runtime
+#    routines; the error and emulation branches they skip (0x0053e7d3, 0x0053b354) are not mapped.
+# No meaning is claimed for any of these values beyond the messages' own words.
+SETUP_AEROFOIL_HANDLER_STEPS = [
+    ("0x00524559", "8d5dd8", "lea ebx, [ebp - 0x28]"),
+    ("0x0052455c", "89f0", "mov eax, esi"),
+    ("0x0052455e", "ba01000000", "mov edx, 1"),
+    ("0x00524563", "e818a1f0ff", "call float"),
+    ("0x00524568", "89f0", "mov eax, esi"),
+    ("0x0052456a", "d95f58", "fstp dword ptr [edi + 0x58]"),
+    ("0x0052456d", "e80ea1f0ff", "call float"),
+    ("0x00524572", "8b45e8", "mov eax, dword ptr [ebp - 0x18]"),
+    ("0x00524575", "d95f5c", "fstp dword ptr [edi + 0x5c]"),
+    ("0x00524578", "e853fdfeff", "call get"),
+    ("0x0052457d", "d945d8", "fld dword ptr [ebp - 0x28]"),
+    ("0x00524580", "d80d94215800", "fmul dword ptr [0x582194]"),
+    ("0x00524586", "d955d8", "fst dword ptr [ebp - 0x28]"),
+    ("0x00524589", "d86758", "fsub dword ptr [edi + 0x58]"),
+    ("0x0052458c", "d9e1", "fabs"),
+    ("0x0052458e", "d9e8", "fld1"),
+    ("0x00524590", "ded9", "fcompp"),
+    ("0x00524592", "dfe0", "fnstsw ax"),
+    ("0x00524594", "9e", "sahf"),
+    ("0x00524595", "7313", "jae 0x5245aa"),
+    ("0x00524597", "8b45e8", "mov eax, dword ptr [ebp - 0x18]"),
+    ("0x0052459a", "40", "inc eax"),
+    ("0x0052459b", "50", "push eax"),
+    ("0x0052459c", "babc205800", "mov edx, 0x5820bc"),
+    ("0x005245a1", "52", "push edx"),
+    ("0x005245a2", "e85950fdff", "call warn"),
+    ("0x005245a7", "83c408", "add esp, 8"),
+    ("0x005245aa", "d94758", "fld dword ptr [edi + 0x58]"),
+    ("0x005245ad", "d80d98215800", "fmul dword ptr [0x582198]"),
+    ("0x005245b3", "83ec04", "sub esp, 4"),
+    ("0x005245b6", "ba01000000", "mov edx, 1"),
+    ("0x005245bb", "8b45e8", "mov eax, dword ptr [ebp - 0x18]"),
+    ("0x005245be", "d91c24", "fstp dword ptr [esp]"),
+    ("0x005245c1", "e87afbfeff", "call set"),
+    ("0x005245c6", "85c0", "test eax, eax"),
+    ("0x005245c8", "7514", "jne 0x5245de"),
+    ("0x005245ca", "8b1d5c315900", "mov ebx, dword ptr [0x59315c]"),
+    ("0x005245d0", "53", "push ebx"),
+    ("0x005245d1", "6804215800", "push 0x582104"),
+    ("0x005245d6", "e82550fdff", "call warn"),
+    ("0x005245db", "83c408", "add esp, 8"),
+    ("0x005245de", "8d5dd8", "lea ebx, [ebp - 0x28]"),
+    ("0x005245e1", "ba08000000", "mov edx, 8"),
+    ("0x005245e6", "8b45e8", "mov eax, dword ptr [ebp - 0x18]"),
+    ("0x005245e9", "e8e2fcfeff", "call get"),
+    ("0x005245ee", "d945d8", "fld dword ptr [ebp - 0x28]"),
+    ("0x005245f1", "d80d94215800", "fmul dword ptr [0x582194]"),
+    ("0x005245f7", "d955d8", "fst dword ptr [ebp - 0x28]"),
+    ("0x005245fa", "d8675c", "fsub dword ptr [edi + 0x5c]"),
+    ("0x005245fd", "d9e1", "fabs"),
+    ("0x005245ff", "d9e8", "fld1"),
+    ("0x00524601", "ded9", "fcompp"),
+    ("0x00524603", "dfe0", "fnstsw ax"),
+    ("0x00524605", "9e", "sahf"),
+    ("0x00524606", "7312", "jae 0x52461a"),
+    ("0x00524608", "8b45e8", "mov eax, dword ptr [ebp - 0x18]"),
+    ("0x0052460b", "40", "inc eax"),
+    ("0x0052460c", "50", "push eax"),
+    ("0x0052460d", "6828215800", "push 0x582128"),
+    ("0x00524612", "e8e94ffdff", "call warn"),
+    ("0x00524617", "83c408", "add esp, 8"),
+    ("0x0052461a", "d9475c", "fld dword ptr [edi + 0x5c]"),
+    ("0x0052461d", "d80d98215800", "fmul dword ptr [0x582198]"),
+    ("0x00524623", "83ec04", "sub esp, 4"),
+    ("0x00524626", "ba08000000", "mov edx, 8"),
+    ("0x0052462b", "8b45e8", "mov eax, dword ptr [ebp - 0x18]"),
+    ("0x0052462e", "d91c24", "fstp dword ptr [esp]"),
+    ("0x00524631", "e80afbfeff", "call set"),
+    ("0x00524636", "85c0", "test eax, eax"),
+    ("0x00524638", "0f8550fbffff", "jne next_tag"),
+    ("0x0052463e", "a178315900", "mov eax, dword ptr [0x593178]"),
+    ("0x00524643", "50", "push eax"),
+    ("0x00524644", "6804215800", "push 0x582104"),
+    ("0x00524649", "e8b24ffdff", "call warn"),
+    ("0x0052464e", "83c408", "add esp, 8"),
+    ("0x00524651", "e938fbffff", "jmp next_tag"),
+]
+SETUP_AEROFOIL_TAIL_STEPS = [
+    ("0x005249a7", "8b45ec", "mov eax, dword ptr [ebp - 0x14]"),
+    ("0x005249aa", "e801b9ffff", "call lookup"),
+    ("0x005249af", "89c6", "mov esi, eax"),
+    ("0x005249b1", "89c1", "mov ecx, eax"),
+    ("0x005249b3", "85c0", "test eax, eax"),
+    ("0x005249b5", "0f84f6000000", "je no_body"),
+    ("0x005249bb", "8d5de8", "lea ebx, [ebp - 0x18]"),
+    ("0x005249be", "ba01000000", "mov edx, 1"),
+    ("0x005249c3", "e808f9feff", "call get"),
+    ("0x005249c8", "d945e8", "fld dword ptr [ebp - 0x18]"),
+    ("0x005249cb", "d80dc8215800", "fmul dword ptr [0x5821c8]"),
+    ("0x005249d1", "8b45ec", "mov eax, dword ptr [ebp - 0x14]"),
+    ("0x005249d4", "d955e8", "fst dword ptr [ebp - 0x18]"),
+    ("0x005249d7", "d86058", "fsub dword ptr [eax + 0x58]"),
+    ("0x005249da", "d9e1", "fabs"),
+    ("0x005249dc", "d9e8", "fld1"),
+    ("0x005249de", "ded9", "fcompp"),
+    ("0x005249e0", "dfe0", "fnstsw ax"),
+    ("0x005249e2", "9e", "sahf"),
+    ("0x005249e3", "7311", "jae 0x5249f6"),
+    ("0x005249e5", "8d4601", "lea eax, [esi + 1]"),
+    ("0x005249e8", "50", "push eax"),
+    ("0x005249e9", "68bc205800", "push 0x5820bc"),
+    ("0x005249ee", "e80d4cfdff", "call warn"),
+    ("0x005249f3", "83c408", "add esp, 8"),
+    ("0x005249f6", "8b45ec", "mov eax, dword ptr [ebp - 0x14]"),
+    ("0x005249f9", "d94058", "fld dword ptr [eax + 0x58]"),
+    ("0x005249fc", "d80dcc215800", "fmul dword ptr [0x5821cc]"),
+    ("0x00524a02", "83ec04", "sub esp, 4"),
+    ("0x00524a05", "ba01000000", "mov edx, 1"),
+    ("0x00524a0a", "89c8", "mov eax, ecx"),
+    ("0x00524a0c", "d91c24", "fstp dword ptr [esp]"),
+    ("0x00524a0f", "e82cf7feff", "call set"),
+    ("0x00524a14", "85c0", "test eax, eax"),
+    ("0x00524a16", "7514", "jne 0x524a2c"),
+    ("0x00524a18", "8b1d5c315900", "mov ebx, dword ptr [0x59315c]"),
+    ("0x00524a1e", "53", "push ebx"),
+    ("0x00524a1f", "6804215800", "push 0x582104"),
+    ("0x00524a24", "e8d74bfdff", "call warn"),
+    ("0x00524a29", "83c408", "add esp, 8"),
+    ("0x00524a2c", "8d5de8", "lea ebx, [ebp - 0x18]"),
+    ("0x00524a2f", "ba08000000", "mov edx, 8"),
+    ("0x00524a34", "89c8", "mov eax, ecx"),
+    ("0x00524a36", "e895f8feff", "call get"),
+    ("0x00524a3b", "d945e8", "fld dword ptr [ebp - 0x18]"),
+    ("0x00524a3e", "d80dc8215800", "fmul dword ptr [0x5821c8]"),
+    ("0x00524a44", "8b45ec", "mov eax, dword ptr [ebp - 0x14]"),
+    ("0x00524a47", "d955e8", "fst dword ptr [ebp - 0x18]"),
+    ("0x00524a4a", "d8605c", "fsub dword ptr [eax + 0x5c]"),
+    ("0x00524a4d", "d9e1", "fabs"),
+    ("0x00524a4f", "d9e8", "fld1"),
+    ("0x00524a51", "ded9", "fcompp"),
+    ("0x00524a53", "dfe0", "fnstsw ax"),
+    ("0x00524a55", "9e", "sahf"),
+    ("0x00524a56", "7311", "jae 0x524a69"),
+    ("0x00524a58", "8d4101", "lea eax, [ecx + 1]"),
+    ("0x00524a5b", "50", "push eax"),
+    ("0x00524a5c", "6828215800", "push 0x582128"),
+    ("0x00524a61", "e89a4bfdff", "call warn"),
+    ("0x00524a66", "83c408", "add esp, 8"),
+    ("0x00524a69", "8b45ec", "mov eax, dword ptr [ebp - 0x14]"),
+    ("0x00524a6c", "d9405c", "fld dword ptr [eax + 0x5c]"),
+    ("0x00524a6f", "d80dcc215800", "fmul dword ptr [0x5821cc]"),
+    ("0x00524a75", "83ec04", "sub esp, 4"),
+    ("0x00524a78", "ba08000000", "mov edx, 8"),
+    ("0x00524a7d", "89c8", "mov eax, ecx"),
+    ("0x00524a7f", "d91c24", "fstp dword ptr [esp]"),
+    ("0x00524a82", "e8b9f6feff", "call set"),
+    ("0x00524a87", "85c0", "test eax, eax"),
+    ("0x00524a89", "7409", "je 0x524a94"),
+    ("0x00524a8b", "8d65f0", "exit"),
+    ("0x00524a94", "8b3578315900", "mov esi, dword ptr [0x593178]"),
+    ("0x00524a9a", "56", "push esi"),
+    ("0x00524a9b", "6804215800", "push 0x582104"),
+    ("0x00524aa0", "e85b4bfdff", "call warn"),
+    ("0x00524aa5", "83c408", "add esp, 8"),
+    ("0x00524aa8", "8d65f0", "exit"),
+]
+_AEROFOIL_GET_STEPS = [
+    ("0x005142d0", "8b4024", "mov eax, dword ptr [eax + 0x24]"),
+    ("0x005142d3", "85c0", "test eax, eax"),
+    ("0x005142d5", "740b", "je 0x5142e2"),
+    ("0x005142d7", "3b10", "cmp edx, dword ptr [eax]"),
+    ("0x005142d9", "740a", "je 0x5142e5"),
+    ("0x005142db", "8b4078", "mov eax, dword ptr [eax + 0x78]"),
+    ("0x005142de", "85c0", "test eax, eax"),
+    ("0x005142e0", "75f5", "jne 0x5142d7"),
+    ("0x005142e2", "31c0", "xor eax, eax"),
+    ("0x005142e4", "c3", "ret"),
+    ("0x005142e5", "83c008", "add eax, 8"),
+    ("0x005142e8", "e8836cf1ff", "call 0x42af70"),
+    ("0x005142ed", "d90588fe5700", "fld dword ptr [0x57fe88]"),
+    ("0x005142f3", "d9c9", "fxch st(1)"),
+    ("0x005142f5", "d91b", "fstp dword ptr [ebx]"),
+    ("0x005142f7", "d823", "fsub dword ptr [ebx]"),
+    ("0x005142f9", "b801000000", "mov eax, 1"),
+    ("0x005142fe", "d9e0", "fchs"),
+    ("0x00514300", "d91b", "fstp dword ptr [ebx]"),
+    ("0x00514302", "c3", "ret"),
+]
+_AEROFOIL_ASINY_STEPS = [
+    ("0x0042af70", "52", "push edx"),
+    ("0x0042af71", "55", "push ebp"),
+    ("0x0042af72", "89e5", "mov ebp, esp"),
+    ("0x0042af74", "83ec0c", "sub esp, 0xc"),
+    ("0x0042af77", "83e4f8", "and esp, 0xfffffff8"),
+    ("0x0042af7a", "8b4004", "mov eax, dword ptr [eax + 4]"),
+    ("0x0042af7d", "89442404", "mov dword ptr [esp + 4], eax"),
+    ("0x0042af81", "d9442404", "fld dword ptr [esp + 4]"),
+    ("0x0042af85", "dc1d14b75400", "fcomp qword ptr [0x54b714]"),
+    ("0x0042af8b", "dfe0", "fnstsw ax"),
+    ("0x0042af8d", "9e", "sahf"),
+    ("0x0042af8e", "7228", "jb 0x42afb8"),
+    ("0x0042af90", "8b542404", "mov edx, dword ptr [esp + 4]"),
+    ("0x0042af94", "81fa0000803f", "cmp edx, 0x3f800000"),
+    ("0x0042af9a", "7e25", "jle 0x42afc1"),
+    ("0x0042af9c", "c74424080000803f", "mov dword ptr [esp + 8], 0x3f800000"),
+    ("0x0042afa4", "8b442408", "mov eax, dword ptr [esp + 8]"),
+    ("0x0042afa8", "890424", "mov dword ptr [esp], eax"),
+    ("0x0042afab", "d90424", "fld dword ptr [esp]"),
+    ("0x0042afae", "e88db01000", "call 0x536040"),
+    ("0x0042afb3", "89ec", "mov esp, ebp"),
+    ("0x0042afb5", "5d", "pop ebp"),
+    ("0x0042afb6", "5a", "pop edx"),
+    ("0x0042afb7", "c3", "ret"),
+    ("0x0042afb8", "c70424000080bf", "mov dword ptr [esp], 0xbf800000"),
+    ("0x0042afbf", "ebea", "jmp 0x42afab"),
+    ("0x0042afc1", "89542408", "mov dword ptr [esp + 8], edx"),
+    ("0x0042afc5", "8b442408", "mov eax, dword ptr [esp + 8]"),
+    ("0x0042afc9", "890424", "mov dword ptr [esp], eax"),
+    ("0x0042afcc", "d90424", "fld dword ptr [esp]"),
+    ("0x0042afcf", "e86cb01000", "call 0x536040"),
+    ("0x0042afd4", "89ec", "mov esp, ebp"),
+    ("0x0042afd6", "5d", "pop ebp"),
+    ("0x0042afd7", "5a", "pop edx"),
+    ("0x0042afd8", "c3", "ret"),
+]
+_AEROFOIL_ASIN_STEPS = [
+    ("0x00536040", "d9c0", "fld st(0)"),
+    ("0x00536042", "d8c8", "fmul st(0)"),
+    ("0x00536044", "d9e8", "fld1"),
+    ("0x00536046", "dee1", "fsubrp st(1)"),
+    ("0x00536048", "b002", "mov al, 2"),
+    ("0x0053604a", "e86b530000", "call 0x53b3ba"),
+    ("0x0053604f", "3c00", "cmp al, 0"),
+    ("0x00536051", "7507", "jne 0x53605a"),
+    ("0x00536053", "d9c9", "fxch st(1)"),
+    ("0x00536055", "e859ffffff", "call 0x535fb3"),
+    ("0x0053605a", "c3", "ret"),
+]
+_AEROFOIL_SQRT_STEPS = [
+    ("0x0053b3ba", "55", "push ebp"),
+    ("0x0053b3bb", "89e5", "mov ebp, esp"),
+    ("0x0053b3bd", "d9e4", "ftst"),
+    ("0x0053b3bf", "83ec10", "sub esp, 0x10"),
+    ("0x0053b3c2", "9b", "wait"),
+    ("0x0053b3c3", "dd7df8", "fnstsw word ptr [ebp - 8]"),
+    ("0x0053b3c6", "9b", "wait"),
+    ("0x0053b3c7", "668745f8", "xchg word ptr [ebp - 8], ax"),
+    ("0x0053b3cb", "9e", "sahf"),
+    ("0x0053b3cc", "7319", "jae 0x53b3e7"),
+    ("0x0053b3ce", "dd5df0", "fstp qword ptr [ebp - 0x10]"),
+    ("0x0053b3d1", "8b45f8", "mov eax, dword ptr [ebp - 8]"),
+    ("0x0053b3d4", "3c03", "cmp al, 3"),
+    ("0x0053b3d6", "7403", "je 0x53b3db"),
+    ("0x0053b3d8", "dd5df0", "fstp qword ptr [ebp - 0x10]"),
+    ("0x0053b3db", "8955fc", "mov dword ptr [ebp - 4], edx"),
+    ("0x0053b3de", "e8f0330000", "call 0x53e7d3"),
+    ("0x0053b3e3", "b001", "mov al, 1"),
+    ("0x0053b3e5", "eb04", "jmp 0x53b3eb"),
+    ("0x0053b3e7", "d9fa", "fsqrt"),
+    ("0x0053b3e9", "b000", "mov al, 0"),
+    ("0x0053b3eb", "89ec", "mov esp, ebp"),
+    ("0x0053b3ed", "5d", "pop ebp"),
+    ("0x0053b3ee", "c3", "ret"),
+]
+_AEROFOIL_ATAN_STEPS = [
+    ("0x00535fb3", "d9c9", "fxch st(1)"),
+    ("0x00535fb5", "f6051880590001", "test byte ptr [0x598018], 1"),
+    ("0x00535fbc", "7504", "jne 0x535fc2"),
+    ("0x00535fbe", "d9f3", "fpatan"),
+    ("0x00535fc0", "eb05", "jmp 0x535fc7"),
+    ("0x00535fc2", "e88d530000", "call 0x53b354"),
+    ("0x00535fc7", "c3", "ret"),
+]
+_AEROFOIL_DIR_STEPS = [
+    ("0x0042afe0", "55", "push ebp"),
+    ("0x0042afe1", "89e5", "mov ebp, esp"),
+    ("0x0042afe3", "52", "push edx"),
+    ("0x0042afe4", "83ec10", "sub esp, 0x10"),
+    ("0x0042afe7", "89c2", "mov edx, eax"),
+    ("0x0042afe9", "8d45f0", "lea eax, [ebp - 0x10]"),
+    ("0x0042afec", "50", "push eax"),
+    ("0x0042afed", "8d45ec", "lea eax, [ebp - 0x14]"),
+    ("0x0042aff0", "50", "push eax"),
+    ("0x0042aff1", "ff7508", "push dword ptr [ebp + 8]"),
+    ("0x0042aff4", "e8971f0000", "call 0x42cf90"),
+    ("0x0042aff9", "8d45f8", "lea eax, [ebp - 8]"),
+    ("0x0042affc", "50", "push eax"),
+    ("0x0042affd", "8d45f4", "lea eax, [ebp - 0xc]"),
+    ("0x0042b000", "50", "push eax"),
+    ("0x0042b001", "ff750c", "push dword ptr [ebp + 0xc]"),
+    ("0x0042b004", "e8871f0000", "call 0x42cf90"),
+    ("0x0042b009", "d945f8", "fld dword ptr [ebp - 8]"),
+    ("0x0042b00c", "d84dec", "fmul dword ptr [ebp - 0x14]"),
+    ("0x0042b00f", "d91a", "fstp dword ptr [edx]"),
+    ("0x0042b011", "8b45f4", "mov eax, dword ptr [ebp - 0xc]"),
+    ("0x0042b014", "894204", "mov dword ptr [edx + 4], eax"),
+    ("0x0042b017", "d945f8", "fld dword ptr [ebp - 8]"),
+    ("0x0042b01a", "d84df0", "fmul dword ptr [ebp - 0x10]"),
+    ("0x0042b01d", "d95a08", "fstp dword ptr [edx + 8]"),
+    ("0x0042b020", "c7420c00000000", "mov dword ptr [edx + 0xc], 0"),
+    ("0x0042b027", "8d65fc", "lea esp, [ebp - 4]"),
+    ("0x0042b02a", "5a", "pop edx"),
+    ("0x0042b02b", "5d", "pop ebp"),
+    ("0x0042b02c", "c20800", "ret 8"),
+]
+_AEROFOIL_SINCOS_STEPS = [
+    ("0x0042cf90", "55", "push ebp"),
+    ("0x0042cf91", "89e5", "mov ebp, esp"),
+    ("0x0042cf93", "83ec08", "sub esp, 8"),
+    ("0x0042cf96", "d94508", "fld dword ptr [ebp + 8]"),
+    ("0x0042cf99", "d9c0", "fld st(0)"),
+    ("0x0042cf9b", "d9fe", "fsin"),
+    ("0x0042cf9d", "d9c9", "fxch st(1)"),
+    ("0x0042cf9f", "d9ff", "fcos"),
+    ("0x0042cfa1", "8b450c", "mov eax, dword ptr [ebp + 0xc]"),
+    ("0x0042cfa4", "d9c9", "fxch st(1)"),
+    ("0x0042cfa6", "d918", "fstp dword ptr [eax]"),
+    ("0x0042cfa8", "8b4510", "mov eax, dword ptr [ebp + 0x10]"),
+    ("0x0042cfab", "d918", "fstp dword ptr [eax]"),
+    ("0x0042cfad", "89ec", "mov esp, ebp"),
+    ("0x0042cfaf", "5d", "pop ebp"),
+    ("0x0042cfb0", "c20c00", "ret 0xc"),
+]
+_AEROFOIL_NORM_STEPS = [
+    ("0x0042b6d0", "51", "push ecx"),
+    ("0x0042b6d1", "55", "push ebp"),
+    ("0x0042b6d2", "89e5", "mov ebp, esp"),
+    ("0x0042b6d4", "83ec14", "sub esp, 0x14"),
+    ("0x0042b6d7", "89c1", "mov ecx, eax"),
+    ("0x0042b6d9", "d902", "fld dword ptr [edx]"),
+    ("0x0042b6db", "d8c8", "fmul st(0)"),
+    ("0x0042b6dd", "d94204", "fld dword ptr [edx + 4]"),
+    ("0x0042b6e0", "d8c8", "fmul st(0)"),
+    ("0x0042b6e2", "d94208", "fld dword ptr [edx + 8]"),
+    ("0x0042b6e5", "d9ca", "fxch st(2)"),
+    ("0x0042b6e7", "dec1", "faddp st(1)"),
+    ("0x0042b6e9", "d9c9", "fxch st(1)"),
+    ("0x0042b6eb", "d84a08", "fmul dword ptr [edx + 8]"),
+    ("0x0042b6ee", "dec1", "faddp st(1)"),
+    ("0x0042b6f0", "d9fa", "fsqrt"),
+    ("0x0042b6f2", "d9ee", "fldz"),
+    ("0x0042b6f4", "d9c9", "fxch st(1)"),
+    ("0x0042b6f6", "d95df4", "fstp dword ptr [ebp - 0xc]"),
+    ("0x0042b6f9", "d85df4", "fcomp dword ptr [ebp - 0xc]"),
+    ("0x0042b6fc", "dfe0", "fnstsw ax"),
+    ("0x0042b6fe", "9e", "sahf"),
+    ("0x0042b6ff", "7322", "jae 0x42b723"),
+    ("0x0042b701", "d9e8", "fld1"),
+    ("0x0042b703", "d902", "fld dword ptr [edx]"),
+    ("0x0042b705", "d9c9", "fxch st(1)"),
+    ("0x0042b707", "d875f4", "fdiv dword ptr [ebp - 0xc]"),
+    ("0x0042b70a", "d9c9", "fxch st(1)"),
+    ("0x0042b70c", "d8c9", "fmul st(1)"),
+    ("0x0042b70e", "d919", "fstp dword ptr [ecx]"),
+    ("0x0042b710", "d94204", "fld dword ptr [edx + 4]"),
+    ("0x0042b713", "d8c9", "fmul st(1)"),
+    ("0x0042b715", "d95904", "fstp dword ptr [ecx + 4]"),
+    ("0x0042b718", "d84a08", "fmul dword ptr [edx + 8]"),
+    ("0x0042b71b", "d95908", "fstp dword ptr [ecx + 8]"),
+    ("0x0042b71e", "89ec", "mov esp, ebp"),
+    ("0x0042b720", "5d", "pop ebp"),
+    ("0x0042b721", "59", "pop ecx"),
+    ("0x0042b722", "c3", "ret"),
+    ("0x0042b723", "c7410400000000", "mov dword ptr [ecx + 4], 0"),
+    ("0x0042b72a", "c7410800000000", "mov dword ptr [ecx + 8], 0"),
+    ("0x0042b731", "c70100000000", "mov dword ptr [ecx], 0"),
+    ("0x0042b737", "89ec", "mov esp, ebp"),
+    ("0x0042b739", "5d", "pop ebp"),
+    ("0x0042b73a", "59", "pop ecx"),
+    ("0x0042b73b", "c3", "ret"),
+]
+_AEROFOIL_LERP_STEPS = [
+    ("0x0042b990", "55", "push ebp"),
+    ("0x0042b991", "89e5", "mov ebp, esp"),
+    ("0x0042b993", "d903", "fld dword ptr [ebx]"),
+    ("0x0042b995", "d822", "fsub dword ptr [edx]"),
+    ("0x0042b997", "d94508", "fld dword ptr [ebp + 8]"),
+    ("0x0042b99a", "d9c9", "fxch st(1)"),
+    ("0x0042b99c", "d8c9", "fmul st(1)"),
+    ("0x0042b99e", "d802", "fadd dword ptr [edx]"),
+    ("0x0042b9a0", "d918", "fstp dword ptr [eax]"),
+    ("0x0042b9a2", "d94304", "fld dword ptr [ebx + 4]"),
+    ("0x0042b9a5", "d86204", "fsub dword ptr [edx + 4]"),
+    ("0x0042b9a8", "d8c9", "fmul st(1)"),
+    ("0x0042b9aa", "d84204", "fadd dword ptr [edx + 4]"),
+    ("0x0042b9ad", "d95804", "fstp dword ptr [eax + 4]"),
+    ("0x0042b9b0", "d94308", "fld dword ptr [ebx + 8]"),
+    ("0x0042b9b3", "d86208", "fsub dword ptr [edx + 8]"),
+    ("0x0042b9b6", "d8c9", "fmul st(1)"),
+    ("0x0042b9b8", "d84208", "fadd dword ptr [edx + 8]"),
+    ("0x0042b9bb", "d95808", "fstp dword ptr [eax + 8]"),
+    ("0x0042b9be", "d9430c", "fld dword ptr [ebx + 0xc]"),
+    ("0x0042b9c1", "d8620c", "fsub dword ptr [edx + 0xc]"),
+    ("0x0042b9c4", "dec9", "fmulp st(1)"),
+    ("0x0042b9c6", "d8420c", "fadd dword ptr [edx + 0xc]"),
+    ("0x0042b9c9", "d9580c", "fstp dword ptr [eax + 0xc]"),
+    ("0x0042b9cc", "5d", "pop ebp"),
+    ("0x0042b9cd", "c20400", "ret 4"),
+]
+_AEROFOIL_DIST_STEPS = [
+    ("0x0042ba30", "55", "push ebp"),
+    ("0x0042ba31", "89e5", "mov ebp, esp"),
+    ("0x0042ba33", "83ec0c", "sub esp, 0xc"),
+    ("0x0042ba36", "d900", "fld dword ptr [eax]"),
+    ("0x0042ba38", "d822", "fsub dword ptr [edx]"),
+    ("0x0042ba3a", "dcc8", "fmul st(0), st(0)"),
+    ("0x0042ba3c", "d94004", "fld dword ptr [eax + 4]"),
+    ("0x0042ba3f", "d86204", "fsub dword ptr [edx + 4]"),
+    ("0x0042ba42", "dcc8", "fmul st(0), st(0)"),
+    ("0x0042ba44", "d94008", "fld dword ptr [eax + 8]"),
+    ("0x0042ba47", "d9c9", "fxch st(1)"),
+    ("0x0042ba49", "dec2", "faddp st(2)"),
+    ("0x0042ba4b", "d86208", "fsub dword ptr [edx + 8]"),
+    ("0x0042ba4e", "dcc8", "fmul st(0), st(0)"),
+    ("0x0042ba50", "dec1", "faddp st(1)"),
+    ("0x0042ba52", "d9fa", "fsqrt"),
+    ("0x0042ba54", "89ec", "mov esp, ebp"),
+    ("0x0042ba56", "5d", "pop ebp"),
+    ("0x0042ba57", "c3", "ret"),
+]
+_AEROFOIL_SET_STEPS = [
+    ("0x00514140", "55", "push ebp"),
+    ("0x00514141", "89e5", "mov ebp, esp"),
+    ("0x00514143", "53", "push ebx"),
+    ("0x00514144", "51", "push ecx"),
+    ("0x00514145", "56", "push esi"),
+    ("0x00514146", "57", "push edi"),
+    ("0x00514147", "83ec4c", "sub esp, 0x4c"),
+    ("0x0051414a", "8b4824", "mov ecx, dword ptr [eax + 0x24]"),
+    ("0x0051414d", "85c9", "test ecx, ecx"),
+    ("0x0051414f", "740b", "je 0x51415c"),
+    ("0x00514151", "3b11", "cmp edx, dword ptr [ecx]"),
+    ("0x00514153", "7416", "je 0x51416b"),
+    ("0x00514155", "8b4978", "mov ecx, dword ptr [ecx + 0x78]"),
+    ("0x00514158", "85c9", "test ecx, ecx"),
+    ("0x0051415a", "75f5", "jne 0x514151"),
+    ("0x0051415c", "31d2", "xor edx, edx"),
+    ("0x0051415e", "89d0", "mov eax, edx"),
+    ("0x00514160", "8d65f0", "lea esp, [ebp - 0x10]"),
+    ("0x00514163", "5f", "pop edi"),
+    ("0x00514164", "5e", "pop esi"),
+    ("0x00514165", "59", "pop ecx"),
+    ("0x00514166", "5b", "pop ebx"),
+    ("0x00514167", "5d", "pop ebp"),
+    ("0x00514168", "c20400", "ret 4"),
+    ("0x0051416b", "8d7128", "lea esi, [ecx + 0x28]"),
+    ("0x0051416e", "8d45b4", "lea eax, [ebp - 0x4c]"),
+    ("0x00514171", "8d7918", "lea edi, [ecx + 0x18]"),
+    ("0x00514174", "89f3", "mov ebx, esi"),
+    ("0x00514176", "89fa", "mov edx, edi"),
+    ("0x00514178", "680000003f", "push 0x3f000000"),
+    ("0x0051417d", "e80e78f1ff", "call 0x42b990"),
+    ("0x00514182", "8d5958", "lea ebx, [ecx + 0x58]"),
+    ("0x00514185", "8d45c4", "lea eax, [ebp - 0x3c]"),
+    ("0x00514188", "8d5168", "lea edx, [ecx + 0x68]"),
+    ("0x0051418b", "680000003f", "push 0x3f000000"),
+    ("0x00514190", "e8fb77f1ff", "call 0x42b990"),
+    ("0x00514195", "89f2", "mov edx, esi"),
+    ("0x00514197", "89f8", "mov eax, edi"),
+    ("0x00514199", "e89278f1ff", "call 0x42ba30"),
+    ("0x0051419e", "8d55c4", "lea edx, [ebp - 0x3c]"),
+    ("0x005141a1", "8d45b4", "lea eax, [ebp - 0x4c]"),
+    ("0x005141a4", "d95ddc", "fstp dword ptr [ebp - 0x24]"),
+    ("0x005141a7", "e88478f1ff", "call 0x42ba30"),
+    ("0x005141ac", "d94508", "fld dword ptr [ebp + 8]"),
+    ("0x005141af", "d8057cfe5700", "fadd dword ptr [0x57fe7c]"),
+    ("0x005141b5", "83ec04", "sub esp, 4"),
+    ("0x005141b8", "d91c24", "fstp dword ptr [esp]"),
+    ("0x005141bb", "8d4108", "lea eax, [ecx + 8]"),
+    ("0x005141be", "6a00", "push 0"),
+    ("0x005141c0", "d95dd4", "fstp dword ptr [ebp - 0x2c]"),
+    ("0x005141c3", "e8186ef1ff", "call 0x42afe0"),
+    ("0x005141c8", "ff7508", "push dword ptr [ebp + 8]"),
+    ("0x005141cb", "8d45a4", "lea eax, [ebp - 0x5c]"),
+    ("0x005141ce", "6a00", "push 0"),
+    ("0x005141d0", "e80b6ef1ff", "call 0x42afe0"),
+    ("0x005141d5", "d945a4", "fld dword ptr [ebp - 0x5c]"),
+    ("0x005141d8", "d84dd4", "fmul dword ptr [ebp - 0x2c]"),
+    ("0x005141db", "d945a8", "fld dword ptr [ebp - 0x58]"),
+    ("0x005141de", "d84dd4", "fmul dword ptr [ebp - 0x2c]"),
+    ("0x005141e1", "d945ac", "fld dword ptr [ebp - 0x54]"),
+    ("0x005141e4", "d84dd4", "fmul dword ptr [ebp - 0x2c]"),
+    ("0x005141e7", "d945b0", "fld dword ptr [ebp - 0x50]"),
+    ("0x005141ea", "d84dd4", "fmul dword ptr [ebp - 0x2c]"),
+    ("0x005141ed", "8d55a4", "lea edx, [ebp - 0x5c]"),
+    ("0x005141f0", "d94118", "fld dword ptr [ecx + 0x18]"),
+    ("0x005141f3", "d86128", "fsub dword ptr [ecx + 0x28]"),
+    ("0x005141f6", "8d45a4", "lea eax, [ebp - 0x5c]"),
+    ("0x005141f9", "d95da4", "fstp dword ptr [ebp - 0x5c]"),
+    ("0x005141fc", "d9411c", "fld dword ptr [ecx + 0x1c]"),
+    ("0x005141ff", "d9cc", "fxch st(4)"),
+    ("0x00514201", "d845c4", "fadd dword ptr [ebp - 0x3c]"),
+    ("0x00514204", "d9cb", "fxch st(3)"),
+    ("0x00514206", "d845c8", "fadd dword ptr [ebp - 0x38]"),
+    ("0x00514209", "d9ca", "fxch st(2)"),
+    ("0x0051420b", "d845cc", "fadd dword ptr [ebp - 0x34]"),
+    ("0x0051420e", "d9c9", "fxch st(1)"),
+    ("0x00514210", "d845d0", "fadd dword ptr [ebp - 0x30]"),
+    ("0x00514213", "d9cb", "fxch st(3)"),
+    ("0x00514215", "d95de0", "fstp dword ptr [ebp - 0x20]"),
+    ("0x00514218", "d9cb", "fxch st(3)"),
+    ("0x0051421a", "d8612c", "fsub dword ptr [ecx + 0x2c]"),
+    ("0x0051421d", "d9c9", "fxch st(1)"),
+    ("0x0051421f", "d95de8", "fstp dword ptr [ebp - 0x18]"),
+    ("0x00514222", "d95da8", "fstp dword ptr [ebp - 0x58]"),
+    ("0x00514225", "d94120", "fld dword ptr [ecx + 0x20]"),
+    ("0x00514228", "d86130", "fsub dword ptr [ecx + 0x30]"),
+    ("0x0051422b", "d9ca", "fxch st(2)"),
+    ("0x0051422d", "d95dec", "fstp dword ptr [ebp - 0x14]"),
+    ("0x00514230", "d9c9", "fxch st(1)"),
+    ("0x00514232", "d95dac", "fstp dword ptr [ebp - 0x54]"),
+    ("0x00514235", "d94124", "fld dword ptr [ecx + 0x24]"),
+    ("0x00514238", "d86134", "fsub dword ptr [ecx + 0x34]"),
+    ("0x0051423b", "d9c9", "fxch st(1)"),
+    ("0x0051423d", "d95de4", "fstp dword ptr [ebp - 0x1c]"),
+    ("0x00514240", "d95db0", "fstp dword ptr [ebp - 0x50]"),
+    ("0x00514243", "e88874f1ff", "call 0x42b6d0"),
+    ("0x00514248", "d945dc", "fld dword ptr [ebp - 0x24]"),
+    ("0x0051424b", "d80d80fe5700", "fmul dword ptr [0x57fe80]"),
+    ("0x00514251", "d945a4", "fld dword ptr [ebp - 0x5c]"),
+    ("0x00514254", "d8c9", "fmul st(1)"),
+    ("0x00514256", "d845e0", "fadd dword ptr [ebp - 0x20]"),
+    ("0x00514259", "d95938", "fstp dword ptr [ecx + 0x38]"),
+    ("0x0051425c", "d945a8", "fld dword ptr [ebp - 0x58]"),
+    ("0x0051425f", "d8c9", "fmul st(1)"),
+    ("0x00514261", "d845e8", "fadd dword ptr [ebp - 0x18]"),
+    ("0x00514264", "d9593c", "fstp dword ptr [ecx + 0x3c]"),
+    ("0x00514267", "d945ac", "fld dword ptr [ebp - 0x54]"),
+    ("0x0051426a", "d8c9", "fmul st(1)"),
+    ("0x0051426c", "d845ec", "fadd dword ptr [ebp - 0x14]"),
+    ("0x0051426f", "d95940", "fstp dword ptr [ecx + 0x40]"),
+    ("0x00514272", "d84db0", "fmul dword ptr [ebp - 0x50]"),
+    ("0x00514275", "d945dc", "fld dword ptr [ebp - 0x24]"),
+    ("0x00514278", "d9c9", "fxch st(1)"),
+    ("0x0051427a", "d845e4", "fadd dword ptr [ebp - 0x1c]"),
+    ("0x0051427d", "d9c9", "fxch st(1)"),
+    ("0x0051427f", "d80d84fe5700", "fmul dword ptr [0x57fe84]"),
+    ("0x00514285", "d9c9", "fxch st(1)"),
+    ("0x00514287", "d95944", "fstp dword ptr [ecx + 0x44]"),
+    ("0x0051428a", "d945a4", "fld dword ptr [ebp - 0x5c]"),
+    ("0x0051428d", "d8c9", "fmul st(1)"),
+    ("0x0051428f", "d845e0", "fadd dword ptr [ebp - 0x20]"),
+    ("0x00514292", "d95948", "fstp dword ptr [ecx + 0x48]"),
+    ("0x00514295", "d945a8", "fld dword ptr [ebp - 0x58]"),
+    ("0x00514298", "d8c9", "fmul st(1)"),
+    ("0x0051429a", "d845e8", "fadd dword ptr [ebp - 0x18]"),
+    ("0x0051429d", "d9594c", "fstp dword ptr [ecx + 0x4c]"),
+    ("0x005142a0", "d945ac", "fld dword ptr [ebp - 0x54]"),
+    ("0x005142a3", "d8c9", "fmul st(1)"),
+    ("0x005142a5", "d845ec", "fadd dword ptr [ebp - 0x14]"),
+    ("0x005142a8", "d95950", "fstp dword ptr [ecx + 0x50]"),
+    ("0x005142ab", "d84db0", "fmul dword ptr [ebp - 0x50]"),
+    ("0x005142ae", "d845e4", "fadd dword ptr [ebp - 0x1c]"),
+    ("0x005142b1", "ba01000000", "mov edx, 1"),
+    ("0x005142b6", "d95954", "fstp dword ptr [ecx + 0x54]"),
+    ("0x005142b9", "89d0", "mov eax, edx"),
+    ("0x005142bb", "8d65f0", "lea esp, [ebp - 0x10]"),
+    ("0x005142be", "5f", "pop edi"),
+    ("0x005142bf", "5e", "pop esi"),
+    ("0x005142c0", "59", "pop ecx"),
+    ("0x005142c1", "5b", "pop ebx"),
+    ("0x005142c2", "5d", "pop ebp"),
+    ("0x005142c3", "c20400", "ret 4"),
+]
+
 # The setup tags whose handlers store more than one fstp per value read, with what each write holds. Like a
 # SETUP_DISPATCH_ONLY entry, each has its compare (and selecting jg), its handler's first instruction, its reader calls
 # and every record write with its Fr3SetupRecord field; `steps` is the handler's whole instruction chain, from its first
@@ -1588,6 +2159,20 @@ SETUP_MAPPED_HANDLERS = {
                                               "source": "zero"},
                                "0x00524432": {"offset": "0x128", "width": "dword", "field": "mass_value_1",
                                               "source": "first"}}},
+    "AEROFOIL_ANGLES": {"id": 0x4, "compare": "0x00524550", "handler": "0x00524559", "reads": {"float": 2},
+                        "names": ["first", "second"], "body_slot": -0x18, "out_slot": -0x28,
+                        "kinds": [{"kind": 1, "value": "first", "warning": "0x005820bc", "entry": "0x0059315c"},
+                                  {"kind": 8, "value": "second", "warning": "0x00582128", "entry": "0x00593178"}],
+                        "constants": {"degrees": "0x00582194", "radians": "0x00582198"},
+                        "preserved": {"float": {"ebx": {"save": "0x0042e683",
+                                                        "restore": ["0x0042e6ad", "0x0042e6e0", "0x0042e6f5"]},
+                                                "edx": {"save": "0x0042e685",
+                                                        "restore": ["0x0042e6ab", "0x0042e6de", "0x0042e6f3"]}}},
+                        "steps": SETUP_AEROFOIL_HANDLER_STEPS,
+                        "record_writes": {"0x0052456a": {"offset": "0x58", "width": "dword",
+                                                         "field": "aerofoil_angles_58", "source": "first"},
+                                          "0x00524575": {"offset": "0x5c", "width": "dword",
+                                                         "field": "aerofoil_angles_5c", "source": "second"}}},
 }
 
 # The setup loader's database, its tag loop, its record-creating branch (`:CAR_TYPE`, 0x4d), which also looks the
@@ -1603,7 +2188,10 @@ SETUP_RECORD = {
     "type": {"id": 0x4d, "compare": "0x0052447e"},
     "allocate": "0x00524493", "node_in_edi": "0x005244a0", "link": "0x005244a2", "payload_in_edi": "0x005244ac",
     "name": {"size": "0x005244a7", "destination": "0x005244b1", "call": "0x005244b3"},
-    "body": {"name": "0x005244b8", "call": "0x005244bd", "target": "0x005202b0", "slot": "0x005244c3"},
+    "body": {"name": "0x005244b8", "call": "0x005244bd", "target": "0x005202b0", "slot": "0x005244c3",
+             "test": "0x005244c9", "found": "0x005244cb", "name_push": "0x005244e2",
+             "message": {"site": "0x005244e3", "push": "0x005244e8", "va": "0x0058208c"},
+             "report": {"call": "0x005244e9", "target": "0x0040a640"}, "next": "0x005244f1"},
     "end": {"id": -0xb, "compare": "0x005241b5", "range": "0x005241b8", "jump": "0x0052454a", "ret": "0x00524677"},
     "edi_writes": {"zero": "0x0052417a", "node": "0x005244a0", "payload": "0x005244ac", "restore": "0x00524671"},
 }
@@ -1615,6 +2203,57 @@ SETUP_DISPATCH = {
     "message": {"site": "0x005241d0", "va": "0x00582170", "text": "DB_SETUP: unknown data file tag %d"},
     "default_next_tag": "0x005241dd",
 }
+
+SETUP_AEROFOIL_HELPERS = {
+    "get": {"label": "get_body_aerofoil_value", "span": (0x005142D0, 0x00514303), "export": True,
+            "steps": _AEROFOIL_GET_STEPS, "walk": {"list": 0x24, "kind": 0x00, "next": 0x78}},
+    "set": {"label": "set_body_aerofoil_value", "span": (0x00514140, 0x005142C6), "export": True,
+            "steps": _AEROFOIL_SET_STEPS, "walk": {"list": 0x24, "kind": 0x00, "next": 0x78},
+            "writes": ["0x08", "0x0c", "0x10", "0x14", "0x38", "0x3c", "0x40", "0x44", "0x48", "0x4c", "0x50", "0x54"]},
+    "clamped asin": {"label": "clamped_vector_asin", "span": (0x0042AF70, 0x0042AFD9), "steps": _AEROFOIL_ASINY_STEPS},
+    "asin": {"label": "runtime_asin", "span": (0x00536040, 0x0053605B), "steps": _AEROFOIL_ASIN_STEPS},
+    "checked sqrt": {"label": "runtime_checked_sqrt", "span": (0x0053B3BA, 0x0053B3EF),
+                     "steps": _AEROFOIL_SQRT_STEPS},
+    "atan2": {"label": "runtime_atan2", "span": (0x00535FB3, 0x00535FC8), "steps": _AEROFOIL_ATAN_STEPS},
+    "direction": {"label": "direction_from_angles", "span": (0x0042AFE0, 0x0042B02F),
+                  "steps": _AEROFOIL_DIR_STEPS},
+    "sincos": {"label": "sine_and_cosine", "span": (0x0042CF90, 0x0042CFB3), "steps": _AEROFOIL_SINCOS_STEPS},
+    "lerp": {"label": "lerp4", "span": (0x0042B990, 0x0042B9D0), "steps": _AEROFOIL_LERP_STEPS},
+    "distance": {"label": "distance3", "span": (0x0042BA30, 0x0042BA58), "steps": _AEROFOIL_DIST_STEPS},
+    "normalize": {"label": "normalize3_to", "span": (0x0042B6D0, 0x0042B73C), "steps": _AEROFOIL_NORM_STEPS},
+}
+# The float32 constants the handler, the copy's tail and the two helpers use (field-evidence.json data sites, read
+# from fr3.exe), by VA: the handler's and the tail's multipliers (0x00582194/0x005821c8 = 0x42652ee1, 57.29578; and
+# 0x00582198/0x005821cc = 0x3c8efa35, 0.017453292), and what 0x005142d0 subtracts from (0x0057fe88) and 0x00514140
+# adds (0x0057fe7c), both 0x3fc90fdb (1.5707964). `clamp` is the qword 0x0042af70 compares with (-1.0).
+SETUP_AEROFOIL_CONSTANTS = {"0x00582194": "e12e6542", "0x00582198": "35fa8e3c", "0x005821c8": "e12e6542",
+                            "0x005821cc": "35fa8e3c", "0x0057fe7c": "db0fc93f", "0x0057fe88": "db0fc93f"}
+SETUP_AEROFOIL_CLAMP = {"va": "0x0054b714", "bytes": "000000000000f0bf"}
+# The messages the handler and the copy's tail print through 0x004f9600, and the two the record-creating branch and
+# the copy pass to 0x0040a640 when the body lookup returns 0, as read from fr3.exe.
+SETUP_AEROFOIL_STRINGS = {
+    "0x005820bc": "%s. Altering the Front spoiler by more than 1 deg. Perhaps a problem?",
+    "0x00582128": "%s. Altering the Back spoiler by more than 1 deg. Perhaps a problem?",
+    "0x00582104": "DB_SETUP: doesnt have %s aerofoil",
+    "0x0058208c": "Can't match Car setup to Car body data. Name %s",
+    "0x0058219c": "Can't match Car setup to Car data. Name %s",
+}
+# The setup copy's tail (copy_setup_record.asm, from its reload of the record after the last block): it looks the
+# record's own name up in the body database, keeps the result in ESI and ECX and, when there is one, runs what the
+# handler runs on the values the copy has just moved to + 0x58 and + 0x5c, with its own out slot [ebp - 0x18] and the
+# constants at 0x005821c8 and 0x005821cc (equal to the handler's). With none it jumps to `no_body`, which passes the
+# record and the message at 0x0058219c to 0x0040a640 and returns. So an inheriting setup does write its own body.
+SETUP_AEROFOIL_TAIL = {"steps": SETUP_AEROFOIL_TAIL_STEPS, "record_slot": -0x14, "out_slot": -0x18,
+                       "constants": {"degrees": "0x005821c8", "radians": "0x005821cc"},
+                       "targets": {"no_body": "0x00524ab1"},
+                       "no_body": {"message": "0x00524ac6", "va": "0x0058219c", "call": "0x00524acb",
+                                   "target": "0x0040a640"}}
+# Where setup_aerofoil_angles() stops for a setup the body lookup finds no body for, and what it assumes on every
+# message path.
+SETUP_AEROFOIL_NO_BODY = ("not established: the record-creating branch passes the name and the message at 0x0058208c "
+                          "to 0x0040a640, which is not mapped; if it returns, 0x005142d0 reads the dword at 0x24")
+SETUP_AEROFOIL_ASSUMES = ("0x004f9600 returns with EBX, ECX, ESI and EDI kept: it saves EBX and EDX itself; its "
+                          "callees 0x005347d4 and 0x0040a860 are not mapped")
 
 
 def _setup_block(start, offset, size):
@@ -1689,8 +2328,8 @@ SETUP_GEARING_SLOTS = {"offset": "0x1c", "count": 10,
 # The readers' export spans (read_integer_value.asm, read_float_value.asm), where GEARING_ARRAY's `preserved` sites lie,
 # and the one-byte push and pop of each register those sites save and restore.
 SETUP_READER_SPANS = {"integer": (0x0042E610, 0x0042E672), "float": (0x0042E680, 0x0042E6F8)}
-PUSH_BYTES = {"ecx": "51", "edx": "52"}
-POP_BYTES = {"ecx": "59", "edx": "5a"}
+PUSH_BYTES = {"ebx": "53", "ecx": "51", "edx": "52"}
+POP_BYTES = {"ebx": "5b", "ecx": "59", "edx": "5a"}
 # The setup lookup INHERIT_TYPE calls (find_setup_record.asm): LOOKUP_SHAPE over the setup database.
 SETUP_LOOKUP = {"routine": "0x00524ae0", "database": "0x0059784c"}
 # The demo's CARSETUP.DAT: its record count, the records that inherit (and from which parent), its tag set, the
@@ -1709,6 +2348,17 @@ SETUP_DEMO_MASS_WORDS = {"BALLAST": 54}
 # no entry matches (none), and how many of the three inheriting setups resolve all six MASS dwords (each has a value
 # from a declaration on its INHERIT_TYPE path, or is zero-filled).
 SETUP_DEMO_MASS = {"indices": {1: 54}, "unlisted": [], "resolved_inheriting": 3}
+# What setup_aerofoil_angles() gives on the demo (setup_aerofoil_summary(), required when both CARSETUP.DAT and
+# BODYDATA.DAT are the demo's: demo_database()): 52 AEROFOIL_ANGLES declarations (line 2388's is commented out) and
+# the three inheriting setups' copy tails, every setup matched to a body, every get and set finding its element, the
+# kinds whose |product - value| is more than 1 at every x87 precision (each prints its more-than-1 message), and no
+# compare whose operands are not known.
+SETUP_DEMO_AEROFOIL = {
+    "declarations": 52, "copy_tails": 3, "no_body": [], "missing": [], "unknown_branches": 0,
+    "over_one": [("RANCH_1972", 603, 1), ("COBRA", 788, 8), ("RS200", 1301, 1), ("RS200", 1301, 8),
+                 ("ESCORT_RS", 1846, 8), ("FORD_GT", 2026, 1), ("FORD_GT", 2026, 8), ("GT70", 2072, 8),
+                 ("GT90", 2118, 1), ("INDIGO", 2164, 1), ("MUSTANG_GTR", 2299, 8), ("TAURUS_STOCK_A", 2439, 1)],
+}
 # The status effective_setup_fields() gives an inheriting record's SETUP_DISPATCH_ONLY declarations.
 SETUP_UNRESOLVED = "unresolved: a dispatch-only tag, whose element layout and inheritance are not mapped yet"
 # CARDATA.DAT (parse_cars()): records start with :CAR_TYPE, whose name the loader reads into 0x20 bytes at payload + 3;
@@ -7291,6 +7941,20 @@ JUMP_CONDITIONS = {0x4: "e", 0x5: "ne", 0xc: "l", 0xd: "ge", 0xe: "le", 0xf: "g"
 INT32 = (-(1 << 31), (1 << 31) - 1)
 
 
+# conditional_jump()'s conditions and the unsigned ones a handler step may use after sahf (jb and jae: CF).
+STEP_JUMP_CONDITIONS = {**JUMP_CONDITIONS, 0x2: "b", 0x3: "ae"}
+
+
+def step_jump(raw, va):
+    """conditional_jump() for a handler step, which may also be jb or jae."""
+    data = bytes.fromhex(raw)
+    if len(data) == 2 and data[0] in (0x72, 0x73):
+        return STEP_JUMP_CONDITIONS[data[0] & 0xf], va + 2 + int.from_bytes(data[1:], "little", signed=True), va + 2
+    if len(data) == 6 and data[:2] in (b"\x0f\x82", b"\x0f\x83"):
+        return STEP_JUMP_CONDITIONS[data[1] & 0xf], va + 6 + int.from_bytes(data[2:], "little", signed=True), va + 6
+    return conditional_jump(raw, va)
+
+
 def conditional_jump(raw, va):
     """Decode `j<cc> rel8/rel32` at va into (condition, target, fall-through), or None for anything else."""
     data = bytes.fromhex(raw)
@@ -8188,9 +8852,9 @@ def effective_setup_fields(records, stores=None, handlers=None):
     checks it), so INHERIT_TYPE replaces all of the record's fields, as the brake copy does. `handler_fields` gives,
     per SETUP_MAPPED_HANDLERS tag, every record byte its handler writes with where it comes from
     (setup_handler_state()); a handler declaration made before INHERIT_TYPE is listed under `overwritten`, since the
-    copy writes all of those bytes too. MASS is a mapped handler, so its six dwords are resolved there. The record's
-    SETUP_DISPATCH_ONLY declarations (AEROFOIL_ANGLES) are listed under `unresolved`: what the copy leaves of them is
-    the next slice's."""
+    copy writes all of those bytes too. MASS and AEROFOIL_ANGLES are mapped handlers, so their dwords are resolved
+    there (what the copy's tail then does with the body is setup_aerofoil_angles()'s). A SETUP_DISPATCH_ONLY
+    declaration would be listed under `unresolved`; there are none now."""
     handlers = SETUP_MAPPED_HANDLERS if handlers is None else handlers
     entries = effective_scalars(records, SETUP_FIELD_STORES if stores is None else stores)
     _, effective = setup_handler_state(records, handlers)
@@ -8553,11 +9217,800 @@ def setup_mass_writes(field, entry=None, kinds=None):
     return out
 
 
+def setup_aerofoil_record_writes(field, entry=None):
+    """What one AEROFOIL_ANGLES declaration stores in the setup record: the float32 the float reader returns for its
+    first number at + 0x58 and for its second at + 0x5c (`stores`, with each record write's field and `source`), from
+    the fstp at 0x0052456a and 0x00524575. What the handler then does with the body is setup_aerofoil_angles()'s."""
+    entry = SETUP_MAPPED_HANDLERS["AEROFOIL_ANGLES"] if entry is None else entry
+    tokens = setup_values(field["written"], field["line"], "AEROFOIL_ANGLES")
+    reads = dict(zip(entry["names"], (setup_float32(token) for token in tokens), strict=True))
+    return {"line": field["line"],
+            "reads": [{"written": token, "bits": f"0x{reads[name]:08x}", "value": float32_value(reads[name])}
+                      for token, name in zip(tokens, entry["names"], strict=True)],
+            "stores": [{"offset": write["offset"], "field": write["field"], "source": write["source"],
+                        "bits": f"0x{reads[write['source']]:08x}", "value": float32_value(reads[write["source"]])}
+                       for write in sorted(entry["record_writes"].values(), key=lambda item: int(item["offset"], 16))]}
+
+
+# The x87's FPATAN and FSIN results are taken to be within this relative distance of the exact value. The Intel SDM
+# (Vol. 1, 8.3.10) gives a worst-case error below 1 ulp of the 64-bit significand (2^-63) when rounding to nearest;
+# 2^-61 leaves room for FSIN's argument reduction on small arguments. That room is only taken for FSIN arguments up
+# to AEROFOIL_SIN_LIMIT (3*pi/4) in magnitude, where the reduction removes at most one multiple of pi/2 and, wherever
+# it removes one, |sin| is at least sin(pi/4); a larger argument leaves the stored sine unestablished. A float32 store
+# of such a result is established only when every value within that distance rounds to the same float32
+# (aerofoil_float32_within()).
+AEROFOIL_TRANSCENDENTAL_ERROR = Fraction(1, 1 << 61)
+AEROFOIL_DECIMAL_DIGITS = 90
+AEROFOIL_PI = Decimal("3.14159265358979323846264338327950288419716939937510582097494459230781640628620899862803482534211706798")
+AEROFOIL_SIN_LIMIT = Fraction(AEROFOIL_PI) * 3 / 4
+
+
+def _aerofoil_decimal(value):
+    """An exact rational as a Decimal of AEROFOIL_DECIMAL_DIGITS digits."""
+    value = Fraction(value)
+    with localcontext() as context:
+        context.prec = AEROFOIL_DECIMAL_DIGITS
+        return Decimal(value.numerator) / Decimal(value.denominator)
+
+
+def _aerofoil_atan(z):
+    """arctan(z) for |z| <= 1 as a Decimal, by Euler's series sum((2n)!! / (2n + 1)!! * z^(2n+1) / (1 + z^2)^(n+1)),
+    whose terms shrink by at least half each step."""
+    with localcontext() as context:
+        context.prec = AEROFOIL_DECIMAL_DIGITS
+        ratio = z * z / (1 + z * z)
+        term = z / (1 + z * z)
+        total, n = term, 0
+        while abs(term) > Decimal(10) ** -(AEROFOIL_DECIMAL_DIGITS - 5):
+            n += 1
+            term = term * ratio * (2 * n) / (2 * n + 1)
+            total += term
+        return total
+
+
+def aerofoil_atan2(y, x):
+    """atan2(y, x) for exact rationals y and x >= 0, not both 0, as a Decimal: what FPATAN computes for ST(1) = y and
+    ST(0) = x before any rounding."""
+    if x < 0:
+        raise ValueError("aerofoil_atan2() takes x >= 0")
+    half_pi = AEROFOIL_PI / 2
+    if x == 0:
+        return half_pi if y > 0 else -half_pi
+    z = _aerofoil_decimal(Fraction(y) / Fraction(x))
+    with localcontext() as context:
+        context.prec = AEROFOIL_DECIMAL_DIGITS
+        if abs(z) <= 1:
+            return _aerofoil_atan(z)
+        return (half_pi if z > 0 else -half_pi) - _aerofoil_atan(1 / z)
+
+
+def aerofoil_sin(x):
+    """sin(x) for an exact rational x with |x| <= AEROFOIL_SIN_LIMIT as a Decimal, by its Taylor series (which loses
+    digits to cancellation for large |x|)."""
+    if abs(Fraction(x)) > AEROFOIL_SIN_LIMIT:
+        raise ValueError(f"aerofoil_sin() takes |x| <= 3*pi/4, not {float(x)!r}")
+    value = _aerofoil_decimal(x)
+    with localcontext() as context:
+        context.prec = AEROFOIL_DECIMAL_DIGITS
+        term, total, n = value, value, 0
+        while abs(term) > Decimal(10) ** -(AEROFOIL_DECIMAL_DIGITS - 5):
+            n += 1
+            term = -term * value * value / ((2 * n) * (2 * n + 1))
+            total += term
+        return total
+
+
+def aerofoil_float32_within(value):
+    """The float32 bits an fstp of an x87 FPATAN or FSIN result gives, from the exact result's Decimal value: the
+    float32 every value within AEROFOIL_TRANSCENDENTAL_ERROR of it (and the Decimal's own error) rounds to, or None
+    when that interval holds a float32 rounding boundary."""
+    exact = Fraction(value)
+    if exact == 0:
+        return 0
+    margin = abs(exact) * AEROFOIL_TRANSCENDENTAL_ERROR + Fraction(1, 10 ** (AEROFOIL_DECIMAL_DIGITS - 10))
+    low, high = float32_nearest(exact - margin), float32_nearest(exact + margin)
+    return low if low == high else None
+
+
+def _aerofoil_constant(va):
+    """A float32 SETUP_AEROFOIL_CONSTANTS holds, as its bits."""
+    return int.from_bytes(bytes.fromhex(SETUP_AEROFOIL_CONSTANTS[va]), "little")
+
+
+def _x87_negate(value):
+    """fchs: the sign flips, a zero's included."""
+    exact, negative_zero = value
+    if exact is None:
+        return value
+    return (-exact, not negative_zero) if exact == 0 else (-exact, False)
+
+
+def setup_aerofoil_read(y_bits, precision):
+    """What 0x005142d0 leaves in its out slot when it finds an element whose + 0x0c holds y_bits, at one x87
+    precision control (X87_PRECISIONS); return {"clamped", "asin", "slot", "raised"}, bits as integers or None.
+
+    0x005142d0 passes the element + 8 to 0x0042af70, which loads the dword at + 4 (element + 0x0c) and clamps it:
+    below -1.0 (the qword at 0x0054b714), or unordered, it uses -1.0 (jb at 0x0042af8e); above 0x3f800000 as a signed
+    integer (1.0, and every larger positive float) it uses 1.0 (jle at 0x0042af9a). It calls 0x00536040 with that in
+    ST0: fld st(0), fmul st(0) and fld1, fsubrp st(1) leave 1 - x*x (each rounded to the precision); 0x0053b3ba runs
+    fsqrt on it when ftst finds it not below 0 (here always, as |x| <= 1); and 0x00535fb3, after both fxch st(1), runs
+    fpatan on ST(1) = x and ST(0) = the root: atan2(x, sqrt(1 - x*x)). That path needs bit 0 of the byte at
+    0x00598018 clear, as fr3.exe's image has it; 0x0053e6e0 sets it after a check that is not mapped, and the other
+    path (0x0053b354) is not mapped. 0x005142d0 then stores that result as a float32 (fstp [ebx] at 0x005142f5),
+    subtracts it from the float32 at 0x0057fe88 (fsub [ebx]), negates (fchs) and stores the float32 (0x00514300):
+    f32(f32(asin) - 0x0057fe88's value). `asin` is None when FPATAN's result does not settle the float32 it stores
+    (aerofoil_float32_within()); then so is `slot`."""
+    domain = X87Arithmetic(precision)
+    out = {"clamped": None, "asin": None, "slot": None, "raised": []}
+    if y_bits is None:
+        return out
+    exponent, fraction = (y_bits >> FLOAT32_MANTISSA) & 0xff, y_bits & ((1 << FLOAT32_MANTISSA) - 1)
+    signed = y_bits - (1 << 32) if y_bits & 0x80000000 else y_bits
+    if exponent == 0xff and fraction:
+        clamped = 0xbf800000
+    elif exponent != 0xff and float32_exact(y_bits) < -1 or y_bits == 0xff800000:
+        clamped = 0xbf800000
+    elif signed > 0x3f800000:
+        clamped = 0x3f800000
+    else:
+        clamped = y_bits
+    domain.load(y_bits) if exponent != 0xff else None
+    out["clamped"] = clamped
+    x = domain.load(clamped)
+    root = domain.sqrt(domain.subtract(domain.one(), domain.multiply(x, x)))
+    if x[0] is None or root[0] is None:
+        return {**out, "raised": sorted(domain.raised)}
+    if x[0] == 0:
+        angle = 0x80000000 if x[1] else 0
+    else:
+        angle = aerofoil_float32_within(aerofoil_atan2(x[0], root[0]))
+    out["asin"] = angle
+    if angle is None:
+        return {**out, "raised": sorted(domain.raised)}
+    difference = domain.subtract(domain.load(_aerofoil_constant("0x0057fe88")), domain.load(angle))
+    out["slot"] = domain.store(_x87_negate(difference))
+    out["raised"] = sorted(domain.raised)
+    return out
+
+
+def setup_aerofoil_written_y(argument_bits, precision):
+    """The float32 0x00514140 leaves at a found element's + 0x0c when it is handed argument_bits, at one x87 precision
+    control; return {"angle", "y", "raised"}, bits as integers or None.
+
+    It loads its stack argument, adds the float32 at 0x0057fe7c (fadd at 0x005141af) and stores the float32 on the
+    stack (0x005141b8), pushes 0 and calls 0x0042afe0 with EAX = element + 8. 0x0042afe0 keeps EAX in EDX and calls
+    0x0042cf90 with each of its two arguments; its second call, with the stored sum, has fsin's result stored as a
+    float32 through its second pointer, [ebp - 0xc] (fstp at 0x0042cfa6 after the fxch at 0x0042cfa4), which the
+    mov at 0x0042b011 and 0x0042b014 copy to [edx + 4]: element + 0x0c. `y` is None when FSIN's result does not settle
+    that float32 (aerofoil_float32_within()) or the stored sum is beyond AEROFOIL_SIN_LIMIT in magnitude."""
+    domain = X87Arithmetic(precision)
+    angle = domain.store(domain.add(domain.load(argument_bits), domain.load(_aerofoil_constant("0x0057fe7c"))))
+    if angle is None or abs(float32_exact(angle)) > AEROFOIL_SIN_LIMIT:
+        y = None
+    else:
+        y = aerofoil_float32_within(aerofoil_sin(float32_exact(angle)))
+    return {"angle": angle, "y": y, "raised": sorted(domain.raised)}
+
+
+AEROFOIL_STEP_REGISTERS = ("eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi")
+AEROFOIL_STEP_CONDITIONS = {0x2: "b", 0x3: "ae", 0x4: "e", 0x5: "ne"}
+
+
+def _aerofoil_memory(data, at):
+    """Decode the ModRM memory operand at data[at]: (text without a size, base register or None, displacement,
+    length), or None for a register operand or an SIB byte other than [esp]."""
+    modrm = data[at]
+    mod, rm = modrm >> 6, modrm & 7
+    if mod == 3:
+        return None
+    if rm == 4:
+        if mod != 0 or len(data) <= at + 1 or data[at + 1] != 0x24:
+            return None
+        return "[esp]", "esp", 0, 2
+    if mod == 0 and rm == 5:
+        address = int.from_bytes(data[at + 1:at + 5], "little")
+        return f"[0x{address:x}]", None, address, 5
+    base = AEROFOIL_STEP_REGISTERS[rm]
+    if mod == 0:
+        return f"[{base}]", base, 0, 1
+    size = 1 if mod == 1 else 4
+    disp = int.from_bytes(data[at + 1:at + 1 + size], "little", signed=True)
+    return f"[{base} {'-' if disp < 0 else '+'} {capstone_immediate(abs(disp))}]", base, disp, 1 + size
+
+
+def decode_setup_aerofoil(raw, va):
+    """Decode one instruction run_setup_aerofoil() executes from its hex bytes at va, per the Intel SDM's opcode
+    tables, into (operation, operands, the text capstone writes for it), or None for any other instruction: lea; mov
+    between registers (89 /r), from memory (8b /r, a1) and of an imm32 (b8+r); inc and push of a register; push
+    imm32; add and sub of an imm8 to a register (83 /0, /5); test (85 /r); call, jmp and the jb, jae, je and jne jumps;
+    fld, fst and fstp m32 (d9 /0, /2, /3); fmul and fsub m32 (d8 /1, /4); fabs, fld1, fcompp, fnstsw ax and sahf."""
+    data = bytes.fromhex(raw)
+    op, size = data[0], len(data)
+
+    def register(field):
+        return AEROFOIL_STEP_REGISTERS[(data[1] >> 3) & 7] if field == "reg" else AEROFOIL_STEP_REGISTERS[data[1] & 7]
+
+    def memory():
+        decoded = _aerofoil_memory(data, 1) if size > 1 else None
+        return decoded if decoded and 1 + decoded[3] == size else None
+
+    if op == 0x8d and (decoded := memory()):
+        return ("lea", (register("reg"), decoded[1], decoded[2]), f"lea {register('reg')}, {decoded[0]}")
+    if op == 0x89 and size == 2 and data[1] >> 6 == 3:
+        return ("mov", (register("rm"), register("reg")), f"mov {register('rm')}, {register('reg')}")
+    if op == 0x8b and (decoded := memory()):
+        return ("load", (register("reg"), decoded[1], decoded[2]), f"mov {register('reg')}, dword ptr {decoded[0]}")
+    if op == 0xa1 and size == 5:
+        address = int.from_bytes(data[1:], "little")
+        return ("load", ("eax", None, address), f"mov eax, dword ptr [0x{address:x}]")
+    if 0xb8 <= op <= 0xbf and size == 5:
+        value = int.from_bytes(data[1:], "little")
+        return ("set", (AEROFOIL_STEP_REGISTERS[op - 0xb8], value),
+                f"mov {AEROFOIL_STEP_REGISTERS[op - 0xb8]}, {capstone_immediate(value)}")
+    if 0x40 <= op <= 0x47 and size == 1:
+        return ("inc", AEROFOIL_STEP_REGISTERS[op - 0x40], f"inc {AEROFOIL_STEP_REGISTERS[op - 0x40]}")
+    if 0x50 <= op <= 0x57 and size == 1:
+        return ("push", ("register", AEROFOIL_STEP_REGISTERS[op - 0x50]), f"push {AEROFOIL_STEP_REGISTERS[op - 0x50]}")
+    if op == 0x68 and size == 5:
+        value = int.from_bytes(data[1:], "little")
+        return ("push", ("immediate", value), f"push {capstone_immediate(value)}")
+    if op == 0x83 and size == 3 and data[1] >> 6 == 3 and (data[1] >> 3) & 7 in (0, 5):
+        name = "add" if (data[1] >> 3) & 7 == 0 else "sub"
+        return (name, (register("rm"), data[2]), f"{name} {register('rm')}, {capstone_immediate(data[2])}")
+    if op == 0x85 and size == 2 and data[1] >> 6 == 3:
+        return ("test", (register("rm"), register("reg")), f"test {register('rm')}, {register('reg')}")
+    if op in (0xe8, 0xe9) and size == 5:
+        target = (va + 5 + int.from_bytes(data[1:], "little", signed=True)) & 0xffffffff
+        return ("call" if op == 0xe8 else "jmp", target, f"{'call' if op == 0xe8 else 'jmp'} 0x{target:x}")
+    if size == 2 and 0x70 <= op <= 0x7f and op & 0xf in AEROFOIL_STEP_CONDITIONS:
+        condition, target = AEROFOIL_STEP_CONDITIONS[op & 0xf], va + 2 + int.from_bytes(data[1:], "little", signed=True)
+        return ("jcc", (condition, target), f"j{condition} 0x{target:x}")
+    if size == 6 and op == 0x0f and data[1] >> 4 == 8 and data[1] & 0xf in AEROFOIL_STEP_CONDITIONS:
+        condition = AEROFOIL_STEP_CONDITIONS[data[1] & 0xf]
+        target = (va + 6 + int.from_bytes(data[2:], "little", signed=True)) & 0xffffffff
+        return ("jcc", (condition, target), f"j{condition} 0x{target:x}")
+    fixed = {"d9e1": ("fabs", None, "fabs"), "d9e8": ("fld1", None, "fld1"), "ded9": ("fcompp", None, "fcompp"),
+             "dfe0": ("fnstsw", None, "fnstsw ax"), "9e": ("sahf", None, "sahf")}
+    if raw in fixed:
+        return fixed[raw]
+    kind = {(0xd9, 0): "fld", (0xd9, 2): "fst", (0xd9, 3): "fstp", (0xd8, 1): "fmul", (0xd8, 4): "fsub"}.get(
+        (op, (data[1] >> 3) & 7) if size > 1 else None)
+    if kind and (decoded := memory()):
+        return (kind, (decoded[1], decoded[2]), f"{kind} dword ptr {decoded[0]}")
+    return None
+
+
+# The register values run_setup_aerofoil() tracks: the loader's reader (ESI), the setup record (EDI in the loader,
+# EAX after the copy reloads it), the body record the lookup returned, its name (body + 1, where find_body_record.asm
+# compares names), the address of a stack slot, an immediate, a dword read from an absolute address, the x87 status
+# word, and None for a value it does not know.
+AEROFOIL_READER, AEROFOIL_RECORD, AEROFOIL_BODY, AEROFOIL_BODY_NAME = ("reader",), ("record",), ("body",), ("name",)
+
+
+class SetupAerofoilMachine:
+    """What run_setup_aerofoil() needs from outside the steps: `domain` (X87Arithmetic) for the x87, `reads` for the
+    float reader, `record` ({payload offset: float32 bits}), `frame` ({EBP displacement: a stack slot's value}),
+    `registers` at the first step, and `world` with get(kind, slot), set(kind, bits), lookup() and warn(format,
+    argument) for the calls. `events` collects what happens, in order."""
+
+    def __init__(self, domain, world, registers, frame, record=None, reads=()):
+        self.domain, self.world = domain, world
+        self.registers = {name: None for name in AEROFOIL_STEP_REGISTERS} | registers
+        self.frame, self.record, self.reads = dict(frame), dict(record or {}), list(reads)
+        self.stack, self.x87, self.status, self.carry, self.zero = [], [], None, None, None
+        self.events, self.problems = [], []
+
+
+def run_setup_aerofoil(steps, machine, out_slot, targets=None, calls=None):
+    """Execute AEROFOIL_ANGLES's handler or the setup copy's tail (`steps`) on `machine`; return the label the run
+    ends at: `next_tag`, `exit` or another symbolic jump target (`no_body`), or None after a problem.
+
+    Each instruction is decoded from its bytes with decode_setup_aerofoil() and its text must be how capstone writes
+    it; a call is written `call <name>` and must call SETUP_STEP_CALLS's routine, a jump back to the tag loop `jne
+    next_tag` or `jmp next_tag`, a jump out of the steps `je <target>` (`targets`), and the copy's two exits (lea esp,
+    [ebp - 0x10], then the pops and ret that copy_setup_record's `exits` check) `exit`. `call float` needs the reader
+    in EAX and pushes the next read; `call get` needs the body in EAX, the address of `out_slot` in EBX and the kind in
+    EDX and sets the slot to world.get(kind, slot)'s value; `call set` needs the body in EAX, the kind in EDX and the
+    float32 its stack argument holds, which it pops (ret 4); `call warn` passes the two pushed dwords to world.warn();
+    `call lookup` needs the record in EAX. Each call returns in EAX; the readers, the lookup, 0x005142d0 and
+    0x00514140 keep EBX, ECX, ESI and EDI (their saves and pops are byte-checked), and so, by assumption, does
+    0x004f9600. The x87 instructions run on the machine's domain: fmul by a SETUP_AEROFOIL_CONSTANTS float32, fsub of
+    a record dword, fcompp setting C0 and C3 as the Intel SDM says (ST(0) < ST(1): C0; equal: C3), which fnstsw ax and
+    sahf copy to CF and ZF. A jae whose CF is not known (a value is None) skips ahead, as both of its paths only differ
+    by a call of 0x004f9600, and is recorded as such. Problems: any other instruction or form, a call without its
+    arguments, a read of a stack slot or record dword before it is written, a jump backwards, and a run that falls off
+    the steps."""
+    calls = SETUP_STEP_CALLS if calls is None else calls
+    targets = {} if targets is None else targets
+    index, order = 0, [int(va, 16) for va, _, _ in steps]
+    domain, regs = machine.domain, machine.registers
+
+    def fail(va, message):
+        machine.problems.append(f"{va}: {message}")
+
+    def jump_to(va, target):
+        if target not in order or order.index(target) <= order.index(int(va, 16)):
+            fail(va, f"jumps to 0x{target:x}, which is not a later step")
+            return None
+        return order.index(target)
+
+    while index < len(steps):
+        va, raw, text = steps[index]
+        index += 1
+        words = text.split()
+        decoded = raw and decode_setup_aerofoil(raw, int(va, 16))
+        if text == "exit":
+            if raw != "8d65f0":
+                fail(va, f"{raw} is not lea esp, [ebp - 0x10]")
+                return None
+            machine.events.append(("end", "exit"))
+            return "exit"
+        if not decoded:
+            fail(va, f"{raw} ({text}) is not an instruction the replay executes")
+            return None
+        kind, operand, written = decoded
+        if kind == "call":
+            if words[0] != "call" or words[1] not in calls or calls[words[1]] != operand:
+                fail(va, f"{raw} calls 0x{operand:x}, not {text!r}")
+                return None
+        elif words[-1] in ("next_tag", *targets):
+            if kind not in ("jmp", "jcc") or written.split()[0] != words[0]:
+                fail(va, f"{raw} decodes to {written!r}, not {text!r}")
+                return None
+            if words[-1] != "next_tag" and operand[1] != int(targets[words[-1]], 16):
+                fail(va, f"{raw} jumps to 0x{operand[1]:x}, not {words[-1]} ({targets[words[-1]]})")
+                return None
+        elif written != text:
+            fail(va, f"{raw} decodes to {written!r}, not {text!r}")
+            return None
+        if kind == "call":
+            name = words[1]
+            if name == "float":
+                if regs["eax"] != AEROFOIL_READER or not machine.reads:
+                    fail(va, "calls the float reader without the reader in EAX or a value to read")
+                    return None
+                machine.x87.insert(0, domain.load(machine.reads.pop(0)))
+                regs["eax"] = None
+            elif name == "get":
+                if (regs["eax"], regs["ebx"]) != (AEROFOIL_BODY, ("frame", out_slot)) or regs["edx"] is None \
+                        or regs["edx"][0] != "immediate":
+                    fail(va, "calls 0x005142d0 without the body in EAX, the out slot in EBX and a kind in EDX")
+                    return None
+                found, slot = machine.world.get(regs["edx"][1], machine.frame.get(out_slot))
+                machine.frame[out_slot] = slot
+                machine.events.append(("get", regs["edx"][1], found, slot))
+                regs["eax"] = ("immediate", int(found))
+            elif name == "set":
+                argument = machine.stack.pop() if machine.stack else None
+                if regs["eax"] != AEROFOIL_BODY or regs["edx"] is None or regs["edx"][0] != "immediate" \
+                        or not argument or argument[0] != "float":
+                    fail(va, "calls 0x00514140 without the body in EAX, a kind in EDX and a float32 argument")
+                    return None
+                found = machine.world.set(regs["edx"][1], argument[1])
+                machine.events.append(("set", regs["edx"][1], argument[1], found))
+                regs["eax"] = regs["edx"] = ("immediate", int(found))
+            elif name == "warn":
+                if len(machine.stack) < 2:
+                    fail(va, "calls 0x004f9600 with fewer than two pushed dwords")
+                    return None
+                machine.world.warn(machine.stack[-1], machine.stack[-2])
+                machine.events.append(("warn", machine.stack[-1], machine.stack[-2]))
+                regs["eax"] = None
+            elif name == "lookup":
+                if regs["eax"] != AEROFOIL_RECORD:
+                    fail(va, "calls the body lookup without the record in EAX")
+                    return None
+                found = machine.world.lookup()
+                machine.events.append(("lookup", found))
+                regs["eax"] = AEROFOIL_BODY if found else ("immediate", 0)
+            else:
+                fail(va, f"{text} is not a call the replay executes")
+                return None
+        elif kind == "lea":
+            target, base, disp = operand
+            if base == "ebp":
+                regs[target] = ("frame", disp)
+            elif regs[base] == AEROFOIL_BODY and disp == 1:
+                regs[target] = AEROFOIL_BODY_NAME
+            else:
+                fail(va, f"{text}: {base.upper()} holds no body")
+                return None
+        elif kind == "mov":
+            regs[operand[0]] = regs[operand[1]]
+        elif kind == "load":
+            target, base, disp = operand
+            if base is None:
+                regs[target] = ("dword", disp)
+            elif base == "ebp" and disp in machine.frame and machine.frame[disp] in (AEROFOIL_BODY, AEROFOIL_RECORD):
+                regs[target] = machine.frame[disp]
+            else:
+                fail(va, f"{text} reads no body or record from the stack")
+                return None
+        elif kind == "set":
+            regs[operand[0]] = ("immediate", operand[1])
+        elif kind == "inc":
+            if regs[operand] != AEROFOIL_BODY:
+                fail(va, f"{text}: {operand.upper()} holds no body")
+                return None
+            regs[operand] = AEROFOIL_BODY_NAME
+        elif kind == "push":
+            machine.stack.append(regs[operand[1]] if operand[0] == "register" else ("immediate", operand[1]))
+        elif kind in ("add", "sub"):
+            if operand[0] != "esp" or operand[1] % 4:
+                fail(va, f"{text} is not a whole-dword stack adjustment")
+                return None
+            for _ in range(operand[1] // 4):
+                if kind == "sub":
+                    machine.stack.append(None)
+                elif machine.stack:
+                    machine.stack.pop()
+                else:
+                    fail(va, f"{text} pops more than was pushed")
+                    return None
+        elif kind == "test":
+            value = regs[operand[0]]
+            if operand[0] != operand[1] or value is None:
+                fail(va, f"{text}: {operand[0].upper()} is not known")
+                return None
+            machine.zero = value == ("immediate", 0)
+        elif kind in ("jmp", "jcc"):
+            condition = "mp" if kind == "jmp" else operand[0]
+            target = operand if kind == "jmp" else operand[1]
+            flag = {"mp": True, "e": machine.zero, "ne": None if machine.zero is None else not machine.zero,
+                    "ae": None if machine.carry is None else not machine.carry,
+                    "b": machine.carry}[condition]
+            if flag is None and condition != "ae":
+                fail(va, f"{text}: its flag is not known")
+                return None
+            if flag is None:
+                machine.events.append(("branch", va, None))
+                regs["eax"] = None
+            elif condition == "ae":
+                machine.events.append(("branch", va, flag))
+            if flag is False:
+                continue
+            if words[-1] in ("next_tag", *targets):
+                machine.events.append(("end", words[-1]))
+                return words[-1]
+            moved = jump_to(va, target)
+            if moved is None:
+                return None
+            index = moved
+        elif kind in ("fld", "fst", "fstp", "fmul", "fsub"):
+            base, disp = operand
+            if kind == "fld" or kind in ("fmul", "fsub"):
+                if base is None and kind == "fmul" and f"0x{disp:08x}" in SETUP_AEROFOIL_CONSTANTS:
+                    value = domain.load(_aerofoil_constant(f"0x{disp:08x}"))
+                elif base == "ebp" and disp in machine.frame and isinstance(machine.frame[disp], tuple) \
+                        and machine.frame[disp][:1] == ("float",):
+                    value = domain.load(machine.frame[disp][1])
+                elif base == "ebp" and disp in machine.frame and machine.frame[disp] is None:
+                    value = domain.load(None)
+                elif base is not None and regs[base] == AEROFOIL_RECORD and disp in machine.record:
+                    value = domain.load(machine.record[disp])
+                else:
+                    fail(va, f"{text} reads nothing the replay holds")
+                    return None
+                if kind == "fld":
+                    machine.x87.insert(0, value)
+                elif not machine.x87:
+                    fail(va, f"{text} with an empty x87 stack")
+                    return None
+                else:
+                    machine.x87[0] = (domain.multiply if kind == "fmul" else domain.subtract)(machine.x87[0], value)
+                continue
+            if not machine.x87:
+                fail(va, f"{text} with an empty x87 stack")
+                return None
+            bits = domain.store(machine.x87[0])
+            if kind == "fstp":
+                machine.x87.pop(0)
+            if base == "esp" and disp == 0 and machine.stack and machine.stack[-1] is None:
+                machine.stack[-1] = ("float", bits)
+            elif base == "ebp":
+                machine.frame[disp] = ("float", bits)
+                if disp == out_slot:
+                    machine.events.append(("product", bits))
+            elif base is not None and regs[base] == AEROFOIL_RECORD:
+                machine.record[disp] = bits
+                machine.events.append(("record", disp, bits))
+            else:
+                fail(va, f"{text} writes nothing the replay holds")
+                return None
+        elif kind == "fabs":
+            machine.x87[0] = domain.absolute(machine.x87[0])
+        elif kind == "fld1":
+            machine.x87.insert(0, domain.one())
+        elif kind == "fcompp":
+            if len(machine.x87) < 2:
+                fail(va, "fcompp with fewer than two x87 values")
+                return None
+            top, other = machine.x87.pop(0), machine.x87.pop(0)
+            if top[0] is None or other[0] is None:
+                machine.status = None
+            else:
+                machine.status = {"c0": top[0] < other[0], "c3": top[0] == other[0]}
+            machine.events.append(("compare", None if machine.status is None else not (top[0] >= other[0])))
+        elif kind == "fnstsw":
+            regs["eax"] = ("status",)
+        elif kind == "sahf":
+            if regs["eax"] != ("status",):
+                fail(va, "sahf without the x87 status word in AH")
+                return None
+            machine.carry = None if machine.status is None else machine.status["c0"]
+            machine.zero = None if machine.status is None else machine.status["c3"]
+    fail(steps[-1][0], "the run falls off its last step")
+    return None
+
+
+def _aerofoil_derived_bits(element, offset, precision):
+    """The float32 bits a resolved body AEROFOIL element's derived offset holds at one precision, or None when
+    body_aerofoil_derived() does not establish it."""
+    for entry in element["derived"]:
+        if entry["offset"] != offset:
+            continue
+        if "bits" in entry:
+            return int(entry["bits"], 16)
+        if "by_precision" in entry:
+            return int(entry["by_precision"][str(precision)]["bits"], 16)
+    return None
+
+
+def setup_aerofoil_body_lists(bodies, resolved=None):
+    """{body name: [{position, source, line, path, kind, word}]}: each body's AEROFOIL list as resolve_body_aerofoils()
+    gives it, from the head, with each element's kind index (element + 0x00, BODY_AEROFOIL_KINDS; None for a word no
+    entry matches, whose stored value is not established)."""
+    resolved = resolve_body_aerofoils(bodies) if resolved is None else resolved
+    kinds = {}
+    for name, entry in resolved.items():
+        for element in entry["elements"]:
+            store = next(store for store in element["stores"] if store["offset"] == "0x00")
+            kinds[(name, element["line"])] = (store.get("stored"), store["word"])
+    return {name: [{"position": position, "source": element["record"], "line": element["line"],
+                    "path": element["path"], "kind": kinds[(element["record"], element["line"])][0],
+                    "word": kinds[(element["record"], element["line"])][1], "derived": element["derived"]}
+                   for position, element in enumerate(entry["loader_order"])]
+            for name, entry in resolved.items()}
+
+
+class SetupAerofoilWorld:
+    """The bodies the setup loader's AEROFOIL_ANGLES handler and the setup copy's tail reach, at one x87 precision:
+    each body's list (setup_aerofoil_body_lists()) with the + 0x0c each element holds now, starting from what the
+    body loader left there and changed by each 0x00514140 that finds it. `body` is the body record the current run
+    works on (None before a lookup finds one)."""
+
+    def __init__(self, lists, precision):
+        self.lists, self.precision = lists, precision
+        self.y = {(name, element["position"]): _aerofoil_derived_bits(element, "0x0c", precision)
+                  for name, elements in lists.items() for element in elements}
+        self.body, self.found_body, self.trace = None, None, []
+
+    def element(self, kind):
+        """0x005142d0's and 0x00514140's walk: the first element of the body's list whose + 0x00 equals the kind, or
+        None; raises KeyError when an element before the match has a kind that is not established."""
+        for element in self.lists[self.body]:
+            if element["kind"] is None:
+                raise KeyError(f"{self.body} list position {element['position']} has no established kind")
+            if element["kind"] == kind:
+                return element
+        return None
+
+    def get(self, kind, slot):
+        element = self.element(kind)
+        entry = {"kind": kind, "element": element}
+        if element is None:
+            entry["slot_unchanged"] = slot[1] if slot else None
+            self.trace.append(entry)
+            return False, slot
+        y = self.y[(self.body, element["position"])]
+        read = setup_aerofoil_read(y, self.precision)
+        entry.update({"y": y, **read})
+        self.trace.append(entry)
+        return True, ("float", read["slot"])
+
+    def set(self, kind, bits):
+        element = self.element(kind)
+        entry = {"kind": kind, "set_element": element, "argument": bits}
+        if element is not None:
+            written = setup_aerofoil_written_y(bits, self.precision)
+            self.y[(self.body, element["position"])] = written["y"]
+            entry.update({"angle": written["angle"], "y_after": written["y"], "set_raised": written["raised"]})
+        self.trace.append(entry)
+        return element is not None
+
+    def lookup(self):
+        self.body = self.found_body
+        return self.found_body is not None
+
+    def warn(self, format_, argument):
+        self.trace.append({"warn": format_, "argument": argument})
+
+
+def _aerofoil_bits(bits):
+    return None if bits is None else {"bits": f"0x{bits:08x}", "value": float32_value(bits)}
+
+
+def _aerofoil_kinds(events, trace, entry):
+    """Group one run's events (run_setup_aerofoil()) and world trace by kind, in the order the steps reach them."""
+    words = {kind["kind"]: kind for kind in entry["kinds"]}
+    table = int(BODY_AEROFOIL_KINDS["table"], 16)
+    groups, current = [], None
+    trace = list(trace)
+    for event in events:
+        if event[0] == "get":
+            got = trace.pop(0)
+            element = got["element"]
+            current = {"kind": event[1], "word": BODY_AEROFOIL_KINDS["words"][event[1]][0],
+                       "element": None if element is None else {key: element[key] for key in (
+                           "position", "source", "line", "path")}}
+            if element is None:
+                current["slot_before"] = _aerofoil_bits(got["slot_unchanged"])
+            else:
+                current.update({"y": _aerofoil_bits(got["y"]), "clamped": _aerofoil_bits(got["clamped"]),
+                                "asin": _aerofoil_bits(got["asin"]), "read": _aerofoil_bits(got["slot"])})
+            groups.append(current)
+        elif event[0] == "product":
+            current["product"] = _aerofoil_bits(event[1])
+        elif event[0] == "compare":
+            current["over_one"] = event[1]
+        elif event[0] == "warn":
+            warned = trace.pop(0)
+            format_, argument = warned["warn"], warned["argument"]
+            address = f"0x{format_[1]:08x}" if format_ and format_[0] == "immediate" else None
+            if argument == AEROFOIL_BODY_NAME:
+                current["warning"] = {"format": address, "argument": "body + 1 (its name)"}
+            elif argument and argument[0] == "dword" and (argument[1] - table) % 4 == 0:
+                index = (argument[1] - table) // 4
+                current["missing"] = {"format": address, "word": BODY_AEROFOIL_KINDS["words"][index][0],
+                                      "entry": f"0x{argument[1]:08x}"}
+            else:
+                current["unknown_warning"] = {"format": address}
+        elif event[0] == "set":
+            done = trace.pop(0)
+            current.update({"argument": _aerofoil_bits(done["argument"]), "set_found": event[3]})
+            if event[3]:
+                current.update({"angle": _aerofoil_bits(done["angle"]), "y_after": _aerofoil_bits(done["y_after"]),
+                                "writes": SETUP_AEROFOIL_HELPERS["set"]["writes"]})
+        elif event[0] == "branch" and event[2] is None:
+            current["warning_branch"] = "not established: the compare's operands are not known"
+    for group in groups:
+        group["kind_entry"] = f"0x{table + 4 * group['kind']:08x}"
+        if words.get(group["kind"]):
+            group.setdefault("warning", None)
+            group.setdefault("missing", None)
+    return groups
+
+
+def _aerofoil_merge(by_precision):
+    """One JSON value from {precision: value}: the value when every precision gives the same, else
+    {"by_precision": {...}} with no claim about which precision the game uses. Dicts with the same keys and lists of
+    the same length merge item by item."""
+    values = list(by_precision.values())
+    first = values[0]
+    if all(value == first for value in values):
+        return first
+    if all(isinstance(value, dict) for value in values) and all(value.keys() == first.keys() for value in values) \
+            and not ({"bits", "value"} >= first.keys()):
+        return {key: _aerofoil_merge({precision: value[key] for precision, value in by_precision.items()})
+                for key in first}
+    if all(isinstance(value, list) for value in values) and len({len(value) for value in values}) == 1:
+        return [_aerofoil_merge({precision: value[index] for precision, value in by_precision.items()})
+                for index in range(len(first))]
+    return {"by_precision": {str(precision): value for precision, value in by_precision.items()}}
+
+
+def setup_aerofoil_lookup(name, bodies):
+    """find_body_record (0x005202b0) on a setup's name: the first body on the database's list whose name equals it,
+    ignoring the case of A-Z (compare_names_ignoring_case.asm), or None. The body loader clears EBX (0x0051ff77 in
+    load_body_database.asm) before it calls the record link (0x0051ff7b), which with EBX zero puts the record at the
+    head of the list (0x0042efe2, 0x0042efe5), and the walk starts at the head (0x005202bb) and follows + 0x10
+    (0x005202d3), so it meets the bodies in reverse file order: of two names that differ only in case, the later
+    declaration is found."""
+    for body in reversed(bodies):
+        if ascii_casefold(body["type"]) == ascii_casefold(name):
+            return body
+    return None
+
+
+def setup_aerofoil_angles(setups, bodies, entry=None, tail=None, precisions=X87_PRECISIONS):
+    """setups.json's `aerofoil_angles`: for each setup that declares AEROFOIL_ANGLES or inherits, its body and what
+    the handler and the setup copy's tail do with it, replayed over the setups in file order at each x87 precision.
+
+    The loader (called after the body loader by 0x0051f830) looks each setup's name up in the body database when its
+    :CAR_TYPE line creates the record and keeps the result at [ebp - 0x18] (setup_aerofoil_lookup()). The handler
+    (SETUP_MAPPED_HANDLERS["AEROFOIL_ANGLES"]) and the tail (SETUP_AEROFOIL_TAIL), run with run_setup_aerofoil(),
+    store the two values in the record (the copy has moved them from the parent before its tail runs), and for kind 1
+    (FRONT_SPOILER, with the first value) then kind 8 (REAR_SPOILER, with the second) call 0x005142d0, multiply what it
+    left in the out slot by the degrees constant, compare |that - the value| with 1, call 0x00514140 with the value
+    times the radians constant, and print a message when the difference is more than 1 or when 0x00514140 finds no
+    element. The loader's out slot ([ebp - 0x28]) is written nowhere else, so a 0x005142d0 that finds no element
+    leaves what the previous declaration left there (unknown before the first); the copy's ([ebp - 0x18] in its own
+    frame) starts unknown each call. A body's element + 0x0c starts as the body loader left it
+    (body_aerofoil_derived()) and changes when 0x00514140 finds the element (setup_aerofoil_written_y()).
+
+    Each entry gives the body (`body`: its name and line, or null), its list (`list`) and `events` in file order: a
+    declaration (`line`, `reads`, `stores` and `kinds`) or the copy's tail (`inherit_type`, `parent` and `kinds`).
+    Each kind gives the element 0x005142d0 and 0x00514140 find (position from the head, source block, path) or null,
+    + 0x0c before (`y`), the clamped input, the float32 asin, what the read leaves (`read`), the `product`,
+    `over_one` (the jae at 0x00524595/0x00524606 not taken), the message it prints (`warning`, with the format), the
+    `argument` (float32 bits) 0x00514140 is handed, whether it finds the element, the `angle` it stores on the stack,
+    + 0x0c after (`y_after`), the element offsets it writes (`writes`) and the `missing` message. A value that differs
+    by precision is {"by_precision": ...}. A setup no body matches is `not established` (`status`): the
+    record-creating branch then calls 0x0040a640, which is not mapped, and if that returns, 0x005142d0 would read the
+    dword at address 0x24. Every message path assumes 0x004f9600 returns with EBX, ECX, ESI and EDI kept (`assumes`):
+    it saves EBX and EDX; its callees 0x005347d4 and 0x0040a860 are not mapped."""
+    entry = SETUP_MAPPED_HANDLERS["AEROFOIL_ANGLES"] if entry is None else entry
+    tail = SETUP_AEROFOIL_TAIL if tail is None else tail
+    lists = setup_aerofoil_body_lists(bodies)
+    runs = {}
+    for precision in precisions:
+        world = SetupAerofoilWorld(lists, precision)
+        records, loader_slot, out = {}, None, {}
+        for record in setups:
+            name = record["type"]
+            body = setup_aerofoil_lookup(name, bodies)
+            current, events = {}, []
+            fields = sorted(((tag, field) for tag, field in record["fields"].items()
+                             if tag in ("AEROFOIL_ANGLES", "INHERIT_TYPE")), key=lambda item: item[1]["line"])
+            for tag, field in fields:
+                if tag == "INHERIT_TYPE":
+                    parent = field["values"][0]
+                    current = dict(records.get(parent, {}))
+                    current.update({offset: current.get(offset, 0) for offset in (0x58, 0x5c)})
+                    world.body, world.found_body, world.trace = None, body and body["type"], []
+                    machine = SetupAerofoilMachine(X87Arithmetic(precision), world, {"eax": AEROFOIL_RECORD},
+                                                   {tail["record_slot"]: AEROFOIL_RECORD, tail["out_slot"]: None},
+                                                   current)
+                    end = run_setup_aerofoil(tail["steps"], machine, tail["out_slot"], tail["targets"])
+                    if machine.problems:
+                        raise ValueError("the setup copy's AEROFOIL_ANGLES replay failed: "
+                                         + "; ".join(machine.problems))
+                    events.append({"inherit_type": field["line"], "parent": parent,
+                                   "record": {f"0x{offset:x}": _aerofoil_bits(current[offset]) for offset in (
+                                       0x58, 0x5c)},
+                                   "ends": end, "kinds": _aerofoil_kinds(machine.events, world.trace, entry)})
+                    continue
+                written = setup_aerofoil_record_writes(field, entry)
+                declaration = {"line": field["line"], "reads": written["reads"], "stores": written["stores"]}
+                reads = [int(read["bits"], 16) for read in written["reads"]]
+                for store in written["stores"]:
+                    current[int(store["offset"], 16)] = int(store["bits"], 16)
+                if body is None:
+                    events.append({**declaration, "status": SETUP_AEROFOIL_NO_BODY})
+                    continue
+                world.body, world.found_body, world.trace = body["type"], body["type"], []
+                machine = SetupAerofoilMachine(X87Arithmetic(precision), world,
+                                               {"esi": AEROFOIL_READER, "edi": AEROFOIL_RECORD},
+                                               {entry["body_slot"]: AEROFOIL_BODY, entry["out_slot"]: loader_slot},
+                                               reads=reads)
+                end = run_setup_aerofoil(entry["steps"], machine, entry["out_slot"])
+                if machine.problems:
+                    raise ValueError("the AEROFOIL_ANGLES replay failed: " + "; ".join(machine.problems))
+                loader_slot = machine.frame[entry["out_slot"]]
+                events.append({**declaration, "ends": end,
+                               "kinds": _aerofoil_kinds(machine.events, world.trace, entry)})
+            records[name] = current
+            if events:
+                out[name] = {"body": None if body is None else {"name": body["type"], "line": body["line"]},
+                             "list": None if body is None else [
+                                 {key: element[key] for key in ("position", "kind", "word", "source", "line")}
+                                 for element in lists[body["type"]]],
+                             "events": events}
+        runs[precision] = out
+    merged = {}
+    for name in runs[precisions[0]]:
+        merged[name] = _aerofoil_merge({precision: runs[precision][name] for precision in precisions})
+        merged[name]["assumes"] = [SETUP_AEROFOIL_ASSUMES] if any(
+            kind.get("warning") or kind.get("missing")
+            for run in runs.values() for event in run[name]["events"] for kind in event.get("kinds", [])) else []
+    return merged
+
+
 def setup_handler_writes(tag, field, handlers=None):
     """{record offset: (value, bits, line)} one SETUP_MAPPED_HANDLERS declaration leaves in the record: GEARING_ARRAY's
     count low byte (value only) and each row inside SETUP_GEARING_SLOTS, the last row per slot (rows outside the slots
-    are not applied; setup_gearing_writes() lists them), SUSPENSION_NATURAL_LENGTH's four dwords and MASS's six (None
-    where not established)."""
+    are not applied; setup_gearing_writes() lists them), SUSPENSION_NATURAL_LENGTH's four dwords, MASS's six (None
+    where not established) and AEROFOIL_ANGLES's two."""
     handlers = SETUP_MAPPED_HANDLERS if handlers is None else handlers
     if tag == "GEARING_ARRAY":
         writes = setup_gearing_writes(field, handlers[tag])
@@ -8568,6 +10021,8 @@ def setup_handler_writes(tag, field, handlers=None):
         return out
     if tag == "MASS":
         writes = setup_mass_writes(field, handlers[tag])
+    elif tag == "AEROFOIL_ANGLES":
+        writes = setup_aerofoil_record_writes(field, handlers[tag])
     else:
         writes = setup_suspension_writes(field, handlers[tag])
     return {int(store["offset"], 16): (store["value"], store["bits"], field["line"]) for store in writes["stores"]}
@@ -8687,7 +10142,8 @@ def setup_handler_values(records, handlers=None):
     """setups.json's `handler_values`: for each setup that declares a SETUP_MAPPED_HANDLERS tag, what that
     declaration's handler writes: GEARING_ARRAY's setup_gearing_writes() with `written_slots`, the slots its rows
     write, and `zero_slots`, the slots the record ends up with zero-filled (no declaration on its INHERIT_TYPE path
-    writes them); SUSPENSION_NATURAL_LENGTH's setup_suspension_writes(); MASS's setup_mass_writes()."""
+    writes them); SUSPENSION_NATURAL_LENGTH's setup_suspension_writes(); MASS's setup_mass_writes();
+    AEROFOIL_ANGLES's setup_aerofoil_record_writes()."""
     handlers = SETUP_MAPPED_HANDLERS if handlers is None else handlers
     state, _ = setup_handler_state(records, handlers)
     first = int(SETUP_GEARING_SLOTS["offset"], 16)
@@ -8706,6 +10162,8 @@ def setup_handler_values(records, handlers=None):
                 own[tag] = setup_suspension_writes(field, handlers[tag])
             elif tag == "MASS" and tag in handlers:
                 own[tag] = setup_mass_writes(field, handlers[tag])
+            elif tag == "AEROFOIL_ANGLES" and tag in handlers:
+                own[tag] = setup_aerofoil_record_writes(field, handlers[tag])
         if own:
             values[record["type"]] = own
     return values
@@ -8772,19 +10230,28 @@ def jump_target_text(text):
 
 # The reader each `call <name>` step of a SETUP_MAPPED_HANDLERS handler calls.
 SETUP_STEP_READERS = {"integer": INTEGER_READER, "float": FLOAT_READER, "enum": ENUM_READER}
+# Every routine a `call <name>` step calls: the readers, AEROFOIL_ANGLES's two body helpers (SETUP_AEROFOIL_HELPERS),
+# the message printer 0x004f9600 and, in the setup copy's tail, the body lookup.
+SETUP_STEP_CALLS = {**SETUP_STEP_READERS, "get": 0x005142D0, "set": 0x00514140, "warn": 0x004F9600,
+                    "lookup": 0x005202B0}
 
 
 def setup_step_text(entry, text, next_tag):
-    """The instruction text the committed disassembly shows for one SETUP_MAPPED_HANDLERS step: `call integer`,
-    `call float` and `call enum` call the readers, `je next_tag` and `jmp next_tag` jump to the tag loop, `jmp exit`
-    to the block's exit; any other step is written as capstone writes it."""
+    """The instruction text the committed disassembly shows for one SETUP_MAPPED_HANDLERS or SETUP_AEROFOIL_TAIL
+    step: `call <name>` calls SETUP_STEP_CALLS's routine, `je next_tag`, `jne next_tag` and `jmp next_tag` jump to the
+    tag loop, `jmp exit` to the block's exit, a jump to one of the entry's `targets` there, and the step `exit` is
+    the copy's `lea esp, [ebp - 0x10]`; any other step is written as capstone writes it."""
     words = text.split()
-    if words[0] == "call" and words[1] in SETUP_STEP_READERS:
-        return f"call 0x{SETUP_STEP_READERS[words[1]]:x}"
+    if text == "exit":
+        return "lea esp, [ebp - 0x10]"
+    if words[0] == "call" and words[1] in SETUP_STEP_CALLS:
+        return f"call 0x{SETUP_STEP_CALLS[words[1]]:x}"
     if words[-1] == "next_tag":
         return f"{words[0]} 0x{next_tag:x}"
     if words[-1] == "exit":
         return f"{words[0]} 0x{int(entry['block']['exit'], 16):x}"
+    if words[-1] in entry.get("targets", {}):
+        return f"{words[0]} 0x{int(entry['targets'][words[-1]], 16):x}"
     return text
 
 
@@ -8796,21 +10263,14 @@ def setup_handler_problems(lines, tag, entry, dispatch=None):
     indexed store, and its block's sites, must be steps. SUSPENSION_NATURAL_LENGTH's steps, run with run_setup_x87()
     on names, must store exactly its `values`, at exactly its record writes' offsets. MASS's steps, run with
     run_setup_moves() on its `names`, must store each record write's `source` at its offset and pass through exactly
-    its `spills`, and its enum table's count and address must be steps."""
+    its `spills`, and its enum table's count and address must be steps. AEROFOIL_ANGLES's steps, run with
+    run_setup_aerofoil(), must make its calls and stores (setup_aerofoil_handler_problems())."""
     dispatch = SETUP_DISPATCH if dispatch is None else dispatch
     next_tag = int(dispatch["next_tag"], 16)
-    text = dict(lines)
     problems = []
     if entry["steps"][0][0] != entry["handler"]:
         problems.append(f"{tag}: its first step {entry['steps'][0][0]} is not its handler {entry['handler']}")
-    previous = None
-    for va, _, step in entry["steps"]:
-        wanted = setup_step_text(entry, step, next_tag)
-        if text.get(int(va, 16)) != wanted:
-            problems.append(f"{tag}: {va} is {text.get(int(va, 16))!r}, not {wanted!r}")
-        if previous is not None and next_va(lines, previous) != int(va, 16):
-            problems.append(f"{tag}: step {va} is not the instruction after 0x{previous:08x}")
-        previous = int(va, 16)
+    problems += setup_step_chain_problems(lines, tag, entry, next_tag)
     steps = {va for va, _, _ in entry["steps"]}
     if "block" in entry:
         block = entry["block"]
@@ -8841,6 +10301,283 @@ def setup_handler_problems(lines, tag, entry, dispatch=None):
             problems.append(f"{tag}: its steps store {computed}, the map says {mapped}")
         if not failures and spills != entry["spills"]:
             problems.append(f"{tag}: its steps spill {spills}, the map says {entry['spills']}")
+    if "kinds" in entry:
+        problems += setup_aerofoil_handler_problems(lines, tag, entry)
+    return problems
+
+
+def setup_aerofoil_evidence_problems(evidence, entry=None, tail=None, helpers=None, copy=None, kinds=None):
+    """List how AEROFOIL_ANGLES's map lacks byte-checked sites in field-evidence.json beyond the handler's steps
+    (setup_evidence_problems() checks those): each kind's `entry` must be BODY_AEROFOIL_KINDS's table + 4 * its kind
+    and that kind's word must be FRONT_SPOILER (1) or REAR_SPOILER (8), each kind's `warning` and SETUP_AEROFOIL_MISSING
+    must be the byte-checked message SETUP_AEROFOIL_STRINGS gives, every SETUP_AEROFOIL_CONSTANTS float32, the clamp
+    qword and the byte 0x00535fb3 tests (0) must be byte-checked data, every step of the copy's tail
+    (SETUP_AEROFOIL_TAIL) must be a byte-checked site inside the copy with exactly its bytes and its `no_body` branch's
+    message and call must be byte-checked, and every step of every SETUP_AEROFOIL_HELPERS program must be a byte-checked
+    site inside that helper's span with exactly its bytes."""
+    entry = SETUP_MAPPED_HANDLERS["AEROFOIL_ANGLES"] if entry is None else entry
+    tail = SETUP_AEROFOIL_TAIL if tail is None else tail
+    helpers = SETUP_AEROFOIL_HELPERS if helpers is None else helpers
+    copy = SETUP_COPY if copy is None else copy
+    kinds = BODY_AEROFOIL_KINDS if kinds is None else kinds
+    problems = []
+    spans = {"setup copy": copy["span"], **{f"aerofoil {key}": helper["span"] for key, helper in helpers.items()}}
+    checks = SiteChecks(evidence, {}, problems, spans)
+    table = int(kinds["table"], 16)
+    for kind in entry["kinds"]:
+        if int(kind["entry"], 16) != table + 4 * kind["kind"]:
+            problems.append(f"AEROFOIL_ANGLES kind {kind['kind']}: its entry {kind['entry']} is not "
+                            f"{kinds['table']} + 4 * {kind['kind']}")
+        if kinds["words"][kind["kind"]][0] != {1: "FRONT_SPOILER", 8: "REAR_SPOILER"}.get(kind["kind"]):
+            problems.append(f"AEROFOIL_ANGLES kind {kind['kind']}: BODY_AEROFOIL_KINDS gives "
+                            f"{kinds['words'][kind['kind']][0]}")
+    for va in [kind["warning"] for kind in entry["kinds"]] + [SETUP_AEROFOIL_MISSING, tail["no_body"]["va"]]:
+        if va not in SETUP_AEROFOIL_STRINGS:
+            problems.append(f"AEROFOIL_ANGLES: no SETUP_AEROFOIL_STRINGS message at {va}")
+    for va, text in SETUP_AEROFOIL_STRINGS.items():
+        if checks.by_va.get(int(va, 16)) != (text.encode("ascii") + b"\0").hex():
+            problems.append(f"AEROFOIL_ANGLES: no byte-checked data {text!r} at {va}")
+    for va, raw in [*SETUP_AEROFOIL_CONSTANTS.items(), (SETUP_AEROFOIL_CLAMP["va"], SETUP_AEROFOIL_CLAMP["bytes"]),
+                    (SETUP_AEROFOIL_FLAG["va"], SETUP_AEROFOIL_FLAG["bytes"])]:
+        if checks.by_va.get(int(va, 16)) != raw:
+            problems.append(f"AEROFOIL_ANGLES: no byte-checked data {raw} at {va}")
+    for name, constants in (("handler", entry["constants"]), ("copy tail", tail["constants"])):
+        for key, va in constants.items():
+            if va not in SETUP_AEROFOIL_CONSTANTS:
+                problems.append(f"AEROFOIL_ANGLES {name}: its {key} constant {va} is not in SETUP_AEROFOIL_CONSTANTS")
+    for va, raw, text in tail["steps"]:
+        label = f"Setup copy AEROFOIL_ANGLES tail step {va}"
+        found = checks.site(label, va, "setup copy")
+        if found is not None and found != raw:
+            problems.append(f"{label}: site {va} ({found}) is not {raw} ({text})")
+    no_body = tail["no_body"]
+    checks.exact("Setup copy no-body message", no_body["message"], "68" + le32(int(no_body["va"], 16)), "setup copy")
+    checks.call("Setup copy no-body report", no_body["call"], no_body["target"], "setup copy")
+    for key, helper in helpers.items():
+        for va, raw, text in helper["steps"]:
+            label = f"AEROFOIL {key} step {va}"
+            found = checks.site(label, va, f"aerofoil {key}")
+            if found is not None and found != raw:
+                problems.append(f"{label}: site {va} ({found}) is not {raw} ({text})")
+    return problems
+
+
+# The byte 0x00535fb3 tests before its fpatan (test byte ptr [0x598018], 1): 0 in fr3.exe's image.
+SETUP_AEROFOIL_FLAG = {"va": "0x00598018", "bytes": "00"}
+
+
+def load_setup_aerofoil_exports(selected=None, helpers=None):
+    """The committed disassembly of each exported SETUP_AEROFOIL_HELPERS program, by key."""
+    selected = REPO_ROOT / "analysis/selected" if selected is None else Path(selected)
+    helpers = SETUP_AEROFOIL_HELPERS if helpers is None else helpers
+    return {key: asm_lines((selected / f"{helper['label']}.asm").read_text())
+            for key, helper in helpers.items() if helper.get("export")}
+
+
+def setup_aerofoil_helper_problems(exports=None, helpers=None):
+    """List how SETUP_AEROFOIL_HELPERS disagrees with the committed exports and with itself.
+
+    Each program's steps must start at its span's start, lie inside its span, decode (capstone's text is in the
+    committed export, or a test decodes them) and run forward in VA order. An exported helper's steps must be every
+    instruction of its committed export, in order. `get` and `set` must walk as `walk` says: load the list head from
+    [eax + list], compare EDX with the element's dword at + kind, and follow [element + next]. `set` must hand
+    `direction` element + 8 (lea eax, [ecx + 8]) before calling it, `direction` must write [edx], [edx + 4], [edx + 8]
+    and [edx + 0xc] (element + 0x08..+ 0x14), and `set`'s own writes through ECX must be exactly the rest of `writes`;
+    neither helper may write through ECX, the element, any other way. Every call in a program must call another
+    program, or 0x0053b354 or 0x0053e7d3 (the branches setup_aerofoil_read() does not take)."""
+    helpers = SETUP_AEROFOIL_HELPERS if helpers is None else helpers
+    exports = load_setup_aerofoil_exports(helpers=helpers) if exports is None else exports
+    problems = []
+    starts = {helper["span"][0] for helper in helpers.values()} | {0x0053B354, 0x0053E7D3}
+    for key, helper in helpers.items():
+        steps = [(int(va, 16), raw, text) for va, raw, text in helper["steps"]]
+        start, end = helper["span"]
+        if steps[0][0] != start:
+            problems.append(f"AEROFOIL {key}: its first step is 0x{steps[0][0]:08x}, not its span's start 0x{start:08x}")
+        if any(not start <= va < end or va + len(raw) // 2 > end for va, raw, _ in steps):
+            problems.append(f"AEROFOIL {key}: a step lies outside 0x{start:08x}..0x{end:08x}")
+        if [va for va, _, _ in steps] != sorted({va for va, _, _ in steps}):
+            problems.append(f"AEROFOIL {key}: its steps are not in VA order")
+        for va, _, text in steps:
+            match = re.fullmatch(r"call (0x[0-9a-f]+)", text)
+            if match and int(match.group(1), 16) not in starts:
+                problems.append(f"AEROFOIL {key}: 0x{va:08x} calls {match.group(1)}, which no program maps")
+        if helper.get("export"):
+            lines = exports.get(key)
+            if lines is None:
+                problems.append(f"AEROFOIL {key}: no committed export {helper['label']}.asm")
+            elif [(va, text) for va, _, text in steps] != [(va, text) for va, text in lines if va < end]:
+                problems.append(f"AEROFOIL {key}: its steps are not the instructions of {helper['label']}.asm")
+        if "walk" in helper:
+            walk, texts = helper["walk"], [text for _, _, text in steps]
+            head = [re.fullmatch(rf"mov (e[a-d]x), dword ptr \[eax \+ 0x{walk['list']:x}\]", text) for text in texts]
+            element = next((match.group(1) for match in head if match), None)
+            wanted = [f"cmp edx, dword ptr [{element}]" if walk["kind"] == 0
+                      else f"cmp edx, dword ptr [{element} + 0x{walk['kind']:x}]",
+                      f"mov {element}, dword ptr [{element} + 0x{walk['next']:x}]"]
+            if element is None or any(text not in texts for text in wanted):
+                problems.append(f"AEROFOIL {key}: its steps do not walk the list from + 0x{walk['list']:x} by "
+                                f"+ 0x{walk['next']:x}, comparing EDX with + 0x{walk['kind']:x}")
+        if "writes" in helper:
+            own = sorted(int(match.group(1), 16) for _, _, text in steps
+                         for match in [re.fullmatch(r"fstp? dword ptr \[ecx \+ (0x[0-9a-f]+)\]", text)] if match)
+            other = [text for _, _, text in steps if re.match(r"(?:mov|fstp?|fistp?|inc|dec|add|sub) \w+ ptr \[ecx",
+                                                              text) and not re.fullmatch(
+                r"fstp? dword ptr \[ecx \+ (0x[0-9a-f]+)\]", text)]
+            direction = [(int(va, 16), text) for va, _, text in helpers["direction"]["steps"]]
+            through_edx = sorted(int(match.group(1) or "0", 16) for _, text in direction
+                                 for match in [re.fullmatch(r"(?:fstp|mov) dword ptr \[edx(?: \+ (0x[0-9a-f]+|\d))?\]"
+                                                            r"(?:, .*)?", text)] if match)
+            texts = [text for _, _, text in steps]
+            calls = [i for i, text in enumerate(texts) if text == f"call 0x{helpers['direction']['span'][0]:x}"]
+            handed = calls and "lea eax, [ecx + 8]" in texts[:calls[0]] and not any(
+                text.startswith("lea eax") or text.startswith("mov eax") for text in
+                texts[texts.index("lea eax, [ecx + 8]") + 1:calls[0]])
+            listed = sorted(int(offset, 16) for offset in helper["writes"])
+            derived = sorted({8 + offset for offset in through_edx} | set(own))
+            if not handed or through_edx != [0, 4, 8, 0xc] or other or derived != listed:
+                problems.append(f"AEROFOIL {key}: it writes element + {[hex(offset) for offset in derived]} "
+                                f"(direction through EDX + {[hex(offset) for offset in through_edx]}, other writes "
+                                f"{other}), the map says {helper['writes']}")
+    return problems
+
+
+# The bytes after a SETUP_AEROFOIL_TAIL `exit` step that copy_setup_record's `exits` check: lea esp, [ebp - 0x10],
+# then pop edi, esi, ecx, ebx, ebp and ret.
+SETUP_COPY_EXIT_BYTES = 9
+
+
+def setup_step_chain_problems(lines, tag, entry, next_tag):
+    """List how a step chain disagrees with the committed disassembly: each step's VA must hold its text
+    (setup_step_text()) and each next step must be the instruction after the one before (after an `exit` step, the
+    first instruction past its pops and ret), so nothing else runs between them."""
+    text = dict(lines)
+    problems, previous = [], None
+    for va, _, step in entry["steps"]:
+        wanted = setup_step_text(entry, step, next_tag)
+        if text.get(int(va, 16)) != wanted:
+            problems.append(f"{tag}: {va} is {text.get(int(va, 16))!r}, not {wanted!r}")
+        if previous is not None:
+            after = previous[0] + SETUP_COPY_EXIT_BYTES if previous[1] == "exit" else next_va(lines, previous[0])
+            if after != int(va, 16):
+                problems.append(f"{tag}: step {va} is not the instruction after 0x{previous[0]:08x}")
+        previous = (int(va, 16), step)
+    return problems
+
+
+class _AerofoilScenario:
+    """A world for setup_aerofoil_run_problems(): get(kind) finds an element and leaves `slots[kind]`; set() finds
+    one when `found`; lookup() finds the body; each call is recorded in `calls`."""
+
+    def __init__(self, slots, found):
+        self.slots, self.found, self.calls = slots, found, []
+
+    def get(self, kind, slot):
+        self.calls.append(("get", kind))
+        return True, ("float", self.slots[kind])
+
+    def set(self, kind, bits):
+        self.calls.append(("set", kind, bits))
+        return self.found
+
+    def lookup(self):
+        self.calls.append(("lookup",))
+        return True
+
+    def warn(self, format_, argument):
+        self.calls.append(("warn", format_, argument))
+
+
+SETUP_AEROFOIL_MISSING = "0x00582104"
+
+
+def _aerofoil_expected_calls(kinds, arguments, found):
+    """The calls an AEROFOIL_ANGLES run makes, kind by kind, when every compare is more than 1 apart unless `found`:
+    get, then (not `found`) the kind's more-than-1 message with the body's name, set with the argument, and (not
+    `found`) the missing message with the kind's word table entry."""
+    calls = []
+    for kind, argument in zip(kinds, arguments, strict=True):
+        calls.append(("get", kind["kind"]))
+        if not found:
+            calls.append(("warn", ("immediate", int(kind["warning"], 16)), AEROFOIL_BODY_NAME))
+        calls.append(("set", kind["kind"], argument))
+        if not found:
+            calls.append(("warn", ("immediate", int(SETUP_AEROFOIL_MISSING, 16)), ("dword", int(kind["entry"], 16))))
+    return calls
+
+
+def setup_aerofoil_run_problems(label, steps, kinds, constants, *, start, out_slot, targets=None,
+                                ends=("next_tag",), lookup=False):
+    """Run one AEROFOIL_ANGLES step chain (the handler or the copy's tail) with run_setup_aerofoil() at the 64-bit
+    precision on two scenarios, with the values -11.0 and -8.4: get leaves each value scaled back to radians (each
+    compare within 1, no message, set finds its element), or leaves 1.0 for both (both more-than-1 messages) and set
+    finds nothing (both missing messages). Each must make _aerofoil_expected_calls() (after the body
+    lookup when `lookup`), pass set f32(value * the radians constant), keep + 0x58 and + 0x5c, and end at one of
+    `ends`. `start(first, second)` gives the run's registers, frame, record and reads."""
+    problems = []
+    domain = X87Arithmetic(64)
+    values = (0xc1300000, 0xc1066666)  # -11.0 and -8.4 as float32
+    radians, degrees = (_aerofoil_constant(constants[name]) for name in ("radians", "degrees"))
+    arguments = [domain.store(domain.multiply(domain.load(value), domain.load(radians))) for value in values]
+    for found in (True, False):
+        slots = {kind["kind"]: (domain.store(domain.divide(domain.load(value), domain.load(degrees))) if found
+                                else 0x3f800000) for kind, value in zip(kinds, values, strict=True)}
+        world = _AerofoilScenario(slots, found)
+        registers, frame, record, reads = start(*values)
+        machine = SetupAerofoilMachine(X87Arithmetic(64), world, registers, frame, record, reads)
+        end = run_setup_aerofoil(steps, machine, out_slot, targets)
+        problems += [f"{label}: {problem}" for problem in machine.problems]
+        if machine.problems:
+            continue
+        if end not in ends:
+            problems.append(f"{label}: the run ends at {end}, not {' or '.join(ends)}")
+        expected = [("lookup",)] * lookup + _aerofoil_expected_calls(kinds, arguments, found)
+        if world.calls != expected:
+            problems.append(f"{label}: its run makes {world.calls}, the map says {expected}")
+        if (machine.record.get(0x58), machine.record.get(0x5c)) != values:
+            problems.append(f"{label}: its run leaves + 0x58/+ 0x5c {machine.record.get(0x58)}/"
+                            f"{machine.record.get(0x5c)}, not the two values")
+    return problems
+
+
+def setup_aerofoil_tail_problems(lines, tail=None, entry=None):
+    """List how the setup copy's tail (copy_setup_record.asm) disagrees with SETUP_AEROFOIL_TAIL: its steps must be
+    the committed instructions (setup_step_chain_problems()), and run_setup_aerofoil() on them must make the calls the
+    handler makes for the same `kinds` after the body lookup (setup_aerofoil_run_problems()), with the record's values
+    already at + 0x58 and + 0x5c, and end at `exit`; the copy may use its out slot only at the steps."""
+    tail = SETUP_AEROFOIL_TAIL if tail is None else tail
+    entry = SETUP_MAPPED_HANDLERS["AEROFOIL_ANGLES"] if entry is None else entry
+    label = "setup copy tail"
+    problems = setup_step_chain_problems(lines, label, {"targets": tail["targets"], **tail}, None)
+    problems += setup_aerofoil_run_problems(
+        label, tail["steps"], entry["kinds"], tail["constants"], out_slot=tail["out_slot"], targets=tail["targets"],
+        ends=("exit",), lookup=True,
+        start=lambda first, second: ({}, {tail["record_slot"]: AEROFOIL_RECORD, tail["out_slot"]: None},
+                                     {0x58: first, 0x5c: second}, []))
+    slot = f"[ebp - 0x{-tail['out_slot']:x}]"
+    users = sorted(va for va, line in lines if slot in line)
+    steps = sorted(int(va, 16) for va, _, text in tail["steps"] if slot in text)
+    if users != steps:
+        problems.append(f"{label}: the copy uses its out slot {slot} at {[hex(va) for va in users]}, not only at its "
+                        f"steps {[hex(va) for va in steps]}")
+    return problems
+
+
+def setup_aerofoil_handler_problems(lines, tag, entry):
+    """List how AEROFOIL_ANGLES's handler disagrees with its map: run_setup_aerofoil() on its steps must store the
+    first value at + 0x58 and the second at + 0x5c and make the calls _aerofoil_expected_calls() gives for its
+    `kinds` (setup_aerofoil_run_problems()); and in the loader only the handler may use its out slot
+    ([ebp - 0x28]): its two lea and the fld and fst after each 0x005142d0 call."""
+    problems = setup_aerofoil_run_problems(
+        tag, entry["steps"], entry["kinds"], entry["constants"], out_slot=entry["out_slot"],
+        start=lambda first, second: ({"esi": AEROFOIL_READER, "edi": AEROFOIL_RECORD},
+                                     {entry["body_slot"]: AEROFOIL_BODY, entry["out_slot"]: None}, {}, [first, second]))
+    slot = f"[ebp - 0x{-entry['out_slot']:x}]"
+    users = sorted(va for va, line in lines if slot in line)
+    steps = sorted(int(va, 16) for va, _, text in entry["steps"] if slot in text)
+    if users != steps:
+        problems.append(f"{tag}: the loader uses its out slot {slot} at {[hex(va) for va in users]}, not only at its "
+                        f"steps {[hex(va) for va in steps]}")
     return problems
 
 
@@ -9285,15 +11022,24 @@ def setup_evidence_problems(evidence, tag_ids, stores=None, dispatch_only=None, 
             if raw_bytes is not None and raw != raw_bytes:
                 problems.append(f"{label}: site {va} ({raw}) is not {raw_bytes} ({step})")
             elif words[0] == "call":
-                checks.call(label, va, SETUP_STEP_READERS[words[1]])
+                checks.call(label, va, SETUP_STEP_CALLS[words[1]])
             elif words[0].startswith("j"):
-                target = int(dispatch["next_tag"] if words[-1] == "next_tag" else entry["block"]["exit"], 16)
-                decoded = conditional_jump(raw, int(va, 16))
+                target = int(dispatch["next_tag"] if words[-1] == "next_tag" else words[-1]
+                             if words[-1].startswith("0x") else entry["block"]["exit"], 16)
+                decoded = step_jump(raw, int(va, 16))
                 if not (jump_target(raw, int(va, 16)) == target if words[0] == "jmp"
                         else decoded and decoded[0] == words[0][1:] and decoded[1] == target):
                     problems.append(f"{label}: site {va} ({raw}) is not {words[0]} to 0x{target:08x}")
             if index + 1 < len(steps) and int(va, 16) + len(raw) // 2 != int(steps[index + 1][0], 16):
                 problems.append(f"{label}: the next step {steps[index + 1][0]} does not start where it ends")
+    for tag, entry in handlers.items():
+        for reader, registers in entry.get("preserved", {}).items():
+            for register, sites in registers.items():
+                where = f"{reader} reader"
+                checks.exact(f"{tag}: the {where} saves {register.upper()}", sites["save"], PUSH_BYTES[register],
+                             where)
+                for va in sites["restore"]:
+                    checks.exact(f"{tag}: the {where} restores {register.upper()}", va, POP_BYTES[register], where)
     gearing = handlers.get("GEARING_ARRAY")
     if gearing:
         slot = gearing["slot"]
@@ -9302,12 +11048,6 @@ def setup_evidence_problems(evidence, tag_ids, stores=None, dispatch_only=None, 
         if slot["scale"] != 4:
             problems.append("GEARING_ARRAY: its indexed store scales ECX by 4 (SIB 0x8f), the map says "
                             f"{slot['scale']}")
-        for reader, registers in gearing["preserved"].items():
-            for register, sites in registers.items():
-                where = f"{reader} reader"
-                checks.exact(f"The {where} saves {register.upper()}", sites["save"], PUSH_BYTES[register], where)
-                for va in sites["restore"]:
-                    checks.exact(f"The {where} restores {register.upper()}", va, POP_BYTES[register], where)
         block = gearing["block"]
         checks.call("GEARING_ARRAY count read", block["line"], INTEGER_READER)
         checks.exact("GEARING_ARRAY count in EDX", block["count_in_edx"], "89c2")
@@ -9338,12 +11078,19 @@ def setup_evidence_problems(evidence, tag_ids, stores=None, dispatch_only=None, 
         checks.call("Setup reader opening", reader_type["call"], reader_type["target"])
         if not int(reader_type["type"], 16) < int(reader_type["call"], 16):
             problems.append("Setup reader type: the xor ebx, ebx does not come before the reader opening")
-    aerofoil = dispatch_only.get("AEROFOIL_ANGLES")
-    if aerofoil:
-        match = aerofoil["body_match"]
-        checks.operand("AEROFOIL_ANGLES body record", match["slot"], {"kind": "load", "width": "dword", "base": "ebp",
-                                                                      "disp": -0x18, "register": "eax"})
-        checks.call("AEROFOIL_ANGLES body match", match["call"], match["target"])
+    checks.exact("Setup body lookup test", body["test"], "85c0")
+    jump("Setup body found", body["found"], "ne", dispatch["next_tag"])
+    checks.exact("Setup no-body name", body["name_push"], "57")
+    checks.exact("Setup no-body message", body["message"]["site"], "ba" + le32(int(body["message"]["va"], 16)))
+    checks.exact("Setup no-body message push", body["message"]["push"], "52")
+    data("Setup no-body message", body["message"]["va"], SETUP_AEROFOIL_STRINGS[body["message"]["va"]])
+    checks.call("Setup no-body report", body["report"]["call"], body["report"]["target"])
+    raw = checks.site("Setup no-body next tag", body["next"])
+    if raw is not None and jump_target(raw, int(body["next"], 16)) != int(dispatch["next_tag"], 16):
+        problems.append(f"Setup no-body next tag: site {body['next']} ({raw}) is not a jump back to "
+                        + dispatch["next_tag"])
+    if "AEROFOIL_ANGLES" in handlers:
+        problems += setup_aerofoil_evidence_problems(evidence, handlers["AEROFOIL_ANGLES"], copy=copy)
 
     inherit_path_problems(checks, copy, SETUP_NAME_BYTES)
     lookup_shape_problems(checks, "setup lookup", lookup, int(SETUP_LOOKUP["database"], 16))
@@ -9444,8 +11191,32 @@ def unmapped_setup_tags(records, stores=None, dispatch_only=None, handlers=None)
     return dict(sorted(unmapped.items()))
 
 
-def verify_setups(records, evidence, tag_ids, header, loader, copy_lines):
-    """Check the parsed demo setups and the setup maps; return the summary verify_text_databases() adds."""
+def setup_aerofoil_summary(angles):
+    """Count what setup_aerofoil_angles() gives, in SETUP_DEMO_AEROFOIL's shape: declarations, copy tails, setups with
+    no body, (record, line or INHERIT_TYPE line, kind) for kinds over 1 at every precision, kinds 0x00514140 does not
+    find, and compares whose result is not one value."""
+    out = {"declarations": 0, "copy_tails": 0, "no_body": [], "missing": [], "unknown_branches": 0, "over_one": []}
+    for name, entry in angles.items():
+        if entry["body"] is None:
+            out["no_body"].append(name)
+        for event in entry["events"]:
+            out["copy_tails" if "inherit_type" in event else "declarations"] += 1
+            line = event.get("line", event.get("inherit_type"))
+            for kind in event.get("kinds", []):
+                if kind.get("over_one") is True:
+                    out["over_one"].append((name, line, kind["kind"]))
+                elif kind.get("over_one") is not False:
+                    out["unknown_branches"] += 1
+                if kind.get("set_found") is not True:
+                    out["missing"].append((name, line, kind["kind"]))
+    return out
+
+
+def verify_setups(records, evidence, tag_ids, header, loader, copy_lines, bodies=None, aerofoil_exports=None,
+                  aerofoil_counts=None):
+    """Check the parsed demo setups and the setup maps; return the summary verify_text_databases() adds. With the
+    body records, also replay AEROFOIL_ANGLES (setup_aerofoil_angles()) and, given `aerofoil_counts`
+    (SETUP_DEMO_AEROFOIL for the demo's two files), require setup_aerofoil_summary() to equal them."""
     require(len(records) == SETUP_DEMO_COUNTS["records"], f"Setup record count mismatch: {len(records)}")
     inherits = {record["type"]: record["fields"]["INHERIT_TYPE"]["values"][0]
                 for record in records if "INHERIT_TYPE" in record["fields"]}
@@ -9504,13 +11275,30 @@ def verify_setups(records, evidence, tag_ids, header, loader, copy_lines):
     require(not problems, "Setup copy disagrees with SETUP_COPY: " + "; ".join(problems))
     problems = setup_layout_problems(header)
     require(not problems, "Setup stores disagree with recovered/fr3_database_layouts.h: " + "; ".join(problems))
+    problems = setup_aerofoil_helper_problems(aerofoil_exports) + setup_aerofoil_tail_problems(copy_lines)
+    require(not problems, "AEROFOIL_ANGLES's helpers or the setup copy's tail disagree with their maps: "
+            + "; ".join(problems))
+    aerofoil = None
+    if bodies is not None:
+        aerofoil = setup_aerofoil_summary(setup_aerofoil_angles(records, bodies))
+        require(aerofoil_counts is None or aerofoil == aerofoil_counts,
+                f"Setup AEROFOIL_ANGLES replay mismatch: {aerofoil}")
     return {"setup_records": len(records), "setup_inheritances": len(inherits),
             "setup_mapped_tags": len(SETUP_FIELD_STORES), "setup_mapped_handler_tags": sorted(SETUP_MAPPED_HANDLERS),
             "setup_dispatch_only_tags": sorted(SETUP_DISPATCH_ONLY), "setup_gearing_arrays": gearing,
             "setup_gearing_outside_slots": outside, "setup_gearing_counts_over_byte": over,
             "setup_suspension_natural_lengths": len(suspensions), "setup_masses": len(masses),
             "setup_mass_word_indices": mass_indices, "setup_mass_unlisted_words": mass_unlisted,
-            "setup_mass_resolved_inheriting": resolved, "setup_untagged_lines": untagged}
+            "setup_mass_resolved_inheriting": resolved, "setup_untagged_lines": untagged,
+            "setup_aerofoil_angles": aerofoil}
+
+
+def demo_database(database, manifest_path=REPO_ROOT / "analysis/demo-file-manifest.json"):
+    """True when `database` (read_database()) was parsed from the demo's file: the SHA-256 the committed demo file
+    manifest records for its path, as record_compare.is_demo() checks. The replay counts that depend on two files
+    together (SETUP_DEMO_AEROFOIL) are required only then."""
+    recorded = {item["path"]: item["sha256"] for item in json.loads(Path(manifest_path).read_text())}
+    return recorded.get(database["source"]) == database["sha256"]
 
 
 def load_known_tags(path=REPO_ROOT / "analysis/tags.json"):
@@ -9559,14 +11347,15 @@ def table_dimensions(records, tag):
 
 
 def verify_text_databases(game_dir, known_tags, evidence=None, tag_ids=None, header=None, brake_loader=None,
-                          body_loader=None, body_helper=None, body_exports=None, setup_loader=None, setup_copy=None):
+                          body_loader=None, body_helper=None, body_exports=None, setup_loader=None, setup_copy=None,
+                          setup_aerofoil=None):
     """Check the parsed demo databases against the counts observed in the data.
 
     evidence is the field-evidence.json site list, tag_ids the analysis/tags.json name-to-ID map, header the
     text of recovered/fr3_database_layouts.h and brake_loader, body_loader, body_helper, setup_loader and setup_copy
     the asm_lines() of load_brake_database.asm, load_body_database.asm, derive_body_dimensions.asm,
-    load_setup_database.asm and copy_setup_record.asm, and body_exports load_body_list_exports(); by default the
-    committed ones are read.
+    load_setup_database.asm and copy_setup_record.asm, body_exports load_body_list_exports() and setup_aerofoil
+    load_setup_aerofoil_exports(); by default the committed ones are read.
     """
     engines = read_database(game_dir, DATABASES["engines"], known_tags)["records"]
     gearboxes = read_database(game_dir, DATABASES["gearboxes"], known_tags)["records"]
@@ -9679,7 +11468,8 @@ def verify_text_databases(game_dir, known_tags, evidence=None, tag_ids=None, hea
     require(not problems, "Brake loader dispatch disagrees with BRAKE_FIELD_STORES: " + "; ".join(problems))
     problems = brake_layout_problems(load_layout_header() if header is None else header)
     require(not problems, "Brake stores disagree with recovered/fr3_database_layouts.h: " + "; ".join(problems))
-    bodies = read_database(game_dir, DATABASES["bodies"], known_tags)["records"]
+    body_database = read_database(game_dir, DATABASES["bodies"], known_tags)
+    bodies = body_database["records"]
     require(len(bodies) == BODY_DEMO_COUNTS["records"], f"Body record count mismatch: {len(bodies)}")
     body_inherits = [record["type"] for record in bodies if "INHERIT_TYPE" in record["fields"]]
     require(len(body_inherits) == BODY_DEMO_COUNTS["inheritances"], f"Body inheritance count mismatch: "
@@ -9771,10 +11561,14 @@ def verify_text_databases(game_dir, known_tags, evidence=None, tag_ids=None, hea
     inexact = sorted(f"{car} {tag}" for car, entries in references.items() for tag, entry in entries.items()
                      if entry["match"] != "exact")
     require(not inexact, "Car references that match only ignoring case: " + ", ".join(inexact))
-    setups = verify_setups(read_database(game_dir, DATABASES["setups"], known_tags)["records"], evidence, tag_ids,
+    setup_database = read_database(game_dir, DATABASES["setups"], known_tags)
+    setups = verify_setups(setup_database["records"], evidence, tag_ids,
                            load_layout_header() if header is None else header,
                            load_setup_loader_lines() if setup_loader is None else setup_loader,
-                           load_setup_copy_lines() if setup_copy is None else setup_copy)
+                           load_setup_copy_lines() if setup_copy is None else setup_copy, bodies,
+                           setup_aerofoil,
+                           SETUP_DEMO_AEROFOIL if demo_database(setup_database) and demo_database(body_database)
+                           else None)
     return {**setups, "engine_records": len(engines), "gearbox_records": len(gearboxes), "torque_arrays": len(torque),
             "engine_mapped_tags": len(ENGINE_FIELD_STORES), "gearbox_mapped_tags": len(GEARBOX_FIELD_STORES),
             "torque_rows": [min(len(f["rows"]) for f in torque), max(len(f["rows"]) for f in torque)],
@@ -9809,7 +11603,8 @@ def write_databases(game_dir, output, known_tags, stems=tuple(DATABASES), bases=
     default the basis car_reference_bases() gives on the committed field-evidence.json and tag registry.
     brakes.json adds `effective_fields`, effective_brake_fields() of its records, bodies.json
     effective_body_fields() of its and `lists`, resolve_body_lists() of its, and setups.json `handler_values`,
-    setup_handler_values() of its, and `effective_fields`, effective_setup_fields() of its.
+    setup_handler_values() of its, `effective_fields`, effective_setup_fields() of its, and `aerofoil_angles`,
+    setup_aerofoil_angles() of its against the body database (parsed once, whether or not stems writes it).
     """
     require(Path(game_dir).is_dir(), f"Game directory does not exist: {game_dir}")
     require(set(stems) <= set(DATABASES), f"Unknown text databases: {sorted(set(stems) - set(DATABASES))}")
@@ -9841,6 +11636,8 @@ def write_databases(game_dir, output, known_tags, stems=tuple(DATABASES), bases=
         if stem == "setups":
             database["handler_values"] = setup_handler_values(database["records"])
             database["effective_fields"] = effective_setup_fields(database["records"])
+            database["aerofoil_angles"] = setup_aerofoil_angles(database["records"],
+                                                                parsed_once("bodies")["records"])
         if stem == "engines":
             database["effective_fields"] = effective_engine_fields(database["records"])
             database["untagged_inherit_consequences"] = untagged_inherit_consequences(database["records"])

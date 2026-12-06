@@ -52,7 +52,7 @@ from text_database import (BODY_COPY, BODY_DEMO_TAGS, BODY_DISPATCH, BODY_FIELD_
                            load_body_loader_lines, parse_bodies, unmapped_body_tags)
 from text_database import (SETUP_COPY, SETUP_DEMO_INHERITS, SETUP_DEMO_TAGS, SETUP_DISPATCH,
                            SETUP_DISPATCH_ONLY, SETUP_FIELD_STORES, SETUP_GEARING_SLOTS, SETUP_MAPPED_HANDLERS,
-                           SETUP_RECORD, SETUP_UNRESOLVED, X87SetupNames, check_effective_setup_handlers,
+                           SETUP_RECORD, X87SetupNames, check_effective_setup_handlers,
                            decode_setup_move, decode_setup_x87, effective_setup_fields, load_setup_copy_lines,
                            load_setup_loader_lines, parse_setups, run_setup_moves, run_setup_x87, setup_copy_problems,
                            setup_dispatch_problems, setup_evidence_problems, setup_gearing_writes,
@@ -5347,13 +5347,17 @@ class EffectiveSetupFieldsTests(unittest.TestCase):
         self.assertEqual([item["field"] for item in entry["handler_fields"]["GEARING_ARRAY"]],
                          ["gearing_array_count_low_byte", *SETUP_GEARING_SLOTS["fields"]])
 
-    def test_aerofoil_angles_stays_unresolved_and_mass_resolves(self):
+    def test_aerofoil_angles_and_mass_resolve(self):
         records = parse_setup_text(SETUP_VALID.replace(":GEARING_ARRAY 0\n", ":MASS BALLAST, 1, 2, 3, 4\n"
                                                                              ":AEROFOIL_ANGLES 0.1, 0.2\n"))
         entry = effective_setup_fields(records)["CHILD"]
-        self.assertEqual([(item["tag"], item["status"]) for item in entry["unresolved"]],
-                         [("AEROFOIL_ANGLES", SETUP_UNRESOLVED)])
-        self.assertEqual(set(entry["handler_fields"]), {"GEARING_ARRAY", "SUSPENSION_NATURAL_LENGTH", "MASS"})
+        self.assertEqual(entry["unresolved"], [])
+        self.assertEqual(set(entry["handler_fields"]),
+                         {"GEARING_ARRAY", "SUSPENSION_NATURAL_LENGTH", "MASS", "AEROFOIL_ANGLES"})
+        aerofoil = [(item["offset"], item["field"], item["status"], item["bits"])
+                    for item in entry["handler_fields"]["AEROFOIL_ANGLES"]]
+        self.assertEqual(aerofoil, [("0x58", "aerofoil_angles_58", "declared", "0x3dcccccd"),
+                                    ("0x5c", "aerofoil_angles_5c", "declared", "0x3e4ccccd")])
         mass = [(item["offset"], item["status"], item["bits"]) for item in entry["handler_fields"]["MASS"]]
         self.assertEqual(mass, [("0x114", "declared", "0x00000001"), ("0x118", "declared", "0x40000000"),
                                 ("0x11c", "declared", "0x40400000"), ("0x120", "declared", "0x40800000"),
@@ -5663,6 +5667,206 @@ def setup_handler_problems_for(lines, handlers):
     return setup_dispatch_problems(lines, load_tag_ids(), handlers=handlers)
 
 
+AEROFOIL_FLAT = ((0, 0, 0), (0, 0, 1), (1, 0, 1), (1, 0, 0))
+
+
+def aerofoil_flat_block(word):
+    """An AEROFOIL block whose derived + 0x0c is exactly 1.0 (0x3f800000) at every precision, so 0x005142d0 reads
+    f32(f32(asin(1)) - 0x3fc90fdb) = -0.0 and the product is -0.0."""
+    return ":AEROFOIL\n:TYPE " + word + "\n" + "".join(":POSITION %s %s %s\n" % point for point in AEROFOIL_FLAT)
+
+
+AEROFOIL_BODIES = (":TYPE B\n" + aerofoil_flat_block("FRONT_SPOILER") + aerofoil_flat_block("ROOF")
+                   + ":TYPE C\n" + aerofoil_flat_block("FRONT_SPOILER") + aerofoil_flat_block("REAR_SPOILER")
+                   + ":TYPE e\n" + aerofoil_flat_block("REAR_SPOILER") + aerofoil_flat_block("FRONT_SPOILER")
+                   + ":END\n")
+AEROFOIL_SETUPS = (":CAR_TYPE B\n:AEROFOIL_ANGLES -1.0, -8.4\n:CAR_TYPE C\n:AEROFOIL_ANGLES -1.0000001, 1.0\n"
+                   ":CAR_TYPE D\n:AEROFOIL_ANGLES 2, 3\n:CAR_TYPE E\n:INHERIT_TYPE B\n:END\n")
+
+
+class SetupAerofoilTests(unittest.TestCase):
+    def angles(self, setups=AEROFOIL_SETUPS, bodies=AEROFOIL_BODIES):
+        return text_database.setup_aerofoil_angles(parse_setup_text(setups), parse_bodies(bodies, TAGS))
+
+    def kinds(self, angles, name, event=0):
+        return {kind["kind"]: kind for kind in angles[name]["events"][event]["kinds"]}
+
+    def test_committed_disassembly_and_evidence_agree_with_the_maps(self):
+        self.assertEqual(text_database.setup_aerofoil_helper_problems(), [])
+        self.assertEqual(text_database.setup_aerofoil_tail_problems(load_setup_copy_lines()), [])
+        self.assertEqual(text_database.setup_aerofoil_evidence_problems(load_field_evidence()), [])
+        self.assertEqual(SETUP_DISPATCH_ONLY, {})
+        entry = SETUP_MAPPED_HANDLERS["AEROFOIL_ANGLES"]
+        self.assertEqual((entry["steps"][0][0], entry["steps"][-1]), ("0x00524559", ("0x00524651", "e938fbffff",
+                                                                                     "jmp next_tag")))
+
+    def test_each_step_is_what_capstone_decodes_from_its_bytes(self):
+        import capstone
+        decoder = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
+        entry = SETUP_MAPPED_HANDLERS["AEROFOIL_ANGLES"]
+        programs = [(entry, entry["steps"]), (text_database.SETUP_AEROFOIL_TAIL, text_database.SETUP_AEROFOIL_TAIL["steps"])]
+        programs += [({}, helper["steps"]) for helper in text_database.SETUP_AEROFOIL_HELPERS.values()]
+        count = 0
+        for owner, steps in programs:
+            for va, raw, text in steps:
+                with self.subTest(va=va):
+                    decoded = list(decoder.disasm(bytes.fromhex(raw), int(va, 16)))
+                    self.assertEqual(len(decoded), 1)
+                    written = f"{decoded[0].mnemonic} {decoded[0].op_str}".strip()
+                    self.assertEqual(written, text_database.setup_step_text(owner, text, 0x0052418e))
+                    count += 1
+        self.assertEqual(count, 76 + 77 + sum(len(helper["steps"])
+                                              for helper in text_database.SETUP_AEROFOIL_HELPERS.values()))
+
+    def test_the_read_and_the_write_back(self):
+        for precision in X87_PRECISIONS:
+            read = text_database.setup_aerofoil_read(0x3f800000, precision)
+            self.assertEqual((read["clamped"], read["asin"], read["slot"]), (0x3f800000, 0x3fc90fdb, 0x80000000))
+            # Above 1.0 clamps to 1.0; below -1.0, -inf and NaN to -1.0; +inf, as a signed integer above 0x3f800000,
+            # to 1.0.
+            for y, clamped in ((0x40000000, 0x3f800000), (0xc0000000, 0xbf800000), (0xff800000, 0xbf800000),
+                               (0x7fc00000, 0xbf800000), (0x7f800000, 0x3f800000), (0x3f000000, 0x3f000000)):
+                self.assertEqual(text_database.setup_aerofoil_read(y, precision)["clamped"], clamped, hex(y))
+            # asin(-1) = -pi/2: the slot is f32(-pi/2 - pi/2), -3.1415927.
+            self.assertEqual(text_database.setup_aerofoil_read(0xbf800000, precision)["slot"], 0xc0490fdb)
+            written = text_database.setup_aerofoil_written_y(0, precision)
+            self.assertEqual((written["angle"], written["y"]), (0x3fc90fdb, 0x3f800000))
+        # 0.5 + 2^-25 is the midpoint between 0x3f000000 and 0x3f000001: the interval holds the boundary.
+        self.assertIsNone(text_database.aerofoil_float32_within(Fraction(1, 2) + Fraction(1, 1 << 25)))
+        self.assertEqual(text_database.aerofoil_float32_within(Fraction(1, 3)), 0x3eaaaaab)
+
+    def test_a_difference_of_exactly_1_prints_nothing_and_just_above_prints_its_message(self):
+        angles = self.angles()
+        exact = self.kinds(angles, "B")[1]
+        self.assertEqual((exact["read"]["bits"], exact["product"]["bits"], exact["over_one"], exact["warning"]),
+                         ("0x80000000", "0x80000000", False, None))
+        above = self.kinds(angles, "C")[1]
+        self.assertEqual((above["product"]["bits"], above["over_one"]), ("0x80000000", True))
+        self.assertEqual(above["warning"], {"format": "0x005820bc", "argument": "body + 1 (its name)"})
+        self.assertEqual(self.kinds(angles, "C")[8]["over_one"], False)
+        # The set still runs: f32(-1 * 0.017453292) + pi/2, whose fsin is stored at + 0x0c.
+        self.assertEqual((exact["argument"]["bits"], exact["set_found"], exact["angle"]["bits"],
+                          exact["y_after"]["bits"]), ("0xbc8efa35", True, "0x3fc6d3f2", "0x3f7ff605"))
+        self.assertEqual(above["argument"]["bits"], "0xbc8efa36")
+
+    def test_a_body_without_the_kinds_element(self):
+        angles = self.angles()
+        self.assertEqual([(item["position"], item["word"]) for item in angles["B"]["list"]],
+                         [(0, "ROOF"), (1, "FRONT_SPOILER")])
+        missing = self.kinds(angles, "B")[8]
+        # 0x005142d0 leaves the slot as kind 1's fst left it (-0.0); |-0.0 - -8.4| is over 1.
+        self.assertEqual((missing["element"], missing["slot_before"]["bits"], missing["over_one"]),
+                         (None, "0x80000000", True))
+        self.assertEqual(missing["warning"], {"format": "0x00582128", "argument": "body + 1 (its name)"})
+        self.assertEqual((missing["set_found"], missing["missing"]),
+                         (False, {"format": "0x00582104", "word": "REAR_SPOILER", "entry": "0x00593178"}))
+        self.assertNotIn("y_after", missing)
+        self.assertEqual(angles["B"]["assumes"], [text_database.SETUP_AEROFOIL_ASSUMES])
+
+    def test_the_first_read_of_an_empty_slot_is_not_established(self):
+        angles = self.angles(":CAR_TYPE B\n:AEROFOIL_ANGLES 1, 2\n:END\n",
+                             ":TYPE B\n" + aerofoil_flat_block("REAR_SPOILER") + ":END\n")
+        first = self.kinds(angles, "B")[1]
+        self.assertEqual((first["element"], first["slot_before"], first["over_one"]), (None, None, None))
+        self.assertEqual(first["warning_branch"], "not established: the compare's operands are not known")
+        summary = text_database.setup_aerofoil_summary(angles)
+        self.assertEqual((summary["unknown_branches"], summary["missing"]), (1, [("B", 2, 1)]))
+
+    def test_a_setup_with_no_body(self):
+        angles = self.angles()
+        self.assertEqual((angles["D"]["body"], angles["D"]["list"], angles["D"]["assumes"]), (None, None, []))
+        event = angles["D"]["events"][0]
+        self.assertEqual(event["status"], text_database.SETUP_AEROFOIL_NO_BODY)
+        self.assertNotIn("kinds", event)
+        self.assertEqual([store["bits"] for store in event["stores"]], ["0x40000000", "0x40400000"])
+
+    def test_an_inheriting_setup_writes_its_own_body_with_its_parents_values(self):
+        angles = self.angles()
+        # The body lookup ignores the case of A-Z: setup E matches body e.
+        self.assertEqual(angles["E"]["body"], {"name": "e", "line": 27})
+        event = angles["E"]["events"][0]
+        self.assertEqual((event["inherit_type"], event["parent"], event["ends"]), (8, "B", "exit"))
+        self.assertEqual({offset: item["bits"] for offset, item in event["record"].items()},
+                         {"0x58": "0xbf800000", "0x5c": "0xc1066666"})
+        kinds = self.kinds(angles, "E")
+        self.assertEqual((kinds[1]["element"]["source"], kinds[1]["over_one"], kinds[1]["y_after"]["bits"]),
+                         ("e", False, "0x3f7ff605"))
+        self.assertEqual((kinds[8]["element"]["line"], kinds[8]["over_one"], kinds[8]["set_found"],
+                          kinds[8]["y_after"]["bits"]), (28, True, True, "0x3f7d40f4"))
+        # A parent with no AEROFOIL_ANGLES leaves zeros in + 0x58 and + 0x5c, and the tail still runs on them.
+        angles = self.angles(":CAR_TYPE A\n:CAR_TYPE E\n:INHERIT_TYPE A\n:END\n")
+        event = angles["E"]["events"][0]
+        self.assertEqual({offset: item["bits"] for offset, item in event["record"].items()},
+                         {"0x58": "0x00000000", "0x5c": "0x00000000"})
+        self.assertEqual([kind["over_one"] for kind in event["kinds"]], [False, False])
+        self.assertNotIn("A", angles)
+        # With no body the tail jumps to its no-body branch.
+        angles = self.angles(":CAR_TYPE A\n:AEROFOIL_ANGLES 1, 2\n:CAR_TYPE X\n:INHERIT_TYPE A\n:END\n")
+        self.assertEqual((angles["X"]["events"][0]["ends"], angles["X"]["events"][0]["kinds"]), ("no_body", []))
+
+    def test_the_body_lookup_meets_the_bodies_in_reverse_file_order(self):
+        # The body loader puts each record at the head of the list, so of two names that differ only in case the
+        # lookup finds the later one.
+        angles = self.angles(":CAR_TYPE C\n:AEROFOIL_ANGLES -1.0, -1.0\n:END\n",
+                             ":TYPE C\n" + aerofoil_flat_block("FRONT_SPOILER") + ":TYPE c\n"
+                             + aerofoil_flat_block("FRONT_SPOILER") + aerofoil_flat_block("REAR_SPOILER") + ":END\n")
+        self.assertEqual(angles["C"]["body"]["name"], "c")
+        self.assertTrue(self.kinds(angles, "C")[8]["set_found"])
+
+    def test_a_sine_argument_beyond_three_quarters_pi_is_not_established(self):
+        for value in ("12000", "1" + "0" * 30):
+            with self.subTest(value=value):
+                angles = self.angles(f":CAR_TYPE C\n:AEROFOIL_ANGLES {value}, 0\n:END\n")
+                front = self.kinds(angles, "C")[1]
+                self.assertTrue(front["set_found"])
+                self.assertIsNone(front["y_after"])
+        self.assertIsNone(text_database.setup_aerofoil_written_y(0x40000000, 64)["y"])
+        with self.assertRaisesRegex(ValueError, r"aerofoil_sin\(\) takes \|x\| <= 3\*pi/4"):
+            text_database.aerofoil_sin(Fraction(3))
+
+    def test_a_body_carries_what_an_earlier_setup_wrote(self):
+        angles = self.angles(":CAR_TYPE c\n:AEROFOIL_ANGLES -1.0, -1.0\n:CAR_TYPE X\n:INHERIT_TYPE c\n:END\n",
+                             ":TYPE C\n" + aerofoil_flat_block("FRONT_SPOILER") + aerofoil_flat_block("REAR_SPOILER")
+                             + ":TYPE X\n:INHERIT_TYPE C\n:END\n")
+        first = self.kinds(angles, "c")[1]
+        self.assertEqual((first["y"]["bits"], first["y_after"]["bits"]), ("0x3f800000", "0x3f7ff605"))
+        # X's body has its own copy of C's elements (copy_body_record.asm), so the copy tail reads 1.0 again.
+        self.assertEqual(self.kinds(angles, "X")[1]["y"]["bits"], "0x3f800000")
+
+    def test_disagreements_are_reported(self):
+        lines = load_setup_loader_lines()
+        entry = SETUP_MAPPED_HANDLERS["AEROFOIL_ANGLES"]
+        drifted_entry = drifted(SETUP_MAPPED_HANDLERS, ("AEROFOIL_ANGLES", "kinds", 0, "warning"), "0x00582128")
+        self.assertTrue(any("its run makes" in problem for problem in text_database.setup_aerofoil_handler_problems(
+            lines, "AEROFOIL_ANGLES", drifted_entry["AEROFOIL_ANGLES"])))
+        drifted_entry = drifted(SETUP_MAPPED_HANDLERS, ("AEROFOIL_ANGLES", "steps", 9),
+                                ("0x00524578", "e853fdfeff", "call set"))
+        self.assertIn("0x00524578: e853fdfeff calls 0x5142d0, not 'call set'",
+                      " ".join(text_database.setup_aerofoil_handler_problems(lines, "AEROFOIL_ANGLES",
+                                                                             drifted_entry["AEROFOIL_ANGLES"])))
+        users = [(va, "fld dword ptr [ebp - 0x28]" if va == 0x00524172 else line) for va, line in lines]
+        self.assertTrue(any("uses its out slot" in problem for problem in
+                            text_database.setup_aerofoil_handler_problems(users, "AEROFOIL_ANGLES", entry)))
+        tail = drifted(text_database.SETUP_AEROFOIL_TAIL, ("targets", "no_body"), "0x00524ab4")
+        self.assertTrue(text_database.setup_aerofoil_tail_problems(load_setup_copy_lines(), tail))
+        helpers = drifted(text_database.SETUP_AEROFOIL_HELPERS, ("set", "writes"),
+                          text_database.SETUP_AEROFOIL_HELPERS["set"]["writes"][:-1])
+        self.assertTrue(any("AEROFOIL set: it writes element" in problem
+                            for problem in text_database.setup_aerofoil_helper_problems(helpers=helpers)))
+        helpers = drifted(text_database.SETUP_AEROFOIL_HELPERS, ("get", "walk", "next"), 0x74)
+        self.assertTrue(any("AEROFOIL get: its steps do not walk" in problem
+                            for problem in text_database.setup_aerofoil_helper_problems(helpers=helpers)))
+        exports = text_database.load_setup_aerofoil_exports()
+        exports["get"] = exports["get"][:-1]
+        self.assertIn("AEROFOIL get: its steps are not the instructions of get_body_aerofoil_value.asm",
+                      text_database.setup_aerofoil_helper_problems(exports))
+        for va in ("0x00582194", "0x005821cc", "0x0054b714", "0x00598018", "0x005820bc", "0x005249c3", "0x005142f5",
+                   "0x0053b3e7", "0x00524acb"):
+            with self.subTest(va=va):
+                evidence = [site for site in load_field_evidence() if site["va"] != int(va, 16)]
+                self.assertNotEqual(text_database.setup_aerofoil_evidence_problems(evidence), [])
+
+
 class SetupDispatchTests(unittest.TestCase):
     """Follow the committed setup loader disassembly's compare tree; no game data needed."""
 
@@ -5718,9 +5922,14 @@ class SetupDispatchTests(unittest.TestCase):
         handlers = drifted(SETUP_MAPPED_HANDLERS, ("MASS", "reads", "float"), 3)
         self.assertReports("MASS: its handler calls the readers", setup_dispatch_problems(self.lines, self.tags,
                                                                                           handlers=handlers))
-        dispatch_only = drifted(SETUP_DISPATCH_ONLY, ("AEROFOIL_ANGLES", "reads", "float"), 3)
+        handlers = drifted(SETUP_MAPPED_HANDLERS, ("AEROFOIL_ANGLES", "reads", "float"), 3)
         self.assertReports("AEROFOIL_ANGLES: its handler calls the readers",
-                           setup_dispatch_problems(self.lines, self.tags, dispatch_only=dispatch_only))
+                           setup_dispatch_problems(self.lines, self.tags, handlers=handlers))
+        dispatch_only = {"AEROFOIL_ANGLES": {key: SETUP_MAPPED_HANDLERS["AEROFOIL_ANGLES"][key]
+                                             for key in ("id", "compare", "handler", "reads", "record_writes")}}
+        handlers = {tag: entry for tag, entry in SETUP_MAPPED_HANDLERS.items() if tag != "AEROFOIL_ANGLES"}
+        self.assertEqual(setup_dispatch_problems(self.lines, self.tags, handlers=handlers, dispatch_only=dispatch_only),
+                         [])
         problems = setup_dispatch_problems(self.lines, {**self.tags, "CAPACITY": 0x1d},
                                            {**SETUP_FIELD_STORES, "CAPACITY": SETUP_FIELD_STORES["RELAXATION_LENGTH"]})
         self.assertIn("CAPACITY (0x1d) reaches the setup loader's default branch, not a handler", problems)
@@ -5814,7 +6023,8 @@ class SetupEvidenceTests(unittest.TestCase):
     def test_missing_structure_sites_are_reported(self):
         for va in (SETUP_RECORD["type"]["compare"], SETUP_RECORD["end"]["compare"], SETUP_DISPATCH["push_tag"],
                    SETUP_COPY["call"], SETUP_COPY["tail"]["call"], SETUP_MAPPED_HANDLERS["MASS"]["compare"],
-                   SETUP_DISPATCH_ONLY["AEROFOIL_ANGLES"]["compare"],
+                   SETUP_MAPPED_HANDLERS["AEROFOIL_ANGLES"]["compare"], SETUP_RECORD["body"]["test"],
+                   SETUP_RECORD["body"]["found"], SETUP_RECORD["body"]["message"]["site"], SETUP_RECORD["body"]["next"],
                    SETUP_MAPPED_HANDLERS["MASS"]["reader_type"]["type"], SETUP_MAPPED_HANDLERS["MASS"]["reader_type"]["call"],
                    *SETUP_MAPPED_HANDLERS["GEARING_ARRAY"]["record_writes"]):
             with self.subTest(va=va):
@@ -5825,10 +6035,9 @@ class SetupEvidenceTests(unittest.TestCase):
 
     def test_every_mapped_handler_step_and_preserved_register_is_byte_checked(self):
         sites = [va for entry in SETUP_MAPPED_HANDLERS.values() for va, _, _ in entry["steps"]]
-        gearing = SETUP_MAPPED_HANDLERS["GEARING_ARRAY"]
-        sites += [va for registers in gearing["preserved"].values() for register in registers.values()
-                  for va in (register["save"], *register["restore"])]
-        self.assertEqual(len(sites), 67)
+        sites += [va for entry in SETUP_MAPPED_HANDLERS.values() for registers in entry.get("preserved", {}).values()
+                  for register in registers.values() for va in (register["save"], *register["restore"])]
+        self.assertEqual(len(sites), 67 + 76 + 8)
         for va in sites:
             with self.subTest(va=va):
                 evidence = [site for site in self.evidence if site["va"] != int(va, 16)]
@@ -5846,7 +6055,7 @@ class SetupEvidenceTests(unittest.TestCase):
         self.assertReports("GEARING_ARRAY step 0x005243d3: site 0x005243d3 (ebe2) is not jmp to 0x0052418e",
                            setup_evidence_problems(self.evidence, self.tags, handlers=handlers))
         handlers = drifted(SETUP_MAPPED_HANDLERS, ("GEARING_ARRAY", "preserved", "float", "ecx", "save"), "0x0042e685")
-        self.assertReports("The float reader saves ECX: site 0x0042e685 (52) is not 51",
+        self.assertReports("GEARING_ARRAY: the float reader saves ECX: site 0x0042e685 (52) is not 51",
                            setup_evidence_problems(self.evidence, self.tags, handlers=handlers))
 
     def test_mass_evidence_disagreements_are_reported(self):
@@ -5902,8 +6111,20 @@ class VerifySetupTests(unittest.TestCase):
         summary = self.verify()
         self.assertEqual((summary["setup_records"], summary["setup_inheritances"], summary["setup_mapped_tags"],
                           summary["setup_gearing_arrays"]), (55, 3, 16, 52))
-        self.assertEqual(summary["setup_dispatch_only_tags"], ["AEROFOIL_ANGLES"])
-        self.assertEqual(summary["setup_mapped_handler_tags"], ["GEARING_ARRAY", "MASS", "SUSPENSION_NATURAL_LENGTH"])
+        self.assertEqual(summary["setup_dispatch_only_tags"], [])
+        self.assertEqual(summary["setup_mapped_handler_tags"],
+                         ["AEROFOIL_ANGLES", "GEARING_ARRAY", "MASS", "SUSPENSION_NATURAL_LENGTH"])
+        # The synthetic bodies are named BODY<i>, so no setup matches one; SETUP_DEMO_AEROFOIL is required only for
+        # the demo's two files.
+        aerofoil = summary["setup_aerofoil_angles"]
+        self.assertEqual((aerofoil["declarations"], aerofoil["copy_tails"], len(aerofoil["no_body"]),
+                          aerofoil["over_one"]), (52, 3, 55, []))
+        with mock.patch.object(text_database, "demo_database", lambda database: True), \
+                self.assertRaisesRegex(ValueError, "Setup AEROFOIL_ANGLES replay mismatch"):
+            self.verify()
+        with mock.patch.object(text_database, "demo_database", lambda database: True), \
+                mock.patch.object(text_database, "SETUP_DEMO_AEROFOIL", aerofoil):
+            self.verify()
         self.assertEqual((summary["setup_masses"], summary["setup_mass_word_indices"],
                           summary["setup_mass_unlisted_words"], summary["setup_mass_resolved_inheriting"]),
                          (54, {1: 54}, [], sorted(SETUP_DEMO_INHERITS)))
@@ -5974,7 +6195,11 @@ class VerifySetupTests(unittest.TestCase):
         self.assertEqual(counts, {"setups": 55})
         setups = json.loads((output / "setups.json").read_text())
         expected = read_database(self.game, text_database.DATABASES["setups"], TAGS)
-        self.assertEqual(list(setups), ["source", "sha256", "records", "handler_values", "effective_fields"])
+        self.assertEqual(list(setups), ["source", "sha256", "records", "handler_values", "effective_fields",
+                                        "aerofoil_angles"])
+        bodies = read_database(self.game, text_database.DATABASES["bodies"], TAGS)["records"]
+        self.assertEqual(setups["aerofoil_angles"],
+                         json.loads(json.dumps(text_database.setup_aerofoil_angles(expected["records"], bodies))))
         self.assertEqual((setups["source"], setups["sha256"]), ("DATA/ASCII/CARS/CARSETUP.DAT", expected["sha256"]))
         self.assertEqual(setups["records"], expected["records"])
         self.assertEqual(list(setups["effective_fields"]), list(SETUP_DEMO_INHERITS))
