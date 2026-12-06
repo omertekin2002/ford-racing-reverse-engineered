@@ -61,6 +61,10 @@ const nowhere = {
     out.hit = false;
     return out;
   },
+  queryGroundBelowAt: (_point: readonly number[], out: { hit: boolean }) => {
+    out.hit = false;
+    return out;
+  },
 } as unknown as TrackSpatial;
 
 const rpms = [-1000, -0, 0, 1, 500, 999.5, 1000, 1500, 2250, 3000, 4100, 5000, 5999.9, 6000, 7000, 7500, 8000, 9000,

@@ -79,6 +79,7 @@ function planeTrack(spec: PlaneSpec): TrackSpatial {
   };
   const track = {
     queryGroundBelowInto: (x: number, _top: number, z: number, out: GroundHit) => into(x, z, out),
+    queryGroundBelowAt: (point: readonly number[], out: GroundHit) => into(point[0]!, point[2]!, out),
     queryGroundInto: (x: number, _y: number, z: number, out: GroundHit) => into(x, z, out),
     queryGround: (x: number, _y: number, z: number) =>
       into(x, z, { hit: false, height: 0, normal: [0, 1, 0], surfaceName: "", surface: undefined }),

@@ -203,7 +203,8 @@ for (const [trackIndex, id] of tracks.entries()) {
     defaultSurface: record?.DEFAULT_TRACK_SURFACE ?? "",
     length: f64Bits(internals.length),
     cellSize: f64Bits(internals.cellSize),
-    triangles: (internals.ground.ids as Map<unknown, number>).size,
+    // The ground grid is typed arrays now (buildGroundGrid): one surface entry per indexed triangle.
+    triangles: (internals.groundSurfaces as Uint16Array).length,
     barriers: (internals.barriers.ids as Map<unknown, number>).size,
     lineHeights: heights.map(f64Bits),
     queries,
