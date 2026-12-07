@@ -1,0 +1,28 @@
+{
+  "description": "Scripted 12 s drive for the TypeScript vs Rust audio comparison. Tracks are piecewise-linear [time, value] keyframes (held before the first and after the last); surface is a step function; at each update k (0..duration*updateHz-1, t = k/updateHz) both renderers call update() with the tracks at t, then fire the events whose round(time*updateHz) == k, in file order.",
+  "carSoundType": "FORD_GT",
+  "sampleRate": 48000,
+  "duration": 12,
+  "updateHz": 60,
+  "idleRpm": 1000,
+  "redlineRpm": 7000,
+  "tracks": {
+    "rpm": [[0, 1000], [1, 1000], [3, 6500], [3.0167, 4550], [5, 6800], [5.0167, 4760], [7, 6900], [7.0167, 4830], [9, 6900], [9.0167, 4830], [10.5, 6200], [11.2, 2500], [12, 1600]],
+    "throttle": [[0, 0], [1, 0], [1.5, 1], [10.5, 1], [10.8, 0], [12, 0]],
+    "speedMps": [[0, 0], [1, 0], [10.5, 70], [12, 64]],
+    "tyreSlip": [[0, 0], [1.9, 0], [2.0, 0.8], [3.0, 0.8], [3.1, 0], [3.9, 0], [4.0, 0.8], [5.0, 0.8], [5.1, 0]]
+  },
+  "surface": [[0, "asphalt"], [3.5, "gravel"], [5.5, "asphalt"]],
+  "events": [
+    { "time": 0.0, "type": "countdown", "step": "3" },
+    { "time": 0.25, "type": "countdown", "step": "2" },
+    { "time": 0.5, "type": "countdown", "step": "1" },
+    { "time": 0.75, "type": "countdown", "step": "GO" },
+    { "time": 3.0, "type": "gearShift" },
+    { "time": 5.0, "type": "gearShift" },
+    { "time": 6.0, "type": "boost" },
+    { "time": 7.0, "type": "gearShift" },
+    { "time": 8.0, "type": "collision", "impulse": 3000 },
+    { "time": 9.0, "type": "gearShift" }
+  ]
+}

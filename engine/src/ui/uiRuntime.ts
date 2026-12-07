@@ -4,6 +4,7 @@ import {
   cloneUiNode, indexUiTemplates, parseUiScript, type ParsedUiScript,
   type RgbaColor, type UiNode, type UiScriptLoaderOptions, type Vec2,
 } from "../formats/uiScript";
+import { hypot2 } from "../math/hypot";
 
 export interface UiRect {
   x: number;
@@ -566,7 +567,7 @@ export class UiScreenInstance {
       const dy = to.y - from.y + (to.height - from.height) / 2;
       const ahead = { up: -dy, down: dy, left: -dx, right: dx }[direction];
       if (ahead <= 0) continue;
-      const distance = Math.hypot(dx, dy);
+      const distance = hypot2(dx, dy);
       if (distance < nearest) {
         nearest = distance;
         this.focus = node;

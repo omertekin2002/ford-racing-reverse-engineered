@@ -330,8 +330,11 @@ and so is every golden.
   braking (a full-pedal stop, timed from 25 to 12 m/s) and cornering (peak
   lateral acceleration while the steering winds to full lock at 16 m/s) by
   driving it through `VehiclePhysics` on a flat, featureless road. It is
-  deterministic, takes about 90 ms per car (320 ms at worst), and is cached per
-  car id. The app and the sweep pass it to every `AiDriver`.
+  deterministic, takes about 40 ms per car, and is cached per car id. The
+  shipped cars' results are precomputed in `aiCarLimitsTable.ts`
+  (`npm --prefix engine run ai-car-limits`), each checked against a digest of
+  the car's data, so a race only drives the runs for a car whose data
+  differs. The app and the sweep pass it to every `AiDriver`.
 - `AiDriver` (`engine/src/game/aiDriver.ts`):
   - It plans braking at 0.6 of the car's measured deceleration and corner
     speeds at 0.85 of its measured grip, never above the old 8 and 9 m/s². A

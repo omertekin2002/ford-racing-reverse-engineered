@@ -12,7 +12,10 @@ the rules it chose for both.
 - **On-demand HTTP VFS (default):** `scripts/build_web.py` stages `game/`
   under `runtime/game/` and writes `runtime/game-manifest.json`. `web/native.html`
   mounts `HttpVfs` against `runtime/game-manifest.json`, fetching only the
-  databases, UI assets, and selected cars/tracks on demand.
+  databases, UI assets, and selected cars/tracks on demand. Before the title
+  screen it fetches only that screen's art; the other menus' art loads in the
+  background once the title is up (see
+  [the load numbers](performance.md#before-and-after-lazy-loading-menu-art)).
 - **ZIP fallback (optional):** pass `--zip` to `scripts/build_web.py` to also
   package `runtime/fr3.zip`. Open `native.html?zip=runtime/fr3.zip` to load
   through `ZipVfs`.
