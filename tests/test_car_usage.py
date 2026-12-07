@@ -32,6 +32,7 @@ CARS = """:CAR_TYPE ALPHA
 :CAR_BACK_TYRE_TYPE MID
 :CAR_BRAKE_TYPE ROAD
 :CAR_BODY_TYPE SEDAN
+:CAR_SETUP_TYPE ALPHA_SETUP
 :CAR_TYPE BETA
 :CAR_ENGINE_TYPE CHILD
 :CAR_GEARBOX_TYPE TRACK
@@ -39,18 +40,23 @@ CARS = """:CAR_TYPE ALPHA
 :CAR_BACK_TYRE_TYPE MID
 :CAR_BRAKE_TYPE road
 :CAR_BODY_TYPE sedan
+:CAR_SETUP_TYPE beta_setup
 :END
 """
 BRAKES = parse_brakes(b":TYPE ROAD\n:BRAKE_SPEED 5.0\n:BRAKE_RADIUS 0.24 0.24\n:BRAKE_MAX_FORCE 400.0 6000.0\n"
                       b":ADDITIONAL_BRAKING 11000.0\n:END\n", KNOWN_TAGS)
 # The body both cars name; no page shows it either.
 BODIES = parse(":TYPE SEDAN\n:END\n", KNOWN_TAGS)
+# Each car's own setup; no page shows them either.
+SETUPS = parse(":TYPE ALPHA_SETUP\n:TYPE BETA_SETUP\n:END\n", KNOWN_TAGS)
 
 
 def references(bases=BASES, engines=None, gearboxes=None, tyres=None):
-    """The cars' references, resolved against the dossier tests' engines, gearboxes and tyres, BRAKES and BODIES."""
+    """The cars' references, resolved against the dossier tests' engines, gearboxes and tyres, BRAKES, BODIES and
+    SETUPS."""
     targets = {"engines": (engines or engines_json())["records"], "gearboxes": (gearboxes or gearboxes_json())["records"],
-               "tyres": (tyres or tyres_json())["records"], "brakes": BRAKES, "bodies": BODIES}
+               "tyres": (tyres or tyres_json())["records"], "brakes": BRAKES, "bodies": BODIES,
+               "setups": SETUPS}
     return resolve_car_references(parse_cars(CARS, KNOWN_TAGS), targets, bases)
 
 
@@ -79,7 +85,10 @@ class CarUsageTests(unittest.TestCase):
                       "CHILD": [("BETA", "CAR_FRONT_TYRE_TYPE", BYTE_CHECKED)]},
             "brakes": {"ROAD": [("ALPHA", "CAR_BRAKE_TYPE", BYTE_CHECKED), ("BETA", "CAR_BRAKE_TYPE", BYTE_CHECKED)]},
             # BETA names its body in lower case, which resolves to SEDAN as the body lookup compares.
-            "bodies": {"SEDAN": [("ALPHA", "CAR_BODY_TYPE", BYTE_CHECKED), ("BETA", "CAR_BODY_TYPE", BYTE_CHECKED)]}})
+            "bodies": {"SEDAN": [("ALPHA", "CAR_BODY_TYPE", BYTE_CHECKED), ("BETA", "CAR_BODY_TYPE", BYTE_CHECKED)]},
+            # BETA names its setup in lower case, which resolves to BETA_SETUP as the setup lookup compares.
+            "setups": {"ALPHA_SETUP": [("ALPHA", "CAR_SETUP_TYPE", BYTE_CHECKED)],
+                       "BETA_SETUP": [("BETA", "CAR_SETUP_TYPE", BYTE_CHECKED)]}})
 
     def test_index_agrees_with_the_forward_references(self):
         forward = references()

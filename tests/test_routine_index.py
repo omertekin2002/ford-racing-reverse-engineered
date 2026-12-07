@@ -330,7 +330,7 @@ class CommittedFilesTests(unittest.TestCase):
     def test_builds_from_the_committed_analysis_files(self):
         result = self.run_script("--output", str(self.output))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Wrote 25 routines, 53 disassembly files and 2052 byte-checked sites", result.stdout)
+        self.assertIn("Wrote 25 routines, 64 disassembly files and 2671 byte-checked sites", result.stdout)
         page = self.output.read_text(encoding="utf-8")
         committed = json.loads(routine_index.STATUS.read_text(encoding="utf-8"))
         self.assertEqual(page.count('<section class="routine"'), 25)
@@ -340,36 +340,39 @@ class CommittedFilesTests(unittest.TestCase):
         self.assertEqual(sorted(site_vas(page)), sorted(f"{site['va']:08x}" for site in sites))
         asm = {Path(href).name for href in re.findall(r'href="([^"]+\.asm)"', page)}
         self.assertEqual(asm, set(routine_index.ASM_FILES))
-        self.assertEqual(len(routine_index.ASM_FILES), 53)
+        self.assertEqual(len(routine_index.ASM_FILES), 64)
         found = sections(page)
         self.assertEqual(site_vas(found["fr3_get_tyre_sound_info"]), ["00523f10", "00523f1c", "00523f27"])
-        # 30 tyre loader sites, plus where it keeps its database and reads a record's name (the car references).
-        self.assertEqual(len(site_vas(found["fr3_load_tyre_database"])), 36)
+        # 30 tyre loader sites, plus where it keeps its database, its next-tag reader and call, and its name read
+        # with the reader and the store before the call (the car references).
+        self.assertEqual(len(site_vas(found["fr3_load_tyre_database"])), 40)
         # The scalar copy's eleven load/store pairs and its ret.
         self.assertEqual(len(site_vas(found["fr3_copy_tyre_scalar_fields"])), 23)
         # The engine loader: allocation size, the reader it opens and its next-tag call, 21 dispatch compares and the
         # stores, zero-fill, derived values, enum tables and INHERIT_TYPE setup; the engine copy: every load/store
         # pair, the block and its ret; and, for the car references, where the loader keeps its database and reads a
-        # record's name, and the 13 sites of the engine lookup at 0x00522d70, which copy_engine_record.asm also spans.
+        # record's name (with the reader it passes), and the 13 sites of the engine lookup at 0x00522d70, which
+        # copy_engine_record.asm also spans.
         engine_loader, engine_copy = site_vas(found["fr3_load_engine_database"]), site_vas(found["fr3_copy_engine_record"])
-        self.assertEqual((len(engine_loader), len(engine_copy)), (87, 68))
+        self.assertEqual((len(engine_loader), len(engine_copy)), (88, 68))
         self.assertTrue(all(0x005227F0 <= int(va, 16) < 0x00522C80 for va in engine_loader))
         self.assertEqual(len([va for va in engine_copy if 0x00522C80 <= int(va, 16) < 0x00522D6C]), 55)
         self.assertEqual(len([va for va in engine_copy if 0x00522D70 <= int(va, 16) < 0x00522DA7]), 13)
         # The car loader, the tyre lookup and the record link hold no routine entry and get their own sections.
         self.assertEqual([len(site_vas(found[f"asm-{name}"]))
-                          for name in ("load_car_database", "find_tyre_record", "link_database_record")], [94, 13, 7])
+                          for name in ("load_car_database", "find_tyre_record", "link_database_record")], [130, 13, 7])
         # So do the brake loader, its copy and its lookup.
         self.assertEqual([len(site_vas(found[f"asm-{name}"]))
-                          for name in ("load_brake_database", "copy_brake_record", "find_brake_record")], [46, 36, 13])
+                          for name in ("load_brake_database", "copy_brake_record", "find_brake_record")], [47, 36, 13])
         # And the body loader, its copy, its lookup, the DIMENSIONS helper (every one of its 115 instructions) and the
         # string copy OBJECT_3D_SHAPE uses.
         self.assertEqual([len(site_vas(found[f"asm-{name}"]))
                           for name in ("load_body_database", "copy_body_record", "find_body_record",
-                                       "derive_body_dimensions", "copy_string")], [402, 168, 13, 115, 10])
+                                       "derive_body_dimensions", "copy_string")], [403, 168, 13, 115, 10])
         # The readers whose callers keep the body record in EDX: their EDX save and restores; the float reader adds
-        # its ECX save and restores and its type-0 path, which the MASS and COLLISION_SPHERE handlers rely on.
-        self.assertEqual([len(site_vas(found[name])) for name in ("fr3_read_integer", "fr3_read_float")], [4, 16])
+        # its ECX save and restores and its type-0 path, which the MASS and COLLISION_SPHERE handlers rely on, and its
+        # EBX save and restores, which AEROFOIL_ANGLES relies on.
+        self.assertEqual([len(site_vas(found[name])) for name in ("fr3_read_integer", "fr3_read_float")], [4, 20])
         # The enum reader MASS and AEROFOIL call (with its ESI save and restores, which AEROFOIL's element relies on),
         # its ASCII reader and the jump to the name compare; the ASCII float reader's ESI save and restore.
         self.assertEqual([len(site_vas(found[name])) for name in ("fr3_read_enum", "asm-read_ascii_enum",
@@ -394,12 +397,20 @@ class CommittedFilesTests(unittest.TestCase):
         self.assertIn("next_tag.asm", found["fr3_next_tag"])
         self.assertEqual(len(site_vas(found["asm-read_ascii_tag"])), 36)
         self.assertIn("0042d05e", site_vas(found["asm-is_ascii_delimiter"]))
+        # The setup AEROFOIL_ANGLES helpers and the routines they call get a file each, so none of their sites is
+        # left unplaced.
+        for name in ("get_body_aerofoil_value", "set_body_aerofoil_value", "clamped_vector_asin", "runtime_asin",
+                     "runtime_checked_sqrt", "runtime_atan2", "direction_from_angles", "sine_and_cosine", "lerp4",
+                     "distance3", "normalize3_to"):
+            self.assertTrue(site_vas(found[f"asm-{name}"]), name)
         unplaced = page[page.index('id="unplaced-sites"'):]
         data = sorted(f"{site['va']:08x}" for site in sites if site.get("kind") == "data")
         self.assertEqual(site_vas(unplaced), data)
         # 26, plus AEROFOIL's word table, its 13 strings past INVALID, the float constant 0.5 and CAR_BODY_TYPE's
-        # "Can't find %s body data", and the setup loader's file name and default-branch message.
-        self.assertEqual(len(data), 44)
+        # "Can't find %s body data", CAR_SETUP_TYPE's "Can't find %s car_setup data", the setup loader's file name and
+        # default-branch message, and AEROFOIL_ANGLES's six float32 constants, the clamp qword, the byte 0x00535fb3
+        # tests and its five messages, and the ASCII float reader's two qwords, 10.0 and 9.0.
+        self.assertEqual(len(data), 60)
 
     def test_asm_files_names_exactly_the_committed_disassembly(self):
         committed = sorted(path.name for path in routine_index.SELECTED.glob("*.asm"))
@@ -420,7 +431,7 @@ class CommittedFilesTests(unittest.TestCase):
         script = copy_root / "scripts/routine_index.py"
         result = self.run_script("--output", str(self.output), script=script)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("53 disassembly files", result.stdout)
+        self.assertIn("64 disassembly files", result.stdout)
         self.output.unlink()
         (copy_root / "analysis/selected/fill_memory_body.asm").unlink()
         for args in ((), ("--selected", str(copy_root / "analysis/selected"))):

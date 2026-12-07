@@ -50,11 +50,15 @@ from text_database import (BODY_COPY, BODY_DEMO_TAGS, BODY_DISPATCH, BODY_FIELD_
                            body_evidence_problems, body_layout_problems, body_operand, body_value_count,
                            check_effective_body_fields, effective_body_fields, load_body_helper_lines,
                            load_body_loader_lines, parse_bodies, unmapped_body_tags)
-from text_database import (SETUP_COPY, SETUP_DEMO_INHERITS, SETUP_DEMO_TAGS, SETUP_DISPATCH, SETUP_DISPATCH_ONLY,
-                           SETUP_FIELD_STORES, SETUP_RECORD, SETUP_UNRESOLVED, effective_setup_fields,
-                           load_setup_copy_lines, load_setup_loader_lines, parse_setups, setup_copy_problems,
-                           setup_dispatch_problems, setup_evidence_problems, setup_layout_problems,
-                           setup_value_counts, unmapped_setup_tags)
+from text_database import (SETUP_COPY, SETUP_DEMO_INHERITS, SETUP_DEMO_TAGS, SETUP_DISPATCH,
+                           SETUP_DISPATCH_ONLY, SETUP_FIELD_STORES, SETUP_GEARING_SLOTS, SETUP_MAPPED_HANDLERS,
+                           SETUP_RECORD, X87SetupNames, check_effective_setup_handlers,
+                           decode_setup_move, decode_setup_x87, effective_setup_fields, load_setup_copy_lines,
+                           load_setup_loader_lines, parse_setups, run_setup_moves, run_setup_x87, setup_copy_problems,
+                           setup_dispatch_problems, setup_evidence_problems, setup_gearing_writes,
+                           setup_handler_fields_by_recursion, setup_handler_values, setup_layout_problems,
+                           setup_mass_writes, setup_reader_type_problems, setup_suspension_writes, setup_value_counts,
+                           unmapped_setup_tags)
 from text_database import (BYTE_CHECKED, CAR_LOOKUPS, CAR_RECORD, CAR_REFERENCE_STORES, CAR_REFERENCE_TARGETS,
                            DECLARED, LOOKUP_SHAPE, BODY_LOOKUP_SHAPE, car_evidence_problems, car_reference_bases,
                            car_reference_targets, conditional_jump, lookup_compared_offset, parse_cars,
@@ -79,7 +83,7 @@ TAGS = {"CAPACITY", "LOCATION_TYPE", "INHERIT_TYPE", "TORQUE_ARRAY", "MAX_RPM", 
         *TYRE_SCALAR_STORES, "SOUND_INFO", "START_RPM", *TYRE_TABLES,
         "CAR_TYPE", *CAR_REFERENCE_STORES, "CAR_PERFORMANCE", "VALID_LIVERY", "CAR_MODEL_YEAR", "CAR_BODY_TYPE",
         *BRAKE_TAGS, "BRAKE_PAD_FRICTION", *BODY_FIELD_STORES, BODY_AEROFOIL_ELEMENT["tag"],
-        *BODY_LIST_ELEMENTS, "POSITION", *SETUP_FIELD_STORES, *SETUP_DISPATCH_ONLY}
+        *BODY_LIST_ELEMENTS, "POSITION", *SETUP_FIELD_STORES, *SETUP_MAPPED_HANDLERS, *SETUP_DISPATCH_ONLY}
 VALID = """//////////////////////
 // Banner comment
 //////////////////////
@@ -1485,8 +1489,8 @@ class EngineDecoderTests(unittest.TestCase):
     def test_decoder_agrees_with_capstone_on_every_engine_site(self):
         decoded = dict(decoded_evidence())
         engine = [(va, raw) for va, raw, _ in EVIDENCE if ENGINE_LOADER_SPAN[0] <= va < ENGINE_COPY["span"][1]]
-        # 138 engine sites, plus the engine database store and name read the car references cite.
-        self.assertEqual(len(engine), 142)
+        # 138 engine sites, plus the engine database store and name read (with its reader) the car references cite.
+        self.assertEqual(len(engine), 143)
         for va, raw in engine:
             mine = memory_operand(raw)
             if mine is None:
@@ -1739,8 +1743,9 @@ class GearboxEvidenceTests(unittest.TestCase):
     def test_decoder_agrees_with_capstone_on_every_gearbox_site(self):
         decoded = dict(decoded_evidence())
         gearbox = [(va, raw) for va, raw, _ in EVIDENCE if GEARBOX_LOADER_SPAN[0] <= va < GEARBOX_COPY["span"][1]]
-        # 80 gearbox sites, plus the gearbox database store the car references cite.
-        self.assertEqual(len(gearbox), 81)
+        # 80 gearbox sites, plus the gearbox database store, name reader and next-tag reader and call the car
+        # references cite.
+        self.assertEqual(len(gearbox), 84)
         for va, raw in gearbox:
             mine = memory_operand(raw)
             if mine is None:
@@ -1885,45 +1890,56 @@ def brake_file(count=12, tags=BRAKE_TAGS, inherit=None):
 
 
 def car_file(count=55):
-    """Mirror the demo's car database: each car references an engine, a gearbox, two tyres, a brake and a body of the
-    synthetic files (52, 14, 53, 53, 12 and 55 distinct ones, as CAR_REFERENCE_TARGETS counts), with six
+    """Mirror the demo's car database: each car references an engine, a gearbox, two tyres, a brake, a body and a setup
+    of the synthetic files (52, 14, 53, 53, 12, 55 and 55 distinct ones, as CAR_REFERENCE_TARGETS counts), with six
     :CAR_PERFORMANCE lines and two :VALID_LIVERY lines. The bodies are body_file()'s BODY1..BODY6 roots and its
     BODY22..BODY70 children, whose names stay put when a test changes the derived or `early` names, so 17 bodies, as
-    in the demo, are named by no car."""
+    in the demo, are named by no car. The setups are setup_file()'s 55 records, one per car, as in the demo."""
     engines = ["DEFAULT_CLASSIC", "DEFAULT_MODERN", "DEFAULT_OFFROAD", "DEFAULT_TRACK"] + [f"CHILD{i}" for i in range(51)]
     bodies = [f"BODY{i}" for i in (*range(1, 7), *range(22, 71))]
+    setups = [f"SETUP{i}" for i in range(48)] + ["MACH1_AGENT", "MUSTANG_68", "THUNDERBIRD_2002", "F100_1965",
+                                                 *SETUP_DEMO_INHERITS]
     lines = []
     for i in range(count):
         lines += [f":CAR_TYPE CAR{i}", f":CAR_ENGINE_TYPE {engines[min(i, 51)]}", f":CAR_GEARBOX_TYPE GEAR{i % 14}",
                   f":CAR_FRONT_TYRE_TYPE TYRE{min(i, 52)}", f":CAR_BACK_TYRE_TYPE TYRE{53 + min(i, 52)}",
-                  f":CAR_BRAKE_TYPE BRAKE{i % 12}", f":CAR_BODY_TYPE {bodies[min(i, 54)]}", ":CAR_MODEL_YEAR 1949",
+                  f":CAR_BRAKE_TYPE BRAKE{i % 12}", f":CAR_BODY_TYPE {bodies[min(i, 54)]}",
+                  f":CAR_SETUP_TYPE {setups[min(i, 54)]}", ":CAR_MODEL_YEAR 1949",
                   *(f":CAR_PERFORMANCE {word} 0.2" for word in ("AGILITY", "ACCELERATION", "SPEED", "WEIGHT", "BHP",
                                                                "WEIGHT_IN_KILOS")),
                   ":VALID_LIVERY DEFAULT MODELTD", ":VALID_LIVERY A MODELAA"]
     return "\r\n".join(lines + [":END"]) + "\r\n"
 
 
-def setup_tag_line(tag, value="0.5"):
-    """One setup tag line with as many comma-separated values as its handler reads; MASS's first is BALLAST."""
-    words, count = setup_value_counts(SETUP_FIELD_STORES.get(tag) or SETUP_DISPATCH_ONLY[tag])
-    if "block" in SETUP_DISPATCH_ONLY.get(tag, {}):
-        return [f":{tag} 2", "\t-1, -5.00", "\t0, 2.70"]
+def setup_tag_line(tag, value="0.5", rows=2):
+    """One setup tag line with as many comma-separated values as its handler reads; MASS's first is BALLAST. A
+    GEARING_ARRAY has `rows` rows with indices -1, 0, ... as the demo's do."""
+    entry = SETUP_FIELD_STORES.get(tag) or SETUP_MAPPED_HANDLERS.get(tag) or SETUP_DISPATCH_ONLY[tag]
+    words, count = setup_value_counts(entry)
+    if "block" in entry:
+        return [f":{tag} {rows}", *(f"\t{index}, {2.5 + index:.2f}" for index in range(-1, rows - 1))]
     return [f":{tag} " + ", ".join(["BALLAST"] * words + [value] * count)]
+
+
+def setup_gearing_rows(i):
+    """How many GEARING_ARRAY rows root i of setup_file() declares: 6 for the first five, 8 for the next five and 7
+    for the rest, the demo's counts."""
+    return 6 if i < 5 else 8 if i < 10 else 7
 
 
 def setup_file(gearing=52, masses=52, stray_line=1592, early=None):
     """Mirror the demo's setup database: 52 roots that declare every dispatched tag (the first `gearing` a
-    GEARING_ARRAY, the first `masses` a MASS line), the last F100_1965, whose `/ F150 1998` line sits on stray_line,
-    then the demo's three inheriting setups: MACH1_SIXTY and THUNDERBIRD_MOVIE declare MASS after INHERIT_TYPE and
-    MUSTANG_68B SUSPENSION_MIN_EXTENSION, or, when `early`, before it."""
+    GEARING_ARRAY, with the demo's row counts and indices, the first `masses` a MASS line), the last F100_1965, whose
+    `/ F150 1998` line sits on stray_line, then the demo's three inheriting setups: MACH1_SIXTY and THUNDERBIRD_MOVIE
+    declare MASS after INHERIT_TYPE and MUSTANG_68B SUSPENSION_MIN_EXTENSION, or, when `early`, before it."""
     roots = [f"SETUP{i}" for i in range(48)] + ["MACH1_AGENT", "MUSTANG_68", "THUNDERBIRD_2002", "F100_1965"]
     lines = []
     for i, name in enumerate(roots):
         lines.append(f":CAR_TYPE {name}")
-        for tag in sorted(SETUP_FIELD_STORES.keys() | SETUP_DISPATCH_ONLY.keys()):
+        for tag in sorted(SETUP_FIELD_STORES.keys() | SETUP_MAPPED_HANDLERS.keys() | SETUP_DISPATCH_ONLY.keys()):
             if (tag == "GEARING_ARRAY" and i >= gearing) or (tag == "MASS" and i >= masses):
                 continue
-            lines += setup_tag_line(tag)
+            lines += setup_tag_line(tag, rows=setup_gearing_rows(i))
     lines += ["//"] * (stray_line - 1 - len(lines)) + ["/ F150 1998"]
     for child, parent in SETUP_DEMO_INHERITS.items():
         declared = setup_tag_line("SUSPENSION_MIN_EXTENSION", "-0.7") if child == "MUSTANG_68B" else \
@@ -1973,7 +1989,7 @@ class VerifyTextDatabaseTests(unittest.TestCase):
         self.assertEqual(summary["sound_info_entries"], 40)
         self.assertEqual(summary["sound_info_per_record"], SOUND_INFO_COUNTS)
         self.assertEqual(summary["car_records"], 55)
-        self.assertEqual(summary["car_mapped_references"], 6)
+        self.assertEqual(summary["car_mapped_references"], 7)
         self.assertEqual(summary["car_reference_targets"], CAR_REFERENCE_TARGETS)
         self.assertEqual((summary["brake_records"], summary["brake_mapped_tags"], summary["brake_inheritances"]),
                          (12, 4, 0))
@@ -2319,6 +2335,7 @@ CAR = """// Banner
 :VALID_LIVERY A MODELAA
 :CAR_PERFORMANCE BHP 40.0
 :CAR_BRAKE_TYPE VINTAGE
+:CAR_SETUP_TYPE MODEL_T
 :END\t\t
 """
 
@@ -2401,7 +2418,7 @@ class ParseCarTests(unittest.TestCase):
                     ":CAR_PERFORMANCE needs one word and one number")
 
     def test_missing_end(self):
-        self.reject(CAR.replace(":END", ""), 17, "missing :END")
+        self.reject(CAR.replace(":END", ""), 18, "missing :END")
 
 
 def target_records(text):
@@ -2411,7 +2428,7 @@ def target_records(text):
 
 TARGETS = {"engines": ":TYPE DEFAULT\n:TYPE MODEL_T", "gearboxes": ":TYPE ROAD_OLD",
            "tyres": ":TYPE DEFAULT_ROAD\n:TYPE ROAD_R385x140\n:TYPE ROAD_R385x141", "brakes": ":TYPE CLASSIC\n:TYPE VINTAGE",
-           "bodies": ":TYPE 46_FORDOR\n:TYPE 46_CONVERTIBLE"}
+           "bodies": ":TYPE 46_FORDOR\n:TYPE 46_CONVERTIBLE", "setups": ":TYPE MODEL_A\n:TYPE MODEL_T"}
 BASES = {tag: BYTE_CHECKED for tag in CAR_REFERENCE_STORES}
 
 
@@ -2432,12 +2449,16 @@ class ResolveCarReferenceTests(unittest.TestCase):
                           "CAR_FRONT_TYRE_TYPE": ("ROAD_R385x140", 2, "0x005240e0", "0x1b4"),
                           "CAR_BACK_TYRE_TYPE": ("ROAD_R385x141", 3, "0x005240e0", "0x1b8"),
                           "CAR_BRAKE_TYPE": ("VINTAGE", 2, "0x00520a20", "0x198"),
-                          "CAR_BODY_TYPE": ("46_CONVERTIBLE", 2, "0x005202b0", "0x194")})
+                          "CAR_BODY_TYPE": ("46_CONVERTIBLE", 2, "0x005202b0", "0x194"),
+                          "CAR_SETUP_TYPE": ("MODEL_T", 2, "0x00524ae0", "0x19c")})
         self.assertEqual(references["CAR_BRAKE_TYPE"]["line"], 15)
         self.assertEqual(references["CAR_BODY_TYPE"],
                          {"name": "46_CONVERTIBLE", "line": 7, "database": "bodies", "target": "46_CONVERTIBLE",
                           "target_line": 2, "match": "exact", "lookup": "0x005202b0", "record_offset": "0x194",
                           "basis": BYTE_CHECKED})
+        self.assertEqual(references["CAR_SETUP_TYPE"],
+                         {"name": "MODEL_T", "line": 16, "database": "setups", "target": "MODEL_T", "target_line": 2,
+                          "match": "exact", "lookup": "0x00524ae0", "record_offset": "0x19c", "basis": BYTE_CHECKED})
 
     def test_names_match_ignoring_case_of_a_to_z_only(self):
         entry = self.resolve(CAR.replace(":CAR_GEARBOX_TYPE ROAD_OLD", ":CAR_GEARBOX_TYPE road_old"))["MODEL_T"]
@@ -2492,6 +2513,26 @@ class ResolveCarReferenceTests(unittest.TestCase):
         with self.assertRaisesRegex(TextDatabaseError, "'VINTAGE' matches no bodies record"):
             self.resolve(CAR.replace(":CAR_BODY_TYPE 46_CONVERTIBLE", ":CAR_BODY_TYPE VINTAGE"))
 
+    def test_dangling_or_ambiguous_setup_is_refused(self):
+        with self.assertRaises(TextDatabaseError) as caught:
+            self.resolve(targets={"setups": ":TYPE MODEL_A"})
+        self.assertEqual(caught.exception.line, 16)
+        self.assertIn("car 'MODEL_T' :CAR_SETUP_TYPE 'MODEL_T' matches no setups record", str(caught.exception))
+        with self.assertRaises(TextDatabaseError) as caught:
+            self.resolve(targets={"setups": ":TYPE MODEL_T\n:TYPE model_t"})
+        self.assertEqual(caught.exception.line, 16)
+        self.assertIn("matches 2 setups records ignoring case: MODEL_T (line 1), model_t (line 2)", str(caught.exception))
+        with self.assertRaisesRegex(TextDatabaseError, "car 'MODEL_T' has no :CAR_SETUP_TYPE"):
+            self.resolve(CAR.replace(":CAR_SETUP_TYPE MODEL_T\n", ""))
+        with self.assertRaisesRegex(TextDatabaseError, ":CAR_SETUP_TYPE needs exactly one name"):
+            self.resolve(CAR.replace(":CAR_SETUP_TYPE MODEL_T", ":CAR_SETUP_TYPE MODEL_T MODEL_A"))
+        # The setup lookup compares ignoring case, so a name differing only in case resolves, and says so.
+        entry = self.resolve(CAR.replace(":CAR_SETUP_TYPE MODEL_T", ":CAR_SETUP_TYPE model_a"))["MODEL_T"]["CAR_SETUP_TYPE"]
+        self.assertEqual((entry["target"], entry["target_line"], entry["match"]), ("MODEL_A", 1, "ignoring case"))
+        # An engine of the same name is not a setup: each tag resolves only in its own database.
+        with self.assertRaisesRegex(TextDatabaseError, "'DEFAULT' matches no setups record"):
+            self.resolve(CAR.replace(":CAR_SETUP_TYPE MODEL_T", ":CAR_SETUP_TYPE DEFAULT"))
+
     def test_reference_in_the_wrong_database_is_refused(self):
         with self.assertRaisesRegex(TextDatabaseError, "'ROAD_OLD' matches no engines record"):
             self.resolve(CAR.replace(":CAR_ENGINE_TYPE MODEL_T", ":CAR_ENGINE_TYPE ROAD_OLD"))
@@ -2515,16 +2556,20 @@ class ResolveCarReferenceTests(unittest.TestCase):
         evidence = [site for site in load_field_evidence() if site["va"] != 0x00534987]
         self.assertEqual(set(car_reference_bases(evidence).values()), {DECLARED})
         # A site of the brake path, the null-result report included, leaves only the brake declared by name; so does
-        # a site of the body path for the body. Both null-result paths pass the file string at 0x00581894.
+        # a site of the body path for the body and one of the setup path for the setup. All three null-result paths
+        # pass the file string at 0x00581894.
         for va, tags in ((0x00520e5f, {"CAR_BRAKE_TYPE"}), (0x00520e88, {"CAR_BRAKE_TYPE"}),
                          (0x005210e5, {"CAR_BODY_TYPE"}), (0x00521102, {"CAR_BODY_TYPE"}),
                          (0x0052112b, {"CAR_BODY_TYPE"}), (0x00581970, {"CAR_BODY_TYPE"}),
-                         (0x00581894, {"CAR_BRAKE_TYPE", "CAR_BODY_TYPE"})):
+                         (0x00520b25, {"CAR_SETUP_TYPE"}), (0x00520b3a, {"CAR_SETUP_TYPE"}),
+                         (0x005211ba, {"CAR_SETUP_TYPE"}), (0x005211bf, {"CAR_SETUP_TYPE"}),
+                         (0x005211e8, {"CAR_SETUP_TYPE"}), (0x00581934, {"CAR_SETUP_TYPE"}),
+                         (0x00581894, {"CAR_BRAKE_TYPE", "CAR_BODY_TYPE", "CAR_SETUP_TYPE"})):
             with self.subTest(va=f"0x{va:08x}"):
                 evidence = [site for site in load_field_evidence() if site["va"] != va]
                 self.assertEqual(car_reference_bases(evidence), {**BASES, **dict.fromkeys(tags, DECLARED)})
-        # The body lookup's sites and the body loader's name read are shared ones, like the other lookups'.
-        for va in (0x005202c7, 0x0051ff8e):
+        # The body and setup lookups' sites and their loaders' name reads are shared ones, like the other lookups'.
+        for va in (0x005202c7, 0x0051ff8e, 0x00524af7, 0x005244b1, 0x00524161):
             with self.subTest(va=f"0x{va:08x}"):
                 evidence = [site for site in load_field_evidence() if site["va"] != va]
                 self.assertEqual(set(car_reference_bases(evidence).values()), {DECLARED})
@@ -2665,7 +2710,8 @@ class CarEvidenceTests(unittest.TestCase):
                           "CAR_GEARBOX_TYPE": (0x44, "gearboxes", "0x005234b0", "0x1ac"),
                           "CAR_BACK_TYRE_TYPE": (0x3b, "tyres", "0x005240e0", "0x1b8"),
                           "CAR_BRAKE_TYPE": (0x3e, "brakes", "0x00520a20", "0x198"),
-                          "CAR_BODY_TYPE": (0x3d, "bodies", "0x005202b0", "0x194")})
+                          "CAR_BODY_TYPE": (0x3d, "bodies", "0x005202b0", "0x194"),
+                          "CAR_SETUP_TYPE": (0x4b, "setups", "0x00524ae0", "0x19c")})
         self.assertEqual({tag: self.tags[tag] for tag in CAR_REFERENCE_STORES},
                          {tag: entry["id"] for tag, entry in CAR_REFERENCE_STORES.items()})
 
@@ -2844,6 +2890,129 @@ class CarEvidenceTests(unittest.TestCase):
         self.assertReports("CAR_BODY_TYPE EDX: site 0x00521110 (ba36010000) is not ba27010000",
                            self.problems(stores=stores))
 
+    def test_setup_path_admits_only_0x4b_and_mutations_are_refused(self):
+        problems = []
+        by_va = {site["va"]: site["bytes"] for site in self.evidence}
+        self.assertEqual(selected_ids(by_va, CAR_REFERENCE_STORES["CAR_SETUP_TYPE"]["select"], problems,
+                                      "CAR_SETUP_TYPE"), ([0x4b], 0x005211a8))
+        self.assertEqual(problems, [])
+        # The compares, the jumps, the name read, the lookup call, the store and the null-result path, each mutated in
+        # the bytes.
+        for va, raw, fragment in (
+                (0x00520ad2, "83f84b", "CAR_SETUP_TYPE: its select path admits no ID, not its registry ID 0x4b"),
+                (0x00520b25, "3d4b000000", "CAR_SETUP_TYPE: its select path admits no ID, not its registry ID 0x4b"),
+                (0x00520b2c, "83f84d", "CAR_SETUP_TYPE: its select path admits 0x4b, 0x4c, not its registry ID 0x4b"),
+                (0x00520b35, "83f849", "CAR_SETUP_TYPE: its select path admits 0x4a, 0x4b, not its registry ID 0x4b"),
+                (0x00520b2f, "0f8c28020000", "CAR_SETUP_TYPE: its select path admits 0x4c, 0x4d, 0x4e,"),
+                (0x00520b38, "7fb8", "CAR_SETUP_TYPE: its select path admits no ID, not its registry ID 0x4b"),
+                (0x00520b3a, "0f8d68060000", "CAR_SETUP_TYPE: its select path admits 0x4a, 0x4b, not its registry ID 0x4b"),
+                (0x00520b3a, "0f8f69060000", "CAR_SETUP_TYPE: its select path ends at 0x005211a9, not at its handler "
+                                             "0x005211a8"),
+                (0x005211a8, "bb20000000", "CAR_SETUP_TYPE name size: site 0x005211a8 (bb20000000) is not bb40000000"),
+                (0x005211b0, "89f0", "CAR_SETUP_TYPE name reader: site 0x005211b0 (89f0) is not 89f8"),
+                (0x005211b2, "e80ad6f0ff", "CAR_SETUP_TYPE name read: site 0x005211b2 (e80ad6f0ff) is not e809d6f0ff"),
+                (0x005211b7, "8d45a0", "CAR_SETUP_TYPE: the lookup at 0x005211ba is not passed the buffer the name was "
+                                       "read into"),
+                (0x005211ba, "e821290000", "CAR_SETUP_TYPE lookup call: site 0x005211ba (e821290000) is not e821390000"),
+                (0x005211bf, "8986a8010000", "CAR_SETUP_TYPE + 0x19c: site 0x005211bf (8986a8010000) is not a kind store"),
+                (0x005211c5, "85c9", "CAR_SETUP_TYPE test of the lookup result: site 0x005211c5 (85c9) is not 85c0"),
+                (0x005211c7, "0f84f7f8ffff", "CAR_SETUP_TYPE: site 0x005211c7 is not a jne to the head of the tag loop"),
+                (0x005211cd, "ba36010000", "CAR_SETUP_TYPE EDX: site 0x005211cd (ba36010000) is not ba18010000"),
+                (0x005211d2, "b834195800", "CAR_SETUP_TYPE file string: site 0x005211d2 (b834195800) is not b894185800"),
+                (0x005211d9, "e8a393eeff", "CAR_SETUP_TYPE first call: site 0x005211d9 (e8a393eeff) is not e8a293eeff"),
+                (0x005211de, "8d45a0", "CAR_SETUP_TYPE: site 0x005211de does not load the buffer the name was read into"),
+                (0x005211e2, "ba70195800", "CAR_SETUP_TYPE message string: site 0x005211e2 (ba70195800) is not ba34195800"),
+                (0x005211e8, "e85494eeff", "CAR_SETUP_TYPE second call: site 0x005211e8 (e85494eeff) is not e85394eeff"),
+                (0x005211ed, "83c404", "CAR_SETUP_TYPE argument pop: site 0x005211ed (83c404) is not 83c408"),
+                (0x005211f0, "e9d0f8ffff", "CAR_SETUP_TYPE: site 0x005211f0 is not a jmp to the head of the tag loop"),
+                (0x00581934, "43616e27742066696e64202573206361725f736574757000",
+                 "CAR_SETUP_TYPE message string: no byte-checked data \"Can't find %s car_setup data\" at 0x00581934")):
+            with self.subTest(va=f"0x{va:08x}", raw=raw):
+                found = car_evidence_problems(self.replaced(va, bytes=raw), self.tags)
+                self.assertReports(fragment, found["CAR_SETUP_TYPE"])
+                # Only the setup reference loses its basis.
+                self.assertEqual([tag for tag, items in found.items() if items], ["CAR_SETUP_TYPE"])
+        # A missing site of the path, or one whose claim is not about the tag.
+        self.assertReports("CAR_SETUP_TYPE: no byte-checked select site at 0x00520b38",
+                           self.problems(self.without(0x00520b38)))
+        self.assertReports("CAR_SETUP_TYPE name reader: no byte-checked car loader site at 0x005211b0",
+                           self.problems(self.without(0x005211b0)))
+        self.assertReports("CAR_SETUP_TYPE argument pop: no byte-checked car loader site at 0x005211ed",
+                           self.problems(self.without(0x005211ed)))
+        self.assertIn("CAR_SETUP_TYPE: the claim at its selecting jump 0x00520b3a is not about CAR_SETUP_TYPE",
+                      self.problems(self.replaced(0x00520b3a, claim="Car tag dispatch")))
+        self.assertIn("CAR_SETUP_TYPE first call: the claim at 0x005211d9 is not about CAR_SETUP_TYPE",
+                      self.problems(self.replaced(0x005211d9, claim="Car loader calls 0x0040a580")))
+        # The registry ID and the map mutated instead: a wrong ID, lookup, offset or step.
+        self.assertIn("CAR_SETUP_TYPE: analysis/tags.json gives registry ID 0x4b, the map says 0x4a",
+                      self.problems(stores=drifted(CAR_REFERENCE_STORES, ("CAR_SETUP_TYPE", "id"), 0x4a)))
+        stores = drifted(CAR_REFERENCE_STORES, ("CAR_SETUP_TYPE", "lookup", "target"), "0x005202b0")
+        problems = self.problems(stores=stores)
+        self.assertIn("CAR_SETUP_TYPE: it calls 0x005202b0, but the setups lookup is 0x00524ae0", problems)
+        self.assertReports("CAR_SETUP_TYPE lookup call: site 0x005211ba (e821390000) is not", problems)
+        stores = drifted(CAR_REFERENCE_STORES, ("CAR_SETUP_TYPE", "database"), "bodies")
+        self.assertIn("CAR_SETUP_TYPE: it calls 0x00524ae0, but the bodies lookup is 0x005202b0",
+                      self.problems(stores=stores))
+        stores = drifted(CAR_REFERENCE_STORES, ("CAR_SETUP_TYPE", "offset"), "0x194")
+        problems = self.problems(stores=stores)
+        self.assertIn("CAR_SETUP_TYPE + 0x194: CAR_BODY_TYPE stores there too", problems)
+        self.assertReports("CAR_SETUP_TYPE + 0x194: site 0x005211bf (89869c010000) is not", problems)
+        stores = drifted(CAR_REFERENCE_STORES, ("CAR_SETUP_TYPE", "select", 8, "taken"), True)
+        self.assertIn("CAR_SETUP_TYPE: select site 0x00520b3a does not follow the previous step, which leads to "
+                      "0x00520af2", self.problems(stores=stores))
+        stores = drifted(CAR_REFERENCE_STORES, ("CAR_SETUP_TYPE", "select", 9, "taken"), False)
+        problems = self.problems(stores=stores)
+        self.assertIn("CAR_SETUP_TYPE: its select path admits 0x4a, not its registry ID 0x4b", problems)
+        self.assertIn("CAR_SETUP_TYPE: its select path ends at 0x00520b40, not at its handler 0x005211a8", problems)
+        stores = drifted(CAR_REFERENCE_STORES, ("CAR_SETUP_TYPE", "missing", "edx", "value"), 0x136)
+        self.assertReports("CAR_SETUP_TYPE EDX: site 0x005211cd (ba18010000) is not ba36010000",
+                           self.problems(stores=stores))
+        stores = drifted(CAR_REFERENCE_STORES, ("CAR_SETUP_TYPE", "missing", "message", "text"), "Can't find %s setup data")
+        self.assertIn("CAR_SETUP_TYPE message string: no byte-checked data \"Can't find %s setup data\" at 0x00581934",
+                      self.problems(stores=stores))
+
+    def test_each_name_read_passes_the_reader(self):
+        # Every handler passes the reader (EDI) in EAX just before the string reader call, as the tag loop head does;
+        # without that site, or with other bytes or a claim about another tag, only that reference loses its basis.
+        for tag, entry in CAR_REFERENCE_STORES.items():
+            va = int(entry["read"]["reader"], 16)
+            with self.subTest(tag=tag):
+                self.assertEqual(va + 2, int(entry["read"]["call"], 16))
+                for evidence, fragment in (
+                        (self.without(va), f"{tag} name reader: no byte-checked car loader site at 0x{va:08x}"),
+                        (self.replaced(va, bytes="89f0"), f"{tag} name reader: site 0x{va:08x} (89f0) is not 89f8"),
+                        (self.replaced(va, claim="Car loader passes EDI"),
+                         f"{tag} name reader: the claim at 0x{va:08x} is not about {tag}")):
+                    found = car_evidence_problems(evidence, self.tags)
+                    self.assertIn(fragment, found[tag])
+                    self.assertEqual([name for name, items in found.items() if items], [tag])
+        # The map pointing the reader at another instruction of the handler.
+        stores = drifted(CAR_REFERENCE_STORES, ("CAR_ENGINE_TYPE", "read", "reader"), "0x00520ebc")
+        problems = self.problems(stores=stores)
+        self.assertIn("CAR_ENGINE_TYPE: the name read at 0x00520ec1 is not the instruction just after the name reader at "
+                      "0x00520ebc", problems)
+        self.assertReports("CAR_ENGINE_TYPE name reader: site 0x00520ebc (8d559c) is not 89f8", problems)
+
+    def test_each_reference_handler_is_one_contiguous_run(self):
+        for tag, entry in CAR_REFERENCE_STORES.items():
+            read, lookup = entry["read"], entry["lookup"]
+            vas = [read["size"], read["buffer"], read["reader"], read["call"], lookup["name"], lookup["call"],
+                   entry["store"]]
+            by_va = {site["va"]: site["bytes"] for site in self.evidence}
+            self.assertEqual([int(va, 16) + len(by_va[int(va, 16)]) // 2 for va in vas[:-1]],
+                             [int(va, 16) for va in vas[1:]], tag)
+        # The setup map pointed at CAR_BODY_TYPE's identical buffer load while its own is not byte-checked: refused,
+        # and only CAR_SETUP_TYPE loses its basis.
+        stores = drifted(CAR_REFERENCE_STORES, ("CAR_SETUP_TYPE", "read", "buffer"), "0x005210f0")
+        found = car_evidence_problems(self.without(0x005211ad), self.tags, stores)
+        self.assertIn("CAR_SETUP_TYPE: the name buffer at 0x005210f0 is not the instruction just after the name size at "
+                      "0x005211a8", found["CAR_SETUP_TYPE"])
+        self.assertEqual([name for name, items in found.items() if items], ["CAR_SETUP_TYPE"])
+        # So is a lookup call or store borrowed from another handler.
+        stores = drifted(CAR_REFERENCE_STORES, ("CAR_SETUP_TYPE", "lookup", "name"), "0x005210fa")
+        self.assertIn("CAR_SETUP_TYPE: the lookup name at 0x005210fa is not the instruction just after the name read at "
+                      "0x005211b2", self.problems(stores=stores))
+
     def test_lookup_compared_offset_is_decoded_from_the_shape(self):
         self.assertEqual(lookup_compared_offset(LOOKUP_SHAPE), 0)
         self.assertEqual(lookup_compared_offset(BODY_LOOKUP_SHAPE), 1)
@@ -2857,7 +3026,7 @@ class CarEvidenceTests(unittest.TestCase):
         self.assertEqual({name: (entry["shape"] is BODY_LOOKUP_SHAPE, entry["name_offset"])
                           for name, entry in CAR_LOOKUPS.items()},
                          {"engines": (False, 0), "gearboxes": (False, 0), "tyres": (False, 0), "brakes": (False, 0),
-                          "bodies": (True, 1)})
+                          "bodies": (True, 1), "setups": (False, 0)})
         self.assertTrue(all(entry["shape"] is LOOKUP_SHAPE for name, entry in CAR_LOOKUPS.items() if name != "bodies"))
         # The body lookup checked against the other lookups' shape.
         problems = self.problems(lookups=drifted(CAR_LOOKUPS, ("bodies", "shape"), LOOKUP_SHAPE))
@@ -2885,7 +3054,36 @@ class CarEvidenceTests(unittest.TestCase):
         self.assertReports("bodies database created: site 0x0051f962 (a3b0735900) is not a3c4735900", problems)
         self.assertReports("bodies name size: site 0x0051ff80 (bb20000000) is not bb14000000",
                            self.problems(self.replaced(0x0051ff80, bytes="bb20000000")))
-        # The four other lookups are still held to LOOKUP_SHAPE and a name at payload + 0.
+        # The setup lookup is LOOKUP_SHAPE over the setup database 0x0059784c, compared and read at payload + 0.
+        self.assertEqual((CAR_LOOKUPS["setups"]["routine"], CAR_LOOKUPS["setups"]["database"],
+                          CAR_LOOKUPS["setups"]["created"]), ("0x00524ae0", "0x0059784c", "0x00524161"))
+        problems = self.problems(lookups=drifted(CAR_LOOKUPS, ("setups", "database"), "0x00597474"))
+        self.assertReports("setups lookup + 0x06: site 0x00524ae6 (a14c785900) is not a174745900", problems)
+        self.assertReports("setups database created: site 0x00524161 (a34c785900) is not a374745900", problems)
+        problems = self.problems(lookups=drifted(CAR_LOOKUPS, ("setups", "shape"), BODY_LOOKUP_SHAPE))
+        self.assertReports("setups lookup + 0x04: site 0x00524ae4 (89c6) is not 89c3", problems)
+        self.assertIn("setups: its lookup's shape compares the name at payload + 0x1, not at its name_offset 0x0",
+                      problems)
+        problems = self.problems(lookups=drifted(CAR_LOOKUPS, ("setups", "name_offset"), 1))
+        self.assertIn("setups: its lookup's shape compares the name at payload + 0x0, not at its name_offset 0x1",
+                      problems)
+        self.assertIn("setups: 0x005244ac (83c720) and 0x005244b1 (89fa) are not `add r32, 0x20` and "
+                      "`lea edx, [r32 + 0x1]` of the same register", problems)
+        self.assertReports("setups: 0x005244ac (83c720) and 0x005244b1 (89f2) are not `add r32, 0x20` and "
+                           "`mov edx, r32`", self.problems(self.replaced(0x005244b1, bytes="89f2")))
+        self.assertReports("setups name size: site 0x005244a7 (bb20000000) is not bb14000000",
+                           self.problems(self.replaced(0x005244a7, bytes="bb20000000")))
+        self.assertReports("setups name read: no byte-checked setup loader site at 0x005244b3",
+                           self.problems(self.without(0x005244b3)))
+        # The five other lookups are still held to LOOKUP_SHAPE and a name at payload + 0, the body lookup to
+        # BODY_LOOKUP_SHAPE and + 1: the setup lookup's entry changes none of them.
+        self.assertEqual({name: (entry["shape"] is BODY_LOOKUP_SHAPE, entry["name_offset"], entry["routine"],
+                                 entry["database"]) for name, entry in CAR_LOOKUPS.items() if name != "setups"},
+                         {"engines": (False, 0, "0x00522d70", "0x00597418"),
+                          "gearboxes": (False, 0, "0x005234b0", "0x00597474"),
+                          "tyres": (False, 0, "0x005240e0", "0x0059747c"),
+                          "brakes": (False, 0, "0x00520a20", "0x005973c4"),
+                          "bodies": (True, 1, "0x005202b0", "0x005973b0")})
         problems = self.problems(lookups=drifted(CAR_LOOKUPS, ("engines", "shape"), BODY_LOOKUP_SHAPE))
         self.assertReports("engines lookup + 0x04: site 0x00522d74 (89c6) is not 89c3", problems)
         self.assertIn("engines: its lookup's shape compares the name at payload + 0x1, not at its name_offset 0x0",
@@ -2895,6 +3093,75 @@ class CarEvidenceTests(unittest.TestCase):
                       problems)
         self.assertReports("tyres: 0x005238e1 (83c120) and 0x005238e7 (89ca) are not `add r32, 0x20` and "
                            "`lea edx, [r32 + 0x1]`", problems)
+
+    def test_each_lookup_name_read_passes_its_loaders_reader(self):
+        # Each loader's name read passes the reader its tag loop head passes to the next-tag dispatcher: ESI, or the
+        # tyre and body loaders' stack slots.
+        self.assertEqual({name: (entry["next_tag"]["reader"], entry["name"]["reader"])
+                          for name, entry in CAR_LOOKUPS.items()},
+                         {"engines": ("0x0052284d", "0x00522c12"), "gearboxes": ("0x00523280", "0x0052340d"),
+                          "tyres": ("0x00523887", "0x005238e4"), "brakes": ("0x00520880", "0x005208c8"),
+                          "bodies": ("0x0051f993", "0x0051ff88"), "setups": ("0x00524193", "0x005244af")})
+        by_va = {site["va"]: site["bytes"] for site in self.evidence}
+        self.assertEqual({name: by_va[int(entry["name"]["reader"], 16)] for name, entry in CAR_LOOKUPS.items()},
+                         {"engines": "89f0", "gearboxes": "89f0", "tyres": "8b45e4", "brakes": "89f0",
+                          "bodies": "8b45e8", "setups": "89f0"})
+        # A name read that passes another register or slot than the tag loop's reader is refused, and every car
+        # reference loses its byte-checked basis.
+        problems = self.problems(self.replaced(0x005244af, bytes="89f8"))
+        self.assertIn("setups: the name read passes 89f8 at 0x005244af, not the reader the tag loop passes (89f0 at "
+                      "0x00524193)", problems)
+        self.assertEqual(set(car_reference_bases(self.replaced(0x005244af, bytes="89f8"), self.tags).values()),
+                         {DECLARED})
+        self.assertIn("tyres: the name read passes 8b45e8 at 0x005238e4, not the reader the tag loop passes (8b45e4 at "
+                      "0x00523887)", self.problems(self.replaced(0x005238e4, bytes="8b45e8")))
+        # Both readers changed alike is still refused: the loop head must pass a register or an EBP slot in EAX.
+        evidence = [{**site, "bytes": "89c2"} if site["va"] in (0x00522c12, 0x0052284d) else site
+                    for site in self.evidence]
+        self.assertIn("engines: the next-tag reader 0x0052284d (89c2) is not `mov eax, r32` or `mov eax, [ebp + n]`",
+                      self.problems(evidence))
+        # Missing sites, a moved next-tag call and a reader outside the name read.
+        self.assertReports("setups name reader: no byte-checked setup loader site at 0x005244af",
+                           self.problems(self.without(0x005244af)))
+        self.assertReports("gearboxes next-tag call: no byte-checked gearbox loader site at 0x00523282",
+                           self.problems(self.without(0x00523282)))
+        self.assertReports("brakes next-tag reader: no byte-checked brake loader site at 0x00520880",
+                           self.problems(self.without(0x00520880)))
+        problems = self.problems(lookups=drifted(CAR_LOOKUPS, ("engines", "next_tag", "call"), "0x00522c16"))
+        self.assertIn("engines: the next-tag reader 0x0052284d is not the instruction just before the call at "
+                      "0x00522c16", problems)
+        problems = self.problems(lookups=drifted(CAR_LOOKUPS, ("setups", "name", "reader"), "0x00524193"))
+        self.assertIn("setups: 0x005244af, in the name read from 0x005244a7 to the call at 0x005244b3, is not a "
+                      "byte-checked name-read site or store", problems)
+        # A reader mapped outside the name read, with only a store where it was, is not passed to the call.
+        lookups = drifted(CAR_LOOKUPS, ("bodies", "name", "reader"), "0x0051f993")
+        self.assertIn("bodies: the name read from 0x0051ff80 to the call at 0x0051ff91 does not pass through its "
+                      "reader", self.problems(self.replaced(0x0051ff88, bytes="8945d0"), lookups=lookups))
+        # Only the destination or a store to memory may sit between the reader and the call: an unchecked or
+        # register-writing instruction there could replace EAX.
+        gap = ("tyres: 0x005238e9, in the name read from 0x005238dc to the call at 0x005238ec, is not a byte-checked "
+               "name-read site or store")
+        self.assertIn(gap, self.problems(self.without(0x005238e9)))
+        self.assertIn(gap, self.problems(self.replaced(0x005238e9, bytes="8b45e8")))
+        # The whole read, from the size to the call, is one run: a reader and call moved to INHERIT_TYPE's parent name
+        # read (which also passes ESI, but into a stack buffer) leave the record read's own reader unaccounted for.
+        evidence = sorted(self.evidence + [{"va": 0x00520935, "bytes": "89f0", "claim": "INHERIT_TYPE reader"}],
+                          key=lambda site: site["va"])
+        lookups = drifted(drifted(CAR_LOOKUPS, ("brakes", "name", "reader"), "0x00520935"),
+                          ("brakes", "name", "call"), "0x00520937")
+        self.assertIn("brakes: 0x005208c8, in the name read from 0x005208c0 to the call at 0x00520937, is not a "
+                      "byte-checked name-read site or store", self.problems(evidence, lookups=lookups))
+        # A payload step through EAX (with a destination from EAX to match) would clobber the reader.
+        evidence = [{**site, "bytes": {0x005208c5: "83c020", 0x005208ca: "89c2"}[site["va"]]}
+                    if site["va"] in (0x005208c5, 0x005208ca) else site for site in self.evidence]
+        self.assertIn("brakes: the payload step 0x005208c5 (83c020) advances EAX or EBX, which the string reader takes "
+                      "as the reader and the size", self.problems(evidence))
+        # A store to the reader's slot before the reader loads it.
+        evidence = [{**site, "bytes": {0x0051ff88: "8945e8", 0x0051ff8b: "8b45e8"}[site["va"]]}
+                    if site["va"] in (0x0051ff88, 0x0051ff8b) else site for site in self.evidence]
+        lookups = drifted(CAR_LOOKUPS, ("bodies", "name", "reader"), "0x0051ff8b")
+        self.assertIn("bodies: the store at 0x0051ff88 overwrites the reader's slot before 0x0051ff8b",
+                      self.problems(evidence, lookups=lookups))
 
     def test_car_tag_loop_head_is_checked(self):
         self.assertReports("Car tag loop next-tag read: no byte-checked car loader site at 0x00520acb",
@@ -2921,7 +3188,7 @@ class CarEvidenceTests(unittest.TestCase):
                  *((int(entry["routine"], 16), int(entry["routine"], 16) + entry["size"])
                    for entry in CAR_LOOKUPS.values())]
         sites = [(va, raw) for va, raw, _ in EVIDENCE if any(start <= va < end for start, end in spans)]
-        self.assertEqual(len(sites), 94 + 7 + 5 * 13)
+        self.assertEqual(len(sites), 130 + 7 + 6 * 13)
         for va, raw in sites:
             with self.subTest(va=f"0x{va:08x}"):
                 mine, jump = memory_operand(raw), conditional_jump(raw, va)
@@ -3229,7 +3496,7 @@ class BrakeEvidenceTests(unittest.TestCase):
     def test_decoder_agrees_with_capstone_on_every_brake_site(self):
         decoded = dict(decoded_evidence())
         brake = [(va, raw) for va, raw, _ in EVIDENCE if BRAKE_LOADER_SPAN[0] <= va < 0x00520A57]
-        self.assertEqual(len(brake), 95)
+        self.assertEqual(len(brake), 96)
         for va, raw in brake:
             mine = memory_operand(raw)
             if mine is None:
@@ -3796,7 +4063,7 @@ class BodyEvidenceTests(unittest.TestCase):
     def test_decoder_agrees_with_capstone_on_every_body_site(self):
         decoded = dict(decoded_evidence())
         body = [(va, raw) for va, raw, _ in EVIDENCE if BODY_LOADER_SPAN[0] <= va < BODY_COPY["span"][1]]
-        self.assertEqual(len(body), 570)
+        self.assertEqual(len(body), 571)
         for va, raw in body:
             mine = body_operand(raw)
             if mine is None:
@@ -5303,7 +5570,7 @@ class ParseSetupTests(unittest.TestCase):
         self.assertEqual(len(records), 55)
         self.assertEqual(unmapped_setup_tags(records), {})
         stores = drifted(SETUP_FIELD_STORES, ("RELAXATION_LENGTH",), None)
-        self.assertEqual(unmapped_setup_tags(records, stores), {"RELAXATION_LENGTH": ("SETUP0", 12)})
+        self.assertEqual(unmapped_setup_tags(records, stores), {"RELAXATION_LENGTH": ("SETUP0", 16)})
 
 
 class EffectiveSetupFieldsTests(unittest.TestCase):
@@ -5320,13 +5587,672 @@ class EffectiveSetupFieldsTests(unittest.TestCase):
         self.assertEqual(set(entry["fields"]), set(SETUP_FIELD_STORES))
         self.assertNotIn("GEARING_ARRAY", entry["fields"])
         self.assertNotIn("MASS", entry["fields"])
-        self.assertEqual(entry["unresolved"], [{"tag": "GEARING_ARRAY", "line": 14, "status": SETUP_UNRESOLVED}])
+        self.assertEqual(entry["unresolved"], [])
         self.assertNotIn("unmapped", entry)
+        gearing = {item["offset"]: item for item in entry["handler_fields"]["GEARING_ARRAY"]}
+        self.assertEqual((gearing["0x14"]["status"], gearing["0x14"]["value"], gearing["0x14"]["source_line"]),
+                         ("declared", 0, 14))
+        self.assertEqual((gearing["0x1c"]["status"], gearing["0x1c"]["source"], gearing["0x1c"]["source_line"],
+                          gearing["0x1c"]["bits"]), ("inherited", "BASE", 6, "0xc0a00000"))
+        self.assertEqual((gearing["0x20"]["status"], gearing["0x20"]["bits"], gearing["0x20"]["path"]),
+                         ("inherited", "0x402ccccd", ["CHILD", "BASE"]))
+        self.assertEqual([gearing[f"0x{0x24 + 4 * n:x}"]["status"] for n in range(8)], [ZERO_FILLED] * 8)
+        self.assertEqual({item["status"] for item in entry["handler_fields"]["SUSPENSION_NATURAL_LENGTH"]},
+                         {ZERO_FILLED})
+        self.assertEqual([item["field"] for item in entry["handler_fields"]["GEARING_ARRAY"]],
+                         ["gearing_array_count_low_byte", *SETUP_GEARING_SLOTS["fields"]])
+
+    def test_aerofoil_angles_and_mass_resolve(self):
+        records = parse_setup_text(SETUP_VALID.replace(":GEARING_ARRAY 0\n", ":MASS BALLAST, 1, 2, 3, 4\n"
+                                                                             ":AEROFOIL_ANGLES 0.1, 0.2\n"))
+        entry = effective_setup_fields(records)["CHILD"]
+        self.assertEqual(entry["unresolved"], [])
+        self.assertEqual(set(entry["handler_fields"]),
+                         {"GEARING_ARRAY", "SUSPENSION_NATURAL_LENGTH", "MASS", "AEROFOIL_ANGLES"})
+        aerofoil = [(item["offset"], item["field"], item["status"], item["bits"])
+                    for item in entry["handler_fields"]["AEROFOIL_ANGLES"]]
+        self.assertEqual(aerofoil, [("0x58", "aerofoil_angles_58", "declared", "0x3dcccccd"),
+                                    ("0x5c", "aerofoil_angles_5c", "declared", "0x3e4ccccd")])
+        mass = [(item["offset"], item["status"], item["bits"]) for item in entry["handler_fields"]["MASS"]]
+        self.assertEqual(mass, [("0x114", "declared", "0x00000001"), ("0x118", "declared", "0x40000000"),
+                                ("0x11c", "declared", "0x40400000"), ("0x120", "declared", "0x40800000"),
+                                ("0x124", "declared", "0x00000000"), ("0x128", "declared", "0x3f800000")])
+        check_effective_setup_handlers(records, effective_setup_fields(records))
+
+    def test_mass_is_inherited_along_the_path_or_zero_filled(self):
+        text = SETUP_VALID.replace(":END\n", ":CAR_TYPE GRANDCHILD\n:INHERIT_TYPE CHILD\n:CAR_TYPE OTHER\n"
+                                             ":CAR_TYPE BARE\n:INHERIT_TYPE OTHER\n:END\n")
+        records = parse_setup_text(text)
+        fields = effective_setup_fields(records)
+        grandchild = fields["GRANDCHILD"]["handler_fields"]["MASS"]
+        self.assertEqual({(item["status"], item["source"], item["source_line"]) for item in grandchild},
+                         {("inherited", "BASE", 9)})
+        self.assertEqual(grandchild[0]["path"], ["GRANDCHILD", "CHILD", "BASE"])
+        self.assertEqual([(item["field"], item["value"]) for item in grandchild],
+                         [("mass_word_index", 1), ("mass_value_2", 0.0), ("mass_value_3", 0.4000000059604645),
+                          ("mass_value_4", 1.0), ("mass_zero", 0), ("mass_value_1", 100.0)])
+        self.assertEqual({item["status"] for item in fields["BARE"]["handler_fields"]["MASS"]}, {ZERO_FILLED})
+        check_effective_setup_handlers(records, fields)
+
+    def test_a_mass_declaration_before_inherit_type_is_overwritten(self):
+        text = SETUP_VALID.replace(":CAR_TYPE CHILD\n:INHERIT_TYPE BASE\n",
+                                   ":CAR_TYPE CHILD\n:MASS WHEEL, 9, 9, 9, 9\n:INHERIT_TYPE BASE\n")
+        records = parse_setup_text(text)
+        entry = effective_setup_fields(records)["CHILD"]
+        self.assertEqual(entry["overwritten"], [{"tag": "MASS", "line": 12, "values": ["WHEEL", 9.0, 9.0, 9.0, 9.0]}])
+        self.assertEqual({item["source"] for item in entry["handler_fields"]["MASS"]}, {"BASE"})
+
+    def test_a_handler_declaration_after_inherit_type_keeps_the_parents_other_slots(self):
+        text = SETUP_VALID.replace(":GEARING_ARRAY 0\n", ":GEARING_ARRAY 1\n\t3, 9.5\n:SUSPENSION_NATURAL_LENGTH 0.5, 4\n")
+        text = text.replace(":MASS BALLAST", ":SUSPENSION_NATURAL_LENGTH 0.8, 3\n:MASS BALLAST")
+        records = parse_setup_text(text)
+        fields = effective_setup_fields(records)
+        entry = fields["CHILD"]
+        gearing = {item["offset"]: item for item in entry["handler_fields"]["GEARING_ARRAY"]}
+        self.assertEqual((gearing["0x14"]["status"], gearing["0x14"]["value"]), ("declared", 1))
+        self.assertEqual([gearing[offset]["status"] for offset in ("0x1c", "0x20", "0x2c", "0x30")],
+                         ["inherited", "inherited", "declared", ZERO_FILLED])
+        self.assertEqual(gearing["0x2c"]["bits"], "0x41180000")
+        suspension = [(item["status"], item["bits"]) for item in entry["handler_fields"]["SUSPENSION_NATURAL_LENGTH"]]
+        self.assertEqual(suspension, [("declared", "0x3f000000"), ("declared", "0x40800000"),
+                                      ("declared", "0x40000000"), ("declared", "0x3e800000")])
+        check_effective_setup_handlers(records, fields)
+        self.assertEqual({name: entry["handler_fields"] for name, entry in fields.items()},
+                         setup_handler_fields_by_recursion(records))
+
+    def test_a_handler_declaration_before_inherit_type_is_overwritten(self):
+        text = SETUP_VALID.replace(":CAR_TYPE CHILD\n:INHERIT_TYPE BASE\n",
+                                   ":CAR_TYPE CHILD\n:SUSPENSION_NATURAL_LENGTH 0.5, 4\n:INHERIT_TYPE BASE\n")
+        records = parse_setup_text(text)
+        fields = effective_setup_fields(records)
+        entry = fields["CHILD"]
+        self.assertEqual(entry["overwritten"], [{"tag": "SUSPENSION_NATURAL_LENGTH", "line": 12, "values": [0.5, 4.0]}])
+        self.assertEqual({item["status"] for item in entry["handler_fields"]["SUSPENSION_NATURAL_LENGTH"]},
+                         {ZERO_FILLED})
+        check_effective_setup_handlers(records, fields)
+
+    def test_the_recursion_check_refuses_a_different_replay(self):
+        records = parse_setup_text(SETUP_VALID)
+        fields = effective_setup_fields(records)
+        fields["CHILD"]["handler_fields"]["GEARING_ARRAY"][1]["status"] = "declared"
+        with self.assertRaisesRegex(ValueError, "Setup handler fields disagree with the parent-first derivation: CHILD"):
+            check_effective_setup_handlers(records, fields)
+
+
+class SetupFloatReaderTests(unittest.TestCase):
+    def test_the_reader_rounds_each_step_to_the_precision(self):
+        # 0.65 is 6/10 + 5/100, each quotient and each sum rounded to the precision. At 24 bits that gives 0x3f266667;
+        # at 53 and 64 bits the float32 nearest 0.65, 0x3f266666.
+        self.assertEqual(text_database.float32_nearest(Fraction("0.65")), 0x3f266666)
+        self.assertEqual(text_database.setup_float32_by_precision("0.65"),
+                         {24: 0x3f266667, 53: 0x3f266666, 64: 0x3f266666})
+        self.assertEqual(text_database.setup_float32_by_precision("-8.36"),
+                         {24: 0xc105c290, 53: 0xc105c28f, 64: 0xc105c28f})
+
+    def test_integers_and_signed_zeros(self):
+        for token, bits in (("3", 0x40400000), ("100", 0x42c80000), ("-7", 0xc0e00000), ("0", 0), ("-0", 0x80000000),
+                            ("-0.00", 0x80000000), ("5.", 0x40a00000), ("-.5", 0xbf000000)):
+            with self.subTest(token=token):
+                self.assertEqual(set(text_database.setup_float32_by_precision(token).values()), {bits})
+
+    def test_the_fraction_divisor_is_a_32_bit_signed_dword(self):
+        # ESI is multiplied by 10 with imul and loaded by fild as a signed dword: at the twelfth fraction digit it is
+        # 10**12 mod 2**32 = 3567587328, which fild reads as -727379968, so this digit subtracts.
+        self.assertEqual(set(text_database.setup_float32_by_precision("0.000000000001").values()), {0xb0bcf361})
+        self.assertEqual(text_database.float32_nearest(Fraction(-1, 727379968)), 0xb0bcf361)
+
+    def test_values_the_replay_does_not_model_are_refused(self):
+        for token, message in (("+1.5", "not a value the ASCII float reader replay starts at"),
+                               (".5", "not a value the ASCII float reader replay starts at"),
+                               ("0." + "0" * 31 + "1", "more than 31 fraction digits"),
+                               ("1" + "0" * 39, "beyond float32")):
+            with self.subTest(token=token), self.assertRaisesRegex(ValueError, message):
+                text_database.setup_float32(token, 64)
+
+    def test_committed_export_and_evidence_agree_with_the_steps(self):
+        self.assertEqual(text_database.setup_float32_problems(), [])
+        lines = text_database.load_setup_ascii_float_steps()
+        self.assertEqual(lines[0], (0x0042d430, "55", "push ebp"))
+        self.assertIn((0x0042d51e, "d9ee", "fldz"), lines)
+
+    def test_drifted_steps_constants_and_delimiters_are_reported(self):
+        lines = [(va, "dc0d6cb85400", "fmul qword ptr [0x54b86c]") if va == 0x0042d49c else (va, raw, text)
+                 for va, raw, text in text_database.load_setup_ascii_float_steps()]
+        self.assertEqual(text_database.setup_float32_problems(lines),
+                         ["ASCII float reader 0x0042d49c: the export has dc0d6cb85400 (fmul qword ptr [0x54b86c]), "
+                          "not dc0d64b85400 (fmul qword ptr [0x54b864])"])
+        evidence = [site for site in load_field_evidence() if site["va"] != 0x0054b864]
+        self.assertEqual(text_database.setup_float32_problems(evidence=evidence),
+                         ["ASCII float reader: no byte-checked data 0000000000002440 at 0x0054b864"])
+        constants = {**text_database.SETUP_ASCII_FLOAT_CONSTANTS, "0x0054b864": "0000000000002240"}
+        self.assertIn("ASCII float reader: its qwords are not 10.0 at 0x0054b864 and 9.0 at 0x0054b86c",
+                      text_database.setup_float32_problems(constants=constants))
+        delimiter = [(va, "cmp eax, 0x2f" if text == "cmp eax, 0x2e" else text)
+                     for va, text in text_database.load_selected_lines("is_ascii_delimiter.asm")]
+        self.assertEqual(text_database.setup_float32_problems(delimiter_lines=delimiter),
+                         ["ASCII float reader: the delimiter test rejects [46]"])
+
+    @unittest.skipIf(capstone is None, "needs capstone from scripts/requirements.txt")
+    def test_each_step_is_what_capstone_decodes_from_its_bytes(self):
+        decoder = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
+        for va, raw, text in text_database.SETUP_ASCII_FLOAT_STEPS:
+            with self.subTest(va=va):
+                decoded = list(decoder.disasm(bytes.fromhex(raw), int(va, 16)))
+                self.assertEqual(len(decoded), 1)
+                self.assertEqual(f"{decoded[0].mnemonic} {decoded[0].op_str}".strip(), text)
+        data = {va: raw for va, raw, _ in DATA_EVIDENCE}
+        self.assertEqual({f"0x{va:08x}": raw for va, raw in data.items() if 0x0054b864 <= va <= 0x0054b86c},
+                         text_database.SETUP_ASCII_FLOAT_CONSTANTS)
+
+    def test_setup_bits_keeps_one_value_only_when_every_precision_agrees(self):
+        self.assertEqual(text_database.setup_bits({24: 0x3f800000, 53: 0x3f800000, 64: 0x3f800000}),
+                         {"bits": "0x3f800000", "value": 1.0})
+        self.assertEqual(text_database.setup_bits({24: 0x3f800001, 53: 0x3f800000, 64: None}),
+                         {"bits": None, "value": None,
+                          "by_precision": {"24": {"bits": "0x3f800001", "value": 1.0000001192092896},
+                                           "53": {"bits": "0x3f800000", "value": 1.0},
+                                           "64": {"bits": None, "value": None}}})
+
+
+def gearing_field(count, indices, line=10):
+    """A GEARING_ARRAY field as parse_setups() keeps it, with `count` and one row per index (number 1.5 + index)."""
+    return {"line": line, "values": [count], "written": [str(count)],
+            "rows": [{"line": line + 1 + n, "values": [index, 1.5 + index], "written": [f"{index},", f"{1.5 + index}"]}
+                     for n, index in enumerate(indices)]}
+
+
+class SetupGearingTests(unittest.TestCase):
+    def test_each_row_writes_the_slot_its_index_plus_one_selects(self):
+        writes = setup_gearing_writes(gearing_field(3, [-1, 0, 8]))
+        self.assertEqual(writes["count_low_byte"], {"offset": "0x14", "value": 3, "fits": True})
+        self.assertEqual([(row["index"], row["slot"], row["offset"], row["in_slots"]) for row in writes["rows"]],
+                         [(-1, 0, "0x1c", True), (0, 1, "0x20", True), (8, 9, "0x40", True)])
+        self.assertEqual([row["bits"] for row in writes["rows"]], ["0x3f000000", "0x3fc00000", "0x41180000"])
+        self.assertEqual(writes["outside_slots"], [])
+
+    def test_a_row_outside_the_ten_copied_slots_is_reported(self):
+        writes = setup_gearing_writes(gearing_field(3, [9, -2, 0]))
+        self.assertEqual([(row["offset"], row["in_slots"]) for row in writes["rows"]],
+                         [("0x44", False), ("0x18", False), ("0x20", True)])
+        self.assertEqual(writes["outside_slots"], [11, 12])
+        records = [{"type": "BASE", "line": 1, "fields": {"GEARING_ARRAY": gearing_field(3, [9, -2, 0], 2)},
+                    "untagged": []}]
+        values = setup_handler_values(records)["BASE"]["GEARING_ARRAY"]
+        self.assertEqual(values["written_slots"], ["0x20"])
+        self.assertEqual(len(values["zero_slots"]), 9)
+
+    def test_a_count_over_255_keeps_only_its_low_byte(self):
+        writes = setup_gearing_writes(gearing_field(300, [n % 9 for n in range(300)]))
+        self.assertEqual(writes["count_low_byte"], {"offset": "0x14", "value": 44, "fits": False})
+        self.assertEqual(len(writes["rows"]), 300)
+
+    def test_a_later_row_with_the_same_index_replaces_the_earlier_one(self):
+        writes = setup_gearing_writes(gearing_field(2, [4, 4]))
+        self.assertEqual(writes["rows"][0]["overwritten_by"], 12)
+        self.assertNotIn("overwritten_by", writes["rows"][1])
+        records = [{"type": "BASE", "line": 1, "fields": {"GEARING_ARRAY": gearing_field(2, [4, 4], 2)},
+                    "untagged": []}]
+        self.assertEqual(setup_handler_values(records)["BASE"]["GEARING_ARRAY"]["written_slots"], ["0x30"])
+
+    def test_a_negative_zero_row_keeps_its_sign(self):
+        field = gearing_field(2, [0, 1])
+        field["rows"][0]["written"] = ["0,", "-0.0"]
+        field["rows"][1]["written"] = ["1,", "0.0"]
+        self.assertEqual([row["bits"] for row in setup_gearing_writes(field)["rows"]], ["0x80000000", "0x00000000"])
+
+    def test_rows_must_number_the_count(self):
+        with self.assertRaisesRegex(ValueError, "has 1 rows, its count says 2"):
+            setup_gearing_writes(gearing_field(2, [0]))
+
+    def test_a_row_read_differently_at_24_bits_is_not_established(self):
+        field = gearing_field(2, [0, 1])
+        field["rows"][0]["written"] = ["0,", "0.65"]
+        writes = setup_gearing_writes(field)
+        self.assertFalse(writes["established"])
+        self.assertEqual((writes["rows"][0]["bits"], writes["rows"][0]["value"]), (None, None))
+        self.assertEqual({precision: entry["bits"] for precision, entry in writes["rows"][0]["by_precision"].items()},
+                         {"24": "0x3f266667", "53": "0x3f266666", "64": "0x3f266666"})
+        self.assertEqual((writes["rows"][1]["bits"], "by_precision" in writes["rows"][1]), ("0x40200000", False))
+        self.assertTrue(setup_gearing_writes(gearing_field(2, [0, 1]))["established"])
+
+    def test_slot_fields_are_named_for_their_row_index(self):
+        self.assertEqual(SETUP_GEARING_SLOTS["fields"][:3], ["gearing_array_slot_index_m1", "gearing_array_slot_index_0",
+                                                             "gearing_array_slot_index_1"])
+        self.assertEqual(len(SETUP_GEARING_SLOTS["fields"]), SETUP_GEARING_SLOTS["count"])
+
+
+SUSPENSION = SETUP_MAPPED_HANDLERS["SUSPENSION_NATURAL_LENGTH"]
+
+
+def suspension_field(first, second, line=7):
+    return {"line": line, "values": [float(first), float(second)], "written": [f"{first},", f"{second}"]}
+
+
+class SetupSuspensionTests(unittest.TestCase):
+    def test_de_f1_decodes_as_fdivrp_and_de_f9_as_fdivp(self):
+        self.assertEqual(decode_setup_x87("def1"), ("fdivrp", 1, "fdivrp st(1)"))
+        self.assertEqual(decode_setup_x87("def9"), ("fdivp", 1, "fdivp st(1)"))
+        self.assertEqual(decode_setup_x87("d9c9"), ("fxch", 1, "fxch st(1)"))
+        self.assertEqual(decode_setup_x87("d997a4000000"), ("fst", 0xa4, "fst dword ptr [edi + 0xa4]"))
+        self.assertEqual(decode_setup_x87("d99fb0000000"), ("fstp", 0xb0, "fstp dword ptr [edi + 0xb0]"))
+        self.assertIsNone(decode_setup_x87("dec9"))
+
+    def test_the_steps_store_the_mapped_expressions(self):
+        stores, problems = run_setup_x87(SUSPENSION["steps"], X87SetupNames(), ["first", "second"])
+        self.assertEqual(problems, [])
+        self.assertEqual({f"0x{offset:x}": value for offset, value in stores.items()}, SUSPENSION["values"])
+        self.assertEqual(SUSPENSION["values"], {"0xa0": "first", "0xa4": "second", "0xac": "f32(1 / first)",
+                                                "0xb0": "f32(1 / second)"})
+
+    def test_worked_example_by_hand(self):
+        # first = 0.8 reads as float32 0x3f4ccccd = 13421773 / 2**24 = 0.800000011920928955078125, so 1 / first =
+        # 1.2499999813735485...; the float32 neighbours of 1.25 are 2**-23 (1.19e-7) apart, so it rounds to 1.25,
+        # 0x3fa00000. second = 3.0 (0x40400000), and 1 / 3 rounds to 0x3eaaaaab (0.3333333432674408).
+        writes = setup_suspension_writes(suspension_field("0.8", "3"))
+        self.assertTrue(writes["established"])
+        self.assertEqual([read["bits"] for read in writes["reads"]], ["0x3f4ccccd", "0x40400000"])
+        self.assertEqual([(store["offset"], store["field"], store["bits"]) for store in writes["stores"]],
+                         [("0xa0", "suspension_natural_length_first", "0x3f4ccccd"),
+                          ("0xa4", "suspension_natural_length_second", "0x40400000"),
+                          ("0xac", "suspension_natural_length_reciprocal_first", "0x3fa00000"),
+                          ("0xb0", "suspension_natural_length_reciprocal_second", "0x3eaaaaab")])
+        self.assertEqual(writes["stores"][3]["value"], 0.3333333432674408)
+
+    def test_each_precision_control_gives_the_same_bits(self):
+        for precision in X87_PRECISIONS:
+            with self.subTest(precision=precision):
+                stores, problems = run_setup_x87(SUSPENSION["steps"], X87Arithmetic(precision),
+                                                 [0x3f4ccccd, 0x40400000])
+                self.assertEqual((problems, stores), ([], {0xa0: 0x3f4ccccd, 0xa4: 0x40400000, 0xac: 0x3fa00000,
+                                                           0xb0: 0x3eaaaaab}))
+
+    def test_the_operand_order_comes_from_the_bytes(self):
+        steps = [(va, "def9", "fdivp st(1)") if raw == "def1" else (va, raw, text)
+                 for va, raw, text in SUSPENSION["steps"]]
+        stores, problems = run_setup_x87(steps, X87SetupNames(), ["first", "second"])
+        self.assertEqual(problems, [])
+        self.assertEqual((stores[0xac], stores[0xb0]), ("f32(first / 1)", "f32(second / 1)"))
+        steps = [(va, "def9", text) if raw == "def1" else (va, raw, text) for va, raw, text in SUSPENSION["steps"]]
+        problems = run_setup_x87(steps, X87SetupNames(), ["first", "second"])[1]
+        self.assertEqual(problems, ["0x0052427a: def9 decodes to 'fdivp st(1)', not 'fdivrp st(1)'"])
+
+    def test_replay_problems_are_reported(self):
+        self.assertIn("calls the float reader more often", run_setup_x87(SUSPENSION["steps"], X87SetupNames(),
+                                                                         ["first"])[1][0])
+        steps = [step for step in SUSPENSION["steps"] if step[0] != "0x00524290"]
+        self.assertEqual(run_setup_x87(steps, X87SetupNames(), ["first", "second"])[1],
+                         ["the x87 stack holds 1 values at the end"])
+        steps = [step for step in SUSPENSION["steps"] if step[0] != "0x00524267"]
+        self.assertIn("reads record + 0xa0 before the handler writes it",
+                      run_setup_x87(steps, X87SetupNames(), ["first", "second"])[1][0])
+
+    def test_a_negative_zero_value_is_stored_with_its_sign(self):
+        writes = setup_suspension_writes(suspension_field("-0.00", "2"))
+        self.assertEqual(writes["reads"][0]["bits"], "0x80000000")
+        self.assertEqual(writes["by_precision"]["53"]["0xa0"], "0x80000000")
+        self.assertEqual(writes["raised"], ["zero divide"])
+
+    def test_a_zero_value_leaves_its_reciprocal_unestablished(self):
+        writes = setup_suspension_writes(suspension_field("0", "2"))
+        self.assertFalse(writes["established"])
+        self.assertEqual(writes["raised"], ["zero divide"])
+        self.assertEqual([store["bits"] for store in writes["stores"]], [None] * 4)
+        self.assertEqual(writes["by_precision"]["24"], {"0xa0": "0x00000000", "0xa4": "0x40000000", "0xac": None,
+                                                        "0xb0": "0x3f000000"})
+
+    def test_a_value_read_differently_at_24_bits_makes_its_stores_precision_dependent(self):
+        # The float reader returns 0x3f266667 for 0.65 at 24 bits and 0x3f266666 at 53 and 64, so the replay runs on
+        # different inputs: + 0xa0 and its reciprocal + 0xac differ by precision, while + 0xa4 and + 0xb0 (from 3)
+        # are the same at all three.
+        writes = setup_suspension_writes(suspension_field("0.65", "3"))
+        self.assertFalse(writes["established"])
+        self.assertEqual(writes["raised"], [])
+        self.assertEqual((writes["reads"][0]["bits"], writes["reads"][0]["by_precision"]["24"]["bits"],
+                          writes["reads"][0]["by_precision"]["53"]["bits"]), (None, "0x3f266667", "0x3f266666"))
+        self.assertEqual([store["bits"] for store in writes["stores"]], [None, "0x40400000", None, "0x3eaaaaab"])
+        self.assertEqual({precision: (entry["bits"]) for precision, entry in writes["stores"][2]["by_precision"].items()},
+                         {"24": "0x3fc4ec4e", "53": "0x3fc4ec4f", "64": "0x3fc4ec4f"})
+        self.assertEqual(writes["by_precision"]["24"], {"0xa0": "0x3f266667", "0xa4": "0x40400000",
+                                                        "0xac": "0x3fc4ec4e", "0xb0": "0x3eaaaaab"})
+        self.assertNotIn("by_precision", writes["stores"][1])
+
+
+MASS = SETUP_MAPPED_HANDLERS["MASS"]
+
+
+def mass_field(written, line=9):
+    """A MASS field as parse_setups() keeps it, from its comma-separated values as written."""
+    tokens = [f"{token}," for token in written[:-1]] + [written[-1]]
+    return {"line": line, "values": [written[0], *(float(token) for token in written[1:])], "written": tokens}
+
+
+def mass_stores(writes):
+    return [(store["offset"], store["field"], store["source"], store["bits"], store["value"])
+            for store in writes["stores"]]
+
+
+class SetupMassTests(unittest.TestCase):
+    def test_moves_decode_from_their_bytes(self):
+        self.assertEqual(decode_setup_move("bb08000000"), ("set", ("ebx", 8), "mov ebx, 8"))
+        self.assertEqual(decode_setup_move("ba38315900"), ("set", ("edx", 0x593138), "mov edx, 0x593138"))
+        self.assertEqual(decode_setup_move("d95ddc"), ("fstp", ("ebp", -0x24), "fstp dword ptr [ebp - 0x24]"))
+        self.assertEqual(decode_setup_move("8b45dc"), ("reload", -0x24, "mov eax, dword ptr [ebp - 0x24]"))
+        self.assertEqual(decode_setup_move("898718010000"), ("store", 0x118, "mov dword ptr [edi + 0x118], eax"))
+        self.assertEqual(decode_setup_move("c7872401000000000000"),
+                         ("constant", (0x124, 0), "mov dword ptr [edi + 0x124], 0"))
+        self.assertIsNone(decode_setup_move("d955dc"))  # fst, not fstp
+        self.assertIsNone(decode_setup_move("898f18010000"))  # stores ECX
+
+    def test_the_steps_store_the_mapped_sources_through_the_mapped_slots(self):
+        stores, spills, problems = run_setup_moves(MASS["steps"], MASS["names"], MASS["enum_table"])
+        self.assertEqual(problems, [])
+        self.assertEqual({f"0x{offset:x}": name for offset, name in sorted(stores.items())},
+                         {"0x114": "word_index", "0x118": "second", "0x11c": "third", "0x120": "fourth",
+                          "0x124": "zero", "0x128": "first"})
+        self.assertEqual({write["offset"]: write["source"] for write in MASS["record_writes"].values()},
+                         {f"0x{offset:x}": name for offset, name in stores.items()})
+        self.assertEqual(spills, MASS["spills"])
+        self.assertEqual([step[0] for step in MASS["steps"]][::len(MASS["steps"]) - 1], ["0x00524412", "0x00524479"])
+
+    def test_the_replay_follows_the_bytes_not_the_map(self):
+        # Swapping the two reloads' slots sends the third number to + 0x118 and the second to + 0x11c.
+        swap = {"0x00524451": ("8b45e0", "mov eax, dword ptr [ebp - 0x20]"),
+                "0x00524464": ("8b45dc", "mov eax, dword ptr [ebp - 0x24]")}
+        steps = [(va, *swap[va]) if va in swap else (va, raw, text) for va, raw, text in MASS["steps"]]
+        stores, _, problems = run_setup_moves(steps, MASS["names"], MASS["enum_table"])
+        self.assertEqual((problems, stores[0x118], stores[0x11c]), ([], "third", "second"))
+        steps = [(va, "8b45e0", text) if va == "0x00524451" else (va, raw, text) for va, raw, text in MASS["steps"]]
+        self.assertEqual(run_setup_moves(steps, MASS["names"], MASS["enum_table"])[2],
+                         ["0x00524451: 8b45e0 decodes to 'mov eax, dword ptr [ebp - 0x20]', not "
+                          "'mov eax, dword ptr [ebp - 0x24]'"])
+
+    def test_replay_problems_are_reported(self):
+        table = {**MASS["enum_table"], "entries": 7}
+        self.assertIn("without EBX = 7", run_setup_moves(MASS["steps"], MASS["names"], table)[2][0])
+        steps = [step for step in MASS["steps"] if step[0] != "0x0052443f"]
+        self.assertIn("reloads the stack slot ebp - 0x24 before it is written",
+                      run_setup_moves(steps, MASS["names"], MASS["enum_table"])[2][0])
+        steps = [step for step in MASS["steps"] if step[0] != "0x00524429"]
+        self.assertIn("call float without the reader in EAX",
+                      run_setup_moves(steps, MASS["names"], MASS["enum_table"])[2][0])
+        self.assertEqual(run_setup_moves(MASS["steps"], [*MASS["names"], "fifth"], MASS["enum_table"])[2],
+                         ["1 values are never read"])
+
+    def test_distinct_numbers_land_first_at_0x128(self):
+        writes = setup_mass_writes(mass_field(["BALLAST", "1.5", "2.5", "3.5", "4.5"]))
+        self.assertTrue(writes["established"])
+        self.assertEqual(writes["word"], {"written": "BALLAST", "listed": True, "index": 1, "entry": "BALLAST",
+                                          "entry_va": "0x005519d0"})
+        self.assertEqual([read["bits"] for read in writes["reads"]],
+                         ["0x3fc00000", "0x40200000", "0x40600000", "0x40900000"])
+        self.assertEqual(mass_stores(writes), [
+            ("0x114", "mass_word_index", "word_index", "0x00000001", 1),
+            ("0x118", "mass_value_2", "second", "0x40200000", 2.5),
+            ("0x11c", "mass_value_3", "third", "0x40600000", 3.5),
+            ("0x120", "mass_value_4", "fourth", "0x40900000", 4.5),
+            ("0x124", "mass_zero", "zero", "0x00000000", 0),
+            ("0x128", "mass_value_1", "first", "0x3fc00000", 1.5)])
+
+    def test_a_lowercase_word_matches_ignoring_case(self):
+        writes = setup_mass_writes(mass_field(["wheel", "0.3", "-0.0", "0", "2"]))
+        self.assertEqual(writes["word"], {"written": "wheel", "listed": True, "index": 7, "entry": "WHEEL",
+                                          "entry_va": "0x00551a0c"})
+        self.assertEqual([store["bits"] for store in writes["stores"]],
+                         ["0x00000007", "0x80000000", "0x00000000", "0x40000000", "0x00000000", "0x3e99999a"])
+
+    def test_a_number_read_differently_at_24_bits_leaves_its_store_precision_dependent(self):
+        writes = setup_mass_writes(mass_field(["BALLAST", "0.45", "1", "2", "3"]))
+        self.assertFalse(writes["established"])
+        self.assertEqual([store["bits"] for store in writes["stores"]],
+                         ["0x00000001", "0x3f800000", "0x40000000", "0x40400000", "0x00000000", None])
+        self.assertEqual({precision: entry["bits"] for precision, entry in writes["stores"][5]["by_precision"].items()},
+                         {"24": "0x3ee66667", "53": "0x3ee66666", "64": "0x3ee66666"})
+        records = parse_setup_text(SETUP_VALID.replace(":MASS BALLAST, 100.00,", ":MASS BALLAST, 0.45,"))
+        child = {item["offset"]: item for item in effective_setup_fields(records)["CHILD"]["handler_fields"]["MASS"]}
+        self.assertEqual((child["0x128"]["status"], child["0x128"]["bits"], child["0x128"]["by_precision"]["24"]),
+                         ("inherited", None, {"bits": "0x3ee66667", "value": 0.45000001788139343}))
+        self.assertNotIn("by_precision", child["0x118"])
+        check_effective_setup_handlers(records, effective_setup_fields(records))
+
+    def test_an_unlisted_word_is_left_unresolved_not_stored_as_the_entry_count(self):
+        writes = setup_mass_writes(mass_field(["NOSE", "1", "2", "3", "4"]))
+        self.assertFalse(writes["established"])
+        self.assertEqual(writes["word"], {"written": "NOSE", "listed": False})
+        self.assertEqual({(store["bits"], store["value"]) for store in writes["stores"]}, {(None, None)})
+        self.assertNotIn(8, [store["value"] for store in writes["stores"]])
+        records = parse_setup_text(SETUP_VALID.replace("BALLAST", "NOSE"))
+        child = effective_setup_fields(records)["CHILD"]["handler_fields"]["MASS"]
+        self.assertEqual({(item["status"], item["bits"], item["value"]) for item in child}, {("inherited", None, None)})
+
+    def test_the_word_table_is_body_mass_kinds(self):
+        self.assertEqual((int(MASS["enum_table"]["va"], 16), MASS["enum_table"]["entries"]),
+                         (int(BODY_MASS_KINDS["table"], 16), len(BODY_MASS_KINDS["words"])))
 
 
 def setup_loader_dispatch(lines, tag_id):
     return follow_dispatch(lines, tag_id, int(SETUP_DISPATCH["head"], 16), int(SETUP_DISPATCH["next_tag"], 16),
                            int(SETUP_DISPATCH["default"], 16))
+
+
+def setup_handler_problems_for(lines, handlers):
+    return setup_dispatch_problems(lines, load_tag_ids(), handlers=handlers)
+
+
+AEROFOIL_FLAT = ((0, 0, 0), (0, 0, 1), (1, 0, 1), (1, 0, 0))
+
+
+def aerofoil_flat_block(word):
+    """An AEROFOIL block whose derived + 0x0c is exactly 1.0 (0x3f800000) at every precision, so 0x005142d0 reads
+    f32(f32(asin(1)) - 0x3fc90fdb) = -0.0 and the product is -0.0."""
+    return ":AEROFOIL\n:TYPE " + word + "\n" + "".join(":POSITION %s %s %s\n" % point for point in AEROFOIL_FLAT)
+
+
+AEROFOIL_BODIES = (":TYPE B\n" + aerofoil_flat_block("FRONT_SPOILER") + aerofoil_flat_block("ROOF")
+                   + ":TYPE C\n" + aerofoil_flat_block("FRONT_SPOILER") + aerofoil_flat_block("REAR_SPOILER")
+                   + ":TYPE e\n" + aerofoil_flat_block("REAR_SPOILER") + aerofoil_flat_block("FRONT_SPOILER")
+                   + ":END\n")
+AEROFOIL_SETUPS = (":CAR_TYPE B\n:AEROFOIL_ANGLES -1.0, -8.4\n:CAR_TYPE C\n:AEROFOIL_ANGLES -1.0000001, 1.0\n"
+                   ":CAR_TYPE D\n:AEROFOIL_ANGLES 2, 3\n:CAR_TYPE E\n:INHERIT_TYPE B\n:END\n")
+
+
+class SetupAerofoilTests(unittest.TestCase):
+    def angles(self, setups=AEROFOIL_SETUPS, bodies=AEROFOIL_BODIES):
+        return text_database.setup_aerofoil_angles(parse_setup_text(setups), parse_bodies(bodies, TAGS))
+
+    def kinds(self, angles, name, event=0):
+        return {kind["kind"]: kind for kind in angles[name]["events"][event]["kinds"]}
+
+    def test_committed_disassembly_and_evidence_agree_with_the_maps(self):
+        self.assertEqual(text_database.setup_aerofoil_helper_problems(), [])
+        self.assertEqual(text_database.setup_aerofoil_tail_problems(load_setup_copy_lines()), [])
+        self.assertEqual(text_database.setup_aerofoil_evidence_problems(load_field_evidence()), [])
+        self.assertEqual(SETUP_DISPATCH_ONLY, {})
+        entry = SETUP_MAPPED_HANDLERS["AEROFOIL_ANGLES"]
+        self.assertEqual((entry["steps"][0][0], entry["steps"][-1]), ("0x00524559", ("0x00524651", "e938fbffff",
+                                                                                     "jmp next_tag")))
+
+    def test_each_step_is_what_capstone_decodes_from_its_bytes(self):
+        import capstone
+        decoder = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
+        entry = SETUP_MAPPED_HANDLERS["AEROFOIL_ANGLES"]
+        programs = [(entry, entry["steps"]), (text_database.SETUP_AEROFOIL_TAIL, text_database.SETUP_AEROFOIL_TAIL["steps"])]
+        programs += [({}, helper["steps"]) for helper in text_database.SETUP_AEROFOIL_HELPERS.values()]
+        count = 0
+        for owner, steps in programs:
+            for va, raw, text in steps:
+                with self.subTest(va=va):
+                    decoded = list(decoder.disasm(bytes.fromhex(raw), int(va, 16)))
+                    self.assertEqual(len(decoded), 1)
+                    written = f"{decoded[0].mnemonic} {decoded[0].op_str}".strip()
+                    self.assertEqual(written, text_database.setup_step_text(owner, text, 0x0052418e))
+                    count += 1
+        self.assertEqual(count, 76 + 77 + sum(len(helper["steps"])
+                                              for helper in text_database.SETUP_AEROFOIL_HELPERS.values()))
+
+    def test_the_read_and_the_write_back(self):
+        for precision in X87_PRECISIONS:
+            read = text_database.setup_aerofoil_read(0x3f800000, precision)
+            self.assertEqual((read["clamped"], read["asin"], read["slot"]), (0x3f800000, 0x3fc90fdb, 0x80000000))
+            # Above 1.0 clamps to 1.0; below -1.0, -inf and NaN to -1.0; +inf, as a signed integer above 0x3f800000,
+            # to 1.0.
+            for y, clamped in ((0x40000000, 0x3f800000), (0xc0000000, 0xbf800000), (0xff800000, 0xbf800000),
+                               (0x7fc00000, 0xbf800000), (0x7f800000, 0x3f800000), (0x3f000000, 0x3f000000)):
+                self.assertEqual(text_database.setup_aerofoil_read(y, precision)["clamped"], clamped, hex(y))
+            # asin(-1) = -pi/2: the slot is f32(-pi/2 - pi/2), -3.1415927.
+            self.assertEqual(text_database.setup_aerofoil_read(0xbf800000, precision)["slot"], 0xc0490fdb)
+            written = text_database.setup_aerofoil_written_y(0, precision)
+            self.assertEqual((written["angle"], written["y"]), (0x3fc90fdb, 0x3f800000))
+        # 0.5 + 2^-25 is the midpoint between 0x3f000000 and 0x3f000001: the interval holds the boundary.
+        self.assertIsNone(text_database.aerofoil_float32_within(Fraction(1, 2) + Fraction(1, 1 << 25)))
+        self.assertEqual(text_database.aerofoil_float32_within(Fraction(1, 3)), 0x3eaaaaab)
+
+    def test_a_difference_of_exactly_1_prints_nothing_and_just_above_prints_its_message(self):
+        angles = self.angles()
+        exact = self.kinds(angles, "B")[1]
+        self.assertEqual((exact["read"]["bits"], exact["product"]["bits"], exact["over_one"], exact["warning"]),
+                         ("0x80000000", "0x80000000", False, None))
+        above = self.kinds(angles, "C")[1]
+        self.assertEqual((above["product"]["bits"], above["over_one"]), ("0x80000000", True))
+        self.assertEqual(above["warning"], {"format": "0x005820bc", "argument": "body + 1 (its name)"})
+        self.assertEqual(self.kinds(angles, "C")[8]["over_one"], False)
+        # The set still runs: f32(-1 * 0.017453292) + pi/2, whose fsin is stored at + 0x0c.
+        self.assertEqual((exact["argument"]["bits"], exact["set_found"], exact["angle"]["bits"],
+                          exact["y_after"]["bits"]), ("0xbc8efa35", True, "0x3fc6d3f2", "0x3f7ff605"))
+        self.assertEqual(above["argument"]["bits"], "0xbc8efa36")
+
+    def test_a_body_without_the_kinds_element(self):
+        angles = self.angles()
+        self.assertEqual([(item["position"], item["word"]) for item in angles["B"]["list"]],
+                         [(0, "ROOF"), (1, "FRONT_SPOILER")])
+        missing = self.kinds(angles, "B")[8]
+        # 0x005142d0 leaves the slot as kind 1's fst left it (-0.0); |-0.0 - -8.4| is over 1.
+        self.assertEqual((missing["element"], missing["slot_before"]["bits"], missing["over_one"]),
+                         (None, "0x80000000", True))
+        self.assertEqual(missing["warning"], {"format": "0x00582128", "argument": "body + 1 (its name)"})
+        self.assertEqual((missing["set_found"], missing["missing"]),
+                         (False, {"format": "0x00582104", "word": "REAR_SPOILER", "entry": "0x00593178"}))
+        self.assertNotIn("y_after", missing)
+        self.assertEqual(angles["B"]["assumes"], [text_database.SETUP_AEROFOIL_ASSUMES])
+
+    def test_the_first_read_of_an_empty_slot_is_not_established(self):
+        angles = self.angles(":CAR_TYPE B\n:AEROFOIL_ANGLES 1, 2\n:END\n",
+                             ":TYPE B\n" + aerofoil_flat_block("REAR_SPOILER") + ":END\n")
+        first = self.kinds(angles, "B")[1]
+        self.assertEqual((first["element"], first["slot_before"], first["over_one"]), (None, None, None))
+        self.assertEqual(first["warning_branch"], "not established: the compare's operands are not known")
+        summary = text_database.setup_aerofoil_summary(angles)
+        self.assertEqual((summary["unknown_branches"], summary["missing"]), (1, [("B", 2, 1)]))
+
+    def test_a_setup_with_no_body(self):
+        angles = self.angles()
+        self.assertEqual((angles["D"]["body"], angles["D"]["list"], angles["D"]["assumes"]), (None, None, []))
+        event = angles["D"]["events"][0]
+        self.assertEqual(event["status"], text_database.SETUP_AEROFOIL_NO_BODY)
+        self.assertNotIn("kinds", event)
+        self.assertEqual([store["bits"] for store in event["stores"]], ["0x40000000", "0x40400000"])
+
+    def test_an_inheriting_setup_writes_its_own_body_with_its_parents_values(self):
+        angles = self.angles()
+        # The body lookup ignores the case of A-Z: setup E matches body e.
+        self.assertEqual(angles["E"]["body"], {"name": "e", "line": 27})
+        event = angles["E"]["events"][0]
+        self.assertEqual((event["inherit_type"], event["parent"], event["ends"]), (8, "B", "exit"))
+        self.assertEqual({offset: item["bits"] for offset, item in event["record"].items()},
+                         {"0x58": "0xbf800000", "0x5c": "0xc1066666"})
+        kinds = self.kinds(angles, "E")
+        self.assertEqual((kinds[1]["element"]["source"], kinds[1]["over_one"], kinds[1]["y_after"]["bits"]),
+                         ("e", False, "0x3f7ff605"))
+        self.assertEqual((kinds[8]["element"]["line"], kinds[8]["over_one"], kinds[8]["set_found"],
+                          kinds[8]["y_after"]["bits"]), (28, True, True, "0x3f7d40f4"))
+        # A parent with no AEROFOIL_ANGLES leaves zeros in + 0x58 and + 0x5c, and the tail still runs on them.
+        angles = self.angles(":CAR_TYPE A\n:CAR_TYPE E\n:INHERIT_TYPE A\n:END\n")
+        event = angles["E"]["events"][0]
+        self.assertEqual({offset: item["bits"] for offset, item in event["record"].items()},
+                         {"0x58": "0x00000000", "0x5c": "0x00000000"})
+        self.assertEqual([kind["over_one"] for kind in event["kinds"]], [False, False])
+        self.assertNotIn("A", angles)
+        # With no body the tail jumps to its no-body branch.
+        angles = self.angles(":CAR_TYPE A\n:AEROFOIL_ANGLES 1, 2\n:CAR_TYPE X\n:INHERIT_TYPE A\n:END\n")
+        self.assertEqual((angles["X"]["events"][0]["ends"], angles["X"]["events"][0]["kinds"]), ("no_body", []))
+
+    def test_a_value_read_differently_at_24_bits_is_replayed_per_precision(self):
+        # The float reader returns 0xc105c290 for -8.36 at 24 bits and 0xc105c28f at 53 and 64; each precision's
+        # replay stores its own read, the copy's tail takes it from the parent at that precision, and the argument
+        # 0x00514140 is handed differs too.
+        angles = self.angles(":CAR_TYPE B\n:AEROFOIL_ANGLES -1.0, -8.36\n:CAR_TYPE E\n:INHERIT_TYPE B\n:END\n")
+        declaration = angles["B"]["events"][0]
+        self.assertEqual([read["bits"] for read in declaration["reads"]], ["0xbf800000", None])
+        self.assertEqual({precision: entry["bits"] for precision, entry in declaration["stores"][1]["by_precision"].items()},
+                         {"24": "0xc105c290", "53": "0xc105c28f", "64": "0xc105c28f"})
+        record = angles["E"]["events"][0]["record"]
+        self.assertEqual((record["0x58"]["bits"], record["0x5c"]["by_precision"]["24"]["bits"],
+                          record["0x5c"]["by_precision"]["64"]["bits"]), ("0xbf800000", "0xc105c290", "0xc105c28f"))
+        argument = self.kinds(angles, "E")[8]["argument"]["by_precision"]
+        self.assertEqual({precision: entry["bits"] for precision, entry in argument.items()},
+                         {"24": "0xbe15694f", "53": "0xbe15694e", "64": "0xbe15694e"})
+        self.assertEqual(self.kinds(angles, "E")[1]["argument"]["bits"], "0xbc8efa35")
+
+    def test_the_body_lookup_meets_the_bodies_in_reverse_file_order(self):
+        # The body loader puts each record at the head of the list, so of two names that differ only in case the
+        # lookup finds the later one.
+        angles = self.angles(":CAR_TYPE C\n:AEROFOIL_ANGLES -1.0, -1.0\n:END\n",
+                             ":TYPE C\n" + aerofoil_flat_block("FRONT_SPOILER") + ":TYPE c\n"
+                             + aerofoil_flat_block("FRONT_SPOILER") + aerofoil_flat_block("REAR_SPOILER") + ":END\n")
+        self.assertEqual(angles["C"]["body"]["name"], "c")
+        self.assertTrue(self.kinds(angles, "C")[8]["set_found"])
+
+    def test_a_sine_argument_beyond_three_quarters_pi_is_not_established(self):
+        for value in ("12000", "1" + "0" * 30):
+            with self.subTest(value=value):
+                angles = self.angles(f":CAR_TYPE C\n:AEROFOIL_ANGLES {value}, 0\n:END\n")
+                front = self.kinds(angles, "C")[1]
+                self.assertTrue(front["set_found"])
+                self.assertIsNone(front["y_after"])
+        self.assertIsNone(text_database.setup_aerofoil_written_y(0x40000000, 64)["y"])
+        with self.assertRaisesRegex(ValueError, r"aerofoil_sin\(\) takes \|x\| <= 3\*pi/4"):
+            text_database.aerofoil_sin(Fraction(3))
+
+    def test_a_body_carries_what_an_earlier_setup_wrote(self):
+        angles = self.angles(":CAR_TYPE c\n:AEROFOIL_ANGLES -1.0, -1.0\n:CAR_TYPE X\n:INHERIT_TYPE c\n:END\n",
+                             ":TYPE C\n" + aerofoil_flat_block("FRONT_SPOILER") + aerofoil_flat_block("REAR_SPOILER")
+                             + ":TYPE X\n:INHERIT_TYPE C\n:END\n")
+        first = self.kinds(angles, "c")[1]
+        self.assertEqual((first["y"]["bits"], first["y_after"]["bits"]), ("0x3f800000", "0x3f7ff605"))
+        # X's body has its own copy of C's elements (copy_body_record.asm), so the copy tail reads 1.0 again.
+        self.assertEqual(self.kinds(angles, "X")[1]["y"]["bits"], "0x3f800000")
+
+    def test_disagreements_are_reported(self):
+        lines = load_setup_loader_lines()
+        entry = SETUP_MAPPED_HANDLERS["AEROFOIL_ANGLES"]
+        drifted_entry = drifted(SETUP_MAPPED_HANDLERS, ("AEROFOIL_ANGLES", "kinds", 0, "warning"), "0x00582128")
+        self.assertTrue(any("its run makes" in problem for problem in text_database.setup_aerofoil_handler_problems(
+            lines, "AEROFOIL_ANGLES", drifted_entry["AEROFOIL_ANGLES"])))
+        drifted_entry = drifted(SETUP_MAPPED_HANDLERS, ("AEROFOIL_ANGLES", "steps", 9),
+                                ("0x00524578", "e853fdfeff", "call set"))
+        self.assertIn("0x00524578: e853fdfeff calls 0x5142d0, not 'call set'",
+                      " ".join(text_database.setup_aerofoil_handler_problems(lines, "AEROFOIL_ANGLES",
+                                                                             drifted_entry["AEROFOIL_ANGLES"])))
+        users = [(va, "fld dword ptr [ebp - 0x28]" if va == 0x00524172 else line) for va, line in lines]
+        self.assertTrue(any("uses its out slot" in problem for problem in
+                            text_database.setup_aerofoil_handler_problems(users, "AEROFOIL_ANGLES", entry)))
+        tail = drifted(text_database.SETUP_AEROFOIL_TAIL, ("targets", "no_body"), "0x00524ab4")
+        self.assertTrue(text_database.setup_aerofoil_tail_problems(load_setup_copy_lines(), tail))
+        helpers = drifted(text_database.SETUP_AEROFOIL_HELPERS, ("set", "writes"),
+                          text_database.SETUP_AEROFOIL_HELPERS["set"]["writes"][:-1])
+        self.assertTrue(any("AEROFOIL set: it writes element" in problem
+                            for problem in text_database.setup_aerofoil_helper_problems(helpers=helpers)))
+        helpers = drifted(text_database.SETUP_AEROFOIL_HELPERS, ("get", "walk", "next"), 0x74)
+        self.assertTrue(any("AEROFOIL get: its steps do not walk" in problem
+                            for problem in text_database.setup_aerofoil_helper_problems(helpers=helpers)))
+        exports = text_database.load_setup_aerofoil_exports()
+        exports["get"] = exports["get"][:-1]
+        self.assertIn("AEROFOIL get: its steps are not the instructions of get_body_aerofoil_value.asm",
+                      text_database.setup_aerofoil_helper_problems(exports))
+        for va in ("0x00582194", "0x005821cc", "0x0054b714", "0x00598018", "0x005820bc", "0x005249c3", "0x005142f5",
+                   "0x0053b3e7", "0x00524acb"):
+            with self.subTest(va=va):
+                evidence = [site for site in load_field_evidence() if site["va"] != int(va, 16)]
+                self.assertNotEqual(text_database.setup_aerofoil_evidence_problems(evidence), [])
 
 
 class SetupDispatchTests(unittest.TestCase):
@@ -5346,12 +6272,12 @@ class SetupDispatchTests(unittest.TestCase):
         self.assertEqual((self.copy[0][0], self.copy[-1][0] < SETUP_COPY["span"][1]), (SETUP_COPY["span"][0], True))
 
     def test_every_dispatched_tag_reaches_a_handler_and_every_other_the_default(self):
-        handled = {*SETUP_FIELD_STORES, *SETUP_DISPATCH_ONLY, "INHERIT_TYPE", "CAR_TYPE"}
+        handled = {*SETUP_FIELD_STORES, *SETUP_MAPPED_HANDLERS, *SETUP_DISPATCH_ONLY, "INHERIT_TYPE", "CAR_TYPE"}
         for tag, tag_id in self.tags.items():
             with self.subTest(tag=tag):
                 reached = setup_loader_dispatch(self.lines, tag_id)[1]
                 self.assertEqual(reached is not None, tag in handled)
-        for tag, entry in {**SETUP_FIELD_STORES, **SETUP_DISPATCH_ONLY}.items():
+        for tag, entry in {**SETUP_FIELD_STORES, **SETUP_MAPPED_HANDLERS, **SETUP_DISPATCH_ONLY}.items():
             self.assertEqual(self.tags[tag], entry["id"], tag)
 
     def test_each_mapped_handler_writes_exactly_its_mapped_offsets(self):
@@ -5381,9 +6307,17 @@ class SetupDispatchTests(unittest.TestCase):
         problems = setup_dispatch_problems(self.lines, self.tags, stores)
         self.assertIn("registry tag RELAXATION_LENGTH (0xd6) reaches a setup loader handler but is not mapped", problems)
         self.assertReports("the setup loader writes the record at 0x005241e8", problems)
-        dispatch_only = drifted(SETUP_DISPATCH_ONLY, ("MASS", "reads", "float"), 3)
+        handlers = drifted(SETUP_MAPPED_HANDLERS, ("MASS", "reads", "float"), 3)
         self.assertReports("MASS: its handler calls the readers", setup_dispatch_problems(self.lines, self.tags,
-                                                                                          dispatch_only=dispatch_only))
+                                                                                          handlers=handlers))
+        handlers = drifted(SETUP_MAPPED_HANDLERS, ("AEROFOIL_ANGLES", "reads", "float"), 3)
+        self.assertReports("AEROFOIL_ANGLES: its handler calls the readers",
+                           setup_dispatch_problems(self.lines, self.tags, handlers=handlers))
+        dispatch_only = {"AEROFOIL_ANGLES": {key: SETUP_MAPPED_HANDLERS["AEROFOIL_ANGLES"][key]
+                                             for key in ("id", "compare", "handler", "reads", "record_writes")}}
+        handlers = {tag: entry for tag, entry in SETUP_MAPPED_HANDLERS.items() if tag != "AEROFOIL_ANGLES"}
+        self.assertEqual(setup_dispatch_problems(self.lines, self.tags, handlers=handlers, dispatch_only=dispatch_only),
+                         [])
         problems = setup_dispatch_problems(self.lines, {**self.tags, "CAPACITY": 0x1d},
                                            {**SETUP_FIELD_STORES, "CAPACITY": SETUP_FIELD_STORES["RELAXATION_LENGTH"]})
         self.assertIn("CAPACITY (0x1d) reaches the setup loader's default branch, not a handler", problems)
@@ -5394,6 +6328,54 @@ class SetupDispatchTests(unittest.TestCase):
         self.assertReports(f"the setup loader writes the record at 0x{default:08x}", setup_dispatch_problems(lines, self.tags))
         lines = [(va, "mov edi, eax" if va == default else line) for va, line in self.lines]
         self.assertReports("the setup loader sets EDI at", setup_dispatch_problems(lines, self.tags))
+
+    def test_mapped_handler_disagreements_are_reported(self):
+        handlers = drifted(SETUP_MAPPED_HANDLERS, ("GEARING_ARRAY", "steps", 8), ("0x005243c4", "8d4802", "lea ecx, [eax + 2]"))
+        self.assertReports("GEARING_ARRAY: 0x005243c4 is 'lea ecx, [eax + 1]', not 'lea ecx, [eax + 2]'",
+                           setup_dispatch_problems(self.lines, self.tags, handlers=handlers))
+        steps = [step for step in SETUP_MAPPED_HANDLERS["GEARING_ARRAY"]["steps"] if step[0] != "0x005243c7"]
+        handlers = drifted(SETUP_MAPPED_HANDLERS, ("GEARING_ARRAY", "steps"), steps)
+        self.assertReports("GEARING_ARRAY: step 0x005243c9 is not the instruction after 0x005243c4",
+                           setup_dispatch_problems(self.lines, self.tags, handlers=handlers))
+        handlers = drifted(SETUP_MAPPED_HANDLERS, ("SUSPENSION_NATURAL_LENGTH", "values", "0xac"), "f32(first / 1)")
+        self.assertReports("SUSPENSION_NATURAL_LENGTH: its steps store",
+                           setup_dispatch_problems(self.lines, self.tags, handlers=handlers))
+        fxch = int("0x0052427c", 16)
+        lines = [(va, "fxch st(2)" if va == fxch else line) for va, line in self.lines]
+        self.assertReports("SUSPENSION_NATURAL_LENGTH: 0x0052427c is 'fxch st(2)', not 'fxch st(1)'",
+                           setup_dispatch_problems(lines, self.tags))
+
+    def test_mass_chain_disagreements_are_reported(self):
+        # The committed disassembly with the + 0x118 and + 0x11c stores swapped.
+        swap = {0x0052445e: "mov dword ptr [edi + 0x11c], eax", 0x0052446a: "mov dword ptr [edi + 0x118], eax"}
+        lines = [(va, swap.get(va, line)) for va, line in self.lines]
+        problems = setup_dispatch_problems(lines, self.tags)
+        self.assertReports("MASS: 0x0052445e is 'mov dword ptr [edi + 0x11c], eax', not "
+                           "'mov dword ptr [edi + 0x118], eax'", problems)
+        self.assertReports("MASS: its handler writes the record at", problems)
+        # The map with the same swap, bytes and text alike: the replay stores second at + 0x11c.
+        steps = [(va, {"0x0052445e": "89871c010000", "0x0052446a": "898718010000"}.get(va, raw),
+                  {"0x0052445e": swap[0x0052445e], "0x0052446a": swap[0x0052446a]}.get(va, text))
+                 for va, raw, text in MASS["steps"]]
+        problems = setup_handler_problems_for(self.lines, drifted(SETUP_MAPPED_HANDLERS, ("MASS", "steps"), steps))
+        self.assertReports("MASS: its steps store", problems)
+        handlers = drifted(SETUP_MAPPED_HANDLERS, ("MASS", "record_writes", "0x00524432", "source"), "fourth")
+        self.assertReports("MASS: its steps store", setup_handler_problems_for(self.lines, handlers))
+        handlers = drifted(SETUP_MAPPED_HANDLERS, ("MASS", "spills", "third", "slot"), "-0x2c")
+        self.assertReports("MASS: its steps spill", setup_handler_problems_for(self.lines, handlers))
+        steps = [step for step in MASS["steps"] if step[0] != "0x00524454"]
+        handlers = drifted(SETUP_MAPPED_HANDLERS, ("MASS", "steps"), steps)
+        self.assertReports("MASS: step 0x0052445e is not the instruction after 0x00524451",
+                           setup_handler_problems_for(self.lines, handlers))
+
+    def test_the_setup_reader_is_opened_with_type_0(self):
+        self.assertEqual(setup_reader_type_problems(self.lines, "MASS", MASS["reader_type"]), [])
+        planted = int("0x00524175", 16)
+        lines = [(va, "mov ebx, 1" if va == planted else line) for va, line in self.lines]
+        self.assertReports("MASS: EBX is written at ['0x524175'] between the reader type and the reader opening",
+                           setup_dispatch_problems(lines, self.tags))
+        lines = [(va, "xor ecx, ecx" if va == 0x00524168 else line) for va, line in self.lines]
+        self.assertReports("MASS: the reader type at 0x00524168 is 'xor ecx, ecx'", setup_dispatch_problems(lines, self.tags))
 
     def test_copy_disagreements_are_reported(self):
         first = int(SETUP_COPY["blocks"]["0x44"]["sites"]["size"], 16)
@@ -5428,13 +6410,52 @@ class SetupEvidenceTests(unittest.TestCase):
 
     def test_missing_structure_sites_are_reported(self):
         for va in (SETUP_RECORD["type"]["compare"], SETUP_RECORD["end"]["compare"], SETUP_DISPATCH["push_tag"],
-                   SETUP_COPY["call"], SETUP_COPY["tail"]["call"], SETUP_DISPATCH_ONLY["MASS"]["compare"],
-                   *SETUP_DISPATCH_ONLY["GEARING_ARRAY"]["record_writes"]):
+                   SETUP_COPY["call"], SETUP_COPY["tail"]["call"], SETUP_MAPPED_HANDLERS["MASS"]["compare"],
+                   SETUP_MAPPED_HANDLERS["AEROFOIL_ANGLES"]["compare"], SETUP_RECORD["body"]["test"],
+                   SETUP_RECORD["body"]["found"], SETUP_RECORD["body"]["message"]["site"], SETUP_RECORD["body"]["next"],
+                   SETUP_MAPPED_HANDLERS["MASS"]["reader_type"]["type"], SETUP_MAPPED_HANDLERS["MASS"]["reader_type"]["call"],
+                   *SETUP_MAPPED_HANDLERS["GEARING_ARRAY"]["record_writes"]):
             with self.subTest(va=va):
                 evidence = [site for site in self.evidence if site["va"] != int(va, 16)]
                 self.assertNotEqual(setup_evidence_problems(evidence, self.tags), [])
         data = [site for site in self.evidence if site["va"] != int(SETUP_DISPATCH["message"]["va"], 16)]
         self.assertReports("no byte-checked data", setup_evidence_problems(data, self.tags))
+
+    def test_every_mapped_handler_step_and_preserved_register_is_byte_checked(self):
+        sites = [va for entry in SETUP_MAPPED_HANDLERS.values() for va, _, _ in entry["steps"]]
+        sites += [va for entry in SETUP_MAPPED_HANDLERS.values() for registers in entry.get("preserved", {}).values()
+                  for register in registers.values() for va in (register["save"], *register["restore"])]
+        self.assertEqual(len(sites), 67 + 76 + 8)
+        for va in sites:
+            with self.subTest(va=va):
+                evidence = [site for site in self.evidence if site["va"] != int(va, 16)]
+                self.assertNotEqual(setup_evidence_problems(evidence, self.tags), [])
+
+    def test_mapped_handler_evidence_disagreements_are_reported(self):
+        handlers = drifted(SETUP_MAPPED_HANDLERS, ("SUSPENSION_NATURAL_LENGTH", "steps", 7),
+                           ("0x0052427a", "def9", "fdivp st(1)"))
+        self.assertReports("SUSPENSION_NATURAL_LENGTH step 0x0052427a: site 0x0052427a (def1) is not def9",
+                           setup_evidence_problems(self.evidence, self.tags, handlers=handlers))
+        handlers = drifted(SETUP_MAPPED_HANDLERS, ("GEARING_ARRAY", "slot", "bias"), 2)
+        self.assertReports("GEARING_ARRAY slot: site 0x005243c4 (8d4801) is not 8d4802",
+                           setup_evidence_problems(self.evidence, self.tags, handlers=handlers))
+        handlers = drifted(SETUP_MAPPED_HANDLERS, ("GEARING_ARRAY", "steps", 13), ("0x005243d3", None, "jmp next_tag"))
+        self.assertReports("GEARING_ARRAY step 0x005243d3: site 0x005243d3 (ebe2) is not jmp to 0x0052418e",
+                           setup_evidence_problems(self.evidence, self.tags, handlers=handlers))
+        handlers = drifted(SETUP_MAPPED_HANDLERS, ("GEARING_ARRAY", "preserved", "float", "ecx", "save"), "0x0042e685")
+        self.assertReports("GEARING_ARRAY: the float reader saves ECX: site 0x0042e685 (52) is not 51",
+                           setup_evidence_problems(self.evidence, self.tags, handlers=handlers))
+
+    def test_mass_evidence_disagreements_are_reported(self):
+        kinds = drifted(BODY_MASS_KINDS, ("words",), BODY_MASS_KINDS["words"][:7])
+        self.assertReports("MASS enum table: 0x00593138 with 8 entries is not BODY_MASS_KINDS's 0x00593138 with 7",
+                           setup_evidence_problems(self.evidence, self.tags, kinds=kinds))
+        handlers = drifted(SETUP_MAPPED_HANDLERS, ("MASS", "steps", 3), ("0x0052441e", None, "call float"))
+        self.assertReports("MASS step 0x0052441e: site 0x0052441e (e8fda3f0ff) is not e8",
+                           setup_evidence_problems(self.evidence, self.tags, handlers=handlers))
+        handlers = drifted(SETUP_MAPPED_HANDLERS, ("MASS", "reader_type", "type"), "0x00524175")
+        self.assertReports("Setup reader type: site 0x00524175 (ba54205800) is not 31db",
+                           setup_evidence_problems(self.evidence, self.tags, handlers=handlers))
 
     def test_tag_id_drift_is_reported(self):
         problems = setup_evidence_problems(self.evidence, {**self.tags, "RELAXATION_LENGTH": 0xd7})
@@ -5478,11 +6499,45 @@ class VerifySetupTests(unittest.TestCase):
         summary = self.verify()
         self.assertEqual((summary["setup_records"], summary["setup_inheritances"], summary["setup_mapped_tags"],
                           summary["setup_gearing_arrays"]), (55, 3, 16, 52))
-        self.assertEqual(summary["setup_dispatch_only_tags"], ["AEROFOIL_ANGLES", "GEARING_ARRAY", "MASS",
-                                                               "SUSPENSION_NATURAL_LENGTH"])
+        self.assertEqual(summary["setup_dispatch_only_tags"], [])
+        self.assertEqual(summary["setup_mapped_handler_tags"],
+                         ["AEROFOIL_ANGLES", "GEARING_ARRAY", "MASS", "SUSPENSION_NATURAL_LENGTH"])
+        # The synthetic bodies are named BODY<i>, so no setup matches one; SETUP_DEMO_AEROFOIL is required only for
+        # the demo's two files.
+        aerofoil = summary["setup_aerofoil_angles"]
+        self.assertEqual((aerofoil["declarations"], aerofoil["copy_tails"], len(aerofoil["no_body"]),
+                          aerofoil["over_one"]), (52, 3, 55, []))
+        # Every synthetic value reads as the same float32 at every precision; SETUP_DEMO_PRECISION, too, is required
+        # only for the demo's CARSETUP.DAT.
+        precision = summary["setup_precision"]
+        self.assertEqual(precision, {"GEARING_ARRAY": {"reads": (364, 0), "stores": (364, 0), "declarations": (52, 0),
+                                                       "splits": {}},
+                                     "SUSPENSION_NATURAL_LENGTH": {"reads": (104, 0), "stores": (208, 0),
+                                                                   "declarations": (52, 0), "splits": {}},
+                                     "MASS": {"reads": (216, 0), "stores": (324, 0), "declarations": (54, 0),
+                                              "splits": {}},
+                                     "AEROFOIL_ANGLES": {"reads": (104, 0), "stores": (104, 0),
+                                                         "declarations": (52, 0), "splits": {}}})
+        with mock.patch.object(text_database, "demo_database", lambda database: True), \
+                self.assertRaisesRegex(ValueError, "Setup values read differently by x87 precision mismatch"):
+            self.verify()
+        with mock.patch.object(text_database, "demo_database", lambda database: True), \
+                mock.patch.object(text_database, "SETUP_DEMO_PRECISION", precision), \
+                self.assertRaisesRegex(ValueError, "Setup AEROFOIL_ANGLES replay mismatch"):
+            self.verify()
+        with mock.patch.object(text_database, "demo_database", lambda database: True), \
+                mock.patch.object(text_database, "SETUP_DEMO_PRECISION", precision), \
+                mock.patch.object(text_database, "SETUP_DEMO_AEROFOIL", aerofoil):
+            self.verify()
+        self.assertEqual((summary["setup_masses"], summary["setup_mass_word_indices"],
+                          summary["setup_mass_unlisted_words"], summary["setup_mass_resolved_inheriting"]),
+                         (54, {1: 54}, [], sorted(SETUP_DEMO_INHERITS)))
+        self.assertEqual((summary["setup_suspension_natural_lengths"], summary["setup_gearing_outside_slots"],
+                          summary["setup_gearing_counts_over_byte"]), (52, [], []))
         self.assertEqual(summary["setup_untagged_lines"], [{"record": "F100_1965", "line": 1592,
                                                             "tokens": ["/", "F150", "1998"]}])
-        self.assertEqual(SETUP_DEMO_TAGS, {*SETUP_FIELD_STORES, *SETUP_DISPATCH_ONLY, "INHERIT_TYPE"})
+        self.assertEqual(SETUP_DEMO_TAGS, {*SETUP_FIELD_STORES, *SETUP_MAPPED_HANDLERS, *SETUP_DISPATCH_ONLY,
+                                           "INHERIT_TYPE"})
 
     def test_reject_demo_mismatches(self):
         cases = [(setup_file().replace(":CAR_TYPE SETUP47\r\n", ":CAR_TYPE SETUP47\r\n:INHERIT_TYPE SETUP46\r\n", 1),
@@ -5494,12 +6549,41 @@ class VerifySetupTests(unittest.TestCase):
                                                    "[('MUSTANG_68B', 'SUSPENSION_MIN_EXTENSION')]"),
                  (setup_file().replace(":CAR_TYPE THUNDERBIRD_MOVIE", ":CAR_TYPE EXTRA\r\n:CAR_TYPE THUNDERBIRD_MOVIE"),
                   "Setup record count mismatch: 56"),
-                 (setup_file().replace("BALLAST", "NOSE", 1), "Setup MASS word counts mismatch")]
+                 (setup_file().replace("BALLAST", "NOSE", 1), "Setup MASS word counts mismatch"),
+                 (setup_file().replace("\t5, 7.50", "\t9, 7.50", 1), "Setup GEARING_ARRAY rows mismatch"),
+                 (setup_file().replace(":GEARING_ARRAY 6\r\n\t-1, 1.50", ":GEARING_ARRAY 7\r\n\t-1, 1.50\r\n\t-1, 1.50", 1)
+                  .replace("\r\n//\r\n", "\r\n", 1),
+                  "Setup GEARING_ARRAY rows mismatch: counts {6: 4, 7: 43, 8: 5}"),
+                 (setup_file().replace(":SUSPENSION_NATURAL_LENGTH 0.5, 0.5", ":SUSPENSION_NATURAL_LENGTH 0, 0.5", 1),
+                  "Setup SUSPENSION_NATURAL_LENGTH replays that raise an x87 exception: ['SETUP0']"),
+                 (setup_file().replace(":MASS BALLAST", ":MASS ballast", 1), "Setup MASS word counts mismatch")]
         for text, message in cases:
             with self.subTest(message=message):
                 self.write("setups", text)
                 with self.assertRaisesRegex(ValueError, re.escape(message)):
                     self.verify()
+
+    def test_values_read_differently_at_24_bits_are_counted_not_refused(self):
+        text = setup_file().replace(":SUSPENSION_NATURAL_LENGTH 0.5, 0.5", ":SUSPENSION_NATURAL_LENGTH 0.65, 0.5", 1)
+        self.write("setups", text)
+        precision = self.verify()["setup_precision"]["SUSPENSION_NATURAL_LENGTH"]
+        self.assertEqual(precision, {"reads": (103, 1), "stores": (206, 2), "declarations": (51, 1),
+                                     "splits": {"24 / 53, 64": 1}})
+        with mock.patch.object(text_database, "demo_database", lambda database: True), \
+                self.assertRaisesRegex(ValueError, re.escape("'SUSPENSION_NATURAL_LENGTH': {'reads': (103, 1)")):
+            self.verify()
+
+    def test_an_unlisted_mass_word_is_reported_and_leaves_its_setup_unresolved(self):
+        # The word counts are patched to match, so the MASS check itself must refuse the word.
+        text = setup_file().replace(":MASS BALLAST", ":MASS NOSE", 1)
+        self.write("setups", text)
+        with mock.patch.object(text_database, "SETUP_DEMO_MASS_WORDS", {"NOSE": 1, "BALLAST": 53}), \
+                self.assertRaisesRegex(ValueError, re.escape("Setup MASS words mismatch: indices {1: 53}, unlisted "
+                                                             "[{'record': 'SETUP0', 'line': ")):
+            self.verify()
+        records = parse_setups(text.encode("ascii"), TAGS)
+        values = setup_handler_values(records)["SETUP0"]["MASS"]
+        self.assertEqual((values["established"], values["word"]), (False, {"written": "NOSE", "listed": False}))
 
     def test_reject_evidence_dispatch_copy_or_header_disagreement(self):
         site = int(SETUP_FIELD_STORES["RELAXATION_LENGTH"]["offsets"]["0x18"]["sites"][0], 16)
@@ -5525,7 +6609,11 @@ class VerifySetupTests(unittest.TestCase):
         self.assertEqual(counts, {"setups": 55})
         setups = json.loads((output / "setups.json").read_text())
         expected = read_database(self.game, text_database.DATABASES["setups"], TAGS)
-        self.assertEqual(list(setups), ["source", "sha256", "records", "effective_fields"])
+        self.assertEqual(list(setups), ["source", "sha256", "records", "handler_values", "effective_fields",
+                                        "aerofoil_angles"])
+        bodies = read_database(self.game, text_database.DATABASES["bodies"], TAGS)["records"]
+        self.assertEqual(setups["aerofoil_angles"],
+                         json.loads(json.dumps(text_database.setup_aerofoil_angles(expected["records"], bodies))))
         self.assertEqual((setups["source"], setups["sha256"]), ("DATA/ASCII/CARS/CARSETUP.DAT", expected["sha256"]))
         self.assertEqual(setups["records"], expected["records"])
         self.assertEqual(list(setups["effective_fields"]), list(SETUP_DEMO_INHERITS))
@@ -5533,7 +6621,42 @@ class VerifySetupTests(unittest.TestCase):
         self.assertEqual(fields["SUSPENSION_MIN_EXTENSION"]["status"], "declared")
         self.assertEqual((fields["WHEEL_SPACING"]["status"], fields["WHEEL_SPACING"]["source"]),
                          ("inherited", "MUSTANG_68"))
-        self.assertEqual(setups["effective_fields"]["MACH1_SIXTY"]["unresolved"][0]["tag"], "MASS")
+        self.assertEqual(setups["effective_fields"]["MACH1_SIXTY"]["unresolved"], [])
+        mass = setups["effective_fields"]["MACH1_SIXTY"]["handler_fields"]["MASS"]
+        self.assertEqual({(item["status"], item["source"]) for item in mass}, {("declared", "MACH1_SIXTY")})
+        self.assertEqual(len(setups["handler_values"]), 54)
+        self.assertEqual(list(setups["handler_values"]["MACH1_SIXTY"]), ["MASS"])
+        self.assertEqual([store["bits"] for store in setups["handler_values"]["MACH1_SIXTY"]["MASS"]["stores"]],
+                         ["0x00000001", "0x40000000", "0x40000000", "0x40000000", "0x00000000", "0x40000000"])
+        self.assertEqual(setups["handler_values"], setup_handler_values(expected["records"]))
+        gearing = setups["handler_values"]["SETUP0"]["GEARING_ARRAY"]
+        self.assertEqual((gearing["count"], gearing["written_slots"][-1], gearing["zero_slots"]),
+                         (6, "0x30", ["0x34", "0x38", "0x3c", "0x40"]))
+        handlers = setups["effective_fields"]["MACH1_SIXTY"]["handler_fields"]
+        self.assertEqual({(item["status"], item["source"]) for item in handlers["SUSPENSION_NATURAL_LENGTH"]},
+                         {("inherited", "MACH1_AGENT")})
+        self.assertEqual([item["bits"] for item in handlers["SUSPENSION_NATURAL_LENGTH"]],
+                         ["0x3f000000", "0x3f000000", "0x40000000", "0x40000000"])
+
+    def test_bare_setups_skip_the_replays_but_still_resolve_the_car_references(self):
+        output = self.game / "out"
+        # A replay that would fail (as setup_aerofoil_angles() does on an unlisted aerofoil kind) is never run.
+        failing = mock.Mock(side_effect=KeyError("unlisted kind"))
+        with mock.patch.object(text_database, "setup_aerofoil_angles", failing), \
+                mock.patch.object(text_database, "setup_handler_values", failing), \
+                mock.patch.object(text_database, "effective_setup_fields", failing):
+            counts = text_database.write_databases(self.game, output, TAGS, ("setups", "cars"), bare=("setups",))
+            with self.assertRaises(KeyError):
+                text_database.write_databases(self.game, self.game / "full", TAGS, ("setups",))
+        self.assertEqual(counts, {"cars": 55, "setups": 55})
+        setups = json.loads((output / "setups.json").read_text())
+        expected = read_database(self.game, text_database.DATABASES["setups"], TAGS)
+        self.assertEqual(setups, json.loads(json.dumps(expected)))
+        cars = json.loads((output / "cars.json").read_text())
+        resolved = {references["CAR_SETUP_TYPE"]["target"] for references in cars["references"].values()}
+        self.assertEqual(len(resolved), 55)
+        with self.assertRaisesRegex(ValueError, r"Bare text databases not written: \['bodies'\]"):
+            text_database.write_databases(self.game, output, TAGS, ("setups",), bare=("bodies",))
 
 
 @unittest.skipIf(capstone is None, "needs capstone and pefile from scripts/requirements.txt")
