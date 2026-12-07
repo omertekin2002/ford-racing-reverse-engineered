@@ -784,6 +784,12 @@ impl Front {
         true
     }
 
+    /// Forgets the loading screen drawn last, so the next frame draws it again: the frame that was to draw it got
+    /// no surface texture.
+    pub fn draw_again(&mut self) {
+        self.loading_drawn = None;
+    }
+
     /// Draws the screen into `target`.
     pub fn render(&mut self, renderer: &mut Renderer, target: &fr3_render::wgpu::TextureView, width: u32, height: u32) {
         let fps = self.show_fps.then_some(self.frame_times.fps);
