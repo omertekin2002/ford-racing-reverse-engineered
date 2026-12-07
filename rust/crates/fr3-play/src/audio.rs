@@ -55,6 +55,9 @@ pub struct GameAudio {
     sample_rate: u32,
     /// Every race frame's state and one-shots, when recording (`fr3-play capture --audio-script`).
     pub log: Option<Vec<(DrivingAudioState, Vec<SessionEvent>)>>,
+    /// No device and nobody rendering: nothing is loaded or played, since voices only finish (and are freed) as the
+    /// engine renders.
+    disabled: bool,
 }
 
 impl GameAudio {
@@ -73,7 +76,10 @@ impl GameAudio {
             }
             Err(error) => {
                 log::warn!("audio unavailable: {error}");
-                GameAudio::offline(48_000)
+                GameAudio {
+                    disabled: true,
+                    ..GameAudio::offline(48_000)
+                }
             }
         }
     }
@@ -98,7 +104,10 @@ impl GameAudio {
             }
             Err(error) => {
                 log::warn!("audio unavailable: {error}");
-                GameAudio::offline(48_000)
+                GameAudio {
+                    disabled: true,
+                    ..GameAudio::offline(48_000)
+                }
             }
         }
     }
@@ -115,6 +124,7 @@ impl GameAudio {
             bank_car: None,
             sample_rate,
             log: None,
+            disabled: false,
         }
     }
 
@@ -137,6 +147,9 @@ impl GameAudio {
 
     /// Makes `calls` on the engine: directly, or sent to the audio thread as one message.
     fn control(&mut self, calls: impl FnOnce(&mut dyn AudioControl)) {
+        if self.disabled {
+            return;
+        }
         match &mut self.sink {
             Sink::Local(engine) => calls(&mut *engine.lock().unwrap_or_else(|poisoned| poisoned.into_inner())),
             #[cfg(target_arch = "wasm32")]
@@ -165,6 +178,9 @@ impl GameAudio {
     /// player car's engine bank when the car changes. Natively the decoding happens on this thread, outside the
     /// engine's lock; in the browser the resampling, most of the work, happens in the decoder worker.
     pub fn load_for_car(&mut self, vfs: &dyn Vfs, car_id: &str, car_sound_type: Option<&str>) {
+        if self.disabled {
+            return;
+        }
         self.load_shared(vfs);
         if self.bank_car.as_deref() != Some(car_id)
             && let Some(sounds) = &self.sounds
@@ -179,6 +195,9 @@ impl GameAudio {
     /// `ENGSND.DAT` and the samples every car shares, once: the wind and skid loops, and the impact and boost
     /// samples once misc.spc is there (the browser fetches it after the race has started).
     pub fn load_shared(&mut self, vfs: &dyn Vfs) {
+        if self.disabled {
+            return;
+        }
         let mut read = |path: &str| vfs.read_unpacked(path);
         if self.sounds.is_none() {
             match load_engine_sounds(&mut read) {
@@ -234,6 +253,9 @@ impl GameAudio {
     /// Feeds one frame of the race: the steps' one-shots and the player's driving state.
     pub fn race_frame(&mut self, game: &mut Game) {
         let events = game.session.take_events();
+        if self.disabled {
+            return;
+        }
         let session = &game.session;
         let player = session.player();
         let state = &player.step.physics.state;
