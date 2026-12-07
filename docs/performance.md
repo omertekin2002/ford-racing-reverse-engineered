@@ -63,9 +63,8 @@ a relative `--out` or `--site` is resolved from the directory npm was run in).
 The file holds the browser version, the WebGL renderer string, whether that
 renderer is software GL (`softwareGl`), the engine revision (`-dirty` when
 `engine/src` has uncommitted changes) and, for each track, the canvas size, the
-car, the frames and race time the warm-up ran (`warmup`), the race phase and
-the number of cars still racing at the start and end of sampling (`phase`,
-`stillRacing`), load and sampling wall times, the frame-stats summary, the JavaScript allocation and GC summary of the
+car, the frames and race time the warm-up ran (`warmup`), the race phase at
+the start and end of sampling, load and sampling wall times, the frame-stats summary, the JavaScript allocation and GC summary of the
 sampled window (`allocation`, `gc`, see below) and any errors. The benchmark
 exits non-zero if WebGL2 is unavailable, if any console error, WebGL warning,
 failed request or HTTP error occurs, if a track never reaches the race, or if a
@@ -1152,10 +1151,12 @@ SwiftShader, at 65–130 ms a frame, runs 50 ms of race a frame, and a GPU at
 60 fps runs 17 ms. The bench now warms up for race time counted the same way
 (`--warmup-seconds`, default 60). That is about 1,230 frames under
 SwiftShader and 3,600 on a GPU. The report records each track's `warmup`
-(frames and race seconds) and how many cars were still racing (`stillRacing`).
-Six were, at both ends of every run below.
+(frames and race seconds). The cars should still be on their first lap when
+sampling ends: in an 85 s race sweep of the four default tracks (six AI cars
+at a fixed 60 Hz step), the leading car covered 1.7–3.1 km, and their laps
+are 3.2–5.8 km.
 
-ENGAF under SwiftShader, one run per warm-up, 2026-12-07. "Physics" is the
+ENGAF under SwiftShader, 2026-12-07, one run per warm-up (two at 60 s). "Physics" is the
 part of the 10 largest allocation sites that is in the car physics
 (`tyreForce`, `updateWheels`, `resolveTrackContacts`, `updatePowertrain`,
 `updateControls`, `hypot2`):

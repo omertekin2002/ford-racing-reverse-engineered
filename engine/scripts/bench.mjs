@@ -471,9 +471,9 @@ export function installFrameGate(target) {
 
 /**
  * Run animation frames in the page until `frames` have run or, with `seconds`, until the race has advanced that much
- * race time, counted as the engine counts it: each frame's wall time, at most `maxFrameSeconds`. A renderer slower
- * than 20 fps (SwiftShader) runs less race time per frame than a GPU, so a frame count alone warms the race code up
- * less on a GPU. Resolves with the frames run and the race time they covered.
+ * race time, counted as the engine counts it: each frame's wall time, at most `maxFrameSeconds`. A SwiftShader frame
+ * advances the race 50 ms and a 60 fps GPU frame about 17 ms, so a fixed frame count warms the race code up less on
+ * the faster renderer. Resolves with the frames run and the race time they covered.
  */
 export const RUN_FRAMES = ({ frames, seconds, maxFrameSeconds }) => new Promise(resolve => {
   let ran = 0;
@@ -506,6 +506,18 @@ async function measureTrack(browser, base, trackId, options, sourceMap) {
   });
   const deadline = Date.now() + options.timeoutMs;
   const remaining = () => Math.max(1, deadline - Date.now());
+  /** `promise`, or an error naming `what` once the track's deadline passes. */
+  const beforeDeadline = async (promise, what) => {
+    let timer;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${what} timed out`)), remaining()); }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   const started = Date.now();
   try {
     await page.goto(`${base}/native.html?sound=false`, { timeout: remaining() });
@@ -519,9 +531,9 @@ async function measureTrack(browser, base, trackId, options, sourceMap) {
         && snapshot.trackId?.toLowerCase() === id.toLowerCase();
     }, trackId, { timeout: remaining(), polling: 100 });
     const loadMs = Date.now() - started;
-    const warmup = await page.evaluate(RUN_FRAMES, {
+    const warmup = await beforeDeadline(page.evaluate(RUN_FRAMES, {
       frames: options.warmupFrames, seconds: options.warmupSeconds, maxFrameSeconds: MAX_FRAME_SECONDS,
-    });
+    }), "warm-up");
     // Hold the animation loop at both boundaries so frame stats, heap sampling and the GC trace cover the exact same
     // frames even while CDP starts and flushes.
     await page.evaluate(() => window.__fr3BenchGate.hold());
@@ -529,15 +541,8 @@ async function measureTrack(browser, base, trackId, options, sourceMap) {
     await page.evaluate(() => window.__fr3.resetFrameStats());
     const memory = await startMemoryProfile(page, sourceMap);
     const sampleStart = Date.now();
-    let timer;
-    try {
-      await Promise.race([
-        page.evaluate(frames => window.__fr3BenchGate.runFrames(frames), options.sampleFrames),
-        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("sampling timed out")), remaining()); }),
-      ]);
-    } finally {
-      clearTimeout(timer);
-    }
+    await beforeDeadline(
+      page.evaluate(frames => window.__fr3BenchGate.runFrames(frames), options.sampleFrames), "sampling");
     const wallMs = Date.now() - sampleStart;
     const profile = await memory.stop();
     const stats = await page.evaluate(() => window.__fr3.getFrameStats());
@@ -556,9 +561,7 @@ async function measureTrack(browser, base, trackId, options, sourceMap) {
     return {
       trackId: after.trackId, carId: after.carId, participants: after.participants, canvas, loadMs, wallMs,
       warmup: { frames: warmup.frames, raceSeconds: Math.round(warmup.raceSeconds * 10) / 10 },
-      phase: { atSampleStart: before.phase, atSampleEnd: after.phase },
-      stillRacing: { atSampleStart: before.stillRacing, atSampleEnd: after.stillRacing },
-      frameStats: stats, allocation, gc, errors,
+      phase: { atSampleStart: before.phase, atSampleEnd: after.phase }, frameStats: stats, allocation, gc, errors,
     };
   } catch (error) {
     if (error instanceof MemoryProfileError) throw error;
