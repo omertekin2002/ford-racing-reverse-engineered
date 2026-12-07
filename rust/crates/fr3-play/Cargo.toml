@@ -1,0 +1,40 @@
+[package]
+name = "fr3-play"
+version = "0.1.0"
+description = "The playable Rust build of Ford Racing 3: one race on a real track, the player's car on the keyboard against five AI rivals, drawn with fr3-render, natively or in the browser (WebGPU or WebGL2)."
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+fr3-audio = { path = "../fr3-audio", default-features = false }
+fr3-formats = { path = "../fr3-formats" }
+fr3-physics = { path = "../fr3-physics" }
+fr3-render = { path = "../fr3-render" }
+fr3-vfs = { path = "../fr3-vfs", default-features = false }
+glam = "0.30"
+winit = "0.30"
+web-time = "1"
+log = "0.4"
+ruzstd = "0.8"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+miniz_oxide = "0.8"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Native builds play through cpal; the browser build mixes in an audio worklet (see `audio`).
+fr3-audio = { path = "../fr3-audio", features = ["output"] }
+fr3-vfs = { path = "../fr3-vfs" }
+pollster = "0.4"
+png = "0.18"
+zstd = "0.13"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { version = "31", features = ["webgl"] }
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlCanvasElement", "Response", "Location", "UrlSearchParams", "console", "Performance"] }
+console_error_panic_hook = "0.1"

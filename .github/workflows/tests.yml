@@ -40,7 +40,9 @@ jobs:
 
   rust:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # The whole job takes 25 to 40+ minutes depending on the runner (the physics oracles alone 10 to 19); 10 cancelled
+    # every run and 40 cancelled a slow one in its last step.
+    timeout-minutes: 60
     permissions:
       contents: read
     defaults:
@@ -52,6 +54,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install the toolchain pinned in rust/rust-toolchain.toml
         run: rustup toolchain install && rustc --version
+      - name: Install ALSA's headers (fr3-audio plays through cpal, which links ALSA on Linux)
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
@@ -96,11 +100,21 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Write the TypeScript physics oracle
+      - name: Write the TypeScript physics oracles
         working-directory: .
         run: |
           npx --prefix engine tsx engine/scripts/rust-oracle-physics.ts > "$RUNNER_TEMP/rust-oracle-physics.jsonl"
           echo "FR3_TS_PHYSICS_ORACLE=$RUNNER_TEMP/rust-oracle-physics.jsonl" >> "$GITHUB_ENV"
+          npx --prefix engine tsx engine/scripts/rust-oracle-vehicle-setup.ts > "$RUNNER_TEMP/rust-oracle-vehicle-setup.jsonl"
+          echo "FR3_TS_VEHICLE_SETUP_ORACLE=$RUNNER_TEMP/rust-oracle-vehicle-setup.jsonl" >> "$GITHUB_ENV"
+          npx --prefix engine tsx engine/scripts/rust-oracle-drive.ts > "$RUNNER_TEMP/rust-oracle-drive.jsonl"
+          echo "FR3_TS_DRIVE_ORACLE=$RUNNER_TEMP/rust-oracle-drive.jsonl" >> "$GITHUB_ENV"
+          npx --prefix engine tsx engine/scripts/rust-oracle-track.ts --drives > "$RUNNER_TEMP/rust-oracle-track.jsonl"
+          echo "FR3_TS_TRACK_ORACLE=$RUNNER_TEMP/rust-oracle-track.jsonl" >> "$GITHUB_ENV"
+          npx --prefix engine tsx engine/scripts/rust-oracle-race-rules.ts --races > "$RUNNER_TEMP/rust-oracle-race-rules.jsonl"
+          echo "FR3_TS_RACE_RULES_ORACLE=$RUNNER_TEMP/rust-oracle-race-rules.jsonl" >> "$GITHUB_ENV"
+          npx --prefix engine tsx engine/scripts/rust-oracle-ai.ts --races > "$RUNNER_TEMP/rust-oracle-ai.jsonl"
+          echo "FR3_TS_AI_ORACLE=$RUNNER_TEMP/rust-oracle-ai.jsonl" >> "$GITHUB_ENV"
       - name: Format
         run: cargo fmt --check
       - name: Clippy
@@ -112,3 +126,26 @@ jobs:
           cargo check -p fr3-vfs --no-default-features --target wasm32-unknown-unknown --locked
           cargo check -p fr3-formats --target wasm32-unknown-unknown --locked
           cargo check -p fr3-physics --target wasm32-unknown-unknown --locked
+          cargo check -p fr3-audio --target wasm32-unknown-unknown --locked
+      - name: Check the renderer, the audio, its worklet and the playable build for wasm32
+        run: cargo clippy -p fr3-render -p fr3-audio -p fr3-audio-worklet -p fr3-play --lib --target wasm32-unknown-unknown --locked -- -D warnings
+      # The drive oracle test above steps every car natively; this runs the same comparison compiled to WebAssembly.
+      - name: Step every car in WebAssembly and compare with TypeScript
+        run: |
+          cargo build --release --locked -p fr3-physics --example drive_parity --target wasm32-wasip1
+          node scripts/run-wasi.mjs target/wasm32-wasip1/release/examples/drive_parity.wasm ../game "$FR3_TS_DRIVE_ORACLE"
+      # The track oracle test queries and laps every track natively; this runs the same comparison in WebAssembly.
+      - name: Query and lap every track in WebAssembly and compare with TypeScript
+        run: |
+          cargo build --release --locked -p fr3-physics --example track_parity --target wasm32-wasip1
+          node scripts/run-wasi.mjs target/wasm32-wasip1/release/examples/track_parity.wasm ../game "$FR3_TS_TRACK_ORACLE"
+      # The race rules oracle test runs every scenario and race natively; this runs the same comparison in WebAssembly.
+      - name: Run the race rules and whole races in WebAssembly and compare with TypeScript
+        run: |
+          cargo build --release --locked -p fr3-physics --example race_parity --target wasm32-wasip1
+          node scripts/run-wasi.mjs target/wasm32-wasip1/release/examples/race_parity.wasm ../game "$FR3_TS_RACE_RULES_ORACLE"
+      # The AI oracle test drives every AI car and resolves every contact natively; this runs the same comparison in WebAssembly.
+      - name: Drive the AI, resolve car contacts and run whole AI races in WebAssembly and compare with TypeScript
+        run: |
+          cargo build --release --locked -p fr3-physics --example ai_parity --target wasm32-wasip1
+          node scripts/run-wasi.mjs target/wasm32-wasip1/release/examples/ai_parity.wasm ../game "$FR3_TS_AI_ORACLE"

@@ -9,6 +9,8 @@ export interface VirtualFileSystem {
   readText(path: string): Promise<string>;
   /** List all known file paths (normalized with forward slashes). */
   list(prefix?: string): string[];
+  /** Drop any copy of the file kept from an earlier read (optional; a later read loads it again). */
+  forget?(path: string): void;
 }
 
 export function normalizeGamePath(path: string): string {

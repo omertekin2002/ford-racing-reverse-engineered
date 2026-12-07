@@ -838,26 +838,35 @@ test("list rows count literal newlines as hard breaks, like `|` and the renderer
 });
 
 test("preloadUiTextures registers every collection that loads even when another PCG fails", { skip: !fs.existsSync(DEMO_ROOT) }, async () => {
-  const assets = await DemoAssets.load(await NodeVfs.open(DEMO_ROOT));
+  const base = await NodeVfs.open(DEMO_ROOT);
+  let brokenPcg = "";
+  let failures = 0;
+  const vfs = {
+    has: (path: string) => base.has(path),
+    readBytes: (path: string) => {
+      if (path.toLowerCase() === brokenPcg) {
+        failures++;
+        return Promise.reject(new Error(`unreadable ${path}`));
+      }
+      return base.readBytes(path);
+    },
+    readUnpacked: (path: string) => base.readUnpacked(path),
+    readText: (path: string) => base.readText(path),
+    list: (prefix?: string) => base.list(prefix),
+  };
+  const assets = await DemoAssets.load(vfs);
   const screens = ["UI/CAR.UI", "UI/TRACK.UI", "UI/ROPT.UI"];
   const refs = assets.collectUiTextureRefs(screens, CODE_SET_UI_TEXTURES);
   const broken = refs.find(ref => /graphics\/game\/common\//i.test(ref.registeredKey))!;
   assert.ok(broken, "a COMMON texture is referenced");
-  const brokenPcg = broken.pcgPath.toLowerCase();
+  brokenPcg = broken.pcgPath.toLowerCase();
   const survivors = refs.filter(ref => ref.pcgPath.toLowerCase() !== brokenPcg);
   assert.ok(survivors.length > 0);
-  const loadPcg = assets.loadPcg.bind(assets);
-  let failures = 0;
-  assets.loadPcg = (path: string) => {
-    if (path.toLowerCase() === brokenPcg) {
-      failures++;
-      return Promise.reject(new Error(`unreadable ${path}`));
-    }
-    return loadPcg(path);
-  };
   await assert.rejects(assets.preloadUiTextures(screens, CODE_SET_UI_TEXTURES), (error: unknown) => {
     assert.ok(error instanceof AggregateError);
-    assert.ok(error.errors.length >= 1 && error.errors.length === failures);
+    // One read of the broken file serves (and fails) every texture asked of it.
+    assert.equal(failures, 1);
+    assert.equal(error.errors.length, refs.length - survivors.length);
     return true;
   });
   // Every texture from the healthy PCGs is registered and sized; only the broken collection is missing.
@@ -868,7 +877,7 @@ test("preloadUiTextures registers every collection that loads even when another 
   assert.equal(assets.getLoadedUiTexture(broken.registeredKey), undefined);
 
   // Once the PCG reads again, a retry fills in the rest and resolves.
-  assets.loadPcg = loadPcg;
+  brokenPcg = "";
   const loaded = await assets.preloadUiTextures(screens, CODE_SET_UI_TEXTURES);
   assert.ok(loaded.has(broken.registeredKey));
 });

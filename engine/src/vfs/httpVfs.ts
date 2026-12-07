@@ -111,6 +111,10 @@ export class HttpVfs implements VirtualFileSystem {
     return pending;
   }
 
+  forget(path: string): void {
+    this.cache.delete(normalizeGamePath(path));
+  }
+
   async readUnpacked(path: string): Promise<Uint8Array> {
     return unpackFr3Resource(await this.readBytes(path));
   }

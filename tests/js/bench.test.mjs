@@ -4,14 +4,16 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import {test} from "node:test";
 import {
-  ALLOCATION_SAMPLING_INTERVAL, DEFAULT_TRACKS, decodeSourceMapMappings, installFrameGate, installedTracks,
-  originalPosition, parseOptions, summarizeGcEvents, summarizeHeapProfile,
+  ALLOCATION_SAMPLING_INTERVAL, DEFAULT_TRACKS, DEFAULT_WARMUP_SECONDS, MAX_FRAME_SECONDS, RUN_FRAMES,
+  decodeSourceMapMappings, installFrameGate, installedTracks, originalPosition, parseOptions, summarizeGcEvents,
+  summarizeHeapProfile,
 } from "../../engine/scripts/bench.mjs";
 
 test("bench defaults to the fixed track set and the repository's artifacts", () => {
   const options = parseOptions([]);
   assert.deepEqual(options.tracks, DEFAULT_TRACKS);
-  assert.equal(options.warmupFrames, 120);
+  assert.equal(options.warmupSeconds, DEFAULT_WARMUP_SECONDS);
+  assert.equal(options.warmupFrames, null);
   assert.equal(options.sampleFrames, 300);
   assert.equal(path.basename(options.out), "frame-stats.json");
   assert.equal(path.basename(path.dirname(options.out)), "bench");
@@ -25,7 +27,49 @@ test("bench parses track lists, --all and frame counts, and rejects bad values",
   assert.throws(() => parseOptions(["--all", "--tracks", "ENGAF"]), /either --tracks or --all/);
   assert.throws(() => parseOptions(["--sample-frames", "601"]), /at most 600/);
   assert.throws(() => parseOptions(["--warmup-frames", "0"]), /positive integer/);
+  assert.throws(() => parseOptions(["--warmup-seconds", "0"]), /positive number/);
+  assert.throws(() => parseOptions(["--warmup-seconds", "30", "--warmup-frames", "120"]), /either --warmup-seconds/);
   assert.throws(() => parseOptions(["--bogus"]));
+});
+
+test("the warm-up is race seconds by default, or a frame count instead", () => {
+  assert.deepEqual(pick(parseOptions(["--warmup-seconds", "2.5"])), {warmupSeconds: 2.5, warmupFrames: null});
+  assert.deepEqual(pick(parseOptions(["--warmup-frames", "120"])), {warmupSeconds: null, warmupFrames: 120});
+  function pick({warmupSeconds, warmupFrames}) { return {warmupSeconds, warmupFrames}; }
+});
+
+test("the warm-up counts race time as the engine does, at most MAX_FRAME_SECONDS a frame", async () => {
+  const queue = [];
+  const saved = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = callback => queue.push(callback);
+  // Run frames `ms` apart until the warm-up resolves.
+  const drive = async (options, ms) => {
+    let done = null;
+    const running = RUN_FRAMES({maxFrameSeconds: MAX_FRAME_SECONDS, ...options}).then(result => { done = result; });
+    for (let timestamp = 1000; done === null && queue.length; timestamp += ms) {
+      queue.shift()(timestamp);
+      await Promise.resolve();
+    }
+    await running;
+    return done;
+  };
+  try {
+    const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} vs ${expected}`);
+    // A 60 fps GPU: race time keeps up with the frames (the first frame only sets the clock).
+    const gpu = await drive({seconds: 1}, 1000 / 60);
+    assert.equal(gpu.frames, 61);
+    near(gpu.raceSeconds, 1);
+    // SwiftShader at 100 ms a frame: the engine advances 50 ms a frame, so a second of race takes 20 frames, not 10.
+    const software = await drive({seconds: 1}, 100);
+    assert.equal(software.frames, 21);
+    near(software.raceSeconds, 1);
+    // A frame count runs exactly that many frames, whatever race time they cover.
+    const counted = await drive({frames: 5, seconds: null}, 100);
+    assert.equal(counted.frames, 5);
+    near(counted.raceSeconds, 0.2);
+  } finally {
+    globalThis.requestAnimationFrame = saved;
+  }
 });
 
 test("installed tracks need both the track model and its DATA/ASCII/TRACKS record", () => {

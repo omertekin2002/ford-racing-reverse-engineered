@@ -1,5 +1,6 @@
 import type { Vec3 } from "../math/mat4";
 import type { BarrierContact, WorldSphere } from "./trackSpatial";
+import { hypot3, hypot3Of } from "../math/hypot";
 
 type Vector = Readonly<Vec3>;
 
@@ -11,7 +12,7 @@ export const cross = (a: Vector, b: Vector): Vec3 => [
   a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0],
 ];
 export function normalize(v: Vector, fallback: Vec3): Vec3 {
-  const length = Math.hypot(v[0], v[1], v[2]);
+  const length = hypot3(v[0], v[1], v[2]);
   return length > 1e-9 ? scale(v, 1 / length) : fallback;
 }
 
@@ -58,8 +59,19 @@ export function copyInto(out: Vec3, v: Vector): Vec3 {
 
 /** `normalize(v, fallback)` written into `out`. */
 export function normalizeInto(out: Vec3, v: Vector, fallback: Vector): Vec3 {
-  const length = Math.hypot(v[0], v[1], v[2]);
-  return length > 1e-9 ? scaleInto(out, v, 1 / length) : copyInto(out, fallback);
+  const x = v[0], y = v[1], z = v[2];
+  const length = hypot3Of(v);
+  if (length > 1e-9) {
+    const s = 1 / length;
+    out[0] = x * s;
+    out[1] = y * s;
+    out[2] = z * s;
+  } else {
+    out[0] = fallback[0];
+    out[1] = fallback[1];
+    out[2] = fallback[2];
+  }
+  return out;
 }
 
 export interface CollisionBody {
@@ -69,6 +81,11 @@ export interface CollisionBody {
   readonly angularVelocity: Vector;
   inverseInertiaWorld(vector: Vector): Vec3;
   getWorldSpheres(): readonly WorldSphere[];
+  /**
+   * The same spheres as `getWorldSpheres()`, in buffers the body reuses: valid until the body's next query. Optional;
+   * `resolveCarCollision` prefers it so the every-pair-every-step test allocates nothing.
+   */
+  worldSpheresView?(): readonly WorldSphere[];
   translate(offset: Vec3): void;
   applyImpulse(impulse: Vec3, point: Vector): void;
 }
@@ -122,13 +139,15 @@ interface SphereContact {
   penetration: number;
 }
 
-function sphereContact(a: WorldSphere, b: WorldSphere, fallback: Vec3): SphereContact | undefined {
-  const delta = sub(b.center, a.center);
-  const distanceSq = dot(delta, delta);
+function sphereContact(a: WorldSphere, b: WorldSphere, bodyA: CollisionBody, bodyB: CollisionBody): SphereContact | undefined {
+  // The separated case (almost every pair) is decided on scalars; vectors are only built for a contact.
+  const dx = b.center[0] - a.center[0], dy = b.center[1] - a.center[1], dz = b.center[2] - a.center[2];
+  const distanceSq = dx * dx + dy * dy + dz * dz;
   const radius = a.radius + b.radius;
   if (distanceSq > radius * radius) return undefined;
   const distance = Math.sqrt(distanceSq);
-  const normal = distance > 1e-9 ? scale(delta, 1 / distance) : fallback;
+  const normal = distance > 1e-9 ? scale([dx, dy, dz], 1 / distance)
+    : normalize(sub(bodyA.linearVelocity, bodyB.linearVelocity), [1, 0, 0]);
   return { point: add(a.center, scale(normal, a.radius)), normal, penetration: radius - distance };
 }
 
@@ -145,13 +164,12 @@ export function resolveCarCollision(a: CollisionBody, b: CollisionBody): number 
   if (a === b) return 0;
   const inverseMass = a.inverseMass + b.inverseMass;
   if (inverseMass <= 0) return 0;
-  const spheresA = a.getWorldSpheres();
-  const spheresB = b.getWorldSpheres();
-  const fallback = normalize(sub(a.linearVelocity, b.linearVelocity), [1, 0, 0]);
+  const spheresA = a.worldSpheresView?.() ?? a.getWorldSpheres();
+  const spheresB = b.worldSpheresView?.() ?? b.getWorldSpheres();
   let contact: SphereContact | undefined;
-  for (const sphereA of spheresA) {
-    for (const sphereB of spheresB) {
-      const candidate = sphereContact(sphereA, sphereB, fallback);
+  for (let i = 0; i < spheresA.length; i++) {
+    for (let k = 0; k < spheresB.length; k++) {
+      const candidate = sphereContact(spheresA[i]!, spheresB[k]!, a, b);
       if (candidate && (!contact || candidate.penetration > contact.penetration)) contact = candidate;
     }
   }

@@ -1,0 +1,15 @@
+[package]
+name = "fr3-render"
+version = "0.1.0"
+description = "The race renderer for the Ford Racing 3 engine rewrite: the XBX scene compiled into GPU batches (a port of sceneRenderer.ts's compileModelGeometry and mergeStaticBatches) and drawn with wgpu on Vulkan, Metal, DX12, WebGPU or WebGL2."
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+fr3-formats = { path = "../fr3-formats" }
+wgpu = "31"
+bytemuck = { version = "1", features = ["derive"] }
+glam = "0.30"
+
+[dev-dependencies]
+fr3-vfs = { path = "../fr3-vfs" }

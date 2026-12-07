@@ -1,0 +1,12 @@
+[package]
+name = "fr3-audio-worklet"
+version = "0.1.0"
+description = "fr3-audio's engine as a bare WebAssembly module for an AudioWorkletProcessor: the browser build mixes on WebAudio's rendering thread, fed commands from the game (fr3_audio::remote), so a slow frame on the page cannot starve the output."
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+fr3-audio = { path = "../fr3-audio", default-features = false }

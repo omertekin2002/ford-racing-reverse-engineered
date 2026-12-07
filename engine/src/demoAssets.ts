@@ -14,9 +14,11 @@ import { parseTranslationTable } from "./formats/tlate.js";
 import { collectUiNodes, indexUiTemplates, parseUiScript, type UiNode } from "./formats/uiScript.js";
 import { parse3dObjDb, parseBinInfo, parseXbx, type BinInfo, type SceneDatabase } from "./formats/xbx.js";
 import { parseFogConfig } from "./render/sceneRenderer.js";
+import type { TrackMeshBytes } from "./render/trackGeometry.js";
 import {
   HUD_MAP_TEXTURES, HUD_SPRITE_MANIFEST, type HudAtlas, type SpeedUnits,
 } from "./ui/hudModel.js";
+import { extractPcgEntries, PcgStreamPass } from "./formats/pcgExtract.js";
 import { normalizeGamePath, type VirtualFileSystem } from "./vfs/types.js";
 
 const ascii = "DATA/ASCII/";
@@ -47,6 +49,12 @@ export interface DemoModelBundle {
   textures: TextureArchive;
   binInfo: BinInfo;
   scene: SceneDatabase;
+}
+
+/** A 3D bundle's mesh files, unparsed (the geometry worker parses them), and its parsed textures. */
+export interface ModelSource {
+  files: TrackMeshBytes;
+  textures: TextureArchive;
 }
 
 async function readResource<T>(path: string, read: () => Promise<T>): Promise<T> {
@@ -193,6 +201,16 @@ export interface LoadingSprites {
   bar2: PcgEntry;
 }
 
+const PACK_CHUNK_BYTES = 1 << 20;
+const NO_PIXELS = new Uint8Array(0);
+
+interface ParkedUiTexture {
+  entry: PcgEntry;
+  blob: Blob;
+  payloadBytes: number;
+  restoring?: Promise<PcgEntry>;
+}
+
 /** Share concurrent requests and allow a failed read to be retried. */
 function cached<T>(cache: Map<string, Promise<T>>, path: string, load: (path: string) => Promise<T>): Promise<T> {
   const key = normalizeGamePath(path);
@@ -212,12 +230,19 @@ export class DemoAssets {
   readonly installedTracks: readonly TrackRecord[];
   readonly defaultTrackId: string;
   private readonly models = new Map<string, Promise<DemoModelBundle>>();
+  private readonly modelSources = new Map<string, Promise<ModelSource>>();
   private readonly trackData = new Map<string, Promise<TrackRuntimeData>>();
   private readonly collections = new Map<string, Promise<PcgCollection>>();
   private readonly banks = new Map<string, Promise<SpcBank>>();
   private readonly hudAtlases = new Map<string, Promise<HudAtlas>>();
   private readonly hudMapTextures = new Map<string, Promise<ReadonlyMap<string, PcgEntry>>>();
   private readonly loadedUiTextures = new Map<string, PcgEntry>();
+  /** Deflated copies of large front-end textures ({@link packUiTexture}), by registered key. */
+  private readonly packedUiTextures = new Map<string, Blob>();
+  /** Entries whose pixels {@link parkUiTextures} dropped, restored from their deflated copy on the next read. */
+  private readonly parkedUiTextures = new Map<string, ParkedUiTexture>();
+  /** Per front-end PCG: the streaming pass reading it, and the next one collecting requests it came too late for. */
+  private readonly uiEntryPasses = new Map<string, { running?: PcgStreamPass; queued?: PcgStreamPass }>();
   private languageCode: string;
 
   private constructor(
@@ -278,15 +303,75 @@ export class DemoAssets {
     this.interfaceAssets.scripts.get(normalizeGamePath(path));
 
   loadPcg(path: string): Promise<PcgCollection> {
-    return cached(this.collections, path, async key => parsePcg(await this.vfs.readUnpacked(key)));
+    return cached(this.collections, path, async key => parsePcg(await this.readUnpackedOnce(key)));
   }
 
   async getPcgEntry(textureEnumPath: string) {
     const target = resolveUiTextureRef(textureEnumPath);
     if (!target || !this.vfs.has(target.pcgPath)) return undefined;
-    const entry = findPcgEntry(await this.loadPcg(target.pcgPath), target.entryName);
-    if (entry) this.loadedUiTextures.set(target.registeredKey, entry);
-    return entry;
+    // A registered entry outlives its PCG once compactUiTextures has dropped the collection.
+    const registered = this.loadedUiTextures.get(target.registeredKey);
+    if (registered) return registered;
+    const parked = this.parkedUiTextures.get(target.registeredKey);
+    if (parked) return this.unparkUiTexture(target.registeredKey, parked);
+    const entry = await this.readUiEntry(target);
+    if (!entry) return undefined;
+    // A concurrent read of the same key may have registered first: keep one entry per key.
+    const winner = this.loadedUiTextures.get(target.registeredKey) ?? entry;
+    this.loadedUiTextures.set(target.registeredKey, winner);
+    return winner;
+  }
+
+  /**
+   * Read one UI texture entry. A front-end PCG (`GRAPHICS/GAME/...`) is not inflated whole: entries are copied out
+   * of the zlib stream as it inflates (`PcgStreamPass`), cropped to the texels that can be sampled, and requests
+   * made in the same tick share one pass, as do later ones the running pass has not reached yet. Other PCGs, and
+   * any PCG already loaded whole, are read through `loadPcg`.
+   */
+  private readUiEntry(target: UiTextureTarget): Promise<PcgEntry | undefined> {
+    const key = normalizeGamePath(target.pcgPath);
+    const whole = this.collections.get(key);
+    if (whole || !key.startsWith("graphics/game/")) {
+      return (whole ?? this.loadPcg(key)).then(collection => findPcgEntry(collection, target.entryName));
+    }
+    const passes = this.uiEntryPasses.get(key) ?? {};
+    this.uiEntryPasses.set(key, passes);
+    const joined = passes.running?.request(target.entryName);
+    if (joined) return joined;
+    if (!passes.queued) {
+      const pass = new PcgStreamPass({ cropToLogical: true });
+      passes.queued = pass;
+      // Start after this tick's requests have joined it, and after the running pass (one inflate per file).
+      const previous = passes.running?.finished ?? Promise.resolve();
+      void previous.then(() => this.runUiEntryPass(key, passes, pass));
+    }
+    return passes.queued.request(target.entryName)!;
+  }
+
+  private async runUiEntryPass(
+    key: string, passes: { running?: PcgStreamPass; queued?: PcgStreamPass }, pass: PcgStreamPass,
+  ): Promise<void> {
+    passes.running = pass;
+    if (passes.queued === pass) passes.queued = undefined;
+    try {
+      const file = await readResource(key, () => this.vfs.readBytes(key)).catch(error => {
+        pass.abort(error);
+        return undefined;
+      });
+      if (file) await pass.run(file).catch(() => undefined); // Each request rejects on its own.
+    } finally {
+      if (passes.running === pass) passes.running = undefined;
+      if (!passes.running && !passes.queued) this.uiEntryPasses.delete(key);
+    }
+  }
+
+  /**
+   * Let the file system drop its copy of a front-end PCG's compressed bytes (`HttpVfs` keeps every file it
+   * fetched), once the entries the front end needs from it are registered. A later read fetches it again.
+   */
+  releaseUiPcgFile(pcgPath: string): void {
+    const key = normalizeGamePath(pcgPath);
+    if (!this.uiEntryPasses.has(key)) this.vfs.forget?.(key);
   }
 
   async getLoadingSprite(name: string) {
@@ -299,9 +384,23 @@ export class DemoAssets {
 
   /** The three loading-screen sprites (`LOAD`, `_LOADBAR`, `_LOADBR2`). Throws if any is missing. */
   async loadLoadingSprites(): Promise<LoadingSprites> {
-    const pcg = await this.loadPcg("GRAPHICS/LOADING/graphics.pcg");
-    const get = (name: string) => {
-      const entry = findPcgEntry(pcg, name);
+    const path = "GRAPHICS/LOADING/graphics.pcg";
+    const names = ["Load", "_loadbar", "_loadbr2"] as const;
+    const whole = this.collections.get(normalizeGamePath(path));
+    // Streamed and cropped like the menus' art: LOAD is 1920×1080 stored as 2048×2048 with a second plane, so the
+    // inflated file is 33.6 MB and the three sprites keep 8.3 MB.
+    let found: ReadonlyMap<string, PcgEntry | undefined>;
+    if (whole) {
+      const pcg = await whole;
+      found = new Map(names.map(name => [name, findPcgEntry(pcg, name)]));
+    } else {
+      found = await readResource(path, async () => extractPcgEntries(await this.vfs.readBytes(path), names, {
+        cropToLogical: true,
+      }));
+    }
+    if (!whole) this.vfs.forget?.(path);
+    const get = (name: typeof names[number]) => {
+      const entry = found.get(name);
       if (!entry) throw new Error(`Missing GRAPHICS/LOADING/graphics.pcg entry ${name}`);
       return entry;
     };
@@ -342,7 +441,7 @@ export class DemoAssets {
    */
   private loadHudMapTextures(): Promise<ReadonlyMap<string, PcgEntry>> {
     return cached(this.hudMapTextures, "3DDATA/MISC/textures.DXT", async path => {
-      const misc = parseTexturesDxt(await this.vfs.readUnpacked(path));
+      const misc = parseTexturesDxt(await this.readUnpackedOnce(path));
       const entries = new Map<string, PcgEntry>();
       for (const name of HUD_MAP_TEXTURES) {
         const record = misc.textures.find(texture => texture.name === name && texture.kind === "texture");
@@ -407,7 +506,9 @@ export class DemoAssets {
     // Each PCG loads independently: one unreadable collection must not keep every other texture unsized.
     const results = await Promise.allSettled([
       ...targets.map(async target => {
-        const entry = findPcgEntry(await this.loadPcg(target.pcgPath), target.entryName);
+        // A registered entry needs no read (its PCG may have been dropped by compactUiTextures).
+        const read = this.loadedUiTextures.get(target.registeredKey) ?? await this.readUiEntry(target);
+        const entry = read && (this.loadedUiTextures.get(target.registeredKey) ?? read);
         if (entry) {
           loaded.set(target.registeredKey, entry);
           this.loadedUiTextures.set(target.registeredKey, entry);
@@ -430,6 +531,125 @@ export class DemoAssets {
     return loaded;
   }
 
+  /** The targets whose PCG is installed but which are not registered yet (what a screen still has to load). */
+  unloadedUiTextures(targets: Iterable<UiTextureTarget>): UiTextureTarget[] {
+    return [...targets].filter(target => !this.loadedUiTextures.has(target.registeredKey) && this.vfs.has(target.pcgPath));
+  }
+
+  /**
+   * Copy every registered UI texture out of its inflated `GRAPHICS/GAME/...` PCG and drop those PCGs from the
+   * cache, so the entries nothing registered can be garbage collected (BKGNDS inflates to ~307 MB, of which the
+   * front end uses ~107 MB). Each entry keeps its identity, so textures the UI renderer has uploaded stay keyed by
+   * it; only `payload` becomes a tight copy. Collections still loading are awaited first. A later lookup of an
+   * entry that was never registered reads its PCG again. HUD and loading-screen PCGs are left as they are.
+   * `pcgPaths` limits it to those PCGs (call it once every entry the front end needs from them is registered).
+   * Returns the inflated bytes the dropped collections held and the bytes the copies keep.
+   */
+  async compactUiTextures(pcgPaths?: Iterable<string>): Promise<{ collectionBytes: number; retainedBytes: number }> {
+    const only = pcgPaths && new Set([...pcgPaths].map(normalizeGamePath));
+    const paths = new Set<string>();
+    for (const key of this.loadedUiTextures.keys()) {
+      const target = resolveUiTextureRef(key);
+      const path = target && normalizeGamePath(target.pcgPath);
+      if (path?.startsWith("graphics/game/") && this.collections.has(path) && (!only || only.has(path))) paths.add(path);
+    }
+    const settled = await Promise.allSettled([...paths].map(path => this.collections.get(path)!));
+    const buffers = new Set<ArrayBufferLike>();
+    for (const result of settled) {
+      const first = result.status === "fulfilled" ? result.value.entries[0] : undefined;
+      if (first) buffers.add(first.payload.buffer);
+    }
+    let retainedBytes = 0;
+    for (const entry of new Set(this.loadedUiTextures.values())) {
+      if (!buffers.has(entry.payload.buffer)) continue;
+      entry.payload = entry.payload.slice();
+      retainedBytes += entry.payload.byteLength;
+    }
+    for (const path of paths) this.collections.delete(path);
+    let collectionBytes = 0;
+    for (const buffer of buffers) collectionBytes += buffer.byteLength;
+    return { collectionBytes, retainedBytes };
+  }
+
+  /**
+   * Keep a deflated copy of a registered front-end texture (a Shuffle background: 8.3 MB of pixels, 0.6–1.8 MB
+   * deflated), so {@link parkUiTextures} can drop its pixels and {@link getPcgEntry} restore them without reading
+   * the PCG again. The input is fed 1 MiB at a time, each step in its own task, so menus keep drawing. Resolves
+   * false where `CompressionStream` is missing or the entry is gone.
+   */
+  async packUiTexture(registeredKey: string): Promise<boolean> {
+    const key = normalizeGamePath(registeredKey);
+    if (this.packedUiTextures.has(key)) return true;
+    const entry = this.loadedUiTextures.get(key);
+    if (!entry || typeof CompressionStream !== "function") return false;
+    const bytes = entry.payload;
+    let offset = 0;
+    const source = new ReadableStream<BufferSource>({
+      async pull(controller) {
+        if (offset > 0) await new Promise(resolve => setTimeout(resolve, 0));
+        if (offset >= bytes.length) {
+          controller.close();
+          return;
+        }
+        // A view, not a copy: the compressor reads it before the next step.
+        controller.enqueue(bytes.subarray(offset, offset + PACK_CHUNK_BYTES) as Uint8Array<ArrayBuffer>);
+        offset += PACK_CHUNK_BYTES;
+      },
+    });
+    const packed = await new Response(source.pipeThrough(new CompressionStream("deflate-raw"))).blob();
+    // Parked or replaced meanwhile: the copy is of pixels nothing registers any more.
+    if (this.loadedUiTextures.get(key) !== entry || entry.payload !== bytes) return false;
+    this.packedUiTextures.set(key, packed);
+    return true;
+  }
+
+  /**
+   * Drop the pixels of the registered front-end textures `drop` selects that have a deflated copy
+   * ({@link packUiTexture}), and unregister them: each entry's `payload` is emptied, and the next
+   * {@link getPcgEntry} inflates it back into the same entry. Entries without a copy stay as they are, so nothing
+   * parked ever has to be downloaded again. Returns the parked keys and entries (to release their GPU textures).
+   */
+  parkUiTextures(drop: (entry: PcgEntry) => boolean): { key: string; entry: PcgEntry }[] {
+    const parked: { key: string; entry: PcgEntry }[] = [];
+    for (const [key, entry] of this.loadedUiTextures) {
+      const blob = this.packedUiTextures.get(key);
+      if (!blob || !drop(entry)) continue;
+      this.parkedUiTextures.set(key, { entry, blob, payloadBytes: entry.payload.byteLength });
+      entry.payload = NO_PIXELS;
+      parked.push({ key, entry });
+    }
+    for (const { key } of parked) this.loadedUiTextures.delete(key);
+    return parked;
+  }
+
+  /** Inflate a parked entry's pixels back into it and register it again (concurrent callers share one inflate). */
+  private unparkUiTexture(key: string, parked: ParkedUiTexture): Promise<PcgEntry> {
+    parked.restoring ??= (async () => {
+      try {
+        const inflated = new Response(parked.blob.stream().pipeThrough(new DecompressionStream("deflate-raw")));
+        const payload = new Uint8Array(await inflated.arrayBuffer());
+        if (payload.byteLength !== parked.payloadBytes) {
+          throw new Error(`Parked texture ${key} inflated to ${payload.byteLength} bytes, expected ${parked.payloadBytes}`);
+        }
+        parked.entry.payload = payload;
+      } catch {
+        // Should the copy fail to inflate, read the entry out of its PCG as if it had never been packed.
+        this.packedUiTextures.delete(key);
+        this.parkedUiTextures.delete(key);
+        const target = resolveUiTextureRef(key);
+        const entry = target && await this.readUiEntry(target);
+        if (!entry) throw new Error(`Missing UI texture ${key}`);
+        parked.entry.payload = entry.payload;
+        if (entry.payloadWidth !== undefined) parked.entry.payloadWidth = entry.payloadWidth;
+        if (entry.payloadHeight !== undefined) parked.entry.payloadHeight = entry.payloadHeight;
+      }
+      if (this.parkedUiTextures.get(key) === parked) this.parkedUiTextures.delete(key);
+      this.loadedUiTextures.set(key, parked.entry);
+      return parked.entry;
+    })();
+    return parked.restoring;
+  }
+
   /** Synchronous lookup of a texture already resolved by {@link preloadUiTextures} / {@link getPcgEntry}. */
   getLoadedUiTexture(textureRef: string): PcgEntry | undefined {
     const target = resolveUiTextureRef(textureRef);
@@ -444,7 +664,7 @@ export class DemoAssets {
 
   load3dBundle(dir: string): Promise<DemoModelBundle> {
     return cached(this.models, dir.replace(/[\\/]+$/, ""), async key => {
-      const read = (file: string) => this.vfs.readUnpacked(`${key}/${file}`);
+      const read = (file: string) => this.readUnpackedOnce(`${key}/${file}`);
       const [objects, vertices, textures, info, scene] = await Promise.all([
         read("3dobjs.xbx"), read("3dobjsp.xbx"), read("textures.dxt"), read("bininfo.bin"), read("3dobjdb.bin"),
       ]);
@@ -458,7 +678,51 @@ export class DemoAssets {
     });
   }
 
+  /**
+   * A car's mesh files, unpacked but unparsed, and its parsed textures, cached until {@link release3dBundle}: what the
+   * geometry worker compiles each of its liveries from (see `GeometryCompiler`) and the main thread uploads.
+   */
+  loadModelSource(dir: string): Promise<ModelSource> {
+    return cached(this.modelSources, dir.replace(/[\\/]+$/, ""), async key => {
+      const { textures, ...files } = await this.read3dBundleFiles(key);
+      return { files, textures: parseTexturesDxt(textures) };
+    });
+  }
+
+  /**
+   * A 3D bundle's files, unpacked but neither parsed nor cached: for the track, whose meshes the geometry worker parses
+   * and compiles (see `TrackCompiler`). `textures` is the bundle's `textures.dxt`.
+   */
+  async read3dBundleFiles(dir: string): Promise<TrackMeshBytes & { textures: Uint8Array }> {
+    const key = dir.replace(/[\\/]+$/, "");
+    const read = (file: string) => this.readUnpackedOnce(`${key}/${file}`);
+    const [objects, vertices, textures, info, scene] = await Promise.all([
+      read("3dobjs.xbx"), read("3dobjsp.xbx"), read("textures.dxt"), read("bininfo.bin"), read("3dobjdb.bin"),
+    ]);
+    return { objects, vertices, textures, info, scene };
+  }
+
   loadSpc(path: string): Promise<SpcBank> {
-    return cached(this.banks, path, async key => parseSpc(await this.vfs.readUnpacked(key)));
+    return cached(this.banks, path, async key => parseSpc(await this.readUnpackedOnce(key)));
+  }
+
+  /**
+   * Drop a parsed 3D bundle and its {@link loadModelSource} files (a car's, once its compiled models are dropped), so
+   * its meshes and texture data can be collected. A later {@link load3dBundle} or {@link loadModelSource} reads it again.
+   */
+  release3dBundle(dir: string): void {
+    const key = normalizeGamePath(dir.replace(/[\\/]+$/, ""));
+    this.models.delete(key);
+    this.modelSources.delete(key);
+  }
+
+  /**
+   * Inflate a file for a parser whose result is cached here, and let the file system drop its compressed copy
+   * (`HttpVfs` keeps every file it fetched): the parsed result is what stays. A later read fetches it again.
+   */
+  private async readUnpackedOnce(path: string): Promise<Uint8Array> {
+    const bytes = await this.vfs.readUnpacked(path);
+    this.vfs.forget?.(path);
+    return bytes;
   }
 }

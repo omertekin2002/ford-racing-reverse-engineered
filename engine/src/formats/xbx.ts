@@ -1,3 +1,7 @@
+import { hypot3 } from "../math/hypot";
+
+const LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+
 class Reader {
   private readonly view: DataView;
   offset = 0;
@@ -24,19 +28,49 @@ class Reader {
   u16(): number { return this.view.getUint16(this.advance(2), true); }
   u32(): number { return this.view.getUint32(this.advance(4), true); }
 
+  skip(length: number): void {
+    this.advance(length);
+  }
+
+  /** The `count` little-endian u16 words at `start`, which the reader has already passed. */
+  u16sAt(start: number, count: number): Uint16Array {
+    if (LITTLE_ENDIAN) return new Uint16Array(this.copy(start, count * 2));
+    const out = new Uint16Array(count);
+    for (let i = 0; i < count; i++) out[i] = this.view.getUint16(start + i * 2, true);
+    return out;
+  }
+
   u32s(count: number): Uint32Array {
     const start = this.advance(count * 4);
-    return Uint32Array.from({ length: count }, (_, i) => this.view.getUint32(start + i * 4, true));
+    if (LITTLE_ENDIAN) return new Uint32Array(this.copy(start, count * 4));
+    const out = new Uint32Array(count);
+    for (let i = 0; i < count; i++) out[i] = this.view.getUint32(start + i * 4, true);
+    return out;
   }
 
   floats(count: number): Float32Array {
     const start = this.advance(count * 4);
-    return Float32Array.from({ length: count }, (_, i) => this.view.getFloat32(start + i * 4, true));
+    if (LITTLE_ENDIAN) return new Float32Array(this.copy(start, count * 4));
+    const out = new Float32Array(count);
+    for (let i = 0; i < count; i++) out[i] = this.view.getFloat32(start + i * 4, true);
+    return out;
   }
 
   uv(count: number): Float32Array {
     const start = this.advance(count * 4);
-    return Float32Array.from({ length: count * 2 }, (_, i) => this.view.getInt16(start + i * 2, true) / 2048);
+    const out = new Float32Array(count * 2);
+    const view = this.view;
+    for (let i = 0; i < out.length; i++) out[i] = view.getInt16(start + i * 2, true) / 2048;
+    return out;
+  }
+
+  /**
+   * A copy of `length` bytes at `start`, in a buffer of their own. On a little-endian machine (every browser's) the
+   * parsers view it as words directly: a per-value callback (`Float32Array.from`) cost about 150 ms per track.
+   */
+  private copy(start: number, length: number): ArrayBuffer {
+    const offset = this.bytes.byteOffset + start;
+    return (this.bytes.buffer as ArrayBuffer).slice(offset, offset + length);
   }
 
   records(count: number, stride: number): Uint8Array[] {
@@ -91,21 +125,31 @@ export interface MeshSlot<Part = MeshPart> {
   rawHeader: Uint8Array;
 }
 
-function appendStripTriangles(strip: ArrayLike<number>, indices: number[]): void {
+/**
+ * Write a strip's non-degenerate triangles into `out` from `length` (odd ones with their winding flipped); returns the
+ * new length.
+ */
+function writeStripTriangles(strip: ArrayLike<number>, out: Uint16Array, length: number): number {
   for (let i = 2; i < strip.length; i++) {
     const a = strip[i - 2]!;
     const b = strip[i - 1]!;
     const c = strip[i]!;
     if (a === b || b === c || a === c) continue;
-    if (i % 2 === 0) indices.push(a, b, c);
-    else indices.push(a, c, b);
+    out[length++] = a;
+    if (i % 2 === 0) {
+      out[length++] = b;
+      out[length++] = c;
+    } else {
+      out[length++] = c;
+      out[length++] = b;
+    }
   }
+  return length;
 }
 
 export function expandTriangleStrip(strip: ArrayLike<number>): Uint16Array {
-  const indices: number[] = [];
-  appendStripTriangles(strip, indices);
-  return Uint16Array.from(indices);
+  const indices = new Uint16Array(Math.max(0, strip.length - 2) * 3);
+  return indices.slice(0, writeStripTriangles(strip, indices, 0));
 }
 
 function readPart(reader: Reader): MeshPart {
@@ -158,20 +202,29 @@ export function parse3dObjsXbx(bytes: Uint8Array): MeshSlot[] {
   for (const slot of slots) {
     for (const group of slot.groups) {
       for (const part of group) {
-        const expanded: number[] = [];
+        // A part's strips are stored back to back, each after its index count: copy them in one piece and view each.
+        const start = reader.offset;
+        let triangles = 0;
         for (let i = 0; i < part.stripCount; i++) {
           const count = reader.u16();
-          const raw = reader.take(count * 2);
-          const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
-          const strip = Uint16Array.from({ length: count }, (_, j) => {
-            const index = view.getUint16(j * 2, true);
-            if (index >= part.vertexCount) throw new Error(`XBX index ${index} exceeds vertex count in slot ${slot.id}`);
-            return index;
-          });
-          part.strips.push(strip);
-          appendStripTriangles(strip, expanded);
+          reader.skip(count * 2);
+          triangles += Math.max(0, count - 2);
         }
-        part.indices = Uint16Array.from(expanded);
+        const words = reader.u16sAt(start, (reader.offset - start) / 2);
+        for (let at = 0; at < words.length;) {
+          const count = words[at++]!;
+          const strip = words.subarray(at, at += count);
+          for (let j = 0; j < count; j++) {
+            const index = strip[j]!;
+            if (index >= part.vertexCount) throw new Error(`XBX index ${index} exceeds vertex count in slot ${slot.id}`);
+          }
+          part.strips.push(strip);
+        }
+        // Sized for every strip triangle, then cut to the non-degenerate ones.
+        const indices = new Uint16Array(triangles * 3);
+        let length = 0;
+        for (const strip of part.strips) length = writeStripTriangles(strip, indices, length);
+        part.indices = indices.slice(0, length);
       }
     }
   }
@@ -204,7 +257,7 @@ function readVertices(reader: Reader, part: MeshPart, offsetX: number, offsetZ: 
     const x = (packed << 24) >> 24;
     const y = (packed << 16) >> 24;
     const z = (packed << 8) >> 24;
-    const length = Math.hypot(x, y, z);
+    const length = hypot3(x, y, z);
     if (length !== 0) {
       normals[i * 3] = x / length;
       normals[i * 3 + 1] = y / length;
