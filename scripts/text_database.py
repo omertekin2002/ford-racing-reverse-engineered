@@ -2329,6 +2329,86 @@ SETUP_GEARING_SLOTS = {"offset": "0x1c", "count": 10,
 # The readers' export spans (read_integer_value.asm, read_float_value.asm), where GEARING_ARRAY's `preserved` sites lie,
 # and the one-byte push and pop of each register those sites save and restore.
 SETUP_READER_SPANS = {"integer": (0x0042E610, 0x0042E672), "float": (0x0042E680, 0x0042E6F8)}
+# The instructions of the ASCII float reader (read_ascii_float.asm, 0x0042d430..0x0042d5b8) that setup_float32()
+# replays, as (VA, bytes, the text capstone writes); setup_float32_problems() requires the committed export to hold
+# each at its VA. EDI, the sign, starts at 1 and a '-' sets it to -1. The value, a qword at EBP - 0x28, starts at 0.0.
+# Each character the delimiter test (0x0042d040) rejects is a digit, c - '0': the value becomes f64(value * 10.0),
+# then f64(digit + value). A '.' (the test accepts it) starts the fraction with ESI = 1; each fraction digit multiplies
+# ESI by 10 (imul, 32 bits), stores the digit as a qword at EBP - 0x30, compares it with 0 and with 9.0 (neither ja is
+# taken for '0'..'9') and adds f64(digit / ESI), with ESI loaded by fild as a signed dword: value = f64(value +
+# f64(digit / ESI)). Any other delimiter ends the number and is put back (0x0042d5a1..0x0042d5b6); then EDI * value is
+# stored as a float32 and reloaded. Not mapped, and assumed: the character reader 0x004019b0 returns the line's next
+# character (and, after a '.', not 0, which would run 0x0042d565's unmapped calls), and the skip loop before the number
+# (0x0042d457..0x0042d476, the character table at 0x00597a6d) stops at the value's '-' or first digit.
+SETUP_ASCII_FLOAT_STEPS = (
+    ("0x0042d442", "bf01000000", "mov edi, 1"),
+    ("0x0042d478", "807de02d", "cmp byte ptr [ebp - 0x20], 0x2d"),
+    ("0x0042d47c", "7448", "je 0x42d4c6"),
+    ("0x0042d47e", "31d2", "xor edx, edx"),
+    ("0x0042d485", "8955d8", "mov dword ptr [ebp - 0x28], edx"),
+    ("0x0042d488", "8955dc", "mov dword ptr [ebp - 0x24], edx"),
+    ("0x0042d48b", "31c0", "xor eax, eax"),
+    ("0x0042d48d", "8a45e0", "mov al, byte ptr [ebp - 0x20]"),
+    ("0x0042d490", "e8abfbffff", "call 0x42d040"),
+    ("0x0042d495", "85c0", "test eax, eax"),
+    ("0x0042d497", "7544", "jne 0x42d4dd"),
+    ("0x0042d499", "dd45d8", "fld qword ptr [ebp - 0x28]"),
+    ("0x0042d49c", "dc0d64b85400", "fmul qword ptr [0x54b864]"),
+    ("0x0042d4a2", "8a45e0", "mov al, byte ptr [ebp - 0x20]"),
+    ("0x0042d4a7", "83e830", "sub eax, 0x30"),
+    ("0x0042d4ad", "8945e8", "mov dword ptr [ebp - 0x18], eax"),
+    ("0x0042d4b0", "dd5dd8", "fstp qword ptr [ebp - 0x28]"),
+    ("0x0042d4b3", "db45e8", "fild dword ptr [ebp - 0x18]"),
+    ("0x0042d4b6", "dc45d8", "fadd qword ptr [ebp - 0x28]"),
+    ("0x0042d4bc", "dd5dd8", "fstp qword ptr [ebp - 0x28]"),
+    ("0x0042d4c4", "ebc5", "jmp 0x42d48b"),
+    ("0x0042d4d1", "bfffffffff", "mov edi, 0xffffffff"),
+    ("0x0042d4db", "eba1", "jmp 0x42d47e"),
+    ("0x0042d4dd", "807de02e", "cmp byte ptr [ebp - 0x20], 0x2e"),
+    ("0x0042d4e1", "0f85ba000000", "jne 0x42d5a1"),
+    ("0x0042d4f2", "be01000000", "mov esi, 1"),
+    ("0x0042d500", "31c0", "xor eax, eax"),
+    ("0x0042d502", "8a45e0", "mov al, byte ptr [ebp - 0x20]"),
+    ("0x0042d505", "e836fbffff", "call 0x42d040"),
+    ("0x0042d50a", "85c0", "test eax, eax"),
+    ("0x0042d50c", "0f858f000000", "jne 0x42d5a1"),
+    ("0x0042d512", "6bf60a", "imul esi, esi, 0xa"),
+    ("0x0042d515", "8a45e0", "mov al, byte ptr [ebp - 0x20]"),
+    ("0x0042d518", "83e830", "sub eax, 0x30"),
+    ("0x0042d51b", "8945e8", "mov dword ptr [ebp - 0x18], eax"),
+    ("0x0042d51e", "d9ee", "fldz"),
+    ("0x0042d520", "db45e8", "fild dword ptr [ebp - 0x18]"),
+    ("0x0042d523", "dd5dd0", "fstp qword ptr [ebp - 0x30]"),
+    ("0x0042d526", "dc5dd0", "fcomp qword ptr [ebp - 0x30]"),
+    ("0x0042d529", "dfe0", "fnstsw ax"),
+    ("0x0042d52b", "9e", "sahf"),
+    ("0x0042d52c", "775a", "ja 0x42d588"),
+    ("0x0042d52e", "dd45d0", "fld qword ptr [ebp - 0x30]"),
+    ("0x0042d531", "dc1d6cb85400", "fcomp qword ptr [0x54b86c]"),
+    ("0x0042d537", "dfe0", "fnstsw ax"),
+    ("0x0042d539", "9e", "sahf"),
+    ("0x0042d53a", "774c", "ja 0x42d588"),
+    ("0x0042d53c", "8975e8", "mov dword ptr [ebp - 0x18], esi"),
+    ("0x0042d53f", "db45e8", "fild dword ptr [ebp - 0x18]"),
+    ("0x0042d542", "dc7dd0", "fdivr qword ptr [ebp - 0x30]"),
+    ("0x0042d545", "dd45d8", "fld qword ptr [ebp - 0x28]"),
+    ("0x0042d550", "d9c9", "fxch st(1)"),
+    ("0x0042d552", "dd5dd0", "fstp qword ptr [ebp - 0x30]"),
+    ("0x0042d555", "dc45d0", "fadd qword ptr [ebp - 0x30]"),
+    ("0x0042d55b", "dd5dd8", "fstp qword ptr [ebp - 0x28]"),
+    ("0x0042d563", "eb9b", "jmp 0x42d500"),
+    ("0x0042d58b", "db45e8", "fild dword ptr [ebp - 0x18]"),
+    ("0x0042d58e", "dc4dd8", "fmul qword ptr [ebp - 0x28]"),
+    ("0x0042d591", "d95de4", "fstp dword ptr [ebp - 0x1c]"),
+    ("0x0042d594", "d945e4", "fld dword ptr [ebp - 0x1c]"),
+    ("0x0042d5ae", "897de8", "mov dword ptr [ebp - 0x18], edi"),
+    ("0x0042d5b6", "ebd3", "jmp 0x42d58b"),
+)
+# The two qwords the ASCII float reader reads (field-evidence.json data sites, read from fr3.exe): the multiplier at
+# 0x0054b864 (10.0, the fmul at 0x0042d49c) and the bound at 0x0054b86c (9.0, the fcomp at 0x0042d531).
+SETUP_ASCII_FLOAT_CONSTANTS = {"0x0054b864": "0000000000002440", "0x0054b86c": "0000000000002240"}
+# The characters a setup line can hold right after a number: a comma, a space or tab, or the line's end (CR, LF).
+SETUP_NUMBER_ENDS = frozenset({0x2c, 0x20, 0x09, 0x0d, 0x0a})
 PUSH_BYTES = {"ebx": "53", "ecx": "51", "edx": "52"}
 POP_BYTES = {"ebx": "5b", "ecx": "59", "edx": "5a"}
 # The setup lookup INHERIT_TYPE calls (find_setup_record.asm): LOOKUP_SHAPE over the setup database.
@@ -2359,6 +2439,18 @@ SETUP_DEMO_AEROFOIL = {
     "over_one": [("RANCH_1972", 603, 1), ("COBRA", 788, 8), ("RS200", 1301, 1), ("RS200", 1301, 8),
                  ("ESCORT_RS", 1846, 8), ("FORD_GT", 2026, 1), ("FORD_GT", 2026, 8), ("GT70", 2072, 8),
                  ("GT90", 2118, 1), ("INDIGO", 2164, 1), ("MUSTANG_GTR", 2299, 8), ("TAURUS_STOCK_A", 2439, 1)],
+}
+# What setup_precision_summary() gives on the demo's CARSETUP.DAT (required when it is the demo's: demo_database()):
+# per SETUP_MAPPED_HANDLERS tag, (established, not established) for the numbers the float reader reads (GEARING_ARRAY:
+# its rows), the record stores they lead to, and the declarations. A number is not established when the float reader
+# returns different float32 at different x87 precision controls (setup_float32()): every such demo number reads one
+# float32 at 24 bits and another at 53 and 64 bits (`splits`).
+SETUP_DEMO_PRECISION = {
+    "GEARING_ARRAY": {"reads": (290, 74), "stores": (290, 74), "declarations": (9, 43), "splits": {"24 / 53, 64": 74}},
+    "SUSPENSION_NATURAL_LENGTH": {"reads": (70, 34), "stores": (150, 58), "declarations": (25, 27),
+                                  "splits": {"24 / 53, 64": 34}},
+    "MASS": {"reads": (215, 1), "stores": (323, 1), "declarations": (53, 1), "splits": {"24 / 53, 64": 1}},
+    "AEROFOIL_ANGLES": {"reads": (92, 12), "stores": (92, 12), "declarations": (40, 12), "splits": {"24 / 53, 64": 12}},
 }
 # The status effective_setup_fields() gives an inheriting record's SETUP_DISPATCH_ONLY declarations.
 SETUP_UNRESOLVED = "unresolved: a dispatch-only tag, whose element layout and inheritance are not mapped yet"
@@ -8994,15 +9086,131 @@ def effective_setup_fields(records, stores=None, handlers=None):
     return entries
 
 
-def setup_float32(token):
-    """The float32 bits the float reader returns for one written value: the float32 nearest the decimal, as
-    body_mass_sum_exact() assumes (the reader rounds the ASCII reader's value with an fstp to a dword). A zero written
-    with a minus sign is -0.0 (0x80000000): the ASCII reader multiplies the magnitude it read by its sign, -1 in EDI
-    (read_ascii_float.asm, 0x0042d4d1 and the fild and fmul at 0x0042d58b/0x0042d58e)."""
-    exact = Fraction(token)
-    if exact == 0:
-        return 0x80000000 if token.lstrip().startswith("-") else 0
-    return float32_nearest(exact)
+# A value setup_float32() replays: an optional '-', then digits, then an optional '.' and fraction digits; with no
+# '-', at least one digit before any '.'.
+SETUP_FLOAT_TOKEN = re.compile(r"(-?)(\d*)(?:\.(\d*))?\Z")
+FLOAT64_MAX = Fraction((1 << 53) - 1) * Fraction(2) ** 971
+
+
+def load_setup_ascii_float_steps(path=REPO_ROOT / "analysis/selected/read_ascii_float.asm"):
+    """[(VA, bytes, instruction text)] for each instruction line of the committed ASCII float reader export: the
+    bytes column too, which asm_lines() leaves out."""
+    lines = []
+    for line in Path(path).read_text().splitlines():
+        match = re.fullmatch(r"([0-9a-f]{8}) ([0-9a-f]+) +(.*?) *", line)
+        if match:
+            lines.append((int(match[1], 16), match[2], match[3]))
+    return lines
+
+
+def setup_float32_problems(lines=None, delimiter_lines=None, evidence=None, steps=None, constants=None):
+    """List how what setup_float32() replays disagrees with the committed exports and field-evidence.json: every
+    SETUP_ASCII_FLOAT_STEPS step must be an instruction of read_ascii_float.asm (load_setup_ascii_float_steps()) at its
+    VA with exactly its bytes and text; every SETUP_ASCII_FLOAT_CONSTANTS qword must be byte-checked data, the
+    multiplier 10.0 and the bound 9.0; and the delimiter test (is_ascii_delimiter.asm, ascii_delimiters()) must reject
+    every digit and accept '.' and every SETUP_NUMBER_ENDS character."""
+    lines = load_setup_ascii_float_steps() if lines is None else lines
+    delimiter_lines = load_selected_lines("is_ascii_delimiter.asm") if delimiter_lines is None else delimiter_lines
+    evidence = load_field_evidence() if evidence is None else evidence
+    steps = SETUP_ASCII_FLOAT_STEPS if steps is None else steps
+    constants = SETUP_ASCII_FLOAT_CONSTANTS if constants is None else constants
+    problems = []
+    export = {va: (raw, text) for va, raw, text in lines}
+    for va, raw, text in steps:
+        found = export.get(int(va, 16))
+        if found != (raw, text):
+            shown = "nothing" if found is None else f"{found[0]} ({found[1]})"
+            problems.append(f"ASCII float reader {va}: the export has {shown}, not {raw} ({text})")
+    by_va = {site["va"]: site["bytes"] for site in evidence}
+    for va, raw in constants.items():
+        if by_va.get(int(va, 16)) != raw:
+            problems.append(f"ASCII float reader: no byte-checked data {raw} at {va}")
+    if {va: struct.unpack("<d", bytes.fromhex(raw))[0] for va, raw in constants.items()} != {"0x0054b864": 10.0,
+                                                                                            "0x0054b86c": 9.0}:
+        problems.append("ASCII float reader: its qwords are not 10.0 at 0x0054b864 and 9.0 at 0x0054b86c")
+    delimiters = ascii_delimiters(delimiter_lines)
+    if set(range(0x30, 0x3a)) & delimiters:
+        problems.append("ASCII float reader: the delimiter test accepts a digit")
+    if {0x2e, *SETUP_NUMBER_ENDS} - delimiters:
+        problems.append(f"ASCII float reader: the delimiter test rejects {sorted({0x2e, *SETUP_NUMBER_ENDS} - delimiters)}")
+    return problems
+
+
+def _setup_qword(va):
+    """A SETUP_ASCII_FLOAT_CONSTANTS qword as an x87 register value (fld of a qword is exact)."""
+    return (Fraction(struct.unpack("<d", bytes.fromhex(SETUP_ASCII_FLOAT_CONSTANTS[va]))[0]), False)
+
+
+def _x87_store_qword(value, token):
+    """fstp qword: a register value rounded to float64, ties to even. The ASCII float reader's values are 0 or at
+    least 2**-31 in magnitude, so none is below float64's normal range; one beyond float64 is refused."""
+    exact, negative_zero = value
+    rounded = x87_round(exact, 53)
+    if abs(rounded) > FLOAT64_MAX:
+        raise ValueError(f"{token!r}: the ASCII float reader stores a value beyond float64, which the replay does not "
+                         "model")
+    return (rounded, negative_zero)
+
+
+def setup_float32(token, precision):
+    """The float32 bits the float reader returns for one written value at one x87 precision control (X87_PRECISIONS):
+    the ASCII float reader (SETUP_ASCII_FLOAT_STEPS) replayed on the token's characters in exact rationals with
+    X87Arithmetic. Its fmul, fadd and fdivr results are rounded to the precision's significand bits, each fstp qword
+    to float64, and the last fstp dword to float32; fild and fld of a qword are exact. So at 24 bits each step rounds
+    to 24 bits and the result need not be the float32 nearest the decimal: "0.65" reads as 0x3f266667 at 24 bits and
+    0x3f266666, the nearest, at 53 and 64. The float reader (0x0042e680) stores that float32 with fstp dword and
+    reloads it (0x0042e6a2, 0x0042e6a5), which changes nothing. A zero written with a minus sign is -0.0: EDI is -1 and
+    -1 * 0.0 is -0.0.
+
+    The token is a value as setup_values() gives it, and the character after it in the file is taken to be one of
+    SETUP_NUMBER_ENDS, which the delimiter test accepts (setup_float32_problems()). The replay starts at the token's
+    '-' or first digit; that the reader's skip loop (0x0042d457..0x0042d476) stops there, by its character table at
+    0x00597a6d, is assumed, not byte-checked, so a token that starts with '+' or with '.' (which that loop would skip)
+    is refused. So is a fraction of more than 31 digits, where ESI wraps to 0 and the division raises an exception, and
+    a value beyond float64 or float32."""
+    match = SETUP_FLOAT_TOKEN.fullmatch(token)
+    if not match or not (match[1] or match[2]):
+        raise ValueError(f"{token!r} is not a value the ASCII float reader replay starts at: '-' or a digit, then "
+                         "digits and an optional '.' and fraction")
+    negative, whole, fraction = match[1], match[2], match[3] or ""
+    if len(fraction) > 31:
+        raise ValueError(f"{token!r} has more than 31 fraction digits: ESI wraps to 0, which the replay does not model")
+    domain = X87Arithmetic(precision)
+    ten = _setup_qword("0x0054b864")
+    value = (Fraction(0), False)
+    for digit in whole:
+        value = _x87_store_qword(domain.multiply(value, ten), token)
+        value = _x87_store_qword(domain.add((Fraction(int(digit)), False), value), token)
+    divisor = 1
+    for digit in fraction:
+        divisor = divisor * 10 & 0xffffffff
+        signed = divisor - (1 << 32) if divisor & 0x80000000 else divisor
+        quotient = _x87_store_qword(domain.divide((Fraction(int(digit)), False), (Fraction(signed), False)), token)
+        value = _x87_store_qword(domain.add(value, quotient), token)
+    bits = domain.store(domain.multiply((Fraction(-1 if negative else 1), False), value))
+    if bits is None:
+        raise ValueError(f"{token!r} is beyond float32")
+    return bits
+
+
+def setup_float32_by_precision(token, precisions=X87_PRECISIONS):
+    """{precision: setup_float32(token, precision)} for each x87 precision control."""
+    return {precision: setup_float32(token, precision) for precision in precisions}
+
+
+def setup_bits(by_precision):
+    """One float32 a setup replay gives at each precision ({precision: bits or None}): `bits` and `value` when every
+    precision gives the same, else both None and `by_precision`, each precision's bits and value, with no claim about
+    which precision the game uses."""
+    values = list(by_precision.values())
+    if all(bits == values[0] for bits in values):
+        return _setup_bits_value(values[0])
+    return {"bits": None, "value": None,
+            "by_precision": {str(precision): _setup_bits_value(bits) for precision, bits in by_precision.items()}}
+
+
+def _setup_bits_value(bits):
+    return {"bits": None if bits is None else f"0x{bits:08x}", "value": None if bits is None else float32_value(bits)}
 
 
 def setup_offset_text(offset):
@@ -9010,14 +9218,17 @@ def setup_offset_text(offset):
     return f"-0x{-offset:x}" if offset < 0 else f"0x{offset:x}"
 
 
-def setup_gearing_writes(field, entry=None):
+def setup_gearing_writes(field, entry=None, precisions=X87_PRECISIONS):
     """What one GEARING_ARRAY declaration's handler writes, from its count and rows as written.
 
     The handler stores the count's low byte at + 0x14 (`count_low_byte`; `fits` says whether the count is 0..255, so
-    that the byte is the count), then for each row in file order the float32 of its number at + 0x1c + 4 * (index + 1)
-    (`offset`), whatever the index. `in_slots` says whether that dword is one of the ten SETUP_GEARING_SLOTS; a row
-    outside them is also listed by line in `outside_slots`. A later row with the same index replaces an earlier one,
-    which gets `overwritten_by`. The loop runs the count down in EDX, so the rows must number exactly the count."""
+    that the byte is the count), then for each row in file order the float32 the float reader returns for its number
+    (setup_float32()) at + 0x1c + 4 * (index + 1) (`offset`), whatever the index: its `bits` and `value` when every x87
+    precision control reads the same float32, else both None and `by_precision` (setup_bits()). `established` says
+    whether every row's is the same at every precision. `in_slots` says whether that dword is one of the ten
+    SETUP_GEARING_SLOTS; a row outside them is also listed by line in `outside_slots`. A later row with the same index
+    replaces an earlier one, which gets `overwritten_by`. The loop runs the count down in EDX, so the rows must number
+    exactly the count."""
     entry = SETUP_MAPPED_HANDLERS["GEARING_ARRAY"] if entry is None else entry
     slot = entry["slot"]
     base, scale, bias = int(slot["base"], 16), slot["scale"], slot["bias"]
@@ -9032,15 +9243,15 @@ def setup_gearing_writes(field, entry=None):
         _, token = setup_values(row["written"], row["line"], "GEARING_ARRAY")
         index = row["values"][0]
         offset = base + scale * (index + bias)
-        bits = setup_float32(token)
         if offset in last:
             last[offset]["overwritten_by"] = row["line"]
         last[offset] = {"line": row["line"], "index": index, "slot": index + bias,
                         "offset": setup_offset_text(offset), "in_slots": first <= offset < end,
-                        "value": float32_value(bits), "bits": f"0x{bits:08x}"}
+                        **setup_bits(setup_float32_by_precision(token, precisions))}
         rows.append(last[offset])
     return {"line": field["line"], "count": count,
             "count_low_byte": {"offset": entry["count"]["offset"], "value": count & 0xff, "fits": 0 <= count <= 0xff},
+            "established": all(row["bits"] is not None for row in rows),
             "rows": rows, "outside_slots": [row["line"] for row in rows if not row["in_slots"]]}
 
 
@@ -9152,40 +9363,44 @@ def run_setup_x87(steps, domain, reads):
     return record, problems
 
 
-def setup_suspension_writes(field, entry=None):
-    """What one SUSPENSION_NATURAL_LENGTH declaration's handler stores: run_setup_x87() on its two values' float32
-    bits at each x87 precision control (X87_PRECISIONS). `stores` gives each record write with its field, the
-    expression it computes (`computes`, the map's `values`) and, when every precision gives the same bits and no
-    exception besides precision is raised (`established`), its float32 bits and value. Otherwise `bits` and `value`
-    are None and `by_precision` and `raised` say what happened."""
+def setup_suspension_writes(field, entry=None, precisions=X87_PRECISIONS):
+    """What one SUSPENSION_NATURAL_LENGTH declaration's handler stores: run_setup_x87() at each x87 precision control
+    (X87_PRECISIONS) on the float32 bits the float reader returns for its two values at that precision
+    (setup_float32()). `reads` gives each value as written with its bits and value, or `by_precision` when the reader
+    gives different float32 at different precisions (setup_bits()). `stores` gives each record write with its field,
+    the expression it computes (`computes`, the map's `values`) and, when every precision stores the same bits, its
+    float32 bits and value; a store whose bits differ by precision has both None and its own `by_precision`. When any
+    precision raises an exception besides precision, every store's bits and value are None. `established` says
+    whether every store has its bits; otherwise the declaration's `by_precision` (each precision's stores) and `raised`
+    say what happened."""
     entry = SETUP_MAPPED_HANDLERS["SUSPENSION_NATURAL_LENGTH"] if entry is None else entry
     tokens = setup_values(field["written"], field["line"], "SUSPENSION_NATURAL_LENGTH")
-    reads = [setup_float32(token) for token in tokens]
+    reads = {precision: [setup_float32(token, precision) for token in tokens] for precision in precisions}
     results = {}
-    for precision in X87_PRECISIONS:
+    for precision in precisions:
         domain = X87Arithmetic(precision)
-        stores, problems = run_setup_x87(entry["steps"], domain, reads)
+        stores, problems = run_setup_x87(entry["steps"], domain, reads[precision])
         if problems:
             raise ValueError("the SUSPENSION_NATURAL_LENGTH replay failed: " + "; ".join(problems))
         results[precision] = (stores, frozenset(domain.raised))
-    first = results[X87_PRECISIONS[0]]
-    established = all(result == first for result in results.values()) and not first[1]
+    raised = sorted(set().union(*(conditions for _, conditions in results.values())))
     out = {"line": field["line"],
-           "reads": [{"written": token, "bits": f"0x{bits:08x}", "value": float32_value(bits)}
-                     for token, bits in zip(tokens, reads, strict=True)],
-           "established": established, "stores": []}
+           "reads": [{"written": token, **setup_bits({precision: reads[precision][index] for precision in precisions})}
+                     for index, token in enumerate(tokens)],
+           "established": False, "stores": []}
     for write in entry["record_writes"].values():
         offset = int(write["offset"], 16)
-        bits = first[0].get(offset) if established else None
+        stored = setup_bits({precision: None if raised else stores.get(offset)
+                             for precision, (stores, _) in results.items()})
         out["stores"].append({"offset": write["offset"], "field": write["field"],
-                              "computes": entry["values"][write["offset"]],
-                              "bits": None if bits is None else f"0x{bits:08x}",
-                              "value": None if bits is None else float32_value(bits)})
+                              "computes": entry["values"][write["offset"]], **stored})
+    established = all(store["bits"] is not None for store in out["stores"])
+    out["established"] = established
     if not established:
         out["by_precision"] = {str(precision): {f"0x{offset:x}": None if bits is None else f"0x{bits:08x}"
                                                 for offset, bits in sorted(stores.items())}
                                for precision, (stores, _) in results.items()}
-        out["raised"] = sorted(set().union(*(raised for _, raised in results.values())))
+        out["raised"] = raised
     return out
 
 
@@ -9307,55 +9522,57 @@ def run_setup_moves(steps, names, table):
     return record, spills, problems
 
 
-def setup_mass_writes(field, entry=None, kinds=None):
+def setup_mass_writes(field, entry=None, kinds=None, precisions=X87_PRECISIONS):
     """What one MASS declaration's handler stores, from its word and four numbers as written.
 
     The word is resolved with body_mass_kind() over BODY_MASS_KINDS, the table the handler passes: `word` gives it as
     written, whether an entry matched (`listed`, ignoring the case of A-Z), and for a listed word the index the enum
-    reader returns and the entry it matched. Each number is the float32 the float reader returns for it (`reads`, in
-    the line's order). `stores` gives every record write, in offset order, with its field, its `source` (the map's
-    names: `word_index`, `first` .. `fourth`, `zero`) and its value and float32 or integer bits: the index at + 0x114,
-    the second, third and fourth numbers at + 0x118/+ 0x11c/+ 0x120, 0 at + 0x124 and the first number at + 0x128.
-    For a word no entry matches, the ASCII enum reader calls 0x0040a640 before it returns, and what that routine does
-    is not mapped, so whether the handler returns to store anything is not established: `established` is False and
-    every store's value and bits are None."""
+    reader returns and the entry it matched. Each number is the float32 the float reader returns for it at each x87
+    precision control (setup_float32(); `reads`, in the line's order, with `by_precision` where the precisions read
+    different float32: setup_bits()). `stores` gives every record write, in offset order, with its field, its `source`
+    (the map's names: `word_index`, `first` .. `fourth`, `zero`) and its value and float32 or integer bits: the index
+    at + 0x114, the second, third and fourth numbers at + 0x118/+ 0x11c/+ 0x120, 0 at + 0x124 and the first number at
+    + 0x128. A number the precisions read differently is stored with bits and value None and its `by_precision`.
+    `established` says whether every store has its bits. For a word no entry matches, the ASCII enum reader calls
+    0x0040a640 before it returns, and what that routine does is not mapped, so whether the handler returns to store
+    anything is not established: `established` is False and every store's value and bits are None."""
     entry = SETUP_MAPPED_HANDLERS["MASS"] if entry is None else entry
     kinds = BODY_MASS_KINDS if kinds is None else kinds
     tokens = setup_values(field["written"], field["line"], "MASS")
     word, numbers = tokens[0], tokens[1:]
     index, listed = body_mass_kind(word, kinds)
-    reads = [setup_float32(token) for token in numbers]
+    reads = [setup_bits(setup_float32_by_precision(token, precisions)) for token in numbers]
     names = entry["names"]
-    bits = {"zero": (0, 0)}
+    sources = {"zero": {"bits": "0x00000000", "value": 0}}
     if listed:
-        bits[names[0]] = (index, index)
-    bits.update({name: (float32_value(read), read) for name, read in zip(names[1:], reads, strict=True)})
-    out = {"line": field["line"],
-           "word": {"written": word, "listed": listed,
-                    **({"index": index, "entry": kinds["words"][index][0], "entry_va": kinds["words"][index][1]}
-                       if listed else {})},
-           "reads": [{"written": token, "bits": f"0x{read:08x}", "value": float32_value(read)}
-                     for token, read in zip(numbers, reads, strict=True)],
-           "established": listed, "stores": []}
-    for write in sorted(entry["record_writes"].values(), key=lambda item: int(item["offset"], 16)):
-        value, raw = bits[write["source"]] if listed else (None, None)
-        out["stores"].append({"offset": write["offset"], "field": write["field"], "source": write["source"],
-                              "bits": None if raw is None else f"0x{raw:08x}", "value": value})
-    return out
+        sources[names[0]] = {"bits": f"0x{index:08x}", "value": index}
+    sources.update(zip(names[1:], reads, strict=True))
+    stores = [{"offset": write["offset"], "field": write["field"], "source": write["source"],
+               **(sources[write["source"]] if listed else {"bits": None, "value": None})}
+              for write in sorted(entry["record_writes"].values(), key=lambda item: int(item["offset"], 16))]
+    return {"line": field["line"],
+            "word": {"written": word, "listed": listed,
+                     **({"index": index, "entry": kinds["words"][index][0], "entry_va": kinds["words"][index][1]}
+                        if listed else {})},
+            "reads": [{"written": token, **read} for token, read in zip(numbers, reads, strict=True)],
+            "established": listed and all(store["bits"] is not None for store in stores), "stores": stores}
 
 
-def setup_aerofoil_record_writes(field, entry=None):
+def setup_aerofoil_record_writes(field, entry=None, precisions=X87_PRECISIONS):
     """What one AEROFOIL_ANGLES declaration stores in the setup record: the float32 the float reader returns for its
     first number at + 0x58 and for its second at + 0x5c (`stores`, with each record write's field and `source`), from
-    the fstp at 0x0052456a and 0x00524575. What the handler then does with the body is setup_aerofoil_angles()'s."""
+    the fstp at 0x0052456a and 0x00524575. Each is read at every x87 precision control (setup_float32()) and has its
+    bits and value when all give the same float32, else both None and `by_precision` (setup_bits()); `established`
+    says whether both are the same. What the handler then does with the body is setup_aerofoil_angles()'s."""
     entry = SETUP_MAPPED_HANDLERS["AEROFOIL_ANGLES"] if entry is None else entry
     tokens = setup_values(field["written"], field["line"], "AEROFOIL_ANGLES")
-    reads = dict(zip(entry["names"], (setup_float32(token) for token in tokens), strict=True))
+    reads = {name: setup_bits(setup_float32_by_precision(token, precisions))
+             for name, token in zip(entry["names"], tokens, strict=True)}
     return {"line": field["line"],
-            "reads": [{"written": token, "bits": f"0x{reads[name]:08x}", "value": float32_value(reads[name])}
-                      for token, name in zip(tokens, entry["names"], strict=True)],
+            "reads": [{"written": token, **reads[name]} for token, name in zip(tokens, entry["names"], strict=True)],
+            "established": all(read["bits"] is not None for read in reads.values()),
             "stores": [{"offset": write["offset"], "field": write["field"], "source": write["source"],
-                        "bits": f"0x{reads[write['source']]:08x}", "value": float32_value(reads[write["source"]])}
+                        **reads[write["source"]]}
                        for write in sorted(entry["record_writes"].values(), key=lambda item: int(item["offset"], 16))]}
 
 
@@ -10046,7 +10263,8 @@ def setup_aerofoil_angles(setups, bodies, entry=None, tail=None, precisions=X87_
     The loader (called after the body loader by 0x0051f830) looks each setup's name up in the body database when its
     :CAR_TYPE line creates the record and keeps the result at [ebp - 0x18] (setup_aerofoil_lookup()). The handler
     (SETUP_MAPPED_HANDLERS["AEROFOIL_ANGLES"]) and the tail (SETUP_AEROFOIL_TAIL), run with run_setup_aerofoil(),
-    store the two values in the record (the copy has moved them from the parent before its tail runs), and for kind 1
+    store the two values in the record (the handler, the float32 the float reader returns for each at the run's
+    precision: setup_float32(); the copy, what it has moved from the parent before its tail runs), and for kind 1
     (FRONT_SPOILER, with the first value) then kind 8 (REAR_SPOILER, with the second) call 0x005142d0, multiply what it
     left in the out slot by the degrees constant, compare |that - the value| with 1, call 0x00514140 with the value
     times the radians constant, and print a message when the difference is more than 1 or when 0x00514140 finds no
@@ -10056,7 +10274,8 @@ def setup_aerofoil_angles(setups, bodies, entry=None, tail=None, precisions=X87_
     (body_aerofoil_derived()) and changes when 0x00514140 finds the element (setup_aerofoil_written_y()).
 
     Each entry gives the body (`body`: its name and line, or null), its list (`list`) and `events` in file order: a
-    declaration (`line`, `reads`, `stores` and `kinds`) or the copy's tail (`inherit_type`, `parent` and `kinds`).
+    declaration (`line`, `reads` and `stores` as setup_aerofoil_record_writes() gives them, and `kinds`) or the copy's
+    tail (`inherit_type`, `parent` and `kinds`).
     Each kind gives the element 0x005142d0 and 0x00514140 find (position from the head, source block, path) or null,
     + 0x0c before (`y`), the clamped input, the float32 asin, what the read leaves (`read`), the `product`,
     `over_one` (the jae at 0x00524595/0x00524606 not taken), the message it prints (`warning`, with the format), the
@@ -10097,11 +10316,12 @@ def setup_aerofoil_angles(setups, bodies, entry=None, tail=None, precisions=X87_
                                        0x58, 0x5c)},
                                    "ends": end, "kinds": _aerofoil_kinds(machine.events, world.trace, entry)})
                     continue
-                written = setup_aerofoil_record_writes(field, entry)
+                written = setup_aerofoil_record_writes(field, entry, precisions)
                 declaration = {"line": field["line"], "reads": written["reads"], "stores": written["stores"]}
-                reads = [int(read["bits"], 16) for read in written["reads"]]
+                reads = [setup_float32(read["written"], precision) for read in written["reads"]]
+                by_name = dict(zip(entry["names"], reads, strict=True))
                 for store in written["stores"]:
-                    current[int(store["offset"], 16)] = int(store["bits"], 16)
+                    current[int(store["offset"], 16)] = by_name[store["source"]]
                 if body is None:
                     events.append({**declaration, "status": SETUP_AEROFOIL_NO_BODY})
                     continue
@@ -10134,17 +10354,19 @@ def setup_aerofoil_angles(setups, bodies, entry=None, tail=None, precisions=X87_
 
 
 def setup_handler_writes(tag, field, handlers=None):
-    """{record offset: (value, bits, line)} one SETUP_MAPPED_HANDLERS declaration leaves in the record: GEARING_ARRAY's
-    count low byte (value only) and each row inside SETUP_GEARING_SLOTS, the last row per slot (rows outside the slots
-    are not applied; setup_gearing_writes() lists them), SUSPENSION_NATURAL_LENGTH's four dwords, MASS's six (None
-    where not established) and AEROFOIL_ANGLES's two."""
+    """{record offset: (value, bits, line, by_precision)} one SETUP_MAPPED_HANDLERS declaration leaves in the record:
+    GEARING_ARRAY's count low byte (value only) and each row inside SETUP_GEARING_SLOTS, the last row per slot (rows
+    outside the slots are not applied; setup_gearing_writes() lists them), SUSPENSION_NATURAL_LENGTH's four dwords,
+    MASS's six and AEROFOIL_ANGLES's two. Value and bits are None where not established; by_precision is the store's
+    own (setup_bits()) when its bits differ by x87 precision, else None."""
     handlers = SETUP_MAPPED_HANDLERS if handlers is None else handlers
     if tag == "GEARING_ARRAY":
         writes = setup_gearing_writes(field, handlers[tag])
-        out = {int(writes["count_low_byte"]["offset"], 16): (writes["count_low_byte"]["value"], None, field["line"])}
+        out = {int(writes["count_low_byte"]["offset"], 16): (writes["count_low_byte"]["value"], None, field["line"],
+                                                             None)}
         for row in writes["rows"]:
             if row["in_slots"] and "overwritten_by" not in row:
-                out[int(row["offset"], 16)] = (row["value"], row["bits"], row["line"])
+                out[int(row["offset"], 16)] = (row["value"], row["bits"], row["line"], row.get("by_precision"))
         return out
     if tag == "MASS":
         writes = setup_mass_writes(field, handlers[tag])
@@ -10152,7 +10374,15 @@ def setup_handler_writes(tag, field, handlers=None):
         writes = setup_aerofoil_record_writes(field, handlers[tag])
     else:
         writes = setup_suspension_writes(field, handlers[tag])
-    return {int(store["offset"], 16): (store["value"], store["bits"], field["line"]) for store in writes["stores"]}
+    return {int(store["offset"], 16): (store["value"], store["bits"], field["line"], store.get("by_precision"))
+            for store in writes["stores"]}
+
+
+def setup_handler_origin(name, value, bits, line, by_precision):
+    """Where one handler byte or dword comes from, as setup_handler_state() and setup_handler_fields_by_recursion()
+    record it: the declaring record and line, its value and bits, and its `by_precision` when it has one."""
+    return {"source": name, "source_line": line, "value": value, "bits": bits,
+            **({"by_precision": by_precision} if by_precision else {}), "path": [name]}
 
 
 def setup_handler_offsets(handlers=None):
@@ -10172,13 +10402,14 @@ def setup_handler_offsets(handlers=None):
 
 
 def setup_handler_field(offset, field, origin, chain):
-    """One effective handler byte or dword: where it comes from (as scalar_field() does) and its value and bits."""
+    """One effective handler byte or dword: where it comes from (as scalar_field() does), its value and bits, and its
+    `by_precision` when its bits differ by x87 precision."""
     entry = {"offset": f"0x{offset:x}", "field": field}
     if origin is None:
         return {**entry, "status": ZERO_FILLED, "path": chain}
     return {**entry, "status": "declared" if origin["source"] == chain[0] else "inherited", "value": origin["value"],
-            "bits": origin["bits"], "source": origin["source"], "source_line": origin["source_line"],
-            "path": origin["path"]}
+            "bits": origin["bits"], **({"by_precision": origin["by_precision"]} if "by_precision" in origin else {}),
+            "source": origin["source"], "source_line": origin["source_line"], "path": origin["path"]}
 
 
 def setup_handler_state(records, handlers=None):
@@ -10207,9 +10438,8 @@ def setup_handler_state(records, handlers=None):
                 current = {offset: {**origin, "path": [name, *origin["path"]]}
                            for offset, origin in state[parent].items()}
             elif tag in handlers:
-                for offset, (value, bits, line) in setup_handler_writes(tag, field, handlers).items():
-                    current[offset] = {"source": name, "source_line": line, "value": value, "bits": bits,
-                                       "path": [name]}
+                for offset, write in setup_handler_writes(tag, field, handlers).items():
+                    current[offset] = setup_handler_origin(name, *write)
         state[name] = current
         if "INHERIT_TYPE" in record["fields"]:
             chain = inherit_chain(record, by_name, order)
@@ -10236,8 +10466,7 @@ def setup_handler_fields_by_recursion(records, handlers=None):
             if field is not None and (inherit is None or field["line"] > inherit["line"]):
                 writes = setup_handler_writes(tag, field, handlers)
                 if offset in writes:
-                    value, bits, line = writes[offset]
-                    return {"source": name, "source_line": line, "value": value, "bits": bits, "path": [name]}
+                    return setup_handler_origin(name, *writes[offset])
         if inherit is None:
             return None
         found = origin(inherit["values"][0], offset)
@@ -11339,11 +11568,43 @@ def setup_aerofoil_summary(angles):
     return out
 
 
+def setup_precision_summary(values, handlers=None):
+    """Count, in SETUP_DEMO_PRECISION's shape, what setup_handler_values() gives: per SETUP_MAPPED_HANDLERS tag,
+    (established, not established) for its numbers as read (`reads`; GEARING_ARRAY's rows), its record stores
+    (`stores`; GEARING_ARRAY's rows again) and its declarations, and `splits`: for the numbers read differently, how
+    many split the precisions each way (`24 / 53, 64`: 24 bits reads one float32, 53 and 64 bits another). A number
+    or store is established when it has its bits, a declaration when its `established` is true."""
+    handlers = SETUP_MAPPED_HANDLERS if handlers is None else handlers
+    out = {}
+    for tag in handlers:
+        declarations = [entry[tag] for entry in values.values() if tag in entry]
+        reads = [item for declaration in declarations
+                 for item in declaration["rows" if tag == "GEARING_ARRAY" else "reads"]]
+        stores = [item for declaration in declarations
+                  for item in declaration["rows" if tag == "GEARING_ARRAY" else "stores"]]
+        out[tag] = {key: (sum(1 for item in items if established(item)), sum(1 for item in items if not established(item)))
+                    for key, items, established in (("reads", reads, lambda item: item["bits"] is not None),
+                                                    ("stores", stores, lambda item: item["bits"] is not None),
+                                                    ("declarations", declarations, lambda item: item["established"]))}
+        splits = Counter()
+        for item in reads:
+            if "by_precision" in item:
+                groups = {}
+                for precision, entry in item["by_precision"].items():
+                    groups.setdefault(entry["bits"], []).append(precision)
+                splits[" / ".join(sorted((", ".join(group) for group in groups.values()), key=lambda text: int(
+                    text.split(",")[0])))] += 1
+        out[tag]["splits"] = dict(sorted(splits.items()))
+    return out
+
+
 def verify_setups(records, evidence, tag_ids, header, loader, copy_lines, bodies=None, aerofoil_exports=None,
-                  aerofoil_counts=None):
+                  aerofoil_counts=None, precision_counts=None):
     """Check the parsed demo setups and the setup maps; return the summary verify_text_databases() adds. With the
     body records, also replay AEROFOIL_ANGLES (setup_aerofoil_angles()) and, given `aerofoil_counts`
-    (SETUP_DEMO_AEROFOIL for the demo's two files), require setup_aerofoil_summary() to equal them."""
+    (SETUP_DEMO_AEROFOIL for the demo's two files), require setup_aerofoil_summary() to equal them. Given
+    `precision_counts` (SETUP_DEMO_PRECISION for the demo's CARSETUP.DAT), require setup_precision_summary() to equal
+    them."""
     require(len(records) == SETUP_DEMO_COUNTS["records"], f"Setup record count mismatch: {len(records)}")
     inherits = {record["type"]: record["fields"]["INHERIT_TYPE"]["values"][0]
                 for record in records if "INHERIT_TYPE" in record["fields"]}
@@ -11375,8 +11636,11 @@ def verify_setups(records, evidence, tag_ids, header, loader, copy_lines, bodies
                    if "SUSPENSION_NATURAL_LENGTH" in entry}
     require(len(suspensions) == SETUP_DEMO_COUNTS["suspension_natural_lengths"],
             f"Setup SUSPENSION_NATURAL_LENGTH count mismatch: {len(suspensions)}")
-    unsettled = sorted(name for name, entry in suspensions.items() if not entry["established"])
-    require(not unsettled, f"Setup SUSPENSION_NATURAL_LENGTH stores not established at every x87 precision: {unsettled}")
+    raised = sorted(name for name, entry in suspensions.items() if entry.get("raised"))
+    require(not raised, f"Setup SUSPENSION_NATURAL_LENGTH replays that raise an x87 exception: {raised}")
+    precision = setup_precision_summary(values)
+    require(precision_counts is None or precision == precision_counts,
+            f"Setup values read differently by x87 precision mismatch: {precision}")
     masses = {name: entry["MASS"] for name, entry in values.items() if "MASS" in entry}
     require(len(masses) == SETUP_DEMO_COUNTS["masses"], f"Setup MASS count mismatch: {len(masses)}")
     mass_indices = dict(sorted(Counter(mass["word"]["index"] for mass in masses.values()
@@ -11417,13 +11681,13 @@ def verify_setups(records, evidence, tag_ids, header, loader, copy_lines, bodies
             "setup_suspension_natural_lengths": len(suspensions), "setup_masses": len(masses),
             "setup_mass_word_indices": mass_indices, "setup_mass_unlisted_words": mass_unlisted,
             "setup_mass_resolved_inheriting": resolved, "setup_untagged_lines": untagged,
-            "setup_aerofoil_angles": aerofoil}
+            "setup_precision": precision, "setup_aerofoil_angles": aerofoil}
 
 
 def demo_database(database, manifest_path=REPO_ROOT / "analysis/demo-file-manifest.json"):
     """True when `database` (read_database()) was parsed from the demo's file: the SHA-256 the committed demo file
-    manifest records for its path, as record_compare.is_demo() checks. The replay counts that depend on two files
-    together (SETUP_DEMO_AEROFOIL) are required only then."""
+    manifest records for its path, as record_compare.is_demo() checks. The replay counts that depend on the demo's own
+    values (SETUP_DEMO_PRECISION) or on two files together (SETUP_DEMO_AEROFOIL) are required only then."""
     recorded = {item["path"]: item["sha256"] for item in json.loads(Path(manifest_path).read_text())}
     return recorded.get(database["source"]) == database["sha256"]
 
@@ -11475,14 +11739,15 @@ def table_dimensions(records, tag):
 
 def verify_text_databases(game_dir, known_tags, evidence=None, tag_ids=None, header=None, brake_loader=None,
                           body_loader=None, body_helper=None, body_exports=None, setup_loader=None, setup_copy=None,
-                          setup_aerofoil=None):
+                          setup_aerofoil=None, setup_ascii_float=None):
     """Check the parsed demo databases against the counts observed in the data.
 
     evidence is the field-evidence.json site list, tag_ids the analysis/tags.json name-to-ID map, header the
     text of recovered/fr3_database_layouts.h and brake_loader, body_loader, body_helper, setup_loader and setup_copy
     the asm_lines() of load_brake_database.asm, load_body_database.asm, derive_body_dimensions.asm,
-    load_setup_database.asm and copy_setup_record.asm, body_exports load_body_list_exports() and setup_aerofoil
-    load_setup_aerofoil_exports(); by default the committed ones are read.
+    load_setup_database.asm and copy_setup_record.asm, body_exports load_body_list_exports(), setup_aerofoil
+    load_setup_aerofoil_exports() and setup_ascii_float load_setup_ascii_float_steps(); by default the committed ones
+    are read.
     """
     engines = read_database(game_dir, DATABASES["engines"], known_tags)["records"]
     gearboxes = read_database(game_dir, DATABASES["gearboxes"], known_tags)["records"]
@@ -11679,6 +11944,9 @@ def verify_text_databases(game_dir, known_tags, evidence=None, tag_ids=None, hea
                          for element in entry["loader_order"] for derived in element["derived"]
                          if "status" in derived})
     require(not degenerate, f"Body AEROFOIL blocks whose derived values are not established: {degenerate}")
+    problems = setup_float32_problems(load_setup_ascii_float_steps() if setup_ascii_float is None else setup_ascii_float,
+                                      exports["delimiter"], evidence)
+    require(not problems, "The ASCII float reader disagrees with SETUP_ASCII_FLOAT_STEPS: " + "; ".join(problems))
     setup_database = read_database(game_dir, DATABASES["setups"], known_tags)
     setups = verify_setups(setup_database["records"], evidence, tag_ids,
                            load_layout_header() if header is None else header,
@@ -11686,7 +11954,7 @@ def verify_text_databases(game_dir, known_tags, evidence=None, tag_ids=None, hea
                            load_setup_copy_lines() if setup_copy is None else setup_copy, bodies,
                            setup_aerofoil,
                            SETUP_DEMO_AEROFOIL if demo_database(setup_database) and demo_database(body_database)
-                           else None)
+                           else None, SETUP_DEMO_PRECISION if demo_database(setup_database) else None)
     # The car references resolve into every database above, bodies and setups included, so they are checked once all
     # have been.
     bases = {tag: BYTE_CHECKED for tag in CAR_REFERENCE_STORES}

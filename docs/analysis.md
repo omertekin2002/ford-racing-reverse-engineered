@@ -1072,8 +1072,10 @@ loader's reader (type 0, `0x0051f967`) the float reader calls only
 [the ASCII float reader](../analysis/selected/read_ascii_float.asm), which
 pushes `ESI` and pops it before its only return. That call's result is stored
 as a float32 and reloaded (`fstp dword` `0x0042e6a2`, `fld dword`
-`0x0042e6a5`). How the ASCII float reader turns the text into a number is not
-analyzed.
+`0x0042e6a5`). How the ASCII float reader turns the text into a number is
+replayed only for the setup handlers
+([below](#the-ascii-float-reader-at-each-precision-control)); the body lists here
+take the float32 nearest each written decimal.
 
 [The enum reader](../analysis/selected/read_enum_value.asm) at `0x0042e820`
 gets the word table in `EDX` and its entry count in `EBX`. `MASS` passes
@@ -1687,7 +1689,7 @@ of the demo's three inheriting setups declares `AEROFOIL_ANGLES`.
 `SETUP_RECORD`, `SETUP_DISPATCH` and `SETUP_COPY` record all of this, and
 [`field-evidence.json`](../analysis/selected/field-evidence.json) byte-checks
 every cited site against `fr3.exe` (462 instruction sites and the two strings
-when this slice was written; 2,669 sites in all now). `verify_text_databases()` checks on the real demo:
+when this slice was written; 2,671 sites in all now). `verify_text_databases()` checks on the real demo:
 
 - 55 records, the three inheritances above, 52 `GEARING_ARRAY` blocks, 52
   `SUSPENSION_NATURAL_LENGTH` lines, 54 `MASS` lines (all `BALLAST`), the one
@@ -1758,7 +1760,10 @@ so the values the handlers keep in those registers survive the calls.
 | loop | `0x005243d2`, `0x005243d3` | `dec edx`; `jmp 0x5243b7` |
 
 So `+0x14` holds the count's low byte, and a row whose first value is `i`
-stores the float32 of its number at `+0x1c + 4 * (i + 1)`. The `je` at
+stores the float32 of its number at `+0x1c + 4 * (i + 1)` (which float32
+depends on the precision control:
+[the ASCII float reader](#the-ascii-float-reader-at-each-precision-control)).
+The `je` at
 `0x005243b7` tests the flags `test eax, eax` set on the first pass and
 `dec edx` sets after each row, so the loop runs exactly count times. The header
 names the byte `gearing_array_count_low_byte` and the ten dwords the copy's
@@ -1774,7 +1779,9 @@ never written by any demo setup.
 `SUSPENSION_NATURAL_LENGTH` (handler `0x0052425e`) reads two floats, here
 `first` and `second`. The float reader returns each as a float32: it stores
 the ASCII reader's value with `fstp dword` and reloads it (`0x0042e6a2`,
-`0x0042e6a5`). The x87 sequence, with the stack after each step:
+`0x0042e6a5`). Which float32 that is depends on the precision control
+([the ASCII float reader](#the-ascii-float-reader-at-each-precision-control)).
+The x87 sequence, with the stack after each step:
 
 | Site | Bytes | Instruction | ST0, ST1, ST2 after it |
 |---|---|---|---|
@@ -1803,13 +1810,17 @@ famously names these two encodings the other way round.)
 decoded instruction, and executes it. Run on names, it must store exactly
 `first`, `second`, `f32(1 / first)` and `f32(1 / second)`
 (`setup_handler_problems()` checks this against the committed disassembly).
-Run in exact rational arithmetic (`X87Arithmetic`), it gives the stored bits
-at each x87 precision control (24, 53 and 64 bits). The precision control at
-load time is not established, so a value counts as established only when all
-three give the same bits and no exception besides precision is raised. A zero
-value, for example, raises zero divide and leaves its reciprocal unestablished.
-All 52 demo declarations are established. A test checks a worked example by
-hand: `0.8, 3` stores `0x3f4ccccd`, `0x40400000`, `0x3fa00000` (1.25) and
+Run in exact rational arithmetic (`X87Arithmetic`) at each x87 precision
+control (24, 53 and 64 bits), on the two float32 the float reader returns at
+that precision, it gives the stored bits at each. The precision control at
+load time is not established, so a store counts as established only when all
+three give the same bits and no exception besides precision is raised; a
+store whose bits differ by precision gives each precision's instead. A zero
+value, for example, raises zero divide and leaves every store of its
+declaration unestablished. 25 of the 52 demo declarations are established. In
+the other 27, 58 of the 108 stores differ by precision, every one because a
+value reads differently at 24 bits; none raises an exception. A test checks a
+worked example by hand: `0.8, 3` stores `0x3f4ccccd`, `0x40400000`, `0x3fa00000` (1.25) and
 `0x3eaaaaab`. The header names the four dwords `suspension_natural_length_first`,
 `_second`, `_reciprocal_first` and `_reciprocal_second`.
 
@@ -1817,19 +1828,23 @@ hand: `0.8, 3` stores `0x3f4ccccd`, `0x40400000`, `0x3fa00000` (1.25) and
 either tag. Each entry gives what that declaration's handler writes:
 
 - `GEARING_ARRAY`: the count, `count_low_byte` (offset, value, and whether the
-  count `fits` the byte), each row with its line, index, slot, offset,
-  `in_slots`, float32 value and bits (and `overwritten_by` for a row a later
-  row with the same index replaces), `outside_slots`, `written_slots` and
-  `zero_slots`, the slots the record ends up with zero-filled.
-- `SUSPENSION_NATURAL_LENGTH`: both reads as written with their float32 bits,
-  `established`, and the four stores with their field, the expression each
-  computes, and its float32 value and bits. An unestablished declaration has
-  `by_precision` and `raised` instead.
+  count `fits` the byte), `established` (every row the same float32 at every
+  precision), each row with its line, index, slot, offset, `in_slots`, float32
+  value and bits, or null and `by_precision` when the precisions read it
+  differently (and `overwritten_by` for a row a later row with the same index
+  replaces), `outside_slots`, `written_slots` and `zero_slots`, the slots the
+  record ends up with zero-filled.
+- `SUSPENSION_NATURAL_LENGTH`: both reads as written with their float32 bits
+  (or `by_precision`), `established`, and the four stores with their field,
+  the expression each computes, and its float32 value and bits, or null and
+  the store's own `by_precision`. An unestablished declaration also has
+  `by_precision` (each precision's four stores) and `raised`.
 
 `effective_setup_fields()` gives each inheriting setup `handler_fields`: for
 each of the two tags, every byte or dword its handler writes (`+0x14`, the ten
 slots, the four dwords), each declared, inherited along a named path, or
-zero-filled, with its source line, value and bits. `setup_handler_state()`
+zero-filled, with its source line, value and bits (and `by_precision` for one
+whose bits differ by precision). `setup_handler_state()`
 replays the records in file order. The copy writes all of these bytes, so a
 handler declaration before `:INHERIT_TYPE` is overwritten (listed under
 `overwritten`), while one after it writes only its own slots and keeps the
@@ -1839,15 +1854,95 @@ parent first, and the two must agree. In the demo, `MACH1_SIXTY`,
 handler bytes are inherited from their parents or zero-filled.
 
 `verify_text_databases()` also checks on the real demo: the row counts and
-indices above, no row outside the slots, no count over 255, 52
-`SUSPENSION_NATURAL_LENGTH` declarations all established, and the two
-derivations of `handler_fields` agreeing.
+indices above, no row outside the slots, no count over 255, no
+`SUSPENSION_NATURAL_LENGTH` replay that raises an exception, the two
+derivations of `handler_fields` agreeing, and the counts of values read
+differently by precision below (`SETUP_DEMO_PRECISION`).
 
 No `GEARING_ARRAY` row is read as a gear or a ratio, and no unit, physics or
 front and rear meaning is claimed for either the gearing slots or the
 natural-length values and reciprocals. `MASS` is mapped in the next section
 and `AEROFOIL_ANGLES`, with the setup-to-body match, in
 [the one after](#new-finding-setup-aerofoil-angles).
+
+### The ASCII float reader at each precision control
+
+Every number the four mapped handlers read comes from the float reader
+`0x0042e680`, which for the setup loader's reader (type 0) calls
+[the ASCII float reader](../analysis/selected/read_ascii_float.asm) at
+`0x0042d430` and stores what it returns as a float32 (`fstp dword` at
+`0x0042e6a2`, `fld dword` at `0x0042e6a5`). The ASCII reader does not convert
+the decimal with one rounding. It builds the value on the x87, digit by digit:
+
+| Sites | Instructions | What they do |
+|---|---|---|
+| `0x0042d442`, `0x0042d478`, `0x0042d47c`, `0x0042d4d1` | `mov edi, 1`; `cmp byte ptr [ebp - 0x20], 0x2d`; `je 0x42d4c6`; `mov edi, 0xffffffff` | the sign in `EDI`: 1, or −1 after a `-` |
+| `0x0042d47e`..`0x0042d488` | `xor edx, edx`; `mov dword ptr [ebp - 0x28], edx`; `mov dword ptr [ebp - 0x24], edx` | the value, a qword at `EBP - 0x28`, starts at 0.0 |
+| `0x0042d490`..`0x0042d497` | `call 0x42d040`; `test eax, eax`; `jne 0x42d4dd` | a character the delimiter test rejects is a digit |
+| `0x0042d499`, `0x0042d49c`, `0x0042d4b0` | `fld qword ptr [ebp - 0x28]`; `fmul qword ptr [0x54b864]`; `fstp qword ptr [ebp - 0x28]` | value = f64(value × 10.0) |
+| `0x0042d4a7`, `0x0042d4ad`, `0x0042d4b3`..`0x0042d4bc` | `sub eax, 0x30`; `mov dword ptr [ebp - 0x18], eax`; `fild dword ptr [ebp - 0x18]`; `fadd qword ptr [ebp - 0x28]`; `fstp qword ptr [ebp - 0x28]` | value = f64(digit + value) |
+| `0x0042d4dd`, `0x0042d4e1`, `0x0042d4f2` | `cmp byte ptr [ebp - 0x20], 0x2e`; `jne 0x42d5a1`; `mov esi, 1` | a `.` starts the fraction with `ESI` = 1; any other delimiter ends the number |
+| `0x0042d512` | `imul esi, esi, 0xa` | `ESI` × 10 for each fraction digit, in 32 bits |
+| `0x0042d51e`..`0x0042d53a` | `fldz`; `fild`; `fstp qword ptr [ebp - 0x30]`; `fcomp qword ptr [ebp - 0x30]`; …; `fcomp qword ptr [0x54b86c]`; `ja 0x42d588` | the digit as a qword, compared with 0 and with 9.0: neither `ja` is taken for `0` to `9` |
+| `0x0042d53c`..`0x0042d55b` | `fild dword ptr [ebp - 0x18]` (`ESI`); `fdivr qword ptr [ebp - 0x30]`; `fld`; `fxch st(1)`; `fstp qword ptr [ebp - 0x30]`; `fadd qword ptr [ebp - 0x30]`; `fstp qword ptr [ebp - 0x28]` | value = f64(value + f64(digit / `ESI`)) |
+| `0x0042d58b`..`0x0042d594` | `fild dword ptr [ebp - 0x18]` (the sign); `fmul qword ptr [ebp - 0x28]`; `fstp dword ptr [ebp - 0x1c]`; `fld dword ptr [ebp - 0x1c]` | the result: f32(sign × value) |
+
+Each `fmul`, `fadd` and `fdivr` result is rounded to the precision control
+before the `fstp qword` rounds it to float64, and the precision control at
+load time is not established. At 24 bits every step is rounded to 24 bits,
+so the result need not be the float32 nearest the decimal: `0.65`, built as
+6 / 10 then + 5 / 100, reads as `0x3f266667` at 24 bits and as `0x3f266666`,
+the nearest, at 53 and 64. `ESI` is multiplied in 32 bits and loaded as a
+signed dword, so from the tenth fraction digit on it is not a power of ten: at
+the twelfth it is 10^12 mod 2^32, which `fild` reads as −727,379,968, so
+`0.000000000001` reads as about −1.37 × 10^−9 (a test checks it).
+
+`setup_float32()` replays this in exact rationals with `X87Arithmetic` at one
+precision control. `SETUP_ASCII_FLOAT_STEPS` lists every instruction it relies
+on with its bytes, and `setup_float32_problems()` requires the committed export
+to hold each at its VA with exactly those bytes and that text (the export
+itself is compared byte for byte with a fresh one from `fr3.exe`). The two
+qwords, 10.0 at `0x0054b864` and 9.0 at `0x0054b86c`, are byte-checked data in
+`field-evidence.json`. The delimiter test at `0x0042d040`, followed for every
+character as for the `MASS` words, must reject every digit and accept `.`, the
+comma, space, tab, CR and LF.
+
+What the replay assumes rather than establishes:
+
+- The loop before the number (`0x0042d457`..`0x0042d476`) skips characters
+  until a `-` or one whose entry in the character table at `0x00597a6d` has bit
+  `0x20`. That a digit's entry has it is not byte-checked, so the replay starts
+  at the value's `-` or first digit, and it refuses a value written with a
+  leading `+` or `.`, which that loop would skip.
+- The character after a value is taken to be a comma, space, tab or line end,
+  as `setup_values()` splits the line. A number written right before `//` is
+  not modelled, and neither is the put-back routine `0x00401940` the reader
+  calls at `0x0042d5b1` before it stores the result.
+- The character reader `0x004019b0`, called for each character, is not
+  mapped either: the replay takes it to return the line's next character.
+  After a `.` the reader tests its result (`test eax, eax` at `0x0042d4fc`)
+  and for 0 calls `0x0040a580` and `0x0040a640` (`0x0042d565`..`0x0042d583`);
+  the replay assumes that path is not taken.
+- A fraction of more than 31 digits, where `ESI` wraps to 0 and the division
+  raises an exception, and a value beyond float64 or float32 are refused.
+
+Every handler number is read at all three precision controls. A read, a
+gearing row or a store keeps one float32 (`bits` and `value`) only when all
+three agree; otherwise its `bits` and `value` are null and `by_precision` gives
+each precision's, with no claim about which one the game uses. A declaration's
+`established` says whether all of its stores agree. This slice first took the
+float32 nearest each decimal at every precision, so every demo number had one
+float32 and all 52 `SUSPENSION_NATURAL_LENGTH` declarations were established.
+Replaying the reader changed that. On the demo, 121
+of the 788 numbers the four handlers read are read as one float32 at 24 bits
+and another at 53 and 64: 74 `GEARING_ARRAY` rows, 34
+`SUSPENSION_NATURAL_LENGTH` values (`0.65`, `0.69`, `0.72` and `0.84` among
+them), one `MASS` number and 12 `AEROFOIL_ANGLES` values. So 9 of the 52
+`GEARING_ARRAY` declarations are established (290 of 364 rows), 25 of the 52
+`SUSPENSION_NATURAL_LENGTH` declarations (150 of 208 stores), 53 of the 54
+`MASS` declarations (323 of 324 stores) and 40 of the 52 `AEROFOIL_ANGLES`
+declarations (92 of 104 values). `verify_text_databases()` requires these
+counts (`SETUP_DEMO_PRECISION`) when `CARSETUP.DAT` is the demo's.
 
 ## New finding: setup MASS writes
 
@@ -1891,7 +1986,8 @@ exactly the mapped stack slots (`spills`: each `fstp` to `EBP - 0x24`,
 the reader in `EAX`, `EBX` = 8 and `EDX` = `0x00593138`, which must be
 `BODY_MASS_KINDS`'s table and entry count. The numbers move as float32 bits,
 by `fstp` and `mov`, with no x87 arithmetic: each is the float32 the float
-reader returns for it, as for the other setup tags.
+reader returns for it at each precision control, as for the other setup tags
+([the ASCII float reader](#the-ascii-float-reader-at-each-precision-control)).
 
 The word is resolved with the rule `ENUM_READER_PATH` maps for a reader of
 type 0: the index of the first `BODY_MASS_KINDS` entry equal to the word,
@@ -1908,8 +2004,11 @@ reader would return.
 `setups.json`'s `handler_values` gives each setup that declares `MASS` its
 word as written, whether it is `listed`, its index and the table entry it
 matched (with the entry's address), the four numbers as written with their
-float32 bits, `established`, and the six stores in offset order, each with its
-field, `source`, value and bits (the index and the zero as integers).
+float32 bits (or `by_precision`), `established`, and the six stores in offset
+order, each with its field, `source`, value and bits (the index and the zero
+as integers). A store whose number the precisions read differently has null
+`value` and `bits` and that number's `by_precision`, and leaves the
+declaration not `established`.
 `effective_setup_fields()` resolves `MASS` for each inheriting setup in
 `handler_fields`, as declared, inherited along its `INHERIT_TYPE` path, or
 zero-filled, instead of listing it under `unresolved`. The copy's last block
@@ -1922,7 +2021,10 @@ On the demo, 54 of the 55 setups declare `MASS`, every word is `BALLAST`
 (index 1), none is unlisted, and all three inheriting setups resolve all six
 dwords: `MACH1_SIXTY` and `MUSTANG_68B` declare their own `MASS` after
 `:INHERIT_TYPE`, and `THUNDERBIRD_MOVIE` inherits `THUNDERBIRD_2002`'s.
-`verify_text_databases()` checks those counts. No `MASS` value is read as a
+`verify_text_databases()` checks those counts. 53 of the 54 declarations are
+established: `MODEL_A`'s, at line 74, writes its first number as `0.45`,
+which reads as `0x3ee66667` at 24 bits and `0x3ee66666` at 53 and 64, so its
+`+0x128` has `by_precision`. No `MASS` value is read as a
 mass, weight, position or offset, and no unit or physics is claimed for any of
 them.
 
@@ -1945,8 +2047,10 @@ each: `clamped_vector_asin`, `runtime_asin`, `runtime_checked_sqrt`,
 site in a disassembly file. The labels are analyst names.
 
 The handler reads two floats and stores the first at `+0x58` and the second at
-`+0x5c` (`0x0052456a`, `0x00524575`), the float32 the reader returns, as for
-the other setup tags. The body is the one the `:CAR_TYPE` branch looked up by
+`+0x5c` (`0x0052456a`, `0x00524575`), the float32 the reader returns at each
+precision control, as for the other setup tags
+([the ASCII float reader](#the-ascii-float-reader-at-each-precision-control)).
+The body is the one the `:CAR_TYPE` branch looked up by
 the setup's own name and kept at `EBP - 0x18` (`0x005244c3`). The body loader
 links each record at the head of its list (`EBX` cleared at `0x0051ff77`, then
 `0x0042efe2` and `0x0042efe5`), and the lookup walks from the head, so it meets
@@ -2045,8 +2149,9 @@ What is not established:
   only for arguments up to 3π/4 in magnitude, where at most one multiple of π/2
   is removed and the sine is then at least sin(π/4); a larger argument leaves
   the stored sine null.
-- The precision control, as before. Each value is replayed at 24, 53 and 64
-  bits, and one that differs is given `by_precision`.
+- The precision control, as before. Each run is replayed at 24, 53 and 64
+  bits, each on the two values as the reader returns them at that precision,
+  and a value that differs is given `by_precision`.
 
 The loader's slot `EBP - 0x28` is written only by the handler (checked on the
 committed disassembly), so a `0x005142d0` that finds no element compares
@@ -2082,7 +2187,16 @@ they depend on the two files together:
   runs: `RANCH_1972` (1), `COBRA` (8), `RS200` (1 and 8), `ESCORT_RS` (8),
   `FORD_GT` (1 and 8), `GT70` (8), `GT90` (1), `INDIGO` (1), `MUSTANG_GTR` (8)
   and `TAURUS_STOCK_A` (1);
-- no compare whose result depends on the precision or is unknown.
+- no compare whose result depends on the precision or is unknown;
+- 40 of the 52 declarations established. In the other 12 the second value
+  reads as one float32 at 24 bits and another at 53 and 64: `-7.97` in
+  `RANCH_1972`, `LIGHTNING_SVT`, `LIGHTNING_SVT_2004`, `POWERSTROKE`,
+  `EXPLORER`, `F1_1948`, `F100_1956`, `F100_1965`, `F150`, `F150_2004` and
+  `F350`, and `-8.36` in `INDIGO`. Their read and store at `+0x5c` in
+  `handler_values` have `by_precision` (and the declaration
+  `established: false`), and so does `INDIGO`'s kind 8 `argument`; the other
+  `-7.97` arguments round to one float32 at every precision. No compare
+  changes.
 
 Synthetic tests cover a body with no `FRONT_SPOILER` or `REAR_SPOILER`
 element, a setup with no body, differences of exactly 1 and just above it, and

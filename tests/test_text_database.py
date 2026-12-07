@@ -5679,6 +5679,81 @@ class EffectiveSetupFieldsTests(unittest.TestCase):
             check_effective_setup_handlers(records, fields)
 
 
+class SetupFloatReaderTests(unittest.TestCase):
+    def test_the_reader_rounds_each_step_to_the_precision(self):
+        # 0.65 is 6/10 + 5/100, each quotient and each sum rounded to the precision. At 24 bits that gives 0x3f266667;
+        # at 53 and 64 bits the float32 nearest 0.65, 0x3f266666.
+        self.assertEqual(text_database.float32_nearest(Fraction("0.65")), 0x3f266666)
+        self.assertEqual(text_database.setup_float32_by_precision("0.65"),
+                         {24: 0x3f266667, 53: 0x3f266666, 64: 0x3f266666})
+        self.assertEqual(text_database.setup_float32_by_precision("-8.36"),
+                         {24: 0xc105c290, 53: 0xc105c28f, 64: 0xc105c28f})
+
+    def test_integers_and_signed_zeros(self):
+        for token, bits in (("3", 0x40400000), ("100", 0x42c80000), ("-7", 0xc0e00000), ("0", 0), ("-0", 0x80000000),
+                            ("-0.00", 0x80000000), ("5.", 0x40a00000), ("-.5", 0xbf000000)):
+            with self.subTest(token=token):
+                self.assertEqual(set(text_database.setup_float32_by_precision(token).values()), {bits})
+
+    def test_the_fraction_divisor_is_a_32_bit_signed_dword(self):
+        # ESI is multiplied by 10 with imul and loaded by fild as a signed dword: at the twelfth fraction digit it is
+        # 10**12 mod 2**32 = 3567587328, which fild reads as -727379968, so this digit subtracts.
+        self.assertEqual(set(text_database.setup_float32_by_precision("0.000000000001").values()), {0xb0bcf361})
+        self.assertEqual(text_database.float32_nearest(Fraction(-1, 727379968)), 0xb0bcf361)
+
+    def test_values_the_replay_does_not_model_are_refused(self):
+        for token, message in (("+1.5", "not a value the ASCII float reader replay starts at"),
+                               (".5", "not a value the ASCII float reader replay starts at"),
+                               ("0." + "0" * 31 + "1", "more than 31 fraction digits"),
+                               ("1" + "0" * 39, "beyond float32")):
+            with self.subTest(token=token), self.assertRaisesRegex(ValueError, message):
+                text_database.setup_float32(token, 64)
+
+    def test_committed_export_and_evidence_agree_with_the_steps(self):
+        self.assertEqual(text_database.setup_float32_problems(), [])
+        lines = text_database.load_setup_ascii_float_steps()
+        self.assertEqual(lines[0], (0x0042d430, "55", "push ebp"))
+        self.assertIn((0x0042d51e, "d9ee", "fldz"), lines)
+
+    def test_drifted_steps_constants_and_delimiters_are_reported(self):
+        lines = [(va, "dc0d6cb85400", "fmul qword ptr [0x54b86c]") if va == 0x0042d49c else (va, raw, text)
+                 for va, raw, text in text_database.load_setup_ascii_float_steps()]
+        self.assertEqual(text_database.setup_float32_problems(lines),
+                         ["ASCII float reader 0x0042d49c: the export has dc0d6cb85400 (fmul qword ptr [0x54b86c]), "
+                          "not dc0d64b85400 (fmul qword ptr [0x54b864])"])
+        evidence = [site for site in load_field_evidence() if site["va"] != 0x0054b864]
+        self.assertEqual(text_database.setup_float32_problems(evidence=evidence),
+                         ["ASCII float reader: no byte-checked data 0000000000002440 at 0x0054b864"])
+        constants = {**text_database.SETUP_ASCII_FLOAT_CONSTANTS, "0x0054b864": "0000000000002240"}
+        self.assertIn("ASCII float reader: its qwords are not 10.0 at 0x0054b864 and 9.0 at 0x0054b86c",
+                      text_database.setup_float32_problems(constants=constants))
+        delimiter = [(va, "cmp eax, 0x2f" if text == "cmp eax, 0x2e" else text)
+                     for va, text in text_database.load_selected_lines("is_ascii_delimiter.asm")]
+        self.assertEqual(text_database.setup_float32_problems(delimiter_lines=delimiter),
+                         ["ASCII float reader: the delimiter test rejects [46]"])
+
+    @unittest.skipIf(capstone is None, "needs capstone from scripts/requirements.txt")
+    def test_each_step_is_what_capstone_decodes_from_its_bytes(self):
+        decoder = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
+        for va, raw, text in text_database.SETUP_ASCII_FLOAT_STEPS:
+            with self.subTest(va=va):
+                decoded = list(decoder.disasm(bytes.fromhex(raw), int(va, 16)))
+                self.assertEqual(len(decoded), 1)
+                self.assertEqual(f"{decoded[0].mnemonic} {decoded[0].op_str}".strip(), text)
+        data = {va: raw for va, raw, _ in DATA_EVIDENCE}
+        self.assertEqual({f"0x{va:08x}": raw for va, raw in data.items() if 0x0054b864 <= va <= 0x0054b86c},
+                         text_database.SETUP_ASCII_FLOAT_CONSTANTS)
+
+    def test_setup_bits_keeps_one_value_only_when_every_precision_agrees(self):
+        self.assertEqual(text_database.setup_bits({24: 0x3f800000, 53: 0x3f800000, 64: 0x3f800000}),
+                         {"bits": "0x3f800000", "value": 1.0})
+        self.assertEqual(text_database.setup_bits({24: 0x3f800001, 53: 0x3f800000, 64: None}),
+                         {"bits": None, "value": None,
+                          "by_precision": {"24": {"bits": "0x3f800001", "value": 1.0000001192092896},
+                                           "53": {"bits": "0x3f800000", "value": 1.0},
+                                           "64": {"bits": None, "value": None}}})
+
+
 def gearing_field(count, indices, line=10):
     """A GEARING_ARRAY field as parse_setups() keeps it, with `count` and one row per index (number 1.5 + index)."""
     return {"line": line, "values": [count], "written": [str(count)],
@@ -5728,6 +5803,17 @@ class SetupGearingTests(unittest.TestCase):
     def test_rows_must_number_the_count(self):
         with self.assertRaisesRegex(ValueError, "has 1 rows, its count says 2"):
             setup_gearing_writes(gearing_field(2, [0]))
+
+    def test_a_row_read_differently_at_24_bits_is_not_established(self):
+        field = gearing_field(2, [0, 1])
+        field["rows"][0]["written"] = ["0,", "0.65"]
+        writes = setup_gearing_writes(field)
+        self.assertFalse(writes["established"])
+        self.assertEqual((writes["rows"][0]["bits"], writes["rows"][0]["value"]), (None, None))
+        self.assertEqual({precision: entry["bits"] for precision, entry in writes["rows"][0]["by_precision"].items()},
+                         {"24": "0x3f266667", "53": "0x3f266666", "64": "0x3f266666"})
+        self.assertEqual((writes["rows"][1]["bits"], "by_precision" in writes["rows"][1]), ("0x40200000", False))
+        self.assertTrue(setup_gearing_writes(gearing_field(2, [0, 1]))["established"])
 
     def test_slot_fields_are_named_for_their_row_index(self):
         self.assertEqual(SETUP_GEARING_SLOTS["fields"][:3], ["gearing_array_slot_index_m1", "gearing_array_slot_index_0",
@@ -5814,6 +5900,22 @@ class SetupSuspensionTests(unittest.TestCase):
         self.assertEqual(writes["by_precision"]["24"], {"0xa0": "0x00000000", "0xa4": "0x40000000", "0xac": None,
                                                         "0xb0": "0x3f000000"})
 
+    def test_a_value_read_differently_at_24_bits_makes_its_stores_precision_dependent(self):
+        # The float reader returns 0x3f266667 for 0.65 at 24 bits and 0x3f266666 at 53 and 64, so the replay runs on
+        # different inputs: + 0xa0 and its reciprocal + 0xac differ by precision, while + 0xa4 and + 0xb0 (from 3)
+        # are the same at all three.
+        writes = setup_suspension_writes(suspension_field("0.65", "3"))
+        self.assertFalse(writes["established"])
+        self.assertEqual(writes["raised"], [])
+        self.assertEqual((writes["reads"][0]["bits"], writes["reads"][0]["by_precision"]["24"]["bits"],
+                          writes["reads"][0]["by_precision"]["53"]["bits"]), (None, "0x3f266667", "0x3f266666"))
+        self.assertEqual([store["bits"] for store in writes["stores"]], [None, "0x40400000", None, "0x3eaaaaab"])
+        self.assertEqual({precision: (entry["bits"]) for precision, entry in writes["stores"][2]["by_precision"].items()},
+                         {"24": "0x3fc4ec4e", "53": "0x3fc4ec4f", "64": "0x3fc4ec4f"})
+        self.assertEqual(writes["by_precision"]["24"], {"0xa0": "0x3f266667", "0xa4": "0x40400000",
+                                                        "0xac": "0x3fc4ec4e", "0xb0": "0x3eaaaaab"})
+        self.assertNotIn("by_precision", writes["stores"][1])
+
 
 MASS = SETUP_MAPPED_HANDLERS["MASS"]
 
@@ -5897,6 +5999,20 @@ class SetupMassTests(unittest.TestCase):
                                           "entry_va": "0x00551a0c"})
         self.assertEqual([store["bits"] for store in writes["stores"]],
                          ["0x00000007", "0x80000000", "0x00000000", "0x40000000", "0x00000000", "0x3e99999a"])
+
+    def test_a_number_read_differently_at_24_bits_leaves_its_store_precision_dependent(self):
+        writes = setup_mass_writes(mass_field(["BALLAST", "0.45", "1", "2", "3"]))
+        self.assertFalse(writes["established"])
+        self.assertEqual([store["bits"] for store in writes["stores"]],
+                         ["0x00000001", "0x3f800000", "0x40000000", "0x40400000", "0x00000000", None])
+        self.assertEqual({precision: entry["bits"] for precision, entry in writes["stores"][5]["by_precision"].items()},
+                         {"24": "0x3ee66667", "53": "0x3ee66666", "64": "0x3ee66666"})
+        records = parse_setup_text(SETUP_VALID.replace(":MASS BALLAST, 100.00,", ":MASS BALLAST, 0.45,"))
+        child = {item["offset"]: item for item in effective_setup_fields(records)["CHILD"]["handler_fields"]["MASS"]}
+        self.assertEqual((child["0x128"]["status"], child["0x128"]["bits"], child["0x128"]["by_precision"]["24"]),
+                         ("inherited", None, {"bits": "0x3ee66667", "value": 0.45000001788139343}))
+        self.assertNotIn("by_precision", child["0x118"])
+        check_effective_setup_handlers(records, effective_setup_fields(records))
 
     def test_an_unlisted_word_is_left_unresolved_not_stored_as_the_entry_count(self):
         writes = setup_mass_writes(mass_field(["NOSE", "1", "2", "3", "4"]))
@@ -6058,6 +6174,23 @@ class SetupAerofoilTests(unittest.TestCase):
         # With no body the tail jumps to its no-body branch.
         angles = self.angles(":CAR_TYPE A\n:AEROFOIL_ANGLES 1, 2\n:CAR_TYPE X\n:INHERIT_TYPE A\n:END\n")
         self.assertEqual((angles["X"]["events"][0]["ends"], angles["X"]["events"][0]["kinds"]), ("no_body", []))
+
+    def test_a_value_read_differently_at_24_bits_is_replayed_per_precision(self):
+        # The float reader returns 0xc105c290 for -8.36 at 24 bits and 0xc105c28f at 53 and 64; each precision's
+        # replay stores its own read, the copy's tail takes it from the parent at that precision, and the argument
+        # 0x00514140 is handed differs too.
+        angles = self.angles(":CAR_TYPE B\n:AEROFOIL_ANGLES -1.0, -8.36\n:CAR_TYPE E\n:INHERIT_TYPE B\n:END\n")
+        declaration = angles["B"]["events"][0]
+        self.assertEqual([read["bits"] for read in declaration["reads"]], ["0xbf800000", None])
+        self.assertEqual({precision: entry["bits"] for precision, entry in declaration["stores"][1]["by_precision"].items()},
+                         {"24": "0xc105c290", "53": "0xc105c28f", "64": "0xc105c28f"})
+        record = angles["E"]["events"][0]["record"]
+        self.assertEqual((record["0x58"]["bits"], record["0x5c"]["by_precision"]["24"]["bits"],
+                          record["0x5c"]["by_precision"]["64"]["bits"]), ("0xbf800000", "0xc105c290", "0xc105c28f"))
+        argument = self.kinds(angles, "E")[8]["argument"]["by_precision"]
+        self.assertEqual({precision: entry["bits"] for precision, entry in argument.items()},
+                         {"24": "0xbe15694f", "53": "0xbe15694e", "64": "0xbe15694e"})
+        self.assertEqual(self.kinds(angles, "E")[1]["argument"]["bits"], "0xbc8efa35")
 
     def test_the_body_lookup_meets_the_bodies_in_reverse_file_order(self):
         # The body loader puts each record at the head of the list, so of two names that differ only in case the
@@ -6374,10 +6507,26 @@ class VerifySetupTests(unittest.TestCase):
         aerofoil = summary["setup_aerofoil_angles"]
         self.assertEqual((aerofoil["declarations"], aerofoil["copy_tails"], len(aerofoil["no_body"]),
                           aerofoil["over_one"]), (52, 3, 55, []))
+        # Every synthetic value reads as the same float32 at every precision; SETUP_DEMO_PRECISION, too, is required
+        # only for the demo's CARSETUP.DAT.
+        precision = summary["setup_precision"]
+        self.assertEqual(precision, {"GEARING_ARRAY": {"reads": (364, 0), "stores": (364, 0), "declarations": (52, 0),
+                                                       "splits": {}},
+                                     "SUSPENSION_NATURAL_LENGTH": {"reads": (104, 0), "stores": (208, 0),
+                                                                   "declarations": (52, 0), "splits": {}},
+                                     "MASS": {"reads": (216, 0), "stores": (324, 0), "declarations": (54, 0),
+                                              "splits": {}},
+                                     "AEROFOIL_ANGLES": {"reads": (104, 0), "stores": (104, 0),
+                                                         "declarations": (52, 0), "splits": {}}})
         with mock.patch.object(text_database, "demo_database", lambda database: True), \
+                self.assertRaisesRegex(ValueError, "Setup values read differently by x87 precision mismatch"):
+            self.verify()
+        with mock.patch.object(text_database, "demo_database", lambda database: True), \
+                mock.patch.object(text_database, "SETUP_DEMO_PRECISION", precision), \
                 self.assertRaisesRegex(ValueError, "Setup AEROFOIL_ANGLES replay mismatch"):
             self.verify()
         with mock.patch.object(text_database, "demo_database", lambda database: True), \
+                mock.patch.object(text_database, "SETUP_DEMO_PRECISION", precision), \
                 mock.patch.object(text_database, "SETUP_DEMO_AEROFOIL", aerofoil):
             self.verify()
         self.assertEqual((summary["setup_masses"], summary["setup_mass_word_indices"],
@@ -6406,13 +6555,23 @@ class VerifySetupTests(unittest.TestCase):
                   .replace("\r\n//\r\n", "\r\n", 1),
                   "Setup GEARING_ARRAY rows mismatch: counts {6: 4, 7: 43, 8: 5}"),
                  (setup_file().replace(":SUSPENSION_NATURAL_LENGTH 0.5, 0.5", ":SUSPENSION_NATURAL_LENGTH 0, 0.5", 1),
-                  "Setup SUSPENSION_NATURAL_LENGTH stores not established at every x87 precision: ['SETUP0']"),
+                  "Setup SUSPENSION_NATURAL_LENGTH replays that raise an x87 exception: ['SETUP0']"),
                  (setup_file().replace(":MASS BALLAST", ":MASS ballast", 1), "Setup MASS word counts mismatch")]
         for text, message in cases:
             with self.subTest(message=message):
                 self.write("setups", text)
                 with self.assertRaisesRegex(ValueError, re.escape(message)):
                     self.verify()
+
+    def test_values_read_differently_at_24_bits_are_counted_not_refused(self):
+        text = setup_file().replace(":SUSPENSION_NATURAL_LENGTH 0.5, 0.5", ":SUSPENSION_NATURAL_LENGTH 0.65, 0.5", 1)
+        self.write("setups", text)
+        precision = self.verify()["setup_precision"]["SUSPENSION_NATURAL_LENGTH"]
+        self.assertEqual(precision, {"reads": (103, 1), "stores": (206, 2), "declarations": (51, 1),
+                                     "splits": {"24 / 53, 64": 1}})
+        with mock.patch.object(text_database, "demo_database", lambda database: True), \
+                self.assertRaisesRegex(ValueError, re.escape("'SUSPENSION_NATURAL_LENGTH': {'reads': (103, 1)")):
+            self.verify()
 
     def test_an_unlisted_mass_word_is_reported_and_leaves_its_setup_unresolved(self):
         # The word counts are patched to match, so the MASS check itself must refuse the word.

@@ -13067,6 +13067,18 @@
     "kind": "data"
   },
   {
+    "va": 5552228,
+    "bytes": "0000000000002440",
+    "claim": "Data: the qword the ASCII float reader multiplies its value by for each digit (fmul at 0x0042d49c) is 10.0 (0x4024000000000000)",
+    "kind": "data"
+  },
+  {
+    "va": 5552236,
+    "bytes": "0000000000002240",
+    "claim": "Data: the qword the ASCII float reader compares each fraction digit with (fcomp at 0x0042d531) is 9.0 (0x4022000000000000)",
+    "kind": "data"
+  },
+  {
     "va": 5552416,
     "bytes": "46494c455f4153433a20556e7265636f676e697365642054616720257300",
     "claim": "Data: the ASCII enum reader's message for a word no table entry matches is \"FILE_ASC: Unrecognised Tag %s\"",

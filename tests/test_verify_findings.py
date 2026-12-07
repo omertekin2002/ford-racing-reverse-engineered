@@ -177,6 +177,7 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(exports["aerofoil"]["next-tag dispatcher"], [(0x0042e530, "nop")])
         self.assertEqual(verify_mock.call_args.args[9:11], ([(0x00524130, "nop")], [(0x00524700, "nop")]))
         self.assertEqual(verify_mock.call_args.args[11], {"get": [(0x005142d0, "nop")], "set": [(0x00514140, "nop")]})
+        self.assertEqual(verify_mock.call_args.args[12], [(0x0042d430, "90", "nop")])
 
 
 class UnavailableLevelTests(unittest.TestCase):

@@ -2531,6 +2531,8 @@ EVIDENCE = [
 DATA_EVIDENCE = [
     (0x0042e910, "72e94200cfe94200b5e94200e9e94200", "Data: the reader-opening jump table holds 0x0042e972, 0x0042e9cf, 0x0042e9b5 and 0x0042e9e9 for reader types 0 to 3"),
     (0x0054b714, "000000000000f0bf", "Data: the qword 0x0042af70 compares its input with is -1.0 (0xbff0000000000000)"),
+    (0x0054b864, "0000000000002440", "Data: the qword the ASCII float reader multiplies its value by for each digit (fmul at 0x0042d49c) is 10.0 (0x4024000000000000)"),
+    (0x0054b86c, "0000000000002240", "Data: the qword the ASCII float reader compares each fraction digit with (fcomp at 0x0042d531) is 9.0 (0x4022000000000000)"),
     (0x0054b920, "46494c455f4153433a20556e7265636f676e697365642054616720257300",
      'Data: the ASCII enum reader\'s message for a word no table entry matches is "FILE_ASC: Unrecognised Tag %s"'),
     (0x0054bb30, "646174615c61736369695c25732e64617400", 'Data: the reader type 0 format string is "data\\ascii\\%s.dat"'),

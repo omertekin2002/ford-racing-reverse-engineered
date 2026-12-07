@@ -330,7 +330,7 @@ class CommittedFilesTests(unittest.TestCase):
     def test_builds_from_the_committed_analysis_files(self):
         result = self.run_script("--output", str(self.output))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Wrote 25 routines, 64 disassembly files and 2669 byte-checked sites", result.stdout)
+        self.assertIn("Wrote 25 routines, 64 disassembly files and 2671 byte-checked sites", result.stdout)
         page = self.output.read_text(encoding="utf-8")
         committed = json.loads(routine_index.STATUS.read_text(encoding="utf-8"))
         self.assertEqual(page.count('<section class="routine"'), 25)
@@ -409,8 +409,8 @@ class CommittedFilesTests(unittest.TestCase):
         # 26, plus AEROFOIL's word table, its 13 strings past INVALID, the float constant 0.5 and CAR_BODY_TYPE's
         # "Can't find %s body data", CAR_SETUP_TYPE's "Can't find %s car_setup data", the setup loader's file name and
         # default-branch message, and AEROFOIL_ANGLES's six float32 constants, the clamp qword, the byte 0x00535fb3
-        # tests and its five messages.
-        self.assertEqual(len(data), 58)
+        # tests and its five messages, and the ASCII float reader's two qwords, 10.0 and 9.0.
+        self.assertEqual(len(data), 60)
 
     def test_asm_files_names_exactly_the_committed_disassembly(self):
         committed = sorted(path.name for path in routine_index.SELECTED.glob("*.asm"))

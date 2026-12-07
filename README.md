@@ -334,7 +334,13 @@ float32 of 1 / each, from an x87 replay decoded from the instruction bytes)
 and the six `MASS` dwords (the word's table index at `+0x114`, the first number
 at `+0x128`, the second to fourth at `+0x118`..`+0x120` and 0 at `+0x124`; all
 54 demo words are `BALLAST`, index 1) and the two `AEROFOIL_ANGLES` values at
-`+0x58` and `+0x5c`, each as float32 or integer bits. `aerofoil_angles` gives,
+`+0x58` and `+0x5c`, each as float32 or integer bits. Each number is the
+float32 the ASCII float reader (`0x0042d430`) builds digit by digit, replayed
+at each x87 precision control: 121 of the demo's 788 handler numbers read as
+one float32 at 24 bits and another at 53 and 64, so they and what is computed
+from them carry `by_precision` instead of one value
+([details](docs/analysis.md#the-ascii-float-reader-at-each-precision-control)).
+`aerofoil_angles` gives,
 per setup, the body its name matches and what the handler and the
 `INHERIT_TYPE` copy do with it: for its `FRONT_SPOILER` and `REAR_SPOILER`
 elements, the value `get_body_aerofoil_value` (`0x005142d0`) reads, whether
@@ -570,7 +576,7 @@ python3 scripts/verify_findings.py . --level instructions
 | Level | Needs | Proves |
 | --- | --- | --- |
 | `data` | `inputs/` from `acquire_demo.py` | The archive's SHA-256 and the mirror's MD5, the `fr3.exe` identity, every file in `analysis/demo-file-manifest.json`, the tag registry in `analysis/tags.json`, every compressed resource in `analysis/unpacked-manifest.json`, every PCG index and its two trailing-byte exceptions, the engine, gearbox, tyre, car, brake and body text-database checks and the tyre table dimensions |
-| `instructions` | `inputs/fr3.exe` | The PE build metadata and import counts, all 2,669 `field-evidence.json` sites (2,611 instructions, 58 data) byte-checked against `fr3.exe`, and `analysis/selected/` matching, byte for byte, a fresh `extract_selected.py` export written to a temporary directory |
+| `instructions` | `inputs/fr3.exe` | The PE build metadata and import counts, all 2,671 `field-evidence.json` sites (2,611 instructions, 60 data) byte-checked against `fr3.exe`, and `analysis/selected/` matching, byte for byte, a fresh `extract_selected.py` export written to a temporary directory |
 | `full` (default) | both of the above, plus the Ghidra outputs from `scripts/run_analysis.py` and `gcc` | Everything above, plus the Ghidra baseline and C export counts, the 25 annotated exports, the fresh snapshot import and the C layout assertions; only this level rewrites `analysis/verification.json` |
 
 `data` and `instructions` never write to the checkout. A level whose inputs are
