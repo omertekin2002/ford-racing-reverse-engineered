@@ -42,6 +42,8 @@ const MAX_STEPS_PER_FRAME: u32 = 6;
 pub struct RaceSetup {
     pub track: String,
     pub car: String,
+    /// The player's livery; `None`, or one the car does not have, races its first.
+    pub livery: Option<String>,
     /// The AI cars; empty picks the race sweep's lineup without the player's car.
     pub opponents: Vec<String>,
     pub laps: f64,
@@ -63,6 +65,7 @@ impl Default for RaceSetup {
         RaceSetup {
             track: "ENGAF".to_owned(),
             car: "FORD_GT".to_owned(),
+            livery: None,
             opponents: Vec::new(),
             laps: 3.0,
             mode: RaceMode::Racing,
@@ -468,7 +471,9 @@ impl RaceSession {
             .map_err(|e| e.to_string())?;
             let liveries = &config.car.liveries;
             let livery = if is_player {
-                liveries.first()
+                (setup.livery.as_ref())
+                    .and_then(|picked| liveries.iter().find(|l| &l.livery_type == picked))
+                    .or(liveries.first())
             } else {
                 liveries.get(index % liveries.len().max(1))
             };

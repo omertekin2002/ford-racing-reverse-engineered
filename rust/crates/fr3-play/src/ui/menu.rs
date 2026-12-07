@@ -321,6 +321,8 @@ pub struct Input {
     pub any_key: bool,
     /// P or Escape during the race.
     pub pause: bool,
+    /// C or L on the car page: the car's next livery (CAR.UI's COLOUR_ICON).
+    pub livery: bool,
     /// A click at a point in normalized screen space.
     pub click: Option<(f64, f64)>,
     /// The pointer moved to a point in normalized screen space.
@@ -693,6 +695,11 @@ impl MenuController {
         if self.state == State::Pause && input.pause {
             self.activate(assets, Act::Resume);
             return;
+        }
+        let liveries = self.turntable_car().map_or(0, |(car, _)| car.liveries.len());
+        if input.livery && liveries > 1 {
+            self.livery_index = (self.livery_index + 1) % liveries;
+            self.sound(MenuSound::Navigate);
         }
         let Some(scene) = &self.scene else { return };
         let focused = scene.screen.focused_id().map(str::to_owned);

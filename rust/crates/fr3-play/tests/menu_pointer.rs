@@ -1,12 +1,13 @@
 //! The front end driven by a pointer, as the window hands it clicks: the car page's turntable steps the car back and
-//! on with a click on its left or right half. Skipped without `game/`, except under CI.
+//! on with a click on its left or right half, and C picks the livery the race then uses. Skipped without `game/`,
+//! except under CI.
 
 use std::path::Path;
 
 use fr3_play::menu::{available_cars, available_tracks};
-use fr3_play::session::Tables;
-use fr3_play::ui::FrontEnd;
-use fr3_play::ui::menu::State;
+use fr3_play::session::{RaceSession, Tables, TrackData};
+use fr3_play::ui::menu::{Command, State};
+use fr3_play::ui::{FrontEnd, race_setup};
 use fr3_vfs::DirVfs;
 use winit::keyboard::KeyCode;
 
@@ -55,4 +56,42 @@ fn clicks_on_the_turntable_step_the_car() {
     ui.click(0.9, 0.9);
     frames(&mut ui, 5);
     assert_eq!(car(&ui).unwrap(), first);
+
+    // C picks the car's next livery (CAR.UI's COLOUR_ICON), and the race puts the player's car in it.
+    for _ in 0..cars.len() {
+        if ui.menu.turntable_car().is_some_and(|(car, _)| car.liveries.len() > 1) {
+            break;
+        }
+        ui.click(0.9, 0.4);
+        frames(&mut ui, 5);
+    }
+    let livery = |ui: &FrontEnd| ui.menu.turntable_car().and_then(|(_, livery)| livery.cloned());
+    let shown = livery(&ui);
+    ui.key(KeyCode::KeyC);
+    frames(&mut ui, 5);
+    let picked = livery(&ui);
+    assert!(picked.is_some() && picked != shown, "C steps the livery");
+    // Enter through the track page to RACE OPTIONS, then down its rows to RACE.
+    let mut launch = None;
+    for _ in 0..20 {
+        if ui.state() == State::RaceOptions {
+            ui.key(KeyCode::ArrowDown);
+            frames(&mut ui, 5);
+        }
+        ui.key(KeyCode::Enter);
+        for _ in 0..30 {
+            for command in ui.update(1.0 / 60.0) {
+                if let Command::Launch(l) = command {
+                    launch = Some(l);
+                }
+            }
+        }
+        if launch.is_some() {
+            break;
+        }
+    }
+    let setup = race_setup(&launch.expect("RACE launches the race"), false);
+    let track = TrackData::load(&vfs, &tables, &setup.track).unwrap();
+    let race = RaceSession::new(&tables, track, setup).unwrap();
+    assert_eq!(race.racers[0].livery, picked);
 }

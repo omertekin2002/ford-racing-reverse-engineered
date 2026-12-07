@@ -196,7 +196,12 @@ impl App {
             }
             Request::Fetch(names) => self.fetch(names, UserEvent::Packs),
             Request::FetchLate(names) => self.fetch(names, UserEvent::LatePacks),
-            Request::FetchMenu(names) => self.fetch(names, UserEvent::MenuPacks),
+            // One fetch per pack, so a pack that fails does not take the others asked for with it down too.
+            Request::FetchMenu(names) => {
+                for name in names {
+                    self.fetch(vec![name], UserEvent::MenuPacks);
+                }
+            }
         }
         let _ = event_loop;
     }

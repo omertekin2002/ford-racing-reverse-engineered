@@ -139,12 +139,13 @@ pub fn quick_races(vfs: &dyn Vfs, cars: &[MenuCar], tracks: &[MenuTrack], defaul
     out
 }
 
-/// The race a menu launch loads. The AI field is the usual lineup (cut to the OPPONENTS count), with catch-up as
-/// ROPT.UI sets it.
+/// The race a menu launch loads: the player's car in the livery picked on the car page. The AI field is the usual
+/// lineup (cut to the OPPONENTS count), with catch-up as ROPT.UI sets it.
 pub fn race_setup(launch: &Launch, autopilot: bool) -> RaceSetup {
     RaceSetup {
         track: launch.track.clone(),
         car: launch.car.clone(),
+        livery: launch.livery.clone(),
         laps: f64::from(launch.options.laps),
         mode: launch.options.mode,
         difficulty: launch.options.difficulty,
@@ -274,6 +275,7 @@ impl FrontEnd {
             ArrowRight => i.right = true,
             Enter | NumpadEnter | Space => i.confirm = true,
             Escape | Backspace => i.back = true,
+            KeyC | KeyL => i.livery = true,
             _ => {}
         }
         if matches!(key, KeyCode::KeyP | KeyCode::Escape) {
