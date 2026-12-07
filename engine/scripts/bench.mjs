@@ -2,10 +2,10 @@
 // Headless frame-stats benchmark for the native WebGL2 build.
 //
 // Serves a built site (scripts/build_web.py output) from 127.0.0.1, opens native.html in headless Chromium through
-// Playwright, and for each track launches a Quick Race, lets it run past the start, resets the engine's frame stats,
-// samples a fixed window of frames and records `window.__fr3.getFrameStats()`. Over the same window it records, through
-// the Chrome DevTools Protocol, the JavaScript heap bytes allocated (including objects already collected), the
-// garbage-collection pauses and the top allocation sites. Writes one JSON report.
+// Playwright, and for each track launches a Quick Race, lets it run past the start for a fixed amount of race time,
+// resets the engine's frame stats, samples a fixed window of frames and records `window.__fr3.getFrameStats()`. Over
+// the same window it records, through the Chrome DevTools Protocol, the JavaScript heap bytes allocated (including
+// objects already collected), the garbage-collection pauses and the top allocation sites. Writes one JSON report.
 //
 //   npm --prefix engine run bench                         # default track set
 //   npm --prefix engine run bench -- --tracks ENGAF,TMONZA
@@ -24,6 +24,14 @@ import { parseArgs } from "node:util";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 export const DEFAULT_TRACKS = ["ENGAF", "DTOWN1F", "TMONZA", "ICEAF"];
+/**
+ * Race time run before sampling. V8 optimizes the race code as it runs, and the car physics first runs in the race
+ * itself (its AI limits are precomputed), so a shorter warm-up samples code that still allocates. See
+ * docs/performance.md, "The bench's warm-up".
+ */
+export const DEFAULT_WARMUP_SECONDS = 60;
+/** The most race time the engine advances per frame (`dt` in `App.tick`, engine/src/app.ts). */
+export const MAX_FRAME_SECONDS = 0.05;
 /** Mean bytes between heap samples. Each sample is scaled to an unbiased estimate of the bytes allocated. */
 export const ALLOCATION_SAMPLING_INTERVAL = 8192;
 /** Allocation sites listed per track. */
@@ -38,11 +46,13 @@ const USAGE = `Usage: npm --prefix engine run bench -- [options]
                         resolved from the directory npm was run in
   --tracks <A,B,...>    Track ids to measure (default: ${DEFAULT_TRACKS.join(",")})
   --all                 Measure every installed track in the site's game manifest
-  --warmup-frames <n>   Frames to run after the race starts before sampling (default: 120)
+  --warmup-seconds <s>  Race time to run after the race starts before sampling (default: ${DEFAULT_WARMUP_SECONDS})
+  --warmup-frames <n>   Run this many frames instead, whatever race time they cover (before
+                        2026-12-07 the bench ran 120)
   --sample-frames <n>   Frames to sample per track, at most 600 (default: 300)
   --width <px>          Browser viewport width (default: 1280)
   --height <px>         Browser viewport height (default: 720)
-  --timeout <s>         Per-track time limit in seconds (default: 300)
+  --timeout <s>         Per-track time limit in seconds (default: 600)
   -h, --help            Show this help
 `;
 
@@ -51,6 +61,12 @@ const CONTENT_TYPES = {
   ".css": "text/css; charset=utf-8", ".json": "application/json", ".map": "application/json", ".svg": "image/svg+xml",
   ".png": "image/png", ".ico": "image/x-icon", ".txt": "text/plain; charset=utf-8", ".zip": "application/zip",
 };
+
+function positiveNumber(value, name) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number <= 0) throw new Error(`${name} must be a positive number, got ${value}`);
+  return number;
+}
 
 function positiveInt(value, name) {
   const number = Number(value);
@@ -63,12 +79,16 @@ export function parseOptions(argv) {
     args: argv,
     options: {
       site: { type: "string" }, out: { type: "string" }, tracks: { type: "string" }, all: { type: "boolean" },
-      "warmup-frames": { type: "string" }, "sample-frames": { type: "string" }, width: { type: "string" },
-      height: { type: "string" }, timeout: { type: "string" }, help: { type: "boolean", short: "h" },
+      "warmup-seconds": { type: "string" }, "warmup-frames": { type: "string" }, "sample-frames": { type: "string" },
+      width: { type: "string" }, height: { type: "string" }, timeout: { type: "string" },
+      help: { type: "boolean", short: "h" },
     },
     strict: true,
   });
   if (values.all && values.tracks) throw new Error("Pass either --tracks or --all, not both");
+  if (values["warmup-seconds"] !== undefined && values["warmup-frames"] !== undefined) {
+    throw new Error("Pass either --warmup-seconds or --warmup-frames, not both");
+  }
   const sampleFrames = positiveInt(values["sample-frames"] ?? 300, "--sample-frames");
   // The engine keeps the most recent 600 frames; a longer window would silently drop the oldest.
   if (sampleFrames > 600) throw new Error("--sample-frames must be at most 600 (the engine's frame window)");
@@ -79,11 +99,15 @@ export function parseOptions(argv) {
     site: path.resolve(cwd, values.site ?? path.join(ROOT, "artifacts/web")),
     out: path.resolve(cwd, values.out ?? path.join(ROOT, "artifacts/bench/frame-stats.json")),
     tracks: values.all ? "all" : (values.tracks ?? DEFAULT_TRACKS.join(",")).split(",").map(t => t.trim()).filter(Boolean),
-    warmupFrames: positiveInt(values["warmup-frames"] ?? 120, "--warmup-frames"),
+    // Exactly one of the two is set: race seconds by default, frames when --warmup-frames is given.
+    warmupSeconds: values["warmup-frames"] === undefined
+      ? positiveNumber(values["warmup-seconds"] ?? DEFAULT_WARMUP_SECONDS, "--warmup-seconds") : null,
+    warmupFrames: values["warmup-frames"] === undefined
+      ? null : positiveInt(values["warmup-frames"], "--warmup-frames"),
     sampleFrames,
     width: positiveInt(values.width ?? 1280, "--width"),
     height: positiveInt(values.height ?? 720, "--height"),
-    timeoutMs: positiveInt(values.timeout ?? 300, "--timeout") * 1000,
+    timeoutMs: positiveInt(values.timeout ?? 600, "--timeout") * 1000,
   };
 }
 
@@ -445,10 +469,23 @@ export function installFrameGate(target) {
   return gate;
 }
 
-/** Resolve after `frames` animation frames in the page. */
-const FRAMES = frames => new Promise(resolve => {
-  let seen = 0;
-  const step = () => { if (++seen >= frames) resolve(); else requestAnimationFrame(step); };
+/**
+ * Run animation frames in the page until `frames` have run or, with `seconds`, until the race has advanced that much
+ * race time, counted as the engine counts it: each frame's wall time, at most `maxFrameSeconds`. A SwiftShader frame
+ * advances the race 50 ms and a 60 fps GPU frame about 17 ms, so a fixed frame count warms the race code up less on
+ * the faster renderer. Resolves with the frames run and the race time they covered.
+ */
+export const RUN_FRAMES = ({ frames, seconds, maxFrameSeconds }) => new Promise(resolve => {
+  let ran = 0;
+  let raced = 0;
+  let last = null;
+  const step = timestamp => {
+    if (last !== null) raced += Math.min((timestamp - last) / 1000, maxFrameSeconds);
+    last = timestamp;
+    ran++;
+    if (seconds == null ? ran >= frames : raced >= seconds) resolve({ frames: ran, raceSeconds: raced });
+    else requestAnimationFrame(step);
+  };
   requestAnimationFrame(step);
 });
 
@@ -469,6 +506,18 @@ async function measureTrack(browser, base, trackId, options, sourceMap) {
   });
   const deadline = Date.now() + options.timeoutMs;
   const remaining = () => Math.max(1, deadline - Date.now());
+  /** `promise`, or an error naming `what` once the track's deadline passes. */
+  const beforeDeadline = async (promise, what) => {
+    let timer;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${what} timed out`)), remaining()); }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   const started = Date.now();
   try {
     await page.goto(`${base}/native.html?sound=false`, { timeout: remaining() });
@@ -482,7 +531,9 @@ async function measureTrack(browser, base, trackId, options, sourceMap) {
         && snapshot.trackId?.toLowerCase() === id.toLowerCase();
     }, trackId, { timeout: remaining(), polling: 100 });
     const loadMs = Date.now() - started;
-    await page.evaluate(FRAMES, options.warmupFrames);
+    const warmup = await beforeDeadline(page.evaluate(RUN_FRAMES, {
+      frames: options.warmupFrames, seconds: options.warmupSeconds, maxFrameSeconds: MAX_FRAME_SECONDS,
+    }), "warm-up");
     // Hold the animation loop at both boundaries so frame stats, heap sampling and the GC trace cover the exact same
     // frames even while CDP starts and flushes.
     await page.evaluate(() => window.__fr3BenchGate.hold());
@@ -490,15 +541,8 @@ async function measureTrack(browser, base, trackId, options, sourceMap) {
     await page.evaluate(() => window.__fr3.resetFrameStats());
     const memory = await startMemoryProfile(page, sourceMap);
     const sampleStart = Date.now();
-    let timer;
-    try {
-      await Promise.race([
-        page.evaluate(frames => window.__fr3BenchGate.runFrames(frames), options.sampleFrames),
-        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("sampling timed out")), remaining()); }),
-      ]);
-    } finally {
-      clearTimeout(timer);
-    }
+    await beforeDeadline(
+      page.evaluate(frames => window.__fr3BenchGate.runFrames(frames), options.sampleFrames), "sampling");
     const wallMs = Date.now() - sampleStart;
     const profile = await memory.stop();
     const stats = await page.evaluate(() => window.__fr3.getFrameStats());
@@ -516,6 +560,7 @@ async function measureTrack(browser, base, trackId, options, sourceMap) {
     }
     return {
       trackId: after.trackId, carId: after.carId, participants: after.participants, canvas, loadMs, wallMs,
+      warmup: { frames: warmup.frames, raceSeconds: Math.round(warmup.raceSeconds * 10) / 10 },
       phase: { atSampleStart: before.phase, atSampleEnd: after.phase }, frameStats: stats, allocation, gc, errors,
     };
   } catch (error) {
@@ -594,7 +639,9 @@ async function main() {
       const allocated = result.allocation?.allocatedBytesPerFrame;
       process.stderr.write(result.errors.length ? `FAILED\n  ${result.errors.join("\n  ")}\n`
         : `${draws} draws, ${tris} triangles, ${frame?.toFixed(1)} ms/frame (p50), `
-          + `${(allocated / 1024).toFixed(0)} KiB allocated/frame, ${result.gc.count} GCs (${result.gc.totalMs.toFixed(1)} ms)\n`);
+          + `${(allocated / 1024).toFixed(0)} KiB allocated/frame, `
+          + `${result.gc.count} GCs (${result.gc.totalMs.toFixed(1)} ms), `
+          + `after ${result.warmup.frames} warm-up frames (${result.warmup.raceSeconds} s of race)\n`);
     }
     const report = {
       generatedUtc: new Date().toISOString(),
@@ -603,6 +650,7 @@ async function main() {
       gl,
       softwareGl: /swiftshader|llvmpipe|software|softpipe/i.test(gl.renderer ?? ""),
       viewport: { width: options.width, height: options.height },
+      warmupSeconds: options.warmupSeconds,
       warmupFrames: options.warmupFrames,
       sampleFrames: options.sampleFrames,
       tracks: results,
