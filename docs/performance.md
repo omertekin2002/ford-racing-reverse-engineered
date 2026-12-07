@@ -49,19 +49,23 @@ npm --prefix engine run bench -- --all               # all 125 installed tracks
 For each track the benchmark serves the site from `127.0.0.1` and opens
 `native.html` in a fresh headless Chromium context. It launches a Quick Race on
 that track and waits until the race on it has passed the intro and countdown
-and reached the `RACING` phase. It then runs 120 more frames
-(`--warmup-frames`), resets the stats and samples 300 frames
-(`--sample-frames`, at most 600). The player's car is not driven, and the AI
-cars race. `--width` and `--height` set the browser viewport (default
-1280×720). Run `npm --prefix engine run bench -- --help` for every option.
+and reached the `RACING` phase. It then runs 60 more seconds of race time
+(`--warmup-seconds`; see [The bench's warm-up](#the-benchs-warm-up)), resets
+the stats and samples 300 frames (`--sample-frames`, at most 600). The player's
+car is not driven, and the AI cars race. `--warmup-frames` runs a fixed number
+of frames instead, as the bench did before 2026-12-07 (120). `--width` and
+`--height` set the browser viewport (default 1280×720). Each track has 600 s
+(`--timeout`); under SwiftShader one takes 2 to 3.5 minutes. Run
+`npm --prefix engine run bench -- --help` for every option.
 
 It writes `artifacts/bench/frame-stats.json` (git-ignored, `--out` to change;
 a relative `--out` or `--site` is resolved from the directory npm was run in).
 The file holds the browser version, the WebGL renderer string, whether that
 renderer is software GL (`softwareGl`), the engine revision (`-dirty` when
 `engine/src` has uncommitted changes) and, for each track, the canvas size, the
-car, the race phase at the start and end of sampling, load and sampling wall
-times, the frame-stats summary, the JavaScript allocation and GC summary of the
+car, the frames and race time the warm-up ran (`warmup`), the race phase and
+the number of cars still racing at the start and end of sampling (`phase`,
+`stillRacing`), load and sampling wall times, the frame-stats summary, the JavaScript allocation and GC summary of the
 sampled window (`allocation`, `gc`, see below) and any errors. The benchmark
 exits non-zero if WebGL2 is unavailable, if any console error, WebGL warning,
 failed request or HTTP error occurs, if a track never reaches the race, or if a
@@ -140,6 +144,11 @@ ANGLE's Vulkan backend, composited on the GPU). Reports from before
 2026-12-06 used `--use-angle=swiftshader`, which composites in software and
 failed the first track with `ReadPixels` warnings; see
 [The bench's `ReadPixels` failure](#the-benchs-readpixels-failure).
+
+Reports from before 2026-12-07 warmed up for 120 frames, not 60 s of race
+time. Their allocation and GC figures include code V8 had not optimized yet.
+Compare them only with runs made with `--warmup-frames 120`; see
+[The bench's warm-up](#the-benchs-warm-up).
 
 ## How the scene renderer batches the track
 
@@ -1124,3 +1133,58 @@ calls and triangles are the same in every run):
 flag are within the run-to-run noise of the old one (both are SwiftShader
 rasterisation); compare timings only between runs made with the same flag.
 
+
+## The bench's warm-up
+
+The bench used to sample after 120 frames. Since the AI limits are
+precomputed ([Precomputing the AI limits](#precomputing-the-ai-limits)), a race
+load no longer drives the car physics, so the physics first run in the race
+itself. Until V8 has optimized them, the number arguments and results of
+functions such as `tyreForce`, `updateWheels` and `resolveTrackContacts` are
+allocated on the heap, and 120 frames sampled that. On ENGAF after 120
+frames, PR 222's head (the last change before the table) allocated 91 KiB a
+frame and PR 223's head 159 KiB. After 1,800 frames, PR 222's head allocated
+51 KiB and main, which includes PR 223, 57 KiB.
+
+How much race 120 frames cover also depends on the renderer. The engine
+advances the race by each frame's wall time, at most 50 ms (`App.tick`), so
+SwiftShader, at 65–130 ms a frame, runs 50 ms of race a frame, and a GPU at
+60 fps runs 17 ms. The bench now warms up for race time counted the same way
+(`--warmup-seconds`, default 60). That is about 1,230 frames under
+SwiftShader and 3,600 on a GPU. The report records each track's `warmup`
+(frames and race seconds) and how many cars were still racing (`stillRacing`).
+Six were, at both ends of every run below.
+
+ENGAF under SwiftShader, one run per warm-up, 2026-12-07. "Physics" is the
+part of the 10 largest allocation sites that is in the car physics
+(`tyreForce`, `updateWheels`, `resolveTrackContacts`, `updatePowertrain`,
+`updateControls`, `hypot2`):
+
+| Warm-up | KiB/frame | Physics in the top sites (KiB/frame) | GCs |
+|---|---|---|---|
+| 120 frames (5.9 s of race) | 151 | 40 | 13 |
+| 30 s of race | 74 | 8 | 17 |
+| 60 s | 58, 61 | 2.5, 5 | 23, 24 |
+| 90 s | 57 | 2 | 22 |
+| 180 s | 51 | 2 | 20 |
+
+The default tracks, 120 frames → 60 s of race:
+
+| Track | SwiftShader KiB/frame | GPU KiB/frame (AMD Radeon, RADV) |
+|---|---|---|
+| ENGAF | 151 → 61 | 146 → 48 |
+| DTOWN1F | 141 → 58 | |
+| TMONZA | 82 → 56 | 137 → 45 |
+| ICEAF | 127 → 59 | |
+
+Past 60 s the allocation still falls a little. What remains is the HUD's
+draw list and text, the scene renderer's `collect` and the AI, as in
+[Taking the race loop to under 100 KiB a frame](#taking-the-race-loop-to-under-100-kib-a-frame).
+The GC count goes up while allocation goes down, as described in
+[Why the GC count went up](#why-the-gc-count-went-up). `updateMs` p50 is
+1.6–1.7 ms after 60 s and 1.7–2.1 ms after 120 frames.
+
+A track now takes 2 to 3.5 minutes under SwiftShader (TMONZA is the slowest),
+so the four default tracks take about 10 minutes and `--all` roughly 5 hours.
+`--warmup-seconds 6` warms up about as long as the old 120 frames did under
+SwiftShader.
