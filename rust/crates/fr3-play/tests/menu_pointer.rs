@@ -1,15 +1,27 @@
 //! The front end driven by a pointer, as the window hands it clicks: the car page's turntable steps the car back and
-//! on with a click on its left or right half, and C picks the livery the race then uses. Skipped without `game/`,
-//! except under CI.
+//! on with a click on its left or right half, and C picks the livery the race then uses (on cars whose liveries
+//! differ). Skipped without `game/`, except under CI.
 
 use std::path::Path;
 
+use fr3_formats::databases::resolve_car_config;
+use fr3_play::game::has_livery_variants;
 use fr3_play::menu::{available_cars, available_tracks};
 use fr3_play::session::{RaceSession, Tables, TrackData};
 use fr3_play::ui::menu::{Command, State};
 use fr3_play::ui::{FrontEnd, race_setup};
 use fr3_vfs::DirVfs;
 use winit::keyboard::KeyCode;
+
+fn game() -> Option<DirVfs> {
+    let game = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../game");
+    if !game.is_dir() {
+        assert!(std::env::var_os("CI").is_none(), "the menu test needs game/ in CI");
+        eprintln!("skipping: no game/");
+        return None;
+    }
+    Some(DirVfs::open(game).unwrap())
+}
 
 fn car(ui: &FrontEnd) -> Option<String> {
     ui.menu.turntable_car().map(|(car, _)| car.id.clone())
@@ -23,13 +35,7 @@ fn frames(ui: &mut FrontEnd, n: usize) {
 
 #[test]
 fn clicks_on_the_turntable_step_the_car() {
-    let game = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../game");
-    if !game.is_dir() {
-        assert!(std::env::var_os("CI").is_none(), "the menu test needs game/ in CI");
-        eprintln!("skipping: no game/");
-        return;
-    }
-    let vfs = DirVfs::open(game).unwrap();
+    let Some(vfs) = game() else { return };
     let tables = Tables::load(&vfs).unwrap();
     let cars = available_cars(&vfs, &tables);
     let tracks = available_tracks(&vfs, &tables);
@@ -58,8 +64,9 @@ fn clicks_on_the_turntable_step_the_car() {
     assert_eq!(car(&ui).unwrap(), first);
 
     // C picks the car's next livery (CAR.UI's COLOUR_ICON), and the race puts the player's car in it.
+    let varies = |id: &str| has_livery_variants(&vfs, &resolve_car_config(&tables.vehicles, id).unwrap().shape_folder);
     for _ in 0..cars.len() {
-        if ui.menu.turntable_car().is_some_and(|(car, _)| car.liveries.len() > 1) {
+        if (ui.menu.turntable_car()).is_some_and(|(car, _)| car.liveries.len() > 1 && varies(&car.id)) {
             break;
         }
         ui.click(0.9, 0.4);
@@ -94,4 +101,32 @@ fn clicks_on_the_turntable_step_the_car() {
     let track = TrackData::load(&vfs, &tables, &setup.track).unwrap();
     let race = RaceSession::new(&tables, track, setup).unwrap();
     assert_eq!(race.racers[0].livery, picked);
+}
+
+#[test]
+fn liveries_that_look_the_same_are_offered_as_one() {
+    let Some(vfs) = game() else { return };
+    let tables = Tables::load(&vfs).unwrap();
+    let cars = available_cars(&vfs, &tables);
+    let tracks = available_tracks(&vfs, &tables);
+    let mut ui = FrontEnd::new(&vfs, &tables, &cars, &tracks, "ENGAF").unwrap();
+    // `hasLiveryTextureVariants`: the 16 GT/LMP bonus cars list 12 liveries, but no texture differs between them.
+    let same: Vec<String> = (ui.menu.cars.iter())
+        .filter(|car| car.liveries.len() > 1)
+        .filter(|car| {
+            let config = resolve_car_config(&tables.vehicles, &car.id).unwrap();
+            !has_livery_variants(&vfs, &config.shape_folder)
+        })
+        .map(|car| car.id.clone())
+        .collect();
+    assert_eq!(same.len(), 16, "{same:?}");
+    for id in &same {
+        ui.menu.single_livery(&ui.assets, id);
+    }
+    let cars = &ui.menu.cars;
+    assert!(
+        cars.iter()
+            .filter(|c| same.contains(&c.id))
+            .all(|c| c.liveries.len() == 1)
+    );
 }

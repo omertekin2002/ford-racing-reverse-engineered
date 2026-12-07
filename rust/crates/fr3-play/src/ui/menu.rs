@@ -644,6 +644,19 @@ impl MenuController {
         Some((car, car.liveries.get(self.livery_index)))
     }
 
+    /// `setCarLiveries` with `dedupeCarLiveries`' answer for a car whose liveries all look the same: it keeps its
+    /// first, so the car page shows no C prompt for it and C changes nothing.
+    pub fn single_livery(&mut self, assets: &UiAssets, car_id: &str) {
+        let Some(car) = self.cars.iter_mut().find(|c| c.id == car_id) else {
+            return;
+        };
+        car.liveries.truncate(1);
+        if self.car().is_some_and(|c| c.id == car_id) {
+            self.livery_index = 0;
+        }
+        self.refresh(assets);
+    }
+
     pub fn car(&self) -> Option<&MenuCar> {
         self.cars.get(self.car_index)
     }

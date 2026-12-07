@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use fr3_formats::dxt::parse_textures_dxt;
+use fr3_formats::dxt::{TextureRecord, parse_textures_dxt};
 use fr3_formats::scene::{parse_3dobjdb, parse_bininfo};
 use fr3_formats::xbx::{XbxVertexOptions, parse_xbx};
 use fr3_physics::race::RacePhase;
@@ -53,6 +53,19 @@ pub fn load_model(
             },
         )
         .map_err(|e| format!("{dir}: {e}"))
+}
+
+/// `hasLiveryTextureVariants`: whether any of a car's textures belongs to one livery (bits 24..31 of its flags). The
+/// 16 GT/LMP bonus cars list 12 liveries but have no such texture, so all of them look the same. Unreadable textures
+/// count as varying, and the model's own load reports them.
+pub fn has_livery_variants(vfs: &dyn Vfs, dir: &str) -> bool {
+    let Ok(bytes) = vfs.read_unpacked(&format!("{dir}/textures.dxt")) else {
+        return true;
+    };
+    let Ok(archive) = parse_textures_dxt(&bytes) else {
+        return true;
+    };
+    (archive.textures.iter()).any(|record| matches!(record, TextureRecord::Texture(texture) if texture.flags >> 24 > 0))
 }
 
 /// Which keys are down, and presses not yet consumed.

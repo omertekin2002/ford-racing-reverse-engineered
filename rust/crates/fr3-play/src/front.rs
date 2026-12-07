@@ -12,7 +12,7 @@ use winit::keyboard::KeyCode;
 
 use crate::assets::MemVfs;
 use crate::audio::GameAudio;
-use crate::game::{FrameTimes, Game, Library, RaceLoad};
+use crate::game::{FrameTimes, Game, Library, RaceLoad, has_livery_variants};
 use crate::hud::RESULTS_AFTER;
 use crate::menu::{Menu, MenuAction, available_cars, available_tracks};
 use crate::session::{RaceSetup, display_name};
@@ -627,6 +627,7 @@ impl Front {
             return None;
         }
         let (car, livery) = ui.menu.turntable_car()?;
+        let several_liveries = car.liveries.len() > 1;
         self.turntable.spin(elapsed.min(0.1));
         let wanted = (car.id.clone(), livery.cloned());
         if self.turntable.wanted.as_ref() == Some(&wanted) {
@@ -637,6 +638,15 @@ impl Front {
             return None;
         };
         let folder = config.shape_folder.clone();
+        if several_liveries
+            && self.files.missing_car_pack(&wanted.0).is_none()
+            && !has_livery_variants(self.files.vfs(), &folder)
+            && let Some(ui) = &mut self.ui
+        {
+            // `dedupeCarLiveries`: liveries that all look the same are offered as one; the next frame shows it.
+            ui.menu.single_livery(&ui.assets, &wanted.0);
+            return None;
+        }
         if let Some(model) = self.library.car_model(&folder, wanted.1.as_deref()) {
             self.turntable.model = Some(model);
             self.turntable.wanted = Some(wanted);
