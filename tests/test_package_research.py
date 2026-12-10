@@ -186,7 +186,9 @@ class PackageTests(PackageTestCase):
 
 class RefusalTests(PackageTestCase):
     def test_edited_pages_with_valid_notice_and_links_are_refused(self):
-        for name in PAGES:
+        # package_research compares every page with a fresh build in one loop, so the entrance page (edited in its own
+        # way) and one generated page stand for all of them.
+        for name in ("index.html", "tyres.html"):
             with self.subTest(page=name):
                 page = self.research / name
                 original = page.read_bytes()

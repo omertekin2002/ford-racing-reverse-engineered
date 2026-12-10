@@ -5362,12 +5362,13 @@ class DeriveBodyAerofoilTests(unittest.TestCase):
 
     def test_the_routine_and_the_derivation_agree_on_random_blocks(self):
         # The committed instructions, run, against the planning read, computed: bit for bit and condition for
-        # condition, at every precision control, on 1,000 seeded random blocks.
+        # condition, at every precision control, on 250 seeded random blocks (which already reach every condition and
+        # differ by precision on about 200 of them).
         import random
         rng = random.Random(172)
         conditions, differ = Counter(), 0
         lines = load_body_loader_lines()
-        for block in random_blocks(rng, 1000):
+        for block in random_blocks(rng, 250):
             runs = run_all(block, lines)
             for precision, run in runs.items():
                 self.assertEqual(run, derive_body_aerofoil(block, precision), (block, precision))

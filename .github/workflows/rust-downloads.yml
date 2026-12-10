@@ -42,23 +42,16 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
+      # Pull requests build and race the Linux package only: the crates have no OS-specific code, and the Windows and
+      # macOS races may not find a GPU adapter (continue-on-error), so on a pull request those legs only showed that the
+      # dependencies still compile there. All three build on main, on rust-v* tags and on manual runs.
       matrix:
-        include:
-          - name: linux-x86_64
-            os: ubuntu-24.04
-            targets: x86_64-unknown-linux-gnu
-            exe: fr3-play
-            archive: tar.gz
-          - name: windows-x86_64
-            os: windows-2025
-            targets: x86_64-pc-windows-msvc
-            exe: fr3-play.exe
-            archive: zip
-          - name: macos-universal
-            os: macos-15
-            targets: aarch64-apple-darwin x86_64-apple-darwin
-            exe: fr3-play
-            archive: tar.gz
+        include: >-
+          ${{ fromJSON(github.event_name == 'pull_request'
+          && '[{"name": "linux-x86_64", "os": "ubuntu-24.04", "targets": "x86_64-unknown-linux-gnu", "exe": "fr3-play", "archive": "tar.gz"}]'
+          || '[{"name": "linux-x86_64", "os": "ubuntu-24.04", "targets": "x86_64-unknown-linux-gnu", "exe": "fr3-play", "archive": "tar.gz"},
+          {"name": "windows-x86_64", "os": "windows-2025", "targets": "x86_64-pc-windows-msvc", "exe": "fr3-play.exe", "archive": "zip"},
+          {"name": "macos-universal", "os": "macos-15", "targets": "aarch64-apple-darwin x86_64-apple-darwin", "exe": "fr3-play", "archive": "tar.gz"}]') }}
     env:
       PACKAGE: fr3-play-${{ matrix.name }}
     steps:
