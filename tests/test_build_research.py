@@ -741,7 +741,8 @@ class VerifierTests(unittest.TestCase):
         self.reject("pcg.html is missing")
 
     def test_missing_notice(self):
-        for page in PAGES:
+        # verify_research checks every page's notice in one loop: the entrance page and one generated page suffice.
+        for page in ("index.html", "tyres.html"):
             with self.subTest(page=page):
                 self.setUp()
                 self.edit(page, rights_notice(), "")

@@ -66,7 +66,7 @@ results for the Rust tests to match.
 | `scripts/` | Python tools: game and demo verification, the Ghidra pipeline (`run_analysis.py` and the `*.java` Ghidra scripts), the text-database parser and research pages, `build_web.py` and `build_releases.py` | Yes |
 | `tests/` | Python tests for `scripts/`, and Node tests for the web launcher in `tests/js/` | Yes |
 | `release/` | Launch scripts and third-party notes for the Ford Racing 3 Shuffle Wine packages. `scripts/build_releases.py` bundles them with Wine and `game/` into `artifacts/releases/`. The one published Wine release, v0.1.0-preview, predates the switch and holds the 2004 demo ([Wine releases](docs/releases.md)) | Yes |
-| `.github/workflows/` | CI: `tests.yml` (lint, Python, Node, engine and Rust tests), `pages.yml` (the website), `releases.yml` (draft Wine releases), `rust-downloads.yml` (the Rust build's downloads and browser bundle) | Yes |
+| `.github/workflows/` | CI: `tests.yml` (lint, Python, Node and engine tests), `rust-tests.yml` (the Rust tests and oracles), `pages.yml` (the website), `releases.yml` (draft Wine releases), `rust-downloads.yml` (the Rust build's downloads and browser bundle) | Yes |
 | `inputs/` | The downloaded demo: archive, extracted installer and its `fr3.exe` | No |
 | `artifacts/` | Every generated output: `web/` (browser build), `releases/`, `research/` and `dossier/` (research pages), `text-databases/`, `ghidra/`, `bench/`, and the analysis and research ZIPs (see [Outputs](#outputs)) | No |
 
@@ -601,7 +601,7 @@ with the pinned `scripts/requirements.txt` installed:
 python3 -m unittest discover -s tests -v
 ```
 
-CI runs them, after a `compileall` syntax check, on every push and pull request
+CI runs them, after a `compileall` syntax check, on every pull request and push to main
 (`.github/workflows/tests.yml`). They use synthetic fixtures and test corruption,
 output limits, truncation, trailing data and overlapping PCG payloads, as well as
 the PE virtual-address reader, file identity checks and tool-path resolution. They also cover
@@ -640,7 +640,7 @@ node --test "tests/js/*.test.mjs"
 ```
 
 Lint the scripts and tests with the hash-pinned ruff and the repository's `ruff.toml`;
-CI also runs this lint step on every push and pull request:
+CI also runs this lint step on every pull request and push to main:
 
 ```sh
 python3 -m pip install --require-hashes -r scripts/requirements-lint.txt

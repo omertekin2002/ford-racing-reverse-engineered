@@ -753,7 +753,11 @@ cargo build --release --locked -p fr3-physics --example ai_parity --target wasm3
 node scripts/run-wasi.mjs target/wasm32-wasip1/release/examples/ai_parity.wasm ../game /tmp/rust-oracle-ai.jsonl
 ```
 
-CI runs all of this in the `rust` job of `.github/workflows/tests.yml`.
+CI runs all of this in the `rust` job of `.github/workflows/rust-tests.yml`, writing the oracles side by side and
+replaying the four WebAssembly comparisons side by side. On pull requests it samples the whole races: the AI
+oracle's 45 s race on every fifth track and its race to the finish on every twentieth (`--sweep-every 5
+--finish-every 20`), and the track oracle's lap on every fifth track (`--drive-every 5`); pushes to main run every
+track.
 
 ## Not research evidence
 

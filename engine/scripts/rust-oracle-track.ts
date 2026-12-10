@@ -2,7 +2,7 @@
 // for the Rust fr3-physics track oracle (rust/crates/fr3-physics/tests/track_oracle.rs) to repeat and compare bit for
 // bit, one JSON line per track and per drive.
 //
-//   npx --prefix engine tsx engine/scripts/rust-oracle-track.ts [game-dir] [--queries N] [--drives] [track ...] > oracle-track.jsonl
+//   npx --prefix engine tsx engine/scripts/rust-oracle-track.ts [game-dir] [--queries N] [--drives] [--drive-every N] [track ...] > oracle-track.jsonl
 //
 // Run it with Node 24 or later, as rust-oracle-drive.ts: the vehicle physics uses `**`.
 //
@@ -20,7 +20,8 @@
 // for 120 of every 900 frames, and presses reset after three seconds stuck. Frames, digests and dumps are as in
 // rust-oracle-drive.ts, with the car's queryProgress (interpolant, segment, lateral offset, point) and the lap
 // progress summed with trackProgressDelta appended to each state vector. Numbers are the hex bits of their
-// little-endian IEEE 754 encoding.
+// little-endian IEEE 754 encoding. `--drive-every N` drives only on every Nth track (default 1); the cars still cycle
+// through the whole lineup. Pull requests' CI drives every fifth track; pushes to main drive every track.
 
 import { once } from "node:events";
 import path from "node:path";
@@ -41,7 +42,13 @@ const args = process.argv.slice(2);
 const drives = args.includes("--drives");
 const queriesAt = args.indexOf("--queries");
 const queryCount = queriesAt >= 0 ? Number(args[queriesAt + 1]) : 400;
-const positional = args.filter((arg, i) => !arg.startsWith("--") && !(queriesAt >= 0 && i === queriesAt + 1));
+const driveEveryAt = args.indexOf("--drive-every");
+const driveEvery = driveEveryAt >= 0 ? Number(args[driveEveryAt + 1]) : 1;
+if (!(Number.isInteger(driveEvery) && driveEvery >= 1)) {
+  throw new Error(`--drive-every needs a whole number of at least 1, not ${driveEvery}`);
+}
+const valueAt = new Set([queriesAt, driveEveryAt].filter(at => at >= 0).map(at => at + 1));
+const positional = args.filter((arg, i) => !arg.startsWith("--") && !valueAt.has(i));
 const root = positional[0] ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../game");
 const only = new Set(positional.slice(1).map(id => id.toUpperCase()));
 const vfs = await NodeVfs.open(root);
@@ -210,7 +217,7 @@ for (const [trackIndex, id] of tracks.entries()) {
     queries,
   });
 
-  if (!drives) continue;
+  if (!drives || trackIndex % driveEvery !== 0) continue;
   const carId = SWEEP_LINEUP[driveIndex++ % SWEEP_LINEUP.length]!;
   const config = resolveCarConfig(tables.vehicles, carId);
   const car = new VehiclePhysics(config, spatial, {});

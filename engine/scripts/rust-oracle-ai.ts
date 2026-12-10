@@ -3,7 +3,8 @@
 // for the Rust fr3-physics AI oracle (rust/crates/fr3-physics/tests/ai_oracle.rs) to repeat and compare bit for bit,
 // one JSON line per case.
 //
-//   npx --prefix engine tsx engine/scripts/rust-oracle-ai.ts [game-dir] [--sequences N] [--pairs N] [--races] [track ...] > oracle-ai.jsonl
+//   npx --prefix engine tsx engine/scripts/rust-oracle-ai.ts [game-dir] [--sequences N] [--pairs N] [--races]
+//     [--sweep-every N] [--finish-every N] [track ...] > oracle-ai.jsonl
 //
 // Run it with Node 24 or later, as rust-oracle-drive.ts: the vehicle physics uses `**`.
 //
@@ -28,7 +29,10 @@
 //   engine's own runSweepTrack on every installed track (modes RACING, RACING_BOOST, RACELINE and OVERTAKE in turn, and
 //   EASY, MEDIUM and HARD), 45 s from GO; on every tenth track also a 2-lap race to the finish. Each frame's digest
 //   covers the race status and every racer's body, recovery timers, AI state and car-to-car impulse; dumps hold the
-//   whole vector every 200 frames and at the end.
+//   whole vector every 200 frames and at the end. `--sweep-every N` runs the 45 s race only on every Nth track and
+//   `--finish-every N` the race to the finish only on every Nth (default 1 and 10). Pull requests' CI samples with 5
+//   and 20: N = 5 is coprime with the four modes and three levels, so every mode and level still races, and 20 keeps
+//   a finish in each of its three modes; pushes to main run every track.
 
 import { once } from "node:events";
 import path from "node:path";
@@ -61,7 +65,12 @@ const races = args.includes("--races");
 const sequenceCount = flagValue("--sequences", 2);
 const pairCount = flagValue("--pairs", 4000);
 const stepCount = flagValue("--steps", 20000);
-const valued = new Set(["--sequences", "--pairs", "--steps"]);
+const sweepEvery = flagValue("--sweep-every", 1);
+const finishEvery = flagValue("--finish-every", 10);
+if (!(Number.isInteger(sweepEvery) && sweepEvery >= 1 && Number.isInteger(finishEvery) && finishEvery >= 1)) {
+  throw new Error(`--sweep-every and --finish-every need whole numbers of at least 1, not ${sweepEvery} and ${finishEvery}`);
+}
+const valued = new Set(["--sequences", "--pairs", "--steps", "--sweep-every", "--finish-every"]);
 const positional = args.filter((arg, i) => !arg.startsWith("--") && !valued.has(args[i - 1] ?? ""));
 const root = positional[0] ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../game");
 const only = new Set(positional.slice(1).map(id => id.toUpperCase()));
@@ -493,9 +502,11 @@ for (const [trackIndex, id] of tracks.entries()) {
   const loaded = await loadSweepTrack(vfs, tables, id);
   await runSequences(id, loaded.line, loaded.spatial, trackIndex);
   if (races) {
-    await runSweep(id, loaded, SWEEP_MODES[trackIndex % SWEEP_MODES.length]!, LEVELS[trackIndex % 3]!, undefined, 45);
-    if (trackIndex % 10 === 0) {
-      await runSweep(id, loaded, SWEEP_MODES[(trackIndex / 10) % 3]!, "MEDIUM", 2, 900);
+    if (trackIndex % sweepEvery === 0) {
+      await runSweep(id, loaded, SWEEP_MODES[trackIndex % SWEEP_MODES.length]!, LEVELS[trackIndex % 3]!, undefined, 45);
+    }
+    if (trackIndex % finishEvery === 0) {
+      await runSweep(id, loaded, SWEEP_MODES[(trackIndex / finishEvery) % 3]!, "MEDIUM", 2, 900);
     }
   }
 }

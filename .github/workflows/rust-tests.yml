@@ -1,0 +1,161 @@
+name: Rust tests
+
+# The Rust rebuild's checks: fmt, clippy, the crates' tests and the oracles that replay what the TypeScript engine
+# computes, natively and in WebAssembly. It runs only when the Rust code, the engine the oracles come from or the game
+# files they read change. Pull requests replay a sample of the whole-race oracles (every fifth track's 45-second AI race
+# and lap, every twentieth track's AI race to the finish); pushes to main and manual runs replay every track.
+on:
+  push:
+    branches: [main]
+    paths:
+      - rust/**
+      - engine/**
+      - game/**
+      - .github/workflows/rust-tests.yml
+  pull_request:
+    paths:
+      - rust/**
+      - engine/**
+      - game/**
+      - .github/workflows/rust-tests.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    # A full run on main took 16 to 35 minutes before the oracles were written and replayed side by side.
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: rust
+    env:
+      CARGO_TERM_COLOR: always
+      AI_ORACLE_SAMPLE: ${{ github.event_name == 'pull_request' && '--sweep-every 5 --finish-every 20' || '' }}
+      TRACK_ORACLE_SAMPLE: ${{ github.event_name == 'pull_request' && '--drive-every 5' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the toolchain pinned in rust/rust-toolchain.toml
+        run: rustup toolchain install && rustc --version
+      - name: Install ALSA's headers (fr3-audio plays through cpal, which links ALSA on Linux)
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      # Each script writes its own file, so they run side by side. oracle <suffix> [arguments] runs
+      # engine/scripts/rust-oracle<suffix>.ts into $RUNNER_TEMP/rust-oracle<suffix>.jsonl and names that file in
+      # FR3_TS<SUFFIX>_ORACLE; a script that fails has its output printed.
+      - name: Write the TypeScript oracles
+        working-directory: .
+        run: |
+          npm --prefix engine ci
+          pids=()
+          oracle() {
+            npx --prefix engine tsx "engine/scripts/rust-oracle$1.ts" "${@:2}" \
+              > "$RUNNER_TEMP/rust-oracle$1.jsonl" 2> "$RUNNER_TEMP/rust-oracle$1.log" &
+            pids+=("$!:$1")
+            echo "FR3_TS$(echo "$1" | tr 'a-z-' 'A-Z_')_ORACLE=$RUNNER_TEMP/rust-oracle$1.jsonl" >> "$GITHUB_ENV"
+          }
+          oracle ""
+          oracle -dxt
+          oracle -xbx
+          oracle -scene
+          oracle -pcg
+          oracle -spc
+          oracle -fonts
+          oracle -text
+          oracle -ui
+          oracle -db
+          oracle -tracks
+          oracle -race
+          oracle -sound
+          failed=0
+          for entry in "${pids[@]}"; do
+            if ! wait "${entry%%:*}"; then
+              echo "::error::engine/scripts/rust-oracle${entry#*:}.ts failed"
+              cat "$RUNNER_TEMP/rust-oracle${entry#*:}.log"
+              failed=1
+            fi
+          done
+          exit "$failed"
+      - name: Check the generated Unicode tables match Node's
+        working-directory: .
+        run: npx --prefix engine tsx engine/scripts/gen-rust-text-tables.ts --check
+      # V8 12.4 (Node 22) rounds `**` differently from V8 13.6 (Node 24) and glibc's pow, which fr3-physics reproduces,
+      # so the physics oracle is written with Node 24, after the steps above have run on Node 22.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Write the TypeScript physics oracles
+        working-directory: .
+        run: |
+          pids=()
+          oracle() {
+            npx --prefix engine tsx "engine/scripts/rust-oracle$1.ts" "${@:2}" \
+              > "$RUNNER_TEMP/rust-oracle$1.jsonl" 2> "$RUNNER_TEMP/rust-oracle$1.log" &
+            pids+=("$!:$1")
+            echo "FR3_TS$(echo "$1" | tr 'a-z-' 'A-Z_')_ORACLE=$RUNNER_TEMP/rust-oracle$1.jsonl" >> "$GITHUB_ENV"
+          }
+          # The slowest first: the AI races, then the laps. The samples are unquoted: each is a list of arguments.
+          oracle -ai --races $AI_ORACLE_SAMPLE
+          oracle -track --drives $TRACK_ORACLE_SAMPLE
+          oracle -race-rules --races
+          oracle -drive
+          oracle -vehicle-setup
+          oracle -physics
+          failed=0
+          for entry in "${pids[@]}"; do
+            if ! wait "${entry%%:*}"; then
+              echo "::error::engine/scripts/rust-oracle${entry#*:}.ts failed"
+              cat "$RUNNER_TEMP/rust-oracle${entry#*:}.log"
+              failed=1
+            fi
+          done
+          exit "$failed"
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo test --workspace --release --locked -- --nocapture
+      - name: Check the I/O-free core for wasm32
+        run: |
+          cargo check -p fr3-vfs --no-default-features --target wasm32-unknown-unknown --locked
+          cargo check -p fr3-formats --target wasm32-unknown-unknown --locked
+          cargo check -p fr3-physics --target wasm32-unknown-unknown --locked
+          cargo check -p fr3-audio --target wasm32-unknown-unknown --locked
+      - name: Check the renderer, the audio, its worklet and the playable build for wasm32
+        run: cargo clippy -p fr3-render -p fr3-audio -p fr3-audio-worklet -p fr3-play --lib --target wasm32-unknown-unknown --locked -- -D warnings
+      # The drive, track, race rules and AI oracle tests above run natively; this repeats the same four comparisons
+      # compiled to WebAssembly (stepping every car, querying and lapping the tracks, the race rules and whole races, the
+      # AI and car contacts), side by side.
+      - name: Replay the drive, track, race rules and AI oracles in WebAssembly and compare with TypeScript
+        run: |
+          cargo build --release --locked -p fr3-physics --target wasm32-wasip1 \
+            --example drive_parity --example track_parity --example race_parity --example ai_parity
+          pids=()
+          parity() {
+            node scripts/run-wasi.mjs "target/wasm32-wasip1/release/examples/$1_parity.wasm" ../game "$2" \
+              > "$RUNNER_TEMP/$1-parity.log" 2>&1 &
+            pids+=("$!:$1")
+          }
+          parity ai "$FR3_TS_AI_ORACLE"
+          parity track "$FR3_TS_TRACK_ORACLE"
+          parity race "$FR3_TS_RACE_RULES_ORACLE"
+          parity drive "$FR3_TS_DRIVE_ORACLE"
+          failed=0
+          for entry in "${pids[@]}"; do
+            wait "${entry%%:*}" || { echo "::error::${entry#*:}_parity diverged or failed"; failed=1; }
+            echo "${entry#*:}_parity:"
+            grep -v 'ExperimentalWarning\|trace-warnings' "$RUNNER_TEMP/${entry#*:}-parity.log" || true
+          done
+          exit "$failed"
