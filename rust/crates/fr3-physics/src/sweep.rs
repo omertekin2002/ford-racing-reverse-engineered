@@ -255,6 +255,8 @@ pub fn run_sweep_track<'s, 'l>(
                 car_limits: limits.get(index).copied().flatten(),
                 line_heights: Some(line_heights.clone()),
                 power_multiplier: Some(power_multiplier),
+                // The first car stands in for the player: the rivals block it with the track's OTMOD strength.
+                overtake_block: overtake.as_ref().filter(|_| index != 0).map(|rules| rules.ai_mod),
                 ..AiDriverOptions::new(difficulty)
             },
         )
@@ -317,6 +319,7 @@ pub fn run_sweep_track<'s, 'l>(
                     &samples,
                     i,
                     if overtake.is_some() { None } else { Some(gap) },
+                    Some(0),
                 );
                 forward[i] = control.drive_direction > 0.0;
                 if control.drive_direction < 0.0 {

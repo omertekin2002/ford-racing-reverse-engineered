@@ -266,6 +266,8 @@ export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: S
       ai: new AiDriver(line, {
         difficulty, trackScales, mode, packSlot: lineup.length > 1 ? (index / (lineup.length - 1)) * 2 - 1 : 0,
         carLimits: measureAiCarLimits(config), lineHeights, powerMultiplier,
+        // The first car stands in for the player: the rivals block it with the track's OTMOD strength.
+        ...(overtake && index !== 0 ? { overtakeBlock: overtake.aiMod } : {}),
       }),
       lastU: slot.track.u, distance: 0, spinOuts: [], spinning: false, lastCarContact: -Infinity, lastWallContact: -Infinity,
       wrongWaySeconds: 0, reversingSeconds: 0, flipResets: 0, nan: false,
@@ -292,7 +294,7 @@ export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: S
         r.flipResets += stepMobileSweepRacer(r, dt, race.phase, race.phaseElapsed, () => {
           const standing = stepStandings.find(s => s.id === r.id);
           const gap = ((standing?.progress ?? 0) - playerProgress) * line.length;
-          const control = driveAiRacer(r.ai, r, dt, samples, i, overtake ? undefined : gap);
+          const control = driveAiRacer(r.ai, r, dt, samples, i, overtake ? undefined : gap, 0);
           forward[i] = control.driveDirection > 0;
           if (control.driveDirection < 0) r.reversingSeconds += dt;
           return aiControlToDrivingInput(control, r.physics.state);

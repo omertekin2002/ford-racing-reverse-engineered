@@ -90,7 +90,7 @@ export interface OvertakeRules {
   readonly startSpacing: number;
   /** `OTSPC2`: metres a recycled rival is placed ahead of the frontmost car. */
   readonly raceSpacing: number;
-  /** `OTMOD`: the AI's blocking strength. Parsed and exposed; nothing uses it yet. */
+  /** `OTMOD`: how hard the rivals block the player (`AiDriverOptions.overtakeBlock`, `overtakeBlockLane`). */
   readonly aiMod: number;
 }
 

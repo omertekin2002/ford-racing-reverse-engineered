@@ -634,6 +634,7 @@ fn replay_sequence(tables: &AiTables, loaded: &Loaded, value: &Value, report: &m
         _ => None,
     };
     options.power_multiplier = o.opt();
+    options.overtake_block = o.opt();
     let mut ai = AiDriver::new(&loaded.line, options.clone()).unwrap();
     let frames = doubles(&value["frames"]);
     let outputs = doubles(&value["outputs"]);
@@ -669,6 +670,8 @@ fn replay_sequence(tables: &AiTables, loaded: &Loaded, value: &Value, report: &m
                 half_length: f.opt(),
             });
         }
+        let player_index = f.next();
+        let player = (player_index >= 0.0).then(|| obstacles[player_index as usize]);
         if reset {
             ai.reset();
         }
@@ -689,6 +692,7 @@ fn replay_sequence(tables: &AiTables, loaded: &Loaded, value: &Value, report: &m
                 reference_gap,
                 boost_charges,
                 boost_active: boost_active == 1.0,
+                player,
             },
         );
         let mut got = vec![

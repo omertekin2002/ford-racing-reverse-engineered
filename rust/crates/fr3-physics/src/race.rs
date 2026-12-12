@@ -269,6 +269,7 @@ pub struct OvertakeRules {
     pub required: f64,
     pub start_spacing: f64,
     pub race_spacing: f64,
+    /// `OTMOD`: how hard the rivals block the player (`AiDriverOptions::overtake_block`).
     pub ai_mod: f64,
 }
 
