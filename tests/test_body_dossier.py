@@ -495,7 +495,7 @@ class PageTests(BodyDossierTestCase):
         self.assertLess(page.index(rights_notice()), page.index("<h1>"))
         self.assertIn("<dt>Producer revision</dt><dd><code>0123abcd</code> (<code>scripts/body_dossier.py</code>)</dd>",
                       page)
-        self.assertIn('<a href="brakes.html">Brakes</a> | <strong>Bodies</strong> | <a href="pcg.html">', page)
+        self.assertIn('<a href="brakes.html">Brakes</a> | <strong>Bodies</strong> | <a href="setups.html">Setups</a> | <a href="pcg.html">', page)
         self.assertIn('<a href="index.html">Explore findings</a>', page)
         self.assertEqual(Links(page).scripts, 0)
         self.assertNotRegex(page.replace(rights_notice(), ""), r"https?://")
