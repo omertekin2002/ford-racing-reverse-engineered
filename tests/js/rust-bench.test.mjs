@@ -7,7 +7,7 @@ import {test} from "node:test";
 import {
   DEFAULT_LAPS, DEFAULT_MANIFEST, DEFAULT_SAMPLE_FRAMES, DEFAULT_TRACKS, DEFAULT_WARMUP_SECONDS, NOT_IN_BUNDLE,
   SAMPLE_FRAMES, WARM_UP, classifyEvent, exitCode, gameFrames, packTracks, parseOptions, percentile, raceUrl,
-  resolveTracks, settleWithin, siteBase, summarize, totals, trackFailed,
+  resolveTracks, settleWithin, siteBase, startupFailed, summarize, totals, trackFailed,
 } from "../../rust/crates/fr3-play/web/bench.mjs";
 import {DEFAULT_TRACKS as TS_DEFAULT_TRACKS, installedTracks} from "../../engine/scripts/bench.mjs";
 
@@ -109,6 +109,8 @@ test("in-page loops warm up by race time and sample game frames, stopping on an 
   assert.equal(stopped.stats.error, "lost the device");
   const sample = await run(SAMPLE_FRAMES, {frames: 2}, [racing(5, 1), racing(5, 1), racing(6, 1.1), racing(7, 1.2), racing(8, 1.3)]);
   assert.equal(sample.samples.length, 4);
+  // Each sample keeps the race clock, so the sample's race time is measured from its first sampled frame.
+  assert.deepEqual(sample.samples.map(s => s.raceSeconds), [1, 1, 1.1, 1.2]);
   assert.equal(gameFrames(sample.samples).frameMs.length, 2);
   const finished = await run(SAMPLE_FRAMES, {frames: 100}, [racing(5, 1), {...racing(6, 2), phase: "Finished"}]);
   assert.equal(finished.stats.phase, "Finished");
@@ -153,6 +155,9 @@ test("page errors, console errors, failed requests, HTTP errors and fr3Stats().e
   assert.equal(classifyEvent({type: "response", status: 304, url: "http://h/base.pak"}), null);
   assert.deepEqual(classifyEvent({type: "stats", error: "fetch x: HTTP 404"}), {kind: "stats", message: "fetch x: HTTP 404"});
   assert.equal(classifyEvent({type: "stats", error: undefined}), null);
+  assert.deepEqual(classifyEvent({type: "stats", screen: "menu", message: "UNKNOWN CAR NOPE"}),
+    {kind: "menu", message: "UNKNOWN CAR NOPE"});
+  assert.equal(classifyEvent({type: "stats", screen: "race", message: "NOT SHOWN"}), null);
   assert.throws(() => classifyEvent({type: "dialog"}), /Unknown page event/);
 });
 
@@ -181,4 +186,13 @@ test("a failed track's diagnostic read gives up on a page that never answers", a
   const started = Date.now();
   assert.equal(await settleWithin(new Promise(() => {}), 20, "gave up"), "gave up");
   assert.ok(Date.now() - started < 1000);
+});
+
+test("a race goes nowhere when the game reports an error or is back on the menu with a message", () => {
+  assert.equal(startupFailed({error: "no adapter"}), true);
+  assert.equal(startupFailed({screen: "menu", message: "BAD PACK"}), true);
+  assert.equal(startupFailed({screen: "menu"}), false);
+  assert.equal(startupFailed({screen: "loading", message: "stale"}), false);
+  assert.equal(startupFailed({screen: "race", phase: "Racing"}), false);
+  assert.equal(startupFailed(null), false);
 });

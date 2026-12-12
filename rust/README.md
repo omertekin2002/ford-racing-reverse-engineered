@@ -652,19 +652,22 @@ runs 60 s of race time on the autopilot (`--warmup-seconds`), then reads `fr3Sta
 finishing while it is measured. Each track has 600 s (`--timeout`).
 
 It writes `artifacts/bench/rust-frame-stats.json` (git-ignored, `--out` to change): the browser, the adapter
-`fr3Stats()` names and whether it is software GL (`softwareGl`), the revision (`-dirty` with uncommitted changes
-under `rust/crates`), the options, `totals`, `skipped` and, per track:
+`fr3Stats()` names and whether it is software GL (`softwareGl`), the bundle benched (`bundle`: where, and the
+SHA-256 of its `fr3_play_bg.wasm`, since the bundle may come from another commit), the bench's own checkout
+(`benchRevision`, `-dirty` with uncommitted changes under `rust/crates`), the options, `totals`, `skipped` and, per
+track:
 
 - `started` (the race screen, then the `Racing` phase), `moving` and `maxMph` (the car got past 20 mph on the
   autopilot, as `smoke.mjs` asks);
 - `timings`: milliseconds from navigation to the first frame, the race screen and the `Racing` phase;
 - `warmup`: the race time and frames it ran;
-- `sample`: the game frames sampled, the race time they covered, and the count, mean, p50, p95 and max of their
+- `sample`: the game frames sampled, the race time they covered (from the first sampled frame), and the count, mean, p50, p95 and max of their
   frame times (`frameMs`, time between game frames), draws and triangles;
 - `gameFrameMs`: the game's own frame-time summary at the end, over its last 300 to 600 frames (warm-up included);
 - `atEnd`: phase, race time, lap, place and speed when sampling ended;
 - `errors`: each page error (`page`), `console.error` (`console`), failed request (`network`), response of 400 or
-  more (`http`), `fr3Stats().error` (`stats`), and the bench's own findings (`race`: never reached the race, raced
+  more (`http`), `fr3Stats().error` (`stats`), `fr3Stats().message` on the menu (`menu`: a race that failed to load,
+  from an undecodable pack or an unknown `--car`, goes back to the menu and says why), and the bench's own findings (`race`: never reached the race, raced
   another track, left the `Racing` phase while measured).
 
 It exits non-zero when any measured track has an error or never reached the race, or when no track was measured.
