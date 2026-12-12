@@ -73,6 +73,7 @@ pub const OVERTAKE_BLOCK_FADE_LENGTH: f64 = 10.0;
 pub const OVERTAKE_BLOCK_RELEASE_GAP: f64 = 2.0;
 pub const OVERTAKE_BLOCK_RELEASE_RAMP: f64 = 4.0;
 pub const OVERTAKE_BLOCK_CLOSING_MARGIN: f64 = 2.0;
+pub const OVERTAKE_BLOCK_SIDE_GAP: f64 = 2.0;
 
 /// The `GAMEDATA.DAT` difficulty values the AI reads (`GameDataDifficulty`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -258,6 +259,17 @@ pub fn overtake_block_lane(
         };
     }
     clamp(lerp(preferred_lane, goal, share), -lane_limit, lane_limit)
+}
+
+/// `AiDriver.besideClear`: whether moving from `from` to `to` keeps clear of every car beside this one (overlapping
+/// it, or within `OVERTAKE_BLOCK_SIDE_GAP` of overlapping, along the track).
+fn beside_clear(obstacles: &[Traffic], from: f64, to: f64) -> bool {
+    let low = js_min(from, to);
+    let high = js_max(from, to);
+    obstacles.iter().all(|other| {
+        !(other.distance.abs() < other.length + OVERTAKE_BLOCK_SIDE_GAP
+            && (clamp(other.lateral_offset, low, high) - other.lateral_offset).abs() < other.min_clearance)
+    })
 }
 
 /// `crestCurvatures`: how sharply the ground crests at each line point (1/m, 0 where flat or sagging).
@@ -491,32 +503,6 @@ impl<'a> AiDriver<'a> {
             -lane_limit,
             lane_limit,
         );
-        let block = self.options.overtake_block.unwrap_or(0.0);
-        if let Some(player) = frame.player
-            && self.options.mode == Some(RaceMode::Overtake)
-            && block.abs() > 0.0
-        {
-            preferred_lane = overtake_block_lane(
-                block,
-                preferred_lane,
-                lane_limit,
-                -track_progress_delta(track.u, player.u) * line.length,
-                half_length + player.half_length.unwrap_or(2.2),
-                player.lateral_offset,
-                player.speed.unwrap_or(0.0),
-                speed,
-                half_width + player.half_width.unwrap_or(1.0) + clearance,
-            );
-        }
-        // Pushed outside the lane (rubbing a barrier, say): aim back toward the centre.
-        if lane_limit > 0.0 && track.lateral_offset.abs() > lane_limit {
-            let recovery = clamp(
-                (track.lateral_offset.abs() - lane_limit) / js_max(1.0, half_width * 2.0),
-                0.0,
-                1.0,
-            );
-            preferred_lane = lerp(preferred_lane, 0.0, recovery);
-        }
         let obstacles: Vec<Traffic> = frame
             .obstacles
             .iter()
@@ -532,6 +518,36 @@ impl<'a> AiDriver<'a> {
                 }
             })
             .collect();
+        // OVERTAKE: defend against the player closing from behind, unless another car beside this one is in the way.
+        let block = self.options.overtake_block.unwrap_or(0.0);
+        if let Some(player) = frame.player
+            && self.options.mode == Some(RaceMode::Overtake)
+            && block.abs() > 0.0
+        {
+            let block_lane = overtake_block_lane(
+                block,
+                preferred_lane,
+                lane_limit,
+                -track_progress_delta(track.u, player.u) * line.length,
+                half_length + player.half_length.unwrap_or(2.2),
+                player.lateral_offset,
+                player.speed.unwrap_or(0.0),
+                speed,
+                half_width + player.half_width.unwrap_or(1.0) + clearance,
+            );
+            if block_lane != preferred_lane && beside_clear(&obstacles, track.lateral_offset, block_lane) {
+                preferred_lane = block_lane;
+            }
+        }
+        // Pushed outside the lane (rubbing a barrier, say): aim back toward the centre.
+        if lane_limit > 0.0 && track.lateral_offset.abs() > lane_limit {
+            let recovery = clamp(
+                (track.lateral_offset.abs() - lane_limit) / js_max(1.0, half_width * 2.0),
+                0.0,
+                1.0,
+            );
+            preferred_lane = lerp(preferred_lane, 0.0, recovery);
+        }
         // A car ahead is worth pulling out for once this car closes on it, or once following it would hold this car
         // well under the speed the road allows.
         let worth_passing = |other: &Traffic| -> bool {

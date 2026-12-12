@@ -165,13 +165,16 @@ const slipDampingFull = 0.08;
  * `overtakeBlockReleaseGap` and `overtakeBlockRange` metres from the rival's tail, and not dropping back faster than
  * `overtakeBlockClosingMargin`. The defence is full from `overtakeBlockReleaseGap + overtakeBlockReleaseRamp` out to
  * `overtakeBlockRange - overtakeBlockFadeLength`, and ramps to nothing at both ends, so the rival lets go before the
- * player draws alongside and never steers into its body.
+ * player draws alongside. The rival only moves across while no other car is beside it on that side (within
+ * `overtakeBlockSideGap` of overlapping it along the track, `AiDriver.besideClear`). Its braking for the cars ahead, the
+ * passing lanes and `DIFFICULTY_OVERTAKE_CLEARANCE` are unchanged.
  */
 export const overtakeBlockRange = 30;
 export const overtakeBlockFadeLength = 10;
 export const overtakeBlockReleaseGap = 2;
 export const overtakeBlockReleaseRamp = 4;
 export const overtakeBlockClosingMargin = 2;
+export const overtakeBlockSideGap = 2;
 
 /**
  * The lane an OVERTAKE rival prefers with the player behind it: `preferredLane` blended toward the player's lateral
@@ -431,20 +434,6 @@ export class AiDriver {
     const clearance = Math.max(0, difficulty.DIFFICULTY_OVERTAKE_CLEARANCE);
     const laneLimit = Math.max(0, look.halfWidth - halfWidth - laneEdgeMargin);
     let preferredLane = clamp(look.offset + packSlot * difficulty.DIFFICULTY_LINE_VARIATION, -laneLimit, laneLimit);
-    const player = frame.player;
-    const block = this.options.overtakeBlock ?? 0;
-    if (player !== undefined && this.options.mode === "OVERTAKE" && Math.abs(block) > 0) {
-      preferredLane = overtakeBlockLane(
-        block, preferredLane, laneLimit, -trackProgressDelta(track.u, player.u) * this.line.length,
-        halfLength + (player.halfLength ?? 2.2), player.lateralOffset, player.speed ?? 0, speed,
-        halfWidth + (player.halfWidth ?? 1) + clearance,
-      );
-    }
-    // When pushed outside the normal lane boundary (e.g. rubbing a barrier), aim back toward track center.
-    if (laneLimit > 0 && Math.abs(track.lateralOffset) > laneLimit) {
-      const recovery = clamp((Math.abs(track.lateralOffset) - laneLimit) / Math.max(1, halfWidth * 2), 0, 1);
-      preferredLane = lerp(preferredLane, 0, recovery);
-    }
     // Pooled records (one per obstacle, refilled every update), in the frame's order.
     const frameObstacles = frame.obstacles ?? NO_OBSTACLES;
     const obstacles = this.obstacleRecords;
@@ -459,6 +448,22 @@ export class AiDriver {
       record.clearance = combinedHalfWidth + clearance;
       record.minClearance = combinedHalfWidth + 0.4;
       record.length = halfLength + (obstacle.halfLength ?? 2.2);
+    }
+    // OVERTAKE: defend against the player closing from behind, unless another car beside this one is in the way.
+    const player = frame.player;
+    const block = this.options.overtakeBlock ?? 0;
+    if (player !== undefined && this.options.mode === "OVERTAKE" && Math.abs(block) > 0) {
+      const blockLane = overtakeBlockLane(
+        block, preferredLane, laneLimit, -trackProgressDelta(track.u, player.u) * this.line.length,
+        halfLength + (player.halfLength ?? 2.2), player.lateralOffset, player.speed ?? 0, speed,
+        halfWidth + (player.halfWidth ?? 1) + clearance,
+      );
+      if (blockLane !== preferredLane && this.besideClear(track.lateralOffset, blockLane)) preferredLane = blockLane;
+    }
+    // When pushed outside the normal lane boundary (e.g. rubbing a barrier), aim back toward track center.
+    if (laneLimit > 0 && Math.abs(track.lateralOffset) > laneLimit) {
+      const recovery = clamp((Math.abs(track.lateralOffset) - laneLimit) / Math.max(1, halfWidth * 2), 0, 1);
+      preferredLane = lerp(preferredLane, 0, recovery);
     }
     const plan = this.plan;
     plan.horizon = horizon;
@@ -670,6 +675,22 @@ export class AiDriver {
     // other car's speed, and never closes in, so a car it is not yet closing on can still be holding it up.
     const following = Math.sqrt(otherSpeed ** 2 + 2 * deceleration * Math.max(0, gap - 3 - speed * 0.3));
     return following < heldUpShare * targetSpeed;
+  }
+
+  /**
+   * OVERTAKE blocking: whether moving from `from` to `to` keeps clear of every car beside this one (overlapping it, or
+   * within `overtakeBlockSideGap` of overlapping, along the track): none of them may lie within its `minClearance` of
+   * the lateral span between the two. The player a rival blocks is further back than that while it blocks.
+   */
+  private besideClear(from: number, to: number): boolean {
+    const low = Math.min(from, to), high = Math.max(from, to);
+    const obstacles = this.obstacleRecords;
+    for (let i = 0; i < this.obstacleCount; i++) {
+      const other = obstacles[i]!;
+      if (Math.abs(other.distance) < other.length + overtakeBlockSideGap
+        && Math.abs(clamp(other.lateralOffset, low, high) - other.lateralOffset) < other.minClearance) return false;
+    }
+    return true;
   }
 
   /** Whether `lane` passes clear of every obstacle within this update's pass horizon. */

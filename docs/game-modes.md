@@ -306,9 +306,18 @@ reading of the sources above. The code is in `engine/src/game/raceManager.ts`
   over the player's car and results open 2.2 s later.
 - **AI power.** `AI_OVERTAKE_POWER_MODIFIER` is read as the AI's power
   multiplier itself (`aiPowerMultiplier`). It is 1.0 on every difficulty, so the
-  rivals race at normal power. `OTMOD` is parsed and exposed on the race's
-  rules (`aiMod`), but nothing uses it yet: AI blocking is the next Overtake
-  slice.
+  rivals race at normal power.
+- **Blocking (#253).** `OTMOD` (the race's `aiMod`) sets how hard each rival
+  defends its place against the player (`overtakeBlock` in
+  `engine/src/game/aiDriver.ts`, `overtake_block` in the Rust port). While the
+  player closes from behind, the rival moves its lane toward the player's
+  (`overtakeBlockLane`): 0 changes nothing, 1 is full strength, above 1 blocks
+  fully over more of the approach, and below 0 moves the rival a clearance out
+  of the player's way. Rivals block only the player, never each other, and let
+  go before the player draws alongside. The game's own blocking routine is not
+  byte-checked, so the rule and its constants are a reimplementation choice;
+  [race-sweep.md](race-sweep.md#overtake-204) gives them and the sweep's
+  results.
 - **No boost.** As in `RACING`, there are no boost charges, the player's boost
   key does nothing, the AI never boosts, and the HUD has no boost bar.
 - **HUD.** The position panel shows `TXT_INRACE_TIME` and the time left in

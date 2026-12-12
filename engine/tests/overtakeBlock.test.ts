@@ -99,7 +99,7 @@ test("no blocking with the player ahead, alongside, far back or dropping back", 
  * The lane a rival on its line at 20 m/s holds after a second, with `player` (by default 10 m behind its tail, 3 m to
  * the right, closing at 2 m/s) as its only traffic.
  */
-function driverLane(options: Partial<AiDriverOptions>, player?: AiObstacle): number {
+function driverLane(options: Partial<AiDriverOptions>, player?: AiObstacle, others: readonly AiObstacle[] = []): number {
   const line = circuit();
   const driver = new AiDriver(line, { difficulty, packSlot: 0, ...options });
   const u = 0.1;
@@ -108,7 +108,7 @@ function driverLane(options: Partial<AiDriverOptions>, player?: AiObstacle): num
     driver.update(1 / 60, {
       car: { position: [0, 0, 0], forward: [0, 0, 1], speed: 20 },
       track: { u, lateralOffset: 0 },
-      obstacles: [theirs],
+      obstacles: [...others, theirs],
       player: theirs,
     });
   }
@@ -136,4 +136,17 @@ test("OTMOD 0, other modes and a player ahead drive exactly as without blocking"
   const line = circuit();
   const ahead: AiObstacle = { u: 0.1 + 30 / line.length, lateralOffset: 3, speed: 22 };
   assert.equal(driverLane({ mode: "OVERTAKE", overtakeBlock: 1 }, ahead), driverLane({ mode: "OVERTAKE" }, { ...ahead }));
+});
+
+test("a rival does not move across into another car beside it", () => {
+  const line = circuit();
+  // A third car level with the rival, 2.5 m to its right: between it and the player's lane.
+  const beside: AiObstacle = { u: 0.1 + 1 / line.length, lateralOffset: 2.5, speed: 20 };
+  assert.equal(driverLane({ mode: "OVERTAKE", overtakeBlock: 1 }, undefined, [beside]), driverLane({ mode: "OVERTAKE" }, undefined, [beside]));
+  // The same car on the other side is no obstacle to the block.
+  const otherSide: AiObstacle = { ...beside, lateralOffset: -3 };
+  assert.ok(driverLane({ mode: "OVERTAKE", overtakeBlock: 1 }, undefined, [otherSide]) > driverLane({ mode: "OVERTAKE" }, undefined, [otherSide]) + 0.5);
+  // Further back than 2 m clear of overlapping, it no longer counts as beside.
+  const back: AiObstacle = { ...beside, u: 0.1 - (length + 2.5) / line.length };
+  assert.ok(driverLane({ mode: "OVERTAKE", overtakeBlock: 1 }, undefined, [back]) > driverLane({ mode: "OVERTAKE" }, undefined, [back]) + 0.5);
 });
