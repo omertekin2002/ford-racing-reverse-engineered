@@ -1104,7 +1104,8 @@ npm --prefix engine run race-sweep -- --mode OVERTAKE --out artifacts/race-sweep
 ```
 
 On Node 24.22.0, MEDIUM, all 125 tracks (time limits 75–150 s, 93.3 s on
-average; targets 23 on 78 tracks, 25 on 42, and 5, 13 or 18 on the rest):
+average; targets 23 on 78 tracks, 25 on 42, and 5, 13 or 18 on the rest),
+before the rivals blocked (see [Blocking](#blocking-253) for after):
 
 | | `RACING`, 45 s | `OVERTAKE`, to the result |
 |---|---|---|
@@ -1132,6 +1133,208 @@ either change the sweep had 78 spin-outs, 33 of them `MODEL_T`'s. Now it has
 70, and 23 are `MODEL_T`'s. The other spins match
 `RACING`'s over a longer race: `MODEL_T`, `SHELBY_GR1` and `RS200` again spin
 most.
+
+### Blocking (#253)
+
+The rivals now block the first car with `OTMOD.DAT`'s strength for the track
+and its group (`overtakeBlock` and `overtakeBlockLane` in
+`engine/src/game/aiDriver.ts`; `overtake_block` and `overtake_block_lane` in
+`rust/crates/fr3-physics/src/ai.rs`). For `SHELBY_GR1`'s group at MEDIUM, 110
+tracks have 1.0. The other 15 range from 0 (`ENGCR`, which races exactly as
+before) to 1.4 (`SANTA1F`), and the table at the end lists them.
+
+The game's own blocking routine is not byte-checked, so the rule is a
+**reimplementation choice**, the same on every track:
+
+- A rival defends only against the player, never another rival, and only in
+  `OVERTAKE`. It does so while the player is behind it, closing or at least
+  not dropping back faster than 2 m/s (`overtakeBlockClosingMargin`), with the
+  gap from the player's nose to the rival's tail under 30 m
+  (`overtakeBlockRange`).
+- The rival blends the lane it would race in toward the player's lateral
+  offset. The blend is `|OTMOD|` times an approach weight, capped at 1. The
+  weight is 1 with a gap of 6–20 m and ramps to 0 at 30 m
+  (`overtakeBlockFadeLength`, 10 m) and at 2 m (`overtakeBlockReleaseGap` and
+  `overtakeBlockReleaseRamp`, 2 m and 4 m), so the rival lets go before the
+  player can draw alongside. A value above 1 reaches the full blend sooner on
+  those ramps. A negative value moves the rival out of the way instead: to the
+  side of the player it is already on, a clearance (both half widths plus
+  `DIFFICULTY_OVERTAKE_CLEARANCE`) from it, and never closer than it was.
+- The blocking lane stays inside the lane limits, and the barrier recovery
+  still pulls it back toward the centre. The lane moves no faster than any
+  other lane change (`laneChangeSpeed`, 1.5 m/s).
+- The rival moves across only while no other car is beside it on that side:
+  within 2 m of overlapping it along the track (`overtakeBlockSideGap`) and
+  within its `minClearance` of the lateral span the rival would cross
+  (`AiDriver.besideClear`).
+- Braking for the cars ahead, the passing lanes and
+  `DIFFICULTY_OVERTAKE_CLEARANCE` are unchanged.
+
+The same 125 tracks, before and after:
+
+| | Before | After |
+|---|---|---|
+| Errors | 0 | 0 |
+| NaN pairs | 0 | 0 |
+| Overtakes / required | 222 / 2,898 | 163 / 2,898 |
+| Overtakes per track | 0–4, median 2 | 0–3, median 1 |
+| Rivals recycled ahead | 187 | 132 |
+| Spin-outs | 70 (car 8, wall 24, both 5, none 33) | 49 (car 8, wall 15, both 4, none 22) |
+| Spin-outs after car contact (`afterCar`) | 13 | 12 |
+| First car's spin-outs after car contact | 2 | 3 |
+| Wrong-way seconds | 143.0 (26 pairs) | 90.4 (19 pairs) |
+| Flip resets | 3 | 1 |
+| Distance, all pairs (m) | 1,677,430 | 1,682,173 |
+| Car contacts, first car | 294 | 324 |
+| Car contacts, rivals | 820 | 1,011 |
+
+The first car made fewer overtakes on 55 tracks, more on 19 and the same on
+51. A car contact is a car's car-to-car impulse rising above 50, the
+threshold the spin-out attribution uses. It was counted per car by a script
+over `runSweepTrack`'s `onFrame`, and a rival's count includes its side of the
+first car's contacts. The first car touches a rival about 10% more often,
+which comes with a block holding it behind a rival. The rivals' contacts rise
+more, because a rival moving across changes the lane the cars behind it race
+in. Neither shows up as more spins: spin-outs after car contact went from 13
+to 12, and spin-outs overall from 70 to 49.
+
+A first version without the beside check had 20 spin-outs after car contact,
+350 first-car and 864 rival contacts. Releasing the block a second of closing
+earlier, so a fast car is blocked further back, gave 19 spin-outs after car
+contact and 1,472 rival contacts even with the beside check, so it was
+dropped. The `RACING` report is byte-identical with and without this change.
+
+<details><summary>Per track: OTMOD, target, overtakes, recycles and spin-outs, before → after</summary>
+
+| Track | OTMOD | Target | Overtakes | Recycled | Spin-outs |
+|---|---|---|---|---|---|
+| BAYAF | 1.2 | 23 | 3 → 1 | 3 → 1 | 1 → 0 |
+| BAYB | 1 | 23 | 2 → 2 | 2 → 1 | 2 → 1 |
+| BAYC | 1 | 23 | 3 → 1 | 1 → 1 | 0 → 0 |
+| FLORA | 1 | 23 | 1 → 1 | 1 → 1 | 0 → 0 |
+| FLORB | 1 | 23 | 3 → 1 | 3 → 1 | 1 → 0 |
+| FLORC | 1 | 23 | 1 → 1 | 1 → 1 | 0 → 1 |
+| JUNGA | 1 | 25 | 1 → 1 | 1 → 1 | 4 → 1 |
+| JUNGB | 1 | 25 | 2 → 1 | 2 → 1 | 1 → 0 |
+| JUNGC | 1 | 25 | 2 → 1 | 4 → 1 | 3 → 0 |
+| DESA | 1 | 25 | 3 → 2 | 3 → 1 | 0 → 0 |
+| DESB | 1 | 25 | 3 → 1 | 2 → 1 | 1 → 0 |
+| DESC | 1 | 25 | 4 → 2 | 3 → 2 | 0 → 0 |
+| OVAL2 | 1 | 23 | 4 → 1 | 4 → 1 | 0 → 0 |
+| OVAL3 | 1 | 23 | 1 → 1 | 1 → 1 | 1 → 0 |
+| SPRING | 1 | 23 | 1 → 1 | 1 → 1 | 0 → 0 |
+| SPRING2 | 1 | 23 | 1 → 1 | 1 → 1 | 0 → 0 |
+| FUKUOKA | 1.2 | 23 | 1 → 1 | 1 → 0 | 0 → 0 |
+| ENGAF | 1 | 23 | 3 → 1 | 3 → 0 | 2 → 0 |
+| ENGAR | 0.8 | 23 | 1 → 1 | 1 → 1 | 0 → 0 |
+| ENGBF | 0.7 | 23 | 4 → 2 | 3 → 1 | 2 → 0 |
+| ENGBR | 0.7 | 18 | 1 → 1 | 1 → 1 | 2 → 3 |
+| ENGCF | 0.8 | 23 | 1 → 1 | 1 → 1 | 0 → 0 |
+| ENGCR | 0 | 5 | 1 → 1 | 1 → 1 | 1 → 1 |
+| JAPAF | 0.3 | 23 | 0 → 2 | 1 → 1 | 1 → 0 |
+| JAPAR | 0.5 | 23 | 1 → 1 | 1 → 1 | 0 → 0 |
+| JAPBF | 0.7 | 23 | 1 → 1 | 1 → 1 | 1 → 0 |
+| JAPBR | 0.7 | 23 | 2 → 1 | 2 → 1 | 0 → 0 |
+| JAPCF | 1 | 23 | 1 → 2 | 1 → 1 | 1 → 0 |
+| JAPCR | 1 | 23 | 3 → 1 | 2 → 1 | 0 → 0 |
+| PACAF | 1 | 25 | 2 → 1 | 2 → 0 | 3 → 3 |
+| PACAR | 1 | 25 | 1 → 0 | 1 → 0 | 3 → 0 |
+| PACBF | 1 | 25 | 2 → 1 | 2 → 1 | 0 → 0 |
+| PACBR | 1 | 25 | 1 → 2 | 1 → 2 | 1 → 2 |
+| PACCF | 1 | 25 | 1 → 0 | 1 → 0 | 0 → 0 |
+| PACCR | 1 | 25 | 1 → 1 | 1 → 1 | 1 → 0 |
+| ALASAF | 1 | 25 | 2 → 1 | 2 → 1 | 0 → 0 |
+| ALASAR | 1 | 25 | 1 → 1 | 1 → 1 | 0 → 0 |
+| ALASBF | 1 | 25 | 1 → 2 | 1 → 1 | 0 → 0 |
+| ALASBR | 1 | 25 | 1 → 1 | 1 → 1 | 0 → 0 |
+| ALASCF | 1 | 25 | 1 → 1 | 1 → 2 | 0 → 1 |
+| ALASCR | 1 | 25 | 3 → 3 | 2 → 3 | 1 → 1 |
+| OVAL1F | 1 | 23 | 1 → 1 | 1 → 1 | 0 → 0 |
+| OVAL2F | 0.7 | 13 | 1 → 1 | 1 → 1 | 0 → 1 |
+| BEACH1F | 1 | 23 | 4 → 1 | 2 → 1 | 0 → 1 |
+| BEACH1R | 1 | 23 | 2 → 1 | 2 → 1 | 2 → 0 |
+| BEACH2F | 1 | 23 | 3 → 1 | 1 → 1 | 0 → 2 |
+| BEACH2R | 1 | 23 | 2 → 0 | 2 → 0 | 0 → 0 |
+| DTOWN1F | 1 | 23 | 2 → 3 | 2 → 3 | 3 → 1 |
+| DTOWN1R | 1 | 23 | 3 → 1 | 3 → 1 | 1 → 0 |
+| DTOWN2F | 1 | 23 | 1 → 1 | 1 → 1 | 2 → 0 |
+| DTOWN2R | 1 | 23 | 1 → 0 | 1 → 0 | 0 → 0 |
+| DTOWN3F | 1 | 23 | 1 → 1 | 1 → 2 | 1 → 2 |
+| DTOWN3R | 1 | 23 | 1 → 1 | 1 → 1 | 0 → 0 |
+| FWAY1F | 1 | 23 | 2 → 1 | 2 → 1 | 1 → 0 |
+| FWAY1R | 1 | 23 | 1 → 0 | 1 → 0 | 0 → 0 |
+| NTOWN1F | 1 | 23 | 2 → 1 | 2 → 1 | 0 → 1 |
+| NTOWN1R | 1 | 23 | 1 → 1 | 1 → 1 | 0 → 0 |
+| NTOWN2F | 1 | 23 | 3 → 1 | 3 → 1 | 1 → 1 |
+| NTOWN2R | 1 | 23 | 2 → 3 | 1 → 1 | 0 → 0 |
+| NTOWN3F | 1 | 23 | 1 → 1 | 1 → 1 | 0 → 0 |
+| NTOWN3R | 1 | 23 | 1 → 2 | 1 → 2 | 0 → 0 |
+| SANTA1F | 1.4 | 23 | 2 → 1 | 2 → 1 | 0 → 0 |
+| SANTA1R | 1 | 23 | 3 → 2 | 3 → 1 | 0 → 1 |
+| TOPAN1F | 1 | 23 | 1 → 1 | 1 → 1 | 0 → 1 |
+| TOPAN1R | 1 | 23 | 2 → 0 | 1 → 0 | 0 → 0 |
+| TOPAN2F | 0.1 | 5 | 0 → 1 | 1 → 2 | 1 → 2 |
+| TOPAN2R | 1 | 23 | 1 → 1 | 1 → 2 | 0 → 1 |
+| BEACH3F | 1 | 23 | 3 → 2 | 3 → 1 | 1 → 0 |
+| BEACH3R | 1 | 23 | 1 → 1 | 1 → 1 | 0 → 1 |
+| HWOOD1F | 1 | 23 | 2 → 2 | 1 → 1 | 0 → 0 |
+| HWOOD1R | 1 | 23 | 2 → 1 | 1 → 1 | 0 → 1 |
+| TOVAL1F | 1 | 23 | 1 → 1 | 1 → 1 | 0 → 0 |
+| TOVAL1R | 1 | 23 | 2 → 1 | 2 → 0 | 0 → 0 |
+| RIVER1F | 1 | 23 | 2 → 3 | 1 → 2 | 1 → 0 |
+| RIVER1R | 1 | 23 | 2 → 1 | 1 → 1 | 0 → 0 |
+| SANTA2F | 1 | 23 | 2 → 2 | 1 → 1 | 0 → 0 |
+| SANTA2R | 1 | 23 | 1 → 2 | 1 → 1 | 0 → 0 |
+| SKID2F | 1 | 23 | 2 → 1 | 1 → 1 | 1 → 0 |
+| SKID2R | 1 | 23 | 4 → 1 | 2 → 1 | 0 → 0 |
+| SUN1F | 1 | 23 | 2 → 2 | 2 → 1 | 0 → 1 |
+| SUN1R | 1 | 23 | 3 → 2 | 2 → 1 | 0 → 0 |
+| ICEAF | 1 | 25 | 3 → 3 | 1 → 2 | 0 → 1 |
+| ICEAR | 1 | 25 | 2 → 3 | 2 → 3 | 1 → 1 |
+| ICEBF | 1 | 25 | 2 → 1 | 1 → 1 | 0 → 0 |
+| ICEBR | 1 | 25 | 1 → 1 | 1 → 1 | 1 → 0 |
+| ICECF | 1 | 25 | 3 → 2 | 2 → 1 | 6 → 7 |
+| ICECR | 1 | 25 | 1 → 1 | 1 → 1 | 0 → 1 |
+| ICEDF | 1 | 25 | 1 → 2 | 1 → 1 | 1 → 1 |
+| ICEDR | 1 | 25 | 1 → 2 | 1 → 1 | 0 → 0 |
+| DESAF | 1 | 25 | 3 → 2 | 1 → 1 | 0 → 0 |
+| DESAR | 1 | 25 | 2 → 1 | 1 → 1 | 0 → 0 |
+| DESBF | 1 | 25 | 1 → 1 | 1 → 1 | 0 → 0 |
+| DESBR | 1 | 25 | 4 → 1 | 3 → 0 | 0 → 0 |
+| DESCF | 1 | 25 | 1 → 3 | 1 → 2 | 1 → 0 |
+| DESCR | 1 | 25 | 1 → 2 | 1 → 1 | 0 → 0 |
+| DESDF | 1 | 25 | 2 → 2 | 2 → 2 | 0 → 0 |
+| DESDR | 1 | 25 | 2 → 1 | 1 → 1 | 1 → 1 |
+| WATAF | 1 | 25 | 2 → 1 | 1 → 1 | 0 → 1 |
+| WATAR | 1 | 25 | 4 → 2 | 3 → 1 | 0 → 0 |
+| WATBF | 1 | 25 | 2 → 2 | 2 → 2 | 1 → 0 |
+| WATBR | 1 | 25 | 2 → 2 | 2 → 2 | 0 → 0 |
+| WATCF | 1 | 25 | 1 → 2 | 1 → 1 | 2 → 0 |
+| WATCR | 1 | 25 | 2 → 2 | 1 → 2 | 0 → 0 |
+| WATDF | 1 | 25 | 3 → 3 | 3 → 2 | 1 → 0 |
+| WATDR | 1 | 25 | 2 → 1 | 1 → 1 | 0 → 0 |
+| TFUKUOKA | 1 | 23 | 1 → 1 | 1 → 1 | 0 → 0 |
+| TFUKUOKA2 | 1 | 23 | 1 → 1 | 1 → 1 | 0 → 0 |
+| THOCKEN | 1 | 23 | 1 → 1 | 1 → 1 | 1 → 0 |
+| THOCKEN2 | 1 | 23 | 1 → 0 | 1 → 0 | 1 → 0 |
+| THOCKEN3 | 1 | 23 | 1 → 1 | 1 → 1 | 0 → 0 |
+| TMONZA | 1 | 23 | 2 → 1 | 1 → 1 | 0 → 0 |
+| TMONZA2 | 1 | 23 | 2 → 1 | 1 → 1 | 0 → 0 |
+| TROCK | 1 | 23 | 2 → 1 | 1 → 1 | 1 → 0 |
+| TROCK2 | 1 | 23 | 1 → 1 | 1 → 1 | 0 → 0 |
+| TSCHILT | 1 | 23 | 1 → 2 | 1 → 1 | 1 → 0 |
+| TSCHILT2 | 1 | 23 | 1 → 2 | 1 → 1 | 1 → 0 |
+| TSEBRING | 1 | 23 | 2 → 1 | 1 → 1 | 0 → 0 |
+| TSEBRING2 | 1 | 23 | 1 → 1 | 1 → 1 | 0 → 0 |
+| TSILVER | 1 | 23 | 1 → 0 | 1 → 0 | 0 → 1 |
+| TSILVER2 | 1 | 23 | 4 → 0 | 3 → 0 | 0 → 1 |
+| TSILVER3 | 1 | 23 | 3 → 3 | 4 → 2 | 1 → 1 |
+| TSPRING | 1 | 23 | 1 → 1 | 1 → 1 | 0 → 0 |
+| TSPRING2 | 1 | 23 | 1 → 1 | 1 → 1 | 1 → 1 |
+| TSPRING3 | 1 | 23 | 1 → 0 | 1 → 0 | 0 → 1 |
+| FR3TPF | 0.7 | 13 | 1 → 2 | 1 → 1 | 0 → 0 |
+
+</details>
 
 ### What is left
 
