@@ -7,7 +7,7 @@ import {test} from "node:test";
 import {
   DEFAULT_LAPS, DEFAULT_MANIFEST, DEFAULT_SAMPLE_FRAMES, DEFAULT_TRACKS, DEFAULT_WARMUP_SECONDS, NOT_IN_BUNDLE,
   SAMPLE_FRAMES, WARM_UP, classifyEvent, exitCode, gameFrames, packTracks, parseOptions, percentile, raceUrl,
-  resolveTracks, siteBase, summarize, totals, trackFailed,
+  resolveTracks, settleWithin, siteBase, summarize, totals, trackFailed,
 } from "../../rust/crates/fr3-play/web/bench.mjs";
 import {DEFAULT_TRACKS as TS_DEFAULT_TRACKS, installedTracks} from "../../engine/scripts/bench.mjs";
 
@@ -173,4 +173,12 @@ test("the gate fails a track with any error or no race, and the run when any tra
   assert.deepEqual(totals([clean, erred, noRace, slow], [{trackId: "OVAL1F", reason: NOT_IN_BUNDLE}]), {
     tracks: 5, measured: 4, raced: 2, failed: 2, withErrors: 2, notStarted: 1, notMoving: 1, skipped: 1,
   });
+});
+
+test("a failed track's diagnostic read gives up on a page that never answers", async () => {
+  assert.equal(await settleWithin(Promise.resolve({error: "x"}), 1000, null).then(v => v.error), "x");
+  assert.equal(await settleWithin(Promise.reject(new Error("closed")), 1000, null), null);
+  const started = Date.now();
+  assert.equal(await settleWithin(new Promise(() => {}), 20, "gave up"), "gave up");
+  assert.ok(Date.now() - started < 1000);
 });

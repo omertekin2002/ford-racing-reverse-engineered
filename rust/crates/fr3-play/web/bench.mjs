@@ -289,6 +289,22 @@ export const SAMPLE_FRAMES = ({ frames }) => new Promise(resolve => {
   requestAnimationFrame(step);
 });
 
+/** How long the bench waits for a failed track's page to report its own error before closing it. */
+export const DIAGNOSTIC_TIMEOUT_MS = 5000;
+
+/** `promise`'s value, or `fallback` if it rejects or has not settled within `ms`. */
+export async function settleWithin(promise, ms, fallback) {
+  let timer;
+  try {
+    return await Promise.race([
+      promise.catch(() => fallback),
+      new Promise(resolve => { timer = setTimeout(() => resolve(fallback), ms); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Serve `root` read-only on 127.0.0.1. */
 async function serve(root) {
   const server = createServer(async (request, response) => {
@@ -418,8 +434,10 @@ async function measureTrack(browser, base, trackId, options) {
   } catch (error) {
     if (error.stats) noteError(error.stats);
     else {
-      // The game may have reported why it stopped; keep that as well as the bench's own reason.
-      noteError(await page.evaluate(() => { try { return window.fr3Stats?.() ?? null; } catch { return null; } }).catch(() => null));
+      // The game may have reported why it stopped; keep that as well as the bench's own reason. A page whose main
+      // thread is wedged (the usual reason for a timeout) never runs this, so give up on it after a few seconds.
+      noteError(await settleWithin(
+        page.evaluate(() => { try { return window.fr3Stats?.() ?? null; } catch { return null; } }), DIAGNOSTIC_TIMEOUT_MS, null));
     }
     errors.push({ kind: "race", message: `${trackId}: ${error.message}` });
   } finally {
