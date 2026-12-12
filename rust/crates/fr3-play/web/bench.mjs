@@ -1,0 +1,528 @@
+#!/usr/bin/env node
+// Headless per-track bench for the Rust browser build (web/build.sh's output), the Rust counterpart of
+// engine/scripts/bench.mjs.
+//
+// Serves a built bundle from 127.0.0.1 (or takes the URL of one), and for each track opens
+// index.html?track=<ID>&mode=RACING&autopilot&laps=<n> in headless Chromium through Playwright. It waits for the race
+// screen and the Racing phase, lets the race run a fixed amount of race time on the autopilot, then samples a fixed
+// window of the game's frames through `window.fr3Stats()`: frame times, draws and triangles. Every page error,
+// console error, failed request, HTTP error and `fr3Stats().error` is recorded against its track. A track the bundle
+// does not offer (no pack for it in packs.json) is reported as skipped, with the reason. Writes one JSON report and
+// exits non-zero if any measured track had an error or never reached the race.
+//
+//   NODE_PATH=engine/node_modules node rust/crates/fr3-play/web/bench.mjs --site rust/target/fr3-play-web
+//   ... --tracks ENGAF,TMONZA
+//   ... --all --warmup-seconds 5 --sample-frames 60      # every track in the game manifest
+//
+// See rust/README.md ("Benching the browser build"). Timings under software GL (SwiftShader) are not real-GPU numbers;
+// draw and triangle counts are the stable baseline.
+
+import { execFileSync } from "node:child_process";
+import { createReadStream } from "node:fs";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+
+import { installedTracks } from "../../../../engine/scripts/bench.mjs";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
+/** The TypeScript bench's default tracks, so the two reports line up. */
+export const DEFAULT_TRACKS = ["ENGAF", "DTOWN1F", "TMONZA", "ICEAF"];
+/** Race time run after the Racing phase starts, before sampling (the TypeScript bench's default). */
+export const DEFAULT_WARMUP_SECONDS = 60;
+export const DEFAULT_SAMPLE_FRAMES = 300;
+/**
+ * Laps per race. The page's default is three, which a short track can finish inside the warm-up and the sample at a
+ * real GPU's frame rate; nine (the menu's most) keeps the car racing however long the bench runs.
+ */
+export const DEFAULT_LAPS = 9;
+/** The speed smoke.mjs takes as the car having got going on the autopilot. */
+export const MOVING_MPH = 20;
+/** The game's statistics keep at most 600 frame times (`FrameTimes` in src/game.rs); the bench matches that limit. */
+export const MAX_SAMPLE_FRAMES = 600;
+/** Every track the game ships, as `scripts/build_web.py` records them (125 tracks). */
+export const DEFAULT_MANIFEST = path.join(ROOT, "analysis/game-file-manifest.json");
+
+const USAGE = `Usage: node rust/crates/fr3-play/web/bench.mjs [options]
+  (with Playwright resolvable, e.g. NODE_PATH=engine/node_modules)
+
+  --site <dir>          Built bundle, web/build.sh's OUT (default: rust/target/fr3-play-web)
+  --url <url>           Bench a bundle already served at this URL instead of serving --site
+  --out <file>          Report path (default: artifacts/bench/rust-frame-stats.json)
+  --tracks <A,B,...>    Track ids to measure (default: ${DEFAULT_TRACKS.join(",")})
+  --all                 Every track in the game manifest and the bundle's packs.json; tracks the
+                        bundle has no pack for are listed as skipped
+  --manifest <file>     Game file manifest for --all (default: analysis/game-file-manifest.json)
+  --car <id>            Player car (default: the page's, FORD_GT)
+  --laps <n>            Laps per race (default: ${DEFAULT_LAPS}, so no race finishes while it is measured)
+  --warmup-seconds <s>  Race time to run after the race starts before sampling (default: ${DEFAULT_WARMUP_SECONDS})
+  --sample-frames <n>   Game frames to sample per track, at most ${MAX_SAMPLE_FRAMES} (default: ${DEFAULT_SAMPLE_FRAMES})
+  --width <px>          Browser viewport width (default: 1280)
+  --height <px>         Browser viewport height (default: 720)
+  --timeout <s>         Per-track time limit in seconds (default: 600)
+  -h, --help            Show this help
+`;
+
+const CONTENT_TYPES = {
+  ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
+  ".json": "application/json", ".wasm": "application/wasm", ".txt": "text/plain; charset=utf-8",
+  ".css": "text/css; charset=utf-8", ".png": "image/png", ".ico": "image/x-icon",
+};
+
+function positiveNumber(value, name) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number <= 0) throw new Error(`${name} must be a positive number, got ${value}`);
+  return number;
+}
+
+function positiveInt(value, name) {
+  const number = Number(value);
+  if (!Number.isInteger(number) || number < 1) throw new Error(`${name} must be a positive integer, got ${value}`);
+  return number;
+}
+
+/** The command line as options. Relative paths resolve against `cwd`. */
+export function parseOptions(argv, cwd = process.cwd()) {
+  const { values } = parseArgs({
+    args: argv,
+    options: {
+      site: { type: "string" }, url: { type: "string" }, out: { type: "string" }, tracks: { type: "string" },
+      all: { type: "boolean" }, manifest: { type: "string" }, car: { type: "string" }, laps: { type: "string" },
+      "warmup-seconds": { type: "string" }, "sample-frames": { type: "string" },
+      width: { type: "string" }, height: { type: "string" }, timeout: { type: "string" },
+      help: { type: "boolean", short: "h" },
+    },
+    strict: true,
+  });
+  if (values.all && values.tracks) throw new Error("Pass either --tracks or --all, not both");
+  if (values.site && values.url) throw new Error("Pass either --site or --url, not both");
+  const sampleFrames = positiveInt(values["sample-frames"] ?? DEFAULT_SAMPLE_FRAMES, "--sample-frames");
+  if (sampleFrames > MAX_SAMPLE_FRAMES) throw new Error(`--sample-frames must be at most ${MAX_SAMPLE_FRAMES}`);
+  const laps = positiveInt(values.laps ?? DEFAULT_LAPS, "--laps");
+  if (laps > 9) throw new Error("--laps must be at most 9 (the menu's most)");
+  const ids = list => list.split(",").map(id => id.trim().toUpperCase()).filter(Boolean);
+  const tracks = values.all ? "all" : ids(values.tracks ?? DEFAULT_TRACKS.join(","));
+  if (tracks !== "all" && !tracks.length) throw new Error("--tracks names no track");
+  return {
+    help: Boolean(values.help),
+    site: values.url ? null : path.resolve(cwd, values.site ?? path.join(ROOT, "rust/target/fr3-play-web")),
+    url: values.url ? siteBase(values.url) : null,
+    out: path.resolve(cwd, values.out ?? path.join(ROOT, "artifacts/bench/rust-frame-stats.json")),
+    tracks,
+    manifest: path.resolve(cwd, values.manifest ?? DEFAULT_MANIFEST),
+    car: values.car ? values.car.trim().toUpperCase() : null,
+    laps,
+    warmupSeconds: positiveNumber(values["warmup-seconds"] ?? DEFAULT_WARMUP_SECONDS, "--warmup-seconds"),
+    sampleFrames,
+    width: positiveInt(values.width ?? 1280, "--width"),
+    height: positiveInt(values.height ?? 720, "--height"),
+    timeoutMs: positiveInt(values.timeout ?? 600, "--timeout") * 1000,
+  };
+}
+
+/** The directory URL a bundle is served from, given it or its index.html (query and hash dropped), with no trailing slash. */
+export function siteBase(url) {
+  const parsed = new URL(url);
+  parsed.search = "";
+  parsed.hash = "";
+  parsed.pathname = parsed.pathname.replace(/\/index\.html$/i, "/").replace(/\/+$/, "");
+  return parsed.toString().replace(/\/+$/, "");
+}
+
+/** The race page for one track: straight into a RACING race on the autopilot (see `run` in src/lib.rs). */
+export function raceUrl(base, trackId, { car = null, laps = DEFAULT_LAPS } = {}) {
+  const params = new URLSearchParams({ track: trackId, mode: "RACING" });
+  if (car) params.set("car", car);
+  params.set("laps", String(laps));
+  // `autopilot` is a flag: the page only asks whether it is present.
+  return `${base}/index.html?${params}&autopilot`;
+}
+
+/** The value at quantile `q` of sorted `values`, picked as `FrameTimes::summary` in src/game.rs picks it. */
+export function percentile(sorted, q) {
+  if (!sorted.length) return null;
+  return sorted[Math.round((sorted.length - 1) * q)];
+}
+
+/** Count, mean, p50, p95 and max of `values` (null when there are none), rounded to `digits` decimals. */
+export function summarize(values, digits = 3) {
+  const finite = values.filter(Number.isFinite);
+  if (!finite.length) return { count: 0, mean: null, p50: null, p95: null, max: null };
+  const sorted = [...finite].sort((a, b) => a - b);
+  const round = value => Number(value.toFixed(digits));
+  return {
+    count: sorted.length,
+    mean: round(sorted.reduce((sum, value) => sum + value, 0) / sorted.length),
+    p50: round(percentile(sorted, 0.5)),
+    p95: round(percentile(sorted, 0.95)),
+    max: round(sorted[sorted.length - 1]),
+  };
+}
+
+/**
+ * Per-frame values from the page's samples: one sample per animation frame, each `{ t, frames, ... }` with the
+ * frame's timestamp and the game's frame counter. A game frame is a sample whose counter moved on from the one
+ * before; its time is the time since the previous game frame. Returns `{ frameMs, draws, triangles }` arrays.
+ */
+export function gameFrames(samples) {
+  const frameMs = [], draws = [], triangles = [];
+  let previous = null;
+  for (const sample of samples) {
+    if (previous && sample.frames > previous.frames) {
+      // Several game frames between two samples cannot happen (a game frame is an animation frame); spread the
+      // time over them rather than count one long frame if it ever does.
+      const count = sample.frames - previous.frames;
+      for (let i = 0; i < count; i++) frameMs.push((sample.t - previous.t) / count);
+      draws.push(sample.draws);
+      triangles.push(sample.triangles);
+    }
+    if (!previous || sample.frames !== previous.frames) previous = sample;
+  }
+  return { frameMs, draws, triangles };
+}
+
+/** Track ids in a bundle's packs.json (`{ tracks: { ID: "track-id.pak" } }`), upper-cased. */
+export function packTracks(packList) {
+  return Object.keys(packList?.tracks ?? {}).map(id => id.toUpperCase()).sort();
+}
+
+export const NOT_IN_BUNDLE = "no pack for it in the bundle's packs.json, so the Rust menu does not offer it";
+
+/**
+ * Which tracks to race and which to skip. `requested` is a list of ids or "all"; `offered` the bundle's tracks
+ * (packs.json); `installed` the game's tracks (the manifest), for --all. A track the bundle does not offer is skipped
+ * with the reason; with --all, a bundle built from the whole game (`--tracks all`) offers every track the Rust menu
+ * does (a database record, a model and a racing line that is a closed circuit), so the skipped list is the gap.
+ */
+export function resolveTracks(requested, offered, installed = []) {
+  const offers = new Set(offered.map(id => id.toUpperCase()));
+  const wanted = requested === "all"
+    ? [...new Set([...installed, ...offered].map(id => id.toUpperCase()))].sort()
+    : [...new Set(requested.map(id => id.toUpperCase()))];
+  const race = [], skipped = [];
+  for (const trackId of wanted) {
+    if (offers.has(trackId)) race.push(trackId);
+    else skipped.push({ trackId, reason: NOT_IN_BUNDLE });
+  }
+  return { total: wanted.length, race, skipped };
+}
+
+/**
+ * An error entry for a page event, or null when the event is not an error. Kinds: `page` (an uncaught exception),
+ * `console` (console.error), `network` (a request that failed), `http` (a response of 400 or more) and `stats`
+ * (`fr3Stats().error`, the game's own report of what stopped it). `race` entries (never reached the race, left it)
+ * come from the bench itself.
+ */
+export function classifyEvent(event) {
+  switch (event.type) {
+    case "pageerror": return { kind: "page", message: event.message };
+    case "console": return event.level === "error" ? { kind: "console", message: event.text } : null;
+    case "requestfailed": return { kind: "network", message: `${event.url} ${event.errorText ?? "failed"}` };
+    case "response": return event.status >= 400 ? { kind: "http", message: `HTTP ${event.status} ${event.url}` } : null;
+    case "stats": return event.error ? { kind: "stats", message: String(event.error) } : null;
+    default: throw new Error(`Unknown page event ${event.type}`);
+  }
+}
+
+/** Whether a measured track fails the gate: any error, or no race (the race screen, then the Racing phase). */
+export function trackFailed(result) {
+  return result.errors.length > 0 || !result.started;
+}
+
+/** The report's totals: tracks considered, raced cleanly, failed (errors or no race), with errors, and skipped. */
+export function totals(results, skipped) {
+  const failed = results.filter(trackFailed);
+  return {
+    tracks: results.length + skipped.length,
+    measured: results.length,
+    raced: results.length - failed.length,
+    failed: failed.length,
+    withErrors: results.filter(result => result.errors.length).length,
+    notStarted: results.filter(result => !result.started).length,
+    notMoving: results.filter(result => result.started && !result.moving).length,
+    skipped: skipped.length,
+  };
+}
+
+/** The process's exit code: 1 when any measured track failed or nothing was measured, else 0. */
+export function exitCode(results) {
+  return results.length === 0 || results.some(trackFailed) ? 1 : 0;
+}
+
+/**
+ * Run in the page: animation frames until the race has advanced `seconds` of race time past `from` (the game's
+ * `raceSeconds`), or the game reports an error or leaves the Racing phase. Resolves with the last statistics and
+ * the most mph seen.
+ */
+export const WARM_UP = ({ from, seconds }) => new Promise(resolve => {
+  let maxMph = 0;
+  const step = () => {
+    let stats = {};
+    try { stats = window.fr3Stats?.() ?? {}; } catch (error) { stats = { error: String(error) }; }
+    if (Number.isFinite(stats.mph)) maxMph = Math.max(maxMph, stats.mph);
+    if (stats.error || stats.phase !== "Racing" || stats.raceSeconds - from >= seconds) resolve({ stats, maxMph });
+    else requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+});
+
+/**
+ * Run in the page: sample `window.fr3Stats()` at every animation frame until `frames` game frames have passed (the
+ * counter moved on `frames` times), or the game reports an error or leaves the Racing phase. Resolves with the
+ * samples (see `gameFrames`), the last statistics and the most mph seen.
+ */
+export const SAMPLE_FRAMES = ({ frames }) => new Promise(resolve => {
+  const samples = [];
+  let first = null, maxMph = 0;
+  const step = t => {
+    let stats = {};
+    try { stats = window.fr3Stats?.() ?? {}; } catch (error) { stats = { error: String(error) }; }
+    if (Number.isFinite(stats.mph)) maxMph = Math.max(maxMph, stats.mph);
+    samples.push({ t, frames: stats.frames, draws: stats.draws, triangles: stats.triangles });
+    first ??= stats.frames;
+    if (stats.error || stats.phase !== "Racing" || stats.frames - first >= frames) resolve({ samples, stats, maxMph });
+    else requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+});
+
+/** Serve `root` read-only on 127.0.0.1. */
+async function serve(root) {
+  const server = createServer(async (request, response) => {
+    try {
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      let file = path.join(root, decodeURIComponent(url.pathname));
+      if (!file.startsWith(root + path.sep) && file !== root) throw Object.assign(new Error("outside root"), { code: "ENOENT" });
+      if ((await stat(file)).isDirectory()) file = path.join(file, "index.html");
+      const info = await stat(file);
+      response.writeHead(200, {
+        "Content-Type": CONTENT_TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream",
+        "Content-Length": info.size, "Cache-Control": "no-store",
+      });
+      if (request.method === "HEAD") response.end();
+      else createReadStream(file).pipe(response);
+    } catch (error) {
+      response.writeHead(error?.code === "ENOENT" || error?.code === "ENOTDIR" ? 404 : 500).end();
+    }
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  return { server, base: `http://127.0.0.1:${server.address().port}` };
+}
+
+function revision() {
+  try {
+    const head = execFileSync("git", ["-C", ROOT, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const dirty = execFileSync("git", ["-C", ROOT, "status", "--porcelain", "--", "rust/crates"], { encoding: "utf8" }).trim();
+    return dirty ? `${head}-dirty` : head;
+  } catch {
+    return null;
+  }
+}
+
+async function measureTrack(browser, base, trackId, options) {
+  const errors = [];
+  // Settles at the first error: a track that has one fails the gate, so the wait for its race stops there (a pack
+  // the server lacks leaves the game on its loading screen, which would otherwise hold the track to its timeout).
+  let firstError;
+  const errorSeen = new Promise(resolve => { firstError = resolve; });
+  const record = event => {
+    const entry = classifyEvent(event);
+    if (entry) {
+      errors.push(entry);
+      firstError(entry);
+    }
+  };
+  const context = await browser.newContext({ viewport: { width: options.width, height: options.height } });
+  const page = await context.newPage();
+  page.on("pageerror", error => record({ type: "pageerror", message: error.message }));
+  page.on("console", message => record({ type: "console", level: message.type(), text: message.text() }));
+  page.on("requestfailed", request => record({ type: "requestfailed", url: request.url(), errorText: request.failure()?.errorText }));
+  page.on("response", response => record({ type: "response", status: response.status(), url: response.url() }));
+  const deadline = Date.now() + options.timeoutMs;
+  const remaining = () => Math.max(1, deadline - Date.now());
+  const beforeDeadline = async (promise, what) => {
+    let timer;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${what} timed out`)), remaining()); }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  /** The statistics once `test` holds for them (or they carry an error), polled every 50 ms, or the first error. */
+  const until = (test, what) => Promise.race([
+    page.waitForFunction(test, undefined, { timeout: remaining(), polling: 50 }).then(handle => handle.jsonValue()),
+    errorSeen.then(entry => { throw new Error(`stopped waiting after the first error (${entry.kind})`); }),
+  ]).catch(error => { throw new Error(`${what}: ${error.message.split("\n")[0]}`); });
+  const result = {
+    trackId, carId: null, started: false, moving: false, maxMph: 0, adapter: null,
+    timings: { firstFrameMs: null, raceScreenMs: null, racingMs: null }, errors,
+  };
+  const t0 = Date.now();
+  const noteError = stats => record({ type: "stats", error: stats?.error });
+  try {
+    await page.goto(raceUrl(base, trackId, options), { timeout: remaining() });
+    const first = await until(() => { const s = window.fr3Stats?.(); return s && (s.frames > 0 || s.error) ? s : null; },
+      "no first frame");
+    result.timings.firstFrameMs = Date.now() - t0;
+    if (first.error) throw Object.assign(new Error("the game stopped"), { stats: first });
+    const onRace = await until(() => { const s = window.fr3Stats?.(); return s && (s.screen === "race" || s.error) ? s : null; },
+      "never reached the race screen");
+    result.timings.raceScreenMs = Date.now() - t0;
+    if (onRace.error) throw Object.assign(new Error("the game stopped"), { stats: onRace });
+    const racing = await until(() => { const s = window.fr3Stats?.(); return s && (s.phase === "Racing" || s.error) ? s : null; },
+      "never reached the Racing phase");
+    result.timings.racingMs = Date.now() - t0;
+    if (racing.error) throw Object.assign(new Error("the game stopped"), { stats: racing });
+    if (racing.track?.toUpperCase() !== trackId) {
+      errors.push({ kind: "race", message: `raced ${racing.track} instead of ${trackId}` });
+    }
+    result.started = true;
+    result.carId = racing.car ?? null;
+    result.adapter = racing.adapter ?? null;
+    const warmup = await beforeDeadline(page.evaluate(WARM_UP, { from: racing.raceSeconds, seconds: options.warmupSeconds }), "warm-up");
+    result.warmup = {
+      raceSeconds: Number((warmup.stats.raceSeconds - racing.raceSeconds).toFixed(1)),
+      frames: warmup.stats.frames - racing.frames,
+    };
+    const sample = warmup.stats.error || warmup.stats.phase !== "Racing" ? null
+      : await beforeDeadline(page.evaluate(SAMPLE_FRAMES, { frames: options.sampleFrames }), "sampling");
+    const stats = sample?.stats ?? warmup.stats;
+    noteError(stats);
+    result.maxMph = Number(Math.max(racing.mph ?? 0, warmup.maxMph, sample?.maxMph ?? 0).toFixed(1));
+    result.moving = result.maxMph > MOVING_MPH;
+    if (!stats.error && stats.phase !== "Racing") {
+      errors.push({ kind: "race", message: `left the Racing phase (${stats.phase}) before the sample ended` });
+    }
+    if (sample) {
+      const frames = gameFrames(sample.samples);
+      result.sample = {
+        frames: frames.frameMs.length,
+        raceSeconds: Number((stats.raceSeconds - warmup.stats.raceSeconds).toFixed(1)),
+        frameMs: summarize(frames.frameMs),
+        draws: summarize(frames.draws, 1),
+        triangles: summarize(frames.triangles, 1),
+      };
+    }
+    // The game's own frame-time summary, over its last 300 to 600 frames (warm-up included).
+    result.gameFrameMs = { mean: stats.meanMs, p50: stats.p50Ms, p95: stats.p95Ms, p99: stats.p99Ms };
+    result.atEnd = { phase: stats.phase, raceSeconds: stats.raceSeconds, lap: stats.lap, place: stats.place, mph: stats.mph };
+  } catch (error) {
+    if (error.stats) noteError(error.stats);
+    else {
+      // The game may have reported why it stopped; keep that as well as the bench's own reason.
+      noteError(await page.evaluate(() => { try { return window.fr3Stats?.() ?? null; } catch { return null; } }).catch(() => null));
+    }
+    errors.push({ kind: "race", message: `${trackId}: ${error.message}` });
+  } finally {
+    await context.close();
+  }
+  return result;
+}
+
+function describe(result) {
+  if (trackFailed(result)) return `FAILED\n  ${result.errors.map(e => `${e.kind}: ${e.message}`).join("\n  ") || "never reached the race"}\n`;
+  const s = result.sample;
+  return `${s.frameMs.p50} ms/frame (p50, p95 ${s.frameMs.p95}), ${s.draws.p50} draws, ${s.triangles.p50} triangles, `
+    + `${result.moving ? "" : "NOT MOVING, "}max ${result.maxMph} mph, race screen at ${result.timings.raceScreenMs} ms\n`;
+}
+
+async function main() {
+  const options = parseOptions(process.argv.slice(2));
+  if (options.help) {
+    process.stdout.write(USAGE);
+    return 0;
+  }
+  if (options.site) {
+    try {
+      await stat(path.join(options.site, "fr3_play_bg.wasm"));
+      await stat(path.join(options.site, "packs.json"));
+    } catch {
+      throw new Error(`No built bundle at ${options.site}. Build it first (from rust/):\n`
+        + "  crates/fr3-play/web/build.sh ../game target/fr3-play-web --tracks all");
+    }
+  }
+  let installed = [];
+  if (options.tracks === "all") {
+    try {
+      installed = installedTracks(JSON.parse(await readFile(options.manifest, "utf8")).map(entry => entry.path));
+    } catch (error) {
+      throw new Error(`Cannot read the game manifest ${options.manifest}: ${error.message}`);
+    }
+  }
+  let chromium;
+  try {
+    ({ chromium } = createRequire(import.meta.url)("playwright"));
+  } catch {
+    throw new Error("Playwright is missing: run `npm --prefix engine ci` and `npx --prefix engine playwright install chromium`, "
+      + "then run the bench with NODE_PATH=engine/node_modules");
+  }
+  const served = options.site ? await serve(options.site) : null;
+  const base = served?.base ?? options.url;
+  let browser;
+  try {
+    const response = await fetch(`${base}/packs.json`);
+    if (!response.ok) throw new Error(`${base}/packs.json: HTTP ${response.status}`);
+    const offered = packTracks(await response.json());
+    const plan = resolveTracks(options.tracks, offered, installed);
+    process.stderr.write(`[bench] ${plan.race.length} of ${plan.total} track(s) to race, ${plan.skipped.length} skipped `
+      + `(the bundle offers ${offered.length})\n`);
+    // As smoke.mjs launches it: SwiftShader keeps WebGL2 available in headless Chromium without a GPU.
+    browser = await chromium.launch({ headless: true, args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"] });
+    const results = [];
+    for (const [index, trackId] of plan.race.entries()) {
+      process.stderr.write(`[bench] ${index + 1}/${plan.race.length} ${trackId} ... `);
+      const result = await measureTrack(browser, base, trackId, options);
+      results.push(result);
+      process.stderr.write(describe(result));
+    }
+    const adapter = results.find(result => result.adapter)?.adapter ?? null;
+    const report = {
+      generatedUtc: new Date().toISOString(),
+      revision: revision(),
+      bundle: options.site ?? options.url,
+      browser: { name: "chromium", version: browser.version() },
+      adapter,
+      softwareGl: /swiftshader|llvmpipe|software|softpipe/i.test(adapter ?? ""),
+      viewport: { width: options.width, height: options.height },
+      car: options.car,
+      laps: options.laps,
+      warmupSeconds: options.warmupSeconds,
+      sampleFrames: options.sampleFrames,
+      totals: totals(results, plan.skipped),
+      skipped: plan.skipped,
+      tracks: results,
+    };
+    await mkdir(path.dirname(options.out), { recursive: true });
+    await writeFile(options.out, JSON.stringify(report, null, 2) + "\n");
+    const t = report.totals;
+    process.stderr.write(`[bench] ${t.tracks} track(s): ${t.raced} raced cleanly, ${t.failed} failed (${t.withErrors} with errors, `
+      + `${t.notStarted} never raced), ${t.skipped} skipped, ${t.notMoving} raced without getting past ${MOVING_MPH} mph\n`);
+    process.stderr.write(`[bench] wrote ${path.relative(process.cwd(), options.out) || options.out} (adapter: ${adapter})\n`);
+    if (!results.length) process.stderr.write("[bench] no track was measured\n");
+    const failed = results.filter(trackFailed);
+    if (failed.length) process.stderr.write(`[bench] failed: ${failed.map(result => result.trackId).join(", ")}\n`);
+    return exitCode(results);
+  } finally {
+    await browser?.close();
+    if (served) {
+      served.server.closeAllConnections();
+      served.server.close();
+    }
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().then(code => { process.exitCode = code; }, error => {
+    process.stderr.write(`[bench] ${error.message}\n`);
+    process.exitCode = 1;
+  });
+}

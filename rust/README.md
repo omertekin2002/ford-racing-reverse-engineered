@@ -626,6 +626,59 @@ release holding all four; the owner publishes it. `tests/race.rs` drives the
 player's car with the keyboard's controls (5 s of throttle, then full lock) and runs a one-lap race on the autopilot
 from the grid to the finish, without a GPU.
 
+### Benching the browser build
+
+`web/bench.mjs` races the browser bundle track by track in headless Chromium, the Rust counterpart of the TypeScript
+player's `npm --prefix engine run bench` (`docs/performance.md`). The council's gate for shipping the Rust/Wasm
+build on Pages instead of `engine/` is this bench racing every track with no errors, so its report is the list of
+what is left. It is not run in CI. Build a bundle with every track the Rust menu offers, then bench it (from the
+repository root, with Playwright from the engine's dev dependencies):
+
+```sh
+npm --prefix engine ci && npx --prefix engine playwright install chromium     # once
+(cd rust && crates/fr3-play/web/build.sh ../game target/fr3-play-web --tracks all)
+export NODE_PATH=engine/node_modules
+node rust/crates/fr3-play/web/bench.mjs                     # ENGAF, DTOWN1F, TMONZA, ICEAF, as the TypeScript bench
+node rust/crates/fr3-play/web/bench.mjs --tracks TMONZA     # one track
+node rust/crates/fr3-play/web/bench.mjs --all --warmup-seconds 5 --sample-frames 60   # every track, quickly
+node rust/crates/fr3-play/web/bench.mjs --help              # every option (--site, --url, --car, --laps, ...)
+```
+
+It serves `rust/target/fr3-play-web` (`--site`) from 127.0.0.1, or benches a bundle already served (`--url`), and
+for each track opens `index.html?track=<ID>&mode=RACING&laps=9&autopilot` in a fresh context, Chromium on
+SwiftShader as `web/smoke.mjs` launches it. It waits for the first frame, the race screen and the `Racing` phase,
+runs 60 s of race time on the autopilot (`--warmup-seconds`), then reads `fr3Stats()` at every animation frame until
+300 game frames have passed (`--sample-frames`, at most 600). Nine laps (`--laps`) keep a short track's race from
+finishing while it is measured. Each track has 600 s (`--timeout`).
+
+It writes `artifacts/bench/rust-frame-stats.json` (git-ignored, `--out` to change): the browser, the adapter
+`fr3Stats()` names and whether it is software GL (`softwareGl`), the revision (`-dirty` with uncommitted changes
+under `rust/crates`), the options, `totals`, `skipped` and, per track:
+
+- `started` (the race screen, then the `Racing` phase), `moving` and `maxMph` (the car got past 20 mph on the
+  autopilot, as `smoke.mjs` asks);
+- `timings`: milliseconds from navigation to the first frame, the race screen and the `Racing` phase;
+- `warmup`: the race time and frames it ran;
+- `sample`: the game frames sampled, the race time they covered, and the count, mean, p50, p95 and max of their
+  frame times (`frameMs`, time between game frames), draws and triangles;
+- `gameFrameMs`: the game's own frame-time summary at the end, over its last 300 to 600 frames (warm-up included);
+- `atEnd`: phase, race time, lap, place and speed when sampling ended;
+- `errors`: each page error (`page`), `console.error` (`console`), failed request (`network`), response of 400 or
+  more (`http`), `fr3Stats().error` (`stats`), and the bench's own findings (`race`: never reached the race, raced
+  another track, left the `Racing` phase while measured).
+
+It exits non-zero when any measured track has an error or never reached the race, or when no track was measured.
+`--all` takes every track in the game's file manifest (`analysis/game-file-manifest.json`, 125 tracks, `--manifest`
+to change) and the bundle's `packs.json`. A track `packs.json` has no pack for is not raced but listed in `skipped`
+with the reason and counted in `totals.skipped`; it does not fail the run. Built with `--tracks all`, the pack set
+holds every track the Rust menu offers (a track database record, a model, and a racing line that is a closed
+circuit, `menu::available_tracks`), so `skipped` is then the tracks the Rust build cannot race yet. A pack that
+`packs.json` lists but the server does not have is an error (`http` and `console`). The game then stays on
+its loading screen, so the bench stops waiting for a track's race at the track's first error.
+
+Timings under SwiftShader are not real-GPU numbers: compare them only between runs on the same machine, and read the
+draw and triangle counts as the stable baseline. `docs/performance.md` explains the TypeScript bench's numbers.
+
 ## Corpus tests
 
 Each crate's corpus test compares what it reads from `game/` with what the TypeScript engine reads: `fr3-vfs`'s
