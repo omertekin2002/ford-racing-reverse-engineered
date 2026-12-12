@@ -28,7 +28,7 @@
     const bytes = url => fetch(url).then(r => r.ok ? r.arrayBuffer() : Promise.reject(new Error(`${url}: HTTP ${r.status}`)));
     const take = url => { const p = bytes(url); p.catch(() => {}); window.fr3Prefetched.set(url, p); };
     // The same test as the game's: any race option skips the menu, unless `menu` asks for it.
-    const race = ["track", "car", "laps", "mode", "autopilot", "race"].some(name => params.has(name)) && !params.has("menu");
+    const race = ["track", "car", "laps", "mode", "autopilot", "race", "opponents", "field"].some(name => params.has(name)) && !params.has("menu");
     if (race && !params.has("pack")) {
       const list = fetch("packs.json").then(r => r.ok ? r.json() : null).catch(() => null);
       let started = false;

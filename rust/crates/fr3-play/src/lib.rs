@@ -128,6 +128,10 @@ mod report {
                 standing.as_ref().map_or(0.0, |s| s.progress),
                 (0..game.session.racers.len()).filter(|&i| game.session.is_racing(i)).count(),
             ));
+            let opponents: Vec<String> = (game.session.racers[1..].iter())
+                .map(|r| format!("{:?}", r.car_id))
+                .collect();
+            json.push_str(&format!(",\"opponents\":[{}]", opponents.join(",")));
             if let Some(o) = race.overtake() {
                 json.push_str(&format!(
                     ",\"overtakes\":{},\"required\":{},\"timeLeft\":{:.2}",
