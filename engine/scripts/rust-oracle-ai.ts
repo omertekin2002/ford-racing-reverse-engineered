@@ -24,7 +24,9 @@
 //   the whole AiDriverFrame (a synthetic car moving along the line, sometimes stopped, sliding, uphill, flipped, rolling
 //   backwards or off the road; up to seven obstacles around it, some stopped just ahead; catch-up gaps; boost charges)
 //   and the step length (0, negative, NaN and long steps too), with an occasional reset(). The output of each frame is
-//   the controls and every private of the driver.
+//   the controls and every private of the driver. Most sequences also give the driver an OVERTAKE blocking strength
+//   (0, OTMOD's typical values, above 1, below 0 and NaN) and a player car behind it and closing on it, as the last
+//   obstacle and the frame's `player`.
 // - {kind: "sweep", track, mode, difficulty, laps, seconds, overtake, result, digests, dumps}: with --races, the
 //   engine's own runSweepTrack on every installed track (modes RACING, RACING_BOOST, RACELINE and OVERTAKE in turn, and
 //   EASY, MEDIUM and HARD), 45 s from GO; on every tenth track also a 2-lap race to the finish. Each frame's digest
@@ -288,7 +290,7 @@ const optionNumbers = (o: AiDriverOptions, levelIndex: number, heightsMode: numb
     ...(o.trackScales ? [1, ...o.trackScales] : [0, 0, 0, 0]), ...opt(o.maxSpeed), ...opt(o.packSlot),
     o.mode === undefined ? -1 : AI_MODES.indexOf(o.mode), ...opt(o.halfWidth), ...opt(o.halfLength),
     ...(o.carLimits ? [1, o.carLimits.braking, o.carLimits.cornering] : [0, 0, 0]), heightsMode,
-    ...opt(o.powerMultiplier),
+    ...opt(o.powerMultiplier), ...opt(o.overtakeBlock),
   ];
 };
 
@@ -318,7 +320,16 @@ async function runSequences(track: string, line: RacingLine, spatial: TrackSpati
       ...(heights ? { lineHeights: heights } : {}),
       ...(next() < 0.5 ? { powerMultiplier: pick(next, [1, 1.25, 0.9, 2]) } : {}),
     };
+    // OVERTAKE blocking: OTMOD's 0, its typical values, above 1 and below 0, and NaN; mostly in OVERTAKE, where it acts.
+    if (next() < 0.6) {
+      const block = pick(next, [0, 1, 0.5, 1.4, -1, -0.3, 0.1, NaN, next() * 4 - 1.5]);
+      Object.assign(options, { overtakeBlock: block, ...(next() < 0.75 ? { mode: "OVERTAKE" } : {}) });
+    }
     const ai = new AiDriver(line, options);
+    // The player: a car mostly behind this one and closing on it, now and then level or ahead, as one of the obstacles.
+    const player = next() < 0.75
+      ? { du: -(4 + next() * 40) / line.length, lateralOffset: (next() - 0.5) * 8, speed: 0, locked: next() < 0.2 }
+      : undefined;
     const car: SyntheticCar = { u: next(), lat: (next() - 0.5) * 6, speed: next() * 30, yaw: 0, pitch: 0, slip: 0, mode: 0, timer: 0 };
     const obstacles: (AiObstacle & { du: number; rate: number; locked: boolean })[] = [];
     const frames: number[] = [];
@@ -382,6 +393,16 @@ async function runSequences(track: string, line: RacingLine, spatial: TrackSpati
         moving.u = car.u + o.du;
         moving.lateralOffset = o.locked ? car.lat : o.lateralOffset + (next() - 0.5) * 0.3;
       }
+      if (player) {
+        player.speed = Math.max(0, car.speed + (next() - 0.3) * 8);
+        player.du += (player.speed - car.speed) * step / line.length;
+        // Past the rival or dropped far back: start the approach again from behind.
+        if (player.du * line.length > 15 || player.du * line.length < -70) player.du = -(4 + next() * 40) / line.length;
+        player.lateralOffset = player.locked ? car.lat : Math.max(-12, Math.min(12, player.lateralOffset + (next() - 0.5) * 0.6));
+      }
+      const playerObstacle = player
+        ? { u: car.u + player.du, lateralOffset: player.lateralOffset, ...(next() < 0.9 ? { speed: player.speed } : {}) }
+        : undefined;
       const reset = next() < 0.005;
       const telemetry = {
         position, forward, speed: car.mode === 3 && next() < 0.3 ? -car.speed : car.speed,
@@ -393,13 +414,17 @@ async function runSequences(track: string, line: RacingLine, spatial: TrackSpati
       const frame = {
         car: telemetry as never,
         track: { u: car.u, lateralOffset: car.lat },
-        obstacles: obstacles.map(({ u, lateralOffset, speed, halfWidth, halfLength }) => ({
-          u, lateralOffset, ...(speed === undefined ? {} : { speed }), ...(halfWidth === undefined ? {} : { halfWidth }),
-          ...(halfLength === undefined ? {} : { halfLength }),
-        })),
+        obstacles: [
+          ...obstacles.map(({ u, lateralOffset, speed, halfWidth, halfLength }): AiObstacle => ({
+            u, lateralOffset, ...(speed === undefined ? {} : { speed }), ...(halfWidth === undefined ? {} : { halfWidth }),
+            ...(halfLength === undefined ? {} : { halfLength }),
+          })),
+          ...(playerObstacle ? [playerObstacle] : []),
+        ],
         ...(next() < 0.7 ? { referenceGap: (next() - 0.5) * 400 } : {}),
         ...(next() < 0.6 ? { boostCharges: Math.floor(next() * 3) } : {}),
         ...(next() < 0.5 ? { boostActive: next() < 0.3 } : {}),
+        ...(playerObstacle ? { player: playerObstacle } : {}),
       };
       const t = telemetry as { grip?: number; brakingDeceleration?: number; velocity?: number[]; speed: number; blocked: boolean };
       frames.push(
@@ -408,6 +433,8 @@ async function runSequences(track: string, line: RacingLine, spatial: TrackSpati
         ...opt(frame.referenceGap), ...opt(frame.boostCharges),
         frame.boostActive === undefined ? -1 : Number(frame.boostActive), frame.obstacles.length,
         ...frame.obstacles.flatMap(o => [o.u, o.lateralOffset, ...opt(o.speed), ...opt(o.halfWidth), ...opt(o.halfLength)]),
+        // The player is the last obstacle when there is one.
+        playerObstacle ? frame.obstacles.length - 1 : -1,
       );
       if (reset) ai.reset();
       const control = ai.update(dt, frame);

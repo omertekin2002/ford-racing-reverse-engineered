@@ -66,6 +66,13 @@ const BOOSTED_SLIP_DAMPING: f64 = 0.8;
 const SLIP_RATE_RESPONSE: f64 = 20.0;
 const SLIP_DAMPING_FROM: f64 = 0.03;
 const SLIP_DAMPING_FULL: f64 = 0.08;
+/// OVERTAKE blocking (issue #253), `overtakeBlockRange` and the rest: reimplementation choices, not byte-checked
+/// against the game (see [`overtake_block_lane`]).
+pub const OVERTAKE_BLOCK_RANGE: f64 = 30.0;
+pub const OVERTAKE_BLOCK_FADE_LENGTH: f64 = 10.0;
+pub const OVERTAKE_BLOCK_RELEASE_GAP: f64 = 2.0;
+pub const OVERTAKE_BLOCK_RELEASE_RAMP: f64 = 4.0;
+pub const OVERTAKE_BLOCK_CLOSING_MARGIN: f64 = 2.0;
 
 /// The `GAMEDATA.DAT` difficulty values the AI reads (`GameDataDifficulty`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -157,6 +164,8 @@ pub struct AiFrame<'a> {
     pub reference_gap: Option<f64>,
     pub boost_charges: Option<f64>,
     pub boost_active: bool,
+    /// The player's car (also one of `obstacles`), for an OVERTAKE rival with `overtake_block` to defend against.
+    pub player: Option<AiObstacle>,
 }
 
 /// A car's measured braking and cornering limits (`AiCarLimits`).
@@ -183,6 +192,8 @@ pub struct AiDriverOptions {
     pub line_heights: Option<Vec<f64>>,
     /// The car's own power multiplier (RACELINE's AI boost).
     pub power_multiplier: Option<f64>,
+    /// OVERTAKE only: how hard this rival blocks the player (`OTMOD.DAT`), see [`overtake_block_lane`].
+    pub overtake_block: Option<f64>,
 }
 
 impl AiDriverOptions {
@@ -199,8 +210,54 @@ impl AiDriverOptions {
             car_limits: None,
             line_heights: None,
             power_multiplier: None,
+            overtake_block: None,
         }
     }
+}
+
+/// `overtakeBlockLane`: the lane an OVERTAKE rival prefers with the player behind it. `preferred_lane` blended toward
+/// the player's lateral offset (positive `strength`), or out to the side of the player it is already on, `clearance`
+/// from it and never closer than it was (negative `strength`), by `|strength|` times the approach weight, capped at 1,
+/// and kept within `lane_limit`. `behind` is how far the player's centre is behind the rival's along the line (m),
+/// `length` both cars' half lengths. A `strength` of 0 (or NaN) returns `preferred_lane` as it is.
+#[allow(clippy::too_many_arguments)]
+pub fn overtake_block_lane(
+    strength: f64,
+    preferred_lane: f64,
+    lane_limit: f64,
+    behind: f64,
+    length: f64,
+    player_lateral_offset: f64,
+    player_speed: f64,
+    speed: f64,
+    clearance: f64,
+) -> f64 {
+    if !(strength.abs() > 0.0) || !(behind > 0.0) || player_speed < speed - OVERTAKE_BLOCK_CLOSING_MARGIN {
+        return preferred_lane;
+    }
+    let gap = behind - length;
+    let release = clamp(
+        (gap - OVERTAKE_BLOCK_RELEASE_GAP) / OVERTAKE_BLOCK_RELEASE_RAMP,
+        0.0,
+        1.0,
+    );
+    let fade = clamp((OVERTAKE_BLOCK_RANGE - gap) / OVERTAKE_BLOCK_FADE_LENGTH, 0.0, 1.0);
+    let share = clamp(strength.abs() * release * fade, 0.0, 1.0);
+    if !(share > 0.0) {
+        return preferred_lane;
+    }
+    let mut goal = player_lateral_offset;
+    if strength < 0.0 {
+        let side = preferred_lane - player_lateral_offset;
+        // The side it is on; dead level, the side toward the road's centre.
+        let away = side > 0.0 || (!(side < 0.0) && !(player_lateral_offset > 0.0));
+        goal = if away {
+            js_max(preferred_lane, player_lateral_offset + clearance)
+        } else {
+            js_min(preferred_lane, player_lateral_offset - clearance)
+        };
+    }
+    clamp(lerp(preferred_lane, goal, share), -lane_limit, lane_limit)
 }
 
 /// `crestCurvatures`: how sharply the ground crests at each line point (1/m, 0 where flat or sagging).
@@ -434,6 +491,23 @@ impl<'a> AiDriver<'a> {
             -lane_limit,
             lane_limit,
         );
+        let block = self.options.overtake_block.unwrap_or(0.0);
+        if let Some(player) = frame.player
+            && self.options.mode == Some(RaceMode::Overtake)
+            && block.abs() > 0.0
+        {
+            preferred_lane = overtake_block_lane(
+                block,
+                preferred_lane,
+                lane_limit,
+                -track_progress_delta(track.u, player.u) * line.length,
+                half_length + player.half_length.unwrap_or(2.2),
+                player.lateral_offset,
+                player.speed.unwrap_or(0.0),
+                speed,
+                half_width + player.half_width.unwrap_or(1.0) + clearance,
+            );
+        }
         // Pushed outside the lane (rubbing a barrier, say): aim back toward the centre.
         if lane_limit > 0.0 && track.lateral_offset.abs() > lane_limit {
             let recovery = clamp(

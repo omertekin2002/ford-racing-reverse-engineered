@@ -428,6 +428,7 @@ impl RaceSession {
         if setup.mode == RaceMode::Raceline {
             options.boost_duration = Some(BOOST_BURN_SECONDS);
         }
+        let overtake_block = options.overtake.map(|rules| rules.ai_mod);
         let race = RaceManager::new(options).map_err(|e| e.to_string())?;
 
         let level = setup.difficulty.min(2);
@@ -471,6 +472,8 @@ impl RaceSession {
                     car_limits: limits,
                     line_heights: Some(line_heights.clone()),
                     power_multiplier: (!is_player).then_some(ai_power),
+                    // OVERTAKE: the rivals block the player with the track's OTMOD strength.
+                    overtake_block: overtake_block.filter(|_| !is_player),
                     ..AiDriverOptions::new(difficulty)
                 },
             )
@@ -575,6 +578,7 @@ impl RaceSession {
             reset_pressed: input.reset,
             is_analog_steer: false,
         };
+        let player_sample = racing.iter().position(|&i| self.racers[i].is_player);
         let mut observed = Vec::with_capacity(racing.len());
         for (k, &i) in racing.iter().enumerate() {
             let autopilot = self.setup.autopilot;
@@ -597,7 +601,7 @@ impl RaceSession {
                 let gap = (standing.map_or(0.0, |s| s.progress) - player_progress) * line.length;
                 // `aiReferenceGap`: OVERTAKE has no catch-up (it would hold the rivals around the player).
                 let gap = (mode != RaceMode::Overtake && catch_up).then_some(gap);
-                let ai = drive_ai_racer(&mut r.ai, &r.step, dt, &samples, k, gap);
+                let ai = drive_ai_racer(&mut r.ai, &r.step, dt, &samples, k, gap, player_sample);
                 let out = if r.is_player && !autopilot {
                     self.race.finish_control(
                         CarControl {

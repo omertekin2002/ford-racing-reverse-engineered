@@ -3187,6 +3187,8 @@ export class FordRacing3App {
             carLimits: measureAiCarLimits(cfg),
             lineHeights,
             powerMultiplier: aiPower,
+            // OVERTAKE: the rivals block the player with the track's OTMOD strength.
+            ...(race.overtakeRules ? { overtakeBlock: race.overtakeRules.aiMod } : {}),
           }),
           model: models[index]!,
           lastGear: physics.state.gear,
@@ -3412,7 +3414,8 @@ export class FordRacing3App {
         }));
         const referenceGap = aiReferenceGap(active.setup,
           ((standing?.progress ?? 0) - playerProgressTotal) * racingLine.length);
-        const aiOut = driveAiRacer(ai, r, dt, tracks, i, referenceGap);
+        const playerIndex = racing.findIndex(racer => racer.isPlayer);
+        const aiOut = driveAiRacer(ai, r, dt, tracks, i, referenceGap, playerIndex < 0 ? undefined : playerIndex);
         let finalOut: CarControlOutput = aiOut;
         if (r.isPlayer) {
           finalOut = active.race.finishControl({

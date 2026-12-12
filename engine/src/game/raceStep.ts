@@ -173,13 +173,17 @@ export function updateAiRecovery(racer: RaceStepRacer, dt: number, phase: RacePh
   return flipped.shouldReset;
 }
 
-/** One AiDriver update for `racer`, from the frame's samples of every car. */
+/**
+ * One AiDriver update for `racer`, from the frame's samples of every car. `player` is the player's index in `samples`
+ * (if it is racing): every other car sees it as the player, which an OVERTAKE rival blocks (`overtakeBlock`).
+ */
 export function driveAiRacer(
   ai: AiDriver, racer: RaceStepRacer, dt: number, samples: readonly RacerTrackSample[], self: number,
-  referenceGap: number | undefined,
+  referenceGap: number | undefined, player?: number,
 ): CarControlOutput {
   const state = racer.physics.state;
   const sample = samples[self]!;
+  const playerSample = player === undefined || player === self ? undefined : samples[player];
   return ai.update(dt, {
     car: {
       position: state.position,
@@ -194,6 +198,7 @@ export function driveAiRacer(
     referenceGap,
     boostCharges: state.boostCharges,
     boostActive: state.boostActive,
+    ...(playerSample === undefined ? {} : { player: playerSample }),
   });
 }
 
