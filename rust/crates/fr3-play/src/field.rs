@@ -3,6 +3,7 @@
 //! `engine/scripts/rust-oracle-field.ts` writes for every installed car.
 
 use fr3_physics::race::RaceMode;
+use fr3_physics::sweep::SWEEP_LINEUP;
 
 use crate::session::Tables;
 use crate::ui::menu::FieldType;
@@ -77,8 +78,21 @@ pub fn pick_race_field<'g>(
     field
 }
 
-/// The field a menu race on `cars` (the menus' cars, in any order) runs: `cars` taken in the car database's order, as
-/// `DemoAssets.installedCars` lists them, so a pack set's own order does not change who races.
+/// The cars a pack set's races pick their field from: its cars, and the sweep lineup's, whose models and AI limits its
+/// base pack holds, so a pack set of a few cars still fills the five-car modes.
+pub fn pack_set_pool(cars: &[String]) -> Vec<String> {
+    let mut pool = cars.to_vec();
+    for id in SWEEP_LINEUP {
+        if !pool.iter().any(|car| car.eq_ignore_ascii_case(id)) {
+            pool.push(id.to_owned());
+        }
+    }
+    pool
+}
+
+/// The field a menu race on `cars` (the cars it may pick, in any order) runs: `cars` taken in the car database's
+/// order, as `DemoAssets.installedCars` lists them, so a pack set's own order does not change who races. Ids are
+/// upper-cased, as `available_cars` and pack manifests list them.
 pub fn menu_field(tables: &Tables, cars: &[String], player: &str, request: FieldRequest<'_>) -> Vec<String> {
     let installed: Vec<(String, Option<&str>)> = (tables.vehicles.cars.values())
         .filter(|car| cars.iter().any(|id| id.eq_ignore_ascii_case(&car.id)))
@@ -95,6 +109,11 @@ pub fn menu_field(tables: &Tables, cars: &[String], player: &str, request: Field
             |(_, group)| *group,
         )
     };
+    let preset: Vec<String> = request.preset.iter().map(|id| id.to_uppercase()).collect();
+    let request = FieldRequest {
+        preset: &preset,
+        ..request
+    };
     pick_race_field(&ids, group_of, &player.to_uppercase(), request)
 }
 
@@ -106,7 +125,8 @@ mod tests {
         list.iter().map(|id| (*id).to_owned()).collect()
     }
 
-    /// The same cases as `pickRaceField`'s test in engine/tests/app.test.ts.
+    /// `pickRaceField`'s test in engine/tests/app.test.ts, on its cars but with P in a class of its own (MATCH is then
+    /// all top-up), plus A1 as the player for the class cases.
     #[test]
     fn spreads_mix_fills_match_from_the_class_first_and_keeps_presets() {
         let installed = ids(&["A1", "B1", "P", "A2", "C1", "B2", "A3", "C2"]);
@@ -147,6 +167,18 @@ mod tests {
         assert_eq!(
             pick(RaceMode::Racing, 1, FieldType::Mix, &["P", "B2", "NOPE"], true, "P"),
             ids(&["P", "B2"])
+        );
+    }
+
+    #[test]
+    fn a_pack_set_pool_adds_the_sweep_lineup_once() {
+        let pool = pack_set_pool(&ids(&["GT90", "ford_gt"]));
+        assert_eq!(pool[..2], ids(&["GT90", "ford_gt"]));
+        assert_eq!(pool.len(), 2 + SWEEP_LINEUP.len() - 1);
+        assert!(
+            SWEEP_LINEUP
+                .iter()
+                .all(|id| pool.iter().any(|c| c.eq_ignore_ascii_case(id)))
         );
     }
 

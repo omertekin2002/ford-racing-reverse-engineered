@@ -83,6 +83,15 @@ impl Manifest {
     }
 }
 
+/// The cars a race's AI field is picked from: the menus' cars, and from a pack set the sweep lineup's too (its base
+/// pack holds them).
+fn field_pool(files: &Files, cars: &[String]) -> Vec<String> {
+    match files {
+        Files::Packs { .. } => crate::field::pack_set_pool(cars),
+        Files::Whole(_) => cars.to_vec(),
+    }
+}
+
 /// The game files: a directory (everything there), or a pack set whose packs load as races need them.
 pub enum Files {
     Whole(Box<dyn Vfs>),
@@ -301,13 +310,15 @@ impl Front {
                 preset: &[],
                 fixed: false,
             };
-            initial.opponents = crate::field::menu_field(&library.tables, &cars, &initial.car, request);
+            let pool = field_pool(&files, &cars);
+            initial.opponents = crate::field::menu_field(&library.tables, &pool, &initial.car, request);
             initial.opponent_count = initial.opponents.len();
         }
         let ui = match FrontEnd::new(files.vfs(), &library.tables, &cars, &tracks, &initial.track) {
             Ok(mut ui) => {
                 if race {
-                    ui.menu.external_launch(&ui.assets, &initial);
+                    let field = field.unwrap_or(crate::ui::menu::FieldType::Mix);
+                    ui.menu.external_launch(&ui.assets, &initial, field);
                 }
                 Some(Box::new(ui))
             }
@@ -479,7 +490,8 @@ impl Front {
                 Command::Launch(launch) | Command::Restart(launch) => {
                     self.game = None;
                     self.audio.silence();
-                    let setup = crate::ui::race_setup(&launch, autopilot, &self.library.tables, &self.menu.cars);
+                    let pool = field_pool(&self.files, &self.menu.cars);
+                    let setup = crate::ui::race_setup(&launch, autopilot, &self.library.tables, &pool);
                     self.screen = Screen::Loading(setup, 0);
                 }
                 Command::Resume => {}
@@ -956,5 +968,11 @@ mod tests {
             ..setup
         };
         assert_eq!(files.missing_packs(&sweep).len(), 2);
+        // A pack set's races may also pick the sweep lineup's cars, which its base pack holds; a directory's only
+        // its own.
+        let pool = field_pool(&files, &["GT90".to_owned()]);
+        assert_eq!(pool.len(), 1 + fr3_physics::sweep::SWEEP_LINEUP.len());
+        let whole = Files::Whole(Box::new(MemVfs::default()));
+        assert_eq!(field_pool(&whole, &["GT90".to_owned()]), vec!["GT90".to_owned()]);
     }
 }

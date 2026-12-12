@@ -124,7 +124,9 @@ fn main() {
             .unwrap_or_else(|_| fail("--difficulty 0, 1 or 2".to_owned()));
     }
     if let Some(count) = flag("--opponents") {
-        setup.opponent_count = count.parse().unwrap_or_else(|_| fail("--opponents 0 to 5".to_owned()));
+        setup.opponent_count = (count.parse().ok())
+            .filter(|n| *n <= fr3_play::field::MAX_FIELD)
+            .unwrap_or_else(|| fail("--opponents 0 to 5".to_owned()));
     }
     let field = flag("--field").map(|name| {
         fr3_play::ui::menu::FieldType::parse(&name)

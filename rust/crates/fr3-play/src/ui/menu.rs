@@ -880,7 +880,7 @@ impl MenuController {
 
     /// A race started without the menus (a command line or a page address that names one): the front end waits for
     /// it as if it had launched it, so its results, RETRY and EXIT work.
-    pub fn external_launch(&mut self, assets: &UiAssets, setup: &crate::session::RaceSetup) {
+    pub fn external_launch(&mut self, assets: &UiAssets, setup: &crate::session::RaceSetup, field: FieldType) {
         let launch = Launch {
             track: setup.track.clone(),
             car: setup.car.clone(),
@@ -890,15 +890,21 @@ impl MenuController {
                 difficulty: setup.difficulty,
                 mode: setup.mode,
                 opponents: setup.opponent_count as u32,
-                field: FieldType::Mix,
+                field,
                 catch_up: setup.catch_up,
             },
             automatic: setup.automatic,
-            opponent_ids: setup.opponents.clone(),
+            // RETRY races the same cars, the sweep lineup included.
+            opponent_ids: crate::session::race_opponents(setup, &setup.car),
         };
         self.race_options = launch.options;
         self.active = Some(launch);
         self.reset(assets, State::Loading);
+    }
+
+    /// The race launched last, which RETRY launches again.
+    pub fn active_launch(&self) -> Option<&Launch> {
+        self.active.as_ref()
     }
 
     /// The race is loaded and running.

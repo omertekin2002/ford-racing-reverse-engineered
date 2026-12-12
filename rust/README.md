@@ -501,8 +501,11 @@ OPPONENTS cars (five in ELIMINATION, RACELINE and OVERTAKE), a QUICK RACE preset
 spread over every installed car in the car database's order (FIELD MIXED) or over the player's `CAR_GROUP_TYPE`,
 topped up from the other classes (SAME). `tests/field_oracle.rs` replays every installed car with both fields, every
 mode and count and the quick races from `engine/scripts/rust-oracle-field.ts`, with no differences allowed. From a pack
-set the loading screen also fetches the AI cars' packs; a race started from the command line or the URL races the
-sweep lineup, which `base.pak` holds, unless it names a field (`--field`, `?field=`). The `front` module runs the
+set the field is picked from the pack set's cars plus the sweep lineup's (which `base.pak` holds), so it matches the
+TypeScript build's only for a pack set of every car (`--cars all`), and the loading screen also fetches the AI cars'
+packs (each with its engine bank, though only the player's car is heard: about 0.5 MB a car). A race started from the
+command line or the URL races the sweep lineup unless it names a field (`--field`, `?field=`), and RETRY races the
+same cars again. The `front` module runs the
 front end, the loading and the race, and keeps each track and car model it has loaded for later races.
 The `session` module ports `FordRacing3App.loadRace` and `stepRace`: the player and five `AiDriver` cars on
 `RaceManager`'s grid, held through the intro and the countdown, then stepped with the same fr3-physics functions as

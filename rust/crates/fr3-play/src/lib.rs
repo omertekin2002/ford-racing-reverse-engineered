@@ -293,7 +293,9 @@ mod web {
             setup.difficulty = level;
         }
         if let Some(count) = param("opponents") {
-            setup.opponent_count = count.parse().map_err(|_| format!("opponents={count}: 0 to 5"))?;
+            setup.opponent_count = (count.parse().ok())
+                .filter(|n| *n <= crate::field::MAX_FIELD)
+                .ok_or(format!("opponents={count}: 0 to 5"))?;
         }
         let field = param("field")
             .map(|name| crate::ui::menu::FieldType::parse(&name).ok_or(format!("field={name}: same or mixed")))
