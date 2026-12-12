@@ -758,6 +758,13 @@ class RequireResearchTests(PacketSiteTestCase):
         self.refuse(r"--require-research: the site has no downloads/fr3-research-latest\.zip "
                     r"\(run scripts/package_research")
 
+    def test_reject_research_without_setups_page(self):
+        # The Setups page is one of the research pages the edition must carry, and the cars page links into it.
+        (self.root / "research/setups.html").unlink()
+        write_sums(self.root)
+        self.refuse(r"(?s)research/: .*setups\.html is missing.*cars\.html has a broken local link: "
+                    r"'setups\.html#setup-")
+
     def test_reject_unlinked_research_entrance(self):
         self.unlink_from_index(RESEARCH_LINK)
         self.refuse(r"--require-research: index\.html does not link to research/$")

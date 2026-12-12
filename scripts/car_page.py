@@ -1,11 +1,12 @@
 """Generate the offline "Cars" research page, cars.html.
 
-It gives each car in CARDATA.DAT its engine, gearbox, front and back tyre, brake and body, linked to those records'
-sections on the sibling engine, gearbox, tyre, brake and body pages. Inputs, all produced elsewhere and only read here:
+It gives each car in CARDATA.DAT its engine, gearbox, front and back tyre, brake, body and setup, linked to those
+records' sections on the sibling engine, gearbox, tyre, brake, body and setup pages. Inputs, all produced elsewhere
+and only read here:
   * cars.json from scripts/text_database.py: `records`, `references` and the CARDATA.DAT path and SHA-256; and
     engines.json, gearboxes.json, tyres.json, brakes.json, bodies.json and setups.json, whose records the references
-    are resolved against again. The page shows every CAR_PAGED_REFERENCES tag, CAR_BRAKE_TYPE and CAR_BODY_TYPE
-    included; cars.json's CAR_SETUP_TYPE references are checked against setups.json's record names but not shown.
+    are resolved against again. The page shows every CAR_PAGED_REFERENCES tag, CAR_BRAKE_TYPE, CAR_BODY_TYPE and
+    CAR_SETUP_TYPE included.
   * CARDATA.DAT itself, under the extracted game directory, whose SHA-256 must match cars.json. The page shows every
     declaration exactly as written there (0.2 and 0.20 stay distinct), which the parsed numbers no longer record; each
     written token must parse to the value cars.json holds.
@@ -16,28 +17,28 @@ sections on the sibling engine, gearbox, tyre, brake and body pages. Inputs, all
   * analysis/demo-file-manifest.json, whose CARDATA.DAT SHA-256 says whether it is the demo's.
 
 The page has:
-  * a summary table, one row per car in CARDATA.DAT order, naming the six records it references, each linked to its
+  * a summary table, one row per car in CARDATA.DAT order, naming the seven records it references, each linked to its
     section on engines.html (engine-<name>), gearboxes.html (gearbox-<name>), tyres.html (tyre-<name>),
-    brakes.html (brake-<name>) or bodies.html (body-<name>);
+    brakes.html (brake-<name>), bodies.html (body-<name>) or setups.html (setup-<name>);
   * a "How the car loader resolves each reference" table, one row per CAR_PAGED_REFERENCES tag with the id
     car-store-<TAG>: its registry ID, the path of compares and jumps that selects its handler, the name read, the
     lookup it calls and the car payload offset it stores the result at (+0x1a8, +0x1ac, +0x1b4, +0x1b8, +0x198,
-    +0x194), and, under it, the instructions CAR_BRAKE_TYPE's and CAR_BODY_TYPE's handlers run when their lookup
-    returns 0. Each site
+    +0x194, +0x19c), and, under it, the instructions CAR_BRAKE_TYPE's, CAR_BODY_TYPE's and CAR_SETUP_TYPE's handlers
+    run when their lookup returns 0. Each site
     in field-evidence.json links to its row on routines.html (routines.html#site-<va>); a site that is not there is
     shown unlinked and labelled not byte-checked. A row per lookup (car-lookup-<database>) gives the database it
     walks and the disassembly files whose span holds it; none of the lookups is an annotated routine, so their sites
     are linked one by one. The loader's own export, load_car_database.asm, is linked under evidence/ and to its
     section on the routines page;
   * one section per car with the id car-<name>, so a car never shares an id with an engine, gearbox, tyre, brake or
-    body record of the same name: the six references, each with its declaration line, the record it resolves to (linked) and
+    body record of the same name: the seven references, each with its declaration line, the record it resolves to (linked) and
     the basis cars.json gives it, "resolved by the loader's lookup (byte-checked)" or "declared by name"; then every
     declaration as written, in line order, each row with the id car-<name>-line-<n>, the repeated CAR_PERFORMANCE
     and VALID_LIVERY lines included.
 
 Nothing on the car is interpreted: CAR_PERFORMANCE, CAR_APPROXIMATE_TOP_SPEED, CAR_MODEL_YEAR and the other values are
 shown as written, with no units or menu meaning, and the tags that name records of databases no page shows
-(CAR_SETUP_TYPE, CAR_CONTROL_TYPE and the rest) are shown as declared names, unlinked.
+(CAR_CONTROL_TYPE and the rest) are shown as declared names, unlinked.
 
 The script refuses to write the page, and exits non-zero, when an input is missing or malformed, when CARDATA.DAT does
 not match cars.json or a written token does not parse to the value cars.json holds, when `references` differ from
@@ -47,8 +48,8 @@ are not), when two ids on the page coincide, and, when CARDATA.DAT is the demo's
 `targets` is given), when the car count, the CAR_PERFORMANCE entries per car or the distinct records referenced per
 tag differ from the demo's: 55 cars, 6 entries each, CAR_REFERENCE_TARGETS (52 engines, 14 gearboxes, 53 front and
 53 back tyres, 12 brakes, 55 bodies, 55 setups). The page has inline CSS, no JavaScript and no external resources other than the rights-holder
-notice's two links. It links engines.html, gearboxes.html, tyres.html, brakes.html, bodies.html and routines.html, so it
-belongs beside them.
+notice's two links. It links engines.html, gearboxes.html, tyres.html, brakes.html, bodies.html, setups.html and
+routines.html, so it belongs beside them.
 """
 import argparse
 from collections import Counter
@@ -63,6 +64,7 @@ from dossier_common import (CARS_PAGE, NOTICE_ID, NOTICE_TITLE_ID, ROUTINES_PAGE
 from record_compare import GAME_MANIFEST, game_file, is_demo
 from record_dossier import DATABASES as RECORD_PAGES, check_records
 import routine_index
+import setup_dossier
 from text_database import (CAR_LOADER_SPAN, CAR_LOOKUPS, CAR_PERFORMANCE_ENTRIES, CAR_RECORD,
                            CAR_PAGED_REFERENCES, CAR_RECORD_TAG, CAR_REFERENCE_TARGETS, REPO_ROOT,
                            car_reference_bases, car_reference_targets, lines_of, load_known_tags, load_tag_ids,
@@ -81,47 +83,39 @@ TARGET_PAGES = {"engines": (RECORD_PAGES["engines"]["page"], RECORD_PAGES["engin
                 "gearboxes": (RECORD_PAGES["gearboxes"]["page"], RECORD_PAGES["gearboxes"]["prefix"]),
                 "tyres": (tyre_dossier.PAGE, "tyre"),
                 "brakes": (brake_dossier.PAGE, brake_dossier.PREFIX),
-                "bodies": (body_dossier.PAGE, body_dossier.PREFIX)}
+                "bodies": (body_dossier.PAGE, body_dossier.PREFIX),
+                "setups": (setup_dossier.PAGE, setup_dossier.PREFIX)}
 TARGET_FILES = {"engines": "ENGDATA.DAT", "gearboxes": "GEARDATA.DAT", "tyres": "TYREDATA.DAT",
-                "brakes": brake_dossier.SOURCE_FILE, "bodies": body_dossier.SOURCE_FILE}
+                "brakes": brake_dossier.SOURCE_FILE, "bodies": body_dossier.SOURCE_FILE,
+                "setups": setup_dossier.SOURCE_FILE}
 TAG_TITLES = {"CAR_ENGINE_TYPE": "Engine", "CAR_GEARBOX_TYPE": "Gearbox", "CAR_FRONT_TYRE_TYPE": "Front tyre",
-              "CAR_BACK_TYRE_TYPE": "Back tyre", "CAR_BRAKE_TYPE": "Brake", "CAR_BODY_TYPE": "Body"}
+              "CAR_BACK_TYRE_TYPE": "Back tyre", "CAR_BRAKE_TYPE": "Brake", "CAR_BODY_TYPE": "Body",
+              "CAR_SETUP_TYPE": "Setup"}
 TAG_COUNTED = {"CAR_ENGINE_TYPE": ("engine", "engines"), "CAR_GEARBOX_TYPE": ("gearbox", "gearboxes"),
                "CAR_FRONT_TYRE_TYPE": ("front tyre", "front tyres"), "CAR_BACK_TYRE_TYPE": ("back tyre", "back tyres"),
-               "CAR_BRAKE_TYPE": ("brake", "brakes"), "CAR_BODY_TYPE": ("body", "bodies")}
+               "CAR_BRAKE_TYPE": ("brake", "brakes"), "CAR_BODY_TYPE": ("body", "bodies"),
+               "CAR_SETUP_TYPE": ("setup", "setups")}
 
-
-def check_record_names(database, label):
-    """Check what resolve_car_references() reads from a database no page shows: named, numbered records."""
-    check_fields(database, {"source": str, "sha256": str, "records": list}, label)
-    require(database["records"], f"{label} has no records")
-    names = set()
-    for i, record in enumerate(database["records"]):
-        check_fields(record, {"type": str, "line": int}, f"{label}.records[{i}]")
-        require(record["type"] not in names, f"{label} has duplicate record name {record['type']!r}")
-        names.add(record["type"])
-
-
-# How each target database's records are checked: bodies.json's fields have no `rows`, unlike the four
-# record_dossier.check_records() reads, so the body page's own check reads it; no page shows setups, so only the
-# names resolve_car_references() reads are checked (check_record_names()).
-TARGET_CHECKS = {"bodies": body_dossier.check_records, "setups": check_record_names}
+# How each target database's records are checked: bodies.json's and setups.json's fields are not shaped like the four
+# record_dossier.check_records() reads, so the body and setup pages' own checks read them.
+TARGET_CHECKS = {"bodies": body_dossier.check_records, "setups": setup_dossier.check_records}
 # The summary's columns, in the order a reader expects them; every CAR_PAGED_REFERENCES tag appears once.
 SUMMARY_TAGS = ("CAR_ENGINE_TYPE", "CAR_GEARBOX_TYPE", "CAR_FRONT_TYRE_TYPE", "CAR_BACK_TYRE_TYPE", "CAR_BRAKE_TYPE",
-                "CAR_BODY_TYPE")
+                "CAR_BODY_TYPE", "CAR_SETUP_TYPE")
 FIXED_IDS = ("summary", "how-loaded", "lookups", "cars")
 EXTRA_STYLE = ("section.car { border-top: 2px solid #888; margin-top: 2em; }\n"
                ".wide { overflow-x: auto; }\n"
                "dd code { overflow-wrap: anywhere; }\n"
                "@media (max-width: 40em) { body { padding: 0 0.5em; } th, td { padding: 0.2em 0.3em; } }\n")
 SCOPE = ("Scope: every value is shown exactly as written in <code>CARDATA.DAT</code>, on the line that declares it. "
-         "The six tags the car loader resolves to another database's record, <code>CAR_ENGINE_TYPE</code>, "
+         "The seven tags the car loader resolves to another database's record, <code>CAR_ENGINE_TYPE</code>, "
          "<code>CAR_GEARBOX_TYPE</code>, <code>CAR_FRONT_TYRE_TYPE</code>, <code>CAR_BACK_TYRE_TYPE</code>, "
-         "<code>CAR_BRAKE_TYPE</code> and <code>CAR_BODY_TYPE</code>, are linked to the record they name on the "
-         "engine, gearbox, tyre, brake and body pages, matched as the loader's lookups compare names (equal once A&ndash;Z are lower-cased), and labelled "
+         "<code>CAR_BRAKE_TYPE</code>, <code>CAR_BODY_TYPE</code> and <code>CAR_SETUP_TYPE</code>, are linked to the "
+         "record they name on the engine, gearbox, tyre, brake, body and setup pages, matched as the loader's lookups compare names (equal once A&ndash;Z are lower-cased), and labelled "
          "with their basis: <em>resolved by the loader's lookup (byte-checked)</em> only when every site of that path "
          "is in <code>field-evidence.json</code>, otherwise <em>declared by name</em>. The other tags that name "
-         "something, such as <code>CAR_SETUP_TYPE</code> and <code>CAR_CONTROL_TYPE</code>, are shown as declared names and not linked: their databases are not parsed. "
+         "something, such as <code>CAR_CONTROL_TYPE</code>, are shown as declared names and not linked: their "
+         "databases are not parsed. "
          "<code>CAR_PERFORMANCE</code> (repeated, every occurrence in file order), "
          "<code>CAR_APPROXIMATE_TOP_SPEED</code>, <code>CAR_MODEL_YEAR</code> and the other values are shown as "
          "declared: no units, menu meaning or physics are claimed for any of them, and their stores are not mapped.")

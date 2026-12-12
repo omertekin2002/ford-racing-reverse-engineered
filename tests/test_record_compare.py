@@ -525,7 +525,7 @@ class PageTests(CompareTestCase):
         self.assertEqual({href for href in Links(page).hrefs
                           if not href.startswith(("#", "gearboxes.html#", "engines.html#", "tyres.html#",
                                                   "brakes.html#", "bodies.html#"))},
-                         {"cars.html", "engines.html", "gearboxes.html", "tyres.html", "brakes.html", "bodies.html", "pcg.html", "routines.html", "questions.html",
+                         {"cars.html", "engines.html", "gearboxes.html", "tyres.html", "brakes.html", "bodies.html", "setups.html", "pcg.html", "routines.html", "questions.html",
                           "questions.html#indigo", *NOTICE_LINKS,
                           *(f"routines.html#{label}" for label in TYRE_ACCESSOR_LABELS.values())})
 
