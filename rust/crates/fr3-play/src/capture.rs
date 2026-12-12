@@ -116,6 +116,7 @@ pub fn run(files: Files, setup: RaceSetup, options: &CaptureOptions, out: &Path)
         GameAudio::offline(AUDIO_RATE),
         setup,
         options.menu_keys.is_none(),
+        None,
     )?;
     if options.audio_script.is_some() {
         front.audio.log = Some(Vec::new());

@@ -59,6 +59,8 @@ const USAGE = `Usage: node rust/crates/fr3-play/web/bench.mjs [options]
   --manifest <file>     Game file manifest for --all (default: analysis/game-file-manifest.json)
   --car <id>            Player car (default: the page's, FORD_GT)
   --laps <n>            Laps per race (default: ${DEFAULT_LAPS}, so no race finishes while it is measured)
+  --field <same|mixed>  Race the AI the menus' FIELD picks, their car packs fetched (default: the sweep lineup)
+  --opponents <n>       AI cars, 0 to 5 (default: 5)
   --warmup-seconds <s>  Race time to run after the race starts before sampling (default: ${DEFAULT_WARMUP_SECONDS})
   --sample-frames <n>   Game frames to sample per track, at most ${MAX_SAMPLE_FRAMES} (default: ${DEFAULT_SAMPLE_FRAMES})
   --width <px>          Browser viewport width (default: 1280)
@@ -92,6 +94,7 @@ export function parseOptions(argv, cwd = process.cwd()) {
     options: {
       site: { type: "string" }, url: { type: "string" }, out: { type: "string" }, tracks: { type: "string" },
       all: { type: "boolean" }, manifest: { type: "string" }, car: { type: "string" }, laps: { type: "string" },
+      field: { type: "string" }, opponents: { type: "string" },
       "warmup-seconds": { type: "string" }, "sample-frames": { type: "string" },
       width: { type: "string" }, height: { type: "string" }, timeout: { type: "string" },
       help: { type: "boolean", short: "h" },
@@ -104,6 +107,12 @@ export function parseOptions(argv, cwd = process.cwd()) {
   if (sampleFrames > MAX_SAMPLE_FRAMES) throw new Error(`--sample-frames must be at most ${MAX_SAMPLE_FRAMES}`);
   const laps = positiveInt(values.laps ?? DEFAULT_LAPS, "--laps");
   if (laps > 9) throw new Error("--laps must be at most 9 (the menu's most)");
+  const field = values.field?.trim().toLowerCase() ?? null;
+  if (field !== null && !["same", "mixed"].includes(field)) throw new Error(`--field must be same or mixed, got ${values.field}`);
+  const opponents = values.opponents === undefined ? null : Number(values.opponents);
+  if (opponents !== null && !(Number.isInteger(opponents) && opponents >= 0 && opponents <= 5)) {
+    throw new Error(`--opponents must be 0 to 5, got ${values.opponents}`);
+  }
   const ids = list => list.split(",").map(id => id.trim().toUpperCase()).filter(Boolean);
   const tracks = values.all ? "all" : ids(values.tracks ?? DEFAULT_TRACKS.join(","));
   if (tracks !== "all" && !tracks.length) throw new Error("--tracks names no track");
@@ -116,6 +125,8 @@ export function parseOptions(argv, cwd = process.cwd()) {
     manifest: path.resolve(cwd, values.manifest ?? DEFAULT_MANIFEST),
     car: values.car ? values.car.trim().toUpperCase() : null,
     laps,
+    field,
+    opponents,
     warmupSeconds: positiveNumber(values["warmup-seconds"] ?? DEFAULT_WARMUP_SECONDS, "--warmup-seconds"),
     sampleFrames,
     width: positiveInt(values.width ?? 1280, "--width"),
@@ -133,11 +144,16 @@ export function siteBase(url) {
   return parsed.toString().replace(/\/+$/, "");
 }
 
-/** The race page for one track: straight into a RACING race on the autopilot (see `run` in src/lib.rs). */
-export function raceUrl(base, trackId, { car = null, laps = DEFAULT_LAPS } = {}) {
+/**
+ * The race page for one track: straight into a RACING race on the autopilot (see `run` in src/lib.rs), against the
+ * sweep lineup, or the AI the menus' FIELD (`same` or `mixed`) picks.
+ */
+export function raceUrl(base, trackId, { car = null, laps = DEFAULT_LAPS, field = null, opponents = null } = {}) {
   const params = new URLSearchParams({ track: trackId, mode: "RACING" });
   if (car) params.set("car", car);
   params.set("laps", String(laps));
+  if (field) params.set("field", field);
+  if (opponents !== null) params.set("opponents", String(opponents));
   // `autopilot` is a flag: the page only asks whether it is present.
   return `${base}/index.html?${params}&autopilot`;
 }
@@ -541,6 +557,8 @@ async function main() {
       viewport: { width: options.width, height: options.height },
       car: options.car,
       laps: options.laps,
+      field: options.field,
+      opponents: options.opponents,
       warmupSeconds: options.warmupSeconds,
       sampleFrames: options.sampleFrames,
       totals: totals(results, plan.skipped),

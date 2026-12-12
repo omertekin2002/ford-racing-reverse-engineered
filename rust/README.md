@@ -495,7 +495,14 @@ spins the selected car on its turntable (`turntable`, `renderCarTurntable`'s cam
 (`capture --turntable-angle`), the car page differs from the web player's in 0.22% of pixels by more than 16 levels
 (1.77% without the car). The mouse works as in the web player: a click leaves the title, picks buttons and rows, and a
 click on the turntable's left or right half steps the car back or on (`tests/menu_pointer.rs`). Without the front end's
-files (a pack set without `ui.pak`) the older bitmap-font picker (`menu`) runs instead. The `front` module runs the
+files (a pack set without `ui.pak`) the older bitmap-font picker (`menu`) runs instead. A race the menus launch races
+the AI field the TypeScript build picks (`field::pick_race_field`, a port of `pickRaceField` in `engine/src/app.ts`):
+OPPONENTS cars (five in ELIMINATION, RACELINE and OVERTAKE), a QUICK RACE preset's other participants first, then a
+spread over every installed car in the car database's order (FIELD MIXED) or over the player's `CAR_GROUP_TYPE`,
+topped up from the other classes (SAME). `tests/field_oracle.rs` replays every installed car with both fields, every
+mode and count and the quick races from `engine/scripts/rust-oracle-field.ts`, with no differences allowed. From a pack
+set the loading screen also fetches the AI cars' packs; a race started from the command line or the URL races the
+sweep lineup, which `base.pak` holds, unless it names a field (`--field`, `?field=`). The `front` module runs the
 front end, the loading and the race, and keeps each track and car model it has loaded for later races.
 The `session` module ports `FordRacing3App.loadRace` and `stepRace`: the player and five `AiDriver` cars on
 `RaceManager`'s grid, held through the intro and the countdown, then stepped with the same fr3-physics functions as
@@ -533,6 +540,7 @@ cargo run --release -p fr3-play -- --game ../game
 # Straight into a race: any race option (or --race) skips the menu
 cargo run --release -p fr3-play -- --game ../game [--track ENGAF] [--car FORD_GT] [--laps 3] [--mode RACING]
     [--difficulty 0|1|2] [--manual] [--autopilot] [--anisotropy 1..16] [--quit-after SECONDS]
+    [--opponents 0..5] [--field same|mixed]   # the AI the menus' OPPONENTS and FIELD pick (no --field: the sweep lineup)
 # Offscreen, no window: a race at 60 Hz of race time per frame, screenshots, frame times, the mode's status and the
 # sound's level in DIR/report.json, the sound in DIR/race.wav; --menu-keys drives the menu first (a screenshot per key)
 cargo run --release -p fr3-play -- capture --game ../game --out DIR [--seconds 40] [--shots 1,4,10] [--width 1280]
@@ -549,8 +557,8 @@ cargo run --release -p fr3-play -- packs --game ../game --out DIR [--tracks ENGA
 # executable is used on its own (the downloads)
 cargo run --release -p fr3-play -- --pack DIR/base.pak
 # The browser build: wasm (wasm-bindgen-cli 0.2.130, then wasm-opt if it is installed), its glue, index.html and a
-# pack set in OUT; serve OUT over HTTP and open index.html (?track=, ?car=, ?mode=, ?laps=, ?difficulty=, ?autopilot
-# or ?race skip the menu, ?menu keeps it, ?aniso=8)
+# pack set in OUT; serve OUT over HTTP and open index.html (?track=, ?car=, ?mode=, ?laps=, ?difficulty=,
+# ?opponents=, ?field=same|mixed, ?autopilot or ?race skip the menu, ?menu keeps it, ?aniso=8)
 crates/fr3-play/web/build.sh ../game OUT
 ```
 
@@ -641,6 +649,7 @@ export NODE_PATH=engine/node_modules
 node rust/crates/fr3-play/web/bench.mjs                     # ENGAF, DTOWN1F, TMONZA, ICEAF, as the TypeScript bench
 node rust/crates/fr3-play/web/bench.mjs --tracks TMONZA     # one track
 node rust/crates/fr3-play/web/bench.mjs --all --warmup-seconds 5 --sample-frames 60   # every track, quickly
+node rust/crates/fr3-play/web/bench.mjs --car BOSS_302 --field same   # the menus' AI field (bundle built with --cars all)
 node rust/crates/fr3-play/web/bench.mjs --help              # every option (--site, --url, --car, --laps, ...)
 ```
 
@@ -782,6 +791,7 @@ npx --prefix engine tsx engine/scripts/rust-oracle-db.ts > /tmp/rust-oracle-db.j
 npx --prefix engine tsx engine/scripts/rust-oracle-tracks.ts > /tmp/rust-oracle-tracks.jsonl
 npx --prefix engine tsx engine/scripts/rust-oracle-race.ts > /tmp/rust-oracle-race.jsonl
 npx --prefix engine tsx engine/scripts/rust-oracle-sound.ts > /tmp/rust-oracle-sound.jsonl
+npx --prefix engine tsx engine/scripts/rust-oracle-field.ts > /tmp/rust-oracle-field.jsonl
 npx --prefix engine tsx engine/scripts/rust-oracle-physics.ts > /tmp/rust-oracle-physics.jsonl  # Node 24 or later
 npx --prefix engine tsx engine/scripts/rust-oracle-vehicle-setup.ts > /tmp/rust-oracle-vehicle-setup.jsonl  # Node 24+
 npx --prefix engine tsx engine/scripts/rust-oracle-drive.ts > /tmp/rust-oracle-drive.jsonl  # Node 24 or later
@@ -797,7 +807,7 @@ cd rust && FR3_TS_ORACLE=/tmp/rust-oracle.jsonl FR3_TS_DXT_ORACLE=/tmp/rust-orac
   FR3_TS_SOUND_ORACLE=/tmp/rust-oracle-sound.jsonl FR3_TS_PHYSICS_ORACLE=/tmp/rust-oracle-physics.jsonl \
   FR3_TS_VEHICLE_SETUP_ORACLE=/tmp/rust-oracle-vehicle-setup.jsonl FR3_TS_DRIVE_ORACLE=/tmp/rust-oracle-drive.jsonl \
   FR3_TS_TRACK_ORACLE=/tmp/rust-oracle-track.jsonl FR3_TS_RACE_RULES_ORACLE=/tmp/rust-oracle-race-rules.jsonl \
-  FR3_TS_AI_ORACLE=/tmp/rust-oracle-ai.jsonl \
+  FR3_TS_AI_ORACLE=/tmp/rust-oracle-ai.jsonl FR3_TS_FIELD_ORACLE=/tmp/rust-oracle-field.jsonl \
   cargo test --workspace --release --locked -- --nocapture
 cargo build --release --locked -p fr3-physics --example drive_parity --target wasm32-wasip1
 node scripts/run-wasi.mjs target/wasm32-wasip1/release/examples/drive_parity.wasm ../game /tmp/rust-oracle-drive.jsonl

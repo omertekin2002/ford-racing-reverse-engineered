@@ -1928,6 +1928,41 @@ export function pickSpread<T>(pool: readonly T[], count: number): T[] {
   return Array.from({ length: n }, (_, k) => pool[Math.floor((k + 0.5) * pool.length / n)]!);
 }
 
+/** What {@link pickRaceField} reads from a race's setup. */
+export type RaceFieldRequest = Pick<RaceSetup, "mode" | "opponents" | "fieldType" | "opponentIds" | "fixedField">;
+
+/**
+ * ROPT.UI OPPS / FIELD: the AI field, in grid order. ELIMINATION, RACELINE and OVERTAKE race six cars; otherwise the
+ * OPPONENTS count (0..5). Preset ids (QRACE participants) come first, then a MIX spread over every other installed
+ * car, or MATCH: the player's CAR_GROUP_TYPE spread, topped up from the other classes. A `fixedField` (a cup round)
+ * is the preset ids as listed. `installedIds` is in `DemoAssets.installedCars` order; the Rust build
+ * (`fr3_play::field`) repeats this, checked by `engine/scripts/rust-oracle-field.ts`.
+ */
+export function pickRaceField(
+  installedIds: readonly string[],
+  groupOf: (id: string) => string | undefined,
+  playerId: string,
+  request: RaceFieldRequest,
+): string[] {
+  const installed = new Set(installedIds);
+  if (request.fixedField) return (request.opponentIds ?? []).filter(id => installed.has(id));
+  const count = request.mode === "ELIMINATION" ? ELIMINATION_CARS - 1 : request.mode === "RACELINE" ? RACELINE_CARS - 1
+    : request.mode === "OVERTAKE" ? OVERTAKE_CARS - 1 : clamp(Math.trunc(request.opponents ?? 5), 0, 5);
+  const preset = (request.opponentIds ?? []).filter(id => installed.has(id) && id !== playerId);
+  const others = installedIds.filter(id => id !== playerId && !preset.includes(id));
+  const group = groupOf(playerId);
+  const sameClass = others.filter(id => groupOf(id) === group);
+  const missing = Math.max(0, count - preset.length);
+  let fill: string[];
+  if (request.fieldType === "MATCH") {
+    fill = pickSpread(sameClass, missing);
+    if (fill.length < missing) fill.push(...pickSpread(others.filter(id => !sameClass.includes(id)), missing - fill.length));
+  } else {
+    fill = pickSpread(others, missing);
+  }
+  return [...preset, ...fill].slice(0, count);
+}
+
 /** Complete playable WebGL2 Ford Racing 3 runtime (menus, 3D turntable, multi-track races, HUD, audio). */
 export class FordRacing3App {
   private readonly gl: GlContext;
@@ -2935,24 +2970,14 @@ export class FordRacing3App {
     }
   }
 
-  /** ROPT.UI OPPS / FIELD: the opponent field (preset ids first, then a MIX spread or same-class MATCH cars). */
+  /** ROPT.UI OPPS / FIELD: the opponent field ({@link pickRaceField} over the installed cars). */
   private pickOpponents(setup: RaceSetup, player: ResolvedCarConfig): string[] {
-    if (setup.fixedField) return (setup.opponentIds ?? []).filter(id => this.carConfigs.has(id));
-    const count = setup.mode === "ELIMINATION" ? ELIMINATION_CARS - 1 : setup.mode === "RACELINE" ? RACELINE_CARS - 1
-      : setup.mode === "OVERTAKE" ? OVERTAKE_CARS - 1 : clamp(Math.trunc(setup.opponents ?? 5), 0, 5);
-    const preset = (setup.opponentIds ?? []).filter(id => this.carConfigs.has(id) && id !== player.car.id);
-    const others = this.assets.installedCars.map(c => c.car.id).filter(id => id !== player.car.id && !preset.includes(id));
-    const group = player.car.fields.CAR_GROUP_TYPE;
-    const sameClass = others.filter(id => this.carConfigs.get(id)!.car.fields.CAR_GROUP_TYPE === group);
-    const missing = Math.max(0, count - preset.length);
-    let fill: string[];
-    if (setup.fieldType === "MATCH") {
-      fill = pickSpread(sameClass, missing);
-      if (fill.length < missing) fill.push(...pickSpread(others.filter(id => !sameClass.includes(id)), missing - fill.length));
-    } else {
-      fill = pickSpread(others, missing);
-    }
-    return [...preset, ...fill].slice(0, count);
+    return pickRaceField(
+      this.assets.installedCars.map(c => c.car.id),
+      id => this.carConfigs.get(id)?.car.fields.CAR_GROUP_TYPE,
+      player.car.id,
+      setup,
+    );
   }
 
   /**

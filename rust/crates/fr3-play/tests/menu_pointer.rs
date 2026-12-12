@@ -97,7 +97,7 @@ fn clicks_on_the_turntable_step_the_car() {
             break;
         }
     }
-    let setup = race_setup(&launch.expect("RACE launches the race"), false);
+    let setup = race_setup(&launch.expect("RACE launches the race"), false, &tables, &cars);
     let track = TrackData::load(&vfs, &tables, &setup.track).unwrap();
     let race = RaceSession::new(&tables, track, setup).unwrap();
     assert_eq!(race.racers[0].livery, picked);

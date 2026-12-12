@@ -89,7 +89,7 @@ pub fn menu_lists(
 
 /// QUICK RACE's presets (`buildQuickRaceSetups` over `GAMEPLAY/QRACE_{5,6,4,1,2,3}.DAT`): the preset's track and the
 /// player's car where the menus have them, the menus' first track and car where not, and the modes this build plays.
-/// The rivals are the usual lineup, whose cars every pack set holds.
+/// The preset's other participants race first, as `opponentIds`.
 pub fn quick_races(vfs: &dyn Vfs, cars: &[MenuCar], tracks: &[MenuTrack], default_track: &str) -> Vec<Launch> {
     let mut out = Vec::new();
     for n in [5, 6, 4, 1, 2, 3] {
@@ -112,6 +112,12 @@ pub fn quick_races(vfs: &dyn Vfs, cars: &[MenuCar], tracks: &[MenuTrack], defaul
             .and_then(|p| cars.iter().find(|c| c.id.eq_ignore_ascii_case(&p.car_id)))
             .or(cars.first());
         let Some(car) = car else { continue };
+        // The other participants the menus have race first; FIELD fills the rest.
+        let opponent_ids = (preset.participants.iter())
+            .filter(|p| !player.is_some_and(|player| std::ptr::eq(*p, player)))
+            .filter_map(|p| cars.iter().find(|c| c.id.eq_ignore_ascii_case(&p.car_id)))
+            .map(|c| c.id.clone())
+            .collect();
         let track = tracks
             .iter()
             .find(|t| t.id.eq_ignore_ascii_case(&preset.track_id))
@@ -134,14 +140,24 @@ pub fn quick_races(vfs: &dyn Vfs, cars: &[MenuCar], tracks: &[MenuTrack], defaul
                 catch_up: true,
             },
             automatic: true,
+            opponent_ids,
         });
     }
     out
 }
 
-/// The race a menu launch loads: the player's car in the livery picked on the car page. The AI field is the usual
-/// lineup (cut to the OPPONENTS count), with catch-up as ROPT.UI sets it.
-pub fn race_setup(launch: &Launch, autopilot: bool) -> RaceSetup {
+/// The race a menu launch loads: the player's car in the livery picked on the car page. The AI field is picked from
+/// `cars` (the menus' cars) as ROPT.UI's OPPONENTS and FIELD say ([`field::menu_field`]), with catch-up as ROPT.UI
+/// sets it.
+pub fn race_setup(launch: &Launch, autopilot: bool, tables: &Tables, cars: &[String]) -> RaceSetup {
+    let request = crate::field::FieldRequest {
+        mode: launch.options.mode,
+        opponents: launch.options.opponents,
+        field: launch.options.field,
+        preset: &launch.opponent_ids,
+        fixed: false,
+    };
+    let opponents = crate::field::menu_field(tables, cars, &launch.car, request);
     RaceSetup {
         track: launch.track.clone(),
         car: launch.car.clone(),
@@ -151,9 +167,9 @@ pub fn race_setup(launch: &Launch, autopilot: bool) -> RaceSetup {
         difficulty: launch.options.difficulty,
         automatic: launch.automatic,
         autopilot,
-        opponent_count: launch.options.opponents as usize,
+        opponent_count: opponents.len(),
+        opponents,
         catch_up: launch.options.catch_up,
-        ..RaceSetup::default()
     }
 }
 

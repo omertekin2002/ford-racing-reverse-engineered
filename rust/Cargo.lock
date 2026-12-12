@@ -640,6 +640,7 @@ dependencies = [
  "png",
  "pollster",
  "ruzstd",
+ "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

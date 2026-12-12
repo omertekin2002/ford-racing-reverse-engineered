@@ -7,6 +7,7 @@ pub mod audio;
 pub mod camera;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod capture;
+pub mod field;
 pub mod front;
 pub mod game;
 pub mod hud;
@@ -234,9 +235,18 @@ mod web {
         let pack_url = param("pack").unwrap_or_else(|| "base.pak".to_owned());
         let pack = fetch_bytes(&pack_url).await?;
         // Any race option skips the menu, unless `menu` asks for it.
-        let race = ["track", "car", "laps", "mode", "autopilot", "race"]
-            .iter()
-            .any(|name| param(name).is_some())
+        let race = [
+            "track",
+            "car",
+            "laps",
+            "mode",
+            "autopilot",
+            "race",
+            "opponents",
+            "field",
+        ]
+        .iter()
+        .any(|name| param(name).is_some())
             && param("menu").is_none();
         let mut vfs = MemVfs::from_pack(&pack)?;
         let mut loaded = std::collections::BTreeSet::new();
@@ -278,6 +288,12 @@ mod web {
         if let Some(level) = param("difficulty").and_then(|d| d.parse().ok()) {
             setup.difficulty = level;
         }
+        if let Some(count) = param("opponents") {
+            setup.opponent_count = count.parse().map_err(|_| format!("opponents={count}: 0 to 5"))?;
+        }
+        let field = param("field")
+            .map(|name| crate::ui::menu::FieldType::parse(&name).ok_or(format!("field={name}: same or mixed")))
+            .transpose()?;
         setup.autopilot = param("autopilot").is_some();
         let canvas = window
             .document()
@@ -289,6 +305,7 @@ mod web {
         let options = RunOptions {
             anisotropy: param("aniso").and_then(|a| a.parse().ok()).unwrap_or(1),
             race,
+            field,
             ..RunOptions::default()
         };
         let mut app = App::new(files, setup, options, event_loop.create_proxy());

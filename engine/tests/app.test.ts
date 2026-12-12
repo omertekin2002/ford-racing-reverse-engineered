@@ -11,7 +11,7 @@ import {
   classifyLaunch, computeCarRatings, countdownStepSound, dedupeCarLiveries, defaultReferenceRpmForRole,
   formatFinishingPosition, formatLanguageDisplayName, formatRacingStatus, GEN_ENGINE_SPC_PATH, hasLiveryTextureVariants,
   hudLabels, isAiCarBlocked, isHudWrongWay, MODE_ICON_TEXTURES, pickBoostEntry, pickCollisionEntry,
-  pickGenEngineAuxEntries, pickSkidEntry, pickSpread, pickWindEntry, raceCountdownTime, resolveCarEngineSound,
+  pickGenEngineAuxEntries, pickRaceField, pickSkidEntry, pickSpread, pickWindEntry, raceCountdownTime, resolveCarEngineSound,
   resolveEngineLayerRole, resolveGenEngineRole, resolveTrackDifficultyScales, stripDisplayNameMarkers, TickErrorGuard,
   menuDrawItems, RCRES_LAYOUT, trackGroupLabel, updateAiFlippedTimer, type AppMenuScene, type MenuSceneContext,
   type RaceHudSource, aiReferenceGap, drawItemAt, FordRacing3App, LAZY_UI_TEXTURE_RETRIES, playerDrivingInput,
@@ -145,6 +145,35 @@ test("HttpVfs binds globalThis.fetch so browser Window.fetch does not throw Ille
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("pickRaceField spreads a MIX field, fills MATCH from the player's class first and keeps preset ids", () => {
+  // Eight cars in three classes; P is the player, in class A with A1..A3.
+  const installed = ["A1", "B1", "P", "A2", "C1", "B2", "A3", "C2"];
+  const groups: Record<string, string> = { P: "A", A1: "A", A2: "A", A3: "A", B1: "B", B2: "B", C1: "C", C2: "C" };
+  const groupOf = (id: string) => groups[id];
+  const pick = (request: Parameters<typeof pickRaceField>[3], player = "P") => pickRaceField(installed, groupOf, player, request);
+
+  // MIX: pickSpread over the seven others, the OPPONENTS count clamped to 0..5.
+  assert.deepEqual(pick({ mode: "RACING", opponents: 3 }), ["B1", "C1", "A3"]);
+  assert.deepEqual(pick({ mode: "RACING", opponents: 5, fieldType: "MIX" }), ["A1", "A2", "C1", "B2", "C2"]);
+  assert.deepEqual(pick({ mode: "RACING", opponents: 9 }), pick({ mode: "RACING", opponents: 5 }));
+  assert.deepEqual(pick({ mode: "RACING", opponents: -2 }), []);
+  assert.equal(pick({ mode: "RACING" }).length, 5, "no OPPONENTS count races five");
+  // MATCH: the same class first, topped up from the other classes' spread.
+  assert.deepEqual(pick({ mode: "RACING", opponents: 2, fieldType: "MATCH" }), ["A1", "A3"]);
+  assert.deepEqual(pick({ mode: "RACING", opponents: 5, fieldType: "MATCH" }), ["A1", "A2", "A3", "C1", "C2"]);
+  // ELIMINATION, RACELINE and OVERTAKE race six cars whatever OPPONENTS says.
+  for (const mode of ["ELIMINATION", "RACELINE", "OVERTAKE"] as const) {
+    assert.equal(pick({ mode, opponents: 1, fieldType: "MATCH" }).length, 5, mode);
+  }
+  // Preset ids first (not the player's car, not uninstalled ones), then the spread over the rest.
+  assert.deepEqual(pick({ mode: "RACING", opponents: 3, opponentIds: ["C2", "P", "NOPE"] }), ["C2", "B1", "B2"]);
+  assert.deepEqual(pick({ mode: "RACING", opponents: 1, opponentIds: ["C2", "C1"] }), ["C2"]);
+  // A cup's fixed field is its list as given, the player's own car included.
+  assert.deepEqual(pick({ mode: "RACING", opponents: 1, opponentIds: ["P", "B2", "NOPE"], fixedField: true }), ["P", "B2"]);
+  // C1's class has one other car: C2, then one from the other classes' spread.
+  assert.deepEqual(pick({ mode: "RACING", opponents: 2, fieldType: "MATCH" }, "C1"), ["C2", "A2"]);
 });
 
 test("MenuController cycles installed tracks forward and backward and launches the selected track", () => {

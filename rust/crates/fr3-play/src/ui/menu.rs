@@ -191,6 +191,17 @@ pub enum FieldType {
     Match,
 }
 
+impl FieldType {
+    /// ROPT.UI's words for it (SAME, MIXED) or the TypeScript names (MATCH, MIX), in any case.
+    pub fn parse(name: &str) -> Option<FieldType> {
+        match name.to_uppercase().as_str() {
+            "MIX" | "MIXED" => Some(FieldType::Mix),
+            "MATCH" | "SAME" => Some(FieldType::Match),
+            _ => None,
+        }
+    }
+}
+
 /// ROPT.UI's values plus the mode (`RaceOptions`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RaceOptions {
@@ -293,6 +304,8 @@ pub struct Launch {
     pub livery: Option<String>,
     pub options: RaceOptions,
     pub automatic: bool,
+    /// AI cars that race first, before the FIELD picks (a QUICK RACE preset's participants).
+    pub opponent_ids: Vec<String>,
 }
 
 /// What the front end asks the game to do (`MenuCommand`).
@@ -881,6 +894,7 @@ impl MenuController {
                 catch_up: setup.catch_up,
             },
             automatic: setup.automatic,
+            opponent_ids: setup.opponents.clone(),
         };
         self.race_options = launch.options;
         self.active = Some(launch);
@@ -940,6 +954,7 @@ impl MenuController {
                     livery: car.liveries.get(self.livery_index).cloned(),
                     options: self.race_options,
                     automatic: self.settings.automatic,
+                    opponent_ids: Vec::new(),
                 };
                 self.launch(assets, launch, false);
                 true
