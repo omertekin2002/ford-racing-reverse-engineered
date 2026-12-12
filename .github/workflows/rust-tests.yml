@@ -78,6 +78,7 @@ jobs:
           oracle -tracks
           oracle -race
           oracle -sound
+          oracle -field
           failed=0
           for entry in "${pids[@]}"; do
             if ! wait "${entry%%:*}"; then

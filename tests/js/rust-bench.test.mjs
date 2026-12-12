@@ -19,6 +19,8 @@ test("the Rust bench defaults to the TypeScript bench's tracks and warm-up, and 
   assert.equal(options.sampleFrames, DEFAULT_SAMPLE_FRAMES);
   assert.equal(options.laps, DEFAULT_LAPS);
   assert.equal(options.car, null);
+  assert.equal(options.field, null);
+  assert.equal(options.opponents, null);
   assert.equal(options.url, null);
   assert.equal(options.manifest, DEFAULT_MANIFEST);
   assert.ok(options.site.endsWith(path.join("rust", "target", "fr3-play-web")));
@@ -31,6 +33,10 @@ test("the Rust bench parses its options and rejects bad values", () => {
   assert.equal(parseOptions(["--all"]).tracks, "all");
   assert.equal(parseOptions(["--car", "rs200"]).car, "RS200");
   assert.equal(parseOptions(["--laps", "2"]).laps, 2);
+  assert.equal(parseOptions(["--field", "SAME"]).field, "same");
+  assert.equal(parseOptions(["--opponents", "0"]).opponents, 0);
+  assert.throws(() => parseOptions(["--field", "match"]), /same or mixed/);
+  assert.throws(() => parseOptions(["--opponents", "6"]), /0 to 5/);
   assert.equal(parseOptions(["--warmup-seconds", "5", "--sample-frames", "60"]).warmupSeconds, 5);
   assert.equal(parseOptions(["--sample-frames", "600"]).sampleFrames, 600);
   assert.deepEqual(pick(parseOptions(["--width", "640", "--height", "480", "--timeout", "30"])), [640, 480, 30_000]);
@@ -62,6 +68,11 @@ test("bundle URLs drop index.html, the query and trailing slashes; race URLs go 
   assert.equal(url.searchParams.get("laps"), "4");
   assert.ok(url.searchParams.has("autopilot"));
   assert.equal(new URL(raceUrl("http://h", "ENGAF")).searchParams.has("car"), false);
+  const plain = new URL(raceUrl("http://h", "ENGAF")).searchParams;
+  assert.equal(plain.has("field") || plain.has("opponents"), false, "the sweep lineup by default");
+  const field = new URL(raceUrl("http://h", "ENGAF", {field: "same", opponents: 3})).searchParams;
+  assert.equal(field.get("field"), "same");
+  assert.equal(field.get("opponents"), "3");
 });
 
 test("percentiles pick as the game's FrameTimes::summary does, and summaries round", () => {

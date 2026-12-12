@@ -351,6 +351,21 @@ pub struct RaceSession {
     last_boost_active: bool,
 }
 
+/// The AI cars `setup` races with `player`'s car: its `opponents`, or when none are given the race sweep's lineup
+/// without the player's car, `opponent_count` of them.
+pub fn race_opponents(setup: &RaceSetup, player: &str) -> Vec<String> {
+    if setup.opponents.is_empty() {
+        SWEEP_LINEUP
+            .iter()
+            .filter(|id| !id.eq_ignore_ascii_case(player))
+            .take(setup.opponent_count.min(5))
+            .map(|id| (*id).to_owned())
+            .collect()
+    } else {
+        setup.opponents.clone()
+    }
+}
+
 /// What the player hears happen during a step.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SessionEvent {
@@ -372,16 +387,7 @@ impl RaceSession {
     pub fn on_track(tables: &Tables, track: &'static TrackData, setup: RaceSetup) -> Result<RaceSession, String> {
         let spatial = &track.spatial;
         let player = resolve_car_config(&tables.vehicles, &setup.car).map_err(|e| e.to_string())?;
-        let opponents: Vec<String> = if setup.opponents.is_empty() {
-            SWEEP_LINEUP
-                .iter()
-                .filter(|id| !id.eq_ignore_ascii_case(&player.car.id))
-                .take(setup.opponent_count.min(5))
-                .map(|id| (*id).to_owned())
-                .collect()
-        } else {
-            setup.opponents.clone()
-        };
+        let opponents = race_opponents(&setup, &player.car.id);
         let mut lineup = vec![player];
         for id in &opponents {
             lineup.push(resolve_car_config(&tables.vehicles, id).map_err(|e| e.to_string())?);

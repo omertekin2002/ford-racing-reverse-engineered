@@ -92,9 +92,17 @@ fn main() {
         }
     };
     // Any race option (or --race) skips the menu.
-    let race = ["--track", "--car", "--laps", "--mode", "--difficulty"]
-        .iter()
-        .any(|name| flag(name).is_some())
+    let race = [
+        "--track",
+        "--car",
+        "--laps",
+        "--mode",
+        "--difficulty",
+        "--opponents",
+        "--field",
+    ]
+    .iter()
+    .any(|name| flag(name).is_some())
         || has("--race")
         || has("--autopilot");
     let mut setup = RaceSetup::default();
@@ -115,6 +123,15 @@ fn main() {
             .parse()
             .unwrap_or_else(|_| fail("--difficulty 0, 1 or 2".to_owned()));
     }
+    if let Some(count) = flag("--opponents") {
+        setup.opponent_count = (count.parse().ok())
+            .filter(|n| *n <= fr3_play::field::MAX_FIELD)
+            .unwrap_or_else(|| fail("--opponents 0 to 5".to_owned()));
+    }
+    let field = flag("--field").map(|name| {
+        fr3_play::ui::menu::FieldType::parse(&name)
+            .unwrap_or_else(|| fail(format!("--field same or mixed, not {name}")))
+    });
     setup.automatic = !has("--manual");
     let anisotropy: u16 = flag("--anisotropy").and_then(|v| v.parse().ok()).unwrap_or(1);
     setup.autopilot = has("--autopilot");
@@ -171,6 +188,7 @@ fn main() {
                 quit_after: flag("--quit-after").and_then(|v| v.parse().ok()),
                 anisotropy,
                 race,
+                field,
             };
             let mut app = App::new(files, setup, limits, event_loop.create_proxy());
             event_loop.run_app(&mut app).unwrap_or_else(|e| fail(e.to_string()));

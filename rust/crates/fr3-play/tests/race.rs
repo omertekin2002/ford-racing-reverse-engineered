@@ -88,6 +88,64 @@ fn an_autopilot_race_runs_to_the_finish() {
     assert!(time > 60.0 && time < 180.0);
 }
 
+/// ROPT.UI FIELD SAME on a car whose class the sweep lineup does not race: the menus' race puts five cars of its class
+/// on the grid, and they race off it with the player's car on autopilot.
+#[test]
+fn a_same_class_field_races_cars_beyond_the_sweep_lineup() {
+    use fr3_physics::sweep::SWEEP_LINEUP;
+    use fr3_play::ui::menu::{FieldType, Launch, RaceOptions};
+
+    let game = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../game");
+    if !game.is_dir() {
+        assert!(std::env::var_os("CI").is_none(), "the race test needs game/ in CI");
+        return;
+    }
+    let vfs = DirVfs::open(game).unwrap();
+    let tables = Tables::load(&vfs).unwrap();
+    let cars = fr3_play::menu::available_cars(&vfs, &tables);
+    let group = |id: &str| {
+        let config = fr3_formats::databases::resolve_car_config(&tables.vehicles, id).unwrap();
+        config.car.fields.car_group_type.clone()
+    };
+    let launch = Launch {
+        track: "ENGAF".to_owned(),
+        car: "BOSS_302".to_owned(),
+        livery: None,
+        options: RaceOptions {
+            laps: 1,
+            difficulty: 1,
+            mode: fr3_physics::race::RaceMode::Racing,
+            opponents: 5,
+            field: FieldType::Match,
+            catch_up: true,
+        },
+        automatic: true,
+        opponent_ids: Vec::new(),
+    };
+    let setup = fr3_play::ui::race_setup(&launch, true, &tables, &cars);
+    let class = group("BOSS_302");
+    assert!(
+        SWEEP_LINEUP.iter().all(|id| group(id) != class),
+        "a sweep car is in BOSS_302's class"
+    );
+    assert_eq!(setup.opponents.len(), 5);
+    assert!(setup.opponents.iter().all(|id| group(id) == class && id != "BOSS_302"));
+    let opponents = setup.opponents.clone();
+    let track = TrackData::load(&vfs, &tables, &setup.track).unwrap();
+    let mut race = RaceSession::new(&tables, track, setup).unwrap();
+    let ai: Vec<&str> = race.racers[1..].iter().map(|r| r.car_id.as_str()).collect();
+    assert_eq!(ai, opponents);
+    while race.race.phase() != RacePhase::Racing {
+        race.step(PlayerInput::default());
+        assert!(race.steps < 600, "the race never started");
+    }
+    for _ in 0..300 {
+        race.step(PlayerInput::default());
+    }
+    let speeds: Vec<f64> = race.racers.iter().map(|r| r.step.physics.state.speed_mps).collect();
+    assert!(speeds.iter().all(|s| *s > 5.0), "speeds after 5 s: {speeds:?}");
+}
+
 /// A pack set carries every car's AI limits measured (`AILIMITS.TXT`), so the browser does not measure six cars at
 /// every race load: what it reads back must be the measured limits bit for bit.
 #[test]

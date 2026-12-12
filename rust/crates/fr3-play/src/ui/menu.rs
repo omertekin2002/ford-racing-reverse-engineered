@@ -191,6 +191,17 @@ pub enum FieldType {
     Match,
 }
 
+impl FieldType {
+    /// ROPT.UI's words for it (SAME, MIXED) or the TypeScript names (MATCH, MIX), in any case.
+    pub fn parse(name: &str) -> Option<FieldType> {
+        match name.to_uppercase().as_str() {
+            "MIX" | "MIXED" => Some(FieldType::Mix),
+            "MATCH" | "SAME" => Some(FieldType::Match),
+            _ => None,
+        }
+    }
+}
+
 /// ROPT.UI's values plus the mode (`RaceOptions`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RaceOptions {
@@ -293,6 +304,8 @@ pub struct Launch {
     pub livery: Option<String>,
     pub options: RaceOptions,
     pub automatic: bool,
+    /// AI cars that race first, before the FIELD picks (a QUICK RACE preset's participants).
+    pub opponent_ids: Vec<String>,
 }
 
 /// What the front end asks the game to do (`MenuCommand`).
@@ -867,7 +880,7 @@ impl MenuController {
 
     /// A race started without the menus (a command line or a page address that names one): the front end waits for
     /// it as if it had launched it, so its results, RETRY and EXIT work.
-    pub fn external_launch(&mut self, assets: &UiAssets, setup: &crate::session::RaceSetup) {
+    pub fn external_launch(&mut self, assets: &UiAssets, setup: &crate::session::RaceSetup, field: FieldType) {
         let launch = Launch {
             track: setup.track.clone(),
             car: setup.car.clone(),
@@ -877,14 +890,21 @@ impl MenuController {
                 difficulty: setup.difficulty,
                 mode: setup.mode,
                 opponents: setup.opponent_count as u32,
-                field: FieldType::Mix,
+                field,
                 catch_up: setup.catch_up,
             },
             automatic: setup.automatic,
+            // RETRY races the same cars, the sweep lineup included.
+            opponent_ids: crate::session::race_opponents(setup, &setup.car),
         };
         self.race_options = launch.options;
         self.active = Some(launch);
         self.reset(assets, State::Loading);
+    }
+
+    /// The race launched last, which RETRY launches again.
+    pub fn active_launch(&self) -> Option<&Launch> {
+        self.active.as_ref()
     }
 
     /// The race is loaded and running.
@@ -940,6 +960,7 @@ impl MenuController {
                     livery: car.liveries.get(self.livery_index).cloned(),
                     options: self.race_options,
                     automatic: self.settings.automatic,
+                    opponent_ids: Vec::new(),
                 };
                 self.launch(assets, launch, false);
                 true

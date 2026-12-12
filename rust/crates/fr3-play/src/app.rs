@@ -78,6 +78,9 @@ pub struct RunOptions {
     pub anisotropy: u16,
     /// Start racing the setup at once instead of showing the menu.
     pub race: bool,
+    /// ROPT.UI FIELD for that race: its AI picked as the menus pick them, `opponent_count` of them; `None` races the
+    /// sweep lineup.
+    pub field: Option<crate::ui::menu::FieldType>,
 }
 
 impl Default for RunOptions {
@@ -86,6 +89,7 @@ impl Default for RunOptions {
             quit_after: None,
             anisotropy: 1,
             race: false,
+            field: None,
         }
     }
 }
@@ -155,7 +159,7 @@ async fn start(window: Arc<Window>, files: Files, setup: RaceSetup, options: Run
     surface.configure(&device, &config);
     let mut renderer = Renderer::new(&device, &queue, format, options.anisotropy);
     let audio = GameAudio::open();
-    let front = Front::new(files, &mut renderer, audio, setup, options.race)?;
+    let front = Front::new(files, &mut renderer, audio, setup, options.race, options.field)?;
     Ok(Running {
         window,
         surface,

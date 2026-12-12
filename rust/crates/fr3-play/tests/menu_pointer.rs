@@ -7,7 +7,7 @@ use std::path::Path;
 use fr3_formats::databases::resolve_car_config;
 use fr3_play::game::has_livery_variants;
 use fr3_play::menu::{available_cars, available_tracks};
-use fr3_play::session::{RaceSession, Tables, TrackData};
+use fr3_play::session::{RaceSession, RaceSetup, Tables, TrackData, race_opponents};
 use fr3_play::ui::menu::{Command, State};
 use fr3_play::ui::{FrontEnd, race_setup};
 use fr3_vfs::DirVfs;
@@ -97,10 +97,54 @@ fn clicks_on_the_turntable_step_the_car() {
             break;
         }
     }
-    let setup = race_setup(&launch.expect("RACE launches the race"), false);
+    let setup = race_setup(&launch.expect("RACE launches the race"), false, &tables, &cars);
     let track = TrackData::load(&vfs, &tables, &setup.track).unwrap();
     let race = RaceSession::new(&tables, track, setup).unwrap();
     assert_eq!(race.racers[0].livery, picked);
+}
+
+/// A race started from the command line or the page address and raced again with RETRY races the same cars: the
+/// sweep lineup (cut to its count, or all five in ELIMINATION), or the field it was given.
+#[test]
+fn retry_after_a_direct_launch_races_the_same_cars() {
+    use fr3_physics::race::RaceMode;
+    use fr3_play::ui::menu::FieldType;
+
+    let Some(vfs) = game() else { return };
+    let tables = Tables::load(&vfs).unwrap();
+    let cars = available_cars(&vfs, &tables);
+    let tracks = available_tracks(&vfs, &tables);
+    let mut ui = FrontEnd::new(&vfs, &tables, &cars, &tracks, "ENGAF").unwrap();
+    let given = RaceSetup {
+        opponents: vec!["GT90".to_owned(), "COBRA".to_owned()],
+        opponent_count: 2,
+        ..RaceSetup::default()
+    };
+    let cases = [
+        (RaceSetup::default(), FieldType::Mix),
+        (
+            RaceSetup {
+                opponent_count: 2,
+                ..RaceSetup::default()
+            },
+            FieldType::Mix,
+        ),
+        (
+            RaceSetup {
+                mode: RaceMode::Elimination,
+                ..RaceSetup::default()
+            },
+            FieldType::Mix,
+        ),
+        (given, FieldType::Match),
+    ];
+    for (setup, field) in cases {
+        let raced = race_opponents(&setup, &setup.car);
+        ui.menu.external_launch(&ui.assets, &setup, field);
+        let launch = ui.menu.active_launch().unwrap().clone();
+        assert_eq!(launch.options.field, field);
+        assert_eq!(race_setup(&launch, false, &tables, &cars).opponents, raced, "{setup:?}");
+    }
 }
 
 #[test]
