@@ -13,6 +13,7 @@
 //   NODE_PATH=engine/node_modules node rust/crates/fr3-play/web/bench.mjs --site rust/target/fr3-play-web
 //   ... --tracks ENGAF,TMONZA
 //   ... --all --warmup-seconds 5 --sample-frames 60      # every track in the game manifest
+//   ... --cup COMPETITION1 --round 1 --tracks JAPBF      # a COMP.DAT cup round (?cup=&round=), on its track
 //
 // See rust/README.md ("Benching the browser build"). Timings under software GL (SwiftShader) are not real-GPU numbers;
 // draw and triangle counts are the stable baseline.
@@ -61,6 +62,9 @@ const USAGE = `Usage: node rust/crates/fr3-play/web/bench.mjs [options]
   --laps <n>            Laps per race (default: ${DEFAULT_LAPS}, so no race finishes while it is measured)
   --field <same|mixed>  Race the AI the menus' FIELD picks, their car packs fetched (default: the sweep lineup)
   --opponents <n>       AI cars, 0 to 5 (default: 5)
+  --cup <id>            Race a COMP.DAT cup's round instead (?cup=&round=): its car, rivals, laps, mode and
+                        difficulty; --tracks names the round's track, which the race must be on
+  --round <k>           The cup's round, from 1 (default: 1)
   --warmup-seconds <s>  Race time to run after the race starts before sampling (default: ${DEFAULT_WARMUP_SECONDS})
   --sample-frames <n>   Game frames to sample per track, at most ${MAX_SAMPLE_FRAMES} (default: ${DEFAULT_SAMPLE_FRAMES})
   --width <px>          Browser viewport width (default: 1280)
@@ -94,7 +98,7 @@ export function parseOptions(argv, cwd = process.cwd()) {
     options: {
       site: { type: "string" }, url: { type: "string" }, out: { type: "string" }, tracks: { type: "string" },
       all: { type: "boolean" }, manifest: { type: "string" }, car: { type: "string" }, laps: { type: "string" },
-      field: { type: "string" }, opponents: { type: "string" },
+      field: { type: "string" }, opponents: { type: "string" }, cup: { type: "string" }, round: { type: "string" },
       "warmup-seconds": { type: "string" }, "sample-frames": { type: "string" },
       width: { type: "string" }, height: { type: "string" }, timeout: { type: "string" },
       help: { type: "boolean", short: "h" },
@@ -116,6 +120,15 @@ export function parseOptions(argv, cwd = process.cwd()) {
   const ids = list => list.split(",").map(id => id.trim().toUpperCase()).filter(Boolean);
   const tracks = values.all ? "all" : ids(values.tracks ?? DEFAULT_TRACKS.join(","));
   if (tracks !== "all" && !tracks.length) throw new Error("--tracks names no track");
+  const cup = values.cup?.trim().toUpperCase() || null;
+  if (values.round !== undefined && !cup) throw new Error("--round needs --cup");
+  const round = cup ? positiveInt(values.round ?? 1, "--round") : null;
+  if (cup) {
+    if (values.all || values.tracks === undefined) throw new Error("--cup needs --tracks with the round's track");
+    for (const name of ["car", "laps", "field", "opponents"]) {
+      if (values[name] !== undefined) throw new Error(`--cup sets the race's ${name}: drop --${name}`);
+    }
+  }
   return {
     help: Boolean(values.help),
     site: values.url ? null : path.resolve(cwd, values.site ?? path.join(ROOT, "rust/target/fr3-play-web")),
@@ -127,6 +140,8 @@ export function parseOptions(argv, cwd = process.cwd()) {
     laps,
     field,
     opponents,
+    cup,
+    round,
     warmupSeconds: positiveNumber(values["warmup-seconds"] ?? DEFAULT_WARMUP_SECONDS, "--warmup-seconds"),
     sampleFrames,
     width: positiveInt(values.width ?? 1280, "--width"),
@@ -146,9 +161,13 @@ export function siteBase(url) {
 
 /**
  * The race page for one track: straight into a RACING race on the autopilot (see `run` in src/lib.rs), against the
- * sweep lineup, or the AI the menus' FIELD (`same` or `mixed`) picks.
+ * sweep lineup, or the AI the menus' FIELD (`same` or `mixed`) picks. With a `cup`, its `round` (on `trackId`, its
+ * track) on the autopilot instead: the cup sets the car, the field, the laps and the mode.
  */
-export function raceUrl(base, trackId, { car = null, laps = DEFAULT_LAPS, field = null, opponents = null } = {}) {
+export function raceUrl(base, trackId, {
+  car = null, laps = DEFAULT_LAPS, field = null, opponents = null, cup = null, round = null,
+} = {}) {
+  if (cup) return `${base}/index.html?${new URLSearchParams({ cup, round: String(round ?? 1) })}&autopilot`;
   const params = new URLSearchParams({ track: trackId, mode: "RACING" });
   if (car) params.set("car", car);
   params.set("laps", String(laps));
@@ -556,9 +575,11 @@ async function main() {
       softwareGl: /swiftshader|llvmpipe|software|softpipe/i.test(adapter ?? ""),
       viewport: { width: options.width, height: options.height },
       car: options.car,
-      laps: options.laps,
+      laps: options.cup ? null : options.laps,
       field: options.field,
       opponents: options.opponents,
+      cup: options.cup,
+      round: options.round,
       warmupSeconds: options.warmupSeconds,
       sampleFrames: options.sampleFrames,
       totals: totals(results, plan.skipped),

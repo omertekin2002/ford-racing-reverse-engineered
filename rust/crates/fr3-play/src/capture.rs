@@ -46,6 +46,8 @@ pub struct CaptureOptions {
     pub after_keys: Option<String>,
     /// Hold CAR.UI's turntable at this angle (radians) in the screenshots, to compare them with another build's.
     pub turntable_angle: Option<f64>,
+    /// Race this COMP.DAT cup round instead of the setup.
+    pub cup: Option<crate::cup::CupLaunch>,
 }
 
 fn key_code(name: &str) -> Option<KeyCode> {
@@ -117,6 +119,7 @@ pub fn run(files: Files, setup: RaceSetup, options: &CaptureOptions, out: &Path)
         setup,
         options.menu_keys.is_none(),
         None,
+        options.cup.as_ref(),
     )?;
     if options.audio_script.is_some() {
         front.audio.log = Some(Vec::new());

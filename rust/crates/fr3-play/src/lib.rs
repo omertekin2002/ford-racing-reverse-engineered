@@ -7,6 +7,7 @@ pub mod audio;
 pub mod camera;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod capture;
+pub mod cup;
 pub mod field;
 pub mod front;
 pub mod game;
@@ -114,9 +115,11 @@ mod report {
             let state = &game.session.player().step.physics.state;
             let standing = game.session.player_standing();
             json.push_str(&format!(
-                ",\"steps\":{},\"mode\":\"{}\",\"track\":\"{}\",\"car\":\"{}\",\"phase\":\"{:?}\",\"raceSeconds\":{:.3},\"mph\":{:.2},\"gear\":{},\"place\":{},\"lap\":{},\"progress\":{:.4},\"stillRacing\":{}",
+                ",\"steps\":{},\"mode\":\"{}\",\"laps\":{},\"difficulty\":{},\"track\":\"{}\",\"car\":\"{}\",\"phase\":\"{:?}\",\"raceSeconds\":{:.3},\"mph\":{:.2},\"gear\":{},\"place\":{},\"lap\":{},\"progress\":{:.4},\"stillRacing\":{}",
                 game.session.steps,
                 game.session.setup.mode.name(),
+                game.session.setup.laps,
+                game.session.setup.difficulty,
                 game.session.track.id,
                 game.session.player().car_id,
                 race.phase(),
@@ -248,10 +251,14 @@ mod web {
             "race",
             "opponents",
             "field",
+            "cup",
+            "round",
         ]
         .iter()
         .any(|name| param(name).is_some())
             && param("menu").is_none();
+        // A COMP.DAT cup round (`cup=COMPETITIONn&round=k`), raced instead of the options above.
+        let cup = crate::cup::CupLaunch::parse(param("cup").as_deref(), param("round").as_deref())?;
         let mut vfs = MemVfs::from_pack(&pack)?;
         let mut loaded = std::collections::BTreeSet::new();
         // The front end's pack, fetched with the base (the page starts both), with the title's background when the
@@ -310,8 +317,9 @@ mod web {
             .map_err(|e| e.to_string())?;
         let options = RunOptions {
             anisotropy: param("aniso").and_then(|a| a.parse().ok()).unwrap_or(1),
-            race,
+            race: race || cup.is_some(),
             field,
+            cup,
             ..RunOptions::default()
         };
         let mut app = App::new(files, setup, options, event_loop.create_proxy());
