@@ -106,18 +106,38 @@ pub struct TrackGroupValues {
     pub car_groups: JsMap<String, Vec3>,
 }
 
+/// `TrackGroupValuesOptions`: how [`parse_track_group_values_with`] treats a repeated track.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TrackGroupValuesOptions {
+    /// Accept a track repeated with exactly the same car groups and values (the repeat is dropped). Off by default:
+    /// only `TUNING/DRTIME.DAT`, which repeats its fourteen reverse tracks (`ENGAR` first) with identical rows, needs
+    /// it. A repeat with any different row still fails.
+    pub identical_duplicate_tracks: bool,
+}
+
 /// Parses `TIME/TIME.DAT` or a `TUNING/*.DAT` table, like TypeScript's `parseTrackGroupValues`: `:TRACK` blocks of
 /// `:CAR_GROUP_TYPE <group> <a> <b> <c>` rows (each value may end in `f`), then an optional `:END` and the end of the
 /// file. A repeated track (ignoring case) or a repeated group within a track is an error.
 pub fn parse_track_group_values(text: &str) -> Result<Database<TrackGroupValues>, Error> {
+    parse_track_group_values_with(text, TrackGroupValuesOptions::default())
+}
+
+/// [`parse_track_group_values`] with TypeScript's `options`: with `identical_duplicate_tracks`, a repeated track whose
+/// rows match the first one's (`Object.is` on every value, groups in any order) is dropped, and one whose rows differ
+/// fails with `duplicate track "<id>" with different rows`.
+pub fn parse_track_group_values_with(
+    text: &str,
+    options: TrackGroupValuesOptions,
+) -> Result<Database<TrackGroupValues>, Error> {
     let read = tagged(text)?;
     let mut input = Directives::new(&read.directives);
-    let mut tracks = Database::new();
+    let mut tracks: Database<TrackGroupValues> = Database::new();
     while input.peek() == Some("TRACK") {
         let start = input.take(Some("TRACK"))?;
         let track_id = id(inline(start)?)?;
         let key = track_id.to_ascii_lowercase();
-        if tracks.contains_key(&key) {
+        let repeated = tracks.contains_key(&key);
+        if repeated && !options.identical_duplicate_tracks {
             return Err(fail(start, format_args!("duplicate track \"{track_id}\"")));
         }
         let mut car_groups = JsMap::new();
@@ -135,6 +155,15 @@ pub fn parse_track_group_values(text: &str) -> Result<Database<TrackGroupValues>
             ];
             car_groups.set(name, values);
         }
+        if repeated {
+            if !same_car_groups(&tracks.get(&key).unwrap().car_groups, &car_groups) {
+                return Err(fail(
+                    start,
+                    format_args!("duplicate track \"{track_id}\" with different rows"),
+                ));
+            }
+            continue;
+        }
         tracks.set(
             key,
             TrackGroupValues {
@@ -146,6 +175,68 @@ pub fn parse_track_group_values(text: &str) -> Result<Database<TrackGroupValues>
     let terminated = input.peek() == Some("END");
     input.end(terminated)?;
     Ok(tracks)
+}
+
+/// `sameCarGroups`: the same groups, each with the same three values under `Object.is` (every NaN alike, 0 and -0
+/// apart).
+fn same_car_groups(a: &JsMap<String, Vec3>, b: &JsMap<String, Vec3>) -> bool {
+    let same = |x: f64, y: f64| (x.is_nan() && y.is_nan()) || x.to_bits() == y.to_bits();
+    a.len() == b.len()
+        && a.iter().all(|(name, values)| {
+            b.get(name)
+                .is_some_and(|other| values.iter().zip(other).all(|(&x, &y)| same(x, y)))
+        })
+}
+
+/// The two DRAFTING tuning tables (`DATA/ASCII/TUNING/`, TypeScript's `DraftingTables`), keyed like OVERTAKE's: the
+/// lower-case track id, then the car's `TIME_CAR_GROUP_TYPE`, with EASY / MEDIUM / HARD values.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DraftingTables {
+    /// `DRTIME.DAT`, "DRAFTING TIME LIMITS": seconds; "any value other than 0.0f will override the default of 90
+    /// seconds".
+    pub time: Database<TrackGroupValues>,
+    /// `DRMOD.DAT`, "DRAFTING AI MOD": "any value other than -0.1f will override the defaults set in gamedata.dat".
+    pub ai_mod: Database<TrackGroupValues>,
+}
+
+/// `DRAFTING_TABLE_FILES`: the `time` and `ai_mod` tables' files.
+pub const DRAFTING_TABLE_FILES: [&str; 2] = ["DRTIME.DAT", "DRMOD.DAT"];
+
+/// `loadDraftingTables`: DRAFTING's tuning tables, read through `read_text` (`None` for a file that is not there).
+/// `DRTIME.DAT` repeats its reverse tracks with identical rows, which only these tables accept
+/// (`identical_duplicate_tracks`); every other table keeps the strict parse. A missing file loads as an empty table.
+/// A file that cannot be read or parsed fails with `Failed to load DATA/ASCII/TUNING/<file>`, its cause as the source.
+pub fn load_drafting_tables<E>(
+    mut read_text: impl FnMut(&str) -> Option<Result<String, E>>,
+) -> Result<DraftingTables, Error>
+where
+    E: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    let mut load = |file: &str| -> Result<Database<TrackGroupValues>, Error> {
+        let path = format!("DATA/ASCII/TUNING/{file}");
+        let Some(text) = read_text(&path) else {
+            return Ok(Database::new());
+        };
+        let text = text.map_err(|source| Error::Load {
+            path: path.clone(),
+            source: source.into(),
+        })?;
+        parse_track_group_values_with(
+            &text,
+            TrackGroupValuesOptions {
+                identical_duplicate_tracks: true,
+            },
+        )
+        .map_err(|cause| Error::Load {
+            path,
+            source: Box::new(cause),
+        })
+    };
+    let [time, ai_mod] = DRAFTING_TABLE_FILES;
+    Ok(DraftingTables {
+        time: load(time)?,
+        ai_mod: load(ai_mod)?,
+    })
 }
 
 /// One step of a vibration pattern.

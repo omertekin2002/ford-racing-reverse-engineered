@@ -1430,6 +1430,85 @@ fn parses_track_group_values_with_or_without_an_end() {
 }
 
 #[test]
+fn accepts_identical_repeated_tracks_only_when_asked() {
+    let lenient = TrackGroupValuesOptions {
+        identical_duplicate_tracks: true,
+    };
+    let text = ":TRACK ENGAR\n:CAR_GROUP_TYPE CLASSIC 30.0f, 30.0f, 0\n:CAR_GROUP_TYPE MODERN 1 2 3\n\
+                :TRACK ENGBR\n:CAR_GROUP_TYPE CLASSIC 4 5 6\n\
+                :TRACK engar\n:CAR_GROUP_TYPE MODERN 1 2 3f\n:CAR_GROUP_TYPE CLASSIC 30 30 0.0\n:END";
+    // The strict parse every other table keeps.
+    assert_eq!(
+        message(parse_track_group_values(text)),
+        "Line 6: duplicate track \"engar\""
+    );
+    assert_eq!(
+        message(parse_track_group_values_with(text, TrackGroupValuesOptions::default())),
+        "Line 6: duplicate track \"engar\""
+    );
+    // The repeat is dropped: the first spelling and group order stay.
+    let tracks = parse_track_group_values_with(text, lenient).unwrap();
+    assert_eq!(tracks.keys().collect::<Vec<_>>(), ["engar", "engbr"]);
+    assert_eq!(
+        tracks.get("engar").unwrap(),
+        &TrackGroupValues {
+            id: "ENGAR".to_owned(),
+            car_groups: js_map(&[("CLASSIC", [30.0, 30.0, 0.0]), ("MODERN", [1.0, 2.0, 3.0])]),
+        }
+    );
+    // A repeat with a different value, a missing or an extra group, or 0 against -0 still fails.
+    for repeat in [
+        ":CAR_GROUP_TYPE MODERN 1 2 3\n:CAR_GROUP_TYPE CLASSIC 30 30 1",
+        ":CAR_GROUP_TYPE MODERN 1 2 3",
+        ":CAR_GROUP_TYPE MODERN 1 2 3\n:CAR_GROUP_TYPE CLASSIC 30 30 0\n:CAR_GROUP_TYPE VINTAGE 0 0 0",
+        ":CAR_GROUP_TYPE MODERN 1 2 3\n:CAR_GROUP_TYPE CLASSIC 30 30 -0",
+    ] {
+        let text = format!(
+            ":TRACK ENGAR\n:CAR_GROUP_TYPE CLASSIC 30 30 0\n:CAR_GROUP_TYPE MODERN 1 2 3\n:TRACK Engar\n{repeat}"
+        );
+        assert_eq!(
+            message(parse_track_group_values_with(&text, lenient)),
+            "Line 4: duplicate track \"Engar\" with different rows"
+        );
+    }
+    // A repeated group inside the repeat is still its own error.
+    assert_eq!(
+        message(parse_track_group_values_with(
+            ":TRACK A\n:CAR_GROUP_TYPE X 1 2 3\n:TRACK A\n:CAR_GROUP_TYPE X 1 2 3\n:CAR_GROUP_TYPE X 1 2 3",
+            lenient
+        )),
+        "Line 5: duplicate car group \"X\""
+    );
+}
+
+#[test]
+fn loads_the_drafting_tables_with_missing_files_empty() {
+    let drtime = ":TRACK ENGAR\n:CAR_GROUP_TYPE CLASSIC 30 30 30\n:TRACK ENGAR\n:CAR_GROUP_TYPE CLASSIC 30 30 30\n:END";
+    let mut asked = Vec::new();
+    let tables = load_drafting_tables(|path: &str| {
+        asked.push(path.to_owned());
+        (path == "DATA/ASCII/TUNING/DRTIME.DAT").then(|| Ok::<_, std::io::Error>(drtime.to_owned()))
+    })
+    .unwrap();
+    assert_eq!(asked, ["DATA/ASCII/TUNING/DRTIME.DAT", "DATA/ASCII/TUNING/DRMOD.DAT"]);
+    assert_eq!(tables.time.keys().collect::<Vec<_>>(), ["engar"]);
+    assert!(tables.ai_mod.is_empty());
+    // A file that fails to parse names its path, with the parse error as the cause.
+    let error = load_drafting_tables(|path: &str| {
+        (path == "DATA/ASCII/TUNING/DRMOD.DAT")
+            .then(|| Ok::<_, std::io::Error>(":TRACK A\n:TRACK A\n:BOGUS".to_owned()))
+    })
+    .unwrap_err();
+    assert_eq!(error.to_string(), "Failed to load DATA/ASCII/TUNING/DRMOD.DAT");
+    assert_eq!(
+        std::error::Error::source(&error).unwrap().to_string(),
+        "Line 3: unexpected directive after terminator"
+    );
+    let unreadable = load_drafting_tables(|_: &str| Some(Err(std::io::Error::other("gone")))).unwrap_err();
+    assert_eq!(unreadable.to_string(), "Failed to load DATA/ASCII/TUNING/DRTIME.DAT");
+}
+
+#[test]
 fn closes_an_unclosed_vibration_pattern_at_the_next_one() {
     let text =
         ":BEGIN_VIBRATION SKID\n:STEP 2 0.00 0.10 0.60\n:BEGIN_VIBRATION THUMP\n:STEP 1 0 0.1 1\n:END_VIBRATION\n:END";
