@@ -26,6 +26,7 @@ mod track;
 use std::path::Path;
 
 use fr3_formats::databases::parse_racing_line;
+use fr3_physics::VehicleOptions;
 use fr3_physics::race::{
     DRAFTING_LAPS, DraftingRules, ELIMINATION_LAPS, OVERTAKE_LAPS, OvertakeRules, RaceEntrant, RaceMode, RaceOptions,
     RacePhase, RaceStanding,
@@ -112,7 +113,11 @@ fn main() {
         spatial.length(),
         LINEUP.len()
     );
-    let cars = race::lineup_cars(game, &spatial, &LINEUP);
+    // DRAFTING's rivals race at its power, the player (car 0) at full power, as in the sweep.
+    let cars = race::lineup_cars_with(game, &spatial, &LINEUP, |i| VehicleOptions {
+        power_multiplier: (mode == RaceMode::Drafting && i > 0).then_some(drafting[1]),
+        ..VehicleOptions::default()
+    });
     let name = |id: &str| {
         let i = if id == "player" { 0 } else { id[3..].parse().unwrap() };
         format!("{id} ({})", LINEUP[i])

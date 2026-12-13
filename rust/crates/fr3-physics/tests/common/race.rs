@@ -730,6 +730,16 @@ fn hold_on_grid(car: &mut Vehicle, spatial: &TrackSpatial, position: [f64; 3], f
 
 /// The cars `raceSweep`'s lineup races, each where `new VehiclePhysics` puts a car with no position.
 pub fn lineup_cars(game: &Path, spatial: &TrackSpatial, ids: &[&str]) -> Vec<Vehicle> {
+    lineup_cars_with(game, spatial, ids, |_| VehicleOptions::default())
+}
+
+/// [`lineup_cars`] with each car's options, by its index in `ids`.
+pub fn lineup_cars_with(
+    game: &Path,
+    spatial: &TrackSpatial,
+    ids: &[&str],
+    options: impl Fn(usize) -> VehicleOptions,
+) -> Vec<Vehicle> {
     let vfs = DirVfs::open(game).unwrap();
     let vehicles = load_vehicle_databases(|path: &str| {
         fr3_vfs::Vfs::read_unpacked(&vfs, path).map(|bytes| decode_database_text(&bytes))
@@ -737,9 +747,10 @@ pub fn lineup_cars(game: &Path, spatial: &TrackSpatial, ids: &[&str]) -> Vec<Veh
     .unwrap();
     let start = spatial.start_progress();
     ids.iter()
-        .map(|id| {
+        .enumerate()
+        .map(|(i, id)| {
             let config = resolve_car_config(&vehicles, id).unwrap();
-            let mut car = Vehicle::new(&config, VehicleOptions::default(), spatial, start.point, 0.0).unwrap();
+            let mut car = Vehicle::new(&config, options(i), spatial, start.point, 0.0).unwrap();
             car.reset_to(spatial, start.point, start.forward);
             car
         })
