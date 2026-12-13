@@ -438,6 +438,21 @@ runs cups.
   resume, and confirming ENDC. Esc on CMPDS before round 1 drops the cup it
   had not started. Quick Race and Single Player run exactly as they do outside
   a cup. Esc on ERND goes back to the standings rather than dropping the cup.
+
+### The Rust build
+
+The Rust build (`rust/crates/fr3-play`) shares every choice above rather than
+making its own: `fr3_play::cup` (`rust/crates/fr3-play/src/cup.rs`) ports
+`cupSession.ts`, with the same points table, row matching, `restore` errors and
+tie-breaks, and `tests/cup_oracle.rs` replays every `COMP.DAT` cup and seeded,
+fuzzed seasons from `engine/scripts/rust-oracle-cup.ts` with no differences
+allowed. Like the TypeScript build it plays 13 of the 14 cups
+(`COMPETITION10` stays locked by `DRAFTING`). So far it races a single round
+straight away (`?cup=COMPETITIONn&round=k` in the page, `--cup COMPETITIONn
+--round k` natively) with the round's car, fixed field, track, laps, mode and
+difficulty; its SHUFFLE COMPETITION button stays disabled until the CMPSL,
+CMPDS and ENDC screens and saved progress are ported. The Rust build is never
+research evidence: its cup rules are the same reimplementation choices.
   The confirmation prompts (`TXT_COMPETITION_CONFIRM_*`) are not shown.
 - **Bad or missing saves.** A save with an unknown version, a cup that is
   not in `COMP.DAT` or cannot be played, no round raced or none left, an id
