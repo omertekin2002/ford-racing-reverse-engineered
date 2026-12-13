@@ -3,7 +3,7 @@
 // engine/scripts/bench.mjs.
 //
 // Serves a built bundle from 127.0.0.1 (or takes the URL of one), and for each track opens
-// index.html?track=<ID>&mode=RACING&autopilot&laps=<n> in headless Chromium through Playwright. It waits for the race
+// index.html?track=<ID>&mode=<MODE>&autopilot&laps=<n> (RACING unless --mode names another) in headless Chromium through Playwright. It waits for the race
 // screen and the Racing phase, lets the race run a fixed amount of race time on the autopilot, then samples a fixed
 // window of the game's frames through `window.fr3Stats()`: frame times, draws and triangles. Every page error,
 // console error, failed request, HTTP error and `fr3Stats().error` is recorded against its track. A track the bundle
@@ -14,6 +14,7 @@
 //   ... --tracks ENGAF,TMONZA
 //   ... --all --warmup-seconds 5 --sample-frames 60      # every track in the game manifest
 //   ... --cup COMPETITION1 --round 1 --tracks JAPBF      # a COMP.DAT cup round (?cup=&round=), on its track
+//   ... --mode DRAFTING --tracks ENGAF --warmup-seconds 10  # another mode (?mode=)
 //
 // See rust/README.md ("Benching the browser build"). Timings under software GL (SwiftShader) are not real-GPU numbers;
 // draw and triangle counts are the stable baseline.
@@ -36,6 +37,10 @@ export const DEFAULT_TRACKS = ["ENGAF", "DTOWN1F", "TMONZA", "ICEAF"];
 /** Race time run after the Racing phase starts, before sampling (the TypeScript bench's default). */
 export const DEFAULT_WARMUP_SECONDS = 60;
 export const DEFAULT_SAMPLE_FRAMES = 300;
+/** OVERTAKE's and DRAFTING's defaults: their clock (DRTIME gives 17.5 s on ENGAF) ends the race well inside 60 s. */
+export const TIMED_MODES = ["OVERTAKE", "DRAFTING"];
+export const TIMED_WARMUP_SECONDS = 3;
+export const TIMED_SAMPLE_FRAMES = 120;
 /**
  * Laps per race. The page's default is three, which a short track can finish inside the warm-up and the sample at a
  * real GPU's frame rate; nine (the menu's most) keeps the car racing however long the bench runs.
@@ -47,6 +52,15 @@ export const MOVING_MPH = 20;
 export const MAX_SAMPLE_FRAMES = 600;
 /** Every track the game ships, as `scripts/build_web.py` records them (125 tracks). */
 export const DEFAULT_MANIFEST = path.join(ROOT, "analysis/game-file-manifest.json");
+/** The modes `?mode=` races (`PLAYABLE_MODES` in src/session.rs). */
+export const MODES = ["RACING", "RACING_BOOST", "ELIMINATION", "RACELINE", "OVERTAKE", "DRAFTING"];
+/** What a mode races whatever ROPT says (src/session.rs: `*_CARS` less the player, `*_LAPS`). */
+export const FIXED_BY_MODE = {
+  ELIMINATION: {opponents: 5, laps: 3},
+  RACELINE: {opponents: 5},
+  OVERTAKE: {opponents: 5, laps: 1},
+  DRAFTING: {opponents: 5, laps: 1},
+};
 
 const USAGE = `Usage: node rust/crates/fr3-play/web/bench.mjs [options]
   (with Playwright resolvable, e.g. NODE_PATH=engine/node_modules)
@@ -62,11 +76,17 @@ const USAGE = `Usage: node rust/crates/fr3-play/web/bench.mjs [options]
   --laps <n>            Laps per race (default: ${DEFAULT_LAPS}, so no race finishes while it is measured)
   --field <same|mixed>  Race the AI the menus' FIELD picks, their car packs fetched (default: the sweep lineup)
   --opponents <n>       AI cars, 0 to 5 (default: 5)
+  --mode <mode>         ${MODES.join(", ")} (default: RACING). OVERTAKE and DRAFTING
+                        end on their clock, so they default to a short warm-up and sample.
+                        ELIMINATION, RACELINE, OVERTAKE and DRAFTING race 5 rivals, and all but RACELINE
+                        fix their laps: those modes refuse --opponents and --laps
   --cup <id>            Race a COMP.DAT cup's round instead (?cup=&round=): its car, rivals, laps, mode and
                         difficulty; --tracks names the round's track, which the race must be on
   --round <k>           The cup's round, from 1 (default: 1)
-  --warmup-seconds <s>  Race time to run after the race starts before sampling (default: ${DEFAULT_WARMUP_SECONDS})
-  --sample-frames <n>   Game frames to sample per track, at most ${MAX_SAMPLE_FRAMES} (default: ${DEFAULT_SAMPLE_FRAMES})
+  --warmup-seconds <s>  Race time to run after the race starts before sampling (default: ${DEFAULT_WARMUP_SECONDS};
+                        ${TIMED_WARMUP_SECONDS} for ${TIMED_MODES.join(" and ")})
+  --sample-frames <n>   Game frames to sample per track, at most ${MAX_SAMPLE_FRAMES} (default: ${DEFAULT_SAMPLE_FRAMES};
+                        ${TIMED_SAMPLE_FRAMES} for ${TIMED_MODES.join(" and ")})
   --width <px>          Browser viewport width (default: 1280)
   --height <px>         Browser viewport height (default: 720)
   --timeout <s>         Per-track time limit in seconds (default: 600)
@@ -99,6 +119,7 @@ export function parseOptions(argv, cwd = process.cwd()) {
       site: { type: "string" }, url: { type: "string" }, out: { type: "string" }, tracks: { type: "string" },
       all: { type: "boolean" }, manifest: { type: "string" }, car: { type: "string" }, laps: { type: "string" },
       field: { type: "string" }, opponents: { type: "string" }, cup: { type: "string" }, round: { type: "string" },
+      mode: { type: "string" },
       "warmup-seconds": { type: "string" }, "sample-frames": { type: "string" },
       width: { type: "string" }, height: { type: "string" }, timeout: { type: "string" },
       help: { type: "boolean", short: "h" },
@@ -107,13 +128,24 @@ export function parseOptions(argv, cwd = process.cwd()) {
   });
   if (values.all && values.tracks) throw new Error("Pass either --tracks or --all, not both");
   if (values.site && values.url) throw new Error("Pass either --site or --url, not both");
-  const sampleFrames = positiveInt(values["sample-frames"] ?? DEFAULT_SAMPLE_FRAMES, "--sample-frames");
+  const mode = values.mode?.trim().toUpperCase() ?? "RACING";
+  if (!MODES.includes(mode)) throw new Error(`--mode must be one of ${MODES.join(", ")}, got ${values.mode}`);
+  // The race ignores a field size or lap count its mode fixes: refuse one, and report what it races.
+  const fixed = FIXED_BY_MODE[mode] ?? {};
+  for (const name of ["opponents", "laps"]) {
+    if (fixed[name] !== undefined && values[name] !== undefined) {
+      throw new Error(`--mode ${mode} fixes --${name} at ${fixed[name]}: drop --${name}`);
+    }
+  }
+  // Explicit, or null: `raceWindow` picks the default for the mode raced (a cup round's mode shows only in the race).
+  const sampleFrames = values["sample-frames"] === undefined ? null
+    : positiveInt(values["sample-frames"], "--sample-frames");
   if (sampleFrames > MAX_SAMPLE_FRAMES) throw new Error(`--sample-frames must be at most ${MAX_SAMPLE_FRAMES}`);
-  const laps = positiveInt(values.laps ?? DEFAULT_LAPS, "--laps");
+  const laps = fixed.laps ?? positiveInt(values.laps ?? DEFAULT_LAPS, "--laps");
   if (laps > 9) throw new Error("--laps must be at most 9 (the menu's most)");
   const field = values.field?.trim().toLowerCase() ?? null;
   if (field !== null && !["same", "mixed"].includes(field)) throw new Error(`--field must be same or mixed, got ${values.field}`);
-  const opponents = values.opponents === undefined ? null : Number(values.opponents);
+  const opponents = fixed.opponents ?? (values.opponents === undefined ? null : Number(values.opponents));
   if (opponents !== null && !(Number.isInteger(opponents) && opponents >= 0 && opponents <= 5)) {
     throw new Error(`--opponents must be 0 to 5, got ${values.opponents}`);
   }
@@ -125,7 +157,7 @@ export function parseOptions(argv, cwd = process.cwd()) {
   const round = cup ? positiveInt(values.round ?? 1, "--round") : null;
   if (cup) {
     if (values.all || values.tracks === undefined) throw new Error("--cup needs --tracks with the round's track");
-    for (const name of ["car", "laps", "field", "opponents"]) {
+    for (const name of ["car", "laps", "field", "opponents", "mode"]) {
       if (values[name] !== undefined) throw new Error(`--cup sets the race's ${name}: drop --${name}`);
     }
   }
@@ -140,9 +172,11 @@ export function parseOptions(argv, cwd = process.cwd()) {
     laps,
     field,
     opponents,
+    mode,
     cup,
     round,
-    warmupSeconds: positiveNumber(values["warmup-seconds"] ?? DEFAULT_WARMUP_SECONDS, "--warmup-seconds"),
+    warmupSeconds: values["warmup-seconds"] === undefined ? null
+      : positiveNumber(values["warmup-seconds"], "--warmup-seconds"),
     sampleFrames,
     width: positiveInt(values.width ?? 1280, "--width"),
     height: positiveInt(values.height ?? 720, "--height"),
@@ -160,15 +194,28 @@ export function siteBase(url) {
 }
 
 /**
- * The race page for one track: straight into a RACING race on the autopilot (see `run` in src/lib.rs), against the
+ * The warm-up and sample for a race in `mode` (`fr3Stats().mode`): the explicit ones, else OVERTAKE's and DRAFTING's
+ * short defaults (their clock ends the race), else the usual ones.
+ */
+export function raceWindow(options, mode) {
+  const timed = TIMED_MODES.includes(mode);
+  return {
+    warmupSeconds: options.warmupSeconds ?? (timed ? TIMED_WARMUP_SECONDS : DEFAULT_WARMUP_SECONDS),
+    sampleFrames: options.sampleFrames ?? (timed ? TIMED_SAMPLE_FRAMES : DEFAULT_SAMPLE_FRAMES),
+  };
+}
+
+/**
+ * The race page for one track: straight into a `mode` race (RACING by default) on the autopilot (see `run` in
+ * src/lib.rs), against the
  * sweep lineup, or the AI the menus' FIELD (`same` or `mixed`) picks. With a `cup`, its `round` (on `trackId`, its
  * track) on the autopilot instead: the cup sets the car, the field, the laps and the mode.
  */
 export function raceUrl(base, trackId, {
-  car = null, laps = DEFAULT_LAPS, field = null, opponents = null, cup = null, round = null,
+  car = null, laps = DEFAULT_LAPS, field = null, opponents = null, mode = "RACING", cup = null, round = null,
 } = {}) {
   if (cup) return `${base}/index.html?${new URLSearchParams({ cup, round: String(round ?? 1) })}&autopilot`;
-  const params = new URLSearchParams({ track: trackId, mode: "RACING" });
+  const params = new URLSearchParams({ track: trackId, mode });
   if (car) params.set("car", car);
   params.set("laps", String(laps));
   if (field) params.set("field", field);
@@ -462,13 +509,16 @@ async function measureTrack(browser, base, trackId, options) {
     result.started = true;
     result.carId = racing.car ?? null;
     result.adapter = racing.adapter ?? null;
-    const warmup = await beforeDeadline(page.evaluate(WARM_UP, { from: racing.raceSeconds, seconds: options.warmupSeconds }), "warm-up");
+    const span = raceWindow(options, racing.mode);
+    result.mode = racing.mode ?? null;
+    const warmup = await beforeDeadline(page.evaluate(WARM_UP, { from: racing.raceSeconds, seconds: span.warmupSeconds }), "warm-up");
     result.warmup = {
+      seconds: span.warmupSeconds,
       raceSeconds: Number((warmup.stats.raceSeconds - racing.raceSeconds).toFixed(1)),
       frames: warmup.stats.frames - racing.frames,
     };
     const sample = warmup.stats.error || warmup.stats.phase !== "Racing" ? null
-      : await beforeDeadline(page.evaluate(SAMPLE_FRAMES, { frames: options.sampleFrames }), "sampling");
+      : await beforeDeadline(page.evaluate(SAMPLE_FRAMES, { frames: span.sampleFrames }), "sampling");
     const stats = sample?.stats ?? warmup.stats;
     noteError(stats);
     result.maxMph = Number(Math.max(racing.mph ?? 0, warmup.maxMph, sample?.maxMph ?? 0).toFixed(1));
@@ -578,8 +628,10 @@ async function main() {
       laps: options.cup ? null : options.laps,
       field: options.field,
       opponents: options.opponents,
+      mode: options.cup ? null : options.mode,
       cup: options.cup,
       round: options.round,
+      // null: each race's mode picks it (`raceWindow`); tracks[].warmup.seconds and .sample.frames say what ran.
       warmupSeconds: options.warmupSeconds,
       sampleFrames: options.sampleFrames,
       totals: totals(results, plan.skipped),

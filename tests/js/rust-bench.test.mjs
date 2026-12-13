@@ -6,7 +6,8 @@ import path from "node:path";
 import {test} from "node:test";
 import {
   DEFAULT_LAPS, DEFAULT_MANIFEST, DEFAULT_SAMPLE_FRAMES, DEFAULT_TRACKS, DEFAULT_WARMUP_SECONDS, NOT_IN_BUNDLE,
-  SAMPLE_FRAMES, WARM_UP, classifyEvent, exitCode, gameFrames, packTracks, parseOptions, percentile, raceUrl,
+  SAMPLE_FRAMES, TIMED_SAMPLE_FRAMES, TIMED_WARMUP_SECONDS, WARM_UP, classifyEvent, exitCode, gameFrames, packTracks,
+  parseOptions, percentile, raceUrl, raceWindow,
   resolveTracks, settleWithin, siteBase, startupFailed, summarize, totals, trackFailed,
 } from "../../rust/crates/fr3-play/web/bench.mjs";
 import {DEFAULT_TRACKS as TS_DEFAULT_TRACKS, installedTracks} from "../../engine/scripts/bench.mjs";
@@ -15,12 +16,15 @@ test("the Rust bench defaults to the TypeScript bench's tracks and warm-up, and 
   const options = parseOptions([], "/work");
   assert.deepEqual(options.tracks, DEFAULT_TRACKS);
   assert.deepEqual(DEFAULT_TRACKS, TS_DEFAULT_TRACKS);
-  assert.equal(options.warmupSeconds, DEFAULT_WARMUP_SECONDS);
-  assert.equal(options.sampleFrames, DEFAULT_SAMPLE_FRAMES);
+  assert.equal(options.warmupSeconds, null);
+  assert.equal(options.sampleFrames, null);
+  assert.deepEqual(raceWindow(options, "RACING"),
+    { warmupSeconds: DEFAULT_WARMUP_SECONDS, sampleFrames: DEFAULT_SAMPLE_FRAMES });
   assert.equal(options.laps, DEFAULT_LAPS);
   assert.equal(options.car, null);
   assert.equal(options.field, null);
   assert.equal(options.opponents, null);
+  assert.equal(options.mode, "RACING");
   assert.equal(options.cup, null);
   assert.equal(options.round, null);
   assert.equal(options.url, null);
@@ -64,7 +68,29 @@ test("the Rust bench parses its options and rejects bad values", () => {
   assert.throws(() => parseOptions(["--cup", "COMPETITION1", "--round", "0", "--tracks", "JAPBF"]), /positive integer/);
   assert.throws(() => parseOptions(["--cup", "COMPETITION1", "--tracks", "JAPBF", "--laps", "2"]), /drop --laps/);
   assert.throws(() => parseOptions(["--cup", "COMPETITION1", "--tracks", "JAPBF", "--car", "GT90"]), /drop --car/);
+  assert.equal(parseOptions(["--mode", "drafting"]).mode, "DRAFTING");
+  assert.throws(() => parseOptions(["--mode", "DUEL"]), /--mode must be one of/);
+  // Fixed-grid modes report the field and laps they race, and refuse others.
+  const drafting = parseOptions(["--mode", "DRAFTING"]);
+  assert.deepEqual([drafting.opponents, drafting.laps], [5, 1]);
+  // Timed modes end on their clock: a short warm-up and sample by default, an explicit one kept. The mode is the one
+  // the race reports, so a cup's DRAFTING round gets them too.
+  const timed = { warmupSeconds: TIMED_WARMUP_SECONDS, sampleFrames: TIMED_SAMPLE_FRAMES };
+  assert.deepEqual(raceWindow(drafting, "DRAFTING"), timed);
+  assert.deepEqual(raceWindow(parseOptions(["--cup", "COMPETITION10", "--round", "2", "--tracks", "ENGBF"]), "DRAFTING"),
+    timed);
+  const overtake = parseOptions(["--mode", "OVERTAKE", "--warmup-seconds", "8", "--sample-frames", "200"]);
+  assert.deepEqual(raceWindow(overtake, "OVERTAKE"), { warmupSeconds: 8, sampleFrames: 200 });
+  assert.throws(() => parseOptions(["--mode", "DRAFTING", "--opponents", "0"]), /fixes --opponents at 5: drop --opponents/);
+  assert.throws(() => parseOptions(["--mode", "DRAFTING", "--laps", "9"]), /fixes --laps at 1: drop --laps/);
+  assert.deepEqual(pickFixed(parseOptions(["--mode", "ELIMINATION"])), [5, 3]);
+  const raceline = parseOptions(["--mode", "RACELINE", "--laps", "4"]);
+  assert.deepEqual(pickFixed(raceline), [5, 4]);
+  assert.throws(() => parseOptions(["--mode", "RACELINE", "--opponents", "2"]), /drop --opponents/);
+  assert.deepEqual(pickFixed(parseOptions(["--mode", "RACING", "--opponents", "2", "--laps", "4"])), [2, 4]);
+  assert.throws(() => parseOptions(["--cup", "COMPETITION1", "--tracks", "JAPBF", "--mode", "RACING"]), /drop --mode/);
   function pick({width, height, timeoutMs}) { return [width, height, timeoutMs]; }
+  function pickFixed({opponents, laps}) { return [opponents, laps]; }
 });
 
 test("bundle URLs drop index.html, the query and trailing slashes; race URLs go straight into a race", () => {
@@ -84,6 +110,7 @@ test("bundle URLs drop index.html, the query and trailing slashes; race URLs go 
   const field = new URL(raceUrl("http://h", "ENGAF", {field: "same", opponents: 3})).searchParams;
   assert.equal(field.get("field"), "same");
   assert.equal(field.get("opponents"), "3");
+  assert.equal(new URL(raceUrl("http://h", "ENGAF", {mode: "DRAFTING"})).searchParams.get("mode"), "DRAFTING");
   const cup = new URL(raceUrl("http://h", "ENGCR", {cup: "COMPETITION2", round: 3, laps: 9, car: "RS200"}));
   assert.equal(cup.searchParams.get("cup"), "COMPETITION2");
   assert.equal(cup.searchParams.get("round"), "3");

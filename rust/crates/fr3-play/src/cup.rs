@@ -11,7 +11,7 @@
 use std::fmt;
 
 use fr3_formats::databases::{Competition, Database, DifficultyLevel};
-use fr3_physics::race::RaceMode;
+use fr3_physics::race::{DRAFTING_CARS, ELIMINATION_CARS, OVERTAKE_CARS, RACELINE_CARS, RaceMode};
 
 use crate::session::playable_mode;
 
@@ -152,7 +152,7 @@ pub fn cup_definitions(competitions: &Database<Competition>) -> Vec<CupDefinitio
     competitions.values().map(cup_definition).collect()
 }
 
-/// `unsupportedCupModes`: the rounds' modes this build does not play (DRAFTING, ...), each once, in round order. A cup
+/// `unsupportedCupModes`: the rounds' modes this build does not play (DUEL, ...), each once, in round order. A cup
 /// with any of them stays locked rather than racing that round as another mode.
 pub fn unsupported_cup_modes(cup: &CupDefinition) -> Vec<String> {
     let mut missing: Vec<String> = Vec::new();
@@ -164,11 +164,33 @@ pub fn unsupported_cup_modes(cup: &CupDefinition) -> Vec<String> {
     missing
 }
 
-/// `isCupPlayable`: the cup has rounds, every round is a mode this build plays, and its car, rivals and tracks are
-/// installed (as `has_car` and `has_track` say).
+/// The grid a mode always races (RULES.DAT MIN_CARS = MAX_CARS; `FIXED_GRID`); RACING and RACING_BOOST race any field.
+fn fixed_grid(mode: RaceMode) -> Option<usize> {
+    match mode {
+        RaceMode::Elimination => Some(ELIMINATION_CARS),
+        RaceMode::Raceline => Some(RACELINE_CARS),
+        RaceMode::Overtake => Some(OVERTAKE_CARS),
+        RaceMode::Drafting => Some(DRAFTING_CARS),
+        _ => None,
+    }
+}
+
+/// A fixed-grid round the cup's car and rivals do not fill (a cup round races its listed field, and the race refuses
+/// any other size): `(the cup's grid, the grid that round races)`.
+pub fn cup_grid_mismatch(cup: &CupDefinition) -> Option<(usize, usize)> {
+    let grid = 1 + cup.opponent_car_ids.len();
+    (cup.rounds.iter())
+        .filter_map(|round| playable_mode(&round.gameplay_id).and_then(fixed_grid))
+        .find(|&cars| cars != grid)
+        .map(|cars| (grid, cars))
+}
+
+/// `isCupPlayable`: the cup has rounds, every round is a mode this build plays, no fixed-grid round lacks cars
+/// ([`cup_grid_mismatch`]), and its car, rivals and tracks are installed (as `has_car` and `has_track` say).
 pub fn is_cup_playable(cup: &CupDefinition, has_car: impl Fn(&str) -> bool, has_track: impl Fn(&str) -> bool) -> bool {
     !cup.rounds.is_empty()
         && unsupported_cup_modes(cup).is_empty()
+        && cup_grid_mismatch(cup).is_none()
         && has_car(&cup.player_car_id)
         && cup.opponent_car_ids.iter().all(|id| has_car(id))
         && cup.rounds.iter().all(|round| has_track(&round.track_id))
@@ -454,6 +476,12 @@ pub fn cup_round_setup(
             unsupported.join(", ")
         ));
     }
+    if let Some((grid, cars)) = cup_grid_mismatch(cup) {
+        return Err(format!(
+            "cup={}: locked, a round races {cars} cars but the cup lists {grid}",
+            cup.id
+        ));
+    }
     let has_car = |id: &str| find(cars, id).is_some() || (id != cup.player_car_id && find(pool, id).is_some());
     if !is_cup_playable(cup, has_car, |id| find(tracks, id).is_some()) {
         let mut missing: Vec<String> = Vec::new();
@@ -586,18 +614,40 @@ mod tests {
 
     #[test]
     fn unsupported_modes_lock_a_cup() {
+        let mut duel = three();
+        duel.rounds.push(round("ENGAF", "DUEL"));
+        duel.rounds.push(round("ICEAF", "DUEL"));
+        assert_eq!(unsupported_cup_modes(&duel), ids(&["DUEL"]));
+        assert!(!is_cup_playable(&duel, |_| true, |_| true));
+        // DRAFTING plays: a cup with DRAFTING rounds (COMPETITION10's) is not locked by them.
         let mut drafting = three();
         drafting.rounds.push(round("ENGAF", "DRAFTING"));
-        drafting.rounds.push(round("ICEAF", "DRAFTING"));
-        assert_eq!(unsupported_cup_modes(&drafting), ids(&["DRAFTING"]));
-        assert!(!is_cup_playable(&drafting, |_| true, |_| true));
+        assert!(unsupported_cup_modes(&drafting).is_empty());
+        assert!(is_cup_playable(&drafting, |_| true, |_| true));
+        // A fixed-grid round needs five rivals: the cup races its listed field, which the race would refuse.
+        let mut short = drafting.clone();
+        short.opponent_car_ids.pop();
+        assert!(!is_cup_playable(&short, |_| true, |_| true));
+        assert_eq!(cup_grid_mismatch(&short), Some((5, 6)));
+        assert_eq!(cup_grid_mismatch(&drafting), None);
+        let mut racing = cup(vec![round("ENGAF", "RACING")]);
+        racing.opponent_car_ids.pop();
+        assert!(is_cup_playable(&racing, |_| true, |_| true));
+        let mut session = CupSession::new(drafting).unwrap();
+        for _ in 0..3 {
+            session.record_round(&rows(&["P"])).unwrap();
+        }
+        assert_eq!(
+            session.current_round().map(|(r, m)| (r.track_id.as_str(), m)),
+            Some(("ENGAF", RaceMode::Drafting))
+        );
         assert!(is_cup_playable(&three(), |_| true, |_| true));
         assert!(!is_cup_playable(&three(), |car| car != "C", |_| true));
         assert!(!is_cup_playable(&three(), |_| true, |track| track != "ICEAF"));
         assert!(!is_cup_playable(&cup(Vec::new()), |_| true, |_| true));
         assert_eq!(
-            CupSession::new(drafting).unwrap_err().0,
-            "COMPETITION7 needs unsupported modes: DRAFTING"
+            CupSession::new(duel).unwrap_err().0,
+            "COMPETITION7 needs unsupported modes: DUEL"
         );
         assert_eq!(
             CupSession::new(cup(Vec::new())).unwrap_err().0,

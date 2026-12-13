@@ -118,7 +118,8 @@ mod report {
                 ",\"steps\":{},\"mode\":\"{}\",\"laps\":{},\"difficulty\":{},\"track\":\"{}\",\"car\":\"{}\",\"phase\":\"{:?}\",\"raceSeconds\":{:.3},\"mph\":{:.2},\"gear\":{},\"place\":{},\"lap\":{},\"progress\":{:.4},\"stillRacing\":{}",
                 game.session.steps,
                 game.session.setup.mode.name(),
-                game.session.setup.laps,
+                // The laps raced: OVERTAKE and DRAFTING fix theirs whatever ?laps= asked.
+                race.laps(),
                 game.session.setup.difficulty,
                 game.session.track.id,
                 game.session.player().car_id,
@@ -139,6 +140,17 @@ mod report {
                 json.push_str(&format!(
                     ",\"overtakes\":{},\"required\":{},\"timeLeft\":{:.2}",
                     o.overtakes, o.required, o.time_left
+                ));
+            }
+            if let Some(d) = race.drafting() {
+                json.push_str(&format!(
+                    ",\"caught\":{},\"rivals\":{},\"timeLeft\":{:.2},\"targetPower\":{}",
+                    d.caught,
+                    d.rivals,
+                    d.time_left,
+                    d.target
+                        .as_ref()
+                        .map_or("null".to_owned(), |t| format!("{:.3}", t.power))
                 ));
             }
         }

@@ -1,5 +1,7 @@
 import type { Competition, DifficultyLevel } from "../formats/databases";
-import { isCupRaceMode, type RaceMode } from "./raceManager";
+import {
+  DRAFTING_CARS, ELIMINATION_CARS, isSupportedRaceMode, OVERTAKE_CARS, RACELINE_CARS, type RaceMode,
+} from "./raceManager";
 
 /**
  * Shuffle Competition cups (`DATA/ASCII/COMP.DAT`, `:NAME COMPETITIONn`).
@@ -97,26 +99,35 @@ export function cupDefinitions(competitions: ReadonlyMap<string, Competition>): 
 }
 
 /**
- * Rounds whose mode a cup cannot race yet (DRAFTING until its Rust port, DUEL, ...; `CUP_RACE_MODES`). A cup with any
- * of them stays locked rather than racing that round as another mode.
+ * Rounds whose mode the engine does not play yet (DUEL, ...; anything outside `SUPPORTED_RACE_MODES`). A cup with any
+ * of them stays locked rather than racing that round as another mode. The Rust port's cups (`fr3_play::cup`) lock the
+ * same rounds (`rust-oracle-cup` checks they agree).
  */
 export function unsupportedCupModes(cup: Pick<CupDefinition, "rounds">): string[] {
   const missing: string[] = [];
   for (const round of cup.rounds) {
-    if (!isCupRaceMode(round.gameplayId) && !missing.includes(round.gameplayId)) missing.push(round.gameplayId);
+    if (!isSupportedRaceMode(round.gameplayId) && !missing.includes(round.gameplayId)) missing.push(round.gameplayId);
   }
   return missing;
 }
 
+/** The grid a mode always races (RULES.DAT MIN_CARS = MAX_CARS); RACING and RACING_BOOST race any field. */
+const FIXED_GRID: Readonly<Record<string, number>> = {
+  ELIMINATION: ELIMINATION_CARS, RACELINE: RACELINE_CARS, OVERTAKE: OVERTAKE_CARS, DRAFTING: DRAFTING_CARS,
+};
+
 /**
- * A cup can be started when it has rounds, every round is a mode the engine plays, and (when the caller says
- * which exist) its car, rivals and tracks are installed.
+ * A cup can be started when it has rounds, every round is a mode the engine plays, every fixed-grid round's grid is
+ * the cup's car and rivals (a cup round races its listed field, and the race refuses any other size), and (when the
+ * caller says which exist) its car, rivals and tracks are installed.
  */
 export function isCupPlayable(
   cup: CupDefinition,
   installed: { readonly hasCar?: (carId: string) => boolean; readonly hasTrack?: (trackId: string) => boolean } = {},
 ): boolean {
   if (!cup.rounds.length || unsupportedCupModes(cup).length) return false;
+  const grid = 1 + cup.opponentCarIds.length;
+  if (cup.rounds.some(round => (FIXED_GRID[round.gameplayId] ?? grid) !== grid)) return false;
   const hasCar = installed.hasCar ?? (() => true);
   const hasTrack = installed.hasTrack ?? (() => true);
   return hasCar(cup.playerCarId) && cup.opponentCarIds.every(hasCar) && cup.rounds.every(r => hasTrack(r.trackId));
@@ -156,7 +167,7 @@ export class CupSession {
   /** The next round to race, or undefined once the cup is finished. */
   get currentRound(): (CupRound & { readonly mode: RaceMode }) | undefined {
     const round = this.definition.rounds[this.results.length];
-    return round && isCupRaceMode(round.gameplayId) ? { ...round, mode: round.gameplayId } : undefined;
+    return round && isSupportedRaceMode(round.gameplayId) ? { ...round, mode: round.gameplayId } : undefined;
   }
 
   get finished(): boolean {

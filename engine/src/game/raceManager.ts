@@ -19,17 +19,6 @@ export function isSupportedRaceMode(mode: string | undefined): mode is RaceMode 
 }
 
 /**
- * The modes a cup round may race. DRAFTING plays from CMODE but not in cups yet: the Rust port (`fr3_play::cup`) has no
- * DRAFTING, so `COMPETITION10`, the only cup with DRAFTING rounds, stays locked in both builds until the Rust slice of
- * issue #257 ports the mode and adds it here and to the Rust cup rules together (`rust-oracle-cup` checks they agree).
- */
-export const CUP_RACE_MODES: readonly RaceMode[] = SUPPORTED_RACE_MODES.filter(mode => mode !== "DRAFTING");
-
-export function isCupRaceMode(mode: string | undefined): mode is RaceMode {
-  return CUP_RACE_MODES.includes(mode as RaceMode);
-}
-
-/**
  * ELIMINATION (`TXT_GAME_MODE_ELIMINATION_RACE_HELP`): 5 opponents over 3 laps, the last two cars knocked out on
  * each of the first two laps, the last lap one against one. RULES.DAT fixes the grid at 6 (MIN_CARS = MAX_CARS = 6).
  * The cut timing, tie order and removal of knocked-out cars are reimplementation choices (docs/game-modes.md).

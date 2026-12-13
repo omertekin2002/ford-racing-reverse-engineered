@@ -8,15 +8,15 @@ use fr3_physics::sweep::SWEEP_LINEUP;
 use crate::session::Tables;
 use crate::ui::menu::FieldType;
 
-/// The most AI cars a race has (ROPT.UI OPPONENTS' top), and how many ELIMINATION, RACELINE and OVERTAKE always race
-/// (`ELIMINATION_CARS`, `RACELINE_CARS`, `OVERTAKE_CARS` less the player).
+/// The most AI cars a race has (ROPT.UI OPPONENTS' top), and how many ELIMINATION, RACELINE, OVERTAKE and DRAFTING
+/// always race (`ELIMINATION_CARS`, `RACELINE_CARS`, `OVERTAKE_CARS`, `DRAFTING_CARS` less the player).
 pub const MAX_FIELD: usize = 5;
 
 /// What a race asks of its field (`RaceFieldRequest`).
 #[derive(Clone, Copy, Debug)]
 pub struct FieldRequest<'a> {
     pub mode: RaceMode,
-    /// ROPT.UI OPPONENTS; ELIMINATION, RACELINE and OVERTAKE ignore it.
+    /// ROPT.UI OPPONENTS; ELIMINATION, RACELINE, OVERTAKE and DRAFTING ignore it.
     pub opponents: u32,
     pub field: FieldType,
     /// Cars that race first (a QUICK RACE preset's participants).
@@ -47,7 +47,7 @@ pub fn pick_race_field<'g>(
         return request.preset.iter().filter(|id| is_installed(id)).cloned().collect();
     }
     let count = match request.mode {
-        RaceMode::Elimination | RaceMode::Raceline | RaceMode::Overtake => MAX_FIELD,
+        RaceMode::Elimination | RaceMode::Raceline | RaceMode::Overtake | RaceMode::Drafting => MAX_FIELD,
         _ => (request.opponents as usize).min(MAX_FIELD),
     };
     let preset: Vec<String> = (request.preset.iter())
@@ -153,7 +153,12 @@ mod tests {
         // A1's class: A2 and A3, then the other classes' spread.
         assert_eq!(a1(2, FieldType::Match), ids(&["A2", "A3"]));
         assert_eq!(a1(4, FieldType::Match), ids(&["A2", "A3", "P", "B2"]));
-        for mode in [RaceMode::Elimination, RaceMode::Raceline, RaceMode::Overtake] {
+        for mode in [
+            RaceMode::Elimination,
+            RaceMode::Raceline,
+            RaceMode::Overtake,
+            RaceMode::Drafting,
+        ] {
             assert_eq!(pick(mode, 1, FieldType::Match, &[], false, "P").len(), 5);
         }
         assert_eq!(

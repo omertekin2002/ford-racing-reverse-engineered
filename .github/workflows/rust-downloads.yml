@@ -4,7 +4,7 @@ name: Rust downloads
 # silicon and Intel), each with a pack set (base.pak and a pack per track and car the menu offers, `fr3-play packs`)
 # and README.txt, plus the browser build (wasm, glue, index.html, the same packs). Each one is smoke-tested before it
 # is uploaded: the Linux binary races offscreen on Mesa's software Vulkan from the extracted archive, the browser
-# build races in headless Chromium and then plays all five modes through its menu with sound, and macOS and Windows
+# build races in headless Chromium and then plays all six modes through its menu with sound, and macOS and Windows
 # try the same offscreen race where the runner has a GPU adapter.
 # The archives are kept as workflow artifacts. A pushed tag rust-v* also drafts a GitHub release holding them; it
 # never publishes: the owner reviews the draft and presses Publish.
@@ -236,5 +236,5 @@ jobs:
           fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
             --title "Rust rebuild $GITHUB_REF_NAME" \
-            --notes "fr3-play, the Rust rebuild: races in all five modes on the tracks and cars its menu offers, with sound. Built by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID from $GITHUB_SHA." \
+            --notes "fr3-play, the Rust rebuild: races in all six modes on the tracks and cars its menu offers, with sound. Built by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID from $GITHUB_SHA." \
             ./*

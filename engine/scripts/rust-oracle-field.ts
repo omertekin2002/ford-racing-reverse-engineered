@@ -7,8 +7,8 @@
 // - {kind: "installed", cars: [[id, CAR_GROUP_TYPE or null]]}: DemoAssets.installedCars, in its order (the order
 //   the field is spread over).
 // - {kind: "field", player, mode, fieldType, opponents, opponentIds, picked}: for every installed player car, MIX and
-//   MATCH, RACING with 0 to 5 opponents, RACING_BOOST with 2 and 5, and ELIMINATION, RACELINE and OVERTAKE (which race
-//   six cars whatever the OPPONENTS count says, written as 5); opponentIds is [] there.
+//   MATCH, RACING with 0 to 5 opponents, RACING_BOOST with 2 and 5, and ELIMINATION, RACELINE, OVERTAKE and DRAFTING
+//   (which race six cars whatever the OPPONENTS count says, written as 5); opponentIds is [] there.
 // - {kind: "quick", index, player, mode, opponents, opponentIds, picked}: QUICK RACE's presets as
 //   buildQuickRaceSetups makes them (in the menus' rotation order), with the field they race.
 //
@@ -41,7 +41,7 @@ await write({ kind: "installed", cars: cars.map(c => [c.car.id, c.car.fields.CAR
 const cases: { mode: RaceMode; opponents: number }[] = [
   ...[0, 1, 2, 3, 4, 5].map(opponents => ({ mode: "RACING" as RaceMode, opponents })),
   ...[2, 5].map(opponents => ({ mode: "RACING_BOOST" as RaceMode, opponents })),
-  ...(["ELIMINATION", "RACELINE", "OVERTAKE"] as const).map(mode => ({ mode, opponents: 5 })),
+  ...(["ELIMINATION", "RACELINE", "OVERTAKE", "DRAFTING"] as const).map(mode => ({ mode, opponents: 5 })),
 ];
 let lines = 0;
 for (const player of ids) {
