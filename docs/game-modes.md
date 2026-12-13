@@ -437,6 +437,10 @@ reading of the sources above. The code is in `engine/src/game/raceManager.ts`
   impulse above **50**, `DRAFTING_CONTACT_IMPULSE`, the sweep's contact
   threshold) gives back **25%** of that rival's bar once per hit
   (`DRAFTING_CONTACT_REFILL`), and the bar does not drain while they touch.
+  A contact lasts **0.3 s** after its last such impulse
+  (`DRAFTING_CONTACT_HOLD`): collisions report an impulse only while the cars
+  close on each other, so two cars pressed together read 0 on some frames,
+  and without the hold each of those gaps would make the next frame a new hit.
   Contact between two rivals does nothing.
 - **A catch.** An empty bar catches the rival. It leaves the race the way an
   ELIMINATION knock-out does: it is no longer stepped, collided with, drawn or

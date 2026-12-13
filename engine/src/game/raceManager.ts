@@ -169,6 +169,12 @@ export const DRAFTING_DRAIN_SECONDS = 3;
 export const DRAFTING_CONTACT_REFILL = 0.25;
 /** Impulse (N s) above which a car-to-car hit counts as contact (the race sweep's contact threshold). */
 export const DRAFTING_CONTACT_IMPULSE = 50;
+/**
+ * Seconds a contact lasts after its last hit above {@link DRAFTING_CONTACT_IMPULSE}. Collisions only report an impulse
+ * while the cars close on each other, so two cars pressed together can read 0 on some frames; without this hold each
+ * such gap would count the next frame as a new hit (another refill) and let the bar drain between them.
+ */
+export const DRAFTING_CONTACT_HOLD = 0.3;
 
 /** One DRAFTING race's numbers, from the tuning tables for its track, the player's car group and the difficulty. */
 export interface DraftingRules {
@@ -482,6 +488,8 @@ interface EntrantState {
   lateral: number;
   power: number;
   touching: boolean;
+  /** DRAFTING: race time of this car's last contact with the player (−Infinity before any). */
+  lastContact: number;
   caughtAt: number | null;
 }
 
@@ -605,7 +613,7 @@ export class RaceManager {
         bestLapTime: null, finishTime: null, wrongWay: false, negativeTime: 0, boostCharges: this.boostChargesPerLap,
         boostUntil: 0, eliminatedOnLap: null, eliminatedPlace: null,
         energy: 0, onLine: false, lapDistance: 0, lapLineDistance: 0, lastLapShare: null, speed: 0, passCounted: false,
-        lateral: place.lateralOffset, power: 1, touching: false, caughtAt: null,
+        lateral: place.lateralOffset, power: 1, touching: false, lastContact: -Infinity, caughtAt: null,
       });
       return {
         id: entrant.id, position: place.position, forward: place.forward, progress, track: { u, lateralOffset: place.lateralOffset },
@@ -973,9 +981,12 @@ export class RaceManager {
     const player = states.find(state => state.entrant.isPlayer)!;
     const rivals = states.filter(state => state !== player && state.caughtAt === null);
     for (const rival of rivals) {
-      const touching = this.draftContacts.has(rival.entrant.id);
-      if (touching && !rival.touching) rival.power = Math.min(1, rival.power + DRAFTING_CONTACT_REFILL);
-      rival.touching = touching;
+      if (this.draftContacts.has(rival.entrant.id)) {
+        // A new hit (not one inside a contact still held) refills the bar.
+        if (!rival.touching) rival.power = Math.min(1, rival.power + DRAFTING_CONTACT_REFILL);
+        rival.lastContact = this.raceTime;
+      }
+      rival.touching = this.raceTime - rival.lastContact < DRAFTING_CONTACT_HOLD - 1e-9;
     }
     this.draftContacts.clear();
     // The player follows only while driving forward along the line at speed, facing the right way.
@@ -1006,7 +1017,8 @@ export class RaceManager {
         followed.wrongWay = false;
         followed.boostUntil = 0;
         this.draftCatches.push({ id: followed.entrant.id, time: this.raceTime });
-        this.draftClock += rules.timeLimit;
+        // Every catch but the last extends the clock; on the last, the clock keeps the time left for RCRES.
+        if (this.draftCatches.length < states.length - 1) this.draftClock += rules.timeLimit;
         this.draftFollowing = false;
       }
     }

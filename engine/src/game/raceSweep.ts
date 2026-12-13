@@ -322,6 +322,8 @@ export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: S
     const playerProgress = stepStandings.find(s => s.isPlayer)?.progress ?? 0;
     // DRAFTING: a caught rival leaves the race, as in the app (`racersStillRacing`); every other mode races them all.
     const racing = drafting ? racers.filter((r, index) => index === 0 || !race.isEliminated(r.id)) : racers;
+    // `carImpulse` is indexed like `racers` (what `onFrame` sees), so map an index into `racing` back to it.
+    const impulseIndex = racing === racers ? (i: number) => i : (i: number) => racers.indexOf(racing[i]!);
     const samples = sampleRacers(spatial, line, racing);
     const observations: RaceObservation[] = [];
     for (let i = 0; i < racing.length; i++) {
@@ -351,8 +353,8 @@ export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: S
     carImpulse.fill(0);
     if (mobile) {
       resolveRacerCollisions(racing, (a, b, impulse) => {
-        carImpulse[a] = Math.max(carImpulse[a]!, impulse);
-        carImpulse[b] = Math.max(carImpulse[b]!, impulse);
+        carImpulse[impulseIndex(a)] = Math.max(carImpulse[impulseIndex(a)]!, impulse);
+        carImpulse[impulseIndex(b)] = Math.max(carImpulse[impulseIndex(b)]!, impulse);
         // DRAFTING: a hit refills the rival's bar (the manager ignores it in other modes).
         race.reportContact(racing[a]!.id, racing[b]!.id, impulse);
       });
@@ -375,7 +377,7 @@ export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: S
       const state = r.physics.state;
       if (!finite(state.position) || !finite(state.linearVelocity) || !finite(state.angularVelocity)) r.nan = true;
       if (state.lastImpactImpulse > CONTACT_IMPULSE) r.lastWallContact = time;
-      if (carImpulse[i]! > CONTACT_IMPULSE) r.lastCarContact = time;
+      if (carImpulse[impulseIndex(i)]! > CONTACT_IMPULSE) r.lastCarContact = time;
       const progress = spatial.queryProgress(state.position[0], state.position[2]);
       r.distance += trackProgressDelta(r.lastU, progress.interpolant) * line.length;
       r.lastU = progress.interpolant;

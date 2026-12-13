@@ -1376,14 +1376,14 @@ ENGCF and ENGCR, 17.5 s on ENGAF and ENGAR; rivals' power 0.88 on 68 tracks,
 | Errors | 0 |
 | NaN pairs | 0 |
 | Races that ended on their result | 125 (125 lost on the clock, 0 won) |
-| Race length | 25–150 s, median 60 s, mean 74.8 s |
-| Rivals caught | 189 / 625: 0 on 21 tracks, 1 on 48, 2 on 32, 3 on 19, 4 on 5 |
-| Spin-outs | 42 (car 4, wall 28, both 2, none 8) on 24 tracks |
+| Race length | 25–150 s, median 60 s, mean 75.3 s |
+| Rivals caught | 191 / 625: 0 on 21 tracks, 1 on 46, 2 on 34, 3 on 19, 4 on 5 |
+| Spin-outs | 41 (car 4, wall 27, both 2, none 8) on 23 tracks |
 | Wrong-way seconds | 79.7 (18 pairs) |
 | Flip resets | 0 |
-| Distance, all pairs (m) | 973,447 |
+| Distance, all pairs (m) | 978,877 |
 
-`SHELBY_GR1`, the full-power car closing on slower traffic, has 20 of the 42
+`SHELBY_GR1`, the full-power car closing on slower traffic, has 19 of the 41
 spin-outs, `RS200` 10, `CHAMP_CAR` 6, `FORD_GT` and `MODEL_T` 3 each and `F150`
 none. No race stalled: each ended when its clock reached 0, after 1 to 5
 clock periods (the first plus one per catch).

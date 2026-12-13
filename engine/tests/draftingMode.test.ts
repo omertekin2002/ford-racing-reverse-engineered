@@ -16,7 +16,7 @@ import type { TranslationTable } from "../src/formats/tlate";
 import { cupDefinitions, CupSession, isCupPlayable, unsupportedCupModes } from "../src/game/cupSession";
 import { sampleRacingLine, wrapTrackProgress } from "../src/game/aiDriver";
 import {
-  aiPowerMultiplier, CUP_RACE_MODES, DRAFTING_CARS, DRAFTING_CONTACT_IMPULSE, DRAFTING_CONTACT_REFILL,
+  aiPowerMultiplier, CUP_RACE_MODES, DRAFTING_CARS, DRAFTING_CONTACT_HOLD, DRAFTING_CONTACT_IMPULSE, DRAFTING_CONTACT_REFILL,
   DRAFTING_DEFAULT_TIME, DRAFTING_DRAIN_SECONDS, DRAFTING_LAPS, DRAFTING_LATERAL, DRAFTING_MAX_GAP, DRAFTING_MIN_GAP,
   draftingRules, isCupRaceMode, isSupportedRaceMode, RaceManager, type DraftingRules, type RaceEntrant,
   type RaceObservation,
@@ -275,8 +275,18 @@ test("contact refills the rival's bar once per hit, and the bar never drains whi
   field.run(5, 0.1, { contact: ["a1"] });
   assert.ok(Math.abs(power(race, "a1") - (0.5 + DRAFTING_CONTACT_REFILL)) < 1e-9);
   assert.equal(race.drafting!.target!.following, false);
-  // Separating and hitting again refills again (capped at a full bar).
-  field.run(1);
+  // Frames without an impulse inside DRAFTING_CONTACT_HOLD (cars pressed together) are the same contact: a hit after
+  // them refills nothing, and nothing drains meanwhile.
+  field.run(2);
+  assert.ok(Math.abs(power(race, "a1") - 0.75) < 1e-9);
+  assert.equal(race.drafting!.target!.following, false);
+  field.run(1, 0.1, { contact: ["a1"] });
+  assert.ok(Math.abs(power(race, "a1") - 0.75) < 1e-9);
+  // Separating for the whole hold (the hold ends on the third frame, which drains) and hitting again refills again
+  // (capped at a full bar).
+  assert.equal(DRAFTING_CONTACT_HOLD, 0.3);
+  field.run(3);
+  assert.equal(race.drafting!.target!.following, true);
   field.run(1, 0.1, { contact: ["a1"] });
   assert.ok(Math.abs(power(race, "a1") - Math.min(1, 0.75 - 0.1 / DRAFTING_DRAIN_SECONDS + DRAFTING_CONTACT_REFILL)) < 1e-9);
   // Light touches, and hits between two rivals, are not contact.
@@ -331,9 +341,9 @@ test("catching all five wins at once; laps never end the race", () => {
   assert.equal(race.phase, "FINISHED");
   assert.ok(race.standings.find(s => s.isPlayer)!.completedLaps >= 1, "laps completed without finishing");
   assert.equal(race.standings.find(s => s.isPlayer)!.place, 1);
-  // The last catch adds no time worth showing: the clock is frozen with what was left.
+  // The last catch (at 15.4 s) adds no time: the clock keeps what was left, 30 s plus four extensions minus 15.4 s.
   const timeLeft = status.timeLeft;
-  assert.ok(timeLeft > 0);
+  assert.ok(Math.abs(timeLeft - (30 + 4 * 30 - 15.4)) < 1e-9, `${timeLeft}`);
   field.run(10);
   assert.equal(race.drafting!.timeLeft, timeLeft);
   assert.deepEqual(draftingSnapshot(race.drafting!), {
