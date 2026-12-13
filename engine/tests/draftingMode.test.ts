@@ -16,9 +16,9 @@ import type { TranslationTable } from "../src/formats/tlate";
 import { cupDefinitions, CupSession, isCupPlayable, unsupportedCupModes } from "../src/game/cupSession";
 import { sampleRacingLine, wrapTrackProgress } from "../src/game/aiDriver";
 import {
-  aiPowerMultiplier, CUP_RACE_MODES, DRAFTING_CARS, DRAFTING_CONTACT_HOLD, DRAFTING_CONTACT_IMPULSE, DRAFTING_CONTACT_REFILL,
+  aiPowerMultiplier, DRAFTING_CARS, DRAFTING_CONTACT_HOLD, DRAFTING_CONTACT_IMPULSE, DRAFTING_CONTACT_REFILL,
   DRAFTING_DEFAULT_TIME, DRAFTING_DRAIN_SECONDS, DRAFTING_LAPS, DRAFTING_LATERAL, DRAFTING_MAX_GAP, DRAFTING_MIN_GAP,
-  draftingRules, isCupRaceMode, isSupportedRaceMode, RaceManager, type DraftingRules, type RaceEntrant,
+  draftingRules, isSupportedRaceMode, RaceManager, type DraftingRules, type RaceEntrant,
   type RaceObservation,
 } from "../src/game/raceManager";
 import { EMPTY_DRIVING } from "../src/game/raceStep";
@@ -107,7 +107,7 @@ const power = (race: RaceManager, id: string) => {
   return target!.power;
 };
 
-test("DRAFTING is a playable six-car mode with no boost, raced from CMODE but not in cups yet", () => {
+test("DRAFTING is a playable six-car mode with no boost, raced from CMODE and in cups", () => {
   assert.ok(isSupportedRaceMode("DRAFTING"));
   assert.equal(DRAFTING_CARS, 6);
   const line = circuit();
@@ -120,16 +120,14 @@ test("DRAFTING is a playable six-car mode with no boost, raced from CMODE but no
   // Catch-up stays the ROPT choice, as in a standard race.
   assert.equal(aiReferenceGap({ catchUp: true, mode: "DRAFTING" }, 25), 25);
   assert.equal(aiReferenceGap({ catchUp: false, mode: "DRAFTING" }, 25), undefined);
-  // Cups keep DRAFTING out until the Rust port has it (COMPETITION10 stays locked in both builds).
-  assert.ok(!isCupRaceMode("DRAFTING") && !CUP_RACE_MODES.includes("DRAFTING"));
-  assert.deepEqual(CUP_RACE_MODES, ["RACING", "RACING_BOOST", "ELIMINATION", "RACELINE", "OVERTAKE"]);
+  // Cups race DRAFTING rounds, as the Rust port's do (COMPETITION10 is unlocked in both builds).
   const cup = {
     id: "C", number: 1, titleKey: "T", icon: "I", cup: "C", difficulty: "MEDIUM" as const, playerCarId: "a",
     opponentCarIds: ["b"], rounds: [{ trackId: "engaf", laps: 2, gameplayId: "DRAFTING" }],
   };
-  assert.deepEqual(unsupportedCupModes(cup), ["DRAFTING"]);
-  assert.equal(isCupPlayable(cup), false);
-  assert.throws(() => new CupSession(cup), /DRAFTING/);
+  assert.deepEqual(unsupportedCupModes(cup), []);
+  assert.equal(isCupPlayable(cup), true);
+  assert.equal(new CupSession(cup).currentRound?.mode, "DRAFTING");
   // Other modes carry no drafting state, and a contact report changes nothing in them.
   const racing = new RaceManager({ line, entrants, laps: 3, mode: "RACING" });
   racing.reportContact("p", "a1", 1e6);
@@ -137,12 +135,12 @@ test("DRAFTING is a playable six-car mode with no boost, raced from CMODE but no
   assert.equal(racing.draftingRules, undefined);
 });
 
-test("COMPETITION10 stays locked by its DRAFTING rounds; every other cup is unchanged", realData, async () => {
+test("COMPETITION10's DRAFTING rounds play: no COMP.DAT cup needs a mode the engine does not play", realData, async () => {
   const vfs = await NodeVfs.open(gameRoot);
   const { parseCompetitions } = await import("../src/formats/databases");
   const cups = cupDefinitions(parseCompetitions(await vfs.readText("DATA/ASCII/COMP.DAT")));
   const locked = cups.filter(cup => unsupportedCupModes(cup).length).map(cup => [cup.id, unsupportedCupModes(cup)]);
-  assert.deepEqual(locked, [["COMPETITION10", ["DRAFTING"]]]);
+  assert.deepEqual(locked, []);
 });
 
 test("DRTIME's repeated tracks load only through the DRAFTING loader, and only when identical", realData, async () => {

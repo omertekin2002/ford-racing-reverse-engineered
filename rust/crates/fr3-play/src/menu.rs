@@ -122,7 +122,7 @@ impl Menu {
         }
     }
 
-    /// Each row's label, value, and whether it can change (ELIMINATION and OVERTAKE fix their laps).
+    /// Each row's label, value, and whether it can change (ELIMINATION, OVERTAKE and DRAFTING fix their laps).
     pub fn rows(&self) -> Vec<(&'static str, String, bool)> {
         ROWS.iter()
             .map(|row| match row {
@@ -140,6 +140,7 @@ impl Menu {
                 Row::Laps => match self.mode() {
                     RaceMode::Elimination => ("LAPS", format!("{ELIMINATION_LAPS}"), false),
                     RaceMode::Overtake => ("LAPS", format!("{OVERTAKE_LAPS} (TIMED)"), false),
+                    RaceMode::Drafting => ("LAPS", "- (TIMED)".to_owned(), false),
                     _ => ("LAPS", self.laps.to_string(), true),
                 },
                 Row::Difficulty => ("DIFFICULTY", DIFFICULTIES[self.difficulty].to_owned(), true),
@@ -166,7 +167,10 @@ impl Menu {
             Row::Track => self.track = wrap(self.track, self.tracks.len()),
             Row::Car => self.car = wrap(self.car, self.cars.len()),
             Row::Laps => {
-                if matches!(self.mode(), RaceMode::Elimination | RaceMode::Overtake) {
+                if matches!(
+                    self.mode(),
+                    RaceMode::Elimination | RaceMode::Overtake | RaceMode::Drafting
+                ) {
                     return false;
                 }
                 self.laps = (self.laps as i64 - 1 + step).rem_euclid(9) as u32 + 1;

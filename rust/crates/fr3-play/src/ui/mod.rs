@@ -15,7 +15,10 @@ use winit::keyboard::KeyCode;
 use crate::session::{RaceSession, RaceSetup, Tables, read_text};
 use assets::UiAssets;
 use draw::UiPainter;
-use menu::{Input, Launch, MenuCar, MenuController, MenuTrack, OvertakeResult, RaceOptions, ResultRow, State};
+use menu::{
+    DraftingResult, Input, Launch, MenuCar, MenuController, MenuTrack, OvertakeResult, RaceOptions, ResultRow, State,
+    TimedResult,
+};
 
 /// The `.UI` scripts the front end opens, for loading and packing.
 pub fn screen_scripts() -> Vec<&'static str> {
@@ -173,12 +176,13 @@ pub fn race_setup(launch: &Launch, autopilot: bool, tables: &Tables, cars: &[Str
     }
 }
 
-/// RCRES.UI's rows (`buildRaceResultRows`, then `formatResultsRowTimes`), the player's row, and OVERTAKE's result.
+/// RCRES.UI's rows (`buildRaceResultRows`, then `formatResultsRowTimes`), the player's row, and OVERTAKE's or
+/// DRAFTING's result.
 pub fn race_results(
     session: &RaceSession,
     car_name: &dyn Fn(&str) -> String,
     eliminated_text: &str,
-) -> (Vec<ResultRow>, Option<usize>, Option<OvertakeResult>) {
+) -> (Vec<ResultRow>, Option<usize>, Option<TimedResult>) {
     let standings = session.race.standings();
     let leader = standings.iter().find_map(|s| s.finish_time);
     let laps = session.setup.laps.max(1.0);
@@ -233,13 +237,23 @@ pub fn race_results(
         })
         .collect();
     let player = standings.iter().position(|s| s.entrant.is_player);
-    let overtake = session.race.overtake().map(|o| OvertakeResult {
-        won: o.result == Some(RaceOvertakeResult::Won),
-        overtakes: o.overtakes,
-        required: o.required,
-        time_left: o.time_left,
+    let overtake = session.race.overtake().map(|o| {
+        TimedResult::Overtake(OvertakeResult {
+            won: o.result == Some(RaceOvertakeResult::Won),
+            overtakes: o.overtakes,
+            required: o.required,
+            time_left: o.time_left,
+        })
     });
-    (rows, player, overtake)
+    let drafting = session.race.drafting().map(|d| {
+        TimedResult::Drafting(DraftingResult {
+            won: d.result == Some(RaceOvertakeResult::Won),
+            caught: d.caught,
+            rivals: d.rivals,
+            time_left: d.time_left,
+        })
+    });
+    (rows, player, overtake.or(drafting))
 }
 
 /// The front end: its files, its GPU images and its screens.

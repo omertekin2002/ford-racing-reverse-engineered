@@ -293,12 +293,24 @@ pub fn run(files: Files, setup: RaceSetup, options: &CaptureOptions, out: &Path)
     );
     let game = front.game.as_ref().ok_or("the race ended")?;
     let race = &game.session.race;
-    let mode_report = match race.overtake() {
-        Some(o) => format!(
+    let mode_report = match (race.overtake(), race.drafting()) {
+        (Some(o), _) => format!(
             "{{\"overtakes\":{},\"required\":{},\"timeLeft\":{:.2},\"result\":\"{:?}\",\"recycles\":{}}}",
             o.overtakes, o.required, o.time_left, o.result, o.recycles
         ),
-        None => format!(
+        (None, Some(d)) => format!(
+            "{{\"caught\":{},\"rivals\":{},\"timeLeft\":{:.2},\"result\":\"{:?}\",\"catches\":[{}]}}",
+            d.caught,
+            d.rivals,
+            d.time_left,
+            d.result,
+            d.catches
+                .iter()
+                .map(|c| format!("{{\"id\":\"{}\",\"time\":{:.2}}}", c.id, c.time))
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
+        (None, None) => format!(
             "{{\"eliminations\":[{}]}}",
             race.eliminations()
                 .iter()

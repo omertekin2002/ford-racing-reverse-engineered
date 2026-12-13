@@ -217,7 +217,7 @@ pub struct RaceOptions {
 }
 
 impl RaceOptions {
-    /// `validateRaceOptions`: ELIMINATION fixes 3 laps and 5 opponents, RACELINE and OVERTAKE 5 opponents.
+    /// `validateRaceOptions`: ELIMINATION fixes 3 laps and 5 opponents, RACELINE, OVERTAKE and DRAFTING 5 opponents.
     fn fixed(mut self) -> RaceOptions {
         self.laps = self.laps.clamp(1, MAX_LAPS);
         self.opponents = self.opponents.min(MAX_OPPONENTS);
@@ -226,7 +226,7 @@ impl RaceOptions {
                 self.laps = 3;
                 self.opponents = 5;
             }
-            RaceMode::Raceline | RaceMode::Overtake => self.opponents = 5,
+            RaceMode::Raceline | RaceMode::Overtake | RaceMode::Drafting => self.opponents = 5,
             _ => {}
         }
         self
@@ -296,6 +296,66 @@ pub struct OvertakeResult {
     pub overtakes: u32,
     pub required: f64,
     pub time_left: f64,
+}
+
+/// What RCRES.UI shows for a DRAFTING race.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DraftingResult {
+    pub won: bool,
+    pub caught: usize,
+    pub rivals: usize,
+    pub time_left: f64,
+}
+
+/// RCRES.UI for a race with no finishing order: OVERTAKE's or DRAFTING's result.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TimedResult {
+    Overtake(OvertakeResult),
+    Drafting(DraftingResult),
+}
+
+impl TimedResult {
+    /// `overtakeResultRows` / `draftingResultRows`: `TXT_RACE_RESULTS_WON` / `_LOST` in place of the finishing
+    /// position, then OVERTAKE's count and target or DRAFTING's `OPPONENTS DRAFTED` count, and on a win the time left.
+    pub fn rows(&self, assets: &UiAssets) -> (String, Vec<(String, String)>) {
+        let tr = |key: &str, fallback: &str| assets.lookup(key).unwrap_or(fallback).to_owned();
+        let (won, time_left, mut rows) = match self {
+            TimedResult::Overtake(o) => (
+                o.won,
+                o.time_left,
+                vec![
+                    (
+                        tr("TXT_GAME_RULE_OVERTAKE_NUMBER2", "NUMBER OF OVERTAKES:"),
+                        o.overtakes.to_string(),
+                    ),
+                    (
+                        tr("TXT_GAME_RULE_OVERTAKE_NUMBER", "REQUIRED NUMBER OF OVERTAKES:"),
+                        o.required.to_string(),
+                    ),
+                ],
+            ),
+            TimedResult::Drafting(d) => (
+                d.won,
+                d.time_left,
+                vec![(
+                    tr("TXT_RACE_RESULTS_OPPONENTS_CAUGHT", "OPPONENTS DRAFTED"),
+                    format!("{}/{}", d.caught, d.rivals),
+                )],
+            ),
+        };
+        if won {
+            rows.push((
+                tr("TXT_RACE_RESULTS_TIME_REMAINING", "TIME REMAINING"),
+                format_hud_time(time_left),
+            ));
+        }
+        let title = if won {
+            tr("TXT_RACE_RESULTS_WON", "YOU WIN")
+        } else {
+            tr("TXT_RACE_RESULTS_LOST", "YOU LOSE")
+        };
+        (title, rows)
+    }
 }
 
 /// A race to load.
@@ -463,7 +523,7 @@ pub struct MenuController {
     standings: Vec<ResultRow>,
     results_player: Option<usize>,
     results_mode: Option<RaceMode>,
-    results_overtake: Option<OvertakeResult>,
+    results_timed: Option<TimedResult>,
     commands: Vec<Command>,
 }
 
@@ -636,7 +696,7 @@ impl MenuController {
             standings: Vec::new(),
             results_player: None,
             results_mode: None,
-            results_overtake: None,
+            results_timed: None,
             commands: Vec::new(),
         }
     }
@@ -868,7 +928,7 @@ impl MenuController {
         rows: Vec<ResultRow>,
         player: Option<usize>,
         mode: RaceMode,
-        overtake: Option<OvertakeResult>,
+        timed: Option<TimedResult>,
     ) {
         if self.state != State::InGame {
             return;
@@ -876,7 +936,7 @@ impl MenuController {
         self.standings = rows;
         self.results_player = player;
         self.results_mode = Some(mode);
-        self.results_overtake = overtake;
+        self.results_timed = timed;
         self.reset(assets, State::Results);
     }
 
@@ -1340,6 +1400,7 @@ impl MenuController {
                     ("BUTTON3", RaceMode::Elimination),
                     ("BUTTON4", RaceMode::Raceline),
                     ("BUTTON5", RaceMode::Overtake),
+                    ("BUTTON6", RaceMode::Drafting),
                 ];
                 for i in 1..=17 {
                     Self::reveal(&mut screen, &format!("BUTTON{i}"), i <= modes.len());
@@ -1578,7 +1639,7 @@ impl MenuController {
                 screen.set_texture("MODEICON", Some(mode_icon(mode)));
                 screen.set_text("MODETITLE", Some(mode_text(mode).0));
                 arm_vertical_bar(&mut screen, "VERTICAL_BOTTOM_BAR");
-                if mode == RaceMode::Overtake && self.results_overtake.is_some() {
+                if matches!(mode, RaceMode::Overtake | RaceMode::Drafting) && self.results_timed.is_some() {
                     screen.set_size("LISTBOX1", Some(0.6), None);
                     screen.set_position("LISTBOX2", 0.6, 0.0);
                     screen.set_size("LISTBOX2", Some(0.4), None);
@@ -1695,7 +1756,7 @@ impl MenuController {
             State::RaceOptions => {
                 let o = self.race_options;
                 let fixed: &[&str] = match o.mode {
-                    RaceMode::Elimination | RaceMode::Overtake => &["LAPS", "OPPS"],
+                    RaceMode::Elimination | RaceMode::Overtake | RaceMode::Drafting => &["LAPS", "OPPS"],
                     RaceMode::Raceline => &["OPPS"],
                     _ => &[],
                 };
@@ -1706,7 +1767,8 @@ impl MenuController {
                 if fixed.contains(&focused.as_str()) {
                     screen.set_focus(Some(if fixed.contains(&"LAPS") { "FIELD" } else { "LAPS" }));
                 }
-                let laps = if o.mode == RaceMode::Overtake {
+                // OVERTAKE and DRAFTING end on their clock or target: their LAPS row reads "-".
+                let laps = if matches!(o.mode, RaceMode::Overtake | RaceMode::Drafting) {
                     "-".to_owned()
                 } else {
                     o.laps.to_string()
@@ -1789,38 +1851,10 @@ impl MenuController {
                 );
             }
             State::Results => {
-                if let Some(o) = &self.results_overtake {
-                    let mut rows = vec![
-                        (
-                            assets
-                                .lookup("TXT_GAME_RULE_OVERTAKE_NUMBER2")
-                                .unwrap_or("NUMBER OF OVERTAKES:")
-                                .to_owned(),
-                            o.overtakes.to_string(),
-                        ),
-                        (
-                            assets
-                                .lookup("TXT_GAME_RULE_OVERTAKE_NUMBER")
-                                .unwrap_or("REQUIRED NUMBER OF OVERTAKES:")
-                                .to_owned(),
-                            o.required.to_string(),
-                        ),
-                    ];
-                    if o.won {
-                        rows.push((
-                            assets
-                                .lookup("TXT_RACE_RESULTS_TIME_REMAINING")
-                                .unwrap_or("TIME REMAINING")
-                                .to_owned(),
-                            format_hud_time(o.time_left),
-                        ));
-                    }
-                    let title = if o.won {
-                        assets.lookup("TXT_RACE_RESULTS_WON").unwrap_or("YOU WIN")
-                    } else {
-                        assets.lookup("TXT_RACE_RESULTS_LOST").unwrap_or("YOU LOSE")
-                    };
-                    screen.set_text_raw("BUTTON1", Some(title));
+                if let Some(timed) = &self.results_timed {
+                    // OVERTAKE and DRAFTING have no finishing order: YOU WIN / YOU LOSE, then their rows.
+                    let (title, rows) = timed.rows(assets);
+                    screen.set_text_raw("BUTTON1", Some(&title));
                     screen.set_list_items("LISTBOX1", rows.iter().map(|(n, _)| ListRow::new(n.clone())).collect());
                     screen.set_list_items("LISTBOX2", rows.iter().map(|(_, v)| ListRow::new(v.clone())).collect());
                 } else {
@@ -1909,6 +1943,7 @@ impl MenuController {
                     RaceMode::Elimination,
                     RaceMode::Raceline,
                     RaceMode::Overtake,
+                    RaceMode::Drafting,
                 ];
                 let mode = focused.as_deref().and_then(|id| {
                     let n: usize = id.to_uppercase().strip_prefix("BUTTON")?.parse().ok()?;

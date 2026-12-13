@@ -179,3 +179,107 @@ fn the_ai_limits_table_reads_back_the_measured_limits_bit_for_bit() {
     // Every car the table holds was read, not measured again: a second write is the same text.
     assert_eq!(table.write(), tables.ai_limits.write());
 }
+
+/// Puts the player `behind` metres behind racer `rival`, on its heading and `faster` m/s above its speed.
+fn tail(race: &mut RaceSession, rival: usize, behind: f64, faster: f64) {
+    let state = &race.racers[rival].step.physics.state;
+    let (p, f, speed) = (state.position, state.forward, state.speed_mps);
+    let yaw = f[0].atan2(f[2]);
+    let at = [p[0] - f[0] * behind, p[1], p[2] - f[2] * behind];
+    let spatial = &race.track.spatial;
+    race.racers[0]
+        .step
+        .physics
+        .place_rolling(spatial, at, yaw, speed + faster);
+}
+
+/// DRAFTING in the player: six cars with the player at the back, the followed rival's bar draining in its slipstream,
+/// a car-to-car hit (through the session's collisions, `report_contact`) refilling it, and a catch that takes the
+/// rival out, extends the clock and queues the HUD's callout.
+#[test]
+fn a_drafting_race_drains_refills_and_catches() {
+    use fr3_physics::race::{DRAFTING_CONTACT_REFILL, RaceMode};
+    use fr3_play::session::display_name;
+
+    let setup = RaceSetup {
+        mode: RaceMode::Drafting,
+        // DRAFTING always races five rivals, whatever the setup asks.
+        opponent_count: 2,
+        ..RaceSetup::default()
+    };
+    let Some(mut race) = session(setup) else { return };
+    assert_eq!(race.racers.len(), 6);
+    assert_eq!(
+        race.player_standing().unwrap().place,
+        6,
+        "the player starts at the back"
+    );
+    let rules = race.race.drafting_rules().expect("DRAFTING has rules");
+    let start = race.race.drafting().unwrap();
+    assert_eq!((start.caught, start.rivals, start.time_left), (0, 5, rules.time_limit));
+    let idle = PlayerInput::default();
+    while race.race.phase() != RacePhase::Racing {
+        race.step(idle);
+        assert!(race.steps < 600, "the race never started");
+    }
+    for _ in 0..180 {
+        race.step(idle);
+    }
+    // Follow the leader 10 m back for 1.5 s: half its bar drains.
+    let standings = race.race.standings();
+    let leader = (1..6)
+        .max_by(|&a, &b| {
+            let progress = |i: usize| {
+                standings
+                    .iter()
+                    .find(|s| s.entrant.id == race.racers[i].id)
+                    .unwrap()
+                    .progress
+            };
+            progress(a).total_cmp(&progress(b))
+        })
+        .unwrap();
+    let id = race.racers[leader].id.clone();
+    for _ in 0..90 {
+        tail(&mut race, leader, 10.0, 0.0);
+        race.step(idle);
+    }
+    let target = race.race.drafting().unwrap().target.expect("a followed rival");
+    assert_eq!(target.id, id);
+    assert!(target.following);
+    assert!((0.4..0.6).contains(&target.power), "bar after 1.5 s: {}", target.power);
+    assert!(race.drafting_notice.is_none());
+    // Ram it: the collision reports a contact, which refills a quarter of the bar at once.
+    let mut last = target.power;
+    let mut jump = 0.0f64;
+    tail(&mut race, leader, 6.0, 10.0);
+    for _ in 0..30 {
+        race.step(idle);
+        let status = race.race.drafting().unwrap();
+        if let Some(t) = status.target.filter(|t| t.id == id) {
+            jump = jump.max(t.power - last);
+            last = t.power;
+        }
+    }
+    assert!(
+        (jump - DRAFTING_CONTACT_REFILL).abs() < 0.02,
+        "a contact moved the bar by {jump}"
+    );
+    // Follow it until it is caught.
+    let clock = race.race.drafting().unwrap().time_left;
+    let mut steps = 0;
+    while race.race.drafting().unwrap().caught == 0 {
+        tail(&mut race, leader, 10.0, 0.0);
+        race.step(idle);
+        steps += 1;
+        assert!(steps < 60 * 5, "no catch after 5 s of following");
+    }
+    let status = race.race.drafting().unwrap();
+    assert_eq!(status.catches[0].id, id);
+    assert!(!race.is_racing(leader), "a caught rival leaves the race");
+    assert!(status.time_left > clock, "the catch extends the clock");
+    let notice = race.drafting_notice.clone().expect("the catch callout");
+    assert_eq!(notice.name, display_name(&race.racers[leader].car_id));
+    assert!(notice.extension);
+    assert!(notice.time < 0.05);
+}

@@ -545,9 +545,9 @@ impl Front {
             .lookup("TXT_INRACE_ELIMINATED")
             .unwrap_or("ELIMINATED")
             .to_owned();
-        let (rows, player, overtake) = crate::ui::race_results(&game.session, &name, &eliminated);
+        let (rows, player, timed) = crate::ui::race_results(&game.session, &name, &eliminated);
         let mode = game.session.setup.mode;
-        ui.menu.finish_race(&ui.assets, rows, player, mode, overtake);
+        ui.menu.finish_race(&ui.assets, rows, player, mode, timed);
         self.audio.silence();
     }
 

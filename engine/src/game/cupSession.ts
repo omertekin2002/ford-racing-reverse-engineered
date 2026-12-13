@@ -1,5 +1,5 @@
 import type { Competition, DifficultyLevel } from "../formats/databases";
-import { isCupRaceMode, type RaceMode } from "./raceManager";
+import { isSupportedRaceMode, type RaceMode } from "./raceManager";
 
 /**
  * Shuffle Competition cups (`DATA/ASCII/COMP.DAT`, `:NAME COMPETITIONn`).
@@ -97,13 +97,14 @@ export function cupDefinitions(competitions: ReadonlyMap<string, Competition>): 
 }
 
 /**
- * Rounds whose mode a cup cannot race yet (DRAFTING until its Rust port, DUEL, ...; `CUP_RACE_MODES`). A cup with any
- * of them stays locked rather than racing that round as another mode.
+ * Rounds whose mode the engine does not play yet (DUEL, ...; anything outside `SUPPORTED_RACE_MODES`). A cup with any
+ * of them stays locked rather than racing that round as another mode. The Rust port's cups (`fr3_play::cup`) lock the
+ * same rounds (`rust-oracle-cup` checks they agree).
  */
 export function unsupportedCupModes(cup: Pick<CupDefinition, "rounds">): string[] {
   const missing: string[] = [];
   for (const round of cup.rounds) {
-    if (!isCupRaceMode(round.gameplayId) && !missing.includes(round.gameplayId)) missing.push(round.gameplayId);
+    if (!isSupportedRaceMode(round.gameplayId) && !missing.includes(round.gameplayId)) missing.push(round.gameplayId);
   }
   return missing;
 }
@@ -156,7 +157,7 @@ export class CupSession {
   /** The next round to race, or undefined once the cup is finished. */
   get currentRound(): (CupRound & { readonly mode: RaceMode }) | undefined {
     const round = this.definition.rounds[this.results.length];
-    return round && isCupRaceMode(round.gameplayId) ? { ...round, mode: round.gameplayId } : undefined;
+    return round && isSupportedRaceMode(round.gameplayId) ? { ...round, mode: round.gameplayId } : undefined;
   }
 
   get finished(): boolean {

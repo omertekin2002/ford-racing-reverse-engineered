@@ -141,6 +141,17 @@ mod report {
                     o.overtakes, o.required, o.time_left
                 ));
             }
+            if let Some(d) = race.drafting() {
+                json.push_str(&format!(
+                    ",\"caught\":{},\"rivals\":{},\"timeLeft\":{:.2},\"targetPower\":{}",
+                    d.caught,
+                    d.rivals,
+                    d.time_left,
+                    d.target
+                        .as_ref()
+                        .map_or("null".to_owned(), |t| format!("{:.3}", t.power))
+                ));
+            }
         }
         json.push('}');
         set(json);

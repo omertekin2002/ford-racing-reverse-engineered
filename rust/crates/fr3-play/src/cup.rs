@@ -152,7 +152,7 @@ pub fn cup_definitions(competitions: &Database<Competition>) -> Vec<CupDefinitio
     competitions.values().map(cup_definition).collect()
 }
 
-/// `unsupportedCupModes`: the rounds' modes this build does not play (DRAFTING, ...), each once, in round order. A cup
+/// `unsupportedCupModes`: the rounds' modes this build does not play (DUEL, ...), each once, in round order. A cup
 /// with any of them stays locked rather than racing that round as another mode.
 pub fn unsupported_cup_modes(cup: &CupDefinition) -> Vec<String> {
     let mut missing: Vec<String> = Vec::new();
@@ -586,18 +586,31 @@ mod tests {
 
     #[test]
     fn unsupported_modes_lock_a_cup() {
+        let mut duel = three();
+        duel.rounds.push(round("ENGAF", "DUEL"));
+        duel.rounds.push(round("ICEAF", "DUEL"));
+        assert_eq!(unsupported_cup_modes(&duel), ids(&["DUEL"]));
+        assert!(!is_cup_playable(&duel, |_| true, |_| true));
+        // DRAFTING plays: a cup with DRAFTING rounds (COMPETITION10's) is not locked by them.
         let mut drafting = three();
         drafting.rounds.push(round("ENGAF", "DRAFTING"));
-        drafting.rounds.push(round("ICEAF", "DRAFTING"));
-        assert_eq!(unsupported_cup_modes(&drafting), ids(&["DRAFTING"]));
-        assert!(!is_cup_playable(&drafting, |_| true, |_| true));
+        assert!(unsupported_cup_modes(&drafting).is_empty());
+        assert!(is_cup_playable(&drafting, |_| true, |_| true));
+        let mut session = CupSession::new(drafting).unwrap();
+        for _ in 0..3 {
+            session.record_round(&rows(&["P"])).unwrap();
+        }
+        assert_eq!(
+            session.current_round().map(|(r, m)| (r.track_id.as_str(), m)),
+            Some(("ENGAF", RaceMode::Drafting))
+        );
         assert!(is_cup_playable(&three(), |_| true, |_| true));
         assert!(!is_cup_playable(&three(), |car| car != "C", |_| true));
         assert!(!is_cup_playable(&three(), |_| true, |track| track != "ICEAF"));
         assert!(!is_cup_playable(&cup(Vec::new()), |_| true, |_| true));
         assert_eq!(
-            CupSession::new(drafting).unwrap_err().0,
-            "COMPETITION7 needs unsupported modes: DRAFTING"
+            CupSession::new(duel).unwrap_err().0,
+            "COMPETITION7 needs unsupported modes: DUEL"
         );
         assert_eq!(
             CupSession::new(cup(Vec::new())).unwrap_err().0,

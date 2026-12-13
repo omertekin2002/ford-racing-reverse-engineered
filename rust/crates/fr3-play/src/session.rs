@@ -9,18 +9,19 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use fr3_formats::databases::{
-    CameraDefinition, Database, GameSettings, RacingLine, ResolvedCarConfig, SurfaceRecord, TrackGroupValues,
-    TrackRecord, VehicleDatabases, decode_database_text, load_vehicle_databases, parse_camera_database,
-    parse_game_data, parse_racing_line, parse_surface_database, parse_track_database, parse_track_group_values,
-    resolve_car_config,
+    CameraDefinition, Database, DraftingTables, GameSettings, RacingLine, ResolvedCarConfig, SurfaceRecord,
+    TrackGroupValues, TrackRecord, VehicleDatabases, decode_database_text, load_drafting_tables,
+    load_vehicle_databases, parse_camera_database, parse_game_data, parse_racing_line, parse_surface_database,
+    parse_track_database, parse_track_group_values, resolve_car_config,
 };
 use fr3_formats::scene::{parse_3dobjdb, parse_bininfo};
 use fr3_formats::xbx::{XbxVertexOptions, parse_xbx};
 use fr3_physics::VehicleOptions;
 use fr3_physics::ai::{AiCarLimits, AiDifficulty, AiDriver, AiDriverOptions, limits_road, measure_ai_car_limits};
 use fr3_physics::race::{
-    CarControl, ELIMINATION_LAPS, OVERTAKE_LAPS, OvertakeRules, RaceEntrant, RaceManager, RaceMode, RaceObservation,
-    RaceOptions, RacePhase, RaceStanding, ai_power_multiplier, js_round, overtake_car_group,
+    CarControl, DRAFTING_CARS, DRAFTING_LAPS, ELIMINATION_LAPS, OVERTAKE_LAPS, OvertakeRules, RaceEntrant, RaceManager,
+    RaceMode, RaceObservation, RaceOptions, RacePhase, RaceStanding, ai_power_multiplier, drafting_rules, js_round,
+    overtake_car_group,
 };
 use fr3_physics::race_step::{
     AI_GRID_HOLD_THROTTLE, RaceStepRacer, ai_control_to_driving_input, apply_overtake_recycle, drive_ai_racer,
@@ -37,16 +38,16 @@ const BOOST_BURN_SECONDS: f64 = 7.0;
 /// Most fixed steps one frame may run, so a stalled tab doesn't spiral.
 const MAX_STEPS_PER_FRAME: u32 = 6;
 
-/// The modes this build races: every [`RaceMode`] but DRAFTING. DRAFTING's rules are ported
-/// (`fr3_physics::race`), but its CMODE, ROPT, HUD and RCRES, its launches and its cup rounds come with the next slice
-/// of issue #257, so until then the menus, quick races, `?mode=`, `--mode` and the cups read this list, and
-/// `COMPETITION10` (the one cup with DRAFTING rounds) stays locked as in the TypeScript build (`CUP_RACE_MODES`).
-pub const PLAYABLE_MODES: [RaceMode; 5] = [
+/// The modes this build races: every [`RaceMode`], as the TypeScript build's `SUPPORTED_RACE_MODES`. The menus, quick
+/// races, `?mode=`, `--mode` and the cups read this list; a mode left out of it (none now) keeps its CMODE button
+/// hidden and locks every cup with a round of it.
+pub const PLAYABLE_MODES: [RaceMode; 6] = [
     RaceMode::Racing,
     RaceMode::RacingBoost,
     RaceMode::Elimination,
     RaceMode::Raceline,
     RaceMode::Overtake,
+    RaceMode::Drafting,
 ];
 
 /// The mode a RULES.DAT name plays, if this build races it ([`PLAYABLE_MODES`]).
@@ -64,14 +65,13 @@ pub struct RaceSetup {
     /// The AI cars; empty picks the race sweep's lineup without the player's car.
     pub opponents: Vec<String>,
     pub laps: f64,
-    /// RACING, RACING_BOOST or RACELINE.
     pub mode: RaceMode,
     /// 0 easy, 1 medium, 2 hard.
     pub difficulty: usize,
     pub automatic: bool,
     /// Let the AI drive the player's car too (for unattended runs and benchmarks).
     pub autopilot: bool,
-    /// How many of the lineup race when `opponents` is empty (ROPT.UI OPPONENTS, 0..=5).
+    /// How many of the lineup race when `opponents` is empty (ROPT.UI OPPONENTS, 0..=5); DRAFTING always races 5.
     pub opponent_count: usize,
     /// The AI's catch-up (ROPT.UI CATCH UP); OVERTAKE never has it.
     pub catch_up: bool,
@@ -104,6 +104,8 @@ pub struct Tables {
     pub cameras: Vec<CameraDefinition>,
     /// OVERTAKE's tuning tables (`DATA/ASCII/TUNING/OT_*.DAT`); a missing file is an empty table, as in TypeScript.
     pub overtake: OvertakeTables,
+    /// DRAFTING's tuning tables (`DRTIME.DAT`, `DRMOD.DAT`); a missing file is an empty table, as in TypeScript.
+    pub drafting: DraftingTables,
     /// The cars' AI limits: a pack set's [`AI_LIMITS`] table, and the cars measured since.
     pub ai_limits: AiLimits,
 }
@@ -255,6 +257,12 @@ impl Tables {
             cameras: parse_camera_database(&parse("DATA/ASCII/CAMERAS/CAMERAS.DAT")?)
                 .map_err(|e| format!("CAMERAS.DAT: {e}"))?,
             overtake: OvertakeTables::load(vfs)?,
+            drafting: load_drafting_tables(|path: &str| vfs.exists(path).then(|| read_text(vfs, path))).map_err(
+                |e| match std::error::Error::source(&e) {
+                    Some(cause) => format!("{e}: {cause}"),
+                    None => e.to_string(),
+                },
+            )?,
             ai_limits: match vfs.read(AI_LIMITS) {
                 Ok(bytes) => AiLimits::parse(&String::from_utf8_lossy(&bytes)),
                 Err(_) => AiLimits::default(),
@@ -363,6 +371,9 @@ pub struct RaceSession {
     /// ELIMINATION: the latest cut's HUD notice and the race seconds since it (`announceEliminations`).
     pub elimination_notice: Option<(String, f64)>,
     eliminations_seen: usize,
+    /// DRAFTING: the latest catch's HUD callout (`announceCatches`).
+    pub drafting_notice: Option<DraftingNotice>,
+    catches_seen: usize,
     last_countdown: Option<&'static str>,
     last_gear: f64,
     last_boost_active: bool,
@@ -375,12 +386,25 @@ pub fn race_opponents(setup: &RaceSetup, player: &str) -> Vec<String> {
         SWEEP_LINEUP
             .iter()
             .filter(|id| !id.eq_ignore_ascii_case(player))
-            .take(setup.opponent_count.min(5))
+            .take(if setup.mode == RaceMode::Drafting {
+                DRAFTING_CARS - 1
+            } else {
+                setup.opponent_count.min(5)
+            })
             .map(|id| (*id).to_owned())
             .collect()
     } else {
         setup.opponents.clone()
     }
+}
+
+/// DRAFTING: the latest catch's callout (`ActiveRace.draftingNotice`): the caught car's name, the race seconds since the
+/// catch, and whether it extended the clock (every catch but the last).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DraftingNotice {
+    pub name: String,
+    pub time: f64,
+    pub extension: bool,
 }
 
 /// What the player hears happen during a step.
@@ -430,6 +454,7 @@ impl RaceSession {
         let laps = match setup.mode {
             RaceMode::Elimination => ELIMINATION_LAPS,
             RaceMode::Overtake => OVERTAKE_LAPS,
+            RaceMode::Drafting => DRAFTING_LAPS,
             _ => setup.laps,
         };
         let mut options = RaceOptions::new(track.line.clone(), entrants.clone(), laps, setup.mode);
@@ -437,6 +462,19 @@ impl RaceSession {
             // The time limit, target and spacings for this track, the player car's group and the difficulty.
             let group = lineup[0].car.fields.time_car_group_type.as_deref();
             options.overtake = Some(tables.overtake.rules(&track.id, group, setup.difficulty)?);
+        }
+        let level = setup.difficulty.min(2);
+        let fields = &tables.game.difficulty[level];
+        if setup.mode == RaceMode::Drafting {
+            // The clock (DRTIME) and the rivals' power (DRMOD, else GAMEDATA) for the same track, group and level.
+            let group = lineup[0].car.fields.time_car_group_type.as_deref();
+            options.drafting = Some(drafting_rules(
+                &tables.drafting,
+                &track.id,
+                group,
+                level,
+                fields.ai_drafting_power_modifier.unwrap_or(f64::NAN),
+            ));
         }
         options.ground = Some(Box::new(move |x, z| sweep_ground(spatial, x, z)));
         options.start_u = Some(0.02);
@@ -448,16 +486,20 @@ impl RaceSession {
         let overtake_block = options.overtake.map(|rules| rules.ai_mod);
         let race = RaceManager::new(options).map_err(|e| e.to_string())?;
 
-        let level = setup.difficulty.min(2);
-        let fields = &tables.game.difficulty[level];
         let difficulty = AiDifficulty::from(fields);
         let track_record = tables.tracks.get(&track.id.to_lowercase());
         let track_scales = resolve_track_difficulty_scales(track_record.map(|r| r.difficulty[level]));
-        let ai_power = ai_power_multiplier(
-            setup.mode,
-            fields.ai_raceline_power_boost.unwrap_or(f64::NAN),
-            fields.ai_overtake_power_modifier.unwrap_or(f64::NAN),
-            fields.ai_drafting_power_modifier.unwrap_or(f64::NAN),
+        // DRAFTING's rivals race at the track's DRMOD power, else GAMEDATA's (`race.draftingRules?.aiPower`).
+        let ai_power = race.drafting_rules().map_or_else(
+            || {
+                ai_power_multiplier(
+                    setup.mode,
+                    fields.ai_raceline_power_boost.unwrap_or(f64::NAN),
+                    fields.ai_overtake_power_modifier.unwrap_or(f64::NAN),
+                    fields.ai_drafting_power_modifier.unwrap_or(f64::NAN),
+                )
+            },
+            |rules| rules.ai_power,
         );
         let line_heights = spatial.line_heights();
         let mut racers = Vec::with_capacity(lineup.len());
@@ -528,6 +570,8 @@ impl RaceSession {
             events: Vec::new(),
             elimination_notice: None,
             eliminations_seen: 0,
+            drafting_notice: None,
+            catches_seen: 0,
             last_countdown: None,
             last_gear: 0.0,
             last_boost_active: false,
@@ -661,7 +705,9 @@ impl RaceSession {
         }
         if mobile {
             let events = &mut self.events;
+            let race = &mut self.race;
             let player_index = racing.iter().position(|&i| self.racers[i].is_player);
+            let ids: Vec<String> = racing.iter().map(|&i| self.racers[i].id.clone()).collect();
             let mut bodies: Vec<_> = self
                 .racers
                 .iter_mut()
@@ -673,6 +719,8 @@ impl RaceSession {
                 if impulse > 150.0 && (Some(a) == player_index || Some(b) == player_index) {
                     events.push(SessionEvent::Collision(impulse));
                 }
+                // DRAFTING: a hit refills the rival's bar (the race ignores it in other modes).
+                race.report_contact(&ids[a], &ids[b], impulse);
             });
         }
         let observations: Vec<RaceObservation<'_>> = observed
@@ -719,6 +767,7 @@ impl RaceSession {
             self.eliminations_seen = cuts.len();
             self.elimination_notice = Some((text, 0.0));
         }
+        self.announce_catches(dt);
         // The player's sounds (`stepRace`): countdown steps, gear changes, boost starts and impacts.
         let label = self.race.countdown_label();
         if label != self.last_countdown {
@@ -745,6 +794,29 @@ impl RaceSession {
             self.events.push(SessionEvent::Collision(state.last_impact_impulse));
         }
         self.steps += 1;
+    }
+
+    /// DRAFTING: the callout for a new catch (`announceCatches`): the caught car's name, and TIME EXTENSION! unless it
+    /// was the last.
+    fn announce_catches(&mut self, dt: f64) {
+        if let Some(notice) = &mut self.drafting_notice {
+            notice.time += dt;
+        }
+        let Some(status) = self.race.drafting() else { return };
+        if status.catches.len() == self.catches_seen {
+            return;
+        }
+        let latest = &status.catches[status.catches.len() - 1];
+        self.catches_seen = status.catches.len();
+        self.drafting_notice = Some(DraftingNotice {
+            name: self
+                .racers
+                .iter()
+                .find(|r| r.id == latest.id)
+                .map_or_else(|| latest.id.clone(), |r| display_name(&r.car_id)),
+            time: 0.0,
+            extension: status.caught < status.rivals,
+        });
     }
 
     /// Takes the sound events of the steps run since the last call.

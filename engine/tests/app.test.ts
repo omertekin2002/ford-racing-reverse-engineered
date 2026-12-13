@@ -2611,10 +2611,16 @@ test("RCRES of a DRAFTING race shows the result, the rivals drafted and the time
 test("cup screens: GAMEF entry, CMPSL icons and locks, CMPDS rounds, CMPR standings, ERND buttons, ENDC result",
   demoOptions, async () => {
     const { assets, ctx: baseCtx, cars, tracks } = await frontEnd();
-    const cups = buildMenuCups(cupDefinitions(assets.competitions), {
+    const installed = {
       carIds: assets.installedCars.map(cfg => cfg.car.id), trackIds: assets.installedTracks.map(t => t.id),
+    };
+    // Every cup plays now that DRAFTING does (COMPETITION10 was the last locked one).
+    assert.ok(buildMenuCups(cupDefinitions(assets.competitions), installed).every(cup => cup.playable));
+    // ALASCR is raced only by COMPETITION10: without it installed, that cup locks, which keeps the locked cup's path
+    // covered below.
+    const cups = buildMenuCups(cupDefinitions(assets.competitions), {
+      ...installed, trackIds: installed.trackIds.filter(id => id.toUpperCase() !== "ALASCR"),
     });
-    // Cups 1-9 and 11-14 play; COMPETITION10 needs DRAFTING (its OVERTAKE rounds are playable now).
     assert.deepEqual(cups.map(cup => cup.playable), [...Array(9).fill(true), false, ...Array(4).fill(true)]);
     await assets.preloadUiTextures([], cupTextures(cups.map(cup => cup.definition)));
     const ctx: MenuSceneContext = { ...baseCtx, tracks, resultsMode: () => "RACING_BOOST", resultsPlayerIndex: () => 1 };
@@ -2876,8 +2882,9 @@ test("CMPDS rows of every playable cup fit their columns with the real track nam
       checked++;
     }
   }
-  // Cups 1-6 (3 + 3 + 3 + 4 + 4 + 4) and the RACELINE cups 7-9, 11-14 (5 + 4 + 5 + 6 + 6 + 3 + 6).
-  assert.equal(checked, 56, "every round of every playable cup");
+  // Cups 1-6 (3 + 3 + 3 + 4 + 4 + 4), the RACELINE cups 7-9, 11-14 (5 + 4 + 5 + 6 + 6 + 3 + 6) and the DRAFTING cup 10
+  // (5).
+  assert.equal(checked, 61, "every round of every playable cup");
   // Three reverse-track rows are wider than the name column; they are cut with "..." rather than run under the place.
   assert.deepEqual(trimmed, [
     "COMPETITION8 SUMMIT TRAILS (REVERSE), STANDARD R...",

@@ -59,8 +59,45 @@ fn ordinal(place: usize) -> String {
     format!("{place}{suffix}")
 }
 
-/// The finish banner: OVERTAKE's win or loss, an ELIMINATION knock-out, or the place.
+/// `overtakeTimeText`: OVERTAKE's and DRAFTING's clock, whole seconds left rounded up (so it reads 0:00 only once time
+/// is up), as `M:SS`.
+pub fn timer_text(seconds: f64) -> String {
+    let seconds = if seconds.is_finite() { seconds.max(0.0) } else { 0.0 };
+    let whole = (seconds - 1e-9).ceil().max(0.0) as u64;
+    format!("{}:{:02}", whole / 60, whole % 60)
+}
+
+/// `draftingCaughtText`: a DRAFTING catch's callout, the caught car's name, then `CAUGHT`.
+pub fn drafting_caught_text(name: &str) -> String {
+    if name.is_empty() {
+        "CAUGHT".to_owned()
+    } else {
+        format!("{name} CAUGHT")
+    }
+}
+
+/// `bannerAlpha`: a HUD callout fades in over 0.25 s, holds, and fades out by 2 s; `None` once it is gone.
+pub fn banner_alpha(time: f64) -> Option<f64> {
+    if !time.is_finite() || !(0.0..2.0).contains(&time) {
+        None
+    } else if time < 0.25 {
+        Some(time / 0.25)
+    } else if time < 1.75 {
+        Some(1.0)
+    } else {
+        Some((2.0 - time) / 0.25)
+    }
+}
+
+/// The finish banner: OVERTAKE's or DRAFTING's win or loss, an ELIMINATION knock-out, or the place.
 fn finish_lines(session: &RaceSession, s: &RaceStanding) -> (String, String) {
+    if let Some(d) = session.race.drafting() {
+        let won = d.result == Some(OvertakeResult::Won);
+        return (
+            if won { "YOU WIN" } else { "YOU LOSE" }.to_owned(),
+            format!("{} OF {} CAUGHT", d.caught, d.rivals),
+        );
+    }
     if let Some(o) = session.race.overtake() {
         let won = o.result == Some(OvertakeResult::Won);
         return (
@@ -250,8 +287,9 @@ impl Hud {
             .map_or_else(|| ("RESULTS".to_owned(), String::new()), |s| finish_lines(session, s));
         self.text(D, &title, [w / 2.0, 80.0], 44.0, Align::Center, YELLOW);
         self.text(B, &line, [w / 2.0, 126.0], 20.0, Align::Center, WHITE);
-        if let Some(o) = race.overtake() {
-            // OVERTAKE has no finishing order: the count, the target and, on a win, the time left.
+        // OVERTAKE and DRAFTING have no finishing order: OVERTAKE's count and target, DRAFTING's catches, and on a win
+        // the time left.
+        let timed = if let Some(o) = race.overtake() {
             let mut rows = vec![
                 ("NUMBER OF OVERTAKES".to_owned(), o.overtakes.to_string()),
                 ("REQUIRED NUMBER OF OVERTAKES".to_owned(), o.required.to_string()),
@@ -259,6 +297,17 @@ impl Hud {
             if o.result == Some(OvertakeResult::Won) {
                 rows.push(("TIME LEFT".to_owned(), clock(o.time_left)));
             }
+            Some(rows)
+        } else if let Some(d) = race.drafting() {
+            let mut rows = vec![("OPPONENTS DRAFTED".to_owned(), format!("{}/{}", d.caught, d.rivals))];
+            if d.result == Some(OvertakeResult::Won) {
+                rows.push(("TIME LEFT".to_owned(), clock(d.time_left)));
+            }
+            Some(rows)
+        } else {
+            None
+        };
+        if let Some(rows) = timed {
             for (row, (label, value)) in rows.iter().enumerate() {
                 let y = 180.0 + row as f32 * 40.0;
                 self.text(B, label, [w / 2.0 - 230.0, y], 22.0, Align::Left, WHITE);
@@ -414,7 +463,26 @@ impl Hud {
         let count = session.racers.len();
         let laps = race.laps();
 
-        if let Some(s) = &standing {
+        let drafting = race.drafting();
+        if let (Some(d), Some(_)) = (&drafting, &standing) {
+            // DRAFTING: the clock takes the position readout and the rivals left the lap's; laps mean nothing.
+            self.text(B, "TIME", [16.0, 12.0], 18.0, Align::Left, YELLOW);
+            let colour = if d.time_left < 10.0 {
+                [1.0, 0.35, 0.25, 1.0]
+            } else {
+                WHITE
+            };
+            self.text(D, &timer_text(d.time_left), [16.0, 28.0], 44.0, Align::Left, colour);
+            self.text(B, "VEHICLES LEFT", [130.0, 12.0], 18.0, Align::Left, YELLOW);
+            self.text(
+                D,
+                &format!("{}/{}", d.rivals - d.caught, d.rivals),
+                [130.0, 28.0],
+                44.0,
+                Align::Left,
+                WHITE,
+            );
+        } else if let Some(s) = &standing {
             self.text(B, "POS", [16.0, 12.0], 18.0, Align::Left, YELLOW);
             self.text(
                 D,
@@ -496,7 +564,7 @@ impl Hud {
             );
         }
 
-        // ELIMINATION's cars still racing and its cut notices; OVERTAKE's clock and count.
+        // ELIMINATION's cars still racing and its cut notices; OVERTAKE's clock and count; DRAFTING's bar and catches.
         match session.setup.mode {
             RaceMode::Elimination => {
                 let racing = (0..count).filter(|&i| session.is_racing(i)).count();
@@ -528,6 +596,48 @@ impl Hud {
                         Align::Left,
                         WHITE,
                     );
+                }
+            }
+            RaceMode::Drafting => {
+                // The followed rival's bar where the boost shows, its name under it in gold while the player follows.
+                if let Some(target) = drafting.as_ref().and_then(|d| d.target.as_ref()) {
+                    let bar = 180.0;
+                    let power = target.power.clamp(0.0, 1.0) as f32;
+                    self.rect(w - 16.0 - bar, 300.0, bar, 10.0, [0.0, 0.0, 0.0, 0.45]);
+                    self.rect(w - 16.0 - bar, 300.0, bar * power, 10.0, [0.35, 0.75, 1.0, 0.95]);
+                    let name = session
+                        .racers
+                        .iter()
+                        .find(|r| r.id == target.id)
+                        .map_or_else(|| target.id.clone(), |r| display_name(&r.car_id));
+                    let colour = if target.following { YELLOW } else { WHITE };
+                    self.text(B, &name, [w - 16.0, 314.0], 16.0, Align::Right, colour);
+                }
+                // A catch's callout where ELIMINATION's notice goes, and the time it earned under it.
+                if let Some(notice) = &session.drafting_notice
+                    && let Some(alpha) = banner_alpha(notice.time)
+                    && race.phase() != RacePhase::Finished
+                {
+                    let alpha = alpha as f32;
+                    let text = drafting_caught_text(&notice.name);
+                    self.text(
+                        D,
+                        &text,
+                        [w / 2.0, 110.0],
+                        32.0,
+                        Align::Center,
+                        [1.0, 0.82, 0.18, alpha],
+                    );
+                    if notice.extension {
+                        self.text(
+                            D,
+                            "TIME EXTENSION!",
+                            [w / 2.0, 146.0],
+                            32.0,
+                            Align::Center,
+                            [1.0, 1.0, 1.0, alpha],
+                        );
+                    }
                 }
             }
             _ => {}
@@ -572,5 +682,34 @@ impl Hud {
                 [1.0, 1.0, 1.0, 0.75],
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_clock_rounds_up_to_whole_seconds() {
+        assert_eq!(timer_text(90.0), "1:30");
+        assert_eq!(timer_text(89.01), "1:30");
+        assert_eq!(timer_text(0.4), "0:01");
+        assert_eq!(timer_text(0.0), "0:00");
+        assert_eq!(timer_text(-3.0), "0:00");
+        assert_eq!(timer_text(f64::NAN), "0:00");
+        assert_eq!(timer_text(605.0), "10:05");
+    }
+
+    #[test]
+    fn a_catch_callout_names_the_car_and_fades_out_in_two_seconds() {
+        assert_eq!(drafting_caught_text("FOCUS RS"), "FOCUS RS CAUGHT");
+        assert_eq!(drafting_caught_text(""), "CAUGHT");
+        assert_eq!(banner_alpha(0.0), Some(0.0));
+        assert_eq!(banner_alpha(0.125), Some(0.5));
+        assert_eq!(banner_alpha(1.0), Some(1.0));
+        assert_eq!(banner_alpha(1.875), Some(0.5));
+        assert_eq!(banner_alpha(2.0), None);
+        assert_eq!(banner_alpha(-0.1), None);
+        assert_eq!(banner_alpha(f64::NAN), None);
     }
 }
