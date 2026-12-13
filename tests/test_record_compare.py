@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import body_dossier
@@ -14,9 +15,11 @@ import brake_dossier
 from dossier_common import NOTICE_LINKS, rights_notice
 import record_compare
 import record_dossier
+import setup_dossier
 from text_database import (BODY_FIELD_COUNTS, BODY_FIELD_STORES, BRAKE_FIELD_STORES, DATABASES, ENGINE_FIELD_COUNTS, ENGINE_FIELD_STORES,
                            GEARBOX_FIELD_STORES, REPO_ROOT, RESOLVED_TYRE_TABLES, TYRE_SCALAR_STORES, ZERO_FILLED,
-                           effective_body_fields, effective_brake_fields, effective_engine_fields,
+                           SETUP_FIELD_STORES, effective_body_fields, effective_brake_fields, effective_engine_fields,
+                           effective_setup_fields,
                            effective_scalars, engine_field_counts, load_known_tags, read_database,
                            resolve_body_lists, resolve_tyre_tables, scalar_counts, table_sources, tyre_table_provenance,
                            untagged_inherit_consequences)
@@ -237,6 +240,42 @@ BODY_COLUMNS = [("GENERIC_BODY_FLAG", "0x00", "one value"), ("OPEN_TOP", "0x1c",
                 ("MODEL_CD_FACTOR", "0x3c", "one value"), ("MODEL_DOWNFORCE_FACTOR", "0x40", "one value"),
                 ("DIMENSIONS", "0x4c", "1st of 3"), ("DIMENSIONS", "0x50", "2nd of 3"), ("DIMENSIONS", "0x54", "3rd of 3"),
                 ("OBJECT_3D_SHAPE", "0x5c", "one value")]
+# Setups for the compare page. ROAD declares its tags out of payload order, with a GEARING_ARRAY, a MASS line and an
+# untagged line, none of which gets a column; it writes BRAKE_PAD_FRICTION's two values as 0.5 and 0.50. TRACK
+# declares few tags, BRAKE_DISTRIBUTION as 0.8 where ROAD writes 0.80, and RELAXATION_LENGTH as 1. CHILD inherits ROAD
+# after declaring a BRAKE_DISTRIBUTION the copy overwrites, then declares RELAXATION_LENGTH 1.0. GRANDCHILD inherits
+# through CHILD, so its BRAKE_DISTRIBUTION comes two steps away. No setup declares CAR_GROUND_CLEARANCE.
+COMPARE_SETUPS = """// Setups for the compare page
+:CAR_TYPE ROAD
+:RELAXATION_LENGTH 0.75
+:SUSPENSION_MOE 30000.00, 31000.00
+:GEARING_ARRAY 2
+\t-1, -5.00
+\t0, 2.70
+:BRAKE_PAD_FRICTION 0.5, 0.50
+:BRAKE_DISTRIBUTION 0.80
+:MASS BALLAST, 100.00, 0.00, 0.4, 1.0
+:WHEEL_TOE_IN 0.00, 0.00
+/ F150 1998
+
+:CAR_TYPE TRACK
+:SUSPENSION_MIN_EXTENSION -0.675, -0.68
+:BRAKE_DISTRIBUTION 0.8
+:RELAXATION_LENGTH 1
+
+:CAR_TYPE CHILD
+:BRAKE_DISTRIBUTION 0.9
+:INHERIT_TYPE ROAD
+:RELAXATION_LENGTH 1.0
+
+:CAR_TYPE GRANDCHILD
+:INHERIT_TYPE CHILD
+:WHEEL_TOE_IN 0.1, 0.0
+:END
+"""
+SETUP_NAMES = ["ROAD", "TRACK", "CHILD", "GRANDCHILD"]
+
+
 BODY_LISTS = ["MASS", "COLLISION_SPHERE", "AEROFOIL"]
 # The six stored payload offsets, in order, with the tag and the value's position each holds.
 BRAKE_COLUMNS = [("BRAKE_SPEED", "0x14", "one value"), ("BRAKE_RADIUS", "0x1c", "1st of 2"),
@@ -303,6 +342,12 @@ def write_bodies(game, text=COMPARE_BODIES):
                                   "lists": resolve_body_lists(records)}))
 
 
+def write_setups(game, text=COMPARE_SETUPS):
+    """Write CARSETUP.DAT under game and return setups.json bare, as scripts/build_research.py writes it."""
+    write_database(game, "setups", text)
+    return json.loads(json.dumps(read_database(game, DATABASES["setups"], KNOWN_TAGS)))
+
+
 def with_tyre_fields(database):
     """tyres.json with the resolved tables, provenance and effective scalars text_database.py adds."""
     records = database["records"]
@@ -347,13 +392,18 @@ class CompareTestCase(unittest.TestCase):
         """Write BODYDATA.DAT under the game directory and return bodies.json as text_database.py writes it."""
         return write_bodies(self.game, text)
 
+    def setups(self, text=COMPARE_SETUPS):
+        """Write CARSETUP.DAT under the game directory and return setups.json bare."""
+        return write_setups(self.game, text)
+
     def build(self, database=None, engines=None, engine_counts=None, tyres=None, tyre_counts=None, brakes=None,
-              bodies=None, body_counts=None, manifest=None):
+              bodies=None, body_counts=None, manifest=None, setups=None):
         database = self.database() if database is None else database
         engines = self.engines() if engines is None else engines
         tyres = self.tyres() if tyres is None else tyres
         brakes = self.brakes() if brakes is None else brakes
         bodies = self.bodies() if bodies is None else bodies
+        setups = self.setups() if setups is None else setups
         path, engines_path = self.root / "gearboxes.json", self.root / "engines.json"
         tyres_path, status = self.root / "tyres.json", self.root / "status.json"
         brakes_path, bodies_path = self.root / "brakes.json", self.root / "bodies.json"
@@ -362,24 +412,29 @@ class CompareTestCase(unittest.TestCase):
         tyres_path.write_text(json.dumps(tyres), encoding="utf-8")
         brakes_path.write_text(json.dumps(brakes), encoding="utf-8")
         bodies_path.write_text(json.dumps(bodies), encoding="utf-8")
+        setups_path = self.root / "setups.json"
+        setups_path.write_text(json.dumps(setups), encoding="utf-8")
         status.write_text(json.dumps(STATUS), encoding="utf-8")
         extra = {} if manifest is None else {"manifest_path": manifest}
-        counts = record_compare.build(path, engines_path, tyres_path, brakes_path, bodies_path, self.game, self.pe,
+        counts = record_compare.build(path, engines_path, tyres_path, brakes_path, bodies_path, setups_path, self.game,
+                                      self.pe,
                                       self.output, revision="0123abcd", engine_counts=engine_counts,
                                       tyre_counts=tyre_counts, status_path=status, body_counts=body_counts, **extra)
         self.assertEqual(counts, {"compared_gearboxes": len(database["records"]),
                                   "compared_engines": len(engines["records"]),
                                   "compared_tyres": len(tyres["records"]),
                                   "compared_brakes": len(brakes["records"]),
-                                  "compared_bodies": len(bodies["records"])})
+                                  "compared_bodies": len(bodies["records"]),
+                                  "compared_setups": len(setups["records"])})
         return self.output.read_text(encoding="utf-8")
 
     def reject(self, fragment, text=None, database=None, engines=None, engine_counts=None, tyres=None,
-               tyre_counts=None, brakes=None, bodies=None, body_counts=None, manifest=None):
+               tyre_counts=None, brakes=None, bodies=None, body_counts=None, manifest=None, setups=None):
         if database is None:
             database = self.database(text)
         with self.assertRaises(ValueError) as caught:
-            self.build(database, engines, engine_counts, tyres, tyre_counts, brakes, bodies, body_counts, manifest)
+            self.build(database, engines, engine_counts, tyres, tyre_counts, brakes, bodies, body_counts, manifest,
+                       setups)
         self.assertIn(fragment, str(caught.exception))
         self.assertFalse(self.output.exists())
 
@@ -499,7 +554,8 @@ class PageTests(CompareTestCase):
         for text in (f'SHA-256 <code>{PE["sha256"]}</code>', f'SHA-256 <code>{database["sha256"]}</code>',
                      "<dt>Producer revision</dt><dd><code>0123abcd</code> (<code>scripts/record_compare.py</code>)",
                      "<dt>Compared</dt><dd>3 gearboxes, 9 fields each; 6 engines, 20 fields each; 3 tyres, 9 scalar "
-                     "fields and 5 tables each; 3 brakes, 6 stored values each; 4 bodies, 10 stored values each</dd>",
+                     "fields and 5 tables each; 3 brakes, 6 stored values each; 4 bodies, 10 stored values each; 4 setups, 30 "
+                     "stored values each</dd>",
                      "claims no units",
                      "<dt>Body database</dt><dd><code>DATA/ASCII/CARS/BODYDATA.DAT</code> SHA-256 <code>"
                      f'{self.bodies()["sha256"]}</code></dd>',
@@ -507,9 +563,12 @@ class PageTests(CompareTestCase):
                      f'{self.brakes()["sha256"]}</code></dd>',
                      "<dt>Tyre database</dt><dd><code>DATA/ASCII/CARS/TYREDATA.DAT</code> SHA-256 <code>"
                      f'{self.tyres()["sha256"]}</code></dd>',
-                     "Gearboxes, engines, tyres, brakes and bodies are compared.</p>",
+                     "Gearboxes, engines, tyres, brakes, bodies and setups are compared.</p>",
                      '<p>Jump to: <a href="#gearboxes">Gearboxes</a> | <a href="#engines">Engines</a> | '
-                     '<a href="#tyres">Tyres</a> | <a href="#brakes">Brakes</a> | <a href="#bodies">Bodies</a></p>',
+                     '<a href="#tyres">Tyres</a> | <a href="#brakes">Brakes</a> | <a href="#bodies">Bodies</a> | '
+                     '<a href="#setups">Setups</a></p>',
+                     "<dt>Setup database</dt><dd><code>DATA/ASCII/CARS/CARSETUP.DAT</code> SHA-256 <code>"
+                     f'{self.setups()["sha256"]}</code></dd>',
                      "stores that integer's low byte; this page does not compute it",
                      "No demo gearbox declares <code>:INHERIT_TYPE</code>", "nothing is inherited"):
             self.assertIn(text, page)
@@ -524,9 +583,9 @@ class PageTests(CompareTestCase):
         self.assertNotRegex(page.replace(rights_notice(), ""), r"https?://")
         self.assertEqual({href for href in Links(page).hrefs
                           if not href.startswith(("#", "gearboxes.html#", "engines.html#", "tyres.html#",
-                                                  "brakes.html#", "bodies.html#"))},
+                                                  "brakes.html#", "bodies.html#", "setups.html#"))},
                          {"cars.html", "engines.html", "gearboxes.html", "tyres.html", "brakes.html", "bodies.html", "setups.html", "pcg.html", "routines.html", "questions.html",
-                          "questions.html#indigo", *NOTICE_LINKS,
+                          "questions.html#indigo", "routines.html#asm-copy_setup_record", *NOTICE_LINKS,
                           *(f"routines.html#{label}" for label in TYRE_ACCESSOR_LABELS.values())})
 
 
@@ -1058,7 +1117,9 @@ class TyreMatrixTests(CompareTestCase):
             for table in RESOLVED_TYRE_TABLES:
                 self.assertIn(f"tyre-{name}-{table}", fragments)
         labels = {item["label"] for item in STATUS}
-        routines = [href.removeprefix("routines.html#") for href in links.hrefs if href.startswith("routines.html#")]
+        # The setup section's scope links the setup record copy's file section, not a labelled routine.
+        routines = [href.removeprefix("routines.html#") for href in links.hrefs if href.startswith("routines.html#")
+                    and href != "routines.html#asm-copy_setup_record"]
         self.assertEqual(sorted(set(routines)), sorted(TYRE_ACCESSOR_LABELS.values()))
         self.assertTrue(set(routines) <= labels)
         self.assertEqual([href for href in links.hrefs if href.startswith("#") and href[1:] not in links.ids], [])
@@ -1750,6 +1811,277 @@ class BodyRefusalTests(CompareTestCase):
                            "value", self.tampered("OTHER", line))
 
 
+def setup_matrix_of(page):
+    start = page.index('<table class="matrix setups">')
+    return page[start:page.index("</table>", start)]
+
+
+def setup_cells(page, name):
+    """Setup `name`'s matrix cells after its name, as their contents."""
+    row = setup_matrix_of(page)
+    row = row[row.index(f'<tr id="compare-setup-{name}">'):]
+    return re.findall(r"<td(?: class=\"num\")?>(.*?)</td>", row[:row.index("</tr>")])[1:]
+
+
+def setup_differences_of(page):
+    start = page.index('<h3 id="setup-differences">')
+    return page[start:page.index("</table>", start)]
+
+
+def setup_value(name, line, text, note):
+    return (f'<span class="num"><a href="setups.html#setup-{name}-line-{line}" title="{name} line {line}">{text}</a>'
+            f"</span><br><small>{note}</small>")
+
+
+SETUP_ZERO = f'<span class="label">{ZERO_FILLED}</span><br><small>not declared, no value'
+# The 30 stored offsets, in order, with the tag and the value's position each holds.
+SETUP_COLUMNS = [
+    ("RELAXATION_LENGTH", "0x18", "one value"), ("BRAKE_PAD_FRICTION", "0x48", "1st of 2"),
+    ("BRAKE_PAD_FRICTION", "0x4c", "2nd of 2"), ("BRAKE_DISTRIBUTION", "0x50", "one value"),
+    *((tag, offset, position) for tag, pair in (
+        ("CAR_GROUND_CLEARANCE", ("0x64", "0x68")), ("ANTI_ROLLBAR_STIFFNESS", ("0x70", "0x74")),
+        ("ANTI_DIVE_STIFFNESS", ("0x7c", "0x80")), ("SUSPENSION_MOE", ("0x88", "0x8c")),
+        ("SUSPENSION_DAMPING", ("0x94", "0x98")), ("SUSPENSION_MIN_EXTENSION", ("0xb8", "0xbc")),
+        ("SUSPENSION_MAX_EXTENSION", ("0xc4", "0xc8")), ("SUSPENSION_UPPER_TIE_LENGTH", ("0xd0", "0xd4")),
+        ("SUSPENSION_LOWER_TIE_LENGTH", ("0xdc", "0xe0")), ("SUSPENSION_INNER_TIE_SPACING", ("0xe8", "0xec")),
+        ("SUSPENSION_OUTER_TIE_SPACING", ("0xf4", "0xf8")), ("WHEEL_SPACING", ("0x100", "0x104")),
+        ("WHEEL_TOE_IN", ("0x10c", "0x110")))
+      for offset, position in zip(pair, ("1st of 2", "2nd of 2"), strict=True))]
+# The mapped-handler tags, in the order of the lowest record offset each writes, as the setup page lists them.
+HANDLER_TAGS = ["GEARING_ARRAY", "AEROFOIL_ANGLES", "SUSPENSION_NATURAL_LENGTH", "MASS"]
+
+
+class SetupMatrixTests(CompareTestCase):
+    def test_one_row_per_setup_and_one_column_per_stored_offset(self):
+        page = self.build()
+        matrix = setup_matrix_of(page)
+        rows = re.findall(r'<tr id="compare-setup-(\w+)"><td><a href="setups\.html#setup-(\w+)">(\w+)</a>', matrix)
+        self.assertEqual(rows, [(name, name, name) for name in SETUP_NAMES])
+        header = matrix.split("</tr>")[0]
+        columns = re.findall(r'<th><a href="setups\.html#setup-store-(\w+)"><code>(\w+)</code></a><br><small>([^<]+)'
+                             r"<br><code>\+ (0x[0-9a-f]+)</code>, dword<br>float</small></th>", header)
+        self.assertEqual([(tag, offset, position) for tag, _, position, offset in columns], SETUP_COLUMNS)
+        self.assertTrue(all(link == tag for link, tag, _, _ in columns))
+        self.assertEqual(len(columns), len(record_compare.setup_columns()))
+        self.assertEqual([tag for tag, _, _ in SETUP_COLUMNS], [tag for tag, _, _, _ in record_compare.setup_columns()])
+        for tag in HANDLER_TAGS:
+            with self.subTest(tag=tag):
+                self.assertNotIn(f"<code>{tag}</code></a><br><small>", header)
+        self.assertIn('<a href="setups.html#setup-store-RELAXATION_LENGTH"><code>RELAXATION_LENGTH</code></a><br>'
+                      "<small>one value<br><code>+ 0x18</code>, dword<br>float</small>", header)
+        self.assertIn("<small>root</small>", matrix)
+        self.assertIn('<tr id="compare-setup-CHILD"><td><a href="setups.html#setup-CHILD">CHILD</a><br><small>inherits '
+                      '<a href="#compare-setup-ROAD">ROAD</a></small></td>', matrix)
+
+    def test_cells_show_the_effective_value_as_written_with_its_source(self):
+        page = self.build()
+        road = setup_cells(page, "ROAD")
+        self.assertEqual(len(road), 30)
+        self.assertEqual(road[0], setup_value("ROAD", 3, "0.75", "declared"))
+        # The comma between BRAKE_PAD_FRICTION's two values is dropped, and 0.5 and 0.50 stay as written.
+        self.assertEqual(road[1:4], [setup_value("ROAD", 8, "0.5", "declared"),
+                                     setup_value("ROAD", 8, "0.50", "declared"),
+                                     setup_value("ROAD", 9, "0.80", "declared")])
+        self.assertEqual(road[4], SETUP_ZERO + "</small>")
+        self.assertEqual(road[10:12], [setup_value("ROAD", 4, "30000.00", "declared"),
+                                       setup_value("ROAD", 4, "31000.00", "declared")])
+        track = setup_cells(page, "TRACK")
+        self.assertEqual(track[0], setup_value("TRACK", 17, "1", "declared"))
+        self.assertEqual(track[3], setup_value("TRACK", 16, "0.8", "declared"))
+        self.assertEqual(track[14:16], [setup_value("TRACK", 15, "-0.675", "declared"),
+                                        setup_value("TRACK", 15, "-0.68", "declared")])
+        inherited_road = 'inherited from <a href="#compare-setup-ROAD">ROAD</a>'
+        child = setup_cells(page, "CHILD")
+        self.assertEqual(child[0], setup_value("CHILD", 22, "1.0", "declared"))
+        # CHILD's own BRAKE_DISTRIBUTION 0.9 comes before its INHERIT_TYPE, so the copy overwrites it.
+        self.assertEqual(child[3], setup_value("ROAD", 9, "0.80", inherited_road))
+        self.assertEqual(child[4], SETUP_ZERO + ", path CHILD &rarr; ROAD</small>")
+        grandchild = setup_cells(page, "GRANDCHILD")
+        self.assertEqual(grandchild[0], setup_value("CHILD", 22, "1.0",
+                                                    'inherited from <a href="#compare-setup-CHILD">CHILD</a>'))
+        self.assertEqual(grandchild[3], setup_value("ROAD", 9, "0.80",
+                                                    inherited_road + ", path GRANDCHILD &rarr; CHILD &rarr; ROAD"))
+        self.assertEqual(grandchild[28:30], [setup_value("GRANDCHILD", 26, "0.1", "declared"),
+                                             setup_value("GRANDCHILD", 26, "0.0", "declared")])
+        self.assertIn('<p id="setup-overwritten">Declared before <code>INHERIT_TYPE</code> and overwritten by the copy, '
+                      'so shown in no cell: <a href="setups.html#setup-CHILD-line-20" title="CHILD line 20">CHILD line '
+                      "20</a> (<code>:BRAKE_DISTRIBUTION</code>).</p>", page)
+
+    def test_mapped_handler_tags_are_named_and_linked_but_get_no_column(self):
+        page = self.build()
+        start = page.index('<p id="setup-handlers">')
+        sentence = page[start:page.index("</p>", start)]
+        self.assertEqual(re.findall(r'<a href="setups\.html#setup-store-(\w+)">', sentence), HANDLER_TAGS)
+        self.assertIn("not shown on this page yet", sentence)
+
+    def test_scope_claims_no_meaning_and_links_the_byte_checked_copy(self):
+        page = self.build()
+        start = page.index('<h2 id="setups">')
+        section = page[start:page.index('<h3 id="setup-matrix">', start)]
+        self.assertIn('<a href="routines.html#asm-copy_setup_record"><code>copy_setup_record</code></a> '
+                      "(<code>0x00524700</code>)", section)
+        self.assertIn("are byte-checked", section)
+        self.assertIn("This page claims no units and no physics, gear, angle or front/rear meaning", section)
+        self.assertNotRegex(page[start:], r"\b(?:metres|meters|kg|newtons?|degrees|radians|seconds)\b")
+
+    def test_every_setup_page_link_names_an_id_on_the_setup_page(self):
+        usage = {"engines": {}, "gearboxes": {}, "tyres": {}, "brakes": {}, "bodies": {},
+                 "setups": {"CHILD": [("A", "CAR_SETUP_TYPE", "byte-checked")]}}
+        setups = self.setups()
+        setups_path = self.root / "setups-page.json"
+        setups_path.write_text(json.dumps(setups), encoding="utf-8")
+        setup_page = self.output.parent / setup_dossier.PAGE
+        setup_dossier.build(setups_path, self.pe, setup_page, revision="0123abcd", car_usage=usage, game_dir=self.game)
+        ids = set(Links(setup_page.read_text(encoding="utf-8")).ids)
+        page = self.build(setups=setups)
+        hrefs = [href.split("#", 1)[1] for href in Links(page).hrefs if href.startswith("setups.html#")]
+        self.assertGreater(len(hrefs), 60)
+        self.assertEqual(sorted(set(hrefs) - ids), [])
+        self.assertIn("setup-ROAD", hrefs)
+        self.assertIn("setup-store-WHEEL_TOE_IN", hrefs)
+        self.assertIn("setup-store-GEARING_ARRAY", hrefs)
+        self.assertIn("setup-GRANDCHILD-line-26", hrefs)
+        page_ids = Links(page).ids
+        self.assertEqual(len(page_ids), len(set(page_ids)))
+        self.assertEqual({href[1:] for href in Links(page).hrefs if href.startswith("#")} - set(page_ids), set())
+
+
+class SetupDifferencesTests(CompareTestCase):
+    def test_values_group_by_number_with_zero_filled_cells_apart(self):
+        found = record_compare.setup_differences(record_compare.check_setups(
+            self.setups(), (self.game / DATABASES["setups"]).read_bytes(), KNOWN_TAGS)["setups"])
+        self.assertEqual(list(found), [offset for _, offset, _ in SETUP_COLUMNS])
+        self.assertEqual(found["0x18"], {"groups": [{"forms": ["0.75"], "setups": ["ROAD"]},
+                                                    {"forms": ["1", "1.0"], "setups": ["TRACK", "CHILD", "GRANDCHILD"]}],
+                                         "zero_filled": []})
+        self.assertEqual(found["0x50"], {"groups": [{"forms": ["0.80", "0.8"], "setups": SETUP_NAMES}],
+                                         "zero_filled": []})
+        self.assertEqual(found["0x48"], {"groups": [{"forms": ["0.5"], "setups": ["ROAD", "CHILD", "GRANDCHILD"]}],
+                                         "zero_filled": ["TRACK"]})
+        self.assertEqual(found["0x64"], {"groups": [], "zero_filled": SETUP_NAMES})
+        self.assertEqual(found["0x10c"], {"groups": [{"forms": ["0.00"], "setups": ["ROAD", "CHILD"]},
+                                                     {"forms": ["0.1"], "setups": ["GRANDCHILD"]}],
+                                          "zero_filled": ["TRACK"]})
+
+    def test_table_labels_single_values_and_counts_how_setups_get_each(self):
+        table = setup_differences_of(self.build())
+        rows = re.findall(r'<tr id="differs-setup-(\w+)-(0x[0-9a-f]+)">(.*?)</tr>', table)
+        self.assertEqual([(tag, offset) for tag, offset, _ in rows], [(tag, offset) for tag, offset, _ in SETUP_COLUMNS])
+        by_offset = {offset: row for _, offset, row in rows}
+        self.assertIn('<td>1, by number</td><td><span class="label">same in all 4</span>: <code>0.80</code>, '
+                      "<code>0.8</code></td><td>all 4: 2 declared, 2 inherited, 0 zero-filled (not declared)</td>",
+                      by_offset["0x50"])
+        self.assertIn("<td>2, by number</td><td><ul><li><code>0.75</code> (1): "
+                      '<a href="#compare-setup-ROAD">ROAD</a></li><li><code>1</code>, <code>1.0</code> (3): '
+                      '<a href="#compare-setup-TRACK">TRACK</a>, <a href="#compare-setup-CHILD">CHILD</a>, '
+                      '<a href="#compare-setup-GRANDCHILD">GRANDCHILD</a></li></ul></td>'
+                      "<td>all 4: 3 declared, 1 inherited, 0 zero-filled (not declared)</td>", by_offset["0x18"])
+        self.assertIn(f'<li><span class="label">{ZERO_FILLED}</span>, not declared, no value (1): '
+                      '<a href="#compare-setup-TRACK">TRACK</a></li>', by_offset["0x48"])
+        self.assertIn("<td>0, by number</td>", by_offset["0x64"])
+        self.assertIn("all 4: 0 declared, 0 inherited, 4 zero-filled (not declared)", by_offset["0x64"])
+        self.assertIn("<code>BRAKE_<wbr>PAD_<wbr>FRICTION</code><br><small>1st of 2, <code>+ 0x48</code></small>",
+                      by_offset["0x48"])
+        # RELAXATION_LENGTH and WHEEL_TOE_IN's first value hold two values; BRAKE_PAD_FRICTION's, SUSPENSION_MOE's,
+        # SUSPENSION_MIN_EXTENSION's and WHEEL_TOE_IN's two values are missing from some setups; no setup declares or
+        # inherits the 20 values of the other ten two-value tags.
+        self.assertIn("Of the 30 stored values, 2 hold more than one distinct value across the setups that have one, 8 "
+                      "are zero-filled in some setups but not all, and 20 are zero-filled in every setup.", self.build())
+
+    def test_long_lists_are_collapsed(self):
+        text = COMPARE_SETUPS.replace(":END\n", "".join(f":CAR_TYPE MORE{i}\n:INHERIT_TYPE ROAD\n" for i in range(9))
+                                      + ":END\n")
+        table = setup_differences_of(self.build(setups=self.setups(text)))
+        self.assertIn("<details><summary>11 setups</summary>", table)
+
+
+class SetupDerivationTests(CompareTestCase):
+    def test_stored_fields_are_effective_setup_fields_without_the_handler_replay(self):
+        records = self.setups()["records"]
+        expected = effective_setup_fields(records)
+        found = record_compare.effective_setup_stores(records)
+        self.assertEqual(set(found), {"CHILD", "GRANDCHILD"})
+        for name, entry in found.items():
+            self.assertEqual(entry["fields"], expected[name]["fields"])
+            self.assertEqual(entry["unresolved"], expected[name]["unresolved"])
+            self.assertEqual([item for item in expected[name]["overwritten"] if item["tag"] in SETUP_FIELD_STORES],
+                             entry["overwritten"])
+
+    def test_a_handler_value_the_replay_cannot_run_does_not_stop_the_page(self):
+        text = COMPARE_SETUPS.replace("\t0, 2.70\n", "\t0, +0.90\n")
+        page = self.build(setups=self.setups(text))
+        self.assertEqual(setup_cells(page, "CHILD")[0], setup_value("CHILD", 22, "1.0", "declared"))
+
+    def test_integers_are_grouped_without_rounding(self):
+        text = (COMPARE_SETUPS.replace(":RELAXATION_LENGTH 0.75\n", ":RELAXATION_LENGTH 9007199254740992\n")
+                .replace(":RELAXATION_LENGTH 1\n", ":RELAXATION_LENGTH 9007199254740993\n"))
+        found = record_compare.setup_differences(record_compare.check_setups(
+            self.setups(text), (self.game / DATABASES["setups"]).read_bytes(), KNOWN_TAGS)["setups"])
+        self.assertEqual([group["forms"] for group in found["0x18"]["groups"]],
+                         [["1.0"], ["9007199254740992"], ["9007199254740993"]])
+
+
+class SetupRefusalTests(CompareTestCase):
+    def reject_setups(self, fragment, setups):
+        self.reject(fragment, database=self.database(), setups=setups)
+
+    def test_carsetup_that_does_not_match_setups_json(self):
+        setups = self.setups()
+        write_setups(self.game, COMPARE_SETUPS.replace("0.75", "0.76"))
+        self.reject_setups("DATA/ASCII/CARS/CARSETUP.DAT does not match setups.json's SHA-256", setups)
+
+    def test_setups_json_line_that_is_not_the_files(self):
+        setups = self.setups()
+        setups["records"][0]["fields"]["RELAXATION_LENGTH"]["written"] = ["0.750"]
+        setups["records"][0]["fields"]["RELAXATION_LENGTH"]["values"] = [0.75]
+        self.reject_setups("setup 'ROAD': line 3 of DATA/ASCII/CARS/CARSETUP.DAT is not ':RELAXATION_LENGTH 0.750'",
+                           setups)
+
+    def test_missing_carsetup(self):
+        setups = self.setups()
+        (self.game / DATABASES["setups"]).unlink()
+        with self.assertRaisesRegex(ValueError, "CARSETUP.DAT not found under"):
+            self.build(setups=setups)
+        self.assertFalse(self.output.exists())
+
+    def test_written_token_that_does_not_parse_to_its_value(self):
+        setups = self.setups()
+        setups["records"][1]["fields"]["BRAKE_DISTRIBUTION"]["values"] = [0.9]
+        self.reject_setups("written '0.8' does not parse to the values setups.json holds [0.9]", setups)
+
+    def test_inherit_type_that_names_no_earlier_setup(self):
+        setups = self.setups()
+        setups["records"][2]["fields"]["INHERIT_TYPE"]["values"] = ["GRANDCHILD"]
+        self.reject_setups("'CHILD' inherits 'GRANDCHILD', which is not an earlier record", setups)
+
+    def test_setups_json_missing_a_declaration_the_file_holds(self):
+        # Without CHILD's :INHERIT_TYPE every remaining line still matches the file, but its records do not.
+        setups = self.setups()
+        del setups["records"][2]["fields"]["INHERIT_TYPE"]
+        self.reject_setups("setups.json's records are not what scripts/text_database.py parses from "
+                           "DATA/ASCII/CARS/CARSETUP.DAT", setups)
+        setups = self.setups()
+        del setups["records"][3]
+        self.reject_setups("setups.json's records are not what scripts/text_database.py parses from", setups)
+
+    def test_unresolved_declaration(self):
+        # No tag is dispatch-only now, so an unresolved declaration is simulated in the derivation.
+        real = record_compare.effective_scalars
+
+        def with_dispatch_only(records, stores=None):
+            entries = real(records, stores)
+            if stores is SETUP_FIELD_STORES:
+                entries["CHILD"]["unmapped"].append({"tag": "SOMETHING", "line": 22, "status": "unmapped"})
+            return entries
+        with mock.patch.object(record_compare, "effective_scalars", with_dispatch_only):
+            self.reject_setups("setup 'CHILD' (line 19) has unresolved declarations, as effective_setup_fields() lists "
+                               "them: :SOMETHING (line 22)", self.setups())
+
+    def test_ids_that_coincide(self):
+        with mock.patch.object(record_compare, "setup_row_anchor", lambda name: "compare-setup"):
+            self.reject_setups("These page anchors are not unique: compare-setup", self.setups())
+
+
 class DemoManifestTests(unittest.TestCase):
     """analysis/demo-file-manifest.json is the 2004 demo's, restored byte for byte; Shuffle's lives beside it."""
 
@@ -1804,9 +2136,11 @@ class ScriptTests(unittest.TestCase):
             brakes.write_text(json.dumps(write_brakes(game)), encoding="utf-8")
             bodies = root / "bodies.json"
             bodies.write_text(json.dumps(write_bodies(game)), encoding="utf-8")
+            setups = root / "setups.json"
+            setups.write_text(json.dumps(write_setups(game)), encoding="utf-8")
             output = root / "compare.html"
             inputs = ("--gearboxes", str(gearboxes), "--engines", str(engines), "--tyres", str(tyres), "--brakes",
-                      str(brakes), "--bodies", str(bodies), "--game", str(game))
+                      str(brakes), "--bodies", str(bodies), "--setups", str(setups), "--game", str(game))
             result = self.run_script(*inputs, "--output", str(output))
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("record_compare.py: gearbox 'TRACK' (line 13) does not declare DIFF_TYPE", result.stderr)
@@ -1816,7 +2150,8 @@ class ScriptTests(unittest.TestCase):
             gearboxes.write_text(json.dumps(read_database(game, DATABASES["gearboxes"], KNOWN_TAGS)), encoding="utf-8")
             result = self.run_script(*inputs, "--output", str(output))
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("Compared 3 gearboxes, 6 engines, 3 tyres, 3 brakes and 4 bodies field by field", result.stdout)
+            self.assertIn("Compared 3 gearboxes, 6 engines, 3 tyres, 3 brakes, 4 bodies and 4 setups field by field",
+                          result.stdout)
             self.assertTrue(output.is_file())
             output.unlink()
             # An engine refusal exits the same way.
@@ -1855,6 +2190,15 @@ class ScriptTests(unittest.TestCase):
                           result.stderr)
             self.assertNotIn("Traceback", result.stderr)
             self.assertFalse(output.exists())
+            # And a setup refusal.
+            write_bodies(game)
+            write_setups(game, COMPARE_SETUPS.replace(":RELAXATION_LENGTH 0.75\n", ":RELAXATION_LENGTH 0.76\n"))
+            result = self.run_script(*inputs, "--output", str(output))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("record_compare.py: DATA/ASCII/CARS/CARSETUP.DAT does not match setups.json's SHA-256",
+                          result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertFalse(output.exists())
 
     def test_help_documents_flags_and_defaults(self):
         result = self.run_script("--help")
@@ -1865,6 +2209,9 @@ class ScriptTests(unittest.TestCase):
         self.assertRegex(text, r"--tyres .*default: [^)]*tyres\.json\)")
         self.assertRegex(text, r"--brakes .*default: [^)]*brakes\.json\)")
         self.assertRegex(text, r"--bodies .*default: [^)]*bodies\.json\)")
+        self.assertRegex(text, r"--setups .*default: [^)]*setups\.json\)")
+        self.assertRegex(text, r"--selected .*default: [^)]*analysis/selected\)")
+        self.assertRegex(text, r"--tags .*default: [^)]*analysis/tags\.json\)")
         self.assertRegex(text, r"--status .*default: [^)]*analysis/annotated/status\.json\)")
         self.assertRegex(text, r"--output .*default: [^)]*artifacts/dossier/compare\.html\)")
 

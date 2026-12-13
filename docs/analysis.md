@@ -2694,7 +2694,8 @@ builds it with the other research pages.
 `artifacts/dossier/compare.html` beside the engine and gearbox pages, the
 "Compare records" research page. Its first section compares the 14 demo
 gearboxes, its second the 56 demo engines, its third the 109 demo tyres, its
-fourth the 12 demo brakes and its fifth the 72 demo bodies. A
+fourth the 12 demo brakes, its fifth the 72 demo bodies and its sixth the 55
+demo setups. A
 jump link at the top leads to each section. The gearbox matrix has one row per
 gearbox, in `GEARDATA.DAT` order, and one column per tag in
 `GEARBOX_FIELD_STORES`, in payload offset order (`+0x14` to `+0x31`), so any
@@ -2891,6 +2892,40 @@ or with a value count other than the number of values `BODY_FIELD_STORES` reads
 for it, or a number tag with a value that is not a number, or a written token
 does not parse to the value `bodies.json` holds; and when the demo counts
 differ.
+
+The setup section is built like the body section, because three of the 55 demo
+setups (`MACH1_SIXTY`, `MUSTANG_68B` and `THUNDERBIRD_MOVIE`) declare
+`:INHERIT_TYPE`, and the copy it calls at `0x00524700` is byte-checked
+(`SETUP_COPY`, `setup_copy_problems()`). It reads only `setups.json`'s records,
+so it accepts the bare `setups.json` that `build_research.py` writes, and
+resolves each setup's effective values for the 16 tags the loader stores
+directly (`SETUP_FIELD_STORES`) as `text_database.effective_setup_fields()`
+does, checked against the parent-first derivation (a root's are its own
+declarations); it calls `effective_scalars()`, where that starts, without
+replaying the mapped handlers' writes, which the page does not show. The
+records must be what `parse_setups()` makes of `CARSETUP.DAT`, so none can be
+missing from `setups.json`. The matrix has one row per setup in `CARSETUP.DAT` order
+(`compare-setup-<name>`, linked to `setups.html#setup-<name>`) and one column per
+payload offset in `SETUP_FIELD_STORES` (`+0x18` to `+0x110`, 30 in all: a tag
+that reads two values gets a column for each), each header linked to
+`setups.html#setup-store-<TAG>`. Each cell shows the effective value as written
+on its source line, the comma between a tag's values dropped, linked to that
+line's row (`setup-<source>-line-<n>`) and marked declared or inherited from its
+source, with the `INHERIT_TYPE` path when it is longer than one step; a value no
+declaration reaches is zero-filled and has no value. The four mapped-handler tags
+(`GEARING_ARRAY`, `AEROFOIL_ANGLES`, `SUSPENSION_NATURAL_LENGTH` and `MASS`) get
+no column; one sentence links their rows on `setups.html`. "What differs" groups
+each stored value's effective values by the parsed number, each written form
+shown, and counts how the setups get it (declared, inherited or zero-filled). In
+the demo every setup declares or inherits every stored value, 26 of the 30 hold
+more than one value, and both `CAR_GROUND_CLEARANCE` and both `WHEEL_TOE_IN`
+values are the same in all 55 (written `0.0` and `0.00`). No units, physics,
+gear, angle or front/rear meaning is claimed. The script exits non-zero without
+writing the page when `CARSETUP.DAT` does not match `setups.json` (its SHA-256,
+a declared line's tokens or the records it parses to), when a written token does not parse to its value,
+when an `:INHERIT_TYPE` names a setup that is not earlier, when a declaration
+is `unresolved` as `effective_setup_fields()` lists it, and when two ids
+on the page coincide.
 
 The page is not committed because it holds game data;
 [`build_research.py`](#research-directory) builds it with the other research
