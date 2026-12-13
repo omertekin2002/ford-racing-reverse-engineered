@@ -7,7 +7,7 @@ import {test} from "node:test";
 import {
   DEFAULT_LAPS, DEFAULT_MANIFEST, DEFAULT_SAMPLE_FRAMES, DEFAULT_TRACKS, DEFAULT_WARMUP_SECONDS, NOT_IN_BUNDLE,
   SAMPLE_FRAMES, TIMED_SAMPLE_FRAMES, TIMED_WARMUP_SECONDS, WARM_UP, classifyEvent, exitCode, gameFrames, packTracks,
-  parseOptions, percentile, raceUrl,
+  parseOptions, percentile, raceUrl, raceWindow,
   resolveTracks, settleWithin, siteBase, startupFailed, summarize, totals, trackFailed,
 } from "../../rust/crates/fr3-play/web/bench.mjs";
 import {DEFAULT_TRACKS as TS_DEFAULT_TRACKS, installedTracks} from "../../engine/scripts/bench.mjs";
@@ -16,8 +16,10 @@ test("the Rust bench defaults to the TypeScript bench's tracks and warm-up, and 
   const options = parseOptions([], "/work");
   assert.deepEqual(options.tracks, DEFAULT_TRACKS);
   assert.deepEqual(DEFAULT_TRACKS, TS_DEFAULT_TRACKS);
-  assert.equal(options.warmupSeconds, DEFAULT_WARMUP_SECONDS);
-  assert.equal(options.sampleFrames, DEFAULT_SAMPLE_FRAMES);
+  assert.equal(options.warmupSeconds, null);
+  assert.equal(options.sampleFrames, null);
+  assert.deepEqual(raceWindow(options, "RACING"),
+    { warmupSeconds: DEFAULT_WARMUP_SECONDS, sampleFrames: DEFAULT_SAMPLE_FRAMES });
   assert.equal(options.laps, DEFAULT_LAPS);
   assert.equal(options.car, null);
   assert.equal(options.field, null);
@@ -71,10 +73,14 @@ test("the Rust bench parses its options and rejects bad values", () => {
   // Fixed-grid modes report the field and laps they race, and refuse others.
   const drafting = parseOptions(["--mode", "DRAFTING"]);
   assert.deepEqual([drafting.opponents, drafting.laps], [5, 1]);
-  // Timed modes end on their clock: a short warm-up and sample by default, an explicit one kept.
-  assert.deepEqual([drafting.warmupSeconds, drafting.sampleFrames], [TIMED_WARMUP_SECONDS, TIMED_SAMPLE_FRAMES]);
+  // Timed modes end on their clock: a short warm-up and sample by default, an explicit one kept. The mode is the one
+  // the race reports, so a cup's DRAFTING round gets them too.
+  const timed = { warmupSeconds: TIMED_WARMUP_SECONDS, sampleFrames: TIMED_SAMPLE_FRAMES };
+  assert.deepEqual(raceWindow(drafting, "DRAFTING"), timed);
+  assert.deepEqual(raceWindow(parseOptions(["--cup", "COMPETITION10", "--round", "2", "--tracks", "ENGBF"]), "DRAFTING"),
+    timed);
   const overtake = parseOptions(["--mode", "OVERTAKE", "--warmup-seconds", "8", "--sample-frames", "200"]);
-  assert.deepEqual([overtake.warmupSeconds, overtake.sampleFrames], [8, 200]);
+  assert.deepEqual(raceWindow(overtake, "OVERTAKE"), { warmupSeconds: 8, sampleFrames: 200 });
   assert.throws(() => parseOptions(["--mode", "DRAFTING", "--opponents", "0"]), /fixes --opponents at 5: drop --opponents/);
   assert.throws(() => parseOptions(["--mode", "DRAFTING", "--laps", "9"]), /fixes --laps at 1: drop --laps/);
   assert.deepEqual(pickFixed(parseOptions(["--mode", "ELIMINATION"])), [5, 3]);

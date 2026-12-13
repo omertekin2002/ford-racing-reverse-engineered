@@ -118,7 +118,8 @@ mod report {
                 ",\"steps\":{},\"mode\":\"{}\",\"laps\":{},\"difficulty\":{},\"track\":\"{}\",\"car\":\"{}\",\"phase\":\"{:?}\",\"raceSeconds\":{:.3},\"mph\":{:.2},\"gear\":{},\"place\":{},\"lap\":{},\"progress\":{:.4},\"stillRacing\":{}",
                 game.session.steps,
                 game.session.setup.mode.name(),
-                game.session.setup.laps,
+                // The laps raced: OVERTAKE and DRAFTING fix theirs whatever ?laps= asked.
+                race.laps(),
                 game.session.setup.difficulty,
                 game.session.track.id,
                 game.session.player().car_id,

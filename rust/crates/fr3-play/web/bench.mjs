@@ -137,9 +137,9 @@ export function parseOptions(argv, cwd = process.cwd()) {
       throw new Error(`--mode ${mode} fixes --${name} at ${fixed[name]}: drop --${name}`);
     }
   }
-  const timed = TIMED_MODES.includes(mode);
-  const sampleFrames = positiveInt(values["sample-frames"] ?? (timed ? TIMED_SAMPLE_FRAMES : DEFAULT_SAMPLE_FRAMES),
-    "--sample-frames");
+  // Explicit, or null: `raceWindow` picks the default for the mode raced (a cup round's mode shows only in the race).
+  const sampleFrames = values["sample-frames"] === undefined ? null
+    : positiveInt(values["sample-frames"], "--sample-frames");
   if (sampleFrames > MAX_SAMPLE_FRAMES) throw new Error(`--sample-frames must be at most ${MAX_SAMPLE_FRAMES}`);
   const laps = fixed.laps ?? positiveInt(values.laps ?? DEFAULT_LAPS, "--laps");
   if (laps > 9) throw new Error("--laps must be at most 9 (the menu's most)");
@@ -175,8 +175,8 @@ export function parseOptions(argv, cwd = process.cwd()) {
     mode,
     cup,
     round,
-    warmupSeconds: positiveNumber(values["warmup-seconds"] ?? (timed ? TIMED_WARMUP_SECONDS : DEFAULT_WARMUP_SECONDS),
-      "--warmup-seconds"),
+    warmupSeconds: values["warmup-seconds"] === undefined ? null
+      : positiveNumber(values["warmup-seconds"], "--warmup-seconds"),
     sampleFrames,
     width: positiveInt(values.width ?? 1280, "--width"),
     height: positiveInt(values.height ?? 720, "--height"),
@@ -191,6 +191,18 @@ export function siteBase(url) {
   parsed.hash = "";
   parsed.pathname = parsed.pathname.replace(/\/index\.html$/i, "/").replace(/\/+$/, "");
   return parsed.toString().replace(/\/+$/, "");
+}
+
+/**
+ * The warm-up and sample for a race in `mode` (`fr3Stats().mode`): the explicit ones, else OVERTAKE's and DRAFTING's
+ * short defaults (their clock ends the race), else the usual ones.
+ */
+export function raceWindow(options, mode) {
+  const timed = TIMED_MODES.includes(mode);
+  return {
+    warmupSeconds: options.warmupSeconds ?? (timed ? TIMED_WARMUP_SECONDS : DEFAULT_WARMUP_SECONDS),
+    sampleFrames: options.sampleFrames ?? (timed ? TIMED_SAMPLE_FRAMES : DEFAULT_SAMPLE_FRAMES),
+  };
 }
 
 /**
@@ -497,13 +509,16 @@ async function measureTrack(browser, base, trackId, options) {
     result.started = true;
     result.carId = racing.car ?? null;
     result.adapter = racing.adapter ?? null;
-    const warmup = await beforeDeadline(page.evaluate(WARM_UP, { from: racing.raceSeconds, seconds: options.warmupSeconds }), "warm-up");
+    const span = raceWindow(options, racing.mode);
+    result.mode = racing.mode ?? null;
+    const warmup = await beforeDeadline(page.evaluate(WARM_UP, { from: racing.raceSeconds, seconds: span.warmupSeconds }), "warm-up");
     result.warmup = {
+      seconds: span.warmupSeconds,
       raceSeconds: Number((warmup.stats.raceSeconds - racing.raceSeconds).toFixed(1)),
       frames: warmup.stats.frames - racing.frames,
     };
     const sample = warmup.stats.error || warmup.stats.phase !== "Racing" ? null
-      : await beforeDeadline(page.evaluate(SAMPLE_FRAMES, { frames: options.sampleFrames }), "sampling");
+      : await beforeDeadline(page.evaluate(SAMPLE_FRAMES, { frames: span.sampleFrames }), "sampling");
     const stats = sample?.stats ?? warmup.stats;
     noteError(stats);
     result.maxMph = Number(Math.max(racing.mph ?? 0, warmup.maxMph, sample?.maxMph ?? 0).toFixed(1));
@@ -616,6 +631,7 @@ async function main() {
       mode: options.cup ? null : options.mode,
       cup: options.cup,
       round: options.round,
+      // null: each race's mode picks it (`raceWindow`); tracks[].warmup.seconds and .sample.frames say what ran.
       warmupSeconds: options.warmupSeconds,
       sampleFrames: options.sampleFrames,
       totals: totals(results, plan.skipped),
