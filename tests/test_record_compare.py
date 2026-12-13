@@ -18,7 +18,8 @@ import record_dossier
 import setup_dossier
 from text_database import (BODY_FIELD_COUNTS, BODY_FIELD_STORES, BRAKE_FIELD_STORES, DATABASES, ENGINE_FIELD_COUNTS, ENGINE_FIELD_STORES,
                            GEARBOX_FIELD_STORES, REPO_ROOT, RESOLVED_TYRE_TABLES, TYRE_SCALAR_STORES, ZERO_FILLED,
-                           effective_body_fields, effective_brake_fields, effective_engine_fields,
+                           SETUP_FIELD_STORES, effective_body_fields, effective_brake_fields, effective_engine_fields,
+                           effective_setup_fields,
                            effective_scalars, engine_field_counts, load_known_tags, read_database,
                            resolve_body_lists, resolve_tyre_tables, scalar_counts, table_sources, tyre_table_provenance,
                            untagged_inherit_consequences)
@@ -1948,7 +1949,7 @@ class SetupMatrixTests(CompareTestCase):
 class SetupDifferencesTests(CompareTestCase):
     def test_values_group_by_number_with_zero_filled_cells_apart(self):
         found = record_compare.setup_differences(record_compare.check_setups(
-            self.setups(), (self.game / DATABASES["setups"]).read_bytes())["setups"])
+            self.setups(), (self.game / DATABASES["setups"]).read_bytes(), KNOWN_TAGS)["setups"])
         self.assertEqual(list(found), [offset for _, offset, _ in SETUP_COLUMNS])
         self.assertEqual(found["0x18"], {"groups": [{"forms": ["0.75"], "setups": ["ROAD"]},
                                                     {"forms": ["1", "1.0"], "setups": ["TRACK", "CHILD", "GRANDCHILD"]}],
@@ -1994,6 +1995,32 @@ class SetupDifferencesTests(CompareTestCase):
         self.assertIn("<details><summary>11 setups</summary>", table)
 
 
+class SetupDerivationTests(CompareTestCase):
+    def test_stored_fields_are_effective_setup_fields_without_the_handler_replay(self):
+        records = self.setups()["records"]
+        expected = effective_setup_fields(records)
+        found = record_compare.effective_setup_stores(records)
+        self.assertEqual(set(found), {"CHILD", "GRANDCHILD"})
+        for name, entry in found.items():
+            self.assertEqual(entry["fields"], expected[name]["fields"])
+            self.assertEqual(entry["unresolved"], expected[name]["unresolved"])
+            self.assertEqual([item for item in expected[name]["overwritten"] if item["tag"] in SETUP_FIELD_STORES],
+                             entry["overwritten"])
+
+    def test_a_handler_value_the_replay_cannot_run_does_not_stop_the_page(self):
+        text = COMPARE_SETUPS.replace("\t0, 2.70\n", "\t0, +0.90\n")
+        page = self.build(setups=self.setups(text))
+        self.assertEqual(setup_cells(page, "CHILD")[0], setup_value("CHILD", 22, "1.0", "declared"))
+
+    def test_integers_are_grouped_without_rounding(self):
+        text = (COMPARE_SETUPS.replace(":RELAXATION_LENGTH 0.75\n", ":RELAXATION_LENGTH 9007199254740992\n")
+                .replace(":RELAXATION_LENGTH 1\n", ":RELAXATION_LENGTH 9007199254740993\n"))
+        found = record_compare.setup_differences(record_compare.check_setups(
+            self.setups(text), (self.game / DATABASES["setups"]).read_bytes(), KNOWN_TAGS)["setups"])
+        self.assertEqual([group["forms"] for group in found["0x18"]["groups"]],
+                         [["1.0"], ["9007199254740992"], ["9007199254740993"]])
+
+
 class SetupRefusalTests(CompareTestCase):
     def reject_setups(self, fragment, setups):
         self.reject(fragment, database=self.database(), setups=setups)
@@ -2027,16 +2054,28 @@ class SetupRefusalTests(CompareTestCase):
         setups["records"][2]["fields"]["INHERIT_TYPE"]["values"] = ["GRANDCHILD"]
         self.reject_setups("'CHILD' inherits 'GRANDCHILD', which is not an earlier record", setups)
 
-    def test_unresolved_effective_field(self):
-        real = record_compare.effective_setup_fields
+    def test_setups_json_missing_a_declaration_the_file_holds(self):
+        # Without CHILD's :INHERIT_TYPE every remaining line still matches the file, but its records do not.
+        setups = self.setups()
+        del setups["records"][2]["fields"]["INHERIT_TYPE"]
+        self.reject_setups("setups.json's records are not what scripts/text_database.py parses from "
+                           "DATA/ASCII/CARS/CARSETUP.DAT", setups)
+        setups = self.setups()
+        del setups["records"][3]
+        self.reject_setups("setups.json's records are not what scripts/text_database.py parses from", setups)
 
-        def with_unresolved(records):
-            entries = real(records)
-            entries["CHILD"]["unresolved"] = [{"tag": "SOMETHING", "line": 22, "status": "unresolved"}]
+    def test_unresolved_declaration(self):
+        # No tag is dispatch-only now, so an unresolved declaration is simulated in the derivation.
+        real = record_compare.effective_scalars
+
+        def with_dispatch_only(records, stores=None):
+            entries = real(records, stores)
+            if stores is SETUP_FIELD_STORES:
+                entries["CHILD"]["unmapped"].append({"tag": "SOMETHING", "line": 22, "status": "unmapped"})
             return entries
-        with mock.patch.object(record_compare, "effective_setup_fields", with_unresolved):
-            self.reject_setups("setup 'CHILD' (line 19): effective_setup_fields lists unresolved tags :SOMETHING "
-                               "(line 22)", self.setups())
+        with mock.patch.object(record_compare, "effective_scalars", with_dispatch_only):
+            self.reject_setups("setup 'CHILD' (line 19) has unresolved declarations, as effective_setup_fields() lists "
+                               "them: :SOMETHING (line 22)", self.setups())
 
     def test_ids_that_coincide(self):
         with mock.patch.object(record_compare, "setup_row_anchor", lambda name: "compare-setup"):
@@ -2172,6 +2211,7 @@ class ScriptTests(unittest.TestCase):
         self.assertRegex(text, r"--bodies .*default: [^)]*bodies\.json\)")
         self.assertRegex(text, r"--setups .*default: [^)]*setups\.json\)")
         self.assertRegex(text, r"--selected .*default: [^)]*analysis/selected\)")
+        self.assertRegex(text, r"--tags .*default: [^)]*analysis/tags\.json\)")
         self.assertRegex(text, r"--status .*default: [^)]*analysis/annotated/status\.json\)")
         self.assertRegex(text, r"--output .*default: [^)]*artifacts/dossier/compare\.html\)")
 

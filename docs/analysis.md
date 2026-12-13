@@ -2899,9 +2899,12 @@ setups (`MACH1_SIXTY`, `MUSTANG_68B` and `THUNDERBIRD_MOVIE`) declare
 (`SETUP_COPY`, `setup_copy_problems()`). It reads only `setups.json`'s records,
 so it accepts the bare `setups.json` that `build_research.py` writes, and
 resolves each setup's effective values for the 16 tags the loader stores
-directly (`SETUP_FIELD_STORES`) with `text_database.effective_setup_fields()`,
-checked against the parent-first derivation (a root's are its own
-declarations). The matrix has one row per setup in `CARSETUP.DAT` order
+directly (`SETUP_FIELD_STORES`) as `text_database.effective_setup_fields()`
+does, checked against the parent-first derivation (a root's are its own
+declarations); it calls `effective_scalars()`, where that starts, without
+replaying the mapped handlers' writes, which the page does not show. The
+records must be what `parse_setups()` makes of `CARSETUP.DAT`, so none can be
+missing from `setups.json`. The matrix has one row per setup in `CARSETUP.DAT` order
 (`compare-setup-<name>`, linked to `setups.html#setup-<name>`) and one column per
 payload offset in `SETUP_FIELD_STORES` (`+0x18` to `+0x110`, 30 in all: a tag
 that reads two values gets a column for each), each header linked to
@@ -2918,10 +2921,10 @@ the demo every setup declares or inherits every stored value, 26 of the 30 hold
 more than one value, and both `CAR_GROUND_CLEARANCE` and both `WHEEL_TOE_IN`
 values are the same in all 55 (written `0.0` and `0.00`). No units, physics,
 gear, angle or front/rear meaning is claimed. The script exits non-zero without
-writing the page when `CARSETUP.DAT` does not match `setups.json` (its SHA-256
-or a declared line's tokens), when a written token does not parse to its value,
-when an `:INHERIT_TYPE` names a setup that is not earlier, when
-`effective_setup_fields()` lists a declaration as `unresolved`, and when two ids
+writing the page when `CARSETUP.DAT` does not match `setups.json` (its SHA-256,
+a declared line's tokens or the records it parses to), when a written token does not parse to its value,
+when an `:INHERIT_TYPE` names a setup that is not earlier, when a declaration
+is `unresolved` as `effective_setup_fields()` lists it, and when two ids
 on the page coincide.
 
 The page is not committed because it holds game data;
