@@ -4,13 +4,13 @@
 // screenshot per screen and the statistics. It also checks that the decoder worker answered every resample job,
 // including the impact and boost samples of the late pack.
 //
-//   node crates/fr3-play/web/play.mjs URL OUT_DIR [MODES]   (with playwright resolvable; MODES e.g. 0,2,4)
+//   node crates/fr3-play/web/play.mjs URL OUT_DIR [MODES]   (with playwright resolvable; MODES e.g. 0,2,4; 5 is DRAFTING)
 import { createRequire } from "node:module";
 import { mkdirSync, writeFileSync } from "node:fs";
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
 const { installAudioTap } = await import(new URL("./audio-tap.mjs", import.meta.url));
-const [url, out = "play", modeList = "0,1,2,3,4"] = process.argv.slice(2);
+const [url, out = "play", modeList = "0,1,2,3,4,5"] = process.argv.slice(2);
 const modes = modeList.split(",").map(Number);
 mkdirSync(out, { recursive: true });
 const browser = await chromium.launch({ args: ["--enable-unsafe-swiftshader", "--use-angle=swiftshader", "--autoplay-policy=user-gesture-required"] });
@@ -76,7 +76,7 @@ for (const mode of modes) {
     && (!decoder.late || decoder.jobs >= 3);
   failed ||= !ok;
   results.push({ mode, ok, loadMs, movingMs, stats: s, audio, decoder, errors });
-  console.log(JSON.stringify({ mode: s.mode, ok, loadMs, movingMs, frameMs: s.meanMs, phase: s.phase, mph: s.mph, place: s.place, stillRacing: s.stillRacing, overtakes: s.overtakes, audio, decoder, errors }));
+  console.log(JSON.stringify({ mode: s.mode, ok, loadMs, movingMs, frameMs: s.meanMs, phase: s.phase, mph: s.mph, place: s.place, stillRacing: s.stillRacing, overtakes: s.overtakes, caught: s.caught, audio, decoder, errors }));
   await page.close();
 }
 // Each pick raced a different mode.

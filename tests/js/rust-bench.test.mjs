@@ -21,6 +21,7 @@ test("the Rust bench defaults to the TypeScript bench's tracks and warm-up, and 
   assert.equal(options.car, null);
   assert.equal(options.field, null);
   assert.equal(options.opponents, null);
+  assert.equal(options.mode, "RACING");
   assert.equal(options.cup, null);
   assert.equal(options.round, null);
   assert.equal(options.url, null);
@@ -64,6 +65,9 @@ test("the Rust bench parses its options and rejects bad values", () => {
   assert.throws(() => parseOptions(["--cup", "COMPETITION1", "--round", "0", "--tracks", "JAPBF"]), /positive integer/);
   assert.throws(() => parseOptions(["--cup", "COMPETITION1", "--tracks", "JAPBF", "--laps", "2"]), /drop --laps/);
   assert.throws(() => parseOptions(["--cup", "COMPETITION1", "--tracks", "JAPBF", "--car", "GT90"]), /drop --car/);
+  assert.equal(parseOptions(["--mode", "drafting"]).mode, "DRAFTING");
+  assert.throws(() => parseOptions(["--mode", "DUEL"]), /--mode must be one of/);
+  assert.throws(() => parseOptions(["--cup", "COMPETITION1", "--tracks", "JAPBF", "--mode", "RACING"]), /drop --mode/);
   function pick({width, height, timeoutMs}) { return [width, height, timeoutMs]; }
 });
 
@@ -84,6 +88,7 @@ test("bundle URLs drop index.html, the query and trailing slashes; race URLs go 
   const field = new URL(raceUrl("http://h", "ENGAF", {field: "same", opponents: 3})).searchParams;
   assert.equal(field.get("field"), "same");
   assert.equal(field.get("opponents"), "3");
+  assert.equal(new URL(raceUrl("http://h", "ENGAF", {mode: "DRAFTING"})).searchParams.get("mode"), "DRAFTING");
   const cup = new URL(raceUrl("http://h", "ENGCR", {cup: "COMPETITION2", round: 3, laps: 9, car: "RS200"}));
   assert.equal(cup.searchParams.get("cup"), "COMPETITION2");
   assert.equal(cup.searchParams.get("round"), "3");

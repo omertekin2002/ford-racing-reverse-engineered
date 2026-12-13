@@ -3,7 +3,7 @@
 // engine/scripts/bench.mjs.
 //
 // Serves a built bundle from 127.0.0.1 (or takes the URL of one), and for each track opens
-// index.html?track=<ID>&mode=RACING&autopilot&laps=<n> in headless Chromium through Playwright. It waits for the race
+// index.html?track=<ID>&mode=<MODE>&autopilot&laps=<n> (RACING unless --mode names another) in headless Chromium through Playwright. It waits for the race
 // screen and the Racing phase, lets the race run a fixed amount of race time on the autopilot, then samples a fixed
 // window of the game's frames through `window.fr3Stats()`: frame times, draws and triangles. Every page error,
 // console error, failed request, HTTP error and `fr3Stats().error` is recorded against its track. A track the bundle
@@ -14,6 +14,7 @@
 //   ... --tracks ENGAF,TMONZA
 //   ... --all --warmup-seconds 5 --sample-frames 60      # every track in the game manifest
 //   ... --cup COMPETITION1 --round 1 --tracks JAPBF      # a COMP.DAT cup round (?cup=&round=), on its track
+//   ... --mode DRAFTING --tracks ENGAF --warmup-seconds 10  # another mode (?mode=)
 //
 // See rust/README.md ("Benching the browser build"). Timings under software GL (SwiftShader) are not real-GPU numbers;
 // draw and triangle counts are the stable baseline.
@@ -47,6 +48,8 @@ export const MOVING_MPH = 20;
 export const MAX_SAMPLE_FRAMES = 600;
 /** Every track the game ships, as `scripts/build_web.py` records them (125 tracks). */
 export const DEFAULT_MANIFEST = path.join(ROOT, "analysis/game-file-manifest.json");
+/** The modes `?mode=` races (`PLAYABLE_MODES` in src/session.rs). */
+export const MODES = ["RACING", "RACING_BOOST", "ELIMINATION", "RACELINE", "OVERTAKE", "DRAFTING"];
 
 const USAGE = `Usage: node rust/crates/fr3-play/web/bench.mjs [options]
   (with Playwright resolvable, e.g. NODE_PATH=engine/node_modules)
@@ -62,6 +65,8 @@ const USAGE = `Usage: node rust/crates/fr3-play/web/bench.mjs [options]
   --laps <n>            Laps per race (default: ${DEFAULT_LAPS}, so no race finishes while it is measured)
   --field <same|mixed>  Race the AI the menus' FIELD picks, their car packs fetched (default: the sweep lineup)
   --opponents <n>       AI cars, 0 to 5 (default: 5)
+  --mode <mode>         ${MODES.join(", ")} (default: RACING). OVERTAKE and DRAFTING
+                        end on their clock: keep --warmup-seconds short enough that the race is still on
   --cup <id>            Race a COMP.DAT cup's round instead (?cup=&round=): its car, rivals, laps, mode and
                         difficulty; --tracks names the round's track, which the race must be on
   --round <k>           The cup's round, from 1 (default: 1)
@@ -99,6 +104,7 @@ export function parseOptions(argv, cwd = process.cwd()) {
       site: { type: "string" }, url: { type: "string" }, out: { type: "string" }, tracks: { type: "string" },
       all: { type: "boolean" }, manifest: { type: "string" }, car: { type: "string" }, laps: { type: "string" },
       field: { type: "string" }, opponents: { type: "string" }, cup: { type: "string" }, round: { type: "string" },
+      mode: { type: "string" },
       "warmup-seconds": { type: "string" }, "sample-frames": { type: "string" },
       width: { type: "string" }, height: { type: "string" }, timeout: { type: "string" },
       help: { type: "boolean", short: "h" },
@@ -120,12 +126,14 @@ export function parseOptions(argv, cwd = process.cwd()) {
   const ids = list => list.split(",").map(id => id.trim().toUpperCase()).filter(Boolean);
   const tracks = values.all ? "all" : ids(values.tracks ?? DEFAULT_TRACKS.join(","));
   if (tracks !== "all" && !tracks.length) throw new Error("--tracks names no track");
+  const mode = values.mode?.trim().toUpperCase() ?? "RACING";
+  if (!MODES.includes(mode)) throw new Error(`--mode must be one of ${MODES.join(", ")}, got ${values.mode}`);
   const cup = values.cup?.trim().toUpperCase() || null;
   if (values.round !== undefined && !cup) throw new Error("--round needs --cup");
   const round = cup ? positiveInt(values.round ?? 1, "--round") : null;
   if (cup) {
     if (values.all || values.tracks === undefined) throw new Error("--cup needs --tracks with the round's track");
-    for (const name of ["car", "laps", "field", "opponents"]) {
+    for (const name of ["car", "laps", "field", "opponents", "mode"]) {
       if (values[name] !== undefined) throw new Error(`--cup sets the race's ${name}: drop --${name}`);
     }
   }
@@ -140,6 +148,7 @@ export function parseOptions(argv, cwd = process.cwd()) {
     laps,
     field,
     opponents,
+    mode,
     cup,
     round,
     warmupSeconds: positiveNumber(values["warmup-seconds"] ?? DEFAULT_WARMUP_SECONDS, "--warmup-seconds"),
@@ -160,15 +169,16 @@ export function siteBase(url) {
 }
 
 /**
- * The race page for one track: straight into a RACING race on the autopilot (see `run` in src/lib.rs), against the
+ * The race page for one track: straight into a `mode` race (RACING by default) on the autopilot (see `run` in
+ * src/lib.rs), against the
  * sweep lineup, or the AI the menus' FIELD (`same` or `mixed`) picks. With a `cup`, its `round` (on `trackId`, its
  * track) on the autopilot instead: the cup sets the car, the field, the laps and the mode.
  */
 export function raceUrl(base, trackId, {
-  car = null, laps = DEFAULT_LAPS, field = null, opponents = null, cup = null, round = null,
+  car = null, laps = DEFAULT_LAPS, field = null, opponents = null, mode = "RACING", cup = null, round = null,
 } = {}) {
   if (cup) return `${base}/index.html?${new URLSearchParams({ cup, round: String(round ?? 1) })}&autopilot`;
-  const params = new URLSearchParams({ track: trackId, mode: "RACING" });
+  const params = new URLSearchParams({ track: trackId, mode });
   if (car) params.set("car", car);
   params.set("laps", String(laps));
   if (field) params.set("field", field);
@@ -578,6 +588,7 @@ async function main() {
       laps: options.cup ? null : options.laps,
       field: options.field,
       opponents: options.opponents,
+      mode: options.cup ? null : options.mode,
       cup: options.cup,
       round: options.round,
       warmupSeconds: options.warmupSeconds,
