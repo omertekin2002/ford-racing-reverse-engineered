@@ -1058,12 +1058,24 @@ test("OVERTAKE is a race mode whose options fix 5 opponents; its laps are unused
   assert.deepEqual([fixed.mode, fixed.opponents], ["OVERTAKE", 5]);
   controller.updateRaceOptions({ opponents: 1 });
   assert.equal(controller.getView().raceOptions.opponents, 5);
-  // Cycling the mode reaches OVERTAKE after RACELINE, then wraps to RACING.
+  // Cycling the mode reaches OVERTAKE after RACELINE, then DRAFTING, then wraps to RACING.
   controller.updateRaceOptions({ mode: "RACELINE" });
   assert.ok(controller.adjust("mode", 1));
   assert.equal(controller.getView().raceOptions.mode, "OVERTAKE");
   assert.ok(controller.adjust("mode", 1));
+  assert.equal(controller.getView().raceOptions.mode, "DRAFTING");
+  assert.ok(controller.adjust("mode", 1));
   assert.equal(controller.getView().raceOptions.mode, "RACING");
+});
+
+test("DRAFTING is a race mode whose options fix 5 opponents; its laps are unused", () => {
+  const controller = new MenuController(menuOptions());
+  controller.updateRaceOptions({ laps: 7, opponents: 2, mode: "RACING" });
+  controller.updateRaceOptions({ mode: "DRAFTING" });
+  const fixed = controller.getView().raceOptions;
+  assert.deepEqual([fixed.mode, fixed.opponents], ["DRAFTING", 5]);
+  controller.updateRaceOptions({ opponents: 1 });
+  assert.equal(controller.getView().raceOptions.opponents, 5);
 });
 
 // ─── Shuffle Competition cups (COMP.DAT): CMPSL -> CMPDS -> rounds -> RCRES -> CMPR -> ERND ... ENDC ───────────

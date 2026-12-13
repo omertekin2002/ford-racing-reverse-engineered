@@ -4,8 +4,9 @@
 // browser bundle (nothing under src/main.ts imports it).
 
 import {
-  loadOvertakeTables, loadVehicleDatabases, parseGameData, parseRacingLine, parseSurfaceDatabase, parseTrackDatabase, resolveCarConfig,
-  type DifficultyLevel, type GameSettings, type OvertakeTables, type RacingLine, type SurfaceRecord, type TrackRecord, type VehicleDatabases,
+  loadDraftingTables, loadOvertakeTables, loadVehicleDatabases, parseGameData, parseRacingLine, parseSurfaceDatabase, parseTrackDatabase,
+  resolveCarConfig, type DifficultyLevel, type DraftingTables, type GameSettings, type OvertakeTables, type RacingLine, type SurfaceRecord,
+  type TrackRecord, type VehicleDatabases,
 } from "../formats/databases";
 import { parse3dObjDb, parseBinInfo, parseXbx } from "../formats/xbx";
 import type { DrivingInput } from "../input/inputManager";
@@ -16,7 +17,8 @@ import type { VirtualFileSystem } from "../vfs/types";
 import { measureAiCarLimits } from "./aiCarLimits";
 import { AiDriver, trackProgressDelta } from "./aiDriver";
 import {
-  aiPowerMultiplier, OVERTAKE_LAPS, overtakeRules, RaceManager, type OvertakeRules, type RaceObservation, type RacePhase,
+  aiPowerMultiplier, DRAFTING_CARS, DRAFTING_LAPS, draftingRules, OVERTAKE_LAPS, overtakeRules, RaceManager, type DraftingRules,
+  type OvertakeRules, type RaceObservation, type RacePhase,
 } from "./raceManager";
 import {
   AI_GRID_HOLD_THROTTLE, aiControlToDrivingInput, applyOvertakeRecycle, driveAiRacer, overtakeTopSpeed, gridHoldInput, holdOnGrid, lineLateralOffset,
@@ -50,17 +52,19 @@ export interface SweepTables {
   readonly surfaces: ReadonlyMap<string, SurfaceRecord>;
   readonly game: GameSettings;
   readonly overtake: OvertakeTables;
+  readonly drafting: DraftingTables;
 }
 
 export async function loadSweepTables(vfs: VirtualFileSystem): Promise<SweepTables> {
-  const [vehicles, tracks, surfaces, game, overtake] = await Promise.all([
+  const [vehicles, tracks, surfaces, game, overtake, drafting] = await Promise.all([
     loadVehicleDatabases(vfs),
     vfs.readText(ascii + "TRACKS.DAT").then(parseTrackDatabase),
     vfs.readText(ascii + "SURFACE.DAT").then(parseSurfaceDatabase),
     vfs.readText(ascii + "GAMEDATA.DAT").then(parseGameData),
     loadOvertakeTables(vfs),
+    loadDraftingTables(vfs),
   ]);
-  return { vehicles, tracks, surfaces, game, overtake };
+  return { vehicles, tracks, surfaces, game, overtake, drafting };
 }
 
 /** Installed track ids, filtered exactly as DemoAssets lists them for the track menu. */
@@ -107,10 +111,15 @@ export interface SweepOptions {
   readonly difficulty?: DifficultyLevel;
   /**
    * RACELINE gives every car its AI power boost (`aiPowerMultiplier`); OVERTAKE starts the first car (the stand-in
-   * player) behind the others, counts its passes and recycles the cars it passed. Both need a six-car lineup.
+   * player) behind the others, counts its passes and recycles the cars it passed; DRAFTING starts it at the back of the
+   * grid at full power, the rivals at the race's DRMOD power, and removes each rival it catches. They need a six-car
+   * lineup.
    */
-  readonly mode?: "RACING" | "RACING_BOOST" | "RACELINE" | "OVERTAKE";
-  /** The race's laps (default 99, so the race never finishes inside the sweep); OVERTAKE always runs OVERTAKE_LAPS. */
+  readonly mode?: "RACING" | "RACING_BOOST" | "RACELINE" | "OVERTAKE" | "DRAFTING";
+  /**
+   * The race's laps (default 99, so the race never finishes inside the sweep); OVERTAKE and DRAFTING always run their
+   * one lap.
+   */
   readonly laps?: number;
   /**
    * Called after every frame, once the race has updated and any recycles are placed: the Rust port's parity oracle
@@ -154,6 +163,22 @@ export interface SweepCarResult {
   readonly nan: boolean;
 }
 
+/** DRAFTING: how the stand-in player's race went. */
+export interface SweepDraftingResult {
+  /** `DRTIME` for the track, the first car's group and the difficulty (s): the clock at GO and each catch's extension. */
+  readonly timeLimit: number;
+  /** The rivals' power multiplier (`DRMOD`, else `AI_DRAFTING_POWER_MODIFIER`). */
+  readonly aiPower: number;
+  readonly caught: number;
+  readonly rivals: number;
+  /** Whether every rival was caught before the clock ran out. */
+  readonly won: boolean;
+  /** Race seconds when the race ended. */
+  readonly raceTime: number;
+  /** Seconds left on the clock when the race ended (0 on a loss). */
+  readonly timeLeft: number;
+}
+
 /** OVERTAKE: how the stand-in player's race went. */
 export interface SweepOvertakeResult {
   /** `OT_TIME` for the track, the first car's group and the difficulty (s). */
@@ -173,6 +198,8 @@ export interface SweepTrackResult {
   readonly cars: readonly SweepCarResult[];
   /** OVERTAKE only. */
   readonly overtake?: SweepOvertakeResult;
+  /** DRAFTING only. */
+  readonly drafting?: SweepDraftingResult;
 }
 
 interface SweepRacer extends RaceStepRacer {
@@ -229,8 +256,15 @@ export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: S
     ? overtakeRules(tables.overtake, track.id, resolveCarConfig(tables.vehicles, lineup[0]!).car.fields.TIME_CAR_GROUP_TYPE,
       difficultyLevel)
     : undefined;
-  // OVERTAKE races until its result, which comes at the time limit at the latest.
-  const raceSeconds = overtake ? Math.min(seconds, overtake.timeLimit) : seconds;
+  const drafting: DraftingRules | undefined = mode === "DRAFTING"
+    ? draftingRules(tables.drafting, track.id, resolveCarConfig(tables.vehicles, lineup[0]!).car.fields.TIME_CAR_GROUP_TYPE,
+      difficultyLevel, tables.game.difficulty[difficultyLevel])
+    : undefined;
+  if (drafting && lineup.length !== DRAFTING_CARS) throw new RangeError(`A drafting sweep races ${DRAFTING_CARS} cars`);
+  // OVERTAKE races until its result, which comes at the time limit at the latest; DRAFTING by the time its clock can
+  // hold at most (the limit at GO plus one extension per catch but the last).
+  const raceSeconds = overtake ? Math.min(seconds, overtake.timeLimit)
+    : drafting ? Math.min(seconds, drafting.timeLimit * (lineup.length - 1)) : seconds;
   const ground = (x: number, z: number) => {
     const p = spatial.queryProgress(x, z);
     const h = spatial.queryGround(x, p.point[1] + 4, z);
@@ -240,13 +274,15 @@ export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: S
   // never finishes inside the sweep (99 laps), so the race stays in RACING and every car stays AI-driven. OVERTAKE
   // has no catch-up and ends on its result; the loop stops there.
   const race = new RaceManager({
-    line, ground, laps: overtake ? OVERTAKE_LAPS : options.laps ?? 99, mode, startU: 0.02, introSeconds: 1.4,
+    line, ground, laps: overtake ? OVERTAKE_LAPS : drafting ? DRAFTING_LAPS : options.laps ?? 99, mode, startU: 0.02,
+    introSeconds: 1.4,
     countdownStepSeconds: COUNTDOWN_RACE_START_TIME / 3,
     entrants: lineup.map((carId, index) => ({
       id: `car-${index}`, carId, isPlayer: index === 0,
       ...(overtake ? { topSpeed: overtakeTopSpeed(resolveCarConfig(tables.vehicles, carId)) } : {}),
     })),
     ...(overtake ? { overtake } : {}),
+    ...(drafting ? { drafting } : {}),
   });
   const difficulty = tables.game.difficulty[difficultyLevel];
   const trackScales = resolveTrackDifficultyScales(track.record?.difficulty[difficultyLevel]);
@@ -259,13 +295,15 @@ export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: S
       position: [slot.position[0], slot.position[1] + 0.05, slot.position[2]],
       yaw: Math.atan2(slot.forward[0], slot.forward[2]),
       automatic: true,
-      powerMultiplier,
+      // DRAFTING: the stand-in player drives at full power, as the player does; the rivals at the race's power.
+      powerMultiplier: drafting ? (index === 0 ? 1 : drafting.aiPower) : powerMultiplier,
     });
     return {
       id: `car-${index}`, car: carId, physics, lowSpeedTimer: 0, flippedTimer: 0,
       ai: new AiDriver(line, {
         difficulty, trackScales, mode, packSlot: lineup.length > 1 ? (index / (lineup.length - 1)) * 2 - 1 : 0,
-        carLimits: measureAiCarLimits(config), lineHeights, powerMultiplier,
+        carLimits: measureAiCarLimits(config), lineHeights,
+        powerMultiplier: drafting ? (index === 0 ? 1 : drafting.aiPower) : powerMultiplier,
         // The first car stands in for the player: the rivals block it with the track's OTMOD strength.
         ...(overtake && index !== 0 ? { overtakeBlock: overtake.aiMod } : {}),
       }),
@@ -282,14 +320,16 @@ export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: S
     // One standings snapshot per step, as the app's race step takes (progress only changes in `race.update`).
     const stepStandings = race.standings;
     const playerProgress = stepStandings.find(s => s.isPlayer)?.progress ?? 0;
-    const samples = sampleRacers(spatial, line, racers);
+    // DRAFTING: a caught rival leaves the race, as in the app (`racersStillRacing`); every other mode races them all.
+    const racing = drafting ? racers.filter((r, index) => index === 0 || !race.isEliminated(r.id)) : racers;
+    const samples = sampleRacers(spatial, line, racing);
     const observations: RaceObservation[] = [];
-    for (let i = 0; i < racers.length; i++) {
-      const r = racers[i]!;
+    for (let i = 0; i < racing.length; i++) {
+      const r = racing[i]!;
       if (!mobile) {
         forward[i] = false;
         r.physics.step(dt, gridHoldInput(AI_GRID_HOLD_THROTTLE));
-        holdOnGrid(r.physics, race.grid[i]!);
+        holdOnGrid(r.physics, race.grid[racers.indexOf(r)]!);
       } else {
         r.flipResets += stepMobileSweepRacer(r, dt, race.phase, race.phaseElapsed, () => {
           const standing = stepStandings.find(s => s.id === r.id);
@@ -310,9 +350,11 @@ export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: S
     }
     carImpulse.fill(0);
     if (mobile) {
-      resolveRacerCollisions(racers, (a, b, impulse) => {
+      resolveRacerCollisions(racing, (a, b, impulse) => {
         carImpulse[a] = Math.max(carImpulse[a]!, impulse);
         carImpulse[b] = Math.max(carImpulse[b]!, impulse);
+        // DRAFTING: a hit refills the rival's bar (the manager ignores it in other modes).
+        race.reportContact(racing[a]!.id, racing[b]!.id, impulse);
       });
     }
     race.update(dt, observations);
@@ -328,8 +370,8 @@ export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: S
     if (!mobile) continue;
 
     const time = race.elapsedRaceTime;
-    for (let i = 0; i < racers.length; i++) {
-      const r = racers[i]!;
+    for (let i = 0; i < racing.length; i++) {
+      const r = racing[i]!;
       const state = r.physics.state;
       if (!finite(state.position) || !finite(state.linearVelocity) || !finite(state.angularVelocity)) r.nan = true;
       if (state.lastImpactImpulse > CONTACT_IMPULSE) r.lastWallContact = time;
@@ -352,8 +394,16 @@ export function runSweepTrack(track: SweepTrack, tables: SweepTables, options: S
   }
 
   const status = race.overtake;
+  const draft = race.drafting;
   return {
     track: track.id,
+    ...(draft ? {
+      drafting: {
+        timeLimit: draft.timeLimit, aiPower: round(drafting!.aiPower, 4), caught: draft.caught, rivals: draft.rivals,
+        won: draft.result === "WON", raceTime: round(race.elapsedRaceTime, 2),
+        timeLeft: draft.result === "WON" ? round(draft.timeLeft, 2) : 0,
+      },
+    } : {}),
     ...(status ? {
       overtake: {
         timeLimit: status.timeLimit, required: status.required, overtakes: status.overtakes,
@@ -400,6 +450,8 @@ export interface SweepTotals {
   readonly distance: number;
   /** OVERTAKE sweeps only: tracks raced, tracks where the target was reached, and overtakes against the targets. */
   readonly overtake?: { readonly tracks: number; readonly reached: number; readonly overtakes: number; readonly required: number };
+  /** DRAFTING sweeps only: tracks raced, tracks won (every rival caught), and rivals caught against the rivals raced. */
+  readonly drafting?: { readonly tracks: number; readonly won: number; readonly caught: number; readonly rivals: number };
 }
 
 /**
@@ -431,6 +483,7 @@ export function summarizeSweep(results: readonly (SweepTrackResult | { readonly 
   let wrongWayPairs = 0, wrongWaySeconds = 0, reversingSeconds = 0, flipResets = 0, nanPairs = 0, distance = 0;
   const allSpinOuts: SweepSpinOut[] = [];
   let overtake: { tracks: number; reached: number; overtakes: number; required: number } | undefined;
+  let drafting: { tracks: number; won: number; caught: number; rivals: number } | undefined;
   for (const result of results) {
     if ("error" in result) {
       errors++;
@@ -442,6 +495,13 @@ export function summarizeSweep(results: readonly (SweepTrackResult | { readonly 
       if (result.overtake.reached) overtake.reached++;
       overtake.overtakes += result.overtake.overtakes;
       overtake.required += result.overtake.required;
+    }
+    if (result.drafting) {
+      drafting ??= { tracks: 0, won: 0, caught: 0, rivals: 0 };
+      drafting.tracks++;
+      if (result.drafting.won) drafting.won++;
+      drafting.caught += result.drafting.caught;
+      drafting.rivals += result.drafting.rivals;
     }
     if (result.cars.some(car => car.spinOuts.length > 0)) tracksWithSpinOut++;
     for (const car of result.cars) {
@@ -461,7 +521,7 @@ export function summarizeSweep(results: readonly (SweepTrackResult | { readonly 
   return {
     tracks: results.length, errors, pairs, tracksWithSpinOut, pairsWithSpinOut, spinOuts, spinOutsAfterContact,
     spinOutsByContact: countContacts(allSpinOuts), wrongWayPairs, wrongWaySeconds: round(wrongWaySeconds, 2), reversingSeconds: round(reversingSeconds, 2), flipResets,
-    nanPairs, distance: round(distance, 1), ...(overtake ? { overtake } : {}),
+    nanPairs, distance: round(distance, 1), ...(overtake ? { overtake } : {}), ...(drafting ? { drafting } : {}),
   };
 }
 

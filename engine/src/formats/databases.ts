@@ -1450,15 +1450,25 @@ export interface TrackGroupValues extends NamedRecord {
   readonly carGroups: ReadonlyMap<string, Vec3>;
 }
 
+export interface TrackGroupValuesOptions {
+  /**
+   * Accept a track repeated with exactly the same car groups and values (the repeat is dropped). Off by default: only
+   * `TUNING/DRTIME.DAT`, which repeats its fourteen reverse tracks (`ENGAR` first) with identical rows, needs it. A
+   * repeat with any different row still fails.
+   */
+  readonly identicalDuplicateTracks?: boolean;
+}
+
 /** TIME and TUNING tables share the same three value slots per track and car group. */
-export function parseTrackGroupValues(text: string): Database<TrackGroupValues> {
+export function parseTrackGroupValues(text: string, options: TrackGroupValuesOptions = {}): Database<TrackGroupValues> {
   const input = tagged(text);
   const tracks = new Map<string, TrackGroupValues>();
   while (input.peek() === "TRACK") {
     const start = input.take("TRACK");
     const idValue = id(inline(start));
     const key = idValue.toLowerCase();
-    if (tracks.has(key)) fail(start, `duplicate track "${idValue}"`);
+    const previous = tracks.get(key);
+    if (previous && !options.identicalDuplicateTracks) fail(start, `duplicate track "${idValue}"`);
     const carGroups = new Map<string, Vec3>();
     while (input.peek() === "CAR_GROUP_TYPE") {
       const group = inline(input.take("CAR_GROUP_TYPE"));
@@ -1467,10 +1477,23 @@ export function parseTrackGroupValues(text: string): Database<TrackGroupValues> 
       if (carGroups.has(name)) fail(group, `duplicate car group "${name}"`);
       carGroups.set(name, [suffixedReal(group, 1), suffixedReal(group, 2), suffixedReal(group, 3)]);
     }
+    if (previous) {
+      if (!sameCarGroups(previous.carGroups, carGroups)) fail(start, `duplicate track "${idValue}" with different rows`);
+      continue;
+    }
     tracks.set(key, { id: idValue, carGroups });
   }
   input.end(input.peek() === "END");
   return tracks;
+}
+
+function sameCarGroups(a: ReadonlyMap<string, Vec3>, b: ReadonlyMap<string, Vec3>): boolean {
+  if (a.size !== b.size) return false;
+  for (const [name, values] of a) {
+    const other = b.get(name);
+    if (!other || values.some((value, i) => !Object.is(value, other[i]))) return false;
+  }
+  return true;
 }
 
 /**
@@ -1509,6 +1532,39 @@ export async function loadOvertakeTables(vfs: Pick<VirtualFileSystem, "has" | "r
     }
   }));
   return Object.fromEntries(entries) as unknown as OvertakeTables;
+}
+
+/**
+ * The two DRAFTING tuning tables (`DATA/ASCII/TUNING/`), keyed like {@link OvertakeTables}: lower-case track id, then
+ * the car's `TIME_CAR_GROUP_TYPE`, with EASY / MEDIUM / HARD values.
+ */
+export interface DraftingTables {
+  /** `DRTIME.DAT`, "DRAFTING TIME LIMITS": seconds; "any value other than 0.0f will override the default of 90 seconds". */
+  readonly time: Database<TrackGroupValues>;
+  /** `DRMOD.DAT`, "DRAFTING AI MOD": "any value other than -0.1f will override the defaults set in gamedata.dat". */
+  readonly aiMod: Database<TrackGroupValues>;
+}
+
+export const DRAFTING_TABLE_FILES: Readonly<Record<keyof DraftingTables, string>> = {
+  time: "DRTIME.DAT", aiMod: "DRMOD.DAT",
+};
+
+/**
+ * DRAFTING's tuning tables. `DRTIME.DAT` repeats its reverse tracks with identical rows, which only these tables accept
+ * (`identicalDuplicateTracks`); every other table keeps the strict parse. A missing file loads as an empty table, and
+ * DRAFTING then falls back to the defaults the files name (`draftingRules`).
+ */
+export async function loadDraftingTables(vfs: Pick<VirtualFileSystem, "has" | "readText">): Promise<DraftingTables> {
+  const entries = await Promise.all(Object.entries(DRAFTING_TABLE_FILES).map(async ([key, file]) => {
+    const path = `DATA/ASCII/TUNING/${file}`;
+    if (!vfs.has(path)) return [key, new Map()] as const;
+    try {
+      return [key, parseTrackGroupValues(await vfs.readText(path), { identicalDuplicateTracks: true })] as const;
+    } catch (cause) {
+      throw new Error(`Failed to load ${path}`, { cause });
+    }
+  }));
+  return Object.fromEntries(entries) as unknown as DraftingTables;
 }
 
 export interface SpeechGroup extends NamedRecord {

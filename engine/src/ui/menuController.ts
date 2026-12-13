@@ -127,7 +127,7 @@ export interface MenuTrack {
   readonly group?: string;
 }
 
-export type RaceMode = "RACING" | "RACING_BOOST" | "ELIMINATION" | "RACELINE" | "OVERTAKE";
+export type RaceMode = "RACING" | "RACING_BOOST" | "ELIMINATION" | "RACELINE" | "OVERTAKE" | "DRAFTING";
 export type RaceDifficulty = "EASY" | "MEDIUM" | "HARD";
 export type RaceFieldType = "MIX" | "MATCH";
 
@@ -335,7 +335,7 @@ const volumeKeys = [
 ] as const;
 const toggleKeys = ["autosave", "trackMap", "positionScreen"] as const;
 const difficulties: readonly RaceDifficulty[] = ["EASY", "MEDIUM", "HARD"];
-const modes: readonly RaceMode[] = ["RACING", "RACING_BOOST", "ELIMINATION", "RACELINE", "OVERTAKE"];
+const modes: readonly RaceMode[] = ["RACING", "RACING_BOOST", "ELIMINATION", "RACELINE", "OVERTAKE", "DRAFTING"];
 const fieldTypes: readonly RaceFieldType[] = ["MIX", "MATCH"];
 const qualities: readonly MenuSettings["graphicsQuality"][] = ["LOW", "MEDIUM", "HIGH"];
 export const MAX_LAPS = 9;
@@ -346,11 +346,16 @@ export const ELIMINATION_RACE_OPTIONS = { laps: 3, opponents: 5 } as const;
 export const RACELINE_RACE_OPTIONS = { opponents: 5 } as const;
 /** OVERTAKE always runs 5 opponents (RULES.DAT MIN_CARS = MAX_CARS = 6); it ends on time or its target, so LAPS is unused. */
 export const OVERTAKE_RACE_OPTIONS = { opponents: 5 } as const;
+/** DRAFTING always runs 5 opponents (RULES.DAT MIN_CARS = MAX_CARS = 6); it ends on its clock or the last catch. */
+export const DRAFTING_RACE_OPTIONS = { opponents: 5 } as const;
 
-/** Race modes whose OPPONENTS row is fixed, and whether their LAPS row is fixed (ELIMINATION) or unused (OVERTAKE). */
+/**
+ * Race modes whose OPPONENTS row is fixed, and whether their LAPS row is fixed (ELIMINATION) or unused (OVERTAKE,
+ * DRAFTING).
+ */
 function fixedRaceOptions(mode: RaceMode): Partial<RaceOptions> {
   return mode === "ELIMINATION" ? ELIMINATION_RACE_OPTIONS : mode === "RACELINE" ? RACELINE_RACE_OPTIONS
-    : mode === "OVERTAKE" ? OVERTAKE_RACE_OPTIONS : {};
+    : mode === "OVERTAKE" ? OVERTAKE_RACE_OPTIONS : mode === "DRAFTING" ? DRAFTING_RACE_OPTIONS : {};
 }
 const VOLUME_STEP = 0.1;
 const FOV_STEP = 5;

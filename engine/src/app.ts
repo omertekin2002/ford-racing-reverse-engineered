@@ -12,9 +12,10 @@ import { cupDefinitions, isCupPlayable, type CupDefinition } from "./game/cupSes
 import { AiDriver, type CarControlOutput } from "./game/aiDriver.js";
 import { CameraController, cameraPresetFromDefinition, type CameraMode, type CameraView } from "./game/cameraController.js";
 import {
-  aiPowerMultiplier, ELIMINATION_CARS, ELIMINATION_LAPS, isSupportedRaceMode, OVERTAKE_CARS, OVERTAKE_LAPS, overtakeRules,
-  RACELINE_CARS, RACELINE_RIBBON_OFF, RACELINE_RIBBON_ON, RaceManager, racingLineOffset, racingLineRibbon,
-  type GroundSampleFn, type OvertakeStatus, type RaceMode, type RaceObservation, type RacePhase, type RacelineStatus,
+  aiPowerMultiplier, DRAFTING_CARS, DRAFTING_LAPS, draftingRules, ELIMINATION_CARS, ELIMINATION_LAPS, isSupportedRaceMode,
+  OVERTAKE_CARS, OVERTAKE_LAPS, overtakeRules, RACELINE_CARS, RACELINE_RIBBON_OFF, RACELINE_RIBBON_ON, RaceManager,
+  racingLineOffset, racingLineRibbon, type DraftingStatus, type GroundSampleFn, type OvertakeStatus, type RaceMode,
+  type RaceObservation, type RacePhase, type RacelineStatus,
 } from "./game/raceManager.js";
 import {
   AI_GRID_HOLD_THROTTLE, aiControlToDrivingInput, applyOvertakeRecycle, driveAiRacer, overtakeTopSpeed, EMPTY_DRIVING, gridHoldInput, holdOnGrid, lineLateralOffset,
@@ -92,6 +93,14 @@ export interface EngineSnapshot {
   raceline: { energy: number; lapPercent: number; onLine: boolean; lineOffset: number } | null;
   /** OVERTAKE: seconds left, the count, the target, the result once the race ended, and the rivals moved ahead so far. */
   overtake: { timeLeft: number; overtakes: number; required: number; result: "WON" | "LOST" | null; recycles: number } | null;
+  /**
+   * DRAFTING: seconds left, the time limit (and per-catch extension), rivals caught and in the field, the result once
+   * the race ended, and the followed (or last followed) rival's bar.
+   */
+  drafting: {
+    timeLeft: number; timeLimit: number; caught: number; rivals: number; result: "WON" | "LOST" | null;
+    target: { id: string; power: number; following: boolean } | null;
+  } | null;
   boostCharges: number;
   boostActive: boolean;
   cameraMode: CameraMode;
@@ -155,6 +164,11 @@ interface ActiveRace {
   /** ELIMINATION: knock-outs already announced, and the latest cut's HUD notice (seconds since the cut). */
   eliminationsSeen: number;
   eliminationNotice?: { player: boolean; names: readonly string[]; time: number };
+  /** DRAFTING: display names by racer id, for the HUD bar's label. */
+  carNames?: ReadonlyMap<string, string>;
+  /** DRAFTING: catches already announced, and the latest one's HUD callout (seconds since the catch). */
+  draftingCatchesSeen: number;
+  draftingNotice?: { name: string; time: number; extension: boolean };
   /** RACELINE: the ground the racing-line ribbon sits on, and the ribbon's reused vertex buffer. */
   ground: GroundSampleFn;
   ribbonVertices?: Float32Array;
@@ -514,6 +528,7 @@ export const MODE_ICON_TEXTURES: Readonly<Record<RaceMode, string>> = {
   ELIMINATION: "GRAPHICS\\GAME\\COMMON\\MODEICON\\ELIMINAT.PSD",
   RACELINE: "GRAPHICS\\GAME\\COMMON\\MODEICON\\RACELINE.PSD",
   OVERTAKE: "GRAPHICS\\GAME\\COMMON\\MODEICON\\OVERT.PSD",
+  DRAFTING: "GRAPHICS\\GAME\\COMMON\\MODEICON\\CATCH.PSD",
 };
 /** Race-type names and CMODE.UI descriptions. */
 export const MODE_TEXT_KEYS: Readonly<Record<RaceMode, { name: string; description: string }>> = {
@@ -522,6 +537,7 @@ export const MODE_TEXT_KEYS: Readonly<Record<RaceMode, { name: string; descripti
   ELIMINATION: { name: "TXT_GAME_MODE_ELIMINATION", description: "TXT_GAME_MODE_ELIMINATION_RACE_DES" },
   RACELINE: { name: "TXT_GAME_MODE_RACING_LINE", description: "TXT_GAME_MODE_RACING_LINE_DES" },
   OVERTAKE: { name: "TXT_GAMEMODE_OVERTAKE", description: "TXT_GAMEMODE_OVERTAKE_DES" },
+  DRAFTING: { name: "TXT_GAME_MODE_DRAFTING", description: "TXT_GAME_MODE_DRAFTING_RACE_DES" },
 };
 /** fr3.exe overrides the MENU_RNG pulse TIME_LENGTH with 0.266667 s (`0x4a2af0`). */
 const MENU_PULSE_SECONDS = 0.266667;
@@ -590,7 +606,7 @@ export function isLargeUiTexture(entry: Pick<PcgEntry, "storedWidth" | "storedHe
 
 /**
  * The player's driving input for a race mode: boost exists only in RACING_BOOST and RACELINE (standard RACING,
- * ELIMINATION and OVERTAKE have no boost HUD).
+ * ELIMINATION, OVERTAKE and DRAFTING have no boost HUD).
  */
 export function playerDrivingInput(mode: RaceMode, driving: DrivingInput): DrivingInput {
   return mode === "RACING_BOOST" || mode === "RACELINE" || !driving.boost ? driving : { ...driving, boost: false };
@@ -640,6 +656,8 @@ export interface MenuSceneContext {
   readonly resultsPlayerIndex?: () => number | undefined;
   /** OVERTAKE: the result RCRES.UI shows instead of a finishing order. */
   readonly resultsOvertake?: () => OvertakeStatus | undefined;
+  /** DRAFTING: the result RCRES.UI shows instead of a finishing order. */
+  readonly resultsDrafting?: () => DraftingStatus | undefined;
 }
 
 /**
@@ -655,6 +673,23 @@ export function overtakeResultRows(
   const rows: [string, string][] = [
     [tr("TXT_GAME_RULE_OVERTAKE_NUMBER2", "NUMBER OF OVERTAKES:"), String(result.overtakes)],
     [tr("TXT_GAME_RULE_OVERTAKE_NUMBER", "REQUIRED NUMBER OF OVERTAKES:"), String(result.required)],
+  ];
+  if (won) rows.push([tr("TXT_RACE_RESULTS_TIME_REMAINING", "TIME REMAINING"), formatHudTime(result.timeLeft) ?? "--:--.--"]);
+  return { title: won ? tr("TXT_RACE_RESULTS_WON", "YOU WIN") : tr("TXT_RACE_RESULTS_LOST", "YOU LOSE"), rows };
+}
+
+/**
+ * RCRES.UI for a DRAFTING race, laid out as OVERTAKE's: `TXT_RACE_RESULTS_WON` / `_LOST` in place of the finishing
+ * position, then `TXT_RACE_RESULTS_OPPONENTS_CAUGHT` ("OPPONENTS DRAFTED") with the count and, on a win,
+ * `TXT_RACE_RESULTS_TIME_REMAINING` [I].
+ */
+export function draftingResultRows(
+  translation: TranslationTable, result: Pick<DraftingStatus, "caught" | "rivals" | "result" | "timeLeft">,
+): { title: string; rows: [string, string][] } {
+  const tr = (key: string, fallback: string) => lookupTranslation(translation, key) ?? fallback;
+  const won = result.result === "WON";
+  const rows: [string, string][] = [
+    [tr("TXT_RACE_RESULTS_OPPONENTS_CAUGHT", "OPPONENTS DRAFTED"), `${result.caught}/${result.rivals}`],
   ];
   if (won) rows.push([tr("TXT_RACE_RESULTS_TIME_REMAINING", "TIME REMAINING"), formatHudTime(result.timeLeft) ?? "--:--.--"]);
   return { title: won ? tr("TXT_RACE_RESULTS_WON", "YOU WIN") : tr("TXT_RACE_RESULTS_LOST", "YOU LOSE"), rows };
@@ -961,7 +996,7 @@ function buildScreenScene(state: MenuState, view: MenuView, ctx: MenuSceneContex
     case "MODE_SELECT": {
       const modes: [string, RaceMode][] = [
         ["BUTTON1", "RACING"], ["BUTTON2", "RACING_BOOST"], ["BUTTON3", "ELIMINATION"], ["BUTTON4", "RACELINE"],
-        ["BUTTON5", "OVERTAKE"],
+        ["BUTTON5", "OVERTAKE"], ["BUTTON6", "DRAFTING"],
       ];
       for (let i = 1; i <= 17; i++) reveal(`BUTTON${i}`, i <= modes.length);
       for (const [id, mode] of modes) screen.setNodeTexture(id, MODE_ICON_TEXTURES[mode]);
@@ -1113,14 +1148,15 @@ function buildScreenScene(state: MenuState, view: MenuView, ctx: MenuSceneContex
       ];
       const update = (v: MenuView) => {
         const o = v.raceOptions;
-        // Elimination fixes LAPS (3) and OPPONENTS (5), Raceline and Overtake OPPONENTS (5): fixed rows show their
-        // values but cannot be focused. Overtake ends on time or its target, so its LAPS row is greyed out and reads "-".
-        const fixed = o.mode === "ELIMINATION" || o.mode === "OVERTAKE" ? ["LAPS", "OPPS"]
-          : o.mode === "RACELINE" ? ["OPPS"] : [];
+        // Elimination fixes LAPS (3) and OPPONENTS (5), Raceline, Overtake and Drafting OPPONENTS (5): fixed rows show
+        // their values but cannot be focused. Overtake and Drafting end on their clock or target, so their LAPS row is
+        // greyed out and reads "-".
+        const lapless = o.mode === "OVERTAKE" || o.mode === "DRAFTING";
+        const fixed = o.mode === "ELIMINATION" || lapless ? ["LAPS", "OPPS"] : o.mode === "RACELINE" ? ["OPPS"] : [];
         for (const id of ["LAPS", "OPPS"]) screen.setNodeEnabled(id, !fixed.includes(id));
         const focused = screen.getFocusedId()?.toUpperCase() ?? "";
         if (fixed.includes(focused)) screen.setFocus(fixed.includes("LAPS") ? "FIELD" : "LAPS");
-        screen.setNodeTextRaw("LAPSNUMBER", o.mode === "OVERTAKE" ? "-" : String(o.laps));
+        screen.setNodeTextRaw("LAPSNUMBER", lapless ? "-" : String(o.laps));
         screen.setNodeTextRaw("OPPSNUMBER", String(o.opponents));
         screen.setNodeText("FIELDNUMBER", o.fieldType === "MATCH" ? "TXT_RACE_OPTIONS_AI_TYPE_SAME" : "TXT_RACE_OPTIONS_AI_TYPE_MIXED");
         screen.setNodeText("DIFFNUMBER", `TXT_OPTIONS_GAME_DIFFICULTY_${o.difficulty}`);
@@ -1349,17 +1385,21 @@ function buildScreenScene(state: MenuState, view: MenuView, ctx: MenuSceneContex
       armVerticalBar(screen, "VERTICAL_BOTTOM_BAR");
       const eliminatedText = lookupTranslation(ctx.translation, "TXT_INRACE_ELIMINATED") ?? "ELIMINATED";
       const overtake = mode === "OVERTAKE" ? ctx.resultsOvertake?.() : undefined;
-      if (overtake) {
+      const drafting = mode === "DRAFTING" ? ctx.resultsDrafting?.() : undefined;
+      const resultRows = overtake ? overtakeResultRows(ctx.translation, overtake)
+        : drafting ? draftingResultRows(ctx.translation, drafting) : undefined;
+      if (resultRows) {
         // German's TXT_GAME_RULE_OVERTAKE_NUMBER (347 px) outgrows the half-width name column, which ends near x 315:
-        // OVERTAKE's label column takes 0.6 of the list and its short values the rest [I].
+        // OVERTAKE's (and DRAFTING's) label column takes 0.6 of the list and its short values the rest [I].
         screen.setNodeSize("LISTBOX1", 0.6);
         screen.setNodePosition("LISTBOX2", 0.6, 0);
         screen.setNodeSize("LISTBOX2", 0.4);
       }
       const update = (v: MenuView) => {
-        if (overtake) {
-          // OVERTAKE has no finishing order: YOU WIN / YOU LOSE, then the count, the target and, on a win, the time left.
-          const rows = overtakeResultRows(ctx.translation, overtake);
+        if (resultRows) {
+          // OVERTAKE and DRAFTING have no finishing order: YOU WIN / YOU LOSE, then the count (and OVERTAKE's target)
+          // and, on a win, the time left.
+          const rows = resultRows;
           screen.setNodeTextRaw("BUTTON1", rows.title);
           screen.setListItems("LISTBOX1", rows.rows.map(([name]) => ({ text: name })));
           screen.setListItems("LISTBOX2", rows.rows.map(([, value]) => ({ text: value })));
@@ -1806,6 +1846,12 @@ export interface RaceHudSource {
   readonly raceline?: RacelineStatus;
   /** OVERTAKE: the clock and the count against the target. */
   readonly overtake?: Pick<OvertakeStatus, "timeLeft" | "overtakes" | "required">;
+  /** DRAFTING: the clock, the catches and the followed rival's bar. */
+  readonly drafting?: Pick<DraftingStatus, "timeLeft" | "caught" | "rivals" | "target">;
+  /** DRAFTING: display names by racer id (the bar's label and the catch callout). */
+  readonly carNames?: ReadonlyMap<string, string>;
+  /** DRAFTING: the latest catch's callout. */
+  readonly draftingNotice?: { readonly name: string; readonly time: number; readonly extension: boolean };
   readonly mapEnabled: boolean;
   readonly course: readonly HudPoint[];
   readonly cars: readonly HudVehicle[];
@@ -1820,6 +1866,14 @@ export function racelineSnapshot(status: RacelineStatus | undefined, lineOffset 
   return status
     ? { energy: status.energy, lapPercent: Math.round(100 * status.lapShare), onLine: status.onLine, lineOffset }
     : null;
+}
+
+/** The snapshot's DRAFTING fields. */
+export function draftingSnapshot(status: DraftingStatus): NonNullable<EngineSnapshot["drafting"]> {
+  return {
+    timeLeft: status.timeLeft, timeLimit: status.timeLimit, caught: status.caught, rivals: status.rivals,
+    result: status.result, target: status.target ? { ...status.target } : null,
+  };
 }
 
 /** The snapshot's OVERTAKE fields. */
@@ -1877,6 +1931,14 @@ export function buildRaceHudInput(source: RaceHudSource): HudModelInput {
       timeLeft: source.overtake.timeLeft, overtakes: source.overtake.overtakes, required: source.overtake.required,
     };
   }
+  if (source.mode === "DRAFTING" && source.drafting) {
+    const { timeLeft, caught, rivals, target } = source.drafting;
+    input.drafting = {
+      timeLeft, left: rivals - caught, rivals,
+      ...(target ? { target: { name: source.carNames?.get(target.id) ?? target.id, power: target.power, following: target.following } } : {}),
+      ...(source.draftingNotice ? { notice: source.draftingNotice } : {}),
+    };
+  }
   return input;
 }
 
@@ -1916,7 +1978,7 @@ export function buildQuickRaceSetups(
       transmission: "AUTO",
       opponentIds,
       ...(mode === "ELIMINATION" ? { opponents: ELIMINATION_CARS - 1 } : mode === "RACELINE" ? { opponents: RACELINE_CARS - 1 }
-        : mode === "OVERTAKE" ? { opponents: OVERTAKE_CARS - 1 } : {}),
+        : mode === "OVERTAKE" ? { opponents: OVERTAKE_CARS - 1 } : mode === "DRAFTING" ? { opponents: DRAFTING_CARS - 1 } : {}),
     });
   }
   return setups;
@@ -1947,7 +2009,8 @@ export function pickRaceField(
   const installed = new Set(installedIds);
   if (request.fixedField) return (request.opponentIds ?? []).filter(id => installed.has(id));
   const count = request.mode === "ELIMINATION" ? ELIMINATION_CARS - 1 : request.mode === "RACELINE" ? RACELINE_CARS - 1
-    : request.mode === "OVERTAKE" ? OVERTAKE_CARS - 1 : clamp(Math.trunc(request.opponents ?? 5), 0, 5);
+    : request.mode === "OVERTAKE" ? OVERTAKE_CARS - 1 : request.mode === "DRAFTING" ? DRAFTING_CARS - 1
+    : clamp(Math.trunc(request.opponents ?? 5), 0, 5);
   const preset = (request.opponentIds ?? []).filter(id => installed.has(id) && id !== playerId);
   const others = installedIds.filter(id => id !== playerId && !preset.includes(id));
   const group = groupOf(playerId);
@@ -2103,6 +2166,7 @@ export class FordRacing3App {
       resultsMode: () => this.activeRace?.setup.mode,
       resultsPlayerIndex: () => this.activeRace?.resultsPlayerIndex,
       resultsOvertake: () => this.activeRace?.race.overtake,
+      resultsDrafting: () => this.activeRace?.race.drafting,
     };
 
     this.menu = new MenuController({
@@ -2267,6 +2331,7 @@ export class FordRacing3App {
       playerEliminated: standing?.eliminatedOnLap !== undefined,
       raceline: race ? racelineSnapshot(race.race.raceline("player"), this.playerLineOffset(race)) : null,
       overtake: race?.race.overtake ? overtakeSnapshot(race.race.overtake) : null,
+      drafting: race?.race.drafting ? draftingSnapshot(race.race.drafting) : null,
       boostCharges: player?.physics.state.boostCharges ?? 0,
       boostActive: player?.physics.state.boostActive ?? false,
       cameraMode: race?.camera.mode ?? "CHASE_FAR",
@@ -3137,11 +3202,17 @@ export class FordRacing3App {
       const race = new RaceManager({
         line: racingLine,
         entrants,
-        laps: setup.mode === "ELIMINATION" ? ELIMINATION_LAPS : setup.mode === "OVERTAKE" ? OVERTAKE_LAPS : setup.laps,
+        laps: setup.mode === "ELIMINATION" ? ELIMINATION_LAPS : setup.mode === "OVERTAKE" ? OVERTAKE_LAPS
+          : setup.mode === "DRAFTING" ? DRAFTING_LAPS : setup.laps,
         mode: setup.mode,
         // OVERTAKE: the time limit, target and spacings for this track, the player car's group and the difficulty.
         ...(setup.mode === "OVERTAKE" ? {
           overtake: overtakeRules(this.assets.tables.overtake, trackId, playerCfg.car.fields.TIME_CAR_GROUP_TYPE, setup.difficulty),
+        } : {}),
+        // DRAFTING: the clock (DRTIME) and the rivals' power (DRMOD, else GAMEDATA) for the same track, group and level.
+        ...(setup.mode === "DRAFTING" ? {
+          drafting: draftingRules(this.assets.tables.drafting, trackId, playerCfg.car.fields.TIME_CAR_GROUP_TYPE,
+            setup.difficulty, this.assets.tables.game.difficulty[setup.difficulty]),
         } : {}),
         ground,
         startU: 0.02,
@@ -3157,8 +3228,9 @@ export class FordRacing3App {
       const automatic = setup.transmission === "AUTO";
       const lineHeights = spatial.lineHeights();
       // RACELINE: every AI car races with GAMEDATA's AI_RACELINE_POWER_BOOST for the difficulty; OVERTAKE with
-      // AI_OVERTAKE_POWER_MODIFIER (1.0, so unchanged); 1 elsewhere.
-      const aiPower = aiPowerMultiplier(setup.mode, difficulty);
+      // AI_OVERTAKE_POWER_MODIFIER (1.0, so unchanged); DRAFTING with the track's DRMOD or AI_DRAFTING_POWER_MODIFIER;
+      // 1 elsewhere.
+      const aiPower = race.draftingRules?.aiPower ?? aiPowerMultiplier(setup.mode, difficulty);
 
       const racers: RacerSlot[] = lineupCfgs.map((cfg, index) => {
         const gridSlot = race.grid[index]!;
@@ -3239,6 +3311,7 @@ export class FordRacing3App {
         finishHoldTimer: 0,
         finishedReported: false,
         eliminationsSeen: 0,
+        draftingCatchesSeen: 0,
         ground,
       };
       this.menu.setLoadProgress(requestId, 1);
@@ -3453,6 +3526,8 @@ export class FordRacing3App {
     if (mobile) {
       resolveRacerCollisions(racing, (a, b, impulse) => {
         if (impulse > 150 && (a === 0 || b === 0)) this.audio.playCollision(impulse);
+        // DRAFTING: a hit refills the rival's bar (the manager ignores it in other modes).
+        active.race.reportContact(racing[a]!.id, racing[b]!.id, impulse);
       });
     }
 
@@ -3463,6 +3538,7 @@ export class FordRacing3App {
       if (slot) applyOvertakeRecycle(slot, recycle);
     }
     this.announceEliminations(active, dt);
+    this.announceCatches(active, dt);
 
     // Countdown sounds fire at each chain step's keyframe a (0x68 / 0x69 / 0x67 / 0x66).
     const countdownTime = raceCountdownTime(active.race.phase, active.race.phaseElapsed);
@@ -3564,6 +3640,20 @@ export class FordRacing3App {
       player: fresh.some(out => out.isPlayer),
       names: fresh.map(out => active.racers.find(r => r.id === out.id)?.carName ?? out.id),
       time: 0,
+    };
+  }
+
+  /** DRAFTING: queue the HUD callout for a new catch (the caught car's name, and TIME EXTENSION! unless it was the last). */
+  private announceCatches(active: ActiveRace, dt: number): void {
+    if (active.draftingNotice) active.draftingNotice.time += dt;
+    const status = active.race.drafting;
+    if (!status || status.catches.length === active.draftingCatchesSeen) return;
+    const latest = status.catches[status.catches.length - 1]!;
+    active.draftingCatchesSeen = status.catches.length;
+    active.draftingNotice = {
+      name: active.racers.find(r => r.id === latest.id)?.carName ?? latest.id,
+      time: 0,
+      extension: status.caught < status.rivals,
     };
   }
 
@@ -3687,6 +3777,9 @@ export class FordRacing3App {
       eliminationNotice: active.eliminationNotice,
       raceline: active.race.raceline("player"),
       overtake: active.race.overtake,
+      drafting: active.race.drafting,
+      carNames: active.carNames ??= new Map(active.racers.map(r => [r.id, r.carName])),
+      draftingNotice: active.draftingNotice,
       mapEnabled: settings.trackMap,
       course: active.courseMap,
       cars: active.racers.map(r => ({
