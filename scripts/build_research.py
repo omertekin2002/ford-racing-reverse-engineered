@@ -10,7 +10,8 @@ Run it after scripts/acquire_demo.py has extracted the demo. It:
      scripts/record_compare.py, scripts/pcg_catalogue.py, scripts/routine_index.py and scripts/open_questions.py; the
      cars' references, indexed the other way round by text_database.car_usage() and checked against them, give each
      engine, gearbox, tyre, brake, body and setup section a "Used by cars" block and each Compare records matrix a
-     "Used by cars" column;
+     "Used by cars" column; setups.json is written bare, and the compare page derives the setups' effective fields
+     from its records;
   3. copies every committed analysis/ file those pages link to into
      <output>/evidence/, keeping its path under analysis/, and points the pages there;
   4. writes <output>/index.html, which links the eleven pages with their car, record,
@@ -29,7 +30,8 @@ Run it after scripts/acquire_demo.py has extracted the demo. It:
      external resource, every local link resolves to a file inside the output, every
      link to another page's fragment, such as the tyre, engine and gearbox pages'
      links to routines.html#<label> and routines.html#site-<va> and the compare page's
-     links to gearboxes.html#<id>, engines.html#<id>, tyres.html#<id>, brakes.html#<id> and routines.html#<label>,
+     links to gearboxes.html#<id>, engines.html#<id>, tyres.html#<id>, brakes.html#<id>, bodies.html#<id>,
+     setups.html#<id>, routines.html#<label> and routines.html#asm-copy_setup_record,
      and the car page's links to engines.html#engine-<name>, gearboxes.html#gearbox-<name>, tyres.html#tyre-<name>,
      brakes.html#brake-<name>, bodies.html#body-<name>, setups.html#setup-<name>, routines.html#site-<va> and
      routines.html#asm-load_car_database, the brake, body and setup pages' links to routines.html#asm-<routine file> and
@@ -140,15 +142,16 @@ def render_index(counts, pe, revision, evidence, answers=""):
              "other untagged line would be labelled unresolved.", f'{counts["engines"]} engine records'),
             ("gearboxes.html", "Gearboxes", "Each gearbox record's declarations as written.",
              f'{counts["gearboxes"]} gearbox records'),
-            ("compare.html", "Compare records", "Every gearbox and brake, and every engine's, tyre's and body's "
-             "effective values, lined up field by field, each value linked to its declaration and each field to its byte-checked "
+            ("compare.html", "Compare records", "Every gearbox and brake, and every engine's, tyre's, body's and "
+             "setup's effective values, lined up field by field, each value linked to its declaration and each field to its byte-checked "
              "store, each tyre's tables to the record they are read from, and which fields differ across the records.",
              f'{counts["compared_gearboxes"]} gearboxes, {len(record_dossier.GEARBOX_FIELD_STORES)} fields each; '
              f'{counts["compared_engines"]} engines, {len(record_dossier.ENGINE_FIELD_STORES)} fields each; '
              f'{counts["compared_tyres"]} tyres, {len(TYRE_SCALAR_STORES)} scalar fields and '
              f'{len(RESOLVED_TYRE_TABLES)} tables each; {counts["compared_brakes"]} brakes, '
              f'{len(record_compare.brake_columns())} stored values each; {counts["compared_bodies"]} bodies, '
-             f'{len(record_compare.body_columns())} stored values each'),
+             f'{len(record_compare.body_columns())} stored values each; {counts["compared_setups"]} setups, '
+             f'{len(record_compare.setup_columns())} stored values each'),
             ("tyres.html", "Tyres", "Each tyre's declarations beside the source of its five resolved tables, the "
              "declaration each inheriting tyre's scalar fields end up with, and the byte-checked instruction sites "
              "behind each.", f'{counts["tyres"]} tyre records'),
@@ -208,8 +211,9 @@ def build(game_dir=DEFAULT_GAME, output=DEFAULT_OUTPUT, analysis=ANALYSIS, revis
             work = Path(work)
             evidence_path = analysis / ROUTINE_EVIDENCE["evidence"]
             bases = car_reference_bases(load_json(evidence_path, "Field evidence"), load_tag_ids(analysis / "tags.json"))
-            # setups.json is written bare: car_page.build() and setup_dossier.build() read only its records, and the
-            # setup replays (setup_aerofoil_angles() and the rest) belong to scripts/text_database.py's own output.
+            # setups.json is written bare: car_page.build(), setup_dossier.build() and record_compare.build() read
+            # only its records (the compare page derives the effective fields itself), and the setup replays
+            # (setup_aerofoil_angles() and the rest) belong to scripts/text_database.py's own output.
             write_databases(game_dir, work, load_known_tags(analysis / "tags.json"),
                             ("engines", "gearboxes", "tyres", "brakes", "bodies", "setups", "cars"), bases=bases,
                             bare=("setups",))
@@ -247,10 +251,11 @@ def build(game_dir=DEFAULT_GAME, output=DEFAULT_OUTPUT, analysis=ANALYSIS, revis
                                                    entrance=True, evidence_path=analysis / TYRE_EVIDENCE["evidence"],
                                                    selected=analysis / "selected", car_usage=usage, game_dir=game_dir)
             counts.update(record_compare.build(work / "gearboxes.json", work / "engines.json", work / "tyres.json",
-                                               work / "brakes.json", work / "bodies.json", game_dir, pe_path,
-                                               staging / record_compare.PAGE, revision,
+                                               work / "brakes.json", work / "bodies.json", work / "setups.json",
+                                               game_dir, pe_path, staging / record_compare.PAGE, revision,
                                                entrance=True, manifest_path=analysis / GAME_MANIFEST,
-                                               status_path=status_path, car_usage=usage))
+                                               status_path=status_path, car_usage=usage,
+                                               selected=analysis / "selected"))
             counts["questions"] = open_questions.build(
                 work / "engines.json", work / "tyres.json", analysis / QUESTION_EVIDENCE["evidence"],
                 analysis / QUESTION_EVIDENCE["pcg_index"], pe_path, staging / open_questions.PAGE, revision,
@@ -421,7 +426,8 @@ def main():
           f"({counts['compared_engines']} compared), "
           f"{counts['gearboxes']} gearboxes ({counts['compared_gearboxes']} compared), {counts['tyres']} tyres "
           f"({counts['compared_tyres']} compared), {counts['brakes']} brakes ({counts['compared_brakes']} compared), "
-          f"{counts['bodies']} bodies ({counts['compared_bodies']} compared), {counts['setups']} setups, "
+          f"{counts['bodies']} bodies ({counts['compared_bodies']} compared), {counts['setups']} setups "
+          f"({counts['compared_setups']} compared), "
           f"{counts['pcg_collections']} PCG collections, "
           f"{counts['pcg_graphics']} graphics, {counts['routines']} routines and {counts['questions']} open questions")
 
