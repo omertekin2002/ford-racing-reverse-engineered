@@ -37,6 +37,10 @@ export const DEFAULT_TRACKS = ["ENGAF", "DTOWN1F", "TMONZA", "ICEAF"];
 /** Race time run after the Racing phase starts, before sampling (the TypeScript bench's default). */
 export const DEFAULT_WARMUP_SECONDS = 60;
 export const DEFAULT_SAMPLE_FRAMES = 300;
+/** OVERTAKE's and DRAFTING's defaults: their clock (DRTIME gives 17.5 s on ENGAF) ends the race well inside 60 s. */
+export const TIMED_MODES = ["OVERTAKE", "DRAFTING"];
+export const TIMED_WARMUP_SECONDS = 3;
+export const TIMED_SAMPLE_FRAMES = 120;
 /**
  * Laps per race. The page's default is three, which a short track can finish inside the warm-up and the sample at a
  * real GPU's frame rate; nine (the menu's most) keeps the car racing however long the bench runs.
@@ -73,14 +77,16 @@ const USAGE = `Usage: node rust/crates/fr3-play/web/bench.mjs [options]
   --field <same|mixed>  Race the AI the menus' FIELD picks, their car packs fetched (default: the sweep lineup)
   --opponents <n>       AI cars, 0 to 5 (default: 5)
   --mode <mode>         ${MODES.join(", ")} (default: RACING). OVERTAKE and DRAFTING
-                        end on their clock: keep --warmup-seconds short enough that the race is still on.
+                        end on their clock, so they default to a short warm-up and sample.
                         ELIMINATION, RACELINE, OVERTAKE and DRAFTING race 5 rivals, and all but RACELINE
                         fix their laps: those modes refuse --opponents and --laps
   --cup <id>            Race a COMP.DAT cup's round instead (?cup=&round=): its car, rivals, laps, mode and
                         difficulty; --tracks names the round's track, which the race must be on
   --round <k>           The cup's round, from 1 (default: 1)
-  --warmup-seconds <s>  Race time to run after the race starts before sampling (default: ${DEFAULT_WARMUP_SECONDS})
-  --sample-frames <n>   Game frames to sample per track, at most ${MAX_SAMPLE_FRAMES} (default: ${DEFAULT_SAMPLE_FRAMES})
+  --warmup-seconds <s>  Race time to run after the race starts before sampling (default: ${DEFAULT_WARMUP_SECONDS};
+                        ${TIMED_WARMUP_SECONDS} for ${TIMED_MODES.join(" and ")})
+  --sample-frames <n>   Game frames to sample per track, at most ${MAX_SAMPLE_FRAMES} (default: ${DEFAULT_SAMPLE_FRAMES};
+                        ${TIMED_SAMPLE_FRAMES} for ${TIMED_MODES.join(" and ")})
   --width <px>          Browser viewport width (default: 1280)
   --height <px>         Browser viewport height (default: 720)
   --timeout <s>         Per-track time limit in seconds (default: 600)
@@ -122,8 +128,6 @@ export function parseOptions(argv, cwd = process.cwd()) {
   });
   if (values.all && values.tracks) throw new Error("Pass either --tracks or --all, not both");
   if (values.site && values.url) throw new Error("Pass either --site or --url, not both");
-  const sampleFrames = positiveInt(values["sample-frames"] ?? DEFAULT_SAMPLE_FRAMES, "--sample-frames");
-  if (sampleFrames > MAX_SAMPLE_FRAMES) throw new Error(`--sample-frames must be at most ${MAX_SAMPLE_FRAMES}`);
   const mode = values.mode?.trim().toUpperCase() ?? "RACING";
   if (!MODES.includes(mode)) throw new Error(`--mode must be one of ${MODES.join(", ")}, got ${values.mode}`);
   // The race ignores a field size or lap count its mode fixes: refuse one, and report what it races.
@@ -133,6 +137,10 @@ export function parseOptions(argv, cwd = process.cwd()) {
       throw new Error(`--mode ${mode} fixes --${name} at ${fixed[name]}: drop --${name}`);
     }
   }
+  const timed = TIMED_MODES.includes(mode);
+  const sampleFrames = positiveInt(values["sample-frames"] ?? (timed ? TIMED_SAMPLE_FRAMES : DEFAULT_SAMPLE_FRAMES),
+    "--sample-frames");
+  if (sampleFrames > MAX_SAMPLE_FRAMES) throw new Error(`--sample-frames must be at most ${MAX_SAMPLE_FRAMES}`);
   const laps = fixed.laps ?? positiveInt(values.laps ?? DEFAULT_LAPS, "--laps");
   if (laps > 9) throw new Error("--laps must be at most 9 (the menu's most)");
   const field = values.field?.trim().toLowerCase() ?? null;
@@ -167,7 +175,8 @@ export function parseOptions(argv, cwd = process.cwd()) {
     mode,
     cup,
     round,
-    warmupSeconds: positiveNumber(values["warmup-seconds"] ?? DEFAULT_WARMUP_SECONDS, "--warmup-seconds"),
+    warmupSeconds: positiveNumber(values["warmup-seconds"] ?? (timed ? TIMED_WARMUP_SECONDS : DEFAULT_WARMUP_SECONDS),
+      "--warmup-seconds"),
     sampleFrames,
     width: positiveInt(values.width ?? 1280, "--width"),
     height: positiveInt(values.height ?? 720, "--height"),

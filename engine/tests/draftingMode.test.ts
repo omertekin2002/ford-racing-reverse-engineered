@@ -7,7 +7,8 @@ import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-  aiReferenceGap, buildRaceHudInput, draftingResultRows, draftingSnapshot, playerDrivingInput, type RaceHudSource,
+  aiReferenceGap, buildRaceHudInput, cupRoundDetail, draftingResultRows, draftingSnapshot, playerDrivingInput,
+  type RaceHudSource,
 } from "../src/app";
 import {
   loadDraftingTables, parseGameData, parseTrackGroupValues, resolveCarConfig, type DraftingTables, type RacingLine,
@@ -130,6 +131,10 @@ test("DRAFTING is a playable six-car mode with no boost, raced from CMODE and in
   // Its round races the cup's listed field, which must fill the six-car grid.
   assert.equal(isCupPlayable({ ...cup, opponentCarIds: ["b"] }), false);
   assert.equal(new CupSession(cup).currentRound?.mode, "DRAFTING");
+  // CMPDS's next round shows no laps for a timed round (it never ends on them).
+  assert.equal(cupRoundDetail("ENGLAND", "DRAFTING", "DRAFTING", "3 LAPS"), "ENGLAND, DRAFTING");
+  assert.equal(cupRoundDetail("ENGLAND", "OVERTAKE", "OVERTAKE", "3 LAPS"), "ENGLAND, OVERTAKE");
+  assert.equal(cupRoundDetail("ENGLAND", "STANDARD RACE", "RACING", "3 LAPS"), "ENGLAND, STANDARD RACE, 3 LAPS");
   // Other modes carry no drafting state, and a contact report changes nothing in them.
   const racing = new RaceManager({ line, entrants, laps: 3, mode: "RACING" });
   racing.reportContact("p", "a1", 1e6);

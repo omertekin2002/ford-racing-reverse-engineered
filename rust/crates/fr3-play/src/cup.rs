@@ -175,16 +175,22 @@ fn fixed_grid(mode: RaceMode) -> Option<usize> {
     }
 }
 
-/// `isCupPlayable`: the cup has rounds, every round is a mode this build plays, every fixed-grid round's grid is the
-/// cup's car and rivals (a cup round races its listed field, and the race refuses any other size), and its car,
-/// rivals and tracks are installed (as `has_car` and `has_track` say).
-pub fn is_cup_playable(cup: &CupDefinition, has_car: impl Fn(&str) -> bool, has_track: impl Fn(&str) -> bool) -> bool {
+/// A fixed-grid round the cup's car and rivals do not fill (a cup round races its listed field, and the race refuses
+/// any other size): `(the cup's grid, the grid that round races)`.
+pub fn cup_grid_mismatch(cup: &CupDefinition) -> Option<(usize, usize)> {
     let grid = 1 + cup.opponent_car_ids.len();
+    (cup.rounds.iter())
+        .filter_map(|round| playable_mode(&round.gameplay_id).and_then(fixed_grid))
+        .find(|&cars| cars != grid)
+        .map(|cars| (grid, cars))
+}
+
+/// `isCupPlayable`: the cup has rounds, every round is a mode this build plays, no fixed-grid round lacks cars
+/// ([`cup_grid_mismatch`]), and its car, rivals and tracks are installed (as `has_car` and `has_track` say).
+pub fn is_cup_playable(cup: &CupDefinition, has_car: impl Fn(&str) -> bool, has_track: impl Fn(&str) -> bool) -> bool {
     !cup.rounds.is_empty()
         && unsupported_cup_modes(cup).is_empty()
-        && (cup.rounds.iter())
-            .filter_map(|round| playable_mode(&round.gameplay_id).and_then(fixed_grid))
-            .all(|cars| cars == grid)
+        && cup_grid_mismatch(cup).is_none()
         && has_car(&cup.player_car_id)
         && cup.opponent_car_ids.iter().all(|id| has_car(id))
         && cup.rounds.iter().all(|round| has_track(&round.track_id))
@@ -470,6 +476,12 @@ pub fn cup_round_setup(
             unsupported.join(", ")
         ));
     }
+    if let Some((grid, cars)) = cup_grid_mismatch(cup) {
+        return Err(format!(
+            "cup={}: locked, a round races {cars} cars but the cup lists {grid}",
+            cup.id
+        ));
+    }
     let has_car = |id: &str| find(cars, id).is_some() || (id != cup.player_car_id && find(pool, id).is_some());
     if !is_cup_playable(cup, has_car, |id| find(tracks, id).is_some()) {
         let mut missing: Vec<String> = Vec::new();
@@ -616,6 +628,8 @@ mod tests {
         let mut short = drafting.clone();
         short.opponent_car_ids.pop();
         assert!(!is_cup_playable(&short, |_| true, |_| true));
+        assert_eq!(cup_grid_mismatch(&short), Some((5, 6)));
+        assert_eq!(cup_grid_mismatch(&drafting), None);
         let mut racing = cup(vec![round("ENGAF", "RACING")]);
         racing.opponent_car_ids.pop();
         assert!(is_cup_playable(&racing, |_| true, |_| true));

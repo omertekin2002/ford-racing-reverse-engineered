@@ -672,13 +672,13 @@ node rust/crates/fr3-play/web/bench.mjs --tracks TMONZA     # one track
 node rust/crates/fr3-play/web/bench.mjs --all --warmup-seconds 5 --sample-frames 60   # every track, quickly
 node rust/crates/fr3-play/web/bench.mjs --car BOSS_302 --field same   # the menus' AI field (bundle built with --cars all)
 node rust/crates/fr3-play/web/bench.mjs --cup COMPETITION1 --round 1 --tracks JAPBF   # a cup round (--tracks: its track)
-node rust/crates/fr3-play/web/bench.mjs --mode DRAFTING --tracks ENGAF --warmup-seconds 10   # another mode (?mode=)
+node rust/crates/fr3-play/web/bench.mjs --mode DRAFTING --tracks ENGAF   # another mode (?mode=)
 node rust/crates/fr3-play/web/bench.mjs --help              # every option (--site, --url, --car, --laps, ...)
 ```
 
 It serves `rust/target/fr3-play-web` (`--site`) from 127.0.0.1, or benches a bundle already served (`--url`), and
 for each track opens `index.html?track=<ID>&mode=RACING&laps=9&autopilot` (`--mode` for another mode; OVERTAKE and
-DRAFTING end on their clock, so keep `--warmup-seconds` short for them; the modes that fix the field or the laps refuse
+DRAFTING end on their clock, so they default to a 3 s warm-up and 120 sampled frames; the modes that fix the field or the laps refuse
 `--opponents` or `--laps` and report what they race) in a fresh context, Chromium on
 SwiftShader as `web/smoke.mjs` launches it. It waits for the first frame, the race screen and the `Racing` phase,
 runs 60 s of race time on the autopilot (`--warmup-seconds`), then reads `fr3Stats()` at every animation frame until

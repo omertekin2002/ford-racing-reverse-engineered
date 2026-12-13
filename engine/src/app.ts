@@ -1697,11 +1697,19 @@ function buildCupDetailsScene(screen: UiScreenInstance, view: MenuView, ctx: Men
   const next = cup ? rounds[cup.roundIndex] : undefined;
   screen.setNodeText("REWARDS_TITLE_TXT", next ? "TXT_COMPETITION_DETAILS_NEXT_ROUND" : null);
   screen.setNodeTextRaw("COMPETITION_DETAIL_TYPE_AVAILABLE_TO_WIN_TEXT", next
-    ? `${fullTrackName(next.trackId)}, ${modeName(ctx.translation, next.gameplayId)}, ${
-      tr(`TXT_COMP_ROUND_INTRO_${next.laps}_LAP`, `${next.laps} LAPS`)}`
+    ? cupRoundDetail(fullTrackName(next.trackId), modeName(ctx.translation, next.gameplayId), next.gameplayId,
+      tr(`TXT_COMP_ROUND_INTRO_${next.laps}_LAP`, `${next.laps} LAPS`))
     : null);
   screen.setNodeVisible("TABLE_FOOTER_LEADER_BOARD_BUTTON_BACKGROUND", false);
   return { screen, actions: { ACCEPT: "launch" } };
+}
+
+/**
+ * CMPDS's next-round detail: track, race type and COMP.DAT's laps. OVERTAKE and DRAFTING end on their clock or
+ * target, never on laps, so their rounds show no lap count.
+ */
+export function cupRoundDetail(track: string, mode: string, gameplayId: string, laps: string): string {
+  return gameplayId === "OVERTAKE" || gameplayId === "DRAFTING" ? `${track}, ${mode}` : `${track}, ${mode}, ${laps}`;
 }
 
 const CMPDS_LISTS = {
