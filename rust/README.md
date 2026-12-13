@@ -196,7 +196,9 @@ a counted list), each track's `STATIC.DAT` (`parse_static_sounds`, 11 or 12 valu
 (`parse_speech_database`). The track extras read `TRK_PART.TPE` (`parse_track_particles`, `BEGIN:EFFECT` blocks), the
 `BONUS/` files (`parse_track_bonuses`, ending at `:END_SUB_SCRIPT` with no `:END`), the `CONES/` files
 (`parse_track_cones`, `TrackCone::Cone` and `TrackCone::Trigger` with `f`-suffixed positions), `TIME/TIME.DAT` and the
-`TUNING/` tables (`parse_track_group_values`, three `f`-suffixed values per car group, `:END` optional) and the
+`TUNING/` tables (`parse_track_group_values`, three `f`-suffixed values per car group, `:END` optional;
+`load_drafting_tables` reads `DRTIME.DAT` and `DRMOD.DAT` with `identical_duplicate_tracks`, which skips a repeated
+track only when its rows match, and loads a missing file as an empty table) and the
 `VIBRATE/` patterns (`parse_vibration_patterns`, where the next `BEGIN_VIBRATION` closes an unclosed one, as in the
 demo's PS2 `SKID`). With these, every parser `databases.ts` exports has a Rust port.
 
@@ -287,11 +289,14 @@ field and laps, OVERTAKE's rules, checkpoints, intro and countdown lengths, too 
 runs the phases (intro, the 3-2-1 countdown with "GO!", racing, finished, with a step split where the countdown ends),
 credits laps through ordered checkpoints from each car's observed track progress, times laps and the finish to the
 fraction of the step at which the line was crossed (and cuts the player's finishing step there), tracks wrong-way
-driving, and plays all five modes: RACING, RACING_BOOST (charges refilled each lap, `try_boost`), ELIMINATION (the last
+driving, and plays all six modes: RACING, RACING_BOOST (charges refilled each lap, `try_boost`), ELIMINATION (the last
 two cars cut on each lap but the last, places locked), RACELINE (the player's boost energy charged on the racing line,
 the lap's share on it) and OVERTAKE (the clock stopped at the limit part way through a step, passes counted, passed
-rivals recycled ahead of the field for the caller to place). `standings()`, `final_standings()`, `eliminations()`,
-`overtake()`, `raceline(id)`, `countdown_label()` and `finish_control()` (the player's controls easing into the AI's
+rivals recycled ahead of the field for the caller to place) and DRAFTING (the player at the back of the grid, a clock
+extended at every catch but the last, the followed rival's slipstream bar drained from 5-20 m behind and refilled by
+a contact reported through `report_contact`, caught rivals leaving like an ELIMINATION knock-out, WON or LOST).
+`drafting_rules` reads the clock and the rivals' power from the DRTIME/DRMOD tables. `standings()`, `final_standings()`,
+`eliminations()`, `overtake()`, `drafting()`, `raceline(id)`, `countdown_label()` and `finish_control()` (the player's controls easing into the AI's
 after the finish) return TypeScript's bits. `QuickRaceSelector` and `overtakeRules` (the OT_TIME/OTLIMIT/OTSPC table
 lookup, whose tables fr3-formats does not parse yet) are not ported; the caller passes an `OvertakeRules`.
 
@@ -765,14 +770,15 @@ the barriers for two seconds in every fifteen and presses reset when stuck: abou
 state, its track progress and the summed lap progress (113 values) with TypeScript's bit for bit;
 `examples/track_parity.rs` runs it in WebAssembly too. Its race rules oracle test checks that `RaceManager::new`
 rejects the same setups with the same messages, then runs three scenarios on every installed track, cycling through the
-five modes with random field sizes, player slots, laps, checkpoints, intro and countdown lengths, start progress, boost
-charges and durations, OVERTAKE rules and RULES.DAT limits, whose synthetic cars a seeded generator (the same one in
+six modes with random field sizes, player slots, laps, checkpoints, intro and countdown lengths, start progress, boost
+charges and durations, OVERTAKE and DRAFTING rules and RULES.DAT limits, whose synthetic cars a seeded generator (the same one in
 both languages) drives forwards, backwards and in jumps, sometimes exactly onto the finish line, a checkpoint or the
 RACELINE tolerance, with skewed headings, threshold speeds, dropped, duplicated and NaN observations, boost requests,
-and zero, negative and NaN steps; then (with the script's `--races`) real races on every tenth track, one per mode in
+and zero, negative and NaN steps (in DRAFTING, a player that chases a rival in and out of its slipstream window and
+car-to-car contacts with impulses on and around the threshold); then (with the script's `--races`) real races on every tenth track, one per mode in
 turn: six `sim::Vehicle` cars on `TrackSpatial` held on their grid slots through the countdown, driven and observed as
 the app observes them, recycled where OVERTAKE says, to two seconds after the finish. After every frame it compares the
-phase, the countdown label, the standings, the eliminations, OVERTAKE's and RACELINE's status, boost answers,
+phase, the countdown label, the standings, the eliminations, OVERTAKE's, RACELINE's and DRAFTING's status, boost answers,
 recycles, `finish_control` and (in the races) every car's position and speed with TypeScript's bit for bit;
 `examples/race_parity.rs` runs it in WebAssembly too. Its AI oracle test measures every installed car's AI limits,
 then runs 20,000 cases of the race-step helpers with random and exact-threshold inputs (`ai_control_to_driving_input`,
@@ -782,8 +788,8 @@ touching, some twins in the same pose whose sphere centres coincide and whose de
 driver sequences on every installed track (random options and synthetic cars that stop, slide, reverse, climb and park
 dead on the line, up to seven cars around them, some parked or level with each other, zero, negative, NaN and odd
 steps, resets), comparing the controls and all of the driver's state after every frame; then (with the script's
-`--races`) the engine's own `runSweepTrack` on every installed track, cycling through RACING, RACING_BOOST, RACELINE and
-OVERTAKE and the three difficulty levels, 45 s from GO, and on every tenth track a 2-lap race to the finish, comparing
+`--races`) the engine's own `runSweepTrack` on every installed track, cycling through RACING, RACING_BOOST, RACELINE,
+OVERTAKE and DRAFTING and the three difficulty levels, 45 s from GO, and on every tenth track a 2-lap race to the finish, comparing
 the race status and every car's body, recovery timers, AI state and car-to-car impulse after every frame, and the
 sweep's results; `examples/ai_parity.rs` runs it in WebAssembly too. They need oracles written by the
 TypeScript engine, the physics ones with Node 24, and skip themselves without them (outside CI):

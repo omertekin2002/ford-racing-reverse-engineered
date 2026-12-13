@@ -16,8 +16,9 @@ plays them.
 | `DRAFTING` | `MODEICON\CATCH.PSD` | `TXT_GAME_MODE_DRAFTING`, `TXT_GAME_MODE_DRAFTING_RACE_DES` | 6 | none: clock |
 
 The other modes (`DUEL` and the locked ones) are not implemented yet.
-`DRAFTING` plays only in the TypeScript build, and not in cups yet (see
-[Drafting](#drafting)).
+`DRAFTING` plays only in the TypeScript build, and not in cups yet. Its race
+rules also run in Rust's `fr3-physics`, but `fr3-play` does not offer the mode
+yet (see [Drafting](#drafting)).
 
 ## Quick Race
 
@@ -474,11 +475,16 @@ reading of the sources above. The code is in `engine/src/game/raceManager.ts`
   then `TXT_RACE_RESULTS_OPPONENTS_CAUGHT` with the count (`2/5`) and, on a
   win, `TXT_RACE_RESULTS_TIME_REMAINING`, in OVERTAKE's wider label column
   (`draftingResultRows` in `engine/src/app.ts`).
-- **Not in cups, not in Rust yet.** Cups race the modes in `CUP_RACE_MODES`,
-  which leaves `DRAFTING` out, so `COMPETITION10` stays locked in both builds
-  and `rust-oracle-cup` keeps agreeing with the Rust cup rules. The Rust port
-  (`fr3-physics`, `fr3-play`) and unlocking `COMPETITION10` are the next
-  slice.
+- **Not in cups; the Rust rules, but not the Rust game.** Cups race the modes
+  in `CUP_RACE_MODES`, which leaves `DRAFTING` out, so `COMPETITION10` stays
+  locked in both builds and `rust-oracle-cup` keeps agreeing with the Rust cup
+  rules. The rules above (the `DRTIME`/`DRMOD` tables, the clock and its
+  extensions, the slipstream bars, contacts and catches) are ported to
+  `fr3-physics` (`RaceMode::Drafting`, `drafting_rules`, `RaceManager`), and
+  `fr3-formats` loads the two tables with the same `identicalDuplicateTracks`
+  check. `fr3-play` keeps the mode out of its menus, `?mode=` and cups
+  (`PLAYABLE_MODES`), so its CMODE, ROPT, HUD and RCRES screens and unlocking
+  `COMPETITION10` are the next slice.
 
 ### Checking it
 
@@ -491,6 +497,15 @@ locked and the race sweep's DRAFTING mode. `engine/tests/app.test.ts` and
 `engine/tests/menuHud.test.ts` cover CMODE, ROPT and RCRES in every installed
 language. `npm --prefix engine run race-sweep -- --mode DRAFTING` races every
 installed track ([race-sweep.md](race-sweep.md#drafting-257) has the results).
+
+In Rust, the `fr3-physics` unit tests cover the table fallbacks, the
+constructor's errors, the grid, following, refills and held contacts, catches,
+the win and the loss. `engine/scripts/rust-oracle-race-rules.ts` plays DRAFTING
+scenarios (with a chasing player and reported contacts) and, with `--races`,
+real DRAFTING races, which `race_oracle.rs` replays bit for bit;
+`rust-oracle-ai.ts`'s `--races` sweeps include DRAFTING for `ai_oracle.rs`, and
+`rust-oracle-sound.ts` checks the `DRTIME`/`DRMOD` parse, with fuzzed repeated
+tracks, against `fr3-formats`.
 
 ## Cups
 
