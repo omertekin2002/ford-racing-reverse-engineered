@@ -280,7 +280,8 @@ pub struct Front {
 
 impl Front {
     /// The menu over `files`, or straight into `race` when one is given; `field` picks that race's AI as the menus'
-    /// ROPT.UI FIELD would (`opponent_count` of them), where `None` races the sweep lineup.
+    /// ROPT.UI FIELD would (`opponent_count` of them), where `None` races the sweep lineup. A `cup` races that COMP.DAT
+    /// cup round instead ([`crate::cup::cup_round_setup`]), or fails with why it cannot.
     pub fn new(
         files: Files,
         renderer: &mut Renderer,
@@ -288,7 +289,9 @@ impl Front {
         mut initial: RaceSetup,
         race: bool,
         field: Option<crate::ui::menu::FieldType>,
+        cup: Option<&crate::cup::CupLaunch>,
     ) -> Result<Front, String> {
+        let race = race || cup.is_some();
         let library = Library::load(files.vfs(), renderer)?;
         let (tracks, cars) = match &files {
             Files::Packs { manifest, .. } if !manifest.tracks.is_empty() => (
@@ -300,7 +303,15 @@ impl Front {
                 available_cars(files.vfs(), &library.tables),
             ),
         };
-        if let Some(field) = field
+        if let Some(launch) = cup {
+            let text = crate::session::read_text(files.vfs(), crate::cup::COMP_DAT)?;
+            let competitions =
+                fr3_formats::databases::parse_competitions(&text).map_err(|e| format!("COMP.DAT: {e}"))?;
+            let definitions = crate::cup::cup_definitions(&competitions);
+            let pool = field_pool(&files, &cars);
+            initial =
+                crate::cup::cup_round_setup(&definitions, launch, &library.tables, &cars, &pool, &tracks, &initial)?;
+        } else if let Some(field) = field
             && initial.opponents.is_empty()
         {
             let request = crate::field::FieldRequest {

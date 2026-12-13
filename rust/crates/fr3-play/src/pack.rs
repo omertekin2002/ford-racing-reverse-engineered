@@ -2,8 +2,8 @@
 //!
 //! - `fr3-play pack` writes `race.pak`: every file one race reads (its track, its six cars, the databases, the fonts
 //!   and the player car's sounds).
-//! - `fr3-play packs` writes a pack set the menus race from: `base.pak` with the databases, fonts, shared sounds, the
-//!   AI lineup's cars, a `PACKS.TXT` manifest and every car's measured AI limits (`AILIMITS.TXT`), then
+//! - `fr3-play packs` writes a pack set the menus race from: `base.pak` with the databases (COMP.DAT's cups too),
+//!   fonts, shared sounds, the AI lineup's cars, a `PACKS.TXT` manifest and every car's measured AI limits (`AILIMITS.TXT`), then
 //!   `track-<ID>.pak` per track and `car-<ID>.pak` per car (its model unless the base has it, and its engine sounds),
 //!   which the browser fetches only when a race needs them, and `effects.pak` with the impact and boost sounds (misc.spc), which it fetches once the first race has
 //!   started: they are not heard before an impact or a boost. Beside them goes `packs.json`, the page's list of the
@@ -197,6 +197,8 @@ pub fn write_pack_set(
     for font in FONT_FILES {
         recording.read(font).map_err(|e| e.to_string())?;
     }
+    // The cups, for `?cup=&round=` (a game without them races no cup).
+    let _ = recording.read(crate::cup::COMP_DAT);
     let mut audio = GameAudio::offline(48_000);
     audio.load_shared(&recording);
     for id in SWEEP_LINEUP {

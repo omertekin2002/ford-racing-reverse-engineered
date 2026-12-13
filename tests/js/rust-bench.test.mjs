@@ -21,6 +21,8 @@ test("the Rust bench defaults to the TypeScript bench's tracks and warm-up, and 
   assert.equal(options.car, null);
   assert.equal(options.field, null);
   assert.equal(options.opponents, null);
+  assert.equal(options.cup, null);
+  assert.equal(options.round, null);
   assert.equal(options.url, null);
   assert.equal(options.manifest, DEFAULT_MANIFEST);
   assert.ok(options.site.endsWith(path.join("rust", "target", "fr3-play-web")));
@@ -53,6 +55,15 @@ test("the Rust bench parses its options and rejects bad values", () => {
   assert.throws(() => parseOptions(["--laps", "0"]), /positive integer/);
   assert.throws(() => parseOptions(["--warmup-seconds", "0"]), /positive number/);
   assert.throws(() => parseOptions(["--bogus"]));
+  const cup = parseOptions(["--cup", "competition2", "--round", "3", "--tracks", "engcr"]);
+  assert.deepEqual([cup.cup, cup.round, cup.tracks], ["COMPETITION2", 3, ["ENGCR"]]);
+  assert.equal(parseOptions(["--cup", "COMPETITION1", "--tracks", "JAPBF"]).round, 1);
+  assert.throws(() => parseOptions(["--round", "2"]), /--round needs --cup/);
+  assert.throws(() => parseOptions(["--cup", "COMPETITION1"]), /--cup needs --tracks/);
+  assert.throws(() => parseOptions(["--cup", "COMPETITION1", "--all"]), /--cup needs --tracks/);
+  assert.throws(() => parseOptions(["--cup", "COMPETITION1", "--round", "0", "--tracks", "JAPBF"]), /positive integer/);
+  assert.throws(() => parseOptions(["--cup", "COMPETITION1", "--tracks", "JAPBF", "--laps", "2"]), /drop --laps/);
+  assert.throws(() => parseOptions(["--cup", "COMPETITION1", "--tracks", "JAPBF", "--car", "GT90"]), /drop --car/);
   function pick({width, height, timeoutMs}) { return [width, height, timeoutMs]; }
 });
 
@@ -73,6 +84,13 @@ test("bundle URLs drop index.html, the query and trailing slashes; race URLs go 
   const field = new URL(raceUrl("http://h", "ENGAF", {field: "same", opponents: 3})).searchParams;
   assert.equal(field.get("field"), "same");
   assert.equal(field.get("opponents"), "3");
+  const cup = new URL(raceUrl("http://h", "ENGCR", {cup: "COMPETITION2", round: 3, laps: 9, car: "RS200"}));
+  assert.equal(cup.searchParams.get("cup"), "COMPETITION2");
+  assert.equal(cup.searchParams.get("round"), "3");
+  assert.ok(cup.searchParams.has("autopilot"));
+  for (const name of ["track", "mode", "car", "laps", "field", "opponents"]) {
+    assert.equal(cup.searchParams.has(name), false, `the cup sets ${name}`);
+  }
 });
 
 test("percentiles pick as the game's FrameTimes::summary does, and summaries round", () => {

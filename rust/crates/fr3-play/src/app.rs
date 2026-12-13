@@ -71,7 +71,7 @@ pub enum UserEvent {
 pub type FetchedPacks = Result<Vec<(String, Vec<u8>)>, String>;
 
 /// Renderer settings, and how long to run (for unattended runs).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct RunOptions {
     pub quit_after: Option<f64>,
     /// Anisotropic filtering, 1 to 16 (see `Renderer::new`).
@@ -81,6 +81,8 @@ pub struct RunOptions {
     /// ROPT.UI FIELD for that race: its AI picked as the menus pick them, `opponent_count` of them; `None` races the
     /// sweep lineup.
     pub field: Option<crate::ui::menu::FieldType>,
+    /// A COMP.DAT cup round to race instead of the setup (`?cup=&round=`, `--cup --round`).
+    pub cup: Option<crate::cup::CupLaunch>,
 }
 
 impl Default for RunOptions {
@@ -90,6 +92,7 @@ impl Default for RunOptions {
             anisotropy: 1,
             race: false,
             field: None,
+            cup: None,
         }
     }
 }
@@ -159,7 +162,15 @@ async fn start(window: Arc<Window>, files: Files, setup: RaceSetup, options: Run
     surface.configure(&device, &config);
     let mut renderer = Renderer::new(&device, &queue, format, options.anisotropy);
     let audio = GameAudio::open();
-    let front = Front::new(files, &mut renderer, audio, setup, options.race, options.field)?;
+    let front = Front::new(
+        files,
+        &mut renderer,
+        audio,
+        setup,
+        options.race,
+        options.field,
+        options.cup.as_ref(),
+    )?;
     Ok(Running {
         window,
         surface,
@@ -324,7 +335,7 @@ impl ApplicationHandler<UserEvent> for App {
         };
         let setup = self.setup.clone();
         let proxy = self.proxy.clone();
-        let options = self.limits;
+        let options = self.limits.clone();
         let task = async move {
             let event = match start(window, files, setup, options).await {
                 Ok(running) => UserEvent::Ready(Box::new(running)),

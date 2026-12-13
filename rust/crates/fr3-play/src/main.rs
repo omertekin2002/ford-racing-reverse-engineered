@@ -4,8 +4,9 @@
 //! fr3-play [--game DIR]                  # the menu: pick the mode, track, car, laps, difficulty and gearbox
 //! fr3-play [--game DIR] [--race] [--track ICEAF] [--car FORD_GT] [--laps 3] [--mode RACING] [--difficulty 1]
 //!          [--manual] [--autopilot] [--anisotropy 1..16] [--quit-after SECONDS]   # straight into a race
+//! fr3-play [--game DIR] --cup COMPETITION1 [--round 1] [--manual] [--autopilot] ...   # a COMP.DAT cup's round
 //! fr3-play capture --out DIR [--width 1280] [--height 720] [--seconds 40] [--shots 1,4,10,20] [--hold-throttle]
-//!          [--camera-switches 50,55] (plus the race options above)
+//!          [--camera-switches 50,55] (plus the race or cup options above)
 //! fr3-play pack --out web/race.pak [--plain] [--level 19]   # the files one race reads, compressed (see assets)
 //! fr3-play packs --out DIR [--tracks A,B|all] [--cars X,Y|all]   # base.pak plus a pack per track and car (see pack)
 //! fr3-play --pack race.pak ...            # play from a pack (or DIR/base.pak) instead of a game directory
@@ -100,6 +101,8 @@ fn main() {
         "--difficulty",
         "--opponents",
         "--field",
+        "--cup",
+        "--round",
     ]
     .iter()
     .any(|name| flag(name).is_some())
@@ -132,6 +135,8 @@ fn main() {
         fr3_play::ui::menu::FieldType::parse(&name)
             .unwrap_or_else(|| fail(format!("--field same or mixed, not {name}")))
     });
+    let cup = fr3_play::cup::CupLaunch::parse(flag("--cup").as_deref(), flag("--round").as_deref())
+        .unwrap_or_else(|e| fail(e));
     setup.automatic = !has("--manual");
     let anisotropy: u16 = flag("--anisotropy").and_then(|v| v.parse().ok()).unwrap_or(1);
     setup.autopilot = has("--autopilot");
@@ -174,6 +179,7 @@ fn main() {
                 menu_frames: flag("--menu-frames").and_then(|v| v.parse().ok()).unwrap_or(10),
                 after_keys: flag("--after-keys"),
                 turntable_angle: flag("--turntable-angle").and_then(|v| v.parse().ok()),
+                cup: cup.clone(),
             };
             match fr3_play::capture::run(files, setup, &options, &out) {
                 Ok(report) => println!("{report}"),
@@ -189,6 +195,7 @@ fn main() {
                 anisotropy,
                 race,
                 field,
+                cup,
             };
             let mut app = App::new(files, setup, limits, event_loop.create_proxy());
             event_loop.run_app(&mut app).unwrap_or_else(|e| fail(e.to_string()));
