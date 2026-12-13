@@ -37,6 +37,23 @@ const BOOST_BURN_SECONDS: f64 = 7.0;
 /// Most fixed steps one frame may run, so a stalled tab doesn't spiral.
 const MAX_STEPS_PER_FRAME: u32 = 6;
 
+/// The modes this build races: every [`RaceMode`] but DRAFTING. DRAFTING's rules are ported
+/// (`fr3_physics::race`), but its CMODE, ROPT, HUD and RCRES, its launches and its cup rounds come with the next slice
+/// of issue #257, so until then the menus, quick races, `?mode=`, `--mode` and the cups read this list, and
+/// `COMPETITION10` (the one cup with DRAFTING rounds) stays locked as in the TypeScript build (`CUP_RACE_MODES`).
+pub const PLAYABLE_MODES: [RaceMode; 5] = [
+    RaceMode::Racing,
+    RaceMode::RacingBoost,
+    RaceMode::Elimination,
+    RaceMode::Raceline,
+    RaceMode::Overtake,
+];
+
+/// The mode a RULES.DAT name plays, if this build races it ([`PLAYABLE_MODES`]).
+pub fn playable_mode(name: &str) -> Option<RaceMode> {
+    RaceMode::parse(name).filter(|mode| PLAYABLE_MODES.contains(mode))
+}
+
 /// What to race.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RaceSetup {
@@ -440,6 +457,7 @@ impl RaceSession {
             setup.mode,
             fields.ai_raceline_power_boost.unwrap_or(f64::NAN),
             fields.ai_overtake_power_modifier.unwrap_or(f64::NAN),
+            fields.ai_drafting_power_modifier.unwrap_or(f64::NAN),
         );
         let line_heights = spatial.line_heights();
         let mut racers = Vec::with_capacity(lineup.len());

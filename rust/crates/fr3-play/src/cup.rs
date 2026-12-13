@@ -13,6 +13,8 @@ use std::fmt;
 use fr3_formats::databases::{Competition, Database, DifficultyLevel};
 use fr3_physics::race::RaceMode;
 
+use crate::session::playable_mode;
+
 /// Points per finishing place, 1st to 6th (`CUP_POINTS`). COMP.DAT has no points table; this scale is the
 /// reimplementation's choice (docs/game-modes.md, "Cups").
 pub const CUP_POINTS: [u32; 6] = [10, 8, 6, 4, 2, 1];
@@ -155,7 +157,7 @@ pub fn cup_definitions(competitions: &Database<Competition>) -> Vec<CupDefinitio
 pub fn unsupported_cup_modes(cup: &CupDefinition) -> Vec<String> {
     let mut missing: Vec<String> = Vec::new();
     for round in &cup.rounds {
-        if RaceMode::parse(&round.gameplay_id).is_none() && !missing.contains(&round.gameplay_id) {
+        if playable_mode(&round.gameplay_id).is_none() && !missing.contains(&round.gameplay_id) {
             missing.push(round.gameplay_id.clone());
         }
     }
@@ -233,7 +235,7 @@ impl CupSession {
     /// The next round to race and its mode, or `None` once the cup is finished.
     pub fn current_round(&self) -> Option<(&CupRound, RaceMode)> {
         let round = self.definition.rounds.get(self.results.len())?;
-        RaceMode::parse(&round.gameplay_id).map(|mode| (round, mode))
+        playable_mode(&round.gameplay_id).map(|mode| (round, mode))
     }
 
     pub fn finished(&self) -> bool {
@@ -486,7 +488,7 @@ pub fn cup_round_setup(
             cup.rounds.len()
         )
     })?;
-    let mode = RaceMode::parse(&round.gameplay_id).expect("a playable cup's modes parse");
+    let mode = playable_mode(&round.gameplay_id).expect("a playable cup's modes parse");
     let car = find(cars, &cup.player_car_id).expect("a playable cup's car is installed");
     let mut field_cars = pool.to_vec();
     field_cars.extend(cars.iter().filter(|id| find(pool, id).is_none()).cloned());

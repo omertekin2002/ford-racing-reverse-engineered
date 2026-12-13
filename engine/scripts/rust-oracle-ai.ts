@@ -27,14 +27,15 @@
 //   the controls and every private of the driver. Most sequences also give the driver an OVERTAKE blocking strength
 //   (0, OTMOD's typical values, above 1, below 0 and NaN) and a player car behind it and closing on it, as the last
 //   obstacle and the frame's `player`.
-// - {kind: "sweep", track, mode, difficulty, laps, seconds, overtake, result, digests, dumps}: with --races, the
-//   engine's own runSweepTrack on every installed track (modes RACING, RACING_BOOST, RACELINE and OVERTAKE in turn, and
-//   EASY, MEDIUM and HARD), 45 s from GO; on every tenth track also a 2-lap race to the finish. Each frame's digest
-//   covers the race status and every racer's body, recovery timers, AI state and car-to-car impulse; dumps hold the
-//   whole vector every 200 frames and at the end. `--sweep-every N` runs the 45 s race only on every Nth track and
-//   `--finish-every N` the race to the finish only on every Nth (default 1 and 10). Pull requests' CI samples with 5
-//   and 20: N = 5 is coprime with the four modes and three levels, so every mode and level still races, and 20 keeps
-//   a finish in each of its three modes; pushes to main run every track.
+// - {kind: "sweep", track, mode, difficulty, laps, seconds, overtake, drafting, result, digests, dumps}: with --races,
+//   the engine's own runSweepTrack on every installed track (modes RACING, RACING_BOOST, RACELINE, OVERTAKE and
+//   DRAFTING in turn, and EASY, MEDIUM and HARD), 45 s from GO; on every tenth track also a 2-lap race to the finish.
+//   Each frame's digest covers the race status (DRAFTING's clock, bar and catches too) and every racer's body, recovery
+//   timers, AI state and car-to-car impulse; dumps hold the whole vector every 200 frames and at the end. `--sweep-every
+//   N` runs the 45 s race only on every Nth track and `--finish-every N` the race to the finish only on every Nth
+//   (default 1 and 10). The 45 s races take the modes in turn over the tracks they run on, and the levels by track, so
+//   with any N every mode and level still races (N = 5, which pull requests' CI samples with, is coprime with the three
+//   levels). 20 keeps a finish in each of its three modes; pushes to main run every track.
 
 import { once } from "node:events";
 import path from "node:path";
@@ -44,7 +45,9 @@ import type { DifficultyLevel, RacingLine } from "../src/formats/databases.js";
 import { resolveCarConfig } from "../src/formats/databases.js";
 import { measureAiCarLimits } from "../src/game/aiCarLimits.js";
 import { AiDriver, catchupPower, sampleRacingLine, type AiDriverOptions, type AiObstacle } from "../src/game/aiDriver.js";
-import { overtakeRules, type RaceManager, type RaceMode, type RacePhase } from "../src/game/raceManager.js";
+import {
+  draftingRules, overtakeRules, type DraftingStatus, type RaceManager, type RaceMode, type RacePhase,
+} from "../src/game/raceManager.js";
 import { aiControlToDrivingInput, isAiCarBlocked, resolveTrackDifficultyScales, updateAiFlippedTimer, updateAiRecovery } from "../src/game/raceStep.js";
 import {
   installedSweepCars, installedSweepTracks, loadSweepTables, loadSweepTrack, runSweepTrack, SWEEP_LINEUP,
@@ -454,7 +457,17 @@ async function runSequences(track: string, line: RacingLine, spatial: TrackSpati
 
 // ---- Whole AI races (--races) ----
 
-const SWEEP_MODES = ["RACING", "RACING_BOOST", "RACELINE", "OVERTAKE"] as const;
+const SWEEP_MODES = ["RACING", "RACING_BOOST", "RACELINE", "OVERTAKE", "DRAFTING"] as const;
+
+/** DRAFTING's status as numbers, as rust-oracle-race-rules.ts's `draftingVector` writes it, ids as their car number. */
+function draftingVector(d: DraftingStatus): number[] {
+  const slot = (id: string) => Number(id.slice(4));
+  return [
+    d.timeLimit, d.timeLeft, d.caught, d.rivals, d.result === null ? 0 : d.result === "WON" ? 1 : 2,
+    ...(d.target ? [slot(d.target.id), d.target.power, Number(d.target.following)] : [-1, 0, 0]),
+    ...d.catches.flatMap(c => [slot(c.id), c.time]),
+  ];
+}
 
 /** The race status and every racer, as numbers: what each sweep frame's digest covers. */
 function sweepVector(race: RaceManager, racers: readonly SweepFrameRacer[], carImpulse: readonly number[]): number[] {
@@ -464,6 +477,8 @@ function sweepVector(race: RaceManager, racers: readonly SweepFrameRacer[], carI
   }
   const overtake = race.overtake;
   if (overtake) values.push(overtake.timeLeft, overtake.overtakes, overtake.recycles);
+  const drafting = race.drafting;
+  if (drafting) values.push(...draftingVector(drafting));
   racers.forEach((r, i) => {
     const s = r.physics.state;
     values.push(
@@ -484,6 +499,8 @@ function resultVector(result: ReturnType<typeof runSweepTrack>): number[] {
   }
   const o = result.overtake;
   values.push(...(o ? [1, o.timeLimit, o.required, o.overtakes, Number(o.reached), o.timeLeft, o.recycles] : [0]));
+  const d = result.drafting;
+  if (d) values.push(1, d.timeLimit, d.aiPower, d.caught, d.rivals, Number(d.won), d.raceTime, d.timeLeft);
   return values;
 }
 
@@ -492,8 +509,12 @@ async function runSweep(
   difficulty: DifficultyLevel, laps: number | undefined, seconds: number,
 ): Promise<void> {
   let rules = null;
+  const group = resolveCarConfig(tables.vehicles, SWEEP_LINEUP[0]).car.fields.TIME_CAR_GROUP_TYPE;
+  // DRAFTING's numbers, as runSweepTrack looks them up; the Rust test looks them up too and compares.
+  const drafting = mode === "DRAFTING"
+    ? draftingRules(tables.drafting, track, group, difficulty, tables.game.difficulty[difficulty])
+    : null;
   if (mode === "OVERTAKE") {
-    const group = resolveCarConfig(tables.vehicles, SWEEP_LINEUP[0]).car.fields.TIME_CAR_GROUP_TYPE;
     try {
       rules = overtakeRules(tables.overtake, track, group, difficulty);
     } catch {
@@ -520,6 +541,7 @@ async function runSweep(
     kind: "sweep", track, mode, difficulty, laps: laps ?? 99, seconds,
     trackOffsets: record ? record.difficulty[difficulty].map(f64Bits) : null,
     overtake: rules ? [rules.timeLimit, rules.required, rules.startSpacing, rules.raceSpacing, rules.aiMod].map(f64Bits) : null,
+    drafting: drafting ? [drafting.timeLimit, drafting.aiPower].map(f64Bits) : null,
     result, resultBits: pack(resultVector(result)), digests, dumps,
   });
 }
@@ -530,7 +552,8 @@ for (const [trackIndex, id] of tracks.entries()) {
   await runSequences(id, loaded.line, loaded.spatial, trackIndex);
   if (races) {
     if (trackIndex % sweepEvery === 0) {
-      await runSweep(id, loaded, SWEEP_MODES[trackIndex % SWEEP_MODES.length]!, LEVELS[trackIndex % 3]!, undefined, 45);
+      const mode = SWEEP_MODES[Math.floor(trackIndex / sweepEvery) % SWEEP_MODES.length]!;
+      await runSweep(id, loaded, mode, LEVELS[trackIndex % 3]!, undefined, 45);
     }
     if (trackIndex % finishEvery === 0) {
       await runSweep(id, loaded, SWEEP_MODES[(trackIndex / finishEvery) % 3]!, "MEDIUM", 2, 900);

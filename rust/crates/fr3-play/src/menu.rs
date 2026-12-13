@@ -7,7 +7,7 @@ use fr3_physics::race::{ELIMINATION_LAPS, OVERTAKE_LAPS, RaceMode, validate_circ
 use fr3_vfs::Vfs;
 use winit::keyboard::KeyCode;
 
-use crate::session::{RaceSetup, Tables, display_name, read_text};
+use crate::session::{PLAYABLE_MODES, RaceSetup, Tables, display_name, read_text};
 
 /// What a key press in the menu asks for.
 #[derive(Clone, Debug, PartialEq)]
@@ -92,7 +92,7 @@ impl Menu {
     pub fn new(tracks: Vec<String>, cars: Vec<String>, initial: &RaceSetup) -> Menu {
         let find = |list: &[String], id: &str| list.iter().position(|t| t.eq_ignore_ascii_case(id)).unwrap_or(0);
         Menu {
-            mode: RaceMode::ALL.iter().position(|m| *m == initial.mode).unwrap_or(0),
+            mode: PLAYABLE_MODES.iter().position(|m| *m == initial.mode).unwrap_or(0),
             track: find(&tracks, &initial.track),
             car: find(&cars, &initial.car),
             tracks,
@@ -106,7 +106,7 @@ impl Menu {
     }
 
     pub fn mode(&self) -> RaceMode {
-        RaceMode::ALL[self.mode]
+        PLAYABLE_MODES[self.mode]
     }
 
     /// The race the rows describe.
@@ -162,7 +162,7 @@ impl Menu {
             }
         };
         match ROWS[self.focus] {
-            Row::Mode => self.mode = wrap(self.mode, RaceMode::ALL.len()),
+            Row::Mode => self.mode = wrap(self.mode, PLAYABLE_MODES.len()),
             Row::Track => self.track = wrap(self.track, self.tracks.len()),
             Row::Car => self.car = wrap(self.car, self.cars.len()),
             Row::Laps => {

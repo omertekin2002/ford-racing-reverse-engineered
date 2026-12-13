@@ -129,6 +129,7 @@ pub fn mode_icon(mode: RaceMode) -> &'static str {
         RaceMode::Elimination => "GRAPHICS\\GAME\\COMMON\\MODEICON\\ELIMINAT.PSD",
         RaceMode::Raceline => "GRAPHICS\\GAME\\COMMON\\MODEICON\\RACELINE.PSD",
         RaceMode::Overtake => "GRAPHICS\\GAME\\COMMON\\MODEICON\\OVERT.PSD",
+        RaceMode::Drafting => "GRAPHICS\\GAME\\COMMON\\MODEICON\\CATCH.PSD",
     }
 }
 
@@ -140,6 +141,7 @@ pub fn mode_text(mode: RaceMode) -> (&'static str, &'static str) {
         RaceMode::Elimination => ("TXT_GAME_MODE_ELIMINATION", "TXT_GAME_MODE_ELIMINATION_RACE_DES"),
         RaceMode::Raceline => ("TXT_GAME_MODE_RACING_LINE", "TXT_GAME_MODE_RACING_LINE_DES"),
         RaceMode::Overtake => ("TXT_GAMEMODE_OVERTAKE", "TXT_GAMEMODE_OVERTAKE_DES"),
+        RaceMode::Drafting => ("TXT_GAME_MODE_DRAFTING", "TXT_GAME_MODE_DRAFTING_RACE_DES"),
     }
 }
 
@@ -152,7 +154,7 @@ pub fn code_set_textures() -> Vec<&'static str> {
         CAR_BACKGROUND,
         FORD_RACE_LOGO,
     ];
-    out.extend(RaceMode::ALL.map(mode_icon));
+    out.extend(crate::session::PLAYABLE_MODES.map(mode_icon));
     out
 }
 

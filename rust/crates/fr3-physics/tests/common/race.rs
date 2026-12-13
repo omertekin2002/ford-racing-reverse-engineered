@@ -14,8 +14,8 @@ use fr3_formats::databases::{
 use fr3_physics::VehicleOptions;
 use fr3_physics::jsmath::{atan2, hypot};
 use fr3_physics::race::{
-    CarControl, OvertakeResult, OvertakeRules, RaceEntrant, RaceManager, RaceMode, RaceObservation, RaceOptions,
-    RacePhase, RuleLimits, TrackProgressSample, sample_racing_line,
+    CarControl, DraftingRules, DraftingStatus, OvertakeResult, OvertakeRules, RaceEntrant, RaceManager, RaceMode,
+    RaceObservation, RaceOptions, RacePhase, RuleLimits, TrackProgressSample, sample_racing_line,
 };
 use fr3_physics::sim::{DrivingInput, Vehicle};
 use fr3_physics::track_spatial::{TrackProgress, TrackSpatial, wrap_track_progress};
@@ -131,6 +131,10 @@ pub fn decode_options<'a>(value: &Value, line: RacingLine) -> RaceOptions<'a> {
         race_spacing: number(&o[3]),
         ai_mod: number(&o[4]),
     });
+    options.drafting = value["drafting"].as_array().map(|d| DraftingRules {
+        time_limit: number(&d[0]),
+        ai_power: number(&d[1]),
+    });
     options
 }
 
@@ -201,6 +205,10 @@ pub fn status_vector(race: &RaceManager<'_>, ids: &[String]) -> Vec<f64> {
         ]),
         None => values.push(0.0),
     }
+    // DRAFTING only, so the other modes' vectors stay as they were.
+    if let Some(d) = race.drafting() {
+        values.extend(drafting_vector(&d, slot));
+    }
     for id in ids {
         values.extend([flag(race.is_eliminated(id)), flag(race.can_start_boost(id))]);
         match race.raceline(id) {
@@ -210,6 +218,30 @@ pub fn status_vector(race: &RaceManager<'_>, ids: &[String]) -> Vec<f64> {
             }
             None => values.push(0.0),
         }
+    }
+    values
+}
+
+/// The script's `draftingVector`: the clock, the catches and the result, the followed rival (slot, bar, following, or
+/// -1) and every catch (slot and race time).
+pub fn drafting_vector(d: &DraftingStatus, slot: impl Fn(&str) -> f64) -> Vec<f64> {
+    let mut values = vec![
+        d.time_limit,
+        d.time_left,
+        d.caught as f64,
+        d.rivals as f64,
+        match d.result {
+            None => 0.0,
+            Some(OvertakeResult::Won) => 1.0,
+            Some(OvertakeResult::Lost) => 2.0,
+        },
+    ];
+    match &d.target {
+        Some(t) => values.extend([slot(&t.id), t.power, flag(t.following)]),
+        None => values.extend([-1.0, 0.0, 0.0]),
+    }
+    for c in &d.catches {
+        values.extend([slot(&c.id), c.time]);
     }
     values
 }
@@ -225,6 +257,9 @@ pub fn grid_vector(race: &RaceManager<'_>) -> Vec<f64> {
     }
     if let Some(r) = race.overtake_rules() {
         values.extend([r.time_limit, r.required, r.start_spacing, r.race_spacing, r.ai_mod]);
+    }
+    if let Some(r) = race.drafting_rules() {
+        values.extend([r.time_limit, r.ai_power]);
     }
     values
 }
@@ -252,14 +287,85 @@ pub struct SyntheticCar {
 
 const SNAPS: [f64; 6] = [0.0, 0.3, 0.65, 0.5, 0.25, 0.75];
 const SPEEDS: [f64; 4] = [1.0, 5.0, 0.0, 1.0000001];
+const IMPULSES: [f64; 8] = [50.0, 50.000001, 49.99, 120.0, 0.0, f64::NAN, 300.0, 75.0];
 
-/// The script's `scenarioFrame`, call for call; `start` is the options' start progress.
+/// The script's `Chase`: DRAFTING's synthetic driving.
+#[derive(Clone, Debug, Default)]
+pub struct Chase {
+    pub player: usize,
+    pub target: usize,
+    pub left: f64,
+    pub gap: f64,
+    pub lat: f64,
+    pub contact_left: f64,
+    pub contact_with: usize,
+}
+
+/// The script's `chaseFrame`: maybe start or drift a chase and a contact burst; the contacts to report this frame.
+fn chase_frame(
+    chase: &mut Chase,
+    race: &RaceManager<'_>,
+    ids: &[String],
+    next: &mut Random,
+) -> Vec<(String, String, f64)> {
+    let (a, b, c, d, e) = (next.next(), next.next(), next.next(), next.next(), next.next());
+    let rivals: Vec<usize> = (0..ids.len())
+        .filter(|&i| i != chase.player && !race.is_eliminated(&ids[i]))
+        .collect();
+    let index = |x: f64, len: usize| (x * len as f64).floor() as usize;
+    if chase.left > 0.0 {
+        chase.left -= 1.0;
+        chase.gap += (b - 0.5) * 0.4;
+        chase.lat += (c - 0.5) * 0.1;
+        if race.is_eliminated(&ids[chase.target]) {
+            chase.left = 0.0;
+        }
+    } else if a < 0.05 && !rivals.is_empty() {
+        chase.target = rivals[index(b, rivals.len())];
+        chase.gap = 3.0 + c * 20.0;
+        chase.lat = (a * 20.0 - 0.5) * 3.4;
+        chase.left = 120.0 + (c * 400.0).floor();
+    }
+    let mut contacts = Vec::new();
+    if chase.contact_left > 0.0 {
+        chase.contact_left -= 1.0;
+        if d < 0.8 {
+            let impulse = IMPULSES[index(e, IMPULSES.len())];
+            let (first, second) = (ids[chase.player].clone(), ids[chase.contact_with].clone());
+            contacts.push(if e < 0.5 {
+                (first, second, impulse)
+            } else {
+                (second, first, impulse)
+            });
+        }
+    } else if d < 0.04 && !rivals.is_empty() {
+        chase.contact_left = 1.0 + (e * 40.0).floor();
+        chase.contact_with = if chase.left > 0.0 && e < 0.5 {
+            chase.target
+        } else {
+            rivals[index(e, rivals.len())]
+        };
+    }
+    if d > 0.99 {
+        let first = index(e, ids.len());
+        let second = if e < 0.3 {
+            "nobody".to_owned()
+        } else {
+            ids[(first + 1) % ids.len()].clone()
+        };
+        contacts.push((ids[first].clone(), second, 500.0));
+    }
+    contacts
+}
+
+/// The script's `scenarioFrame`, call for call; `start` is the options' start progress, `chase` DRAFTING's driving.
 pub fn scenario_frame(
     race: &mut RaceManager<'_>,
     ids: &[String],
     cars: &mut [SyntheticCar],
     next: &mut Random,
     start: f64,
+    mut chase: Option<&mut Chase>,
 ) -> Vec<f64> {
     let line_length = race.line().length;
     let r = next.next();
@@ -280,6 +386,10 @@ pub fn scenario_frame(
     } else {
         1.0 / 60.0
     };
+    let contacts = match chase.as_deref_mut() {
+        Some(chase) => chase_frame(chase, race, ids, next),
+        None => Vec::new(),
+    };
     let moving = race.can_move();
     let step = if dt.is_finite() {
         fr3_physics::js::js_max(0.0, dt)
@@ -287,7 +397,7 @@ pub fn scenario_frame(
         0.0
     };
     let mut observations: Vec<RaceObservation<'_>> = Vec::new();
-    for (i, car) in cars.iter_mut().enumerate() {
+    for i in 0..cars.len() {
         let (a, b, c, d, e, f) = (
             next.next(),
             next.next(),
@@ -296,6 +406,7 @@ pub fn scenario_frame(
             next.next(),
             next.next(),
         );
+        let car = &mut cars[i];
         car.speed = if moving {
             fr3_physics::js::js_min(
                 car.pace * 1.3,
@@ -327,6 +438,17 @@ pub fn scenario_frame(
                 fr3_physics::js::js_min(sample.half_width, sample.offset),
             ) + if e < 0.005 { 2.5 } else { -2.5 };
         }
+        // DRAFTING: the chasing player sits behind its target (where the target is now).
+        if let Some(chase) = chase.as_deref()
+            && chase.left > 0.0
+            && i == chase.player
+        {
+            let (target_u, target_lat) = (cars[chase.target].u, cars[chase.target].lat);
+            let car = &mut cars[i];
+            car.u = wrap_track_progress(target_u - chase.gap / line_length);
+            car.lat = target_lat + chase.lat;
+        }
+        let car = &cars[i];
         if c < 0.01 {
             continue;
         }
@@ -388,6 +510,9 @@ pub fn scenario_frame(
         power_multiplier: 1.2,
         drive_direction: if next.next() < 0.3 { -1.0 } else { 1.0 },
     };
+    for (a, b, impulse) in &contacts {
+        race.report_contact(a, b, *impulse);
+    }
     race.update(dt, &observations);
     for recycle in race.take_recycles() {
         let slot = ids.iter().position(|id| *id == recycle.id).unwrap();
@@ -744,8 +869,17 @@ pub fn replay(game: &Path, oracle: &Path) -> Report {
                 let mut diverged = false;
                 let mut frame = 0;
                 let start = optional(&line["options"]["startU"]).unwrap_or(0.0);
+                let mut chase = (race.mode() == RaceMode::Drafting).then(|| Chase {
+                    player: line["options"]["entrants"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .position(|e| e[2] == 1)
+                        .unwrap(),
+                    ..Chase::default()
+                });
                 loop {
-                    let values = scenario_frame(&mut race, &ids, &mut cars, &mut next, start);
+                    let values = scenario_frame(&mut race, &ids, &mut cars, &mut next, start, chase.as_mut());
                     compare_frames(&mut report, &label, &line, frame, &values, &mut diverged);
                     frame += 1;
                     if diverged || frame >= 9000 || (race.phase() == RacePhase::Finished && race.phase_elapsed() > 1.0)
@@ -804,7 +938,7 @@ pub fn replay(game: &Path, oracle: &Path) -> Report {
 /// Draws what the script's `scenarioOptions` drew for `options`, so the generator continues where the script's did.
 fn redraw_options(options: &Value, next: &mut Random) {
     let mode = options["mode"].as_str().unwrap();
-    let fixed = matches!(mode, "ELIMINATION" | "RACELINE" | "OVERTAKE");
+    let fixed = matches!(mode, "ELIMINATION" | "RACELINE" | "OVERTAKE" | "DRAFTING");
     let count = options["entrants"].as_array().unwrap().len();
     if !fixed {
         next.next();
@@ -825,5 +959,9 @@ fn redraw_options(options: &Value, next: &mut Random) {
         for _ in 0..4 {
             next.next();
         }
+    }
+    if mode == "DRAFTING" {
+        next.next(); // time limit
+        next.next(); // power
     }
 }
