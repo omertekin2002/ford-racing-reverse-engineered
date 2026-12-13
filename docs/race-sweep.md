@@ -19,6 +19,7 @@ npm --prefix engine run race-sweep -- --solo --tracks TMONZA --cars MODEL_T,F150
 npm --prefix engine run race-sweep -- --mode RACELINE                # every car with RACELINE's AI power boost
 npm --prefix engine run race-sweep -- --mode RACELINE --difficulty HARD
 npm --prefix engine run race-sweep -- --mode OVERTAKE                # each track's OVERTAKE race, to its result
+npm --prefix engine run race-sweep -- --mode DRAFTING                # each track's DRAFTING race, to its result
 ```
 
 `--out` defaults to `artifacts/race-sweep/race-sweep.json` (git-ignored). A
@@ -26,9 +27,9 @@ relative `--out` or `--game` is resolved from the directory npm was run in.
 `--seconds` changes the race length. `--cars A,B,…` replaces the car list in
 either mode. `--mode` picks the race mode of the traffic sweep: `RACING` (the
 default), `RACING_BOOST`, `RACELINE`, where every car races with
-`AI_RACELINE_POWER_BOOST`, or `OVERTAKE` (see [below](#overtake-204)). An
-`OVERTAKE` race runs until it is won or its time limit runs out, unless
-`--seconds` cuts it shorter. The solo sweep races `RACING` only. `--difficulty`
+`AI_RACELINE_POWER_BOOST`, `OVERTAKE` (see [below](#overtake-204)) or
+`DRAFTING` (see [below](#drafting-257)). An `OVERTAKE` or `DRAFTING` race runs
+until it is won or its clock runs out, unless `--seconds` cuts it shorter. The solo sweep races `RACING` only. `--difficulty`
 picks `EASY`, `MEDIUM` (the default) or `HARD` for either sweep: the AI's
 `GAMEDATA.DAT` difficulty block, the tracks' own difficulty scales and, in
 `RACELINE`, the boost. The full sweep takes about 5 minutes on one core; a solo sweep of
@@ -93,6 +94,13 @@ An `OVERTAKE` report gives each track an `overtake` object: the `timeLimit` and
 `recycles`, how many times a passed rival was moved back ahead. `totals.overtake` sums `tracks`, `reached`,
 `overtakes` and `required`. Its `seconds` is `null` when no `--seconds` was
 given. Other modes' reports have neither, and are unchanged.
+
+A `DRAFTING` report gives each track a `drafting` object instead: the
+`timeLimit` (`DRTIME`, the clock at GO and each catch's extension) and the
+rivals' `aiPower` for the first car's group, the rivals `caught` out of
+`rivals`, whether it `won`, the `raceTime` when the race ended and the
+`timeLeft` on a win. `totals.drafting` sums `tracks`, `won`, `caught` and
+`rivals`.
 
 The report holds no timestamps or timings, so two runs on the same Node version
 write byte-identical files. Different V8 versions round some `Math` functions
@@ -1341,3 +1349,41 @@ dropped. The `RACING` report is byte-identical with and without this change.
 - **Longer races spin more.** The 45 s `RACING` sweep shows only part of what
   a 75–150 s race does. ICECF's `RS200` spins about every 7 s from 89 s to
   118 s, and that has nothing to do with OVERTAKE.
+
+## DRAFTING (#257)
+
+`--mode DRAFTING` races each track's DRAFTING race (see
+[game-modes.md](game-modes.md#drafting)): the first car (`SHELBY_GR1`,
+`PERFORMANCE`) at the back of a six-car grid at full power, the five rivals at
+the race's `DRMOD` power (or GAMEDATA's 0.95), one lap that never ends the
+race, and a clock that starts at `DRTIME` and gains it again at each catch. A
+caught rival leaves the race, as in the app. The race runs until all five are
+caught or the clock runs out. The first car is AI-driven, so it never tries to
+follow anyone: its catches come from closing on rivals and passing them, and
+measure the AI, not what a player can do. The sweep checks that the mode races
+cleanly, not how hard it is.
+
+```sh
+npm --prefix engine run race-sweep -- --mode DRAFTING --out artifacts/race-sweep/drafting.json
+```
+
+On Node 24.22.0, MEDIUM, all 125 tracks (clock 30 s on 121 tracks, 25 s on
+ENGCF and ENGCR, 17.5 s on ENGAF and ENGAR; rivals' power 0.88 on 68 tracks,
+0.95 on 44, and 0.75 to 1.001 on the rest):
+
+| | `DRAFTING`, to the result |
+|---|---|
+| Errors | 0 |
+| NaN pairs | 0 |
+| Races that ended on their result | 125 (125 lost on the clock, 0 won) |
+| Race length | 25–150 s, median 60 s, mean 75.3 s |
+| Rivals caught | 191 / 625: 0 on 21 tracks, 1 on 46, 2 on 34, 3 on 19, 4 on 5 |
+| Spin-outs | 41 (car 4, wall 27, both 2, none 8) on 23 tracks |
+| Wrong-way seconds | 79.7 (18 pairs) |
+| Flip resets | 0 |
+| Distance, all pairs (m) | 978,877 |
+
+`SHELBY_GR1`, the full-power car closing on slower traffic, has 19 of the 41
+spin-outs, `RS200` 10, `CHAMP_CAR` 6, `FORD_GT` and `MODEL_T` 3 each and `F150`
+none. No race stalled: each ended when its clock reached 0, after 1 to 5
+clock periods (the first plus one per catch).

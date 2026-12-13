@@ -1,5 +1,5 @@
 import type {
-  DifficultyLevel, GameSettings, OvertakeTables, RaceDefinition, RaceRule, RacingLine, TrackGroupValues,
+  DifficultyLevel, DraftingTables, GameSettings, OvertakeTables, RaceDefinition, RaceRule, RacingLine, TrackGroupValues,
 } from "../formats/databases";
 import { clamp, lerp, quatFromAxisAngle, type Quat, type Vec3 } from "../math/mat4";
 import {
@@ -8,12 +8,25 @@ import {
 } from "./aiDriver";
 import { hypot2 } from "../math/hypot";
 
-export type RaceMode = "RACING" | "RACING_BOOST" | "ELIMINATION" | "RACELINE" | "OVERTAKE";
-/** The RULES.DAT modes this engine plays; the others (DRAFTING, DUEL, ...) are not implemented yet. */
-export const SUPPORTED_RACE_MODES: readonly RaceMode[] = ["RACING", "RACING_BOOST", "ELIMINATION", "RACELINE", "OVERTAKE"];
+export type RaceMode = "RACING" | "RACING_BOOST" | "ELIMINATION" | "RACELINE" | "OVERTAKE" | "DRAFTING";
+/** The RULES.DAT modes this engine plays; the others (DUEL and the locked modes) are not implemented yet. */
+export const SUPPORTED_RACE_MODES: readonly RaceMode[] = [
+  "RACING", "RACING_BOOST", "ELIMINATION", "RACELINE", "OVERTAKE", "DRAFTING",
+];
 
 export function isSupportedRaceMode(mode: string | undefined): mode is RaceMode {
   return SUPPORTED_RACE_MODES.includes(mode as RaceMode);
+}
+
+/**
+ * The modes a cup round may race. DRAFTING plays from CMODE but not in cups yet: the Rust port (`fr3_play::cup`) has no
+ * DRAFTING, so `COMPETITION10`, the only cup with DRAFTING rounds, stays locked in both builds until the Rust slice of
+ * issue #257 ports the mode and adds it here and to the Rust cup rules together (`rust-oracle-cup` checks they agree).
+ */
+export const CUP_RACE_MODES: readonly RaceMode[] = SUPPORTED_RACE_MODES.filter(mode => mode !== "DRAFTING");
+
+export function isCupRaceMode(mode: string | undefined): mode is RaceMode {
+  return CUP_RACE_MODES.includes(mode as RaceMode);
 }
 
 /**
@@ -41,12 +54,15 @@ export const RACELINE_MIN_SPEED = 5;
 /**
  * The AI's engine power multiplier for a mode: GAMEDATA.DAT `:AI_RACELINE_POWER_BOOST` ("AI's power boost on RaceLine
  * mode") as `1 + boost` in RACELINE, `:AI_OVERTAKE_POWER_MODIFIER` read as a multiplier itself in OVERTAKE (1.0 on
- * every difficulty, so unchanged power), and 1 everywhere else.
+ * every difficulty, so unchanged power), `:AI_DRAFTING_POWER_MODIFIER` as `1 + modifier` in DRAFTING (-0.05, so 0.95;
+ * a race's `DRMOD.DAT` row can override it, see {@link draftingRules}), and 1 everywhere else.
  */
 export function aiPowerMultiplier(
   mode: RaceMode,
-  difficulty: Pick<GameSettings["difficulty"][DifficultyLevel], "AI_RACELINE_POWER_BOOST" | "AI_OVERTAKE_POWER_MODIFIER">,
+  difficulty: Pick<GameSettings["difficulty"][DifficultyLevel], "AI_RACELINE_POWER_BOOST" | "AI_OVERTAKE_POWER_MODIFIER">
+    & Partial<Pick<GameSettings["difficulty"][DifficultyLevel], "AI_DRAFTING_POWER_MODIFIER">>,
 ): number {
+  if (mode === "DRAFTING") return draftingPower(difficulty.AI_DRAFTING_POWER_MODIFIER);
   if (mode === "OVERTAKE") {
     const modifier = difficulty.AI_OVERTAKE_POWER_MODIFIER;
     return Number.isFinite(modifier) ? Math.max(0, modifier) : 1;
@@ -122,6 +138,104 @@ export function overtakeRules(
     raceSpacing: value("raceSpacing", tables.raceSpacing),
     aiMod: value("aiMod", tables.aiMod),
   };
+}
+
+/**
+ * DRAFTING (`TXT_GAME_MODE_DRAFTING_RACE_DES`: "CATCH AND ELIMINATE YOUR OPPONENTS BEFORE YOUR TIME RUNS OUT. ELIMINATE
+ * YOUR OPPONENTS BY DRIVING IN THEIR SLIPSTREAM."). RULES.DAT fixes the field at 6 (MIN_CARS = MAX_CARS = 6). The race
+ * ends when every rival is caught or the clock runs out, never on laps. The slipstream window, the bar's drain and
+ * refill, and the per-catch clock are reimplementation choices (docs/game-modes.md).
+ */
+export const DRAFTING_CARS = 6;
+/** The lap count a DRAFTING race is built with; laps never end the race. */
+export const DRAFTING_LAPS = 1;
+/** `DRTIME.DAT`'s note: "any value other than 0.0f will override the default of 90 seconds". */
+export const DRAFTING_DEFAULT_TIME = 90;
+/** `DRMOD.DAT`'s note: "any value other than -0.1f will override the defaults set in gamedata.dat". */
+export const DRAFTING_AI_MOD_DEFAULT = -0.1;
+/**
+ * The slipstream window: a rival is followed while its nose is this far (m, along the racing line) ahead of the
+ * player's. Closer than the minimum, the cars are bumper to bumper (about a car length), not following.
+ */
+export const DRAFTING_MIN_GAP = 5;
+export const DRAFTING_MAX_GAP = 20;
+/** ...and the two cars' lateral offsets differ by at most this (m): the player is behind it, not beside it. */
+export const DRAFTING_LATERAL = 1.5;
+/** Speed (m/s, ~11 mph) below which following drains nothing: a crawl behind a stopped car is no slipstream. */
+export const DRAFTING_MIN_SPEED = 5;
+/** Seconds of following that empty a full bar. */
+export const DRAFTING_DRAIN_SECONDS = 3;
+/** Share of the bar that a new contact between the player and a rival gives back to that rival. */
+export const DRAFTING_CONTACT_REFILL = 0.25;
+/** Impulse (N s) above which a car-to-car hit counts as contact (the race sweep's contact threshold). */
+export const DRAFTING_CONTACT_IMPULSE = 50;
+/**
+ * Seconds a contact lasts after its last hit above {@link DRAFTING_CONTACT_IMPULSE}. Collisions only report an impulse
+ * while the cars close on each other, so two cars pressed together can read 0 on some frames; without this hold each
+ * such gap would count the next frame as a new hit (another refill) and let the bar drain between them.
+ */
+export const DRAFTING_CONTACT_HOLD = 0.3;
+
+/** One DRAFTING race's numbers, from the tuning tables for its track, the player's car group and the difficulty. */
+export interface DraftingRules {
+  /** `DRTIME` (0 reads the 90 s default): seconds on the clock at GO, and the time each catch adds. */
+  readonly timeLimit: number;
+  /** The rivals' engine power multiplier: `1 + DRMOD` where it overrides, else `1 + AI_DRAFTING_POWER_MODIFIER`. */
+  readonly aiPower: number;
+}
+
+function draftingPower(modifier: number | undefined): number {
+  return modifier !== undefined && Number.isFinite(modifier) ? Math.max(0, 1 + modifier) : 1;
+}
+
+/**
+ * DRAFTING's numbers for `trackId`, the player car's `TIME_CAR_GROUP_TYPE` (looked up as OVERTAKE does,
+ * {@link overtakeCarGroup}) and the difficulty. A 0 `DRTIME` value, or no row, reads the 90 s default; a `DRMOD` value of
+ * -0.1, or no row, reads GAMEDATA's `AI_DRAFTING_POWER_MODIFIER` for the difficulty.
+ */
+export function draftingRules(
+  tables: DraftingTables, trackId: string, timeCarGroup: string | undefined, difficulty: DifficultyLevel,
+  game: Pick<GameSettings["difficulty"][DifficultyLevel], "AI_DRAFTING_POWER_MODIFIER">,
+): DraftingRules {
+  const group = overtakeCarGroup(timeCarGroup);
+  const value = (table: ReadonlyMap<string, TrackGroupValues>) =>
+    table.get(trackId.toLowerCase())?.carGroups.get(group)?.[difficultySlot[difficulty]];
+  const time = value(tables.time);
+  const mod = value(tables.aiMod);
+  const overridesMod = mod !== undefined && Number.isFinite(mod) && Math.abs(mod - DRAFTING_AI_MOD_DEFAULT) > 1e-6;
+  return {
+    timeLimit: time !== undefined && Number.isFinite(time) && time > 0 ? time : DRAFTING_DEFAULT_TIME,
+    aiPower: draftingPower(overridesMod ? mod : game.AI_DRAFTING_POWER_MODIFIER),
+  };
+}
+
+/** DRAFTING: one rival's bar, as the HUD shows the followed one. */
+export interface DraftingTarget {
+  readonly id: string;
+  /** The rival's bar, 1 (full) down to 0 (caught). */
+  readonly power: number;
+  /** Whether the player is in its slipstream now (the bar drains). */
+  readonly following: boolean;
+}
+
+/** DRAFTING: a rival the player caught, and the race time it happened. */
+export interface DraftingCatch {
+  readonly id: string;
+  readonly time: number;
+}
+
+/** DRAFTING: the clock, the catches and, once the race ended, its result. */
+export interface DraftingStatus {
+  readonly timeLimit: number;
+  /** Seconds left on the clock. */
+  readonly timeLeft: number;
+  readonly caught: number;
+  readonly rivals: number;
+  /** "WON" once every rival is caught, "LOST" when the clock ran out first, null while racing. */
+  readonly result: "WON" | "LOST" | null;
+  /** The rival being followed, else the last one followed while it is still in the race; null before any. */
+  readonly target: DraftingTarget | null;
+  readonly catches: readonly DraftingCatch[];
 }
 
 /** OVERTAKE: the clock, the count against the target and, once the race ended, its result. */
@@ -302,6 +416,8 @@ export interface RaceManagerOptions {
   readonly onBoostReplenished?: (id: string, charges: number) => void;
   /** OVERTAKE: the race's numbers (required in that mode). */
   readonly overtake?: OvertakeRules;
+  /** DRAFTING: the race's numbers (required in that mode). */
+  readonly drafting?: DraftingRules;
 }
 
 export interface GridPosition {
@@ -368,6 +484,13 @@ interface EntrantState {
   /** OVERTAKE: the last observed speed (m/s), and (rivals) whether passing them has counted since their last recycle. */
   speed: number;
   passCounted: boolean;
+  /** DRAFTING: the last observed lateral offset (m), and (rivals) the bar, contact with the player, and when caught. */
+  lateral: number;
+  power: number;
+  touching: boolean;
+  /** DRAFTING: race time of this car's last contact with the player (−Infinity before any). */
+  lastContact: number;
+  caughtAt: number | null;
 }
 
 const goSeconds = 0.8;
@@ -396,6 +519,14 @@ export class RaceManager {
   private overtakeResult: "WON" | "LOST" | null = null;
   private recycleCount = 0;
   private pendingRecycles: OvertakeRecycle[] = [];
+  /** DRAFTING: the rules, the clock, the catches, the result, the followed rival and this frame's contacts. */
+  private readonly draftingConfig?: DraftingRules;
+  private draftClock = 0;
+  private readonly draftCatches: DraftingCatch[] = [];
+  private draftingResult: "WON" | "LOST" | null = null;
+  private draftTarget: EntrantState | null = null;
+  private draftFollowing = false;
+  private readonly draftContacts = new Set<string>();
   /** `snapshotStandings()` since the last change to any car's state or the clock; see `standings`. */
   private standingsCache: readonly RaceStanding[] | undefined;
   /** Reused by `update`: this step's moving cars, and the line sample `updateWrongWay` reads. */
@@ -434,6 +565,15 @@ export class RaceManager {
         raceSpacing: Math.max(OVERTAKE_MIN_SPACING, rules.raceSpacing),
       };
     }
+    if (options.mode === "DRAFTING") {
+      if (entrants.length !== DRAFTING_CARS) throw new RangeError(`A drafting race runs ${DRAFTING_CARS} cars`);
+      const rules = options.drafting;
+      if (!rules || !(rules.timeLimit > 0) || !Number.isFinite(rules.timeLimit)) {
+        throw new RangeError("A drafting race needs its time limit");
+      }
+      this.draftingConfig = rules;
+      this.draftClock = rules.timeLimit;
+    }
     this.checkpoints = [...new Set(options.checkpoints ?? [0.3, 0.65])].sort((a, b) => a - b);
     if (this.checkpoints.some(checkpoint => !(checkpoint > 0 && checkpoint < 1))) {
       throw new RangeError("Lap checkpoints must be between zero and one");
@@ -451,17 +591,19 @@ export class RaceManager {
     let rivalIndex = 0;
     // Grid progress occupies less than half a lap, even on compact tracks.
     this.grid = entrants.map((entrant, slot) => {
+      // DRAFTING: the usual staggered grid with the player in its last place, so every rival starts ahead to be caught.
+      const gridSlot = !this.draftingConfig ? slot : entrant.isPlayer ? entrants.length - 1 : rivalIndex++;
       // OVERTAKE: the player at the back, the rivals ahead of them in single file on the racing line, startSpacing apart.
       const progress = overtake
         ? -(gridSpacing - (entrant.isPlayer ? 0 : ++rivalIndex * overtake.startSpacing)) / options.line.length
-        : -(gridSpacing * (slot + 1)) / options.line.length;
+        : -(gridSpacing * (gridSlot + 1)) / options.line.length;
       const u = wrapTrackProgress(start + progress);
       let place: ReturnType<typeof linePlacement>;
       if (overtake) {
         place = linePlacement(options.line, u, options.ground);
       } else {
         const line = sampleRacingLine(options.line, u, 0, false);
-        const lateralOffset = (slot % 2 === 0 ? -1 : 1) * Math.min(1.8, Math.max(0, line.halfWidth - 1));
+        const lateralOffset = (gridSlot % 2 === 0 ? -1 : 1) * Math.min(1.8, Math.max(0, line.halfWidth - 1));
         place = linePlacement(options.line, u, options.ground, lateralOffset);
       }
       this.states.set(entrant.id, {
@@ -471,6 +613,7 @@ export class RaceManager {
         bestLapTime: null, finishTime: null, wrongWay: false, negativeTime: 0, boostCharges: this.boostChargesPerLap,
         boostUntil: 0, eliminatedOnLap: null, eliminatedPlace: null,
         energy: 0, onLine: false, lapDistance: 0, lapLineDistance: 0, lastLapShare: null, speed: 0, passCounted: false,
+        lateral: place.lateralOffset, power: 1, touching: false, lastContact: -Infinity, caughtAt: null,
       });
       return {
         id: entrant.id, position: place.position, forward: place.forward, progress, track: { u, lateralOffset: place.lateralOffset },
@@ -514,8 +657,8 @@ export class RaceManager {
   /** ELIMINATION: every car knocked out so far, in the order the cuts removed them. */
   get eliminations(): readonly RaceElimination[] { return this.knockedOut; }
 
-  /** Cars still racing: every entrant that no ELIMINATION cut has knocked out. */
-  get racingCount(): number { return this.states.size - this.knockedOut.length; }
+  /** Cars still racing: every entrant that no ELIMINATION cut knocked out and no DRAFTING catch removed. */
+  get racingCount(): number { return this.states.size - this.knockedOut.length - this.draftCatches.length; }
 
   /** OVERTAKE: the rules this race runs, spacings clamped as raced (undefined in other modes). */
   get overtakeRules(): OvertakeRules | undefined { return this.overtakeConfig; }
@@ -530,6 +673,37 @@ export class RaceManager {
     };
   }
 
+  /** DRAFTING: the rules this race runs (undefined in other modes). */
+  get draftingRules(): DraftingRules | undefined { return this.draftingConfig; }
+
+  /** DRAFTING: the clock, the catches, the followed rival's bar and the result (undefined in other modes). */
+  get drafting(): DraftingStatus | undefined {
+    const rules = this.draftingConfig;
+    if (!rules) return undefined;
+    const target = this.draftTarget;
+    return {
+      timeLimit: rules.timeLimit, timeLeft: Math.max(0, this.draftClock), caught: this.draftCatches.length,
+      rivals: this.states.size - 1, result: this.draftingResult,
+      target: target && target.caughtAt === null
+        ? { id: target.entrant.id, power: target.power, following: this.draftFollowing } : null,
+      catches: this.draftCatches,
+    };
+  }
+
+  /**
+   * DRAFTING: report a car-to-car hit from this frame's collisions, before the {@link update} that follows them. A hit
+   * between the player and a rival above {@link DRAFTING_CONTACT_IMPULSE} is contact: a new contact refills some of the
+   * rival's bar, and the bar never drains while they touch. Ignored in other modes.
+   */
+  reportContact(a: string, b: string, impulse: number): void {
+    if (!this.draftingConfig || !(impulse > DRAFTING_CONTACT_IMPULSE)) return;
+    const first = this.states.get(a);
+    const second = this.states.get(b);
+    if (!first || !second) return;
+    if (first.entrant.isPlayer) this.draftContacts.add(b);
+    else if (second.entrant.isPlayer) this.draftContacts.add(a);
+  }
+
   /**
    * OVERTAKE: the rivals the last updates moved ahead, oldest first, each handed out once. The caller must place each
    * car's body there before the next update, or the manager and the car disagree about where it is.
@@ -540,8 +714,10 @@ export class RaceManager {
     return recycles;
   }
 
+  /** Whether `id` has left the race: knocked out by an ELIMINATION cut, or caught in DRAFTING. */
   isEliminated(id: string): boolean {
-    return this.states.get(id)?.eliminatedOnLap != null;
+    const state = this.states.get(id);
+    return state?.eliminatedOnLap != null || state?.caughtAt != null;
   }
 
   /**
@@ -625,7 +801,7 @@ export class RaceManager {
           break;
         }
       }
-      if (!observation || state.finishTime !== null || state.eliminatedOnLap !== null
+      if (!observation || state.finishTime !== null || state.eliminatedOnLap !== null || state.caughtAt !== null
         || !Number.isFinite(observation.track.u)) continue;
       const delta = trackProgressDelta(state.u, observation.track.u);
       const step = steps[stepCount++] ??= { state, observation, delta };
@@ -633,7 +809,8 @@ export class RaceManager {
       step.observation = observation;
       step.delta = delta;
       const remaining = this.options.laps - state.progress;
-      if (!this.overtakeConfig && state.entrant.isPlayer && state.lapStart !== null && remaining > 0 && delta >= remaining) {
+      if (!this.overtakeConfig && !this.draftingConfig && state.entrant.isPlayer && state.lapStart !== null
+        && remaining > 0 && delta >= remaining) {
         fraction = remaining / delta;
       }
     }
@@ -641,6 +818,8 @@ export class RaceManager {
     if (this.overtakeConfig && this.raceTime + elapsed > this.overtakeConfig.timeLimit) {
       fraction = clamp((this.overtakeConfig.timeLimit - this.raceTime) / elapsed, 0, 1);
     }
+    // DRAFTING: likewise at 0 on its clock.
+    if (this.draftingConfig && elapsed > this.draftClock) fraction = clamp(this.draftClock / elapsed, 0, 1);
     const before = this.overtakeConfig ? new Map(Array.from(this.states.values(), state => [state, state.progress])) : undefined;
     const startTime = this.raceTime;
     const racingElapsed = elapsed * fraction;
@@ -654,6 +833,7 @@ export class RaceManager {
       state.u = wrapTrackProgress(state.u + advance);
       state.progress += advance;
       state.speed = Number.isFinite(observation.car.speed) ? observation.car.speed : 0;
+      if (Number.isFinite(observation.track.lateralOffset)) state.lateral = observation.track.lateralOffset;
       this.updateWrongWay(state, observation.car, advance, racingElapsed);
       const racelineStep = this.options.mode === "RACELINE" && state.entrant.isPlayer
         ? this.chargeRaceline(state, observation, advance, racingElapsed) : undefined;
@@ -681,8 +861,8 @@ export class RaceManager {
       state.checkpointsPassed = 0;
       state.lapStart = finish;
       crossed.push(state);
-      // OVERTAKE races on time and the target: completing laps never finishes a car.
-      if (state.completedLaps >= this.options.laps && !this.overtakeConfig) {
+      // OVERTAKE and DRAFTING race on time and their target: completing laps never finishes a car.
+      if (state.completedLaps >= this.options.laps && !this.overtakeConfig && !this.draftingConfig) {
         state.finishTime = finish;
         state.progress = this.options.laps;
         state.wrongWay = false;
@@ -706,6 +886,7 @@ export class RaceManager {
     }
     if (this.options.mode === "ELIMINATION") this.applyEliminationCuts(crossed, playerFinished);
     if (before) playerFinished = this.updateOvertake(before, steps.slice(0, stepCount));
+    if (this.draftingConfig) playerFinished = this.updateDrafting(steps.slice(0, stepCount), racingElapsed);
     for (let s = 0; s < stepCount; s++) {
       // Drop the references, so a removed car's observation is not kept alive.
       (steps[s] as { observation: RaceObservation | undefined }).observation = undefined;
@@ -783,6 +964,73 @@ export class RaceManager {
       return true;
     }
     this.recycleRivals(player, states);
+    return false;
+  }
+
+  /**
+   * DRAFTING: run the clock, settle contact (a new one refills {@link DRAFTING_CONTACT_REFILL} of that rival's bar),
+   * find the rival the player follows (the nearest ahead inside the slipstream window, not touching) and drain its bar
+   * over {@link DRAFTING_DRAIN_SECONDS}. An empty bar catches the rival: it leaves the race, and the clock gains the
+   * time limit again. Returns whether the race is over: every rival caught (a win) or the clock at zero (a loss).
+   */
+  private updateDrafting(steps: readonly { readonly state: EntrantState; readonly delta: number }[], dt: number): boolean {
+    const rules = this.draftingConfig!;
+    const { line } = this.options;
+    this.draftClock = Math.max(0, this.draftClock - dt);
+    const states = Array.from(this.states.values());
+    const player = states.find(state => state.entrant.isPlayer)!;
+    const rivals = states.filter(state => state !== player && state.caughtAt === null);
+    for (const rival of rivals) {
+      if (this.draftContacts.has(rival.entrant.id)) {
+        // A new hit (not one inside a contact still held) refills the bar.
+        if (!rival.touching) rival.power = Math.min(1, rival.power + DRAFTING_CONTACT_REFILL);
+        rival.lastContact = this.raceTime;
+      }
+      rival.touching = this.raceTime - rival.lastContact < DRAFTING_CONTACT_HOLD - 1e-9;
+    }
+    this.draftContacts.clear();
+    // The player follows only while driving forward along the line at speed, facing the right way.
+    const playerStep = steps.find(step => step.state === player);
+    const moving = playerStep !== undefined && playerStep.delta > 0 && !player.wrongWay && player.speed >= DRAFTING_MIN_SPEED;
+    let followed: EntrantState | null = null;
+    let nearest = Infinity;
+    for (const rival of moving ? rivals : []) {
+      if (rival.touching || rival.wrongWay) continue;
+      const gap = trackProgressDelta(player.u, rival.u) * line.length;
+      if (gap < DRAFTING_MIN_GAP || gap > DRAFTING_MAX_GAP || Math.abs(rival.lateral - player.lateral) > DRAFTING_LATERAL) {
+        continue;
+      }
+      if (gap < nearest) {
+        nearest = gap;
+        followed = rival;
+      }
+    }
+    this.draftFollowing = followed !== null;
+    if (followed) {
+      this.draftTarget = followed;
+      followed.power = Math.max(0, followed.power - dt / DRAFTING_DRAIN_SECONDS);
+      if (followed.power <= 1e-9) {
+        followed.power = 0;
+        // The caught car takes the lowest place still open, below every car still in the race.
+        followed.eliminatedPlace = rivals.length + 1;
+        followed.caughtAt = this.raceTime;
+        followed.wrongWay = false;
+        followed.boostUntil = 0;
+        this.draftCatches.push({ id: followed.entrant.id, time: this.raceTime });
+        // Every catch but the last extends the clock; on the last, the clock keeps the time left for RCRES.
+        if (this.draftCatches.length < states.length - 1) this.draftClock += rules.timeLimit;
+        this.draftFollowing = false;
+      }
+    }
+    if (this.draftCatches.length === states.length - 1) {
+      this.draftingResult = "WON";
+      return true;
+    }
+    if (this.draftClock <= 1e-9) {
+      this.draftClock = 0;
+      this.draftingResult = "LOST";
+      return true;
+    }
     return false;
   }
 
