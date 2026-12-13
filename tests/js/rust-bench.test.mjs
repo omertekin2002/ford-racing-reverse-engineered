@@ -67,8 +67,19 @@ test("the Rust bench parses its options and rejects bad values", () => {
   assert.throws(() => parseOptions(["--cup", "COMPETITION1", "--tracks", "JAPBF", "--car", "GT90"]), /drop --car/);
   assert.equal(parseOptions(["--mode", "drafting"]).mode, "DRAFTING");
   assert.throws(() => parseOptions(["--mode", "DUEL"]), /--mode must be one of/);
+  // Fixed-grid modes report the field and laps they race, and refuse others.
+  const drafting = parseOptions(["--mode", "DRAFTING"]);
+  assert.deepEqual([drafting.opponents, drafting.laps], [5, 1]);
+  assert.throws(() => parseOptions(["--mode", "DRAFTING", "--opponents", "0"]), /fixes --opponents at 5: drop --opponents/);
+  assert.throws(() => parseOptions(["--mode", "DRAFTING", "--laps", "9"]), /fixes --laps at 1: drop --laps/);
+  assert.deepEqual(pickFixed(parseOptions(["--mode", "ELIMINATION"])), [5, 3]);
+  const raceline = parseOptions(["--mode", "RACELINE", "--laps", "4"]);
+  assert.deepEqual(pickFixed(raceline), [5, 4]);
+  assert.throws(() => parseOptions(["--mode", "RACELINE", "--opponents", "2"]), /drop --opponents/);
+  assert.deepEqual(pickFixed(parseOptions(["--mode", "RACING", "--opponents", "2", "--laps", "4"])), [2, 4]);
   assert.throws(() => parseOptions(["--cup", "COMPETITION1", "--tracks", "JAPBF", "--mode", "RACING"]), /drop --mode/);
   function pick({width, height, timeoutMs}) { return [width, height, timeoutMs]; }
+  function pickFixed({opponents, laps}) { return [opponents, laps]; }
 });
 
 test("bundle URLs drop index.html, the query and trailing slashes; race URLs go straight into a race", () => {

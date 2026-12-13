@@ -613,10 +613,11 @@ impl Hud {
                     let colour = if target.following { YELLOW } else { WHITE };
                     self.text(B, &name, [w - 16.0, 314.0], 16.0, Align::Right, colour);
                 }
-                // A catch's callout where ELIMINATION's notice goes, and the time it earned under it.
+                // A catch's callout where ELIMINATION's notice goes, and the time it earned under it. The last catch
+                // ends the race: its callout fades over YOU WIN (it earns no extension), but never over the results.
                 if let Some(notice) = &session.drafting_notice
                     && let Some(alpha) = banner_alpha(notice.time)
-                    && race.phase() != RacePhase::Finished
+                    && (race.phase() != RacePhase::Finished || race.phase_elapsed() < RESULTS_AFTER)
                 {
                     let alpha = alpha as f32;
                     let text = drafting_caught_text(&notice.name);

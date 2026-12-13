@@ -50,6 +50,13 @@ export const MAX_SAMPLE_FRAMES = 600;
 export const DEFAULT_MANIFEST = path.join(ROOT, "analysis/game-file-manifest.json");
 /** The modes `?mode=` races (`PLAYABLE_MODES` in src/session.rs). */
 export const MODES = ["RACING", "RACING_BOOST", "ELIMINATION", "RACELINE", "OVERTAKE", "DRAFTING"];
+/** What a mode races whatever ROPT says (src/session.rs: `*_CARS` less the player, `*_LAPS`). */
+export const FIXED_BY_MODE = {
+  ELIMINATION: {opponents: 5, laps: 3},
+  RACELINE: {opponents: 5},
+  OVERTAKE: {opponents: 5, laps: 1},
+  DRAFTING: {opponents: 5, laps: 1},
+};
 
 const USAGE = `Usage: node rust/crates/fr3-play/web/bench.mjs [options]
   (with Playwright resolvable, e.g. NODE_PATH=engine/node_modules)
@@ -66,7 +73,9 @@ const USAGE = `Usage: node rust/crates/fr3-play/web/bench.mjs [options]
   --field <same|mixed>  Race the AI the menus' FIELD picks, their car packs fetched (default: the sweep lineup)
   --opponents <n>       AI cars, 0 to 5 (default: 5)
   --mode <mode>         ${MODES.join(", ")} (default: RACING). OVERTAKE and DRAFTING
-                        end on their clock: keep --warmup-seconds short enough that the race is still on
+                        end on their clock: keep --warmup-seconds short enough that the race is still on.
+                        ELIMINATION, RACELINE, OVERTAKE and DRAFTING race 5 rivals, and all but RACELINE
+                        fix their laps: those modes refuse --opponents and --laps
   --cup <id>            Race a COMP.DAT cup's round instead (?cup=&round=): its car, rivals, laps, mode and
                         difficulty; --tracks names the round's track, which the race must be on
   --round <k>           The cup's round, from 1 (default: 1)
@@ -115,19 +124,26 @@ export function parseOptions(argv, cwd = process.cwd()) {
   if (values.site && values.url) throw new Error("Pass either --site or --url, not both");
   const sampleFrames = positiveInt(values["sample-frames"] ?? DEFAULT_SAMPLE_FRAMES, "--sample-frames");
   if (sampleFrames > MAX_SAMPLE_FRAMES) throw new Error(`--sample-frames must be at most ${MAX_SAMPLE_FRAMES}`);
-  const laps = positiveInt(values.laps ?? DEFAULT_LAPS, "--laps");
+  const mode = values.mode?.trim().toUpperCase() ?? "RACING";
+  if (!MODES.includes(mode)) throw new Error(`--mode must be one of ${MODES.join(", ")}, got ${values.mode}`);
+  // The race ignores a field size or lap count its mode fixes: refuse one, and report what it races.
+  const fixed = FIXED_BY_MODE[mode] ?? {};
+  for (const name of ["opponents", "laps"]) {
+    if (fixed[name] !== undefined && values[name] !== undefined) {
+      throw new Error(`--mode ${mode} fixes --${name} at ${fixed[name]}: drop --${name}`);
+    }
+  }
+  const laps = fixed.laps ?? positiveInt(values.laps ?? DEFAULT_LAPS, "--laps");
   if (laps > 9) throw new Error("--laps must be at most 9 (the menu's most)");
   const field = values.field?.trim().toLowerCase() ?? null;
   if (field !== null && !["same", "mixed"].includes(field)) throw new Error(`--field must be same or mixed, got ${values.field}`);
-  const opponents = values.opponents === undefined ? null : Number(values.opponents);
+  const opponents = fixed.opponents ?? (values.opponents === undefined ? null : Number(values.opponents));
   if (opponents !== null && !(Number.isInteger(opponents) && opponents >= 0 && opponents <= 5)) {
     throw new Error(`--opponents must be 0 to 5, got ${values.opponents}`);
   }
   const ids = list => list.split(",").map(id => id.trim().toUpperCase()).filter(Boolean);
   const tracks = values.all ? "all" : ids(values.tracks ?? DEFAULT_TRACKS.join(","));
   if (tracks !== "all" && !tracks.length) throw new Error("--tracks names no track");
-  const mode = values.mode?.trim().toUpperCase() ?? "RACING";
-  if (!MODES.includes(mode)) throw new Error(`--mode must be one of ${MODES.join(", ")}, got ${values.mode}`);
   const cup = values.cup?.trim().toUpperCase() || null;
   if (values.round !== undefined && !cup) throw new Error("--round needs --cup");
   const round = cup ? positiveInt(values.round ?? 1, "--round") : null;

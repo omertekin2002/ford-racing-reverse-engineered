@@ -707,20 +707,19 @@ impl RaceSession {
             let events = &mut self.events;
             let race = &mut self.race;
             let player_index = racing.iter().position(|&i| self.racers[i].is_player);
-            let ids: Vec<String> = racing.iter().map(|&i| self.racers[i].id.clone()).collect();
-            let mut bodies: Vec<_> = self
+            let (ids, mut bodies): (Vec<&str>, Vec<_>) = self
                 .racers
                 .iter_mut()
                 .enumerate()
                 .filter(|(i, _)| racing.contains(i))
-                .map(|(_, r)| &mut r.step.physics)
-                .collect();
+                .map(|(_, r)| (r.id.as_str(), &mut r.step.physics))
+                .unzip();
             resolve_racer_collisions(&mut bodies, |a, b, impulse| {
                 if impulse > 150.0 && (Some(a) == player_index || Some(b) == player_index) {
                     events.push(SessionEvent::Collision(impulse));
                 }
                 // DRAFTING: a hit refills the rival's bar (the race ignores it in other modes).
-                race.report_contact(&ids[a], &ids[b], impulse);
+                race.report_contact(ids[a], ids[b], impulse);
             });
         }
         let observations: Vec<RaceObservation<'_>> = observed

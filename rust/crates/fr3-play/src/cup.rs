@@ -11,7 +11,7 @@
 use std::fmt;
 
 use fr3_formats::databases::{Competition, Database, DifficultyLevel};
-use fr3_physics::race::RaceMode;
+use fr3_physics::race::{DRAFTING_CARS, ELIMINATION_CARS, OVERTAKE_CARS, RACELINE_CARS, RaceMode};
 
 use crate::session::playable_mode;
 
@@ -164,11 +164,27 @@ pub fn unsupported_cup_modes(cup: &CupDefinition) -> Vec<String> {
     missing
 }
 
-/// `isCupPlayable`: the cup has rounds, every round is a mode this build plays, and its car, rivals and tracks are
-/// installed (as `has_car` and `has_track` say).
+/// The grid a mode always races (RULES.DAT MIN_CARS = MAX_CARS; `FIXED_GRID`); RACING and RACING_BOOST race any field.
+fn fixed_grid(mode: RaceMode) -> Option<usize> {
+    match mode {
+        RaceMode::Elimination => Some(ELIMINATION_CARS),
+        RaceMode::Raceline => Some(RACELINE_CARS),
+        RaceMode::Overtake => Some(OVERTAKE_CARS),
+        RaceMode::Drafting => Some(DRAFTING_CARS),
+        _ => None,
+    }
+}
+
+/// `isCupPlayable`: the cup has rounds, every round is a mode this build plays, every fixed-grid round's grid is the
+/// cup's car and rivals (a cup round races its listed field, and the race refuses any other size), and its car,
+/// rivals and tracks are installed (as `has_car` and `has_track` say).
 pub fn is_cup_playable(cup: &CupDefinition, has_car: impl Fn(&str) -> bool, has_track: impl Fn(&str) -> bool) -> bool {
+    let grid = 1 + cup.opponent_car_ids.len();
     !cup.rounds.is_empty()
         && unsupported_cup_modes(cup).is_empty()
+        && (cup.rounds.iter())
+            .filter_map(|round| playable_mode(&round.gameplay_id).and_then(fixed_grid))
+            .all(|cars| cars == grid)
         && has_car(&cup.player_car_id)
         && cup.opponent_car_ids.iter().all(|id| has_car(id))
         && cup.rounds.iter().all(|round| has_track(&round.track_id))
@@ -596,6 +612,13 @@ mod tests {
         drafting.rounds.push(round("ENGAF", "DRAFTING"));
         assert!(unsupported_cup_modes(&drafting).is_empty());
         assert!(is_cup_playable(&drafting, |_| true, |_| true));
+        // A fixed-grid round needs five rivals: the cup races its listed field, which the race would refuse.
+        let mut short = drafting.clone();
+        short.opponent_car_ids.pop();
+        assert!(!is_cup_playable(&short, |_| true, |_| true));
+        let mut racing = cup(vec![round("ENGAF", "RACING")]);
+        racing.opponent_car_ids.pop();
+        assert!(is_cup_playable(&racing, |_| true, |_| true));
         let mut session = CupSession::new(drafting).unwrap();
         for _ in 0..3 {
             session.record_round(&rows(&["P"])).unwrap();

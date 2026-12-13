@@ -180,6 +180,11 @@ test("a cup without rounds, or with a mode the engine does not play, cannot star
   const drafting = cup({ rounds: [{ trackId: "ENGAF", laps: 4, gameplayId: "DRAFTING" }] });
   assert.deepEqual(unsupportedCupModes(drafting), []);
   assert.equal(isCupPlayable(drafting), true);
+  // A fixed-grid round needs five rivals: the cup races its listed field, which the race would refuse.
+  assert.equal(isCupPlayable(cup({ ...drafting, opponentCarIds: ["A", "B", "C", "D"] })), false);
+  assert.equal(isCupPlayable(cup({
+    rounds: [{ trackId: "ENGAF", laps: 2, gameplayId: "RACING" }], opponentCarIds: ["A", "B", "C", "D"],
+  })), true);
   // A RACELINE round plays: its round carries the mode, with the cup's laps.
   const raceline = cup({ rounds: [{ trackId: "ENGAF", laps: 4, gameplayId: "RACELINE" }] });
   assert.deepEqual(unsupportedCupModes(raceline), []);

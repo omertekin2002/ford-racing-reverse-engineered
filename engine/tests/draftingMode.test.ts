@@ -123,10 +123,12 @@ test("DRAFTING is a playable six-car mode with no boost, raced from CMODE and in
   // Cups race DRAFTING rounds, as the Rust port's do (COMPETITION10 is unlocked in both builds).
   const cup = {
     id: "C", number: 1, titleKey: "T", icon: "I", cup: "C", difficulty: "MEDIUM" as const, playerCarId: "a",
-    opponentCarIds: ["b"], rounds: [{ trackId: "engaf", laps: 2, gameplayId: "DRAFTING" }],
+    opponentCarIds: ["b", "c", "d", "e", "f"], rounds: [{ trackId: "engaf", laps: 2, gameplayId: "DRAFTING" }],
   };
   assert.deepEqual(unsupportedCupModes(cup), []);
   assert.equal(isCupPlayable(cup), true);
+  // Its round races the cup's listed field, which must fill the six-car grid.
+  assert.equal(isCupPlayable({ ...cup, opponentCarIds: ["b"] }), false);
   assert.equal(new CupSession(cup).currentRound?.mode, "DRAFTING");
   // Other modes carry no drafting state, and a contact report changes nothing in them.
   const racing = new RaceManager({ line, entrants, laps: 3, mode: "RACING" });

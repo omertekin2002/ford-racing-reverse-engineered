@@ -1,5 +1,7 @@
 import type { Competition, DifficultyLevel } from "../formats/databases";
-import { isSupportedRaceMode, type RaceMode } from "./raceManager";
+import {
+  DRAFTING_CARS, ELIMINATION_CARS, isSupportedRaceMode, OVERTAKE_CARS, RACELINE_CARS, type RaceMode,
+} from "./raceManager";
 
 /**
  * Shuffle Competition cups (`DATA/ASCII/COMP.DAT`, `:NAME COMPETITIONn`).
@@ -109,15 +111,23 @@ export function unsupportedCupModes(cup: Pick<CupDefinition, "rounds">): string[
   return missing;
 }
 
+/** The grid a mode always races (RULES.DAT MIN_CARS = MAX_CARS); RACING and RACING_BOOST race any field. */
+const FIXED_GRID: Readonly<Record<string, number>> = {
+  ELIMINATION: ELIMINATION_CARS, RACELINE: RACELINE_CARS, OVERTAKE: OVERTAKE_CARS, DRAFTING: DRAFTING_CARS,
+};
+
 /**
- * A cup can be started when it has rounds, every round is a mode the engine plays, and (when the caller says
- * which exist) its car, rivals and tracks are installed.
+ * A cup can be started when it has rounds, every round is a mode the engine plays, every fixed-grid round's grid is
+ * the cup's car and rivals (a cup round races its listed field, and the race refuses any other size), and (when the
+ * caller says which exist) its car, rivals and tracks are installed.
  */
 export function isCupPlayable(
   cup: CupDefinition,
   installed: { readonly hasCar?: (carId: string) => boolean; readonly hasTrack?: (trackId: string) => boolean } = {},
 ): boolean {
   if (!cup.rounds.length || unsupportedCupModes(cup).length) return false;
+  const grid = 1 + cup.opponentCarIds.length;
+  if (cup.rounds.some(round => (FIXED_GRID[round.gameplayId] ?? grid) !== grid)) return false;
   const hasCar = installed.hasCar ?? (() => true);
   const hasTrack = installed.hasTrack ?? (() => true);
   return hasCar(cup.playerCarId) && cup.opponentCarIds.every(hasCar) && cup.rounds.every(r => hasTrack(r.trackId));
