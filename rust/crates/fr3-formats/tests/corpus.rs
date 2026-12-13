@@ -32,15 +32,16 @@ use fr3_formats::databases::{
     BodyRecord, BrakeRecord, CameraDefinition, CarRecord, CollisionSphere, Competition, ControlRecord, Database,
     DatabaseText, DifficultyMultiplierKind, EngineRecord, Error as DbError, GearboxRecord, MaterialRecord,
     MountingSpecific, OverlayRecord, Pair, PointMass, RaceParticipant, RacingLine, ResolvedCarConfig, RewardObjective,
-    RewardValue, SetupRecord, SurfaceRecord, TextRow, TrackCone, TrackConfig, TrackPath, TrackRecord, TyreRecord,
-    VEHICLE_FILES, ViewportConfiguration, decode_database_text, load_vehicle_databases, parse_animated_sounds,
-    parse_body_database, parse_brake_database, parse_camera_database, parse_camera_override, parse_camera_viewports,
-    parse_car_database, parse_collection_unlocks, parse_competitions, parse_control_database,
-    parse_difficulty_multipliers, parse_engine_database, parse_engine_sound_database, parse_game_data,
-    parse_gearbox_database, parse_material_database, parse_overlay_database, parse_quick_race, parse_race_definition,
-    parse_racing_line, parse_reverb_sounds, parse_reward_objectives, parse_rules_database, parse_setup_database,
-    parse_sound_tracks, parse_speech_database, parse_static_sounds, parse_surface_database, parse_track_bonuses,
-    parse_track_cones, parse_track_config, parse_track_database, parse_track_gates, parse_track_group_values,
+    RewardValue, SetupRecord, SurfaceRecord, TextRow, TrackCone, TrackConfig, TrackGroupValues,
+    TrackGroupValuesOptions, TrackPath, TrackRecord, TyreRecord, VEHICLE_FILES, ViewportConfiguration,
+    decode_database_text, load_vehicle_databases, parse_animated_sounds, parse_body_database, parse_brake_database,
+    parse_camera_database, parse_camera_override, parse_camera_viewports, parse_car_database, parse_collection_unlocks,
+    parse_competitions, parse_control_database, parse_difficulty_multipliers, parse_engine_database,
+    parse_engine_sound_database, parse_game_data, parse_gearbox_database, parse_material_database,
+    parse_overlay_database, parse_quick_race, parse_race_definition, parse_racing_line, parse_reverb_sounds,
+    parse_reward_objectives, parse_rules_database, parse_setup_database, parse_sound_tracks, parse_speech_database,
+    parse_static_sounds, parse_surface_database, parse_track_bonuses, parse_track_cones, parse_track_config,
+    parse_track_database, parse_track_gates, parse_track_group_values, parse_track_group_values_with,
     parse_track_particles, parse_tyre_database, parse_vibration_patterns, parse_volume_database, parse_world_ratings,
     read_database_text, resolve_car_config,
 };
@@ -2920,8 +2921,20 @@ const CONE_FILES: usize = 82;
 const GROUP_VALUE_FILES: usize = 12;
 /// The `VIBRATE/` files.
 const VIBRATION_FILES: usize = 3;
-/// The sound oracle's generated files.
+/// The sound oracle's generated files, then its generated DRAFTING tables.
 const SOUND_FUZZ_CASES: usize = 3600;
+const DRAFTING_FUZZ_CASES: usize = 400;
+/// `DRAFTING_TABLE_FILES` as the VFS lists them.
+const DRAFTING_FILES: [&str; 2] = ["drtime.dat", "drmod.dat"];
+
+fn describe_group_values(t: &TrackGroupValues) -> Value {
+    let groups: Vec<Value> = t
+        .car_groups
+        .iter()
+        .map(|(group, values)| json!([group, bits(values)]))
+        .collect();
+    json!([t.id, groups])
+}
 
 /// Parses a sound or track-extras file with the oracle's parser `kind` and describes the result.
 fn parse_sound_file(kind: &str, text: &str) -> (Value, Result<(), String>) {
@@ -3004,16 +3017,16 @@ fn parse_sound_file(kind: &str, text: &str) -> (Value, Result<(), String>) {
                 })
                 .collect()
         }),
-        "groupValues" => describe_result(parse_track_group_values(text), |db| {
-            entries(&db, |t| {
-                let groups: Vec<Value> = t
-                    .car_groups
-                    .iter()
-                    .map(|(group, values)| json!([group, bits(values)]))
-                    .collect();
-                json!([t.id, groups])
-            })
-        }),
+        "groupValues" => describe_result(parse_track_group_values(text), |db| entries(&db, describe_group_values)),
+        "draftingValues" => describe_result(
+            parse_track_group_values_with(
+                text,
+                TrackGroupValuesOptions {
+                    identical_duplicate_tracks: true,
+                },
+            ),
+            |db| entries(&db, describe_group_values),
+        ),
         "vibration" => describe_result(parse_vibration_patterns(text), |db| {
             entries(&db, |p| {
                 let steps: Vec<Value> = p
@@ -3100,6 +3113,10 @@ fn reads_every_sound_and_track_extras_database_like_the_typescript_engine() {
         files.sort();
         files
     };
+    let drafting_files: Vec<String> = listed("data/ascii/tuning/")
+        .into_iter()
+        .filter(|file| DRAFTING_FILES.iter().any(|name| file.ends_with(&format!("/{name}"))))
+        .collect();
     let mut group_files = listed("data/ascii/time/");
     group_files.extend(listed("data/ascii/tuning/"));
     let expected: BTreeMap<String, Vec<String>> = [
@@ -3118,6 +3135,7 @@ fn reads_every_sound_and_track_extras_database_like_the_typescript_engine() {
         ("cones", listed("data/ascii/cones/")),
         ("groupValues", group_files),
         ("vibration", listed("data/ascii/vibrate/")),
+        ("draftingValues", drafting_files),
     ]
     .into_iter()
     .map(|(kind, files)| (kind.to_owned(), files))
@@ -3189,17 +3207,19 @@ fn reads_every_sound_and_track_extras_database_like_the_typescript_engine() {
             CONE_FILES,
             GROUP_VALUE_FILES,
             VIBRATION_FILES,
-            SOUND_FUZZ_CASES
+            SOUND_FUZZ_CASES + DRAFTING_FUZZ_CASES
         )
     );
+    assert_eq!(corpus["draftingValues"].len(), DRAFTING_FILES.len());
     for (kind, (ok, failed)) in &outcomes {
         assert!(
             *ok > 0 && *failed > 0,
             "the fuzz needs both parses and errors for {kind}: {ok} parsed, {failed} failed"
         );
     }
-    assert_eq!(outcomes.len(), 12, "the fuzz must cover every parser");
-    // Every file parses but `TUNING/DRTIME.DAT`, which repeats its `ENGAR` track.
+    assert_eq!(outcomes.len(), 13, "the fuzz must cover every parser");
+    // Every file parses but `TUNING/DRTIME.DAT` read strictly, which repeats its `ENGAR` track; DRAFTING's own parse
+    // (draftingValues) accepts it.
     let failed: BTreeMap<&str, usize> = parsed_counts
         .iter()
         .map(|(kind, counts)| (kind.as_str(), counts.1))

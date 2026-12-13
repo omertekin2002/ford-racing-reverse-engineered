@@ -1,10 +1,10 @@
 //! Runs `fr3_physics::race::RaceManager` against the TypeScript engine's `RaceManager`, as exercised by
 //! `engine/scripts/rust-oracle-race-rules.ts` into the file named by `FR3_TS_RACE_RULES_ORACLE`: the setups the
-//! constructor rejects (with the same messages), then scenarios on every installed track in all five modes whose cars
+//! constructor rejects (with the same messages), then scenarios on every installed track in all six modes whose cars
 //! the same seeded generator drives (forwards, backwards, jumping, with dropped, duplicated and NaN observations and
 //! zero, negative and NaN steps), and, with the script's `--races`, real races of `sim::Vehicle` cars on
 //! `TrackSpatial` from the grid through the countdown to two seconds after the finish. Every frame's grid, phase,
-//! standings, eliminations, OVERTAKE and RACELINE status, boost answers, recycles and finish controls must have the same
+//! standings, eliminations, OVERTAKE, RACELINE and DRAFTING status, boost answers, recycles and finish controls must have the same
 //! bits.
 //!
 //! The test is skipped without `game/` or its oracle, except under CI, where either one missing is a failure.

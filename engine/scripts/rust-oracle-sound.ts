@@ -21,6 +21,7 @@
 //   bonuses       [fields]
 //   cones         [["cone", interpolant, position] or ["trigger", type, position]]
 //   groupValues   [entries], each [key, [id, [[group, values]]]], groups in Map order
+//   draftingValues the same, parsed as loadDraftingTables parses DRTIME.DAT and DRMOD.DAT (identicalDuplicateTracks)
 //   vibration     [entries], each [key, [id, [[index, parameters]]]]
 // where fields lists the schema's tags in schema order (TAGS below), each value or null.
 //
@@ -28,11 +29,14 @@
 // - {kind, path, parsed} for each corpus file and the parser it is read with: ENGSND.DAT (engineSound), VOLUMES.DAT
 //   (volumes), SOUND/SND_TRKS.DAT (soundTracks), every SOUND/**/STATIC.DAT (static), ANIMATED.DAT and ANIM.DAT
 //   (animated) and REVERB.DAT (reverb), SPEECH.DAT (speech), TRK_PART.TPE (particles), every BONUS/ file (bonuses),
-//   CONES/ file (cones), TIME/ and TUNING/ file (groupValues) and VIBRATE/ file (vibration).
+//   CONES/ file (cones), TIME/ and TUNING/ file (groupValues), VIBRATE/ file (vibration), and the DRAFTING tables
+//   again (draftingValues).
 // - {fuzz, kind, path, segments, digest} for each generated case (a fixed seed): the file's text split on "\n", with
 //   lines dropped, duplicated, swapped, retagged, renumbered, cut or edited, then joined with "\n". segments rebuilds
 //   it: [start, end] is the file's lines start..end, a string is a line of its own. digest is the first 16 hex digits
-//   of the SHA-256 of the JSON of what the parser returns (or [message]).
+//   of the SHA-256 of the JSON of what the parser returns (or [message]). After those, DRAFTING_FUZZ_CASES
+//   draftingValues cases repeat one of the file's track blocks before its end, as it is, with its rows swapped or its
+//   name's case changed (accepted), or with a row edited or dropped (rejected), and some get the usual mutations too.
 //
 // The game directory defaults to the repo's game/.
 
@@ -55,7 +59,9 @@ import {
   parseVibrationPatterns,
   parseVolumeDatabase,
   readDatabaseText,
+  DRAFTING_TABLE_FILES,
   type Database,
+  type TrackGroupValues,
 } from "../src/formats/databases.js";
 import { NodeVfs } from "../src/vfs/nodeVfs.js";
 
@@ -113,6 +119,11 @@ function fields(tags: readonly string[], values: object, extra: readonly string[
 const describeDatabase = <T>(db: Database<T>, describe: (record: T) => unknown[]): unknown[] =>
   [...db].map(([key, record]) => [key, describe(record)]);
 
+function describeGroupValues(t: TrackGroupValues): unknown[] {
+  known(t, ["id", "carGroups"]);
+  return [t.id, [...t.carGroups].map(([group, values]) => [group, enc(values)])];
+}
+
 /** Each kind's parser and description. */
 const KINDS: Record<string, (text: string) => unknown> = {
   engineSound: text => attempt(() => describeDatabase(parseEngineSoundDatabase(text), r => {
@@ -157,10 +168,9 @@ const KINDS: Record<string, (text: string) => unknown> = {
     known(c, ["kind", "type", "position"]);
     return ["trigger", c.type, enc(c.position)];
   })),
-  groupValues: text => attempt(() => describeDatabase(parseTrackGroupValues(text), t => {
-    known(t, ["id", "carGroups"]);
-    return [t.id, [...t.carGroups].map(([group, values]) => [group, enc(values)])];
-  })),
+  groupValues: text => attempt(() => describeDatabase(parseTrackGroupValues(text), describeGroupValues)),
+  draftingValues: text => attempt(() =>
+    describeDatabase(parseTrackGroupValues(text, { identicalDuplicateTracks: true }), describeGroupValues)),
   vibration: text => attempt(() => describeDatabase(parseVibrationPatterns(text), p => {
     known(p, ["id", "steps"]);
     return [
@@ -182,6 +192,8 @@ const bonusFiles = vfs.list("data/ascii/bonus/");
 const coneFiles = vfs.list("data/ascii/cones/");
 const groupFiles = [...vfs.list("data/ascii/time/"), ...vfs.list("data/ascii/tuning/")];
 const vibrationFiles = vfs.list("data/ascii/vibrate/");
+const draftingNames = Object.values(DRAFTING_TABLE_FILES).map(file => `data/ascii/tuning/${file.toLowerCase()}`);
+const draftingFiles = groupFiles.filter(file => draftingNames.includes(file));
 const corpus: [kind: string, path: string][] = [
   ["engineSound", "data/ascii/engsnd.dat"],
   ["volumes", "data/ascii/volumes.dat"],
@@ -195,6 +207,7 @@ const corpus: [kind: string, path: string][] = [
   ...coneFiles.map(file => ["cones", file] as [string, string]),
   ...groupFiles.map(file => ["groupValues", file] as [string, string]),
   ...vibrationFiles.map(file => ["vibration", file] as [string, string]),
+  ...draftingFiles.map(file => ["draftingValues", file] as [string, string]),
 ];
 const texts = new Map<string, string>();
 for (const [kind, file] of corpus) {
@@ -406,4 +419,54 @@ for (let index = 0; index < FUZZ_CASES; index++) {
   for (let m = 0; m < mutations; m++) mutate(entries, base);
   const text = entries.map(entry => (typeof entry === "number" ? base.lines[entry]! : entry)).join("\n");
   await write({ fuzz: index, kind: base.kind, path: base.path, segments: segments(entries), digest: digest(KINDS[base.kind]!(text)) });
+}
+
+// DRAFTING's lenient parse, after the cases above (which it leaves as they were): a track block repeated just before
+// the file's end, as it is, with two rows swapped or its name's case changed (all accepted), or with a row's number
+// edited or a row dropped (rejected), then sometimes the usual mutations.
+const DRAFTING_FUZZ_CASES = 400;
+if (draftingFiles.length === 0) throw new Error("no DRAFTING table to fuzz");
+const draftingBases = draftingFiles.map((file): Base & { starts: number[]; end: number } => {
+  const text = texts.get(file)!;
+  const { directives } = readDatabaseText(text);
+  const tracks = directives.filter(d => d.tag === "TRACK");
+  const end = directives.find(d => d.tag === "END");
+  return {
+    kind: "draftingValues", path: file, lines: text.split("\n"), openers: tracks.slice(1).map(d => d.line - 1),
+    terminator: ":END", names: tracks.map(d => d.tokens[0] ?? "").filter(Boolean), starts: tracks.map(d => d.line - 1),
+    end: end ? end.line - 1 : text.split("\n").length,
+  };
+});
+const isRow = (text: string) => /CAR_GROUP_TYPE/i.test(text);
+for (let index = 0; index < DRAFTING_FUZZ_CASES; index++) {
+  const base = choose(draftingBases);
+  const entries: Entry[] = base.lines.map((_, line) => line);
+  if (base.starts.length > 0 && chance(0.85)) {
+    const k = pick(0, base.starts.length - 1);
+    const copy: Entry[] = [];
+    for (let line = base.starts[k]!; line < (base.starts[k + 1] ?? base.end); line++) copy.push(line);
+    const rows = copy.flatMap((entry, at) => (isRow(base.lines[entry as number]!) ? [at] : []));
+    const variant = pick(0, 4);
+    if (variant === 1 && rows.length >= 2) {
+      const [a, b] = [choose(rows), choose(rows)];
+      [copy[a], copy[b]] = [copy[b]!, copy[a]!];
+    } else if (variant === 2) {
+      copy[0] = base.lines[copy[0] as number]!.replace(/\S+\s*$/, name => (chance(0.5) ? name.toLowerCase() : name.toUpperCase()));
+    } else if (variant === 3 && rows.length > 0) {
+      const at = choose(rows);
+      const text = base.lines[copy[at] as number]!;
+      const numbers = [...text.matchAll(/[+-]?(?:\d+\.?\d*|\.\d+)f?/gi)];
+      const match = numbers.length > 0 ? choose(numbers) : undefined;
+      if (match) copy[at] = text.slice(0, match.index) + numberToken() + text.slice(match.index! + match[0].length);
+    } else if (variant === 4 && rows.length > 0) {
+      copy.splice(choose(rows), 1);
+    }
+    entries.splice(base.end, 0, ...copy);
+  }
+  const mutations = choose([0, 0, 0, 1, 2]);
+  for (let m = 0; m < mutations; m++) mutate(entries, base);
+  const text = entries.map(entry => (typeof entry === "number" ? base.lines[entry]! : entry)).join("\n");
+  await write({
+    fuzz: FUZZ_CASES + index, kind: base.kind, path: base.path, segments: segments(entries), digest: digest(KINDS[base.kind]!(text)),
+  });
 }

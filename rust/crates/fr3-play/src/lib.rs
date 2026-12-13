@@ -183,7 +183,7 @@ mod web {
     use crate::app::{App, RunOptions, UserEvent};
     use crate::assets::MemVfs;
     use crate::front::{Files, MANIFEST, Manifest};
-    use crate::session::RaceSetup;
+    use crate::session::{self, RaceSetup};
 
     /// The latest frame's statistics as JSON, for tests and the page.
     #[wasm_bindgen]
@@ -293,8 +293,7 @@ mod web {
             setup.laps = laps;
         }
         if let Some(mode) = param("mode") {
-            setup.mode =
-                fr3_physics::race::RaceMode::parse(&mode.to_uppercase()).ok_or(format!("unknown mode {mode}"))?;
+            setup.mode = session::playable_mode(&mode.to_uppercase()).ok_or(format!("unknown mode {mode}"))?;
         }
         if let Some(level) = param("difficulty").and_then(|d| d.parse().ok()) {
             setup.difficulty = level;

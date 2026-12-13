@@ -97,7 +97,7 @@ pub fn quick_races(vfs: &dyn Vfs, cars: &[MenuCar], tracks: &[MenuTrack], defaul
             continue;
         };
         let Ok(preset) = parse_quick_race(&text) else { continue };
-        let Some(mode) = RaceMode::ALL
+        let Some(mode) = crate::session::PLAYABLE_MODES
             .into_iter()
             .find(|m| m.name().eq_ignore_ascii_case(&preset.gameplay_id))
         else {

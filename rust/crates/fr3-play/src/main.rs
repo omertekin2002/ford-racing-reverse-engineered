@@ -22,11 +22,10 @@ fn main() {}
 fn main() {
     use std::path::PathBuf;
 
-    use fr3_physics::race::RaceMode;
     use fr3_play::app::{App, RunOptions, UserEvent};
     use fr3_play::assets::{MemVfs, RecordingVfs};
     use fr3_play::front::{Files, MANIFEST, Manifest};
-    use fr3_play::session::RaceSetup;
+    use fr3_play::session::{RaceSetup, playable_mode};
     use fr3_vfs::DirVfs;
     use winit::event_loop::EventLoop;
 
@@ -119,7 +118,7 @@ fn main() {
         setup.laps = laps.parse().unwrap_or_else(|_| fail("--laps N".to_owned()));
     }
     if let Some(mode) = flag("--mode") {
-        setup.mode = RaceMode::parse(&mode.to_uppercase()).unwrap_or_else(|| fail(format!("unknown mode {mode}")));
+        setup.mode = playable_mode(&mode.to_uppercase()).unwrap_or_else(|| fail(format!("unknown mode {mode}")));
     }
     if let Some(level) = flag("--difficulty") {
         setup.difficulty = level

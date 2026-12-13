@@ -5,12 +5,15 @@
 //! standings, then the stepping cost.
 //!
 //! ```sh
-//! cargo run --release -p fr3-physics --example race -- ../game [TRACK] [MODE] [--laps N] [--overtake TIME,TARGET,START,SPACING]
+//! cargo run --release -p fr3-physics --example race -- ../game [TRACK] [MODE] [--laps N] [--overtake TIME,TARGET,START,SPACING] [--drafting TIME,POWER]
 //! ```
 //!
-//! MODE is RACING (the default), RACING_BOOST, ELIMINATION, RACELINE or OVERTAKE. OVERTAKE's numbers default to a
-//! 90 s clock, 4 passes, 30 m start spacing and 25 m recycle spacing (the TypeScript engine reads them from the
-//! OT_TIME/OTLIMIT/OTSPC tuning tables, which fr3-formats does not parse yet).
+//! MODE is RACING (the default), RACING_BOOST, ELIMINATION, RACELINE, OVERTAKE or DRAFTING. OVERTAKE's numbers default
+//! to a 90 s clock, 4 passes, 30 m start spacing and 25 m recycle spacing (the TypeScript engine reads them from the
+//! OT_TIME/OTLIMIT/OTSPC tuning tables, which fr3-formats does not parse yet). DRAFTING's default to a 90 s clock and
+//! rivals at 0.95 power (`drafting_rules` reads them from DRTIME.DAT and DRMOD.DAT; the `ai_race` example does). The
+//! drivers here do not seek a slipstream, so in a DRAFTING race a catch happens only when the player's car falls in
+//! behind a rival by chance, and the clock usually runs out.
 
 #[allow(dead_code)]
 #[path = "../tests/common/drive.rs"]
@@ -23,8 +26,10 @@ mod track;
 use std::path::Path;
 
 use fr3_formats::databases::parse_racing_line;
+use fr3_physics::VehicleOptions;
 use fr3_physics::race::{
-    ELIMINATION_LAPS, OVERTAKE_LAPS, OvertakeRules, RaceEntrant, RaceMode, RaceOptions, RacePhase, RaceStanding,
+    DRAFTING_LAPS, DraftingRules, ELIMINATION_LAPS, OVERTAKE_LAPS, OvertakeRules, RaceEntrant, RaceMode, RaceOptions,
+    RacePhase, RaceStanding,
 };
 use fr3_vfs::DirVfs;
 
@@ -46,10 +51,11 @@ fn main() {
     let game = Path::new(positional.first().map_or("../game", |game| game.as_str()));
     let track_id = positional.get(1).map_or("ICEAF", |id| id.as_str()).to_uppercase();
     let mode = RaceMode::parse(&positional.get(2).map_or("RACING", |m| m.as_str()).to_uppercase())
-        .expect("MODE: RACING, RACING_BOOST, ELIMINATION, RACELINE or OVERTAKE");
+        .expect("MODE: RACING, RACING_BOOST, ELIMINATION, RACELINE, OVERTAKE or DRAFTING");
     let laps = match mode {
         RaceMode::Elimination => ELIMINATION_LAPS,
         RaceMode::Overtake => OVERTAKE_LAPS,
+        RaceMode::Drafting => DRAFTING_LAPS,
         _ => flag("--laps").map_or(2.0, |laps| laps.parse().expect("--laps N")),
     };
     let overtake = flag("--overtake").map_or([90.0, 4.0, 30.0, 25.0], |values| {
@@ -58,6 +64,13 @@ fn main() {
             .map(|v| v.parse().expect("--overtake TIME,TARGET,START,SPACING"))
             .collect();
         [v[0], v[1], v[2], v[3]]
+    });
+    let drafting = flag("--drafting").map_or([90.0, 0.95], |values| {
+        let v: Vec<f64> = values
+            .split(',')
+            .map(|v| v.parse().expect("--drafting TIME,POWER"))
+            .collect();
+        [v[0], v[1]]
     });
 
     let vfs = DirVfs::open(game).expect("open the game directory");
@@ -88,13 +101,23 @@ fn main() {
             ai_mod: 1.0,
         });
     }
+    if mode == RaceMode::Drafting {
+        options.drafting = Some(DraftingRules {
+            time_limit: drafting[0],
+            ai_power: drafting[1],
+        });
+    }
     println!(
         "{track_id}: {} race, {laps} lap(s) of {:.0} m, {} cars",
         mode.name(),
         spatial.length(),
         LINEUP.len()
     );
-    let cars = race::lineup_cars(game, &spatial, &LINEUP);
+    // DRAFTING's rivals race at its power, the player (car 0) at full power, as in the sweep.
+    let cars = race::lineup_cars_with(game, &spatial, &LINEUP, |i| VehicleOptions {
+        power_multiplier: (mode == RaceMode::Drafting && i > 0).then_some(drafting[1]),
+        ..VehicleOptions::default()
+    });
     let name = |id: &str| {
         let i = if id == "player" { 0 } else { id[3..].parse().unwrap() };
         format!("{id} ({})", LINEUP[i])
@@ -105,6 +128,7 @@ fn main() {
     let mut laps_seen = vec![0.0; LINEUP.len()];
     let mut eliminations_seen = 0;
     let mut overtakes_seen = 0;
+    let mut catches_seen = 0;
     let started = std::time::Instant::now();
     let run = race::run_race(&spatial, cars, options, |_, run, _| {
         let race = &run.race;
@@ -154,6 +178,19 @@ fn main() {
                 status.recycles
             );
         }
+        if let Some(status) = race.drafting() {
+            for catch in &status.catches[catches_seen..] {
+                println!(
+                    "  {} {} is caught ({} of {}, {:.1} s left)",
+                    clock(catch.time),
+                    name(&catch.id),
+                    status.caught,
+                    status.rivals,
+                    status.time_left
+                );
+            }
+            catches_seen = status.catches.len();
+        }
         if race.phase() != last_phase {
             if race.phase() == RacePhase::Finished {
                 println!("  {} the race is over", clock(time));
@@ -167,6 +204,12 @@ fn main() {
         println!(
             "OVERTAKE {:?}: {} of {} passes, {} recycles",
             status.result, status.overtakes, status.required, status.recycles
+        );
+    }
+    if let Some(status) = race.drafting() {
+        println!(
+            "DRAFTING {:?}: {} of {} rivals caught, {:.1} s left",
+            status.result, status.caught, status.rivals, status.time_left
         );
     }
     println!(
