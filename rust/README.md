@@ -14,7 +14,7 @@ the TypeScript + WebGL2 engine in `engine/` and is ported from it bottom-up, one
 4. rendering (started: `fr3-render`, the race scene drawn with wgpu on Vulkan, Metal, DX12, WebGPU or WebGL2, see
    below)
 5. the app and its web build (started: `fr3-play`, a menu to pick the mode, track and car, then a race in any of
-   the five modes against five AI rivals with sound, as a native window and as a browser page, see below)
+   the six modes against five AI rivals with sound, as a native window and as a browser page, see below)
 6. audio (done: `fr3-audio`, the TypeScript engine's WebAudio mix on a software mixer, with the game's engine, wind,
    skid, impact and boost samples, played through cpal natively and from an audio worklet in the browser, see below)
 
@@ -512,7 +512,8 @@ packs (each with its engine bank, though only the player's car is heard: about 0
 command line or the URL races the sweep lineup unless it names a field (`--field`, `?field=`), and RETRY races the
 same cars again. `--cup COMPETITIONn --round k` (`?cup=COMPETITIONn&round=k`, round 1 by default) races round k of a
 `COMP.DAT` cup as the TypeScript menus launch it: the cup's car, its five rivals as a fixed field, the round's track,
-laps and mode and the cup's difficulty; a locked cup (`COMPETITION10`, or one whose cars or tracks are not installed),
+laps and mode and the cup's difficulty (all 14 cups play, `COMPETITION10`'s DRAFTING rounds included); a locked cup
+(one whose cars or tracks are not installed, or with a round in a mode the build does not play),
 an unknown one or a round it does not have fails with why, not with another race. The cups' rules (`cup`, a port of
 `engine/src/game/cupSession.ts`: points, row matching, saved rounds and standings) are checked by
 `tests/cup_oracle.rs` against `engine/scripts/rust-oracle-cup.ts`; the menus' SHUFFLE COMPETITION stays disabled for
@@ -521,15 +522,19 @@ front end, the loading and the race, and keeps each track and car model it has l
 The `session` module ports `FordRacing3App.loadRace` and `stepRace`: the player and five `AiDriver` cars on
 `RaceManager`'s grid, held through the intro and the countdown, then stepped with the same fr3-physics functions as
 the race sweep (the AI's recovery and catch-up, car-to-car collisions, RACING_BOOST's boost refills and RACELINE's
-line energy), at a fixed 60 Hz however fast frames come (at most six steps a frame). All five modes play: ELIMINATION
+line energy), at a fixed 60 Hz however fast frames come (at most six steps a frame). All six modes play: ELIMINATION
 races three laps and the cars its cuts knock out leave the race (no stepping, collisions, AI traffic or drawing, as
 `racersStillRacing` does), and OVERTAKE races one timed lap with the time limit, target and spacings
 `DATA/ASCII/TUNING/OT_*.DAT` give for the track, the player car's group and the difficulty (`overtakeRules`), each
-rival's top speed (`overtakeTopSpeed`), no catch-up, and passed rivals moved ahead of the field. The `camera` module
+rival's top speed (`overtakeTopSpeed`), no catch-up, and passed rivals moved ahead of the field, and DRAFTING races five
+rivals with the player at the back, on the clock and rivals' power `DRTIME.DAT`/`DRMOD.DAT` give (`draftingRules`),
+every car-to-car impulse reported to the race (`report_contact`, so a hit refills the followed rival's bar) and caught
+rivals leaving the race. The `camera` module
 ports `CameraController` (chase far and near with their damped yaw and height, hood, bumper, look-back, the intro and
 finish orbits) with `CAMERAS.DAT`'s presets, and `hud` draws place, lap, race time, best lap, speed, gear, revs,
-boost, ELIMINATION's cars still racing and cut notices, OVERTAKE's clock and count, the countdown, the finish banner
-and then the results (finishing order and times, or knock-out laps, or OVERTAKE's count against the target).
+boost, ELIMINATION's cars still racing and cut notices, OVERTAKE's clock and count, DRAFTING's clock, vehicles left,
+followed rival's bar and CAUGHT / TIME EXTENSION! callouts, the countdown, the finish banner and then the results
+(finishing order and times, or knock-out laps, or OVERTAKE's count against the target, or DRAFTING's rivals drafted).
 
 The `audio` module feeds `fr3-audio` as `stepRace` feeds the TypeScript `AudioEngine`: every frame the player's revs,
 throttle, speed, tyre slip (`(max slip - 0.18) * 1.4`) and surface, and the countdown steps, gear changes, boost
@@ -624,7 +629,7 @@ plays one 49 kB loop of it) and store their 16-bit PCM delta coded with the byte
 compresses about 15% better and the reader restores exactly (`FR3PAKS` packs). That took the first race down from
 5.65 MB; `tests/sound_packs.rs` decodes every engine profile's bank and the shared samples from packed banks and from
 `game/` and finds them equal, and a 30 s race's `race.wav` is byte-identical either way. `web/play.mjs` plays the page
-in headless Chromium through the menu in each of the five modes with the autopilot, and checks that the race runs in
+in headless Chromium through the menu in each of the six modes with the autopilot, and checks that the race runs in
 that mode and that sound reaches WebAudio's speakers (`web/audio-tap.mjs` records, on the audio thread, everything the
 page connects to them): about -17 dBFS in every mode. `web/audio-jank.mjs` races ENGAF and blocks the page's main
 thread for 120 ms of every 400 ms: the sound plays without a dropout (`--expect-smooth` fails otherwise; with cpal's
@@ -643,7 +648,7 @@ from one that gzips the wasm, as GitHub Pages does).
 `.github/workflows/rust-downloads.yml` builds the downloads: `fr3-play` for Linux x86_64, Windows x86_64 and macOS
 (a universal binary), each archived with the default pack set and `dist/README.txt`, and the browser bundle. Before
 uploading them it races the Linux archive offscreen, extracted, on Mesa's software Vulkan (and checks that the race's
-sound is not silent), races the browser bundle in headless Chromium (`web/smoke.mjs`) and plays its five modes
+sound is not silent), races the browser bundle in headless Chromium (`web/smoke.mjs`) and plays its six modes
 through the menu (`web/play.mjs`), and tries the same offscreen race on macOS and Windows. Linux builds need ALSA's
 headers (`libasound2-dev`) for the sound. A pushed `rust-v*` tag drafts a
 release holding all four; the owner publishes it. `tests/race.rs` drives the
@@ -667,11 +672,13 @@ node rust/crates/fr3-play/web/bench.mjs --tracks TMONZA     # one track
 node rust/crates/fr3-play/web/bench.mjs --all --warmup-seconds 5 --sample-frames 60   # every track, quickly
 node rust/crates/fr3-play/web/bench.mjs --car BOSS_302 --field same   # the menus' AI field (bundle built with --cars all)
 node rust/crates/fr3-play/web/bench.mjs --cup COMPETITION1 --round 1 --tracks JAPBF   # a cup round (--tracks: its track)
+node rust/crates/fr3-play/web/bench.mjs --mode DRAFTING --tracks ENGAF --warmup-seconds 10   # another mode (?mode=)
 node rust/crates/fr3-play/web/bench.mjs --help              # every option (--site, --url, --car, --laps, ...)
 ```
 
 It serves `rust/target/fr3-play-web` (`--site`) from 127.0.0.1, or benches a bundle already served (`--url`), and
-for each track opens `index.html?track=<ID>&mode=RACING&laps=9&autopilot` in a fresh context, Chromium on
+for each track opens `index.html?track=<ID>&mode=RACING&laps=9&autopilot` (`--mode` for another mode; OVERTAKE and
+DRAFTING end on their clock, so keep `--warmup-seconds` short for them) in a fresh context, Chromium on
 SwiftShader as `web/smoke.mjs` launches it. It waits for the first frame, the race screen and the `Racing` phase,
 runs 60 s of race time on the autopilot (`--warmup-seconds`), then reads `fr3Stats()` at every animation frame until
 300 game frames have passed (`--sample-frames`, at most 600). Nine laps (`--laps`) keep a short track's race from
