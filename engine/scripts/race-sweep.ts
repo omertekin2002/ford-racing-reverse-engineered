@@ -5,8 +5,8 @@
 //   npm --prefix engine run race-sweep -- [--solo] [--tracks ICECR,TMONZA] [--cars MODEL_T,F150] [--mode RACELINE]
 //                                         [--difficulty HARD] [--out artifacts/race-sweep/race-sweep.json] [--seconds 45] [--game game]
 //
-// --mode OVERTAKE races each track until its result (the target reached, or the track's time limit), unless --seconds
-// says otherwise.
+// --mode OVERTAKE races each track until its result (the target reached, or the track's time limit), and --mode DRAFTING
+// until every rival is caught or its clock runs out, unless --seconds says otherwise.
 //
 // Relative paths resolve against the directory npm was started from. The report holds no timestamps or timings, so
 // two runs on the same Node version write identical files.
@@ -37,11 +37,12 @@ const { values } = parseArgs({
   },
 });
 
-const modes = ["RACING", "RACING_BOOST", "RACELINE", "OVERTAKE"] as const;
+const modes = ["RACING", "RACING_BOOST", "RACELINE", "OVERTAKE", "DRAFTING"] as const;
 const mode = modes.find(m => m === values.mode?.toUpperCase());
 if (!mode) throw new Error(`--mode must be one of ${modes.join(", ")}, got ${values.mode}`);
-// OVERTAKE runs to its result by default; the other modes for SWEEP_SECONDS.
-const seconds = values.seconds !== undefined ? Number(values.seconds) : mode === "OVERTAKE" ? Infinity : SWEEP_SECONDS;
+// OVERTAKE and DRAFTING run to their result by default; the other modes for SWEEP_SECONDS.
+const seconds = values.seconds !== undefined ? Number(values.seconds)
+  : mode === "OVERTAKE" || mode === "DRAFTING" ? Infinity : SWEEP_SECONDS;
 if (!(seconds > 0)) throw new Error(`--seconds must be positive, got ${values.seconds}`);
 const vfs = await NodeVfs.open(path.resolve(cwd, values.game!));
 const tables = await loadSweepTables(vfs);
@@ -77,7 +78,9 @@ for (const id of tracks) {
     const distance = result.cars.reduce((sum, car) => sum + car.distance, 0);
     const overtake = result.overtake
       ? `  overtakes ${String(result.overtake.overtakes).padStart(2)}/${result.overtake.required}${result.overtake.reached ? " reached" : ""}`
-      : "";
+      : result.drafting
+        ? `  caught ${result.drafting.caught}/${result.drafting.rivals}${result.drafting.won ? " won" : " lost"} at ${result.drafting.raceTime.toFixed(1)} s`
+        : "";
     process.stderr.write(`${id.padEnd(8)} spins ${String(spins).padStart(2)}  wrong-way ${wrongWay.toFixed(1).padStart(5)} s`
       + `  distance ${distance.toFixed(0).padStart(5)} m${overtake}  (${((performance.now() - started) / 1000).toFixed(1)} s)\n`);
   } catch (error) {
@@ -97,7 +100,7 @@ const report = {
   lineup: solo ? undefined : cars,
   difficulty,
   mode,
-  // null: OVERTAKE raced each track until its result.
+  // null: OVERTAKE or DRAFTING raced each track until its result.
   seconds: Number.isFinite(seconds) ? seconds : null,
   dt: SWEEP_DT,
   totals,

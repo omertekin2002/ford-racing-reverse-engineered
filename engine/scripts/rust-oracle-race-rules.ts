@@ -8,20 +8,26 @@
 //
 // Lines:
 // - {kind: "error", track, options, error}: a setup the constructor must reject (invalid laps, players, ids, mode
-//   fields, OVERTAKE rules, checkpoints, durations, too short a line), with the RangeError's message.
+//   fields, OVERTAKE and DRAFTING rules, checkpoints, durations, too short a line), with the RangeError's message.
 // - {kind: "rules", track, seed, options, grid, digests, dumps}: N scenarios per track (default 3), cycling through the
-//   five modes with random options (field size, player slot, laps, checkpoints, intro and countdown lengths, start
-//   progress, boost charges and duration, OVERTAKE rules and top speeds, RULES.DAT limits, a ground function). The
+//   six modes with random options (field size, player slot, laps, checkpoints, intro and countdown lengths, start
+//   progress, boost charges and duration, OVERTAKE rules and top speeds, DRAFTING rules, RULES.DAT limits, a ground
+//   function). The
 //   cars are synthetic: `seed` drives a mulberry32 generator that, frame by frame, picks the step length (including 0,
 //   negative and NaN, and lengths that sum exactly to the wrong-way delay), each car's speed and progress (forwards,
 //   sometimes backwards, sometimes jumping, sometimes exactly onto the finish line or a checkpoint), its lateral
 //   offset and skewed heading, exact threshold speeds, dropped and duplicated observations and NaN values, boost requests and the controls
-//   finishControl blends. The Rust test runs the same generator (scenarioFrame below) and must reach the same state.
+//   finishControl blends. In DRAFTING the player now and then chases a rival (snapped a drifting 3-23 m behind it and
+//   up to 1.7 m to its side, so in and out of the slipstream window) and the player and a rival collide in bursts
+//   (reportContact with impulses around the contact threshold, NaN, swapped and unknown ids, frames without a hit
+//   inside and past the contact hold). The Rust test runs the same generator (scenarioFrame below) and must reach the
+//   same state.
 // - {kind: "race", track, options, digests, dumps} with --races: on every tenth track, a real race in the next mode:
 //   VehiclePhysics cars on TrackSpatial held on their grid slots through the countdown, then each driven by a pure-
 //   pursuit driver (only +, -, *, /, atan2 and hypot, so Rust computes the same inputs), observed through
 //   queryProgress, recycled where OVERTAKE says, the player's controls blended by finishControl once it finishes,
-//   until two seconds after the race finished.
+//   until two seconds after the race finished. DRAFTING races run the track's DRTIME/DRMOD rules for the first car's
+//   group at MEDIUM, and a caught rival stops being stepped and observed.
 //
 // Each frame's status (statusVector) is digested (32-bit FNV-1a over the little-endian IEEE 754 words); dumps hold
 // the whole vector as hex bits every 200 frames and at the end. Options are written with numbers as hex bits too.
@@ -33,8 +39,8 @@ import { fileURLToPath } from "node:url";
 import { resolveCarConfig, type RacingLine } from "../src/formats/databases.js";
 import { sampleRacingLine, wrapTrackProgress, type CarControlOutput } from "../src/game/aiDriver.js";
 import {
-  OVERTAKE_LAPS, RaceManager, overtakeRules, type GroundSampleFn, type RaceManagerOptions, type RaceMode,
-  type RaceObservation, type RaceStanding,
+  DRAFTING_LAPS, OVERTAKE_LAPS, RaceManager, draftingRules, overtakeRules, type DraftingStatus, type GroundSampleFn,
+  type RaceManagerOptions, type RaceMode, type RaceObservation, type RaceStanding,
 } from "../src/game/raceManager.js";
 import { installedSweepTracks, loadSweepTables, loadSweepTrack, SWEEP_LINEUP } from "../src/game/raceSweep.js";
 import { gridHoldInput, holdOnGrid, lineLateralOffset, overtakeTopSpeed } from "../src/game/raceStep.js";
@@ -90,7 +96,7 @@ function digest(values: readonly number[]): string {
   return hash.toString(16).padStart(8, "0");
 }
 
-const MODES: readonly RaceMode[] = ["RACING", "RACING_BOOST", "ELIMINATION", "RACELINE", "OVERTAKE"];
+const MODES: readonly RaceMode[] = ["RACING", "RACING_BOOST", "ELIMINATION", "RACELINE", "OVERTAKE", "DRAFTING"];
 const PHASES = ["INTRO", "COUNTDOWN", "RACING", "FINISHED"];
 const LABELS = ["3", "2", "1", "GO!"];
 const opt = (value: number | null | undefined) => (value === null || value === undefined ? [0, 0] : [1, value]);
@@ -102,6 +108,18 @@ const syntheticGround: GroundSampleFn = (x, z) => {
   if (h < -5) return { height: NaN };
   return h < 0 ? { height: h } : h;
 };
+
+/**
+ * DRAFTING's status as numbers: the clock, the catches and the result, the followed rival (its slot, bar and whether
+ * it is followed, or -1) and every catch (slot and race time). rust-oracle-ai.ts writes the same.
+ */
+function draftingVector(d: DraftingStatus, slot: (id: string) => number): number[] {
+  return [
+    d.timeLimit, d.timeLeft, d.caught, d.rivals, d.result === null ? 0 : d.result === "WON" ? 1 : 2,
+    ...(d.target ? [slot(d.target.id), d.target.power, Number(d.target.following)] : [-1, 0, 0]),
+    ...d.catches.flatMap(c => [slot(c.id), c.time]),
+  ];
+}
 
 /** The race's whole visible state, as numbers: what every frame's digest covers. */
 function statusVector(race: RaceManager, ids: readonly string[]): number[] {
@@ -123,6 +141,9 @@ function statusVector(race: RaceManager, ids: readonly string[]): number[] {
   } else {
     values.push(0);
   }
+  // DRAFTING only, so the other modes' vectors (and digests) stay as they were.
+  const drafting = race.drafting;
+  if (drafting) values.push(...draftingVector(drafting, slot));
   for (const id of ids) {
     values.push(Number(race.isEliminated(id)), Number(race.canStartBoost(id)));
     const raceline = race.raceline(id);
@@ -137,6 +158,8 @@ function gridVector(race: RaceManager): number[] {
   for (const g of race.grid) values.push(...g.position, ...g.forward, ...g.rotation, g.track.u, g.track.lateralOffset, g.progress);
   const rules = race.overtakeRules;
   if (rules) values.push(rules.timeLimit, rules.required, rules.startSpacing, rules.raceSpacing, rules.aiMod);
+  const drafting = race.draftingRules;
+  if (drafting) values.push(drafting.timeLimit, drafting.aiPower);
   return values;
 }
 
@@ -160,6 +183,7 @@ function encodeOptions(options: RaceManagerOptions, ground: number): object {
       ? [options.overtake.timeLimit, options.overtake.required, options.overtake.startSpacing, options.overtake.raceSpacing,
         options.overtake.aiMod].map(f64Bits)
       : null,
+    drafting: options.drafting ? [options.drafting.timeLimit, options.drafting.aiPower].map(f64Bits) : null,
     ground,
   };
 }
@@ -168,7 +192,7 @@ const pick = <T>(next: () => number, values: readonly T[]): T => values[Math.flo
 
 /** Random options for a scenario in `mode`. */
 function scenarioOptions(line: RacingLine, mode: RaceMode, next: () => number): { options: RaceManagerOptions; ground: number } {
-  const fixed = mode === "ELIMINATION" || mode === "RACELINE" || mode === "OVERTAKE";
+  const fixed = mode === "ELIMINATION" || mode === "RACELINE" || mode === "OVERTAKE" || mode === "DRAFTING";
   const count = fixed ? 6 : 2 + Math.floor(next() * 7);
   const player = Math.floor(next() * count);
   const laps = mode === "ELIMINATION" ? 3 : mode === "OVERTAKE" ? OVERTAKE_LAPS : 1 + Math.floor(next() * 4);
@@ -191,6 +215,8 @@ function scenarioOptions(line: RacingLine, mode: RaceMode, next: () => number): 
     raceSpacing: pick(next, [2, 20, 60]),
     aiMod: 1,
   } : undefined;
+  // DRAFTING: clocks from too short for one catch to plenty for five; the power only rides along.
+  const drafting = mode === "DRAFTING" ? { timeLimit: pick(next, [4, 9.5, 15, 30]), aiPower: next() * 1.2 } : undefined;
   const options: RaceManagerOptions = {
     line, entrants, laps, mode,
     ...(rule ? { rule } : {}),
@@ -202,11 +228,56 @@ function scenarioOptions(line: RacingLine, mode: RaceMode, next: () => number): 
     ...(boostChargesPerLap === undefined ? {} : { boostChargesPerLap }),
     ...(boostDuration === undefined ? {} : { boostDuration }),
     ...(overtake ? { overtake } : {}),
+    ...(drafting ? { drafting } : {}),
   };
   return { options, ground };
 }
 
 interface SyntheticCar { u: number; lat: number; speed: number; reverse: number; pace: number }
+
+/**
+ * DRAFTING's synthetic driving: the player's slot, the rival it chases (frames left, the gap behind it in metres and
+ * the lateral offset from its line) and the contact burst under way (frames left and the rival hit).
+ */
+interface Chase { player: number; target: number; left: number; gap: number; lat: number; contactLeft: number; contactWith: number }
+
+const IMPULSES = [50, 50.000001, 49.99, 120, 0, NaN, 300, 75];
+
+/**
+ * DRAFTING, before the cars move: maybe start or drift a chase, and maybe start a contact burst. Returns the contacts
+ * to report this frame, as [a, b, impulse] with ids (unknown ones too).
+ */
+function chaseFrame(chase: Chase, race: RaceManager, ids: readonly string[], next: () => number): [string, string, number][] {
+  const a = next(), b = next(), c = next(), d = next(), e = next();
+  const rivals = ids.flatMap((id, i) => (i !== chase.player && !race.isEliminated(id) ? [i] : []));
+  if (chase.left > 0) {
+    chase.left--;
+    chase.gap += (b - 0.5) * 0.4;
+    chase.lat += (c - 0.5) * 0.1;
+    if (race.isEliminated(ids[chase.target]!)) chase.left = 0;
+  } else if (a < 0.05 && rivals.length > 0) {
+    chase.target = rivals[Math.floor(b * rivals.length)]!;
+    chase.gap = 3 + c * 20;
+    chase.lat = (a * 20 - 0.5) * 3.4;
+    chase.left = 120 + Math.floor(c * 400);
+  }
+  const contacts: [string, string, number][] = [];
+  if (chase.contactLeft > 0) {
+    chase.contactLeft--;
+    // Most frames of a burst hit; the others leave a gap the hold must cover (or not, when the burst is long).
+    if (d < 0.8) {
+      const impulse = IMPULSES[Math.floor(e * IMPULSES.length)]!;
+      const pair: [string, string] = [ids[chase.player]!, ids[chase.contactWith]!];
+      contacts.push(e < 0.5 ? [pair[0], pair[1], impulse] : [pair[1], pair[0], impulse]);
+    }
+  } else if (d < 0.04 && rivals.length > 0) {
+    chase.contactLeft = 1 + Math.floor(e * 40);
+    chase.contactWith = chase.left > 0 && e < 0.5 ? chase.target : rivals[Math.floor(e * rivals.length)]!;
+  }
+  // Now and then a hit between two rivals, or with a car that is not in the race: both do nothing.
+  if (d > 0.99) contacts.push([ids[Math.floor(e * ids.length)]!, e < 0.3 ? "nobody" : ids[(Math.floor(e * ids.length) + 1) % ids.length]!, 500]);
+  return contacts;
+}
 
 /**
  * One synthetic frame: the step length, the observations, a boost request and the controls finishControl blends, then
@@ -218,11 +289,12 @@ const SPEEDS = [1, 5, 0, 1.0000001];
 
 function scenarioFrame(
   race: RaceManager, line: RacingLine, ids: readonly string[], cars: SyntheticCar[], next: () => number, replenished: number[],
-  start: number,
+  start: number, chase: Chase | undefined,
 ): number[] {
   const r = next();
   const dt = r < 0.005 ? NaN : r < 0.01 ? -1 / 60 : r < 0.02 ? 0 : r < 0.04 ? 0.5 : r < 0.05 ? 0.225 : r < 0.055 ? 0.45
     : r < 0.3 ? 1 / 30 : 1 / 60;
+  const contacts = chase ? chaseFrame(chase, race, ids, next) : [];
   const moving = race.canMove;
   const step = Number.isFinite(dt) ? Math.max(0, dt) : 0;
   const observations: RaceObservation[] = [];
@@ -243,6 +315,12 @@ function scenarioFrame(
     if (e < 0.01) {
       const sample = sampleRacingLine(line, car.u, 0, true);
       car.lat = Math.max(-sample.halfWidth, Math.min(sample.halfWidth, sample.offset)) + (e < 0.005 ? 2.5 : -2.5);
+    }
+    // DRAFTING: the chasing player sits behind its target (where the target is now: moved already if it comes first).
+    if (chase && chase.left > 0 && i === chase.player) {
+      const target = cars[chase.target]!;
+      car.u = wrapTrackProgress(target.u - chase.gap / line.length);
+      car.lat = target.lat + chase.lat;
     }
     if (c < 0.01) return;
     const { forward } = sampleRacingLine(line, car.u, 0, false);
@@ -275,6 +353,7 @@ function scenarioFrame(
     driveDirection: next() < 0.3 ? -1 : 1,
   };
   replenished.length = 0;
+  for (const [a, b, impulse] of contacts) race.reportContact(a, b, impulse);
   race.update(dt, observations);
   for (const recycle of race.takeRecycles()) {
     const slot = ids.indexOf(recycle.id);
@@ -313,11 +392,14 @@ async function runScenario(track: string, line: RacingLine, seed: number, mode: 
     u: g.track.u, lat: g.track.lateralOffset, speed: 0, reverse: 0,
     pace: line.length / lapSeconds * (options.entrants[i]!.isPlayer ? 1.08 : 0.9 + 0.2 * next()),
   }));
+  const chase: Chase | undefined = mode === "DRAFTING"
+    ? { player: options.entrants.findIndex(e => e.isPlayer), target: 0, left: 0, gap: 0, lat: 0, contactLeft: 0, contactWith: 0 }
+    : undefined;
   const digests: string[] = [];
   const dumps: [number, string[]][] = [];
   let values: number[] = [];
   for (let frame = 0; frame < maxScenarioFrames; frame++) {
-    values = scenarioFrame(race, line, ids, cars, next, replenished, options.startU ?? 0);
+    values = scenarioFrame(race, line, ids, cars, next, replenished, options.startU ?? 0, chase);
     digests.push(digest(values));
     if (frame % 200 === 0) dumps.push([frame, values.map(f64Bits)]);
     if (race.phase === "FINISHED" && race.phaseElapsed > 1) break;
@@ -325,7 +407,8 @@ async function runScenario(track: string, line: RacingLine, seed: number, mode: 
   dumps.push([digests.length - 1, values.map(f64Bits)]);
   await write({
     kind: "rules", track, seed, options: encodeOptions(options, ground), grid: gridVector(race).map(f64Bits),
-    phase: race.phase, raceTime: race.elapsedRaceTime, overtake: race.overtake ?? null, digests, dumps,
+    phase: race.phase, raceTime: race.elapsedRaceTime, overtake: race.overtake ?? null, drafting: race.drafting ?? null,
+    digests, dumps,
   });
 }
 
@@ -333,6 +416,7 @@ async function runScenario(track: string, line: RacingLine, seed: number, mode: 
 function invalidSetups(line: RacingLine): RaceManagerOptions[] {
   const entrants = Array.from({ length: 6 }, (_, i) => ({ id: `car-${i}`, carId: `CAR_${i}`, isPlayer: i === 0 }));
   const rules = { timeLimit: 60, required: 3, startSpacing: 30, raceSpacing: 20, aiMod: 1 };
+  const draft = { timeLimit: 30, aiPower: 0.95 };
   const base: RaceManagerOptions = { line, entrants, laps: 3, mode: "RACING" };
   return [
     { ...base, laps: 0 }, { ...base, laps: 2.5 }, { ...base, laps: NaN }, { ...base, laps: Infinity },
@@ -362,6 +446,14 @@ function invalidSetups(line: RacingLine): RaceManagerOptions[] {
     { ...base, line: { ...line, length: NaN } },
     // Valid, for contrast: negative intro is clamped, and a large rule passes.
     { ...base, introSeconds: -3, rule: { MIN_CARS: 6, MAX_CARS: 6, MAX_LAPS: 3 } },
+    { ...base, mode: "DRAFTING", laps: 1, entrants: entrants.slice(0, 5), drafting: draft },
+    { ...base, mode: "DRAFTING", laps: 1 },
+    { ...base, mode: "DRAFTING", laps: 1, drafting: { ...draft, timeLimit: 0 } },
+    { ...base, mode: "DRAFTING", laps: 1, drafting: { ...draft, timeLimit: -30 } },
+    { ...base, mode: "DRAFTING", laps: 1, drafting: { ...draft, timeLimit: NaN } },
+    { ...base, mode: "DRAFTING", laps: 1, drafting: { ...draft, timeLimit: Infinity } },
+    // Valid: the power is not checked, and laps are free.
+    { ...base, mode: "DRAFTING", laps: 2, drafting: { timeLimit: 0.5, aiPower: NaN } },
   ];
 }
 
@@ -421,14 +513,18 @@ async function runRace(
       overtake = { timeLimit: 90, required: 4, startSpacing: 30, raceSpacing: 25, aiMod: 1 };
     }
   }
+  const drafting = mode === "DRAFTING"
+    ? draftingRules(tables.drafting, track, configs[0]!.car.fields.TIME_CAR_GROUP_TYPE, "MEDIUM", tables.game.difficulty.MEDIUM)
+    : undefined;
   const options: RaceManagerOptions = {
     line, mode, ground, startU: 0.02, introSeconds: 1.4, countdownStepSeconds: 2.9 / 3,
-    laps: mode === "ELIMINATION" ? 3 : mode === "OVERTAKE" ? OVERTAKE_LAPS : 2,
+    laps: mode === "ELIMINATION" ? 3 : mode === "OVERTAKE" ? OVERTAKE_LAPS : mode === "DRAFTING" ? DRAFTING_LAPS : 2,
     entrants: configs.map((config, i) => {
       const topSpeed = mode === "OVERTAKE" ? overtakeTopSpeed(config) : undefined;
       return { id: i === 0 ? "player" : `ai-${i}`, carId: config.car.id, isPlayer: i === 0, ...(topSpeed === undefined ? {} : { topSpeed }) };
     }),
     ...(overtake ? { overtake } : {}),
+    ...(drafting ? { drafting } : {}),
   };
   const race = new RaceManager(options);
   const ids = options.entrants.map(e => e.id);
@@ -487,7 +583,7 @@ async function runRace(
   const standings = race.standings.map(s => [s.id, s.carId, s.place, s.completedLaps, s.finishTime, s.bestLapTime, s.eliminatedOnLap ?? null]);
   await write({
     kind: "race", track, options: encodeOptions(options, 2), grid: gridVector(race).map(f64Bits), phase: race.phase,
-    raceTime: race.elapsedRaceTime, overtake: race.overtake ?? null, standings, digests, dumps,
+    raceTime: race.elapsedRaceTime, overtake: race.overtake ?? null, drafting: race.drafting ?? null, standings, digests, dumps,
   });
 }
 

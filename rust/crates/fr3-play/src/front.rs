@@ -83,6 +83,15 @@ impl Manifest {
     }
 }
 
+/// The cars a race's AI field is picked from: the menus' cars, and from a pack set the sweep lineup's too (its base
+/// pack holds them).
+fn field_pool(files: &Files, cars: &[String]) -> Vec<String> {
+    match files {
+        Files::Packs { .. } => crate::field::pack_set_pool(cars),
+        Files::Whole(_) => cars.to_vec(),
+    }
+}
+
 /// The game files: a directory (everything there), or a pack set whose packs load as races need them.
 pub enum Files {
     Whole(Box<dyn Vfs>),
@@ -104,20 +113,22 @@ impl Files {
         }
     }
 
-    /// The packs a race needs that are not loaded yet.
+    /// The packs a race needs that are not loaded yet: its track's, the player's car's and the AI cars' (an empty
+    /// field races the sweep lineup, which the base pack holds).
     pub fn missing_packs(&self, setup: &RaceSetup) -> Vec<String> {
         let Files::Packs { manifest, loaded, .. } = self else {
             return Vec::new();
         };
-        [
-            Manifest::pack_of(&manifest.tracks, &setup.track),
-            Manifest::pack_of(&manifest.cars, &setup.car),
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|file| !loaded.contains(*file))
-        .map(str::to_owned)
-        .collect()
+        let mut out: Vec<String> = Vec::new();
+        let cars = std::iter::once(&setup.car).chain(&setup.opponents);
+        let packs = std::iter::once(Manifest::pack_of(&manifest.tracks, &setup.track))
+            .chain(cars.map(|car| Manifest::pack_of(&manifest.cars, car)));
+        for file in packs.flatten() {
+            if !loaded.contains(file) && !out.iter().any(|f| f == file) {
+                out.push(file.to_owned());
+            }
+        }
+        out
     }
 
     /// The packs holding the menu graphics registered as `keys` that are not loaded yet.
@@ -268,14 +279,27 @@ pub struct Front {
 }
 
 impl Front {
-    /// The menu over `files`, or straight into `race` when one is given.
+    /// Keep the cup between rounds in `store` (see [`crate::cup_progress`]), and resume the one it holds on CMPSL.
+    /// Without the front end (the simple menu) there are no cups to keep.
+    pub fn set_cup_store(&mut self, store: Option<Box<dyn crate::cup_progress::CupStore>>) {
+        if let (Some(ui), Some(store)) = (self.ui.as_mut(), store) {
+            ui.menu.set_cup_store(store);
+        }
+    }
+
+    /// The menu over `files`, or straight into `race` when one is given; `field` picks that race's AI as the menus'
+    /// ROPT.UI FIELD would (`opponent_count` of them), where `None` races the sweep lineup. A `cup` races that COMP.DAT
+    /// cup round instead ([`crate::cup::cup_round_setup`]), or fails with why it cannot.
     pub fn new(
         files: Files,
         renderer: &mut Renderer,
         audio: GameAudio,
-        initial: RaceSetup,
+        mut initial: RaceSetup,
         race: bool,
+        field: Option<crate::ui::menu::FieldType>,
+        cup: Option<&crate::cup::CupLaunch>,
     ) -> Result<Front, String> {
+        let race = race || cup.is_some();
         let library = Library::load(files.vfs(), renderer)?;
         let (tracks, cars) = match &files {
             Files::Packs { manifest, .. } if !manifest.tracks.is_empty() => (
@@ -287,10 +311,38 @@ impl Front {
                 available_cars(files.vfs(), &library.tables),
             ),
         };
+        if let Some(launch) = cup {
+            let text = crate::session::read_text(files.vfs(), crate::cup::COMP_DAT)?;
+            let competitions =
+                fr3_formats::databases::parse_competitions(&text).map_err(|e| format!("COMP.DAT: {e}"))?;
+            let definitions = crate::cup::cup_definitions(&competitions);
+            let pool = field_pool(&files, &cars);
+            initial =
+                crate::cup::cup_round_setup(&definitions, launch, &library.tables, &cars, &pool, &tracks, &initial)?;
+        } else if let Some(field) = field
+            && initial.opponents.is_empty()
+        {
+            let request = crate::field::FieldRequest {
+                mode: initial.mode,
+                opponents: initial.opponent_count.min(crate::field::MAX_FIELD) as u32,
+                field,
+                preset: &[],
+                fixed: false,
+            };
+            let pool = field_pool(&files, &cars);
+            initial.opponents = crate::field::menu_field(&library.tables, &pool, &initial.car, request);
+            initial.opponent_count = initial.opponents.len();
+        }
         let ui = match FrontEnd::new(files.vfs(), &library.tables, &cars, &tracks, &initial.track) {
             Ok(mut ui) => {
+                // CMPSL's cups lock as their rounds would: a pack set's rivals may also be the sweep lineup's cars.
+                let definitions: Vec<_> = ui.menu.cups().iter().map(|c| c.definition.clone()).collect();
+                let pool = field_pool(&files, &cars);
+                ui.menu
+                    .set_cups(crate::ui::menu_cups(&definitions, &cars, &pool, &tracks));
                 if race {
-                    ui.menu.external_launch(&ui.assets, &initial);
+                    let field = field.unwrap_or(crate::ui::menu::FieldType::Mix);
+                    ui.menu.external_launch(&ui.assets, &initial, field);
                 }
                 Some(Box::new(ui))
             }
@@ -462,7 +514,26 @@ impl Front {
                 Command::Launch(launch) | Command::Restart(launch) => {
                     self.game = None;
                     self.audio.silence();
-                    self.screen = Screen::Loading(crate::ui::race_setup(&launch, autopilot), 0);
+                    let pool = field_pool(&self.files, &self.menu.cars);
+                    let cups: Vec<_> = ui.menu.cups().iter().map(|c| c.definition.clone()).collect();
+                    let setup = crate::ui::launch_setup(
+                        &launch,
+                        autopilot,
+                        &self.library.tables,
+                        &cups,
+                        &self.menu.cars,
+                        &pool,
+                        &self.menu.tracks,
+                    );
+                    match setup {
+                        Ok(setup) => self.screen = Screen::Loading(setup, 0),
+                        Err(error) => {
+                            log::warn!("race: {error}");
+                            self.menu.message = Some(error);
+                            self.screen = Screen::Menu;
+                            ui.menu.race_failed(&ui.assets);
+                        }
+                    }
                 }
                 Command::Resume => {}
                 Command::QuitToMenu => {
@@ -504,9 +575,9 @@ impl Front {
             .lookup("TXT_INRACE_ELIMINATED")
             .unwrap_or("ELIMINATED")
             .to_owned();
-        let (rows, player, overtake) = crate::ui::race_results(&game.session, &name, &eliminated);
+        let (rows, player, timed) = crate::ui::race_results(&game.session, &name, &eliminated);
         let mode = game.session.setup.mode;
-        ui.menu.finish_race(&ui.assets, rows, player, mode, overtake);
+        ui.menu.finish_race(&ui.assets, rows, player, mode, timed);
         self.audio.silence();
     }
 
@@ -904,5 +975,45 @@ mod tests {
         files.add_pack("effects.pak", &late.to_pack()).unwrap();
         assert!(files.late_packs().is_empty());
         assert!(files.vfs().exists("snd/MISC.SPC"));
+    }
+
+    #[test]
+    fn a_race_waits_for_its_ai_cars_packs() {
+        let text = "track ENGAF track-engaf.pak\ncar FORD_GT car-ford_gt.pak\ncar GT90 car-gt90.pak\n\
+                    car COBRA car-cobra.pak\ncar MODEL_T -\n";
+        let mut files = Files::Packs {
+            vfs: MemVfs::default(),
+            manifest: Manifest::parse(text),
+            loaded: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            dir: Default::default(),
+        };
+        let setup = RaceSetup {
+            track: "ENGAF".to_owned(),
+            car: "FORD_GT".to_owned(),
+            opponents: ["GT90", "MODEL_T", "cobra", "GT90"].map(str::to_owned).to_vec(),
+            ..RaceSetup::default()
+        };
+        let all = ["track-engaf.pak", "car-ford_gt.pak", "car-gt90.pak", "car-cobra.pak"];
+        assert_eq!(files.missing_packs(&setup), all.map(str::to_owned).to_vec());
+        files.add_pack("car-gt90.pak", &MemVfs::default().to_pack()).unwrap();
+        assert_eq!(
+            files.missing_packs(&setup),
+            ["track-engaf.pak", "car-ford_gt.pak", "car-cobra.pak"]
+                .map(str::to_owned)
+                .to_vec()
+        );
+        // The sweep lineup races from the base pack.
+        let sweep = RaceSetup {
+            opponents: Vec::new(),
+            ..setup
+        };
+        assert_eq!(files.missing_packs(&sweep).len(), 2);
+        // A pack set's races may also pick the sweep lineup's cars, which its base pack holds; a directory's only
+        // its own.
+        let pool = field_pool(&files, &["GT90".to_owned()]);
+        assert_eq!(pool.len(), 1 + fr3_physics::sweep::SWEEP_LINEUP.len());
+        let whole = Files::Whole(Box::new(MemVfs::default()));
+        assert_eq!(field_pool(&whole, &["GT90".to_owned()]), vec!["GT90".to_owned()]);
     }
 }

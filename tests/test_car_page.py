@@ -25,8 +25,8 @@ PE = REPO_ROOT / "analysis/pe-metadata.json"
 # BASE shares its name with the engine BASE. Its CAR_PERFORMANCE lines repeat SPEED, are interleaved with another tag
 # and write 0.20 and 1.0, which the page must keep as written. RALLY_CAR names its engine and brake in lower case,
 # which the lookups' compare matches ignoring case; both link to their record on the brakes page. Each car's body links
-# to its record on the bodies page. Each car's setup (RALLY_CAR's in lower case) resolves in cars.json against
-# setups.json, but no page shows setups, so it is a declared name here.
+# to its record on the bodies page. Each car's setup (RALLY_CAR's in lower case) links to its record on the setups
+# page.
 CARS = """// Cars for the car page
 :CAR_TYPE BASE
 :CAR_SETUP_TYPE ROADSTER_SETUP
@@ -132,26 +132,28 @@ class PageTests(CarPageTestCase):
         page = self.build()
         base, rally = section(page, "BASE"), section(page, "RALLY_CAR")
         for href in ("engines.html#engine-BASE", "gearboxes.html#gearbox-ROAD", "tyres.html#tyre-ROOT",
-                     "tyres.html#tyre-MID", "brakes.html#brake-ROAD", "bodies.html#body-ROADSTER_BODY"):
+                     "tyres.html#tyre-MID", "brakes.html#brake-ROAD", "bodies.html#body-ROADSTER_BODY",
+                     "setups.html#setup-ROADSTER_SETUP"):
             self.assertIn(f'href="{href}"', base)
         for href in ("engines.html#engine-CHILD", "gearboxes.html#gearbox-RALLY", "tyres.html#tyre-CHILD",
-                     "brakes.html#brake-TRACK", "bodies.html#body-COUPE_BODY"):
+                     "brakes.html#brake-TRACK", "bodies.html#body-COUPE_BODY", "setups.html#setup-COUPE_SETUP"):
             self.assertIn(f'href="{href}"', rally)
         # The engine is declared in lower case, shown as written, and linked to the record the lookup finds.
         self.assertIn("<code>child</code>", rally)
         self.assertIn('<a href="engines.html#engine-CHILD">CHILD</a> (matches ignoring case, as the lookup compares)',
                       rally)
         label = f'<span class="label">{BYTE_CHECKED.replace(chr(39), "&#x27;")}</span>'
-        self.assertEqual(base.count(label), 6)
-        self.assertEqual(rally.count(label), 6)
+        self.assertEqual(base.count(label), 7)
+        self.assertEqual(rally.count(label), 7)
         self.assertNotIn(DECLARED, base + rally)
-        # The summary names each car's six records, the brake and then the body last.
+        # The summary names each car's seven records, the brake, the body and then the setup last.
         summary = page[page.index('<h2 id="summary">'):page.index('<h2 id="how-loaded">')]
-        self.assertIn("<th>Back tyre</th><th>Brake</th><th>Body</th></tr>", summary)
+        self.assertIn("<th>Back tyre</th><th>Brake</th><th>Body</th><th>Setup</th></tr>", summary)
         self.assertIn('<td><a href="#car-RALLY_CAR">RALLY_CAR</a></td>', summary)
         self.assertEqual(summary.count('href="tyres.html#tyre-CHILD"'), 2)
         self.assertIn('<td><a href="brakes.html#brake-TRACK">TRACK</a></td>'
-                      '<td><a href="bodies.html#body-COUPE_BODY">COUPE_BODY</a></td></tr>', summary)
+                      '<td><a href="bodies.html#body-COUPE_BODY">COUPE_BODY</a></td>'
+                      '<td><a href="setups.html#setup-COUPE_SETUP">COUPE_SETUP</a></td></tr>', summary)
 
     def test_a_reference_whose_sites_are_not_byte_checked_is_declared_by_name(self):
         evidence = [site for site in EVIDENCE if site["va"] != BACK_TYRE_STORE]
@@ -266,11 +268,12 @@ class PageTests(CarPageTestCase):
                                 ("13", "VALID_LIVERY", "DEFAULT BASED"), ("14", "CAR_BRAKE_TYPE", "ROAD")])
         self.assertIn("no units, menu meaning or physics are claimed", page)
         self.assertIn("no units or menu meaning are claimed", section(page, "BASE"))
-        # The tags of databases no page shows, such as CAR_SETUP_TYPE, are not linked.
+        # The tags of databases no page shows, such as CAR_CONTROL_TYPE, are not linked; the declaration row of a
+        # linked tag stays as written.
         self.assertIn("<td><code>:CAR_SETUP_TYPE</code></td><td><code>ROADSTER_SETUP</code></td>", page)
-        self.assertFalse([href for href in ids_and_links(page).hrefs if "setup" in href.lower()])
+        self.assertIn("such as <code>CAR_CONTROL_TYPE</code>, are shown as declared names and not linked", page)
 
-    def test_setup_references_are_checked_against_setups_json_but_not_shown(self):
+    def test_setup_references_link_the_setups_page_and_are_checked_against_setups_json(self):
         page = self.build()
         # cars.json resolves each car's setup through the byte-checked path, RALLY_CAR's ignoring case.
         references = json.loads((self.work / "cars.json").read_text())["references"]
@@ -278,15 +281,21 @@ class PageTests(CarPageTestCase):
                                 entries["CAR_SETUP_TYPE"]["basis"]) for car, entries in references.items()},
                          {"BASE": ("ROADSTER_SETUP", "exact", BYTE_CHECKED),
                           "RALLY_CAR": ("COUPE_SETUP", "ignoring case", BYTE_CHECKED)})
-        # The page shows the setup only as its declaration row, as written: no setup link, store row or lookup row,
-        # and the scope still names CAR_SETUP_TYPE among the tags shown as declared names.
-        self.assertNotIn("car-store-CAR_SETUP_TYPE", page)
-        self.assertNotIn("car-lookup-setups", page)
-        self.assertNotIn("0x19c", page)
-        self.assertNotIn("005211bf", page)
-        self.assertIn("<td><code>:CAR_SETUP_TYPE</code></td><td><code>coupe_setup</code></td>", section(page, "RALLY_CAR"))
-        self.assertIn("such as <code>CAR_SETUP_TYPE</code> and <code>CAR_CONTROL_TYPE</code>, are shown as declared "
-                      "names and not linked", page)
+        # Each car links its setup to the setups page, with the loader's store row and the setup lookup's row.
+        rally = section(page, "RALLY_CAR")
+        self.assertIn("<td><code>:CAR_SETUP_TYPE</code></td><td><code>coupe_setup</code></td>", rally)
+        self.assertIn('<a href="setups.html#setup-COUPE_SETUP">COUPE_SETUP</a> (matches ignoring case, as the lookup '
+                      "compares), line 8 of <code>CARSETUP.DAT</code>", rally)
+        self.assertIn('<a href="#car-store-CAR_SETUP_TYPE"><code>CAR_SETUP_TYPE</code></a>', rally)
+        self.assertIn("<code>+ 0x19c</code>", rally)
+        row = page[page.index('<tr id="car-store-CAR_SETUP_TYPE">'):]
+        row = row[:row.index("</tr>")]
+        self.assertIn('<code>+ 0x19c</code>, stored at <a href="routines.html#site-005211bf"><code>0x005211bf</code></a>',
+                      row)
+        self.assertIn('<tr id="car-lookup-setups"><td><code>0x00524ae0</code></td>', page)
+        self.assertIn("<code>find_setup_record.asm</code>", page)
+        self.assertIn("<code>Can&#x27;t find %s car_setup data</code>", page)
+        self.assertNotIn("such as <code>CAR_SETUP_TYPE</code>", page)
         # cars.json's setup references are still checked against setups.json: a dangling name, a cars.json that
         # differs from what setups.json resolves, a duplicate setup name and a malformed record are refused.
         self.write_cars(CARS.replace(":CAR_SETUP_TYPE coupe_setup", ":CAR_SETUP_TYPE NOPE"))
@@ -306,6 +315,13 @@ class PageTests(CarPageTestCase):
         del setups["records"][1]["line"]
         (self.work / "setups.json").write_text(json.dumps(setups))
         with self.assertRaisesRegex(ValueError, r"setups\.json\.records\[1\]"):
+            self.build(parse=False)
+        # The setups page's own check reads setups.json: written tokens that do not parse to the values are refused.
+        self.parse()
+        setups = json.loads((self.work / "setups.json").read_text())
+        setups["records"][0]["fields"]["RELAXATION_LENGTH"]["written"] = ["0.5"]
+        (self.work / "setups.json").write_text(json.dumps(setups))
+        with self.assertRaisesRegex(ValueError, "does not parse to the values setups.json holds"):
             self.build(parse=False)
         (self.work / "setups.json").unlink()
         with self.assertRaisesRegex(ValueError, "Setup database"):
@@ -349,7 +365,8 @@ class PageTests(CarPageTestCase):
                                            ("CAR_FRONT_TYRE_TYPE", "0x1b4", "00520f20", "tyres"),
                                            ("CAR_BACK_TYRE_TYPE", "0x1b8", "005210ac", "tyres"),
                                            ("CAR_BRAKE_TYPE", "0x198", "00520e5f", "brakes"),
-                                           ("CAR_BODY_TYPE", "0x194", "00521102", "bodies")):
+                                           ("CAR_BODY_TYPE", "0x194", "00521102", "bodies"),
+                                           ("CAR_SETUP_TYPE", "0x19c", "005211bf", "setups")):
             row = page[page.index(f'<tr id="car-store-{tag}">'):]
             row = row[:row.index("</tr>")]
             self.assertIn(f"<code>+ {offset}</code>, stored at "
@@ -357,7 +374,7 @@ class PageTests(CarPageTestCase):
             self.assertIn(f'href="#car-lookup-{lookup}"', row)
         self.assertNotIn("not byte-checked", page)
         lookups = page[page.index('id="lookups"'):page.index('<h2 id="cars">')]
-        self.assertEqual(lookups.count('<tr id="car-lookup-'), 5)
+        self.assertEqual(lookups.count('<tr id="car-lookup-'), 6)
         self.assertIn('<a href="routines.html#site-005240e4"><code>0x005240e4</code></a>', lookups)
         self.assertIn("<code>find_tyre_record.asm</code>", lookups)
         self.assertIn('href="routines.html#asm-load_car_database"', page)
@@ -366,7 +383,8 @@ class PageTests(CarPageTestCase):
         self.assertEqual({Path(self.output.parent, href).resolve() for href in linked},
                          {REPO_ROOT / "analysis/selected" / name for name in
                           ("load_car_database.asm", "copy_engine_record.asm", "copy_gearbox_record.asm",
-                           "find_tyre_record.asm", "find_brake_record.asm", "find_body_record.asm")})
+                           "find_tyre_record.asm", "find_brake_record.asm", "find_body_record.asm",
+                           "find_setup_record.asm")})
         # CAR_BRAKE_TYPE tests its lookup's result; the instructions that follow are linked, the calls not read.
         missing = page[page.index("<p><code>CAR_BRAKE_TYPE</code> tests"):]
         missing = missing[:missing.index("</p>")]

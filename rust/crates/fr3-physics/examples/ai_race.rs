@@ -8,7 +8,8 @@
 //! cargo run --release -p fr3-physics --example ai_race -- ../game [TRACK] [MODE] [--laps N] [--difficulty LEVEL] [--overtake TIME,TARGET,START,SPACING]
 //! ```
 //!
-//! MODE is RACING (the default), RACING_BOOST, RACELINE or OVERTAKE; LEVEL is EASY, MEDIUM (the default) or HARD.
+//! MODE is RACING (the default), RACING_BOOST, RACELINE, OVERTAKE or DRAFTING (its numbers from the DRTIME/DRMOD tuning
+//! tables); LEVEL is EASY, MEDIUM (the default) or HARD.
 //! OVERTAKE's numbers default to a 90 s clock, 4 passes, 30 m start spacing and 25 m recycle spacing (the TypeScript
 //! engine reads them from the OT_TIME/OTLIMIT/OTSPC tuning tables, which fr3-formats does not parse yet).
 
@@ -45,7 +46,7 @@ fn main() {
     let track_id = positional.get(1).map_or("ICEAF", |id| id.as_str()).to_uppercase();
     let mode = RaceMode::parse(&positional.get(2).map_or("RACING", |m| m.as_str()).to_uppercase())
         .filter(|mode| *mode != RaceMode::Elimination)
-        .expect("MODE: RACING, RACING_BOOST, RACELINE or OVERTAKE");
+        .expect("MODE: RACING, RACING_BOOST, RACELINE, OVERTAKE or DRAFTING");
     let laps: f64 = flag("--laps").map_or(2.0, |laps| laps.parse().expect("--laps N"));
     let level = flag("--difficulty")
         .unwrap_or_else(|| "MEDIUM".to_owned())
@@ -94,11 +95,16 @@ fn main() {
             race_spacing: overtake[3],
             ai_mod: 1.0,
         }),
+        drafting: (mode == RaceMode::Drafting).then(|| ai::sweep_drafting_rules(&tables, &track_id, level_index)),
     };
     println!(
         "{track_id}: six-car AI {} race at {level}, {} lap(s) of {:.0} m (car limits measured in {:.2} s)",
         mode.name(),
-        if mode == RaceMode::Overtake { 1.0 } else { laps },
+        if matches!(mode, RaceMode::Overtake | RaceMode::Drafting) {
+            1.0
+        } else {
+            laps
+        },
         spatial.length(),
         measured.as_secs_f64(),
     );
@@ -176,6 +182,17 @@ fn main() {
             o.required,
             if o.reached { "target reached" } else { "time ran out" },
             o.recycles
+        );
+    }
+    if let Some(d) = result.drafting {
+        println!(
+            "DRAFTING: {} of {} rivals caught, {} ({:.2} s left; {:.0} s per catch, rivals at {} power)",
+            d.caught,
+            d.rivals,
+            if d.won { "won" } else { "time ran out" },
+            d.time_left,
+            d.time_limit,
+            d.ai_power
         );
     }
     let steps = result.frames * SWEEP_LINEUP.len();

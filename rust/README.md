@@ -14,7 +14,7 @@ the TypeScript + WebGL2 engine in `engine/` and is ported from it bottom-up, one
 4. rendering (started: `fr3-render`, the race scene drawn with wgpu on Vulkan, Metal, DX12, WebGPU or WebGL2, see
    below)
 5. the app and its web build (started: `fr3-play`, a menu to pick the mode, track and car, then a race in any of
-   the five modes against five AI rivals with sound, as a native window and as a browser page, see below)
+   the six modes against five AI rivals with sound, as a native window and as a browser page, see below)
 6. audio (done: `fr3-audio`, the TypeScript engine's WebAudio mix on a software mixer, with the game's engine, wind,
    skid, impact and boost samples, played through cpal natively and from an audio worklet in the browser, see below)
 
@@ -196,7 +196,9 @@ a counted list), each track's `STATIC.DAT` (`parse_static_sounds`, 11 or 12 valu
 (`parse_speech_database`). The track extras read `TRK_PART.TPE` (`parse_track_particles`, `BEGIN:EFFECT` blocks), the
 `BONUS/` files (`parse_track_bonuses`, ending at `:END_SUB_SCRIPT` with no `:END`), the `CONES/` files
 (`parse_track_cones`, `TrackCone::Cone` and `TrackCone::Trigger` with `f`-suffixed positions), `TIME/TIME.DAT` and the
-`TUNING/` tables (`parse_track_group_values`, three `f`-suffixed values per car group, `:END` optional) and the
+`TUNING/` tables (`parse_track_group_values`, three `f`-suffixed values per car group, `:END` optional;
+`load_drafting_tables` reads `DRTIME.DAT` and `DRMOD.DAT` with `identical_duplicate_tracks`, which skips a repeated
+track only when its rows match, and loads a missing file as an empty table) and the
 `VIBRATE/` patterns (`parse_vibration_patterns`, where the next `BEGIN_VIBRATION` closes an unclosed one, as in the
 demo's PS2 `SKID`). With these, every parser `databases.ts` exports has a Rust port.
 
@@ -287,11 +289,14 @@ field and laps, OVERTAKE's rules, checkpoints, intro and countdown lengths, too 
 runs the phases (intro, the 3-2-1 countdown with "GO!", racing, finished, with a step split where the countdown ends),
 credits laps through ordered checkpoints from each car's observed track progress, times laps and the finish to the
 fraction of the step at which the line was crossed (and cuts the player's finishing step there), tracks wrong-way
-driving, and plays all five modes: RACING, RACING_BOOST (charges refilled each lap, `try_boost`), ELIMINATION (the last
+driving, and plays all six modes: RACING, RACING_BOOST (charges refilled each lap, `try_boost`), ELIMINATION (the last
 two cars cut on each lap but the last, places locked), RACELINE (the player's boost energy charged on the racing line,
 the lap's share on it) and OVERTAKE (the clock stopped at the limit part way through a step, passes counted, passed
-rivals recycled ahead of the field for the caller to place). `standings()`, `final_standings()`, `eliminations()`,
-`overtake()`, `raceline(id)`, `countdown_label()` and `finish_control()` (the player's controls easing into the AI's
+rivals recycled ahead of the field for the caller to place) and DRAFTING (the player at the back of the grid, a clock
+extended at every catch but the last, the followed rival's slipstream bar drained from 5-20 m behind and refilled by
+a contact reported through `report_contact`, caught rivals leaving like an ELIMINATION knock-out, WON or LOST).
+`drafting_rules` reads the clock and the rivals' power from the DRTIME/DRMOD tables. `standings()`, `final_standings()`,
+`eliminations()`, `overtake()`, `drafting()`, `raceline(id)`, `countdown_label()` and `finish_control()` (the player's controls easing into the AI's
 after the finish) return TypeScript's bits. `QuickRaceSelector` and `overtakeRules` (the OT_TIME/OTLIMIT/OTSPC table
 lookup, whose tables fr3-formats does not parse yet) are not ported; the caller passes an `OvertakeRules`.
 
@@ -488,27 +493,55 @@ templates, connections, focus, animations, list rows, text layout in the game's 
 its own images) and wires them as `menuController.ts` and `app.ts` do (`ui::menu`): the title screen, the main menu,
 quick race, mode, car (group, then car with its ratings) and track (roster, then track) select, race options (laps,
 opponents, opponent vehicles, difficulty, catch up), options (sound, display, controls, credits), pause, results and
-race end (retry, exit). Multiplayer and Shuffle Competition are shown but disabled (cups are not ported). The car page
+race end (retry, exit), and the Shuffle Competition cups (cup select, cup details, standings, end of round, end of
+cup). Multiplayer is shown but disabled. The car page
 spins the selected car on its turntable (`turntable`, `renderCarTurntable`'s camera and viewport:
 `Renderer::render_inset` draws the menu, then the car over it in the viewport with no sky), loading the car's model
 (and, from a pack set, its pack) the first time it is shown and keeping it for its races; captured at the same angle
 (`capture --turntable-angle`), the car page differs from the web player's in 0.22% of pixels by more than 16 levels
 (1.77% without the car). The mouse works as in the web player: a click leaves the title, picks buttons and rows, and a
 click on the turntable's left or right half steps the car back or on (`tests/menu_pointer.rs`). Without the front end's
-files (a pack set without `ui.pak`) the older bitmap-font picker (`menu`) runs instead. The `front` module runs the
+files (a pack set without `ui.pak`) the older bitmap-font picker (`menu`) runs instead. A race the menus launch races
+the AI field the TypeScript build picks (`field::pick_race_field`, a port of `pickRaceField` in `engine/src/app.ts`):
+OPPONENTS cars (five in ELIMINATION, RACELINE and OVERTAKE), a QUICK RACE preset's other participants first, then a
+spread over every installed car in the car database's order (FIELD MIXED) or over the player's `CAR_GROUP_TYPE`,
+topped up from the other classes (SAME). `tests/field_oracle.rs` replays every installed car with both fields, every
+mode and count and the quick races from `engine/scripts/rust-oracle-field.ts`, with no differences allowed. From a pack
+set the field is picked from the pack set's cars plus the sweep lineup's (which `base.pak` holds), so it matches the
+TypeScript build's only for a pack set of every car (`--cars all`), and the loading screen also fetches the AI cars'
+packs (each with its engine bank, though only the player's car is heard: about 0.5 MB a car). A race started from the
+command line or the URL races the sweep lineup unless it names a field (`--field`, `?field=`), and RETRY races the
+same cars again. `--cup COMPETITIONn --round k` (`?cup=COMPETITIONn&round=k`, round 1 by default) races round k of a
+`COMP.DAT` cup as the TypeScript menus launch it: the cup's car, its five rivals as a fixed field, the round's track,
+laps and mode and the cup's difficulty (all 14 cups play, `COMPETITION10`'s DRAFTING rounds included); a locked cup
+(one whose cars or tracks are not installed, or with a round in a mode the build does not play),
+an unknown one or a round it does not have fails with why, not with another race. The cups' rules (`cup`, a port of
+`engine/src/game/cupSession.ts`: points, row matching, saved rounds and standings) are checked by
+`tests/cup_oracle.rs` against `engine/scripts/rust-oracle-cup.ts`. The menus' SHUFFLE COMPETITION runs a whole cup:
+CMPSL picks it (locked cups faded), CMPDS launches each round with the same setup `--cup --round` races, and CMPR, ERND
+and ENDC follow each round as in the TypeScript build (`tests/cup_menu.rs`). The cup in progress is saved after each
+round in the TypeScript build's format (`cup_progress`, a port of `engine/src/game/cupProgress.ts`): in `localStorage`
+(`fr3.cupProgress.v1`) in the browser, natively in `cup-progress.json` in the per-user data directory
+(`$XDG_DATA_HOME/fr3-play` or `~/.local/share/fr3-play`, and the macOS and Windows equivalents) or `--save-dir DIR`,
+and CMPSL resumes it at the next start; `tests/cup_oracle.rs` checks its reader and writer against `parseCupProgress`
+and `saveCupProgress`. Rewards are still to come (docs/game-modes.md, "Cups"). The `front` module runs the
 front end, the loading and the race, and keeps each track and car model it has loaded for later races.
 The `session` module ports `FordRacing3App.loadRace` and `stepRace`: the player and five `AiDriver` cars on
 `RaceManager`'s grid, held through the intro and the countdown, then stepped with the same fr3-physics functions as
 the race sweep (the AI's recovery and catch-up, car-to-car collisions, RACING_BOOST's boost refills and RACELINE's
-line energy), at a fixed 60 Hz however fast frames come (at most six steps a frame). All five modes play: ELIMINATION
+line energy), at a fixed 60 Hz however fast frames come (at most six steps a frame). All six modes play: ELIMINATION
 races three laps and the cars its cuts knock out leave the race (no stepping, collisions, AI traffic or drawing, as
 `racersStillRacing` does), and OVERTAKE races one timed lap with the time limit, target and spacings
 `DATA/ASCII/TUNING/OT_*.DAT` give for the track, the player car's group and the difficulty (`overtakeRules`), each
-rival's top speed (`overtakeTopSpeed`), no catch-up, and passed rivals moved ahead of the field. The `camera` module
+rival's top speed (`overtakeTopSpeed`), no catch-up, and passed rivals moved ahead of the field, and DRAFTING races five
+rivals with the player at the back, on the clock and rivals' power `DRTIME.DAT`/`DRMOD.DAT` give (`draftingRules`),
+every car-to-car impulse reported to the race (`report_contact`, so a hit refills the followed rival's bar) and caught
+rivals leaving the race. The `camera` module
 ports `CameraController` (chase far and near with their damped yaw and height, hood, bumper, look-back, the intro and
 finish orbits) with `CAMERAS.DAT`'s presets, and `hud` draws place, lap, race time, best lap, speed, gear, revs,
-boost, ELIMINATION's cars still racing and cut notices, OVERTAKE's clock and count, the countdown, the finish banner
-and then the results (finishing order and times, or knock-out laps, or OVERTAKE's count against the target).
+boost, ELIMINATION's cars still racing and cut notices, OVERTAKE's clock and count, DRAFTING's clock, vehicles left,
+followed rival's bar and CAUGHT / TIME EXTENSION! callouts, the countdown, the finish banner and then the results
+(finishing order and times, or knock-out laps, or OVERTAKE's count against the target, or DRAFTING's rivals drafted).
 
 The `audio` module feeds `fr3-audio` as `stepRace` feeds the TypeScript `AudioEngine`: every frame the player's revs,
 throttle, speed, tyre slip (`(max slip - 0.18) * 1.4`) and surface, and the countdown steps, gear changes, boost
@@ -533,6 +566,9 @@ cargo run --release -p fr3-play -- --game ../game
 # Straight into a race: any race option (or --race) skips the menu
 cargo run --release -p fr3-play -- --game ../game [--track ENGAF] [--car FORD_GT] [--laps 3] [--mode RACING]
     [--difficulty 0|1|2] [--manual] [--autopilot] [--anisotropy 1..16] [--quit-after SECONDS]
+    [--opponents 0..5] [--field same|mixed]   # the AI the menus' OPPONENTS and FIELD pick (no --field: the sweep lineup)
+cargo run --release -p fr3-play -- --game ../game --cup COMPETITION2 [--round 3] [--autopilot]   # a COMP.DAT cup round
+cargo run --release -p fr3-play -- --game ../game --save-dir /tmp/fr3-saves   # keep the cup in progress there
 # Offscreen, no window: a race at 60 Hz of race time per frame, screenshots, frame times, the mode's status and the
 # sound's level in DIR/report.json, the sound in DIR/race.wav; --menu-keys drives the menu first (a screenshot per key)
 cargo run --release -p fr3-play -- capture --game ../game --out DIR [--seconds 40] [--shots 1,4,10] [--width 1280]
@@ -549,8 +585,9 @@ cargo run --release -p fr3-play -- packs --game ../game --out DIR [--tracks ENGA
 # executable is used on its own (the downloads)
 cargo run --release -p fr3-play -- --pack DIR/base.pak
 # The browser build: wasm (wasm-bindgen-cli 0.2.130, then wasm-opt if it is installed), its glue, index.html and a
-# pack set in OUT; serve OUT over HTTP and open index.html (?track=, ?car=, ?mode=, ?laps=, ?difficulty=, ?autopilot
-# or ?race skip the menu, ?menu keeps it, ?aniso=8)
+# pack set in OUT; serve OUT over HTTP and open index.html (?track=, ?car=, ?mode=, ?laps=, ?difficulty=,
+# ?opponents=, ?field=same|mixed, ?cup=COMPETITIONn&round=k, ?autopilot or ?race skip the menu, ?menu keeps it,
+# ?aniso=8)
 crates/fr3-play/web/build.sh ../game OUT
 ```
 
@@ -600,7 +637,7 @@ plays one 49 kB loop of it) and store their 16-bit PCM delta coded with the byte
 compresses about 15% better and the reader restores exactly (`FR3PAKS` packs). That took the first race down from
 5.65 MB; `tests/sound_packs.rs` decodes every engine profile's bank and the shared samples from packed banks and from
 `game/` and finds them equal, and a 30 s race's `race.wav` is byte-identical either way. `web/play.mjs` plays the page
-in headless Chromium through the menu in each of the five modes with the autopilot, and checks that the race runs in
+in headless Chromium through the menu in each of the six modes with the autopilot, and checks that the race runs in
 that mode and that sound reaches WebAudio's speakers (`web/audio-tap.mjs` records, on the audio thread, everything the
 page connects to them): about -17 dBFS in every mode. `web/audio-jank.mjs` races ENGAF and blocks the page's main
 thread for 120 ms of every 400 ms: the sound plays without a dropout (`--expect-smooth` fails otherwise; with cpal's
@@ -619,12 +656,74 @@ from one that gzips the wasm, as GitHub Pages does).
 `.github/workflows/rust-downloads.yml` builds the downloads: `fr3-play` for Linux x86_64, Windows x86_64 and macOS
 (a universal binary), each archived with the default pack set and `dist/README.txt`, and the browser bundle. Before
 uploading them it races the Linux archive offscreen, extracted, on Mesa's software Vulkan (and checks that the race's
-sound is not silent), races the browser bundle in headless Chromium (`web/smoke.mjs`) and plays its five modes
+sound is not silent), races the browser bundle in headless Chromium (`web/smoke.mjs`) and plays its six modes
 through the menu (`web/play.mjs`), and tries the same offscreen race on macOS and Windows. Linux builds need ALSA's
 headers (`libasound2-dev`) for the sound. A pushed `rust-v*` tag drafts a
 release holding all four; the owner publishes it. `tests/race.rs` drives the
 player's car with the keyboard's controls (5 s of throttle, then full lock) and runs a one-lap race on the autopilot
 from the grid to the finish, without a GPU.
+
+### Benching the browser build
+
+`web/bench.mjs` races the browser bundle track by track in headless Chromium, the Rust counterpart of the TypeScript
+player's `npm --prefix engine run bench` (`docs/performance.md`). The council's gate for shipping the Rust/Wasm
+build on Pages instead of `engine/` is this bench racing every track with no errors, so its report is the list of
+what is left. It is not run in CI. Build a bundle with every track the Rust menu offers, then bench it (from the
+repository root, with Playwright from the engine's dev dependencies):
+
+```sh
+npm --prefix engine ci && npx --prefix engine playwright install chromium     # once
+(cd rust && crates/fr3-play/web/build.sh ../game target/fr3-play-web --tracks all)
+export NODE_PATH=engine/node_modules
+node rust/crates/fr3-play/web/bench.mjs                     # ENGAF, DTOWN1F, TMONZA, ICEAF, as the TypeScript bench
+node rust/crates/fr3-play/web/bench.mjs --tracks TMONZA     # one track
+node rust/crates/fr3-play/web/bench.mjs --all --warmup-seconds 5 --sample-frames 60   # every track, quickly
+node rust/crates/fr3-play/web/bench.mjs --car BOSS_302 --field same   # the menus' AI field (bundle built with --cars all)
+node rust/crates/fr3-play/web/bench.mjs --cup COMPETITION1 --round 1 --tracks JAPBF   # a cup round (--tracks: its track)
+node rust/crates/fr3-play/web/bench.mjs --mode DRAFTING --tracks ENGAF   # another mode (?mode=)
+node rust/crates/fr3-play/web/bench.mjs --help              # every option (--site, --url, --car, --laps, ...)
+```
+
+It serves `rust/target/fr3-play-web` (`--site`) from 127.0.0.1, or benches a bundle already served (`--url`), and
+for each track opens `index.html?track=<ID>&mode=RACING&laps=9&autopilot` (`--mode` for another mode; OVERTAKE and
+DRAFTING end on their clock, so a race in them, a cup round included, defaults to a 3 s warm-up and 120 sampled
+frames; the modes that fix the field or the laps refuse
+`--opponents` or `--laps` and report what they race) in a fresh context, Chromium on
+SwiftShader as `web/smoke.mjs` launches it. It waits for the first frame, the race screen and the `Racing` phase,
+runs 60 s of race time on the autopilot (`--warmup-seconds`), then reads `fr3Stats()` at every animation frame until
+300 game frames have passed (`--sample-frames`, at most 600). Nine laps (`--laps`) keep a short track's race from
+finishing while it is measured. Each track has 600 s (`--timeout`).
+
+It writes `artifacts/bench/rust-frame-stats.json` (git-ignored, `--out` to change): the browser, the adapter
+`fr3Stats()` names and whether it is software GL (`softwareGl`), the bundle benched (`bundle`: where, and the
+SHA-256 of its `fr3_play_bg.wasm`, since the bundle may come from another commit), the bench's own checkout
+(`benchRevision`, `-dirty` with uncommitted changes under `rust/crates`), the options, `totals`, `skipped` and, per
+track:
+
+- `started` (the race screen, then the `Racing` phase), `moving` and `maxMph` (the car got past 20 mph on the
+  autopilot, as `smoke.mjs` asks);
+- `timings`: milliseconds from navigation to the first frame, the race screen and the `Racing` phase;
+- `warmup`: the race time and frames it ran;
+- `sample`: the game frames sampled, the race time they covered (from the first sampled frame), and the count, mean, p50, p95 and max of their
+  frame times (`frameMs`, time between game frames), draws and triangles;
+- `gameFrameMs`: the game's own frame-time summary at the end, over its last 300 to 600 frames (warm-up included);
+- `atEnd`: phase, race time, lap, place and speed when sampling ended;
+- `errors`: each page error (`page`), `console.error` (`console`), failed request (`network`), response of 400 or
+  more (`http`), `fr3Stats().error` (`stats`), `fr3Stats().message` on the menu (`menu`: a race that failed to load,
+  from an undecodable pack or an unknown `--car`, goes back to the menu and says why), and the bench's own findings (`race`: never reached the race, raced
+  another track, left the `Racing` phase while measured).
+
+It exits non-zero when any measured track has an error or never reached the race, or when no track was measured.
+`--all` takes every track in the game's file manifest (`analysis/game-file-manifest.json`, 125 tracks, `--manifest`
+to change) and the bundle's `packs.json`. A track `packs.json` has no pack for is not raced but listed in `skipped`
+with the reason and counted in `totals.skipped`; it does not fail the run. Built with `--tracks all`, the pack set
+holds every track the Rust menu offers (a track database record, a model, and a racing line that is a closed
+circuit, `menu::available_tracks`), so `skipped` is then the tracks the Rust build cannot race yet. A pack that
+`packs.json` lists but the server does not have is an error (`http` and `console`). The game then stays on
+its loading screen, so the bench stops waiting for a track's race at the track's first error.
+
+Timings under SwiftShader are not real-GPU numbers: compare them only between runs on the same machine, and read the
+draw and triangle counts as the stable baseline. `docs/performance.md` explains the TypeScript bench's numbers.
 
 ## Corpus tests
 
@@ -688,14 +787,15 @@ the barriers for two seconds in every fifteen and presses reset when stuck: abou
 state, its track progress and the summed lap progress (113 values) with TypeScript's bit for bit;
 `examples/track_parity.rs` runs it in WebAssembly too. Its race rules oracle test checks that `RaceManager::new`
 rejects the same setups with the same messages, then runs three scenarios on every installed track, cycling through the
-five modes with random field sizes, player slots, laps, checkpoints, intro and countdown lengths, start progress, boost
-charges and durations, OVERTAKE rules and RULES.DAT limits, whose synthetic cars a seeded generator (the same one in
+six modes with random field sizes, player slots, laps, checkpoints, intro and countdown lengths, start progress, boost
+charges and durations, OVERTAKE and DRAFTING rules and RULES.DAT limits, whose synthetic cars a seeded generator (the same one in
 both languages) drives forwards, backwards and in jumps, sometimes exactly onto the finish line, a checkpoint or the
 RACELINE tolerance, with skewed headings, threshold speeds, dropped, duplicated and NaN observations, boost requests,
-and zero, negative and NaN steps; then (with the script's `--races`) real races on every tenth track, one per mode in
+and zero, negative and NaN steps (in DRAFTING, a player that chases a rival in and out of its slipstream window and
+car-to-car contacts with impulses on and around the threshold); then (with the script's `--races`) real races on every tenth track, one per mode in
 turn: six `sim::Vehicle` cars on `TrackSpatial` held on their grid slots through the countdown, driven and observed as
 the app observes them, recycled where OVERTAKE says, to two seconds after the finish. After every frame it compares the
-phase, the countdown label, the standings, the eliminations, OVERTAKE's and RACELINE's status, boost answers,
+phase, the countdown label, the standings, the eliminations, OVERTAKE's, RACELINE's and DRAFTING's status, boost answers,
 recycles, `finish_control` and (in the races) every car's position and speed with TypeScript's bit for bit;
 `examples/race_parity.rs` runs it in WebAssembly too. Its AI oracle test measures every installed car's AI limits,
 then runs 20,000 cases of the race-step helpers with random and exact-threshold inputs (`ai_control_to_driving_input`,
@@ -705,8 +805,8 @@ touching, some twins in the same pose whose sphere centres coincide and whose de
 driver sequences on every installed track (random options and synthetic cars that stop, slide, reverse, climb and park
 dead on the line, up to seven cars around them, some parked or level with each other, zero, negative, NaN and odd
 steps, resets), comparing the controls and all of the driver's state after every frame; then (with the script's
-`--races`) the engine's own `runSweepTrack` on every installed track, cycling through RACING, RACING_BOOST, RACELINE and
-OVERTAKE and the three difficulty levels, 45 s from GO, and on every tenth track a 2-lap race to the finish, comparing
+`--races`) the engine's own `runSweepTrack` on every installed track, cycling through RACING, RACING_BOOST, RACELINE,
+OVERTAKE and DRAFTING and the three difficulty levels, 45 s from GO, and on every tenth track a 2-lap race to the finish, comparing
 the race status and every car's body, recovery timers, AI state and car-to-car impulse after every frame, and the
 sweep's results; `examples/ai_parity.rs` runs it in WebAssembly too. They need oracles written by the
 TypeScript engine, the physics ones with Node 24, and skip themselves without them (outside CI):
@@ -726,6 +826,8 @@ npx --prefix engine tsx engine/scripts/rust-oracle-db.ts > /tmp/rust-oracle-db.j
 npx --prefix engine tsx engine/scripts/rust-oracle-tracks.ts > /tmp/rust-oracle-tracks.jsonl
 npx --prefix engine tsx engine/scripts/rust-oracle-race.ts > /tmp/rust-oracle-race.jsonl
 npx --prefix engine tsx engine/scripts/rust-oracle-sound.ts > /tmp/rust-oracle-sound.jsonl
+npx --prefix engine tsx engine/scripts/rust-oracle-field.ts > /tmp/rust-oracle-field.jsonl
+npx --prefix engine tsx engine/scripts/rust-oracle-cup.ts > /tmp/rust-oracle-cup.jsonl
 npx --prefix engine tsx engine/scripts/rust-oracle-physics.ts > /tmp/rust-oracle-physics.jsonl  # Node 24 or later
 npx --prefix engine tsx engine/scripts/rust-oracle-vehicle-setup.ts > /tmp/rust-oracle-vehicle-setup.jsonl  # Node 24+
 npx --prefix engine tsx engine/scripts/rust-oracle-drive.ts > /tmp/rust-oracle-drive.jsonl  # Node 24 or later
@@ -741,8 +843,8 @@ cd rust && FR3_TS_ORACLE=/tmp/rust-oracle.jsonl FR3_TS_DXT_ORACLE=/tmp/rust-orac
   FR3_TS_SOUND_ORACLE=/tmp/rust-oracle-sound.jsonl FR3_TS_PHYSICS_ORACLE=/tmp/rust-oracle-physics.jsonl \
   FR3_TS_VEHICLE_SETUP_ORACLE=/tmp/rust-oracle-vehicle-setup.jsonl FR3_TS_DRIVE_ORACLE=/tmp/rust-oracle-drive.jsonl \
   FR3_TS_TRACK_ORACLE=/tmp/rust-oracle-track.jsonl FR3_TS_RACE_RULES_ORACLE=/tmp/rust-oracle-race-rules.jsonl \
-  FR3_TS_AI_ORACLE=/tmp/rust-oracle-ai.jsonl \
-  cargo test --workspace --release --locked -- --nocapture
+  FR3_TS_AI_ORACLE=/tmp/rust-oracle-ai.jsonl FR3_TS_FIELD_ORACLE=/tmp/rust-oracle-field.jsonl \
+  FR3_TS_CUP_ORACLE=/tmp/rust-oracle-cup.jsonl cargo test --workspace --release --locked -- --nocapture
 cargo build --release --locked -p fr3-physics --example drive_parity --target wasm32-wasip1
 node scripts/run-wasi.mjs target/wasm32-wasip1/release/examples/drive_parity.wasm ../game /tmp/rust-oracle-drive.jsonl
 cargo build --release --locked -p fr3-physics --example track_parity --target wasm32-wasip1

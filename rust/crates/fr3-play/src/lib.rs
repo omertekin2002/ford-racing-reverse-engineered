@@ -7,6 +7,9 @@ pub mod audio;
 pub mod camera;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod capture;
+pub mod cup;
+pub mod cup_progress;
+pub mod field;
 pub mod front;
 pub mod game;
 pub mod hud;
@@ -108,14 +111,35 @@ mod report {
         if let Some(message) = &front.menu.message {
             json.push_str(&format!(",\"message\":{message:?}"));
         }
+        if let Some(ui) = &front.ui {
+            // The cup kept between rounds (`fr3.cupProgress.v1`), and on CMPSL the selected cup's text.
+            if let Some(saved) = ui.menu.saved_cup() {
+                json.push_str(&format!(
+                    ",\"savedCup\":{{\"cupId\":{},\"roundIndex\":{}}}",
+                    serde_json::Value::from(saved.definition.id.as_str()),
+                    saved.round_index()
+                ));
+            }
+            if ui.state() == crate::ui::menu::State::CupSelect {
+                let text = (ui.menu.draw_items(&ui.assets).into_iter())
+                    .find(|item| item.id.eq_ignore_ascii_case("COMP_DESC_TEXT") && item.list_row.is_none())
+                    .and_then(|item| item.text);
+                if let Some(text) = text {
+                    json.push_str(&format!(",\"cupText\":{}", serde_json::Value::from(text)));
+                }
+            }
+        }
         if let Some(game) = &front.game {
             let race = &game.session.race;
             let state = &game.session.player().step.physics.state;
             let standing = game.session.player_standing();
             json.push_str(&format!(
-                ",\"steps\":{},\"mode\":\"{}\",\"track\":\"{}\",\"car\":\"{}\",\"phase\":\"{:?}\",\"raceSeconds\":{:.3},\"mph\":{:.2},\"gear\":{},\"place\":{},\"lap\":{},\"progress\":{:.4},\"stillRacing\":{}",
+                ",\"steps\":{},\"mode\":\"{}\",\"laps\":{},\"difficulty\":{},\"track\":\"{}\",\"car\":\"{}\",\"phase\":\"{:?}\",\"raceSeconds\":{:.3},\"mph\":{:.2},\"gear\":{},\"place\":{},\"lap\":{},\"progress\":{:.4},\"stillRacing\":{}",
                 game.session.steps,
                 game.session.setup.mode.name(),
+                // The laps raced: OVERTAKE and DRAFTING fix theirs whatever ?laps= asked.
+                race.laps(),
+                game.session.setup.difficulty,
                 game.session.track.id,
                 game.session.player().car_id,
                 race.phase(),
@@ -127,10 +151,25 @@ mod report {
                 standing.as_ref().map_or(0.0, |s| s.progress),
                 (0..game.session.racers.len()).filter(|&i| game.session.is_racing(i)).count(),
             ));
+            let opponents: Vec<String> = (game.session.racers[1..].iter())
+                .map(|r| format!("{:?}", r.car_id))
+                .collect();
+            json.push_str(&format!(",\"opponents\":[{}]", opponents.join(",")));
             if let Some(o) = race.overtake() {
                 json.push_str(&format!(
                     ",\"overtakes\":{},\"required\":{},\"timeLeft\":{:.2}",
                     o.overtakes, o.required, o.time_left
+                ));
+            }
+            if let Some(d) = race.drafting() {
+                json.push_str(&format!(
+                    ",\"caught\":{},\"rivals\":{},\"timeLeft\":{:.2},\"targetPower\":{}",
+                    d.caught,
+                    d.rivals,
+                    d.time_left,
+                    d.target
+                        .as_ref()
+                        .map_or("null".to_owned(), |t| format!("{:.3}", t.power))
                 ));
             }
         }
@@ -175,7 +214,7 @@ mod web {
     use crate::app::{App, RunOptions, UserEvent};
     use crate::assets::MemVfs;
     use crate::front::{Files, MANIFEST, Manifest};
-    use crate::session::RaceSetup;
+    use crate::session::{self, RaceSetup};
 
     /// The latest frame's statistics as JSON, for tests and the page.
     #[wasm_bindgen]
@@ -234,10 +273,23 @@ mod web {
         let pack_url = param("pack").unwrap_or_else(|| "base.pak".to_owned());
         let pack = fetch_bytes(&pack_url).await?;
         // Any race option skips the menu, unless `menu` asks for it.
-        let race = ["track", "car", "laps", "mode", "autopilot", "race"]
-            .iter()
-            .any(|name| param(name).is_some())
+        let race = [
+            "track",
+            "car",
+            "laps",
+            "mode",
+            "autopilot",
+            "race",
+            "opponents",
+            "field",
+            "cup",
+            "round",
+        ]
+        .iter()
+        .any(|name| param(name).is_some())
             && param("menu").is_none();
+        // A COMP.DAT cup round (`cup=COMPETITIONn&round=k`), raced instead of the options above.
+        let cup = crate::cup::CupLaunch::parse(param("cup").as_deref(), param("round").as_deref())?;
         let mut vfs = MemVfs::from_pack(&pack)?;
         let mut loaded = std::collections::BTreeSet::new();
         // The front end's pack, fetched with the base (the page starts both), with the title's background when the
@@ -272,12 +324,19 @@ mod web {
             setup.laps = laps;
         }
         if let Some(mode) = param("mode") {
-            setup.mode =
-                fr3_physics::race::RaceMode::parse(&mode.to_uppercase()).ok_or(format!("unknown mode {mode}"))?;
+            setup.mode = session::playable_mode(&mode.to_uppercase()).ok_or(format!("unknown mode {mode}"))?;
         }
         if let Some(level) = param("difficulty").and_then(|d| d.parse().ok()) {
             setup.difficulty = level;
         }
+        if let Some(count) = param("opponents") {
+            setup.opponent_count = (count.parse().ok())
+                .filter(|n| *n <= crate::field::MAX_FIELD)
+                .ok_or(format!("opponents={count}: 0 to 5"))?;
+        }
+        let field = param("field")
+            .map(|name| crate::ui::menu::FieldType::parse(&name).ok_or(format!("field={name}: same or mixed")))
+            .transpose()?;
         setup.autopilot = param("autopilot").is_some();
         let canvas = window
             .document()
@@ -288,7 +347,9 @@ mod web {
             .map_err(|e| e.to_string())?;
         let options = RunOptions {
             anisotropy: param("aniso").and_then(|a| a.parse().ok()).unwrap_or(1),
-            race,
+            race: race || cup.is_some(),
+            field,
+            cup,
             ..RunOptions::default()
         };
         let mut app = App::new(files, setup, options, event_loop.create_proxy());

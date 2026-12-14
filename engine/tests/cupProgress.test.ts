@@ -53,9 +53,10 @@ test("COMP.DAT: a cup saved after each round resumes with identical places, poin
   const all = cupDefinitions(parseCompetitions(readFileSync(compPath, "latin1")));
   const menuCups = all.map(cup => ({ definition: cup, playable: isCupPlayable(cup) }));
   const playable = all.filter(cup => isCupPlayable(cup));
-  assert.equal(playable.length, 13, "cups 1-9 and 11-14");
+  assert.equal(playable.length, 14, "every cup, COMPETITION10's DRAFTING rounds included");
   let resumedAfterElimination = 0;
   let resumedAfterRaceline = 0;
+  let resumedAfterDrafting = 0;
   for (const cup of playable) {
     const live = new CupSession(cup);
     const field = live.entrants.map(entrant => ({ carId: entrant.carId, isPlayer: entrant.isPlayer }));
@@ -73,12 +74,14 @@ test("COMP.DAT: a cup saved after each round resumes with identical places, poin
       assert.deepEqual(resumed.session.currentRound, live.currentRound);
       if (cup.rounds[round]!.gameplayId === "ELIMINATION") resumedAfterElimination++;
       if (cup.rounds[round]!.gameplayId === "RACELINE") resumedAfterRaceline++;
+      if (cup.rounds[round]!.gameplayId === "DRAFTING") resumedAfterDrafting++;
     }
   }
-  // Elimination rounds before the last: COMPETITION3, 4, 6, 7, 8, 11 (two), 12 and 14. RACELINE rounds before the
-  // last: COMPETITION7 (two), 8, 12 and 14 (two).
-  assert.equal(resumedAfterElimination, 9);
+  // Elimination rounds before the last: COMPETITION3, 4, 6, 7, 8, 10, 11 (two), 12 and 14. RACELINE rounds before the
+  // last: COMPETITION7 (two), 8, 12 and 14 (two). DRAFTING rounds before the last: COMPETITION10's two.
+  assert.equal(resumedAfterElimination, 10);
   assert.equal(resumedAfterRaceline, 6);
+  assert.equal(resumedAfterDrafting, 2);
 });
 
 test("COMP.DAT: a RACELINE cup's save is dropped if a rollback locks the cup again", realData, () => {

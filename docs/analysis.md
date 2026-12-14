@@ -708,9 +708,9 @@ stores are not mapped. The [Cars page](#cars-page) shows each car's engine, gear
 references (`+0x194` for the body, no unit or meaning claimed for the pointer), the body linked to its section on
 the [Bodies page](#body-dossier). When the body references were first resolved the pages were byte-identical with
 and without them: only `routines.html` gained the 22 new byte-checked sites (1,612 in all, 1,570 instructions and
-42 data). The setup references (`CAR_SETUP_TYPE`, `+0x19c`, no unit or meaning claimed for the pointer) are in
-`cars.json` only: no page shows setups yet, so the Cars page still shows each car's setup as a declared name. When
-they were resolved every page but `routines.html` stayed byte-identical; it gained 48 sites (2,669 in all, 2,611
+42 data). The setup references (`CAR_SETUP_TYPE`, `+0x19c`, no unit or meaning claimed for the pointer) were at
+first in `cars.json` only; the Cars page now links each car's setup to its section on the
+[Setups page](#setup-dossier). When they were resolved every page but `routines.html` stayed byte-identical; it gained 48 sites (2,669 in all, 2,611
 instructions and 58 data): the setup path's 30 and its string, and, for every reference handler, the
 `mov eax, edi` just before its string reader call, which passes the reader (`EDI`) in `EAX` as the head of the tag
 loop does; and, for the six lookups' loaders, the reader each name read passes, the gearbox and tyre loaders'
@@ -1727,7 +1727,8 @@ first dword of each `0xc`-byte block is copied but written by no tag. No unit,
 physics or front and rear meaning is claimed for any setup value, and no
 `GEARING_ARRAY` row is interpreted. The car loader's resolution of
 `CAR_SETUP_TYPE` came later ([car references](#new-finding-car-references)),
-and no page shows `setups.json` yet.
+and the [Setups page](#setup-dossier) shows these stores and every setup's
+declarations.
 
 ## New finding: setup gearing and natural-length writes
 
@@ -2421,32 +2422,32 @@ research pages, for publishing per decision #46.
 ### Cars page
 
 `python3 scripts/car_page.py`, run after `text_database.py`, writes
-`artifacts/dossier/cars.html` beside the engine, gearbox, tyre, brake and body pages; the
+`artifacts/dossier/cars.html` beside the engine, gearbox, tyre, brake, body and setup pages; the
 research directory includes it. It reads `cars.json` and the engine, gearbox,
-tyre, brake and body databases, `CARDATA.DAT` itself, `field-evidence.json`, `tags.json`, the bounded
+tyre, brake, body and setup databases, `CARDATA.DAT` itself, `field-evidence.json`, `tags.json`, the bounded
 `.asm` files and `pe-metadata.json`, and shows:
 
 - a summary, one row per car in file order, naming its engine, gearbox, front
-  tyre, back tyre, brake and body, each linked to that record's section on
+  tyre, back tyre, brake, body and setup, each linked to that record's section on
   `engines.html` (`#engine-<name>`), `gearboxes.html` (`#gearbox-<name>`),
-  `tyres.html` (`#tyre-<name>`), `brakes.html` (`#brake-<name>`) or
-  `bodies.html` (`#body-<name>`);
+  `tyres.html` (`#tyre-<name>`), `brakes.html` (`#brake-<name>`),
+  `bodies.html` (`#body-<name>`) or `setups.html` (`#setup-<name>`);
 - "How the car loader resolves each reference": per reference tag, a row
   `#car-store-<TAG>` with its registry ID, the compares and jumps that select
   its handler, the name read, the lookup and the car payload offset it stores
-  at (`+0x1a8`, `+0x1ac`, `+0x1b4`, `+0x1b8`, `+0x198`, `+0x194`), and a row `#car-lookup-<database>`
+  at (`+0x1a8`, `+0x1ac`, `+0x1b4`, `+0x1b8`, `+0x198`, `+0x194`, `+0x19c`), and a row `#car-lookup-<database>`
   per lookup with its database and the bounded disassembly that holds it. The
   `:CAR_TYPE` record sites are listed above them. Every site in
   `field-evidence.json` links to its row on `routines.html`; a site that is not
   there would be shown unlinked and labelled not byte-checked. Under the table,
-  the instructions `CAR_BRAKE_TYPE`'s and `CAR_BODY_TYPE`'s handlers run to test their lookup's
+  the instructions `CAR_BRAKE_TYPE`'s, `CAR_BODY_TYPE`'s and `CAR_SETUP_TYPE`'s handlers run to test their lookup's
   result are linked the same way, without claiming what the calls it makes when
   the lookup returns 0 do. None of the car
   loader or lookups is an annotated routine, so `load_car_database.asm` is linked
   under `evidence/` and to its section on the routines page;
 - one section per car, `#car-<name>`, so a car never shares an id with an
   engine or body record of the same name (`MODEL_T` is both a car and an
-  engine). It lists the six references, each with its declaration line, the
+  engine). It lists the seven references, each with its declaration line, the
   record it resolves to and the basis `cars.json` gives it: *resolved by the
   loader's lookup (byte-checked)* or *declared by name*. Then come all the
   car's declarations as written in `CARDATA.DAT`, each row with the id
@@ -2457,16 +2458,14 @@ Values are shown exactly as written (`0.20` stays `0.20`); each written token
 must parse to the value in `cars.json`. No units, menu meaning or physics are
 claimed for `CAR_PERFORMANCE`, `CAR_APPROXIMATE_TOP_SPEED`, `CAR_MODEL_YEAR` or
 any other value. Tags that name records no page shows, such as
-`CAR_SETUP_TYPE` and `CAR_CONTROL_TYPE`, are shown as declared
-names, unlinked (the page's own scope note still says their databases are not
-parsed; it changes when a page shows setups). The page shows `CAR_PAGED_REFERENCES`, the engine, gearbox,
-tyre, brake and body references; the entrance page's "Which cars share an engine,
+`CAR_CONTROL_TYPE`, are shown as declared names, unlinked. The page shows
+`CAR_PAGED_REFERENCES`, the engine, gearbox, tyre, brake, body and setup references; the entrance page's "Which cars share an engine,
 gearbox or tyre record?" answer still compares only the first three.
 
 The script refuses to write the page when `CARDATA.DAT` does not match
 `cars.json`'s SHA-256 or a written token, when `references` differ from what
 `resolve_car_references()` gives against the six target databases
-(`setups.json` too, whose records it checks by name only) with the bases `car_reference_bases()` derives from the given evidence (so a dangling or
+(`setups.json` too, checked as the [Setups page](#setup-dossier) checks it) with the bases `car_reference_bases()` derives from the given evidence (so a dangling or
 ambiguous name is refused, and so is a reference called byte-checked whose sites
 are not), and when two ids on the page coincide. For the demo's `CARDATA.DAT`,
 by the demo file manifest, it also requires 55 cars with six `CAR_PERFORMANCE`
@@ -2474,8 +2473,8 @@ lines each and the distinct referenced records in `CAR_REFERENCE_TARGETS`: 52
 engines, 14 gearboxes, 53 front and 53 back tyres, 12 brakes, 55 bodies and 55 setups. In the research
 directory, `build_research.py` parses `CARDATA.DAT` with the bases derived from the
 analysis directory it is given. It writes its working `setups.json` bare
-(`write_databases(..., bare=("setups",))`): the page reads only the setup
-names, so the setup replays (`setup_aerofoil_angles()` and the rest), which
+(`write_databases(..., bare=("setups",))`): this page and the Setups page read
+only the setup records, so the setup replays (`setup_aerofoil_angles()` and the rest), which
 `text_database.py` still writes, cannot stop a research build. `verify_research()` checks that every
 record, site and `asm-load_car_database` fragment the page links exists.
 
@@ -2638,13 +2637,65 @@ for any body value. The page is not committed because it holds game data;
 [`build_research.py`](#research-directory) builds it with the other research
 pages.
 
+### Setup dossier
+
+`python3 scripts/setup_dossier.py`, run after `text_database.py`, writes
+`artifacts/dossier/setups.html` from `setups.json`. It lists the 55 demo setups
+in file order and shows each one's declarations exactly as written, commas
+included, in line order: every tag line, each `GEARING_ARRAY` row on its own
+line and `F100_1965`'s untagged `/ F150 1998` line, kept verbatim and labelled
+not applied. Each row has the id `#setup-<name>-line-<n>` (1,412 rows on the
+demo). The tokens shown are the `written` tokens `setups.json` keeps; each must
+parse to the value `setups.json` holds, and with `--game` (the default, and as
+`build_research.py` runs it) `CARSETUP.DAT` must match the SHA-256 and every
+declared line's tokens.
+
+A "Where each field is stored" section has two tables, each row with the id
+`#setup-store-<TAG>`. The first has one row per tag in `SETUP_FIELD_STORES`, in
+payload offset order (`RELAXATION_LENGTH` at `+0x18` to `WHEEL_TOE_IN` at
+`+0x10c` and `+0x110`): its offsets, width and `Fr3SetupRecord` field (analyst
+labels), its dispatch (the `cmp eax, <id>`, the `jg` after a range compare, or,
+for the three tags no compare names, the two neighbouring compares and jumps it
+is selected between), and per offset the float reader call and the `fstp`,
+each linked to `routines.html#site-<va>`. The second has one row per
+`SETUP_MAPPED_HANDLERS` tag (`GEARING_ARRAY`, `AEROFOIL_ANGLES`,
+`SUSPENSION_NATURAL_LENGTH`, `MASS`, by lowest record offset): its dispatch,
+the first and last instruction of its handler, its reader calls and every
+record offset it writes, with width, field and store site. What those handlers
+compute is not shown here. The paragraph above them links the `INHERIT_TYPE`
+path in `SETUP_COPY` (compare, parent name read, setup lookup call, copy call,
+and the copy's body lookup call), which is byte-checked, and says from the data
+how many setups declare `:INHERIT_TYPE`: three in the demo (`MACH1_SIXTY`,
+`MUSTANG_68B`, `THUNDERBIRD_MOVIE`). Each is labelled unresolved, as a brake
+would be, with only its own declarations shown.
+
+A "Loaded by" line links the setup loader (`0x00524130`), record copy
+(`0x00524700`) and lookup (`0x00524ae0`) to their file sections on the routines
+page (`#asm-load_setup_database`, `#asm-copy_setup_record`,
+`#asm-find_setup_record`), and the page is refused when one of those files is
+missing from `analysis/selected/` or does not start at that entry VA. In the
+research directory each setup section also gets a "Used by cars" block,
+`#setup-<name>-used-by`, linked to `cars.html#car-<name>` and
+`cars.html#car-store-CAR_SETUP_TYPE` with the reference's basis; on the demo
+the 55 cars name 55 different setups, and each car's `CAR_SETUP_TYPE` on
+`cars.html` links back to `#setup-<name>`.
+
+The script also refuses duplicate setup names, an `:INHERIT_TYPE` that does not
+name an earlier setup, malformed records, a linked site missing from
+`field-evidence.json`, usage naming a setup the database lacks, two ids on the
+page that coincide and PE metadata without `sha256`. No units, physics, gear,
+angle or menu meaning are claimed for any setup value. The page is not
+committed because it holds game data; [`build_research.py`](#research-directory)
+builds it with the other research pages.
+
 ### Compare records
 
 `python3 scripts/record_compare.py`, run after `text_database.py`, writes
 `artifacts/dossier/compare.html` beside the engine and gearbox pages, the
 "Compare records" research page. Its first section compares the 14 demo
 gearboxes, its second the 56 demo engines, its third the 109 demo tyres, its
-fourth the 12 demo brakes and its fifth the 72 demo bodies. A
+fourth the 12 demo brakes, its fifth the 72 demo bodies and its sixth the 55
+demo setups. A
 jump link at the top leads to each section. The gearbox matrix has one row per
 gearbox, in `GEARDATA.DAT` order, and one column per tag in
 `GEARBOX_FIELD_STORES`, in payload offset order (`+0x14` to `+0x31`), so any
@@ -2842,6 +2893,40 @@ for it, or a number tag with a value that is not a number, or a written token
 does not parse to the value `bodies.json` holds; and when the demo counts
 differ.
 
+The setup section is built like the body section, because three of the 55 demo
+setups (`MACH1_SIXTY`, `MUSTANG_68B` and `THUNDERBIRD_MOVIE`) declare
+`:INHERIT_TYPE`, and the copy it calls at `0x00524700` is byte-checked
+(`SETUP_COPY`, `setup_copy_problems()`). It reads only `setups.json`'s records,
+so it accepts the bare `setups.json` that `build_research.py` writes, and
+resolves each setup's effective values for the 16 tags the loader stores
+directly (`SETUP_FIELD_STORES`) as `text_database.effective_setup_fields()`
+does, checked against the parent-first derivation (a root's are its own
+declarations); it calls `effective_scalars()`, where that starts, without
+replaying the mapped handlers' writes, which the page does not show. The
+records must be what `parse_setups()` makes of `CARSETUP.DAT`, so none can be
+missing from `setups.json`. The matrix has one row per setup in `CARSETUP.DAT` order
+(`compare-setup-<name>`, linked to `setups.html#setup-<name>`) and one column per
+payload offset in `SETUP_FIELD_STORES` (`+0x18` to `+0x110`, 30 in all: a tag
+that reads two values gets a column for each), each header linked to
+`setups.html#setup-store-<TAG>`. Each cell shows the effective value as written
+on its source line, the comma between a tag's values dropped, linked to that
+line's row (`setup-<source>-line-<n>`) and marked declared or inherited from its
+source, with the `INHERIT_TYPE` path when it is longer than one step; a value no
+declaration reaches is zero-filled and has no value. The four mapped-handler tags
+(`GEARING_ARRAY`, `AEROFOIL_ANGLES`, `SUSPENSION_NATURAL_LENGTH` and `MASS`) get
+no column; one sentence links their rows on `setups.html`. "What differs" groups
+each stored value's effective values by the parsed number, each written form
+shown, and counts how the setups get it (declared, inherited or zero-filled). In
+the demo every setup declares or inherits every stored value, 26 of the 30 hold
+more than one value, and both `CAR_GROUND_CLEARANCE` and both `WHEEL_TOE_IN`
+values are the same in all 55 (written `0.0` and `0.00`). No units, physics,
+gear, angle or front/rear meaning is claimed. The script exits non-zero without
+writing the page when `CARSETUP.DAT` does not match `setups.json` (its SHA-256,
+a declared line's tokens or the records it parses to), when a written token does not parse to its value,
+when an `:INHERIT_TYPE` names a setup that is not earlier, when a declaration
+is `unresolved` as `effective_setup_fields()` lists it, and when two ids
+on the page coincide.
+
 The page is not committed because it holds game data;
 [`build_research.py`](#research-directory) builds it with the other research
 pages.
@@ -2983,14 +3068,14 @@ applies, or `engines.json` does not apply it.
 the pages above into one self-contained directory, `artifacts/research/` by
 default (`--game` and `--output` change the paths). It parses the five text
 databases with `text_database.py` into a temporary working directory, so no
-parsed JSON is published, and runs the car, tyre, engine and gearbox, brake, body, compare records, PCG and
+parsed JSON is published, and runs the car, tyre, engine and gearbox, brake, body, setup, compare records, PCG and
 routine and open questions generators with their usual checks. The `analysis/` files the pages link
 to, all 64 bounded `.asm` files, `field-evidence.json`, `tags.json`, `pcg-index.json`,
 `unpacked-manifest.json` and the annotated `status.json` and `selected.c`, are copied unchanged
 to `evidence/` under their `analysis/` paths, and the pages link there instead
 of into the repository. It also writes `index.html`, the "Explore findings"
-entrance: it links the ten pages with a one-line description and the car count, the engine,
-gearbox, tyre, brake and body record counts, the number of gearboxes compared, the PCG collection and graphic counts, the
+entrance: it links the eleven pages with a one-line description and the car count, the engine,
+gearbox, tyre, brake, body and setup record counts, the number of gearboxes compared, the PCG collection and graphic counts, the
 annotated routine count and the open question count, all computed from the inputs, and shows the `fr3.exe` SHA-256 and the producer
 revision. Its `#tyre-tables` section, generated by `scripts/research_answers.py`
 from the parsed `tyres.json`, answers "Do road, offroad and track tyres use

@@ -196,7 +196,8 @@ pub fn update_ai_recovery(
     should_reset
 }
 
-/// `driveAiRacer`: one AI update for `racer`, from the frame's samples of every car.
+/// `driveAiRacer`: one AI update for `racer`, from the frame's samples of every car. `player` is the player's index
+/// in `samples` (if it is racing): every other car sees it as the player, which an OVERTAKE rival blocks.
 pub fn drive_ai_racer(
     ai: &mut AiDriver<'_>,
     racer: &RaceStepRacer,
@@ -204,10 +205,21 @@ pub fn drive_ai_racer(
     samples: &[RacerTrackSample],
     self_index: usize,
     reference_gap: Option<f64>,
+    player: Option<usize>,
 ) -> CarControl {
     let state = &racer.physics.state;
     let sample = samples[self_index];
     let obstacles = ai_obstacles_for(samples, self_index);
+    let player = player
+        .filter(|&p| p != self_index)
+        .and_then(|p| samples.get(p))
+        .map(|other| AiObstacle {
+            u: other.u,
+            lateral_offset: other.lateral_offset,
+            speed: Some(other.speed),
+            half_width: None,
+            half_length: None,
+        });
     ai.update(
         dt,
         &AiFrame {
@@ -228,6 +240,7 @@ pub fn drive_ai_racer(
             reference_gap,
             boost_charges: Some(state.boost_charges),
             boost_active: state.boost_active,
+            player,
         },
     )
 }

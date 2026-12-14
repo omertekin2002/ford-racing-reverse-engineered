@@ -4,8 +4,10 @@
 //! fr3-play [--game DIR]                  # the menu: pick the mode, track, car, laps, difficulty and gearbox
 //! fr3-play [--game DIR] [--race] [--track ICEAF] [--car FORD_GT] [--laps 3] [--mode RACING] [--difficulty 1]
 //!          [--manual] [--autopilot] [--anisotropy 1..16] [--quit-after SECONDS]   # straight into a race
+//! fr3-play [--game DIR] --cup COMPETITION1 [--round 1] [--manual] [--autopilot] ...   # a COMP.DAT cup's round
+//! fr3-play [--save-dir DIR] ...          # where the cup in progress is saved (cup-progress.json)
 //! fr3-play capture --out DIR [--width 1280] [--height 720] [--seconds 40] [--shots 1,4,10,20] [--hold-throttle]
-//!          [--camera-switches 50,55] (plus the race options above)
+//!          [--camera-switches 50,55] (plus the race or cup options above)
 //! fr3-play pack --out web/race.pak [--plain] [--level 19]   # the files one race reads, compressed (see assets)
 //! fr3-play packs --out DIR [--tracks A,B|all] [--cars X,Y|all]   # base.pak plus a pack per track and car (see pack)
 //! fr3-play --pack race.pak ...            # play from a pack (or DIR/base.pak) instead of a game directory
@@ -13,6 +15,10 @@
 //!
 //! With neither `--game` nor `--pack`, a `base.pak` (or `race.pak`) next to the executable is used if there is one
 //! (the downloads ship that way), else `../game`.
+//!
+//! The Shuffle Competition cup in progress is saved after each round in `cup-progress.json`, in `--save-dir DIR` or
+//! else the per-user data directory (`$XDG_DATA_HOME/fr3-play`, `~/.local/share/fr3-play`, `~/Library/Application
+//! Support/fr3-play` on macOS, `%APPDATA%\fr3-play` on Windows), in the WebGL build's format (see `cup_progress`).
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -21,11 +27,10 @@ fn main() {}
 fn main() {
     use std::path::PathBuf;
 
-    use fr3_physics::race::RaceMode;
     use fr3_play::app::{App, RunOptions, UserEvent};
     use fr3_play::assets::{MemVfs, RecordingVfs};
     use fr3_play::front::{Files, MANIFEST, Manifest};
-    use fr3_play::session::RaceSetup;
+    use fr3_play::session::{RaceSetup, playable_mode};
     use fr3_vfs::DirVfs;
     use winit::event_loop::EventLoop;
 
@@ -92,9 +97,19 @@ fn main() {
         }
     };
     // Any race option (or --race) skips the menu.
-    let race = ["--track", "--car", "--laps", "--mode", "--difficulty"]
-        .iter()
-        .any(|name| flag(name).is_some())
+    let race = [
+        "--track",
+        "--car",
+        "--laps",
+        "--mode",
+        "--difficulty",
+        "--opponents",
+        "--field",
+        "--cup",
+        "--round",
+    ]
+    .iter()
+    .any(|name| flag(name).is_some())
         || has("--race")
         || has("--autopilot");
     let mut setup = RaceSetup::default();
@@ -108,13 +123,24 @@ fn main() {
         setup.laps = laps.parse().unwrap_or_else(|_| fail("--laps N".to_owned()));
     }
     if let Some(mode) = flag("--mode") {
-        setup.mode = RaceMode::parse(&mode.to_uppercase()).unwrap_or_else(|| fail(format!("unknown mode {mode}")));
+        setup.mode = playable_mode(&mode.to_uppercase()).unwrap_or_else(|| fail(format!("unknown mode {mode}")));
     }
     if let Some(level) = flag("--difficulty") {
         setup.difficulty = level
             .parse()
             .unwrap_or_else(|_| fail("--difficulty 0, 1 or 2".to_owned()));
     }
+    if let Some(count) = flag("--opponents") {
+        setup.opponent_count = (count.parse().ok())
+            .filter(|n| *n <= fr3_play::field::MAX_FIELD)
+            .unwrap_or_else(|| fail("--opponents 0 to 5".to_owned()));
+    }
+    let field = flag("--field").map(|name| {
+        fr3_play::ui::menu::FieldType::parse(&name)
+            .unwrap_or_else(|| fail(format!("--field same or mixed, not {name}")))
+    });
+    let cup = fr3_play::cup::CupLaunch::parse(flag("--cup").as_deref(), flag("--round").as_deref())
+        .unwrap_or_else(|e| fail(e));
     setup.automatic = !has("--manual");
     let anisotropy: u16 = flag("--anisotropy").and_then(|v| v.parse().ok()).unwrap_or(1);
     setup.autopilot = has("--autopilot");
@@ -157,6 +183,7 @@ fn main() {
                 menu_frames: flag("--menu-frames").and_then(|v| v.parse().ok()).unwrap_or(10),
                 after_keys: flag("--after-keys"),
                 turntable_angle: flag("--turntable-angle").and_then(|v| v.parse().ok()),
+                cup: cup.clone(),
             };
             match fr3_play::capture::run(files, setup, &options, &out) {
                 Ok(report) => println!("{report}"),
@@ -171,6 +198,9 @@ fn main() {
                 quit_after: flag("--quit-after").and_then(|v| v.parse().ok()),
                 anisotropy,
                 race,
+                field,
+                cup,
+                save_dir: flag("--save-dir").map(PathBuf::from),
             };
             let mut app = App::new(files, setup, limits, event_loop.create_proxy());
             event_loop.run_app(&mut app).unwrap_or_else(|e| fail(e.to_string()));

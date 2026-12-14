@@ -14,8 +14,8 @@ use crate::ai::{AiCarLimits, AiDifficulty, AiDriver, AiDriverOptions};
 use crate::js::{js_max, js_min};
 use crate::jsmath::{acos, atan2, hypot};
 use crate::race::{
-    OVERTAKE_LAPS, OvertakeResult, OvertakeRules, RaceEntrant, RaceManager, RaceMode, RaceObservation, RaceOptions,
-    RacePhase, ai_power_multiplier, js_round,
+    DRAFTING_CARS, DRAFTING_LAPS, DraftingRules, OVERTAKE_LAPS, OvertakeResult, OvertakeRules, RaceEntrant, RaceError,
+    RaceManager, RaceMode, RaceObservation, RaceOptions, RacePhase, ai_power_multiplier, js_round,
 };
 use crate::race_step::{
     AI_GRID_HOLD_THROTTLE, RaceStepRacer, ai_control_to_driving_input, apply_overtake_recycle, drive_ai_racer,
@@ -95,11 +95,29 @@ pub struct SweepOvertakeResult {
     pub recycles: u32,
 }
 
+/// `SweepDraftingResult`: how the stand-in player's DRAFTING race went.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SweepDraftingResult {
+    /// The clock at GO and each catch's extension (s).
+    pub time_limit: f64,
+    /// The rivals' power multiplier, rounded to 4 places.
+    pub ai_power: f64,
+    pub caught: usize,
+    pub rivals: usize,
+    /// Whether every rival was caught before the clock ran out.
+    pub won: bool,
+    /// Race seconds when the race ended, rounded to 2 places.
+    pub race_time: f64,
+    /// Seconds left on the clock when the race ended, rounded to 2 places (0 on a loss).
+    pub time_left: f64,
+}
+
 /// `SweepTrackResult`, plus how the race ended.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SweepResult {
     pub cars: Vec<SweepCarResult>,
     pub overtake: Option<SweepOvertakeResult>,
+    pub drafting: Option<SweepDraftingResult>,
     pub frames: usize,
 }
 
@@ -108,10 +126,12 @@ pub struct SweepResult {
 pub struct SweepOptions {
     /// Seconds of racing after GO (OVERTAKE stops at its time limit at the latest).
     pub seconds: f64,
-    /// RACING, RACING_BOOST, RACELINE or OVERTAKE (ELIMINATION's cuts would take cars out, which the sweep does not
-    /// model).
+    /// RACING, RACING_BOOST, RACELINE, OVERTAKE or DRAFTING (ELIMINATION's cuts would take cars out, which the sweep
+    /// does not model). DRAFTING starts the first car (the stand-in player) at the back of the grid at full power, the
+    /// rivals at the race's power, reports their contacts and takes out each rival it catches; it needs six cars.
     pub mode: RaceMode,
-    /// The race's laps (TypeScript's sweep: 99, so the race never finishes); OVERTAKE always runs `OVERTAKE_LAPS`.
+    /// The race's laps (TypeScript's sweep: 99, so the race never finishes); OVERTAKE and DRAFTING always run their
+    /// one lap.
     pub laps: f64,
     /// The `GAMEDATA.DAT` difficulty level's values.
     pub difficulty: AiFields,
@@ -119,6 +139,8 @@ pub struct SweepOptions {
     pub track_offsets: Option<[f64; 3]>,
     /// OVERTAKE's rules (`overtakeRules(tables.overtake, track, the first car's group, level)`).
     pub overtake: Option<OvertakeRules>,
+    /// DRAFTING's rules (`draftingRules(tables.drafting, track, the first car's group, level, GAMEDATA's level)`).
+    pub drafting: Option<DraftingRules>,
 }
 
 /// One racer of the sweep, as the frame callback sees it.
@@ -187,9 +209,20 @@ pub fn run_sweep_track<'s, 'l>(
     } else {
         None
     };
-    let race_seconds = match overtake {
-        Some(rules) => js_min(options.seconds, rules.time_limit),
-        None => options.seconds,
+    let drafting = if mode == RaceMode::Drafting {
+        options.drafting
+    } else {
+        None
+    };
+    if drafting.is_some() && lineup.len() != DRAFTING_CARS {
+        return Err(SweepError::Race(RaceError("A drafting sweep races 6 cars")));
+    }
+    // OVERTAKE races until its result, which comes at the time limit at the latest; DRAFTING by the time its clock can
+    // hold at most (the limit at GO plus one extension per catch but the last).
+    let race_seconds = match (overtake, drafting) {
+        (Some(rules), _) => js_min(options.seconds, rules.time_limit),
+        (None, Some(rules)) => js_min(options.seconds, rules.time_limit * (lineup.len() as f64 - 1.0)),
+        (None, None) => options.seconds,
     };
     let entrants: Vec<RaceEntrant> = lineup
         .iter()
@@ -207,6 +240,8 @@ pub fn run_sweep_track<'s, 'l>(
         .collect();
     let laps = if overtake.is_some() {
         OVERTAKE_LAPS
+    } else if drafting.is_some() {
+        DRAFTING_LAPS
     } else {
         options.laps
     };
@@ -216,6 +251,7 @@ pub fn run_sweep_track<'s, 'l>(
     race_options.intro_seconds = Some(1.4);
     race_options.countdown_step_seconds = Some(SWEEP_COUNTDOWN_STEP);
     race_options.overtake = overtake;
+    race_options.drafting = drafting;
     let mut race = RaceManager::new(race_options).map_err(SweepError::Race)?;
 
     let difficulty = AiDifficulty::from(&options.difficulty);
@@ -225,11 +261,18 @@ pub fn run_sweep_track<'s, 'l>(
         mode,
         options.difficulty.ai_raceline_power_boost.unwrap_or(f64::NAN),
         options.difficulty.ai_overtake_power_modifier.unwrap_or(f64::NAN),
+        options.difficulty.ai_drafting_power_modifier.unwrap_or(f64::NAN),
     );
     let count = lineup.len();
     let mut racers: Vec<SweepRacer<'l>> = Vec::with_capacity(count);
     for (index, config) in lineup.iter().enumerate() {
         let slot = &race.grid()[index];
+        // DRAFTING: the stand-in player drives at full power, as the player does; the rivals at the race's power.
+        let power_multiplier = match drafting {
+            Some(_) if index == 0 => 1.0,
+            Some(rules) => rules.ai_power,
+            None => power_multiplier,
+        };
         let physics = Vehicle::new(
             config,
             VehicleOptions {
@@ -255,6 +298,8 @@ pub fn run_sweep_track<'s, 'l>(
                 car_limits: limits.get(index).copied().flatten(),
                 line_heights: Some(line_heights.clone()),
                 power_multiplier: Some(power_multiplier),
+                // The first car stands in for the player: the rivals block it with the track's OTMOD strength.
+                overtake_block: overtake.as_ref().filter(|_| index != 0).map(|rules| rules.ai_mod),
                 ..AiDriverOptions::new(difficulty)
             },
         )
@@ -290,24 +335,29 @@ pub fn run_sweep_track<'s, 'l>(
             .iter()
             .find(|s| s.entrant.is_player)
             .map_or(0.0, |s| s.progress);
-        let samples = sample_racers(spatial, line, racers.iter().map(|r| &r.step));
+        // DRAFTING: a caught rival leaves the race (the app's `racersStillRacing`); every other mode races them all.
+        // `racing` holds the racers' indices; `forward` is indexed like it, the impulses like `racers`.
+        let racing: Vec<usize> = (0..count)
+            .filter(|&index| drafting.is_none() || index == 0 || !race.is_eliminated(&format!("car-{index}")))
+            .collect();
+        let samples = sample_racers(spatial, line, racing.iter().map(|&index| &racers[index].step));
         let phase = race.phase();
         let phase_elapsed = race.phase_elapsed();
-        let mut observed = Vec::with_capacity(count);
-        for i in 0..count {
-            let r = &mut racers[i];
+        let mut observed = Vec::with_capacity(racing.len());
+        for (i, &index) in racing.iter().enumerate() {
+            let r = &mut racers[index];
             if !mobile {
                 forward[i] = false;
                 r.step
                     .physics
                     .step(spatial, dt, &grid_hold_input(AI_GRID_HOLD_THROTTLE));
-                let slot = &race.grid()[i];
+                let slot = &race.grid()[index];
                 hold_on_grid(&mut r.step.physics, spatial, slot.position, slot.forward);
             } else {
                 // `stepMobileSweepRacer`: recovery, then the AI's input, then the step.
                 let mut resets = u32::from(update_ai_recovery(&mut r.step, spatial, dt, phase, phase_elapsed));
                 let rollovers_before = r.step.physics.rollover_resets();
-                let id = format!("car-{i}");
+                let id = format!("car-{index}");
                 let standing = standings.iter().find(|s| s.entrant.id == id);
                 let gap = (standing.map_or(0.0, |s| s.progress) - player_progress) * line.length;
                 let control = drive_ai_racer(
@@ -317,6 +367,7 @@ pub fn run_sweep_track<'s, 'l>(
                     &samples,
                     i,
                     if overtake.is_some() { None } else { Some(gap) },
+                    Some(0),
                 );
                 forward[i] = control.drive_direction > 0.0;
                 if control.drive_direction < 0.0 {
@@ -332,19 +383,27 @@ pub fn run_sweep_track<'s, 'l>(
             observed.push((after.forward, after.speed_mps, observe(spatial, line, after.position)));
         }
         car_impulse.fill(0.0);
+        let ids: Vec<String> = (0..count).map(|i| format!("car-{i}")).collect();
         if mobile {
-            let mut bodies: Vec<&mut Vehicle> = racers.iter_mut().map(|r| &mut r.step.physics).collect();
+            let mut bodies: Vec<&mut Vehicle> = racers
+                .iter_mut()
+                .enumerate()
+                .filter(|(index, _)| racing.contains(index))
+                .map(|(_, r)| &mut r.step.physics)
+                .collect();
             resolve_racer_collisions(&mut bodies, |a, b, impulse| {
+                let (a, b) = (racing[a], racing[b]);
                 car_impulse[a] = js_max(car_impulse[a], impulse);
                 car_impulse[b] = js_max(car_impulse[b], impulse);
+                // DRAFTING: a hit refills the rival's bar (the race ignores it in other modes).
+                race.report_contact(&ids[a], &ids[b], impulse);
             });
         }
-        let ids: Vec<String> = (0..count).map(|i| format!("car-{i}")).collect();
         let observations: Vec<RaceObservation<'_>> = observed
             .iter()
-            .enumerate()
-            .map(|(i, &(forward, speed, track))| RaceObservation {
-                id: &ids[i],
+            .zip(&racing)
+            .map(|(&(forward, speed, track), &index)| RaceObservation {
+                id: &ids[index],
                 forward,
                 speed,
                 track,
@@ -368,7 +427,8 @@ pub fn run_sweep_track<'s, 'l>(
         });
         if mobile {
             let time = race.elapsed_race_time();
-            for (i, r) in racers.iter_mut().enumerate() {
+            for (i, &index) in racing.iter().enumerate() {
+                let r = &mut racers[index];
                 let state = &r.step.physics.state;
                 let finite = |v: [f64; 3]| v.iter().all(|x| x.is_finite());
                 if !finite(state.position) || !finite(state.linear_velocity) || !finite(state.angular_velocity) {
@@ -377,7 +437,7 @@ pub fn run_sweep_track<'s, 'l>(
                 if state.last_impact_impulse > CONTACT_IMPULSE {
                     r.last_wall_contact = time;
                 }
-                if car_impulse[i] > CONTACT_IMPULSE {
+                if car_impulse[index] > CONTACT_IMPULSE {
                     r.last_car_contact = time;
                 }
                 let progress = spatial.query_progress(state.position[0], state.position[2], None);
@@ -416,6 +476,18 @@ pub fn run_sweep_track<'s, 'l>(
             recycles: status.recycles,
         }
     });
+    let drafting_result = race.drafting().map(|status| {
+        let won = status.result == Some(OvertakeResult::Won);
+        SweepDraftingResult {
+            time_limit: status.time_limit,
+            ai_power: round(drafting.unwrap().ai_power, 10000.0),
+            caught: status.caught,
+            rivals: status.rivals,
+            won,
+            race_time: round(race.elapsed_race_time(), 100.0),
+            time_left: if won { round(status.time_left, 100.0) } else { 0.0 },
+        }
+    });
     let cars = racers
         .iter()
         .map(|r| SweepCarResult {
@@ -432,6 +504,7 @@ pub fn run_sweep_track<'s, 'l>(
         SweepResult {
             cars,
             overtake: overtake_result,
+            drafting: drafting_result,
             frames: frame,
         },
         race,

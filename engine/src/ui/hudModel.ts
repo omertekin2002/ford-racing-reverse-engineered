@@ -311,7 +311,7 @@ export function cameraModeToHudGroup(mode: string, forward: HudCameraGroup = "ch
 
 export type HudLabelKey = "POSITION" | "LAP" | "CURRENT_LAP" | "LAST_LAP" | "BEST_LAP" | "BOOST"
   | "SUPER_START" | "GOOD_START" | "OVER_REVS" | "SHORT_REVS" | "ELIMINATED" | "PLAYER_ELIMINATED"
-  | "RACING_LINE_PERCENT" | "TIME" | "OVERTAKES";
+  | "RACING_LINE_PERCENT" | "TIME" | "OVERTAKES" | "CARS_LEFT" | "CAUGHT" | "TIME_EXTENSION";
 /** TLATE keys of the HUD's font-2 labels (pass translated strings through {@link HudModelInput.labels}). */
 export const HUD_LABEL_KEYS: Readonly<Record<HudLabelKey, string>> = {
   POSITION: "TXT_INRACE_POSITION",
@@ -329,12 +329,16 @@ export const HUD_LABEL_KEYS: Readonly<Record<HudLabelKey, string>> = {
   RACING_LINE_PERCENT: "TXT_GAME_MODE_RACING_LINE_PERCENT",
   TIME: "TXT_INRACE_TIME",
   OVERTAKES: "TXT_GAME_RULE_OVERTAKE_NUMBER2",
+  CARS_LEFT: "TXT_INRACE_CARS_LEFT",
+  CAUGHT: "TXT_INRACE_CAUGHT",
+  TIME_EXTENSION: "TXT_INRACE_TIME_EXTENSION",
 };
 const DEFAULT_LABELS: Readonly<Record<HudLabelKey, string>> = {
   POSITION: "POSITION", LAP: "LAP", CURRENT_LAP: "LAP", LAST_LAP: "LAST", BEST_LAP: "BEST", BOOST: "BOOST",
   SUPER_START: "SUPER START!!!", GOOD_START: "GOOD START!", OVER_REVS: "OVER REVS...", SHORT_REVS: "SHORT REVS...",
   ELIMINATED: "ELIMINATED", PLAYER_ELIMINATED: "ELIMINATED!", RACING_LINE_PERCENT: "% OF LAP ON THE LINE",
-  TIME: "TIME", OVERTAKES: "NUMBER OF OVERTAKES:",
+  TIME: "TIME", OVERTAKES: "NUMBER OF OVERTAKES:", CARS_LEFT: "VEHICLES LEFT", CAUGHT: "CAUGHT",
+  TIME_EXTENSION: "TIME EXTENSION!",
 };
 
 /** OVERTAKE clock: whole seconds left, rounded up (so it reads 0:00 only once time is up), as `M:SS`. */
@@ -347,6 +351,33 @@ export function overtakeTimeText(seconds: number): string {
 export function overtakeCountText(overtakes: number, required: number): string {
   const whole = (value: number) => Math.max(0, Math.trunc(Number.isFinite(value) ? value : 0));
   return `>${whole(overtakes)}<D/${whole(required)}`;
+}
+
+/**
+ * DRAFTING: the followed rival's bar (power 0..1) as boost bar input: the lower row's energy path, as RACELINE's
+ * charging bar, so a full bar lights every segment and an empty one none [I].
+ */
+export function draftingBarInput(power: number): HudBoostInput {
+  const value = Number.isFinite(power) ? Math.min(1, Math.max(0, power)) : 0;
+  return { active: false, energy: 7 * value, charges: 0 };
+}
+
+/** DRAFTING catch callout: the caught car's name, then `TXT_INRACE_CAUGHT` ("FOCUS CAUGHT"). */
+export function draftingCaughtText(name: string | undefined, labels: Partial<Record<HudLabelKey, string>> = {}): string {
+  const caught = labels.CAUGHT ?? DEFAULT_LABELS.CAUGHT;
+  return name ? `${name} ${caught}` : caught;
+}
+
+/** DRAFTING HUD: the clock, the rivals still to catch, the followed rival's bar and the latest catch's callouts. */
+export interface HudDraftingInput {
+  readonly timeLeft: number;
+  /** Rivals not caught yet, and the field's rivals. */
+  readonly left: number;
+  readonly rivals: number;
+  /** The followed (or last followed) rival: its name, its bar 0..1, and whether the player follows it now. */
+  readonly target?: { readonly name: string; readonly power: number; readonly following: boolean };
+  /** The latest catch: the caught car's name, seconds since, and whether the clock gained time (not on the last). */
+  readonly notice?: { readonly name: string; readonly time: number; readonly extension: boolean };
 }
 
 /**
@@ -421,10 +452,12 @@ export interface HudModelInput {
   currentLapSeconds?: number;
   lastLapSeconds?: number;
   bestLapSeconds?: number;
-  mode?: "RACING" | "RACING_BOOST" | "ELIMINATION" | "RACELINE" | "OVERTAKE";
+  mode?: "RACING" | "RACING_BOOST" | "ELIMINATION" | "RACELINE" | "OVERTAKE" | "DRAFTING";
   boost?: HudBoostInput;
   /** OVERTAKE: seconds left on the clock and the count against the target (replace the position and lap readouts). */
   overtake?: { readonly timeLeft: number; readonly overtakes: number; readonly required: number };
+  /** DRAFTING: the clock and cars left (replace the position and lap readouts), the bar and the catch callouts. */
+  drafting?: HudDraftingInput;
   /** RACELINE: the current lap's share (0..1) driven on the racing line, and whether the car is on it now. */
   raceline?: { readonly lapShare: number; readonly onLine: boolean };
   wrongWay?: boolean;
@@ -751,23 +784,27 @@ export function buildHudDrawList(input: HudModelInput): HudDrawOp[] {
   const participants = Math.max(0, Math.trunc(Number.isFinite(input.participants) ? input.participants : 0));
   const position = Math.min(participants, Math.max(0, Math.trunc(Number.isFinite(input.position) ? input.position : 0)));
   const overtake = input.mode === "OVERTAKE" ? input.overtake : undefined;
+  const drafting = input.mode === "DRAFTING" ? input.drafting : undefined;
+  const timeLeft = overtake?.timeLeft ?? drafting?.timeLeft;
   sprite("PANEL/panpos", 0, 36, 8, C.B8);
-  // OVERTAKE: the clock (TXT_INRACE_TIME) takes the position panel and the count against the target the lap panel [I].
-  label(overtake ? labels.TIME : labels.POSITION, 166, 39, 9);
-  numerals(overtake ? `>${overtakeTimeText(overtake.timeLeft)}` : `>${position}<D/${participants}`, 160, 58, 9);
+  // OVERTAKE and DRAFTING: the clock (TXT_INRACE_TIME) takes the position panel; OVERTAKE's count against the target
+  // and DRAFTING's cars left (TXT_INRACE_CARS_LEFT) the lap panel [I].
+  label(timeLeft !== undefined ? labels.TIME : labels.POSITION, 166, 39, 9);
+  numerals(timeLeft !== undefined ? `>${overtakeTimeText(timeLeft)}` : `>${position}<D/${participants}`, 160, 58, 9);
 
   const laps = Math.max(1, Math.trunc(Number.isFinite(input.laps) ? input.laps : 1));
   const lap = Math.min(laps, Math.max(1, Math.trunc(Number.isFinite(input.lap) ? input.lap : 1)));
   sprite("PANEL/panlap", 640, 36, 9, C.B8);
   // OVERTAKE's count label fills 473..640 in English and is wider in French, German and Spanish, so it moves left to
-  // end at the screen edge [I].
-  const lapLabel = overtake ? labels.OVERTAKES : labels.LAP;
-  label(lapLabel, overtake ? Math.min(473, 640 - (input.measureText?.(lapLabel) ?? 0)) : 473, 39, 8);
-  numerals(overtake ? overtakeCountText(overtake.overtakes, overtake.required) : `>${lap}<D/${laps}`, 470, 58, 8);
+  // end at the screen edge; DRAFTING's cars-left label does the same [I].
+  const lapLabel = overtake ? labels.OVERTAKES : drafting ? labels.CARS_LEFT : labels.LAP;
+  label(lapLabel, overtake || drafting ? Math.min(473, 640 - (input.measureText?.(lapLabel) ?? 0)) : 473, 39, 8);
+  numerals(overtake ? overtakeCountText(overtake.overtakes, overtake.required)
+    : drafting ? overtakeCountText(drafting.left, drafting.rivals) : `>${lap}<D/${laps}`, 470, 58, 8);
 
-  // Laps mean nothing in OVERTAKE, so it has no lap timer rows.
+  // Laps mean nothing in OVERTAKE or DRAFTING, so they have no lap timer rows.
   const rows: [string, number][] = [];
-  if (!overtake) {
+  if (!overtake && !drafting) {
     if (input.currentLapSeconds !== undefined && input.currentLapSeconds >= 0) rows.push([labels.CURRENT_LAP, input.currentLapSeconds]);
     if ((input.lastLapSeconds ?? 0) > 0) rows.push([labels.LAST_LAP, input.lastLapSeconds!]);
     if ((input.bestLapSeconds ?? 0) > 0) rows.push([labels.BEST_LAP, input.bestLapSeconds!]);
@@ -785,6 +822,15 @@ export function buildHudDrawList(input: HudModelInput): HudDrawOp[] {
     upper.forEach((colour, i) => sprite("PANEL/boostbit", 38 + i * 7, 96, 8, colour));
     lower.forEach((colour, i) => sprite("PANEL/boostbit", 38 + i * 7, 120, 8, colour));
     label(labels.BOOST, 37, 142, 8);
+  }
+  // DRAFTING: the followed rival's bar on the boost panel, with its name under it, in the focus gold while the player
+  // follows it (the help text's "POWER BAR"; no string names the bar itself) [I].
+  if (drafting?.target) {
+    sprite("PANEL/panbst", 0, 91, 8, C.B8);
+    const [upper, lower] = boostSegmentColours(draftingBarInput(drafting.target.power));
+    upper.forEach((colour, i) => sprite("PANEL/boostbit", 38 + i * 7, 96, 8, colour));
+    lower.forEach((colour, i) => sprite("PANEL/boostbit", 38 + i * 7, 120, 8, colour));
+    label(drafting.target.name, 37, 142, 8, drafting.target.following ? [255, 249, 135, 255] : C.C4);
   }
   // RACELINE: the lap's on-line share under the boost bar, in the focus gold (255,249,135) while on the line [I].
   if (input.mode === "RACELINE" && input.raceline) {
@@ -810,6 +856,12 @@ export function buildHudDrawList(input: HudModelInput): HudDrawOp[] {
   if (input.launchBanner) banner(labels[LAUNCH_LABEL[input.launchBanner.result]], input.launchBanner.time, 120);
   // The knock-out notice sits one panel lower, so it never covers a launch banner still fading out [I].
   if (input.eliminationNotice) banner(eliminationNoticeText(input.eliminationNotice, labels), input.eliminationNotice.time, 150);
+  // DRAFTING: a catch's callout takes the knock-out notice's place, and the time extension it earned the panel below.
+  const notice = drafting?.notice;
+  if (notice) {
+    banner(draftingCaughtText(notice.name, labels), notice.time, 150);
+    if (notice.extension) banner(labels.TIME_EXTENSION, notice.time, 180);
+  }
   return ops;
 }
 

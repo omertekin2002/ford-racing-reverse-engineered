@@ -11,7 +11,7 @@ import {
   classifyLaunch, computeCarRatings, countdownStepSound, dedupeCarLiveries, defaultReferenceRpmForRole,
   formatFinishingPosition, formatLanguageDisplayName, formatRacingStatus, GEN_ENGINE_SPC_PATH, hasLiveryTextureVariants,
   hudLabels, isAiCarBlocked, isHudWrongWay, MODE_ICON_TEXTURES, pickBoostEntry, pickCollisionEntry,
-  pickGenEngineAuxEntries, pickSkidEntry, pickSpread, pickWindEntry, raceCountdownTime, resolveCarEngineSound,
+  pickGenEngineAuxEntries, pickRaceField, pickSkidEntry, pickSpread, pickWindEntry, raceCountdownTime, resolveCarEngineSound,
   resolveEngineLayerRole, resolveGenEngineRole, resolveTrackDifficultyScales, stripDisplayNameMarkers, TickErrorGuard,
   menuDrawItems, RCRES_LAYOUT, trackGroupLabel, updateAiFlippedTimer, type AppMenuScene, type MenuSceneContext,
   type RaceHudSource, aiReferenceGap, drawItemAt, FordRacing3App, LAZY_UI_TEXTURE_RETRIES, playerDrivingInput,
@@ -145,6 +145,35 @@ test("HttpVfs binds globalThis.fetch so browser Window.fetch does not throw Ille
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("pickRaceField spreads a MIX field, fills MATCH from the player's class first and keeps preset ids", () => {
+  // Eight cars in three classes; P is the player, in class A with A1..A3.
+  const installed = ["A1", "B1", "P", "A2", "C1", "B2", "A3", "C2"];
+  const groups: Record<string, string> = { P: "A", A1: "A", A2: "A", A3: "A", B1: "B", B2: "B", C1: "C", C2: "C" };
+  const groupOf = (id: string) => groups[id];
+  const pick = (request: Parameters<typeof pickRaceField>[3], player = "P") => pickRaceField(installed, groupOf, player, request);
+
+  // MIX: pickSpread over the seven others, the OPPONENTS count clamped to 0..5.
+  assert.deepEqual(pick({ mode: "RACING", opponents: 3 }), ["B1", "C1", "A3"]);
+  assert.deepEqual(pick({ mode: "RACING", opponents: 5, fieldType: "MIX" }), ["A1", "A2", "C1", "B2", "C2"]);
+  assert.deepEqual(pick({ mode: "RACING", opponents: 9 }), pick({ mode: "RACING", opponents: 5 }));
+  assert.deepEqual(pick({ mode: "RACING", opponents: -2 }), []);
+  assert.equal(pick({ mode: "RACING" }).length, 5, "no OPPONENTS count races five");
+  // MATCH: the same class first, topped up from the other classes' spread.
+  assert.deepEqual(pick({ mode: "RACING", opponents: 2, fieldType: "MATCH" }), ["A1", "A3"]);
+  assert.deepEqual(pick({ mode: "RACING", opponents: 5, fieldType: "MATCH" }), ["A1", "A2", "A3", "C1", "C2"]);
+  // ELIMINATION, RACELINE, OVERTAKE and DRAFTING race six cars whatever OPPONENTS says.
+  for (const mode of ["ELIMINATION", "RACELINE", "OVERTAKE", "DRAFTING"] as const) {
+    assert.equal(pick({ mode, opponents: 1, fieldType: "MATCH" }).length, 5, mode);
+  }
+  // Preset ids first (not the player's car, not uninstalled ones), then the spread over the rest.
+  assert.deepEqual(pick({ mode: "RACING", opponents: 3, opponentIds: ["C2", "P", "NOPE"] }), ["C2", "B1", "B2"]);
+  assert.deepEqual(pick({ mode: "RACING", opponents: 1, opponentIds: ["C2", "C1"] }), ["C2"]);
+  // A cup's fixed field is its list as given, the player's own car included.
+  assert.deepEqual(pick({ mode: "RACING", opponents: 1, opponentIds: ["P", "B2", "NOPE"], fixedField: true }), ["P", "B2"]);
+  // C1's class has one other car: C2, then one from the other classes' spread.
+  assert.deepEqual(pick({ mode: "RACING", opponents: 2, fieldType: "MATCH" }, "C1"), ["C2", "A2"]);
 });
 
 test("MenuController cycles installed tracks forward and backward and launches the selected track", () => {
@@ -2399,6 +2428,7 @@ test("CMODE offers OVERTAKE on BUTTON5 with its icon and strings, and ROPT then 
   const icons = menu.screen!.getDrawItems().filter(item => /^BUTTON[1-9]$/.test(item.id));
   assert.deepEqual(icons.map(item => [item.id, item.textureRef?.entryName]), [
     ["BUTTON1", "racing"], ["BUTTON2", "boost"], ["BUTTON3", "eliminat"], ["BUTTON4", "raceline"], ["BUTTON5", "overt"],
+    ["BUTTON6", "catch"],
   ]);
   assert.ok(MODE_ICON_TEXTURES.OVERTAKE.endsWith("MODEICON\\OVERT.PSD"));
   assert.ok(assets.getUiTextureSize(MODE_ICON_TEXTURES.OVERTAKE), "the OVERT icon resolves in MODEICON/graphics.pcg");
@@ -2482,15 +2512,115 @@ test("RCRES of an OVERTAKE race shows the result, the count, the target and the 
   }
 });
 
+test("CMODE offers DRAFTING on BUTTON6 with its CATCH icon and strings, and ROPT then fixes 5 opponents with no laps", demoOptions, async () => {
+  const { assets, ctx, cars, tracks } = await frontEnd();
+  const menu = new MenuController({
+    cars, tracks, trackId: assets.defaultTrackId, languages: assets.languages,
+    createScene: (state, view) => buildMenuScene(state, view, ctx),
+  });
+  press(menu, "anyKey");
+  press(menu, "down");
+  press(menu, "confirm");
+  assert.equal(menu.getView().state, "MODE_SELECT");
+  assert.ok(MODE_ICON_TEXTURES.DRAFTING.endsWith("MODEICON\\CATCH.PSD"));
+  assert.ok(assets.getUiTextureSize(MODE_ICON_TEXTURES.DRAFTING), "the CATCH icon resolves in MODEICON/graphics.pcg");
+  for (let i = 0; i < 5; i++) press(menu, "right");
+  assert.equal(menu.screen!.getFocusedId()?.toUpperCase(), "BUTTON6");
+  const scene = buildMenuScene("MODE_SELECT", menu.getView(), ctx)!;
+  scene.screen.setFocus("BUTTON6");
+  scene.tick!(0, menu.getView());
+  const text = (id: string) => scene.screen.getDrawItems().find(item => item.id === id)?.text;
+  assert.deepEqual(MODE_TEXT_KEYS.DRAFTING, { name: "TXT_GAME_MODE_DRAFTING", description: "TXT_GAME_MODE_DRAFTING_RACE_DES" });
+  assert.equal(text("MODENAME"), "DRAFTING");
+  assert.match(text("MODEDESC") ?? "", /ELIMINATE YOUR OPPONENTS BY DRIVING IN THEIR SLIPSTREAM/);
+  press(menu, "confirm");
+  assert.equal(menu.getView().raceOptions.mode, "DRAFTING");
+  for (let i = 0; i < 4; i++) press(menu, "confirm");
+  assert.equal(menu.getView().state, "RACE_OPTIONS");
+  const ropt = menu.screen!;
+  const value = (id: string) => ropt.getDrawItems().find(item => item.id === id)?.text;
+  // OPPONENTS reads 5 and LAPS "-": the race ends on its clock or the last catch, so neither row can be focused.
+  assert.deepEqual([value("LAPSNUMBER"), value("OPPSNUMBER")], ["-", "5"]);
+  assert.equal(ropt.getFocusedId()?.toUpperCase(), "FIELD");
+  for (let i = 0; i < 6 && ropt.getFocusedId()?.toUpperCase() !== "RACE"; i++) press(menu, "down");
+  menu.drainCommands();
+  press(menu, "confirm");
+  const launch = menu.drainCommands().find(command => command.type === "LaunchRaceRequest");
+  assert.ok(launch && launch.type === "LaunchRaceRequest");
+  assert.deepEqual([launch.setup.mode, launch.setup.opponents], ["DRAFTING", 5]);
+});
+
+test("RCRES of a DRAFTING race shows the result, the rivals drafted and the time remaining, not an order", demoOptions, async () => {
+  const { assets, ctx, cars, tracks } = await frontEnd();
+  const view = new MenuController({ cars, tracks, trackId: assets.defaultTrackId, languages: assets.languages }).getView();
+  const standings = buildRaceResultRows([
+    { carId: "C0", isPlayer: true, progress: 0.9, totalRaceTime: 80, bestLapTime: null, finishTime: null },
+    { carId: "C1", progress: 0.8, totalRaceTime: 80, bestLapTime: null, finishTime: null },
+  ], 1, id => `Car ${id}`);
+  const resultsView = { ...view, state: "RESULTS" as const, standings };
+  const lists = (scene: AppMenuScene, id: string) =>
+    scene.screen.getDrawItems().filter(item => item.listRow?.listId === id).map(item => item.text);
+  const status = (result: "WON" | "LOST", caught: number, timeLeft: number) => ({
+    timeLimit: 30, timeLeft, caught, rivals: 5, result, target: null, catches: [],
+  });
+  for (const [result, caught, timeLeft, title, rows] of [
+    ["WON", 5, 12.5, "YOU WIN", [["OPPONENTS DRAFTED", "5/5"], ["TIME REMAINING", "00:12.50"]]],
+    ["LOST", 2, 0, "YOU LOSE", [["OPPONENTS DRAFTED", "2/5"]]],
+  ] as const) {
+    const scene = buildMenuScene("RESULTS", resultsView, {
+      ...ctx, resultsMode: () => "DRAFTING", resultsPlayerIndex: () => 0,
+      resultsDrafting: () => status(result, caught, timeLeft),
+    })!;
+    settle(scene, resultsView);
+    assert.equal(drawn(scene, "BUTTON1")?.text, title);
+    assert.equal(drawn(scene, "MODETITLE")?.text, "DRAFTING");
+    assert.equal(drawn(scene, "MODEICON")?.textureRef?.entryName, "catch");
+    scene.filterInput!({ ...idleInput, confirm: true });
+    settle(scene, resultsView);
+    assert.deepEqual(lists(scene, "LISTBOX1"), rows.map(([name]) => name));
+    assert.deepEqual(lists(scene, "LISTBOX2"), rows.map(([, value]) => value));
+  }
+  // Every installed language's labels start on screen and end before the values (German's VERBLEIBENDE ZEIT and
+  // VERFOLGTE GEGNER are the longest).
+  const font = ctx.fonts![2]!.font;
+  for (const language of assets.languages) {
+    assets.setLanguage(language);
+    const translation = assets.translation;
+    const scene = buildMenuScene("RESULTS", resultsView, {
+      ...ctx, translation, resultsMode: () => "DRAFTING", resultsPlayerIndex: () => 0,
+      resultsDrafting: () => status("WON", 5, 3),
+    })!;
+    settle(scene, resultsView);
+    scene.filterInput!({ ...idleInput, confirm: true });
+    settle(scene, resultsView);
+    const items = scene.screen.getDrawItems().filter(item => item.listRow);
+    const valuesStart = Math.min(...items.filter(item => item.listRow!.listId === "LISTBOX2").map(item => item.textRect.x * 640));
+    const labels = items.filter(item => item.listRow!.listId === "LISTBOX1");
+    assert.equal(labels.length, 2, language);
+    for (const item of labels) {
+      const end = (item.textRect.x + item.textRect.width) * 640;
+      const start = end - measureTextLine(font, item.text!);
+      assert.ok(start >= 0 && end < valuesStart, `${language} ${item.text}: ${start}..${end}, values from ${valuesStart}`);
+    }
+  }
+  assets.setLanguage("EN");
+});
+
 // ─── Shuffle Competition cups on the real CMPSL / CMPDS / CMPR / ERND / ENDC scripts ─────────────────────────
 
 test("cup screens: GAMEF entry, CMPSL icons and locks, CMPDS rounds, CMPR standings, ERND buttons, ENDC result",
   demoOptions, async () => {
     const { assets, ctx: baseCtx, cars, tracks } = await frontEnd();
-    const cups = buildMenuCups(cupDefinitions(assets.competitions), {
+    const installed = {
       carIds: assets.installedCars.map(cfg => cfg.car.id), trackIds: assets.installedTracks.map(t => t.id),
+    };
+    // Every cup plays now that DRAFTING does (COMPETITION10 was the last locked one).
+    assert.ok(buildMenuCups(cupDefinitions(assets.competitions), installed).every(cup => cup.playable));
+    // ALASCR is raced only by COMPETITION10: without it installed, that cup locks, which keeps the locked cup's path
+    // covered below.
+    const cups = buildMenuCups(cupDefinitions(assets.competitions), {
+      ...installed, trackIds: installed.trackIds.filter(id => id.toUpperCase() !== "ALASCR"),
     });
-    // Cups 1-9 and 11-14 play; COMPETITION10 needs DRAFTING (its OVERTAKE rounds are playable now).
     assert.deepEqual(cups.map(cup => cup.playable), [...Array(9).fill(true), false, ...Array(4).fill(true)]);
     await assets.preloadUiTextures([], cupTextures(cups.map(cup => cup.definition)));
     const ctx: MenuSceneContext = { ...baseCtx, tracks, resultsMode: () => "RACING_BOOST", resultsPlayerIndex: () => 1 };
@@ -2752,8 +2882,9 @@ test("CMPDS rows of every playable cup fit their columns with the real track nam
       checked++;
     }
   }
-  // Cups 1-6 (3 + 3 + 3 + 4 + 4 + 4) and the RACELINE cups 7-9, 11-14 (5 + 4 + 5 + 6 + 6 + 3 + 6).
-  assert.equal(checked, 56, "every round of every playable cup");
+  // Cups 1-6 (3 + 3 + 3 + 4 + 4 + 4), the RACELINE cups 7-9, 11-14 (5 + 4 + 5 + 6 + 6 + 3 + 6) and the DRAFTING cup 10
+  // (5).
+  assert.equal(checked, 61, "every round of every playable cup");
   // Three reverse-track rows are wider than the name column; they are cut with "..." rather than run under the place.
   assert.deepEqual(trimmed, [
     "COMPETITION8 SUMMIT TRAILS (REVERSE), STANDARD R...",

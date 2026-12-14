@@ -230,14 +230,15 @@ headless script errors can be reported without a failing process exit code.
 | `analysis/selected/` | Instruction evidence and explicitly bounded disassembly |
 | `recovered/fr3_database_layouts.h` | Engine, gearbox, tyre, brake, body and car setup in-memory layouts |
 | `artifacts/text-databases/` | Parsed engine, gearbox, tyre, car, brake, body and car setup records from `scripts/text_database.py`, with source hashes |
-| `artifacts/research/` | Self-contained research directory from `scripts/build_research.py`: the "Explore findings" entrance page `index.html`, the ten pages below, and the `analysis/` files they link to under `evidence/`; every page carries the rights-holder notice |
+| `artifacts/research/` | Self-contained research directory from `scripts/build_research.py`: the "Explore findings" entrance page `index.html`, the eleven pages below, and the `analysis/` files they link to under `evidence/`; every page carries the rights-holder notice |
 | `artifacts/fr3-research-<revision>.zip` | Citable research packet from `scripts/package_research.py`: the verified research directory in one folder, with a `MANIFEST.json` naming the input build, producer revision, Python version, the checks actually run and each file's SHA-256, plus `SHA256SUMS` |
-| `artifacts/dossier/cars.html` | Offline "Cars" page from `scripts/car_page.py`: each of the 55 demo cars' engine, gearbox, front and back tyre, brake and body, linked to that record's section on `engines.html`, `gearboxes.html`, `tyres.html`, `brakes.html` or `bodies.html` and labelled with the basis `cars.json` gives it (resolved by the loader's lookup, byte-checked, or declared by name), the car loader's byte-checked dispatch, name read, lookup and store sites for each reference linked to `routines.html`, and every car declaration as written, repeated `CAR_PERFORMANCE` lines in file order, with no units or menu meaning claimed |
+| `artifacts/dossier/cars.html` | Offline "Cars" page from `scripts/car_page.py`: each of the 55 demo cars' engine, gearbox, front and back tyre, brake, body and setup, linked to that record's section on `engines.html`, `gearboxes.html`, `tyres.html`, `brakes.html`, `bodies.html` or `setups.html` and labelled with the basis `cars.json` gives it (resolved by the loader's lookup, byte-checked, or declared by name), the car loader's byte-checked dispatch, name read, lookup and store sites for each reference linked to `routines.html`, and every car declaration as written, repeated `CAR_PERFORMANCE` lines in file order, with no units or menu meaning claimed |
 | `artifacts/dossier/tyres.html` | Offline tyre dossier from `scripts/tyre_dossier.py`: each tyre's declarations beside its five table sources and their byte-checked evidence, each inheriting tyre's effective scalar fields with their source record and line, a "Where each field is stored" table of each scalar tag's offsets and store, scale and copy sites, and each site, accessor, the loader and the scalar copy linked to its section on `routines.html` |
 | `artifacts/dossier/engines.html`, `artifacts/dossier/gearboxes.html` | Offline engine and gearbox dossiers from `scripts/record_dossier.py`: each record's declarations as written, each inheriting engine's effective fields with their source record and line and store sites, each engine and gearbox field's offset, width, compare and store sites, `INDIGO`'s colon-less line applied on static instruction evidence and labelled with that basis, other untagged lines (and gearbox inheritance) labelled unresolved, and the database's load and copy routines linked to `routines.html` |
 | `artifacts/dossier/brakes.html` | Offline "Brakes" page from `scripts/brake_dossier.py`: each of the 12 demo brakes' declarations as written, where the brake loader stores each of the four brake tags with its compare, float reader call and store sites linked to `routines.html`, the byte-checked `INHERIT_TYPE` path and copy (no demo brake declares `:INHERIT_TYPE`; one that did would be labelled unresolved), and the brake loader, copy and lookup linked to their disassembly sections on `routines.html`; no units or physics are claimed |
 | `artifacts/dossier/bodies.html` | Offline "Bodies" page from `scripts/body_dossier.py`: each of the 72 demo bodies' declarations as written (long `MASS` and `COLLISION_SPHERE` runs collapsed), where the body loader stores each of the seven field tags and keeps the `MASS`, `COLLISION_SPHERE` and `AEROFOIL` lists, with their dispatch, read and store sites linked to `routines.html`, the byte-checked `INHERIT_TYPE` path and copy, each of the 50 inheriting bodies' effective fields traced to the line they come from, the 15 `DIMENSIONS` declared as `0 0 0` shown as recomputed by `derive_body_dimensions`, and the cars that name each body; no units or physics are claimed |
-| `artifacts/dossier/compare.html` | Offline "Compare records" page from `scripts/record_compare.py`: the 14 demo gearboxes, the 56 demo engines' and 109 demo tyres' effective values, the 12 demo brakes' six stored values (one column per payload offset, so `BRAKE_RADIUS` and `BRAKE_MAX_FORCE` each show their 1st and 2nd value), and the 72 demo bodies' ten effective stored values (`BUMPER_HEIGHT`'s two and `DIMENSIONS`'s three values each get a column; a `DIMENSIONS` declared as `0 0 0` also shows what `derive_body_dimensions` stores, with its float32 bits) with their `MASS`, `COLLISION_SPHERE` and `AEROFOIL` element counts, field by field, each value as written in `GEARDATA.DAT`, `ENGDATA.DAT`, `TYREDATA.DAT`, `BRAKDATA.DAT` or `BODYDATA.DAT` linked to its declaration row on `gearboxes.html`, `engines.html`, `tyres.html`, `brakes.html` or `bodies.html` (inherited values marked with their source record) and each field to its store row there, each tyre's five tables to the record they are read from, and, per field, how many distinct values the records hold and which records hold each; values that come through `INDIGO`'s colon-less line are marked with its basis, static instruction evidence |
+| `artifacts/dossier/setups.html` | Offline "Setups" page from `scripts/setup_dossier.py`: each of the 55 demo setups' declarations as written, in line order (each `GEARING_ARRAY` row on its own line, the one untagged line kept verbatim and not applied), where the setup loader stores each of the 16 directly stored tags and what the `GEARING_ARRAY`, `MASS`, `AEROFOIL_ANGLES` and `SUSPENSION_NATURAL_LENGTH` handlers write, with their dispatch, reader and store sites linked to `routines.html`, the byte-checked `INHERIT_TYPE` path and copy, and the cars that name each setup; no units, physics or menu meaning are claimed |
+| `artifacts/dossier/compare.html` | Offline "Compare records" page from `scripts/record_compare.py`: the 14 demo gearboxes, the 56 demo engines' and 109 demo tyres' effective values, the 12 demo brakes' six stored values (one column per payload offset, so `BRAKE_RADIUS` and `BRAKE_MAX_FORCE` each show their 1st and 2nd value), and the 72 demo bodies' ten effective stored values (`BUMPER_HEIGHT`'s two and `DIMENSIONS`'s three values each get a column; a `DIMENSIONS` declared as `0 0 0` also shows what `derive_body_dimensions` stores, with its float32 bits) with their `MASS`, `COLLISION_SPHERE` and `AEROFOIL` element counts, and the 55 demo setups' 30 effective stored values (one column per payload offset the setup loader stores directly), field by field, each value as written in `GEARDATA.DAT`, `ENGDATA.DAT`, `TYREDATA.DAT`, `BRAKDATA.DAT`, `BODYDATA.DAT` or `CARSETUP.DAT` linked to its declaration row on `gearboxes.html`, `engines.html`, `tyres.html`, `brakes.html`, `bodies.html` or `setups.html` (inherited values marked with their source record) and each field to its store row there, each tyre's five tables to the record they are read from, and, per field, how many distinct values the records hold and which records hold each; values that come through `INDIGO`'s colon-less line are marked with its basis, static instruction evidence |
 | `artifacts/dossier/pcg.html` | Offline PCG catalogue from `scripts/pcg_catalogue.py`: every PCG collection and graphic, its header fields, byte spans and decoding status |
 | `artifacts/dossier/routines.html` | Offline routine index from `scripts/routine_index.py`: each of the 25 analyst-labelled routines with its signature, Ghidra pseudocode, bounded disassembly and byte-checked sites |
 | `artifacts/dossier/questions.html` | Offline "Open questions" page from `scripts/open_questions.py`: for `INDIGO`'s colon-less line, the tyre sound table's first fifteen words and the PCG extra bytes, what was observed, what depends on it, the untested alternatives and what evidence would decide it; for `INDIGO`'s line also the byte-checked static instruction evidence of how the tag reader reads it, and the reading it supports, which the other pages apply on that basis |
@@ -486,6 +487,23 @@ difference, so it adds no new claim; values carry no units or physics (see
 python3 scripts/body_dossier.py
 ```
 
+`scripts/setup_dossier.py` writes `setups.html` from `setups.json`, the
+"Setups" page: each of the 55 demo setups' declarations exactly as written,
+commas included, in line order, each `GEARING_ARRAY` row on its own line, and
+a "Where each field is stored" section with one `setup-store-<TAG>` row per
+directly stored tag and per mapped handler (`GEARING_ARRAY`, `MASS`,
+`AEROFOIL_ANGLES`, `SUSPENSION_NATURAL_LENGTH`), every site linked to
+`routines.html`. It gives the byte-checked `INHERIT_TYPE` path and copy and
+labels the three inheriting setups unresolved, with only their own
+declarations shown. In the research directory each setup lists the cars whose
+`CAR_SETUP_TYPE` names it, and each car on `cars.html` links its setup here.
+Values carry no units or physics (see
+[the analysis notes](docs/analysis.md#setup-dossier)):
+
+```sh
+python3 scripts/setup_dossier.py
+```
+
 `scripts/record_compare.py` writes `compare.html` beside them, the "Compare
 records" page. It lines up the 14 gearboxes field by field: one row per
 gearbox, one column per mapped tag in payload offset order, each value exactly
@@ -505,13 +523,17 @@ the brake loader stores (`+0x14` to `+0x30`, six in all), each value as written
 in `BRAKDATA.DAT` linked to its row on `brakes.html`, with the same "What
 differs" table; it refuses a brake that inherits, has an untagged line, or
 declares other than the mapped tags with one number per stored offset. A body
-section closes the page: the 72 bodies' effective values, one column per
+section follows: the 72 bodies' effective values, one column per
 payload offset a body tag reads a value into (`+0x00` to `+0x5c`, ten in all),
 each value as written in `BODYDATA.DAT` linked to its row on `bodies.html`,
 inherited values marked with their source record, a `DIMENSIONS` declared as
 `0 0 0` shown with the values `derive_body_dimensions` stores, then each body's
 `MASS`, `COLLISION_SPHERE` and `AEROFOIL` element counts; for the demo's
-`BODYDATA.DAT` the inheriting bodies' counts must equal `BODY_FIELD_COUNTS` (see
+`BODYDATA.DAT` the inheriting bodies' counts must equal `BODY_FIELD_COUNTS`. A
+setup section ends it: the 55 setups' effective values, one column per payload
+offset the setup loader stores directly (`+0x18` to `+0x110`, 30 in all), each
+value as written in `CARSETUP.DAT` linked to its row on `setups.html`, inherited
+values marked with their source record, and the same "What differs" table (see
 [the analysis notes](docs/analysis.md#compare-records)):
 
 ```sh

@@ -46,6 +46,8 @@ pub struct CaptureOptions {
     pub after_keys: Option<String>,
     /// Hold CAR.UI's turntable at this angle (radians) in the screenshots, to compare them with another build's.
     pub turntable_angle: Option<f64>,
+    /// Race this COMP.DAT cup round instead of the setup.
+    pub cup: Option<crate::cup::CupLaunch>,
 }
 
 fn key_code(name: &str) -> Option<KeyCode> {
@@ -116,6 +118,8 @@ pub fn run(files: Files, setup: RaceSetup, options: &CaptureOptions, out: &Path)
         GameAudio::offline(AUDIO_RATE),
         setup,
         options.menu_keys.is_none(),
+        None,
+        options.cup.as_ref(),
     )?;
     if options.audio_script.is_some() {
         front.audio.log = Some(Vec::new());
@@ -289,12 +293,24 @@ pub fn run(files: Files, setup: RaceSetup, options: &CaptureOptions, out: &Path)
     );
     let game = front.game.as_ref().ok_or("the race ended")?;
     let race = &game.session.race;
-    let mode_report = match race.overtake() {
-        Some(o) => format!(
+    let mode_report = match (race.overtake(), race.drafting()) {
+        (Some(o), _) => format!(
             "{{\"overtakes\":{},\"required\":{},\"timeLeft\":{:.2},\"result\":\"{:?}\",\"recycles\":{}}}",
             o.overtakes, o.required, o.time_left, o.result, o.recycles
         ),
-        None => format!(
+        (None, Some(d)) => format!(
+            "{{\"caught\":{},\"rivals\":{},\"timeLeft\":{:.2},\"result\":\"{:?}\",\"catches\":[{}]}}",
+            d.caught,
+            d.rivals,
+            d.time_left,
+            d.result,
+            d.catches
+                .iter()
+                .map(|c| format!("{{\"id\":\"{}\",\"time\":{:.2}}}", c.id, c.time))
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
+        (None, None) => format!(
             "{{\"eliminations\":[{}]}}",
             race.eliminations()
                 .iter()

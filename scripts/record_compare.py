@@ -1,13 +1,15 @@
 """Generate the offline "Compare records" research page, compare.html.
 
-It compares the demo's gearboxes, then its engines, then its tyres, then its brakes, then its bodies, field by field.
+It compares the demo's gearboxes, then its engines, then its tyres, then its brakes, then its bodies, then its setups,
+field by field.
 Inputs, all produced elsewhere and only read here:
-  * gearboxes.json, engines.json, tyres.json, brakes.json and bodies.json from scripts/text_database.py: `records`,
-    plus the GEARDATA.DAT, ENGDATA.DAT, TYREDATA.DAT, BRAKDATA.DAT or BODYDATA.DAT path and SHA-256; for engines,
-    `effective_fields` and `untagged_inherit_consequences`; for tyres, `resolved_tables`, `table_provenance` and
-    `effective_scalars`; for bodies, `effective_fields` and `lists`.
-  * GEARDATA.DAT, ENGDATA.DAT, TYREDATA.DAT, BRAKDATA.DAT and BODYDATA.DAT themselves, under the extracted game
-    directory, whose SHA-256s must match the JSON.
+  * gearboxes.json, engines.json, tyres.json, brakes.json, bodies.json and setups.json from scripts/text_database.py:
+    `records`, plus the GEARDATA.DAT, ENGDATA.DAT, TYREDATA.DAT, BRAKDATA.DAT, BODYDATA.DAT or CARSETUP.DAT path and
+    SHA-256; for engines, `effective_fields` and `untagged_inherit_consequences`; for tyres, `resolved_tables`,
+    `table_provenance` and `effective_scalars`; for bodies, `effective_fields` and `lists`. Only setups.json's records
+    are read, so it may be bare, as scripts/build_research.py writes it.
+  * GEARDATA.DAT, ENGDATA.DAT, TYREDATA.DAT, BRAKDATA.DAT, BODYDATA.DAT and CARSETUP.DAT themselves, under the
+    extracted game directory, whose SHA-256s must match the JSON.
     The page shows each value exactly as written there (0.2 and 0.20 stay distinct), which the parsed numbers in the
     JSON no longer record; each written token must parse to the value the JSON holds.
   * analysis/pe-metadata.json: the executable's identity.
@@ -15,6 +17,9 @@ Inputs, all produced elsewhere and only read here:
     the demo's.
   * analysis/annotated/status.json: the labels of the tyre table accessors, which the tyre columns link on
     routines.html.
+  * analysis/tags.json: the registry tags parse_setups() reads CARSETUP.DAT with, to check setups.json's records.
+  * analysis/selected/*.asm: the disassembly files the routines page gives a section each; the setup section links
+    the setup record copy's (asm-copy_setup_record), which must start at its entry VA.
 
 The gearbox section has two tables:
   * The matrix: one row per gearbox in GEARDATA.DAT order, one column per tag in GEARBOX_FIELD_STORES in payload
@@ -141,21 +146,53 @@ when a body
     for it (1, 2 or 3), or a number tag with a value that is not a number, or
   * has a written token on its line that does not parse to the value bodies.json holds.
 
-Given the cars' reverse index (text_database.car_usage(), as scripts/build_research.py passes it), each of the five
+The setup section is built like the body section: three of the demo's 55 setups declare :INHERIT_TYPE, and the copy
+at 0x00524700 that it calls is byte-checked (SETUP_COPY, setup_copy_problems()). It shows each setup's effective
+values for the tags the loader stores directly (SETUP_FIELD_STORES), as text_database.effective_setup_fields() resolves
+them from setups.json's records (a root's are its own declarations), checked against the parent-first derivation
+(check_effective_scalars()). It derives them with effective_scalars(), which effective_setup_fields() starts from,
+without replaying the mapped handlers' writes, which the page does not show. setups.json's records must be what
+parse_setups() makes of CARSETUP.DAT with analysis/tags.json. It has two tables:
+  * The matrix: one row per setup in CARSETUP.DAT order (compare-setup-<name>), its name linked to
+    setups.html#setup-<name>; one column per payload offset in SETUP_FIELD_STORES, in offset order (+0x18 to +0x110):
+    a tag that reads two values gets a column for each, 30 in all. Each header shows the tag, the value's position, its
+    offset and width and that it is read as a float, and links to setup-store-<TAG>. Each cell shows the effective
+    value as written on its source line (the comma between a tag's values dropped), linked to that declaration's row
+    (setup-<source>-line-<n>), marked declared or inherited from <source>, with the INHERIT_TYPE path when it is longer
+    than one step; a value no declaration reaches is zero-filled and has no value. The declarations the copy overwrote
+    are listed under the matrix. The four mapped-handler tags (GEARING_ARRAY, MASS, AEROFOIL_ANGLES and
+    SUSPENSION_NATURAL_LENGTH) get no column: one sentence links their rows on setups.html and says their per-setup
+    writes are not shown yet.
+  * What differs: per stored value, the distinct effective values grouped by the parsed number, each written form
+    shown, and the setups that hold each, zero-filled cells listed apart; a value with one group is labelled "same in
+    all <n>". It counts how the setups get each value (declared, inherited or zero-filled).
+Setup values are not interpreted: no units, physics, gear, angle or front/rear meaning. The script refuses to write
+the page when CARSETUP.DAT does not match setups.json (its SHA-256, a declared line's tokens, or the records
+parse_setups() makes of it), when setups.json is
+malformed as setup_dossier.check_records() checks it (a written token that does not parse to its value, an
+:INHERIT_TYPE that does not name an earlier setup), when effective_setup_fields() lists a declaration as `unresolved`,
+and when two ids on the page coincide. Values are grouped by the parsed number as parsed (an int or a float), so no
+integer is rounded into another.
+
+Given the cars' reverse index (text_database.car_usage(), as scripts/build_research.py passes it), each of the six
 matrices gets a "Used by cars" column after the record name: how many cars name the record directly, front and back
 apart for tyres, 0 for none, each count linked to the record's "Used by cars" block on its page
 (<prefix>-<name>-used-by). Without it, as from the command line, the page has no such column.
 
 It also refuses when an input is missing or malformed as record_dossier.py checks it. The page has inline CSS, no
 JavaScript and no external resources other than the rights-holder notice's two links. It links gearboxes.html,
-engines.html, tyres.html, brakes.html, bodies.html, routines.html and questions.html, so it belongs beside them.
+engines.html, tyres.html, brakes.html, bodies.html, setups.html, routines.html and questions.html, so it belongs
+beside them.
 """
 import argparse
 import hashlib
+import json
 from pathlib import Path
 
 import body_dossier
 import brake_dossier
+import routine_index
+import setup_dossier
 from dossier_common import (CARS_PAGE, INDIGO_ANCHOR, QUESTIONS_PAGE, ROUTINE_STATUS, STYLE, anchor, basis_html,
                             car_tags, check_car_users, check_fields, check_pe, e, is_indigo_line, line_anchor,
                             load_json, page_start, producer_revision, routine_label, routine_labels, routine_link,
@@ -164,11 +201,13 @@ from record_dossier import (DATABASES, TORQUE, check_engine_fields, check_record
                             gearbox_tags, store_anchor)
 from text_database import (BODY_FIELD_COUNTS, BODY_FIELD_STORES, BODY_LIST_ELEMENTS, BRAKE_FIELD_STORES,
                            ENGINE_FIELD_COUNTS, ENGINE_FIELD_STORES, GEARBOX_FIELD_STORES, REPO_ROOT,
-                           RESOLVED_TYRE_TABLES, TYRE_SCALAR_COUNTS, TYRE_SCALAR_STORES, TYRE_TABLE_ACCESSORS,
-                           TYRE_TABLE_SOURCES, ZERO_FILLED, body_copy_kinds, body_field, body_origin, body_value_count,
-                           bumper_values, check_effective_scalars, described, effective_scalars, engine_field_counts,
-                           lines_of, own_origin, require, resolve_tyre_tables, scalar_counts, scalar_tags,
-                           table_sources, tyre_table_provenance, value, zero_origin)
+                           RESOLVED_TYRE_TABLES, SETUP_FIELD_STORES, TYRE_SCALAR_COUNTS, TYRE_SCALAR_STORES,
+                           TYRE_TABLE_ACCESSORS, TYRE_TABLE_SOURCES, ZERO_FILLED, body_copy_kinds, body_field,
+                           body_origin, body_value_count, bumper_values, check_effective_scalars, described,
+                           effective_scalars, engine_field_counts, lines_of, load_known_tags, number, own_origin,
+                           parse_setups, require, resolve_tyre_tables, scalar_counts, scalar_field, scalar_tags,
+                           SETUP_MAPPED_HANDLERS, SETUP_UNRESOLVED, setup_values, table_sources,
+                           tyre_table_provenance, value, zero_origin)
 import tyre_dossier
 
 PAGE = "compare.html"
@@ -177,6 +216,7 @@ ENGINE_PAGE = DATABASES["engines"]["page"]
 TYRE_PAGE = tyre_dossier.PAGE
 BRAKE_PAGE = brake_dossier.PAGE
 BODY_PAGE = body_dossier.PAGE
+SETUP_PAGE = setup_dossier.PAGE
 # The demo's counts the tyre section checks: the inheriting tyres' scalar statuses and every tyre's table sources.
 TYRE_COUNTS = {"scalars": TYRE_SCALAR_COUNTS, "tables": TYRE_TABLE_SOURCES}
 # The committed list of the demo's game files and their SHA-256s (not Shuffle's game-file-manifest.json); it identifies
@@ -197,6 +237,8 @@ EXTRA_STYLE = (".wide { overflow-x: auto; }\ntable.matrix td { white-space: nowr
                "table.tyre-differences td { overflow-wrap: anywhere; }\n"
                "table.matrix.bodies td { white-space: normal; min-width: 9em; }\n"
                "table.body-differences td { overflow-wrap: anywhere; }\n"
+               "table.matrix.setups td { white-space: normal; min-width: 7em; }\n"
+               "table.setup-differences td { overflow-wrap: anywhere; }\n"
                "@media (max-width: 40em) { body { padding: 0 0.5em; } th, td { padding: 0.2em 0.3em; } "
                "td ul { padding-left: 1.2em; } }\n")
 SCOPE = ('Scope: values are shown exactly as declared in <code>GEARDATA.DAT</code>, and linked to their declaration '
@@ -242,6 +284,15 @@ BODY_SCOPE = ("Scope: each body's values are its effective ones, the values the 
               "aerodynamic or mass meaning; the field names on the body page are analyst labels. The "
               "<code>MASS</code>, <code>COLLISION_SPHERE</code> and <code>AEROFOIL</code> columns only count each "
               "list's elements; the elements themselves are on the body page.")
+# {copy} is the record copy's file section link on the routines page.
+SETUP_SCOPE = ("Scope: each setup's values are its effective ones, the values the loader ends up storing once each "
+               "<code>:INHERIT_TYPE</code> has copied the parent's record over the setup's, as "
+               "<code>scripts/text_database.py</code> resolves them. The <code>INHERIT_TYPE</code> path and the "
+               "record copy {copy}, which writes every offset shown here, are byte-checked. Each value is shown "
+               "exactly as written in <code>CARSETUP.DAT</code> on the line that declares it, the commas between a "
+               "tag's values dropped, and linked to that line's row on the setup page. This page claims no units and "
+               "no physics, gear, angle or front/rear meaning for any value; the field names on the setup page are "
+               "analyst labels for a tag's first or second value.")
 
 
 # The word each tyre reference tag's count is labelled with in the tyre matrix's "Used by cars" column.
@@ -1549,6 +1600,282 @@ def bodies_section(checked, counts_checked, users=None):
         body_differences_table(bodies)] if part)
 
 
+def setup_columns():
+    """One (tag, offset, position, count) per payload offset in SETUP_FIELD_STORES, in offset order (+0x18 to +0x110).
+
+    position is the value's index in the tag's declaration: the loader reads a two-offset tag's values first then
+    second, in the order SETUP_FIELD_STORES lists its offsets; count is how many values the tag reads.
+    """
+    columns = [(tag, offset, position, len(entry["offsets"])) for tag, entry in SETUP_FIELD_STORES.items()
+               for position, offset in enumerate(entry["offsets"])]
+    return sorted(columns, key=lambda column: int(column[1], 16))
+
+
+def setup_written(database, where, tag, field):
+    """A stored setup declaration's value tokens as written, one per value, the commas between them dropped as
+    parse_setups() drops them; each must parse to the value setups.json holds."""
+    line = field["line"]
+    count = len(SETUP_FIELD_STORES[tag]["offsets"])
+    tokens = setup_values(field["written"], line, tag)
+    require(not field.get("rows") and len(tokens) == count and len(field["values"]) == count,
+            f"{where}: :{tag} on line {line} is not {count} inline value{'s' if count > 1 else ''}, one per offset "
+            "the loader stores")
+    for token, declared in zip(tokens, field["values"], strict=True):
+        parsed = number(token, line)
+        require(type(parsed) is type(declared) and parsed == declared,
+                f"{where}: line {line} of {database['source']} declares {token!r}, but setups.json holds "
+                f"{declared!r} (rerun scripts/text_database.py)")
+    return tokens
+
+
+def effective_setup_stores(records):
+    """For each setup with :INHERIT_TYPE, its SETUP_FIELD_STORES fields as text_database.effective_setup_fields()
+    resolves them, with its `overwritten` stored declarations and its `unresolved` declarations, the ones of a tag that
+    is neither stored directly nor a SETUP_MAPPED_HANDLERS tag, listed as effective_setup_fields() lists them.
+
+    This is effective_scalars() over SETUP_FIELD_STORES, which effective_setup_fields() starts from, without its
+    replay of the mapped handlers' writes (setup_handler_state()): no handler value is shown on this page, so a
+    declaration the replay cannot run does not stop the page.
+    """
+    entries = effective_scalars(records, SETUP_FIELD_STORES)
+    for entry in entries.values():
+        entry["unresolved"] = [{"tag": item["tag"], "line": item["line"], "status": SETUP_UNRESOLVED}
+                               for item in entry.pop("unmapped") if item["tag"] not in SETUP_MAPPED_HANDLERS]
+    return entries
+
+
+def setup_fields(record, effective):
+    """A setup's SETUP_FIELD_STORES fields as effective_setup_stores() gives them; a root's are its own declarations,
+    or the zero fill, shaped the same way."""
+    name, fields = record["type"], record["fields"]
+    if name in effective:
+        return effective[name]["fields"]
+    return {tag: scalar_field(tag, {"source": name, "source_line": fields[tag]["line"], "values": fields[tag]["values"],
+                                    "path": [name]} if tag in fields else None, [name], SETUP_FIELD_STORES)
+            for tag in SETUP_FIELD_STORES}
+
+
+def check_setups(database, data, known_tags):
+    """Check setups.json against CARSETUP.DAT's bytes; return {"setups", "overwritten"} for the page.
+
+    setups.json's records must be what parse_setups() makes of `data` with `known_tags` (analysis/tags.json), so no
+    record, declaration or :INHERIT_TYPE can be missing. It may be bare (only its records, as
+    scripts/build_research.py writes it): the effective fields are derived here with effective_setup_stores() and
+    checked against the parent-first derivation. Each setup is
+    {"name", "line", "parent", "cells": {offset: cell}}, in file order, with a cell for every setup_columns() offset.
+    `overwritten` lists the declarations the INHERIT_TYPE copy overwrote: {"name", "tag", "line"}.
+    """
+    setup_dossier.check_records(database)
+    setup_dossier.check_source(database, data)
+    records = database["records"]
+    require(records == json.loads(json.dumps(parse_setups(data, known_tags))),
+            f"setups.json's records are not what scripts/text_database.py parses from {database['source']} (rerun it)")
+    effective = effective_setup_stores(records)
+    for record in records:
+        entry = effective.get(record["type"])
+        if entry is not None:
+            require(not entry["unresolved"], f"setup {record['type']!r} (line {record['line']}) has unresolved "
+                    "declarations, as effective_setup_fields() lists them: "
+                    + ", ".join(f":{item['tag']} (line {item['line']})" for item in entry["unresolved"])
+                    + "; this page shows only resolved values")
+    check_effective_scalars(records, effective, SETUP_FIELD_STORES, "Setup effective field")
+    written = {}
+    for record in records:
+        where = f"setup {record['type']!r} (line {record['line']})"
+        for tag, field in record["fields"].items():
+            if tag in SETUP_FIELD_STORES:
+                written[record["type"], tag] = setup_written(database, where, tag, field)
+    setups, overwritten = [], []
+    for record in records:
+        name = record["type"]
+        fields = setup_fields(record, effective)
+        cells = {}
+        for tag, offset, position, _ in setup_columns():
+            field = fields[tag]
+            cell = {"tag": tag, "status": field["status"], "path": field["path"]}
+            if field["status"] != ZERO_FILLED:
+                cell.update(source=field["source"], source_line=field["source_line"],
+                            written=written[field["source"], tag][position], value=field["values"][position])
+            cells[offset] = cell
+        inherit = record["fields"].get("INHERIT_TYPE")
+        if inherit is not None:
+            overwritten += [{"name": name, "tag": item["tag"], "line": item["line"]}
+                            for item in effective[name]["overwritten"]]
+        setups.append({"name": name, "line": record["line"], "parent": inherit["values"][0] if inherit else None,
+                       "cells": cells})
+    return {"setups": setups, "overwritten": overwritten}
+
+
+def setup_differences(setups):
+    """Per stored offset, in offset order: {"groups", "zero_filled"}.
+
+    Each group is {"forms", "setups"}, grouped by the parsed number (an int or float, as parsed, so 1 and 1.0 are one
+    group but no integer is rounded) and in number order, each written form once in file order. Zero-filled cells have no value and are listed apart. Setup lists are in file order.
+    """
+    result = {}
+    for _, offset, _, _ in setup_columns():
+        groups, zero = {}, []
+        for setup in setups:
+            cell = setup["cells"][offset]
+            if cell["status"] == ZERO_FILLED:
+                zero.append(setup["name"])
+                continue
+            group = groups.setdefault(cell["value"], {"forms": [], "setups": []})
+            if cell["written"] not in group["forms"]:
+                group["forms"].append(cell["written"])
+            group["setups"].append(setup["name"])
+        result[offset] = {"groups": [groups[key] for key in sorted(groups)], "zero_filled": zero}
+    return result
+
+
+def setup_row_anchor(name):
+    return anchor("compare-setup", name)
+
+
+# What differs lists more setups than this for one value in a collapsed <details> block.
+SETUP_LIST_OPEN = 10
+SETUP_STATUSES = ("declared", "inherited", ZERO_FILLED)
+
+
+def setup_links(names):
+    links = ", ".join(f'<a href="#{e(setup_row_anchor(name))}">{e(name)}</a>' for name in names)
+    if len(names) > SETUP_LIST_OPEN:
+        return f"<details><summary>{len(names)} setups</summary>{links}</details>"
+    return links
+
+
+def setup_line_link(name, line, text=None):
+    return (f'<a href="{e(SETUP_PAGE)}#{e(line_anchor(setup_dossier.PREFIX, name, line))}" '
+            f'title="{e(name)} line {e(line)}">{e(text if text is not None else f"{name} line {line}")}</a>')
+
+
+def setup_cell_html(cell):
+    """One stored value: zero-filled (no declaration reaches it), or its effective value as written, linked to its
+    declaration row on the setup page, with its provenance."""
+    if cell["status"] == ZERO_FILLED:
+        path = (", path " + " &rarr; ".join(e(hop) for hop in cell["path"])) if len(cell["path"]) > 1 else ""
+        return (f'<td><span class="label">{e(ZERO_FILLED)}</span><br><small>not declared, no value{path}</small>'
+                "</td>")
+    note = "declared" if cell["status"] == "declared" else (
+        f'inherited from <a href="#{e(setup_row_anchor(cell["source"]))}">{e(cell["source"])}</a>'
+        + tyre_path_html(cell["path"]))
+    return (f'<td><span class="num">{setup_line_link(cell["source"], cell["source_line"], cell["written"])}</span>'
+            f"<br><small>{note}</small></td>")
+
+
+def setup_column_header(tag, offset, position, count):
+    store = SETUP_FIELD_STORES[tag]["offsets"][offset]
+    return (f'<th><a href="{e(SETUP_PAGE)}#{e(setup_dossier.store_anchor(tag))}"><code>{e(tag)}</code></a><br>'
+            f'<small>{brake_position(position, count)}<br><code>+ {e(offset)}</code>, {e(store["width"])}<br>float'
+            "</small></th>")
+
+
+def setup_matrix(setups, users=None):
+    columns = setup_columns()
+    header = ("<tr><th>Setup</th>" + ("" if users is None else used_by_header("setups"))
+              + "".join(setup_column_header(*column) for column in columns) + "</tr>")
+    rows = []
+    for setup in setups:
+        name = setup["name"]
+        kind = "root" if setup["parent"] is None else (
+            f'inherits <a href="#{e(setup_row_anchor(setup["parent"]))}">{e(setup["parent"])}</a>')
+        used = "" if users is None else used_by_cell(SETUP_PAGE, setup_dossier.PREFIX, name, users, "setups")
+        cells = "".join(setup_cell_html(setup["cells"][offset]) for _, offset, _, _ in columns)
+        rows.append(f'<tr id="{e(setup_row_anchor(name))}"><td><a href="{e(SETUP_PAGE)}#'
+                    f'{e(anchor(setup_dossier.PREFIX, name))}">{e(name)}</a><br><small>{kind}</small></td>{used}{cells}'
+                    "</tr>")
+    return f'<div class="wide"><table class="matrix setups">{header}{"".join(rows)}</table></div>'
+
+
+def setup_overwritten_html(checked):
+    """The declarations the INHERIT_TYPE copy overwrote."""
+    if not checked["overwritten"]:
+        return ""
+    items = ", ".join(f'{setup_line_link(item["name"], item["line"])} (<code>:{e(item["tag"])}</code>)'
+                      for item in checked["overwritten"])
+    return (f'<p id="setup-overwritten">Declared before <code>INHERIT_TYPE</code> and overwritten by the copy, so '
+            f"shown in no cell: {items}.</p>")
+
+
+def setup_handlers_html():
+    """The sentence naming the mapped-handler tags, which get no column yet."""
+    tags = [f'<a href="{e(SETUP_PAGE)}#{e(setup_dossier.store_anchor(tag))}"><code>{e(tag)}</code></a>'
+            for tag in setup_dossier.handler_tags()]
+    return (f'<p id="setup-handlers">The handlers of {", ".join(tags[:-1])} and {tags[-1]} do more than store each '
+            "value they read, so they get no column here; each links to its row in the setup page's table of those "
+            "handlers. Each setup's resolved writes for them are not shown on this page yet; they are to come in a "
+            "later addition.</p>")
+
+
+def setup_differences_table(setups):
+    total = len(setups)
+    found = setup_differences(setups)
+    rows = []
+    for tag, offset, position, count in setup_columns():
+        entry = found[offset]
+        groups = entry["groups"]
+        shown = [", ".join(f"<code>{e(form)}</code>" for form in group["forms"])
+                 + f' ({len(group["setups"])}): {setup_links(group["setups"])}' for group in groups]
+        if entry["zero_filled"]:
+            shown.append(f'<span class="label">{e(ZERO_FILLED)}</span>, not declared, no value '
+                         f'({len(entry["zero_filled"])}): {setup_links(entry["zero_filled"])}')
+        if len(groups) == 1 and not entry["zero_filled"]:
+            values = (f'<span class="label">same in all {total}</span>: '
+                      + ", ".join(f"<code>{e(form)}</code>" for form in groups[0]["forms"]))
+        else:
+            values = "<ul>" + "".join(f"<li>{item}</li>" for item in shown) + "</ul>"
+        statuses = {}
+        for setup in setups:
+            status = setup["cells"][offset]["status"]
+            statuses[status] = statuses.get(status, 0) + 1
+        counts = ", ".join(f"{statuses.get(status, 0)} {'zero-filled (not declared)' if status == ZERO_FILLED else status}"
+                           for status in SETUP_STATUSES)
+        # A long tag may break after an underscore, so that the table fits a phone's width.
+        rows.append(f'<tr id="{e(anchor("differs-setup", tag, offset))}"><td><code>{e(tag).replace("_", "_<wbr>")}'
+                    f"</code><br><small>{brake_position(position, count)}, <code>+ {e(offset)}</code></small></td>"
+                    f"<td>{len(groups)}, by number</td><td>{values}</td><td>all {total}: {counts}</td></tr>")
+    return ('<table class="setup-differences"><tr><th>Stored value</th><th>Distinct values</th><th>Values as written '
+            f'(setup count): setups</th><th>Counts</th></tr>{"".join(rows)}</table>')
+
+
+def setups_section(checked, users=None):
+    setups = checked["setups"]
+    total = len(setups)
+    inheriting = sum(setup["parent"] is not None for setup in setups)
+    roots = total - inheriting
+    found = setup_differences(setups).values()
+    several = sum(len(entry["groups"]) > 1 for entry in found)
+    some_zero = sum(bool(entry["groups"]) and bool(entry["zero_filled"]) for entry in found)
+    all_zero = sum(not entry["groups"] for entry in found)
+    return "\n".join(part for part in [
+        '<h2 id="setups">Setups</h2>',
+        f'<p class="scope">{SETUP_SCOPE.format(copy=setup_dossier.routine_ref("copy"))}</p>',
+        '<h3 id="setup-matrix">Every setup, value by value</h3><p>One row per setup, in <code>CARSETUP.DAT</code> '
+        f"order: {roots} root{'' if roots == 1 else 's'}, which declare{'s' if roots == 1 else ''} "
+        f"{'its' if roots == 1 else 'their'} own values, and {inheriting} setup{'' if inheriting == 1 else 's'} that "
+        f"inherit{'s' if inheriting == 1 else ''}. One column per payload offset the loader stores a value at "
+        "directly, in offset order: a tag that reads two values stores them at two offsets, so each value has its own "
+        f"column, {len(setup_columns())} in all. Each value is the effective one, as written on the line that declares "
+        f'it and linked to that line\'s row on <a href="{e(SETUP_PAGE)}">the setup page</a>; it is marked declared '
+        "(the setup's own line) or inherited from the record that declares it, with the <code>INHERIT_TYPE</code> "
+        "path when that is more than one step. A field no line declares is zero-filled and has no value. Each column "
+        "header links to that tag's row in the setup page's \"Where each field is stored\" table, with the "
+        "byte-checked dispatch, float reader call and store sites.</p>"
+        + ("" if users is None else used_by_note("setups", "setup", SETUP_PAGE)),
+        setup_handlers_html(),
+        setup_matrix(setups, users),
+        setup_overwritten_html(checked),
+        f'<h3 id="setup-differences">What differs</h3><p>For each stored value, how many distinct effective values the '
+        f"{total} setups hold, and which setups hold each, grouped by the number, so two spellings of one number (such "
+        "as <code>0.8</code> and <code>0.80</code>) are one value, with each spelling shown; zero-filled cells have no "
+        f"value and are listed apart. Of the {len(setup_columns())} stored values, {several} hold more than one distinct "
+        f"value across the setups that have one, {some_zero} are zero-filled in some setups but not all, and {all_zero} "
+        "are zero-filled in every setup. "
+        f"Lists of more than {SETUP_LIST_OPEN} setups are collapsed. The last column counts how the {total} setups get "
+        "each value: declared on their own line, inherited, or zero-filled because no line declares it.</p>",
+        setup_differences_table(setups)] if part)
+
+
 def tyre_accessor_labels(labels):
     """{table: the status.json label of its accessor}, which the table column headers link on the routines page."""
     return {table: routine_label(labels, int(entry["accessor"], 16), f"{table} accessor {entry['accessor']}")
@@ -1557,13 +1884,14 @@ def tyre_accessor_labels(labels):
 
 def render(database, gearboxes, pe, revision, entrance=False, engine_database=None, engines=(), counts_checked=False,
            tyre_database=None, tyres=None, accessors=None, tyre_counts_checked=False, users=None,
-           brake_database=None, brakes=(), body_database=None, bodies=None, body_counts_checked=False):
+           brake_database=None, brakes=(), body_database=None, bodies=None, body_counts_checked=False,
+           setup_database=None, setups=None):
     """Return the page. check_gearboxes() must have accepted the inputs and returned `gearboxes`, check_engines()
     `engine_database` and `engines`, check_tyres() `tyre_database` and `tyres`, check_brakes() `brake_database`
-    and `brakes`, and check_bodies() `body_database` and `bodies`; counts_checked, tyre_counts_checked and
-    body_counts_checked say whether they checked the counts against the demo's.
-    accessors is tyre_accessor_labels(). users, when given, maps gearboxes, engines, tyres, brakes and bodies to
-    check_car_users()'s {record: [(car, tag, basis)]}: each matrix then has a "Used by cars" column."""
+    and `brakes`, check_bodies() `body_database` and `bodies`, and check_setups() `setup_database` and `setups`;
+    counts_checked, tyre_counts_checked and body_counts_checked say whether they checked the counts against the demo's.
+    accessors is tyre_accessor_labels(). users, when given, maps gearboxes, engines, tyres, brakes, bodies and setups
+    to check_car_users()'s {record: [(car, tag, basis)]}: each matrix then has a "Used by cars" column."""
     users = users or {}
     total = len(gearboxes)
     fields = len(GEARBOX_FIELD_STORES)
@@ -1582,15 +1910,19 @@ def render(database, gearboxes, pe, revision, entrance=False, engine_database=No
         f'<code>{e(brake_database["sha256"])}</code></dd>',
         f'<dt>Body database</dt><dd><code>{e(body_database["source"])}</code> SHA-256 '
         f'<code>{e(body_database["sha256"])}</code></dd>',
+        f'<dt>Setup database</dt><dd><code>{e(setup_database["source"])}</code> SHA-256 '
+        f'<code>{e(setup_database["sha256"])}</code></dd>',
         f"<dt>Producer revision</dt><dd><code>{e(revision)}</code> (<code>scripts/record_compare.py</code>)</dd>",
         f"<dt>Compared</dt><dd>{total} gearboxes, {fields} fields each; {len(engines)} engines, "
         f"{len(ENGINE_FIELD_STORES)} fields each; {len(tyres['tyres'])} tyres, {len(TYRE_SCALAR_STORES)} scalar fields "
         f"and {len(RESOLVED_TYRE_TABLES)} tables each; {len(brakes)} brakes, {len(brake_columns())} stored values "
-        f"each; {len(bodies['bodies'])} bodies, {len(body_columns())} stored values each</dd></dl>",
+        f"each; {len(bodies['bodies'])} bodies, {len(body_columns())} stored values each; {len(setups['setups'])} "
+        f"setups, {len(setup_columns())} stored values each</dd></dl>",
         "<p>This page lines up records of one kind field by field, each value linked to the line that declares it "
-        "and each field to where the loader stores it. Gearboxes, engines, tyres, brakes and bodies are compared.</p>",
+        "and each field to where the loader stores it. Gearboxes, engines, tyres, brakes, bodies and setups are "
+        "compared.</p>",
         '<p>Jump to: <a href="#gearboxes">Gearboxes</a> | <a href="#engines">Engines</a> | <a href="#tyres">Tyres</a>'
-        ' | <a href="#brakes">Brakes</a> | <a href="#bodies">Bodies</a></p>',
+        ' | <a href="#brakes">Brakes</a> | <a href="#bodies">Bodies</a> | <a href="#setups">Setups</a></p>',
         f'<p class="scope">{SCOPE}</p>',
         '<h2 id="gearboxes">Gearboxes</h2>',
         f'<h3 id="gearbox-matrix">Every gearbox, field by field</h3><p>One row per gearbox, in '
@@ -1609,12 +1941,13 @@ def render(database, gearboxes, pe, revision, entrance=False, engine_database=No
         tyres_section(tyres, accessors, tyre_counts_checked, users.get("tyres")),
         brakes_section(brakes, users.get("brakes")),
         bodies_section(bodies, body_counts_checked, users.get("bodies")),
+        setups_section(setups, users.get("setups")),
         "</body></html>\n"])
 
 
 def game_file(database, label, game_dir):
-    """The bytes of the database file `database` (gearboxes.json, engines.json, tyres.json, brakes.json or bodies.json)
-    was parsed from, under game_dir."""
+    """The bytes of the database file `database` (gearboxes.json, engines.json, tyres.json, brakes.json, bodies.json or
+    setups.json) was parsed from, under game_dir."""
     require(isinstance(database, dict) and isinstance(database.get("source"), str),
             f"{label} must be an object with a 'source'")
     source = Path(game_dir) / database["source"]
@@ -1622,14 +1955,18 @@ def game_file(database, label, game_dir):
     return source.read_bytes()
 
 
-def build(gearboxes_path, engines_path, tyres_path, brakes_path, bodies_path, game_dir, pe_path, output, revision=None,
-          entrance=False, engine_counts=None, manifest_path=GAME_MANIFEST, tyre_counts=None, status_path=ROUTINE_STATUS,
-          car_usage=None, body_counts=None):
-    """Read and check the inputs, then write the page to `output`; return the gearbox, engine, tyre, brake and body
-    counts compared.
+def build(gearboxes_path, engines_path, tyres_path, brakes_path, bodies_path, setups_path, game_dir, pe_path, output,
+          revision=None, entrance=False, engine_counts=None, manifest_path=GAME_MANIFEST, tyre_counts=None,
+          status_path=ROUTINE_STATUS, car_usage=None, body_counts=None, selected=setup_dossier.SELECTED,
+          tags_path=REPO_ROOT / "analysis/tags.json"):
+    """Read and check the inputs, then write the page to `output`; return the gearbox, engine, tyre, brake, body and
+    setup counts compared.
 
     game_dir is the extracted Program_Executable_Files directory holding the GEARDATA.DAT, ENGDATA.DAT,
-    TYREDATA.DAT, BRAKDATA.DAT and BODYDATA.DAT the JSON files were parsed from. The inheriting engines' effective field
+    TYREDATA.DAT, BRAKDATA.DAT, BODYDATA.DAT and CARSETUP.DAT the JSON files were parsed from; setups.json may be
+    bare (its records only), but its records must be what parse_setups() makes of CARSETUP.DAT with tags_path's tags.
+    selected is the directory of disassembly files the routines page beside `output` gives a
+    section each: the setup section links the record copy's. The inheriting engines' effective field
     counts must equal engine_counts when it is given, else ENGINE_FIELD_COUNTS when ENGDATA.DAT is the demo's by
     manifest_path's SHA-256; likewise the tyres' counts must equal tyre_counts ({"scalars", "tables"}) when given, else
     TYRE_COUNTS when TYREDATA.DAT is the demo's, and the inheriting bodies' counts body_counts when given, else
@@ -1644,6 +1981,7 @@ def build(gearboxes_path, engines_path, tyres_path, brakes_path, bodies_path, ga
     tyre_database = load_json(tyres_path, "Tyre database (run scripts/text_database.py first)")
     brake_database = load_json(brakes_path, "Brake database (run scripts/text_database.py first)")
     body_database = load_json(bodies_path, "Body database (run scripts/text_database.py first)")
+    setup_database = load_json(setups_path, "Setup database (run scripts/text_database.py first)")
     pe = load_json(pe_path, "PE metadata")
     check_pe(pe)
     gearboxes = check_gearboxes(database, game_file(database, "gearboxes.json", game_dir))
@@ -1660,19 +1998,23 @@ def build(gearboxes_path, engines_path, tyres_path, brakes_path, bodies_path, ga
     check_fields(body_database, {"sha256": str}, "bodies.json")
     body_expected = body_counts if body_counts is not None else demo_body_counts(body_database, manifest_path)
     bodies = check_bodies(body_database, body_data, body_expected)
+    setups = check_setups(setup_database, game_file(setup_database, "setups.json", game_dir), load_known_tags(tags_path))
+    require(Path(selected).is_dir(), f"Disassembly directory not found: {selected}")
+    setup_dossier.check_routine_files(routine_index.disassembly_files(selected))
     accessors = tyre_accessor_labels(routine_labels(status_path))
     users = None if car_usage is None else {
         kind: check_car_users(car_usage, kind, source["records"])
         for kind, source in (("gearboxes", database), ("engines", engine_database), ("tyres", tyre_database),
-                             ("brakes", brake_database), ("bodies", body_database))}
+                             ("brakes", brake_database), ("bodies", body_database), ("setups", setup_database))}
     page = render(database, gearboxes, pe, revision or producer_revision(), entrance, engine_database, engines,
                   expected is not None, tyre_database, tyres, accessors, tyre_expected is not None, users,
-                  brake_database, brakes, body_database, bodies, body_expected is not None)
+                  brake_database, brakes, body_database, bodies, body_expected is not None, setup_database, setups)
+    setup_dossier.check_anchors(page)
     Path(output).parent.mkdir(parents=True, exist_ok=True)
     Path(output).write_text(page, encoding="utf-8")
     return {"compared_gearboxes": len(gearboxes), "compared_engines": len(engines),
             "compared_tyres": len(tyres["tyres"]), "compared_brakes": len(brakes),
-            "compared_bodies": len(bodies["bodies"])}
+            "compared_bodies": len(bodies["bodies"]), "compared_setups": len(setups["setups"])}
 
 
 def main():
@@ -1687,26 +2029,34 @@ def main():
                         help="brakes.json written by scripts/text_database.py (default: %(default)s)")
     parser.add_argument("--bodies", type=Path, default=body_dossier.DEFAULT_INPUT,
                         help="bodies.json written by scripts/text_database.py (default: %(default)s)")
+    parser.add_argument("--setups", type=Path, default=setup_dossier.DEFAULT_INPUT,
+                        help="setups.json written by scripts/text_database.py, bare or not (default: %(default)s)")
     parser.add_argument("--game", type=Path, default=DEFAULT_GAME,
                         help="Extracted Program_Executable_Files directory gearboxes.json, engines.json, tyres.json, "
-                             "brakes.json and bodies.json were parsed from (default: %(default)s)")
+                             "brakes.json, bodies.json and setups.json were parsed from (default: %(default)s)")
     parser.add_argument("--status", type=Path, default=ROUTINE_STATUS,
                         help="Routine labels the tyre table columns link to on routines.html (default: %(default)s)")
+    parser.add_argument("--tags", type=Path, default=REPO_ROOT / "analysis/tags.json",
+                        help="Registry tags setups.json's records are checked with, by parsing CARSETUP.DAT again "
+                             "(default: %(default)s)")
+    parser.add_argument("--selected", type=Path, default=setup_dossier.SELECTED,
+                        help="Disassembly files the routines page gives a section each; the setup section links the "
+                             "record copy's (default: %(default)s)")
     parser.add_argument("--pe", type=Path, default=REPO_ROOT / "analysis/pe-metadata.json",
                         help="fr3.exe identity (default: %(default)s)")
     parser.add_argument("--output", type=Path, default=REPO_ROOT / "artifacts/dossier" / PAGE,
-                        help="HTML file to write, beside gearboxes.html, engines.html, tyres.html, brakes.html and "
-                             "bodies.html; keep "
+                        help="HTML file to write, beside gearboxes.html, engines.html, tyres.html, brakes.html, "
+                             "bodies.html, setups.html and routines.html; keep "
                              "it out of Git, it holds game data (default: %(default)s)")
     args = parser.parse_args()
     try:
-        counts = build(args.gearboxes, args.engines, args.tyres, args.brakes, args.bodies, args.game, args.pe, args.output,
-                       status_path=args.status)
+        counts = build(args.gearboxes, args.engines, args.tyres, args.brakes, args.bodies, args.setups, args.game, args.pe,
+                       args.output, status_path=args.status, selected=args.selected, tags_path=args.tags)
     except (ValueError, KeyError, TypeError, AttributeError, OSError) as error:
         raise SystemExit(f"record_compare.py: {error}") from None
     print(f"Compared {counts['compared_gearboxes']} gearboxes, {counts['compared_engines']} engines, "
-          f"{counts['compared_tyres']} tyres, {counts['compared_brakes']} brakes and {counts['compared_bodies']} bodies "
-          f"field by field in {args.output}")
+          f"{counts['compared_tyres']} tyres, {counts['compared_brakes']} brakes, {counts['compared_bodies']} bodies "
+          f"and {counts['compared_setups']} setups field by field in {args.output}")
 
 
 if __name__ == "__main__":

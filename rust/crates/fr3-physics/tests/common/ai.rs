@@ -8,7 +8,8 @@ use std::io::BufRead;
 use std::path::Path;
 
 use fr3_formats::databases::{
-    GameSettings, RacingLine, VehicleDatabases, load_vehicle_databases, parse_game_data, resolve_car_config,
+    DraftingTables, GameSettings, RacingLine, VehicleDatabases, load_drafting_tables, load_vehicle_databases,
+    parse_game_data, resolve_car_config,
 };
 use fr3_physics::VehicleOptions;
 use fr3_physics::ai::{
@@ -16,7 +17,7 @@ use fr3_physics::ai::{
     limits_road, measure_ai_car_limits,
 };
 use fr3_physics::collision::resolve_car_collision;
-use fr3_physics::race::{OvertakeRules, RaceMode, RacePhase, TrackProgressSample};
+use fr3_physics::race::{DraftingRules, OvertakeRules, RaceMode, RacePhase, TrackProgressSample, drafting_rules};
 use fr3_physics::race_step::{
     RaceStepRacer, ai_control_to_driving_input, is_ai_car_blocked, resolve_track_difficulty_scales,
     update_ai_flipped_timer, update_ai_recovery,
@@ -86,6 +87,7 @@ pub struct AiTables {
     pub track: TrackTables,
     pub vehicles: VehicleDatabases,
     pub game: GameSettings,
+    pub drafting: DraftingTables,
 }
 
 pub fn load_ai_tables(vfs: &DirVfs) -> AiTables {
@@ -96,7 +98,27 @@ pub fn load_ai_tables(vfs: &DirVfs) -> AiTables {
         })
         .unwrap(),
         game: parse_game_data(&read_text(vfs, "DATA/ASCII/GAMEDATA.DAT")).unwrap(),
+        drafting: load_drafting_tables(|path: &str| {
+            fr3_vfs::Vfs::exists(vfs, path).then(|| {
+                fr3_vfs::Vfs::read_unpacked(vfs, path).map(|bytes| fr3_formats::databases::decode_database_text(&bytes))
+            })
+        })
+        .unwrap(),
     }
+}
+
+/// `draftingRules` for a sweep: the track, the lineup's first car's group and the difficulty level (0 to 2).
+pub fn sweep_drafting_rules(tables: &AiTables, track: &str, level: usize) -> DraftingRules {
+    let config = resolve_car_config(&tables.vehicles, fr3_physics::sweep::SWEEP_LINEUP[0]).unwrap();
+    drafting_rules(
+        &tables.drafting,
+        track,
+        config.car.fields.time_car_group_type.as_deref(),
+        level,
+        tables.game.difficulty[level]
+            .ai_drafting_power_modifier
+            .unwrap_or(f64::NAN),
+    )
 }
 
 const MODES: [RaceMode; 5] = [
@@ -209,6 +231,9 @@ pub fn sweep_vector(frame: &SweepFrame<'_, '_, '_>) -> Vec<f64> {
     if let Some(o) = race.overtake() {
         values.extend([o.time_left, f64::from(o.overtakes), f64::from(o.recycles)]);
     }
+    if let Some(d) = race.drafting() {
+        values.extend(drafting_values(&d, |id| id[4..].parse::<f64>().unwrap()));
+    }
     for (i, r) in frame.racers.iter().enumerate() {
         let s = &r.step.physics.state;
         values.extend(s.position);
@@ -233,7 +258,7 @@ pub fn sweep_vector(frame: &SweepFrame<'_, '_, '_>) -> Vec<f64> {
 }
 
 /// Names for the sweep vector's entries, for mismatch reports.
-fn sweep_name(i: usize, standings: usize, overtake: bool, values: usize) -> String {
+fn sweep_name(i: usize, standings: usize, overtake: bool, drafting: usize, values: usize) -> String {
     const RACER: [&str; 39] = [
         "x",
         "y",
@@ -275,7 +300,7 @@ fn sweep_name(i: usize, standings: usize, overtake: bool, values: usize) -> Stri
         "ai.crests",
         "",
     ];
-    let head = 3 + standings * 9 + if overtake { 3 } else { 0 };
+    let head = 3 + standings * 9 + if overtake { 3 } else { 0 } + drafting;
     if i < 3 {
         return ["phase", "phaseElapsed", "elapsedRaceTime"][i].to_owned();
     }
@@ -283,7 +308,7 @@ fn sweep_name(i: usize, standings: usize, overtake: bool, values: usize) -> Stri
         return format!("standing {} field {}", (i - 3) / 9, (i - 3) % 9);
     }
     if i < head {
-        return format!("overtake field {}", i - 3 - standings * 9);
+        return format!("overtake or drafting field {}", i - 3 - standings * 9);
     }
     let per = 38;
     let _ = values;
@@ -351,7 +376,18 @@ pub fn replay_sweep(tables: &AiTables, spatial: &TrackSpatial, line: &RacingLine
             race_spacing: bits(&o[3]),
             ai_mod: bits(&o[4]),
         }),
+        // DRAFTING's rules as Rust looks them up, checked against the script's below.
+        drafting: (mode == RaceMode::Drafting).then(|| sweep_drafting_rules(tables, track, level)),
     };
+    if let Some(rules) = options.drafting {
+        let wanted = value["drafting"].as_array().map(|d| (bits(&d[0]), bits(&d[1])));
+        if wanted.is_none_or(|(time, power)| !same(rules.time_limit, time) || !same(rules.ai_power, power)) {
+            report
+                .mismatches
+                .push(format!("{label}: drafting rules {rules:?} (ts {wanted:?})"));
+            return;
+        }
+    }
     let digests = value["digests"].as_array().unwrap();
     let dumps = value["dumps"].as_array().unwrap();
     let mut diverged: Option<String> = None;
@@ -369,6 +405,7 @@ pub fn replay_sweep(tables: &AiTables, spatial: &TrackSpatial, line: &RacingLine
         if format!("{:08x}", digest(&values)) != want {
             let standings = frame.race.standings().len();
             let overtake = frame.race.overtake().is_some();
+            let drafting = frame.race.drafting().map_or(0, |d| drafting_values(&d, |_| 0.0).len());
             let detail = dumps
                 .iter()
                 .find(|d| d[0].as_u64() == Some(frame.frame as u64))
@@ -376,7 +413,7 @@ pub fn replay_sweep(tables: &AiTables, spatial: &TrackSpatial, line: &RacingLine
                     || "no dump at that frame".to_owned(),
                     |d| {
                         first_difference(&values, &doubles(&d[1]), |i| {
-                            sweep_name(i, standings, overtake, values.len())
+                            sweep_name(i, standings, overtake, drafting, values.len())
                         })
                         .unwrap_or_default()
                     },
@@ -446,6 +483,42 @@ pub fn result_vector(result: &SweepResult) -> Vec<f64> {
             f64::from(o.recycles),
         ]),
         None => values.push(0.0),
+    }
+    if let Some(d) = result.drafting {
+        values.extend([
+            1.0,
+            d.time_limit,
+            d.ai_power,
+            d.caught as f64,
+            d.rivals as f64,
+            f64::from(u8::from(d.won)),
+            d.race_time,
+            d.time_left,
+        ]);
+    }
+    values
+}
+
+/// DRAFTING's status as numbers, as the scripts' `draftingVector` writes it: the clock, the catches and the result, the
+/// followed rival (`slot` of its id, its bar and whether it is followed, or -1) and every catch (slot and time).
+pub fn drafting_values(d: &fr3_physics::race::DraftingStatus, slot: impl Fn(&str) -> f64) -> Vec<f64> {
+    let mut values = vec![
+        d.time_limit,
+        d.time_left,
+        d.caught as f64,
+        d.rivals as f64,
+        match d.result {
+            None => 0.0,
+            Some(fr3_physics::race::OvertakeResult::Won) => 1.0,
+            Some(fr3_physics::race::OvertakeResult::Lost) => 2.0,
+        },
+    ];
+    match &d.target {
+        Some(t) => values.extend([slot(&t.id), t.power, f64::from(u8::from(t.following))]),
+        None => values.extend([-1.0, 0.0, 0.0]),
+    }
+    for c in &d.catches {
+        values.extend([slot(&c.id), c.time]);
     }
     values
 }
@@ -634,6 +707,7 @@ fn replay_sequence(tables: &AiTables, loaded: &Loaded, value: &Value, report: &m
         _ => None,
     };
     options.power_multiplier = o.opt();
+    options.overtake_block = o.opt();
     let mut ai = AiDriver::new(&loaded.line, options.clone()).unwrap();
     let frames = doubles(&value["frames"]);
     let outputs = doubles(&value["outputs"]);
@@ -669,6 +743,8 @@ fn replay_sequence(tables: &AiTables, loaded: &Loaded, value: &Value, report: &m
                 half_length: f.opt(),
             });
         }
+        let player_index = f.next();
+        let player = (player_index >= 0.0).then(|| obstacles[player_index as usize]);
         if reset {
             ai.reset();
         }
@@ -689,6 +765,7 @@ fn replay_sequence(tables: &AiTables, loaded: &Loaded, value: &Value, report: &m
                 reference_gap,
                 boost_charges,
                 boost_active: boost_active == 1.0,
+                player,
             },
         );
         let mut got = vec![

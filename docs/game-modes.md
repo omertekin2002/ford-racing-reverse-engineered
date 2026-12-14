@@ -1,8 +1,8 @@
 # Race modes in the WebGL build
 
 `game/DATA/ASCII/GAMEPLAY/RULES.DAT` defines 11 race modes. The TypeScript +
-WebGL2 engine (`engine/`) plays five of them: `RACING`, `RACING_BOOST`,
-`ELIMINATION`, `RACELINE` and `OVERTAKE`. Everything on this page describes how the engine plays them. It
+WebGL2 engine (`engine/`) plays six of them: `RACING`, `RACING_BOOST`,
+`ELIMINATION`, `RACELINE`, `OVERTAKE` and `DRAFTING`. Everything on this page describes how the engine plays them. It
 is reimplementation behaviour, not byte-checked evidence of how `fr3.exe`
 plays them.
 
@@ -13,9 +13,11 @@ plays them.
 | `ELIMINATION` | `MODEICON\ELIMINAT.PSD` | `TXT_GAME_MODE_ELIMINATION`, `TXT_GAME_MODE_ELIMINATION_RACE_DES` | 6 | 3 |
 | `RACELINE` | `MODEICON\RACELINE.PSD` | `TXT_GAME_MODE_RACING_LINE`, `TXT_GAME_MODE_RACING_LINE_DES` | 6 | 1–9 (ROPT) |
 | `OVERTAKE` | `MODEICON\OVERT.PSD` | `TXT_GAMEMODE_OVERTAKE`, `TXT_GAMEMODE_OVERTAKE_DES` | 6 | none: time limit |
+| `DRAFTING` | `MODEICON\CATCH.PSD` | `TXT_GAME_MODE_DRAFTING`, `TXT_GAME_MODE_DRAFTING_RACE_DES` | 6 | none: clock |
 
-The other modes (`DRAFTING`, `DUEL` and the locked ones) are not
-implemented yet.
+The other modes (`DUEL` and the locked ones) are not implemented yet. Every
+mode above plays in both builds, the TypeScript one and the Rust `fr3-play`,
+and in cups (see [Drafting](#drafting) and [Cups](#cups)).
 
 ## Quick Race
 
@@ -233,7 +235,8 @@ covers the ribbon draw.
 - `GAMEDATA.DAT` `:AI_OVERTAKE_POWER_MODIFIER`, "AI's power modifier for
   overtake mode": 1.0 on EASY, MEDIUM and HARD.
 - No `QRACE_*.DAT` preset uses the mode, so it is not in the Quick Race
-  rotation. `COMPETITION10` races it in two rounds, alongside `DRAFTING`.
+  rotation. `COMPETITION10` races it in two rounds, alongside `DRAFTING`
+  (see [Cups](#cups)).
 
 **Three conflicts in the data.**
 
@@ -306,9 +309,18 @@ reading of the sources above. The code is in `engine/src/game/raceManager.ts`
   over the player's car and results open 2.2 s later.
 - **AI power.** `AI_OVERTAKE_POWER_MODIFIER` is read as the AI's power
   multiplier itself (`aiPowerMultiplier`). It is 1.0 on every difficulty, so the
-  rivals race at normal power. `OTMOD` is parsed and exposed on the race's
-  rules (`aiMod`), but nothing uses it yet: AI blocking is the next Overtake
-  slice.
+  rivals race at normal power.
+- **Blocking (#253).** `OTMOD` (the race's `aiMod`) sets how hard each rival
+  defends its place against the player (`overtakeBlock` in
+  `engine/src/game/aiDriver.ts`, `overtake_block` in the Rust port). While the
+  player closes from behind, the rival moves its lane toward the player's
+  (`overtakeBlockLane`): 0 changes nothing, 1 is full strength, above 1 blocks
+  fully over more of the approach, and below 0 moves the rival a clearance out
+  of the player's way. Rivals block only the player, never each other, and let
+  go before the player draws alongside. The game's own blocking routine is not
+  byte-checked, so the rule and its constants are a reimplementation choice;
+  [race-sweep.md](race-sweep.md#overtake-204) gives them and the sweep's
+  results.
 - **No boost.** As in `RACING`, there are no boost charges, the player's boost
   key does nothing, the AI never boosts, and the HUD has no boost bar.
 - **HUD.** The position panel shows `TXT_INRACE_TIME` and the time left in
@@ -326,9 +338,9 @@ reading of the sources above. The code is in `engine/src/game/raceManager.ts`
 - **Not yet.** The overtake bonus and its callouts (`TXT_INRACE_OVERTAKE_GOOD`
   to `_PERFECT`, `OVERTAKE BONUS`, `CLEAN`, `SECONDS`) and the collision
   penalty (`TXT_INRACE_OVERTAKE_COLLISION_PENALTY`) are not implemented: the
-  data has no amounts for them. How a cup scores an OVERTAKE round is open
-  too; `COMPETITION10`, the only cup with one, stays locked until `DRAFTING`
-  plays.
+  data has no amounts for them. `COMPETITION10`, the only cup with OVERTAKE
+  rounds, scores them from the race's final standings, as every round (see
+  [Cups](#cups)).
 
 ### Checking it
 
@@ -342,13 +354,182 @@ and `engine/tests/menuHud.test.ts` cover CMODE, ROPT and RCRES.
 `npm --prefix engine run race-sweep -- --mode OVERTAKE` races every installed
 track (`docs/race-sweep.md` has the results).
 
+## Drafting
+
+### The rule and its sources
+
+- `RULES.DAT` `:TYPE DRAFTING`: icon `CATCH` (`MODEICON\CATCH.PSD`),
+  `:INGAME_TEXT_ENUM TXT_GAME_MODE_DRAFTING` ("DRAFTING"), `MIN_CARS 6`,
+  `MAX_CARS 6`, `MAX_LAPS 9`, `UNLOCKED 0`.
+- `TXT_GAME_MODE_DRAFTING_RACE_DES`: "CATCH AND ELIMINATE YOUR OPPONENTS
+  BEFORE YOUR TIME RUNS OUT. ELIMINATE YOUR OPPONENTS BY DRIVING IN THEIR
+  SLIPSTREAM."
+- `TXT_GAME_MODE_DRAFTING_RACE_HELP`: "YOU MUST GET BEHIND YOUR OPPONENT AND
+  FOLLOW THEM CLOSELY WITHOUT TOUCHING THEM, THE POWER BAR ON THE SCREEN
+  DECREASES AS YOU FOLLOW YOUR OPPONENT BUT INCREASES IF YOU HIT THEM".
+- In-race and result strings: `TXT_INRACE_TIME` ("TIME"),
+  `TXT_INRACE_CARS_LEFT` ("VEHICLES LEFT"), `TXT_INRACE_CAUGHT` ("CAUGHT"),
+  `TXT_INRACE_TIME_EXTENSION` ("TIME EXTENSION!"),
+  `TXT_RACE_RESULTS_OPPONENTS_CAUGHT` ("OPPONENTS DRAFTED") and
+  `TXT_RACE_RESULTS_TIME_REMAINING` ("TIME REMAINING").
+- Two tables in `game/DATA/ASCII/TUNING/`, laid out like OVERTAKE's: per track,
+  one row for each of `CLASSIC`, `MODERN`, `OFFROAD`, `PERFORMANCE` and
+  `VINTAGE` with EASY, MEDIUM and HARD values. They load through
+  `loadDraftingTables` (`engine/src/formats/databases.ts`).
+  - `DRTIME.DAT`, "DRAFTING TIME LIMITS", with the note "Any value other than
+    0.0f will override the default of 90 seconds". Most values are 30 s; some
+    are 45 s or 15–25 s. Every `VINTAGE` row is 0, so a `VINTAGE` car reads
+    the 90 s default on every track.
+  - `DRMOD.DAT`, "DRAFTING AI MOD", with the note "Any value other than -0.1f
+    will override the defaults set in gamedata.dat". Its values run from -0.75
+    to 0.02, mostly -0.12 and -0.1.
+- `GAMEDATA.DAT` `:AI_DRAFTING_POWER_MODIFIER`: -0.05 on EASY, MEDIUM and HARD.
+- No `QRACE_*.DAT` preset uses the mode, so it is not in the Quick Race
+  rotation. `COMPETITION10` has `DRAFTING` rounds.
+
+**Two quirks in the data.**
+
+- **`DRTIME`'s repeated tracks.** The file has 141 `:TRACK` blocks for 127
+  tracks: fourteen reverse tracks (`ENGAR` first, then the other England,
+  Japan, Pacific, Alaska and oval reverse tracks) appear twice, each time with
+  the same rows. The shared parser, `parseTrackGroupValues`,
+  rejects a repeated track, and still does for every other file (the Rust
+  `fr3-formats` corpus test records `DRTIME.DAT` as its one failure). Only the
+  DRAFTING loader passes `identicalDuplicateTracks`, which drops a repeat whose
+  rows match row for row and still rejects one that differs.
+- **The modifiers are offsets.** `AI_DRAFTING_POWER_MODIFIER` (-0.05) and
+  `DRMOD` (-0.75 to 0.02, with -0.1 meaning "use GAMEDATA") cannot be power
+  multipliers the way OVERTAKE's `AI_OVERTAKE_POWER_MODIFIER` (1.0) is: as
+  multipliers they would leave every rival with no power. The engine reads them
+  as offsets from full power, like `AI_RACELINE_POWER_BOOST`.
+
+### Choices this engine makes
+
+None of these are confirmed against `fr3.exe`; they are the engine's own
+reading of the sources above. The code is in `engine/src/game/raceManager.ts`
+(`draftingRules` and `RaceManager.updateDrafting`).
+
+- **Field.** Six cars: the player and five rivals. When it is the CMODE choice
+  (BUTTON6), ROPT shows OPPONENTS 5 and LAPS "-", and neither row can be
+  selected. Difficulty, FIELD and CATCH UP stay free, and catch-up works as in
+  a standard race.
+- **Start.** The usual staggered grid, with the player in its last slot and the
+  five rivals in the five slots ahead, so every rival starts in front.
+- **Time.** The clock starts at the `DRTIME` value for the track, the player
+  car's group (looked up as OVERTAKE does, so `HIGH_PERFORMANCE` reads
+  `PERFORMANCE`) and the difficulty; 0, or no row, reads the 90 s default. It
+  counts down from GO, and each catch adds the same value again, shown with
+  `TIME EXTENSION!`. The values (mostly 30 s against a 90 s default) read best
+  as time per catch: a single 30 s limit for five catches would leave about
+  6 s a rival. Adding, rather than resetting, rewards a quick catch.
+- **Following.** The player follows a rival while the rival's nose is
+  **5–20 m** ahead of the player's along the racing line
+  (`DRAFTING_MIN_GAP`, `DRAFTING_MAX_GAP`; closer than 5 m, about a car length,
+  the cars are bumper to bumper), their lateral offsets differ by at most
+  **1.5 m** (`DRAFTING_LATERAL`, so the player is behind it, not beside it),
+  they are not touching, the player drives forward at **5 m/s** or more
+  (`DRAFTING_MIN_SPEED`) and neither faces the wrong way. With several rivals
+  in that window, the nearest is followed.
+- **The bar.** Each rival has its own bar (the help text's "power bar"),
+  full at the start. Following a rival drains its bar in **3 s**
+  (`DRAFTING_DRAIN_SECONDS`): short enough to finish inside a 15 s clock,
+  long enough to need real following. The bar keeps its level when the
+  player drops back. Contact between the player and a rival (a car-to-car
+  impulse above **50**, `DRAFTING_CONTACT_IMPULSE`, the sweep's contact
+  threshold) gives back **25%** of that rival's bar once per hit
+  (`DRAFTING_CONTACT_REFILL`), and the bar does not drain while they touch.
+  A contact lasts **0.3 s** after its last such impulse
+  (`DRAFTING_CONTACT_HOLD`): collisions report an impulse only while the cars
+  close on each other, so two cars pressed together read 0 on some frames,
+  and without the hold each of those gaps would make the next frame a new hit.
+  Contact between two rivals does nothing.
+- **A catch.** An empty bar catches the rival. It leaves the race the way an
+  ELIMINATION knock-out does: it is no longer stepped, collided with, drawn or
+  seen as traffic (`RaceManager.isEliminated`), and it takes the last place
+  still open in the standings. The HUD shows the car's name with `CAUGHT`, and
+  `TIME EXTENSION!` under it, unless it was the last rival.
+- **Win and loss.** Catching all five wins, and the race ends at once.
+  Otherwise the race ends with a loss when the clock reaches 0. A frame that
+  runs past 0 is cut short there. Laps never end the race: a DRAFTING race is
+  built with one lap (`DRAFTING_LAPS`), and completing laps finishes no car.
+  As in the other modes, the AI then takes over the player's car and results
+  open 2.2 s later.
+- **AI power.** The rivals race at `1 + DRMOD` power where `DRMOD` overrides
+  (any value but -0.1), else at `1 + AI_DRAFTING_POWER_MODIFIER` (0.95)
+  (`DraftingRules.aiPower`). On ENGAF a `CLASSIC` car's rivals get 0.84; on
+  ENGBF a `MODERN` car's get 0.94.
+- **No boost, no slipstream physics.** As in `RACING`, there are no boost
+  charges, the player's boost key does nothing and the AI never boosts. The
+  slipstream is only the rule above: following a car gives no speed.
+- **HUD.** The position panel shows `TXT_INRACE_TIME` and the time left in
+  whole seconds, rounded up, as OVERTAKE's does. The lap panel shows
+  `TXT_INRACE_CARS_LEFT` and the rivals still to catch (`3/5`); like
+  OVERTAKE's count label, a wider translation moves left to end at the screen
+  edge. The boost panel shows the followed rival's bar, the ten lower segments
+  lit in proportion, with the rival's name under it in the focus gold while the
+  player follows it. When the player drops back, the last rival followed stays
+  on the panel until it is caught. There are no lap timer rows
+  (`buildHudDrawList` in `engine/src/ui/hudModel.ts`).
+- **Results.** RCRES shows `TXT_RACE_RESULTS_WON` ("YOU WIN") or
+  `TXT_RACE_RESULTS_LOST` ("YOU LOSE") in place of the finishing position,
+  then `TXT_RACE_RESULTS_OPPONENTS_CAUGHT` with the count (`2/5`) and, on a
+  win, `TXT_RACE_RESULTS_TIME_REMAINING`, in OVERTAKE's wider label column
+  (`draftingResultRows` in `engine/src/app.ts`).
+- **Cups.** Cups race every mode the engine plays (`SUPPORTED_RACE_MODES`), so
+  `COMPETITION10`'s two DRAFTING rounds (ENGBF and FUKUOKA) play, and the cup
+  is unlocked in both builds. A round scores from the race's final standings:
+  the rivals still racing in their order, then the caught ones in the last
+  places, the first caught last (see [Cups](#cups)).
+- **The Rust build.** The rules above (the `DRTIME`/`DRMOD` tables, the clock
+  and its extensions, the slipstream bars, contacts and catches) are ported to
+  `fr3-physics` (`RaceMode::Drafting`, `drafting_rules`, `RaceManager`), and
+  `fr3-formats` loads the two tables with the same `identicalDuplicateTracks`
+  check. `fr3-play` plays the mode (`PLAYABLE_MODES`): CMODE offers it as
+  `BUTTON6`, ROPT fixes 5 opponents and shows LAPS as `-`, `?mode=DRAFTING`
+  and `--mode DRAFTING` start it, and `?cup=COMPETITION10&round=2` (or 4)
+  races a cup round. Its session loads `DRTIME`/`DRMOD`, builds the race with
+  `drafting_rules` for the player car's group and the difficulty, races the
+  rivals at the rules' power, and reports every car-to-car impulse to the race
+  (`report_contact`), as the sweep does. Its HUD (`hud.rs`) shows the clock in
+  place of the position, `VEHICLES LEFT` in place of the lap, the followed
+  rival's bar with its name (gold while following), and the `CAUGHT` and
+  `TIME EXTENSION!` callouts for 2 s after a catch; the finish banner reads
+  YOU WIN or YOU LOSE, and RCRES shows the rows above (`TimedResult` in
+  `ui/menu.rs`).
+
+### Checking it
+
+`engine/tests/draftingMode.test.ts` covers the table lookups against the real
+files (the 0 and -0.1 fallbacks, `HIGH_PERFORMANCE`, and every installed track
+and group), `DRTIME`'s repeated tracks, the start grid, following in and out
+of the window, the nearest rival, contact refills, a catch, the win, laps not
+ending the race, the loss at 0, the HUD, the RCRES rows, DRAFTING cup rounds
+and the race sweep's DRAFTING mode. `engine/tests/app.test.ts` and
+`engine/tests/menuHud.test.ts` cover CMODE, ROPT and RCRES in every installed
+language. `npm --prefix engine run race-sweep -- --mode DRAFTING` races every
+installed track ([race-sweep.md](race-sweep.md#drafting-257) has the results).
+
+In Rust, the `fr3-physics` unit tests cover the table fallbacks, the
+constructor's errors, the grid, following, refills and held contacts, catches,
+the win and the loss. `engine/scripts/rust-oracle-race-rules.ts` plays DRAFTING
+scenarios (with a chasing player and reported contacts) and, with `--races`,
+real DRAFTING races, which `race_oracle.rs` replays bit for bit;
+`rust-oracle-ai.ts`'s `--races` sweeps include DRAFTING for `ai_oracle.rs`, and
+`rust-oracle-sound.ts` checks the `DRTIME`/`DRMOD` parse, with fuzzed repeated
+tracks, against `fr3-formats`. In `fr3-play`, `tests/race.rs` holds the player
+in a rival's slipstream, rams it (the contact refills its bar by a quarter
+through `report_contact`) and catches it, `tests/drafting_menu.rs` checks CMODE,
+ROPT and the RCRES rows, `rust-oracle-field.ts` writes DRAFTING's five-rival
+fields for `field_oracle.rs`, and `bench.mjs --mode DRAFTING` (or `--cup
+COMPETITION10 --round 2`) races it in the browser build.
+
 ## Cups
 
 The front end's **SHUFFLE COMPETITION** entry runs the cups in
-`game/DATA/ASCII/COMP.DAT`. Thirteen of the 14 cups can be played:
-`COMPETITION1` to `COMPETITION9` and `COMPETITION11` to `COMPETITION14`.
-`COMPETITION10` is shown but locked, because it has rounds in a mode the engine
-does not play yet (`DRAFTING`; its `OVERTAKE` rounds would play). As with the modes above, everything below the data
+`game/DATA/ASCII/COMP.DAT`. All 14 cups can be played. `COMPETITION10`, the
+last to unlock, races `OVERTAKE`, `DRAFTING` and `ELIMINATION` rounds. A cup
+with a round in a mode the engine does not play (`DUEL` or a locked mode) is
+shown but locked; no `COMP.DAT` cup has one. As with the modes above, everything below the data
 list is this engine's own reading, not byte-checked evidence of how `fr3.exe`
 runs cups.
 
@@ -377,13 +558,16 @@ runs cups.
   cups one AI rival drives the player's model. The field is used as listed:
   no car is swapped out or added (`RaceSetup.fixedField`).
 - **Rounds.** Each round races its own track, lap count and mode with the
-  cup's difficulty and car. Catch-up stays on, as in Quick Race. Elimination
-  and Racing Line rounds play exactly as described above.
+  cup's difficulty and car. Catch-up stays on, as in Quick Race. Elimination,
+  Racing Line, Overtake and Drafting rounds play exactly as described above.
 - **Points.** 10, 8, 6, 4, 2 and 1 points for 1st to 6th (`CUP_POINTS` in
   `engine/src/game/cupSession.ts`). The places are the round's RCRES order. A
   car knocked out of an Elimination round scores from its locked place (5th
   and 6th after lap 1, 3rd and 4th after lap 2). If the player is knocked out,
-  the cars still racing score in the order RCRES lists them.
+  the cars still racing score in the order RCRES lists them. Overtake and
+  Drafting rounds, whose RCRES shows YOU WIN or YOU LOSE instead of an order,
+  score from the race's final standings: in Drafting, the caught rivals hold
+  the last places, the first caught last.
 - **Ties.** Level on points, the car with more 1st places is ahead, then more
   2nd places, and so on. If still level, the better place in the latest round
   decides, then the round before. A car that never finished a round sorts
@@ -429,6 +613,44 @@ runs cups.
   resume, and confirming ENDC. Esc on CMPDS before round 1 drops the cup it
   had not started. Quick Race and Single Player run exactly as they do outside
   a cup. Esc on ERND goes back to the standings rather than dropping the cup.
+
+### The Rust build
+
+The Rust build (`rust/crates/fr3-play`) shares every choice above rather than
+making its own: `fr3_play::cup` (`rust/crates/fr3-play/src/cup.rs`) ports
+`cupSession.ts`, with the same points table, row matching, `restore` errors and
+tie-breaks, and `tests/cup_oracle.rs` replays every `COMP.DAT` cup and seeded,
+fuzzed seasons from `engine/scripts/rust-oracle-cup.ts` with no differences
+allowed. Like the TypeScript build it plays all 14 cups (`COMPETITION10`'s
+DRAFTING rounds included). Its cup screens are ported from the TypeScript
+build's (`rust/crates/fr3-play/src/ui/menu.rs`): GAMEF's SHUFFLE COMPETITION
+opens CMPSL, then CMPDS, each round, RCRES, CMPR, ERND and, after the last
+round, ENDC, with the same layout fixes, locked cups, controls and Esc rules
+as above, and `tests/cup_menu.rs` drives a whole cup through them. A cup round
+launched from CMPDS races exactly what `?cup=COMPETITIONn&round=k` in the page
+(or `--cup COMPETITIONn --round k` natively) races: the round's car, fixed
+field, track, laps, mode and difficulty. It saves cup progress as this
+build does (`fr3_play::cup_progress`, a port of `cupProgress.ts`): the same
+`fr3.cupProgress.v1` value, written after each round but the last, kept and
+removed on the same events, and checked the same way on loading, so a save
+written by either build resumes in the other. In the browser it is kept in
+`localStorage` under that key. Natively it is the file `cup-progress.json` in
+the per-user data directory (`$XDG_DATA_HOME/fr3-play`, else
+`~/.local/share/fr3-play`; `~/Library/Application Support/fr3-play` on macOS;
+`%APPDATA%\fr3-play` on Windows), or in `--save-dir DIR`. It is written to a
+temporary file that is then renamed over the save, so a crash cannot leave
+half of one. `tests/cup_oracle.rs` checks that the Rust writer writes every
+fuzzed season's save byte for byte as `saveCupProgress` does, and that the
+parser accepts or refuses each save the oracle lists exactly as
+`parseCupProgress` does: the seasons' saves, every kind of bad save below,
+and valid saves written in other ways. The JSON reader is stricter in three
+corners neither build writes: a lone UTF-16 surrogate escape, a number beyond
+the double range, or nesting deeper than 128 levels anywhere in the value
+makes the save ignored. If storage is missing, blocked or full, or the
+directory cannot be written (one log line natively), the cup is still kept in
+memory: CMPSL resumes it until the game is closed or the page reloaded. Only
+rewards remain. The Rust build is never research evidence: its cup rules are
+the same reimplementation choices.
   The confirmation prompts (`TXT_COMPETITION_CONFIRM_*`) are not shown.
 - **Bad or missing saves.** A save with an unknown version, a cup that is
   not in `COMP.DAT` or cannot be played, no round raced or none left, an id
