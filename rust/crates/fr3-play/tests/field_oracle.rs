@@ -99,6 +99,7 @@ fn menu_fields_match_the_typescript_engine() {
                     },
                     automatic: true,
                     opponent_ids: strings(&line["opponentIds"]),
+                    cup: None,
                 };
                 let setup = race_setup(&launch, false, &tables, &shuffled);
                 if setup.opponents != strings(&line["picked"]) {

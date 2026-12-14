@@ -622,12 +622,19 @@ making its own: `fr3_play::cup` (`rust/crates/fr3-play/src/cup.rs`) ports
 tie-breaks, and `tests/cup_oracle.rs` replays every `COMP.DAT` cup and seeded,
 fuzzed seasons from `engine/scripts/rust-oracle-cup.ts` with no differences
 allowed. Like the TypeScript build it plays all 14 cups (`COMPETITION10`'s
-DRAFTING rounds included). So far it races a single round
-straight away (`?cup=COMPETITIONn&round=k` in the page, `--cup COMPETITIONn
---round k` natively) with the round's car, fixed field, track, laps, mode and
-difficulty; its SHUFFLE COMPETITION button stays disabled until the CMPSL,
-CMPDS and ENDC screens and saved progress are ported. The Rust build is never
-research evidence: its cup rules are the same reimplementation choices.
+DRAFTING rounds included). Its cup screens are ported from the TypeScript
+build's (`rust/crates/fr3-play/src/ui/menu.rs`): GAMEF's SHUFFLE COMPETITION
+opens CMPSL, then CMPDS, each round, RCRES, CMPR, ERND and, after the last
+round, ENDC, with the same layout fixes, locked cups, controls and Esc rules
+as above, and `tests/cup_menu.rs` drives a whole cup through them. A cup round
+launched from CMPDS races exactly what `?cup=COMPETITIONn&round=k` in the page
+(or `--cup COMPETITIONn --round k` natively) races: the round's car, fixed
+field, track, laps, mode and difficulty. Only saved progress and rewards
+remain. Cup progress lives in memory: ERND's MAIN MENU keeps the cup, and
+CMPSL resumes it ("NEXT ROUND: ROUND n") until the game is closed or the page
+reloaded, and nothing is written to `localStorage` or a save file yet. The
+Rust build is never research evidence: its cup rules are the same
+reimplementation choices.
   The confirmation prompts (`TXT_COMPETITION_CONFIRM_*`) are not shown.
 - **Bad or missing saves.** A save with an unknown version, a cup that is
   not in `COMP.DAT` or cannot be played, no round raced or none left, an id

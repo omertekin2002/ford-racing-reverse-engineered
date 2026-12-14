@@ -2,11 +2,16 @@
 //! stack and the values the screens change) and the screens `buildScreenScene` in `engine/src/app.ts` wires up: the
 //! title (START.UI), the main menu (GAMEF.UI), race mode (CMODE.UI), car (CAR.UI) and track (TRACK.UI) select, the
 //! race options (ROPT.UI), the options (OPTS.UI and its GMOPT, AUDIO, DISP, CTRLS and CRED pages), the pause screen
-//! (PAUSE.UI) and the results (RCRES.UI, then RCEND.UI). Each opens its real `.UI` script with the texts, textures
-//! and layout fr3.exe sets from code, as the TypeScript build does.
+//! (PAUSE.UI), the results (RCRES.UI, then RCEND.UI) and the Shuffle Competition cups: cup select (CMPSL.UI), cup
+//! details (CMPDS.UI), the standings after a round (CMPR.UI), the end of a round (ERND.UI) and of the cup (ENDC.UI).
+//! Each opens its real `.UI` script with the texts, textures and layout fr3.exe sets from code, as the TypeScript build
+//! does. A cup in progress lives in memory only: MAIN MENU on ERND keeps it for CMPSL to resume, as the TypeScript
+//! build's saved progress does, until the process ends.
 
 use fr3_audio::MenuSound;
 use fr3_physics::race::RaceMode;
+
+use crate::cup::{CupDefinition, CupFinisher, CupLaunch, CupSession};
 
 use super::assets::UiAssets;
 use super::runtime::{Direction, DrawItem, ListRow, UiRect, UiScreen};
@@ -31,6 +36,11 @@ pub enum State {
     Pause,
     Results,
     RaceEnd,
+    CupSelect,
+    CupDetails,
+    CupStandings,
+    CupRoundEnd,
+    CupEnd,
 }
 
 impl State {
@@ -52,6 +62,11 @@ impl State {
             State::Pause => "UI/PAUSE.UI",
             State::Results => "UI/RCRES.UI",
             State::RaceEnd => "UI/RCEND.UI",
+            State::CupSelect => "UI/CMPSL.UI",
+            State::CupDetails => "UI/CMPDS.UI",
+            State::CupStandings => "UI/CMPR.UI",
+            State::CupRoundEnd => "UI/ERND.UI",
+            State::CupEnd => "UI/ENDC.UI",
             State::Loading | State::InGame => return None,
         })
     }
@@ -68,6 +83,8 @@ impl State {
             State::OptionsDisplay => "TXT_TITLE_OPTIONS_DISPLAY",
             State::OptionsControls => "TXT_TITLE_OPTIONS_CONTROL",
             State::OptionsCredits => "TXT_TITLE_OPTIONS_CREDITS",
+            State::CupSelect => "TXT_TITLE_COMPETITION_SELECT",
+            State::CupStandings => "TXT_RACE_RESULTS_COMPETITION_RESULT",
             _ => return None,
         })
     }
@@ -93,10 +110,13 @@ impl State {
 
     /// Screens drawn over the last race (`OVER_RACE_STATES`).
     pub fn over_race(self) -> bool {
-        matches!(self, State::Pause | State::Results | State::RaceEnd)
+        matches!(
+            self,
+            State::Pause | State::Results | State::RaceEnd | State::CupStandings | State::CupRoundEnd
+        )
     }
 
-    pub const SCRIPTED: [State; 15] = [
+    pub const SCRIPTED: [State; 20] = [
         State::Start,
         State::MainMenu,
         State::ModeSelect,
@@ -112,6 +132,11 @@ impl State {
         State::Pause,
         State::Results,
         State::RaceEnd,
+        State::CupSelect,
+        State::CupDetails,
+        State::CupStandings,
+        State::CupRoundEnd,
+        State::CupEnd,
     ];
 }
 
@@ -157,6 +182,48 @@ pub fn code_set_textures() -> Vec<&'static str> {
     out.extend(crate::session::PLAYABLE_MODES.map(mode_icon));
     out
 }
+
+/// `GRAPHICS\GAME\CMPICON\<ICON_FILENAME>.PSD`: a cup's CMPSL icon (`cupIconTexture`).
+pub fn cup_icon(icon: &str) -> String {
+    format!("GRAPHICS\\GAME\\CMPICON\\{icon}.PSD")
+}
+
+/// COMP_ICON_6's position as CMPSL.UI writes it, on lines missing their `:` prefix (`CMPSL_ICON6_POSITION`).
+pub const CMPSL_ICON6_POSITION: (f64, f64) = (0.314063, 0.510417);
+/// CMPSL.UI's fourteen cup icons (`CUP_ICON_NODES`).
+pub const CUP_ICON_NODES: [&str; 14] = [
+    "COMP_ICON_1",
+    "COMP_ICON_2",
+    "COMP_ICON_3",
+    "COMP_ICON_4",
+    "COMP_ICON_5",
+    "COMP_ICON_6",
+    "COMP_ICON_7",
+    "COMP_ICON_8",
+    "COMP_ICON_9",
+    "COMP_ICON_10",
+    "COMP_ICON_11",
+    "COMP_ICON_12",
+    "COMP_ICON_13",
+    "COMP_ICON_14",
+];
+/// Alpha scale of a faded (locked) graphic (`FADED_GRAPHIC_ALPHA`).
+pub const FADED_GRAPHIC_ALPHA: f64 = 0.35;
+/// CMPDS.UI's table lists (`CMPDS_LISTS`): round number, round name, place, points.
+pub const CMPDS_LISTS: [&str; 4] = [
+    "COMPETITION_TABLE_COLUMN_TYPE_ROUND_NUMBER_LIST_BOX",
+    "COMPETITION_TABLE_COLUMN_TYPE_ROUND_NAME_LIST_BOX",
+    "COMPETITION_TABLE_COLUMN_TYPE_PLACE_LIST_BOX",
+    "COMPETITION_TABLE_COLUMN_TYPE_POINTS_LIST_BOX",
+];
+const CMPDS_PLACE_HEADER: &str = "COMPETITION_TABLE_COLUMN_TYPE_PLACE_HEADER_TEXT";
+/// CMPDS.UI's table columns in their parent's units (`CMPDS_TABLE`): the name, place and points columns' x, one
+/// parent unit in screen widths once TABLE_BACKGROUND has opened, and the gap between columns.
+const CMPDS_TABLE: (f64, f64, f64, f64, f64) = (0.03719, 0.606055, 0.83437, 0.75625, 0.02);
+/// The table rows' font (the headers' FONT 2).
+const CMPDS_FONT: usize = 2;
+/// VERTICAL_BOTTOM_BAR's PCEnter prompt: a click on it continues (CMPR, ENDC).
+const BOTTOM_BAR_NODES: [&str; 3] = ["MENUBAR", "MENUBAR_ICON", "MENUBAR_PULSE"];
 
 const MENU_PULSE_SECONDS: f64 = 0.266667;
 const ARROW_PX: f64 = 19.0;
@@ -287,6 +354,8 @@ pub struct ResultRow {
     /// The time column as `formatResultsRowTimes` writes it.
     pub time: String,
     pub eliminated: bool,
+    /// The car's id, which a cup round's finishing order records.
+    pub car_id: String,
 }
 
 /// What RCRES.UI shows for an OVERTAKE race.
@@ -368,6 +437,17 @@ pub struct Launch {
     pub automatic: bool,
     /// AI cars that race first, before the FIELD picks (a QUICK RACE preset's participants).
     pub opponent_ids: Vec<String>,
+    /// A cup round: the race is [`crate::cup::cup_round_setup`]'s for it (the cup's car, fixed field, track, laps,
+    /// mode and difficulty), not the options above.
+    pub cup: Option<CupLaunch>,
+}
+
+/// A COMP.DAT cup on CMPSL (`MenuCup`): playable when every round is a mode this build plays and its car, rivals and
+/// tracks are installed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MenuCup {
+    pub definition: CupDefinition,
+    pub playable: bool,
 }
 
 /// What the front end asks the game to do (`MenuCommand`).
@@ -417,6 +497,10 @@ enum Act {
     Restart,
     Quit,
     ResetControls,
+    CupSelect,
+    NextRound,
+    CupMainMenu,
+    RetireCup,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -436,6 +520,7 @@ enum Key {
     Transmission,
     Autosave,
     TrackMap,
+    Cup,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -448,6 +533,8 @@ enum Action {
     TrackGroup(String),
     /// CMODE.UI: pick the mode, then continue.
     Mode(RaceMode),
+    /// CMPSL.UI COMP_ICON_n: select that cup (the selected one again enters it).
+    Cup(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -481,6 +568,10 @@ struct Extra {
     /// CRED: the list's position and height.
     credits: Option<(f64, f64)>,
     dimmed: Vec<&'static str>,
+    /// Graphics drawn at [`FADED_GRAPHIC_ALPHA`] (CMPSL's locked cups).
+    faded: Vec<&'static str>,
+    /// CMPR, ENDC: a click on the bottom bar's prompt confirms.
+    confirm_on_bottom_bar: bool,
 }
 
 /// An open screen (`AppMenuScene`).
@@ -525,6 +616,16 @@ pub struct MenuController {
     results_mode: Option<RaceMode>,
     results_timed: Option<TimedResult>,
     commands: Vec<Command>,
+    cups: Vec<MenuCup>,
+    /// The cup selected on CMPSL.
+    cup_index: usize,
+    /// The cup in progress; dropped on retire, main menu, quit and any race that is not one of its rounds.
+    cup: Option<CupSession>,
+    /// The cup kept after its last completed round (the TypeScript build's saved cup, here in memory): CMPSL resumes
+    /// it. Only RETIRE, confirming ENDC, the last round and starting another cup's round 1 drop it.
+    saved_cup: Option<CupSession>,
+    /// From a cup round's launch until its finishing order is recorded.
+    cup_round_pending: bool,
 }
 
 fn groups_of<'a>(groups: impl Iterator<Item = Option<&'a String>>) -> Vec<String> {
@@ -648,6 +749,77 @@ fn set_screen_position(screen: &mut UiScreen, assets: &UiAssets, id: &str, x: f6
     screen.set_position(id, (x - origin.x) / sx, (y - origin.y) / sy);
 }
 
+/// Fits CMPDS's table to its rows (`layoutCupDetailsTable`): the rows use the headers' FONT 2 (the lists have none,
+/// so they would use the wide font 0), the place column right-aligns against the points column (its header too), and
+/// the name column ends where the widest place starts, so a long round name is cut rather than drawn under the place.
+/// Returns the name column's width.
+fn layout_cup_details_table(screen: &mut UiScreen, assets: &UiAssets, places: &[String]) -> f64 {
+    for id in CMPDS_LISTS {
+        screen.set_font(id, CMPDS_FONT);
+    }
+    let (name_x, place_x, points_x, unit, gap) = CMPDS_TABLE;
+    let place_width = points_x - place_x - gap;
+    for id in [CMPDS_LISTS[2], CMPDS_PLACE_HEADER] {
+        screen.set_size(id, Some(place_width), None);
+        screen.set_text_justify(id, 2);
+    }
+    let widest = places
+        .iter()
+        .filter_map(|text| assets.measure_text(CMPDS_FONT, text))
+        .map(|width| width / 640.0 / unit)
+        .fold(0.0, f64::max);
+    let name_width = (place_x + place_width - widest - gap / 2.0 - name_x).max(0.1);
+    screen.set_size(CMPDS_LISTS[1], Some(name_width), None);
+    name_width
+}
+
+/// The topmost of `ids` drawn under a point, by its rect or its text (`drawItemAt`).
+fn draw_item_at(screen: &UiScreen, assets: &UiAssets, ids: &[&str], x: f64, y: f64) -> Option<String> {
+    let items = screen.draw_items(assets);
+    items
+        .iter()
+        .rev()
+        .filter(|item| item.list_row.is_none() && ids.iter().any(|id| id.eq_ignore_ascii_case(&item.id)))
+        .filter(|item| item.texture.is_some() || item.text.is_some())
+        .find(|item| item.rect.contains(x, y) || drawn_text_extent(assets, item).is_some_and(|r| r.contains(x, y)))
+        .map(|item| item.id.clone())
+}
+
+/// `text` cut to `max_width` reference pixels (a 640-wide screen) in `font`: unchanged when it fits, otherwise trimmed
+/// at the end and closed with "..." (`fitTextLine`). Unchanged without the font.
+fn fit_text_line(assets: &UiAssets, font: usize, text: &str, max_width: f64) -> String {
+    let fits = |t: &str| assets.measure_text(font, t).is_none_or(|w| w <= max_width);
+    if fits(text) {
+        return text.to_owned();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    for length in (1..chars.len()).rev() {
+        let head: String = chars[..length].iter().collect();
+        let cut = format!("{}...", head.trim_end());
+        if fits(&cut) {
+            return cut;
+        }
+    }
+    "...".to_owned()
+}
+
+/// A race mode's short name (RCRES's MODETITLE strings), or the id spelled out for a mode this build lacks.
+fn mode_name(assets: &UiAssets, gameplay_id: &str) -> String {
+    crate::session::playable_mode(gameplay_id)
+        .and_then(|mode| assets.lookup(mode_text(mode).0))
+        .map_or_else(|| gameplay_id.replace('_', " "), str::to_owned)
+}
+
+/// CMPDS's next-round detail (`cupRoundDetail`): track, race type and laps; OVERTAKE and DRAFTING end on their clock
+/// or target, never on laps, so their rounds show no lap count.
+pub fn cup_round_detail(track: &str, mode: &str, gameplay_id: &str, laps: &str) -> String {
+    if gameplay_id == "OVERTAKE" || gameplay_id == "DRAFTING" {
+        format!("{track}, {mode}")
+    } else {
+        format!("{track}, {mode}, {laps}")
+    }
+}
+
 fn pin_menu_bar(screen: &mut UiScreen, scope: &str, x: f64, y: f64) {
     screen.set_position(&format!("{scope}/MENUBAR"), x, y);
     screen.set_texture(&format!("{scope}/MENUBAR_ICON"), Some(PC_ENTER_ICON));
@@ -698,7 +870,44 @@ impl MenuController {
             results_mode: None,
             results_timed: None,
             commands: Vec::new(),
+            cups: Vec::new(),
+            cup_index: 0,
+            cup: None,
+            saved_cup: None,
+            cup_round_pending: false,
         }
+    }
+
+    /// The cups CMPSL offers; the first playable one is selected.
+    pub fn set_cups(&mut self, cups: Vec<MenuCup>) {
+        self.cup_index = cups.iter().position(|c| c.playable).unwrap_or(0);
+        self.cups = cups;
+    }
+
+    pub fn cups(&self) -> &[MenuCup] {
+        &self.cups
+    }
+
+    /// The cup selected on CMPSL.
+    pub fn cup_index(&self) -> usize {
+        self.cup_index
+    }
+
+    /// The cup in progress.
+    pub fn cup(&self) -> Option<&CupSession> {
+        self.cup.as_ref()
+    }
+
+    /// The cup kept between rounds, which CMPSL resumes.
+    pub fn saved_cup(&self) -> Option<&CupSession> {
+        self.saved_cup.as_ref()
+    }
+
+    fn car_name(&self, car_id: &str) -> String {
+        self.cars
+            .iter()
+            .find(|c| c.id.eq_ignore_ascii_case(car_id))
+            .map_or_else(|| car_id.to_owned(), |c| c.name.clone())
     }
 
     /// Opens the title screen (call once the assets are in).
@@ -856,13 +1065,21 @@ impl MenuController {
         match self.state {
             State::CarSelect if self.car_page == Page::Item => Some(Key::Car),
             State::TrackSelect if self.track_page == Page::Item => Some(Key::Track),
+            State::CupSelect => Some(Key::Cup),
             _ => None,
         }
     }
 
     fn confirm_default(&mut self, assets: &UiAssets) {
         match self.state {
-            State::CarSelect | State::TrackSelect | State::ModeSelect | State::Results => {
+            State::CarSelect
+            | State::TrackSelect
+            | State::ModeSelect
+            | State::Results
+            | State::CupSelect
+            | State::CupDetails
+            | State::CupStandings
+            | State::CupEnd => {
                 self.activate(assets, Act::Continue);
             }
             State::RaceOptions => {
@@ -904,10 +1121,25 @@ impl MenuController {
                 self.refresh(assets);
                 self.activate(assets, Act::Continue)
             }
+            Action::Cup(index) => self.select_cup(assets, index),
         }
     }
 
-    fn pointer_action(&self, _assets: &UiAssets, x: f64, y: f64) -> Option<Action> {
+    /// CMPSL: a click on a cup's icon selects it; on the selected one it enters it (`selectCup`).
+    fn select_cup(&mut self, assets: &UiAssets, index: usize) -> bool {
+        if self.state != State::CupSelect || index >= self.cups.len() {
+            return false;
+        }
+        if index == self.cup_index {
+            return self.activate(assets, Act::Continue);
+        }
+        self.cup_index = index;
+        self.sound(MenuSound::Navigate);
+        self.refresh(assets);
+        true
+    }
+
+    fn pointer_action(&self, assets: &UiAssets, x: f64, y: f64) -> Option<Action> {
         // The car page steps the car back or on with a click on the turntable's left or right half; the track page
         // steps with a click on its right half (TRACK_CYCLE_RECT).
         match self.state {
@@ -917,6 +1149,12 @@ impl MenuController {
                 inside.then(|| Action::Step(Key::Car, if x < rx + rw / 2.0 { -1 } else { 1 }))
             }
             State::TrackSelect if self.track_page == Page::Item => (x >= 0.5).then_some(Action::Adjust(Key::Track)),
+            State::CupSelect => {
+                let screen = &self.scene.as_ref()?.screen;
+                let hit = draw_item_at(screen, assets, &CUP_ICON_NODES, x, y)?;
+                let index = CUP_ICON_NODES.iter().position(|id| id.eq_ignore_ascii_case(&hit))?;
+                Some(Action::Cup(index))
+            }
             _ => None,
         }
     }
@@ -932,6 +1170,23 @@ impl MenuController {
     ) {
         if self.state != State::InGame {
             return;
+        }
+        if let Some(cup) = &mut self.cup
+            && self.cup_round_pending
+            && !cup.finished()
+        {
+            let finishers: Vec<CupFinisher> = (rows.iter().enumerate())
+                .map(|(index, row)| CupFinisher {
+                    car_id: row.car_id.clone(),
+                    is_player: Some(index) == player,
+                })
+                .collect();
+            if let Err(error) = cup.record_round(&finishers) {
+                log::warn!("cup: {error}");
+            }
+            self.cup_round_pending = false;
+            // `saveCup`: a finished cup has nothing left to resume.
+            self.saved_cup = (!cup.finished()).then(|| cup.clone());
         }
         self.standings = rows;
         self.results_player = player;
@@ -958,6 +1213,7 @@ impl MenuController {
             automatic: setup.automatic,
             // RETRY races the same cars, the sweep lineup included.
             opponent_ids: crate::session::race_opponents(setup, &setup.car),
+            cup: None,
         };
         self.race_options = launch.options;
         self.active = Some(launch);
@@ -978,6 +1234,7 @@ impl MenuController {
 
     /// The race failed to load: back to the main menu.
     pub fn race_failed(&mut self, assets: &UiAssets) {
+        self.end_cup();
         self.active = None;
         self.reset(assets, State::MainMenu);
     }
@@ -997,6 +1254,7 @@ impl MenuController {
                 let mut launch = self.quick_races[self.quick_index].clone();
                 self.quick_index = (self.quick_index + 1) % self.quick_races.len();
                 launch.automatic = self.settings.automatic;
+                self.end_cup();
                 self.launch(assets, launch, false);
                 true
             }
@@ -1014,6 +1272,7 @@ impl MenuController {
             }
             Act::Continue => self.continue_flow(assets),
             Act::Back => self.back(assets),
+            Act::Launch if self.state == State::CupDetails => self.launch_cup_round(assets),
             Act::Launch => {
                 let Some(car) = self.car() else { return false };
                 let launch = Launch {
@@ -1023,7 +1282,9 @@ impl MenuController {
                     options: self.race_options,
                     automatic: self.settings.automatic,
                     opponent_ids: Vec::new(),
+                    cup: None,
                 };
+                self.end_cup();
                 self.launch(assets, launch, false);
                 true
             }
@@ -1040,12 +1301,41 @@ impl MenuController {
                 true
             }
             Act::Quit => {
+                self.end_cup();
                 self.release_race();
                 self.reset(assets, State::MainMenu);
                 true
             }
             Act::ResetControls => {
                 self.refresh(assets);
+                true
+            }
+            Act::CupSelect => {
+                if self.cups.is_empty() {
+                    return false;
+                }
+                self.go(assets, State::CupSelect);
+                true
+            }
+            Act::NextRound => {
+                if self.cup.as_ref().is_none_or(CupSession::finished) {
+                    return false;
+                }
+                self.go(assets, State::CupDetails);
+                true
+            }
+            Act::CupMainMenu => {
+                self.end_cup();
+                self.release_race();
+                self.reset(assets, State::MainMenu);
+                true
+            }
+            Act::RetireCup => {
+                self.end_cup();
+                self.saved_cup = None;
+                self.release_race();
+                self.history = vec![State::MainMenu];
+                self.open(assets, State::CupSelect);
                 true
             }
         };
@@ -1064,6 +1354,52 @@ impl MenuController {
             Command::Launch(launch)
         });
         self.reset(assets, State::Loading);
+    }
+
+    /// CMPDS's ACCEPT: the cup's next round with its car, field, track, laps, mode and difficulty (`launchCupRound`).
+    fn launch_cup_round(&mut self, assets: &UiAssets) -> bool {
+        let Some(cup) = &self.cup else { return false };
+        let Some((round, mode)) = cup.current_round() else {
+            return false;
+        };
+        let first = cup.round_index() == 0;
+        let definition = &cup.definition;
+        let difficulty = fr3_formats::databases::DifficultyLevel::ALL
+            .iter()
+            .position(|level| *level == definition.difficulty)
+            .unwrap_or(1);
+        let launch = Launch {
+            track: round.track_id.clone(),
+            car: definition.player_car_id.clone(),
+            livery: None,
+            options: RaceOptions {
+                laps: round.laps.max(1.0) as u32,
+                difficulty,
+                mode,
+                opponents: definition.opponent_car_ids.len() as u32,
+                field: FieldType::Mix,
+                catch_up: true,
+            },
+            automatic: self.settings.automatic,
+            opponent_ids: definition.opponent_car_ids.clone(),
+            cup: Some(CupLaunch {
+                cup: definition.id.clone(),
+                round: cup.round_index() + 1,
+            }),
+        };
+        // One cup in progress at a time: starting round 1 of a cup drops the one kept from before.
+        if first {
+            self.saved_cup = None;
+        }
+        self.cup_round_pending = true;
+        self.launch(assets, launch, false);
+        true
+    }
+
+    /// Drops the cup in progress (`endCup`); the one kept between rounds stays.
+    fn end_cup(&mut self) {
+        self.cup = None;
+        self.cup_round_pending = false;
     }
 
     fn release_race(&mut self) {
@@ -1105,11 +1441,62 @@ impl MenuController {
             }
             State::RaceOptions => self.activate(assets, Act::Launch),
             State::Results => {
-                self.reset(assets, State::RaceEnd);
+                self.reset(assets, self.after_results());
+                true
+            }
+            State::CupSelect => {
+                let Some(cup) = self.cups.get(self.cup_index) else {
+                    return false;
+                };
+                if !cup.playable {
+                    return false;
+                }
+                // The kept cup resumes at its next round; any other cup starts over (and drops the kept one once its
+                // round 1 is launched).
+                let resumed = (self.saved_cup.as_ref()).filter(|saved| saved.definition.id == cup.definition.id);
+                let session = match resumed {
+                    Some(saved) => Ok(saved.clone()),
+                    None => CupSession::new(cup.definition.clone()),
+                };
+                match session {
+                    Ok(session) => self.cup = Some(session),
+                    Err(error) => {
+                        log::warn!("cup: {error}");
+                        return false;
+                    }
+                }
+                self.cup_round_pending = false;
+                self.go(assets, State::CupDetails);
+                true
+            }
+            State::CupDetails => self.launch_cup_round(assets),
+            State::CupStandings => {
+                if self.cup.as_ref().is_some_and(CupSession::finished) {
+                    self.release_race();
+                    self.reset(assets, State::CupEnd);
+                } else {
+                    self.reset(assets, State::CupRoundEnd);
+                }
+                true
+            }
+            State::CupEnd => {
+                self.end_cup();
+                self.saved_cup = None;
+                self.release_race();
+                self.reset(assets, State::MainMenu);
                 true
             }
             s if s.is_options() => self.back(assets),
             _ => false,
+        }
+    }
+
+    /// RCRES moves on to RCEND, or in a cup to CMPR.
+    fn after_results(&self) -> State {
+        if self.cup.is_some() {
+            State::CupStandings
+        } else {
+            State::RaceEnd
         }
     }
 
@@ -1238,9 +1625,17 @@ impl MenuController {
                 self.settings.track_map = !s.track_map;
                 true
             }
+            Key::Cup => {
+                if self.state != State::CupSelect || self.cups.len() < 2 {
+                    return false;
+                }
+                self.cup_index = wrap(self.cup_index as i64, 0, self.cups.len() as i64 - 1, step) as usize;
+                true
+            }
         };
         self.race_options = self.race_options.fixed();
-        let changed = changed && (self.race_options != o || self.settings != s || matches!(key, Key::Car | Key::Track));
+        let changed = changed
+            && (self.race_options != o || self.settings != s || matches!(key, Key::Car | Key::Track | Key::Cup));
         if changed {
             self.refresh(assets);
         }
@@ -1272,7 +1667,20 @@ impl MenuController {
                 return true;
             }
             State::Results => {
-                self.reset(assets, State::RaceEnd);
+                self.reset(assets, self.after_results());
+                return true;
+            }
+            // Before round 1 nothing has been raced: leaving drops the cup. Mid-cup, BACK returns to ERND.
+            State::CupDetails => {
+                if self.cup.as_ref().is_some_and(|cup| cup.round_index() == 0) {
+                    self.end_cup();
+                }
+            }
+            // CMPR and ENDC have only the continue prompt: Esc moves on as well.
+            State::CupStandings | State::CupEnd => return self.continue_flow(assets),
+            // Esc never drops a cup: it goes back to the standings.
+            State::CupRoundEnd => {
+                self.reset(assets, State::CupStandings);
                 return true;
             }
             State::RaceEnd => {
@@ -1374,24 +1782,34 @@ impl MenuController {
                 for id in ["BUTTON1", "BUTTON2", "BUTTON3", "BUTTON4"] {
                     Self::reveal(&mut screen, id, true);
                 }
-                // MULTIPLAYER has no split screen here; SHUFFLE COMPETITION (COMP.DAT's cups) is the TypeScript build's.
+                // MULTIPLAYER has no split screen here. BUTTON5 (EXIT TO OS in the script) becomes SHUFFLE COMPETITION
+                // when COMP.DAT has cups.
                 screen.set_enabled("BUTTON3", false);
-                Self::reveal(&mut screen, "BUTTON5", true);
-                screen.set_text("BUTTON5", Some("TXT_MENU_BUTTON_COMPETITION"));
-                screen.set_enabled("BUTTON5", false);
+                let cups = !self.cups.is_empty();
+                Self::reveal(&mut screen, "BUTTON5", cups);
+                if cups {
+                    screen.set_text("BUTTON5", Some("TXT_MENU_BUTTON_COMPETITION"));
+                }
                 Self::reveal(&mut screen, "BUTTON6", false);
                 screen.set_text_raw("GAME_VERSION_INFO", None);
                 screen.enable_selection_bar("MENUBAR");
                 screen.set_focus(Some("BUTTON1"));
                 return_focus(
                     &mut screen,
-                    &[(State::ModeSelect, "BUTTON2"), (State::Options, "BUTTON4")],
+                    &[
+                        (State::ModeSelect, "BUTTON2"),
+                        (State::Options, "BUTTON4"),
+                        (State::CupSelect, "BUTTON5"),
+                    ],
                 );
                 actions = vec![
                     ("BUTTON1", Action::Act(Act::QuickRace)),
                     ("BUTTON2", Action::Act(Act::SinglePlayer)),
                     ("BUTTON4", Action::Act(Act::Options)),
                 ];
+                if cups {
+                    actions.push(("BUTTON5", Action::Act(Act::CupSelect)));
+                }
             }
             State::ModeSelect => {
                 let modes = [
@@ -1659,6 +2077,102 @@ impl MenuController {
                 screen.set_focus(Some("RETRY"));
                 actions = vec![("RETRY", Action::Act(Act::Restart)), ("EXIT", Action::Act(Act::Quit))];
             }
+            State::CupSelect => {
+                // CMPSL.UI writes COMP_ICON_6's position without the leading ':', so the parser skips it and the icon
+                // would sit on COMP_ICON_1's spot: the script's values instead.
+                screen.set_position("COMP_ICON_6", CMPSL_ICON6_POSITION.0, CMPSL_ICON6_POSITION.1);
+                for (index, id) in CUP_ICON_NODES.into_iter().enumerate() {
+                    let cup = self.cups.get(index);
+                    let icon = cup.and_then(|c| c.definition.icon.as_deref());
+                    screen.set_visible(id, icon.is_some());
+                    if let Some(icon) = icon {
+                        screen.set_texture(id, Some(&cup_icon(icon)));
+                    }
+                    if cup.is_some_and(|c| !c.playable) {
+                        extra.faded.push(id);
+                    }
+                }
+                screen.enable_selection_bar("MENUBAR");
+                screen.set_focus(Some("MAIN_COM_BUTTON"));
+                actions = vec![("MAIN_COM_BUTTON", Action::Act(Act::Continue))];
+            }
+            State::CupDetails => self.build_cup_details(assets, &mut screen, &mut actions),
+            State::CupStandings => {
+                let cup = self.cup.as_ref();
+                if let Some(cup) = cup {
+                    screen.set_text("TITLE", Some(&cup.definition.title_key));
+                }
+                let raced = cup.map_or(0, CupSession::round_index);
+                let desc = (raced > 0).then(|| {
+                    let round = format!("TXT_COMP_ROUND_INTRO_{raced}");
+                    format!(
+                        "{} {}",
+                        assets
+                            .lookup("TXT_COMPETITION_DETAILS_POSITION_AFTER")
+                            .unwrap_or("POSITION AFTER"),
+                        assets
+                            .lookup(&round)
+                            .map_or_else(|| format!("ROUND {raced}"), str::to_owned)
+                    )
+                });
+                screen.set_text_raw("RESULT_DESC", desc.as_deref());
+                let rows = cup.map(CupSession::standings).unwrap_or_default();
+                let colour = |player: bool| player.then_some(PLAYER_ROW_RGBA);
+                let list = |text: &dyn Fn(&crate::cup::CupStanding) -> String| -> Vec<ListRow> {
+                    rows.iter()
+                        .map(|row| ListRow {
+                            text: text(row),
+                            colour: colour(row.entrant.is_player),
+                        })
+                        .collect()
+                };
+                screen.set_list_items("POSITION_LIST", list(&|row| row.position.to_string()));
+                screen.set_list_items("CAR_NAME_LIST", list(&|row| self.car_name(&row.entrant.car_id)));
+                screen.set_list_items("POINTS_LIST", list(&|row| row.points.to_string()));
+                arm_vertical_bar(&mut screen, "VERTICAL_BOTTOM_BAR");
+                extra.confirm_on_bottom_bar = true;
+            }
+            State::CupRoundEnd => {
+                // No replays or saves in this build: VIEW REPLAY and SAVE GAME are greyed out and skipped by focus.
+                screen.set_enabled("VIEW_REPLAY_BUTTON", false);
+                screen.set_enabled("SAVE_GAME_BUTTON", false);
+                screen.enable_selection_bar("MENUBAR");
+                screen.set_focus(Some("NEXT_ROUND_BUTTON"));
+                actions = vec![
+                    ("NEXT_ROUND_BUTTON", Action::Act(Act::NextRound)),
+                    ("MAIN_MENU_BUTTON", Action::Act(Act::CupMainMenu)),
+                    ("RETIRE_COMP_BUTTON", Action::Act(Act::RetireCup)),
+                ];
+            }
+            State::CupEnd => {
+                let cup = self.cup.as_ref();
+                let position = cup.map_or(0, CupSession::player_position);
+                let podium = (1..=3).contains(&position);
+                if let Some(cup) = cup {
+                    screen.set_text("COMPETITION_TITLE_TEXT_AREA", Some(&cup.definition.title_key));
+                }
+                let result = match position {
+                    0 => None,
+                    1 => Some("TXT_COMP_RESULTS_1ST"),
+                    2 => Some("TXT_COMP_RESULTS_2ND"),
+                    3 => Some("TXT_COMP_RESULTS_3RD"),
+                    _ => Some("TXT_COMP_RESULTS_4TH"),
+                };
+                screen.set_text("FINAL_POSITION_TEXT_AREA_MOVING", result);
+                // A podium finish shows the cup's icon inside the first laurel; the other two areas stay hidden.
+                let icon = (cup.and_then(|c| c.definition.icon.as_deref()))
+                    .filter(|_| podium)
+                    .map(cup_icon);
+                screen.set_visible("COMPETITION_GRAPHIC_AREA_1", icon.is_some());
+                if let Some(icon) = &icon {
+                    screen.set_texture("COMPETITION_CENTRE_GRAPHIC_1", Some(icon));
+                }
+                for id in ["COMPETITION_GRAPHIC_AREA_2", "COMPETITION_GRAPHIC_AREA_3"] {
+                    screen.set_visible(id, false);
+                }
+                arm_vertical_bar(&mut screen, "VERTICAL_BOTTOM_BAR");
+                extra.confirm_on_bottom_bar = true;
+            }
             State::Loading | State::InGame => return Ok(None),
         }
         Ok(Some(Scene {
@@ -1667,6 +2181,119 @@ impl MenuController {
             actions,
             extra,
         }))
+    }
+
+    /// CMPDS.UI (`buildCupDetailsScene`): the cup's rounds (track, race type), the player's place and points per raced
+    /// round with the next one highlighted, the difficulty, the cup's car and the points so far. ACCEPT starts the next
+    /// round. Rewards and the leaderboard are not part of this build, so their rows are hidden.
+    fn build_cup_details(&self, assets: &UiAssets, screen: &mut UiScreen, actions: &mut Vec<(&'static str, Action)>) {
+        let tr = |key: &str, fallback: &str| assets.lookup(key).unwrap_or(fallback).to_owned();
+        let cup = self.cup.as_ref();
+        let definition = cup.map(|c| &c.definition);
+        if let Some(definition) = definition {
+            screen.set_text("TITLE", Some(&definition.title_key));
+        }
+        let raced = cup.map_or(0, CupSession::round_index);
+        screen.set_text(
+            "ACCEPT",
+            Some(if raced > 0 {
+                "TXT_COMPETITION_DETAILS_NEXT_ROUND"
+            } else {
+                "TXT_TITLE_COMPETITION_ENTER"
+            }),
+        );
+        screen.enable_selection_bar("MENUBAR");
+        screen.set_focus(Some("ACCEPT"));
+        let full_track_name = |id: &str| {
+            self.tracks
+                .iter()
+                .find(|t| t.id.eq_ignore_ascii_case(id))
+                .map_or_else(|| id.to_owned(), |t| t.name.clone())
+        };
+        // "ASUKA BATTLE - SUMMIT TRAILS": the table row names the location after the region.
+        let location = |id: &str| {
+            let name = full_track_name(id);
+            match name.rfind(" - ") {
+                Some(at) => name[at + 3..].to_owned(),
+                None => name,
+            }
+        };
+        let rounds = definition.map_or(&[][..], |d| d.rounds.as_slice());
+        let current = |i: usize| (cup.is_some() && i == raced).then_some(PLAYER_ROW_RGBA);
+        let places: Vec<String> = (0..rounds.len())
+            .map(|i| match cup.and_then(|c| c.place_in(i, crate::cup::CUP_PLAYER_ID)) {
+                Some(place) => format_finishing_position(assets, place),
+                None => tr("TXT_COMPETITION_DETAILS_NOT_RACED", "NOT RACED"),
+            })
+            .collect();
+        let name_width = layout_cup_details_table(screen, assets, &places);
+        let [number_list, name_list, place_list, points_list] = CMPDS_LISTS;
+        let (_, _, _, unit, _) = CMPDS_TABLE;
+        let rows = |text: &dyn Fn(usize) -> String| -> Vec<ListRow> {
+            (0..rounds.len())
+                .map(|i| ListRow {
+                    text: text(i),
+                    colour: current(i),
+                })
+                .collect()
+        };
+        screen.set_list_items(number_list, rows(&|i| (i + 1).to_string()));
+        screen.set_list_items(
+            name_list,
+            rows(&|i| {
+                let round = &rounds[i];
+                let text = format!(
+                    "{}, {}",
+                    location(&round.track_id),
+                    mode_name(assets, &round.gameplay_id)
+                );
+                fit_text_line(assets, CMPDS_FONT, &text, name_width * unit * 640.0)
+            }),
+        );
+        screen.set_list_items(place_list, rows(&|i| places[i].clone()));
+        screen.set_list_items(
+            points_list,
+            rows(&|i| {
+                (cup.and_then(|c| c.rounds().get(i))).map_or_else(
+                    || "-".to_owned(),
+                    |r| r.points_of(crate::cup::CUP_PLAYER_ID).unwrap_or(0).to_string(),
+                )
+            }),
+        );
+        let difficulty = definition.map(|d| format!("TXT_OPTIONS_GAME_DIFFICULTY_{}", d.difficulty.name()));
+        screen.set_text("TABLE_DIFFICULTY", difficulty.as_deref());
+        let points = cup.map_or(0, |c| c.points_of(crate::cup::CUP_PLAYER_ID));
+        screen.set_text_raw(
+            "TABLE_FOOTER_TOTAL_POINTS_TEXT",
+            Some(&format!(
+                "{}  {points}",
+                tr("TXT_COMPETITION_DETAILS_TOTAL_POINTS", "TOTAL POINTS")
+            )),
+        );
+        if let Some(icon) = definition.and_then(|d| d.icon.as_deref()) {
+            screen.set_texture("TABLE_BODY_GRAPHIC_CENTRE", Some(&cup_icon(icon)));
+        }
+        // The details strip: the cup's car, then the round ACCEPT starts in full (track, race type, laps). The
+        // script's second row is the rewards line, which this build does not have.
+        screen.set_text("VEHICLE_CLASS_TXT", Some("TXT_GENERAL_CAR"));
+        let car = definition.map(|d| self.car_name(&d.player_car_id));
+        screen.set_text_raw("COMPETITION_DETAIL_TYPE_VEHICLE_TEXT", car.as_deref());
+        let next = cup.and_then(|_| rounds.get(raced));
+        screen.set_text("REWARDS_TITLE_TXT", next.map(|_| "TXT_COMPETITION_DETAILS_NEXT_ROUND"));
+        let detail = next.map(|round| {
+            let laps = format!("{}", round.laps);
+            cup_round_detail(
+                &full_track_name(&round.track_id),
+                &mode_name(assets, &round.gameplay_id),
+                &round.gameplay_id,
+                &assets
+                    .lookup(&format!("TXT_COMP_ROUND_INTRO_{laps}_LAP"))
+                    .map_or_else(|| format!("{laps} LAPS"), str::to_owned),
+            )
+        });
+        screen.set_text_raw("COMPETITION_DETAIL_TYPE_AVAILABLE_TO_WIN_TEXT", detail.as_deref());
+        screen.set_visible("TABLE_FOOTER_LEADER_BOARD_BUTTON_BACKGROUND", false);
+        *actions = vec![("ACCEPT", Action::Act(Act::Launch))];
     }
 
     /// The scene's `update(view)`: the texts and values that follow the controller's state.
@@ -1850,6 +2477,55 @@ impl MenuController {
                     }),
                 );
             }
+            State::CupSelect => {
+                let cup = self.cups.get(self.cup_index);
+                let icon = cup.and_then(|_| screen.node_rect(assets, CUP_ICON_NODES.get(self.cup_index)?));
+                let halo = screen.node_rect(assets, "COMP_HALO");
+                screen.set_visible("COMP_HALO", icon.is_some());
+                if let (Some(icon), Some(halo)) = (icon, halo) {
+                    set_screen_position(
+                        screen,
+                        assets,
+                        "COMP_HALO",
+                        icon.x + (icon.width - halo.width) / 2.0,
+                        icon.y + (icon.height - halo.height) / 2.0,
+                    );
+                }
+                screen.set_text("MAIN_COM_BUTTON", cup.map(|c| c.definition.title_key.as_str()));
+                scene.extra.dimmed.clear();
+                if cup.is_some_and(|c| !c.playable) {
+                    scene.extra.dimmed.push("MAIN_COM_BUTTON");
+                }
+                let description = cup.and_then(|c| {
+                    if c.playable {
+                        assets
+                            .lookup(&format!("TXT_COMPETITION_DES_{}", c.definition.number))
+                            .map(str::to_owned)
+                    } else {
+                        Some(
+                            assets
+                                .lookup("TXT_CHALLENGE_DETAILS_LOCKED")
+                                .unwrap_or("LOCKED")
+                                .to_owned(),
+                        )
+                    }
+                });
+                // The cup kept between rounds leads its text with the round it resumes at: "NEXT ROUND: ROUND 2".
+                let resume = (cup.filter(|c| c.playable))
+                    .and_then(|c| self.saved_cup.as_ref().filter(|s| s.definition.id == c.definition.id))
+                    .map(|saved| {
+                        format!(
+                            "{}: {}",
+                            assets.tr("TXT_COMPETITION_DETAILS_NEXT_ROUND"),
+                            assets.tr(&format!("TXT_COMP_ROUND_INTRO_{}", saved.round_index() + 1))
+                        )
+                    });
+                let text = match (resume, description) {
+                    (Some(resume), Some(description)) => Some(format!("{resume}|{description}")),
+                    (resume, description) => resume.or(description),
+                };
+                screen.set_text_raw("COMP_DESC_TEXT", text.as_deref());
+            }
             State::Results => {
                 if let Some(timed) = &self.results_timed {
                     // OVERTAKE and DRAFTING have no finishing order: YOU WIN / YOU LOSE, then their rows.
@@ -1902,6 +2578,15 @@ impl MenuController {
     /// RCRES: the first confirm opens the list, the second continues (`filterInput`).
     fn filter_input(&mut self, assets: &UiAssets, mut input: Input) -> Input {
         let Some(scene) = &mut self.scene else { return input };
+        if scene.extra.confirm_on_bottom_bar
+            && let Some((x, y)) = input.click
+            && draw_item_at(&scene.screen, assets, &BOTTOM_BAR_NODES, x, y).is_some()
+        {
+            // `confirmOnBottomBar`: a click on the bottom bar's PCEnter prompt continues (CMPR, ENDC).
+            input.click = None;
+            input.confirm = true;
+            return input;
+        }
         if scene.state != State::Results || self.state != State::Results {
             return input;
         }
@@ -2034,6 +2719,9 @@ impl MenuController {
         let mut items = scene.screen.draw_items(assets);
         items.retain(|item| !(over_race && item.id == scene.screen.id));
         for item in &mut items {
+            if item.texture.is_some() && scene.extra.faded.iter().any(|f| f.eq_ignore_ascii_case(&item.id)) {
+                item.color[3] = (item.color[3] * FADED_GRAPHIC_ALPHA).round();
+            }
             let dimmed = scene.extra.dimmed.iter().any(|d| d.eq_ignore_ascii_case(&item.id));
             if item.text.is_some() && item.list_row.is_none() && (!item.enabled || dimmed) {
                 let a = item.text_color[3];

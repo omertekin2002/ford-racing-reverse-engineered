@@ -121,6 +121,7 @@ fn a_same_class_field_races_cars_beyond_the_sweep_lineup() {
         },
         automatic: true,
         opponent_ids: Vec::new(),
+        cup: None,
     };
     let setup = fr3_play::ui::race_setup(&launch, true, &tables, &cars);
     let class = group("BOSS_302");
