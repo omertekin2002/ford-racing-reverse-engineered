@@ -83,6 +83,9 @@ pub struct RunOptions {
     pub field: Option<crate::ui::menu::FieldType>,
     /// A COMP.DAT cup round to race instead of the setup (`?cup=&round=`, `--cup --round`).
     pub cup: Option<crate::cup::CupLaunch>,
+    /// Natively, where the cup in progress is saved (`--save-dir`); `None` is the per-user data directory
+    /// ([`crate::cup_progress::default_save_dir`]). The browser saves in `localStorage`.
+    pub save_dir: Option<std::path::PathBuf>,
 }
 
 impl Default for RunOptions {
@@ -93,6 +96,7 @@ impl Default for RunOptions {
             race: false,
             field: None,
             cup: None,
+            save_dir: None,
         }
     }
 }
@@ -162,7 +166,7 @@ async fn start(window: Arc<Window>, files: Files, setup: RaceSetup, options: Run
     surface.configure(&device, &config);
     let mut renderer = Renderer::new(&device, &queue, format, options.anisotropy);
     let audio = GameAudio::open();
-    let front = Front::new(
+    let mut front = Front::new(
         files,
         &mut renderer,
         audio,
@@ -171,6 +175,7 @@ async fn start(window: Arc<Window>, files: Files, setup: RaceSetup, options: Run
         options.field,
         options.cup.as_ref(),
     )?;
+    front.set_cup_store(crate::cup_progress::default_store(options.save_dir.clone()));
     Ok(Running {
         window,
         surface,

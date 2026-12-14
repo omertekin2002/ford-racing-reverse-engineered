@@ -2,8 +2,12 @@
 //! `engine/scripts/rust-oracle-cup.ts` to the file named by `FR3_TS_CUP_ORACLE`: every COMP.DAT cup must read as the
 //! same definition, need the same unsupported modes and be playable exactly when the TypeScript menus offer it, and
 //! every fuzzed season (new or restored sessions, recorded rounds, their errors) must leave `fr3_play::cup::CupSession`
-//! in the same state: round results, points, places, standings and the player's position. Skipped without `game/` or
-//! its oracle, except under CI, where either one missing is a failure.
+//! in the same state: round results, points, places, standings and the player's position. Every state's save
+//! (`saveCupProgress`, `engine/src/game/cupProgress.ts`) must be written byte for byte by
+//! `fr3_play::cup_progress::cup_progress_json`, and every saved value the oracle lists (the seasons' saves, each kind
+//! of bad save, valid ones written in other ways) must be accepted or refused by `parse_cup_progress` exactly as
+//! `parseCupProgress` does, an accepted one restoring the same rounds and state. Skipped without `game/` or its
+//! oracle, except under CI, where either one missing is a failure.
 
 use std::io::BufRead;
 use std::path::Path;
@@ -13,8 +17,10 @@ use fr3_play::cup::{
     COMP_DAT, CupDefinition, CupError, CupFinisher, CupRound, CupRoundResult, CupSession, cup_definitions,
     is_cup_playable, unsupported_cup_modes,
 };
+use fr3_play::cup_progress::{cup_progress_json, parse_cup_progress};
 use fr3_play::menu::{available_cars, available_tracks};
 use fr3_play::session::{Tables, read_text};
+use fr3_play::ui::menu::MenuCup;
 use fr3_vfs::DirVfs;
 use serde_json::{Value, json};
 
@@ -93,7 +99,18 @@ fn state_json(session: &CupSession) -> Value {
         "standings": session.standings().iter()
             .map(|s| json!([s.entrant.id, s.points, s.position])).collect::<Vec<_>>(),
         "playerPosition": session.player_position(),
+        "save": cup_progress_json(session),
     })
+}
+
+fn saved_rounds(value: &Value) -> Vec<Vec<Option<String>>> {
+    (value.as_array().unwrap().iter())
+        .map(|round| {
+            (round.as_array().unwrap().iter())
+                .map(|id| id.as_str().map(str::to_owned))
+                .collect()
+        })
+        .collect()
 }
 
 /// A step's outcome as the oracle writes it.
@@ -130,13 +147,7 @@ fn replay(definition: &CupDefinition, steps: &[Value]) -> (Vec<Value>, usize) {
                 out.push(outcome(step, run, session.as_ref()));
             }
             "restore" => {
-                let saved: Vec<Vec<Option<String>>> = (step["rounds"].as_array().unwrap().iter())
-                    .map(|round| {
-                        (round.as_array().unwrap().iter())
-                            .map(|id| id.as_str().map(str::to_owned))
-                            .collect()
-                    })
-                    .collect();
+                let saved = saved_rounds(&step["rounds"]);
                 let run = CupSession::restore(definition.clone(), &saved).map(|s| {
                     rounds += saved.len();
                     session = Some(s);
@@ -189,7 +200,15 @@ fn cups_match_the_typescript_engine() {
     let installed = |list: &[String], id: &str| list.iter().any(|i| i.eq_ignore_ascii_case(id));
 
     let file = std::fs::File::open(oracle).unwrap();
+    let menu_cups: Vec<MenuCup> = (definitions.iter())
+        .map(|definition| MenuCup {
+            definition: definition.clone(),
+            playable: is_cup_playable(definition, |id| installed(&cars, id), |id| installed(&tracks, id)),
+        })
+        .collect();
     let (mut cups, mut playable, mut seasons, mut steps, mut rounds) = (0, 0, 0, 0, 0);
+    let (mut saves, mut accepted, mut writes) = (0, 0, 0);
+    let mut classes: std::collections::BTreeMap<String, usize> = Default::default();
     let mut mismatches: Vec<String> = Vec::new();
     for line in std::io::BufReader::new(file).lines() {
         let line: Value = serde_json::from_str(&line.unwrap()).unwrap();
@@ -231,12 +250,49 @@ fn cups_match_the_typescript_engine() {
                 steps += expected.len();
                 rounds += replayed;
             }
+            "save" => {
+                let text = line["text"].as_str();
+                let locked = strings(&line["locked"]);
+                let offered: Vec<MenuCup> = (menu_cups.iter())
+                    .map(|cup| MenuCup {
+                        playable: cup.playable && !locked.contains(&cup.definition.id),
+                        ..cup.clone()
+                    })
+                    .collect();
+                let restored = parse_cup_progress(text, &offered).map(|r| {
+                    json!({
+                        "cupId": r.cup_id,
+                        "rounds": r.rounds,
+                        "state": state_json(&r.session),
+                    })
+                });
+                let actual = json!({
+                    "kind": "save", "class": line["class"], "text": line["text"], "locked": line["locked"],
+                    "restored": restored,
+                });
+                if actual != line {
+                    mismatches.push(format!("save {line}\n  Rust restored: {}", actual["restored"]));
+                }
+                saves += 1;
+                accepted += usize::from(!actual["restored"].is_null());
+                *classes.entry(line["class"].as_str().unwrap().to_owned()).or_default() += 1;
+            }
+            "write" => {
+                let definition = definition_from_json(&line["definition"]);
+                let session = CupSession::restore(definition, &saved_rounds(&line["rounds"])).unwrap();
+                let text = cup_progress_json(&session);
+                if text != line["text"].as_str().unwrap() {
+                    mismatches.push(format!("write {}\n  Rust: {text}", line["text"]));
+                }
+                writes += 1;
+            }
             other => panic!("unknown oracle line {other}"),
         }
     }
     assert_eq!(cups, definitions.len(), "the oracle has a different number of cups");
     println!(
-        "cup oracle: {cups} cups ({playable} playable), {seasons} seasons, {steps} steps, {rounds} rounds replayed, {} mismatches",
+        "cup oracle: {cups} cups ({playable} playable), {seasons} seasons, {steps} steps, {rounds} rounds replayed, \
+         {saves} saves ({accepted} accepted; by class {classes:?}), {writes} writes, {} mismatches",
         mismatches.len()
     );
     assert!(
@@ -246,4 +302,8 @@ fn cups_match_the_typescript_engine() {
         mismatches[..mismatches.len().min(10)].join("\n")
     );
     assert!(seasons > 0 && rounds > 0);
+    assert!(
+        saves > 0 && accepted > 0 && accepted < saves && writes > 0,
+        "the oracle lists saves and writes"
+    );
 }

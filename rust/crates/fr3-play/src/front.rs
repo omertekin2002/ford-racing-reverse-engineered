@@ -279,6 +279,14 @@ pub struct Front {
 }
 
 impl Front {
+    /// Keep the cup between rounds in `store` (see [`crate::cup_progress`]), and resume the one it holds on CMPSL.
+    /// Without the front end (the simple menu) there are no cups to keep.
+    pub fn set_cup_store(&mut self, store: Option<Box<dyn crate::cup_progress::CupStore>>) {
+        if let (Some(ui), Some(store)) = (self.ui.as_mut(), store) {
+            ui.menu.set_cup_store(store);
+        }
+    }
+
     /// The menu over `files`, or straight into `race` when one is given; `field` picks that race's AI as the menus'
     /// ROPT.UI FIELD would (`opponent_count` of them), where `None` races the sweep lineup. A `cup` races that COMP.DAT
     /// cup round instead ([`crate::cup::cup_round_setup`]), or fails with why it cannot.

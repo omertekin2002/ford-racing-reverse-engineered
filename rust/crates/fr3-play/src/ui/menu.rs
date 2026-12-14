@@ -5,13 +5,14 @@
 //! (PAUSE.UI), the results (RCRES.UI, then RCEND.UI) and the Shuffle Competition cups: cup select (CMPSL.UI), cup
 //! details (CMPDS.UI), the standings after a round (CMPR.UI), the end of a round (ERND.UI) and of the cup (ENDC.UI).
 //! Each opens its real `.UI` script with the texts, textures and layout fr3.exe sets from code, as the TypeScript build
-//! does. A cup in progress lives in memory only: MAIN MENU on ERND keeps it for CMPSL to resume, as the TypeScript
-//! build's saved progress does, until the process ends.
+//! does. A cup in progress is kept after each round for CMPSL to resume, in memory and in a [`CupStore`] when the
+//! game gives one (`crate::cup_progress`: `localStorage`, or a file natively), as the TypeScript build saves it.
 
 use fr3_audio::MenuSound;
 use fr3_physics::race::RaceMode;
 
 use crate::cup::{CupDefinition, CupFinisher, CupLaunch, CupSession};
+use crate::cup_progress::{CupStore, clear_cup_progress, load_cup_progress, save_cup_progress};
 
 use super::assets::UiAssets;
 use super::runtime::{Direction, DrawItem, ListRow, UiRect, UiScreen};
@@ -621,9 +622,12 @@ pub struct MenuController {
     cup_index: usize,
     /// The cup in progress; dropped on retire, main menu, quit and any race that is not one of its rounds.
     cup: Option<CupSession>,
-    /// The cup kept after its last completed round (the TypeScript build's saved cup, here in memory): CMPSL resumes
-    /// it. Only RETIRE, confirming ENDC, the last round and starting another cup's round 1 drop it.
+    /// The cup kept after its last completed round (the TypeScript build's saved cup): CMPSL resumes it. Only RETIRE,
+    /// confirming ENDC, the last round and starting another cup's round 1 drop it. It is mirrored to `cup_store`; a
+    /// store that fails, or none, leaves it in memory only.
     saved_cup: Option<CupSession>,
+    /// Where `saved_cup` is kept between runs (`localStorage`, a file, or a map in tests); `None` keeps it in memory.
+    cup_store: Option<Box<dyn CupStore>>,
     /// From a cup round's launch until its finishing order is recorded.
     cup_round_pending: bool,
 }
@@ -874,6 +878,7 @@ impl MenuController {
             cup_index: 0,
             cup: None,
             saved_cup: None,
+            cup_store: None,
             cup_round_pending: false,
         }
     }
@@ -882,6 +887,45 @@ impl MenuController {
     pub fn set_cups(&mut self, cups: Vec<MenuCup>) {
         self.cup_index = cups.iter().position(|c| c.playable).unwrap_or(0);
         self.cups = cups;
+        self.select_saved_cup();
+    }
+
+    /// Keep the saved cup in `store` from now on, and resume the one it holds (`loadCupProgress`): CMPSL then opens on
+    /// it. A save that does not check out against the cups (set them first) is removed.
+    pub fn set_cup_store(&mut self, mut store: Box<dyn CupStore>) {
+        self.saved_cup = load_cup_progress(store.as_mut(), &self.cups).map(|restored| restored.session);
+        self.cup_store = Some(store);
+        self.select_saved_cup();
+    }
+
+    /// CMPSL opens on the saved cup.
+    fn select_saved_cup(&mut self) {
+        let saved = (self.saved_cup.as_ref())
+            .and_then(|saved| (self.cups.iter()).position(|c| c.playable && c.definition.id == saved.definition.id));
+        if let Some(index) = saved {
+            self.cup_index = index;
+        }
+    }
+
+    /// `saveCup`: after a completed round. A finished cup has nothing left to resume, so its save is removed.
+    fn save_cup(&mut self) {
+        let Some(cup) = self.cup.as_ref() else { return };
+        if cup.finished() {
+            self.clear_saved_cup();
+            return;
+        }
+        self.saved_cup = Some(cup.clone());
+        if let Some(store) = self.cup_store.as_mut() {
+            save_cup_progress(store.as_mut(), cup);
+        }
+    }
+
+    /// `clearSavedCup`.
+    fn clear_saved_cup(&mut self) {
+        self.saved_cup = None;
+        if let Some(store) = self.cup_store.as_mut() {
+            clear_cup_progress(store.as_mut());
+        }
     }
 
     pub fn cups(&self) -> &[MenuCup] {
@@ -1185,8 +1229,7 @@ impl MenuController {
                 log::warn!("cup: {error}");
             }
             self.cup_round_pending = false;
-            // `saveCup`: a finished cup has nothing left to resume.
-            self.saved_cup = (!cup.finished()).then(|| cup.clone());
+            self.save_cup();
         }
         self.standings = rows;
         self.results_player = player;
@@ -1332,7 +1375,7 @@ impl MenuController {
             }
             Act::RetireCup => {
                 self.end_cup();
-                self.saved_cup = None;
+                self.clear_saved_cup();
                 self.release_race();
                 self.history = vec![State::MainMenu];
                 self.open(assets, State::CupSelect);
@@ -1389,7 +1432,7 @@ impl MenuController {
         };
         // One cup in progress at a time: starting round 1 of a cup drops the one kept from before.
         if first {
-            self.saved_cup = None;
+            self.clear_saved_cup();
         }
         self.cup_round_pending = true;
         self.launch(assets, launch, false);
@@ -1481,7 +1524,7 @@ impl MenuController {
             }
             State::CupEnd => {
                 self.end_cup();
-                self.saved_cup = None;
+                self.clear_saved_cup();
                 self.release_race();
                 self.reset(assets, State::MainMenu);
                 true

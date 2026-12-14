@@ -2,11 +2,16 @@
 //! the title and text of the selected cup, locked cups faded), CMPDS lists the cup's rounds and launches the next one
 //! as `?cup=&round=` would, and after each round RCRES leads to CMPR's standings, then ERND (NEXT ROUND, MAIN MENU,
 //! RETIRE), and after the last one to ENDC. The races are stubbed: their finishing orders go straight to
-//! `finish_race`. Skipped without `game/`, except under CI.
+//! `finish_race`. The cup in progress is saved in a store (`fr3_play::cup_progress`): a map here, or a directory for
+//! the restart test, and each event that keeps or removes the save is checked against it. Skipped without `game/`,
+//! except under CI.
 
 use std::path::Path;
 
 use fr3_play::cup::{CupDefinition, CupFinisher, CupLaunch, CupSession, cup_round_setup, is_cup_playable};
+use fr3_play::cup_progress::{
+    CUP_PROGRESS_FILE, CUP_PROGRESS_KEY, CupStore, FileStore, MemoryStore, cup_progress_json,
+};
 use fr3_play::menu::{available_cars, available_tracks};
 use fr3_play::session::{RaceSetup, Tables, playable_mode};
 use fr3_play::ui::menu::{
@@ -112,7 +117,15 @@ fn key(ui: &mut FrontEnd, key: KeyCode) -> Vec<Command> {
 }
 
 fn main_menu(game: &Game, cars: &[String], tracks: &[String]) -> FrontEnd {
+    main_menu_saving(game, cars, tracks, None)
+}
+
+/// The main menu, keeping the cup in `store` (which may hold a save from before).
+fn main_menu_saving(game: &Game, cars: &[String], tracks: &[String], store: Option<Box<dyn CupStore>>) -> FrontEnd {
     let mut ui = FrontEnd::new(&game.vfs, &game.tables, cars, tracks, "ENGAF").unwrap();
+    if let Some(store) = store {
+        ui.menu.set_cup_store(store);
+    }
     frames(&mut ui, 30);
     ui.click(0.5, 0.5);
     frames(&mut ui, 30);
@@ -620,4 +633,272 @@ fn overtake_and_drafting_rounds_have_no_lap_count() {
         cup_round_detail("ENGLAND", "STANDARD RACE", "RACING", "3 LAPS"),
         "ENGLAND, STANDARD RACE, 3 LAPS"
     );
+}
+
+/// The text saved for `expected`, as the TypeScript build's `saveCupProgress` writes it.
+fn save_of(expected: &CupSession) -> String {
+    let text = cup_progress_json(expected);
+    assert!(text.starts_with(&format!(
+        r#"{{"version":1,"cupId":"{}","rounds":[["#,
+        expected.definition.id
+    )));
+    text
+}
+
+/// Round `round` of `cup` from CMPDS, the player `place`d, through RCRES to CMPR, then ERND unless it was the last.
+fn race_round(game: &Game, ui: &mut FrontEnd, cup: &CupDefinition, round: usize, place: usize) -> Vec<CupFinisher> {
+    accept(game, ui, cup, round);
+    let finishers = finish(ui, cup, place);
+    to_standings(ui);
+    if round < cup.rounds.len() {
+        key(ui, KeyCode::Enter);
+        assert_eq!(ui.state(), State::CupRoundEnd);
+    }
+    finishers
+}
+
+/// GAMEF's SHUFFLE COMPETITION, then Enter on the cup CMPSL selects.
+fn enter_selected_cup(ui: &mut FrontEnd) {
+    click(ui, "BUTTON5");
+    assert_eq!(ui.state(), State::CupSelect);
+    key(ui, KeyCode::Enter);
+    assert_eq!(ui.state(), State::CupDetails);
+}
+
+#[test]
+fn a_saved_cup_resumes_after_a_restart() {
+    let Some(game) = game() else { return };
+    let dir = std::env::temp_dir().join(format!("fr3-play-cup-menu-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let cup = definition(&game, "COMPETITION1");
+    let mut ui = main_menu_saving(&game, &game.cars, &game.tracks, Some(Box::new(FileStore::new(&dir))));
+    enter_selected_cup(&mut ui);
+    check_details(&ui, &cup, &[]);
+    assert!(
+        !dir.join(CUP_PROGRESS_FILE).exists(),
+        "nothing is saved before a round is raced"
+    );
+    let mut expected = CupSession::new(cup.clone()).unwrap();
+    expected.record_round(&race_round(&game, &mut ui, &cup, 1, 2)).unwrap();
+    // `cup-progress.json` holds the WebGL build's `fr3.cupProgress.v1` value.
+    let saved = std::fs::read_to_string(dir.join(CUP_PROGRESS_FILE)).unwrap();
+    assert_eq!(saved, save_of(&expected));
+    let entries: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(entries, [CUP_PROGRESS_FILE], "no temporary file is left");
+    drop(ui);
+
+    // The game is started again over the same directory: CMPSL opens on the cup at round 2, CMPDS shows round 1's
+    // place and points, and ACCEPT races what `--cup COMPETITION1 --round 2` races.
+    let mut ui = main_menu_saving(&game, &game.cars, &game.tracks, Some(Box::new(FileStore::new(&dir))));
+    assert_eq!(ui.menu.saved_cup().map(CupSession::round_index), Some(1));
+    click(&mut ui, "BUTTON5");
+    selected_resume(&ui, &cup);
+    key(&mut ui, KeyCode::Enter);
+    check_details(&ui, &cup, &[2]);
+    assert_eq!(ui.menu.cup().unwrap().standings(), expected.standings());
+    expected.record_round(&race_round(&game, &mut ui, &cup, 2, 1)).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.join(CUP_PROGRESS_FILE)).unwrap(),
+        save_of(&expected)
+    );
+    // The last round removes the save.
+    click(&mut ui, "NEXT_ROUND_BUTTON");
+    expected.record_round(&race_round(&game, &mut ui, &cup, 3, 1)).unwrap();
+    assert!(expected.finished());
+    assert!(
+        !dir.join(CUP_PROGRESS_FILE).exists(),
+        "a finished cup has nothing to resume"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_save_is_kept_or_removed_as_the_typescript_build_keeps_or_removes_it() {
+    let Some(game) = game() else { return };
+    let store = MemoryStore::default();
+    let saved = || store.get_item(CUP_PROGRESS_KEY);
+    let start = || main_menu_saving(&game, &game.cars, &game.tracks, Some(Box::new(store.clone())));
+    let cup = definition(&game, "COMPETITION1");
+    let other = definition(&game, "COMPETITION2");
+
+    // After a completed round the cup is saved.
+    let mut ui = start();
+    enter_selected_cup(&mut ui);
+    let mut expected = CupSession::new(cup.clone()).unwrap();
+    expected.record_round(&race_round(&game, &mut ui, &cup, 1, 3)).unwrap();
+    let round_one = save_of(&expected);
+    assert_eq!(saved(), Some(round_one.clone()));
+
+    // ERND's MAIN MENU keeps it.
+    click(&mut ui, "MAIN_MENU_BUTTON");
+    assert_eq!(ui.state(), State::MainMenu);
+    assert_eq!(saved(), Some(round_one.clone()), "MAIN MENU keeps the save");
+
+    // RETIRE mid-round keeps it: the round is raced again on resuming.
+    enter_selected_cup(&mut ui);
+    check_details(&ui, &cup, &[3]);
+    accept(&game, &mut ui, &cup, 2);
+    ui.menu.race_started(&ui.assets);
+    key(&mut ui, KeyCode::Escape);
+    assert_eq!(ui.state(), State::Pause);
+    click(&mut ui, "RETIRE");
+    assert_eq!(ui.state(), State::MainMenu);
+    assert_eq!(saved(), Some(round_one.clone()), "RETIRE mid-round keeps the save");
+
+    // A round that fails to load (Esc while loading) keeps it.
+    enter_selected_cup(&mut ui);
+    accept(&game, &mut ui, &cup, 2);
+    ui.menu.race_failed(&ui.assets);
+    assert_eq!(ui.state(), State::MainMenu);
+    assert_eq!(
+        saved(),
+        Some(round_one.clone()),
+        "a round that does not load keeps the save"
+    );
+
+    // Quitting mid-round keeps it: the next run resumes at the unfinished round.
+    enter_selected_cup(&mut ui);
+    accept(&game, &mut ui, &cup, 2);
+    ui.menu.race_started(&ui.assets);
+    drop(ui);
+    assert_eq!(saved(), Some(round_one.clone()), "quitting keeps the save");
+    let mut ui = start();
+    click(&mut ui, "BUTTON5");
+    selected_resume(&ui, &cup);
+    key(&mut ui, KeyCode::Escape);
+    assert_eq!(ui.state(), State::MainMenu);
+
+    // Entering another cup leaves the save alone until that cup's round 1 is launched; its first round replaces it.
+    click(&mut ui, "BUTTON5");
+    key(&mut ui, KeyCode::ArrowRight);
+    key(&mut ui, KeyCode::Enter);
+    check_details(&ui, &other, &[]);
+    assert_eq!(saved(), Some(round_one.clone()), "entering another cup keeps the save");
+    accept(&game, &mut ui, &other, 1);
+    assert_eq!(saved(), None, "launching another cup's round 1 drops the old save");
+    assert!(ui.menu.saved_cup().is_none());
+    let mut second = CupSession::new(other.clone()).unwrap();
+    second.record_round(&finish(&mut ui, &other, 1)).unwrap();
+    assert_eq!(saved(), Some(save_of(&second)), "and its round 1 is saved in its place");
+    to_standings(&mut ui);
+    key(&mut ui, KeyCode::Enter);
+    assert_eq!(ui.state(), State::CupRoundEnd);
+
+    // RETIRE FROM COMPETITION removes it.
+    click(&mut ui, "RETIRE_COMP_BUTTON");
+    assert_eq!(ui.state(), State::CupSelect);
+    assert_eq!(saved(), None, "RETIRE FROM COMPETITION removes the save");
+
+    // The last round removes it, and confirming ENDC leaves none.
+    key(&mut ui, KeyCode::ArrowLeft);
+    assert_eq!(ui.menu.cup_index(), 0);
+    key(&mut ui, KeyCode::Enter);
+    check_details(&ui, &cup, &[]);
+    let mut expected = CupSession::new(cup.clone()).unwrap();
+    for round in 1..=cup.rounds.len() {
+        expected
+            .record_round(&race_round(&game, &mut ui, &cup, round, 1))
+            .unwrap();
+        if round < cup.rounds.len() {
+            assert_eq!(saved(), Some(save_of(&expected)), "round {round} is saved");
+            click(&mut ui, "NEXT_ROUND_BUTTON");
+        }
+    }
+    assert_eq!(saved(), None, "the last round removes the save");
+    key(&mut ui, KeyCode::Enter);
+    assert_eq!(ui.state(), State::CupEnd);
+    key(&mut ui, KeyCode::Enter);
+    assert_eq!(ui.state(), State::MainMenu);
+    assert_eq!(saved(), None);
+}
+
+#[test]
+fn bad_saves_are_ignored_and_removed() {
+    let Some(game) = game() else { return };
+    let first_playable = 0;
+    let cup = definition(&game, "COMPETITION3");
+    let valid = format!(r#"{{"version":1,"cupId":"{}","rounds":[["player"]]}}"#, cup.id);
+    // A save the other build wrote resumes here.
+    let store = MemoryStore::default();
+    store.set_item(CUP_PROGRESS_KEY, &valid);
+    let mut ui = main_menu_saving(&game, &game.cars, &game.tracks, Some(Box::new(store.clone())));
+    assert_eq!(ui.menu.saved_cup().map(CupSession::round_index), Some(1));
+    click(&mut ui, "BUTTON5");
+    selected_resume(&ui, &cup);
+    assert_eq!(store.get_item(CUP_PROGRESS_KEY), Some(valid.clone()));
+    for bad in [
+        "{".to_owned(),
+        valid.replace(r#""version":1"#, r#""version":2"#),
+        valid.replace(&cup.id, "COMPETITION99"),
+        valid.replace(r#"[["player"]]"#, "[]"),
+        valid.replace(
+            r#"[["player"]]"#,
+            &format!("[{}]", vec![r#"["player"]"#; cup.rounds.len()].join(",")),
+        ),
+        valid.replace(r#"[["player"]]"#, r#"[["nobody"]]"#),
+        valid.replace(r#"[["player"]]"#, r#"[["player","player"]]"#),
+        valid.replace(r#"[["player"]]"#, r#"[[null,null,null,null,null,null,"player"]]"#),
+    ] {
+        let store = MemoryStore::default();
+        store.set_item(CUP_PROGRESS_KEY, &bad);
+        let ui = main_menu_saving(&game, &game.cars, &game.tracks, Some(Box::new(store.clone())));
+        assert!(ui.menu.saved_cup().is_none(), "{bad} is ignored");
+        assert_eq!(ui.menu.cup_index(), first_playable, "CMPSL opens on the first cup");
+        assert_eq!(store.get_item(CUP_PROGRESS_KEY), None, "{bad} is removed");
+    }
+    // A save of a cup that is locked here (its car is not installed) is ignored and removed.
+    let cars: Vec<String> = (game.cars.iter())
+        .filter(|id| !id.eq_ignore_ascii_case(&cup.player_car_id))
+        .cloned()
+        .collect();
+    let store = MemoryStore::default();
+    store.set_item(CUP_PROGRESS_KEY, &valid);
+    let ui = main_menu_saving(&game, &cars, &game.tracks, Some(Box::new(store.clone())));
+    assert!(!ui.menu.cups()[2].playable);
+    assert!(ui.menu.saved_cup().is_none());
+    assert_eq!(store.get_item(CUP_PROGRESS_KEY), None);
+}
+
+/// Storage that refuses everything (blocked, or full).
+struct Refusing;
+
+impl CupStore for Refusing {
+    fn get(&mut self, _: &str) -> Result<Option<String>, String> {
+        Err("blocked".to_owned())
+    }
+    fn set(&mut self, _: &str, _: &str) -> Result<(), String> {
+        Err("full".to_owned())
+    }
+    fn remove(&mut self, _: &str) -> Result<(), String> {
+        Err("blocked".to_owned())
+    }
+}
+
+#[test]
+fn a_failing_store_leaves_the_cup_in_memory() {
+    let Some(game) = game() else { return };
+    let cup = definition(&game, "COMPETITION1");
+    let dir = std::env::temp_dir().join(format!("fr3-play-cup-menu-blocked-{}", std::process::id()));
+    std::fs::write(&dir, "a file, not a directory").unwrap();
+    let stores: [Box<dyn CupStore>; 2] = [Box::new(Refusing), Box::new(FileStore::new(dir.join("saves")))];
+    for store in stores {
+        let mut ui = main_menu_saving(&game, &game.cars, &game.tracks, Some(store));
+        enter_selected_cup(&mut ui);
+        race_round(&game, &mut ui, &cup, 1, 2);
+        click(&mut ui, "MAIN_MENU_BUTTON");
+        assert_eq!(ui.menu.saved_cup().map(CupSession::round_index), Some(1));
+        click(&mut ui, "BUTTON5");
+        selected_resume(&ui, &cup);
+        key(&mut ui, KeyCode::Enter);
+        check_details(&ui, &cup, &[2]);
+        // RETIRE FROM COMPETITION and the rest still run with the store refusing.
+        race_round(&game, &mut ui, &cup, 2, 2);
+        click(&mut ui, "RETIRE_COMP_BUTTON");
+        assert_eq!(ui.state(), State::CupSelect);
+        assert!(ui.menu.saved_cup().is_none());
+    }
+    std::fs::remove_file(&dir).unwrap();
 }
