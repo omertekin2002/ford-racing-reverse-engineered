@@ -493,7 +493,8 @@ templates, connections, focus, animations, list rows, text layout in the game's 
 its own images) and wires them as `menuController.ts` and `app.ts` do (`ui::menu`): the title screen, the main menu,
 quick race, mode, car (group, then car with its ratings) and track (roster, then track) select, race options (laps,
 opponents, opponent vehicles, difficulty, catch up), options (sound, display, controls, credits), pause, results and
-race end (retry, exit). Multiplayer and Shuffle Competition are shown but disabled (cups are not ported). The car page
+race end (retry, exit), and the Shuffle Competition cups (cup select, cup details, standings, end of round, end of
+cup). Multiplayer is shown but disabled. The car page
 spins the selected car on its turntable (`turntable`, `renderCarTurntable`'s camera and viewport:
 `Renderer::render_inset` draws the menu, then the car over it in the viewport with no sky), loading the car's model
 (and, from a pack set, its pack) the first time it is shown and keeping it for its races; captured at the same angle
@@ -516,8 +517,11 @@ laps and mode and the cup's difficulty (all 14 cups play, `COMPETITION10`'s DRAF
 (one whose cars or tracks are not installed, or with a round in a mode the build does not play),
 an unknown one or a round it does not have fails with why, not with another race. The cups' rules (`cup`, a port of
 `engine/src/game/cupSession.ts`: points, row matching, saved rounds and standings) are checked by
-`tests/cup_oracle.rs` against `engine/scripts/rust-oracle-cup.ts`; the menus' SHUFFLE COMPETITION stays disabled for
-now (docs/game-modes.md, "Cups"). The `front` module runs the
+`tests/cup_oracle.rs` against `engine/scripts/rust-oracle-cup.ts`. The menus' SHUFFLE COMPETITION runs a whole cup:
+CMPSL picks it (locked cups faded), CMPDS launches each round with the same setup `--cup --round` races, and CMPR, ERND
+and ENDC follow each round as in the TypeScript build (`tests/cup_menu.rs`). Cup progress is kept in memory only, so
+MAIN MENU on ERND resumes the cup until the game closes; saved progress and rewards are still to come
+(docs/game-modes.md, "Cups"). The `front` module runs the
 front end, the loading and the race, and keeps each track and car model it has loaded for later races.
 The `session` module ports `FordRacing3App.loadRace` and `stepRace`: the player and five `AiDriver` cars on
 `RaceManager`'s grid, held through the intro and the countdown, then stepped with the same fr3-physics functions as

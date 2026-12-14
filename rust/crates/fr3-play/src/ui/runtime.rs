@@ -471,6 +471,22 @@ impl UiScreen {
         true
     }
 
+    /// Code-set FONT, highlighted or not (`setNodeFont`).
+    pub fn set_font(&mut self, id: &str, font: usize) -> bool {
+        let Some(n) = self.find(id) else { return false };
+        let source = &mut self.nodes[n].source;
+        source.font = font as f64;
+        source.highlighted_font = font as f64;
+        true
+    }
+
+    /// Code-set TEXT_JUSTIFY, the script's codes (`% 3`: 1 left, 2 right, 0 centre) (`setNodeTextJustify`).
+    pub fn set_text_justify(&mut self, id: &str, justify: i32) -> bool {
+        let Some(n) = self.find(id) else { return false };
+        self.nodes[n].source.text_justify = f64::from(justify);
+        true
+    }
+
     pub fn set_time_length(&mut self, id: &str, seconds: f64) -> bool {
         let Some(n) = self.find(id) else { return false };
         if !seconds.is_finite() {

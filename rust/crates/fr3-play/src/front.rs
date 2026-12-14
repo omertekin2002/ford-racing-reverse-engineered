@@ -327,6 +327,11 @@ impl Front {
         }
         let ui = match FrontEnd::new(files.vfs(), &library.tables, &cars, &tracks, &initial.track) {
             Ok(mut ui) => {
+                // CMPSL's cups lock as their rounds would: a pack set's rivals may also be the sweep lineup's cars.
+                let definitions: Vec<_> = ui.menu.cups().iter().map(|c| c.definition.clone()).collect();
+                let pool = field_pool(&files, &cars);
+                ui.menu
+                    .set_cups(crate::ui::menu_cups(&definitions, &cars, &pool, &tracks));
                 if race {
                     let field = field.unwrap_or(crate::ui::menu::FieldType::Mix);
                     ui.menu.external_launch(&ui.assets, &initial, field);
@@ -502,8 +507,25 @@ impl Front {
                     self.game = None;
                     self.audio.silence();
                     let pool = field_pool(&self.files, &self.menu.cars);
-                    let setup = crate::ui::race_setup(&launch, autopilot, &self.library.tables, &pool);
-                    self.screen = Screen::Loading(setup, 0);
+                    let cups: Vec<_> = ui.menu.cups().iter().map(|c| c.definition.clone()).collect();
+                    let setup = crate::ui::launch_setup(
+                        &launch,
+                        autopilot,
+                        &self.library.tables,
+                        &cups,
+                        &self.menu.cars,
+                        &pool,
+                        &self.menu.tracks,
+                    );
+                    match setup {
+                        Ok(setup) => self.screen = Screen::Loading(setup, 0),
+                        Err(error) => {
+                            log::warn!("race: {error}");
+                            self.menu.message = Some(error);
+                            self.screen = Screen::Menu;
+                            ui.menu.race_failed(&ui.assets);
+                        }
+                    }
                 }
                 Command::Resume => {}
                 Command::QuitToMenu => {

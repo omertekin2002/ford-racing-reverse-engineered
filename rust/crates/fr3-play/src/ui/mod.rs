@@ -16,9 +16,11 @@ use crate::session::{RaceSession, RaceSetup, Tables, read_text};
 use assets::UiAssets;
 use draw::UiPainter;
 use menu::{
-    DraftingResult, Input, Launch, MenuCar, MenuController, MenuTrack, OvertakeResult, RaceOptions, ResultRow, State,
-    TimedResult,
+    DraftingResult, Input, Launch, MenuCar, MenuController, MenuCup, MenuTrack, OvertakeResult, RaceOptions, ResultRow,
+    State, TimedResult,
 };
+
+use crate::cup::{CupDefinition, cup_definitions, cup_round_setup, is_cup_playable};
 
 /// The `.UI` scripts the front end opens, for loading and packing.
 pub fn screen_scripts() -> Vec<&'static str> {
@@ -144,6 +146,7 @@ pub fn quick_races(vfs: &dyn Vfs, cars: &[MenuCar], tracks: &[MenuTrack], defaul
             },
             automatic: true,
             opponent_ids,
+            cup: None,
         });
     }
     out
@@ -174,6 +177,60 @@ pub fn race_setup(launch: &Launch, autopilot: bool, tables: &Tables, cars: &[Str
         opponents,
         catch_up: launch.options.catch_up,
     }
+}
+
+/// The race a launch loads: a cup round's as [`cup_round_setup`] picks it from `cups` (the very setup
+/// `?cup=&round=` races), any other as [`race_setup`] does. `cars` are the menus' cars, `pool` the cars the AI may race
+/// and `tracks` the menus' tracks.
+pub fn launch_setup(
+    launch: &Launch,
+    autopilot: bool,
+    tables: &Tables,
+    cups: &[CupDefinition],
+    cars: &[String],
+    pool: &[String],
+    tracks: &[String],
+) -> Result<RaceSetup, String> {
+    let Some(cup) = &launch.cup else {
+        return Ok(race_setup(launch, autopilot, tables, pool));
+    };
+    let base = RaceSetup {
+        automatic: launch.automatic,
+        autopilot,
+        ..RaceSetup::default()
+    };
+    cup_round_setup(cups, cup, tables, cars, pool, tracks, &base)
+}
+
+/// COMP.DAT's cups (`DATA/ASCII/COMP.DAT`), none when the file is missing or does not parse.
+pub fn read_cups(vfs: &dyn Vfs) -> Vec<CupDefinition> {
+    let parsed = read_text(vfs, crate::cup::COMP_DAT).and_then(|text| {
+        fr3_formats::databases::parse_competitions(&text).map_err(|e| format!("{}: {e}", crate::cup::COMP_DAT))
+    });
+    match parsed {
+        Ok(competitions) => cup_definitions(&competitions),
+        Err(error) => {
+            log::warn!("cups: {error}");
+            Vec::new()
+        }
+    }
+}
+
+/// COMP.DAT's cups as CMPSL offers them (`buildMenuCups`): each playable when [`is_cup_playable`] says so, with the
+/// player's car among `cars`, each rival among `cars` or `pool` and each track among `tracks` (ids compare ignoring
+/// case), as [`cup_round_setup`] asks.
+pub fn menu_cups(definitions: &[CupDefinition], cars: &[String], pool: &[String], tracks: &[String]) -> Vec<MenuCup> {
+    let has = |list: &[String], id: &str| list.iter().any(|i| i.eq_ignore_ascii_case(id));
+    definitions
+        .iter()
+        .map(|definition| {
+            let has_car = |id: &str| has(cars, id) || (id != definition.player_car_id && has(pool, id));
+            MenuCup {
+                definition: definition.clone(),
+                playable: is_cup_playable(definition, has_car, |id| has(tracks, id)),
+            }
+        })
+        .collect()
 }
 
 /// RCRES.UI's rows (`buildRaceResultRows`, then `formatResultsRowTimes`), the player's row, and OVERTAKE's or
@@ -233,6 +290,7 @@ pub fn race_results(
                 car_name: car_name(&s.entrant.car_id),
                 time,
                 eliminated: s.eliminated_on_lap.is_some(),
+                car_id: s.entrant.car_id.clone(),
             }
         })
         .collect();
@@ -274,11 +332,22 @@ impl FrontEnd {
         tracks: &[String],
         default_track: &str,
     ) -> Result<FrontEnd, String> {
-        let textures = menu::code_set_textures();
+        let cups = read_cups(vfs);
+        // The cup screens' icons (CMPSL, CMPDS, ENDC), set from code.
+        let mut icons: Vec<String> = cups
+            .iter()
+            .filter_map(|c| c.icon.as_deref())
+            .map(menu::cup_icon)
+            .collect();
+        icons.dedup();
+        let mut textures = menu::code_set_textures();
+        textures.extend(icons.iter().map(String::as_str));
         let assets = UiAssets::load(vfs, &screen_scripts(), &textures)?;
+        let menu_cups = menu_cups(&cups, cars, cars, tracks);
         let (cars, tracks) = menu_lists(&assets, tables, cars, tracks);
         let quick = quick_races(vfs, &cars, &tracks, default_track);
         let mut menu = MenuController::new(cars, tracks, default_track, quick);
+        menu.set_cups(menu_cups);
         menu.start(&assets);
         Ok(FrontEnd {
             assets,
