@@ -519,9 +519,12 @@ an unknown one or a round it does not have fails with why, not with another race
 `engine/src/game/cupSession.ts`: points, row matching, saved rounds and standings) are checked by
 `tests/cup_oracle.rs` against `engine/scripts/rust-oracle-cup.ts`. The menus' SHUFFLE COMPETITION runs a whole cup:
 CMPSL picks it (locked cups faded), CMPDS launches each round with the same setup `--cup --round` races, and CMPR, ERND
-and ENDC follow each round as in the TypeScript build (`tests/cup_menu.rs`). Cup progress is kept in memory only, so
-MAIN MENU on ERND resumes the cup until the game closes; saved progress and rewards are still to come
-(docs/game-modes.md, "Cups"). The `front` module runs the
+and ENDC follow each round as in the TypeScript build (`tests/cup_menu.rs`). The cup in progress is saved after each
+round in the TypeScript build's format (`cup_progress`, a port of `engine/src/game/cupProgress.ts`): in `localStorage`
+(`fr3.cupProgress.v1`) in the browser, natively in `cup-progress.json` in the per-user data directory
+(`$XDG_DATA_HOME/fr3-play` or `~/.local/share/fr3-play`, and the macOS and Windows equivalents) or `--save-dir DIR`,
+and CMPSL resumes it at the next start; `tests/cup_oracle.rs` checks its reader and writer against `parseCupProgress`
+and `saveCupProgress`. Rewards are still to come (docs/game-modes.md, "Cups"). The `front` module runs the
 front end, the loading and the race, and keeps each track and car model it has loaded for later races.
 The `session` module ports `FordRacing3App.loadRace` and `stepRace`: the player and five `AiDriver` cars on
 `RaceManager`'s grid, held through the intro and the countdown, then stepped with the same fr3-physics functions as
@@ -565,6 +568,7 @@ cargo run --release -p fr3-play -- --game ../game [--track ENGAF] [--car FORD_GT
     [--difficulty 0|1|2] [--manual] [--autopilot] [--anisotropy 1..16] [--quit-after SECONDS]
     [--opponents 0..5] [--field same|mixed]   # the AI the menus' OPPONENTS and FIELD pick (no --field: the sweep lineup)
 cargo run --release -p fr3-play -- --game ../game --cup COMPETITION2 [--round 3] [--autopilot]   # a COMP.DAT cup round
+cargo run --release -p fr3-play -- --game ../game --save-dir /tmp/fr3-saves   # keep the cup in progress there
 # Offscreen, no window: a race at 60 Hz of race time per frame, screenshots, frame times, the mode's status and the
 # sound's level in DIR/report.json, the sound in DIR/race.wav; --menu-keys drives the menu first (a screenshot per key)
 cargo run --release -p fr3-play -- capture --game ../game --out DIR [--seconds 40] [--shots 1,4,10] [--width 1280]

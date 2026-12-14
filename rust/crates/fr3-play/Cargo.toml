@@ -19,10 +19,11 @@ winit = "0.30"
 web-time = "1"
 log = "0.4"
 ruzstd = "0.8"
+# Cup saves (`cup_progress`) are JSON, in the TypeScript build's format.
+serde_json = "1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 miniz_oxide = "0.8"
-serde_json = "1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Native builds play through cpal; the browser build mixes in an audio worklet (see `audio`).
@@ -37,5 +38,5 @@ wgpu = { version = "31", features = ["webgl"] }
 wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
-web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlCanvasElement", "Response", "Location", "UrlSearchParams", "console", "Performance"] }
+web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlCanvasElement", "Response", "Location", "UrlSearchParams", "console", "Performance", "Storage"] }
 console_error_panic_hook = "0.1"

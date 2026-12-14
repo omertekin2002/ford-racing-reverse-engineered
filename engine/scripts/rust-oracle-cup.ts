@@ -14,7 +14,17 @@
 //   (rounds, pointsOf, placeIn, standings, playerPosition). Finishing orders are shuffled; some lock the player in
 //   ELIMINATION's knock-out places, flag the player (or a wrong row too), leave the player or rivals out, add unknown
 //   or duplicate cars, change the ids' case or run past six rows; restore inputs include every invalid kind. A record
-//   after the last round checks the finished error.
+//   after the last round checks the finished error. Each state also has `save`, the text saveCupProgress stores for
+//   the session (engine/src/game/cupProgress.ts), which the Rust writer must repeat byte for byte.
+// - {kind: "save", class, text, locked, restored}: a saved value (`text`, null for a missing key) as parseCupProgress
+//   reads it against the COMP.DAT cups above (with the `locked` ones made unplayable): `restored` is null for a save
+//   it refuses, else {cupId, rounds, state}. `class` names what the save tests: "season" for every state of the
+//   fuzzed seasons of COMP.DAT's cups (valid between rounds; none raced or none left otherwise), and one class for each
+//   kind of bad save (JSON that does not parse, not an object, an unknown version, an unknown, locked or misspelt cup,
+//   no rounds or none left, a round that is not a list of ids, an id outside the field, an entrant placed twice, more
+//   places than the field) beside valid saves written in other ways.
+// - {kind: "write", definition, rounds, text}: saveCupProgress's text for a session restored from `rounds`, for ids
+//   that JSON.stringify has to escape.
 //
 // The game directory defaults to the repo's game/.
 
@@ -24,6 +34,7 @@ import { fileURLToPath } from "node:url";
 
 import { buildMenuCups } from "../src/app.js";
 import { DemoAssets } from "../src/demoAssets.js";
+import { parseCupProgress, saveCupProgress } from "../src/game/cupProgress.js";
 import {
   CUP_PLAYER_ID, CupSession, cupDefinitions, unsupportedCupModes,
   type CupDefinition, type CupFinisher, type CupRoundResult,
@@ -61,6 +72,14 @@ function resultJson(result: CupRoundResult): object {
   return { order: result.order, places: [...result.places], points: [...result.points] };
 }
 
+/** What saveCupProgress stores for the session. */
+function savedText(session: CupSession): string {
+  let text: string | undefined;
+  const storage = { getItem: () => null, setItem: (_key: string, value: string) => { text = value; } };
+  if (!saveCupProgress(storage, session) || text === undefined) throw new Error("saveCupProgress refused");
+  return text;
+}
+
 function stateJson(session: CupSession): object {
   const round = session.currentRound;
   const ids = [...session.entrants.map(e => e.id), "nobody"];
@@ -75,6 +94,7 @@ function stateJson(session: CupSession): object {
     placeIn: ids.map(id => [id, Array.from({ length: session.roundCount + 1 }, (_, r) => session.placeIn(r, id) ?? null)]),
     standings: session.standings().map(s => [s.entrant.id, s.points, s.position]),
     playerPosition: session.playerPosition(),
+    save: savedText(session),
   };
 }
 
@@ -198,12 +218,15 @@ function seasonSteps(definition: CupDefinition, random: () => number): object[] 
 }
 
 let seasons = 0, rounds = 0;
+/** Every state's save of COMP.DAT's own cups, for parseCupProgress to read back. */
+const seasonSaves: string[] = [];
 for (const [cupIndex, definition] of cups.entries()) {
   for (let s = 0; s < SEASONS_PER_CUP; s++) {
     const seed = cupIndex * 1000 + s + 1;
     const steps = seasonSteps(definition, generator(seed));
-    for (const step of steps as { op: string; error?: string; rounds?: unknown[] }[]) {
+    for (const step of steps as { op: string; error?: string; rounds?: unknown[]; state?: { save: string } }[]) {
       if (step.error) continue;
+      if (cupIndex < definitions.length && step.state) seasonSaves.push(step.state.save);
       if (step.op === "record") rounds++;
       if (step.op === "restore") rounds += step.rounds!.length;
     }
@@ -211,5 +234,87 @@ for (const [cupIndex, definition] of cups.entries()) {
     seasons++;
   }
 }
+// Saves, as parseCupProgress reads them against COMP.DAT's cups.
+let saves = 0, accepted = 0;
+const seen = new Set<string>();
+async function save(className: string, text: string | null, locked: readonly string[] = []): Promise<void> {
+  const key = JSON.stringify([text, locked]);
+  if (seen.has(key)) return;
+  seen.add(key);
+  const offered = menuCups.map(cup => (locked.includes(cup.definition.id) ? { ...cup, playable: false } : cup));
+  const restored = parseCupProgress(text, offered);
+  await write({
+    kind: "save", class: className, text, locked,
+    restored: restored ? { cupId: restored.cupId, rounds: restored.rounds, state: stateJson(restored.session) } : null,
+  });
+  saves++;
+  if (restored) accepted++;
+}
+for (const text of seasonSaves) await save("season", text);
+
+const first = definitions.find((d, i) => menuCups[i]!.playable && d.rounds.length >= 3 && d.opponentCarIds.length >= 2)!;
+const [a, b] = first.opponentCarIds as [string, string];
+const valid = (fields: Record<string, unknown>) => JSON.stringify({ version: 1, cupId: first.id, rounds: [["player", a, null, b]], ...fields });
+const withRounds = (list: unknown[]) => valid({ rounds: list });
+const badSaves: [string, (string | null)[]][] = [
+  ["missing", [null, ""]],
+  ["unparsable", ["{", "not json", "{\"version\":1,", "undefined", "NaN", "{'version':1}", `${valid({})}x`, `\ufeff${valid({})}`]],
+  ["not-an-object", ["null", "1", "\"save\"", "true", "[]", `[${valid({})}]`]],
+  ["version", [
+    valid({ version: 2 }), valid({ version: 0 }), valid({ version: "1" }), valid({ version: null }), valid({ version: true }),
+    valid({ version: 1.5 }), valid({ version: -1 }), valid({ version: [1] }), JSON.stringify({ cupId: first.id, rounds: [["player"]] }),
+  ]],
+  ["cup", [
+    valid({ cupId: "COMPETITION99" }), valid({ cupId: first.id.toLowerCase() }), valid({ cupId: ` ${first.id}` }),
+    valid({ cupId: 1 }), valid({ cupId: null }), JSON.stringify({ version: 1, rounds: [["player"]] }), valid({ cupId: "" }),
+  ]],
+  ["no-rounds-or-none-left", [
+    withRounds([]), withRounds(first.rounds.map(() => ["player"])), withRounds([...first.rounds.map(() => ["player"]), ["player"]]),
+    valid({ rounds: null }), valid({ rounds: {} }), valid({ rounds: "player" }), JSON.stringify({ version: 1, cupId: first.id }),
+  ]],
+  ["round-not-a-list", [
+    withRounds(["player"]), withRounds([null]), withRounds([{}]), withRounds([["player"], 1]), withRounds([[1]]), withRounds([[true]]), withRounds([[["player"]]]),
+    withRounds([[{ id: "player" }]]), withRounds([["player", 0]]),
+  ]],
+  ["outside-the-field", [
+    withRounds([["PLAYER"]]), withRounds([["nobody"]]), withRounds([[""]]), withRounds([[a.toLowerCase() === a ? a.toUpperCase() : a.toLowerCase()]]),
+    withRounds([["player"], [first.playerCarId]]),
+  ]],
+  ["placed-twice", [withRounds([["player", "player"]]), withRounds([[a, null, a]]), withRounds([["player"], [b, a, b]])]],
+  ["more-places-than-the-field", [
+    withRounds([[null, null, null, null, null, null, "player"]]),
+    withRounds([[...Array.from({ length: first.opponentCarIds.length + 1 }, () => null), a]]),
+    withRounds([["player", ...first.opponentCarIds, null]]),
+  ]],
+  ["valid", [
+    valid({}), valid({ version: 1.0 }), `{"version":1e0,"cupId":${JSON.stringify(first.id)},"rounds":[["player"]]}`,
+    `{"version":1.0000000000000001,"cupId":${JSON.stringify(first.id)},"rounds":[["player"]]}`,
+    valid({ extra: { nested: [1, "x", null] } }), JSON.stringify({ rounds: [[]], cupId: first.id, version: 1 }),
+    withRounds([[]]), withRounds([[null, null, null, null, null, null]]), withRounds([["player", ...first.opponentCarIds]]),
+    withRounds(first.rounds.slice(1).map(() => [a, "player"])),
+    `  {\n  "version" : 1 ,\n  "cupId" : ${JSON.stringify(first.id)},\n  "rounds" : [ [ "player" , null ] ]\n}\n  `,
+    `{"version":1,"cupId":${JSON.stringify(first.id)},"rounds":[["\\u0070layer"]]}`,
+    `{"version":2,"version":1,"cupId":"COMPETITION99","cupId":${JSON.stringify(first.id)},"rounds":[["player"]]}`,
+    `{"version":1,"cupId":${JSON.stringify(first.id)},"rounds":[["player"]],"rounds":[["player","player"]]}`,
+  ]],
+];
+for (const [className, texts] of badSaves) for (const text of texts) await save(className, text);
+for (const cup of menuCups.filter(c => c.playable)) {
+  await save("locked", JSON.stringify({ version: 1, cupId: cup.definition.id, rounds: [["player"]] }), [cup.definition.id]);
+}
+
+// The writer, for ids JSON.stringify escapes.
+const odd = ["QUOTE\"D", "BACK\\SLASH", "LINE\nFEED", "TAB\tBELL\u0007", "\u0000\u001f\u007f", "ÉTÉ_ÇA", "日本", "😀CAR", "</script>", "\u2028\u2029"];
+const writes: { definition: CupDefinition; rounds: (string | null)[][] }[] = [
+  { definition: { ...first, opponentCarIds: odd.slice(0, 5) }, rounds: [[...odd.slice(0, 5), "player"], [null, odd[2]!]] },
+  { definition: { ...first, playerCarId: odd[7]!, opponentCarIds: odd.slice(5) }, rounds: [[null, ...odd.slice(5)]] },
+  { definition: first, rounds: [] },
+];
+for (const write_ of writes) {
+  const session = CupSession.restore(write_.definition, write_.rounds);
+  await write({ kind: "write", definition: definitionJson(write_.definition), rounds: write_.rounds, text: savedText(session) });
+}
+
 process.stderr.write(`${definitions.length} cups, ${menuCups.filter(c => c.playable).length} playable; `
-  + `${seasons} seasons of ${cups.length} cups, ${rounds} rounds replayed\n`);
+  + `${seasons} seasons of ${cups.length} cups, ${rounds} rounds replayed; `
+  + `${saves} saves (${accepted} accepted), ${writes.length} writes\n`);

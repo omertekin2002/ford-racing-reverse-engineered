@@ -629,12 +629,28 @@ round, ENDC, with the same layout fixes, locked cups, controls and Esc rules
 as above, and `tests/cup_menu.rs` drives a whole cup through them. A cup round
 launched from CMPDS races exactly what `?cup=COMPETITIONn&round=k` in the page
 (or `--cup COMPETITIONn --round k` natively) races: the round's car, fixed
-field, track, laps, mode and difficulty. Only saved progress and rewards
-remain. Cup progress lives in memory: ERND's MAIN MENU keeps the cup, and
-CMPSL resumes it ("NEXT ROUND: ROUND n") until the game is closed or the page
-reloaded, and nothing is written to `localStorage` or a save file yet. The
-Rust build is never research evidence: its cup rules are the same
-reimplementation choices.
+field, track, laps, mode and difficulty. It saves cup progress as this
+build does (`fr3_play::cup_progress`, a port of `cupProgress.ts`): the same
+`fr3.cupProgress.v1` value, written after each round but the last, kept and
+removed on the same events, and checked the same way on loading, so a save
+written by either build resumes in the other. In the browser it is kept in
+`localStorage` under that key. Natively it is the file `cup-progress.json` in
+the per-user data directory (`$XDG_DATA_HOME/fr3-play`, else
+`~/.local/share/fr3-play`; `~/Library/Application Support/fr3-play` on macOS;
+`%APPDATA%\fr3-play` on Windows), or in `--save-dir DIR`. It is written to a
+temporary file that is then renamed over the save, so a crash cannot leave
+half of one. `tests/cup_oracle.rs` checks that the Rust writer writes every
+fuzzed season's save byte for byte as `saveCupProgress` does, and that the
+parser accepts or refuses each save the oracle lists exactly as
+`parseCupProgress` does: the seasons' saves, every kind of bad save below,
+and valid saves written in other ways. The JSON reader is stricter in three
+corners neither build writes: a lone UTF-16 surrogate escape, a number beyond
+the double range, or nesting deeper than 128 levels anywhere in the value
+makes the save ignored. If storage is missing, blocked or full, or the
+directory cannot be written (one log line natively), the cup is still kept in
+memory: CMPSL resumes it until the game is closed or the page reloaded. Only
+rewards remain. The Rust build is never research evidence: its cup rules are
+the same reimplementation choices.
   The confirmation prompts (`TXT_COMPETITION_CONFIRM_*`) are not shown.
 - **Bad or missing saves.** A save with an unknown version, a cup that is
   not in `COMP.DAT` or cannot be played, no round raced or none left, an id

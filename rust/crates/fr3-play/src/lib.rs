@@ -8,6 +8,7 @@ pub mod camera;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod capture;
 pub mod cup;
+pub mod cup_progress;
 pub mod field;
 pub mod front;
 pub mod game;
@@ -109,6 +110,24 @@ mod report {
         );
         if let Some(message) = &front.menu.message {
             json.push_str(&format!(",\"message\":{message:?}"));
+        }
+        if let Some(ui) = &front.ui {
+            // The cup kept between rounds (`fr3.cupProgress.v1`), and on CMPSL the selected cup's text.
+            if let Some(saved) = ui.menu.saved_cup() {
+                json.push_str(&format!(
+                    ",\"savedCup\":{{\"cupId\":{},\"roundIndex\":{}}}",
+                    serde_json::Value::from(saved.definition.id.as_str()),
+                    saved.round_index()
+                ));
+            }
+            if ui.state() == crate::ui::menu::State::CupSelect {
+                let text = (ui.menu.draw_items(&ui.assets).into_iter())
+                    .find(|item| item.id.eq_ignore_ascii_case("COMP_DESC_TEXT") && item.list_row.is_none())
+                    .and_then(|item| item.text);
+                if let Some(text) = text {
+                    json.push_str(&format!(",\"cupText\":{}", serde_json::Value::from(text)));
+                }
+            }
         }
         if let Some(game) = &front.game {
             let race = &game.session.race;

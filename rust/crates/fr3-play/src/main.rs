@@ -5,6 +5,7 @@
 //! fr3-play [--game DIR] [--race] [--track ICEAF] [--car FORD_GT] [--laps 3] [--mode RACING] [--difficulty 1]
 //!          [--manual] [--autopilot] [--anisotropy 1..16] [--quit-after SECONDS]   # straight into a race
 //! fr3-play [--game DIR] --cup COMPETITION1 [--round 1] [--manual] [--autopilot] ...   # a COMP.DAT cup's round
+//! fr3-play [--save-dir DIR] ...          # where the cup in progress is saved (cup-progress.json)
 //! fr3-play capture --out DIR [--width 1280] [--height 720] [--seconds 40] [--shots 1,4,10,20] [--hold-throttle]
 //!          [--camera-switches 50,55] (plus the race or cup options above)
 //! fr3-play pack --out web/race.pak [--plain] [--level 19]   # the files one race reads, compressed (see assets)
@@ -14,6 +15,10 @@
 //!
 //! With neither `--game` nor `--pack`, a `base.pak` (or `race.pak`) next to the executable is used if there is one
 //! (the downloads ship that way), else `../game`.
+//!
+//! The Shuffle Competition cup in progress is saved after each round in `cup-progress.json`, in `--save-dir DIR` or
+//! else the per-user data directory (`$XDG_DATA_HOME/fr3-play`, `~/.local/share/fr3-play`, `~/Library/Application
+//! Support/fr3-play` on macOS, `%APPDATA%\fr3-play` on Windows), in the WebGL build's format (see `cup_progress`).
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -195,6 +200,7 @@ fn main() {
                 race,
                 field,
                 cup,
+                save_dir: flag("--save-dir").map(PathBuf::from),
             };
             let mut app = App::new(files, setup, limits, event_loop.create_proxy());
             event_loop.run_app(&mut app).unwrap_or_else(|e| fail(e.to_string()));
