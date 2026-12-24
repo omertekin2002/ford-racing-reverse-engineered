@@ -1,0 +1,32 @@
+# Working brief: make the Rust rebuild match the original game
+
+**Goal.** `rust/` must behave, look and sound the same as the ORIGINAL game: `game/fr3.exe` as shipped here, with its
+`FR3AddOns.asi` plugin loaded. Every screen, asset, race, track, mode, rule, number and animation.
+
+**Authority, highest first**
+1. The running original (`scripts/reference/fr3ref.py`) and its machine code (`fr3re.py`, `emu.py`).
+2. The data files in `game/` as the original's code interprets them.
+3. Nothing else. `engine/` (TypeScript), `docs/game-modes.md` and the current Rust code are *guesses* by earlier
+   authors; much of it is wrong. Never cite them as evidence. `docs/analysis.md` and `recovered/*.h` are byte-checked
+   for the 2004 DEMO exe: struct layouts usually carry over, addresses do not.
+
+**Tools** (all in `scripts/reference/`; each prints its usage)
+- `fr3re.py` browse the decompilation: functions, xrefs, strings, source modules, raw asm, static data. Ghidra's
+  pseudocode loses register arguments and x87 details: read `--asm` for anything numeric. Record what you identify with
+  `fr3re.py name ADDR name note` (shared by every agent) and look names up first with `fr3re.py names REGEX`.
+- `fr3ref.py` run the original with your own instance number: keys, screenshots, live memory reads/writes, watches,
+  snapshots. At most 3 run at once on this 4-core machine: start late, batch the work in one script, ALWAYS `stop`.
+  Use `--size 640x480` unless resolution matters. The saved game opens past the title into the main menu with an existing
+  profile. Movies are stubbed out. Rendering is software, so frame rate is low; the game steps by real time.
+- `emu.py` (run with `~/.local/share/fr3-tools/venv/bin/python`) call any original function on a snapshot or on the
+  static image: the way to get exact numbers and test vectors. A race snapshot: `artifacts/reference/snap_race0`
+  (quick race, about 3 s in, 640x480, no-one paused). Snapshots are ~700 MB: delete yours when done.
+- The current Rust build: `rust/target/release/fr3-play capture --help` renders screens and races offscreen to PNG.
+
+**Rules**
+- Evidence for every claim: an address, a memory read, an emulator result or a screenshot. Mark anything unproven
+  "UNVERIFIED". Say plainly what you could not determine. Do not invent plausible values.
+- Never modify `game/`, `engine/`, or anything in `artifacts/reference` except your own instance. Kill only processes
+  you started. Temporary files go in `artifacts/reference/work/<your label>/`; delete large ones.
+- No git commits, branch changes, stashes or resets unless your task says so. Other agents share this checkout.
+- Commands: finish within a couple of minutes each; run at most 2 parallel jobs (`CARGO_BUILD_JOBS=2`).

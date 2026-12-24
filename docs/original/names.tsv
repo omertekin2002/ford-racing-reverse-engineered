@@ -1,0 +1,1 @@
+0042ffb0	play_movie	(path EAX, skippable EDX); stubbed to RET in the harness copy
