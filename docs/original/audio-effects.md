@@ -3,7 +3,7 @@
 Evidence marks: ASM = read from the machine code at the address given; EMU = the exe's own code run in `emu.py`; LIVE = memory of the running game **with a sound device**
 (`probes/audio-effects_live.py`: a private PulseAudio null sink; without a device every sound object stays empty). Probes:
 `probes/audio-effects_passes.py` runs whole passes of the exe with the plugin's hooks (mixer, events, ambience, cars, tyres) on random races and notes every call to a sound buffer. **The port `fr3-audio/src/original` makes the
-same calls bit for bit** (`tests/audio-effects_passes.rs`: 35672 calls in 600 passes on three snapshots, one player, split screen, reverb zones; another 247000 with other seeds): where prose and port differ, the port is right.
+same calls bit for bit** (`tests/audio-effects_passes.rs`: 36355 calls in 600 passes on three snapshots, one player, split screen, reverb zones; another 247000 with other seeds): where prose and port differ, the port is right.
 `probes/audio-effects_model.py` is a Python version of sections 3 to 6 (1920 engine channels within 1 Hz, 9600 tyre channels, 500 positions) and makes `probes/audio-effects_vectors.json`. `probes/audio-effects_mixer.py` runs the bare exe's mixer
 on fake sound buffers (section 2.1, 2.2); `probes/audio-effects_checks.py` reads the live game (results screens, split screen). `probes/audio-effects_windows.py` runs Windows' own dsound.dll and dsdmo.dll (WIN), `probes/audio-effects_recording.py` takes a recording of the original apart (2.5).
 Music is only touched where it shares the volume mathematics. Which screen plays which cue: `ui-*.md`, `hud.md`, `modes-*.md`.
