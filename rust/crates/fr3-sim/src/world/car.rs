@@ -68,7 +68,7 @@ original! {
         /// Opacity set by the modes, 0..=1 (faders).
         0x074 opacity: f32,
         0x078 body: Option<BodyId>,
-        /// Not 0: the car is drawn and has wheel effects.
+        /// The views that have the car in their picture ([`crate::draw`]): bit 0 player 1, bit 2 player 2. Not 0: it has wheel effects.
         0x080 visible: i32,
         /// Smallest and largest corner of the car model (0x43e360). Zero when the image does not hold it.
         0x0c8 model_box: [Vec3; 2] = |m, at| Ok(crate::collision::props::PropShape::of_model(m, m.ptr(at + 0xc8)?).bounds),
@@ -98,8 +98,6 @@ original! {
         0x110 last_lap_progress: f32,
         /// [`control`].
         0x11c control: i32,
-        /// Phase of the bouncing target marker, falls from 1 to 0.
-        0x130 marker_phase: f32,
         /// Race position, 1 = first.
         0x1d8 place: u8,
         0x1d9 boosts: u8,
@@ -165,6 +163,10 @@ original! {
         ;
         /// Pose of the drawn object of a remote car (render object +0x10, +0x40), which body contacts are tested with. Only `multiplayer` sets it.
         shown: Mat = Mat::IDENTITY,
+        /// Authored places of the last node of each hub ([`crate::data::CarModel::far_hubs`]), for the tyre sounds. An image does not hold them.
+        far_hubs: [Vec3; 4] = [Vec3::ZERO; 4],
+        /// Phase of the bouncing target marker, falls from 1 to 0 (of the car's slot in the views, 0x8f4680 + 0x13c n + 0x130).
+        marker_phase: f32 = 0.0,
         /// Opacity in the two views as the last tick published it (0x515290), 0..=1.
         view_opacity: [f32; 2] = [1.0; 2],
     }

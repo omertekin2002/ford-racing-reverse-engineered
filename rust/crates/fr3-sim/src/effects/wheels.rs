@@ -81,6 +81,8 @@ pub fn create(e: &mut Effects) -> Box<[WheelEffects; 4]> {
             w.emitters[place] = *made;
         }
         w.group = Some(group);
+        // 0x518440: nothing found yet, on level ground
+        w.ground.ground.normal = Vec3::UP;
         w
     }))
 }

@@ -1,10 +1,12 @@
 //! The tick (0x49a6a0) and the frame table (`race-flow.md` 5). Owner: sim-core.
 
+use crate::core::MIN_RATE;
 use crate::world::race::race_state;
-use crate::world::{Clock, World};
+use crate::world::{Clock, FrameRate, World};
 use crate::{
-    ai, camera, collision, core, drivetrain, effects, faders, modes, multiplayer, overlay, replay, session, track,
+    ai, camera, collision, core, draw, drivetrain, effects, faders, modes, multiplayer, overlay, replay, session, track,
 };
+use fr3_base::mem::Field;
 use fr3_base::{Real, r};
 
 /// Number of rows of the frame table 0x592c18; row 0 is not used.
@@ -15,6 +17,7 @@ const LAST_RATE: usize = 34;
 /// Controls that were applied before the tick ([`crate::controls`]) act in it. The caller empties `world.output`.
 pub fn game_tick(w: &mut World) {
     replay::select_rate(w);
+    draw::mark_visible_cars(w);
     if w.clock.frozen == 0 {
         for k in 0..w.frame_rates[w.clock.rate_index as usize].passes {
             core::prologue(w, k);
@@ -44,8 +47,17 @@ pub fn game_tick(w: &mut World) {
         multiplayer::catch_up(w);
         multiplayer::network_opacity(w);
     }
+    pose_picture(w);
     camera::update_directors(w);
     camera::fade_near_cars(w);
+    w.ticks += 1;
+}
+
+/// What the original changes in the state while it draws, for the picture of this tick: markers, moving parts of the cars, exhaust smoke, light. The original does it at
+/// the start of the next tick.
+pub(crate) fn pose_picture(w: &mut World) {
+    draw::bounce_markers(w);
+    effects::after_tick(w);
 }
 
 impl Clock {
@@ -64,6 +76,29 @@ impl Clock {
 
 fn inverse(dt: f32) -> f32 {
     if dt == 0.0 { f32::MAX } else { (1.0 / r(dt)).s() }
+}
+
+/// 0x4f8c60: the frame table, made at program start from the wanted rates (0x592c1c). Row 0 is empty.
+pub fn frame_table() -> Vec<FrameRate> {
+    /// 1e4 and 1e-4 (0x562db0, 0x562db4): times are whole tenths of a millisecond.
+    const UNITS: f32 = 10_000.0;
+    const UNIT: f32 = 0.0001;
+    let steps = |from: f32, step: f32, n: i32| (0..n).map(move |i| from - step * i as f32);
+    let fast = steps(120.0, 5.0, 15).chain(steps(47.5, 2.5, 12));
+    let slow = [16.666, 15.0, 12.5, 10.0, 5.0, 2.0, 1.0];
+    let row = |wanted: f32| {
+        let passes = (Real::int(MIN_RATE) / wanted).ceil().to_i32();
+        let tick = Real::int((1.0 / r(wanted) * UNITS).to_i32()) * UNIT;
+        FrameRate {
+            passes,
+            rate: (1.0 / r(tick.s())).s(),
+            tick_dt: tick.s(),
+            substep: (r(tick.s()) / Real::int(passes)).s(),
+        }
+    };
+    std::iter::once(FrameRate::zero())
+        .chain(fast.chain(slow).map(row))
+        .collect()
 }
 
 /// Row of the frame table for a measured frame time and a refresh rate, 0 or -1 = unknown (0x4f8f90).

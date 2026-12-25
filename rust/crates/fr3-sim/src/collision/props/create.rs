@@ -6,6 +6,7 @@ use crate::track::ground::{Ground, TrackFiles};
 use crate::track::line;
 use crate::world::props::prop_flags;
 use crate::world::{BodyRecordId, MaterialId, Prop, PropId, Segment, TrackLine, World};
+use fr3_api::draw::PropModel as Look;
 use fr3_base::mem::Field;
 use fr3_base::num::{sin_cos, wrap01};
 use fr3_base::{Mat, Real, Vec3, Vec4, r, vec3};
@@ -40,7 +41,7 @@ pub fn models(track: &TrackFiles) -> Vec<PropModel> {
         Mat::from_angles(-f(5), -f(6), f(7), vec3(f(2), f(3), f(4)))
     };
     let mut out = Vec::new();
-    for object in root.secondary_records {
+    for (number, object) in root.secondary_records.iter().enumerate() {
         let link = word(object, 1) & 0xffff;
         if link >= SCENERY {
             continue;
@@ -54,7 +55,8 @@ pub fn models(track: &TrackFiles) -> Vec<PropModel> {
                 .collect()
         });
         let first = out.len();
-        let mut add = |shape: usize, matrix: Mat, parent: Option<usize>| {
+        let number = number as u32;
+        let mut add = |shape: usize, matrix: Mat, parent: Option<usize>, look: Look| {
             let measures = super::create::shape(track, shape);
             out.push(PropModel {
                 matrix,
@@ -63,17 +65,19 @@ pub fn models(track: &TrackFiles) -> Vec<PropModel> {
                 radius: measures.radius,
                 link: links.get(link as usize).map_or(String::new(), |l| (*l).to_owned()),
                 parent,
+                look,
             });
         };
         if parts.len() < 2 {
             // a single fragment is not told apart from none
-            add(shape, matrix, None);
+            add(shape, matrix, None, Look::Track(number));
         } else {
             for (i, part) in parts.into_iter().enumerate() {
                 add(
                     word(part, 0) as usize,
                     pose(part).then(&matrix),
                     (i > 0).then_some(first),
+                    Look::TrackPart(number, i as u8),
                 );
             }
         }
@@ -204,7 +208,6 @@ pub fn add_mode_prop(w: &mut World, model: &PropShape, u: f32, lateral: f32) -> 
     let at = line::at_offset(&w.line, u, lateral);
     let mut p = Prop::zero();
     p.subtype = FROM_MODE;
-    p.node = -1;
     p.progress = u;
     p.u = wrap01(u);
     p.start_u = p.u;
@@ -220,12 +223,8 @@ pub fn add_mode_prop(w: &mut World, model: &PropShape, u: f32, lateral: f32) -> 
     add(w, p)
 }
 
-/// 0x4da3a0: creates the props of the track file, and 0x4eaec0: sorts all props into the ten segments.
-///
-/// `limits` are the ends of the segments (0x592250). The game keeps them from race to race: a track with at most ten props has the segments of the last track that had
-/// more. The first race of a session begins with [`FIRST_LIMITS`].
-pub fn create(w: &mut World, models: &[PropModel], limits: &mut [f32; 10]) {
-    // 0x4ead10
+/// 0x4ead10: the ten empty lap segments, when the track is made; the cones of the modes come before the props of the track.
+pub fn create_segments(w: &mut World, limits: &[f32; 10]) {
     let mut start = 0.0;
     w.segments = limits
         .iter()
@@ -238,6 +237,19 @@ pub fn create(w: &mut World, models: &[PropModel], limits: &mut [f32; 10]) {
             }
         })
         .collect();
+}
+
+/// 0x4da3a0: creates the props of the track file, and 0x4eaec0: sorts all props into the ten segments.
+///
+/// `limits` are the ends of the segments (0x592250). The game keeps them from race to race: a track with at most ten props has the segments of the last track that had
+/// more. The first race of a session begins with [`FIRST_LIMITS`].
+pub fn create(w: &mut World, models: &[PropModel], limits: &mut [f32; 10]) {
+    create_segments(w, limits);
+    add_track_props(w, models, limits);
+}
+
+/// 0x4da3a0 alone, when the segments are there and perhaps hold the cones of a mode.
+pub fn add_track_props(w: &mut World, models: &[PropModel], limits: &mut [f32; 10]) {
     let mut before = 0.0;
     let first = w.props.len();
     for m in models {
@@ -261,6 +273,7 @@ pub fn create(w: &mut World, models: &[PropModel], limits: &mut [f32; 10]) {
             p.flags |= prop_flags::RESETTABLE;
         }
         p.linked = true;
+        p.look = m.look.clone();
         // the total of the prop before (sic)
         p.progress = before;
         p.u = nearest(&w.line, m.matrix.pos);

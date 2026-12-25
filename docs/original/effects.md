@@ -206,7 +206,7 @@ Per wheel i (0 FL, 1 FR, 2 RL, 3 RR; needs a known ground surface under it):
 
 A wheel without a known ground surface (0x519a30 = 0: no triangle or an unset material field) is left out of everything below: its emitters keep the state of the last tick, its smoke amount stands still and an open skid strip stays open.
 
-Then, if the car is in play (body +2; if not, all emitters go off and nothing else happens): skid marks (section 5) for all four; the smoke amount of each; **all** its emitters off; and for each grounded wheel, while the car is visible (car data +0x80), the emitter of the ground's EFFECT_TYPE (`SURFACE.DAT`):
+Then, if the car is in play (body +2; if not, all emitters go off and nothing else happens): skid marks (section 5) for all four; the smoke amount of each; **all** its emitters off; and for each grounded wheel, while the car is visible (car data +0x80: a bit for each view that has the car in its picture, written by 0x5154c0 when the 3D world is drawn, i.e. at the start of the tick with the cameras of the last one; bit 0 player 1, bit 2 player 2; the bounding sphere against the planes of the view, 0x43f470), the emitter of the ground's EFFECT_TYPE (`SURFACE.DAT`):
 
 | EFFECT_TYPE | no. | effect |
 |---|---|---|

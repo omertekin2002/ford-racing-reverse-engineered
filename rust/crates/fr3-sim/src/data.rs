@@ -4,6 +4,7 @@
 mod load;
 
 use crate::world::{BodyRecord, Records, TrackLine};
+use fr3_api::draw::PropModel as Look;
 use fr3_base::{Mat, Vec3};
 
 /// Measures of a car model, from its scene files ([`crate::effects::files::car_model`]).
@@ -17,6 +18,8 @@ pub struct CarModel {
     pub radius: f32,
     /// Translations of HUB_FRONT_LEFT, HUB_FRONT_RIGHT, HUB_BACK_LEFT, HUB_BACK_RIGHT.
     pub hubs: [Vec3; 4],
+    /// The same of the last node with each name, in the model's coarsest detail level: the tyres sound from there ([`crate::sound`]).
+    pub far_hubs: [Vec3; 4],
     /// Exhaust ends: position and angles.
     pub exhausts: Vec<(Vec3, Vec3)>,
     /// The model has flame meshes.
@@ -47,6 +50,8 @@ pub struct PropModel {
     pub link: String,
     /// Index of the parent part.
     pub parent: Option<usize>,
+    /// Which object of the file it is.
+    pub look: Look,
 }
 
 /// A camera record of a model file (`camera.md` 7.1).

@@ -83,8 +83,8 @@ ve4 = model+0xe4, strength = model+0xe8. DRAFTING calls it every frame for the p
 
 ### 1.6 Target marker (0x51bfd0; filter 0x4dd7a0)
 In DRAFTING the current target, in RELAY the partner waiting for the viewer's car, carries a camera-facing 1 m x 1 m sprite `CAR_DRAFT_ICON` (white):
-left/right = x -+ 0.5 m, bottom = y + 2 sin(pi * p), top = bottom + 1, anchored at the car's centre + 1.05 * its body height value (box +0xc) along the car's up axis; p = car+0x130, a phase falling from 1 to 0 and wrapping (0x514c84: p -= dt; while p < 0: p += 1), so one 0..2 m bounce per second.
-Alpha = 255 * (1 - clamp((distance - 50) * 0.00666666683, 0, 1)): full up to 50 m, gone at 200 m. Not in the attract demo.
+left/right = x -+ 0.5 m, bottom = y + 2 sin(pi * p), top = bottom + 1, anchored at the car's centre + 1.05 * its body height value (box +0xc) along the car's up axis; p = +0x130 of the car's slot in the views (0x8f4680 + 0x13c n; not of the car data), a phase falling from 1 to 0 and wrapping (0x514c84: p -= dt; while p < 0: p += 1), so one 0..2 m bounce per second.
+Alpha = 255 * (1 - clamp((distance - 50) * 0.00666666683, 0, 1)): full up to 50 m, gone at 200 m. Only for the view of a car that a human still drives (control 5), so not in the attract demo, and not while a replay plays (0x524680 = 3).
 (Two-player split screen marks the other human's car the same way with `CAR_PLAYER_ICON`, bottom = y, no bounce.)
 
 ### 1.7 Mode intro speech (0x51d9c0)

@@ -2,6 +2,7 @@
 
 use super::ids::{BodyId, BodyRecordId, BonusId, MaterialId, PropId};
 use crate::collision::props::PropShape;
+use fr3_api::draw::PropModel;
 use fr3_base::mem::{Error, Loader};
 use fr3_base::{Mat, Vec3, Vec4, original};
 
@@ -28,7 +29,7 @@ original! {
     pub struct Prop: 0x130 {
         /// 3: from the track file; others are put by the modes.
         0x00c subtype: i32,
-        /// Node of the track line, -1 for mode props.
+        /// Node of the track line; 0 for mode props until a car has hit them.
         0x012 node: i16,
         0x014 matrix: Mat = |m, at| pose(m, at + 0x14, at + 0x44),
         0x054 velocity: Vec3,
@@ -59,6 +60,9 @@ original! {
         0x128 material: Option<MaterialId>,
         /// The prop belongs to the track file.
         0x12c linked: bool = |m, at| Ok(m.ptr(at + 0x12c)? != 0),
+        ;
+        /// What the renderer shows for a prop of the track. An image does not tell it.
+        look: PropModel = PropModel::Track(0),
     }
 
     /// Token of SECONDS_OUT ("bonus" entity), 0x88 bytes (`modes-special.md` 7).

@@ -1,0 +1,318 @@
+//! Races made from the files of the game, as the image of the original's race asks for them.
+#![allow(dead_code)]
+
+use crate::track;
+use fr3_base::mem::{Field, Id, differences};
+use fr3_formats::data::cars::Databases;
+use fr3_formats::data::{cameras, races, rules, tracks};
+use fr3_sim::World;
+use fr3_sim::collision::props;
+use fr3_sim::create::{Gate, ModeShapes, Setup};
+use fr3_sim::data::{CameraRecord, CameraSet, CarModel, records, track_line};
+use fr3_sim::effects::files::{car_model, effect_set};
+use fr3_sim::modes::tokens;
+use fr3_sim::track::ground::{Geometry, SURFACE_NAMES, TrackFiles};
+use fr3_sim::world::effects::{EmitterId, GroupId};
+use fr3_sim::world::modes::mode;
+use fr3_sim::world::race::Difficulty;
+use fr3_sim::world::{
+    BodyRecordId, BrakesId, CarRecordId, ControlId, EngineId, GearboxId, MaterialId, PropId, Records, SetupId, Slot,
+    TyreId,
+};
+use std::sync::Arc;
+
+fn cameras_of(files: &TrackFiles, shape: &str) -> Vec<CameraRecord> {
+    let list = files.scene.stored_cameras(files.info, shape);
+    list.into_iter()
+        .map(|c| CameraRecord {
+            role: c.role.to_owned(),
+            words: c.words,
+            curves: c.curves,
+            volume: c.volume,
+        })
+        .collect()
+}
+
+fn difficulties(data: &rules::GameData) -> [Difficulty; 3] {
+    data.levels.each_ref().map(|l| Difficulty {
+        additional_start_power: l.additional_start_power,
+        subtractive_start_power: l.subtractive_start_power,
+        additional_power: l.additional_power,
+        subtractive_power: l.subtractive_power,
+        range_ahead: l.range_ahead,
+        range_behind: l.range_behind,
+        start_fadeout: l.start_fadeout,
+        stop_fadeout: l.stop_fadeout,
+        pack: [l.pack_spread, l.pack_shift, l.pack_rate_per_lap],
+        line_variation: l.line_variation,
+        overtake_clearance: l.overtake_clearance,
+        base_level: l.car_base_level,
+        level_spread: l.car_level_spread,
+        overtake_power: l.overtake_power,
+        drafting_power: l.drafting_power,
+        raceline_power: l.raceline_power,
+    })
+}
+
+/// Whether the numbers of two records differ; their links have other numbers anyway.
+fn differs<T: Field>(a: &T, b: &T) -> bool {
+    differences(a, b).iter().any(|d| !d.contains("Some("))
+}
+
+/// A race of the original as the port would number it: records by their place in the files instead of the order in which the image names them, props and
+/// particle emitters as they were made, and no handles.
+pub fn renumber(w: &mut World, db: &Records) {
+    macro_rules! same {
+        ($list:ident: $id:ty) => {{
+            let new: Vec<_> =
+                w.db.$list
+                    .iter()
+                    .map(|r| {
+                        // two engines have the same name
+                        let same = |full: bool| {
+                            db.$list
+                                .iter()
+                                .position(|d| d.name == r.name && !(full && differs(d, r)))
+                        };
+                        same(true).or(same(false)).expect("a record of the files")
+                    })
+                    .collect();
+            move |id: &mut Option<$id>| {
+                if let Some(id) = id {
+                    *id = Id::new(new[id.i()]);
+                }
+            }
+        }};
+    }
+    let (car, setup, control, brakes) = (
+        same!(cars: CarRecordId),
+        same!(setups: SetupId),
+        same!(controls: ControlId),
+        same!(brakes: BrakesId),
+    );
+    let (body, engine, gearbox) = (
+        same!(bodies: BodyRecordId),
+        same!(engines: EngineId),
+        same!(gearboxes: GearboxId),
+    );
+    let (material, tyre) = (same!(materials: MaterialId), same!(tyres: TyreId));
+    for s in &mut w.slots {
+        car(&mut s.car);
+        setup(&mut s.setup);
+        control(&mut s.control);
+        brakes(&mut s.brakes);
+        body(&mut s.body_record);
+        engine(&mut s.engine);
+        gearbox(&mut s.gearbox);
+        material(&mut s.material);
+        s.tyres.iter_mut().for_each(&tyre);
+        s.model_id = 0;
+        // slots without a car keep something of the race before; those of props get it with a prop
+        if s.body.is_none() {
+            *s = Slot::zero();
+        } else if s.in_use == 0 {
+            (s.radius, s.flag_1f8, s.control_type, s.gear) = (0.0, 0, 0, 0);
+            (s.rpm, s.value_230, s.value_238, s.value_23c) = (0.0, 0.0, 0.0, 0.0);
+        }
+    }
+    w.cars.iter_mut().for_each(|c| car(&mut c.record));
+    w.flow.race.participants.iter_mut().for_each(|p| car(&mut p.car));
+    for p in &mut w.props {
+        body(&mut p.record);
+        material(&mut p.material);
+    }
+    w.bonuses.iter_mut().for_each(|b| body(&mut b.record));
+
+    // the handle of the texture archive counts the tracks loaded before
+    let points = w.bodies.iter_mut().flatten().flat_map(|b| &mut b.points);
+    points
+        .filter(|p| p.texture != -1)
+        .for_each(|p| p.texture = p.texture & !0xff | 1);
+
+    let last = w.props.len();
+    let prop = |id: &mut Option<PropId>| *id = id.map(|id| PropId::new(last - 1 - id.i()));
+    w.props.reverse();
+    for p in &mut w.props {
+        prop(&mut p.first_child);
+        prop(&mut p.parent);
+        prop(&mut p.next_sibling);
+    }
+    for id in w
+        .segments
+        .iter_mut()
+        .flat_map(|s| &mut s.props)
+        .chain(&mut w.prop_updates)
+    {
+        *id = PropId::new(last - 1 - id.i());
+    }
+    w.triggers.iter_mut().flat_map(|t| &mut t.cones).for_each(prop);
+    w.bodies.iter_mut().flatten().for_each(|b| prop(&mut b.prop));
+    renumber_emitters(w);
+}
+
+/// The image counts the emitter groups from the newest one.
+fn renumber_emitters(w: &mut World) {
+    let p = &mut w.effects.particles;
+    // a car file that knows the word EXHAUST but has no exhaust gets a group without emitters
+    let mut kept = 0;
+    let new: Vec<_> = (p.groups.iter())
+        .map(|g| {
+            kept += usize::from(!g.emitters.is_empty());
+            kept.wrapping_sub(1)
+        })
+        .collect();
+    p.order.retain(|id| !p.groups[id.i()].emitters.is_empty());
+    p.order.iter_mut().for_each(|id| *id = GroupId::new(new[id.i()]));
+    let moved = |id: &mut Option<GroupId>| *id = id.map(|id| GroupId::new(new[id.i()]));
+    p.emitters.iter_mut().for_each(|e| moved(&mut e.group));
+    for c in &mut w.cars {
+        c.wheel_effects
+            .iter_mut()
+            .flat_map(|w| w.iter_mut())
+            .for_each(|w| moved(&mut w.group));
+    }
+    p.groups.retain(|g| !g.emitters.is_empty());
+    let groups = p.groups.len();
+    let mut new = vec![0; p.emitters.len()];
+    let mut emitters = Vec::new();
+    for id in p.groups.iter().rev().flat_map(|g| g.emitters.iter().flatten()) {
+        new[id.i()] = emitters.len();
+        emitters.push(p.emitters[id.i()].clone());
+    }
+    p.emitters = emitters;
+    let group = |id: &mut Option<GroupId>| *id = id.map(|id| GroupId::new(groups - 1 - id.i()));
+    let emitter = |id: &mut Option<EmitterId>| *id = id.map(|id| EmitterId::new(new[id.i()]));
+    p.groups.reverse();
+    p.groups.iter_mut().flat_map(|g| &mut g.emitters).for_each(emitter);
+    p.emitters.iter_mut().for_each(|e| group(&mut e.group));
+    p.pool.iter_mut().for_each(|q| emitter(&mut q.emitter));
+    for id in &mut p.order {
+        *id = GroupId::new(groups - 1 - id.i());
+    }
+    for c in &mut w.cars {
+        for wheel in c.wheel_effects.iter_mut().flat_map(|w| w.iter_mut()) {
+            group(&mut wheel.group);
+            wheel.emitters.iter_mut().for_each(emitter);
+        }
+        c.exhaust_emitters
+            .iter_mut()
+            .chain(&mut c.boost_emitters)
+            .for_each(emitter);
+    }
+}
+
+/// `fr3_career::race_setup::Race::targets` of the races of `sim-core_races.py`, by mode. (The crate is not used here: it would have to compile for these tests.)
+fn targets(id: i32) -> Vec<f32> {
+    let bits: &[u32] = match id {
+        mode::OVERTAKE => &[0x4296_0000, 0x41c8_0000, 0x4296_0000, 0x41a0_0000],
+        mode::DRAFTING => &[0x41f0_0000],
+        mode::RACELINE => &[0x428c_0000],
+        mode::DRIVING_SKILLS => &[0x3fa6_6666, 0x3f3f_ffff, 0, 0x42c0_0000, 0x3f73_3333],
+        mode::SECONDS_OUT => &[0x3fc6_6666, 0x3f33_3333, 0x42ae_0000, 0x3f80_0000],
+        mode::TIMEATTACK => &[0x42b0_0000, 0],
+        _ => &[],
+    };
+    bits.iter().map(|&b| f32::from_bits(b)).collect()
+}
+
+/// The setup of the race in an image, taken just before its first tick.
+pub fn setup(image: &World) -> Setup {
+    let files = &track::file;
+    let db = records(files).unwrap();
+    let data = rules::game_data(files).unwrap();
+    let mut race = image.flow.race.clone();
+    let name = race.track.clone();
+    for p in &mut race.participants {
+        p.car = db.cars.iter().position(|c| c.name == p.car_name).map(CarRecordId::new);
+    }
+    let info = tracks::tracks(files).unwrap();
+    let number = info.iter().position(|t| t.name == name).unwrap();
+    let info = &info[number];
+
+    let surface = info.surface as u8;
+    let colours = track::texture_colours(&name);
+    let (geometry, props, effects, track_cameras) = track::with_files(&name, |f| {
+        (
+            Arc::new(Geometry::new(f, &SURFACE_NAMES, surface).unwrap()),
+            props::models(f),
+            effect_set(files, f, colours).unwrap(),
+            cameras_of(f, &format!("{name}_OBJECTS")),
+        )
+    });
+    let (shapes, car_cameras, generic) = track::with_files("MISC", |f| {
+        let shape = |name| props::cone(f, name).unwrap();
+        let shapes = ModeShapes {
+            marker_cone: shape("MARKER_CONE"),
+            token: shape(tokens::MODEL),
+        };
+        (shapes, cameras_of(f, "GENERIC_CAR"), shape("GENERIC_CAR"))
+    });
+    let mut own = races::Race {
+        track: name.clone(),
+        ..races::Race::default()
+    };
+    match race.mode {
+        mode::DRIVING_SKILLS => own.add(files, &format!("GATE/MAIN/{name}")).unwrap(),
+        mode::SECONDS_OUT => own.add(files, &format!("BONUS/{name}")).unwrap(),
+        _ => {}
+    }
+    let cars = Databases::load(files).unwrap();
+    let mut models = vec![CarModel::default(); race.participants.len()];
+    for p in &race.participants {
+        models[p.grid_index as usize] = {
+            let folder = format!("CARS/{}", cars.shape(&cars.cars[p.car.unwrap().i()]));
+            track::with_files(&folder, |f| car_model(f).expect("the shape of the car"))
+        };
+    }
+    Setup {
+        default_surface: surface,
+        location: info.location,
+        terrain: info.terrain,
+        line: track_line(files, &name, &geometry).unwrap(),
+        geometry,
+        models,
+        gates: own
+            .triggers
+            .iter()
+            .map(|t| Gate {
+                kind: t.kind,
+                offset: t.offset,
+                radius: t.radius,
+                u: t.u,
+            })
+            .collect(),
+        tokens: own.bonuses.iter().map(|b| (b.kind, b.u, b.offset)).collect(),
+        shapes,
+        props,
+        // a track with few props has the segments of the race before
+        segment_limits: match image.props.len() {
+            0..=10 => fr3_sim::create::segment_limits(image),
+            _ => props::FIRST_LIMITS,
+        },
+        cameras: CameraSet {
+            database: cameras::cameras(files).unwrap(),
+            viewports: cameras::viewports(files).unwrap(),
+            track: track_cameras,
+            car: car_cameras,
+            generic_box: generic.bounds,
+        },
+        effects,
+        difficulty: difficulties(&data),
+        catch_up: [data.leader_power, data.loser_power, data.min_range, data.max_range],
+        level: image.session.level,
+        tuning: image.session.tuning,
+        targets: targets(race.mode),
+        settings: image.settings,
+        flow: (image.flow.flow, image.flow.single_type),
+        menu_liveries: image.flow.menu_liveries,
+        rng: image.rng.clone(),
+        game_time: image.clock.game_time,
+        refresh_rate: image.clock.refresh_rate,
+        window: [640, 480],
+        tick_dt: image.frame_rates[13].tick_dt,
+        demo: image.clock.attract_demo != 0,
+        replay: None,
+        race,
+        db,
+    }
+}

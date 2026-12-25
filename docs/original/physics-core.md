@@ -12,6 +12,7 @@ Original: `game/fr3.exe`, `physics\physics.c` (0x004f9900..0x005018f0). Read fro
 | `physics-core_numbers.py` | text-number parser against the values in the running game (280 numbers, 0 differ) |
 | `physics-core_fpu.py N` | live game: x87 control word of every thread, time-step globals |
 | `sim-core_cases.py` | makes the test data of `fr3-sim/tests/sim-core_*`: single substeps of cars and props, list upkeep, whole substeps with contacts, settling, masses of all 148 cars, databases, creation, placing, replay bits |
+| `sim-core_races.py` | snapshots of races of every mode, the demo and split screen in the live game before their first tick, and ticks of them: data of `fr3-sim/tests/sim-core_race.rs` (race creation and 700 whole ticks of each: 0 bits differ) |
 | `physics-core_sym.py ADDR`, `_dis.py ADDR` | listings with the x87 stack resolved to one expression per store, constants inlined (useful for any numeric function) |
 
 Other specs own the forces: `car-tyres-suspension.md` (tyres, ground, aero), `collision.md` (walls, bodies, props), `car-drivetrain.md` (model step), `race-flow.md` (frame timing). This file says when they run and what is done with their result.
@@ -268,6 +269,19 @@ In both probe loops (0x50bdc1, 0x50b434) every query uses the cache and the norm
 Point +0x106 (surface) starts with the track's DEFAULT_TRACK_SURFACE (track record +0x64 from its list node). Points not over ground keep it.
 Restitution / friction: wheels 0.3 / 0; points 4..9 0 / 0; 10..13 0 / 0.005. force_type tags of add_force (debug only): 1 gravity, 2 prop friction, 3..6 tyre FL..RR, 7 water, 8 spring, 0xc body-point friction.
 
+After the body the car model (0x50c800) is made: the driven wheels by DRIVE_TYPE (0x50c420) and the mass again; then 0x50c5e0 **raises the hubs by 0.3 m** (0x57d530; the wheels stand at y 0, unloaded: deflection = anchor.y - NATURAL_LENGTH)
+and the body points 4, 5 by the front, 6..9 by the rear GROUND_CLEARANCE of the setup, in all five stages; then the placing below the car's own progress and lateral.
+
+### 8.1 Making a race 0x49f610 (`fr3_sim::create::create_race`, compared with the live game for every mode: `sim-core_races.py`)
+Race state 2; the replay's records are reset (0x524300); session (GAMEDATA.DAT, level, tuning); the ten lap segments with the limits left by the race before (0x4ead10); emitters, snow, leaves of the track; directors (0x4eb500, they find no car yet);
+triggers, tokens, cars (0x525eb0); frame-table index 6, time scale 1; positions, then the directors find their cars and update once with time 0 (0x4eb5c0); the 20 bodies for props; props of the track; the mode's `init` (0x4efee0); every car waits for the first trigger (0x4ef710).
+- The race record's list of triggers has its last addition first: the gates of DRIVING_SKILLS are made from the last of the file to the first, the finish line (added by 0x49f590) at the end. Every trigger makes its cones, so props of the modes come before those of the track.
+- A car (0x4de200, in list order: pole position first, the player last), in this order: driver; entity with skill, emitters of the wheels; model parts with boost and exhaust emitters; place on the grid (0x4dea40); control type; slot, body, car model; grip numbers of the AI (0x4de8b0, for every car);
+  ghost in TIMEATTACK; the drawn parts posed with time 0. Each goes to the head of the lists. Then the super starts (0x527010).
+- 0x4de790 writes (mean top speed of the humans - own top speed) * 100 to car data +0xf4 of the AI cars; no reader of it was found.
+- After it stage 0xa settles the cars (4.4) and starts the intro (0x49edd0).
+- Slots without a body keep values of the race before (rpm 1500, gear 2 ...); nothing reads them.
+
 ## 9. Numbers in the text databases (0x42d430)
 All .DAT physics values pass through this parser, and its result differs from a correctly rounded parse in 38 % of the MASS values. Every operation is 53-bit with chop:
 ```
@@ -275,7 +289,7 @@ v = 0;  for each integer digit d:  v = v*10 + d
 k = 1;  for each fraction digit d: k *= 10 (i32);  v = v + d/k
 result = S(sign * v)
 ```
-Details: characters before the first digit or '-' are skipped, **including '.' and '+'** (".5" reads as 5; "-.5" as -0.5). The integer part ends only at a separator (. , ( ) : ; [ ] blank, tab, line end); a letter counts as digit c - 48 ("1e3" = 633, there is no exponent). The fraction ends at the first non-digit; more than 9 fraction digits overflow the i32. No .DAT file of the game has a leading dot, an exponent or 10 fraction digits.
+Details: characters before the first digit or '-' are skipped, **including '.' and '+'** (".5" reads as 5; "-.5" as -0.5). The integer part ends only at a separator (. , ) : ; [ ] blank, tab, line end; **not `(`**, 0x42d040); a letter counts as digit c - 48 ("1e3" = 633, there is no exponent). The fraction ends at the first non-digit; more than 9 fraction digits overflow the i32. No .DAT file of the game has a leading dot, an exponent or 10 fraction digits.
 Here use the exact chop per operation (`number` in the port): `0.7 + 0.05` must end below 0.75.
 
 | text | bits | value | correctly rounded parse |
@@ -328,8 +342,8 @@ Case 3 in decimal:
 Whole-car trajectories (all subsystems together): car-tyres-suspension.md section 16.
 
 ## 11. Not determined
-- What writes 1 to the slot bytes 0x314..0x319 of the cars (no reader was found, 3.5).
-- UNVERIFIED on a live prop: the prop step was compared with the original on synthetic bodies only.
+- (Settled: the slot bytes 0x313..0x319 are copies of 0x30c..0x312 from the substep before, made by the car update at 0x4dfee9; their reader 0x512390 has no caller.)
+- Settled: whole races with props (FLORB, JAPAR, PACAF, JAPBF with gates) ran tick by tick with the bits of the original (`fr3-sim/tests/sim-core_race.rs`, `sim-collision*.rs`).
 - Nearest f64 operations instead of chop changed no bit in 2.9 million values; the Rust port chops every operation (`fr3_base::Real`), so the question does not arise there.
 - Settled: 0x4fd860, 0x4f9fe0 and 0x4fb3d0 re-run for the six cars of a race and for eight props on reused bodies; the Rust port gives the same bits (`fr3-sim/tests/sim-core_data.rs`).
 - Settled: the running averages 0x594904..0x594910 (counted by the ground queries 0x501e30, 0x506d60) are read only by 0x4fd070 itself and affect nothing. The same holds for the counter 0x5948a4 (+2 per substep).

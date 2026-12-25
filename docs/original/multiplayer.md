@@ -112,7 +112,7 @@ Views `8f3600 + player*0x840 + type*0x2c0` (type 0 main, 2 reflection; 1 mirror 
 
 ```
 L = track length [[8f9e30]+0x48];  a, b = progress (car +0x64, laps) of human 0, 1        (f32, truncating x87)
-gap = |a - b| * L ;  gap = clamp(gap, 0, MAX)
+gap = S(|a - b|) * L ;  gap = clamp(gap, 0, MAX)
 x   = clamp((gap - MIN) / (MAX - MIN), 0, 1)
 if a > b: model0.catchup = x * LEADER ;  model1.catchup = x * LOSER       else: model1 = x * LEADER ; model0 = x * LOSER
 ```

@@ -157,6 +157,7 @@ pub fn create_car(w: &mut World, car: CarId, model: &CarModel) {
     let e = &mut w.effects;
     let c = &mut w.cars[car.i()];
     c.hubs = model.hubs;
+    c.far_hubs = model.far_hubs;
     c.has_flames = model.has_flames;
     c.has_spoiler = model.has_spoiler;
     c.exhausts = model.exhausts.len() as i32;

@@ -100,9 +100,8 @@ fn blank(kind: i32) -> (Camera, Mounting) {
         subtype::CAR,
         subtype::REVERSE_BONNET,
     ];
-    // 0x4d6530
+    // 0x4d6530. The mounting's own subtype stays 0
     let mounting = Mounting {
-        subtype: kind,
         scale: 1.0,
         binding: bound.contains(&kind).then(|| Box::new(Binding::zero())),
         chase: (kind == subtype::CHASE).then(|| Box::new(Chase::zero())),

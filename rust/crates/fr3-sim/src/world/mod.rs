@@ -47,6 +47,8 @@ use fr3_base::Vec3;
 use fr3_base::mem::{Error, Field, Id, Image, Kind, Loader, Original};
 use std::sync::Arc;
 
+/// Size of the window of the images.
+pub const DEFAULT_WINDOW: [u32; 2] = [640, 480];
 /// Gravity 0x5948e0: 1.3 * 9.81.
 pub const GRAVITY: f32 = f32::from_bits(0x414c_0c4a);
 /// 1 / gravity, 0x5948c4.
@@ -162,6 +164,10 @@ pub struct World {
     pub recording: crate::replay::Recording,
     /// The announcer still speaks: set by the caller before each tick, as 0x475d60 asks the sound system.
     pub speaking: bool,
+    /// Size of the window in pixels, set by the caller: which cars are in the picture depends on its shape.
+    pub window: [u32; 2],
+    /// Ticks since the race was made.
+    pub ticks: u64,
     /// What the tick produced for the outside.
     pub output: Output,
 }
@@ -494,6 +500,8 @@ impl World {
             effects: Effects::load(m, &groups)?,
             recording: crate::replay::Recording::load(m),
             speaking: false,
+            window: DEFAULT_WINDOW,
+            ticks: 0,
             output: Output::default(),
         })
     }

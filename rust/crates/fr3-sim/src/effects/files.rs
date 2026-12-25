@@ -54,6 +54,14 @@ pub fn car_model(car: &TrackFiles) -> Option<CarModel> {
         let name = car.info.sub_objects.iter().position(|n| n.eq_ignore_ascii_case(name))?;
         named(&root.mesh_pairs, nodes, name as u32)
     };
+    let all = |name: &str| {
+        let name = car.info.sub_objects.iter().position(|n| n.eq_ignore_ascii_case(name));
+        let mut found = Vec::new();
+        if let Some(name) = name {
+            every_named(&root.mesh_pairs, nodes, name as u32, &mut found);
+        }
+        found
+    };
     let place = |c: &SceneChild| {
         let t = |i| c.transform.get(i).unwrap_or(0.0);
         vec3(t(0), t(1), t(2))
@@ -86,6 +94,7 @@ pub fn car_model(car: &TrackFiles) -> Option<CarModel> {
         box_max,
         radius: measures.radius,
         hubs: HUBS.map(|h| find(h).map_or(Vec3::ZERO, place)),
+        far_hubs: HUBS.map(|h| all(h).last().map_or(Vec3::ZERO, |c| place(c))),
         exhausts: root
             .mode_boundaries
             .iter()
@@ -105,6 +114,15 @@ fn named<'a, 'b>(pairs: &WordPairs, nodes: &'a [SceneChild<'b>], name: u32) -> O
     let own = pairs.to_vec().into_iter().find(|p| p[0] == name);
     own.and_then(|p| nodes.get(p[1] as usize))
         .or_else(|| nodes.iter().find_map(|n| named(&n.pairs, &n.children, name)))
+}
+
+/// All nodes with a name, as 0x43ca50 walks through them.
+fn every_named<'a, 'b>(pairs: &WordPairs, nodes: &'a [SceneChild<'b>], name: u32, into: &mut Vec<&'a SceneChild<'b>>) {
+    let own = pairs.to_vec().into_iter().filter(|p| p[0] == name);
+    into.extend(own.filter_map(|p| nodes.get(p[1] as usize)));
+    nodes
+        .iter()
+        .for_each(|n| every_named(&n.pairs, &n.children, name, into));
 }
 
 /// Collects everything. `colours`: the colour word of each texture of the track's `textures.DXT`, file order (+0x34 of a loaded texture, 0x4181b0):
