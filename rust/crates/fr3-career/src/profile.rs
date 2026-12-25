@@ -3,7 +3,7 @@
 use crate::Career;
 use crate::content::Content;
 use crate::cup::CupProgress;
-use crate::records::RecordTable;
+use crate::records::{Record, RecordTable};
 use fr3_base::num::r;
 use std::fmt;
 
@@ -293,6 +293,21 @@ impl Career {
     /// but the game sets effects and menu music to 0.5 itself then (0x51cec0, 0x51cf00).
     pub fn volume(&self, kind: usize) -> f32 {
         self.profile().map_or(1.0, |p| p.volumes[kind])
+    }
+
+    /// Driver and car of a record as the tables show them: a profile whose name is longer than three letters and begins
+    /// with those of the record appears in full, whoever drove (0x1000d670 of the plugin); the car has its short name, or
+    /// `UNKNOWN CAR` when it is not in the database (0x51fac0).
+    pub fn record_texts(&self, record: &Record) -> (String, &str) {
+        let letters = record.name.to_string();
+        let own = self.profile().map_or(String::new(), |p| p.high_score_name.to_string());
+        let lower = |s: &str| s.chars().take(3).map(|c| c.to_ascii_lowercase()).collect::<Vec<_>>();
+        let mine = own.chars().count() > 3 && lower(&own) == lower(&letters);
+        let texts = &self.content.texts;
+        let car = self.content.car_by_text(record.car);
+        let car = car.map(|i| self.content.cars[i].short_text);
+        let car = car.or_else(|| texts.find("TXT_ADDON_MISSING_CAR"));
+        (if mine { own } else { letters }, texts.get(car.unwrap_or(0)))
     }
 
     /// 0x4ec810: offers a player's best lap in s to the records of the profile in use; 0 = no lap. When the race is over,

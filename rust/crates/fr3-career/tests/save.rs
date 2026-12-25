@@ -140,6 +140,15 @@ fn a_session_of_the_original() {
     let p = c.profile().unwrap();
     assert_eq!((p.name.to_string().as_str(), p.level, p.units), ("Second_1.2", 2, 1));
     assert_eq!(c.cups[1].cup, 6);
+    // Row 1 was made with the name "2nd"; seen like this on the leaderboard of the original (`records.png` of the probe).
+    let mut row = c.records[1].table(0, 1)[0];
+    assert_eq!(c.record_texts(&row).0, "2nd");
+    row.car = 9999;
+    row.name.set("SEC");
+    assert_eq!(c.record_texts(&row), ("SEC".into(), "UNKNOWN CAR"));
+    c.profiles[1].high_score_name.set("Second_1.2");
+    assert_eq!(c.record_texts(&row).0, "Second_1.2");
+    c.profiles[1].high_score_name.set("2nd");
     // 40.0009 s with a COBRA on BAYAF.
     let mut lap = saved.clone();
     let changes = String::from_utf8(common::data("lap_changes.txt")).unwrap();

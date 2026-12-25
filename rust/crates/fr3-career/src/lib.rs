@@ -2,10 +2,10 @@
 //!
 //! | file | task | holds |
 //! |---|---|---|
-//! | [`content`] | career-progression | cars, tracks, modes, locations, classes, liveries, challenge and cup lists with the plugin's additions |
+//! | [`content`], [`text`] | career-profile | cars, tracks, modes, cups, rewards, tables, classes, locations with the plugin's additions; names and texts |
 //! | [`profile`], [`save`], [`records`] | career-profile | the three profiles, the AUTOSAVE file, lap records |
 //! | [`unlock`], [`rewards`], [`cup`], [`challenge`], [`rating`] | career-progression | what is won and what it gives |
-//! | [`race_setup`] | career-progression | race files, opponents, liveries, grid order and places, time targets, tuning tables |
+//! | [`race_setup`] | career-profile | race files, opponents, liveries, grid order and places, time targets, tuning tables |
 //!
 //! [`Career`] is what `fr3-ui` and `fr3-play` hold. No IO: files come in and go out as bytes.
 #![deny(missing_docs)]
@@ -34,6 +34,9 @@ pub struct Career {
     pub profiles: [profile::Profile; 3],
     /// The one in use (0x8d9830).
     pub current: Option<usize>,
+    /// "Changed" (bit 1 of gameflow +0xc98): set by every changed option, by the cheat and by starting a cup again;
+    /// cleared when a file is written. Leaving a page with it set asks for the autosave. Not saved.
+    pub changed: bool,
     /// Screen mode, 1 normal, 2 wide, and offsets of a console's screen (0x8d9834..0x8d983c). Saved, without effect.
     pub screen: [i32; 3],
     /// Unlock bits of all profiles.
@@ -58,6 +61,7 @@ impl Career {
         let mut career = Self {
             profiles: [empty.clone(), empty.clone(), empty],
             current: None,
+            changed: false,
             screen: [1, 0, 0],
             unlocks: unlock::Unlocks::new(&content),
             records: Default::default(),

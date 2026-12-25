@@ -103,8 +103,8 @@ S = `rust/crates/fr3-sim/src`. "World file" = the state structs the task keeps (
 | sim-modes-special | S/`modes/{overtake,drafting,raceline,relay,skills,seconds_out,tokens}.rs` | their blocks in `modes.rs`, Bonus in `props.rs` | modes-special |
 | sim-camera | S/`camera/` | `camera.rs` | camera |
 | sim-effects | S/`effects/` | `effects.rs` | effects |
-| career-profile | `fr3-career/src/{profile,save,records}.rs` | - | save-profile |
-| career-progression | `fr3-career/src/` (the rest, with `lib.rs`) | - | progression, content-inventory, modes-standard 2, 3, 10 (targets), modes-special 1.2, addons-plugin 4 to 7 |
+| career-profile | `fr3-career/src/{profile,save,records,content,text,dat,race_setup}.rs` | - | save-profile, content-inventory, addons-plugin 4 to 7, modes-standard 2, 3, 10 (targets), modes-special 1.2 |
+| career-progression | `fr3-career/src/` (the rest: `cup challenge rewards rating unlock lib`) | - | progression |
 | ui-engine | `fr3-ui/src/{lib,module}.rs`, `engine/`, `screens/mod.rs` | - | ui-engine, ui-front 8, 9 |
 | ui-front | `fr3-ui/src/screens/front*` | - | ui-front 1 to 7 |
 | ui-race-setup | `fr3-ui/src/screens/setup*` | - | ui-race-setup |
