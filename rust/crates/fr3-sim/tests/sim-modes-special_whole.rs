@@ -250,8 +250,8 @@ macro_rules! races {
         }
     )*};
 }
-// `_slow`: three substeps in a tick; `_split`: two humans, two teams
-races!(overtake_win drafting_win raceline_slow relay_split skills_win seconds_win);
+// `_slow`: three substeps in a tick; `_split`: two humans. In `overtake_split` they touch before GO: the original ran without the banner that crashes it
+races!(overtake_win overtake_split drafting_win raceline_slow relay_split skills_win seconds_win);
 
 #[test]
 fn named_races() {

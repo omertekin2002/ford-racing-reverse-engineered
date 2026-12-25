@@ -409,9 +409,10 @@ State 0x8e1760. Lap 0x4f6af0: lap++, last = current, best; when lap > laps: +0x1
 ### Port
 `fr3-sim/src/modes/{overtake,drafting,raceline,relay,skills,seconds_out,tokens,flying}.rs`, `modes/raceline/ribbon.rs`. Everything below is equal bit by bit.
 - **Whole races** (`tests/sim-modes-special_whole.rs`, `probes/sim-modes-special_whole.py`): the port makes the race from the files and runs it alone, from loading to a second after the end; a pilot drove the humans in the original (emulator) and his
-  controls are repeated. Compared: the whole world in 5 to 20 ticks of each race, and every sound, line and banner of the rules. OVERTAKE SANTA1F HARD, OVAL2F EASY twice (passes, penalties, a bonus, cars taken out for good; clock 0);
+  controls are repeated. Compared: the whole world in 5 to 20 ticks of each race, and every sound, line and banner of the rules. OVERTAKE SANTA1F HARD, OVAL2F EASY twice (passes, penalties, a bonus, cars taken out for good; clock 0), split screen OVAL1F MEDIUM (the original with the crashing banner call removed: the contact before GO costs its 3 s);
   DRAFTING ENGCR MEDIUM, OVAL2F EASY (five catches, won), split screen TSCHILT; RACELINE TOVAL1F HARD, with one and with three substeps in a tick, split screen ICEBF; RELAY EURO_3 against the AI team, and two human teams on TOVAL1F twice (won);
-  DRIVING_SKILLS JUNGB, OVAL1F (won), split; SECONDS_OUT TSCHILT, OVAL1F (won), split. Six of them are in the crate, others can be named in `SPECIAL_RACES`. Left out: what only the drawing writes.
+  DRIVING_SKILLS JUNGB, OVAL1F (won), split; SECONDS_OUT TSCHILT, OVAL1F (won), split. Seven of them are in the crate, others can be named in `SPECIAL_RACES`. Left out: what only the drawing writes.
+  Three (SKILLS and SECONDS_OUT on OVAL1F, both won, and the RELAY of two humans on TOVAL1F) were also driven with the same controls in the **running game**: places, speeds, laps, lap times and the mode's block equal every 50 ticks to the end (`check`; its drawing was switched off).
 - **Single calls** on made-up states (`tests/sim-modes-special.rs`, `probes/sim-modes-special_vectors.py`): 1106 calls in the crate, and 2322 more with other random numbers on SANTA1F, ENGCR, TOVAL1F, OVAL2F and OVAL1F
   (`SPECIAL_SEED`, `SPECIAL_SNAPS`, `SPECIAL_OUT` of the probe; `SPECIAL_CALLS` of the test); 43 ticks with events out of races.
 - **The drawn line**: JAPBF point by point, 17 more tracks by digest (`ribbons.json`), and 8 or 12 pictures of each.
