@@ -2,7 +2,8 @@
 //! the other, since the boost blur feeds on the picture before. The HUD is off, and so are cars where the scene is not called `.._cars`. The original's pictures come from Mesa's software rasteriser; the test
 //! runs only on one.
 //!
-//! With `FR3_PICTURES=DIR` it takes every scene of that directory instead (`chimney` is the one with the fewest equal pixels, 0.87), and writes what it has drawn as `DIR/NAME_N.port.png`.
+//! With `FR3_PICTURES=DIR` it takes every scene of that directory instead, and writes what it has drawn as `DIR/NAME_N.port.png`. Two kinds of pixels differ in
+//! all scenes: near ground by 1 or 2 of 255 (probably rounding of its corners, not traced), and single ones at the edge of leaves and posts.
 
 mod common;
 #[path = "../../fr3-sim/tests/track/mod.rs"]
@@ -14,6 +15,7 @@ use std::sync::Arc;
 use common::FORMAT;
 use fr3_api::ui2d::{DrawList, Layer, Prim};
 use fr3_base::mem::Image;
+use fr3_base::{Mat, Vec3};
 use fr3_render::pipeline::OriginalRenderer;
 use fr3_render::pipeline::scene_file::SceneFile;
 use fr3_sim::World;
@@ -47,10 +49,13 @@ fn compare(device: &wgpu::Device, queue: &wgpu::Queue, dir: &Path, name: &str, w
         let Ok(text) = std::fs::read_to_string(dir.join(format!("{name}_{step}.txt"))) else {
             break;
         };
-        let scene = SceneFile::parse(&text).unwrap();
+        let (names, text): (Vec<_>, Vec<_>) =
+            (text.lines()).partition(|l| l.starts_with("name ") || l.starts_with("pose "));
+        let scene = SceneFile::parse(&text.join("\n")).unwrap();
         let target = common::picture_of(device, scene.size);
         let view = target.create_view(&Default::default());
-        let mut world = World::load(&Image::state(&image, &step.to_string()).unwrap()).unwrap();
+        let load = |step: usize| Some(World::load(&Image::state(&image, &step.to_string()).ok()?).unwrap());
+        let mut world = load(step).unwrap();
         if geometry.is_none() {
             let entrants = &world.flow.race.participants;
             let livery = |i| {
@@ -73,6 +78,30 @@ fn compare(device: &wgpu::Device, queue: &wgpu::Queue, dir: &Path, name: &str, w
             (view.camera, view.fov) = (seen.camera, seen.fov);
         }
         // Without the cars, but for the one that carries a marker.
+        for line in names {
+            let (car, value) = line["name ".len()..].split_once(' ').unwrap();
+            let car = draw.cars.iter_mut().find(|c| c.car == car.parse().unwrap()).unwrap();
+            if line.starts_with("name ") {
+                car.name = Some(value.to_owned());
+            } else {
+                let n: Vec<f32> = value.split(' ').map(|w| w.parse().unwrap()).collect();
+                let row = |i| Vec3::new(n[i], n[i + 1], n[i + 2]);
+                car.matrix = Mat {
+                    right: row(0),
+                    up: row(3),
+                    forward: row(6),
+                    pos: row(9),
+                };
+            }
+        }
+        // The wheels in an image are those of the picture before.
+        if let Some(next) = load(step + 1).map(|w| race_draw(&w)) {
+            for (car, next) in draw.cars.iter_mut().zip(&next.cars) {
+                for (wheel, next) in car.wheels.iter_mut().zip(&next.wheels) {
+                    wheel.spin = next.spin;
+                }
+            }
+        }
         if !with_cars {
             draw.cars.retain(|c| c.marker.is_some());
             draw.cars.iter_mut().for_each(|c| c.opacity = [0.0; 2]);

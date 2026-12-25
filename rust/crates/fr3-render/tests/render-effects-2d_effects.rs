@@ -280,7 +280,7 @@ fn compare(name: &str, image: &[u8], draws: &[u8], drawn_cars: bool) {
     println!("{name}: triangles {seen:?}, largest differences {worst:?}");
 }
 
-/// Other recordings: `FR3_EFFECTS=DIR` with files `NAME.bin` and `NAME_draws.bin` for each name.
+/// Other recordings: `FR3_EFFECTS=DIR` with files `NAME.bin` and `NAME_draws.bin` for each name, which ends with `_bare` when the original drew no cars.
 #[test]
 fn other_recordings() {
     let Some(folder) = std::env::var_os("FR3_EFFECTS") else {
@@ -291,7 +291,7 @@ fn other_recordings() {
         let name = path.file_name().unwrap().to_str().unwrap().to_owned();
         if let Some(name) = name.strip_suffix("_draws.bin") {
             let image = std::fs::read(path.with_file_name(format!("{name}.bin"))).unwrap();
-            compare(name, &image, &std::fs::read(&path).unwrap(), false);
+            compare(name, &image, &std::fs::read(&path).unwrap(), !name.ends_with("_bare"));
         }
     }
 }

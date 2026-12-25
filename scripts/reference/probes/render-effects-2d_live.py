@@ -43,8 +43,32 @@ SCENES = dict(
     fire=(dict(track="PACBF", car="COBRA"), "0:t=1,200:s=1;h=1;t=0", 245, {}),
     slipstream=(dict(track="PACAF", car="FORD_GT", mode="DRAFTING"), "0:t=1", 330, dict(streaks=0.5)),
     relay=(dict(track="OVAL1F", car="COBRA", p2="MUSTANG_GT03", mode="RELAY", flow=3, ai=0), "0:t=1", 330, dict(streaks=1.0)),
+    names=(dict(track="JAPBF", car="COBRA", ai=5), "0:t=0.35", 60, dict(names=["Shuffle", "BOB", "A. Driver", "Ann-Marie 07", "x"])),
     spray=(dict(track="JUNGC", car="BRONCO_66"), "0:t=1", 500, {}),
 )
+
+
+def draw_with_names(g, names):
+    """A picture of the race as if it were one between computers and all other cars had drivers there: their names hang over them. Only while it is drawn.
+    Returns the poses that these cars had in the picture: that of the car of another computer is not the one of its body."""
+    flow, cars = g._u(0x5917B4) + 0xB90, g.cars()[1:]
+    before = [(flow, g._u(flow))] + [(c[2] + 0x11C, g._u(c[2] + 0x11C)) for c in cars]
+    g.w32(flow, 6)
+    for c, name in zip(cars, names, strict=True):
+        g.w32(c[2] + 0x11C, 3)
+        g.wr(c[2] + 0x1B8, name.encode("utf-16le") + bytes(2))
+    g.call(0x5257E0, eax=1)
+    g.call(0x412A00)  # to the back buffer
+    for address, value in before:
+        g.w32(address, value)
+    poses = []
+    for slot in range(0x8F4680, 0x8F4680 + 0x13C * g._u(0x8F6E5C), 0x13C):
+        for k, c in enumerate(cars, 1):
+            if g._u(g._u(slot + 8) + 4) == c[2]:
+                m = [x for r in range(4) for x in g._f(g._u(slot) + 0x10 + 16 * r, 3)]
+                poses.append(f"pose {k} " + " ".join(map(repr, m)) + "\n")
+    assert len(poses) == len(cars)
+    return "".join(poses)
 
 
 def capture(g, name, out, wh, snap, cars):
@@ -101,11 +125,17 @@ def capture(g, name, out, wh, snap, cars):
             v = pictures.VIEW + p * 0x840
             q = g._u(v + 0x298)
             text += "centre " + " ".join(repr(x) for x in g._f(q + 0x30 if q else v + 0x288, 3)) + "\n"
+        text += "".join(f"name {k} {n}\n" for k, n in enumerate(extra.get("names", []), 1))
+        if "names" in extra:
+            text += draw_with_names(g, extra["names"])
+        else:
+            g.step(1)
         open(f"{out}/{name}_{i}.txt", "w").write(text)
-        g.step(1)
         picture = g.presented(f"{out}/{name}_{i}.png")[2]
         assert picture != before, f"frame {i} was not drawn"
         before = picture
+        if "names" in extra:
+            g.step(1)
     dump.save(f"{out}/{name}.bin")
     pictures.off(g, *hidden, *pictures.ANIMATE, on=True)
     g.scripted(False)

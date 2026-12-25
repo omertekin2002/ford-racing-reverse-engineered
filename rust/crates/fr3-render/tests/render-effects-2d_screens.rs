@@ -66,6 +66,15 @@ fn race(renderer: &mut OriginalRenderer, dir: &Path, name: &str) -> Option<RaceD
     if name.starts_with("HUD") {
         draw.cars.clear();
     }
+    // The wheels in an image are those of the picture before.
+    let next = Image::state(&image, "1")
+        .ok()
+        .map(|i| race_draw(&World::load(&i).unwrap()));
+    for (car, next) in draw.cars.iter_mut().zip(next.iter().flat_map(|d| &d.cars)) {
+        for (wheel, next) in car.wheels.iter_mut().zip(&next.wheels) {
+            wheel.spin = next.spin;
+        }
+    }
     Some(draw)
 }
 

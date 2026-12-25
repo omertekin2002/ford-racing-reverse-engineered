@@ -9,8 +9,8 @@ Importable: g = Drawn(SNAPSHOT); g.sim (trace.Sim), g.frame() -> [Call]: draws o
       lines of a scene file (camera, centre) and "draw PLACE TARGET STATE TEXTURE:SAMPLER KIND N" with N corners behind it. WORDS: what is made up, by
       commas, of particles,sparks,snow,thrown,boxes,strips,blur,streaks (all). Everything else is as the race left it.
   $PY render-effects-2d_draws.py flat SNAPSHOT OUT.bin COUNT [--seed S]
-      the 2D layer: random calls of the functions that draw pictures, text, fills and lines, at window sizes of all shapes, in a menu, in the HUD and outside
-      the 2D mode; each as a line for the primitive of fr3-api with the triangles that Direct3D 9 got behind it.
+      the 2D layer: random calls of the functions that draw pictures, text, fills and lines, one to twelve after each other, at window sizes of all shapes, in a
+      menu, in the HUD and outside the 2D mode; a line for each primitive of fr3-api, then the triangles that Direct3D 9 got of all of them.
   $PY render-effects-2d_draws.py tags SNAPSHOT OUT.bin COUNT [--seed S]
       the names over the cars of a network race, made of any race: COUNT cameras with the names and the triangles."""
 
@@ -596,7 +596,7 @@ WHAT = "particles,sparks,snow,thrown,boxes,strips,blur,streaks"
 def random_states(g, out, count, seed, what):
     from world_dump import Dump
 
-    pictures, cameras = load("render-world_pictures"), load("render-world_random")
+    cameras = load("render-world_random")
     e, rnd = g.sim.e, random.Random(seed)
     view, following = 0x8F3600, 0x840
     players = [p for p in range(2) if e.ru32(view + p * following)]

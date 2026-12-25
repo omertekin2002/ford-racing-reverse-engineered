@@ -199,7 +199,6 @@ def hud(g, name, out, snapshot, size):
     g.snapshot(snapshot)
     dump = Dump(snapshot)
     dump.state("0", g.rd)
-    dump.save(f"{out}/{name}.bin")
     text = pictures.scene_text(g.rd, track, size, players=len(humans))
     for view in range(len(humans)):
         v = pictures.VIEW + 0x840 * view
@@ -208,6 +207,9 @@ def hud(g, name, out, snapshot, size):
     open(f"{out}/{name}.txt", "w").write(text)
     g.step(1)
     g.presented(f"{out}/{name}.png")
+    # for the wheels, which turn when they are drawn
+    dump.state("1", g.rd)
+    dump.save(f"{out}/{name}.bin")
     # the 3D scene shows the state before the step, the HUD the one after it
     shutil.rmtree(snapshot)
     g.snapshot(snapshot)
@@ -217,7 +219,10 @@ def hud(g, name, out, snapshot, size):
 def film(g, out):
     """Puts a picture into the texture of a film as 0x426e80 does and has it drawn by 0x4273d0. fr3-render's test makes the same picture."""
     w, h = 100, 60
-    fb = lambda x: struct.unpack("<I", struct.pack("<f", x))[0]
+
+    def bits(x):
+        return struct.unpack("<I", struct.pack("<f", x))[0]
+
     size = g._u(0x5B34A4), g._u(0x5B34A8)
     g.freeze()
     g.step(1)
@@ -232,13 +237,26 @@ def film(g, out):
     g.w32(0x73A6D8, w, h)
     g.w32(0x58D124, 0)
     g.w32(0x58D0E0, texture)
+    device, there = g._u(0x5B36F4), 0x8FDC00 + 0x340
+
+    def method(slot, *args):
+        assert g.call(g._u(g._u(device) + 4 * slot), stack=(device, *args))[0] == 0
+
+    # the game draws into a picture of its own, which goes to the back buffer with the next frame: draw into the back buffer, which is read
+    method(38, 0, there)  # GetRenderTarget
+    method(18, 0, 0, 0, there + 4)  # GetBackBuffer
+    own, back = g._u(there), g._u(there + 4)
+    method(37, 0, back)  # SetRenderTarget
     for name, colour in (("FILM", 0xFFFFFFFF), ("FILM_dark", 0xFF606060)):
+        # Clear, as before each frame: a film is drawn with a Z test
+        method(43, 0, 0, 3, 0, 0x3F800000, 0)
         g.call(0x429030)
-        g.call(0x4273D0, stack=(0, 0, fb(float(size[0])), fb(float(size[1])), colour))
+        g.call(0x4273D0, stack=(0, 0, bits(float(size[0])), bits(float(size[1])), colour))
         g.call(0x429110)
         g.presented(f"{out}/{name}.png")
         edges = f"0.0 0.0 {size[0]}.0 0.0 {size[0]}.0 {size[1]}.0 0.0 {size[1]}.0"
         open(f"{out}/{name}.list", "w").write(f"size {size[0]} {size[1]} raw\nmovie {w} {h} {colour:08x} {edges}\n")
+    method(37, 0, own)
 
 
 def main():
