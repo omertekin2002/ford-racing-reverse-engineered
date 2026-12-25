@@ -2,11 +2,13 @@
 """The front-end pages of the running original, pass by pass, in the format of `ui-front_port.py`: the real gameflow leads from page to page, the
 FILE pages included. The handlers of the keys are called on the game's own thread while its main loop stands at the gate of navigate.py, between
 gameflow and drawing. After every pass the words of all objects of the page are written.
-usage: ui-front_walk.py INSTANCE [640x480|1280x720|race1|race2]...      writes rust/crates/fr3-ui/tests/data/ui-front_live.bin from these four runs; those
+usage: ui-front_walk.py INSTANCE [640x480|1280x720|race1|race2|title640x480|title1280x720|
+calibration640x480|calibration1280x720]...      writes rust/crates/fr3-ui/tests/data/ui-front_live.bin from these eight runs; those
 not named are taken from the last time (artifacts/reference/work/ui-front/walk_*.txt)"""
 
 import importlib.util
 import os
+import re
 import struct
 import sys
 
@@ -80,6 +82,8 @@ class Live(front.Pages):
         dt = g.rd(0x5879F4, 4)[::-1].hex()
         if k == "c":
             fn = 0x4B2E30
+        elif g.module == 0x3E:
+            fn = 0x4C3780
         else:
             fn = front.KEYS[k]
         s.note("key", k, 1, dt)
@@ -278,6 +282,81 @@ class Live(front.Pages):
         s.until(0x13)
         return s.out
 
+    def walk_title(s):
+        """START, opened again from the main menu by the exe's own variable for a forced module (0x5917d8)."""
+        s.g.freeze()
+        s.out.append(f"= live title | {s.size[0]} {s.size[1]}")
+        s.profile_ops()
+        # both were shown at the start of the game: the title for a time that its clocks still tell when it opens again
+        s.note("open", 0x3E)
+        shown = len(s.out)
+        s.note("open", 0x13)
+        for _ in range(6):
+            s.note("pass", "3e99999a")
+        s.g.w32(0x5917D8, 0x3E)
+        s.g.w32(UISTATE, 2)
+        s.until(0x3E)
+        # in two halves, as a frame of more than half a second counts as a short one
+        (time,) = struct.unpack("<f", s.g.rd(s.u(s.top() + 4) + 0xD0, 4))
+        half = struct.pack(">f", time / 2).hex()
+        s.out[shown:shown] = [f"> pass {half}"] * 2
+        # the text goes up in a second, then down and up between other limits
+        s.passes(12)
+        s.passes(24, (0.1, 0.15))
+        s.key("select")
+        s.passes(1)
+        return s.out
+
+    def walk_calibration(s):
+        """CALIBRATION of the pad that Wine reports; nobody touches it."""
+        s.g.freeze()
+        s.out.append(f"= live calibration | {s.size[0]} {s.size[1]}")
+        s.profile_ops()
+        s.note("open", 0x13)
+        for _ in range(6):
+            s.note("pass", "3e99999a")
+        s.look()
+        s.choose(4, 0x2A)
+        s.choose(3, 0x2E)
+        s.go_to(0)
+        s.key("select")
+        s.until(0x30)
+        s.passes(12)
+        s.go_to(1)
+        s.key("right")
+        s.passes(4)
+        s.go_to(4)
+        s.key("select")
+        s.until(0x2F)
+        s.passes(12)
+        s.go_to(7)
+        s.key("select")
+        s.until(0x2D)
+        opened = len(s.out) - 1 - s.out[::-1].index("> open 45")
+        s.passes(20)
+        s.out.insert(opened, "> raw " + " ".join(s.axes()))
+        # the question, first with NO, then with YES
+        for k in ("right", "left"):
+            s.key("back")
+            s.passes(8)
+            s.key(k)
+            s.passes(3)
+            s.key("select")
+            s.passes(1)
+        s.until(0x2F)
+        s.passes(8)
+        return s.out
+
+    def axes(s):
+        """The readings of the pad at rest, from the texts of the page: the lower ends of the six axes."""
+        objects = s.below(s.top())
+        name = [s.ws(s.u(s.u(o + 4) + 0xB8)) or "" for o in objects]
+        out = []
+        for i in range(1, 7):
+            n = name.index(f"AXIS{i}MINVAL")
+            texts = [re.search(rf"^~ #{n} .*text='(-?\d+)'", line) for line in s.out]
+            out.append([t[1] for t in texts if t][-1])
+        return out
 
     def walk_race(s, humans):
         """OPTIONS, AUDIO and DISPLAY from the pause menu, on a game that has not shown them yet."""
@@ -321,19 +400,26 @@ class Live(front.Pages):
         return s.out
 
 
-RUNS = ["640x480", "1280x720", "race1", "race2"]
+RUNS = ["640x480", "1280x720", "race1", "race2", "title640x480", "title1280x720", "calibration640x480", "calibration1280x720"]
 KEEP = HERE + "/../../../artifacts/reference/work/ui-front"
 
 
 def main(n, runs):
     for run in runs or RUNS:
         humans = int(run[4:]) if run.startswith("race") else 0
-        size = "640x480" if humans else run
+        size = "640x480" if humans else run.removeprefix("title").removeprefix("calibration")
         with Game(int(n), size=size) as g:
             g.screen("GAME_FLOW")
             live = Live(g, tuple(map(int, size.split("x"))))
             try:
-                live.walk_race(humans) if humans else live.walk()
+                if humans:
+                    live.walk_race(humans)
+                elif run.startswith("title"):
+                    live.walk_title()
+                elif run.startswith("calibration"):
+                    live.walk_calibration()
+                else:
+                    live.walk()
             finally:
                 with open(f"{KEEP}/walk_{run}.txt", "w") as f:
                     f.write("\n".join(live.out))
