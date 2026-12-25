@@ -230,7 +230,7 @@ def logger(name):
     return h
 
 
-# select and back end the pass, a page's own back returns to the menu's bindings, the capture of the demo ends itself:
+# select and back end the pass, a page's own back and the end of C return to the menu's bindings, the capture of the demo ends itself:
 # their code is replaced by the call of the log and that part of the original
 def rel(at, to):
     return b"\xe8" + struct.pack("<I", (to - at - 5) & 0xFFFFFFFF)
@@ -243,7 +243,15 @@ for a, name in HANDLERS.items():
         "page_back": [0x479EB0, 0x4A53D0],
         "any": None,
     }.get(name, [])
-    if after:
+    if name == "cheat_off":
+        # 0x49ff80 takes 0x49ffe0 from the stack (0x477b80), which installs what is below it, but only if C began the code (0x591834)
+        s = stub(logger(name))
+        body = b"\x52" + rel(a + 1, s) + b"\x83\x3d" + struct.pack("<I", 0x591834) + b"\0\x74\x14"
+        body += b"\xc7\x05" + struct.pack("<2I", 0x591834, 0)
+        for f in (0x479EB0, 0x4A53D0):
+            body += rel(a + len(body), f)
+        e.w(a, body + b"\x5a\xc3")
+    elif after:
         s = stub(logger(name))
         body = b"\x50" + b"\x52" + rel(a + 2, s)
         for f in after:
@@ -511,6 +519,7 @@ def context(name):
     e.call(0x479EB0)
     e.w(0x8B67E0, bytes(0x50))
     w32(0x5918E8, 1 if name == "menu1" else 0)
+    w32(0x591834, int(name == "cheat"))
     w32(0x591B18, 5 if name == "carcup" else 4)
     if name in page:
         page_open(page[name])

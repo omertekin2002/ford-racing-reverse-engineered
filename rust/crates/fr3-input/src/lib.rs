@@ -164,6 +164,8 @@ pub struct Input {
     context: Context,
     bindings: [Player; 2],
     capture: Option<Capture>,
+    /// The capture was asked in the last poll.
+    capture_ran: bool,
     /// Player whose menu bindings come back when the page's box closes (0x5918e8).
     menu_player: u8,
     captured: Option<Captured>,
@@ -204,6 +206,7 @@ impl Input {
             context: Context::None,
             bindings: Default::default(),
             capture: None,
+            capture_ran: false,
             menu_player: 0,
             captured: None,
             demo: false,
@@ -313,10 +316,10 @@ impl Input {
         self.bindings = bindings::install(context, profile, &self.database, [self.product(0), self.product(1)]);
     }
 
-    /// 0x4a5f9d, 0x4a53d0: a menu page opens. Its keys are those of player 1; those of player 2 for the page behind his BUTTON MAPPING when he
-    /// has bound something there.
+    /// 0x4a5f9d, 0x4a53d0: a menu page opens. Its keys are those of player 1, also behind the BUTTON MAPPING of player 2: that page's own
+    /// bindings are taken away first (0x477c80), which uses up the player that the last control has left (0x5918e8).
     pub fn open_menu(&mut self) {
-        self.set_context(Context::Menu(self.menu_player), None);
+        self.set_context(Context::Menu(0), None);
     }
 
     /// The active bindings.
@@ -341,6 +344,12 @@ impl Input {
     /// The caught control, once. The menu's bindings are active again, and the events behind the control in the same pass are theirs.
     pub fn captured(&mut self) -> Option<Captured> {
         self.captured.take()
+    }
+
+    /// Whether the last poll went to the page that waits for a control, with a control or without one. Its handler counts that as a change of the
+    /// settings already (0x4c9dff).
+    pub fn capture_ran(&self) -> bool {
+        self.capture_ran
     }
 
     /// Seconds since the last key, button or axis moved (0x590784; not a POV): 60 on the title start the demo.
@@ -372,6 +381,7 @@ impl Input {
             }
         }
         self.focused = devices.focused;
+        self.capture_ran = false;
         let drives = drives_with_xinput(profile);
         if devices.focused {
             self.poll_keyboard(devices, drives, &mut pass);
@@ -380,9 +390,7 @@ impl Input {
         if self.calibrating.is_none() {
             self.poll_pads(devices, profile, drives, &mut pass);
         }
-        if self.calibrating.is_some() {
-            self.read = devices.clone();
-        }
+        self.read.clone_from(devices);
         self.idle = (r(dt) + self.idle).s();
         pass.events
     }
@@ -531,6 +539,7 @@ impl Input {
         let Some(capture) = self.capture.as_mut().filter(|c| c.player == player) else {
             return false;
         };
+        self.capture_ran = true;
         // 0x4c9da0
         let caught = match phase {
             Phase::Pressed => true,
@@ -576,7 +585,10 @@ impl Input {
         };
         pass.push(player, bound.action, phase, v, source, control);
         match (bound.action, self.context) {
-            (Action::Back, Context::CarPage | Context::TrackPage) => self.set_context(Context::Menu(0), None),
+            // 0x49ff80 takes its keys away at once, too: a pad that is polled behind the end of C is the menu's again
+            (Action::Back, Context::CarPage | Context::TrackPage) | (Action::Cheat, Context::CheatCode) => {
+                self.set_context(Context::Menu(0), None);
+            }
             (Action::Back | Action::Select, _) => pass.over = true,
             _ => {}
         }
@@ -585,7 +597,6 @@ impl Input {
     /// 0x4797f0: the calibration page opens for a player: the pads give no events any more.
     pub fn begin_calibration(&mut self, player: usize) {
         self.calibrating = Some(player);
-        self.read = Devices::default();
     }
 
     /// 0x4a8eb0, once per pass while the page is open: the raw values of the six axes. Returns the places of the sliders.
@@ -606,6 +617,11 @@ impl Input {
         if let (Some(travel), Some(Port::Joystick(_))) = (travel, slot.info.as_ref().map(|i| i.port)) {
             slot.calibration = travel.map(|t| Some(t.into()));
         }
+    }
+
+    /// The calibration of the device in a player's place, axis by axis.
+    pub fn calibration(&self, player: usize) -> &[Option<Calibration>; CALIBRATED] {
+        &self.slots[player].calibration
     }
 
     /// 0x498510: switches the vibration and the wheel force of a player on or off. It has an effect only with force feedback on in the profile and

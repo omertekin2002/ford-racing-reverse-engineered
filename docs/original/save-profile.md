@@ -179,7 +179,7 @@ Unused bytes, needed only for a byte-identical file: byte +3 of every record pla
 
 ## 3. When it is loaded and saved
 
-Module numbers as in `race-flow.md` §4. "Changed" flag = bit 1 of gameflow +0xc98 (`49ca30`); it is not saved. Set by every changed option, by the INSTRUCTIONS difficulty, by restarting the cup from END_OF_ROUND (option 0x37) and by the cheat.
+Module numbers as in `race-flow.md` §4. "Changed" flag = bit 1 of gameflow +0xc98 (`49ca30`); it is not saved. Set by every changed option, by waiting for a control on BUTTON MAPPING (`ui-front.md` 7.6), by the INSTRUCTIONS difficulty, by restarting the cup from END_OF_ROUND (option 0x37) and by the cheat.
 
 - **Load**: only once: START confirmed with no current profile -> module 0x11. File read, then DRIVER_SELECT with the slot stored in the file selected.
   The later way (LOAD button, module 0x10) is hidden on PC. START again with a profile active goes straight to the main menu.
@@ -188,7 +188,7 @@ Module numbers as in `race-flow.md` §4. "Changed" flag = bit 1 of gameflow +0xc
   done with the flag set; quick race and split-screen results; collection results without a record table; the record table (0x16) in collection and cup;
   cup round results without a record table; end of a reward chain (stage 5); END_OF_ROUND done with the flag set.
 - **Manual save** (`49c430`, module 0x12), works with autosave off: SINGLE PLAYER -> SAVE GAME, and END_OF_ROUND -> save.
-- A successful save clears the changed flag. With autosave off the flag stays set and nothing is written.
+- A successful save clears the changed flag (`4b3aa0`) and bit 0 (`4b3aa7`), a save asked at END_OF_ROUND. With autosave off the flag stays set and nothing is written.
 - Exit does not save.
 
 Live timing of an autosave after ESC in OPTIONS: module 0xf 0.01 s after the key, file written at once, state DONE at 0.23 s (200 ms `Sleep`), next

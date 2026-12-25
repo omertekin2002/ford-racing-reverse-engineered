@@ -60,7 +60,8 @@ box 192 206.4 160 18 fill (95,95,90,255); text left, font 2, (206,206,206,255), 
 OK: text 0x2b9 centred in 375.9 193.9 32 48, font 2; it has the focus from the start, text (50,50,50) drawn. OK_SELECT_BAR 377 202 120.5 28.9 BUTTON.PSD tint (255,255,0,76); at its right end BAR_PULSE + Enter icon 27 x 28.9 at 470.5; the ring blinks 0.2667 s (`ui-engine.md` 8.4).
 LEFT, RIGHT, UP, DOWN do nothing: OK keeps the focus (live, all four).
 
-Enter: [0x17] = name (trimmed; empty → the wheels' `AAA`), done → SETTINGS. **ESC does nothing** (live). The box is emptied each time the screen opens (live: coming back from SETTINGS with ESC shows an empty box).
+Enter: [0x17] = name (trimmed; empty → the wheels' `AAA`), done → SETTINGS. **ESC does nothing** (live). The box is emptied each time the screen opens (live: coming back from SETTINGS with ESC shows an empty box). Characters come through the window (WM_CHAR, `478440`), so before the keys of the pass,
+and until the page is hidden: what is typed after Enter still shows in the last picture, but the name is taken already.
 
 ## 4. GAME OPTIONS / PROFILE SETTINGS, GMOPT.UI (`4b46e0` init, `4b4830` show, texts `4b4ac0`, keys `4b4d30`, accept `4b4ff0`, leave `4b5020`)
 
@@ -82,7 +83,7 @@ Background BKGNDS\F150. TITLE 0 39 640 18 centred. MOVINGWINDOW y offset −0.2 
 
 Focus on every show: SAVE. UP from SAVE → GEARS; UP from GEARS → SAVE; DOWN from SAVE → GEARS; **DOWN from GEARS stays** (its script link points at itself). LEFT and RIGHT both toggle, sound 8.
 Enter on 0x33, and DOWN on GEARS: see above; LEFT/RIGHT on either row always changes it. The skill level is read (`4a1500`) but has no row.
-Stored on leaving: [0x21] autosave (all three slots), [0x1e] gears (1 = automatic, 0 = manual). Value text colour: **AUTOSAVE's value is always (50,50,50)**, focused or not (`4b4b92`..`4b4bd4` overwrites the copied look); GEARS' value takes the label's look: (50,50,50), black when focused.
+Stored on leaving: [0x21] autosave: when it is not what this driver had, all three slots get it (`49e26a`), otherwise the others keep theirs (a new driver starts with ON in his own slot only); [0x1e] gears (1 = automatic, 0 = manual). Value text colour: **AUTOSAVE's value is always (50,50,50)**, focused or not (`4b4b92`..`4b4bd4` overwrites the copied look); GEARS' value takes the label's look: (50,50,50), black when focused.
 
 **Value rows, arrows and bar** (same code in §7.3): with v = value text object (x, justify 1), W screen width, L = LEFTARROW (fixed x from the script), tw = text width in pixels:
 
@@ -110,7 +111,7 @@ Background GRAPHICS\GAME\BKGNDS\GAMEF.PSD.
 
 Rows x 324.8, text start 353.8. Focus on show: last focused row of this session (`591cc0`, initially 2). GAME_VERSION_INFO hidden. Accept transition, speech at the same time. Rows 1..5 arrive one after the other (`ui-engine.md` 8.3).
 EXIT: no transition; box 0xb9 `DO YOU WANT TO QUIT SHUFFLE?` with button texts `OK` (0x2b9) and `CANCEL` (0x2aa), focus CANCEL; OK sets the quit flag (`49a7d0`: `5917c8` = `5917b8` = 1), the program ends without saving. Speech b6 plays as the box opens (logged).
-While C is held the screen also reads the unlock code (`49ff10`; `progression.md` 7).
+While C is held the screen also reads the unlock code (`49ff10`; `progression.md` 7). The end of C gives the keys back at once: a pad button in the same pass is the menu's again.
 On every show: `4a18a0` checks each player's stored controller; one that is not plugged in is replaced by the keyboard (type 1, preset default) and box 0x46d `INVALID CONTROLLER SELECTED - DEFAULTING TO KEYBOARD` opens. ESC → START.
 
 Live times: OPTIONS key at 0.86 s → state 2 at 1.265 → 0x2a opened 1.35 (0.49 s incl. frame time); ESC 0.05 s after the key → main menu.
@@ -160,7 +161,8 @@ Both music rows run the same code (`4a8331`, `4a84c4`): a step on RACE MUSIC als
 MENU MUSIC steps set the one music output to n·0.1·0.45 (`51cf90`) even in race, where that output belongs to the race music, until `51cfe0` restores it on leaving. Enter: refused (9).
 Leave: [0x38] engine n·0.1, [0x3e] speech, [0x3a] race music, [0x3b] menu music, [0x3c] output, [0x3d] soundtrack. `49ddc0` stores a volume and sets the changed flag only if it differs from the old one by more than 0.001; this happens before the old screen is hidden, so `51cfe0` applies the new values.
 
-In race: no picture, title hidden, IN_GAME_DARK_STRIP 0.9 52 640 282 (0,0,0,128); rows (155)/(206); BKGND (155,155,155,255), VALUE (206,206,206,255); BACK y 0.627573 / 0.606297 (301.2, 291), text (204,204,204). Menu: 0.70625 / 0.685417.
+In race: no picture, title hidden, IN_GAME_DARK_STRIP 0.9 52 640 282 (0,0,0,128); rows (155)/(206); BKGND (155,155,155,255), VALUE (206,206,206,255); BACK y 0.627573 / 0.606297 (301.2, 291), text (204,204,204). Menu: 0.70625 / 0.685417. The flag CLEAR, which the layout over a race sets, is not taken back in the menu
+(`4a8a7e`; OPTIONS and DISPLAY do it), but the picture covers the window.
 
 ### 7.2 CREDITS, module 0x31 (`4afcb0`)
 
@@ -214,7 +216,10 @@ Enter: box 0x413 `Press the desired button`, icon `!`, no button, all menu input
 An axis on a row that has no axis action (gears, handbrake, view, behind, boost) closes the box with sound 9 and binds nothing (`4966e0`, `4963d0`).
 Pad texts: `BUTTON %d` (number + 1), `POV %d`, axis names. **Conflicts are looked for between pad buttons and between POV bindings** (`4ca100`, only with mapping type 6: same device kind, same control id ≥ 8 (8 = POV, 9 = button), same number, for POV also the same angle): the value turns (173,44,75,255) in the row that has
 a **later** row with the same control (in the order of the items: ACCELERATE, BOOST, BRAKE, STEER LEFT, STEER RIGHT, HANDBRAKE, CHANGE VIEW, LOOK BEHIND, GEAR UP, GEAR DOWN), not in the last of them: each row starts with (50,50,50) when its turn comes. ESC, if something was bound in this visit, opens box 0x472 `There are conflicts with the current mapping. Please change before continuing.`. The same key, or the same axis, on several rows is accepted silently (live: A on three rows, ESC leaves).
-ESC → **PLAYR** (not CTRLS; live, both devices). The menu keys of this page are those of the page's player (`5918e8`). When something was bound, the next page has them, too (`4c9e7a` sets the player after the bindings were installed): with player 2 one more page listens to player 2's pad.
+ESC → **PLAYR** (not CTRLS; live, both devices). The menu keys of this page are those of the page's player (`5918e8`); after the first control of a visit they are player 1's, after every further one the page's player's again (`4c9e7a` sets the player after the bindings were installed).
+The next page always listens to player 1: closing the page (`477c80`) takes its own bindings away first and installs the page's basic ones once more, which uses up `5918e8` (live: tables `8b6b40`, `8b7b40`; an earlier version of this spec had it wrong).
+**To wait is a change**: the capture handler runs for every event of a pass (event 0 of each key, every reading of an axis) and sets the changed flag also when it catches nothing (`4c9dff`), with a keyboard and with a pad (live: +0xc98 0 → 2 in the first pass after Enter).
+So Enter on a row and then the same key again leads to an autosave when OPTIONS is left. While the window has no focus an XInput pad reads as at rest: that is a movement of an axis that was held, and it is caught.
 
 Key names (DIK → text): letters and digits as themselves (0x02 `1` .. 0x0b `0`); 0c `-` 0d `=` 0e BACKSPACE 0f TAB 1a `(` 1b `)` 1c RETURN 1d LEFT CTRL 27 `;` 28 `'` 29 `` ` `` 2a LEFT SHIFT 2b `/` 33 `,` 34 `.` 35 `\` 36 RIGHT SHIFT 37 `*` 38 ALT 39 SPACE 3a CAPS LOCK 3b..44 F1..F10 45 Numlock 46 Scroll
 47 Numpad7 48 Numpad8 49 Numpad9 4a `-` 4b Numpad4 4c Numpad5 4d Numpad6 4e `+` 4f Numpad1 50 Numpad2 51 Numpad3 52 Numpad0 53 DECIMAL 56 OEM_102 57 F11 58 F12 9c NUMPADENTER 9d RIGHT CTRL b5 DIVIDE b8 ALT GR c7 HOME c8 UP c9 PAGE UP cb LEFT cd RIGHT cf END d0 DOWN d1 PAGE DOWN d2 INSERT d3 DELETE db LWIN dc RWIN dd APPS;
@@ -255,7 +260,7 @@ One box for the whole game, a tree of code-made objects attached to the top scre
 | ring + Enter icon | 26.4 x 26.4 | only on the focused button: inside its left end (left and single button), right end (right button); ring blinks 0.2667 s |
 
 - Two buttons: `YES` 0x2cf / `NO` 0x2b6 by default, **focus on the right one**; LEFT/RIGHT switch (links both ways, sound 8). One button: `OK` 0x2b9. Item numbers: left 0x64, right 0x65, single 0x67.
-- Opening: background fades in for 0.1667 s (its colour channel; alpha 0 → 1), then icon, text and buttons appear at once (`4b87c0`). Live: box visible 0.05 s after the key, contents 0.18 s later. Input works from the first frame. Enter on the focused button: sound 1, closes at once, then the callback runs with the button. The object that had the focus gets it back.
+- Opening: background fades in for 0.1667 s (its colour channel; alpha 0 → 1), then icon, text and buttons appear at once (`4b87c0`). Live: box visible 0.05 s after the key, contents 0.18 s later. Input works from the first frame. Enter on the focused button: sound 1, closes at once, then the callback runs with the button. The object that had the focus gets it back. (`4b84c0`: the box is hidden, the focus goes back with its callback, and only then the box leaves the page's tree.)
 - `4b85f0(text)`: information with OK. `4b8630(text)`: no button, closed by code (key capture). `4b8660(text, callback)`: help box with OK. `4b8860` (key icon animation, network page only); `4b8610`, `4b8950`, `4b87e0`, `4b8790` have no caller.
 - ESC: refused, sound 9.
 
@@ -288,7 +293,7 @@ From the live trees, 640x480; more in `ui-front_trees.json`.
 ## 11. Not determined
 
 - Mouse in these screens: moving the pointer changed nothing in the harness and no UI handler for it exists (`ui-engine.md` 7.6).
-- Pad button 0 on START: from code only, no pad input in the harness.
+- Pads on START, from the original's own poll (emulated, `ui-front_keys.py`), not seen in the running game, which has no pad input in the harness: button 0 of an ordinary pad does nothing; **A of XInput pad 1 starts**, as the plugin makes it the Enter key while no profile has chosen that pad.
 
 ## 12. From one page to the next (live, `ui-front_walk.py`)
 
@@ -306,9 +311,13 @@ page with its values, and all settings of the profiles. A page starts from the s
 
 | data | what | result |
 |---|---|---|
-| `ui-front_pages.bin` | the original's page code under `emu.py` (`ui-front_port.py pages`): START, DRIVER SELECT, name entry, settings of a new driver, GAME, main menu with every row, cheat and missing controller, MULTIPLAYER, OPTIONS, AUDIO and DISPLAY with and without a race behind, CREDITS, PLAYER, DEVICE, MAPPING, CONTROLLER SETUP, CALIBRATION; 640x480, 1280x720 and (not kept in the crate) 1024x768 | 4653 steps, 168130 lines equal |
-| `ui-front_random.bin` | walks of 220 random steps through these pages with random keys, frame times, profiles and three devices (`random`); 640x480, 1280x720, 1366x768, 640x400; the crate keeps 8 of the 48 walks of seeds 3 and 4 | 48 walks, 11605 steps, 220552 lines equal |
-| `ui-front_live.bin` | the running game (`ui-front_walk.py`), led by its own gameflow, words of the objects only: all pages above and the FILE page for the autosave, at 640x480 and 1280x720; OPTIONS, AUDIO, DISPLAY over a paused race with one and with two drivers at 640x480 | 2218 steps, 51629 lines equal |
+| `ui-front_keys.bin` | **from the devices up** (`ui-front_keys.py`): keyboard, the plugin's XInput pad and up to two more pads or wheels at random, window with and without focus, through the original's own poll `477ec0`, stack of bindings, capture, calibration, page code and `49cbb0`, in the order of the main loop; 640x480, 1280x720, 1024x768. The crate keeps the characters of the name box and 7 of 58 walks of up to 300 passes | all equal; it found what 3, 4, 5, 7.1, 7.6 say about late characters, autosave, the end of C, CLEAR and waiting for a control |
+| `ui-front_pages.bin` | the original's page code under `emu.py` (`ui-front_port.py pages`), its handlers called directly: every page with every key; 640x480, 1280x720 and (not kept in the crate) 1024x768, 800x600 | equal |
+| `ui-front_random.bin` | walks of 220 random steps through these pages with random keys, frame times, profiles and three devices (`random`); 640x480, 1280x720, 1366x768, 640x400, and (not kept) 800x600, 1920x1080, 1280x1024, 2560x1080, 1600x900 | 58 walks equal; 8 are kept |
+| `ui-front_live.bin` | the running game (`ui-front_walk.py`), led by its own gameflow, words of the objects only: all pages above, the FILE page for the autosave, for SAVE GAME, for loading at the start and for a damaged file with its box, at 640x480 and 1280x720; OPTIONS, AUDIO, DISPLAY over a paused race with one and with two drivers at 640x480 | 2392 steps, 56678 lines equal |
+| pictures (not kept) | the back buffer of the running game at 92 moments of those walks (`PICTURES=DIR ui-front_walk.py`), every page, pages on their way in and out, boxes, against what `fr3-render` draws of the port's page (Mesa's rasteriser on both sides), 640x480 and 1280x720; not the pages over a race | every pixel within 1 of 255 |
 
-Given to the port, not computed by it: how far the clocks of the FILE page, of START and of the rings of DRIVER SELECT are when the page opens (live), as they go on from the start of the game; and the readings of the pad's axes on CALIBRATION.
-In the emulated runs file work, sound, drawing and the device driver are replaced. The pad of the running game is the one that Wine reports, at rest; moved axes on CALIBRATION, pressed pad controls on MAPPING, the missing controller and the cheat are compared under `emu.py` only.
+Code of the pages that no run reached (basic blocks counted over all emulated runs): complaints about impossible values, the letter wheels of name entry, LOAD and SAVE of DRIVER SELECT, rows for consoles.
+
+Given to the port, not computed by it: how far the clocks of the FILE page, of START and of the rings of DRIVER SELECT are when the page opens (live), as they go on from the start of the game.
+In the emulated runs file work, sound, drawing and the device driver are replaced. The pad of the running game is the one that Wine reports, at rest; moved axes on CALIBRATION, pressed pad controls, the missing controller and the cheat are compared under `emu.py` only.

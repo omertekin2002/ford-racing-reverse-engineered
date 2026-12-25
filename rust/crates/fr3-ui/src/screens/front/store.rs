@@ -60,8 +60,11 @@ fn game(career: &mut Career, v: &Value) -> bool {
     match v.kind {
         0x21 => {
             let on = v.number != 0;
+            // the other drivers get it only when it is new to this one
             let changed = career.profile().is_some_and(|p| p.autosave != on);
-            career.set_autosave(on);
+            if changed {
+                career.set_autosave(on);
+            }
             changed
         }
         0x1e => profile(career, |p| set(&mut p.automatic, v.number)),

@@ -793,6 +793,7 @@ fn file_pages_through_the_public_interface() {
     };
     let mut ui = Ui::new(common::files());
 
+    cx.career.changed = true;
     ui.open(Module::FileSave, cx, false);
     assert_eq!(ui.frame(cx, &mut sounds), Outcome::Open);
     assert_eq!(
@@ -803,7 +804,9 @@ fn file_pages_through_the_public_interface() {
     assert_eq!(ui.take_file_action(), Some(crate::FileAction::Save));
     ui.input(&[enter], &[], cx);
     assert_eq!(ui.outcome(), Outcome::Open, "no input while it saves");
+    assert!(cx.career.changed);
     ui.file_done(FileResult::Done, cx);
+    assert!(!cx.career.changed, "0x4b3aa0: everything is written");
     assert_eq!(ui.outcome(), Outcome::Done(vec![]));
 
     ui.open(Module::FileLoadAtBootup, cx, false);

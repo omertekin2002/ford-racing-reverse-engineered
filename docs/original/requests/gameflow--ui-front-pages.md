@@ -10,7 +10,9 @@ the menu bindings). The gameflow does:
 - DRIVER SELECT (value 0x19, a slot): `career.current`, `Sound::set_volumes` and `apply_volumes`, menu music (0x49dbc0). Leaving AUDIO or DISPLAY over a race: the HUD takes units and map of the profile (0x52d8c0).
 - `FlowView::controls_player`: gameflow +0xb9c, written by `store`.
 - `Outcome::Quit`: EXIT TO OS was confirmed. The program ends, nothing is saved.
-- `Career::changed` is set by the pages and by `store`; it asks for the autosave when OPTIONS or the main menu is left (`save-profile.md` 3).
+- `Career::changed` is set by the pages and by `store`, and cleared by `Ui::file_done(Done)` of a saving page (0x4b3aa0); it asks for the autosave when OPTIONS or the main menu is left (`save-profile.md` 3).
+  Bit 0 of +0xc98 (0x49d249, a save asked for at END_OF_ROUND), which the same save clears, is the gameflow's own.
+- Call `Ui::input` right behind `Input::poll` in **every** pass, also while the page waits for a control and without events: it fetches the caught control itself. Characters may be given together with the keys, they are handled first.
 - **Typed names**: `RawInput::Char` for every character that the system reports for a key (WM_CHAR), Backspace as U+0008, in the `raw` argument of `Ui::input`. Key repeat of the system counts.
 - `Input` contexts: `Race { humans }` at the countdown and after a pause, `Intro`, `Replay`, `Movie`, `Demo`, `Splash` (the picture at the start; `SkipMovie` may come more than once). `Devices::clicks` are the mouse buttons
   that went down: a click ends the demo and the splash picture. No profile is current in the demo: `poll` gets `None`. `reset_idle` after a movie (0x4300d2), when the demo ends, and in each pass on any page but the title.

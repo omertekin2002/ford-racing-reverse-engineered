@@ -6,7 +6,7 @@ use crate::engine::{Buttons, Event, Handle, Object, Screen, colours, rgba};
 use fr3_api::sound::UiSound;
 use fr3_input::device::POV;
 use fr3_input::keys::Label;
-use fr3_input::{Context, rebind};
+use fr3_input::{Captured, Context, rebind};
 
 /// Rows by the numbers of their items less one (0x592070); [`rebind::ROWS`] has their actions.
 const ROWS: [&str; 10] = [
@@ -75,14 +75,13 @@ impl Mapping {
     }
 
     /// 0x4c9da0: a control for the waiting row.
-    fn capture(&mut self, h: &mut Handle) {
-        let Some(control) = h.cx.input.captured() else { return };
+    fn capture(&mut self, control: &Captured, h: &mut Handle) {
         let player = player(h);
         let product = h.cx.input.product(player);
         let action = rebind::ROWS[self.waiting];
         let career = &mut *h.cx.career;
         let profile = career.profile_mut().expect("a profile is in use");
-        let stored = rebind::store(profile, player, action, &control, h.cx.input.database(), &product);
+        let stored = rebind::store(profile, player, action, control, h.cx.input.database(), &product);
         career.changed = true;
         self.bound = true;
         if !stored {
@@ -133,7 +132,14 @@ impl Screen for Mapping {
                 let player = player(h);
                 h.cx.input.begin_capture(player);
             }
-            Event::Frame => self.capture(h),
+            Event::Control(Some(control)) => self.capture(&control, h),
+            // 0x4c9df2: to wait for a control is a change already
+            Event::Control(None) => {
+                h.cx.career.changed = true;
+                if self.bound {
+                    self.update(h);
+                }
+            }
             // 0x4c9ce0
             Event::Back => {
                 if self.conflict && self.bound {

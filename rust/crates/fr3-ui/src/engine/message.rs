@@ -393,24 +393,30 @@ impl Handle<'_, '_> {
         }
     }
 
-    /// 0x4b84c0 without the callback of the object that gets the focus back; returns that object.
-    pub(super) fn shut_message(&mut self) -> Option<Object> {
-        let mut p = self.ctl.message.parts.filter(|_| self.message_open())?;
+    /// The first half of 0x4b84c0: the box is hidden and the focus goes back, without its callback; returns the object that has it now.
+    pub(super) fn leave_message(&mut self) -> Option<Object> {
+        let p = self.ctl.message.parts.filter(|_| self.message_open())?;
         self.tree.set_drawable(p.background, false);
-        let before = self.ctl.message.focus_before.take();
-        let mut back = None;
-        if let Some(f) = before {
-            if f.screen == self.ctl.current && self.tree.exists(f.object) {
-                self.move_focus(Some(f.object));
-                back = Some(f.object);
-            } else {
-                self.move_focus(None);
-                self.ctl.focus = Some(f);
-            }
-        } else {
+        let Some(f) = self.ctl.message.focus_before.take() else {
             // the original leaves the focus on the button of the closed box
             self.move_focus(None);
+            return None;
+        };
+        if f.screen == self.ctl.current && self.tree.exists(f.object) {
+            self.move_focus(Some(f.object));
+            Some(f.object)
+        } else {
+            self.move_focus(None);
+            self.ctl.focus = Some(f);
+            None
         }
+    }
+
+    /// The second half: the box leaves the page. Until then it hears of the changes that the callback makes to its brothers.
+    pub(super) fn put_message_away(&mut self) {
+        let Some(mut p) = self.ctl.message.parts.filter(|_| self.message_open()) else {
+            return;
+        };
         for b in [p.single, p.left, p.right] {
             self.tree.set_state(b.button, State::Normal);
         }
@@ -418,7 +424,6 @@ impl Handle<'_, '_> {
         MessageBox::carry(&mut p, self.tree, &mut m.put_away, None);
         m.parts = Some(p);
         m.owner = None;
-        back
     }
 
     /// 0x4b87c0: the box is there; now its contents show.

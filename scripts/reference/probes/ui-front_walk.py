@@ -3,8 +3,11 @@
 FILE pages included. The handlers of the keys are called on the game's own thread while its main loop stands at the gate of navigate.py, between
 gameflow and drawing. After every pass the words of all objects of the page are written.
 usage: ui-front_walk.py INSTANCE [640x480|1280x720|race1|race2|title640x480|title1280x720|
-calibration640x480|calibration1280x720]...      writes rust/crates/fr3-ui/tests/data/ui-front_live.bin from these eight runs; those
-not named are taken from the last time (artifacts/reference/work/ui-front/walk_*.txt)"""
+calibration640x480|calibration1280x720|file640x480|file1280x720]...      writes rust/crates/fr3-ui/tests/data/ui-front_live.bin from these runs; those
+not named are taken from the last time (artifacts/reference/work/ui-front/walk_*.txt)
+pictures: with PICTURES=DIR each run also saves what the back buffer shows after steps `shot NAME`. The port writes what it draws there with
+FR3_UI_FRONT=artifacts/reference/work/ui-front/walk_live_RUN.txt FR3_UI_LISTS=DIR cargo test --release -p fr3-ui further_runs, and
+FR3_SCREENS=DIR cargo test --release -p fr3-render --test render-effects-2d_screens draws that and compares."""
 
 import importlib.util
 import os
@@ -22,6 +25,7 @@ spec.loader.exec_module(front)
 
 
 FILE_PAGES = (0xF, 0x10, 0x11, 0x12)
+PICTURES = os.environ.get("PICTURES")
 
 
 class Memory:
@@ -48,6 +52,13 @@ class Live(front.Pages):
         s.templates, s.seen, s.out, s.cb = {}, {}, [], {}
         s.skip, s.waits = False, False
         s.states = []
+
+    def shot(s, name):
+        """The picture of the last pass."""
+        if PICTURES:
+            name = f"{name}_{s.size[0]}"
+            s.note("shot", name)
+            s.g.presented(f"PNG24:{PICTURES}/{name}.png")
 
     def note(s, *a):
         s.out.append("> " + " ".join(map(str, a)))
@@ -126,7 +137,8 @@ class Live(front.Pages):
                 s.seen = {}
                 if g.module in FILE_PAGES:
                     # it draws itself once and then does its work, before it is open; written is how far its clocks are after that
-                    s.note("file", f"{s.u(s.u(s.top() + 4) + 0xD0):08x}")
+                    failed = ["failed"] if s.u(UISTATE) == 4 else []
+                    s.note("file", f"{s.u(s.u(s.top() + 4) + 0xD0):08x}", *failed)
                 s.look()
                 return True
             s.look()
@@ -155,8 +167,13 @@ class Live(front.Pages):
     def choose(s, item, module):
         s.go_to(item)
         s.key("select")
+        s.passes(1)
+        s.shot(f"leaving_{module:x}")
         s.until(module)
-        s.passes(12)
+        s.passes(3)
+        s.shot(f"coming_{module:x}")
+        s.passes(9)
+        s.shot(f"page_{module:x}")
 
     def leave(s, module):
         s.key("back")
@@ -194,6 +211,8 @@ class Live(front.Pages):
         s.leave(0x2A)
         s.choose(4, 0x31)
         s.passes(8, (0.4, 0.5))
+        s.passes(8, (0.4, 0.5))
+        s.shot("credits")
         s.leave(0x2A)
         s.choose(3, 0x2E)
         s.key("down")
@@ -209,12 +228,14 @@ class Live(front.Pages):
         for k in ("down", "down", "up"):
             s.key(k)
             s.passes(4)
+        s.shot("mapping")
         s.leave(0x2E)
         s.key("select")
         s.until(0x30)
         s.go_to(1)
         s.key("right")
         s.passes(14)
+        s.shot("device_pad")
         s.go_to(2)
         s.key("right")
         s.passes(4)
@@ -225,6 +246,7 @@ class Live(front.Pages):
         s.key("select")
         s.until(0x2F)
         s.passes(12)
+        s.shot("setup")
         for k in ("right", "down", "left", "down", "right", "down", "left", "down", "up"):
             s.key(k)
             s.passes(4)
@@ -246,6 +268,7 @@ class Live(front.Pages):
             s.key(k)
             s.passes(4)
         s.passes(12)
+        s.shot("question" if s.box_open() else "driver")
         if s.box_open():
             s.key("left")
             s.passes(3)
@@ -270,16 +293,34 @@ class Live(front.Pages):
             s.char(c)
             s.passes(3, (0.1, 0.3))
         s.char("\b")
+        s.passes(1)
+        s.shot("name")
         s.key("back")
         s.passes(2)
         s.key("select")
         s.until(0x0D)
         s.passes(14)
+        s.shot("new_driver")
         for k in ("right", "down", "right", "down", "up", "right"):
             s.key(k)
             s.passes(4)
         s.key("select")
         s.until(0x13)
+        s.passes(12)
+        s.shot("main")
+        s.go_to(7)
+        s.key("select")
+        s.passes(3)
+        s.shot("exit_opens")
+        s.passes(12)
+        s.shot("exit")
+        s.key("left")
+        s.passes(2)
+        s.shot("exit_ok")
+        s.key("right")
+        s.passes(1)
+        s.key("select")
+        s.passes(3)
         return s.out
 
     def walk_title(s):
@@ -303,6 +344,7 @@ class Live(front.Pages):
         # the text goes up in a second, then down and up between other limits
         s.passes(12)
         s.passes(24, (0.1, 0.15))
+        s.shot("title")
         s.key("select")
         s.passes(1)
         return s.out
@@ -339,12 +381,69 @@ class Live(front.Pages):
         for k in ("right", "left"):
             s.key("back")
             s.passes(8)
+            s.passes(12)
+            s.shot(f"calibration_{k}")
             s.key(k)
             s.passes(3)
             s.key("select")
             s.passes(1)
         s.until(0x2F)
         s.passes(8)
+        return s.out
+
+    def walk_file(s):
+        """The FILE pages: saving by hand, loading, and loading a damaged file with its box."""
+        g = s.g
+        g.freeze()
+        s.out.append(f"= live file | {s.size[0]} {s.size[1]}")
+        s.profile_ops()
+        # shown while the game started
+        s.note("open", 0x0C)
+        for _ in range(6):
+            s.note("pass", "3e99999a")
+        s.note("open", 0x13)
+        for _ in range(6):
+            s.note("pass", "3e99999a")
+        s.look()
+        save = f"{g.dir}/game/SAVEDATA/AUTOSAVE/autosave"
+        good = None
+        for module in (0x12, 0x11, 0x11):
+            if module == 0x12:
+                # as the player does: SINGLE PLAYER, SAVE GAME
+                s.choose(2, 0x3D)
+                s.go_to(5)
+                s.key("select")
+            else:
+                g.w32(0x5917D8, module)
+                g.w32(UISTATE, 2)
+            if module == 0x11 and good is None:
+                good = b""
+            elif module == 0x11:
+                good = open(save, "rb").read()
+                with open(save, "r+b") as f:
+                    f.seek(24)
+                    f.write(b"\1\2\3\4")
+            for _ in range(30):
+                if s.passes(1, (1 / 30,)) and g.module == module:
+                    break
+            else:
+                raise RuntimeError(f"file page {module:x}: {g.where()}")
+            s.shot(f"file_{module:x}{'_bad' if good else ''}_first")
+            if good:
+                s.passes(4)
+                s.shot("file_box_opens")
+                s.passes(10)
+                s.shot("file_box")
+                for k in ("back", "left", "select"):
+                    s.key(k)
+                    s.passes(2)
+            for _ in range(20):
+                if s.u(UISTATE) == 4 and g.module not in FILE_PAGES:
+                    break
+                s.passes(1, (1 / 30,))
+            s.passes(4)
+        with open(save, "wb") as f:
+            f.write(good)
         return s.out
 
     def axes(s):
@@ -400,16 +499,17 @@ class Live(front.Pages):
         return s.out
 
 
-RUNS = ["640x480", "1280x720", "race1", "race2", "title640x480", "title1280x720", "calibration640x480", "calibration1280x720"]
+RUNS = ["640x480", "1280x720", "race1", "race2", "title640x480", "title1280x720", "calibration640x480", "calibration1280x720", "file640x480", "file1280x720"]
 KEEP = HERE + "/../../../artifacts/reference/work/ui-front"
 
 
 def main(n, runs):
     for run in runs or RUNS:
         humans = int(run[4:]) if run.startswith("race") else 0
-        size = "640x480" if humans else run.removeprefix("title").removeprefix("calibration")
+        size = "640x480" if humans else run.removeprefix("title").removeprefix("calibration").removeprefix("file")
         with Game(int(n), size=size) as g:
             g.screen("GAME_FLOW")
+            g.every_step_draws()
             live = Live(g, tuple(map(int, size.split("x"))))
             try:
                 if humans:
@@ -418,13 +518,16 @@ def main(n, runs):
                     live.walk_title()
                 elif run.startswith("calibration"):
                     live.walk_calibration()
+                elif run.startswith("file"):
+                    live.walk_file()
                 else:
                     live.walk()
             finally:
                 with open(f"{KEEP}/walk_{run}.txt", "w") as f:
                     f.write("\n".join(live.out))
             print(run, len(live.out), "lines", file=sys.stderr)
-    front.port.write("ui-front_live.bin", "\n".join(open(f"{KEEP}/walk_{run}.txt").read() for run in RUNS))
+    text = "\n".join(open(f"{KEEP}/walk_{run}.txt").read() for run in RUNS)
+    front.port.write("ui-front_live.bin", "\n".join(line for line in text.split("\n") if not line.startswith("> shot ")))
 
 
 if __name__ == "__main__":

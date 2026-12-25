@@ -231,7 +231,7 @@ fn run_passes(file: &str) -> usize {
                 }
                 input.idle = 5.0;
                 let mut page_back = matches!(input.context(), Context::CarPage | Context::TrackPage);
-                let cheat = input.context() == Context::CheatCode;
+                let mut cheat = input.context() == Context::CheatCode;
                 let got = input.poll(&d, Some(&p), 0.25);
                 let accept = got.iter().any(|e| e.action == Action::Select);
                 let got: Vec<String> = got
@@ -245,6 +245,7 @@ fn run_passes(file: &str) -> usize {
                             _ => handler(e, page_back, cheat),
                         };
                         page_back &= name != "page_back";
+                        cheat &= name != "cheat_off";
                         let source = match e.source {
                             Source::Keyboard => 0,
                             Source::Mouse => 1,
@@ -611,8 +612,11 @@ fn capture() {
     let mut input = input();
     input.set_context(Context::Menu(0), None);
     assert_eq!(press(&mut input, &[keys::RETURN]), [(Action::Select, Phase::Pressed)]);
+    assert!(!input.capture_ran());
     input.begin_capture(0);
     assert_eq!(press(&mut input, &[keys::RETURN]), []);
+    // the page's handler ran: that alone marks the settings as changed (live)
+    assert!(input.capture_ran());
     assert_eq!(press(&mut input, &[keys::LEFT_SHIFT]), []);
     assert_eq!(input.captured(), None);
     assert_eq!(
@@ -621,6 +625,25 @@ fn capture() {
     );
     let c = input.captured().unwrap();
     assert_eq!((c.device, c.control, c.key, c.value), (0, 0, 1, 1.0));
+    assert_eq!(input.context(), Context::Menu(0));
+    press(&mut input, &[]);
+    assert!(!input.capture_ran());
+}
+
+/// The mapping page of player 2: the first control gives the menu back to player 1, a further one to player 2, and the next page belongs to
+/// player 1 again (live: tables 0x8b6b40, 0x8b7b40).
+#[test]
+fn menu_behind_the_mapping_of_player_2() {
+    let mut input = input();
+    input.set_context(Context::Menu(1), None);
+    for owner in [0, 1] {
+        input.begin_capture(1);
+        press(&mut input, &[]);
+        press(&mut input, &[keys::B]);
+        assert!(input.captured().is_some());
+        assert_eq!(input.context(), Context::Menu(owner));
+    }
+    input.open_menu();
     assert_eq!(input.context(), Context::Menu(0));
 }
 

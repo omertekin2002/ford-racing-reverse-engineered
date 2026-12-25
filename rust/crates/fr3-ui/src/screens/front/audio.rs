@@ -141,7 +141,10 @@ impl Audio {
         if !over_race {
             h.tree.set_colour(root, rgba(255, 255, 255, 255));
         }
+        let clear = h.tree[root].clear;
         set_scene(h, "GRAPHICS\\GAME\\BKGNDS\\FAIRLAN4.PSD", over_race);
+        // unlike the other pages this one never takes it back, so it stays on after a visit over a race
+        h.tree.set_clear(root, over_race || clear);
         let (value, scale) = if over_race {
             for &o in &self.rows {
                 h.tree.set_font_colour(o, colours::LIGHT);

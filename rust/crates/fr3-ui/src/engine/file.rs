@@ -88,7 +88,13 @@ impl Screen for FileScreen {
                 h.message_title(&title);
                 Self::texts(h, [0; 3]);
             }
-            Event::FileDone(_) => h.done(),
+            Event::FileDone(result) => {
+                // 0x4b3aa0: there is nothing left that a next autosave would have to write
+                if result == FileResult::Done && Self::saves(h.module) {
+                    h.cx.career.changed = false;
+                }
+                h.done();
+            }
             Event::Message(_) => {
                 self.close_message(h);
                 h.done();

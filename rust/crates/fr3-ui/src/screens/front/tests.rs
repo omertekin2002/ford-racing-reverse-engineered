@@ -7,16 +7,20 @@ use crate::engine::{Kind, Object, Tree};
 use crate::{Context, FileResult, FlowView, Module, Outcome, Ui, Value};
 use fr3_api::input::{Action, InputEvent, Phase, RawInput, Source};
 use fr3_api::sound::SoundEvent;
+use fr3_api::ui2d::{Picture, Prim, Rect};
 use fr3_base::mem::Image;
 use fr3_career::Career;
 use fr3_career::profile::Profile;
-use fr3_input::{DeviceInfo, Devices, Input, JoyState, Port};
+use fr3_input::{DeviceInfo, Devices, Input, JoyState, Port, XInputState};
 use fr3_sim::World;
 use fr3_sim::world::race::race_state;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The modules of this group and the pages of the save file.
-const MODULES: [Module; 20] = [
+const MODULES: [Module; 21] = [
+    // the way to SAVE GAME
+    Module::SingleplayerMode,
     Module::FileAutosave,
     Module::FileLoad,
     Module::FileLoadAtBootup,
@@ -135,6 +139,11 @@ struct Player {
     seen: BTreeMap<u32, BTreeMap<String, String>>,
     ended: bool,
     module: Module,
+    /// The steps are readings of the devices, not actions (`ui-front_keys.py`).
+    from_devices: bool,
+    now_ms: u32,
+    /// Lines with the calibration that the original sent to its device; the port has it when the page is gone.
+    calibration: Vec<String>,
 }
 
 impl Player {
@@ -154,6 +163,9 @@ impl Player {
             seen: BTreeMap::new(),
             ended: false,
             module: Module::Start,
+            from_devices: false,
+            now_ms: 1000,
+            calibration: Vec::new(),
         }
     }
 
@@ -232,10 +244,19 @@ impl Player {
                 let module = MODULES.into_iter().find(|m| *m as i32 == int(0)).unwrap();
                 self.module = module;
                 self.ended = false;
-                // the pads were read all the time
-                self.input.poll(&self.idle(), None, 0.0);
+                if !self.from_devices {
+                    // the pads were read all the time
+                    self.input.poll(&self.idle(), None, 0.0);
+                }
                 self.seen.clear();
                 self.run(0.0, |ui, cx| ui.open(module, cx, false));
+                let sent = std::mem::take(&mut self.calibration);
+                if !sent.is_empty() {
+                    let ends = self.input.calibration(self.flow.controls_player);
+                    let have = ends.iter().flatten().enumerate();
+                    let have = have.map(|(i, c)| format!("calibration {} {} {} {}", 4 * i, c.min, c.center, c.max));
+                    assert_eq!(have.collect::<Vec<_>>(), sent);
+                }
             }
             "key" => {
                 let action = match f[0] {
@@ -265,7 +286,14 @@ impl Player {
                     outcome = self.ui.outcome();
                 }
             }
-            "char" if !self.ended => {
+            "poll" => {
+                let devices = self.read(&f);
+                let dt = f32::from_bits(hex(f[0]));
+                let events = self.input.poll(&devices, self.career.profile(), dt);
+                self.run(dt, |ui, cx| ui.input(&events, &[], cx));
+                outcome = self.ui.outcome();
+            }
+            "char" if !self.ended || self.from_devices => {
                 let c = char::from_u32(int(0) as u32).unwrap();
                 self.run(0.0, |ui, cx| ui.input(&[], &[RawInput::Char(c)], cx));
                 outcome = self.ui.outcome();
@@ -277,7 +305,7 @@ impl Player {
                 }
             }
             "pass" => {
-                if self.module == Module::OptionsControlsCalibration {
+                if self.module == Module::OptionsControlsCalibration && !self.from_devices {
                     let devices = self.pads(self.raw);
                     self.input.poll(&devices, self.career.profile(), 0.0);
                 }
@@ -293,7 +321,7 @@ impl Player {
                 // a device in the profile is the one that the player has
                 let present = |g: &[u8; 16]| self.devices.iter().any(|d| d.guid == *g);
                 for (player, guid) in p.device.iter().enumerate() {
-                    if present(guid) {
+                    if present(guid) && !self.from_devices {
                         self.input.attach(player, Some(guid));
                     }
                 }
@@ -304,7 +332,7 @@ impl Player {
                 p.name.set(name);
                 p.high_score_name.set(name);
             }
-            "current" => self.career.current = Some(int(0) as usize),
+            "current" => self.career.current = usize::try_from(int(0)).ok(),
             "race" => {
                 self.race = (int(0) != 0).then(|| {
                     let mut w = race();
@@ -316,8 +344,12 @@ impl Player {
             "player" => self.flow.controls_player = int(0) as usize,
             "device" => {
                 let n = self.devices.len() as u8;
+                let port = match n {
+                    0 if self.from_devices => Port::XInput(0),
+                    _ => Port::Joystick(n),
+                };
                 self.devices.push(DeviceInfo {
-                    port: Port::Joystick(n),
+                    port,
                     guid: guid(f[0]),
                     product: guid(f[1]),
                     name: f[4..].join(" "),
@@ -342,7 +374,12 @@ impl Player {
                 let mut sounds = Vec::new();
                 self.run(0.0, |ui, cx| ui.frame(cx, &mut sounds));
                 assert!(self.ui.take_file_action().is_some());
-                self.run(0.0, |ui, cx| ui.file_done(FileResult::Done, cx));
+                let result = if f.contains(&"failed") {
+                    FileResult::Failed
+                } else {
+                    FileResult::Done
+                };
+                self.run(0.0, |ui, cx| ui.file_done(result, cx));
                 outcome = self.ui.outcome();
             }
             "ring" => {
@@ -358,6 +395,95 @@ impl Player {
             other => panic!("{other}"),
         }
         self.log(name, outcome, before, look)
+    }
+
+    /// Writes what the page drew last in the lines that `fr3-render/tests/render-effects-2d_screens.rs` draws, into the directory
+    /// `FR3_UI_LISTS`: for the pictures of the running game (`ui-front_walk.py`).
+    fn write_list(&self, name: &str) {
+        let Some(dir) = std::env::var_os("FR3_UI_LISTS") else {
+            return;
+        };
+        let numbers = |v: &[f32]| v.iter().map(|v| format!("{v:?}")).collect::<Vec<_>>().join(" ");
+        let mut out = vec![format!("size {} {} menu", self.window[0], self.window[1])];
+        for (_, p) in &self.ui.list.prims {
+            out.push(match p {
+                Prim::Clip(clip) => {
+                    let [x1, y1] = self.window.map(|v| v as f32);
+                    let c = clip.unwrap_or(Rect {
+                        x0: 0.0,
+                        y0: 0.0,
+                        x1,
+                        y1,
+                    });
+                    format!("clip {}", numbers(&[c.x0, c.y0, c.x1, c.y1]))
+                }
+                Prim::Fill { rect: c, colour } => {
+                    format!("fill {colour:08x} {}", numbers(&[c.x0, c.y0, c.x1, c.y1]))
+                }
+                Prim::Picture {
+                    picture: Picture::Pcg(dir, entry),
+                    corners,
+                    colour,
+                    ..
+                } => {
+                    let corners: Vec<f32> = corners.iter().flat_map(|c| [c.x, c.y]).collect();
+                    format!("picture {dir} {entry} {colour:08x} {}", numbers(&corners))
+                }
+                Prim::Text {
+                    text,
+                    x,
+                    y,
+                    font,
+                    style,
+                    colour,
+                    scale,
+                    about,
+                } => {
+                    if text.is_empty() {
+                        continue;
+                    }
+                    let units: String = text.encode_utf16().map(|u| format!("{u:04x}")).collect();
+                    let n = numbers(&[*x, *y, *scale, about[0], about[1]]);
+                    format!("text {font} {style} {colour:08x} {n} {units}")
+                }
+                other => panic!("{other:?}"),
+            });
+        }
+        std::fs::write(std::path::Path::new(&dir).join(format!("{name}.list")), out.join("\n")).unwrap();
+    }
+
+    /// What the devices give in a step `poll`: time, milliseconds, focus of the window, keys that are down, and each pad.
+    fn read(&mut self, f: &[&str]) -> Devices {
+        self.now_ms += f[1].parse::<u32>().unwrap();
+        let mut now = Devices {
+            focused: f[2] == "1",
+            race: self.race.is_some(),
+            now_ms: self.now_ms,
+            joysticks: vec![None; self.devices.len()],
+            ..Devices::default()
+        };
+        for key in f[3].split(',').filter(|k| *k != "-") {
+            now.keys[hex(key) as usize] = true;
+        }
+        for (i, state) in f[4..].iter().enumerate().filter(|s| *s.1 != "-") {
+            if i == 0 {
+                let b: Vec<u8> = (0..12).map(|k| hex(&state[2 * k..][..2]) as u8).collect();
+                let stick = |k: usize| i16::from_le_bytes([b[k], b[k + 1]]);
+                now.xinput[0] = Some(XInputState {
+                    buttons: u16::from_le_bytes([b[0], b[1]]),
+                    triggers: [b[2], b[3]],
+                    sticks: [4, 6, 8, 10].map(stick),
+                });
+                continue;
+            }
+            let v: Vec<&str> = state.split(',').collect();
+            now.joysticks[i] = Some(JoyState {
+                axes: std::array::from_fn(|k| v[k].parse().unwrap()),
+                pov: v[8].parse().unwrap(),
+                buttons: u128::from_str_radix(v[9], 16).unwrap(),
+            });
+        }
+        now
     }
 
     /// The mapping page waits for a control.
@@ -393,10 +519,7 @@ impl Player {
             }
         }
         self.input.poll(&now, profile.as_ref(), 0.0);
-        let page = *self.ui.stack.last().unwrap();
-        self.run(0.0, |ui, cx| {
-            ui.run(page, cx, |r| r.screen.event(crate::engine::Event::Frame, &mut r.h));
-        });
+        self.run(0.0, |ui, cx| ui.input(&[], &[], cx));
         // everything is let go
         self.input.poll(&self.idle(), profile.as_ref(), 0.0);
     }
@@ -434,6 +557,13 @@ impl Player {
                 // what the gameflow does itself: the choice of the driver
                 if let Some(slot) = values.iter().find(|v| v.kind == 0x19) {
                     self.career.current = Some(slot.number as usize);
+                }
+                for v in &values {
+                    match v.kind {
+                        0x1b => self.flow.flow = v.number,
+                        0x1a => self.flow.single_type = v.number,
+                        _ => {}
+                    }
                 }
                 let player = &mut self.flow.controls_player;
                 store(self.module, &values, &mut self.career, &mut self.input, player);
@@ -508,66 +638,100 @@ fn group(l: &str) -> usize {
     groups.iter().position(of).map_or(0, |i| i + 1)
 }
 
+/// One sequence, up to its first difference: steps and lines compared, and whether all were equal.
+fn play_one(golden: &[&str], live: bool, career: Career, input: &Input) -> (usize, usize, bool) {
+    let mut lines = golden[1..].iter().copied().peekable();
+    let (title, size) = golden[0].strip_prefix("= ").unwrap().split_once(" | ").unwrap();
+    let size: Vec<u32> = size.split(' ').map(|v| v.parse().unwrap()).collect();
+    let mut p = Player::new([size[0], size[1]], career, input);
+    p.from_devices = title.starts_with("keys");
+    let (mut steps, mut compared) = (0, 0);
+    while let Some(op) = lines.next() {
+        if let Some(name) = op.strip_prefix("> shot ") {
+            p.write_list(name);
+            continue;
+        }
+        let mut original = Vec::new();
+        while let Some(l) = lines.next_if(|l| !l.starts_with("> ")) {
+            original.push(shifted(l));
+        }
+        p.calibration
+            .extend(original.extract_if(.., |l| l.starts_with("calibration ")));
+        let unseen = live && original.is_empty();
+        let mut ours = p.step(&op[2..], !unseen);
+        if live {
+            ours.retain(|l| l.starts_with("~ "));
+            if unseen || p.module == Module::GameFlow {
+                // the page was open while the game started
+                continue;
+            }
+        }
+        ours.sort_by_key(|l| group(l));
+        original.sort_by_key(|l| group(l));
+        steps += 1;
+        compared += original.len();
+        if ours != original {
+            println!("{title} {size:?}, step {steps}: {op}");
+            let only = |who: &str, a: &[String], b: &[String]| {
+                let different = a.iter().filter(|l| !b.contains(l)).take(6);
+                different.for_each(|l| println!("  {who} {}", l.chars().take(600).collect::<String>()));
+            };
+            only("port    ", &ours, &original);
+            only("original", &original, &ours);
+            // one difference leads to others
+            return (steps, compared, false);
+        }
+    }
+    (steps, compared, true)
+}
+
 /// `live`: made by the running game, which only writes the objects. The last pass of a page is not written.
 fn play(golden: &str, live: bool) -> (usize, usize) {
     let career = Career::new(&common::game, 0).unwrap();
     let input = Input::new(&*common::files()).unwrap();
-    let mut lines = golden.lines().peekable();
-    let (mut steps, mut compared, mut bad) = (0, 0, 0);
-    while let Some(head) = lines.next() {
-        let (title, size) = head.strip_prefix("= ").unwrap().split_once(" | ").unwrap();
-        let size: Vec<u32> = size.split(' ').map(|v| v.parse().unwrap()).collect();
-        let mut p = Player::new([size[0], size[1]], career.clone(), &input);
-        let mut n = 0;
-        while let Some(op) = lines.next_if(|l| l.starts_with("> ")) {
-            let mut original = Vec::new();
-            while let Some(l) = lines.next_if(|l| !l.starts_with("> ") && !l.starts_with("= ")) {
-                original.push(shifted(l));
+    let lines: Vec<&str> = golden.lines().collect();
+    let sequences: Vec<&[&str]> = lines.chunk_by(|_, next| !next.starts_with("= ")).collect();
+    let next = AtomicUsize::new(0);
+    let results: Vec<_> = std::thread::scope(|scope| {
+        let work = || {
+            let mut results = Vec::new();
+            while let Some(s) = sequences.get(next.fetch_add(1, Ordering::Relaxed)) {
+                results.push(play_one(s, live, career.clone(), &input));
             }
-            let unseen = live && original.is_empty();
-            let mut ours = p.step(&op[2..], !unseen);
-            if live {
-                ours.retain(|l| l.starts_with("~ "));
-                if unseen || p.module == Module::GameFlow {
-                    // the page was open while the game started
-                    continue;
-                }
-            }
-            ours.sort_by_key(|l| group(l));
-            original.sort_by_key(|l| group(l));
-            n += 1;
-            steps += 1;
-            compared += original.len();
-            if ours != original {
-                bad += 1;
-                if bad < 40 {
-                    println!("{title} {size:?}, step {n}: {op}");
-                    let only = |who: &str, a: &[String], b: &[String]| {
-                        let different = a.iter().filter(|l| !b.contains(l)).take(6);
-                        different.for_each(|l| println!("  {who} {}", l.chars().take(600).collect::<String>()));
-                    };
-                    only("port    ", &ours, &original);
-                    only("original", &original, &ours);
-                }
-                // one difference leads to others: go on with the next sequence
-                while lines.next_if(|l| !l.starts_with("= ")).is_some() {}
-                break;
-            }
-        }
-    }
+            results
+        };
+        let threads: Vec<_> = (0..4).map(|_| scope.spawn(work)).collect();
+        threads.into_iter().flat_map(|t| t.join().unwrap()).collect()
+    });
+    assert_eq!(results.len(), sequences.len());
+    let steps = results.iter().map(|r| r.0).sum();
+    let compared = results.iter().map(|r| r.1).sum();
+    let bad = results.iter().filter(|r| !r.2).count();
     println!("{steps} steps, {compared} lines, {bad} sequences with differences");
     assert_eq!(bad, 0, "sequences with differences");
     (steps, compared)
 }
 
-/// Every page with every key. `FR3_UI_FRONT` names further files of the probe.
+/// Every page with every key.
 #[test]
 fn pages_like_the_original() {
+    let (steps, lines) = play(&common::data("ui-front_pages.bin"), false);
+    assert!(steps > 1000 && lines > 30_000, "{steps} {lines}");
+}
+
+/// Random keys and pads from the readings of the devices to the picture, poll and bindings included (`ui-front_keys.py`).
+#[test]
+fn devices_like_the_original() {
+    let (steps, lines) = play(&common::data("ui-front_keys.bin"), false);
+    assert!(steps > 1000 && lines > 10_000, "{steps} {lines}");
+}
+
+/// Longer runs of the probes, which are not kept: `FR3_UI_FRONT` names their files.
+#[test]
+fn further_runs() {
     for file in std::env::var("FR3_UI_FRONT").unwrap_or_default().split_whitespace() {
         play(&std::fs::read_to_string(file).unwrap(), file.contains("live"));
     }
-    let (steps, lines) = play(&common::data("ui-front_pages.bin"), false);
-    assert!(steps > 1000 && lines > 30_000, "{steps} {lines}");
 }
 
 /// Walks through all pages with random keys, profiles and devices.

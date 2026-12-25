@@ -346,10 +346,24 @@ impl Ui {
         self.ctl.message.is_open()
     }
 
-    /// Input of this pass (0x495ad0, `ui-engine.md` 7). Call it in every pass, also without events.
+    /// Input of this pass (0x495ad0, `ui-engine.md` 7). Call it in every pass, also without events, and behind [`fr3_input::Input::poll`].
     pub fn input(&mut self, events: &[InputEvent], raw: &[RawInput], cx: &mut Context) {
+        self.typed(raw, cx);
+        // while a page waits for a control there are no events: all that there are came behind it
+        if let (true, Some(&top)) = (cx.input.capture_ran(), self.stack.last()) {
+            let control = cx.input.captured();
+            self.run(top, cx, |r| r.screen.event(Event::Control(control), &mut r.h));
+        }
         self.poll(events, raw, cx);
         self.ctl.after_poll();
+    }
+
+    /// The window procedure hands characters on before the poll and as long as the page is shown, also when it has ended (0x478440).
+    fn typed(&mut self, raw: &[RawInput], cx: &mut Context) {
+        let Some(&top) = self.stack.last() else { return };
+        for &c in raw.iter().filter(|e| matches!(e, RawInput::Char(_))) {
+            self.run(top, cx, |r| r.screen.event(Event::Raw(c), &mut r.h));
+        }
     }
 
     fn poll(&mut self, events: &[InputEvent], raw: &[RawInput], cx: &mut Context) {
@@ -380,7 +394,7 @@ impl Ui {
                 InputMode::Menu => self.menu_input(top, e, cx),
             }
         }
-        for &e in raw {
+        for &e in raw.iter().filter(|e| !matches!(e, RawInput::Char(_))) {
             let Some(&top) = self.stack.last() else { return };
             if !self.ended && self.outcome == Outcome::Open && self.ctl.input != InputMode::Ignored {
                 self.run(top, cx, |r| r.screen.event(Event::Raw(e), &mut r.h));

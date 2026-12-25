@@ -178,6 +178,8 @@ pub enum Event {
     FileDone(FileResult),
     /// A key, button, axis or character, before bindings.
     Raw(RawInput),
+    /// The poll of a pass in which the page waits for a control ([`fr3_input::Input::begin_capture`]), with the control when there was one.
+    Control(Option<fr3_input::Captured>),
 }
 
 /// The code behind one `.UI` file. A screen keeps its state between visits.
@@ -201,9 +203,10 @@ pub trait Screen {
 
     /// 0x4b84c0: closes the message box. The focus goes back, with its callback.
     fn close_message(&mut self, h: &mut Handle) {
-        if let Some(o) = h.shut_message() {
+        if let Some(o) = h.leave_message() {
             focus_event(self, o, h);
         }
+        h.put_message_away();
     }
 }
 
