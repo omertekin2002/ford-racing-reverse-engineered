@@ -212,6 +212,10 @@ def main():
                             break
                         g.step(1)
                         time.sleep(1)
+                    if picture == last:
+                        print(name, i, "left out: the window still shows the picture before", flush=True)
+                        os.remove(f"{out}/{name}_{i}.png")
+                        continue
                     last = picture
                     text = pictures.scene_text(g.rd, track, wh, 0, data, players, fovs)
                     lines = names["view_lines"](m, players, lambda f, a, d: g.call(f, eax=a, edx=d)[0]) + names["car_lines"](g.rd)
