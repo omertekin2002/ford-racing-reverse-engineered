@@ -73,6 +73,8 @@ pub struct View {
     other_factor: f32,
     /// Fog of the track.
     pub fog: Fog,
+    /// LOD bias of stage 0 for model surfaces (0x51ac50): it is set with the first ground of the program and never changed.
+    pub lod_bias: f32,
     /// Fog is on: off for translucent surfaces and everything after them (fog mode 2).
     pub fog_on: bool,
     /// World to view, rotation only: columns are the camera's axes.
@@ -99,6 +101,12 @@ fn size_factor(window: [u32; 2], rect: [u32; 4]) -> f32 {
     ((window[0] as f32 / rect[2] as f32 + window[1] as f32 / rect[3] as f32) * 0.5).clamp(0.1, 2.0)
 }
 
+/// 0x515f00, 0x441570: left, top, width, height of the pixels of an area; every number is cut, not rounded.
+fn pixels([left, top, right, bottom]: [f32; 4]) -> [u32; 4] {
+    let size = |from: f32, to: f32| (f64::from(to) - 0.001 - f64::from(from) + 0.99).max(1.0) as u32;
+    [left as u32, top as u32, size(left, right), size(top, bottom)]
+}
+
 impl View {
     /// The main view of a player in a window (0x5167a0 with the plugin's rule for the window's shape). While the free
     /// camera films in any view, all views see farther (`addons-plugin.md` 11).
@@ -108,9 +116,8 @@ impl View {
             view.rect[1] * size[1] as f32,
             view.rect[2] * size[0] as f32,
             view.rect[3] * size[1] as f32,
-        ]
-        .map(|x| x.round() as u32);
-        let rect = [left, top, (right - left).max(1), (bottom - top).max(1)];
+        ];
+        let rect = pixels([left, top, right, bottom]);
         let half = (f64::from(view.fov).to_radians() * 0.5).tan();
         let vertical = (half * if players > 1 { 0.375 } else { 0.75 }).atan() * 2.0;
         let horizontal = ((vertical * 0.5).tan() * f64::from(rect[2]) / f64::from(rect[3])).atan() * 2.0;
@@ -130,6 +137,7 @@ impl View {
             distance_factor: 1.0,
             other_factor: 1.0,
             fog,
+            lod_bias: -1.0,
             fog_on: fog.colour >> 24 != 0,
             rotation: M4::IDENTITY,
             projection: M4::IDENTITY,
@@ -147,6 +155,39 @@ impl View {
         let factor = angle_factor(f64::from(v.angles[0]));
         v.distance_factor = if v.angles[0] > RACE_ANGLE { 1.0 } else { factor };
         v.other_factor = factor * size_factor(size, rect);
+        v.finish(size);
+        v
+    }
+
+    /// The view of a model in a menu page (0x4a6830): an area of the window (left, top, right, bottom in pixels), and the
+    /// horizontal angle that it had with a shape of 4:3. No fog. `lod_bias` is 0 until there was a race.
+    pub fn menu(area: [f32; 4], camera: M4, horizontal: f32, lod_bias: f32, size: [u32; 2]) -> Self {
+        let half = (f64::from(horizontal) * 0.5).tan();
+        let vertical = (half * 0.75).atan() * 2.0;
+        let [width, height] = [area[2] - area[0], area[3] - area[1]].map(f64::from);
+        let horizontal = ((vertical * 0.5).tan() * width / height).atan() * 2.0;
+        let rect = pixels(area);
+        let factor = angle_factor(horizontal) * size_factor(size, rect);
+        let mut v = Self {
+            kind: ViewKind::Main,
+            player: 0,
+            target: Target::MAIN,
+            rect,
+            camera,
+            centre: camera.position(),
+            ring: 12,
+            angles: [horizontal as f32, vertical as f32],
+            range: [(NEAR_ANGLE.tan() / half) as f32, 4000.0],
+            distance_factor: factor,
+            other_factor: factor,
+            fog: Fog::default(),
+            lod_bias,
+            fog_on: false,
+            rotation: M4::IDENTITY,
+            projection: M4::IDENTITY,
+            pixels: M4::IDENTITY,
+            planes: [0.0; 4],
+        };
         v.finish(size);
         v
     }
@@ -246,6 +287,11 @@ impl View {
     /// Value of the depth buffer at a distance along the view axis.
     pub fn depth(&self, z: f32) -> f32 {
         self.projection.0[2][2] + self.projection.0[3][2] / z
+    }
+
+    /// The planes of the picture's borders (0x7535b0): cosine and sine for the sides, then for top and bottom.
+    pub fn planes(&self) -> [f32; 4] {
+        self.planes
     }
 
     /// Whether a sphere in view space touches the picture (0x43f470).

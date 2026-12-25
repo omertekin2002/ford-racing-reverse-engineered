@@ -219,6 +219,17 @@ impl Vertex for WorldVertex {
     const LAYOUT: Layout = Layout::World;
 }
 
+/// A corner of a triangle that a frame has made, for tests.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Corner {
+    /// Pixels, depth, 1 / w; or a world position.
+    pub position: [f32; 4],
+    /// ARGB.
+    pub colour: u32,
+    /// Texture coordinate.
+    pub uv: [f32; 2],
+}
+
 /// A shader module that was added with [`Gpu::module`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Module(u32);
@@ -237,6 +248,20 @@ pub struct Shader {
     pub vs: &'static str,
     /// Fragment entry point.
     pub fs: &'static str,
+}
+
+impl Shader {
+    /// Texture times colour, vertices in pixels.
+    pub const TEXTURE: Self = Self {
+        module: Module::COMMON,
+        vs: "screen_vs",
+        fs: "texture_fs",
+    };
+    /// Texture times colour, vertices in the world.
+    pub const TEXTURE_WORLD: Self = Self {
+        vs: "world_vs",
+        ..Self::TEXTURE
+    };
 }
 
 /// A texture.
@@ -357,6 +382,7 @@ impl Target {
 struct TextureEntry {
     view: wgpu::TextureView,
     size: [u32; 2],
+    label: String,
 }
 
 struct TargetEntry {
@@ -403,6 +429,8 @@ pub struct Gpu {
     stage_layout: wgpu::BindGroupLayout,
     pipeline_layout: wgpu::PipelineLayout,
     modules: Vec<wgpu::ShaderModule>,
+    /// Sources of the modules, without the common part.
+    sources: Vec<&'static str>,
     pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
     textures: Vec<Option<TextureEntry>>,
     samplers: HashMap<Sampler, wgpu::Sampler>,
@@ -473,6 +501,7 @@ impl Gpu {
             stage_layout,
             pipeline_layout,
             modules: Vec::new(),
+            sources: Vec::new(),
             pipelines: HashMap::new(),
             textures: Vec::new(),
             samplers: HashMap::new(),
@@ -497,8 +526,12 @@ impl Gpu {
         self.device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC)
     }
 
-    /// Compiles a module: `common.wgsl` followed by `source`.
-    pub fn module(&mut self, source: &str) -> Module {
+    /// Compiles a module: `common.wgsl` followed by `source`. The same source gives the same module.
+    pub fn module(&mut self, source: &'static str) -> Module {
+        if let Some(known) = self.sources.iter().position(|s| *s == source) {
+            return Module(known as u32);
+        }
+        self.sources.push(source);
         let source = format!("{}\n{source}", include_str!("common.wgsl"));
         self.modules
             .push(self.device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -532,7 +565,11 @@ impl Gpu {
             &levels.concat(),
         );
         let view = texture.create_view(&Default::default());
-        self.add_texture(TextureEntry { view, size })
+        self.add_texture(TextureEntry {
+            view,
+            size,
+            label: label.to_owned(),
+        })
     }
 
     fn add_texture(&mut self, entry: TextureEntry) -> TexId {
@@ -548,6 +585,11 @@ impl Gpu {
     /// Width and height of a texture.
     pub fn texture_size(&self, id: TexId) -> [u32; 2] {
         self.textures[id.0 as usize].as_ref().map_or([1, 1], |t| t.size)
+    }
+
+    /// What a texture was called when it was made: for one of a model set `DIRECTORY#NUMBER NAME`.
+    pub fn texture_label(&self, id: TexId) -> &str {
+        self.textures[id.0 as usize].as_ref().map_or("", |t| &t.label)
     }
 
     /// Gives textures back.
@@ -594,7 +636,11 @@ impl Gpu {
     /// Creates a picture to draw into, with a depth buffer if wanted.
     pub fn target(&mut self, label: &str, size: [u32; 2], depth: bool) -> Target {
         let (view, sampled, depth_texture) = self.target_views(label, size, depth);
-        let texture = self.add_texture(TextureEntry { view: sampled, size });
+        let texture = self.add_texture(TextureEntry {
+            view: sampled,
+            size,
+            label: label.to_owned(),
+        });
         self.targets.push(TargetEntry {
             view,
             depth: depth_texture.as_ref().map(|t| t.create_view(&Default::default())),
@@ -642,7 +688,12 @@ impl Gpu {
         }
         let (texture, has_depth) = (entry.texture, entry.depth.is_some());
         let (view, sampled, depth_texture) = self.target_views("target", size, has_depth);
-        self.textures[texture.0 as usize] = Some(TextureEntry { view: sampled, size });
+        let label = self.texture_label(texture).to_owned();
+        self.textures[texture.0 as usize] = Some(TextureEntry {
+            view: sampled,
+            size,
+            label,
+        });
         self.stages.retain(|key, _| key.iter().all(|(id, _)| *id != texture));
         self.targets[target.0 as usize] = TargetEntry {
             view,
@@ -942,6 +993,67 @@ impl<'g> Frame<'g> {
                     };
                     Some((d.pass, pass.target, draw))
                 }
+                _ => None,
+            })
+        })
+    }
+
+    /// Corners of the triangles of a draw that has vertices of this frame, three for each. Empty for a model.
+    pub fn corners(&self, draw: &Draw) -> Vec<Corner> {
+        let read = |layout: Layout, offset: u64, i: u32| {
+            let vertex = |size: usize| {
+                let at = offset as usize + i as usize * size;
+                &self.vertices[at..at + size]
+            };
+            match layout {
+                Layout::Screen => {
+                    let v: ScreenVertex = bytemuck::pod_read_unaligned(vertex(size_of::<ScreenVertex>()));
+                    Corner {
+                        position: v.position,
+                        colour: v.colour,
+                        uv: v.uv,
+                    }
+                }
+                Layout::World => {
+                    let v: WorldVertex = bytemuck::pod_read_unaligned(vertex(size_of::<WorldVertex>()));
+                    let [x, y, z] = v.position;
+                    Corner {
+                        position: [x, y, z, 1.0],
+                        colour: v.colour,
+                        uv: v.uv,
+                    }
+                }
+                Layout::Mesh => Corner::default(),
+            }
+        };
+        let list: Vec<Corner> = match draw.geometry {
+            Geometry::Mesh { .. } => return Vec::new(),
+            Geometry::Vertices { layout, offset, count } => (0..count).map(|i| read(layout, offset, i)).collect(),
+            Geometry::Indexed {
+                layout,
+                offset,
+                first,
+                count,
+            } => (first..first + count)
+                .map(|i| read(layout, offset, self.indices[i as usize]))
+                .collect(),
+        };
+        if !draw.state.strip {
+            return list;
+        }
+        (0..list.len().saturating_sub(2))
+            .flat_map(|i| {
+                let turn = i % 2;
+                [list[i + turn], list[i + 1 - turn], list[i + 2]]
+            })
+            .collect()
+    }
+
+    /// Sampler of stage 0 in the last draw. Some passes of the original set none and draw with what they find.
+    pub fn last_sampler(&self) -> Option<Sampler> {
+        self.passes.iter().rev().find_map(|pass| {
+            pass.commands.iter().rev().find_map(|command| match command {
+                Command::Draw(d) => Some(d.stages[0].1),
                 _ => None,
             })
         })

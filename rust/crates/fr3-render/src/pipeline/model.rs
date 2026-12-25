@@ -117,7 +117,7 @@ pub struct Node {
     pub position: [f32; 3],
     /// Three angles, radians.
     pub angles: [f32; 3],
-    /// Pairs of numbers in the file: names and what they mean are resolved with [`ModelSet::sub_objects`].
+    /// Names of its children: number in [`ModelSet::sub_objects`] and place among [`Node::children`].
     pub pairs: Vec<[u32; 2]>,
     /// Place in [`super::object::Object::nodes`]: nodes are counted from the root, each before its children.
     pub index: usize,
@@ -217,6 +217,8 @@ pub struct Shape {
     pub radius: f32,
     /// Box over all meshes: min x, max x, min y, max y, min z, max z.
     pub bounds: [f32; 6],
+    /// Box of its own mesh, or of the first node's or detail level's (0x43f240): what the game takes for the size of a shape.
+    pub first_box: [f32; 6],
     /// Lights.
     pub lights: Vec<Light>,
     /// Wall lines of `T_CUT_UP`: start x, z, direction x, z, length.
@@ -229,6 +231,10 @@ pub struct Shape {
     pub joints: Vec<Joint>,
     /// Pairs of the shape itself, see [`Node::pairs`].
     pub pairs: Vec<[u32; 2]>,
+    /// Mesh that throws its shadow (+4), 0 for none.
+    pub shadow_mesh: usize,
+    /// Textures that a livery can replace (+0x1c).
+    pub painted: Vec<usize>,
 }
 
 impl Shape {
@@ -345,10 +351,13 @@ impl ModelSet {
         let textures = archive
             .textures
             .iter()
-            .map(|record| SetTexture {
+            .enumerate()
+            .map(|(i, record)| SetTexture {
                 name: record.name().to_ascii_uppercase(),
                 id: match record {
-                    TextureRecord::Texture(texture) => upload(gpu, texture),
+                    TextureRecord::Texture(texture) => {
+                        upload(gpu, texture, &format!("{directory}#{i} {}", texture.name))
+                    }
                     TextureRecord::Reference { .. } => None,
                 },
                 sampler: Sampler::from_flags(record.flags()),
@@ -389,6 +398,35 @@ impl ModelSet {
                 .collect(),
             buffers: gpu.mesh(&buffer.0, &buffer.1),
         })
+    }
+
+    /// Of a shape of a set that need not be loaded: box of its first mesh (0x43f240) and radius about its origin.
+    pub fn measure(files: &Files, directory: &str, shape: &str) -> Option<([f32; 6], f32)> {
+        let read = |name: &str| files(&format!("{directory}/{name}"));
+        let (info, scene) = (read("BININFO.BIN")?, read("3DOBJDB.BIN")?);
+        let (meshes, vertices) = (read("3DOBJS.XBX")?, read("3DOBJSP.XBX")?);
+        let info = parse_bininfo(&info).ok()?;
+        let scene = parse_3dobjdb(&scene, Some(&info)).ok()?;
+        let options = XbxVertexOptions {
+            apply_slot_offsets: true,
+        };
+        let meshes: Vec<_> = parse_xbx(&meshes, &vertices, options)
+            .ok()?
+            .iter()
+            .map(|slot| Mesh {
+                prelit: false,
+                world: false,
+                single_uv: false,
+                radius: slot.radius,
+                bounds: slot.bounds,
+                opaque: Vec::new(),
+                translucent: Vec::new(),
+            })
+            .collect();
+        let tables = info.tables().map(|(_, names)| names);
+        let number = tables[0].iter().position(|n| n.eq_ignore_ascii_case(shape))?;
+        let shape = read_shape(scene.roots.get(number)?, &meshes);
+        Some((shape.first_box, shape.radius))
     }
 
     /// Gives the textures and buffers back.
@@ -491,7 +529,7 @@ fn order_parts(meshes: &mut [Mesh], sizes: &[SlotSize]) {
 }
 
 /// Uploads the pixels of a texture. Without the mip flag only the top level is ever used.
-fn upload(gpu: &mut Gpu, texture: &Texture<'_>) -> Option<TexId> {
+fn upload(gpu: &mut Gpu, texture: &Texture<'_>, label: &str) -> Option<TexId> {
     let levels = if texture.flags & 0x100 != 0 {
         texture.mips.len()
     } else {
@@ -516,7 +554,7 @@ fn upload(gpu: &mut Gpu, texture: &Texture<'_>) -> Option<TexId> {
                 .collect::<Option<_>>()?,
         ),
     };
-    Some(gpu.texture(texture.name, size, &pixels))
+    Some(gpu.texture(label, size, &pixels))
 }
 
 /// Uncompressed textures of class 2 (alpha on or off) go into the format A1R5G5B5 (0x424bd0); classes 1, 3 and 5 keep
@@ -627,6 +665,14 @@ fn read_shape(root: &SceneRoot<'_>, meshes: &[Mesh]) -> Shape {
     let distances = root.lod_values.to_vec();
     let far = distances.iter().copied().fold(0.0, f32::max);
     let bounds = shape_bounds(mesh, &children, meshes);
+    let first = match (&children, mesh) {
+        (_, mesh) if mesh != 0 => mesh,
+        (Children::Nodes(nodes), _) => nodes.first().map_or(0, |n| n.mesh),
+        (Children::Meshes(levels), _) => match levels.first() {
+            Some(0) | None => levels.last().copied().unwrap_or(0),
+            Some(level) => *level,
+        },
+    };
     let largest = |a: f32, b: f32| f64::from(a.abs().max(b.abs())).powi(2);
     let [x0, x1, y0, y1, z0, z1] = bounds;
     let float = |bytes: &[u8], at: usize| f32::from_le_bytes(bytes[at..at + 4].try_into().expect("four bytes"));
@@ -637,6 +683,7 @@ fn read_shape(root: &SceneRoot<'_>, meshes: &[Mesh]) -> Shape {
         distances,
         radius: (largest(x0, x1) + largest(y0, y1) + largest(z0, z1)).sqrt() as f32,
         bounds,
+        first_box: meshes.get(first).filter(|_| first != 0).map_or([0.0; 6], |m| m.bounds),
         lights: root
             .transforms
             .iter()
@@ -674,6 +721,8 @@ fn read_shape(root: &SceneRoot<'_>, meshes: &[Mesh]) -> Shape {
         references: root.references.to_vec(),
         joints: root.cameras.iter().map(Joint::new).collect(),
         pairs: root.mesh_pairs.to_vec(),
+        shadow_mesh: root.control_words[0] as usize & 0xffff,
+        painted: root.pre_mesh_words.iter().map(|t| t as usize).collect(),
     }
 }
 

@@ -37,6 +37,7 @@ pub fn race_draw(w: &World) -> RaceDraw {
     RaceDraw {
         tick: w.ticks,
         animation_dt: (Real::int(session::passes(w.clock.time_scale)) * w.clock.tick_dt).s(),
+        paused: w.session.paused != 0,
         views,
         cars,
         props: props(w),

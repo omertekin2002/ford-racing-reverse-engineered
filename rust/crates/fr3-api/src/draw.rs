@@ -266,6 +266,8 @@ pub struct RaceDraw {
     pub tick: u64,
     /// Length of the step for animated textures and objects: `passes * tick_dt`.
     pub animation_dt: f32,
+    /// The game is paused (session +0x50): the boost blur keeps its last picture.
+    pub paused: bool,
     /// One or two.
     pub views: Vec<View>,
     /// Cars in list order, then the ghost.

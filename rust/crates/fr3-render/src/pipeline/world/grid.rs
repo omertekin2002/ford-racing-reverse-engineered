@@ -5,7 +5,7 @@ use std::sync::Arc;
 use super::Scenery;
 use crate::pipeline::math::{M4, cross, dot, normalise};
 use crate::pipeline::model::{ModelSet, transform_bounds};
-use crate::pipeline::object::{Object, Scene};
+use crate::pipeline::object::{Object, ObjectQueue, Scene};
 use crate::pipeline::view::View;
 
 /// Column and row of a cell.
@@ -26,6 +26,13 @@ pub struct Cell {
     pub touches_wall: bool,
     /// Street lamps: position and radius.
     pub lamps: Vec<([f32; 3], f32)>,
+}
+
+impl Cell {
+    /// The original has no record for a cell without ground, scenery and lamps.
+    fn is_empty(&self) -> bool {
+        self.sector.is_none() && self.objects.is_empty() && self.lamps.is_empty()
+    }
 }
 
 /// A cell in the list of a view.
@@ -202,10 +209,7 @@ impl Grid {
         let ring = view.ring;
         // (q + 0.5)^2 to the nearest whole number, in the chopping mode of the game: 156, 20 and 12.
         let limit = ((ring as f32 + 0.5) * (ring as f32 + 0.5)) as i32;
-        let here = [
-            ((view.centre[0] - self.origin[0]) / self.size) as i32,
-            ((view.centre[2] - self.origin[1]) / self.size) as i32,
-        ];
+        let here = self.here(view);
         let range = |axis: usize| {
             let last = self.count[axis] as i32 - 1;
             (here[axis] - ring).clamp(0, last)..=(here[axis] + ring).clamp(0, last)
@@ -217,8 +221,7 @@ impl Grid {
                 let (dx, dz) = (column - here[0], row - here[1]);
                 let index = [column as usize, row as usize];
                 let cell = self.cell(index);
-                let empty = cell.sector.is_none() && cell.objects.is_empty() && cell.lamps.is_empty();
-                if dx * dx + dz * dz > limit || empty {
+                if dx * dx + dz * dz > limit || cell.is_empty() {
                     continue;
                 }
                 let centre = self.centre(index);
@@ -229,6 +232,48 @@ impl Grid {
                         distance_squared: dot(from_eye, from_eye),
                     });
                 }
+            }
+        }
+        out
+    }
+
+    /// Column and row of the car that a view follows. They can lie outside the grid.
+    fn here(&self, view: &View) -> [i32; 2] {
+        [
+            ((view.centre[0] - self.origin[0]) / self.size) as i32,
+            ((view.centre[2] - self.origin[1]) / self.size) as i32,
+        ]
+    }
+
+    /// The cells whose skid marks a view draws, row by row (0x465d10 with 0x46f830): the ones about the car, at most two away, whose ground is drawn,
+    /// and of its own and its eight neighbours also those that the picture does not touch.
+    pub fn with_marks(&self, view: &View) -> Vec<CellIndex> {
+        let here = self.here(view);
+        let walls = self.walls(view);
+        let mut queue = ObjectQueue::default();
+        let mut out = Vec::new();
+        for (dz, dx) in (-2..=2).flat_map(|dz| (-2..=2).map(move |dx| (dz, dx))) {
+            let away: i32 = dx * dx + dz * dz;
+            let inside = |axis: usize, i: i32| usize::try_from(i).ok().filter(|i| *i < self.count[axis]);
+            let (Some(column), Some(row)) = (inside(0, here[0] + dx), inside(1, here[1] + dz)) else {
+                continue;
+            };
+            let cell = self.cell([column, row]);
+            if away >= 5 || cell.is_empty() {
+                continue;
+            }
+            let centre = self.centre([column, row]);
+            let drawn = if view.sees(view.to_view(centre), cell.radii[0]) {
+                !walls.hide(centre, cell.radii[1])
+                    && cell.sector.as_ref().is_some_and(|ground| {
+                        let radius = ground.scene.set.shapes[ground.shape].radius;
+                        !walls.hide(ground.matrix.position(), radius) && queue.add(view, ground.clone())
+                    })
+            } else {
+                away < 2
+            };
+            if drawn {
+                out.push([column, row]);
             }
         }
         out

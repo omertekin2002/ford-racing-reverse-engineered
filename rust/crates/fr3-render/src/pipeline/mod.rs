@@ -109,7 +109,7 @@ pub struct Race<'a> {
 /// The parts of a race frame that other modules draw. Every method does nothing unless a part implements it.
 #[allow(unused_variables)]
 pub trait Passes: Send {
-    /// A race is loaded: car name and livery number by grid index.
+    /// A race is loaded: CAR_TYPE and livery number by grid index.
     fn load_race(
         &mut self,
         gpu: &mut Gpu,
@@ -159,6 +159,12 @@ pub trait Passes: Send {
     /// Pass 15, 0x51b630, 0x51b740: speed streaks, boost blur.
     fn full_screen(&mut self, frame: &mut Frame<'_>, race: Race<'_>, view: &View, player: usize) {}
 
+    /// A new list of 2D primitives begins: nothing of the last one, like its clip, holds any more.
+    fn begin_list(&mut self) {}
+
+    /// Another picture of the running film: size, and the pixels as R, G, B, A, the top row first. `None`: the film is over.
+    fn movie(&mut self, gpu: &mut Gpu, picture: Option<([u32; 2], &[u8])>) {}
+
     /// A primitive of the 2D list, in window pixels of the original. The target is the main one, the clip the whole
     /// window. Returns whether this part has drawn it.
     fn primitive(&mut self, frame: &mut Frame<'_>, files: &Files, layer: Layer, prim: &Prim) -> bool {
@@ -186,6 +192,8 @@ pub struct OriginalRenderer {
     /// Position of the sun for the view that was drawn last (0x894dec). There is one for both players, and on a track
     /// whose sky has no sun it keeps the value of the race before: the glint on the road follows it.
     sun: [f32; 3],
+    /// Flares of the last frame.
+    drawn_flares: Vec<Flare>,
 }
 
 impl OriginalRenderer {
@@ -213,11 +221,12 @@ impl OriginalRenderer {
             misc: None,
             race: None,
             sun: [0.0; 3],
+            drawn_flares: Vec::new(),
         }
     }
 
-    /// Loads a track and the cars of a race: track name, number of human players (one or two) and, by grid index, car
-    /// name and livery number (0x45e800).
+    /// Loads a track and the cars of a race: track name, number of human players (one or two) and, by grid index, CAR_TYPE
+    /// and livery number (0x45e800).
     pub fn load_race(&mut self, track: &str, players: usize, cars: &[(String, u8)]) -> Result<(), String> {
         self.unload_race();
         let misc = match &self.misc {
@@ -258,6 +267,14 @@ impl OriginalRenderer {
         self.misc.as_ref()
     }
 
+    /// Takes another picture of the running film for the `Movie` pictures of the list: size, and the pixels as R, G, B, A, the top row first.
+    /// `None`: the film is over.
+    pub fn movie(&mut self, picture: Option<([u32; 2], &[u8])>) {
+        for part in &mut self.parts {
+            part.movie(&mut self.gpu, picture);
+        }
+    }
+
     /// The device objects, for tools that read pictures back.
     pub fn gpu(&self) -> &Gpu {
         &self.gpu
@@ -276,6 +293,7 @@ impl OriginalRenderer {
         let mut frame = Frame::new(&mut self.gpu, size);
         frame.target(Target::MAIN);
         frame.clear(Some([0.0; 4]), true);
+        self.parts.iter_mut().for_each(|part| part.begin_list());
         let mut scene_drawn = false;
         for (layer, prim) in &list.prims {
             if let Prim::Scene(_) = prim {
@@ -289,6 +307,7 @@ impl OriginalRenderer {
                         reflections: self.reflections,
                         look: self.look,
                         sun: &mut self.sun,
+                        drawn_flares: &mut self.drawn_flares,
                     };
                     parts.draw(&mut frame, loaded, misc, draw, new_step);
                     scene_drawn = true;
@@ -307,6 +326,11 @@ impl OriginalRenderer {
 }
 
 impl OriginalRenderer {
+    /// All flares of the last frame, the sun first in each view. For tests.
+    pub fn flares(&self) -> &[Flare] {
+        &self.drawn_flares
+    }
+
     /// The draws of the race views of one frame, in order, without submitting anything: pass, target, draw. For tests.
     pub fn record(&mut self, size: [u32; 2], draw: &RaceDraw) -> Vec<(u8, Target, Draw)> {
         let mut frame = Frame::new(&mut self.gpu, size);
@@ -318,10 +342,61 @@ impl OriginalRenderer {
                 reflections: self.reflections,
                 look: self.look,
                 sun: &mut self.sun,
+                drawn_flares: &mut self.drawn_flares,
             };
             parts.draw(&mut frame, loaded, misc, draw, false);
         }
         frame.recorded().collect()
+    }
+}
+
+/// A recorded draw with the corners of its triangles.
+pub type DrawnCorners = (u8, Target, Draw, Vec<gpu::Corner>);
+
+impl OriginalRenderer {
+    /// As [`OriginalRenderer::record`], with the corners of the draws that have vertices of the frame.
+    pub fn record_corners(&mut self, size: [u32; 2], draw: &RaceDraw) -> Vec<DrawnCorners> {
+        let mut frame = Frame::new(&mut self.gpu, size);
+        if let (Some(loaded), Some(misc)) = (&mut self.race, &self.misc) {
+            let mut parts = SceneParts {
+                parts: &mut self.parts,
+                flares: &self.flares,
+                post: &mut self.post,
+                reflections: self.reflections,
+                look: self.look,
+                sun: &mut self.sun,
+                drawn_flares: &mut self.drawn_flares,
+            };
+            parts.draw(&mut frame, loaded, misc, draw, false);
+        }
+        let draws: Vec<_> = frame.recorded().collect();
+        (draws.into_iter())
+            .map(|(pass, target, draw)| {
+                let corners = frame.corners(&draw);
+                (pass, target, draw, corners)
+            })
+            .collect()
+    }
+
+    /// The draws of a list of 2D primitives, without a race, with the corners of their triangles. For tests.
+    pub fn record_list(&mut self, size: [u32; 2], list: &DrawList) -> Vec<(Draw, Vec<gpu::Corner>)> {
+        let mut frame = Frame::new(&mut self.gpu, size);
+        frame.target(Target::MAIN);
+        self.parts.iter_mut().for_each(|part| part.begin_list());
+        for (layer, prim) in &list.prims {
+            for part in &mut self.parts {
+                if part.primitive(&mut frame, &self.files, *layer, prim) {
+                    break;
+                }
+            }
+        }
+        let draws: Vec<_> = frame.recorded().map(|(_, _, draw)| draw).collect();
+        (draws.into_iter())
+            .map(|draw| {
+                let corners = frame.corners(&draw);
+                (draw, corners)
+            })
+            .collect()
     }
 }
 
@@ -332,6 +407,7 @@ struct SceneParts<'a> {
     reflections: [Target; 2],
     look: Look,
     sun: &'a mut [f32; 3],
+    drawn_flares: &'a mut Vec<Flare>,
 }
 
 impl SceneParts<'_> {
@@ -490,6 +566,7 @@ impl SceneParts<'_> {
         self.post.bloom(frame, world.lights.sun.diffuse);
         // 11: flares
         frame.pass = 11;
+        self.drawn_flares.clear();
         for v in &views {
             v.main.begin(frame);
             let mut flares: Vec<_> = world.sun(&v.main).into_iter().collect();
@@ -499,6 +576,7 @@ impl SceneParts<'_> {
             let texture = |kind| world.flare_texture(kind);
             self.flares
                 .draw(frame, &v.main, &flares, texture, world.lens_textures());
+            self.drawn_flares.append(&mut flares);
             v.main.begin(frame);
             if let Some(texture) = world.lamp_texture() {
                 let lamps = v
