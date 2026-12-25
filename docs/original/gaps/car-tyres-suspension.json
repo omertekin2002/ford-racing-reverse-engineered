@@ -324,11 +324,8 @@
   "Which tick and substep lengths the shipped setup uses is left to the timing spec. The formulas depend on both."
  ],
  "still_unproven": [
-  "These were read from the code only, with no numeric comparison: the slipstream loop, the steering-wheel mode (0x5124f0), the input curves (0x497440, 0x497590, 0x4976c0), and the rumble and steering-wheel force code (section 17). The slipstream example values were not regenerated in the correct arithmetic mode.",
-  "Part 5 (bumps) of the steering-wheel force: the branches for airborne wheels and the KERB_OVAL test at 0x5131b7..0x5131f4.",
-  "The ground probes, suspension integration, travel limits and angular damping rest on the bit-exact ports of collision.md and physics-core.md. I read the probe code and corrected its description, but did not rerun those checks.",
-  "The live comparison covered one track (JAPBF) and one surface (tarmac 18). Other surfaces were compared only in the emulator.",
-  "The start poses in section 16 are for a flat plane. Only one real-grid pose (player Capri on JAPBF) is recorded.",
-  "No writer that sets extra grip or wind to a non-zero value was found. This rests on the read watch, the live run and the functions read, not on an exhaustive search of the exe."
+  "The input curves (0x497440, 0x497590, 0x4976c0) belong to input-controls.md.",
+  "Everything else that stood here is settled by the comparisons of car-tyres-suspension.md section 15: slipstream, steering-wheel mode, rumble and wheel force on random states, and whole races of the running game on 15 tracks.",
+  "No writer that sets extra grip or wind to a non-zero value was found. Both are 0 at the end of all 16 recorded races; it is not an exhaustive search of the exe."
  ]
 }

@@ -440,7 +440,9 @@ The Rust port (`fr3-sim/src/tyres`), all functions of this document with the sli
 - `rumble`: 0x498010 over 400 changes of surface, contact, speed, side and vibration setting: the same 549 stops, starts and scales.
 
 **Races of the running game** (`sim-tyres_live.py`, `tests/sim-tyres_race.rs`): from the world at GO the port runs the physics, car model, track line, AI and catch-up with the controls that the player's car got (pseudo-random throttle, brake, handbrake, steering).
-Results: see the end of this section.
+16 races, 7540 ticks, 15 tracks (ALASBF ALASAF PACAF PACBR PACCF ENGAF ENGBF ENGCR JAPBF JAPCF OVAL1F DESAF FLORB JUNGA ICEAF), about 70 different cars, 18 surface types, ticks of 1 pass (120, 85, 60 Hz), 2 (47.6, 37.6 Hz) and 3 (22.5 Hz), steering wheel with
+two linearities, split screen: after **every** tick position, velocity, spin, wheel heights and speeds, steering angle, engine speed, grip numbers, skid states and progress of every car have the game's bits, and at the end every field of bodies, models, slots and cars
+(left out: particles; differs: the sign of a zero in `Car::catchup` on split screen, where 0x511fc0 was not run). Nine recordings also hold the vibration (seven of them on surfaces that shake): effect and scale of both front wheels are equal in every pass. Four races of 240 ticks are in the crate.
 **Live game, single functions** (`car-tyres-suspension_live.py`, quick race JAPBF, 6 cars, frozen every 45 ticks after GO, the original functions called on the game's own thread): tyre, contact x, steering, Ackermann, camber, anti-roll, skid state, publish: 10 080 values, 0 bits different.
 Seen in it: control word 0x0e7f (= 0x1e7f), S = T = 0.0166, 1/S = 60.24097; wind, W.b4 and [0x5948f8] always 0; probe lengths p.e4 0.5..4.9 m; at the start grid p.e4 = 1.000 or 0.25 for cars that took new probes while settling.
 
@@ -589,4 +591,4 @@ With SURFACE_SCALE_BUMPS the product is first multiplied by lateral / width of t
 
 ## 18. Open points
 - The start poses of section 16 are for a flat plane; on a real grid the ground under each wheel changes them. Live, JAPBF, player CAPRI_RS2600_EV in the pre-race state: height over the plane of wheel 0 -0.02770, y (0.01353, 0.01385, 0.02554, 0.02526), springs (6293.4, 6325.6, 5700.5, 5670.7).
-- Writers of W.b4 (extra grip) other than the one that clears it (0x50d200, end of the super start): none found; it is 0 in every tick observed.
+- Writers of W.b4 (extra grip) other than the one that clears it (0x50d200, end of the super start) and of the wind: none found; both are 0 at the end of all 16 recorded races.
