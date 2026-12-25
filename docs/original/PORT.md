@@ -73,7 +73,7 @@ Frame table row: 13 (0.0166 s) at 60 Hz, which every trace uses; 1 (0.0083 s) at
 | input | ui | `Ui::input(events, raw, cx)` |
 | gameflow | sim | `create::create_race(Setup)`, `tick::game_tick(world)`, `world.speaking` before each tick, `session::{skip_intro, request_end, write_results}` |
 | sim | audio | `world.output.sounds` (events, in order; the caller empties it) and `sound::race_sound(world)` once per pass |
-| sim | input | `world.output.rumble` and `wheel_force` into `Input::feedback` |
+| sim | input | once per pass `tyres::surface_rumble(world)`, then `world.output.rumble` and `wheel_force` into `Input::feedback` |
 | sim | render | `draw::race_draw(world)` after each tick: a plain copy. Between ticks gameflow interpolates the matrices of cars and cameras (`addons-plugin.md` 3) and passes `new_step = false` |
 | sim | HUD | `Hud::draw(&world, ..)` reads the world directly; the queue of banners and digits is `world.overlay`, its clock is `overlay::update` in the tick |
 | ui | render | `api::ui2d::DrawList`: pictures, fills, text, lines, clips, `Model` views, and `Scene(n)` where race view n belongs. Coordinates before the wide-screen rule; the renderer applies it by `Layer` |
