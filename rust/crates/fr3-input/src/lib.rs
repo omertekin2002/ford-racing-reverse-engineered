@@ -348,6 +348,12 @@ impl Input {
         self.idle
     }
 
+    /// Whether a key is down, by its DirectInput number, as of the last [`Input::poll`] (0x8b3000). The plugin asks for the keys that turn the
+    /// pages of the car grid itself.
+    pub fn key_down(&self, key: u8) -> bool {
+        self.keys[usize::from(key)]
+    }
+
     /// 0x477f80.
     pub fn reset_idle(&mut self) {
         self.idle = 0.0;

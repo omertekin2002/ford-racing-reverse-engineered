@@ -399,6 +399,7 @@ class Pages(P.Frames):
         """0x4a5f70; `how`: 1 when it was reached with ESC."""
 
         def run():
+            was_over = s.over
             s.over, s.overlay, s.values = False, "", {}
             s.word(s.gf + 0xBA4, how)
             s.word(0x591A84, 0)
@@ -406,6 +407,9 @@ class Pages(P.Frames):
             s.word(s.gf + 0xC9C, 0)
             # the page before has been taken away
             if s.u(0x8CB970):
+                if not was_over:
+                    # a script opens it again before it has ended: 0x4a5ff0 comes first all the same
+                    s.e.call(0x4A6060, eax=s.root)
                 s.e.call(0x48B4A0, eax=0)
             s.word(0x5918CC, 0)
             s.e.call(0x48B280, eax=s.root)

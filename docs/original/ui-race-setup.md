@@ -382,6 +382,9 @@ Class allowed on location (mask): classes 1 2 4 5 6: 2 3 4 5; classes 3 7: 1..6.
 - `ui-race-setup_live_pages.py`: the four pages in the running game, pass by pass, all words of all objects, both sizes.
 - `ui-race-setup_cars.py`: length box and place of all 148 cars on the turntable of the running game.
 
+- `ui-race-setup_pictures.py`: 20 finished pictures of the running game (its back buffer) with the passes and keys that lead to them, at 640x480 and at 1280x720. The port's pictures, pages and renderer
+  together, equal them within 1 of 255; the car is put at the same angle and place in both. The blinking of the selection ring goes on while a page waits for the next, so those passes are written down too.
+
 Two things seen on the way: input is off from Enter until slot 0 has arrived (two entries of `_Consume_Events` lie on the stack, `4a3670` and `4aa330`), so keys during the
 opening are lost; the plugin's page keys are looked at in the draw callback of MATRIXWINDOW, so the new page is in the same picture.
 

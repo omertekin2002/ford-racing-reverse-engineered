@@ -12,6 +12,7 @@ use fr3_career::Career;
 use fr3_career::text::Texts;
 use fr3_career::unlock::Item;
 use fr3_input::Context as Keys;
+use fr3_input::Devices;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -348,7 +349,7 @@ impl Player {
             "open" => {
                 self.flow.from_back = f.next() == Some("1");
                 self.over = false;
-                // random keys can leave a page in its exit animation, which the game never does
+                // random keys can leave a page in its exit animation, which the game never does; the probe clears 0x5918cc then
                 self.ui.ctl.deferred = false;
                 let module = self.module;
                 self.with(|ui, cx| ui.open(module, cx, false));
@@ -356,7 +357,9 @@ impl Player {
             }
             "pass" => {
                 let dt = f32::from_bits(u32::from_str_radix(f.next().unwrap(), 16).unwrap());
-                let (events, raw) = keys(f);
+                let (events, raw, devices) = keys(f);
+                // only for the keys that a page asks for itself
+                self.input.poll(&devices, None, dt);
                 let over = self.over;
                 (outcome, sounds, draws) = self.with_dt(dt, |ui, cx| {
                     let mut sounds = Vec::new();
@@ -435,8 +438,8 @@ impl Player {
 }
 
 /// Keys of a pass as the poll gives them.
-fn keys<'a>(names: impl Iterator<Item = &'a str>) -> (Vec<InputEvent>, Vec<RawInput>) {
-    let (mut events, mut raw) = (Vec::new(), Vec::new());
+fn keys<'a>(names: impl Iterator<Item = &'a str>) -> (Vec<InputEvent>, Vec<RawInput>, Devices) {
+    let (mut events, mut raw, mut devices) = (Vec::new(), Vec::new(), Devices::default());
     for name in names {
         let action = match name {
             "up" => Action::Up,
@@ -447,15 +450,15 @@ fn keys<'a>(names: impl Iterator<Item = &'a str>) -> (Vec<InputEvent>, Vec<RawIn
             "back" => Action::Back,
             "c" => Action::Cheat,
             _ => {
-                raw.push(match name {
-                    "pgup" => RawInput::Key(0xc9),
-                    "pgdn" => RawInput::Key(0xd1),
-                    "[" => RawInput::Key(0x1a),
-                    "]" => RawInput::Key(0x1b),
-                    "wheelup" => RawInput::MouseWheel(1.0),
-                    "wheeldown" => RawInput::MouseWheel(-1.0),
+                match name {
+                    "pgup" => devices.keys[0xc9] = true,
+                    "pgdn" => devices.keys[0xd1] = true,
+                    "[" => devices.keys[0x1a] = true,
+                    "]" => devices.keys[0x1b] = true,
+                    "wheelup" => raw.push(RawInput::MouseWheel(1.0)),
+                    "wheeldown" => raw.push(RawInput::MouseWheel(-1.0)),
                     other => panic!("{other}"),
-                });
+                }
                 continue;
             }
         };
@@ -468,7 +471,7 @@ fn keys<'a>(names: impl Iterator<Item = &'a str>) -> (Vec<InputEvent>, Vec<RawIn
             control: 0,
         });
     }
-    (events, raw)
+    (events, raw, devices)
 }
 
 /// A head line and what follows it.

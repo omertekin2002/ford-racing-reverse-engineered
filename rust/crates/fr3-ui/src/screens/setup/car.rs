@@ -26,6 +26,8 @@ const GRID: Shape = Shape {
 };
 /// Cars on a page.
 const PAGE: usize = 16;
+/// Keys that turn a page back and on: PageUp and `[`, PageDown and `]`.
+const PAGE_KEYS: [[u8; 2]; 2] = [[0xc9, 0x1a], [0xd1, 0x1b]];
 /// Names of the bars, the number of their value in CAR_PERFORMANCE and their start, s.
 const BARS: [(&str, usize, f32); 4] = [
     ("TOPSPEED", 4, 0.0),
@@ -87,8 +89,10 @@ pub struct CarSelect {
     opening: bool,
     /// The keys of the car page are on (0x4ab170).
     page_keys: bool,
-    /// Keys that turn a page, pressed since the last picture: back, on.
-    turn: [bool; 2],
+    /// The keys that turn a page back and on were down at the last picture (P:c998c).
+    turn_keys: [bool; 2],
+    /// Steps of the mouse wheel since the last picture (0x590804).
+    wheel: f32,
 }
 
 impl CarSelect {
@@ -215,7 +219,7 @@ impl CarSelect {
         let cars = h.cx.career.content.cars_of_class(h.tree[button].item);
         let own = cars.iter().rposition(|&c| Some(c) == h.cx.flow.cars[self.player]);
         self.page = own.unwrap_or(0) / PAGE;
-        self.turn = [false; 2];
+        self.wheel = 0.0;
         self.fill(button, h);
     }
 
@@ -570,12 +574,16 @@ impl CarSelect {
 
     /// Draw callback of MATRIXWINDOW: the plugin's look at its keys (P:abb0), then the turntable (0x4ab480).
     fn matrix_drawn(&mut self, h: &mut Handle) {
-        for (on, pressed) in std::mem::take(&mut self.turn).into_iter().enumerate() {
+        let wheel = std::mem::take(&mut self.wheel);
+        let down = PAGE_KEYS.map(|keys| keys.into_iter().any(|k| h.cx.input.key_down(k)));
+        for (i, wheel) in [wheel > 0.0, wheel < 0.0].into_iter().enumerate() {
+            let pressed = down[i] && !self.turn_keys[i];
             let slot = h.focus().filter(|&o| self.parts().grid.index(o).is_some());
-            if let Some(slot) = slot.filter(|_| pressed) {
-                self.turn_page(slot, on == 1, h);
+            if let Some(slot) = slot.filter(|_| pressed || wheel) {
+                self.turn_page(slot, i == 1, h);
             }
         }
+        self.turn_keys = down;
         if !h.tree.is_drawable(self.parts().info) {
             return;
         }
@@ -583,17 +591,6 @@ impl CarSelect {
             self.turntable.draw(h);
         } else if let Some(car) = self.wanted.filter(|&c| self.allowed(c, h)) {
             self.put_model(car, h);
-        }
-    }
-
-    /// The plugin's keys for the pages of the grid.
-    fn raw(&mut self, event: RawInput) {
-        match event {
-            RawInput::Key(0xc9 | 0x1a) => self.turn[0] = true,
-            RawInput::Key(0xd1 | 0x1b) => self.turn[1] = true,
-            RawInput::MouseWheel(v) if v > 0.0 => self.turn[0] = true,
-            RawInput::MouseWheel(v) if v < 0.0 => self.turn[1] = true,
-            _ => {}
         }
     }
 }
@@ -651,7 +648,7 @@ impl Screen for CarSelect {
             Event::Draw(_) => self.matrix_drawn(h),
             Event::Back => self.back(h),
             Event::Cheat(true) if self.page_keys => self.next_livery(h),
-            Event::Raw(raw) => self.raw(raw),
+            Event::Raw(RawInput::MouseWheel(steps)) => self.wheel += steps,
             _ => {}
         }
     }
