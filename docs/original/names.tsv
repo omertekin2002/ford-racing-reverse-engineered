@@ -1584,3 +1584,7 @@
 004ddfd0	cars_publish_view_opacity	
 004d95d0	mounting_car_scale	
 004380c0	model_camera_duration	
+004a47a0	ui_connection_indicator	attaches 4a4860 to CONNECTION_INDICATOR; no caller
+004a3440	ui_centre_on	EAX object, EDX over: centre on another object
+0049ca70	gf_set_input_back	gameflow +0xc9c: next manager pass takes Consume_Events off the event stack
+004a6f00	ui3d_set_centred	view +17c

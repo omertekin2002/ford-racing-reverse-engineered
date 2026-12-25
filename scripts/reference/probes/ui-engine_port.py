@@ -334,10 +334,12 @@ class Frames(Ui):
         e.hook(0x47D810, lambda e: s.root)
         for a in (0x4F8240, 0x4F82C0):
             e.hook(a, lambda e: s.result, 0)
-        for a in (0x5414E8, 0x47C5C0, 0x412A00, 0x472A90, 0x51CE90, 0x527910, 0x49CA30, 0x49C9E0, 0x4F8910, 0x4F8920, 0x4F88D0, 0x4F8850):
+        for a in (0x5414E8, 0x47C5C0, 0x412A00, 0x527910, 0x49CA30, 0x49C9E0, 0x4F8910, 0x4F8920, 0x4F88D0, 0x4F8850):
             e.hook(a, lambda e: 0, 4 if a == 0x5414E8 else 0)
         e.hook(0x4722C0, lambda e: s.log.append("sounds pause"))
         e.hook(0x4722E0, lambda e: s.log.append("sounds resume"))
+        e.hook(0x51CE90, lambda e: s.log.append("sounds interface"))
+        e.hook(0x472A90, lambda e: s.log.append("sounds mix"))
         s.fresh_templates()
         e.call(0x4A7220)
         e.call(0x4A72B0)

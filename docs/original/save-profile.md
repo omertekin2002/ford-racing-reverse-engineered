@@ -196,7 +196,7 @@ module at 0.47 s. Manual save: 1.2 s from Enter to SINGLE PLAYER again, includin
 
 **FILE.UI**: GRADY background, icon PLAYER.PSD in (255,249,135) at (0.434, 0.21), size 0.131 x 0.175. The first line is TITLE "SAVING" (0x2d7) or "LOADING"
 (0x2d3) at y 0.4, "PLEASE WAIT" (0x2c0) in BUTTON1; font 2, colour (50,50,50). Live only PLEASE WAIT was visible in a shot 10 ms into the module.
-It stops music first (`4722c0`). The three texts are cleared when a message box opens.
+It pauses all sounds first (`4722c0`), lets the interface sounds go on (`51ce90`) and runs one more mixer step (`472a90`); closing it resumes all (`4722e0`) with another step. None of it over a paused race. The three texts are cleared when a message box opens.
 
 **Errors** use the message box: icon `!`, one button OK (0x2b9). Load error: OK -> DRIVER_SELECT with three empty slots (live; the bad file stays until the next save
 overwrites it). Save error: never shown on PC, see §2.

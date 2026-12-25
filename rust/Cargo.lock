@@ -723,6 +723,7 @@ dependencies = [
  "fr3-base",
  "fr3-career",
  "fr3-formats",
+ "fr3-input",
  "fr3-sim",
  "fr3-vfs",
 ]

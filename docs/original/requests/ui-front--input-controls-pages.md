@@ -1,6 +1,6 @@
 # From input to ui-front, ui-engine and gameflow: the controls pages
 
-`fr3-input` has all that the pages of `ui-front.md` 7.4 to 7.8 store and compute. The simplest way: `fr3-ui` depends on `fr3-input` (no cycle) and `fr3_ui::Context` gets `input: &mut fr3_input::Input` (ui-engine keeps that struct). Then
+`fr3-input` has all that the pages of `ui-front.md` 7.4 to 7.8 store and compute. `fr3_ui::Context::input` is the `fr3_input::Input` (done by ui-engine; gameflow fills it in). Then
 
 | page | calls |
 |---|---|

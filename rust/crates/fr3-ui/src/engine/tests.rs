@@ -148,8 +148,13 @@ fn fields(t: &Tree, o: Object, assets: &Assets) -> BTreeMap<String, String> {
     out
 }
 
+fn input() -> fr3_input::Input {
+    fr3_input::Input::new(&*common::files()).unwrap()
+}
+
 struct Player {
     ui: Ui,
+    input: fr3_input::Input,
     log: Log,
     assets: Arc<Assets>,
     seen: BTreeMap<u32, BTreeMap<String, String>>,
@@ -199,6 +204,7 @@ impl Player {
             career,
             world: None,
             flow: &self.flow,
+            input: &mut self.input,
             window: screen.map(|v| v as u32),
             dt: if name.ends_with("pass") { float(f[0]) } else { 0.0 },
         };
@@ -308,6 +314,8 @@ impl Player {
                 SoundEvent::Ui(s) => out.push(format!("sound {}", s as i32)),
                 SoundEvent::PauseAll => out.push("sounds pause".into()),
                 SoundEvent::ResumeAll => out.push("sounds resume".into()),
+                SoundEvent::ResumeInterface => out.push("sounds interface".into()),
+                SoundEvent::Mix => out.push("sounds mix".into()),
                 other => panic!("{other:?}"),
             }
         }
@@ -554,6 +562,7 @@ fn play_text(golden: &str, live: bool) -> (usize, usize) {
     let mut lines = golden.lines().peekable();
     let (mut steps, mut compared, mut bad) = (0, 0, 0);
     let mut known = BTreeMap::new();
+    let input = input();
     while let Some(head) = lines.next() {
         let [title, file, size]: [&str; 3] = head
             .strip_prefix("= ")
@@ -586,6 +595,7 @@ fn play_text(golden: &str, live: bool) -> (usize, usize) {
             assets: assets.clone(),
             seen: BTreeMap::new(),
             flow: FlowView::default(),
+            input: input.clone(),
         };
         if !live {
             p.changes();
@@ -633,7 +643,7 @@ fn play_text(golden: &str, live: bool) -> (usize, usize) {
 
 fn group(l: &str) -> usize {
     let groups: [&[&str]; 5] = [
-        &["sound "],
+        &["sound ", "sounds "],
         &["input ", "module "],
         &["fill ", "picture ", "text "],
         &["= "],
@@ -654,7 +664,7 @@ fn numbers_like_the_original() {
     let mut career = fr3_career::Career::new(&common::game, 0).unwrap();
     let mut ui = Ui::new(common::files());
     ui.safe_area = true;
-    let mut border = 0;
+    let (mut border, mut input) = (0, input());
     let mut kinds = BTreeMap::new();
     for line in golden.lines() {
         let f: Vec<&str> = line.split(' ').collect();
@@ -690,6 +700,7 @@ fn numbers_like_the_original() {
                     career: &mut career,
                     world: None,
                     flow: &flow,
+                    input: &mut input,
                     window: screen.map(|v| v as u32),
                     dt: 0.0,
                 };
@@ -743,11 +754,12 @@ fn numbers_like_the_original() {
 #[test]
 fn file_pages_through_the_public_interface() {
     let mut career = fr3_career::Career::new(&common::game, 0).unwrap();
-    let flow = FlowView::default();
+    let (flow, mut input) = (FlowView::default(), input());
     let mut cx = Context {
         career: &mut career,
         world: None,
         flow: &flow,
+        input: &mut input,
         window: [640, 480],
         dt: 1.0 / 60.0,
     };
@@ -774,7 +786,10 @@ fn file_pages_through_the_public_interface() {
 
     ui.open(Module::FileSave, cx, false);
     assert_eq!(ui.frame(cx, &mut sounds), Outcome::Open);
-    assert_eq!(sounds, [SoundEvent::PauseAll]);
+    assert_eq!(
+        sounds,
+        [SoundEvent::PauseAll, SoundEvent::ResumeInterface, SoundEvent::Mix]
+    );
     assert_eq!(texts(&ui, cx), ["SAVING", "PLEASE WAIT"]);
     assert_eq!(ui.take_file_action(), Some(crate::FileAction::Save));
     ui.input(&[enter], &[], cx);
@@ -809,11 +824,12 @@ fn file_pages_through_the_public_interface() {
 #[test]
 fn input_comes_back_after_a_deferred_exit() {
     let mut career = fr3_career::Career::new(&common::game, 0).unwrap();
-    let flow = FlowView::default();
+    let (flow, mut input) = (FlowView::default(), input());
     let mut cx = Context {
         career: &mut career,
         world: None,
         flow: &flow,
+        input: &mut input,
         window: [640, 480],
         dt: 1.0 / 60.0,
     };

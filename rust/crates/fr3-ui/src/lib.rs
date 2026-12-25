@@ -53,6 +53,8 @@ pub struct Context<'a> {
     pub world: Option<&'a World>,
     /// The race being set up or just finished.
     pub flow: &'a FlowView,
+    /// Devices, bindings and their capture, for the pages of the controls (`input-controls.md`).
+    pub input: &'a mut fr3_input::Input,
     /// Window size in pixels.
     pub window: [u32; 2],
     /// Seconds since the last pass; in a drawn frame of a race the length of the steps made since the last one.

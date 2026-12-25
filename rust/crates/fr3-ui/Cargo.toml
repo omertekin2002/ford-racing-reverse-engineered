@@ -10,6 +10,7 @@ fr3-api = { path = "../fr3-api" }
 fr3-base = { path = "../fr3-base" }
 fr3-career = { path = "../fr3-career" }
 fr3-formats = { path = "../fr3-formats" }
+fr3-input = { path = "../fr3-input" }
 fr3-sim = { path = "../fr3-sim" }
 
 [dev-dependencies]

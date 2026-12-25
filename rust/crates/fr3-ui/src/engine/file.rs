@@ -57,7 +57,8 @@ impl Screen for FileScreen {
         match event {
             Event::Show => {
                 if !Self::paused(h) {
-                    h.sounds.push(SoundEvent::PauseAll);
+                    h.sounds
+                        .extend([SoundEvent::PauseAll, SoundEvent::ResumeInterface, SoundEvent::Mix]);
                 }
                 let button = h.tree.get("BUTTON1");
                 self.set_focus(button, h);
@@ -68,7 +69,7 @@ impl Screen for FileScreen {
                     self.close_message(h);
                 }
                 if !Self::paused(h) {
-                    h.sounds.push(SoundEvent::ResumeAll);
+                    h.sounds.extend([SoundEvent::ResumeAll, SoundEvent::Mix]);
                 }
             }
             Event::Activate(_) => Self::run(h),

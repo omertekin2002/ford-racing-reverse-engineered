@@ -13,7 +13,7 @@ the tools; `gaps/<area>.json` lists what was wrong; specs win over gap texts, ma
 | `fr3-api` | plain data that crosses borders: input events, sound events, race draw state, 2D primitives. No logic | base |
 | `fr3-sim` | everything that runs in `game_tick`: world state, bodies, cars, tyres, drivetrain, collision, track line, AI, modes, race events, timers, cameras, effect particles, clock of the HUD queue. No IO, no clock, no graphics | api, base, formats |
 | `fr3-career` | content lists, profiles, records, unlocks, cups, challenges, rewards, rating, the AUTOSAVE format, race setup (opponents, liveries, grid, targets) | base, formats |
-| `fr3-ui` | the .UI engine, text, every menu screen, the HUD | api, base, career, formats, sim |
+| `fr3-ui` | the .UI engine, text, every menu screen, the HUD | api, base, career, formats, input, sim |
 | `fr3-input` | bindings, rebinding, keyboard/pad/wheel events, vibration effects | api, base, career, formats |
 | `fr3-video` | ASF, WMV1, WMV3 and WMA 2 decoding: `Movie` and `Player` for the movies, `Sound` for the `.WMA` music | - |
 | `fr3-render` | `pipeline/`: the Direct3D 9 pipeline of the original on wgpu. The rest is old | api, base, formats |

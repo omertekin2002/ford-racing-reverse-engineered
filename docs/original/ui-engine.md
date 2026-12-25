@@ -616,7 +616,8 @@ screenH/480 unless the mode is 640x480), ox = JUSTIFY_OFFSET.x × object width, 
 
 The offsets are ignored on a centred axis. The 2 px are screen pixels, not layout units. The anchor is then rounded to
 whole pixels by truncation (100.99 → 100). Then the anchor is not rounded again: in wrapped text a half pixel from (lines − 1)·lh/2 stays. Rotation: |angle| < 0.02 → none; π/2 ± 0.02, π ± 0.02 and everything else select the three
-other orientation branches (same rule turned, UNVERIFIED in detail; no script or tag sets a rotation).
+other orientation branches (same rule turned, not needed: no tag sets a rotation, and the only attribute lists with
+attribute 0x78 are those of the templates, `47c960`, with 0).
 
 - A string that contains a TAB (`48e8f2`): the string is cut at the tabs. The first column is drawn at the anchor (computed with the width of the
   whole string); **every later column at the same** `x = ceil(x_anchor / stop) * stop`, stop = +134 × object width
@@ -656,7 +657,7 @@ end-callbacks(obj, 0). TITLE's `4a3bb0` (position-end) is attached through `FUN_
 | `0x4a3b50` | colour-end | MENUBAR_PULSE2, MENUBAR_PULSE, BAR_PULSE, TITLE | `4a2b9a`, `4a2c12`, `4a4d59`, `4a7278`, `4a732b`, `4b6a54`, `4b7f5a`, `4ceb8b`, `4cebfb` | selection ring blink (§8.4) |
 | `0x4a3a40` | colour-end | MENUBAR_PULSE2 | `4a3708` | accepted-item blink (§8.5) |
 | `0x4a3ce0` | colour-end | MENUBAR | `4a3cc5` | finishes the exit transition (§8.5) |
-| `0x4a4860` | draw | RIGHTARROW | `4a4833` | network signal-strength icon: draws CONTIK.PSD in dark grey then over it a colour by ITEM_NUMBER threshold |
+| `0x4a4860` | draw | RIGHTARROW | `4a4833` | network signal-strength icon: draws CONTIK.PSD in dark grey then over it a colour by ITEM_NUMBER threshold. Dead code: `4a47a0`, which attaches it to CONNECTION_INDICATOR, has no caller |
 | `0x4a6c20` | draw | (3D area) | `4a6550` | draws the 3D model view of the area (§12) |
 | `0x4a7980` | draw | BAR_PULSE | `4a772c` | text box caret: toggles the last character between `_` and space every 0.5 s while highlighted |
 | `0x4a7bc0` | activate | UI\AUDIO.UI | `4a7aed` | screen show/hide hook (mode bits, §4.3) |
@@ -983,7 +984,7 @@ screens is described in `engine/mod.rs`. Test data comes from the original's cod
 | `ui-engine_scripts.bin` | all .UI files that the original can read (91, 1832 objects) parsed at 640x480: every word of every object | equal |
 | `ui-engine_frames.bin` | 33 sequences at 640x480, 1280x720, 1920x1080, 1024x768: standard show routines, focus, value rows, arrows, bars, lists, text boxes, message box, transitions, FILE page, and random setters on 8 pages; after each of 2774 calls every primitive with its clip (10761), every sound, every changed word | equal |
 | `ui-engine_numbers.bin` | key repeat (800 steps), 1200 text widths, 30 line heights, 300 windows of 3D views in 5 window sizes; border of the B key | equal (3D windows on wide screens: within 0.001 px, the plugin's shift is the renderer's) |
-| `ui-engine_more.bin` | random calls on every page with a SCREEN at 640x480, 800x600, 1280x720, 1366x768, 1280x1024, 2560x1080, 640x400 (`ui-engine_more.py`): all setters of all looks and clocks, getters, pictures, shared routines, focus, input events with the POV hat and key repeat, ESC, Enter, message box, lists, transitions | equal; 37000 further calls with other seeds too (not kept) |
+| `ui-engine_more.bin` | random calls on every page with a SCREEN at 640x480, 800x600, 1280x720, 1366x768, 1280x1024, 2560x1080, 640x400 (`ui-engine_more.py`): all setters of all looks and clocks, getters, pictures, shared routines, focus, input events with the POV hat and key repeat, ESC, Enter, message box, lists, transitions | equal; 44000 further calls with other seeds too (not kept) |
 | `ui-engine_keys.bin` | main menu of the running game at 640x480 and 1280x720 with real keys of the keyboard, held and tapped, and the game's own frame times: key repeat, focus, EXIT question, ESC in the box (`ui-engine_live.py N keys`); every word of every object after every pass | equal |
 | `ui-engine_live.bin` | main menu of the running game at 640x480, 1280x720, 1024x768, 423 passes: opening, focus moves, EXIT question, accept transition; every word of every object | equal |
 
