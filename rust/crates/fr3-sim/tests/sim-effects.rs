@@ -347,6 +347,28 @@ fn a_new_race_has_the_emitters_of_the_original() {
     }
 }
 
+/// Loading a race leaves the flakes, sparks, thrown leaves and streaks in the air (seen in the running game: ALASBF, then ENGAF); it only counts the flakes anew.
+#[test]
+fn what_goes_on_from_race_to_race() {
+    let file = include_bytes!("data/sim-effects_alasbf.bin");
+    let t = load_track("ALASBF", file);
+    let old = world(&Image::state(file, "marks").unwrap(), &t);
+    let mut w = old.clone();
+    effects::create(&mut w, &t.set);
+    w.effects.snow[0].count = 0;
+    effects::carry_on(&mut w, &old);
+    let (new, old) = (&w.effects, &old.effects);
+    assert_eq!((new.snow[0].count, new.snow[1].count), (0, old.snow[1].count));
+    for (new, old) in new.snow.iter().zip(&old.snow) {
+        assert_same(&new.flakes, &old.flakes);
+        assert_same(&new.previous_camera, &old.previous_camera);
+    }
+    assert_same(&new.sparks, &old.sparks);
+    assert_same(&new.thrown, &old.thrown);
+    assert_eq!(new.streaks, old.streaks);
+    assert_eq!((new.blur_phase, new.share_counter), (old.blur_phase, old.share_counter));
+}
+
 /// What the renderer gets holds everything that is alive, and the files of these tests have all of it.
 #[test]
 fn drawing_data() {

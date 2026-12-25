@@ -3,10 +3,12 @@
 
 use fr3_base::mem::{Field, Image, differences};
 use fr3_sim::World;
+use fr3_sim::ai;
 use fr3_sim::create::create_race;
 use fr3_sim::effects;
 use fr3_sim::tick::game_tick;
 use fr3_sim::world::Fader;
+use fr3_sim::world::car::control;
 use fr3_sim::world::model::input;
 use fr3_sim::world::modes::mode;
 use fr3_sim::{modes, overlay};
@@ -57,11 +59,29 @@ const BURN: Script = &[
     (800, c(1.0, 0.0, false, 0.0)),
 ];
 
+const WALL: Script = &[
+    (0, c(1.0, 0.0, false, 0.0)),
+    (900, c(1.0, 0.0, false, 0.5)),
+    (960, c(1.0, 0.0, false, 0.0)),
+    (1020, c(1.0, 0.0, false, 0.3)),
+    (1060, c(1.0, 0.0, false, 0.0)),
+];
+const POSTS: Script = &[
+    (0, c(1.0, 0.0, false, 0.0)),
+    (520, c(1.0, 0.0, false, 0.12)),
+    (560, c(1.0, 0.0, false, 0.0)),
+    (700, c(1.0, 0.0, false, -0.12)),
+    (760, c(1.0, 0.0, false, 0.12)),
+    (820, c(1.0, 0.0, false, 0.0)),
+];
+
 fn script(name: &str, tick: i32) -> Controls {
     let (script, boost) = match name {
         "burn" => (BURN, 700..1000),
         "smoke" => (WILD, 1300..i32::MAX),
-        "film" => return Controls::default(),
+        "wall" => (WALL, 0..0),
+        "posts" => (POSTS, 0..0),
+        "film" | "shade" => return Controls::default(),
         _ => (WILD, 0..0),
     };
     let held = script.iter().rev().find(|(from, _)| *from <= tick);
@@ -76,7 +96,9 @@ fn script(name: &str, tick: i32) -> Controls {
 fn drive(w: &mut World, c: Controls) {
     // the probe takes the first human in the list of cars, which is the second player
     let player = usize::from(w.flow.race.humans == 2);
-    let Some(car) = w.session.players[player] else { return };
+    let Some(car) = w.session.players[player].filter(|c| w.cars[c.i()].control == control::PLAYER_ACTIVE) else {
+        return;
+    };
     let m = &mut w.models[car.i()];
     for (value, bit, target, ramp) in [
         (
@@ -225,6 +247,9 @@ fn run(name: &str, file: &[u8]) -> Vec<String> {
     let mut tick = 0;
     for (state, image) in &states[1..] {
         while tick < state.parse().unwrap() {
+            if name == "shade" && tick == 380 {
+                ai::hand_over_all(&mut w);
+            }
             drive(&mut w, script(name, tick));
             w.clock.rate_index = row;
             // the picture with its HUD comes before the tick
@@ -260,7 +285,7 @@ macro_rules! races {
         }
     )*};
 }
-races! { leaves falls flakes chimneys mist streaks partners burn town }
+races! { leaves falls flakes chimneys mist streaks partners burn town wall }
 
 #[test]
 fn files_given_by_hand() {

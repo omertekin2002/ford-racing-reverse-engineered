@@ -64,6 +64,17 @@ RACES["burn"] = (
     dict(track="FLORC", car="MACH3", mode="RACING_BOOST", laps=2, ai=5),
     "0:t=1,700:n=1,760:s=0.4,800:s=0,1000:n=0",
 )
+RACES["wall"] = (
+    dict(track="OVAL1F", car="FORD_GT", mode="RACING", laps=2, ai=5),
+    "0:t=1,900:s=0.5,960:s=0,1020:s=0.3,1060:s=0",
+)
+RACES["posts"] = (
+    dict(track="PACAR", car="F350", mode="RACING", laps=2, ai=5),
+    "0:t=1,520:s=0.12,560:s=0,700:s=-0.12,760:s=0.12,820:s=0",
+)
+# the AI drives the player's car, so that a ghost shows its first lap in the second one
+RACES["shade"] = (dict(track="OVAL2F", car="FORD_GT", mode="TIMEATTACK", laps=3, ai=0), "")
+TAKEN_OVER = dict(shade=380)
 RACES["film"] = (dict(demo=True), "")
 # rows of the frame table: two substeps in a tick, 120 Hz
 ROWS = dict(slow=23, fast=1)
@@ -195,6 +206,8 @@ def image(out, name, wanted):
 
     g.half = half
     for i in range(max(wanted) + 1):
+        if i == TAKEN_OVER.get(name):
+            g.sim.handover()
         human = g.human()
         if human:
             g.sim.controls(human, **ctl(i))
