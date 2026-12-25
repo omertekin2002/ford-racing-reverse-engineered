@@ -22,7 +22,9 @@ fn probe_fs(in: Probe) -> @location(0) vec4<f32> {
     let first = ceil(in.centre.xy - in.half);
     let count = vec2<i32>(ceil(in.centre.xy + in.half) - first);
     var visible = 0.0;
-    for (var y = 0; y < min(count.y, 96); y++) {
+    // A lamp less than 1.5 m behind the near plane: its quad lies outside the depth range and is clipped away.
+    let clipped = in.centre.z < 0.0 || in.centre.z > 1.0;
+    for (var y = 0; y < min(count.y, 96) && !clipped; y++) {
         for (var x = 0; x < min(count.x, 96); x++) {
             let at = first + vec2<f32>(f32(x), f32(y));
             if all(at >= vec2<f32>(0.0)) && all(at < size) {

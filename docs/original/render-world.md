@@ -48,9 +48,8 @@ that only 8 buckets occur, in the order `(6 + texture index in the set) % 8` for
 first; inside a group parts go by ascending first vertex (`4436d0`). Reflective parts have their own buckets, drawn before. The glint layer is a plain chain, last part first (`894784`).
 The port reproduces this: all draws of passes 2, 4, 5 and 9 of seven tracks in the original's order (`fr3-render/tests/original_draws.rs`).
 
-The game asks for a viewport of (W+1) x (H+1) pixels from (0, 0) (641x481 in a 640x480 window: `W - 0.001 + 0.99` rounded to nearest by
-`40a070`). The picture is nevertheless that of a W x H viewport, also for the halves of a split screen: pictures of a port with W x H are equal to the original's to within 2 of 255
-levels, with W+1 x H+1 every edge moves by up to a pixel (`render-world_compare.py`). Direct3D 9 pixel centres are at whole numbers: shift by half a pixel on other interfaces.
+The viewport of a view is x = trunc(left), y = trunc(top), width = trunc(right - 0.001 - left + 0.99), height likewise (`515f00`, `441570`; `40a070` cuts): W x H for a whole window, also for the halves of a split screen.
+Direct3D 9 pixel centres are at whole numbers: shift by half a pixel on other interfaces.
 
 Camera planes of the main view: near 0.7344412 for the 70 degree camera (`tan(0.4749913559302881) / tan(hfov / 2)`),
 far 4000. Projection z: `z_clip = z * f/(f-n) - n*f/(f-n)`, w = z (row in the trace: 1.00018, -0.734576).

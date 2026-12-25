@@ -317,9 +317,6 @@ impl Look {
     }
 }
 
-/// LOD bias of stage 0, set once for the track and never changed (0x51ac50).
-const LOD_BIAS: f32 = -1.0;
-
 /// Surfaces with the same textures, in drawing order.
 struct Group {
     key: (usize, Option<usize>, Option<usize>, Option<usize>),
@@ -337,12 +334,11 @@ impl Buckets {
     fn add(&mut self, scene: &Scene, textures: &[usize], part: &Part, instance: usize, surface: usize) {
         let shown = |t: Option<usize>| t.map(|t| textures.get(t).copied().unwrap_or(t));
         let base = shown(part.texture);
-        let key = (
-            Arc::as_ptr(&scene.set) as usize,
-            base,
-            shown(part.dark),
-            shown(part.overlay),
-        );
+        let (dark, overlay) = (shown(part.dark), shown(part.overlay));
+        // Surfaces without any texture lie together whatever their sets: the original compares the addresses of the textures.
+        let plain = base.is_none() && dark.is_none() && overlay.is_none();
+        let set = if plain { 0 } else { Arc::as_ptr(&scene.set) as usize };
+        let key = (set, base, dark, overlay);
         let chain = &mut self.chains[base.map_or(0, |t| 1 + (scene.first_slot + t) % 8)];
         let at = chain.iter().position(|g| g.key == key).unwrap_or_else(|| {
             // A new group goes to the head of its chain, which is the end of the list here.
@@ -670,8 +666,14 @@ fn mesh_constants(view: &View, mesh: &Mesh, instance: &Instance) -> Constants {
         view.constants(&instance.matrix)
     };
     c.set(24, &UV_IDENTITY);
-    c.lod_bias(LOD_BIAS);
+    c.lod_bias(view.lod_bias);
     c
+}
+
+/// Constants of the mesh of a shape at this world pose, for passes that draw it once more.
+pub(super) fn mesh_constants_of(view: &View, mesh: &Mesh, matrix: &M4) -> Constants {
+    let matrix = if mesh.world { &M4::IDENTITY } else { matrix };
+    view.constants(&matrix.at(super::math::sub(matrix.position(), view.eye())))
 }
 
 /// 0x45aef0

@@ -1588,3 +1588,15 @@
 004a3440	ui_centre_on	EAX object, EDX over: centre on another object
 0049ca70	gf_set_input_back	gameflow +0xc9c: next manager pass takes Consume_Events off the event stack
 004a6f00	ui3d_set_centred	view +17c
+00515c50	views_collect	per player: opacity bytes, lists of cars, lamp flares
+0043f240	shape_first_box	box of the own mesh or the first node
+0043f2c0	shape_shadow_box	box of the shadow mesh (+4)
+0051a830	menu_object_draw	one object of a menu page, depth cleared before
+00448c90	blur_quad_vertices	four taps, edges 0.5..126.5
+004492d0	shadows_on_ground	all sectors with shadows
+00441570	view_viewport	x y w h cut to whole pixels
+0043e150	shape_shadow_mesh	mesh number +4
+004a6f90	ui3d_still_parts	lamps off, wheels static
+004abad0	carsel_still_parts	lamps off, wheels static
+004abe10	carsel_set_livery	EAX object EBX number
+004dde20	car_light_list	last light first

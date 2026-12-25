@@ -140,6 +140,8 @@ pub struct ModelView {
     pub translation: [f32; 3],
     /// Object rotation, degrees.
     pub rotation: [f32; 3],
+    /// A further turn about the object's y axis, rad: the angle of the car page's turntable, which is not kept in degrees.
+    pub turn: f32,
     /// Camera translation.
     pub camera: [f32; 3],
     /// Camera rotation, degrees.
@@ -149,6 +151,8 @@ pub struct ModelView {
     pub hfov: f32,
     /// Ambient and light colour.
     pub light: [Argb; 2],
+    /// Factor of the ambient colour, its alpha (the strength of reflections) included: 0.7 in the areas of `ui_3d.c`, 1 on the car page.
+    pub ambient_factor: f32,
     /// Pitch and yaw of the light, degrees.
     pub light_direction: [f32; 2],
     /// Opacity 0..=1.

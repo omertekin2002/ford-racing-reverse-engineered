@@ -6,7 +6,7 @@ files the game loads from `game/VSHADERS`, `game/PSHADERS`. Names in cars: `rend
 
 Conventions: left-handed, x right, y up, z forward; row vectors, matrix rows right/up/forward/translation. Colours are gamma-space 8-bit values used as they are (no sRGB
 conversion anywhere: SRGB states never set). Lights hold the direction the light **travels**. `sat` = clamp to 0..1. Vertex colour outputs oD0/oD1 are saturated before interpolation.
-`trunc` = cut toward zero: every float to byte conversion of colours and opacity goes through `5336da`, which sets the FPU to chop (emulated: 0.999 -> 254); the only exceptions are the two lamp colours marked `nearest` in 11 (`40a070`).
+`trunc` = cut toward zero: every float to byte conversion of colours and opacity goes through `5336da` or `40a070`, and both cut, since the game runs with the control word 0x1e7f (an earlier version of this text had "nearest" for `40a070`, from an emulation with another control word).
 
 The game picks a pipeline 1..4 (`4145c0`, `[58c89c]`): 4 = shader model 2, used here and specified here. All five effects are on and detail is 2 (`addons-plugin.md`).
 
@@ -40,7 +40,7 @@ Render object (`436420`), one per car, `car data +0xc4`:
 | +0x78 | node instances |
 | +0x8c | height of the car above the ground (shadow fade) |
 
-Node instance (0x30 bytes, named sub-objects): +0x08 flags (1 visible, 0x10 ignore the parent chain and use identity), +0x10 position, +0x20 yaw, +0x24 spin (pitch), +0x28 roll, +0x2c brightness.
+Node instance (0x30 bytes, named sub-objects): +0x08 flags (1 visible, 0x10 turned to the camera's own axes without its roll, like billboards of the track, whatever the parents do; the position stays), +0x10 position, +0x20 yaw, +0x24 spin (pitch), +0x28 roll, +0x2c brightness.
 Unnamed static nodes have no pose. Node matrix = R(yaw, -spin, -roll) * T(position) * parent (`4407b0`), with R from `42a0c0(a,b,c)`:
 
     c1,s1 = cos,sin a;  c2,s2 = b;  c3,s3 = c
@@ -99,7 +99,7 @@ Lit lamps are only different meshes/materials (usually luminous, flag 0x04); the
 ### 3.5 Exhaust flame meshes (`4dcd10`)
 
 `LEFT_EXHAUST_1..4`, `RIGHT_EXHAUST_1..4`, all hidden at creation. t = 1/6 - st[0x2f8] while st[0x2f8] > 0; frame = 0 if t < 1/30, 1 if < 2/30, 2 if < 0.1, 3 if < 0.13333333, else none.
-Only number frame+1 of both sides is visible. st[0x2f8] is set to 0.16666667 when st[0x2e0] is 1 (over-run at high rpm, `car-drivetrain.md` 16) and counts down. They are not the boost effect. Flame nodes get flag 0x10.
+Only number frame+1 of both sides is visible. st[0x2f8] is set to 0.16666667 when st[0x2e0] is 1 (over-run at high rpm, `car-drivetrain.md` 16) and counts down. They are not the boost effect. Flame nodes get flag 0x10: they face the camera.
 
 ### 3.6 Spoiler (`4dc480`; one car)
 
@@ -188,7 +188,8 @@ Meshes have an opaque and a translucent surface list. Common state: ZENABLE, ZWR
 | & 0x10 only | aspecenv | baseenv | off | RGBA |
 | none | aspecenv | base | on: a >= 127/255 | RGB |
 
-Drawn grouped by texture (order has no visual effect).
+Drawn grouped by texture as the track (`render-world.md` 1), which decides between surfaces that lie in one plane (decals): bucket of a texture = (place of the set's first texture in the pool + its number) % 8. The pool holds MISC (first place 2), then the track (6), then the models of the race
+**in alphabetical order of their folders**, each loaded once. Surfaces without a texture form one group over all cars, ordered by first vertex.
 
 Textures: address wrap unless the texture says clamp (flag byte+0xb bits 3, 4), min/mag linear if bit 5 else point, mip linear if bit 6 else none. No anisotropy, no LOD bias other than what `4169d0(0,8,..)` sets for the track.
 
@@ -248,7 +249,8 @@ Cars outside the view's list (not in the frustum) have no shadow at all. Live, o
 
 ### 8.2 Map (`515ce0`, `447f00`, `448590`)
 
-Caster mesh = shape `<name>_SHADOW`: solid surfaces drawn as one index range, then textured surfaces. Bounding box from the shadow shape. L = car light direction (6) in object space.
+Caster mesh = the word that follows the mesh number in the car's own shape record of `3dobjdb.BIN` (runtime +4, `43e150`), the same geometry as shape `<name>_SHADOW`: solid surfaces drawn as one index range, then textured surfaces (their texture with its own sampler flags and LOD bias -1). Bounding box from the shadow shape. L = car light direction (6) in object space.
+The box and the picture's edges use L; **the mesh itself (register c12) is sheared with the direction of the track's light** (`515d03`: read once before the loop over the cars). In an area with another direction the shadow lies askew in its picture and may be cut off at the edges. The strength is that of the car's light.
 Extents (`4667d0`): the 8 box corners sheared by p.xz += L.xz * p.y; hx = (max-min)x * 0.5 * 1.0078125, hz likewise; centre offsets cx, cz = mid of the sheared box - mid of the original box.
 Projection straight down: camera distance d = hx / tan(0.39269908169875), hfov 45 deg, vfov 2 atan(hz/d); view = R(pitch +90 deg), translation (-cx, -cz, d); near 0.01, far 100.
 
@@ -262,7 +264,7 @@ Projection straight down: camera distance d = hx / tan(0.39269908169875), hfov 4
 ### 8.3 Placement (`466420`)
 
 Texture matrix from the car's position and **yaw only** (heading of the matrix forward row): with (x, z) the world offset from the car position rotated into that heading, minus (cx, cz):
-u = 0.5 + 0.5*x/hx, v = 0.5 - 0.5*z/hz. Vertical projection: height is ignored, so everything below and above in the footprint receives it. (Checked against the traced texture matrix of the snapshot: agrees to 6e-5 in u, v at four points, e.g. car centre -> (.62433, .40594).) "Rotated into that heading": x along the car's right (fz, -fx), z along its forward (fx, fz), normalised in xz.
+u = 0.5 + 0.5*x/hx, v = 0.5 - 0.5*z/hz. The projection is that of a camera 1000 m above the car's origin, so u and v are divided by w = (y + 1000 - y of the ground) / 1000: a parallax of 0.1 % per metre of height. Everything below and above in the footprint receives it. (Checked against the traced texture matrix of the snapshot: agrees to 6e-5 in u, v at four points, e.g. car centre -> (.62433, .40594).) "Rotated into that heading": x along the car's right (fz, -fx), z along its forward (fx, fz), normalised in xz.
 
 ### 8.4 Drawing (`4492d0`, `45a8e0`)
 
@@ -274,12 +276,15 @@ ZWRITE off, alpha test a >= 1/255, clamp addressing, bilinear, no mips, sector f
 Emulated by forcing index -1 on all cars. Same receivers, pass, states and yaw-only projection as 8.3/8.4, except:
 
 - texture `SHADOW` of `3DDATA/MISC` (256x256, class 3 DXT3, no mips; its colour is not used, only alpha: a soft rounded body shape. Alpha along the middle row, every 8 texels: 0 0 34 85 136 187 221 238 255 (x16) .. 238 221 187 153 85 34 0; non-zero from (8,3) to (250,251)).
-- hx = max(|min x|, |max x|), hz = max(|min z|, |max z|) of the **car** shape's box (not the shadow shape), no margin factor; cx = cz = 0: it stays under the car whatever the light.
+- hx = max(|min x|, |max x|), hz = max(|min z|, |max z|) of the box of the **shadow mesh** (`43f2c0`, as in 8.2; the box in the vectors of 14 gives exactly the values below), no margin factor; cx = cz = 0: it stays under the car whatever the light.
 - alpha = tex.a * trunc(255 * F * light.diffuse.w) / 255 (the baked maps already hold this factor and are drawn with 1). Snapshot: hx .9512854, hz 2.3699365 for car 0; alpha constant .7960785 in sun light, 0 in the tunnel.
 
 The shadow strength is the alpha byte of the track's sun colour, so night tracks with alpha 0 (JAPAF) have no car shadows at all.
 
 ## 9. Opacity of cars (`4de030`, `515290`, `5152f0`)
+
+The byte is written into the objects before each step that needs it for a view: lists and lamps (`515c50`), cars (`51b160`), glass (`51b230`). **Shadow pictures and shadows on the ground come after the loop of `515c50` and so use the opacity of player 2's view, in one-player races too**: a car that fades only because
+the camera of player 1 is near keeps its full shadow.
 
 Per car and view v: o = clamp(min(car+0x74, car+0x23c[v], car+0x24c[v]), 0, 1); car+0x24c is reset to 1 after use. If o < 1: byte = trunc(255*o), flag 0x10 (0.5 -> 127, 0.1 -> 25, 0.99 -> 252). Byte < 12: nothing is drawn (4.7).
 
@@ -305,12 +310,12 @@ Input: the alpha written by the highlights of 4.3 (and by the sun/sky mask of th
 Lights come from the car's light lists: position, direction (+0x10), colour (+0x30). Every car in the view's list, each frame. H = `CAR_HEADLIGHT_STRENGTH` of the track config `[894e24]`: 0 on 75 of the 125 tracks of TRACKS.DAT, above 0 on 49 (FUKUOKA has no config file of its own):
 1.0 JAPAF JAPAR PACCF PACCR ALASBF ALASBR ALASCF ALASCR TFUKUOKA TROCK2 TSEBRING TSPRING; 0.6 TMONZA2 TSILVER2; 0.5 DESC; 0.4 OVAL2 HWOOD1F THOCKEN2 TSCHILT2; 0.31 OVAL3; 0.3 BAYAF TFUKUOKA2 THOCKEN THOCKEN3 TMONZA;
 0.25 BAYB BAYC FLORB; 0.2 FLORA JUNGA-C TROCK TSCHILT TSEBRING2 TSILVER TSILVER3 TSPRING2 TSPRING3; 0.19 FLORC; 0.1 DESB SPRING SPRING2; 0.09 DESA; 0.01 JAPCF TOPAN1F/R TOPAN2F/R. Read the config, do not hard-code. (JAPAF live: H = 1, the rear lights of the car ahead glow.)
-The car's opacity byte / 255 multiplies all three.
+The car's opacity byte / 255 **for that view** multiplies all three (`515c50` sets the byte for player 1's view, collects its cars and lamps, then the same for player 2). The entries are made in the order of the cars, not of the view's list; each list of lights begins with the last one of the file (`4dde20`).
 
 | list | type | texture | half-size | colour |
 |---|---|---|---|---|
-| HEADLIGHTS | 2 | HEADLIGHT_FLARE | 1.2 m | nearest(rgb*255*H*opacity) |
-| REARLIGHTS | 3 | REARLIGHT_FLARE | 0.3 m | nearest(rgb*255*H*opacity) |
+| HEADLIGHTS | 2 | HEADLIGHT_FLARE | 1.2 m | trunc(rgb*255*H*opacity) |
+| REARLIGHTS | 3 | REARLIGHT_FLARE | 0.3 m | trunc(rgb*255*H*opacity) |
 | BRAKELIGHTS | 3 | REARLIGHT_FLARE | 0.3 m | trunc(rgb*255*(H > 0.2 ? H : 0.2)*brakeFade*opacity) |
 
 The brake flares show on every track (at least 0.2). REVERSELIGHTS lists are not used. Position = car matrix * light position, direction rotated likewise. Both types are directional, depth-faded and occlusion-tested:
@@ -321,7 +326,7 @@ The brake flares show on every track (at least 0.2). REVERSELIGHTS lists are not
     alpha = 255 * visible * a;  rgb *= alpha/255;  then rgba *= min((0.997 - z) * 50, 1)       (every product truncated to a byte)
 
 `visible` = clamp(samples / (4*qx*qy), 0, 1), samples = D3D9 occlusion query over a quad of half-size qx = 4*ceil(width)/640, qy = 4*ceil(height)/480 pixels at the flare's centre and depth, z test on, colour writes off (`447790`, `447630`). At 640x480 the total is 64
-(live: totals 64, full visibility 64). One query per lamp: when its result is ready a new one is issued and the last finished result is used, so visibility lags by a frame or more; a query that never finished reads its uninitialised value. Not drawn when 0, when the lamp is behind the eye, or
+(live: totals 64, full visibility 64). A lamp nearer than the near plane + 1.5 m has a quad with a depth below 0, which is clipped: 0 pixels, no flare (live, race camera: 0 of 64 at 2.2 m, 64 of 64 at 2.25 m). While a query is not finished its count is a random word (e.g. 1129480822), so that the lamp shines through everything for a picture (`deviations.md`). One query per lamp: when its result is ready a new one is issued and the last finished result is used, so visibility lags by a frame or more; a query that never finished reads its uninitialised value. Not drawn when 0, when the lamp is behind the eye, or
 when its centre is more than 0.00625 of the width (0.00833 of the height) outside the viewport (`446200`). Blend ONE/ONE, z off, bilinear, texture * colour.
 
 Vectors (centre 320,240, z 0.99, w 10, size 1.2, cam[1] 300, white, visible 1): cos 1 -> first corner (360.72, 270.5595), second (289.4405, 280.72), colour 0x59595959; cos .9 -> (350.9216, 227.3656), (332.6344, 270.9216), 0x3a3a3a3a;
@@ -363,5 +368,3 @@ Fog c2: 4.5. Traced car draw calls with all constants: `render-cars_trace.py dum
 Checked by a second pass (`scripts/reference/probes/render-cars_check.py`; JAPBF and JAPAF races): opacity and colour truncation, LOD and shadow budgets on the grid, blob shadow, brake lamp fade, zero disc glow, occlusion totals, empty `_DAM` meshes.
 
 - Content of the environment map: `render-world.md`.
-- UNVERIFIED: no pixel-by-pixel comparison of these formulas with a screenshot; they come from the shader byte code and from the device calls of the original code run in the emulator.
-- UNVERIFIED: the look of cars at partial opacity and of the flames was not photographed.

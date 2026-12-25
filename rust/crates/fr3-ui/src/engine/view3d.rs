@@ -6,7 +6,9 @@ use fr3_api::ui2d::{Argb, Layer, ModelView, Prim, Rect};
 use fr3_base::{Real, r};
 
 /// 0x3f91361e: 65 degrees.
-const HFOV: f32 = f32::from_bits(0x3f91_361e);
+pub(crate) const HFOV: f32 = f32::from_bits(0x3f91_361e);
+/// Factor of the ambient colour of an area.
+const AMBIENT: f32 = 0.7;
 
 /// Model, pose and light of an area (0x4a6410, 0x180 bytes).
 #[derive(Clone, Debug, PartialEq)]
@@ -120,10 +122,12 @@ impl Handle<'_, '_> {
             livery: v.livery.unwrap_or(0),
             translation: v.translation,
             rotation: v.rotation,
+            turn: 0.0,
             camera: v.camera,
             camera_rotation: v.camera_rotation,
             hfov: HFOV,
             light: [v.ambient, v.light],
+            ambient_factor: AMBIENT,
             light_direction: v.light_direction,
             opacity: if v.blended { f32::from(v.opacity) / 255.0 } else { 1.0 },
             reflection: v.reflection,

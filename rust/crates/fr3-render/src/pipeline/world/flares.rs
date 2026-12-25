@@ -68,8 +68,8 @@ const RINGS: [(usize, f32, f32, u32); 9] = [
     (1, -0.96, 0.6, 0x0018_281c),
 ];
 
-/// Number of flares whose visibility can be remembered: two views with the sun and six cars of up to ten lamps.
-pub const SLOTS: usize = 256;
+/// Number of flares whose visibility can be remembered: two views with the sun and six cars of up to 29 lamps (CHIEF250).
+pub const SLOTS: usize = 512;
 
 /// Slot of the sun in the view of a player. The slots from 2 on are free for lamps.
 pub const fn sun_slot(player: usize) -> usize {

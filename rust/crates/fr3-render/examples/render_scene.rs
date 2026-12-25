@@ -31,8 +31,10 @@ fn main() -> Result<(), String> {
     for pair in args.as_chunks::<2>().0 {
         let text = std::fs::read_to_string(&pair[0]).map_err(|e| format!("{}: {e}", pair[0]))?;
         let scene = SceneFile::parse(&text)?;
-        renderer.load_race(&scene.track, scene.players, &[])?;
-        scene.apply(renderer.world_mut().expect("just loaded"));
+        if !scene.track.is_empty() {
+            renderer.load_race(&scene.track, scene.players, &scene.cars)?;
+            scene.apply(renderer.world_mut().expect("just loaded"));
+        }
         let [width, height] = scene.size;
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("picture"),
@@ -52,6 +54,9 @@ fn main() -> Result<(), String> {
         let view = texture.create_view(&Default::default());
         let mut list = DrawList::default();
         list.push(Layer::Raw, Prim::Scene(0));
+        for (layer, model) in &scene.models {
+            list.push(*layer, Prim::Model(Box::new(model.clone())));
+        }
         let mut stats = Default::default();
         for _ in 0..frames {
             stats = renderer.draw(&view, scene.size, Some(&scene.draw), false, &list);
