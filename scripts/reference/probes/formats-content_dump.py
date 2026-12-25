@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# ruff: noqa: B007, B023, E402, E731, E741, F403, F405
 """Runs the original's loaders of the text files (fr3.exe with the plugin's patches, in the emulator) on every shipped file and
 writes what they put into memory as test data for rust/crates/fr3-formats (tests/data).
 
@@ -472,7 +473,34 @@ def effects(e):
     i.save("effects.bin")
 
 
-PARTS = {"cars": cars, "effects": effects, "races": races, "lines": lines, "configs": configs, "sounds": sounds, "cameras": cameras, "rewards": rewards}
+def models(e):
+    """The TV cameras in the loaded models of the snapshot: the track's (0x45e5d0) and GENERIC_CAR's (0x43d660), with their curves
+    and volumes."""
+    r = Report()
+    misc = e.call(0x517340).eax
+    for name, shape in (("JAPBF", e.call(0x45E5D0).eax), ("GENERIC_CAR", e.call(0x43D660, eax=misc, edx=e.text("GENERIC_CAR")).eax)):
+        r.begin(name)
+        root, db = e.call(0x438810, eax=shape).eax, e.call(0x4387E0, eax=shape).eax
+        for k in range(e.r(root + 0x10, 1)[0]):
+            role, at = e.ru32(e.ru32(root + 0x2C) + 8 * k, 2)
+            c = e.ru32(db + 0x24) + 0x68 * at
+            r.add("camera", role >> 16, bits(e, c, 21))
+            curves = e.ru32(c + 0x60)
+            if curves:
+                for j in range(e.ru32(curves)):
+                    v = e.ru32(curves + 4) + 12 * j
+                    n, _, _, channel = struct.unpack("<4H", e.r(v, 8))
+                    keys = e.ru32(v + 8)
+                    r.add("curve", channel, *(bits(e, keys + 0x34 * i, 2) for i in range(n)))
+            volume = e.ru32(c + 0x54) >> 16
+            if volume != 0xFFFF:
+                n, p = e.ru32(e.ru32(db + 0x28) + 8 * volume, 2)
+                for i in range(n):
+                    r.add("volume", bits(e, p + 24 * i, 6))
+    r.save("model_cameras.txt")
+
+
+PARTS = {"models": models, "cars": cars, "effects": effects, "races": races, "lines": lines, "configs": configs, "sounds": sounds, "cameras": cameras, "rewards": rewards}
 
 
 def main():

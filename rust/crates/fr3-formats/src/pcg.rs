@@ -4,7 +4,7 @@
 //! A collection is a 16-byte header (`count`, `year`, `creation_meta`, `reserved`), `count` 16-byte directory
 //! entries (a `u32` offset relative to the payload base, then a 12-byte NUL-padded name) and, from the payload base
 //! (the end of the directory rounded up to 128 bytes), one span per entry. A span is a 0x80-byte entry header and
-//! the first plane's pixels, DXT3 blocks or BGR + inverted alpha, sometimes followed by extra bytes. Integers are
+//! the first plane's pixels, DXT3 blocks or RGB + inverted alpha, sometimes followed by extra bytes. Integers are
 //! little-endian `u32`s.
 //!
 //! [`parse_pcg`] borrows from its input: each entry's payload is a slice of it, and so is its name when the name
@@ -28,16 +28,21 @@ const SHORT_NAME_UNITS: usize = 8;
 pub enum PcgEncoding {
     /// Selector 1: BC2 blocks, 16 bytes per 4×4 texels (edge blocks cropped).
     Dxt3,
-    /// Selector 0: 4 bytes per pixel, B, G, R and inverted alpha.
-    RawBgrInva,
+    /// Selector 0: 4 bytes per pixel, R, G, B and inverted alpha.
+    RawRgbInva,
 }
 
 impl PcgEncoding {
+    /// The name this encoding had while its red and blue were taken for each other.
+    #[allow(non_upper_case_globals)]
+    #[doc(hidden)]
+    pub const RawBgrInva: Self = Self::RawRgbInva;
+
     /// The name TypeScript's `PcgEncoding` uses.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Dxt3 => "dxt3",
-            Self::RawBgrInva => "raw-bgr-inva",
+            Self::RawRgbInva => "raw-rgb-inva",
         }
     }
 }
@@ -72,7 +77,7 @@ pub struct PcgEntry<'a> {
     pub declared_payload_bytes: u32,
     /// The bytes in the span after the payload.
     pub extra_bytes: usize,
-    /// The first plane's pixels: DXT3 blocks or BGR + inverted alpha.
+    /// The first plane's pixels: DXT3 blocks or RGB + inverted alpha.
     pub payload: &'a [u8],
 }
 
@@ -295,7 +300,7 @@ pub fn parse_pcg(bytes: &[u8]) -> Result<PcgCollection<'_>, Error> {
         let (width, height) = (u128::from(stored_width), u128::from(stored_height));
         let (encoding, computed) = match encoding_selector {
             1 => (PcgEncoding::Dxt3, 16 * width.div_ceil(4) * height.div_ceil(4)),
-            0 => (PcgEncoding::RawBgrInva, 4 * width * height),
+            0 => (PcgEncoding::RawRgbInva, 4 * width * height),
             selector => {
                 return Err(Error::UnsupportedEncoding {
                     name: name.into_owned(),
@@ -353,9 +358,9 @@ pub fn parse_pcg(bytes: &[u8]) -> Result<PcgCollection<'_>, Error> {
 
 /// Decodes an entry to tightly packed RGBA8 at its stored dimensions, like `decodePcgEntryRgba`.
 ///
-/// DXT3 entries go through [`dxt::decode_dxt3`]. Raw entries swap B and R and invert alpha; like TypeScript, a
-/// payload that isn't whole pixels (which [`parse_pcg`] never returns) gives an output as long as the payload,
-/// with 0 where a missing byte would have gone.
+/// DXT3 entries go through [`dxt::decode_dxt3`]. Raw entries hold R, G, B and 255 - alpha (the TypeScript engine took them
+/// for B, G, R: its title cars are blue, the original's red). Bytes after the last whole pixel, which [`parse_pcg`] never
+/// returns, are dropped.
 pub fn decode_pcg_entry_rgba(entry: &PcgEntry<'_>) -> Result<Vec<u8>, Error> {
     match entry.encoding {
         PcgEncoding::Dxt3 => Ok(dxt::decode_dxt3(
@@ -363,17 +368,9 @@ pub fn decode_pcg_entry_rgba(entry: &PcgEntry<'_>) -> Result<Vec<u8>, Error> {
             entry.stored_width,
             entry.stored_height,
         )?),
-        PcgEncoding::RawBgrInva => {
-            let (pixels, rest) = entry.payload.as_chunks::<4>();
-            let mut rgba: Vec<u8> = pixels.iter().flat_map(|&[b, g, r, a]| [r, g, b, 255 - a]).collect();
-            // `out[i] = src[i + 2]` with `src[i + 2]` undefined stores 0, and writes past the end are dropped.
-            match *rest {
-                [_] => rgba.push(0),
-                [_, g] => rgba.extend([0, g]),
-                [b, g, r] => rgba.extend([r, g, b]),
-                _ => {}
-            }
-            Ok(rgba)
+        PcgEncoding::RawRgbInva => {
+            let (pixels, _) = entry.payload.as_chunks::<4>();
+            Ok(pixels.iter().flat_map(|&[r, g, b, a]| [r, g, b, 255 - a]).collect())
         }
     }
 }

@@ -12,6 +12,8 @@ original's own code makes of the shipped files (`fr3-formats/tests/data_tables.r
 | CAMERAS, CA_VPORT | `data::cameras::{cameras, viewports}` |
 | .PSE effects, TRK_PART.TPE | `data::effects::{effects, track_effects}` |
 | VIBRATE/PC.DAT | `data::vibration::vibrations` |
+| TV cameras stored in the models (`fr3_sim::data::CameraRecord` has the same parts) | `scene::SceneDatabase::stored_cameras(names, "<TRACK>_OBJECTS" or "GENERIC_CAR")` |
+| track lists of the music with their repeated names | `spc::playlist_names` |
 
 To sim-core: your points 1 to 4 are done (`Material`, `tracks::surfaces`, spheres from memory, spoilers of inherited setups); the second application of the angles in `fr3_sim::data` can go.
 Delete this note when all tasks of the wave have ended.

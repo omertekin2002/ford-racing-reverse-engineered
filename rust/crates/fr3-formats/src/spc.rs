@@ -582,5 +582,22 @@ pub fn parse_mpc(bytes: &[u8], options: ParseMpcOptions) -> Result<MpcIndex<'_>,
     })
 }
 
+/// 0x475640: the track names of a music list (`FRONTEND.MPC`, `INGAME.MPC`) as the game's playlist gets them. It reads as
+/// many records as the file declares, each into the same buffer; the two shipped files hold fewer, so their last name is
+/// repeated (18 names of 12 tracks, 41 of 29).
+pub fn playlist_names(bytes: &[u8]) -> Result<Vec<String>, Error> {
+    let options = ParseMpcOptions {
+        allow_shortfall: true,
+        allow_partial_trailing_entry: true,
+    };
+    let index = parse_mpc(bytes, options)?;
+    let mut names: Vec<String> = index.entries.iter().map(|e| e.stem.to_string()).collect();
+    if let Some(last) = names.last().cloned() {
+        // A wrong count must not ask for memory without end: the original's list has room for 16.
+        names.resize((index.declared_count as usize).min(names.len() + 1024), last);
+    }
+    Ok(names)
+}
+
 #[cfg(test)]
 mod tests;

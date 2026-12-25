@@ -82,8 +82,7 @@ Common state: no fog, Z test on (LESSEQUAL), **no Z write**, no culling, no alph
 | INDUSTRIAL_CHIMNEY_SMOKE | DUST | 6 | 0 > 6 7 8 | 90 90 90 200 > 140 140 140 0 | 0 | 15 | 3 | 7 1 3 | |
 | HOUSE_CHIMNEY_SMOKE | DUST | 7.6 | 0 > 7 | 255 255 255 76 > 255 255 255 0 | 0 | 40 | 3 | 7 1 3 | |
 
-MOLTERN, SPARK and the five BARN_ON_FIRE effects are loaded but nothing uses them (no code looks them up except TRK_PART.TPE, and no track has a BARN locator). The visible sparks are section 6, not SPARK.PSE. `.PSE` numbers go through the game's
-text-to-float (`names.tsv` 0x42d430).
+MOLTERN, SPARK and the five BARN_ON_FIRE effects are loaded but nothing uses them (no code looks them up except TRK_PART.TPE, and no track has a BARN locator). The visible sparks are section 6, not SPARK.PSE. `.PSE` and `TRK_PART.TPE` numbers are read with `sscanf("%f")` and are rounded to the nearest f32 (0.238 is 0x3e73b646), unlike those of the .DAT files (0x42d430).
 
 **Texture slots** (0x519f20 creates, 0x51a130 binds at each race start). Name looked up in the track's textures (T) or in `3DDATA/MISC` (M); not found: `SMOKEANDDUST` of the track:
 TYRE_SMOKE = M `TYRE` (no loaded effect uses it), DUST = T `SMOKEANDDUST`, BOOST = M `BOOST`, GRASS = T `GRASS` (required), SPARK = T `SPARK` (no fallback), SPRAY = T `SPRAY`, EXHAUST = M `EXHAUST`, FIRE = T `FIRE`, STREAM = T `STREAM`.

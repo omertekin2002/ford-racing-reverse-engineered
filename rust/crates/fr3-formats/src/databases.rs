@@ -1,6 +1,9 @@
 //! The `DATA/ASCII/**/*.DAT` text databases that describe the cars, tracks, cameras, races and career. Ports
 //! `engine/src/formats/databases.ts`.
 //!
+//! **Only for the older crates**: numbers are rounded correctly here, which the original does not do, and its loaders'
+//! defaults and derived values are missing. The port uses [`crate::data`].
+//!
 //! Every database shares one line-based grammar, ported in [`grammar`]: `:TAG` directives (or `TAG:`, or the
 //! `BEGIN:EFFECT`/`END:EFFECT` markers) with their inline tokens and the rows of tokens that follow them. This slice
 //! ports that grammar; the ten vehicle databases in `DATA/ASCII/CARS/` with [`resolve_car_config`], which gathers a

@@ -4,6 +4,9 @@
 //! A table is UTF-16LE text with an `FF FE` byte order mark and CRLF line endings. Each line is blank, a `//`
 //! comment, or a key, a space and its value. Values keep the renderer's control characters (`~` a non-breaking space,
 //! `|` a line break).
+//!
+//! Only for the older crates: the original (0x4f94a0) lets a key without a value take the next line, and the plugin adds
+//! `ADDON.DAT`. `fr3_career::text` has both, with the text numbers.
 
 use std::fmt;
 

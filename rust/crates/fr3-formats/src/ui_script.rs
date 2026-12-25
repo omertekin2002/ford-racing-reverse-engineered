@@ -1,5 +1,9 @@
 //! The `.UI` scripts that describe every menu, HUD and loading screen. Ports `engine/src/formats/uiScript.ts`.
 //!
+//! **Only for the older crates.** This grammar differs from the original's: it skips tags without a colon (CMPSL.UI), keeps
+//! start colours that a later tag resets and has other defaults. The port reads scripts with
+//! [`crate::data::Scanner`] and [`crate::data::Tags::Ui`] in `fr3-ui`, whose objects equal the original's.
+//!
 //! A script is a list of `:TAG` tokens and their arguments, separated by whitespace and commas, with `//` comments and
 //! double-quoted tokens. `:TYPE` and `:INHERIT` start a node, the other tags set the current node's fields, and
 //! `:S{*****>>>` / `:E}*****<<<` open and close a block of the current node's children. `:READ_SCRIPT_FILE` parses

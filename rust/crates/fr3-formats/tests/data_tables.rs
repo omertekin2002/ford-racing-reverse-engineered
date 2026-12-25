@@ -465,3 +465,141 @@ fn reward_goals() {
         l
     });
 }
+
+#[test]
+fn raw_pictures_have_the_colours_of_the_screen() {
+    use fr3_formats::pcg::{decode_pcg_entry_rgba, find_pcg_entry, parse_pcg};
+    let (mut last, mut width, mut rgba) = (("", ""), 0, Vec::new());
+    for line in include_str!("data/raw_pictures.txt").lines().skip(1) {
+        let w: Vec<&str> = line.split(' ').collect();
+        if last != (w[0], w[1]) {
+            let bytes = files(w[0]).unwrap();
+            let pictures = parse_pcg(&bytes).unwrap();
+            let entry = find_pcg_entry(&pictures, w[1]).unwrap();
+            (last, width) = ((w[0], w[1]), entry.stored_width as usize);
+            rgba = decode_pcg_entry_rgba(entry).unwrap();
+        }
+        let n: Vec<usize> = w[2..].iter().map(|x| x.parse().unwrap()).collect();
+        let at = 4 * (n[1] * width + n[0]);
+        // The screen shows the picture scaled down to 640x480.
+        for (c, &want) in n[2..].iter().enumerate() {
+            assert!(
+                usize::from(rgba[at + c]).abs_diff(want) <= 6,
+                "{line}: {:?}",
+                &rgba[at..at + 3]
+            );
+        }
+    }
+}
+
+/// The TV cameras of JAPBF and GENERIC_CAR against the models in the memory of a race.
+#[test]
+fn stored_cameras() {
+    use fr3_formats::scene::{parse_3dobjdb, parse_bininfo};
+    check_report(include_str!("data/model_cameras.txt"), |name| {
+        let (folder, shape) = match name {
+            "GENERIC_CAR" => ("3DDATA/MISC", name.to_string()),
+            _ => ("3DDATA/TRACKS/JAPBF", format!("{name}_OBJECTS")),
+        };
+        let names = files(&format!("{folder}/BININFO.BIN")).unwrap();
+        let scene = files(&format!("{folder}/3DOBJDB.BIN")).unwrap();
+        let names = parse_bininfo(&names).unwrap();
+        let scene = parse_3dobjdb(&scene, Some(&names)).unwrap();
+        let mut l = Vec::new();
+        for c in scene.stored_cameras(&names, &shape) {
+            let role = names.cameras.iter().position(|r| *r == c.role).unwrap();
+            let words: Vec<String> = c.words[15..]
+                .iter()
+                .chain(&c.words[1..15])
+                .map(|w| format!("{w:08x}"))
+                .collect();
+            l.push(format!("camera {role} {}", words.join(" ")));
+            for (channel, keys) in &c.curves {
+                let keys: Vec<String> = keys.iter().map(|k| hex(&k[..2])).collect();
+                l.push(format!("curve {channel} {}", keys.join(" ")));
+            }
+            l.extend(c.volume.iter().map(|t| format!("volume {}", hex(t))));
+        }
+        l
+    });
+}
+
+/// Every scene file loads, and its cameras are found: `_OBJECTS` of 63 of the 125 tracks has some.
+#[test]
+fn every_track_with_cameras() {
+    use fr3_formats::scene::{parse_3dobjdb, parse_bininfo};
+    let mut counts = Vec::new();
+    for t in tracks::tracks(&files).unwrap() {
+        let file = |f: &str| files(&format!("3DDATA/TRACKS/{}/{f}.BIN", t.name)).unwrap();
+        let (names, scene) = (file("BININFO"), file("3DOBJDB"));
+        let names = parse_bininfo(&names).unwrap();
+        let scene = parse_3dobjdb(&scene, Some(&names)).unwrap();
+        let cameras = scene.stored_cameras(&names, &format!("{}_OBJECTS", t.name));
+        counts.push(cameras.len());
+    }
+    counts.retain(|n| *n > 0);
+    assert_eq!((counts.len(), counts.iter().sum::<usize>()), (63, 1394));
+}
+
+#[test]
+fn playlists_repeat_the_last_track() {
+    use fr3_formats::spc::playlist_names;
+    let list = |path: &str| playlist_names(&files(path).unwrap()).unwrap();
+    let menu = list("SND/MUSIC/FRONTEND/FRONTEND.MPC");
+    let race = list("SND/MUSIC/INGAME/INGAME.MPC");
+    // Lengths read from the running game (`music-speech-movies.md` 2.1).
+    assert_eq!((menu.len(), race.len()), (18, 41));
+    assert_eq!((&menu[0][..], &menu[15][..]), ("BL_MENU1", "TIRMENU2"));
+    assert_eq!(
+        (&race[27][..], &race[28][..], &race[40][..]),
+        ("TIRRACE7", "SB_RACE3", "SB_RACE3")
+    );
+}
+
+/// Every binary file of the game loads, DTOWN3F's and DTOWN3R's textures too, at which the original stops.
+#[test]
+fn every_binary_file_loads() {
+    use fr3_formats::{dxt, fonts, pcg, scene, spc, xbx};
+    let (mut counts, mut bad) = (std::collections::BTreeMap::<String, usize>::new(), Vec::new());
+    for path in GAME.list("") {
+        let kind = path.rsplit(['/', '.']).next().unwrap_or("");
+        let name = path.rsplit('/').next().unwrap_or("");
+        let read = |p: &str| GAME.read_unpacked(p).unwrap();
+        let text = |e: &dyn std::fmt::Display| e.to_string();
+        let result = match (kind, name) {
+            ("dxt", _) => dxt::parse_textures_dxt(&read(&path)).map(drop).map_err(|e| text(&e)),
+            ("pcg", _) => pcg::parse_pcg(&read(&path)).map(drop).map_err(|e| text(&e)),
+            ("spc", _) => spc::parse_spc(&read(&path)).map(drop).map_err(|e| text(&e)),
+            ("bin", "3dobjdb.bin") => {
+                let names = read(&path.replace("3dobjdb", "bininfo"));
+                let names = scene::parse_bininfo(&names).unwrap();
+                let bytes = read(&path);
+                scene::parse_3dobjdb(&bytes, Some(&names))
+                    .map(drop)
+                    .map_err(|e| text(&e))
+            }
+            ("xbx", "3dobjs.xbx") => {
+                let vertices = path.replace("3dobjs", "3dobjsp");
+                let vertices = if GAME.exists(&vertices) {
+                    read(&vertices)
+                } else {
+                    Vec::new()
+                };
+                xbx::parse_xbx(&read(&path), &vertices, Default::default())
+                    .map(drop)
+                    .map_err(|e| text(&e))
+            }
+            _ => continue,
+        };
+        *counts.entry(kind.to_string()).or_default() += 1;
+        if let Err(e) = result {
+            bad.push(format!("{path}: {e}"));
+        }
+    }
+    let read = |p: &str| files(p).unwrap();
+    let fonts = fonts::parse_fonts(&read("FONTS/FONTBASE.DAT"), &read("FONTS/FONTDATA.DAT")).map(|f| f.len());
+    assert!(fonts.is_ok());
+    println!("{counts:?}");
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    assert_eq!((counts["dxt"], counts["bin"], counts["xbx"]), (462, 462, 462));
+}

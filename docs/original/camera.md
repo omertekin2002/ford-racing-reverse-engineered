@@ -177,7 +177,7 @@ Animation: group = a set of curves; curve {u16 keys, u8 weighted, u8 channel}, c
 otherwise the cubic Hermite with slopes m0 = out y / out x of this key and m1 = in y / in x of the next. No camera in the game uses the weighted form. Duration = the last key's time. Animations do not loop.
 
 A model root lists its cameras in `references`: pairs (index into bininfo's `cameras` names, record index). That name is the **role**: tracks have `CAMERA` or `CAR_<role>`; GENERIC_CAR (3DDATA/MISC, 51 records) has FRONT, BACK, BACK_BOUNCE, BACK_UP, LEFT, RIGHT, ROOF, ROOF_FORWARD, ROOF_REVERSE, COCKPIT, BUMPER, SCREENSHOT_FRONTRIGHT, ...
-43 track models hold 945 records. Records with role FINISH_LINE would get group 5; none exist.
+63 track models hold 1394 records in the shape `<TRACK>_OBJECTS` (0x45e5d0); the 19 ARENA tracks (TMONZA ...) and FR3TPF have some too (an earlier count of 43 and 945 left out 20 models). `fr3_formats::scene::SceneDatabase::stored_cameras` reads them, compared with the memory of a race for JAPBF and GENERIC_CAR. Records with role FINISH_LINE would get group 5; none exist.
 
 ### 7.2 Zones (0x4e3fa0, at load)
 

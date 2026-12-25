@@ -825,8 +825,15 @@ fn describe_pcg(path: &str, bytes: &[u8], collection: &PcgCollection<'_>) -> Val
         .entries
         .iter()
         .map(|entry| {
+            // The TypeScript engine takes the R, G, B of raw pictures for B, G, R (`data_tables.rs` has the original's).
+            let raw = entry.encoding == PcgEncoding::RawRgbInva;
             let rgba = match decode_pcg_entry_rgba(entry) {
-                Ok(rgba) => sha256(&rgba),
+                Ok(mut rgba) => {
+                    if raw {
+                        rgba.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.swap(0, 2));
+                    }
+                    sha256(&rgba)
+                }
                 Err(error) => format!("decode error: {error}"),
             };
             let payload_end = entry.offset + 0x80 + entry.payload.len();
@@ -836,7 +843,7 @@ fn describe_pcg(path: &str, bytes: &[u8], collection: &PcgCollection<'_>) -> Val
                 "spanSize": entry.span_size,
                 "paletteSelector": entry.palette_selector,
                 "encodingSelector": entry.encoding_selector,
-                "encoding": entry.encoding.as_str(),
+                "encoding": if raw { "raw-bgr-inva" } else { entry.encoding.as_str() },
                 "storedWidth": entry.stored_width,
                 "storedHeight": entry.stored_height,
                 "logicalWidth": entry.logical_width,
@@ -921,7 +928,7 @@ fn parses_and_decodes_every_pcg_collection_like_the_typescript_engine() {
                 Ok(collection) => {
                     entries += collection.entries.len();
                     for entry in &collection.entries {
-                        raw += usize::from(entry.encoding == PcgEncoding::RawBgrInva);
+                        raw += usize::from(entry.encoding == PcgEncoding::RawRgbInva);
                         extra += usize::from(entry.extra_bytes > 0);
                         pixels += u64::from(entry.stored_width) * u64::from(entry.stored_height);
                     }
