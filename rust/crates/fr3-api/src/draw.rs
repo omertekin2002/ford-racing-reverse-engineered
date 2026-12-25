@@ -17,7 +17,7 @@ pub struct View {
     /// Horizontal field of view at 4:3, degrees.
     pub fov: f32,
     /// The free camera films (`addons-plugin.md` 11): its horizontal angle in this view, degrees; the vertical one is `2 atan(tan(h / 2) height / width)`.
-    /// Near plane and distance factor remain those of `fov`, the far plane is 30000 m and the scenery radii are four times as large, at most 255.
+    /// The near plane remains that of `fov`, the far plane is 30000 m and the scenery radii are four times as large, at most 255.
     pub free: Option<f32>,
     /// Camera group (1 bonnet ... 0xf track).
     pub group: i32,
@@ -255,6 +255,8 @@ pub struct EffectsDraw {
     pub streaks: Vec<[f32; 2]>,
     /// Light on each car by grid index; `None` = the light of the track.
     pub car_lights: Vec<Option<CarLight>>,
+    /// The same for the ghosts: grid index of the ghost's car, and its light.
+    pub ghost_lights: Vec<(u8, Option<CarLight>)>,
 }
 
 /// Everything the renderer needs of the race after a tick.

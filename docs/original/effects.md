@@ -15,6 +15,7 @@ Original: `game/fr3.exe`, library particle code 0x468ef0..0x471f30 and game code
 | `effects_emitters.py [TRACK]` | emitters, leaf boxes, snow of every track, from the files | - |
 | `effects_live.py N DIR` | photographs and pool counts in the running game | - |
 | `effects_live2.py N DIR` | control word, split-screen share, leaf boxes, slot textures, blur while paused, in the running game | - |
+| `sim-effects_whole.py` | whole races **with their pictures** (0x49a6a0 with drawing, on a stand-in for Direct3D) against races that the port runs alone from the files: leaves, snow, waterfalls, chimneys, mist in split screen, boost, slipstream, relay, night, demo; 900 to 1300 ticks each | every number of the world equal |
 | `sim-effects_vectors.py` | the port (`fr3-sim/src/effects`): whole ticks of wheel effects, flames, sparks, particles, snow, leaves, streaks, car parts, light on cars, on random cars on four tracks and with two players; the same calls inside real races; colours | every stored number equal: 270 episodes of 1 to 30 ticks, 310 calls of races, 600 colours |
 
 **The Python probes are the authoritative form of this spec**; the text gives the same rules. Not here: exhaust flame *meshes* and lamp flares (`render-cars.md` 3.5, 11), sun and street-lamp flares
@@ -31,6 +32,8 @@ Random generators: `r16` = engine 16-bit LCG at 0x899220: `s = (s*0x196611 + 0x3
 
 Simulation, per tick:
 0. For every car, after its boost flame strength (0x4e05c0): boost flame emitters 0x4e06b0 (section 4.4). The exhaust smoke (4.5) is set later, while the picture is drawn (0x4df0d0 -> 0x4dc1e0), so its emitters stand where the car was one tick before.
+   In a picture: light of the cars 0x514ac0 (by the places of the picture before), cars and exhaust smoke 0x4df0d0, opacity bytes 0x5152f0, cars in the view 0x5154c0. The smoke therefore goes by the opacity and the view of the picture before.
+   The first picture of a race still has the cameras of the race's creation (0x4eb5c0: camera 0, looking back at the player's car), so only that car is in it; from the second one on it is the intro.
 1. For every car, at the end of its update (0x4e0059, only for cars that are updated): **wheel effects** 0x517930 (section 4): switches the wheel emitters on or off and writes the skid strips.
    A car that is taken out of play has all its emitters switched off (0x4dcee0).
 2. 0x514f60(T), once per pass of the main loop, after all entities: particles 0x4697f0, snow 0x46b4a0, sparks 0x46bb70, leaf boxes 0x46cc10, thrown leaves 0x46d040, speed streak phase 0x51a470, blur phase 0x51a570 (`+= T`). T is the tick length, also for particles.
@@ -204,7 +207,7 @@ Per wheel i (0 FL, 1 FR, 2 RL, 3 RR; needs a known ground surface under it):
 - lat = clamp(slip angle in degrees / 90, 0, 1) (0x512460); slip = clamp(slip percentage * 0.01, 0, 1) (0x5123d0);
 - tex = average colour of the ground texture; ground = tex * ground vertex colour / 255 per channel (trunc).
 
-A wheel without a known ground surface (0x519a30 = 0: no triangle or an unset material field) is left out of everything below: its emitters keep the state of the last tick, its smoke amount stands still and an open skid strip stays open.
+A wheel without a known ground surface (0x519a30 = 0: no triangle, an unset material field or surface 0, INVALID) is left out of everything below: its emitters keep the state of the last tick, its smoke amount stands still and an open skid strip stays open.
 
 Then, if the car is in play (body +2; if not, all emitters go off and nothing else happens): skid marks (section 5) for all four; the smoke amount of each; **all** its emitters off; and for each grounded wheel, while the car is visible (car data +0x80: a bit for each view that has the car in its picture, written by 0x5154c0 when the 3D world is drawn, i.e. at the start of the tick with the cameras of the last one; bit 0 player 1, bit 2 player 2; the bounding sphere against the planes of the view, 0x43f470), the emitter of the ground's EFFECT_TYPE (`SURFACE.DAT`):
 
@@ -273,7 +276,7 @@ i.e. at the **rear wheels**, velocity 0:
 
 ### 4.5 Exhaust smoke 0x4dca60
 
-Once per frame per car (from `car_visual_update`): only in play, |speed| < 10 m/s, car model visible with opacity byte > 128, car data +0x80 != 0; otherwise the emitters are off. One EXHAUST emitter per exhaust point (count car data +0x21c, points +0x25c, emitters +0x2f4..; `EXHAUST` names in the car file):
+Once per frame per car (from `car_visual_update`): only in play, |speed| < 10 m/s, car model visible with opacity byte > 128 (0x5152f0 sets it for both views in turn, also with one player: it is always that of the **second** view, so the fading near the camera of a single player does not count), car data +0x80 != 0; otherwise the emitters are off. One EXHAUST emitter per exhaust point (count car data +0x21c, points +0x25c, emitters +0x2f4..; `EXHAUST` names in the car file):
 
     q = engine rpm / MAX_RPM;  position and forward axis e = exhaust point * car matrix
     velocity = e * 4 * (MODEL+0x94 > 0.5 ? 1 : q);  velocity += car velocity;  velocity.y = 1 - q
@@ -378,9 +381,14 @@ Strength from 0x4f2000, called each tick by the DRAFTING and RELAY modes for the
 42 wedges between the screen border and points at W/8 pixels from the centre: 12 along the top, 9 right, 12 bottom, 9 left. Per wedge: scroll += 1.5/s (mod 1), fade goes 0 > 1 > 0 at 3/s, turning by reflection. Start (0x44d850, once, engine seed, draws a, b per wedge): even wedges fall from fade 0.5 + 0.5a with scroll 0.25b, odd wedges rise from 0.5a with scroll 0.5 + 0.25b. Both run all the time, streaks shown or not. Outer corners colour*fade*strength, inner corners a quarter of it, bottom wedges i = 0..11 also * ((|i-6|)/6)^2.
 Texture `SPEED_STREAK`, u = scroll at the border and scroll + 1 at the inner end; v = 1 at the left (or upper) corner and 0 at the right (lower) one on even wedges, the other way round on odd ones. The inner corner is border corner moved toward the centre to exactly W/8 pixels from it; rhw 1 at the border and 0.25 inside (perspective); ONE/ONE.
 
-## 11. Not determined
+## 11. What goes on from race to race
+
+Only the program start makes the flakes, the ring of sparks, the ring of thrown leaves, the wedges of the speed streaks and the phase of the blur (0x514f20, 0x436280); loading a race only sets the number of flakes. So a leaf in the air at the end of a race still
+falls in the next. The count of the particles left out in split screen (0x89c470) goes on too. Particles, emitters, leaf boxes and skid strips begin anew.
+
+## 12. Not determined
 - What a texture `ANIMATED<n>` does to the colour of dirt: the original takes the average of the picture that is shown. No shipped track has one on its ground.
 - UNVERIFIED: the point sampling of the 256x256 copy (section 9) was read from the sampler states, not measured in a picture.
 - UNVERIFIED: sparks from movable objects (section 6) were read from code, not seen live.
 - Sort order between buckets when ZWRITE effects exist (none do).
-- The probes for section 4 to 10 build their own car and wheel records in memory; `sim-effects_vectors.py race` then compared the calls that the game itself makes (wheels, flames, sparks at walls, the update once per tick).
+- The probes for sections 4 to 10 build their own car and wheel records in memory; `sim-effects_vectors.py race` then compared the calls that the game itself makes (wheels, flames, sparks at walls, the update once per tick).

@@ -2,7 +2,7 @@
 
 use super::{light, particles};
 use crate::world::World;
-use crate::world::effects::{LeafBox, STRIPS};
+use crate::world::effects::{LeafBox, Light, STRIPS};
 use fr3_api::draw::{
     CarLight, EffectVertex, EffectsDraw, FlakeDraw, GroupSphere, LeavesDraw, ParticleDraw, SparkDraw, StripDraw,
 };
@@ -16,14 +16,9 @@ pub fn draw(w: &World) -> EffectsDraw {
         blur_phase: e.blur_phase,
         streaks: e.streaks.iter().map(|s| [s.fade, s.scroll]).collect(),
         strips: strips(w),
-        car_lights: (0..w.cars.len())
-            .map(|car| {
-                light::on_car(e, car).map(|l| CarLight {
-                    direction: l.direction,
-                    diffuse: l.diffuse,
-                    ambient: l.ambient,
-                })
-            })
+        car_lights: (0..w.cars.len()).map(|car| light::on_car(e, car).map(plain)).collect(),
+        ghost_lights: (w.ghosts.iter().zip(&e.ghost_lights))
+            .filter_map(|(g, l)| Some((g.car?.i() as u8, light::shining(l).map(plain))))
             .collect(),
         ..EffectsDraw::default()
     };
@@ -83,6 +78,14 @@ pub fn draw(w: &World) -> EffectsDraw {
         });
     }
     out
+}
+
+fn plain(l: &Light) -> CarLight {
+    CarLight {
+        direction: l.direction,
+        diffuse: l.diffuse,
+        ambient: l.ambient,
+    }
 }
 
 /// Leaves with their alpha (0x4713da).

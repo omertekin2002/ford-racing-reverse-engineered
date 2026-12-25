@@ -297,6 +297,8 @@ pub struct Effects {
     pub texture_colours: Vec<u32>,
     /// Light on each car.
     pub car_lights: Vec<CarLight>,
+    /// Light on the ghosts, in the order of [`World::ghosts`](super::World::ghosts).
+    pub ghost_lights: Vec<CarLight>,
     /// Phase of the boost blur (0x594b70).
     pub blur_phase: f32,
     /// Speed streaks: fade direction, scroll, fade of 42 wedges (0x872d90, 0x872e38, 0x872ee0).
@@ -464,12 +466,20 @@ impl Effects {
                 fade: m.get(0x87_2ee0 + o)?,
             };
         }
-        let mut car_lights = vec![CarLight::zero(); 6];
+        let mut car_lights = Vec::new();
+        let mut ghost_lights = Vec::new();
+        // the number of the drawn cars, ghosts included; an image may do without it
+        let drawn = m.get::<u32>(0x8f_6e5c).unwrap_or_default();
         for i in 0..6 {
             let slot = 0x8f_4680 + 0x13c * i;
             let car: Option<CarId> = m.id_of(m.ptr(slot + 8)?);
             if let Some(car) = car {
+                if car_lights.len() <= car.i() {
+                    car_lights.resize_with(car.i() + 1, CarLight::zero);
+                }
                 car_lights[car.i()] = m.get(slot)?;
+            } else if i < drawn {
+                ghost_lights.push(m.get(slot)?);
             }
         }
         let mut snow = Vec::new();
@@ -490,6 +500,7 @@ impl Effects {
             light_areas: vec![],
             texture_colours: vec![],
             car_lights,
+            ghost_lights,
             blur_phase: m.get(0x59_4b70)?,
             streaks,
             streak_views: m.get(0x8f_7070)?,
@@ -521,6 +532,7 @@ impl Field for Effects {
             light_areas: vec![],
             texture_colours: vec![],
             car_lights: vec![],
+            ghost_lights: vec![],
             blur_phase: 0.0,
             streaks: [Streak::default(); 42],
             streak_views: Field::zero(),
@@ -538,6 +550,7 @@ impl Field for Effects {
         d.field("thrown", &self.thrown, &o.thrown);
         d.field("leaf_boxes", &self.leaf_boxes, &o.leaf_boxes);
         d.field("car_lights", &self.car_lights, &o.car_lights);
+        d.field("ghost_lights", &self.ghost_lights, &o.ghost_lights);
         d.field("streak_views", &self.streak_views, &o.streak_views);
         d.field("blur_phase", &self.blur_phase, &o.blur_phase);
         d.field("share_counter", &self.share_counter, &o.share_counter);

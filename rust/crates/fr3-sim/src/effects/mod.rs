@@ -78,6 +78,10 @@ pub fn after_tick(w: &mut World) {
     for car in w.car_updates.clone() {
         parts::pose(w, car, w.clock.tick_dt);
     }
+    // 0x4e2090
+    for (l, ghost) in w.effects.ghost_lights.iter_mut().zip(&w.ghosts) {
+        l.place = ghost.matrix.pos;
+    }
 }
 
 /// 0x517930: wheel effects of a car, at the end of its update.
@@ -143,6 +147,7 @@ pub fn create(w: &mut World, set: &EffectSet) {
     }
     e.leaf_boxes = leaves::boxes(&set.leaf_boxes, &mut w.rng.engine);
     e.strips = skids::empty();
+    e.car_lights = vec![Field::zero(); w.cars.len()];
     e.sun = set.sun.clone().unwrap_or_else(files::no_sun);
     e.light_areas = set.light_areas.clone();
     e.texture_colours = set.texture_colours.clone();
@@ -168,7 +173,7 @@ pub fn carry_on(w: &mut World, old: &World) {
 }
 
 /// 0x518440 and 0x4de410: the emitters of a car and the parts of its model that move. The cars follow in the order in which they are made; then
-/// `parts::pose(w, car, 0.0)` puts the parts in place when the body has settled (0x4de28f).
+/// `parts::pose(w, car, 0.0)` puts the parts in place when the body has settled (0x4de28f). When all cars stand on the grid, [`light::start`] finds their light.
 pub fn create_car(w: &mut World, car: CarId, model: &CarModel) {
     let e = &mut w.effects;
     let c = &mut w.cars[car.i()];
@@ -189,8 +194,5 @@ pub fn create_car(w: &mut World, car: CarId, model: &CarModel) {
     if !c.exhaust_points.is_empty() {
         let n = c.exhaust_points.len().min(c.exhaust_emitters.len());
         c.exhaust_emitters[..n].copy_from_slice(&emitters("EXHAUST", n));
-    }
-    if e.car_lights.len() <= car.i() {
-        e.car_lights.resize_with(car.i() + 1, Field::zero);
     }
 }

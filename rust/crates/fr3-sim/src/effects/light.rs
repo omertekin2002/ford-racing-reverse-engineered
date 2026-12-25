@@ -2,7 +2,8 @@
 
 use crate::track::ground::{Crossing, Geometry};
 use crate::world::World;
-use crate::world::effects::{Effects, Light, LightArea, Sun};
+use crate::world::effects::{CarLight, Effects, Light, LightArea, Sun};
+use fr3_base::mem::Field;
 use fr3_base::{Real, Vec3, Vec4, r};
 
 /// The light changes in a tenth of a second.
@@ -10,11 +11,31 @@ const RATE: Real = Real::new(10.0);
 
 /// The light on a car, `None` = that of the track (render object +0x74 and flag 4).
 pub fn on_car(e: &Effects, car: usize) -> Option<&Light> {
-    let l = e.car_lights.get(car)?;
+    shining(e.car_lights.get(car)?)
+}
+
+/// The same for any drawn car, ghosts included.
+pub fn shining(l: &CarLight) -> Option<&Light> {
     if l.left != 0.0 {
         Some(&l.mix)
     } else {
         l.area_light.as_deref()
+    }
+}
+
+/// 0x5150e0: cars and ghosts come among the drawn ones when they stand on the grid, before they settle: the light of the area is there at once.
+pub fn start(w: &mut World) {
+    let e = &mut w.effects;
+    e.ghost_lights = vec![CarLight::zero(); w.ghosts.len()];
+    let cars = e.car_lights.iter_mut().zip(w.cars.iter().map(|c| c.matrix.pos));
+    let ghosts = e.ghost_lights.iter_mut().zip(w.ghosts.iter().map(|g| g.matrix.pos));
+    for (l, place) in cars.chain(ghosts) {
+        l.place = place;
+        l.area = area(&e.light_areas, &w.geometry, place);
+        l.area_light = l.area.map(|i| Box::new(e.light_areas[i].light.clone()));
+        if let Some(light) = &l.area_light {
+            (l.to, l.mix) = ((**light).clone(), (**light).clone());
+        }
     }
 }
 
@@ -83,7 +104,7 @@ fn known_to(t: &[f32; 6], [low, high]: [[f32; 2]; 2]) -> bool {
 
 /// Finds the areas whose lights the cars of a world from an image have.
 pub fn attach(e: &mut Effects) {
-    for l in &mut e.car_lights {
+    for l in e.car_lights.iter_mut().chain(&mut e.ghost_lights) {
         l.area = l.area_light.as_ref().and_then(|own| {
             e.light_areas
                 .iter()
@@ -102,7 +123,7 @@ pub fn update(w: &mut World) {
     };
     let step = (r((Real::int(passes) * w.clock.tick_dt).s()) * RATE).s();
     let e = &mut w.effects;
-    for l in &mut e.car_lights {
+    for l in e.car_lights.iter_mut().chain(&mut e.ghost_lights) {
         let now = area(&e.light_areas, &w.geometry, l.place);
         let changed = now != l.area;
         if changed {

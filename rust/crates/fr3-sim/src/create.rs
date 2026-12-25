@@ -173,6 +173,8 @@ pub fn create_race(setup: Setup) -> World {
     if demo {
         film_demo(&mut w);
     }
+    // OVERTAKE has spread its cars by now
+    effects::light::start(&mut w);
     core::settle(&mut w);
     if !demo {
         session::enter_pre_race(&mut w);

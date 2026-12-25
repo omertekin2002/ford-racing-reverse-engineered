@@ -227,7 +227,9 @@ Menus: the fixed texture `ENVIRO_3` of `3DDATA/MISC` instead (`51a830`, `517380`
 Light record (0x5c bytes): +0x10 direction (w = specular strength), +0x30 diffuse (w = shadow strength), +0x40 ambient (w 1).
 
 Global light: direction `[894dfc]` (snapshot (0.34891853, -0.49999991, 0.79262584), w 0.5), diffuse `[894de4..]` ARGB 0xcbb2b2b2, ambient 0xff494949; values /255; from the track's config.
-Track sectors can hold **light areas**: triangles in xz (inclusive edge tests, `465550`), each pointing to a light record (`3dobjdb` planar boundaries / `_LIGHT` data). The car's position picks the first triangle containing it.
+Track sectors can hold **light areas**: triangles in xz (inclusive edge tests, `465550`), each pointing to a light record (`3dobjdb` planar boundaries / `_LIGHT` data). The place where the car was **in the picture before** (object +0x40: `514ac0` runs before `4df0d0` moves the object)
+picks the first triangle containing it, among those that the cell of the grid knows: a cell gets a triangle only if all its corners lie in the cell or one of its sides crosses a side of the cell (`461f20`): **a triangle around a whole cell is forgotten**, there the track's light holds (ALASBR, race with pictures in the emulator).
+The cars come among the drawn ones (`5150e0`) when they stand on the grid, before they settle, and have the light of an area there at once; the ghost of TIMEATTACK has a light of its own place.
 When the area changes: blend from the present light to the new one (or to the global light when leaving): remaining t = 1, t -= 10*dt; diffuse, ambient, direction = lerp(from, to, 1 - t), direction renormalised. If it changes during a
 blend, the blend restarts from the current mix. With no area and t = 0 the car uses the global light. In the snapshot the area light in the tunnel has direction w 0 (no highlight), diffuse 0.4, ambient 0.2, shadow strength 0.
 

@@ -120,11 +120,12 @@ So the ground is drawn to about 800 m, in cells, not by distance from the eye.
         and -c.z <= r and |c.x|*nx - c.z*nz <= r and |c.y|*ny - c.z*nz' <= r     (sphere against near-at-eye, side, top planes)
 
 `r` = model+0x48, from the box over the meshes (`43bcd0`; mesh number 0 means none and counts as an empty box, although slot 0 has a box of 40 km); the side and top planes are those of a view 2 pixels wider and higher than the real one. k (view+0x20, `4359b0`) in the main view is `tan(hfov/2) / tan(35 degrees)`, but 1 when hfov > 70 degrees; with the race camera k = 1 on every
-screen shape. Zoomed TV cameras (k < 1) see farther. In the reflection view (method 4) k = tan(50 degrees) / tan(35 degrees) * c, c = (W/256 + H/256) / 2, at least 0.1 and at most 2, hence k = **3.404** at
+screen shape. Zoomed TV cameras (k < 1) see farther. **This holds for passes 4 and 5 only** (method 3). All other passes of the main view use method 4: k = tan(hfov/2) / tan(35 degrees) * c with no limit at 70 degrees, c = (window width / view width
++ window height / view height) / 2, 0.1 to 2; so 1.5 for the race camera in split screen. It decides for mode props, cars and the opacity of detail objects (below), which therefore can jump at wide angles (JAPAR). In the reflection view (method 4) k = tan(50 degrees) / tan(35 degrees) * c, c = (W/256 + H/256) / 2, at least 0.1 and at most 2, hence k = **3.404** at
 640x480 and above (emulated). **There is no fade: objects pop at the far distance.** A cell with
 "touches an occluder" also tests each object's sphere against the occluders.
 
-**Mode props** (pass 6, `516170`): objects that modes put on the track are registered (`515260`) in the grid. For grid cells within trunc(q/4) = 3 of the camera's cell and
+**Mode props** (pass 6, `516170`): objects that modes put on the track are registered (`515260`) in the grid, in the cell where they stand when the race begins (`515fa0`); they stay there when they are knocked away. For grid cells within trunc(q/4) = 3 of the camera's cell and
 distance D (camera to object origin) with D^2 < 22500 (150 m):
 
     D < 100 m: opaque, normal path;   else opacity byte = 255 - trunc((D - 100) * 0.02 * 255)
@@ -136,7 +137,7 @@ pass 5 without this fade.
 
 **Detail objects** (0xfffe) are considered only in cells whose centre (y = 0) is nearer than (cell + largest far distance of any detail object) / |k|; the game asserts that it is at most 200 and does not clamp.
 From half their far distance they are drawn through the translucent path with alpha multiplied by `2 (1 - t)`,
-t = d k / far (.sat). The factor reaches only lit parts (it is in the material constant, `4419d0`); on additive parts it scales the colour instead (`441020`). All detail objects of the shipped tracks (DESB, JAPAF, JAPAR, JUNGA, JUNGB, JUNGC) are lit.
+t = d k / far (.sat), here with the k of pass 9 (method 4), while leaving the solid pass goes by that of pass 5. The factor reaches only lit parts (it is in the material constant, `4419d0`); on additive parts it scales the colour instead (`441020`). All detail objects of the shipped tracks (DESB, JAPAF, JAPAR, JUNGA, JUNGB, JUNGC) are lit.
 
 **Occluders** (`466a80`, `466ce0`): the 28-byte boundary records of the shape `T_CUT_UP`: words 1 and 2 = start x, z; 3 and 4 = direction x, z; 5 = length; end = start +
 direction * length (runtime: 0x38 bytes at `8957cc`). An occluder hides a sphere (centre c, radius r) when all hold, planes measured from c: the sphere is
@@ -262,9 +263,10 @@ direction (xyzw), +0x30 colour RGBA, +0x40 ambient RGBA, +0x54 light type index.
 * Track light: `SUNLIGHT` in `T_OBJECTS`: direction L (pointing **away** from the sun), colour, ambient. Without it: L = (0, -1, 0), colour RGBA (128, 0, 128, 0), ambient (128, 0, 128, 128) (sic); every shipped track has one.
 * Flare: `SUNLIGHT` in the **SKYDOME** shape: D = normalise(-position); colour from +0x30, alpha 255. No such light: no flare. The glint sprite is then still drawn from the stored position, which is (0, 0, 0) at program start (nothing drawn)
   but **keeps the value of the last frame of the previous track that had one** (`465440` is its only writer): read from code, not seen live. 30 folders have none: ALASBF/R, ALASCF/R, BAYC, ICECF/R, JAPAF/R, JUNGB, SPRING, SPRING2, SUN1F/R and most of the `T...` circuits.
+  There is one stored position for both players: in split screen both glints use the camera of player 2 (written last in pass 2).
 * Glint colour: `SPECULAR_REFLECTION` in SKYDOME, its +0x30 colour with alpha; else the track light's colour.
 
-* **Light areas**: every light of `T_OBJECTS` whose word 10 names a group of triangles (`461c30`, in x, z; cells without ground know none). The first light, in file order, with a triangle around the position holds (`465550`, only one winding counts). Movable objects
+* **Light areas**: every light of `T_OBJECTS` whose word 10 names a group of triangles (`461c30`, in x, z; cells without ground know none, and a cell gets a triangle only if all its corners lie in the cell or one of its sides crosses a side of the cell (`461f20`): **a triangle around a whole cell is forgotten**, there the track's light holds). The first light, in file order, with a triangle around the position holds (`465550`, only one winding counts). Movable objects
   (list `894d0c`) and props of the modes take its raw numbers at once wherever they stand (`464a00`; e.g. the markers of TMONZA, TSPRING, TSEBRING); placed scenery always has the global light; cars blend (`render-cars.md` 6).
 
 They light only parts with normals (cars, cones, a few props) and give the bloom its colour. They do not touch prelit parts.
@@ -273,6 +275,8 @@ They light only parts with normals (cars, cones, a few props) and give the bloom
 
 A few props, cones, all cars, and some skydomes. Shaders `unlit/*` with pixel shaders 2.0. The formulas (diffuse, reflection, highlight, Fresnel) are in `render-cars.md` §4. For the world this matters:
 
+* The picture that glossy parts reflect (`[58fb18]`, one for each player: `[7ba4f0 + 4 player]`) is switched off for passes 2, 4 and 5 (`442e90(0)`): ground and scenery reflect **black**, highlights work. Cars and translucent parts
+  use the picture of their player. Mode props use the one that was set last, that of the last player, in the frame before.
 * f & 0x80: not drawn (`459e20`).
 * f & 4 or f & 1 ("self-lit"): colour = texture * colour word (or white), no light. Skydomes are this.
 * else colour = texture * (sun.rgb * max(0, dot(n, -L)) + ambient.rgb) * colour word, clamped per vertex, then fog. No hemisphere term.
@@ -314,7 +318,8 @@ frame uses p before the step:
 | WAVES | (u, v + p) | p -= 0.325 dt, wrap as WATERFALL |
 | WAVES2 | (u, v + p) | p -= 0.055 dt, wrap as WATERFALL |
 
-Any other name: identity.
+Any other name: identity. The function runs in every drawn frame, also in one that shows no new step (dt = 0: high frame rates, pause). Such a frame shows the matrix of the present phase,
+that is the one that the next step shows too. 600 frames with mixed steps on PACBR: `fr3-render/tests/original_animation.rs`, equal bit for bit.
 
 **Frame textures** (`462cc0`): texture `ANIMATED<n>` (n 1..16) is replaced everywhere by `ANIMATED<n>_<k>`, k = 1.. up to 32. Every period the index
 advances (first change shows k = 2, after the last comes k = 1; before the first change `ANIMATED<n>` itself shows). Periods in
@@ -433,15 +438,15 @@ Gamma: `SetGammaRamp` is never called while drawing; no gamma option exists. Fad
 
 | name | phase after | u' | v' |
 |---|---|---|---|
-| WATERFALL | -0.30876 | u | v - 0.2988 |
-| WATER | -0.15438 | u | v - 0.1494 |
-| ARROWSLEFT | 0.5146002 | u + 0.25 | v |
-| ROTOR | 0.5730001 | -0.9980268 u + 0.06278998 v + 0.9676184 | -0.06278998 u - 0.9980268 v + 1.030408 |
-| SURF | 0.08576667 | u | v - 0.1123639 |
-| WAVES | -0.167245 | u | v - 0.16185 |
+| WATERFALL | -0.3087599 | u | v - 0.2987999 |
+| WATER | -0.1543799 | u | v - 0.1493999 |
+| ARROWSLEFT | 0.5145997 | u + 0.25 | v |
+| ROTOR | 0.5729988 | -0.9980263 u + 0.06279759 v + 0.9676143 | -0.06279759 u - 0.9980263 v + 1.030412 |
+| SURF | 0.08576659 | u | v - 0.1123639 |
+| WAVES | -0.1672449 | u | v - 0.1618499 |
 | WAVES2 | -0.02830299 | u | v - 0.02738999 |
 
-Frame texture with 3 frames, period 0.25, dt = 0.1, picture after each step: own, own, _2, _2, _3, _3, _3, _1, _1.
+Frame texture with 3 frames, period 0.25, dt = 0.1, picture after each step: own, own, _2, _2, _2, _3, _3, _1, _1 (53 bits, chopped).
 
 **Detail fade** (JUNGC grass, far 100 m): object at view position (-15.9759, 2.24875, 88.6715) gets alpha 0.197455; (-14.8618, 1.87565, 83.1064)
 0.311087; (2.58221, 1.0697, 71.4521) 0.569865.
