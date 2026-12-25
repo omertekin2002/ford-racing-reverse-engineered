@@ -407,15 +407,20 @@ State 0x8e1760. Lap 0x4f6af0: lap++, last = current, best; when lap > laps: +0x1
 **90 s after the first finisher** (0x8e1774). Final order = by race time ascending, 0 (not finished) last (0x4f70a0). HUD: POSITION n/connected, LAP, times; nothing once finished. Records are offered. The menus' network screens are another subsystem.
 
 ### Port
-`fr3-sim/src/modes/{overtake,drafting,raceline,relay,skills,seconds_out,tokens,flying}.rs`, `modes/raceline/ribbon.rs`; tests `sim-modes-special.rs`, data from `probes/sim-modes-special_vectors.py` (the original's functions in the emulator at 0x1e7f).
-Equal bit by bit (cars, models, bodies, props, tokens, triggers, faders, mode block, results, queue, speed streak switch, and what is said to HUD and sound):
-- about 1100 single calls (init, queue of a tick, faders, boost buttons and burn, HUD clock of DRAFTING, turning of the tokens, token contacts) in made-up races of all six modes and levels, with every kind of end (won, out of time, line crossed too early), also with two humans;
-- 43 ticks with events (13, 12, 10, 9, 8, 5) out of races that run in the original's own tick, driven by a script;
-- the ribbon of JAPBF: 440 segments, 1076 edges and 12 pictures of it; the 139 tokens of JAPBF made from the file.
-Not compared: the camera call of the hand-over (`sim-camera` has it), the drawing. The game's own race start with two RELAY teams was not run for these data:
-a RELAY race of `navigate.py --mode RELAY` has five ordinary rivals and no teams, so the probe makes the teams itself and calls the rules' init again.
+`fr3-sim/src/modes/{overtake,drafting,raceline,relay,skills,seconds_out,tokens,flying}.rs`, `modes/raceline/ribbon.rs`. Everything below is equal bit by bit.
+- **Whole races** (`tests/sim-modes-special_whole.rs`, `probes/sim-modes-special_whole.py`): the port makes the race from the files and runs it alone, from loading to a second after the end; a pilot drove the humans in the original (emulator) and his
+  controls are repeated. Compared: the whole world in 5 to 20 ticks of each race, and every sound, line and banner of the rules. OVERTAKE SANTA1F HARD, OVAL2F EASY twice (passes, penalties, a bonus, cars taken out for good; clock 0);
+  DRAFTING ENGCR MEDIUM, OVAL2F EASY (five catches, won), split screen TSCHILT; RACELINE TOVAL1F HARD, with one and with three substeps in a tick, split screen ICEBF; RELAY EURO_3 against the AI team, and two human teams on TOVAL1F twice (won);
+  DRIVING_SKILLS JUNGB, OVAL1F (won), split; SECONDS_OUT TSCHILT, OVAL1F (won), split. Six of them are in the crate, others can be named in `SPECIAL_RACES`. Left out: what only the drawing writes.
+- **Single calls** on made-up states (`tests/sim-modes-special.rs`, `probes/sim-modes-special_vectors.py`): 1106 calls in the crate, and 2322 more with other random numbers on SANTA1F, ENGCR, TOVAL1F, OVAL2F and OVAL1F
+  (`SPECIAL_SEED`, `SPECIAL_SNAPS`, `SPECIAL_OUT` of the probe; `SPECIAL_CALLS` of the test); 43 ticks with events out of races.
+- **The drawn line**: JAPBF point by point, 17 more tracks by digest (`ribbons.json`), and 8 or 12 pictures of each.
+- **Camera at a RELAY change**: compared in the whole races, with the change by drafting and by the time limit.
+
+RELAY, seen in the code, not reachable in the shipped races: 0x4f4710 does not test whether 0x4f5010 found the car among the runners. A waiting partner that drove a lap less 90 m before the change (30 s; the shortest such track has 1607 m) would send the event
+with slot -1 and write over the runner of team 1. The port ignores it.
 
 ## 9. Not determined
-- Not seen on the screen of the running game (the original's code in the emulator only): the OVERTAKE streak bonuses and a won OVERTAKE race, a RACELINE burn, a finished RELAY race, two-player RELAY.
+- Not seen on the screen of the running game (the original's code in the emulator only): the OVERTAKE streak bonuses and a won OVERTAKE race, a RACELINE burn.
 - The network race of section 8 was read from code only; it was not re-checked against the message layer (`multiplayer.md`).
 - The order of opponents (1.3) for fields the menus generate.

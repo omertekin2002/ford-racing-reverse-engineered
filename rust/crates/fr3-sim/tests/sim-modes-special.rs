@@ -6,6 +6,7 @@ mod track;
 use fr3_api::sound::{Balance, Music, SoundEvent};
 use fr3_base::mem::{Field, Image, differences};
 use fr3_base::{r, vec3};
+use fr3_sim::data::track_line;
 use fr3_sim::faders;
 use fr3_sim::modes::raceline::ribbon::Ribbon;
 use fr3_sim::modes::{self, drafting, rules, tokens};
@@ -14,7 +15,7 @@ use fr3_sim::track::triggers;
 use fr3_sim::world::car::control;
 use fr3_sim::world::modes::mode;
 use fr3_sim::world::overlay::{Message, StepDone, Word, Words};
-use fr3_sim::world::{CarId, World};
+use fr3_sim::world::{CarId, TrackLine, World};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -99,7 +100,7 @@ fn compare(file: &[u8], steps: &str, ground: Option<&str>) -> usize {
             return;
         }
         let step = &steps[n.parse::<usize>().unwrap()];
-        let (mut w, want) = (before.take().unwrap(), world);
+        let (mut w, mut want) = (before.take().unwrap(), world);
         if let Some(ground) = &geometry {
             track::attach(&mut w, ground);
         }
@@ -107,6 +108,11 @@ fn compare(file: &[u8], steps: &str, ground: Option<&str>) -> usize {
         // of a free slot an image keeps nothing
         for f in w.faders.iter_mut().filter(|f| f.active == 0) {
             *f = Field::zero();
+        }
+        // the handle of the texture archive counts the tracks loaded before
+        for w in [&mut w, &mut want] {
+            let points = w.bodies.iter_mut().flatten().flat_map(|b| &mut b.points);
+            (points.filter(|p| p.texture != -1)).for_each(|p| p.texture = p.texture & !0xff | 1);
         }
         let mut d = differences(&w, &want);
         d.retain(|l| l.starts_with(COMPARED) || !NOT_COMPARED.iter().any(|f| l.starts_with(f)));
@@ -231,6 +237,17 @@ vectors! {
     race_seconds: "race_seconds", Some("JAPBF"), 10;
 }
 
+/// Other files of the probe, made with another seed or on other tracks: `SPECIAL_CALLS=NAME[@TRACK]:...` without the endings.
+#[test]
+fn named_calls() {
+    for path in std::env::var("SPECIAL_CALLS").iter().flat_map(|p| p.split(':')) {
+        let (path, ground) = path.split_once('@').map_or((path, None), |(p, t)| (p, Some(t)));
+        let file = std::fs::read(format!("{path}.bin")).unwrap();
+        let steps = std::fs::read_to_string(format!("{path}.json")).unwrap();
+        println!("{path}: {} calls", compare(&file, &steps, ground));
+    }
+}
+
 /// The ribbon of JAPBF as the original has it in memory after loading the track, and the vertices that it hands to the graphics card.
 #[test]
 fn ribbon_on_the_road() {
@@ -261,24 +278,65 @@ fn ribbon_on_the_road() {
         assert_eq!(got, want, "segment {i}");
     }
     for (i, d) in want["drawn"].as_array().unwrap().iter().enumerate() {
-        let at = words(&d["place"]);
-        let [x, y, z] = [0, 1, 2].map(|i| f32::from_bits(at[i]));
-        let u = Ribbon::viewer(&w.line, vec3(x, y, z));
-        let drawn = ribbon.visible(u, d["colour"].as_u64().unwrap() as u32);
-        let got: Vec<u32> = drawn
+        same_picture(&w.line, &ribbon, d, &format!("picture {i}"));
+    }
+}
+
+fn digest(words: impl Iterator<Item = u32>) -> String {
+    let digest = words.fold(0u64, |d, w| d.wrapping_mul(0x100_0000_01b3).wrapping_add(w.into()));
+    digest.to_string()
+}
+
+/// The vertices that the original drew of the ribbon for a car at a place.
+fn same_picture(line: &TrackLine, ribbon: &Ribbon, want: &Value, name: &str) {
+    let words = |v: &Value| -> Vec<u32> {
+        v.as_array()
+            .unwrap()
             .iter()
-            .flatten()
-            .flat_map(|v| {
-                let [x, y, z] = [v.position.x, v.position.y, v.position.z].map(f32::to_bits);
-                [x, y, z, v.colour, v.uv[0].to_bits(), v.uv[1].to_bits()]
+            .map(|x| x.as_u64().unwrap() as u32)
+            .collect()
+    };
+    let at = words(&want["place"]);
+    let [x, y, z] = [0, 1, 2].map(|i| f32::from_bits(at[i]));
+    let u = Ribbon::viewer(line, vec3(x, y, z));
+    let drawn = ribbon.visible(u, want["colour"].as_u64().unwrap() as u32);
+    let got: Vec<u32> = (drawn.iter().flatten())
+        .flat_map(|v| {
+            let [x, y, z] = [v.position.x, v.position.y, v.position.z].map(f32::to_bits);
+            [x, y, z, v.colour, v.uv[0].to_bits(), v.uv[1].to_bits()]
+        })
+        .collect();
+    assert_eq!(2 * drawn.len() as u64, want["count"].as_u64().unwrap(), "{name}");
+    assert_eq!(got[..24], words(&want["first"]), "{name}");
+    assert_eq!(digest(got.into_iter()), want["digest"].as_str().unwrap(), "{name}");
+}
+
+/// The ribbons of seventeen other tracks, made from their files, against those in the memory of the original.
+#[test]
+fn ribbons_of_other_tracks() {
+    let want: Vec<Value> = serde_json::from_str(include_str!("data/sim-modes-special_ribbons.json")).unwrap();
+    assert!(want.len() >= 17);
+    for want in &want {
+        let name = want["track"].as_str().unwrap();
+        let ground = track::geometry(name, 1);
+        let line = track_line(&track::file, name, &ground).unwrap();
+        let ribbon = Ribbon::new(&line, &ground);
+        assert_eq!(
+            ribbon.segments.len() as u64,
+            want["segments"].as_u64().unwrap(),
+            "{name}"
+        );
+        let words = ribbon.segments.iter().flat_map(|s| {
+            s.iter().flat_map(|e| {
+                let [a, b] = e.ends;
+                let place = [a.x, a.y, a.z, b.x, b.y, b.z, e.u].map(f32::to_bits);
+                std::iter::once(s.len() as u32).chain(place)
             })
-            .collect();
-        assert_eq!(2 * drawn.len() as u64, d["count"].as_u64().unwrap(), "picture {i}");
-        assert_eq!(got[..24], words(&d["first"]), "picture {i}");
-        let digest = got
-            .iter()
-            .fold(0u64, |d, &w| d.wrapping_mul(0x100_0000_01b3).wrapping_add(w.into()));
-        assert_eq!(digest.to_string(), d["digest"].as_str().unwrap(), "picture {i}");
+        });
+        assert_eq!(digest(words), want["digest"].as_str().unwrap(), "{name}");
+        for (i, d) in want["drawn"].as_array().unwrap().iter().enumerate() {
+            same_picture(&line, &ribbon, d, &format!("{name}, picture {i}"));
+        }
     }
 }
 

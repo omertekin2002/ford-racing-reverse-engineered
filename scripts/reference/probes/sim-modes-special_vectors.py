@@ -2,6 +2,7 @@
 """Test data of rust/crates/fr3-sim/tests/sim-modes-special.rs: the rules of OVERTAKE, DRAFTING, RACELINE, RELAY, DRIVING_SKILLS and SECONDS_OUT, called one by
 one in the original on states that this script makes up, and inside whole races.
   ~/.local/share/fr3-tools/venv/bin/python sim-modes-special_vectors.py [overtake] [drafting] [raceline] [relay] [skills] [seconds] [races] [ribbon]     default: all
+  ... ribbons SNAPSHOT...      the ribbons of other tracks, from snapshots of any races
 Needs one snapshot at GO per mode in artifacts/reference/work/sim-modes-special/NAME, made by
   navigate.py N race TRACK --car CAR --mode MODE --difficulty D --wait go --snapshot DIR
   overtake OVAL1F FORD_GT OVERTAKE 2; drafting OVAL1F FORD_GT DRAFTING 1; raceline JAPBF COBRA RACELINE 1; relay JAPBF COBRA RELAY 3; skills JAPBF COBRA
@@ -26,8 +27,10 @@ V = importlib.util.module_from_spec(sp)
 sp.loader.exec_module(V)
 f = V.f
 
-SNAPS = R + "/artifacts/reference/work/sim-modes-special/"
-DATA = R + "/rust/crates/fr3-sim/tests/data/sim-modes-special_"
+# another seed, other snapshots and another place for the files: more calls than the crate keeps (`SPECIAL_CALLS` of the Rust test compares them)
+SEED = int(os.environ.get("SPECIAL_SEED", "0"))
+SNAPS = os.environ.get("SPECIAL_SNAPS", R + "/artifacts/reference/work/sim-modes-special/").rstrip("/") + "/"
+DATA = os.environ.get("SPECIAL_OUT", R + "/rust/crates/fr3-sim/tests/data/sim-modes-special_")
 OVERTAKE, DRAFTING, RACELINE, RELAY, SKILLS, SECONDS = 4, 6, 7, 8, 9, 10
 NAMES = {
     OVERTAKE: "overtake",
@@ -44,7 +47,11 @@ DRAWING = {0x52FBB0: 0, 0x5308F0: 0, 0x5305D0: 8, 0x5306D0: 8}
 class Rig(V.Rig):
     def __init__(s, snapshot):
         Sim.__init__(s, snapshot)
+        # a snapshot of a race that is only loaded: on to GO
+        while s._u(s._u(V.FLOW) + 0xC10) == 6:
+            s.tick()
         e = s.e
+        e.u.ctl_flush_tb()  # code that has run already would not see the hooks
         s.flow = s._u(V.FLOW)
         s.session = s._u(s._u(V.SESSION) + 4)
         s.gameplay = s._u(s._u(V.GAMEPLAY) + 4)
@@ -170,7 +177,7 @@ class Steps(V.Steps):
 
 
 def overtake():
-    rng = random.Random(4)
+    rng = random.Random(SEED + 4)
     t = Steps(OVERTAKE)
     for n, (level, humans) in enumerate(((1, 1), (2, 1), (3, 1), (1, 2), (3, 1))):
         s = t.fresh()
@@ -215,7 +222,7 @@ def overtake():
 
 
 def drafting():
-    rng = random.Random(6)
+    rng = random.Random(SEED + 6)
     t = Steps(DRAFTING)
     for n, (level, humans) in enumerate(((1, 1), (2, 1), (3, 1), (1, 1), (2, 2))):
         s = t.fresh()
@@ -260,7 +267,7 @@ def drafting():
 
 
 def raceline():
-    rng = random.Random(7)
+    rng = random.Random(SEED + 7)
     t = Steps(RACELINE)
     for n, (level, humans, laps) in enumerate(((1, 1, 1), (2, 1, 2), (3, 2, 1))):
         s = t.fresh()
@@ -329,7 +336,7 @@ def teams(s, humans=1):
 
 
 def relay():
-    rng = random.Random(8)
+    rng = random.Random(SEED + 8)
     t = Steps(RELAY)
     for n, humans in enumerate((1, 1, 1, 2, 2)):
         s = t.fresh()
@@ -388,7 +395,7 @@ def relay():
 
 
 def skills():
-    rng = random.Random(9)
+    rng = random.Random(SEED + 9)
     t = Steps(SKILLS)
     for n, (level, humans, clean) in enumerate(((1, 1, 0.8), (2, 1, 1.0), (3, 1, 0.5), (1, 1, 0.9), (2, 2, 0.9))):
         s = t.fresh()
@@ -432,7 +439,7 @@ def skills():
 
 
 def seconds():
-    rng = random.Random(10)
+    rng = random.Random(SEED + 10)
     t = Steps(SECONDS)
     for n, (level, humans) in enumerate(((1, 1), (2, 1), (3, 2), (1, 1))):
         s = t.fresh()
@@ -599,17 +606,10 @@ def pilot(s, i, mode):
     s.controls(c, 1.0 if speed < top else 0.0, 0.6 if speed > top + 4 else 0.0, 0, steer)
 
 
-def ribbon():
-    """The ribbon of the racing line as the original built it when it loaded the track, and what it draws from some places."""
-    s = Rig(SNAPS + "raceline")
+def drawings(s, places, seed):
+    """What the original draws of the ribbon from some places."""
     e = s.e
     n = s._u(0x58FD58)
-    nodes = s._u(0x58FD54)
-    out = dict(segments=[], drawn=[])
-    for i in range(n):
-        count, first = e.ru32(nodes + 20 * i, 2)
-        words = e.ru32(first, 7 * count)
-        out["segments"].append([list(words[7 * j : 7 * j + 7]) for j in range(count)])
     buffer = e.alloc(48 * n + 4096)
     quads = []
     e.hook(0x41E260, lambda e: buffer)
@@ -618,8 +618,9 @@ def ribbon():
     e.hook(0x41DED0, lambda e: quads.append(e.reg("edx")))
     place = e.alloc(16)
     colours = [0xFF9B1734, 0xFF06AE06, 0xFF6B4725, 0xFFFFFFFF]
-    rng = random.Random(3)
-    for k in range(12):
+    rng = random.Random(seed)
+    out = []
+    for k in range(places):
         u = [0.0, 0.0005, 0.9999, 0.02, 0.98][k] if k < 5 else rng.random()
         node = s.call(0x5284D0, stack=[f(u), 0])[0]
         s.call(0x529440, stack=[f(u), node, f(rng.uniform(-4, 4)), place])
@@ -627,15 +628,55 @@ def ribbon():
         s.call(0x468B20, eax=place)
         count = quads.pop()
         words = e.ru32(buffer, 6 * count)
-        digest = 0
-        for w in words:
-            digest = (digest * 0x100000001B3 + w) & 0xFFFFFFFFFFFFFFFF
-        out["drawn"].append(dict(place=list(e.ru32(place, 3)), colour=colours[k % 4], count=count, digest=str(digest), first=list(words[:24])))
+        out.append(dict(place=list(e.ru32(place, 3)), colour=colours[k % 4], count=count, digest=str(digest(words)), first=list(words[:24])))
+    return out
+
+
+def digest(words):
+    d = 0
+    for w in words:
+        d = (d * 0x100000001B3 + w) & 0xFFFFFFFFFFFFFFFF
+    return d
+
+
+def segments(s):
+    nodes = s._u(0x58FD54)
+    out = []
+    for i in range(s._u(0x58FD58)):
+        count, first = s.e.ru32(nodes + 20 * i, 2)
+        words = s.e.ru32(first, 7 * count)
+        out.append([list(words[7 * j : 7 * j + 7]) for j in range(count)])
+    return out
+
+
+def ribbon():
+    """The ribbon of the racing line as the original built it when it loaded the track, and what it draws from some places."""
+    s = Rig(SNAPS + "raceline")
+    out = dict(segments=segments(s), drawn=drawings(s, 12, 3))
     with open(DATA + "ribbon.json", "w") as o:
         json.dump(out, o, separators=(",", ":"))
-    print("ribbon", n, "segments", sum(len(x) for x in out["segments"]), "edges", os.path.getsize(DATA + "ribbon.json"), "bytes", [d["count"] for d in out["drawn"]])
+    print("ribbon", len(out["segments"]), "segments", sum(len(x) for x in out["segments"]), "edges")
+
+
+def ribbons(*snapshots):
+    """Digests of the ribbons of the tracks in any snapshots of races: ribbons DIR..."""
+    out = {}
+    for d in snapshots:
+        s = Sim(d)
+        track = s.rd(s._u(V.FLOW), 16).split(b"\0")[0].decode()
+        if track in out:
+            continue
+        parts = segments(s)
+        words = [w for x in parts for edge in x for w in [len(x), *edge]]
+        out[track] = dict(track=track, segments=len(parts), edges=sum(map(len, parts)), digest=str(digest(words)), drawn=drawings(s, 8, 5))
+        print(track, len(parts), out[track]["edges"], flush=True)
+    with open(DATA + "ribbons.json", "w") as o:
+        o.write("[\n" + ",\n".join(json.dumps(x) for x in out.values()) + "\n]\n")
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["ribbons"]:
+        ribbons(*sys.argv[2:])
+        sys.exit()
     for name in sys.argv[1:] or ["overtake", "drafting", "raceline", "relay", "skills", "seconds", "races", "ribbon"]:
         globals()[name]()
