@@ -252,6 +252,9 @@ impl Ui {
         if self.ctl.message.owner == Some(i) {
             self.ctl.message.rescue(&mut self.loaded[i].tree);
         }
+        if let Some(&below) = self.stack.last() {
+            self.show(below, cx, true);
+        }
     }
 
     /// Opens a module (0x4a5f70) in the place of the open one, or over what is open when `overlay`.
