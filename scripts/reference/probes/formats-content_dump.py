@@ -441,10 +441,12 @@ def rewards(e):
     for f in (0x51F620, 0x523250):
         e.hook(f, lambda e: (keep(e), e.text("*"))[1])
     r.begin("REWARD")
-    e.hook(0x498CE0, lambda e: (r.add("objective", e.string(e.reg("eax"))), 0)[1])
+    e.hook(0x498CE0, lambda e: (r.add("objective", e.string(e.reg("eax"))), 1)[1])
     show = lambda v: "current" if v == 0xFFFFFFFF else given[0] if v in (NAMED, 0x2A) else v
 
     def goal(e):
+        if e.reg("eax") == 0:
+            raise Refused("a goal without objective: the original reads address 0x40")
         a = [e.reg("edx"), e.reg("ebx"), e.reg("ecx"), e.ru32(e.reg("esp") + 4)]
         r.add("goal", a[0], *map(show, a[1:]))
         return 1
