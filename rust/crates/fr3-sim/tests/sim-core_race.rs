@@ -289,6 +289,22 @@ fn a_replay_is_the_race_again() {
     assert_eq!(again.flow.race_state, race_state::OVER);
 }
 
+/// Races of `sim-core_races.py sweep`, in the folder that FR3_SWEEP names: all cars on many tracks. Too much data to keep.
+#[test]
+fn sweep() {
+    let Some(folder) = std::env::var_os("FR3_SWEEP") else { return };
+    let mut bad = Vec::new();
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        let file = std::fs::read(&path).unwrap();
+        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+        if std::panic::catch_unwind(|| run(&name, &file, throttle, 13)).is_err() {
+            bad.push(name);
+        }
+    }
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
 macro_rules! races {
     ($($name:ident: $script:ident, $row:literal;)*) => {$(
         #[test]

@@ -284,6 +284,8 @@ RNG at GO in the first such race (JAPBF, QRACE_1) after boot is 361751655 (0x158
 - Some probes and documents of this folder were made with fpcw 0x7f (24-bit, nearest). Their formulas hold, their last digits do not: re-check vectors with 0x1e7f.
 - Offline, call `game_tick` with draw = 0: drawing needs Direct3D (the render documents' probes hook it).
 
+- Sine and cosine of tiny angles: a real x87 that rounds toward zero gives the next f32 **below** the angle and 0.99999994 (checked with FSIN and FCOS on the machine), Unicorn gives the angle itself and 1. It shows in `wheel.direction` (wheel +0x60) of
+  cars that steer by less than 1e-4 rad; nothing else ever differed because of it in 18 races of 700 ticks (`fr3-sim/tests/sim-core_race.rs`).
 - A snapshot at GO of `JAPBF COBRA RACING ai=5 laps=2` from a fresh boot always gives the same race: traces of two different boots were identical over 300 ticks (game_time and the app generator differ); so were the first, second and third such race of one boot, all six cars, although the game generator at GO differed (361751655, 2238898428, 83405645).
   One such clean snapshot is kept at `artifacts/reference/work/numeric-oracle/snapA`; regenerate: `navigate.py 10 race JAPBF --car COBRA --snapshot DIR`.
 

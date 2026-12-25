@@ -6,6 +6,8 @@ fr3-sim's race creation and whole ticks (rust/crates/fr3-sim/tests/data/sim-core
   $PY sim-core_races.py live N [NAME ...]      snapshots of the races of RACES into artifacts/reference/work/sim-core/NAME (700 MB each: delete them when done)
   $PY sim-core_races.py images [NAME ...]      images: state "loaded" and the states after the ticks of TICKS, run in the emulator with the script of the race
   $PY sim-core_races.py drawn N                image of ticks of the live game
+  $PY sim-core_races.py sweep N COUNT          all cars on COUNT tracks, for a comparison by hand
+  $PY sim-core_races.py sound                  what the car sounds read
   $PY sim-core_races.py list
 """
 
@@ -112,6 +114,39 @@ def images(names):
         d.save(DATA + name + ".bin")
 
 
+def sweep(n, count):
+    """All 148 cars, six in a race, on `count` tracks taken evenly from the 125, levels in turn: images WORK/sweep/NAME.bin with the states "loaded" and "500" (throttle held).
+    `FR3_SWEEP=<that folder> cargo test --release -p fr3-sim --test sim-core_race sweep` compares them."""
+    import shutil
+    from navigate import Game, names
+    from trace import Sim, script
+    from world_dump import Dump
+
+    cars, tracks = names("cars"), names("tracks")
+    os.makedirs(WORK + "sweep", exist_ok=True)
+    with Game(n) as g:
+        g.unlock_all()
+        for i in range(count):
+            out = f"{WORK}sweep/{i:02}.bin"
+            if os.path.exists(out):
+                continue
+            six = [cars[(6 * i + k) % len(cars)] for k in range(6)]
+            track = tracks[i * len(tracks) // count]
+            if track in ("DTOWN3F", "DTOWN3R"):  # the original crashes
+                track = "DTOWN1F"
+            print(i, track, six, flush=True)
+            g.race(track, car=six[0], ai=six[1:], mode=("RACING", "ELIMINATION", "RACING_BOOST")[i % 3], laps=2, difficulty=i % 3 + 1)
+            g.snapshot(WORK + "s")
+            s, d, ctl = Sim(WORK + "s"), Dump(WORK + "s", fresh=True), script(THROTTLE)
+            d.state("loaded", s.rd)
+            for t in range(500):
+                s.controls(next(c for c in s.cars() if s._u(c[2] + 0x11C) == 5), **ctl(t))
+                s.tick()
+            d.state("500", s.rd)
+            d.save(out)
+            shutil.rmtree(WORK + "s")
+
+
 def sound():
     """What the car sounds read of the cars at the end of the image "slow": the numbers of audio-effects_passes.py."""
     import importlib.util
@@ -147,6 +182,8 @@ def main():
         sys.exit(__doc__ + "  ".join(RACES))
     if sys.argv[1] == "live":
         live(int(sys.argv[2]), sys.argv[3:] or list(RACES))
+    elif sys.argv[1] == "sweep":
+        sweep(int(sys.argv[2]), int(sys.argv[3]))
     elif sys.argv[1] == "sound":
         sound()
     elif sys.argv[1] == "drawn":
