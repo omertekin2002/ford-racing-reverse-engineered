@@ -1,369 +1,566 @@
-//! Unattended native runs without a window: the race drawn offscreen at a fixed 60 Hz of race time per frame, with
-//! screenshots at chosen moments and every frame's CPU and GPU time measured. `fr3-play capture` runs it.
+//! `fr3-play capture`: plays a script through the whole game without a window, as `fr3ref.py` and `gameflow_script.py` do with the original.
+//!
+//! The clock stands still while the game computes: a picture takes one period of the display, so a script gives the same on every machine.
+//! In the folder of the output are the pictures, the states, every change of the way through the game in `way.jsonl`, and all that was heard in
+//! `sound.wav`.
+//!
+//! A script has one step in a line or between semicolons; `#` begins a remark:
+//!
+//! | step | what |
+//! |---|---|
+//! | `key Return Down:2.5 ...` | presses keys one after the other: 0.08 s down or the time given, 0.35 s from one to the next |
+//! | `down Up`, `up Up` | a key goes down and stays, or up |
+//! | `type Name` | types letters |
+//! | `sleep 1.5` | waits |
+//! | `at 12.5` | waits until this time since the start |
+//! | `wait module=19 raceState=3 [timeout=60]` | waits until the state is so; `raceTicks>=100` and `<=` too |
+//! | `press Return 3 until module=56` | presses a key every 3 s until the state is so |
+//! | `shot name` | writes the next picture as `name.png` |
+//! | `dump name` | writes the state as `name.json` |
+//! | `focus off`, `focus on` | the window loses or gets the focus |
+//! | `click` | the left mouse button |
+//! | `wheel 1` | the mouse wheel, above 0 is up |
+//! | `size 1280x720` | another size of the window |
+//! | `force won 1` | changes the result of the race that is over: `won`, `finished`, or `place` of player 1, who changes places with that car. For the ways behind a race that a script cannot win |
 
-use std::path::Path;
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
 
-use fr3_render::Renderer;
+use fr3_audio::original::device::{Device, SharedDevice};
+use fr3_input::DeviceInfo;
+use fr3_render::pipeline::OriginalRenderer;
 use fr3_render::wgpu;
-use web_time::Instant;
-use winit::keyboard::KeyCode;
+use serde_json::{Value, json};
 
-use crate::app::request_device;
-use crate::audio::GameAudio;
-use crate::front::{Files, Front, Screen};
+use crate::files::GameFiles;
+use crate::gameflow::saves::Saves;
+use crate::gameflow::status::Status;
+use crate::gameflow::{Exit, Options, Speakers};
+use crate::host::{Force, Host, Picture, Program, Time};
+use crate::keyboard::by_name;
 
-/// One frame (1/60 s) of the front end's sound, rendered offline.
-fn audio_frame(front: &Front, wav: &mut Vec<f32>) {
-    front.audio.render(AUDIO_RATE as usize / 60, wav);
+/// Format of the pictures: the bytes of the game as they are.
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// Seconds that a key is held, and from one key to the next (`fr3ref.py`).
+const PRESS: f64 = 0.08;
+const GAP: f64 = 0.35;
+/// Seconds after which a condition that does not come true ends the script.
+const TIMEOUT: f64 = 120.0;
+
+/// What to play and where to.
+pub struct Script {
+    /// The files of the game.
+    pub files: GameFiles,
+    /// The save file.
+    pub saves: Box<dyn Saves>,
+    /// The steps.
+    pub text: String,
+    /// Folder for pictures and states.
+    pub out: PathBuf,
+    /// Size of the picture.
+    pub size: [u32; 2],
+    /// Refresh rate of the display, Hz.
+    pub refresh_rate: u32,
+    /// With the splash picture and the films at the start.
+    pub intro: bool,
+    /// Only the pictures of the last second before each `shot` are drawn.
+    pub fast: bool,
+    /// Rate of the sound that is written, 0 for none.
+    pub sound_rate: u32,
+    /// Language number.
+    pub language: i32,
 }
 
-const AUDIO_RATE: u32 = 48_000;
-use crate::session::RaceSetup;
-
-pub struct CaptureOptions {
-    pub width: u32,
-    pub height: u32,
-    /// Race seconds to run (from loading, so the intro and countdown count).
-    pub seconds: f64,
-    /// Seconds at which to save a screenshot.
-    pub shots: Vec<f64>,
-    /// Hold the throttle key (the player drives through the keyboard path, not the autopilot).
-    pub hold_throttle: bool,
-    /// Switch the camera at these seconds.
-    pub camera_switches: Vec<f64>,
-    /// Anisotropic filtering, 1 to 16.
-    pub anisotropy: u16,
-    /// Start at the menu and press these keys (winit `KeyCode` names, comma-separated, one every 10 frames, a
-    /// screenshot after each); without them the race starts at once.
-    pub menu_keys: Option<String>,
-    /// Also write the race's sound as a `fr3-audio/compare` script, for the TypeScript engine to play.
-    pub audio_script: Option<std::path::PathBuf>,
-    /// Frames run after each menu key before its screenshot (10 by default; the screens' animations take up to a
-    /// second).
-    pub menu_frames: usize,
-    /// Keys pressed once the race's seconds have run (the results, RETRY, EXIT...), each followed by `menu_frames`
-    /// frames and a screenshot.
-    pub after_keys: Option<String>,
-    /// Hold CAR.UI's turntable at this angle (radians) in the screenshots, to compare them with another build's.
-    pub turntable_angle: Option<f64>,
-    /// Race this COMP.DAT cup round instead of the setup.
-    pub cup: Option<crate::cup::CupLaunch>,
+/// A step of a script.
+#[derive(Clone, Debug, PartialEq)]
+enum Step {
+    Key(u8, bool),
+    Type(char),
+    Sleep(f64),
+    At(f64),
+    Wait(Vec<Condition>, f64),
+    Shot(String),
+    Dump(String),
+    Focus(bool),
+    Click,
+    Wheel(f32),
+    Size([u32; 2]),
+    Force(Force),
+    /// Key, what it types, seconds between two presses, until.
+    Press(u8, Option<char>, f64, Vec<Condition>),
 }
 
-fn key_code(name: &str) -> Option<KeyCode> {
-    use KeyCode::*;
-    Some(match name {
-        "Up" | "ArrowUp" => ArrowUp,
-        "Down" | "ArrowDown" => ArrowDown,
-        "Left" | "ArrowLeft" => ArrowLeft,
-        "Right" | "ArrowRight" => ArrowRight,
-        "Enter" => Enter,
-        "Escape" => Escape,
-        "Space" => Space,
-        "Backspace" => Backspace,
-        "P" | "KeyP" => KeyP,
-        "C" | "KeyC" => KeyC,
-        _ => return None,
-    })
+/// A number of the state and what it must be.
+#[derive(Clone, Debug, PartialEq)]
+struct Condition {
+    name: String,
+    how: std::cmp::Ordering,
+    value: f64,
 }
 
-fn percentiles(samples: &mut [f64]) -> String {
-    if samples.is_empty() {
-        return "{}".to_owned();
+impl Condition {
+    fn read(text: &str) -> Result<Self, String> {
+        use std::cmp::Ordering::{Equal, Greater, Less};
+        let found = [(">=", Greater), ("<=", Less), ("=", Equal)]
+            .into_iter()
+            .find_map(|(sign, how)| text.split_once(sign).map(|(name, value)| (name, how, value)));
+        let (name, how, value) = found.ok_or_else(|| format!("{text} is no condition"))?;
+        Ok(Self {
+            name: name.to_owned(),
+            how,
+            value: value.parse().map_err(|_| format!("{text}: no number"))?,
+        })
     }
-    samples.sort_by(f64::total_cmp);
-    let at = |q: f64| samples[((samples.len() - 1) as f64 * q).round() as usize];
-    let mean = samples.iter().sum::<f64>() / samples.len() as f64;
-    format!(
-        "{{\"mean\":{mean:.3},\"p50\":{:.3},\"p95\":{:.3},\"p99\":{:.3},\"max\":{:.3}}}",
-        at(0.5),
-        at(0.95),
-        at(0.99),
-        at(1.0)
-    )
+
+    fn holds(&self, state: &Value) -> bool {
+        let value = match &state[self.name.as_str()] {
+            Value::Bool(b) => f64::from(u8::from(*b)),
+            other => other.as_f64().unwrap_or(-1.0),
+        };
+        match self.how {
+            std::cmp::Ordering::Equal => value == self.value,
+            std::cmp::Ordering::Greater => value >= self.value,
+            std::cmp::Ordering::Less => value <= self.value,
+        }
+    }
 }
 
-pub fn run(files: Files, setup: RaceSetup, options: &CaptureOptions, out: &Path) -> Result<String, String> {
-    std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::HighPerformance,
-        compatible_surface: None,
-        force_fallback_adapter: false,
-        apply_limit_buckets: false,
-    }))
-    .map_err(|e| format!("no GPU adapter: {e}"))?;
-    let info = adapter.get_info();
-    let adapter_name = format!("{} ({:?}, {:?})", info.name, info.backend, info.device_type);
-    let (device, queue) = pollster::block_on(request_device(&adapter))?;
-    let format = wgpu::TextureFormat::Rgba8Unorm;
-    let mut renderer = Renderer::new(&device, &queue, format, options.anisotropy);
-    let menu_keys: Vec<KeyCode> = match &options.menu_keys {
-        Some(keys) => keys
-            .split(',')
-            .map(|k| key_code(k.trim()).ok_or_else(|| format!("unknown key {k}")))
-            .collect::<Result<_, _>>()?,
-        None => Vec::new(),
-    };
-    let after_keys: Vec<KeyCode> = match &options.after_keys {
-        Some(keys) => keys
-            .split(',')
-            .map(|k| key_code(k.trim()).ok_or_else(|| format!("unknown key {k}")))
-            .collect::<Result<_, _>>()?,
-        None => Vec::new(),
-    };
-    let mut front = Front::new(
-        files,
-        &mut renderer,
-        GameAudio::offline(AUDIO_RATE),
-        setup,
-        options.menu_keys.is_none(),
-        None,
-        options.cup.as_ref(),
-    )?;
-    if options.audio_script.is_some() {
-        front.audio.log = Some(Vec::new());
+/// Reads a script.
+fn parse(text: &str) -> Result<Vec<Step>, String> {
+    let mut steps = Vec::new();
+    let lines = text.lines().map(|l| l.split('#').next().unwrap_or_default());
+    for line in lines
+        .flat_map(|l| l.split(';'))
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+    {
+        let (word, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        let rest = rest.trim();
+        let number = || rest.parse::<f64>().map_err(|_| format!("{line}: no number"));
+        let key = |name: &str| by_name(name).ok_or_else(|| format!("no key {name}"));
+        match word {
+            "key" => {
+                for name in rest.split_whitespace() {
+                    let (name, hold) = match name.split_once(':') {
+                        Some((name, hold)) => (name, hold.parse().map_err(|_| format!("{line}: no time"))?),
+                        None => (name, PRESS),
+                    };
+                    let (number, typed) = key(name)?;
+                    steps.push(Step::Key(number, true));
+                    steps.extend(typed.map(Step::Type));
+                    steps.push(Step::Sleep(hold));
+                    steps.push(Step::Key(number, false));
+                    steps.push(Step::Sleep(GAP));
+                }
+            }
+            "down" => steps.push(Step::Key(key(rest)?.0, true)),
+            "up" => steps.push(Step::Key(key(rest)?.0, false)),
+            "type" => {
+                for c in rest.chars() {
+                    steps.push(Step::Type(c));
+                    steps.push(Step::Sleep(PRESS));
+                }
+            }
+            "sleep" => steps.push(Step::Sleep(number()?)),
+            "at" => steps.push(Step::At(number()?)),
+            "wait" => {
+                let mut timeout = TIMEOUT;
+                let mut conditions = Vec::new();
+                for part in rest.split_whitespace() {
+                    if let Some(t) = part.strip_prefix("timeout=") {
+                        timeout = t.parse().map_err(|_| format!("{line}: no time"))?;
+                    } else {
+                        conditions.push(Condition::read(part)?);
+                    }
+                }
+                steps.push(Step::Wait(conditions, timeout));
+            }
+            "shot" => steps.push(Step::Shot(rest.to_owned())),
+            "dump" => steps.push(Step::Dump(rest.to_owned())),
+            "focus" => steps.push(Step::Focus(rest != "off")),
+            "click" => steps.push(Step::Click),
+            "wheel" => steps.push(Step::Wheel(number()? as f32)),
+            "press" => {
+                let mut words = rest.split_whitespace();
+                let (name, gap) = (words.next().unwrap_or_default(), words.next().unwrap_or_default());
+                let (number, typed) = key(name)?;
+                let gap = gap.parse().map_err(|_| format!("{line}: no time"))?;
+                let conditions: Result<Vec<_>, _> = words.skip(1).map(Condition::read).collect();
+                steps.push(Step::Press(number, typed, gap, conditions?));
+            }
+            "force" => {
+                let (what, value) = rest.split_once(' ').unwrap_or((rest, "1"));
+                let value = value.trim().parse().map_err(|_| format!("{line}: no number"))?;
+                steps.push(Step::Force(match what {
+                    "won" => Force::Won(value),
+                    "finished" => Force::Finished(value),
+                    "place" => Force::Place(value),
+                    _ => return Err(format!("{line}: won, finished or place")),
+                }));
+            }
+            "size" => {
+                let size = rest
+                    .split_once('x')
+                    .and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?]));
+                steps.push(Step::Size(size.ok_or_else(|| format!("{line}: no size"))?));
+            }
+            _ => return Err(format!("no step {word}")),
+        }
     }
-    let mut wav: Vec<f32> = Vec::new();
-    let target = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("capture"),
-        size: wgpu::Extent3d {
-            width: options.width,
-            height: options.height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    });
-    let view = target.create_view(&Default::default());
-    let row = (options.width * 4).div_ceil(256) * 256;
-    let readback = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("readback"),
-        size: u64::from(row * options.height),
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let dt = 1.0 / 60.0;
-    let save = |name: &str, renderer_done: &dyn Fn() -> Result<(), String>| -> Result<String, String> {
-        renderer_done()?;
-        let mut encoder = device.create_command_encoder(&Default::default());
+    Ok(steps)
+}
+
+/// The graphics card without a window.
+struct Card {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    target: wgpu::Texture,
+    adapter: String,
+}
+
+impl Card {
+    async fn open(size: [u32; 2]) -> Result<Self, String> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions::default())
+            .await
+            .map_err(|e| format!("no GPU adapter: {e}"))?;
+        let info = adapter.get_info();
+        let (device, queue) = crate::window::request_device(&adapter).await?;
+        Ok(Self {
+            target: Self::target(&device, size),
+            device,
+            queue,
+            adapter: format!("{} ({:?})", info.name, info.backend),
+        })
+    }
+
+    fn target(device: &wgpu::Device, [width, height]: [u32; 2]) -> wgpu::Texture {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("capture"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            texture_binding_view_dimension: None,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        })
+    }
+
+    /// The pixels of the picture, R, G, B, A, the top row first.
+    fn pixels(&self) -> Result<Vec<u8>, String> {
+        let size = self.target.size();
+        let row = (size.width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("capture"),
+            size: u64::from(row) * u64::from(size.height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self.device.create_command_encoder(&Default::default());
         encoder.copy_texture_to_buffer(
-            target.as_image_copy(),
+            self.target.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
-                buffer: &readback,
+                buffer: &buffer,
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(row),
-                    rows_per_image: Some(options.height),
+                    rows_per_image: None,
                 },
             },
-            target.size(),
+            size,
         );
-        queue.submit([encoder.finish()]);
-        readback.slice(..).map_async(wgpu::MapMode::Read, |_| {});
-        device
+        self.queue.submit([encoder.finish()]);
+        buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        self.device
             .poll(wgpu::PollType::wait_indefinitely())
             .map_err(|e| e.to_string())?;
-        let pixels: Vec<u8> = (|| -> Result<Vec<u8>, String> {
-            let mapped = readback.slice(..).get_mapped_range().map_err(|e| e.to_string())?;
-            Ok((0..options.height as usize)
-                .flat_map(|y| mapped[y * row as usize..y * row as usize + options.width as usize * 4].to_vec())
-                .collect())
-        })()?;
-        readback.unmap();
-        let path = out.join(name);
-        let file = std::fs::File::create(&path).map_err(|e| e.to_string())?;
-        let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), options.width, options.height);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
-        let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
-        writer.write_image_data(&pixels).map_err(|e| e.to_string())?;
-        Ok(name.to_owned())
-    };
-    let no_wait = || Ok(());
-    let aspect = f64::from(options.width) / f64::from(options.height);
-    let mut saved = Vec::new();
-    // The menu, driven by keys, until the race loads.
-    for (index, key) in menu_keys.iter().enumerate() {
-        front.update(&mut renderer, dt, aspect);
-        front.render(&mut renderer, &view, options.width, options.height);
-        if index == 0 {
-            saved.push(save("menu-00-start.png", &no_wait)?);
-        }
-        front.key(*key, true);
-        front.key(*key, false);
-        for _ in 0..options.menu_frames {
-            front.update(&mut renderer, dt, aspect);
-            audio_frame(&front, &mut wav);
-        }
-        if let Some(angle) = options.turntable_angle {
-            front.turntable.angle = angle;
-        }
-        front.render(&mut renderer, &view, options.width, options.height);
-        saved.push(save(
-            &format!("menu-{:02}-{key:?}-{}.png", index + 1, front.state_name()).to_lowercase(),
-            &no_wait,
-        )?);
+        let mapped = buffer.slice(..).get_mapped_range().map_err(|e| e.to_string())?;
+        let rows = mapped.chunks(row as usize);
+        Ok(rows.flat_map(|r| r[..size.width as usize * 4].to_vec()).collect())
     }
-    let load_started = Instant::now();
-    while !matches!(front.screen, Screen::Race) {
-        if !matches!(front.screen, Screen::Loading(..) | Screen::Building(_)) {
-            return Err(format!(
-                "no race started: {}",
-                front
-                    .menu
-                    .message
-                    .clone()
-                    .unwrap_or_else(|| front.screen_name().to_owned())
-            ));
-        }
-        front.update(&mut renderer, dt, aspect);
-    }
-    let load_seconds = load_started.elapsed().as_secs_f64();
-    if options.hold_throttle {
-        front.key(KeyCode::ArrowUp, true);
-    }
-    let frames = (options.seconds / dt).round() as usize;
-    let mut update_ms = Vec::with_capacity(frames);
-    let mut render_ms = Vec::with_capacity(frames);
-    let mut encode_ms = Vec::with_capacity(frames);
-    let mut shots = options.shots.clone();
-    shots.sort_by(f64::total_cmp);
-    let mut switches = options.camera_switches.clone();
-    let mut max_speed: f64 = 0.0;
-    for frame in 0..frames {
-        let time = (frame + 1) as f64 * dt;
-        if let Some(i) = switches.iter().position(|s| *s <= time) {
-            switches.remove(i);
-            front.key(KeyCode::KeyC, true);
-            front.key(KeyCode::KeyC, false);
-        }
-        let t0 = Instant::now();
-        front.update(&mut renderer, dt, aspect);
-        audio_frame(&front, &mut wav);
-        let t1 = Instant::now();
-        front.render(&mut renderer, &view, options.width, options.height);
-        let t_submit = Instant::now();
-        device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|e| e.to_string())?;
-        let t2 = Instant::now();
-        update_ms.push((t1 - t0).as_secs_f64() * 1000.0);
-        render_ms.push((t2 - t1).as_secs_f64() * 1000.0);
-        encode_ms.push((t_submit - t1).as_secs_f64() * 1000.0);
-        let game = front.game.as_ref().ok_or("the race ended")?;
-        max_speed = max_speed.max(game.session.player().step.physics.state.speed_mph);
-        if shots.first().is_some_and(|s| *s <= time) {
-            shots.remove(0);
-            let race = &game.session.race;
-            let name = format!(
-                "{:05.1}s-{:?}-{:?}.png",
-                time,
-                race.phase(),
-                game.view.map(|v| v.mode).unwrap_or(crate::camera::CameraMode::ChaseFar)
-            )
-            .to_lowercase();
-            saved.push(save(&name, &no_wait)?);
-        }
-    }
-    if let Some(path) = &options.audio_script {
-        let sound_type = front
-            .game
-            .as_ref()
-            .and_then(|g| g.session.player().sound_type.clone())
-            .unwrap_or_default();
-        let script = front.audio.script(&sound_type).ok_or("no audio log")?;
-        std::fs::write(path, script).map_err(|e| e.to_string())?;
-    }
-    crate::audio::write_wav(&out.join("race.wav"), AUDIO_RATE, &wav).map_err(|e| e.to_string())?;
-    let rms = |samples: &[f32]| {
-        let sum: f64 = samples.iter().map(|&x| f64::from(x) * f64::from(x)).sum();
-        10.0 * (sum / samples.len().max(1) as f64).max(1e-12).log10()
-    };
-    let audio_report = format!(
-        "{{\"wav\":\"race.wav\",\"seconds\":{:.2},\"rmsDbfs\":{:.2},\"peak\":{:.3}}}",
-        wav.len() as f64 / 2.0 / f64::from(AUDIO_RATE),
-        rms(&wav),
-        wav.iter().fold(0.0f32, |m, &x| m.max(x.abs()))
-    );
-    let game = front.game.as_ref().ok_or("the race ended")?;
-    let race = &game.session.race;
-    let mode_report = match (race.overtake(), race.drafting()) {
-        (Some(o), _) => format!(
-            "{{\"overtakes\":{},\"required\":{},\"timeLeft\":{:.2},\"result\":\"{:?}\",\"recycles\":{}}}",
-            o.overtakes, o.required, o.time_left, o.result, o.recycles
-        ),
-        (None, Some(d)) => format!(
-            "{{\"caught\":{},\"rivals\":{},\"timeLeft\":{:.2},\"result\":\"{:?}\",\"catches\":[{}]}}",
-            d.caught,
-            d.rivals,
-            d.time_left,
-            d.result,
-            d.catches
-                .iter()
-                .map(|c| format!("{{\"id\":\"{}\",\"time\":{:.2}}}", c.id, c.time))
-                .collect::<Vec<_>>()
-                .join(",")
-        ),
-        (None, None) => format!(
-            "{{\"eliminations\":[{}]}}",
-            race.eliminations()
-                .iter()
-                .map(|e| format!("{{\"id\":\"{}\",\"lap\":{},\"player\":{}}}", e.id, e.lap, e.is_player))
-                .collect::<Vec<_>>()
-                .join(",")
-        ),
-    };
-    let standings: Vec<String> = race
-        .standings()
+}
+
+/// Writes a picture, without its alpha: the window does not show it.
+fn write_png(path: &std::path::Path, [width, height]: [u32; 2], pixels: &[u8]) -> Result<(), String> {
+    let text = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let file = std::fs::File::create(path).map_err(|e| text(&e))?;
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().map_err(|e| text(&e))?;
+    let rgb: Vec<u8> = pixels
+        .as_chunks::<4>()
+        .0
         .iter()
-        .map(|s| {
-            format!(
-                "{{\"place\":{},\"id\":\"{}\",\"car\":\"{}\",\"lap\":{},\"completed\":{},\"progress\":{:.3},\"eliminatedOnLap\":{}}}",
-                s.place,
-                s.entrant.id,
-                s.entrant.car_id,
-                s.lap,
-                s.completed_laps,
-                s.progress,
-                s.eliminated_on_lap.map_or("null".to_owned(), |l| l.to_string())
-            )
-        })
+        .flat_map(|p| [p[0], p[1], p[2]])
         .collect();
-    let stats = renderer.stats();
-    let report = format!(
-        "{{\"adapter\":\"{adapter_name}\",\"compressedTextures\":{},\"size\":[{},{}],\"loadSeconds\":{load_seconds:.3},\"frames\":{frames},\"raceSeconds\":{:.3},\"phase\":\"{:?}\",\"playerMaxMph\":{max_speed:.1},\"lastFrame\":{{\"draws\":{},\"triangles\":{},\"culled\":{}}},\"updateMs\":{},\"renderMs\":{},\"renderCpuMs\":{},\"shots\":{:?},\"mode\":\"{}\",\"modeStatus\":{mode_report},\"audio\":{audio_report},\"standings\":[{}]}}",
-        renderer.compressed_textures(),
-        options.width,
-        options.height,
-        race.elapsed_race_time(),
-        race.phase(),
-        stats.draws,
-        stats.triangles,
-        stats.culled,
-        percentiles(&mut update_ms),
-        percentiles(&mut render_ms),
-        percentiles(&mut encode_ms),
-        saved,
-        game.session.setup.mode.name(),
-        standings.join(",")
-    );
-    std::fs::write(out.join("report.json"), &report).map_err(|e| e.to_string())?;
-    // After the race: keys through the screens over it (the results, RETRY, EXIT...).
-    for (index, key) in after_keys.iter().enumerate() {
-        front.key(*key, true);
-        front.key(*key, false);
-        for _ in 0..options.menu_frames.max(1) {
-            front.update(&mut renderer, dt, aspect);
+    writer.write_image_data(&rgb).map_err(|e| text(&e))
+}
+
+/// Writes 16-bit stereo sound.
+fn write_wav(path: &std::path::Path, rate: u32, samples: &[f32]) -> Result<(), String> {
+    let bytes = samples.len() as u32 * 2;
+    let mut out = b"RIFF".to_vec();
+    out.extend((36 + bytes).to_le_bytes());
+    out.extend(b"WAVEfmt \x10\0\0\0\x01\0\x02\0");
+    out.extend(rate.to_le_bytes());
+    out.extend((rate * 4).to_le_bytes());
+    out.extend(b"\x04\0\x10\0data");
+    out.extend(bytes.to_le_bytes());
+    for s in samples {
+        out.extend(((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+    }
+    std::fs::write(path, out).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The script while it runs.
+struct Player {
+    host: Host,
+    steps: std::collections::VecDeque<Step>,
+    /// Since when [`Step::Press`] presses.
+    presses: Option<f64>,
+    /// The step that waits, and since when.
+    waits: Option<(Step, f64)>,
+    out: PathBuf,
+    shots: Vec<String>,
+    done: Vec<String>,
+}
+
+impl Player {
+    fn state(&self) -> Value {
+        let mut state = self.host.state().status.json();
+        state["time"] = json!(self.host.now());
+        state
+    }
+
+    /// Carries out steps until one waits. False at the end of the script.
+    fn go(&mut self) -> Result<bool, String> {
+        loop {
+            let now = self.host.now();
+            if let Some((step, since)) = &self.waits {
+                let over = match step {
+                    Step::Sleep(time) => now - since >= *time,
+                    Step::At(time) => now >= *time,
+                    Step::Wait(conditions, timeout) => {
+                        let state = self.state();
+                        let holds = conditions.iter().all(|c| c.holds(&state));
+                        if !holds && now - since > *timeout {
+                            return Err(format!("{step:?} did not come true; the state is {state}"));
+                        }
+                        holds
+                    }
+                    _ => true,
+                };
+                if !over {
+                    return Ok(true);
+                }
+                self.waits = None;
+            }
+            if !self.shots.is_empty() {
+                return Ok(true);
+            }
+            let Some(step) = self.steps.pop_front() else {
+                return Ok(false);
+            };
+            let host = self.host.clone();
+            match step {
+                Step::Key(key, down) => host.state_mut().key(key, down),
+                Step::Type(c) => host.state_mut().character(c),
+                Step::Focus(focused) => host.state_mut().focus(focused),
+                Step::Click => host.state_mut().devices.clicks[0] = true,
+                Step::Wheel(steps) => host.state_mut().wheel += steps,
+                Step::Size(size) => host.state_mut().window = size,
+                Step::Force(force) => host.state_mut().forced.push(force),
+                Step::Shot(name) => self.shots.push(name),
+                Step::Dump(name) => {
+                    let text = serde_json::to_string_pretty(&self.state()).map_err(|e| e.to_string())?;
+                    let path = self.out.join(format!("{name}.json"));
+                    std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+                }
+                Step::Press(key, typed, gap, conditions) => {
+                    let state = self.state();
+                    if conditions.iter().all(|c| c.holds(&state)) {
+                        self.presses = None;
+                        continue;
+                    }
+                    if now - *self.presses.get_or_insert(now) > TIMEOUT {
+                        return Err(format!("{conditions:?} did not come true; the state is {state}"));
+                    }
+                    let again = [
+                        Step::Key(key, true),
+                        Step::Sleep(PRESS),
+                        Step::Key(key, false),
+                        Step::Sleep(gap),
+                        Step::Press(key, typed, gap, conditions),
+                    ];
+                    again.into_iter().rev().for_each(|s| self.steps.push_front(s));
+                    typed.into_iter().for_each(|c| host.state_mut().character(c));
+                }
+                wait => self.waits = Some((wait, now)),
+            }
         }
-        front.render(&mut renderer, &view, options.width, options.height);
-        let name = format!("after-{:02}-{key:?}-{}.png", index + 1, front.state_name()).to_lowercase();
-        save(&name, &no_wait)?;
+    }
+
+    /// Whether a picture is wanted within the next second, as far as the script tells.
+    fn needs_pictures(&self) -> bool {
+        if !self.shots.is_empty() {
+            return true;
+        }
+        let mut time = match &self.waits {
+            Some((Step::Sleep(t), since)) => t - (self.host.now() - since),
+            Some((Step::At(t), _)) => t - self.host.now(),
+            _ => 0.0,
+        };
+        for step in &self.steps {
+            match step {
+                Step::Shot(_) => return time <= 1.0,
+                Step::Sleep(t) => time += t,
+                Step::Wait(..) | Step::At(_) | Step::Press(..) => return false,
+                _ => {}
+            }
+        }
+        false
+    }
+}
+
+/// Plays a script to its end, or until the game is left. Returns a report.
+pub fn run(script: Script) -> Result<Value, String> {
+    let steps = parse(&script.text)?;
+    std::fs::create_dir_all(&script.out).map_err(|e| format!("{}: {e}", script.out.display()))?;
+    let mut card = pollster::block_on(Card::open(script.size))?;
+    let renderer = OriginalRenderer::new(&card.device, &card.queue, FORMAT, script.files.get.clone());
+    let period = 1.0 / f64::from(script.refresh_rate);
+    let host = Host::new(renderer, script.size, Time::Virtual(0.0), script.refresh_rate as i32);
+    let rate = if script.sound_rate == 0 {
+        48_000
+    } else {
+        script.sound_rate
+    };
+    let speakers: SharedDevice = Arc::new(Mutex::new(Device::new(rate)));
+    let options = Options {
+        files: script.files,
+        saves: script.saves,
+        speakers: Speakers::Here(speakers.clone()),
+        language: script.language,
+        off: None,
+        skip_intro: !script.intro,
+        seed: 1,
+        devices: vec![DeviceInfo::xinput(0)],
+    };
+    let mut program = Program::new(host.clone(), options);
+    let mut player = Player {
+        host: host.clone(),
+        steps: steps.into(),
+        presses: None,
+        waits: None,
+        out: script.out.clone(),
+        shots: Vec::new(),
+        done: Vec::new(),
+    };
+    let path = script.out.join("way.jsonl");
+    let file = std::fs::File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut way = std::io::BufWriter::new(file);
+    let mut last: Option<[i32; 7]> = None;
+    let mut heard: Vec<f32> = Vec::new();
+    let mut pictures = 0u64;
+    let mut end = "script";
+    loop {
+        if !player.go()? {
+            break;
+        }
+        match program.poll() {
+            Some(Ok(Exit::Quit)) => {
+                end = "quit";
+                break;
+            }
+            Some(Err(error)) => return Err(error),
+            None => {}
+        }
+        let status: Status = host.state().status.clone();
+        if last != Some(status.way()) {
+            last = Some(status.way());
+            let mut line = player.state();
+            line.as_object_mut().map(|o| o.remove("cars"));
+            writeln!(way, "{line}").map_err(|e| e.to_string())?;
+        }
+        let now = host.now();
+        let next = match host.take_picture() {
+            Some(picture) => {
+                pictures += 1;
+                if !script.fast || player.needs_pictures() {
+                    show(&host, &mut card, &mut player, &picture)?;
+                }
+                // the display takes the next picture at its next beat
+                ((now / period + 1e-6).floor() + 1.0) * period
+            }
+            None => host.wake().max(now + 1e-4),
+        };
+        host.state_mut().time = Time::Virtual(next);
+        if script.sound_rate > 0 {
+            let frames = (next * f64::from(rate)) as usize - heard.len() / 2;
+            let from = heard.len();
+            heard.resize(from + frames * 2, 0.0);
+            let mut speakers = speakers.lock().unwrap_or_else(PoisonError::into_inner);
+            speakers.render(&mut heard[from..]);
+        }
+    }
+    way.flush().map_err(|e| e.to_string())?;
+    let mut report = json!({
+        "adapter": card.adapter, "end": end, "pictures": pictures, "shots": player.done, "state": player.state(),
+    });
+    if script.sound_rate > 0 {
+        write_wav(&script.out.join("sound.wav"), rate, &heard)?;
+        let power: f64 = heard.iter().map(|&x| f64::from(x) * f64::from(x)).sum();
+        let mean = power / heard.len().max(1) as f64;
+        report["soundRmsDb"] = json!(10.0 * mean.max(1e-12).log10());
     }
     Ok(report)
+}
+
+fn show(host: &Host, card: &mut Card, player: &mut Player, picture: &Picture) -> Result<(), String> {
+    let size = host.state().window;
+    let old = card.target.size();
+    if [old.width, old.height] != size {
+        card.target = Card::target(&card.device, size);
+    }
+    host.draw(picture, &card.target.create_view(&Default::default()));
+    card.device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|e| e.to_string())?;
+    if !player.shots.is_empty() {
+        let pixels = card.pixels()?;
+        for name in std::mem::take(&mut player.shots) {
+            write_png(&player.out.join(format!("{name}.png")), size, &pixels)?;
+            player.done.push(name);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scripts_are_read() {
+        let steps = parse("key Return Up:1.5 # go\nwait module=19 raceTicks>=5 timeout=3; shot menu").unwrap();
+        assert_eq!(steps[0], Step::Key(0x1c, true));
+        assert_eq!(steps[1], Step::Type('\r'));
+        assert_eq!(steps[6], Step::Sleep(1.5));
+        let Step::Wait(conditions, timeout) = &steps[9] else {
+            panic!("{steps:?}")
+        };
+        assert_eq!((conditions.len(), *timeout), (2, 3.0));
+        assert!(conditions[1].holds(&json!({ "raceTicks": 6 })) && !conditions[0].holds(&json!({ "module": 1 })));
+        assert_eq!(steps[10], Step::Shot("menu".to_owned()));
+        assert!(parse("jump").is_err() && parse("key Nothing").is_err() && parse("size 3").is_err());
+    }
 }

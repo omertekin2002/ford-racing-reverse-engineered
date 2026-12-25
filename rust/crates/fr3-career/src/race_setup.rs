@@ -390,12 +390,6 @@ impl Race {
             .unwrap_or_default()
     }
 
-    /// RESTART and RETRY make the session again from the same record (0x49f610 with a session): only the tuning value can
-    /// change, because the list now begins with the car on pole.
-    pub fn restart(&mut self, content: &Content) {
-        self.read_tuning(content);
-    }
-
     /// The car in the last grid place, which the original makes last and finds first (0x4f2d5a, 0x4f19a2). With two
     /// players it is mostly that of player 2.
     fn first_car(&self) -> Option<usize> {
@@ -425,6 +419,19 @@ pub fn prepare(career: &mut Career, race: &mut Race, flow: Flow) {
     race.assign_liveries(content, &mut career.rng);
     race.read_tuning(content);
     race.place_on_grid(content);
+    read_targets(career, race, flow);
+}
+
+/// RESTART, RETRY and VIEW REPLAY make the session again from the same record (0x49f610 with a session). The tuning value can change, because the
+/// list now begins with the car on pole, and so can the target of TIMEATTACK, when the race before has set a record.
+pub fn restart(career: &Career, race: &mut Race, flow: Flow) {
+    race.read_tuning(&career.content);
+    read_targets(career, race, flow);
+}
+
+/// What the modes read when the session is made (0x4efee0).
+fn read_targets(career: &Career, race: &mut Race, flow: Flow) {
+    let content = &career.content;
     let Some(first) = race.first_car() else { return };
     let car = &content.cars[first];
     // The timed modes read the class of player 1's car, OVERTAKE and DRAFTING that of the first car.

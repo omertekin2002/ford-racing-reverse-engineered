@@ -71,6 +71,8 @@ pub fn passes(_gpu: &mut Gpu, _files: &Files) -> Box<dyn Passes> {
 struct Fill {
     texture: Option<(TexId, Sampler)>,
     state: State,
+    /// Pixels with an alpha that is not above this one are left out.
+    above: Option<u8>,
 }
 
 /// Colours of a polygon that is not cut into triangles yet.
@@ -147,6 +149,7 @@ impl Ui2d {
                 },
             )),
             state: blended(true),
+            above: None,
         };
         self.polygons(frame, layer, true, &polygons, fill);
     }
@@ -209,7 +212,12 @@ impl Ui2d {
             strip: true,
             ..blended(true)
         };
-        submit(frame, geometry, Some((id, Sampler::CLAMP)), state);
+        let fill = Fill {
+            texture: Some((id, Sampler::CLAMP)),
+            state,
+            above: None,
+        };
+        submit(frame, geometry, fill);
     }
 
     /// 0x419700: plain lines. The plugin moves their ends and keeps their thickness.
@@ -241,6 +249,7 @@ impl Ui2d {
         let fill = Fill {
             texture: None,
             state: blended(colour >> 24 != 0xff),
+            above: None,
         };
         draw(frame, &polygons, fill);
     }
@@ -260,7 +269,7 @@ fn draw(frame: &mut Frame<'_>, polygons: &[Polygon], fill: Fill) {
         return;
     }
     let geometry = frame.indexed(&vertices, &indices);
-    submit(frame, geometry, fill.texture, fill.state);
+    submit(frame, geometry, fill);
 }
 
 /// A corner as Direct3D gets it.
@@ -273,19 +282,22 @@ fn vertex(c: &Corner, colour: Argb) -> ScreenVertex {
 }
 
 /// A draw call with a texture or without.
-fn submit(frame: &mut Frame<'_>, geometry: Geometry, texture: Option<(TexId, Sampler)>, state: State) {
+fn submit(frame: &mut Frame<'_>, geometry: Geometry, fill: Fill) {
     let [w, h] = frame.size().map(|x| x as f32);
     let mut constants = Constants::default();
     constants.0[20] = [w, h, 0.0, 0.0];
+    if let Some(above) = fill.above {
+        constants.alpha_test_above(above);
+    }
     frame.draw(&Draw {
         shader: Shader {
-            fs: if texture.is_some() { "texture_fs" } else { "colour_fs" },
+            fs: if fill.texture.is_some() { "texture_fs" } else { "colour_fs" },
             ..Shader::TEXTURE
         },
-        state,
+        state: fill.state,
         constants,
         textures: [
-            texture.unwrap_or((TexId::WHITE, Sampler::CLAMP)),
+            fill.texture.unwrap_or((TexId::WHITE, Sampler::CLAMP)),
             (TexId::BLACK, Sampler::CLAMP),
             (TexId::BLACK, Sampler::CLAMP),
         ],
@@ -349,13 +361,17 @@ impl Passes for Ui2d {
                 // Films (0x4274a0) and those of model sets, the dots of the map (0x4185d0), are drawn by functions that do not cut.
                 let clipped = matches!(picture, Picture::Pcg(..));
                 let state = match blend {
-                    Blend::Alpha => blended(shown.alpha || colour >> 24 != 0xff),
+                    Blend::Alpha | Blend::Above(_) => blended(shown.alpha || colour >> 24 != 0xff),
                     Blend::Add => blended(false).add(),
                     Blend::Opaque => blended(false),
                 };
                 let fill = Fill {
                     texture: Some((shown.texture, Sampler::CLAMP)),
                     state: if clipped { state.cull(Cull::None) } else { state },
+                    above: match blend {
+                        Blend::Above(alpha) => Some(*alpha),
+                        _ => None,
+                    },
                 };
                 self.polygons(frame, layer, clipped, &[(corners.to_vec(), *colour)], fill);
             }
@@ -374,6 +390,7 @@ impl Passes for Ui2d {
                 let fill = Fill {
                     texture: None,
                     state: blended(colour >> 24 != 0xff),
+                    above: None,
                 };
                 self.polygons(frame, layer, false, &[(corners, *colour)], fill);
             }

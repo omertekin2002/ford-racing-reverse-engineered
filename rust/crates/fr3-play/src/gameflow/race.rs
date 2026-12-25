@@ -1,0 +1,437 @@
+//! The loaded race: how it is made, goes on, stops, is drawn and heard, and taken down.
+
+use fr3_api::draw::RaceDraw;
+use fr3_api::ui2d::DrawList;
+use fr3_audio::original::RaceSetup;
+use fr3_audio::original::music::List;
+use fr3_base::{r, vec3};
+use fr3_career::race_setup;
+use fr3_career::race_setup::Flow;
+use fr3_input::Context as Keys;
+use fr3_sim::camera::between::Between;
+use fr3_sim::camera::free;
+use fr3_sim::collision::props;
+use fr3_sim::draw::race_draw;
+use fr3_sim::replay::mode;
+use fr3_sim::sound::race_sound;
+use fr3_sim::world::World;
+use fr3_sim::world::race::{PlayerSettings, race_state};
+use fr3_sim::{create, session, tick};
+use fr3_ui::Module;
+use fr3_ui::hud::{Hud, HudSettings};
+
+use super::Game;
+use super::flow::{Show, Stage};
+use super::load::{self, Around, Loader};
+use crate::host::Force;
+
+/// Keys of the free camera (the shipped ini), by DirectInput number.
+mod key {
+    pub const TOGGLE: usize = 0x44;
+    pub const RESET: usize = 0x57;
+    pub const HUD: usize = 0x43;
+    pub const PAUSE: usize = 0x41;
+    pub const WIDER: usize = 0xc9;
+    pub const NARROWER: usize = 0xd1;
+    pub const ROLL: [usize; 3] = [0x2c, 0x2e, 0x2d];
+    pub const MOVE: [usize; 4] = [0x11, 0x1f, 0x1e, 0x20];
+    pub const UP: usize = 0x10;
+    pub const DOWN: [usize; 3] = [0x12, 0x1d, 0x9d];
+    pub const FAST: [usize; 2] = [0x2a, 0x36];
+    pub const SLOW: [usize; 2] = [0x38, 0xb8];
+}
+
+/// A race and its pictures.
+pub struct Live {
+    /// The simulation.
+    pub world: World,
+    /// The HUD.
+    pub hud: Hud,
+    /// The race after the last tick.
+    pub draw: RaceDraw,
+    before: Between,
+}
+
+impl Live {
+    /// The race as a picture shows it: at a part of the way between the last two ticks, or as it stands.
+    pub fn seen(&self, between: Option<(f32, u32)>, camera: &mut free::FreeCamera) -> RaceDraw {
+        let mut draw = self.draw.clone();
+        if let Some((part, wait)) = between {
+            self.before.place(&mut draw, part, wait);
+        }
+        draw.paused = self.world.session.paused != 0;
+        draw.views.iter_mut().for_each(|view| camera.place(view));
+        draw
+    }
+}
+
+impl Game {
+    /// What the race reads of the profile (0x8d9960).
+    fn settings(&self) -> [PlayerSettings; 2] {
+        let Some(p) = self.career.profile() else {
+            return [PlayerSettings::default(); 2];
+        };
+        std::array::from_fn(|i| PlayerSettings {
+            automatic: p.automatic != 0,
+            camera: p.camera[i],
+            catch_up: p.catch_up,
+            wheel_strength: p.feedback_strength[i],
+            wheel_linearity: p.wheel_linearity[i],
+            controller: p.controller[i],
+            vibration: p.vibration[i] != 0,
+        })
+    }
+
+    /// 0x49f610. The loading picture is on the screen.
+    pub(super) async fn make_race(&mut self) -> Result<(), String> {
+        let demo = self.demo.runs();
+        let flow = if demo { Flow::Demo } else { self.flow.flow() };
+        if self.again {
+            race_setup::restart(&self.career, &mut self.flow.race, flow);
+        }
+        let race = self.flow.race.clone();
+        self.flow.choose(&race);
+        self.files.prepare(&Loader::wanted(&self.career, &race)).await;
+        self.sound.load_music(List::Race, &mut self.generators.engine)?;
+
+        let state = self.host.state();
+        let (window, refresh_rate) = (state.window, state.refresh_rate);
+        drop(state);
+        let mut rng = self.generators.clone();
+        rng.game = self.career.rng.clone();
+        let last = self.last.take();
+        let around = Around {
+            flow: (if demo { 1 } else { self.flow.flow().numbers().0 }, self.flow.single),
+            settings: self.settings(),
+            menu_liveries: self.flow.menu_liveries,
+            rng,
+            game_time: self.game_time,
+            refresh_rate,
+            segment_limits: last.as_ref().map_or(props::FIRST_LIMITS, |w| create::segment_limits(w)),
+            window,
+            tick_dt: self.tick_dt,
+            demo,
+            replay: if std::mem::take(&mut self.watch) {
+                self.recording.clone()
+            } else {
+                None
+            },
+        };
+        let setup = self.loader.setup(&self.career, &race, flow, around)?;
+        let mut world = create::create_race(setup);
+        if let Some(last) = &last {
+            create::carry_on(&mut world, last);
+        }
+        self.clear_new_records();
+
+        let track = world.flow.race.track.clone();
+        let humans = world.flow.race.humans.max(0) as usize;
+        let cars = load::drawn_cars(&self.career, &race);
+        let kinds: Vec<i32> = {
+            let renderer = &mut self.host.state_mut().renderer;
+            renderer.load_race(&track, humans.max(1), &cars)?;
+            renderer.moving_objects().iter().map(|m| m.0).collect()
+        };
+        let heard = load::by_grid(&race, |e| {
+            let name = &self.career.content.cars[e.car].name;
+            let record = world.db.cars.iter().find(|c| c.name == *name);
+            (record.map_or(0, |c| c.index as u16), e.player >= 0)
+        });
+        self.sound.load_race(RaceSetup {
+            track: &track,
+            cars: &heard,
+            humans,
+            mode: race.mode,
+            animated: &kinds,
+        })?;
+        let hud = match self.hud.take().filter(|_| self.again) {
+            Some(hud) => hud,
+            None => Hud::new(&self.files.get, &self.career.content, &world),
+        };
+        self.live = Some(Live {
+            draw: race_draw(&world),
+            world,
+            hud,
+            before: Between::default(),
+        });
+        (self.unseen, self.new_step) = (0.0, true);
+        Ok(())
+    }
+
+    /// 0x532460: the marks of new times go when a race is made and when it is taken down.
+    fn clear_new_records(&mut self) {
+        if let Some(slot) = self.career.current {
+            self.career.records[slot].clear_new();
+        }
+    }
+
+    /// 0x49f8f0. Some of the race goes on in the next one.
+    pub(super) fn destroy_race(&mut self) {
+        let Some(live) = self.live.take() else { return };
+        let Live { world, hud, .. } = live;
+        self.career.rng = world.rng.game.clone();
+        self.generators = world.rng.clone();
+        self.game_time = world.clock.game_time;
+        self.last = Some(Box::new(world));
+        self.hud = Some(hud);
+        self.input.race_destroyed();
+        self.clear_new_records();
+        self.stopped_by_focus = false;
+    }
+
+    /// A tick of the race (0x49a6a0 with step 1), with this row of the frame table.
+    pub(super) fn tick(&mut self, row: i32) {
+        let settings = self.settings();
+        let state = self.host.state();
+        let (window, refresh_rate) = (state.window, state.refresh_rate);
+        drop(state);
+        let Some(live) = &mut self.live else { return };
+        let w = &mut live.world;
+        (w.clock.rate_index, w.clock.replay_rate_index) = (row, 0);
+        (w.clock.refresh_rate, w.clock.frame_dt) = (refresh_rate, self.pacing.frame_dt);
+        (w.window, w.settings) = (window, settings);
+        w.speaking = self.sound.is_speaking();
+        let counting = w.session.flags & 1 != 0;
+        live.before.before_tick(&live.draw);
+        tick::game_tick(w);
+        live.draw = race_draw(w);
+        self.tick_dt = w.clock.tick_dt;
+        self.unseen = (r(self.unseen) + w.clock.tick_dt).s();
+        self.new_step = true;
+        // 0x4d3610: a change of the view stays in the profile, and does not count as a change of the settings
+        if let Some(p) = self.career.profile_mut().filter(|_| w.clock.attract_demo == 0) {
+            p.camera = w.settings.each_ref().map(|s| s.camera);
+        }
+        let started = !counting && w.session.flags & 1 != 0;
+        let over = w.flow.stage == session::stage::RACE_OVER;
+        self.take_output();
+        if started {
+            self.set_race_keys();
+        }
+        if over && self.flow.stage == Stage::Race {
+            self.flow.go(Stage::RaceOver);
+            self.set_keys(Keys::None);
+        }
+    }
+
+    /// The demo has come to the end of its race.
+    pub(super) fn demo_is_over(&self) -> bool {
+        self.demo.runs() && (self.live.as_ref()).is_some_and(|l| l.world.flow.stage == session::stage::UI)
+    }
+
+    /// The driving keys, or those of a replay (0x4ecc80).
+    fn set_race_keys(&mut self) {
+        let Some(live) = &self.live else { return };
+        let w = &live.world;
+        let keys = if w.clock.replay_mode == mode::PLAYING {
+            Keys::Replay
+        } else {
+            Keys::Race {
+                humans: w.flow.race.humans.clamp(0, 2) as u8,
+            }
+        };
+        if w.clock.attract_demo == 0 {
+            self.set_keys(keys);
+        }
+    }
+
+    /// Takes sounds, forces and lap records out of the race.
+    pub(super) fn take_output(&mut self) {
+        let Some(live) = &mut self.live else { return };
+        let output = &mut live.world.output;
+        let sounds = std::mem::take(&mut output.sounds);
+        let forces = std::mem::take(&mut output.wheel_forces);
+        let records = std::mem::take(&mut output.records);
+        let offers: Vec<_> = (records.iter())
+            .map(|r| (live.world.db.cars[r.car.i()].name.clone(), r.time_ms))
+            .collect();
+        self.hear(&sounds);
+        let now = (self.host.now() * 1000.0) as u64 as u32;
+        for (player, force) in forces {
+            self.input.wheel_force(usize::from(player), force, now);
+        }
+        // 0x4ec810
+        for (car, time) in offers {
+            let (Some(slot), Some(car)) = (self.career.current, self.career.content.car_by_name(&car)) else {
+                continue;
+            };
+            let car = &self.career.content.cars[car];
+            let name = self.career.profiles[slot].high_score_name.to_string();
+            self.career.records[slot].insert(self.flow.race.track, car.class as usize, time, car.text, &name);
+        }
+    }
+
+    pub(super) fn draw_hud(&mut self, dt: f32, list: &mut DrawList) {
+        let settings = self.career.profile().map_or(
+            HudSettings {
+                units: 1,
+                track_map: true,
+            },
+            |p| HudSettings {
+                units: p.units,
+                track_map: p.track_map != 0,
+            },
+        );
+        let Some(live) = self.live.as_mut().filter(|_| !self.camera.hud_hidden) else {
+            return;
+        };
+        live.hud.draw(&mut live.world, settings, dt, list);
+        let bests = live.hud.take_bests();
+        if let Some(p) = self.career.profile_mut() {
+            for (best, new) in [&mut p.best_drift, &mut p.best_air, &mut p.best_wheelspin]
+                .into_iter()
+                .zip(bests)
+            {
+                *best = new.unwrap_or(*best);
+            }
+        }
+        self.take_output();
+    }
+
+    /// Engines, tyres and ambience after the pass (0x4948d0).
+    pub(super) fn race_sounds(&mut self) {
+        let Some(live) = &self.live else { return };
+        let mut race = race_sound(&live.world);
+        let objects = self.host.state().renderer.moving_objects();
+        race.animated = objects.iter().map(|(_, [x, y, z])| vec3(*x, *y, *z)).collect();
+        self.sound.race(&race);
+    }
+
+    /// Carries out [`Force`].
+    pub(super) fn force_results(&mut self) {
+        let forced = std::mem::take(&mut self.host.state_mut().forced);
+        let Some(live) = &mut self.live else { return };
+        let w = &mut live.world;
+        for force in forced {
+            match force {
+                Force::Won(won) => w.flow.results.won = won,
+                Force::Finished(finished) => w.flow.results.finished[0] = finished,
+                Force::Place(place) => {
+                    let Some(own) = w.session.players[0].map(|c| c.i()) else {
+                        continue;
+                    };
+                    let place = place as u8;
+                    if let Some(other) = w.cars.iter().position(|c| c.place == place) {
+                        w.cars[other].place = w.cars[own].place;
+                    }
+                    w.cars[own].place = place;
+                }
+            }
+        }
+    }
+
+    /// 0x49ef30: the pause menu of a player.
+    pub(super) fn pause(&mut self, player: usize) {
+        let Some(live) = &mut self.live else { return };
+        if !session::pause(&mut live.world) {
+            return;
+        }
+        self.flow.show = Show::RaceAndPage;
+        self.flow.open(if player == 1 {
+            Module::PauseOptionsPlayer2
+        } else {
+            Module::PauseOptionsPlayer1
+        });
+        self.page = super::Page::Wanted;
+        self.take_output();
+    }
+
+    /// Lets `f` start the time of the race again. Until its next tick the last measured time counts as its tick (0x4f8f4f).
+    fn go_on(&mut self, f: impl FnOnce(&mut World)) {
+        if let Some(live) = &mut self.live {
+            live.world.clock.frame_dt = self.pacing.frame_dt;
+            f(&mut live.world);
+        }
+        self.take_output();
+    }
+
+    /// 0x49f000: CONTINUE.
+    pub(super) fn resume(&mut self) {
+        self.go_on(session::resume);
+        self.flow.show = Show::Race;
+        self.flow.go(Stage::Race);
+        self.set_race_keys();
+    }
+
+    /// END RACE and EXIT REPLAY.
+    pub(super) fn give_up(&mut self) {
+        self.go_on(session::request_end);
+        self.flow.show = Show::Race;
+        self.flow.go(Stage::Race);
+    }
+
+    /// 0x4f01a0, before RESTART: the race has a result, and its laps count for the records.
+    pub(super) fn write_results(&mut self) {
+        self.go_on(session::write_results);
+    }
+
+    /// 0x49f0e0: RESTART and RETRY.
+    pub(super) fn restart(&mut self) {
+        self.set_keys(Keys::None);
+        self.flow.go(Stage::Restart);
+    }
+
+    /// 0x499eb0, 0x499ea0: without the window's focus a race opens its pause menu; an intro, a countdown and the race behind the results only stop.
+    pub(super) async fn follow_focus(&mut self, focused: bool) -> Result<(), String> {
+        if std::mem::replace(&mut self.focused, focused) == focused {
+            return Ok(());
+        }
+        if focused {
+            if std::mem::take(&mut self.stopped_by_focus) {
+                self.go_on(|w| session::set_time_scale(w, 1.0));
+            }
+            return Ok(());
+        }
+        if self.demo.runs() {
+            return self.end_demo().await;
+        }
+        let Some(live) = &mut self.live else { return Ok(()) };
+        if live.world.session.paused != 0 {
+            return Ok(());
+        }
+        if live.world.flow.race_state == race_state::RACING {
+            self.pause(0);
+        } else {
+            session::set_time_scale(&mut live.world, 0.0);
+            self.stopped_by_focus = true;
+        }
+        Ok(())
+    }
+
+    /// The free camera reads its keys itself (P:1ee0).
+    pub(super) fn free_camera(&mut self, keys: &[bool; 256], mouse: [f32; 2]) {
+        let any = |list: &[usize]| list.iter().any(|&k| keys[k]);
+        let held = free::Keys {
+            toggle: keys[key::TOGGLE],
+            reset: keys[key::RESET],
+            hud: keys[key::HUD],
+            pause: keys[key::PAUSE],
+            wider: keys[key::WIDER],
+            narrower: keys[key::NARROWER],
+            roll_left: keys[key::ROLL[0]],
+            roll_right: keys[key::ROLL[1]],
+            roll_reset: keys[key::ROLL[2]],
+            forward: keys[key::MOVE[0]],
+            back: keys[key::MOVE[1]],
+            left: keys[key::MOVE[2]],
+            right: keys[key::MOVE[3]],
+            up: keys[key::UP],
+            down: any(&key::DOWN),
+            fast: any(&key::FAST),
+            slow: any(&key::SLOW),
+        };
+        let outcome = self.camera.update(&free::Input {
+            keys: held,
+            mouse,
+            seconds: self.pacing.frame_dt,
+            in_race: self.live.is_some(),
+        });
+        self.host.state_mut().mouse_held = self.camera.on;
+        if let Some(freeze) = outcome.freeze {
+            self.go_on(|w| session::set_time_scale(w, if freeze { 0.0 } else { 1.0 }));
+            if !freeze {
+                self.pacing.restart(self.host.now());
+            }
+        }
+    }
+}

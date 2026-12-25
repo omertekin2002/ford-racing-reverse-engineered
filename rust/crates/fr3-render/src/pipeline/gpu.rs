@@ -51,6 +51,11 @@ impl Constants {
         self.0[18][0] = f32::from(reference) / 255.0;
     }
 
+    /// The same with GREATER: the alpha of a pixel has eight bits.
+    pub fn alpha_test_above(&mut self, reference: u8) {
+        self.0[18][0] = (f32::from(reference) + 1.0) / 255.0;
+    }
+
     /// Switches the alpha test off.
     pub fn no_alpha_test(&mut self) {
         self.0[18][0] = -1.0;

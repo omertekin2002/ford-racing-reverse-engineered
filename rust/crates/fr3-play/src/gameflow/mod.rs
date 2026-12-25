@@ -1,2 +1,568 @@
-//! The gameflow object, the main loop and its clock (`race-flow.md`, `addons-plugin.md` 3). Task: gameflow. It replaces
-//! `front`, `game`, `session`, `cup` and `ui` of this crate.
+//! The game from its start to its end (`race-flow.md`): start-up, main loop, stages, pages, races.
+//!
+//! | file | what | original |
+//! |---|---|---|
+//! | this file | [`Game`], the main loop | 0x49a530, 0x49a6a0 |
+//! | [`flow`] | the gameflow object: stage, page and the pages before it, choices | 0x5917b4 |
+//! | `stages` | what each stage does | 0x49a8e0 |
+//! | `pages` | what the values of a page do and which page is next | 0x49b790, 0x49cbb0 |
+//! | [`race`] | the loaded race: made, stepped, paused, drawn, taken down | 0x49f610 .. 0x49f8f0 |
+//! | [`load`] | its files | 0x49f610 |
+//! | `demo` | the attract demo | 0x499f60 .. 0x49a2c0 |
+//! | `films` | splash picture and films | 0x51c990, 0x42ffb0 |
+//! | [`pacing`] | lengths of passes and ticks | 0x4f8f90 .. 0x4f9320, the plugin |
+//! | [`saves`] | the save file | 0x4b37c0, 0x4b39c0 |
+//! | [`status`] | the state for tests and tools | |
+
+mod demo;
+mod films;
+pub mod flow;
+pub mod load;
+pub mod pacing;
+mod pages;
+pub mod race;
+pub mod saves;
+mod stages;
+pub mod status;
+
+use fr3_api::input::{Action, InputEvent, Phase, RawInput};
+use fr3_api::sound::SoundEvent;
+use fr3_api::ui2d::{DrawList, Layer, Prim};
+use fr3_audio::original::device::SharedDevice;
+use fr3_audio::original::music::List;
+use fr3_audio::original::{Off, Sound, Volumes};
+use fr3_career::Career;
+use fr3_career::rewards::Chain;
+use fr3_input::{Context as Keys, DeviceInfo, Input};
+use fr3_sim::camera::free::FreeCamera;
+use fr3_sim::create::Setup;
+use fr3_sim::replay::{self, Recording};
+use fr3_sim::world::race::race_state;
+use fr3_sim::world::{Generators, World};
+use fr3_sim::{controls, session, tyres};
+use fr3_ui::{Context, FlowView, Module, Outcome, Ui};
+
+use crate::files::GameFiles;
+use crate::host::{Host, Picture};
+use flow::{Gameflow, Move, Show, Stage};
+use load::Loader;
+use pacing::Pacing;
+use race::Live;
+use saves::Saves;
+use status::{CarStatus, Status};
+
+/// Where the sound is mixed when that is not in this process (the browser's audio worklet).
+pub trait RemoteDevice {
+    /// Takes the calls of a pass.
+    fn send(&mut self, message: &[u8]);
+    /// Which sounds have ended since the last call.
+    fn ended(&mut self) -> Vec<u8>;
+}
+
+/// Who plays the sound.
+pub enum Speakers {
+    /// A device of this process.
+    Here(SharedDevice),
+    /// Another one.
+    Elsewhere(Box<dyn RemoteDevice>),
+}
+
+/// How the game starts.
+pub struct Options {
+    /// The files of the game.
+    pub files: GameFiles,
+    /// The save file.
+    pub saves: Box<dyn Saves>,
+    /// See [`Speakers`].
+    pub speakers: Speakers,
+    /// Language number: 0 English, 1 US, 2 French, 3 German, 4 Italian, 5 Spanish (`addons-plugin.md` 7).
+    pub language: i32,
+    /// `nomusic` or `nosound` of the command line.
+    pub off: Option<Off>,
+    /// Without the splash picture and the films at the start, as in the reference harness.
+    pub skip_intro: bool,
+    /// The clock in milliseconds that seeds the generator of effects and music (0x42adc0).
+    pub seed: u32,
+    /// Pads and wheels, pad 1 first ([`Input::set_devices`]).
+    pub devices: Vec<DeviceInfo>,
+}
+
+/// How the game ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Exit {
+    /// EXIT TO OS was confirmed.
+    Quit,
+}
+
+/// State of the page (0x591a80).
+#[derive(Clone, Debug, Default, PartialEq)]
+enum Page {
+    /// 3: the page of the gameflow object is to be opened.
+    #[default]
+    Wanted,
+    /// 4: it is open.
+    Open,
+    /// 1 or 2: it has ended.
+    Ended(Outcome),
+}
+
+/// The game.
+pub struct Game {
+    host: Host,
+    files: GameFiles,
+    saves: Box<dyn Saves>,
+    remote: Option<Box<dyn RemoteDevice>>,
+    career: Career,
+    input: Input,
+    ui: Ui,
+    sound: Sound,
+    loader: Loader,
+    flow: Gameflow,
+    page: Page,
+    pacing: Pacing,
+    /// Length of the last tick, also in the menus (0x8e3550).
+    tick_dt: f32,
+    /// Seconds that were simulated (0x5917c4), while no race is loaded.
+    game_time: f32,
+    /// The generators but that of the game, which is the career's outside races.
+    generators: Generators,
+    live: Option<Live>,
+    /// The HUD of the race before: RESTART keeps it.
+    hud: Option<fr3_ui::hud::Hud>,
+    /// The race before, from which some things go on.
+    last: Option<Box<World>>,
+    /// The race that can be watched.
+    recording: Option<Recording>,
+    /// VIEW REPLAY was chosen: the next race is the recorded one (0x524690).
+    watch: bool,
+    /// The next race is the same again (0x5917d4).
+    again: bool,
+    rewards: Option<Chain>,
+    demo: demo::Demo,
+    camera: FreeCamera,
+    /// This pass neither steps nor draws (0x5917bc).
+    skip: bool,
+    /// Time of the ticks since the last picture, which the page over a race and the HUD count with.
+    unseen: f32,
+    /// The race has made a tick since the last picture.
+    new_step: bool,
+    /// The window had the focus in the last pass; it lost it while the race could only be stopped (0x499ef4).
+    focused: bool,
+    stopped_by_focus: bool,
+    quit: bool,
+    passes: u64,
+}
+
+impl Game {
+    /// Reads what the menus need (0x51c760).
+    pub async fn start(host: Host, options: Options) -> Result<Self, String> {
+        let files = options.files;
+        let get = files.get.clone();
+        let mut career = Career::new(&*get, options.language)?;
+        career.current = None;
+        let mut input = Input::new(&*get).map_err(|e| e.to_string())?;
+        input.set_devices(options.devices);
+        let (mut sound, remote) = match options.speakers {
+            Speakers::Here(device) => (Sound::with_device(get.clone(), device)?, None),
+            Speakers::Elsewhere(remote) => (Sound::remote(get.clone())?, Some(remote)),
+        };
+        if let Some(off) = options.off {
+            sound.switch_off(off);
+        }
+        sound.set_language(options.language)?;
+        let refresh_rate = host.state().refresh_rate;
+        let mut game = Self {
+            files,
+            saves: options.saves,
+            remote,
+            career,
+            input,
+            ui: Ui::new(get.clone()),
+            sound,
+            loader: Loader::new(get),
+            flow: Gameflow::default(),
+            page: Page::Wanted,
+            pacing: Pacing::new(host.now(), refresh_rate),
+            tick_dt: 0.0,
+            game_time: 0.0,
+            generators: Setup::first_generators(options.seed),
+            live: None,
+            hud: None,
+            last: None,
+            recording: None,
+            watch: false,
+            again: false,
+            rewards: None,
+            demo: demo::Demo::default(),
+            camera: FreeCamera::default(),
+            skip: false,
+            unseen: 0.0,
+            new_step: false,
+            focused: true,
+            stopped_by_focus: false,
+            quit: false,
+            passes: 0,
+            host,
+        };
+        if !options.skip_intro {
+            game.splash().await;
+            for film in ["EMPIRE25", "RAZOR25", "INTRO25"] {
+                game.film(&format!("ANIMS/EUROPEAN/{film}.WMV"), 1.0, false).await;
+            }
+        }
+        // 0x51c760: the loading picture stands while the tables are read
+        game.loading_picture(Module::LoadingRace).await;
+        game.loader.read_tables()?;
+        game.sound.load_music(List::Menu, &mut game.generators.engine)?;
+        game.pacing.restart(game.host.now());
+        Ok(game)
+    }
+
+    /// The main loop, 0x49a530.
+    pub async fn run(mut self) -> Result<Exit, String> {
+        while !self.quit {
+            self.pass().await?;
+        }
+        self.sound.unload_race()?;
+        self.flush();
+        Ok(Exit::Quit)
+    }
+
+    async fn pass(&mut self) -> Result<(), String> {
+        self.skip = false;
+        self.passes += 1;
+        self.pacing.refresh_rate = self.host.state().refresh_rate;
+        self.read_input().await?;
+        self.force_results();
+        self.rumble();
+        self.sound.mix(self.pacing.frame_dt);
+        self.update_flow().await?;
+        self.note_status();
+        if self.quit {
+            return Ok(());
+        }
+        if self.skip {
+            // 0x40b010 and 0x4f9140 at 0x49a645
+            self.pacing.restart(self.host.now());
+            self.set_tick(self.pacing.frame_dt);
+            return Ok(());
+        }
+        if self.runs() {
+            self.race_pass().await?;
+        } else {
+            self.still_pass().await;
+        }
+        self.race_sounds();
+        Ok(())
+    }
+
+    /// A race is loaded and its time runs: the plugin takes over the pacing (P:93c0).
+    fn runs(&self) -> bool {
+        self.live.as_ref().is_some_and(|l| l.world.clock.time_scale == 1.0)
+    }
+
+    /// Pictures until the next tick is due, then the tick (P:bad0).
+    async fn race_pass(&mut self) -> Result<(), String> {
+        if self.pacing.begin_ticks(self.host.now()) {
+            while !self.pacing.is_due(self.host.now()) {
+                let (part, wait) = self.pacing.between(self.host.now());
+                self.draw(self.unseen, Some((part, wait))).await;
+            }
+        } else {
+            (self.unseen, self.new_step) = (0.0, false);
+        }
+        let row = self.pacing.begin_tick(self.host.now());
+        self.tick(row);
+        let replayed = self.live.as_ref().map_or(0, |l| match l.world.clock.replay_mode {
+            replay::mode::PLAYING => l.world.clock.replay_rate_index,
+            _ => 0,
+        });
+        self.pacing.end_tick(self.host.now(), replayed);
+        if self.demo_is_over() {
+            self.end_demo().await?;
+        }
+        Ok(())
+    }
+
+    /// A pass of the exe's own loop: menus, or a race that stands still.
+    async fn still_pass(&mut self) {
+        if self.live.is_none() {
+            let (_, dt) = self.pacing.menu_tick();
+            self.set_tick(dt);
+            self.game_time = (fr3_base::r(self.game_time) + dt).s();
+        } else {
+            self.set_tick(0.0);
+        }
+        self.new_step = false;
+        self.draw(self.pacing.frame_dt, None).await;
+        let end = self.pacing.end_of_pass(self.host.now(), 0);
+        self.wait_until(end).await;
+        self.pacing.measure(self.host.now());
+    }
+
+    fn set_tick(&mut self, dt: f32) {
+        self.tick_dt = dt;
+        if let Some(live) = &mut self.live {
+            live.world.clock.set_tick(dt);
+        }
+    }
+
+    /// 0x5257e0: makes the picture, with the menus' own pass in it (0x47c5c0), and shows it. `dt`: the time that page and HUD go on by.
+    /// `between`: the part of the way from tick to tick at which the race is seen.
+    async fn draw(&mut self, dt: f32, between: Option<(f32, u32)>) {
+        let mut picture = Picture::default();
+        let list = &mut picture.list;
+        let (scenes, page) = (
+            self.flow.show != Show::Page,
+            matches!(self.flow.show, Show::Page | Show::RaceAndPage),
+        );
+        if let Some(live) = self.live.as_ref().filter(|_| scenes) {
+            picture.race = Some(live.seen(between, &mut self.camera));
+            picture.new_step = self.new_step;
+            for view in 0..live.draw.views.len() as u8 {
+                list.push(Layer::Raw, Prim::Scene(view));
+            }
+        }
+        if page {
+            self.page_pass(dt, list);
+        } else {
+            self.draw_hud(dt, list);
+            let window = self.host.state().window;
+            self.ui.draw_safe_area(window, list);
+        }
+        (self.unseen, self.new_step) = (0.0, false);
+        self.show(picture).await;
+    }
+
+    /// The open page: animations, handlers, picture.
+    fn page_pass(&mut self, dt: f32, list: &mut DrawList) {
+        let mut sounds = Vec::new();
+        let outcome = self.with_page(dt, |ui, cx| {
+            let outcome = ui.frame(cx, &mut sounds);
+            ui.draw(cx, list);
+            outcome
+        });
+        self.hear(&sounds);
+        if outcome != Outcome::Open {
+            self.page = Page::Ended(outcome);
+        }
+    }
+
+    /// Gives a page what it can see and change.
+    fn with_page<T>(&mut self, dt: f32, f: impl FnOnce(&mut Ui, &mut Context) -> T) -> T {
+        let view = self.view(dt);
+        let window = self.host.state().window;
+        let mut cx = Context {
+            career: &mut self.career,
+            world: self.live.as_ref().map(|l| &l.world),
+            flow: &view,
+            input: &mut self.input,
+            window,
+            dt,
+        };
+        f(&mut self.ui, &mut cx)
+    }
+
+    fn view(&self, dt: f32) -> FlowView {
+        let f = &self.flow;
+        FlowView {
+            flow: f.kind,
+            single_type: f.single,
+            race: if self.live.is_some() { &f.race } else { &f.pending }.clone(),
+            controls_player: f.controls_player,
+            replay_valid: self.recording.is_some(),
+            cars: f.cars,
+            network_class: 0,
+            reward: f.rewards[0],
+            other_reward: f.rewards[1],
+            network: Vec::new(),
+            from_back: f.moved == Move::Back,
+            current: fr3_career::rewards::Current {
+                single_type: f.single,
+                ..f.choice
+            },
+            // while a race runs, a picture shows the time of all ticks since the last one
+            tick_dt: Some(if self.runs() { dt } else { self.tick_dt }),
+        }
+    }
+
+    /// Input of a pass and what it does (0x477ec0).
+    async fn read_input(&mut self) -> Result<(), String> {
+        let mut taken = self.host.take_input();
+        taken.devices.race = self.live.is_some();
+        taken.devices.now_ms = (self.host.now() * 1000.0) as u64 as u32;
+        // the plugin asks for the focus once per pass (P:c880)
+        self.follow_focus(taken.devices.focused).await?;
+        let profile = self.career.profile().filter(|_| !self.demo.runs());
+        let events = self.input.poll(&taken.devices, profile, self.pacing.frame_dt);
+        self.free_camera(&taken.devices.keys, taken.mouse);
+        self.give(&events, &taken.raw);
+        if events.iter().any(|e| e.action == Action::EndDemo) && self.demo.runs() {
+            self.end_demo().await?;
+        }
+        Ok(())
+    }
+
+    /// Gives the events to the page or the race.
+    fn give(&mut self, events: &[InputEvent], raw: &[RawInput]) {
+        if self.page_is_open() {
+            let outcome = self.with_page(self.pacing.frame_dt, |ui, cx| {
+                ui.input(events, raw, cx);
+                ui.outcome()
+            });
+            let sounds = self.ui.take_sounds();
+            self.hear(&sounds);
+            if outcome != Outcome::Open {
+                self.page = Page::Ended(outcome);
+            }
+            self.remember_liveries();
+            return;
+        }
+        for e in events {
+            let pressed = e.phase == Phase::Pressed;
+            match e.action {
+                Action::Pause if pressed => self.pause(usize::from(e.player)),
+                Action::SkipIntro if pressed => {
+                    if let Some(live) = &mut self.live {
+                        session::skip_intro(&mut live.world);
+                    }
+                }
+                Action::DebugBorder => self.with_page(0.0, |ui, cx| ui.input(&[*e], &[], cx)),
+                _ => {
+                    if let Some(live) = &mut self.live {
+                        controls::apply(&mut live.world, e);
+                    }
+                }
+            }
+        }
+        self.take_output();
+    }
+
+    /// A page takes the input: it is open or has just ended.
+    fn page_is_open(&self) -> bool {
+        self.flow.stage == Stage::Page && self.page != Page::Wanted && !self.demo.runs()
+    }
+
+    /// Vibration and wheel force (0x497ed0).
+    fn rumble(&mut self) {
+        let mut feedback = None;
+        let mut events = Vec::new();
+        if let Some(live) = &mut self.live {
+            let w = &mut live.world;
+            let running = w.flow.race_state == race_state::RACING && w.session.paused == 0;
+            if running {
+                tyres::surface_rumble(w);
+            }
+            events = std::mem::take(&mut w.output.rumble);
+            let own = |p: usize| {
+                let car = w.session.players[p];
+                car.is_some_and(|c| w.cars[c.i()].control == fr3_sim::world::car::control::PLAYER_ACTIVE)
+                    && !w.session.feedback_off[p]
+            };
+            let counting = w.session.flags & 1 != 0;
+            feedback = Some(fr3_input::RaceFeedback {
+                running,
+                humans: w.flow.race.humans.max(0) as usize,
+                on: counting && w.flow.race_state != race_state::OVER && w.session.paused == 0,
+                own: [own(0), own(1)],
+            });
+        }
+        let profile = self.career.profile();
+        self.input.feedback(&events, feedback, profile, self.pacing.frame_dt);
+        self.host.state_mut().motors = self.input.outputs().collect();
+    }
+
+    /// Plays sounds of input, pages and race.
+    fn hear(&mut self, events: &[SoundEvent]) {
+        if !events.is_empty() {
+            let playing = |l: &Live| l.world.clock.replay_mode == replay::mode::PLAYING;
+            let replay = self.live.as_ref().is_some_and(playing);
+            self.sound.events(events, replay);
+        }
+    }
+
+    /// Hands the calls of the pass to a device elsewhere.
+    fn flush(&mut self) {
+        if let Some(remote) = &mut self.remote {
+            let message = self.sound.take_message();
+            if !message.is_empty() {
+                remote.send(&message);
+            }
+            self.sound.receive_ended(&remote.ended());
+        }
+    }
+
+    async fn show(&mut self, picture: Picture) {
+        self.flush();
+        self.host.present(picture).await;
+    }
+
+    async fn wait_until(&mut self, time: f64) {
+        self.flush();
+        self.host.wait_until(time).await;
+    }
+
+    /// The volumes of the profile in use.
+    fn volumes(&self) -> Option<Volumes> {
+        self.career.profile().map(|p| Volumes {
+            race_music: p.volumes[2],
+            menu_music: p.volumes[3],
+            effects: p.volumes[4],
+            speech: p.volumes[5],
+        })
+    }
+
+    /// Makes the bindings of a context the active ones.
+    fn set_keys(&mut self, keys: Keys) {
+        self.input.set_context(keys, self.career.profile());
+    }
+
+    fn note_status(&mut self) {
+        let f = &self.flow;
+        let mut status = Status {
+            stage: f.stage as i32,
+            module: f.module.map_or(0, |m| m as i32),
+            depth: f.depth(),
+            race_state: race_state::FRONT_END,
+            kind: f.kind,
+            single: f.single,
+            show: f.show as i32,
+            race: self.live.is_some(),
+            demo: self.demo.runs(),
+            game_time: self.game_time,
+            frame_dt: self.pacing.frame_dt,
+            rng: self.career.rng.0,
+            profile: self.career.current,
+            passes: self.passes,
+            ..Status::default()
+        };
+        if let Some(live) = &self.live {
+            let w = &live.world;
+            status.race_state = w.flow.race_state;
+            status.paused = w.session.paused != 0;
+            status.replay = w.clock.replay_mode;
+            status.track.clone_from(&w.flow.race.track);
+            (status.mode, status.laps, status.level) = (w.flow.race.mode, w.flow.race.laps, w.session.level);
+            (status.game_time, status.ticks, status.row) = (w.clock.game_time, w.ticks as u32, w.clock.rate_index);
+            status.rng = w.rng.game.0;
+            status.cars = (w.flow.race.participants.iter())
+                .map(|p| {
+                    let car = &w.cars[p.grid_index as usize];
+                    CarStatus {
+                        grid: p.grid_index,
+                        name: p.car_name.clone(),
+                        livery: p.livery,
+                        player: p.player,
+                        control: car.control,
+                        progress: car.progress,
+                        lap: car.lap.into(),
+                        position: car.place.into(),
+                        speed: car.speed,
+                        place: [car.matrix.pos.x, car.matrix.pos.y, car.matrix.pos.z],
+                    }
+                })
+                .collect();
+        }
+        self.host.state_mut().status = status;
+    }
+}

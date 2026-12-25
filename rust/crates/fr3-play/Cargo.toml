@@ -1,7 +1,7 @@
 [package]
 name = "fr3-play"
 version = "0.1.0"
-description = "The playable Rust build of Ford Racing 3: one race on a real track, the player's car on the keyboard against five AI rivals, drawn with fr3-render, natively or in the browser (WebGPU or WebGL2)."
+description = "Ford Racing 3: the game from its start to its end, with every menu, mode, cup and challenge, in a window or in the browser (WebGPU or WebGL2)."
 edition.workspace = true
 publish.workspace = true
 
@@ -9,34 +9,36 @@ publish.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+fr3-api = { path = "../fr3-api" }
 fr3-audio = { path = "../fr3-audio", default-features = false }
+fr3-base = { path = "../fr3-base" }
+fr3-career = { path = "../fr3-career" }
 fr3-formats = { path = "../fr3-formats" }
-fr3-physics = { path = "../fr3-physics" }
+fr3-input = { path = "../fr3-input" }
 fr3-render = { path = "../fr3-render" }
+fr3-sim = { path = "../fr3-sim" }
+fr3-ui = { path = "../fr3-ui" }
 fr3-vfs = { path = "../fr3-vfs", default-features = false }
-glam = "0.30"
-winit = "0.30"
-web-time = "1"
+fr3-video = { path = "../fr3-video" }
+gilrs = "0.11"
 log = "0.4"
 ruzstd = "0.8"
-# Cup saves (`cup_progress`) are JSON, in the TypeScript build's format.
 serde_json = "1"
-
-[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-miniz_oxide = "0.8"
+web-time = "1"
+winit = "0.30"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-# Native builds play through cpal; the browser build mixes in an audio worklet (see `audio`).
+# Native builds play through cpal; the browser mixes in an audio worklet (`web`).
 fr3-audio = { path = "../fr3-audio", features = ["output"] }
 fr3-vfs = { path = "../fr3-vfs" }
-pollster = "0.4"
 png = "0.18"
+pollster = "0.4"
 zstd = "0.13"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-wgpu = { version = "31", features = ["webgl"] }
+console_error_panic_hook = "0.1"
+js-sys = "0.3"
 wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4"
-js-sys = "0.3"
-web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlCanvasElement", "Response", "Location", "UrlSearchParams", "console", "Performance", "Storage"] }
-console_error_panic_hook = "0.1"
+web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlCanvasElement", "Response", "Location", "UrlSearchParams", "console", "Storage", "XmlHttpRequest", "XmlHttpRequestResponseType"] }
+wgpu = { version = "31", features = ["webgl"] }

@@ -4,9 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ford Racing 3 (Rust build)</title>
-<!-- Fetch the module, the wasm and the base pack at once (the wasm and the packs in the first script below). -->
 <link rel="modulepreload" href="fr3_play.js">
-<link rel="preload" href="fr3_audio_worklet.wasm" as="fetch" crossorigin>
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
   canvas { display: block; width: 100vw; height: 100vh; outline: none; }
@@ -16,61 +14,38 @@
 <body>
 <canvas id="fr3" tabindex="0"></canvas>
 <div id="status">Loading...</div>
-<script>
-  // Start the game's downloads before its module has arrived and started: the wasm and the base pack at once and,
-  // for a page opened straight into a race, that race's track and car packs (packs.json names them) the moment the
-  // wasm's last byte is in, so that they come in while it compiles and starts instead of slowing its download. The
-  // game takes each pack from this map when it asks for it (fetch_bytes in src/lib.rs); anything else it fetches.
-  window.fr3Prefetched = new Map();
-  window.fr3PrefetchRace = () => {};
-  window.fr3Wasm = (() => {
-    const params = new URLSearchParams(location.search);
-    const bytes = url => fetch(url).then(r => r.ok ? r.arrayBuffer() : Promise.reject(new Error(`${url}: HTTP ${r.status}`)));
-    const take = url => { const p = bytes(url); p.catch(() => {}); window.fr3Prefetched.set(url, p); };
-    // The same test as the game's: any race option skips the menu, unless `menu` asks for it.
-    const race = ["track", "car", "laps", "mode", "autopilot", "race", "opponents", "field"].some(name => params.has(name)) && !params.has("menu");
-    if (race && !params.has("pack")) {
-      const list = fetch("packs.json").then(r => r.ok ? r.json() : null).catch(() => null);
-      let started = false;
-      window.fr3PrefetchRace = () => {
-        if (started) return;
-        started = true;
-        list.then(list => {
-          if (!list) return;
-          const track = (params.get("track") ?? list.track).toUpperCase(), car = (params.get("car") ?? list.car).toUpperCase();
-          for (const file of [list.tracks[track], list.cars[car]]) if (file) take(file);
-        });
-      };
-    }
-    // The wasm, passed on as it streams in (instantiateStreaming compiles it meanwhile), noting its end.
-    const wasm = fetch("fr3_play_bg.wasm").then(response => {
-      if (!response.ok || !response.body) return response;
-      const reader = response.body.getReader();
-      const body = new ReadableStream({
-        async pull(controller) {
-          const { done, value } = await reader.read();
-          if (done) { controller.close(); window.fr3PrefetchRace(); } else controller.enqueue(value);
-        },
-      });
-      return new Response(body, { status: response.status, headers: response.headers });
-    });
-    take(params.get("pack") ?? "base.pak");
-    if (!params.has("pack")) { take("ui.pak"); if (!race) take("ui-title.pak"); }
-    return wasm;
-  })();
-</script>
 <script type="module">
-  import init, { fr3_stats } from "./fr3_play.js";
+  // The base pack comes while the module compiles; the game takes it from this map (start_fetch in src/web.rs).
+  window.fr3Prefetched = new Map();
+  const base = fetch("base.pak").then(r => r.ok ? r.arrayBuffer() : Promise.reject(new Error(`base.pak: HTTP ${r.status}`)));
+  base.catch(() => {});
+  window.fr3Prefetched.set("base.pak", base);
+
+  const { Fr3DeviceOutput } = await import("./device_output.js");
+  window.fr3Output = new Fr3DeviceOutput("device-worklet.js", "fr3_audio_worklet.wasm");
+
+  // Vibration of a pad with the usual layout: an effect lasts a tenth of a second and is started anew while the game wants it.
+  window.fr3Rumble = (index, strength) => {
+    const pads = [...navigator.getGamepads()].filter(pad => pad && pad.mapping === "standard");
+    pads[index]?.vibrationActuator?.playEffect("dual-rumble", { duration: strength > 0 ? 100 : 0, strongMagnitude: strength, weakMagnitude: strength }).catch(() => {});
+  };
+
   const status = document.getElementById("status");
-  init({ module_or_path: window.fr3Wasm }).then(() => { window.fr3PrefetchRace(); window.fr3Stats = () => JSON.parse(fr3_stats() || "{}"); })
-    .catch(error => { status.textContent = `Failed: ${error}`; });
-  const poll = setInterval(() => {
-    let stats = {};
-    if (!window.fr3Stats) return;
-    try { stats = window.fr3Stats(); } catch { return; }
-    if (stats.error) { status.textContent = `Failed: ${stats.error}`; clearInterval(poll); }
-    else if (stats.frames) { status.textContent = ""; document.getElementById("fr3").focus(); clearInterval(poll); }
-  }, 250);
+  const canvas = document.getElementById("fr3");
+  try {
+    const { default: init, fr3_status } = await import("./fr3_play.js");
+    await init({ module_or_path: "fr3_play_bg.wasm" });
+    window.fr3Status = () => JSON.parse(fr3_status() || "{}");
+    const poll = setInterval(() => {
+      const state = window.fr3Status();
+      if (state.error) status.textContent = `The game stopped: ${state.error}`;
+      else if (state.ended) status.textContent = "The game has ended. Reload the page to play again.";
+      else if (state.turns) { if (status.textContent) canvas.focus(); status.textContent = ""; }
+      if (state.error || state.ended) clearInterval(poll);
+    }, 250);
+  } catch (error) {
+    status.textContent = `Failed: ${error}`;
+  }
 </script>
 </body>
 </html>

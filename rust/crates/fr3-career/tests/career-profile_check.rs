@@ -114,7 +114,7 @@ fn compare(file: &str) -> (i32, i32) {
         c.profiles[0].level = number(6);
         let mut race = if again {
             let mut race = before.clone();
-            race.restart(&c.content);
+            restart(&c, &mut race, flow);
             race
         } else if let Some(cup) = f[0].strip_prefix("cup ") {
             let (cup, round) = cup.split_once(' ').unwrap();

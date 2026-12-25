@@ -140,6 +140,8 @@ pub struct Mover {
     length: f32,
     /// Time of its skeleton, s, and the length of that animation.
     pub skeleton: [f32; 2],
+    /// What it is, for its sound: index of `fr3_formats::data::names::ANIMATED_OBJECTS` (+0x00).
+    pub kind: i32,
     /// Runs all the time; others wait for a camera in their box.
     pub endless: bool,
     /// Under way.
@@ -310,13 +312,37 @@ fn frame_texture(set: &ModelSet, n: usize) -> Option<FrameTexture> {
     })
 }
 
+/// 0x45de00: the kind of an object by the name of its shape. A helicopter and a boat may have more letters behind.
+fn kind(name: &str) -> i32 {
+    match name {
+        "C_CXXX" => 1,
+        "F_XV" => 2,
+        _ if name.starts_with("HELICOPTER") => 3,
+        "AIRBOAT" => 4,
+        "LIGHTAIRCRAFT" => 5,
+        _ if name.starts_with("BOAT") => 6,
+        "MONORAIL_TRAIN_II" => 7,
+        "BA_ANI_JET" => 8,
+        "TRAIN" => 9,
+        "JAPCOUPEII" | "BLUECOMPACTII" | "JAPYELLOWCARII" | "BLUECOMPACT" => 10,
+        "YELLOWSEDAN" | "CAR_I" => 11,
+        "JAPTRUCKBIG11" | "JAPTRUCKBIG" | "TRUCKI" => 12,
+        "JAPTRUCK" | "TRUCKII" => 13,
+        "HIGHAIRPLANE" => 14,
+        "SCOOTYBAN" => 15,
+        "CARH" | "CARJ" | "CARE" | "CARD" | "CARC" | "CARA" => 16,
+        _ => 0,
+    }
+}
+
 fn read_movers(scene: &Arc<Scene>, movers: usize) -> Vec<Mover> {
     let set = &scene.set;
     set.shapes[movers]
         .references
         .iter()
         .filter_map(|&[name, path]| {
-            let shape = set.shape(set.cameras.get(name as usize)?)?;
+            let name = set.cameras.get(name as usize)?;
+            let shape = set.shape(name)?;
             let path = path as usize;
             let data = set.paths.get(path)?;
             let mut mover = Mover {
@@ -325,6 +351,7 @@ fn read_movers(scene: &Arc<Scene>, movers: usize) -> Vec<Mover> {
                 time: 0.0,
                 length: data.length(&set.animations),
                 skeleton: [0.0, set.shapes[shape].joint_length(&set.animations)],
+                kind: kind(name),
                 endless: data.trigger.is_none(),
                 playing: data.trigger.is_none(),
                 inside: false,

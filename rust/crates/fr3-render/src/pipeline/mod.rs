@@ -262,6 +262,13 @@ impl OriginalRenderer {
         self.race.as_mut().map(|r| &mut r.world)
     }
 
+    /// The objects of the track that move on paths, in file order: what each is (index of `fr3_formats::data::names::ANIMATED_OBJECTS`) and
+    /// where the last picture has shown it. Their sounds come from there.
+    pub fn moving_objects(&self) -> Vec<(i32, [f32; 3])> {
+        let movers = self.race.iter().flat_map(|r| &r.world.animations.movers);
+        movers.map(|m| (m.kind, m.object.matrix.position())).collect()
+    }
+
     /// `3DDATA/MISC`, once a race was loaded.
     pub fn misc(&self) -> Option<&Arc<ModelSet>> {
         self.misc.as_ref()

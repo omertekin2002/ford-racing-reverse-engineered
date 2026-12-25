@@ -106,10 +106,14 @@ pub fn frame_table() -> Vec<FrameRate> {
 
 /// Row of the frame table for a measured frame time and a refresh rate, 0 or -1 = unknown (0x4f8f90).
 pub fn rate_index(w: &World, measured: f32, refresh: i32) -> usize {
+    pick_row(&w.frame_rates, measured, refresh)
+}
+
+/// [`rate_index`] for a frame table without a race: the menus choose their row in the same way.
+pub fn pick_row(table: &[FrameRate], measured: f32, refresh: i32) -> usize {
     let target = if measured == 0.0 { 1.0 } else { (1.0 / r(measured)).s() };
     let known = refresh != 0 && refresh != -1;
     let refresh = Real::int(refresh);
-    let table = &w.frame_rates;
     let last = LAST_RATE;
     let mut best: Option<(usize, f32)> = None;
     for i in 1..=last {
