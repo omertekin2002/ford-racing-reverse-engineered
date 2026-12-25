@@ -46,7 +46,9 @@ impl Mode for Relay {
             matches!(control, control::PLAYER_ACTIVE | control::AI_ACTIVE)
         };
         let runners = w.car_order.iter().filter(active);
-        for (to, &car) in w.modes.relay.runner.iter_mut().zip(runners) {
+        // The original writes all of them from `runner` on. Two teams have two; in a race file without waiting cars the third and fourth become partners.
+        let relay = &mut w.modes.relay;
+        for (to, &car) in relay.runner.iter_mut().chain(&mut relay.partner).zip(runners) {
             *to = Some(car);
         }
         // 0x4f49b0

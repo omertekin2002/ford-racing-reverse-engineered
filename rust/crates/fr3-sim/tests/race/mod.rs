@@ -14,10 +14,10 @@ use fr3_sim::modes::tokens;
 use fr3_sim::track::ground::{Geometry, SURFACE_NAMES, TrackFiles};
 use fr3_sim::world::effects::{EmitterId, GroupId};
 use fr3_sim::world::modes::mode;
-use fr3_sim::world::race::Difficulty;
+use fr3_sim::world::race::{Difficulty, PlayerSettings, RaceRecord};
 use fr3_sim::world::{
-    BodyRecordId, BrakesId, CarRecordId, ControlId, EngineId, GearboxId, MaterialId, PropId, Records, SetupId, Slot,
-    TyreId,
+    BodyRecordId, BrakesId, CarRecordId, ControlId, EngineId, GearboxId, Generators, MaterialId, PropId, Records,
+    SetupId, Slot, TyreId,
 };
 use std::sync::Arc;
 
@@ -215,12 +215,49 @@ fn targets(id: i32) -> Vec<f32> {
     bits.iter().map(|&b| f32::from_bits(b)).collect()
 }
 
+/// What a race takes from the program around it.
+pub struct Start {
+    pub level: i32,
+    pub tuning: f32,
+    pub targets: Vec<f32>,
+    pub settings: [PlayerSettings; 2],
+    pub flow: (i32, i32),
+    pub menu_liveries: [i32; 2],
+    pub rng: Generators,
+    pub game_time: f32,
+    pub refresh_rate: i32,
+    pub segment_limits: [f32; 10],
+    pub demo: bool,
+}
+
 /// The setup of the race in an image, taken just before its first tick.
 pub fn setup(image: &World) -> Setup {
+    let race = image.flow.race.clone();
+    let start = Start {
+        level: image.session.level,
+        tuning: image.session.tuning,
+        targets: targets(race.mode),
+        settings: image.settings,
+        flow: (image.flow.flow, image.flow.single_type),
+        menu_liveries: image.flow.menu_liveries,
+        rng: image.rng.clone(),
+        game_time: image.clock.game_time,
+        refresh_rate: image.clock.refresh_rate,
+        // a track with few props has the segments of the race before
+        segment_limits: match image.props.len() {
+            0..=10 => fr3_sim::create::segment_limits(image),
+            _ => props::FIRST_LIMITS,
+        },
+        demo: image.clock.attract_demo != 0,
+    };
+    setup_of(race, start)
+}
+
+/// The setup of a race from its record and the files of the game.
+pub fn setup_of(mut race: RaceRecord, start: Start) -> Setup {
     let files = &track::file;
     let db = records(files).unwrap();
     let data = rules::game_data(files).unwrap();
-    let mut race = image.flow.race.clone();
     let name = race.track.clone();
     for p in &mut race.participants {
         p.car = db.cars.iter().position(|c| c.name == p.car_name).map(CarRecordId::new);
@@ -284,11 +321,7 @@ pub fn setup(image: &World) -> Setup {
         tokens: own.bonuses.iter().map(|b| (b.kind, b.u, b.offset)).collect(),
         shapes,
         props,
-        // a track with few props has the segments of the race before
-        segment_limits: match image.props.len() {
-            0..=10 => fr3_sim::create::segment_limits(image),
-            _ => props::FIRST_LIMITS,
-        },
+        segment_limits: start.segment_limits,
         cameras: CameraSet {
             database: cameras::cameras(files).unwrap(),
             viewports: cameras::viewports(files).unwrap(),
@@ -299,18 +332,18 @@ pub fn setup(image: &World) -> Setup {
         effects,
         difficulty: difficulties(&data),
         catch_up: [data.leader_power, data.loser_power, data.min_range, data.max_range],
-        level: image.session.level,
-        tuning: image.session.tuning,
-        targets: targets(race.mode),
-        settings: image.settings,
-        flow: (image.flow.flow, image.flow.single_type),
-        menu_liveries: image.flow.menu_liveries,
-        rng: image.rng.clone(),
-        game_time: image.clock.game_time,
-        refresh_rate: image.clock.refresh_rate,
+        level: start.level,
+        tuning: start.tuning,
+        targets: start.targets,
+        settings: start.settings,
+        flow: start.flow,
+        menu_liveries: start.menu_liveries,
+        rng: start.rng,
+        game_time: start.game_time,
+        refresh_rate: start.refresh_rate,
         window: [640, 480],
-        tick_dt: image.frame_rates[13].tick_dt,
-        demo: image.clock.attract_demo != 0,
+        tick_dt: fr3_sim::tick::frame_table()[13].tick_dt,
+        demo: start.demo,
         replay: None,
         race,
         db,

@@ -11,6 +11,7 @@ fr3-base = { path = "../fr3-base" }
 fr3-formats = { path = "../fr3-formats" }
 
 [dev-dependencies]
+fr3-career = { path = "../fr3-career" }
 fr3-vfs = { path = "../fr3-vfs" }
 serde_json = "1"
 
