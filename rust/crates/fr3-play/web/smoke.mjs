@@ -50,7 +50,8 @@ await press("Enter");
 await module("drivers", DRIVER_SELECT);
 await press("Enter");
 await module("name", NAME_ENTRY);
-await page.keyboard.type("Web", { delay: 200 });
+// No B in the name: that key shows the safe-area frame, in the original too.
+await page.keyboard.type("Wasm", { delay: 200 });
 await press("Enter");
 await module("settings", SETTINGS);
 await press("Enter");
