@@ -7,7 +7,7 @@ mod track;
 use fr3_base::mem::{Error, Field, Image, Loader, assert_same, differences};
 use fr3_base::{Vec3, r};
 use fr3_sim::World;
-use fr3_sim::effects::{self, light, skids};
+use fr3_sim::effects::{self, light, parts, skids};
 use fr3_sim::track::ground::Geometry;
 use fr3_sim::world::CarId;
 use fr3_sim::world::effects::{Emitter, Particle, Particles};
@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 const ARGS: u32 = 0x7ff1_0000;
 const COLOURS: u32 = 0x7ff2_0000;
+const PARTS: u32 = 0x7ff3_0000;
 
 /// A contact: tick, place, up axis, velocity, height of the ground.
 type Contact = (u32, [f32; 10]);
@@ -86,6 +87,28 @@ fn run(w: &mut World, ticks: u32, step: Vec3, contacts: &[Contact]) {
             let eye = &mut w.cameras[d.active.unwrap().i()].matrix.pos;
             *eye = eye.zip(step, |a, b| (r(a) + b).s());
         }
+    }
+}
+
+/// What the drawn cars show: brake lights, reverse lights, number of the flame mesh, blurred wheels.
+fn shown(w: &World) -> Vec<[i32; 7]> {
+    let one = |car| {
+        let lamps = parts::lamps(w, car);
+        let wheels: [bool; 4] = std::array::from_fn(|i| parts::wheel(w, car, i).moving);
+        let [a, b, c, d] = wheels.map(i32::from);
+        let flame = parts::exhaust_flame(w, car).into();
+        [lamps.brake.into(), lamps.reverse.into(), flame, a, b, c, d]
+    };
+    w.car_ids().map(one).collect()
+}
+
+/// Compares it with the original's; -1 stands for a part that the model does not have.
+fn check_shown(name: &str, w: &World, image: &Image) {
+    let m = Loader::new(image);
+    for (car, own) in shown(w).into_iter().enumerate() {
+        let want: [i32; 7] = m.get(PARTS + 32 * car as u32).unwrap();
+        let same = own.iter().zip(want).all(|(&a, b)| a == b || b == -1);
+        assert!(same, "{name}, car {car}: {own:?} {want:?}");
     }
 }
 
@@ -164,11 +187,20 @@ fn check(name: &str, file: &[u8]) {
         if when != "after" {
             let work = Work::new(when, &image);
             let mut w = world(&image, &t);
+            if when == "before" {
+                let opacity: [f32; 6] = Loader::new(&image).get(PARTS).unwrap();
+                for (car, o) in w.cars.iter_mut().zip(opacity) {
+                    car.view_opacity = [o; 2];
+                }
+            }
             work.run(&mut w, &image);
             before = Some((work, w));
             return;
         }
         let (work, w) = before.take().unwrap();
+        if matches!(work, Work::Episode(..)) {
+            check_shown(state, &w, &image);
+        }
         let (kind, ticks) = work.label();
         *done.entry(kind.clone()).or_default() += 1;
         let want = world(&image, &t);
@@ -311,39 +343,52 @@ fn a_new_race_has_the_emitters_of_the_original() {
     }
 }
 
-/// What the renderer gets holds everything that is alive.
+/// What the renderer gets holds everything that is alive, and the files of these tests have all of it.
 #[test]
 fn drawing_data() {
-    let file = include_bytes!("data/sim-effects_engcf.bin");
-    let t = load_track("ENGCF", file);
-    let mut particles = 0;
-    Image::each(file, |state, image| {
-        if !state.ends_with("after") {
-            return;
-        }
-        let w = world(&image, &t);
-        let d = effects::draw(&w);
-        let live: usize = w.effects.particles.groups.iter().map(|g| g.particles.len()).sum();
-        assert_eq!(d.particles.len(), live);
-        assert_eq!(d.groups.len(), w.effects.particles.groups.len());
-        assert_eq!(
-            d.leaves.len(),
-            w.effects.leaf_boxes.iter().filter(|b| b.near != 0).count() + usize::from(w.effects.thrown.live > 0)
-        );
-        assert_eq!(d.streaks.len(), 42);
-        assert!(
-            d.leaves
-                .iter()
-                .all(|l| l.leaves.iter().all(|l| (0.0..=1.0).contains(&l.alpha)))
-        );
-        for s in &d.strips {
-            assert!(s.vertices.len() >= 4 && s.vertices.len() % 2 == 0);
-            assert!(t.geometry.has_cell(s.vertices[0].position.x, s.vertices[0].position.z));
-        }
-        particles += live;
-    })
-    .unwrap();
-    assert!(particles > 0);
+    let mut slots = std::collections::BTreeSet::new();
+    let (mut sparks, mut flakes, mut leaves, mut thrown, mut strips) = (0, 0, 0, 0, [0; 3]);
+    for (name, file) in [
+        ("JAPBF", &include_bytes!("data/sim-effects_japbf.bin")[..]),
+        ("ENGCF", include_bytes!("data/sim-effects_engcf.bin")),
+        ("PACBF", include_bytes!("data/sim-effects_pacbf.bin")),
+        ("ALASBF", include_bytes!("data/sim-effects_alasbf.bin")),
+    ] {
+        let t = load_track(name, file);
+        Image::each(file, |state, image| {
+            if !state.ends_with("after") {
+                return;
+            }
+            let w = world(&image, &t);
+            let d = effects::draw(&w);
+            let e = &w.effects;
+            let live: usize = e.particles.groups.iter().map(|g| g.particles.len()).sum();
+            assert_eq!(d.particles.len(), live);
+            assert_eq!(d.groups.len(), e.particles.groups.len());
+            assert_eq!(d.streaks.len(), 42);
+            let near = e.leaf_boxes.iter().filter(|b| b.near != 0).count();
+            assert_eq!(d.leaves.len(), near + usize::from(e.thrown.live > 0));
+            for s in &d.strips {
+                assert!(s.vertices.len() >= 4 && s.vertices.len() % 2 == 0);
+                let first = s.vertices[0].position;
+                assert!(t.geometry.has_cell(first.x, first.z));
+                strips[s.kind as usize] += 1;
+            }
+            slots.extend(d.particles.iter().map(|p| p.slot));
+            sparks += d.sparks.len();
+            flakes += d.snow[0].len();
+            thrown += usize::from(e.thrown.live > 0);
+            leaves += d.leaves.iter().map(|l| l.leaves.len()).sum::<usize>();
+        })
+        .unwrap();
+    }
+    // DUST, BOOST, GRASS, EXHAUST, FIRE, STREAM; SPRAY is on JUNGC only, and nothing uses the other two
+    assert_eq!(slots.into_iter().collect::<Vec<_>>(), [1, 2, 3, 6, 7, 8]);
+    assert!(
+        [sparks, flakes, leaves, thrown, strips[1], strips[2]]
+            .iter()
+            .all(|&n| n > 0)
+    );
 }
 
 #[test]

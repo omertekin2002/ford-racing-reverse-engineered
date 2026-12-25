@@ -8,7 +8,7 @@ An episode: cars, wheels, pedals, surfaces, cameras and the tick get random valu
   for every car in the order of its update list: 0x517930 wheel effects, 0x4e06b0 boost flame; 0x46bd50 for some contacts; 0x514f60; 0x4df0d0 for every car (parts and
   exhaust smoke); 0x514ac0 light; then cars move by velocity * tick and the active cameras by a fixed step.
 Behind ARGS: K, the camera's step, and the contacts. In the state "marks": the table of skid marks 0x8b0990 (45 pairs: sliding, rolling), and behind COLOURS
-the average colour of each texture of the track (0x4181b0).
+the average colour of each texture of the track (0x4181b0). Behind PARTS: before, the opacity of each car; after, what it shows (Scene.shown).
 Race: every EVERYth tick the states around the calls ("N wheels CAR", "N flame CAR", "N off CAR", "N update", "N sparks" and "N after"); sparks always, their arguments behind ARGS.
 With N at most so many calls of a kind, and only of the car 0."""
 
@@ -31,6 +31,8 @@ CONTACTS = 24
 ARGS_SIZE = 4 * (8 + 11 * CONTACTS)
 COLOURS = 0x7FF20000
 COLOURS_SIZE = 4 * 1024
+PARTS = 0x7FF30000
+PARTS_SIZE = 6 * 32
 EFFECTS = 22  # EFFECT_TYPEs of SURFACE.DAT
 
 
@@ -52,9 +54,19 @@ class Scene:
         ).eax  # its lights: a car points to that of its area
         lights = (s.e.ru32(shape + 0x38), (s.e.r(shape + 0x17, 1)[0] & 0x3F) * 0x5C)
         s.d = Dump(snapshot, extra=[(0x8B0990, 4), lights])
+        # nobody in these races has a moving spoiler: all get one
+        s.spoilers = [(s.e.alloc(4), s.e.alloc(0x30)) for _ in range(6)]
+        for a, b in s.spoilers:
+            s.d.ranges += [(a, 4), (b, 0x30)]
+            s.e.wu32(a, b)
         s.table = s.e.ru32(0x8B0990)
-        s.d.ranges += [(s.table, 45 * 8), (ARGS, ARGS_SIZE), (COLOURS, COLOURS_SIZE)]
-        s.args = b""
+        s.d.ranges += [
+            (s.table, 45 * 8),
+            (ARGS, ARGS_SIZE),
+            (COLOURS, COLOURS_SIZE),
+            (PARTS, PARTS_SIZE),
+        ]
+        s.args = s.parts = b""
         s.colours = s.texture_colours()
         u = s.e.ru32
         s.cars = []
@@ -72,6 +84,12 @@ class Scene:
         n = int(s.e.rf32(line + 0x44))
         s.line = [s.e.rf32(u(line) + 16 * i, 3) for i in range(n)]
         s.boxes = [s.e.rf32(0x89B300 + 0x80 * i, 3) for i in range(u(0x590680))]
+        group = u(0x590684)  # fires and the like, which only burn near the camera
+        while group:
+            emitter = u(group)
+            if u(group + 0x20) == 1 and u(emitter + 4) >> 1 in (8, 9, 14):
+                s.boxes.append(s.e.rf32(emitter + 8, 3))
+            group = u(group + 0x2C)
         s.surfaces = s.e.r(0x8F9574, 45 * 0x24)
 
     def texture_colours(s):
@@ -87,12 +105,49 @@ class Scene:
         return struct.pack(f"<{len(out)}I", *out)
 
     def rd(s, a, n):
+        if a == PARTS:
+            return s.parts.ljust(PARTS_SIZE, b"\0")
         if a == COLOURS:
             return s.colours
         return s.args.ljust(ARGS_SIZE, b"\0") if a == ARGS else s.sim.rd(a, n)
 
+    def shown(s):
+        """What the drawn cars show, by grid index: brake lights, reverse lights, number of the flame mesh, blurred wheels; -1 without such a part."""
+        out = b""
+        u, byte = s.e.ru32, lambda a: s.e.r(a, 1)[0]
+
+        def visible(count, nodes):
+            return u(u(u(nodes)) + 8) & 1 if byte(count) else -1
+
+        for _, data in sorted(s.cars, key=lambda c: s.index(c[1])):
+            flames = [visible(data + 0x213 + i, data + 0x32C + 4 * i) for i in range(4)]
+            wheels = [
+                u(u(u(data + 0x294 + 0x1C * w)) + 8) & 1
+                if u(u(data + 0x294 + 0x1C * w))
+                else -1
+                for w in range(4)
+            ]
+            flame = (
+                -1
+                if flames[0] < 0
+                else max((i + 1 for i in range(4) if flames[i] > 0), default=0)
+            )
+            out += struct.pack(
+                "<8i",
+                visible(data + 0x20E, data + 0x31C),
+                visible(data + 0x211, data + 0x324),
+                flame,
+                *wheels,
+                0,
+            )
+        return out
+
+    def index(s, data):
+        return struct.unpack("<b", s.e.r(s.e.ru32(data + 0x78), 1))[0]
+
     def scramble(s):
         e, rnd = s.e, s.rnd
+        opacities = [1.0] * 8
         dt = rnd.choice([0.0166, 0.0166, 0.0083, 0.0333])
         e.wf32(0x8E3550, store(dt))
         for i in range(45):  # some surfaces throw up something else
@@ -140,6 +195,24 @@ class Scene:
             e.wf32(model + 0x80, rnd.choice([0.0, 0.0, 0.5]))
             e.wf32(model + 0x8C, store(rnd.uniform(1000, 8000)))
             e.wf32(model + 0x94, store(rnd.random()))
+            i = s.index(data)
+            e.w(data + 0x20C, b"\1")
+            e.wu32(data + 0x318, s.spoilers[i][0])
+            e.wf32(
+                s.spoilers[i][1] + 0x24,
+                rnd.choice([0.0, 0.5, store(rnd.uniform(0, 0.5))]),
+            )
+            opacity = rnd.choice([1.0, 1.0, 1.0, 0.5, store(rnd.random())])
+            shown = e.ru32(data + 0xC4) + 0x70
+            seen = 255 if opacity == 1 else int(opacity * 255)
+            e.wu32(
+                shown, e.ru32(shown) & 0xFF00FFFE | seen << 16 | (rnd.random() < 0.93)
+            )
+            opacities[i] = opacity
+            e.wf32(
+                0x8ECF88 + 0x31C * s.index(data) + 0x2F8,
+                rnd.choice([0.0, store(rnd.uniform(0, 0.17))]),
+            )
             slot = 0x8ECF88 + 0x31C * max(0, struct.unpack("<b", e.r(body, 1))[0])
             for w in range(4):
                 point = points + 0x10C * w
@@ -163,6 +236,7 @@ class Scene:
                 else s.e.rf32(rnd.choice(s.cars)[1] + 0x44, 3)
             )
             e.wf32(camera + 0x44, *(store(x + rnd.uniform(-9, 9)) for x in at))
+        s.parts = struct.pack("<8f", *opacities)
 
     def episode(s, name, ticks):
         e, rnd = s.e, s.rnd
@@ -234,6 +308,7 @@ class Scene:
                         for a, b in zip(p, step, strict=True)
                     ),
                 )
+        s.parts = s.shown()
         s.args = b""
         s.d.state(name + " after", s.rd)
 

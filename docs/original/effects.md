@@ -15,7 +15,7 @@ Original: `game/fr3.exe`, library particle code 0x468ef0..0x471f30 and game code
 | `effects_emitters.py [TRACK]` | emitters, leaf boxes, snow of every track, from the files | - |
 | `effects_live.py N DIR` | photographs and pool counts in the running game | - |
 | `effects_live2.py N DIR` | control word, split-screen share, leaf boxes, slot textures, blur while paused, in the running game | - |
-| `sim-effects_vectors.py` | the port (`fr3-sim/src/effects`): whole ticks of wheel effects, flames, sparks, particles, snow, leaves, streaks, car parts, light on cars, on random cars on four tracks and with two players; the same calls inside real races; colours | every stored number equal: 240 episodes of 1 to 30 ticks, 300 calls of races, 600 colours |
+| `sim-effects_vectors.py` | the port (`fr3-sim/src/effects`): whole ticks of wheel effects, flames, sparks, particles, snow, leaves, streaks, car parts, light on cars, on random cars on four tracks and with two players; the same calls inside real races; colours | every stored number equal: 270 episodes of 1 to 30 ticks, 310 calls of races, 600 colours |
 
 **The Python probes are the authoritative form of this spec**; the text gives the same rules. Not here: exhaust flame *meshes* and lamp flares (`render-cars.md` 3.5, 11), sun and street-lamp flares
 (`render-world.md` 7), bloom, depth of field (`render-world.md` 9), movable cones, barrels, fragments (`collision.md` 8), gate and mode cones (modes specs).
@@ -84,7 +84,9 @@ Common state: no fog, Z test on (LESSEQUAL), **no Z write**, no culling, no alph
 | INDUSTRIAL_CHIMNEY_SMOKE | DUST | 6 | 0 > 6 7 8 | 90 90 90 200 > 140 140 140 0 | 0 | 15 | 3 | 7 1 3 | |
 | HOUSE_CHIMNEY_SMOKE | DUST | 7.6 | 0 > 7 | 255 255 255 76 > 255 255 255 0 | 0 | 40 | 3 | 7 1 3 | |
 
-MOLTERN, SPARK and the five BARN_ON_FIRE effects are loaded but nothing uses them (no code looks them up except TRK_PART.TPE, and no track has a BARN locator). The visible sparks are section 6, not SPARK.PSE. `.PSE` and `TRK_PART.TPE` numbers are read with `sscanf("%f")` and are rounded to the nearest f32 (0.238 is 0x3e73b646), unlike those of the .DAT files (0x42d430).
+MOLTERN, SPARK and the five BARN_ON_FIRE effects are loaded but nothing uses them (no code looks them up except TRK_PART.TPE, and no track has a BARN locator). The visible sparks are section 6, not SPARK.PSE. `.PSE` and `TRK_PART.TPE` numbers are read with `sscanf("%f")` and are rounded to the nearest f32 (0.238 is 0x3e73b646), unlike those of the .DAT files (0x42d430). A half is rounded away from zero, -0 becomes 0, denormal numbers become 0.
+The loader stops at a file that lacks one of the 19 tags from NAME to DRAG (mask 0x89b234); only FADE_DISTANCE and UPDATE_RADIUS may be missing (then 0; FADE_DISTANCE 0 is ignored). It also stops when START and END lists of colours or of sizes have different lengths, at BEGIN:EFFECT
+within an effect and at END:EFFECT outside one. Lines are cut after 255 characters and the rest is read as a line of its own. (`formats-content_changed.py`)
 
 **Texture slots** (0x519f20 creates, 0x51a130 binds at each race start). Name looked up in the track's textures (T) or in `3DDATA/MISC` (M); not found: `SMOKEANDDUST` of the track:
 TYRE_SMOKE = M `TYRE` (no loaded effect uses it), DUST = T `SMOKEANDDUST`, BOOST = M `BOOST`, GRASS = T `GRASS` (required), SPARK = T `SPARK` (no fallback), SPRAY = T `SPRAY`, EXHAUST = M `EXHAUST`, FIRE = T `FIRE`, STREAM = T `STREAM`.
