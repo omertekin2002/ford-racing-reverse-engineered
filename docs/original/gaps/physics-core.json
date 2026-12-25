@@ -1,0 +1,270 @@
+{
+ "gaps": [
+  {
+   "id": "physics-core-01",
+   "title": "Arithmetic: f64 throughout instead of f32 stores truncated toward zero",
+   "severity": "major",
+   "original": "The x87 runs at 53-bit precision with round-toward-zero, and every stored variable is a truncated f32 (physics-core.md section 1).",
+   "rust_now": "State is f64 with nearest rounding and JavaScript semantics; only the matrices pass through nearest-rounded f32. No truncating store helper exists.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs",
+    "rust/crates/fr3-physics/src/setup.rs",
+    "rust/crates/fr3-physics/src/vehicle.rs",
+    "rust/crates/fr3-physics/src/js.rs"
+   ],
+   "size": "XL"
+  },
+  {
+   "id": "physics-core-02",
+   "title": "Database numbers are parsed correctly rounded; the original's parser is inexact",
+   "severity": "major",
+   "original": "0x42d430 accumulates digits with per-operation chop and truncates to f32: 0.3 = 0x3e999999, 1.75 = 0x3fdfffff. 38 % of the MASS values checked differ from a correct parse (section 9).",
+   "rust_now": "token.parse::<f64>() is used and kept as f64.",
+   "rust_files": [
+    "rust/crates/fr3-formats/src/databases/grammar.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "physics-core-03",
+   "title": "Car mass and inertia lack the METAL factor 1.75",
+   "severity": "critical",
+   "original": "Every MASS element is multiplied by the material's MASS_SCALING_FACTOR (METAL, 1.75 for cars). Only the BALLAST element, replaced by the setup's MASS, is not scaled. VISOS weighs 2660 kg (section 7).",
+   "rust_now": "compute_mass_properties sums the unscaled masses (VISOS about 1580 kg). All accelerations, spring rest heights and impulses follow from this.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/vehicle.rs",
+    "rust/crates/fr3-physics/src/setup.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "physics-core-04",
+   "title": "Mass summation order and invented mass fallbacks",
+   "severity": "minor",
+   "original": "The list is walked in reverse file order with f32 stores. An element of kind 1 is replaced by the setup's mass. There is no skip of non-positive masses and no box fallback (section 7).",
+   "rust_now": "File order in f64. Appends ballast when none exists, skips m <= 0, falls back to a 1000 kg box, and adds mass*0.1 to a singular inertia.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/vehicle.rs",
+    "rust/crates/fr3-physics/src/setup.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "physics-core-05",
+   "title": "Force evaluation inside the integrator is a different scheme",
+   "severity": "critical",
+   "original": "Gravity, springs, tyres, walls and model forces are computed once per substep and held constant over the four stages. Only linear damping, the rotation of the torque into body axes and the attitude rate change per stage (section 5).",
+   "rust_now": "integrate_body runs classic RK4 and re-evaluates ground contacts, suspension, tyres, drag and stability aid at every stage.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "physics-core-06",
+   "title": "Attitude is integrated as a quaternion",
+   "severity": "major",
+   "original": "A 3x3 row matrix (right, up, forward) is integrated as skew(w)*M. It is orthonormalised once per step, keeping forward, and the intermediate stages are not normalised (5.2, 5.3, 5.5).",
+   "rust_now": "Quaternion integrated with RK4, normalised at every pose and converted to a matrix.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs",
+    "rust/crates/fr3-physics/src/race.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "physics-core-07",
+   "title": "Angular momentum is kept in world axes, not body axes",
+   "severity": "major",
+   "original": "L and w are body-axis quantities with no gyroscopic term. w of every stage uses the inverse inertia of stage 0. Torque is cross(F, r) and point velocity is V + cross(r, w) (sections 2, 5.4).",
+   "rust_now": "World-frame momentum converted with the stage's rotation, which adds true gyroscopic behaviour. Standard r x F signs.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "physics-core-08",
+   "title": "Combination step details are missing",
+   "severity": "minor",
+   "original": "The displacement uses the already updated velocity as its first term. Attitude is combined before momentum. The position is re-centred so the centre of gravity follows the path, and x, y, z have different store patterns (5.3, 5.6).",
+   "rust_now": "Textbook RK4 sum of the four derivatives, with the centre of mass as the integrated position.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "physics-core-09",
+   "title": "Angular damping law is wrong",
+   "severity": "critical",
+   "original": "Torque -= c*mass*w per world axis. c interpolates from (0.85, 1.5, 1.25) at rest to (1.75, 3.1, 2.75) at 60 m/s, plus |w|*t, and the yaw term doubles with the driver's counter-steer flag. w is latched at the substep start and c comes from the previous substep (5.1, 5.7).",
+   "rust_now": "A fixed torque of -0.6 * momentum on all axes.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "physics-core-10",
+   "title": "Linear damping of the body is missing",
+   "severity": "major",
+   "original": "Force -0.02*mass*V at every stage, in addition to the aerofoil forces (3.1, 5.1).",
+   "rust_now": "No linear damping. Uses 0.6125*width*height*v^2 drag calibrated to the car's authored top speed, which the original does not have.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs",
+    "rust/crates/fr3-physics/src/setup.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "physics-core-11",
+   "title": "Invented stability torque",
+   "severity": "major",
+   "original": "No yaw stability moment exists. The only yaw aid in this module is the doubled yaw damping for driver types that have the counter-steer flag (5.7).",
+   "rust_now": "stability_torque adds a yaw-rate controller limited to 0.3*m*g*half track, on by default.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs",
+    "rust/crates/fr3-physics/src/setup.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "physics-core-12",
+   "title": "Substep size and count are wrong",
+   "severity": "critical",
+   "original": "Passes and substep come from the 34-row frame table with a minimum rate of 50 Hz: at 60 Hz one substep of 0.0166 s per tick, at 120 Hz 0.0083 s. Results depend on the step (3.6, 4.1; race-flow.md 5.2).",
+   "rust_now": "Fixed 1/60 s ticks split into at least two substeps of at most 1/120 s, driven by a real-time accumulator.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/vehicle.rs",
+    "rust/crates/fr3-physics/src/sim.rs",
+    "rust/crates/fr3-physics/src/sweep.rs",
+    "rust/crates/fr3-play/src/session.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "physics-core-13",
+   "title": "Step order across cars is wrong",
+   "severity": "critical",
+   "original": "In each substep all cars are latched and probe the ground, then all get their contact forces, then all walls and car pairs are resolved, then all are integrated, then the car model runs for each. Model forces act in the next substep (4.2).",
+   "rust_now": "Each car runs its whole step alone (controls, powertrain, integration, track contacts, wheels) for all substeps. Car collisions follow once per tick, after every car has moved.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs",
+    "rust/crates/fr3-physics/src/race_step.rs",
+    "rust/crates/fr3-play/src/session.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "physics-core-14",
+   "title": "No force and torque accumulators, no add_force at a point",
+   "severity": "major",
+   "original": "Every subsystem adds to stage 0 force and torque through 0x4fe350, relative to the latched world centre of gravity. The accumulators are cleared after the integration (5.1, 4.2).",
+   "rust_now": "Forces are gathered locally inside forces(). Other subsystems can only apply impulses to velocity.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs",
+    "rust/crates/fr3-physics/src/collision.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "physics-core-15",
+   "title": "Wheels have no own dynamics",
+   "severity": "critical",
+   "original": "Each wheel has position, velocity and acceleration, integrated over four stages with a two-iteration implicit estimate, plus travel limits that push the body and a 0.035 m bottom-out trigger (5, 5.6).",
+   "rust_now": "A massless ray length: compression from the ground plane, damper from the mount velocity, and an invented bump-stop spring. The body is never pushed by over-travel.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "physics-core-16",
+   "title": "Cars are not settled before the race",
+   "severity": "major",
+   "original": "150 substeps of 1/50 s run before the start, then the race state is reset (4.4). While waiting on the grid the full simulation runs with only horizontal displacement blocked (5.3).",
+   "rust_now": "The car is placed at ground + 0.025 m and hold_on_grid pins its position and heading each tick.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs",
+    "rust/crates/fr3-physics/src/race_step.rs",
+    "rust/crates/fr3-play/src/session.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "physics-core-17",
+   "title": "Prop rigid bodies are missing",
+   "severity": "major",
+   "original": "Cones, barrels, fences and similar become dynamic bodies stepped with semi-implicit Euler: 8 corner or sphere points, linear damping 1.0 (3.0 for spheres) and angular damping 1.0 (0.15 for spheres), no sleeping (section 6).",
+   "rust_now": "No body type other than Vehicle exists.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/lib.rs",
+    "rust/crates/fr3-physics/src/collision.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "physics-core-18",
+   "title": "NaN and range guard and active flag are missing",
+   "severity": "minor",
+   "original": "Position beyond 99999, velocity or spin beyond 9999, or NaN are replaced, and the body leaves the active list (4.3).",
+   "rust_now": "No guard and no per-body active state.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "physics-core-19",
+   "title": "Wheel mounts are invented",
+   "severity": "major",
+   "original": "Wheel anchors are the translations of the car model's four wheel sub-objects, with the right wheels mirrored from the left. The setup's WHEEL_SPACING is unused (section 8).",
+   "rust_now": "x from WHEEL_SPACING or 0.42*width, z = +/-0.28*length, y derived from a static compression formula.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/setup.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "physics-core-20",
+   "title": "No bit-exact regression against the original",
+   "severity": "major",
+   "original": "physics-core-vectors.json gives 12 complete mass, prologue and step cases as f32 bits. physics-core_replay.py shows how to load them (section 10).",
+   "rust_now": "Tests compare with the TypeScript engine, which is not the original.",
+   "rust_files": [
+    "rust/crates/fr3-physics/tests/drive_oracle.rs",
+    "rust/crates/fr3-physics/tests/setup_oracle.rs"
+   ],
+   "size": "M"
+  }
+ ],
+ "gap_changes": [
+  "ADD: body lists by lap tenth (10 lists, move to head, delayed re-filing, wrap 9 to 0) decide contact order. The Rust build needs them for identical car-car results.",
+  "ADD: race-state gating of the position update. State 2 drops x and z unless the demo runs; state 6 drops the whole displacement and zeroes wheel rpm while V, L and M keep integrating; the intro is frozen. Not in the author's gap list; I did not check whether Rust already does this.",
+  "ADD: once-per-tick model forces act in a single substep per tick, with factor T/S for camber, anti-roll and aero but not for boost and super start. Not checked in Rust.",
+  "ADD: doubled yaw damping while the counter-steer flag is set.",
+  "CHANGE 'Prop rigid bodies are missing': only type 2 boxes are needed, plus the 20-body pool with its selection rule and motion that carries over on reuse. Drop the cone and sphere types.",
+  "CHANGE 'Cars are not settled before the race': x and z displacement are suppressed, T/S = 1.667, k = 0 throughout, and residual V carries into the countdown.",
+  "CHANGE 'Mass summation order and invented mass fallbacks': also, compute_mass_properties in rust/crates/fr3-physics/src/vehicle.rs skips points with mass <= 0 and appends the setup ballast when a body has no BALLAST line. The original does neither.",
+  "CHANGE 'Database numbers are parsed correctly rounded': still valid. The parser's odd handling of '.5' and exponents does not matter for shipped .DAT data.",
+  "CHANGE 'Arithmetic: f64 throughout instead of f32 stores truncated toward zero': f64 intermediates are fine. Only the truncated f32 stores matter, plus per-operation chop in the number parser.",
+  "I found no evidence against the other listed gaps. In the Rust source I checked only the quaternion attitude, the stability torque, the 1/120 s maximum substep and the missing 1.75 material factor; the rest I did not compare with the Rust code."
+ ],
+ "unknowns": [
+  "Who writes [0x8d9780], the flag read by 0x49a450 that allows horizontal motion during race state 2",
+  "Meaning of the slot flag bytes 0x30c..0x313 other than 0x30e (angular damping enabled)",
+  "Whether anything outside 0x4fd070 reads the running averages at 0x594904..0x594910 (they look like ground-query statistics)",
+  "Sine, atan2 and similar functions were emulated by Unicorn's softfloat; atan2 (heading only) was not compared with a real x87",
+  "The bit-exact checks used the 6 cars of one race snapshot and synthetic prop bodies; the prop step was not observed on a live prop",
+  "The sphere-body (type 4) point rebuild and the energy formula were read from the code but not compared numerically",
+  "Setup and entity creation (0x4f9fe0, 0x4fb3d0) were read from the code and checked only against the values in the snapshot, not re-run",
+  "The per-operation chop made no difference in the car step on random states; whether it can matter in rare exact cases during a long race was not measured"
+ ],
+ "still_unproven": [
+  "Which code writes 1 to slot bytes 0x314..0x319 (no reader found by static search, so no known effect)",
+  "The prop step has never been compared on a live prop, only on synthetic bodies in the emulator",
+  "Whether nearest f64 instead of per-operation chop ever changes a bit over a whole race (0 in 2.9 million values)",
+  "Entity and body creation (0x4f9fe0 and the car path of 0x4fb3d0) was read and compared with the snapshot but not re-run; only the type 2 path of 0x4fb3d0 was"
+ ]
+}

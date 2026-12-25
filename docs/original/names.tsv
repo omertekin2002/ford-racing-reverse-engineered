@@ -1,1 +1,1548 @@
 0042ffb0	play_movie	(path EAX, skippable EDX); stubbed to RET in the harness copy
+005917b4	gameflow_ptr	+0x00 current race record (0x48 bytes), +0x48 pending race record; +0xb90 gameflow type (1 quick,2 ford racing,3 2P split,6 net) +0xb98 ford racing subtype (1 competition,2 challenge,3 collection) +0xba0 stage +0xc10 race state (6 pre-race,3 racing,1 finished,4 none) +0xc44 results record 0x4c bytes
+004efee0	gameplay_init_mode	EAX=mode 1..11; installs callbacks on gameplay entity
+004efea0	gameplay_entity	returns entity; [+4]=data
+004f0040	gameplay_queue_event	EAX type EDX a EBX b stack f
+004f01f0	gameplay_dispatch_events	
+004f1940	gameplay_update	per tick: queue event 7, sort, dispatch
+004f0430	gameplay_set_lap_callback	+0x348, event 8
+004f0480	gameplay_set_result_callback	+0x33c, event 5
+004f0370	gameplay_set_tick_callback	+0x340, event 7
+004f0510	gameplay_set_endtick_callback	+0x344
+0052d840	hud_set_mode_draw_callback	
+004f3df0	mode_racing_init	EAX=1 for RACING_BOOST
+004f3eb0	mode_racing_on_lap	
+004f4030	mode_racing_result	
+004f4050	mode_boost_pressed	
+004f40f0	mode_boost_tick	
+004f4260	mode_racing_hud	
+004f2710	mode_elimination_init	
+004f2850	mode_elimination_on_lap	
+004f2ba0	mode_elimination_knock_out	
+004f2c10	mode_elimination_hud	
+004f2270	mode_duel_init	
+004f23c0	mode_duel_on_lap	
+004f2620	mode_duel_hud	
+004f64d0	mode_timeattack_init	
+004f6590	mode_timeattack_on_lap	
+004f6790	mode_timeattack_target	
+004f68a0	mode_timeattack_hud	
+004f0c00	car_deactivate	EAX car, stack fade secs; control 1->2, 5->6, +0x1f4=-2
+004f1270	car_reactivate_at	EAX player EDX participant id, stack dist(lap fraction), fade flag
+004f1090	car_lap_increment	EAX car EDX laps -> new finish flag
+004ef7a0	car_check_triggers	sends event 8 (lap) / 0xd (gate)
+004dd2c0	cars_update_positions	sort -> +0x1d8
+004ea1e0	ai_boost_decide	
+004dd650	ai_boost_start	
+005261b0	race_sort_grid	human first, index+0x58
+005267d0	race_grid_slot	per mode start distance/offset
+00525ca0	race_add_participant	
+00526350	race_fill_opponents	EAX race EDX count EBX 1=mix 2=same
+00526990	race_load_file	gameplay/*.DAT parser
+00527010	race_assign_super_starts	
+00521160	db_game_load_rules	RULES.DAT
+004a1520	race_difficulty	1 easy 2 medium 3 hard
+0049c5a0	race_mode	
+0049c5b0	race_laps	
+0049c5c0	race_num_humans	
+0049c5e0	race_num_cars	
+004e6270	car_handover_to_ai	
+004ee650	entity_send_message	stack: msg, dst, src, ...
+005948c8	dt_seconds	
+008f9e30	current_track	+0x48 length m, +0x4c 1/length
+0047dac0	ui_script_parse	EAX path EDX parent -> first :TYPE object
+0047d810	ui_screen_get	EAX utf16 id; loads the file if not loaded
+0047d790	ui_find_object	EAX root EDX utf16 id, case-insensitive
+0047ec30	ui_set_attributes	varargs attr ids, table 0x47e9f0
+00480e00	ui_object_set	EAX.. (obj, attrs...)
+00480e50	ui_object_create	(type, attrs...)
+00480f30	ui_init_type_tables	slots 0x8c86f0..0x8cb950
+00482310	ui_channel_t	value channel; 4823c0 colour 482470 position 482520 size
+00482f10	ui_current_colour	EAX obj -> ARGB
+00484d70	ui_update_geometry	current x y w h and t of 4 channels
+00484ed0	ui_tick_value	channel 0; 485170 colour 485430 position 4856e0 size
+004825d0	ui_restart_channels	482610/482640/482670/4826a0 single channel with children
+00485990	ui_get_box	EAX obj EDX x* EBX y* ECX w* stack h*
+00489fb0	ui_draw_tree	depth-first tick+draw
+0048b6f0	ui_draw_screens	bottom to top of the screen stack
+0048b280	ui_screen_show	EAX screen
+0048b4a0	ui_screen_pop	EAX quiet
+0048e840	ui_draw_text	EAX obj stack l t r b
+0048eb80	ui_text_anchor	justify 0..8
+0048e410	ui_fill_box	
+00482a50	ui_autosize	
+00486bf0	ui_activate	EAX obj EDX pressed
+004a5920	ui_set_focus	EAX obj
+004a5980	ui_get_focus	
+004a59a0	ui_key_repeat	0.4 s then down to 1/6 s
+004a5d50	ui_module_screen	EAX module 1..75
+004a5f70	ui_module_open	
+004a5ff0	ui_module_close	
+004a6040	ui_set_module_state	1 back 2 done 3 ready 4 running
+004a2940	ui_std_screen_show	EAX screen EDX title text id
+004a29f0	ui_std_screen_show2	
+004a2a90	ui_std_overlay_show	
+004a2af0	ui_menubar_setup	
+004a2d30	ui_std_button_colours	50,50,50 / black / disabled alpha 102
+004a2f10	ui_menubar_move_to	EAX bar EDX button
+004a3670	ui_accept_transition	blink + reverse animation
+004a3950	ui_enter_exit_animation	EAX screen EDX 1 enter 0 exit
+004a3d40	ui_set_deferred	EAX fn run after the exit animation
+004a3d60	ui_value_row_arrows	
+004a4e90	ui_load_common	
+004a5230	ui_init_colours	
+0051ce00	ui_sound	EAX 1 accept 2 back 8 horizontal 9 locked 16 vertical
+005918e4	ui_focus_object	
+00591a80	ui_module_state	
+005879f4	frame_dt	
+008cb970	ui_screen_stack_top	8cb974 = bottom
+008b8510	ui_template_screen	COMOBJ.UI
+004f8f90	frame_step_index	stack f32 measured dt -> 1..34 into 0x592c20; skips steps faster than the monitor refresh
+00592c20	frame_step_table	16-byte entries: total s, substep s, substeps, (next entry's) rate Hz
+00413ba0	display_refresh_hz	returns 5b3488
+0049a530	main_loop	
+004133a0	set_window_mode	EAX w EDX h EBX bits ECX window status
+005268f0	grid_slot_track_u	EAX slot -> ST0 track u of -(20 k + 10) m; plugin: 15 k + 20 on FR2 tracks
+004abeb0	class_allowed_in_mode	EAX class EDX mode; class 5 VINTAGE not in modes 4 5 6 8 9 10 11
+004a9f70	carsel_fill_grid	EAX class button EDX 0; 16 slots 0x8da168
+004c49a0	tracksel_fill_row	EAX location button; 6 slots 0x8da910
+00590b24	class_table	0x14-byte rows: label text id, ?, ?, +0xc location bit mask, ?; plugin copy has 8 rows
+0051d6c0	speech_play_class	EAX class 1..5
+0051d5d0	speech_play_sample	EDX index into 0x8f91e0
+0051d750	speech_play_location	EAX location 1..6 -> samples 79 7d(plugin) 7b 7a 7d 7c hex
+004b54b0	dhsc_cycle_class	EAX 3 next 2 previous; wraps 1..5 (plugin 1..7)
+004c57a0	tracksel_open_item	records class starts at 3 on locations 1 and 6
+005327d0	record_insert	EAX table EDX name EBX car ECX class stack time; class*100 + place*0x14
+00532760	records_clear	
+00436320	model_lod_index	EAX model stack distance
+005169d9	view_set_fov_end	plugin hook: Hor+ from pixel aspect
+0058f3c0	draw_2d_mode	
+005b34a4	screen_width	5b34a8 height
+00515b00	race_draw_view	
+0052c480	race_draw_hud	
+00516c90	set_viewport_normalised	stack x0 y0 x1 y1 0..1
+0050c910	model_step	per tick/substep car model update, EAX substep index
+0050b1f0	model_place	reset + place car at lap fraction
+0050b8d0	model_reset	
+0050c090	model_set_matrix	
+0050c270	model_set_speed	picks gear/rpm for a velocity (EDX vec)
+0050c420	model_init_drive	sets wheel driven flags +0x154
+0050c800	model_create	EAX car EDX phys
+0050d530	model_pedals	throttle/brake/handbrake/clutch/gear steps
+0050db60	model_stall	
+0050dbb0	model_air_turbo	
+0050dd60	model_fuel	rev limiter, effective throttle +0x70
+0050e010	model_engine_torque	
+0050e1e0	model_clutch	clutch + engine rpm
+0050e510	model_gearbox	ratio, axle torque, auto shift
+0050cef0	model_super_start_boost	super start judge + force, boost force
+0050fb40	model_differential	axle torque -> +0xd4[4]
+0050fed0	model_brakes	-> +0xbc[4]
+00510270	model_wheel_spin	wheel rpm integration, axle rpm +0xac, ve4 +0xe4
+00510c70	model_tc_abs	traction control / ABS from gearbox flags
+00511650	auto_shift_decide	stack: rpm, gear -> 0x80 up 0x100 down 1 hold
+005118a0	engine_curve	EAX engine, stack rpm -> ST0 torque
+005017a0	table_lerp	EAX table, stack x,count -> ST0
+00511fc0	multiplayer_catchup_power	
+005121a0	driven_contact	1 spinning 2 airborne 3 grip
+005126d0	car_is_auto	profile automatic or AI
+00512710	car_has_tc	
+00512740	car_has_abs	
+00512110	model_get_dt	
+00512120	model_set_dt	clamps 0..0.1
+005122c0	model_set_mult	EDX idx, 2 = engine power +0x154
+00512ce0	model_set_super_start	EDX 1 good 2 over 3 short 4 super
+00512ad0	model_publish	copies to car +0xd4 speed +0xdc rpm and state
+005236d0	surface_grip	
+00523670	surface_record	0x8f9574 + id*0x24
+004ddf90	car_driven_tyre	
+004dd6b0	ai_boost_tick	
+004dd3e0	car_backfire_dump_valve	
+004dc890	car_brake_reverse_lights	
+004e05c0	car_boost_flame	
+004ecab0	cars_hold_grid	countdown: hold=1, handbrake
+004ecb60	cars_go	release hold, auto selects first
+00497100	input_handbrake_on	also opens clutch
+00497110	input_handbrake_off	
+00496b90	input_gear_up_on	
+00496c00	input_gear_down_on	
+00496fc0	input_accelerate	
+00497060	input_brake	
+00520ba0	db_engine_load	
+005215d0	db_gearbox_load	
+0051ebd0	db_brake_load	
+005016c0	set_substep_dt	
+0052d970	hud_super_start_message	EAX player EDX text id 0x32f..0x332
+0052def0	speed_kph	
+0052df10	speed_mph	
+0052e750	hud_draw_gear	
+00498280	rumble_update	
+0042b8f0	vec_dot	
+004fe350	body_add_force	EAX pos EDX dir stack force,type,phys
+00594a7c	model_dt	
+008e3550	tick_dt	
+008f2550	cur_engine	
+008f2554	cur_gearbox	
+008f2540	cur_setup	
+008f2548	cur_brakes	
+008d9a40	profile_automatic	stride 0x1dc
+0040a140	fpu_set_precision_53	_control87(0x200,0x300); called at start-up. Live CW is 0x1e7f in menus and races: 53-bit AND round toward zero
+0040a120	fpu_set_round_chop	_control87(0xc00,0xc00): the whole game computes with x87 truncation (emu.py: fpcw=0x1e7f)
+0049a6a0	game_tick	(render EAX, step EDX)
+0049a8e0	gf_manager_update	switch on gameflow stage (+0xba0)
+0049b790	gf_ui_stage_update	stage 0x18: opens/closes the UI module (+0xba8) and routes DONE/BACK
+0049cbb0	gf_interpret_ui_module	reads the closed module's widget values
+0049c190	gf_set_stage	(stage EAX, module EDX, how EBX: 1 back, 2 push, 3 replace)
+0049c670	gf_set_race_state	+0xc10: 1 post-race, 2 loading, 3 racing, 4 front end, 6 pre-race
+0049c660	gf_race_state	
+0049c680	gf_ui_module	
+0049c650	gf_stage	
+0049c610	gf_flow_type	1 quick race, 2 single player, 3 multiplayer, 5?, 6 network
+0049c630	gf_fr_type	single player: 1 competition, 2 challenge, 3 collection
+0049a7f0	gf_skip_frame	sets 0x5917bc: next loop pass only resets the clock
+00499f60	attract_update	title idle >= 60 s -> demo race of 120 s
+0049a110	attract_start	
+0049a2c0	attract_end	
+0049a3e0	attract_next_name	AM_1..AM_7 round robin
+0049a4c0	quick_race_advance	QRACE_1..QRACE_6
+0049edd0	race_enter_prerace	state 6, intro cameras, physics frozen
+0049ee70	race_skip_intro	
+0049ef30	race_pause	
+0049f000	race_resume	
+0049f050	race_unpause_for_quit	
+0049f0e0	race_restart	stage 0x14
+0049f120	race_finish	end of race: AI takes all cars, outro camera, stage 0x10
+0049eeb0	race_goto_results	
+0049f590	race_prepare	
+0049f610	race_create_session	
+0049f8f0	race_destroy_session	
+0049c360	race_unload	loading screen + free track
+004f8c60	frame_table_init	
+004f8ee0	time_scale_set	0 pauses, 1 normal
+004f90f0	time_scale_passes	
+004f9140	tick_dt_set	
+004f91a0	frame_limiter_wait	
+004f9230	frame_end_clock	
+004f7520	faders_update	
+004f7310	fader_create	(entity EAX,type EDX,[duration,count,from,to,cb,arg]) 1 pulse 2 fade in 3 hold 4 fade out
+004ec900	session_update_timer	
+004ecc80	countdown_start	
+00531670	hud_queue_countdown	3,2,1,GO overlay chain; releases the cars at GO
+0052ceb0	hud_item_chain	(item EAX, float duration): appends a keyframe
+00592c18	frame_table	35 x {i32 passes, f32 rate, f32 frame time, f32 substep}
+008e3544	time_scale	
+005917c4	game_time	sum of tick_dt since start
+005948a8	physics_frozen	1 in pre-race intro
+00592278	session_entity	+4 -> 0x1bc-byte data
+00592620	rng_game	LCG 0x41C64E6D/0x3039, seed 1 at start-up
+0059261c	rng_app	seeded from rng_engine at start-up
+0058f3d4	rng_engine	seeded from timeGetTime at start-up
+00477f70	input_idle_seconds	
+0051cae0	boot_splash_wait	
+004d20f0	update_entities	list 1 bonus 2 camera 3 car 4 director 5 driver 6 ghost 7 misc 8 mounting 9 obstacle a roadnet b sound effect c team d traffic
+004ff9d0	tyre_force	EAX phys EDX contact; see car-tyres-suspension.md 6
+00500ed0	tyre_grip	EAX phys EDX contact stack load(kg) -> F
+005222e0	tyre_patch_area	patch*width*cos^108
+005010c0	tyre_long_table	stack slip%,angle rad,tyre
+00501250	tyre_lat_table	stack slip%,angle rad,tyre
+00502760	car_ground_response	wheel contact, tyre forces, body contacts
+005068a0	contact_ground_probe	interpolated ground point/normal, bump, surface change
+00506d60	contact_new_probes	two look-ahead mesh samples
+005077f0	surface_bump	sin bump minus sink
+00501e30	car_ground_probes	
+00500990	suspension_stage	
+004fed90	wheel_stage_integrate	
+004fe210	body_gravity_and_springs	
+004fe520	body_damping	
+004ff090	body_integrate_rk4	
+004ff910	body_update_world_inertia	
+004fdbf0	angular_damping_and_water	
+004f9eb0	physics_settle_3s	S=1/50 T=1/30
+0050e940	model_camber	
+0050f100	model_antiroll	
+0050f320	model_steering	stack input, &angle
+0050f870	model_ackermann	
+005101d0	model_contact_x	
+00510b50	model_skid_state	state+0x210
+00511290	model_slipstream_aero	
+00511d30	model_grip_factors	human cars, W+0xb0
+004de8b0	ai_grip_factors	
+00512530	control_steer_angle	
+00512580	control_steer_rate	
+005124f0	control_wheel_angle	
+005125d0	control_dpad_curve	
+00512640	control_joypad_curve	
+00523440	load_surface_dat	
+00523290	build_texture_surface_map	
+00521bd0	load_tyredata	
+005224e0	load_carsetup	
+005206b0	load_ctrldata	
+00512900	aerofoil_set_angle	
+008f9574	surface_table	0x24 bytes per type
+005948e0	gravity	12.753
+005018f0	phys_ground_contacts	dispatch by body type
+00501970	sphere_body_contacts	type 4
+005023d0	prop_ground_contacts	types 1-3
+00503250	impulse_ground_prop	
+00503400	impulse_ground_car	
+005035b0	apply_impulse_prop	
+00503690	apply_impulse_car	
+00503830	pair_contacts	EAX body EDX list EBX node
+00503ff0	pair_resolve	
+005042b0	sphere_sphere	
+00504370	pair_separate	
+00504830	pair_impulse	saturates at 40000
+00504ff0	car_walls	EAX body stack dt
+00505340	wall_push	
+00505440	wall_sphere_test	
+00505560	wall_impulse	
+00505a00	props_first_contact	per tick
+005060e0	prop_activate	
+00506520	bonus_contacts	message 0xa
+005078d0	place_spheres	
+005079b0	contact_flag	for AI
+00507c40	pair_effects	sounds rumble messages 9 0xb
+00508010	wall_effects	
+00508360	pair_rumble	
+0050afe0	prop_body_pool_get	20 entries 8f2490
+00501b50	prop_corner_select	
+004fd070	phys_substep_prepare	
+004fd5e0	phys_substep	
+004fcb90	phys_nan_guard	
+00501520	lap_list_index	
+00501600	body_set_active	
+0045e560	cell_walls	x z -> list count
+004676b0	ground_query	y ignored
+00463300	build_ground_quadtree	
+0045e800	track_load	
+00465300	wall_type_id	
+0051e8a0	prop_body_record	by box proportions
+0050cd90	car_auto_reset	
+005127b0	car_reset_callback	
+00512810	car_place_at_lap	
+004da330	prop_remove	
+004da3a0	props_create	
+004da670	props_restore	
+008ecf40	phys_body_lists	10
+008ecf88	phys_slots	stride 0x31c
+00894d00	cell_grid	rows; 894d20 nx 894d24 nz 894d38 size 894d3c x0 894d40 z0
+0046bd50	sparks_emit	
+004f1970	mode_drafting_init	state 0x8e1080
+004f1b30	mode_drafting_tick	event 7
+004f1cf0	mode_drafting_on_contact	event 9; +1 s on the bar, 1 s cooldown
+004f1da0	mode_drafting_on_draft	event 12
+004f1ef0	mode_drafting_result	
+004f1f20	mode_drafting_after_catch	time extension or win
+004f2000	slipstream_wind_effect	EAX car; wind strength of the player's view
+004f21a0	mode_drafting_target	
+004f21b0	mode_drafting_hud	
+004f2d10	mode_overtake_init	state 0x8e1220
+004f2ee0	mode_overtake_tick	
+004f3090	mode_overtake_on_contact	penalty 1/3/5 s
+004f3210	mode_overtake_result	
+004f3220	mode_overtake_count_passes	
+004f3480	mode_overtake_recycle	EAX car, after the 1 s fade
+004f35f0	mode_overtake_hud	
+004f3630	mode_raceline_init	state 0x8e1280
+004f37d0	mode_raceline_tick	charge and line colour
+004f3a50	mode_raceline_on_lap	
+004f3b30	mode_raceline_result	
+004f3b40	mode_raceline_boost_press	
+004f3b80	mode_raceline_boost_hold	
+004f3bf0	mode_raceline_boost_release	
+004f3c40	mode_raceline_car_tick	
+004f3d10	mode_raceline_hud	
+004f4430	mode_relay_init	state 0x8e1300
+004f45a0	mode_relay_tick	
+004f4710	mode_relay_on_trigger	event 13
+004f4810	mode_relay_on_draft	event 12
+004f4850	mode_relay_on_lap	
+004f4980	mode_relay_result	
+004f4a20	mode_relay_place_partner	
+004f4b80	mode_relay_place_car	
+004f4d90	mode_relay_hand_over	EAX slot
+004f5010	mode_relay_slot_of	
+004f50e0	mode_relay_team_offset	-2 / +2 m
+004f51d0	mode_relay_hud	
+004f5330	mode_seconds_init	state 0x8e1370
+004f5510	mode_seconds_tick	
+004f55d0	mode_seconds_on_bonus	event 10
+004f56f0	mode_seconds_on_lap	
+004f5720	mode_seconds_result	
+004f57e0	mode_seconds_hud	
+004f5810	mode_seconds_sprite_add	EAX 0 good 1 bad, stack x0 x1
+004f5930	mode_seconds_sprites_draw	
+004f5af0	mode_skills_init	state 0x8e1588
+004f5c60	mode_skills_tick	
+004f5d10	mode_skills_on_gate	event 13
+004f5e10	mode_skills_on_lap	
+004f5e40	mode_skills_result	
+004f5e50	mode_skills_time	
+004f5ec0	mode_skills_reward	streak bonuses
+004f61f0	mode_skills_hud	
+004f6900	mode_netrace_init	state 0x8e1760
+004f6af0	mode_netrace_on_lap	
+004f0390	gameplay_set_draft_callback	+0x35c, event 12
+004f03b0	gameplay_set_contact_callback	+0x354, event 9
+004f03d0	gameplay_set_bonus_callback	+0x358, event 10
+004f0410	gameplay_set_trigger_callback	+0x350, event 13
+004f0b40	car_activate	EDX fade, stack alpha
+004f1200	deactivate_ai_cars	all control-1 cars, no fade
+004f1400	car_place_ahead	stack progress, u, lateral, speed
+004f1600	results_set_winner	EAX car EDX humans
+004f0f10	format_gap_text	AHEAD/BEHIND n m or ft
+004eaae0	ai_overtake_block	special modes doc
+004ea880	ai_relay_partner	special modes doc
+004d1700	difficulty_multiplier	special modes doc
+004d1910	track_time_target	special modes doc
+00523ab0	tuning_load	special modes doc
+00523f80	tuning_lookup	special modes doc
+00523e20	tuning_seconds	special modes doc
+00523e40	tuning_skills	special modes doc
+00523e60	tuning_aimod	special modes doc
+00523e80	tuning_rlmod	special modes doc
+00523ea0	tuning_drmod	special modes doc
+00523ec0	tuning_drtime	special modes doc
+00523ee0	tuning_otmod	special modes doc
+00523f00	tuning_ot_time	special modes doc
+00523f20	tuning_otspc1	special modes doc
+00523f40	tuning_otspc2	special modes doc
+00523f60	tuning_otlimit	special modes doc
+004ed050	count_bonuses	special modes doc
+004ef490	trigger_create	special modes doc
+004ef940	trigger_crossed	special modes doc
+004dd7a0	car_is_draft_target	special modes doc
+0051bfd0	draw_target_markers	special modes doc
+0051a490	wind_set_on	special modes doc
+0051a4f0	wind_set_strength	special modes doc
+004e8a40	car_lateral_offset	special modes doc
+004e8b10	gap_ahead_m	special modes doc
+004df860	ai_set_difficulty_level	special modes doc
+004e66f0	driver_update	list 5 callback, every substep; runs the AI only for control type 1 and time_scale > 0
+004e6c20	ai_driver_run	EAX driver entity: think, mode extras, apply, pedals
+004e6a10	ai_stage_machine	stages 2 grid, 3 recover, 4 drive, 1 done
+004e6780	ai_stage_grid	
+004e8360	ai_grid_rev	behaviour 9: throttle (sin(0.01*crank)+1)/2
+004e67b0	ai_stage_recover	
+004e69d0	ai_stage_drive	gameplay+0x360 callback, always 4e6a90
+004e6a90	ai_drive	
+004e6ce0	ai_apply_output	steer point + speed plan
+004e03c0	ai_write_pedals	EAX car EDX out -> car+fc/e0/f8, model+28/2c/44
+004e9960	ai_collect_gaps	
+004e8f50	ai_gaps_list_cars	
+004e90e0	ai_gaps_spans	
+004e9360	ai_gaps_time_to_contact	
+004e9580	ai_gaps_predict	
+004e9730	ai_gaps_sort	
+004e9750	ai_gaps_build	
+004e99e0	ai_choose_gap	
+004e8ee0	ai_brake_perception	results unused
+004e6e40	ai_traffic	
+004e6db0	ai_gap_hysteresis	
+004e7150	ai_follow_car	behaviour 7
+004e7380	ai_follow_line	behaviour 8
+004e7670	ai_alongside	behaviour 4
+004e7760	ai_pass_car	behaviour 1
+004e78e0	ai_tuck_in	behaviour 13
+004e7920	ai_spin_turn_old	no reference
+004e7c10	ai_spin_turn	behaviour 14, handbrake turn
+004e7f70	ai_turn_round	
+004e8010	ai_wrong_way	
+004e8050	ai_off_road	behaviour 10
+004e81f0	ai_reverse	behaviour 11, 10 s timer
+004e8420	ai_keep_wheels	EAX car EDX out, stack +1/-1
+004e84f0	ai_wheelspin_lift	
+004e8580	ai_catch_slide	
+004e8660	ai_corner_speed	EAX car, stack radius,node -> ST0
+004e8780	ai_scan_corners	EAX car EDX node* EBX dist*, stack dist,acc,0.01,radius multiplier -> ST0 worst speed difference
+004e8950	ai_brake_time_distance	
+004e89e0	car_heading_dot_track	
+004e8a40	car_lateral	+0x100 + +0x104
+004e8b10	car_distance_ahead	
+004e8b80	car_width_across_road	EAX car EDX* across EBX* along
+004e8c30	car_neighbour	EDX 1 ahead 2 behind in race order, wraps
+004e8d10	car_closing_speed	
+004e8e20	car_time_to_contact	
+004e9d40	ai_in_gap	
+004e9df0	ai_look_ahead	metres
+004e9ed0	ai_steer_point	
+004e9fa0	ai_speed_plan	
+004eaae0	ai_overtake_block	OVERTAKE
+004ea530	ai_relay_side	RELAY
+004ea880	ai_relay	RELAY
+004ea090	ai_straight_ahead	no radius < 50 m in 250 m
+004ea110	car_nearest_human	
+004e0cd0	ai_car_limits	per substep: power multiplier, +0x108 corner grip, +0xe4 brake
+004e10e0	ai_catchup_update	per tick: car+0xec -1..1
+004e0fa0	ai_pack_position	result unused: CATCHUP_PACK_* have no effect
+004e1500	ai_corner_grip	-> ST0 m/s2
+004e17f0	ai_brake_decel	-> ST0 m/s2
+004df860	ai_set_skill	car+0x204
+004ebf00	session_load_gamedata	EAX session EDX humans EBX class: GAMEDATA.DAT rows at +0x80+0x48*level, tuning at +0x6c
+00523f80	tuning_lookup	EAX table EDX track EBX class ECX level -> ST0
+00523c90	tuning_load	
+004e6370	driver_init	+34=2 +38=-1 +3c=-1
+004e6030	driver_create	+28 player index +2c grid index +30 participant+54
+004e0350	car_update_lateral	+0x104 line, +0x100 offset from it
+004d2770	car_update_progress	
+005284d0	track_node	stack u,hint -> index
+0042b070	wrap01	
+00529ae0	track_line_offset	stack u,node -> ST0
+00528950	track_line_point	stack u,node,offset,out*,limit flag
+005286d0	track_line_position	
+005293a0	track_centre_position	
+00529350	track_line_across	
+00529c40	track_offset_from_line	
+00527c10	track_data_load	
+00529e10	track_camber_compute	+0x34
+0042b210	catmull_scalar	
+0042b320	catmull_vec4	
+0042b1a0	hermite_weights	
+005122c0	model_set_mult	EDX 0..: +0x14c+4*i, 2 = engine power
+004f8020	save_describe	title text for the console save (unused on PC)
+004f7e10	save_init	
+004f8240	save_load	stack: check-only flag
+004f82c0	save_store	check-only flag
+004f84a0	save_load_file	hash check then chunks
+004f8630	save_write_file	
+004f8940	save_register	EAX ptr EDX name EBX size ECX index; table 0x8e1d40, count 0x592658, hash 0x592654
+004f89f0	save_chunks_write	
+004f8aa0	save_chunks_read	
+004f8ba0	save_chunk_id	
+004a0330	gamedata_init	
+004a03a0	gamedata_register_save	
+004a0a70	profile_reset	EAX slot; all defaults
+004a0e60	profile_used	name length > 0
+004a0e80	profile_set_current	
+004a0ea0	profile_current	0x8d9830, -1 none
+004a0f30	profile_set_name	
+004a0f00	profile_autosave_on	
+004a0ed0	profile_set_autosave	all three slots
+004a14d0	profile_set_skill	
+004a1500	profile_skill	
+004a1670	profile_volume	EAX 2 race music 3 menu music 4 effects 5 speech
+004a1620	profile_set_volume	
+0049c3f0	gf_autosave	module 0xf if autosave on
+0049c430	gf_save	module 0x12
+0049ca30	gf_set_dirty	+0xc98 bit 1
+0049ca10	gf_dirty	
+004b3710	file_screen_run	
+004b37c0	file_screen_load	
+004b39c0	file_screen_save	
+004b2e80	drsel_refresh	
+004ec810	records_offer_best_laps	both human cars, best lap ms
+00532340	records_alloc	
+005324e0	records_fill_defaults	
+00532590	record_default	
+00532460	records_clear_new_flags	
+005323e0	records_bind_profile	track node +0x70
+005328b0	record_find_place	
+00532870	record_shift	
+005271c0	competition_reset	0x8f9c20 + slot*0xac
+00527910	competition_relink	after a load
+00498590	unlock_lists_create	12 lists, see progression.md 1
+00498870	unlock_set	EAX type DL slot EBX index ECX on
+004988c0	unlock_get_slot	EAX type DL slot EBX index
+004988f0	unlock_get	EAX type EDX index, current profile
+00498940	unlock_count	EAX type
+004989c0	unlock_size	EAX type
+00498b10	unlock_everything_of_type	cheat; also sets rating 6 and all results
+00498c00	unlock_clear_slot	
+00498f90	reward_load	REWARD.DAT
+004994e0	reward_grant_slot	
+00499670	reward_grant	EAX goal type EDX a EBX b ECX c stack block
+00499770	reward_next_goal	
+00499960	reward_next_item	
+00499a20	reward_resolve_current	
+00499b00	reward_mark_done_choices	
+0049c240	rewards_begin_challenge	
+0049c2b0	rewards_begin_competition	
+0049c2f0	rewards_begin_round	
+0049c4c0	mode_has_record_table	modes 1 3 5 11
+0049ff10	cheat_begin	key C down on main menu
+004a0100	cheat_key	
+004a0250	cheat_unlock_everything	
+004a0a70	profile_reset	EAX slot
+004a0d80	help_flag_set	EAX index EDX value
+004a0db0	help_flag_get	
+004a10c0	rating_bar_percent	
+004a1140	percent_complete	
+004a22a0	rating_recompute	
+004a26d0	cup_result_store	lower kept
+004a2700	cup_result_get	
+004a2710	challenge_result_store	higher value kept
+004a2750	challenge_result_get	
+004a2760	challenges_won_count	EAX minimum result
+004a28d0	result_is_better	decides the DRIVER_RATING screen
+004aea10	cmpds_rewards_text	
+004af860	cmpsl_status_text	
+004c0eb0	rewards_screen_item	
+004d05f0	driver_rating_begin	
+0051fad0	db_competition_load	COMP.DAT
+005271c0	cup_reset_slot	
+00527310	cup_rounds_left	
+00527340	cup_store_final_place	
+00527450	cup_points	EAX entrant
+005274d0	cup_record_round	
+005276d0	cup_place	EAX entrant -> 1..6
+00527630	cup_standings_sort	0x8f9bf0 pairs entrant, points
+00527700	cup_start	
+00527770	cup_setup_round	
+005952a4	cup_points_table	[1..6]=10,6,4,2,1,0
+00591870	rating_thresholds	[1..6]=0,20,50,100,180,280
+00591844	cup_rating_values	0,10,6,4
+00591860	challenge_rating_values	0,1,2,5
+00591808	cheat_keys	10 DIK codes
+004a9630	carsel_init	screens and 16 slots
+004a9b90	carsel_show	
+004a9e70	carsel_class_page	
+004aa270	carsel_class_accept	
+004aa330	carsel_open_begin	
+004aa3e0	carsel_car_page	title, focus, camera start
+004aa710	carsel_accept_exit	
+004aa900	carsel_car_focus	name, bars, model load
+004ab0a0	carsel_car_accept	
+004ab260	carsel_next_livery	key C
+004ab360	carsel_bar_stage2	trunc((v+.05)*8)/8
+004ab480	carsel_turntable_draw	
+004ab8d0	carsel_model_create	
+004abe80	car_allowed	EAX car index
+004a5140	car_thumbnail	EAX car rec EDX player
+004a20c0	profile_livery_get	EAX player EDX car
+004a2090	profile_livery_set	
+004a3410	ui_bring_to_front	last child of its parent
+004add30	cmode_layout	
+004ad950	cmode_show	
+004c45c0	tracksel_show	
+004c5230	tracksel_track_focus	
+004c5840	tracksel_records_fill	EAX class
+004c5a10	tracksel_records_next_class	every 4 s
+004c56d0	tracksel_ribbon_draw	
+004c2b90	ropt_refresh	
+004b7400	loading_draw	
+00490b50	class_location_allowed	EAX class EDX location
+004af520	cmpsl_fill_icons	
+004af730	cmpsl_halo_move	
+0047d780	ui_find	
+005272d0	cup_valid	
+005272f0	cup_rounds_done	
+005275f0	cup_id	
+00527270	cup_player_car	
+00401b80	swprintf	
+00401ae0	sprintf	
+0040a580	assert_at	
+0040a640	assert_msg	
+0047e950	texture_by_name	
+00418150	screen_w	
+00418170	screen_h	
+00481be0	ui_set_pos_end_cb	
+00481610	ui_set_anim_types	
+0048d260	listbox_clear	
+0048d2e0	listbox_add	
+004f9630	text_by_id	
+0049c7b0	gf_selected_competition	
+004af9d0	cmpsl_draw_lines	
+004aeef0	cmpds_turn_page	
+004ac430	chall_set_state	
+004aca30	chall_place_pictures	
+004acd30	chall_details	
+004b6550	instr_models	
+004bd180	pause_layout	
+004be240	rcres_fill_rows	
+004bf1b0	rcres_anim_emblem	
+004bf930	rcres_anim_table	
+004bfdc0	rcres_anim_leave	
+004d0320	drrat_step	
+004d0b10	drrat_grow	
+004c77f0	troph_model_pose	
+004c1de0	rewrd_model_pose	
+004c6330	troph_grid	
+004a3860	ui_quick_exit	
+004b8020	msgbox_open	
+004a6830	ui3d_draw	
+004a6d70	ui3d_load	
+0048d0f0	listbox_rows_height	
+004cb8e0	cmpr_lists_visible	
+004a5990	ui_set_back_handler	
+0052a3d0	hud_layout_init	8 layouts of 0x124 bytes at 8f9e40
+0052abc0	hud_layout_get	EAX split EDX wide EBX player
+0052ac10	hud_load_graphics	colours 8fc2a4.. and HUD graphics lists
+0052ae90	hud_race_init	
+0052afc1	hud_load_pictures	
+0052b660	hud_reset	
+0052b750	hud_free	
+0052bcd0	hud_draw_all	per view: dials, wrong way, map, stunts, mode panel, text queue, overlay queue
+0052bf90	hud_draw_tacho_chase	
+0052c0e0	hud_draw_dials_bonnet	
+0052c270	hud_draw_tacho_split	
+0052c380	hud_draw_attract	
+0052c420	hud_minimap_place	y 310 bonnet, 390 chase
+0052c490	hud_picture_load	
+0052c5c0	hud_text_add	stack x y text colour* font style justify digits
+0052c6e0	hud_text_flush	
+0052c760	hud_draw_text_item	
+0052c8f0	hud_draw_formatted_text	digits as pictures; codes > < D L X G
+0052cd70	hud_item_new_text	overlay queue 8fbb28
+0052cdb0	hud_item_new_picture	overlay queue 8fbb2c
+0052d010	hud_item_set_picture	
+0052d020	hud_item_set_pos	
+0052d040	hud_item_set_sound	
+0052d050	hud_item_set_speech	
+0052d060	hud_item_set_callback	
+0052d070	hud_item_set_slide	pos + offset*left/duration
+0052d090	hud_item_move_by	
+0052d0d0	hud_item_set_fades	EDX fade in, EBX fade out
+0052d0e0	hud_item_set_flash	
+0052d0f0	hud_item_set_scale	EDX 1 x 2 y; start, delta
+0052d1d0	hud_items_update	tick_dt
+0052d2a0	hud_items_draw	
+0052d300	hud_item_draw	
+0052d8c0	hud_set_units	1 km/h 2 mph
+0052d990	hud_show_super_start_message	
+0052da00	hud_pick_rev_dial_chase	
+0052dac0	hud_pick_rev_dial_bonnet	
+0052db80	hud_pick_speed_dial	
+0052dd90	hud_format_time	mm:ss.cc
+0052de60	hud_split_time	
+0052df60	hud_draw_picture	justify 1..11
+0052e290	hud_draw_needle	
+0052e390	hud_draw_wrong_way	TURNRND
+0052e4a0	hud_draw_minimap_if_on	
+0052e4c0	hud_draw_clipped_bar	
+0052e950	hud_draw_stunts	drift air wheelspin
+0052f330	minimap_build	
+0052f640	minimap_bounds	
+0052f740	minimap_move	
+0052f8b0	minimap_draw	
+0052fa00	minimap_draw_car	
+0052fb00	hud_panel_position	EAX text EDX n EBX max ECX warn
+0052fbb0	hud_panel_count	
+0052fc60	hud_panel_lap	
+0052fd00	hud_panel_lap_times	stack current last best
+0052ff40	hud_panel_boost	stack value max boosts refill
+00530280	hud_panel_charge	stack value max pulse state
+00530570	hud_line_text	
+005305d0	hud_panel_draft_bar	
+005306d0	hud_panel_clock	
+00530870	hud_panel_attempt	
+005308f0	hud_line_text_id	
+00530950	hud_panel_target	
+00530a20	hud_panel_clean_overtake	
+00530b90	hud_finish_line	two players
+00530cf0	hud_list_eliminated	
+00530f50	hud_list_eliminated_right	
+005311b0	hud_list_beaten	
+005314b0	hud_list_new_opponents	
+00531b70	hud_bonus_message	
+00531e70	hud_banner	
+00532090	hud_banner2	
+004216a0	draw_picture_rotated	
+004214e0	draw_picture	
+00420d90	draw_quad	0.5 px taken off all edges
+0041f140	font_draw_string	
+0040e5e0	font_string_width	
+00420ca0	font_line_height	
+004185d0	draw_filled_texture_quad	
+0040a070	ftol_chop	
+008fbb30	hud_items	80 x 0x60
+005952f0	minimap_pos	
+0040a120	fpu_set_round_chop	_control87(RC=CHOP): whole game thread runs FPCW 0x0E7F = 53-bit precision, TRUNCATE toward zero (read live with gdb during a race). Use fpcw=0xe7f in emu.py, not 0x7f
+0040a140	fpu_set_prec_53	_control87(PC=53)
+004f9c90	physics_init	gravity 12.753, damping tables, 10 awake lists
+004f9e00	physics_deinit	
+004f9eb0	physics_prewarm	3 s of substeps at 1/50 before the race, then engine reset of 6 cars
+004fd070	physics_pre_iterate	(substep_no) world radius/points, terrain contacts
+004fd5e0	physics_iterate	(substep_no,substep_count) forces, collisions, RK4
+004ff090	rb_step_car_rk4	(rb, dt) RK4 step of a car body (type 5)
+004ff7d0	rb_step_simple	(rb, dt) semi-implicit Euler for non-car bodies
+004fe210	rb_add_gravity_and_springs	
+004fe350	rb_add_force_at_point	(EAX=point,EDX=dir,stack=mag,tag,rb)
+004fe520	rb_add_damping	(rb,depth dst,depth src)
+004fe7a0	rk4_stage_body	(rb,src depth,deriv depth,dst depth,h)
+004fed90	rk4_stage_wheels	(rb,src,deriv,dst,h)
+00500990	rb_spring_forces	(rb,?,depth,?,h)
+004ff910	rb_update_inertia_omega	(rb,depth,?,attitude)
+004feae0	rb_euler_stage	
+004f9be0	rk4_combine_vec4	(dst,k1,k2,k3,k4,h/6)
+004f9bc0	rk4_combine_scalar	
+004fdbf0	rb_angular_damping_and_triggers	
+004fcb90	rb_sanitise_all	NaN / range guards
+00500b60	rb_mass_properties	mass, cog, inertia
+004fb3d0	rb_init	
+004ff9d0	wheel_tyre_force	
+00500ed0	wheel_friction_max	
+005010c0	tyre_longitudinal_lookup	
+00501250	tyre_lateral_lookup	
+005018f0	rb_terrain_collision	(rb,dt) dispatch on type
+00502760	rb_terrain_collision_car	
+005023d0	rb_terrain_collision_box	
+00501970	rb_terrain_collision_particle	
+00503400	rb_impulse_car	
+00503250	rb_impulse_simple	
+00503690	rb_apply_impulse_car	
+005035b0	rb_apply_impulse_simple	
+005013e0	rb_energy	
+005016c0	physics_set_dt	
+00501700	physics_set_gravity	
+005017a0	table_lerp_clamped	
+0049a6a0	game_frame_update	substep loop
+004f8f90	timestep_pick_row	
+004f92a0	timestep_apply	
+004f9140	timestep_set_frame_dt	
+0042a6f0	mat3_mul	(out,A,B) out=A*B row vectors
+0042a720	mat3_mul_transposed	(out,A,B) out=A*B^T
+0042a770	mat3_orthonormalise	z kept, y=z x x, x=y x z
+0042b6d0	vec3_normalise	
+0042b740	vec3_normalise_len	(out,in,len)
+0042b830	vec3_length	
+0042b8f0	vec3_dot	
+0042b950	vec3_cross	
+0042b990	vec4_lerp	(out,a,b,t)
+0042c310	mat4_zero	
+0042c380	mat4_copy	
+0042c430	mat4_identity	
+0042c4a0	mat4_transpose	
+0042c510	vec3_rotate_body_to_world	(out,M,v) out=v*M
+0042c6d0	vec3_rotate_world_to_body	(out,M,v) out=M*v
+0042c920	mat3_inverse	
+0042cbb0	mat_skew	
+005336da	fpu_round_trunc	
+00534393	fpu_atan2	
+0052e390	wrong_way_sign	stack x y car icon; shows turnrnd when dot(forward,car)<-0.2 and off<25
+004e2a30	ghost_record_sample	EAX ghost; every 0.5 s, max 500
+004dd070	ghost_keep_best	EAX ghost; copies recording to best
+004dcf40	ghost_on_line	EAX car; at u wrap
+004e26d0	ghost_update	per tick, EAX ghost entity type 8
+004e1930	ghost_create	EAX car EDX model; TIMEATTACK human cars only
+004e2c30	ghost_opacity	distance and time fade, max 200/255
+004e0350	car_update_lateral	+0x100 rel to racing line, +0x104 line offset
+004dea40	car_place_on_track	stack u lateral; heading = racing line 15 m ahead
+005283c0	track_line_load	EAX track name -> 0x8f9e30
+00529640	track_side	stack u,node,out*
+005296e0	track_forward	stack u,node,out*
+00529440	track_at_offset	stack u,node,offset,out*
+00529d10	metres_to_u	stack m,wrap
+0042d430	parse_float_text	DAT text number -> f32: v=v*10+d, then v+=d/10^k, every op 53-bit CHOP, final store truncated: '1.75' is 0x3fdfffff, '0.3' is 0x3e999999. 280/280 numbers of BODYDATA checked (38% differ from a correct parse); physics-core.md section 9
+0042e680	file_read_float	text files: 0x42d430; token mode 1: 0x42dbd0 (f32 accumulators)
+0051a750	race_draw_3d	order of all 3D passes of a frame
+005257e0	render_list_run	EAX 1 stage one / 2 flip
+0051a8c0	draw_sky	
+00515ce0	draw_car_shadow_maps	per car 256 to 128
+0051ac50	draw_track_sectors	
+0051af70	draw_track_props	
+0051b160	draw_cars_pass	
+0051b230	draw_translucents_nofog	
+0051b300	draw_bloom_pass	
+0044cdb0	bloom_draw	
+0051b360	draw_flares_pass	
+00446520	flares_draw	
+0051ba30	draw_particles_pass	
+0051b440	draw_dof_haze_pass	
+0044bfe0	dof_draw	half-size copy at 30 m
+0044b340	heat_haze_draw	never runs: views of type 1 are always off
+0044c6d0	screen_feedback_draw	
+0045e800	track_load	
+00462600	track_cfg_load	
+00462170	track_lights_load	
+00464260	track_animate	stack dt
+00465d10	track_visible_cells	
+00466220	track_queue_props	
+00466ce0	occluded	
+00466a80	occluders_setup	
+00465930	car_shadow_receivers	
+0043f990	object_queue_opaque	EAX object: far, frustum, billboard
+0043fb40	object_queue_translucent	sorted far to near
+00440220	object_build_draws	
+00459e60	prelit_draw_lists	
+00459d90	prelit_classify	
+0045a3b0	unlit_draw_lists	
+0045a8e0	car_shadow_on_track_draw	
+0045c3e0	translucent_draw	
+00446ea0	specular_sprite_draw	alpha only
+00462cc0	texture_frames_setup	ANIMATEDn_k
+0045e1e0	texture_transforms_setup	
+00516570	view_create	EAX player EDX type 0 main 1 mirror(off) 2 reflection
+00516900	views_update	
+005167a0	view_angles_near	
+005b36f4	d3d_device	
+00751884	camera_matrix_ptr	
+008f3600	views	[2][3] of 0x2c0
+00894d38	track_cell_size	
+0058fb18	env_map_texture	
+0063a030	white_texture	
+0063a034	black_texture	
+00441020	part_read_colours	
+00427b70	set_vs_constants	EAX first EDX count from 73a700+16*n
+00416840	set_render_state	EAX state EDX value
+004168d0	set_texture	EAX stage EDX texture struct
+0045ddd0	object_link_type	ffff 3 normal, fffe 2 detail, fffd 4 billboard, fffc 5 two-sided, else 1 dynamic
+004b7660	feedback_alpha_set	
+004dc1e0	car_visual_update	per frame, stack dt: hubs, wheels, suspension, lamps, exhaust flames, spoiler
+004dc6e0	car_hub_pose	
+004dc760	car_wheel_pose	spin, static/moving swap at 25 rpm
+004dc570	car_suspension_arm_pose	
+004dcd10	car_exhaust_flame_parts	
+004dc480	car_spoiler_update	
+004dca60	car_exhaust_smoke	
+004de410	car_parts_lookup	
+004dd9f0	car_wheel_parts_lookup	
+004de390	car_set_livery	
+004de030	car_view_opacity	
+004df0d0	car_render_stage	copies matrix, calls car_visual_update
+00515290	view_set_car_opacity	
+005152f0	view_apply_car_opacity	
+00515390	view_car_lod_budget	
+005154c0	view_collect_cars	nearest first, view car first
+00515710	car_lamp_flares	
+00515710	car_lamp_flares	
+00514ac0	car_light_area_blend	
+0051ab30	car_shadow_assign	
+00515ce0	car_shadow_render	
+00447f00	shadow_map_render	caster 256 then blur 128
+00448590	shadow_caster_draw	
+0045a8e0	shadow_apply_draw	
+00466420	shadow_receiver_add	
+004667d0	shadow_extents	
+00466730	shadow_fade	
+004666e0	shadow_strength	
+0044cdb0	specular_bloom	
+00459d20	geobuf4_clear	
+0045a3b0	geobuf4_draw_unlit	
+0045b790	unlit_opaque_draw	
+0045bca0	unlit_faded_diffuse_draw	
+0045c040	unlit_faded_env_draw	
+0045c3e0	translucent_draw	
+00441020	surface_decode	
+004419d0	mat_diffuse_const	
+00441a50	mat_env_const	
+00441be0	mat_specular_const	
+00440220	object_draw	
+00440da0	translucent_object_draw	
+00440bf0	translucent_queue_add	
+00416840	d3d_set_render_state	
+00416a10	d3d_set_tss	
+004169d0	d3d_set_sampler	
+004168d0	d3d_set_texture	
+00427b70	vs_const_upload	
+00428970	ps_const_upload	
+004281b0	vs_select	
+00428910	ps_select	
+0046edd0	flare_add	
+00446520	flares_draw	
+00445c10	flare_quad	
+00447630	flare_occlusion	
+0040a070	ftol_round	FISTP with the current rounding mode = nearest even (was listed as ftol_chop; 5336da is the truncating one)
+0051ee10	db_car_load	CARDATA.DAT -> list 594c90
+00522ed0	db_track_load	TRACKS.DAT -> list 59522c, zeroes DIFFICULTY_DATA
+0051f620	db_car_find	EAX name -> EAX record or 0
+00523250	db_track_find	EAX name -> EAX record or 0
+004dd120	pick_free_livery	EAX participants EDX humans EBX car ECX mode; crashes on car 0
+0043da80	model_livery_id	EAX model db EDX letter -> id<<16 or -1
+00526fa0	race_assign_liveries	AI cars without livery
+00594c90	car_list	
+0059522c	track_list	
+004d2960	camera_create	EDX subtype
+004d2980	camera_create_from_model	model camera record -> TV camera
+004d2e50	camera_zone_enter	
+004d2ed0	camera_zone_leave	
+004d32f0	camera_activate_init	time 0, mounting, look-at; EDX 1 saves the group in the profile
+004d36e0	camera_load_dat	one CAMERAS.DAT entry
+004d3e60	camera_zone_contains	stack lap fraction
+004d3fd0	camera_update	per tick: mounting, time, fov, direction
+004d4090	camera_look_at	
+004d4170	camera_fov_update	
+004d42e0	camera_pose_from_record	
+004d4890	camera_target_spring	k 100, d 3.6
+004d4a50	camera_shake_update	
+004d5000	camera_direction	
+004d5180	camera_target_point	by subtype
+004d59b0	camera_target_tv	lead 5 m
+004d5c00	camera_auto_fov	
+004d5e40	camera_publish_view	matrix, fov, viewport
+004d6990	mounting_init	
+004d7410	mounting_update	
+004d77e0	mounting_update_follow	
+004d75e0	mounting_from_record	
+004d7950	mounting_shake	
+004d7e40	mounting_wall_clip	
+004d80a0	camera_fade_near_cars	
+004d8260	mounting_offset_world	
+004d8460	mounting_scale_offset	car box / GENERIC_CAR box
+004d8620	mounting_bonnet	
+004d88f0	mounting_chase	
+004d8c10	mounting_chase_expansion	
+004d8ca0	mounting_reverse_chase	
+004d8f80	mounting_intro	
+004d9270	mounting_subject_transition	
+004d9560	mounting_ground_clamp	ground + 0.4
+004e2e30	director_find_camera	next camera whose group is in the set
+004e2f30	director_next_view	
+004e3080	director_look_back_toggle	
+004e3140	director_change_view	
+004e3210	director_toggle_tv	
+004e32b0	director_change_view_replay	
+004e3390	director_subject_transition	
+004e3a00	director_dof	
+004e3ae0	director_heat_haze	
+004e3e60	director_create_cameras	
+004e3fa0	director_build_zones	
+004e49b0	director_play_sequence	group, then group
+004e4a70	director_end_sequence	
+004e4b10	director_update_sequence	
+004e4e40	director_set_subject	
+004e5040	car_centre_point	centre of the box in x,z; y of the car
+004e5280	director_set_tv_mode	EDX tv, EBX auto subject
+004e5380	director_car_role_camera	CAR_xxx
+004e5410	director_update_tv	
+004e54e0	director_pick_tv_camera	
+004e5660	director_auto_subject	
+004e57a0	director_update	
+004e5cc0	director_default_group	
+004e5e90	director_activate_camera	
+004eb700	session_play_intro	
+004eb7a0	session_play_outro	
+004eb810	session_skip_intro	
+004eb970	input_look_behind	
+004eba00	input_change_view	
+004ebc00	session_set_tv_mode	
+004380e0	model_camera_pose	EAX record, stack time, out -> ST0 fov
+00438030	anim_curve_eval	
+00436bd0	point_in_triangle_list_xz	
+00515f00	view_begin	near 1 far 4000
+00516b50	view_enable	
+004b4ac0	gmopt_texts	
+004b2e80	drsel_refresh	
+004a5990	ui_set_back_handler	EAX fn, 0 = default BACK
+004b8020	msgbox_open	EAX text EDX two buttons EBX callback ECX clear
+004b84c0	msgbox_close	
+004b85f0	msgbox_info	EAX text, OK button
+004b8630	msgbox_no_button	EAX text
+004b8660	msgbox_help	EAX text EDX callback
+004b8680	msgbox_button_texts	EAX left EDX right
+004b8770	msgbox_visible	
+004978c0	safe_area_toggle	key B in menus, flag 58c894
+0049c960	options_in_race	player exists and race state 3 or 6
+004a18a0	profile_check_controllers	1 if one was replaced by the keyboard
+004b1970	ctrls_device_conflict	
+004ca610	key_name	EAX dik EDX buf EBX n
+004ca100	pccon_conflicts	POV only
+004a3150	value_arrows_text	EAX value EDX left EBX right
+004a3360	value_arrows_slider	
+004a2f90	copy_label_look	EAX value EDX label
+004a7980	textbox_caret	
+004afcb0	credits_show	
+0049a7d0	game_quit	
+0051cfe0	volumes_from_profile	
+0051c690	pad_count	
+00471f30	playlist_alloc	EAX entries; called with 16 although 18 or 41 are stored
+00471fb0	playlist_clear	
+00471fd0	playlist_add	EAX track handle EDX mask
+00472010	playlist_add_bank	EAX bank EDX mask
+00472040	playlist_shuffle	swap i with rand%n, engine rng 58f3d4
+004720d0	playlist_play_next	EAX mask -1
+00472280	sound_pause_all_of_group	
+004722c0	sounds_stop_all	
+004722e0	sounds_pause_restore_all	
+00474330	music_fade_out_wait	1.0 volume per second, then waits for the announcer, stop, volume back
+00475640	music_bank_load	EAX dir EDX name: name.MPC -> dir\track.WMA
+004758f0	music_play	EAX handle
+00475910	music_stop	
+00475930	music_pause	
+00475950	music_resume	
+00475970	music_is_playing	
+00475980	music_set_end_callback	
+00475990	music_poll_end	
+004759a0	music_set_volume	stack f32
+00475a50	speech_bank_load	vpc
+00475b70	speech_find	
+00475c80	speech_engine_play	
+00475d40	speech_stop	
+00475d60	speech_is_playing	
+00475de0	speech_set_volume	stack f32
+00477000	music_open_thread_start	
+00477030	music_thread	
+004720d0	playlist_play_next	EAX mask -1
+00426410	movie_open	EAX path EDX loop
+004266e0	movie_free	
+00426e80	movie_update	copies the frame, 0 at EC_COMPLETE
+004273d0	movie_draw	stack x y w h colour
+004274a0	movie_draw_quad	
+004276e0	movie_fade_frame	stack t, duration
+004277a0	movie_set_volume	
+0042fe60	movie_stream_update	
+0042ff90	movie_skip_key	
+004301b0	movie_set_overlay	EAX per-frame callback
+0051cba0	frontend_sound_load	UI sounds, speech bank, FRONTEND list
+0051cbd0	frontend_sound_unload	music fade
+0051cc00	race_sound_load	race sounds, speech, INGAME list
+0051cc50	race_sound_unload	
+0051cec0	effects_volume_apply	
+0051cf00	menu_music_volume_apply	
+0051cf50	race_music_volume_set	stack f32 x 0.8
+0051cf70	replay_music_volume_set	no callers
+0051cf90	menu_music_volume_set	stack f32 x 0.45
+0051cfb0	speech_volume_set	stack f32 x 0.5
+0051cfe0	volumes_apply	
+0051d140	volume_mode_set	EAX 1 attract 2 ingame 3 ui
+0051d200	speech_duck_music	dead code
+0051d330	ingame_playlist_load	
+0051d370	frontend_playlist_load	
+0051d3b0	menu_music_start	only if profile 0..2
+0051d410	race_music_start	
+0051d440	music_stop_app	
+0051d470	speech_language_load	
+0051d570	speech_language_dir	EAX language
+0051d600	speech_play_race	EAX id EDX force; silent in replay (524680=3) and, unless EDX, in split screen
+0051d650	speech_stop_close_help	
+0051d680	speech_preload_countdown	
+0051d7e0	speech_play_theme	EAX challenge theme 1..7
+0051d890	speech_play_reward	EAX reward type 1..12
+0051d9c0	speech_play_mode_intro	
+0051da40	speech_play_laps_left	only 1 -> 0x65
+0051dab0	speech_super_start	no callers
+0051db30	speech_play_rating	
+0051dbb0	speech_play_welcome	
+00469b90	pse_load	particle effect file -> 0x899330 + i*0xf8
+00469e40	particle_effect_find	name -> handle (i<<1|1)
+00469880	particle_slot_create	
+00469990	particle_slot_set_texture	
+00469380	trk_part_tpe_load	
+00468f50	track_particles_resolve	maya name -> link id
+00469110	track_emitters_create	
+004697f0	particles_update	stack dt, camera*, camera2*
+0046dc60	particle_groups_update	
+0046dcc0	particle_emitter_update	
+0046e5e0	particle_spawn	
+0046dfe0	particle_group_step	
+0046e4c0	particle_move	
+0046faa0	particles_collect	cull, sort, colour
+00470180	particles_draw_quads	
+00469820	particles_draw	
+0046d780	particle_group_create	
+0046d7c0	particle_emitter_create	
+0046dc30	emitter_on	
+0046dc40	emitter_off	
+0046dc00	emitter_group_off	
+0046e860	emitter_set_velocity	
+0046e940	emitter_set_position	
+0046e960	emitter_set_colour	
+0046e8f0	emitter_set_life	
+0046e8e0	emitter_set_rate	
+0046e8d0	emitter_set_spread	
+0046e880	emitter_set_size	
+0046e9f0	emitter_set_growth	
+0046b140	snow_init	
+0046b450	snow_set_density	
+0046b4a0	snow_update	
+00470980	snow_draw	
+0046bb70	sparks_update	
+00471850	sparks_draw	
+0046cc10	leaf_boxes_update	
+00463120	leaf_boxes_create	
+0046d200	leaves_throw	by a wheel
+0046d040	leaves_thrown_update	
+00470fd0	leaves_draw	
+0046d600	leaf_boxes_draw	
+00517930	wheel_effects	EAX car entity; smoke, dirt, skids, per tick
+00517e60	wheel_skid	
+00518630	wheel_smoke_amount	
+005189b0	wheel_fx_smoke	
+00519040	wheel_fx_grass	
+00519100	wheel_fx_snow	
+00519300	wheel_fx_mud	
+005195c0	wheel_fx_sand	
+005197c0	wheel_fx_stream	
+005199a0	wheel_fx_leaves	
+005181d0	colour_lit	EAX car EDX argb stack k
+00519d30	colour_jitter	
+0040ed40	colour_scale	
+00519f20	particle_slots_create	
+0051a130	effect_textures_bind	
+005173a0	skid_surface_table	
+0046f360	skid_strip_new	
+0046f130	skid_strip_add	
+0046f270	skid_strip_move_last	
+0046f400	skid_draw	
+0046f0a0	skid_strip_alloc	ring of 800
+004e06b0	car_boost_flame_emit	
+00514f60	effects_update	stack dt
+0051b740	boost_blur_pass	
+0045d550	boost_blur_draw	
+0045ce20	boost_blur_init	
+0045d9f0	boost_blur_capture	
+0051b630	speed_streak_pass	slipstream
+0044dd80	speed_streaks_draw	
+0044d960	speed_streak_update	
+00472160	snd_emitter_create	0x38 bytes: +0 pos +10 vel +24 min +28 max +2c listener +30 channels
+004721e0	snd_emitter_destroy	
+00472250	snd_play	EAX emitter EDX bit0 loop bit1 restart
+004722c0	snd_pause_all	states -> 3
+004722e0	snd_resume_all	
+00472300	snd_stop	
+004723f0	snd_set_position	
+00472410	snd_set_velocity	
+00472450	snd_set_min_max	
+00472a90	snd_mixer_update	once per frame: atten, pan, doppler, sort, 16 voices (64 AddOns); audio-effects.md 2
+00472f50	snd_bank_load	dir,name -> .spc handle
+004730b0	snd_bank_find	bank,name -> sample handle or [59070c]
+004731f0	snd_channel_create	0xa0 bytes
+00473f20	snd_channel_3d	distance, pan, doppler
+00474880	snd_handle_valid	
+00474f10	snd_channel_set_fx	
+00473580	snd_channel_set_freq	clamped to [8b1330],[8b1334]
+00473550	snd_channel_set_volume	
+004742e0	snd_set_master	profile volume 4
+00493d40	misc_bank_load	
+00493e00	misc_pool_create	type, bank, voices
+00493f80	misc_sound_at	EAX id EDX pos EBX vel stack volume
+00494030	misc_sound_loop_take	next ring voice, looped, volume 0
+004940b0	misc_sound_loop_update	
+00494130	misc_sound_loop_stop	
+004943f0	car_sound_create	0x1b0 voice struct
+004948d0	car_sound_update	engine channels; audio-effects.md 3
+004951d0	car_tyre_sound_update	audio-effects.md 4
+004951b0	surface_sound_row	591458
+004da9e0	ambient_play	
+004daaf0	ambient_static_near	0 < p - u < 0.001
+004dad70	player_camera_not_trackside	0 for camera sub type 2, 14
+004dbb00	ambient_animated_load	
+004dba00	ambient_static_load	
+004dbee0	ambient_static_update	
+004dc050	ambient_animated_update	
+004dc100	reverb_zone_update	
+004e4c30	listener_set_reverb	empty in the exe, hooked by FR3AddOns
+0051cc00	race_sound_load	
+0051ccd0	ui_sounds_create	
+0051ce20	ui_sound_race	silent in replay
+0051ce50	ui_sound_loop	
+0051ce70	ui_sound_stop	
+0051d050	volumes_load	VOLUMES.DAT -> 8f90f8[mode][12]
+0051d140	volume_mode_set	1 attract 2 ingame 3 ui
+0051d180	volume_balance	EAX channel, stack volume
+0051fe30	db_engsnd_load	
+00520150	engsnd_fade_max	
+00520180	sound_fade	4 edit points, sin/cos
+00522350	tyre_sound_curve	
+00515f00	view_begin	near tan(0.47499)/tan(hfov/2), far 4000 (corrects the earlier note)
+00477ec0	input_poll	keyboard,mouse,pads once per pass, before the tick
+004781f0	keyboard_poll	events pressed/released/held/idle/any; left Shift/Ctrl/Alt are modifiers that mute all keys
+0047ab30	key_event_dispatch	(player,event,key,modmask,value)
+0047b510	pad_event_dispatch	
+00478800	pads_poll	
+0047aa70	input_capture	(player,event,fn,user,pass_on)
+0047bc10	input_flush_pass	no more events this pass
+00479b60	control_create	one binding per key; a second replaces it
+00495ad0	controls_defaults	handler table and preset bindings
+00496090	controls_bind_default	(context,action,device,control,key)
+00496100	controls_install	(player, mapping type)
+004969e0	controls_install_race	
+004a53d0	controls_install_menu	context 5
+004966e0	controls_rebind	commit a captured key
+00496530	controls_copy_preset	preset to user set
+00496920	controls_find_user_set	(player)
+004962e0	controls_find_binding	(player,set,mapping,action)
+00496c60	clutch_open_input	word|0x40 unless hold
+00496c70	clutch_close_input	
+00496fc0	input_accelerate	
+00496ec0	axis_accel_shape	
+00496f40	axis_brake_shape	
+00497440	steer_pad_shape	
+00497590	steer_wheel_shape	
+004976c0	steer_left_key	
+004977c0	steer_right_key	
+00497140	input_boost_on	word 0x400
+004971c0	input_boost_held	word 0x800
+00497180	input_boost_off	
+004978c0	toggle_safe_area	
+00497db0	rumble_start	(player,id,loop)
+00497e50	rumble_stop	
+00497eb0	rumble_scale	
+00497ed0	rumble_player	per pass, max strength
+00498010	rumble_surface	front wheels
+00498510	rumble_enable	(player,on)
+00497b30	load_vibrate_dat	
+004792e0	device_force	(player, strength)
+00479210	device_force_averaged	100 ms mean, wheel
+00512d80	wheel_force_collect	
+00513320	wheel_force_add	
+005133e0	wheel_force_send	
+005134d0	skid_rumble_condition	
+004ca610	key_name	
+004a12c0	profile_pressure_buttons	
+004a1740	profile_mapping_type	
+004a17c0	profile_controller_type	
+0048d0a0	listbox_row_activate	calls the list's activate callback(row, 1-based index)
+0048e4d0	ui_clip_box	EAX x0* EDX y0* EBX x1* ECX y1*: cut to object clip 8cba50..5c and the screen
+0048e690	ui_clip_set	stack x0 y0 x1 y1 -> 8cba5c,54,58,50
+0048e630	ui_clip_get	floored
+004258e0	draw_clip_set	stack x0 y0 x1 y1 -> 73a470; quads are cut to it
+0041a940	draw_outcode	against 73a470
+004a6060	ui_release_state	EAX obj: state 0, with children
+004825f0	ui_restart_channels_tree	all four channels, object and descendants
+00484e80	ui_sound_event	EDX code; unused, always silent
+0048e2b0	ui_fill_button	inset fill
+00496a40	ui_hat_handler	POV 0/9000/18000/27000
+004302a0	net_update	frame dt; LAN search, resend, receive, time-outs
+00430390	net_send	EAX session EDX machine EBX system? ECX type, stack data size reliable; splits at 0x300
+00430ae0	net_state_set	5 connected 7 leaving 8 closed 1 idle
+004305b0	net_receive	-> 1/2 packet, 3 local event, 4 none
+00431120	net_flush_queue	32-slot window
+00431730	net_system_message	types 1..15
+00431e80	net_session_attr	EDX 0 track 1 class 2 rating 3 collisions 4 laps 9 racing
+00431e90	net_session_attr_set	
+00432610	net_resend	1.0 s, 0.1 s after a later ack
+00433100	net_default_port_set	2300
+004336b0	net_search_open	UDP 0x1001 broadcast
+00433ae0	net_answer_search	type 8 -> 9
+00491b40	appnet_update	per loop pass
+00491bc0	appnet_server_state	state 0x591354
+00491de0	appnet_client_state	state 0x591350
+00492520	appnet_send_car	own car state, every 0.125 s
+004924a0	appnet_send	EAX machine or 0 all, EDX type, EBX member id, ECX data, stack size
+004928c0	net_car_set_active	control 3 network / 2 inactive
+004934a0	appnet_set_status	1 select car 2 racing 3 ready 4 settings 5 waiting
+00493460	appnet_local_member	0x5c-byte record
+004decd0	net_car_register_state	0x2c bytes at car+0x12c
+004f0900	car_of_player	EAX 0 or 1 -> car entity
+004ebbb0	session_director	EDX player
+004ebc60	session_single_view	EDX player: only this director's views stay on
+004e5bf0	director_view_on	
+004e5c10	director_view_off	
+00516770	views_count	number of active main views
+00516380	view_ring_table_init	0x8f6e70 [views-1][range][type]
+004dd860	car_is_other_player	EAX view car EDX car: split screen only
+00469860	particle_share_set	1.0, or 0.5 with two humans
+0049c750	race_mode_record	+0x68 min cars +0x6c max cars
+00524680	replay_mode	1 off 2 recording 3 playing
+005246a0	replay_view_mode	1 = replay shown
+00467f50	raceline_ribbon_build	stack length, points; modes-special.md 4.1
+00468b20	raceline_ribbon_draw	mode 7, session+0x54
+00468820	raceline_ribbon_colour	line colour x distance fade 100..140 m
+00467f00	raceline_set_colour	EAX ARGB
+00467f30	raceline_set_texture	RACELINE
+00528d40	track_line_offset_point	racing line + offset
+004f00b0	gameplay_sort_events	DESCENDING type, stable
+00532e00	str_compare	0 = equal, case sensitive
+004a1e40	ui_screen_shape	[8d9834]; plugin: always 1 = standard 4:3
+00499eb0	focus_lost_cb	race state 3: race_pause; state 6: time scale 0 and 499ea0 on return
+00499ea0	focus_regained_cb	time scale 1
+0041a300	draw_thick_polyline	EAX count EDX points {x,y,width,v}; minimap outline
+00419700	draw_line	menu grids
+00516d30	view_set_fov	stack angle, kind 0 hfov 1 hfov at 4:3 2 vfov
+00516d80	view_set_aspect	stack 4.0,3.0 (split screen 4.0,1.5)
+004a4190	ui_area_set_viewport	3D area object; plugin narrows it to 4:3
+0049a5db	tick_gate_site	call 4f90f0 once per loop pass; navigate.py hooks it
+005917d8	gf_forced_module	nonzero: next UI module when the open one reports DONE
+005917d0	gf_flag_5917d0	
+0049a840	set_tick_multiplier	5917c0
+0049a810	substeps_per_tick	
+0050b1f0	model_place	EAX model, stack laps, lateral, forward vec*, velocity vec* or 0
+00594af0	model_list_root	+0x10 first node, node+0x10 next, model = node+0x20, newest first
+0040a4e0	debug_log	printf style
+0040a860	debug_log_file	(file, fmt, ...)
+0042f0e0	db_find_by_id	EAX list EDX id -> node
+0051f620	db_car_by_name	EAX name -> node+0x20
+0051fdd0	db_competition_list	
+0049c780	gf_set_car	EAX car node EDX player (+0xc24)
+0049c7a0	gf_set_track	EAX track node (+0xc30)
+0049c760	gf_set_mode	EAX mode node (+0xc2c)
+0049c7c0	gf_set_competition	EAX id (+0xc34)
+00526f50	race_resolve_records	EAX race record: sets gf mode and track nodes from it
+00525b20	race_record_clear	
+0049fce0	gf_set_flow_type	EAX
+004b7400	loading_draw	loading picture + text; nine bars that never become visible (drawn twice per load)
+004b7660	loading_open	installs loading_draw, draws it exactly twice (0x40f4c0), phase 0
+004b76c0	loading_close	minimum time 0
+0040f4c0	draw_twice_and_present	callback, present, callback, present
+00421600	draw_picture_alpha_test	like 0x421520 plus alpha func and ref (5 = GREATER)
+00524340	replay_record_start	
+005245a0	replay_play_start	
+00524450	replay_record_stop	writes index 0
+00524630	replay_play_end	
+00524f20	replay_write_tick_index	
+005246b0	replay_write_inputs	human cars, per substep
+00525460	replay_read_tick_index	0 or -1 = end
+004f9330	replay_tick_index	record or force the frame-table index; end of data -> END_RACE
+0049f080	race_continue	
+0049fbe0	quick_race_load	
+004d4b10	camera_shake_draw	3 rng_game draws
+004d7a50	mounting_shake_draw	3 rng_game draws
+004dabf0	rng_one_in_three	ambient sounds
+00532630	record_default_car	rng_game, once per empty record
+004ecbe0	cars_go_if_prerace	
+004de110	net_car_transparency	control 3 only, by distance
+00511830	model_move_towards	step=rate*dt, clamp, store delta
+00513320	wheel_force_add	larger magnitude of two values added to MODEL+0x100, clamp +-1
+00512d80	wheel_force_effects	5 parts: align, slip shake, drag difference, idle shake, bumps
+004fda80	state_record_reset	output fields of slot only
+0042cf90	sin_cos	(angle, *sin, *cos)
+0042a800	basis_from_up_heading	rows right,up,forward
+00498010	surface_rumble_update	front wheels
+0050bc40	model_set_position	ground height + 0.5, probes reset
+005123d0	wheel_slip_ratio01	slip%/100 clamped
+00512460	wheel_slip_angle01	deg/90 clamped
+00466ed0	cached_triangle_material	material of contact cache +0xf8
+004ec3a0	ai_set_skills_all	skill for every non-human car after GAMEDATA is read
+00529c40	track_offset_from_line	stack u,node,pos*: signed xz distance to the racing line
+00529640	track_side	normalised spline of the lateral vector
+004e6210	cars_handover_all_to_ai	
+004ea4c0	ai_line_offset_ahead	RELAY helper
+004a18a0	profile_check_controllers	returns 0 if one was replaced by the keyboard, else 1
+004a1920	profile_controller_to_keyboard	EAX player
+0049db40	ui_name_entry_done	reset slot, then store name
+0049dbc0	ui_driver_select_done	bind records, apply volumes, menu music
+0040c500	save_file_write	returns 1 always; fopen failure is a fatal assertion
+0040c480	save_file_read	-110 missing, else length
+004f7d00	save_buffer_init	size 0x20000; plugin replaces the call in save_load_file
+0052d190	hud_item_set_always_draw	flag +0xe: drawn even when hud_items_draw gets 0 (replay, HUD off, net pause); no caller
+0052d810	hud_select_layout	EAX player: sets 8fcae0 for the next message (split screen)
+0052d7e0	hud_set_on	8fa770; only ever 1
+0052d800	hud_set_player_on	8fa778[EAX]=EDX; only ever 1
+004f0de0	timeattack_unlucky_banner	banner2(text 0x314, +mm:ss.cc)
+0052c480	race_draw_hud	render-list item HUD-only (net pause): hud_items_draw(0) = draws nothing
+004e1c00	ghost_wheels	steer, spin and WHEEL_MOVING from this tick's move
+00419700	draw_line	x0 y0 x1 y1 colour HALF-thickness (drawn on both sides), pixels
+004c06e0	rewrd_contents_ready	SELECT_BAR position end (1.0 s) + loader idle: fills title, name, model, speech
+004af290	cmpsl_keys	dead end: cup stays, no sound
+004b58a0	high_draw_lines	4 black lines, never visible
+00591be4	cmpsl_last_viewed	-1 at start -> cup 1 on first show
+004a5140	car_thumbnail	EAX car rec EDX player
+004ab170	carsel_page_keys	C first; ESC, pad button 1, Backspace unless module 5 or 0x1d
+004c5620	tracksel_page_keys	ESC, pad button 1, Backspace -> 4c56a0
+004c5090	tracksel_accept_exit	
+004c5ab0	tracksel_records_visible	EAX on
+004c5a70	tracksel_records_reset	class 1 except on locations 1 and 6
+0049f3a0	opponents_range	EAX min* EDX max*; min is -1 in split screen modes 1 2
+00490b50	class_location_allowed	EAX class EDX location
+005016b0	body_set_may_collide	EAX body EDX 0/1 -> +0x03; callers: overtake (passed car), relay (waiting car 0, hand-over 1)
+008d9780	attract_demo_running	1 while the title demo runs; lets cars move in race state 2
+0049a450	attract_is_running	returns [0x8d9780]
+00501580	body_refile_list	EAX body EDX node: move to head of list lap_list_index
+0050af50	prop_body_pool_create	20 bodies of type 2, slots 6..25
+0050b0f0	prop_body_release	body taken from its prop, [0x594a54] = body
+00516170	mode_props_queue	150 m, fades from 100 m, main views only
+00515260	mode_prop_register	EAX object -> 8f2600
+00446200	flare_project	stack depth bias 1.5, screen test
+00462940	camera_flash_points	no shipped track has any
+004359b0	view_set_angles	param method 3 main, 4 reflection -> +0x20 distance factor
+0043fb10	object_queue_add	LIFO
+00465440	sun_position_and_flare	
+00464910	animation_triggers	
+00466220	track_queue_props	ECX 1 = reflection: flagged + dynamic + always-tested
+0049fd50	ui_history_clear	
+004f9ac0	cmp_human_last	human cars after AI cars, then by +0x1d8; used for DNF cup rounds
+004f9900	bubble_sort	EAX base EDX n EBX size ECX cmp(later, earlier) != 0 -> swap; stable
+005273a0	cup_place_set	EAX entrant EDX place, current round
+0049c820	results_set_finished	EAX human EDX 0/1 -> results +4
+0049c930	results_set_position	results +0x28; not called by OVERTAKE, DRAFTING
+004ff000	x	
+004d8140	camera_fade_car_test	one car body vs eye sphere 0.75
+004d81c0	camera_fade_car_set	car+0x23c[view], 0.2..1
+00447790	flare_occlusion_quad	issues query, returns total pixels 64 at 640x480
+00446200	flare_project	centre, off-screen reject
+004667d0	shadow_extents	sheared box half sizes and offsets
+004f16a0	car_best_lap_update	humans only: best = min(best, current), 0 = none
+004f0ac0	best_time_update	EAX*new EDX*best, 0 = none
+004f2b00	mode_elimination_last_three	0x8e1200 last, 0x8e1208 2nd last, 0x8e120c 3rd last of control 1/5
+004f2a90	mode_elimination_results	
+004f25b0	mode_duel_results	
+004f41e0	mode_racing_results	
+004f6820	mode_timeattack_results	target = the one at the start
+00534858	c_qsort	EAX base EDX n EBX size ECX cmp; n<16: gaps 3,1 with i+=gap, NOT stable
+00526290	grid_cmp_humans_first	
+00526950	grid_lateral	EAX index -> -2.5 even, +2.5 odd
+0049c7e0	results_clear	0x4c bytes 0, winner index -1
+004f09b0	cars_set_boosts	EAX count, all cars
+004ea4a0	ai_boost_update	per substep, mode 2: decide then start
+0049f3a0	opponents_min_max	
+00472280	snd_resume_emitter	states 3 -> 0 of one emitter's channels
+004722a0	snd_pause_emitter	states not 2 -> 3, buffer stopped, position kept
+004732e0	snd_channel_play	DL bit0 loop bit1 stop+rewind first; state 0
+00473320	snd_channel_queue	state = 0
+00473340	snd_channel_resume	state 3 -> 0
+00473360	snd_channel_pause	
+004733d0	snd_channel_stop	only from state 1: stop, rewind, state 2
+004e4ba0	director_update_listener	camera matrix and car velocity -> listener
+0051ce90	ui_sounds_resume	interface channels 3 -> 0
+004dac90	reverb_zones_at_camera	EAX effect entity, EDX director: number of zones the camera is in
+004dbf60	ambient_static_trigger	one-shots by car progress; armed flag shared by both players
+00493c00	misc_sounds_init	listeners = clamp(humans,1,2)
+00494180	car_sounds_init	listeners = clamp(humans,1,2); loads TYRES, GEN_ENG
+00474230	snd_channel_loudness	sort key
+00474bf0	snd_channel_update_fx	
+004d9de0	prop_upkeep	EAX prop entity, every tick: copies the body pose; every 5 s: sleep, reset or removal (collision.md 8.4)
+004eaec0	props_build_segments	10 lap intervals 8db7a0 with equal prop counts
+004eae10	prop_segment	stack lap, offset -> segment entity (wraps)
+0050b0f0	prop_body_free	prop goes to rest where it is; body reused next ([594a54])
+0050af50	prop_body_pool_create	20 bodies type 2, slots 6..
+00501580	body_refile	lap list by slot+228, inserted at the head
+005082e0	bottom_out_rumble	rumble 10, cooldown .5
+00463930	ground_tree_insert	depth 5, or 4 quadrants and >= 5 of 16 grandchildren; LIFO
+00463ce0	ground_tree_find	first triangle containing x z
+00467d00	point_in_strip_triangle	
+004ca100	pccon_conflicts	same device+control+number with control>=8: pad buttons (9) and POV (8, same angle); keys and axes never
+00479a50	pad_set_calibration	(player,axis,min,max) DIPROP_CALIBRATION, centre=(min+max)/2
+004797f0	pad_calibration_begin	raw mode, stops the pad poll
+00478f80	pad_axis_range_cb	reads DIPROP_RANGE into slot+0x234
+00508360	pair_rumble	v<3 / <10 / else, own speed > 2, control 5
+005082e0	rumble_thump	bottom-out > 0.035, locations 1 and 6
+004963f0	controls_bind_entry	(player,entry,handler row) slot 0 for axes else 1..4
+004c1570	rewards_challenge_item	CHALL/RWD%d pictures, archive = challenges won
+004c27a0	rwd_archive_path	EDX buffer EAX number -> GRAPHICS/GAME/CHALL/RWD%d/GRAPHICS
+004e55b0	director_tv_candidates	stack lap, out, 10; after a CAR_ replacement the walk continues from the replacement
+004e5940	director_eliminated_view	mode 3, every tick: 3 s on own car, then 4e5100
+004e5100	director_eliminated_pick	second-last car still racing
+004e51d0	director_car_selectable	not out, not followed by another director
+004e5700	director_best_auto_subject	highest score by AI behaviour
+004e59d0	director_transition_end	mode 8
+004d5770	camera_transition_init	E, G from ideal points
+004d2e00	camera_shake_reset	on activation; multiplier 1
+004eba00	input_change_view	needs control type 5
+0042acd0	frac_trunc	x-trunc(x), game FPU rounds toward zero
+0044d850	speed_streaks_init	start values, engine rng
+0044da60	speed_streak_quad	one wedge
+0045d010	boost_blur_table_build	32 wedges then shuffle
+0045d050	boost_blur_table_shuffle	seed 58fcc0
+0045d700	boost_blur_wedge	alpha and 4 mirrored quads
+0045da70	boost_blur_invalidate	
+00519a30	wheel_ground_colours	EAX triangle EDX out texture colour EBX out vertex colour; 0 = unknown
+00518440	wheel_effects_create	4 x 0x3c per car
+0046c480	leaf_box_fill	
+004697f0	particles_update	
+0089c470	particle_share_counter	
+00519c80	skid_colour	
+00519bf0	skid_strip_extend	1/15 s timer
+00519ba0	skid_strip_close	alpha 0 pair
+00519b30	skid_strip_open	
+004e5100	director_eliminated_pick	second-smallest lap fraction of the cars still racing
+0042fd80	movie_stream_start	EAX path, loops; blocked by nostream; no callers
+0051cf40	effects_volume_set	stack f32; AUDIO page bar 1
+004b13e0	ctrls_leave_forward	conflict test, values 0xb 0x13, accept transition
+004b1440	ctrls_back	
+004c3650	start_event_context	exclusive, only keyboard Enter
+0049ddc0	interpret_audio	
+0049e380	interpret_controls	device, type, mapping type choice
+004963d0	control_handlers	EAX control -> 5 handler slots
+004b8610	msgbox_info_alert	no caller
+00496bc0	input_gear_up_off	idle handler, numeric-oracle.md 3
+00496c30	input_gear_down_off	idle handler, numeric-oracle.md 3
+00497040	input_accelerate_off	idle handler, numeric-oracle.md 3
+004970e0	input_brake_off	idle handler, numeric-oracle.md 3
+004977a0	steer_left_off	idle handler, numeric-oracle.md 3
+004978a0	steer_right_off	idle handler, numeric-oracle.md 3
+004420e0	textures_dxt_parse	TEXTURES.DXT; no size check: a wrong 0x10 flag (DTOWN3F/R SHADOW_HDR) derails it, crash 0x44248b
+0051bb20	net_name_tags	driver names over control-3 cars, network race; multiplayer.md 8.4
+004dd780	net_car_name	EAX car -> UTF-16 name or 0
+0049f1c0	net_race_pause	own car ghosted, PAUSE_RACE sent, race goes on
+0049f2b0	net_race_resume	
+00492e80	appnet_send_start_positions	host shuffle, type 8
+00492f30	appnet_send_load_race	type 4
+00492f90	appnet_send_start_countdown	type 5
+00492fe0	appnet_send_pause	type 3, toggles
+00493030	appnet_send_end_race	type 15 to one machine
+004927b0	appnet_queue_message	per-machine buffer 0x4000, overflow dropped
+004a22c0	net_ranking_update	wins by place; points computed, never stored
+004f6ea0	mode_netrace_lap_message	host: type 13 or own finish
+00433120	net_interface_find	last non-loopback, or registry Interface
+00433fe0	net_search_start	sends type 8
+004bdef8	rcres_split_emblem	DNF unless results +4 and +8

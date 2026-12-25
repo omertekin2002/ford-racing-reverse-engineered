@@ -1,0 +1,308 @@
+{
+ "gaps": [
+  {
+   "id": "ui-race-setup-01",
+   "title": "Car thumbnail grid is missing",
+   "severity": "critical",
+   "original": "CAR shows 2 rows of 8 thumbnails (picture of each car's current livery) with resolution-dependent pitch, staggered slide, and drawing order glow then focused slot (sections 3.1, 3.4). The class page shows the same grid at the top for the focused class (3.2).",
+   "rust_now": "MATRIXWINDOW has only the script's dark panel. No thumbnails exist anywhere, and the class page hides MATRIXWINDOW.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/ui/mod.rs",
+    "rust/crates/fr3-play/src/ui/runtime.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "ui-race-setup-02",
+   "title": "Track thumbnail row is missing",
+   "severity": "critical",
+   "original": "TRACK shows 6 track pictures per page, on the location page (at the top) and on the track page (sections 5.2, 5.3).",
+   "rust_now": "No track pictures are drawn; the location page hides MATRIXWINDOW.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "ui-race-setup-03",
+   "title": "Focus frame (GLOWBUTTON) is missing",
+   "severity": "major",
+   "original": "Yellow CARGLOW frame 4 px outside the focused slot, fading in once, jumping with the focus, blinking on accept (sections 3.4, 3.7, 5.3).",
+   "rust_now": "Not present.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "ui-race-setup-04",
+   "title": "Paging and 2D grid navigation are wrong",
+   "severity": "major",
+   "original": "Cars: 16 per page, LEFT/RIGHT wrap inside a row of 8, UP/DOWN change row or page, PGUP/PGDN and brackets change page, text PAGE 1/2 and PGUP/PGDN PAGE. Tracks: 6 per page with LEFT/RIGHT paging (sections 3.4, 5.3; addons-plugin.md 4).",
+   "rust_now": "LEFT/RIGHT step through the whole class or location linearly with wrap; UP/DOWN do nothing; the counter shows position/total of cars and the helper text is blanked.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "ui-race-setup-05",
+   "title": "Turntable camera, spin and viewport are invented",
+   "severity": "critical",
+   "original": "Full-screen viewport, horizontal FOV 65 degrees, camera 8 m back looking down 4.34 degrees, car placed at (0.75, -0.8 - 0.1 tz, -(6.2 - clamp(length, 4.2, 6.5)) * 1.1), turning 10 degrees/s from 8.8 rad (section 4).",
+   "rust_now": "Inset viewport rectangle [0.45, 0.22, 0.53, 0.38], camera fitted to the bounding sphere, 1.13446 used as the vertical FOV, spin 0.6 rad/s starting at 0.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/turntable.rs",
+    "rust/crates/fr3-play/src/front.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "ui-race-setup-06",
+   "title": "Turntable slide-in, slide-out and empty phase are missing",
+   "severity": "major",
+   "original": "Each new car or livery slides in from x 10 to 0.75 at 55.5 units/s. The old car vanishes at once while the new one loads, and accept slides the car out (sections 3.5, 4).",
+   "rust_now": "The old model stays until the new one is loaded, then swaps in place; no slides.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/turntable.rs",
+    "rust/crates/fr3-play/src/front.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "ui-race-setup-07",
+   "title": "Turntable reflection, shadow pass, light and draw order are missing",
+   "severity": "major",
+   "original": "Mirrored car at alpha 32/255, then the car's SHADOW model, then the car, with ambient (128,128,140) and light (192,192,192) at yaw -30, pitch -85 degrees. Drawn above the name bar but below the panel, thumbnails and texts (section 4).",
+   "rust_now": "One car instance drawn through render_inset with the menu quads as one list. No reflection pass or menu lighting is set in turntable.rs.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/turntable.rs",
+    "rust/crates/fr3-play/src/front.rs",
+    "rust/crates/fr3-render/src/renderer.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "ui-race-setup-08",
+   "title": "Rating bar values and animation are wrong",
+   "severity": "major",
+   "original": "Width = trunc((value + 0.05) * 8) / 8 without rounding the sum to f32 (0.45 gives 3 segments, 0.7 gives 5). Each bar sweeps to full in 0.15 s and shrinks to its value in 0.15 s, staggered 0.1 s per row (section 3.6).",
+   "rust_now": "The width is the raw value clamped to 0..1, so segments are cut in the middle, and there is no two-stage animation.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/ui/mod.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "ui-race-setup-09",
+   "title": "Five race types are missing and the mode order is wrong",
+   "severity": "critical",
+   "original": "11 buttons in RULES.DAT order: RACING, RACING_BOOST, ELIMINATION, OVERTAKE, DUEL, DRAFTING, RACELINE, RELAY, DRIVING_SKILLS, SECONDS_OUT, TIMEATTACK (section 2).",
+   "rust_now": "6 buttons in the order RACING, BOOST, ELIMINATION, RACELINE, OVERTAKE, DRAFTING.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/session.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "ui-race-setup-10",
+   "title": "CMODE zigzag layout and icon tints are not applied",
+   "severity": "major",
+   "original": "Code repositions the buttons from BUTTON1's height fraction (exact formula), tints icons (199,255,255) and the focused one (255,255,124), and places the name on the bar's row (section 2).",
+   "rust_now": "Script positions are used and only the menu bar is pinned; no layout computation or tints are set by code.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "ui-race-setup-11",
+   "title": "Track map is missing",
+   "severity": "major",
+   "original": "The track's RIBBONS picture is drawn centred in the RIBBAK box at (0.082, 0.216667) (section 5.3).",
+   "rust_now": "Not drawn.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "ui-race-setup-12",
+   "title": "Track records table is empty",
+   "severity": "major",
+   "original": "VEHICLE CLASS : name plus five rows (name, short car name, time), appearing when the slots have arrived, first class CLASSIC or OFF-ROAD, changing to the next class every 4 s (section 5.3).",
+   "rust_now": "The three lists are set empty and the caption shows only the player's class name without the VEHICLE CLASS prefix; no cycling.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "ui-race-setup-13",
+   "title": "Class and location restrictions are missing",
+   "severity": "major",
+   "original": "VINTAGE is refused in modes 4, 5, 6, 8, 9, 10, 11; a class may race only at its allowed locations; WRONGCAR shows a message over the thumbnails and Enter is refused. The default location depends on the class (sections 3.2, 5.2).",
+   "rust_now": "Every class, location and mode combination is accepted, and WRONGCAR is never set.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/ui/mod.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "ui-race-setup-14",
+   "title": "Class and location labels bypass the original tables",
+   "severity": "minor",
+   "original": "Location ARENA is named by the ini's CustomTracksName, TOTAL IMMERSION RACING (addons-plugin.md 5.2 and 7).",
+   "rust_now": "The label is looked up as TXT_TRACKS_THEME_ARENA; no ini override was seen in this code.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "ui-race-setup-15",
+   "title": "Page-opening choreography is missing",
+   "severity": "major",
+   "original": "After the class or location page's exit, thumbnails slide down from the top (0.1333 s plus 0.0333 s per column); only when slot 0 arrives do the title, windows, focus and car start. Background changes from CAR.PSD to GRADB.PSD, or GRADY.PSD to GRADB.PSD on TRACK (sections 3.3, 5.2).",
+   "rust_now": "Windows are toggled at once and restarted. The background stays CAR.PSD on the car page, and no background change is set on TRACK.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "ui-race-setup-16",
+   "title": "Livery choice is not stored per car, and default and key C rules differ",
+   "severity": "major",
+   "original": "The profile keeps one livery letter per car, initially the first VALID_LIVERY line. C cycles in line order, changes the thumbnail, plays sound 1, or sound 9 when not possible. The prompt depends on the number of livery lines (section 3.5).",
+   "rust_now": "livery_index resets to 0 on every car change, C plays the navigate sound, does nothing silently when impossible, and cars whose liveries look the same lose the prompt.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/front.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "ui-race-setup-17",
+   "title": "ROPT laps limit and wrapping are wrong",
+   "severity": "major",
+   "original": "Laps run 1..99 (the mode's MAX_LAPS) and opponents to their limits, both clamping without wrap; values return to 3 and 5 only when the mode changed (section 6, modes-standard.md 2).",
+   "rust_now": "MAX_LAPS is 9, laps and opponents wrap round, and values are not reset on a mode change.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "ui-race-setup-18",
+   "title": "ROPT rows, texts, focus and Enter differ",
+   "severity": "major",
+   "original": "Focus always starts on RACE. N/A replaces unused values, per-mode disabled rows are listed, CATCH UP shows only in split screen, FIELD is N/A with no opponents, Enter on a value row jumps to RACE with sound 16 (section 6).",
+   "rust_now": "LAPS shows a dash for OVERTAKE and DRAFTING, OPPS shows a number in OVERTAKE, CATCH UP is always offered (default off), and code does not set the focus to RACE.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "ui-race-setup-19",
+   "title": "Opponent selection for MIX and MATCH differs",
+   "severity": "major",
+   "original": "MATCH gives every rival the player's own car model. MIX draws random cars from the player's class with use counts (modes-standard.md 2.1).",
+   "rust_now": "MIX spreads over all cars and MATCH fills from the player's class; both are deterministic.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/field.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "ui-race-setup-20",
+   "title": "Quick race order and content are wrong",
+   "severity": "major",
+   "original": "QRACE_1, 2, 3, 4, 5, 6 repeating, starting with 1; QRACE_6 is a DUEL; the participants come from the file and difficulty from the profile (section 7).",
+   "rust_now": "Order is 5, 6, 4, 1, 2, 3; presets of unsupported modes are skipped (the DUEL); difficulty fixed at medium; opponents topped up to 5.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/mod.rs",
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "ui-race-setup-21",
+   "title": "Loading screen is invented",
+   "severity": "major",
+   "original": "Picture LOAD from graphics/loading full screen with LOADING in font 2, colour (98,96,86), right edge at 0.9484 W, top at 0.856 H (section 8).",
+   "rust_now": "Dark blue screen with a large yellow LOADING and a line with mode, track and car.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/hud.rs",
+    "rust/crates/fr3-play/src/front.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "ui-race-setup-22",
+   "title": "Accept transition and speech are missing on these screens",
+   "severity": "major",
+   "original": "Accept blinks the focus object, reverses all animations and changes screen after about 0.33 to 0.38 s. Mode, class, car, location, track and race start each play a speech sample (sections 1 to 6).",
+   "rust_now": "activate() changes screen in the same frame and only emits a confirm or back sound.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "ui-race-setup-23",
+   "title": "Race setup is reached by a different menu path",
+   "severity": "major",
+   "original": "SINGLE PLAYER opens CHOOSE A GAME TYPE (competition, challenge, Ford Collection, driver details, save game); collection opens CMODE, with a help box until a result has been seen (sections 1, 2).",
+   "rust_now": "SINGLE PLAYER opens CMODE directly, competition is a main menu row in place of EXIT, and there is no help box.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "ui-race-setup-24",
+   "title": "Split-screen setup is missing",
+   "severity": "major",
+   "original": "MULTIPLAYER leads to a one-row CMODE, PLAYER 1 and PLAYER 2 car pages without a second class page, and ROPT with CATCH UP and at most 4 opponents (sections 1, 2, 3, 6).",
+   "rust_now": "MULTIPLAYER is disabled.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "XL"
+  }
+ ],
+ "gap_changes": [
+  "'Livery choice is not stored per car, and default and key C rules differ': C must also work in the cup and network car selects. Rust also accepts L (ui/mod.rs), which the original does not. In split screen the letter is stored per player.",
+  "'Track records table is empty': the table must appear in the same frame as the track page (0.1333 s) with the previous class. The first class and the 4 s timer are set 0.1667 s later.",
+  "'ROPT laps limit and wrapping are wrong': the opponents range must be 0..5 alone and -1..4 in split screen for modes 1 and 2, with no wrap. Rust wraps 0..5.",
+  "New gap: FIELD and DIFF N/A and disabled states at 0 opponents (DIFF only in mode 1), and for RELAY in split screen.",
+  "New gap: Rust treats Backspace as back everywhere (ui/mod.rs:376). The original does so only on the car page and the track page.",
+  "New gap: help boxes on CMODE (texts 0x1c3 and 0x1c4 with speech 0xb0 and 0xbb) are missing. They must return on every entry until a race of that kind is finished; no HELP_BOX handling was found in the Rust source.",
+  "'Turntable reflection, shadow pass, light and draw order are missing': also needs a depth-only clear before every pass, near 0.80723, far 4000, and reflection opacity 0.125 with reversed culling.",
+  "'Quick race order and content are wrong': the player's car must use its first VALID_LIVERY line and never the letter picked on the car page.",
+  "Not a gap: the Rust UI runtime already crops unstretched graphics to the picture's top-left part (ui/runtime.rs, about lines 838-862), so the rating bars need no new crop rule."
+ ],
+ "unknowns": [
+  "Exact blend and depth states of the turntable's reflection pass, its near and far planes, and which buffers are cleared before it.",
+  "Whether a livery picked on the car page carries over into a later quick race (DEFAULT is set only at program start).",
+  "Accepting a refused class appears to play sound 1 ACCEPT rather than LOCKED; read from the code, not heard.",
+  "Key C on player 2's split-screen car page was read from the code, not tried.",
+  "What the nine loading bars would look like; nothing of them appears with this game's pictures.",
+  "The attract-mode loading screen (module 25) was not watched.",
+  "Whether the Rust UI runtime crops unstretched graphics to their box, as the original does, was not checked."
+ ],
+ "still_unproven": [
+  "Page changes and ESC during the opening animation: from code only.",
+  "The attract demo's loading screen was not watched; the code uses the same call as the race loading screen.",
+  "The appearance of a locked car or track is from code only; nothing is locked in this game.",
+  "Starting a split-screen race with OPPS -1 was not tried; the code gives no opponents.",
+  "Backspace on the track page and pad button 1 on both pages were read from code. RELAY's N/A rows in split screen were also read from code.",
+  "C in the cup was tried live by setting the module variable to 5, not by playing through a cup."
+ ]
+}

@@ -1,0 +1,304 @@
+{
+ "gaps": [
+  {
+   "id": "ui-front-01",
+   "title": "No driver profiles: DRIVER SELECT, name entry and profile settings are missing",
+   "severity": "critical",
+   "original": "START leads to FILE_LOAD, then DRIVER SELECT (3 slots, continue / create / overwrite with C and a YES/NO question), NAME ENTRY (typed name, caret, OK) and SELECT YOUR DRIVER PROFILE SETTINGS (AUTOSAVE, GEARS, Enter prompt), then the main menu (sections 1-4)",
+   "rust_now": "The title goes straight to the main menu. There are no DRSEL or KEYBD states and no profile data; GMOPT.UI exists only as the options page, not as the new-profile settings screen.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/ui/mod.rs"
+   ],
+   "size": "XL"
+  },
+  {
+   "id": "ui-front-02",
+   "title": "No message box system",
+   "severity": "critical",
+   "original": "One opaque full-screen box: GRADY background, ? or ! icon, wrapped text, YES/NO, OK/CANCEL or OK, focus on the right button, 0.1667 s fade-in, ESC refused, focus restored on close. Used for overwrite, exit, restart, retry, retire, device conflict and key capture (section 9)",
+   "rust_now": "No message boxes exist; quit, restart and retry act at once.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/ui/runtime.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "ui-front-03",
+   "title": "Main menu rows are wrong",
+   "severity": "critical",
+   "original": "QUICK RACE, SINGLE PLAYER, MULTIPLAYER, OPTIONS, CHANGE PROFILE, EXIT TO OS, all enabled, wrapping. First focus is SINGLE PLAYER, later the last focused row (section 5)",
+   "rust_now": "MULTIPLAYER is disabled, BUTTON5 is replaced by an invented SHUFFLE COMPETITION, BUTTON6 (EXIT TO OS) is hidden. CHANGE PROFILE does not exist and focus starts on QUICK RACE.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "ui-front-04",
+   "title": "No SINGLE PLAYER menu (FORD.UI) and nothing behind it except cups",
+   "severity": "critical",
+   "original": "SINGLE PLAYER opens CHOOSE A GAME TYPE: SHUFFLE COMPETITION, SHUFFLE CHALLENGE, FORD COLLECTION, DRIVER DETAILS, SAVE GAME (section 5; ui-career.md 1 and 16)",
+   "rust_now": "SINGLE PLAYER opens CMODE.UI (mode select) directly. Challenge, driver details and save game are absent.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "ui-front-05",
+   "title": "No MULTIPLAYER / split-screen menu",
+   "severity": "major",
+   "original": "MULTI.UI with SPLIT-SCREEN and the network entry, leading to the split-screen setup (section 6)",
+   "rust_now": "The MULTIPLAYER row is greyed out and has no action.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "ui-front-06",
+   "title": "EXIT TO OS missing, and Escape on the title quits",
+   "severity": "major",
+   "original": "EXIT TO OS asks DO YOU WANT TO QUIT SHUFFLE? with OK / CANCEL, focus on CANCEL. ESC on START is refused (sections 1, 5)",
+   "rust_now": "There is no exit row. ESC on Start pushes Command::Quit.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "ui-front-07",
+   "title": "Title screen accepts any key and shows the wrong prompt without the pulse",
+   "severity": "major",
+   "original": "PRESS ENTER (0x243); only Enter or pad button 0 starts. Text colour (98,96,86) pulses: alpha 0 to 255 in 1 s, then between 255 and 100 at 1 s each way (section 1)",
+   "rust_now": "Text TXT_START_PRESS_ANY_KEY_PC. Any key or click starts, and no code sets the pulse or its colours.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "ui-front-08",
+   "title": "CONTROLS page is invented",
+   "severity": "critical",
+   "original": "CONTROLS opens the player select (PLAYR.UI), then a device page with DEVICE (keyboard or pads), CONTROLTYPE (joystick / steering wheel), BUTTON MAPPING, SETTINGS and the same-device conflict box (sections 7.4, 7.5)",
+   "rust_now": "CTRLS.UI opens directly with DEVICE hidden, labels CONTROLLER TYPE / MAPPING A and SETTINGS disabled. MAPPING runs a ResetControls action that only refreshes the screen.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "ui-front-09",
+   "title": "No key / button configuration and no rebinding",
+   "severity": "critical",
+   "original": "PCCON.UI lists 10 controls per player with key names. Enter captures the next key, button or axis. Two keyboard presets and a pad preset; ESC returns to the player select (section 7.6)",
+   "rust_now": "The screen is not present in the menu and the menu settings hold no bindings.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/ui/mod.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "ui-front-10",
+   "title": "No controller setup and calibration screens",
+   "severity": "minor",
+   "original": "WHEEL.UI (force feedback, strength, dead zone, linearity, calibrate) and CALIB.UI (six axes, confirm box), for pads (sections 7.7, 7.8)",
+   "rust_now": "Absent; no game pad support was found in the menu code.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/ui/mod.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "ui-front-11",
+   "title": "Options opened from the pause menu show the wrong rows and layout",
+   "severity": "major",
+   "original": "In race: only AUDIO (250, 220) and DISPLAY (224.1, 246); title hidden, dark strip, light text 155/206, BACK moved. AUDIO has light sliders, DISPLAY shows only TRACK MAP. Submenus open without a transition (sections 7, 7.1, 7.3)",
+   "rust_now": "All five rows at menu positions; only the background is removed and the dark strip shown. Title, text colours, slider colours and BACK positions are unchanged and SPEED UNITS stays.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "ui-front-12",
+   "title": "Credits list, scroll speed and look are wrong",
+   "severity": "major",
+   "original": "124 fixed lines with names; two headings in font 3, the rest font 2, colour (50,50,50). Scrolls from y 1.0 to -4.404 in 66.0625 s (0.0818 screens/s), looping; no title (section 7.2)",
+   "rust_now": "The list is every TXT_CREDITS_* translation entry (57 lines in TLATE_EN, headings without the names), scrolled at 0.06 screens/s with the script's font and colours, and a title is set.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "ui-front-13",
+   "title": "No accept / exit transition",
+   "severity": "major",
+   "original": "Main menu, options and submenu rows run the 0.333 s accept transition: input off, row text blinks, everything slides back to its start, then the row fades (section 0; ui-engine.md 8.5)",
+   "rust_now": "MenuController::go opens the next screen in the same frame.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/ui/runtime.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "ui-front-14",
+   "title": "Menu keys and the refused (LOCKED) sound differ",
+   "severity": "major",
+   "original": "Enter only for accept, ESC only for back. ESC refused with sound 9 on START, DRIVER SELECT, NAME ENTRY, results-type modules and message boxes. Enter on value rows plays 9 and does nothing (section 0)",
+   "rust_now": "Space and NumpadEnter confirm, Backspace goes back, L acts as C. Enter on a value row changes the value by +1. ESC works everywhere and no refused sound is played in the menu code.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/mod.rs",
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "ui-front-15",
+   "title": "Value-row arrows and bar are positioned with invented geometry",
+   "severity": "minor",
+   "original": "Left arrow fixed by the script; right arrow from the text width with the computed gap (9 px); the bar's right end follows the right arrow; arrows and bar slide for 0.1667 s on row and value changes. Audio arrows sit 5 px outside the slider area (sections 4, 7.1)",
+   "rust_now": "Both arrows are placed with a constant 5 px gap around the drawn text (0 px for sliders) and jump to the new place. The menu code does not move the bar's right end to the value.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "ui-front-16",
+   "title": "DISPLAY page shows SCREEN rows the original hides",
+   "severity": "minor",
+   "original": "Only SPEED UNITS and TRACK MAP are visible; SCREEN and POSSCREEN are not drawn (section 7.3)",
+   "rust_now": "SCREEN and POSSCREEN are only disabled, so they are drawn in grey, with NORMAL as the value of SCREEN.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "ui-front-17",
+   "title": "GAME options page shows the Enter prompt bar",
+   "severity": "minor",
+   "original": "The bottom Enter prompt bar appears only in the new-profile settings; the options page hides it. DOWN on GEARS stays on GEARS (section 4)",
+   "rust_now": "arm_vertical_bar is called for OptionsGame and nothing hides the bar.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "ui-front-18",
+   "title": "Default volumes and audio preview behaviour",
+   "severity": "minor",
+   "original": "All volumes start at 0.7. ENGINE / EFFECTS and MENU MUSIC apply while moving; SPEECH and RACE MUSIC only on leaving. Key silent at 0 and 10. Focused slider knob is (255,255,102) (section 7.1; save-profile.md 1)",
+   "rust_now": "All four default to 1.0. Every change is sent at once as Command::Settings, and no code sets the focused knob colour.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/front.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "ui-front-19",
+   "title": "Focus is not remembered per session, and back from OPTIONS loses profile autosave",
+   "severity": "minor",
+   "original": "Main menu, OPTIONS, AUDIO, DISPLAY, CTRLS and PLAYR reopen on the last focused row. Leaving OPTIONS autosaves if something changed (sections 5, 7)",
+   "rust_now": "Focus is restored only for the screen just left. AUDIO always opens on ENGINE, DISPLAY on its default. No settings save was found in the menu code.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "ui-front-20",
+   "title": "No menu speech",
+   "severity": "major",
+   "original": "Accepting a main menu, options, multiplayer or player row plays a UI_MAIN_* sample; help boxes speak too (sections 0, 5, 7, 9)",
+   "rust_now": "No speech playback was found in the menu code.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/audio.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "ui-front-21",
+   "title": "No help (tutorial) boxes",
+   "severity": "major",
+   "original": "Challenge, collection, competition and split-screen pages open a help box with speech until a race of that kind has been finished in the profile (section 9)",
+   "rust_now": "Absent.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "ui-front-22",
+   "title": "Disabled and dimmed text colour is invented",
+   "severity": "minor",
+   "original": "Disabled buttons use (50,50,50,102); enabled text is (50,50,50,255), focused black, forced on every show; light 155/206 only over a race (section 0; ui-engine.md 8.1)",
+   "rust_now": "draw_items paints disabled and dimmed text (155,155,155) with the item's own alpha.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "ui-front-23",
+   "title": "Geometric focus search instead of links only",
+   "severity": "minor",
+   "original": "Arrows follow CONNECTION links only; without a usable link nothing moves and the row's own handler gets the key (section 0; ui-engine.md 7.3)",
+   "rust_now": "move_focus falls back to the nearest focusable button in that direction when a link is missing.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/runtime.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "ui-front-24",
+   "title": "B key safe-area overlay missing",
+   "severity": "cosmetic",
+   "original": "B on a menu toggles a half-transparent magenta frame outside x 5-95 %, y 7.5-92.5 % (section 0)",
+   "rust_now": "Absent.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/mod.rs"
+   ],
+   "size": "S"
+  }
+ ],
+ "gap_changes": [
+  "MISSING gap: menus react to the mouse in the Rust build (menu.rs handles click and pointer: hovering moves the focus, clicking activates, a click on START starts). The original's menus ignore the mouse.",
+  "MISSING gap: a move the original leaves silent, and an accepted, vertical or horizontal move, must follow the logged sounds: 0x10 vertical, 8 horizontal, nothing when there is no link target. Rust plays one Navigate sound for all moves. Merge into \"Menu keys and the refused (LOCKED) sound differ\".",
+  "CHANGE \"Title screen accepts any key and shows the wrong prompt without the pulse\": also the mouse click must go, all keys but Enter must be silent, and the first show must play FR3_WELCOME.",
+  "CHANGE \"EXIT TO OS missing, and Escape on the title quits\": Escape on the title must do nothing and make no sound, not the refused sound.",
+  "CHANGE \"No MULTIPLAYER / split-screen menu\": layout is now known from the live game. The page has SPLIT-SCREEN and NETWORK, and its title is invisible.",
+  "CHANGE \"No key / button configuration and no rebinding\": conflicts must cover duplicate pad buttons as well as POV. Escape, Return and B are bindable. An axis on a non-axis action is refused with sound 9. Own bindings are kept per device.",
+  "CHANGE \"No controller setup and calibration screens\": reproduce the original's quirk that FORCE FEEDBACK always opens OFF and is stored OFF unless switched on again.",
+  "CHANGE \"B key safe-area overlay missing\": it must also toggle while typing b in the name box, but not on START and not during key capture.",
+  "CHANGE \"No menu speech\": also covers the welcome sample on START.",
+  "CHANGE \"Disabled and dimmed text colour is invented\": note that the AUTOSAVE value stays (50,50,50) when focused.",
+  "In menu.rs and front.rs I confirmed these gaps: main menu rows are wrong, no MULTIPLAYER entry, title accepts any key and Escape quits, one shared move sound. I found none of the author's gaps to be wrong, but I did not re-check every one against the Rust code."
+ ],
+ "unknowns": [
+  "Mouse behaviour on these screens: it had no visible effect in the harness.",
+  "Whether typing the letter b in the name box also toggles the magenta safe-area overlay (UNVERIFIED).",
+  "WHEEL.UI with a device that has no force feedback, and POV binding conflicts, are known from code only.",
+  "How MULTI.UI looks live: no screenshot was taken, the description is from code and its script.",
+  "The Rust gaps were found by reading menu.rs, mod.rs and parts of runtime.rs and front.rs. I did not compare Rust captures with the reference screenshots, so purely visual differences may be missing."
+ ],
+ "still_unproven": [
+  "Pad-button and POV binding conflicts (colour and refusal to leave) are from code only, because the harness gives no pad input.",
+  "Pad button 0 doing nothing on START is from code only.",
+  "A real Windows mouse in the menus was not tested. No UI handler for it exists and the harness showed no effect.",
+  "I did not re-run the in-race layouts of OPTIONS, AUDIO and DISPLAY live. AUDIO and DISPLAY were compared with the code, and AUDIO also with the stored trees. OPTIONS was read in the code. The case of DISPLAY disabled with two human players is from code only.",
+  "CALIBRATION with real axis movement was not exercised. Its values and the storing of the ranges are from code.",
+  "The help boxes, their texts, and the message-box and pulse timings were not re-measured."
+ ]
+}

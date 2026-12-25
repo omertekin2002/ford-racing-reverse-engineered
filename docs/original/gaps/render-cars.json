@@ -1,0 +1,271 @@
+{
+ "gaps": [
+  {
+   "id": "render-cars-01",
+   "title": "Car surface shading is invented",
+   "severity": "critical",
+   "original": "Object-space directional light plus ambient times material, Schlick-like fresnel (R0 0.04258 or 1.0), environment map times reflectivity, highlight 2*pow(n.h, 3p) times specular colour (sections 4.1-4.4)",
+   "rust_now": "Fixed hemisphere ambient, fixed sun colour, reflection of an analytic sky gradient, own fresnel and specular formula; reads only the specular power as 'shine' and skips the environment word and specular colour; 'prelit' heuristic from vertex alpha",
+   "rust_files": [
+    "rust/crates/fr3-render/src/shader.wgsl",
+    "rust/crates/fr3-render/src/geometry.rs",
+    "rust/crates/fr3-render/src/renderer.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "render-cars-02",
+   "title": "No environment map",
+   "severity": "critical",
+   "original": "256x256 view rendered every frame from the camera (100x75 degrees, sky, reflection track geometry, props), looked up by the folded paraboloid formula; menus use texture ENVIRO_3 (sections 4.3, 5)",
+   "rust_now": "No environment render target or texture; procedural colour from the reflected y",
+   "rust_files": [
+    "rust/crates/fr3-render/src/renderer.rs",
+    "rust/crates/fr3-render/src/shader.wgsl"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "render-cars-03",
+   "title": "Glass drawn in one alpha pass",
+   "severity": "major",
+   "original": "Two passes per mesh: diffuse alpha blend, then environment and highlight with ONE/ONE; fog off; back-to-front queue by car, then reverse node order (section 4.6)",
+   "rust_now": "One alpha-blended pass with the invented reflection attenuated by alpha, fogged, sorted per batch centre depth",
+   "rust_files": [
+    "rust/crates/fr3-render/src/renderer.rs",
+    "rust/crates/fr3-render/src/shader.wgsl"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "render-cars-04",
+   "title": "Car shadows are a flattened mesh instead of projected shadow maps",
+   "severity": "critical",
+   "original": "The <car>_SHADOW mesh is sheared along the sun, rendered at 256, blurred to a 128 map and projected onto surfaces flagged to receive shadows; first 4 listed cars; fades with height above ground and light strength; separate alpha for windows (section 8)",
+   "rust_now": "Shadow mesh squashed to a flat plane at ground height + 0.025 with colour (0.03,0.03,0.04) and alpha 0.56, no sun direction, blur, slope or height fade; invented elliptical contact shadow for cars without a shadow mesh",
+   "rust_files": [
+    "rust/crates/fr3-render/src/shader.wgsl",
+    "rust/crates/fr3-render/src/renderer.rs",
+    "rust/crates/fr3-play/src/game.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "render-cars-05",
+   "title": "Wheels do not follow each wheel's state",
+   "severity": "major",
+   "original": "Per wheel: travel, steering angle, camber, spin and track width from the setup, on HUB and WHEEL nodes (sections 3.1, 3.2)",
+   "rust_now": "One average spin angle and one steering angle for all wheels; no suspension travel, camber, per-wheel steering or WHEEL_SPACING",
+   "rust_files": [
+    "rust/crates/fr3-play/src/game.rs",
+    "rust/crates/fr3-render/src/renderer.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "render-cars-06",
+   "title": "Moving-wheel mesh switches at the wrong speed and for all wheels together",
+   "severity": "major",
+   "original": "WHEEL_MOVING replaces WHEEL_STATIC per wheel when |rpm| > 25 (about 2.6 rad/s) (section 3.2)",
+   "rust_now": "All wheels switch when the fastest wheel reaches 12 rad/s",
+   "rust_files": [
+    "rust/crates/fr3-render/src/renderer.rs",
+    "rust/crates/fr3-play/src/game.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "render-cars-07",
+   "title": "Light areas on tracks ignored",
+   "severity": "major",
+   "original": "Cars take ambient, diffuse, direction, highlight and shadow strength from the light area under them, blended over 0.1 s (section 6)",
+   "rust_now": "One constant light everywhere",
+   "rust_files": [
+    "rust/crates/fr3-render/src/renderer.rs",
+    "rust/crates/fr3-render/src/shader.wgsl",
+    "rust/crates/fr3-play/src/game.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "render-cars-08",
+   "title": "Specular bloom missing",
+   "severity": "major",
+   "original": "Highlight strength is stored in the back buffer alpha and bloomed through 256/128/64/32 targets, added times the sun colour (section 10)",
+   "rust_now": "No bloom and no use of target alpha",
+   "rust_files": [
+    "rust/crates/fr3-render/src/renderer.rs",
+    "rust/crates/fr3-render/src/shader.wgsl"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "render-cars-09",
+   "title": "Lamp flares missing",
+   "severity": "major",
+   "original": "Brake, head and rear flare sprites at the car's light positions, direction^4 falloff, rotating square, occlusion query, brake fade at 6.5 per second (sections 3.4, 11)",
+   "rust_now": "None",
+   "rust_files": [
+    "rust/crates/fr3-render/src/renderer.rs",
+    "rust/crates/fr3-play/src/game.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "render-cars-10",
+   "title": "Invented emissive glow on lit lamps",
+   "severity": "major",
+   "original": "A lit lamp is only the ON mesh with its own material (section 3.4)",
+   "rust_now": "Adds BRAKE_LIGHT_EMISSIVE (1.1,0.15,0.07) or LAMP_EMISSIVE (0.85,0.81,0.65) times base colour",
+   "rust_files": [
+    "rust/crates/fr3-render/src/renderer.rs",
+    "rust/crates/fr3-render/src/shader.wgsl"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "render-cars-11",
+   "title": "Brake and head lamp conditions differ",
+   "severity": "minor",
+   "original": "Brake lamps on when the brake flag is set (brake or handbrake > 0), gear is not reverse and it is not handbrake only; headlamps follow the race flag CAR_HEADLIGHTS_REQUIRED (section 3.4)",
+   "rust_now": "braking = brake > 0.1 even in reverse; headlights always false",
+   "rust_files": [
+    "rust/crates/fr3-play/src/game.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "render-cars-12",
+   "title": "Exhaust flames use the wrong trigger and no animation",
+   "severity": "major",
+   "original": "LEFT/RIGHT_EXHAUST_1..4 are four animation frames shown one at a time (1/30 s each) for a 1/6 s over-run bang (section 3.5)",
+   "rust_now": "All four meshes of both sides shown together for as long as boost is active",
+   "rust_files": [
+    "rust/crates/fr3-render/src/renderer.rs",
+    "rust/crates/fr3-play/src/game.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "render-cars-13",
+   "title": "Alpha test differs",
+   "severity": "minor",
+   "original": "Opaque surfaces without specular or environment pass at alpha >= 127/255; reflective surfaces are never alpha-tested; opaque-list surfaces are never blended (section 4.4)",
+   "rust_now": "Cutoff > 0.45 only for texture class 2; class 3 textures and colour alpha < 1 are moved to the blended pass",
+   "rust_files": [
+    "rust/crates/fr3-render/src/geometry.rs",
+    "rust/crates/fr3-render/src/renderer.rs",
+    "rust/crates/fr3-render/src/shader.wgsl"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "render-cars-14",
+   "title": "No car LOD budget",
+   "severity": "minor",
+   "original": "In the race view the first 2 visible cars use LOD 0, the next 2 LOD 1, the next 2 LOD 2; cars beyond the draw distance (380 or 400) are not drawn (section 7)",
+   "rust_now": "Always the first LOD at any distance; other LODs are not compiled",
+   "rust_files": [
+    "rust/crates/fr3-render/src/geometry.rs",
+    "rust/crates/fr3-render/src/renderer.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "render-cars-15",
+   "title": "No car opacity or faded drawing",
+   "severity": "major",
+   "original": "Per-view opacity for camera proximity, removed cars and ghosts, drawn with a depth pass, a diffuse pass and an additive reflection pass (sections 4.7, 9)",
+   "rust_now": "CarInstance has no opacity; cars are drawn solid or not at all",
+   "rust_files": [
+    "rust/crates/fr3-render/src/renderer.rs",
+    "rust/crates/fr3-play/src/game.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "render-cars-16",
+   "title": "Turntable car lacks floor reflection and shadow, and uses the wrong light",
+   "severity": "major",
+   "original": "Mirrored car at opacity 32/255, black shadow shape, then the car; ambient (128,128,140), light (192,192,192) pitch -85 yaw -30, ENVIRO_3 reflections; full-screen view, camera at z -8 (section 13 and ui-race-setup.md 4)",
+   "rust_now": "Car in a sub-rectangle with its own camera fit, 0.6 rad/s spin, race fog light, flattened shadow, no reflection",
+   "rust_files": [
+    "rust/crates/fr3-play/src/turntable.rs",
+    "rust/crates/fr3-render/src/renderer.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "render-cars-17",
+   "title": "Fog on cars uses a different formula",
+   "severity": "minor",
+   "original": "Linear per vertex on clip z, capped at fog colour alpha; none on glass (section 4.5)",
+   "rust_now": "Per pixel on view z, optional exponential mode, also applied to glass",
+   "rust_files": [
+    "rust/crates/fr3-render/src/shader.wgsl",
+    "rust/crates/fr3-render/src/renderer.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "render-cars-18",
+   "title": "Suspension arms and moving spoiler are static",
+   "severity": "cosmetic",
+   "original": "SUSPENSION_* arms roll with wheel travel and the supports cancel the hub rotation (3 cars); SPOILER rises to 0.5 rad above 10 m/s at 1 rad/s (sections 3.3, 3.6)",
+   "rust_now": "Drawn in the authored pose",
+   "rust_files": [
+    "rust/crates/fr3-render/src/renderer.rs",
+    "rust/crates/fr3-play/src/game.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "render-cars-19",
+   "title": "Additive glow surfaces ignore node brightness",
+   "severity": "minor",
+   "original": "Surfaces with flag 0x01 are multiplied by the wheel node's brightness, which was 0 in the snapshot, so brake discs do not glow (sections 3.2, 4.1)",
+   "rust_now": "Such surfaces are drawn additively at full strength",
+   "rust_files": [
+    "rust/crates/fr3-render/src/geometry.rs",
+    "rust/crates/fr3-render/src/renderer.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "render-cars-20",
+   "title": "Invented paint tint parameter",
+   "severity": "cosmetic",
+   "original": "No paint tint exists; liveries only swap textures (section 12)",
+   "rust_now": "paint_tint in CarInstance and shader, currently always white",
+   "rust_files": [
+    "rust/crates/fr3-render/src/renderer.rs",
+    "rust/crates/fr3-render/src/shader.wgsl",
+    "rust/crates/fr3-play/src/game.rs"
+   ],
+   "size": "S"
+  }
+ ],
+ "gap_changes": [
+  "Add: cars beyond the first four in a view need the static SHADOW blob texture instead of a baked shadow map, and tracks whose sun colour alpha is 0 need no car shadows (part of 'Car shadows are a flattened mesh').",
+  "Extend 'No car opacity or faded drawing': near-camera fade for all cars including the player's, bytes truncated, nothing drawn below 12/255, squared-distance formulas for network cars and the ghost.",
+  "Raise the priority of 'Lamp flares missing': head and rear light flares are active on 49 tracks (full strength on 12) and brake flares on every track. The strength must be read from each track's config.",
+  "Reduce 'Additive glow surfaces ignore node brightness': the brightness is always 0 in the original, so the fix is simply not to draw surfaces with S & 1 on cars.",
+  "Extend 'Brake and head lamp conditions differ': Rust passes headlights: false in every race (rust/crates/fr3-play/src/game.rs), while the original shows HEADLIGHTS_ON when the race requires headlights (JAPAF live).",
+  "Add: texture filtering. Rust uses linear min/mag/mip and anisotropy for every texture; the original takes point or linear filtering and mipmapping from each texture's flags, with no anisotropy.",
+  "No _DAM gap is needed: those nodes are empty meshes in all but four car folders, and drawing every node that has a mesh is already correct."
+ ],
+ "unknowns": [
+  "Appearance of the static projected shadow used for cars beyond the first four in the view (code path 465930 with index -1); no such car was visible in the snapshot",
+  "Which code, if any, writes the wheel brightness value (state+0x280); no writer was found and it is 0 in the snapshot",
+  "Whether the unreferenced *_DAM parts (about 46 car folders) are really seen together with the undamaged parts; deduced from the code, not seen on screen",
+  "Exact pixel-count normalisation of the flare occlusion query was read, not measured",
+  "Content of the environment map and the sun and sky masks written to the back buffer alpha belong to the track and sky renderer and were not specified here",
+  "No pixel-level comparison between the specification and a live screenshot was made, and no Rust capture was rendered (fr3-play capture --help did not return and was stopped); the Rust gaps come from reading the code"
+ ],
+ "still_unproven": [
+  "No pixel-by-pixel comparison of the shading formulas with a live screenshot. They come from shader byte code and from the original's device calls run in the emulator.",
+  "Cars at partial opacity and the exhaust flame meshes were not photographed.",
+  "The static SHADOW blob was reproduced in the emulator with the index forced to -1 on all cars. It was not examined close up in a live picture.",
+  "Contents of the environment map belong to render-world.md."
+ ]
+}

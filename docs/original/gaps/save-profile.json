@@ -1,0 +1,216 @@
+{
+ "gaps": [
+  {
+   "id": "save-profile-01",
+   "title": "No driver profiles (3 slots, current profile, create, overwrite)",
+   "severity": "critical",
+   "original": "Three slots of 0x1dc bytes. START with no current profile loads the save and opens DRIVER_SELECT. An empty slot leads to name entry, DRIVER_SETTINGS and an autosave; key C overwrites a used slot after a YES/NO question; CHANGE PROFILE is on the main menu (sections 1, 3, 6.1, 6.2)",
+   "rust_now": "START goes straight to the main menu. There is no DRSEL, KEYBD or profile-settings state, no names, and CHANGE PROFILE is absent (BUTTON5 is used for cups, BUTTON6 is hidden)",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/ui/mod.rs",
+    "rust/crates/fr3-play/src/front.rs"
+   ],
+   "size": "XL"
+  },
+  {
+   "id": "save-profile-02",
+   "title": "No save file for the game state",
+   "severity": "critical",
+   "original": "One file, savedata/autosave/autosave, 336457 bytes: 28-byte header with layout hash, then 223 id/size/data chunks. A load is refused as a whole on a hash mismatch (section 2)",
+   "rust_now": "Only the cup in progress is kept, as JSON (cup-progress.json, or localStorage key fr3.cupProgress.v1). Nothing else survives a restart",
+   "rust_files": [
+    "rust/crates/fr3-play/src/cup_progress.rs",
+    "rust/crates/fr3-play/src/app.rs",
+    "rust/crates/fr3-play/src/front.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "save-profile-03",
+   "title": "No track records or leaderboard data",
+   "severity": "critical",
+   "original": "Per profile, 125 tracks x 8 classes x 5 places. Filled with FR3 default times and cars from the HARD targets and the shared random generator. The best lap of RACING, ELIMINATION, DUEL, TIMEATTACK and network races is inserted, ties go below, with player and new-row marks (section 4)",
+   "rust_now": "No record tables. Best laps are not stored anywhere, and the TRACK records panel, the high score table and the time attack record mode have no data source",
+   "rust_files": [
+    "rust/crates/fr3-play/src/session.rs",
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/ui/mod.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "save-profile-04",
+   "title": "Unlocks, cup and challenge results, rating points are not kept",
+   "severity": "critical",
+   "original": "Per-slot unlock bits in 12 item lists, 15 best cup places, 148 challenge difficulties, rating points and driver rating, all saved. A new profile has 28 of 148 challenges and 14 cups open (sections 1, 1.2)",
+   "rust_now": "None of it exists. A cup is offered whenever its content is installed and its modes are supported (is_cup_playable), not by unlock state",
+   "rust_files": [
+    "rust/crates/fr3-play/src/cup.rs",
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/ui/mod.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "save-profile-05",
+   "title": "Autosave does nothing, and there is no manual save",
+   "severity": "major",
+   "original": "Autosave at defined points (new profile, leaving changed options, results, record table, rewards) shows the FILE.UI PLEASE WAIT screen for about 0.46 s. SINGLE PLAYER -> SAVE GAME and the end-of-round save work with autosave off (section 3)",
+   "rust_now": "The AUTOSAVE option toggles a flag nothing reads. There is no FILE.UI screen and no SAVE GAME entry; the cup is written regardless of the option",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/cup_progress.rs",
+    "rust/crates/fr3-play/src/front.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "save-profile-06",
+   "title": "Options are not persistent",
+   "severity": "major",
+   "original": "Volumes, speed units, track map, gears, autosave, camera view, difficulty, controller type, bindings, dead zones and vibration are stored per profile and saved (section 1)",
+   "rust_now": "Settings is an in-memory struct reset to defaults at every start. Difficulty, view and control settings are not stored either",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/front.rs",
+    "rust/crates/fr3-play/src/app.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "save-profile-07",
+   "title": "Default volumes are 100 % instead of 70 %",
+   "severity": "major",
+   "original": "Race music, menu music, effects and speech all default to 0.7 (7 of 10 steps); 0.5 is used before a profile is chosen (section 1)",
+   "rust_now": "Settings::default() sets all four volumes to 1.0",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/front.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "save-profile-08",
+   "title": "Default difficulty is MEDIUM instead of EASY",
+   "severity": "major",
+   "original": "The skill level of a new profile is 1 (EASY). It is changed on RACE_OPTIONS or by setting up a challenge or cup, and remembered (section 1)",
+   "rust_now": "race_options.difficulty starts at 1, which is MEDIUM in the 0-based Rust enum; launches from ui/mod.rs also use 1",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/ui/mod.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "save-profile-09",
+   "title": "Speech, race music, menu music volumes and track map option are not applied",
+   "severity": "major",
+   "original": "Each volume drives its own channel, menu music at once while it is moved; TRACK MAP OFF hides the map (sections 1, 6.3)",
+   "rust_now": "The Command::Settings handler applies only the engine volume (engine and effects buses), km/h and automatic gears; the other fields are ignored there",
+   "rust_files": [
+    "rust/crates/fr3-play/src/front.rs",
+    "rust/crates/fr3-play/src/audio.rs",
+    "rust/crates/fr3-play/src/hud.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "save-profile-10",
+   "title": "Invented cup save rules and format",
+   "severity": "major",
+   "original": "Each profile keeps one cup: valid flag, car, livery, cup id, rounds raced, 6x6 places. It is written with the normal save, not at every round (sections 1.1, 3)",
+   "rust_now": "One cup for the whole installation, stored as finishing orders by entrant id, with its own rules for when it is written and removed. The module header itself calls these the reimplementation's choices",
+   "rust_files": [
+    "rust/crates/fr3-play/src/cup_progress.rs",
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "save-profile-11",
+   "title": "Main menu lacks CHANGE PROFILE and EXIT; single player layout differs",
+   "severity": "major",
+   "original": "Main menu: QUICK RACE, SINGLE PLAYER, MULTIPLAYER, OPTIONS, CHANGE PROFILE, EXIT TO OS. SINGLE PLAYER menu: SHUFFLE COMPETITION, SHUFFLE CHALLENGE, FORD COLLECTION, DRIVER DETAILS, SAVE GAME (sections 6.3, 7)",
+   "rust_now": "SHUFFLE COMPETITION replaces BUTTON5 on the main menu, BUTTON6 is hidden, MULTIPLAYER is disabled, and there is no FORD.UI state",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "save-profile-12",
+   "title": "No load and save error messages",
+   "severity": "minor",
+   "original": "A bad file shows UNABLE TO LOAD GAME with OK, then three empty slots; a failed write shows UNABLE TO SAVE GAME. A missing file is silent (section 3)",
+   "rust_now": "An invalid cup save is deleted silently and write failures are only logged",
+   "rust_files": [
+    "rust/crates/fr3-play/src/cup_progress.rs",
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "save-profile-13",
+   "title": "Best drift, wheel spin and air are not stored",
+   "severity": "minor",
+   "original": "The HUD measures the three stunts and stores this race's best in the profile (minimums 50 m, 1 s, 10 m; it can lower an older value); the leaderboard screen shows them (section 5)",
+   "rust_now": "No such profile values exist. Whether the HUD measures the stunts was not checked",
+   "rust_files": [
+    "rust/crates/fr3-play/src/hud.rs",
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "save-profile-14",
+   "title": "In-race camera view is not remembered",
+   "severity": "minor",
+   "original": "Changing the view in a race stores it as the player's default camera (default 3, chase), used in the next race and saved (section 1)",
+   "rust_now": "No stored default camera setting in Settings",
+   "rust_files": [
+    "rust/crates/fr3-play/src/camera.rs",
+    "rust/crates/fr3-play/src/game.rs",
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "save-profile-15",
+   "title": "Speed unit default ignores the language",
+   "severity": "minor",
+   "original": "MPH for languages 0 and 1 (English), km/h for all others (section 1)",
+   "rust_now": "Always MPH",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "S"
+  }
+ ],
+ "gap_changes": [
+  "Wrong: 'No load and save error messages'. Only the load error (UNABLE TO LOAD GAME, then three empty slots) exists on PC. A failed write stops the original with a system ERROR box, so there is no save error screen to port.",
+  "Confirmed in the Rust source: all four volumes default to 1.0 (Settings::default in rust/crates/fr3-play/src/ui/menu.rs), and difficulty is initialised to index 1 (MEDIUM).",
+  "Refine 'Unlocks, cup and challenge results, rating points are not kept': cup results must keep places 1..6, not only 1..3.",
+  "Refine 'No track records or leaderboard data': best laps must also be offered on END RACE (DNF) and on RESTART, with the 'new' mark cleared when a race session is created or destroyed.",
+  "Missing: the per-profile help-box flags (+08c) that open a help box on challenge select, collection, competition select and split screen until a result has been seen.",
+  "Missing: a stored controller that is not plugged in falls back to the keyboard when the main menu opens, with a message box (text 0x46d per ui-front.md).",
+  "Missing: DRIVER_SELECT must ignore ESC, also when reached from CHANGE PROFILE.",
+  "Missing: setting up a cup round overwrites the profile's difficulty with the cup's, and this is saved.",
+  "Missing: loading must follow the original's chunk search, so that files with missing or extra chunks give the same result."
+ ],
+ "unknowns": [
+  "When the AUTOSAVE button would be disabled (grey, forced OFF): code at 4b4ac0 handles it, but it was never seen",
+  "Whether text ids of plugin-named cars (above 1665) stay the same after a content change; they matched in the saves compared, all made with the same content",
+  "The meaning of unlock lists 4, 6, 7, 8, 9, 10 and 12 was not established; only their sizes and new-profile contents are documented",
+  "No race was finished live to watch a new record appear and be saved; this rests on the code (4ec810, 5327d0) and emulator vectors",
+  "Exchanging a file written by another program with the original was not tested; only the layout, ids and hash were rebuilt",
+  "ESC from DRIVER_SELECT after CHANGE PROFILE returning to the main menu, and the save-error screen, are read from code, not seen live",
+  "Two-player use of the per-player fields was not tested live"
+ ],
+ "still_unproven": [
+  "Whether text ids of plugin-named cars (above 1665) stay the same after a content change (UNVERIFIED)",
+  "Two-player use of the per-player fields, records of both split-screen drivers, and records from the network race were read from code only, not seen live (UNVERIFIED)",
+  "The live record test set the best lap in memory and left with END RACE or RESTART; no full race was driven to the finish line",
+  "FILE.UI layout, message text ids, the author's 4.2 record comparison and the autosave timings were not measured again"
+ ]
+}

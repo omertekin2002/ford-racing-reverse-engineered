@@ -1,0 +1,292 @@
+{
+ "gaps": [
+  {
+   "id": "render-world-01",
+   "title": "Sky is an invented gradient instead of the SKYDOME model",
+   "severity": "critical",
+   "original": "SKYDOME is drawn first with the camera's rotation only, Z test off: opaque part textured or vertex coloured, then alpha-blended cloud parts, both with fog (doc \u00a75). Every track has one.",
+   "rust_now": "sky_vs/sky_fs draw a full-screen gradient from the fog colour to a fixed zenith colour (81,140,202). SKYDOME is never compiled, because only *_CUT_UP and *_OBJECTS are.",
+   "rust_files": [
+    "rust/crates/fr3-render/src/shader.wgsl",
+    "rust/crates/fr3-render/src/renderer.rs",
+    "rust/crates/fr3-render/src/geometry.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "render-world-02",
+   "title": "Lit/prelit decision and world lighting are invented",
+   "severity": "critical",
+   "original": "Slot header bit 0 (+0x2a) decides prelit. Prelit parts are texture times vertex colour with no light. Other parts use sun.rgb*max(0,dot(n,-L)) + ambient.rgb from the track's SUNLIGHT record, per vertex; f & 4 or f & 1 parts are self-lit (\u00a74.1, \u00a74.3, \u00a74.8).",
+   "rust_now": "Prelit is guessed from g & 4, g & 0x30 and the first vertex's alpha. Other parts get a fixed hemisphere light (0.28,0.25,0.21)..(0.62,0.68,0.78) plus a fixed sun (0.57,0.54,0.48) from (-0.46,0.74,-0.49). Scene lights are not read.",
+   "rust_files": [
+    "rust/crates/fr3-render/src/geometry.rs",
+    "rust/crates/fr3-render/src/shader.wgsl",
+    "rust/crates/fr3-render/src/renderer.rs",
+    "rust/crates/fr3-formats/src/scene.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "render-world-03",
+   "title": "Reflective window parts (f & 0x10) missing",
+   "severity": "major",
+   "original": "When TRACK_REFLECTION exists, f & 0x10 parts first multiply the screen by texture.a*128/255, then add their normal colour ONE/ONE, both before other parts of the pass (\u00a74.5). Used on most FR2 city, beach and oval tracks.",
+   "rust_now": "The f & 16 word is skipped and the part is drawn as an ordinary opaque part.",
+   "rust_files": [
+    "rust/crates/fr3-render/src/geometry.rs",
+    "rust/crates/fr3-render/src/renderer.rs",
+    "rust/crates/fr3-render/src/shader.wgsl"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "render-world-04",
+   "title": "Sun glint on the road (f & 8) missing",
+   "severity": "major",
+   "original": "SPECULAR_SPRITE is written into the alpha channel at the sun's horizon position, then f & 8 sector parts are redrawn with TRACK_SPECULAR, blend DESTALPHA/ONE, colour SPECULAR_REFLECTION (\u00a74.4).",
+   "rust_now": "The f & 8 word is stored as 'shine' and is used only by the vehicle shader branch; nothing is drawn on the ground.",
+   "rust_files": [
+    "rust/crates/fr3-render/src/geometry.rs",
+    "rust/crates/fr3-render/src/renderer.rs",
+    "rust/crates/fr3-render/src/shader.wgsl"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "render-world-05",
+   "title": "Specular bloom missing",
+   "severity": "major",
+   "original": "Every race frame: the frame's alpha channel goes through 256, 128, 64 and 32 pixel pictures with 4 taps each, back up, and is added times the sun colour (\u00a79.1). Needs the alpha channel written by highlights only.",
+   "rust_now": "No post-processing pass; highlights are not written to alpha.",
+   "rust_files": [
+    "rust/crates/fr3-render/src/renderer.rs",
+    "rust/crates/fr3-render/src/shader.wgsl"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "render-world-06",
+   "title": "Object draw distances and cell visibility not applied",
+   "severity": "major",
+   "original": "Each placed object disappears at its own far distance (100, 200, 300, 400 m...), without a fade. Ground sectors and objects come from 64 m cells within 12 rings; objects with far distance 0 or above 768 m are always tested. Near 0.7344, far 4000 (\u00a71, \u00a73).",
+   "rust_now": "All objects are merged into 512 m batches and drawn whenever in the frustum, near 0.15, far 1800. Far distances in the scene file are ignored and mountains beyond 1800 m are clipped.",
+   "rust_files": [
+    "rust/crates/fr3-render/src/geometry.rs",
+    "rust/crates/fr3-render/src/renderer.rs",
+    "rust/crates/fr3-play/src/camera.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "render-world-07",
+   "title": "Link types ignored: two-sided, billboard and fading detail objects",
+   "severity": "major",
+   "original": "T_OBJECTS word 1 high half: 0xfffc draws back faces, 0xfffd turns to the camera's yaw, 0xfffe also fades with alpha 2(1-t) over the last half of its range (1037 grass objects on JUNGC) (\u00a72, \u00a73).",
+   "rust_now": "visit_root reads only the target and pose. All parts are back-face culled, billboards keep their file rotation, and grass is opaque and visible at any distance.",
+   "rust_files": [
+    "rust/crates/fr3-render/src/geometry.rs",
+    "rust/crates/fr3-render/src/renderer.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "render-world-08",
+   "title": "Animated track objects missing",
+   "severity": "major",
+   "original": "T_ANIMATIONS shapes follow key-framed paths, either looping or started by a trigger box when the camera enters; skeletal tracks advance too (\u00a76). DESA has 9, JUNGC 18.",
+   "rust_now": "The T_ANIMATIONS root is not compiled, so helicopters, planes, trains and radars are absent.",
+   "rust_files": [
+    "rust/crates/fr3-render/src/geometry.rs",
+    "rust/crates/fr3-render/src/renderer.rs",
+    "rust/crates/fr3-formats/src/scene.rs",
+    "rust/crates/fr3-play/src/game.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "render-world-09",
+   "title": "Moving texture coordinates missing (water, waterfalls, arrows, rotors, waves)",
+   "severity": "major",
+   "original": "Parts with g & 1 name a transform from bininfo table 4; WATERFALL, WATER, ARROWSLEFT, ROTOR, SURF, WAVES and WAVES2 have exact speeds (\u00a76, vectors \u00a710).",
+   "rust_now": "The transform word is skipped; those surfaces stand still.",
+   "rust_files": [
+    "rust/crates/fr3-render/src/geometry.rs",
+    "rust/crates/fr3-render/src/shader.wgsl",
+    "rust/crates/fr3-render/src/renderer.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "render-world-10",
+   "title": "ANIMATED<n> frame textures missing",
+   "severity": "major",
+   "original": "Texture ANIMATED<n> is replaced by ANIMATED<n>_1.._k with a period that depends on n (0.25, 0.125, 0.375, 0.1, 0.06, 3.0, 0.1875 s) (\u00a76).",
+   "rust_now": "Always shows the base texture.",
+   "rust_files": [
+    "rust/crates/fr3-render/src/renderer.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "render-world-11",
+   "title": "Texture clamp bit is wrong",
+   "severity": "major",
+   "original": "textures.DXT flags: 0x20 clamps U, 0x40 clamps V, 0x80 is linear, 0x100 enables mip maps (\u00a74.2).",
+   "rust_now": "upload_texture clamps both axes when flag 0x200 is set. Textures with 0x300 (4894 in the census) are clamped although they wrap, and those with 0x60 but not 0x200 wrap although they clamp.",
+   "rust_files": [
+    "rust/crates/fr3-render/src/renderer.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "render-world-12",
+   "title": "Alpha test differs",
+   "severity": "major",
+   "original": "Every prelit opaque part, and every lit part without highlight or reflection, is discarded below texture alpha 127/255 regardless of texture format; vertex alpha is ignored. Translucent parts have no alpha test (\u00a74.3, \u00a74.8, \u00a74.9).",
+   "rust_now": "The cutoff is 0.45, only for format class 2, and tests alpha multiplied by the vertex alpha; elsewhere alpha <= 0 is discarded.",
+   "rust_files": [
+    "rust/crates/fr3-render/src/renderer.rs",
+    "rust/crates/fr3-render/src/shader.wgsl"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "render-world-13",
+   "title": "Opaque/translucent choice is by texture format instead of part group",
+   "severity": "major",
+   "original": "Group 1 is opaque with alpha test and Z write; group 2 is blended without Z write. Nothing else decides (\u00a74.1, \u00a74.9).",
+   "rust_now": "Group 1 parts with a class 3 (DXT3) texture, additive flag or colour alpha below 1 go to the blended pass without Z write, which changes sorting and overlap of trees and fences.",
+   "rust_files": [
+    "rust/crates/fr3-render/src/geometry.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "render-world-14",
+   "title": "Translucent parts are fogged, sorted per batch and use overlay and dark maps",
+   "severity": "minor",
+   "original": "Translucent parts are drawn with fog off, sorted by object origin distance far to near and in file order inside an object, using only the base texture times the vertex colour and alpha (\u00a74.9).",
+   "rust_now": "Fog is applied (black for additive), sorting is by batch centre depth, and detail and dark layers are applied.",
+   "rust_files": [
+    "rust/crates/fr3-render/src/renderer.rs",
+    "rust/crates/fr3-render/src/shader.wgsl"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "render-world-15",
+   "title": "Car shadows on the ground are invented",
+   "severity": "major",
+   "original": "Each car's shape is projected along the sun into a 256 then blurred 128 picture, which is drawn over the sector triangles in black with the picture's alpha; other cars use the SHADOW texture (\u00a78, render-cars.md \u00a78).",
+   "rust_now": "A flat contact ellipse of colour (0.02,0.02,0.03) with alpha 0.50, plus the _SHADOW mesh flattened to ground height with alpha 0.56.",
+   "rust_files": [
+    "rust/crates/fr3-render/src/renderer.rs",
+    "rust/crates/fr3-render/src/shader.wgsl"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "render-world-16",
+   "title": "Sun, camera and lamp flares missing",
+   "severity": "major",
+   "original": "Additive flare quads: the sun (SUN_FLARE_SIZE of the screen height) and directional car lights, both faded by an occlusion query, crowd camera flashes, and TRACK_LIGHT_FLARE lamps on ALASCF/ALASCR (\u00a77).",
+   "rust_now": "No flares of any kind. Of the .cfg lines only FOG is parsed.",
+   "rust_files": [
+    "rust/crates/fr3-render/src/renderer.rs",
+    "rust/crates/fr3-play/src/game.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "render-world-17",
+   "title": "Depth of field with TV cameras missing",
+   "severity": "minor",
+   "original": "With one player and the TV director mode, everything beyond 30 m is replaced by a half-resolution linear copy of the frame (\u00a79.2).",
+   "rust_now": "Not present.",
+   "rust_files": [
+    "rust/crates/fr3-render/src/renderer.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "render-world-18",
+   "title": "Car paint reflection uses an invented sky and highlight",
+   "severity": "major",
+   "original": "Reflections sample a 256x256 picture rendered each frame with MINI_SKYDOME, near sectors and flagged objects (100x75 degree view); Fresnel R0 0.04258 with a fifth power (\u00a71, render-cars.md \u00a74 and \u00a75).",
+   "rust_now": "The shader mixes the fog colour with a fixed blue, uses fresnel 0.08+0.58*(1-x)^4, and a Blinn exponent of 16 to 96 chosen from 'shine'.",
+   "rust_files": [
+    "rust/crates/fr3-render/src/shader.wgsl",
+    "rust/crates/fr3-render/src/renderer.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "render-world-19",
+   "title": "Texture sharpness: LOD bias and overlay mip rule missing",
+   "severity": "minor",
+   "original": "Stage 0 uses LOD bias -1.0, overlay textures use only their top level, textures without flag 0x100 use no mip maps, and min filter is anisotropic x16 (\u00a74.2).",
+   "rust_now": "One trilinear sampler for all layers with no bias.",
+   "rust_files": [
+    "rust/crates/fr3-render/src/renderer.rs",
+    "rust/crates/fr3-render/src/shader.wgsl"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "render-world-20",
+   "title": "Fog details and fallback values",
+   "severity": "minor",
+   "original": "Density becomes trunc(255 d)/255, the distance is the projected z (about 0.73 m less than depth), F is computed per vertex, and a missing FOG line means density 0 with black (\u00a74.6).",
+   "rust_now": "The main curve matches (45 to 550 m, same maximum), but density is not quantised, view depth is used per pixel, and missing or invalid configs fall back to colour (179,191,209).",
+   "rust_files": [
+    "rust/crates/fr3-render/src/renderer.rs",
+    "rust/crates/fr3-render/src/shader.wgsl"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "render-world-21",
+   "title": "Vertex colour byte adjustment missing",
+   "severity": "cosmetic",
+   "original": "The loader stores c - (c >> 7) for R, G and B, so 255 becomes 254 (\u00a74.1).",
+   "rust_now": "Uses the file byte divided by 255.",
+   "rust_files": [
+    "rust/crates/fr3-render/src/geometry.rs"
+   ],
+   "size": "S"
+  }
+ ],
+ "gap_changes": [
+  "CHANGE 'Sun, camera and lamp flares missing': crowd camera flashes need not be built, since no shipped track has flash points. Sun, lamp and car flares need: Z test off, query depth 1.5 m nearer, the off-screen centre cut-off, and squared visibility for directional flares.",
+  "CHANGE 'Object draw distances and cell visibility not applied': the reflection view needs factor 3.404 on distances, ring 4, and its own object set (dynamic and always-tested objects only).",
+  "CHANGE 'Opaque/translucent choice...' and 'Translucent parts are fogged, sorted per batch...': also use the exact tie rule for objects at equal distance.",
+  "CHANGE 'Reflective window parts missing': the additive second draw has no alpha test.",
+  "CHANGE 'Depth of field with TV cameras missing': confirmed live on DESA. Farther than 30 m uses the half-size copy; there is no gradual blur.",
+  "ADD 'Mode props (cones, gate parts) fade out from 100 to 150 m': main view only. I did not find it in the Rust source by a quick search.",
+  "ADD 'Translucent water and similar parts must also be drawn into the car reflection picture'.",
+  "ADD 'Skeleton animation of ordinary placed objects', alongside 'Animated track objects missing'.",
+  "ADD 'Occluder walls hide tall objects too, because height is ignored': port the test instead of skipping it.",
+  "None of the author's gap titles was shown to be wrong. I did not re-check each one against the Rust code; I only searched it briefly."
+ ],
+ "unknowns": [
+  "Part flag f & 0x20 and the g bits 0x02..0x80 other than 0x08: no use found in the drawing code; their meaning is unknown.",
+  "Random timing of the crowd camera flashes (CAMERA_FLARE) was not worked out.",
+  "Particles, snow, leaves, sparks (pass 12) and speed streaks are not specified in this document.",
+  "Two-player views (ring 9, other effect picture sizes) were not traced.",
+  "The 641x481 viewport request is accepted under Wine; whether real Direct3D 9 refuses it is unverified.",
+  "It is unverified whether skipping occluder tests could make a hidden object visible over a wall.",
+  "Depth of field was traced by forcing the director flag in the emulator; it was not photographed live in a TV camera shot.",
+  "No side-by-side images of the Rust build were made, because its capture command did not finish in time; gaps come from reading the Rust code."
+ ],
+ "still_unproven": [
+  "Purpose of part bits f & 0x20 and the unused g bits. No drawing code reads them, so a port can ignore them.",
+  "Whether real Direct3D 9 refuses the (W+1) x (H+1) viewport.",
+  "Whether leaving out the occluder tests visibly changes a picture. The original ignores height, so the document now says to port the test exactly.",
+  "Glint left over from the previously raced track when the new track has no sky sun: read from code, not seen live.",
+  "Two-player effect picture sizes were not traced. Ring 9 was read from the table only.",
+  "The mode-prop fade (100 to 150 m) was read from code. It was not photographed or emulated.",
+  "Which second entity kind (callback 4ed110) registers objects for pass 6 was not identified.",
+  "Loader and material claims I did not re-derive in detail: the vertex colour byte adjustment and the UV scale. The bloom and shadow passes were checked against the code and existing traces, not recomputed."
+ ]
+}

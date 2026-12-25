@@ -1,0 +1,334 @@
+{
+ "gaps": [
+  {
+   "id": "car-tyres-suspension-01",
+   "title": "Tyre force model is a different algorithm",
+   "severity": "critical",
+   "original": "Section 6 (0x4ff9d0): basis from ground normal and heading, slip percent, lateral and longitudinal table coefficients with separate clamps, (0.4v)^4 blend to a stopping force, separate reaction W.98 for the wheel, relaxation memory cleared below 60 rpm. No friction circle beyond the tables.",
+   "rust_now": "tyre_force() uses effective-mass constraints, a combined-force ellipse shrink, locked_lateral, brake-load limits, power_grip and a launch_grip multiplier, evaluated inside RK4. Slip angle is atan2 of ground-plane speeds and grip force has no relaxation reset.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs"
+   ],
+   "size": "XL"
+  },
+  {
+   "id": "car-tyres-suspension-02",
+   "title": "Tyre grip is scaled by an invented 0.37",
+   "severity": "critical",
+   "original": "Section 6 grip(): F = W.b0*n.y*(5.4*area+0.8)*(VERTICAL_LOAD(load/100)*100)*mu, AI cars x1.25. For VISOS front, 651.3 kg gives 25825.7 N.",
+   "rust_now": "tyre_capacity() multiplies by TYRE_GRIP_SCALE 0.37, omits n.y and the AI 1.25 factor, so forces are about 2.7 times too small.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/vehicle.rs",
+    "rust/crates/fr3-physics/src/sim.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "car-tyres-suspension-03",
+   "title": "Invented driver aids",
+   "severity": "critical",
+   "original": "Section 13: no stability control, launch or hill-start aid, brake-load limit or traction limiter for any shipped car. TC/ABS exist only behind gearbox flags no car uses.",
+   "rust_now": "traction_control and stability_control default to true. Stability yaw torque, axle_traction drive limit, tread-speed limiter, TRACTION_RESERVE, update_hill_start/hill_hold and BRAKE_LOAD_LIMIT are all active.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs",
+    "rust/crates/fr3-physics/src/setup.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "car-tyres-suspension-04",
+   "title": "Dynamic grip factors missing",
+   "severity": "critical",
+   "original": "Section 9 (0x511d30): for humans, rear grip number drifts with steer, throttle and lateral speed at rates 0.75/1.25/0.1 per second; front grip rises 8 % off throttle. AI uses constant values.",
+   "rust_now": "Grip number is a constant per tyre, so no power oversteer build-up or lift-off front bite.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs",
+    "rust/crates/fr3-physics/src/vehicle.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "car-tyres-suspension-05",
+   "title": "Wheel positions are guessed",
+   "severity": "critical",
+   "original": "Section 3: anchors are the HUB_* node translations of the car model, y + 0.3, right side mirrored; contact x is anchor.x plus 0.4*WIDTH outwards. VISOS front is (-0.756, 0.670, 1.430), rear z -1.520.",
+   "rust_now": "mount uses WHEEL_SPACING or width*0.42, length*(+-0.28) and a computed static height.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/setup.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "car-tyres-suspension-06",
+   "title": "Suspension force, state and integration differ",
+   "severity": "critical",
+   "original": "Sections 5 and 7: five-stage wheel state in the body frame, implicit two-iteration unsprung step per RK stage, ground push adds penetration to y and takes max velocity, spring+damper of stage 0 held constant over the body step. Damper carries part of the weight at rest. A hanging wheel pulls the body.",
+   "rust_now": "Length is set kinematically from the contact, damper uses mount velocity, forces are re-evaluated in every RK4 stage and act along the ground normal; negative loads are cut to 0.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs"
+   ],
+   "size": "XL"
+  },
+  {
+   "id": "car-tyres-suspension-07",
+   "title": "Travel limits and bottoming",
+   "severity": "major",
+   "original": "Section 7: y limited to [MAX_EXT+2R, MIN_EXT+2R]; over-travel pushes the body up along bodyUp (only if up.y >= 0.8) and over 3.5 cm triggers the THUMP rumble. No bump-stop spring.",
+   "rust_now": "minimum/maximum use absolute extension values without 2R, plus an invented bump_stop spring force.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/setup.rs",
+    "rust/crates/fr3-physics/src/sim.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "car-tyres-suspension-08",
+   "title": "Look-ahead ground sampling missing",
+   "severity": "major",
+   "original": "Section 4 (0x5068a0, 0x506d60): each point samples the mesh at its position and 0.125 s ahead (0.25 to 5 m) and rolls on the line between, with interpolated normals; resampled when passed or off line by a quarter length.",
+   "rust_now": "wheel_contact() queries the mesh directly under the wheel in every RK4 evaluation.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs",
+    "rust/crates/fr3-physics/src/track_spatial.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "car-tyres-suspension-09",
+   "title": "Surface bumps and sinking missing",
+   "severity": "major",
+   "original": "Section 4 step 3 (0x5077f0): ground height gets sin(FREQUENCY*wheel angle)*AMPLITUDE minus a sink that ramps in over 0.5 s; timers and wheel angle reset on a surface change, and changes are only accepted near zero bump height.",
+   "rust_now": "No use of BUMP_AMPLITUDE, BUMP_FREQUENCY or SURFACE_SINK_FACTOR in the physics crate.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs",
+    "rust/crates/fr3-physics/src/track.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "car-tyres-suspension-10",
+   "title": "Aerodynamics replaced by calibrated drag",
+   "severity": "critical",
+   "original": "Section 12 (0x511290): forces only from the body's AEROFOIL elements with angles set by AEROFOIL_ANGLES, CD and DF factors, q = v^2/2, applied at panel centres and only when facing the flow. VISOS at 60 m/s: (0, -1125.6, -1384.6) N.",
+   "rust_now": "Frontal area drag 0.6125*w*h*Cd with Cd back-solved from the rated top speed (calibrate_drag) and 0.1*downforce factor at the CG.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs",
+    "rust/crates/fr3-physics/src/setup.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "car-tyres-suspension-11",
+   "title": "Angular and linear damping",
+   "severity": "major",
+   "original": "Section 12: angular damping per axis lerps (0.85,1.5,1.25) to (1.75,3.1,2.75) by speed/60 plus |w|*t, scaled by mass, yaw doubled while counter-steering; linear damping 0.02*m*V.",
+   "rust_now": "Fixed torque of -0.6*angular momentum; no linear damping.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "car-tyres-suspension-12",
+   "title": "Counter-steer assist and slide steering rate missing",
+   "severity": "major",
+   "original": "Section 8 (0x50f320, flags from 0x50cef0): above 8.94 m/s, sliding multiplies the steering rate by 4.5; steering into the slide lets the game aim the wheels along the slide angle, scaled by slide and yaw rate.",
+   "rust_now": "update_controls() only has the return-speed rule for target reversal or reduction.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "car-tyres-suspension-13",
+   "title": "AI steering limits",
+   "severity": "major",
+   "original": "Section 8: AI cars use the zero-speed steering lock at every speed and a 10 times faster steering rate.",
+   "rust_now": "AI goes through the same speed-dependent angle limit and rate as the player.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs",
+    "rust/crates/fr3-physics/src/ai.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "car-tyres-suspension-14",
+   "title": "Force application point",
+   "severity": "major",
+   "original": "Section 6 end: tyre force acts at the contact raised by 0.9*CG height and moved inwards by R/2, both scaled by clamp(speed/70,0,1). Contact velocity uses offsets from the model origin, not the CG.",
+   "rust_now": "Force acts at a point 45 % of the way up to the CG at all speeds; velocity is taken about the CG.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "car-tyres-suspension-15",
+   "title": "Boost tyre factors",
+   "severity": "major",
+   "original": "Section 6: while boost > 0, Fx x2; Fy x1.5625 for the player and x1.875 for AI.",
+   "rust_now": "Longitudinal factor 3.0 and lateral 1.5625 for every car.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "car-tyres-suspension-16",
+   "title": "Off-road grip chosen by surface instead of track terrain",
+   "severity": "major",
+   "original": "Sections 2 and 9: OFFROAD_MAGIC_GRIP_NUMBER is used only when TRACK_TERRAIN_TYPE is OFFROAD, for the player only on the rear tyres; no fallback ratio.",
+   "rust_now": "Chosen per wheel from VALID_RACING_SURFACE with an invented 0.88 ratio when the number is not positive.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/vehicle.rs",
+    "rust/crates/fr3-physics/src/sim.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "car-tyres-suspension-17",
+   "title": "Camber geometry missing",
+   "severity": "major",
+   "original": "Section 10 (0x50e940): camber from double-wishbone geometry (tie lengths and spacings), patch area times cos^108 from the previous tick, camber thrust times (T/S)^2 on the body.",
+   "rust_now": "Camber is the angle of the body side axis to the ground normal; no wishbone geometry; thrust applied inside each force evaluation.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs",
+    "rust/crates/fr3-physics/src/vehicle.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "car-tyres-suspension-18",
+   "title": "Anti-roll and anti-dive alter tyre loads",
+   "severity": "major",
+   "original": "Section 11 (0x50f100): forces at the hub anchors along bodyUp with factor 0.0005, once per tick; tyre load is unchanged. Front anti-dive stiffness is used for both sides.",
+   "rust_now": "transfer_load() changes the wheel loads that feed the tyres and uses the rear anti-dive value for the right side.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "car-tyres-suspension-19",
+   "title": "Tyre load definition",
+   "severity": "major",
+   "original": "Section 6: load in kg = spring force/g + wheel mass, without damper or anti-roll part.",
+   "rust_now": "Load includes damper, bump-stop and anti-roll contributions.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs",
+    "rust/crates/fr3-physics/src/vehicle.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "car-tyres-suspension-20",
+   "title": "Substep structure and precision",
+   "severity": "major",
+   "original": "Section 1: contacts and tyre forces once per substep, integrator, then the car model once per tick whose forces act in the next substep; float32 arithmetic. Results depend on S and T.",
+   "rust_now": "Equal substeps of at most 1/120 s in f64, everything recomputed four times per substep, no one-step delays.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs"
+   ],
+   "size": "XL"
+  },
+  {
+   "id": "car-tyres-suspension-21",
+   "title": "Ackermann geometry",
+   "severity": "minor",
+   "original": "Section 8 (0x50f870): wheelbase and half track from contact points, toe only when the angle is not 0, never on the rear, separate minus-pi handling.",
+   "rust_now": "Uses guessed mounts, applies toe always and on the rear, and signs it by wheel index.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "car-tyres-suspension-22",
+   "title": "Slipstream value missing",
+   "severity": "major",
+   "original": "Section 13 (0x511290): 0..1 factor from the next car ahead in race order within 45 m and 2 m lateral, sent to the mode as message 12. No physical effect.",
+   "rust_now": "No such value in the physics crate; the DRAFTING mode needs it.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/race.rs",
+    "rust/crates/fr3-physics/src/race_step.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "car-tyres-suspension-23",
+   "title": "Pre-race settling and start pose",
+   "severity": "minor",
+   "original": "Section 1 (0x4f9eb0): all cars are simulated for 3 s (S = 1/50, T = 1/30) before the race so they stand settled.",
+   "rust_now": "set_pose() places the car using an analytic static compression.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs",
+    "rust/crates/fr3-physics/src/setup.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "car-tyres-suspension-24",
+   "title": "Skid states, slip outputs and grip reserves",
+   "severity": "minor",
+   "original": "Sections 3, 6 and 13: per-wheel state 0..3 with thresholds 0.25, 0.5, 0.55 (0x510b50), plus W.a0 and W.a4 available-force values used by the AI.",
+   "rust_now": "Only slip_ratio and slip_angle are published; no skid state or reserve forces.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs",
+    "rust/crates/fr3-physics/src/ai.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "car-tyres-suspension-25",
+   "title": "Flowing water pushes objects",
+   "severity": "minor",
+   "original": "Section 12 (0x4fdbf0): contacts on SEA_BED, SEA_SHORE, STREAM_FAST_PACIFIC and STREAM_PACIFIC push every body except AI cars towards 3, 50 or 18 m/s along the slope.",
+   "rust_now": "Not implemented.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "car-tyres-suspension-26",
+   "title": "Invented defaults and clamps for missing data",
+   "severity": "minor",
+   "original": "Section 2: missing scalars are 0 and missing tables come from the parent tyre; there are no fallback values.",
+   "rust_now": "Fallbacks such as radius 0.32, grip 45, damper 3800, steering 30 degrees, and formula tables when none is authored.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/setup.rs",
+    "rust/crates/fr3-physics/src/vehicle.rs"
+   ],
+   "size": "S"
+  }
+ ],
+ "gap_changes": [
+  "WRONG, remove: 'Flowing water pushes objects'. The original computes the force but discards it. The Rust build must not add a current.",
+  "CHANGE 'Substep structure and precision': the shipped setup uses one substep of 0.0166 s (60 Hz display) or 0.0083 s (120 Hz and more), while Rust uses f64 with a maximum step of 1/120 s. Bit equality needs truncating f32 stores and round-toward-zero f64 operations.",
+  "CHANGE 'Dynamic grip factors missing': the update runs every substep with the full tick dt, for human cars only.",
+  "CHANGE 'Look-ahead ground sampling missing': include the read-ahead surface type, the 3D probe length, the kept normals on a miss, the wall pull-back rules, and that heights are found regardless of the car's y.",
+  "CHANGE 'Pre-race settling and start pose': drop from 0.5 m, 150 rounds with T = 1/30 and S = 1/50, neutral, horizontal movement frozen. The resulting pose differs from the rest pose at the shipped tick.",
+  "ADD: the speed used by steering, tyre force point, aids and damping is the never-negative floor-plane speed of the previous substep.",
+  "ADD: driving dead straight still gives a slip angle of about 0.000345 rad because of truncation. A nearest-rounding port gets 0.",
+  "ADD: surface rumble and steering-wheel force effects (section 17), if the build supports rumble or a wheel. I did not check the Rust code for them.",
+  "ADD to the slide-state gap: airborne wheels report skid state 3 at speed, so sound and effects code must test contact itself."
+ ],
+ "unknowns": [
+  "The live game's x87 precision mode was not measured. All emulator results use 24-bit precision (fpcw 0x7f).",
+  "Ground probes, the wheel contact update, travel limits and flowing-water forces were read from the machine code. The flat-plane simulation exercises the first three only in part and does not touch the water forces; none has its own numeric comparison.",
+  "No live-game run was made. The evidence is the machine code plus emulation on the existing race0 snapshot.",
+  "No writer was found that sets wind (state+0) or the extra grip W+0xb4 to a non-zero value. The spec treats both as always 0.",
+  "Force feedback (0x512d80) and the surface rumble code (0x498010) were identified but not specified.",
+  "0x4fda80, the state-record reset after the 3 s settling, was not read in detail.",
+  "No reader of WHEEL_SPACING, BRAKE_PAD_FRICTION or WET_MAGIC_GRIP_PERCENTAGE was found in the functions read. This was not an exhaustive search of the exe.",
+  "Which tick and substep lengths the shipped setup uses is left to the timing spec. The formulas depend on both."
+ ],
+ "still_unproven": [
+  "These were read from the code only, with no numeric comparison: the slipstream loop, the steering-wheel mode (0x5124f0), the input curves (0x497440, 0x497590, 0x4976c0), and the rumble and steering-wheel force code (section 17). The slipstream example values were not regenerated in the correct arithmetic mode.",
+  "Part 5 (bumps) of the steering-wheel force: the branches for airborne wheels and the KERB_OVAL test at 0x5131b7..0x5131f4.",
+  "The ground probes, suspension integration, travel limits and angular damping rest on the bit-exact ports of collision.md and physics-core.md. I read the probe code and corrected its description, but did not rerun those checks.",
+  "The live comparison covered one track (JAPBF) and one surface (tarmac 18). Other surfaces were compared only in the emulator.",
+  "The start poses in section 16 are for a flat plane. Only one real-grid pose (player Capri on JAPBF) is recorded.",
+  "No writer that sets extra grip or wind to a non-zero value was found. This rests on the read watch, the live run and the functions read, not on an exhaustive search of the exe."
+ ]
+}

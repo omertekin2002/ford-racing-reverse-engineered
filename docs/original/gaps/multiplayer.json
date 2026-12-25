@@ -1,0 +1,238 @@
+{
+ "gaps": [
+  {
+   "id": "multiplayer-01",
+   "title": "MULTIPLAYER menu missing: main menu row is disabled",
+   "severity": "critical",
+   "original": "Main menu row 3 opens module 0x14 (MULTI.UI): SPLIT-SCREEN and NETWORK, invisible title, wrap between rows, remembered focus, speech (section 1).",
+   "rust_now": "BUTTON3 is set_enabled(false); there is no Multiplayer state and MULTI.UI is never opened.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/ui/mod.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "multiplayer-02",
+   "title": "Split-screen setup flow missing",
+   "severity": "critical",
+   "original": "Flow type 3: mode page in its one-row layout, class page, PLAYER 1 car, PLAYER 2 car (same class), track, race options, race, results, RACE_END, back to the mode page. Help box 0x1c4 on first use (sections 1, 6; ui-race-setup.md).",
+   "rust_now": "One flow for one player; RaceSetup has one car and the options have no second player.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/ui/mod.rs",
+    "rust/crates/fr3-play/src/session.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "multiplayer-03",
+   "title": "Two views (upper and lower half) are not rendered",
+   "severity": "critical",
+   "original": "Two main views 0,0..640,240 and 0,240..640,480, hfov kept, vfov 0.5135621, no divider. Each has its own visible cars, 256x256 reflection, fades and 2 shadow maps (sections 2, 3).",
+   "rust_now": "One full-window view; the camera takes one aspect ratio and the race pass has no viewport.",
+   "rust_files": [
+    "rust/crates/fr3-render/src/renderer.rs",
+    "rust/crates/fr3-play/src/game.rs",
+    "rust/crates/fr3-play/src/camera.rs",
+    "rust/crates/fr3-play/src/front.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "multiplayer-04",
+   "title": "Race session supports only one human car",
+   "severity": "critical",
+   "original": "Two cars of control type 5 with player index 0 and 1. The race ends when the last human finishes, a finished human is handed to the AI, and RELAY has two human teams (sections 2, 5.2).",
+   "rust_now": "is_player is index == 0 everywhere; there is one PlayerInput, one finish and one place, and the race rules look for the single player.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/session.rs",
+    "rust/crates/fr3-physics/src/race.rs",
+    "rust/crates/fr3-physics/src/race_step.rs"
+   ],
+   "size": "XL"
+  },
+  {
+   "id": "multiplayer-05",
+   "title": "Player 2 controls missing",
+   "severity": "critical",
+   "original": "Keyboard preset 2: Q, A, Z, X, S, W, V, C, Tab, 1. Second controller slot, and gears, camera and rumble per player. Only player 1's keyboard has PAUSE (section 4, input-controls.md 2.1).",
+   "rust_now": "One input source for one player.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/app.rs",
+    "rust/crates/fr3-play/src/game.rs",
+    "rust/crates/fr3-play/src/session.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "multiplayer-06",
+   "title": "Two-player catch-up not implemented; the CATCH UP option has an invented meaning",
+   "severity": "major",
+   "original": "0x511fc0: leader torque x(1 - 0.15x), other human x(1 + 0.25x), x from gap 40..100 m. Only between the two humans, switched by the profile's CATCH UP option (section 5.1, bit-exact vectors).",
+   "rust_now": "The GAMEDATA values are parsed but unused. Setup.catch_up instead switches the AI's gap-based rubber band.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/session.rs",
+    "rust/crates/fr3-formats/src/databases/race.rs",
+    "rust/crates/fr3-physics/src/ai.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "multiplayer-07",
+   "title": "Split-screen HUD missing",
+   "severity": "major",
+   "original": "Per-half layout (player 2 at y + 204), small tachometer for every camera, only the LAP time row, no track map, FINISH - nTH plate per half. Countdown is centred on the whole screen, and mode clocks appear only at the top (section 5.3 table, hud.md 3, 4.3, 8.4).",
+   "rust_now": "One HUD for one player.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/hud.rs",
+    "rust/crates/fr3-play/src/game.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "multiplayer-08",
+   "title": "Two-human grid order and start positions missing",
+   "severity": "major",
+   "original": "Prepended list plus unstable sort: player 2 starts last and player 1 ahead of him, except with exactly 2 AI cars. With 2 cars in modes 1, 2, 3, 7 both start at progress 0. In modes 4, 6, 9, 10, 11 both cars start on the same spot (sections 2, 5.3, multiplayer_grid.py). The same sort also swaps AI cars in one-player races with 3 AI cars.",
+   "rust_now": "The grid is built for one human; no two-human rules.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/field.rs",
+    "rust/crates/fr3-play/src/session.rs",
+    "rust/crates/fr3-physics/src/race.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "multiplayer-09",
+   "title": "Split-screen race options and opponent limits missing",
+   "severity": "major",
+   "original": "CATCH UP row; opponents MIN_CARS - 2 .. min(MAX_CARS - 2, 4), first 4, down to -1 in RACING and BOOST; fixed or N/A per mode. MATCH alternates between both humans' cars, MIX counts both as used (sections 1, 2).",
+   "rust_now": "Limits are for one human. An o.catch_up value exists without the split-screen flow.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/field.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "multiplayer-10",
+   "title": "Shared-state behaviour of the modes built around player 1 missing",
+   "severity": "major",
+   "original": "OVERTAKE, DUEL, DRAFTING, RACELINE, DRIVING_SKILLS, SECONDS_OUT and TIMEATTACK keep one state, with some events coming from both humans. Winners and end conditions are listed per mode. The original crashes in OVERTAKE and gives player 1's car to the AI in DRAFTING (section 5.3).",
+   "rust_now": "No second human in any mode.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/race.rs",
+    "rust/crates/fr3-play/src/session.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "multiplayer-11",
+   "title": "Split-screen results and after-race view missing",
+   "severity": "major",
+   "original": "PLAYER 1 WINS / PLAYER 2 WINS / YOU LOSE / DNF, a results page with a block per player, and best laps of both offered to the records without a table. After the race one full-screen TV view, always following player 2 (section 6).",
+   "rust_now": "Results for one player only.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/ui/mod.rs",
+    "rust/crates/fr3-play/src/camera.rs",
+    "rust/crates/fr3-play/src/game.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "multiplayer-12",
+   "title": "Other player's marker missing",
+   "severity": "minor",
+   "original": "CAR_PLAYER_ICON, a 1 m billboard above the other human's car in each view, fading from 50 to 200 m, no bounce; not in replays (section 3).",
+   "rust_now": "Absent.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/game.rs",
+    "rust/crates/fr3-render/src/renderer.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "multiplayer-13",
+   "title": "Two-player detail reductions missing",
+   "severity": "minor",
+   "original": "Scenery with flag bit 0 is left out, every second particle request is dropped (share 0.5), sector rings are 12 and 3, and 2 shadow maps per view (sections 2, 3).",
+   "rust_now": "No two-player mode, so no such switches.",
+   "rust_files": [
+    "rust/crates/fr3-render/src/geometry.rs",
+    "rust/crates/fr3-render/src/renderer.rs",
+    "rust/crates/fr3-play/src/game.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "multiplayer-14",
+   "title": "Two sound listeners and the split-screen speech rule missing",
+   "severity": "minor",
+   "original": "Every world sound exists once per human with that human's listener, mixed into one stereo output. In-race speech is silent except the countdown (section 2, audio-effects.md).",
+   "rust_now": "One listener and no split-screen rule.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/audio.rs",
+    "rust/crates/fr3-audio/src/engine.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "multiplayer-15",
+   "title": "Network menus and lobby missing",
+   "severity": "major",
+   "original": "NETWORK (INTERNET, LAN SEARCH, CREATE GAME SESSION), create options, lobby with 6 rows, settings, car choice, leave question, NO SESSIONS FOUND, IP entry. All open live on one PC (section 8.1).",
+   "rust_now": "Absent.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/ui/mod.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "multiplayer-16",
+   "title": "Network race over UDP missing",
+   "severity": "major",
+   "original": "2..6 PCs, host star topology, ports 2300 and 4097, own reliable layer, car state of 44 bytes every 0.125 s, 90 s limit after the first finisher (sections 8.2 to 8.4). Read from the code only.",
+   "rust_now": "Absent. Practical only in the native build, because a browser has no UDP sockets.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/session.rs",
+    "rust/crates/fr3-play/src/game.rs",
+    "rust/crates/fr3-play/src/app.rs"
+   ],
+   "size": "XL"
+  }
+ ],
+ "gap_changes": [
+  "CHANGE 'Split-screen results and after-race view missing': the seven modes OVERTAKE, DUEL, DRAFTING, RACELINE, DRIVING_SKILLS, SECONDS_OUT and TIMEATTACK must always show DNF, with the shared values repeated under PLAYER 1 and PLAYER 2",
+  "CHANGE 'Shared-state behaviour of the modes built around player 1 missing': player 2 can burn the shared RACELINE charge; DUEL rivals grow 1, 2, 3; ELIMINATION ends when one car is left or all humans are out",
+  "CHANGE 'Two-human grid order and start positions missing': add RELAY (unsorted) and DUEL at -20 m, lateral +-2.5 m",
+  "CHANGE 'Network race over UDP missing': the wire format is now verified against two original copies and recorded vectors exist. Each member's race ends at his own finish, and the pause menu has OPTIONS but no RESTART or RACE RULES",
+  "CHANGE 'Network menus and lobby missing': include the session list (OPTIMATCH, ten rows, details on top), the working INTERNET join, and the return to the lobby after a race",
+  "ADD 'Network driver name tags missing': names over other cars, 51bb20",
+  "ADD 'Network results list missing': place and name list that fills in as others finish, plus the counters of places 1 to 3 in the profile",
+  "ADD 'Network collisions-off mode missing': no car-car contact and opacity clamp(d*d/16, 0.2, 1)",
+  "No listed gap was found to be wrong, but I only grepped the Rust source for multiplayer terms and did not check each gap in the build. The MULTIPLAYER row without split screen and the setup-only catch_up option were seen there"
+ ],
+ "unknowns": [
+  "Two copies of the original never ran together, so the network protocol, joining, network countdown, pause and results come from the code only. Live checks covered the session state (port 2300, slots, attributes) and the screens available to a lone host.",
+  "The INTERNET screen was opened, but no address was entered or connected to. My test keys did nothing because Enter must first be pressed on the address row (read from the code).",
+  "Results pages with two humans were photographed only for RACING. End conditions and winners of OVERTAKE, DUEL, RACELINE, DRIVING_SKILLS, SECONDS_OUT and TIMEATTACK with two humans are from the code.",
+  "The split-screen HUD of OVERTAKE could not be photographed because the original crashes there.",
+  "Player 2 on a pad, including the PAUSE button and module 0x36, was not tried; the harness has no pad.",
+  "Player 2's keyboard keys and per-player camera change come from input-controls.md and camera.md. My own test pressed Tab and 1 briefly without a clear visible effect.",
+  "It is unknown which modes the retail RULES.DAT allowed in split screen. The shipped mod sets MULTIPLAYER 1 for all 11, while the help text speaks of probably four race types.",
+  "The meaning of network attribute 2 (rating) and the online ranking points formula were not determined.",
+  "render-world.md says sector ring 9 for two players; code and live memory both say 12 at the shipped setting, so that document needs correcting by its owner."
+ ],
+ "still_unproven": [
+  "More than two network members, refusal when full, and settings changed by the host while others are in the lobby (types 2 and 7): code only",
+  "Time-outs of 20 s and 90 s, packet loss and resending, and a member lost during a race: code only",
+  "DRIVING_SKILLS ended by player 2 crossing the line (only the end by the clock was seen), and player 2's contacts costing OVERTAKE clock time (one live try produced no contact)",
+  "Whether a client shows a message box when the host closes the session (nothing was visible after 1 s)",
+  "Player 2 on a pad (PAUSE, module 0x36): no pad in the harness",
+  "Which modes the retail RULES.DAT allowed in split screen",
+  "Two-player RELAY played to the end with its results page: not run by me, results read from code"
+ ]
+}

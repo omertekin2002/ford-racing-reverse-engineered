@@ -1,0 +1,244 @@
+{
+ "gaps": [
+  {
+   "id": "input-controls-01",
+   "title": "Default race keys are wrong or invented",
+   "severity": "critical",
+   "original": "Player 1: Up, Down, Left, Right, Space handbrake, Backspace look behind, Return change view, right Ctrl boost, '.' gear up, ',' gear down; P or Escape pause (doc 2.1). No other key does anything.",
+   "rust_now": "Adds W/A/S/D driving, E/Q gears, B/V look back, C as change view, both Shifts and X as boost. Backspace, '.' and ',' do nothing.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/game.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "input-controls-02",
+   "title": "No button mapping: bindings are hard coded",
+   "severity": "major",
+   "original": "Any of the 10 actions can be rebound per profile, player and controller (10 sets). Capture takes any key including Escape, duplicates resolve by lowest action number, and P, Escape and B stay fixed. Saved with the profile (doc 5, 2.1).",
+   "rust_now": "Keys::player_input is a fixed match. The CONTROLS page shows 'MAPPING A' and its only action is ResetControls.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/game.rs",
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "input-controls-03",
+   "title": "Controls pages missing (player, device, mapping, setup, calibration)",
+   "severity": "major",
+   "original": "Modules 0x2e, 0x30, 0x2c, 0x2f, 0x2d with their value semantics: device and type choice, mapping type 1/2/4/6, same-device and conflict boxes (doc 5; layout in ui-front.md 7.4 to 7.8).",
+   "rust_now": "One CTRLS.UI page with DEVICE and VIBRATION hidden, SETTINGS disabled, and invented texts in CONTROLTYPE.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "input-controls-04",
+   "title": "No gamepad or XInput support",
+   "severity": "critical",
+   "original": "Pads through DirectInput with ctrllers.cdb; with FR3AddOns, XInput: RT/LT pedals, stick steer, A handbrake, B boost, X look back, Y view, LB/RB gears, Start pause, and pads in menus (doc 1.3, 2.1, 2.2; addons-plugin.md 9).",
+   "rust_now": "No pad code at all.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/app.rs",
+    "rust/crates/fr3-play/src/game.rs",
+    "rust/crates/fr3-play/src/front.rs",
+    "rust/crates/fr3-play/src/ui/mod.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "input-controls-05",
+   "title": "Analog steering path is wrong and unused",
+   "severity": "major",
+   "original": "Pad: dead zone 0.1 (0.02 with the plugin), rescaled, then JOYPAD_PC_INPUT_ARRAY. Wheel: dead zone 0.01, no table, own angle law without a rate limit (doc 3).",
+   "rust_now": "is_analog_steer is always false. The analog branch of steering_target uses |input| directly: no dead zone, no JOYPAD table, no wheel law.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/session.rs",
+    "rust/crates/fr3-physics/src/vehicle.rs",
+    "rust/crates/fr3-physics/src/sim.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "input-controls-06",
+   "title": "Analog pedals: dead zones, combined axis and pressure setting missing",
+   "severity": "major",
+   "original": "Pedal value clamp((v-0.05)/0.15); combined axis with dead zones 0.22/0.1 and 0.22/0.01, exact centre keeps the old value; pressure option forces 1.0 when off (doc 3, vectors in 4).",
+   "rust_now": "Only 0 or 1 from keys.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/game.rs",
+    "rust/crates/fr3-play/src/session.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "input-controls-07",
+   "title": "Both steering keys held cancel out",
+   "severity": "major",
+   "original": "Right wins (higher scan code is handled last). Releasing one key gives one pass of 0 before the other takes over (doc 3, live).",
+   "rust_now": "steer = right - left, so 0 while both are held.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/game.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "input-controls-08",
+   "title": "Key event timing differs by one pass",
+   "severity": "minor",
+   "original": "Accelerate, brake, handbrake, steer and look behind act from the second poll after the press and end one poll after the release; gears, view, pause and boost act on the first (doc 1.2).",
+   "rust_now": "All keys act in the same frame they change.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/game.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "input-controls-09",
+   "title": "Left Shift, Ctrl and Alt do not freeze the other keys",
+   "severity": "minor",
+   "original": "While one of them is down no key produces an action in races or menus, held states stay as they were, and the three keys cannot be bound (doc 1.1, live).",
+   "rust_now": "No modifier handling; left Shift is a boost key.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/game.rs",
+    "rust/crates/fr3-play/src/ui/mod.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "input-controls-10",
+   "title": "Invented keys: R reset, H help, M mute, F frame counter",
+   "severity": "major",
+   "original": "None of these exist. There is no reset key and no help overlay in a race (doc 2.1).",
+   "rust_now": "R puts the car back on the track, H toggles a help text that is on by default, M mutes, F shows fps. They also work with the original front end.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/game.rs",
+    "rust/crates/fr3-play/src/front.rs",
+    "rust/crates/fr3-play/src/hud.rs",
+    "rust/crates/fr3-physics/src/sim.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "input-controls-11",
+   "title": "Gear keys work with the automatic gearbox",
+   "severity": "major",
+   "original": "Gear up and down are ignored unless the profile's gears are manual; each press opens the clutch and restarts the shift timer (doc 3, 3.1).",
+   "rust_now": "CarPhysics::step applies manual_shift whatever setup.automatic says.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs",
+    "rust/crates/fr3-play/src/session.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "input-controls-12",
+   "title": "Handbrake does not open the clutch through the input word",
+   "severity": "minor",
+   "original": "Handbrake sets 0x20 and 0x40 (clutch open), release clears both, except while the grid hold is on (doc 3; car-drivetrain.md 4).",
+   "rust_now": "Only a handbrake flag and amount; the clutch is handled elsewhere with special cases on that flag.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "input-controls-13",
+   "title": "Boost is one trigger instead of press, hold and release phases",
+   "severity": "major",
+   "original": "The key gives start on press (0x400), run every tick while held (0x800), off otherwise, routed to the mode's three routines (doc 3).",
+   "rust_now": "The rising edge spends a charge and starts a fixed 7 s timer; holding or releasing changes nothing.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs",
+    "rust/crates/fr3-play/src/session.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "input-controls-14",
+   "title": "No second player input",
+   "severity": "major",
+   "original": "Player 2 has the preset A, Q, Z, X, V, C, S, 1, Tab, W and his own controller, mapping and settings (doc 2.1).",
+   "rust_now": "One player's keys only.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/game.rs",
+    "rust/crates/fr3-play/src/session.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "input-controls-15",
+   "title": "Extra and misbound menu keys",
+   "severity": "major",
+   "original": "Menus use only arrows, Return, Escape and C; Space, Backspace, numpad Enter, L and P do nothing. Held arrows repeat at 0.4 s falling to 1/6 s (doc 2.1, ui-engine.md 7.2).",
+   "rust_now": "Space and numpad Enter confirm, Backspace goes back, L changes the livery, P resumes from the pause menu. No repeat timer in key().",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/mod.rs",
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/front.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "input-controls-16",
+   "title": "Rumble missing",
+   "severity": "major",
+   "original": "Ten effects from vibrate/pc.dat, one instance per effect and player, max rule before scaling, triggered by collisions, bottoming out, surfaces, over-revving and wheelspin (doc 6 with vectors).",
+   "rust_now": "Nothing; VIBRATE data is not read.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/session.rs",
+    "rust/crates/fr3-play/src/game.rs",
+    "rust/crates/fr3-formats/src/databases.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "input-controls-17",
+   "title": "Steering-wheel force feedback missing",
+   "severity": "minor",
+   "original": "Five force sources summed per tick, times strength, averaged over 100 ms, for controller type 3 only (doc 7).",
+   "rust_now": "Nothing.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/sim.rs",
+    "rust/crates/fr3-play/src/session.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "input-controls-18",
+   "title": "Safe-area key B missing in races and menus",
+   "severity": "cosmetic",
+   "original": "B toggles the border frame, visible with the plugin (doc 2, addons-plugin.md).",
+   "rust_now": "B is a look-back key in races and does nothing in menus.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/game.rs",
+    "rust/crates/fr3-play/src/front.rs"
+   ],
+   "size": "S"
+  }
+ ],
+ "gap_changes": [
+  "All 18 gap titles stand. I spot-checked the Rust key handling in game.rs, front.rs and ui/mod.rs (invented keys, hard-coded bindings, cancelling steering keys, no pad or rumble code); the physics-side titles were not re-checked against the Rust code.",
+  "Add: 'XInput triggers must drive separate pedals (accA/brkA, dead zone 0.05, no ramp)'. The title 'Analog pedals: dead zones, combined axis and pressure setting missing' covers only the combined axis of other pads.",
+  "Add: 'POV (D-pad) events and bindings missing', with event 1 only, angle ignored and one binding per player.",
+  "Add: 'Mapping storage, duplicate and conflict rules missing': 10 sets per player, order-dependent winner, refusal of duplicate pad buttons and POV, LOCKED sound for axes, and the first-refusal fault.",
+  "Widen 'Invented keys': also W A S D driving, Q and E gears, C as change view, B and V look back, X and both Shift keys as boost (game.rs). B must toggle the safe-area frame instead.",
+  "Clarify 'Analog steering path is wrong and unused': keys must use DPAD_INPUT, pads JOYPAD_PC_INPUT with dead zone 0.02 (plugin value), wheels no table with dead zone 0.01.",
+  "Clarify 'Rumble missing': include the shared impact timer, the signed lateral scale and THUMP on ALASKA and PACIFIC only."
+ ],
+ "unknowns": [
+  "Pad, wheel, rumble and force feedback were run in the emulator only; the harness has no real device, so device output and the plugin's motor levels were not seen live.",
+  "Under Wine a right Shift, Ctrl or Alt also sets the left key's byte, so the default boost key (right Ctrl) is dead in the harness. That right Ctrl works on real Windows is read from the code, not run.",
+  "Calibration through DirectInput (0x479a50) was read but not measured.",
+  "The steering-wheel conflict and pad-button conflict rules are from code only."
+ ],
+ "still_unproven": [
+  "Pads, wheels, rumble and force feedback on real hardware; only a faked device in the emulator was used, and the plugin's motor levels come from its code.",
+  "Right Ctrl, Shift and Alt on real Windows. Wine also sets the left key's byte, so the default boost key cannot be tested in the harness.",
+  "Calibration page and DIPROP_CALIBRATION (section 5.1) were not run.",
+  "The plugin's trigger hook, the binding order in database-based user mappings and the network pause were read from code, not run.",
+  "Whether anything reads MODEL+0x40 (raw steering): a search of 0x50a000..0x516000 found no obvious reader, but it was not exhaustive."
+ ]
+}

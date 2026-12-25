@@ -1,0 +1,155 @@
+{
+ "gaps": [
+  {
+   "id": "track-progress-01",
+   "title": "Start grid order, spacing and side offsets are invented",
+   "severity": "critical",
+   "original": "Player is index 0 and takes the LAST slot. With k = cards behind pole, metres = -(20k+10), lateral -2.5 m for even index and +2.5 m for odd; modes 4, 5, 6, 8, 9, 10, 11 have their own starts (doc section 6, modes-standard.md section 3). LIVE: player at -110.0 m, lateral -2.5 m in a 6-car race.",
+   "rust_now": "RaceManager::new gives slot = entrant order, so the player is on pole except in DRAFTING. Spacing is min(9, length/(2n+2)) m and side offset is min(1.8, half width - 1).",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/race.rs",
+    "rust/crates/fr3-play/src/session.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "track-progress-02",
+   "title": "Whole race is shifted by start_u = 0.02",
+   "severity": "critical",
+   "original": "The start/finish line is at u = 0 of the line file. Grid cars start at negative total progress behind it (doc sections 5 and 6).",
+   "rust_now": "session.rs sets options.start_u = Some(0.02), so the grid and the finish line are moved 2% of a lap (88 m on JAPBF) down the road, away from the painted line.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/session.rs",
+    "rust/crates/fr3-physics/src/race.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "track-progress-03",
+   "title": "FR2 port grid (FR3AddOns [FR2Tracks] Grid=1) missing",
+   "severity": "major",
+   "original": "Tracks whose 3DDATA/TRACKS folder has FR2PORT.TXT (17 tracks) use -(15k+20) m instead of -(20k+10) (doc section 6, addons-plugin.md section 6).",
+   "rust_now": "No mention of FR2PORT anywhere in the Rust code; the same invented spacing is used for every track.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/race.rs",
+    "rust/crates/fr3-play/src/session.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "track-progress-04",
+   "title": "Grid heading taken from the wrong direction",
+   "severity": "minor",
+   "original": "A placed car points from the racing line at u to the racing line 15 m ahead, in 3D (0x4dea40, doc section 6). At u 0.975042 on JAPBF: (0.8650768, 0.0223601, -0.5011408).",
+   "rust_now": "line_placement uses the interpolated authored forward vector at u, flattened to yaw only.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/race.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "track-progress-05",
+   "title": "Car progress uses a nearest-point search instead of the incremental projection",
+   "severity": "major",
+   "original": "0x4d2770 projects the car on the chord direction of its last segment, q clamped to -0.001..1.001, moving at most one segment per substep and accumulating total laps (doc section 3). u can differ from the closest spline point by 2.3 m, and a cutting car catches up gradually.",
+   "rust_now": "TrackSpatial::query_progress searches all nearby segments with no hint and refines on the spline, so u can jump to another part of the track. RaceManager then integrates wrapped deltas in f64.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/track_spatial.rs",
+    "rust/crates/fr3-physics/src/race_step.rs",
+    "rust/crates/fr3-physics/src/race.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "track-progress-06",
+   "title": "Lateral offset is defined differently",
+   "severity": "minor",
+   "original": "rel = 3D distance from the car to the racing-line point at u, signed by the side vector, stored with the line offset; centre distance is their sum. Side and forward come from the spline of the authored side vectors (doc section 2, 0x529c40).",
+   "rust_now": "Offset is the 2D cross-distance from the centre line, using a right vector derived from the position spline's tangent and then sign-flipped against the authored lateral. The authored offset is clamped to half width and interpolated linearly, where the original uses a cubic.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/track_spatial.rs",
+    "rust/crates/fr3-physics/src/race_step.rs",
+    "rust/crates/fr3-physics/src/race.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "track-progress-07",
+   "title": "Invented lap checkpoints",
+   "severity": "major",
+   "original": "No checkpoints. A lap counts when u wraps past 1.0 and total has grown by more than 0.1 since the last lap event (doc section 5, 0x4ef7a0 / 0x4ef940).",
+   "rust_now": "RaceManager needs ordered checkpoints at 0.3 and 0.65 of the lap before the line counts, and requires progress >= completed laps + 1.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/race.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "track-progress-08",
+   "title": "Lap times are interpolated to a fraction of a step",
+   "severity": "major",
+   "original": "Lap time is a whole number of physics substeps. The substep that reaches the line already counts into lap 1, and the race clock stops only at the substep where the car finishes (doc section 4).",
+   "rust_now": "crossing_time() interpolates the exact crossing within the step for lap start, lap end and finish, and also shortens the final step by that fraction.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/race.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "track-progress-09",
+   "title": "Position ordering rules differ",
+   "severity": "minor",
+   "original": "Two stable bubble sorts per tick: by u descending, then by state (finished, racing, not yet over the line, out), with racing cars by total. Cars not yet over the line rank by u, below every car that has crossed it. Finished cars keep their old place (doc section 7).",
+   "rust_now": "Standings are sorted by finish time, then progress, then grid slot, with eliminated cars appended. There is no not-yet-over-the-line state.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/race.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "track-progress-10",
+   "title": "Wrong-way indication is a different thing with different rules",
+   "severity": "major",
+   "original": "HUD\\GENERIC picture turnrnd (84x84 yellow U-turn sign) centred at (320,160), colour 0x80dcdcdc, no text. Shown at once when dot(line forward, car forward) < -0.2 and |lateral| - half width < 25 m. No speed test or delay, and it stays through the finish (doc section 9, photographed live).",
+   "rust_now": "Red text WRONG WAY at y 120, shown when speed > 1 m/s and either dot < -0.35 or 0.45 s of negative progress. No distance limit. It also hides drafting notices, and the turnrnd picture is not loaded.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/race.rs",
+    "rust/crates/fr3-play/src/hud.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "track-progress-11",
+   "title": "TIMEATTACK ghost car missing",
+   "severity": "major",
+   "original": "In mode 11 a ghost of the player's best lap of the race replays: samples every 0.5 s (max 500), Catmull-Rom position, opacity up to 200/255 fading with distance and at both ends (doc section 8).",
+   "rust_now": "Neither the TIMEATTACK mode nor any ghost recording or playback exists.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/race.rs",
+    "rust/crates/fr3-play/src/session.rs"
+   ],
+   "size": "L"
+  }
+ ],
+ "gap_changes": [
+  "Confirmed in the Rust source (rust/crates/fr3-physics/src/race.rs and rust/crates/fr3-play/src/session.rs): invented grid spacing, side offsets and order; start_u = 0.02; invented checkpoints at 0.3 and 0.65; position ordering; wrong-way rules. Not re-checked against the Rust source: FR2 grid, grid heading, nearest-point progress, lateral offset definition, lap-time interpolation, missing ghost. For those six the original's side was re-derived and holds.",
+  "EXTEND 'Start grid order, spacing and side offsets are invented': the player must start last, and the AI order must reproduce the unstable sort (4-car races: AI3 on pole, then AI1, AI2, player). Rust uses min(9, length / (2n + 2)) m spacing and min(1.8, half width - 1) m lateral, and keeps the entrants' own order except in DRAFTING.",
+  "ADD 'Overturned-car reset differs': the original blinks the car for 3.2 s, then places it at its stored progress on the road centre, facing along the centre line, speed 0, for every car including the player. Rust instead rights the car where it lies after 1.0 s and keeps half its horizontal speed (sim.rs update_rollover_recovery), and has a separate 2.0 s reset for flipped AI cars (race_step.rs).",
+  "ADD 'Player reset key exists': Rust has a reset input (session.rs reset_pressed). The original has no reset key and no rescue for a car that is stuck, off the road or driving backwards. collision.md covers the original's side.",
+  "EXTEND 'TIMEATTACK ghost car missing': the port also needs the derived steering and wheel spin, the moving or static wheel mesh, and playback continuing behind the results screen.",
+  "No gap title was found to be wrong."
+ ],
+ "unknowns": [
+  "The ghost car was verified only in the emulator, on a hand-built entity with wheel animation stubbed. Its look in a real TIMEATTACK race, and whether replays show it, were not observed.",
+  "No reader was found for TRACK_EDGE_MODIFIER, FLYING_LAP_START_INTERPOLANT or REVERSE_FLAG, but the scan only covers code that loads the track pointer [0x8f9e30] directly. A read through a copied pointer would be missed.",
+  "Emulator vectors for sampling and progress cover JAPBF only, because the snapshot holds that track. Other tracks were checked only from their data files.",
+  "Rust also has a player reset key and an automatic reset of flipped AI cars. The original's reset function 0x512760 has no caller, per collision.md. I did not list this as a gap here because collision.md and ai-driver.md cover it; confirm one of them does.",
+  "Split-screen (two human) grid placement at progress 0 was read in the code but not run live."
+ ],
+ "still_unproven": [
+  "Whether a replay shows the ghost. The code points to yes: a replay re-runs the race from recorded inputs, and neither the ghost's creation nor its update tests for a replay. Not watched live.",
+  "Grid placement at progress 0 with two humans and no AI cars was read at 0x5267fe but not run live.",
+  "Emulator vectors for sampling and progress cover JAPBF only, because the snapshot holds that track.",
+  "The wrong-way sign was not re-run live. I confirmed its rule in the code and the emulator; the photograph and the claims about its size and screen position are the author's."
+ ]
+}

@@ -1,0 +1,309 @@
+{
+ "gaps": [
+  {
+   "id": "progression-01",
+   "title": "Cup points table is wrong",
+   "severity": "critical",
+   "original": "Places 1..6 score 10, 6, 4, 2, 1, 0 (table 0x5952a8; doc 3.3).",
+   "rust_now": "CUP_POINTS = [10, 8, 6, 4, 2, 1], described in the code as the reimplementation's choice.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/cup.rs",
+    "rust/crates/fr3-play/tests/cup_oracle.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "progression-02",
+   "title": "Cup standings use invented tie-breaks",
+   "severity": "critical",
+   "original": "Stable sort by points only; ties go to the lower entrant index, so the player wins every tie, then rivals in file order (doc 3.3).",
+   "rust_now": "Count-back of places, then the latest round's place, then field order.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/cup.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "progression-03",
+   "title": "Quitting or not finishing a cup round is handled wrongly",
+   "severity": "critical",
+   "original": "END RACE asks for confirmation, then counts as a DNF: the player is moved to last place, rivals move up, the round is scored and the cup goes on (doc 3.3, 3.4). The cup pause menu has no RESTART.",
+   "rust_now": "Pause RETIRE drops the cup session and goes to the main menu with no question and no score; RESTART is offered in cup rounds.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/cup.rs",
+    "rust/crates/fr3-play/src/front.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "progression-04",
+   "title": "Shuffle Challenge is missing",
+   "severity": "critical",
+   "original": "7 themes of 4 cars, 28 fixed races from GAMEPLAY files, difficulty chosen on INSTR.UI, best difficulty stored and shown as dots (doc 4).",
+   "rust_now": "No state, screen or data path for challenges.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/session.rs",
+    "rust/crates/fr3-formats/src/databases/race.rs"
+   ],
+   "size": "XL"
+  },
+  {
+   "id": "progression-05",
+   "title": "Challenge modes DUEL, RELAY, DRIVING_SKILLS, SECONDS_OUT, TIMEATTACK cannot be played",
+   "severity": "critical",
+   "original": "17 of the 28 challenges use these five modes, and all 11 modes are unlocked in a new profile (doc 1, 4).",
+   "rust_now": "RaceMode has only Racing, RacingBoost, Elimination, Raceline, Overtake and Drafting.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/race.rs",
+    "rust/crates/fr3-play/src/session.rs"
+   ],
+   "size": "XL"
+  },
+  {
+   "id": "progression-06",
+   "title": "No reward system or REWARDS screen",
+   "severity": "critical",
+   "original": "REWARD.DAT goals are evaluated after challenges, rounds and cups; new items are shown one by one with a 3D model and speech, then granted (doc 2, 2.1).",
+   "rust_now": "Nothing loads REWARD.DAT; no cups, tokens, shields or trophies exist and REWRD.UI is not used.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/cup.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "progression-07",
+   "title": "No driver rating",
+   "severity": "major",
+   "original": "Points from challenges (1, 2, 5) and cups (10, 6, 4), thresholds 0, 20, 50, 100, 180, 280, bar and percent complete formulas, animated DRRAT.UI screen when a result improves (doc 5).",
+   "rust_now": "Not implemented.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "progression-08",
+   "title": "Cup and challenge results are not stored",
+   "severity": "major",
+   "original": "Per profile: best place 1..6 of each cup and best difficulty of each challenge, saved and shown (doc 3.4, 4).",
+   "rust_now": "Only one cup in progress is kept, as JSON; a finished cup leaves no trace.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/cup_progress.rs",
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "progression-09",
+   "title": "SINGLE PLAYER menu is missing",
+   "severity": "major",
+   "original": "FORD.UI with SHUFFLE COMPETITION, SHUFFLE CHALLENGE, FORD COLLECTION, DRIVER DETAILS, SAVE GAME.",
+   "rust_now": "SINGLE PLAYER opens the race mode page directly; DRIVER DETAILS and SAVE GAME do not exist.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "progression-10",
+   "title": "No car choice for a cup",
+   "severity": "major",
+   "original": "Before round 1 the car select opens on the grid of the recommended car's class; any car of that class and its livery may be taken and stays for the whole cup (doc 3.2).",
+   "rust_now": "The player always drives COMP.DAT CAR_TYPE with the default livery.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/cup.rs",
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "progression-11",
+   "title": "Screen order after a cup round differs",
+   "severity": "major",
+   "original": "RACE_RESULTS, FINISHING POSITIONS (points of this round), COMPETITION STATUS (totals), TRACK RECORDS for modes with a record table, autosave, END_OF_ROUND (doc 3.4).",
+   "rust_now": "Results, one standings screen, then ERND; no finishing positions screen and no records screen.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "progression-12",
+   "title": "CMPR texts are invented",
+   "severity": "major",
+   "original": "Titles FINISHING POSITIONS / COMPETITION STATUS, line \"ROUND : n\", rows with cars' short names (doc 3.5).",
+   "rust_now": "Title is the cup name, line is POSITION AFTER plus a round text, rows use the full car name.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "progression-13",
+   "title": "CMPDS content is invented",
+   "severity": "major",
+   "original": "Title COMPETITION DETAILS, button = cup title, rows \"n:\" with full track name, place or \"-\", points 0 when not raced, VEHICLE CLASS, REWARDS; key C swaps to the leaderboard once a round is raced (doc 3.5).",
+   "rust_now": "Title is the cup name; the button reads enter/NEXT ROUND; rows show location and mode; unraced rows read NOT RACED and \"-\"; the strip shows the car and next round; the leaderboard is hidden.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "progression-14",
+   "title": "CMPSL status text and icon colours differ",
+   "severity": "major",
+   "original": "\"COMPETITION STATUS : NOT RACED / IN PROGRESS / 1st..6th / LOCKED\" and \"DIFFICULTY : ...\"; icons tinted by best result (doc 3.5).",
+   "rust_now": "Shows TXT_COMPETITION_DES_n and an invented \"NEXT ROUND: ROUND 2\"; icons are not tinted by result; unplayable cups are faded.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "progression-15",
+   "title": "Next round goes through the cup details",
+   "severity": "major",
+   "original": "NEXT ROUND unloads, plays the round intro and loads the race directly (doc 3.4).",
+   "rust_now": "NEXT ROUND opens CMPDS and needs another confirm.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "progression-16",
+   "title": "END_OF_ROUND options behave differently",
+   "severity": "major",
+   "original": "VIEW REPLAY and SAVE GAME work; MAIN MENU and RETIRE ask a question (focus NO) and both return to the competition select; after the last round only CONTINUE and VIEW REPLAY are offered (doc 3.4).",
+   "rust_now": "VIEW REPLAY and SAVE GAME are disabled, there are no questions, and MAIN MENU goes to the main menu.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "progression-17",
+   "title": "Final cup screen shows wrong content for places 4 to 6",
+   "severity": "major",
+   "original": "\"1ST PLACE\" .. \"6TH PLACE\" with the cup icon in the laurel for every place, plus speech by place (doc 3.5).",
+   "rust_now": "Uses TXT_COMP_RESULTS_* texts, 4th to 6th share one text, and the icon is hidden outside the podium.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "progression-18",
+   "title": "Cup and round intro movies are missing",
+   "severity": "major",
+   "original": "comp.wmv before round 1 and round.wmv before every round, with sliding text lines over a black band (doc 3.5).",
+   "rust_now": "The race loads directly from CMPDS.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/front.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "progression-19",
+   "title": "Driver details, statistics and trophy cabinet are missing",
+   "severity": "major",
+   "original": "SUMMARY (percentage, vehicles, race types, tracks, trophies, rating), RECORDS and TROPHIES pages (doc 7).",
+   "rust_now": "DRDET, STATS, DHSC and TROPH screens are not implemented.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "XL"
+  },
+  {
+   "id": "progression-20",
+   "title": "Saved cup rules differ",
+   "severity": "minor",
+   "original": "Choosing another cup on CMPSL resets the cup in progress at once; retiring resets the same cup to round 1; the state is in the profile save (doc 3.2, 3.4).",
+   "rust_now": "The kept cup is dropped only when round 1 of another cup starts; it lives in a separate JSON store without profiles.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/cup_progress.rs",
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "progression-21",
+   "title": "Cup difficulty does not overwrite the profile's difficulty",
+   "severity": "minor",
+   "original": "Setting up a round writes the cup's difficulty into the profile, so later menus show it (doc 3.2).",
+   "rust_now": "The race options keep their own difficulty.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "progression-22",
+   "title": "First-visit help boxes are missing",
+   "severity": "minor",
+   "original": "Message box and speech on entering challenge, collection, cup select or split screen until a result of that kind has been seen (doc 7).",
+   "rust_now": "Not implemented.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "progression-23",
+   "title": "The cheat is missing",
+   "severity": "minor",
+   "original": "Main menu: hold C and press Up Down Left Right Left Down Up Right Down Up; sets everything collected and rating 6 (doc 7).",
+   "rust_now": "Not implemented.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "progression-24",
+   "title": "Round results of a cup show an invented table",
+   "severity": "major",
+   "original": "RACE_RESULTS in a cup shows only the place (or DNF) and the difficulty row (doc 3.4; modes-standard.md section 11).",
+   "rust_now": "RCRES lists every car with times, gaps and laps down.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/ui/mod.rs"
+   ],
+   "size": "M"
+  }
+ ],
+ "gap_changes": [
+  "NEW: No warning box (text 0x512, OK/CANCEL, focus CANCEL) before another cup replaces one in progress. No trace of it was found by searching the Rust source.",
+  "NEW: Cup round places must be read when RACE_RESULTS is closed, with the race still running and positions updating behind it. The current Rust behaviour was not inspected.",
+  "NEW: OVERTAKE and DRAFTING cup rounds must show \"0TH\" on the results emblem. The current Rust behaviour was not inspected.",
+  "CHANGE \"Quitting or not finishing a cup round is handled wrongly\": only END RACE puts the player last. Elimination and running out of time keep the race position.",
+  "CHANGE \"No driver rating\": the screen's row bars drain while the rating bar fills, 1.0 s each. They do not grow.",
+  "CHANGE \"No car choice for a cup\": BACK from that car select goes to the cup details, not to a class page",
+  "CHANGE \"No reward system or REWARDS screen\": the order token, shield, FR3 trophy, challenge trophy is now confirmed live",
+  "CONFIRMED \"Cup points table is wrong\": Rust cup.rs has CUP_POINTS 10 8 6 4 2 1; the original is 10 6 4 2 1 0",
+  "The other gap titles were not re-checked against the Rust code"
+ ],
+ "unknowns": [
+  "How long the row bars and the rating bar on the DRIVER_RATING screen take to grow (comes from DRRAT.UI object animation times)",
+  "Exact 3D model poses, scales and lights on the REWARDS, INSTRUCTIONS and TROPHIES screens (addresses are in the doc)",
+  "What ESC does in the cup's car select and on END_OF_ROUND",
+  "The cup and round intro overlays are from code only, because movies are stubbed in the harness",
+  "REWARDS line reading COLLECTED after a restart is from code; only the empty line in the same session was seen live",
+  "Whether any code reads the rating numbers parsed from WORLD.DAT; no reader was found",
+  "Shield, challenge trophy and FR3 trophy rewards were checked by emulation only, not played live",
+  "Cups with OVERTAKE and DRAFTING rounds were not played live; their scoring is inferred from the shared round-recording code"
+ ],
+ "still_unproven": [
+  "The look of the cup and round intro overlays is from code only, because movies are stubbed in the harness",
+  "A DRAFTING cup round was not played. Its \"0TH\" text and out-of-time rule follow from the code.",
+  "A won OVERTAKE cup round was not played. By the code it also reads \"0TH\".",
+  "REWARDS reading COLLECTED was not checked across a real save and restart, only with the same bits set by hand",
+  "Rivals swapping places by themselves behind the results screen was not observed. The position update was proven by poking the player's finish state.",
+  "The cup 14 trophy screen and the SHUFFLE COMPETITION TROPHY reward were checked by emulation only"
+ ]
+}

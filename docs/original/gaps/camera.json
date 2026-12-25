@@ -1,0 +1,220 @@
+{
+ "gaps": [
+  {
+   "id": "camera-01",
+   "title": "FOV is used as vertical and has invented values and a speed term",
+   "severity": "critical",
+   "original": "camera.md 2.2, 5: 70 degrees horizontal at 4:3 for every driving camera, vfov = 2 atan(0.75 tan(fov/2)) = 55.41; nothing depends on speed or boost",
+   "rust_now": "passes the DAT value (70) to perspective_lh as the vertical angle and adds up to 9 or 11 degrees with speed; bumper uses 73",
+   "rust_files": [
+    "rust/crates/fr3-play/src/camera.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "camera-02",
+   "title": "Chase camera maths is invented",
+   "severity": "critical",
+   "original": "camera.md 3.1, 3.2, 4: eye offset scaled by the car box against GENERIC_CAR, position lag speed*2.332*dt, distance restored to |T-C| + speed expansion, separate height lag, rigid look-at C + rot(offset) in full car axes, no roll; explicit Euler per simulation tick",
+   "rust_now": "critically damped yaw spring, exponential height ease, linear speed expansion (speed/55), yaw-only offsets around the car position instead of the box centre, no car-size scaling, updated per drawn frame with dt capped at 0.05",
+   "rust_files": [
+    "rust/crates/fr3-play/src/camera.rs",
+    "rust/crates/fr3-play/src/game.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "camera-03",
+   "title": "Wrong set and order of views",
+   "severity": "critical",
+   "original": "camera.md 2.1, 6.1: GAMECHASEA -> GAMECHASEB -> GAMECHASEC -> GAMECHASED -> GAMEBONNET -> back; default is GAMECHASEA",
+   "rust_now": "four modes: far (slot 7, GAMECHASEB), near (slot 8, GAMECHASEA), hood, and an invented bumper view; starts on GAMECHASEB; GAMECHASEC and GAMECHASED are missing",
+   "rust_files": [
+    "rust/crates/fr3-play/src/camera.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "camera-04",
+   "title": "Intro camera is an orbit instead of the swoop",
+   "severity": "major",
+   "original": "camera.md 3.5, 6.2: eye from (0,10,-20) and look-at from (0,7,-5) in car axes converge on the driving camera by t/3*0.099 per tick, 3.0 s plus one tick, then a hard cut; Enter or pad button 0 skips it",
+   "rust_now": "smoothstep yaw sweep from -1.8 to -0.25 rad around the car; the race intro defaults to 2.0 s (session.rs sets 1.4 s in one case); no skip found",
+   "rust_files": [
+    "rust/crates/fr3-play/src/camera.rs",
+    "rust/crates/fr3-physics/src/race.rs",
+    "rust/crates/fr3-play/src/session.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "camera-05",
+   "title": "Finish orbit is invented; TV cameras are missing",
+   "severity": "critical",
+   "original": "camera.md 6.3, 7: at the end of the race TV mode starts at once and the race goes on behind the results, filmed by the cameras stored in the track model (zones along the lap, look-at spring k 100 / damping 3.6, shake, focal length or automatic zoom, animation curves) and by the car cameras in 3DDATA/MISC, re-chosen after more than 2 s",
+   "rust_now": "a 9 s orbit around the car with FOV 55; the camera records in 3dobjdb.BIN are parsed as raw named_records but never used",
+   "rust_files": [
+    "rust/crates/fr3-play/src/camera.rs",
+    "rust/crates/fr3-formats/src/scene.rs",
+    "rust/crates/fr3-play/src/game.rs"
+   ],
+   "size": "XL"
+  },
+  {
+   "id": "camera-06",
+   "title": "Look back: wrong maths, key and target per view",
+   "severity": "major",
+   "original": "camera.md 3.3, 3.4, 6.1: Backspace held; from any chase view the Reverse Chase (lagged sideways, limit 1.7, distance 5.85), from the bonnet the Reverse Bonnet (car matrix turned round, own car hidden); works from the countdown on; releasing restarts the previous camera from its initial position",
+   "rust_now": "keys B or V, always one rigid view (slot 5, Reverse Chase offsets) with no lag, also from the bonnet",
+   "rust_files": [
+    "rust/crates/fr3-play/src/camera.rs",
+    "rust/crates/fr3-play/src/game.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "camera-07",
+   "title": "Bonnet camera position and matrix",
+   "severity": "major",
+   "original": "camera.md 3.3: eye = C + rot(offset scaled to the car) + Z * the front of the car's box; the view matrix is the car's matrix",
+   "rust_now": "unscaled offset (0,1.5,-1.05) from the car position without the box front added, so the eye sits behind the centre of the car; looks at a target point",
+   "rust_files": [
+    "rust/crates/fr3-play/src/camera.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "camera-08",
+   "title": "No wall clipping; ground clearance 0.3 instead of 0.4",
+   "severity": "major",
+   "original": "camera.md 3.6, 3.7: the eye is pulled to the first wall of its cell crossed by the line from the car position, 0.01 m inside; then y >= ground + 0.4; both feed back into the lag",
+   "rust_now": "only y >= ground + 0.3 from a column sweep, not fed back",
+   "rust_files": [
+    "rust/crates/fr3-play/src/camera.rs",
+    "rust/crates/fr3-play/src/session.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "camera-09",
+   "title": "Cars near the camera do not fade",
+   "severity": "minor",
+   "original": "camera.md 3.9: per view, alpha = clamp(D - R + 0.25, 0.2, 1) within CAR_CAMERA_COLLISION_SPHERE_RADIUS + 0.75, own car included, not for the bonnet views",
+   "rust_now": "no fading; CarInstance has no alpha",
+   "rust_files": [
+    "rust/crates/fr3-play/src/game.rs",
+    "rust/crates/fr3-render/src/renderer.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "camera-10",
+   "title": "Good start and super start FOV pulse missing",
+   "severity": "minor",
+   "original": "camera.md 5: FOV 70 + 30p for 4.0 s (GOOD START) or 70 + 50p for 5.0 s (SUPER START), full after 0.25 s",
+   "rust_now": "missing",
+   "rust_files": [
+    "rust/crates/fr3-play/src/camera.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "camera-11",
+   "title": "Camera setting not read from or saved to the profile",
+   "severity": "minor",
+   "original": "camera.md 6: the group (1 bonnet, 2 high, 3 low) is saved on every change of view while driving and chooses the first camera of the next race",
+   "rust_now": "always starts with mode 0",
+   "rust_files": [
+    "rust/crates/fr3-play/src/camera.rs",
+    "rust/crates/fr3-play/src/game.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "camera-12",
+   "title": "Change view key",
+   "severity": "minor",
+   "original": "camera.md 6.1: Enter for player 1 (1 for player 2), pad button 3; ignored while looking back",
+   "rust_now": "Enter or C; not ignored while looking back",
+   "rust_files": [
+    "rust/crates/fr3-play/src/game.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "camera-13",
+   "title": "Near and far planes",
+   "severity": "minor",
+   "original": "camera.md 2.2: near = tan(0.4749913559302881)/tan(hfov/2) (0.7344 at 70 degrees), far 4000",
+   "rust_now": "near 0.15, far 1800",
+   "rust_files": [
+    "rust/crates/fr3-play/src/camera.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "camera-14",
+   "title": "Replay and demo cameras missing",
+   "severity": "major",
+   "original": "camera.md 7.6: TV mode from the start, F2 cycles TV -> bonnet -> A -> B -> C -> D -> TV; the demo also changes the followed car after 7 s by AI behaviour score",
+   "rust_now": "no replay or demo found in fr3-play",
+   "rust_files": [
+    "rust/crates/fr3-play/src/camera.rs",
+    "rust/crates/fr3-play/src/game.rs",
+    "rust/crates/fr3-play/src/session.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "camera-15",
+   "title": "Mode-specific cameras missing (RELAY transition, ELIMINATION spectator)",
+   "severity": "minor",
+   "original": "camera.md 7.6, 8: RELAY hand-over blends eye and look-at offsets from the old car to the new one over 1 s (hard cut beyond 1000 m); in ELIMINATION the view stays on the eliminated car for 3 s, then follows others in TV mode",
+   "rust_now": "missing from the camera controller",
+   "rust_files": [
+    "rust/crates/fr3-play/src/camera.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "camera-16",
+   "title": "Depth of field and heat haze of TV mode missing",
+   "severity": "cosmetic",
+   "original": "camera.md 9: with one player in TV mode, depth of field (strength 1, 30 m) and heat haze (25 m, track value times clamp(FOV,0,45)/45)",
+   "rust_now": "not found in the renderer",
+   "rust_files": [
+    "rust/crates/fr3-render/src/renderer.rs"
+   ],
+   "size": "M"
+  }
+ ],
+ "gap_changes": [
+  "WRONG: 'Depth of field and heat haze of TV mode missing'. Only depth of field is missing (fixed strength 1.0 at 30 m, one player, TV mode). Heat haze must NOT be drawn.",
+  "CHANGE: 'Mode-specific cameras missing'. The ELIMINATION view must be re-chosen every tick by lap fraction, not switched once. The RELAY transition blends ideal points over 1 s.",
+  "CHANGE: 'Finish orbit is invented; TV cameras are missing'. The port must also reproduce the candidate walk after CAR_ replacements and the random draw.",
+  "CHANGE: 'Change view key'. It must also be ignored while looking back and once the car is no longer under human control (after END_RACE).",
+  "CHANGE: 'Good start and super start FOV pulse missing'. The pulse time is the sum of physics substeps, and the FOV is written only while the car is under human control.",
+  "MISSING: the camera must run once per simulation tick after the cars, with tick_dt and explicit Euler steps. I did not check how the Rust game loop calls rust/crates/fr3-play/src/camera.rs, which uses a dt-based yaw spring.",
+  "MISSING: camera anchors are not relative to the car's box centre, and eye offsets are not scaled by the car model box against GENERIC_CAR. The Rust code uses the bare car position and unscaled offsets.",
+  "MISSING: camera use of the shared race random generator (bonnet shake 3 draws every second tick at 1/60 s, TV look-at shake, TV camera choice), needed for an identical random sequence.",
+  "The other author gaps I compared with camera.rs hold: invented FOV values and speed term, chase maths, view set and order, intro and finish orbits, look back, bonnet, no wall clipping, 0.3 instead of 0.4 clearance, near and far planes. I did not check the Rust side for near-car fading, saving the camera setting, or the replay and demo cameras."
+ ],
+ "unknowns": [
+  "How the depth of field and heat haze passes look on screen; only their conditions and parameters were read.",
+  "Split screen, the demo's change of followed car, the ELIMINATION spectator and the RELAY transition were read from the code, not watched live.",
+  "F2 in a replay was not pressed live: the binding was read from the code and the view cycle was emulated on a race snapshot.",
+  "The bonnet and reverse bonnet views were not captured live in a screenshot; their maths was checked in the emulator only.",
+  "Wall clipping was checked on an artificial three-wall list and the ground clamp only read from the code; neither was compared against a live drive along a wall.",
+  "The TV camera choice was emulated only for lap fractions 0 to about 0.15 of JAPBF before the probe hit its time limit; camera_cycle.py was shortened afterwards and not run again.",
+  "The full per-tick history of a live drive was not compared with the port; the comparison uses made-up car motion in the emulator."
+ ],
+ "still_unproven": [
+  "Split screen cameras and viewports were read from the code only; the view rectangles were not re-derived in this check.",
+  "The demo's automatic change of followed car: score table and conditions re-read from the code, never watched live or emulated.",
+  "The RELAY transition was emulated only, not watched live.",
+  "The ground clamp (ground + 0.4 m) was read from the code only; it never acted in the 1320 live ticks.",
+  "The good start and super start FOV pulse was read from the code and constants, not seen on screen.",
+  "The wall list order and cell lookup were not compared with a live wall list. Live, only the direction and size of the clip were checked.",
+  "The exact tick on which the intro ends depends on the frame-table entry; 181 ticks is the emulator value at 1/60 s."
+ ]
+}

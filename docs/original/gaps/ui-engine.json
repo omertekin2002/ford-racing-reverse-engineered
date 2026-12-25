@@ -1,0 +1,269 @@
+{
+ "gaps": [
+  {
+   "id": "ui-engine-01",
+   "title": "Red and blue swapped in raw PCG backgrounds",
+   "severity": "critical",
+   "original": "START and GAMEF backgrounds show red cars (doc section 6). On a sample grid of both screens, the Rust pixels equal the original exactly once R and B are exchanged.",
+   "rust_now": "The raw PCG decoder outputs R and B exchanged, so the menu cars are blue.",
+   "rust_files": [
+    "rust/crates/fr3-formats/src/pcg.rs",
+    "rust/crates/fr3-play/src/ui/assets.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "ui-engine-02",
+   "title": "Standard button colours and fonts set by code are missing",
+   "severity": "critical",
+   "original": "On show, FUN_004a2d30 gives every BUTTON font 2 and highlighted font 2, text (50,50,50,255), highlighted text (0,0,0,255), disabled text (50,50,50,102), overriding the script (section 8.1).",
+   "rust_now": "Draws the script's own fonts and colours: light blue font 3 rows and a big olive font 4 for the focused row.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/ui/runtime.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "ui-engine-03",
+   "title": "No accept transition (blink and reverse animation)",
+   "severity": "major",
+   "original": "Accept handlers listed in section 8.5 ignore input, run all objects backward to START, blink the focused item every 0.025 s between two colours, then fade it over 0.167 s, about 0.33 s in all, before the next screen opens. Back, START and FILE change at once.",
+   "rust_now": "The next screen replaces the current one immediately in every case.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/ui/runtime.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "ui-engine-04",
+   "title": "Selection bar jumps and refades instead of sliding",
+   "severity": "major",
+   "original": "FUN_004a2f10 sets the bar's start to its old end and its end to the new row, and restarts only the position channel: a linear slide over 0.1667 s with constant colour (section 8.4).",
+   "rust_now": "The bar is drawn at the focused row at once and its whole subtree's clocks restart, so the colour fades in again on each move.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/runtime.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "ui-engine-05",
+   "title": "Selection ring does not blink",
+   "severity": "major",
+   "original": "MENUBAR_PULSE and BAR_PULSE toggle alpha 128 and 0 every 0.2667 s through callback 4a3b50; no fade (section 8.4).",
+   "rust_now": "Loops a 0.266667 s clock with no colour toggle, so the ring stays visible at constant alpha 128.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/runtime.rs",
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "ui-engine-06",
+   "title": "Widescreen: menus are stretched instead of pillarboxed",
+   "severity": "major",
+   "original": "With the shipped plugin settings on screens wider than 4:3, the screen's background picture fills the window and every other object is squeezed into the centred 4:3 area and cut at its edge (section 10, measured at 1280x720).",
+   "rust_now": "The whole 640x480 layout is stretched over the window.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/draw.rs",
+    "rust/crates/fr3-play/src/ui/mod.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "ui-engine-07",
+   "title": "Menu sounds: wrong set and mapping",
+   "severity": "major",
+   "original": "Up/down plays UI_VERTICAL (16), left/right and value changes UI_HORIZONTAL (8), accept UI_ACCEPT (1), back UI_BACK (2), blocked actions UI_LOCKED (9), from SND/ui.spc at volume and pitch 1.0 (sections 7.3 to 7.5).",
+   "rust_now": "MenuSound has only Navigate, Confirm and Back, played at gain 0.4 with synthesised tones as fallback; no locked, vertical or horizontal distinction.",
+   "rust_files": [
+    "rust/crates/fr3-audio/src/engine.rs",
+    "rust/crates/fr3-play/src/audio.rs",
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "ui-engine-08",
+   "title": "One clock per node instead of four channels",
+   "severity": "major",
+   "original": "Value, colour, position and size each have their own active flag, type, elapsed time, offset and length, with end callbacks; inactive channels have specific resting values (section 5).",
+   "rust_now": "A single clock and a single animation type drive colour, position and size together, so code cannot animate one property alone.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/runtime.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "ui-engine-09",
+   "title": "COLOUR, FONT_COLOUR and SIZE do not reset the start value",
+   "severity": "minor",
+   "original": "These tags write both start and end, so a later COLOUR cancels an earlier COLOUR_START; LEFTARROW and RIGHTARROW in COMOBJ.UI therefore do not fade (section 3.2).",
+   "rust_now": "colour_start, font_colour_start and size_start are kept whatever the tag order.",
+   "rust_files": [
+    "rust/crates/fr3-formats/src/ui_script.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "ui-engine-10",
+   "title": "Wrong object defaults for CLEAR, STRETCH_GRAPHIC and TIME_LENGTH",
+   "severity": "major",
+   "original": "Defaults read from the template objects: CLEAR 0 (white fill when there is no texture), STRETCH_GRAPHIC 1, TIME_LENGTH 1.0 for colour, position and size (section 2.4).",
+   "rust_now": "UiNode::new uses clear 1, stretch_graphic 0 and time_length 0.",
+   "rust_files": [
+    "rust/crates/fr3-formats/src/ui_script.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "ui-engine-11",
+   "title": "INHERIT templates and failure differ",
+   "severity": "minor",
+   "original": "INHERIT searches COMOBJ.UI, then the last SCREEN made; if not found the current object is unchanged (section 3.2).",
+   "rust_now": "Also searches STD_OBJS.UI and any earlier local node, and creates an empty BASIC node when nothing is found.",
+   "rust_files": [
+    "rust/crates/fr3-formats/src/ui_script.rs",
+    "rust/crates/fr3-play/src/ui/runtime.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "ui-engine-12",
+   "title": "Invented geometric focus search",
+   "severity": "major",
+   "original": "A direction only follows CONNECTION links, skipping undrawable or disabled objects; with no target the focused object's event callback gets the direction code (section 7.3).",
+   "rust_now": "When a node has no link that way, move_focus picks the nearest focusable button by distance.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/runtime.rs",
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "ui-engine-13",
+   "title": "Key repeat timing is not the game's",
+   "severity": "major",
+   "original": "A held direction fires at 0, then after 0.4 s, then at intervals falling to 1/6 s (section 7.2, vectors 13.6; confirmed live).",
+   "rust_now": "No repeat timer was found; every winit key-down event is forwarded, so repeat follows the operating system.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/app.rs",
+    "rust/crates/fr3-play/src/front.rs",
+    "rust/crates/fr3-play/src/ui/mod.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "ui-engine-14",
+   "title": "Extra menu keys",
+   "severity": "minor",
+   "original": "UI bindings are arrows, Return, Escape, C and B only (section 7.1).",
+   "rust_now": "Space and numpad Enter confirm, Backspace goes back, L acts like C, P pauses or resumes, M mutes and F shows the frame rate; B is not handled.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/mod.rs",
+    "rust/crates/fr3-play/src/front.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "ui-engine-15",
+   "title": "START accepts any key",
+   "severity": "minor",
+   "original": "The title screen has one button, reads PRESS ENTER and in the run ignored Up and Down; Return opens the FILE and driver profile screens (section 13.7, live run).",
+   "rust_now": "Any key leaves the title straight to the main menu; the text reads PRESS ANY KEY and Escape quits.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "ui-engine-16",
+   "title": "HIGHLIGHTED_COLOUR applied to graphics and to children of the focused node",
+   "severity": "minor",
+   "original": "Only BUTTON textures and plain fills use the highlighted colour, and only on the focused object itself; other textures always use COLOUR (section 6).",
+   "rust_now": "Any highlighted node uses it, children of the focused node count as highlighted, and a white highlighted colour is ignored for fills.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/runtime.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "ui-engine-17",
+   "title": "Unstretched graphics are cropped to their box and clipping is nested",
+   "severity": "minor",
+   "original": "STRETCH_GRAPHIC 0 draws the full natural size from the corner, not cropped to its box; only SCREEN and LIST_BOX narrow the clip, and children are not clipped to other parents (section 6).",
+   "rust_now": "Crops the picture to min(box, natural size) and intersects every node's rectangle with all its ancestors.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/runtime.rs",
+    "rust/crates/fr3-play/src/ui/draw.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "ui-engine-18",
+   "title": "Pixel rounding of boxes, colours and text anchors",
+   "severity": "cosmetic",
+   "original": "Box edges are floored after layout, colours are truncated to bytes, text anchors are rounded half to even, and the 2 px right/bottom text margin is in screen pixels (sections 5, 6 and 9, vectors 13.3 and 13.5).",
+   "rust_now": "Boxes and colours stay fractional; each glyph is rounded to the pixel half up; the 2 px margin scales with the 640x480 layout.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/runtime.rs",
+    "rust/crates/fr3-play/src/ui/draw.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "ui-engine-19",
+   "title": "Bar icons chosen by text justification",
+   "severity": "minor",
+   "original": "Both the left and right bar icons are drawn unless a screen's handler hides them; value rows hide all four and place LEFTARROW and RIGHTARROW 0.3 arrow widths from the value (section 8.4).",
+   "rust_now": "Shows only the left or only the right pair depending on the focused button's TEXT_JUSTIFY.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/runtime.rs",
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "ui-engine-20",
+   "title": "Menu fades use an invented 0.35 alpha for locked graphics",
+   "severity": "minor",
+   "original": "Nothing in the UI engine applies such a factor; disabled look comes from colours set by code (sections 6 and 8.1). What CMPSL itself does belongs to its screen spec.",
+   "rust_now": "FADED_GRAPHIC_ALPHA 0.35 scales locked graphics in CMPSL.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "S"
+  }
+ ],
+ "gap_changes": [
+  "WRONG as titled: 'Unstretched graphics are cropped to their box and clipping is nested'. The original does both for GRAPHIC, AREA and SCREEN, so Rust must keep them. Replace with 'Clip rules differ by object type': BUTTON, TEXT and LIST_BOX pictures and text are cropped only by the screen, while Rust clips BUTTON text and wrapped TEXT to their own box and unwrapped TEXT to the parent's clip.",
+  "CHANGE 'Pixel rounding of boxes, colours and text anchors': the rule is truncation everywhere (x87 round toward zero), not rounding to nearest or ties to even.",
+  "CHANGE 'Key repeat timing is not the game's': one timer per player shared by all directions, firing at 0, .400, .600, .767, .933 s at 60 fps; two held directions run it at double rate.",
+  "MISSING (not checked in Rust): BUTTON plain fills get a 1 px inset on edges at whole-pixel positions and are skipped when under 2 px wide or at most 2 px high.",
+  "MISSING (not checked in Rust): flips of unstretched pictures anchor at the right or bottom edge for AREA, SCREEN and GRAPHIC but mirror in place for BUTTON and LIST_BOX. Rust's draw item carries only flip flags and a top-left rectangle.",
+  "MISSING (not checked in Rust): objects entirely above or below the clip are skipped by a vertical test, but their children are still drawn.",
+  "MISSING (not checked in Rust): TAB text puts all columns after the first at one x, the anchor rounded up to a multiple of the tab stop.",
+  "MISSING (not checked in Rust): menus move with the POV hat only; analog sticks do nothing in the original's menus."
+ ],
+ "unknowns": [
+  "Mouse: the exe binds none to the UI. The plugin claims menu mouse support, but moving and clicking the X pointer in the harness changed nothing, so its hit test and click behaviour are unverified.",
+  "Three activate callbacks set in the message-box code (calls at 4b8131, 4b8141, 4b8151) take their pointer from a register; the static scan could not resolve them.",
+  "The object names in the callback table are the last id looked up before each call; for buttons made in a loop the named object can be wrong. Handler effects are described by role, not per screen.",
+  "The orientation branches for rotated text were not checked in detail; no shipped script sets a rotation.",
+  "Exact D3D blend factors for UI quads were not read from the code. Four sampled pixels on and near the selection bar and title bar matched Rust at 640x480.",
+  "Whether other raw PCG pictures (icons, tracks) show the same red/blue swap in Rust was not tested; only the START and GAMEF backgrounds were compared.",
+  "LIST_BOX scrolling and row creation (FUN_0048d2e0) was only skimmed.",
+  "Pillarboxing was measured only at 1280x720 on two screens; the plugin's other Menus and Backgrounds settings were not run."
+ ],
+ "still_unproven": [
+  "Mouse with a real Windows device. The exe binds no mouse input to the UI, and moving and clicking the X pointer changed nothing at 640x480 and 1280x720.",
+  "The three rotated-text orientation branches were read only partly. No script tag sets a rotation.",
+  "Object names in the callback table are the last id looked up before each call, so they can be wrong for buttons made in a loop.",
+  "Whether raw PCG pictures other than the START and GAMEF backgrounds have red and blue swapped in Rust was not tested.",
+  "Pillarboxing was not re-measured here. The plugin's other Menus and Backgrounds settings were not run.",
+  "Texture filter state for UI quads was not checked.",
+  "Not every accept handler was checked for clearing the pressed state; only the GAMEF, GMOPT, AUDIO, DISP, PLAYR, CTRLS and message box rows were watched live.",
+  "BUTTON fill inset, flip and texture-offset rules come from the emulator. Only the fractional-position fill case was also confirmed live."
+ ]
+}

@@ -1,0 +1,2394 @@
+{
+"cars": [
+{
+"index": 0,
+"id": "MODEL_T",
+"cls": 5,
+"text": 45
+},
+{
+"index": 1,
+"id": "MODEL_A",
+"cls": 5,
+"text": 46
+},
+{
+"index": 2,
+"id": "46_CONVERTIBLE",
+"cls": 5,
+"text": 48
+},
+{
+"index": 3,
+"id": "49_COUPE",
+"cls": 5,
+"text": 7
+},
+{
+"index": 4,
+"id": "49_COUPE_MOVIE",
+"cls": 5,
+"text": 8
+},
+{
+"index": 5,
+"id": "THUNDERBIRD",
+"cls": 1,
+"text": 33
+},
+{
+"index": 6,
+"id": "TBIRD_62",
+"cls": 1,
+"text": 1666
+},
+{
+"index": 7,
+"id": "GALAXY_64",
+"cls": 1,
+"text": 44
+},
+{
+"index": 8,
+"id": "THUNDERBIRD_66",
+"cls": 1,
+"text": 38
+},
+{
+"index": 9,
+"id": "FAIRLANE_500",
+"cls": 1,
+"text": 1669
+},
+{
+"index": 10,
+"id": "FAIRLANE_66",
+"cls": 1,
+"text": 43
+},
+{
+"index": 11,
+"id": "MUSTANG_68",
+"cls": 1,
+"text": 23
+},
+{
+"index": 12,
+"id": "MUSTANG_68B",
+"cls": 1,
+"text": 24
+},
+{
+"index": 13,
+"id": "ESCORT_DX",
+"cls": 1,
+"text": 1671
+},
+{
+"index": 14,
+"id": "BOSS_302",
+"cls": 1,
+"text": 1670
+},
+{
+"index": 15,
+"id": "FALCON_XY_HO",
+"cls": 1,
+"text": 1673
+},
+{
+"index": 16,
+"id": "CAPRI_RS2600_70",
+"cls": 1,
+"text": 53
+},
+{
+"index": 17,
+"id": "GT70",
+"cls": 1,
+"text": 54
+},
+{
+"index": 18,
+"id": "BOSS_351",
+"cls": 1,
+"text": 1675
+},
+{
+"index": 19,
+"id": "MACH1_AGENT",
+"cls": 1,
+"text": 25
+},
+{
+"index": 20,
+"id": "RANCH_1972",
+"cls": 1,
+"text": 42
+},
+{
+"index": 21,
+"id": "CAPRI_1600_GT",
+"cls": 1,
+"text": 1676
+},
+{
+"index": 22,
+"id": "MACH1_SIXTY",
+"cls": 1,
+"text": 26
+},
+{
+"index": 23,
+"id": "FALCON_XB_GT",
+"cls": 1,
+"text": 51
+},
+{
+"index": 24,
+"id": "ESCORT_RS2000_73",
+"cls": 1,
+"text": 55
+},
+{
+"index": 25,
+"id": "GRAN_TORINO",
+"cls": 1,
+"text": 36
+},
+{
+"index": 26,
+"id": "RANCH_1975",
+"cls": 1,
+"text": 1679
+},
+{
+"index": 27,
+"id": "CAPRI_78",
+"cls": 1,
+"text": 56
+},
+{
+"index": 28,
+"id": "CAPRI_85",
+"cls": 2,
+"text": 1684
+},
+{
+"index": 29,
+"id": "CAPRI_87",
+"cls": 2,
+"text": 1687
+},
+{
+"index": 30,
+"id": "MUSTANG_1993",
+"cls": 2,
+"text": 1690
+},
+{
+"index": 31,
+"id": "POWERSTROKE",
+"cls": 2,
+"text": 28
+},
+{
+"index": 32,
+"id": "EXPEDITION_98",
+"cls": 2,
+"text": 1749
+},
+{
+"index": 33,
+"id": "TAURUS_SHO",
+"cls": 2,
+"text": 1694
+},
+{
+"index": 34,
+"id": "PUMA",
+"cls": 2,
+"text": 60
+},
+{
+"index": 35,
+"id": "FORTYNINE",
+"cls": 2,
+"text": 18
+},
+{
+"index": 36,
+"id": "CROWN_VICTORIA",
+"cls": 2,
+"text": 9
+},
+{
+"index": 37,
+"id": "FOCUS_SVT",
+"cls": 2,
+"text": 30
+},
+{
+"index": 38,
+"id": "THUNDERBIRD_2002",
+"cls": 2,
+"text": 34
+},
+{
+"index": 39,
+"id": "THUNDERBIRD_MOVIE",
+"cls": 2,
+"text": 35
+},
+{
+"index": 40,
+"id": "MUSTANG_GT03",
+"cls": 2,
+"text": 1697
+},
+{
+"index": 41,
+"id": "FALCON_XR6",
+"cls": 2,
+"text": 1700
+},
+{
+"index": 42,
+"id": "MONDEO_ST220",
+"cls": 2,
+"text": 62
+},
+{
+"index": 43,
+"id": "MONDEO_TDCI",
+"cls": 2,
+"text": 1703
+},
+{
+"index": 44,
+"id": "FIESTA_ST",
+"cls": 2,
+"text": 1701
+},
+{
+"index": 45,
+"id": "MUSTANG_2005_V6",
+"cls": 2,
+"text": 1704
+},
+{
+"index": 46,
+"id": "MUSTANG_2005_V6_CLONE",
+"cls": 2,
+"text": 1705
+},
+{
+"index": 47,
+"id": "F150_STX",
+"cls": 2,
+"text": 1707
+},
+{
+"index": 48,
+"id": "66_GT40",
+"cls": 4,
+"text": 1711
+},
+{
+"index": 49,
+"id": "RCODE",
+"cls": 4,
+"text": 1710
+},
+{
+"index": 50,
+"id": "SHELBY_GT500",
+"cls": 4,
+"text": 1712
+},
+{
+"index": 51,
+"id": "BOSS_429",
+"cls": 4,
+"text": 1713
+},
+{
+"index": 52,
+"id": "RS200_PERFORMANCE",
+"cls": 4,
+"text": 57
+},
+{
+"index": 53,
+"id": "RS500",
+"cls": 4,
+"text": 58
+},
+{
+"index": 54,
+"id": "ESCORT_RS",
+"cls": 4,
+"text": 59
+},
+{
+"index": 55,
+"id": "MACH3",
+"cls": 4,
+"text": 27
+},
+{
+"index": 56,
+"id": "TICKFORD_TS50",
+"cls": 4,
+"text": 1719
+},
+{
+"index": 57,
+"id": "COBRA_1999",
+"cls": 4,
+"text": 1720
+},
+{
+"index": 58,
+"id": "SVT_THUNDER",
+"cls": 4,
+"text": 1721
+},
+{
+"index": 59,
+"id": "FOCUS_FR200",
+"cls": 4,
+"text": 19
+},
+{
+"index": 60,
+"id": "LIGHTNING_SVT",
+"cls": 4,
+"text": 31
+},
+{
+"index": 61,
+"id": "FALCON_XR8",
+"cls": 4,
+"text": 52
+},
+{
+"index": 62,
+"id": "VISOS",
+"cls": 4,
+"text": 61
+},
+{
+"index": 63,
+"id": "MUSTANG_CON",
+"cls": 4,
+"text": 1723
+},
+{
+"index": 64,
+"id": "LIGHTNING_SVT_2004",
+"cls": 4,
+"text": 39
+},
+{
+"index": 65,
+"id": "MUSTANG_2005",
+"cls": 4,
+"text": 47
+},
+{
+"index": 66,
+"id": "SHELBY_SUPERSNAKE",
+"cls": 6,
+"text": 1726
+},
+{
+"index": 67,
+"id": "RS200_EVOLUTION",
+"cls": 6,
+"text": 1731
+},
+{
+"index": 68,
+"id": "GT90",
+"cls": 6,
+"text": 21
+},
+{
+"index": 69,
+"id": "INDIGO",
+"cls": 6,
+"text": 22
+},
+{
+"index": 70,
+"id": "FR500",
+"cls": 6,
+"text": 20
+},
+{
+"index": 71,
+"id": "COBRA",
+"cls": 6,
+"text": 29
+},
+{
+"index": 72,
+"id": "TAURUS_STOCK_A",
+"cls": 6,
+"text": 32
+},
+{
+"index": 73,
+"id": "FORD_GT",
+"cls": 6,
+"text": 17
+},
+{
+"index": 74,
+"id": "FPV_BOSS_290",
+"cls": 6,
+"text": 1734
+},
+{
+"index": 75,
+"id": "FR100",
+"cls": 6,
+"text": 41
+},
+{
+"index": 76,
+"id": "ADRENALIN",
+"cls": 6,
+"text": 1738
+},
+{
+"index": 77,
+"id": "MUSTANG_GTR",
+"cls": 6,
+"text": 49
+},
+{
+"index": 78,
+"id": "FOCUS_AIR_FORCE",
+"cls": 6,
+"text": 50
+},
+{
+"index": 79,
+"id": "SHELBY_GR1",
+"cls": 6,
+"text": 1740
+},
+{
+"index": 80,
+"id": "2006_FORD_GT",
+"cls": 6,
+"text": 1742
+},
+{
+"index": 81,
+"id": "F1_1948",
+"cls": 3,
+"text": 40
+},
+{
+"index": 82,
+"id": "F100_1956",
+"cls": 3,
+"text": 12
+},
+{
+"index": 83,
+"id": "F100_1965",
+"cls": 3,
+"text": 13
+},
+{
+"index": 84,
+"id": "BRONCO_66",
+"cls": 3,
+"text": 1746
+},
+{
+"index": 85,
+"id": "F150",
+"cls": 3,
+"text": 14
+},
+{
+"index": 86,
+"id": "EXPEDITION_98_XLT",
+"cls": 3,
+"text": 1750
+},
+{
+"index": 87,
+"id": "EQUATOR",
+"cls": 3,
+"text": 1751
+},
+{
+"index": 88,
+"id": "2001_ESCAPE",
+"cls": 3,
+"text": 1752
+},
+{
+"index": 89,
+"id": "MIGHT350",
+"cls": 3,
+"text": 1754
+},
+{
+"index": 90,
+"id": "F350",
+"cls": 3,
+"text": 16
+},
+{
+"index": 91,
+"id": "EXPLORER",
+"cls": 3,
+"text": 11
+},
+{
+"index": 92,
+"id": "F150_2004",
+"cls": 3,
+"text": 15
+},
+{
+"index": 93,
+"id": "F150FX4",
+"cls": 3,
+"text": 2165
+},
+{
+"index": 94,
+"id": "BRONCO",
+"cls": 3,
+"text": 1755
+},
+{
+"index": 95,
+"id": "SUPERCHIEF",
+"cls": 3,
+"text": 1756
+},
+{
+"index": 96,
+"id": "RANGER",
+"cls": 3,
+"text": 1757
+},
+{
+"index": 97,
+"id": "EXPLORER_2008",
+"cls": 3,
+"text": 1759
+},
+{
+"index": 98,
+"id": "SPORTRAC",
+"cls": 3,
+"text": 1760
+},
+{
+"index": 99,
+"id": "EXPED",
+"cls": 3,
+"text": 1758
+},
+{
+"index": 100,
+"id": "ESCAPE",
+"cls": 3,
+"text": 1761
+},
+{
+"index": 101,
+"id": "F250SD",
+"cls": 3,
+"text": 1762
+},
+{
+"index": 102,
+"id": "F350SD",
+"cls": 3,
+"text": 1763
+},
+{
+"index": 103,
+"id": "F150_09",
+"cls": 3,
+"text": 1764
+},
+{
+"index": 104,
+"id": "SRP_BRONCO_66",
+"cls": 7,
+"text": 1766
+},
+{
+"index": 105,
+"id": "MUSTANG_RALLY",
+"cls": 7,
+"text": 1767
+},
+{
+"index": 106,
+"id": "GT70_OFFROAD",
+"cls": 7,
+"text": 1768
+},
+{
+"index": 107,
+"id": "CAPRI_1600_GT_RALLY",
+"cls": 7,
+"text": 1769
+},
+{
+"index": 108,
+"id": "ESCORT_RS2000_73_RALLY",
+"cls": 7,
+"text": 1770
+},
+{
+"index": 109,
+"id": "RS200",
+"cls": 7,
+"text": 1772
+},
+{
+"index": 110,
+"id": "RS500_RALLY",
+"cls": 7,
+"text": 1773
+},
+{
+"index": 111,
+"id": "ESCORT_RS_RALLY",
+"cls": 7,
+"text": 1774
+},
+{
+"index": 112,
+"id": "FOCUS_WRC",
+"cls": 7,
+"text": 37
+},
+{
+"index": 113,
+"id": "PUMA_RALLY",
+"cls": 7,
+"text": 1776
+},
+{
+"index": 114,
+"id": "EX",
+"cls": 7,
+"text": 10
+},
+{
+"index": 115,
+"id": "FIESTA_RALLYE",
+"cls": 7,
+"text": 1778
+},
+{
+"index": 116,
+"id": "EXPLORER_ADR",
+"cls": 7,
+"text": 1780
+},
+{
+"index": 117,
+"id": "46_CONVERTIBLE_CLASSIC",
+"cls": 1,
+"text": 1894
+},
+{
+"index": 118,
+"id": "F1_1948_CLONE",
+"cls": 5,
+"text": 1895
+},
+{
+"index": 119,
+"id": "49_COUPE_CLASSIC",
+"cls": 1,
+"text": 1896
+},
+{
+"index": 120,
+"id": "49_COUPE_MOVIE_CLASSIC",
+"cls": 1,
+"text": 1897
+},
+{
+"index": 121,
+"id": "BRONCO_66_CLASSIC",
+"cls": 1,
+"text": 1899
+},
+{
+"index": 122,
+"id": "GT70_PERFORMANCE",
+"cls": 4,
+"text": 1716
+},
+{
+"index": 123,
+"id": "RANCH_1975_OFFROAD",
+"cls": 3,
+"text": 1901
+},
+{
+"index": 124,
+"id": "EX_PERFORMANCE",
+"cls": 4,
+"text": 1902
+},
+{
+"index": 125,
+"id": "CAPRI_RS2600_EV",
+"cls": 4,
+"text": 1715
+},
+{
+"index": 126,
+"id": "BMW_M3_GTR",
+"cls": 6,
+"text": 2211
+},
+{
+"index": 127,
+"id": "DEFEND",
+"cls": 3,
+"text": 2157
+},
+{
+"index": 128,
+"id": "DISCO3",
+"cls": 3,
+"text": 2159
+},
+{
+"index": 129,
+"id": "FREEL2",
+"cls": 3,
+"text": 2173
+},
+{
+"index": 130,
+"id": "RRSPORT",
+"cls": 3,
+"text": 2177
+},
+{
+"index": 131,
+"id": "STORMER",
+"cls": 3,
+"text": 2181
+},
+{
+"index": 132,
+"id": "SVX",
+"cls": 3,
+"text": 2183
+},
+{
+"index": 133,
+"id": "AUDI_R8",
+"cls": 6,
+"text": 2185
+},
+{
+"index": 134,
+"id": "BENTLEY_SPEED_EIGHT",
+"cls": 6,
+"text": 2187
+},
+{
+"index": 135,
+"id": "BMW_LMR",
+"cls": 6,
+"text": 2189
+},
+{
+"index": 136,
+"id": "DOME_S101",
+"cls": 6,
+"text": 2191
+},
+{
+"index": 137,
+"id": "LISTER_LMP",
+"cls": 6,
+"text": 2193
+},
+{
+"index": 138,
+"id": "PANOZ_LMP_SPIDER",
+"cls": 6,
+"text": 2195
+},
+{
+"index": 139,
+"id": "PILBEAM_MP84",
+"cls": 6,
+"text": 2197
+},
+{
+"index": 140,
+"id": "CHAMP_CAR",
+"cls": 6,
+"text": 2199
+},
+{
+"index": 141,
+"id": "VEMAC_320R",
+"cls": 4,
+"text": 2201
+},
+{
+"index": 142,
+"id": "MCLAREN_F1_GTR",
+"cls": 4,
+"text": 2203
+},
+{
+"index": 143,
+"id": "PANOZ_GTR1",
+"cls": 4,
+"text": 2205
+},
+{
+"index": 144,
+"id": "SINTURA_GTS",
+"cls": 4,
+"text": 2207
+},
+{
+"index": 145,
+"id": "AUDI_TT",
+"cls": 4,
+"text": 2209
+},
+{
+"index": 146,
+"id": "NOBLE_M12_GTO",
+"cls": 4,
+"text": 2213
+},
+{
+"index": 147,
+"id": "QUAIFE_GT1",
+"cls": 4,
+"text": 2215
+}
+],
+"tracks": [
+{
+"index": 0,
+"id": "BAYAF",
+"location": 3,
+"hard": [
+91.0,
+85.0,
+90.0,
+72.0,
+153.0
+]
+},
+{
+"index": 1,
+"id": "BAYB",
+"location": 3,
+"hard": [
+106.0,
+101.0,
+109.0,
+91.0,
+102.0
+]
+},
+{
+"index": 2,
+"id": "BAYC",
+"location": 3,
+"hard": [
+100.0,
+91.0,
+101.0,
+82.0,
+102.0
+]
+},
+{
+"index": 3,
+"id": "FLORA",
+"location": 3,
+"hard": [
+80.0,
+76.0,
+81.0,
+67.0,
+102.0
+]
+},
+{
+"index": 4,
+"id": "FLORB",
+"location": 3,
+"hard": [
+99.0,
+92.0,
+96.0,
+82.0,
+102.0
+]
+},
+{
+"index": 5,
+"id": "FLORC",
+"location": 3,
+"hard": [
+99.0,
+87.0,
+92.0,
+74.0,
+102.0
+]
+},
+{
+"index": 6,
+"id": "JUNGA",
+"location": 6,
+"hard": [
+87.0,
+82.0,
+80.0,
+73.0,
+87.0
+]
+},
+{
+"index": 7,
+"id": "JUNGB",
+"location": 6,
+"hard": [
+87.0,
+82.0,
+80.0,
+73.0,
+87.0
+]
+},
+{
+"index": 8,
+"id": "JUNGC",
+"location": 6,
+"hard": [
+87.0,
+82.0,
+80.0,
+73.0,
+87.0
+]
+},
+{
+"index": 9,
+"id": "DESA",
+"location": 6,
+"hard": [
+87.0,
+82.0,
+80.0,
+73.0,
+87.0
+]
+},
+{
+"index": 10,
+"id": "DESB",
+"location": 6,
+"hard": [
+87.0,
+82.0,
+80.0,
+73.0,
+87.0
+]
+},
+{
+"index": 11,
+"id": "DESC",
+"location": 6,
+"hard": [
+87.0,
+82.0,
+80.0,
+73.0,
+87.0
+]
+},
+{
+"index": 12,
+"id": "OVAL2",
+"location": 3,
+"hard": [
+44.0,
+41.0,
+44.0,
+34.0,
+31.0
+]
+},
+{
+"index": 13,
+"id": "OVAL3",
+"location": 3,
+"hard": [
+50.0,
+49.0,
+51.0,
+41.0,
+38.0
+]
+},
+{
+"index": 14,
+"id": "SPRING",
+"location": 3,
+"hard": [
+114.0,
+105.0,
+105.0,
+87.0,
+102.0
+]
+},
+{
+"index": 15,
+"id": "SPRING2",
+"location": 3,
+"hard": [
+102.0,
+102.0,
+80.0,
+66.0,
+66.0
+]
+},
+{
+"index": 16,
+"id": "FUKUOKA",
+"location": 3,
+"hard": [
+91.0,
+85.0,
+90.0,
+72.0,
+153.0
+]
+},
+{
+"index": 17,
+"id": "ENGAF",
+"location": 4,
+"hard": [
+70.0,
+66.0,
+70.0,
+57.0,
+153.0
+]
+},
+{
+"index": 18,
+"id": "ENGAR",
+"location": 4,
+"hard": [
+70.0,
+65.0,
+70.0,
+58.0,
+153.0
+]
+},
+{
+"index": 19,
+"id": "ENGBF",
+"location": 4,
+"hard": [
+91.0,
+85.0,
+89.0,
+74.0,
+114.0
+]
+},
+{
+"index": 20,
+"id": "ENGBR",
+"location": 4,
+"hard": [
+92.0,
+84.0,
+90.0,
+72.0,
+153.0
+]
+},
+{
+"index": 21,
+"id": "ENGCF",
+"location": 4,
+"hard": [
+86.0,
+81.0,
+86.0,
+70.0,
+87.0
+]
+},
+{
+"index": 22,
+"id": "ENGCR",
+"location": 4,
+"hard": [
+89.0,
+82.0,
+91.0,
+72.0,
+153.0
+]
+},
+{
+"index": 23,
+"id": "JAPAF",
+"location": 4,
+"hard": [
+103.0,
+95.0,
+100.0,
+85.0,
+153.0
+]
+},
+{
+"index": 24,
+"id": "JAPAR",
+"location": 4,
+"hard": [
+89.0,
+80.0,
+88.0,
+70.0,
+153.0
+]
+},
+{
+"index": 25,
+"id": "JAPBF",
+"location": 4,
+"hard": [
+109.0,
+99.0,
+107.0,
+87.0,
+153.0
+]
+},
+{
+"index": 26,
+"id": "JAPBR",
+"location": 4,
+"hard": [
+107.0,
+94.0,
+105.0,
+85.0,
+153.0
+]
+},
+{
+"index": 27,
+"id": "JAPCF",
+"location": 4,
+"hard": [
+97.0,
+91.0,
+95.0,
+81.0,
+184.0
+]
+},
+{
+"index": 28,
+"id": "JAPCR",
+"location": 4,
+"hard": [
+96.0,
+87.0,
+98.0,
+79.0,
+153.0
+]
+},
+{
+"index": 29,
+"id": "PACAF",
+"location": 6,
+"hard": [
+87.0,
+82.0,
+80.0,
+73.0,
+87.0
+]
+},
+{
+"index": 30,
+"id": "PACAR",
+"location": 6,
+"hard": [
+96.0,
+90.0,
+80.0,
+81.0,
+153.0
+]
+},
+{
+"index": 31,
+"id": "PACBF",
+"location": 6,
+"hard": [
+87.0,
+82.0,
+98.0,
+73.0,
+87.0
+]
+},
+{
+"index": 32,
+"id": "PACBR",
+"location": 6,
+"hard": [
+96.0,
+90.0,
+101.0,
+81.0,
+153.0
+]
+},
+{
+"index": 33,
+"id": "PACCF",
+"location": 6,
+"hard": [
+87.0,
+82.0,
+84.0,
+73.0,
+87.0
+]
+},
+{
+"index": 34,
+"id": "PACCR",
+"location": 6,
+"hard": [
+96.0,
+90.0,
+83.0,
+81.0,
+153.0
+]
+},
+{
+"index": 35,
+"id": "ALASAF",
+"location": 6,
+"hard": [
+87.0,
+82.0,
+94.0,
+73.0,
+87.0
+]
+},
+{
+"index": 36,
+"id": "ALASAR",
+"location": 6,
+"hard": [
+96.0,
+90.0,
+96.0,
+81.0,
+153.0
+]
+},
+{
+"index": 37,
+"id": "ALASBF",
+"location": 6,
+"hard": [
+87.0,
+82.0,
+74.0,
+73.0,
+87.0
+]
+},
+{
+"index": 38,
+"id": "ALASBR",
+"location": 6,
+"hard": [
+96.0,
+90.0,
+74.0,
+81.0,
+153.0
+]
+},
+{
+"index": 39,
+"id": "ALASCF",
+"location": 6,
+"hard": [
+87.0,
+82.0,
+96.0,
+73.0,
+87.0
+]
+},
+{
+"index": 40,
+"id": "ALASCR",
+"location": 6,
+"hard": [
+96.0,
+90.0,
+88.0,
+81.0,
+153.0
+]
+},
+{
+"index": 41,
+"id": "OVAL1F",
+"location": 4,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 42,
+"id": "OVAL2F",
+"location": 4,
+"hard": [
+83.0,
+79.0,
+87.0,
+69.0,
+102.0
+]
+},
+{
+"index": 43,
+"id": "BEACH1F",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 44,
+"id": "BEACH1R",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 45,
+"id": "BEACH2F",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 46,
+"id": "BEACH2R",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 47,
+"id": "DTOWN1F",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 48,
+"id": "DTOWN1R",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 49,
+"id": "DTOWN2F",
+"location": 5,
+"hard": [
+65.0,
+62.0,
+63.0,
+57.0,
+143.0
+]
+},
+{
+"index": 50,
+"id": "DTOWN2R",
+"location": 5,
+"hard": [
+65.0,
+62.0,
+63.0,
+57.0,
+143.0
+]
+},
+{
+"index": 51,
+"id": "DTOWN3F",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 52,
+"id": "DTOWN3R",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 53,
+"id": "FWAY1F",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 54,
+"id": "FWAY1R",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 55,
+"id": "NTOWN1F",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 56,
+"id": "NTOWN1R",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 57,
+"id": "NTOWN2F",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 58,
+"id": "NTOWN2R",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 59,
+"id": "NTOWN3F",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 60,
+"id": "NTOWN3R",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 61,
+"id": "SANTA1F",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 62,
+"id": "SANTA1R",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 63,
+"id": "TOPAN1F",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 64,
+"id": "TOPAN1R",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 65,
+"id": "TOPAN2F",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 66,
+"id": "TOPAN2R",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 67,
+"id": "BEACH3F",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 68,
+"id": "BEACH3R",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 69,
+"id": "HWOOD1F",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 70,
+"id": "HWOOD1R",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 71,
+"id": "TOVAL1F",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 72,
+"id": "TOVAL1R",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 73,
+"id": "RIVER1F",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 74,
+"id": "RIVER1R",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 75,
+"id": "SANTA2F",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 76,
+"id": "SANTA2R",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 77,
+"id": "SKID2F",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 78,
+"id": "SKID2R",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 79,
+"id": "SUN1F",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 80,
+"id": "SUN1R",
+"location": 5,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 81,
+"id": "ICEAF",
+"location": 1,
+"hard": [
+87.0,
+82.0,
+94.0,
+73.0,
+87.0
+]
+},
+{
+"index": 82,
+"id": "ICEAR",
+"location": 1,
+"hard": [
+87.0,
+82.0,
+94.0,
+73.0,
+87.0
+]
+},
+{
+"index": 83,
+"id": "ICEBF",
+"location": 1,
+"hard": [
+87.0,
+82.0,
+94.0,
+73.0,
+87.0
+]
+},
+{
+"index": 84,
+"id": "ICEBR",
+"location": 1,
+"hard": [
+87.0,
+82.0,
+94.0,
+73.0,
+87.0
+]
+},
+{
+"index": 85,
+"id": "ICECF",
+"location": 1,
+"hard": [
+87.0,
+82.0,
+94.0,
+73.0,
+87.0
+]
+},
+{
+"index": 86,
+"id": "ICECR",
+"location": 1,
+"hard": [
+87.0,
+82.0,
+94.0,
+73.0,
+87.0
+]
+},
+{
+"index": 87,
+"id": "ICEDF",
+"location": 1,
+"hard": [
+87.0,
+82.0,
+94.0,
+73.0,
+87.0
+]
+},
+{
+"index": 88,
+"id": "ICEDR",
+"location": 1,
+"hard": [
+87.0,
+82.0,
+94.0,
+73.0,
+87.0
+]
+},
+{
+"index": 89,
+"id": "DESAF",
+"location": 1,
+"hard": [
+87.0,
+82.0,
+94.0,
+73.0,
+87.0
+]
+},
+{
+"index": 90,
+"id": "DESAR",
+"location": 1,
+"hard": [
+87.0,
+82.0,
+94.0,
+73.0,
+87.0
+]
+},
+{
+"index": 91,
+"id": "DESBF",
+"location": 1,
+"hard": [
+87.0,
+82.0,
+94.0,
+73.0,
+87.0
+]
+},
+{
+"index": 92,
+"id": "DESBR",
+"location": 1,
+"hard": [
+87.0,
+82.0,
+94.0,
+73.0,
+87.0
+]
+},
+{
+"index": 93,
+"id": "DESCF",
+"location": 1,
+"hard": [
+87.0,
+82.0,
+94.0,
+73.0,
+87.0
+]
+},
+{
+"index": 94,
+"id": "DESCR",
+"location": 1,
+"hard": [
+87.0,
+82.0,
+94.0,
+73.0,
+87.0
+]
+},
+{
+"index": 95,
+"id": "DESDF",
+"location": 1,
+"hard": [
+87.0,
+82.0,
+94.0,
+73.0,
+87.0
+]
+},
+{
+"index": 96,
+"id": "DESDR",
+"location": 1,
+"hard": [
+87.0,
+82.0,
+94.0,
+73.0,
+87.0
+]
+},
+{
+"index": 97,
+"id": "WATAF",
+"location": 1,
+"hard": [
+87.0,
+82.0,
+94.0,
+73.0,
+87.0
+]
+},
+{
+"index": 98,
+"id": "WATAR",
+"location": 1,
+"hard": [
+87.0,
+82.0,
+94.0,
+73.0,
+87.0
+]
+},
+{
+"index": 99,
+"id": "WATBF",
+"location": 1,
+"hard": [
+87.0,
+82.0,
+94.0,
+73.0,
+87.0
+]
+},
+{
+"index": 100,
+"id": "WATBR",
+"location": 1,
+"hard": [
+87.0,
+82.0,
+94.0,
+73.0,
+87.0
+]
+},
+{
+"index": 101,
+"id": "WATCF",
+"location": 1,
+"hard": [
+87.0,
+82.0,
+94.0,
+73.0,
+87.0
+]
+},
+{
+"index": 102,
+"id": "WATCR",
+"location": 1,
+"hard": [
+87.0,
+82.0,
+94.0,
+73.0,
+87.0
+]
+},
+{
+"index": 103,
+"id": "WATDF",
+"location": 1,
+"hard": [
+87.0,
+82.0,
+94.0,
+73.0,
+87.0
+]
+},
+{
+"index": 104,
+"id": "WATDR",
+"location": 1,
+"hard": [
+87.0,
+82.0,
+94.0,
+73.0,
+87.0
+]
+},
+{
+"index": 105,
+"id": "TFUKUOKA",
+"location": 2,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 106,
+"id": "TFUKUOKA2",
+"location": 2,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 107,
+"id": "THOCKEN",
+"location": 2,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 108,
+"id": "THOCKEN2",
+"location": 2,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 109,
+"id": "THOCKEN3",
+"location": 2,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 110,
+"id": "TMONZA",
+"location": 2,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 111,
+"id": "TMONZA2",
+"location": 2,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 112,
+"id": "TROCK",
+"location": 2,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 113,
+"id": "TROCK2",
+"location": 2,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 114,
+"id": "TSCHILT",
+"location": 2,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 115,
+"id": "TSCHILT2",
+"location": 2,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 116,
+"id": "TSEBRING",
+"location": 2,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 117,
+"id": "TSEBRING2",
+"location": 2,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 118,
+"id": "TSILVER",
+"location": 2,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 119,
+"id": "TSILVER2",
+"location": 2,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 120,
+"id": "TSILVER3",
+"location": 2,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 121,
+"id": "TSPRING",
+"location": 2,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 122,
+"id": "TSPRING2",
+"location": 2,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 123,
+"id": "TSPRING3",
+"location": 2,
+"hard": [
+32.0,
+29.0,
+33.0,
+27.0,
+87.0
+]
+},
+{
+"index": 124,
+"id": "FR3TPF",
+"location": 4,
+"hard": [
+83.0,
+79.0,
+87.0,
+69.0,
+102.0
+]
+}
+]
+}

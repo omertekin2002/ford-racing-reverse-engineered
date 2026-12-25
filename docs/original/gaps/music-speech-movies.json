@@ -1,0 +1,221 @@
+{
+ "gaps": [
+  {
+   "id": "music-speech-movies-01",
+   "title": "No music at all",
+   "severity": "critical",
+   "original": "12 menu and 29 race WMA tracks play from shuffled lists; the next track starts when one ends (doc 2.1-2.3).",
+   "rust_now": "No music player, no WMA decoding or converted tracks, no SND/MUSIC files in the packs. parse_mpc exists in fr3-formats but nothing calls it.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/audio.rs",
+    "rust/crates/fr3-play/src/front.rs",
+    "rust/crates/fr3-play/src/pack.rs",
+    "rust/crates/fr3-audio/src/engine.rs",
+    "rust/crates/fr3-formats/src/spc.rs"
+   ],
+   "size": "XL"
+  },
+  {
+   "id": "music-speech-movies-02",
+   "title": "Playlist rules: over-declared count, shuffle, cursor",
+   "severity": "major",
+   "original": "FRONTEND declares 18 (12 present) and INGAME 41 (29 present); missing records repeat the last name (TIRMENU2 x7, SB_RACE3 x13). Shuffled once per load with s=s*0x41C64E6D+0x3039, then played in order and cyclically without reshuffling (doc 2.1, 2.2).",
+   "rust_now": "Nothing. parse_mpc rejects a shortfall by default; with allow_shortfall it only reports it and does not repeat the last name.",
+   "rust_files": [
+    "rust/crates/fr3-formats/src/spc.rs",
+    "rust/crates/fr3-play/src/audio.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "music-speech-movies-03",
+   "title": "Music state machine over the game flow",
+   "severity": "major",
+   "original": "Silent until a profile is chosen; menu music then; stopped at cup and round intros; race music from race creation through intro and race; paused with the pause menu; next in-game track at menu volume from the race end; restart and replay reload the list; new menu shuffle after unloading; not paused by YES/NO boxes (doc 2.3).",
+   "rust_now": "No music states or hooks.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/front.rs",
+    "rust/crates/fr3-play/src/audio.rs",
+    "rust/crates/fr3-play/src/game.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "music-speech-movies-04",
+   "title": "Fade-out before race loading that waits for the announcer",
+   "severity": "major",
+   "original": "Before loading, the music volume number falls 1.0 per second to 0 and the game waits until the current line has ended, then stops the music and restores the volume (doc 2.4).",
+   "rust_now": "Loading begins at once with no fade and no wait.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/front.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "music-speech-movies-05",
+   "title": "No announcer at all",
+   "severity": "critical",
+   "original": "225 sample ids mapped through english.vpc / german.vpc to MS ADPCM mono 44.1 kHz wavs (doc 3.1, 3.4).",
+   "rust_now": "No speech is loaded, packed or played. parse_mpc for vpc tables and parse_speech_database exist but are unused; SPEECH.DAT is not used by the original either.",
+   "rust_files": [
+    "rust/crates/fr3-audio/src/engine.rs",
+    "rust/crates/fr3-audio/src/bank.rs",
+    "rust/crates/fr3-play/src/audio.rs",
+    "rust/crates/fr3-play/src/pack.rs",
+    "rust/crates/fr3-formats/src/spc.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "music-speech-movies-06",
+   "title": "Announcer playback rules",
+   "severity": "major",
+   "original": "One line at a time, a new line cuts off the old, no queue and no random choice. Race lines are silent in replays and, except the countdown, in split screen. Lines continue under the pause menu; skipping the race intro or closing a help box stops them; the pre-race state waits for the line to end (doc 3.2).",
+   "rust_now": "Nothing.",
+   "rust_files": [
+    "rust/crates/fr3-audio/src/engine.rs",
+    "rust/crates/fr3-play/src/audio.rs",
+    "rust/crates/fr3-play/src/session.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "music-speech-movies-07",
+   "title": "Menu announcer lines",
+   "severity": "major",
+   "original": "Lines on START (first time only), main menu, multiplayer, options, driver details, help boxes, class, car, mode, location, track, cup, challenge theme and challenge, RACE (let's race), rewards, driver rating, end of cup, results pages and the unlock cheat (doc 3.3).",
+   "rust_now": "None spoken; the menus only issue Navigate, Confirm and Back sounds.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/front.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "music-speech-movies-08",
+   "title": "Race announcer lines",
+   "severity": "major",
+   "original": "Mode intros, final lap, boost empty and recharged, elimination, duel, drafting, overtake and skills streaks, relay, time attack laps left (doc 3.3).",
+   "rust_now": "None.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/session.rs",
+    "rust/crates/fr3-play/src/audio.rs",
+    "rust/crates/fr3-play/src/hud.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "music-speech-movies-09",
+   "title": "Countdown plays invented tones instead of the announcer",
+   "severity": "major",
+   "original": "3, 2, 1, GO are speech ids 0x68, 0x69, 0x67, 0x66 (RS01, RS02, RS03, RS04), spoken on the first frame each picture is drawn, also in split screen (doc 3.2, 3.3).",
+   "rust_now": "play_countdown synthesises triangle tones (440, 523, 587 Hz and 659+988 Hz); no code loads a countdown sample.",
+   "rust_files": [
+    "rust/crates/fr3-audio/src/engine.rs",
+    "rust/crates/fr3-audio/src/bank.rs",
+    "rust/crates/fr3-play/src/audio.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "music-speech-movies-10",
+   "title": "Volume curve, balance constants and defaults",
+   "severity": "major",
+   "original": "level = trunc(-1000*log2(255/trunc(v*255))) hundredths of dB. v = profile volume x VOLUMES.DAT balance (race music 0.8, menu music 0.45, speech 0.5 with +1000, movies effects volume alone). All defaults are 0.7 (doc 1).",
+   "rust_now": "Speech, race music and menu music settings default to 1.0 and are stored but control nothing; there is no decibel table and VOLUMES.DAT is not read by the player.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/front.rs",
+    "rust/crates/fr3-audio/src/engine.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "music-speech-movies-11",
+   "title": "Audio options do not act on music and speech",
+   "severity": "major",
+   "original": "The MENU MUSIC bar changes the music while it moves; ENGINE / EFFECTS too; SPEECH and RACE MUSIC take effect when the page closes, for the music kind that fits the race state (doc 1.2).",
+   "rust_now": "Only the Engine and Sfx buses get a volume (from engine_volume).",
+   "rust_files": [
+    "rust/crates/fr3-play/src/front.rs",
+    "rust/crates/fr3-play/src/ui/menu.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "music-speech-movies-12",
+   "title": "Boot movies missing",
+   "severity": "minor",
+   "original": "After the splash: empire25 and razor25 (0.4 s black each), then intro25 (6.07 s chequered flag), each skippable (doc 4.1-4.3).",
+   "rust_now": "No boot sequence movies; the front end begins at START.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/front.rs",
+    "rust/crates/fr3-play/src/pack.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "music-speech-movies-13",
+   "title": "Cup and round intro movies missing",
+   "severity": "major",
+   "original": "ANIMS/UI/comp.wmv (11.47 s) when a cup starts and round.wmv (9.23 s) before every round, full window, with sound at the effects volume, plus the sliding text overlay on a black band (doc 4.4 and ui-career.md 4).",
+   "rust_now": "The COMPETITION INTRO and ROUND INTRO modules do not exist (no such State); a round launches directly from CupDetails.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/front.rs",
+    "rust/crates/fr3-play/src/cup.rs",
+    "rust/crates/fr3-render/src/renderer.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "music-speech-movies-14",
+   "title": "Movie player: decoding, stretch, skip and fade",
+   "severity": "major",
+   "original": "Greyscale WMV1/WMV3 with WMA2 sound, newest decoded frame stretched over the whole window; Escape, Enter or pad button 0 skips, then a 0.25 s fade of picture and sound to black; natural end has no fade (doc 4.2).",
+   "rust_now": "No video decoding or converted video, no video texture path.",
+   "rust_files": [
+    "rust/crates/fr3-render/src/renderer.rs",
+    "rust/crates/fr3-play/src/assets.rs",
+    "rust/crates/fr3-play/src/pack.rs",
+    "rust/crates/fr3-audio/src/engine.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "music-speech-movies-15",
+   "title": "Speech language selection",
+   "severity": "minor",
+   "original": "German loads SND/SPEECH/GERMAN, all other languages English; reloaded when the language is confirmed (doc 3.1).",
+   "rust_now": "No speech, so no language choice for it.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/audio.rs",
+    "rust/crates/fr3-play/src/pack.rs"
+   ],
+   "size": "S"
+  }
+ ],
+ "gap_changes": [
+  "None of the listed titles is wrong. I did not re-check them against the Rust build; the changes below come from the corrected original behaviour.",
+  "'Music state machine over the game flow' must follow the corrected table: music plays on from the main menu to START and through CHANGE PROFILE, the profile stays active on START, and music restarts there after a demo if a profile was active.",
+  "Missing gap: 'Demo (attract) music': fade out, fresh INGAME shuffle at profile slot 0's race volume, then stop, restore the profile and start new FRONTEND music only if a profile was active.",
+  "'Movie player: decoding, stretch, skip and fade' and 'Cup and round intro movies missing' must time films by frame time stamps and end of stream (comp 7.76 s, round 5.63 s), not by the header length.",
+  "'Boot movies missing': intro25 lasts 3.36 s, not 6.07 s, and `nostream` must not disable it.",
+  "'Race announcer lines' and 'Announcer playback rules': the win/lose line also plays in network races and after a DNF, and only the four countdown items carry the force flag."
+ ],
+ "unknowns": [
+  "Audible output of WMA, DirectMusic and WMV was not recorded: they do not play in the Wine harness, so levels are the values the game passes to those APIs.",
+  "The real gap between two music tracks (graph set-up on a separate thread) was not measured.",
+  "The movie screens and their overlays were not seen running (stubbed in the harness); section 4 comes from machine code and the media files.",
+  "Music on RESTART, while a replay is watched, and on returning to the menus after a race comes from code only; the switch at the race end was confirmed live.",
+  "The shuffle seed is the millisecond clock at start-up and the generator is shared with visual effects, so an exact track order of a given original run cannot be reproduced, only the algorithm.",
+  "The playlist memory is allocated for 16 entries but holds 18 or 41; no visible effect of the overrun was seen, but none was searched for in depth."
+ ],
+ "still_unproven": [
+  "Audible output of WMA, DirectMusic and WMV: not playable in the harness, so levels are the values passed to the APIs.",
+  "The real gap between two music tracks (graph set-up on a separate thread).",
+  "The exact moment EC_COMPLETE arrives, and how the movie screens and overlays look when running. The movies are stubbed; that section comes from code and files.",
+  "Whether an announcer line keeps sounding while its bank is unloaded: the code issues no stop, but it was not heard.",
+  "Announcer lines on the results, reward, rating and end-of-cup screens were checked in the code only; no spoken trigger was logged there live."
+ ]
+}

@@ -1,0 +1,669 @@
+# Content inventory: every track, car, mode, cup, challenge, card and picture the original offers (label content-inventory)
+
+This is the authoritative list. Behaviour of the screens is in `ui-race-setup.md`, `ui-career.md`; cups, challenges, rewards and unlocks in
+`progression.md`; plugin rules in `addons-plugin.md`; mode rules in `modes-*.md`. The tables in 3 and 4 are printed from the
+running game's memory, not from the text files.
+
+**Evidence.** LIVE = seen in the running original; MEM = read from the process snapshot `artifacts/reference/snap_race0`; FILE = data file checked.
+- `scripts/reference/probes/content-inventory_dump.py`: both databases out of the game's memory, names through the original `text_by_id` (0x4f9630).
+- `content-inventory_assets.py`: every file, texture set and picture each car and track needs. `content-inventory_tables.py`: the tables below.
+- `content-inventory_tour.py`: walked all 7 classes, 148 car slots, 6 locations and 125 track slots of the live game; the names under the cursor came
+  in **exactly** the order of the tables (148 of 148, 125 of 125).
+- `content-inventory_races.py`: loads tracks one after another in the live game and photographs them (section 9).
+- `content-inventory_gates.py`: loads tracks in Token Grab and in Driving Skills in the live game and compares the placed tokens and gates with the files (section 9).
+- `content-inventory_cars.py` (races all cars, six at a time), `content-inventory_crash.py` (how far a track loads, with the exception address), `content-inventory_work4.py` (challenge WORK_4 from the menus).
+- `content-inventory_liveries.py`: the liveries the original's code gives the rivals of a race file for a given random seed (section 6).
+
+## 1. Totals
+
+| what | count | where from |
+|---|---|---|
+| cars | 148 (all approved, all unlocked), 7 classes | `DATA/ASCII/CARS/CARDATA.DAT` |
+| tracks | 125 (all unlocked), 6 locations; DTOWN3F and DTOWN3R crash the original (section 9) | `DATA/ASCII/TRACKS.DAT` |
+| liveries | 918 lines; 1 livery: 18 cars, 2: 2, 4: 78, 6: 1, 8: 2, 11: 2, 12: 45 | `:VALID_LIVERY` |
+| modes | 11 | `GAMEPLAY/RULES.DAT` |
+| competitions (cups) | 14 | `COMP.DAT` |
+| challenges | 28 (7 themes of 4); WORK_4 crashes the original (section 9) | CARDATA `:CHALLENGE_*` + `GAMEPLAY/<name>.DAT` |
+| quick races | 6 | `GAMEPLAY/QRACE_1..6.DAT` |
+| attract demos | 7 | `GAMEPLAY/AM_1..7.DAT` |
+| things to collect | 28 tokens, 7 shields, 14 cups, 3 trophies | `progression.md` 1, 2 |
+
+There are no "collection cards", galleries, movies or picture packs to look at: lists 7 MOVIE and 8 PICTURE_PACK exist but nothing fills or shows them. "FORD COLLECTION" is only the menu
+name of the free race.
+
+## 2. The two databases
+
+Generic list (0x42ed50 creates, 0x42eed0 allocates a node): head +0x00 record size, +0x04 count, +0x10 first node; node +0x04 id, +0x10 next, **record at +0x20**.
+Index = position in the file, from 0. Both lists keep file order, and every screen, unlock list and save table uses that order.
+
+**Car record** (list `[0x594c90]`, size 0x1bc, loader 0x51ee10; find by name 0x51f620, by CAR_NAME text id 0x51f660):
+`+0x00` u8 index | `+0x01` u8 CAR_APPROVED | `+0x02` u8 livery count | `+0x03` char[32] CAR_TYPE | `+0x23` char[16] TOKEN_FILENAME | `+0x33` char[16] CHALLENGE_FILENAME |
+`+0x44` INGAME_TEXT_ENUM | `+0x48` TOKEN_TEXT_ENUM | `+0x4c` INGAME_SHORT_TEXT_ENUM | `+0x50 + 0x14 i` picture[16], `+0x60 + 0x14 i` letter (room for 13) | `+0x154` CAR_GROUP_TYPE |
+`+0x158` TIME_CAR_GROUP_TYPE | `+0x15c` CHALLENGE_THEME_TYPE | `+0x160` SPEECH_TYPE | `+0x164` CAR_APPROXIMATE_TOP_SPEED | `+0x168` AI_LATERAL_GRIP_MODIFIER | `+0x16c` CAR_CAMERA_COLLISION_SPHERE_RADIUS |
+`+0x170 + 4 k` CAR_PERFORMANCE k | `+0x190` u16 CAR_MODEL_YEAR | `+0x194` body, `+0x198` brakes, `+0x19c` setup, `+0x1a0` sound, `+0x1a4` control, `+0x1a8` engine, `+0x1ac` gearbox, `+0x1b4` front tyre, `+0x1b8` back tyre record.
+Model folder = body record +0x5c (string), under `3DDATA\CARS\`; it is also the name of the model's main shape.
+
+**Track record** (list `[0x59522c]`, size 0xec, loader 0x522ed0; find by name 0x523250): `+0x00` u8 index | `+0x01` char[20] TRACK (= folder in `3DDATA\TRACKS`, and the name of every per-track file) | `+0x15` char[32] ICON_FILENAME |
+`+0x38` **REVERSE** | `+0x3c` **UNLOCKED** (tag 0x15e; `ui-race-setup.md` 5.1 has these two exchanged) | `+0x40` CAR_HEADLIGHTS_REQUIRED_FLAG | `+0x44` DEFAULT_TRACK_SURFACE | `+0x48` INGAME_TEXT_ENUM |
+`+0x4c` TRACK_GROUP_TYPE (location) | `+0x50` records | `+0x54` TRACK_TERRAIN_TYPE | `+0x58` SPEECH_TYPE (no line uses it: 0) | `+0x5c..+0x8b` DIFFICULTY_DATA, three arrays of 4: read, then **overwritten with 0** (0x523163..0x523175; MEM: 0 for all 125 tracks).
+UNLOCKED is 0 in the file for 22 FR3 tracks (ENGAF..ENGCR, JAPAF..JAPBR, PACAF PACAR PACCF PACCR, ALASAF..ALASCR, OVAL1F OVAL2F); that has no effect, because the menus test unlock list 11, which a new profile gets complete.
+
+**Enums** (names at): class 0x590a98 1 CLASSIC, 2 MODERN, 3 OFFROAD, 4 PERFORMANCE, 5 VINTAGE, 6 HIGH_PERFORMANCE, 7 RALLY (6, 7 by the plugin) | location 0x590e84 1 ALASKA, 2 ARENA, 3 ENGLAND, 4 JAPAN, 5 OVAL, 6 PACIFIC |
+terrain 0x590ea0 1 OFFROAD, 2 OVAL, 3 ROAD | livery 0x590ab0 1 A, 2 A1, 3 A2, 4 B, 5 B1, 6 B2, 7 C, 8 C1, 9 C2, 10 DEFAULT, 11 D1, 12 D2 | theme 0x590b98 1 CONCEPTS, 2 GENERATIONS, 3 GTS, 4 MUSTANGS, 5 SVT, 6 THUNDERBIRDS, 7 TRUCKS |
+surface 0x595118 (45 names) | difficulty 0x590e20 1 EASY, 2 MEDIUM, 3 HARD.
+
+**Names.** Text lookup by key is in `addons-plugin.md` 7: `TLATE_EN.DAT`, then `LANGUAGE/ADDON.DAT`, then the key itself. **The text is shown exactly as stored**: nine cars show `!!clone!! ` or `!!secret!! ` in front of their
+name (LIVE, e.g. `!!clone!! 1946 SUPER DELUXE CONVERTIBLE`), and F150FX4 is called `im you but better`. The short name has no marker. Six cars (F150FX4 DEFEND
+FREEL2 RRSPORT STORMER SVX) and all 19 ARENA tracks have their name only in ADDON.DAT.
+
+## 3. Tracks
+
+`loc p.s` = location, page and slot on TRACK.UI (6 a page). `icon` = picture name in `GRAPHICS\GAME\TRACKS` and `\RIBBONS` (`=` same as the track). `rev` = REVERSE. `head` = headlights. `files`: FR2 = has `FR2PORT.TXT` (start grid
+rule, `addons-plugin.md` 6), cones = has `DATA/ASCII/CONES/<track>.DAT` (never read, section 9), sound = has `DATA/ASCII/SOUND/<location>/<track>/` STATIC, ANIMATED and REVERB. All 125 have a model folder, a racing line (`DATA/ASCII/TRACKS`),
+`GATE/MAIN`, `BONUS`, a `CONFIGS/*.CFG` (one exception: FUKUOKA has none), a thumbnail, a map, a TIME.DAT block and a line in each TUNING table.
+
+Location rows (TRACKS.DAT order of first use): ENGLAND `FORD RACING 2` 11, PACIFIC `(temp) other offroad` 18, JAPAN `FORD RACING 3` 15, OVAL `FORD STREET RACING (PC & PSP)` 38, ALASKA `FORD RACING: OFF ROAD` 24, ARENA `TOTAL IMMERSION RACING` 19.
+**Class limits**: ALASKA and PACIFIC only for OFF-ROAD and RALLY; the other four for every class. Modes DRIVING_SKILLS and SECONDS_OUT refuse ALASKA and PACIFIC for all classes. There is no per-track limit. (The limits apply to free races; cups and challenges take what their files say, e.g.
+DRIVING_SKILLS on JUNGB in challenge EURO_4.)
+
+| # | track | loc p.s | shown name | icon | rev | terrain | default surface | head | files |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | BAYAF | ENGLAND 1.1 | CITY LIMITS - ROUTE 50 | = | 0 | ROAD | TARMAC_PACIFIC | 0 | FR2 sound |
+| 1 | BAYB | ENGLAND 1.2 | CITY LIMITS - BAY BRIDGE | = | 0 | OVAL | TARMAC_ENGLAND | 0 | FR2 cones sound |
+| 2 | BAYC | ENGLAND 1.3 | CITY LIMITS - PORT SIDE | = | 0 | OVAL | TARMAC_ENGLAND | 0 | FR2 cones sound |
+| 3 | FLORA | ENGLAND 1.4 | SPRING BREAK - DEER CREEK | = | 0 | OVAL | TARMAC_ENGLAND | 0 | FR2 cones sound |
+| 4 | FLORB | ENGLAND 1.5 | SPRING BREAK - PALM VIEW | = | 0 | OVAL | TARMAC_ENGLAND | 0 | FR2 cones sound |
+| 5 | FLORC | ENGLAND 1.6 | SPRING BREAK - OCEAN DRIVE | = | 0 | OVAL | TARMAC_ENGLAND | 0 | FR2 cones sound |
+| 6 | JUNGA | PACIFIC 1.1 | LOST WORLD - TEMPLE RUINS | = | 0 | OFFROAD | DIRT_PACIFIC | 0 | FR2 cones sound |
+| 7 | JUNGB | PACIFIC 1.2 | LOST WORLD - VOLCANO | = | 0 | OFFROAD | DIRT_PACIFIC | 0 | FR2 cones sound |
+| 8 | JUNGC | PACIFIC 1.3 | LOST WORLD - GREAT FALLS | = | 0 | OFFROAD | DIRT_PACIFIC | 0 | FR2 cones sound |
+| 9 | DESA | PACIFIC 1.4 | BIG COUNTRY - MILITARY BASE | = | 0 | OFFROAD | SAND_PACIFIC | 0 | FR2 cones sound |
+| 10 | DESB | PACIFIC 1.5 | BIG COUNTRY - GHOST TOWN | = | 0 | OFFROAD | SAND_PACIFIC | 0 | FR2 cones sound |
+| 11 | DESC | PACIFIC 1.6 | BIG COUNTRY - OLD RAIL ROAD | = | 0 | OFFROAD | SAND_PACIFIC | 0 | FR2 cones sound |
+| 12 | OVAL2 | ENGLAND 2.1 | OVALS - ROCK CITY RACEWAY | = | 0 | OVAL | TARMAC_ENGLAND | 0 | FR2 cones sound |
+| 13 | OVAL3 | ENGLAND 2.2 | OVALS - BLACK RIDGE SPEEDWAY | = | 0 | OVAL | TARMAC_ENGLAND | 0 | FR2 cones sound |
+| 14 | SPRING | ENGLAND 2.3 | RACE TRACKS - SPRINGFIELD INTERNATIONAL RACEWAY | = | 0 | OVAL | TARMAC_ENGLAND | 0 | FR2 cones sound |
+| 15 | SPRING2 | ENGLAND 2.4 | RACE TRACKS - SPRINGFIELD CLUB RACEWAY | = | 0 | OVAL | TARMAC_ENGLAND | 0 | FR2 cones sound |
+| 16 | FUKUOKA | ENGLAND 2.5 | RACE TRACKS - MINATO CITY | = | 0 | ROAD | TARMAC_JAPAN | 1 | FR2 sound NO-CFG |
+| 17 | ENGAF | JAPAN 1.1 | COLONIAL RUN - HARBOUR SIDE | NEWAF | 0 | ROAD | TARMAC_ENGLAND | 0 | cones sound |
+| 18 | ENGAR | JAPAN 1.2 | COLONIAL RUN - HARBOUR SIDE (REVERSE) | NEWAR | 1 | ROAD | TARMAC_ENGLAND | 0 | sound |
+| 19 | ENGBF | JAPAN 1.3 | COLONIAL RUN - THE RAILROAD | NEWBF | 0 | ROAD | TARMAC_ENGLAND | 0 | cones sound |
+| 20 | ENGBR | JAPAN 1.4 | COLONIAL RUN - THE RAILROAD (REVERSE) | NEWBR | 1 | ROAD | TARMAC_ENGLAND | 0 | sound |
+| 21 | ENGCF | JAPAN 1.5 | COLONIAL RUN - MOUNTAIN DRIVE | NEWCF | 0 | ROAD | TARMAC_ENGLAND | 0 | cones sound |
+| 22 | ENGCR | JAPAN 1.6 | COLONIAL RUN - MOUNTAIN DRIVE (REVERSE) | NEWCR | 1 | ROAD | TARMAC_ENGLAND | 0 | sound |
+| 23 | JAPAF | JAPAN 2.1 | ASUKA BATTLE - CITY HIGHWAY | = | 0 | ROAD | TARMAC_JAPAN | 1 | cones sound |
+| 24 | JAPAR | JAPAN 2.2 | ASUKA BATTLE - CITY HIGHWAY (REVERSE) | = | 1 | ROAD | TARMAC_JAPAN | 1 | sound |
+| 25 | JAPBF | JAPAN 2.3 | ASUKA BATTLE - LOST VILLAGE | = | 0 | ROAD | TARMAC_JAPAN | 0 | cones sound |
+| 26 | JAPBR | JAPAN 2.4 | ASUKA BATTLE - LOST VILLAGE (REVERSE) | = | 1 | ROAD | TARMAC_JAPAN | 0 | sound |
+| 27 | JAPCF | JAPAN 2.5 | ASUKA BATTLE - SUMMIT TRAILS | = | 0 | ROAD | TARMAC_JAPAN | 0 | cones sound |
+| 28 | JAPCR | JAPAN 2.6 | ASUKA BATTLE - SUMMIT TRAILS (REVERSE) | = | 1 | ROAD | TARMAC_JAPAN | 0 | sound |
+| 29 | PACAF | PACIFIC 2.1 | PACIFIC DRIVE - WHITE SANDS | = | 0 | OFFROAD | DIRT_PACIFIC | 0 | cones sound |
+| 30 | PACAR | PACIFIC 2.2 | PACIFIC DRIVE - WHITE SANDS (REVERSE) | = | 1 | OFFROAD | DIRT_PACIFIC | 0 | sound |
+| 31 | PACBF | PACIFIC 2.3 | PACIFIC DRIVE - VOODOO VILLAGE | = | 0 | OFFROAD | DIRT_PACIFIC | 0 | sound |
+| 32 | PACBR | PACIFIC 2.4 | PACIFIC DRIVE - VOODOO VILLAGE (REVERSE) | = | 1 | OFFROAD | DIRT_PACIFIC | 0 | sound |
+| 33 | PACCF | PACIFIC 2.5 | PACIFIC DRIVE - COLONIAL GROUNDS | = | 0 | OFFROAD | DIRT_PACIFIC | 1 | sound |
+| 34 | PACCR | PACIFIC 2.6 | PACIFIC DRIVE - COLONIAL GROUNDS (REVERSE) | = | 1 | OFFROAD | DIRT_PACIFIC | 1 | sound |
+| 35 | ALASAF | PACIFIC 3.1 | ARCTIC BREEZE - THE FISHING TOWN | = | 0 | OFFROAD | SNOW_DRIVEABLE_ALASKA | 0 | sound |
+| 36 | ALASAR | PACIFIC 3.2 | ARCTIC BREEZE - THE FISHING TOWN (REVERSE) | = | 1 | OFFROAD | SNOW_DRIVEABLE_ALASKA | 0 | sound |
+| 37 | ALASBF | PACIFIC 3.3 | ARCTIC BREEZE - LOGGING COMPANY | = | 0 | OFFROAD | SNOW_DRIVEABLE_ALASKA | 1 | sound |
+| 38 | ALASBR | PACIFIC 3.4 | ARCTIC BREEZE - LOGGING COMPANY (REVERSE) | = | 1 | OFFROAD | SNOW_DRIVEABLE_ALASKA | 1 | sound |
+| 39 | ALASCF | PACIFIC 3.5 | ARCTIC BREEZE - OIL REFINERY | = | 0 | OFFROAD | SNOW_DRIVEABLE_ALASKA | 1 | sound |
+| 40 | ALASCR | PACIFIC 3.6 | ARCTIC BREEZE - OIL REFINERY (REVERSE) | = | 1 | OFFROAD | SNOW_DRIVEABLE_ALASKA | 1 | sound |
+| 41 | OVAL1F | JAPAN 3.1 | RACEWAYS - OVAL | = | 0 | OVAL | TARMAC_OVAL | 0 | cones sound |
+| 42 | OVAL2F | JAPAN 3.2 | RACEWAYS - RACETRACK | = | 0 | OVAL | TARMAC_OVAL | 0 | cones sound |
+| 43 | BEACH1F | OVAL 1.1 | L.A. DUEL - VENICE BEACH | = | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 44 | BEACH1R | OVAL 1.2 | L.A. DUEL - VENICE BEACH (REVERSE) | = | 1 | OVAL | TARMAC_OVAL | 0 | cones |
+| 45 | BEACH2F | OVAL 1.3 | L.A. DUEL - VENICE SPEEDWAY | = | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 46 | BEACH2R | OVAL 1.4 | L.A. DUEL - VENICE SPEEDWAY (REVERSE) | = | 1 | OVAL | TARMAC_OVAL | 0 | cones |
+| 47 | DTOWN1F | OVAL 1.5 | L.A. DUEL - DOWNTOWN | = | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 48 | DTOWN1R | OVAL 1.6 | L.A. DUEL - DOWNTOWN (REVERSE) | = | 1 | OVAL | TARMAC_OVAL | 0 | cones |
+| 49 | DTOWN2F | OVAL 2.1 | L.A. DUEL - CHINATOWN | = | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 50 | DTOWN2R | OVAL 2.2 | L.A. DUEL - CHINATOWN (REVERSE) | = | 1 | OVAL | TARMAC_OVAL | 0 | cones |
+| 51 | DTOWN3F | OVAL 2.3 | L.A. DUEL - SKID ROW | = | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 52 | DTOWN3R | OVAL 2.4 | L.A. DUEL - SKID ROW (REVERSE) | = | 1 | OVAL | TARMAC_OVAL | 0 | cones |
+| 53 | FWAY1F | OVAL 2.5 | L.A. DUEL - INTERSECTION | = | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 54 | FWAY1R | OVAL 2.6 | L.A. DUEL - INTERSECTION (REVERSE) | = | 1 | OVAL | TARMAC_OVAL | 0 | cones |
+| 55 | NTOWN1F | OVAL 3.1 | L.A. DUEL - NEW DOWNTOWN | = | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 56 | NTOWN1R | OVAL 3.2 | L.A. DUEL - NEW DOWNTOWN (REVERSE) | = | 1 | OVAL | TARMAC_OVAL | 0 | cones |
+| 57 | NTOWN2F | OVAL 3.3 | L.A. DUEL - CENTRAL PLAZA | = | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 58 | NTOWN2R | OVAL 3.4 | L.A. DUEL - CENTRAL PLAZA (REVERSE) | = | 1 | OVAL | TARMAC_OVAL | 0 | cones |
+| 59 | NTOWN3F | OVAL 3.5 | L.A. DUEL - MIDTOWN | = | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 60 | NTOWN3R | OVAL 3.6 | L.A. DUEL - MIDTOWN (REVERSE) | = | 1 | OVAL | TARMAC_OVAL | 0 | cones |
+| 61 | SANTA1F | OVAL 4.1 | L.A. DUEL - PACIFIC HIGHWAY | = | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 62 | SANTA1R | OVAL 4.2 | L.A. DUEL - PACIFIC HIGHWAY (REVERSE) | = | 1 | OVAL | TARMAC_OVAL | 0 | cones |
+| 63 | TOPAN1F | OVAL 4.3 | L.A. DUEL - OLD CANYON ROAD | = | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 64 | TOPAN1R | OVAL 4.4 | L.A. DUEL - OLD CANYON ROAD (REVERSE) | = | 1 | OVAL | TARMAC_OVAL | 0 | cones |
+| 65 | TOPAN2F | OVAL 4.5 | L.A. DUEL - CANYON ROAD | = | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 66 | TOPAN2R | OVAL 4.6 | L.A. DUEL - CANYON ROAD (REVERSE) | = | 1 | OVAL | TARMAC_OVAL | 0 | cones |
+| 67 | BEACH3F | OVAL 5.1 | BOLD MOVES - VENICE PROMENADE | = | 0 | OVAL | TARMAC | 0 | cones |
+| 68 | BEACH3R | OVAL 5.2 | BOLD MOVES - VENICE PROMENADE (REVERSE) | = | 1 | OVAL | TARMAC | 0 | cones |
+| 69 | HWOOD1F | OVAL 5.3 | BOLD MOVES - HOLLYWOOD BOULEVARD | = | 0 | OVAL | TARMAC | 0 | cones |
+| 70 | HWOOD1R | OVAL 5.4 | BOLD MOVES - HOLLYWOOD BOULEVARD (REVERSE) | = | 1 | OVAL | TARMAC | 0 | cones |
+| 71 | TOVAL1F | OVAL 5.5 | BOLD MOVES - SHOWROOM OVAL | = | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 72 | TOVAL1R | OVAL 5.6 | BOLD MOVES - SHOWROOM OVAL (REVERSE) | = | 1 | OVAL | TARMAC_OVAL | 0 | cones |
+| 73 | RIVER1F | OVAL 6.1 | BOLD MOVES - RIVER BASIN | = | 0 | OVAL | TARMAC | 0 | cones |
+| 74 | RIVER1R | OVAL 6.2 | BOLD MOVES - RIVER BASIN (REVERSE) | = | 1 | OVAL | TARMAC | 0 | cones |
+| 75 | SANTA2F | OVAL 6.3 | BOLD MOVES - SANTA MONICA PIER | = | 0 | OVAL | TARMAC | 0 | cones |
+| 76 | SANTA2R | OVAL 6.4 | BOLD MOVES - SANTA MONICA PIER (REVERSE) | = | 1 | OVAL | TARMAC | 0 | cones |
+| 77 | SKID2F | OVAL 6.5 | BOLD MOVES - AIRPORT RUNWAY | = | 0 | OVAL | TARMAC | 0 | cones |
+| 78 | SKID2R | OVAL 6.6 | BOLD MOVES - AIRPORT RUNWAY (REVERSE) | = | 1 | OVAL | TARMAC | 0 | cones |
+| 79 | SUN1F | OVAL 7.1 | BOLD MOVES - SUNSET STRIP | = | 0 | OVAL | TARMAC | 0 | cones |
+| 80 | SUN1R | OVAL 7.2 | BOLD MOVES - SUNSET STRIP (REVERSE) | = | 1 | OVAL | TARMAC | 0 | cones |
+| 81 | ICEAF | ALASKA 1.1 | CHILLING BLOW - MOUNTAIN PASS | = | 0 | OFFROAD | GRAVEL | 0 |  |
+| 82 | ICEAR | ALASKA 1.2 | CHILLING BLOW - MOUNTAIN PASS (REVERSE) | = | 1 | OFFROAD | GRAVEL | 0 |  |
+| 83 | ICEBF | ALASKA 1.3 | CHILLING BLOW - FROZEN STRAITS | = | 0 | OFFROAD | GRAVEL | 0 |  |
+| 84 | ICEBR | ALASKA 1.4 | CHILLING BLOW - FROZEN STRAITS (REVERSE) | = | 1 | OFFROAD | GRAVEL | 0 |  |
+| 85 | ICECF | ALASKA 1.5 | CHILLING BLOW - ICE CAVES | = | 0 | OFFROAD | GRAVEL | 0 |  |
+| 86 | ICECR | ALASKA 1.6 | CHILLING BLOW - ICE CAVES (REVERSE) | = | 1 | OFFROAD | GRAVEL | 0 |  |
+| 87 | ICEDF | ALASKA 2.1 | CHILLING BLOW - SNOWY PEAK | = | 0 | OFFROAD | GRAVEL | 0 |  |
+| 88 | ICEDR | ALASKA 2.2 | CHILLING BLOW - SNOWY PEAK (REVERSE) | = | 1 | OFFROAD | GRAVEL | 0 |  |
+| 89 | DESAF | ALASKA 2.3 | ARID ADVENTURE - DESERT DUNES | = | 0 | OFFROAD | GRAVEL | 0 |  |
+| 90 | DESAR | ALASKA 2.4 | ARID ADVENTURE - DESERT DUNES (REVERSE) | = | 1 | OFFROAD | GRAVEL | 0 |  |
+| 91 | DESBF | ALASKA 2.5 | ARID ADVENTURE - ROCKY FLATS | = | 0 | OFFROAD | GRAVEL | 0 |  |
+| 92 | DESBR | ALASKA 2.6 | ARID ADVENTURE - ROCKY FLATS (REVERSE) | = | 1 | OFFROAD | GRAVEL | 0 |  |
+| 93 | DESCF | ALASKA 3.1 | ARID ADVENTURE - WILD CANYON | = | 0 | OFFROAD | GRAVEL | 0 |  |
+| 94 | DESCR | ALASKA 3.2 | ARID ADVENTURE - WILD CANYON (REVERSE) | = | 1 | OFFROAD | GRAVEL | 0 |  |
+| 95 | DESDF | ALASKA 3.3 | ARID ADVENTURE - MOUNTAIN GORGE | = | 0 | OFFROAD | GRAVEL | 0 |  |
+| 96 | DESDR | ALASKA 3.4 | ARID ADVENTURE - MOUNTAIN GORGE (REVERSE) | = | 1 | OFFROAD | GRAVEL | 0 |  |
+| 97 | WATAF | ALASKA 3.5 | DEEP FOREST - STONY RIDGE | = | 0 | OFFROAD | GRAVEL | 0 |  |
+| 98 | WATAR | ALASKA 3.6 | DEEP FOREST - STONY RIDGE (REVERSE) | = | 1 | OFFROAD | GRAVEL | 0 |  |
+| 99 | WATBF | ALASKA 4.1 | DEEP FOREST - RIVER CREEK | = | 0 | OFFROAD | GRAVEL | 0 |  |
+| 100 | WATBR | ALASKA 4.2 | DEEP FOREST - RIVER CREEK (REVERSE) | = | 1 | OFFROAD | GRAVEL | 0 |  |
+| 101 | WATCF | ALASKA 4.3 | DEEP FOREST - ANCIENT LAKE | = | 0 | OFFROAD | GRAVEL | 0 |  |
+| 102 | WATCR | ALASKA 4.4 | DEEP FOREST - ANCIENT LAKE (REVERSE) | = | 1 | OFFROAD | GRAVEL | 0 |  |
+| 103 | WATDF | ALASKA 4.5 | DEEP FOREST - COASTLINE | = | 0 | OFFROAD | GRAVEL | 0 |  |
+| 104 | WATDR | ALASKA 4.6 | DEEP FOREST - COASTLINE (REVERSE) | = | 1 | OFFROAD | GRAVEL | 0 |  |
+| 105 | TFUKUOKA | ARENA 1.1 | MINATO CITY - EVENING | FUKUOKA1 | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 106 | TFUKUOKA2 | ARENA 1.2 | MINATO CITY - DAY | TFUKUOKA | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 107 | THOCKEN | ARENA 1.3 | HOCKENHEIM - DRY | = | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 108 | THOCKEN2 | ARENA 1.4 | HOCKENHEIM - WET | = | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 109 | THOCKEN3 | ARENA 1.5 | HOCKENHEIM MOTODROM - DRY | = | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 110 | TMONZA | ARENA 1.6 | MONZA - DRY | = | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 111 | TMONZA2 | ARENA 2.1 | MONZA - WET | = | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 112 | TROCK | ARENA 2.2 | ROCKINGHAM - DAY | = | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 113 | TROCK2 | ARENA 2.3 | ROCKINGHAM OVAL - EVENING | = | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 114 | TSCHILT | ARENA 2.4 | TALHEIMRING - CLEAR | = | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 115 | TSCHILT2 | ARENA 2.5 | TALHEIMRING - FOGGY | = | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 116 | TSEBRING | ARENA 2.6 | SEBRING - EVENING | = | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 117 | TSEBRING2 | ARENA 3.1 | SEBRING - DAY | TSEBRING | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 118 | TSILVER | ARENA 3.2 | SILVERSTONE - DRY | = | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 119 | TSILVER2 | ARENA 3.3 | SILVERSTONE - WET | = | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 120 | TSILVER3 | ARENA 3.4 | SILVERSTONE INTERNATIONAL - DAY | = | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 121 | TSPRING | ARENA 3.5 | SPRINGFIELD - EVENING | = | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 122 | TSPRING2 | ARENA 3.6 | SPRINGFIELD - DAY | = | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 123 | TSPRING3 | ARENA 4.1 | SPRINGFIELD SHORT - DAY | = | 0 | OVAL | TARMAC_OVAL | 0 | cones |
+| 124 | FR3TPF | JAPAN 3.3 | RACEWAYS - BLUE OVAL | OVALB | 0 | OVAL | TARMAC_OVAL | 0 | cones sound |
+
+The two unused track folders OVAL1R and OVAL2R, the pictures OVALA, OVALBR, OVALBX and the maps OVALA, OVALAR, OVALBR are not reachable.
+
+### 3.1 Track configuration files
+
+`3DDATA\TRACKS\CONFIGS\<track>.CFG`, read by 0x462600 on track load. Defaults, set before reading and kept for a missing file or line: density 0, colour 0 0 0, headlight strength 1.0, wetness 0, heat haze 0, snow 0, sun flare size 0.25.
+Lines (case-insensitive tag at the start of the line; lines starting `//` skipped): `FOG: density r g b` -> `[894e3b]` = u8 of `density * 255` (constant at 0x54c814), `[894e3a] [894e39] [894e38]` = r g b |
+`CAR_HEADLIGHT_STRENGTH:` `[894e24]` | `TRACK_WETNESS:` `[894e28]` | `SUN_FLARE_SIZE:` `[894e34]`, at least 0.0001 | `HEAT_HAZE_STRENGTH:` `[894e2c]` | `SNOW_DENSITY:` `[894e30]`. A repeated line: the last one counts (SNOW_DENSITY stands twice in ENGCF, ENGCR, PACCF, PACCR). FUKUOKA has no file and uses the defaults. The density is cut off, not rounded (0x5336da): 0.1 -> 25, 0.68 -> 173, 0.9 -> 229, 1 -> 255.
+The same function also sets `[894e1c]` = 45.0 and `[894e20]` = 550.0 for every track (fog start and end in metres, `render-world.md` 4.6; no line changes them) and `[894e3c]` = 0 if `[58c89c]` is 1 or 2, else 1.
+What the renderer does with the values is in the renderer documents.
+
+| fog density | colour | headlight | wetness | sun flare | heat haze | snow | tracks |
+|---|---|---|---|---|---|---|---|
+| 0.1 | 132 147 168 | 0.3 | 0 | 0.3 | 0.4 | 0 | BAYAF |
+| 0.68 | 205 194 205 | 0.25 | 0.43 | 0.5 | 0 | 0 | BAYB |
+| 0.14 | 165 179 192 | 0.25 | 0.18 | 0.3 | 0.1 | 0 | BAYC |
+| 0.01 | 194 205 254 | 0.2 | 0.1 | 0.5 | 0.69 | 0 | FLORA |
+| 0.1 | 116 133 156 | 0.25 | 0.09 | 0.31 | 0.87 | 0 | FLORB |
+| 0.2 | 254 245 194 | 0.19 | 0.18 | 0.5 | 0.72 | 0 | FLORC |
+| 0.2 | 117 186 255 | 0.2 | 0.07 | 0.81 | 0.38 | 0 | JUNGA |
+| 0.31 | 71 54 89 | 0.2 | 0.1 | 0.05 | 0.92 | 0 | JUNGB |
+| 0.18 | 0 128 192 | 0.2 | 0.91 | 0.01 | 0.3 | 0 | JUNGC |
+| 0.05 | 225 230 255 | 0.09 | 0 | 0.4 | 0.95 | 0 | DESA |
+| 0.07 | 94 174 255 | 0.1 | 0 | 0.15 | 0.9 | 0 | DESB |
+| 0.36 | 41 66 123 | 0.5 | 0 | 0.62 | 0.77 | 0 | DESC |
+| 0.11 | 221 225 255 | 0.4 | 0.18 | 0.37 | 0.81 | 0 | OVAL2 |
+| 0 | 213 213 255 | 0.31 | 0.18 | 0.5 | 0 | 0 | OVAL3 |
+| 0.02 | 215 230 255 | 0.1 | 0.18 | 0.5 | 0.61 | 0 | SPRING SPRING2 |
+| 0 | 0 0 0 | 1 | 0 | 0.25 | 0 | 0 | FUKUOKA |
+| 0.2 | 186 139 84 | 0 | 0.01 | 0.2 | 0 | 0 | ENGAF |
+| 0.2 | 189 138 82 | 0 | 0.01 | 0.21 | 0 | 0 | ENGAR |
+| 0.1 | 227 228 192 | 0 | 0 | 0.1 | 0.15 | 0 | ENGBF ENGBR |
+| 0.2 | 232 240 255 | 0 | 0.01 | 0.14 | 0.15 | 0 | ENGCF ENGCR |
+| 0.63 | 24 43 44 | 1 | 0.01 | 0 | 0 | 0 | JAPAF |
+| 0.61 | 24 40 41 | 1 | 0.01 | 0.01 | 0.01 | 0 | JAPAR |
+| 0.25 | 128 180 209 | 0 | 0.01 | 0.2 | 0.05 | 0 | JAPBF |
+| 0.26 | 128 180 209 | 0 | 0.01 | 0.2 | 0.07 | 0 | JAPBR |
+| 0.26 | 255 254 221 | 0.01 | 0.05 | 0.2 | 0.18 | 0 | JAPCF |
+| 0.25 | 255 255 222 | 0 | 0.05 | 0.2 | 0.18 | 0 | JAPCR |
+| 0.2 | 168 196 206 | 0 | 0 | 0.17 | 0.1 | 0 | PACAF |
+| 0.2 | 168 196 206 | 0 | 0 | 0.17 | 0.15 | 0 | PACAR |
+| 0.18 | 213 237 255 | 0 | 0 | 0.1 | 0.16 | 0 | PACBF |
+| 0.18 | 213 237 255 | 0 | 0 | 0.11 | 0.15 | 0 | PACBR |
+| 0.09 | 255 182 147 | 1 | 0 | 0.2 | 0.12 | 0 | PACCF |
+| 0.09 | 255 182 147 | 1 | 0 | 0.2 | 0.15 | 0 | PACCR |
+| 0.3 | 171 193 201 | 0 | 0.2 | 0.11 | 0 | 0 | ALASAF ALASAR |
+| 0.6 | 102 122 123 | 1 | 0.23 | 0.05 | 0 | 1 | ALASBF |
+| 0.61 | 102 122 123 | 1 | 0.23 | 0.05 | 0 | 1 | ALASBR |
+| 0.29 | 48 73 120 | 1 | 0.01 | 0 | 0 | 0 | ALASCF ALASCR |
+| 0.15 | 79 133 176 | 0 | 0 | 0.12 | 0.05 | 0 | OVAL1F |
+| 0.3 | 79 133 176 | 0 | 0 | 0.12 | 0.05 | 0 | OVAL2F |
+| 0.2 | 255 255 179 | 0 | 0 | 0.2 | 0 | 0 | BEACH1F BEACH3F BEACH3R HWOOD1R TOVAL1R RIVER1R SANTA2F SANTA2R SUN1F SUN1R |
+| 0.18 | 255 255 179 | 0 | 0 | 0.2 | 0 | 0 | BEACH1R |
+| 0.15 | 255 219 183 | 0 | 0 | 0.17 | 0 | 0 | BEACH2F |
+| 0.2 | 255 219 183 | 0 | 0 | 0.18 | 0 | 0 | BEACH2R |
+| 0.18 | 255 255 185 | 0 | 0.05 | 0.18 | 0 | 0 | DTOWN1F DTOWN1R |
+| 0.18 | 128 255 255 | 0 | 0 | 0.2 | 0 | 0 | DTOWN2F |
+| 0.2 | 175 174 202 | 0 | 0 | 0.2 | 0 | 0 | DTOWN2R |
+| 0.17 | 254 204 129 | 0 | 0.05 | 0.1 | 0 | 0 | DTOWN3F |
+| 0.15 | 254 204 129 | 0 | 0.05 | 0.21 | 0 | 0 | DTOWN3R |
+| 0.21 | 255 184 113 | 0 | 0 | 0.1 | 0 | 0 | FWAY1F |
+| 0.22 | 255 184 113 | 0 | 0 | 0.11 | 0 | 0 | FWAY1R |
+| 0.14 | 255 248 151 | 0 | 0 | 0.15 | 0 | 0 | NTOWN1F |
+| 0.14 | 255 248 151 | 0 | 0 | 0 | 0 | 0 | NTOWN1R |
+| 0.2 | 185 255 255 | 0 | 0 | 0.25 | 0 | 0 | NTOWN2F |
+| 0.2 | 159 255 255 | 0 | 0 | 0.2 | 0 | 0 | NTOWN2R |
+| 0.2 | 255 200 145 | 0 | 0 | 0.1 | 0 | 0 | NTOWN3F |
+| 0.2 | 255 200 145 | 0 | 0.05 | 0.12 | 0 | 0 | NTOWN3R |
+| 0.2 | 128 255 255 | 0 | 0 | 0.12 | 0 | 0 | SANTA1F SANTA1R |
+| 0.25 | 255 255 159 | 0.01 | 0.01 | 0.07 | 0 | 0 | TOPAN1F |
+| 0.23 | 255 255 159 | 0.01 | 0.01 | 0.08 | 0 | 0 | TOPAN1R |
+| 0.2 | 128 255 255 | 0.01 | 0 | 0 | 0 | 0 | TOPAN2F |
+| 0.21 | 128 255 255 | 0.01 | 0.01 | 0 | 0 | 0 | TOPAN2R |
+| 0.12 | 0 0 0 | 0.4 | 0 | 0 | 0 | 0 | HWOOD1F |
+| 0.05 | 240 240 228 | 0 | 0 | 0.2 | 0 | 0 | TOVAL1F |
+| 0.06 | 192 192 192 | 0 | 0 | 0 | 0 | 0 | RIVER1F |
+| 0 | 148 61 3 | 0 | 0 | 0 | 0 | 0 | SKID2F SKID2R |
+| 0.68 | 197 195 215 | 0 | 0 | 0 | 0 | 0 | ICEAF |
+| 0.69 | 197 195 215 | 0 | 0 | 0 | 0 | 0 | ICEAR |
+| 0.37 | 242 189 110 | 0 | 0 | 0 | 0 | 0 | ICEBF |
+| 0.4 | 242 189 110 | 0 | 0 | 0 | 0 | 0 | ICEBR |
+| 0.5 | 118 133 173 | 0 | 0 | 0.1 | 0 | 0 | ICECF ICECR ICEDF |
+| 0.5 | 118 133 173 | 0 | 0 | 0.11 | 0 | 0 | ICEDR |
+| 0.2 | 45 142 223 | 0 | 0 | 0.07 | 0 | 0 | DESAF DESAR |
+| 0.25 | 240 222 185 | 0 | 0 | 0.05 | 0 | 0 | DESBF DESBR |
+| 0.11 | 152 153 188 | 0 | 0 | 0 | 0 | 0 | DESCF |
+| 0.1 | 152 153 188 | 0 | 0 | 0 | 0 | 0 | DESCR |
+| 0.2 | 87 128 136 | 0 | 0 | 0 | 0 | 0 | DESDF DESDR |
+| 0 | 150 176 190 | 0 | 0 | 0 | 0 | 0 | WATAF |
+| 0 | 108 244 149 | 0 | 0 | 0 | 0 | 0 | WATAR WATDF WATDR |
+| 0.18 | 146 168 184 | 0 | 0 | 0 | 0 | 0 | WATBF |
+| 0.18 | 146 168 184 | 0 | 0 | 0.15 | 0 | 0 | WATBR |
+| 0 | 164 149 119 | 0 | 0 | 0 | 0 | 0 | WATCF WATCR |
+| 0.2 | 192 162 50 | 1 | 0 | 0.2 | 0 | 0 | TFUKUOKA TSEBRING |
+| 0.1 | 0 0 0 | 0.3 | 0 | 0.2 | 0 | 0 | TFUKUOKA2 |
+| 0 | 192 192 200 | 0.3 | 0 | 0.2 | 0 | 0 | THOCKEN THOCKEN3 |
+| 0.4 | 192 192 200 | 0.4 | 0.3 | 0.2 | 0 | 0 | THOCKEN2 |
+| 0.2 | 246 222 188 | 0.3 | 0 | 0.2 | 0 | 0 | TMONZA |
+| 0.6 | 75 75 75 | 0.6 | 0.4 | 0.2 | 0 | 0 | TMONZA2 |
+| 0.1 | 0 0 0 | 0.2 | 0 | 0.2 | 0 | 0 | TROCK TSEBRING2 TSILVER TSILVER3 TSPRING2 TSPRING3 |
+| 0.2 | 200 200 200 | 1 | 0 | 0.2 | 0 | 0 | TROCK2 |
+| 0.2 | 140 140 150 | 0.2 | 0 | 0.2 | 0 | 0 | TSCHILT |
+| 0.7 | 140 140 150 | 0.4 | 0 | 0.2 | 0 | 0 | TSCHILT2 |
+| 0.9 | 90 90 90 | 0.6 | 0.7 | 0.2 | 0 | 0 | TSILVER2 |
+| 0 | 195 132 116 | 1 | 0 | 0.2 | 0 | 0 | TSPRING |
+| 1 | 29 38 65 | 0 | 0 | 0.14 | 0.55 | 0 | FR3TPF |
+
+## 4. Cars
+
+`class p.s` = class, page and slot on CAR.UI (16 a page); `(time X)` = TIME_CAR_GROUP_TYPE when it differs (time targets). Liveries: `*` = DEFAULT; `* A B :QUESTION` = these letters, all with the picture QUESTION (the `?` thumbnail). The first letter is the
+one a new profile and a race file without `:VALID_LIVERY` give the player. `sp` = SPEECH_TYPE sample. Performance numbers, engine and so on: CARDATA.DAT.
+
+Classes in button order: VINTAGE 6, CLASSIC 27, MODERN 20, PERFORMANCE 28, HIGH_PERFORMANCE 24, OFFROAD 30, RALLY 13. VINTAGE is refused in modes OVERTAKE, DUEL, DRAFTING, RELAY, DRIVING_SKILLS, SECONDS_OUT, TIMEATTACK.
+
+| # | car | class p.s | shown name | short name | model folder | liveries in file order (letter:picture) | sp |
+|---|---|---|---|---|---|---|---|
+| 0 | MODEL_T | VINTAGE 1.1 | 1923 MODEL T SEDAN | '23 MODEL T | MODELT | *:MODELTD | 42 |
+| 1 | MODEL_A | VINTAGE 1.2 | 1931 MODEL A ROADSTER | '31 MODEL A | MODELA | *:MODELAD A:MODELAA B:MODELAB C:MODELAC | 44 |
+| 2 | 46_CONVERTIBLE | VINTAGE 1.3 | 1946 SUPER DELUXE CONVERTIBLE | '46 SUPER DELUXE | 46CONV | *:CONV46D A:CONV46A B:CONV46B C:CONV46C | 7 |
+| 3 | 49_COUPE | VINTAGE 1.4 | 1949 STANDARD COUPE | '49 STANDARD COUPE | 49COUPE | *:49COUPED A:49COUPEA B:49COUPEB C:49COUPEC | 8 |
+| 4 | 49_COUPE_MOVIE | VINTAGE 1.5 | 1949 MERCURY EIGHT COUPE | '49 EIGHT COUPE | 49MOVIE | *:49MOVIED | 9 |
+| 5 | THUNDERBIRD | CLASSIC 1.1 | 1955 THUNDERBIRD | '55 THUNDERBIRD | TBIRD | *:TBIRDD A:TBIRDA B:TBIRDB C:TBIRDC | 10 |
+| 6 | TBIRD_62 | CLASSIC 1.2 | 1962 THUNDERBIRD SPORTS ROADSTER | '62 THUNDERBIRD | TBIRD62 | A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 15 |
+| 7 | GALAXY_64 | CLASSIC 1.3 | 1964 GALAXIE 500 XL CONVERTIBLE | '64 GALAXIE 500 | 64GALAX | *:GALAX64D A:GALAX64A B:GALAX64B C:GALAX64C | 12 |
+| 8 | THUNDERBIRD_66 | CLASSIC 1.4 | 1966 THUNDERBIRD CONVERTIBLE | '66 THUNDERBIRD | 66TBIRD | *:TBIRD66D A:TBIRD66A B:TBIRD66B C:TBIRD66C | 15 |
+| 9 | FAIRLANE_500 | CLASSIC 1.5 | 1966 FAIRLANE 500 | '66 FAIRLANE 500 | FRL500 | * A B C :QUESTION | 14 |
+| 10 | FAIRLANE_66 | CLASSIC 1.6 | 1966 FAIRLANE GT CONVERTIBLE | '66 FAIRLANE GT | 66FAIR | *:FAIRLND A:FAIRLNA B:FAIRLNB C:FAIRLNC | 14 |
+| 11 | MUSTANG_68 | CLASSIC 1.7 | 1968 MUSTANG COUPE | '68 MUSTANG | MUST68C | *:MST68CD A:MST68CA B:MST68CB C:MST68CC D1:MST68CD1 C1:MST68CC1 B1:MST68CB1 A1:MST68CA1 | 16 |
+| 12 | MUSTANG_68B | CLASSIC 1.8 | 1968 MUSTANG GT FASTBACK | '68 MUSTANG GT | MUST68B | *:MST68GD A:MST68GA B:MST68GB C:MST68GC D1:MST68GD1 A1:MST68GA1 B1:MST68GB1 C1:MST68GC1 D2:MST68GD2 A2:MST68GA2 B2:MST68GB2 C2:MST68GC2 | 17 |
+| 13 | ESCORT_DX | CLASSIC 1.9 | 1969 ESCORT DE LUXE | '69 ESCORT DE LUXE | ESCRSDX | *:ESCRSDXD A:ESCRSDXA B:ESCRSDXB C:ESCRSDXC | 51 |
+| 14 | BOSS_302 | CLASSIC 1.10 | 1969 MUSTANG BOSS 302 | '69 BOSS 302 | BOSS302 | A:BOS302A B:BOS302B C:BOS302C D1:BOS302D1 A1:BOS302A1 B1:BOS302B1 C1:BOS302C1 D2:BOS302D2 A2:BOS302A2 B2:BOS302B2 C2:BOS302C2 *:BOS302D | 17 |
+| 15 | FALCON_XY_HO | CLASSIC 1.11 | 1970 XY FALCON GT-HO PHASE III | '70 FALCON GT-HO | XYFALCN | *:XYFALCND A:XYFALCNA B:XYFALCNB C:XYFALCNC | 21 |
+| 16 | CAPRI_RS2600_70 | CLASSIC 1.12 (time MODERN) | 1970 CAPRI Mk I RS2600 | '70 CAPRI RS2600 | CAPRS26 | *:CAPRIB A:CAPRIA B:CAPRIC C:CAPRID | 40 |
+| 17 | GT70 | CLASSIC 1.13 | 1971 GT70 ROAD CAR CONCEPT | '71 GT70 ROAD CAR | GT70 | *:GT70D | 37 |
+| 18 | BOSS_351 | CLASSIC 1.14 | 1971 MUSTANG BOSS 351 | '71 MUSTANG BOSS 351 | BOS351 | *:QUESTION | 18 |
+| 19 | MACH1_AGENT | CLASSIC 1.15 | 1971 MUSTANG MACH I SPORTSROOF | '71 MUSTANG MACH 1 | MACH1A | *:MACH1AD | 18 |
+| 20 | RANCH_1972 | CLASSIC 1.16 | 1972 RANCHERO GT | '72 RANCHERO GT | 72RANCH | *:RANCHD A:RANCHA B:RANCHB C:RANCHC | 19 |
+| 21 | CAPRI_1600_GT | CLASSIC 2.1 | 1972 CAPRI Mk I 1600 GT | '72 CAPRI 1600 GT | CAPGT16 | A:CAPGT16A B:CAPGT16B C:CAPGT16C *:CAPGT16D | 40 |
+| 22 | MACH1_SIXTY | CLASSIC 2.2 | 1973 MUSTANG MACH I CONVERTIBLE | '73 MUSTANG MACH 1 | MACH1S | *:MACH1SD | 20 |
+| 23 | FALCON_XB_GT | CLASSIC 2.3 | 1973 XB FALCON GT | '73 FALCON GT | XB | *:FALCXBD A:FALCXBA B:FALCXBB C:FALCXBC | 21 |
+| 24 | ESCORT_RS2000_73 | CLASSIC 2.4 | 1973 ESCORT RS2000 | '73 ESCORT RS2000 | 73ESCRS | *:ESCORTD A:ESCORTA B:ESCORTB C:ESCORTC | 51 |
+| 25 | GRAN_TORINO | CLASSIC 2.5 | 1975 GRAN TORINO SPORT | '75 GRAN TORINO | G_TORINO | *:TORINOD A:TORINOA B:TORINOB C:TORINOC D1:TORINOD1 C1:TORINOC1 | 22 |
+| 26 | RANCH_1975 | CLASSIC 2.6 | 1975 RANCHERO 500 | '75 RANCHERO 500 | 75RANCH | C:75RNCD *:75RNCA A:75RNCC B:75RNCB | 19 |
+| 27 | CAPRI_78 | CLASSIC 2.7 | 1978 CAPRI Mk III 3.0 S | '78 CAPRI 3.0 S | 78CAP | *:78CAPD A:78CAPA B:78CAPB C:78CAPC | 41 |
+| 28 | CAPRI_85 | MODERN 1.1 | 1985 CAPRI Mk III 2.8 INJECTION | '85 CAPRI 2.8 INJECTION | 85CAP | *:CAPMK3D A:CAPMK3A B:CAPMK3B C:CAPMK3C | 41 |
+| 29 | CAPRI_87 | MODERN 1.2 | 1987 CAPRI Mk III 280 (TURBO TECHNICS) | '87 CAPRI 280 | 87CAP | *:87CAPD | 41 |
+| 30 | MUSTANG_1993 | MODERN 1.3 | 1993 MUSTANG GT 5.0 | '93 MUSTANG 5.0 | FOXBODY | *:FOXMSTD C:FOXMSTC B:FOXMSTB A:FOXMSTA D1:FOXMSTD1 C1:FOXMSTC1 B1:FOXMSTB1 A1:FOXMSTA1 D2:FOXMSTD2 C2:FOXMSTC2 B2:FOXMSTB2 A2:FOXMSTA2 | 53 |
+| 31 | POWERSTROKE | MODERN 1.4 | 1994 POWERSTROKE CONCEPT | '94 POWERSTROKE | POWERST | *:POWERD A:POWERA B:POWERB C:POWERC | 48 |
+| 32 | EXPEDITION_98 | MODERN 1.5 (time OFFROAD) | 1998 EXPEDITION EDDIE BAUER EDITION | '98 EXPEDITION | 98EXPED | *:BAUERD | 28 |
+| 33 | TAURUS_SHO | MODERN 1.6 | 1999 TAURUS SHO | '99 TAURUS SHO | TAURSHO | *:TRSHOD C:TRSHOC B:TRSHOB A:TRSHOA D1:TRSHOD1 C1:TRSHOC1 B1:TRSHOB1 A1:TRSHOA1 D2:TRSHOD2 C2:TRSHOC2 B2:TRSHOB2 A2:TRSHOA2 | 23 |
+| 34 | PUMA | MODERN 1.7 | 1999 FORD RACING PUMA | '99 FORD RACING PUMA | PUMA_AL | *:PUMAD A:PUMAA B:PUMAB C:PUMAC | 49 |
+| 35 | FORTYNINE | MODERN 1.8 | 2001 FORTYNINE CONCEPT | '01 FORTYNINE | FORTYNIN | *:FORTYD A:FORTYA B:FORTYB C:FORTYC | 35 |
+| 36 | CROWN_VICTORIA | MODERN 1.9 | 2002 CROWN VICTORIA LX SPORT | '02 CROWN VICTORIA | CROWNV | *:CROWNVD A:CROWNVA B:CROWNVB C:CROWNVC | 23 |
+| 37 | FOCUS_SVT | MODERN 1.10 | 2002 SVT FOCUS | '02 SVT FOCUS | FOCUSSVT | *:FOCSVTD A:FOCSVTA B:FOCSVTB C:FOCSVTC | 54 |
+| 38 | THUNDERBIRD_2002 | MODERN 1.11 | 2002 THUNDERBIRD CONVERTIBLE | '02 THUNDERBIRD | TBIRD2 | *:TBIRD22D A:TBIRD22A B:TBIRD22B C:TBIRD22C | 56 |
+| 39 | THUNDERBIRD_MOVIE | MODERN 1.12 | 2003 THUNDERBIRD 007 EDITION | '03 L.E. THUNDERBIRD | TBIRDM | *:TBIRDMD | 6 |
+| 40 | MUSTANG_GT03 | MODERN 1.13 | 2003 MUSTANG GT | '03 MUSTANG GT | COBRA | * A B C :QUESTION | 53 |
+| 41 | FALCON_XR6 | MODERN 1.14 | 2003 BA FALCON XR6 | '03 FALCON XR6 | FALCN6 | *:FALCN6D A:FALCN6A B:FALCN6B C:FALCN6C | 31 |
+| 42 | MONDEO_ST220 | MODERN 1.15 | 2004 MONDEO ST220 | '04 MONDEO ST220 | MONDEO | *:MOND20D A:MOND20A B:MOND20B C:MOND20C | 43 |
+| 43 | MONDEO_TDCI | MODERN 1.16 | 2004 MONDEO ST TDCi | '04 MONDEO ST TDCi | MONDE2 | B:MONDDCB C:MONDDCC *:MONDDCD A:MONDDCA | 43 |
+| 44 | FIESTA_ST | MODERN 2.1 | 2004 FIESTA ST | '04 FIESTA ST | FIESTAST | *:FIESTD A:FIESTA B:FIESTB C1:FIESTC1 B1:FIESTB1 A1:FIESTA1 C:FIESTC D1:FIESTD1 D2:FIESTD2 C2:FIESTC2 B2:FIESTB2 A2:FIESTA2 | 54 |
+| 45 | MUSTANG_2005_V6 | MODERN 2.2 | 2005 MUSTANG V6 CONVERTIBLE | '05 MUSTANG V6 | V6MUST | *:MSTCVD A:MSTCVA B:MSTCVB C:MSTCVC | 5 |
+| 46 | MUSTANG_2005_V6_CLONE | MODERN 2.3 | 2005 MUSTANG V6 | '05 MUSTANG V6 | V6MUS2 | B:V6MUS2B C:V6MUS2C *:V6MUS2D A:V6MUS2A | 5 |
+| 47 | F150_STX | MODERN 2.4 (time OFFROAD) | 2006 F-150 STX | '06 F-150 STX | F150FX4 | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 28 |
+| 48 | 66_GT40 | PERFORMANCE 1.1 | 1966 GT40 Mk I | '66 GT40 Mk I | 66GT40 | * A B C :QUESTION | 34 |
+| 49 | RCODE | PERFORMANCE 1.2 (time MODERN) | 1966 FAIRLANE 500 R-CODE | '66 FAIRLANE R-CODE | FRL500 | * A B C :QUESTION | 14 |
+| 50 | SHELBY_GT500 | PERFORMANCE 1.3 | 1967 SHELBY MUSTANG GT500 | '67 SHELBY GT500 | 67GT500 | *:GT500D C:GT500C B:GT500B A:GT500A D1:GT500D1 C1:GT500C1 B1:GT500B1 A1:GT500A1 D2:GT500D2 C2:GT500C2 B2:GT500B2 A2:GT500A2 | 16 |
+| 51 | BOSS_429 | PERFORMANCE 1.4 | 1969 MUSTANG BOSS 429 | '69 BOSS 429 | BOSS429 | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 17 |
+| 52 | RS200_PERFORMANCE | PERFORMANCE 1.5 | 1985 RS200 | '85 RS200 | RS200 | *:RS200ED A:RS200EA B:RS200EB C:RS200EC | 50 |
+| 53 | RS500 | PERFORMANCE 1.6 | 1987 SIERRA RS500 COSWORTH | '87 SIERRA RS500 | RS500 | *:SIERRAA A:SIERRAB B:SIERRAC C:SIERRAD | 52 |
+| 54 | ESCORT_RS | PERFORMANCE 1.7 | 1992 ESCORT RS COSWORTH | '92 ESCORT RS COSWORTH | 92ESCRS | *:ESCORRSD A:ESCORRSA B:ESCORRSB C:ESCORRSC | 24 |
+| 55 | MACH3 | PERFORMANCE 1.8 | 1992 MUSTANG MACH III CONCEPT | '92 MUSTANG MACH III | MACH3 | A:MACH3A B:MACH3B C:MACH3C *:MACH3D | 47 |
+| 56 | TICKFORD_TS50 | PERFORMANCE 1.9 (time MODERN) | 1999 AU FALCON TICKFORD TS50 | '99 FALCON TS50 | TS50TF | * A B C :QUESTION | 31 |
+| 57 | COBRA_1999 | PERFORMANCE 1.10 (time MODERN) | 1999 MUSTANG SVT COBRA | '99 SVT COBRA | COBRA | * A B C :QUESTION | 53 |
+| 58 | SVT_THUNDER | PERFORMANCE 1.11 (time OFFROAD) | 2000 EXPEDITION SVT THUNDER CONCEPT | '00 SVT THUNDER CONCEPT | 98EXPED | *:BAUERD | 28 |
+| 59 | FOCUS_FR200 | PERFORMANCE 1.12 | 2001 FOCUS FR200 | '01 FOCUS FR200 | FR200 | B:FR200B A:FR200A *:FR200D C:FR200C | 32 |
+| 60 | LIGHTNING_SVT | PERFORMANCE 1.13 (time MODERN) | 2002 F-150 SVT LIGHTNING | '02 SVT LIGHTNING | LIGHTNIN | *:LIGHTD A:LIGHTA B:LIGHTB C:LIGHTC | 3 |
+| 61 | FALCON_XR8 | PERFORMANCE 1.14 (time MODERN) | 2003 BA FALCON XR8 | '03 FALCON XR8 | FALCON | *:FALCD A:FALCA B:FALCB C:FALCC | 31 |
+| 62 | VISOS | PERFORMANCE 1.15 | 2003 VISOS CONCEPT | '03 VISOS | VISOS | *:VISOSD | 58 |
+| 63 | MUSTANG_CON | PERFORMANCE 1.16 | 2003 MUSTANG GT CONCEPT | '03 MUSTANG GT CONCEPT | CNMUST | *:CNMUSTD A:CNMUSTB B:CNMUSTC C:CNMUSTA | 5 |
+| 64 | LIGHTNING_SVT_2004 | PERFORMANCE 2.1 (time MODERN) | 2004 SVT LIGHTNING CONCEPT | '04 SVT LIGHTNING | 04LIGHT | B:LIGHT04B C:LIGHT04C *:LIGHT04D A:LIGHT04A | 4 |
+| 65 | MUSTANG_2005 | PERFORMANCE 2.2 | 2005 MUSTANG GT | '05 MUSTANG GT | 05MUST | *:05MUSTD A:05MUSTA B:05MUSTB C:05MUSTC | 5 |
+| 66 | SHELBY_SUPERSNAKE | HIGH_PERFORMANCE 1.1 | 1967 SHELBY GT500 "SUPER SNAKE" | '67 "SUPER SNAKE" | 67GT5SS | *:67GT5SD | 16 |
+| 67 | RS200_EVOLUTION | HIGH_PERFORMANCE 1.2 | 1986 RS200 EVOLUTION | '86 RS200 EVOLUTION | RS20E | *:RS200ED A:RS200EA B:RS200EB C:RS200EC | 50 |
+| 68 | GT90 | HIGH_PERFORMANCE 1.3 (time PERFORMANCE) | 1995 GT90 CONCEPT | '95 GT90 | GT90 | B:GT90B A:GT90A *:GT90D C:GT90C | 38 |
+| 69 | INDIGO | HIGH_PERFORMANCE 1.4 (time PERFORMANCE) | 1996 INDIGO CONCEPT | '96 INDIGO | INDIGO | *:INDIGOD A:INDIGOA B:INDIGOB C:INDIGOC | 39 |
+| 70 | FR500 | HIGH_PERFORMANCE 1.5 (time PERFORMANCE) | 1999 MUSTANG FR500 CONCEPT | '99 MUSTANG FR500 | FR500 | *:FR500D A:FR500A B:FR500B C:FR500C | 45 |
+| 71 | COBRA | HIGH_PERFORMANCE 1.6 (time PERFORMANCE) | 2000 MUSTANG SVT COBRA R | '00 SVT COBRA R | COBRA | *:COBRAD A:COBRAA B:COBRAB C:COBRAC | 53 |
+| 72 | TAURUS_STOCK_A | HIGH_PERFORMANCE 1.7 (time PERFORMANCE) | 2002 TAURUS STOCK CAR | '02 TAURUS STOCK CAR | TAURUSA | *:TSAD1 A:TSAD2 B:TSAA1 C:TSAA2 | 55 |
+| 73 | FORD_GT | HIGH_PERFORMANCE 1.8 (time PERFORMANCE) | 2002 FORD GT CONCEPT | '02 FORD GT | FORDGT | *:FORDGTD A:FORDGTA B:FORDGTB C:FORDGTC | 34 |
+| 74 | FPV_BOSS_290 | HIGH_PERFORMANCE 1.9 (time PERFORMANCE) | 2003 BA GT BOSS 290 | '03 BA GT BOSS 290 | FALCON | C * A B :QUESTION | 31 |
+| 75 | FR100 | HIGH_PERFORMANCE 1.10 (time PERFORMANCE) | 2003 FR100 CONCEPT | '03 FR100 | FR100 | *:FR100D | 36 |
+| 76 | ADRENALIN | HIGH_PERFORMANCE 1.11 (time PERFORMANCE) | 2004 SVT SPORT TRAC ADRENALIN CONCEPT | '04 SVT ADRENALIN | ADREN | A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 4 |
+| 77 | MUSTANG_GTR | HIGH_PERFORMANCE 1.12 (time PERFORMANCE) | 2004 MUSTANG GT-R CONCEPT | '04 MUSTANG GT-R | MUSTGTR | *:MSTGTRD C:MSTGTRC B:MSTGTRB A:MSTGTRA D1:MSTGTRD1 C1:MSTGTRC1 B1:MSTGTRB1 A1:MSTGTRA1 | 46 |
+| 78 | FOCUS_AIR_FORCE | HIGH_PERFORMANCE 1.13 (time PERFORMANCE) | 2005 SCCA FOCUS (AIR FORCE RESERVE) | '05 SCCA FOCUS (USAF) | FOCUSAIR | *:FOCAIRD | 57 |
+| 79 | SHELBY_GR1 | HIGH_PERFORMANCE 1.14 (time PERFORMANCE) | 2005 SHELBY GR-1 CONCEPT | '05 SHELBY GR-1 | SHELGR1 | *:SHELGRD A:SHELGRA B:SHELGRB C:SHELGRC | 36 |
+| 80 | 2006_FORD_GT | HIGH_PERFORMANCE 1.15 (time PERFORMANCE) | 2006 FORD GT | '06 FORD GT | FORDGT2 | *:FORDG2D A:FORDG2A B:FORDG2B C:FORDG2C D1:FORDG2D1 A1:FORDG2A1 B1:FORDG2B1 C1:FORDG2C1 D2:FORDG2D2 A2:FORDG2A2 B2:FORDG2B2 C2:FORDG2C2 | 34 |
+| 81 | F1_1948 | OFFROAD 1.1 | 1948 F1 PICKUP | '48 F1 PICKUP | 1948_F1 | *:48F1D A:48F1A B:48F1B C:48F1C | 27 |
+| 82 | F100_1956 | OFFROAD 1.2 | 1956 F-100 | '56 F-100 | F100_56 | *:F10056D A:F10056A B:F10056B C:F10056C | 11 |
+| 83 | F100_1965 | OFFROAD 1.3 | 1965 F-100 | '65 F-100 | F100_65 | *:F10065D A:F10065A B:F10065B C:F10065C | 13 |
+| 84 | BRONCO_66 | OFFROAD 1.4 | 1966 BRONCO WAGON | '66 BRONCO WAGON | 66BRONC | *:BRNCOD A:BRNCOC B:BRNCOB C:BRNCOA | 11 |
+| 85 | F150 | OFFROAD 1.5 | 1998 F-150 4x4 | '98 F-150 4x4 | F150 | *:F150D A:F150A B:F150B C:F150C | 28 |
+| 86 | EXPEDITION_98_XLT | OFFROAD 1.6 | 1998 EXPEDITION XLT | '98 EXPEDITION | 98EXPED | *:BAUERD | 28 |
+| 87 | EQUATOR | OFFROAD 1.7 | 2000 EQUATOR CONCEPT | '00 EQUATOR CONCEPT | EQUATOR | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 29 |
+| 88 | 2001_ESCAPE | OFFROAD 1.8 | 2001 ESCAPE XLT | '01 ESCAPE XLT | 01ESCAP | *:ESCAPED C:ESCAPEA | 26 |
+| 89 | MIGHT350 | OFFROAD 1.9 | 2002 MIGHTY F-350 CONCEPT | '02 MIGHTY F-350 | MIGHT350 | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 30 |
+| 90 | F350 | OFFROAD 1.10 | 2002 FLARESIDE F-350 XLT SPORT | '02 F-350 XLT | F350 | *:F350D A:F350A B:F350B C:F350C | 30 |
+| 91 | EXPLORER | OFFROAD 1.11 | 2002 EXPLORER SPORT TRAC XLT | '02 EXPLORER SPORT TRAC | EXPLORER | *:EXPLORED A:EXPLOREA B:EXPLOREB C:EXPLOREC | 26 |
+| 92 | F150_2004 | OFFROAD 1.12 | 2004 F-150 FX4 | '04 F-150 FX4 | F150_04 | *:F15004D A:F15004A B:F15004B C:F15004C | 29 |
+| 93 | F150FX4 | OFFROAD 1.13 | im you but better | F150FX4 | F150FX4 | A B D1 A1 * C B1 C1 D2 A2 B2 C2 :QUESTION | 29 |
+| 94 | BRONCO | OFFROAD 1.14 | 2004 BRONCO CONCEPT | '04 BRONCO CONCEPT | BRONCO | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 29 |
+| 95 | SUPERCHIEF | OFFROAD 1.15 | 2006 F-250 SUPER CHIEF CONCEPT | '06 F-250 SUPER CHIEF | CHIEF250 | * A B C :QUESTION | 48 |
+| 96 | RANGER | OFFROAD 1.16 | 2008 RANGER FX4 | '08 RANGER FX4 | RANGER | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 29 |
+| 97 | EXPLORER_2008 | OFFROAD 2.1 | 2008 EXPLORER ADVANCETRAC RSC | '08 EXPLORER | EXPLOR3R | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 26 |
+| 98 | SPORTRAC | OFFROAD 2.2 | 2008 EXPLORER SPORT TRAC LIMITED | '08 EXPLORER SPORT TRAC | SPORTRAC | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 26 |
+| 99 | EXPED | OFFROAD 2.3 | 2008 EXPEDITION LIMITED | '08 EXPEDITION | EXPED | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 26 |
+| 100 | ESCAPE | OFFROAD 2.4 | 2008 ESCAPE LIMITED | '08 ESCAPE | ESCAPE | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 26 |
+| 101 | F250SD | OFFROAD 2.5 | 2008 F-250 SUPER DUTY | '08 F-250 SUPER DUTY | F250SD | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 30 |
+| 102 | F350SD | OFFROAD 2.6 | 2008 F-350 SUPER DUTY | '08 F-350 SUPER DUTY | F350SD | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 30 |
+| 103 | F150_09 | OFFROAD 2.7 | 2009 F-150 FX4 | '09 F-150 FX4 | F150_09 | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 29 |
+| 104 | SRP_BRONCO_66 | RALLY 1.1 (time MODERN) | 1966 BRONCO WAGON (SRP) | '66 BRONCO WAGON (SRP) | SRPBRON | *:BRNCOD A:BRNCOC B:BRNCOB C:BRNCOA | 11 |
+| 105 | MUSTANG_RALLY | RALLY 1.2 (time MODERN) | 1968 MUSTANG FASTBACK (SRP) | '68 MUSTANG (SRP) | MUSTRAL | * C B A D1 C1 B1 A1 D2 C2 B2 A2 :MSTRLD | 17 |
+| 106 | GT70_OFFROAD | RALLY 1.3 (time MODERN) | 1971 GT70 RALLY CAR CONCEPT | '71 GT70 RALLY CAR | GT7R | *:GT70D | 37 |
+| 107 | CAPRI_1600_GT_RALLY | RALLY 1.4 (time MODERN) | 1972 CAPRI 1600 GT AWD (SRP) | '72 CAPRI 1600 GT (SRP) | CAPRLLY | B:CAPRID A:CAPRIA C:CAPRIC *:CAPRIB | 40 |
+| 108 | ESCORT_RS2000_73_RALLY | RALLY 1.5 (time MODERN) | 1973 ESCORT RS2000 (SRP) | '73 ESCORT RS2000 (SRP) | ESCRSRP | *:ESCORTD A:ESCORTA B:ESCORTB C:ESCORTC | 51 |
+| 109 | RS200 | RALLY 1.6 (time MODERN) | 1985 RS200 (SRP) | '85 RS200 (SRP) | RS2RP | *:RS200RD A:RS200RA B:RS200RB C:RS200RC | 50 |
+| 110 | RS500_RALLY | RALLY 1.7 (time MODERN) | 1987 SIERRA RS500 COSWORTH (SRP) | '87 SIERRA RS500 (SRP) | RS50R | *:SIERRAA A:SIERRAB B:SIERRAC C:SIERRAD | 52 |
+| 111 | ESCORT_RS_RALLY | RALLY 1.8 (time MODERN) | 1992 ESCORT RS COSWORTH (SRP) | '92 ESCORT RS (SRP) | 92ESCRA | C:ESCORRSC *:ESCORRSD A:ESCORRSA B:ESCORRSB | 24 |
+| 112 | FOCUS_WRC | RALLY 1.9 (time MODERN) | 1999 FOCUS WRC TEST CAR | '99 FOCUS WRC | FOCUSWRC | *:FOCWRCD A:FOCWRCA | 33 |
+| 113 | PUMA_RALLY | RALLY 1.10 (time MODERN) | 1999 FORD RACING PUMA (SRP) | '99 RACING PUMA (SRP) | PUMARAL | *:PUMAD A:PUMAA B:PUMAB C:PUMAC | 49 |
+| 114 | EX | RALLY 1.11 (time MODERN) | 2001 EX CONCEPT | '01 EX CONCEPT | EX | *:EXD A:EXA B:EXB C:EXC | 25 |
+| 115 | FIESTA_RALLYE | RALLY 1.12 (time MODERN) | 2004 FIESTA RALLYE CONCEPT | '04 FIESTA RALLYE | FIESTAST | A2 * A B C1 B1 A1 C D1 D2 C2 B2 :FIESTD | 54 |
+| 116 | EXPLORER_ADR | RALLY 1.13 (time OFFROAD) | 2005 EXPLORER SPORT TRAC ADRENALIN EDITION | '05 SPORT TRAC ADRENALIN | EXPLORER | B:EXPLOREB C:EXPLOREC *:EXPLORED A:EXPLOREA | 26 |
+| 117 | 46_CONVERTIBLE_CLASSIC | CLASSIC 2.8 | !!clone!! 1946 SUPER DELUXE CONVERTIBLE | '46 SUPER DELUXE | 46CONV | *:CONV46D A:CONV46A B:CONV46B C:CONV46C | 7 |
+| 118 | F1_1948_CLONE | VINTAGE 1.6 | !!clone!! 1948 F1 PICKUP | '48 F1 PICKUP | 1948_F1 | *:48F1D A:48F1A B:48F1B C:48F1C | 27 |
+| 119 | 49_COUPE_CLASSIC | CLASSIC 2.9 | !!clone!! 1949 STANDARD COUPE | '49 STANDARD COUPE | 49COUPE | *:49COUPED A:49COUPEA B:49COUPEB C:49COUPEC | 8 |
+| 120 | 49_COUPE_MOVIE_CLASSIC | CLASSIC 2.10 | !!clone!! 1949 MERCURY EIGHT COUPE | '49 EIGHT COUPE | 49MOVIE | *:49MOVIED | 9 |
+| 121 | BRONCO_66_CLASSIC | CLASSIC 2.11 | !!clone!! 1966 BRONCO WAGON | '66 BRONCO WAGON | 66BRONC | *:BRNCOD A:BRNCOC B:BRNCOB C:BRNCOA | 11 |
+| 122 | GT70_PERFORMANCE | PERFORMANCE 2.3 | !!secret!! 1971 GT70 ROAD CAR FR3 EDITION | '71 GT70 FR3 EDITION | GT70 | *:GT70D | 37 |
+| 123 | RANCH_1975_OFFROAD | OFFROAD 2.8 | !!clone!! 1975 RANCHERO 500 | '75 RANCHERO 500 | 75RANCH | C:75RNCD *:75RNCA A:75RNCC B:75RNCB | 19 |
+| 124 | EX_PERFORMANCE | PERFORMANCE 2.4 | !!clone!! 2001 EX CONCEPT | '01 EX CONCEPT | EX | *:EXD A:EXA B:EXB C:EXC | 25 |
+| 125 | CAPRI_RS2600_EV | PERFORMANCE 2.5 | !!secret!! 1970 CAPRI Mk I RS2600 ELECTRIC | '70 CAPRI ELECTRIC | CAPRSEV | * A B C :QUESTION | 40 |
+| 126 | BMW_M3_GTR | HIGH_PERFORMANCE 1.16 (time PERFORMANCE) | BMW M3 GTR | BMW M3 GTR | BMWM3GTR | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 46 |
+| 127 | DEFEND | OFFROAD 2.9 | 2005 DEFENDER 90 | 2005 DEFENDER 90 | DEFEND | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 29 |
+| 128 | DISCO3 | OFFROAD 2.10 | DISCO3 | DISCO3 | DISCO3 | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 26 |
+| 129 | FREEL2 | OFFROAD 2.11 | 2007 FREELANDER 2 | 2007 FREELANDER 2 | FREEL2 | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 26 |
+| 130 | RRSPORT | OFFROAD 2.12 | 2006 RANGE ROVER SPORT | 2006 RANGE ROVER SPORT | RRSPORT | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 26 |
+| 131 | STORMER | OFFROAD 2.13 | RANGE STORMER CONCEPT | RANGE STORMER CONCEPT | STORMER | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 26 |
+| 132 | SVX | OFFROAD 2.14 | SVX CONCEPT | SVX CONCEPT | SVX | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 29 |
+| 133 | AUDI_R8 | HIGH_PERFORMANCE 2.1 (time PERFORMANCE) | AUDI R8 | AUDI R8 | AUDIR8 | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 34 |
+| 134 | BENTLEY_SPEED_EIGHT | HIGH_PERFORMANCE 2.2 (time PERFORMANCE) | BENTLEY SPEED EIGHT | BENTLEY SPEED EIGHT | BSPEED8 | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 58 |
+| 135 | BMW_LMR | HIGH_PERFORMANCE 2.3 (time PERFORMANCE) | BMW LMR | BMW LMR | BMWLMR | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 47 |
+| 136 | DOME_S101 | HIGH_PERFORMANCE 2.4 (time PERFORMANCE) | DOME S101 | DOME S101 | DOMES101 | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 34 |
+| 137 | LISTER_LMP | HIGH_PERFORMANCE 2.5 (time PERFORMANCE) | LISTER LMP | LISTER LMP | LSTRLMP | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 34 |
+| 138 | PANOZ_LMP_SPIDER | HIGH_PERFORMANCE 2.6 (time PERFORMANCE) | PANOZ LMP SPIDER | PANOZ LMP SPIDER | PANOZLMP | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 34 |
+| 139 | PILBEAM_MP84 | HIGH_PERFORMANCE 2.7 (time PERFORMANCE) | PILBEAM MP84 | PILBEAM MP84 | PLBMP84 | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 50 |
+| 140 | CHAMP_CAR | HIGH_PERFORMANCE 2.8 (time PERFORMANCE) | CHAMP CAR | CHAMP CAR | CHAMP | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 47 |
+| 141 | VEMAC_320R | PERFORMANCE 2.6 | VEMAC 320R | VEMAC 320R | VMC320R | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 32 |
+| 142 | MCLAREN_F1_GTR | PERFORMANCE 2.7 | MCLAREN F1 GTR | MCLAREN F1 GTR | MCLRNF1 | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 34 |
+| 143 | PANOZ_GTR1 | PERFORMANCE 2.8 | PANOZ GTR1 | PANOZ GTR1 | PANOZGTR | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 5 |
+| 144 | SINTURA_GTS | PERFORMANCE 2.9 | SINTURA GTS | SINTURA GTS | SNTRGTR | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 34 |
+| 145 | AUDI_TT | PERFORMANCE 2.10 | AUDI TT | AUDI TT | AUDITT | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 52 |
+| 146 | NOBLE_M12_GTO | PERFORMANCE 2.11 | NOBLE M12 GTO | NOBLE M12 GTO | NBLM12 | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 32 |
+| 147 | QUAIFE_GT1 | PERFORMANCE 2.12 | QUAIFE GT1 | QUAIFE GT1 | QFEGT1 | * A B C D1 A1 B1 C1 D2 A2 B2 C2 :QUESTION | 34 |
+
+**All 148 cars load and race in the original** (LIVE, `content-inventory_cars.py`: 25 races of six cars on TOVAL1F in one session, no failure; pictures in `artifacts/reference/work/content-inventory-check/cars/`).
+
+**Model checks.** Every livery letter offered exists in its model's texture list (`BININFO.BIN` table 11; 0x43da80 finds the letter, 0x43db10 checks that the model has it; a missing one would print "No livery %s for %s" and leave the
+default skin). Many models have more texture sets than lines (MODEL_T, GT70, VISOS, EXPEDITION_98, FR100 ...); only the lines are offered. Every picture named exists in `MATRIX` (372 pictures, 28 unused).
+Cars whose liveries all look the same (BMW_M3_GTR and the 15 cars 133 AUDI_R8..147 QUAIFE_GT1 have 12 letters but one skin) **still show `C CHANGE LIVERY`** and still cycle through 12 letters (LIVE for the key hint). Folders shared by several cars: 98EXPED (3), COBRA (3), FRL500 (2), GT70, EX, 46CONV, 49COUPE, 49MOVIE, 1948_F1, 66BRONC, 75RANCH, FALCON, F150FX4, EXPLORER, FIESTAST (2 each).
+Car folders not used by any car: 62TBD CAPRI DEBUG ESCORTRS FALCON05 FALCON70 FALCONXR FIESTA FOCUSRS FRCODE GR1 GT500 GTORINO M3__GTR MACH01 MUST68 RS2000 SIERRA TBIRD05 X04LIGHT X05MUST XBOSS302 XBOSS429 XBRONCO XCOBRA XFORDGT XGT90 XMUSTGTR XRS200.
+
+## 5. Modes in each context
+
+| context | modes |
+|---|---|
+| Ford Collection (free race) | all 11, in the order RACING, RACING_BOOST, ELIMINATION, OVERTAKE, DUEL, DRAFTING, RACELINE, RELAY, DRIVING_SKILLS, SECONDS_OUT, TIMEATTACK |
+| split screen | the same 11 (`:MULTIPLAYER` 1 for all) |
+| most laps a player can set (`:MAX_LAPS`; other modes have a fixed number) | 99 in RACING, RACING_BOOST, RACELINE, TIMEATTACK (also in RULES.DAT: ELIMINATION 99, OVERTAKE and DRAFTING 9, DUEL and RELAY 3, DRIVING_SKILLS and SECONDS_OUT 1) |
+| quick race | the files: RACING, RACING, RACING_BOOST, ELIMINATION, RACING, DUEL |
+| cups | RACING, RACING_BOOST, ELIMINATION, RACELINE, and in cup 10 OVERTAKE and DRAFTING |
+| challenges | RACING 1, RACING_BOOST 1, ELIMINATION 1, OVERTAKE 3, DUEL 4, DRAFTING 2, RACELINE 1, RELAY 3, DRIVING_SKILLS 5, SECONDS_OUT 4 (OPEN_4, OLD_4, BASE_1, WORK_2), TIMEATTACK 3 (TRACK_1, OLD_1, HATCH_4) |
+| attract demo | RACING, 10 laps, 6 AI cars, 120 s |
+| network (`multiplayer.md` 8) | RACING only; host chooses class (1..5, not HIGH_PERFORMANCE or RALLY), track, 1..9 laps |
+
+## 6. Race files
+
+`:PARTICIPANT` lines without `:VALID_LIVERY`: control PLAYER_ACTIVE or PLAYER_INACTIVE gets the **first** livery letter of its car (0x526990: `[car + 0x60]`), an AI gets 0 = chosen when the race is made (0x526fa0 -> 0x4dd120). No shipped race file has a `:VALID_LIVERY` line.
+**Only one rival is random.** The participants are walked from the last one in the file to the first (0x525ca0 puts each new one at the head). First AI: `seed = seed * 0x41c64e6d + 0x3039`, `i = (seed >> 16) & 0x7fff`;
+every later AI: `i = i + 1`, no draw. Then `i = i % n` (the reduced i is what the next one adds to) and the i-th free letter is taken **in letter-number order** (section 2: A A1 A2 B ... DEFAULT D1 D2), not in file order.
+Free = the car's letters less those that humans drive on the same car, n = their number. If the car has no more letters than there are humans, all of its letters count, and they are taken in file order. (Two humans with the same car and the same letter lower n by 2, so the last free letter is then never picked.) Vectors (emulated original code; file order):
+
+| seed before | file | player | rivals |
+|---|---|---|---|
+| 1700155430 (menu after a start) | QRACE_1 | DEFAULT | COBRA A, EX_PERFORMANCE DEFAULT, SHELBY_GT500 A2, TICKFORD_TS50 B, VISOS DEFAULT |
+| 1 | QRACE_4 | B | FR500 C, INDIGO B, FORD_GT A, SHELBY_GR1 DEFAULT, RS200_EVOLUTION C |
+| 12345 | QRACE_4 | B | FR500 A, INDIGO DEFAULT, FORD_GT C, SHELBY_GR1 B, RS200_EVOLUTION A |
+| 1 | TRACK_3 | DEFAULT | TAURUS_STOCK_A A, C, B, A, C |
+
+| file | track | mode, laps | player | rivals in file order |
+|---|---|---|---|---|
+| QRACE_1 | JAPBF | RACING 2 | CAPRI_RS2600_EV (DEFAULT) | COBRA EX_PERFORMANCE SHELBY_GT500 TICKFORD_TS50 VISOS |
+| QRACE_2 | FUKUOKA | RACING 2 | BOSS_302 (A) | FALCON_XY_HO GRAN_TORINO MUSTANG_68B MUSTANG_68 GT70 |
+| QRACE_3 | PACBF | RACING_BOOST 2 | ESCORT_RS_RALLY (C) | FOCUS_WRC PUMA_RALLY CAPRI_1600_GT_RALLY MUSTANG_RALLY ESCORT_RS2000_73_RALLY |
+| QRACE_4 | BAYAF | ELIMINATION 3 | GT90 (B) | FR500 INDIGO FORD_GT SHELBY_GR1 RS200_EVOLUTION |
+| QRACE_5 | ALASCF | RACING 2 | 2001_ESCAPE (DEFAULT) | EXPEDITION_98 F100_1956 F1_1948 F150_2004 F350 |
+| QRACE_6 | JAPAR | DUEL 3 | BMW_M3_GTR (DEFAULT) | FR500 FR100 MUSTANG_GTR GT90 TAURUS_STOCK_A |
+| AM_1 | ALASCF | RACING 10 | - | MUSTANG_RALLY PUMA_RALLY GT70_OFFROAD ESCORT_RS2000_73_RALLY RS500_RALLY ESCORT_RS_RALLY |
+| AM_2 | JAPCF | RACING 10 | - | SHELBY_GR1 GT90 FORD_GT INDIGO FR500 FOCUS_AIR_FORCE |
+| AM_3 | OVAL1F | RACING 10 | - | TAURUS_STOCK_A x 6 |
+| AM_4 | PACCF | RACING 10 | - | F150 F1_1948 F100_1956 F150_2004 FOCUS_WRC F100_1965 |
+| AM_5 | JAPBF | RACING 10 | - | FALCON_XR8 LIGHTNING_SVT_2004 COBRA THUNDERBIRD_MOVIE LIGHTNING_SVT FOCUS_SVT |
+| AM_6 | ALASBF | RACING 10 | - | F1_1948 F100_1956 F150_2004 FOCUS_WRC F100_1965 F350 |
+| AM_7 | ENGAF | RACING 10 | - | FALCON_XB_GT THUNDERBIRD_66 FAIRLANE_66 GALAXY_64 46_CONVERTIBLE GRAN_TORINO |
+
+**Cups** (rounds, titles, classes: `progression.md` 3.1). Icon and rivals; the cup model has the icon's name:
+
+| cup | icon | rivals (:CAR lines) |
+|---|---|---|
+| 1 | CMP_VIN | MUSTANG_68 ESCORT_RS2000_73 GT70 49_COUPE_CLASSIC GALAXY_64 |
+| 2 | CMP_OFF | RANCH_1975 46_CONVERTIBLE_CLASSIC 49_COUPE_MOVIE_CLASSIC FAIRLANE_66 THUNDERBIRD |
+| 3 | CMP_SCAR | F150_2004 BRONCO_66 2001_ESCAPE EXPEDITION_98 EXPLORER |
+| 4 | CMP_FOC | CAPRI_1600_GT MUSTANG_68B FALCON_XY_HO FALCON_XB_GT RANCH_1972 |
+| 5 | CMP_SVT | MUSTANG_1993 POWERSTROKE THUNDERBIRD_2002 CROWN_VICTORIA EXPEDITION_98 |
+| 6 | CMP_49 | F150_2004 F150 F100_1965 F100_1956 F350 |
+| 7 | CMP_NEW | FIESTA_ST MUSTANG_2005_V6 MONDEO_TDCI FORTYNINE PUMA |
+| 8 | CMP_RS | MODEL_T MODEL_A 46_CONVERTIBLE 49_COUPE 49_COUPE_MOVIE |
+| 9 | CMP_CLAS | RS200 FOCUS_WRC RS500_RALLY PUMA_RALLY MUSTANG_RALLY |
+| 10 | CMP_CON | LIGHTNING_SVT_2004 FALCON_XR8 MUSTANG_2005 ESCORT_RS COBRA |
+| 11 | CMP_EUR | MACH3 SHELBY_GT500 MUSTANG_CON MUSTANG_2005 COBRA |
+| 12 | CMP_FLAG | GRAN_TORINO MUSTANG_68B MACH1_AGENT CAPRI_RS2600_70 CAPRI_78 |
+| 13 | CMP_SIZE | FOCUS_AIR_FORCE TAURUS_STOCK_A FR500 FR100 INDIGO |
+| 14 | CMP_GT | GT90 FORD_GT SHELBY_GR1 SHELBY_SUPERSNAKE MUSTANG_GTR |
+
+**Challenges** (`progression.md` 4 has theme order, tracks, modes and laps). Player and rivals from the files, token model and token name. In the three RELAY files the player's team is three cars, one after the other
+(TEAM 1; the first PLAYER_ACTIVE, the others PLAYER_INACTIVE), and so is the rivals' team (TEAM 0; AI_ACTIVE, AI_INACTIVE, AI_INACTIVE):
+
+| file | theme | car | track, mode, laps | rivals | token model, name |
+|---|---|---|---|---|---|
+| BASE_1 | 3 BASE MODELS | ESCORT_DX | JAPAR SECONDS_OUT 1 | - | TOK_GT1 `BASE MODELS CHALLENGE TOKEN 1` |
+| BASE_2 | 3 BASE MODELS | CAPRI_78 | ENGAF DRAFTING 2 | MUSTANG_RALLY THUNDERBIRD_66 GRAN_TORINO RANCH_1975 MUSTANG_68B | TOK_GT2 `BASE MODELS CHALLENGE TOKEN 2` |
+| BASE_3 | 3 BASE MODELS | MUSTANG_2005_V6 | SANTA1F OVERTAKE 2 | MUSTANG_2005_V6_CLONE MUSTANG_1993 MUSTANG_GT03 MUSTANG_2005_V6 MUSTANG_1993 | TOK_GT3 `BASE MODELS CHALLENGE TOKEN 3` |
+| BASE_4 | 3 BASE MODELS | F150 | ALASCF DRIVING_SKILLS 2 | - | TOK_GT4 `BASE MODELS CHALLENGE TOKEN 4` |
+| EURO_1 | 4 EURO DESIGNS | CAPRI_RS2600_70 | BAYB ELIMINATION 3 | GT70 FALCON_XB_GT ESCORT_RS2000_73 CAPRI_1600_GT CAPRI_78 | TOK_MUS1 `EURO DESIGNS CHALLENGE TOKEN 1` |
+| EURO_2 | 4 EURO DESIGNS | MONDEO_ST220 | NTOWN1R RACING_BOOST 4 | FALCON_XR6 MONDEO_TDCI CROWN_VICTORIA TAURUS_SHO TICKFORD_TS50 | TOK_MUS2 `EURO DESIGNS CHALLENGE TOKEN 2` |
+| EURO_3 | 4 EURO DESIGNS | PUMA GT70_PERFORMANCE MONDEO_TDCI | OVAL2F RELAY 3 | PUMA 66_GT40 MONDEO_ST220 | TOK_MUS3 `EURO DESIGNS CHALLENGE TOKEN 3` |
+| EURO_4 | 4 EURO DESIGNS | RS200 | JUNGB DRIVING_SKILLS 2 | - | TOK_MUS4 `EURO DESIGNS CHALLENGE TOKEN 4` |
+| HATCH_1 | 5 HOT HATCHBACKS | VISOS | FWAY1F DUEL 3 | TICKFORD_TS50 EX_PERFORMANCE MACH3 GT70_PERFORMANCE LIGHTNING_SVT_2004 | TOK_SVT1 `HOT HATCHBACKS CHALLENGE TOKEN 1` |
+| HATCH_2 | 5 HOT HATCHBACKS | FOCUS_AIR_FORCE FOCUS_WRC FOCUS_SVT | TSCHILT RELAY 3 | FOCUS_AIR_FORCE FOCUS_FR200 FOCUS_SVT | TOK_SVT2 `HOT HATCHBACKS CHALLENGE TOKEN 2` |
+| HATCH_3 | 5 HOT HATCHBACKS | FOCUS_FR200 | TOPAN2F OVERTAKE 2 | RS500 MUSTANG_2005 ESCORT_RS LIGHTNING_SVT_2004 RS200_PERFORMANCE | TOK_SVT3 `HOT HATCHBACKS CHALLENGE TOKEN 3` |
+| HATCH_4 | 5 HOT HATCHBACKS | RS500_RALLY | PACBR TIMEATTACK 4 | - | TOK_SVT4 `HOT HATCHBACKS CHALLENGE TOKEN 4` |
+| OLD_1 | 1 OLDIES | GRAN_TORINO | DTOWN2F TIMEATTACK 3 | - | TOK_CON1 `OLDIES CHALLENGE TOKEN 1` |
+| OLD_2 | 1 OLDIES | FALCON_XY_HO BOSS_302 SHELBY_GT500 | FLORA RELAY 3 | FALCON_XB_GT MUSTANG_68B BOSS_429 | TOK_CON2 `OLDIES CHALLENGE TOKEN 2` |
+| OLD_3 | 1 OLDIES | TBIRD_62 | BEACH1F DUEL 3 | GALAXY_64 THUNDERBIRD THUNDERBIRD_66 FAIRLANE_66 FALCON_XY_HO | TOK_CON3 `OLDIES CHALLENGE TOKEN 3` |
+| OLD_4 | 1 OLDIES | F1_1948 | PACCF SECONDS_OUT 1 | - | TOK_CON4 `OLDIES CHALLENGE TOKEN 4` |
+| OPEN_1 | 6 OPEN-TOPS | 46_CONVERTIBLE | JAPAF RACING 1 | 46_CONVERTIBLE 49_COUPE 49_COUPE_MOVIE 49_COUPE 49_COUPE_MOVIE | TOK_TBR1 `OPEN-TOPS CHALLENGE TOKEN 1` |
+| OPEN_2 | 6 OPEN-TOPS | GALAXY_64 | FUKUOKA DRIVING_SKILLS 2 | - | TOK_TBR2 `OPEN-TOPS CHALLENGE TOKEN 2` |
+| OPEN_3 | 6 OPEN-TOPS | INDIGO | TOVAL1F RACELINE 6 | INDIGO x 5 | TOK_TBR3 `OPEN-TOPS CHALLENGE TOKEN 3` |
+| OPEN_4 | 6 OPEN-TOPS | EX | ICEBF SECONDS_OUT 1 | - | TOK_TBR4 `OPEN-TOPS CHALLENGE TOKEN 4` |
+| TRACK_1 | 2 TRACK BEASTS | FORD_GT | BAYAF TIMEATTACK 3 | - | TOK_GEN1 `TRACK BEASTS CHALLENGE TOKEN 1` |
+| TRACK_2 | 2 TRACK BEASTS | FR100 | ENGCR DRAFTING 2 | RS200_EVOLUTION GT90 MUSTANG_GTR FR500 SHELBY_GR1 | TOK_GEN2 `TRACK BEASTS CHALLENGE TOKEN 2` |
+| TRACK_3 | 2 TRACK BEASTS | TAURUS_STOCK_A | FUKUOKA DUEL 3 | TAURUS_STOCK_A x 5 | TOK_GEN3 `TRACK BEASTS CHALLENGE TOKEN 3` |
+| TRACK_4 | 2 TRACK BEASTS | SHELBY_GR1 | OVAL1F DRIVING_SKILLS 2 | - | TOK_GEN4 `TRACK BEASTS CHALLENGE TOKEN 4` |
+| WORK_1 | 7 WORKHORSES | POWERSTROKE | SANTA2F DRIVING_SKILLS 2 | - | TOK_TRK1 `WORKHORSES CHALLENGE TOKEN 1` |
+| WORK_2 | 7 WORKHORSES | F150_2004 | PACAR SECONDS_OUT 2 | - | TOK_TRK2 `WORKHORSES CHALLENGE TOKEN 2` |
+| WORK_3 | 7 WORKHORSES | F100_1956 | ALASBF OVERTAKE 2 | F100_1965 F1_1948 F100_1965 BRONCO_66 F100_1956 | TOK_TRK3 `WORKHORSES CHALLENGE TOKEN 3` |
+| WORK_4 | 7 WORKHORSES | F350 | DESAR DUEL 3 | RANCH_1975_OFFROAD EXPLORER F150 POWERSTROKE_OFFROAD F150_2004 | TOK_TRK4 `WORKHORSES CHALLENGE TOKEN 4` |
+
+## 7. Pictures
+
+A `graphics.pcg` directory entry points to a 128-byte header: +0x04 = 1 DXT3, 0 raw 32 bit; +0x08/+0x0c stored size; +0x10/+0x14 used size. **Raw pixels are stored R, G, B, then 255 - alpha** (LIVE: the title cars are red with a red
+tail light, the CMODE Mustang is blue, the CAR stripes are blue). Raw pictures: `BKGNDS` 49 CAR CMODE COBRABG F150 FORD GAMEF GRAPH MACH1BG; `BKGNDS/NET` NTLOB; `COMMON` GRADB GRADY; `GAME` STARTUS; `LOADING` LOAD _LOADBAR _LOADBR2. All others are DXT3.
+The raw backgrounds (all but the two loading bars) are 1920x1080 in a 2048x2048 picture; the DXT3 ones are 854x480 or 640x480.
+
+| archive | entries | use |
+|---|---|---|
+| MATRIX | 372 | car thumbnails, one per livery (238x174 or 119x87) |
+| TRACKS | 127 | track thumbnails (160x260 or 80x130), the reverse arrow is part of the picture |
+| RIBBONS | 129 | track maps, 128x128 |
+| CMPICON 16, CUPS 14, SHIELDS 7, TOKENS 28, TROPHIES 3, TROPHY 11, CHALL 8, COMMON/MODEICON 17 | | career screens, mode icons (11 of the 17 belong to a mode; ADV HEAD HILL MODEGLOW TEST TOW do not) |
+| CHALL/RWD1..RWD24 | 1 or 2 each | car pictures of the reward screen's CHALLENGE item, archive number from the number of challenges won (0x4c1570). No reward of that kind is left to earn (`progression.md` 1), so not seen |
+| HUD/*, LOADING 3, BOOT 10, COMMON 22, CTRLICON | | `hud.md`, `ui-*.md` |
+
+Placeholder pictures are part of the data, not an error: the OVAL1F photo is also the thumbnail of all ARENA tracks except TFUKUOKA and of the 14 "BOLD MOVES" tracks (BEACH3 HWOOD1 TOVAL1 RIVER1 SANTA2 SKID2 SUN1), and all 24
+ALASKA tracks share one picture. Wet / dry pairs share their map.
+
+## 8. Test vectors (MEM, LIVE)
+
+| input | output |
+|---|---|
+| car 0, 117, 122, 147 | MODEL_T, 46_CONVERTIBLE_CLASSIC, GT70_PERFORMANCE, QUAIFE_GT1 |
+| track 0, 16, 124 | BAYAF, FUKUOKA, FR3TPF |
+| CLASSIC page 2 slot 1 | CAPRI_1600_GT, shown `1972 CAPRI Mk I 1600 GT` |
+| HIGH_PERFORMANCE page 1, slots 1 and 16 | SHELBY_SUPERSNAKE, BMW_M3_GTR |
+| ENGLAND page 2 slot 5 | FUKUOKA `RACE TRACKS - MINATO CITY` |
+| JAPAN page 3 | OVAL1F, OVAL2F, FR3TPF `RACEWAYS - BLUE OVAL` |
+| OVAL page 7 | SUN1F, SUN1R |
+| first livery of BOSS_302, RANCH_1975, GT90, FIESTA_RALLYE, F150_STX | A, C, B, A2, DEFAULT |
+| text of TXT_CARS_F150FX4, TXT_TRACK_SHUFFLE_BAYAF | `im you but better`, `CITY LIMITS - ROUTE 50` |
+
+## 9. Live track check
+
+**All 125 tracks were loaded in the original**, one after another, once in Token Grab and once in Driving Skills (`content-inventory_gates.py`, MUSTANG_GTR alone, started as quick races); pictures of 27 of them after a short
+drive are in `artifacts/reference/work/content-inventory/races/`, of the others at the start in `.../work/content-inventory-check/live/`. **123 work; DTOWN3F and DTOWN3R crash the original.**
+
+**DTOWN3F and DTOWN3R (`L.A. DUEL - SKID ROW` and its reverse, OVAL 2.3 and 2.4) end the program while the track loads**, in every mode tried (RACING, Token Grab, Driving Skills: three times each track; DTOWN2F, loaded the same way, works). Access violation at 0x44248b in the
+TEXTURES.DXT reader 0x4420e0 (`content-inventory_crash.py`). Cause: record 263 (from 0) of both files, `SHADOW_HDR` (256x8, class 3), stores 32 bit pixels (8192 bytes) but lacks the flag 0x10 that says so; the reader takes it for DXT3 (2048 bytes) and
+reads the next record out of the pixels: name length 0xff000000. It checks nothing. No other TEXTURES.DXT of a track or car has this fault. The Rust reader (`dxt.rs`) recognises the case and loads both tracks. The menus offer them like all others. A
+rebuild that keeps them playable is better than the original here, not different by mistake. No quick race, cup, challenge or demo uses them.
+
+Length in metres (`f32 [[8f9e30] + 0x48]`), good/bad tokens (types SECONDS_OUT_1 / _BAD), gates; good tokens and gates counted by the running game (0x8e1388, 0x8e1590) and equal to the files on all 123 tracks (bad tokens: files only).
+All lengths agree with the Rust build's to 0.01 m.
+
+BAYAF 4097.24 67/72 48; BAYB 5597.28 28/40 71; BAYC 4726.02 28/40 56; FLORA 3623.17 28/40 57; FLORB 4551.07 28/40 64; FLORC 4143.74 28/40 61; JUNGA 3713.46 49/16 48; JUNGB 3471.11 49/16 48; JUNGC 4370.78 49/16 48; DESA 3602.68 49/16 48; DESB 3450.97 49/16 48; DESC 3142.39 49/16 48; OVAL2 2484.51 28/40 24; OVAL3 2975.32 28/40 26; SPRING 4372.70 28/40 61; SPRING2 3484.68 28/40 50; FUKUOKA 4110.47 69/50 59; ENGAF 3275.35 41/55 43; ENGAR 3278.25 59/47 47; ENGBF 3726.68 66/39 58; ENGBR 3727.22 67/70 54; ENGCF 3840.92 54/51 48; ENGCR 3844.34 60/58 47; JAPAF 4258.56 69/50 49; JAPAR 3962.25 3/400 49; JAPBF 4407.40 67/72 45; JAPBR 4408.91 60/65 54; JAPCF 4236.03 89/50 65; JAPCR 4236.25 70/42 59; PACAF 2956.38 49/16 48; PACAR 2899.82 49/16 48; PACBF 3258.47 49/16 48; PACBR 3268.60 49/16 48; PACCF 2931.10 49/16 48; PACCR 2927.94 49/16 48; ALASAF 2784.26 49/16 36; ALASAR 2766.10 49/16 36; ALASBF 2614.53 49/16 36; ALASBR 2607.40 49/16 36; ALASCF 2951.35 68/0 36; ALASCR 2981.11 68/0 36; OVAL1F 1478.57 28/40 21; OVAL2F 3164.00 49/49 36; BEACH1F 2790.98 28/40 21; BEACH1R 2778.96 28/40 21; BEACH2F 3817.71 28/40 21; BEACH2R 3842.86 28/40 21; DTOWN1F 3286.14 28/40 21; DTOWN1R 3272.02 28/40 21; DTOWN2F 1886.02 28/40 21; DTOWN2R 1876.07 28/40 21; DTOWN3F (crash) 28/40 21; DTOWN3R (crash) 28/40 21; FWAY1F 5272.37 28/40 21; FWAY1R 5268.49 28/40 21; NTOWN1F 2303.24 28/40 21; NTOWN1R 2322.92 28/40 21; NTOWN2F 2774.60 28/40 21; NTOWN2R 2783.09 28/40 21; NTOWN3F 2662.82 28/40 21; NTOWN3R 2644.87 28/40 21; SANTA1F 3345.78 28/40 21; SANTA1R 3336.51 28/40 21; TOPAN1F 4305.80 28/40 21; TOPAN1R 4297.48 28/40 21; TOPAN2F 3494.47 28/40 21; TOPAN2R 3491.36 28/40 21; BEACH3F 3100.29 28/40 21; BEACH3R 3114.59 28/40 21; HWOOD1F 3359.91 28/40 21; HWOOD1R 3348.92 28/40 21; TOVAL1F 1610.21 28/40 21; TOVAL1R 1606.95 28/40 21; RIVER1F 3652.07 28/40 21; RIVER1R 3650.01 28/40 21; SANTA2F 2538.12 28/40 20; SANTA2R 2511.49 28/40 25; SKID2F 2516.82 28/40 21; SKID2R 2505.07 28/40 21; SUN1F 3493.36 28/40 21; SUN1R 3606.69 28/40 21; ICEAF 3176.23 49/16 36; ICEAR 3182.12 49/16 36; ICEBF 3291.76 49/16 36; ICEBR 3291.76 49/16 36; ICECF 3481.30 49/16 36; ICECR 3468.25 49/16 36; ICEDF 3996.41 49/16 36; ICEDR 4001.17 49/16 36; DESAF 3099.16 49/16 36; DESAR 3087.38 49/16 36; DESBF 3148.21 49/16 36; DESBR 3126.54 49/16 36; DESCF 4597.29 49/16 36; DESCR 4582.93 49/16 36; DESDF 3823.25 49/16 36; DESDR 3794.88 49/16 36; WATAF 3549.77 49/16 36; WATAR 3552.52 49/16 36; WATBF 4869.12 49/16 36; WATBR 4860.87 49/16 36; WATCF 3585.56 49/16 36; WATCR 3557.37 49/16 36; WATDF 5556.98 49/16 36; WATDR 5548.89 49/16 36; TFUKUOKA 4112.67 28/40 21; TFUKUOKA2 4112.67 28/40 21; THOCKEN 6801.77 28/40 21; THOCKEN2 6801.77 28/40 21; THOCKEN3 2611.20 28/40 21; TMONZA 5757.86 28/40 21; TMONZA2 5757.86 28/40 21; TROCK 4048.19 28/40 21; TROCK2 2327.65 28/40 21; TSCHILT 5064.64 28/40 21; TSCHILT2 5064.64 28/40 21; TSEBRING 5895.83 28/40 21; TSEBRING2 5895.83 28/40 21; TSILVER 5102.89 28/40 21; TSILVER2 5102.89 28/40 21; TSILVER3 3573.67 28/40 21; TSPRING 4389.53 28/40 21; TSPRING2 4389.53 28/40 21; TSPRING3 3481.82 28/40 21; FR3TPF 3135.69 49/49 36.
+
+- **JAPAR has only 3 good tokens and 400 bad ones** (2 needed on EASY); that is what the shipped file says, and challenge BASE_1 is this very track and mode.
+- The files `CONES/*.DAT` (82; ENGAF, ENGBF, ENGCF and JAPAF hold 1 cone, JAPBF 325, the others none) are never read: they are opened only for a `:CONE_SCRIPT` line in a race file (0x526c88), no race file has one, and the code that adds files by itself does not (`race_prepare` 0x49f590 only makes `GATE\MAIN\%s` and `BONUS\%s`). There is no `GATE/LEAD` folder either.
+
+Seen in these pictures and worth knowing when judging a rebuild:
+- **Every track has a real sky**: the shapes `SKYDOME` and `MINI_SKYDOME` of its model with cloud pictures (TSEBRING2 blue with clouds, WATDF and WATAF blue, TSEBRING yellow evening clouds, OVAL3 black with a moon, FUKUOKA sunset). The fog colour is not the sky colour.
+- **NTOWN1R's purple, blue and red buildings are in the original too**; NTOWN1F has normal ones. Not a bug of a rebuild.
+- Trees have clean dark edges.
+
+**One challenge crashes the original.** WORK_4 (F350, DESAR, DUEL) names the rival `POWERSTROKE_OFFROAD`, which is not in CARDATA.DAT; it is the only unknown car or track name in all race files, COMP.DAT and REWARD.DAT.
+LIVE, from the menus (`content-inventory_work4.py`; SHUFFLE CHALLENGE, WORKHORSES, third picture): the challenge page and the instructions look normal (Gauntlet, F-350, no message). The participant record already has car record 0. On LET'S RACE!!! the
+game reaches stage 0xd and stops for good: access violation at **0x4dd132** (livery choice 0x4dd120 reads `[0 + 2]`). F150_2004 (last in the file) has then got its livery (one random draw), POWERSTROKE_OFFROAD is the next.
+So nobody can finish this challenge, and the 28th token, the WORKHORSES shield, the CHALLENGE trophy and the FR3 trophy cannot be earned by playing (only with the cheat).
+A rebuild has to decide what to do instead of crashing. What the data says about the missing car: CARDATA.DAT line 4320 heads the record of **SUPERCHIEF** (index 95, OFFROAD) with `2006 F-250 Super Chief Concept (formerly powerstroke clone)`; that record
+still has the tyres, sound and speech of POWERSTROKE. ENGDATA.DAT still has an engine POWERSTROKE_OFFROAD (POWERSTROKE's, MAX_TURBO_PRESSURE 3.0, TORQUE_MODIFIER 3.33) and the text file `TXT_CARS_CLONE_POWERSTROKE` = `!!clone!! 1994 POWERSTROKE CONCEPT`.
+So POWERSTROKE_OFFROAD was the off-road copy of the 1994 POWERSTROKE, and its place in the car list was given to SUPERCHIEF without changing WORK_4. Car that takes its place in the list: SUPERCHIEF. Car that looks like the one meant: POWERSTROKE (31, MODERN).
+Which one a rebuild uses is a decision; the original gives no answer.
+
+## 10. The current Rust build against this list
+
+Method: the crate's own functions called from a scratch program (`artifacts/reference/work/content-inventory/render`), `fr3-play capture`, all 125 tracks rendered at 4 places and all 918 car and livery combinations rendered,
+a 50 s headless AI drive on every track and with every car.
+
+**Right**: offers all 125 tracks and 148 cars, same order, same class and location, same livery letters in the same order; all models, racing lines and collision worlds load; the ground is found at every sampled place; the AI drives every track and
+every car without getting stuck or NaN; car paint agrees with the live car pages where compared (about 45 cars); all 14 cups count as playable.
+
+**Wrong or missing**
+1. Names. `ADDON.DAT` is never read, and `strip_markers` removes `!!clone!!` / `!!secret!!`. 34 names differ:
+   F150FX4 (Rust `F150FX4`, original `im you but better`), DEFEND, FREEL2, RRSPORT, STORMER, SVX, the 19 ARENA tracks (Rust shows `TMONZA`, `TSILVER3` ...), and the 9 marked cars 46_CONVERTIBLE_CLASSIC F1_1948_CLONE 49_COUPE_CLASSIC 49_COUPE_MOVIE_CLASSIC BRONCO_66_CLASSIC GT70_PERFORMANCE
+   RANCH_1975_OFFROAD EX_PERFORMANCE CAPRI_RS2600_EV. The ARENA location is called `ARENA` instead of `TOTAL IMMERSION RACING`.
+2. Pictures. `decode_pcg_entry_rgba` swaps red and blue of raw pictures: all 13 full-screen backgrounds and the loading pictures have wrong colours (blue title cars, brown stripes, yellow Mustang).
+3. Modes. 6 of 11: no DUEL, RELAY, DRIVING_SKILLS, SECONDS_OUT, TIMEATTACK. The order of the six differs as well (RACELINE stands before OVERTAKE and DRAFTING).
+4. Contexts. No Shuffle Challenge (28), no tokens, shields, cups, trophies, no profiles, no unlock lists, no driver details, no split screen, no network menus, no attract demo. SHUFFLE COMPETITION is put on the main menu instead of EXIT TO OS, SINGLE PLAYER goes straight to the race type page.
+5. Car page: no thumbnails, glow frame or pages, one long row per class (`1/6` instead of `PAGE 1/2`), wrong background (the class picture stays). Class page: no thumbnail panel; opens on VINTAGE, not CLASSIC.
+6. Track page: no thumbnails, no map, no record table; location page without the six pictures, opens on FORD RACING 3 instead of FORD RACING 2.
+7. Limits: any class can race anywhere and in any mode (VINTAGE in OVERTAKE, MODEL_T on ICEAF); no WRONGCAR text.
+8. Liveries: the choice is lost when the cursor leaves the car; no livery change in 16 cars whose skins look alike (`dedupeCarLiveries`), where the original keeps the C key and 12 letters; AI cars get `index % count` instead of the rule in section 6
+   (one random draw, then the next free letter for each further rival).
+9. Opponents: MIX takes an even spread over all 148 cars instead of random cars of the player's class; MATCH takes a spread over the player's class, filled up from other classes, where the original gives **every rival the player's own model** in other
+   liveries (`field.rs`; `modes-standard.md` 2.1).
+10. Quick races start with QRACE_5, 6, 4, 1, 2, 3, without QRACE_6 because DUEL is missing; the original runs 1, 2, 3, 4, 5, 6. Their difficulty is fixed at MEDIUM (`difficulty: 1` in `ui/mod.rs`), the original takes the profile's.
+11. Laps end at 9 and wrap round (9 -> 1); the original allows 99 and stops at both ends.
+12. TRACKS.DAT DIFFICULTY_DATA is used for the AI (`resolve_track_difficulty_scales`); the original zeroes it.
+13. Every track: no sky shapes (a colour gradient made from the fog colour: green sky on WATAR, WATDF, WATDR, pure yellow on TSEBRING and TFUKUOKA, black horizon on tracks with `0 0 0` fog). Of the
+    configuration file only FOG is used: no wetness, sun flare, heat haze, snow, headlight strength.
+    **There are no white fringes on foliage and fences**: an earlier version of this list said so, but it came from looking at PNG files with an alpha channel on a white page. The Rust renderer leaves alpha below 1 in the frame at the edges of cut-outs
+    and in windows (12 to 22 % of the pixels of the L.A. DUEL pictures), and `fr3-play capture` writes that alpha into its PNGs. The colours alone have dark edges like the original. Drop the alpha channel before comparing; better, make the captures opaque.
+    What does differ: the original draws every opaque part with depth write, no blending and the test `texture alpha >= 127` (`render-world.md` 4.3); `geometry.rs` sends every part with a DXT3 (class 3) texture to the blended pass without depth write, and
+    `renderer.rs` uses the test 0.45 on texture alpha x vertex alpha for the 1-bit ones.
+14. Start place: `session.rs` passes `start_u = 0.02`, so grid and finish line lie 2 % of a lap **past** the real line on every track (85 m on JAPAF, 118 m on TSEBRING): the cars never see the start gantry and the painted line in front of them. The original's line is u = 0 and
+    the grid is behind it (`track-progress.md`). At u = 0 the Rust models do have the gantry and the line in the right place.
+
+## 11. Not determined
+
+- No track was driven round completely for this document.
+- The network menus are described in `multiplayer.md` 8.1; they were not checked for this document.
+- UNVERIFIED: the 3D look of about 100 of the 148 cars in the Rust build against the original. They were compared by list, name, livery and picture data only.
+- UNVERIFIED: in the original, that a reward screen with the `CHALL/RWD` pictures can still appear.
+- UNVERIFIED: the number of bad tokens the game places on each track (read from the files; the good ones and the gates were counted in the game).
+- Decision, not a finding: the car that replaces POWERSTROKE_OFFROAD in WORK_4 (section 9).

@@ -1,0 +1,453 @@
+# Track rendering and full-screen effects
+
+How the original draws a race frame: passes, visibility, materials, light, fog, sky, animated textures, glow.
+`render-cars.md` covers cars, lit surfaces, the reflection picture and car shadows. Addresses are `game/fr3.exe`.
+
+**Evidence.** `scripts/reference/probes/render-world_trace.py` runs the original's frame code (`51a750`) on a race
+snapshot against a fake Direct3D device and logs every call with the game's call stack. `render-world_shaders.py`
+disassembles `game/VSHADERS`, `game/PSHADERS`. `render-world_scene.py` dumps the loaded track, `render-world_census.py`
+reads all 127 track folders, `render-world_scan3db.py` reads their scene files (lights, flash points, link types), `render-world_live.py`
+photographs races, `render-world_dof.py` depth of field, `render-world_check.py` recomputes queue order, draw-distance factors and flare quads. Unless marked, values come from these tools with
+the shipped settings (all five effects on, pipeline 4 = `[58c89c]`, vertex shaders 1.1 + pixel shaders 2.0).
+
+Notation: D3D9 left-handed view space, z forward, metres; colours 0..1; `x.sat` = clamp to 0..1. The back buffer is
+8 bits per channel with **no gamma or sRGB conversion anywhere**: textures, vertex colours and blending are all plain
+numbers. Every op below clamps its result to 0..1 when it is a fixed-function texture stage.
+
+## 1. Frame
+
+`51a750` in this order. "Main" is view type 0. View type 2 is the 256x256 reflection picture used by car paint and
+glass (`[58fb18]`). View type 1 (a mirror) exists in the code but is always switched off (§9.3).
+
+| # | function | what | target |
+|---|---|---|---|
+| 1 | `464260` | advance texture and object animation by `passes * tick_dt` (§6) | - |
+| 2 | `51a8c0` | clear colour to black, alpha to 0 and Z to 1; sky (§5). Then the same for the reflection view with the small sky | main, then reflection |
+| 3 | `515ce0` | each car's shadow picture: 256x256, then a 4-tap copy to 128x128 (§8) | own |
+| 4 | `51ac50` | alpha to 0, sun glint sprite into alpha (§4.4); track sectors, glint layer, car shadows, skid marks | main; then sectors + skid marks into reflection |
+| 5 | `51af70` | alpha to 0; placed objects, animated objects | main; then a shorter set into reflection (§3) |
+| 6 | `51b0b0` | props added by the game modes (cones, gate parts), with a distance fade (§3) | main |
+| 7 | `51c3f0` | debug lines (none) | main |
+| 8 | `51b160` | cars, opaque parts | main |
+| 9 | `51b230` | **all translucent parts of 4..8, far to near, with fog off** | main; then the reflection's own list into reflection (ALASBF trace: the 83 triangles of `WATER`) |
+| 10 | `51b300` | specular bloom (§9.1) | main |
+| 11 | `51b360` | light flares (§7) | main |
+| 12 | `51ba30` | tyre smoke, dirt, snow, sparks, leaves | main |
+| 13 | `51bb20`, `51bfd0` | name tags; target markers | main |
+| 14 | `51b440` | depth of field (§9.2), frame copy (§9.4) | main |
+| 15 | `51b630`, `51b740` | speed streaks, boost blur (`effects.md` §9, §10; `51b8b0` replaces the blur only without render-target textures) | main |
+
+Passes 4 and 5 build a list of objects (`43f990`) and draw it at the end (`43fec0`): inside a pass everything opaque is
+drawn by primitive bucket, not in depth order; the Z buffer decides. Z function is LESSEQUAL everywhere, so of two
+coplanar surfaces the one drawn **later** wins: base sectors, then glint layer and car shadows and skid marks (which do
+not write Z), then objects. The queue is last in, first out (`43fb10`); the lists are then grouped by texture set (base, dark, overlay) in 64 hash
+buckets (`448ec0`), so the order of coplanar *objects* in one pass is not a rule a port can state simply.
+
+The game asks for a viewport of (W+1) x (H+1) pixels from (0, 0) (641x481 in a 640x480 window: `W - 0.001 + 0.99` rounded to nearest by
+`40a070`). The reference (Wine) takes it as it is; real Direct3D 9 may refuse a viewport larger than the target and keep W x H (UNVERIFIED). The difference is
+at most one pixel at the right and bottom edge.
+
+Camera planes of the main view: near 0.7344412 for the 70 degree camera (`tan(0.4749913559302881) / tan(hfov / 2)`),
+far 4000. Projection z: `z_clip = z * f/(f-n) - n*f/(f-n)`, w = z (row in the trace: 1.00018, -0.734576).
+Reflection view: same camera position and direction, hfov 100 degrees (1.7453293), vfov 75 degrees (1.3089969),
+near 0.25, far 4000, square 256x256.
+
+## 2. The scene
+
+`45e800` (track_load) finds these shapes by name in the track's `bininfo.BIN` (T = track name):
+
+| shape | use |
+|---|---|
+| `SKYDOME`, `MINI_SKYDOME` | sky of the main view, sky of the reflection view |
+| `T_CUT_UP` | the ground: one child per sector |
+| `T_REFLECTION` | extra sectors for the reflection view (cell+0x24); **no shipped track has it** |
+| `T_OBJECTS` | placed objects (trees, buildings, barriers) and the lights |
+| `T_ANIMATIONS` | key-framed objects |
+| `T_PARTICLES`, `T_LIGHT_FLARES`, `T_FALLING_LEAVES` | emitters, lamp glows, leaf boxes |
+
+**Grid.** Cell size = the first non-zero `+0x10` of the sector records, else 64 m (64 on every track seen). Origin and size:
+`x0 = min_x - cell/2`, `nx = trunc((max_x - min_x)/cell) + 1`, the same in z (min and max of the sector centres). Globals: size `894d38`, origin
+`894d3c/40`, nx, nz `894d20/24`, row pointers `894d00`. JAPBF: 32 x 27 cells from (-1760, -288). A cell (0x40 bytes) holds
+the sector (+4), its bounding radii (+8 in 3D and +0xc in the ground plane, from the box over the sector and every object of the
+cell, distances from the cell centre at y = 0), objects (+0 count, +0x28 list), detail objects (+0x18, +0x2c), "touches an
+occluder" (+0x1c), dynamic objects (+0x30).
+
+**Placed objects** are 32-byte records in `T_OBJECTS` (36 at run time): shape, link type (high half of word 1), flags
+(word 2), position (+0xc), pitch, yaw, roll (+0x18, stored negated for the first two). The link type decides behaviour
+(`45ddd0`):
+
+| high half | kind | behaviour |
+|---|---|---|
+| 0xffff | normal | plain |
+| 0xfffc | two-sided | object flag 0x80: back faces are drawn (cull none) |
+| 0xfffd | billboard | object flag 0x20: the rotation is replaced every frame by the camera's yaw (turned 180 degrees), position kept |
+| 0xfffe | detail | billboard + fading (object flag 0x40); drawn only near the camera |
+| any other | dynamic | an object the game can move; put in cell list +0x30 |
+
+Flag bit 0 of word 2: scenery that is left out unless `[894cec]` != 0. The only caller of `45e800` (`49fb62`) passes the constant 1, so always draw it (the grass of JUNGC has it).
+Bit 1: also drawn in the reflection view; **no shipped track sets it**. In the file a record is u32 shape, u16 link type, u16 flags, position, rotation. A sector is used only if its own link type is 0xffff (true
+for all shipped sectors).
+
+An object whose far distance is 0 or more than 768 m (0x44400000) is not put in a cell but in the "always tested" list
+(JAPBF: 3 mountains, far 900, 1300 and 1600).
+
+## 3. Visibility
+
+**Reflection view, objects** (`466220` with ECX = 1): only the plain cell objects with flag bit 1 (none in the shipped files), but **all** dynamic objects of the visible cells and
+**all** always-tested objects, whatever their flags. No detail objects, no `T_ANIMATIONS` objects, no pass 6 props, no cars. (Traces: 1 object draw in ALASBF, 6 in BAYAF.) The draw-distance factor of this view is
+k = 3.404, see below, so its far distances are 3.4 times shorter.
+
+**Sectors** (`465d10`), camera position P, ring number q = 12 (main), 4 (reflection), from the table at `8f6e70`
+(highest range setting, one player; 2 players main 9):
+
+    centre cell = trunc((P - origin) / cell);   R2 = round((q + 0.5)^2)  (156 for 12, 20 for 4)
+    for dz in -q..q, for dx in -q..q (clipped to the grid):
+        if dx*dx + dz*dz <= R2 and the cell exists
+           and sphere(cell centre at y=0, cell+8) touches the frustum
+           and sphere(cell centre, cell+0xc) is not hidden by an occluder:
+             the cell is visible: draw its sector if sphere(sector, model+0x48) is not hidden and object test below passes
+             (a cell with no sector, objects or lamps is skipped)
+
+So the ground is drawn to about 800 m, in cells, not by distance from the eye.
+
+**Objects** of visible cells, dynamic and always-tested objects (`43f990`):
+
+    c = object origin in view space; d = |c|
+    draw if d * k <= model+0x4c (the LOD far distance)
+        and -c.z <= r and |c.x|*nx - c.z*nz <= r and |c.y|*ny - c.z*nz' <= r     (sphere against near-at-eye, side, top planes)
+
+`r` = model+0x48; the side and top planes are those of a view 2 pixels wider and higher than the real one. k (view+0x20, `4359b0`) in the main view is `tan(hfov/2) / tan(35 degrees)`, but 1 when hfov > 70 degrees; with the race camera k = 1 on every
+screen shape. Zoomed TV cameras (k < 1) see farther. In the reflection view (method 4) k = tan(50 degrees) / tan(35 degrees) * c, c = (W/256 + H/256) / 2, at least 0.1 and at most 2, hence k = **3.404** at
+640x480 and above (emulated). **There is no fade: objects pop at the far distance.** A cell with
+"touches an occluder" also tests each object's sphere against the occluders.
+
+**Mode props** (pass 6, `516170`): objects that modes put on the track are registered (`515260`) in the grid. For grid cells within trunc(q/4) = 3 of the camera's cell and
+distance D (camera to object origin) with D^2 < 22500 (150 m):
+
+    D < 100 m: opaque, normal path;   else opacity byte = 255 - trunc((D - 100) * 0.02 * 255)
+
+An opacity byte other than "off" sends the object through the faded path of `render-cars.md` §4.7. The model's own far distance and frustum test apply as well. Props that belong to the track file (dynamic link types) are drawn in
+pass 5 without this fade.
+
+**LOD.** The plugin forces LOD 0. Without it: the first distance in the model's table that is >= d*k (`436320`).
+
+**Detail objects** (0xfffe) are considered only in cells whose centre (y = 0) is nearer than (cell + largest far distance of any detail object) / |k|; the game asserts that it is at most 200 and does not clamp.
+From half their far distance they are drawn through the translucent path with alpha multiplied by `2 (1 - t)`,
+t = d k / far (.sat). The factor reaches only lit parts (it is in the material constant, `4419d0`); on additive parts it scales the colour instead (`441020`). All detail objects of the shipped tracks (DESB, JAPAF, JAPAR, JUNGA, JUNGB, JUNGC) are lit.
+
+**Occluders** (`466a80`, `466ce0`): the 28-byte boundary records of the shape `T_CUT_UP`: words 1 and 2 = start x, z; 3 and 4 = direction x, z; 5 = length; end = start +
+direction * length (runtime: 0x38 bytes at `8957cc`). An occluder hides a sphere (centre c, radius r) when all hold, planes measured from c: the sphere is
+wholly on the far side of the wall's vertical plane from the camera, and wholly inside the two vertical planes
+through the camera and the wall's two ends (each |distance| >= r). Height is ignored. JAPBF has 9.
+Because height is ignored, a tall object behind a low wall disappears in the original; port the test to be exact.
+
+## 4. Materials
+
+### 4.1 Part descriptor (3dobjs.XBX, same bytes at run time)
+
+| offset | content |
+|---|---|
+| +0 | flags f |
+| +1 | flags g |
+| +2 u16 | base texture, 0xffff none (then the 8x8 **white** texture `[63a030]`) |
+| +4.. | vertex count, strip count; after loading +8 first vertex, +0xa vertex count, +0xc first index, +0xe triangles |
+| +0x10 | words in this order: g&8: 5 bone words; g&1: texture transform index; no texture or f&6: colour ARGB; f&8: specular ARGB; f&0x10: reflection; f&0x80: dark texture (high half); f&0x40: overlay texture (high half) |
+
+f: 0x01 additive, 0x02/0x04 uses the colour word (0x04: self-lit), 0x08 specular, 0x10 reflective, 0x20 no effect, 0x40 overlay, 0x80 dark
+map. g: 0x01 animated UV, 0x08 skinned. The part decoder (`441020`) and the list builders read no other bit of f or g, so 0x20 and the other g bits can be ignored for drawing (g & 6 often marks sectors, g >> 4 has many values;
+their purpose in the exporter is UNVERIFIED). Prelit parts ignore the colour word.
+
+Slot header flags (u16 at +0x2a for group 1, +0x3a for group 2): bit 0 **prelit** (vertex word is a colour; else a normal), bit 7 positions are world positions (draw
+with the identity matrix, add the slot's X/Z offset), 0x100 skinned. Group 1 is opaque, group 2 (count +0x38) translucent. This header bit, not a
+heuristic, decides prelit.
+
+Vertex colour: file bytes are R, G, B, A. The loader stores `c - (c >> 7)` for R, G and B (127 -> 127, 128 -> 127, 255 -> 254), alpha
+unchanged (all of 3005 sampled vertices). UV = i16 / 2048.
+
+### 4.2 Samplers
+
+Texture flags word of `textures.DXT` (`44280a`..`4428d9`; the runtime byte is at texture+0xb):
+
+| file bit | runtime | meaning |
+|---|---|---|
+| 0x20 | 8 | clamp U (else wrap) |
+| 0x40 | 0x10 | clamp V (else wrap) |
+| 0x80 | 0x20 | linear min and mag (else point) |
+| 0x100 | 0x40 | mip maps, linear between levels (else only the top level is used) |
+
+Bits 0x200, 0x800, 0x1000 have nothing to do with addressing. With the plugin the min filter is anisotropic x16. The bias given for every world
+texture is stage state 8 = -1.0 (0xbf800000): **LOD bias -1** on stage 0 of main and reflection views (`51ac50`, `51af70` set it; pass 2 inherits it);
+other stages 0. Overlay textures are drawn from the top level only (mip filter forced to none); the dark map is forced to wrap.
+
+### 4.3 Prelit opaque parts (`45aef0`): almost everything on a track
+
+Cull back faces (cull none for two-sided objects), Z test and write, no blending, alpha test on. Vertex shaders `prelit/t1, t2, t3, t3nodark`.
+v = vertex colour, T0 = base(uv0), D = dark(uv1), O = overlay: uv2 when the vertex has three UV sets (40 bytes), with or without a dark map (shader `t3nodark` skips uv1), else uv1:
+
+    c = (T0.rgb * v.rgb).sat ;  a = T0.a              (vertex alpha is NOT used)
+    if f & 0x80:  c = (c - D.rgb).sat                 (SUBTRACT)
+    if f & 0x40:  c = O.rgb * O.a + c * (1 - O.a)     (BLENDTEXTUREALPHA)
+    discard unless a >= 127/255                       (for every part, whatever its texture format)
+    out = lerp(fogColour, c, F)                       (§4.6)
+
+The overlay textures are painted ground shadows and lines (`SHADOWS`); no lighting is applied at all: the baked
+vertex colours are the light. The base texture's alpha test uses the 8 bit value: `a8 >= 127`.
+
+**Animated UV** (g & 1): `uv = (u, v, 1) * M` with M of §6 (shader `t1_tt`).
+
+### 4.4 Sun glint on the ground (f & 8 without f & 0x10)
+
+Two steps. (The track light's colour with alpha is used when SKYDOME has no `SPECULAR_REFLECTION` light.)
+
+1. Before the sectors, one quad with texture `SPECULAR_SPRITE` is drawn into the **alpha channel only**, no blending, no Z (`446ea0`).
+   P = camera position - 4000 * D, D = sun flare direction (§4.7); q = normalise(P.x, 0, P.z) * 4000, taken as a world position (sic);
+   its screen position is the centre; half width = half height = half the view's width in pixels (no aspect
+   correction, not rotated). Nothing is drawn if q is behind the camera or |P| <= 0.01.
+2. After all opaque sector parts, each part with f & 8 and not f & 0x10 is drawn again (shader `spec1`): texture `TRACK_SPECULAR` on uv0, wrap, colour
+   S = specular light colour (`894de4`, §4.7). Z test, no Z write, blend src DESTALPHA, dst ONE, alpha test `a8 >= 1` with
+   a = tex.a * S.a, fog as usual:
+
+       screen += lerp(fogColour, tex.rgb * S.rgb, F) * alphaBuffer
+
+The alpha buffer is cleared again before pass 5, so the glint does not feed the bloom.
+
+### 4.5 Reflective parts (f & 0x10): windows on the FR2 tracks
+
+Drawn before all other parts of their pass, only when the texture `TRACK_REFLECTION` exists. 123 track folders have the texture; most FR2 city, beach and oval tracks have reflective parts (`render-world_census.py`): mostly windows and shop fronts.
+
+1. Shader `refl`: texture `TRACK_REFLECTION` on uv0 (wrap, linear, no mips), Z write on, no alpha test, blend src ZERO, dst SRCALPHA with
+   a = tex.a * 128/255: `screen = screen * a`. What was there is the sky and, in pass 5, the ground sectors: the window shows a darkened view of what lies behind it.
+2. All reflective parts again as in 4.3 but blended ONE, ONE and **without the alpha test**: `screen += out`, fog included.
+
+A part with f & 8 and f & 0x10 gets no glint.
+
+### 4.6 Fog
+
+`462600` reads `3DDATA\TRACKS\CONFIGS\<track>.CFG`. Lines are matched case-insensitively at the start; lines starting with `//` are skipped.
+
+| line | default | use |
+|---|---|---|
+| `FOG: d r g b` | 0, 0 0 0 | colour, and alpha = trunc(d * 255) |
+| `CAR_HEADLIGHT_STRENGTH` | 1.0 | head light pools |
+| `TRACK_WETNESS` | 0 | **read, never used** |
+| `SUN_FLARE_SIZE` | 0.25, at least 0.0001 | §7 |
+| `HEAT_HAZE_STRENGTH` | 0 | §9.3, never visible |
+| `SNOW_DENSITY` | 0 | snow |
+
+Start is always 45 m, end 550 m (`894e1c`, `894e20`; the variant without the fixed end is only used by the old
+pipelines). With A = alpha8 / 255 and z' the **projected z** (`z * f/(f-n) - n f/(f-n)`, about 0.73 m less than the depth):
+
+    F = max( z' * (-A / 505) + 45 A / 505 + 1 , 1 - A )      then .sat, per vertex, linear across the triangle
+    out = fogColour + (c - fogColour) * F
+
+So the fog never exceeds A: at 550 m and beyond every pixel keeps 1 - A of its colour. The sky gets the same formula, hence F = 1 - A
+everywhere on the dome. Additive parts use black as the fog colour. Example constants (JAPBF, `FOG: 0.25 128 180 209`, A = 63/255): slope
+-0.000489225, offset 1.02202, floor 0.752941, colour (128, 180, 209)/255.
+
+Fog is **off** for all translucent parts, flares and particles (fog mode 2 set by `51b230`), except the cloud layer of the sky.
+
+### 4.7 Lights
+
+`462170` takes two records out of the scene file, both by light type name (`bininfo` table 6), as 0x5c-byte light records of a shape: +0 position, +0x10
+direction (xyzw), +0x30 colour RGBA, +0x40 ambient RGBA, +0x54 light type index. Colours become bytes with trunc(255 x).
+
+* Track light: `SUNLIGHT` in `T_OBJECTS`: direction L (pointing **away** from the sun), colour, ambient. Without it: L = (0, -1, 0), colour RGBA (128, 0, 128, 0), ambient (128, 0, 128, 128) (sic); every shipped track has one.
+* Flare: `SUNLIGHT` in the **SKYDOME** shape: D = normalise(-position); colour from +0x30, alpha 255. No such light: no flare. The glint sprite is then still drawn from the stored position, which is (0, 0, 0) at program start (nothing drawn)
+  but **keeps the value of the last frame of the previous track that had one** (`465440` is its only writer): read from code, not seen live. 30 folders have none: ALASBF/R, ALASCF/R, BAYC, ICECF/R, JAPAF/R, JUNGB, SPRING, SPRING2, SUN1F/R and most of the `T...` circuits.
+* Glint colour: `SPECULAR_REFLECTION` in SKYDOME, its +0x30 colour with alpha; else the track light's colour.
+
+They light only parts with normals (cars, cones, a few props) and give the bloom its colour. They do not touch prelit parts.
+
+### 4.8 Lit parts (slot flag bit 0 clear)
+
+A few props, cones, all cars, and some skydomes. Shaders `unlit/*` with pixel shaders 2.0. The formulas (diffuse, reflection, highlight, Fresnel) are in `render-cars.md` §4. For the world this matters:
+
+* f & 4 or f & 1 ("self-lit"): colour = texture * colour word (or white), no light. Skydomes are this.
+* else colour = texture * (sun.rgb * max(0, dot(n, -L)) + ambient.rgb) * colour word, clamped per vertex, then fog. No hemisphere term.
+* opaque parts without f & 8 and f & 0x10 use the alpha test `a8 >= 127`; with them there is none and alpha is written (0 + highlight).
+
+### 4.9 Translucent parts (group 2)
+
+Queued per object, sorted by the distance of the object's origin from the eye, far to near (`43fb40`), inside an object in file order (for models whose nodes the game moves, such as cars: nodes in reverse order). Objects at equal distance: the insertion starts at the object queued last (the cursor). New distance >= cursor's:
+walk to farther ones until new <= node, insert **after** it in draw order. New < cursor's: walk to nearer ones until new >= node, insert **before** it. So a run of equal objects is drawn in queue order. Vectors (distances in queue order -> indices in draw
+order): 5 5 5 -> 0 1 2; 5 9 5 -> 1 2 0; 5 1 5 -> 0 2 1; 5 5 9 5 1 5 -> 2 3 0 1 5 4; 5 1 5 9 5 -> 3 4 0 2 1. (Queue order is the opaque draw order, itself last in first out.)
+ Z test on, Z write off, **no alpha test**, no fog. Prelit (`t1` or `t1_tt`, one texture only: dark and overlay maps are ignored):
+
+    src = (T0.rgb * v.rgb, T0.a * v.a)
+    f & 1 = 0:  screen = src.rgb * src.a + screen * (1 - src.a)
+    f & 1 = 1:  screen = src.rgb + screen                         (alpha ignored)
+
+## 5. Sky
+
+`SKYDOME` is an ordinary model drawn with the camera's rotation but no translation (`437300`), first in the frame, with Z test off, so everything
+else covers it. Its opaque parts are self-lit (`luminous`: texture * colour word; DESA, JUNGC) or prelit (`t1`: texture * vertex colour; JAPBF, WATAF); then its translucent parts
+(clouds) alpha blended in file order. Fog is on for both: F = 1 - A for vertices beyond 550 m, the near formula otherwise. LOD 0, no distance
+or frustum test. Every track has one: **there is no gradient sky**. The dome of JAPBF: 192 opaque triangles + 3 cloud parts; DESA: 8 textures
+`DESA_SEG1..8`, 352 triangles. The reflection view draws `MINI_SKYDOME` (one texture `MINISKY`, 12 triangles) the same way.
+
+## 6. Animation
+
+Per frame dt = passes * tick_dt (stops with the race's time).
+
+**Texture transforms** (`464260`): the names are `bininfo` table 4; a part with g & 1 names one by index. Phase p starts at 0. The matrix of a
+frame uses p before the step:
+
+| name | (u, v) becomes | then |
+|---|---|---|
+| WATERFALL | (u, v + p) | p -= 0.6 dt; while p < -1: p += 1 |
+| WATER | (u, v + p) | p -= 0.3 dt, same wrap |
+| ARROWSLEFT | (u + trunc(4 p) / 4, v) | p += 1.0 dt; while p > 1: p -= 1 |
+| ROTOR | turn by a = 2 pi p about (0.5, 0.5): u' = cos a (u-.5) + sin a (v-.5) + .5, v' = -sin a (u-.5) + cos a (v-.5) + .5 | p += 5 dt; while p > 1: p -= 1 |
+| SURF | (u, v - 0.075 (1 + sin 2 pi p)) | p += 0.1666667 dt, no wrap |
+| WAVES | (u, v + p) | p -= 0.325 dt, wrap as WATERFALL |
+| WAVES2 | (u, v + p) | p -= 0.055 dt, wrap as WATERFALL |
+
+Any other name: identity.
+
+**Frame textures** (`462cc0`): texture `ANIMATED<n>` (n 1..16) is replaced everywhere by `ANIMATED<n>_<k>`, k = 1.. up to 32. Every period the index
+advances (first change shows k = 2, after the last comes k = 1; before the first change `ANIMATED<n>` itself shows). Periods in
+seconds: n = 1: 0.25, 2: 0.125, 3: 0.375, 4: 0.1, 5, 6, 7: 0.06, 8: 3.0, 9: 0.1875, more: 0.25.
+
+**Animated objects** (`T_ANIMATIONS`): the shape's path (runtime record, 0x28 bytes at `894d10`) is a key-framed transform from the camera data of the
+target shape (0x68-byte records, `4380e0`, `438280`). An animation whose record has no trigger loops from the start of the race. One
+with a trigger box (index at +0x54) is hidden, starts when the main camera enters the box (`464910`), plays once and hides again; it can
+start again only after the camera has left the box. The box test ignores height. A looping animation shorter than 0.01 s stays at time 0. Skeleton animation inside the object advances by the same dt and loops; so do the skeletons of ordinary
+placed objects (list `894d14`), all from time 0 at the start.
+
+## 7. Flares
+
+All flares (`446520`) are screen quads, additive (ONE, ONE), Z test **off** (the occlusion query replaces it), no fog, texture x colour, clamp state of the texture, no mips. Types (table `58299c`, flags in its second word: 1 directional, 2 fade, 4 screen-sized, 8 occlusion query,
+0x20 lens ring; the two last words, 180..250, 100..120 and 40..200, are read by nothing):
+
+| type | texture | behaviour | occlusion quad half size |
+|---|---|---|---|
+| 0 | SUN_FLARE | screen-sized, query | 8 |
+| 1 | none loaded | query | 4 |
+| 2 | HEADLIGHT_FLARE | directional, fade, query | 4 |
+| 3 | REARLIGHT_FLARE | directional, fade, query | 4 |
+| 4 | CAMERA_FLARE | fade, **no query** | 0 |
+
+**Off screen** (`446200`): with m = table half size, nothing is drawn when the flare's *centre* is outside x -m/640 .. 1 + m/640 or y -m/480 .. 1 + m/480 of the view, or its view depth is < 0.0001. So the sun glare vanishes at once when the sun's centre is
+more than 8/640 of the width outside the picture, however large the quad is.
+
+**Visibility**: a small quad (table size, in 640x480 units) is drawn against the Z buffer with an occlusion query; its depth is that of a point **1.5 m nearer** to the camera than the flare (`z_ndc` below is this depth too);
+visible = drawn pixels / quad pixels, .sat. The result of the **previous finished** query is used, so it lags a frame or more.
+
+**Size and colour** (`445c10`), h = half size in pixels, focal = H / (2 tan(vfov/2)); every byte product is truncated:
+
+    start:        a = trunc(alpha * visible)
+    plain:        h = size * focal / z ;  colour = rgb, unscaled
+    screen-sized: h = size * viewHeight ;  rgb *= a / 255
+    directional:  d = min(0, dot(dir, camera forward)); p = d^4 ;  h *= p ; a = trunc(a * p * visible) ; rgb *= a / 255
+                  (**visible counts twice**, squared) ; the quad is turned by the angle 3 p (corner offsets h (cos 3p +- sin 3p))
+    fade:         rgb and a *= min(1, (0.997 - z_ndc) * 50), at least 0      (race camera: full to about 33 m, 0 from about 232 m)
+
+Sun: position = camera - 4000 D, colour = flare light colour, alpha 255, size `SUN_FLARE_SIZE`. The lens ring sprites of table `582908` need textures that no
+track loads: never drawn.
+
+**Crowd camera flashes** (type 4): the points are the point list (shape record +0x28) of `T_CUT_UP`, attached to their cells (`462940`). **No shipped track has any point, so none is ever drawn.** For completeness: timer t starts at rand15/32767 * 8.1 s, t -= dt each frame, below 0 it becomes
+3.1 + 5 * rand15/32767; in a visible cell with t <= 0.1 a white-grey flare of size 2.0 m, all four bytes trunc((0.1 - t) * 10 * 255), is added (`465d10`; rand15 from the generator `58f3d4`).
+
+
+Street lamps: every child of `T_LIGHT_FLARES` (only ALASCF and ALASCR) is a point with a radius in metres in its first rotation field (+0x18). For each
+visible cell (`469750`, `447b70`) a white additive quad of texture `TRACK_LIGHT_FLARE`, half size = radius * focal / z, is drawn at the point's depth
+with the normal Z test, no occlusion query, no fog, no fade.
+
+## 8. Car shadows on the ground
+
+See `render-cars.md` §8. For the world: a shadow is drawn by drawing the **sector's own triangles** again (`45a8e0`, shader `shad_1t`) with projective
+UVs, right after the opaque sector parts and the glint layer: colour black, alpha = shadow picture alpha, SRCALPHA/INVSRCALPHA, no Z write, alpha test `a8 >= 1`,
+fogged. So shadows fall only on sector geometry, never on placed objects or cars. Cars that get no own picture use the texture `SHADOW` the same
+way. Skid marks (`46f400`) come next: alpha blended, Z tested, no Z write.
+
+## 9. Full-screen effects
+
+### 9.1 Specular bloom: on in every race
+
+Source: the alpha channel of the frame after pass 9. Alpha was cleared before pass 5; only lit parts with f & 8 or f & 0x10 (car paint,
+glass) write it: `2 pow(...) * highlight.g` (`render-cars.md` §4). Four
+pictures 256, 128, 64, 32 square; linear, clamp.
+
+    B0 = sum over 4 taps ( frame.alpha at uv +- (1/W, 1/H) ) * 64/255        rgb = the same value
+    Bi = sum over 4 taps ( B(i-1) at uv +- 1/size(i-1) ) * 64/255            i = 1, 2, 3
+    for i = 2, 1, 0:  Bi = sum over 4 taps ( B(i+1) at uv +- 0.5/size(i+1) ) * 56/255  +  Bi * 48/255
+    frame.rgb += B0.rgb * sunColour.rgb                                        (`894ddc`, §4.7), alpha not written
+
+The tap offsets are (-,-), (+,-), (-,+), (+,+). Each sum saturates at 1 after every tap. Offsets read from the vertex data at 640x480: down 1/640 x 1/480,
+then 1/256, 1/128, 1/64; up 1/64, 1/128, 1/256; final 0. Picture sizes do not depend on the screen size.
+
+### 9.2 Depth of field: only with the TV cameras
+
+On when there is one player and the director is in TV mode (director +0x44 = 1, set with the mode by `4e5280`); off in driving views. Photographed live by setting the flag on the start line of DESA (`render-world_dof.py`): everything behind about 30 m is soft, the near car and road stay sharp. The frame is copied, linear, to a picture of half
+width and half height, and that picture is drawn back over the whole screen, opaque, linear, clamp, at the depth of 30 m with the Z test on: every pixel **farther than 30
+m** is replaced by the half-resolution picture; nearer pixels stay sharp. There is no gradual blur (the blur and distance arguments the caller computes
+are ignored: `44bfa0` stores 1.0 and `44bfc0` stores 30.0). It is drawn twice, which changes nothing.
+
+### 9.3 Heat haze: never visible
+
+`44b340` is a complete effect (a wobbling 49-row mesh), but `51b440` enables it only for views of type 1, and nothing ever switches such a view on (all callers of `516b50` pass 0 for
+type 1; `4d5eef`, `4d6113`, `4e5c34`). For the main view it is switched off explicitly. Live, DESA (strength 0.95) with the director's haze flag +0x48 = 1 looks the same as without. A rebuild must not draw heat haze.
+
+### 9.4 Frame copy
+
+`44c6d0` copies the frame through a picture with alpha `[58c7c4]` = 1.0, opaque: no motion trail in races. (0 only during loading.)
+
+Gamma: `SetGammaRamp` is never called while drawing; no gamma option exists. Fade colours and the loading picture belong to the UI.
+
+## 10. Test vectors
+
+**Fog** (JAPBF: A = 63/255, near 0.7344412): z' = 1.0001835823 z - 0.7345759869.
+
+| depth z m | 10 | 45 | 45.726 | 100 | 200 | 300 | 550 | 551 | 1000 |
+|---|---|---|---|---|---|---|---|---|---|
+| F | 1.000000 | 1.000000 | 1.000000 | 0.973443 | 0.924511 | 0.875580 | 0.753251 | 0.752941 | 0.752941 |
+
+**Texture transforms** from the original code (`render-world_vectors.py`), dt = 0.0166 s, phase 0 at start; matrix after 31 steps:
+
+| name | phase after | u' | v' |
+|---|---|---|---|
+| WATERFALL | -0.30876 | u | v - 0.2988 |
+| WATER | -0.15438 | u | v - 0.1494 |
+| ARROWSLEFT | 0.5146002 | u + 0.25 | v |
+| ROTOR | 0.5730001 | -0.9980268 u + 0.06278998 v + 0.9676184 | -0.06278998 u - 0.9980268 v + 1.030408 |
+| SURF | 0.08576667 | u | v - 0.1123639 |
+| WAVES | -0.167245 | u | v - 0.16185 |
+| WAVES2 | -0.02830299 | u | v - 0.02738999 |
+
+Frame texture with 3 frames, period 0.25, dt = 0.1, picture after each step: own, own, _2, _2, _3, _3, _3, _1, _1.
+
+**Detail fade** (JUNGC grass, far 100 m): object at view position (-15.9759, 2.24875, 88.6715) gets alpha 0.197455; (-14.8618, 1.87565, 83.1064)
+0.311087; (2.58221, 1.0697, 71.4521) 0.569865.
+
+**Draw-distance factor** k: main view 1.0; reflection 3.404.
+
+**Flare quads** (`445c10`; centre 320, 240; focal 457.0074; first corner, second corner, colour ARGB):
+
+| type | size | visible | colour | dot(dir, fwd) | z_ndc | z | result |
+|---|---|---|---|---|---|---|---|
+| plain | 2 | 1 | ff806040 | - | 0.99 | 10 | (228.5985, 148.5985) (411.4015, 148.5985) ff806040 |
+| fade | 2 | 1 | ff806040 | - | 0.99 | 100 | (310.8599, 230.8598) (329.1401, 230.8598) 592c2116 |
+| screen-sized | 0.25 | 0.5 | ffc0ffee | - | - | - | (200, 120) (440, 120) 7f5f7f76 |
+| directional + fade | 1.2 | 1 | white | -0.9 | 0.99 | 10 | (367.1046, 220.7533) (339.2467, 287.1046) 3a3a3a3a |
+| directional + fade | 1.2 | 0.5 | white | -0.9 | 0.99 | 10 | same corners, 0e0e0e0e |
+| directional + fade | 1.2 | 0.5 | white | -1 | 0.99 | 10 | (382.0312, 286.5530) (273.4470, 302.0312) 16161616 |
+
+Flare at z = 100 m: z_ndc 0.992726 (without the 1.5 m it would be 0.992838). Screen x 644.475 of 640: drawn with table size 8, not with 4.
+
+**Glint quad** (JAPBF snapshot, 640x480): camera (-897.33405, -13.12217, 269.6727), D = (0.5118123, -0.3506812, 0.7842644), view rows right
+(-0.98905, 1.46635e-10, -0.14758), up (-0.00456125, 0.999522, 0.0305684), forward (0.147509, 0.0309069, -0.988578): quad (400.72, -68.062)..(1040.7, 571.94).
+
+**Loaded values** (live): fog word ARGB: DESA `0.05 225 230 255` -> 0ce1e6ff; BEACH1F `0.20 255 255 179` -> 33ffffb3; DTOWN1F 2dffffb9; JUNGC 2d0080c0.
+Grids: DESA 37x26 from (-1248, -736), WATAF 17x14 (-544, -480), BEACH1F 32x17 (-928, -480), DTOWN1F 18x25 (-544, -800), JUNGC 36x22 (-1568, -992).
+Track light L, colour, ambient: DESA (-0.81954, -0.41672, 0.39332) 65b2b2b2 604c4c4c; WATAF (0.81427, -0.51734, -0.26329) a5f8f2d7 b2719fd4; BEACH1F (0.13795,
+-0.43273, -0.89091) 7f4c4c4c 7fb2b2b2; JAPBF (0.34892, -0.5, 0.79263) cbb2b2b2 ff494949.
+
+**Frame size** (draw calls in one frame of the race view): JAPBF about 330 mesh draws; the full call logs can be made again with the trace script.
+
+## 11. Not determined
+
+* What the unused part bits (f & 0x20, g bits 0x02, 0x04, 0x10..0x80) meant to the exporter: UNVERIFIED. No drawing code reads them.
+* Particles, smoke, skid marks, snow, sparks, leaves, speed streaks and boost blur are in `effects.md`; two-player views in `multiplayer.md` (§3). Ring 9 is read from the table; the effect picture sizes with two views were not traced.
+* Whether real Direct3D 9 refuses the (W+1) x (H+1) viewport: UNVERIFIED (Wine accepts it).
+* Whether leaving out the occluder tests can show an object above a wall: UNVERIFIED. Height is ignored by the original, so an object taller than its wall is hidden there and would be visible in a port without the test; port the test to be exact.
+* The glint left over from an earlier track (§4.7) was read from the code only: UNVERIFIED live.

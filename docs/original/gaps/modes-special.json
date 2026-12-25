@@ -1,0 +1,261 @@
+{
+ "gaps": [
+  {
+   "id": "modes-special-01",
+   "title": "RELAY mode is missing",
+   "severity": "critical",
+   "original": "Two teams of three cars, 3 laps. 75 m before the line the partner is placed 1% of a lap past the line at rest. The runner must draft it for 4.0 s in total, or an automatic change happens after 10 s (30 s on OVAL1F). Control, camera and lap times move to the partner. First team home wins; the race ends when the player finishes (section 5).",
+   "rust_now": "RaceMode has no Relay variant; cups containing it are reported as unsupported and the menu does not offer it.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/race.rs",
+    "rust/crates/fr3-play/src/session.rs",
+    "rust/crates/fr3-play/src/field.rs",
+    "rust/crates/fr3-play/src/cup.rs",
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/hud.rs",
+    "rust/crates/fr3-physics/src/ai.rs"
+   ],
+   "size": "XL"
+  },
+  {
+   "id": "modes-special-02",
+   "title": "DRIVING_SKILLS mode is missing",
+   "severity": "critical",
+   "original": "One lap through GATE/MAIN cone gates. Clock = (BASE(difficulty)*k1 - gates*k2 - (gates/5)*k3) * SKILLS. A clean gate gives +1 s, every 5th in a row up to 55 gives +3 s with praise text and speech. A touched cone or a miss resets the streak. Won by crossing the line in time (section 6).",
+   "rust_now": "Not present. The GATE/MAIN parser exists in fr3-formats but nothing in the game uses it; there are no gate cones, triggers or clock.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/race.rs",
+    "rust/crates/fr3-play/src/session.rs",
+    "rust/crates/fr3-play/src/game.rs",
+    "rust/crates/fr3-play/src/hud.rs",
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-formats/src/databases/tracks.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "modes-special-03",
+   "title": "SECONDS_OUT (TOKEN GRAB) mode is missing",
+   "severity": "critical",
+   "original": "One lap collecting green tokens from BONUS/<track>.DAT. Needed = trunc(count of type _1 * k2); limit = BASE(HARD)*k1*SECONDS. A red token adds one back to the needed count. Won only if none are left when the car crosses the line in time (section 7).",
+   "rust_now": "Not present. The BONUS parser exists in fr3-formats but no tokens are placed, drawn or collected.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/race.rs",
+    "rust/crates/fr3-play/src/session.rs",
+    "rust/crates/fr3-play/src/game.rs",
+    "rust/crates/fr3-play/src/hud.rs",
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-formats/src/databases/extras.rs"
+   ],
+   "size": "L"
+  },
+  {
+   "id": "modes-special-04",
+   "title": "OVERTAKE has no clean-streak bonus and no collision penalty",
+   "severity": "critical",
+   "original": "Streaks of 4, 8, 12, 16, 20 and 24 each add 5 s with a praise message and speech. Any contact of the player's car with another car costs 1/3/5 s (EASY/MEDIUM/HARD), shows a banner, resets the streak and starts a 2 s cooldown. The clock is capped at 180 s (sections 2.2, 2.3).",
+   "rust_now": "The clock is a fixed time limit. There is no streak, bonus or penalty, and report_contact returns early outside DRAFTING.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/race.rs",
+    "rust/crates/fr3-play/src/session.rs",
+    "rust/crates/fr3-play/src/hud.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "modes-special-05",
+   "title": "OVERTAKE counting and recycling follow different rules",
+   "severity": "critical",
+   "original": "Counting uses race position: while position < cars - recycling, count one and fade the car behind over 1 s. It is then placed OTSPC2 metres ahead of the leader at the leader's speed. Once needed - 6 < count, passed cars are removed for good instead (sections 2.2, 2.4).",
+   "rust_now": "Counts when the player's progress passes a rival's. Recycles only after the rival is 40 m behind, with an 8 m minimum spacing, a headway allowance for slower cars and a 0.45 lap cap. There is no fade and cars are never removed.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/race.rs",
+    "rust/crates/fr3-play/src/session.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "modes-special-06",
+   "title": "OVERTAKE start layout is wrong",
+   "severity": "major",
+   "original": "Player at +0.0001 m on the line. Rivals stand at 2S, 5S, 9S, 14S and 20S metres ahead (S = OTSPC1) with lateral 0; measured live 52, 127, 227, 352, 502 m for S = 25 (section 2.1).",
+   "rust_now": "Rivals are spaced evenly at S, 2S ... 5S, clamped to 8 m minimum and 40% of the lap, and the player starts one grid slot behind the line.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/race.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "modes-special-07",
+   "title": "OVERTAKE rivals drive and block differently",
+   "severity": "major",
+   "original": "Every rival's target speed is 30 m/s. If the car right behind it is the player within 200 m, the steer offset is the lateral difference limited to q*q*OTMOD*|difference|, with q = (clamp(v,10,30)-10)*0.05 (section 2.5).",
+   "rust_now": "overtake_block_lane uses an invented 30 m range, 10 m fade, release gap and closing margin. No 30 m/s target speed was found. AI_OVERTAKE_POWER_MODIFIER is applied as engine power instead of to the car+0xe4 limit.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/ai.rs",
+    "rust/crates/fr3-physics/src/race.rs",
+    "rust/crates/fr3-play/src/session.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "modes-special-08",
+   "title": "DRAFTING runs all rivals at once instead of one target",
+   "severity": "critical",
+   "original": "Only one opponent is on the track, placed 150 m ahead of the player. When caught it fades in 0.25 s and the next is placed 150 m ahead, fading in over 2 s (section 3).",
+   "rust_now": "All five rivals race from a staggered grid with the player last. Whichever is nearest in the window is drafted, and each has its own bar.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/race.rs",
+    "rust/crates/fr3-play/src/session.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "modes-special-09",
+   "title": "DRAFTING bar, window and time extension are wrong",
+   "severity": "critical",
+   "original": "The bar is 4.0 s. It drains by frame time while slipstream strength >= 0.25 (about 39 m, up to 2 m to the side, no speed condition). A catch adds a fixed 35/30/25 s and is followed by a 1 s pause. Contact with the target adds 1.0 s to the bar, at most once per second, with no force threshold (sections 1.4, 3).",
+   "rust_now": "The bar drains in 3 s inside a 5-20 m, 1.5 m window above 5 m/s. A catch adds DRTIME again. Contact adds 25% only above an impulse of 50 N s, with a 0.3 s hold that also blocks draining.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/race.rs",
+    "rust/crates/fr3-play/src/session.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "modes-special-10",
+   "title": "RACELINE boost works differently",
+   "severity": "critical",
+   "original": "Charge is 0 to 5 s of boost, gained at 0.5 s per second on the line even while burning. Any amount can be used for as long as the button is held. On the line means both line distances < width + (length - width)*(1 - |cos heading|), with no minimum speed (section 4).",
+   "rust_now": "The bar fills in 8 s, only a full bar can fire, and firing gives one fixed 7 s burn. It uses a 2.5 m tolerance, needs 5 m/s and does not charge during a burn.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/race.rs",
+    "rust/crates/fr3-play/src/session.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "modes-special-11",
+   "title": "RACELINE does not draw the racing line",
+   "severity": "critical",
+   "original": "The racing line is drawn on the road and fades between red ff9b1734 and green ff06ae06 over 0.25 s depending on whether the car is on it (section 4).",
+   "rust_now": "I found no racing-line drawing in the renderer or game code, only a boost number in the HUD.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/game.rs",
+    "rust/crates/fr3-render/src/renderer.rs",
+    "rust/crates/fr3-play/src/session.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "modes-special-12",
+   "title": "RACELINE and DRAFTING rivals get power changes the original never applies",
+   "severity": "major",
+   "original": "RLMOD, DRMOD, AI_RACELINE_POWER_BOOST and AI_DRAFTING_POWER_MODIFIER are loaded but never read. The AI level in these modes is GAMEDATA's base level for the difficulty (section 1.2).",
+   "rust_now": "ai_power_multiplier multiplies engine power by 1 + AI_RACELINE_POWER_BOOST in RACELINE and by 1 + DRMOD (or the GAMEDATA value) in DRAFTING.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/race.rs",
+    "rust/crates/fr3-play/src/session.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "modes-special-13",
+   "title": "Tuning tables are looked up with the wrong car class field",
+   "severity": "major",
+   "original": "OVERTAKE and DRAFTING tables use the car's CAR_GROUP_TYPE (+0x154). Only SECONDS and SKILLS use TIME_CAR_GROUP_TYPE (+0x158) (section 1.2).",
+   "rust_now": "overtake rules and drafting_rules both look up by TIME_CAR_GROUP_TYPE, with a HIGH_PERFORMANCE to PERFORMANCE mapping.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/race.rs",
+    "rust/crates/fr3-play/src/session.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "modes-special-14",
+   "title": "HUD of the special modes does not match",
+   "severity": "major",
+   "original": "OVERTAKE: CAUGHT n/needed, CLEAN OVERTAKE streak, REMAINING clock. DRAFTING: VEHICLES LEFT, target name, AHEAD/BEHIND distance refreshed each second, red bar, REMAINING. RACELINE: ten-segment BOOST bar with four states (HUD notes in sections 2.6, 3, 4).",
+   "rust_now": "Uses own labels and positions such as TIME LEFT, OVERTAKES, a blue bar at the right, a numeric BOOST value and the text '<car> CAUGHT'. No streak or distance line.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/hud.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "modes-special-15",
+   "title": "Mode banners, speech and sounds are missing",
+   "severity": "major",
+   "original": "Intro speech for DRAFTING, RACELINE, SKILLS and SECONDS_OUT. 'OUT OF TIME!' banner in DRAFTING, SKILLS and SECONDS_OUT but not in OVERTAKE. TIME EXTENSION with '+N SECONDS', positive and negative sounds, boost-empty sound (sections 1.7, 1.8, per mode).",
+   "rust_now": "Only a DRAFTING catch callout with TIME EXTENSION! and no seconds was found; a search of the game, session and audio files found no speech or positive/negative sounds for these modes.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/hud.rs",
+    "rust/crates/fr3-play/src/session.rs",
+    "rust/crates/fr3-play/src/audio.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "modes-special-16",
+   "title": "Draft target marker and slipstream screen effect are missing",
+   "severity": "major",
+   "original": "A 1 m CAR_DRAFT_ICON sprite bounces once per second above the drafting target or relay partner, fading from 50 to 200 m. A screen effect grows with speed and slipstream strength (sections 1.5, 1.6).",
+   "rust_now": "No marker or slipstream effect was found in the game or renderer.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/game.rs",
+    "rust/crates/fr3-render/src/renderer.rs"
+   ],
+   "size": "M"
+  },
+  {
+   "id": "modes-special-17",
+   "title": "Results rows and win text differ",
+   "severity": "minor",
+   "original": "OVERTAKE rows in order: REQUIRED NUMBER OF OVERTAKES, NUMBER OF OVERTAKES, FINISHING TIME (clock left, always shown). DRAFTING rows: TIME REMAINING (always shown), then OPPONENTS DRAFTED n / 5 (sections 2.6, 3).",
+   "rust_now": "The two overtake rows are swapped and the time row is added only on a win. Titles are YOU WIN / YOU LOSE, with an extra finish banner such as '3 OF 5 CAUGHT'.",
+   "rust_files": [
+    "rust/crates/fr3-play/src/ui/menu.rs",
+    "rust/crates/fr3-play/src/hud.rs"
+   ],
+   "size": "S"
+  },
+  {
+   "id": "modes-special-18",
+   "title": "Clock end and event order inside a frame differ",
+   "severity": "minor",
+   "original": "Clocks step by whole frame time and are clamped at 0. Events run by type (tick, lap, contact, bonus, draft, gate) and the race ends at the end of that frame, with truncating arithmetic (section 1.1).",
+   "rust_now": "Splits the last step at the exact moment the clock reaches zero, uses f64, js_round for the needed count and 1e-9 tolerances.",
+   "rust_files": [
+    "rust/crates/fr3-physics/src/race.rs"
+   ],
+   "size": "S"
+  }
+ ],
+ "gap_changes": [
+  "Checked against the Rust source by reading and searching only (the build was not run): there are no RELAY, DRIVING_SKILLS or SECONDS_OUT modes in RaceMode, the tuning tables are looked up with TIME_CAR_GROUP instead of CAR_GROUP, and the RACELINE and DRAFTING constants are guesses. I found no listed gap title that is wrong.",
+  "REWORD 'Clock end and event order inside a frame differ': the correct original order is descending event type with the mode tick last, not tick first.",
+  "ADD: DRAFTING/RELAY slipstream must vanish while the start line lies between the two cars and must ignore lapped cars; the target search runs in lap-fraction order.",
+  "ADD: the relay limit must be 10 s on OVAL1F and 30 s elsewhere (the earlier spec had it reversed; a port made from it would be wrong).",
+  "ADD: opponents appear in reverse order of the race file (DRAFTING target sequence, OVERTAKE distances).",
+  "ADD to 'Tuning tables are looked up with the wrong car class field': also map class HIGH_PERFORMANCE to PERFORMANCE and RALLY to OFFROAD.",
+  "EXPAND 'RACELINE does not draw the racing line': exact geometry, texture, fade and blending are now in section 4.1.",
+  "ADD: the looped BOOSTING sound during a RACELINE burn, and BOOST_EMPTY when the button is pressed with no charge.",
+  "ADD: SECONDS_OUT tokens need sphere-against-sphere collection with the car's collision spheres, handled one frame later."
+ ],
+ "unknowns": [
+  "The exact meaning of car+0x10c (second line distance in the RACELINE test) and the reference line of car+0x100; left to the track/AI documents.",
+  "The corner-speed function 0x4e8660 and AI helpers 0x4ea530 and 0x4e8950, which limit placement speed and relay runner behaviour, were not decoded.",
+  "The drawing code of the slipstream screen effect (0x51b630) and of the racing line on the road was not analysed.",
+  "Exact timings of the praise-message animation (0x531b70) are only outlined; HUD coordinates of the mode panels belong to a HUD document.",
+  "No live race was completed as a win. A relay change-over, OVERTAKE counting and penalties, RACELINE boost use and DRAFTING catches were verified by emulation only.",
+  "In the live relay run the cars reached only 0.48 of a lap, so the trigger 75 m before the line and the partner's slow drive-off were not seen on screen.",
+  "Network race (netrac.c) rules were read from code only; the message layer and menus were not examined.",
+  "Rust findings come from reading and searching the source; the Rust build was not run."
+ ],
+ "still_unproven": [
+  "Seen in code and emulator only, not live: OVERTAKE streak bonuses and a won OVERTAKE race, a RACELINE burn, a finished RELAY race, collecting gates and tokens on screen, two-player RELAY.",
+  "Order of opponents for fields generated by the menus: same code path as race files, but only race files were checked live.",
+  "Network race rules (section 8) were read from code only and not re-checked.",
+  "The drawn racing line was checked against its built data and colour function in the emulator, but not photographed. The AIMOD/RLMOD/DRMOD 'no effect' claim rests on static searches; I re-ran only the search for the GAMEDATA fields +0xc0 and +0xc4."
+ ]
+}
