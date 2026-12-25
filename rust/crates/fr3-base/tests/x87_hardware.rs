@@ -211,3 +211,15 @@ fn arc_cosine_equals_the_hardware() {
     }
     assert!(off < 100, "{off} f64 results differ");
 }
+
+/// The sign of a zero goes through FPATAN: a road whose edges are at +0 and -0 has the camber -0.
+#[test]
+fn arctangent_of_zero() {
+    for y in [0.0, -0.0] {
+        for x in [1.0, 0.25] {
+            let want = x87!(x, y, "fpatan");
+            assert_eq!(Real::new(y).atan2(Real::new(x)).get().to_bits(), want.0.to_bits());
+        }
+        assert_eq!(Real::new(y).asin().s().to_bits(), (y as f32).to_bits());
+    }
+}

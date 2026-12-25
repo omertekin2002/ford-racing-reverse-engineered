@@ -30,9 +30,10 @@ original! {
         0x40 spacing: f32,
         /// n as a number.
         0x44 count: f32,
+        /// Length of a lap from the file, m; not the sum of the segments.
         0x48 length: f32,
         0x4c inverse_length: f32,
-        /// TRACK_TERRAIN_TYPE: 1 OFFROAD, 2 OVAL, 3 ROAD.
+        /// Number of points.
         0x94 n: i32,
     }
 }

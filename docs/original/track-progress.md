@@ -22,13 +22,13 @@ Token order inside the file is free. 12 numbers a point, in this order; the file
 
 | off | content | from |
 |---|---|---|
-| +0x00 | centre points P[i], vec4 (x, y, z, 0) | 1, -, 3. **y = ground height at (x, z)** (0x4676b0) |
+| +0x00 | centre points P[i], vec4 (x, y, z, 0) | 1, -, 3. **y = ground height at (x, z)** (0x4676b0, with the query cache 0x897140 that all callers without their own share: where there is no ground, the height is that of the query before) |
 | +0x04 | side vectors S[i], vec4, normalised | 4..6 |
 | +0x08 | tangents, vec4, normalised (AI only, never used for progress) | 7..9 |
 | +0x28 | road width w[i], **full** width, m | 10 |
 | +0x2c | racing line offset o[i], m along S | 11 |
 | +0x30 | radius r[i], m (last := first, 0x52848a) | 12 |
-| +0x34 | camber angle, computed (0x529e10, `ai-driver.md`) | |
+| +0x34 | camber angle, computed (0x529e10, `ai-driver.md` 3; the same shared cache, right edge before left: both edges off the ground give 0, as on DESA nodes 181, 190, 191, 217, 218; an edge at height -0 gives the camber -0) | |
 | +0x24 | node position `u[i] = (1 / n) * i` | |
 | +0x40 / +0x44 | spacing = length / n ; n as float | |
 | +0x48 / +0x4c | length, m ; 1 / length | RACING_LINE_LENGTH |
@@ -43,6 +43,7 @@ Forward = (S.z, S.y, -S.x), so S = (-forward.z, 0, forward.x). Positive lateral 
 ## 2. Sampling
 u is a lap fraction. `wrap01(x)` 0x42b070: while x >= 1 subtract 1; while x < 0 add 1. The result can be exactly 1.0: a negative x smaller than about 3e-8 rounds up (EMU -1e-9 -> 1, -3e-8 -> 0.99999994); node(1.0) = n - 1.
 
+- The functions below get the node as an argument and do not look it up. All callers pass node(u), but the camber takes max(k - 1, 0) and progress (section 3) the stored node, which for a prop need not be node(u).
 - `node(u)` 0x5284d0: i = n - 1 if u >= u[n-1], else the i with u[i] <= u < u[i+1] (binary search). The second argument (a hint) is ignored.
 - Four neighbours 0x42b0c0: i-1, i, i+1, i+2, all modulo n.
 - `t = wrap01((u - u[i]) * n)` (+0x44).
@@ -135,7 +136,7 @@ Race record: count +0x24, list +0x40 of {type, offset, radius, u, next}. Entity 
 | 4 | START_FINISH_LINE | **every race**, u 1.0, offset 0, radius 0 (0x49f590) | event 8 |
 | 5 | TARGET_POINT | none found in a race | event 13 when distance^2 < radius^2 (3D), then **all** cars get the next trigger |
 
-Triggers are kept in ascending u (equal u: creation order). A car has one next trigger (+0x1fc), first = lowest u. Only that one is tested; after it fires the car gets its successor (the last one is followed by the first). In mode 9 the lap line therefore comes after all gates.
+Triggers are kept in ascending u; of several with the same u the one made **last** comes first (0x4ef6ac stops at the first that is not below; EMU 24 random lists). A car has one next trigger (+0x1fc), first = lowest u. Only that one is tested; after it fires the car gets its successor (the last one is followed by the first). In mode 9 the lap line therefore comes after all gates.
 
 Crossing test, `fired(t)`:
 ```
@@ -156,7 +157,8 @@ u of slot k, JAPBF (0x5268f0): -0.00226890901, -0.00680672703, -0.0113445455, -0
 
 Placing (0x4dea40 then 0x50c800 -> 0x50b1f0):
 - total = prev total = -metres/length, **negative**; u = wrap01; node; lap = 1; state -1; +0x104 = line_offset(u), +0x100 = lateral - line_offset(u).
-- heading: 3D unit vector from line(u) to line(wrap01(u + 15/length)) (**racing line, 15 m ahead**, 0x55d428), so the car also points up or down the slope. Not the centre-line tangent.
+- heading: 3D unit vector from line(u) to line(wrap01(u + 15/length)) (**racing line, 15 m ahead**, 0x55d428), so the car also points up or down the slope. Not the centre-line tangent. The matrix is made from yaw and pitch (0x42ca40). On a level straight the pitch is below 1e-8 and its cosine on the real processor
+  stores as 0.99999994; the emulator gives 1, so its matrices differ in the last bit there (OVAL3, SPRING, SPRING2, BEACH2F ...).
   EMU at u 0.975042: (0.8650768, 0.0223601, -0.5011408), as LIVE below; the tangent would be (0.8807349, 0, -0.4736098).
 - position: at_offset(u, lateral), y = ground height; then the car rests on its wheels.
 
@@ -187,9 +189,10 @@ Keep (0x4dd070): best_time = lap_time, +0x12c = samples - 1, copy the three arra
 Each tick (0x4e26d0, after the car passes, dt = tick dt 0x8e3550):
 1. If total >= 0: if record_time >= next_sample and samples < 500: store position, rotation, record_time; next_sample += **0.5**. Then lap_time += dt, record_time += dt.
 2. If not (have_best and playing): hidden. Else play_time += dt; while play_time >= T[index + 1]: index++, and if index > count - 2 (count = +0x12c): playing = 0, stop (it disappears next tick).
+   When the index moves, 0x4e2840 stores both points and slopes of the new segment (+0x14c). At index 0 nothing has moved, so the (hidden) car runs on the last spline of the lap before; the first visible tick turns the wheels by the jump from there.
 3. s = (play_time - T[i]) / (T[i+1] - T[i]); position = cubic of §2 through samples i-1, i, i+1, i+2; rotation = quaternion slerp 0x42b540(q[i], q[i+1], s): negate q[i+1] when the dot is < 0; plain linear weights (1 - s, s) when 1 - dot <= 1e-5; result not normalised.
    The wheels are not recorded; 0x4e1c00 derives them from the move of this tick, delta = new position - old position, n = delta normalised, r / f = dot of n with the ghost's old right / forward vector:
-   steer = atan(r / f) clamped to -0.8 .. 0.8 rad, wheels 0 and 1; wheels 2 and 3: 0.
+   steer = atan(r / f) clamped to -0.8 .. 0.8 rad, wheels 0 and 1; wheels 2 and 3: 0. Without any move it is -0.8 (NaN takes the first branch, 0x4e1d6d).
    spin = |delta| * 0.454728395 * 6.28318548 (= distance / 0.35 m wheel radius), negative when f < 0; added to the wheel angle, wrapped to -pi .. pi. Camber 0. WHEEL_MOVING mesh when spin > 1.5707963268 in this tick (never backwards), else WHEEL_STATIC.
    EMU delta (right, up, forward) -> steer, spin, mesh: (0, 0, 0.3) -> 0, 0.857143, static; (0, 0, 0.551) -> 0, 1.574286, moving; (0.1, 0, 0.3) -> 0.321751, 0.903508; (1, 0, 0.3) -> 0.8, 2.982945; (0.1, 0, -1) -> -0.099669, -2.871393, static.
    Its lights are set once at creation (0x4e1a50): headlights by the track's setting, brake and reverse lights off, exhaust parts off.
@@ -220,6 +223,13 @@ shown = dot(forward(U), car forward +0x34) < -0.2 (double)
 EMU at u 0.5 (w 9.97677): dot -0.19 no, -0.21 yes; dot -1 with lateral 0, 25, 29 yes, +-31 no. LIVE: photographed at dot -0.55 (sign up while the car was sliding round, no delay).
 
 ## 10. Undetermined
-- A replay re-runs the race from the recorded inputs (`race-flow.md` §9) and neither the creation (0x4de2f4: mode only) nor the update of the ghost tests for a replay, so replays should show it; not watched live (UNVERIFIED).
-- Grid placement at progress 0 with two humans and no AI: read in the code (0x5267fe), not run live (UNVERIFIED).
-- Sampling and progress EMU vectors are for JAPBF only (the snapshot's track).
+- A replay re-runs the race from the recorded inputs (`race-flow.md` §9). LIVE: in the replay of a TIMEATTACK the player's car has a ghost entity again (car +0x88), and its creation (0x4de2f4: mode only) and update do not test for a replay. That it is seen there was not photographed (UNVERIFIED).
+
+## 11. What the port was compared with
+`fr3-sim/src/track/`, all bit for bit (`fr3-sim/tests/sim-track*.rs`, probes `sim-track_tracks.py`, `sim-track_vectors.py`):
+- Line of all 125 tracks as the running game had loaded it: length, spacing, points on the ground, sides, tangents, u, width, racing line, radius, camber. DTOWN3F and DTOWN3R crash the original while the track loads, so their files were loaded on the ground of DTOWN2F.
+- Grid of six cars on the 123 other tracks (live start progress, u, line distances) and the pose of 0x4dea40 on all 125, run on the real processor.
+- Start progress and lateral in all eleven modes on JAPBF and FLORB, TIMEATTACK on JAPCF, two humans with 0, 1, 2 and 4 AI (live; **two humans without AI: progress 0, lateral -2.5 and 2.5**, as read in the code).
+- On every track the ten sampling functions at about 55 lap fractions, and 20 random moves through 0x4d2770 and 0x4e0350.
+- 250 states of the position sort, 150 distances, 300 crossings, 24 trigger lists with 600 tests, 250 wrong-way tests, 400 car updates (functions of other areas left out), the 90 cones of the JAPBF gates.
+- The ghost over 2650 whole ticks with five crossings and three best laps, samples included.

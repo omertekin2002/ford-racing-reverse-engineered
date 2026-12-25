@@ -211,7 +211,11 @@ impl Real {
 
     /// FPATAN, the C library's `atan2(self, x)` (0x534393).
     pub fn atan2(self, x: impl Into<Self>) -> Self {
-        Self(dd::atan2(self.0, x.into().0).chop53())
+        let x = x.into();
+        if self.0 == 0.0 && x.0 > 0.0 {
+            return self; // with its sign, which the two-part numbers lose
+        }
+        Self(dd::atan2(self.0, x.0).chop53())
     }
 
     /// C `atan` (0x53437e).
