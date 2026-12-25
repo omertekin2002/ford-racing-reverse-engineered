@@ -1,67 +1,187 @@
 //! The object system behind the menus (`ui-engine.md`). Task: ui-engine.
 //!
-//! Screens (`crate::screens`) are built on [`Screen`] and [`Tree`]; the other UI tasks only use what this module
-//! exports.
+//! | file | holds |
+//! |---|---|
+//! | [`tree`] | objects, their properties and clocks |
+//! | [`script`] | `.UI` files |
+//! | `draw` | the walk that advances clocks, runs callbacks and draws |
+//! | [`handle`] | what screens work with: standard looks, animations, values, bars, arrows, text boxes |
+//! | [`list`] | rows of a LIST_BOX |
+//! | [`message`] | the message box |
+//! | [`file`] | the FILE screens |
+//! | [`view3d`] | models in a page |
+//! | [`text`], [`textures`] | widths of texts, names and sizes of pictures |
+//!
+//! Screens (`crate::screens`) are built on [`Screen`], [`Handle`] and [`Tree`].
 
-use crate::{Context, Outcome};
-use fr3_api::sound::SoundEvent;
+mod draw;
+pub mod file;
+pub mod handle;
+pub mod list;
+pub mod message;
+pub mod script;
+pub mod text;
+pub mod textures;
+pub mod tree;
+pub mod view3d;
 
-/// An object of a screen: index into its [`Tree`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Object(pub u32);
+pub(crate) use draw::{Clips, Runner};
+pub use handle::{Control, Handle, InputMode, Side, colours};
+pub use message::Buttons;
+pub use textures::{Texture, Textures};
+pub use tree::{Animation, Callback, Channel, Kind, Look, Node, Object, State, Tree, rgba};
+pub use view3d::View3d;
 
-/// The object tree of a `.UI` file with its state.
-#[derive(Clone, Debug, Default)]
-pub struct Tree {}
+use crate::FileResult;
+use crate::Files;
+use fr3_api::input::RawInput;
+use fr3_career::text::Texts;
+use fr3_formats::data::scanner::Error;
+use std::sync::Arc;
+use text::Fonts;
 
-impl Tree {
-    /// Looks an object up by OBJECT_ID, depth first, ignoring case (0x47d780).
-    pub fn find(&self, id: &str) -> Option<Object> {
-        let _ = id;
-        todo!("ui-engine: 0x47d780")
+/// The three pictures of keys (0x4a4e90).
+#[derive(Clone, Copy, Debug)]
+pub struct Icons {
+    /// PCENTER.
+    pub enter: Texture,
+    /// PCESCAPE.
+    pub escape: Texture,
+    /// PCKEYC.
+    pub key_c: Texture,
+}
+
+impl Default for Icons {
+    fn default() -> Self {
+        let none = Texture(0);
+        Self {
+            enter: none,
+            escape: none,
+            key_c: none,
+        }
+    }
+}
+
+/// What all screens share.
+#[derive(Debug, Default)]
+pub struct Assets {
+    /// Pictures.
+    pub textures: Arc<Textures>,
+    /// Font metrics.
+    pub fonts: Arc<Fonts>,
+    /// Key pictures.
+    pub icons: Icons,
+    /// `UI\COMOBJ\COMOBJ.UI`, the objects for INHERIT (0x47d9c0). `None` while they are read.
+    pub common: Option<Tree>,
+}
+
+impl Assets {
+    /// 0x4a5230: textures, fonts, key pictures, common objects.
+    pub fn load(files: &Files, texts: &Arc<Texts>) -> Result<Arc<Self>, Error> {
+        let textures = Arc::new(Textures::new(files.clone()));
+        for script in ["ui\\common.ui", "ui\\graphics.ui", "ui\\netbkg.ui"] {
+            script::register_textures(files, script, &textures)?;
+        }
+        let icon = |name| textures.load(&format!("GRAPHICS\\GAME\\COMMON\\PC\\{name}.PSD"));
+        let mut assets = Self {
+            icons: Icons {
+                enter: icon("PCENTER"),
+                escape: icon("PCESCAPE"),
+                key_c: icon("PCKEYC"),
+            },
+            fonts: Arc::new(Fonts::load(files)),
+            common: None,
+            textures,
+        };
+        // the scripts look pictures up while they run
+        let first = Arc::new(Self {
+            textures: assets.textures.clone(),
+            fonts: assets.fonts.clone(),
+            icons: assets.icons,
+            common: None,
+        });
+        let mut common = Tree::new(first.clone(), texts.clone(), [640, 480]);
+        common.run_script(files, &first, "UI\\COMOBJ\\COMOBJ.UI", None)?;
+        // 0x4a7220
+        let bar = common.get("SELECT_BAR");
+        common[bar].activate_mode = 1;
+        let ring = common.find_from(bar, "BAR_PULSE").expect("BAR_PULSE");
+        let c = common.clock_mut(ring, Channel::Colour);
+        (c.animation, c.length, c.end) = (Animation::Loop, f32::from_bits(0x3e88_8894), Callback::RingBlink);
+        let icon = common.find_from(bar, "SELECT_ICON").expect("SELECT_ICON");
+        common.set_texture(icon, Some(assets.icons.enter));
+        assets.common = Some(common);
+        Ok(Arc::new(assets))
     }
 }
 
 /// What happened to an object.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event {
-    /// The screen was shown (activate callback of the SCREEN).
+    /// The screen was shown (activate callback of the SCREEN, mode 4 or 3).
     Show,
-    /// The screen was hidden.
+    /// The screen was hidden (mode 5 or 3; the default is 4: a screen that wants it sets
+    /// [`Node::activate_mode`] of the root to [`tree::MODE_SHOW_AND_HIDE`]).
     Hide,
     /// Enter on an object (+0xfc).
     Activate(Object),
+    /// Enter on a row of a list: row and its number from 1 (0x48d0a0).
+    Row(Object, i32),
     /// An object got the focus (+0x104 without a code).
     Focus(Object),
     /// A direction that led to no other object: 1 down, 2 left, 3 right, 4 up.
     Direction(Object, u8),
-    /// ESC, before the screen closes.
+    /// ESC, when [`Control::handles_back`] is set. Otherwise the module just ends with BACK.
     Back,
     /// The C key went down or up.
     Cheat(bool),
-    /// An animation of a channel ended: 0 value, 1 colour, 2 position, 3 size.
+    /// An animation of a channel ended: 0 value, 1 colour, 2 position, 3 size. Fires in every pass until the callback is
+    /// taken away or the clock restarted.
     AnimationEnd(Object, u8),
-    /// Every pass while the screen is open.
+    /// The object was drawn (+0x100); its children were not yet.
+    Draw(Object),
+    /// Every pass while the screen is open: draw callback of the SCREEN, before its children are drawn.
     Frame,
-}
-
-/// What a screen's handler works with.
-pub struct Handle<'a, 'b> {
-    /// The screen's objects.
-    pub tree: &'a mut Tree,
-    /// Career, race, window.
-    pub cx: &'a mut Context<'b>,
-    /// Sounds, in order.
-    pub sounds: &'a mut Vec<SoundEvent>,
-    /// Set to end the module.
-    pub outcome: &'a mut Outcome,
+    /// The exit animation is over and [`Control::deferred`] was set.
+    Deferred,
+    /// A button of the message box, by item number ([`message::LEFT`] ...). The box is still open.
+    Message(i32),
+    /// What gameflow says to [`Handle::file_action`].
+    FileDone(FileResult),
+    /// A key, button, axis or character, before bindings.
+    Raw(RawInput),
 }
 
 /// The code behind one `.UI` file. A screen keeps its state between visits.
 pub trait Screen {
-    /// The file, e.g. `UI/GAMEF.UI`.
+    /// The file, e.g. `UI/GAMEF.UI`. Empty for a page without script: it has only a SCREEN.
     fn file(&self) -> &'static str;
+
+    /// The init function of the original, once after the file was read: attaches callbacks, looks up objects.
+    fn load(&mut self, h: &mut Handle) {
+        let _ = h;
+    }
 
     /// Runs the original's callback for the event.
     fn event(&mut self, event: Event, h: &mut Handle);
+
+    /// 0x4a5920: gives an object the focus. Its focus callback runs at once, before this returns.
+    fn set_focus(&mut self, o: Object, h: &mut Handle) {
+        h.move_focus(Some(o));
+        focus_event(self, o, h);
+    }
+
+    /// 0x4b84c0: closes the message box. The focus goes back, with its callback.
+    fn close_message(&mut self, h: &mut Handle) {
+        if let Some(o) = h.shut_message() {
+            focus_event(self, o, h);
+        }
+    }
+}
+
+/// 0x486ce0 without a code: the callback runs with event modes 0, 3 and 6.
+fn focus_event<S: Screen + ?Sized>(screen: &mut S, o: Object, h: &mut Handle) {
+    if h.tree[o].on_event != Callback::None && matches!(h.tree[o].event_mode, 0 | 3 | 6) {
+        screen.event(Event::Focus(o), h);
+    }
 }

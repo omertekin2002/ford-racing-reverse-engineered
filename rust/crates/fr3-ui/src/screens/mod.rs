@@ -8,11 +8,23 @@ pub mod setup;
 use crate::Module;
 use crate::engine::Screen;
 
-/// The screen of a module. Two modules can share a screen object, as in the original.
+/// The screen of a module. Modules whose screens name the same file share one screen object, as in the original: the
+/// first one stays, with its state.
 pub fn screen(module: Module) -> Box<dyn Screen> {
-    front::screen(module)
+    file(module)
+        .or_else(|| front::screen(module))
         .or_else(|| setup::screen(module))
         .or_else(|| career::screen(module))
         .or_else(|| network::screen(module))
         .unwrap_or_else(|| panic!("Unknown UI MODULE type {}", module as u8))
+}
+
+/// FILE.UI belongs to the engine.
+fn file(module: Module) -> Option<Box<dyn Screen>> {
+    match module {
+        Module::FileAutosave | Module::FileLoad | Module::FileLoadAtBootup | Module::FileSave => {
+            Some(Box::new(crate::engine::file::FileScreen))
+        }
+        _ => None,
+    }
 }

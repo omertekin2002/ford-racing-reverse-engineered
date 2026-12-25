@@ -9,9 +9,17 @@
 //! | [`screens::network`] | multiplayer |
 //! | [`hud`] | hud |
 //!
-//! [`Ui`] is what `fr3-play` drives: [`Ui::open`] a module, feed [`Ui::input`], call [`Ui::frame`] once per main-loop pass
-//! and react to its [`Outcome`]. A screen never decides which screen comes next: like the original it ends with DONE
-//! and a list of values, or with BACK, and the gameflow of `fr3-play` routes (`race-flow.md` 4).
+//! [`Ui`] is what `fr3-play` drives, once per main-loop pass and in this order:
+//!
+//! 1. [`Ui::input`] with the events of the pass;
+//! 2. [`Ui::outcome`]: Enter or ESC may have ended the module. The gameflow then opens the next one before anything is
+//!    drawn, as the original does;
+//! 3. [`Ui::frame`]: animations, handlers and the picture, which [`Ui::draw`] hands over. An outcome that it returns is
+//!    acted on in the next pass, after the input;
+//! 4. [`Ui::take_file_action`]: a file to read or write, once this picture is on the screen.
+//!
+//! A screen never decides which screen comes next: like the original it ends with DONE and a list of values, or with
+//! BACK, and the gameflow of `fr3-play` routes (`race-flow.md` 4).
 #![deny(missing_docs)]
 
 pub mod engine;
@@ -19,12 +27,16 @@ pub mod hud;
 pub mod module;
 pub mod screens;
 
-use fr3_api::input::{InputEvent, RawInput};
-use fr3_api::sound::SoundEvent;
-use fr3_api::ui2d::DrawList;
+use engine::{Assets, Callback, Clips, Control, Event, Handle, InputMode, Kind, Object, Runner, Screen, State, Tree};
+use fr3_api::input::{Action, InputEvent, Phase, RawInput, Source};
+use fr3_api::sound::{SoundEvent, UiSound};
+use fr3_api::ui2d::{DrawList, Layer, Prim, Rect};
+use fr3_base::{Real, r};
 use fr3_career::Career;
+use fr3_career::text::Texts;
 use fr3_sim::World;
 pub use module::{Module, Outcome, Value};
+use std::sync::Arc;
 
 /// Gives any file of the game directory, unpacked, by its upper-case path with `/`.
 pub type Files = std::sync::Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
@@ -58,37 +70,439 @@ pub struct FlowView {
     pub reward: Option<fr3_career::rewards::Reward>,
 }
 
+/// A job for the gameflow, which does all file work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileAction {
+    /// Read the AUTOSAVE file into the career.
+    Load,
+    /// Write it.
+    Save,
+}
+
+/// How a [`FileAction`] ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileResult {
+    /// Done.
+    Done,
+    /// Nothing was saved yet; no error.
+    NoFile,
+    /// The file is damaged or cannot be written: the page says so.
+    Failed,
+}
+
+/// A `.UI` file with its code. It stays as it is between visits.
+struct Loaded {
+    file: &'static str,
+    tree: Tree,
+    screen: Box<dyn Screen>,
+}
+
+/// Key repeat of a player (0x5918ec, 0x5918fc).
+#[derive(Clone, Copy, Debug, Default)]
+struct Repeat {
+    rate: f32,
+    timer: f32,
+}
+
+impl Repeat {
+    /// 0x4a59a0: whether a held direction moves in this pass. All directions of a player share the timer.
+    fn fires(&mut self, pressed: bool, dt: f32) -> bool {
+        const FIRST: f32 = f32::from_bits(0x3ecc_cccd);
+        const FASTEST: f32 = f32::from_bits(0x3e2a_aa7e);
+        if pressed {
+            (self.rate, self.timer) = (FIRST, FIRST);
+            return true;
+        }
+        self.rate = (r(self.rate) - r(dt) * 0.5).s().clamp(FASTEST, FIRST);
+        self.timer = (r(self.timer) - dt).s();
+        if self.timer < 0.0 {
+            self.timer = self.rate;
+            return true;
+        }
+        false
+    }
+}
+
 /// The menu system.
-pub struct Ui {}
+pub struct Ui {
+    files: Files,
+    shared: Option<(Arc<Assets>, Arc<Texts>)>,
+    loaded: Vec<Loaded>,
+    /// Open screens, the lowest first (0x8cb974).
+    stack: Vec<usize>,
+    ctl: Control,
+    module: Module,
+    outcome: Outcome,
+    list: DrawList,
+    sounds: Vec<SoundEvent>,
+    repeat: [Repeat; 4],
+    /// 0x58c894: the B key shows the area that every television can show.
+    safe_area: bool,
+}
 
 impl Ui {
-    /// Loads what all screens share.
+    /// The menu system without any screen. Pictures, fonts and common objects are read when the first module opens.
     pub fn new(files: Files) -> Self {
-        let _ = files;
-        todo!("ui-engine: 0x4a5230")
+        Self {
+            files,
+            shared: None,
+            loaded: Vec::new(),
+            stack: Vec::new(),
+            ctl: Control::new([640, 480]),
+            module: Module::Start,
+            outcome: Outcome::Open,
+            list: DrawList::default(),
+            sounds: Vec::new(),
+            repeat: [Repeat::default(); 4],
+            safe_area: false,
+        }
     }
 
-    /// Opens a module (0x4a5d50) over what is open when `overlay`.
+    /// 0x4a5230, 0x47d9c0, 0x4b7700.
+    fn shared(&mut self, cx: &Context) -> (Arc<Assets>, Arc<Texts>) {
+        if let Some(s) = &self.shared {
+            return s.clone();
+        }
+        let texts = Arc::new(cx.career.content.texts.clone());
+        let assets = Assets::load(&self.files, &texts).unwrap_or_else(|e| panic!("{e}"));
+        self.ctl.message.build(&assets, &texts, cx.window.map(|v| v as i32));
+        self.shared.insert((assets, texts)).clone()
+    }
+
+    /// The screen of a module with its objects, read at the first visit (0x47d810).
+    fn screen(&mut self, screen: Box<dyn Screen>, cx: &mut Context) -> usize {
+        let file = screen.file();
+        if let Some(i) = self.loaded.iter().position(|l| l.file == file) {
+            return i;
+        }
+        let (assets, texts) = self.shared(cx);
+        let mut tree = Tree::new(assets.clone(), texts, cx.window.map(|v| v as i32));
+        if file.is_empty() {
+            let root = tree.create(Kind::Screen, None);
+            tree.set_clear(root, true);
+        } else if let Err(e) = tree.run_script(&self.files, &assets, file, None) {
+            panic!("{e}");
+        }
+        self.loaded.push(Loaded { file, tree, screen });
+        let i = self.loaded.len() - 1;
+        self.run(i, cx, |r| r.screen.load(&mut r.h));
+        i
+    }
+
+    /// Runs code of a screen.
+    fn run<T>(&mut self, i: usize, cx: &mut Context, f: impl FnOnce(&mut Runner) -> T) -> T {
+        self.ctl.current = i;
+        let l = &mut self.loaded[i];
+        l.tree.screen = cx.window.map(|v| v as i32);
+        let mut runner = Runner {
+            screen: &mut *l.screen,
+            h: Handle {
+                tree: &mut l.tree,
+                cx,
+                sounds: &mut self.sounds,
+                outcome: &mut self.outcome,
+                out: &mut self.list,
+                ctl: &mut self.ctl,
+                module: self.module,
+            },
+        };
+        let result = f(&mut runner);
+        for f in std::mem::take(&mut self.ctl.lost_focus) {
+            let tree = &mut self.loaded[f.screen].tree;
+            if tree.exists(f.object) {
+                tree.set_highlighted(f.object, false);
+            }
+        }
+        result
+    }
+
+    /// Show and hide callbacks run when the mode of the SCREEN asks for them.
+    fn show(&mut self, i: usize, cx: &mut Context, on: bool) {
+        let tree = &mut self.loaded[i].tree;
+        let root = tree.root();
+        tree.set_drawable(root, on);
+        let mode = tree[root].activate_mode;
+        if on {
+            tree.screen = cx.window.map(|v| v as i32);
+            tree.autosize_all();
+        }
+        let wanted = if on {
+            engine::tree::MODE_SHOW
+        } else {
+            engine::tree::MODE_HIDE
+        };
+        if mode == wanted || mode == engine::tree::MODE_SHOW_AND_HIDE {
+            let event = if on { Event::Show } else { Event::Hide };
+            self.run(i, cx, |r| r.screen.event(event, &mut r.h));
+        }
+    }
+
+    /// 0x4a5ff0, 0x48b4a0: takes the top screen away.
+    fn pop(&mut self, cx: &mut Context) {
+        let Some(i) = self.stack.pop() else { return };
+        self.ctl.handles_back = false;
+        let tree = &mut self.loaded[i].tree;
+        tree.release(tree.root());
+        self.show(i, cx, false);
+        if self.ctl.message.owner == Some(i) {
+            self.ctl.message.rescue(&mut self.loaded[i].tree);
+        }
+    }
+
+    /// Opens a module (0x4a5f70) in the place of the open one, or over what is open when `overlay`.
     pub fn open(&mut self, module: Module, cx: &mut Context, overlay: bool) {
-        let _ = (module, cx, overlay);
-        todo!("ui-engine: 0x4a5d50")
+        self.shared(cx);
+        if !overlay {
+            self.pop(cx);
+        }
+        self.ctl.input = InputMode::Menu;
+        self.ctl.values.clear();
+        self.ctl.handles_back = false;
+        self.outcome = Outcome::Open;
+        self.module = module;
+        let i = self.screen(screens::screen(module), cx);
+        if let Some(&below) = self.stack.last() {
+            self.show(below, cx, false);
+        }
+        self.stack.push(i);
+        self.show(i, cx, true);
+        self.ctl.back_allowed = module.allows_back();
     }
 
-    /// Input of this pass.
+    /// Takes all screens away, for example when a race starts.
+    pub fn close(&mut self, cx: &mut Context) {
+        while !self.stack.is_empty() {
+            self.pop(cx);
+        }
+        self.list.prims.clear();
+        self.outcome = Outcome::Open;
+    }
+
+    /// The open module.
+    pub fn module(&self) -> Option<Module> {
+        (!self.stack.is_empty()).then_some(self.module)
+    }
+
+    /// Whether the message box is open (0x4b8770): ESC and the demo's idle clock ask for it.
+    pub fn message_open(&self) -> bool {
+        self.ctl.message.is_open()
+    }
+
+    /// Input of this pass (0x495ad0, `ui-engine.md` 7).
     pub fn input(&mut self, events: &[InputEvent], raw: &[RawInput], cx: &mut Context) {
-        let _ = (events, raw, cx);
-        todo!("ui-engine: 0x4a53f0")
+        for e in events {
+            let Some(&top) = self.stack.last() else { return };
+            if self.outcome != Outcome::Open {
+                return;
+            }
+            match self.ctl.input {
+                InputMode::Ignored => return,
+                InputMode::EnterOnly => {
+                    if (e.action, e.phase, e.source) == (Action::Select, Phase::Pressed, Source::Keyboard) {
+                        let root = self.loaded[top].tree.root();
+                        self.run(top, cx, |r| r.screen.event(Event::Activate(root), &mut r.h));
+                    }
+                }
+                InputMode::Menu => self.menu_input(top, e, cx),
+            }
+        }
+        for &e in raw {
+            let Some(&top) = self.stack.last() else { return };
+            if self.outcome == Outcome::Open && self.ctl.input != InputMode::Ignored {
+                self.run(top, cx, |r| r.screen.event(Event::Raw(e), &mut r.h));
+            }
+        }
     }
 
-    /// One pass: animations, handlers. Sounds are appended in the order in which they start.
+    fn menu_input(&mut self, top: usize, e: &InputEvent, cx: &mut Context) {
+        let held = matches!(e.phase, Phase::Pressed | Phase::Held);
+        let direction = match e.action {
+            Action::Up => Some(Direction::Up),
+            Action::Down => Some(Direction::Down),
+            Action::Left => Some(Direction::Left),
+            Action::Right => Some(Direction::Right),
+            // 0x496a40: only the four exact angles
+            Action::Pov => [
+                (0.0, Direction::Up),
+                (9000.0, Direction::Right),
+                (18000.0, Direction::Down),
+                (27000.0, Direction::Left),
+            ]
+            .into_iter()
+            .find(|d| d.0 == e.value)
+            .map(|d| d.1),
+            _ => None,
+        };
+        if let Some(d) = direction.filter(|_| held) {
+            let repeat = &mut self.repeat[usize::from(e.player & 3)];
+            if repeat.fires(e.phase == Phase::Pressed, cx.dt) {
+                self.run(top, cx, |r| r.direction(d));
+            }
+            return;
+        }
+        match (e.action, e.phase) {
+            (Action::Select, Phase::Pressed) => self.run(top, cx, |r| r.select()),
+            (Action::Back, Phase::Pressed) => self.run(top, cx, |r| r.back()),
+            (Action::Cheat, Phase::Pressed | Phase::Released) => {
+                let down = e.phase == Phase::Pressed;
+                self.run(top, cx, |r| r.screen.event(Event::Cheat(down), &mut r.h));
+            }
+            (Action::DebugBorder, Phase::Pressed) => self.safe_area = !self.safe_area,
+            _ => {}
+        }
+    }
+
+    /// How the module ended, once; [`Outcome::Open`] while it runs. Ask after [`Ui::input`].
+    pub fn outcome(&mut self) -> Outcome {
+        std::mem::replace(&mut self.outcome, Outcome::Open)
+    }
+
+    /// One pass: animations, handlers and the picture (0x47c5c0). Sounds are appended in the order in which they start,
+    /// those of [`Ui::input`] and [`Ui::open`] first.
     pub fn frame(&mut self, cx: &mut Context, sounds: &mut Vec<SoundEvent>) -> Outcome {
-        let _ = (cx, sounds);
-        todo!("ui-engine: 0x4a59a0")
+        self.list.prims.clear();
+        self.ctl.clips = Clips::window(cx.window.map(|v| v as i32));
+        for i in 0..self.stack.len() {
+            let screen = self.stack[i];
+            self.run(screen, cx, |r| r.screen_pass());
+        }
+        sounds.append(&mut self.sounds);
+        self.outcome()
     }
 
-    /// Appends the open screens, bottom to top (0x47c5c0).
+    /// Appends the picture of the last [`Ui::frame`].
     pub fn draw(&self, cx: &Context, out: &mut DrawList) {
-        let _ = (cx, out);
-        todo!("ui-engine: 0x47c5c0")
+        out.prims.extend(self.list.prims.iter().cloned());
+        self.draw_safe_area(cx.window, out);
+    }
+
+    /// 0x412a20: the border of the B key, over menus and races alike.
+    pub fn draw_safe_area(&self, window: [u32; 2], out: &mut DrawList) {
+        if !self.safe_area {
+            return;
+        }
+        let [w, h] = window.map(|v| Real::int(v as i32));
+        let (x, y) = ((w * 0.05).s(), (h * 0.075).s());
+        let (right, bottom) = ((w - x).s(), (h - y).s());
+        let (w, h) = (w.s(), h.s());
+        for (x0, y0, x1, y1) in [
+            (0.0, 0.0, w, y),
+            (0.0, bottom, w, h),
+            (0.0, y, x, bottom),
+            (right, y, w, bottom),
+        ] {
+            let rect = Rect { x0, y0, x1, y1 };
+            let colour = 0x80ff_00ff;
+            out.push(Layer::Raw, Prim::Fill { rect, colour });
+        }
+    }
+
+    /// A file to read or write now that the last picture is on the screen. The original then waits 0.2 s.
+    pub fn take_file_action(&mut self) -> Option<FileAction> {
+        self.ctl.file_action.take()
+    }
+
+    /// The file work is done.
+    pub fn file_done(&mut self, result: FileResult, cx: &mut Context) {
+        if let Some(&top) = self.stack.last() {
+            self.run(top, cx, |r| r.screen.event(Event::FileDone(result), &mut r.h));
+        }
+    }
+}
+
+/// Direction of a focus move, with the place of the link and the code for the event callback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Direction {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+impl Runner<'_, '_, '_> {
+    /// 0x4a54e0, 0x4a55a0, 0x4a5660, 0x4a5720: the focus follows one link until it finds an object that is shown and
+    /// enabled; otherwise the focused object hears of the direction.
+    fn direction(&mut self, d: Direction) {
+        let (code, sound) = match d {
+            Direction::Down => (1, UiSound::Vertical),
+            Direction::Left => (2, UiSound::Horizontal),
+            Direction::Right => (3, UiSound::Horizontal),
+            Direction::Up => (4, UiSound::Vertical),
+        };
+        let Some(focus) = self.h.focus() else { return };
+        let link = |t: &Tree, o: Object| t[o].links[d as usize];
+        let mut next = link(self.h.tree, focus);
+        let mut steps = 0;
+        while let Some(o) = next.filter(|&o| o != focus && steps < 1000) {
+            let n = &self.h.tree[o];
+            if n.drawable && !n.disabled {
+                self.screen.set_focus(o, &mut self.h);
+                self.h.sound(sound);
+                return;
+            }
+            next = link(self.h.tree, o);
+            steps += 1;
+        }
+        let n = &self.h.tree[focus];
+        if n.on_event != Callback::None && matches!(n.event_mode, 3 | 6) {
+            self.screen.event(Event::Direction(focus, code), &mut self.h);
+        }
+    }
+
+    /// 0x4a53f0, 0x486bf0, 0x48c2a0: Enter.
+    fn select(&mut self) {
+        if let Some(o) = self.h.focus()
+            && self.h.tree[o].on_activate != Callback::None
+        {
+            self.h.tree.set_state(o, State::Pressed);
+            let n = &self.h.tree[o];
+            // a text in a list asks the list
+            let list = n
+                .parent
+                .filter(|&p| n.kind == Kind::Text && self.h.tree[p].kind == Kind::ListBox);
+            if matches!(self.h.tree[list.unwrap_or(o)].activate_mode, 1 | 3) {
+                self.activate(o);
+                if let Some(s) = self.h.ctl.accept_sound {
+                    self.h.sound(s);
+                }
+            }
+        }
+        self.h.ctl.accept_sound = Some(UiSound::Accept);
+    }
+
+    fn activate(&mut self, o: Object) {
+        use engine::message::MessagePress;
+        match self.h.tree[o].on_activate {
+            Callback::MessageBox => match self.h.message_pressed(o) {
+                MessagePress::Nothing => {}
+                MessagePress::Close => self.screen.close_message(&mut self.h),
+                MessagePress::Tell(item) => self.screen.event(Event::Message(item), &mut self.h),
+            },
+            Callback::ListRow => {
+                let Some(list) = self.h.tree.parent(o) else { return };
+                let rows = &self.h.tree[list].children;
+                let number = rows.iter().position(|&c| c == o).map_or(0, |i| i as i32 + 1);
+                if self.h.tree[list].on_activate != Callback::None {
+                    self.screen.event(Event::Row(o, number), &mut self.h);
+                }
+            }
+            _ => self.screen.event(Event::Activate(o), &mut self.h),
+        }
+    }
+
+    /// 0x4a5450: ESC.
+    fn back(&mut self) {
+        if !self.h.ctl.back_allowed || self.h.message_open() {
+            self.h.sound(UiSound::Locked);
+            return;
+        }
+        if let Some(s) = self.h.ctl.back_sound {
+            self.h.sound(s);
+        }
+        if self.h.ctl.handles_back {
+            self.screen.event(Event::Back, &mut self.h);
+        } else {
+            self.h.back();
+        }
     }
 }

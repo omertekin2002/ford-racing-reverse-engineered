@@ -80,6 +80,34 @@ pub enum Module {
     EnterGameServer = 75,
 }
 
+impl Module {
+    /// 0x49b7dd: ESC does nothing but the LOCKED sound in the others (0x5918d8).
+    pub fn allows_back(self) -> bool {
+        !matches!(
+            self,
+            Self::Language
+                | Self::ScreenFrequency
+                | Self::Start
+                | Self::DriverSelect
+                | Self::RaceResults
+                | Self::Rewards
+                | Self::DriverNameEntry
+                | Self::HighScoreNameEntry
+                | Self::HighScoreTable
+                | Self::RoundIntro
+                | Self::CompetitionIntro
+                | Self::RoundResults
+                | Self::CompetitionStatus
+                | Self::CompetitionResults
+                | Self::EndOfRound
+                | Self::EndOfCompetitionSequence
+                | Self::EndOfAllCompetitions
+                | Self::DriverRating
+                | Self::RaceEnd
+        )
+    }
+}
+
 /// A value that a closed module leaves for the gameflow (gameflow +0x98, 0x50 bytes: type, number or text).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Value {

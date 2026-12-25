@@ -1,0 +1,449 @@
+//! The message box (`ui_msgbx.c`, `ui-front.md` 9): one for the whole game. While it is open its objects hang in the tree
+//! of the open screen, behind all others, so everything that walks the tree reaches them too.
+
+use super::Assets;
+use super::handle::{Focus, Handle, colours};
+use super::tree::{Animation, Callback, Channel, Kind, Look, Object, State, Tree, rgba};
+use fr3_api::ui2d::Argb;
+use fr3_base::Real;
+use fr3_career::text::Texts;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// Item number of the left button.
+pub const LEFT: i32 = 0x64;
+/// Item number of the right button.
+pub const RIGHT: i32 = 0x65;
+/// Item number of the single button.
+pub const SINGLE: i32 = 0x67;
+
+/// What the box offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Buttons {
+    /// YES and NO with a question mark; NO has the focus.
+    Two,
+    /// OK with an exclamation mark.
+    One,
+    /// None: code closes the box. Enter does nothing, silently.
+    None,
+}
+
+/// Three buttons, each with its text, its frame and its ring.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Button {
+    button: Object,
+    text: Object,
+    frame: Object,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Parts {
+    background: Object,
+    contents: Object,
+    icon: Object,
+    title: Object,
+    text: Object,
+    /// Two invisible bars that take the colour of the kind of message.
+    bars: [Object; 2],
+    single: Button,
+    left: Button,
+    right: Button,
+}
+
+/// The box and where it is.
+#[derive(Debug, Default)]
+pub(crate) struct MessageBox {
+    parts: Option<Parts>,
+    /// The objects while the box is closed.
+    put_away: Tree,
+    /// The screen that has them while it is open.
+    pub owner: Option<usize>,
+    /// 0x591d40: gets the focus back.
+    focus_before: Option<Focus>,
+    /// Enter on a button goes to the screen.
+    notify: bool,
+    silent: bool,
+}
+
+/// A double of the exe's code, stored as f32.
+fn f(v: f64) -> f32 {
+    Real::new(v).s()
+}
+
+const YELLOW: Argb = rgba(255, 249, 135, 255);
+const BLACK: Argb = rgba(0, 0, 0, 255);
+const ICON: &str = "GRAPHICS\\GAME\\COMMON\\QUESTION.PSD";
+const ALERT: &str = "GRAPHICS\\GAME\\COMMON\\EXCLA.PSD";
+
+impl MessageBox {
+    /// 0x4b7700: makes the objects.
+    pub fn build(&mut self, assets: &Arc<Assets>, texts: &Arc<Texts>, screen: [i32; 2]) {
+        let mut t = Tree::new(assets.clone(), texts.clone(), screen);
+        let length = f(0.166_666_7);
+        let picture = |name: &str| assets.textures.index(name);
+        let timed = |t: &mut Tree, o: Object, s: f32| {
+            for c in [Channel::Colour, Channel::Position, Channel::Size] {
+                t.clock_mut(o, c).length = s;
+            }
+        };
+        // two ends of a colour: this way its clock becomes active
+        let fill = |t: &mut Tree, o: Object, c: Argb| {
+            t.set_colour_start(o, c);
+            t.set_colour_end(o, c);
+        };
+        let make = |t: &mut Tree, kind: Kind, parent: Option<Object>, id: Option<&str>| {
+            let o = t.create(kind, parent);
+            t[o].id = id.map(String::from);
+            o
+        };
+        let white = rgba(255, 255, 255, 255);
+
+        let background = make(&mut t, Kind::Graphic, None, Some("MSGBOX_BG"));
+        for axis in 0..2 {
+            t.move_end(background, axis, 0.0);
+            t.move_start(background, axis, 0.0);
+            t.grow_end(background, axis, 1.0);
+            t.grow_start(background, axis, 1.0);
+        }
+        fill(&mut t, background, white);
+        timed(&mut t, background, length);
+        t[background].on_draw = Callback::MessageBox;
+        t.set_texture_index(background, picture("GRAPHICS\\GAME\\COMMON\\GRADY.PSD"));
+
+        let contents = make(&mut t, Kind::Area, Some(background), Some("MSGBOX_OBJ_1"));
+        t.set_position(contents, 0.0, 0.0);
+        t.set_size(contents, 1.0, 1.0);
+        t.set_text(contents, "");
+        t[contents].clear = true;
+        fill(&mut t, contents, white);
+        t[contents].wrap = true;
+        t[contents].justify_offset = [f(0.05), 0.0];
+        t.set_font_colour(contents, white);
+        timed(&mut t, contents, length);
+
+        let bar = |t: &mut Tree, id: &str, y: f64, h: f64| {
+            let o = make(t, Kind::Graphic, Some(contents), Some(id));
+            t.set_position(o, 0.0, f(y));
+            t.set_size(o, 1.0, f(h));
+            fill(t, o, BLACK);
+            t[o].clear = true;
+            timed(t, o, length);
+            o
+        };
+        let upper = bar(&mut t, "MSGBOX_OBJ_2", 0.0, 0.85);
+
+        let icon = make(&mut t, Kind::Graphic, Some(contents), Some("MSGBOX_OBJ_3"));
+        t.set_position(icon, f(0.432_813), f(0.21));
+        t.set_size(icon, f(0.131_25), f(0.175));
+        fill(&mut t, icon, YELLOW);
+        t.set_texture_index(icon, picture(ICON));
+
+        let title = make(&mut t, Kind::Area, Some(contents), Some("MSGBOX_OBJ_4"));
+        t.set_position(title, 0.0, f(0.08));
+        t.set_size(title, 1.0, f(0.14));
+        fill(&mut t, title, rgba(0, 0, 0, 92));
+        t[title].clear = true;
+        t[title].drawable = false;
+        t.set_text(title, "");
+        t.set_font_colour(title, colours::TEXT);
+        t.set_font(title, 1);
+        timed(&mut t, title, length);
+
+        let text = make(&mut t, Kind::Text, Some(contents), Some("MSGBOX_OBJ_5"));
+        t.set_position(text, f(0.05), f(0.3));
+        t.set_size(text, f(0.9), f(0.46));
+        t[text].clear = true;
+        t.set_text(text, "");
+        t.set_font_colour(text, colours::TEXT);
+        t.set_font(text, 2);
+        timed(&mut t, text, length);
+        t[text].wrap = true;
+
+        let lower = bar(&mut t, "MSGBOX_OBJ_6", 0.86, 0.14);
+
+        let mut button = |item: i32, w: f32, ring_right: bool| {
+            let ring_w = (Real::new(f64::from(0.165f32)) / (Real::from(w) * 4.0)).s();
+            let x = (Real::from(0.5) - Real::from(w) * 0.5).s();
+            let ring_x = if ring_right { (Real::ONE - ring_w).s() } else { 0.0 };
+            let place = |t: &mut Tree, o: Object, x: f32, y: f32| {
+                for (axis, v) in [x, y].into_iter().enumerate() {
+                    t.move_end(o, axis, v);
+                }
+                for (axis, v) in [x, y].into_iter().enumerate() {
+                    t.move_start(o, axis, v);
+                }
+            };
+            let size = |t: &mut Tree, o: Object, w: f32, h: f32| {
+                for (axis, v) in [w, h].into_iter().enumerate() {
+                    t.grow_end(o, axis, v);
+                }
+                for (axis, v) in [w, h].into_iter().enumerate() {
+                    t.grow_start(o, axis, v);
+                }
+            };
+            let b = make(&mut t, Kind::Button, Some(contents), Some("MSGBX_BUTTON_OBJECT"));
+            t[b].item = item;
+            size(&mut t, b, w, f(0.055));
+            fill(&mut t, b, rgba(255, 255, 0, 0));
+            t.set_look_colour_end(b, Look::Highlighted, rgba(255, 255, 0, 76));
+            t.set_look_colour_start(b, Look::Highlighted, rgba(255, 255, 0, 76));
+            place(&mut t, b, x, 0.78);
+            t.set_texture_index(b, picture("GRAPHICS\\GAME\\COMMON\\BUTTON.PSD"));
+            let text = make(&mut t, Kind::Text, Some(b), Some("MSGBX_BUTTON_TEXT"));
+            size(&mut t, text, 1.0, 1.0);
+            place(&mut t, text, 0.0, 0.0);
+            t.set_font_colour(text, colours::TEXT);
+            t.set_highlighted_font_colour(text, colours::TEXT);
+            t.set_font(text, 2);
+            t.set_highlighted_font(text, 2);
+            timed(&mut t, text, f(0.4));
+            t.set_text(text, "");
+            let frame = make(&mut t, Kind::Area, Some(b), None);
+            t.set_position(frame, ring_x, 0.0);
+            t.set_size(frame, ring_w, 1.0);
+            fill(&mut t, frame, BLACK);
+            t[frame].clear = true;
+            let ring = make(&mut t, Kind::Graphic, Some(frame), Some("BAR_PULSE"));
+            size(&mut t, ring, 1.0, 1.0);
+            place(&mut t, ring, 0.0, 0.0);
+            fill(&mut t, ring, rgba(255, 255, 255, 128));
+            t.set_colour_end(ring, rgba(255, 255, 255, 0));
+            t.set_texture_index(ring, picture("GRAPHICS\\GAME\\COMMON\\MENU_RNG.PSD"));
+            let c = t.clock_mut(ring, Channel::Colour);
+            (c.animation, c.length, c.end) = (Animation::Loop, f32::from_bits(0x3e88_8894), Callback::RingBlink);
+            let icon = make(&mut t, Kind::Graphic, Some(frame), Some("BAR_ICON"));
+            size(&mut t, icon, 1.0, 1.0);
+            place(&mut t, icon, 0.0, 0.0);
+            fill(&mut t, icon, white);
+            t.set_texture(icon, Some(assets.icons.enter));
+            Button { button: b, text, frame }
+        };
+        let third = f32::from_bits(0x3eaa_7efa);
+        let left = button(LEFT, third, false);
+        let right = button(RIGHT, third, true);
+        let single = button(SINGLE, 0.2, false);
+        // left and right lead to each other both ways
+        t[left.button].links = [Some(right.button), Some(right.button), None, None];
+        t[right.button].links = [Some(left.button), Some(left.button), None, None];
+        t.set_drawable(background, false);
+        self.parts = Some(Parts {
+            background,
+            contents,
+            icon,
+            title,
+            text,
+            bars: [upper, lower],
+            single,
+            left,
+            right,
+        });
+        self.put_away = t;
+    }
+
+    /// Takes the box out of a tree or puts it into one, with its links.
+    fn carry(parts: &mut Parts, from: &mut Tree, to: &mut Tree, parent: Option<Object>) {
+        let map = from.move_to(parts.background, to, parent);
+        let new = |o: &mut Object| *o = map[o];
+        for b in [&mut parts.single, &mut parts.left, &mut parts.right] {
+            for o in [&mut b.button, &mut b.text, &mut b.frame] {
+                new(o);
+            }
+        }
+        let Parts {
+            background,
+            contents,
+            icon,
+            title,
+            text,
+            bars: [upper, lower],
+            ..
+        } = parts;
+        for o in [background, contents, icon, title, text, upper, lower] {
+            new(o);
+        }
+    }
+
+    /// The box is on the screen (0x4b8770).
+    pub fn is_open(&self) -> bool {
+        self.owner.is_some()
+    }
+
+    /// The tree is thrown away or replaced: takes the box back.
+    pub fn rescue(&mut self, from: &mut Tree) {
+        if let Some(mut parts) = self.parts.filter(|_| self.owner.is_some()) {
+            Self::carry(&mut parts, from, &mut self.put_away, None);
+            self.parts = Some(parts);
+            self.owner = None;
+        }
+    }
+}
+
+impl Tree {
+    /// Moves an object with everything below it into another tree. Focus links inside are kept.
+    fn move_to(&mut self, root: Object, to: &mut Tree, parent: Option<Object>) -> HashMap<Object, Object> {
+        let list = self.below(root);
+        let mut map = HashMap::new();
+        for &o in &list {
+            let mut node = self[o].clone();
+            let up = if o == root {
+                parent
+            } else {
+                node.parent.map(|p| map[&p])
+            };
+            node.children = Vec::new();
+            node.parent = None;
+            let new = to.insert(node, up);
+            map.insert(o, new);
+        }
+        for new in map.values() {
+            to[*new].links = to[*new].links.map(|l| l.and_then(|l| map.get(&l).copied()));
+        }
+        self.delete(root);
+        map
+    }
+}
+
+impl Handle<'_, '_> {
+    /// 0x4b8770.
+    pub fn message_open(&self) -> bool {
+        self.ctl.message.is_open()
+    }
+
+    /// 0x4b8020: opens the box over the screen. With `notify` a pressed button gives [`super::Event::Message`] and the
+    /// screen closes the box itself ([`super::Screen::close_message`]); without, it only closes.
+    pub fn open_message(&mut self, text: &str, buttons: Buttons, notify: bool) {
+        let screen = self.ctl.current;
+        let m = &mut self.ctl.message;
+        let mut p = m.parts.expect("built with the first screen");
+        if m.owner.is_none() {
+            let root = Some(self.tree.root());
+            MessageBox::carry(&mut p, &mut m.put_away, self.tree, root);
+        } else {
+            self.tree.bring_to_front(p.background);
+        }
+        m.parts = Some(p);
+        m.owner = Some(screen);
+        (m.notify, m.silent) = (notify, buttons == Buttons::None);
+        let t = &mut *self.tree;
+        t.clock_mut(p.background, Channel::Position).end = Callback::MessageBox;
+        t.restart(p.background);
+        t.set_drawable(p.background, true);
+        t.set_drawable(p.contents, false);
+        let two = buttons == Buttons::Two;
+        let (title, icon) = if two { (0x1ab, ICON) } else { (0x1ac, ALERT) };
+        let title = t.texts.get(title).to_owned();
+        t.set_text(p.title, title);
+        let icon = t.assets.textures.index(icon);
+        t.set_texture_index(p.icon, icon);
+        for o in p.bars {
+            t.set_colour_start(o, BLACK);
+            t.set_colour_end(o, BLACK);
+        }
+        t.set_text(p.text, text);
+        let w = t.size_fraction(p.left.button, 0);
+        for b in [p.left, p.right, p.single] {
+            t[b.button].on_activate = Callback::MessageBox;
+        }
+        let word = |t: &Tree, id| t.texts.get(id).to_owned();
+        if two {
+            let (yes, no) = (word(t, 0x2cf), word(t, 0x2b6));
+            t.set_text(p.left.text, yes);
+            t.set_text(p.right.text, no);
+            t.set_x(p.left.button, (Real::from(0.5) - w).s());
+            t.set_x(p.right.button, 0.5);
+        } else {
+            let ok = word(t, 0x2b9);
+            t.set_text(p.single.text, ok);
+        }
+        t.set_drawable(p.left.button, two);
+        t.set_drawable(p.right.button, two);
+        t.set_drawable(p.single.button, !two);
+        self.ctl.message.focus_before = self.ctl.focus;
+        if let Some(o) = self.focus() {
+            self.tree.release(o);
+        }
+        self.move_focus(Some(if two { p.right.button } else { p.single.button }));
+        let t = &mut *self.tree;
+        for o in [p.background, p.contents, p.title, p.text] {
+            t.restart(o);
+        }
+        for o in [p.text, p.background, p.title, p.left.button, p.right.button, p.contents] {
+            t.clock_mut(o, Channel::Colour).active = true;
+        }
+        if buttons == Buttons::None {
+            t.set_drawable(p.single.button, false);
+        }
+    }
+
+    /// 0x4b8680: other words than YES and NO.
+    pub fn message_buttons(&mut self, left: &str, right: &str) {
+        if let Some(p) = self.ctl.message.parts.filter(|_| self.message_open()) {
+            self.tree.set_text(p.left.text, left);
+            self.tree.set_text(p.right.text, right);
+        }
+    }
+
+    /// 0x4b84c0 without the callback of the object that gets the focus back; returns that object.
+    pub(super) fn shut_message(&mut self) -> Option<Object> {
+        let mut p = self.ctl.message.parts.filter(|_| self.message_open())?;
+        self.tree.set_drawable(p.background, false);
+        let before = self.ctl.message.focus_before.take();
+        let mut back = None;
+        if let Some(f) = before {
+            if f.screen == self.ctl.current && self.tree.exists(f.object) {
+                self.move_focus(Some(f.object));
+                back = Some(f.object);
+            } else {
+                self.move_focus(None);
+                self.ctl.focus = Some(f);
+            }
+        }
+        for b in [p.single, p.left, p.right] {
+            self.tree.set_state(b.button, State::Normal);
+        }
+        let m = &mut self.ctl.message;
+        MessageBox::carry(&mut p, self.tree, &mut m.put_away, None);
+        m.parts = Some(p);
+        m.owner = None;
+        back
+    }
+
+    /// 0x4b87c0: the box is there; now its contents show.
+    pub(super) fn message_box_shown(&mut self) {
+        if let Some(p) = self.ctl.message.parts {
+            self.tree.clock_mut(p.background, Channel::Position).end = Callback::None;
+            self.tree.set_drawable(p.contents, true);
+        }
+    }
+
+    /// 0x4b89d0: the ring is on the button with the focus.
+    pub(super) fn message_box_pass(&mut self) {
+        if let Some(p) = self.ctl.message.parts {
+            for b in [p.single, p.left, p.right] {
+                let on = self.tree[b.button].highlighted;
+                self.tree.set_highlighted(b.text, on);
+                self.tree.set_drawable(b.frame, on);
+            }
+        }
+    }
+
+    /// What Enter on a button of the box does: `Some(item)` for the screen, `None` when the box should only close.
+    pub(crate) fn message_pressed(&mut self, o: Object) -> MessagePress {
+        let m = &self.ctl.message;
+        if m.silent {
+            self.ctl.accept_sound = None;
+            MessagePress::Nothing
+        } else if m.notify {
+            MessagePress::Tell(self.tree[o].item)
+        } else {
+            MessagePress::Close
+        }
+    }
+}
+
+/// See [`Handle::message_pressed`].
+pub(crate) enum MessagePress {
+    Nothing,
+    Close,
+    Tell(i32),
+}

@@ -84,7 +84,7 @@ pub struct InputEvent {
 }
 
 /// A raw press for the binding pages and the typed names.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RawInput {
     /// DirectInput key number.
     Key(u8),
