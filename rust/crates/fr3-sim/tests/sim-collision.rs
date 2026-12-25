@@ -6,10 +6,10 @@ mod track;
 
 use fr3_api::input::Rumble;
 use fr3_api::sound::SoundEvent;
-use fr3_base::mem::{Image, differences};
+use fr3_base::mem::{Field, Image, differences};
 use fr3_base::r;
-use fr3_sim::world::{BodyId, BodyRecordId, World};
-use fr3_sim::{collision, core};
+use fr3_sim::world::{BodyId, BodyRecordId, Fader, World};
+use fr3_sim::{collision, core, drivetrain, faders};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -39,6 +39,11 @@ impl Scenes {
 
     fn check(&self, w: &mut World, case: &Value, state: &str) -> Vec<String> {
         let mut want = self.world(state);
+        // an image gives nothing of a fader that is not in use
+        w.faders
+            .iter_mut()
+            .filter(|f| f.active == 0)
+            .for_each(|f| *f = Fader::zero());
         // both worlds number the records in the order in which they met them
         let same = |id: Option<BodyRecordId>| {
             let name = &want.db.bodies[id?.i()].name;
@@ -50,18 +55,19 @@ impl Scenes {
         want.props.iter_mut().zip(props).for_each(|(p, id)| p.record = id);
         let mut d = differences(w, &want);
         let bits = |v: fr3_base::Vec3| [v.x, v.y, v.z].map(f32::to_bits);
-        let sounds = w.output.sounds.drain(..).map(|s| match s {
+        // the car model has sounds and vibration of its own that are no hits
+        let sounds = w.output.sounds.drain(..).filter_map(|s| match s {
             SoundEvent::Place {
                 id,
                 position,
                 velocity,
                 volume,
-            } => json!(["sound", id, bits(position), bits(velocity), volume.to_bits()]),
-            other => panic!("{other:?}"),
+            } => Some(json!(["sound", id, bits(position), bits(velocity), volume.to_bits()])),
+            _ => None,
         });
-        let rumble = w.output.rumble.drain(..).map(|r| match r {
-            Rumble::Start { player, id, .. } => json!(["rumble", player, id]),
-            other => panic!("{other:?}"),
+        let rumble = w.output.rumble.drain(..).filter_map(|r| match r {
+            Rumble::Start { player, id, .. } => Some(json!(["rumble", player, id])),
+            _ => None,
         });
         let of = |kind: &str| {
             let all = case["log"].as_array().unwrap().iter();
@@ -143,6 +149,10 @@ fn run(s: &Scenes, scene: &str) {
             core::step(&mut w, 0);
             collision::props::update(&mut w);
             collision::props::first_contacts(&mut w);
+            if scene == "roof" {
+                drivetrain::model_step(&mut w, 0);
+                faders::update(&mut w);
+            }
             let tick = w.clock.tick_dt;
             w.clock.game_time = (r(w.clock.game_time) + tick).s();
             for slot in &mut w.slots {
@@ -181,6 +191,11 @@ macro_rules! scenes {
                 match $scene {
                     "walls" => single_calls(scenes(), $scene, |w, c| collision::walls(w, body(&c["body"]))),
                     "pairs" => single_calls(scenes(), $scene, |w, c| collision::pair(w, body(&c["a"]), body(&c["b"]))),
+                    "hits" => single_calls(scenes(), $scene, |w, _| collision::props::first_contacts(w)),
+                    "looks" => single_calls(scenes(), $scene, |w, _| collision::props::update(w)),
+                    "sort" => single_calls(scenes(), $scene, |w, _| {
+                        collision::props::build_segments(w);
+                    }),
                     scene => run(scenes(), scene),
                 }
             })*
@@ -188,8 +203,40 @@ macro_rules! scenes {
     )*};
 }
 scenes! {
-    florb "florb": walls "walls", pairs "pairs", crash "crash", crash_ai "crash_ai", wall "wall", cones "cones", cones_ai "cones_ai", idle "idle";
+    florb "florb": sort "sort", walls "walls", pairs "pairs", crash "crash", crash_ai "crash_ai", wall "wall", cones "cones", cones_ai "cones_ai", idle "idle";
+    hits_florb "hits_florb": hits "hits", looks "looks";
+    hits_pacaf "hits_pacaf": hits "hits", looks "looks";
     pacaf "pacaf": walls "walls", pairs "pairs", crash "crash_ai", wall "wall_ai", cones "cones", cones_ai "cones_ai", idle "idle";
     alasbf "alasbf": walls "walls", pairs "pairs", crash "crash", crash_ai "crash_ai", wall "wall_ai", idle "idle";
+    roof "roof": roof "roof";
     japbf "japbf": walls "walls", pairs "pairs", crash "crash", wall "wall", wall_ai "wall_ai", idle "idle";
+}
+
+/// The recorded hits do contain the case in which a prop that is awake loses its body to the one that is hit (0x50afe0 has no case of its own for a
+/// full pool: it always takes the body of the least worth).
+#[test]
+fn recorded_hits_take_bodies_from_other_props() {
+    for (json, bin) in [
+        (
+            include_str!("data/sim-collision_hits_florb.json"),
+            &include_bytes!("data/sim-collision_hits_florb.bin")[..],
+        ),
+        (
+            include_str!("data/sim-collision_hits_pacaf.json"),
+            include_bytes!("data/sim-collision_hits_pacaf.bin"),
+        ),
+    ] {
+        let s = Scenes::new(json, bin);
+        let awake = |state: String| {
+            let w = s.world(&state);
+            w.props.iter().map(|p| p.body.is_some()).collect::<Vec<_>>()
+        };
+        let mut lost = 0;
+        for (_, name) in s.cases("hits") {
+            let (before, after) = (awake(format!("{name} a")), awake(format!("{name} b")));
+            lost += before.iter().zip(&after).filter(|&(b, a)| *b && !a).count();
+        }
+        println!("{lost} props lost their body");
+        assert!(lost > 0);
+    }
 }

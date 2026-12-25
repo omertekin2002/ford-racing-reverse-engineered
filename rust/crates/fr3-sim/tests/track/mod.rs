@@ -10,7 +10,12 @@ use std::sync::Arc;
 
 /// Reads a file of a track, unpacked. The case of the names differs between the folders.
 fn read(track: &str, name: &str) -> Vec<u8> {
-    let folder = format!("{}/../../../game/3DDATA/TRACKS/{track}", env!("CARGO_MANIFEST_DIR"));
+    let folder = if track == "MISC" {
+        track.to_owned()
+    } else {
+        format!("TRACKS/{track}")
+    };
+    let folder = format!("{}/../../../game/3DDATA/{folder}", env!("CARGO_MANIFEST_DIR"));
     let mut files = std::fs::read_dir(&folder)
         .unwrap_or_else(|e| panic!("{folder}: {e}"))
         .flatten();
@@ -19,8 +24,8 @@ fn read(track: &str, name: &str) -> Vec<u8> {
     fr3_vfs::unpack_fr3_resource(&bytes).unwrap().to_vec()
 }
 
-/// Hands the parsed files of a track to `f`.
-fn with_files<T>(track: &str, f: impl FnOnce(&TrackFiles) -> T) -> T {
+/// Hands the parsed files of a track, or of `MISC`, to `f`.
+pub fn with_files<T>(track: &str, f: impl FnOnce(&TrackFiles) -> T) -> T {
     let [info, database, meshes, vertices, textures] = [
         "bininfo.BIN",
         "3dobjdb.BIN",

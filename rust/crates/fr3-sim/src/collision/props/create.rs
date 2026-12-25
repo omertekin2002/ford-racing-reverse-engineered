@@ -9,6 +9,7 @@ use crate::world::{BodyRecordId, MaterialId, Prop, PropId, Segment, TrackLine, W
 use fr3_base::mem::Field;
 use fr3_base::num::{sin_cos, wrap01};
 use fr3_base::{Mat, Real, Vec3, Vec4, r, vec3};
+use fr3_formats::scene::{SceneChild, SceneChildren};
 use std::cmp::Ordering;
 
 /// End of the last segment (0x3f7fffef).
@@ -54,7 +55,7 @@ pub fn models(track: &TrackFiles) -> Vec<PropModel> {
         });
         let first = out.len();
         let mut add = |shape: usize, matrix: Mat, parent: Option<usize>| {
-            let measures = measures(track, shape);
+            let measures = super::create::shape(track, shape);
             out.push(PropModel {
                 matrix,
                 box_min: measures.bounds[0],
@@ -80,21 +81,67 @@ pub fn models(track: &TrackFiles) -> Vec<PropModel> {
     out
 }
 
-/// Box and radius of a shape: those of its mesh.
-fn measures(track: &TrackFiles, shape: usize) -> PropShape {
-    let mesh = track
-        .scene
-        .roots
-        .get(shape)
-        .and_then(|s| track.meshes.get(s.mesh_slot_id as usize));
-    mesh.map_or(PropShape::default(), |mesh| {
-        let [min_x, max_x, min_y, max_y, min_z, max_z] = mesh.bounds;
-        PropShape {
+/// Box and radius of a shape (0x43e360, 0x43f2b0): those of its own mesh, or the box of the first of its children and the distance of the farthest corner of
+/// the box around all of them, levels of detail included.
+pub fn shape(files: &TrackFiles, shape: usize) -> PropShape {
+    let none = PropShape::default();
+    let Some(root) = files.scene.roots.get(shape) else {
+        return none;
+    };
+    let own = |slot: u32| files.meshes.get(slot as usize).filter(|_| slot != 0);
+    let bounds = |b: &[f32; 6]| [vec3(b[0], b[2], b[4]), vec3(b[1], b[3], b[5])];
+    if let Some(mesh) = own(root.mesh_slot_id) {
+        return PropShape {
             handle: 0,
-            bounds: [vec3(min_x, min_y, min_z), vec3(max_x, max_y, max_z)],
+            bounds: bounds(&mesh.bounds),
             radius: mesh.radius,
+        };
+    }
+    let mut around = [vec3(f32::MAX, f32::MAX, f32::MAX), vec3(f32::MIN, f32::MIN, f32::MIN)];
+    let mut add = |[lo, hi]: [Vec3; 2], pose: &Mat| {
+        for corner in 0..8 {
+            let pick = |bit: i32, lo: f32, hi: f32| if corner >> bit & 1 == 0 { lo } else { hi };
+            let p = pose.point(vec3(pick(0, lo.x, hi.x), pick(1, lo.y, hi.y), pick(2, lo.z, hi.z)));
+            around[0] = around[0].zip(p, f32::min);
+            around[1] = around[1].zip(p, f32::max);
         }
-    })
+    };
+    // a child without a mesh counts as a point
+    let extent = |slot: u32| own(slot).map_or([Vec3::ZERO; 2], |m| bounds(&m.bounds));
+    let first = match &root.children {
+        SceneChildren::Indirect(slots) => {
+            slots.iter().for_each(|s| add(extent(s), &Mat::IDENTITY));
+            slots.get(0)
+        }
+        SceneChildren::Inline(children) => {
+            let mut open: Vec<(&SceneChild, Mat)> = children.iter().map(|c| (c, Mat::IDENTITY)).collect();
+            while let Some((child, outer)) = open.pop() {
+                let t = |i: usize| child.transform.get(i).unwrap_or(0.0);
+                let pose = Mat::from_angles(-t(3), -t(4), t(5), vec3(t(0), t(1), t(2))).then(&outer);
+                add(extent(child.mesh_slot_id), &pose);
+                open.extend(child.children.iter().map(|c| (c, pose)));
+            }
+            children.first().map(|c| c.mesh_slot_id)
+        }
+    };
+    let Some(first) = first else { return none };
+    let radius = (0..8)
+        .map(|corner| {
+            let pick = |bit: i32| around[corner >> bit & 1];
+            vec3(pick(0).x, pick(1).y, pick(2).z).length().s()
+        })
+        .fold(0.0, f32::max);
+    PropShape {
+        handle: 0,
+        bounds: extent(first),
+        radius,
+    }
+}
+
+/// Measures of a named shape of `3DDATA/MISC`: `MARKER_CONE` for the gates, `LEADERCONE` for the leader's.
+pub fn cone(misc: &TrackFiles, name: &str) -> Option<PropShape> {
+    let i = misc.info.shapes.iter().position(|s| s.eq_ignore_ascii_case(name))?;
+    Some(shape(misc, i))
 }
 
 /// 0x51e8a0: the body record whose dimensions have the proportions of a box, and the scale from them to it. The records are searched from
@@ -152,7 +199,7 @@ fn add(w: &mut World, mut p: Prop) -> PropId {
     id
 }
 
-/// 0x4da7a0: puts a prop of a mode (cone) at a lap fraction and offset, upright on the ground, heading `heading` metres... of the track.
+/// 0x4da7a0: puts a prop of a mode (cone) at a lap fraction, `lateral` metres right of the centre, upright on the ground.
 pub fn add_mode_prop(w: &mut World, model: &PropShape, u: f32, lateral: f32) -> PropId {
     let at = line::at_offset(&w.line, u, lateral);
     let mut p = Prop::zero();
@@ -174,14 +221,17 @@ pub fn add_mode_prop(w: &mut World, model: &PropShape, u: f32, lateral: f32) -> 
 }
 
 /// 0x4da3a0: creates the props of the track file, and 0x4eaec0: sorts all props into the ten segments.
-pub fn create(w: &mut World, models: &[PropModel]) {
+///
+/// `limits` are the ends of the segments (0x592250). The game keeps them from race to race: a track with at most ten props has the segments of the last track that had
+/// more. The first race of a session begins with [`FIRST_LIMITS`].
+pub fn create(w: &mut World, models: &[PropModel], limits: &mut [f32; 10]) {
+    // 0x4ead10
     let mut start = 0.0;
-    w.segments = (1..=10)
-        .map(|i| {
-            let end = (Real::int(i) / 10.0f32).s();
-            let end = if i == 10 { 1.0 } else { TENTHS[i as usize - 1].max(end) };
-            let range = [start, end];
-            start = end;
+    w.segments = limits
+        .iter()
+        .map(|&limit| {
+            let range = [start, limit];
+            start = limit;
             Segment {
                 range,
                 props: Vec::new(),
@@ -226,16 +276,21 @@ pub fn create(w: &mut World, models: &[PropModel]) {
             p.next_sibling = next;
         }
     }
-    build_segments(w);
+    if build_segments(w) {
+        // the end of the last segment is not written there
+        for (limit, s) in limits.iter_mut().zip(&w.segments[..9]) {
+            *limit = s.range[1];
+        }
+    }
 }
 
-/// Ends of the segments before any prop is sorted (0x592250).
-const TENTHS: [f32; 10] = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0];
+/// Ends of the segments when the game starts (0x592250).
+pub const FIRST_LIMITS: [f32; 10] = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0];
 /// Name ending of the materials whose props go back to their place.
 const RESETTABLE: &str = "_RESETTABLE";
 
-/// 0x4eaec0: more than ten props are cut into ten groups of equal number, fewer go by tenths of the lap.
-fn build_segments(w: &mut World) {
+/// 0x4eaec0: more than ten props are cut into ten groups of equal number, fewer go to the segments as they are. `true`: the limits of the segments are new ones (more than ten props).
+pub fn build_segments(w: &mut World) -> bool {
     let all = std::mem::take(&mut w.segments[0].props);
     if all.len() <= 10 {
         w.segments[0].props = all.clone();
@@ -245,7 +300,7 @@ fn build_segments(w: &mut World) {
                 w.segments[new].props.insert(0, p);
             }
         }
-        return;
+        return false;
     }
     let mut sorted = all;
     let u = |p: PropId| w.props[p.i()].u;
@@ -269,6 +324,7 @@ fn build_segments(w: &mut World) {
         }
     }
     w.segments[9].range[1] = LAST;
+    true
 }
 
 /// 0x529fa0: lap fraction of the point of the line next to a position: on the segment between the two nearest points.

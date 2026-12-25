@@ -1,10 +1,12 @@
 //! `docs/original/collision-vectors.json`: 24 wall passes, 24 pairs of cars and 8 body-point passes of the original with complete inputs, and
-//! the fixed points of `collision.md` 13.
+//! 5 places on the ground of JAPBF.
+
+mod track;
 
 use fr3_base::mem::Image;
 use fr3_base::{Mat, Vec3, Vec4, vec3};
 use fr3_sim::collision;
-use fr3_sim::track::ground::{Geometry, Wall};
+use fr3_sim::track::ground::{Geometry, Ground, Wall};
 use fr3_sim::world::{BodyId, World};
 use serde_json::Value;
 use std::sync::Arc;
@@ -72,19 +74,30 @@ fn put(w: &mut World, id: usize, v: &Value) {
     *s.angular_momentum[0] = vector(&v["ang_mom"]);
     *s.force[0] = vector(&v["force"]);
     *s.torque[0] = vector(&v["torque"]);
+    *s.angular_velocity[0] = UNTOUCHED;
     if !v["accel"].is_null() {
         *s.acceleration[0] = vector(&v["accel"]);
     }
 }
 
-fn check(w: &World, id: usize, out: &Value, case: &str) {
+/// Marks an angular velocity that the call does not write. The file has a value of an earlier case there: it does not say what the input was.
+const UNTOUCHED: Vec3 = vec3(1e30, 1e30, 1e30);
+
+fn check(w: &World, id: usize, input: &Value, out: &Value, case: &str) {
     let s = &w.bodies[id].as_ref().unwrap().state;
+    let spin = *s.angular_velocity[0];
+    let written = spin != UNTOUCHED;
+    assert!(
+        written || input["ang_mom"] == out["ang_mom"],
+        "{case}: the spin has to be written"
+    );
     for (name, got) in [
         ("pos", *s.position[0]),
         ("vel", *s.velocity[0]),
         ("ang_mom", *s.angular_momentum[0]),
         ("force", *s.force[0]),
         ("torque", *s.torque[0]),
+        ("ang_vel", if written { spin } else { vector(&out["ang_vel"]) }),
     ] {
         let want = vector(&out[name]);
         let bits = |v: Vec3| [v.x, v.y, v.z].map(f32::to_bits);
@@ -113,7 +126,7 @@ fn walls() {
             .collect();
         w.geometry = Arc::new(Geometry::level(10_000.0).with_walls(&walls));
         collision::walls(&mut w, BodyId::new(0));
-        check(&w, 0, &case["out"], &format!("wall {i}"));
+        check(&w, 0, &case["body"], &case["out"], &format!("wall {i}"));
         assert_eq!(
             i64::from(w.slots[0].wall_hit),
             case["out"]["wall_hit"].as_i64().unwrap()
@@ -129,8 +142,8 @@ fn pairs() {
         put(&mut w, 0, &case["a"]);
         put(&mut w, 1, &case["b"]);
         collision::pair(&mut w, BodyId::new(0), BodyId::new(1));
-        check(&w, 0, &case["out_a"], &format!("pair {i} a"));
-        check(&w, 1, &case["out_b"], &format!("pair {i} b"));
+        check(&w, 0, &case["a"], &case["out_a"], &format!("pair {i} a"));
+        check(&w, 1, &case["b"], &case["out_b"], &format!("pair {i} b"));
     }
 }
 
@@ -149,6 +162,17 @@ fn body_points() {
             p.friction = number(&want["mu"]);
         }
         collision::ground_response(&mut w, BodyId::new(0));
-        check(&w, 0, &case["out"], &format!("points {i}"));
+        check(&w, 0, &case["body"], &case["out"], &format!("points {i}"));
+    }
+}
+
+#[test]
+fn ground() {
+    let geometry = track::geometry("JAPBF", 0);
+    for case in vectors()["ground"].as_array().unwrap() {
+        let got = geometry.query(number(&case["x"]), number(&case["z"]), &Ground::default());
+        assert!(got.triangle.is_some());
+        assert_eq!(got.height.to_bits(), number(&case["y"]).to_bits(), "{case}");
+        assert_eq!(got.normal, vector(&case["normal"]), "{case}");
     }
 }

@@ -336,9 +336,11 @@ impl Mat {
 
     /// 4x4 product `self * b` (0x42c880): first `self`, then `b`.
     pub fn then(&self, b: &Self) -> Self {
+        // the last column of `self` is 0, but 0 times the position of `b` still decides the sign of a sum that is zero
+        let none = b.pos.map(|p| (r(p) * 0.0).s());
         Self {
             pos: b.point(self.pos),
-            ..self.times(b)
+            ..self.each_row(|v| b.rotate(v).zip(none, |a, n| a + n))
         }
     }
 
@@ -388,9 +390,11 @@ impl Mat {
         }
     }
 
-    /// Yaw `a`, pitch `b`, roll `c` and a position (0x42a410; without the position 0x42a0c0).
+    /// Yaw `a`, pitch `b`, roll `c` and a position (0x42a410; without the position 0x42a0c0, where an
+    /// angle of -0 also changes the sign of zeros in the result).
     pub fn from_angles(a: f32, b: f32, c: f32, pos: Vec3) -> Self {
-        let ((s1, c1), (s2, c2), (s3, c3)) = (sin_cos(a), sin_cos(b), sin_cos(c));
+        // an angle of -0 is taken as 0: the sine is not computed then
+        let ((s1, c1), (s2, c2), (s3, c3)) = (sin_cos(a + 0.0), sin_cos(b + 0.0), sin_cos(c + 0.0));
         Self {
             right: vec3(
                 (r(s3) * s1 * s2 + r(c3) * c1).s(),

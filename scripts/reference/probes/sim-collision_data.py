@@ -5,6 +5,9 @@ Writes OUT.bin (memory images, world_dump.py) and OUT.json (scenes, sounds, vibr
   walls    single calls of 0x504ff0 for cars thrown at wall segments          pairs    single calls of 0x503830: two cars, or a car and an awake prop
   crash    six cars thrown into each other, some on the roof                  wall     cars driven into walls
            (NAME_ai: the human's car counts as an AI car; a run ends at the first sparks, which belong to the effects)
+  hits     single calls of 0x505a00 and 0x4d9de0 while more and more props are hit
+  sort     0x4eaec0 on groups of 1 to 64 props
+  roof     cars that lie on the roof or the side, with the car model 0x50c910(0) and the faders 0x4f7520 in every iteration
   cones    cars driven into props                                             idle     the state of the snapshot
 The last four run N iterations of: 0x4fd070(0), 0x4fd5e0(0), 0x4d9de0 for every prop, 0x505a00, game time + tick: the physics without car model, AI and modes."""
 
@@ -15,14 +18,15 @@ import random
 import struct
 import sys
 
-R = os.path.realpath(os.path.dirname(os.path.abspath(__file__)) + "/../../..")
-sys.path[:0] = [R + "/scripts/reference/probes", R + "/scripts/reference"]
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import collision_walls as W
+from collision_dump import bodies, slot
 from trace import Sim
 from world_dump import Dump
-from collision_dump import slot, bodies
-import collision_walls as W
 
-CASES = dict(walls=40, pairs=40)
+
+CASES = dict(walls=40, pairs=40, sort=0, hits=30)
 STEPS = [int(x) for x in os.environ.get("STEPS", "1,2,5,20,60,120").split(",")]
 
 
@@ -42,8 +46,13 @@ class Scene:
         while a:
             s.update.append(a)
             a = e.ru32(e.ru32(a + 4) + 4)
-        up = lambda i: e.ru32(e.reg("esp") + 4 + 4 * i)
-        v3 = lambda a: list(e.ru32(a, 3))
+
+        def up(i):
+            return e.ru32(e.reg("esp") + 4 + 4 * i)
+
+        def v3(a):
+            return list(e.ru32(a, 3))
+
         e.hook(0x493F80, lambda _: s.log.append(["sound", e.reg("eax"), v3(e.reg("edx")), v3(e.reg("ebx")), up(0)]) or 0, 4)
         e.hook(0x497DB0, lambda _: s.log.append(["rumble", e.reg("eax"), e.reg("edx")]) or 0)
         e.hook(0x46BD50, lambda _: s.log.append(["sparks", v3(e.reg("eax")), v3(e.reg("edx")), v3(e.reg("ebx")), v3(e.reg("ecx"))]) or 0, 4)
@@ -109,8 +118,8 @@ class Scene:
     def near_wall(s):
         """a wall segment with ground on its open side"""
         while True:
-            t, x, z, dx, dz, l, _, at = s.rnd.choice(s.segments)
-            along, off = s.rnd.uniform(0, l), s.rnd.uniform(0.2, 1.6)
+            t, x, z, dx, dz, length, _, at = s.rnd.choice(s.segments)
+            along, off = s.rnd.uniform(0, length), s.rnd.uniform(0.2, 1.6)
             x, z = x + dx * along - dz * off, z + dz * along + dx * off
             y = s.ground(x, z)
             if y is not None:
@@ -142,8 +151,8 @@ class Scene:
             force = e.ru32(b + 0x2C) + 0x490
             hit = s.sim.rd(force, 12) != s.at(before, force, 12)
             # sparks are the effects task's: only cars without them (hits of AI cars, and the human's on walls that give none)
-            if (hit or k % 10 == 9) and all(l[0] != "sparks" for l in s.log):
-                s.dump.state(f"walls {k} a", lambda a, m: s.at(before, a, m))
+            if (hit or k % 10 == 9) and all(entry[0] != "sparks" for entry in s.log):
+                s.dump.state(f"walls {k} a", lambda a, m, b=before: s.at(b, a, m))
                 s.dump.state(f"walls {k} b", s.sim.rd)
                 s.record(f"walls {k}", body=e.r(b, 1)[0])
                 k += 1
@@ -200,13 +209,75 @@ class Scene:
             e.call(0x503830, eax=a, edx=L, ebx=0, stack=[e.ru32(0x5948C8)])
             e.wu32(b - 0x10, nx)
             if s.events() or s.log or k % 6 == 5:
-                s.dump.state(f"pairs {k} a", lambda x, m: s.at(before, x, m))
+                s.dump.state(f"pairs {k} a", lambda x, m, b=before: s.at(b, x, m))
                 s.dump.state(f"pairs {k} b", s.sim.rd)
                 s.record(f"pairs {k}", a=e.r(a, 1)[0], b=e.r(b, 1)[0])
                 k += 1
             s.restore()
 
-    def run(s, name):
+    def sort(s, _):
+        """0x4eaec0 on groups of props with equal lap fractions among them"""
+        e = s.e
+        first = e.ru32(0x8DB7A0)
+        for n in (1, 4, 10, 11, 15, 16, 23, 30, 37, 43, 51, 64):
+            s.save()
+            for p in s.update:
+                e.call(0x4EDE70, eax=p, edx=0x10)
+            for p in s.rnd.sample(s.update, n):
+                e.wf32(e.ru32(p + 4) + 0x68, s.rnd.randrange(24) / 24)
+                e.call(0x4EDCB0, eax=p, edx=0x10, ebx=first, ecx=0)
+            s.dump.state(f"sort {n} a", s.sim.rd)
+            e.call(0x4EAEC0)
+            s.dump.state(f"sort {n} b", s.sim.rd)
+            s.record(f"sort {n}")
+            s.restore()
+
+    def hits(s, n):
+        """one race in which props are hit one after the other with bodies taken from others: 0x505a00; and looked at at random moments: 0x4d9de0 (looks)"""
+        e, rnd = s.e, s.rnd
+        s.save()
+
+        def aim(hard):
+            c = rnd.choice(s.cars[1:])
+            d = e.ru32(rnd.choice(s.update) + 4)
+            q, v, t = e.rf32(d + 0x44, 3), rnd.choice((6, 30) if hard else (0.05, 0.3, 6, 30)), rnd.uniform(0, 6.3)
+            r = rnd.uniform(0.2, 1.5 if hard else 2.6)
+            s.place(c, (q[0] + r * math.cos(t), q[1], q[2] + r * math.sin(t)), (rnd.uniform(-3, 3), 0, 0), (-v * math.cos(t), 0, -v * math.sin(t)), (0, 0, 0), e.rf32(d + 0x68))
+
+        def used():
+            return sum(e.ru32(e.ru32(0x8F2490 + 4 * i) + 0xC) != 0 for i in range(20))
+
+        # not recorded: until every body has a prop
+        for _ in range(600):
+            if used() == 20:
+                break
+            aim(True)
+            e.call(0x505A00)
+            e.wf32(0x5917C4, s.trunc(e.rf32(0x5917C4) + 0.0166))
+        print("bodies in use at the start:", used())
+        for k in range(n):
+            aim(k < n // 2)
+            s.dump.state(f"hits {k} a", s.sim.rd)
+            e.call(0x505A00)
+            s.dump.state(f"hits {k} b", s.sim.rd)
+            s.record(f"hits {k}")
+            e.wf32(0x5917C4, s.trunc(e.rf32(0x5917C4) + rnd.choice((0.0, 0.0166, 0.5))))
+            for i in range(6, 26):  # energies as the integrator would leave them
+                e.wf32(e.ru32(0x8ECF88 + 0x31C * i + 0x1F0) + 0x18, rnd.uniform(0, 3000) if k % 3 else rnd.uniform(1, 400))
+            if k >= n // 2 and k % 3 == 2:
+                for p in rnd.sample(s.update, len(s.update) // 4):
+                    d = e.ru32(p + 4)
+                    e.wf32(d + 0xAC, rnd.choice((0.01, 0.0, 2.0)))
+                    e.wf32(d + 0xB4, 10 ** rnd.uniform(0, 5))
+                    e.w(d + 0xA8, bytes([e.r(d + 0xA8, 1)[0] & ~2 | rnd.choice((0, 0, 2))]))
+                s.dump.state(f"looks {k} a", s.sim.rd)
+                for p in s.update:
+                    e.call(0x4D9DE0, eax=p)
+                s.dump.state(f"looks {k} b", s.sim.rd)
+                s.record(f"looks {k}")
+        s.restore()
+
+    def run(s, name, model=False):
         """the physics alone, from the present state"""
         e = s.e
         s.dump.state(f"{name} 0", s.sim.rd)
@@ -217,11 +288,14 @@ class Scene:
             for p in s.update:
                 e.call(0x4D9DE0, eax=p)
             e.call(0x505A00)
+            if model:
+                e.call(0x50C910, eax=0)
+                e.call(0x4F7520)
             e.wf32(0x5917C4, s.trunc(e.rf32(0x5917C4) + e.rf32(0x8E3550)))
             for i in range(26):  # 0x4dd3e0 counts the cooldown down
                 a = 0x8ECF88 + 0x31C * i + 0x2F4
                 e.wf32(a, max(0.0, s.trunc(e.rf32(a) - e.rf32(0x8E3550))))
-            if any(l[0] == "sparks" for l in s.log):
+            if any(entry[0] == "sparks" for entry in s.log):
                 print(f"{name}: sparks in step {n}, not recorded from here on")
                 break
             if n in STEPS:
@@ -241,6 +315,22 @@ class Scene:
             y = s.ground(x, z) or q[1]
             v = s.rnd.uniform(5, 25)
             s.place(b, (x, y + (1.2 if i % 3 == 1 else 0.3), z), (s.rnd.uniform(-3, 3), 0, math.pi if i % 3 == 1 else s.rnd.uniform(-0.3, 0.3)), (-v * math.cos(t), 0, -v * math.sin(t)), [s.rnd.uniform(-1, 1) for _ in range(3)], 0.5)
+
+    def roof(s):
+        """cars that lie on their roof or side: they blink and are put back; one of them is turned over again by the others"""
+        q = s.e.rf32(s.e.ru32(s.cars[0] + 0x34), 3)
+        for i, b in enumerate(s.cars):
+            x, z = q[0] + 6 * (i % 3), q[2] + 7 * (i // 3)
+            y = s.ground(x, z) or q[1]
+            s.place(b, (x, y + 1.5, z), (0.4 * i, 0, (math.pi, 0.0, 1.6, -1.7, math.pi, 0.5)[i]), (0, 0, 0), (0, 0, 0))
+            # wheels straight on: the emulator's cosine of a very small angle is 1, that of the hardware and the port 0.99999994
+            d = s.e.ru32(s.e.ru32(b + 0xC) + 4)
+            m = s.e.ru32(d + 0xC0)
+            s.e.w(m + 0x13, b"\0")
+            for a in (d + 0xF8, m + 0x40, m + 0x44, m + 0xCC):
+                s.e.wf32(a, 0.0)
+            for w in range(4):
+                s.e.wf32(s.e.ru32(s.e.ru32(b + 0x9C) + 0x10C * w + 0x100) + 0xD0, 0.0)
 
     def wall(s):
         quiet = any(s.e.call(0x465300, eax=w[-1]).eax & 0xFF not in (2, 5) for w in s.segments)
@@ -283,7 +373,7 @@ if __name__ == "__main__":
         base != "idle" and getattr(s, base)()
         if base != name:  # no human: no sparks, no sounds of walls and props
             s.e.wu32(s.e.ru32(s.e.ru32(s.cars[0] + 0xC) + 4) + 0x11C, 1)
-        s.run(name)
+        s.run(name, model=base == "roof")
         s.restore()
     sys.stdout = open(os.devnull, "w")
     s.dump.save(out + ".bin")
@@ -291,4 +381,4 @@ if __name__ == "__main__":
     json.dump(s.out, open(out + ".json", "w"), separators=(",", ":"))
     import collections
 
-    print(collections.Counter(l[0] for c in s.out["cases"] for l in c["log"]), sum(len(c["events"]) for c in s.out["cases"][-1:]), "events at the end")
+    print(collections.Counter(entry[0] for c in s.out["cases"] for entry in c["log"]), sum(len(c["events"]) for c in s.out["cases"][-1:]), "events at the end")

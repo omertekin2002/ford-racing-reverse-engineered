@@ -9,12 +9,15 @@ import struct
 import sys
 import os
 
-R = os.path.realpath(os.path.dirname(os.path.abspath(__file__)) + "/../../..")
-sys.path[:0] = [R + "/scripts/reference/probes", R + "/scripts/reference"]
-from emu import Emu
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import collision_walls as W
+from emu import Emu
 
-bits = lambda *v: [struct.unpack("<I", struct.pack("<f", x))[0] for x in v]
+
+
+def bits(*v):
+    return [struct.unpack("<I", struct.pack("<f", x))[0] for x in v]
 
 
 def fnv(data, h=0xCBF29CE484222325):
@@ -76,7 +79,7 @@ def track(snapshot):
                 if k >> 16 not in kind:
                     kind[k >> 16] = e.call(0x465300, eax=p + 28 * i).eax & 0xFFFFFFFF
     out["walls"] = sorted(kind.items())
-    O, C = e.alloc(64), e.alloc(64)
+    out_at, C = e.alloc(64), e.alloc(64)
     rnd = random.Random(7)
     out["queries"] = []
     for i in range(800):
@@ -86,19 +89,19 @@ def track(snapshot):
                 c = rnd.choice(ground)
                 x, z = [g[o] + (c[j] + rnd.random()) * g["size"] for j, o in enumerate(("x0", "z0"))]
                 e.wu32(C, e.ru32(0x58FD44), 0)
-                if e.call(0x4676B0, stack=[e.f(x), 0, e.f(z), 0, O + 32, O + 16, O, C]).eax:
+                if e.call(0x4676B0, stack=[e.f(x), 0, e.f(z), 0, out_at + 32, out_at + 16, out_at, C]).eax:
                     break
             e.w(C, bytes(64))
         else:
             x += rnd.uniform(-3, 3)
             z += rnd.uniform(-3, 3)
         e.wu32(C, e.ru32(0x58FD44))
-        r = e.call(0x4676B0, stack=[e.f(x), 0, e.f(z), 0, O + 32, O + 16, O, C]).eax
+        r = e.call(0x4676B0, stack=[e.f(x), 0, e.f(z), 0, out_at + 32, out_at + 16, out_at, C]).eax
         material = e.call(0x466ED0, eax=C).eax & 0xFFFFFFFF
         colour = e.call(0x466F20, eax=C).eax & 0xFFFFFFFF
         q = [e.f(x), e.f(z)] if r else [0, 0]
         assert [*e.ru32(C + 0x1C, 2)] == q or not r
-        out["queries"].append([e.f(x), e.f(z), int(bool(r)), e.ru32(O + 16), *e.ru32(O, 3), material, colour])
+        out["queries"].append([e.f(x), e.f(z), int(bool(r)), e.ru32(out_at + 16), *e.ru32(out_at, 3), material, colour])
     return out
 
 

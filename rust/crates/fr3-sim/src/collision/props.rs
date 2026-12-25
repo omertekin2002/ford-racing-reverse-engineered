@@ -4,7 +4,7 @@ mod contact;
 mod create;
 
 pub use contact::first_contacts;
-pub use create::{add_mode_prop, create, models};
+pub use create::{FIRST_LIMITS, add_mode_prop, build_segments, cone, create, models, shape};
 
 use crate::core;
 use crate::track::progress;
