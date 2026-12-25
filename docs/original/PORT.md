@@ -75,13 +75,14 @@ Frame table row: 13 (0.0166 s) at 60 Hz, which every trace uses; 1 (0.0083 s) at
 | gameflow | sim | after each drawn HUD: `modes::hud_drawn(world, dt)` (dt = `clock.tick_dt`, 0 for a picture between two ticks), then `overlay::drawn(world)`: what the original's HUD changes and plays while it draws |
 | sim | audio | `world.output.sounds` (events, in order; the caller empties it) and `sound::race_sound(world)` once per pass; whoever has the renderer fills in `RaceSound::animated` |
 | gameflow | audio | `Sound::with_device(files, Output::open()?.device())`, or `Sound::remote` with `fr3-audio-worklet/web/device_output.js` in the browser; `load_race` with the kinds of the animated objects. In each main-loop pass, in the order of 0x49a530: input, `events` (those of the input), `mix`, menus and tick, `events` (theirs), `race(race_sound)` while a race is loaded, also when it is paused |
-| sim | input | once per pass `tyres::surface_rumble(world)`, then `world.output.rumble` into `Input::feedback` and each of `world.output.wheel_forces` into `Input::wheel_force` (the caller empties both); `Input::outputs` drives the motors |
+| sim | input | once per pass `tyres::surface_rumble(world)`, then `world.output.rumble` into `Input::feedback` and each of `world.output.wheel_forces` into `Input::wheel_force` (the caller empties both); `Input::outputs` drives the motors; `Input::race_destroyed` when a race is taken down |
 | sim | render | `draw::race_draw(world)` after each tick: a plain copy. Between ticks gameflow interpolates the matrices of cars and cameras (`fr3_sim::camera::between`), then lets `camera::free::FreeCamera` replace player 1's (`addons-plugin.md` 3, 11), and passes `new_step = false` |
 | sim | HUD | `Hud::draw(&world, ..)` reads the world directly; the queue of banners and digits is `world.overlay`, its clock is `overlay::update` in the tick |
 | ui | render | `api::ui2d::DrawList`: pictures, fills, text, lines, clips, `Model` views, and `Scene(n)` where race view n belongs. Coordinates before the wide-screen rule; the renderer applies it by `Layer` |
 | ui | audio | sound events appended in order |
 | ui | gameflow | `Outcome::Done(values)` or `Back`. Screens never choose the next screen; gameflow routes (`race-flow.md` 3, 4) |
 | career | ui, gameflow | `Career` (profiles, content, unlocks, records, cups). The game random generator lives in `Career::rng` in the menus and in `World::rng.game` during a race: gameflow moves it there and back |
+| gameflow | career | after a race the calls in the table of `fr3-career/src/lib.rs`; a `rewards::Chain` gets one `step` per main-loop pass until it says `Status` or `End` |
 | career | sim | `race_setup::Race` (entrants, grid, tuning, targets) -> gameflow builds `create::Setup` with the records of `fr3_sim::data` |
 | files | movies, music | `fr3_video::{Movie, Player, Sound}` from the bytes of a file: pictures and samples (16-bit steps as f32) with times. `Player` gives the picture that the original shows at a time (one early). It has no clock, volume or resampling |
 | files | everyone | a function from upper-case path with `/` to unpacked bytes; no crate but `fr3-play` does IO |
@@ -107,7 +108,7 @@ S = `rust/crates/fr3-sim/src`. "World file" = the state structs the task keeps (
 | sim-camera | S/`camera/` | `camera.rs` | camera |
 | sim-effects | S/`effects/` | `effects.rs` | effects |
 | career-profile | `fr3-career/src/{profile,save,records,content,text,dat,race_setup}.rs` | - | save-profile, content-inventory, addons-plugin 4 to 7, modes-standard 2, 3, 10 (targets), modes-special 1.2 |
-| career-progression | `fr3-career/src/` (the rest: `cup challenge rewards rating unlock lib`) | - | progression |
+| career-progression | `fr3-career/src/` (the rest: `cup challenge rewards rating unlock cheat details lib`) | - | progression |
 | ui-engine | `fr3-ui/src/{lib,module}.rs`, `engine/`, `screens/mod.rs` | - | ui-engine, ui-front 8, 9 |
 | ui-front | `fr3-ui/src/screens/front*` | - | ui-front 1 to 7 |
 | ui-race-setup | `fr3-ui/src/screens/setup*` | - | ui-race-setup |

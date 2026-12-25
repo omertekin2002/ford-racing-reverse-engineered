@@ -41,6 +41,15 @@ impl Item {
         ];
         ALL.into_iter().find(|&k| k as i32 == number)
     }
+
+    /// The first index in use: lists of competitions, cups, modes and trophies are numbered from 1. SHIELD is too, but the
+    /// original counts its index 0, which no item has.
+    pub fn first_index(self) -> usize {
+        usize::from(matches!(
+            self,
+            Self::Competition | Self::Cup | Self::GameMode | Self::Trophy
+        ))
+    }
 }
 
 /// A byte per item, bit s = profile s; lists by [`Item`] number.
@@ -106,13 +115,9 @@ impl Unlocks {
 
     /// 0x498940: number of open items; lists 3, 4, 5 and 12 start at index 1.
     pub fn count(&self, slot: usize, item: Item) -> usize {
-        let first = usize::from(matches!(
-            item,
-            Item::Competition | Item::Cup | Item::GameMode | Item::Trophy
-        ));
         self.lists[item as usize]
             .iter()
-            .skip(first)
+            .skip(item.first_index())
             .filter(|&b| b >> slot & 1 == 1)
             .count()
     }

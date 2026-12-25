@@ -1,0 +1,1342 @@
+points 0 1 0 0
+points 1 1 5 1
+points 2 1 10 1
+points 3 1 15 2
+points 4 1 20 2
+points 5 1 25 2
+points 6 1 30 3
+points 7 1 35 3
+points 8 1 40 3
+points 9 1 45 4
+points 10 1 50 4
+points 11 1 55 4
+points 12 1 60 5
+points 13 1 65 5
+points 14 1 70 5
+points 15 1 75 6
+points 16 1 80 6
+points 17 1 85 7
+points 18 1 90 7
+points 19 1 95 7
+points 20 2 0 8
+points 21 2 4 8
+points 22 2 7 8
+points 23 2 10 9
+points 24 2 14 9
+points 25 2 17 9
+points 26 2 20 10
+points 27 2 24 10
+points 28 2 27 10
+points 29 2 30 11
+points 30 2 34 11
+points 31 2 37 12
+points 32 2 40 12
+points 33 2 44 12
+points 34 2 47 13
+points 35 2 50 13
+points 36 2 54 13
+points 37 2 57 14
+points 38 2 60 14
+points 39 2 64 14
+points 40 2 67 15
+points 41 2 70 15
+points 42 2 74 15
+points 43 2 77 16
+points 44 2 80 16
+points 45 2 84 17
+points 46 2 87 17
+points 47 2 90 17
+points 48 2 94 18
+points 49 2 97 18
+points 50 3 0 18
+points 51 3 2 19
+points 52 3 4 19
+points 53 3 6 19
+points 54 3 8 20
+points 55 3 10 20
+points 56 3 12 20
+points 57 3 14 21
+points 58 3 16 21
+points 59 3 18 22
+points 60 3 20 22
+points 61 3 22 22
+points 62 3 24 23
+points 63 3 26 23
+points 64 3 28 23
+points 65 3 30 24
+points 66 3 32 24
+points 67 3 34 24
+points 68 3 36 25
+points 69 3 38 25
+points 70 3 40 25
+points 71 3 42 26
+points 72 3 44 26
+points 73 3 46 27
+points 74 3 48 27
+points 75 3 50 27
+points 76 3 52 28
+points 77 3 54 28
+points 78 3 56 28
+points 79 3 58 29
+points 80 3 60 29
+points 81 3 62 29
+points 82 3 64 30
+points 83 3 66 30
+points 84 3 68 30
+points 85 3 70 31
+points 86 3 72 31
+points 87 3 74 32
+points 88 3 76 32
+points 89 3 78 32
+points 90 3 80 33
+points 91 3 82 33
+points 92 3 84 33
+points 93 3 86 34
+points 94 3 88 34
+points 95 3 90 34
+points 96 3 92 35
+points 97 3 94 35
+points 98 3 96 35
+points 99 3 98 36
+points 100 4 0 36
+points 101 4 2 37
+points 102 4 3 37
+points 103 4 4 37
+points 104 4 5 38
+points 105 4 7 38
+points 106 4 8 38
+points 107 4 9 39
+points 108 4 10 39
+points 109 4 12 39
+points 110 4 13 40
+points 111 4 14 40
+points 112 4 15 40
+points 113 4 17 41
+points 114 4 18 41
+points 115 4 19 42
+points 116 4 20 42
+points 117 4 22 42
+points 118 4 23 43
+points 119 4 24 43
+points 120 4 25 43
+points 121 4 27 44
+points 122 4 28 44
+points 123 4 29 44
+points 124 4 30 45
+points 125 4 32 45
+points 126 4 33 45
+points 127 4 34 46
+points 128 4 35 46
+points 129 4 37 47
+points 130 4 38 47
+points 131 4 39 47
+points 132 4 40 48
+points 133 4 42 48
+points 134 4 43 48
+points 135 4 44 49
+points 136 4 45 49
+points 137 4 47 49
+points 138 4 48 50
+points 139 4 49 50
+points 140 4 50 50
+points 141 4 52 51
+points 142 4 53 51
+points 143 4 54 52
+points 144 4 55 52
+points 145 4 57 52
+points 146 4 58 53
+points 147 4 59 53
+points 148 4 60 53
+points 149 4 62 54
+points 150 4 63 54
+points 151 4 64 54
+points 152 4 65 55
+points 153 4 67 55
+points 154 4 68 55
+points 155 4 69 56
+points 156 4 70 56
+points 157 4 72 57
+points 158 4 73 57
+points 159 4 74 57
+points 160 4 75 58
+points 161 4 77 58
+points 162 4 78 58
+points 163 4 79 59
+points 164 4 80 59
+points 165 4 82 59
+points 166 4 83 60
+points 167 4 84 60
+points 168 4 85 60
+points 169 4 87 61
+points 170 4 88 61
+points 171 4 89 62
+points 172 4 90 62
+points 173 4 92 62
+points 174 4 93 63
+points 175 4 94 63
+points 176 4 95 63
+points 177 4 97 64
+points 178 4 98 64
+points 179 4 99 64
+points 180 5 0 65
+points 181 5 1 65
+points 182 5 2 65
+points 183 5 3 66
+points 184 5 4 66
+points 185 5 5 67
+points 186 5 6 67
+points 187 5 7 67
+points 188 5 8 68
+points 189 5 9 68
+points 190 5 10 68
+points 191 5 11 69
+points 192 5 12 69
+points 193 5 13 69
+points 194 5 14 70
+points 195 5 15 70
+points 196 5 16 70
+points 197 5 17 71
+points 198 5 18 71
+points 199 5 19 72
+points 200 5 20 72
+points 201 5 21 72
+points 202 5 22 73
+points 203 5 23 73
+points 204 5 24 73
+points 205 5 25 74
+points 206 5 26 74
+points 207 5 27 74
+points 208 5 28 75
+points 209 5 29 75
+points 210 5 30 75
+points 211 5 31 76
+points 212 5 32 76
+points 213 5 33 77
+points 214 5 34 77
+points 215 5 35 77
+points 216 5 36 78
+points 217 5 37 78
+points 218 5 38 78
+points 219 5 39 79
+points 220 5 40 79
+points 221 5 41 79
+points 222 5 42 80
+points 223 5 43 80
+points 224 5 44 80
+points 225 5 45 81
+points 226 5 46 81
+points 227 5 47 82
+points 228 5 48 82
+points 229 5 49 82
+points 230 5 50 83
+points 231 5 51 83
+points 232 5 52 83
+points 233 5 53 84
+points 234 5 54 84
+points 235 5 55 84
+points 236 5 56 85
+points 237 5 57 85
+points 238 5 58 85
+points 239 5 59 86
+points 240 5 60 86
+points 241 5 61 87
+points 242 5 62 87
+points 243 5 63 87
+points 244 5 64 88
+points 245 5 65 88
+points 246 5 66 88
+points 247 5 67 89
+points 248 5 68 89
+points 249 5 69 89
+points 250 5 70 90
+points 251 5 71 90
+points 252 5 72 90
+points 253 5 73 91
+points 254 5 74 91
+points 255 5 75 92
+points 256 5 76 92
+points 257 5 77 92
+points 258 5 78 93
+points 259 5 79 93
+points 260 5 80 93
+points 261 5 81 94
+points 262 5 82 94
+points 263 5 83 94
+points 264 5 84 95
+points 265 5 85 95
+points 266 5 86 95
+points 267 5 87 96
+points 268 5 88 96
+points 269 5 89 97
+points 270 5 90 97
+points 271 5 91 97
+points 272 5 92 98
+points 273 5 93 98
+points 274 5 94 98
+points 275 5 95 99
+points 276 5 96 99
+points 277 5 97 99
+points 278 5 98 100
+points 279 5 99 100
+points 280 6 0 100
+points 281 6 1 100
+points 282 6 1 100
+points 283 6 1 100
+points 284 6 1 100
+points 285 6 1 100
+points 286 6 1 100
+points 287 6 1 100
+points 288 6 1 100
+points 289 6 1 100
+points 290 6 1 100
+points 291 6 1 100
+points 292 6 1 100
+points 293 6 1 100
+points 294 6 1 100
+points 295 6 1 100
+points 296 6 1 100
+points 297 6 1 100
+points 298 6 1 100
+points 299 6 1 100
+points 300 6 1 100
+points 301 6 1 100
+points 302 6 1 100
+points 303 6 1 100
+points 304 6 1 100
+points 305 6 1 100
+points 306 6 1 100
+points 307 6 1 100
+points 308 6 1 100
+points 309 6 1 100
+points 310 6 1 100
+points 311 6 1 100
+points 312 6 1 100
+points 313 6 1 100
+points 314 6 1 100
+points 315 6 1 100
+points 316 6 1 100
+points 317 6 1 100
+points 318 6 1 100
+points 319 6 1 100
+points 320 6 1 100
+points 321 6 1 100
+points 322 6 1 100
+points 323 6 1 100
+points 324 6 1 100
+points 325 6 1 100
+points 326 6 1 100
+points 327 6 1 100
+points 328 6 1 100
+points 329 6 1 100
+points 330 6 1 100
+points 331 6 1 100
+points 332 6 1 100
+points 333 6 1 100
+points 334 6 1 100
+points 335 6 1 100
+points 336 6 1 100
+points 337 6 1 100
+points 338 6 1 100
+points 339 6 1 100
+points 340 6 1 100
+points 341 6 1 100
+points 342 6 1 100
+points 343 6 1 100
+points 344 6 1 100
+points 345 6 1 100
+points 346 6 1 100
+points 347 6 1 100
+points 348 6 1 100
+points 349 6 1 100
+points 350 6 1 100
+points 351 6 1 100
+points 352 6 1 100
+points 353 6 1 100
+points 354 6 1 100
+points 355 6 1 100
+points 356 6 1 100
+points 357 6 1 100
+points 358 6 1 100
+points 359 6 1 100
+points 360 6 1 100
+points 361 6 1 100
+points 362 6 1 100
+points 363 6 1 100
+points 364 6 1 100
+points 365 6 1 100
+points 366 6 1 100
+points 367 6 1 100
+points 368 6 1 100
+points 369 6 1 100
+points 370 6 1 100
+points 371 6 1 100
+points 372 6 1 100
+points 373 6 1 100
+points 374 6 1 100
+points 375 6 1 100
+points 376 6 1 100
+points 377 6 1 100
+points 378 6 1 100
+points 379 6 1 100
+points 380 6 1 100
+points 381 6 1 100
+points 382 6 1 100
+points 383 6 1 100
+points 384 6 1 100
+points 385 6 1 100
+points 386 6 1 100
+points 387 6 1 100
+points 388 6 1 100
+points 389 6 1 100
+points 390 6 1 100
+points 391 6 1 100
+points 392 6 1 100
+points 393 6 1 100
+points 394 6 1 100
+points 395 6 1 100
+points 396 6 1 100
+points 397 6 1 100
+points 398 6 1 100
+points 399 6 1 100
+points 400 6 1 100
+points 401 6 1 100
+points 402 6 1 100
+points 403 6 1 100
+points 404 6 1 100
+points 405 6 1 100
+points 406 6 1 100
+points 407 6 1 100
+points 408 6 1 100
+points 409 6 1 100
+points 410 6 1 100
+points 411 6 1 100
+points 412 6 1 100
+points 413 6 1 100
+points 414 6 1 100
+points 415 6 1 100
+points 416 6 1 100
+points 417 6 1 100
+points 418 6 1 100
+points 419 6 1 100
+points 420 6 1 100
+points 421 6 1 100
+points 422 6 1 100
+points 423 6 1 100
+points 424 6 1 100
+points 425 6 1 100
+points 426 6 1 100
+points 427 6 1 100
+points 428 6 1 100
+points 429 6 1 100
+points 430 6 1 100
+points 431 6 1 100
+points 432 6 1 100
+points 433 6 1 100
+points 434 6 1 100
+points 435 6 1 100
+points 436 6 1 100
+points 437 6 1 100
+points 438 6 1 100
+points 439 6 1 100
+points 440 6 1 100
+points 441 6 1 100
+points 442 6 1 100
+points 443 6 1 100
+points 444 6 1 100
+points 445 6 1 100
+points 446 6 1 100
+points 447 6 1 100
+points 448 6 1 100
+points 449 6 1 100
+points 450 6 1 100
+points 451 6 1 100
+points 452 6 1 100
+points 453 6 1 100
+points 454 6 1 100
+points 455 6 1 100
+points 456 6 1 100
+points 457 6 1 100
+points 458 6 1 100
+points 459 6 1 100
+points 460 6 1 100
+points 461 6 1 100
+points 462 6 1 100
+points 463 6 1 100
+points 464 6 1 100
+points 465 6 1 100
+points 466 6 1 100
+points 467 6 1 100
+points 468 6 1 100
+points 469 6 1 100
+points 470 6 1 100
+points 471 6 1 100
+points 472 6 1 100
+points 473 6 1 100
+points 474 6 1 100
+points 475 6 1 100
+points 476 6 1 100
+points 477 6 1 100
+points 478 6 1 100
+points 479 6 1 100
+points 480 6 1 100
+points 481 6 1 100
+points 482 6 1 100
+points 483 6 1 100
+points 484 6 1 100
+points 485 6 1 100
+points 486 6 1 100
+points 487 6 1 100
+points 488 6 1 100
+points 489 6 1 100
+points 490 6 1 100
+points 491 6 1 100
+points 492 6 1 100
+points 493 6 1 100
+points 494 6 1 100
+points 495 6 1 100
+points 496 6 1 100
+points 497 6 1 100
+points 498 6 1 100
+points 499 6 1 100
+points 500 6 1 100
+points 501 6 1 100
+points 502 6 1 100
+points 503 6 1 100
+points 504 6 1 100
+points 505 6 1 100
+points 506 6 1 100
+points 507 6 1 100
+points 508 6 1 100
+points 509 6 1 100
+points 510 6 1 100
+points 511 6 1 100
+points 512 6 1 100
+points 513 6 1 100
+points 514 6 1 100
+points 515 6 1 100
+points 516 6 1 100
+points 517 6 1 100
+points 518 6 1 100
+points 519 6 1 100
+points 520 6 1 100
+points 521 6 1 100
+points 522 6 1 100
+points 523 6 1 100
+points 524 6 1 100
+points 525 6 1 100
+points 526 6 1 100
+points 527 6 1 100
+points 528 6 1 100
+points 529 6 1 100
+points 530 6 1 100
+points 531 6 1 100
+points 532 6 1 100
+points 533 6 1 100
+points 534 6 1 100
+points 535 6 1 100
+points 536 6 1 100
+points 537 6 1 100
+points 538 6 1 100
+points 539 6 1 100
+points 540 6 1 100
+points 541 6 1 100
+points 542 6 1 100
+points 543 6 1 100
+points 544 6 1 100
+points 545 6 1 100
+points 546 6 1 100
+points 547 6 1 100
+points 548 6 1 100
+points 549 6 1 100
+points 550 6 1 100
+points 551 6 1 100
+points 552 6 1 100
+points 553 6 1 100
+points 554 6 1 100
+points 555 6 1 100
+points 556 6 1 100
+points 557 6 1 100
+points 558 6 1 100
+points 559 6 1 100
+points 560 6 1 100
+points 561 6 1 100
+points 562 6 1 100
+points 563 6 1 100
+points 564 6 1 100
+points 565 6 1 100
+points 566 6 1 100
+points 567 6 1 100
+points 568 6 1 100
+points 569 6 1 100
+points 570 6 1 100
+points 571 6 1 100
+points 572 6 1 100
+points 573 6 1 100
+points 574 6 1 100
+points 575 6 1 100
+points 576 6 1 100
+points 577 6 1 100
+points 578 6 1 100
+points 579 6 1 100
+points 580 6 1 100
+points 581 6 1 100
+points 582 6 1 100
+points 583 6 1 100
+points 584 6 1 100
+points 585 6 1 100
+points 586 6 1 100
+points 587 6 1 100
+points 588 6 1 100
+points 589 6 1 100
+points 590 6 1 100
+points 591 6 1 100
+points 592 6 1 100
+points 593 6 1 100
+points 594 6 1 100
+points 595 6 1 100
+points 596 6 1 100
+points 597 6 1 100
+points 598 6 1 100
+points 599 6 1 100
+points 600 6 1 100
+points 601 6 1 100
+points 602 6 1 100
+points 603 6 1 100
+points 604 6 1 100
+points 605 6 1 100
+points 606 6 1 100
+points 607 6 1 100
+points 608 6 1 100
+points 609 6 1 100
+points 610 6 1 100
+points 611 6 1 100
+points 612 6 1 100
+points 613 6 1 100
+points 614 6 1 100
+points 615 6 1 100
+points 616 6 1 100
+points 617 6 1 100
+points 618 6 1 100
+points 619 6 1 100
+points 620 6 1 100
+points 621 6 1 100
+points 622 6 1 100
+points 623 6 1 100
+points 624 6 1 100
+points 625 6 1 100
+points 626 6 1 100
+points 627 6 1 100
+points 628 6 1 100
+points 629 6 1 100
+points 630 6 1 100
+points 631 6 1 100
+points 632 6 1 100
+points 633 6 1 100
+points 634 6 1 100
+points 635 6 1 100
+points 636 6 1 100
+points 637 6 1 100
+points 638 6 1 100
+points 639 6 1 100
+points 640 6 1 100
+points 641 6 1 100
+points 642 6 1 100
+points 643 6 1 100
+points 644 6 1 100
+points 645 6 1 100
+points 646 6 1 100
+points 647 6 1 100
+points 648 6 1 100
+points 649 6 1 100
+points 650 6 1 100
+points 651 6 1 100
+points 652 6 1 100
+points 653 6 1 100
+points 654 6 1 100
+points 655 6 1 100
+points 656 6 1 100
+points 657 6 1 100
+points 658 6 1 100
+points 659 6 1 100
+points 660 6 1 100
+points 661 6 1 100
+points 662 6 1 100
+points 663 6 1 100
+points 664 6 1 100
+points 665 6 1 100
+points 666 6 1 100
+points 667 6 1 100
+points 668 6 1 100
+points 669 6 1 100
+points 670 6 1 100
+points 671 6 1 100
+points 672 6 1 100
+points 673 6 1 100
+points 674 6 1 100
+points 675 6 1 100
+points 676 6 1 100
+points 677 6 1 100
+points 678 6 1 100
+points 679 6 1 100
+points 680 6 1 100
+points 681 6 1 100
+points 682 6 1 100
+points 683 6 1 100
+points 684 6 1 100
+points 685 6 1 100
+points 686 6 1 100
+points 687 6 1 100
+points 688 6 1 100
+points 689 6 1 100
+points 690 6 1 100
+points 691 6 1 100
+points 692 6 1 100
+points 693 6 1 100
+points 694 6 1 100
+points 695 6 1 100
+points 696 6 1 100
+points 697 6 1 100
+points 698 6 1 100
+points 699 6 1 100
+points 700 6 1 100
+points 701 6 1 100
+points 702 6 1 100
+points 703 6 1 100
+points 704 6 1 100
+points 705 6 1 100
+points 706 6 1 100
+points 707 6 1 100
+points 708 6 1 100
+points 709 6 1 100
+points 710 6 1 100
+points 711 6 1 100
+points 712 6 1 100
+points 713 6 1 100
+points 714 6 1 100
+points 715 6 1 100
+points 716 6 1 100
+points 717 6 1 100
+points 718 6 1 100
+points 719 6 1 100
+points 720 6 1 100
+points 721 6 1 100
+points 722 6 1 100
+points 723 6 1 100
+points 724 6 1 100
+points 725 6 1 100
+points 726 6 1 100
+points 727 6 1 100
+points 728 6 1 100
+points 729 6 1 100
+points 730 6 1 100
+points 731 6 1 100
+points 732 6 1 100
+points 733 6 1 100
+points 734 6 1 100
+points 735 6 1 100
+points 736 6 1 100
+points 737 6 1 100
+points 738 6 1 100
+points 739 6 1 100
+points 740 6 1 100
+points 741 6 1 100
+points 742 6 1 100
+points 743 6 1 100
+points 744 6 1 100
+points 745 6 1 100
+points 746 6 1 100
+points 747 6 1 100
+points 748 6 1 100
+points 749 6 1 100
+points 750 6 1 100
+points 751 6 1 100
+points 752 6 1 100
+points 753 6 1 100
+points 754 6 1 100
+points 755 6 1 100
+points 756 6 1 100
+points 757 6 1 100
+points 758 6 1 100
+points 759 6 1 100
+points 760 6 1 100
+points 761 6 1 100
+points 762 6 1 100
+points 763 6 1 100
+points 764 6 1 100
+points 765 6 1 100
+points 766 6 1 100
+points 767 6 1 100
+points 768 6 1 100
+points 769 6 1 100
+points 770 6 1 100
+points 771 6 1 100
+points 772 6 1 100
+points 773 6 1 100
+points 774 6 1 100
+points 775 6 1 100
+points 776 6 1 100
+points 777 6 1 100
+points 778 6 1 100
+points 779 6 1 100
+points 780 6 1 100
+points 781 6 1 100
+points 782 6 1 100
+points 783 6 1 100
+points 784 6 1 100
+points 785 6 1 100
+points 786 6 1 100
+points 787 6 1 100
+points 788 6 1 100
+points 789 6 1 100
+points 790 6 1 100
+points 791 6 1 100
+points 792 6 1 100
+points 793 6 1 100
+points 794 6 1 100
+points 795 6 1 100
+points 796 6 1 100
+points 797 6 1 100
+points 798 6 1 100
+points 799 6 1 100
+points 800 6 1 100
+points 801 6 1 100
+points 802 6 1 100
+points 803 6 1 100
+points 804 6 1 100
+points 805 6 1 100
+points 806 6 1 100
+points 807 6 1 100
+points 808 6 1 100
+points 809 6 1 100
+points 810 6 1 100
+points 811 6 1 100
+points 812 6 1 100
+points 813 6 1 100
+points 814 6 1 100
+points 815 6 1 100
+points 816 6 1 100
+points 817 6 1 100
+points 818 6 1 100
+points 819 6 1 100
+points 820 6 1 100
+points 821 6 1 100
+points 822 6 1 100
+points 823 6 1 100
+points 824 6 1 100
+points 825 6 1 100
+points 826 6 1 100
+points 827 6 1 100
+points 828 6 1 100
+points 829 6 1 100
+points 830 6 1 100
+points 831 6 1 100
+points 832 6 1 100
+points 833 6 1 100
+points 834 6 1 100
+points 835 6 1 100
+points 836 6 1 100
+points 837 6 1 100
+points 838 6 1 100
+points 839 6 1 100
+points 840 6 1 100
+points 841 6 1 100
+points 842 6 1 100
+points 843 6 1 100
+points 844 6 1 100
+points 845 6 1 100
+points 846 6 1 100
+points 847 6 1 100
+points 848 6 1 100
+points 849 6 1 100
+points 850 6 1 100
+points 851 6 1 100
+points 852 6 1 100
+points 853 6 1 100
+points 854 6 1 100
+points 855 6 1 100
+points 856 6 1 100
+points 857 6 1 100
+points 858 6 1 100
+points 859 6 1 100
+points 860 6 1 100
+points 861 6 1 100
+points 862 6 1 100
+points 863 6 1 100
+points 864 6 1 100
+points 865 6 1 100
+points 866 6 1 100
+points 867 6 1 100
+points 868 6 1 100
+points 869 6 1 100
+points 870 6 1 100
+points 871 6 1 100
+points 872 6 1 100
+points 873 6 1 100
+points 874 6 1 100
+points 875 6 1 100
+points 876 6 1 100
+points 877 6 1 100
+points 878 6 1 100
+points 879 6 1 100
+points 880 6 1 100
+points 881 6 1 100
+points 882 6 1 100
+points 883 6 1 100
+points 884 6 1 100
+points 885 6 1 100
+points 886 6 1 100
+points 887 6 1 100
+points 888 6 1 100
+points 889 6 1 100
+points 890 6 1 100
+points 891 6 1 100
+points 892 6 1 100
+points 893 6 1 100
+points 894 6 1 100
+points 895 6 1 100
+points 896 6 1 100
+points 897 6 1 100
+points 898 6 1 100
+points 899 6 1 100
+points 900 6 1 100
+points 901 6 1 100
+points 902 6 1 100
+points 903 6 1 100
+points 904 6 1 100
+points 905 6 1 100
+points 906 6 1 100
+points 907 6 1 100
+points 908 6 1 100
+points 909 6 1 100
+points 910 6 1 100
+points 911 6 1 100
+points 912 6 1 100
+points 913 6 1 100
+points 914 6 1 100
+points 915 6 1 100
+points 916 6 1 100
+points 917 6 1 100
+points 918 6 1 100
+points 919 6 1 100
+points 920 6 1 100
+points 921 6 1 100
+points 922 6 1 100
+points 923 6 1 100
+points 924 6 1 100
+points 925 6 1 100
+points 926 6 1 100
+points 927 6 1 100
+points 928 6 1 100
+points 929 6 1 100
+points 930 6 1 100
+points 931 6 1 100
+points 932 6 1 100
+points 933 6 1 100
+points 934 6 1 100
+points 935 6 1 100
+points 936 6 1 100
+points 937 6 1 100
+points 938 6 1 100
+points 939 6 1 100
+points 940 6 1 100
+points 941 6 1 100
+points 942 6 1 100
+points 943 6 1 100
+points 944 6 1 100
+points 945 6 1 100
+points 946 6 1 100
+points 947 6 1 100
+points 948 6 1 100
+points 949 6 1 100
+points 950 6 1 100
+points 951 6 1 100
+points 952 6 1 100
+points 953 6 1 100
+points 954 6 1 100
+points 955 6 1 100
+points 956 6 1 100
+points 957 6 1 100
+points 958 6 1 100
+points 959 6 1 100
+points 960 6 1 100
+points 961 6 1 100
+points 962 6 1 100
+points 963 6 1 100
+points 964 6 1 100
+points 965 6 1 100
+points 966 6 1 100
+points 967 6 1 100
+points 968 6 1 100
+points 969 6 1 100
+points 970 6 1 100
+points 971 6 1 100
+points 972 6 1 100
+points 973 6 1 100
+points 974 6 1 100
+points 975 6 1 100
+points 976 6 1 100
+points 977 6 1 100
+points 978 6 1 100
+points 979 6 1 100
+points 980 6 1 100
+points 981 6 1 100
+points 982 6 1 100
+points 983 6 1 100
+points 984 6 1 100
+points 985 6 1 100
+points 986 6 1 100
+points 987 6 1 100
+points 988 6 1 100
+points 989 6 1 100
+points 990 6 1 100
+points 991 6 1 100
+points 992 6 1 100
+points 993 6 1 100
+points 994 6 1 100
+points 995 6 1 100
+points 996 6 1 100
+points 997 6 1 100
+points 998 6 1 100
+points 999 6 1 100
+points0 0 0
+shares challenge 1 3d4ccccc 3d4ccccc 3e199999
+shares challenge 2 3d088888 3d088888 3dcccccc
+shares challenge 3 3ca3d70a 3ca3d70a 3d75c28f
+shares challenge 4 3c4ccccc 3c4ccccc 3d199999
+shares challenge 5 3c23d70a 3c23d70a 3cf5c28f
+shares cup 1 3e4ccccc 3dcccccc 3e4ccccc
+shares cup 2 3e088888 3d888888 3e088888
+shares cup 3 3da3d70a 3d23d70a 3da3d70a
+shares cup 4 3d4ccccc 3ccccccc 3d4ccccc
+shares cup 5 3d23d70a 3ca3d70a 3d23d70a
+rating 1 348 -
+rating 2 344 213
+rating 3 349 217
+rating 4 347 216
+rating 5 345 214
+rating 6 346 215
+theme_order 1 6
+theme 1 126 128 SHD_CON 6 15 25 81
+theme_order 2 4
+theme 2 130 130 SHD_GEN 72 73 75 79
+theme_order 3 2
+theme 3 127 131 SHD_GT 13 27 45 85
+theme_order 4 1
+theme 4 125 132 SHD_MUS 16 34 42 109
+theme_order 5 3
+theme 5 129 133 SHD_SVT 59 62 78 110
+theme_order 6 7
+theme 6 124 134 SHD_TBRD 2 7 69 114
+theme_order 7 5
+theme 7 128 135 SHD_TRCK 31 82 90 92
+tokens 2 7 69 114 16 34 42 109 72 73 75 79 6 15 25 81 13 27 45 85 31 82 90 92 59 62 78 110
+shields 1 2 3 4 5 6 7
+trophies 1 3 4
+trophy 1 TRO_CHAL
+trophy 3 TRO_COMP
+trophy 4 TRO_RACE
+cup_points 10 6 4 2 1 0
+count 5 11 12
+count 11 125 125
+count 12 0 5
+count 1 148 148
+cheat UDLRLDURDU ..........
+cheat CUDLRLLURDU ...........
+cheat CUDLRLDURDU ..........!
+cheat CCUDLRLDURDUUDLRLDURRU ...........!..........
+cheat XUDLRLDURDUCUDLRLDURDUUDDRLDURDUCUDLRLDURDcU .....................!......................
+cheat CUDLRLDURDUUDLRLRURDUXUDLRLDLRDUUDLDLDURDU ..........!...............................
+cheat YCUDLRLcDURDUXLDLRLDURDU ........................
+cheat CUDLRLDURDUCUDLRLUURDUCUDLRLDURDUc ..........!.....................!.
+cheat CUDLRLDUcRDUYUDLRLDURDUCUDLRLDURDUCUDLRLcDURDU .................................!............
+cheat CUDLRRcDURDUCUDLRLDURDUCULLRLDURDU ......................!...........
+cheat XUDLRLDURD ..........
+cheat YUDLRLDURDU ...........
+cheat CUcD ....
+cheat CUDLRcLDURDUCURLRLcDURDUUDLRLDRRDUCUDLRLDURDU ............................................!
+cheat UDLRLcDURDUUDLRRcDURDU ......................
+cheat UDLRcLDURDU ...........
+cheat CUDLRLDURDUXUDLRLDUcRDRCUDLRLDURDUcCUDLRLDURDU ..........!......................!...........!
+cheat UDLRLDURDUUDLRLDURDUYUDLRLDUCUDLRLDURDU ......................................!
+cheat CUDLRLDcURDU ............
+cheat UDLRLDURDUUDLRLDURDUCcXUDLRLDURDU .................................
+cheat CUDLRLDURDUCDDLR ..........!.....
+cheat CUDLRLDURDUCUDLRLRURDUYUDLRLDURDU ..........!......................
+cheat CUDLRLYUDLRLDcURDUYUDLRLDURDcU ..............................
+cheat UDLRLDURDU ..........
+cheat CUDLRLDURDUXUDLRLDURDDUDLRLDURDUUDLRLDURDU ..........!....................!.........!
+cheat CUDLRLDURDUCUDLcRLDURDUCUDLRLcDURDU ..........!........................
+cheat CUDLLLDURDUCUDLRLDURDUcYUDLRLDURDU .....................!............
+cheat YUDLcRLDURDU ............
+cheat CUDLRLDcURDUUDLRLDURDUcYUDLRLDURDUCRDLRLDURDU .............................................
+cheat XUDLRLDURDU ...........
+cheat CUDLRLDURDUXUDLRLDURDUUDLRLDURDU ..........!..........!.........!
+cheat UDLCUDLRLDURDUYcUDLLLDURDU .............!............
+cheat CUDLRLDURDUUDLRL ..........!.....
+cheat CURLRcLDURDUCUDLRLDURDU ......................!
+cheat UDLRLDURDUYUDRRLD .................
+cheat CUDLRLDURDUUDRRLDURDUCUDLRLDURDUUDLRLR ..........!....................!......
+cheat CUDLRLDURDUCUDLRLDUYUDLRLDURDU ..........!...................
+cheat CUDLRLDURDUXUDLRLDURDUYUDLcRLDURDUCUDLRLDURDU ..........!..........!......................!
+cheat UDLRLDURDU ..........
+cheat CUDLRLDURDUCUDLRLDURDUCUDLRLDURDU ..........!..........!..........!
+cheat CUDLRLDLRDUYUDLRLDURDUCUDLRLDURDU ................................!
+cheat YUDLRLDURDUXUDLRcLDURDLCcDDL ............................
+cheat XUDURLDURDcUcYUDLRLDURDUCUDLRLDURDUc ..................................!.
+cheat XUDRRLDcURDUCUDLRLDcURDU ........................
+cheat cCUDLRLDURDU ...........!
+cheat YUDLRLDURDU ...........
+cheat YUDLRLDUUDLRcLDURUUXUDLRLDURRUYUDLRLDUcRDU ..........................................
+cheat CUcDURLDURDUCUDLRLDURDR .......................
+cheat CUDLRLDURDU ..........!
+cheat XUDLRLDURDU ...........
+cheat UDLRLDURDUc ...........
+cheat XUDLRLDURDUXUDLRLLURDUCUDLRLDURDU ................................!
+cheat UDLRLDURDUXUDLRRDUXRc .....................
+cheat LDL ...
+cheat CUDLRLDRRDUXUDLRLcDURDUUDLRLDURDU .................................
+cheat CUDLRLDURDUUDLRcLDURDUCU ..........!.............
+cheat XUDLRLDURDUCUDLRLDURDUYRDLRLDURDUCUDLRLDURDU .....................!.....................!
+cheat XUDLRLDURDUUDLRLDURDUcCUDLRLDDRDU .................................
+cheat CUDLRLDURLU ...........
+cheat CUDURLDURDUCUDLRLDURDUUDLRLDURDU .....................!.........!
+cheat CUDLRLDURDUcYUDDRLXUDLRUDUcRDU ..........!...................
+cheat CUDLRLcDURDU ............
+cheat CUDURLDURDU ...........
+cheat CU ..
+cheat CUDLRLDURDUCcUXUDLRLDURDU ..........!..............
+cheat CUDcLRLDURDLYUDLRLDDRD ......................
+cheat CcUDLRLDcUDL ............
+cheat CUDLRLDURDUcCUcDLRLDURDUCUDLRL ..........!...................
+cheat CUDLRLcDURDUCUDLRLDURDUCUDLRUDURDU ......................!...........
+cheat CcUDLRLDURDUCUDLRLDURDUcYUDLRLDURDU ......................!............
+cheat CUDLRLLURDU ...........
+cheat CUDLRLDURDU ..........!
+cheat XUDLRLDURDUYUDLRLDURDUXUDRRLDURDU .................................
+cheat XUDLRLUURDUCUDLRLDURDUCUDLRLDUURDLRLDURDU .....................!...................
+cheat UDLRLDURDUCUDLRLDURDUXUDLRLDURDUYcUDLRLDURDU ....................!..........!............
+cheat CUcDLRLRURDUXUDLRLDURDUXUDLRLDRRDU ..................................
+cheat CUDcLRLDURDUCURLRLDURDcUCUDLRLDURDU ..................................!
+cheat UDLRLDURDU ..........
+cheat CUcDLRLDURDUXRDLRLDUcRD .......................
+cheat CUDCUDLRLDURDUCUDLRLDURDUCcU .............!..........!...
+cheat CUDLRLDURDUCUDLRLDURDU ..........!..........!
+cheat XUDLRLDURDUCUDLRLDURDUXUDLRLDcURDU .....................!............
+cheat CUDLRLDUR .........
+cheat UDLRLDURXUDLRLDURDUCUDLRLDURDU .............................!
+cheat XUDLRUDURcDUCUDLRLDRRDU .......................
+cheat CUDLRL ......
+cheat CUDLRLDURDUXUDDRCUDLRLDURDUc ..........!...............!.
+cheat XUDLRLDURDUCUDLRLDURDU .....................!
+cheat CUDLRLDURDUXUDLRLDURDUCUDLRLDURDUYUcDLRLDURDU ..........!..........!..........!............
+cheat CUDLRLDURDUXDDLRLDUcRDU ..........!............
+cheat UDLRLDURUU ..........
+cheat CULLRLDURDUCUDLRLDURDUCUDLRLDURDU .....................!..........!
+cheat CUDLRLDURDcUCUDLRLDURDUUDLRLRURDUXUDLRLDURDcD ......................!......................
+cheat CUDLRLDURLUCUDLRLDURDU .....................!
+cheat UDLRLDURDUCUcDLRLDURDUYUDLRLDcURDUCUDLRLDURDU ............................................!
+cheat cCUDLRLDURDUYUDLRLDURcDUCUDLRLDURDR ...........!.......................
+cheat CUDLRLDURDUcCU ..........!...
+cheat CUDLRLDUcRDUUDLDLcDURDUcCUDLRLDURDU ..................................!
+cheat CUDLRLDURDU ..........!
+cheat UDLRLDURDUCUDLRLDURDUCUDLRDDURDUCUDLRLRURDU ....................!......................
+cheat CRDLRLcUDLRLDURDU .................
+cheat CUDLRLDURDUCUDcLRLDURDU ..........!............
+cheat UDLRLDURDU ..........
+cheat cC ..
+cheat UDLLLDURDUYUDLRLDURDUUDLRLDURDU ...............................
+cheat YUDCUDLRLDURDUCUDcLRLDURDUCUDLRLD .............!...................
+cheat CUDLRLDURDU ..........!
+cheat CUDLRLDURDUCUDLcRLDURDU ..........!............
+cheat CUDLRDDURDULDLRcLDURDUCUDLRLDURDUXUDLRLDURDU ................................!..........!
+cheat UDLcCUDLRLD ...........
+cheat YUDLRLDURDU ...........
+cheat XUDLRRDURDcUCcUDLRLDURDUCUDLRLDUcRDUUULRLDUR ............................................
+cheat UDLRLDURDUCUDcLRLD ..................
+cheat UDLcRLDURDRUDLRLDU ..................
+cheat XUDLRLDURDUCUDLRLDURDUUDLRLDURDU .....................!.........!
+cheat XUDLULDURDUYUDLRLDURDUUDLRLDURDUCUDLRLDURDU ..........................................!
+cheat CUDLRLDUcRDUCUDLRLDURDU ......................!
+cheat CUDLRLLURDUCUCUDURLDURDCUDLRLDURDU .................................!
+cheat CUDLRLDURDU ..........!
+cheat cUDLRLDURDUUDDcRLYUDLRLDURLU ............................
+cheat UDLRLDURcDU ...........
+cheat CUDLRLDURDUCUDLRLDUcRDU ..........!............
+cheat XUDLRLDUUDUCDDLRLDUDLRLDUUDUc .............................
+cheat XUDLRRDURDUCUDLRLDURDU .....................!
+cheat YUDLRUUDLRLDURDUCUDLRLDURDUYUDLRLDURDU ..........................!..........!
+cheat CUDLRLDURDUCUDLRLDURDUc ..........!..........!.
+cheat YUDLRLDURUDLRLDURDU ...................
+cheat CUDLcRLDURDUCUDLRLDURDcUCU ..........................
+cheat UDLRLDURDUcUDLRLDURDDUDLXUDLRLDURDU ...................................
+cheat CUDLR .....
+cheat CUDLRLDURDUCUDLRLDURDUcUDLRLDURDU ..........!..........!...........
+cheat CUDLRLDURDUCUDLUDLRLDURDU ..........!..............
+cheat CUDLRCcUDLRLDURCUDLRLUURDU ..........................
+cheat UDLRLDURDUUDLRLDDR ..................
+cheat UDLRLDURDU ..........
+cheat XUDLRLDURDU ...........
+cheat UDLRLDcRRDU ...........
+cheat CUDLULDURDUYUDLRLDURDU ......................
+cheat CUDLRLDURDUUDLRLDURDU ..........!.........!
+cheat CUDLRLDcURDU ............
+cheat CUDcLRLDURDUYUDLRLDURDU .......................
+cheat CUDLRLDURDU ..........!
+cheat XUDLRLDURDUcYUDLRLDURDUCUDLRLDULDU ..................................
+cheat CUDLRLDURDUCUDLRLDURDUUDLRLDcURDUCUDLRLcDURRU ..........!..........!.......................
+cheat YUDLRLDURDU ...........
+cheat XUDLRLDURDUCUDLRLDURUUCLDLRLDURDUYUDLRLDURDU ............................................
+cheat CDDLRLDUCUDLRcLDRRDUCUDLRcLDURDUCUDcURLDURDU ............................................
+cheat CUDLRLDCUDLRLDURDUUDLRLDURDU .................!.........!
+cheat YUDURLDUR .........
+cheat CUDLRLDURDU ..........!
+cheat CUDLRLDURDUXUDLRLDURDUc ..........!..........!.
+cheat UDLRLDURDUUDLcRLDURDU .....................
+cheat CUDLRLDURDU ..........!
+cheat CUDLRLDURDUCUDLRLDULDUCUULRLDURDUYUcDLRLDURDU ..........!..................................
+cheat XRDLRLDURDU ...........
+cheat CRDLXUDLRLDcURRUCUDLRLUURDU ...........................
+cheat UDLRLDURDUCUDLRLDURDUCcUDLRLDURCUDLRLDURDU ....................!....................!
+cheat CUDLRLDURDRUDLRLDURDU ....................!
+cheat CUDLRLDUcRDUYUDLRLDURDU .......................
+cheat XUDLRLDUcRDU ............
+cheat XUDLUDLRLcDUUDUUDLRLDURDURDLRLDURDU ...................................
+cheat CULCULc .......
+cheat XUDLULDURDUUDLRLDDRDCUDLRLDURDU ..............................!
+cheat XUcDLRRDURDUCUDLLLDURDUcUDLCUDLRLDURDU .....................................!
+cheat CUDLRLDURDUUDLRLUURDUCUDLRLDURDU ..........!....................!
+cheat XUDLRLDURDUXUDLLLDURDUCCUDLRLDURDU .................................!
+cheat UDLRLDURcCUDLRLUURDUCUDLRLDURDUYUDLRLDURDU ..............................!..........!
+cheat CUDLRLDURDU ..........!
+cheat CUDCUDLRLDURDUYUDRCUDLRLDURR .............!..............
+cheat CUDRXUDLRLDURDUXUDLRLDURDU ..............!..........!
+cheat UDLRLDURDUUDLRLDURDUUDLRLDURDU ..............................
+cheat CUDLDLDURDUCUDLRLDUcRDUXUDcL ............................
+cheat CUDLRLCUDLRLDUDDU .................
+cheat CUDLDLDURDUUDLRLDURDcUUDLRLCUDLRcLDURDU .......................................
+cheat CUDLRLDURDUCUDLRLDURDU ..........!..........!
+cheat CXUDLRLDURDU ...........!
+cheat YUDLRLDURDUUDLRLDURDU .....................
+cheat CUDLRLDUUDUUDLRLDURDU .....................
+cheat CUDLRLDURDUYcUCUDLRRDURDUcCUDLRLDUUD ..........!.........................
+cheat CUDLULDURDUCLDLRLYUDLRLDURDU ...........................!
+cheat CUDLRLDcURDUCUDLRLDURDUUDLRLLURDUCUDLRLDURDU ......................!....................!
+cheat CUULRLDCUDLRLDURDU .................!
+cheat CUDLRLDURDUUDLRLDURDUUDLRLDURDU ..........!.........!.........!
+cheat UcDLRLDURDUXUDLRLDURDU ......................
+cheat CUXUDLRLDURDUCUDLRLDURDUCUDLRLcDURDU .......................!............
+cheat CcUYUDLRLDURDU ..............
+cheat YUDLRLDRRDcUcUDLRLDURDUCUDLRLcDURDU ...................................
+cheat CUDLRLDURcDUXUDLRLDURDUcUDLRLDURDUXU ....................................
+cheat CUDLRLDRRDUUDLRLDURDUcXUDLRLDURUU .................................
+cheat CUDLRLDURDU ..........!
+cheat YUDLRLDDRDU ...........
+cheat XUDLRLDURDUUDLRLDURDUYRDLRLDUR ..............................
+cheat CUDLRLDLRDUCUDLRLDUDDUCUDLRLDURDU ................................!
+cheat XUDLRLDYUDLRLDURDL ..................
+cheat XUDLRLDURDUCLDLRLDURDUc .......................
+cheat CUDLRLDURDU ..........!
+cheat CUDLRLDURRUCUDLRLDURcDUCUDLRLDURDU .................................!
+cheat YUDLRUDURDcUCUDLRLDUDUDLRLDURUUUDLRLDURDU .........................................
+cheat CcUDLRLDURDUCUDLRLDURDcUcUDLRLDURDU ...................................
+cheat XUDLRLDURDUCUDLRLDURDUCUDLRLDURDL .....................!...........
+cheat CUDLRLDURDUcCUDLRDDURDU ..........!............
+cheat CUDLRLDURDUCUDLCUDLRLDURDU ..........!..............!
+cheat UDLRLDURDU ..........
+cheat CUDLRLDURDcUCLcDLRLD ....................
+cheat UDLRLDURLUXULLRLDURDCUDLRLDURDU ..............................!
+cheat YUDLRLDURDUCUDLRLDURDUCUDLRLDcURDUUDLRcLDURDU .....................!.......................
+cheat YUDLRLDURLUCUDLRLDURDU .....................!
+cheat CUDLRLDURDUXUDLRLDUUDUcCUDLRLDURDU ..........!......................!
+cheat YUDLRLDcURDUCUULXUDLRLDURDUcCUDLRcLDUUDU ..........................!.............
+cheat UDLRLDUCUDLRLDURDUXUDLRLDURDU .................!..........!
+cheat CUDLRLDURDUcUDLRLDURDUCUDLRLDURDU ..........!.....................!
+cheat XUDLRLcDURDUCUDLRLDLRDUCcUDLRLUYUDLRLDURDU ..........................................
+cheat CLDLRLDURDUCUDLRLDURDU .....................!
+cheat XLDLRLDUcRDUXUDLRLDURDUCUDLRLDURDUCUDLRLDURDU .................................!..........!
+cheat CUDLRLDURDU ..........!
+cheat CUDLRLDURDUYUDLRcLDURDU ..........!............
+cheat YcUDCUDLRLDURUU ...............
+cheat CUDLRLDURDU ..........!
+cheat CUDLRLDUUDUCUDLRLDURDU .....................!
+cheat CUDLRLDURDUUDLRLDYUDLRLDURDU ..........!.................
+cheat XUDLRLLURDUUULRLDURDUDLRLDLR ............................
+cheat CUDLRLDURDU ..........!
+cheat CUDLRLDURDUCUDLRLDURDU ..........!..........!
+cheat YUD ...
+cheat YUDLRLDURDUYcUDLRLDURRUYUDLRLDURDU ..................................
+cheat CUDLcRLDURDUUDLRLDURDUCUDLRLDURDUCRDLRLDURDU ................................!...........
+cheat CUDLRLDURDUCUDLRLLURDUUDLRLDc ..........!..................
+cheat CUDLRLDURDUYUDLRLDURDUXUDLRLRURDUUDLRLDLRDUc ..........!..........!......................
+cheat UDURLDcURDUCUDLDLDURDU ......................
+cheat CUDLRLDURDUCUDLRLDURDUCUDLRLDURDR ..........!..........!...........
+cheat CUDLRLDURDUCUDLRLDURDUYUDLRLDUR ..........!..........!.........
+cheat CUDLRLDDRDcU ............
+cheat CcUDLRLDURDUCLDLRLDURDUXUDLRLDURDU ..................................
+cheat UDLRLDURDUCUcDLRLDURDUCUDLRLDURDUCUDLRLDURDU ................................!..........!
+cheat CUDLRLDURDU ..........!
+cheat CUDLRLDURDUUDLRLDURDUccUDLUDcLRLDURUU ..........!.........!................
+cheat CUDLRLDURDUCUDLRLDURDUCUDLRLDURDUc ..........!..........!..........!.
+cheat YUDLRLDURDL ...........
+cheat YUDLRLCUDLRLDURcDUXUDLRLDURDUCUDLRcLDURDU .........................................
+cheat CUDLRLDURDU ..........!
+cheat XUDURLDURDUCUDLRLDURDUcCUDLRLDURDU .....................!...........!
+cheat YUDLRLcDURDU ............
+cheat YUDLRLcDURDUCUDLRLDURDU ......................!
+cheat CUDLRLDURDUCURLRLDURDUCUDLRLDURDU ..........!.....................!
+cheat UDLRLDDRDUDLRLDURDU ...................
+cheat CUDLRLDURDUCUDLRLDcURDUXUUDLRLDURDU ..........!........................
+cheat UDLRLDURDUXUDLRLLURCUDLRLDURDUUDDRLcDURDU .............................!...........
+cheat CUDLRLDUcRDUUDLLLDURDUCUDLRLDURDU ................................!
+cheat CRDLRLDURDUCcUDLRLCUDLRLDURDUCUDLRLDURDU ............................!..........!
+cheat XUDLRLDURDUCUDLRLDURDUXUDLRLDUR .....................!.........
+cheat UDLRLDURDUXUDLRLDURDUCUDURLDURDUCUcDLRLDRRD ...........................................
+cheat CUDLRLDURDUCUcDLCUDLRLDURDUXUDcLULDURDU ..........!...............!............
+cheat YUDLRLDcURDUCcUDLRLDURDUCUDLRLDURDU ..................................!
+cheat CUDLUCcUUDLRLDURDU ..................
+cheat cCUDLRLDURDUYUDLRLDURcDUXUDLRLDURDUYUDcURLDURDU ...........!...................................
+cheat CUDLcRUDURDUYUDLRLDURDU .......................
+cheat CUDURLDUcRDU ............
+cheat CUDLRLDURDCUDLRLDURDUCUDLRLDURDUYUDRRLDURcDU ....................!..........!............
+cheat YUDLRLDUR .........
+cheat CDDLRLDURcDUUDLRcLDURDUXUDLRLDURDR ..................................
+cheat cCUDLRLDURDUCUDLRLDURRU ...........!...........
+cheat UDLRLDURDUXUDLRLDURDUcUDLRLDURDU ................................
+cheat CUDLRLDURDUCUDLRLDURcDUCUDLRLDURDcUUDLRLDURDU ..........!..................................
+cheat XUDLRLDURcDUYcUDLRLDURDUXUDLRLDURDU ...................................
+cheat XUDLRLDULDUCUDLRLDURDUCUDLRLDURDD .....................!...........
+cheat XUDLRLDURDU ...........
+cheat XUDcDRLDURDUUDLRLDURDUUDLRLDURDU ................................
+cheat CUDLRLDURDUXUcDLRLDURDUCUDLRLcDURDU ..........!........................
+cheat UDLRLDURDUCUDLRLDURDDUDLRLDURDU ..............................!
+cheat YUDLRLDURDU ...........
+cheat XUDDRLDURDUCUDLRLDU ...................
+cheat CUDLRLRURDUCULLRLcDURDUCULLRLDUR ................................
+cheat CUDLRLDURDU ..........!
+cheat CUDLRLDURDUUDLRLDURDUDDLRLDURDUCUDcLRLDURDU ..........!.........!......................
+cheat CUDLRLDURDUCUDLRLDURDUCUDLRUDU ..........!..........!........
+cheat YUDLRLDURDcUCUDLRLDURDU ......................!
+cheat XUDLRLDURDUXcUDLRLDURDU .......................
+cheat cCUDLRLDURDUCLDLRLDcURDUXUDLRLDURDUCUcDLRLDURDU ...........!...................................
+cheat CUDLRLDURDU ..........!
+cheat YCUDLRLDURDD ............
+cheat YUDDRLc .......
+cheat CUDLRLDURDUYUDLRLDURDUCUDLRLDURDU ..........!..........!..........!
+cheat CUDLRLDXUDLRLDURDUCUDcLXUDLRLDURDU ..................................
+cheat UDLRLDURDU ..........
+cheat XUDLcRLDURDU ............
+cheat XUDLRLDURDU ...........
+cheat CUDLRLDURDU ..........!
+cheat UDLR ....
+cheat XUDLRLDUXU ..........
+cheat CUDLRDDURDUUDLRLDURDUCUDLRLDcURDU .................................
+cheat CUDLRLDURDU ..........!
+cheat XUULRLDURDUCUDLRLDURDU .....................!
+cheat UDLRLDcURDUUDLRLDURDUXUDLRLDURDU ................................
+cheat CUDLRLDURDUcCUDLRLDURDUCUDLRLDRRDUUDLRLDcURDU ..........!...........!......................
+cheat CUcDLRLDURDU ............
+cheat CLDcLUcCUDLRLcDURDUXUDLRLDURDU ..............................
+cheat YUDLRLDURDUCUDLRLDURDUUDLRLDURDU .....................!.........!
+cheat YURLRLDURXURLRLDURDUCUDLcRLDURDUDLRLDURDU .........................................
+cheat CUDLRLDcURDU ............
+cheat CRDLRLcDURDUXUDLRLDURDU .......................

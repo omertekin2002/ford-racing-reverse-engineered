@@ -5,15 +5,29 @@
 //! | [`content`], [`text`] | career-profile | cars, tracks, modes, cups, rewards, tables, classes, locations with the plugin's additions; names and texts |
 //! | [`profile`], [`save`], [`records`] | career-profile | the three profiles, the AUTOSAVE file, lap records |
 //! | [`unlock`], [`rewards`], [`cup`], [`challenge`], [`rating`] | career-progression | what is won and what it gives |
+//! | [`details`], [`mod@cheat`] | career-progression | statistics, trophy cabinet, help boxes; the cheat |
 //! | [`race_setup`] | career-profile | race files, opponents, liveries, grid order and places, time targets, tuning tables |
+//!
+//! After RACE_RESULTS the gameflow calls, by the module that closes (`race-flow.md` 4):
+//!
+//! | module | cup | challenge |
+//! |---|---|---|
+//! | 0x3a RACE_RESULTS | [`Career::record_cup_round`], [`Career::results_seen`] | [`Career::results_seen`]; without TRACK RECORDS as 0x16 |
+//! | 0x44 | [`rewards::Chain::round`], then module 0x45 | |
+//! | 0x16 TRACK RECORDS | | [`Career::challenge_is_better`]: module 0xa; else [`Career::finish_challenge`], [`rewards::Chain::challenge`] |
+//! | 0x48 | [`Career::cup_is_better`]: module 0xa; else [`Career::store_cup_result`], [`rewards::Chain::competition`] | |
+//! | 0xa opens | [`Career::award_cup`] stores | [`Career::award_challenge`] stores |
+//! | 0xa DRIVER_RATING | [`rewards::Chain::competition`] | [`rewards::Chain::challenge`] |
 //!
 //! [`Career`] is what `fr3-ui` and `fr3-play` hold. No IO: files come in and go out as bytes.
 #![deny(missing_docs)]
 
 pub mod challenge;
+pub mod cheat;
 pub mod content;
 pub mod cup;
 mod dat;
+pub mod details;
 pub mod profile;
 pub mod race_setup;
 pub mod rating;
