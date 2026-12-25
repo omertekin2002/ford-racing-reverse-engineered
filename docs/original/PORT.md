@@ -14,7 +14,7 @@ the tools; `gaps/<area>.json` lists what was wrong; specs win over gap texts, ma
 | `fr3-sim` | everything that runs in `game_tick`: world state, bodies, cars, tyres, drivetrain, collision, track line, AI, modes, race events, timers, cameras, effect particles, clock of the HUD queue. No IO, no clock, no graphics | api, base, formats |
 | `fr3-career` | content lists, profiles, records, unlocks, cups, challenges, rewards, rating, the AUTOSAVE format, race setup (opponents, liveries, grid, targets) | base, formats |
 | `fr3-ui` | the .UI engine, text, every menu screen, the HUD | api, base, career, formats, sim |
-| `fr3-input` | bindings, keyboard/pad/wheel events, vibration effects | api |
+| `fr3-input` | bindings, rebinding, keyboard/pad/wheel events, vibration effects | api, base, career, formats |
 | `fr3-video` | ASF, WMV1, WMV3 and WMA 2 decoding: `Movie` and `Player` for the movies, `Sound` for the `.WMA` music | - |
 | `fr3-render` | `pipeline/`: the Direct3D 9 pipeline of the original on wgpu. The rest is old | api, base, formats |
 | `fr3-audio` | `original/`: software mixer, car/world/menu sounds, music, announcer. The rest is old | api, base, formats |
@@ -68,14 +68,14 @@ Frame table row: 13 (0.0166 s) at 60 Hz, which every trace uses; 1 (0.0083 s) at
 
 | from | to | how |
 |---|---|---|
-| devices | `fr3-input` | `Devices` once per main-loop pass; `Input::poll` gives `api::input::InputEvent`s in the original's order |
+| devices | `fr3-input` | the device list once (`set_devices`), `attach_profile` when the main menu opens, `set_context` for the bindings, `Devices` once per main-loop pass; `Input::poll` gives `api::input::InputEvent`s in the original's order |
 | input | sim | `fr3_sim::controls::apply(world, event)` for each event **before** the tick |
 | input | ui | `Ui::input(events, raw, cx)` |
 | gameflow | sim | `create::create_race(Setup)`, `tick::game_tick(world)`, `world.speaking` before each tick, `session::{enter_pre_race, skip_intro, pause, resume, request_end, write_results}`; `flow.stage` says when the race (or the demo) is over; `output.records` are times for the track records |
 | gameflow | sim | after each drawn HUD: `modes::hud_drawn(world, dt)` (dt = `clock.tick_dt`, 0 for a picture between two ticks), then `overlay::drawn(world)`: what the original's HUD changes and plays while it draws |
 | sim | audio | `world.output.sounds` (events, in order; the caller empties it) and `sound::race_sound(world)` once per pass |
 | gameflow | audio | `Sound::with_device(files, Output::open()?.device())`, or `Sound::remote` with `fr3-audio-worklet/web/device_output.js` in the browser; `load_race` with the kinds of the animated objects; then `pass` first thing in each main-loop pass, with the events of the pass before |
-| sim | input | once per pass `tyres::surface_rumble(world)`, then `world.output.rumble` and `wheel_force` into `Input::feedback` |
+| sim | input | once per pass `tyres::surface_rumble(world)`, then `world.output.rumble` into `Input::feedback` and each of `world.output.wheel_forces` into `Input::wheel_force` (the caller empties both); `Input::outputs` drives the motors |
 | sim | render | `draw::race_draw(world)` after each tick: a plain copy. Between ticks gameflow interpolates the matrices of cars and cameras (`addons-plugin.md` 3) and passes `new_step = false` |
 | sim | HUD | `Hud::draw(&world, ..)` reads the world directly; the queue of banners and digits is `world.overlay`, its clock is `overlay::update` in the tick |
 | ui | render | `api::ui2d::DrawList`: pictures, fills, text, lines, clips, `Model` views, and `Scene(n)` where race view n belongs. Coordinates before the wide-screen rule; the renderer applies it by `Layer` |

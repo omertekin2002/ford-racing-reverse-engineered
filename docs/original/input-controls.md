@@ -4,12 +4,15 @@ Scope: `controls\controls.c`, `controls\vibrate\vibrate.c`, `modules5\input\pc\*
 (only their input semantics are here), menu key handling in `ui-engine.md` 7, the pedal ramps, gearbox and clutch in `car-drivetrain.md` 4 and 10,
 the steering-angle filter in `car-tyres-suspension.md` 8, the XInput replacement in `addons-plugin.md` 9.
 Evidence: asm at the given addresses; **[emu]** = `scripts/reference/probes/input-controls_vectors.py` on the race snapshot; **[live]** = `input-controls_live.py`
-(real key presses, one main-loop pass at a time); **[pads]** = `input-controls_pads.py`, the original poll, bindings, rebinding and force call on a faked DirectInput device. All arithmetic f32 stores, x87 53 bit, truncating (`FPCW 0xe7f`).
+(real key presses, one main-loop pass at a time); **[pads]** = `input-controls_pads.py`, the original poll, bindings, rebinding and force call on a faked DirectInput device;
+**[vectors]** = `input_vectors.py` and `input_controls_vectors.py`: random devices, profiles and passes through the original's polls, `0x4c9da0`, `0x4966e0`, vibration, device calls and race handlers, with the plugin's own XInput device,
+keyboard hook and trigger hook; the port (`fr3-input`, `fr3_sim::controls`) equals all of it, see 10. All arithmetic f32 stores, x87 53 bit, truncating (`FPCW 0xe7f`).
 
 ## 1. Poll, once per main-loop pass
 
 `0x477ec0`, called at 0x49a574 before vibration (0x497ed0), sound and gameflow, and before the simulation tick: keyboard 0x4781f0, mouse 0x47a4a0, pads 0x478800, then
 idle seconds `[0x590784]` += frame time (set to 0 by any key change, button change or **any** axis change; **not** by the POV [pads]).
+Without the window's focus DirectInput gives nothing (key states stay as they were) and the plugin's pads are at rest.
 If reading a pad fails, all pads after it are skipped in that pass too. While the CALIBRATION page is open pads are not polled at all (`[0x590790]` = 1).
 
 ### 1.1 Keyboard 0x4781f0 (DirectInput state, 256 bytes; now 0x8b3000, before 0x8b3100)
@@ -50,7 +53,7 @@ Boost on W: word 0x401 in pass 1 (the start routine runs in the next tick), 0x80
 ### 1.3 Pads 0x478800 (DIJOYSTATE2, per player slot, stride 0x354 at 0x8b3210)
 
 Only slots attached by `0x4796e0(player, GUID)` (+0x348 = 1; +0x34c device has force feedback, +0x350 force feedback on). Every pass, events of type 0 for the eight axes with v in 0..1,
-`n = (raw - min)/(max - min)`; min, max are the range the device reports once at start-up (DIPROP_RANGE, 0x478f80; 0, 0xffff if it reports none). Calibration does not change them, see 5.1:
+`n = (raw - min)/(max - min)`; for `1 - n` the quotient is stored as f32 before the subtraction [vectors]. min, max are the range the device reports once at start-up (DIPROP_RANGE, 0x478f80; 0, 0xffff if it reports none). Calibration does not change them, see 5.1:
 
 | control id | axis | v |
 |---|---|---|
@@ -63,6 +66,10 @@ Only slots attached by `0x4796e0(player, GUID)` (+0x348 = 1; +0x34c device has f
 | 8 | POV: event 1, only when it changes, v = angle in hundredths of a degree (-1 centred) | |
 | 9 | button 0..127: events 1, 2, 3, 4 as for keys | 1 or 0 |
 
+The state of the pass before is 0 for a device that was never polled, so its first poll reports a POV event (-1 against 0) [vectors].
+**Slots.** `0x4796e0` finds the device by GUID and **exchanges its whole slot with the player's**, state, "attached" flag and force included. If the new device was the other player's, he gets the old one, attached.
+`0x4796e0(player, 0)` only clears the flag. A movie (0x430110) attaches the device in slot 0 to player 1, and it stays attached.
+
 Order of a pass: axes 0..7, POV, buttons 0..127 [pads]. Buttons have the one-pass delay of 1.2. The POV has **only event 1**, for every new angle and also for the return to the centre (-1). A POV binding ignores its angle, and all POV actions
 of a player share one slot (the last one bound stays), so a driving action put on the POV hardly works: accelerate, brake, steer, handbrake and look behind do nothing, change view fires on every change, boost sets 0x400 and never clears it [pads].
 
@@ -73,6 +80,10 @@ The plugin also replaces the pedal axis handler for XInput pads, see 3.
 
 +0 player, +4 event 0..4, +8 source (0 keyboard, 2 pad), +0xc control id (pads), +0x10 key or button number, +0x14 value f32, +0x18 user data.
 After any handler that rebinds (`[0x5907e8]` = 1) the rest of that key's handlers are skipped. 0x47bc10 stops all further events of the pass (used by menu select and back).
+Other sets of bindings, each a function that the event stack (0x477a90 push, 0x477aa0 push on top, 0x477b80 pop, which calls the functions left again) runs: car page 0x4ab170 = context 5, then Escape, Backspace, pad button 1 = back to the class page, C = livery;
+track page 0x4c5620, the same without C (back pops the set at once: what follows in the pass is context 5's, and unlike BACK it does not end the pass); intro 0x4eb6a0: Return, pad button 0; movie 0x430110: Escape, Return, pad button 0; replay 0x5255c0: Escape pause, F1, F2;
+cheat 0x49ffe0 while C is held on the main menu: arrows and the release of C; demo 0x499d90: hook of event 1 of player 1 (keys, buttons, POV); 0x4a3940: nothing.
+SELECT and BACK end the pass in every case, also when they are refused.
 Capture: 0x47aa70(player, event, handler, user, pass_on) hooks all events of a type before the bindings; pass_on 0 swallows them.
 
 ## 2. Actions and handlers
@@ -131,7 +142,7 @@ All earlier bindings are dropped first. Menus: 0x4a53d0 installs context 5 for p
 A key holds **one** binding: binding it again replaces the earlier one (0x479b60). Lists are walked from the last entry added to the first (BOOST, STEER_RIGHT, STEER_LEFT, LOOK_BEHIND, HANDBRAKE, GEAR_UP, GEAR_DOWN, CHANGE_VIEW, BRAKE, ACCELERATOR);
 a user mapping keeps that order. So with duplicate keys **the action with the lowest number wins**, and P, Escape and B always keep their fixed function even if the user put a driving action on them.
 A user mapping that started from the pad preset has the order GEAR_DOWN, GEAR_UP, BOOST, CHANGE_VIEW, LOOK_BEHIND, HANDBRAKE, STEER_RIGHT, STEER_LEFT, BRAKE, ACCELERATOR (again the last one wins); one that started from a database entry (2.2, so every
-XInput pad) is in ascending order, there **the action with the highest number wins** (0x496530; code only).
+XInput pad) is in ascending order, there **the action with the highest number wins** (0x496530) [vectors].
 Bindings are per player: with two humans the same key may serve both, and P, Escape and B belong to player 0's keyboard.
 [live] BRAKE and ACCELERATOR both on A: only the accelerator works. CHANGE_VIEW on P: P pauses, the view does not change.
 
@@ -161,8 +172,8 @@ plus product 1481199184 "XInput Controller": ACCELERATOR Z_RAXIS, BRAKE ZAXIS, s
 
 Dead-zone globals: 0x591678 0.1, 0x59167c 0.22, 0x591680 0.22, 0x591684 0.01, 0x591688 0.8, 0x59168c 0.05, 0x591690 0.8, 0x591694 0.05, 0x591698 1, 0x59169c 0.02, 0x5916a0 1, 0x5916a4 0.1 (the plugin writes 0.02), 0x5916a8 1, 0x5916ac 0.01.
 
-**XInput pads (plugin hook on 0x496c80, code at 0x7978c970 of the loaded plugin; code only).** For player 0 or 1, control 5, an axis event of control 5 (Z_RAXIS, right trigger) or 2 (ZAXIS, left trigger) from an XInput slot does this instead of the row above:
-`f = clamp01((v - 0.05)/(1 - 0.05))`; axis(+1c) = 0; control 5: accA(+28) = f; control 2: brkA(+2c) = f, whatever action the axis is bound to among accelerate and brake. Bits 8 and 0x10 stay clear, there is no ramp (`thr = max(axis, accA, acc)`, `car-drivetrain.md` 4), and both pedals work at once.
+**XInput pads (plugin hook on 0x496c80, code at 0x7978c970 of the loaded plugin) [vectors].** For player 0 or 1, control 5, an axis event of control 5 (Z_RAXIS, right trigger) or 2 (ZAXIS, left trigger) from an XInput slot does this instead of the row above:
+`f = clamp01((v - d)/(1 - d))` with d = 0x3d4ccccc (0.05 of the ini, converted with the game's truncating number mode; the plugin itself computes with SSE: single precision, to nearest); axis(+1c) = 0; control 5: accA(+28) = f; control 2: brkA(+2c) = f, whatever action the axis is bound to among accelerate and brake. Bits 8 and 0x10 stay clear, there is no ramp (`thr = max(axis, accA, acc)`, `car-drivetrain.md` 4), and both pedals work at once.
 All other axes and devices go through the original handler.
 
 **Both steering keys.** DIK 0xcb (Left) is handled before 0xcd (Right) and each sets the whole value, so with both held the higher scan code wins: **RIGHT**, for the arrows and also for Z / X.
@@ -223,8 +234,11 @@ User table 0x8d14f0 + slot*10000 + player*5000 + set*500, saved with the profile
 
 - 0x496920(player): the set whose type matches (keyboard: type 1 alone; else type and GUID), or -1.
 - Mapping type (profile +1b4): choosing a controller sets 6 if a set exists, else 1 / 2 (keyboard, player 1 / 2), else 4 (0x49e3d0). Type 6 without a set falls back to 1 / 2 (0x496100).
+- The rows of the page in its code (0x592048): ACCELERATOR, BOOST, BRAKE, STEER_LEFT, STEER_RIGHT, HANDBRAKE, CHANGE_VIEW, LOOK_BEHIND, GEAR_UP, GEAR_DOWN; the file places them in the order of `ui-front.md` 7.6.
 - Capture 0x4c9d10 / 0x4c9da0 on the mapping page: every key press (event 1), button press, POV change, or axis whose value leaves its first reading by more than 0.1. The page does not check the source: with a pad selected a **keyboard key is stored in the pad's set** too, and works. No key is refused: **Escape, Return, P bind too** (Escape is shown as `???`); only left Shift, Ctrl, Alt give no event and the box stays.
-  A modifier held while pressing is not stored.
+  A modifier held while pressing is not stored. The rest of the keys of that pass goes to the menu again. The menu's bindings come back **before** the page names its player (0x4c9e73, 0x4c9e7a), so on the page of player 2 the pad that works the menu
+  is that of player 1 after the first control of a visit, and that of player 2 after every further one [vectors].
+- Stored are the event's words: value 1.0 with a key or button, the present value with an axis, the angle with a POV. Entries copied from a preset have 0 there; an axis copied from the database has an unset stack word as its key number, which nothing reads.
 - Commit 0x4966e0: new set if none; if the mapping was not yet 6 the active preset (or database entry) is copied first (0x496530); then the action's entry is overwritten; mapping type = 6. An axis given to an action without axis handler (gears, handbrake, view, look, boost): sound 9 LOCKED, the action keeps its entry, the box closes.
   Fault of the original [pads]: if this refused axis is the very **first** change of a controller without a set, the preset has been copied and an index used up, but the set's type and GUID are not written, while the mapping type still becomes 6 (0x4c9f2f). The set is then not found:
   the keyboard preset (1 / 2) is installed until the controller is chosen again. The next accepted capture opens another set that holds **only that one action**.
@@ -232,7 +246,7 @@ User table 0x8d14f0 + slot*10000 + player*5000 + set*500, saved with the profile
 - PAUSE, BACK, SELECT cannot be changed.
 - A stored controller that is missing when the main menu opens becomes the keyboard with its own user set or preset (0x4a1920).
 
-### 5.1 Calibration (code only)
+### 5.1 Calibration (0x479920 run [vectors]; the rest code only)
 
 Opening the page (0x4a8d70) sets DIPROP_CALIBRATIONMODE to raw and stops the pad poll; each frame 0x479920 reads X Y Z RX RY RZ and keeps minimum, maximum and value; leaving restores the mode (0x479890).
 YES (0x4a9040) calls 0x479a50(player, axis, min, max) for the six axes: **DIPROP_CALIBRATION** (property 0xb, not DIPROP_RANGE) with lower = min, centre = trunc((min + max)/2), upper = max; the current value passed on the stack is unused. The sliders are not calibrated.
@@ -256,11 +270,12 @@ Effects `data\ascii\vibrate\pc.dat`, table 0x8d8c74 + id*0xf4: +0 id, +0x44 step
 
 BOOST_EMPTY and BOOST_RECHARGED are in the name table but not in the file. Ten records shared by both players (0x20 bytes: loop flag, player, remaining, total, scale 1.0, effect, next, previous).
 
-**Start** 0x497db0(player, id, loop): nothing if the profile's vibration (+168) is off, in a replay (0x524680 = 3), if **that effect already runs for this player**, or if no record is free. New records go to the head of the list.
+**Start** 0x497db0(player, id, loop): nothing if the profile's vibration (+168) is off, in a replay (0x524680 = 3), if **that effect already runs for this player**, or if no record is free. New records go to the head of the list. The effect counts as running before a record is looked for, so one that found none cannot start again for that player until the race ends (0x497a50) [vectors].
 **Stop a loop** 0x497e50. **Scale** 0x497eb0.
 
 **Per pass** 0x497ed0, only in race state 3 and not paused: update the surface loops, out[player] = 0, then for each record from the newest: t = total - remaining; for each step with delay <= t < delay + duration: if **strength > out** then out = strength * scale
 (compared before scaling); remaining -= frame time; if <= 0: loops restart with remaining = total, others end. Then 0x4984c0 sends out[player] to the device if it differs from the last value sent.
+A pause sets the device to 0 but not that "last value": **an effect that goes on after the pause is not felt until the strength changes** [vectors].
 
 **Triggers** (human, control 5):
 - Collisions 0x507c40: car speed > 2 m/s (0x57bebc / 0x57bec0), v = impact speed as in `collision.md` 9; never in a replay. Only when state+0x2f4 = 0, which is then set to 0.5 (cars 0x507c40, walls 0x508010) or 0.2 s (props); it is one timer for sounds, rumble and THUMP.
@@ -271,8 +286,8 @@ BOOST_EMPTY and BOOST_RECHARGED are in the name table but not in the file. Ten r
 - HIGH_RPM, per tick 0x498280: scale = clamp01((rpm - 0.99*MAX_RPM)/(0.01*MAX_RPM)); > 0 loops, 0 stops.
 - SKID, per tick, per wheel: gear < 3, wheel spin state (wheel+0x108) 1, 2 or 3 (0x4983fc: `JNC` to `JBE`, so 2 counts too), and (|speed| > 5 m/s or throttle >= 0.25 or brake >= 0.25) (0x5134d0): loop; the loop ends when the state or the gear changes, not when the last condition fails. Four handles, but one effect: when the wheel that owns the loop stops, the next skidding wheel starts it anew.
 
-**Device** 0x4792e0(player, s): needs an attached device with force feedback and "force feedback on": constant force of magnitude trunc(s * 10000), endless, updated in place and not limited (1.4 gives 13999 [pads]; the callers stay within 1). A lost device is acquired again and the effect restarted. With XInput both motors = min(1, s) (`addons-plugin.md`).
-On/off 0x498510(player, on): pause and finish 0; resume, GO and race start 1: stored flag, force 0, then device enabled = on and profile force feedback and controller type != keyboard and the player's car still has control 5 (or there is no car). **Force feedback OFF in CONTROLLER SETUP therefore also silences the rumble**; the VIBRATION value has no visible widget and stays 1.
+**Device** 0x4792e0(player, s): needs an attached device with force feedback and "force feedback on": constant force of magnitude trunc(s * 10000), endless, updated in place and not limited (1.4 gives 13999 [pads]; the callers stay within 1). A lost device is acquired again and the effect restarted. With XInput both motors = trunc(65535 * min(1, |magnitude| / 10000)), so a wheel force of either direction shakes them (`addons-plugin.md`).
+On/off 0x498510(player, on): pause and finish 0; resume, GO and race start 1, a human's car that is taken out or handed over (RELAY, race end) 0: stored flag, force 0, then device enabled = on and profile force feedback and controller type != keyboard and the player's car still has control 5 (or there is no car). **Force feedback OFF in CONTROLLER SETUP therefore also silences the rumble**; the VIBRATION value has no visible widget and stays 1.
 
 Vectors [emu], strength per pass:
 - MCOLLIDE, dt 1/60: 0.75 for 30 passes, then 0.
@@ -309,6 +324,21 @@ Pause: `0x49ef00` on P or Escape, from the intro on; ignored while already pause
 
 ## 9. Not determined
 
-- UNVERIFIED on real hardware: pads, wheels, rumble and force feedback were run with a faked device in the emulator only (the plugin lists an XInput pad in the harness but it sends nothing). The motor levels of the plugin are from its code.
+- UNVERIFIED on real hardware: pads, wheels, rumble and force feedback were run with a faked device and with the plugin's code on a faked `XInputGetState`, in the emulator only.
 - UNVERIFIED: right Ctrl, Shift and Alt on real Windows (1.1), read from the code; Wine's artefact hides it.
-- UNVERIFIED at run time: calibration (5.1), the order in database based user mappings (2.1), the trigger hook of the plugin (3), the network pause (8).
+- UNVERIFIED at run time: what DirectInput makes of the calibration (5.1), the network pause (8).
+
+## 10. The port against the original
+
+`rust/crates/fr3-input/src/tests.rs`, `rust/crates/fr3-sim/tests/input.rs`; equal bit for bit, no differences:
+
+| what | in the crate | larger runs |
+|---|---|---|
+| polls, bindings of all contexts, slots, XInput device, pad as keys, idle time | 1440 passes, 4683 handler calls | 27360 passes, 78601 calls |
+| mapping page: control caught, bindings after it | 480 passes, 350 calls | 1920 passes, 1550 calls |
+| stored bindings, refusals, sets, conflicts; device and type choice | 1012 controls | 4045 controls |
+| vibration, on / off, wheel force mean, device values | 1944 calls | 7776 calls |
+| presets, handler table, names of all 256 keys and the pad controls, calibration page | all, 320 readings | |
+| race handlers on the car model | 2992 calls | |
+
+Larger runs: `input_vectors.py --cases N --seed S --out DIR`, then `INPUT_VECTORS=DIR cargo test --release -p fr3-input`.

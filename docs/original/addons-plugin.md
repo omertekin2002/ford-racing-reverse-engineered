@@ -363,12 +363,13 @@ Pads are listed as "XInput Controller 1".."4". Buttons 0..9 = A B X Y LB RB Back
 layout: RT accelerate, LT brake (separate axes, both at once), left stick steer, A handbrake, B boost, X look back, Y
 change view, LB/RB gear down/up, Start pause.
 
-- Sticks: `s = v / 32767` (limited to -1..1), length m; m <= 0.05: 0, otherwise direction kept and length `min(1, (m - 0.05) / 0.95)`.
+- Sticks: `s = v / 32767` (limited to -1..1), length m; m <= 0.05: 0, otherwise direction kept and length `min(1, (m - 0.05) / 0.95)`. (0.05 is 0x3d4ccccc: the ini is read with the
+  game's truncating number mode; the plugin computes with SSE, to nearest. `input_vectors.py`.)
 - The game's own steering dead zone `[5916a4]` becomes 0.02 (was 0.1).
 - Triggers: `clamp((t - 0.05) / 0.95, 0, 1)` straight to the pedal in a race. D-pad as a POV; the left stick beyond 0.5
   acts as D-pad outside races (only when no D-pad button is down; the larger axis wins). A held direction, D-pad or stick, in menus and races alike, is reported for 470 ms, then 70 ms off, 70 ms
   on, and so on (`P:3e40`): first repeat after 540 ms, then every 140 ms.
-- As long as the current profile has not chosen an XInput pad for player 1 (`P:3de0`), pad 1 acts as keys, in menus and in races: A = Enter, B or Start = Esc, D-pad or stick beyond 0.5 = arrows.
+- As long as the current profile has not chosen an XInput pad with the type JOYSTICK for player 1 (`P:3de0`; the type STEERING WHEEL does not count), pad 1 acts as keys, in menus and in races: A = Enter, B or Start = Esc, D-pad or stick beyond 0.5 = arrows, and as a pad it is at rest, for player 2 too.
 - Rumble: both motors at `min(1, strength)` of the game's force effect.
 
 ## 10. Sound
