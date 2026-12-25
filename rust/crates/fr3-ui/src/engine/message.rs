@@ -4,8 +4,8 @@
 use super::Assets;
 use super::handle::{Focus, Handle, colours};
 use super::tree::{Animation, Callback, Channel, Kind, Look, Object, State, Tree, rgba};
-use fr3_api::ui2d::Argb;
-use fr3_base::Real;
+use fr3_api::ui2d::{Argb, Blend};
+use fr3_base::{Real, r};
 use fr3_career::text::Texts;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -63,6 +63,8 @@ pub(crate) struct MessageBox {
     /// Enter on a button goes to the screen.
     notify: bool,
     silent: bool,
+    /// 0x591d70: opened by [`Handle::open_waiting_message`].
+    waiting: bool,
 }
 
 /// A double of the exe's code, stored as f32.
@@ -378,6 +380,81 @@ impl Handle<'_, '_> {
         }
     }
 
+    /// 0x4b8860: a box without buttons while the network is busy. Its picture comes in red, with the loading bar in front.
+    pub fn open_waiting_message(&mut self, text: &str) {
+        self.open_message(text, Buttons::None, false);
+        self.ctl.message.waiting = true;
+        if let Some(p) = self.ctl.message.parts {
+            self.message_look(
+                p.icon,
+                Callback::LoadingBar,
+                rgba(255, 0, 0, 255),
+                Animation::from_number(2),
+            );
+            self.tree.set_length(p.icon, f32::from_bits(0x3e2a_aac1));
+            self.tree.restart(p.icon);
+        }
+    }
+
+    /// 0x4b88f0: the picture of such a box becomes that of any other.
+    fn end_waiting(&mut self) {
+        if std::mem::take(&mut self.ctl.message.waiting)
+            && let Some(p) = self.ctl.message.parts
+        {
+            self.message_look(
+                p.icon,
+                Callback::None,
+                rgba(255, 255, 255, 255),
+                Animation::from_number(0),
+            );
+            self.tree.restart(p.icon);
+        }
+    }
+
+    fn message_look(&mut self, o: Object, on_draw: Callback, from: Argb, way: Animation) {
+        self.tree[o].on_draw = on_draw;
+        self.tree.set_colour_start(o, from);
+        self.tree.clock_mut(o, Channel::Colour).animation = way;
+    }
+
+    /// 0x4cd400: six pictures that fill one after the other. Their clock goes by drawn frames, not by time.
+    pub fn loading_bar(&mut self) {
+        const TOP: f32 = f32::from_bits(0x3f0f_078e);
+        const HEIGHT_BELOW: f32 = f32::from_bits(0x3f0f_078e);
+        let [full, growing] = ["_LOADBR2", "_LOADBAR"].map(|n| self.texture(&format!("GRAPHICS\\LOADING\\{n}.PSD")));
+        let screen = self.tree.screen;
+        let Some(size) = self.tree.assets.textures.natural_size(full, screen) else {
+            return;
+        };
+        let [w, h] = [0, 1].map(|a| Real::int(size[a]) / Real::int(screen[a]));
+        let w = w.s();
+        let mut x = ((Real::ONE - r(w) * 6.0f32) * 0.5f32).s();
+        let bottom = (h + HEIGHT_BELOW).s();
+        let [width, height] = screen.map(Real::int);
+        for i in 0..6 {
+            let time = (r(self.ctl.loading) - Real::int(i) * 0.05f32).s().max(0.0);
+            let part = (r(time) * f32::from_bits(0x400e_38e4)).s().min(1.0);
+            let left = 255 - (r(part) * 255.0f32).to_i32();
+            let next = (r(x) + w).s();
+            let edges = [
+                (width * x).s(),
+                (height * TOP).s(),
+                (width * next).s(),
+                (height * bottom).s(),
+            ];
+            if left > 100 {
+                self.picture_with(growing, edges, rgba(128, 10, 0, 255), Blend::Above(left as u8));
+            } else {
+                self.picture(full, edges, rgba(128, 10, 0, (left * 2) as u8));
+            }
+            x = next;
+        }
+        self.ctl.loading = (r(self.ctl.loading) + f32::from_bits(0x3c88_8889)).s();
+        if self.ctl.loading > 0.75 {
+            self.ctl.loading = -0.05;
+        }
+    }
+
     /// 0x4b8680: other words than YES and NO.
     pub fn message_buttons(&mut self, left: &str, right: &str) {
         if let Some(p) = self.ctl.message.parts.filter(|_| self.message_open()) {
@@ -396,6 +473,7 @@ impl Handle<'_, '_> {
     /// The first half of 0x4b84c0: the box is hidden and the focus goes back, without its callback; returns the object that has it now.
     pub(super) fn leave_message(&mut self) -> Option<Object> {
         let p = self.ctl.message.parts.filter(|_| self.message_open())?;
+        self.end_waiting();
         self.tree.set_drawable(p.background, false);
         let Some(f) = self.ctl.message.focus_before.take() else {
             // the original leaves the focus on the button of the closed box

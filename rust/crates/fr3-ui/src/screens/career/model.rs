@@ -73,7 +73,7 @@ impl Handle<'_, '_> {
     }
 
     /// Text id of the name of a class (0x590b20).
-    pub(super) fn class_text(&self, class: i32) -> i32 {
+    pub(in crate::screens) fn class_text(&self, class: i32) -> i32 {
         self.tree.texts.find(class_info(class).text).unwrap_or(0)
     }
 

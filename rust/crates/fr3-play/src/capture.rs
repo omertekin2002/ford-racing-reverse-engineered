@@ -415,7 +415,7 @@ impl Player {
                     let path = self.out.join(format!("{name}.json"));
                     std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
                 }
-                Step::Press(keys, gap, conditions) => {
+                Step::Press(mut keys, gap, conditions) => {
                     let state = self.state();
                     if conditions.iter().all(|c| c.holds(&state)) {
                         self.presses = None;
@@ -424,12 +424,11 @@ impl Player {
                     if now - *self.presses.get_or_insert(now) > TIMEOUT {
                         return Err(format!("{conditions:?} did not come true; the state is {state}"));
                     }
-                    let mut again = Vec::new();
-                    for &(key, typed) in &keys {
-                        again.push(Step::Key(key, true));
-                        again.extend(typed.map(Step::Type));
-                        again.extend([Step::Sleep(PRESS), Step::Key(key, false), Step::Sleep(gap)]);
-                    }
+                    let (key, typed) = keys[0];
+                    keys.rotate_left(1);
+                    let mut again = vec![Step::Key(key, true)];
+                    again.extend(typed.map(Step::Type));
+                    again.extend([Step::Sleep(PRESS), Step::Key(key, false), Step::Sleep(gap)]);
                     again.push(Step::Press(keys, gap, conditions));
                     again.into_iter().rev().for_each(|s| self.steps.push_front(s));
                 }

@@ -216,7 +216,7 @@ impl Handle<'_, '_> {
     }
 
     /// 0x419700: a straight line, `half` pixels to both sides.
-    fn line(&mut self, from: [f32; 2], to: [f32; 2], half: f32, colour: Argb) {
+    pub(super) fn line(&mut self, from: [f32; 2], to: [f32; 2], half: f32, colour: Argb) {
         self.send_clip();
         self.out.push(
             Layer::Menu,

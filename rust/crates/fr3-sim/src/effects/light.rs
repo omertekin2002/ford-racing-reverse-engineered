@@ -27,7 +27,10 @@ pub fn shining(l: &CarLight) -> Option<&Light> {
 pub fn start(w: &mut World) {
     let e = &mut w.effects;
     e.ghost_lights = vec![CarLight::zero(); w.ghosts.len()];
-    let cars = e.car_lights.iter_mut().zip(w.cars.iter().map(|c| c.matrix.pos));
+    let cars = e
+        .car_lights
+        .iter_mut()
+        .zip(w.cars.iter().map(|c| c.picture_matrix().pos));
     let ghosts = e.ghost_lights.iter_mut().zip(w.ghosts.iter().map(|g| g.matrix.pos));
     for (l, place) in cars.chain(ghosts) {
         l.place = place;

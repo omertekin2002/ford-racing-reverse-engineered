@@ -72,7 +72,7 @@ pub fn wheel(w: &World, car: CarId, i: usize) -> WheelDraw {
 pub fn pose(w: &mut World, car: CarId, dt: f32) {
     let i = car.i();
     if let Some(l) = w.effects.car_lights.get_mut(i) {
-        l.place = w.cars[i].matrix.pos;
+        l.place = w.cars[i].picture_matrix().pos;
     }
     let record = w.cars[i].record.map(|c| &w.db.cars[c.i()]);
     let setup = record.and_then(|c| c.setup).map(|s| &w.db.setups[s.i()]);

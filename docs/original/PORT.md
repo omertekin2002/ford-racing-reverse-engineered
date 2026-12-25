@@ -16,6 +16,7 @@ the tools; `gaps/<area>.json` lists what was wrong; specs win over gap texts, ma
 | `fr3-ui` | the .UI engine, text, every menu screen, the HUD | api, base, career, formats, input, sim |
 | `fr3-input` | bindings, rebinding, keyboard/pad/wheel events, vibration effects | api, base, career, formats |
 | `fr3-video` | ASF, WMV1, WMV3 and WMA 2 decoding: `Movie` and `Player` for the movies, `Sound` for the `.WMA` music | - |
+| `fr3-net` | the network game: UDP, session, LAN search, members, reports, lobby. Wire compatible with the original. Native only: in a browser every port fails to open | base, sim |
 | `fr3-render` | `pipeline/`: the Direct3D 9 pipeline of the original on wgpu | api, base, formats |
 | `fr3-audio` | `original/`: software mixer, car/world/menu sounds, music, announcer | api, base, formats |
 | `fr3-play` | `gameflow/`: gameflow object, main loop and pacing, window, browser, glue, `capture` | all |
@@ -121,7 +122,7 @@ S = `rust/crates/fr3-sim/src`. "World file" = the state structs the task keeps (
 | audio-music | `fr3-audio/src/original/{music,speech,stream}.rs` | - | music-speech-movies 1 to 3, audio-effects 10 |
 | input | `fr3-input`, S/`controls.rs` | - | input-controls, addons-plugin 9 |
 | video | `fr3-video` | - | music-speech-movies 4 |
-| multiplayer | S/`multiplayer.rs`, `fr3-ui/src/screens/network*`, two-player parts in other areas by request | - | multiplayer |
+| multiplayer | S/`multiplayer/`, `fr3-net`, `fr3-ui/src/screens/network*`, `fr3-ui/src/network.rs`, `fr3-play/src/gameflow/network.rs`, two-player parts in other areas by request | - | multiplayer |
 | gameflow | `fr3-play` | - | race-flow, addons-plugin 3, 11, music-speech-movies 4.3 |
 | foundation (later: whoever a task names here) | `fr3-base`, `fr3-api`, `PORT.md`, all `Cargo.toml` of new crates | - | - |
 

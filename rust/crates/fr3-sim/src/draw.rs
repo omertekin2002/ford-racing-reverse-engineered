@@ -59,7 +59,7 @@ fn car(w: &World, car: CarId, views: &[View]) -> CarDraw {
         ghost: false,
         record: c.record.map_or(0, |c| w.db.cars[c.i()].index as u16),
         livery: entrant.map_or(0, |p| p.livery as u8),
-        matrix: c.matrix,
+        matrix: *c.picture_matrix(),
         // the plugin sees from the distance that a car was put somewhere ([`camera::between`])
         cut: false,
         wheels: std::array::from_fn(|i| parts::wheel(w, car, i)),
@@ -147,7 +147,7 @@ pub(crate) fn mark_cars(w: &mut World, views: &[View]) {
         let picture = Picture::new(v, players, w.window);
         for (c, slot) in w.cars.iter_mut().zip(&w.slots) {
             c.visible &= !bit;
-            if !c.hidden && picture.shows(&v.camera, c.matrix.pos, slot.radius) {
+            if !c.hidden && picture.shows(&v.camera, c.picture_matrix().pos, slot.radius) {
                 c.visible |= bit;
             }
         }

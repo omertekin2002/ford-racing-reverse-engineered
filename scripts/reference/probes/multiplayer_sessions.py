@@ -73,9 +73,10 @@ class Computer:
         # One mistake of the original is taken out: when the host gives up a computer that was never let in, it tells all members that number 0 has left. That is
         # the host himself; after that everybody's program crashes sooner or later. A computer that leaves before it was let in says the same of itself.
         s.stubs = e.alloc(16)
-        e.w(s.stubs, b"\xc3")
+        e.w(s.stubs, b"\xc3\x90\x90\x90\xc2\x04\x00")
         e.u.hook_add(UC_HOOK_CODE, s.not_told, None, 0x431C80, 0x431C80)
         e.u.hook_add(UC_HOOK_CODE, s.not_heard, None, 0x431B50, 0x431B50)
+        e.u.hook_add(UC_HOOK_CODE, s.not_reported, None, 0x431260, 0x431260)
         e.hook(0x492520, lambda e: e.wf32(0x8D0C50, 0.0))  # the report of the own car
         e.hook(0x4EE650, lambda e: None)  # END_RACE
         e.wu32(0x8D0C54, 0x4F6D60, 0, 0x4F6E80, 0x4F6E10, 0x4F6EA0)  # 0x4f6900
@@ -91,6 +92,11 @@ class Computer:
         e = s.e
         if e.r(e.reg("edx"), 1) == b"\0":
             u.reg_write(UC_X86_REG_EIP, s.stubs)
+
+    def not_reported(s, u, a, n, _):
+        e = s.e
+        if e.reg("ebx") == 0x14 and e.ru32(e.reg("ecx")) == 0:
+            u.reg_write(UC_X86_REG_EIP, s.stubs + 4)
 
     def allocate(s, e):
         n = e.reg("edx")

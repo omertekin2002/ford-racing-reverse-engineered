@@ -278,6 +278,7 @@ impl Runner<'_, '_, '_> {
                 }
             }
             Callback::MessageBox => self.h.message_box_pass(),
+            Callback::LoadingBar => self.h.loading_bar(),
             _ => self.screen.event(Event::Draw(o), &mut self.h),
         }
     }
@@ -664,7 +665,12 @@ impl Handle<'_, '_> {
     }
 
     /// 0x4214e0: a picture stretched over edges in pixels; an edge pair in the wrong order mirrors it.
-    pub fn picture(&mut self, t: Texture, [x0, y0, x1, y1]: Edges, colour: u32) {
+    pub fn picture(&mut self, t: Texture, edges: Edges, colour: u32) {
+        self.picture_with(t, edges, colour, Blend::Alpha);
+    }
+
+    /// 0x4214e0, 0x421600 with another way to blend.
+    pub fn picture_with(&mut self, t: Texture, [x0, y0, x1, y1]: Edges, colour: u32, blend: Blend) {
         self.send_clip();
         let corner = |x: f32, y: f32, u: f32, v: f32| Corner {
             x: (r(x) + -0.5).s(),
@@ -685,7 +691,7 @@ impl Handle<'_, '_> {
                 picture,
                 corners,
                 colour,
-                blend: Blend::Alpha,
+                blend,
             },
         );
     }

@@ -122,7 +122,7 @@ enum Client {
 pub struct Game {
     session: Option<Session>,
     buffers: Buffers,
-    /// 0x591368: the newest member first.
+    /// 0x591368: the newest first.
     members: Vec<Member>,
     host: Host,
     client: Client,
@@ -200,9 +200,21 @@ impl Game {
         self.session.as_ref()
     }
 
-    /// The members, the newest first: the order of the lobby.
+    /// The members, the newest first: the order of the race record.
     pub fn members(&self) -> &[Member] {
         &self.members
+    }
+
+    /// The rows of the lobby (0x4badc0): the name of each driver, and his member once the game knows him.
+    pub fn drivers(&self) -> impl Iterator<Item = (&str, Option<&Member>)> {
+        let session = self.session.iter();
+        session
+            .flat_map(|s| s.seated().iter().map(move |h| (s, *h)))
+            .map(|(s, h)| {
+                let player = s.machine(h).and_then(|m| m.players.first());
+                let member = self.members.iter().find(|m| m.machine == h);
+                (player.map_or("", |p| p.name.as_str()), member)
+            })
     }
 
     /// 0x493460: this computer's member. A client has one when the host has let him in.

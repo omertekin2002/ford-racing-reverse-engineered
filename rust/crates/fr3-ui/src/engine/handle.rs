@@ -6,7 +6,7 @@ use super::textures::Texture;
 use super::tree::{Animation, Callback, Channel, Kind, Look, Object, State, Tree, rgba};
 use super::view3d::View3d;
 use crate::module::{Module, Outcome, Value};
-use crate::{Context, FileAction};
+use crate::{Context, FileAction, NetAction};
 use fr3_api::sound::{SoundEvent, Speech, UiSound};
 use fr3_api::ui2d::{Argb, DrawList};
 use fr3_base::{Real, r};
@@ -83,6 +83,8 @@ pub struct Control {
     pub handles_back: bool,
     /// Which input the screen gets. [`InputMode::Menu`] again for every module that opens.
     pub input: InputMode,
+    /// Livery letters that the car pages leave behind: [`crate::Ui::menu_liveries`].
+    pub(crate) menu_liveries: [i32; 2],
     /// What an exit animation has put aside, and whether it is over (gameflow +0xc9c): the page gets its input back after the
     /// next poll.
     pub(crate) put_aside: Option<InputMode>,
@@ -101,6 +103,13 @@ pub struct Control {
     /// Views by [`super::tree::Node::user`] - 1.
     pub(crate) views: Vec<View3d>,
     pub(crate) file_action: Option<FileAction>,
+    /// 0x5917d8: the module that comes next whatever the values say.
+    pub(crate) forced: Option<Module>,
+    pub(crate) network: Vec<NetAction>,
+    /// 0x591e04: the page NETWORK begins on its last row again.
+    pub(crate) network_menu_again: bool,
+    /// 0x59210c: clock of [`Handle::loading_bar`].
+    pub(crate) loading: f32,
 }
 
 impl Control {
@@ -114,6 +123,7 @@ impl Control {
             back_allowed: true,
             handles_back: false,
             input: InputMode::Menu,
+            menu_liveries: [10, 0],
             put_aside: None,
             exit_over: false,
             frozen: false,
@@ -125,6 +135,10 @@ impl Control {
             message: super::message::MessageBox::default(),
             views: Vec::new(),
             file_action: None,
+            forced: None,
+            network: Vec::new(),
+            network_menu_again: false,
+            loading: 0.0,
         }
     }
 }
@@ -201,6 +215,17 @@ impl Handle<'_, '_> {
     /// 0x4a6040(2): the module ends with its values.
     pub fn done(&mut self) {
         *self.outcome = Outcome::Done(std::mem::take(&mut self.ctl.values));
+    }
+
+    /// 0x49c230: the module ends and this one comes next ([`crate::Ui::take_forced`]).
+    pub fn force(&mut self, module: Module) {
+        self.ctl.forced = Some(module);
+        self.done();
+    }
+
+    /// Something for the network game ([`crate::Ui::take_network_actions`]).
+    pub fn network(&mut self, action: NetAction) {
+        self.ctl.network.push(action);
     }
 
     /// 0x4a6040(1).

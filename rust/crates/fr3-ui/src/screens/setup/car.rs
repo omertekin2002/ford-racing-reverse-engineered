@@ -393,6 +393,9 @@ impl CarSelect {
         let allowed = self.allowed(car, h);
         if allowed {
             self.livery = self.livery_of(car, h);
+            // 0x4aa977
+            let letter = h.cx.career.profile().map_or(0, |p| p.liveries[self.player][car]);
+            h.ctl.menu_liveries[self.player] = letter.into();
             // 0x4aa2b0: every picture of the page in the colours of the player who chooses now
             let cars = h.cx.career.content.cars_of_class(self.class);
             let slots = self.parts().grid.slots.clone();
@@ -563,6 +566,8 @@ impl CarSelect {
         if let Some(profile) = h.cx.career.profile_mut() {
             profile.liveries[player][car] = letter;
         }
+        // 0x4ab307
+        h.ctl.menu_liveries[player] = letter.into();
         self.set_picture(slot, car, h);
         h.sound(UiSound::Accept);
         self.put_model(car, h);

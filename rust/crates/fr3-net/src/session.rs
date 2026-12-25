@@ -141,6 +141,8 @@ pub struct Session {
     last_handle: u32,
     /// The other computers (+0x2a4).
     remote: Vec<Handle>,
+    /// Everybody who has a place, in the order in which they got it (+0x28c); this computer is the first.
+    seated: Vec<Handle>,
     own: Handle,
     events: VecDeque<Event>,
 }
@@ -185,6 +187,7 @@ impl Session {
             machines: BTreeMap::from([(own, machine)]),
             last_handle: 0,
             remote: Vec::new(),
+            seated: vec![own],
             own,
             events: VecDeque::new(),
         };
@@ -252,6 +255,11 @@ impl Session {
     /// The other computers in the order of the list.
     pub fn others(&self) -> &[Handle] {
         &self.remote
+    }
+
+    /// Everybody in the session in the order of the lobby's rows: this computer first, then the others as they came (0x4321c0).
+    pub fn seated(&self) -> &[Handle] {
+        &self.seated
     }
 
     /// Everything about a computer of the session.
@@ -462,6 +470,7 @@ impl Session {
 
     /// 0x4320b0: the places of a computer are free again.
     fn drop_players(&mut self, handle: Handle) {
+        self.seated.retain(|h| *h != handle);
         let m = self.edit(handle);
         m.stage = Stage::Leaving;
         let players = std::mem::take(&mut m.players).len() as i32;
@@ -471,6 +480,7 @@ impl Session {
 
     /// 0x432020: a computer is a member now.
     fn admit(&mut self, handle: Handle) {
+        self.seated.push(handle);
         let m = self.edit(handle);
         m.quiet_in = 0.0;
         m.stage = Stage::Joined;

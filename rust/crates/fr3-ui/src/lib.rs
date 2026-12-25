@@ -30,6 +30,7 @@ extern crate self as fr3_ui;
 pub mod engine;
 pub mod hud;
 pub mod module;
+mod network;
 pub mod screens;
 
 use engine::{Assets, Callback, Clips, Control, Event, Handle, InputMode, Kind, Object, Runner, Screen, State, Tree};
@@ -42,6 +43,7 @@ use fr3_career::cheat::Arrow;
 use fr3_career::text::Texts;
 use fr3_sim::World;
 pub use module::{Module, Outcome, Value};
+pub use network::{NetAction, NetDriver, NetFound, NetSearch, NetSession, NetSettings, NetView};
 use std::sync::Arc;
 
 /// Gives any file of the game directory, unpacked, by its upper-case path with `/`.
@@ -98,6 +100,8 @@ pub struct FlowView {
     pub other_reward: Option<fr3_career::rewards::Reward>,
     /// The drivers of the network race that is over, in the order of their slots. RACE_RESULTS follows its changes.
     pub network: Vec<NetworkPlace>,
+    /// The network game.
+    pub online: NetView,
     /// 0x49c6a0: the module before this one ended with BACK (gameflow +0xba4 = 1). Pages then leave their help box out;
     /// car and track select open on their second page.
     pub from_back: bool,
@@ -341,6 +345,12 @@ impl Ui {
         (!self.stack.is_empty()).then_some(self.module)
     }
 
+    /// Gameflow +0xc08: the livery letter of the car that each player had before him last on a car page, 10 and 0 before the first. The ghost
+    /// of TIMEATTACK wears it.
+    pub fn menu_liveries(&self) -> [i32; 2] {
+        self.ctl.menu_liveries
+    }
+
     /// Whether the message box is open (0x4b8770): ESC and the demo's idle clock ask for it.
     pub fn message_open(&self) -> bool {
         self.ctl.message.is_open()
@@ -460,6 +470,22 @@ impl Ui {
             tree.release(tree.root());
         }
         std::mem::replace(&mut self.outcome, Outcome::Open)
+    }
+
+    /// The module that a page wants next (0x5917d8). The gameflow asks when a page has ended with DONE; the values do not count then.
+    pub fn take_forced(&mut self) -> Option<Module> {
+        self.ctl.forced.take()
+    }
+
+    /// What the network pages want done, after each [`Ui::input`], [`Ui::open`] and [`Ui::frame`]. The original does it at once.
+    pub fn take_network_actions(&mut self) -> Vec<NetAction> {
+        std::mem::take(&mut self.ctl.network)
+    }
+
+    /// The sounds that [`Ui::input`] and [`Ui::open`] have started since the last call. Those of the input are heard in the same pass: the
+    /// mixer runs behind the poll (0x49a530).
+    pub fn take_sounds(&mut self) -> Vec<SoundEvent> {
+        std::mem::take(&mut self.sounds)
     }
 
     /// One pass: animations, handlers and the picture (0x47c5c0). Sounds are appended in the order in which they start,

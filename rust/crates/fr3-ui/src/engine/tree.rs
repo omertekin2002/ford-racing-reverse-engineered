@@ -173,6 +173,8 @@ pub enum Callback {
     ListRow,
     /// The message box.
     MessageBox,
+    /// 0x4b89c0: the message box waits for the network, [`super::Handle::loading_bar`].
+    LoadingBar,
 }
 
 /// When the callback of a screen runs (+a4 bits 12..15).

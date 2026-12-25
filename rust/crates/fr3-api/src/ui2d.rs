@@ -43,6 +43,8 @@ pub enum Blend {
     Add,
     /// Copied.
     Opaque,
+    /// As [`Blend::Alpha`], only where the alpha is above this value: ALPHATESTENABLE, ALPHAFUNC GREATER (0x421600).
+    Above(u8),
 }
 
 /// A corner of a quad.

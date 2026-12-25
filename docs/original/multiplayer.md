@@ -247,17 +247,18 @@ NET_LOBBY 0x20 (NTLOB.UI, `4ba730`), live, host alone:
 | SELECT_CAR_BUTTON / SETTINGS_BUTTON / START_MATCH_BUTTON | 108, y 336 / 360 / 384 | `SELECT CAR` / `SETTINGS` (host only) / `START MATCH` (a client has START at the place of SETTINGS, `4ba870`) |
 
 Status texts: 1 0x38b `SELECT CAR`, 2 0x3f2 `RACING`, 3 0x38a `READY`, 4 0x389 `SETTINGS`, 5 0x3f1 `WAITING`. The driver name is the registry value `Player Name` of `HKLM\Software\Empire Interactive\Ford Racing 3` (15 characters, default `Unnamed Player`), not the profile.
+While something is waited for (0x3dc, 0x58a, 0x58b: `4b8860`) the box has no button and its picture comes in red; in front of it, as on the pages SEARCHING and CONNECTING, runs the bar `4cd400`: six pictures `_LOADBR2` / `_LOADBAR` of GRAPHICS\LOADING, centred, y from 0.5587, colour (128,10,0). Its clock goes on by 1/60 **per picture drawn** from -0.05 to 0.75; picture i has t = clamp((clock - i * 0.05) * 2.2222, 0, 1), a = 255 - trunc(255 t); above 100 `_LOADBAR` is drawn where its alpha is above a, else `_LOADBR2` with alpha 2a.
 ESC: box 0x40a `Leaving the game now will end this session. Are you sure you want to leave?` (client: 0x56c) YES / NO, focus NO; YES -> message 0x58a `CLOSING GAME SESSION` (client 0x58b `LEAVING SESSION`).
 SELECT CAR -> module 0x1d, CAR.UI without the class page; SETTINGS -> 0x1c. START MATCH = status READY.
 Leaving the lobby goes to the **main menu** (focus MULTIPLAYER), not back to NETWORK (live). SETTINGS shows the create screen with `ACCEPT` instead of CREATE GAME SESSION, focus on VEHICLE CLASS; ESC returns. SELECT CAR opens the car page of the class at once (title `CHOOSE A VEHICLE`,
 pages, C livery) and returns with the new thumbnail. START MATCH alone: the status becomes `READY` and nothing else happens, no message; opening SELECT CAR or SETTINGS sets it back.
 
-(Order: the newest member is row 1; the host sees the same list as the client. Live.) The host needs a second READY member: then his own START MATCH starts the loading on both sides at once.
+(Order, `4321c0`: this computer is row 1, then the others in the order in which they came; so the two sides see different lists. Live. The members' own list `591368` has the newest first: it gives the order of the race record.) The host needs a second READY member: then his own START MATCH starts the loading on both sides at once.
 If the host closes, the client is put back into the NETWORK menu (module 0x21; no message was on screen 1 s later).
 
 LAN SEARCH: background, stop-sign picture and `SEARCHING FOR SESSIONS` (0x3dd) for 1.0 s, then box `!` 0x3df `NO SESSIONS FOUND`, OK -> NETWORK menu with the focus on CREATE GAME SESSION (live). With results (live): module 0x28, NTGLI.UI, title 885 `OPTIMATCH` 54.1 46.1 band; on **top** the details of the focused session, 22 high: y 71 `GAME STATUS: WAITING`, y 93 `TRACK: CITY LIMITS - ROUTE 50` and right
 `LAPS: 3`, y 115 `VEHICLE: OFF-ROAD` and right `COLLISIONS: ON`; heading text 686 at 80 145 (51,51,51) and two person icons 244 / 259, y 140, 24x24; ten rows from y 163, 22.03 apart, each host name x 80.9 and `1 / 6` (used / total) x 249.1, focused row (255,249,135,77) with black text. Enter joins
-(`CONNECTING TO GAME SESSION` 0x553, below it `PLEASE WAIT`, module 0x29) -> lobby. BACK 75 413. If the search port 4097 cannot be opened (another copy on the same machine), the exe **stops with a fatal error box** ("Unable to start a network session search").
+(`CONNECTING TO GAME SESSION` 0x553, below it `PLEASE WAIT`, module 0x29) -> lobby. BACK 75 413. **As it is, LAN SEARCH never finds anybody**: the exe does not set SO_BROADCAST (setsockopt is not among its imports), so the system refuses the question to x.x.x.255; no datagram leaves (live, Wine; Windows has the same rule). The recordings here are from a question that a patch sent to one address. If the search port 4097 cannot be opened (another copy on the same machine), the exe **stops with a fatal error box** ("Unable to start a network session search").
 
 INTERNET, module 0x4b, SERVR.UI (`4d13c0`, `4d1440`; live, not tried with an address): TITLE 0x477 `ENTER IP ADDRESS AND PORT` -225.9 255 640x18 band, right-aligned; label 0x478 `IP ADDRESS` right-aligned to x 180, y 290; text box 187.0 295.0 408.9x18 (95,95,90,255),
 text (206,206,206); CONNECT 0x479 right-aligned to x 395, y 369. UP/DOWN between the two rows; the bar on the address row spans the whole screen with an Enter icon at both ends. **Typing does nothing until Enter is pressed on the address row** (live); then keys go to the box, Backspace deletes, Enter ends the entry (code).
@@ -291,6 +292,10 @@ CONNECT with an empty box does nothing. With an address it works (live: digits a
 - Discovery answer payload, 0x5c bytes: u32 game port, UTF-16[16] session name (= host's player name), i32[10] attributes, i32[4] slots (public free, public used, private free, private used). A search listens 1.0 s.
 - Attributes: 0 track id, 1 class, 2 rating (unused: -1 at creation, `4b9ca9`; 0 once SETTINGS were accepted, from `591dc0`, which nothing writes), 3 collisions on, 4 laps, 9 race running, others 0. The only code that writes attributes is the create / settings screen, and it writes 0 to 9, so the list shows `WAITING` also during a race.
 - Star topology: clients only talk to the host, the host forwards.
+- Mistakes of the transport, all seen by running the code of up to six computers in the emulator over lossy wires (`multiplayer_sessions.py`): the join table is filled from a static buffer, so records behind the last machine are those of an earlier join; the forwarded types 1 and 6 carry 24 bytes too many; a second copy of a datagram that arrives when its slot has been used again
+  loses a message and stops the stream for good (the peer is dropped by the time-outs); a message of exactly n * 768 bytes would announce one part too many (`430390`, ceil of the length * 0.00130208337) and stop the stream, too; a member who has not heard "joined" yet gets game messages of the others and crashes (`493586`, `4922df`, `4923a2`), as do an 11th machine (`4324aa`) and messages after the host is gone (`4927f3`);
+  a computer that leaves or falls silent before it was let in is reported with number 0, the host's: his own program loses its player. `deviations.md` tells which of these the port has.
+- Only the messages that begin in the first 768 bytes of a pass are read (`4920b1`).
 
 ### 8.3 Game messages (`appnet`, 0x491a70..0x493bb0)
 
@@ -299,7 +304,7 @@ The messages of one loop pass are collected per machine (0x4000 bytes; what does
 | type | name in the exe | data | sent |
 |---|---|---|---|
 | 1, 6, 7, 12 | ASSIGN_ID, MEMBERS, NEGOTIATE_ID, PLAYER_RANKINGS | 12: i32 n, i32 id[6], i32 ranking[6] | never (no sender in the exe; 12 has a receiver, `4f6e10`) |
-| 2 | INVALIDATE_PARTICIPANTS | - | host, after the settings changed: cars must be chosen again |
+| 2 | INVALIDATE_PARTICIPANTS | - | host, after track or class changed. **Clients ignore it**; the new attributes (network type 7) make each of them take the first car of the class if his own does not fit any more (`492b10`) |
 | 3 | PAUSE_RACE | - | a member opens / closes his pause menu; the race goes on for the others, his car becomes a ghost (no contacts; fades by `4e0c00`, comes back by `4e0c50`). Sent at opening and at closing: it toggles. While paused he sends no car state; both copies show his car not solid (live) |
 | 4 | LOAD_RACE | - | host, all READY |
 | 5 | START_COUNTDOWN | - | host, once its own intro is over (or skipped with Enter) and a car state has come from every member who is racing (`4ec900`, `493620`); the client drops its intro and starts its countdown on receipt |
@@ -331,11 +336,11 @@ Rotation: three Euler angles, yaw `(a + pi) / 2pi * 2047` in bits 31..21, pitch 
 | yaw 0.5 / pitch 0.3 / roll 0.2 alone | 944ffbff / 7fecebff / 7feffbbe | |
 
 Host states (`591354`): 1 waiting for connection id / lobby: START when every client is READY, the host too, and there are at least 2 members -> 2 send places and LOAD_RACE (if a menu change is running: status WAITING, back to 1) -> 3 load, status RACING when loaded, all other cars inactive -> 4 wait for one car state from every client -> 5 send own -> 6 race.
-Client (`591350`): 1 -> 3 lobby, until LOAD_RACE -> 4 load -> 5 -> 6 send first state -> 7 wait for the host's -> 8 race; 2 back in the lobby.
+Client (`591350`): 1 -> 3 lobby, until LOAD_RACE -> 4 load -> 5 -> 6 send first state -> 7 wait for the host's -> 8 race. 2 is never reached; behind a race it is 3 again.
 
 ### 8.4 Network race rules
 
-`modes-special.md` 8. In addition: 2..6 humans, one per PC, **no AI cars**, always RACING; the car index of the class chosen by the host; the pause menu is CONTINUE, OPTIONS, END RACE (**no RESTART, no RACE RULES**; live); collisions per attribute 3 (off: no car-car contact, and the other cars are drawn at opacity
+`modes-special.md` 8. In addition: 2..6 humans, one per PC, **no AI cars**, always RACING; the car index of the class chosen by the host; the pause menu is CONTINUE, OPTIONS, END RACE (**no RESTART, no RACE RULES**; live, for the host too); collisions per attribute 3 (off: no car-car contact, and the other cars are drawn at opacity
 `clamp(d * d / 16, 0.2, 1)`, d = metres from the own car, so opaque from 4 m on; `4de110`: `42bac0` returns the **squared** distance, factor is the f64 0.0625 at `55d2ac`).
 
 - **Driver names** (`51bb20`, live): every other member's car carries its driver's name, font 3, (224,224,224), on a black plate. Anchor = car centre + 1.05 * body height along the up axis, projected to the screen: (x, y). Width of half the car there: `W = |X(anchor + 1.5 * box[+4] along world x) - x|`, at least 1;
@@ -356,7 +361,7 @@ Client (`591350`): 1 -> 3 lobby, until LOAD_RACE -> 4 load -> 5 -> 6 send first 
 
 ## 10. Not determined
 
-- UNVERIFIED (code only): more than two network members, refusal when full, settings changed by the host while others are in the lobby (types 2, 7), a member lost during a race, the time-outs of 20 s and 90 s, packet loss and resending.
+- More than two network members, refusal when full, settings changed by the host while others are in the lobby, packet loss and resending, a member lost: only the code of two to six computers in the emulator (`multiplayer_sessions.py`, 120 sessions by lot); never more than two running games. The time-out of 20 s was seen live, the 90 s only in the emulator.
 - UNVERIFIED: DRIVING_SKILLS ended by player 2 crossing the line (only its end by the clock was seen); contact of player 2 costing OVERTAKE time (code; the crash shows that contacts of two humans arrive there).
 - Whether a message box flashes on a client when the host closes (nothing after 1 s).
 - Player 2 on a pad (PAUSE, module 0x36) was not tried; no pad in the harness.

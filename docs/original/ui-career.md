@@ -174,7 +174,7 @@ Strength by difficulty (alpha byte with blending, `4a6ea0`): EASY can 45, token 
 
 ## 7. Pause, PAUSE.UI (`4bca20` show, accept `4bcd90`)
 
-Overlay. Rows (object: shown text): RESUME `CONTINUE`, RESTART `RESTART`, RULES `RACE RULES`, OPTIONS `OPTIONS`, RETIRE `END RACE` (EXITREPLAY only in a replay: then RESUME and EXITREPLAY only). RESTART is missing in a cup (`4bd290`: flow 2 and type 1); **RULES** is missing in a network game (`4bd06b`; from the code), where RESTART stays. **When a row is missing, the rows below it move up** to the previous row's y, but keep their own x (`4bd180`).
+Overlay. Rows (object: shown text): RESUME `CONTINUE`, RESTART `RESTART`, RULES `RACE RULES`, OPTIONS `OPTIONS`, RETIRE `END RACE` (EXITREPLAY only in a replay: then RESUME and EXITREPLAY only). RESTART is missing in a cup and while there is a network session (`4bd290`: flow 2 and type 1, or `4929b0`; live); **RULES** is missing in a network game (`4bd06b`). **When a row is missing, the rows below it move up** to the previous row's y, but keep their own x (`4bd180`).
 Item values: RESUME 1, RESTART 2, RULES 3, OPTIONS 4, RETIRE 5 (EXITREPLAY 5). Light colours. Player 2's pause (module 0x36): RULES and OPTIONS disabled (50,50,50,102), and the menu takes the keyboard and **player 2's pad** instead of player 1's (`4bcbdb` pushes `4a53b0`: `[5918e8]` = 1, so `4a53d0` installs his menu set).
 Focus: RESUME (`8da7e4`) when opened, the last focused row when coming back from RULES or OPTIONS.
 DARKBKG is fitted: `y = y(first visible row) - 12/H`, `h = y(last) + h(last) - y + 12/H`; it widens from the middle in 0.1667 s, and only then BUTTONSWINDOW (all rows) is shown (they do not slide).

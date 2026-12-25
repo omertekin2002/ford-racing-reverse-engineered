@@ -60,8 +60,8 @@ impl Pause {
     }
 
     /// 0x4bd290: a cup's race cannot be started again.
-    fn in_cup(h: &Handle) -> bool {
-        (h.cx.flow.flow, h.cx.flow.single_type) == (2, 1)
+    fn without_restart(h: &Handle) -> bool {
+        (h.cx.flow.flow, h.cx.flow.single_type) == (2, 1) || h.cx.flow.online.session.is_some()
     }
 
     fn in_replay(h: &Handle) -> bool {
@@ -84,7 +84,7 @@ impl Pause {
                 y = own;
             }
         };
-        if Self::in_cup(h) {
+        if Self::without_restart(h) {
             let o = Self::row(h, RESTART);
             h.tree.set_drawable(o, false);
             close_up(h, RESTART);
@@ -101,7 +101,7 @@ impl Pause {
             let on = match i {
                 0 => continue,
                 EXIT_REPLAY => replay,
-                RESTART => !replay && !Self::in_cup(h),
+                RESTART => !replay && !Self::without_restart(h),
                 RULES => !replay && h.cx.flow.flow != 6,
                 _ => !replay,
             };

@@ -227,8 +227,8 @@
   "render-world.md says sector ring 9 for two players; code and live memory both say 12 at the shipped setting, so that document needs correcting by its owner."
  ],
  "still_unproven": [
-  "More than two network members, refusal when full, and settings changed by the host while others are in the lobby (types 2 and 7): code only",
-  "Time-outs of 20 s and 90 s, packet loss and resending, and a member lost during a race: code only",
+  "More than two network members, refusal when full, settings changed by the host, packet loss and resending, time-outs, a member lost: run with the code of two to six computers in the emulator (multiplayer_sessions.py), not with more than two running games",
+  "The 90 s after the first finisher: emulator only",
   "DRIVING_SKILLS ended by player 2 crossing the line (only the end by the clock was seen), and player 2's contacts costing OVERTAKE clock time (one live try produced no contact)",
   "Whether a client shows a message box when the host closes the session (nothing was visible after 1 s)",
   "Player 2 on a pad (PAUSE, module 0x36): no pad in the harness",

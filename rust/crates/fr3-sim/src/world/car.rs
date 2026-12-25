@@ -211,3 +211,14 @@ original! {
         0x03c committed_gap: i32,
     }
 }
+
+impl Car {
+    /// Where the picture has the car (0x4df0d0): the car of another computer glides to where its last report has put it.
+    pub fn picture_matrix(&self) -> &Mat {
+        if self.control == control::NETWORK {
+            &self.shown
+        } else {
+            &self.matrix
+        }
+    }
+}

@@ -176,6 +176,7 @@ fn callback(c: Callback) -> u32 {
         Callback::View3d => 0x4a_6c20,
         Callback::ListRow => 0x48_d0a0,
         Callback::MessageBox => 0x4b_89d0,
+        Callback::LoadingBar => 0x4b_89c0,
         Callback::Screen => 1,
     }
 }
