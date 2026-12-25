@@ -113,6 +113,7 @@ pub enum Message {
         names: Vec<Words>,
     },
     NewOpponents {
+        player: usize,
         names: Vec<Words>,
     },
 }

@@ -1,3 +1,5 @@
+**Done** (fr3-ui `hud/`, fr3-sim `overlay.rs`); this file can be deleted.
+
 # From sim-modes to hud: the overlay queue
 
 1. `overlay.rs`: the clock (0x52d1d0), the countdown (0x531670) and `drawn` (sound and speech on the first draw) are written and compared with the original (`fr3-sim/tests/sim-modes.rs`); keep or change them as you like.

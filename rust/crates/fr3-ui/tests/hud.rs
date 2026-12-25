@@ -11,11 +11,27 @@ use fr3_career::content::Content;
 use fr3_sim::overlay;
 use fr3_sim::world::overlay::{StepDone, Word};
 use fr3_sim::world::{CarId, World};
+use fr3_ui::Files;
 use fr3_ui::hud::{Hud, HudSettings};
 use hud_lists::{call, float, int, list, original_sounds, rows, same};
 use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
 
 const SCENES: &[u8] = include_bytes!("data/hud_scenes.bin");
+
+/// The files of the game, each read once: every state gets a new HUD.
+fn cached() -> Files {
+    static FILES: LazyLock<Files> = LazyLock::new(|| {
+        let known = Mutex::new(HashMap::new());
+        let files = files();
+        Arc::new(move |path| {
+            let mut known = known.lock().unwrap();
+            known.entry(path.to_owned()).or_insert_with(|| files(path)).clone()
+        })
+    });
+    FILES.clone()
+}
 
 fn screen(row: &Value) -> [u32; 2] {
     [0, 1].map(|i| int(&row["screen"][i]) as u32)
@@ -58,7 +74,7 @@ fn compare_scenes(content: &Content, bin: &[u8], rows: &[Value]) -> usize {
         w.modes.elimination.by_place = (0..w.cars.len()).map(CarId::new).collect();
         let message = Some(int(&row["message"][1]) as u16).filter(|&m| m != 0);
         w.overlay.start_message[int(&row["message"][0]) as usize] = message;
-        let mut hud = Hud::new(&files(), content, &w);
+        let mut hud = Hud::new(&cached(), content, &w);
         let settings = HudSettings {
             units: int(&row["units"]) as i32,
             track_map: int(&row["map"]) != 0,
@@ -141,7 +157,7 @@ fn compare_queue(content: &Content, start: &World, run: &[Value]) -> usize {
     for kind in kinds {
         ask(&mut w, kind, (half - 1).max(0) as usize);
     }
-    let mut hud = Hud::new(&files(), content, &w);
+    let mut hud = Hud::new(&cached(), content, &w);
     let settings = HudSettings {
         units: 2,
         track_map: true,
@@ -192,7 +208,7 @@ fn ask(w: &mut World, kind: &str, player: usize) {
         "clean" => overlay::bonus(w, id(0x31d), StepDone::CleanSection),
         "eliminated" => overlay::eliminated(w, player, &names, if n < 3 { 1 } else { 2 }),
         "beaten" => overlay::beaten(w, &names),
-        "new" => overlay::new_opponents(w, &names),
+        "new" => overlay::new_opponents(w, player, &names),
         other => panic!("{other}"),
     }
 }

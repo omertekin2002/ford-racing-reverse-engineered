@@ -99,14 +99,14 @@ impl Mode for Duel {
     }
 
     /// 0x4f26b5: the names of the new opponents, when the list of the beaten ones is over.
-    fn hud_drawn(&self, w: &mut World, _car: CarId, _player: usize, _dt: f32) {
+    fn hud_drawn(&self, w: &mut World, _car: CarId, player: usize, _dt: f32) {
         let s = &mut w.modes.duel;
         if std::mem::take(&mut s.list_requested) == 0 {
             return;
         }
         let rivals: Vec<CarId> = s.rivals.iter().take(s.stage as usize).flatten().copied().collect();
         let names = names(&rivals);
-        overlay::new_opponents(w, &names);
+        overlay::new_opponents(w, player, &names);
     }
 }
 

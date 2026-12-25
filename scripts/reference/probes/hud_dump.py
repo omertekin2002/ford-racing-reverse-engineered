@@ -89,7 +89,9 @@ def sizes(name):
 class Hud:
     """The original's HUD code; everything it draws is in `prims`, sounds, speech, callbacks and bests in `calls`."""
 
-    def __init__(s, snap=SNAP):
+    def __init__(s, snap=SNAP, alone=True):
+        """alone: GO and the end of a list of beaten opponents are only noted"""
+        s.alone = alone
         s.sim = Sim(snap)
         s.e = e = s.sim.e
         s.call = e.call
@@ -193,21 +195,21 @@ class Hud:
             pop(0x423DB0),
         )
         e.hook(0x40B6E0, lambda e: e.alloc(e.reg("edx")), pop(0x40B6E0))
-        # what is heard, and what else is called
-        for a, n, r in (
-            (0x51CE20, "sound", "eax"),
-            (0x51D600, "speech", "eax"),
-            (0x4ECB50, "go", None),
-            (0x4F2700, "new opponents", None),
-            (0x51D680, "load voice", None),
-        ):
-            e.hook(
-                a,
-                lambda e, n=n, r=r: s.calls.append([n, e.reg(r) if r else 0]),
-                pop(a),
-            )
+        # what is heard, and what else is called; a race needs what these do
+        def note(a, call):
+            e.watch(a, lambda e: s.calls.append(call()))
+
+        def silent(a, name):
+            e.hook(a, lambda e: s.calls.append([name, e.reg("eax")]), pop(a))
+
+        silent(0x51CE20, "sound")
+        silent(0x51D600, "speech")
+        silent(0x51D680, "load voice")
+        if s.alone:
+            e.hook(0x4ECB50, lambda e: s.calls.append(["go", 0]), pop(0x4ECB50))
+            e.hook(0x4F2700, lambda e: s.calls.append(["new opponents", 0]), pop(0x4F2700))
         for i, a in enumerate((0x4A13E0, 0x4A1440, 0x4A1410)):
-            e.hook(a, lambda e, i=i: s.calls.append(["best", i, args(1)[0]]), 4)
+            note(a, lambda i=i: ["best", i, args(1)[0]])
 
     def slot(s, table, entity, message):
         return s.call(s.e.ru32(table + s.e.ru32(entity) * 0x68), eax=entity, edx=message).eax
@@ -524,7 +526,7 @@ def live(a):
 
 def race(a):
     snap = WORK + a.race
-    h = Hud(snap)
+    h = Hud(snap, alone=False)
     e = h.e
     d = Dump(snap)
     d.state("loaded", e.r)

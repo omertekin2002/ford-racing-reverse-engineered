@@ -4,6 +4,8 @@
 `probes/hud_sym.py`), the original's own draw calls recorded in the emulator (`probes/hud_draw.py`, `hud_scenes.py`, `hud_anim.py`), and live screenshots at
 640x480 and 1280x720. **`probes/hud_vectors.json`** holds the complete draw lists of 34 situations and 8 message timelines: test the rebuild against it (§13).
 
+**Port:** `fr3-ui/src/hud/`, `fr3-sim/src/overlay.rs`, `overlay/stunts.rs`; what was compared: §13.
+
 Related: mode state and when each message is fired: `modes-standard.md`, `modes-special.md`; start of the race: `race-flow.md`; pause menu: `ui-career.md` §7;
 widescreen: `addons-plugin.md` §2.2; bests in the profile: `save-profile.md` §5.
 
@@ -33,7 +35,9 @@ included. Exceptions:
 - the **boost cells** step by `trunc(6 W/640) + 1` pixels before the squeeze: 13 x 0.75 = 9.75 at 1280x720, not 10.5 (live: cells at 217, 227, 236.5 ..);
 - text starts at a whole pixel before the squeeze.
 
-Needles are rotated in layout space first, so they are never sheared. The exe's own second layout set (wide = 1) is never used: 0x4a1e40 returns 1 with the plugin.
+Needles are rotated in layout space first, so they are never sheared (0x420d90 stretches the picture to square pixels, turns it and stretches it back, with the aspect 1.33333004).
+The far edges of every picture are computed from the size of a texel, `k = (x1 - 0.5 - x0') / used * width; x1' = k * u + x0'`, and can be one unit in the last place nearer than x1 - 0.5.
+The map line keeps its thickness in proportion: the plugin (`P:cab0`) multiplies the width of each point by the same factor as its x. The exe's own second layout set (wide = 1) is never used: 0x4a1e40 returns 1 with the plugin.
 
 All float-to-int conversions truncate (x87 control word 0x1e7f: 53-bit, chop).
 
@@ -107,7 +111,7 @@ Two more switches exist and are always on in the shipped game: `[8fa770]` (whole
 
 After all views: the message queue (§9), on top, whatever the camera group.
 Within a view all pictures are drawn first, in call order, and all text and digits after them, in call order. Screens after the finish have no HUD (outro camera).
-F9 of the plugin hides the HUD. In the attract demo (`[8fa764]`) only this is drawn: `fordrace` at (32, 32) j8; text 0x187 "DEMO" font 1 grey, right-aligned at (608, 45);
+F9 of the plugin hides the HUD: 0x52bcd0 then does nothing at all (`P:1e80`), so no queued sound or speech is played, start messages wait, and nothing of §7 and §8 that counts while it is drawn goes on. In the attract demo (`[8fa764]`) only this is drawn: `fordrace` in grey at (32, 32) j8; text 0x187 "DEMO" font 1 grey, right-aligned at (608, 45);
 text 0x245 "PRESS ANY KEY" font 1 grey, centred at x 320 with its bottom at y 440. Nothing blinks (live: 16 pictures over 11 s, the text always the same; `race-flow.md` §10 says it blinks, which is wrong).
 
 ## 3. Layout table (0x52a3d0; 0x124 bytes each; as used)
@@ -140,7 +144,8 @@ One player, and split screen p1 / p2 (top / bottom half). "+204" means the p2 va
 Shown speed = trunc(v * 3600 * 0.00100000005) km/h or trunc(v * 3600 * 0.000621504034) mph, format `D%3d` (small, blue): a space is drawn as `0`, so 70 shows as `070` (seen live). Units: profile option (1 km/h, 2 mph), read at race load and again after UI pages (0x49e020, from the module handler 0x49cbb0), set by 0x52d8c0. There is no unit text.
 
 **Needle** 0x52e290(x, y, value, max, start, sweep): `f = clamp(value / max * sweep + start, start, start + sweep)`, angle `a = 3.14159274 * f`. The picture `needle` hangs from the
-pivot: unrotated quad x - w/2 .. x + w/2, y .. y + h (`needle` 73x121, `needlem` 6x164); rotated about (x, y) so that a point (dx, dy) goes to `(dx cos a - dy sin a, dx sin a + dy cos a)`: 0 points down, growing clockwise. Colour grey. No damping: the
+pivot: unrotated quad x - w/2 .. x + w/2, y .. y + h (`needle` 73x121, `needlem` 6x164), moved by the usual half pixel to the left and up; rotated about (x, y), **which is not moved by it**
+(so in Direct3D 9 coordinates the picture hangs from a point half a pixel left of and above the one it turns about), so that a point (dx, dy) goes to `(dx cos a - dy sin a, dx sin a + dy cos a)`: 0 points down, growing clockwise. Colour grey. No damping: the
 needle shows the model's rpm of this frame.
 
 **Dial number** by `maxrpm`: <= 4000 -> 4, <= 6000 -> 6, <= 7000 -> 7, <= 8000 -> 8, <= 9000 -> 9, else 10. The needle uses `maxrpm`, not the dial's number (a 7500 rpm car has the 8 dial and reads high).
@@ -177,7 +182,7 @@ s0 = 13.1999998 / |P[1] - P[0]| ;  k = s0 * 0.075000003 ;  box of (x k, -z k) ov
 s = s0 * 100 / max(box width, box height) ;  k = s * 0.075000003 ;  c = centre of the box for this k
 screen = (mx + x k - cx,  my - z k - cy)              the longer side is 100 units; +x right, +z up
 ```
-(mx, my) = (85, 390) in the chase views, **(85, 310) in the bonnet view**; it jumps when the group changes among 1, 2, 3 and keeps its place otherwise.
+(mx, my) = (85, 390) in the chase views, **(85, 310) in the bonnet view**: it is built with (0, 0) and 0x52f740 moves the finished points in pixels, which leaves small rounding errors that depend on the changes of view; it jumps when the group changes among 1, 2, 3 and keeps its place otherwise.
 
 Draw (0x52f8b0): 1. closed polyline through Q with texture `MAP_TRACK`, white, 8 units wide (4 to each side), in strips of at most 47 points that share their end points.
 Strip (0x41a300, a triangle strip): at each point `d = normalise(normalise(P - previous) + normalise(next - P))` (pixels), at the two ends of a **strip** only the one segment (so also where two strips meet, and at the start line: no join there);
@@ -307,7 +312,7 @@ Queued messages do not wait for each other: two banners at once overlap.
 
 Rows 17 units apart from y 108 (split p2: 312), `panclip` 256 wide mirrored (0..256), text at x 36 = the car's name. Sound 0xe when they come in (first row) and when they go.
 
-- **Eliminated** 0x530cf0 (k cars, worst last): row i slides in from the left in 0.33333 s, offset -(256 + 42.66752 i) for panel **and** text (text offset 36 less). Then 3 s. Rows that stay (i < k - 1; with k > 2: i < k - 2) are grey on panel colour, for 2 s more, faded out at the end. The second sound 0xe belongs to row 0's 2 s step: none when row 0 itself is out (k = 1).
+- **Eliminated** 0x530cf0 (k cars, worst last): row i slides in from the left in 0.33333 s, offset -(256 + 42.66752 i) for panel **and** text (text offset 36 less). Then 3 s. Rows that stay (i < k - 1; with k > 2: i < k - 2) are grey on panel colour, for 2 s more; at the end the **panel** fades out, the text goes at once (0x530ec3 sets the fade of the panel a second time instead of that of the text). The second sound 0xe belongs to row 0's 2 s step: none when row 0 itself is out (k = 1).
   The rows of the cars that are out: the panel flashes red (odd) / yellow (even), text black, for 3 s; then grey on panel colour they slide out to the left in 0.25 s.
   In split screen the callback queues this list once per view, in each half's own place (p2: y + 204), both from the left. The mirrored version 0x530f50 (from the right, `panclip` j9 at x 640, text right-aligned at 604) is chosen only when 0x4a1e40 != 1,
   which never happens with the plugin: **do not port it**.
@@ -352,14 +357,19 @@ After the finish the outro camera hides all panels at once; queued messages go o
 `artifacts/reference/work/hud/shots/640x480` and `1280x720`: chase, bonnet, countdown, one per mode panel set (mode HUDs forced by writing `[8fa760]` and the mode's variables during a RACING race, so background and positions are of that race), start message, pause. In the 1280x720 set the files `mode_*`, `view2/3`, `group12` show a TV camera without HUD; use
 `work/hud-check/1280x720` instead: boost, draft, finish, bonnet dials (`stunt.png`).
 
-## 13. Vectors
+## 13. Vectors and comparison
 
-`probes/hud_vectors.json`: `scenes[name]` = list of primitives in draw order; `timelines[kind]` = `[t, events, primitives]` at dt 1/60 (every frame for the countdown, every 5th for the others; events are the sounds, speech and callbacks since the last entry).
+**`probes/hud_dump.py`** runs the original's HUD in the emulator and records what reaches Direct3D: the vertices of each quad behind 0x420d90 (Direct3D 9 coordinates, before the squeeze of wide screens), texts, lines, fills, clips, all as bits,
+with sounds, speech, callbacks and stored bests. The port equals all of it in every bit (`fr3-ui/tests/hud.rs`, `hud_races.rs`):
+
+COMPARED
+
+`probes/hud_vectors.json` is older and rounded to 4 decimals: `scenes[name]` = list of primitives in draw order; `timelines[kind]` = `[t, events, primitives]` at dt 1/60 (every frame for the countdown, every 5th for the others; events are the sounds, speech and callbacks since the last entry).
 Regenerate with `hud_scenes.py --json`. Primitives:
 
 | kind | fields |
 |---|---|
-| pic | name, x0, y0, x1, y1 (subtract 0.5 from all four for D3D9 vertices; **use them as they are** with pixel centres at .5, §1), colour, and for needles pivot x, y (also - 0.5), angle, aspect |
+| pic | name, x0, y0, x1, y1 as given to 0x420d90 (subtract 0.5 from all four for D3D9 vertices; **use them as they are** with pixel centres at .5, §1), colour, and for needles pivot x, y (not to be moved, §4), angle, aspect |
 | text | string, x, y (truncate), `font`, slot, colour, optional `scale` s `about` x y |
 | fill | x0, y0, x1, y1, colour (map dots; D3D9 vertices: add 0.5 with pixel centres at .5; the same for `line`) |
 | line | point count, points, colour (map outline) |

@@ -45,7 +45,7 @@ fn messages(w: &World) -> Vec<String> {
         Message::Banner2 { player, a, b } => format!("banner2 {player} {} {}", text(a), text(b)),
         Message::Eliminated { names, .. } => format!("eliminated {}", list(names)),
         Message::Beaten { names } => format!("beaten {}", list(names)),
-        Message::NewOpponents { names } => format!("new {}", list(names)),
+        Message::NewOpponents { names, .. } => format!("new {}", list(names)),
         Message::Bonus { .. } => panic!("not in these modes"),
     };
     w.overlay.messages.iter().map(one).collect()

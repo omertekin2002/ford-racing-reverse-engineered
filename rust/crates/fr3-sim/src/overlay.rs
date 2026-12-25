@@ -262,10 +262,10 @@ pub fn beaten(w: &mut World, names: &[Words]) {
     w.overlay.messages.push(Message::Beaten { names });
 }
 
-/// 0x5314b0: DUEL, new opponents.
-pub fn new_opponents(w: &mut World, names: &[Words]) {
+/// 0x5314b0: DUEL, new opponents, in the half of the player whose view asks for them.
+pub fn new_opponents(w: &mut World, player: usize, names: &[Words]) {
     let names = names.to_vec();
-    w.overlay.messages.push(Message::NewOpponents { names });
+    w.overlay.messages.push(Message::NewOpponents { player, names });
 }
 
 /// How far the layout of this player is moved down.
@@ -294,7 +294,7 @@ fn lay_out(w: &mut World, message: Message) {
         Message::Bonus { word, follow } => lay_out_bonus(w, &word, follow),
         Message::Eliminated { player, names, leaving } => lay_out_eliminated(w, player, &names, leaving),
         Message::Beaten { names } => lay_out_beaten(w, &names),
-        Message::NewOpponents { names } => lay_out_new_opponents(w, &names),
+        Message::NewOpponents { player, names } => lay_out_new_opponents(w, player, &names),
     }
 }
 
@@ -496,8 +496,8 @@ fn lay_out_beaten(w: &mut World, names: &[Words]) {
 }
 
 /// 0x5314b0.
-fn lay_out_new_opponents(w: &mut World, names: &[Words]) {
-    let rows = Rows::new(w, 0);
+fn lay_out_new_opponents(w: &mut World, player: usize, names: &[Words]) {
+    let rows = Rows::new(w, player);
     for (i, name) in names.iter().enumerate() {
         let [mut panel, text] = rows.row(i, name);
         if i == 0 {

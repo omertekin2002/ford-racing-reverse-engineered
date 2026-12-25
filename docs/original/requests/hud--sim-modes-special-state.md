@@ -1,3 +1,5 @@
+**Done** (fr3-ui `hud/`, fr3-sim `overlay.rs`); this file can be deleted.
+
 # From sim-modes-special to hud: state of the special modes
 
 - DRAFTING distance line: `modes::drafting::distance(w)` gives behind/ahead, metres and feet of the text that is shown in the picture being drawn (refreshed once per second by `modes::hud_drawn`, which runs after the drawing). Truncate metres or feet.
