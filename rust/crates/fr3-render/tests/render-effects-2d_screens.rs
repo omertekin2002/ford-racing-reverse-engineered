@@ -38,13 +38,23 @@ fn write_png(path: &Path, size: [u32; 2], pixels: &[[u8; 4]]) {
     writer.write_image_data(pixels.as_flattened()).unwrap();
 }
 
-/// The race behind the HUD, without the cars.
+/// The race behind the HUD, without the cars in the one that is called `HUD`.
 fn race(renderer: &mut OriginalRenderer, dir: &Path, name: &str) -> Option<RaceDraw> {
     let text = std::fs::read_to_string(dir.join(format!("{name}.txt"))).ok()?;
     let scene = SceneFile::parse(&text).unwrap();
     let image = std::fs::read(dir.join(format!("{name}.bin"))).unwrap();
     let mut world = World::load(&Image::state(&image, "0").unwrap()).unwrap();
-    renderer.load_race(&scene.track, scene.players, &[]).unwrap();
+    let entrants = &world.flow.race.participants;
+    let livery = |i| {
+        entrants
+            .iter()
+            .find(|p| p.grid_index == i)
+            .map_or(0, |p| p.livery as u8)
+    };
+    let cars: Vec<_> = (world.cars.iter().zip(0..))
+        .map(|(c, i)| (world.db.cars[c.record.unwrap().i()].name.clone(), livery(i)))
+        .collect();
+    renderer.load_race(&scene.track, scene.players, &cars).unwrap();
     world.geometry = track::geometry(&scene.track, 0);
     world.ribbon = Arc::new(Ribbon::new(&world.line, &world.geometry));
     scene.apply(renderer.world_mut().unwrap());
@@ -53,8 +63,16 @@ fn race(renderer: &mut OriginalRenderer, dir: &Path, name: &str) -> Option<RaceD
     for (view, seen) in draw.views.iter_mut().zip(&scene.draw.views) {
         (view.camera, view.fov) = (seen.camera, seen.fov);
     }
-    draw.cars.clear();
+    if name.starts_with("HUD") {
+        draw.cars.clear();
+    }
     Some(draw)
+}
+
+/// The picture that the probe puts into the texture of a film.
+fn film() -> Vec<u8> {
+    let pixel = |x: u32, y: u32| [(x ^ y) / 8 * 16, x * y / 24, x / 5 * 23 + y / 4 * 51, 0].map(|c| c as u8);
+    (0..60).flat_map(|y| (0..100).flat_map(move |x| pixel(x, y))).collect()
 }
 
 /// Parts of the pixels that are equal and that differ by at most 2, and the largest difference.
@@ -77,17 +95,20 @@ fn compare(device: &wgpu::Device, queue: &wgpu::Queue, dir: &Path, name: &str, w
                 let [x0, y0, x1, y1] = n[..].try_into().unwrap();
                 list.push(layer, Prim::Clip(Some(Rect { x0, y0, x1, y1 })));
             }
-            None => list.push(layer, lines::primitive(row)),
+            None => {
+                if row.starts_with("movie ") {
+                    renderer.movie(Some(([100, 60], &film())));
+                }
+                list.push(layer, lines::primitive(row));
+            }
         }
     }
     let target = common::picture_of(device, size);
-    renderer.draw(
-        &target.create_view(&Default::default()),
-        size,
-        draw.as_ref(),
-        false,
-        &list,
-    );
+    let view = target.create_view(&Default::default());
+    // Sun and lamps know from the frame before whether they are seen.
+    for _ in 0..2 {
+        renderer.draw(&view, size, draw.as_ref(), false, &list);
+    }
     let port = common::pixels(device, queue, &target);
     if write {
         write_png(&dir.join(format!("{name}.port.png")), size, &port);

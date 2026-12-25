@@ -2,9 +2,9 @@
 """Pictures of the ORIGINAL with the effects of a race, each with the scene files and the memory image that fr3-render needs to draw the same.
 
   PY=~/.local/share/fr3-tools/venv/bin/python
-  $PY render-effects-2d_live.py N OUTDIR [--size 640x480] [NAME[@] ...]      NAME of SCENES; with @ also a snapshot OUTDIR/NAME.snap (700 MB: delete it)
+  $PY render-effects-2d_live.py N OUTDIR [--size 640x480] [--cars] [NAME[@] ...]      NAME of SCENES; with @ also a snapshot OUTDIR/NAME.snap (700 MB: delete it)
 For each name: OUTDIR/NAME.png (the last of FRAMES frames), NAME.bin (world_dump image: states "0" .. of the ticks that were drawn) and NAME_0.txt .. (scene files of
-render-world_pictures.py, with the camera that the frame had). Cars, their shadows and lamps and the HUD are switched off, track animations stand still."""
+render-world_pictures.py, with the camera that the frame had). Cars, their shadows and lamps and the HUD are switched off, track animations stand still. With --cars only the HUD is off, and the files are called NAME_cars."""
 
 import importlib.util
 import math
@@ -39,21 +39,26 @@ SCENES = dict(
     sparks=(dict(track="OVAL1F", car="FORD_GT"), WALL, 1075, {}),
     chimney=(dict(track="JAPCR", car="COBRA", mode="RACING_BOOST"), "0:t=1", 60, {}),
     split=(dict(track="JAPAF", car="COBRA", p2="MUSTANG_GT03", ai=0, flow=3), "0:t=1,150:s=1;h=1", 200, dict(flame=0.6)),
+    split_boost=(dict(track="FLORC", car="COBRA", p2="F150", ai=2, flow=3), "0:t=1,120:s=0.6,160:s=-0.4;h=1", 200, dict(flame=0.6)),
+    fire=(dict(track="PACBF", car="COBRA"), "0:t=1,200:s=1;h=1;t=0", 245, {}),
+    slipstream=(dict(track="PACAF", car="FORD_GT", mode="DRAFTING"), "0:t=1", 330, dict(streaks=0.5)),
+    relay=(dict(track="OVAL1F", car="COBRA", p2="MUSTANG_GT03", mode="RELAY", flow=3, ai=0), "0:t=1", 330, dict(streaks=1.0)),
     spray=(dict(track="JUNGC", car="BRONCO_66"), "0:t=1", 500, {}),
 )
 
 
-def capture(g, name, out, wh, snap):
+def capture(g, name, out, wh, snap, cars):
     from trace import script
     from world_dump import Dump
 
     pictures = load("render-world_pictures")
     race, controls, ticks, extra = SCENES[name]
+    name += "_cars" * cars
     race = dict(dict(laps=2, ai=3), **race)
     g.unlock_all()
     g.race(race.pop("track"), **race)
     track = g.rd(0x894BEC, 32).split(b"\0")[0].decode().upper()
-    g.wait_go()
+    g.wait_go(timeout=400)
     g.scripted(True, draw=False)
     humans = [c for c in g.cars() if g._u(c[2] + 0x11C) == 5]
     if extra.get("near_leaves"):
@@ -70,7 +75,8 @@ def capture(g, name, out, wh, snap):
         g.step(1)
     g.drawing(True)
     g.every_step_draws()
-    pictures.off(g, "car_shadows", "ground_shadows", "cars", "lamps", "hud")
+    hidden = ["hud"] if cars else ["car_shadows", "ground_shadows", "cars", "lamps", "hud"]
+    pictures.off(g, *hidden)
     pictures.off(g, *pictures.ANIMATE)
     # the first step after the change of the clock is not drawn
     g.step(3)
@@ -101,7 +107,7 @@ def capture(g, name, out, wh, snap):
         assert picture != before, f"frame {i} was not drawn"
         before = picture
     dump.save(f"{out}/{name}.bin")
-    pictures.off(g, "car_shadows", "ground_shadows", "cars", "lamps", "hud", *pictures.ANIMATE, on=True)
+    pictures.off(g, *hidden, *pictures.ANIMATE, on=True)
     g.scripted(False)
 
 
@@ -114,13 +120,15 @@ def main():
         i = a.index("--size")
         size = a[i + 1]
         del a[i : i + 2]
+    cars = "--cars" in a
+    a = [x for x in a if x != "--cars"]
     n, out = int(a[0]), os.path.abspath(a[1])
     os.makedirs(out, exist_ok=True)
     for name in a[2:] or SCENES:
         name, snap = name.rstrip("@"), name.endswith("@")
         try:
             with Game(n, size=size) as g:
-                capture(g, name, out, tuple(map(int, size.split("x"))), snap)
+                capture(g, name, out, tuple(map(int, size.split("x"))), snap, cars)
                 print(name, "done", flush=True)
         except Exception as x:
             print("FAILED", name, repr(x), flush=True)

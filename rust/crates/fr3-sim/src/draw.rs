@@ -15,6 +15,8 @@ use fr3_base::{Mat, Real, r};
 const FROM_TRACK: i32 = 3;
 /// Flow type of a race of two players on one screen.
 const SPLIT_SCREEN: i32 = 3;
+/// Flow type of a race between computers.
+const NETWORK: i32 = 6;
 /// Radians per degree, half: half an angle from degrees.
 const HALF_DEGREE: Real = Real::new(std::f64::consts::PI / 360.0);
 
@@ -70,7 +72,8 @@ fn car(w: &World, car: CarId, views: &[View]) -> CarDraw {
         // above the ground under the first wheel (0x4df0f1)
         height: (r(body.state.position[0].y) - body.points[0].ground.y).s(),
         marker: marker(w, car, views),
-        name: None,
+        name: (w.flow.flow == NETWORK && c.control == control::NETWORK && !c.network_name.is_empty())
+            .then(|| c.network_name.clone()),
     }
 }
 

@@ -169,6 +169,8 @@ original! {
         marker_phase: f32 = 0.0,
         /// Opacity in the two views as the last tick published it (0x515290), 0..=1.
         view_opacity: [f32; 2] = [1.0; 2],
+        /// Name of the driver of a car of another computer (+0x1b8, UTF-16 there). It hangs over the car in a network race. Only `multiplayer` sets it.
+        network_name: String = String::new(),
     }
 
     /// An exhaust end of a car model, 0x1c bytes.

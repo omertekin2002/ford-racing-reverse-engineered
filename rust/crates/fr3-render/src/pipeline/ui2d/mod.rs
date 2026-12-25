@@ -16,11 +16,11 @@ pub mod text;
 
 use std::sync::Arc;
 
-use fr3_api::ui2d::{Argb, Blend, Corner, Layer, Picture, Prim, Rect};
+use fr3_api::ui2d::{Argb, Blend, Corner, Layer, Picture, Prim, Rect, UNSCALED};
 use fr3_base::{Vec3, r};
 
 use super::effects::marker::Sizes;
-use super::gpu::{Constants, Cull, Draw, Frame, Gpu, Sampler, ScreenVertex, Shader, State, TexId, Write};
+use super::gpu::{Constants, Cull, Draw, Frame, Geometry, Gpu, Sampler, ScreenVertex, Shader, State, TexId, Write};
 use super::model::ModelSet;
 use super::view::View;
 use super::world::World;
@@ -29,7 +29,7 @@ use pictures::Pictures;
 use shape::Window;
 use text::{Font, Style};
 
-/// Only plain text of a race at 640x480 is not filtered (0x41f961).
+/// Only text without a scale, which the race HUD alone has, is not filtered, and that only at 640x480 (0x41f961).
 const POINT: Sampler = Sampler {
     linear: false,
     ..Sampler::WRAP
@@ -37,6 +37,17 @@ const POINT: Sampler = Sampler {
 
 /// 1 / w that all 2D vertices have.
 const RHW: f32 = 0.1;
+
+/// Corners that one strip of Direct3D holds (0x416c70).
+const STRIP_CORNERS: usize = 0x179;
+
+/// The strip at the end of the last draw call, to which the next one is added.
+struct OpenStrip {
+    texture: TexId,
+    /// Its last two corners.
+    end: [ScreenVertex; 2],
+    count: usize,
+}
 
 /// The passes of this part.
 #[derive(Default)]
@@ -47,6 +58,7 @@ pub struct Ui2d {
     clip: Option<Rect>,
     /// Of the cars of the race.
     sizes: Option<Sizes>,
+    open_strip: Option<OpenStrip>,
 }
 
 /// Creates the part, see [`super::OriginalRenderer::new`].
@@ -115,18 +127,25 @@ impl Ui2d {
         let Some(font) = self.font(frame.gpu, files, *font) else {
             return;
         };
+        let plain = *about == UNSCALED;
         let written = Style {
             colour: *colour,
             style: *style,
             scale: *scale,
-            about: *about,
+            about: if plain { [0.0; 2] } else { *about },
         };
         let polygons: Vec<Polygon> = (font.quads(text, [*x, *y], &written, size).into_iter())
             .map(|(corners, colour)| (corners.to_vec(), colour))
             .collect();
-        let plain = layer == Layer::Hud && *scale == 1.0 && size == [640, 480];
         let fill = Fill {
-            texture: Some((font.texture, if plain { POINT } else { Sampler::WRAP })),
+            texture: Some((
+                font.texture,
+                if plain && size == [640, 480] {
+                    POINT
+                } else {
+                    Sampler::WRAP
+                },
+            )),
             state: blended(true),
         };
         self.polygons(frame, layer, true, &polygons, fill);
@@ -139,7 +158,10 @@ impl Ui2d {
     }
 
     /// 0x41a300: a strip with the texture across it. It is not cut to the clip, and the plugin squeezes it in the HUD only (P:cab0).
-    fn strip(&self, frame: &mut Frame<'_>, layer: Layer, points: &[[f32; 2]], width: f32, colour: Argb, id: TexId) {
+    ///
+    /// Strips that follow each other go to Direct3D as one (0x415560 only adds numbers of corners), so two triangles join the end of the one before to the
+    /// start of this one. Where the map is made of several, their joints are a little brighter.
+    fn strip(&mut self, frame: &mut Frame<'_>, layer: Layer, points: &[[f32; 2]], width: f32, colour: Argb, id: TexId) {
         let window = Window::new(frame.size());
         let squeeze = layer == Layer::Hud && window.squeeze != 1.0;
         let points: Vec<_> = (points.iter())
@@ -148,7 +170,7 @@ impl Ui2d {
         let width = if squeeze { width * window.squeeze } else { width };
         let half = (r(width) * 0.5).s();
         let between = |a: [f32; 2], b: [f32; 2]| Vec3::new((r(b[0]) - a[0]).s(), (r(b[1]) - a[1]).s(), 0.0);
-        let mut sides = Vec::new();
+        let mut corners = Vec::new();
         for (i, &[x, y]) in points.iter().enumerate() {
             let before = i.checked_sub(1).map(|j| between(points[j], [x, y]));
             let after = points.get(i + 1).map(|&next| between([x, y], next));
@@ -158,30 +180,40 @@ impl Ui2d {
                 (None, None) => return,
             };
             let d = along.unit();
-            let side = |half: f32, u: f32| Corner {
-                x: (r(d.y) * half + x).s(),
-                y: (r(-d.x) * half + y).s(),
-                u,
-                v: 0.0,
-            };
-            sides.push([side(-half, 0.0), side(half, 1.0)]);
+            corners.extend([(-half, 0.0), (half, 1.0)].map(|(half, u)| {
+                let at = Corner {
+                    x: (r(d.y) * half + x).s(),
+                    y: (r(-d.x) * half + y).s(),
+                    u,
+                    v: 0.0,
+                };
+                vertex(&at, colour)
+            }));
         }
-        let polygons: Vec<Polygon> = (sides.windows(2))
-            .flat_map(|w| {
-                let ([a0, a1], [b0, b1]) = (w[0], w[1]);
-                [vec![a0, a1, b0], vec![b0, a1, b1]]
-            })
-            .map(|triangle| (triangle, colour))
-            .collect();
-        let fill = Fill {
-            texture: Some((id, Sampler::CLAMP)),
-            state: blended(true),
+        let [.., last, end] = corners[..] else { return };
+        let mut count = corners.len();
+        if let Some(open) = self.open_strip.take()
+            && open.texture == id
+            && open.count + count <= STRIP_CORNERS
+        {
+            count += open.count;
+            corners.splice(0..0, open.end);
+        }
+        self.open_strip = Some(OpenStrip {
+            texture: id,
+            end: [last, end],
+            count,
+        });
+        let geometry = frame.vertices(&corners);
+        let state = State {
+            strip: true,
+            ..blended(true)
         };
-        draw(frame, &polygons, fill);
+        submit(frame, geometry, Some((id, Sampler::CLAMP)), state);
     }
 
     /// 0x419700: plain lines. The plugin moves their ends and keeps their thickness.
-    fn lines(&self, frame: &mut Frame<'_>, layer: Layer, points: &[[f32; 2]], width: f32, colour: Argb) {
+    fn lines(&mut self, frame: &mut Frame<'_>, layer: Layer, points: &[[f32; 2]], width: f32, colour: Argb) {
         let window = Window::new(frame.size());
         let half = (r(width) * 0.5).s();
         let ends = |p: [f32; 2]| match layer {
@@ -200,7 +232,11 @@ impl Ui2d {
                 ..Corner::default()
             };
             let quad = [corner(a, -1.0), corner(a, 1.0), corner(b, 1.0), corner(b, -1.0)];
-            polygons.push((shape::cut(&quad, clip), colour));
+            let shown = shape::cut(&quad, clip);
+            if !shown.is_empty() {
+                self.open_strip = None;
+            }
+            polygons.push((shown, colour));
         }
         let fill = Fill {
             texture: None,
@@ -215,11 +251,7 @@ fn draw(frame: &mut Frame<'_>, polygons: &[Polygon], fill: Fill) {
     let (mut vertices, mut indices) = (Vec::new(), Vec::new());
     for (corners, colour) in polygons {
         let first = vertices.len() as u32;
-        vertices.extend(corners.iter().map(|c| ScreenVertex {
-            position: [c.x, c.y, 0.0, RHW],
-            colour: *colour,
-            uv: [c.u, c.v],
-        }));
+        vertices.extend(corners.iter().map(|c| vertex(c, *colour)));
         for i in 2..corners.len() as u32 {
             indices.extend([first, first + i - 1, first + i]);
         }
@@ -228,22 +260,32 @@ fn draw(frame: &mut Frame<'_>, polygons: &[Polygon], fill: Fill) {
         return;
     }
     let geometry = frame.indexed(&vertices, &indices);
+    submit(frame, geometry, fill.texture, fill.state);
+}
+
+/// A corner as Direct3D gets it.
+fn vertex(c: &Corner, colour: Argb) -> ScreenVertex {
+    ScreenVertex {
+        position: [c.x, c.y, 0.0, RHW],
+        colour,
+        uv: [c.u, c.v],
+    }
+}
+
+/// A draw call with a texture or without.
+fn submit(frame: &mut Frame<'_>, geometry: Geometry, texture: Option<(TexId, Sampler)>, state: State) {
     let [w, h] = frame.size().map(|x| x as f32);
     let mut constants = Constants::default();
     constants.0[20] = [w, h, 0.0, 0.0];
     frame.draw(&Draw {
         shader: Shader {
-            fs: if fill.texture.is_some() {
-                "texture_fs"
-            } else {
-                "colour_fs"
-            },
+            fs: if texture.is_some() { "texture_fs" } else { "colour_fs" },
             ..Shader::TEXTURE
         },
-        state: fill.state,
+        state,
         constants,
         textures: [
-            fill.texture.unwrap_or((TexId::WHITE, Sampler::CLAMP)),
+            texture.unwrap_or((TexId::WHITE, Sampler::CLAMP)),
             (TexId::BLACK, Sampler::CLAMP),
             (TexId::BLACK, Sampler::CLAMP),
         ],
@@ -275,6 +317,7 @@ impl Passes for Ui2d {
 
     fn begin_list(&mut self) {
         self.clip = None;
+        self.open_strip = None;
         self.pictures.next_list();
     }
 
@@ -283,6 +326,10 @@ impl Passes for Ui2d {
     }
 
     fn primitive(&mut self, frame: &mut Frame<'_>, files: &Files, layer: Layer, prim: &Prim) -> bool {
+        // All others set another texture or none.
+        if !matches!(prim, Prim::Line { .. } | Prim::Clip(_)) {
+            self.open_strip = None;
+        }
         match prim {
             Prim::Picture {
                 picture,

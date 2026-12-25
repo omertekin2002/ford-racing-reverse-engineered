@@ -18,6 +18,9 @@ pub enum Picture {
     Movie,
 }
 
+/// [`Prim::Text`]: the text has no scale (0x40e6f0, not 0x40e880).
+pub const UNSCALED: [f32; 2] = [f32::MIN; 2];
+
 /// Which of the plugin's rules applies on wide screens.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Layer {
@@ -103,7 +106,8 @@ pub enum Prim {
         colour: Argb,
         /// Scale of the glyphs about `about`.
         scale: f32,
-        /// Fixed point of the scaling.
+        /// Fixed point of the scaling. [`UNSCALED`] for text of the HUD that does not go through it at all: at 640x480 that is not filtered, while a
+        /// text with a scale of just 1 is.
         about: [f32; 2],
     },
     /// A thick line strip with a texture (0x41a300) or a thin plain one (0x419700).

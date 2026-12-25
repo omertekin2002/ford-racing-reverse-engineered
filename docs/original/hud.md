@@ -28,7 +28,7 @@ at .5 (wgpu, D3D11, OpenGL) that is the edge **X + 0.5**. At 640x480 every pictu
 | text | whole pixel n, texture coordinates already shifted by half a texel (both axes by 0.5 / *width* of the font texture) | n (crisp) |
 | plain rectangles (0x418470) | whole pixels | n |
 
-**Text**: plain text of the race HUD in a window of exactly 640x480 (scale 1) is point sampled, all other text bilinear (0x41f961). In a font texture only the glyphs' own rectangles are white; everything between them is black and transparent, because
+**Text**: text without a scale (0x40e6f0) in a window of exactly 640x480 is point sampled, all other text bilinear (0x41f961), also one with a scale that happens to be 1: the first picture of a closing banner, and most names over network cars. In a font texture only the glyphs' own rectangles are white; everything between them is black and transparent, because
 the white fill of 0x41e7f0 goes through 0x418470, which does nothing outside a scene. So scaled glyphs have a dark, nearly invisible outermost column (live: 1280x720 menus equal pixel for pixel only so).
 
 Screens of 4:3 or narrower: x times W/640, y times H/480. Wider (plugin, `HUD=centered`, checked live at 1280x720): **uniform scale H/480 and the 640-wide layout centred**, `x = W/2 + (X - 320) H/480`, dials, map and the draft bar's clip
@@ -106,7 +106,7 @@ A picture is therefore 2 px wider than its advance, and right-aligned numbers st
 which shows only items whose flag +0xe is set, and no code sets it (0x52d190 has no caller). Render set 3 (network pause) calls 0x52c480 = the same queue with argument 0: **also nothing**. The timers of the queue still run (0x52d1d0).
 Two more switches exist and are always on in the shipped game: `[8fa770]` (whole HUD) and `[8fa778 + 4 p]` (player p), set to 1 at race start and restart. For every view (director; player p, layout L of §3):
 
-1. The view's **camera group** decides. Group 9 (mirror) uses the group of the next camera. Group 7 (intro): skip the view.
+1. The view's **camera group** decides. Group 9 (mirror) uses the group of the next active camera (+0x88); no camera of the shipped game is active with it. Group 7 (intro): skip the view.
 2. Map position (§5) follows groups 1, 2, 3. A pending start message (§9.4) is turned into a banner.
 3. One player: group 1 (bonnet): two dials (§4.2); groups 2, 3 (chase): tachometer (§4.1). Split screen: §4.3 for 1, 2, 3.
 4. If the group is not 1, 2 or 3 (**look back 0xb, 0xc**, outro 0xa, TV 0xf, transition 0xd, ...): the queued text is dropped and nothing else is drawn. So holding "look back" hides the whole HUD except messages.
@@ -181,15 +181,19 @@ Only with one human in the race and the option TRACK MAP on. Built at load (0x52
 
 ```
 step = n / 127 + 1;  Q = P[0], P[step], P[2 step] ... (index < n), then P[0] again
-s0 = 13.1999998 / |P[1] - P[0]| ;  k = s0 * 0.075000003 ;  box of (x k, -z k) over Q
+s0 = 13.1999998 / |P[1] - P[0]| ;  k = s0 * 0.075000003 ;  box of (x k, -z k) over Q without Q[1]
 s = s0 * 100 / max(box width, box height) ;  k = s * 0.075000003 ;  c = centre of the box for this k
 screen = (mx + x k - cx,  my - z k - cy)              the longer side is 100 units; +x right, +z up
 ```
+The box leaves out the second point: 0x52f640 counts on twice after the first one (0x52f6b9, 0x52f6ed). On PACBR that point is the outermost one in x, and the map is 100.14 units wide.
 (mx, my) = (85, 390) in the chase views, **(85, 310) in the bonnet view**: it is built with (0, 0) and 0x52f740 moves the finished points in pixels, which leaves small rounding errors that depend on the changes of view; it jumps when the group changes among 1, 2, 3 and keeps its place otherwise.
 
 Draw (0x52f8b0): 1. closed polyline through Q with texture `MAP_TRACK`, white, 8 units wide (4 to each side), in strips of at most 47 points that share their end points.
 Strip (0x41a300, a triangle strip): at each point `d = normalise(normalise(P - previous) + normalise(next - P))` (pixels), at the two ends of a **strip** only the one segment (so also where two strips meet, and at the start line: no join there);
 vertices `P + 4 (-d.y, d.x)` with u = 0 and `P + 4 (d.y, -d.x)` with u = 1. No mitre lengthening: bends get thinner. **v is 0 everywhere**: only the first texel row is seen, across the line. Bilinear, no mipmaps, alpha blended.
+The strips are **one** strip for Direct3D: 0x415560 appends corners and indices to the same buffer (0x5b6664, at most 377 corners), which is drawn when something else comes. So two more triangles, (a0, a1, b0) and (b0, a1, b1), join the last pair of a strip
+to the first pair of the next and are drawn over their ends: a slightly brighter joint, at the 47th and 93rd point (live, and `render-effects-2d_draws.py flat`).
+0x41a300 sets blending, filters and texture stages without emptying the buffer of what was drawn before; in the game that is always a blended picture, to which it makes no difference.
 2. `MAP_DOT` 12x12, colour b4dcdcdc, centred on Q[0] (start line). 3. every other car in list order: `MAP_DOT` 10x10, b4468ee7; not when it is out (+0x1f4 == -2) or hidden.
 4. the viewer's car: 12x12, b49b1734 (red). Cars use their real position (car +0x44 x, +0x4c z), not their lap position.
 
@@ -272,7 +276,7 @@ States: 1 (ready): i <= n orange. 2 (burning): the running light as above. 3 (em
 | TIMEATTACK 0x4f68a0 | target; attempt(lap, laps); clock(0x311 "TIME", current lap, no warning); times(-1, last, best): LAST and BEST only |
 | network 0x4f71c0 | place(pos, members who race or have finished (0x8e1770)); lap; times; nothing at all when the own car has finished (+0x1f4 == 1) |
 
-DRAFTING's distance (0x4f0f10) is renewed once per second (timer 1.0): `AHEAD 476ft` / `BEHIND 12ft`: text 0x315 / 0x316, a space, trunc(value), "m" or "ft" (formula: modes-special §3).
+DRAFTING's distance (0x4f0f10) is written once per second (timer 1.0; after a change of the unit in the pause menu the old text stays until then): `AHEAD 476ft` / `BEHIND 12ft`: text 0x315 / 0x316, a space, trunc(value), "m" or "ft" (formula: modes-special §3).
 Flying sprites: modes-special §7.1; centre x 320, y 71.04 (0.148 of the height), half size 32 x scale. They do not wait for the text queue: they are drawn with the pictures.
 
 **8.4 Finish line, two players** (0x530b90): `FINISH - n` + ST / ND / RD / TH (texts 0x201, 0x2cd, 0x2cb, 0x2cc, else 0x2ce), font 3 grey, centred at (320, 120) / (320, 360), on a plain rectangle
@@ -354,7 +358,7 @@ TRACK MAP on/off (map), SPEED UNITS (speed, faces, feet), camera view (dials, ma
 
 ## 11. Mode start and end
 
-`hud_reset` 0x52b660 at a restart empties text, queue and start messages. Pausing (render set 2) removes the HUD and freezes the queue; the pause overlay is the menu system's (`ui-career.md` §7).
+`hud_reset` 0x52b660 at a restart empties text, queue and start messages. The map stays as it is, with its place (0x49f6e9; 0x52ae90 runs only when a race is loaded, and zeroes 0x8fa760..0x8fbb3f first). Pausing (render set 2) removes the HUD and freezes the queue; the pause overlay is the menu system's (`ui-career.md` §7).
 After the finish the outro camera hides all panels at once; queued messages go on.
 
 ## 12. Screenshots

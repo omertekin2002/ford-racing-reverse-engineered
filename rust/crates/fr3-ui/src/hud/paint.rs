@@ -3,7 +3,7 @@
 use crate::Files;
 use crate::engine::text::Fonts;
 use crate::engine::textures::Textures;
-use fr3_api::ui2d::{Argb, Blend, Corner, DrawList, Layer, Picture, Prim, Rect};
+use fr3_api::ui2d::{Argb, Blend, Corner, DrawList, Layer, Picture, Prim, Rect, UNSCALED};
 use fr3_base::num::sin_cos;
 use fr3_base::{Real, r};
 use fr3_sim::overlay::colour;
@@ -309,9 +309,9 @@ impl<'a> Painter<'a> {
             _ => y,
         };
         let whole = |v: f32| Real::int(r(v).to_i32()).s();
-        let ([px, py], scale) = match scale {
-            Some(scale) => ([left, top], scale),
-            None => ([whole(left), whole(top)], 1.0),
+        let ([px, py], scale, about) = match scale {
+            Some(scale) => ([left, top], scale, [x, y]),
+            None => ([whole(left), whole(top)], 1.0, UNSCALED),
         };
         self.prim(Prim::Text {
             text: text.to_owned(),
@@ -321,7 +321,7 @@ impl<'a> Painter<'a> {
             style: 0,
             colour,
             scale,
-            about: [x, y],
+            about,
         });
     }
 

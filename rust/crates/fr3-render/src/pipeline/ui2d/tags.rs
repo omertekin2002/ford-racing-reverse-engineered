@@ -1,7 +1,7 @@
 //! The names of the other drivers over their cars in a network race (0x51bb20, `multiplayer.md` 8.4). They belong to the 3D pass, but are written with the
 //! functions of the 2D layer, without a Z test, and the plugin squeezes them on wide screens as if they were part of the HUD.
 
-use fr3_api::draw::RaceDraw;
+use fr3_api::draw::{CarDraw, RaceDraw};
 use fr3_api::ui2d::{Blend, Corner, Layer, Picture, Prim, Rect};
 use fr3_base::{Vec3, r};
 
@@ -45,13 +45,17 @@ impl Ui2d {
             return;
         };
         let projector = Projector::new(view);
+        // The view's own car leads its list, whatever its distance, and is not in it in a bonnet view (0x5154c0).
+        let seen = &race.views[view.player];
+        let own = |car: &CarDraw| !car.ghost && car.car == seen.car;
         let mut cars = Vec::new();
-        for car in &race.cars {
+        for car in race.cars.iter().filter(|c| !(own(c) && seen.hide_own_car)) {
             let sizes = self.sizes.as_mut().expect("checked above");
             if let (Some(name), Some(size)) = (&car.name, sizes.of(car.car)) {
                 let place = projector.to_view(car.matrix.pos);
                 if view.sees([place.x, place.y, place.z], size.radius) {
-                    cars.push((place.z, projector.to_view(over(car, size.height)), size.right, name));
+                    let distance = if own(car) { f32::NEG_INFINITY } else { place.z };
+                    cars.push((distance, projector.to_view(over(car, size.height)), size.right, name));
                 }
             }
         }

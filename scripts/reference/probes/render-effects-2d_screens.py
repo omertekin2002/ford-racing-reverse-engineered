@@ -2,9 +2,11 @@
 """Pictures of menus and of the race HUD of the ORIGINAL, each with the 2D primitives that it drew: test data for the 2D layer of fr3-render.
 
   PY=~/.local/share/fr3-tools/venv/bin/python
-  $PY render-effects-2d_screens.py N OUTDIR [--size 640x480] NAME ...       NAME: a module of navigate.py, or HUD (a race with its HUD, cars switched off)
+  $PY render-effects-2d_screens.py N OUTDIR [--size 640x480] NAME ...       NAME: a module of navigate.py, or HUD (a race with its HUD, cars switched off),
+                                                                             RACE (with cars), SPLIT (with cars, two players), FILM (a made-up picture of a film, 100x60, once
+                                                                             as it is and once darker as at the end of the boot films)
 OUTDIR/NAME.png is the picture, NAME.list the primitives in the lines of render-effects-2d_draws.py flat (`clip` in lines of their own), found by running the
-drawing code of a snapshot of the same moment in the emulator. HUD has the scene file NAME.txt and the memory image NAME.bin, too."""
+drawing code of a snapshot of the same moment in the emulator. Races have the scene file NAME.txt and the memory image NAME.bin, too."""
 
 import glob
 import importlib.util
@@ -118,9 +120,10 @@ class List:
             word += e.r(at + len(word), 2)
         x, y, scale = self.f(a[0]), self.f(a[1]), self.f(a[10])
         assert not a[3] or a[6] & 0x7FFFFFFF == 0, "turned text"
+        about = [self.f(a[8]), self.f(a[9])]
         if not a[7]:
-            x, y, scale = int(x), int(y), 1.0
-        numbers = " ".join(map(number, (x, y, scale, self.f(a[8]), self.f(a[9]))))
+            x, y, scale, about = int(x), int(y), 1.0, load("render-effects-2d_draws").UNSCALED
+        numbers = " ".join(map(number, (x, y, scale, *about)))
         word = word.decode("utf-16le").encode("utf-16be").hex() or "-"
         self.add(f"text {e.ru32(0x58C7E4)} {a[2]} {e.ru32(0x5B1490):08x} {numbers} {word}")
 
@@ -164,32 +167,44 @@ def menu(g, name, out, snapshot):
     return "menu", 0x47C5C0
 
 
+RACES = dict(
+    HUD=dict(track="JAPBF", car="COBRA", ai=3),
+    RACE=dict(track="FLORC", car="FORD_GT", ai=3),
+    SPLIT=dict(track="PACAF", car="COBRA", p2="F150", flow=3, ai=2),
+)
+
+
 def hud(g, name, out, snapshot, size):
     from trace import script
     from world_dump import Dump
 
     pictures = load("render-world_pictures")
     g.unlock_all()
-    g.race("JAPBF", car="COBRA", laps=2, ai=3)
-    g.wait_go()
+    race = dict(RACES[name])
+    track = race.pop("track")
+    g.race(track, laps=2, **race)
+    g.wait_go(timeout=400)
     g.scripted(True, draw=False)
     ctl = script("0:t=1,200:s=1;h=1")
-    human = next(c for c in g.cars() if g._u(c[2] + 0x11C) == 5)
+    humans = [c for c in g.cars() if g._u(c[2] + 0x11C) == 5]
     # drawn long enough for the messages of the start to be gone, which move on when they are drawn
     for i in range(620):
         if i == 380:
             g.drawing(True)
             g.every_step_draws()
-            pictures.off(g, "car_shadows", "ground_shadows", "cars", "lamps", *pictures.ANIMATE)
-        g.controls(human, **ctl(i))
+            pictures.off(g, *(["car_shadows", "ground_shadows", "cars", "lamps"] if name == "HUD" else []), *pictures.ANIMATE)
+        for human in humans:
+            g.controls(human, **ctl(i))
         g.step(1)
     g.snapshot(snapshot)
     dump = Dump(snapshot)
     dump.state("0", g.rd)
     dump.save(f"{out}/{name}.bin")
-    text = pictures.scene_text(g.rd, "JAPBF", size)
-    q = g._u(pictures.VIEW + 0x298)
-    text += "centre " + " ".join(repr(x) for x in g._f(q + 0x30, 3)) + "\n"
+    text = pictures.scene_text(g.rd, track, size, players=len(humans))
+    for view in range(len(humans)):
+        v = pictures.VIEW + 0x840 * view
+        q = g._u(v + 0x298)
+        text += "centre " + " ".join(repr(x) for x in g._f(q + 0x30 if q else v + 0x288, 3)) + "\n"
     open(f"{out}/{name}.txt", "w").write(text)
     g.step(1)
     g.presented(f"{out}/{name}.png")
@@ -197,6 +212,33 @@ def hud(g, name, out, snapshot, size):
     shutil.rmtree(snapshot)
     g.snapshot(snapshot)
     return "hud", 0x52BCD0
+
+
+def film(g, out):
+    """Puts a picture into the texture of a film as 0x426e80 does and has it drawn by 0x4273d0. fr3-render's test makes the same picture."""
+    w, h = 100, 60
+    fb = lambda x: struct.unpack("<I", struct.pack("<f", x))[0]
+    size = g._u(0x5B34A4), g._u(0x5B34A8)
+    g.freeze()
+    g.step(1)
+    texture = g.call(0x417280, eax=128, edx=64, ebx=10)[0]
+    g.call(0x417F30, eax=texture)
+    pitch, at = g.call(0x418110, eax=texture)[0], g.call(0x418120, eax=texture)[0]
+    print("fresh texture is zero:", not any(g.rd(at, pitch * 64)))
+    for row in range(h):
+        y = h - 1 - row
+        g.wr(at + pitch * row, b"".join(bytes(((x // 5 * 23 + y // 4 * 51) & 255, x * y // 24 & 255, (x ^ y) // 8 * 16 & 255, 0)) for x in range(w)))
+    g.call(0x418080, eax=texture)
+    g.w32(0x73A6D8, w, h)
+    g.w32(0x58D124, 0)
+    g.w32(0x58D0E0, texture)
+    for name, colour in (("FILM", 0xFFFFFFFF), ("FILM_dark", 0xFF606060)):
+        g.call(0x429030)
+        g.call(0x4273D0, stack=(0, 0, fb(float(size[0])), fb(float(size[1])), colour))
+        g.call(0x429110)
+        g.presented(f"{out}/{name}.png")
+        edges = f"0.0 0.0 {size[0]}.0 0.0 {size[0]}.0 {size[1]}.0 0.0 {size[1]}.0"
+        open(f"{out}/{name}.list", "w").write(f"size {size[0]} {size[1]} raw\nmovie {w} {h} {colour:08x} {edges}\n")
 
 
 def main():
@@ -212,9 +254,14 @@ def main():
     wh = tuple(map(int, size.split("x")))
     for name in a[2:]:
         snapshot = f"{out}/{name}.snap"
+        if name == "FILM":
+            with Game(n, size=size) as g:
+                g.screen("OPTIONS", settle=2.0)
+                film(g, out)
+            continue
         try:
             with Game(n, size=size) as g:
-                layer, function = hud(g, name, out, snapshot, wh) if name == "HUD" else menu(g, name, out, snapshot)
+                layer, function = hud(g, name, out, snapshot, wh) if name in RACES else menu(g, name, out, snapshot)
             lines = List(snapshot).run(function)
             open(f"{out}/{name}.list", "w").write("\n".join([f"size {wh[0]} {wh[1]} {layer}", *lines]) + "\n")
             print(name, len(lines), "primitives", flush=True)

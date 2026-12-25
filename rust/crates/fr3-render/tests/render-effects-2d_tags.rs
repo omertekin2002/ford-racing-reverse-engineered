@@ -10,8 +10,8 @@ use fr3_render::pipeline::scene_file::SceneFile;
 use fr3_sim::World;
 use fr3_sim::draw::race_draw;
 
-/// The original's draws: whether it shows backs, and corners as x, y, u, v with the colour.
-type Drawn = (bool, Vec<([f32; 4], u32)>);
+/// The original's draws: whether it shows backs and filters, and corners as x, y, u, v with the colour.
+type Drawn = ([bool; 2], Vec<([f32; 4], u32)>);
 
 fn wanted(text: &str) -> Vec<Drawn> {
     let mut out = Vec::new();
@@ -20,7 +20,9 @@ fn wanted(text: &str) -> Vec<Drawn> {
         let Some(rest) = line.strip_prefix("draw ") else {
             continue;
         };
-        let (state, count) = rest.split_once(' ').unwrap();
+        let [state, filter, count] = rest.split(' ').collect::<Vec<_>>()[..] else {
+            panic!("{line}")
+        };
         let s: Vec<&str> = state.split('-').collect();
         assert_eq!((s[0], s[2], s[3], s[4]), ("..", "5/6", "n", "n"), "{line}");
         let corners = (lines.by_ref().take(count.parse().unwrap()))
@@ -30,33 +32,45 @@ fn wanted(text: &str) -> Vec<Drawn> {
                 ([n(1), n(2), n(4), n(5)], u32::from_str_radix(w[3], 16).unwrap())
             })
             .collect();
-        out.push((s[1] == "1", corners));
+        out.push(([s[1] == "1", filter == "2"], corners));
     }
     out
 }
 
 #[test]
 fn names_equal_those_of_the_original() {
+    compare(
+        "JAPBF",
+        include_bytes!("data/render-effects-2d_japbf.bin"),
+        include_bytes!("data/render-effects-2d_tags.bin"),
+    );
+}
+
+/// Other recordings: `FR3_TAGS=NAME:TRACK` with `NAME.bin` (a state "0" of the race) and `NAME_tags.bin`.
+#[test]
+fn other_recordings() {
+    let Ok(what) = std::env::var("FR3_TAGS") else { return };
+    let (name, track) = what.rsplit_once(':').expect("NAME:TRACK");
+    let read = |end: &str| std::fs::read(format!("{name}{end}.bin")).unwrap();
+    compare(track, &read(""), &read("_tags"));
+}
+
+fn compare(track: &str, race: &[u8], file: &[u8]) {
     let Some(mut renderer) = common::renderer() else { return };
-    let file = match std::env::var_os("FR3_TAGS") {
-        Some(path) => std::fs::read(path).unwrap(),
-        None => include_bytes!("data/render-effects-2d_tags.bin").to_vec(),
-    };
-    let race = include_bytes!("data/render-effects-2d_japbf.bin");
     let world = World::load(&Image::state(race, "0").unwrap()).unwrap();
     let cars: Vec<_> = (world.cars.iter())
         .map(|c| (world.db.cars[c.record.unwrap().i()].name.clone(), 0))
         .collect();
-    renderer.load_race("JAPBF", 1, &cars).unwrap();
+    renderer.load_race(track, 1, &cars).unwrap();
     let base = race_draw(&world);
     let (mut names, mut triangles) = (0, 0);
     let mut worst = [0.0f32; 2];
-    Image::each(&file, |state, texts| {
+    Image::each(file, |state, texts| {
         let len = u32::from_le_bytes(texts.bytes(0, 4).unwrap().try_into().unwrap());
         let text = std::str::from_utf8(texts.bytes(4, len).unwrap()).unwrap();
         let mut draw = base.clone();
         draw.cars.iter_mut().for_each(|c| c.marker = None);
-        let mut head = String::from("track JAPBF\nplayers 1\n");
+        let mut head = format!("track {track}\nplayers 1\n");
         for line in text.lines() {
             if let Some(rest) = line.strip_prefix("name ") {
                 let (car, name) = rest.split_once(' ').unwrap();
@@ -73,6 +87,8 @@ fn names_equal_those_of_the_original() {
                 let row = |i| Vec3::new(n[i], n[i + 1], n[i + 2]);
                 (car.matrix.right, car.matrix.up) = (row(1), row(4));
                 (car.matrix.forward, car.matrix.pos) = (row(7), row(10));
+            } else if let Some(shown) = line.strip_prefix("own ") {
+                draw.views[0].hide_own_car = shown == "0";
             } else if line.starts_with("size ") || line.starts_with("view ") {
                 head += line;
                 head.push('\n');
@@ -87,8 +103,9 @@ fn names_equal_those_of_the_original() {
         let want = wanted(text);
         assert_eq!(got.len(), want.len(), "state {state}\n{text}");
         names += want.len() / 2;
-        for ((_, _, draw, corners), (backs, points)) in got.iter().zip(&want) {
-            assert_eq!(draw.state.cull == Cull::None, *backs, "state {state}");
+        for ((_, _, draw, corners), (shown, points)) in got.iter().zip(&want) {
+            let mine = [draw.state.cull == Cull::None, draw.textures[0].1.linear];
+            assert_eq!(mine, *shown, "state {state}");
             assert_eq!(draw.state.blend, Some((Factor::SrcAlpha, Factor::OneMinusSrcAlpha)));
             assert_eq!(corners.len(), points.len(), "state {state}");
             triangles += corners.len() / 3;

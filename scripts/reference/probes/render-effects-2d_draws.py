@@ -320,7 +320,7 @@ def invent(g, rnd, camera, what):
             for emitter in emitters:
                 e.wu32(emitter + 4, 2 * rnd.randrange(u(0x590648)) + 1)
             link = group + 4
-            for _ in range(rnd.randrange(60 if many else 7)):
+            for _ in range(rnd.randrange(60 if many else 7) if emitters else 0):
                 p = pool + 0x50 * used
                 used += 1
                 at = [x + bits(rnd, -3, 3, 64) for x in place]
@@ -410,6 +410,8 @@ def save_texts(path, texts):
 
 # pictures of the HUD: name in hud_draw.pics(), list
 FLAT = dict(turnrnd="GENERIC", start0="GENERIC", air="GENERIC", panpos="PANEL", panbst="PANEL", boostbit="PANEL", needle="REV", revc="REV") | {"5": "NUMBERS", "slash": "NUMBERS"}
+# fr3_api::ui2d::UNSCALED: the fixed point of a text without a scale
+UNSCALED = [struct.unpack("<f", b"\xff\xff\x7f\xff")[0]] * 2
 WORDS = ["POSITION", "LAST 01:35.12", "To Wave AVA. ~|", "\u00c0 la carte \u4e00", "TAB\there", "", "x", "+12.5 km/h LTd."]
 SIZES = [(640, 480), (640, 480), (1280, 720), (1920, 1080), (1024, 768), (2560, 1080), (1280, 1024), (800, 600)]
 
@@ -448,82 +450,75 @@ def flat_states(g, out, count, seed):
     # a film of each size in a texture whose sides are powers of two; only the size of the texture object is another one
     films = [(320, 240, 512, 256), (640, 480, 1024, 512), (512, 384, 512, 512)]
     whole = e.r(pictures["revc"], 0x40)
-    for number_of in range(count + 2 * len(films)):
-        g.t.begin()
-        e.wu32(0x58C994, 1)  # between BeginScene and EndScene
-        corners.clear()
-        w, h = rnd.choice(SIZES)
-        layer = rnd.choice(["menu", "hud", "raw"])
-        e.wu32(0x5B34A4, w, h)
-        e.wu32(0x58F3C0, int(layer != "raw"))
-        e.wu32(race, int(layer == "hud"))
-        clip = (0.0, 0.0, float(w), float(h))
-        if rnd.random() < 0.4:
-            x, y = sorted(round(rnd.uniform(0, w), 1) for _ in range(2)), sorted(round(rnd.uniform(0, h), 1) for _ in range(2))
-            clip = (x[0], y[0], x[1], y[1])
-        e.call(0x4258E0, stack=[f(x) for x in clip])
 
-        def place(big=1.0, w=w, h=h):
-            """Edges of a rectangle: anywhere, over a border, over the whole width or window."""
-            kind = rnd.random()
-            x0, y0 = rnd.uniform(-0.2, 1) * w, rnd.uniform(-0.1, 1) * h
-            box = [x0, y0, x0 + rnd.uniform(0.01, 0.5) * w * big, y0 + rnd.uniform(0.01, 0.4) * h * big]
-            if kind < 0.15:
-                box[0], box[2] = 0, w
-            if kind < 0.07:
-                box[1], box[3] = 0, h
-            if kind > 0.9:
-                box = [round(x) for x in box]
-            return [struct.unpack("<f", struct.pack("<f", x))[0] for x in box]
+    def place(w, h, big=1.0):
+        """Edges of a rectangle: anywhere, over a border, over the whole width or window."""
+        kind = rnd.random()
+        x0, y0 = rnd.uniform(-0.2, 1) * w, rnd.uniform(-0.1, 1) * h
+        box = [x0, y0, x0 + rnd.uniform(0.01, 0.5) * w * big, y0 + rnd.uniform(0.01, 0.4) * h * big]
+        if kind < 0.15:
+            box[0], box[2] = 0, w
+        if kind < 0.07:
+            box[1], box[3] = 0, h
+        if kind > 0.9:
+            box = [round(x) for x in box]
+        return [struct.unpack("<f", struct.pack("<f", x))[0] for x in box]
 
+    def one(what, w, h, layer, n):
+        """Calls one function and describes the call."""
         colour = rnd.getrandbits(24) | rnd.choice([255, 255, rnd.randrange(256)]) << 24
-        what = "movie" if number_of >= count else rnd.choice(["picture", "picture", "text", "text", "fill", "dot", "strip", "line"])
+        if what == "clip":
+            clip = [0.0, 0.0, float(w), float(h)]
+            if rnd.random() < 0.6:
+                x, y = sorted(round(rnd.uniform(0, w), 1) for _ in range(2)), sorted(round(rnd.uniform(0, h), 1) for _ in range(2))
+                clip = [x[0], y[0], x[1], y[1]]
+            e.call(0x4258E0, stack=[f(x) for x in clip])
+            return "clip " + " ".join(number(x) for x in clip)
         if what == "picture":
             name = rnd.choice(list(pictures))
-            box = place()
+            box = place(w, h)
             if rnd.random() < 0.2:
                 box[0], box[2] = box[2], box[0]
             turned = rnd.random() < 0.3
             pivot = [rnd.uniform(0, w), rnd.uniform(0, h), rnd.uniform(-7, 7), rnd.choice([1.0, w * 3 / (h * 4)])]
+            corners.clear()
             e.call(0x420D90, stack=[*(f(x) for x in box), int(turned), *(f(x) for x in pivot), 8, 0, pictures[name], colour])
             points = " ".join(number(x) for c in corners[:4] for x in c)
-            head = f"picture GRAPHICS/HUD/{FLAT[name]} {name} {colour:08x} {points}"
-        elif what == "text":
+            return f"picture GRAPHICS/HUD/{FLAT[name]} {name} {colour:08x} {points}"
+        if what == "text":
             word, font, style = rnd.choice(WORDS), rnd.randrange(6), rnd.choice([0, 0, 0, 1, 2, 5])
             scaled = layer != "hud" or rnd.random() < 0.4
-            x, y = place()[:2]
-            # a text of the HUD that is stretched has another scale than 1
-            about, scale = place()[:2], rnd.choice([1.0 if layer != "hud" else 0.5, rnd.uniform(0.2, 3)])
+            x, y = place(w, h)[:2]
+            about, scale = place(w, h)[:2], rnd.choice([1.0, rnd.uniform(0.2, 3)])
             if not scaled:
-                x, y, scale = float(int(x)), float(int(y)), 1.0
+                x, y, scale, about = float(int(x)), float(int(y)), 1.0, UNSCALED
             e.call(0x40E0C0, eax=font)
             e.call(0x40E180, eax=colour)
             stack = [f(x), f(y), style, 0, 0, 0, 0, int(scaled), f(about[0]), f(about[1]), f(scale)]
             e.call(0x41F140, eax=text(word), stack=stack)
             numbers = " ".join(number(v) for v in (x, y, scale, *about))
-            head = f"text {font} {style} {colour:08x} {numbers} {word.encode('utf-16be').hex() or '-'}"
-        elif what == "movie":
-            fw, fh, tw, th = films[number_of % len(films)]
+            return f"text {font} {style} {colour:08x} {numbers} {word.encode('utf-16be').hex() or '-'}"
+        if what == "movie":
+            fw, fh, tw, th = films[n % len(films)]
             at = e.alloc(len(whole))
             e.w(at, whole[:4] + struct.pack("<HH", tw, th) + whole[8:])
             e.wu32(0x73A6D8, fw, fh)
             colour = colour | 0xFF000000
             e.call(0x4274A0, stack=[0, 0, f(float(w)), f(float(h)), colour, at])
-            head = f"movie {fw} {fh} {colour:08x} 0.0 0.0 {number(w)} 0.0 {number(w)} {number(h)} 0.0 {number(h)}"
-        elif what == "fill":
-            box = [int(x) for x in place()]
+            return f"movie {fw} {fh} {colour:08x} 0.0 0.0 {number(w)} 0.0 {number(w)} {number(h)} 0.0 {number(h)}"
+        if what == "fill":
+            box = [int(x) for x in place(w, h)]
             e.call(0x418470, eax=box[0] & 0xFFFFFFFF, edx=box[1] & 0xFFFFFFFF, ebx=box[2], ecx=box[3], stack=[colour])
-            head = f"fill {colour:08x} " + " ".join(number(x) for x in box)
-        elif what == "dot":
-            box = place(0.1)
+            return f"fill {colour:08x} " + " ".join(number(x) for x in box)
+        if what == "dot":
+            x0, y0, x1, y1 = place(w, h, 0.1)
             colour = colour & 0xFFFFFF | 0xB4000000
-            e.call(0x4185D0, stack=[*(f(x) for x in box), colour, dot])
-            x0, y0, x1, y1 = box
-            head = f"dot {colour:08x} " + " ".join(number(x) for x in (x0, y0, x1, y0, x1, y1, x0, y1))
-        elif what == "strip":
-            n = rnd.randrange(2, 48)
+            e.call(0x4185D0, stack=[*(f(x) for x in (x0, y0, x1, y1)), colour, dot])
+            return f"dot {colour:08x} " + " ".join(number(x) for x in (x0, y0, x1, y0, x1, y1, x0, y1))
+        if what == "strip":
+            many = rnd.randrange(2, 48)
             points = [(rnd.uniform(0, w), rnd.uniform(0, h))]
-            for _ in range(n - 1):
+            for _ in range(many - 1):
                 points.append((points[-1][0] + rnd.uniform(-20, 20), points[-1][1] + rnd.uniform(-20, 20)))
             wide = rnd.uniform(1, 20)
             # each point has an opacity of its own, which takes the place of the colour's alpha
@@ -533,32 +528,66 @@ def flat_states(g, out, count, seed):
             at = 0x8FC320
             for i, (x, y) in enumerate(points):
                 e.wf32(at + 16 * i, x, y, wide, solid)
-            e.wu32(0x5952EC, n)
-            points = [e.rf32(at + 16 * i, 3) for i in range(n)]
-            e.call(strip_call, eax=n, edx=at, ebx=colour, ecx=track)
-            head = f"strip {colour:08x} {number(points[0][2])} " + " ".join(number(x) for q in points for x in q[:2])
-        else:
-            a, b = place()[:2], place()[:2]
-            half = round(rnd.uniform(0.5, 4) * 4) / 4
-            e.call(0x419700, stack=[*(f(x) for x in (*a, *b)), colour, f(half)])
-            head = f"line {colour:08x} {number(2 * half)} " + " ".join(number(x) for x in (*a, *b))
-        for flush in (0x415090, 0x4151C0, 0x4152F0):
-            e.call(flush)
-        assert not g.t.log, g.t.log
-        lines.append(f"size {w} {h} {layer} clip " + " ".join(number(x) for x in clip))
-        lines.append(head)
-        for c in g.t.calls:
-            # Stage 0 of a fill takes the colour alone.
-            stage = c.stages.split(" ")[0]
-            kind = "plain" if what in ("fill", "line") else "textured"
-            if kind == "textured":
-                assert "|4:2,0|4:2,0|" in stage and stage.split("|")[-1][4] == "0", stage
-            # addresses and magnification filter
-            sampler = stage.split("|")[-1][:3] if kind == "textured" else "-"
-            lines.append(f"draw {c.state} {sampler} {len(c.corners)}")
-            for v in c.corners:
-                lines.append("v " + " ".join(f"{x:08x}" if isinstance(x, int) else f"{x:.8g}" for x in (v[0], v[1], v[4], v[5], v[6])))
+            e.wu32(0x5952EC, many)
+            points = [e.rf32(at + 16 * i, 3) for i in range(many)]
+            e.call(strip_call, eax=many, edx=at, ebx=colour, ecx=track)
+            return f"strip {colour:08x} {number(points[0][2])} " + " ".join(number(x) for q in points for x in q[:2])
+        a, b = place(w, h)[:2], place(w, h)[:2]
+        half = round(rnd.uniform(0.5, 4) * 4) / 4
+        e.call(0x419700, stack=[*(f(x) for x in (*a, *b)), colour, f(half)])
+        return f"line {colour:08x} {number(2 * half)} " + " ".join(number(x) for x in (*a, *b))
+
+    # calls that follow each other gather in buffers, so what one of them sets can change what another one draws
+    kinds = ["picture", "picture", "text", "text", "fill", "dot", "strip", "strip", "line", "clip"]
+    # a picture sets all states: the first call of a frame is never a line of the map
+    flat_group(g, one, race, [], ["clip", "picture"], rnd)
+    done = 0
+    while done < count:
+        n = rnd.choice([1, 1, 2, 5, 12])
+        groups = [rnd.choice(kinds) for _ in range(n)]
+        if rnd.random() < 0.3:
+            groups[n // 2 :] = ["strip"] * (n - n // 2)
+        done += n
+        flat_group(g, one, race, lines, ["clip", *groups], rnd)
+    for n in range(2 * len(films)):
+        flat_group(g, one, race, lines, ["clip", "movie"], rnd, n)
     save_texts(out, [("calls", "\n".join(lines).encode())])
+
+
+def flat_group(g, one, race, lines, kinds, rnd, n=0):
+    """Calls after each other in one window, then what Direct3D got of all of them."""
+    e = g.sim.e
+    g.t.begin()
+    e.wu32(0x58C994, 1)  # between BeginScene and EndScene
+    w, h = rnd.choice(SIZES)
+    layer = rnd.choice(["menu", "hud", "raw"])
+    e.wu32(0x5B34A4, w, h)
+    e.wu32(0x58F3C0, int(layer != "raw"))
+    e.wu32(race, int(layer == "hud"))
+    lines.append(f"size {w} {h} {layer}")
+    def flush():
+        for function in (0x415090, 0x4151C0, 0x4152F0):
+            e.call(function)
+
+    for kind in kinds:
+        waiting = e.ru32(0x5B6660)
+        if kind == "strip" and waiting and e.ru32(waiting + 0x14):
+            # 0x41a300 sets blending, filters and stages without emptying the buffer, so what waits there is drawn with them. In the game that is
+            # always a blended picture, to which it makes no difference.
+            flush()
+        lines.append(one(kind, w, h, layer, n))
+    flush()
+    assert not g.t.log, g.t.log
+    for c in g.t.calls:
+        # Stage 0 of a fill takes the colour alone.
+        stage = c.stages.split(" ")[0]
+        textured = "|4:2,0|4:2,0|" in stage
+        assert not textured or stage.split("|")[-1][4] == "0", stage
+        # addresses and magnification filter
+        sampler = stage.split("|")[-1][:3] if textured else "-"
+        lines.append(f"draw {c.state} {sampler} {len(c.corners)}")
+        for v in c.corners:
+            lines.append("v " + " ".join(f"{x:08x}" if isinstance(x, int) else f"{x:.8g}" for x in (v[0], v[1], v[4], v[5], v[6])))
 
 
 WHAT = "particles,sparks,snow,thrown,boxes,strips,blur,streaks"
@@ -621,7 +650,8 @@ def random_states(g, out, count, seed, what):
 
 
 def tag_states(g, out, count, seed):
-    """The names over the cars of a network race: every car but one's own gets a name, cameras look at one of them."""
+    """The names over the cars of a network race: every car but one's own gets a name, cameras look at one of them. In every third state the view follows the
+    car of another computer, which has a name, too, and is or is not in the picture."""
     cameras = load("render-world_random")
     e, rnd = g.sim.e, random.Random(seed)
     view = 0x8F3600
@@ -636,7 +666,7 @@ def tag_states(g, out, count, seed):
     drawn, asked = {}, []
 
     def ask(e):
-        asked[:] = [i for i, c in enumerate(cars) if i and c[2] == e.ru32(e.reg("eax") + 4)]
+        asked[:] = [i for i, c in enumerate(cars) if c[2] == e.ru32(e.reg("eax") + 4) and e.ru32(c[2] + 0x11C) == 3]
 
     def place(e):
         if asked:
@@ -649,7 +679,7 @@ def tag_states(g, out, count, seed):
     for number in range(count):
         e.restore()
         g.t.state.update(g.first)
-        target = e.rf32(e.ru32(rnd.choice(cars[1:])[1] + 0x2C) + 0x580, 3)
+        target = e.rf32(e.ru32(rnd.choice(cars)[1] + 0x2C) + 0x580, 3)
         away = rnd.choice([rnd.uniform(2, 8), rnd.uniform(4, 30), rnd.uniform(4, 60)])
         turn = [rnd.uniform(-math.pi, math.pi), rnd.uniform(-0.4, 0.2), rnd.choice([0, rnd.uniform(-0.5, 0.5)])]
         f = cameras.camera(turn, (0, 0, 0))[8:11]
@@ -659,25 +689,31 @@ def tag_states(g, out, count, seed):
         for x in (view, view + 0x580):
             e.wf32(x + 0x258, *m)
         e.wf32(view + 0x2B4, fov)
-        names = [rnd.choice(["Shuffle", "BOB", "A. Driver", "Ann-Marie 07", "x"]) for _ in cars[1:]]
-        for c, name in zip(cars[1:], names, strict=True):
+        named = cars if number % 3 == 0 else cars[1:]
+        shown = rnd.randrange(2)
+        e.wu32(cars[0][2] + 0x11C, 3 if named is cars else 5)
+        e.wu32(e.ru32(e.ru32(view + 0x254) + 4) + 0xCC, shown)
+        names = [rnd.choice(["Shuffle", "BOB", "A. Driver", "Ann-Marie 07", "x"]) for _ in named]
+        for c, name in zip(named, names, strict=True):
             at = c[2] + 0x1B8
             e.w(at, name.encode("utf-16le") + bytes(2))
         e.call(0x516900)
         calls = [c for c in g.frame() if c.place == "tags"]
         lines = [f"size {width} {height}"]
         lines.append(f"view {math.degrees(e.rf32(view + 0x2B4))!r} 0 " + " ".join(repr(x) for r in range(4) for x in m[4 * r : 4 * r + 3]))
-        lines += [f"name {i + 1} {name}" for i, name in enumerate(names)]
+        lines.append(f"own {shown}")
+        lines += [f"name {cars.index(c)} {name}" for c, name in zip(named, names, strict=True)]
         for c in calls:
             if not c.corners:
                 continue
             assert len(c.corners[0]) == 7 and not c.world
-            lines.append(f"draw {c.state} {len(c.corners)}")
+            # state, filter, number of corners
+            lines.append(f"draw {c.state} {c.stages.split(' ')[0].split('|')[-1][2]} {len(c.corners)}")
             for v in c.corners:
                 lines.append("v " + " ".join(f"{x:08x}" if isinstance(x, int) else f"{x:.8g}" for x in (v[0], v[1], v[4], v[5], v[6])))
         print(number, (width, height), len(calls))
         texts.append((str(number), lines))
-    assert len(drawn) == len(cars) - 1, drawn
+    assert len(drawn) == len(cars), drawn
     matrices = [f"car {i} {m}" for i, m in sorted(drawn.items())]
     save_texts(out, [(name, "\n".join([*matrices, *lines]).encode()) for name, lines in texts])
 

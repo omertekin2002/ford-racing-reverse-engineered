@@ -74,7 +74,8 @@ impl Textures {
                 linear(dust),
                 of_misc("BOOST").or(linear(dust)),
                 of_track("GRASS"),
-                of_track("SPARK"),
+                // no fallback, and no effect that is used has it
+                linear(track.texture("SPARK")),
                 of_track("SPRAY"),
                 of_misc("EXHAUST").or(linear(dust)),
                 of_track("FIRE"),

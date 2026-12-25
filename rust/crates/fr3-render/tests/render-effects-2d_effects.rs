@@ -280,6 +280,22 @@ fn compare(name: &str, image: &[u8], draws: &[u8], drawn_cars: bool) {
     println!("{name}: triangles {seen:?}, largest differences {worst:?}");
 }
 
+/// Other recordings: `FR3_EFFECTS=DIR` with files `NAME.bin` and `NAME_draws.bin` for each name.
+#[test]
+fn other_recordings() {
+    let Some(folder) = std::env::var_os("FR3_EFFECTS") else {
+        return;
+    };
+    for file in std::fs::read_dir(folder).unwrap() {
+        let path = file.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+        if let Some(name) = name.strip_suffix("_draws.bin") {
+            let image = std::fs::read(path.with_file_name(format!("{name}.bin"))).unwrap();
+            compare(name, &image, &std::fs::read(&path).unwrap(), false);
+        }
+    }
+}
+
 macro_rules! states {
     ($($(#[$doc:meta])* $name:ident, $drawn_cars:literal;)*) => {$(
         $(#[$doc])*
