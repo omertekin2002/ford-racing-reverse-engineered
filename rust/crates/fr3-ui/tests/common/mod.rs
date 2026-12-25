@@ -31,8 +31,8 @@ pub fn content() -> Content {
     Content::load(&game, 0).expect("the shipped databases")
 }
 
-pub fn assets(texts: &Arc<Texts>) -> Arc<Assets> {
-    Assets::load(&files(), texts).expect("the shipped scripts")
+pub fn assets(texts: &Arc<Texts>, screen: [i32; 2]) -> Arc<Assets> {
+    Assets::load(&files(), texts, screen).expect("the shipped scripts")
 }
 
 /// A file of `tests/data`: length, then zlib.
@@ -196,7 +196,7 @@ pub fn repr(t: Option<&str>) -> String {
 /// One object like a line of `ui-engine_port.py`: what differs from the type's template.
 pub fn line(t: &Tree, o: Object, number: &dyn Fn(Object) -> String, texture: &dyn Fn(Texture) -> String) -> String {
     let n = &t[o];
-    let mut template = words(&Node::new(n.kind));
+    let mut template = words(&Node::new(n.kind, t.screen));
     if n.kind != Kind::Text
         && let Some(w) = template.iter_mut().find(|w| w.0 == 0xa8)
     {

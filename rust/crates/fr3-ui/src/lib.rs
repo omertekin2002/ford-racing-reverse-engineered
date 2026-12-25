@@ -168,8 +168,9 @@ impl Ui {
             return s.clone();
         }
         let texts = Arc::new(cx.career.content.texts.clone());
-        let assets = Assets::load(&self.files, &texts).unwrap_or_else(|e| panic!("{e}"));
-        self.ctl.message.build(&assets, &texts, cx.window.map(|v| v as i32));
+        let screen = cx.window.map(|v| v as i32);
+        let assets = Assets::load(&self.files, &texts, screen).unwrap_or_else(|e| panic!("{e}"));
+        self.ctl.message.build(&assets, &texts, screen);
         self.shared.insert((assets, texts)).clone()
     }
 
@@ -387,11 +388,12 @@ impl Ui {
         }
         let [w, h] = window.map(|v| Real::int(v as i32));
         let (x, y) = ((w * 0.05).s(), (h * 0.075).s());
-        let (right, bottom) = ((w - x).s(), (h - y).s());
+        // the lower edge is computed twice, once from the unrounded height of the strip
+        let (right, below, bottom) = ((w - w * 0.05).s(), (h - h * 0.075).s(), (h - y).s());
         let (w, h) = (w.s(), h.s());
         for (x0, y0, x1, y1) in [
             (0.0, 0.0, w, y),
-            (0.0, bottom, w, h),
+            (0.0, below, w, h),
             (0.0, y, x, bottom),
             (right, y, w, bottom),
         ] {

@@ -13,13 +13,12 @@ import struct
 import sys
 import zlib
 
-H = os.path.dirname(os.path.abspath(__file__))
-R = os.path.realpath(H + "/../../..")
-sys.path.insert(0, H + "/..")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from emu import Emu
 from unicorn import UC_HOOK_CODE
-from unicorn.x86_const import UC_X86_REG_EIP, UC_X86_REG_ESP
+from unicorn.x86_const import UC_X86_REG_EIP
 
+R = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../.."))
 DATA = R + "/rust/crates/fr3-ui/tests/data"
 SIZE = {1: 0x1A4, 2: 0x11C, 3: 0x1B8, 4: 0x150, 5: 0x16C, 6: 0x1A8, 7: 0x1A8}
 TPL = {1: 0x8B84F4, 3: 0x8B84FC, 4: 0x8B84F8, 5: 0x8B84F0, 6: 0x8B8500, 7: 0x8B8504}
@@ -324,6 +323,21 @@ class Frames(Ui):
             s.cb[n] = e.alloc(16)
             e.u.mem_write(s.cb[n], b"\xc3" * 16)
             e.hook(s.cb[n], lambda e, n=n: s.called(n))
+        # the game makes the templates when the window is there: their size is the window's
+        for t in TPL.values():
+            d = s.u(s.u(t) + 4)
+            for at in (8, 0x38, 0x68):
+                e.u.mem_write(d + at, struct.pack("<2f", *map(float, size)))
+        # FILE page: the work itself and the wait after it are not done; the sounds are only named
+        s.result = s.module = 0
+        e.hook(0x49C680, lambda e: s.module)
+        e.hook(0x47D810, lambda e: s.root)
+        for a in (0x4F8240, 0x4F82C0):
+            e.hook(a, lambda e: s.result, 0)
+        for a in (0x5414E8, 0x47C5C0, 0x412A00, 0x472A90, 0x51CE90, 0x527910, 0x49CA30, 0x49C9E0, 0x4F8910, 0x4F8920, 0x4F88D0, 0x4F8850):
+            e.hook(a, lambda e: 0, 4 if a == 0x5414E8 else 0)
+        e.hook(0x4722C0, lambda e: s.log.append("sounds pause"))
+        e.hook(0x4722E0, lambda e: s.log.append("sounds resume"))
         s.fresh_templates()
         e.call(0x4A7220)
         e.call(0x4A72B0)
@@ -413,6 +427,12 @@ class Frames(Ui):
             s.changes(True)
         e.heap = heap
 
+    def drop_box(s):
+        """The message box is closed: its objects are not the screen's any more."""
+        for x in s.box:
+            del s.num[x]
+        s.objs = [x for x in s.objs if x in s.num]
+
     def by_id(s, k):
         if isinstance(k, int):
             return s.objs[k]
@@ -420,7 +440,7 @@ class Frames(Ui):
 
     def run(s, name, args):
         e = s.e
-        o = s.by_id(args[0]) if args and name not in ("pass", "message") else 0
+        o = s.by_id(args[0]) if args and name not in ("pass", "message", "file_open") else 0
         d = s.u(o + 4) if o else 0
         shown = [f"#{s.num[o]}"] if o else []
         if name == "pass":
@@ -471,6 +491,22 @@ class Frames(Ui):
         if name == "show":
             e.call(0x48B280, eax=o)
             return shown
+        if name == "file_init":
+            e.call(0x4B34A0)
+            return []
+        if name == "file_open":
+            s.module, s.result = args
+            e.call(0x48B280, eax=s.root)
+            if s.result < 0 and s.box[0] not in s.num and s.u(s.u(s.box[0] + 4) + 0x94) == s.root and s.u(s.u(s.box[0] + 4) + 0xA4) & 0x20:
+                for x in s.box:
+                    s.num[x] = len(s.objs)
+                    s.objs.append(x)
+            return [str(x) for x in args]
+        if name == "file_close":
+            e.call(0x48B4A0, eax=0)
+            if s.box[0] in s.num:
+                s.drop_box()
+            return []
         if name == "deferred":
             s.word(0x5918CC, s.cb["deferred"])
             return shown
@@ -478,6 +514,8 @@ class Frames(Ui):
             a = e.alloc(16)
             s.word(a + 4, 1)  # pressed
             e.call(0x4A53F0, eax=a)
+            if s.box[0] in s.num and not s.u(s.u(s.box[0] + 4) + 0xA4) & 0x20:
+                s.drop_box()
             return []
         if name == "text_size":
             a = e.alloc(16)
@@ -530,7 +568,7 @@ class Frames(Ui):
             else:
                 shown.append(str(x))
             v.append(x)
-        e.call(a, **dict(zip(("eax", "edx", "ebx", "ecx"), v[: len(regs)])), stack=v[len(regs) :])
+        e.call(a, **dict(zip(("eax", "edx", "ebx", "ecx"), v[: len(regs)], strict=False)), stack=v[len(regs) :])
         if name == "select_bar_2" and s.u(0x8D9F70) not in s.num:
             todo = [s.u(0x8D9F70)]
             while todo:
@@ -543,10 +581,8 @@ class Frames(Ui):
                     kids.append(c)
                     c = s.u(s.u(c + 4) + 0x9C)
                 todo = kids + todo
-        if name == "message_close":
-            for x in s.box:
-                del s.num[x]
-            s.objs = [x for x in s.objs if x in s.num]
+        if name == "message_close" and s.box[0] in s.num:
+            s.drop_box()
         if name == "list_clear":
             live = set(s.used())
             s.objs = [x for x in s.objs if x in live]
@@ -679,8 +715,8 @@ def scenarios(s, size):
         ("select",),
         ("message_close",),
     ] + passes(2) + [("message", "Not possible.", 0)] + passes(12, 1 / 30) + [("select",), ("message_close",), ("pass", 1 / 60)]
-    O = "UI\\GMOPT.UI"
-    yield "value rows", O, [
+    options = "UI\\GMOPT.UI"
+    yield "value rows", options, [
         ("show", 0),
         ("focus", "SAVE"),
         ("show_plain", 0, 1),
@@ -747,6 +783,17 @@ def scenarios(s, size):
         ("select_bar", 0, 4, 3),
         *passes(6, 0.1),
     ]
+    F = "UI\\FILE.UI"
+    for module, result in ((0xF, 1), (0x12, 1), (0x10, 1), (0x11, 1), (0x11, -103), (0x10, -103)):
+        yield f"file page {module:x} {result}", F, [("file_init",), ("file_open", module, result), *passes(3), ("file_close",)]
+    yield "file page, bad file", F, [
+        ("file_init",),
+        ("file_open", 0x11, -105),
+        *passes(14),
+        ("select",),
+        ("pass", 1 / 60),
+        ("file_close",),
+    ]
     row = (155, 155, 155, 255)
     yield "lists", "UI\\CMPR.UI", [
         ("show", 0),
@@ -765,5 +812,59 @@ def scenarios(s, size):
         yield f"random {i}", f, random_changes(random.Random(i), s, f, 160)
 
 
+def numbers():
+    """Key repeat, font metrics and the border of the B key."""
+    import random
+
+    rng = random.Random(1)
+    out = []
+    s = Ui()
+    e = s.e
+    ev = e.alloc(16)
+    for player in range(2):
+        for i in range(400):
+            pressed = i == 0 or rng.random() < 0.03
+            dt = rng.choice([1 / 60, 1 / 30, 0.0083, 0.1, 0.9])
+            e.u.mem_write(ev, struct.pack("<II", player, 1 if pressed else 2))
+            e.u.mem_write(0x5879F4, struct.pack("<f", dt))
+            r = e.call(0x4A59A0, eax=ev).eax
+            out.append(f"repeat {player} {int(pressed)} {e.f(dt):08x} {r}")
+    letters = [chr(c) for c in range(0x20, 0x7F)] + list("\u00c4\u00e9\u00df\u00f1\u4e00")
+    for size in ((640, 480), (1280, 720), (1024, 768), (1366, 768), (1920, 1080)):
+        s.set_size(*size)
+        at = f"{size[0]} {size[1]}"
+        for slot in range(6):
+            e.call(0x40E0C0, eax=slot)
+            out.append(f"height {at} {slot} {bits(e.call(0x420CA0).st0)}")
+            for _ in range(40):
+                t = "".join(rng.choice(letters) for _ in range(rng.randrange(1, 24)))
+                out.append(f"width {at} {slot} {bits(e.call(0x40E5E0, eax=s.cstr(t, True)).st0)} {t}")
+        # the border: four polygons of four corners
+        polygons = []
+
+        def polygon(e, polygons=polygons):
+            p, corners = e.reg("eax"), []
+            first = p
+            while p and len(corners) < 8:
+                corners.append(e.r(p + 0x10, 8).hex())
+                p = s.u(p + 0x28)
+                if p == first:
+                    break
+            polygons.append(" ".join(corners) + f" {e.reg('edx'):08x} {e.reg('ebx'):08x}")
+
+        e.hook(0x41B960, polygon)
+        for a in (0x414C00, 0x415CA0, 0x4162D0, 0x414C80, 0x414CD0):
+            e.hook(a, lambda e: 1)
+        e.u.mem_write(0x58C894, struct.pack("<I", 1))
+        e.u.mem_write(0x5B36F0, struct.pack("<I", 0))
+        e.call(0x412A20, ecx=0)
+        out += [f"border {at} {p}" for p in polygons]
+    write("ui-engine_numbers.bin", "\n".join(out))
+
+
+def bits(v):
+    return struct.pack(">f", v).hex()
+
+
 if __name__ == "__main__":
-    dict(scripts=scripts, frames=frames)[sys.argv[1]](*sys.argv[2:])
+    dict(scripts=scripts, frames=frames, numbers=numbers)[sys.argv[1]](*sys.argv[2:])

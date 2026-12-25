@@ -79,7 +79,7 @@ pub struct Assets {
 
 impl Assets {
     /// 0x4a5230: textures, fonts, key pictures, common objects.
-    pub fn load(files: &Files, texts: &Arc<Texts>) -> Result<Arc<Self>, Error> {
+    pub fn load(files: &Files, texts: &Arc<Texts>, screen: [i32; 2]) -> Result<Arc<Self>, Error> {
         let textures = Arc::new(Textures::new(files.clone()));
         for script in ["ui\\common.ui", "ui\\graphics.ui", "ui\\netbkg.ui"] {
             script::register_textures(files, script, &textures)?;
@@ -102,7 +102,7 @@ impl Assets {
             icons: assets.icons,
             common: None,
         });
-        let mut common = Tree::new(first.clone(), texts.clone(), [640, 480]);
+        let mut common = Tree::new(first.clone(), texts.clone(), screen);
         common.run_script(files, &first, "UI\\COMOBJ\\COMOBJ.UI", None)?;
         // 0x4a7220
         let bar = common.get("SELECT_BAR");

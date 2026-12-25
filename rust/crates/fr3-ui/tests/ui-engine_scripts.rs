@@ -10,7 +10,7 @@ fn objects_of_all_scripts() {
     let golden = common::data("ui-engine_scripts.bin");
     let mut lines = golden.lines().peekable();
     let texts = Arc::new(common::content().texts);
-    let assets = common::assets(&texts);
+    let assets = common::assets(&texts, [640, 480]);
 
     let names = lines.next().unwrap().strip_prefix("textures ").unwrap();
     let ours: Vec<String> = (1..)

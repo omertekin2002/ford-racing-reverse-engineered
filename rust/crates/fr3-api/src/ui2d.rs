@@ -90,7 +90,8 @@ pub enum Prim {
     Text {
         /// UTF-16 of the original as a string.
         text: String,
-        /// Pen position: whole pixels, top of the line.
+        /// Pen position, top of the line. Whole pixels, but the y of the lines of a broken text can end with .5, which is
+        /// drawn there and not rounded.
         x: f32,
         /// See `x`.
         y: f32,
@@ -143,7 +144,8 @@ pub struct ModelView {
     pub camera: [f32; 3],
     /// Camera rotation, degrees.
     pub camera_rotation: [f32; 3],
-    /// Horizontal field of view, rad.
+    /// Horizontal field of view of a 4:3 picture, rad. The vertical one is 2 atan(0.75 tan(hfov / 2)) whatever the shape of
+    /// `rect`; the picture's width follows from `rect` in pixels (`addons-plugin.md` 2.1).
     pub hfov: f32,
     /// Ambient and light colour.
     pub light: [Argb; 2],

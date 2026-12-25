@@ -383,6 +383,13 @@ impl Handle<'_, '_> {
         }
     }
 
+    /// 0x4b86b0: another title. No box ever shows its title.
+    pub fn message_title(&mut self, title: &str) {
+        if let Some(p) = self.ctl.message.parts.filter(|_| self.message_open()) {
+            self.tree.set_text(p.title, title);
+        }
+    }
+
     /// 0x4b84c0 without the callback of the object that gets the focus back; returns that object.
     pub(super) fn shut_message(&mut self) -> Option<Object> {
         let mut p = self.ctl.message.parts.filter(|_| self.message_open())?;

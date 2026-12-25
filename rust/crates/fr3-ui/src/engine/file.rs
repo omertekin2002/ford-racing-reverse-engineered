@@ -2,7 +2,7 @@
 //! gameflow's: it shows one frame, reads or writes the file, waits 0.2 s and calls [`crate::Ui::file_done`].
 
 use super::tree::{Callback, MODE_SHOW_AND_HIDE};
-use super::{Buttons, Event, Handle, Screen};
+use super::{Buttons, Event, Handle, InputMode, Screen};
 use crate::module::Module;
 use crate::{FileAction, FileResult};
 use fr3_api::sound::SoundEvent;
@@ -20,13 +20,21 @@ impl FileScreen {
         }
     }
 
+    /// A race waits behind the page: its sounds are paused already.
+    fn paused(h: &Handle) -> bool {
+        h.cx.world.is_some_and(|w| w.session.paused != 0)
+    }
+
     fn saves(module: Module) -> bool {
         matches!(module, Module::FileAutosave | Module::FileSave)
     }
 
-    /// 0x4b3710.
+    /// 0x4b3710. While it saves no input counts (0x4b3bf0).
     fn run(h: &mut Handle) {
         let save = Self::saves(h.module);
+        if save {
+            h.ctl.input = InputMode::Ignored;
+        }
         let title = if save { 0x2d7 } else { 0x2d3 };
         Self::texts(h, [title, 0, 0x2c0]);
         h.file_action(if save { FileAction::Save } else { FileAction::Load });
@@ -48,7 +56,9 @@ impl Screen for FileScreen {
     fn event(&mut self, event: Event, h: &mut Handle) {
         match event {
             Event::Show => {
-                h.sounds.push(SoundEvent::PauseAll);
+                if !Self::paused(h) {
+                    h.sounds.push(SoundEvent::PauseAll);
+                }
                 let button = h.tree.get("BUTTON1");
                 self.set_focus(button, h);
                 Self::run(h);
@@ -57,13 +67,20 @@ impl Screen for FileScreen {
                 if h.message_open() {
                     self.close_message(h);
                 }
-                h.sounds.push(SoundEvent::ResumeAll);
+                if !Self::paused(h) {
+                    h.sounds.push(SoundEvent::ResumeAll);
+                }
             }
             Event::Activate(_) => Self::run(h),
+            // only the load at the start goes on without a file
+            Event::FileDone(FileResult::NoFile) if h.module == Module::FileLoad => {}
             Event::FileDone(FileResult::Failed) => {
-                let id = if Self::saves(h.module) { 0x2d5 } else { 0x2d4 };
-                let text = h.tree.texts.get(id).to_owned();
+                // the original cannot fail to save on a PC; the box needs its button here
+                h.ctl.input = InputMode::Menu;
+                let (text, title) = if Self::saves(h.module) { (0x2d5, 0x2d7) } else { (0x2d4, 0x2d3) };
+                let [text, title] = [text, title].map(|id| h.tree.texts.get(id).to_owned());
                 h.open_message(&text, Buttons::One, true);
+                h.message_title(&title);
                 Self::texts(h, [0; 3]);
             }
             Event::FileDone(_) => h.done(),

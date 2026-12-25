@@ -9,7 +9,8 @@ Evidence: disassembly at the given addresses; vtable contents read from `artifac
 `ui-engine_tree.py` (dumps the live object tree) sampled at ~100 Hz. Anything not proven is marked UNVERIFIED.
 
 Probe scripts: `ui-engine_attrs.py` (attribute id → setter per type), `ui-engine_callbacks.py` (§11),
-`ui-engine_tree.py` (live tree), `ui-engine_vectors.py` (test vectors), `ui-engine_draw.py` (rectangles, quads, clips, text pens).
+`ui-engine_tree.py` (live tree), `ui-engine_vectors.py` (test vectors), `ui-engine_draw.py` (rectangles, quads, clips, text pens),
+`ui-engine_port.py` and `ui-engine_live.py` (test data of the Rust engine, §14).
 
 **Arithmetic.** The game runs the x87 at 53-bit precision, **round toward zero** (control word 0x1e7f, race-flow.md). Every store to
 f32 and every float→integer conversion here (`FISTP`, also the "round" helper `40a070`) therefore **truncates**. Seen live: a
@@ -21,7 +22,8 @@ covers pixels from (324, 183).
 - A **screen** is a tree of objects made from one `.UI` file. Screens live in a stack; all visible screens of the
   stack are drawn bottom to top each frame.
 - Scripts hold data only. **There are no function names in `.UI` files**: the exe attaches C callbacks by looking an
-  object up by id (`FUN_0047d780/0047d790`, case-insensitive UTF-16 compare, depth-first) and storing a pointer (§11).
+  object up by id (`FUN_0047d780/0047d790`, **exact, case-sensitive** UTF-16 compare `5344b0`; the object, everything below it, then its *later
+  siblings*, depth first) and storing a pointer (§11). Only tag names and the words of TYPE are compared without case.
 - Every animated property has one of four independent, **linear** clocks per object (§5). There is no easing anywhere.
 - Coordinates in scripts are fractions of the **parent's** current width/height, added to the parent's current
   position; resolved results are in screen pixels.
@@ -83,7 +85,7 @@ Flags +a4:
 | 3-4 | state: 0 normal, 1 pressed, 2 highlighted (`486130`) |
 | 5 | DRAWABLE (`486180`) |
 | 6 | CLEAR: 1 = no background fill (`486310`) |
-| 7 | attr 0x43 (`4861c0`) |
+| 7 | attr 0x43 (`4861c0`): set on the rows of a LIST_BOX |
 | 8-11 | event callback mode (`487240`), default 3 |
 | 12-15 | activate callback mode (`487200`), default 1, SCREEN 4 |
 | 16-19 | sound event id (`487280`), default 0 |
@@ -155,7 +157,8 @@ SCREEN, `8504` LIST_BOX); `FUN_0047d3c0` copies it into every new object and the
 the loaded SCREEN with that OBJECT_ID (each screen's id is its path or a short name), or loads the file of that name.
 Boot order (`FUN_004a5230` → `FUN_004a4e90`): `ui\common.ui` (texture registrations), PC button icons
 (`PCENTER`, `PCESCAPE`, `PCKEYC`), matrix icons, `ui\graphics.ui`, `ui\netbkg.ui`; `UI\COMOBJ\COMOBJ.UI` is the
-template screen (`FUN_0047d9c0`, pointer `0x8b8510`). Parsed screens stay in memory: **a screen keeps its objects'
+template screen (`FUN_0047d9c0`, pointer `0x8b8510`); its SELECT_BAR gets its blinking ring and Enter icon (`4a7220`) and SELECT_BAR_2 its icon (`4a72b0`)
+**before** the other scripts are read (`4c32f4`..), so INHERIT copies carry them. Parsed screens stay in memory: **a screen keeps its objects'
 state between visits**; code re-initialises what it needs on show.
 
 ### 3.2 Tags
@@ -200,9 +203,9 @@ again, so tags that follow modify it.
 | 34 | SIZE_START | w h | start size, activates channel 3 |
 | 35 | STRETCH_GRAPHIC | n | flag |
 | 36 | `S{*****>>>` | | push cur as the parent of what follows (up to 20 deep) |
-| 37 | TEXT | name | `0` → none; else index of the name in the translation enum table (`0x590848`) |
+| 37 | TEXT | name | `0` → none; else index of the name in the translation enum table (`0x590848`), which holds the plugin's names too (START.UI's title is 0x680); unknown → −1. XBSET.UI names a text that does not exist and crashes in the lookup; the exe never opens it |
 | 38 | TEXT_JUSTIFY | n | §9 |
-| 39 | TEXTURE_ENUM | name | index of the registered texture, case-insensitive; `NONE` → unchanged; unknown → error text |
+| 39 | TEXTURE_ENUM | name | index of the registered texture, exact spelling; `NONE` → unchanged; unknown → error text |
 | 40 | TIME_LENGTH | s | all four channels (`4816d0`) |
 | 41 | TYPE | name | cur = new object, attached to the open block's parent |
 | 42 | WORD_WRAP | x | float truncated toward zero, bit 0 kept |
@@ -298,7 +301,8 @@ Almost every hook calls one of these on show:
 
 ### 4.4 AUTOSIZE (`FUN_00482a50`)
 
-Needs a parent and a loaded texture. `tw,th` = natural texture size in pixels: the PSD size at 640 wide, otherwise
+Runs on show, and at once when a picture is set on an object whose flag is on (so a SIZE tag *before* TEXTURE_ENUM is lost). Needs a parent and a loaded texture (state 4 at +40; the pixels of most menu
+pictures are thrown away during a race). `tw,th` = natural texture size in pixels: the PSD size at 640 wide, otherwise
 `trunc(w*screenW/640)`, `trunc(h*screenH/480)` (`FUN_004235e0`). For each axis, if the parent's current size is not 0:
 relative objects get `size = tw / parentW` (`/ parentH`), others `tw / parentW * screenW`. So an autosized graphic
 covers its natural size in the 640x480 layout.
@@ -339,12 +343,15 @@ Values:
 
 - colour channel by channel: `c = u8(start) + u8(trunc((end - start) * t))` (`FUN_00482f10`, truncation toward zero).
   If channel 1 is inactive, `t` is 1 for types 0, 2, 3 and 0 for types 1, 4 (`FUN_00485b50`).
-- text colour (`FUN_00484470`): same formula, always with the running `t`.
+- text colour (`FUN_00484470`): same formula, always with the running `t`; the pressed one is always its start value.
 - x, y: `start + (end - start) * t`; when channel 2 is inactive the **start** value.
 - width, height: same with channel 3; when inactive the end value, or the start value if the type is 1.
 - relative objects: `x = parent.x + v * parent.w`, `w = v * parent.w` (y, h likewise); for a root the parent is
   (0, 0, screen width, screen height). The parent's group is chosen by the parent's state (pressed, highlighted,
-  normal).
+  normal); only the *highlighted* position counts from the parent's highlighted position, whatever the parent's state.
+  Inactive highlighted and pressed sizes are always the end value.
+- The setters of position and size (`8cb910` ...) refresh at once (`484e30`): first the children, then the later siblings, at last the object itself, so
+  the children still see the parent's old geometry until the next pass.
 
 Helpers: `FUN_004825d0(obj)` restarts all channels of the object alone; `482610` value, `482640` colour, `482670` position, `4826a0` size
 of the object and everything below it, `4825f0` all four of these (each standard show routine calls it on the screen after the enter animation is set up): `el = (type == 1) ? offset + length : 0`, `active = 1`. `FUN_00481610(obj, type)` sets
@@ -357,7 +364,8 @@ draw it, set the clip rectangle to the screen's box, then its children. `FUN_004
 channels, recompute geometry; if DRAWABLE: draw it when its vertical extent meets the clip (`y + h >= clip top` and
 `y <= clip bottom`; there is no horizontal test), then its children **whether or not it was drawn**; then the next sibling. So the
 order is **depth first, parent before children, siblings in script order**; children of an undrawable object are neither
-drawn nor advanced. LIST_BOX (`48db30`) does the same without the vertical test.
+drawn nor advanced. LIST_BOX (`48db30`) does the same without the vertical test, without channel 0, and with other clips: its own fill is cut to its
+parent's box, its rows to its own box; when it is done the object clip becomes the *draw clip*, or, if a sibling follows, the parent's box as it is.
 
 **Clipping.** Two rectangles are in force:
 
@@ -393,7 +401,7 @@ For AREA and SCREEN (`483540`), BUTTON (`48b8c0`), GRAPHIC (`48aa20`), LIST_BOX 
    top + 1 if the top edge was not moved, and if neither was moved also right − 1 and bottom − 1. An edge with a fractional position counts as
    moved, so a BUTTON at whole pixels is inset on all sides and one at fractional x and y not at all (§13.8). An object without texture and without CLEAR 1 is therefore a
    **white** box unless COLOUR says otherwise.
-3. Text, if it has a text pointer or a text id > 0 (§9). Not GRAPHIC, not LIST_BOX.
+3. Text, if it has a text id > 0 or a text pointer (§9). Not GRAPHIC, not LIST_BOX.
 4. The draw callback (+100). Not LIST_BOX, not TEXT: neither calls it. A LIST_BOX with zero width or height draws nothing.
 
 BASIC (`485f80`): fill only if CLEAR 0. TEXT (`48c0c0`): text only.
@@ -410,7 +418,8 @@ Fill rectangles get no −0.5: with integer corners they cover pixels x0..x1−1
 ### 6.1 LIST_BOX rows
 
 `FUN_0048d2e0(text, list, user pointer, item number, font, colour)` appends one row; `48d260` deletes all rows. The row is an **AREA** with CLEAR 1, size
-(1, lh / list height), position (0, H / list height), lh = line height of `font` (font < 0: the list's FONT), H = (greatest row y + that row's
+(1, lh / list height), position (0, H / list height), lh = line height of `font` (font < 0: the row's FONT is the list's, but lh is read from a font
+that does not exist and is garbage; no caller does it), H = (greatest row y + that row's
 height + list data +1a4) − list y, 0 for an empty list. +1a4 is the gap between rows in pixels. The text colour is the
 argument; HIGHLIGHTED_FONT and its colour, TEXT_JUSTIFY, JUSTIFY_OFFSET, tab stop, WORD_WRAP and both callback modes are copied from the list. With
 WORD_WRAP the row's height is lh × number of lines (wrap width as in §9). Selecting a row calls the **list's** activate callback with
@@ -580,8 +589,8 @@ left-justified (1) while it fits, right-justified (2) when its width reaches the
 ## 9. Text
 
 `FUN_0048e840(obj, box)`; box = floored edges of §6. Font, colour and scale by state: pressed (state 1) → pressed
-set; else highlighted → highlighted set; else normal set. String = text pointer, or translation[text id]; empty → no
-draw. `FUN_0048eb80` finds the anchor. With tw = text width, lh = line height (`FUN_00420ca0`, scaled by
+set; else highlighted → highlighted set; else normal set. String = translation[text id] if the id is > 0, else the text pointer; empty → no
+draw. (The functions that *measure* a text, `4a46a0` and `4a3150`, take the pointer first.) `FUN_0048eb80` finds the anchor. With tw = text width, lh = line height (`FUN_00420ca0`, scaled by
 screenH/480 unless the mode is 640x480), ox = JUSTIFY_OFFSET.x × object width, oy = JUSTIFY_OFFSET.y × object height:
 
 | justify | x | y |
@@ -602,7 +611,7 @@ other orientation branches (same rule turned, UNVERIFIED in detail; no script or
 
 - A string that contains a TAB (`48e8f2`): the string is cut at the tabs. The first column is drawn at the anchor (computed with the width of the
   whole string); **every later column at the same** `x = ceil(x_anchor / stop) * stop`, stop = +134 × object width
-  (`FUN_0048f6a0`). x is the screen x, not relative to the box, and is computed from the previous column's *start*, so the
+  (`FUN_0048f6a0`, `48e8b8`). x is the screen x, not relative to the box, and is computed from the previous column's *start*, so the
   second and third columns overlap, and an anchor on a multiple of the stop puts all of them on top of each other (§13.10). Usable for two columns only.
 - WORD_WRAP 1 and no rotation: wrap width = box width − 2 × JUSTIFY_OFFSET.x × box width; first line y for justify 0-2
   = middle − lh/2 − (lines − 1)·lh/2, for 6-8 = that anchor − (lines − 1)·lh; each line is anchored with
@@ -833,7 +842,8 @@ second model (shadow), +18 object translation (3 f32), +24 object rotation in de
 translation, +3c camera rotation in degrees, +48 model name, +c8 file name, +148 livery flag, +14c loaded callback, +150
 after-draw callback, +160 ambient colour default (128,128,140,255), +164 light colour default (192,192,192,255), +174
 light pitch 85°, +178 light yaw 30°, +17c centre the model. The draw callback `4a6830` renders the model into the area's
-rectangle (clamped to the screen, `4a4190`) with horizontal FOV 0x3f91361e = 1.1344640 rad (65°), reflected copy first when +170
+rectangle (`4a4190`: START position limited to 0..1 of the window, plus the size) with horizontal FOV 0x3f91361e = 1.1344640 rad (65°) of view kind 1, i.e. vertical
+angle 2 atan(0.75 tan(fov / 2)) whatever the shape of the area (`addons-plugin.md` 2.1), reflected copy first when +170
 is set (the default) (car standing on a mirror floor: the reflection's alpha byte +72 is 0 with flag 0x20), then the shadow and the
 model. Used by CAR.UI, INSTR.UI, REWRD.UI and TROPH.UI.
 
@@ -946,3 +956,15 @@ The fifth row was also set up live on GAMEF (BUTTON1 with CLEAR 0 and red): pixe
 
 "one two three four five six", WORD_WRAP 1, box (100,50)-(180,150), JUSTIFY_OFFSET .05 .1: lines one / two / three / four / five six, line
 step 26. First line y: justify 0-2 → 35, 3-5 → 60, 6-8 → 8. x per line: justify 0, 3, 6 → 122 122 113 120 106; 1, 4, 7 → 104; 2, 5, 8 → 139 139 121 135 106.
+
+## 14. The Rust engine and what it was compared with
+
+`rust/crates/fr3-ui/src/engine/`. Every property method of `tree.rs` and every shared routine of `handle.rs` names the slot or function it stands for; the interface for the
+screens is described in `engine/mod.rs`. Test data comes from the original's code (`ui-engine_port.py`, control word 0x1e7f) and from the running game (`ui-engine_live.py`):
+
+| data | what | result |
+|---|---|---|
+| `ui-engine_scripts.bin` | all .UI files (91, 1832 objects) parsed at 640x480: every word of every object | equal |
+| `ui-engine_frames.bin` | 28 sequences at 640x480, 1280x720, 1920x1080, 1024x768: standard show routines, focus, value rows, arrows, bars, lists, text boxes, message box, transitions, and random setters on 8 pages; after each of 2712 calls every primitive with its clip, every sound, every changed word | equal |
+| `ui-engine_numbers.bin` | key repeat, 1200 text widths and 30 line heights in 5 window sizes, border of the B key | equal |
+| `ui-engine_live.bin` | main menu of the running game, pass by pass: opening, focus moves, EXIT question, accept transition; every word of every object | equal |

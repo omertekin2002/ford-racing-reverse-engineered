@@ -275,10 +275,10 @@ pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Argb {
 const WHITE: Argb = 0xffff_ffff;
 
 impl Node {
-    /// A copy of the type's template (0x47c960, 0x47d3c0). The present size of a template is the 640x480 screen.
-    pub fn new(kind: Kind) -> Self {
+    /// A copy of the type's template (0x47c960, 0x47d3c0). The present size of a template is the window.
+    pub fn new(kind: Kind, screen: [i32; 2]) -> Self {
         let look = Geometry {
-            size: [640.0, 480.0],
+            size: screen.map(|v| v as f32),
             size_end: [1.0; 2],
             size_start: [1.0; 2],
             ..Geometry::default()
@@ -479,7 +479,7 @@ impl Tree {
 
     /// 0x480e50: a new object with the type's defaults, last child of `parent`.
     pub fn create(&mut self, kind: Kind, parent: Option<Object>) -> Object {
-        self.insert(Node::new(kind), parent)
+        self.insert(Node::new(kind, self.screen), parent)
     }
 
     pub(super) fn insert(&mut self, node: Node, parent: Option<Object>) -> Object {

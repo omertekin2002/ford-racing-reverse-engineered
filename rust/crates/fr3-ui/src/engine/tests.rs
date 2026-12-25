@@ -6,9 +6,9 @@ mod common;
 
 use super::tree::Range;
 use super::*;
-use crate::{Context, Direction, FlowView, Loaded, Module, Outcome, Ui};
+use crate::{Context, Direction, FileResult, FlowView, Loaded, Module, Outcome, Ui};
 use fr3_api::sound::SoundEvent;
-use fr3_api::ui2d::{Picture, Prim};
+use fr3_api::ui2d::{DrawList, Picture, Prim};
 use fr3_base::r;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -215,6 +215,28 @@ impl Player {
             "left" => self.ui.run(0, cx, |r| r.direction(Direction::Left)),
             "right" => self.ui.run(0, cx, |r| r.direction(Direction::Right)),
             "select" => self.ui.run(0, cx, |r| r.select()),
+            "file_init" => {
+                self.ui.loaded[0].screen = Box::new(file::FileScreen);
+                self.ui.stack = vec![0];
+                self.ui.run(0, cx, |r| r.screen.load(&mut r.h));
+            }
+            "file_open" => {
+                self.ui.module = [
+                    Module::FileAutosave,
+                    Module::FileLoad,
+                    Module::FileLoadAtBootup,
+                    Module::FileSave,
+                ][int(0) as usize - 0xf];
+                self.ui.show(0, cx, true);
+                assert!(self.ui.take_file_action().is_some());
+                let result = match int(1) {
+                    1 => FileResult::Done,
+                    -103 => FileResult::NoFile,
+                    _ => FileResult::Failed,
+                };
+                self.ui.file_done(result, cx);
+            }
+            "file_close" => self.ui.show(0, cx, false),
             _ => self.ui.run(0, cx, |r| {
                 let h = &mut r.h;
                 match name {
@@ -223,6 +245,10 @@ impl Player {
                     "message" => {
                         let two = if on(0) { Buttons::Two } else { Buttons::One };
                         h.open_message(tail(1), two, true);
+                    }
+                    "message_buttons" => {
+                        let (left, right) = rest.split_once('|').unwrap();
+                        h.message_buttons(left, right);
                     }
                     "deferred" => h.ctl.deferred = true,
                     "show_standard" => h.show_standard(int(1), on(2), on(3)),
@@ -270,6 +296,8 @@ impl Player {
         for s in self.ui.sounds.drain(..) {
             match s {
                 SoundEvent::Ui(s) => out.push(format!("sound {}", s as i32)),
+                SoundEvent::PauseAll => out.push("sounds pause".into()),
+                SoundEvent::ResumeAll => out.push("sounds resume".into()),
                 other => panic!("{other:?}"),
             }
         }
@@ -356,6 +384,8 @@ fn tree_step(
             t.list_add(o, tail, int(1), int(2), colour(3));
         }
         "wrap" => t[o].wrap = int(1) != 0,
+        "colour_animation" => t.clock_mut(o, Channel::Colour).animation = Animation::from_number(int(1)),
+        "item" => t[o].item = int(1),
         "mode" => (t[o].activate_mode, t[o].event_mode) = (int(1) as u8, int(2) as u8),
         "flags" => {
             let b = int(1);
@@ -385,14 +415,27 @@ fn tree_step(
     }
 }
 
+/// Emulated: every call, every primitive.
 #[test]
 fn sequences_like_the_original() {
-    let golden = common::data("ui-engine_frames.bin");
+    let (steps, lines) = play("ui-engine_frames.bin", false);
+    assert!(steps > 2700 && lines > 31_000, "{steps} {lines}");
+}
+
+/// The running game (`ui-engine_live.py`): the words of all objects of the main menu after every pass.
+#[test]
+fn main_menu_like_the_running_original() {
+    let (steps, lines) = play("ui-engine_live.bin", true);
+    assert!(steps > 100 && lines > 1000, "{steps} {lines}");
+}
+
+fn play(data: &str, live: bool) -> (usize, usize) {
+    let golden = common::data(data);
     let mut career = fr3_career::Career::new(&common::game, 0).unwrap();
     let texts = Arc::new(career.content.texts.clone());
-    let assets = common::assets(&texts);
     let mut lines = golden.lines().peekable();
     let (mut steps, mut compared, mut bad) = (0, 0, 0);
+    let mut known = BTreeMap::new();
     while let Some(head) = lines.next() {
         let [title, file, size]: [&str; 3] = head
             .strip_prefix("= ")
@@ -403,6 +446,7 @@ fn sequences_like_the_original() {
             .unwrap();
         let screen: Vec<i32> = size.split(' ').map(|v| v.parse().unwrap()).collect();
         let screen = [screen[0], screen[1]];
+        let assets = known.entry(screen).or_insert_with(|| common::assets(&texts, screen)).clone();
         let log = Log::default();
         let mut tree = Tree::new(assets.clone(), texts.clone(), screen);
         tree.run_script(&common::files(), &assets, file, None).unwrap();
@@ -422,7 +466,9 @@ fn sequences_like_the_original() {
             seen: BTreeMap::new(),
             flow: FlowView::default(),
         };
-        p.changes();
+        if !live {
+            p.changes();
+        }
         let mut n = 0;
         while let Some(op) = lines.next_if(|l| l.starts_with("> ")) {
             let mut original = Vec::new();
@@ -430,6 +476,13 @@ fn sequences_like_the_original() {
                 original.push(shifted(l));
             }
             let mut ours = p.step(&op[2..], &mut career, screen);
+            if live {
+                // only the objects are recorded, once per pass
+                if !op.starts_with("> pass") {
+                    continue;
+                }
+                ours.clear();
+            }
             ours.extend(p.changes());
             // the order counts among the callbacks, among the sounds, among the primitives
             ours.sort_by_key(|l| group(l));
@@ -454,6 +507,7 @@ fn sequences_like_the_original() {
     }
     println!("{steps} steps, {compared} lines");
     assert_eq!(bad, 0, "sequences with differences");
+    (steps, compared)
 }
 
 fn group(l: &str) -> usize {
@@ -468,4 +522,51 @@ fn group(l: &str) -> usize {
         .iter()
         .position(|g| g.iter().any(|p| l.starts_with(p)))
         .map_or(0, |i| i + 1)
+}
+
+/// `ui-engine_port.py numbers`.
+#[test]
+fn numbers_like_the_original() {
+    let golden = common::data("ui-engine_numbers.bin");
+    let fonts = text::Fonts::load(&common::files());
+    let mut repeat = [crate::Repeat::default(); 2];
+    let mut ui = Ui::new(common::files());
+    ui.safe_area = true;
+    let mut border = 0;
+    let mut kinds = BTreeMap::new();
+    for line in golden.lines() {
+        let f: Vec<&str> = line.split(' ').collect();
+        let int = |i: usize| f[i].parse::<i32>().unwrap();
+        *kinds.entry(f[0]).or_insert(0) += 1;
+        match f[0] {
+            "repeat" => {
+                let fired = repeat[int(1) as usize].fires(f[2] == "1", float(f[3]));
+                assert_eq!(fired, f[4] == "1", "{line}");
+            }
+            "height" => assert_eq!(bits([fonts.line_height(int(3), [int(1), int(2)])]), f[4], "{line}"),
+            "width" => {
+                let text = line.splitn(6, ' ').nth(5).unwrap();
+                assert_eq!(bits([fonts.text_width(int(3), text, [int(1), int(2)])]), f[4], "{line}");
+            }
+            "border" => {
+                let mut list = DrawList::default();
+                ui.draw_safe_area([int(1) as u32, int(2) as u32], &mut list);
+                let Prim::Fill { rect, colour } = &list.prims[border % 4].1 else { panic!() };
+                border += 1;
+                let swapped = |v: f32| v.to_bits().swap_bytes();
+                let corner = |x: f32, y: f32| format!("{:08x}{:08x}", swapped(x), swapped(y));
+                let ours = [
+                    corner(rect.x0, rect.y0),
+                    corner(rect.x1, rect.y0),
+                    corner(rect.x1, rect.y1),
+                    corner(rect.x0, rect.y1),
+                ];
+                assert_eq!(ours, f[3..7], "{line}");
+                assert_eq!(format!("{colour:08x}"), f[7], "{line}");
+            }
+            _ => panic!("{line}"),
+        }
+    }
+    println!("{kinds:?}");
+    assert_eq!(kinds.values().sum::<i32>(), 800 + 30 + 1200 + 20);
 }
