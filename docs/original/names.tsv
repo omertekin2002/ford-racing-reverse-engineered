@@ -1600,3 +1600,26 @@
 004abad0	carsel_still_parts	lamps off, wheels static
 004abe10	carsel_set_livery	EAX object EBX number
 004dde20	car_light_list	last light first
+004302f0	net_free_id	smallest member number that nobody has
+00430a20	net_leave	leaves or closes the session, eax = tell the others
+00430bc0	net_session_update	resends, keep-alives, time-outs, incoming messages of the layer
+00431420	net_host_receive	all datagrams of port 2300; an unknown address is a new machine
+00431960	net_join_request	host lets a machine in or refuses it
+00431b50	net_machine_leaves	type 1
+00431c80	net_drop_machine	host gives up a silent machine
+00432020	net_machine_join	takes places for the players of a machine
+004320b0	net_machine_drop	frees them
+004341b0	net_search_update	answers of a LAN search, 1 s
+00492b10	appnet_enter_lobby	race record from the attributes, own car checked, status WAITING
+00492ba0	appnet_race_participants	the members' cars go into the race record
+00492c30	appnet_first_car	first unlocked car of the class
+00493120	appnet_join	joins the chosen session
+00493150	appnet_create	makes a session
+00493580	appnet_member_status	sets it; a car whose driver does not race any more leaves
+004b8860	msgbox_open_waiting	box without a button, its icon draws the loading bar
+004b88f0	msgbox_close_waiting	its icon is that of any box again
+004cd400	loading_bar_draw	six pictures that fill in turn
+004ded30	car_pack_state	network report of a car
+004dee80	car_unpack_state	a report arrives for the car of another machine
+004e0c00	car_network_fade_out	his driver pauses
+004e0c50	car_network_fade_in	he goes on
