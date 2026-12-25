@@ -36,7 +36,7 @@ struct Model {
     /// `None` when the files are missing.
     car: Option<CarModel>,
     shadow: Option<usize>,
-    /// It is part of `3DDATA/MISC`, which stays.
+    /// Its set is the `3DDATA/MISC` of the races, which stays.
     shared: bool,
 }
 
@@ -86,8 +86,8 @@ impl MenuModels {
         }
         let name = view.shape.to_ascii_uppercase();
         let directory = view.set.to_ascii_uppercase().replace('\\', "/");
-        // The spray can belongs to the set that is always there.
-        let shared = directory == MISC;
+        // The spray can belongs to the set that stays once a race has loaded it.
+        let shared = directory == MISC && self.misc.is_some();
         let set = match &self.misc {
             Some(misc) if shared => Some(misc.clone()),
             _ => ModelSet::load(gpu, files, &directory).ok().map(Arc::new),
