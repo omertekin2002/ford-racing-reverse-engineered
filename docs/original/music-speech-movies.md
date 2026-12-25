@@ -2,7 +2,7 @@
 
 Sources: code addresses of `game/fr3.exe`; LIVE = `probes/music-speech-movies_live.py` (the original with music and speech switched on; WMA and DirectMusic do not
 play under this Wine, so the "play" calls were logged instead); EMU = `probes/music-speech-movies_vectors.py`; sample list = `probes/music-speech-movies_speech.py`; end of race = `probes/music-speech-movies_raceend.py`;
-PORT = `probes/audio-music_vectors.py` (1757 calls of the functions below in random order, 40 fades, all lines; the port gives the same); WIN = Windows' own DLLs, read, and run in the emulator (`probes/audio-music_windows.py`);
+PORT = `probes/audio-music_vectors.py` (1757 calls of the functions below in random order, 40 fades, all lines, and 29192 calls and 450 fades from other seeds; the port gives the same); WIN = Windows' own DLLs, read, and run in the emulator (`probes/audio-music_windows.py`);
 whole flow (pause, AUDIO page, RESTART, race end, replay, menus, demo) = `probes/music-speech-movies_flow.py`, marked FLOW.
 What the player hears was therefore not recorded: levels below are the values the game gives to DirectShow / DirectMusic.
 
@@ -102,6 +102,8 @@ Nothing shows the title of a track. `music_group` (profile +0x11c) has no widget
 | race finished or ended (0x49eeb0, stage 0x10, with the results) | menu volume and the **next INGAME track** starts at once (the list is still the race's). LIVE: same order, cursor 1 -> 2, volume 0.56 -> 0.315. The same at the end of a watched replay (FLOW) |
 | race unloaded: back to menus, ERND/ENDC, rewards, next round (0x49c360) | stopped, loading screen, then a new FRONTEND shuffle starts (only with a profile). FLOW: 18 entries, cursor 1, 0.315 |
 | demo ends (0x49a311) | stopped, loading screen, FRONTEND loaded and shuffled anew. The profile from before the demo was active: its **menu music starts on START** (LIVE: 0.315, cursor 1); no profile: silence (LIVE: cursor 0, 0.225) |
+
+(0x475950 is `Run` on the DirectShow graph, which would also start a track again that was stopped before. It cannot happen: only the pause menus call it, and race music has not been stopped there.)
 
 (0x49c101 would stop the music when the main menu is closed backwards, but only if a demo is running then, which does not happen.)
 
@@ -261,8 +263,13 @@ Under Wine FR3AddOns.asi plays the lines itself through DirectSound (it replaces
 - Loudness of each side: `(master + 600 - 415 + pan) / 10` in steps of 0.1 dB (toward 0, at most 0 dB), factor `trunc(4095 * 10^(n/200)) / 4096`. master = the level of 1.2 with its +1000; 600 = the synthesizer's boost; -415 = channel volume
   100 of 127; pan = -304 left, -297 right (position 64 of 127). So at the default 0.7: -63 steps, **-6.3 dB on both sides**, 1.0: -1.2 left, -1.1 right. Every sample is `((s * factor) >> 13) * 2` in 16 bits.
 - A voice starts and ends within 88 frames (4 ms), 22 steps of volume in a straight line.
-- Start: each line is preceded by `Stop` for everything. The synthesizer is about 55 ms ahead (default of its sink), and after a stop nothing starts for 60 ms more: **a line starts about 115 ms after the call**, the line before
-  ends about 55 ms after it. `IsPlaying` (0x475d60) compares with the time that is heard: it is **false until the line starts**, then true for `trunc(frames / 44100 / 60 * 120 * 768)` ticks of 1/1536 s (0x4767f0).
+- The synthesizer is ahead of the write cursor by L = 55 ms (`CDirectSoundSink` +0x630, registry "DirectMusic latency") + the time between two passes of its thread (0x510d0a38..0x510d0ab7: at least 11 ms, 14 ms from the table
+  0x51088bc0 for the usual 10 to 12 ms; 24 ms if the play cursor of the system jumps by 10 ms now and then) + up to 20 ms after the thread was late. The port takes **L = 69 ms**.
+- `Stop` for everything (dmime 0x7730a1ce) ends the line at T = max(now + L, E) and sets E = T + 60 ms (`ResetAllControllers`, 0x7730aa08; `GetLatency` 0x7730696d never gives less than E). `PlaySegment` with time 0 starts at
+  `GetQueueTime` = E. 0x476340 stops once before each line, and 0x51d5d0 / 0x51d600 stop once more if a line is being heard. So **a line starts 129 ms after the call, one that cuts off another 189 ms**, and the old line ends
+  69 ms after the call. A line called before the last one has started takes its place and starts 60 ms later than that one would have (or after 129 ms). 0x51d650 and 0x49eea3 (help box, skipped intro) count as stops too. Before the
+  first line of all nothing is stopped (0x476700 tests +0x10).
+- `IsPlaying` (0x475d60, dmime 0x7730ba90) compares with the time that is heard: it is **false until the line starts**, then true for `trunc(frames / 44100 / 60 * 120 * 768)` ticks of 1/1536 s (0x4767f0).
 
 ## 4. Movies
 
@@ -325,13 +332,14 @@ Module 0x43 (`anims\ui\comp`) when a cup is started, then 0x42 (`anims\ui\round`
 
 ## 5. Command line
 
-`nomusic`, `nospeech`, `nosound` (effects, music, speech and the sound of the movies off: 0x491950, 0x491a1f) as arguments (0x491280). `nostream` only blocks 0x42fd80, a background film
-nothing calls: **it does not switch off the boot and intro movies** (0x42ffb0 does not test it). `nospeech`, `nomusic` leave everything else, including the fade's wait, unchanged.
+Arguments (0x491280): `nomusic` (0x4918d4: 0x8b2cc0 = 0; nothing is loaded or played, volumes and the fade work on) and `nosound` (0x491950, 0x491a1f: effects, music, speech and the sound of the movies off; the mixer step 0x472a90
+returns at once). **`nospeech` does nothing**: it clears 0x8b2cd0 (0x49195f), and 0x49146f sets it again after all arguments have been read. The registry value "Enable Sound" = 0 works like `nosound`. `nostream` only blocks 0x42fd80, a background film
+nothing calls: **it does not switch off the boot and intro movies** (0x42ffb0 does not test it).
 
 ## 6. Not determined
 
 - (WMA is settled but for the end of a stream: 4.1.) The heard and seen result of DirectMusic and WMV with Microsoft's decoders (not playable in this harness): the port follows ffmpeg, whose arithmetic (inverse transform of WMV1, YUV to RGB) can differ from theirs by a step or two of 255, and post-processing in their decoder is unknown; the real gap between two tracks (graph set-up on a thread, some 10 ms to 100 ms) is UNVERIFIED.
 - Movie screens were not seen (stubbed): section 4 is from the code, the files and Microsoft's documentation of the DirectShow filters; the one-picture lead and the moment of EC_COMPLETE follow from these and were not watched.
 - Whether an announcer line really keeps sounding while its bank is unloaded (3.2) is UNVERIFIED by ear.
-- 3.5 was not recorded: DirectMusic does not work under this Wine. The arithmetic was run, the delays (55 and 60 ms) are only read; the registry can change the first one, and it is a few ms more or less from line to line.
+- 3.5 was not recorded: DirectMusic does not work under this Wine. The arithmetic was run, the delays are only read: the 60 ms are exact, L is 69 ms at the least that is usual, 5 to 30 ms more on some systems.
 - `PI_RACE5.wma` has no duration in its header (0); it decodes to 123.25 s.

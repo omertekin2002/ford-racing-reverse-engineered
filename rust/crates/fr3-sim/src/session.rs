@@ -155,7 +155,10 @@ pub fn pause(w: &mut World) -> bool {
     }
     set_time_scale(w, 0.0);
     w.flow.stage = stage::UI;
-    w.output.sounds.push(SoundEvent::PauseAll);
+    // 0x49ef7f, 0x49ef84, 0x49ef89
+    w.output
+        .sounds
+        .extend([SoundEvent::MusicPause, SoundEvent::PauseAll, SoundEvent::Mix]);
     // 0x498510 for each human
     let humans = w.flow.race.humans.clamp(0, 2) as usize;
     w.session.feedback_off[..humans].fill(true);
@@ -176,7 +179,8 @@ fn go_on(w: &mut World) {
     w.session.paused = 0;
     set_time_scale(w, 1.0);
     w.flow.stage = stage::RACE;
-    w.output.sounds.push(SoundEvent::ResumeAll);
+    // 0x49f0c4, 0x49f0c9
+    w.output.sounds.extend([SoundEvent::MusicResume, SoundEvent::ResumeAll]);
 }
 
 /// 0x4f8ee0: 0 stops the time, 1 is normal. The next tick sets its length from the frame table; until then it is the measured one, with the longest substep.

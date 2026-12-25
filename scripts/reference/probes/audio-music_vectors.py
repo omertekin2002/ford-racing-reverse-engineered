@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Music and announcer of the original against `rust/crates/fr3-audio`: its functions run in the emulator with DirectShow and DirectMusic replaced by stubs that write down each call.
-  ~/.local/share/fr3-tools/venv/bin/python audio-music_vectors.py [OUT.json]
+  ~/.local/share/fr3-tools/venv/bin/python audio-music_vectors.py [OUT.json [SEED]]
 Written: `calls` (random sequences of 0x51d370, 0x51d330, 0x51d3b0, 0x51d410, 0x475910, 0x475930, 0x475950, end of a track, 0x51d5d0, 0x51d600, 0x475d40, 0x51dbb0, 0x4a0e80, 0x51cfe0,
-0x51cf40, 0x51cf90, 0x51d140), `fades` (0x474330 with its volumes), `lines` (file and segment length of every line in every language, 0x51d470, 0x4767f0)."""
+0x51cf40, 0x51cf90, 0x51d140), `fades` (0x474330 with its volumes), `lines` (file and segment length of every line in every language, 0x51d470, 0x4767f0).
+With a SEED there are 25 other sequences of 400 calls and 150 other fades and no lines; the tests of the crate read such a file too: AUDIO_MUSIC_CALLS=OUT.json."""
 
 import json
 import os
@@ -172,6 +173,11 @@ def sequences(s, seed, count):
     e.wu32(0x590728, 0)
     volumes = [0.7] * 4
 
+    def line():
+        """Any but 0x56: only 0x51dbb0 says that one, after it has turned the volume down, and the port ties the two together."""
+        x = rng.randint(1, 0xE1)
+        return x if x != 0x56 else 0x55
+
     def profile():
         for k, v in enumerate(volumes):
             e.wf32(0x8D9A64 + 4 * (k + 2), v)
@@ -200,10 +206,10 @@ def sequences(s, seed, count):
             if callback:
                 e.call(callback)
         elif kind == "say":
-            step += [rng.randint(1, 0xE1)]
+            step += [line()]
             e.call(0x51D5D0, eax=step[1])
         elif kind == "say_race":
-            step += [rng.randint(1, 0xE1), rng.randint(0, 1), rng.randint(0, 1), rng.randint(0, 1)]
+            step += [line(), rng.randint(0, 1), rng.randint(0, 1), rng.randint(0, 1)]
             e.wu32(flow + 0xB90, 3 if step[4] else 1)
             e.wu32(replay + 0xC, 3 if step[3] else 0)
             e.call(0x51D600, eax=step[1], edx=step[2])
@@ -239,10 +245,10 @@ def sequences(s, seed, count):
     return steps
 
 
-def fades(count):
+def fades(count, seed=5):
     s = Sound()
     e = s.e
-    rng = random.Random(5)
+    rng = random.Random(seed)
     out = []
     for _ in range(count):
         start = rng.choice([0.0, 0.225, 0.315, 0.45, 0.56, 1.0, rng.random()])
@@ -310,7 +316,11 @@ def lines():
 if __name__ == "__main__":
     sound = Sound()
     sound.e.call(0x51D470)
-    out = dict(calls=[sequences(sound, seed, 300) for seed in range(6)], fades=fades(40), lines=lines())
+    if len(sys.argv) > 2:
+        first = int(sys.argv[2])
+        out = dict(calls=[sequences(sound, first + i, 400) for i in range(25)], fades=fades(150, first), lines=dict(lengths={}))
+    else:
+        out = dict(calls=[sequences(sound, seed, 300) for seed in range(6)], fades=fades(40), lines=lines())
     with open(sys.argv[1] if len(sys.argv) > 1 else OUT, "w") as f:
         json.dump(out, f, separators=(",", ":"))
     print(sum(len(c) for c in out["calls"]), "calls,", sum(len(f["volumes"]) for f in out["fades"]), "fade rounds,", len(out["lines"]["lengths"]), "lines")

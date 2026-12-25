@@ -69,6 +69,15 @@ enum Link {
     Remote(Vec<u8>),
 }
 
+/// What the command line can switch off (0x491280). `nospeech` is read too, but 0x49146f switches the announcer on again: it does nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Off {
+    /// `nomusic`: the music. The sound of movies stays.
+    Music,
+    /// `nosound`: everything.
+    Everything,
+}
+
 /// What is to be heard of a race, for [`Sound::load_race`].
 #[derive(Clone, Copy, Debug)]
 pub struct RaceSetup<'a> {
@@ -108,6 +117,8 @@ pub struct Sound {
     volumes: Option<Volumes>,
     /// Two players on one screen (0x49c610 == 3).
     split: bool,
+    /// 0x5906e4 is 0: the mixer does nothing.
+    off: bool,
 }
 
 /// Rows and columns of VOLUMES.DAT that the music uses whatever the balance in force is, and the column of the announcer.
@@ -148,10 +159,22 @@ impl Sound {
             speech: speech::Speech::default(),
             volumes: None,
             split: false,
+            off: false,
         };
         sound.balance(Balance::Ui);
         sound.send();
         Ok(sound)
+    }
+
+    /// Before the first other call: carries out an argument of the command line.
+    pub fn switch_off(&mut self, what: Off) {
+        self.music.switch_off();
+        if what == Off::Everything {
+            self.movie.switch_off();
+            self.speech.switch_off();
+            self.off = true;
+        }
+        self.send();
     }
 
     /// 0x51d470: the announcer's language, by the original's number of it (3 is German). Until the first call he is silent.
@@ -322,6 +345,9 @@ impl Sound {
     pub fn mix(&mut self, dt: f32) {
         self.speech.advance(dt);
         self.fetch_ended();
+        if self.off {
+            return;
+        }
         self.mixer.update(&self.ended);
         self.ended.clear();
         self.music.update(&self.files);
@@ -441,6 +467,9 @@ impl Sound {
 
     fn send(&mut self) {
         let mut commands = self.mixer.take_commands();
+        if self.off {
+            commands.clear();
+        }
         commands.extend(self.music.take_commands());
         commands.extend(self.movie.take_commands());
         commands.extend(self.speech.take_commands());

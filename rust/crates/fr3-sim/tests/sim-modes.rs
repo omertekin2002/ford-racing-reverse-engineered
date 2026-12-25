@@ -68,8 +68,11 @@ fn sounds(w: &World) -> Vec<String> {
         }
         other => panic!("{other:?}"),
     };
-    // the pause of all sounds is the music library's, which the probe leaves out
-    let of_the_race = |s: &&SoundEvent| !matches!(s, SoundEvent::PauseAll | SoundEvent::ResumeAll);
+    // the pause of the music and of all sounds is the sound library's, which the probe leaves out
+    let of_the_race = |s: &&SoundEvent| {
+        use SoundEvent::{Mix, MusicPause, MusicResume, PauseAll, ResumeAll};
+        !matches!(s, PauseAll | ResumeAll | MusicPause | MusicResume | Mix)
+    };
     w.output.sounds.iter().filter(of_the_race).map(one).collect()
 }
 
@@ -216,9 +219,20 @@ fn run(w: &mut World, step: &Value) {
         }
         "pause" => {
             let stands = w.session.paused != 0;
+            let before = w.output.sounds.len();
             assert_eq!(session::pause(w), !stands);
+            // 0x49ef7f..0x49ef89
+            let calls = [SoundEvent::MusicPause, SoundEvent::PauseAll, SoundEvent::Mix];
+            assert_eq!(w.output.sounds[before..], calls[..if stands { 0 } else { 3 }]);
         }
-        "resume" => session::resume(w),
+        "resume" => {
+            let stands = w.session.paused != 0;
+            let before = w.output.sounds.len();
+            session::resume(w);
+            // 0x49f0c4, 0x49f0c9
+            let calls = [SoundEvent::MusicResume, SoundEvent::ResumeAll];
+            assert_eq!(w.output.sounds[before..], calls[..if stands { 2 } else { 0 }]);
+        }
         "end" => session::request_end(w),
         "restart" => session::write_results(w),
         "views" => modes::hud_drawn(w, float(&step["dt"])),

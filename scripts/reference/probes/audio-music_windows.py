@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 """What Windows makes of the announcer's files: the MS ADPCM decoder of msadp32.acm and the voice mixer of DirectMusic's synthesizer, dmsynth.dll, run in unicorn.
-  ~/.local/share/fr3-tools/venv/bin/python audio-music_windows.py [OUT.json]
+  ~/.local/share/fr3-tools/venv/bin/python audio-music_windows.py [OUT.json [SECONDS]]
 The two DLLs (Windows 10.0.19041.1, x86) come from Microsoft's symbol server into artifacts/reference/work/audio-effects/windows and are checked by hash (see audio-effects_windows.py).
 Functions used: msadp32 0x1f4c (next step), 0x1f65 (next sample); dmsynth 0xf4e0 CDigitalAudio::Init, 0xf620 CDigitalAudio::VRELToVFRACT, 0x10740 CVoice::Init, 0xf9e0 CDigitalAudio::Mix with
 0x17d80 MixMulti16, 0xaa50 CSynth::FinishMix. docs/original/music-speech-movies.md 3.5.
-OUT.json: `decoded` file -> CRC-32 of its 16-bit samples; `gains` master volume -> factors of left and right; `voices` first frames of some lines at some volumes, as left and right in turn."""
+OUT.json: `decoded` file -> CRC-32 of its 16-bit samples; `gains` master volume -> factors of left and right; `voices` first frames of some lines at some volumes, as left and right in turn.
+With SECONDS it takes random lines, places and volumes for so long; the tests of the crate read such a file too: AUDIO_MUSIC_WINDOWS=OUT.json."""
 
 import importlib
 import json
 import math
 import os
+import random
 import struct
 import sys
+import time
 import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -136,6 +139,28 @@ class Synth:
         return [x for pair in zip(*both, strict=True) for x in pair]
 
 
+def more(seconds):
+    decoder = Decoder()
+    synth = Synth()
+    out = dict(decoded={}, gains={m: synth.gains(m) for m in range(-9000, 1001, 7)}, voices=[])
+    rng = random.Random(9)
+    paths = sorted(os.path.join(folder, f) for folder, _, names in os.walk(GAME) for f in names if f.lower().endswith(".wav"))
+    rng.shuffle(paths)
+    end = time.time() + seconds
+    while paths and time.time() < end:
+        path = paths.pop()
+        synth = Synth()  # its heap is never freed
+        name = os.path.relpath(path, GAME)[:-4].upper()
+        pcm = decoder.decode(path)
+        out["decoded"][name] = zlib.crc32(struct.pack(f"<{len(pcm)}h", *pcm))
+        for _ in range(3):
+            master, start = rng.randint(-9000, 1000), rng.randrange(0, max(1, len(pcm) - 1000), 2)
+            out["voices"].append(dict(file=name, start=start, master=master, frames=synth.voice(pcm[start:], synth.gains(master), 300)))
+    with open(sys.argv[1], "w") as f:
+        json.dump(out, f, separators=(",", ":"))
+    print(len(out["decoded"]), "lines,", len(out["voices"]), "voices")
+
+
 def main():
     decoder, synth = Decoder(), Synth()
     out = dict(decoded={}, gains={}, voices=[])
@@ -156,4 +181,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) > 2:
+        more(float(sys.argv[2]))
+    else:
+        main()

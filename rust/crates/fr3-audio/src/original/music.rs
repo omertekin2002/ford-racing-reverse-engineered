@@ -21,6 +21,8 @@ const MOVIE: u32 = 1;
 const AHEAD: f64 = 3.0;
 /// Seconds that are decoded in one pass at most: a millisecond or two of work.
 const AT_ONCE: f64 = 0.3;
+/// Seconds that are decoded at the start of a file. The first pass of a race can take long.
+const AT_START: f64 = 1.5;
 
 /// The two track lists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,7 +78,7 @@ impl Feed {
     /// Decodes on if the device needs more.
     fn fill(&mut self, out: &mut Vec<Command>) {
         let mut ahead: f64 = self.waiting.iter().map(|piece| piece.1).sum();
-        let enough = AHEAD.min(ahead + AT_ONCE);
+        let enough = AHEAD.min(ahead + if self.at_start { AT_START } else { AT_ONCE });
         while ahead < enough {
             let Some(sound) = &mut self.sound else { return };
             // a file that breaks off ends there
@@ -145,6 +147,8 @@ pub struct Music {
     feed: Feed,
     playing: bool,
     fade: Option<Fade>,
+    /// 0x8b2cc0 is 0.
+    off: bool,
     out: Vec<Command>,
 }
 
@@ -157,6 +161,7 @@ impl Default for Music {
             feed: Feed::new(MUSIC),
             playing: false,
             fade: None,
+            off: false,
             out: Vec::new(),
         }
     }
@@ -195,7 +200,7 @@ impl Music {
 
     /// 0x4720d0: the entry at the cursor from its beginning; after the last one comes the first one again.
     pub fn play_next(&mut self, files: &Files) {
-        let Some(path) = self.list.get(self.cursor).cloned() else {
+        let Some(path) = self.list.get(self.cursor).filter(|_| !self.off).cloned() else {
             return;
         };
         self.cursor = (self.cursor + 1) % self.list.len();
@@ -203,6 +208,12 @@ impl Music {
         if let Some(file) = files(&path) {
             self.playing = self.feed.open(file, level(self.volume), &mut self.out);
         }
+    }
+
+    /// Without music: the command line arguments `nomusic` and `nosound`. Volumes and the fade work on (0x4759a0).
+    pub fn switch_off(&mut self) {
+        self.stop();
+        self.off = true;
     }
 
     /// 0x475910.
@@ -294,6 +305,8 @@ impl Music {
 pub struct MovieSound {
     feed: Feed,
     open: bool,
+    /// 0x58d0c4 is 0.
+    off: bool,
     out: Vec<Command>,
 }
 
@@ -302,6 +315,7 @@ impl Default for MovieSound {
         Self {
             feed: Feed::new(MOVIE),
             open: false,
+            off: false,
             out: Vec::new(),
         }
     }
@@ -310,7 +324,13 @@ impl Default for MovieSound {
 impl MovieSound {
     /// Starts the sound of a `.wmv` file; nothing for a file without sound.
     pub fn play(&mut self, file: Vec<u8>, volume: impl Into<Real>) {
-        self.open = self.feed.open(file, level(volume), &mut self.out);
+        self.open = !self.off && self.feed.open(file, level(volume), &mut self.out);
+    }
+
+    /// Movies are silent from now on: the command line argument `nosound`.
+    pub fn switch_off(&mut self) {
+        self.stop();
+        self.off = true;
     }
 
     /// 0x4277a0: volume 0..=1.

@@ -11,7 +11,7 @@ use fr3_audio::original::device::{Command, Device};
 use fr3_audio::original::music::{List, shuffle};
 use fr3_audio::original::speech::{Wave, factors, master_level};
 use fr3_audio::original::stream::{self, Loudness, Order};
-use fr3_audio::original::{Files, RaceSetup, Sound, Volumes, remote};
+use fr3_audio::original::{Files, Off, RaceSetup, Sound, Volumes, remote};
 use fr3_base::rng::Lcg;
 use serde_json::{Value, json};
 
@@ -128,9 +128,24 @@ impl State {
     }
 }
 
+/// The vectors that are kept, and more of them: `AUDIO_MUSIC_CALLS` and `AUDIO_MUSIC_WINDOWS` are lists of files of the probes, separated
+/// by `:`.
+fn vectors(kept: &str, more: &str) -> Vec<Value> {
+    let more = std::env::var(more).unwrap_or_default();
+    let more = more.split(':').filter(|file| !file.is_empty());
+    std::iter::once(kept.to_owned())
+        .chain(more.map(|file| std::fs::read_to_string(file).unwrap()))
+        .map(|text| serde_json::from_str(&text).unwrap())
+        .collect()
+}
+
 #[test]
 fn random_calls_have_the_original_s_effect() {
-    let vectors: Value = serde_json::from_str(CALLS).unwrap();
+    let compared: usize = vectors(CALLS, "AUDIO_MUSIC_CALLS").iter().map(replay).sum();
+    assert!(compared > 1500, "{compared}");
+}
+
+fn replay(vectors: &Value) -> usize {
     let mut compared = 0;
     for sequence in vectors["calls"].as_array().unwrap() {
         let (mut sound, tracks) = silent_sound();
@@ -235,7 +250,7 @@ fn random_calls_have_the_original_s_effect() {
             compared += 1;
         }
     }
-    assert!(compared > 1500, "{compared}");
+    compared
 }
 
 #[test]
@@ -263,8 +278,8 @@ fn lists_have_the_original_s_order() {
 
 #[test]
 fn fades_fall_and_wait_like_the_original() {
-    let vectors: Value = serde_json::from_str(CALLS).unwrap();
-    for fade in vectors["fades"].as_array().unwrap() {
+    let vectors = vectors(CALLS, "AUDIO_MUSIC_CALLS");
+    for fade in vectors.iter().flat_map(|v| v["fades"].as_array().unwrap()) {
         let mut music = fr3_audio::original::music::Music::default();
         music.set_volume(float(&fade["start"]));
         let (mut volumes, mut pass) = (Vec::new(), 0);
@@ -304,7 +319,90 @@ fn a_fade_waits_for_the_line_and_restores_the_volume() {
     }
     assert_eq!(sound.music().volume(), before);
     let seconds = passes as f32 * 0.0166;
-    assert!((1.24..1.28).contains(&seconds), "{seconds}");
+    assert!((1.25..1.29).contains(&seconds), "{seconds}");
+}
+
+/// Milliseconds from the call to the start of the line and to the end of the one before.
+fn waits(sound: &mut Sound) -> (Option<u32>, Option<u32>) {
+    let (mut start, mut stop) = (None, None);
+    for command in commands(sound) {
+        match command {
+            Command::Stream(_, Order::Run { wait }) => start = Some(wait),
+            Command::Stream(_, Order::Stop { wait }) => stop = Some(wait),
+            _ => {}
+        }
+    }
+    (start, stop)
+}
+
+/// The times of dmime.dll: `Stop` ends what plays at `GetLatency`, and `ResetAllControllers` then moves that by 60 ms. The original stops
+/// once before each line and once more when it cuts one off.
+#[test]
+fn a_line_that_cuts_off_another_one_starts_later() {
+    let (mut sound, _) = silent_sound();
+    sound.set_language(0).unwrap();
+    commands(&mut sound);
+    let say = |sound: &mut Sound| sound.events(&[speech(&json!(0xca), false, false)], false);
+    let quiet = |sound: &mut Sound| sound.events(&[SoundEvent::SpeechStop], false);
+    // before the first line there is nothing to stop
+    quiet(&mut sound);
+    say(&mut sound);
+    assert_eq!(waits(&mut sound), (Some(129), None));
+    // 0.1 s later it is not heard yet, so it is stopped only once: at its start
+    sound.mix(0.1);
+    say(&mut sound);
+    assert_eq!(waits(&mut sound), (Some(129), Some(69)));
+    // it would start in 79 ms, which is later than what DirectMusic can still change
+    sound.mix(0.05);
+    say(&mut sound);
+    assert_eq!(waits(&mut sound), (Some(139), Some(79)));
+    sound.mix(0.5);
+    assert!(sound.is_speaking());
+    say(&mut sound);
+    assert_eq!(waits(&mut sound), (Some(189), Some(69)));
+    assert!(!sound.is_speaking());
+    // right after it another one: everything waits for the last stop
+    say(&mut sound);
+    assert_eq!(waits(&mut sound), (Some(249), Some(189)));
+    // two seconds later nothing is left of that; a stop of its own counts like the others
+    sound.mix(2.0);
+    quiet(&mut sound);
+    say(&mut sound);
+    assert_eq!(waits(&mut sound), (Some(189), None));
+}
+
+#[test]
+fn the_command_line_switches_sound_off() {
+    let speak = [
+        speech(&json!(0xca), false, false),
+        SoundEvent::Music(Music::Race),
+        SoundEvent::Ui(fr3_api::sound::UiSound::Accept),
+    ];
+    let heard = |what: Option<Off>| {
+        let (mut sound, _) = silent_sound();
+        what.into_iter().for_each(|what| sound.switch_off(what));
+        commands(&mut sound);
+        sound.set_language(0).unwrap();
+        sound.load_music(List::Race, &mut Lcg(1)).unwrap();
+        sound.events(&speak, false);
+        sound.mix(0.2);
+        let speaking = sound.is_speaking();
+        sound.play_movie(common::game_files()("ANIMS/UI/COMP.WMV").unwrap(), 1.0);
+        let commands = commands(&mut sound);
+        let stream = |id: std::ops::Range<u32>| {
+            commands
+                .iter()
+                .any(|c| matches!(c, Command::Stream(i, Order::Run { .. }) if id.contains(i)))
+        };
+        let effect = commands.iter().any(|c| matches!(c, Command::Play { .. }));
+        // the volume, and with it the fade, is the same without music
+        assert_eq!(sound.music().volume(), 0.799_999_95);
+        assert_eq!(speaking, stream(2..6));
+        [stream(0..1), stream(1..2), speaking, effect]
+    };
+    assert_eq!(heard(None), [true; 4]);
+    assert_eq!(heard(Some(Off::Music)), [false, true, true, true]);
+    assert_eq!(heard(Some(Off::Everything)), [false; 4]);
 }
 
 #[test]
@@ -334,7 +432,10 @@ fn every_line_has_the_original_s_file_and_length() {
 
 #[test]
 fn lines_are_decoded_and_mixed_as_windows_does() {
-    let vectors: Value = serde_json::from_str(WINDOWS).unwrap();
+    vectors(WINDOWS, "AUDIO_MUSIC_WINDOWS").iter().for_each(windows);
+}
+
+fn windows(vectors: &Value) {
     let files = common::game_files();
     let pcm = |name: &Value| {
         let file = files(&format!("SND/SPEECH/{}.WAV", name.as_str().unwrap())).unwrap();
@@ -443,7 +544,7 @@ fn a_device_plays_track_after_track_and_a_line_after_its_delay() {
         .map(|_| pass(&mut sound).iter().any(|x| x.abs() > 1e-3))
         .collect();
     let first = heard.iter().position(|h| *h).unwrap();
-    assert!((11..=13).contains(&first), "{first}");
+    assert!((13..=14).contains(&first), "{first}");
     assert!(!sound.is_speaking() && !heard[89]);
 
     sound.load_music(List::Menu, &mut Lcg(1)).unwrap();
@@ -461,4 +562,54 @@ fn a_device_plays_track_after_track_and_a_line_after_its_delay() {
     sound.events(&[SoundEvent::MusicPause], false);
     assert!(pass(&mut sound).iter().all(|x| *x == 0.0));
     assert!(sound.music().is_playing());
+}
+
+/// Music, a line that cuts off another one, a pause and a movie sound the same in the browser's worklet, to which the calls go as bytes.
+#[test]
+fn a_remote_device_plays_the_same() {
+    let files = common::game_files();
+    let device = Arc::new(Mutex::new(Device::new(48_000)));
+    let mut near = Sound::with_device(files.clone(), device.clone()).unwrap();
+    let mut far = Sound::remote(files.clone()).unwrap();
+    let mut remote_device = Device::new(48_000);
+    let mut loud = 0;
+    for pass in 0..200 {
+        for sound in [&mut near, &mut far] {
+            match pass {
+                0 => {
+                    sound.set_language(3).unwrap();
+                    sound.load_music(List::Race, &mut Lcg(9)).unwrap();
+                    sound.events(&[SoundEvent::Music(Music::Race)], false);
+                }
+                20 | 50 => sound.events(&[speech(&json!(0xad), false, false)], false),
+                70 => sound.events(&[SoundEvent::MusicPause], false),
+                90 => sound.events(&[SoundEvent::MusicResume], false),
+                120 => sound.events(&[SoundEvent::SpeechStop, SoundEvent::Music(Music::None)], false),
+                130 => sound.play_movie(files("ANIMS/UI/ROUND.WMV").unwrap(), 0.7),
+                180 => sound.stop_movie(),
+                _ => {}
+            }
+            if pass > 130 {
+                sound.movie_pass(Some(0.7), 0.0166);
+            } else {
+                sound.mix(0.0166);
+            }
+        }
+        for command in commands(&mut far) {
+            remote_device.run(command);
+        }
+        let (mut a, mut b) = (vec![0.0; 1600], vec![0.0; 1600]);
+        device.lock().unwrap().render(&mut a);
+        remote_device.render(&mut b);
+        assert_eq!(a, b, "{pass}");
+        loud += usize::from(a.iter().any(|x| x.abs() > 1e-3));
+        let mut ended = Vec::new();
+        remote_device.take_ended(&mut ended);
+        let bytes: Vec<u8> = ended
+            .iter()
+            .flat_map(|e| [e.0.to_le_bytes(), e.1.to_le_bytes()].concat())
+            .collect();
+        far.receive_ended(&bytes);
+    }
+    assert!((140..190).contains(&loud), "{loud}");
 }

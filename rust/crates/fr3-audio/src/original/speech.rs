@@ -19,10 +19,11 @@ const STREAMS: u32 = 4;
 /// Frames per second that DirectMusic's synthesizer mixes when the game asks for nothing (`CPerformance::InitAudio`).
 const RATE: u32 = 22_050;
 
-/// The synthesizer is ahead of what is heard by so many ms (`CDirectSoundSink`).
-const LATENCY: u32 = 55;
-/// After `Stop`, which comes before each line, nothing starts for so many more ms (`CPerformance::ResetAllControllers`).
-const RESET: u32 = 60;
+/// The synthesizer is ahead of other sounds by so many seconds (`CDirectSoundSink::ProcessSink`): 55 ms, and 14 ms for a thread that
+/// looks after it every 10 ms.
+const LATENCY: f64 = 0.055 + 0.014;
+/// After each `Stop` nothing starts for so many more seconds (`CPerformance::ResetAllControllers`).
+const RESET: f64 = 0.060;
 
 /// The line of the START screen, with a rule of its own (0x51dbb0).
 const WELCOME: u16 = 0x56;
@@ -46,8 +47,14 @@ pub struct Speech {
     lines: HashMap<u16, Option<Line>>,
     /// 0x59072c.
     volume: f32,
-    /// Seconds until the current line starts and until it ends.
+    /// Seconds since the start.
+    clock: f64,
+    /// Time at which the current line starts and ends.
     current: Option<(f64, f64)>,
+    /// Time before which DirectMusic starts or stops nothing (`CPerformance::GetLatency`). `None` before the first line.
+    earliest: Option<f64>,
+    /// He never says anything.
+    off: bool,
     stream: u32,
     out: Vec<Command>,
 }
@@ -59,7 +66,10 @@ impl Default for Speech {
             stems: HashMap::new(),
             lines: HashMap::new(),
             volume: 1.0,
+            clock: 0.0,
             current: None,
+            earliest: None,
+            off: false,
             stream: 0,
             out: Vec::new(),
         }
@@ -89,13 +99,15 @@ impl Speech {
 
     /// 0x51d5d0: says a line at once; it cuts off the one before.
     pub fn say(&mut self, files: &Files, line: u16) {
-        if self.stems.is_empty() {
-            return;
-        }
         if line == WELCOME && self.volume > 0.7 {
             self.set_volume(0.5);
         }
-        self.stop();
+        if self.off || self.stems.is_empty() {
+            return;
+        }
+        if self.is_speaking() {
+            self.stop();
+        }
         if !self.lines.contains_key(&line) {
             let file = self.path(line).and_then(|path| files(&path));
             self.lines.insert(line, file.and_then(|file| prepare(&file)));
@@ -103,6 +115,10 @@ impl Speech {
         let Some(Some(Line { pcm, length })) = self.lines.get(&line).cloned() else {
             return;
         };
+        // 0x476340 stops everything once more. Two stops in a row add up: a line that cuts off another one starts later
+        self.earliest.get_or_insert(f64::NEG_INFINITY);
+        self.stop();
+        let start = self.earliest.unwrap_or(self.clock);
         self.stream = (self.stream + 1) % STREAMS;
         let open = Order::Open {
             rate: RATE,
@@ -113,10 +129,9 @@ impl Speech {
             channels: 1,
             pcm,
         };
-        let wait = LATENCY + RESET;
+        let wait = self.milliseconds_until(start);
         self.out
             .extend([open, data, Order::Run { wait }].map(|order| Command::Stream(STREAM + self.stream, order)));
-        let start = f64::from(wait) / 1000.0;
         self.current = Some((start, start + length));
     }
 
@@ -127,27 +142,38 @@ impl Speech {
         }
     }
 
-    /// 0x475d40.
+    fn milliseconds_until(&self, time: f64) -> u32 {
+        ((time - self.clock) * 1000.0).round() as u32
+    }
+
+    /// 0x475d40. DirectMusic stops everything as soon as it can and then rests, also when nothing plays.
     pub fn stop(&mut self) {
+        let Some(earliest) = self.earliest else { return };
+        let end = earliest.max(self.clock + LATENCY);
+        self.earliest = Some(end + RESET);
         if self.current.take().is_some() {
-            let stop = Order::Stop { wait: LATENCY };
-            self.out.push(Command::Stream(STREAM + self.stream, stop));
+            let wait = self.milliseconds_until(end);
+            self.out
+                .push(Command::Stream(STREAM + self.stream, Order::Stop { wait }));
         }
+    }
+
+    /// Without him: the command line argument `nosound`.
+    pub fn switch_off(&mut self) {
+        self.stop();
+        self.off = true;
     }
 
     /// 0x475d60: whether a line is heard at this moment. Not yet right after the call.
     pub fn is_speaking(&self) -> bool {
-        self.current.is_some_and(|(start, _)| start <= 0.0)
+        self.current.is_some_and(|(start, _)| start <= self.clock)
     }
 
     /// Time goes on. It counts by itself and not by what the device says, so that nobody waits for a device that does not play.
     pub fn advance(&mut self, dt: f32) {
-        if let Some((start, end)) = &mut self.current {
-            *start -= f64::from(dt);
-            *end -= f64::from(dt);
-            if *end <= 0.0 {
-                self.current = None;
-            }
+        self.clock += f64::from(dt);
+        if self.current.is_some_and(|(_, end)| end <= self.clock) {
+            self.current = None;
         }
     }
 
