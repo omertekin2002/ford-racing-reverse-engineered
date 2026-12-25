@@ -291,14 +291,31 @@ RNG at GO in the first such race (JAPBF, QRACE_1) after boot is 361751655 (0x158
 
 ## 9. The Rust side
 
-What `rust/crates/fr3-play/src/session.rs` (`RaceSession::step`) and `fr3-physics` do instead is listed with the gap report of this document. To use this oracle the rebuild needs: a constructor that takes the start state of tick 0 (or builds the same grid),
-a `step(controls)` that is one original tick, and a writer of the JSON of section 4.
+`fr3_sim::tick::game_tick` is one call of 0x49a6a0(0, 1); `fr3-sim/tests/sim-tick.rs` makes races from a race file, `fr3_career::race_setup` and the files of the game alone. Nothing of the original goes in but what
+goes on from race to race: clock (0x5917c4), game generator, ends of the prop segments (tracks with at most 10 props), boost buttons (`modes-special.md` 4). All results have the same bits:
+
+| compared | what | extent |
+|---|---|---|
+| the 23 cases of section 7 (recordings of the **running game**) | every field of every row, generator, clock | 112,000 numbers |
+| 63 races of `probes/sim-tick_races.py`: the same 23 and 40 more | per tick: all fields of section 2 of all cars, poses of all props, race state, clock, generator; every 50 or 150 ticks the whole world | 243,000 ticks |
+| 13 of the 40 again in the **running game**, with the same controls | cars, props, race state on every tick against the emulator; in 9 of them the port directly, with 8 to 19 whole worlds each | 70,000 ticks, 51,000 of them with the port |
+
+The 40: classes from VINTAGE to HIGH_PERFORMANCE, mixed fields, all three levels, frame-table rows 1, 13, 23 and 26, one and two players, 12 races to the end with their results; scrapes and full-speed hits on
+walls, driving against the traffic, ramming, blocking the road, props, falls and put-back cars, boosts. A pilot drives the humans; his controls are in the JSON. 15 of them are tests of the crate, the others are made again by
+`sim-tick_races.py record N NAME` and compared with `FR3_RACES=.. cargo test --release -p fr3-sim --test sim-tick by_hand`.
+
+Seen on the way:
+- **Clock.** The game time of the program is part of the state: it decides through rounding which prop loses its body when all 20 are in use (`collision.md` 8.2). The race `props_florida` started at 6.4 s and at 75.7 s
+  is the same for 4220 ticks, then a prop falls in another way. The port, given the same clock, does the same.
+- **Sine and cosine of tiny angles** (section 8) also show in the matrix of a stored camera; `sim-tick_races.py` gives the emulator the processor's results.
+- Speed: 0.65 ms a tick with six cars in release, 0.67 ms as WebAssembly in Node 22 (fastest ticks on a machine with four times more work than processors; medians there 1.6 and 2.1 ms). The same tests pass as wasm32
+  (`wasm32-wasip1`; Node needs `--no-turbo-fast-api-calls`, its garbage collector crashes otherwise).
 
 ## 10. Not determined
 
 - Network races were not run through the rig (UNVERIFIED).
-- Whether every surface effect and prop collision path agrees between Unicorn and hardware x87: only what the cases above execute is proven; the rest is UNVERIFIED.
+- Whether every surface effect and prop collision path agrees between Unicorn and hardware x87: only what the cases above and the 13 races of section 9 execute is proven; the rest is UNVERIFIED.
 - The gameflow after the end of a race (results, rewards, next round) is not part of `game_tick` and is not emulated: check it live.
 - The controls pages for a pad (0x2f, 0x2d) were not opened with the rig.
-- A second human (split screen) can be driven with `controls(cars()[1], ..)` only from Python; scripts drive the first human. No case with both driving was run (UNVERIFIED).
+- A second human (split screen) can be driven with `controls(cars()[1], ..)` only from Python; scripts drive the first human. Races with both driving: section 9 (`split`, `split_boost`, `rammer_split`).
 - Which display rate the rebuild should match is a decision, not a fact: the original takes the largest table rate the monitor's refresh rate allows (13 at 60 Hz, 1 at 120 Hz and more).

@@ -607,11 +607,11 @@ macro_rules! recorded {
 }
 recorded! { out duel slow_machine draft_ram snow props_florida pile_up boost_wall line_wild overtake_wild rammer_split slow_walls big_field after_line after_line_elimination }
 
-/// Six cars on a track with props. The time counts of the fastest 20 ticks of a race, so that other work of the machine does not matter.
+/// Six cars on a track with props. The time counts of the fastest 4 ticks of a race, so that other work of the machine does not matter.
 #[test]
 fn a_tick_takes_far_less_than_two_milliseconds() {
-    const PART: u32 = 20;
-    const PARTS: usize = 150;
+    const PART: u32 = 4;
+    const PARTS: usize = 750;
     let args = serde_json::json!({"track": "FLORA", "car": "SUPERCHIEF", "laps": 3});
     let mut w = create_race(files::setup(&args, 2));
     session::skip_intro(&mut w);
