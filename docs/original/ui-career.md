@@ -35,12 +35,12 @@ and stored as **fractions of the list box**, so rows stretch if the box changes 
 Ordinals = digits T[0x2c3..0x2c8] `1`..`6` + suffix T[0x2cd] `ST`, T[0x2cb] `ND`, T[0x2cc] `RD`, T[0x2ce] `TH`.
 
 **Wide window** (live: CHALL at 1280x720; CMPSL, CMPDS, PAUSE at 854x480): every box above keeps its place inside a 4:3 column in the middle of the window (854x480: 640 px starting at x 107). Banner, title and highlight bars, tables and the pause menu's dark box end at the
-column's edges; only the background gradient and the 3D race fill the window. Rules: `addons-plugin.md`. The other screens were not captured wide (UNVERIFIED).
+column's edges; only the background gradient and the 3D race fill the window. Rules: `addons-plugin.md`. All screens of this file at 1280x720 and 1920x1080: `ui-career_port.py`.
 
 ## 1. SINGLE PLAYER, FORD.UI (`4b3c10`, show `4b3ce0`, focus `4b3d40`, accept `4b3e00`)
 
 Show A, title T[0x1bb] `CHOOSE A GAME TYPE`. Rows (texts set by code): 1 `SHUFFLE COMPETITION` 0xc0, 2 `SHUFFLE CHALLENGE` 0xb5, 3 `FORD COLLECTION` 0xb6, 4 `DRIVER DETAILS` 0xb7, 5 `SAVE GAME` 0xbd; UP/DOWN wrap.
-Focus on show = the row of the last chosen type (1 competition, 2 challenge, 3 collection: gameflow `+0xb98`, values 1..5), else row 1. Live boxes: rows x -288, y 168 / 193.9 / 221 / 249 / 277, right edge of the text 325; title y 136.1; bar at the row, icons at its right end (ring x 325).
+Focus on show = the row of the last chosen type (gameflow `+0xb98`: 1 competition, 2 challenge, 3 collection, 4 driver details, 5 save game; only read when the flow type is 2), else row 1. Live boxes: rows x -288, y 168 / 193.9 / 221 / 249 / 277, right edge of the text 325; title y 136.1; bar at the row, icons at its right end (ring x 325).
 
 Accept with speech, played only if the help flag of the page is already set (then the page itself stays silent): row 1 flag[3] UI_COMP_COMPETITION_INTRO 0x9b, row 2 flag[1] UI_CHALL_FORD_CHALLENGE 0x81, row 3 flag[2] UI_COLL_COLLECTION_INTRO 0x8a,
 row 4 always UI_MAIN_DRIVER_DETAILS 0xb5, row 5 none. If the flag is 0 the page plays its own help speech instead.
@@ -100,7 +100,7 @@ List rows: font 2, spacing 1.7 (section 0), colour (200,200,200,255). Live: firs
 
 Footer: `"%s: %d"` TOTAL POINTS of the player. Texts below: `VEHICLE CLASS:` + class of the recommended car; `REWARDS:` + list (`progression.md` 3.5).
 
-**C** (only when at least one round has been raced; else icon and text are hidden and the key is not bound): text and list turn: `4aeef0(1)`: the three text areas get animation type 1 (BACKWARD) and restart, so they slide out to the right in 0.1667 s; when the footer has left, the
+**C** (only when at least one round has been raced; else icon and text are hidden and the key is not bound): text and list turn: `4aeef0(1)`: the three text areas get animation type 1 (BACKWARD) and restart, so they slide out to the right in 0.1667 s; when the header (TABLE_HEADER_TEXT_AREA) has left, the
 page's texts are exchanged and they slide in again (type 0). VIEW_LEADER_BOARD_TEXT changes at once: page rounds T[0x2e0] `VIEW LEADERBOARD`, page leaderboard T[0x499] `VIEW ROUNDS`. Icon PCKEYC. The page is ROUNDS again on every show. No sound is played (live).
 
 Enter: accept (header, list, footer, laurel and centre picture are hidden first, `4adf80`). ESC: back to CMPSL. Going back does not restore a cup dropped by opening this one.
@@ -131,7 +131,7 @@ One screen, state `8da2a0`: 1 theme page, 2 leaving it, 3 car page, 4 leaving it
 
 While a page is left (states 2 and 4; table `591b38`) the pictures stand still at their end y.
 
-Pictures: CAR_ICON_1..4 = thumbnails (car's current livery, `ui-race-setup.md` 3.4) of the theme's cars in car database order. Three dots each (`4ad3c0`): GRAPHICS\GAME\DOT.PSD, child of the picture, size 0.167 x 0.205882 of it, y 0.764705, x = 1 - 0.167 k for k = 1 HARD, 2 MEDIUM, 3 EASY;
+Pictures: CAR_ICON_1..4 = thumbnails (`ui-race-setup.md` 3.4; the livery that **player 2** chose last for the car: `4ac8c8` passes 1, and the players are 0 and 1) of the theme's cars in car database order. Three dots each (`4ad3c0`): GRAPHICS\GAME\DOT.PSD, child of the picture, size 0.167 x 0.205882 of it, y 0.764705, x = 1 - 0.167 k for k = 1 HARD, 2 MEDIUM, 3 EASY;
 colour off (52,52,52,255), lit EASY (94,204,74), MEDIUM (255,255,102), HARD (204,51,0). A result r lights the dots 1..r. Locked picture tint (155,155,155,255), else white.
 
 Theme page: a theme without any unlocked car is greyed (50,50,50,127) and skipped (its neighbours are linked round it); none here. Focus on the first show: OPEN-TOPS, else the last chosen theme. Moving the focus: bar slides, the pictures change and **restart**: they come from below the screen again with their offsets.
@@ -147,7 +147,7 @@ Help box on entry, flag[1] = 0: 0x1c2, speech 0xad.
 
 ## 6. Instructions and race rules, INSTR.UI (`4b5d40` show, keys `4b6240`, accept `4b61b0`)
 
-Mode record: of the current race in flow types other than 2, and while a race runs; challenge: the challenge's; collection: the chosen one.
+Mode record (`4b5da3`), before and during the race alike: flow 1 the mode of the current race (`+0x30`); flow 2 type 2 the mode in the challenge's race file; all others the chosen mode (`+0xc2c`).
 
 | | before a challenge (0x17) | from the pause menu (0x34) |
 |---|---|---|
@@ -158,7 +158,7 @@ Mode record: of the current race in flow types other than 2, and while a race ru
 | rows, models | DIFF, DIFFNUMBER, RACE; models | all hidden |
 | focus | DIFFICULTY | RACE (hidden): Enter gives sound 9, ESC goes back |
 
-MODEICON centred on the screen in x (its y is the file's): mode icon, colour (255,249,135) from the file. MODETITLE = mode name, INSTRUCTIONS = the mode's rules text (record +0x68).
+MODEICON centred on the screen in x (its y is the file's): mode icon, colour (255,249,135) from the file. MODETITLE = mode name, INSTRUCTIONS = record +0x68, which is the file's DESCRIPTION_TEXT, not HELP (+0x60).
 
 DIFFICULTY row: LEFT / RIGHT 1..3 with wrap, sound 8; value text EASY 0x10d / MEDIUM 0x10f / HARD 0x10e; arrows both sides. Starts with the profile's skill. Enter on it: sound 16, focus to RACE. Enter on RACE: **quick**: models freed, value stored, DONE at once, speech UI_MISC_LETS_RACE 0xca. UP/DOWN toggle.
 
@@ -167,8 +167,8 @@ Models (`4b6550`, 3D areas, section 16); shown only in a challenge:
 | area | model | rotation yaw, pitch, roll (deg) | camera pos | camera rot yaw, pitch | light, ambient | reflection |
 |---|---|---|---|---|---|---|
 | CAR_SCENE_AREA | the challenge car, its current livery | 128.498642, 0, 0; **yaw += 0.05 per drawn frame** | car with > 1 livery line: (-0.3, 0.34, -12.2401848), else (2.5, 0.34, -12.2401848) | 1.0, 7.79999495 | default | yes |
-| SPRAY_CAN_SCENE_AREA (only if > 1 livery) | `3ddata\ui\paint_can` | 182.501938, 0, 0 | (3.4999969, 0, -9.91013145) | 0, 9.39999962 | (255,255,255) / (200,200,200) | no |
-| TOKEN_SCENE_AREA | `3ddata\ui\<TOKEN_FILENAME>` | 155.900314, 0, 180 | (-9.70012665, 0, -27.2505283) | 0, 6.09999704 | (255,255,255) / (200,200,200) | yes |
+| SPRAY_CAN_SCENE_AREA (only if > 1 livery) | `paint_can` of the always loaded set `3ddata\misc` (`517340`) | 182.501938, 0, 0 | (3.4999969, 0, -9.91013145) | 0, 9.39999962 | (200,200,200) / (200,200,200) | no |
+| TOKEN_SCENE_AREA | `3ddata\ui\<TOKEN_FILENAME>` | 155.900314, 0, 180 | (-9.70012665, 0, -27.2505283), with one livery x = -7.61007881 | 0, 6.09999704 | (200,200,200) / (200,200,200) | yes |
 
 Strength by difficulty (alpha byte with blending, `4a6ea0`): EASY can 45, token 35; MEDIUM can opaque (255), token 35; HARD both opaque (`4b62a3`; all three live). The car is always solid.
 
@@ -202,12 +202,12 @@ Boxes as x, y, w, h fractions; linear; "→" start to end. Delay / length in s.
 
 | object | on show | then |
 |---|---|---|
-| REEF (laurel) | -0.1,-0.1,1.2,1.2 → 0.337,0.177,0.33,0.379, colour (255,249,135) (**alpha 0** → 255), the file's length and delay | 0.309,0.145,0.384,0.438 in 0.0666666 |
+| REEF (laurel) | -0.1,-0.1,1.2,1.2 → 0.337,0.177,0.33,0.379, colour (255,249,135) (**alpha 0** → 255); 0 / 0.2333331; the next column starts when all its channels have ended | 0.309,0.145,0.384,0.438 in 0.0666666 |
 | MODEICONBKG | 0.423,-0.365 → 0.423,0, size 0.156 x 0.365, (255,255,255,102); 0 / 0.1666665 | - |
 | MODEICON | 0.437,-0.4 → 0.437,0.4, 0.13 x 0.092; 0.3999996 / 0.1999998 | → y -0.07, h 0.23 in 0.0666666 → y 0.168, h 0.169 in 0.0999999 |
 | FLAGS | 0.292,-0.458 → 0.292,0.458, 0.42 x 0.175; 0.3999996 / 0.1999998 | with MODEICON: → y 0.088, h 0.408 (0.0666666) → y 0.279, h 0.31 (0.0999999) |
 | MODETITLE | x 0.5 → 0, y 0.6, w 0 → 1, h 0.042; fill black 0 → 102, text (206,206,206) 0 → 255; 0.3999996 / 0.1999998 | |
-| BUTTON1 | the same at y 0.652; 0.8333325 / 0.1666665 | |
+| BUTTON1 | the same at y 0.652; 0.8333325 / 0.1666665. Its band **never** fades (in, or out on page 2): the attributes for end and start of the highlighted colour, 0x2f and 0x30, set those of the highlighted font colour (`47f6a4`, `47f6f2` call `8ca730`, `8ca830` like 0x32, 0x33) | |
 | MENUBAR (Enter prompt) | hidden | shown when MODEICON's third step starts |
 
 Page 1 (all delay 0, 0.1999998 s): REEF → 0.367,0.099,0.266,0.302 · MODEICONBKG → 0.447,0,0.108,0.25 · MODEICON → 0.458,0.117,0.084,0.115 · FLAGS → 0.358,0.19,0.288,0.213 · MODETITLE → y 0.419 · BUTTON1 → y 0.47 ·
@@ -248,8 +248,8 @@ Enter: `4a3860(screen, 1)`: input off, everything runs back to its start: SCREEN
 ## 10. Track records, HIGH.UI (`4b52d0` show, Enter `4b5540`)
 
 Show B, CLEAR 1 (over the race, no darkening but the file's panel). TRACK_RECORDS title and table areas are hidden until the object at `8da50c` (SCREEN_BG_PANEL, 0.2 s) has arrived; `TRACK : <track>`, `VEHICLE CLASS : <class>`, header and rows until TABLE_BACKGROUND (`8da4fc`, 0.1667 s) has. Title texts from the file (`TRACK RECORDS`). Header DRIVER / VEHICLE / LAP TIME, 5 rows: `"%d"`, 3-letter name, car **long** text, `m:ss.cc`. Row colour (200,200,200,255); a row made in this race (255,255,153,255).
-Spacing 4.3: rows at y 265.4 + 21.3 k (live). Lines between the rows: `4b58a0` asks for 4 horizontal lines at y + k * 0.2 h of TABLE_RECORDS_BACKGROUND, half thickness 0.5 px, colour `5b1ccc` = **black**, alpha = elapsed / length of the panel's colour channel. **Draw none**: they are not on the screen, not even with `5b1ccc` set to white in the running game (640x480; a black or white row would show in the pixel rows at y 281, 303, 324, 346: none; why is not determined).
-Class = the player's car class, track = the race's. Enter: texts and table hidden, then as CMPR (panel closes, DONE). (The same file as module 0xb has selectable class and track; module 0xb is never opened.)
+Spacing 4.3: rows at y 265.4 + 21.3 k (live). Lines between the rows: `4b58a0` asks for 4 horizontal lines at y + k * 0.2 h of TABLE_RECORDS_BACKGROUND, half thickness 0.5 px, colour `5b1ccc` = **black**, alpha = elapsed / length of the panel's colour channel. **Draw none**: the loop leaves out lines without length, but its test (`4b5987`..`4b5991`) compares y with itself, so it leaves out all four.
+Class = the player's car class, track = the race's. (The hidden buttons of module 0xb are filled too, `4b5800` before `4b5730`: the class button names the class of the visit before.) Enter: texts and table hidden, then as CMPR (panel closes, DONE). (The same file as module 0xb has selectable class and track; module 0xb is never opened.)
 
 ## 11. End of round, ERND.UI (`4cc450`)
 
@@ -261,7 +261,7 @@ Enter: NEXT, REPLAY, SAVE: DONE at once, no animation. MAIN MENU / RETIRE: music
 
 Background GRADY (the race is still loaded behind). Laurel + cup icon drop in three stages, each its own AREA with the file's times: AREA_1 (falls 0.2 s; waits until the icon's picture is loaded), then AREA_2 (0.1 s), then AREA_3 (0.1 s, stays). Same picture and colours for every place, 4th to 6th included.
 Title text = cup title, FINAL RESULT, `"%s%s %s"` e.g. `1ST PLACE` (T[0x2de] PLACE) slides in from the left (file: 0.4 s after 0.4 s). When the SCREEN's position channel ends (1.0 s) the moving text is replaced by the flashing one: text colour loops linearly from (255,255,153,255) to the file's (204,204,204,255) in 0.3333 s, jumping back;
-and the Enter prompt appears. (Enter itself already works before: the select handler checks neither hidden nor disabled, `486bf0`.) Speech on show: 1st 0x9d, 2nd 0xa6, 3rd 0xaa, others 0xa1. Enter: DONE at once.
+and the Enter prompt appears. (Enter itself already works before: the select handler checks neither hidden nor disabled, `486bf0`.) Speech on show: 1st 0x9d, 2nd 0xa6, 3rd 0xaa, others 0xa1. The focus is on VERTICAL_BOTTOM_BAR, which is always visible, not on the prompt (`4cc892`). Enter: DONE at once.
 
 ## 13. Rewards, REWRD.UI (`4c0680`, `4c0da0`, items `4c0eb0`)
 
@@ -274,9 +274,9 @@ REWARD_NAME at y 0.3583329916. Enter prompt from the start. Titles, names, speec
 | kind | camera position | camera yaw (+0x3c), pitch (+0x40) | model yaw, roll start | light pitch | light, ambient |
 |---|---|---|---|---|---|
 | CAR | (0, 1.9, -7.3) | 0, -4.5 | 151.6, 0 | 85 | default |
-| TOKEN | (0, 0.437, -12.17) | 0, 3.6 | 40.5, 180 | 30 | (255,255,255), ambient (170,170,170) |
-| SHIELD, CUP, TROPHY | (0, 0, -d) | 0, 15.2 | 133, 0 | 30 | (255,255,255), ambient (170,170,170) |
-| LIVERIES `paint_can` | (0, 0, -4.78001499) | 0.4, 14.8 | 160.7, 0 | 85 | (255), ambient (200,200,200); not centred |
+| TOKEN | (0, 0.437, -12.17) | 0, 3.6 | 40.5, 180 | 30 | both (170,170,170) |
+| SHIELD, CUP, TROPHY | (0, 0, -d) | 0, 15.2 | 133, 0 | 30 | both (170,170,170) |
+| LIVERIES `paint_can` (of `3ddata\misc`) | (0, 0, -4.78001499) | 0.4, 14.8 | 160.7, 0 | 85 | both (200,200,200); not centred |
 
 d = max(2.185386896 * max(w, dz), 3.243628979 * h) with w, h, dz the x, y, z extents of the model's bounding box (`4c1de0`). "Ambient (170,170,170)" is the view's +0x160 colour, "light" its +0x164.
 With the shipped data only TOKEN, SHIELD, CUP and TROPHY ever appear (everything else is open from the start). The unreachable kinds, for completeness: GAMEMODE mode icon 0.13125 x 0.175 centred, (255,249,135); COMPETITION CMPICON picture 0.095 x 0.175 centred, same colour;
@@ -285,7 +285,7 @@ TRACK (`4c10a0`) a ribbon, GRAPHIC_1, at (0.334375, 0.414583) size 0.195313 x 0.
 ## 14. Driver rating, DRRAT.UI (`4d0110`, steps `4d0320`, `4d0b10`, `4d0cf0`, `4d0df0`)
 
 Show B over the race (CLEAR 1). Rows MAX / MED / MIN: challenge HARD, MEDIUM, EASY; competition T[0x48f] `1st`, T[0x490] `2nd`, T[0x491] `3rd`.
-Rows not earned now: bar hidden, its *_BG hidden too; the label stays, (204,204,204,255). Earned rows: bar in its colour: MAX (173,44,75), MED (113,194,0), MIN (255,249,135). RANKING_TEXT `"%s: %s"` RATING, name.
+Rows not earned now: bar hidden; the label stays, (204,204,204,255). The *_BG bars are hidden for every row, earned or not. Earned rows: bar in its colour: MAX (173,44,75), MED (113,194,0), MIN (255,249,135). RANKING_TEXT `"%s: %s"` RATING, name.
 Which rows are lit: from the row above the old result up to the new one (`progression.md` 5).
 
 Live positions: rows x 180, y 181.1 / 205 / 230, widths 344.1 / 175.9 / 82, h 15; rating bar 143.4, 297, 353 x 26, dark (51,51,51), value (125,125,125).
@@ -313,23 +313,23 @@ REPLAY: DONE at once. RETRY: music paused, box T[0x1fb], EXIT: box T[0x1f8]; YES
 **SUMMARY, STATS.UI** (`4c3cf0`): show A, title T[0x1a2] `VIEW YOUR GAME STATISTICS`; focus BACK_ICON (nothing to select; Enter plays nothing). Values: `progression.md` 7. Labels `PLAYER:`, `RATING:` with colon. Counter: per drawn frame `c += tick_dt * P * 1.4285714626312256`, not beyond P; text `"%3d"` of c converted by `40a070` = fistp with the running control word, i.e. truncated;
 PERCENTAGE_SIGN x = x of the number + width of its text.
 
-**RECORDS, DHSC.UI** (`4cf2c0`): show A, title T[0x12e] `RECORDS`. Upper block: header DRIVING SKILLS / BEST; BIG AIR `"%0.0f %s"`, DRIFT, WHEELSPIN `"%0.1f %s"` SECONDS; metres, or feet = m * 3.2808 (`4a1e80`, see `save-profile.md` 5) by speed unit: `0 FEET`.
-Row positions are recomputed (`4a4b00`): each INFO bar directly under the previous one; background boxes span them; lines (50,50,50), half thickness `H * 0.0010410000` (1 px in all at 480), between them (`4cfda0`).
+**RECORDS, DHSC.UI** (`4cf2c0`): show A, title T[0x12e] `RECORDS`. Upper block: header DRIVING SKILLS / BEST; BIG AIR and DRIFT `"%0.0f %s"` metres, WHEELSPIN `"%0.1f %s"` SECONDS (`4cf7af`: only the third row); metres, or feet = m * 3.2808 (`4a1e80`, see `save-profile.md` 5) by speed unit: `0 FEET`.
+Row positions are recomputed (`4a4b00`): each INFO bar directly under the previous one; background boxes span them; lines black with alpha 50, half thickness `H * 0.0010410000` (1 px in all at 480), between them (`4cfda0`).
 Two value rows: TRACK (focus on show) and VEHICLE CLASS, LEFT/RIGHT with wrap: track 0..124 in TRACKS.DAT order, class 1..7 (1 at every show; track 0 at every show). A track with OFFROAD terrain (record +0x54 = 1) sets the class to 3 OFF-ROAD, but the class can then still be changed (rows may be empty). Value texts take the row's colours (50 / black).
 Table: `INFO_BAR_TYPE_2` header DRIVER, VEHICLE, LAP TIME; 5 rows place, name, long car text, time; hidden until the header bar has arrived. Enter on a row: nothing but the accept sound. ESC back.
 
 **TROPHIES, TROPH.UI** (`4c5c00`): show A, title T[0x24e] `SELECT TROPHY`. State `592008` 1 rows, 2 in the icons. Rows: TOKENS, SHIELDS, CUPS, RACING TROPHIES; focus kept.
 Which token, shield, cup and trophy stands where: `progression.md` 7. Icon grids made by code from the first icon of each kind (`4c6330`): 28 tokens in 2 rows of 14, pitch 0.062537998 x 0.0791660026; 7 shields pitch 0.1254999936; 14 cups in 2 rows of 7, pitch 0.1265999973 x 0.1124999970; 3 trophies pitch 0.3251999915. OFFSET_TIME: first row k * 0.1 s, second row the same as the icon above.
-On row focus: only that row's icons are shown and restart (they drop from above, 0.1667 s + offset). TROPHY_BKGND is fitted to the icons: `y = y(first) - 4/H`, `h = y(last) + h(last) + 4/H - y` (x and w are the file's). Live: tokens 35, 81, 563 x 80; in the icon state cups 35, 303, 563 x 112; shields y 329.9 h 85; trophies y 303 h 109.
+On row focus: only that row's icons are shown and restart (they drop from above, 0.1667 s + offset). TROPHY_BKGND is fitted to the icons: `y = y(first) - 4/H`, `h = y(last) + h(last) + 4/H - y` with last = the first icon of the last row (15 of the tokens, 9 of the cups) (x and w are the file's). Live: tokens 35, 81, 563 x 80; in the icon state cups 35, 303, 563 x 112; shields y 329.9 h 85; trophies y 303 h 109.
 Tint: owned white, not owned (150,150,150,255). Pictures `GRAPHICS\GAME\TOKENS\, SHIELDS\, CUPS\, TROPHIES\<model name>.PSD`.
 
-Enter on a row (accept, 0.333 s, while the icons fly up), then `4c74f0`: rows and bar hidden; TITLE moved by (+0.4734379947, +0.1958339959) and left-justified (1), TROPHY_BKGND and all icons lowered by 0.5104159713 (icons enter from y - 1.0); focus the first icon; when the last icon has arrived the ICON_HIGHLIGHT appears.
+Enter on a row (accept, 0.333 s, while the icons fly up), then `4c74f0`: rows and bar hidden; TITLE moved by (+0.4734379947, +0.1958339959) and left-justified (1), TROPHY_BKGND and all icons lowered by 0.5104159713 (they travel from the place where they stood; only on the way back to the rows they enter from y - 1.0); focus the first icon; when the last icon of the **first row** (7, 14, 7, 3) has arrived the ICON_HIGHLIGHT appears and the model starts to move. Arrow keys that lead nowhere run the focus routine again (rows and icons): the icons drop in once more.
 Focus on an icon: TITLE = its name. Owned: the icon grows by 2 px on each side (and shrinks back when left), highlight (255,255,0,255), 3D model. Not owned: highlight (255,0,0,255) and the INFST.UI strip (`LOCKED` 0x1d3, `THIS ITEM IS LOCKED` 0x59a, exclamation picture) raised by 0.260417 of the screen (`4d0000(0.239583)`), no model.
 Highlight box = icon box grown by 2 px. LEFT / RIGHT wrap **within the row**, UP / DOWN change the row (same column; with one row nothing). Enter on an icon: only the accept sound. ESC: back to the rows at once, everything restored, focus the same row; ESC again leaves.
 
 3D model (`4c5f10`, pose `4c77f0`, per frame `4c79c0`), in 3D_SCENE_AREA; w, h, dz = extents of the bounding box:
 
-- view: light pitch 15, yaw 130 degrees, light (255,255,255), ambient (170,170,170); with reflection; model centred in x and z;
+- view: light pitch 15, yaw 130 degrees, light and ambient (170,170,170) ((200,200,200) from the show until the first icon); with reflection; model centred in x and z;
 - camera: `d = max(2.5 * max(w, dz), 2.75 * h)`; position (0, 0.5 d, 0.8660254 d), yaw 180, pitch -30, roll 0;
 - object yaw -40, tokens -130; tokens have roll 180 and position y = 3h * 0.8660254, z = -3h * 0.5; the model CMP_GT has y = 1.5; others y = 0;
 - object x starts at 10 for each newly focused icon and goes down by 0.5 **per drawn frame** to 0 (it slides in, 20 frames); only then the yaw grows by 10 degrees a second. On entering, the movement starts when the last icon has arrived.
@@ -370,9 +370,12 @@ Live timelines (640x480, seconds after the key or the opening; frame quantisatio
 
 `POSN.UI` (module 55 has no code), `STATE.UI` (module 4: exists, prints fixed 2/2 numbers, never opened), `ENDFC.UI` (0x49, needs 15 unlocked cups: never), `DRIVR.UI`, `CONTINUE.UI`, `FORDBAR.UI`: no reachable screen uses them. `INFST.UI` is only the LOCKED strip of TROPHIES.
 
-## 20. Not determined
+## 20. The Rust build against the original's code
 
-- why the four lines of TRACK RECORDS do not come out (section 10);
-- END_OF_ROUND's "4 lines" of network module 0x24 and network texts are out of scope; the network and split-screen variants of RCRES and PAUSE were read from the code, not seen (UNVERIFIED live);
-- the movies behind the intros (stubbed in the harness) and their text overlay (from the code);
-- the unreachable REWRD kinds were read from the code only.
+`ui-career_port.py` runs the original's own code of all pages (not of the engine's loop, sound or renderer) under the emulator with random careers, keys and frame times and writes down sounds, values, everything drawn and every word of every object;
+`rust/crates/fr3-ui/src/screens/career/tests.rs` replays it. No differences are left.
+
+## 21. Not determined
+
+- END_OF_ROUND's "4 lines" of network module 0x24 and network texts are out of scope; the network variants of RCRES and PAUSE were read from the code, not seen (UNVERIFIED live);
+- the movies behind the intros (stubbed in the harness); their text overlay is compared with the original's code.

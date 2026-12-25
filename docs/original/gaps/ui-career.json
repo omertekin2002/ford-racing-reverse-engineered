@@ -273,20 +273,9 @@
   "NEW 'Career screens on wide windows': menus and in-race overlays sit in a centred 4:3 column. Bars, tables and the pause box end at its edges; only the gradient and the 3D race fill the window. The current Rust behaviour was not compared.",
   "None of the listed gaps was found to be wrong. They were not each re-checked against the Rust code."
  ],
- "unknowns": [
-  "Whether the four row-separator lines of TRACK RECORDS (4b58a0) are visible: code draws them at 0.5 px, none was seen at 640x480",
-  "MEDIUM look of the INSTR reward models and the split-screen/network result variants were read from code, not seen",
-  "Whether the C key on CMPDS makes a sound (its handler plays none; not recorded)",
-  "The intro movies and their text overlay were not seen (movies stubbed in the harness)",
-  "Which numbers of tables 4c0400/4c0410 are positions and which sizes for the TRACK reward; that reward cannot appear with the shipped data",
-  "These screens were not captured on a wide window; the general rules of addons-plugin.md are assumed to apply"
- ],
+ "unknowns": [],
  "still_unproven": [
-  "Why the four TRACK RECORDS lines do not come out (they are not visible at 640x480; the cause was not found)",
-  "Split-screen and network variants of RCRES and PAUSE: read from the code, never seen",
-  "Intro movies and their text overlay: movies are stubbed in the harness, so the overlay is from the code only",
-  "Fade-out of the strip and unchosen pictures when a challenge car is accepted: from the code only",
-  "Wide-window look of the screens other than CHALL, CMPSL, CMPDS and PAUSE",
-  "REWRD kinds that the shipped data can never reach (car, track, race type, challenge, competition, livery): from the code only"
+  "Network variants of RCRES and PAUSE, and split-screen RCRES in a real race: compared with the original's code under the emulator (split screen) or read from it (network), never seen in the running game",
+  "The intro films themselves (their text overlay is compared)"
  ]
 }
