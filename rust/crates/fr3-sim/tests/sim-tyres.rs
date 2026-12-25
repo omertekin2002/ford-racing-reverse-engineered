@@ -81,7 +81,11 @@ fn run(file: &[u8]) -> Tally {
             "limits" => {
                 tyres::travel_limits(&mut w, car);
                 let started = w.slots[i].impact_timer != start.slots[i].impact_timer;
-                assert_eq!(!w.output.rumble.is_empty(), started && w.settings[0].vibration, "{name}");
+                assert_eq!(
+                    !w.output.rumble.is_empty(),
+                    started && w.settings[0].vibration,
+                    "{name}"
+                );
             }
             "damping" => {
                 tyres::angular_damping(&mut w, car);

@@ -3,6 +3,7 @@
   PY=~/.local/share/fr3-tools/venv/bin/python
   $PY scripts/reference/probes/sim-tyres_vectors.py calls OUT.bin [ROUNDS] [SEED] [RANGES]    states "N before", "N FUNCTION ARG.." of round N (one car per round)
   $PY scripts/reference/probes/sim-tyres_vectors.py race OUT.bin SNAPSHOT TICK,TICK.. CAR,CAR.. "SCRIPT" [RANGES]    the same calls inside whole ticks of a race (script of trace.py)
+  $PY scripts/reference/probes/sim-tyres_vectors.py runs OUT.bin [RANGES] [TICKS]             whole runs of car-tyres-suspension_sim.py on a plane: states "NAME start", "NAME end" and a table by tick
   $PY scripts/reference/probes/sim-tyres_vectors.py rumble OUT.json                           surface vibration 0x498010 over changing surfaces
 RANGES: output of the example world_ranges for snap_race0 (default: snap_race0/world_ranges.txt, made by world_dump.py)."""
 
@@ -42,7 +43,7 @@ def dump(e, snapshot, ranges):
         else W.ranges(snapshot)
     )
     d.ranges = []
-    for a, n in sorted(r + [(track + 0x60, 0x20), (gameplay, 0x60)]):
+    for a, n in sorted(r + [(track + 0x60, 0x20), (gameplay, 0x330)]):
         if d.ranges and a <= d.ranges[-1][0] + d.ranges[-1][1]:
             b, m = d.ranges[-1]
             d.ranges[-1] = (b, max(m, a + n - b))
@@ -313,6 +314,100 @@ def race(out, snapshot, ticks, cars, script="", ranges=None):
     d.save(out)
 
 
+# name, car, scenario of car-tyres-suspension_sim.py, surface, changes of its arguments
+RUNS = [
+    ("launch", 3, "launch", 18, {}),
+    ("corner", 0, "corner", 18, {}),
+    ("corner_ai", 1, "corner", 18, {}),
+    ("slalom", 0, "slalom", 18, {}),
+    ("brake", 5, "brake", 18, {}),
+    ("handbrake", 0, "handbrake", 18, {}),
+    ("grass", 0, "slalom", 17, {}),
+    ("gravel", 4, "corner", 37, {}),
+    ("half_steps", 2, "slalom", 24, dict(dt=0.0083)),
+    ("prewarm", 1, "prewarm", 18, {}),
+]
+TABLE = 0x7FE00000
+COLUMNS = 42
+YAW = 0.7  # the emulator rounds sine and cosine of angles near 0 differently from the hardware
+
+
+def run(d, ranges, ticks, name, ci, scenario, surface, more):
+    """One run, added to the dump `d` (None: a new one). Returns the dump."""
+    sim = importlib.import_module("car-tyres-suspension_sim")
+    make = M.V.E
+    steer, args = sim.SC[scenario]
+    args = {**args, **more, "n": min(args["n"], ticks), "every": 1, "surf": surface}
+    table = bytearray(4 * COLUMNS * ticks)
+    e = make()
+    force = b""
+
+    def rd(a, n):
+        return bytes(table[a - TABLE : a - TABLE + n]) if a >= TABLE else e.r(a, n)
+
+    def start():
+        """The car as the rig made it, but turned by YAW."""
+        nonlocal d
+        c = M.Car(e, 0)  # the only one that is left in the list
+        k, q = S(M.math.cos(YAW)), S(M.math.sin(YAW))
+        speed = e.rf32(c.b + 0x5D8)
+        for j in range(5):
+            e.wf32(c.b + 0x40 * j, k, 0, -q, 0, 0, 1, 0, 0, q, 0, k, 0)
+            e.wf32(c.b + 0x5D0 + 16 * j, S(speed * q), 0, S(speed * k), 0)
+        e.call(0x4FF910, eax=c.ph, edx=0, ebx=0, ecx=c.b)
+        if d is None:
+            d = dump(e, SNAP, ranges)
+            d.ranges[-1] = (TABLE, len(table))
+
+        def spun(u, a, n, _):
+            nonlocal force
+            force = e.r(c.b + 0x490, 12) + e.r(c.b + 0x440, 12)
+
+        e.u.hook_add(UC_HOOK_CODE, spun, None, 0x50CD47, 0x50CD47)
+        d.state(f"{name} start {ci} {args['n']}", rd)
+
+    def controls(i, t):
+        if i == 0:
+            start()
+        return steer(i, t)
+
+    def words(*a):
+        return b"".join(e.r(x, 4) for x in a)
+
+    def after(c, i, t):
+        row = words(c.m + 0x44, c.m + 0x30)
+        for o in (0xC4, 0xC8, 0xCC):
+            row += words(*(w + o for w in c.W))
+        row += (
+            force + e.r(c.b + 0x580, 12) + e.r(c.b + 0x5D0, 12) + e.r(c.b + 0x530, 12)
+        )
+        row += words(*(p + 4 for p in c.p[:4])) + words(*(w + 0xF0 for w in c.W))
+        row += words(c.m + 0xCC, c.st + 0x234, c.W[2] + 0xB0, c.W[0] + 0xB0)
+        row += struct.pack(
+            "<I", sum(e.ru32(c.st + 0x210 + 4 * k) << 8 * k for k in range(4))
+        )
+        assert len(row) == 4 * COLUMNS
+        table[4 * COLUMNS * i : 4 * COLUMNS * (i + 1)] = row
+
+    M.V.E = lambda: e
+    try:
+        sim.sim(ci, controls, out=after, **args)
+    finally:
+        M.V.E = make
+    d.state(f"{name} end", rd)
+    return d
+
+
+def runs(out, ranges=None, ticks=180):
+    """Columns per tick. Taken from the drivetrain: 0 steering input, 1 throttle, 2..5 rpm, 6..9 angle step, 10..13 angle of the wheels, 14..19 force and torque
+    accumulators after the wheel spin (0x50cd47). Results: 20..28 position, velocity, angular velocity, 29..32 wheel height, 33..36 spring, 37 steering angle, 38 speed,
+    39 rear grip, 40 front grip, 41 skid states as one number."""
+    d = None
+    for spec in RUNS:
+        d = run(d, ranges, int(ticks), *spec)
+    d.save(out)
+
+
 def rumble(out, steps=400):
     e = M.V.E()
     rnd = random.Random(3)
@@ -401,4 +496,4 @@ if __name__ == "__main__":
     a = sys.argv[1:]
     if len(a) < 2:
         sys.exit(__doc__)
-    dict(calls=calls, race=race, rumble=rumble)[a[0]](*a[1:])
+    dict(calls=calls, race=race, runs=runs, rumble=rumble)[a[0]](*a[1:])
