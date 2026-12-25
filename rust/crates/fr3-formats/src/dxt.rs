@@ -122,6 +122,8 @@ pub struct TextureArchive<'a> {
     pub supplementary_palettes256: &'a [[u8; PALETTE256_BYTES]],
     /// File order, which is also texture selector order. Names can repeat across liveries.
     pub textures: Vec<TextureRecord<'a>>,
+    /// Number of records the header declares. The original (0x4420e0) reads no others.
+    pub declared: usize,
 }
 
 /// Why an archive could not be parsed or a mip decoded. The messages match TypeScript's.
@@ -424,6 +426,7 @@ pub fn parse_textures_dxt(bytes: &[u8]) -> Result<TextureArchive<'_>, Error> {
         palettes16,
         supplementary_palettes256,
         textures,
+        declared: count as usize,
     })
 }
 

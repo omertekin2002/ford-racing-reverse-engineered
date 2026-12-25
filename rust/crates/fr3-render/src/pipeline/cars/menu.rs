@@ -36,6 +36,16 @@ struct Model {
     /// `None` when the files are missing.
     car: Option<CarModel>,
     shadow: Option<usize>,
+    /// It is part of `3DDATA/MISC`, which stays.
+    shared: bool,
+}
+
+impl Model {
+    fn free(self, gpu: &mut Gpu) {
+        if let (Some(car), false) = (self.car, self.shared) {
+            free(gpu, &car.scene.set);
+        }
+    }
 }
 
 /// Releases the pictures and meshes of a set.
@@ -60,9 +70,7 @@ impl MenuModels {
     pub fn race_begins(&mut self, gpu: &mut Gpu, misc: &Arc<ModelSet>) {
         self.misc = Some(misc.clone());
         self.lod_bias = -1.0;
-        for car in self.models.drain(..).filter_map(|m| m.car) {
-            free(gpu, &car.scene.set);
-        }
+        self.models.drain(..).for_each(|m| m.free(gpu));
     }
 
     /// The model of a view at the end of the list, loaded if it is not there yet.
@@ -74,24 +82,29 @@ impl MenuModels {
             return;
         }
         while self.models.len() >= KEPT {
-            if let Some(car) = self.models.remove(0).car {
-                free(gpu, &car.scene.set);
-            }
+            self.models.remove(0).free(gpu);
         }
         let name = view.shape.to_ascii_uppercase();
-        let set = ModelSet::load(gpu, files, &view.set.to_ascii_uppercase().replace('\\', "/")).ok();
+        let directory = view.set.to_ascii_uppercase().replace('\\', "/");
+        // The spray can belongs to the set that is always there.
+        let shared = directory == MISC;
+        let set = match &self.misc {
+            Some(misc) if shared => Some(misc.clone()),
+            _ => ModelSet::load(gpu, files, &directory).ok().map(Arc::new),
+        };
         let shadow = set.as_ref().and_then(|s| s.shape(&format!("{name}_SHADOW")));
         let car = set.and_then(|set| {
             let shape = set.shape(&name)?;
             // 0x5b76b0: the pool of textures begins with those of MISC.
-            let first_slot = (2 + self.misc.as_ref().map_or(0, |m| m.textures.len())) % 8;
-            Some(CarModel::new(Arc::new(set), shape, Lighting::default(), first_slot))
+            let others = self.misc.as_ref().filter(|_| !shared).map_or(0, |m| m.textures.len());
+            Some(CarModel::new(set, shape, Lighting::default(), (2 + others) % 8))
         });
         self.models.push(Model {
             set: view.set.clone(),
             shape: view.shape.clone(),
             car,
             shadow,
+            shared,
         });
     }
 

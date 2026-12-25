@@ -43,6 +43,7 @@ fn read(path: &Path) -> Vec<[u8; 4]> {
 fn compare(name: &str, port: &[[u8; 4]], original: &[[u8; 4]]) -> [f64; 2] {
     let area = match name {
         _ if name.starts_with("render-cars-menu-car") => [160..640, 95..288],
+        _ if name.starts_with("render-cars-menu-instr") => [0..640, 230..335],
         _ if name.starts_with("render-cars-menu") => [0..640, 0..280],
         _ => [0..640, 0..480],
     };

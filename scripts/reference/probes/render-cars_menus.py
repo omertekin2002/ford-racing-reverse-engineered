@@ -2,7 +2,8 @@
 """Models in menu pages of the running ORIGINAL: pictures, the scene lines for fr3-render, and snapshots for the draw calls.
 
   render-cars_menus.py N OUTDIR PAGE[@snapshot] ... [--size 640x480]
-  render-cars_menus.py draws SNAPSHOT OUT.txt          (run with the tools venv) scene lines and draw calls of the page in the snapshot, from the emulator
+  render-cars_menus.py draws SNAPSHOT OUT.txt [X0 Y0 X1 Y1]   (run with the tools venv) scene lines and draw calls of the page in the snapshot, from the
+                                                       emulator; with another area for the views of ui_3d.c, as fractions of the window
 PAGE: car:CAR[:LIVERY[:ANGLE]] the page of the cars (0x4ab480), LIVERY 1..12, ANGLE in radians; for the areas of ui_3d.c (0x4a6830) any module name of navigate.py and keys to press there:
 TROPHY_COLLECTION+Down+Return, CHALLENGE_SELECT+Return+Return (the instructions of a challenge).
 OUTDIR/PAGE.png is the page, PAGE.bare.png the same without the models, PAGE.txt has a line `model` (scene_file.rs) for each model on it."""
@@ -70,9 +71,9 @@ def model_lines(rd, views, car_page):
             continue
         area = f(0x8F3600 + 0x2A4, 4)
         rot, cam = f(v + 0x24, 3), f(v + 0x30, 6)
-        directory = text(v + 0xC8).replace("\\", "/").strip("/").upper()
-        if directory.count("/") < 2:
-            directory += "/" + shape(o)[0]
+        name = shape(o)[0]
+        kind = "CARS" if os.path.isdir(f"{H}/../../../game/3DDATA/CARS/{name}") else "UI"
+        directory = "3DDATA/MISC" if name == "PAINT_CAN" else f"3DDATA/{kind}/{name}"
         out.append(
             line(o, directory, "menu", *area, *f(v + 0x18, 3), *rot, *cam, 1.1344640254974365, f"{u(v + 0x160):08x}", f"{u(v + 0x164):08x}", 0.7)
             + f" {f(v + 0x174)!r} {f(v + 0x178)!r} {(u(v + 0x16C) & 255) / 255 if u(v + 0x168) else 1.0!r} {int(u(v + 0x170) != 0)} {int(u(v + 0x17C) != 0)} 0.0"
@@ -145,13 +146,14 @@ def live(n, out, pages, size):
                 print("FAILED", name, repr(x), flush=True)
 
 
-def draws(snap, out):
+def draws(snap, out, area=None):
     s = importlib.util.spec_from_file_location("render_cars_draws", H + "/render-cars_draws.py")
     cars = importlib.util.module_from_spec(s)
     s.loader.exec_module(cars)
     t = cars.trace.Tracer(snap, None)
     e = t.e
     count = e.ru32(SEEN)
+    size = tuple(e.ru32(0x5B34A4, 2))
     views = sorted({e.ru32(SEEN + 4 + 4 * i) for i in range(min(4, count))})
     car = e.ru32(MODEL) != 0 and not views
     objects = [e.ru32(MODEL), e.ru32(SHADOW)] if car else [x for v in views for x in e.ru32(v + 0x10, 2)]
@@ -162,6 +164,8 @@ def draws(snap, out):
 
     for o in filter(None, objects):
         d = m.u(o + 4) >> 8 & 15
+        if not d:
+            continue  # the spray can of 3DDATA/MISC: the names of its textures are clear already
         db = 0x751B40 + d * 0x118
         model = m.text(m.u(m.u(db + 0x8C) + 4 * (m.u(o + 4) >> 16))).removesuffix("_SHADOW")
         for i in range(m.u(db + 0xF0)):
@@ -170,34 +174,49 @@ def draws(snap, out):
                 t.names[handle(texture)] = f"{d}:{model}#{i}[00]"
     for a, n in ((0x63A034, "BLACK"),):
         t.names[handle(e.ru32(a))] = n
-    lines = ["size %d %d" % e.ru32(0x5B34A4, 2)] + model_lines(e.r, views, car)
     state = dict(t.state)
     keep = dict(cars.draws.PASS)
     cars.draws.PASS.clear()
     # everything that 0x51a830 draws
     cars.draws.PASS.update({f"{x:x}": 1 for x in range(0x51A830, 0x51A8C0)})
-    rows = []
+    if area:
+        # the arguments of 0x516c90 (edges) and 0x516d80 (4 width, 3 height)
+        def other(u, address, size, _):
+            values = {0x516C90: area, 0x516D80: [4 * (area[2] - area[0]), 3 * (area[3] - area[1])]}.get(address)
+            if values:
+                e.wf32(e.reg("esp") + 4, *values)
+
+        e.u.hook_add(cars.UC_HOOK_CODE, other, begin=0x516C90, end=0x516D80)
     calls = [(0x4AB480, 0)] if car else [(DRAW, v) for v in views]
-    for fn, a in calls:
+    for number, (fn, a) in enumerate(calls):
         e.save()
         t.log.clear()
+        lines = model_lines(e.r, [a] if a else [], car)
         e.call(fn, eax=a, max_insn=100_000_000)
-        rows += cars.world.rows(t.log, state)
+        if a:
+            # the drawing has set the area; the plugin moves it later, as the renderer does
+            words = lines[0].split(" ")
+            words[5:9] = [repr(x) for x in e.rf32(0x8F3600 + 0x2A4, 4)]
+            if area:
+                words[4] = "raw"
+            lines = [" ".join(words)]
+        rows = cars.world.rows(t.log, state)
         areas = {" ".join(x.split()[1:5]) for x in t.log if x.startswith("VIEWPORT")}
         rows += [f"viewport {x}" for x in sorted(areas)]
         if os.environ.get("KEEP_LOG"):
             open(out + ".log", "w").write("\n".join(t.log))
         e.restore()
+        name = out if len(calls) == 1 else out.replace(".txt", f"-{number}.txt")
+        open(name, "w").write("\n".join(["size %d %d" % size, *lines, *rows]) + "\n")
+        print(name, len(rows), "rows")
     cars.draws.PASS.clear()
     cars.draws.PASS.update(keep)
-    open(out, "w").write("\n".join(lines + rows) + "\n")
-    print(out, len(lines) - 1, "models", len(rows), "rows")
 
 
 def main():
     a = sys.argv[1:]
     if a[0] == "draws":
-        return draws(a[1], a[2])
+        return draws(a[1], a[2], [float(x) for x in a[3:7]])
     size = "640x480"
     if "--size" in a:
         i = a.index("--size")

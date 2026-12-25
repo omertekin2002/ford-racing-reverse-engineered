@@ -189,7 +189,7 @@ Meshes have an opaque and a translucent surface list. Common state: ZENABLE, ZWR
 | none | aspecenv | base | on: a >= 127/255 | RGB |
 
 Drawn grouped by texture as the track (`render-world.md` 1), which decides between surfaces that lie in one plane (decals): bucket of a texture = (place of the set's first texture in the pool + its number) % 8. The pool holds MISC (first place 2), then the track (6), then the models of the race
-**in alphabetical order of their folders**, each loaded once. Surfaces without a texture form one group over all cars, ordered by first vertex.
+**in alphabetical order of their folders**, each loaded once. A set takes as many places as its `textures.DXT` declares: the files of `78CAP`, `85CAP` and `87CAP` hold two more records than that, which the game never reads. Surfaces without a texture form one group over all cars, ordered by first vertex.
 
 Textures: address wrap unless the texture says clamp (flag byte+0xb bits 3, 4), min/mag linear if bit 5 else point, mip linear if bit 6 else none. No anisotropy, no LOD bias other than what `4169d0(0,8,..)` sets for the track.
 
@@ -368,3 +368,11 @@ Fog c2: 4.5. Traced car draw calls with all constants: `render-cars_trace.py dum
 Checked by a second pass (`scripts/reference/probes/render-cars_check.py`; JAPBF and JAPAF races): opacity and colour truncation, LOD and shadow budgets on the grid, blob shadow, brake lamp fade, zero disc glow, occlusion totals, empty `_DAM` meshes.
 
 - Content of the environment map: `render-world.md`.
+
+Checked with the Rust renderer (`fr3-render`, tests `render-cars_draws.rs` and `render-cars_pictures.rs`; data from `render-cars_draws.py`, `render-cars_menus.py` and `render-cars_live.py`):
+
+- Draw calls and lamps of random poses, liveries, opacities, lamps, lights and views, from the game's own code in the emulator: 25 races with 148 different cars in four scenes each (100 scenes), more scenes on JAPBF, JAPAF and FLORC, split screen and with a ghost: same draws in the same order, same textures, states and numbers.
+- Menu models: turntable (GT90, COBRA, EX at 1280x720), trophy (640x480 and 1280x720), the three areas of INSTR; also in areas of other shapes, with the arguments of `516c90` and `516d80` replaced.
+- Screenshots of the running game, 640x480: at least 99.95 % of the pixels within 2 of 255, except where a lamp query had not finished (`deviations.md`).
+
+Not compared: the models of REWRD (same code as INSTR and TROPH), screenshots of races at other window sizes.

@@ -351,6 +351,8 @@ impl ModelSet {
         let textures = archive
             .textures
             .iter()
+            // The files of three Capris hold two more records than they declare.
+            .take(archive.declared)
             .enumerate()
             .map(|(i, record)| SetTexture {
                 name: record.name().to_ascii_uppercase(),

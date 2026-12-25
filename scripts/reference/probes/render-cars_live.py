@@ -157,6 +157,8 @@ def main():
                 if name == "ghost":
                     # a target that no lap beats: the race goes on (0x4f6590)
                     g.wf(0x8E1620, 0.0)
+                    # its banner needs the HUD, which has not been drawn yet
+                    g.wr(0x4F0DE0, b"\xc2\x08\x00")
                     ghost_laps(g)
                 else:
                     for _ in range(100):
