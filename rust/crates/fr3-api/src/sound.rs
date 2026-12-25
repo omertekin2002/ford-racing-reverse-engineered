@@ -167,6 +167,8 @@ pub struct CarSound {
 /// A listener: the camera of a view with the velocity of the car it films.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Listener {
+    /// Grid index of the car that the view follows: ambience one-shots go by its place on the lap (0x4dbf60).
+    pub car: u8,
     /// Camera axes and position.
     pub camera: Mat,
     /// Velocity of the car.
@@ -186,7 +188,7 @@ pub struct RaceSound {
     pub mode: i32,
     /// Race state.
     pub race_state: i32,
-    /// Matrices of the animated track objects, in track order.
+    /// Positions of the animated track objects (matrix translations), in track order.
     pub animated: Vec<Vec3>,
     /// Length of the tick.
     pub tick_dt: f32,
