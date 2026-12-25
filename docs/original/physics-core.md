@@ -12,7 +12,7 @@ Original: `game/fr3.exe`, `physics\physics.c` (0x004f9900..0x005018f0). Read fro
 | `physics-core_numbers.py` | text-number parser against the values in the running game (280 numbers, 0 differ) |
 | `physics-core_fpu.py N` | live game: x87 control word of every thread, time-step globals |
 | `sim-core_cases.py` | makes the test data of `fr3-sim/tests/sim-core_*`: single substeps of cars and props, list upkeep, whole substeps with contacts, settling, masses of all 148 cars, databases, creation, placing, replay bits |
-| `sim-core_races.py` | snapshots of races of every mode, the demo and split screen in the live game before their first tick, and ticks of them: data of `fr3-sim/tests/sim-core_race.rs` (race creation and 700 whole ticks of each: 0 bits differ) |
+| `sim-core_races.py` | snapshots of races of every mode, the demo and split screen in the live game before their first tick, and ticks of them: data of `fr3-sim/tests/sim-core_race.rs` (race creation and 700 whole ticks of each: 0 bits differ); `sweep`: all 148 cars on 25 tracks, creation and 500 ticks each: 0 bits differ |
 | `physics-core_sym.py ADDR`, `_dis.py ADDR` | listings with the x87 stack resolved to one expression per store, constants inlined (useful for any numeric function) |
 
 Other specs own the forces: `car-tyres-suspension.md` (tyres, ground, aero), `collision.md` (walls, bodies, props), `car-drivetrain.md` (model step), `race-flow.md` (frame timing). This file says when they run and what is done with their result.

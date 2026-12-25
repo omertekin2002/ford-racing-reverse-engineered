@@ -292,7 +292,9 @@ fn a_replay_is_the_race_again() {
 /// Races of `sim-core_races.py sweep`, in the folder that FR3_SWEEP names: all cars on many tracks. Too much data to keep.
 #[test]
 fn sweep() {
-    let Some(folder) = std::env::var_os("FR3_SWEEP") else { return };
+    let Some(folder) = std::env::var_os("FR3_SWEEP") else {
+        return;
+    };
     let mut bad = Vec::new();
     for entry in std::fs::read_dir(folder).unwrap() {
         let path = entry.unwrap().path();
