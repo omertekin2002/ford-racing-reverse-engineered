@@ -879,7 +879,7 @@
 004b7660	feedback_alpha_set	
 004dc1e0	car_visual_update	per frame, stack dt: hubs, wheels, suspension, lamps, exhaust flames, spoiler
 004dc6e0	car_hub_pose	
-004dc760	car_wheel_pose	spin, static/moving swap at 25 rpm
+004dc760	car_wheel_pose	spin, static/moving swap at 200 rpm
 004dc570	car_suspension_arm_pose	
 004dcd10	car_exhaust_flame_parts	
 004dc480	car_spoiler_update	
@@ -1579,3 +1579,8 @@
 004daa60	ambient_start	plays only while the player's camera is not a trackside one
 004db150	ambient_channel_create	sets the sample rate as frequency for static and animated sounds
 004726c0	snd_init	volume table 0x8b1b40
+004e43c0	director_list_set	first of list 6..10: +0,+18,+8,+10,+20
+004ebb00	input_replay_other_player	
+004ddfd0	cars_publish_view_opacity	
+004d95d0	mounting_car_scale	
+004380c0	model_camera_duration	

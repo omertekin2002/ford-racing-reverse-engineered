@@ -646,6 +646,17 @@ impl Geometry {
         self.index(ix, iz)
     }
 
+    /// The grid has a cell at a point (0x45e4e0). Skid marks and light areas belong to cells.
+    pub fn has_cell(&self, x: f32, z: f32) -> bool {
+        self.cell_at(x, z).is_some_and(|i| self.cell(i).is_some())
+    }
+
+    /// Column and row of a point; they may lie outside of the grid.
+    pub fn place(&self, x: f32, z: f32) -> [i32; 2] {
+        let (column, row) = self.column_row(x, z);
+        [column, row]
+    }
+
     /// The cells that a query looks into: the one of the point and the three next to its nearest corner.
     fn neighbours(&self, x: f32, z: f32) -> [Option<usize>; 4] {
         let (ix, iz) = self.column_row(x, z);

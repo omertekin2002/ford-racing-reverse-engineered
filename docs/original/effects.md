@@ -15,6 +15,7 @@ Original: `game/fr3.exe`, library particle code 0x468ef0..0x471f30 and game code
 | `effects_emitters.py [TRACK]` | emitters, leaf boxes, snow of every track, from the files | - |
 | `effects_live.py N DIR` | photographs and pool counts in the running game | - |
 | `effects_live2.py N DIR` | control word, split-screen share, leaf boxes, slot textures, blur while paused, in the running game | - |
+| `sim-effects_vectors.py` | the port (`fr3-sim/src/effects`): whole ticks of wheel effects, flames, sparks, particles, snow, leaves, streaks, car parts, light on cars, on random cars on four tracks and with two players; the same calls inside real races; colours | every stored number equal: 240 episodes of 1 to 30 ticks, 300 calls of races, 600 colours |
 
 **The Python probes are the authoritative form of this spec**; the text gives the same rules. Not here: exhaust flame *meshes* and lamp flares (`render-cars.md` 3.5, 11), sun and street-lamp flares
 (`render-world.md` 7), bloom, depth of field (`render-world.md` 9), movable cones, barrels, fragments (`collision.md` 8), gate and mode cones (modes specs).
@@ -24,11 +25,12 @@ Conventions: metres, seconds, y up. **Arithmetic: f64 operations; every stored v
 `unit(v)` of a zero vector = 0. `frac(x)` (0x42acd0) = x - trunc(x) under that rounding mode, so negative for negative x (an emulator left in round-to-nearest gives x minus the nearest integer, which is wrong).
 
 Random generators: `r16` = engine 16-bit LCG at 0x899220: `s = (s*0x196611 + 0x3c6ef35f) & 0xffff`, value `s/65536` (from 1: 22896, 33743, 11806, 63325); used by all particles and wheel effects.
-`r15` = the ANSI generator `s = s*0x41c64e6d + 0x3039`, value `((s >> 16) & 0x7fff) * 3.05185094e-05` (0..1 inclusive); engine seed 0x58f3d4 (snow, sparks, leaves), app seed 0x59261c (boost flame). Only their statistics matter to the eye.
+`r15` = the ANSI generator `s = s*0x41c64e6d + 0x3039`, value `((s >> 16) & 0x7fff) * 3.05185094e-05` (0..1 inclusive); engine seed 0x58f3d4 (snow, sparks, leaves), app seed 0x59261c (boost flame). Only their statistics matter to the eye. The engine and the app generator begin with the time of day at program start (0x42ade0; the state before the first flake of a run equals the app seed), so no two runs of the original are the same.
 
 ## 1. Order
 
 Simulation, per tick:
+0. For every car, after its boost flame strength (0x4e05c0): boost flame emitters 0x4e06b0 (section 4.4). The exhaust smoke (4.5) is set later, while the picture is drawn (0x4df0d0 -> 0x4dc1e0), so its emitters stand where the car was one tick before.
 1. For every car, at the end of its update (0x4e0059, only for cars that are updated): **wheel effects** 0x517930 (section 4): switches the wheel emitters on or off and writes the skid strips.
    A car that is taken out of play has all its emitters switched off (0x4dcee0).
 2. 0x514f60(T), once per pass of the main loop, after all entities: particles 0x4697f0, snow 0x46b4a0, sparks 0x46bb70, leaf boxes 0x46cc10, thrown leaves 0x46d040, speed streak phase 0x51a470, blur phase 0x51a570 (`+= T`). T is the tick length, also for particles.
@@ -195,7 +197,7 @@ Each car has 4 x 0x3c bytes (car data +0x280): +00 skid state, +04 skid timer, +
 
 Once per call: `big = trunc(r16()*3) + 2` (2, 3 or 4: which rear wheel throws the big cloud this tick; 4 = none).
 Per wheel i (0 FL, 1 FR, 2 RL, 3 RR; needs a known ground surface under it):
-- pos = wheel position (car matrix * wheel local position + car position) with y replaced by the wheel's ground height (wheel +0x98);
+- pos = car matrix * place of the hub **in the drawn model** (first node of `HUB_*`, +0x10; `render-cars.md` 3.1: as the last picture left it) + car position, with y replaced by the wheel's ground height (wheel +0x98);
 - dir, speed = unit and length of the body velocity (body +0x5d0); rpm = |W+0xc4|; grounded = wheel +0xfc;
 - lat = clamp(slip angle in degrees / 90, 0, 1) (0x512460); slip = clamp(slip percentage * 0.01, 0, 1) (0x5123d0);
 - tex = average colour of the ground texture; ground = tex * ground vertex colour / 255 per channel (trunc).
@@ -286,7 +288,7 @@ Kind of mark per surface id, for (sliding, rolling), table 0x8b0990 set by 0x517
 - (2, 0): SAND_WET_PACIFIC, SEA_BED_PACIFIC, SEA_SHORE_PACIFIC
 - (0, 0): CONCRETE_ENGLAND, LEAVES_ENGLAND, KERB_OVAL, GRASS_SHORT_PACIFIC, STREAM_ALASKA, STREAM_PACIFIC, STREAM_FAST_PACIFIC, WATERFALL, no match
 
-    sliding = speed >= 0.3 and (slip > 0.9 or lat > 0.25)
+    sliding = speed > 0.3 and (slip > 0.9 or lat > 0.25)
     kind = table[surface][sliding];  if kind == 2 and speed < 4 and not sliding: 0;  if not grounded: 0
 
 0x517e60(wheel, kind). half = tyre WIDTH * (kind 2: 0.6, kind 1: 0.5). N = ground normal, X = wheel's right axis; side = cross(cross(N, X), N). Edge points: P = (pos.x, ground height + 0.02, pos.z) +- side * half * N.y; the + point is the first of the pair (u = 0), the - point the second (u = 1). facing = |dot(dir, wheel forward)|.
@@ -325,7 +327,8 @@ Draw 0x471850, entry i, blend SRCALPHA / ONE, texture M `SPARK`, colour (255, g,
 
 ## 7. Snow [P]
 
-`SNOW_DENSITY` in `3DDATA/TRACKS/CONFIGS/<TRACK>.CFG`: flakes per player = trunc(density * 600). It is 1 on **ALASBF, ALASBR, ENGCF, ENGCR, PACCF, PACCR** (600 flakes, confirmed live) and 0 elsewhere.
+`SNOW_DENSITY` in `3DDATA/TRACKS/CONFIGS/<TRACK>.CFG`: flakes per player = trunc(density * 600). It is 1 on **ALASBF and ALASBR** only (600 flakes, confirmed live) and 0 elsewhere: the files of ENGCF, ENGCR, PACCF and PACCR
+have the tag twice, first 1, then 0, and the last one counts (ENGCF live: 0 flakes).
 Flake: +00 position, +10 velocity, +20 floor, +24 age, +28 top alpha. Per tick and player, C = camera position:
 
     v = (C - previous C) * 45;  v.y *= 0.15                                   // 45 fixed, not 1/T
@@ -339,8 +342,8 @@ Draw 0x470980: white, alpha trunc(min(age*1.2, top alpha)*255), square of half w
 
 ## 8. Leaves
 
-**Falling boxes.** Each record of `<TRACK>_FALLING_LEAVES` (ENGAF/R 5, ENGBF/R 4, ENGCF/R 15; the five of ENGAF read live) is a box: centre c = record transform * middle of the shape's box; axes X, Y, Z = rotated (max x, 0, 0), (0, max y, 0), (0, 0, max z) of the shape. 128 leaves (0x40 bytes) per box. Start (0x46c480), one draw per component, in the order X, Y, Z, velocity (and one unused number before and one after each leaf):
-pos = c + Z*(r-0.5) + Y*(2r-0.6) + X*(r-0.5); vel = (+-1 * 2.5*0.9, -(5r+5)*0.25, +-1 * 2.5*0.9). Update 0x46cc10, only while a camera is within 120 m of c: if pos.y < c.y - 11.5 - r: pos = c + Z*(r-0.5) + Y*(2 - 0.3r) + X*(r-0.5), age 0; then age += T, pos += vel*T; box time += T.
+**Falling boxes.** Each record of `<TRACK>_FALLING_LEAVES` (ENGAF/R 5, ENGBF/R 4, ENGCF/R 15; the five of ENGAF read live) is a box: centre c = record transform * middle of the shape's box; axes X, Y, Z = rotated (max x, 0, 0), (0, max y, 0), (0, 0, max z) of the shape. 128 leaves (0x40 bytes) per box. Start (0x46c480), one draw per component (four, the fourth unused), then velocity (and one unused number before and one after each leaf):
+pos = c + Z*(r-0.5) + Y*(2r-0.6) + X*(r-0.5), drawn in the order Z, Y, X (so they lie in memory: +0x20 Z, +0x30 Y, +0x40 X; the box records are 0x80 bytes apart); vel = (+-1 * 2.5*0.9, -(5r+5)*0.25, +-1 * 2.5*0.9). Update 0x46cc10, only while a camera is within 120 m of c: if pos.y < c.y - 11.5 - r: pos = c + Z*(r-0.5) + Y*(2 - 0.3r) + X*(r-0.5), age 0; then age += T, pos += vel*T; box time += T.
 Drawn within 120 m, opacity 1 up to 90 m, then (120 - d)/30.
 
 **Thrown up by wheels** (FOLIAGE ground = LEAVES_ENGLAND; 0x5199a0, 0x46d200) **[P]**: only with speed >= 4 and rpm >= 20; velocity given = dir*speed*(-0.8), y += rpm*0.0085. Its length s must exceed 15 (18.75 m/s without wheelspin).
@@ -374,7 +377,8 @@ Strength from 0x4f2000, called each tick by the DRAFTING and RELAY modes for the
 Texture `SPEED_STREAK`, u = scroll at the border and scroll + 1 at the inner end; v = 1 at the left (or upper) corner and 0 at the right (lower) one on even wedges, the other way round on odd ones. The inner corner is border corner moved toward the centre to exactly W/8 pixels from it; rhw 1 at the border and 0.25 inside (perspective); ONE/ONE.
 
 ## 11. Not determined
+- What a texture `ANIMATED<n>` does to the colour of dirt: the original takes the average of the picture that is shown. No shipped track has one on its ground.
 - UNVERIFIED: the point sampling of the 256x256 copy (section 9) was read from the sampler states, not measured in a picture.
 - UNVERIFIED: sparks from movable objects (section 6) were read from code, not seen live.
 - Sort order between buckets when ZWRITE effects exist (none do).
-- The probes for section 4 to 10 build their own car and wheel records in memory. That the callers fill these records as described was read from code; only smoke, boost flame, skids and snow were also watched in a race.
+- The probes for section 4 to 10 build their own car and wheel records in memory; `sim-effects_vectors.py race` then compared the calls that the game itself makes (wheels, flames, sparks at walls, the update once per tick).

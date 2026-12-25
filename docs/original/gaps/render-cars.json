@@ -66,7 +66,7 @@
    "id": "render-cars-06",
    "title": "Moving-wheel mesh switches at the wrong speed and for all wheels together",
    "severity": "major",
-   "original": "WHEEL_MOVING replaces WHEEL_STATIC per wheel when |rpm| > 25 (about 2.6 rad/s) (section 3.2)",
+   "original": "WHEEL_MOVING replaces WHEEL_STATIC per wheel when |rpm| > 200 (about 21 rad/s) (section 3.2)",
    "rust_now": "All wheels switch when the fastest wheel reaches 12 rad/s",
    "rust_files": [
     "rust/crates/fr3-render/src/renderer.rs",

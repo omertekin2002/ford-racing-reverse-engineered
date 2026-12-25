@@ -81,7 +81,7 @@
    "id": "effects-07",
    "title": "No falling snow",
    "severity": "major",
-   "original": "effects.md 7: 600 flakes per player around the camera on ALASBF/R, ENGCF/R and PACCF/R (SNOW_DENSITY 1 in the track .CFG), 0.12 m half width, fall 7.5..16 m/s, respawned ahead of the camera's motion.",
+   "original": "effects.md 7: 600 flakes per player around the camera on ALASBF/R (SNOW_DENSITY 1 in the track .CFG), 0.12 m half width, fall 7.5..16 m/s, respawned ahead of the camera's motion.",
    "rust_now": "Missing; SNOW_DENSITY is not used.",
    "rust_files": [
     "rust/crates/fr3-play/src/game.rs",

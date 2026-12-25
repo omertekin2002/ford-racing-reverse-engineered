@@ -1,53 +1,179 @@
-//! Particles, tyre smoke, dirt, skid marks, sparks, snow, leaves, blur, streaks (`effects.md`). Owner: sim-effects.
+//! Particles, tyre smoke, dirt, skid marks, sparks, snow, leaves, blur, streaks (`effects.md`), and the moving parts and the light of the drawn cars
+//! (`render-cars.md` 3, 6, 9). Owner: sim-effects.
+//!
+//! | when | what |
+//! |---|---|
+//! | a race is made | [`create`] for the track, then [`create_car`] for each car, before the first [`parts::pose`] |
+//! | update of a car | [`exhausts`], [`wheels`], or [`car_off`] when it is out |
+//! | a contact | [`sparks`] |
+//! | once per tick, after all entities | [`update`] |
+//! | after that, before the cameras | [`after_tick`]: what the original does when it draws |
+//! | for the renderer | [`draw`] |
 
+pub mod colour;
+pub mod draw;
+mod exhaust;
+pub mod files;
+pub mod leaves;
+pub mod light;
+pub mod particles;
+pub mod parts;
+pub mod skids;
+pub mod snow;
+pub mod sparks;
+pub mod streaks;
+pub mod wheels;
+
+use crate::data::{CarModel, EffectSet};
+use crate::world::car::Exhaust;
+use crate::world::effects::{Effects, Particles};
 use crate::world::{CarId, World};
-use fr3_api::draw::EffectsDraw;
-use fr3_base::Vec3;
+use fr3_base::mem::Field;
+use fr3_base::rng::Lcg;
+use fr3_base::{Vec3, r};
+
+pub use draw::draw;
+
+/// The number of an effect that must exist. A missing one stops the original too.
+fn effect(e: &Effects, name: &str) -> usize {
+    particles::find(&e.defs, name).unwrap_or_else(|| panic!("no effect {name} in EFFECTS/INCLUDE.INC"))
+}
+
+/// The eye of each player's view (0x4ebd30).
+fn eyes(w: &World) -> [Option<Vec3>; 2] {
+    std::array::from_fn(|player| {
+        let director = w.directors.iter().find(|d| d.player == player as i32)?;
+        Some(w.cameras[director.active?.i()].matrix.pos)
+    })
+}
 
 /// 0x514f60, once per tick after all entities.
 pub fn update(w: &mut World) {
-    let _ = w;
-    todo!("sim-effects: 0x514f60")
+    let eyes = eyes(w);
+    let dt = w.clock.tick_dt;
+    let (e, engine) = (&mut w.effects, &mut w.rng.engine);
+    e.particles.update(&mut particles::Births {
+        defs: &e.defs,
+        rng: &mut w.rng.particles,
+        share: e.share,
+        counter: &mut e.share_counter,
+        camera: eyes[0],
+        dt,
+    });
+    for (snow, eye) in e.snow.iter_mut().zip(eyes) {
+        if let Some(eye) = eye {
+            snow::update(snow, engine, eye, dt);
+        }
+    }
+    sparks::update(&mut e.sparks, dt);
+    leaves::update_boxes(&mut e.leaf_boxes, engine, &eyes, dt);
+    leaves::update_thrown(&mut e.thrown, dt);
+    streaks::update(&mut e.streaks, dt);
+    e.blur_phase = (r(e.blur_phase) + dt).s();
+}
+
+/// What the original changes while it draws the cars after a tick (0x4df0d0 for each car, 0x514ac0): parts, exhaust smoke, light.
+pub fn after_tick(w: &mut World) {
+    for car in w.car_updates.clone() {
+        parts::pose(w, car, w.clock.tick_dt);
+    }
+    light::update(w);
 }
 
 /// 0x517930: wheel effects of a car, at the end of its update.
 pub fn wheels(w: &mut World, car: CarId) {
-    let _ = (w, car);
-    todo!("sim-effects: 0x517930")
+    wheels::update(w, car);
 }
 
-/// 0x4e06b0 and 0x4dca60: boost flame and exhaust smoke of a car.
+/// 0x4e06b0: boost flame of a car. (Its exhaust smoke belongs to the picture: [`after_tick`].)
 pub fn exhausts(w: &mut World, car: CarId) {
-    let _ = (w, car);
-    todo!("sim-effects: 0x4e06b0")
+    exhaust::flame(w, car);
 }
 
 /// 0x4dcee0: switches all emitters of a car off.
 pub fn car_off(w: &mut World, car: CarId) {
-    let _ = (w, car);
-    todo!("sim-effects: 0x4dcee0")
+    let c = &w.cars[car.i()];
+    let p = &mut w.effects.particles;
+    for wheel in c.wheel_effects.iter().flat_map(|w| w.iter()) {
+        if let Some(group) = wheel.group {
+            p.group_off(group);
+        }
+    }
+    for id in c.boost_emitters.iter().chain(&c.exhaust_emitters) {
+        if let Some(e) = p.emitter(*id) {
+            e.off();
+        }
+    }
 }
 
 /// 0x46bd50: sparks at a contact.
 pub fn sparks(w: &mut World, contact: Vec3, up: Vec3, velocity: Vec3, ground: f32) {
-    let _ = (w, contact, up, velocity, ground);
-    todo!("sim-effects: 0x46bd50")
+    sparks::emit(&mut w.effects.sparks, &mut w.rng.engine, contact, up, velocity, ground);
 }
 
-/// 0x4f2000: slipstream streaks of the viewed car.
-pub fn slipstream(w: &mut World, car: CarId) {
-    let _ = (w, car);
-    todo!("sim-effects: 0x4f2000")
+/// 0x514f20 and 0x44d850, at program start, in the original's order: snow of two players, sparks, thrown leaves, streaks. The engine's generator
+/// begins with the time of day there.
+fn at_program_start(e: &mut Effects, rng: &mut Lcg) {
+    e.snow = vec![snow::start(rng), snow::start(rng)];
+    e.sparks = sparks::start(rng);
+    e.thrown = leaves::ring(rng);
+    e.streaks = streaks::start(rng);
 }
 
-/// 0x469110, 0x46b140, 0x46c480: pools and track emitters of a new race.
-pub fn create(w: &mut World, set: &crate::data::EffectSet) {
-    let _ = (w, set);
-    todo!("sim-effects: 0x469110")
+/// 0x469110, 0x46b450, 0x463120, 0x46f050: pools and emitters of a new race. [`create_car`] follows for each car.
+///
+/// What the original keeps from race to race (flakes, places of the sparks, phase of the streaks) starts anew here: it only decides where a flake is
+/// in the first moments.
+pub fn create(w: &mut World, set: &EffectSet) {
+    let e = &mut w.effects;
+    *e = Effects::zero();
+    at_program_start(e, &mut w.rng.engine);
+    e.defs = set.defs.clone();
+    e.particles = Particles::new();
+    for &(effect, position, direction, speed) in &set.emitters {
+        let group = e.particles.add_group(&e.defs, &[effect]);
+        let id = e.particles.groups[group.i()].emitters[0];
+        if let Some(emitter) = e.particles.emitter(id) {
+            emitter.position = position;
+            (emitter.direction, emitter.speed) = (direction, speed);
+            emitter.on = 1;
+        }
+    }
+    for snow in &mut e.snow {
+        snow::set_density(snow, set.snow);
+    }
+    e.leaf_boxes = leaves::boxes(&set.leaf_boxes, &mut w.rng.engine);
+    e.strips = skids::empty();
+    e.sun = set.sun.clone().unwrap_or_else(files::no_sun);
+    e.light_areas = set.light_areas.clone();
+    e.texture_colours = set.texture_colours.clone();
+    // 0x49f847: with two humans every second particle is left out
+    e.share = if w.flow.race.humans == 2 { 0.5 } else { 1.0 };
 }
 
-/// What the renderer needs (0x51ba30).
-pub fn draw(w: &World) -> EffectsDraw {
-    let _ = w;
-    todo!("sim-effects: 0x51ba30")
+/// 0x518440 and 0x4de410: the emitters of a car and the parts of its model that move. The cars follow in the order in which they are made; then
+/// `parts::pose(w, car, 0.0)` puts the parts in place when the body has settled (0x4de28f).
+pub fn create_car(w: &mut World, car: CarId, model: &CarModel) {
+    let e = &mut w.effects;
+    let c = &mut w.cars[car.i()];
+    c.hubs = model.hubs;
+    c.has_flames = model.has_flames;
+    c.has_spoiler = model.has_spoiler;
+    c.exhausts = model.exhausts.len() as i32;
+    let point = |&(position, angles): &(Vec3, Vec3)| Exhaust { position, angles };
+    c.exhaust_points = model.exhausts.iter().map(point).collect();
+    c.wheel_effects = Some(wheels::create(e));
+    let mut emitters = |name: &str, n: usize| {
+        let effects = vec![effect(e, name); n];
+        let group = e.particles.add_group(&e.defs, &effects);
+        e.particles.groups[group.i()].emitters.clone()
+    };
+    c.boost_emitters.copy_from_slice(&emitters("BOOST", 2));
+    if !c.exhaust_points.is_empty() {
+        let n = c.exhaust_points.len().min(c.exhaust_emitters.len());
+        c.exhaust_emitters[..n].copy_from_slice(&emitters("EXHAUST", n));
+    }
+    if e.car_lights.len() <= car.i() {
+        e.car_lights.resize_with(car.i() + 1, Field::zero);
+    }
 }

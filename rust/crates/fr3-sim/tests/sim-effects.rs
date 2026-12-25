@@ -1,0 +1,355 @@
+//! The effects against the original's code on cars that are thrown around on four tracks. The files are made by
+//! `scripts/reference/probes/sim-effects_vectors.py`, which also tells what an episode is. Others can be given in `SIM_EFFECTS_EPISODES`
+//! (`TRACK=path`, separated by commas).
+
+mod track;
+
+use fr3_base::mem::{Error, Field, Image, Loader, assert_same, differences};
+use fr3_base::{Vec3, r};
+use fr3_sim::World;
+use fr3_sim::effects::{self, light, skids};
+use fr3_sim::track::ground::Geometry;
+use fr3_sim::world::CarId;
+use fr3_sim::world::effects::{Emitter, Particle, Particles};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+const ARGS: u32 = 0x7ff1_0000;
+const COLOURS: u32 = 0x7ff2_0000;
+
+/// A contact: tick, place, up axis, velocity, height of the ground.
+type Contact = (u32, [f32; 10]);
+
+struct Track {
+    geometry: Arc<Geometry>,
+    set: fr3_sim::data::EffectSet,
+}
+
+fn load_track(name: &str, file: &[u8]) -> Track {
+    let marks = Image::state(file, "marks").unwrap();
+    let surface = World::load(&marks).unwrap().flow.default_surface;
+    let set = track::with_files(name, |files| {
+        effects::files::effect_set(&track::file, files, track::texture_colours(name)).unwrap()
+    });
+    Track {
+        geometry: track::geometry(name, surface),
+        set,
+    }
+}
+
+/// The world of an image with what comes from files.
+fn world(image: &Image, t: &Track) -> World {
+    let mut w = World::load(image).unwrap();
+    track::attach(&mut w, &t.geometry);
+    for wheel in w
+        .cars
+        .iter_mut()
+        .flat_map(|c| c.wheel_effects.iter_mut())
+        .flat_map(|w| w.iter_mut())
+    {
+        t.geometry.recall(&mut wheel.ground);
+    }
+    w.effects.light_areas = t.set.light_areas.clone();
+    w.effects.texture_colours = t.set.texture_colours.clone();
+    light::attach(&mut w.effects);
+    w
+}
+
+fn arguments(image: &Image) -> Result<(u32, Vec3, Vec<Contact>), Error> {
+    let m = Loader::new(image);
+    let n = m.get::<u32>(ARGS + 16)?;
+    let row = |i: u32| Ok((m.get(ARGS + 32 + 44 * i)?, m.get(ARGS + 36 + 44 * i)?));
+    Ok((
+        m.get(ARGS)?,
+        m.get(ARGS + 4)?,
+        (0..n).map(row).collect::<Result<_, _>>()?,
+    ))
+}
+
+fn run(w: &mut World, ticks: u32, step: Vec3, contacts: &[Contact]) {
+    let dt = w.clock.tick_dt;
+    for tick in 0..ticks {
+        for car in w.car_updates.clone() {
+            effects::wheels(w, car);
+            effects::exhausts(w, car);
+        }
+        for (_, c) in contacts.iter().filter(|c| c.0 == tick) {
+            let v = |i: usize| Vec3::new(c[i], c[i + 1], c[i + 2]);
+            effects::sparks(w, v(0), v(3), v(6), c[9]);
+        }
+        effects::update(w);
+        effects::after_tick(w);
+        for c in &mut w.cars {
+            c.matrix.pos = c.matrix.pos.plus_scaled(c.velocity, dt);
+        }
+        for d in &w.directors {
+            let eye = &mut w.cameras[d.active.unwrap().i()].matrix.pos;
+            *eye = eye.zip(step, |a, b| (r(a) + b).s());
+        }
+    }
+}
+
+/// What a state is made for.
+enum Work {
+    /// An episode of so many ticks, the step of the cameras, contacts.
+    Episode(u32, Vec3, Vec<Contact>),
+    /// One call that the game made.
+    Call(String),
+}
+
+impl Work {
+    fn new(kind: &str, image: &Image) -> Self {
+        if kind == "before" {
+            let (ticks, step, contacts) = arguments(image).unwrap();
+            Self::Episode(ticks, step, contacts)
+        } else {
+            Self::Call(kind.into())
+        }
+    }
+
+    fn run(&self, w: &mut World, image: &Image) {
+        match self {
+            Self::Episode(ticks, step, contacts) => run(w, *ticks, *step, contacts),
+            Self::Call(call) => {
+                let (name, car) = call.split_once(' ').unwrap_or((call, "0"));
+                let car = CarId::new(car.parse().unwrap());
+                match name {
+                    "wheels" => effects::wheels(w, car),
+                    "flame" => effects::exhausts(w, car),
+                    "off" => effects::car_off(w, car),
+                    "update" => effects::update(w),
+                    "sparks" => {
+                        let [contact, up, velocity]: [Vec3; 3] = Loader::new(image).get(ARGS).unwrap();
+                        let ground = Loader::new(image).get(ARGS + 36).unwrap();
+                        effects::sparks(w, contact, up, velocity, ground);
+                    }
+                    _ => panic!("{name}"),
+                }
+            }
+        }
+    }
+
+    /// Kind and number of ticks.
+    fn label(&self) -> (String, u32) {
+        match self {
+            Self::Episode(ticks, ..) => ("episode".into(), *ticks),
+            Self::Call(call) => (call.split(' ').next().unwrap_or_default().into(), 1),
+        }
+    }
+}
+
+fn check(name: &str, file: &[u8]) {
+    let t = load_track(name, file);
+    let (mut before, mut bad, mut done) = (None, BTreeMap::new(), BTreeMap::<String, u32>::new());
+    Image::each(file, |state, image| {
+        if state == "marks" {
+            let m = Loader::new(&image);
+            let table = m.ptr(0x8b_0990).unwrap();
+            for i in 0..45 {
+                let [slides, rolls]: [i32; 2] = m.get(table + 8 * i).unwrap();
+                let own = [skids::mark(i as u8, true), skids::mark(i as u8, false)];
+                assert_eq!(own, [slides, rolls], "surface {i}");
+            }
+            let colours = m.array::<u32>(COLOURS, t.set.texture_colours.len()).unwrap();
+            let names = track::texture_names(name);
+            for (i, (own, want)) in t.set.texture_colours.iter().zip(&colours).enumerate() {
+                // an animated texture has the colour of its present picture; the ground of no track has one
+                if !names[i].starts_with("ANIMATED") {
+                    assert_eq!(own, want, "{name}: colour of {}", names[i]);
+                }
+            }
+            return;
+        }
+        let (number, when) = state.split_once(' ').unwrap();
+        if when != "after" {
+            let work = Work::new(when, &image);
+            let mut w = world(&image, &t);
+            work.run(&mut w, &image);
+            before = Some((work, w));
+            return;
+        }
+        let (work, w) = before.take().unwrap();
+        let (kind, ticks) = work.label();
+        *done.entry(kind.clone()).or_default() += 1;
+        let want = world(&image, &t);
+        let mut d = Vec::new();
+        for (part, lines) in [
+            ("effects", differences(&w.effects, &want.effects)),
+            ("cars", differences(&w.cars, &want.cars)),
+            ("rng", differences(&w.rng, &want.rng)),
+        ] {
+            d.extend(lines.into_iter().map(|l| format!("{part}.{l}")));
+        }
+        if !d.is_empty() {
+            let shown = d[..d.len().min(30)].join("\n   ");
+            bad.insert(
+                number.to_string(),
+                format!(
+                    "{name} {number}, {kind}, {ticks} ticks: {} values differ\n   {shown}",
+                    d.len()
+                ),
+            );
+        }
+    })
+    .unwrap();
+    println!("{name}: {done:?}, {} differ", bad.len());
+    let shown: Vec<_> = bad.into_values().take(3).collect();
+    assert!(shown.is_empty(), "\n{}", shown.join("\n"));
+}
+
+macro_rules! files {
+    ($($test:ident $track:literal $file:literal)*) => {$(
+        #[test]
+        fn $test() {
+            check($track, include_bytes!(concat!("data/sim-effects_", $file, ".bin")));
+        }
+    )*};
+}
+files! {
+    light_areas "JAPBF" "japbf"
+    leaves "ENGCF" "engcf"
+    fire_mud_and_water "PACBF" "pacbf"
+    snow "ALASBF" "alasbf"
+    two_players "JAPBF" "two"
+    a_race_as_the_game_plays_it "PACBF" "race"
+}
+
+/// The colours that 0x46faa0 gives particles by their curves.
+#[test]
+fn colours_of_particles() {
+    let vectors: Vec<[u32; 6]> = serde_json::from_str(include_str!("data/sim-effects_colours.json")).unwrap();
+    assert!(vectors.len() >= 600);
+    for v in vectors {
+        let [start, end, change, fade, t, want] = v;
+        let p = Particle {
+            start_colour: start,
+            end_colour: end,
+            curves: [0, change as u8, fade as u8, 0],
+            t: f32::from_bits(t),
+            ..Particle::zero()
+        };
+        assert_eq!(effects::particles::colour(&p), want, "{v:x?}");
+    }
+}
+
+/// Pools, track emitters, leaf boxes and the emitters of the cars that the port makes from the files are those of a race that the original has made.
+#[test]
+fn a_new_race_has_the_emitters_of_the_original() {
+    let cars = fr3_formats::data::cars::Databases::load(&track::file).unwrap();
+    for (name, file) in [
+        ("JAPBF", &include_bytes!("data/sim-effects_japbf.bin")[..]),
+        ("ENGCF", include_bytes!("data/sim-effects_engcf.bin")),
+        ("PACBF", include_bytes!("data/sim-effects_pacbf.bin")),
+        ("ALASBF", include_bytes!("data/sim-effects_alasbf.bin")),
+        ("JAPBF", include_bytes!("data/sim-effects_two.bin")),
+    ] {
+        let t = load_track(name, file);
+        let want = world(&Image::state(file, "marks").unwrap(), &t);
+        let mut w = want.clone();
+        effects::create(&mut w, &t.set);
+        // the list of the cars begins with the one that was made last
+        for car in w.car_updates.clone().into_iter().rev() {
+            let number = w.db.cars[w.cars[car.i()].record.unwrap().i()].index;
+            let record = cars.cars.iter().find(|c| c.index == number).unwrap();
+            let folder = format!("CARS/{}", cars.shape(record));
+            let model = track::with_files(&folder, |f| effects::files::car_model(f).unwrap());
+            effects::create_car(&mut w, car, &model);
+            let (own, want) = (&w.cars[car.i()], &want.cars[car.i()]);
+            assert_eq!(
+                (own.has_flames, own.has_spoiler, own.exhausts),
+                (want.has_flames, want.has_spoiler, want.exhausts),
+                "{folder}"
+            );
+            assert_same(&own.exhaust_points, &want.exhaust_points);
+            assert_same(&[model.box_min, model.box_max], &want.model_box);
+            assert_same(&model.radius, &w.slots[car.i()].radius);
+            // x and y are posed after the wheels, z never
+            assert_eq!(own.hubs.map(|h| h.z), want.hubs.map(|h| h.z), "{folder}");
+        }
+        let (own, want) = (&w.effects, &want.effects);
+        assert_same(&own.defs, &want.defs);
+        assert_same(&own.sun, &want.sun);
+        assert_eq!(own.share, want.share);
+        for (own, want) in own.snow.iter().zip(&want.snow) {
+            assert_eq!(own.count, want.count);
+        }
+        assert_eq!(own.leaf_boxes.len(), want.leaf_boxes.len());
+        for (own, want) in own.leaf_boxes.iter().zip(&want.leaf_boxes) {
+            assert_same(&own.centre, &want.centre);
+            assert_same(&own.axes, &want.axes);
+        }
+        for (own, want) in own.strips.iter().zip(&want.strips) {
+            assert_eq!(own.first_vertex, want.first_vertex);
+        }
+        let (own, want) = (&own.particles, &want.particles);
+        // a car whose files name exhausts and have none has a group without emitters
+        let used: Vec<_> = want
+            .order
+            .iter()
+            .filter(|g| !want.groups[g.i()].emitters.is_empty())
+            .collect();
+        assert_eq!(own.order.len(), used.len());
+        for (a, b) in own.order.iter().zip(used) {
+            let list = |p: &Particles, g: usize| -> Vec<Emitter> {
+                let ids = p.groups[g].emitters.iter().flatten();
+                ids.map(|id| p.emitters[id.i()].clone()).collect()
+            };
+            let (a, b) = (list(own, a.i()), list(want, b.i()));
+            assert_eq!(a.len(), b.len(), "{name}");
+            for (a, b) in a.iter().zip(&b) {
+                assert_eq!((a.effect, a.slot, a.counts), (b.effect, b.slot, b.counts));
+                let of_track = b.effect() >= 8 && b.effect() != 11 && b.effect() != 15 && b.effect() != 16;
+                if of_track {
+                    assert_eq!(a.on, b.on);
+                    let part = |e: &Emitter| [e.position, e.direction, Vec3::new(e.speed, e.rate, e.spread)];
+                    assert_same(&part(a), &part(b));
+                    let lives = 0..a.counts[2] as usize;
+                    assert_eq!(a.life[lives.clone()], b.life[lives]);
+                }
+            }
+        }
+    }
+}
+
+/// What the renderer gets holds everything that is alive.
+#[test]
+fn drawing_data() {
+    let file = include_bytes!("data/sim-effects_engcf.bin");
+    let t = load_track("ENGCF", file);
+    let mut particles = 0;
+    Image::each(file, |state, image| {
+        if !state.ends_with("after") {
+            return;
+        }
+        let w = world(&image, &t);
+        let d = effects::draw(&w);
+        let live: usize = w.effects.particles.groups.iter().map(|g| g.particles.len()).sum();
+        assert_eq!(d.particles.len(), live);
+        assert_eq!(d.groups.len(), w.effects.particles.groups.len());
+        assert_eq!(
+            d.leaves.len(),
+            w.effects.leaf_boxes.iter().filter(|b| b.near != 0).count() + usize::from(w.effects.thrown.live > 0)
+        );
+        assert_eq!(d.streaks.len(), 42);
+        assert!(
+            d.leaves
+                .iter()
+                .all(|l| l.leaves.iter().all(|l| (0.0..=1.0).contains(&l.alpha)))
+        );
+        for s in &d.strips {
+            assert!(s.vertices.len() >= 4 && s.vertices.len() % 2 == 0);
+            assert!(t.geometry.has_cell(s.vertices[0].position.x, s.vertices[0].position.z));
+        }
+        particles += live;
+    })
+    .unwrap();
+    assert!(particles > 0);
+}
+
+#[test]
+fn files_given_by_hand() {
+    for file in std::env::var("SIM_EFFECTS_EPISODES").iter().flat_map(|l| l.split(',')) {
+        let (track, path) = file.split_once('=').unwrap();
+        check(track, &std::fs::read(path).unwrap());
+    }
+}

@@ -72,9 +72,9 @@ that name (all LODs). Wheel order: 0 front left, 1 front right, 2 back left, 3 b
 
     wheel.spin += st[0x270 + 4w] (rpm) * dt * 0.10471975803375244;  wrap: while > 3.1415927 subtract 2pi, while < -pi add 2pi
     wheel.x = 0;  wheel.roll = 0;  wheel.brightness = sat(st[0x280 + 4w])
-    child WHEEL_MOVING visible when |wheel rpm (W+0xc4)| > 25.0, else child WHEEL_STATIC visible   (per wheel)
+    child WHEEL_MOVING visible when |wheel rpm (W+0xc4)| > 200.0 (0x55d1d4), else child WHEEL_STATIC visible   (per wheel)
 
-There is no other blur. `[5921d8]` != 0 forces the moving mesh. Brightness scales only surfaces with flag 0x01 (glowing brake discs, additive). `st+0x280` is only ever
+(200 and the 25 m/s of 3.6 are read from the exe and from the running game.) There is no other blur. `[5921d8]` != 0 forces the moving mesh. Brightness scales only surfaces with flag 0x01 (glowing brake discs, additive). `st+0x280` is only ever
 written as 0 (record reset `4fda80`); live, it stayed exactly 0 through 40 ticks of full braking from 126 km/h. So those surfaces always add black: **the glow never shows; skip them**.
 
 ### 3.3 Suspension arms (`4dc570`; only 3 car folders have them)
@@ -103,7 +103,7 @@ Only number frame+1 of both sides is visible. st[0x2f8] is set to 0.16666667 whe
 
 ### 3.6 Spoiler (`4dc480`; one car)
 
-target = 0.5 rad if car+0xd4 (speed, m/s) > 10 and gear > 0, else 0; node pitch (+0x24) moves toward it by at most dt per frame (1 rad/s).
+target = 0.5 rad if car+0xd4 (speed, m/s) > 25 (0x55d1d8) and gear > 0, else 0; node pitch (+0x24) moves toward it by at most dt per frame (1 rad/s).
 
 ### 3.7 Everything else
 
