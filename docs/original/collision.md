@@ -246,4 +246,4 @@ Fixed-point checks without data: saturation J(40000) = 25284.82, J(1e9) = 40000;
 
 ## 14. Not determined
 - The particle motion of sparks and the sample behind each sound id (effects and sound specs).
-- Section 9: count and threshold of the sparks (0x46bd50) and the bottom-out rumble (0x5082e0) were read, not run.
+- Section 9: count and threshold of the sparks inside 0x46bd50 were read, not run (its arguments: 312 calls of 48 hits are equal in the port).

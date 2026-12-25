@@ -2,7 +2,6 @@
 //! for the AI (`collision.md` 10).
 
 use crate::core::kind;
-use crate::effects;
 use crate::modes;
 use crate::world::car::control;
 use crate::world::props::prop_flags;
@@ -174,8 +173,14 @@ pub(super) fn bodies(w: &mut World, a: BodyId, b: BodyId, contact: Contact) {
 /// 0x46bd50 with the up axis of a body and the ground under its first point.
 fn sparks(w: &mut World, id: BodyId, point: Vec3, velocity: Vec3) {
     let body = super::body(&mut w.bodies, id);
-    let (up, ground) = (body.state.attitude[0].up, body.points[0].ground.y);
-    effects::sparks(w, point, up, velocity, ground);
+    let (up, ground) = (body.state.attitude[0].up, body.points[0].ground);
+    #[cfg(test)]
+    {
+        let _ = w;
+        tests::note([point, up, velocity, ground]);
+    }
+    #[cfg(not(test))]
+    crate::effects::sparks(w, point, up, velocity, ground.y);
 }
 
 /// 0x508010: a car has hit a wall. Only a human's car is heard and gives sparks.
@@ -200,5 +205,77 @@ pub(super) fn wall(w: &mut World, id: BodyId, contact: Contact, material: u8) {
     }
     if material == METAL || material == STONE {
         sparks(w, id, contact.point, velocity);
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/track/mod.rs"]
+mod track;
+
+/// The sparks of hits: what 0x46bd50 is called with, and the world around it, against single calls of the original
+/// (`scripts/reference/probes/sim-collision_data.py`, `spark_walls` and `spark_pairs`). In these tests the function itself is not run, as in the recording.
+#[cfg(test)]
+mod tests {
+    use super::track;
+    use crate::collision;
+    use crate::world::{BodyId, World};
+    use fr3_base::Vec3;
+    use fr3_base::mem::{Image, differences};
+    use serde_json::{Value, json};
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    thread_local! {
+        static CALLS: RefCell<Vec<[Vec3; 4]>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(super) fn note(call: [Vec3; 4]) {
+        CALLS.with_borrow_mut(|c| c.push(call));
+    }
+
+    fn check(scene: &str, call: fn(&mut World, &Value)) {
+        let data: Value = serde_json::from_str(include_str!("../../tests/data/sim-collision_sparks.json")).unwrap();
+        let states = Image::parse(include_bytes!("../../tests/data/sim-collision_sparks.bin")).unwrap();
+        let states: HashMap<String, Image> = states.into_iter().collect();
+        let geometry = track::geometry("FLORB", data["default"].as_u64().unwrap() as u8);
+        let load = |name: String| {
+            let mut w = World::load(&states[&name]).unwrap();
+            track::attach(&mut w, &geometry);
+            w
+        };
+        let (mut cases, mut sparks) = (0, 0);
+        for case in data["cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            if name.split(' ').next() != Some(scene) {
+                continue;
+            }
+            let mut w = load(format!("{name} a"));
+            CALLS.take();
+            call(&mut w, case);
+            let log = case["log"].as_array().unwrap().iter().filter(|l| l[0] == "sparks");
+            let want: Vec<Value> = log.map(|l| json!(l.as_array().unwrap()[1..])).collect();
+            let bits = |v: &Vec3| [v.x, v.y, v.z].map(f32::to_bits);
+            let got: Vec<Value> = CALLS.take().iter().map(|c| json!(c.each_ref().map(bits))).collect();
+            assert_eq!(got, want, "{name}");
+            let d = differences(&w, &load(format!("{name} b")));
+            assert!(d.is_empty(), "{name}:\n{}", d.join("\n"));
+            cases += 1;
+            sparks += want.len();
+        }
+        assert!(cases >= 20 && sparks >= cases);
+    }
+
+    fn body(v: &Value) -> BodyId {
+        BodyId::new(v.as_u64().unwrap() as usize)
+    }
+
+    #[test]
+    fn walls_give_the_sparks_of_the_original() {
+        check("spark_walls", |w, c| collision::walls(w, body(&c["body"])));
+    }
+
+    #[test]
+    fn bodies_give_the_sparks_of_the_original() {
+        check("spark_pairs", |w, c| collision::pair(w, body(&c["a"]), body(&c["b"])));
     }
 }

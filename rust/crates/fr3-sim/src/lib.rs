@@ -17,6 +17,10 @@
 //! | input handlers, HUD queue, two players, replay | [`controls`], [`overlay`], [`multiplayer`], [`replay`] |
 //! | border | [`draw`], [`sound`] |
 
+/// For the helpers that unit tests share with the tests in `tests/`.
+#[cfg(test)]
+extern crate self as fr3_sim;
+
 pub mod ai;
 pub mod camera;
 pub mod collision;

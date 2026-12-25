@@ -5,6 +5,7 @@ Writes OUT.bin (memory images, world_dump.py) and OUT.json (scenes, sounds, vibr
   walls    single calls of 0x504ff0 for cars thrown at wall segments          pairs    single calls of 0x503830: two cars, or a car and an awake prop
   crash    six cars thrown into each other, some on the roof                  wall     cars driven into walls
            (NAME_ai: the human's car counts as an AI car; a run ends at the first sparks, which belong to the effects)
+  spark_walls, spark_pairs   the same with sparks: the human's car, props of a material that gives them
   hits     single calls of 0x505a00 and 0x4d9de0 while more and more props are hit
   sort     0x4eaec0 on groups of 1 to 64 props
   roof     cars that lie on the roof or the side, with the car model 0x50c910(0) and the faders 0x4f7520 in every iteration
@@ -26,7 +27,7 @@ from trace import Sim
 from world_dump import Dump
 
 
-CASES = dict(walls=40, pairs=40, sort=0, hits=30)
+CASES = dict(walls=40, pairs=40, sort=0, hits=30, spark_walls=24, spark_pairs=24)
 STEPS = [int(x) for x in os.environ.get("STEPS", "1,2,5,20,60,120").split(",")]
 
 
@@ -129,11 +130,14 @@ class Scene:
         s.out["cases"].append(dict(name=name, log=list(s.log), events=s.events(), rng=s.e.ru32(0x592620), **more))
         s.log.clear()
 
-    def walls(s, n):
+    def spark_walls(s, n):
+        s.walls(n, "spark_walls")
+
+    def walls(s, n, scene="walls"):
         e, k = s.e, 0
         while k < n:
             s.save()
-            b = s.rnd.choice(s.cars)
+            b = s.rnd.choice(s.cars) if scene == "walls" else s.cars[0]
             x, y, z, dx, dz, kind = s.near_wall()
             yaw = math.atan2(dx, dz) + s.rnd.uniform(-1.2, 1.2) + s.rnd.choice((0, math.pi))
             v = s.rnd.choice((1, 4, 20, 45))
@@ -150,11 +154,12 @@ class Scene:
             e.call(0x504FF0, eax=b, stack=[e.ru32(0x5948C8)])
             force = e.ru32(b + 0x2C) + 0x490
             hit = s.sim.rd(force, 12) != s.at(before, force, 12)
-            # sparks are the effects task's: only cars without them (hits of AI cars, and the human's on walls that give none)
-            if (hit or k % 10 == 9) and all(entry[0] != "sparks" for entry in s.log):
-                s.dump.state(f"walls {k} a", lambda a, m, b=before: s.at(b, a, m))
-                s.dump.state(f"walls {k} b", s.sim.rd)
-                s.record(f"walls {k}", body=e.r(b, 1)[0])
+            # sparks (not run here, only noted) have scenes of their own, which the unit test of collision/impact.rs replays
+            sparks = any(entry[0] == "sparks" for entry in s.log)
+            if sparks if scene != "walls" else (hit or k % 10 == 9) and not sparks:
+                s.dump.state(f"{scene} {k} a", lambda a, m, b=before: s.at(b, a, m))
+                s.dump.state(f"{scene} {k} b", s.sim.rd)
+                s.record(f"{scene} {k}", body=e.r(b, 1)[0])
                 k += 1
             s.restore()
 
@@ -175,12 +180,16 @@ class Scene:
         e.call(0x505A00)
         return e.ru32(d + 0x78), q
 
-    def pairs(s, n):
+    def spark_pairs(s, n):
+        """props of a material that gives sparks; no track of the game has one"""
+        s.pairs(n, "spark_pairs")
+
+    def pairs(s, n, scene="pairs"):
         e, k = s.e, 0
         while k < n:
             s.save()
             a, b = s.rnd.sample(s.cars, 2)
-            if s.update and k % 3 == 2:
+            if s.update and (k % 3 == 2 or scene != "pairs"):
                 p, q = s.awake(k)
                 if not p:
                     s.restore()
@@ -190,6 +199,8 @@ class Scene:
                 e.wu32(slot(e, p) + 0x2C8, 0)
                 r = s.rnd.uniform(0.5, 2.4)
                 a = p
+                if scene != "pairs":
+                    e.w(e.ru32(e.ru32(e.ru32(p + 0xC) + 4) + 0x128) + 0x14, b"\1")
             else:
                 q = e.rf32(e.ru32(a + 0x34), 3)
                 r = s.rnd.uniform(1.0, 4.0)
@@ -208,10 +219,11 @@ class Scene:
             e.wu32(b - 0x10, 0)
             e.call(0x503830, eax=a, edx=L, ebx=0, stack=[e.ru32(0x5948C8)])
             e.wu32(b - 0x10, nx)
-            if s.events() or s.log or k % 6 == 5:
-                s.dump.state(f"pairs {k} a", lambda x, m, b=before: s.at(b, x, m))
-                s.dump.state(f"pairs {k} b", s.sim.rd)
-                s.record(f"pairs {k}", a=e.r(a, 1)[0], b=e.r(b, 1)[0])
+            sparks = any(entry[0] == "sparks" for entry in s.log)
+            if sparks if scene != "pairs" else s.events() or s.log or k % 6 == 5:
+                s.dump.state(f"{scene} {k} a", lambda x, m, b=before: s.at(b, x, m))
+                s.dump.state(f"{scene} {k} b", s.sim.rd)
+                s.record(f"{scene} {k}", a=e.r(a, 1)[0], b=e.r(b, 1)[0])
                 k += 1
             s.restore()
 
