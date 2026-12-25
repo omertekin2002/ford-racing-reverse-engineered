@@ -150,15 +150,21 @@ impl Guest {
     }
 }
 
-/// 0x503830: two bodies.
-pub fn pair(w: &mut World, a: BodyId, b: BodyId) {
-    if [a, b].iter().any(|&i| super::body(&mut w.bodies, i).may_collide == 0) {
+/// 0x503830: a body against several others, one after the other. A remote car that is the first one keeps its borrowed pose, and what the
+/// contacts move of it, until all others had their turn.
+pub fn pairs(w: &mut World, a: BodyId, others: &[BodyId]) {
+    let collides = |w: &mut World, id| super::body(&mut w.bodies, id).may_collide != 0;
+    if !collides(w, a) {
         return;
     }
-    let guests = [a, b].map(|i| Guest::enter(w, i));
-    spheres(w, a, b);
-    let [first, second] = guests;
-    second.leave(w);
+    let first = Guest::enter(w, a);
+    for &b in others {
+        if collides(w, b) {
+            let second = Guest::enter(w, b);
+            spheres(w, a, b);
+            second.leave(w);
+        }
+    }
     first.leave(w);
 }
 

@@ -20,7 +20,7 @@ mod response;
 mod walls;
 
 pub use overturned::{overturned, put_back};
-pub use pairs::pair;
+pub use pairs::pairs;
 pub use probes::ground_points;
 pub use response::ground_response;
 pub use walls::walls;

@@ -101,7 +101,7 @@ pub fn step(w: &mut World, k: i32) {
     for contact in contacts(w) {
         match contact {
             Contact::Walls(car) => collision::walls(w, car),
-            Contact::Pair(a, b) => collision::pair(w, a, b),
+            Contact::Pairs(a, others) => collision::pairs(w, a, &others),
         }
     }
     for id in active(&w.physics) {
@@ -118,12 +118,12 @@ pub fn step(w: &mut World, k: i32) {
 }
 
 /// What 0x4fd5e0 tests in its second pass.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Contact {
     /// A car against the walls of its cell.
     Walls(BodyId),
-    /// Two bodies.
-    Pair(BodyId, BodyId),
+    /// A body against others, in this order (one call of 0x503830).
+    Pairs(BodyId, Vec<BodyId>),
 }
 
 /// The contact tests of a substep in the original's order: walls of every car, then its pairs with the rest of its list and with the whole
@@ -136,8 +136,11 @@ pub fn contacts(w: &World) -> Vec<Contact> {
             if w.bodies[a.i()].as_ref().is_some_and(|b| b.kind == kind::CAR) {
                 out.push(Contact::Walls(a));
             }
-            let others = list[n + 1..].iter().chain(&lists[(i + 1) % lists.len()]);
-            out.extend(others.map(|&b| Contact::Pair(a, b)));
+            for others in [&list[n + 1..], &lists[(i + 1) % lists.len()]] {
+                if !others.is_empty() {
+                    out.push(Contact::Pairs(a, others.to_vec()));
+                }
+            }
         }
     }
     out

@@ -3,14 +3,17 @@
 venv python sim-collision_data.py SCENES OUT TRACK=SNAPSHOT [SEED]
 Writes OUT.bin (memory images, world_dump.py) and OUT.json (scenes, sounds, vibration, events). SCENES, comma separated:
   walls    single calls of 0x504ff0 for cars thrown at wall segments          pairs    single calls of 0x503830: two cars, or a car and an awake prop
+  edge     cars thrown over the border of the ground mesh, one outside of the grid
   crash    six cars thrown into each other, some on the roof                  wall     cars driven into walls
-           (NAME_ai: the human's car counts as an AI car; a run ends at the first sparks, which belong to the effects)
+           (NAME_ai: the human's car counts as an AI car)
   spark_walls, spark_pairs   the same with sparks: the human's car, props of a material that gives them
+  groups   single calls of 0x503830 with one body against several others: remote cars of a network game (tested where they are drawn), car contacts
+           switched off, bodies that may not collide
   hits     single calls of 0x505a00 and 0x4d9de0 while more and more props are hit
   sort     0x4eaec0 on groups of 1 to 64 props
   roof     cars that lie on the roof or the side, with the car model 0x50c910(0) and the faders 0x4f7520 in every iteration
   cones    cars driven into props                                             idle     the state of the snapshot
-The last four run N iterations of: 0x4fd070(0), 0x4fd5e0(0), 0x4d9de0 for every prop, 0x505a00, game time + tick: the physics without car model, AI and modes."""
+The runs are N iterations of: 0x4fd070(0), 0x4fd5e0(0), 0x4d9de0 for every prop, 0x505a00, game time + tick: the physics without car model, AI and modes."""
 
 import json
 import math
@@ -27,7 +30,7 @@ from trace import Sim
 from world_dump import Dump
 
 
-CASES = dict(walls=40, pairs=40, sort=0, hits=30, spark_walls=24, spark_pairs=24)
+CASES = dict(walls=40, pairs=40, groups=40, sort=0, hits=30, spark_walls=24, spark_pairs=24)
 STEPS = [int(x) for x in os.environ.get("STEPS", "1,2,5,20,60,120").split(",")]
 
 
@@ -56,7 +59,11 @@ class Scene:
 
         e.hook(0x493F80, lambda _: s.log.append(["sound", e.reg("eax"), v3(e.reg("edx")), v3(e.reg("ebx")), up(0)]) or 0, 4)
         e.hook(0x497DB0, lambda _: s.log.append(["rumble", e.reg("eax"), e.reg("edx")]) or 0)
-        e.hook(0x46BD50, lambda _: s.log.append(["sparks", v3(e.reg("eax")), v3(e.reg("edx")), v3(e.reg("ebx")), v3(e.reg("ecx"))]) or 0, 4)
+        s.v3 = v3
+        # a network game: the session (0 = none) and whether its cars touch each other
+        s.session, s.touch = 0, 1
+        e.hook(0x4929B0, lambda _: s.session)
+        e.hook(0x431E80, lambda _: s.touch)
         for a in (0x464A00, 0x4641B0):
             e.hook(a, lambda _: 0)  # scene graph
         s.grid = W.grid(e)
@@ -67,6 +74,11 @@ class Scene:
                 s.segments += [struct.unpack("<I6f", e.r(p + 28 * i, 28)) + (p + 28 * i,) for i in range(n)]
         s.gameplay = e.ru32(e.ru32(0x5924DC) + 4)
         s.dt = e.rf32(0x8E3550)
+
+    def no_sparks(s):
+        """single calls: the sparks (sim-effects) are not run, only noted"""
+        e, v3 = s.e, s.v3
+        s.hooked = e.hook(0x46BD50, lambda _: s.log.append(["sparks", v3(e.reg("eax")), v3(e.reg("edx")), v3(e.reg("ebx")), v3(e.reg("ecx"))]) or 0, 4)
 
     def save(s):
         u = s.e.ru32
@@ -227,6 +239,57 @@ class Scene:
                 k += 1
             s.restore()
 
+    def groups(s, n):
+        e, rnd = s.e, s.rnd
+        u, entity = e.ru32, lambda b: e.ru32(e.ru32(b + 0xC) + 4)
+        for k in range(n):
+            s.save()
+            a, *others = rnd.sample(s.cars, rnd.choice((3, 4)))
+            q = e.rf32(u(a + 0x34), 3)
+            if s.update and k % 4 == 3:  # an awake prop is one of them
+                p, q = s.awake(k)
+                if p and p not in (a, *others):
+                    others[0] = p
+                    e.wu32(slot(e, p) + 0x2C8, 0)
+            drawn, kept = {}, []
+            s.session, s.touch = (0, 1) if k % 4 == 1 else (1, int(k % 4 != 2))
+            for i, b in enumerate((a, *others)):
+                e.wf32(slot(e, b) + 0x2F4, rnd.choice((0.0, 0.0, 0.2)))
+                e.w(b + 3, bytes([rnd.random() > 0.12]))
+                if b not in s.cars:
+                    continue
+                at = lambda: (q[0] + rnd.uniform(-2.2, 2.2) * (i > 0), q[1] + rnd.uniform(-0.2, 0.2), q[2] + rnd.uniform(-3, 3) * (i > 0))
+                turn = lambda: (rnd.uniform(-3, 3), rnd.uniform(-0.1, 0.1), rnd.uniform(-0.1, 0.1))
+                v = lambda: rnd.uniform(-25, 25)
+                s.place(b, at(), turn(), (v(), 0, v()), [rnd.uniform(-1, 1) for _ in range(3)])
+                if rnd.random() < 0.6:
+                    e.wu32(entity(b) + 0x11C, 3)
+                    pose = [x for row in s.basis(*turn()) for x in row]
+                    place = at()
+                    shown = u(entity(b) + 0xC4)
+                    kept.append((shown + 0x10, e.r(shown + 0x10, 0x40)))
+                    for r in range(3):
+                        e.wf32(shown + 0x10 + 16 * r, *pose[3 * r : 3 * r + 3])
+                    e.wf32(shown + 0x40, *place)
+                    drawn[e.r(b, 1)[0]] = [e.ru32(shown + 0x10 + 16 * r + 4 * c) for r in range(4) for c in range(3)]
+            before = [(x, s.sim.rd(x, m)) for x, m in s.dump.ranges]
+            s.log.clear()
+            head, chain = s.sim.scratch(64), [b - 0x20 for b in others]
+            links = [u(b + 0x10) for b in chain]
+            for at, to in zip([head, *chain], [*chain, 0]):
+                e.wu32(at + 0x10, to)
+            e.call(0x503830, eax=a, edx=head, ebx=0, stack=[e.ru32(0x5948C8)])
+            for at, to in zip(chain, links):
+                e.wu32(at + 0x10, to)
+            s.dump.state(f"groups {k} a", lambda x, m, b=before: s.at(b, x, m))
+            s.dump.state(f"groups {k} b", s.sim.rd)
+            touch = not s.session or bool(s.touch)
+            s.record(f"groups {k}", a=e.r(a, 1)[0], others=[e.r(b, 1)[0] for b in others], drawn=drawn, collisions=touch)
+            s.session = 0
+            for at, data in kept:
+                e.w(at, data)
+            s.restore()
+
     def sort(s, _):
         """0x4eaec0 on groups of props with equal lap fractions among them"""
         e = s.e
@@ -307,9 +370,6 @@ class Scene:
             for i in range(26):  # 0x4dd3e0 counts the cooldown down
                 a = 0x8ECF88 + 0x31C * i + 0x2F4
                 e.wf32(a, max(0.0, s.trunc(e.rf32(a) - e.rf32(0x8E3550))))
-            if any(entry[0] == "sparks" for entry in s.log):
-                print(f"{name}: sparks in step {n}, not recorded from here on")
-                break
             if n in STEPS:
                 s.dump.state(f"{name} {n}", s.sim.rd)
                 s.record(f"{name} {n}")
@@ -344,15 +404,24 @@ class Scene:
             for w in range(4):
                 s.e.wf32(s.e.ru32(s.e.ru32(b + 0x9C) + 0x10C * w + 0x100) + 0xD0, 0.0)
 
-    def wall(s):
-        quiet = any(s.e.call(0x465300, eax=w[-1]).eax & 0xFF not in (2, 5) for w in s.segments)
+    def edge(s):
+        rnd, g = s.rnd, s.grid
         for i, b in enumerate(s.cars):
-            if i == 0 and not quiet:
-                continue  # the human's car would give sparks
             while True:
-                x, y, z, dx, dz, kind = s.near_wall()
-                if i > 0 or kind not in (2, 5):
+                x = g["x0"] + rnd.uniform(0, g["nx"]) * g["size"]
+                z = g["z0"] + rnd.uniform(0, g["nz"]) * g["size"]
+                t = rnd.uniform(0, 6.3)
+                y = s.ground(x, z)
+                if y is not None and s.ground(x + 4 * math.sin(t), z + 4 * math.cos(t)) is None:
                     break
+            if i == 5:
+                x, z = g["x0"] - 200, g["z0"] - 90
+            v = rnd.uniform(3, 45)
+            s.place(b, (x, y + 0.4, z), (t, rnd.uniform(-0.3, 0.3), rnd.choice((0, 0, 1.5, math.pi))), (v * math.sin(t), 0, v * math.cos(t)), [rnd.uniform(-3, 3) for _ in range(3)])
+
+    def wall(s):
+        for b in s.cars:
+            x, y, z, dx, dz, _ = s.near_wall()
             v = s.rnd.uniform(5, 35)
             back = s.rnd.uniform(0.5, 6)
             a = s.rnd.uniform(-1.3, 1.3)  # from the wall's direction towards it
@@ -378,12 +447,14 @@ if __name__ == "__main__":
     s.out["track"], s.out["default"] = track, s.e.ru32(0x8F2070 + 4 * 255)
     for name in scenes.split(","):
         if name in CASES:
+            s.no_sparks()
             getattr(s, name)(CASES[name])
+            s.e.u.hook_del(s.hooked)
             continue
         s.save()
         base = name.removesuffix("_ai")
         base != "idle" and getattr(s, base)()
-        if base != name:  # no human: no sparks, no sounds of walls and props
+        if base != name:  # no human: no sounds of walls and props
             s.e.wu32(s.e.ru32(s.e.ru32(s.cars[0] + 0xC) + 4) + 0x11C, 1)
         s.run(name, model=base == "roof")
         s.restore()

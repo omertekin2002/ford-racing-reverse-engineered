@@ -141,7 +141,7 @@ fn pairs() {
         let mut w = world(&v["dt"]);
         put(&mut w, 0, &case["a"]);
         put(&mut w, 1, &case["b"]);
-        collision::pair(&mut w, BodyId::new(0), BodyId::new(1));
+        collision::pairs(&mut w, BodyId::new(0), &[BodyId::new(1)]);
         check(&w, 0, &case["a"], &case["out_a"], &format!("pair {i} a"));
         check(&w, 1, &case["b"], &case["out_b"], &format!("pair {i} b"));
     }

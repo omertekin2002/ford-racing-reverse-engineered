@@ -44,7 +44,7 @@ fn list_upkeep_and_the_order_of_contacts() {
         for contact in core::contacts(&w) {
             match contact {
                 Contact::Walls(a) => write!(got, " {}w", a.i()),
-                Contact::Pair(a, b) => write!(got, " {}-{}", a.i(), b.i()),
+                Contact::Pairs(a, others) => others.iter().try_for_each(|b| write!(got, " {}-{}", a.i(), b.i())),
             }
             .unwrap();
         }

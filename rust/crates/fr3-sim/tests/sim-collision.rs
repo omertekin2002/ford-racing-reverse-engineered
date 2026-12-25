@@ -7,7 +7,7 @@ mod track;
 use fr3_api::input::Rumble;
 use fr3_api::sound::SoundEvent;
 use fr3_base::mem::{Field, Image, differences};
-use fr3_base::r;
+use fr3_base::{Mat, r, vec3};
 use fr3_sim::world::{BodyId, BodyRecordId, Fader, World};
 use fr3_sim::{collision, core, drivetrain, faders};
 use serde_json::{Value, json};
@@ -173,6 +173,63 @@ fn run(s: &Scenes, scene: &str) {
     }
 }
 
+/// The poses in which remote cars are drawn, and whether cars touch each other: a network game, which no image holds.
+fn groups(w: &mut World, case: &Value) {
+    w.session.collisions = case["collisions"].as_bool().unwrap();
+    for (car, pose) in case["drawn"].as_object().unwrap() {
+        let v: Vec<u32> = serde_json::from_value(pose.clone()).unwrap();
+        let row = |i: usize| vec3(f32::from_bits(v[i]), f32::from_bits(v[i + 1]), f32::from_bits(v[i + 2]));
+        w.cars[car.parse::<usize>().unwrap()].shown = Mat {
+            right: row(0),
+            up: row(3),
+            forward: row(6),
+            pos: row(9),
+        };
+    }
+    let others: Vec<BodyId> = case["others"].as_array().unwrap().iter().map(body).collect();
+    collision::pairs(w, body(&case["a"]), &others);
+}
+
+fn play(s: &Scenes, scene: &str) {
+    match scene {
+        "walls" => single_calls(s, scene, |w, c| collision::walls(w, body(&c["body"]))),
+        "pairs" => single_calls(s, scene, |w, c| collision::pairs(w, body(&c["a"]), &[body(&c["b"])])),
+        "groups" => single_calls(s, scene, groups),
+        "hits" => single_calls(s, scene, |w, _| collision::props::first_contacts(w)),
+        "looks" => single_calls(s, scene, |w, _| collision::props::update(w)),
+        "sort" => single_calls(s, scene, |w, _| {
+            collision::props::build_segments(w);
+        }),
+        _ => run(s, scene),
+    }
+}
+
+/// Every scene of new data that need not be kept: `COLLISION_DATA=PREFIX... cargo test --release --test sim-collision -- --ignored --nocapture` with the
+/// output names of `sim-collision_data.py`, separated by commas.
+#[test]
+#[ignore = "compares data that is made for the occasion"]
+fn data_of_the_day() {
+    let mut bad = 0;
+    for prefix in std::env::var("COLLISION_DATA").expect("COLLISION_DATA").split(',') {
+        let json = std::fs::read_to_string(format!("{prefix}.json")).unwrap();
+        let s = Scenes::new(&json, &std::fs::read(format!("{prefix}.bin")).unwrap());
+        let mut scenes: Vec<&str> = Vec::new();
+        for case in s.data["cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap().split(' ').next().unwrap();
+            // the unit tests of collision/impact.rs replay the sparks
+            if !scenes.contains(&name) && !name.starts_with("spark_") {
+                scenes.push(name);
+            }
+        }
+        for scene in scenes {
+            let same = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| play(&s, scene))).is_ok();
+            println!("{prefix} {scene}: {} cases {}", s.cases(scene).len(), if same { "same" } else { "DIFFER" });
+            bad += usize::from(!same);
+        }
+    }
+    assert_eq!(bad, 0);
+}
+
 macro_rules! scenes {
     ($($track:ident $file:literal: $($test:ident $scene:literal),*;)*) => {$(
         mod $track {
@@ -188,16 +245,7 @@ macro_rules! scenes {
             }
             $(#[test]
             fn $test() {
-                match $scene {
-                    "walls" => single_calls(scenes(), $scene, |w, c| collision::walls(w, body(&c["body"]))),
-                    "pairs" => single_calls(scenes(), $scene, |w, c| collision::pair(w, body(&c["a"]), body(&c["b"]))),
-                    "hits" => single_calls(scenes(), $scene, |w, _| collision::props::first_contacts(w)),
-                    "looks" => single_calls(scenes(), $scene, |w, _| collision::props::update(w)),
-                    "sort" => single_calls(scenes(), $scene, |w, _| {
-                        collision::props::build_segments(w);
-                    }),
-                    scene => run(scenes(), scene),
-                }
+                play(scenes(), $scene);
             })*
         }
     )*};
