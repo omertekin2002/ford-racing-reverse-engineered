@@ -422,6 +422,7 @@ impl World {
         let mut faders = Vec::new();
         for i in 0..15 {
             let p = m.ptr(0x8e_17a0 + 4 * i)?;
+            m.note(p, Fader::SIZE);
             faders.push(if p != 0 && m.get::<u8>(p + 8)? != 0 {
                 m.get(p)?
             } else {

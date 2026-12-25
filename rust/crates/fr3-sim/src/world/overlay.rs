@@ -1,6 +1,7 @@
 //! The overlay queue of the HUD: countdown digits, banners, name lists (`hud.md` 9). It lives in the simulation because
 //! its clock runs once per tick, its steps play sounds, and the end of the GO digit releases the cars. Keeper: hud.
 
+use super::ids::CarId;
 use fr3_api::sound::{Speech, UiSound};
 
 /// What a step does when its time is over (+0x5c).
@@ -26,6 +27,8 @@ pub enum Word {
     Id(u16),
     /// Digits, signs, spaces as they are.
     Raw(String),
+    /// Short name of a car (INGAME_SHORT_TEXT_ENUM, record +0x4c).
+    CarName(CarId),
 }
 
 /// A message: its pieces, joined without anything between them.
@@ -79,6 +82,36 @@ pub struct Step {
 /// An item: its steps, the present one first.
 pub type Item = std::collections::VecDeque<Step>;
 
+/// A message that a rule has asked for, not laid out yet: the arguments of the function in [`crate::overlay`] with the same name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub enum Message {
+    Banner {
+        player: usize,
+        text: Words,
+    },
+    Banner2 {
+        player: usize,
+        a: Words,
+        b: Words,
+    },
+    Bonus {
+        word: Words,
+        follow: StepDone,
+    },
+    Eliminated {
+        player: usize,
+        names: Vec<Words>,
+        leaving: usize,
+    },
+    Beaten {
+        names: Vec<Words>,
+    },
+    NewOpponents {
+        names: Vec<Words>,
+    },
+}
+
 /// The queue. New items go to the front; both lists are drawn from the front, pictures first.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Overlay {
@@ -86,6 +119,8 @@ pub struct Overlay {
     pub pictures: Vec<Item>,
     /// 0x8fbb28.
     pub texts: Vec<Item>,
+    /// Messages of this tick in the order of the calls; the clock ([`crate::overlay::update`]) lays them out before it runs.
+    pub messages: Vec<Message>,
     /// Start message of each player that waits for the next HUD frame (0x52d970): a text id.
     pub start_message: [Option<u16>; 2],
 }

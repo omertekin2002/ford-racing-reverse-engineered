@@ -1,40 +1,193 @@
-//! Pre-race timer, countdown, start and end of a race (`race-flow.md` 6, 8). Owner: sim-modes.
+//! Pre-race timer, countdown, start, pause and end of a race (`race-flow.md` 6, 7, 8). Owner: sim-modes.
 
+use crate::replay::{self, request};
 use crate::world::World;
+use crate::world::modes::mode;
+use crate::world::race::race_state;
+use crate::{ai, camera, drivetrain, modes, overlay};
+use fr3_api::sound::{Balance, Music, SoundEvent, Speech};
+use fr3_base::r;
+
+/// Length of the pre-race timer, s. It releases nothing.
+pub const PRE_RACE_TIME: f32 = 2.25;
+/// Bit of `Session::flags`: the countdown has started.
+const COUNTDOWN_STARTED: i32 = 1;
+/// Flow type of a network game.
+const NETWORK: i32 = 6;
+/// Stages of the gameflow object that the race itself sets.
+pub mod stage {
+    /// A menu page is open; here after the end of the demo.
+    pub const UI: i32 = 0x18;
+    /// The race runs.
+    pub const RACE: i32 = 0xf;
+    /// The race is over; the results come next.
+    pub const RACE_OVER: i32 = 0x10;
+}
+
+/// 0x49edd0, when the race has been loaded: cameras of the intro, race state 6, physics frozen, and the mode's introduction by the announcer. When a
+/// replay is watched the TV cameras film and nobody speaks.
+pub fn enter_pre_race(w: &mut World) {
+    if w.flow.race.humans > 0 {
+        w.session.flags &= !COUNTDOWN_STARTED;
+        w.flow.race_state = race_state::PRE_RACE;
+        if w.clock.replay_request == request::WATCH {
+            camera::set_tv_mode(w, true, false);
+            camera::single_view(w, 0);
+        } else {
+            camera::play_intro(w);
+            introduce(w);
+        }
+    } else {
+        w.flow.race_state = race_state::RACING;
+    }
+    w.clock.frozen = 1;
+}
+
+/// 0x51d9c0.
+fn introduce(w: &mut World) {
+    let line = match w.mode() {
+        mode::DRAFTING => 0x3f,
+        mode::DRIVING_SKILLS => 0x4c,
+        mode::RACELINE => 0x6a,
+        mode::SECONDS_OUT => 0x6f,
+        _ => return,
+    };
+    w.output.sounds.push(SoundEvent::Speech {
+        line: Speech(line),
+        in_race: false,
+        force: false,
+    });
+}
 
 /// 0x4ec900: the pre-race sequence; starts the countdown. The intro waits while
 /// `w.speaking`.
 pub fn update_timer(w: &mut World) {
-    let _ = w;
-    todo!("sim-modes: 0x4ec900")
+    if w.flow.race_state != race_state::PRE_RACE || w.speaking || intro_runs(w) {
+        return;
+    }
+    if w.session.flags & COUNTDOWN_STARTED == 0 {
+        if w.flow.flow != NETWORK {
+            start_countdown(w);
+            if w.clock.replay_request == request::WATCH {
+                replay::start_playing(w);
+            } else {
+                replay::start_recording(w);
+            }
+        } else if w.session.network_ready {
+            start_countdown(w);
+        }
+    }
+    let left = (r(w.session.pre_race_timer) - w.clock.tick_dt).s();
+    w.session.pre_race_timer = left.clamp(0.0, 100_000.0);
+}
+
+/// 0x4eb890: a director still plays a sequence.
+fn intro_runs(w: &World) -> bool {
+    w.directors.iter().any(|d| d.sequence_running == 1)
+}
+
+/// 0x4ecc80, and 0x4ecc10 of a network race: the cars stand on the grid with free engines, the physics runs, 3, 2, 1. From here on the driving keys
+/// work. A computer that joined a network race calls it when the host's message comes.
+pub fn start_countdown(w: &mut World) {
+    drivetrain::hold_grid(w);
+    w.clock.frozen = 0;
+    overlay::countdown(w);
+    w.session.flags |= COUNTDOWN_STARTED;
 }
 
 /// 0x4ecb60: GO.
 pub fn race_go(w: &mut World) {
-    let _ = w;
-    todo!("sim-modes: 0x4ecb60")
+    drivetrain::release_grid(w);
 }
 
-/// 0x49ee70: Enter during the intro.
+/// 0x49ee70: Enter during the intro. Its key is only bound then.
 pub fn skip_intro(w: &mut World) {
-    let _ = w;
-    todo!("sim-modes: 0x49ee70")
+    if w.flow.race_state != race_state::PRE_RACE || w.session.flags & COUNTDOWN_STARTED != 0 {
+        return;
+    }
+    // 0x4eb810
+    for i in (0..w.directors.len()).rev() {
+        if w.directors[i].sequence_running == 1 {
+            camera::end_sequence(w, i);
+        }
+    }
+    w.session.pre_race_timer = PRE_RACE_TIME;
+    w.session.flags &= !2;
+    if std::mem::take(&mut w.speaking) {
+        w.output.sounds.push(SoundEvent::SpeechStop);
+    }
 }
 
 /// 0x49f120: after the mode's result callback: cars to the AI, TV cameras, race state 1.
+///
+/// The end of the attract demo (0x49a2c0) is the caller's: `flow.stage` becomes [`stage::UI`] and nothing else happens.
 pub fn end_race(w: &mut World) {
-    let _ = w;
-    todo!("sim-modes: 0x49f120")
+    if w.flow.race_state == race_state::PRE_RACE {
+        if w.session.pre_race_timer >= PRE_RACE_TIME {
+            skip_intro(w);
+        }
+        race_go(w);
+        w.session.pre_race_timer = 0.0;
+    }
+    if w.clock.attract_demo != 0 {
+        w.flow.stage = stage::UI;
+        return;
+    }
+    // the first director of the session's list is the one made last
+    if let Some(player) = w.directors.iter().map(|d| d.player).max() {
+        camera::play_outro(w);
+        camera::single_view(w, player.max(0) as usize);
+        camera::set_tv_mode(w, true, false);
+    }
+    ai::hand_over_all(w);
+    // 0x49eeb0
+    w.flow.stage = stage::RACE_OVER;
+    w.flow.race_state = race_state::OVER;
+    w.output.sounds.push(SoundEvent::Balance(Balance::Ui));
+    w.output.sounds.push(SoundEvent::Music(Music::Menu));
 }
 
-/// Message 5 of the pause menu: END RACE, also EXIT REPLAY (0x49f050).
+/// 0x49ef30: the race stands still: time scale 0, sounds paused. False when it does already.
+pub fn pause(w: &mut World) -> bool {
+    if w.session.paused != 0 {
+        return false;
+    }
+    set_time_scale(w, 0.0);
+    w.output.sounds.push(SoundEvent::PauseAll);
+    w.session.paused = 1;
+    true
+}
+
+/// 0x49f080: CONTINUE. Nothing when the race is not paused.
+pub fn resume(w: &mut World) {
+    if w.session.paused == 0 {
+        return;
+    }
+    w.session.paused = 0;
+    set_time_scale(w, 1.0);
+    w.flow.stage = stage::RACE;
+    w.output.sounds.push(SoundEvent::ResumeAll);
+}
+
+/// 0x4f8ee0: 0 stops the time, 1 is normal. The next tick sets its length from the frame table.
+pub fn set_time_scale(w: &mut World, scale: f32) {
+    let scale = scale.clamp(0.0, 100.0);
+    w.clock.time_scale = scale;
+    if scale == 0.0 {
+        w.clock.set_tick(0.0);
+        w.clock.set_substep(0.0);
+    }
+}
+
+/// Message 5 of the pause menu: END RACE, also EXIT REPLAY (0x49f050, 0x4f0530). The race ends in the next tick.
 pub fn request_end(w: &mut World) {
-    let _ = w;
-    todo!("sim-modes: 0x49f050")
+    resume(w);
+    modes::end(w);
 }
 
-/// The mode's result callback before a RESTART (0x4f01a0): fills `flow.results`.
+/// The mode's result callback before a RESTART (0x4f01a0): fills `flow.results`. The race is made again after it.
 pub fn write_results(w: &mut World) {
-    let _ = w;
-    todo!("sim-modes: 0x4f01a0")
+    if w.flow.race_state != race_state::OVER {
+        modes::rules(w.mode()).result(w);
+    }
 }

@@ -165,6 +165,10 @@ original! {
         ;
         /// Cars touch each other: attribute 3 of a network session (0x431e80), else always.
         collisions: bool = true,
+        /// What the mode's `init` reads of the rule tables: `fr3_career::race_setup::Race::targets`.
+        targets: Vec<f32> = Vec::new(),
+        /// The host of a network race sets it when all are ready (0x493620): his countdown may start.
+        network_ready: bool = false,
     }
 
     /// The race as chosen (gameflow +0, 0x48 bytes).
@@ -267,8 +271,10 @@ original! {
         0x09 running: u8,
         0x0c value: f32,
         0x10 duration: f32,
-        0x14 count: i32,
-        0x18 done: i32,
+        /// Turning points of a pulse.
+        0x14 count: f32,
+        /// Turning points passed.
+        0x18 done: f32,
         /// 1 or -1.
         0x1c direction: f32,
         0x20 from: f32,
@@ -278,35 +284,26 @@ original! {
     }
 }
 
-/// What a fader does when it is finished (+0x28 is a function address in the original).
+/// What a fader does when it is finished (+0x28; the original stores the address of a function).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FadeDone {
     /// Nothing.
     #[default]
     None,
-    /// A function of a mode; sim-modes and sim-modes-special add their own variants.
-    Address(u32),
+    /// The car is not drawn any more (0x4f0b30).
+    Hide,
+    /// An overturned car stands on the road again ([`crate::collision::put_back`]).
+    PutBack,
+    /// OVERTAKE: the overtaken car goes in front of the others again (0x4f3480).
+    OvertakeRecycle,
+    /// OVERTAKE: the overtaken car is out (0x4f0d20).
+    OvertakeOut,
+    /// A network car is there again (0x4e0ca0).
+    NetworkBack,
 }
 
-impl fr3_base::mem::Field for FadeDone {
-    fn zero() -> Self {
-        Self::None
-    }
-    fn diff(&self, o: &Self, d: &mut fr3_base::mem::Diff) {
-        if self != o {
-            d.report(&format_args!("{self:?}"), &format_args!("{o:?}"));
-        }
-    }
-}
-
-impl fr3_base::mem::Original for FadeDone {
-    const SIZE: u32 = 4;
-    fn load(m: &Loader, at: u32) -> Result<Self, Error> {
-        Ok(match m.ptr(at)? {
-            0 => Self::None,
-            a => Self::Address(a),
-        })
-    }
+fr3_base::code_enum! {
+    FadeDone { None = 0, Hide = 0x4f_0b30, PutBack = 0x51_27b0, OvertakeRecycle = 0x4f_3480, OvertakeOut = 0x4f_0d20, NetworkBack = 0x4e_0ca0 }
 }
 
 /// The settings of the profiles that act in a race.

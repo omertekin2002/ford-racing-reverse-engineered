@@ -33,7 +33,19 @@ pub fn end_sequence(w: &mut World, player: usize) {
     todo!("sim-camera: 0x4e4a70")
 }
 
-/// 0x4ebc00: TV mode of all directors; 0x4eb7a0 at the end of a race.
+/// 0x4eb7a0: every director is asked for group OUTRO, then for the cameras along the track (0x4e49b0), at the end of a race.
+pub fn play_outro(w: &mut World) {
+    let _ = w;
+    todo!("sim-camera: 0x4eb7a0")
+}
+
+/// 0x4ebc60: only the views of this player's director stay on.
+pub fn single_view(w: &mut World, player: usize) {
+    let _ = (w, player);
+    todo!("sim-camera: 0x4ebc60")
+}
+
+/// 0x4ebc00: TV mode of all directors.
 pub fn set_tv_mode(w: &mut World, tv: bool, automatic_subject: bool) {
     let _ = (w, tv, automatic_subject);
     todo!("sim-camera: 0x4ebc00")

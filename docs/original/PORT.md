@@ -71,7 +71,8 @@ Frame table row: 13 (0.0166 s) at 60 Hz, which every trace uses; 1 (0.0083 s) at
 | devices | `fr3-input` | `Devices` once per main-loop pass; `Input::poll` gives `api::input::InputEvent`s in the original's order |
 | input | sim | `fr3_sim::controls::apply(world, event)` for each event **before** the tick |
 | input | ui | `Ui::input(events, raw, cx)` |
-| gameflow | sim | `create::create_race(Setup)`, `tick::game_tick(world)`, `world.speaking` before each tick, `session::{skip_intro, request_end, write_results}` |
+| gameflow | sim | `create::create_race(Setup)`, `tick::game_tick(world)`, `world.speaking` before each tick, `session::{enter_pre_race, skip_intro, pause, resume, request_end, write_results}`; `flow.stage` says when the race (or the demo) is over; `output.records` are times for the track records |
+| gameflow | sim | after each drawn HUD: `modes::hud_drawn(world, dt)` (dt = `clock.tick_dt`, 0 for a picture between two ticks), then `overlay::drawn(world)`: what the original's HUD changes and plays while it draws |
 | sim | audio | `world.output.sounds` (events, in order; the caller empties it) and `sound::race_sound(world)` once per pass |
 | sim | input | once per pass `tyres::surface_rumble(world)`, then `world.output.rumble` and `wheel_force` into `Input::feedback` |
 | sim | render | `draw::race_draw(world)` after each tick: a plain copy. Between ticks gameflow interpolates the matrices of cars and cameras (`addons-plugin.md` 3) and passes `new_step = false` |

@@ -104,10 +104,12 @@ original! {
         0x1c cars: i32,
         /// Participant ids of the opponents.
         0x20 ids: [i32; 6],
+        /// Length of the lap, m. Never read.
+        0x3c track_length: f32,
         0x80 winner: Option<CarId>,
         0x84 player: Option<CarId>,
-        /// The opponent put in last.
-        0x88 opponent: Option<CarId>,
+        /// The opponents of the stage, as they were put in.
+        0x88 rivals: [Option<CarId>; 5],
         /// The cars of the "beaten" list, by position.
         0x9c listed: [Option<CarId>; 6],
     }
@@ -132,6 +134,9 @@ original! {
         0x38 second_last: Option<CarId>,
         0x3c third_last: Option<CarId>,
         0x44 players: [Option<CarId>; 2],
+        ;
+        /// All cars, sorted by position at the last lap event (behind the pointer at +0x40, which an image does not follow).
+        by_place: Vec<CarId> = Vec::new(),
     }
 
     /// OVERTAKE, 0x8e1220.

@@ -88,6 +88,13 @@ impl Image {
 
     /// Reads all states of an image file: the first in full, each later one as its changes against the first.
     pub fn parse(file: &[u8]) -> Result<Vec<(String, Self)>, Error> {
+        let mut states = Vec::new();
+        Self::each(file, |name, image| states.push((name.to_owned(), image)))?;
+        Ok(states)
+    }
+
+    /// Hands the states of an image file to `f` one after the other: for files with hundreds of them, which together do not fit into memory.
+    pub fn each(file: &[u8], mut f: impl FnMut(&str, Self)) -> Result<(), Error> {
         let bad = |s: &str| Error::Format(format!("memory image: {s}"));
         let data = fr3_vfs::unpack_fr3_resource(file).map_err(|e| bad(&e.to_string()))?;
         let mut p = data.strip_prefix(MAGIC).ok_or(bad("wrong magic"))?;
@@ -98,20 +105,23 @@ impl Image {
             p = b;
             Ok(a)
         };
-        let mut states: Vec<(String, Self)> = Vec::new();
+        let mut first: Option<Self> = None;
         let count = u32_of(take(4)?);
         for _ in 0..count {
             let n = u32_of(take(4)?) as usize;
             let name = String::from_utf8_lossy(take(n)?).into_owned();
-            let mut image = states.first().map(|s| s.1.clone()).unwrap_or_default();
+            let mut image = first.clone().unwrap_or_default();
             for _ in 0..u32_of(take(4)?) {
                 let at = u32_of(take(4)?);
                 let n = u32_of(take(4)?) as usize;
                 image.write(at, take(n)?);
             }
-            states.push((name, image));
+            if first.is_none() {
+                first = Some(image.clone());
+            }
+            f(&name, image);
         }
-        Ok(states)
+        Ok(())
     }
 
     /// One state of an image file by name.
