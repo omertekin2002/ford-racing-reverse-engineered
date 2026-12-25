@@ -442,7 +442,7 @@ class Frames(Ui):
 
     def run(s, name, args):
         e = s.e
-        o = s.by_id(args[0]) if args and name not in ("pass", "message", "file_open") else 0
+        o = s.by_id(args[0]) if args and name not in ("pass", "message", "file_open", "event") else 0
         d = s.u(o + 4) if o else 0
         shown = [f"#{s.num[o]}"] if o else []
         if name == "pass":

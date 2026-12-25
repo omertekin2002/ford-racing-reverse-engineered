@@ -346,9 +346,19 @@ impl Node {
         }
     }
 
-    /// 0x488ef0, 0x489ec0, 0x485990: present geometry of the look that the state chooses.
+    /// 0x488ef0, 0x489ec0: present geometry of the look that the state chooses, for the objects below.
     pub fn shown(&self) -> &Geometry {
         &self.looks[self.look() as usize]
+    }
+
+    /// 0x485990: the box that is drawn. Here the focus goes before a pressed state.
+    pub fn drawn_box(&self) -> &Geometry {
+        let look = if self.highlighted {
+            Look::Highlighted
+        } else {
+            self.look()
+        };
+        &self.looks[look as usize]
     }
 
     /// 0x482310: how far a clock is.
@@ -396,10 +406,12 @@ impl Node {
         if look == Look::Pressed {
             return self.font_colours[2].start;
         }
-        Self::blend(
-            self.font_colours[look as usize],
-            self.clocks[Channel::Colour as usize].t,
-        )
+        let t = if look == Look::Highlighted {
+            self.progress(Channel::Colour)
+        } else {
+            self.clocks[Channel::Colour as usize].t
+        };
+        Self::blend(self.font_colours[look as usize], t)
     }
 
     /// The text looks at `highlighted` and at state 1 only.
@@ -903,16 +915,38 @@ impl Tree {
         self[o].looks[0].size_end[axis]
     }
 
-    /// The highlighted look's box (`8cb110`, `8cb1d0`, `8cb3f0`, `8cb3d0`, `8c8c50`, `8c8f50`, `8c8c10`, `8c8f90`).
+    /// The highlighted look's box: `8cb110`, `8cb1d0`, `8cb3f0`, `8cb3d0` (position), then `8c8c50`, `8c8f50`, `8c8c10`,
+    /// `8c8f90` (size). Each setter refreshes everything below and behind the object, which sees the new geometry
+    /// from the second time on.
     pub(super) fn set_highlighted_box(&mut self, o: Object, at: [f32; 2], size: [f32; 2]) {
-        let parent = self[o].parent.map(|p| self[p].shown().size);
-        let n = &mut self[o];
-        n.relative = true;
-        let look = &mut n.looks[Look::Highlighted as usize];
-        (look.position_end, look.position_start, look.size_end, look.size_start) = (at, at, size, size);
-        n.clocks[Channel::Size as usize].active = true;
-        if parent.is_some() {
-            self.update_after_change(o);
+        const LOOK: usize = Look::Highlighted as usize;
+        for (axis, v) in at.into_iter().enumerate() {
+            for start in [true, false] {
+                self[o].relative = true;
+                let parent = self[o].parent.map(|p| self[p].looks[LOOK].size[axis]);
+                let look = &mut self[o].looks[LOOK];
+                *(if start {
+                    &mut look.position_start[axis]
+                } else {
+                    &mut look.position_end[axis]
+                }) = v;
+                if let Some(extent) = parent {
+                    look.position[axis] = (r(extent) * v).s();
+                    self.update_after_change(o);
+                }
+            }
+        }
+        for (axis, v) in size.into_iter().enumerate() {
+            for start in [true, false] {
+                let look = &mut self[o].looks[LOOK];
+                if start {
+                    (look.size_start[axis], look.size[axis]) = (v, v);
+                } else {
+                    look.size_end[axis] = v;
+                }
+                self[o].clocks[Channel::Size as usize].active = true;
+                self.update_after_change(o);
+            }
         }
     }
 
@@ -1132,13 +1166,11 @@ impl Tree {
         self.set_look_font_colour(o, Look::Highlighted, c);
     }
 
-    /// `8ca6f0`: present text colour with the focus.
+    /// `8ca6f0`: present text colour with the focus. It measures the clock anew (0x4823c0), the normal one takes what the last
+    /// update found.
     pub fn highlighted_font_colour(&self, o: Object) -> Argb {
         let n = &self[o];
-        Node::blend(
-            n.font_colours[Look::Highlighted as usize],
-            n.clocks[Channel::Colour as usize].t,
-        )
+        Node::blend(n.font_colours[Look::Highlighted as usize], n.progress(Channel::Colour))
     }
 
     /// `8cabd0`.
@@ -1201,6 +1233,16 @@ impl Tree {
             if t.is_some_and(|t| self.assets.textures.info(t).size.is_some()) && self[o].autosize {
                 self.autosize(o);
             }
+        }
+    }
+
+    /// `8cae50`, `8cadb0`, `8cacd0`: the picture of one look. The two special ones do not look at AUTOSIZE.
+    pub fn set_look_texture(&mut self, o: Object, look: Look, t: Option<Texture>) {
+        if look == Look::Normal {
+            self.set_texture(o, t);
+        } else if self.has_fill(o) {
+            self[o].textures[look as usize] = t;
+            self[o].textured = t.is_some();
         }
     }
 

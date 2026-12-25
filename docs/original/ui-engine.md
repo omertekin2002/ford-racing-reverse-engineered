@@ -312,6 +312,8 @@ covers its natural size in the 640x480 layout.
 `0x591a80` (names at `0x55464b`): 0 invalid, 1 BACK, 2 DONE, 3 READY, 4 RUNNING. A screen sets 2 when finished; back
 sets 1; the game flow manager (`FUN_0049b790`) polls it, closes the screen (`FUN_004a5ff0`: state 3, all objects'
 state bits to 0) and opens the next one (state 4).
+Order of a pass: poll and handlers, game flow manager, drawing. While the old page is hidden and the new one shown the gameflow's module number (`49c680`) is already the new one.
+The loading modules 25 and 26 install no input handlers: no key does anything in them.
 
 ## 5. Animation channels
 
@@ -343,7 +345,8 @@ Values:
 
 - colour channel by channel: `c = u8(start) + u8(trunc((end - start) * t))` (`FUN_00482f10`, truncation toward zero).
   If channel 1 is inactive, `t` is 1 for types 0, 2, 3 and 0 for types 1, 4 (`FUN_00485b50`).
-- text colour (`FUN_00484470`): same formula, always with the running `t`; the pressed one is always its start value.
+- text colour (`FUN_00484470`): same formula, always with the running `t`; the pressed one is always its start value. The highlighted one (`484750`) works out `t` anew from
+  the elapsed time; it shows only when code asks for it after changing a clock (a new row of a LIST_BOX, `48d2e0`).
 - x, y: `start + (end - start) * t`; when channel 2 is inactive the **start** value.
 - width, height: same with channel 3; when inactive the end value, or the start value if the type is 1.
 - relative objects: `x = parent.x + v * parent.w`, `w = v * parent.w` (y, h likewise); for a root the parent is
@@ -379,6 +382,9 @@ So the picture and the text of an AREA and the picture of a GRAPHIC are cropped 
 ancestors' boxes. BUTTON, TEXT and LIST_BOX pictures and texts are cropped only by the screen. Seen live: MENUBAR_ICON and BACK_ICON with
 STRETCH_GRAPHIC 0 and half the box show only the top left part of the picture. Vectors: §13.8, §13.9.
 
+The box that is drawn, and that clips, is the highlighted one whenever the object has the focus, even in the pressed state (`485990`). The boxes from which children
+compute their geometry ask the state first (`488ef0`, `489ec0`): pressed, highlighted, then the focus, then normal.
+
 All box edges are converted with `FUN_0053415d` (C `floor`) after layout: left, top = floor(x), floor(y);
 right, bottom = floor(x) + floor(w), floor(y) + floor(h).
 
@@ -401,10 +407,12 @@ For AREA and SCREEN (`483540`), BUTTON (`48b8c0`), GRAPHIC (`48aa20`), LIST_BOX 
    top + 1 if the top edge was not moved, and if neither was moved also right − 1 and bottom − 1. An edge with a fractional position counts as
    moved, so a BUTTON at whole pixels is inset on all sides and one at fractional x and y not at all (§13.8). An object without texture and without CLEAR 1 is therefore a
    **white** box unless COLOUR says otherwise.
-3. Text, if it has a text id > 0 or a text pointer (§9). Not GRAPHIC, not LIST_BOX.
+3. Text, if it has a text id > 0 or a text pointer (§9). Not GRAPHIC, not LIST_BOX. The box is the floored one, with one exception: **a BUTTON that
+   has just drawn a picture passes its left and top unfloored** (`48baca` reads the box again for the picture's offset into the same two variables), right and
+   bottom floored as before. Its text can so stand one pixel further right or down than on the same BUTTON without picture.
 4. The draw callback (+100). Not LIST_BOX, not TEXT: neither calls it. A LIST_BOX with zero width or height draws nothing.
 
-BASIC (`485f80`): fill only if CLEAR 0. TEXT (`48c0c0`): text only.
+BASIC (`485f80`): fill only if CLEAR 0 (every BASIC of the files has CLEAR 1; without it the colour would be a byte of an unrelated table, `8cb9d8`). TEXT (`48c0c0`): text only.
 
 Uncompressed (raw) PCG pictures such as BKGNDS\GAMEF and STARTUS: the live screens show the cars **red**; the current
 Rust decoder gives the same pixels with R and B exchanged (mean difference 0.0 after exchanging them, over a 43x39
@@ -568,7 +576,8 @@ main menu, multiplayer, options, player, race options, track, trophy, wheel):
    from (255,255,124,255) to (255,255,124,0), colour type 0, length = its position length, restart, colour-end callback
    `4a3ce0`.
 6. `4a3ce0` (0.1667 s later): clears the callback, runs the deferred function set with `FUN_004a3d40` if there is one,
-   else sets state 2 (DONE).
+   else sets state 2 (DONE). Either way it sets gameflow +0xc9c (`49ca70`), and `49a8e0`,
+   which runs after the next poll, takes "Consume_Events" off the event stack again: a page that goes on (class and car page, track page) has its input back one poll later.
 
 Live (GAMEF → MULTI): key at 0, blink from 0.06 s, TITLE home at 0.20 s, focus colour 0→1 0.20-0.375 s, state 2 at
 0.40, 3 at 0.43, new screen at 0.45 s. Total 0.333 s + frame quantisation.
@@ -613,6 +622,8 @@ other orientation branches (same rule turned, UNVERIFIED in detail; no script or
   whole string); **every later column at the same** `x = ceil(x_anchor / stop) * stop`, stop = +134 × object width
   (`FUN_0048f6a0`, `48e8b8`). x is the screen x, not relative to the box, and is computed from the previous column's *start*, so the
   second and third columns overlap, and an anchor on a multiple of the stop puts all of them on top of each other (§13.10). Usable for two columns only.
+  The columns go through one buffer (`8cba70`, also used for wrapped lines), and `40e490` copies **the last column without an end mark**: when an earlier text left a longer
+  line there, its tail shows behind the column ("LONG⇥B" draws "BONG" in the second column). Only texts with a TAB are affected.
 - WORD_WRAP 1 and no rotation: wrap width = box width − 2 × JUSTIFY_OFFSET.x × box width; first line y for justify 0-2
   = middle − lh/2 − (lines − 1)·lh/2, for 6-8 = that anchor − (lines − 1)·lh; each line is anchored with
   its own width; line step lh.
@@ -841,7 +852,8 @@ passes in ECX, or `4b85d0` when that is 0.
 second model (shadow), +18 object translation (3 f32), +24 object rotation in degrees, +30 camera
 translation, +3c camera rotation in degrees, +48 model name, +c8 file name, +148 livery flag, +14c loaded callback, +150
 after-draw callback, +160 ambient colour default (128,128,140,255), +164 light colour default (192,192,192,255), +174
-light pitch 85°, +178 light yaw 30°, +17c centre the model. The draw callback `4a6830` renders the model into the area's
+light pitch 85°, +178 light yaw 30°, +17c centre the model (default 1; `4a6f00`, only the page of rewards `4c1b60` turns it off): the shape first moves by −(min + max) / 2 of its box in x and z.
+The callback +150 runs after each drawing of the loaded model (it turns the models of INSTR and REWRD a little further). The draw callback `4a6830` renders the model into the area's
 rectangle (`4a4190`: START position limited to 0..1 of the window, plus the size) with horizontal FOV 0x3f91361e = 1.1344640 rad (65°) of view kind 1, i.e. vertical
 angle 2 atan(0.75 tan(fov / 2)) whatever the shape of the area (`addons-plugin.md` 2.1), reflected copy first when +170
 is set (the default) (car standing on a mirror floor: the reflection's alpha byte +72 is 0 with flag 0x20), then the shadow and the
@@ -957,6 +969,10 @@ The fifth row was also set up live on GAMEF (BUTTON1 with CLEAR 0 and red): pixe
 "one two three four five six", WORD_WRAP 1, box (100,50)-(180,150), JUSTIFY_OFFSET .05 .1: lines one / two / three / four / five six, line
 step 26. First line y: justify 0-2 → 35, 3-5 → 60, 6-8 → 8. x per line: justify 0, 3, 6 → 122 122 113 120 106; 1, 4, 7 → 104; 2, 5, 8 → 139 139 121 135 106.
 
+### 13.11 Text of a BUTTON with and without picture (640x400, box 107.97 300 640 24.02, justify 1, JUSTIFY_OFFSET .045410156)
+
+x of the text: 136 without picture (107 + 29.0625), 137 with one (107.96875 + 29.0625).
+
 ## 14. The Rust engine and what it was compared with
 
 `rust/crates/fr3-ui/src/engine/`. Every property method of `tree.rs` and every shared routine of `handle.rs` names the slot or function it stands for; the interface for the
@@ -967,6 +983,8 @@ screens is described in `engine/mod.rs`. Test data comes from the original's cod
 | `ui-engine_scripts.bin` | all .UI files that the original can read (91, 1832 objects) parsed at 640x480: every word of every object | equal |
 | `ui-engine_frames.bin` | 33 sequences at 640x480, 1280x720, 1920x1080, 1024x768: standard show routines, focus, value rows, arrows, bars, lists, text boxes, message box, transitions, FILE page, and random setters on 8 pages; after each of 2774 calls every primitive with its clip (10761), every sound, every changed word | equal |
 | `ui-engine_numbers.bin` | key repeat (800 steps), 1200 text widths, 30 line heights, 300 windows of 3D views in 5 window sizes; border of the B key | equal (3D windows on wide screens: within 0.001 px, the plugin's shift is the renderer's) |
+| `ui-engine_more.bin` | random calls on every page with a SCREEN at 640x480, 800x600, 1280x720, 1366x768, 1280x1024, 2560x1080, 640x400 (`ui-engine_more.py`): all setters of all looks and clocks, getters, pictures, shared routines, focus, input events with the POV hat and key repeat, ESC, Enter, message box, lists, transitions | equal; 37000 further calls with other seeds too (not kept) |
+| `ui-engine_keys.bin` | main menu of the running game at 640x480 and 1280x720 with real keys of the keyboard, held and tapped, and the game's own frame times: key repeat, focus, EXIT question, ESC in the box (`ui-engine_live.py N keys`); every word of every object after every pass | equal |
 | `ui-engine_live.bin` | main menu of the running game at 640x480, 1280x720, 1024x768, 423 passes: opening, focus moves, EXIT question, accept transition; every word of every object | equal |
 
 Against `ui-front_trees.json` (37 live states) the bare engine, without the code of the pages, gives 496 of 932 boxes; the others are placed by that code

@@ -136,7 +136,7 @@ impl Runner<'_, '_, '_> {
 
     /// The box of the shown look, not rounded.
     fn edges(&self, o: Object) -> Edges {
-        let g = self.h.tree[o].shown();
+        let g = self.h.tree[o].drawn_box();
         let far = [0, 1].map(|i| (r(g.position[i]) + g.size[i]).s());
         [g.position[0], g.position[1], far[0], far[1]]
     }
@@ -258,7 +258,7 @@ impl Runner<'_, '_, '_> {
 
     /// Edges on whole pixels: floor of position and of size, separately.
     fn whole_box(&self, o: Object) -> Edges {
-        let g = self.h.tree[o].shown();
+        let g = self.h.tree[o].drawn_box();
         let near = [0, 1].map(|i| r(g.position[i]).floor().s());
         let far = [0, 1].map(|i| (r(g.size[i]).floor() + near[i]).s());
         [near[0], near[1], far[0], far[1]]
@@ -269,7 +269,11 @@ impl Runner<'_, '_, '_> {
         match self.h.tree[o].on_draw {
             Callback::None => {}
             Callback::Caret => self.h.blink_caret(o),
-            Callback::View3d => self.h.draw_view(o),
+            Callback::View3d => {
+                if self.h.draw_view(o) {
+                    self.screen.event(Event::ViewDrawn(o), &mut self.h);
+                }
+            }
             Callback::MessageBox => self.h.message_box_pass(),
             _ => self.screen.event(Event::Draw(o), &mut self.h),
         }
@@ -313,7 +317,7 @@ impl Runner<'_, '_, '_> {
                         } else {
                             e[axis + 2] = (Real::int(size[axis]) + b[axis]).s();
                         }
-                        let shift = r(offset) * n.shown().size[axis];
+                        let shift = r(offset) * n.drawn_box().size[axis];
                         (e[axis], e[axis + 2]) = ((r(e[axis]) + shift).s(), (r(e[axis + 2]) + shift).s());
                     }
                 }
@@ -333,9 +337,10 @@ impl Runner<'_, '_, '_> {
         Some((t, size))
     }
 
-    /// 0x48b8c0.
+    /// 0x48b8c0. Under a picture the text starts from the left and upper edge as they are, not from whole pixels: the
+    /// original reads the box again for the offset of the picture and keeps that.
     fn button(&mut self, o: Object) {
-        let b = self.whole_box(o);
+        let mut b = self.whole_box(o);
         let n = &self.h.tree[o];
         let look = match n.state {
             State::Highlighted => Look::Highlighted,
@@ -346,9 +351,10 @@ impl Runner<'_, '_, '_> {
             if let Some((t, size)) = self.picture(o).and_then(|t| self.natural(t)) {
                 let (mut e, tint) = (mirrored(b, n.flip, (!n.stretch).then_some(size)), n.colour(look));
                 for (i, v) in e.iter_mut().enumerate() {
-                    let shift = (r(n.texture_offset[i % 2]) * n.shown().size[i % 2]).floor();
+                    let shift = (r(n.texture_offset[i % 2]) * n.drawn_box().size[i % 2]).floor();
                     *v = (shift + r(*v).floor().s()).s();
                 }
+                [b[0], b[1]] = n.drawn_box().position;
                 self.quad(t, e, tint);
             }
         } else if !n.clear {
@@ -360,7 +366,7 @@ impl Runner<'_, '_, '_> {
 
     /// 0x48d7c0. A picture is drawn whatever the fill is; afterwards the rows are cut to the list's box.
     fn list_background(&mut self, o: Object) {
-        let g = *self.h.tree[o].shown();
+        let g = *self.h.tree[o].drawn_box();
         if g.size[0] == 0.0 || g.size[1] == 0.0 {
             return;
         }
@@ -468,17 +474,18 @@ impl Runner<'_, '_, '_> {
             box_: b,
         };
         let (at, about) = place.anchor(&text);
-        if let Some(tab) = text.iter().position(|&c| c == 9) {
+        if text.contains(&9) {
             let stop = (r(n.looks[0].size[0]) * n.tab_stop).s();
-            let (mut x, mut rest) = (at[0], Some((&text[..tab], &text[tab + 1..])));
-            while let Some((column, more)) = rest {
-                self.write(column, [x, at[1]], about, &pen);
+            let (mut x, mut rest) = (at[0], &text[..]);
+            while !rest.is_empty() {
+                let tab = rest.iter().position(|&c| c == 9);
+                let column = &rest[..tab.unwrap_or(rest.len())];
+                self.h.ctl.line.put(column, tab.is_some());
+                rest = tab.map_or(&[], |i| &rest[i + 1..]);
+                let shown = self.h.ctl.line.text();
+                self.write(&shown, [x, at[1]], about, &pen);
                 // the next column starts at a multiple of the stop, counted from the start of this one
                 x = ((r(x) / stop).ceil() * stop).s();
-                rest = (!more.is_empty()).then(|| match more.iter().position(|&c| c == 9) {
-                    Some(i) => (&more[..i], &more[i + 1..]),
-                    None => (more, &[][..]),
-                });
             }
             return;
         }
@@ -506,6 +513,7 @@ impl Runner<'_, '_, '_> {
             _ => at[1],
         };
         for line in lines {
+            self.h.ctl.line.put(&line, true);
             let (p, mut fixed) = place.anchor(&line);
             fixed[1] = fixed_y;
             self.write(&line, [p[0], y], fixed, &pen);
@@ -545,6 +553,28 @@ fn mirrored(b: Edges, flip: [bool; 2], size: Option<[i32; 2]>) -> Edges {
         }
     }
     e
+}
+
+/// 0x8cba70: the buffer for columns and wrapped lines. The last column of a text with tabs is copied without its end
+/// (0x40e490), so the rest of a longer line that was there before shows behind it.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct LineBuffer(Vec<u16>);
+
+impl LineBuffer {
+    fn put(&mut self, text: &[u16], ends: bool) {
+        let n = text.len();
+        if self.0.len() <= n {
+            self.0.resize(n + 1, 0);
+        }
+        self.0[..n].copy_from_slice(text);
+        if ends {
+            self.0[n] = 0;
+        }
+    }
+
+    fn text(&self) -> Vec<u16> {
+        self.0.iter().copied().take_while(|&c| c != 0).collect()
+    }
 }
 
 /// How a text is written.

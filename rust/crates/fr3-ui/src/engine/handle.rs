@@ -1,7 +1,7 @@
 //! What the code of a screen can reach, and the routines that most screens share (`ui-engine.md` 8, `ui_funcs.c`,
 //! `ui_sbar.c`).
 
-use super::draw::Clips;
+use super::draw::{Clips, LineBuffer};
 use super::textures::Texture;
 use super::tree::{Animation, Callback, Channel, Kind, Look, Object, State, Tree, rgba};
 use super::view3d::View3d;
@@ -81,17 +81,20 @@ pub struct Control {
     pub handles_back: bool,
     /// Which input the screen gets. [`InputMode::Menu`] again for every module that opens.
     pub input: InputMode,
+    /// What an exit animation has put aside, and whether it is over (gameflow +0xc9c): the page gets its input back after the
+    /// next poll.
+    pub(crate) put_aside: Option<InputMode>,
+    pub(crate) exit_over: bool,
     /// 0x590948: clocks stand still.
     pub frozen: bool,
     /// 0x5918cc: when the exit animation is over the screen gets [`super::Event::Deferred`] and the module goes on.
     pub deferred: bool,
     /// Values of the module (0x8d9f60).
     pub(crate) values: Vec<Value>,
-    /// The object that the exit animation is about (0x5918d0, 0x5918d4).
-    pub(crate) leaving: Option<Object>,
     /// 0x591a88.
     pub(crate) caret: f32,
     pub(crate) clips: Clips,
+    pub(crate) line: LineBuffer,
     pub(crate) message: super::message::MessageBox,
     /// Views by [`super::tree::Node::user`] - 1.
     pub(crate) views: Vec<View3d>,
@@ -109,15 +112,37 @@ impl Control {
             back_allowed: true,
             handles_back: false,
             input: InputMode::Menu,
+            put_aside: None,
+            exit_over: false,
             frozen: false,
             deferred: false,
             values: Vec::new(),
-            leaving: None,
             caret: 0.0,
             clips: Clips::window(screen),
+            line: LineBuffer::default(),
             message: super::message::MessageBox::default(),
             views: Vec::new(),
             file_action: None,
+        }
+    }
+}
+
+impl Control {
+    /// 0x4a3697: an exit animation takes the input away.
+    fn ignore_input(&mut self) {
+        if self.input != InputMode::Ignored {
+            self.put_aside = Some(self.input);
+            self.input = InputMode::Ignored;
+        }
+    }
+
+    /// 0x49a92b, after each poll: the input comes back when the exit animation is over. It matters for pages that go on
+    /// ([`Control::deferred`]).
+    pub(crate) fn after_poll(&mut self) {
+        if std::mem::take(&mut self.exit_over)
+            && let Some(mode) = self.put_aside.take()
+        {
+            self.input = mode;
         }
     }
 }
@@ -414,6 +439,17 @@ impl Handle<'_, '_> {
         c.active = true;
     }
 
+    /// 0x4a3440: puts an object over the middle of another one. Both have the same parent.
+    pub fn centre_on(&mut self, o: Object, over: Object) {
+        let t = &mut *self.tree;
+        let [x, y] = [0, 1].map(|a| {
+            let half = (r(t.size_fraction(over, a)) * 0.5).s();
+            let middle = (r(t.start_fraction(over, a)) + half).s();
+            (r(middle) - r(t.size_fraction(o, a)) * 0.5).s()
+        });
+        t.set_position(o, x, y);
+    }
+
     /// 0x4a4b00: puts objects one below the other, from the present place of the first. Returns the lower edges in pixels.
     pub fn stack(&mut self, list: &[Object]) -> Vec<f32> {
         let Some(&first) = list.first() else { return Vec::new() };
@@ -438,7 +474,7 @@ impl Handle<'_, '_> {
         let Some(focus) = self.focus() else { return };
         let bar = self.tree.find("MENUBAR");
         let rings = ["MENUBAR_PULSE", "MENUBAR_PULSE2"].map(|id| self.tree.find(id));
-        self.ctl.input = InputMode::Ignored;
+        self.ctl.ignore_input();
         self.tree.set_state(focus, State::Normal);
         self.animate(root, false);
         for ring in rings.into_iter().flatten() {
@@ -453,13 +489,12 @@ impl Handle<'_, '_> {
         (c.end, c.animation, c.length, c.offset) = (Callback::AcceptBlink, Animation::Loop, ACCEPT, 0.0);
         self.tree.restart_channel(focus, Channel::Colour);
         self.tree.clock_mut(title, Channel::Position).end = Callback::TitleGone;
-        self.ctl.leaving = Some(title);
     }
 
     /// 0x4a3860: leaves without the blink; without `slide` at once. Returns whether [`super::Event::Deferred`] is due.
     #[must_use]
     pub fn quick_exit(&mut self, slide: bool) -> bool {
-        self.ctl.input = InputMode::Ignored;
+        self.ctl.ignore_input();
         if let Some(o) = self.focus() {
             self.tree.set_state(o, State::Normal);
         }
@@ -467,7 +502,6 @@ impl Handle<'_, '_> {
         if slide {
             self.animate(root, false);
             self.tree.clock_mut(root, Channel::Position).end = Callback::ExitDone;
-            self.ctl.leaving = Some(root);
             false
         } else {
             self.exit_done(root)
@@ -508,14 +542,13 @@ impl Handle<'_, '_> {
         (c.animation, c.length) = (Animation::Forward, length);
         self.tree.restart_channel(focus, Channel::Colour);
         self.tree.clock_mut(focus, Channel::Colour).end = Callback::ExitDone;
-        self.ctl.leaving = Some(focus);
     }
 
     /// 0x4a3ce0: the exit animation is over. Returns whether the screen has something left to do.
     pub(super) fn exit_done(&mut self, o: Object) -> bool {
         self.tree.clock_mut(o, Channel::Position).end = Callback::None;
         self.tree.clock_mut(o, Channel::Colour).end = Callback::None;
-        self.ctl.leaving = None;
+        self.ctl.exit_over = true;
         if std::mem::take(&mut self.ctl.deferred) {
             return true;
         }

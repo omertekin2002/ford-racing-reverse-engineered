@@ -39,6 +39,10 @@ pub struct View3d {
     pub blended: bool,
     /// Mirrored copy and shadow, +170.
     pub reflection: bool,
+    /// +17c: the middle of the shape's box (x and z) stands at `translation`.
+    pub centred: bool,
+    /// +150: the screen gets [`super::Event::ViewDrawn`] after each drawing.
+    pub notify: bool,
 }
 
 impl View3d {
@@ -59,6 +63,8 @@ impl View3d {
             opacity: 255,
             blended: false,
             reflection: true,
+            centred: true,
+            notify: false,
         }
     }
 }
@@ -90,11 +96,11 @@ impl Handle<'_, '_> {
     }
 
     /// 0x4a6830, 0x4a4190: asks the renderer for the picture of an area. x and y are limited to the window, the size is
-    /// not.
-    pub(super) fn draw_view(&mut self, area: Object) {
+    /// not. Returns whether the screen wants to hear of it (0x4a6bbf).
+    pub(super) fn draw_view(&mut self, area: Object) -> bool {
         let v = self.view(area).clone();
         if v.set.is_empty() {
-            return;
+            return false;
         }
         let at = [0, 1].map(|a| self.tree.start_fraction(area, a));
         let size = [0, 1].map(|a| self.tree.size_fraction(area, a));
@@ -121,7 +127,9 @@ impl Handle<'_, '_> {
             light_direction: v.light_direction,
             opacity: if v.blended { f32::from(v.opacity) / 255.0 } else { 1.0 },
             reflection: v.reflection,
+            centred: v.centred,
         };
         self.out.push(Layer::Menu, Prim::Model(Box::new(view)));
+        v.notify
     }
 }

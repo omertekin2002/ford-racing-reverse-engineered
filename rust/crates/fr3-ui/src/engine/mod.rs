@@ -141,7 +141,7 @@ pub enum Event {
     /// The screen was shown (activate callback of the SCREEN, mode 4 or 3).
     Show,
     /// The screen was hidden (mode 5 or 3; the default is 4: a screen that wants it sets
-    /// [`Node::activate_mode`] of the root to [`tree::MODE_SHOW_AND_HIDE`]).
+    /// [`Node::activate_mode`] of the root to [`tree::MODE_SHOW_AND_HIDE`]). [`Handle::module`] is the next module already.
     Hide,
     /// Enter on an object (+0xfc).
     Activate(Object),
@@ -160,6 +160,9 @@ pub enum Event {
     AnimationEnd(Object, u8),
     /// The object was drawn (+0x100); its children were not yet.
     Draw(Object),
+    /// The 3D view of an area was drawn (+0x150 of the view), for example to turn the model a little further. Needs
+    /// [`View3d::notify`].
+    ViewDrawn(Object),
     /// Every pass while the screen is open: draw callback of the SCREEN, before its children are drawn.
     Frame,
     /// The exit animation is over and [`Control::deferred`] was set.

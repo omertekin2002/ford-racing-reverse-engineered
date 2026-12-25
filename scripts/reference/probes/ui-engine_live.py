@@ -2,7 +2,8 @@
 """The running original's main menu, pass by pass, in the format of `ui-engine_port.py frames`: opening animation, focus moves, the EXIT question,
 the accept transition. Each step holds the calls that the page's code makes (0x4b42d0, 0x4b4430, 0x4b44b0, 0x4b4590) and, after every pass
 of the main loop, the words of all objects. The Rust engine must reach the same words (rust/crates/fr3-ui/src/engine/tests.rs).
-usage: ui-engine_live.py INSTANCE WIDTHxHEIGHT...     writes rust/crates/fr3-ui/tests/data/ui-engine_live.bin; takes a minute per size"""
+usage: ui-engine_live.py INSTANCE WIDTHxHEIGHT...     writes rust/crates/fr3-ui/tests/data/ui-engine_live.bin; takes a minute per size
+       ui-engine_live.py INSTANCE keys WIDTHxHEIGHT...     ui-engine_keys.bin: held and pressed keys of the keyboard, with the frame times of the game"""
 
 import importlib.util
 import os
@@ -75,7 +76,8 @@ class Live(P.Frames):
             r.append(w)
         return r
 
-    def run(s):
+    def open(s):
+        """The main menu opens; the numbers of the bar, and of the rows' objects."""
         g = s.g
         s.box = s.below(s.u(0x591D54))
         s.out.append(f"= live main menu | UI\\GAMEF.UI | {s.size[0]} {s.size[1]}")
@@ -113,6 +115,11 @@ class Live(P.Frames):
             if (s.ws(s.u(s.u(o + 4) + 0xB8)) or "").startswith("MENUBAR_PULSE"):
                 s.op("colour", f"#{i}", f"{s.u(s.u(o + 4) + 0x138):08x}")
         s.op("show_standard", "#0", 0x1AA, 1, 1)
+        return bar, rows
+
+    def run(s):
+        g = s.g
+        bar, rows = s.open()
         s.passes(40)
 
         def move(fn, name):
@@ -165,19 +172,101 @@ class Live(P.Frames):
         g.run()
         return s.out
 
+    def keys(s):
+        """Real keys and the game's own frame times. The gate stands between input and drawing: a step draws, measures the time and polls."""
+        g = s.g
+        bar, _ = s.open()
+        def timer():
+            return struct.unpack("<2f", g.rd(0x5918EC, 4) + g.rd(0x5918FC, 4))
+        first = struct.unpack("<f", struct.pack("<I", 0x3ECCCCCD))[0]
+        seen, focus = timer(), s.u(0x5918E4)
+        def open_box():
+            return bool(s.u(s.u(s.u(0x591D54) + 4) + 0xA4) & 0x20)
+        fired = 0
+
+        def step(direction=None):
+            """One pass. The poll is known by what it leaves: the timers for a direction, the message box for Enter."""
+            nonlocal seen, focus, fired
+            s.op("quiet_pass", g.rd(0x5879F4, 4)[::-1].hex())
+            was_open = open_box()
+            g.step()
+            dt = g.rd(0x5879F4, 4)[::-1].hex()
+            now = timer()
+            # a press that finds the timers as it leaves them shows in the focus
+            if now != seen or direction and s.u(0x5918E4) != focus:
+                phase = 1 if now == (first, first) else 3
+                s.op("event", direction, 0, phase, "3f800000", dt)
+                fired += 1
+            seen = now
+            if open_box() != was_open:
+                s.op("event", "select", 0, 1, "3f800000", dt)
+                if was_open:
+                    s.op("message_close")
+                else:
+                    s.op("release", "#0")
+                    s.op("message", 1, s.text_of(0xB9))
+                    s.op("message_buttons", "|".join([s.text_of(0x2B9), s.text_of(0x2AA)]))
+            s.number()
+            if s.u(0x5918E4) != focus:
+                focus = s.u(0x5918E4)
+                if focus not in s.box:
+                    s.op("move_bar", f"#{bar}", f"#{s.num[focus]}")
+            s.op("look")
+            s.changes(True)
+
+        def hold(key, direction, n):
+            g.xdo("keydown", key)
+            for _ in range(n):
+                step(direction)
+            g.xdo("keyup", key)
+            for _ in range(6):
+                step(direction)
+
+        def until(key, done):
+            g.xdo("keydown", key)
+            for _ in range(60):
+                step()
+                if done():
+                    break
+            g.xdo("keyup", key)
+            for _ in range(8):
+                step()
+
+        hold("Down", "down", 60)
+        hold("Up", "up", 8)
+        hold("Right", "right", 12)
+        hold("Up", "up", 45)
+        for _ in range(12):
+            if s.u(s.u(focus + 4) + 0xB0) == 7:
+                break
+            hold("Down", "down", 2)
+        assert s.u(s.u(focus + 4) + 0xB0) == 7, "the focus is not on EXIT"
+        until("Return", open_box)
+        hold("Left", "left", 25)
+        hold("Escape", None, 6)
+        if s.u(focus + 4) == s.u(s.u(0x8DA598) + 4):
+            hold("Right", "right", 2)
+        until("Return", lambda: not open_box())
+        hold("Down", "down", 30)
+        print(s.size, "polls with a direction:", fired, file=sys.stderr)
+        g.run()
+        return s.out
+
     def text_of(s, i):
         """0x4f9630 on the game's thread."""
         return s.ws(s.g.call(0x4F9630, eax=i)[0])
 
 
 def main(n, sizes):
+    keys = sizes[0] == "keys"
     out = []
-    for size in sizes:
+    for size in sizes[keys:]:
         w, h = map(int, size.split("x"))
         with Game(int(n), size=size) as g:
             g.screen("GAME_FLOW")
-            out += Live(g, (w, h)).run()
-    P.write("ui-engine_live.bin", "\n".join(out))
+            live = Live(g, (w, h))
+            out += live.keys() if keys else live.run()
+    P.write("ui-engine_keys.bin" if keys else "ui-engine_live.bin", "\n".join(out))
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ mod common;
 use super::tree::Range;
 use super::*;
 use crate::{Context, Direction, FileResult, FlowView, Loaded, Module, Outcome, Ui};
+use fr3_api::input::{Action, InputEvent, Phase, Source};
 use fr3_api::sound::SoundEvent;
 use fr3_api::ui2d::{DrawList, Picture, Prim};
 use fr3_base::r;
@@ -199,14 +200,15 @@ impl Player {
             world: None,
             flow: &self.flow,
             window: screen.map(|v| v as u32),
-            dt: if name == "pass" { float(f[0]) } else { 0.0 },
+            dt: if name.ends_with("pass") { float(f[0]) } else { 0.0 },
         };
         let cx = &mut cx;
         let mut extra = Vec::new();
         self.ui.list.prims.clear();
         match name {
             "show" => self.ui.show(0, cx, true),
-            "pass" => {
+            "look" => {}
+            "pass" | "quiet_pass" => {
                 self.ui.ctl.clips = Clips::window(screen);
                 self.ui.run(0, cx, |r| r.screen_pass());
             }
@@ -215,6 +217,12 @@ impl Player {
             "left" => self.ui.run(0, cx, |r| r.direction(Direction::Left)),
             "right" => self.ui.run(0, cx, |r| r.direction(Direction::Right)),
             "select" => self.ui.run(0, cx, |r| r.select()),
+            "back" => self.ui.run(0, cx, |r| r.back()),
+            "event" => {
+                self.ui.stack = vec![0];
+                cx.dt = float(f[4]);
+                self.ui.input(&[event(&f)], &[], cx);
+            }
             "file_init" => {
                 self.ui.loaded[0].screen = Box::new(file::FileScreen);
                 self.ui.stack = vec![0];
@@ -260,6 +268,7 @@ impl Player {
                     "text_colours" => h.standard_text_colours(object(0)),
                     "button_colours" => h.standard_button_colours(object(0)),
                     "animate" => h.animate(object(0), on(1)),
+                    "centre_on" => h.centre_on(object(0), object(1)),
                     "move_bar" => h.move_bar(object(0), object(1)),
                     "copy_look" => h.copy_look(object(0), object(1)),
                     "accept" => h.accept_transition(),
@@ -288,6 +297,7 @@ impl Player {
                         let list: Vec<_> = (0..f.len()).map(object).collect();
                         extra.push(format!("= {}", bits(h.stack(&list))));
                     }
+                    "get" => extra.push(format!("= {}", bits(getters(h.tree, object(0))))),
                     _ => tree_step(h.tree, name, &f, tail(4), &object, &int, &colour),
                 }
             }),
@@ -313,6 +323,46 @@ impl Player {
         out.append(&mut extra);
         out
     }
+}
+
+/// `ACTION PLAYER PHASE VALUE`, an event of the poll.
+fn event(f: &[&str]) -> InputEvent {
+    InputEvent {
+        action: match f[0] {
+            "up" => Action::Up,
+            "down" => Action::Down,
+            "left" => Action::Left,
+            "right" => Action::Right,
+            "pov" => Action::Pov,
+            "back" => Action::Back,
+            "select" => Action::Select,
+            other => panic!("{other}"),
+        },
+        phase: if f[2] == "1" { Phase::Pressed } else { Phase::Held },
+        player: f[1].parse().unwrap(),
+        value: float(f[3]),
+        source: Source::Keyboard,
+        control: 0,
+    }
+}
+
+/// Numbers that screens read, in the order of `ui-engine_more.py`, which cannot tell -0 from 0.
+fn getters(t: &Tree, o: Object) -> Vec<f32> {
+    let both = |f: fn(&Tree, Object, usize) -> f32| [f(t, o, 0), f(t, o, 1)];
+    [
+        both(Tree::position_end),
+        both(Tree::position_start),
+        both(Tree::end_fraction),
+        both(Tree::start_fraction),
+        both(Tree::size_fraction),
+        both(Tree::size_end),
+        t.position(o),
+        t.size(o),
+    ]
+    .concat()
+    .into_iter()
+    .map(|v| if v == 0.0 { 0.0 } else { v })
+    .collect()
 }
 
 /// Setters of the tree.
@@ -355,6 +405,53 @@ fn tree_step(
         "font_colour" => t.set_font_colour(o, colour(1)),
         "font_colour_end" => t.set_look_font_colour_end(o, Look::Normal, colour(1)),
         "font_colour_start" => t.set_look_font_colour_start(o, Look::Normal, colour(1)),
+        "high_font_colour_end" => t.set_look_font_colour_end(o, Look::Highlighted, colour(1)),
+        "high_font_colour_start" => t.set_look_font_colour_start(o, Look::Highlighted, colour(1)),
+        "press_colour" => t.set_look_colour(o, Look::Pressed, colour(1)),
+        "press_colour_end" => t.set_look_colour_end(o, Look::Pressed, colour(1)),
+        "press_colour_start" => t.set_look_colour_start(o, Look::Pressed, colour(1)),
+        "press_font_colour" => t.set_look_font_colour(o, Look::Pressed, colour(1)),
+        "press_font_colour_end" => t.set_look_font_colour_end(o, Look::Pressed, colour(1)),
+        "press_font_colour_start" => t.set_look_font_colour_start(o, Look::Pressed, colour(1)),
+        "autosize" => t[o].autosize = int(1) != 0 && !matches!(t[o].kind, Kind::Basic | Kind::Text),
+        "resize_w" => t.resize(o, 0, v()),
+        "resize_h" => t.resize(o, 1, v()),
+        "clock" => {
+            let c = t.clock_mut(o, Channel::ALL[int(1) as usize]);
+            match int(2) {
+                0 => c.animation = Animation::from_number(int(3)),
+                1 => c.length = float(f[3]),
+                2 => c.elapsed = float(f[3]),
+                3 => c.offset = float(f[3]),
+                _ => c.active = int(3) != 0,
+            }
+        }
+        "picture" => {
+            let picture = t.assets.textures.by_index(int(2));
+            t.set_look_texture(
+                o,
+                [Look::Normal, Look::Highlighted, Look::Pressed][int(1) as usize],
+                picture,
+            );
+        }
+        "poke" => {
+            let look = [Look::Normal, Look::Highlighted, Look::Pressed][int(1) as usize];
+            let g = &mut t[o].looks[look as usize];
+            let field = int(2) as usize;
+            let place = match field {
+                0 | 2 => &mut g.position_end[field / 2],
+                1 | 3 => &mut g.position_start[field / 2],
+                4 | 5 => &mut g.size_end[field - 4],
+                _ => &mut g.size_start[field - 6],
+            };
+            *place = float(f[3]);
+        }
+        "clear_text" => t.clear_text(o),
+        "set_value" => t.set_value(o, float(f[1]), float(f[2])),
+        "copy" => {
+            t.copy_from(None, o, Some(Object(0)));
+        }
+        "move_before" => t.move_before(o, Some(object(1))),
         "high_font_colour" => t.set_highlighted_font_colour(o, colour(1)),
         "font" => t.set_font(o, int(1)),
         "high_font" => t.set_highlighted_font(o, int(1)),
@@ -430,8 +527,28 @@ fn main_menu_like_the_running_original() {
     assert!(steps > 100 && lines > 1000, "{steps} {lines}");
 }
 
+/// The running game with real keys and its own frame times (`ui-engine_live.py N keys`): events of the poll, key repeat, focus.
+#[test]
+fn keys_like_the_running_original() {
+    let (steps, lines) = play("ui-engine_keys.bin", true);
+    assert!(steps > 100 && lines > 1000, "{steps} {lines}");
+}
+
+/// Random calls on every page (`ui-engine_more.py`). `FR3_UI_CALLS` names further files of that probe.
+#[test]
+fn random_calls_like_the_original() {
+    for file in std::env::var("FR3_UI_CALLS").unwrap_or_default().split_whitespace() {
+        play_text(&std::fs::read_to_string(file).unwrap(), false);
+    }
+    let (steps, lines) = play("ui-engine_more.bin", false);
+    assert!(steps > 2000 && lines > 10_000, "{steps} {lines}");
+}
+
 fn play(data: &str, live: bool) -> (usize, usize) {
-    let golden = common::data(data);
+    play_text(&common::data(data), live)
+}
+
+fn play_text(golden: &str, live: bool) -> (usize, usize) {
     let mut career = fr3_career::Career::new(&common::game, 0).unwrap();
     let texts = Arc::new(career.content.texts.clone());
     let mut lines = golden.lines().peekable();
@@ -482,7 +599,7 @@ fn play(data: &str, live: bool) -> (usize, usize) {
             let mut ours = p.step(&op[2..], &mut career, screen);
             if live {
                 // only the objects are recorded, once per pass
-                if !op.starts_with("> pass") {
+                if !op.starts_with("> pass") && !op.starts_with("> look") {
                     continue;
                 }
                 ours.clear();
@@ -625,7 +742,6 @@ fn numbers_like_the_original() {
 /// The way that gameflow goes: open, input, outcome, frame, file work.
 #[test]
 fn file_pages_through_the_public_interface() {
-    use fr3_api::input::{Action, InputEvent, Phase, Source};
     let mut career = fr3_career::Career::new(&common::game, 0).unwrap();
     let flow = FlowView::default();
     let mut cx = Context {
@@ -687,4 +803,53 @@ fn file_pages_through_the_public_interface() {
     assert_eq!(sounds, [SoundEvent::Ui(fr3_api::sound::UiSound::Accept)]);
     ui.close(cx);
     assert_eq!(ui.module(), None);
+}
+
+/// 0x4a3ce0, 0x49a92b: a page that goes on after its exit animation gets its input back after the next poll.
+#[test]
+fn input_comes_back_after_a_deferred_exit() {
+    let mut career = fr3_career::Career::new(&common::game, 0).unwrap();
+    let flow = FlowView::default();
+    let mut cx = Context {
+        career: &mut career,
+        world: None,
+        flow: &flow,
+        window: [640, 480],
+        dt: 1.0 / 60.0,
+    };
+    let cx = &mut cx;
+    let texts = Arc::new(cx.career.content.texts.clone());
+    let assets = common::assets(&texts, [640, 480]);
+    let mut tree = Tree::new(assets.clone(), texts.clone(), [640, 480]);
+    tree.run_script(&common::files(), &assets, "UI/GAMEF.UI", None).unwrap();
+    let button = tree.get("BUTTON1");
+    tree[button].on_activate = Callback::Screen;
+    let log = Log::default();
+    let mut ui = Ui::new(common::files());
+    ui.shared = Some((assets, texts));
+    ui.loaded.push(Loaded {
+        file: "",
+        tree,
+        screen: Box::new(Recorder(log.clone())),
+    });
+    ui.stack = vec![0];
+    ui.show(0, cx, true);
+    let (mut sounds, enter) = (Vec::new(), [event(&["select", "0", "1", "3f800000"])]);
+    ui.run(0, cx, |r| {
+        r.screen.set_focus(button, &mut r.h);
+        r.h.ctl.deferred = true;
+        r.h.accept_transition();
+    });
+    let mut passes = 0;
+    while log.borrow().is_empty() {
+        ui.input(&enter, &[], cx);
+        assert_eq!(ui.frame(cx, &mut sounds), Outcome::Open);
+        passes += 1;
+        assert!(passes < 60);
+    }
+    assert_eq!(*log.borrow(), ["deferred"], "Enter did nothing for {passes} passes");
+    ui.input(&enter, &[], cx);
+    assert_eq!(log.borrow().len(), 1, "not in the poll after the end either");
+    ui.input(&enter, &[], cx);
+    assert_eq!(log.borrow()[1..], [format!("activate #{}", button.0)]);
 }

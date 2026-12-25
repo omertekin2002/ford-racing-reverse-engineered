@@ -12,8 +12,8 @@
 //! [`Ui`] is what `fr3-play` drives, once per main-loop pass and in this order:
 //!
 //! 1. [`Ui::input`] with the events of the pass;
-//! 2. [`Ui::outcome`]: Enter or ESC may have ended the module. The gameflow then opens the next one before anything is
-//!    drawn, as the original does;
+//! 2. [`Ui::outcome`]: Enter or ESC may have ended the module. It counts more than one that [`Ui::frame`] returned in the
+//!    pass before. The gameflow then opens the next one before anything is drawn, as the original does;
 //! 3. [`Ui::frame`]: animations, handlers and the picture, which [`Ui::draw`] hands over. An outcome that it returns is
 //!    acted on in the next pass, after the input;
 //! 4. [`Ui::take_file_action`]: a file to read or write, once this picture is on the screen.
@@ -250,7 +250,10 @@ impl Ui {
         tree.release(tree.root());
         self.show(i, cx, false);
         if self.ctl.message.owner == Some(i) {
-            self.ctl.message.rescue(&mut self.loaded[i].tree);
+            let tree = &mut self.loaded[i].tree;
+            self.ctl.message.rescue(tree);
+            let on_the_box = |f: &engine::handle::Focus| f.screen == i && !tree.exists(f.object);
+            self.ctl.focus.take_if(|f| on_the_box(f));
         }
         if let Some(&below) = self.stack.last() {
             self.show(below, cx, true);
@@ -260,14 +263,20 @@ impl Ui {
     /// Opens a module (0x4a5f70) in the place of the open one, or over what is open when `overlay`.
     pub fn open(&mut self, module: Module, cx: &mut Context, overlay: bool) {
         self.shared(cx);
+        // the gameflow names the next module before the old page is hidden: its hook sees the new number (0x49c680)
+        self.module = module;
         if !overlay {
             self.pop(cx);
         }
-        self.ctl.input = InputMode::Menu;
+        // 0x4a5f89: the loading pages leave the stack of input handlers as 0x4a5ff0 left it, empty
+        self.ctl.input = match module {
+            Module::LoadingAttractMode | Module::LoadingRace => InputMode::Ignored,
+            _ => InputMode::Menu,
+        };
+        (self.ctl.put_aside, self.ctl.exit_over) = (None, false);
         self.ctl.values.clear();
         self.ctl.handles_back = false;
         self.outcome = Outcome::Open;
-        self.module = module;
         let i = self.screen(screens::screen(module), cx);
         if let Some(&below) = self.stack.last() {
             self.show(below, cx, false);
@@ -296,8 +305,13 @@ impl Ui {
         self.ctl.message.is_open()
     }
 
-    /// Input of this pass (0x495ad0, `ui-engine.md` 7).
+    /// Input of this pass (0x495ad0, `ui-engine.md` 7). Call it in every pass, also without events.
     pub fn input(&mut self, events: &[InputEvent], raw: &[RawInput], cx: &mut Context) {
+        self.poll(events, raw, cx);
+        self.ctl.after_poll();
+    }
+
+    fn poll(&mut self, events: &[InputEvent], raw: &[RawInput], cx: &mut Context) {
         for e in events {
             let Some(&top) = self.stack.last() else { return };
             if self.outcome != Outcome::Open {

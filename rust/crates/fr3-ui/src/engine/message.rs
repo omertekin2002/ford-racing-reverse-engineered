@@ -268,9 +268,12 @@ impl MessageBox {
         self.owner.is_some()
     }
 
-    /// The tree is thrown away or replaced: takes the box back.
+    /// The tree is thrown away or replaced: takes the box back. Its buttons lose the focus.
     pub fn rescue(&mut self, from: &mut Tree) {
         if let Some(mut parts) = self.parts.filter(|_| self.owner.is_some()) {
+            for b in [parts.single, parts.left, parts.right] {
+                from.set_highlighted(b.button, false);
+            }
             Self::carry(&mut parts, from, &mut self.put_away, None);
             self.parts = Some(parts);
             self.owner = None;
@@ -404,6 +407,9 @@ impl Handle<'_, '_> {
                 self.move_focus(None);
                 self.ctl.focus = Some(f);
             }
+        } else {
+            // the original leaves the focus on the button of the closed box
+            self.move_focus(None);
         }
         for b in [p.single, p.left, p.right] {
             self.tree.set_state(b.button, State::Normal);

@@ -155,6 +155,8 @@ pub struct ModelView {
     pub opacity: f32,
     /// Draws the mirrored copy and the shadow.
     pub reflection: bool,
+    /// Before the rotation the shape moves by the middle of its box: -(min + max) / 2 in x and z, 0 in y (0x4a6b81).
+    pub centred: bool,
 }
 
 /// All primitives of a frame.
