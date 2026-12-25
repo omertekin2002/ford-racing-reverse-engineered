@@ -1,0 +1,19 @@
+[package]
+name = "fr3-ui"
+version = "0.1.0"
+description = "The .UI engine, every menu screen and the race HUD of Ford Racing 3. Output: a list of 2D primitives, sound events and the values that a closed screen leaves."
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+fr3-api = { path = "../fr3-api" }
+fr3-base = { path = "../fr3-base" }
+fr3-career = { path = "../fr3-career" }
+fr3-formats = { path = "../fr3-formats" }
+fr3-sim = { path = "../fr3-sim" }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.cargo]
+unused_dependencies = "allow"

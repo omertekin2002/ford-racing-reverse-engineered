@@ -1,0 +1,12 @@
+[package]
+name = "fr3-input"
+version = "0.1.0"
+description = "Keyboard, pad and wheel events, bindings, menu repeat and vibration of Ford Racing 3, as the original forms them once per main-loop pass."
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+fr3-api = { path = "../fr3-api" }
+
+[lints.rust]
+unsafe_code = "forbid"

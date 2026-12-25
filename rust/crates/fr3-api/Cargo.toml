@@ -1,0 +1,12 @@
+[package]
+name = "fr3-api"
+version = "0.1.0"
+description = "The plain data that crosses the borders between the parts of the Ford Racing 3 port: input events, sound events, the race's draw state and the 2D primitive list."
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+fr3-base = { path = "../fr3-base" }
+
+[lints.rust]
+unsafe_code = "forbid"

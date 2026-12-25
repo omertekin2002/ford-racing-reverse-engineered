@@ -188,6 +188,17 @@ impl<'a> Loader<'a> {
         (0..n as u32).map(|i| self.get(at + i * T::SIZE)).collect()
     }
 
+    /// The elements of a list whose first one is behind the pointer at `head` and whose links are at offset `next`.
+    pub fn linked_list<T: Original>(&self, head: u32, next: u32) -> Result<Vec<T>, Error> {
+        let mut v = Vec::new();
+        let mut p = self.ptr(head)?;
+        while p != 0 {
+            v.push(self.get(p)?);
+            p = self.ptr(p + next)?;
+        }
+        Ok(v)
+    }
+
     /// A string that ends with a zero byte, at most `max` bytes.
     pub fn string(&self, at: u32, max: u32) -> Result<String, Error> {
         let mut s = String::new();
@@ -662,6 +673,7 @@ macro_rules! original {
 
         impl $crate::mem::Original for $name {
             const SIZE: u32 = $size;
+            #[allow(clippy::int_plus_one)]
             fn load(m: &$crate::mem::Loader, at: u32) -> Result<Self, $crate::mem::Error> {
                 Ok(Self {
                     $( $f: $crate::original!(@load m, at, $size, $off, $t $(, $load)?), )*
@@ -678,4 +690,30 @@ macro_rules! original {
         let f: fn(&$crate::mem::Loader, u32) -> Result<$t, $crate::mem::Error> = $load;
         f($m, $at)?
     }};
+}
+
+/// Ties the variants of an enum to code addresses of the original, for fields that hold a function pointer there.
+#[macro_export]
+macro_rules! code_enum {
+    ($t:ident { $($v:ident = $a:literal),* $(,)? }) => {
+        impl $crate::mem::Field for $t {
+            fn zero() -> Self {
+                Self::default()
+            }
+            fn diff(&self, other: &Self, d: &mut $crate::mem::Diff) {
+                if self != other {
+                    d.report(&format_args!("{self:?}"), &format_args!("{other:?}"));
+                }
+            }
+        }
+        impl $crate::mem::Original for $t {
+            const SIZE: u32 = 4;
+            fn load(m: &$crate::mem::Loader, at: u32) -> Result<Self, $crate::mem::Error> {
+                match m.ptr(at)? {
+                    $( $a => Ok(Self::$v), )*
+                    target => Err($crate::mem::Error::UnknownPointer { at, target, kind: stringify!($t) }),
+                }
+            }
+        }
+    };
 }

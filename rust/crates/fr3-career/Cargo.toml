@@ -1,0 +1,16 @@
+[package]
+name = "fr3-career"
+version = "0.1.0"
+description = "Content lists, profiles, records, unlocks, cups, challenges, rewards, rating and the save file of Ford Racing 3, as the original keeps them."
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+fr3-base = { path = "../fr3-base" }
+fr3-formats = { path = "../fr3-formats" }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.cargo]
+unused_dependencies = "allow"

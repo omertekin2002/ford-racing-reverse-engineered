@@ -1,0 +1,193 @@
+//! Sounds (`audio-effects.md`, `music-speech-movies.md`).
+//!
+//! One-shots, loops and speech are events in the order in which they happen. Engines, tyres and ambience are functions
+//! of the cars' state, computed by `fr3-audio` once per pass from [`RaceSound`].
+
+use fr3_base::{Mat, Vec3};
+
+/// Index into the interface samples (table 0x594bb8), 1..=17.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+#[allow(missing_docs)]
+pub enum UiSound {
+    Accept = 1,
+    Back = 2,
+    BoostEmpty = 3,
+    BoostOn = 4,
+    Clock = 5,
+    Countdown = 6,
+    Go = 7,
+    Horizontal = 8,
+    Locked = 9,
+    Negative = 10,
+    Positive = 11,
+    RaceIconOn = 12,
+    Recharge = 13,
+    Slide = 14,
+    TimerSlide = 15,
+    Vertical = 16,
+    Warning = 17,
+}
+
+/// A line of the announcer: id of the SPEECH table 0x590ef8.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Speech(pub u16);
+
+/// The volume balance in force (VOLUMES.DAT).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum Balance {
+    /// The attract demo.
+    Attract = 1,
+    /// A race.
+    InGame = 2,
+    /// Menus and after a race.
+    Ui = 3,
+}
+
+/// What music should play.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Music {
+    /// Silence.
+    None,
+    /// Menu list.
+    Menu,
+    /// Race list, from the next track on.
+    Race,
+}
+
+/// One sound event.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SoundEvent {
+    /// 0x51ce00.
+    Ui(UiSound),
+    /// 0x51ce20: silent while a replay plays.
+    UiInRace(UiSound),
+    /// 0x51ce50 and 0x51ce70: looped interface sound on or off.
+    UiLoop(UiSound, bool),
+    /// 0x493f80: one-shot of the MISC bank (id 1..=17) at a place.
+    Place {
+        /// Sample id.
+        id: u8,
+        /// World position.
+        position: Vec3,
+        /// Its velocity.
+        velocity: Vec3,
+        /// 0..=1 before balance and distance.
+        volume: f32,
+    },
+    /// The boost loop of a car (sample 6): on, moved, or off.
+    Boost {
+        /// Car.
+        car: u8,
+        /// Position and velocity while it burns.
+        at: Option<(Vec3, Vec3)>,
+    },
+    /// 0x51d5d0 / 0x51d600: speech; `in_race` lines are dropped in replays and split screen unless `force`.
+    Speech {
+        /// Line.
+        line: Speech,
+        /// Said through the in-race call.
+        in_race: bool,
+        /// Also in split screen.
+        force: bool,
+    },
+    /// Cuts speech off.
+    SpeechStop,
+    /// 0x51d140.
+    Balance(Balance),
+    /// All voices pause (0x4722c0).
+    PauseAll,
+    /// All voices go on (0x4722e0).
+    ResumeAll,
+    /// Music changes.
+    Music(Music),
+}
+
+/// A wheel as the tyre sounds read it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WheelSound {
+    /// Touches the ground.
+    pub grounded: bool,
+    /// Surface id.
+    pub surface: u8,
+    /// Slip in percent.
+    pub slip: f32,
+    /// Slip angle, rad.
+    pub slip_angle: f32,
+    /// Mount in world axes, relative to the car.
+    pub offset: Vec3,
+}
+
+/// A car as the engine and tyre sounds read it (`audio-effects.md` 3, 4).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CarSound {
+    /// Grid index.
+    pub car: u8,
+    /// Database index of the car, for its sound, engine, setup and tyre records.
+    pub record: u16,
+    /// Control type.
+    pub control: i32,
+    /// The car is drawn.
+    pub visible: bool,
+    /// World position.
+    pub position: Vec3,
+    /// Velocity.
+    pub velocity: Vec3,
+    /// Engine rpm.
+    pub rpm: f32,
+    /// m/s.
+    pub speed: f32,
+    /// Top speed of the record.
+    pub top_speed: f32,
+    /// -1, 0, 1 ...
+    pub gear: i8,
+    /// Smoothed engine load.
+    pub load: f32,
+    /// Pedals in effect.
+    pub throttle: f32,
+    /// Foot brake.
+    pub brake: f32,
+    /// Handbrake.
+    pub handbrake: f32,
+    /// Driven axle rpm.
+    pub axle_rpm: f32,
+    /// Speed from the driven axle.
+    pub axle_speed: f32,
+    /// Turbine speed and pressure.
+    pub turbo: [f32; 2],
+    /// Slipstream strength.
+    pub slipstream: f32,
+    /// FL FR RL RR.
+    pub wheels: [WheelSound; 4],
+    /// Lap fraction, for ambience one-shots.
+    pub u: f32,
+}
+
+/// A listener: the camera of a view with the velocity of the car it films.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Listener {
+    /// Camera axes and position.
+    pub camera: Mat,
+    /// Velocity of the car.
+    pub velocity: Vec3,
+    /// Trackside camera: ambience is silent.
+    pub trackside: bool,
+}
+
+/// Everything continuous that is heard in a race, once per pass.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RaceSound {
+    /// All cars.
+    pub cars: Vec<CarSound>,
+    /// One per human, at least one.
+    pub listeners: Vec<Listener>,
+    /// Game mode.
+    pub mode: i32,
+    /// Race state.
+    pub race_state: i32,
+    /// Matrices of the animated track objects, in track order.
+    pub animated: Vec<Vec3>,
+    /// Length of the tick.
+    pub tick_dt: f32,
+}
