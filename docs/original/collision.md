@@ -130,7 +130,8 @@ slot.wall_hit = 1
 
 ## 7. Two bodies (0x503830, 0x503ff0, 0x504370, 0x504830; `pair`, `separate`, `collide`)
 Skip bodies with +0x03 = 0. All writers (0x5016b0): Overtake clears it on an opponent when it has been passed (0x4f3275) and sets it when the car is put back in front (0x4f3565); Relay clears it on the waiting partner car (0x4f4d68) and sets it at the hand-over
-(0x4f4e97). Everything else keeps 1; such a car still hits walls and wakes props. Network games can switch car-car contacts off (0x431e80(net, 3) = 0 -> cars pass through each other). A car of control type 3 (only set by 0x4928c0: a remote car of a network game) uses the pose of its recorded frame (entity +0xc4: matrix +0x10, position +0x40) instead of the physics pose during the test.
+(0x4f4e97). Everything else keeps 1; such a car still hits walls and wakes props. Network games can switch car-car contacts off (0x431e80(net, 3) = 0 -> cars pass through each other). A car of control type 3 (only set by 0x4928c0: a remote car of a network game) uses the pose of its recorded frame (entity +0xc4: matrix +0x10, position +0x40) instead of the physics pose during the test. 0x503830 tests A against a whole list: A borrows that pose once for all of the list, so what one contact
+moves of A is still there for the next B, and is thrown away at the end; B borrows and returns it for each test. (Compared on groups of 2 to 4 bodies with remote cars, bodies that may not collide and contacts switched off: 0 bits differ on SPRING, JAPAF, ENGBR, PACCF.)
 1. If |posA - posB|^2 >= (RA + RB)^2 (radius 1*R, no factor): nothing. Else contact flag 0x2000 on both, with the distance to the other's sphere.
 2. If A is a car: x = dot(posB - posA, A.right). If maxxA + maxxB < x: A's -x spheres are skipped. Else if minxA + minxB > x: A's +x spheres are skipped.
 3. For each sphere a of A, for each sphere b of B, in this order: [a+, b+], [a+, b-] (unless + skipped), [a-, b-], [a-, b+] (unless - skipped). Overlap test |cb - ca|^2 <= (ra + rb)^2; n = unit(cb - ca), depth = ra + rb - distance, contact = ca + n*ra. Mirror step: see 3.2.
@@ -151,7 +152,7 @@ force A += n*J/dt at cgA + r;  force B -= the same with B's r        (light rule
 ## 8. Props (cones, barrels, signs, fences, boats)
 ### 8.1 Where they come from
 Root `<TRACK>_OBJECTS`: every secondary record whose link word is **not** 0xfffc..0xffff is a movable prop: link = index into bininfo table 6 (sceneLinkTypes): RUBBER, WOOD, PLASTIC, CONES, ... (0xffff plain scenery, 0xfffc scenery proxies, 0xfffd particles, 0xfffe animated).
-Counts: BAYAF 8, ENGAF/R 30, ENGBF 34, ENGBR 43, ENGCF/R 10, FLORA 26, FLORB 64, FLORC 32, JAPAF 64, JAPAR 43, PACAF/R 13, PACCF/R 17, SPRING 48, SPRING2 26, others 0. A shape with children linked `FRAGMENT` (BREAKABLE_BOX, FENCE2, HAZARD, POST, ...) becomes one prop per
+Counts: BAYAF 8, ENGAF/R 30, ENGBF 34, ENGBR 43, ENGCF/R 10, FLORA 26, FLORB 64, FLORC 32, JAPAF 64, JAPAR 43, PACAF/R 13, PACCF/R 17, SPRING 48, SPRING2 26, THOCKEN 15, THOCKEN2 45, THOCKEN3 31, TMONZA/2 12, TROCK 51, TROCK2 19, TSEBRING/2 97, TSILVER/2 51, TSILVER3 55, TSPRING/2 48, TSPRING3 52, the other 90 tracks 0 (props in play as the running game had them, `sim-collision_tracks.py`). A shape with children linked `FRAGMENT` (BREAKABLE_BOX, FENCE2, HAZARD, POST, ...) becomes one prop per
 fragment, a parent and its children (counts above are shapes; PACAF has 24 props in play, 3 objects of 4, 4 and 6 parts; PACCF 17 single tyre stacks). The link names that occur in the shipped tracks are RUBBER (BAYAF, ENG*, FLOR*, PACAF/R, SPRING, SPRING2), PLASTIC (JAPAF/R), WOOD (PACAF/R, PACCF/R), CONES (SPRING), FRAGMENT (PACAF/R, PACCF/R); none is `_RESETTABLE`. Game modes add their own (gates and cones, modes specs): 0x4da7a0, 0x525f60.
 Material (MATDATA.DAT) by the link name, or name + `_RESETTABLE` (entity flag +0xa8 bit 1; also set for the props of 0x4da7a0); unknown names (PLASTIC, CONES) -> WOOD; mode cones RUBBER. MASS_SCALING_FACTOR: WOOD 0.5, STONE 5, RUBBER 0.25, METAL 1.75, IMMOVEABLE 10000; SPARKABLE (+0x14): STONE, METAL, IMMOVEABLE; MOVEABLE (+0x15): all but IMMOVEABLE.
 Body record (masses and spheres): among BODYDATA types with `GENERIC_BODY_FLAG 1` (BIG_BOAT, SMALL_BOAT, BONUS, FENCE_PANEL, HORIZONTAL_FENCE, VERTICAL_FENCE, TYRE_STACK, TYRE_SINGLE, TEST_TOWER_LEG, TEST_TOWER_TOP, SPHERE, CYLINDER, RECTANGLE_Y, RECTANGLE_X, CUBE, CONE, in memory order) the one whose DIMENSIONS have the most
@@ -236,14 +237,21 @@ Two by eye (JAPBR, dt = 1/60, car 0 = VISOS, 2660 kg):
 wall pass, car 0 at (-352.5808, 930.6431), V (10.86771, 2.328673, 4.442564) -> pos (-352.4926, 928.3437), V (11.2189, 2.328673, -0.0996), force x -62033.6, z -2676.1 (friction only);
 pair of cars 0 and 2, 10 sphere contacts: B moves from (-922.5306, 364.4660) to (-922.5468, 365.4060), A from (-921.9521, 361.3096) to (-921.8788, 360.8969).
 
-**Port:** `rust/crates/fr3-sim/src/collision/`, `track/ground.rs`. Its data come from `scripts/reference/probes/sim-collision_data.py` (single wall and pair calls; runs of 120 iterations of the physics alone with six cars thrown into each other, into walls and into props; 300 iterations of cars on their roof with the car model and the faders;
-hits and upkeep of props with all 20 bodies in use; 0x4eaec0)
-and `sim-collision_ground.py` (every cell, quadtree, wall, surface and colour of four tracks), `sim-collision_shapes.py` (box and radius of every shape of FLORB, PACAF and MISC); FLORB, PACAF, ALASBF, JAPBF: 0 bits differ in the whole world state.
+**Port:** `rust/crates/fr3-sim/src/collision/`, `track/ground.rs`. Compared bit for bit, the whole world state each time, with
+- `sim-collision_data.py` (emulator): single wall, pair and group calls; runs of 120 iterations of the physics alone with cars thrown into each other, into walls, into props and over the border of the mesh, with the sparks of the human's car; hits and upkeep of props with all 20
+  bodies in use; 0x4eaec0. FLORB, PACAF, ALASBF, JAPBF, SPRING, JAPAF (RELAY), ENGBR (DRIVING_SKILLS, 151 props with the cones of the gates), PACCF (two players); cars from MODEL_T to CHAMP_CAR and SUPERCHIEF. Fresh data are compared with
+  `COLLISION_DATA=PREFIX cargo test --release -p fr3-sim --test sim-collision -- --ignored`;
+- `sim-collision_live.py` (the running game on the real processor, wheels turned as they were): the same scenes and cars on their roofs, then 420 whole ticks with AI, car model, faders and reset, on SPRING, JAPAF and PACCF; `COLLISION_LIVE=FILE` in the same way with `--test sim-collision_live`;
+- `sim-collision_tracks.py` (the running game): grid, walls, mesh, quadtrees, surfaces, wall kinds, props, lap segments of **all 123 tracks** that the original can load, 25 to a session, so that the segments pass from track to track;
+- `sim-collision_ground.py` (queries, surfaces and colours of eight tracks), `sim-collision_shapes.py` (box and radius of every shape of FLORB, PACAF and MISC).
+
+The lower half of a wall's kind and the lowest byte of the texture word are handles that count the files loaded before; nothing depends on them.
 
 Props and ground mesh: `scripts/reference/probes/collision_prop_vectors.py` (FLORB and SPRING: 6 first contacts, 2 tumbling props over 90 substeps, 16 ground queries each; `collision_prop_vectors.py OUT.json` writes JSON).
 
 Fixed-point checks without data: saturation J(40000) = 25284.82, J(1e9) = 40000; wall friction F(s = 0) = 80 first, 40 after; F(50) = 1040, 520.
 
 ## 14. Not determined
-- The particle motion of sparks and the sample behind each sound id (effects and sound specs).
-- Section 9: count and threshold of the sparks inside 0x46bd50 were read, not run (its arguments: 312 calls of 48 hits are equal in the port).
+- Which sample belongs to each sound id: `audio-effects.md`. The motion of sparks: `effects.md`.
+- `_RESETTABLE` materials: no track uses the ending (all props of the 123 tracks have flag 2 clear); the name rule was read, the reset itself run with the flag set by hand.
+- A prop or body with a lap fraction of 0.999999 or more has no segment. When the body of such a prop is freed the original writes behind a null pointer (0x4edcb0); the port leaves the prop in its segment (`deviations.md`).

@@ -206,8 +206,6 @@ pub const SURFACE_NAMES: [&str; 45] = [
 
 /// Low half of a surface word (contact point +0x68): the handle of the track's model file and bit 14.
 const TRACK_HANDLE: u32 = 0x4101;
-/// Low half of the kind of a wall in the loaded track.
-const WALL_KIND_HANDLE: u32 = 0xb101;
 /// Deepest level of a quadtree; the root is level 0.
 const MAX_DEPTH: u32 = 5;
 
@@ -468,20 +466,40 @@ impl Crossing {
     }
 }
 
-/// FNV-1a.
-struct Digest(u64);
+/// CRC-32 of zlib.
+struct Digest(u32);
 
 impl Default for Digest {
     fn default() -> Self {
-        Self(0xcbf2_9ce4_8422_2325)
+        Self(u32::MAX)
     }
 }
 
 impl Digest {
+    /// The polynomial 0xedb88320 for each byte.
+    const TABLE: [u32; 256] = {
+        let mut table = [0; 256];
+        let mut i = 0;
+        while i < 256 {
+            let (mut c, mut bit) = (i as u32, 0);
+            while bit < 8 {
+                c = c >> 1 ^ if c & 1 != 0 { 0xedb8_8320 } else { 0 };
+                bit += 1;
+            }
+            table[i] = c;
+            i += 1;
+        }
+        table
+    };
+
     fn add(&mut self, bytes: &[u8]) {
         for &b in bytes {
-            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x100_0000_01b3);
+            self.0 = self.0 >> 8 ^ Self::TABLE[(self.0 as u8 ^ b) as usize];
         }
+    }
+
+    fn value(&self) -> u64 {
+        u64::from(!self.0)
     }
 }
 
@@ -545,6 +563,8 @@ impl Geometry {
                 .map(|t| surface_of(t, surface_types).unwrap_or(default))
                 .collect(),
         };
+        // the original's table has 256 places, all of which begin with the default
+        g.surfaces.resize(g.surfaces.len().max(256), default);
         g.cells.resize_with((g.nx * g.nz) as usize, || None);
         for sector in sectors.iter().filter(|s| !s.linked) {
             let Some(at) = g.cell_at(sector.x, sector.z) else {
@@ -757,7 +777,7 @@ impl Geometry {
             let mut walls = Digest::default();
             for w in &cell.walls {
                 let floats = [w.x, w.z, w.dx, w.dz, w.length, w.inverse_length];
-                walls.add(&(w.kind << 16 | WALL_KIND_HANDLE).to_le_bytes());
+                walls.add(&(w.kind << 16).to_le_bytes());
                 floats.iter().for_each(|f| walls.add(&f.to_le_bytes()));
             }
             let mut ground = Digest::default();
@@ -787,10 +807,10 @@ impl Geometry {
                 x,
                 z,
                 cell.walls.len() as u64,
-                if cell.walls.is_empty() { 0 } else { walls.0 },
+                walls.value(),
                 cell.parts.len() as u64,
                 triangles,
-                ground.0,
+                ground.value(),
             ]);
         }
         out
@@ -816,10 +836,12 @@ impl Geometry {
     /// 0x466ed0: texture index and surface id of a triangle, `None` without a material.
     pub fn surface(&self, triangle: TriangleRef) -> Option<(u32, u8)> {
         let texture = self.texture(triangle)?;
-        Some((
-            u32::from(texture),
-            self.surfaces.get(texture as usize).copied().unwrap_or(0),
-        ))
+        Some((u32::from(texture), self.surface_of_texture(texture)))
+    }
+
+    /// Surface id of a texture (0x8f2070).
+    pub fn surface_of_texture(&self, texture: u16) -> u8 {
+        self.surfaces.get(texture as usize).copied().unwrap_or(0)
     }
 
     /// The word that a contact point keeps for its texture (+0x68).

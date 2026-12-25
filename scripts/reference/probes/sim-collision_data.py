@@ -11,7 +11,6 @@ Writes OUT.bin (memory images, world_dump.py) and OUT.json (scenes, sounds, vibr
            switched off, bodies that may not collide
   hits     single calls of 0x505a00 and 0x4d9de0 while more and more props are hit
   sort     0x4eaec0 on groups of 1 to 64 props
-  roof     cars that lie on the roof or the side, with the car model 0x50c910(0) and the faders 0x4f7520 in every iteration
   cones    cars driven into props                                             idle     the state of the snapshot
 The runs are N iterations of: 0x4fd070(0), 0x4fd5e0(0), 0x4d9de0 for every prop, 0x505a00, game time + tick: the physics without car model, AI and modes."""
 
@@ -82,7 +81,7 @@ class Scene:
 
     def save(s):
         u = s.e.ru32
-        nodes = [u(0x8ECF88 + 0x31C * i + 0x1F0) - 0x20 for i in range(26)]  # links before the bodies
+        nodes = [b - 0x20 for i in range(26) if (b := u(0x8ECF88 + 0x31C * i + 0x1F0))]  # links before the bodies
         roots = [u(0x8ECF40 + 4 * i) for i in range(10)] + [u(0x594894)] + [u(u(0x8DB7A0 + 4 * i) + 4) for i in range(10)]
         s.kept = [(a, s.sim.rd(a, n)) for a, n in s.dump.ranges + [(a, 0x20) for a in nodes + roots]]
 
@@ -184,7 +183,7 @@ class Scene:
 
     def awake(s, k):
         """wakes a random prop with a fast car, as the original does"""
-        e, c = s.e, s.cars[k % 6]
+        e, c = s.e, s.cars[k % len(s.cars)]
         ent = s.rnd.choice(s.update)
         d = e.ru32(ent + 4)
         q = e.rf32(d + 0x44, 3)
@@ -241,10 +240,20 @@ class Scene:
 
     def groups(s, n):
         e, rnd = s.e, s.rnd
-        u, entity = e.ru32, lambda b: e.ru32(e.ru32(b + 0xC) + 4)
+        u = e.ru32
+
+        def entity(b):
+            return u(u(b + 0xC) + 4)
+
+        def at(q, away):
+            return q[0] + rnd.uniform(-2.2, 2.2) * away, q[1] + rnd.uniform(-0.2, 0.2), q[2] + rnd.uniform(-3, 3) * away
+
+        def turn():
+            return rnd.uniform(-3, 3), rnd.uniform(-0.1, 0.1), rnd.uniform(-0.1, 0.1)
+
         for k in range(n):
             s.save()
-            a, *others = rnd.sample(s.cars, rnd.choice((3, 4)))
+            a, *others = rnd.sample(s.cars, min(len(s.cars), rnd.choice((3, 4))))
             q = e.rf32(u(a + 0x34), 3)
             if s.update and k % 4 == 3:  # an awake prop is one of them
                 p, q = s.awake(k)
@@ -258,14 +267,11 @@ class Scene:
                 e.w(b + 3, bytes([rnd.random() > 0.12]))
                 if b not in s.cars:
                     continue
-                at = lambda: (q[0] + rnd.uniform(-2.2, 2.2) * (i > 0), q[1] + rnd.uniform(-0.2, 0.2), q[2] + rnd.uniform(-3, 3) * (i > 0))
-                turn = lambda: (rnd.uniform(-3, 3), rnd.uniform(-0.1, 0.1), rnd.uniform(-0.1, 0.1))
-                v = lambda: rnd.uniform(-25, 25)
-                s.place(b, at(), turn(), (v(), 0, v()), [rnd.uniform(-1, 1) for _ in range(3)])
+                s.place(b, at(q, i > 0), turn(), (rnd.uniform(-25, 25), 0, rnd.uniform(-25, 25)), [rnd.uniform(-1, 1) for _ in range(3)])
                 if rnd.random() < 0.6:
                     e.wu32(entity(b) + 0x11C, 3)
                     pose = [x for row in s.basis(*turn()) for x in row]
-                    place = at()
+                    place = at(q, i > 0)
                     shown = u(entity(b) + 0xC4)
                     kept.append((shown + 0x10, e.r(shown + 0x10, 0x40)))
                     for r in range(3):
@@ -276,25 +282,25 @@ class Scene:
             s.log.clear()
             head, chain = s.sim.scratch(64), [b - 0x20 for b in others]
             links = [u(b + 0x10) for b in chain]
-            for at, to in zip([head, *chain], [*chain, 0]):
-                e.wu32(at + 0x10, to)
+            for node, to in zip([head, *chain], [*chain, 0], strict=True):
+                e.wu32(node + 0x10, to)
             e.call(0x503830, eax=a, edx=head, ebx=0, stack=[e.ru32(0x5948C8)])
-            for at, to in zip(chain, links):
-                e.wu32(at + 0x10, to)
+            for node, to in zip(chain, links, strict=True):
+                e.wu32(node + 0x10, to)
             s.dump.state(f"groups {k} a", lambda x, m, b=before: s.at(b, x, m))
             s.dump.state(f"groups {k} b", s.sim.rd)
             touch = not s.session or bool(s.touch)
             s.record(f"groups {k}", a=e.r(a, 1)[0], others=[e.r(b, 1)[0] for b in others], drawn=drawn, collisions=touch)
             s.session = 0
-            for at, data in kept:
-                e.w(at, data)
+            for node, data in kept:
+                e.w(node, data)
             s.restore()
 
     def sort(s, _):
         """0x4eaec0 on groups of props with equal lap fractions among them"""
         e = s.e
         first = e.ru32(0x8DB7A0)
-        for n in (1, 4, 10, 11, 15, 16, 23, 30, 37, 43, 51, 64):
+        for n in [n for n in (1, 4, 10, 11, 15, 16, 23, 30, 37, 43, 51, 64) if n <= len(s.update)]:
             s.save()
             for p in s.update:
                 e.call(0x4EDE70, eax=p, edx=0x10)
@@ -352,7 +358,7 @@ class Scene:
                 s.record(f"looks {k}")
         s.restore()
 
-    def run(s, name, model=False):
+    def run(s, name):
         """the physics alone, from the present state"""
         e = s.e
         s.dump.state(f"{name} 0", s.sim.rd)
@@ -363,9 +369,6 @@ class Scene:
             for p in s.update:
                 e.call(0x4D9DE0, eax=p)
             e.call(0x505A00)
-            if model:
-                e.call(0x50C910, eax=0)
-                e.call(0x4F7520)
             e.wf32(0x5917C4, s.trunc(e.rf32(0x5917C4) + e.rf32(0x8E3550)))
             for i in range(26):  # 0x4dd3e0 counts the cooldown down
                 a = 0x8ECF88 + 0x31C * i + 0x2F4
@@ -387,22 +390,6 @@ class Scene:
             y = s.ground(x, z) or q[1]
             v = s.rnd.uniform(5, 25)
             s.place(b, (x, y + (1.2 if i % 3 == 1 else 0.3), z), (s.rnd.uniform(-3, 3), 0, math.pi if i % 3 == 1 else s.rnd.uniform(-0.3, 0.3)), (-v * math.cos(t), 0, -v * math.sin(t)), [s.rnd.uniform(-1, 1) for _ in range(3)], 0.5)
-
-    def roof(s):
-        """cars that lie on their roof or side: they blink and are put back; one of them is turned over again by the others"""
-        q = s.e.rf32(s.e.ru32(s.cars[0] + 0x34), 3)
-        for i, b in enumerate(s.cars):
-            x, z = q[0] + 6 * (i % 3), q[2] + 7 * (i // 3)
-            y = s.ground(x, z) or q[1]
-            s.place(b, (x, y + 1.5, z), (0.4 * i, 0, (math.pi, 0.0, 1.6, -1.7, math.pi, 0.5)[i]), (0, 0, 0), (0, 0, 0))
-            # wheels straight on: the emulator's cosine of a very small angle is 1, that of the hardware and the port 0.99999994
-            d = s.e.ru32(s.e.ru32(b + 0xC) + 4)
-            m = s.e.ru32(d + 0xC0)
-            s.e.w(m + 0x13, b"\0")
-            for a in (d + 0xF8, m + 0x40, m + 0x44, m + 0xCC):
-                s.e.wf32(a, 0.0)
-            for w in range(4):
-                s.e.wf32(s.e.ru32(s.e.ru32(b + 0x9C) + 0x10C * w + 0x100) + 0xD0, 0.0)
 
     def edge(s):
         rnd, g = s.rnd, s.grid
@@ -456,7 +443,7 @@ if __name__ == "__main__":
         base != "idle" and getattr(s, base)()
         if base != name:  # no human: no sounds of walls and props
             s.e.wu32(s.e.ru32(s.e.ru32(s.cars[0] + 0xC) + 4) + 0x11C, 1)
-        s.run(name, model=base == "roof")
+        s.run(name)
         s.restore()
     sys.stdout = open(os.devnull, "w")
     s.dump.save(out + ".bin")

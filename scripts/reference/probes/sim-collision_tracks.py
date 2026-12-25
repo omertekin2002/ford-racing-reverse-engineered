@@ -69,6 +69,8 @@ def cells(m):
                 n, p = m.u(m.u(shape + 0x24), 2)
                 wall = m.r(p, 28 * n)
                 kinds.update(dict.fromkeys(struct.unpack_from("<I", wall, 28 * i)[0] for i in range(n)))
+                # the lower half of the kind is a handle that changes from track to track
+                wall = b"".join(bytes(2) + wall[28 * i + 2 : 28 * i + 28] for i in range(n))
             t, d, parts, triangles = m.u(c + 0x34), b"", 0, 0
             if t:
                 parts, arr, tris, nodes = m.u(t + 4), m.u(t + 0x10), m.u(t + 0x14), m.u(t + 0x18)
@@ -95,6 +97,10 @@ def cells(m):
     return nx, nz, out, kinds
 
 
+def name(m, at):
+    return m.r(at, 32).split(b"\0")[0].decode()
+
+
 def props(m):
     order = []
     a = m.u(m.u(m.u(0x8DB740 + 36) + 4))
@@ -105,7 +111,6 @@ def props(m):
     out = []
     for a in order:
         d = m.u(a + 4)
-        name = lambda at: m.r(at, 32).split(b"\0")[0].decode()
         numbers = b"".join(
             m.r(d + o, n)
             for o, n in [(0x14, 12), (0x24, 12), (0x34, 12), (0x44, 12), (0x64, 8), (0xB8, 20)]
@@ -113,7 +118,7 @@ def props(m):
         )
         numbers += m.r(d + 0x12, 2) + bounds(m, m.u(d + 0x11C))
         family = [number.get(m.u(d + o), "-") for o in (0x7C, 0x84, 0x88)]
-        out.append(",".join(map(str, [name(m.u(d + 0x124) + 1), name(m.u(d + 0x128)), m.r(d + 0xA8, 1)[0], *family, f"{zlib.crc32(numbers):x}"])))
+        out.append(",".join(map(str, [name(m, m.u(d + 0x124) + 1), name(m, m.u(d + 0x128)), m.r(d + 0xA8, 1)[0], *family, f"{zlib.crc32(numbers):x}"])))
     segments = []
     for i in range(10):
         s = m.u(m.u(0x8DB7A0 + 4 * i) + 4)

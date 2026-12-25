@@ -1,5 +1,5 @@
-//! Ground mesh, walls and surfaces of four tracks against the loaded tracks of the original
-//! (`scripts/reference/probes/sim-collision_ground.py`).
+//! Queries of the ground, surfaces and colours of eight tracks against the original's functions (`scripts/reference/probes/sim-collision_ground.py`). The mesh
+//! itself is compared in `sim-collision_tracks.rs`, for all tracks.
 
 mod track;
 
@@ -16,38 +16,6 @@ fn number(v: &Value) -> u64 {
 
 fn float(v: &Value) -> f32 {
     f32::from_bits(number(v) as u32)
-}
-
-#[test]
-fn every_cell_is_the_same() {
-    for (name, want) in data().as_object().unwrap() {
-        let g = track::geometry(name, number(&want["default"]) as u8);
-        let grid = &want["grid"];
-        assert_eq!(
-            g.grid(),
-            (
-                [number(&want["nx"]) as i32, number(&want["nz"]) as i32],
-                [float(&grid[0]), float(&grid[1]), float(&grid[2])]
-            )
-        );
-        let cells: Vec<_> = g.digest();
-        let want_cells: Vec<Vec<u64>> = serde_json::from_value(want["cells"].clone()).unwrap();
-        assert_eq!(cells.len(), want_cells.len(), "{name}");
-        for (got, want) in cells.iter().zip(&want_cells) {
-            assert_eq!(
-                &got[..],
-                &want[..],
-                "{name}: column, row, walls, digest, parts, triangles, digest"
-            );
-        }
-        for wall in want["walls"].as_array().unwrap() {
-            let wall_of_kind = fr3_sim::track::ground::Wall {
-                kind: number(&wall[0]) as u32,
-                ..Default::default()
-            };
-            assert_eq!(u64::from(g.wall_material(&wall_of_kind)), number(&wall[1]), "{name}");
-        }
-    }
 }
 
 #[test]

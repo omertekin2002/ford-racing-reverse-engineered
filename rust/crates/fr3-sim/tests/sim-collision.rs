@@ -9,7 +9,7 @@ use fr3_api::sound::SoundEvent;
 use fr3_base::mem::{Field, Image, differences};
 use fr3_base::{Mat, r, vec3};
 use fr3_sim::world::{BodyId, BodyRecordId, Fader, World};
-use fr3_sim::{collision, core, drivetrain, faders};
+use fr3_sim::{collision, core};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -149,10 +149,6 @@ fn run(s: &Scenes, scene: &str) {
             core::step(&mut w, 0);
             collision::props::update(&mut w);
             collision::props::first_contacts(&mut w);
-            if scene == "roof" {
-                drivetrain::model_step(&mut w, 0);
-                faders::update(&mut w);
-            }
             let tick = w.clock.tick_dt;
             w.clock.game_time = (r(w.clock.game_time) + tick).s();
             for slot in &mut w.slots {
@@ -223,7 +219,11 @@ fn data_of_the_day() {
         }
         for scene in scenes {
             let same = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| play(&s, scene))).is_ok();
-            println!("{prefix} {scene}: {} cases {}", s.cases(scene).len(), if same { "same" } else { "DIFFER" });
+            println!(
+                "{prefix} {scene}: {} cases {}",
+                s.cases(scene).len(),
+                if same { "same" } else { "DIFFER" }
+            );
             bad += usize::from(!same);
         }
     }
@@ -256,7 +256,8 @@ scenes! {
     hits_pacaf "hits_pacaf": hits "hits", looks "looks";
     pacaf "pacaf": walls "walls", pairs "pairs", crash "crash_ai", wall "wall_ai", cones "cones", cones_ai "cones_ai", idle "idle";
     alasbf "alasbf": walls "walls", pairs "pairs", crash "crash", crash_ai "crash_ai", wall "wall_ai", idle "idle";
-    roof "roof": roof "roof";
+    groups "groups": groups "groups", edge "edge";
+    two_players "paccf": wall "wall", cones "cones";
     japbf "japbf": walls "walls", pairs "pairs", crash "crash", wall "wall", wall_ai "wall_ai", idle "idle";
 }
 

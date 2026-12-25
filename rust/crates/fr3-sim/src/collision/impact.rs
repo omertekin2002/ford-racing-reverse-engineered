@@ -276,6 +276,8 @@ mod tests {
 
     #[test]
     fn bodies_give_the_sparks_of_the_original() {
-        check("spark_pairs", |w, c| collision::pairs(w, body(&c["a"]), &[body(&c["b"])]));
+        check("spark_pairs", |w, c| {
+            collision::pairs(w, body(&c["a"]), &[body(&c["b"])])
+        });
     }
 }
