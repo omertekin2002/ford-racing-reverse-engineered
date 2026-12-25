@@ -13,16 +13,21 @@ import random
 import struct
 import sys
 
+from unicorn import UC_HOOK_CODE
+
 R = os.path.realpath(os.path.dirname(os.path.abspath(__file__)) + "/../../..")
 sys.path[:0] = [R + "/scripts/reference", R + "/scripts/reference/probes"]
 M = importlib.import_module("car-tyres-suspension_model")
 W = importlib.import_module("world_dump")
-from unicorn import UC_HOOK_CODE
 
 SNAP = R + "/artifacts/reference/snap_race0"
 ARGS = 0x7FF10000  # memory that the game does not have: result of the call, step length of an integrator stage (0: the substep)
-S = lambda x: float(M.S(x))
 PROFILE = 0x8D9960
+
+
+def S(x):
+    """Store to an f32: truncates."""
+    return float(M.S(x))
 
 
 def dump(e, snapshot, ranges):
@@ -31,7 +36,11 @@ def dump(e, snapshot, ranges):
     d.states = []
     track = e.ru32(e.ru32(0x5917B4) + 0xC30)
     gameplay = e.ru32(e.ru32(0x5924DC) + 4)
-    r = [tuple(int(x, 16) for x in l.split()) for l in open(ranges)] if ranges else W.ranges(snapshot)
+    r = (
+        [tuple(int(x, 16) for x in line.split()) for line in open(ranges)]
+        if ranges
+        else W.ranges(snapshot)
+    )
     d.ranges = []
     for a, n in sorted(r + [(track + 0x60, 0x20), (gameplay, 0x60)]):
         if d.ranges and a <= d.ranges[-1][0] + d.ranges[-1][1]:
@@ -52,8 +61,12 @@ class Calls:
         s.track = e.ru32(e.ru32(0x5917B4) + 0xC30)
         s.profile = PROFILE + 0x1DC * max(e.ru32(0x8D9830), 0)
         s.marks = {}
-        e.u.hook_add(UC_HOOK_CODE, lambda u, a, n, _: s.mark(a), None, 0x4FF479, 0x4FF479)
-        e.u.hook_add(UC_HOOK_CODE, lambda u, a, n, _: s.mark(a), None, 0x4FF658, 0x4FF658)
+        e.u.hook_add(
+            UC_HOOK_CODE, lambda u, a, n, _: s.mark(a), None, 0x4FF479, 0x4FF479
+        )
+        e.u.hook_add(
+            UC_HOOK_CODE, lambda u, a, n, _: s.mark(a), None, 0x4FF658, 0x4FF658
+        )
         for a in (0x40A860, 0x40A4E0, 0x4984C0):
             e.hook(a, lambda e: None)
 
@@ -72,9 +85,16 @@ class Calls:
         M.scramble(c, U, pick)
         T = S(pick([0.0166, 0.0166, 0.0083, 0.0333]))
         sub = pick([T, T, S(T / 2)])
-        for a, x in ((0x594A7C, T), (0x8E3550, T), (0x5948C8, sub), (0x5948D0, S(1 / M.X(sub)))):
+        for a, x in (
+            (0x594A7C, T),
+            (0x8E3550, T),
+            (0x5948C8, sub),
+            (0x5948D0, S(1 / M.X(sub))),
+        ):
             e.wf32(a, x)
-        for i in range(14):  # flowing water: 0x4fdbf0 then adds forces that its caller clears
+        for i in range(
+            14
+        ):  # flowing water: 0x4fdbf0 then adds forces that its caller clears
             while e.r(c.p[i] + 0x106, 1)[0] in (29, 30, 31, 32):
                 e.w(c.p[i] + 0x106, bytes([s.rnd.randrange(1, 45)]))
         e.wu32(s.track + 0x6C, pick([1, 6, 1, 4]))
@@ -100,11 +120,15 @@ class Calls:
         me = e.rf32(c.ent + 0x64)
         length = e.rf32(e.ru32(0x8F9E30) + 0x48)
         for k in range(6):
-            o = M.Car.__new__(M.Car)
             m = M.V.models(e)[k]
             ent = e.ru32(e.ru32(e.ru32(m) + 0xC) + 4)
             if ent != c.ent:
-                e.wf32(ent + 0x64, me + pick([U(-60, 60), U(0, 50), U(0, 50)]) / length + pick([0, 0, 0, 1]))
+                e.wf32(
+                    ent + 0x64,
+                    me
+                    + pick([U(-60, 60), U(0, 50), U(0, 50)]) / length
+                    + pick([0, 0, 0, 1]),
+                )
             e.wf32(ent + 0x100, U(-2, 2))
             e.wf32(ent + 0x104, U(-0.5, 0.5))
         gameplay = e.ru32(e.ru32(0x5924DC) + 4)
@@ -141,21 +165,38 @@ class Calls:
             e.call(0x502760, eax=c.ph, stack=[e.ru32(0x5948C8)])
 
         def limits():
-            s.marks = {0x4FF479: lambda: s.state(f"{n} limits_before"), 0x4FF658: lambda: s.state(f"{n} limits")}
+            s.marks = {
+                0x4FF479: lambda: s.state(f"{n} limits_before"),
+                0x4FF658: lambda: s.state(f"{n} limits"),
+            }
             e.wu32(e.ru32(0x5917B4) + 0xC10, 3)
             e.call(0x4FF090, eax=c.ph, stack=[e.f(h)])
             s.marks = {}
 
         def force():
-            e.hook(0x479210, lambda e: s.args.__setitem__(0, e.rf32(e.reg("esp") + 4)), pop=4)
+            e.hook(
+                0x479210,
+                lambda e: s.args.__setitem__(0, e.rf32(e.reg("esp") + 4)),
+                pop=4,
+            )
             for fn in (0x512D80, 0x5133E0):
                 e.call(fn, eax=c.m)
 
         F = [
             ("contact", contact),
             (f"bump {w}", bump),
-            (f"spring {stage}", lambda: e.call(0x500990, eax=c.ph, edx=0, ebx=stage, ecx=stage + 1, stack=[e.f(h)])),
-            (f"wheel {stage}", lambda: e.call(0x4FED90, eax=c.ph, edx=0, ebx=stage, ecx=stage + 1, stack=[e.f(h)])),
+            (
+                f"spring {stage}",
+                lambda: e.call(
+                    0x500990, eax=c.ph, edx=0, ebx=stage, ecx=stage + 1, stack=[e.f(h)]
+                ),
+            ),
+            (
+                f"wheel {stage}",
+                lambda: e.call(
+                    0x4FED90, eax=c.ph, edx=0, ebx=stage, ecx=stage + 1, stack=[e.f(h)]
+                ),
+            ),
             ("limits", limits),
             call("damping", 0x4FDBF0, eax=c.ph),
             call("grip", 0x511D30),
@@ -219,11 +260,14 @@ def race(out, snapshot, ticks, cars, script="", ranges=None):
     s = Sim(snapshot)
     e = s.e
     d = dump(e, snapshot, ranges)
-    ticks, cars = ([int(x) for x in l.split(",")] for l in (ticks, cars))
+    ticks, cars = ([int(x) for x in v.split(",")] for v in (ticks, cars))
     ctl = parse(script)
     result = [0.0] * 4
-    rd = lambda a, n: struct.pack("<4f", *result) if a == ARGS else e.r(a, n)
-    now = dict(on=False, n=0, car=None, bodies=0)
+
+    def rd(a, n):
+        return struct.pack("<4f", *result) if a == ARGS else e.r(a, n)
+
+    now = dict(on=False, n=0, car=None)
     slot = {e.ru32(0x8ECF88 + 0x31C * i + 0x1F0): i for i in range(6)}
     model = {e.ru32(e.ru32(e.ru32(b + 0xC) + 4) + 0xC0): i for b, i in slot.items()}
 
@@ -233,7 +277,9 @@ def race(out, snapshot, ticks, cars, script="", ranges=None):
         a = e.reg(reg)
         car = slot.get(a, model.get(a))
         now["car"] = None
-        if car not in cars or name == "contact" and e.r(a + 6, 1)[0]:  # body points on the ground: forces in between
+        if (
+            car not in cars or name == "contact" and e.r(a + 6, 1)[0]
+        ):  # body points on the ground: forces in between
             return
         now["car"] = car
         now["n"] += 1
@@ -248,7 +294,13 @@ def race(out, snapshot, ticks, cars, script="", ranges=None):
             d.state(f"{now['n']} {name}", rd)
         now["car"] = None
 
-    R_ = {"contact": "ecx", "limits": "edi", "aero": "esi", "force": "esi", "damping": "eax"}
+    R_ = {
+        "contact": "ecx",
+        "limits": "edi",
+        "aero": "esi",
+        "force": "esi",
+        "damping": "eax",
+    }
     for name, a, b in SITES:
         e.watch(a, lambda e, name=name: enter(name, R_.get(name, "eax")))
         e.watch(b, lambda e, name=name: leave(name))
@@ -268,7 +320,9 @@ def rumble(out, steps=400):
     e.wu32(e.ru32(0x5917B4) + 0xC10, 3)
     log = []
     now = [0, 0]
-    e.hook(0x466ED0, lambda e: 0xFFFFFFFF if now[(i := s_wheel(e))] is None else i << 16)
+    e.hook(
+        0x466ED0, lambda e: 0xFFFFFFFF if now[(i := s_wheel(e))] is None else i << 16
+    )
     seen = [0]
 
     def s_wheel(e):
@@ -279,12 +333,17 @@ def rumble(out, steps=400):
     def watch(a, fn):
         e.u.hook_add(UC_HOOK_CODE, lambda u, x, n, _: fn(), None, a, a)
 
-    effect = lambda rec: e.ru32(e.ru32(rec + 0x14))
+    def effect(rec):
+        return e.ru32(e.ru32(rec + 0x14))
+
     started = []
     watch(0x497E50, lambda: e.reg("eax") and log.append(["stop", effect(e.reg("eax"))]))
     watch(0x497DB0, lambda: started.append(e.reg("edx")))
     watch(0x498195, lambda: e.reg("eax") and log.append(["start", started[-1]]))
-    watch(0x497EB0, lambda: log.append(["scale", effect(e.reg("eax")), e.ru32(e.reg("esp") + 4)]))
+    watch(
+        0x497EB0,
+        lambda: log.append(["scale", effect(e.reg("eax")), e.ru32(e.reg("esp") + 4)]),
+    )
     profile = PROFILE + 0x1DC * max(e.ru32(0x8D9830), 0)
     track = e.ru32(0x8F9E30)
     node = struct.unpack("<h", e.r(c.ent + 0x12, 2))[0]
@@ -302,7 +361,11 @@ def rumble(out, steps=400):
         if rnd.random() < 0.05:
             vib ^= 1
         ground = [int(rnd.random() < 0.85) for _ in range(2)]
-        ve4, lat, off = S(rnd.uniform(-5, 40)), S(rnd.uniform(-8, 8)), S(rnd.uniform(-1, 1))
+        ve4, lat, off = (
+            S(rnd.uniform(-5, 40)),
+            S(rnd.uniform(-8, 8)),
+            S(rnd.uniform(-1, 1)),
+        )
         e.wu32(profile + 0x168, vib)
         for i in range(2):
             e.wu32(0x8F2070 + 4 * i, now[i] or 0)
@@ -313,9 +376,25 @@ def rumble(out, steps=400):
         log.clear()
         seen[0] = 0
         e.call(0x498010, eax=1)
-        rows.append(dict(vibration=vib, surface=list(now), ground=ground, numbers=[e.f(ve4), e.f(lat), e.f(off)], events=[list(x) for x in log]))
+        rows.append(
+            dict(
+                vibration=vib,
+                surface=list(now),
+                ground=ground,
+                numbers=[e.f(ve4), e.f(lat), e.f(off)],
+                events=[list(x) for x in log],
+            )
+        )
     json.dump(dict(width=e.f(width), steps=rows), open(out, "w"), separators=(",", ":"))
-    print(out, len(rows), "steps", sum(len(r["events"]) for r in rows), "events", os.path.getsize(out), "bytes")
+    print(
+        out,
+        len(rows),
+        "steps",
+        sum(len(r["events"]) for r in rows),
+        "events",
+        os.path.getsize(out),
+        "bytes",
+    )
 
 
 if __name__ == "__main__":
