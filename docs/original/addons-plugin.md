@@ -332,7 +332,10 @@ Sources, first match wins:
 5. `TXT_ADDON_MISSING_CAR` -> `UNKNOWN CAR`; any other name -> the name itself is shown.
 
 **Text ids** (`P:c300`): the exe's 1649 names have 0..1648; new names get the next number when they are first met: 1649 TXT_ADDON_MISSING_CAR, 1650 and 1651 the two class names, then the unknown names of the language file in its order, `ADDON_xx.DAT`,
-`ADDON.DAT`, the databases. 2281 in English (all names and texts read from memory and rebuilt from the files: `career-profile_golden.py`). In another language the numbers above 1651 are others.
+`ADDON.DAT`, the databases **in the order TRACKS, RULES, CARDATA, COMP** (`51dbe0`; English has a text for every name, the other languages do not, so only they show the order). 2281 in English (all names and texts read from memory and
+rebuilt from the files: `career-profile_golden.py`), 2114 in each of US, FR, GR, IT, SP (live, all ids and texts: `career-profile_languages.py`, which also has files with odd lines). In another language the numbers above 1651 are others.
+A name whose add-on line has no text shows nothing, not its name.
+The language number (`8ecf24`) comes from the registry at start (`40c1f0`: `HKLM\Software\Empire Interactive\Ford Racing 3`, `Language`, a Windows language number: 7 -> 3 GR, 10 -> 5 SP, 12 -> 2 FR, 16 -> 4 IT, all others and no entry -> 0 EN; US = 1 is never chosen).
 In the language file (`4f94a0`, `42ea60`) names and texts alternate: a name without a text takes the next line as its text.
 
 Add-on files are UTF-16LE with a BOM. A line is `NAME text`: leading blanks skipped, `//` lines ignored, the name ends at a

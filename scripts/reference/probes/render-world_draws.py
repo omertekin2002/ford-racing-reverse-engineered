@@ -47,9 +47,8 @@ def main():
         text += "centre " + " ".join(repr(x) for x in e.rf32(p + 0x30, 3)) + "\n"
     st = dict(t.state)
     tex, cons, rt, vs, rows = {}, {}, "?", "0", []
-    env = [n for p, n in t.names.items() if p == e.ru32(e.ru32(0x58FB18) + 0x20)]
-    for l in t.log:
-        w = l.split()
+    for line in t.log:
+        w = line.split()
         if not w:
             continue
         if w[0] == "RS":
@@ -68,11 +67,12 @@ def main():
             for i in range(n):
                 cons[a + i] = f[4 * i : 4 * i + 4]
         elif w[0] == "DRAWI" and "\\" in vs:
-            fr = l.split("<-")[1].split()
+            fr = line.split("<-")[1].split()
             k = next((PASS[x] for x in fr if x in PASS), None)
             if k is None:
                 continue
-            g = lambda n: int(st.get("RS " + n, "0"), 16)
+            def g(n):
+                return int(st.get("RS " + n, "0"), 16)
             names = []
             for i in range(3):
                 on = i == 0 or int(st.get(f"TSS {i} 1", "1"), 16) != 1
@@ -89,7 +89,7 @@ def main():
                     f"{g('COLORWRITE'):x}",
                 ]
             )
-            count = re.search(r"count(\d+)", l)[1]
+            count = re.search(r"count(\d+)", line)[1]
             target = "main" if rt == "BACKBUFFER" else "reflection"
             c = " ".join(x for i in range(3, 7) for x in cons.get(i, ["0"] * 4))
             rows.append(

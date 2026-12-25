@@ -32,7 +32,8 @@ def compare(a, b):
 
 def main():
     a = sys.argv[1:]
-    opt = lambda k: a.pop(a.index(k) + 1) if k in a else None
+    def opt(k):
+        return a.pop(a.index(k) + 1) if k in a else None
     sheet, mask = opt("--sheet"), opt("--mask")
     render = "--no-render" not in a
     a = [x for x in a if not x.startswith("--")]

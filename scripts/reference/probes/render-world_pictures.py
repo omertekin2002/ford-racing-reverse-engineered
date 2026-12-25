@@ -34,15 +34,20 @@ ANIMATE = (0x464260, 0x464910)
 
 
 def scene_text(rd, track, size, dof=0, camera=VIEW + 0x258, players=1):
-    u = lambda a, n=1: (lambda v: v[0] if n == 1 else v)(
-        struct.unpack(f"<{n}I", rd(a, 4 * n))
-    )
-    f = lambda a, n=1: (lambda v: v[0] if n == 1 else v)(
-        struct.unpack(f"<{n}f", rd(a, 4 * n))
-    )
-    rows = lambda a: [x for r in range(4) for x in f(a + 16 * r, 3)]
-    text = lambda a: rd(a, 40).split(b"\0")[0].decode("latin1").upper()
-    nums = lambda v: " ".join(repr(float(x)) for x in v)
+    def u(a, n=1):
+        return (lambda v: v[0] if n == 1 else v)(
+            struct.unpack(f"<{n}I", rd(a, 4 * n))
+        )
+    def f(a, n=1):
+        return (lambda v: v[0] if n == 1 else v)(
+            struct.unpack(f"<{n}f", rd(a, 4 * n))
+        )
+    def rows(a):
+        return [x for r in range(4) for x in f(a + 16 * r, 3)]
+    def text(a):
+        return rd(a, 40).split(b"\0")[0].decode("latin1").upper()
+    def nums(v):
+        return " ".join(repr(float(x)) for x in v)
     import math
 
     out = [f"track {track}", f"players {players}", "size %d %d" % size]
@@ -69,7 +74,7 @@ def scene_text(rd, track, size, dof=0, camera=VIEW + 0x258, players=1):
         base = u(a)
         if base == 0xFFFFFFFF or base >= count:
             continue
-        k = u(a + 20)
+
         shown = base
         for j in range(count):
             if j != base and u(tex + 4 * j) == u(tex + 4 * base):
@@ -120,7 +125,8 @@ def off(g, *names, on=False):
 
 
 def camera_at(g, u, up=2.2):
-    v = lambda x: struct.unpack("<I", struct.pack("<f", x))[0]
+    def v(x):
+        return struct.unpack("<I", struct.pack("<f", x))[0]
     q = B + 0x300
     node = g.call(0x5284D0, stack=[v(u), 0])[0]
     g.call(0x5296E0, stack=[v(u), node, q])

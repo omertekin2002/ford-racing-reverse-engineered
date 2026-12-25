@@ -38,9 +38,10 @@ def main():
         g.wait_go()
         g.handover()
         g.freeze()
-        rows = lambda a: " ".join(
-            f"{x:.7g}" for r in range(4) for x in g._f(a + 16 * r, 3)
-        )
+        def rows(a):
+            return " ".join(
+                    f"{x:.7g}" for r in range(4) for x in g._f(a + 16 * r, 3)
+                )
 
         def bones(kind, i, o, t):
             palette, shape = g._u(o + 0x88), g._u(o + 4)
@@ -69,9 +70,9 @@ def main():
                 bones("skeleton", i, o, t)
             text.append("end")
     keep = ("track", "players", "size", "view", "mover", "skeleton", "pose", "bones", "end")
-    text = [l for l in text if l.split()[0] in keep]
+    text = [x for x in text if x.split()[0] in keep]
     open(out, "w").write("\n".join(text) + "\n")
-    print(out, sum(l.startswith("pose") for l in text), "poses", sum(l.startswith("bones") for l in text), "bones")
+    print(out, sum(x.startswith("pose") for x in text), "poses", sum(x.startswith("bones") for x in text), "bones")
 
 
 if __name__ == "__main__":
