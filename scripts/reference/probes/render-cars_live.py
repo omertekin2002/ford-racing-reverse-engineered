@@ -36,6 +36,8 @@ SCENARIOS = {
     "desa": dict(track="DESA", car="INDIGO", ai=["COBRA", "MUSTANG_GT03", "FORD_GT", "GT90", "SUPERCHIEF"]),
     # two players
     "split": dict(track="JUNGC", car="COBRA", p2="FORD_GT", flow=3, ai=0),
+    # two players who look at the sun, or under it
+    "split-sun": dict(track="FLORC", car="F150", p2="GT90", flow=3, ai=0),
     # a ghost
     "ghost": dict(challenge="TRACK_1"),
 }
@@ -76,12 +78,17 @@ def shake(g, m, rnd):
             g.wf(g._u(g._u(d + 0x318) + 4 * i) + 0x24, angle)
 
 
-def near_car(m, rnd):
+def near_car(m, rnd, sun=None):
+    """A camera that looks at a car; with `sun` in the direction of the sun, which then stands this many halves of the picture's height over its middle."""
     _, o, _, _ = rnd.choice(list(m.slots()))
     car = m.f(o + 0x40, 3)
     angle, far = rnd.uniform(-math.pi, math.pi), rnd.choice([3.5, 4, 5, 6, 9, 15])
     up = rnd.uniform(0.6, 0.35 * far + 0.4)
     yaw, pitch = angle + rnd.uniform(-0.1, 0.1), -math.atan2(up - 0.5, far)
+    if sun is not None:
+        x, y, z = m.f(0x894DFC, 3)
+        angle = math.atan2(-x, -z) + rnd.uniform(-0.3, 0.3)
+        yaw, pitch = angle, math.asin(-y) - math.atan(sun * 0.375 * math.tan(math.radians(35)))
     sy, cy, sp, cp = math.sin(yaw), math.cos(yaw), math.sin(pitch), math.cos(pitch)
     place = [car[0] - far * math.sin(angle), car[1] + up, car[2] - far * math.cos(angle)]
     return struct.pack("<16f", cy, 0, -sy, 0, -sy * sp, cp, -cy * sp, 0, sy * cp, sp, cy * cp, 0, *place, 1)
@@ -151,6 +158,8 @@ def main():
                     track = g.rd(0x894BEC, 32).split(b"\0")[0].decode().upper()
                 else:
                     g.race(track, laps=3, **s)
+                # quicker in large windows
+                g.drawing(False)
                 g.wait_go()
                 g.handover()
                 g.freeze()
@@ -180,8 +189,12 @@ def main():
                 for i in range(count):
                     shake(g, m, rnd)
                     fovs = [math.radians(rnd.choice([70, 50, 35])) for _ in range(players)]
+                    over = [None, None]
+                    if name == "split-sun":
+                        fovs = [math.radians(70)] * 2
+                        over = [rnd.uniform(-1, 1) if i % 3 else 5.0, rnd.uniform(-0.9, 3.1)]
                     for p in range(players):
-                        pictures.aim(g, p, near_car(m, rnd), fovs[p])
+                        pictures.aim(g, p, near_car(m, rnd, over[p]), fovs[p])
                     for _ in range(3):
                         g.step(3)
                         time.sleep(0.5)

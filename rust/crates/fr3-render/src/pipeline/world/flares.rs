@@ -68,13 +68,15 @@ const RINGS: [(usize, f32, f32, u32); 9] = [
     (1, -0.96, 0.6, 0x0018_281c),
 ];
 
-/// Number of flares whose visibility can be remembered: two views with the sun and six cars of up to 29 lamps (CHIEF250).
-pub const SLOTS: usize = 512;
+/// Number of flares whose visibility can be remembered: the sun and six cars of up to 29 lamps (CHIEF250).
+pub const SLOTS: usize = 256;
 
-/// Slot of the sun in the view of a player. The slots from 2 on are free for lamps.
-pub const fn sun_slot(player: usize) -> usize {
-    player
-}
+/// Slot of the sun. The slots from 1 on are free for lamps.
+///
+/// Both players of a split screen share the slots, since the original has one query for the sun (0x465440) and one for each lamp (0x4dde20): what
+/// a view shows depends on the test before, which can be that of the other view a moment ago (0x447630). So the sun of player 1 vanishes when player 2's
+/// stands over the picture, and there it shines through everything.
+pub const SUN_SLOT: usize = 0;
 
 /// Nearer than the lamp by this much, m: the depth at which its visibility is tested.
 const NEARER: f32 = 1.5;
@@ -114,14 +116,17 @@ impl FlarePainter {
     }
 
     /// Projects a flare; `None` when its centre is behind the eye or too far outside the picture (0x446200).
+    ///
+    /// The original divides the place in the window by the size of the view and forgets where the view begins (0x4462f2). So the lower half of a
+    /// split screen has no flares, but for those whose centre lies in the upper half, or in the first rows of its own.
     fn place(view: &View, flare: &Flare) -> Option<Placed> {
         let p = view.to_view(flare.position);
         if p[2] < 0.0001 {
             return None;
         }
         let [x, y, _] = view.project(p);
-        let [left, top, w, h] = view.rect.map(|x| x as f32);
-        let (u, v) = ((x - left) / w, (y - top) / h);
+        let [_, _, w, h] = view.rect.map(|x| x as f32);
+        let (u, v) = (x / w, y / h);
         let m = [flare.kind.probe() / 640.0, flare.kind.probe() / 480.0];
         let inside = (-m[0]..=1.0 + m[0]).contains(&u) && (-m[1]..=1.0 + m[1]).contains(&v);
         inside.then(|| Placed {
@@ -168,8 +173,8 @@ impl FlarePainter {
                 self.quad(frame, &quad, p, (id, sampler), [w, h]);
             }
         }
-        // Reflections in the lens, by picture.
-        let middle = [view.rect[0] as f32 + view_w * 0.5, view.rect[1] as f32 + view_h * 0.5];
+        // Reflections in the lens, by picture. 0x4472c0 forgets where the view begins, too.
+        let middle = [view_w * 0.5, view_h * 0.5];
         for p in placed.iter().filter(|p| p.flare.kind == FlareKind::Sun) {
             for (picture, texture) in rings.iter().enumerate() {
                 let Some(texture) = texture else { continue };
@@ -377,20 +382,28 @@ impl Probe {
         }
     }
 
-    /// Queues the counting: for each flare a 1x1 quad at its slot. The quad carries centre, half size and depth.
+    /// Queues the counting: for each flare a 1x1 quad at its slot. The quad carries the first pixel, the numbers of columns and rows, the
+    /// depth, and in its colour the number of pixels that count as wholly visible.
     fn record(&self, frame: &mut Frame<'_>, view: &View, placed: &[Placed]) {
-        let [_, _, w, h] = view.rect.map(|x| x as f32);
+        let [left, top, w, h] = view.rect.map(|x| x as f32);
         let mut corners = Vec::new();
         for p in placed {
             let probe = p.flare.kind.probe();
-            // Half sizes in pixels; the quad covers the pixels whose centres lie in it.
             let half = [probe * w / 640.0, probe * h / 480.0];
+            // Direct3D 9 covers the pixels from ceil(from) up to ceil(to) - 1, and only those of the view.
+            let covered = |at: f32, half: f32, from: f32, size: f32| {
+                let first = (at - half).ceil().max(from);
+                (first, ((at + half).ceil().min(from + size) - first).max(0.0))
+            };
+            let (x, columns) = covered(p.x, half[0], left, w);
+            let (y, rows) = covered(p.y, half[1], top, h);
+            let [low, high] = ((4.0 * half[0] * half[1]) as u16).to_le_bytes();
             let slot = p.flare.slot as f32;
             for (dx, dy) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
                 corners.push(ScreenVertex {
-                    position: [p.x, p.y, p.depth, (slot + dx) / SLOTS as f32],
-                    colour: u32::from_le_bytes([(dy * 255.0) as u8, 0, 0, 0]),
-                    uv: half,
+                    position: [x, y, p.depth, (slot + dx) / SLOTS as f32],
+                    colour: u32::from_le_bytes([(dy * 255.0) as u8, low, high, 0]),
+                    uv: [columns, rows],
                 });
             }
         }

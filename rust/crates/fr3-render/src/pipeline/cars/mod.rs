@@ -95,6 +95,21 @@ struct Listed {
     level: usize,
 }
 
+/// 0x515592: where a car goes into a list that runs from near to far. The search begins at the car that came last, so equal depths can stand in
+/// either order.
+fn place(list: &[(f32, usize)], last: usize, z: f32) -> usize {
+    match list.get(last) {
+        Some((other, _)) if z <= *other => list[..last]
+            .iter()
+            .rposition(|(near, _)| *near < z)
+            .map_or(0, |i| i + 1),
+        _ => {
+            let farther = list.iter().skip(last + 1).position(|(far, _)| z < *far);
+            farther.map_or(list.len(), |i| last + 1 + i)
+        }
+    }
+}
+
 /// 0x5152f0: the opacity byte; `None` for a solid car.
 fn opacity_byte(opacity: f32) -> Option<u8> {
     (opacity < 1.0).then(|| (f64::from(opacity) * 255.0) as u8)
@@ -194,6 +209,7 @@ impl Loaded {
         let state = &race.draw.views[view.index];
         let mut own = None;
         let mut others: Vec<(f32, usize)> = Vec::new();
+        let mut last = 0;
         for (slot, (car, draw)) in self.cars.iter().zip(&race.draw.cars).enumerate() {
             let mine = !draw.ghost && draw.car == state.car;
             if mine && state.hide_own_car {
@@ -207,8 +223,8 @@ impl Loaded {
             if mine {
                 own = Some(slot);
             } else {
-                let at = others.partition_point(|(z, _)| *z < centre[2]);
-                others.insert(at, (centre[2], slot));
+                last = place(&others, last, centre[2]);
+                others.insert(last, (centre[2], slot));
             }
         }
         let mut budget = BUDGET;
@@ -335,7 +351,7 @@ impl Passes for Cars {
             if let Some((model, car, brake)) = slot.lamps {
                 let lamps = &loaded.models[model].1;
                 let strength = race.world.config.headlights;
-                let first = lamps::first_slot(player, usize::from(car));
+                let first = lamps::first_slot(usize::from(car));
                 let opacity = slot.opacity[player.min(1)];
                 lamps.add(&slot.object.matrix, strength, brake, opacity, first, flares);
             }

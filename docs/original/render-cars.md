@@ -326,8 +326,8 @@ The brake flares show on every track (at least 0.2). REVERSELIGHTS lists are not
     alpha = 255 * visible * a;  rgb *= alpha/255;  then rgba *= min((0.997 - z) * 50, 1)       (every product truncated to a byte)
 
 `visible` = clamp(samples / (4*qx*qy), 0, 1), samples = D3D9 occlusion query over a quad of half-size qx = 4*ceil(width)/640, qy = 4*ceil(height)/480 pixels at the flare's centre and depth, z test on, colour writes off (`447790`, `447630`). At 640x480 the total is 64
-(live: totals 64, full visibility 64). A lamp nearer than the near plane + 1.5 m has a quad with a depth below 0, which is clipped: 0 pixels, no flare (live, race camera: 0 of 64 at 2.2 m, 64 of 64 at 2.25 m). While a query is not finished its count is a random word (e.g. 1129480822), so that the lamp shines through everything for a picture (`deviations.md`). One query per lamp: when its result is ready a new one is issued and the last finished result is used, so visibility lags by a frame or more; a query that never finished reads its uninitialised value. Not drawn when 0, when the lamp is behind the eye, or
-when its centre is more than 0.00625 of the width (0.00833 of the height) outside the viewport (`446200`). Blend ONE/ONE, z off, bilinear, texture * colour.
+(live: totals 64, full visibility 64). A lamp nearer than the near plane + 1.5 m has a quad with a depth below 0, which is clipped: 0 pixels, no flare (live, race camera: 0 of 64 at 2.2 m, 64 of 64 at 2.25 m). While a query is not finished its count is a random word (e.g. 1129480822), so that the lamp shines through everything for a picture (`deviations.md`). One query per lamp, the same for both players of a split screen (`render-world.md` 7): when its result is ready a new one is issued and the last finished result is used, so visibility lags by a frame or more; a query that never finished reads its uninitialised value. Not drawn when 0, when the lamp is behind the eye, or
+when its centre is more than 0.00625 of the width (0.00833 of the height) outside the viewport (`446200`). **In split screen player 2 has practically no lamp flares**: the test forgets where his view begins (`render-world.md` 7). Blend ONE/ONE, z off, bilinear, texture * colour.
 
 Vectors (centre 320,240, z 0.99, w 10, size 1.2, cam[1] 300, white, visible 1): cos 1 -> first corner (360.72, 270.5595), second (289.4405, 280.72), colour 0x59595959; cos .9 -> (350.9216, 227.3656), (332.6344, 270.9216), 0x3a3a3a3a;
 cos .7 -> (319.2048, 227.802), (332.198, 239.2048), 0x15151515. Non-directional (flag 1 off): corners (284,204), (356,204).
@@ -373,6 +373,6 @@ Checked with the Rust renderer (`fr3-render`, tests `render-cars_draws.rs` and `
 
 - Draw calls and lamps of random poses, liveries, opacities, lamps, lights and views, from the game's own code in the emulator: 25 races with 148 different cars in four scenes each (100 scenes), more scenes on JAPBF, JAPAF and FLORC, split screen and with a ghost: same draws in the same order, same textures, states and numbers.
 - Menu models: turntable (GT90, COBRA, EX at 1280x720), trophy (640x480 and 1280x720), the three areas of INSTR; also in areas of other shapes, with the arguments of `516c90` and `516d80` replaced.
-- Screenshots of the running game, 640x480: at least 99.95 % of the pixels within 2 of 255, except where a lamp query had not finished (`deviations.md`).
-
-Not compared: the models of REWRD (same code as INSTR and TROPH), screenshots of races at other window sizes.
+- Screenshots of the running game: at least 99.95 % of the pixels within 2 of 255, except where a lamp query had not finished (`deviations.md`): races at 640x480 and 1280x720, one and two players, with the sun of a split screen; every model of the trophy page and the page of the rewards with a car, cup, shield, trophy and
+  the spray can, there with the whole reflection in the floor.
+- Races in the course of time (`render-cars_race.py`): from the state of the original the port's own simulation (`fr3_sim::draw::race_draw`) gives the same draws.

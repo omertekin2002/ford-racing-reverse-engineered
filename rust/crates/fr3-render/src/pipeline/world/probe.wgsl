@@ -6,33 +6,32 @@
 
 struct Probe {
     @builtin(position) position: vec4<f32>,
-    @location(0) @interpolate(flat) centre: vec3<f32>,
-    @location(1) @interpolate(flat) half: vec2<f32>,
+    // First pixel and depth.
+    @location(0) @interpolate(flat) first: vec3<f32>,
+    // Columns and rows.
+    @location(1) @interpolate(flat) size: vec2<f32>,
+    // Blue and alpha of the result.
+    @location(2) @interpolate(flat) total: vec2<f32>,
 }
 
 @vertex
-fn probe_vs(@location(0) p: vec4<f32>, @location(1) corner: vec4<f32>, @location(2) half: vec2<f32>) -> Probe {
-    return Probe(vec4<f32>(p.w * 2.0 - 1.0, 1.0 - corner.x * 2.0, 0.0, 1.0), p.xyz, half);
+fn probe_vs(@location(0) p: vec4<f32>, @location(1) colour: vec4<f32>, @location(2) size: vec2<f32>) -> Probe {
+    return Probe(vec4<f32>(p.w * 2.0 - 1.0, 1.0 - colour.x * 2.0, 0.0, 1.0), p.xyz, size, colour.yz);
 }
 
 @fragment
 fn probe_fs(in: Probe) -> @location(0) vec4<f32> {
-    let size = vec2<f32>(textureDimensions(depth));
-    // Direct3D 9 covers the pixels from ceil(left) up to ceil(right) - 1.
-    let first = ceil(in.centre.xy - in.half);
-    let count = vec2<i32>(ceil(in.centre.xy + in.half) - first);
+    let target_size = vec2<f32>(textureDimensions(depth));
+    let count = vec2<i32>(in.size);
     var visible = 0.0;
     // A lamp less than 1.5 m behind the near plane: its quad lies outside the depth range and is clipped away.
-    let clipped = in.centre.z < 0.0 || in.centre.z > 1.0;
+    let clipped = in.first.z < 0.0 || in.first.z > 1.0;
     for (var y = 0; y < min(count.y, 96) && !clipped; y++) {
         for (var x = 0; x < min(count.x, 96); x++) {
-            let at = first + vec2<f32>(f32(x), f32(y));
-            if all(at >= vec2<f32>(0.0)) && all(at < size) {
-                visible += textureSampleCompareLevel(depth, passes, (at + 0.5) / size, in.centre.z);
-            }
+            let at = in.first.xy + vec2<f32>(f32(x), f32(y));
+            visible += textureSampleCompareLevel(depth, passes, (at + 0.5) / target_size, in.first.z);
         }
     }
-    let total = trunc(4.0 * in.half.x * in.half.y);
     let v = round(visible);
-    return vec4<f32>(v % 256.0, floor(v / 256.0), total % 256.0, floor(total / 256.0)) / 255.0;
+    return vec4<f32>(vec2<f32>(v % 256.0, floor(v / 256.0)) / 255.0, in.total);
 }

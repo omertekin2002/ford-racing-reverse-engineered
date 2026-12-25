@@ -5,7 +5,8 @@
   render-cars_menus.py draws SNAPSHOT OUT.txt [X0 Y0 X1 Y1]   (run with the tools venv) scene lines and draw calls of the page in the snapshot, from the
                                                        emulator; with another area for the views of ui_3d.c, as fractions of the window
 PAGE: car:CAR[:LIVERY[:ANGLE]] the page of the cars (0x4ab480), LIVERY 1..12, ANGLE in radians; for the areas of ui_3d.c (0x4a6830) any module name of navigate.py and keys to press there:
-TROPHY_COLLECTION+Down+Return, CHALLENGE_SELECT+Return+Return (the instructions of a challenge).
+TROPHY_COLLECTION+Down+Return, CHALLENGE_SELECT+Return+Return (the instructions of a challenge); reward:KIND:NUMBER the page of a reward (0x4c0eb0: 1 car,
+4 cup, 6 liveries, 9 shield, 10 token of a car, 12 trophy); trophies:ROW every model of a row of the trophy page, as PAGE-0, PAGE-1 ...
 OUTDIR/PAGE.png is the page, PAGE.bare.png the same without the models, PAGE.txt has a line `model` (scene_file.rs) for each model on it."""
 
 import importlib.util
@@ -81,6 +82,77 @@ def model_lines(rd, views, car_page):
     return out
 
 
+def open_page(g, part):
+    """Shows a page of the command line and gives the areas of ui_3d.c on it a moment to load."""
+    g.run()
+    if part[0] == "car":
+        # the class of the selected car has the focus, Enter goes to its cars
+        g.screen("CAR_SELECT", car=part[1], settle=3)
+        g.key("Return")
+        g.wait(lambda: g._u(MODEL), 20, "model")
+        time.sleep(2)
+        if len(part) > 2:
+            # as the page does it itself: 0x4abe10 with the object and the number of the letter
+            g.freeze()
+            g.call(0x4ABE10, eax=g._u(MODEL), edx=0, ebx=int(part[2]))
+        return
+    if part[0] == "reward":
+        item = CAVE + 0x60
+        g.wr(item, struct.pack("<2i", int(part[1]), int(part[2])))
+        gameflow = g._u(0x5917B4)
+        g.w32(gameflow + 0xC90, item)
+        g.w32(gameflow + 0xC94, 0)
+        g.screen("REWARDS", settle=5)
+        return
+    module, *keys = part[0].split("+")
+    if module == "trophies":
+        module, keys = "TROPHY_COLLECTION", [*["Down"] * int(part[1]), "Return"]
+    g.screen(module, settle=3)
+    for key in keys:
+        g.key(key)
+        time.sleep(2)
+    time.sleep(3)
+
+
+def photograph(g, path, car_page, angle, snap):
+    """The page as it stands, with the scene lines, and without its models."""
+    g.freeze()
+    if car_page:
+        # the turntable stands still at the wanted angle
+        g.wr(0x55517C, bytes(4))
+        g.wf(ANGLE, angle)
+    g.w32(SEEN, 0)
+    g.step(3)
+    g.freeze()
+    # no callback after drawing, which would turn the model
+    turning = {}
+    for i in range(min(4, g._u(SEEN))):
+        v = g._u(SEEN + 4 + 4 * i)
+        turning.setdefault(v, g._u(v + 0x150))
+        g.w32(v + 0x150, 0)
+    g.w32(SEEN, 0)
+    g.step(3)
+    g.freeze()
+    views = sorted({g._u(SEEN + 4 + 4 * i) for i in range(min(4, g._u(SEEN)))})
+    if snap:
+        g.snapshot(f"{path}.snap")
+    time.sleep(0.5)
+    g.shot(f"{path}.png")
+    lines = ["size %d %d" % tuple(struct.unpack("<2I", g.rd(0x5B34A4, 8)))]
+    lines += model_lines(g.rd, views, car_page)
+    open(f"{path}.txt", "w").write("\n".join(lines) + "\n")
+    keep = g.rd(MODEL_DRAW, 1)
+    g.wr(MODEL_DRAW, b"\xc3")
+    g.step(3)
+    g.freeze()
+    time.sleep(0.5)
+    g.shot(f"{path}.bare.png")
+    g.wr(MODEL_DRAW, keep)
+    for v, function in turning.items():
+        g.w32(v + 0x150, function)
+    print(os.path.basename(path), len(lines) - 1, "models", flush=True)
+
+
 def live(n, out, pages, size):
     from navigate import Game
 
@@ -91,57 +163,22 @@ def live(n, out, pages, size):
         for spec in pages:
             page, _, snap = spec.partition("@")
             name = page.replace(":", "-").replace("+", "-").lower()
+            part = page.split(":")
+            car = part[0] == "car"
             try:
-                part = page.split(":")
-                car = part[0] == "car"
-                g.run()
-                if car:
-                    # the class of the selected car has the focus, Enter goes to its cars
-                    g.screen("CAR_SELECT", car=part[1], settle=3)
-                    g.key("Return")
-                    g.wait(lambda: g._u(MODEL), 20, "model")
-                    time.sleep(2)
-                    if len(part) > 2:
-                        # as the page does it itself: 0x4abe10 with the object and the number of the letter
-                        g.freeze()
-                        g.call(0x4ABE10, eax=g._u(MODEL), edx=0, ebx=int(part[2]))
-                else:
-                    module, *keys = part[0].split("+")
-                    g.screen(module, settle=3)
-                    for key in keys:
-                        g.key(key)
-                        time.sleep(2)
-                    time.sleep(3)
-                g.freeze()
-                if car:
-                    # the turntable stands still at the wanted angle
-                    g.wr(0x55517C, bytes(4))
-                    g.wf(ANGLE, float(part[3]) if len(part) > 3 else 8.8)
-                g.w32(SEEN, 0)
-                g.step(3)
-                g.freeze()
-                # no callback after drawing, which would turn the model
-                for i in range(min(4, g._u(SEEN))):
-                    g.w32(g._u(SEEN + 4 + 4 * i) + 0x150, 0)
-                g.w32(SEEN, 0)
-                g.step(3)
-                g.freeze()
-                views = sorted({g._u(SEEN + 4 + 4 * i) for i in range(min(4, g._u(SEEN)))})
-                if snap:
-                    g.snapshot(f"{out}/{name}.snap")
-                time.sleep(0.5)
-                g.shot(f"{out}/{name}.png")
-                lines = ["size %d %d" % tuple(struct.unpack("<2I", g.rd(0x5B34A4, 8)))]
-                lines += model_lines(g.rd, views, car)
-                open(f"{out}/{name}.txt", "w").write("\n".join(lines) + "\n")
-                keep = g.rd(MODEL_DRAW, 1)
-                g.wr(MODEL_DRAW, b"\xc3")
-                g.step(3)
-                g.freeze()
-                time.sleep(0.5)
-                g.shot(f"{out}/{name}.bare.png")
-                g.wr(MODEL_DRAW, keep)
-                print(name, len(lines) - 1, "models", flush=True)
+                open_page(g, part)
+                if part[0] != "trophies":
+                    photograph(g, f"{out}/{name}", car, float(part[3]) if len(part) > 3 else 8.8, snap)
+                    continue
+                rows, columns = [(2, 14), (1, 7), (2, 7), (1, 3)][int(part[1])]
+                for i in range(rows * columns):
+                    if i:
+                        g.run()
+                        g.key("Right")
+                        if i % columns == 0:
+                            g.key("Down")
+                        time.sleep(4)
+                    photograph(g, f"{out}/{name}-{i}", False, 0.0, snap)
             except Exception as x:
                 print("FAILED", name, repr(x), flush=True)
 

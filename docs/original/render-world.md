@@ -349,11 +349,14 @@ All flares (`446520`) are screen quads, additive (ONE, ONE), Z test **off** (the
 
 **Off screen** (`446200`): with m = table half size, nothing is drawn when the flare's *centre* is outside x -m/640 .. 1 + m/640 or y -m/480 .. 1 + m/480 of the view, or its view depth is < 0.0001. So the sun glare vanishes at once when the sun's centre is
 more than 8/640 of the width outside the picture, however large the quad is.
+The place is divided by the size of the view **without taking off where the view begins** (`4462f2`..`446311`: x / width, y / height with x, y in the window). In split screen the lower half (y from 240 to 480 at 640x480) therefore has y / height from 1 to 2: **player 2 sees no sun and no lamps**, except those whose
+centre lies in the picture of player 1 (y -m .. 240 + m), which are cut off at the edge of his view (emulator, every lamp of a split-screen race; pictures of 15 split screens).
 
 **Visibility**: a small quad (table size, in 640x480 units) is drawn against the Z buffer with an occlusion query; its depth is that of a point **1.5 m nearer** to the camera than the flare (`z_ndc` below is this depth too);
 visible = drawn pixels / quad pixels, .sat. The result of the **previous finished** query is used, so it lags a frame or more.
-Original bug: while a query is unfinished `41e6e0` stores an unset word of the stack as its pixel count (seen: 1034918667), which counts as fully visible: a hidden sun can shine through a building for a frame. Pictures taken in such a frame differ (`deviations.md`). In split screen both suns use the same query (slot 0, last argument of `46edd0`),
-so with both on screen one of them gets the unset word nearly always.
+Original bug: while a query is unfinished `41e6e0` stores an unset word of the stack as its pixel count (seen: 1034918667), which counts as fully visible: a hidden sun can shine through a building for a frame. Pictures taken in such a frame differ (`deviations.md`). In split screen both suns use the same query (slot 0, last argument of `46edd0`), and so do the lamps of a car.
+When a test is over before the next flare asks (always so in the running reference after a few pictures; counts recorded at `44767c`), **each view shows the answer of the test before, that of the other view**: with the sun in the picture of player 1 and over that of player 2, whose test has no pixels because the quad lies
+outside his view, the sun of player 1 is gone and its lens reflections shine in the view of player 2.
 
 **Size and colour** (`445c10`), h = half size in pixels, focal = H / (2 tan(vfov/2)); every byte product is truncated:
 
@@ -367,7 +370,7 @@ so with both on screen one of them gets the unset word nearly always.
 Sun: position = camera - 4000 D, colour = flare light colour, alpha 255, size `SUN_FLARE_SIZE`.
 
 **Reflections in the lens** (`4472c0`, table `582908`), main views only: textures `LENSE_REFLECTION` (0) and `LENSE_REFLECTION2` (1), which only some tracks have (BAYAF). For each sun flare with visible > 0, nine squares on the line through
-the sun (sx, sy) and the middle of the view (mx, my): centre = m + (s - m) * a, half side = b * view width * SUN_FLARE_SIZE, colour = trunc(c * visible), additive, no Z, picture 0 first, filter as the texture says (mips, bias -1; the flares themselves have no mips):
+the sun (sx, sy) and the middle of the view (mx, my) = (width / 2, height / 2), which is counted from the corner of the window also for the lower half of a split screen: centre = m + (s - m) * a, half side = b * view width * SUN_FLARE_SIZE, colour = trunc(c * visible), additive, no Z, picture 0 first, filter as the texture says (mips, bias -1; the flares themselves have no mips):
 
 | texture | a | b | c (RGB) |
 |---|---|---|---|

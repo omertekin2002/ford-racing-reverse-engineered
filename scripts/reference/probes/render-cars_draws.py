@@ -6,7 +6,7 @@ Runs the drawing code of a race snapshot in the emulator. OUTPREFIX_<i>.txt has 
   draw PASS TARGET VS TEXTURES TRIANGLES STATE c3..c6 | SAMPLERS | REGISTERS      as render-world_random.py, passes 3 shadow pictures, 4 shadows on the ground, 8 cars, 9 glass
   flare KIND x y z  dx dy dz  ARGB SIZE                                           what is given to 0x46edd0
 Textures of cars are SET#NUMBER, since the pictures of all liveries have the same name. Case 0 is the state of the snapshot, --plain makes only that.
-Random: poses of hubs and wheels, lamps, flames, spoiler (inputs of 0x4dc1e0, which then poses the parts), opacity per view, light, height, place, hidden own car, cameras near a car."""
+Random: liveries, poses of hubs and wheels, lamps, flames, spoiler (inputs of 0x4dc1e0, which then poses the parts), opacity per view, light, height, place, hidden own car, cameras near a car."""
 
 import importlib.util
 import math
@@ -181,10 +181,17 @@ def name_textures(t):
 def shake(e, rnd):
     """Random inputs for the drawing of every car. The game poses the parts itself at the start of a frame (0x4df0d0)."""
     m = Memory(e.r)
+    pose = None
     for s, o, entity, d in m.slots():
         for v in range(2):
             see = rnd.choice([1.0, 1.0, 1.0, rnd.random(), rnd.uniform(0.0, 0.1), 0.995])
             e.wf32(s + 0x134 + 4 * v, see)
+        # any livery that the model has
+        shape, livery = e.ru32(o + 4, 2)
+        count = e.ru32(0x751B40 + (shape >> 8 & 15) * 0x118 + 0xC4)
+        known = [i << 16 | livery & 0xFFFF for i in range(count)]
+        known = [x for x in known if e.call(0x43DB10, eax=shape, edx=x).eax & 0xFF]
+        e.wu32(o + 8, rnd.choice(known or [livery]))
         last = e.rf32(s + 0x138)
         flags = e.ru32(o + 0x70) & 0xFF00FFEF
         flags |= int(last * 255) << 16 | 0x10 if last < 1 else 0xFF0000
@@ -200,6 +207,10 @@ def shake(e, rnd):
         e.wu32(o + 0x70, flags)
         yaw, pitch, roll = rnd.uniform(-3.1, 3.1), rnd.uniform(-0.3, 0.3), rnd.uniform(-0.3, 0.3)
         place = [x + rnd.uniform(-1.5, 1.5) for x in e.rf32(o + 0x40, 3)]
+        # some stand exactly where the car before does: equal depths in the list of a view
+        if pose and rnd.random() < 0.3:
+            yaw, pitch, roll, place = pose
+        pose = yaw, pitch, roll, place
         e.wf32(o + 0x10, *world.camera([yaw, pitch, roll], place))
         if e.ru32(entity) != 4:
             continue
@@ -230,6 +241,40 @@ def shake(e, rnd):
             e.wf32(e.ru32(e.ru32(d + 0x318) + 4 * i) + 0x24, angle)
 
 
+def frame(t, state):
+    """Lets the game draw a frame: the scene lines, and what it has drawn of cars with the lamps."""
+    e, m = t.e, Memory(t.e.r)
+    if not hasattr(t, "flares"):
+        t.flares = []
+
+        def flare(u, address, size, _):
+            place, facing = e.rf32(e.reg("edx"), 3), e.reg("ebx")
+            facing = e.rf32(facing, 3) if facing else (0.0, 0.0, 0.0)
+            if e.reg("eax") != 0:
+                values = " ".join(repr(x) for x in (*place, *facing))
+                t.flares.append(f"flare {e.reg('eax')} {values} {e.reg('ecx'):08x} {e.rf32(e.reg('esp') + 4)!r}")
+
+        e.u.hook_add(UC_HOOK_CODE, flare, begin=0x46EDD0, end=0x46EDD0)
+    t.flares.clear()
+    players = [p for p in range(2) if e.ru32(VIEW + p * NEXT)]
+    own = view_lines(m, len(players), lambda f, a, d: e.call(f, eax=a, edx=d).eax)
+    t.log.clear()
+    e.call(0x5257E0, eax=1, max_insn=900_000_000)
+    track = e.r(0x894BEC, 32).split(b"\0")[0].decode().upper()
+    lines = pictures.scene_text(e.r, track, tuple(e.ru32(0x5B34A4, 2)), players=len(players)).splitlines()
+    lines += own + car_lines(e.r)
+    for p in players:
+        v = VIEW + p * NEXT
+        q = e.ru32(v + 0x298)
+        lines.append("centre " + " ".join(repr(x) for x in e.rf32(q + 0x30 if q else v + 0x288, 3)))
+    drawn = [
+        line
+        for line in world.rows(t.log, state)
+        if line.split()[1] in ("3", "8", "9") or " shad_1t.vso " in line
+    ]
+    return lines, drawn + t.flares
+
+
 def main():
     a = sys.argv[1:]
     seed = 1
@@ -248,26 +293,12 @@ def main():
     name_textures(t)
     # the smoke of the exhaust needs the particle system and does not concern the car
     e.hook(0x4DCA60, lambda e: 0)
-    flares = []
-
-    def flare(u, address, size, _):
-        if address == 0x46EDD0:
-            place, facing = e.rf32(e.reg("edx"), 3), e.reg("ebx")
-            facing = e.rf32(facing, 3) if facing else (0.0, 0.0, 0.0)
-            if e.reg("eax") != 0:
-                values = " ".join(repr(x) for x in (*place, *facing))
-                flares.append(f"flare {e.reg('eax')} {values} {e.reg('ecx'):08x} {e.rf32(e.reg('esp') + 4)!r}")
-
-    e.u.hook_add(UC_HOOK_CODE, flare, begin=0x46EDD0, end=0x46EDD0)
     e.save()
-    track = e.r(0x894BEC, 32).split(b"\0")[0].decode().upper()
     state = dict(t.state)
-    size = tuple(e.ru32(0x5B34A4, 2))
     players = [p for p in range(2) if e.ru32(VIEW + p * NEXT)]
     for number in range(count):
         e.restore()
         t.log.clear()
-        flares.clear()
         if number:
             shake(e, rnd)
             slots = list(m.slots())
@@ -289,22 +320,9 @@ def main():
             e.hook(0x514AC0, lambda e: 0, pop=4)
             e.call(0x516900)
             t.log.clear()
-        own = view_lines(m, len(players), lambda f, a, d: e.call(f, eax=a, edx=d).eax)
-        t.log.clear()
-        e.call(0x5257E0, eax=1, max_insn=900_000_000)
-        lines = pictures.scene_text(e.r, track, size, players=len(players)).splitlines()
-        lines += own + car_lines(e.r)
-        for p in players:
-            v = VIEW + p * NEXT
-            q = e.ru32(v + 0x298)
-            lines.append("centre " + " ".join(repr(x) for x in e.rf32(q + 0x30 if q else v + 0x288, 3)))
-        drawn = [
-            line
-            for line in world.rows(t.log, state)
-            if line.split()[1] in ("3", "8", "9") or " shad_1t.vso " in line
-        ]
-        open(f"{out}_{number}.txt", "w").write("\n".join(lines + drawn + flares) + "\n")
-        print(f"{out}_{number}", len(drawn), "draws", len(flares), "flares", flush=True)
+        lines, drawn = frame(t, state)
+        open(f"{out}_{number}.txt", "w").write("\n".join(lines + drawn) + "\n")
+        print(f"{out}_{number}", len(drawn), "draws and lamps", flush=True)
         if os.environ.get("KEEP_LOG"):
             open(f"{out}_{number}.log", "w").write("\n".join(t.log))
 

@@ -147,7 +147,7 @@ pub trait Passes: Send {
     /// Pass 8, 0x51b160: queues the cars of a main view.
     fn queue_cars(&mut self, race: Race<'_>, view: &View, player: usize, queue: &mut ObjectQueue) {}
 
-    /// Pass 11, 0x515710: adds the lamps of cars. Slots of [`Flare::slot`] below 2 belong to the sun.
+    /// Pass 11, 0x515710: adds the lamps of cars. The first [`Flare::slot`] belongs to the sun.
     fn flares(&mut self, race: Race<'_>, view: &View, player: usize, flares: &mut Vec<Flare>) {}
 
     /// Pass 12, 0x51ba30: particles, snow, leaves, sparks.

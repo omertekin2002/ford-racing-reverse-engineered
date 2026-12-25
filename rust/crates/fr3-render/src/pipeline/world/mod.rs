@@ -460,7 +460,7 @@ impl World {
             direction: [0.0; 3],
             colour,
             size: self.config.sun_size,
-            slot: flares::sun_slot(view.player),
+            slot: flares::SUN_SLOT,
         })
     }
 

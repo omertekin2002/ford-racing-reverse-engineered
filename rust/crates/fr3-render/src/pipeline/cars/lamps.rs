@@ -1,5 +1,7 @@
 //! Flares of car lamps (0x515710; `render-cars.md` 11).
 
+use fr3_base::r;
+
 use crate::pipeline::math::M4;
 use crate::pipeline::model::{Light, ModelSet};
 use crate::pipeline::world::flares::{Flare, FlareKind, SLOTS};
@@ -17,9 +19,9 @@ const LEAST: f32 = 0.2;
 /// Most lamps of a model (CHIEF250 has 29).
 const MOST: usize = 40;
 
-/// First [`Flare::slot`] of a car in the view of a player. The first two belong to the sun.
-pub const fn first_slot(player: usize, car: usize) -> usize {
-    let first = 2 + (player * 6 + car) * MOST;
+/// First [`Flare::slot`] of a car, the same in the views of both players. The first one belongs to the sun.
+pub const fn first_slot(car: usize) -> usize {
+    let first = 1 + car * MOST;
     if first + MOST <= SLOTS { first } else { SLOTS - MOST }
 }
 
@@ -51,15 +53,17 @@ impl Lamps {
         first: usize,
         flares: &mut Vec<Flare>,
     ) {
-        let fade = opacity.map_or(1.0, |o| f64::from(o) * f64::from(0.003_921_569f32));
-        let on = (f64::from(strength) * fade) as f32;
-        let braking = (f64::from(brake * strength.max(LEAST)) * fade) as f32;
+        let (mut on, mut braking) = (strength, (r(brake) * strength.max(LEAST)).s());
+        if let Some(opacity) = opacity {
+            let fade = r(f32::from(opacity)) * 0.003_921_569;
+            (on, braking) = ((fade * on).s(), (fade * braking).s());
+        }
         let mut slot = first;
         for (list, (lights, (_, kind, size))) in self.lists.iter().zip(LISTS).enumerate() {
-            let strength = f64::from(if list == BRAKE { braking } else { on });
+            let strength = if list == BRAKE { braking } else { on };
             for light in lights {
                 let [x, y, z, _] = light.direction;
-                let byte = |c: f32| (f64::from(c) * 255.0 * strength) as i32 as u8;
+                let byte = |c: f32| (r(c) * 255.0 * strength).to_i32() as u8;
                 let [r, g, b, _] = light.colour;
                 flares.push(Flare {
                     kind,

@@ -1,17 +1,23 @@
 //! The draw calls for cars against those that the original gave to Direct3D 9: shadow pictures, shadows on the ground,
 //! cars, glass, and the lamps that it handed to its flare list. The data come from
 //! `scripts/reference/probes/render-cars_draws.py`: cars in random poses, lights and opacities with random cameras.
+//! The files `render-cars_race-*` are pictures in the course of a race; there the port's own simulation says what is drawn, from the state of the original's.
 //! No graphics hardware is needed.
 
 mod common;
 
 use std::path::{Path, PathBuf};
 
+use fr3_api::draw::RaceDraw;
 use fr3_api::ui2d::{DrawList, Prim};
+use fr3_base::mem::Image;
 use fr3_render::pipeline::OriginalRenderer;
 use fr3_render::pipeline::gpu::{Cull, Draw, Factor, Geometry, Target, TexId, Write};
 use fr3_render::pipeline::scene_file::SceneFile;
 use fr3_render::pipeline::world::flares::FlareKind;
+use fr3_sim::World;
+use fr3_sim::camera::fade_near_cars;
+use fr3_sim::draw::race_draw;
 
 /// A draw in comparable form.
 #[derive(Clone, Debug)]
@@ -143,8 +149,21 @@ fn call(renderer: &OriginalRenderer, pass: u8, d: &Draw, scene: &SceneFile, pict
     }
 }
 
+/// The race as the simulation of the port hands it over, from the state that the probe `render-cars_race.py` has written beside the draws of
+/// `NAME-TICK.txt`; `None` for other files. The movable objects and the animations of the track stay those of the scene file.
+fn simulated(path: &Path, scene: &SceneFile) -> Option<RaceDraw> {
+    let (name, tick) = path.to_str()?.strip_suffix(".txt")?.rsplit_once('-')?;
+    let image = std::fs::read(format!("{name}.bin")).ok()?;
+    let mut world = World::load(&Image::state(&image, tick).unwrap()).unwrap();
+    // The opacity in the views is not a part of the image, but what it comes from is.
+    fade_near_cars(&mut world);
+    let mut draw = race_draw(&world);
+    draw.props.clone_from(&scene.draw.props);
+    Some(draw)
+}
+
 /// The draws of the port for cars, or for the models of a menu page.
-fn port(renderer: &mut OriginalRenderer, scene: &SceneFile) -> Vec<Call> {
+fn port(renderer: &mut OriginalRenderer, scene: &SceneFile, draw: &RaceDraw) -> Vec<Call> {
     if !scene.models.is_empty() {
         let mut list = DrawList::default();
         for (layer, model) in &scene.models {
@@ -153,7 +172,7 @@ fn port(renderer: &mut OriginalRenderer, scene: &SceneFile) -> Vec<Call> {
         let recorded = renderer.record_list(scene.size, &list);
         return recorded.iter().map(|(d, _)| call(renderer, 1, d, scene, &[])).collect();
     }
-    let recorded = renderer.record(scene.size, &scene.draw);
+    let recorded = renderer.record(scene.size, draw);
     let mut pictures: Vec<TexId> = Vec::new();
     for (pass, target, _) in &recorded {
         let id = renderer.gpu().target_texture(*target);
@@ -282,7 +301,8 @@ fn compare(renderer: &mut OriginalRenderer, path: &Path) -> (usize, Vec<String>)
         renderer.load_race(&scene.track, scene.players, &scene.cars).unwrap();
         scene.apply(renderer.world_mut().unwrap());
     }
-    let mut mine = port(renderer, &scene);
+    let draw = simulated(path, &scene).unwrap_or_else(|| scene.draw.clone());
+    let mut mine = port(renderer, &scene, &draw);
     if let Some(area) = is("viewport ").lines().next() {
         // The port has the place of an area in its matrix.
         let area: Vec<f32> = area.split(' ').skip(1).map(|x| x.parse().unwrap()).collect();

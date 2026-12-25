@@ -7,7 +7,7 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
-use common::{FORMAT, SIZE};
+use common::FORMAT;
 use fr3_api::ui2d::{DrawList, Layer, Prim};
 use fr3_render::pipeline::cars::menu::MenuModels;
 use fr3_render::pipeline::gpu::{Frame, Gpu, Pixels, Sampler, State, Target};
@@ -20,37 +20,46 @@ fn directory() -> PathBuf {
 }
 
 fn scene(path: &Path) -> SceneFile {
-    let scene = SceneFile::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
-    assert_eq!(scene.size, SIZE);
-    scene
+    SceneFile::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
-/// A picture file as R, G, B, A.
-fn read(path: &Path) -> Vec<[u8; 4]> {
+/// Width and pixels of a picture file, as R, G, B, A.
+fn read(path: &Path) -> (usize, Vec<[u8; 4]>) {
     let file = std::io::BufReader::new(std::fs::File::open(path).unwrap());
     let mut reader = png::Decoder::new(file).read_info().unwrap();
     let mut data = vec![0; reader.output_buffer_size().unwrap()];
     reader.next_frame(&mut data).unwrap();
-    data.as_chunks::<3>()
-        .0
-        .iter()
-        .map(|&[r, g, b]| [r, g, b, 255])
-        .collect()
+    let pixels = data.as_chunks::<3>().0.iter().map(|&[r, g, b]| [r, g, b, 255]);
+    (reader.info().width as usize, pixels.collect())
 }
 
 /// Prints and returns the parts of the pixels that are equal and that differ by at most 2 of 255. Of a menu page only
 /// an area counts over which the page draws nothing after its models.
-fn compare(name: &str, port: &[[u8; 4]], original: &[[u8; 4]]) -> [f64; 2] {
+fn compare(name: &str, width: usize, port: &[[u8; 4]], original: &[[u8; 4]]) -> [f64; 2] {
+    assert_eq!(port.len(), original.len());
     let area = match name {
         _ if name.starts_with("render-cars-menu-car") => [160..640, 95..288],
         _ if name.starts_with("render-cars-menu-instr") => [0..640, 230..335],
+        _ if name.starts_with("render-cars-menu-reward") => [0..300, 0..480],
         _ if name.starts_with("render-cars-menu") => [0..640, 0..280],
-        _ => [0..640, 0..480],
+        _ => [0..width, 0..original.len() / width],
+    };
+    // The plugin keeps the menus of a wide window as wide as a 4:3 picture and in the middle.
+    let place = |x: usize| (x as f64 - 320.0) * original.len() as f64 / width as f64 / 480.0 + width as f64 / 2.0;
+    let area = if name.starts_with("render-cars-menu") {
+        let [columns, rows] = area;
+        let height = original.len() / width;
+        [
+            place(columns.start) as usize..place(columns.end) as usize,
+            rows.start * height / 480..rows.end * height / 480,
+        ]
+    } else {
+        area
     };
     let mut counts = [0u32; 2];
     let mut all = 0;
     for (i, (a, b)) in port.iter().zip(original).enumerate() {
-        if !area[0].contains(&(i % 640)) || !area[1].contains(&(i / 640)) {
+        if !area[0].contains(&(i % width)) || !area[1].contains(&(i / width)) {
             continue;
         }
         all += 1;
@@ -67,7 +76,7 @@ fn race(renderer: &mut OriginalRenderer, device: &wgpu::Device, queue: &wgpu::Qu
     let scene = scene(path);
     renderer.load_race(&scene.track, scene.players, &scene.cars).unwrap();
     scene.apply(renderer.world_mut().unwrap());
-    let texture = common::picture(device);
+    let texture = common::picture_of(device, scene.size);
     let view = texture.create_view(&Default::default());
     let mut list = DrawList::default();
     list.push(Layer::Raw, Prim::Scene(0));
@@ -88,10 +97,10 @@ fn menu(
 ) -> Vec<[u8; 4]> {
     let scene = scene(path);
     let mut models = MenuModels::new(gpu);
-    let background = gpu.texture("page", SIZE, &Pixels::Rgba(vec![page.as_flattened().to_vec()]));
-    let mut frame = Frame::new(gpu, SIZE);
+    let background = gpu.texture("page", scene.size, &Pixels::Rgba(vec![page.as_flattened().to_vec()]));
+    let mut frame = Frame::new(gpu, scene.size);
     frame.target(Target::MAIN);
-    let [w, h] = SIZE.map(|x| x as f32);
+    let [w, h] = scene.size.map(|x| x as f32);
     frame.screen_quad(
         [-0.5, -0.5, w - 0.5, h - 0.5],
         [0.0, 0.0, 1.0, 1.0],
@@ -102,7 +111,7 @@ fn menu(
     for (layer, model) in &scene.models {
         models.draw(&mut frame, files, *layer, model);
     }
-    let texture = common::picture(device);
+    let texture = common::picture_of(device, scene.size);
     frame.finish(Some((&texture.create_view(&Default::default()), FORMAT)));
     common::pixels(device, queue, &texture)
 }
@@ -126,14 +135,14 @@ fn pictures_with_cars_equal_screenshots_of_the_original() {
     let mut failed = false;
     for path in names {
         let name = path.file_stem().unwrap().to_str().unwrap();
-        let original = read(&path.with_extension("png"));
+        let (width, original) = read(&path.with_extension("png"));
         let bare = path.with_extension("bare.png");
         let port = if bare.exists() {
-            menu(&mut gpu, &files, &device, &queue, &path, &read(&bare))
+            menu(&mut gpu, &files, &device, &queue, &path, &read(&bare).1)
         } else {
             race(&mut renderer, &device, &queue, &path)
         };
-        let [equal, close] = compare(name, &port, &original);
+        let [equal, close] = compare(name, width, &port, &original);
         failed |= equal < 0.95 || close < 0.9995;
     }
     assert!(!failed);
