@@ -18,4 +18,4 @@ pub mod text;
 pub mod vec;
 
 pub use num::{Real, r};
-pub use vec::{Mat, Vec3, Vec4};
+pub use vec::{Mat, Vec3, Vec4, vec3};
