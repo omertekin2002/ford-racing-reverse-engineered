@@ -277,7 +277,8 @@ pub(crate) fn install(
                 phases: &[Phase::Released],
             });
         }
-        Context::Demo | Context::None => {}
+        Context::Title => p[0].press(Action::Select, 0, 0, keys::RETURN.into()),
+        Context::Demo | Context::Splash | Context::None => {}
     }
     p
 }

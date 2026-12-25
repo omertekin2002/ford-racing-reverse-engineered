@@ -56,8 +56,12 @@ fn handlers() {
     let car = w.session.players[0].expect("the player's car");
     let mut tables = Vec::new();
     let (mut calls, mut wrong) = (0, Vec::new());
-    let lines = include_str!("data/input_controls.txt").lines();
-    for line in lines.filter(|l| !l.starts_with('#')) {
+    // a larger run of the probe can be read from the folder named by INPUT_VECTORS
+    let text = std::env::var("INPUT_VECTORS").map_or_else(
+        |_| include_str!("data/input_controls.txt").into(),
+        |folder| std::fs::read_to_string(folder + "/input_controls.txt").expect("the vectors"),
+    );
+    for line in text.lines().filter(|l| !l.starts_with('#')) {
         if let Some(t) = line.strip_prefix("table ") {
             let (_, values) = t.split_once(' ').unwrap();
             let v: Vec<f32> = bits(values).into_iter().map(f32::from_bits).collect();

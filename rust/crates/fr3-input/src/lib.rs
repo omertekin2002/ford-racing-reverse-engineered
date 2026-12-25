@@ -54,8 +54,14 @@ pub enum Context {
     None,
     /// Menus (0x4a53d0) for a player: 1 only on the pause menu and the mapping page of player 2.
     Menu(u8),
+    /// The splash picture at the start (0x51cb70): any key, button or POV direction of both players and any mouse button is an
+    /// [`Action::SkipMovie`].
+    Splash,
+    /// The title (0x4c3650): only Return, as [`Action::Select`].
+    Title,
     /// The car page (0x4ab170): also Backspace is BACK, and C is the livery key. BACK leads to the class page; the events behind it in the same
-    /// pass are those of [`Context::Menu`].
+    /// pass are those of [`Context::Menu`]. The car pages without a class page, of a cup (0x591b18 = 5) and of a network game (module 0x1d), leave
+    /// BACK to the menu: they use [`Context::Menu`], where C is [`Action::Cheat`] too.
     CarPage,
     /// The track page (0x4c5620), the same without C.
     TrackPage,
@@ -72,7 +78,8 @@ pub enum Context {
     Replay,
     /// A movie (0x430110): Escape, Return or button 0 of the first pad.
     Movie,
-    /// The demo (0x499d90): any key, button or POV direction of player 1 ends it.
+    /// The demo (0x499d90): any key, button or POV direction of player 1 or any mouse button ends it. No profile is current then: give
+    /// [`Input::poll`] none, and pad 1 counts by its keys.
     Demo,
 }
 
@@ -226,6 +233,11 @@ impl Input {
             .iter()
             .map(|info| Slot {
                 info: Some(info.clone()),
+                // 0x479090 starts the effect
+                motor: Motor {
+                    on: info.force_feedback,
+                    ..Motor::default()
+                },
                 ..Slot::default()
             })
             .collect();
@@ -274,11 +286,17 @@ impl Input {
 
     /// 0x4a18a0, when the main menu opens: attaches the devices of the profile. A missing one becomes the keyboard; false when that happened.
     pub fn attach_profile(&mut self, profile: &mut Profile) -> bool {
-        let there = [0, 1].map(|p| profile.controller[p] == 1 || self.attach(p, Some(&profile.device[p])));
-        for p in (0..2).filter(|&p| !there[p]) {
+        let mut all = true;
+        for p in 0..2 {
+            if profile.controller[p] == 1 || self.attach(p, Some(&profile.device[p])) {
+                continue;
+            }
+            // 0x4a1920, before the other player's turn: his device may come from this place
+            profile.check_controllers(&|q, _| q != p);
             self.attach(p, None);
+            all = false;
         }
-        profile.check_controllers(&|p, _| there[p])
+        all
     }
 
     /// Installs the bindings of a context. For a race: again after a pause, the mapping may be another one.
@@ -345,6 +363,7 @@ impl Input {
         let drives = drives_with_xinput(profile);
         if devices.focused {
             self.poll_keyboard(devices, drives, &mut pass);
+            self.poll_mouse(devices, &mut pass);
         }
         if self.calibrating.is_none() {
             self.poll_pads(devices, profile, drives, &mut pass);
@@ -389,6 +408,14 @@ impl Input {
             }
         }
         self.keys = keys;
+    }
+
+    /// 0x47a4a0. A click reaches only the hooks of player 1, also when the pass is over for keys and pads (0x47aff0 does not ask). It does not
+    /// touch the idle clock.
+    fn poll_mouse(&mut self, devices: &Devices, pass: &mut Pass) {
+        for _ in devices.clicks.iter().filter(|c| **c) {
+            self.any_press(0, 1.0, Source::Mouse, pass);
+        }
     }
 
     /// 0x478800.
@@ -485,11 +512,9 @@ impl Input {
         if pass.over {
             return true;
         }
-        if self.demo && player == 0 && phase == Phase::Pressed {
-            self.demo = false;
+        if phase == Phase::Pressed {
             let source = if c.device == 0 { Source::Keyboard } else { Source::Pad };
-            pass.push(player, Action::EndDemo, phase, c.value, source, 0);
-            return false;
+            self.any_press(player, c.value, source, pass);
         }
         let Some(capture) = self.capture.as_mut().filter(|c| c.player == player) else {
             return false;
@@ -511,6 +536,16 @@ impl Input {
             self.menu_player = player as u8;
         }
         caught
+    }
+
+    /// 0x499db0, which takes its own hook away, and 0x51cb60.
+    fn any_press(&mut self, player: usize, value: f32, source: Source, pass: &mut Pass) {
+        let action = match self.context {
+            Context::Demo if player == 0 && std::mem::take(&mut self.demo) => Action::EndDemo,
+            Context::Splash => Action::SkipMovie,
+            _ => return,
+        };
+        pass.push(player, action, Phase::Pressed, value, source, 0);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -589,17 +624,27 @@ impl Input {
         (self.race_on, self.race_own) = (on, own);
         let Some(race) = race else {
             if std::mem::take(&mut self.in_race) {
-                self.effects.reset();
+                self.race_destroyed();
             }
             return;
         };
         self.in_race = true;
         for e in events {
-            self.effects.event(e);
+            // 0x497db0; the pages never switch it off
+            let off = |player: u8| profile.is_some_and(|p| p.vibration[usize::from(player)] == 0);
+            if !matches!(e, Rumble::Start { player, .. } if off(*player)) {
+                self.effects.event(e);
+            }
         }
         if race.running {
             self.play(race.humans, dt);
         }
+    }
+
+    /// 0x497a50, when a race is taken down (0x49f8f0): no effect runs any more. [`Input::feedback`] without a race does it too; call this when
+    /// RESTART or RETRY makes the next race in the same pass.
+    pub fn race_destroyed(&mut self) {
+        self.effects.reset();
     }
 
     /// 0x497ed0 behind the update of the surfaces.

@@ -86,6 +86,9 @@ fn context(name: &str) -> Context {
         "cheat" => Context::CheatCode,
         "none" => Context::None,
         "demo" => Context::Demo,
+        "splash" => Context::Splash,
+        "title" => Context::Title,
+        "carcup" => Context::Menu(0),
         _ => panic!("{name}"),
     }
 }
@@ -149,14 +152,14 @@ fn captures() {
     assert!(run_passes("capture") > 300);
 }
 
-fn run_passes(name: &str) -> usize {
-    let text = data(name);
+fn run_passes(file: &str) -> usize {
+    let text = data(file);
     let mut input = input();
     let mut p = profile();
     let mut devices = Vec::new();
     let mut joysticks = 0;
     let (mut passes, mut events, mut wrong) = (0, 0, Vec::new());
-    let mut page = None;
+    let (mut page, mut name) = (None, "");
     for (n, line) in text.lines().enumerate().filter(|l| !l.1.starts_with('#')) {
         let w: Vec<&str> = line.split_whitespace().collect();
         match w[0] {
@@ -189,7 +192,20 @@ fn run_passes(name: &str) -> usize {
                 let done = input.attach(num(w[1]), g.as_ref());
                 assert_eq!(u8::from(done).to_string(), w[3], "line {}", n + 1);
             }
+            "check" => {
+                let mut got = vec![u8::from(input.attach_profile(&mut p)).to_string()];
+                let text = |g: &Guid| g.iter().map(|b| format!("{b:02x}")).collect::<String>();
+                for i in 0..2 {
+                    got.push(format!("{} {} {}", p.controller[i], p.mapping[i], text(&p.device[i])));
+                }
+                let slots = input.slots.iter();
+                got.extend(slots.map(|s| format!("{}:{}", text(&s.guid()), u8::from(s.attached))));
+                if got.join(" ") != line.split_once(" = ").unwrap().1 {
+                    wrong.push(format!("line {}: {line}\n got {}", n + 1, got.join(" ")));
+                }
+            }
             "context" => {
+                name = w[1];
                 page = w[1].strip_prefix("map").map(num::<u8>);
                 input.set_context(page.map_or_else(|| context(w[1]), Context::Menu), Some(&p));
             }
@@ -198,14 +214,16 @@ fn run_passes(name: &str) -> usize {
                 let mut d = Devices {
                     now_ms: num(w[1]),
                     race: w[2] == "1",
+                    focused: w[3] == "1",
+                    clicks: [0, 1].map(|i| num::<u8>(w[4]) >> i & 1 != 0),
                     ..Devices::default()
                 };
-                if w[3] != "-" {
-                    for k in hex(w[3]) {
+                if w[5] != "-" {
+                    for k in hex(w[5]) {
                         d.keys[usize::from(k)] = true;
                     }
                 }
-                for (info, state) in devices.iter().zip(&w[4..end]) {
+                for (info, state) in devices.iter().zip(&w[6..end]) {
                     match info.port {
                         Port::XInput(i) => d.xinput[usize::from(i)] = (*state != "-").then(|| xinput_state(state)),
                         Port::Joystick(_) => d.joysticks.push((*state != "-").then(|| joystick(state))),
@@ -218,12 +236,23 @@ fn run_passes(name: &str) -> usize {
                 let accept = got.iter().any(|e| e.action == Action::Select);
                 let got: Vec<String> = got
                     .iter()
+                    // C is only pressed on a cup's car page
+                    .filter(|e| name != "carcup" || (e.action, e.phase) != (Action::Cheat, Phase::Released))
                     .map(|e| {
-                        let name = handler(e, page_back, cheat);
+                        let name = match name {
+                            "splash" => "splash",
+                            "title" => "title",
+                            _ => handler(e, page_back, cheat),
+                        };
                         page_back &= name != "page_back";
-                        let source = if e.source == Source::Keyboard { 0 } else { 2 };
+                        let source = match e.source {
+                            Source::Keyboard => 0,
+                            Source::Mouse => 1,
+                            _ => 2,
+                        };
+                        let axis = if e.phase == Phase::Axis { e.control } else { 0 };
                         format!(
-                            "{name}:{}:{}:{source}:{:08x}",
+                            "{name}:{}:{}:{source}:{axis}:{:08x}",
                             e.player,
                             e.phase as u8,
                             e.value.to_bits()
@@ -250,7 +279,8 @@ fn run_passes(name: &str) -> usize {
                             want_stored = [f[0], f[1], f[3], f[4], f[5], f[6]].join(":");
                             return None;
                         }
-                        Some([f[0], f[1], f[2], f[3], f[6]].join(":"))
+                        let axis = if f[2] == "0" { f[4] } else { "0" };
+                        Some([f[0], f[1], f[2], f[3], axis, f[6]].join(":"))
                     })
                     .collect();
                 passes += 1;
@@ -273,7 +303,7 @@ fn run_passes(name: &str) -> usize {
         }
     }
     println!(
-        "{name}: {passes} passes with {events} calls of handlers, {} differ",
+        "{file}: {passes} passes with {events} calls of handlers, {} differ",
         wrong.len()
     );
     assert!(
@@ -337,6 +367,13 @@ fn table(p: &Profile, player: usize, places: std::ops::Range<usize>) -> String {
         out.push(format!("{text}/{}", entries.join(",")));
     }
     if out.is_empty() { "-".into() } else { out.join(" ") }
+}
+
+fn label(l: keys::Label) -> String {
+    match l {
+        keys::Label::Literal(s) => s,
+        keys::Label::Text(n) => format!("text:{n:x}"),
+    }
 }
 
 #[test]
@@ -404,6 +441,11 @@ fn rebinding() {
                     clash.join(","),
                     table(&p, player, place..place + 1)
                 )
+            }
+            "texts" => {
+                let player = num(w[1]);
+                let text = |a| rebind::text(&p, player, a, input.database(), &input.product(player));
+                rebind::ROWS.map(|a| label(text(a))).join("/")
             }
             "table" => {
                 let player = num(w[1]);
@@ -511,10 +553,6 @@ fn vibration_and_force() {
 #[test]
 fn tables() {
     let text = data("tables");
-    let label = |l: keys::Label| match l {
-        keys::Label::Literal(s) => s,
-        keys::Label::Text(n) => format!("text:{n:x}"),
-    };
     let mut lists: [Vec<(Action, i32, i32, i32)>; 7] = Default::default();
     let mut travel = Travel::default();
     let mut reads = 0;

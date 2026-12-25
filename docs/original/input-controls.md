@@ -13,6 +13,8 @@ keyboard hook and trigger hook; the port (`fr3-input`, `fr3_sim::controls`) equa
 `0x477ec0`, called at 0x49a574 before vibration (0x497ed0), sound and gameflow, and before the simulation tick: keyboard 0x4781f0, mouse 0x47a4a0, pads 0x478800, then
 idle seconds `[0x590784]` += frame time (set to 0 by any key change, button change or **any** axis change; **not** by the POV [pads]).
 Without the window's focus DirectInput gives nothing (key states stay as they were) and the plugin's pads are at rest.
+**Mouse** (0x47a4a0, between keyboard and pads; the plugin keeps it and only replaces the cursor position): nothing of the game is bound to it, and the mapping page ignores it (source 1). But its button events reach the hooks of player 1
+(0x47aff0), even when SELECT or BACK has ended the pass for keys and pads. So **a click ends the demo** ([live], `input_live_mouse.py`) and the splash picture. Movement and clicks do not touch the idle time [live], [vectors].
 If reading a pad fails, all pads after it are skipped in that pass too. While the CALIBRATION page is open pads are not polled at all (`[0x590790]` = 1).
 
 ### 1.1 Keyboard 0x4781f0 (DirectInput state, 256 bytes; now 0x8b3000, before 0x8b3100)
@@ -80,9 +82,10 @@ The plugin also replaces the pedal axis handler for XInput pads, see 3.
 
 +0 player, +4 event 0..4, +8 source (0 keyboard, 2 pad), +0xc control id (pads), +0x10 key or button number, +0x14 value f32, +0x18 user data.
 After any handler that rebinds (`[0x5907e8]` = 1) the rest of that key's handlers are skipped. 0x47bc10 stops all further events of the pass (used by menu select and back).
-Other sets of bindings, each a function that the event stack (0x477a90 push, 0x477aa0 push on top, 0x477b80 pop, which calls the functions left again) runs: car page 0x4ab170 = context 5, then Escape, Backspace, pad button 1 = back to the class page, C = livery;
+Other sets of bindings (all pushes in the exe were looked at), each a function that the event stack (0x477a90 push, 0x477aa0 push on top, 0x477b80 pop, which calls the functions left again) runs: car page 0x4ab170 = context 5, then Escape, Backspace, pad button 1 = back to the class page, C = livery; in a cup (`[0x591b18]` = 5) and in a network game (module 0x1d) only C, BACK stays the menu's;
 track page 0x4c5620, the same without C (back pops the set at once: what follows in the pass is context 5's, and unlike BACK it does not end the pass); intro 0x4eb6a0: Return, pad button 0; movie 0x430110: Escape, Return, pad button 0; replay 0x5255c0: Escape pause, F1, F2;
-cheat 0x49ffe0 while C is held on the main menu: arrows and the release of C; demo 0x499d90: hook of event 1 of player 1 (keys, buttons, POV); 0x4a3940: nothing.
+cheat 0x49ffe0 while C is held on the main menu: arrows and the release of C; demo 0x499d90: hook of event 1 of player 1 (keys, buttons, POV, mouse buttons); splash 0x51cb70: the same hook for both players; title 0x4c3650: Return only (its handler 0x4c3780 is not SELECT); 0x4a3940: nothing.
+Driver select (0x4b2e00) and competition details (0x4aee30) give C a handler of their own for the press. Without a caller: 0x490360, 0x499dd0, 0x499e70, 0x4a5360, the box 0x4b3320 with 0x4b33e0; 0x4f8d10 and 0x4b3bf0 bind nothing.
 SELECT and BACK end the pass in every case, also when they are refused.
 Capture: 0x47aa70(player, event, handler, user, pass_on) hooks all events of a type before the bindings; pass_on 0 swallows them.
 
@@ -243,8 +246,9 @@ User table 0x8d14f0 + slot*10000 + player*5000 + set*500, saved with the profile
   Fault of the original [pads]: if this refused axis is the very **first** change of a controller without a set, the preset has been copied and an index used up, but the set's type and GUID are not written, while the mapping type still becomes 6 (0x4c9f2f). The set is then not found:
   the keyboard preset (1 / 2) is installed until the controller is chosen again. The next accepted capture opens another set that holds **only that one action**.
 - Conflict test 0x4ca100: two actions with the same device, control **and** number, control id >= 8, for POV also the same angle. So duplicate **pad buttons and POV** are refused on leaving; duplicate keys and duplicate axes are accepted (2.1 says what they do). (`ui-front.md` 7.6 says POV only; the code compares control >= 8, and buttons are control 9, 0x4ca22b.)
+- Text of a row (0x4c9f50) [vectors]: `-` when the controller database has no control for the action; with the player's own bindings and no entry for the action the **last** of the 20 entries is shown (`?` when it is empty).
 - PAUSE, BACK, SELECT cannot be changed.
-- A stored controller that is missing when the main menu opens becomes the keyboard with its own user set or preset (0x4a1920).
+- A stored controller that is missing when the main menu opens becomes the keyboard with its own user set or preset (0x4a1920). Player 1 is settled before player 2's device is attached (0x4a18a0), which changes what is left in the slots [vectors].
 
 ### 5.1 Calibration (0x479920 run [vectors]; the rest code only)
 
@@ -286,7 +290,7 @@ A pause sets the device to 0 but not that "last value": **an effect that goes on
 - HIGH_RPM, per tick 0x498280: scale = clamp01((rpm - 0.99*MAX_RPM)/(0.01*MAX_RPM)); > 0 loops, 0 stops.
 - SKID, per tick, per wheel: gear < 3, wheel spin state (wheel+0x108) 1, 2 or 3 (0x4983fc: `JNC` to `JBE`, so 2 counts too), and (|speed| > 5 m/s or throttle >= 0.25 or brake >= 0.25) (0x5134d0): loop; the loop ends when the state or the gear changes, not when the last condition fails. Four handles, but one effect: when the wheel that owns the loop stops, the next skidding wheel starts it anew.
 
-**Device** 0x4792e0(player, s): needs an attached device with force feedback and "force feedback on": constant force of magnitude trunc(s * 10000), endless, updated in place and not limited (1.4 gives 13999 [pads]; the callers stay within 1). A lost device is acquired again and the effect restarted. With XInput both motors = trunc(65535 * min(1, |magnitude| / 10000)), so a wheel force of either direction shakes them (`addons-plugin.md`).
+**Device** 0x4792e0(player, s): needs a device in the player's slot with force feedback and "force feedback on" (+0x350, which 0x479090 sets for every such device at the start): constant force of magnitude trunc(s * 10000), endless, updated in place and not limited (1.4 gives 13999 [pads]; the callers stay within 1). A lost device is acquired again and the effect restarted. With XInput both motors = trunc(65535 * min(1, |magnitude| / 10000)), so a wheel force of either direction shakes them (`addons-plugin.md`).
 On/off 0x498510(player, on): pause and finish 0; resume, GO and race start 1, a human's car that is taken out or handed over (RELAY, race end) 0: stored flag, force 0, then device enabled = on and profile force feedback and controller type != keyboard and the player's car still has control 5 (or there is no car). **Force feedback OFF in CONTROLLER SETUP therefore also silences the rumble**; the VIBRATION value has no visible widget and stays 1.
 
 Vectors [emu], strength per pass:
@@ -334,12 +338,12 @@ Pause: `0x49ef00` on P or Escape, from the intro on; ignored while already pause
 
 | what | in the crate | larger runs |
 |---|---|---|
-| polls, bindings of all contexts, slots, XInput device, pad as keys, idle time | 1440 passes, 4683 handler calls | 27360 passes, 78601 calls |
-| mapping page: control caught, bindings after it | 480 passes, 350 calls | 1920 passes, 1550 calls |
-| stored bindings, refusals, sets, conflicts; device and type choice | 1012 controls | 4045 controls |
-| vibration, on / off, wheel force mean, device values | 1944 calls | 7776 calls |
+| polls, bindings of all contexts, slots, XInput device, pad as keys, idle time, mouse, passes without focus, controllers of the profile at the main menu | 1920 passes, 4473 handler calls | 18720 passes, 48438 calls |
+| mapping page: control caught, bindings after it | 624 passes, 456 calls | 6216 passes, 5052 calls |
+| stored bindings, refusals, sets, conflicts; device and type choice; texts of the page | 1313 controls | 13118 controls |
+| vibration, on / off, wheel force mean, device values | 2592 calls | 25272 calls |
 | presets, handler table, names of all 256 keys and the pad controls, calibration page | all, 320 readings | |
-| race handlers on the car model | 1492 calls | 5992 calls |
+| race handlers on the car model, two snapshots | 1492 calls | 14984 calls |
 | keys to throttle by passes, boost word, Shift: the live rows of 1.1 and 1.2 (`fr3-input/tests/input_live.rs`, 5 decimals) | 3 scripts | |
 
 Larger runs: `input_vectors.py --cases N --seed S --out DIR`, then `INPUT_VECTORS=DIR cargo test --release -p fr3-input`.

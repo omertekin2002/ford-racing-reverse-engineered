@@ -65,19 +65,15 @@ impl Database {
 
     /// 0x47c310.
     pub fn knows(&self, product: &Guid) -> bool {
-        self.lines(product).is_some()
+        self.products.iter().any(|p| p.0 == *product)
     }
 
-    /// The last block and in it the last line with a name count: the original puts both at the head of their lists.
-    fn lines(&self, product: &Guid) -> Option<&[(String, String)]> {
-        let (_, lines) = self.products.iter().rev().find(|p| p.0 == *product)?;
-        Some(lines)
-    }
-
-    /// 0x47c120: control id and button number for an action. (For an axis the original leaves the number unset; here it is 0.)
+    /// 0x47c120: control id and button number for an action. The last line with its name counts, of all blocks of the product: the original puts
+    /// new ones at the head of its lists. (For an axis the original leaves the number unset; here it is 0.)
     pub fn control(&self, product: &Guid, action: Action) -> Option<(i32, i32)> {
         let name = ACTION_NAMES.get(action as usize)?;
-        let (_, control) = self.lines(product)?.iter().rev().find(|l| l.0 == *name)?;
+        let blocks = self.products.iter().rev().filter(|p| p.0 == *product);
+        let (_, control) = blocks.flat_map(|p| p.1.iter().rev()).find(|l| l.0 == *name)?;
         if let Some(number) = control.strip_prefix("BUTTON") {
             return Some((BUTTON, number.parse().ok()?));
         }

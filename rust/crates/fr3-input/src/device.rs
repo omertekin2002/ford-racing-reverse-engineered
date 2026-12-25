@@ -79,6 +79,9 @@ pub struct Devices {
     pub focused: bool,
     /// By DirectInput key number: the key is down.
     pub keys: [bool; 256],
+    /// The left and the right mouse button went down since the pass before. (Nothing of the game is bound to the mouse, but a click ends the demo and
+    /// the splash picture.)
+    pub clicks: [bool; 2],
     /// XInput pads, `None` when not connected.
     pub xinput: [Option<XInputState>; 4],
     /// Other devices, `None` when they cannot be read (unplugged).
@@ -94,6 +97,7 @@ impl Default for Devices {
         Self {
             focused: true,
             keys: [false; 256],
+            clicks: [false; 2],
             xinput: [None; 4],
             joysticks: Vec::new(),
             race: false,

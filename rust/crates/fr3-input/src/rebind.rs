@@ -164,8 +164,16 @@ pub fn control(
     }
 }
 
-/// Text for a control ([`control`]); `None` leaves the `-` of the page.
-pub fn label(b: &Binding) -> Option<Label> {
+/// 0x4c9f50: what the mapping page writes for an action: `-` when the controller database has no control for it.
+pub fn text(profile: &Profile, player: usize, action: Action, database: &Database, product: &Guid) -> Label {
+    match control(profile, player, action, database, product) {
+        Some(b) => label(&b).unwrap_or(Label::Literal(String::new())),
+        None => Label::Literal("-".into()),
+    }
+}
+
+/// Text for a control ([`control`]). `None`: nothing is written, for a binding that no device has.
+fn label(b: &Binding) -> Option<Label> {
     match b.device {
         0 if b.control == 0 => Some(key_name(b.key)),
         2 => Some(pad_name(b.control, b.key, f32::from_bits(b.angle))),

@@ -22,7 +22,7 @@ args.add_argument(
     default=ROOT + "/artifacts/reference/work/numeric-oracle/snapA",
 )
 args.add_argument("--out", default=ROOT + "/rust/crates/fr3-input/tests/data")
-args.add_argument("--cases", type=int, default=60)
+args.add_argument("--cases", type=int, default=80)
 args.add_argument("--seed", type=int, default=3)
 opt = args.parse_args()
 rnd = random.Random(opt.seed)
@@ -68,6 +68,8 @@ xin = {}  # XInput index -> 12 bytes
 joys = {}  # object -> DIJOYSTATE2 bytes or None
 keys = bytearray(256)
 motors = []
+clicks = [0]  # mouse buttons that go down in the pass
+focus = [1]
 
 
 def xget(e):
@@ -104,6 +106,8 @@ OK1, OK3 = stub(lambda e: 0, 1), stub(lambda e: 0, 3)
 
 
 def keystate(e):
+    if not focus[0]:
+        return 0x8007000C
     e.w(stack(e, 2), bytes(keys))
     return 0
 
@@ -112,20 +116,41 @@ keyboard = com({0x24: P(0x1000A0D0), 0x1C: OK1})
 w32(P(0x100C9598), keyboard)
 w32(P(0x100C9594), stub(keystate, 3))
 w32(0x8B3200, keyboard)
-w32(0x59077C, 3)  # no mouse
+
+
+def mousedata(e):
+    """GetDeviceData(this, size, records, &count, flags): the buttons that went down"""
+    if not focus[0]:
+        return 0x8007000C
+    _, size, to, count, _ = stack(e, 0, 5)
+    n = 0
+    for i in range(2):
+        for down in (0x80, 0) if clicks[0] >> i & 1 else ():
+            w32(to + size * n, 0xC + i, down)
+            n += 1
+    w32(count, n)
+    return 0
+
+
+w32(0x5907EC, com({0x28: stub(mousedata, 5), 0x1C: stub(lambda e: 0x80070005, 1)}))
+w32(0x59077C, 7)
+e.hook(0x47A7C0, lambda e: None)  # the picture of the cursor
+e.w(
+    0x477EDD, struct.pack("<I", 0x47A4A0 - 0x477EE1)
+)  # without the plugin's cursor position
 e.w(0x477EC0, b"\xb8\x01\x00\x00\x00")  # without the hook of the free camera
 
 
 def joystate(e):
     o, _, p = stack(e, 0, 3)
-    if joys[o] is None:
+    if joys[o] is None or not focus[0]:
         return 0x80004005
     e.w(p, joys[o])
     return 0
 
 
 def joypoll(e):
-    return 0x80004005 if joys[stack(e, 0)] is None else 0
+    return 0x80004005 if joys[stack(e, 0)] is None or not focus[0] else 0
 
 
 JGET, JPOLL = stub(joystate, 3), stub(joypoll, 1)
@@ -190,6 +215,8 @@ HANDLERS = {
     0x4A0100: "cheat_key",
     0x4A0320: "cheat_key_held",
     0x499DB0: "any",
+    0x51CB60: "splash",
+    0x4C3780: "title",
 }
 calls = []
 
@@ -310,6 +337,7 @@ class Device:
         e.w(r, struct.pack("<16i", *self.ranges))
         w32(a + 0x234, r)
         w32(a + 0x34C, self.ff)
+        w32(a + 0x350, int(self.ff != 0))  # 0x479090 at the start
 
     def text(self):
         kind = f"x{self.xinput}" if self.xinput is not None else "j"
@@ -439,6 +467,9 @@ CONTEXTS = {
     "cheat": (0x49FFE0,),
     "none": (0x4A3940,),
     "demo": (0x4A3940,),
+    "splash": (0x51CB70,),
+    "title": (0x4A53D0, 0x4C3650),
+    "carcup": (0x4A53D0, 0x4AB170),
 }
 players = [1]
 e.hook(0x49C5C0, lambda e: players[0])
@@ -480,12 +511,15 @@ def context(name):
     e.call(0x479EB0)
     e.w(0x8B67E0, bytes(0x50))
     w32(0x5918E8, 1 if name == "menu1" else 0)
+    w32(0x591B18, 5 if name == "carcup" else 4)
     if name in page:
         page_open(page[name])
     elif name.startswith("race"):
         players[0] = int(name[-1])
         e.call(0x4969E0)
     for f in CONTEXTS.get(name, ()):
+        if name == "title":  # the title replaces the menu's keys
+            e.call(0x479EB0)
         e.call(f)
     if name == "demo":
         e.call(0x499D90)
@@ -505,11 +539,25 @@ def capture():
     return out
 
 
+def check():
+    """0x4a18a0, when the main menu opens"""
+    done = e.call(0x4A18A0).eax
+    text = [f"check = {done}"]
+    for p in range(2):
+        a = PROFILE + 4 * p
+        guid = e.r(PROFILE + 0x1BC + 16 * p, 16).hex()
+        text.append(f"{u(a + 0x1AC)} {u(a + 0x1B4)} {guid}")
+    for i in range(max(2, u(0x8B67D4))):
+        a = SLOTS + STRIDE * i
+        text.append(f"{e.r(a + 0x214, 16).hex()}:{u(a + 0x348)}")
+    return " ".join(text)
+
+
 def passes(contexts=tuple(CONTEXTS), cases=opt.cases):
     out = [
         "# Random passes of the original's polls 0x477ec0 on a race snapshot; made by scripts/reference/probes/input_vectors.py.",
         "# device kind guid product type force-feedback 8 x (min max) | profile 2 x (mapping type guid) | set player place type guid entries",
-        "# attach player guid result | context name | pass ms race keys pads... = handler:player:event:source:control:key:value ... idle",
+        "# attach player guid result | context name | check = result 2 x (type mapping guid) slots:attached (0x4a18a0) | pass ms race focus clicks keys pads... = handler:player:event:source:control:key:value ... idle",
     ]
     session = u(SESSION)
     for case in range(cases):
@@ -529,10 +577,8 @@ def passes(contexts=tuple(CONTEXTS), cases=opt.cases):
         w32(0x590790, 0)
         clear_users()
         line = ["profile"]
-        guids = []
         for p in range(2):
             d = rnd.choice(devices) if rnd.random() < 0.75 else None
-            guids.append(d)
             kind = 1 if d is None else rnd.choice((2, 2, 3))
             mapping = rnd.choice((1, 2) if d is None else (4, 4, 6))
             if rnd.random() < 0.35:
@@ -540,6 +586,8 @@ def passes(contexts=tuple(CONTEXTS), cases=opt.cases):
             profile(p, 0x1AC, kind)
             profile(p, 0x1B4, mapping)
             g = d.guid if d else bytes(16)
+            if d and rnd.random() < 0.15:  # unplugged
+                g = b"gone" * 4
             e.w(PROFILE + 0x1BC + 16 * p, g)
             line += [str(mapping), str(kind), g.hex()]
         out.append(" ".join(line))
@@ -557,10 +605,15 @@ def passes(contexts=tuple(CONTEXTS), cases=opt.cases):
                     f"set {p} {i} {kind} {e.r(a + 4, 16).hex()} "
                     + " ".join(":".join(map(str, x[:5])) for x in entries)
                 )
-        for p in range(2):
-            d = guids[p]
-            r = e.call(0x4796E0, eax=p, edx=PROFILE + 0x1BC + 16 * p if d else 0).eax
-            out.append(f"attach {p} {d.guid.hex() if d else '-'} {r}")
+        real = contexts != tuple(page)  # the mapping page runs without 0x4a1700
+        if real and rnd.random() < 0.6:
+            out.append(check())
+        for p in range(2) if rnd.random() < 0.7 else ():
+            a = PROFILE + 0x1BC + 16 * p
+            g = e.r(a, 16)
+            d = any(g)
+            r = e.call(0x4796E0, eax=p, edx=a if d else 0).eax
+            out.append(f"attach {p} {g.hex() if d else '-'} {r}")
         xin.clear()
         keys[:] = bytes(256)
         e.w(0x8B3000, bytes(512))
@@ -586,6 +639,11 @@ def passes(contexts=tuple(CONTEXTS), cases=opt.cases):
                 e.w(g, d.guid if d else bytes(16))
                 got = e.call(0x4796E0, eax=p, edx=g if d else 0).eax
                 out.append(f"attach {p} {d.guid.hex() if d else '-'} {got}")
+            elif n and real and r < 0.09:
+                out.append(check())
+            focus[0] = int(rnd.random() < 0.94)
+            w32(0x5878AC, focus[0])
+            clicks[0] = rnd.randrange(1, 4) if rnd.random() < 0.15 else 0
             if name in page and rnd.random() < 0.3:
                 down ^= {0x1C}
             for _ in range(rnd.randrange(3)):
@@ -625,12 +683,14 @@ def passes(contexts=tuple(CONTEXTS), cases=opt.cases):
             idle = e.rf32(0x590784)
             k = "".join(f"{x:02x}" for x in sorted(down)) or "-"
             out.append(
-                f"pass {now[0]} {int(race)} {k} {' '.join(state)} = {' '.join(calls)} {idle}"
+                f"pass {now[0]} {int(race)} {focus[0]} {clicks[0]} {k} {' '.join(state)} = {' '.join(calls)} {idle}"
             )
             if name in page and any(c.startswith("select") for c in calls):
                 page_accept()
         e.restore()
         w32(SESSION, session)
+    focus[0], clicks[0] = 1, 0
+    w32(0x5878AC, 1)
     return out
 
 
@@ -655,7 +715,7 @@ def rebind():
     out = [
         "# Captured controls stored by 0x4966e0, then 0x4a1700(6) as the page does, the set found and the conflicts of 0x4ca100.",
         "# start device kind guid product .. | profile .. | bind player action control-device control key value = sounds count set-found conflicts | table",
-        "# choose player device-index type = type mapping | bind shows the changed set only, table all sets of a player",
+        "# choose player device-index type = type mapping | bind shows the changed set only, table all sets of a player | texts player = rows (0x4c9f50)",
     ]
     e.hook(0x4C9F50, lambda e: None)
     painted = []
@@ -707,6 +767,7 @@ def rebind():
                 out.append(
                     f"choose {p} {i} {kind} = {u(PROFILE + 0x1AC + 4 * p)} {u(PROFILE + 0x1B4 + 4 * p)}"
                 )
+                out.append(f"texts {p} = {page_texts(p)}")
                 continue
             action = rnd.choice(ACTIONS)
             r = rnd.random()
@@ -748,9 +809,61 @@ def rebind():
             out.append(
                 f"bind {p} {action} {c[0]} {c[1]} {c[2]} {u(ev + 0x14):08x} = {len(snd)} {u(COUNT + 4 * p)} {found} {conflicts} | {table(p, [place]) if place < 10 else '-'}"
             )
+            if rnd.random() < 0.3:
+                out.append(f"texts {p} = {page_texts(p)}")
         out += [f"table {p} {table(p)}" for p in range(2)]
         e.restore()
     return out
+
+
+shown = []
+
+
+def wide(a):
+    return e.r(a, 160).decode("utf-16-le", "replace").split("\0")[0]
+
+
+def printed(e):
+    """swprintf(buffer, size, format, x) with %s or %d; a text of the language file is its number"""
+    to, _, form, x = stack(e, 0, 4)
+    form = wide(form)
+    if "%d" in form:
+        text = form.replace("%d", str(x - 2**32 if x >> 31 else x))
+    else:
+        text = f"text:{x & 0xFFFF:x}" if x >> 24 == 0x7E else wide(x)
+    e.w(to, text.encode("utf-16-le") + b"\0\0")
+    return 0
+
+
+STUB_TEXT = stub(lambda e: shown.append((e.reg("eax"), wide(e.reg("edx")))))
+STUB_NONE = stub(lambda e: None)
+
+
+def page_texts(p):
+    """0x4c9f50 for a player: the last text that each row gets"""
+    keep = dict(e.hooks)
+    old = u(0x8CAC30), u(0x8CAEB0)
+    del e.hooks[0x4C9F50]
+    e.hook(0x49C9A0, lambda e: p)
+    e.hook(0x401B80, printed)
+    e.hook(0x4F9630, lambda e: 0x7E000000 | e.reg("eax"))
+    for f in (0x4A2F90, 0x4CA100):
+        e.hook(f, lambda e: None)
+    rows = [e.alloc(16) for _ in range(11)]
+    for i, a in enumerate(rows):
+        w32(a, 0)
+        w32(0x8DB1A4 + 4 * i, a)
+        w32(0x8DB1D0 + 4 * i, a)
+    w32(0x8CAC30, STUB_TEXT)
+    w32(0x8CAEB0, STUB_NONE)
+    shown.clear()
+    e.call(0x4C9F50)
+    w32(0x8CAC30, old[0])
+    w32(0x8CAEB0, old[1])
+    e.hooks.clear()
+    e.hooks.update(keep)
+    texts = dict(shown)
+    return "/".join(texts[a] for a in rows[1:])
 
 
 stub_paint = stub(lambda e: None, 1)
@@ -877,20 +990,12 @@ def tables():
         )
     said = []
 
-    def wide(a):
-        return e.r(a, 80).decode("utf-16-le", "replace").split("\0")[0]
-
-    def printed(e):
-        """swprintf(buffer, size, format, x) with %s or %d"""
-        form, x = stack(e, 2, 2)
-        form = wide(form)
-        if "%d" in form:
-            said.append(form.replace("%d", str(x - 2**32 if x >> 31 else x)))
-        else:
-            said.append(f"text:{x & 0xFFFF:x}" if x >> 24 == 0x7E else wide(x))
+    def said_too(e):
+        printed(e)
+        said.append(wide(stack(e, 0)))
         return 0
 
-    e.hook(0x401B80, printed)
+    e.hook(0x401B80, said_too)
     e.hook(0x4F9630, lambda e: 0x7E000000 | e.reg("eax"))
     buffer = e.alloc(128)
     for key in range(256):

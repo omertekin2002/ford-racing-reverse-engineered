@@ -35,9 +35,9 @@ pub enum Action {
     ReplayPlayer = 33,
     /// Ends the intro (Enter, pad button 0).
     SkipIntro = 34,
-    /// Ends a movie (Escape, Enter, pad button 0).
+    /// Ends a movie (Escape, Enter, pad button 0) or the splash picture at the start (anything).
     SkipMovie = 35,
-    /// Any key, button or POV direction of player 1 while the demo runs.
+    /// Any key, button or POV direction of player 1, or a mouse button, while the demo runs.
     EndDemo = 36,
 }
 
@@ -68,6 +68,8 @@ pub enum Source {
     XInput,
     /// A steering wheel.
     Wheel,
+    /// A mouse button: only for the demo and the splash picture.
+    Mouse,
 }
 
 /// One event for one player.

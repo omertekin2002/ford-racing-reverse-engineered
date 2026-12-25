@@ -226,7 +226,8 @@
   "Add: 'Mapping storage, duplicate and conflict rules missing': 10 sets per player, order-dependent winner, refusal of duplicate pad buttons and POV, LOCKED sound for axes, and the first-refusal fault.",
   "Widen 'Invented keys': also W A S D driving, Q and E gears, C as change view, B and V look back, X and both Shift keys as boost (game.rs). B must toggle the safe-area frame instead.",
   "Clarify 'Analog steering path is wrong and unused': keys must use DPAD_INPUT, pads JOYPAD_PC_INPUT with dead zone 0.02 (plugin value), wheels no table with dead zone 0.01.",
-  "Clarify 'Rumble missing': include the shared impact timer, the signed lateral scale and THUMP on ALASKA and PACIFIC only."
+  "Clarify 'Rumble missing': include the shared impact timer, the signed lateral scale and THUMP on ALASKA and PACIFIC only.",
+  "Add: 'A mouse click ends the demo and the splash picture': the mouse is polled and its button events reach the hooks of player 1 (input-controls.md 1). Ported."
  ],
  "unknowns": [
   "Pad, wheel, rumble and force feedback were run in the emulator only; the harness has no real device, so device output and the plugin's motor levels were not seen live.",
@@ -237,8 +238,8 @@
  "still_unproven": [
   "Pads, wheels, rumble and force feedback on real hardware; only a faked device in the emulator was used, and the plugin's motor levels come from its code.",
   "Right Ctrl, Shift and Alt on real Windows. Wine also sets the left key's byte, so the default boost key cannot be tested in the harness.",
-  "Calibration page and DIPROP_CALIBRATION (section 5.1) were not run.",
-  "The plugin's trigger hook, the binding order in database-based user mappings and the network pause were read from code, not run.",
+  "The network pause was read from code, not run. (The trigger hook and the binding order of database-based user mappings have been run since, input-controls.md 10.)",
+  "What DirectInput makes of DIPROP_CALIBRATION (section 5.1) was not run; the readings of the calibration page were.",
   "Whether anything reads MODEL+0x40 (raw steering): a search of 0x50a000..0x516000 found no obvious reader, but it was not exhaustive."
  ]
 }
