@@ -67,7 +67,8 @@ fn pictures_equal_ffmpeg() {
     assert_eq!(count, 8 + 84 + 8 + 233 + 169 + 101 + 141 + 144);
 }
 
-/// All sound of the movies, five seconds of each kind of music file. ffmpeg computes the transform in single precision.
+/// All sound of the movies, five seconds of each kind of music file. The data has not been rounded to 16 bits. ffmpeg
+/// computes the transform in single precision, so a value halfway between two steps may go either way.
 #[test]
 fn sound_equals_ffmpeg() {
     const STRIDE: usize = 97;
@@ -94,7 +95,12 @@ fn sound_equals_ffmpeg() {
         assert_eq!(samples.len(), count, "{name}");
         for (i, &sample) in samples.iter().enumerate().step_by(STRIDE) {
             let expected = expected.next().unwrap();
-            assert!((sample - expected).abs() < 1e-6, "{name} {i}: {sample} {expected}");
+            assert_eq!((sample * 32768.0).fract(), 0.0, "{name} {i}");
+            let expected = expected.clamp(-1.0, 32767.0 / 32768.0);
+            assert!(
+                (sample - expected).abs() * 32768.0 < 0.55,
+                "{name} {i}: {sample} {expected}"
+            );
         }
     }
     assert_eq!(expected.next(), None);
@@ -146,25 +152,28 @@ fn formats_and_lengths() {
         let start = if frames == 8 { 0.040 } else { 0.0 };
         let expected = sound.map_or(0.0, |length| start + length);
         assert!((f64::from(end) / 1000.0 - expected).abs() < 0.0015, "{name} {end}");
-        // With sound a movie ends with it, some ms after the last picture.
-        let longer = Player::new(movie).unwrap().duration_ms() - length;
-        assert_eq!(longer, end.saturating_sub(length), "{name}");
-        assert!(longer < 50, "{name} {longer}");
+        // The film ends with its sound, or as soon as the time of the last picture has come.
+        let mut last = 0;
+        while let Some(frame) = movie.next_frame().unwrap() {
+            last = frame.time_ms;
+        }
+        assert!((33..=40).contains(&(length - last)), "{name} {last}");
+        assert_eq!(Player::new(movie).unwrap().duration_ms(), end.max(last), "{name}");
     }
 }
 
-/// The player shows the newest picture that is due and keeps it.
+/// The player shows each picture from the time of the one before it, as the original's graph does, and keeps it.
 #[test]
 fn player_follows_the_clock() {
     let mut player = Player::new(Movie::open(game("ANIMS/EUROPEAN/intro25.wmv")).unwrap()).unwrap();
     assert_eq!(player.picture(), None);
-    assert_eq!(player.advance(0).unwrap().unwrap().time_ms, 0);
+    assert_eq!(player.advance(0).unwrap().unwrap().time_ms, 40);
     assert_eq!(player.advance(39).unwrap(), None);
-    assert_eq!(player.advance(40).unwrap().unwrap().time_ms, 40);
-    assert_eq!(player.advance(210).unwrap().unwrap().time_ms, 200);
-    assert_eq!(player.picture().unwrap().time_ms, 200);
-    assert_eq!(player.duration_ms(), 3360);
-    assert_eq!(player.advance(3360).unwrap().unwrap().time_ms, 3320);
+    assert_eq!(player.advance(40).unwrap().unwrap().time_ms, 80);
+    assert_eq!(player.advance(210).unwrap().unwrap().time_ms, 240);
+    assert_eq!(player.picture().unwrap().time_ms, 240);
+    assert_eq!(player.duration_ms(), 3320);
+    assert_eq!(player.advance(3280).unwrap().unwrap().time_ms, 3320);
     assert_eq!(player.advance(9999).unwrap(), None);
 }
 

@@ -201,7 +201,8 @@
   "Missing gap: 'Demo (attract) music': fade out, fresh INGAME shuffle at profile slot 0's race volume, then stop, restore the profile and start new FRONTEND music only if a profile was active.",
   "'Movie player: decoding, stretch, skip and fade' and 'Cup and round intro movies missing' must time films by frame time stamps and end of stream (comp 7.76 s, round 5.63 s), not by the header length.",
   "'Boot movies missing': intro25 lasts 3.36 s, not 6.07 s, and `nostream` must not disable it.",
-  "'Race announcer lines' and 'Announcer playback rules': the win/lose line also plays in network races and after a DNF, and only the four countdown items carry the force flag."
+  "'Race announcer lines' and 'Announcer playback rules': the win/lose line also plays in network races and after a DNF, and only the four countdown items carry the force flag.",
+  "'Movie player' (14) and 'Boot movies missing' (12): every picture is shown one early, films end at the time of the last picture or with the sound (intro25 3.32 s, comp 7.80 s, round 5.67 s), and WMA sound is limited to 16 bits before the volume (doc 4.1, 4.2)."
  ],
  "unknowns": [
   "Audible output of WMA, DirectMusic and WMV was not recorded: they do not play in the Wine harness, so levels are the values the game passes to those APIs.",
@@ -214,7 +215,7 @@
  "still_unproven": [
   "Audible output of WMA, DirectMusic and WMV: not playable in the harness, so levels are the values passed to the APIs.",
   "The real gap between two music tracks (graph set-up on a separate thread).",
-  "The exact moment EC_COMPLETE arrives, and how the movie screens and overlays look when running. The movies are stubbed; that section comes from code and files.",
+  "The movie screens running: the films are stubbed. The one-picture lead and the moment of EC_COMPLETE follow from the filter graph in getkey.dll and Microsoft's documentation; the rest of that section comes from code and files.",
   "Whether an announcer line keeps sounding while its bank is unloaded: the code issues no stop, but it was not heard.",
   "Announcer lines on the results, reward, rating and end-of-cup screens were checked in the code only; no spoken trigger was logged there live."
  ]

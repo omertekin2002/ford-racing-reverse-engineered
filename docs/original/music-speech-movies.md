@@ -265,12 +265,15 @@ WMA 2: 48 kbit/s in `comp`, `round`, `sting`, 96 kbit/s in the two black ones; t
 | UI/sting, stinga, stingb | 640x480, 30 fps | 101, 141, 144: 3.37, 4.70, 4.80 | 7.3, 7.4, 7.5 | sting only | **never used** (no reference in exe, UI files or data) |
 
 **Do not use the length in the file header** (what players and ffprobe show): except for the two black ones it is 2.7 to 4 s longer than the content. Measured from the packets' times: no picture or sound sample exists after the lengths
-in the third column. The game does not read any length; it waits for EC_COMPLETE, which DirectShow sends when every stream has played its last sample, so the film ends at about the longer of picture and sound
-(the exact moment was not observed: UNVERIFIED). Show each frame at its own time stamp (`fr3_video::Player`; its length is the longer of the two).
-The sound: a WMA decoder gives two frames (4096 samples, 93 ms) of nothing first, which ffmpeg and `fr3-video` drop; the sample after them is the first one of the film. That it belongs to the
-time of the first packet (0; 40 ms in the black films) follows from the lengths only (sound and picture then end within 50 ms of each other). What Microsoft's decoder did is UNVERIFIED.
+in the third column. The game does not read any length; it waits for EC_COMPLETE (when that comes: 4.2).
+**The sound with Microsoft's decoder** is known from recordings of it on Windows (the test data of Wine, `probes/video_microsoft.py`; that decoder is a later version of the same component): it drops
+the first two frames of the stream (4096 samples here), the next sample has the time of the first packet (0; 40 ms in the black films) and is the first sample that was encoded. It gives **16 bits**:
+ffmpeg's values rounded to the nearest step (14290 of 14336 values; the others lie halfway between two). So `fr3-video` gives multiples of 1/32768 and limits them to the 16-bit range *before* any volume
+(some music goes up to 1.6 times full scale before that). That the version of 2004 also gave 16 bits for these files is Microsoft's documented default, not observed.
 
-`getkey.dll` (`create_wmv_graph(graph, path, sound on, 32 or 16 bits)`, `clean_up`) only builds the DirectShow graph and carries the WM reader key. `moviesys.dll` is not referenced by the exe.
+`getkey.dll` (`create_wmv_graph(graph, path, sound on, 32 or 16 bits)` at 100014bd, `clean_up`) only builds the DirectShow graph and carries the WM reader key: WM ASF reader -> DMO wrapper with Microsoft's
+video decoder {82D353DF-90BD-4382-8BC2-3F6192B76E34} -> sample grabber (RGB32 or RGB565) -> **null renderer** (C1F400A4); the sound pin, if wanted, is rendered by default filters. The exe asks for 32 bits when
+texture format 10 (`[63a060]`) is X8R8G8B8 (0x426903), which it is (snapshot: 0x16); 16 bits only if the card has no such textures. `moviesys.dll` is not referenced by the exe.
 
 ### 4.2 Player `42ffb0(path, skippable)`
 
@@ -285,6 +288,14 @@ time of the first packet (0; 40 ms in the black films) follows from the lengths 
 - End: at the end of the stream (EC_COMPLETE), no fade, no black frame (the last picture stays until the next screen draws), no loop. Everything else in the game stands still: these are blocking calls.
 - The film is never letterboxed: 288x384 is stretched to the full window (plugin setting Backgrounds=stretch keeps it so).
 - A decoded frame stays until the next one: no blending.
+- **Every picture is shown one early**: the picture n+1 from the time of picture n on. The game copies what the sample grabber holds (GetCurrentBuffer, 0x426e80), and the grabber sits in front of the null renderer,
+  which keeps each picture until its time has come (Microsoft's description of the filter); then the next one is decoded and passes the grabber at once. So picture 0 is seen at most before the clock starts.
+  From the graph in `getkey.dll` and Microsoft's documentation, not watched. `fr3_video::Player` does this.
+- **EC_COMPLETE** comes when the picture and the sound have ended. A DirectShow renderer signals its end at the end of the last sample, but at once if that is less than 50 ms away (`CBaseRenderer::SendEndOfStream` in Microsoft's
+  published base classes). The last picture lasts 33 or 40 ms, so the pictures end at the *time* of the last one: intro25 lasts 3.32 s, comp 7.80 s and round 5.67 s (their sound is longer).
+- The quad (0x4274a0): vertices at (0,0) to (W,H) without a half-pixel shift (Direct3D 9: pixel centres at whole numbers), texture 0 to w/tw across and h/th at the top to 0 at the bottom, where tw, th are the next powers of two
+  from 32 on (0x427200: 1024x512 for 640x480, 512x512 for 288x384, 256x256 for intro25). The decoder's rows are copied unturned, the bottom one first. Clamping acts at the edges of the *texture*: at the top and the right
+  edge of the screen the filter mixes in texels outside the picture, up to one half. Nothing writes them after creation (black unless the driver says otherwise: UNVERIFIED), so the first line is darkened.
 
 ### 4.3 Boot order (0x491280)
 
@@ -302,7 +313,7 @@ nothing calls: **it does not switch off the boot and intro movies** (0x42ffb0 do
 
 ## 6. Not determined
 
-- The heard and seen result of WMA, DirectMusic and WMV with Microsoft's decoders (not playable in this harness): the port follows ffmpeg, whose arithmetic (inverse transform of WMV1, YUV to RGB) can differ from theirs by a step or two of 255, and post-processing in their decoder is unknown; the real gap between two tracks (graph set-up on a thread, some 10 ms to 100 ms) is UNVERIFIED.
-- Movie screens were not seen (stubbed): section 4 is from the code and the files; when exactly EC_COMPLETE arrives is UNVERIFIED.
+- (WMA is settled but for the end of a stream: 4.1.) The heard and seen result of DirectMusic and WMV with Microsoft's decoders (not playable in this harness): the port follows ffmpeg, whose arithmetic (inverse transform of WMV1, YUV to RGB) can differ from theirs by a step or two of 255, and post-processing in their decoder is unknown; the real gap between two tracks (graph set-up on a thread, some 10 ms to 100 ms) is UNVERIFIED.
+- Movie screens were not seen (stubbed): section 4 is from the code, the files and Microsoft's documentation of the DirectShow filters; the one-picture lead and the moment of EC_COMPLETE follow from these and were not watched.
 - Whether an announcer line really keeps sounding while its bank is unloaded (3.2) is UNVERIFIED by ear.
 - `PI_RACE5.wma` has no duration in its header (0); it decodes to 123.25 s.

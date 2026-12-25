@@ -200,7 +200,7 @@ In a cup race the pause menu has CONTINUE, RACE RULES, OPTIONS, END RACE: **no R
 - **0x43 COMPETITION INTRO**: movie `anims\ui\comp.wmv`; **0x42 ROUND INTRO**: movie `anims\ui\round.wmv` before every round, both skippable with a key, no menu. Over the movie (0x4cbae0, 0x4cbea0; fractions of the screen):
   black band alpha 175 from y 0.71875, height 0.4167 (runs off the bottom); text colour (206,206,206), first line font 1 at y 0.754167, the others font 2 directly below each other;
   right edge of every line at x 0.892647: target x = 0.892647 - text width; each line starts at x = -1 - target and moves `x += target * dt * 2` until the target. Line k starts to move 0, 0.5, 1.0, 1.5 s after the start.
-  (Speed is constant, `2 * target` per second, so a line arrives after `(1 + 2 * target) / (2 * target)` s after it starts to move.) The overlay runs as long as the movie: comp.wmv 11.47 s, round.wmv 9.23 s (29.9 frames/s).
+  (Speed is constant, `2 * target` per second, so a line arrives after `(1 + 2 * target) / (2 * target)` s after it starts to move.) The overlay runs as long as the movie: comp.wmv 7.80 s, round.wmv 5.67 s (`music-speech-movies.md` 4.1, 4.2; the lengths in the file headers are wrong).
   0x43: cup title; `DIFFICULTY: EASY`. 0x42: `ROUND: n`; `TRACK: region - name`; `LAPS: n`; `RACE TYPE: name`.
 
 ## 4. Shuffle Challenge

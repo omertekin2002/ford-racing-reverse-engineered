@@ -127,8 +127,10 @@ def compare():
 
 def compare_sound(path):
     ours, theirs = np.frombuffer(run(DECODE, path, "audio"), "<f4"), samples(path)
+    # Ours has 16 bits, like Microsoft's decoder; halfway values may round to either side.
+    theirs = np.clip(np.rint(theirs * 32768.0), -32768, 32767) / 32768
     count = min(len(ours), len(theirs))
-    print(os.path.basename(path), "samples", len(ours), len(theirs), "largest difference", np.abs(ours[:count] - theirs[:count]).max())
+    print(os.path.basename(path), "samples", len(ours), len(theirs), "steps of 16 bits: largest difference", np.abs(ours[:count] - theirs[:count]).max() * 32768, "in", (ours[:count] != theirs[:count]).sum())
 
 
 if __name__ == "__main__":

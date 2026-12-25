@@ -83,7 +83,7 @@ Frame table row: 13 (0.0166 s) at 60 Hz, which every trace uses; 1 (0.0083 s) at
 | ui | gameflow | `Outcome::Done(values)` or `Back`. Screens never choose the next screen; gameflow routes (`race-flow.md` 3, 4) |
 | career | ui, gameflow | `Career` (profiles, content, unlocks, records, cups). The game random generator lives in `Career::rng` in the menus and in `World::rng.game` during a race: gameflow moves it there and back |
 | career | sim | `race_setup::Race` (entrants, grid, tuning, targets) -> gameflow builds `create::Setup` with the records of `fr3_sim::data` |
-| files | movies, music | `fr3_video::{Movie, Player, Sound}` from the bytes of a file: pictures and f32 samples with times. It has no clock, volume or resampling |
+| files | movies, music | `fr3_video::{Movie, Player, Sound}` from the bytes of a file: pictures and samples (16-bit steps as f32) with times. `Player` gives the picture that the original shows at a time (one early). It has no clock, volume or resampling |
 | files | everyone | a function from upper-case path with `/` to unpacked bytes; no crate but `fr3-play` does IO |
 
 Texts travel as ids (`overlay::Word::Id`) or are resolved in `fr3-ui`; the simulation does not know the language.

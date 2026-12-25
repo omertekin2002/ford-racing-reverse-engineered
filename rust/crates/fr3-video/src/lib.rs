@@ -5,7 +5,8 @@
 //! the other; [`Player`] picks the picture for a time; [`Sound`] is the sound alone, which also plays the `.WMA` music.
 //!
 //! The formats are not documented by Microsoft (but for ASF and WMV3). The code follows the description that FFmpeg 6.1.1
-//! gives of them with its source, and the tests compare with its output.
+//! gives of them with its source (LGPL 2.1 or later; the code tables are taken from it), and the tests compare with its
+//! output. What is known of Microsoft's own decoders, which the game used, is in `music-speech-movies.md` 4.1.
 #![deny(missing_docs)]
 
 mod asf;
@@ -56,7 +57,8 @@ pub struct Frame {
 pub struct Samples {
     /// Presentation time of the first sample from the start of the movie, in seconds.
     pub time: f64,
-    /// Samples, 1.0 is full scale (more is possible), the channels in turn.
+    /// Samples from -1.0 to 32767 / 32768, the channels in turn. All are multiples of 1 / 32768: Microsoft's decoder gives
+    /// 16 bits, rounded to the nearest value and limited.
     pub samples: Vec<f32>,
 }
 
@@ -129,11 +131,17 @@ impl SoundTrack {
                 let start = f64::from(objects.first().map_or(0, |object| object.time_ms)) / 1000.0;
                 let time = start + self.position as f64 / f64::from(self.rate);
                 self.position += (samples.len() / usize::from(self.channels)) as u64;
+                let samples = samples.into_iter().map(sixteen_bits).collect();
                 return Ok(Some(Samples { time, samples }));
             }
         }
         Ok(None)
     }
+}
+
+/// Rounds and limits a sample to what fits into 16 bits.
+fn sixteen_bits(sample: f32) -> f32 {
+    (sample * 32768.0).round().clamp(-32768.0, 32767.0) / 32768.0
 }
 
 /// A movie being decoded: pictures and sound, each one after the other and independent of each other.
@@ -256,7 +264,11 @@ impl Movie {
     }
 }
 
-/// Shows a movie by the clock.
+/// Shows a movie by the clock, as the original's DirectShow graph does.
+///
+/// The graph is reader, decoder, sample grabber, null renderer (`create_wmv_graph` in `getkey.dll`), and the game copies
+/// what the grabber holds (0x426e80). The renderer keeps each picture until its time has come, and only then does the next
+/// one pass the grabber. So the game shows every picture **one early**: from the time of the picture before it.
 #[derive(Clone, Debug)]
 pub struct Player {
     movie: Movie,
@@ -267,7 +279,8 @@ pub struct Player {
 impl Player {
     /// Starts at the beginning.
     pub fn new(movie: Movie) -> Result<Self, Error> {
-        let end_ms = movie.duration_ms().max(movie.sound_end_ms()?);
+        let last = movie.pictures().last().map_or(0, |object| object.time_ms);
+        let end_ms = last.max(movie.sound_end_ms()?);
         Ok(Self {
             movie,
             shown: None,
@@ -280,12 +293,13 @@ impl Player {
         &mut self.movie
     }
 
-    /// Goes on to `time_ms` after the start. Gives the picture to show if it is a new one: the newest that is due, as the
-    /// original copies the newest decoded frame in each pass of its loop (0x426e80). It stays until the next one.
+    /// Goes on to `time_ms` after the start. Gives the picture to show if it is a new one. It stays until the next one.
     pub fn advance(&mut self, time_ms: u32) -> Result<Option<&Frame>, Error> {
         let mut new = false;
-        while self.movie.next_time_ms().is_some_and(|next| next <= time_ms) {
-            self.shown = self.movie.next_frame()?;
+        // The renderer lets the next picture through when the time of the one that it holds has come.
+        while self.shown.as_ref().is_none_or(|held| held.time_ms <= time_ms) {
+            let Some(next) = self.movie.next_frame()? else { break };
+            self.shown = Some(next);
             new = true;
         }
         Ok(self.shown.as_ref().filter(|_| new))
@@ -296,7 +310,9 @@ impl Player {
         self.shown.as_ref()
     }
 
-    /// Length, ms: until both pictures and sound have ended, which is what the original waits for (EC_COMPLETE, 0x42ffb0).
+    /// Length, ms: when the original gets EC_COMPLETE and leaves its loop (0x42ffb0). That is the end of the sound or the
+    /// time of the last picture, whichever is later: a DirectShow renderer does not wait for the end of the last sample
+    /// when that is less than 50 ms away.
     pub fn duration_ms(&self) -> u32 {
         self.end_ms
     }
@@ -330,5 +346,24 @@ impl Sound {
     /// Decodes the next piece, up to half a second; `None` at the end.
     pub fn next_samples(&mut self) -> Result<Option<Samples>, Error> {
         self.track.next(&self.file)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sixteen_bits;
+
+    #[test]
+    fn samples_have_sixteen_bits() {
+        let steps = [
+            (0.4, 0.0),
+            (0.6, 1.0),
+            (-5208.7, -5209.0),
+            (40000.0, 32767.0),
+            (-50000.0, -32768.0),
+        ];
+        for (value, expected) in steps {
+            assert_eq!(sixteen_bits(value / 32768.0) * 32768.0, expected);
+        }
     }
 }

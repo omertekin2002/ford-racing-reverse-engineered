@@ -390,7 +390,12 @@ impl Decoder {
         let (quantizer, table) = (self.header.quantizer, 3 + self.header.luma_table);
         let mut block = [0; 64];
         self.read_coefficients(bits, table, &SCAN_INTER, 0, |place, level| {
-            block[place] = dequantize(level, quantizer) as i16;
+            // A plain coefficient can be 0; FFmpeg's arithmetic treats it as a negative one.
+            block[place] = if level == 0 {
+                -((quantizer - 1) | 1)
+            } else {
+                dequantize(level, quantizer)
+            } as i16;
         })?;
         transform(&mut block);
         Ok(block)

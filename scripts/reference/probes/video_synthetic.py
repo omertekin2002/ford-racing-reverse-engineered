@@ -4,8 +4,7 @@
     video_synthetic.py wmv1|wmv3 SEED OUT.avi
 
 The code tables come from the Rust sources, so a wrong entry shows as a difference to ffmpeg. `video_vectors.py` makes
-the test data of the crate with this. Not generated: a plain coefficient with the value 0, which ffmpeg turns into a small
-negative value in predicted blocks."""
+the test data of the crate with this."""
 
 import os
 import random
@@ -133,7 +132,7 @@ class Picture:
             elif escape == 3:
                 lengths = self.lengths or self.new_lengths()
                 run = self.rng.randrange(min(1 << lengths[0], 64))
-                level = self.rng.randrange(1, max(2, min(1 << lengths[1], largest + 1)))
+                level = self.rng.choice((0, 1, 1, 1)) and self.rng.randrange(1, max(2, min(1 << lengths[1], largest + 1)))
             if run <= room and level <= max(largest, 3):
                 return code, run, level, lengths
         return None
