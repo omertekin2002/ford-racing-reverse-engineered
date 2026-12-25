@@ -8,7 +8,6 @@ Writes rust/crates/fr3-ui/tests/data/multiplayer_pages.bin or multiplayer_random
 import importlib.util
 import os
 import random
-import re
 import struct
 import sys
 import zlib
@@ -19,7 +18,15 @@ front = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(front)
 port = front.port
 
-MENU, CREATE, SETTINGS, LOBBY, FILTER, LIST, ADDRESS = 0x21, 0x1E, 0x1C, 0x20, 0x26, 0x28, 0x4B
+MENU, CREATE, SETTINGS, LOBBY, FILTER, LIST, ADDRESS = (
+    0x21,
+    0x1E,
+    0x1C,
+    0x20,
+    0x26,
+    0x28,
+    0x4B,
+)
 CONNECT, SEARCH, JOIN = 0x25, 0x27, 0x29
 front.INIT.update(
     {
@@ -35,7 +42,14 @@ front.INIT.update(
         JOIN: 0x4CD1D0,
     }
 )
-SESSION, FOUND, ROLE, STATE, NET, FORCED = 0x59133C, 0x591344, 0x591358, 0x58F68C, 0x74B7A0, 0x5917D8
+SESSION, FOUND, ROLE, STATE, NET, FORCED = (
+    0x59133C,
+    0x591344,
+    0x591358,
+    0x58F68C,
+    0x74B7A0,
+    0x5917D8,
+)
 
 
 class Screens(front.Pages):
@@ -54,7 +68,7 @@ class Screens(front.Pages):
                     s.pictures[p] = "GRAPHICS\\GAME\\MATRIX\\" + name + ".PSD"
                     e.u.mem_write(p + 0x40, struct.pack("<I", 4))
         s.bars = [e.alloc(0x80), e.alloc(0x80)]
-        for p, name in zip(s.bars, ("_LOADBAR", "_LOADBR2")):
+        for p, name in zip(s.bars, ("_LOADBAR", "_LOADBR2"), strict=False):
             s.pictures[p] = f"GRAPHICS\\LOADING\\{name}.PSD"
             e.u.mem_write(p, bytes(0x80))
             e.u.mem_write(p + 0x18, struct.pack("<2I", *picture_size(name)))
@@ -78,11 +92,21 @@ class Screens(front.Pages):
             (0x431F20, lambda e: None),
             (0x4146C0, lambda e: s.new_search + 0x30),
             (0x4929A0, lambda e: s.set("chosen", e.reg("eax"))),
-            (0x4929C0, lambda e: s.log.append("net address " + s.astr(s.new_search + 0x30))),
+            (
+                0x4929C0,
+                lambda e: s.log.append("net address " + s.astr(s.new_search + 0x30)),
+            ),
             (0x491AF0, lambda e: None),
             (0x430930, lambda e: 1),
             (0x493150, lambda e: s.log.append("net create " + s.settings(s.created))),
-            (0x493120, lambda e: s.log.append(f"net join {s.first_track.index(s.chosen)}") if s.chosen else None),
+            (
+                0x493120,
+                lambda e: (
+                    s.log.append(f"net join {s.first_track.index(s.chosen)}")
+                    if s.chosen
+                    else None
+                ),
+            ),
             (0x430A20, lambda e: s.log.append(f"net leave {e.reg('eax')}")),
             (0x4930E0, lambda e: s.log.append("net forget")),
             (0x433FE0, lambda e: s.log.append("net search")),
@@ -99,18 +123,58 @@ class Screens(front.Pages):
             (0x478440, lambda e: s.set("typing", e.reg("eax"))),
             (0x478480, lambda e: s.set("typing", 0)),
             (0x47BC10, lambda e: None),
-            (0x401B20, lambda e: s.copy(e.reg("eax"), s.astr(e.reg("ebx")).encode("latin1") + b"\0")),
-            (0x40CB40, lambda e: s.copy(e.reg("eax"), s.ws(e.reg("edx")).encode("latin1", "replace") + b"\0")),
-            (0x40CAF0, lambda e: s.copy(e.reg("eax"), s.astr(e.reg("edx")).encode("utf-16le") + b"\0\0")),
+            (
+                0x401B20,
+                lambda e: s.copy(
+                    e.reg("eax"), s.astr(e.reg("ebx")).encode("latin1") + b"\0"
+                ),
+            ),
+            (
+                0x40CB40,
+                lambda e: s.copy(
+                    e.reg("eax"), s.ws(e.reg("edx")).encode("latin1", "replace") + b"\0"
+                ),
+            ),
+            (
+                0x40CAF0,
+                lambda e: s.copy(
+                    e.reg("eax"), s.astr(e.reg("edx")).encode("utf-16le") + b"\0\0"
+                ),
+            ),
         ):
             e.hook(a, fn)
         e.hook(0x419700, s.line, 24)
         e.hook(0x421520, s.scaled, 24)
         e.hook(0x421600, s.tested, 32)
-        for a in (SESSION, FOUND, ROLE, STATE, NET, FORCED, 0x592104, 0x592108, 0x592100, 0x59210C, 0x592168, 0x592164, 0x59216C, 0x591DF4):
+        for a in (
+            SESSION,
+            FOUND,
+            ROLE,
+            STATE,
+            NET,
+            FORCED,
+            0x592104,
+            0x592108,
+            0x592100,
+            0x59210C,
+            0x592168,
+            0x592164,
+            0x59216C,
+            0x591DF4,
+        ):
             s.word(a, 0)
         # as in the program file
-        for a, v in ((0x591E00, 3), (0x591E04, 0), (0x591DBC, 1), (0x591DB0, 3), (0x591DDC, 3), (0x591DC4, 1), (0x591DA4, 0), (0x591DA8, 0), (0x591DAC, 0)):
+        for a, v in (
+            (0x591E00, 3),
+            (0x591E04, 0),
+            (0x591DBC, 1),
+            (0x591DB0, 3),
+            (0x591DDC, 3),
+            (0x591DC4, 1),
+            (0x591DA4, 0),
+            (0x591DA8, 0),
+            (0x591DAC, 0),
+        ):
             s.word(a, v)
         for i, p in enumerate(s.players):
             s.word(p + 0x24, i + 1)
@@ -156,7 +220,9 @@ class Screens(front.Pages):
         return r
 
     def texture(s, p):
-        return s.pictures[p].replace(" ", "_") if p in s.pictures else super().texture(p)
+        return (
+            s.pictures[p].replace(" ", "_") if p in s.pictures else super().texture(p)
+        )
 
     def values(s):
         forced = s.u(FORCED)
@@ -166,14 +232,21 @@ class Screens(front.Pages):
     # ---- drawing
     def line(s, e):
         v = struct.unpack("<6I", e.r(e.reg("esp") + 4, 24))
-        s.log.append("line " + " ".join(f"{x:08x}" for x in (*v[:4], v[5], v[4])) + f" clip {s.hexes(0x73A470, 4)}")
+        s.log.append(
+            "line "
+            + " ".join(f"{x:08x}" for x in (*v[:4], v[5], v[4]))
+            + f" clip {s.hexes(0x73A470, 4)}"
+        )
 
     def edges(s, e):
         def cut(x):
             """Stores of the program truncate."""
             f = struct.unpack("<f", struct.pack("<f", x))[0]
             if abs(f) > abs(x):
-                f = struct.unpack("<f", struct.pack("<I", struct.unpack("<I", struct.pack("<f", f))[0] - 1))[0]
+                f = struct.unpack(
+                    "<f",
+                    struct.pack("<I", struct.unpack("<I", struct.pack("<f", f))[0] - 1),
+                )[0]
             return f
 
         v = struct.unpack("<4f", e.r(e.reg("esp") + 4, 16))
@@ -181,12 +254,16 @@ class Screens(front.Pages):
 
     def scaled(s, e):
         t, c = s.u(e.reg("esp") + 20), s.u(e.reg("esp") + 24)
-        s.log.append(f"picture {s.texture(t)} {s.edges(e)} {c:08x} clip {s.hexes(0x73A470, 4)}")
+        s.log.append(
+            f"picture {s.texture(t)} {s.edges(e)} {c:08x} clip {s.hexes(0x73A470, 4)}"
+        )
 
     def tested(s, e):
         how, above, t, c = struct.unpack("<4I", e.r(e.reg("esp") + 20, 16))
         assert how == 5
-        s.log.append(f"picture {s.texture(t)} {s.edges(e)} {c:08x} clip {s.hexes(0x73A470, 4)} above {above}")
+        s.log.append(
+            f"picture {s.texture(t)} {s.edges(e)} {c:08x} clip {s.hexes(0x73A470, 4)} above {above}"
+        )
 
     # ---- steps
     def do_open(s, module):
@@ -202,7 +279,10 @@ class Screens(front.Pages):
     def write_session(s, a, name, track, cls, collisions, laps, running, places):
         s.e.w(a, bytes(0x80))
         s.e.w(a + 4, name.encode("utf-16le") + b"\0\0")
-        s.e.w(a + 0x24, struct.pack("<10i", track, cls, -1, collisions, laps, 0, 0, 0, 0, running))
+        s.e.w(
+            a + 0x24,
+            struct.pack("<10i", track, cls, -1, collisions, laps, 0, 0, 0, 0, running),
+        )
         s.e.w(a + 0x54, struct.pack("<4i", *places))
 
     def do_session(s, text):
@@ -239,7 +319,7 @@ class Screens(front.Pages):
         s.word(FOUND, s.new_search)
         s.word(s.new_search, 5 if done == "1" else 2)
         s.found = len(found)
-        for a, f in zip(s.first_track, found):
+        for a, f in zip(s.first_track, found, strict=False):
             name, *v = f.split(",")
             v = [int(x) for x in v]
             s.write_session(a, name, *v[:5], v[5:])
@@ -250,13 +330,17 @@ class Screens(front.Pages):
 
 
 def picture_size(name):
-    d = zlib.decompress(open(port.R + "/game/GRAPHICS/LOADING/graphics.pcg", "rb").read()[4:])
+    d = zlib.decompress(
+        open(port.R + "/game/GRAPHICS/LOADING/graphics.pcg", "rb").read()[4:]
+    )
     n = struct.unpack_from("<I", d)[0]
     base = (16 + 16 * n + 127) // 128 * 128
     for i in range(n):
         at = 16 + 16 * i
         if d[at + 4 : at + 16].split(b"\0")[0].decode().upper() == name:
-            return struct.unpack_from("<2I", d, base + struct.unpack_from("<I", d, at)[0] + 0x10)
+            return struct.unpack_from(
+                "<2I", d, base + struct.unpack_from("<I", d, at)[0] + 0x10
+            )
     raise KeyError(name)
 
 
@@ -278,7 +362,9 @@ def every_page(s):
     s.op("open", CREATE)
     s.passes(14)
     s.press("down", *["right"] * 6, *["left"] * 6)
-    s.press("down", *["right"] * 7, *["left"] * 4, "up", "right", "right", "down", "right")
+    s.press(
+        "down", *["right"] * 7, *["left"] * 4, "up", "right", "right", "down", "right"
+    )
     s.press("down", *["right"] * 8, *["left"] * 10, "right", "select")
     s.passes(12)
     s.press("select", after=0)
@@ -302,7 +388,9 @@ def every_page(s):
     s.op("session", "1,1,27,4,1,4,5,1,0,0;Host_Player,4,48,10")
     s.op("open", SETTINGS)
     s.passes(14)
-    s.press("left", "right", "down", "right", "down", "right", "down", "select", after=1)
+    s.press(
+        "left", "right", "down", "right", "down", "right", "down", "select", after=1
+    )
     s.op("open", SETTINGS)
     s.passes(2)
     s.press("up", "select", after=1)
@@ -320,7 +408,10 @@ def every_page(s):
     s.passes(2)
     s.op("session", "1,1,3,2,0,9,3,3,0,0;Host_Player,1,48,10;Guest,3,41,3;Third,4,5,1")
     s.passes(2)
-    s.op("session", "1,1,3,2,0,9,0,6,0,0;Host_Player,2,48,10;Guest,3,41,3;Third,4,5,0;4,5,0,0;5,5,81,2;Six_with_a_name,2,30,1")
+    s.op(
+        "session",
+        "1,1,3,2,0,9,0,6,0,0;Host_Player,2,48,10;Guest,3,41,3;Third,4,5,0;4,5,0,0;5,5,81,2;Six_with_a_name,2,30,1",
+    )
     s.passes(2)
     s.op("session", "1,1,3,2,0,9,3,3,0,0;Host_Player,3,48,10;Guest,3,41,3")
     s.passes(2)
@@ -384,7 +475,10 @@ def every_page(s):
     s.passes(2)
 
     s.begin("many sessions")
-    ten = ";".join(f"Host_{i},{3 * i},{1 + i % 5},{i % 2},{1 + i % 9},{i % 3 // 2},{5 - i % 6},{1 + i % 6},0,0" for i in range(12))
+    ten = ";".join(
+        f"Host_{i},{3 * i},{1 + i % 5},{i % 2},{1 + i % 9},{i % 3 // 2},{5 - i % 6},{1 + i % 6},0,0"
+        for i in range(12)
+    )
     s.op("search", "1;" + ten)
     s.op("open", LIST)
     s.passes(3)
@@ -441,7 +535,18 @@ def every_page(s):
 def walk(s, rnd, steps):
     """Pages in any order with any keys and any state of the network."""
     s.begin(f"walk {rnd.random():.6f}")
-    pages = (MENU, CREATE, SETTINGS, LOBBY, FILTER, LIST, ADDRESS, CONNECT, SEARCH, JOIN)
+    pages = (
+        MENU,
+        CREATE,
+        SETTINGS,
+        LOBBY,
+        FILTER,
+        LIST,
+        ADDRESS,
+        CONNECT,
+        SEARCH,
+        JOIN,
+    )
 
     def places():
         taken = rnd.randint(1, 6)
@@ -456,14 +561,29 @@ def walk(s, rnd, steps):
     def session():
         p, taken = places()
         drivers = []
-        for i in range(taken):
+        for _i in range(taken):
             car = rnd.randrange(-1, len(s.cars))
-            letters = [0] if car < 0 else [s.u(s.cars[car] + 0x20 + 0x60 + 0x14 * k) for k in range(s.e.r(s.cars[car] + 0x22, 1)[0])]
-            drivers.append(f"{rnd.choice(('Host', 'Guest_7', 'Unnamed_Player', 'X'))},{rnd.randint(1, 5)},{car},{rnd.choice(letters)}")
-        return f"{rnd.randint(0, 1)},{int(rnd.random() < 0.7)},{settings()},{p};" + ";".join(drivers)
+            letters = (
+                [0]
+                if car < 0
+                else [
+                    s.u(s.cars[car] + 0x20 + 0x60 + 0x14 * k)
+                    for k in range(s.e.r(s.cars[car] + 0x22, 1)[0])
+                ]
+            )
+            drivers.append(
+                f"{rnd.choice(('Host', 'Guest_7', 'Unnamed_Player', 'X'))},{rnd.randint(1, 5)},{car},{rnd.choice(letters)}"
+            )
+        return (
+            f"{rnd.randint(0, 1)},{int(rnd.random() < 0.7)},{settings()},{p};"
+            + ";".join(drivers)
+        )
 
     def search():
-        found = [f"H{i},{settings()},{rnd.randint(0, 1)},{places()[0]}" for i in range(rnd.choice((0, 1, 2, 5, 9, 12)))]
+        found = [
+            f"H{i},{settings()},{rnd.randint(0, 1)},{places()[0]}"
+            for i in range(rnd.choice((0, 1, 2, 5, 9, 12)))
+        ]
         return ";".join([str(int(bool(found) or rnd.random() < 0.5)), *found])
 
     def one(kind, make):
@@ -478,13 +598,20 @@ def walk(s, rnd, steps):
             s.op("open", rnd.choice(pages))
         elif k < 0.05:
             one("session", session)
-        elif k < 0.08 and s.module != LIST:  # the results do not change while the page is open
+        elif (
+            k < 0.08 and s.module != LIST
+        ):  # the results do not change while the page is open
             one("search", search)
         elif k < 0.2:
             s.op("char", rnd.choice((8, 9, 13, 27, 46, 48, 57, 97)))
         elif k < 0.6:
             keys = ("up", "down", "left", "right", "select", "select", "back")
-            s.op("key", rnd.choice(keys), rnd.choice((1, 1, 1, 3)), f"{s.e.f(0.0166):08x}")
+            s.op(
+                "key",
+                rnd.choice(keys),
+                rnd.choice((1, 1, 1, 3)),
+                f"{s.e.f(0.0166):08x}",
+            )
         else:
             s.passes(1, rnd.choice((0.0166, 0.0166, 0.05, 0.4)))
 

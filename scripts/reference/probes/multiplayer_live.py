@@ -22,12 +22,12 @@ import sys
 import threading
 import time
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, ".."))
-sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import multiplayer_two as T
 from navigate import Game
 
+HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.realpath(os.path.join(HERE, "../../.."))
 PLAY = ROOT + "/rust/target/release/fr3-play"
 NAMESPACE, LINK = os.environ.get("FR3_NETNS"), os.environ.get("FR3_LINK", "lo")
@@ -88,8 +88,28 @@ class Rust:
             os.remove(f"{out}/{f}")
         with open(out + "/script.txt", "w") as f:
             f.write(script)
-        args = [PLAY, "capture", "--game", ROOT + "/game", "--out", out, "--script", out + "/script.txt", "--fast", "--live"]
-        args += ["--name", "Rust Driver", "--address", RUST, "--broadcast", broadcast, "--save", os.environ["FR3_SAVE"]]
+        args = [
+            PLAY,
+            "capture",
+            "--game",
+            ROOT + "/game",
+            "--out",
+            out,
+            "--script",
+            out + "/script.txt",
+            "--fast",
+            "--live",
+        ]
+        args += [
+            "--name",
+            "Rust Driver",
+            "--address",
+            RUST,
+            "--broadcast",
+            broadcast,
+            "--save",
+            os.environ["FR3_SAVE"],
+        ]
         if NAMESPACE:
             args = ["nsenter", "--net=/var/run/netns/" + NAMESPACE, *args]
         s.log = open(out + "/log", "w")
@@ -103,7 +123,9 @@ class Rust:
                 time.sleep(0.05)
                 return json.load(open(path))
             if s.p.poll() is not None:
-                raise RuntimeError("the Rust game has ended: " + open(s.out + "/log").read()[:600])
+                raise RuntimeError(
+                    "the Rust game has ended: " + open(s.out + "/log").read()[:600]
+                )
             time.sleep(0.05)
         raise RuntimeError(f"no {name} from the Rust game")
 
@@ -114,18 +136,34 @@ class Rust:
 
 
 def rust_members(d):
-    return [(m["id"], m["name"], m["status"], *m["car"], m["startPlace"], m["place"], round(m["time"], 3)) for m in d["members"]]
+    return [
+        (
+            m["id"],
+            m["name"],
+            m["status"],
+            *m["car"],
+            m["startPlace"],
+            m["place"],
+            round(m["time"], 3),
+        )
+        for m in d["members"]
+    ]
 
 
 def original_members(g):
-    return [(m["id"], m["status"], m["car"], m["livery"], m["place"]) for m in T.member(g)]
+    return [
+        (m["id"], m["status"], m["car"], m["livery"], m["place"]) for m in T.member(g)
+    ]
 
 
 def original_table(g):
     n = g._u(0x5924E8)
     return [
         (
-            g.rd(0x8E1640 + 0x30 * i, 0x20).split(b"\0\0")[0].replace(b"\0", b"").decode("latin1"),
+            g.rd(0x8E1640 + 0x30 * i, 0x20)
+            .split(b"\0\0")[0]
+            .replace(b"\0", b"")
+            .decode("latin1"),
             *struct.unpack("<3if", g.rd(0x8E1660 + 0x30 * i, 16)),
         )
         for i in range(min(n, 6))
@@ -158,7 +196,10 @@ def compare(tag, rust, g):
         if not r or not o:
             log(tag, "missing car", rust["cars"], theirs)
             continue
-        far = sum((a - b) ** 2 for a, b in zip(r["place"], o["place"])) ** 0.5
+        far = (
+            sum((a - b) ** 2 for a, b in zip(r["place"], o["place"], strict=False))
+            ** 0.5
+        )
         log(
             f"{tag}: {'Rust' if own else 'original'}'s car, distance of both views {far:.4f} m; Rust u {r['progress']:.6f} original u {o['progress']:.6f};",
             f"rpm {r['rpm']:.0f} {o['rpm']:.0f}; opacity {r['opacity']:.3f} {o['opacity']:.3f}; solid {int(r['solid'])} {o['solid']}",
@@ -167,9 +208,26 @@ def compare(tag, rust, g):
 
 def say(tag, rust, g):
     s = g._u(0x59133C)
-    log(tag, "Rust", rust_members(rust), "original", original_members(g), "states", g._u(0x591354), g._u(0x591350), g._u(0x58F68C), g.where())
+    log(
+        tag,
+        "Rust",
+        rust_members(rust),
+        "original",
+        original_members(g),
+        "states",
+        g._u(0x591354),
+        g._u(0x591350),
+        g._u(0x58F68C),
+        g.where(),
+    )
     if s:
-        log(tag, "original attributes", struct.unpack("<10i", g.rd(s + 0x24, 40)), "places", struct.unpack("<4i", g.rd(s + 0x54, 16)))
+        log(
+            tag,
+            "original attributes",
+            struct.unpack("<10i", g.rd(s + 0x24, 40)),
+            "places",
+            struct.unpack("<4i", g.rd(s + 0x54, 16)),
+        )
 
 
 def finish(g):
@@ -223,7 +281,8 @@ def address(g):
 def race(g, r, out, rust_first):
     for name in ("grid", "go"):
         d = r.dump(name)
-        g.wait(lambda: g.race_state in ((6, 3) if name == "grid" else (3,)), 60, name)
+        states = (6, 3) if name == "grid" else (3,)
+        g.wait(lambda states=states: g.race_state in states, 60, name)
         say(name, d, g)
         compare(name, d, g)
     g.shot(out + "/o_go.png")
@@ -297,7 +356,11 @@ def guest(n, out):
     """The original joins."""
     with Game(n, index=0) as g:
         network_menu(g)
-        script = TO_NETWORK + MAKE + "wait netMembers=2 timeout=120; sleep 2; dump joined; shot joined\nwait netReady=1 timeout=120; sleep .5; key Return\n"
+        script = (
+            TO_NETWORK
+            + MAKE
+            + "wait netMembers=2 timeout=120; sleep 2; dump joined; shot joined\nwait netReady=1 timeout=120; sleep .5; key Return\n"
+        )
         script += RACE + FINISH + RESULTS
         script += "wait netMembers=1 timeout=60; sleep .5; dump left\n"
         r = Rust(out + "/rust", script, address(g))
@@ -322,7 +385,11 @@ def close(n, out):
     """The original has joined; the Rust game closes the session, and another one is killed."""
     with Game(n, index=0) as g:
         network_menu(g)
-        script = TO_NETWORK + MAKE + "wait netMembers=2 timeout=90; sleep 2; dump joined; key Escape; sleep 1; key Left; key Return; wait module=19; sleep 1; dump closed; sleep 1\n"
+        script = (
+            TO_NETWORK
+            + MAKE
+            + "wait netMembers=2 timeout=90; sleep 2; dump joined; key Escape; sleep 1; key Left; key Return; wait module=19; sleep 1; dump closed; sleep 1\n"
+        )
         r = Rust(out + "/rust", script, address(g))
         try:
             r.dump("alone")
@@ -339,7 +406,10 @@ def close(n, out):
             r.p.kill()
             t = time.time()
             g.wait(lambda: g.module != 0x20, 60, "end of the session")
-            log(f"the Rust game is killed: the original gives the session up after {time.time() - t:.1f} s", g.where())
+            log(
+                f"the Rust game is killed: the original gives the session up after {time.time() - t:.1f} s",
+                g.where(),
+            )
         except Exception as e:
             log("ERR", repr(e), g.where())
             g.shot(out + "/o_err.png")
@@ -350,7 +420,11 @@ def close(n, out):
 def three(n, out):
     """Two originals, N and N + 1, join the Rust game."""
     with Game(n, index=0) as a, Game(n + 1, index=0) as b:
-        script = TO_NETWORK + MAKE + "wait netReady=2 timeout=200; sleep 1; dump joined; shot joined; key Return\n"
+        script = (
+            TO_NETWORK
+            + MAKE
+            + "wait netReady=2 timeout=200; sleep 1; dump joined; shot joined; key Return\n"
+        )
         script += "wait raceState=6 timeout=90; sleep 1; dump grid; key Return; wait raceState=3 timeout=90; sleep 4; dump go; shot go\n"
         script += "sleep 12; dump middle; sleep 20\n" + FINISH + RESULTS
         r = Rust(out + "/rust", script, address(a))
@@ -361,16 +435,40 @@ def three(n, out):
                 join(g, out)
                 g.key("Return:0.2", gap=1)
             d = r.dump("joined")
-            for i, name in enumerate(("joined", "grid", "go", "middle", "results", "table", "back")):
+            for _i, name in enumerate(
+                ("joined", "grid", "go", "middle", "results", "table", "back")
+            ):
                 d = r.dump(name, 200)
                 if name == "go":
                     for g in (a, b):
                         g.wait(lambda g=g: g.race_state == 3, 60, "go")
-                log(name, "Rust", rust_members(d), [(c["control"], round(c["progress"], 5), [round(x, 2) for x in c["place"]]) for c in d["cars"]])
+                log(
+                    name,
+                    "Rust",
+                    rust_members(d),
+                    [
+                        (
+                            c["control"],
+                            round(c["progress"], 5),
+                            [round(x, 2) for x in c["place"]],
+                        )
+                        for c in d["cars"]
+                    ],
+                )
                 for g in (a, b):
                     log(name, "original", original_members(g), original_table(g))
                     if d["cars"]:
-                        log("   ", [(c["control"], round(c["progress"], 5), [round(x, 2) for x in c["place"]]) for c in original_cars(g)])
+                        log(
+                            "   ",
+                            [
+                                (
+                                    c["control"],
+                                    round(c["progress"], 5),
+                                    [round(x, 2) for x in c["place"]],
+                                )
+                                for c in original_cars(g)
+                            ],
+                        )
                     g.shot(f"{out}/{name}_{g.n}.png")
                 if name == "middle":
                     finish(a)
@@ -398,7 +496,11 @@ def host(n, out):
         g.key("Return")
         g.wait(lambda: g.module == 0x20 and g.ui == 4, 30, "lobby")
         join = f"key Up; key Up; key Return\nwait module=75; sleep 1; key Return; type {address(g)}; key Return; key Down; key Return\n"
-        script = TO_NETWORK + join + "wait module=32 timeout=60; sleep 2; dump joined; shot joined; key Return; sleep .5; dump ready\n"
+        script = (
+            TO_NETWORK
+            + join
+            + "wait module=32 timeout=60; sleep 2; dump joined; shot joined; key Return; sleep .5; dump ready\n"
+        )
         script += RACE + "sleep 12\n" + FINISH + RESULTS
         script += "key Escape; sleep 1; key Left; key Return; wait module=19; sleep 1.5; dump left; key Return; wait module=20; sleep 1.5; key Return\n"
         r = Rust(out + "/rust", script, address(g))
@@ -425,7 +527,11 @@ def lan(n, out):
         broadcast = socket.inet_ntoa(struct.pack("<I", g._u(0x7512F0)))
         log("original's address", address(g), "asks", broadcast)
         network_menu(g)
-        script = TO_NETWORK + MAKE + "wait netMembers=2 timeout=120; sleep 1; dump joined; wait netMembers=1 timeout=60; sleep .5; dump left; key Escape; sleep 1; key Left; key Return\n"
+        script = (
+            TO_NETWORK
+            + MAKE
+            + "wait netMembers=2 timeout=120; sleep 1; dump joined; wait netMembers=1 timeout=60; sleep .5; dump left; key Escape; sleep 1; key Left; key Return\n"
+        )
         script += "wait module=19; sleep 1; key Return; wait module=20; sleep 1.5; key Return; wait module=33; dump menu; sleep 25\n"
         script += "key Up; key Return; wait module=40 timeout=20; sleep 1; dump list; shot list; key Return; wait module=32; sleep 1.5; dump lobby; shot lobby\n"
         script += "wait netMembers=0 timeout=60; dump lost; sleep 1; dump lost2\n"
@@ -436,7 +542,11 @@ def lan(n, out):
             go(g, "Up", "BUTTON2")
             g.key("Return", gap=0.4)
             time.sleep(4)
-            log("original searches as it is: datagrams", [(x[1], x[2], len(x[3])) for x in T.LOG[before:] if 4097 in x[1:3]], g.where())
+            log(
+                "original searches as it is: datagrams",
+                [(x[1], x[2], len(x[3])) for x in T.LOG[before:] if 4097 in x[1:3]],
+                g.where(),
+            )
             g.shot(out + "/o_none.png")
             g.key("Return", gap=1.5)
             # the question goes to the address of the Rust game instead of to all
@@ -468,7 +578,11 @@ def lan(n, out):
             g.freeze()
             t = time.time()
             d = r.dump("lost")
-            log(f"the original stands still: the Rust game gives the session up after {time.time() - t:.1f} s", d["module"], r.dump("lost2")["module"])
+            log(
+                f"the original stands still: the Rust game gives the session up after {time.time() - t:.1f} s",
+                d["module"],
+                r.dump("lost2")["module"],
+            )
             g.run()
         except Exception as e:
             log("ERR", repr(e), g.where())
@@ -482,7 +596,9 @@ if __name__ == "__main__":
     os.makedirs(folder, exist_ok=True)
     threading.Thread(target=record, daemon=True).start()
     try:
-        {"guest": guest, "host": host, "close": close, "three": three, "lan": lan}[what](number, folder)
+        {"guest": guest, "host": host, "close": close, "three": three, "lan": lan}[
+            what
+        ](number, folder)
     finally:
         with open(folder + "/packets.pkl", "wb") as f:
             pickle.dump(T.LOG, f)

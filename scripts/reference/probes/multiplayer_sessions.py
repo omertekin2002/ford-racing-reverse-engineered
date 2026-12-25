@@ -61,7 +61,9 @@ class Computer:
             (0x541440, lambda e: 0, 0),
         ):
             e.hook(a, fn, 4 * words)
-        e.hook(0x40B6E0, s.allocate)  # the library's own pops segments, which the emulator cannot
+        e.hook(
+            0x40B6E0, s.allocate
+        )  # the library's own pops segments, which the emulator cannot
         e.hook(0x40B7A0, lambda e: None)
         e.hook(0x4B3430, lambda e: s.busy)
         e.hook(0x4BE080, lambda e: None)
@@ -276,7 +278,7 @@ class Computer:
         e.call(0x4302A0, stack=[e.f(dt)])
         e.call(0x491B40)
         s.waiting = []
-        for frm, to, data in s.sent:
+        for _frm, to, data in s.sent:
             # what a question holds before its number comes from the stack of the function
             if data[0x14] in (8,) and to[1] == 4097:
                 data = bytes(16) + data[16:]
@@ -403,7 +405,11 @@ class World:
 def member(c, n):
     """Line of the member with this number in the last state of a computer."""
     return next(
-        (m.split(",") for m in (c.last or "").split("|")[-1].split("#")[0].split() if m.split(",")[0] == str(n)),
+        (
+            m.split(",")
+            for m in (c.last or "").split("|")[-1].split("#")[0].split()
+            if m.split(",")[0] == str(n)
+        ),
         None,
     )
 
@@ -499,7 +505,7 @@ def scenarios(snap):
         w.do(1, "join", "10.0.0.1")
         w.do(2, "join", "10.0.0.1")
         w.run(200)
-        for k in range(30):
+        for _ in range(30):
             i = w.rnd.randrange(3)
             if member(w.c[i], i if i == 0 else 1) is None:
                 w.run(20)
@@ -581,7 +587,10 @@ def scenarios(snap):
         w.run(5)
         for i in (1, 2, 3):
             w.do(i, "join", "10.0.0.1")
-        dt = lambda r: r.choice([0.004, 0.0166, 0.03, 0.1, 0.25, 1.1])
+
+        def dt(r):
+            return r.choice([0.004, 0.0166, 0.03, 0.1, 0.25, 1.1])
+
         w.run(150, dt)
         for i in (1, 2, 3, 0):
             if w.c[i].last != "is none":
@@ -623,7 +632,15 @@ def by_lot(snap, seed):
         last = c.last or "is none"
         if last == "is none":
             if i == 0:
-                w.do(0, "host", r.choice([24, 27, 30]), r.randint(1, 5), r.randint(0, 1), r.randint(1, 9), r.randint(2, 6))
+                w.do(
+                    0,
+                    "host",
+                    r.choice([24, 27, 30]),
+                    r.randint(1, 5),
+                    r.randint(0, 1),
+                    r.randint(1, 9),
+                    r.randint(2, 6),
+                )
             else:
                 w.do(i, "join", "10.0.0.1")
             w.run(1, pace)
@@ -648,13 +665,27 @@ def by_lot(snap, seed):
                 elif i:
                     for _ in range(r.choice([1, 1, 1, 2, 40, 150])):
                         laps[i] += 1
-                        w.do(i, "lap", laps[i], 70.5, 80.25 * laps[i], int(r.random() < 0.3))
+                        w.do(
+                            i,
+                            "lap",
+                            laps[i],
+                            70.5,
+                            80.25 * laps[i],
+                            int(r.random() < 0.3),
+                        )
             elif (server, client)[i > 0] in "35" and i == 0 or client == "5":
                 w.do(i, "status", 2)
             elif x < 0.4:
                 w.do(i, "ready")
             elif x < 0.5 and i == 0:
-                w.do(0, "settings", r.choice([24, 27, 30]), r.randint(1, 5), r.randint(0, 1), r.randint(1, 9))
+                w.do(
+                    0,
+                    "settings",
+                    r.choice([24, 27, 30]),
+                    r.randint(1, 5),
+                    r.randint(0, 1),
+                    r.randint(1, 9),
+                )
             elif x < 0.6:
                 w.do(i, "car", r.randint(1, 120), r.randint(0, 3))
             elif x < 0.65:
@@ -679,7 +710,9 @@ def database(snapshot):
     a = u(e.call(0x523650).eax + 0x10)
     while a:
         allowed = [
-            k for k in range(1, 8) if e.call(0x490B50, eax=k, edx=u(a + 0x6C)).eax & 0xFF
+            k
+            for k in range(1, 8)
+            if e.call(0x490B50, eax=k, edx=u(a + 0x6C)).eax & 0xFF
         ]
         out.append(f"track {e.r(a + 0x20, 1)[0]} {','.join(map(str, allowed))}")
         a = u(a + 0x10)

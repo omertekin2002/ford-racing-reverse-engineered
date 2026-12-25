@@ -90,7 +90,9 @@ class Cars:
     def around(s, what, car, fn):
         i = s.grid(car)
         faders = s.e.ru32(0x8E17A0, 15)
-        if sum(s.e.r(f + 8, 1)[0] for f in faders) > 8:  # without a free one the original crashes
+        if (
+            sum(s.e.r(f + 8, 1)[0] for f in faders) > 8
+        ):  # without a free one the original crashes
             for f in faders:
                 s.e.w(f + 8, b"\0")
         s.count = 0
@@ -115,9 +117,20 @@ class Cars:
                 b[0x28:0x2C] = bytes(r.randrange(256) for _ in range(4))
                 b[0x2A] = r.choice([255, 0, 1, 2, 3, 4, 5])
             if r.random() < 0.2:  # directions and lengths of all kinds
-                struct.pack_into("<4I3H", b, 0, *(r.randrange(1 << 32) for _ in range(4)), *(r.randrange(1 << 16) for _ in range(3)))
+                struct.pack_into(
+                    "<4I3H",
+                    b,
+                    0,
+                    *(r.randrange(1 << 32) for _ in range(4)),
+                    *(r.randrange(1 << 16) for _ in range(3)),
+                )
         if r.random() < 0.3:
-            struct.pack_into("<3f", new, 0x18, *(x + r.uniform(-3, 3) for x in struct.unpack_from("<3f", new, 0x18)))
+            struct.pack_into(
+                "<3f",
+                new,
+                0x18,
+                *(x + r.uniform(-3, 3) for x in struct.unpack_from("<3f", new, 0x18)),
+            )
         e.w(s.old, bytes(old))
         e.w(s.new, bytes(new))
         t = r.uniform(0, 300)
@@ -146,12 +159,12 @@ class Cars:
                     e.wf32(c[1] + 0x128, r.choice([1.999, 1.9999, 2.0]))
                 if r.random() < 0.1:
                     e.wf32(c[1] + 0x1A8, *(r.uniform(-0.1, 0.1) for _ in range(3)))
-                s.around("update", c, lambda: e.call(0x4DFE50, eax=c[0]))
+                s.around("update", c, lambda c=c: e.call(0x4DFE50, eax=c[0]))
             elif x < 0.7:
-                s.around("fade_out", c, lambda: e.call(0x4E0C00, eax=c[0]))
+                s.around("fade_out", c, lambda c=c: e.call(0x4E0C00, eax=c[0]))
                 e.wf32(c[1] + 0x128, 2.0)
             elif x < 0.75:
-                s.around("fade_in", c, lambda: e.call(0x4E0C50, eax=c[0]))
+                s.around("fade_in", c, lambda c=c: e.call(0x4E0C50, eax=c[0]))
             elif x < 0.8:
                 # collisions off
                 e.wu32(0x59133C, s.session)
@@ -159,7 +172,7 @@ class Cars:
                 e.wu32(0x59133C, 0)
             elif x < 0.9:
                 car = r.choice([own, c])
-                s.around("pack", car, lambda: s.report(car))
+                s.around("pack", car, lambda car=car: s.report(car))
             else:
                 s.ticks(r.choice([1, 1, 3, 10]))
 
