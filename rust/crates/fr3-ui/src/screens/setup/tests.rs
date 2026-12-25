@@ -488,12 +488,14 @@ struct Scenario<'a> {
 
 /// Lines of a file of the probe: the profile, then the scenarios, which run side by side. Returns steps and scenarios played.
 fn play(text: &str) -> (usize, usize) {
-    let career = Career::new(&common::game, 0).unwrap();
     let input = fr3_input::Input::new(&*common::files()).unwrap();
     let only = std::env::var("FR3_SETUP_ONLY").unwrap_or_default();
     let (mut records, mut scenarios) = (Vec::new(), Vec::<Scenario>::new());
+    let mut language = "EN";
     for line in text.lines() {
-        if line.starts_with("= ") && line.contains(" | ") {
+        if let Some(name) = line.strip_prefix("language ") {
+            language = name;
+        } else if line.starts_with("= ") && line.contains(" | ") {
             let lines = Vec::new();
             scenarios.push(Scenario { head: line, lines });
         } else if let Some(s) = scenarios.last_mut() {
@@ -502,6 +504,9 @@ fn play(text: &str) -> (usize, usize) {
             records.push(line);
         }
     }
+    // the original read another language file in the place of the English one
+    let game = |path: &str| common::game(&path.replace("TLATE_EN", &format!("TLATE_{language}")));
+    let career = Career::new(&game, 0).unwrap();
     scenarios.retain(|s| s.head.contains(&only));
     let next = AtomicUsize::new(0);
     let (records, scenarios) = (&records, &scenarios);
@@ -625,6 +630,14 @@ fn pages_like_the_running_original() {
 fn random_keys_like_the_original() {
     let (steps, scenarios) = play(&common::data("ui-race-setup_walks.bin"));
     assert!(steps > 5000 && scenarios > 20, "{steps} {scenarios}");
+}
+
+/// Nothing unlocked, a cup with one car and other corners, then visit after visit with other choices in between, at more sizes of the window
+/// (`ui-race-setup_port.py ui-race-setup_more.bin more 4 3`).
+#[test]
+fn corners_and_long_walks_like_the_original() {
+    let (steps, scenarios) = play(&common::data("ui-race-setup_more.bin"));
+    assert!(steps > 5000 && scenarios == 16, "{steps} {scenarios}");
 }
 
 /// Length of every car, from the running game: what 0x43e360 finds and where the page puts it.

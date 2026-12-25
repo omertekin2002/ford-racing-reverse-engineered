@@ -11,9 +11,6 @@ import struct
 import sys
 import time
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from navigate import Game
-
 H = os.path.dirname(os.path.abspath(__file__))
 sp = importlib.util.spec_from_file_location("live", H + "/ui-race-setup_live_pages.py")
 L = importlib.util.module_from_spec(sp)
@@ -111,13 +108,13 @@ class Pictures(L.Live):
 
 def main(n, out, size="640x480", more=""):
     os.makedirs(out, exist_ok=True)
-    with Game(int(n), size=size) as g:
+    with L.in_language(int(n), size) as g:
         g.screen("GAME_FLOW")
         g.freeze()
         g.every_step_draws()
         s = Pictures(g, tuple(map(int, size.split("x"))))
         s.dir, s.shown = out, False
-        text = L.Q.header(s)
+        text = [f"language {L.LANGUAGE}"] * (L.LANGUAGE != "EN") + L.Q.header(s)
         for title, screen, state, script in MORE if more else PAGES:
             s.play(title, screen, L.Q.state(**state), script)
         g.run()

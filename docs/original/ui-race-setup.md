@@ -325,7 +325,7 @@ Title 0x1ba `CONFIGURE YOUR RACE SETTINGS`, background GRADY. Values, limits and
 - Focus on show: always RACE (`LET'S RACE!!!`). UP/DOWN with wrap in the order LAPS OPPS FIELD DIFF CATCH_UP RACE; disabled and hidden rows are passed over.
 - CATCH UP row only in split screen (default ON, live).
 - OPPS range (`49f3a0`): MIN_CARS - n .. min(MAX_CARS - n, 6 - humans), n = 1, in split screen 2. MIN_CARS of modes 1 and 2 is 1 in RULES.DAT, so alone it goes 0..5, and
-  **in split screen -1..4: the row really shows `-1`** (live). -1 gives no opponents, like 0 (`526541`).
+  **in split screen -1..4: the row really shows `-1`** (live). -1 gives no opponents, like 0 (`526541`; live: the race starts with the two players' cars).
 - With exactly 0 opponents FIELD shows `N/A` and is disabled; in mode 1 RACING DIFF as well (live: DOWN from OPPS then lands on RACE; not in mode 2, and not with -1). RELAY in split screen: OPPS `0`, FIELD and DIFF `N/A` (`4c2d84`, `4c2e34`).
 - Sounds: each change of FIELD, DIFF, CATCH UP: 8; LAPS and OPPS: 8 only if the value moves, silent at a limit. LEFT/RIGHT on RACE: nothing.
 - LAPS and OPPS stop at their limits (1..99 laps, not 9; no wrap); FIELD (MIX, MATCH), DIFF (EASY, MEDIUM, HARD) and CATCH UP wrap.
@@ -344,9 +344,11 @@ a letter picked on the car page is never used here (live: with the menu's letter
 
 ## 8. Loading screen (`4b7330` load, `4b7400` draw)
 
-Archive `graphics\loading\graphics`: picture LOAD over the whole screen (stretched on wide screens), no fade. Text 0x2b3 `LOADING`, font 2, colour (98,96,86,255), right edge at 0.948437 W, top at 0.856 H. Nothing else is visible.
+Archive `graphics\loading\graphics`: picture LOAD over the whole screen (stretched on wide screens), no fade. Text 0x2b3 `LOADING`, font 2, colour (98,96,86,255), right edge at 0.948437 W, top at 0.856 H, **both then cut to whole pixels** (`41f1b8`: `40e720` draws without
+a scale; the text of UI objects has one and is not cut): (548, 410) at 640x480. Nothing else is visible.
 The code also draws nine bars (`_LOADBAR`, `_LOADBR2`; `race-flow.md` 13), but **nothing of them appears** in this game's pictures (row y 102-110, x 490-640 is black in the captures). No track name, tips or progress.
 It closes when loading is done; there is no minimum time. Modules 25 (attract demo) and 26 (race) open it with the same call and arguments (`4a5fd5`), so the demo's loading screen is the same picture and text (code; not watched).
+The start of the program shows it too while fonts, databases and menus load (`51c7a8`, without a module).
 The screen is drawn only twice, at phase 0 and 0.0167 s (`4b7660`), so bar 0 is drawn with an alpha test at 255 and then 251 (255 - trunc(255 x phase / 0.9)), the others at 255; no pixel of them was seen. LOADING is left out only if font 2 or the texts are not loaded yet.
 
 ## 9. Texts
@@ -379,11 +381,14 @@ Class allowed on location (mask): classes 1 2 4 5 6: 2 3 4 5; classes 3 7: 1..6.
 - `ui-race-setup_port.py`: the original's code of CMODE, CAR, TRACK and ROPT with the plugin, from the init functions on, in the emulator, at 640x480 and 1280x720. After every pass:
   each picture, fill and text with its clip, sounds, speech, input state, values and way out, and all words of all objects; also locked cars, tracks, liveries and modes, the
   cup and network car select, all pages of the grids, all modes on ROPT, random keys from random states.
-- `ui-race-setup_live_pages.py`: the four pages in the running game, pass by pass, all words of all objects, both sizes.
+- the same probe with `more`: the last corners (no mode, car or track unlocked, a cup whose only car is MODEL_T, a page without the column that had the focus, the network page without a
+  session, which shows nothing: `4a9d7c`) and long walks over several visits with other modes and cars in between, two keys at once and passes of 0 to 0.13 s, at eight more window sizes.
+  All code of the four screens has run in these comparisons but for complaints, the parts of the 3D model (`4abad0`, seen in the pictures) and branches that this game's data cannot reach (`4c4d07`: a class barred from a road location).
+- `ui-race-setup_live_pages.py`: the four pages in the running game, pass by pass, all words of all objects, both sizes; also the car select of a cup and of a network game, and in other languages (`FR3_LANGUAGE`).
 - `ui-race-setup_cars.py`: length box and place of all 148 cars on the turntable of the running game.
-
-- `ui-race-setup_pictures.py`: 20 finished pictures of the running game (its back buffer) with the passes and keys that lead to them, at 640x480 and at 1280x720. The port's pictures, pages and renderer
-  together, equal them within 1 of 255; the car is put at the same angle and place in both. The blinking of the selection ring goes on while a page waits for the next, so those passes are written down too.
+- `ui-race-setup_pictures.py`: finished pictures of the running game (its back buffer) with the passes and keys that lead to them. The port's pictures, pages and renderer together, equal them within 1 of 255, but for up to
+  13 pixels where the edge of a triangle of the car runs through the middle of a pixel; the car is put at the same angle and place in both. Eight of them are a test (`fr3-render/tests/ui-race-setup_pictures.rs`), with the loading page. The blinking of the
+  selection ring goes on while a page waits for the next, so those passes are written down too.
 
 Two things seen on the way: input is off from Enter until slot 0 has arrived (two entries of `_Consume_Events` lie on the stack, `4a3670` and `4aa330`), so keys during the
 opening are lost; the plugin's page keys are looked at in the draw callback of MATRIXWINDOW, so the new page is in the same picture.
@@ -391,4 +396,3 @@ opening are lost; the plugin's page keys are looked at in the draw callback of M
 ## 12. Not determined
 
 - The attract demo's loading screen was not seen (the code opens it with the same call).
-- Starting a split-screen race with OPPS -1 was not tried; from the code it has two cars.

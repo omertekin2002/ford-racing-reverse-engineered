@@ -2,6 +2,7 @@
 """The race setup pages of the running original, pass by pass, in the format of `ui-race-setup_port.py`: the words of all objects after every pass of the main
 loop. Real files, real loading, the game's own main loop; keys go to the handlers that the bindings call. The Rust pages must reach the same words.
 usage: ~/.local/share/fr3-tools/venv/bin/python ui-race-setup_live_pages.py INSTANCE [OUT] [alone] [wide] [split] [wide_split] [others] [others_wide] [net] [net_wide]
+       with FR3_LANGUAGE=GR (FR, IT, SP) in the environment the language file of that name stands in the place of the English one
        writes rust/crates/fr3-ui/tests/data/ui-race-setup_live.bin; about five minutes"""
 
 import importlib.util
@@ -20,6 +21,7 @@ sp.loader.exec_module(Q)
 P = Q.P
 
 FORCED = 0x5917D8
+LANGUAGE = os.environ.get("FR3_LANGUAGE", "EN")
 ROOTS = {"cmode": 0x591BB0, "car": 0x591AE0, "track": 0x591F9C, "ropt": 0x591F64}
 # made by code, in this order, behind those of the script: frame and pictures
 MADE = {"car": (0x8DA1E4, 0x8DA168, 16), "track": (0x591FB0, 0x8DA910, 6)}
@@ -191,17 +193,32 @@ RUNS = {"alone": ("640x480", ALONE), "wide": ("1280x720", ALONE), "split": ("640
         "net_wide": ("1280x720", NET)}
 
 
+def in_language(n, size):
+    """The private copy of the game gets another language file in the place of the English one, or the English one back."""
+    g = Game(n, size=size)
+    if not os.path.exists(g.game):
+        g.start(size=size, wait=0)
+        g.stop()
+    at, game = "/LANGUAGE/TLATE_EN.DAT", os.path.join(H, "../../../game")
+    with open(f"{game}/LANGUAGE/TLATE_{LANGUAGE}.DAT", "rb") as f:
+        data = f.read()
+    os.remove(g.game + at)
+    with open(g.game + at, "wb") as f:
+        f.write(data)
+    return g
+
+
 def main(n, out="ui-race-setup_live.bin", *runs):
     text = []
     for run in runs or RUNS:
         size, pages = RUNS[run]
         w, h = map(int, size.split("x"))
-        with Game(int(n), size=size) as g:
+        with in_language(int(n), size) as g:
             g.screen("GAME_FLOW")
             g.freeze()
             s = Live(g, (w, h))
             if not text:
-                text += Q.header(s)
+                text += [f"language {LANGUAGE}"] * (LANGUAGE != "EN") + Q.header(s)
             for title, screen, state, script in pages:
                 s.play(title, screen, Q.state(**state), script)
             text += s.out

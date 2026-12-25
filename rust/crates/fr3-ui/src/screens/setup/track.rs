@@ -499,8 +499,8 @@ impl TrackSelect {
             h.tree.clock_mut(slot, Channel::Position).end = Callback::None;
             if std::mem::take(&mut self.opening) {
                 h.ctl.input = InputMode::Menu;
+                self.track_page(h);
             }
-            self.track_page(h);
         } else {
             self.first_class(slot, h);
         }

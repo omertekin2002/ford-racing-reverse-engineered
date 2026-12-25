@@ -7,6 +7,7 @@
 - `RawInput::MouseWheel` once per pass with the sum of the wheel's steps when it moved (0x47a4a0 fills 0x590804, above 0 is up): it turns the pages of the car grid. The keys for that (PageUp, PageDown, `[`, `]`) the page asks
   from `Context::input` itself (`Input::key_down`), so `Input::poll` must have run in the pass before `Ui::frame`.
 - LOADING (0x19, 0x1a): one `Ui::frame` draws the picture; it stays on the screen until the loading is over. The module does not end by itself: `Ui::close` or the next `open`.
+  The program shows the same page while it starts (0x51c7a8), before there is a module: open LOADING_RACE for it.
 - The car page asks for a model through `Prim::Model` on `Layer::Raw`; the first picture with it may take as long as the files take to load, in the original it is the same.
 
 Delete this file when read.

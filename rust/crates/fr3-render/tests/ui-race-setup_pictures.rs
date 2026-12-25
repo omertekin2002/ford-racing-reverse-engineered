@@ -221,9 +221,12 @@ fn pages_look_like_the_original() {
     let dir = given.unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/ui-race-setup_pictures"));
     let script = std::fs::read_to_string(dir.join("script.txt")).unwrap();
     let mut renderer = OriginalRenderer::new(&device, &queue, common::FORMAT, files.clone());
+    let language = script.lines().find_map(|l| l.strip_prefix("language ")).unwrap_or("EN");
+    // the original read another language file in the place of the English one
+    let translated = |path: &str| game(&path.replace("TLATE_EN", &format!("TLATE_{language}")));
     let mut player = Player {
         ui: Ui::new(Arc::new(move |p: &str| files(p))),
-        career: Career::new(&game, 0).unwrap(),
+        career: Career::new(&translated, 0).unwrap(),
         input: fr3_input::Input::new(&game).unwrap(),
         flow: FlowView::default(),
         module: Module::Start,
@@ -268,6 +271,7 @@ fn pages_look_like_the_original() {
                 }
                 shots += 1;
             }
+            "language" => {}
             _ => player.records.push(line.into()),
         }
     }
