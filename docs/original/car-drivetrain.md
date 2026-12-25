@@ -464,5 +464,5 @@ Rumble 0x498280: strength clamp((rpm - 0.99*MAX_RPM)/(0.01*MAX_RPM), 0, 1), whee
 - UNVERIFIED on screen: SUPER START and SHORT REVS were reproduced with the exe's own tick offline, not photographed live.
 - UNVERIFIED: the traction control / ABS branch was only tested with the flags forced on (random states), because no car has it.
 - UNVERIFIED in a real two-player race: the catch-up power (function called with the split-screen flow type forced).
-- The port (`fr3_sim::drivetrain`) gives the bits of every function here on random states of all 143 engines, 54 gearboxes, 137 setups and 52 brakes, and of the whole model step 0x50c910 in races of
+- The port (`fr3_sim::drivetrain`) gives the bits of every function here on random states with records drawn from the 143 engines, 54 gearboxes, 137 setups and 52 brakes, and of the whole model step 0x50c910 in races of
   COBRA (rear drive) and FOCUS_FR200 (front drive, QUAIFE, turbo) with super start, boost, manual gears, handbrake and reverse, at 0.0166 s, 0.0083 s and 2 x 0.01665 s: `scripts/reference/probes/sim-drivetrain_vectors.py`.
