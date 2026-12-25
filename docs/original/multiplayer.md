@@ -356,13 +356,13 @@ Client (`591350`): 1 -> 3 lobby, until LOAD_RACE -> 4 load -> 5 -> 6 send first 
 
 - Split screen is a loop over views: camera, visible cars, reflection, shadows, fades and HUD state need one instance per player; everything else is shared. Keep the simulation step single.
 - Browser build: split screen works with one keyboard and up to two pads. The network part does not (no UDP); hide or disable NETWORK there and say so.
-- Native network play: `fr3-net` with the pages in `fr3-ui/src/screens/network` and `fr3-play/src/gameflow/network.rs`. Checked against the running original by `multiplayer_live.py` (one computer each way, INTERNET and LAN, race, pause, results, second visit of the lobby, leaving, closing, killing): both see the same members, cars, grid places, positions on the grid (0.0000 m apart),
+- Native network play: `fr3-net` with the pages in `fr3-ui/src/screens/network` and `fr3-play/src/gameflow/network.rs`. Checked against the running original by `multiplayer_live.py` (one computer each way, and two originals as guests of the port; INTERNET and LAN, race, pause, results, second visit of the lobby, leaving, closing, killing): both see the same members, cars, grid places, positions on the grid (0.0000 m apart),
   pauses (the car is not solid on both sides), tables (places and times equal to the bit); both send a report every 0.1320 s of session time; both give the other up after 20.0 s. Under Wine a host on this machine holds the ports 2300 and 4097 for all addresses, so a LAN search needs a network namespace of its own for one of the two.
 - Do not build quick match, scoreboards, friends, voice or the server list: Xbox Live leftovers, unreachable.
 
 ## 10. Not determined
 
-- More than two network members, refusal when full, settings changed by the host while others are in the lobby, packet loss and resending, a member lost: only the code of two to six computers in the emulator (`multiplayer_sessions.py`, 120 sessions by lot); never more than two running games. The time-out of 20 s was seen live, the 90 s only in the emulator.
+- More than two network members, refusal when full, settings changed by the host while others are in the lobby, packet loss and resending, a member lost: only the code of two to six computers in the emulator (`multiplayer_sessions.py`, 120 sessions by lot); at most three running games (`multiplayer_live.py three`), one of them the port. The time-out of 20 s was seen live, the 90 s only in the emulator.
 - UNVERIFIED: DRIVING_SKILLS ended by player 2 crossing the line (only its end by the clock was seen); contact of player 2 costing OVERTAKE time (code; the crash shows that contacts of two humans arrive there).
 - Whether a message box flashes on a client when the host closes (nothing after 1 s).
 - Player 2 on a pad (PAUSE, module 0x36) was not tried; no pad in the harness.

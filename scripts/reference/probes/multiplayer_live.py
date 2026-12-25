@@ -4,6 +4,7 @@
   multiplayer_live.py guest N OUT      the Rust game makes the session, the original joins it through INTERNET
   multiplayer_live.py host N OUT       the other way round
   multiplayer_live.py close N OUT      the Rust game closes its session, then it is killed: what the original makes of it
+  multiplayer_live.py three N OUT      two originals, N and N + 1, join the Rust game
   multiplayer_live.py lan N OUT        LAN SEARCH both ways; also whether the original's question to all computers leaves the machine
 N: instance number of the original, one of the machine's three slots, about 4 minutes. Root, for the packet recorder. Prints what both sides say about the
 same thing and writes pictures, the ways and all datagrams to OUT. The Rust game has the address 127.0.0.2, the original its own.
@@ -346,6 +347,47 @@ def close(n, out):
             r.stop()
 
 
+def three(n, out):
+    """Two originals, N and N + 1, join the Rust game."""
+    with Game(n, index=0) as a, Game(n + 1, index=0) as b:
+        script = TO_NETWORK + MAKE + "wait netReady=2 timeout=200; sleep 1; dump joined; shot joined; key Return\n"
+        script += "wait raceState=6 timeout=90; sleep 1; dump grid; key Return; wait raceState=3 timeout=90; sleep 4; dump go; shot go\n"
+        script += "sleep 12; dump middle; sleep 20\n" + FINISH + RESULTS
+        r = Rust(out + "/rust", script, address(a))
+        try:
+            r.dump("alone")
+            for g in (a, b):
+                network_menu(g)
+                join(g, out)
+                g.key("Return:0.2", gap=1)
+            d = r.dump("joined")
+            for i, name in enumerate(("joined", "grid", "go", "middle", "results", "table", "back")):
+                d = r.dump(name, 200)
+                if name == "go":
+                    for g in (a, b):
+                        g.wait(lambda g=g: g.race_state == 3, 60, "go")
+                log(name, "Rust", rust_members(d), [(c["control"], round(c["progress"], 5), [round(x, 2) for x in c["place"]]) for c in d["cars"]])
+                for g in (a, b):
+                    log(name, "original", original_members(g), original_table(g))
+                    if d["cars"]:
+                        log("   ", [(c["control"], round(c["progress"], 5), [round(x, 2) for x in c["place"]]) for c in original_cars(g)])
+                    g.shot(f"{out}/{name}_{g.n}.png")
+                if name == "middle":
+                    finish(a)
+                if name == "results":
+                    finish(b)
+                if name == "table":
+                    for g in (a, b):
+                        for _ in range(4):
+                            if g.module == 0x20:
+                                break
+                            g.key("Return:0.2", gap=2.5)
+        except Exception as e:
+            log("ERR", repr(e), a.where(), b.where())
+        finally:
+            r.stop()
+
+
 def host(n, out):
     """The Rust game joins."""
     with Game(n, index=0) as g:
@@ -440,7 +482,7 @@ if __name__ == "__main__":
     os.makedirs(folder, exist_ok=True)
     threading.Thread(target=record, daemon=True).start()
     try:
-        {"guest": guest, "host": host, "close": close, "lan": lan}[what](number, folder)
+        {"guest": guest, "host": host, "close": close, "three": three, "lan": lan}[what](number, folder)
     finally:
         with open(folder + "/packets.pkl", "wb") as f:
             pickle.dump(T.LOG, f)

@@ -33,3 +33,4 @@ Only crashes, memory corruption and things a rebuild cannot have. One row each: 
 | 0x4324aa, 0x4340a0, 0x4927f3, 0x4f7440 | the eleventh computer, the seventeenth session of a search, a message after the host has gone, a fader when none is free: crash | they are left out |
 | 0x430390, a message of the network game of exactly 768, 1536 .. bytes (not seen) | announces one part too many; the stream stands still | the right number |
 | 0x4b3430, a race of the network game begins while the page of the save file opens | the lobby waits one more round | the port's file work takes no time |
+| 0x493060, name of the driver in network games | `Player Name` of the registry key of the game | `--name`; without it `Unnamed Player`, as in the original without the key |
