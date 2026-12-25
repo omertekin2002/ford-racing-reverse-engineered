@@ -339,6 +339,7 @@ Pause: `0x49ef00` on P or Escape, from the intro on; ignored while already pause
 | stored bindings, refusals, sets, conflicts; device and type choice | 1012 controls | 4045 controls |
 | vibration, on / off, wheel force mean, device values | 1944 calls | 7776 calls |
 | presets, handler table, names of all 256 keys and the pad controls, calibration page | all, 320 readings | |
-| race handlers on the car model | 2992 calls | |
+| race handlers on the car model | 1492 calls | 5992 calls |
+| keys to throttle by passes, boost word, Shift: the live rows of 1.1 and 1.2 (`fr3-input/tests/input_live.rs`, 5 decimals) | 3 scripts | |
 
 Larger runs: `input_vectors.py --cases N --seed S --out DIR`, then `INPUT_VECTORS=DIR cargo test --release -p fr3-input`.
