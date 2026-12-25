@@ -16,11 +16,46 @@ struct Call {
     text: String,
     /// Registers 3 to 6: columns of the matrix to clip space.
     matrix: Vec<f32>,
+    /// Shader, samplers and the other registers of the surface; only the files of `render-world_random.py` have them.
+    more: Option<(String, Vec<f32>)>,
+}
+
+/// The samplers of the textures in use, as the probe writes them: addresses, mag and mip filter, LOD bias.
+fn samplers(draw: &Draw, used: impl Fn(TexId) -> bool) -> String {
+    let mut out = Vec::new();
+    for (stage, (id, s)) in draw.textures.iter().enumerate().filter(|(_, (id, _))| used(*id)) {
+        let _ = id;
+        out.push(format!(
+            "{}{}{}{}:{}",
+            if s.clamp_u { 'c' } else { 'w' },
+            if s.clamp_v { 'c' } else { 'w' },
+            if s.linear { 2 } else { 1 },
+            if s.mips { 2 } else { 0 },
+            if stage == 0 { draw.constants.0[18][2] } else { 0.0 }
+        ));
+    }
+    out.join(" ")
+}
+
+/// Shaders that compute the same in the original, by the entry point of the port, and the registers they read.
+fn shader(name: &str) -> (&'static str, &'static [usize]) {
+    match name {
+        "t1.vso" | "t2.vso" | "t3.vso" | "t3nodark.vso" => ("prelit", &[2]),
+        "t1_tt.vso" => ("prelit", &[2, 24, 25]),
+        "refl.vso" | "spec1.vso" => ("plain", &[2, 16]),
+        "luminous.vso" => ("luminous", &[2, 14]),
+        "tt_lum.vso" => ("luminous", &[2, 14, 24, 25]),
+        "tt_base.vso" => ("lit", &[2, 11, 12, 14, 16, 24, 25]),
+        "basic.vso" | "base.vso" => ("lit", &[2, 11, 12, 14, 16]),
+        "aspecenv.vso" => ("lit", &[2, 11, 12, 13, 14, 15, 16, 17]),
+        _ => ("?", &[]),
+    }
 }
 
 /// Names of the textures in use. The port has fixed places for the second picture and the shadows, the original fills up.
 fn names<'a>(all: impl Iterator<Item = &'a str>) -> String {
-    let used: Vec<&str> = all.filter(|n| *n != "-").collect();
+    // The probe reads 40 letters of a name.
+    let used: Vec<&str> = all.filter(|n| *n != "-").map(|n| &n[..n.len().min(40)]).collect();
     if used.is_empty() {
         "-".to_owned()
     } else {
@@ -61,9 +96,13 @@ fn state(draw: &Draw) -> String {
     )
 }
 
+/// A draw that leaves only depth behind (blending ZERO, ONE): neither texture nor colour matter.
+fn depth_only(state: &str) -> bool {
+    state.contains("-1/2-")
+}
+
 /// Compares one file; returns the differences.
-fn compare(renderer: &mut OriginalRenderer, name: &str) -> Vec<String> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/data/render-world_{name}.txt"));
+fn compare(renderer: &mut OriginalRenderer, path: &Path) -> Vec<String> {
     let text = std::fs::read_to_string(path).unwrap();
     let (draws, scene): (Vec<&str>, Vec<&str>) = text.lines().partition(|l| l.starts_with("draw "));
     let scene = SceneFile::parse(&scene.join("\n")).unwrap();
@@ -71,16 +110,31 @@ fn compare(renderer: &mut OriginalRenderer, name: &str) -> Vec<String> {
     scene.apply(renderer.world_mut().unwrap());
     let recorded = renderer.record(scene.size, &scene.draw);
     let set = renderer.world_mut().unwrap().scene().set.clone();
+    let misc = renderer.misc().unwrap().clone();
     let texture = |id: TexId| {
-        set.textures
-            .iter()
-            .find(|t| t.id == Some(id))
-            .map_or("-", |t| t.name.as_str())
+        let all = set.textures.iter().chain(&misc.textures);
+        all.filter(|t| t.id == Some(id))
+            .map(|t| t.name.as_str())
+            .next()
+            .unwrap_or("-")
     };
     let [w, h] = scene.size.map(|x| x as f32);
+    // The pictures that surfaces can reflect, by the order of the players.
+    let mut pictures: Vec<TexId> = Vec::new();
+    for (_, target, _) in recorded.iter().filter(|(_, target, _)| *target != Target::MAIN) {
+        let id = renderer.gpu().target_texture(*target);
+        if !pictures.contains(&id) && renderer.gpu().texture_size(id) == [256, 256] {
+            pictures.push(id);
+        }
+    }
+    let environment = |d: &Draw| match (d.shader.fs.contains("reflection"), d.textures[2].0) {
+        (false, _) => String::new(),
+        (true, TexId::BLACK) => " env:BLACK".to_owned(),
+        (true, id) => format!(" env:PLAYER{}", pictures.iter().position(|p| *p == id).unwrap()),
+    };
     let mine: Vec<Call> = recorded
         .iter()
-        .filter(|(pass, _, d)| matches!(pass, 2 | 4 | 5 | 9) && d.shader.vs != "screen_vs")
+        .filter(|(pass, _, d)| matches!(pass, 2 | 4 | 5 | 6 | 9) && d.shader.vs != "screen_vs")
         .map(|(pass, target, d)| {
             let count = match d.geometry {
                 Geometry::Mesh { count, .. } | Geometry::Vertices { count, .. } | Geometry::Indexed { count, .. } => {
@@ -88,13 +142,38 @@ fn compare(renderer: &mut OriginalRenderer, name: &str) -> Vec<String> {
                 }
             };
             let main = *target == Target::MAIN;
-            let names = names(d.textures.iter().map(|t| texture(t.0)));
+            let state = state(d);
+            let depth_only = depth_only(&state);
+            let names = if depth_only {
+                "*".to_owned()
+            } else {
+                names(d.textures.iter().map(|t| texture(t.0)))
+            };
             // The original keeps the pixel centres at whole numbers; take the half pixel out again.
             let c = &d.constants.0;
             let [w, h] = if main { [w, h] } else { [256.0, 256.0] };
+            // In split screen the port has the place of the half in its matrix, the original in the viewport.
+            let halves: &[[f32; 2]] = if main && scene.players > 1 {
+                &[[2.0, -1.0], [2.0, 1.0]]
+            } else {
+                &[[1.0, 0.0]]
+            };
+            let across =
+                |[scale, shift]: [f32; 2]| [0, 1, 2, 3].map(|i| (c[4][i] + c[6][i] / h) * scale + c[6][i] * shift);
+            // The right half is the one that leaves the direction of the view's vertical axis.
+            let off_axis = |row: [f32; 4]| {
+                let length = (0..3).map(|i| row[i] * row[i]).sum::<f32>().sqrt();
+                let up = (0..3).map(|i| c[8][i] * c[8][i]).sum::<f32>().sqrt();
+                (0..3).map(|i| (row[i] / length - c[8][i] / up).abs()).sum::<f32>()
+            };
+            let row = halves
+                .iter()
+                .map(|h| across(*h))
+                .min_by(|a, b| off_axis(*a).total_cmp(&off_axis(*b)))
+                .unwrap();
             let matrix = (0..4)
                 .map(|i| c[3][i] - c[6][i] / w)
-                .chain((0..4).map(|i| c[4][i] + c[6][i] / h))
+                .chain(row)
                 .chain(c[5])
                 .chain(c[6])
                 .collect();
@@ -103,42 +182,108 @@ fn compare(renderer: &mut OriginalRenderer, name: &str) -> Vec<String> {
                     "{pass} {} {} {count} {}",
                     if main { "main" } else { "reflection" },
                     names,
-                    state(d)
+                    state
                 ),
                 matrix,
+                more: (!depth_only).then(|| {
+                    (
+                        format!(
+                            "{} {}{}",
+                            d.shader.vs.trim_end_matches("_alpha_vs").trim_end_matches("_vs"),
+                            samplers(d, |id| texture(id) != "-"),
+                            environment(d)
+                        ),
+                        c.iter().flatten().copied().collect(),
+                    )
+                }),
             }
         })
         .collect();
     let original: Vec<Call> = draws
         .iter()
-        .map(|line| line.split(' ').collect::<Vec<_>>())
+        .map(|line| {
+            let mut parts = line.split(" | ");
+            let words: Vec<&str> = parts.next().unwrap().split(' ').collect();
+            (words, parts.next(), parts.next())
+        })
         // Cars, their untextured glass and their shadows belong to other tests.
-        .filter(|w| w[3] != "shad_1t.vso" && !w[4].contains(':') && !(w[1] == "9" && w[4] == "-"))
-        .map(|w| {
+        .filter(|(w, ..)| w[3] != "shad_1t.vso" && (w[1] == "6" || !w[4].contains(':')))
+        .map(|(w, stages, registers)| {
+            let (family, used) = shader(w[3]);
+            let depth_only = depth_only(w[8]);
+            let more = stages
+                .zip(registers)
+                .filter(|_| !depth_only)
+                .map(|(stages, registers)| {
+                    let on: Vec<&str> = stages.split(' ').filter(|s| *s != "-").collect();
+                    let mut all = vec![f32::NAN; 128];
+                    let values: Vec<f32> = registers.split(' ').map(|x| x.parse().unwrap()).collect();
+                    for (register, four) in used.iter().zip(values.as_chunks::<4>().0) {
+                        all[register * 4..register * 4 + 4].copy_from_slice(four);
+                    }
+                    // The third number of the fog is not set, and texture coordinates have no fourth.
+                    (format!("{family} {}", on.join(" ")), all)
+                });
             Call {
                 text: format!(
                     "{} {} {} {} {}",
                     w[1],
                     w[2],
-                    names(w[4..7].iter().copied()),
+                    if depth_only {
+                        "*".to_owned()
+                    } else {
+                        names(w[4..7].iter().map(|n| n.split(':').next_back().unwrap()))
+                    },
                     w[7],
                     // Without the Z test Direct3D does not write Z either.
                     w[8].replace(".W", "..")
                 ),
                 matrix: w[9..].iter().map(|x| x.parse().unwrap()).collect(),
+                more,
             }
         })
+        .collect();
+    // Glass of cars has no texture. Some tracks have such surfaces too: those have a partner here.
+    let glass = |c: &Call| c.text.starts_with("9 main - ") && c.matrix.len() == 16;
+    let original: Vec<Call> = original
+        .into_iter()
+        .filter(|c| !glass(c) || mine.iter().any(|m| same(c, m)))
         .collect();
     differences(&original, &mine)
 }
 
 fn same(a: &Call, b: &Call) -> bool {
-    // Constants of the probe have six digits; positions reach 4000 m.
+    // Constants of the probe have six digits; positions reach 4000 m, and what remains of them has their rounding.
+    let far = a.matrix[15].abs();
     a.text == b.text
-        && a.matrix
-            .iter()
-            .zip(&b.matrix)
-            .all(|(x, y)| (x - y).abs() <= 2e-5 * x.abs().max(1.0) + 1e-5)
+        && a.matrix.iter().zip(&b.matrix).enumerate().all(|(i, (x, y))| {
+            let size = if i % 4 == 3 { far.max(x.abs()) } else { x.abs() };
+            (x - y).abs() <= 2e-5 * size.max(1.0) + 1e-5
+        })
+        && more_differences(a, b).is_empty()
+}
+
+/// What the additional parts of two draws disagree about.
+fn more_differences(a: &Call, b: &Call) -> String {
+    let (Some((text, registers)), Some((other_text, other))) = (&a.more, &b.more) else {
+        return String::new();
+    };
+    let mut out = String::new();
+    // A state from before the snapshot is not known; a picture that reflects itself is not defined by Direct3D.
+    let known = |t: &str| !t.contains("env:?") && !a.text.contains(" reflection ");
+    if text != other_text && known(text) && known(other_text) {
+        out = format!("{text} | {other_text}");
+    }
+    for (i, (x, y)) in registers.iter().zip(other).enumerate() {
+        // Which of the two is the original has the gaps.
+        let fog_off = a.text.rsplit('-').nth(1) == Some("n");
+        let unused = i == 10 || matches!(i, 99 | 103) || (fog_off && (8..12).contains(&i));
+        let free = x.is_nan() || y.is_nan() || unused;
+        if !free && (x - y).abs() > 2e-5 * x.abs().max(1.0) + 1e-5 {
+            out += &format!(" c{}.{} {x} {y}", i / 4, i % 4);
+        }
+    }
+    out
 }
 
 fn differences(original: &[Call], mine: &[Call]) -> Vec<String> {
@@ -161,15 +306,31 @@ fn differences(original: &[Call], mine: &[Call]) -> Vec<String> {
     };
     let lost = missing(original, mine);
     let extra = missing(mine, original);
-    out.extend(
-        lost.iter()
-            .map(|c| format!("missing: {} {:?}", c.text, &c.matrix[12..])),
-    );
-    out.extend(
-        extra
-            .iter()
-            .map(|c| format!("too much: {} {:?}", c.text, &c.matrix[12..])),
-    );
+    out.extend(lost.iter().map(|c| {
+        // Is there one that differs only in the additional parts?
+        let near = mine.iter().find(|m| {
+            m.text == c.text
+                && m.matrix
+                    .iter()
+                    .zip(&c.matrix)
+                    .all(|(x, y)| (x - y).abs() < 1e-3 * x.abs().max(1.0))
+        });
+        let detail = near.map(|m| more_differences(c, m)).unwrap_or_default();
+        format!(
+            "missing: {} {:?} {detail} {}",
+            c.text,
+            c.matrix,
+            c.more.as_ref().map_or("", |m| &m.0)
+        )
+    }));
+    out.extend(extra.iter().map(|c| {
+        format!(
+            "too much: {} {:?} {}",
+            c.text,
+            c.matrix,
+            c.more.as_ref().map_or("", |m| &m.0)
+        )
+    }));
     if out.is_empty() {
         let first = original.iter().zip(mine).position(|(a, b)| !same(a, b));
         if let Some(i) = first {
@@ -179,20 +340,29 @@ fn differences(original: &[Call], mine: &[Call]) -> Vec<String> {
     out
 }
 
+/// All files of `tests/data`, or those of the directory in `RENDER_WORLD_DRAWS` for longer comparisons.
 #[test]
 fn track_passes_give_the_same_draws_as_the_original() {
     let Some(mut renderer) = common::renderer() else { return };
-    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+    let data = std::env::var_os("RENDER_WORLD_DRAWS").map_or(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data"),
+        std::path::PathBuf::from,
+    );
     let mut failed = false;
-    for entry in std::fs::read_dir(data).unwrap() {
-        let name = entry.unwrap().file_name().into_string().unwrap();
-        let Some(name) = name.strip_prefix("render-world_").and_then(|n| n.strip_suffix(".txt")) else {
+    let mut paths: Vec<_> = std::fs::read_dir(data).unwrap().map(|e| e.unwrap().path()).collect();
+    paths.sort();
+    for path in paths {
+        let name = path.file_name().unwrap().to_str().unwrap();
+        if !name.starts_with("render-world_") || !name.ends_with(".txt") {
             continue;
-        };
-        let differences = compare(&mut renderer, name);
+        }
+        let differences = compare(&mut renderer, &path);
         failed |= !differences.is_empty();
         println!("{name}: {} differences", differences.len());
-        for line in differences.iter().take(25) {
+        for line in differences
+            .iter()
+            .take(std::env::var("LINES_OF_FILE").map_or(25, |n| n.parse().unwrap()))
+        {
             println!("  {line}");
         }
     }

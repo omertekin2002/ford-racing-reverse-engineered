@@ -16,7 +16,7 @@ fn main_view(size: [u32; 2], fov: f32) -> View {
 }
 
 fn japbf_fog() -> Fog {
-    Config::parse("FOG: 0.25 128 180 209\r\n").fog
+    Config::parse(b"FOG: 0.25 128 180 209\r\n").fog
 }
 
 #[test]
@@ -48,7 +48,7 @@ fn fog_of_the_configuration_files() {
         ("FOG: 0.20 255 255 179", 0x33ff_ffb3),
         ("FOG: 0.25 128 180 209", 0x3f80_b4d1),
     ] {
-        assert_eq!(Config::parse(line).fog.colour, expected, "{line}");
+        assert_eq!(Config::parse(line.as_bytes()).fog.colour, expected, "{line}");
     }
 }
 
@@ -73,12 +73,25 @@ fn free_camera() {
     let mut view = SceneFile::parse(text).unwrap().draw.views[0];
     let race = View::main(&view, 1, [1280, 720], japbf_fog(), false);
     view.free = Some(100.0);
-    let main = View::main(&view, 1, [1280, 720], japbf_fog(), true);
+    let mut main = View::main(&view, 1, [1280, 720], japbf_fog(), true);
     assert!((main.angles[0] - 1.745_33).abs() < 1e-6 && (main.angles[1] - 1.181_112_9).abs() < 1e-6);
     assert_eq!(
         (main.range, main.distance_factor),
         ([race.range[0], 30_000.0], race.distance_factor)
     );
+    // Props and cars: the factor seen live at 90 and 80 degrees and 640x480.
+    main.after_scenery();
+    assert!((main.distance_factor - 1.7020).abs() < 1e-4);
+    for (degrees, factor) in [(90.0, 1.4281), (80.0, 1.1984)] {
+        view.free = Some(degrees);
+        let mut main = View::main(&view, 1, [640, 480], japbf_fog(), true);
+        main.after_scenery();
+        assert!(
+            (main.distance_factor - factor).abs() < 1e-4,
+            "{degrees}: {}",
+            main.distance_factor
+        );
+    }
     let reflection = View::reflection(&main, 1, Target::MAIN, [1280, 720]);
     assert_eq!((main.ring, reflection.ring, reflection.range[1]), (48, 16, 30_000.0));
 }
@@ -86,17 +99,22 @@ fn free_camera() {
 #[test]
 fn texture_transforms_after_31_steps() {
     for (motion, phase, u, v) in [
-        (Motion::Waterfall, -0.308_76, [1.0, 0.0, 0.0], [0.0, 1.0, -0.2988]),
-        (Motion::Water, -0.154_38, [1.0, 0.0, 0.0], [0.0, 1.0, -0.1494]),
-        (Motion::ArrowsLeft, 0.514_600_2, [1.0, 0.0, 0.25], [0.0, 1.0, 0.0]),
+        (
+            Motion::Waterfall,
+            -0.308_759_9,
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, -0.298_799_9],
+        ),
+        (Motion::Water, -0.154_379_9, [1.0, 0.0, 0.0], [0.0, 1.0, -0.149_399_9]),
+        (Motion::ArrowsLeft, 0.514_599_7, [1.0, 0.0, 0.25], [0.0, 1.0, 0.0]),
         (
             Motion::Rotor,
-            0.573_000_1,
-            [-0.998_026_8, 0.062_789_98, 0.967_618_4],
-            [-0.062_789_98, -0.998_026_8, 1.030_408],
+            0.572_998_8,
+            [-0.998_026_3, 0.062_797_59, 0.967_614_3],
+            [-0.062_797_59, -0.998_026_3, 1.030_412],
         ),
-        (Motion::Surf, 0.085_766_67, [1.0, 0.0, 0.0], [0.0, 1.0, -0.112_363_9]),
-        (Motion::Waves, -0.167_245, [1.0, 0.0, 0.0], [0.0, 1.0, -0.161_85]),
+        (Motion::Surf, 0.085_766_59, [1.0, 0.0, 0.0], [0.0, 1.0, -0.112_363_9]),
+        (Motion::Waves, -0.167_244_9, [1.0, 0.0, 0.0], [0.0, 1.0, -0.161_849_9]),
         (
             Motion::Waves2,
             -0.028_302_99,
@@ -109,10 +127,10 @@ fn texture_transforms_after_31_steps() {
             rows = motion.rows(p);
             p = motion.step(p, 0.0166);
         }
-        assert!((p - phase).abs() < 1e-5, "{motion:?}: phase {p}, original {phase}");
+        assert!((p - phase).abs() < 1e-7, "{motion:?}: phase {p}, original {phase}");
         for (row, expected) in rows.iter().zip([u, v]) {
             for (x, y) in row.iter().zip(expected) {
-                assert!((x - y).abs() < 1e-5, "{motion:?}: {rows:?}, original {u:?} {v:?}");
+                assert!((x - y).abs() < 6e-7, "{motion:?}: {rows:?}, original {u:?} {v:?}");
             }
         }
     }
@@ -134,5 +152,5 @@ fn frames_of_an_animated_texture() {
             texture.shown
         })
         .collect();
-    assert_eq!(shown, [0, 0, 2, 2, 3, 3, 3, 1, 1]);
+    assert_eq!(shown, [0, 0, 2, 2, 2, 3, 3, 1, 1]);
 }

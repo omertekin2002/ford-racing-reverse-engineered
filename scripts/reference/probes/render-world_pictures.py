@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Pictures of the track alone from the ORIGINAL, each with the scene file that fr3-render needs to draw the same picture.
 
-  render-world_pictures.py N OUTDIR TRACK[:u[,u..]][@snapshot] ... [--size 640x480] [--dof] [--split]
+  render-world_pictures.py N OUTDIR TRACK[:u[,u..]][@snapshot] ... [--size 640x480] [--dof] [--split] [--random COUNT] [--seed S] [--mode MODE]
 u = places on the lap (fraction, camera 2.2 m above the line looking along it; 0 = the race camera); default 0,0.13,0.37,0.61,0.86.
-For each place OUTDIR/TRACK_i.png and .txt. --split: two players, both with the same camera. With @snapshot also a snapshot directory OUTDIR/TRACK_i.snap for render-world_draws.py.
+For each place OUTDIR/TRACK_i.png and .txt. --split: two players. --random: COUNT pictures from random places near the lap in any direction
+with random zoom, each player with a camera of its own. With @snapshot also a snapshot directory OUTDIR/TRACK_i.snap for render-world_draws.py.
 The race stands after GO. Switched off by RET patches: cars, their shadows and lamps, skid marks, particles, HUD, streaks, blur; the animations stand still.
-The camera comes from a buffer that a small hook copies over both views at the start of every frame.
+The cameras come from buffers that a small hook copies over the views at the start of every frame.
 Importable: scene_text(rd, size, dof) works on a live game and on an emulator."""
 
+import math
 import os
+import random
 import struct
 import sys
 import time
@@ -33,7 +36,7 @@ OFF = dict(
 ANIMATE = (0x464260, 0x464910)
 
 
-def scene_text(rd, track, size, dof=0, camera=VIEW + 0x258, players=1):
+def scene_text(rd, track, size, dof=0, camera=VIEW + 0x258, players=1, fovs=None):
     def u(a, n=1):
         return (lambda v: v[0] if n == 1 else v)(
             struct.unpack(f"<{n}I", rd(a, 4 * n))
@@ -48,11 +51,13 @@ def scene_text(rd, track, size, dof=0, camera=VIEW + 0x258, players=1):
         return rd(a, 40).split(b"\0")[0].decode("latin1").upper()
     def nums(v):
         return " ".join(repr(float(x)) for x in v)
-    import math
 
     out = [f"track {track}", f"players {players}", "size %d %d" % size]
-    fov = math.degrees(f(VIEW + 0x2B4))
-    out += [f"view {fov!r} {dof} " + nums(rows(camera))] * players
+    # `camera` is the matrix of player 1; that of player 2 is one view struct farther
+    for p in range(players):
+        v = VIEW + p * 0x840
+        fov = math.degrees(fovs[p] if fovs else f(v + 0x2B4))
+        out.append(f"view {fov!r} {dof} " + nums(rows(camera + p * 0x840)))
     db = 0x751B40 + (u(0x894DA0) >> 8 & 15) * 0x118
     names = u(db + 0x98)
     kinds = {}
@@ -98,23 +103,52 @@ def scene_text(rd, track, size, dof=0, camera=VIEW + 0x258, players=1):
     return "\n".join(out) + "\n"
 
 
+MIRROR = 0x2C0  # the view of a mirror, never drawn: its struct holds the wanted camera of each player
+FOV = HOOK + 0x80  # wanted horizontal angle at 4:3 of each player
+
+
 def install(g):
-    """Hook at the start of the frame: copies 64 bytes of camera over the matrices of the main and the reflection view."""
-    data = HOOK + 0x60
-    views = [VIEW + p * 0x840 + t + 0x258 for p in range(2) for t in (0, 0x580)]
-    n = 2 + 10 * len(views)
-    code = b"\x60\xfc"
-    for v in views:
-        code += b"\xbf" + struct.pack("<I", v)
-        code += b"\xe8" + struct.pack("<i", n + 6 - len(code) - 5)
-    code += b"\x61\xe9" + struct.pack("<i", 0x51A710 - (HOOK + n + 6))
-    # copy; then +0x298 = 0: the cells about the camera are shown, not those about the car
-    code += b"\xbe" + struct.pack("<I", data) + b"\x6a\x10\x59\xf3\xa5\x83\x27\0\xc3"
-    assert len(code) <= 0x60
-    g.wr(data, g.rd(VIEW + 0x258, 64))
-    g.wr(HOOK, code)
+    """Hook at the start of the frame: copies the camera over the main and the reflection view and the angle over +0x2b4, from
+    which the game makes angles and near plane right after it, and clears +0x298, so that the cells about the camera are shown, not those about the car. Returns the address of player 1's camera."""
+    table = b""
+    for p in range(2):
+        v = VIEW + p * 0x840
+        w = v + MIRROR
+        g.wr(FOV + 4 * p, g.rd(v + 0x2B4, 4))
+        g.wr(w + 0x258, g.rd(v + 0x258, 64))
+        g.w32(w + 0x298, 0)
+        for t in (0, 0x580):
+            table += struct.pack("<3I", w + 0x258, v + t + 0x258, 17)
+        table += struct.pack("<3I", FOV + 4 * p, v + 0x2B4, 1)
+    table += bytes(4)
+    code = b"\x60\xfc\xbb" + struct.pack("<I", HOOK + 0x30)
+    code += b"\x8b\x33\x85\xf6\x74\x0d\x8b\x7b\x04\x8b\x4b\x08\xf3\xa5\x83\xc3\x0c\xeb\xed\x61"
+    code += b"\xe9" + struct.pack("<i", 0x51A710 - (HOOK + len(code) + 5))
+    assert len(code) <= 0x30 and 0x30 + len(table) <= 0x80
+    g.wr(HOOK, code + bytes(0x30 - len(code)) + table)
     g.wr(0x51A7A7, b"\xe8" + struct.pack("<i", HOOK - 0x51A7AC))
-    return data
+    return VIEW + MIRROR + 0x258
+
+
+def aim(g, player, camera, fov):
+    """Sets camera and horizontal angle at 4:3 (radians) of a player."""
+    g.wr(FOV + 4 * player, struct.pack("<f", fov))
+    g.wr(VIEW + player * 0x840 + MIRROR + 0x258, camera)
+
+
+def random_camera(g, rnd):
+    """A place near the racing line, any direction."""
+    m = list(struct.unpack("<16f", camera_at(g, rnd.random(), rnd.choice([1.5, 3, 8, 20]))))
+    m[12] += rnd.uniform(-12, 12)
+    m[14] += rnd.uniform(-12, 12)
+    yaw, pitch = rnd.uniform(-math.pi, math.pi), rnd.uniform(-0.35, 0.3)
+    roll = rnd.choice([0, 0, rnd.uniform(-0.6, 0.6)])
+    sy, cy, sp, cp = math.sin(yaw), math.cos(yaw), math.sin(pitch), math.cos(pitch)
+    r, u, f = (cy, 0, -sy), (-sy * sp, cp, -cy * sp), (sy * cp, sp, cy * cp)
+    s, c = math.sin(roll), math.cos(roll)
+    right = [c * a + s * b for a, b in zip(r, u)]
+    up = [c * b - s * a for a, b in zip(r, u)]
+    return struct.pack("<16f", *right, 0, *up, 0, *f, 0, *m[12:15], 1)
 
 
 def off(g, *names, on=False):
@@ -160,6 +194,19 @@ def main():
         i = a.index("--size")
         size = a[i + 1]
         del a[i : i + 2]
+    count, seed, mode = 0, 1, "RACING"
+    if "--random" in a:
+        i = a.index("--random")
+        count = int(a[i + 1])
+        del a[i : i + 2]
+    if "--seed" in a:
+        i = a.index("--seed")
+        seed = int(a[i + 1])
+        del a[i : i + 2]
+    if "--mode" in a:
+        i = a.index("--mode")
+        mode = a[i + 1]
+        del a[i : i + 2]
     n, out = int(a[0]), a[1]
     os.makedirs(out, exist_ok=True)
     wh = tuple(map(int, size.split("x")))
@@ -171,9 +218,9 @@ def main():
             with Game(n, size=size) as g:
                 g.unlock_all()
                 if split:
-                    g.race(t, car="COBRA", p2="MUSTANG_GT03", laps=2, ai=0, flow=3)
+                    g.race(t, car="COBRA", p2="MUSTANG_GT03", laps=2, ai=0, flow=3, mode=mode)
                 else:
-                    g.race(t, car="COBRA", laps=2, ai=1)
+                    g.race(t, car="COBRA", laps=2, ai=1, mode=mode)
                 g.wait_go()
                 g.handover()
                 g.freeze()
@@ -184,8 +231,16 @@ def main():
                 off(g, *OFF)
                 g.step(2)
                 off(g, *ANIMATE)
-                for i, u in enumerate(us):
-                    g.wr(data, own if u == 0 else camera_at(g, u))
+                rnd = random.Random(f"{seed} {t}")
+                players = 2 if split else 1
+                for i, u in enumerate([-1] * count or us):
+                    fovs = [g._f(VIEW + p * 0x840 + 0x2B4) for p in range(players)]
+                    for p in range(players):
+                        if u < 0:
+                            fovs[p] = math.radians(rnd.choice([70, rnd.uniform(15, 70), rnd.uniform(70, 110)]))
+                            aim(g, p, random_camera(g, rnd), fovs[p])
+                        else:
+                            g.wr(data + p * 0x840, own if u == 0 else camera_at(g, u))
                     if dof:
                         g.w32(D + 0x44, 1)
                     # the flares need the answer to an occlusion query of an earlier frame
@@ -194,7 +249,7 @@ def main():
                         time.sleep(0.6)
                     g.shot(f"{out}/{t}_{i}.png")
                     open(f"{out}/{t}_{i}.txt", "w").write(
-                        scene_text(g.rd, t, wh, int(dof), data, 2 if split else 1)
+                        scene_text(g.rd, t, wh, int(dof), data, players, fovs)
                     )
                     if snap:
                         g.snapshot(f"{out}/{t}_{i}.snap")

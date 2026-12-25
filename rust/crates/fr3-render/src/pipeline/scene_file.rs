@@ -13,8 +13,9 @@
 //! frame ANIMATED1 ANIMATED1_2                texture and the picture that it shows
 //! mover N TIME SKELETON_TIME VISIBLE         object of T_ANIMATIONS
 //! skeleton N TIME                            placed object with a skeleton, in cell order
-//! centre X Y Z                               middle of the cells that are shown; without it the camera
+//! centre X Y Z                               middle of the cells that a view shows, one line for each; without it the camera
 //! prop RECORD PART VISIBLE m00 .. m32        movable object of the track; PART -1 for one that is whole
+//! cone SHAPE VISIBLE m00 .. m32              object of a mode, by its shape in 3DDATA/MISC, or `token`, `badtoken`
 //! ```
 
 use fr3_api::draw::{PropDraw, PropModel, RaceDraw, View};
@@ -41,8 +42,8 @@ pub struct SceneFile {
     pub movers: Vec<(usize, f32, f32, bool)>,
     /// Skeletons of placed objects: number and time.
     pub skeletons: Vec<(usize, f32)>,
-    /// Middle of the shown cells.
-    pub centre: Option<[f32; 3]>,
+    /// Middle of the shown cells of each view.
+    pub centres: Vec<[f32; 3]>,
 }
 
 fn matrix(v: &[f32]) -> Option<Mat> {
@@ -111,7 +112,7 @@ impl SceneFile {
             }
             "frame" => self.frames.push((word(0)?.to_owned(), word(1)?.to_owned())),
             "mover" => self.movers.push((index(0)?, number(1)?, number(2)?, number(3)? != 0.0)),
-            "centre" => self.centre = Some([number(0)?, number(1)?, number(2)?]),
+            "centre" => self.centres.push([number(0)?, number(1)?, number(2)?]),
             "skeleton" => self.skeletons.push((index(0)?, number(1)?)),
             "prop" => self.draw.props.push(PropDraw {
                 model: match word(1)?.parse::<i32>().ok()? {
@@ -120,6 +121,15 @@ impl SceneFile {
                 },
                 visible: number(2)? != 0.0,
                 matrix: matrix(numbers.get(3..)?)?,
+            }),
+            "cone" => self.draw.props.push(PropDraw {
+                model: match word(0)? {
+                    "token" => PropModel::Token,
+                    "badtoken" => PropModel::BadToken,
+                    name => PropModel::Cone(name.to_owned()),
+                },
+                visible: number(1)? != 0.0,
+                matrix: matrix(numbers.get(2..)?)?,
             }),
             _ => return None,
         }
@@ -130,6 +140,7 @@ impl SceneFile {
     pub fn apply(&self, world: &mut World) {
         let set = world.scene().set.clone();
         let state = &mut world.animations;
+        state.frozen = true;
         for (number, time, skeleton, visible) in &self.movers {
             if let Some(mover) = state.movers.get_mut(*number) {
                 mover.time = *time;
@@ -142,7 +153,7 @@ impl SceneFile {
                 skeleton.1 = *time;
             }
         }
-        world.centre = self.centre;
+        world.centres.clone_from(&self.centres);
         let state = &mut world.animations;
         for (name, shown) in &self.frames {
             let find = |name: &str| set.textures.iter().position(|t| t.name == name);

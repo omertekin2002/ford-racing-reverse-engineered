@@ -4,17 +4,20 @@
 
 mod common;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use common::{FORMAT, SIZE};
 use fr3_api::ui2d::{DrawList, Layer, Prim};
 use fr3_render::pipeline::OriginalRenderer;
 use fr3_render::pipeline::scene_file::SceneFile;
 
-/// Compares one picture: parts of the pixels that are equal and that differ by at most 2 of 255.
-fn compare(renderer: &mut OriginalRenderer, device: &wgpu::Device, queue: &wgpu::Queue, name: &str) -> [f64; 2] {
-    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/data/render-world-picture_{name}"));
-    let scene = SceneFile::parse(&std::fs::read_to_string(base.with_extension("txt")).unwrap()).unwrap();
+fn data(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data").join(name)
+}
+
+/// Loads the track of a scene file and draws it.
+fn draw(renderer: &mut OriginalRenderer, device: &wgpu::Device, queue: &wgpu::Queue, path: &Path) -> Vec<[u8; 4]> {
+    let scene = SceneFile::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
     assert_eq!(scene.size, SIZE);
     renderer.load_race(&scene.track, scene.players, &[]).unwrap();
     scene.apply(renderer.world_mut().unwrap());
@@ -28,7 +31,13 @@ fn compare(renderer: &mut OriginalRenderer, device: &wgpu::Device, queue: &wgpu:
     for _ in 0..2 {
         renderer.draw(&view, scene.size, Some(&scene.draw), false, &list);
     }
-    let port = common::pixels(device, queue, &texture);
+    common::pixels(device, queue, &texture)
+}
+
+/// Compares one picture: parts of the pixels that are equal and that differ by at most 2 of 255.
+fn compare(renderer: &mut OriginalRenderer, device: &wgpu::Device, queue: &wgpu::Queue, name: &str) -> [f64; 2] {
+    let base = data(&format!("render-world-picture_{name}"));
+    let port = draw(renderer, device, queue, &base.with_extension("txt"));
     let file = std::io::BufReader::new(std::fs::File::open(base.with_extension("png")).unwrap());
     let mut reader = png::Decoder::new(file).read_info().unwrap();
     let mut original = vec![0; reader.output_buffer_size().unwrap()];
@@ -50,7 +59,22 @@ fn pictures_equal_screenshots_of_the_original() {
     };
     let mut renderer = OriginalRenderer::new(&device, &queue, FORMAT, files);
     let mut failed = false;
-    for name in ["tmonza", "tspring", "trock", "bayaf", "jungc-split", "desa-dof"] {
+    for name in [
+        // These three have no sun: they come first, see below.
+        "tmonza",
+        "tspring",
+        "trock",
+        "bayaf",
+        "jungc-split",
+        "jungc-split2",
+        "alascf-lamps",
+        "desa-dof",
+        "tmonza-glint",
+    ] {
+        if name == "tmonza-glint" {
+            // The original had a race on SANTA1F before: its sun still shines on the road (0x894dec).
+            draw(&mut renderer, &device, &queue, &data("render-world-scene_santa1f.txt"));
+        }
         let [equal, close] = compare(&mut renderer, &device, &queue, name);
         println!("{name}: {equal:.4} equal, {close:.4} within 2");
         failed |= equal < 0.96 || close < 0.9995;

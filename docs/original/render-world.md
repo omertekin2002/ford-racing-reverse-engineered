@@ -214,7 +214,8 @@ Two steps. (The track light's colour with alpha is used when SKYDOME has no `SPE
 
        screen += lerp(fogColour, tex.rgb * S.rgb, F) * alphaBuffer
 
-The alpha buffer is cleared again before pass 5, so the glint does not feed the bloom.
+The alpha buffer is cleared again before pass 5, so the glint does not feed the bloom. Only pass 4 of main views has the glint: its switch (`4419b0`) is off for reflections and stays off after pass 4, so objects with f & 8 (boats and
+houses of FLORC) have none.
 
 ### 4.5 Reflective parts (f & 0x10): windows on the FR2 tracks
 
@@ -262,8 +263,9 @@ direction (xyzw), +0x30 colour RGBA, +0x40 ambient RGBA, +0x54 light type index.
 
 * Track light: `SUNLIGHT` in `T_OBJECTS`: direction L (pointing **away** from the sun), colour, ambient. Without it: L = (0, -1, 0), colour RGBA (128, 0, 128, 0), ambient (128, 0, 128, 128) (sic); every shipped track has one.
 * Flare: `SUNLIGHT` in the **SKYDOME** shape: D = normalise(-position); colour from +0x30, alpha 255. No such light: no flare. The glint sprite is then still drawn from the stored position, which is (0, 0, 0) at program start (nothing drawn)
-  but **keeps the value of the last frame of the previous track that had one** (`465440` is its only writer): read from code, not seen live. 30 folders have none: ALASBF/R, ALASCF/R, BAYC, ICECF/R, JAPAF/R, JUNGB, SPRING, SPRING2, SUN1F/R and most of the `T...` circuits.
+  but **keeps the value of the last frame of the previous track that had one** (`465440` is its only writer; live: TMONZA after SANTA1F has a glint on the road, TMONZA alone has none). 30 folders have none: ALASBF/R, ALASCF/R, BAYC, ICECF/R, JAPAF/R, JUNGB, SPRING, SPRING2, SUN1F/R and most of the `T...` circuits.
   There is one stored position for both players: in split screen both glints use the camera of player 2 (written last in pass 2).
+* The alpha of the ambient colour scales all reflections (`441a50`): full on JAPBF, 0x60/255 on DESA.
 * Glint colour: `SPECULAR_REFLECTION` in SKYDOME, its +0x30 colour with alpha; else the track light's colour.
 
 * **Light areas**: every light of `T_OBJECTS` whose word 10 names a group of triangles (`461c30`, in x, z; cells without ground know none, and a cell gets a triangle only if all its corners lie in the cell or one of its sides crosses a side of the cell (`461f20`): **a triangle around a whole cell is forgotten**, there the track's light holds). The first light, in file order, with a triangle around the position holds (`465550`, only one winding counts). Movable objects
@@ -349,7 +351,8 @@ more than 8/640 of the width outside the picture, however large the quad is.
 
 **Visibility**: a small quad (table size, in 640x480 units) is drawn against the Z buffer with an occlusion query; its depth is that of a point **1.5 m nearer** to the camera than the flare (`z_ndc` below is this depth too);
 visible = drawn pixels / quad pixels, .sat. The result of the **previous finished** query is used, so it lags a frame or more.
-Original bug: while a query is unfinished `41e6e0` stores an unset word of the stack as its pixel count (seen: 1034918667), which counts as fully visible: a hidden sun can shine through a building for a frame. Pictures taken in such a frame differ (`deviations.md`).
+Original bug: while a query is unfinished `41e6e0` stores an unset word of the stack as its pixel count (seen: 1034918667), which counts as fully visible: a hidden sun can shine through a building for a frame. Pictures taken in such a frame differ (`deviations.md`). In split screen both suns use the same query (slot 0, last argument of `46edd0`),
+so with both on screen one of them gets the unset word nearly always.
 
 **Size and colour** (`445c10`), h = half size in pixels, focal = H / (2 tan(vfov/2)); every byte product is truncated:
 
@@ -480,4 +483,3 @@ Track light L, colour, ambient: DESA (-0.81954, -0.41672, 0.39332) 65b2b2b2 604c
 
 * What the unused part bits (f & 0x20, g bits 0x02, 0x04, 0x10..0x80) meant to the exporter: UNVERIFIED. No drawing code reads them.
 * Particles, smoke, skid marks, snow, sparks, leaves, speed streaks and boost blur are in `effects.md`; two-player views in `multiplayer.md` (§3).
-* The glint left over from an earlier track (§4.7) was read from the code only: UNVERIFIED live.

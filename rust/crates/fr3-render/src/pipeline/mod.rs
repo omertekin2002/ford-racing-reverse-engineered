@@ -40,7 +40,7 @@ use std::sync::Arc;
 use fr3_api::draw::RaceDraw;
 use fr3_api::ui2d::{DrawList, Layer, Prim};
 
-use gpu::{Draw, Frame, Gpu, Sampler, Stats, Target, TexId};
+use gpu::{Draw, Frame, Gpu, Sampler, Stats, Target};
 use math::M4;
 use model::ModelSet;
 use object::{Look, Object, ObjectQueue, Translucents};
@@ -59,8 +59,10 @@ pub struct RaceView {
     pub index: usize,
     /// Main view.
     pub main: View,
-    /// The picture that this player's cars reflect: the same target for all players.
+    /// The picture that this player's cars reflect. Each player has one (0x4431d0).
     pub reflection: View,
+    /// Shaders and pictures for the cars and the translucent surfaces of the main view: [`Race::look`] with that picture.
+    pub look: Look,
     /// Translucent surfaces of the main view.
     pub translucents: Translucents,
     /// Translucent surfaces of the reflection.
@@ -74,9 +76,10 @@ pub struct RaceView {
 }
 
 impl RaceView {
-    fn new(index: usize, players: usize, main: View, reflection: Target, window: [u32; 2]) -> Self {
+    fn new(index: usize, players: usize, main: View, reflection: Target, window: [u32; 2], look: Look) -> Self {
         Self {
             index,
+            look,
             reflection: View::reflection(&main, players, reflection, window),
             main,
             translucents: Translucents::default(),
@@ -97,7 +100,7 @@ pub struct Race<'a> {
     pub world: &'a World,
     /// `3DDATA/MISC`.
     pub misc: &'a Arc<ModelSet>,
-    /// Shaders and pictures for surfaces.
+    /// Shaders and pictures for surfaces. Nothing is reflected with it; [`RaceView::look`] has the picture.
     pub look: &'a Look,
     /// Whether the simulation has made a step since the last frame.
     pub new_step: bool,
@@ -177,9 +180,12 @@ pub struct OriginalRenderer {
     look: Look,
     flares: FlarePainter,
     post: Post,
-    reflection: Target,
+    reflections: [Target; 2],
     misc: Option<Arc<ModelSet>>,
     race: Option<Loaded>,
+    /// Position of the sun for the view that was drawn last (0x894dec). There is one for both players, and on a track
+    /// whose sky has no sun it keeps the value of the race before: the glint on the road follows it.
+    sun: [f32; 3],
 }
 
 impl OriginalRenderer {
@@ -189,7 +195,7 @@ impl OriginalRenderer {
         let look = Look::new(&mut gpu);
         let flares = FlarePainter::new(&mut gpu);
         let post = Post::new(&mut gpu);
-        let reflection = gpu.target("reflection", [256, 256], true);
+        let reflections = [(); 2].map(|()| gpu.target("reflection", [256, 256], true));
         let parts = vec![
             cars::passes(&mut gpu, &files),
             effects::passes(&mut gpu, &files),
@@ -203,9 +209,10 @@ impl OriginalRenderer {
             look,
             flares,
             post,
-            reflection,
+            reflections,
             misc: None,
             race: None,
+            sun: [0.0; 3],
         }
     }
 
@@ -246,6 +253,11 @@ impl OriginalRenderer {
         self.race.as_mut().map(|r| &mut r.world)
     }
 
+    /// `3DDATA/MISC`, once a race was loaded.
+    pub fn misc(&self) -> Option<&Arc<ModelSet>> {
+        self.misc.as_ref()
+    }
+
     /// The device objects, for tools that read pictures back.
     pub fn gpu(&self) -> &Gpu {
         &self.gpu
@@ -274,8 +286,9 @@ impl OriginalRenderer {
                         parts: &mut self.parts,
                         flares: &self.flares,
                         post: &mut self.post,
-                        reflection: self.reflection,
+                        reflections: self.reflections,
                         look: self.look,
+                        sun: &mut self.sun,
                     };
                     parts.draw(&mut frame, loaded, misc, draw, new_step);
                     scene_drawn = true;
@@ -302,8 +315,9 @@ impl OriginalRenderer {
                 parts: &mut self.parts,
                 flares: &self.flares,
                 post: &mut self.post,
-                reflection: self.reflection,
+                reflections: self.reflections,
                 look: self.look,
+                sun: &mut self.sun,
             };
             parts.draw(&mut frame, loaded, misc, draw, false);
         }
@@ -315,8 +329,9 @@ struct SceneParts<'a> {
     parts: &'a mut [Box<dyn Passes>],
     flares: &'a FlarePainter,
     post: &'a mut Post,
-    reflection: Target,
+    reflections: [Target; 2],
     look: Look,
+    sun: &'a mut [f32; 3],
 }
 
 impl SceneParts<'_> {
@@ -337,16 +352,13 @@ impl SceneParts<'_> {
         let eye = draw.views[0].camera.pos;
         let dt = if new_step { draw.animation_dt } else { 0.0 };
         loaded.world.animate(dt, [eye.x, eye.y, eye.z]);
+        loaded.props.place(&loaded.world, &draw.props);
         let Loaded { world, props } = &*loaded;
         world.look(&mut self.look);
-        self.look.reflection = (frame.gpu.target_texture(self.reflection), Sampler::CLAMP);
+        // Ground and scenery reflect nothing: the picture is switched off for passes 2, 4 and 5 (0x442e90).
         let look = self.look;
         // The glint belongs to main views, and a picture cannot reflect itself.
-        let plain = Look {
-            glint: None,
-            reflection: (TexId::BLACK, Sampler::CLAMP),
-            ..look
-        };
+        let plain = Look { glint: None, ..look };
         let free_camera = draw.views.iter().any(|v| v.free.is_some());
         let mut views: Vec<_> = draw
             .views
@@ -354,12 +366,17 @@ impl SceneParts<'_> {
             .enumerate()
             .map(|(index, view)| {
                 let mut main = View::main(view, draw.views.len(), window, fog, free_camera);
-                if let Some(centre) = world.centre {
-                    main.centre = centre;
+                if let Some(centre) = world.centres.get(index) {
+                    main.centre = *centre;
                 } else if let Some(car) = draw.cars.iter().find(|c| c.car == view.car && !c.ghost) {
                     main.centre = M4::from(&car.matrix).position();
                 }
-                RaceView::new(index, draw.views.len(), main, self.reflection, window)
+                let target = self.reflections[index.min(1)];
+                let look = Look {
+                    reflection: (frame.gpu.target_texture(target), Sampler::CLAMP),
+                    ..look
+                };
+                RaceView::new(index, draw.views.len(), main, target, window, look)
             })
             .collect();
         let race = Race {
@@ -382,6 +399,9 @@ impl SceneParts<'_> {
                     frame.clear(Some([0.0; 4]), true);
                 }
                 world.draw_sky(frame, view, look);
+                if let Some(sun) = world.sun_position(view) {
+                    *self.sun = sun;
+                }
             }
         }
         // 3: shadow pictures
@@ -398,7 +418,7 @@ impl SceneParts<'_> {
             v.sectors = queue.objects().cloned().collect();
             v.main.begin(frame);
             post::clear_alpha(frame, &v.main);
-            world.draw_glint_mask(frame, &v.main);
+            world.draw_glint_mask(frame, &v.main, *self.sun);
             let (main, sectors, player) = (&v.main, &v.sectors, v.index);
             queue.draw(frame, main, &look, &mut v.translucents, &mut |frame| {
                 for part in self.parts.iter_mut() {
@@ -418,27 +438,33 @@ impl SceneParts<'_> {
                 part.ground_marks(frame, race, &v.reflection, v.index);
             }
         }
+        // The switch of the glint is off after the last reflection (0x4419b0): objects never have one.
+        let look = plain;
+        views.iter_mut().for_each(|v| v.look.glint = None);
         // 5: objects
         frame.pass = 5;
         for v in &mut views {
             let mut queue = ObjectQueue::default();
-            for (view, cells, look, translucents) in [
-                (&v.main, &v.cells, &look, &mut v.translucents),
-                (&v.reflection, &v.reflected_cells, &plain, &mut v.reflected_translucents),
+            for (view, cells, translucents) in [
+                (&v.main, &v.cells, &mut v.translucents),
+                (&v.reflection, &v.reflected_cells, &mut v.reflected_translucents),
             ] {
                 view.begin(frame);
                 post::clear_alpha(frame, view);
                 world.queue_objects(view, cells, &draw.props, &mut queue);
-                queue.draw(frame, view, look, translucents, &mut |_| {});
+                queue.draw(frame, view, &look, translucents, &mut |_| {});
             }
         }
         // 6: cones and tokens; 8: cars
         frame.pass = 6;
+        views.iter_mut().for_each(|v| v.main.after_scenery());
+        // The picture that was set last, in the frame before: that of the last view.
+        let last = views.last().map_or(look, |v| v.look);
         for v in &mut views {
             let mut queue = ObjectQueue::default();
             v.main.begin(frame);
             props.queue(&v.main, world, &draw.props, &mut queue);
-            queue.draw(frame, &v.main, &look, &mut v.translucents, &mut |_| {});
+            queue.draw(frame, &v.main, &last, &mut v.translucents, &mut |_| {});
         }
         frame.pass = 8;
         for v in &mut views {
@@ -447,7 +473,7 @@ impl SceneParts<'_> {
             for part in self.parts.iter_mut() {
                 part.queue_cars(race, &v.main, v.index, &mut queue);
             }
-            queue.draw(frame, &v.main, &look, &mut v.translucents, &mut |_| {});
+            queue.draw(frame, &v.main, &v.look, &mut v.translucents, &mut |_| {});
         }
         // 9: translucent surfaces, without fog from here on
         frame.pass = 9;
@@ -455,7 +481,7 @@ impl SceneParts<'_> {
             v.main.fog_on = false;
             v.reflection.fog_on = false;
             v.main.begin(frame);
-            v.translucents.draw(frame, &v.main, &look);
+            v.translucents.draw(frame, &v.main, &v.look);
             v.reflection.begin(frame);
             v.reflected_translucents.draw(frame, &v.reflection, &plain);
         }

@@ -46,37 +46,21 @@ pub struct Config {
 }
 
 impl Config {
-    /// Reads the file; a missing one gives the default of every value.
-    pub fn parse(text: &str) -> Self {
-        let mut config = Self {
+    /// Reads the file (`fr3_formats::data::tracks`); a missing one gives the default of every value.
+    pub fn parse(text: &[u8]) -> Self {
+        let file = fr3_formats::data::tracks::Config::parse(text);
+        let [start, end] = fr3_formats::data::tracks::FOG_RANGE;
+        let [r, g, b, a] = file.fog;
+        Self {
             fog: Fog {
-                colour: 0,
-                start: 45.0,
-                end: 550.0,
+                colour: u32::from_be_bytes([a, r, g, b]),
+                start,
+                end,
             },
-            headlights: 1.0,
-            sun_size: 0.25,
-            snow: 0.0,
-        };
-        for line in text.lines().filter(|l| !l.starts_with("//")) {
-            let line = line.to_ascii_uppercase();
-            let Some((key, values)) = line.split_once(':') else {
-                continue;
-            };
-            let numbers: Vec<f32> = values.split_ascii_whitespace().map_while(|v| v.parse().ok()).collect();
-            let Some(&first) = numbers.first() else { continue };
-            match key {
-                "FOG" => {
-                    let byte = |i: usize| numbers.get(i).map_or(0, |v| *v as i32 as u8);
-                    config.fog.colour = u32::from_be_bytes([(first * 255.0) as i32 as u8, byte(1), byte(2), byte(3)]);
-                }
-                "CAR_HEADLIGHT_STRENGTH" => config.headlights = first,
-                "SUN_FLARE_SIZE" => config.sun_size = first.max(0.0001),
-                "SNOW_DENSITY" => config.snow = first,
-                _ => {}
-            }
+            headlights: file.headlights,
+            sun_size: file.sun_flare,
+            snow: file.snow,
         }
-        config
     }
 }
 
@@ -104,15 +88,13 @@ impl Lights {
         let mut sun = Lighting {
             direction: [0.0, -1.0, 0.0, 0.0],
             diffuse: [purple, 0.0, purple, 0.0],
-            ambient: [purple, 0.0, purple, 1.0],
+            ambient: [purple, 0.0, purple, purple],
         };
         if let Some(light) = objects.and_then(|o| set.light(o, "SUNLIGHT")) {
-            let ambient = bytes(light.ambient);
             sun = Lighting {
                 direction: light.direction,
                 diffuse: bytes(light.colour),
-                // 0x465510: the ambient light always reflects in full.
-                ambient: [ambient[0], ambient[1], ambient[2], 1.0],
+                ambient: bytes(light.ambient),
             };
         }
         let flare = sky.and_then(|s| set.light(s, "SUNLIGHT")).map(|light| {
@@ -173,8 +155,8 @@ pub struct World {
     small_sky: Option<usize>,
     /// Movements.
     pub animations: Animations,
-    /// Middle of the shown cells for tests, in place of the car's position.
-    pub centre: Option<[f32; 3]>,
+    /// Middle of the shown cells of each view for tests, in place of the car's position.
+    pub centres: Vec<[f32; 3]>,
     objects_shape: Option<usize>,
     glint_mask: Option<(TexId, Sampler)>,
     glint: Option<(TexId, Sampler)>,
@@ -189,9 +171,7 @@ impl World {
     pub fn load(gpu: &mut Gpu, files: &Files, track: &str, players: usize) -> Result<Self, String> {
         let track = track.to_ascii_uppercase();
         let set = Arc::new(ModelSet::load(gpu, files, &format!("3DDATA/TRACKS/{track}"))?);
-        let config = files(&format!("3DDATA/TRACKS/CONFIGS/{track}.CFG"))
-            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-            .unwrap_or_default();
+        let config = files(&format!("3DDATA/TRACKS/CONFIGS/{track}.CFG")).unwrap_or_default();
         let sky = set.shape("SKYDOME");
         let ground = set
             .shape(&format!("{track}_CUT_UP"))
@@ -254,7 +234,7 @@ impl World {
             sky,
             small_sky: set.shape("MINI_SKYDOME"),
             animations,
-            centre: None,
+            centres: Vec::new(),
             objects_shape,
             glint_mask: texture("SPECULAR_SPRITE"),
             glint: texture("TRACK_SPECULAR"),
@@ -437,13 +417,19 @@ impl World {
         }
     }
 
+    /// Where the sun stands for the camera of a view, if the sky has one (0x465440).
+    pub fn sun_position(&self, view: &View) -> Option<[f32; 3]> {
+        let (direction, _) = self.lights.flare?;
+        let eye = view.eye();
+        Some(std::array::from_fn(|i| eye[i] - direction[i] * SUN_DISTANCE))
+    }
+
     /// The sun's flare for a main view (0x465440).
     pub fn sun(&self, view: &View) -> Option<Flare> {
-        let (direction, colour) = self.lights.flare?;
-        let eye = view.eye();
+        let (_, colour) = self.lights.flare?;
         Some(Flare {
             kind: FlareKind::Sun,
-            position: std::array::from_fn(|i| eye[i] - direction[i] * SUN_DISTANCE),
+            position: self.sun_position(view)?,
             direction: [0.0; 3],
             colour,
             size: self.config.sun_size,
@@ -451,20 +437,20 @@ impl World {
         })
     }
 
-    /// Draws the mask of the sun glint into the alpha of the picture (0x446ea0).
-    pub fn draw_glint_mask(&self, frame: &mut Frame<'_>, view: &View) {
-        let (Some(texture), Some((direction, _))) = (self.glint_mask, self.lights.flare) else {
-            return;
-        };
-        let eye = view.eye();
-        let sun = std::array::from_fn(|i| eye[i] - direction[i] * SUN_DISTANCE);
-        post::glint_mask(frame, view, texture, sun);
+    /// Draws the mask of the sun glint into the alpha of the picture (0x446ea0). `sun` is the position that
+    /// [`World::sun_position`] gave last, whatever the view or even the track.
+    pub fn draw_glint_mask(&self, frame: &mut Frame<'_>, view: &View, sun: [f32; 3]) {
+        if let Some(texture) = self.glint_mask {
+            post::glint_mask(frame, view, texture, sun);
+        }
     }
 }
 
 /// Models that modes put on the track: cones and tokens (0x516170). They come from `3DDATA/MISC`.
 pub struct ModeProps {
     scene: Arc<Scene>,
+    /// The cell in which each prop stood when the race began. It stays there when a car knocks it away (0x515fa0).
+    cells: Vec<Option<grid::CellIndex>>,
 }
 
 impl ModeProps {
@@ -473,16 +459,36 @@ impl ModeProps {
         let mut scene = Scene::new(misc);
         scene.light = world.lights.sun;
         scene.first_slot = 2;
-        Self { scene: Arc::new(scene) }
+        Self {
+            scene: Arc::new(scene),
+            cells: Vec::new(),
+        }
     }
 
-    /// Queues them for a main view: opaque up to 100 m, gone at 150 m, and only in the cells about the camera.
+    /// 0x515fa0: puts the props into cells when they are seen for the first time.
+    pub fn place(&mut self, world: &World, props: &[PropDraw]) {
+        if self.cells.len() != props.len() {
+            let cell = |p: &PropDraw| world.grid.cell_at(M4::from(&p.matrix).position());
+            self.cells = props.iter().map(cell).collect();
+        }
+    }
+
+    /// Queues them for a main view, cell by cell: opaque up to 100 m, gone at 150 m, and only in the cells about the
+    /// middle of the view.
     pub fn queue(&self, view: &View, world: &World, props: &[PropDraw], queue: &mut ObjectQueue) {
         let eye = view.eye();
         let Some(here) = world.grid.cell_at(view.centre) else {
             return;
         };
-        for prop in props.iter().filter(|p| p.visible) {
+        let ring = view.ring as usize / 4;
+        let mut near: Vec<_> = props
+            .iter()
+            .zip(&self.cells)
+            .filter_map(|(prop, cell)| Some((prop, (*cell)?)))
+            .filter(|(prop, cell)| prop.visible && (0..2).all(|i| cell[i].abs_diff(here[i]) <= ring))
+            .collect();
+        near.sort_by_key(|(_, [column, row])| (*row, *column));
+        for (prop, _) in near {
             let (name, light) = match &prop.model {
                 PropModel::Cone(name) => (name.as_str(), None),
                 PropModel::Token => ("TIMER5", Some(token_light([0.0, 1.0, 0.0]))),
@@ -493,12 +499,6 @@ impl ModeProps {
                 continue;
             };
             let matrix = M4::from(&prop.matrix);
-            let Some(cell) = world.grid.cell_at(matrix.position()) else {
-                continue;
-            };
-            if cell[0].abs_diff(here[0]) > 3 || cell[1].abs_diff(here[1]) > 3 {
-                continue;
-            }
             let distance = super::math::length(super::math::sub(matrix.position(), eye));
             if distance * distance >= 22500.0 {
                 continue;

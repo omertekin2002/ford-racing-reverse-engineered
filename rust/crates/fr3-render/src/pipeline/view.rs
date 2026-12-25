@@ -66,8 +66,11 @@ pub struct View {
     pub angles: [f32; 2],
     /// Near and far plane, m.
     pub range: [f32; 2],
-    /// Factor k on distances for draw distances and detail levels (+0x20).
+    /// Factor k on distances for draw distances and detail levels (+0x20). Ground and scenery of a main view have a rule
+    /// of their own for it; [`View::after_scenery`] changes over to that of all other passes.
     pub distance_factor: f32,
+    /// Factor k of the other passes.
+    other_factor: f32,
     /// Fog of the track.
     pub fog: Fog,
     /// Fog is on: off for translucent surfaces and everything after them (fog mode 2).
@@ -85,6 +88,16 @@ pub struct View {
 const RACE_ANGLE: f32 = 1.221_730_5;
 /// 0x57e2a4: near plane times tan(hfov / 2).
 const NEAR_ANGLE: f64 = 0.474_991_355_930_288_1;
+
+/// How much smaller things look than through the race camera's horizontal angle.
+fn angle_factor(horizontal: f64) -> f32 {
+    ((horizontal * 0.5).tan() / f64::from(35.0f32).to_radians().tan()) as f32
+}
+
+/// 0x4359b0, method 4: how much smaller the view is than the window, the mean of width and height.
+fn size_factor(window: [u32; 2], rect: [u32; 4]) -> f32 {
+    ((window[0] as f32 / rect[2] as f32 + window[1] as f32 / rect[3] as f32) * 0.5).clamp(0.1, 2.0)
+}
 
 impl View {
     /// The main view of a player in a window (0x5167a0 with the plugin's rule for the window's shape). While the free
@@ -114,11 +127,8 @@ impl View {
                 (NEAR_ANGLE.tan() / half) as f32,
                 if free_camera { 30_000.0 } else { 4000.0 },
             ],
-            distance_factor: if horizontal as f32 > RACE_ANGLE {
-                1.0
-            } else {
-                ((horizontal * 0.5).tan() / f64::from(35.0f32).to_radians().tan()) as f32
-            },
+            distance_factor: 1.0,
+            other_factor: 1.0,
             fog,
             fog_on: fog.colour >> 24 != 0,
             rotation: M4::IDENTITY,
@@ -126,29 +136,34 @@ impl View {
             pixels: M4::IDENTITY,
             planes: [0.0; 4],
         };
-        // The plugin changes the angles after near plane and distance factor were made.
+        // The plugin changes the angles after the near plane was made.
         if let Some(degrees) = view.free {
             let half = (f64::from(degrees).to_radians() * 0.5).tan();
             let vertical = (half * f64::from(rect[3]) / f64::from(rect[2])).atan() * 2.0;
             v.angles = [degrees.to_radians(), vertical as f32];
         }
+        // 0x4359b0, methods 3 and 4: an angle wider than that of the race camera brings nothing nearer for ground and
+        // scenery.
+        let factor = angle_factor(f64::from(v.angles[0]));
+        v.distance_factor = if v.angles[0] > RACE_ANGLE { 1.0 } else { factor };
+        v.other_factor = factor * size_factor(size, rect);
         v.finish(size);
         v
     }
 
     /// The reflection picture of one of `players` players, seen from the same place (`render-world.md` 1).
     pub fn reflection(main: &Self, players: usize, target: Target, window: [u32; 2]) -> Self {
-        const SIZE: f32 = 256.0;
-        let near = (window[0] as f32 / SIZE + window[1] as f32 / SIZE) * 0.5;
-        let half = f64::from(1.745_329_3f32) * 0.5;
+        let rect = [0, 0, 256, 256];
+        let factor = angle_factor(f64::from(1.745_329_3f32)) * size_factor(window, rect);
         let mut v = Self {
             kind: ViewKind::Reflection,
             target,
-            rect: [0, 0, 256, 256],
+            rect,
             ring: if players > 1 { 3 } else { 4 } * if main.ring > 12 { 4 } else { 1 },
             angles: [1.745_329_3, 1.308_996_9],
             range: [0.25, main.range[1]],
-            distance_factor: (half.tan() / f64::from(35.0f32).to_radians().tan()) as f32 * near.clamp(0.1, 2.0),
+            distance_factor: factor,
+            other_factor: factor,
             ..main.clone()
         };
         v.finish([256, 256]);
@@ -194,6 +209,11 @@ impl View {
         let (side_sin, side_cos) = wide(horizontal, self.rect[2]);
         let (top_sin, top_cos) = wide(vertical, self.rect[3]);
         self.planes = [side_cos, side_sin, top_cos, top_sin].map(|x| x as f32);
+    }
+
+    /// To be called when ground and scenery are queued: props, cars and faded surfaces use the general factor.
+    pub fn after_scenery(&mut self) {
+        self.distance_factor = self.other_factor;
     }
 
     /// Makes the target and the rectangle of the view current.

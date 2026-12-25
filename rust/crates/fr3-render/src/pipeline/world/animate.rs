@@ -3,6 +3,8 @@
 
 use std::sync::Arc;
 
+use fr3_base::num::r;
+
 use super::Scenery;
 use super::grid::Grid;
 use crate::pipeline::math::M4;
@@ -44,14 +46,14 @@ impl Motion {
 
     /// The rows of the matrix for a phase: u' = row 0 * (u, v, 1), v' = row 1 * (u, v, 1).
     pub fn rows(self, phase: f32) -> [[f32; 4]; 2] {
-        let turn = phase * 2.0 * std::f32::consts::PI;
+        let turn = r(phase) * 2.0 * std::f32::consts::PI;
         let shift = |u: f32, v: f32| [[1.0, 0.0, u, 0.0], [0.0, 1.0, v, 0.0]];
         match self {
             Self::Waterfall | Self::Water | Self::Waves | Self::Waves2 => shift(0.0, phase),
-            Self::ArrowsLeft => shift((phase * 4.0).trunc() * 0.25, 0.0),
-            Self::Surf => shift(0.0, -(0.075 + turn.sin() * 0.075)),
+            Self::ArrowsLeft => shift(((r(phase) * 4.0).to_i32() as f32) * 0.25, 0.0),
+            Self::Surf => shift(0.0, -(turn.sin() * 0.075 + 0.075).s()),
             Self::Rotor => {
-                let (s, c) = turn.sin_cos();
+                let (s, c) = (turn.sin().s(), turn.cos().s());
                 [
                     [c, s, 0.5 - 0.5 * c - 0.5 * s, 0.0],
                     [-s, c, 0.5 + 0.5 * s - 0.5 * c, 0.0],
@@ -62,24 +64,26 @@ impl Motion {
 
     /// The phase after a step.
     pub fn step(self, phase: f32, dt: f32) -> f32 {
-        let mut p = match self {
-            Self::Waterfall => phase - dt * 0.6,
-            Self::Water => phase - dt * 0.3,
-            Self::ArrowsLeft => phase + dt,
-            Self::Rotor => phase + dt * 5.0,
-            Self::Surf => phase + dt * 0.166_666_67,
-            Self::Waves => phase - dt * 0.325,
-            Self::Waves2 => phase - dt * 0.055,
+        let (forward, speed) = match self {
+            Self::Waterfall => (false, 0.6),
+            Self::Water => (false, 0.3),
+            Self::ArrowsLeft => (true, 1.0),
+            Self::Rotor => (true, 5.0),
+            Self::Surf => (true, 0.166_666_67),
+            Self::Waves => (false, 0.325),
+            Self::Waves2 => (false, 0.055),
         };
+        let way = (r(dt) * speed).s();
+        let mut p = if forward { r(phase) + way } else { r(phase) - way }.s();
         match self {
             Self::ArrowsLeft | Self::Rotor => {
                 while p > 1.0 {
-                    p -= 1.0;
+                    p = (r(p) - 1.0).s();
                 }
             }
             _ => {
                 while p < -1.0 {
-                    p += 1.0;
+                    p = (r(p) + 1.0).s();
                 }
             }
         }
@@ -107,12 +111,13 @@ pub struct FrameTexture {
 impl FrameTexture {
     /// Moves on by a time (0x462cc0).
     pub fn step(&mut self, dt: f32) {
-        self.timer += dt;
-        if self.period > self.timer {
+        let time = r(dt) + self.timer;
+        self.timer = time.s();
+        if r(self.period) > time {
             return;
         }
         while self.period <= self.timer {
-            self.timer -= self.period;
+            self.timer = (r(self.timer) - self.period).s();
         }
         self.index += 1;
         if self.index >= self.frames.len() {
@@ -163,6 +168,8 @@ pub struct Animations {
     /// Skeletons of placed objects: shape, time, length.
     pub skeletons: Vec<(usize, f32, f32)>,
     palettes: Vec<Option<Arc<[M4]>>>,
+    /// Keeps the state that a tool has set; only the start boxes work.
+    pub frozen: bool,
 }
 
 /// Seconds between the frames of `ANIMATED1`...
@@ -192,6 +199,7 @@ impl Animations {
             movers: movers.map(|m| read_movers(scene, m)).unwrap_or_default(),
             palettes: vec![None; skeletons.len()],
             skeletons,
+            frozen: false,
         };
         state.pose_skeletons(set);
         state
@@ -203,26 +211,29 @@ impl Animations {
         }
     }
 
-    /// One step, then the start boxes.
+    /// One drawn frame, then the start boxes. `dt` is 0 for a frame that shows no new step. The matrices of the texture
+    /// transforms are made before their phases move, so such a frame shows the phase that the step before has left.
     pub fn advance(&mut self, dt: f32, camera: [f32; 3], set: &ModelSet) {
-        if dt != 0.0 {
+        if !self.frozen {
             for (motion, rows) in self.motions.iter_mut().zip(&mut self.rows) {
                 if let Some((motion, phase)) = motion {
                     *rows = motion.rows(*phase);
                     *phase = motion.step(*phase, dt);
                 }
             }
-            for mover in &mut self.movers {
+            for mover in self.movers.iter_mut().filter(|_| dt != 0.0) {
                 step_mover(mover, dt, set);
             }
             self.frames.iter_mut().for_each(|f| f.step(dt));
-            for (_, time, length) in &mut self.skeletons {
-                *time += dt;
-                while *length > 0.0 && *length <= *time {
-                    *time -= *length;
+            if dt != 0.0 {
+                for (_, time, length) in &mut self.skeletons {
+                    *time = (r(*time) + dt).s();
+                    while *length > 0.0 && *length <= *time {
+                        *time = (r(*time) - *length).s();
+                    }
                 }
+                self.pose_skeletons(set);
             }
-            self.pose_skeletons(set);
         }
         for mover in self.movers.iter_mut().filter(|m| !m.endless) {
             let area = set.paths[mover.path].trigger.and_then(|a| set.areas.get(a));
@@ -333,7 +344,7 @@ fn step_mover(mover: &mut Mover, dt: f32, set: &ModelSet) {
     if !mover.visible() {
         return;
     }
-    mover.time += dt;
+    mover.time = (r(mover.time) + dt).s();
     if mover.length < mover.time {
         if !mover.endless {
             mover.playing = false;
@@ -342,15 +353,15 @@ fn step_mover(mover: &mut Mover, dt: f32, set: &ModelSet) {
             mover.time = 0.0;
         } else {
             while mover.length < mover.time {
-                mover.time -= mover.length;
+                mover.time = (r(mover.time) - mover.length).s();
             }
         }
     }
     let [time, length] = &mut mover.skeleton;
     if *length > 0.0 {
-        *time += dt;
+        *time = (r(*time) + dt).s();
         while *length < *time {
-            *time -= *length;
+            *time = (r(*time) - *length).s();
         }
     }
     pose_mover(mover, set);

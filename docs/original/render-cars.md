@@ -124,7 +124,7 @@ byte0 S, byte1 G, u16 texture (0xffff none), u16 firstVertex, vertexCount, first
 | G & 1 | texture transform |
 | S & 6, or no texture | diffuse ARGB |
 | S & 8 | specular: byte3 power p, rgb specular colour |
-| S & 0x10 | environment: byte3 index i (0 painted/glass, 1 mirror), byte2 reflectivity r |
+| S & 0x10 | environment: byte3 index i (0 painted/glass, 1 mirror; the files also have 2, 0x19, 0x33, 0x40, 0x66, 0x7f, 0x8b, 0x99 .. 0xff, more than a thousand surfaces: the table `58f6b8` has two entries, behind it lie zeros, so those reflect at grazing angles only), byte2 reflectivity r |
 | S & 0x80 | extra texture (track only), S & 0x40 likewise |
 
 Defaults: diffuse white; without S & 8 specular 0 and p = 1; without S & 0x10 r = 0. G & 2 = receives car shadows (track).
@@ -134,8 +134,8 @@ S values used in cars: 00 02 04 05 08 0a 18 1a 1c 20 28 38. Bit 0x20 is never te
 
     if S & 1: diffuse.rgb = trunc(rgb * g * f * o)          (no diffuse word: trunc(255 * g * o))
     c14 = (diffuse.rgb/255, diffuse.a/255 * o * f)
-    R0  = {0: 0.04258, 1: 1.0}[i]
-    k   = r/255 * o * f * lightAmbient.w                    (lightAmbient.w = 1)
+    R0  = {0: 0.04258, 1: 1.0}[i], and 0 for every other i
+    k   = r/255 * o * f * lightAmbient.w                    (lightAmbient.w = alpha of the ambient light: 1 on JAPBF, 0x60/255 on DESA, 94/255 on FLORC)
     c15 = (1.5 * p, 0, k * R0, k * (1 - R0))
     s   = trunc(spec.rgb * o)                               (bytes; 200 at .994 -> 198)
     q   = light.dir.w * 1.4285714626312256 * o * f / 255
@@ -224,7 +224,7 @@ Menus: the fixed texture `ENVIRO_3` of `3DDATA/MISC` instead (`51a830`, `517380`
 
 ## 6. Light on cars (`514ac0`, `465550`)
 
-Light record (0x5c bytes): +0x10 direction (w = specular strength), +0x30 diffuse (w = shadow strength), +0x40 ambient (w 1).
+Light record (0x5c bytes): +0x10 direction (w = specular strength), +0x30 diffuse (w = shadow strength), +0x40 ambient (w = strength of reflections; 1 on many tracks).
 
 Global light: direction `[894dfc]` (snapshot (0.34891853, -0.49999991, 0.79262584), w 0.5), diffuse `[894de4..]` ARGB 0xcbb2b2b2, ambient 0xff494949; values /255; from the track's config.
 Track sectors can hold **light areas**: triangles in xz (inclusive edge tests, `465550`), each pointing to a light record (`3dobjdb` planar boundaries / `_LIGHT` data). The place where the car was **in the picture before** (object +0x40: `514ac0` runs before `4df0d0` moves the object)

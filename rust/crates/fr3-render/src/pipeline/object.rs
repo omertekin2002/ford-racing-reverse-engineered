@@ -384,13 +384,18 @@ struct Lists {
     faded: Buckets,
 }
 
+/// Detail objects leave the solid pass at half their distance. From there on they fade: the opacity (0x440369, 0x440da0).
+fn detail_fade(view: &View, object: &Object, distance: f32) -> Option<f32> {
+    let far = object.scene.set.shapes[object.shape].far;
+    let t = view.distance_factor.abs() * distance / far;
+    (object.detail && t >= 0.5).then(|| (1.0 - t.min(1.0)) * 2.0)
+}
+
 /// A translucent object: its meshes in drawing order.
 struct Piece {
     object: Object,
     instances: Vec<Instance>,
     distance: f32,
-    detail_fade: f32,
-    faded_detail: bool,
 }
 
 impl Lists {
@@ -411,9 +416,7 @@ impl Lists {
         let Queued { object, distance } = q;
         let set = object.scene.set.clone();
         let shape = &set.shapes[object.shape];
-        // Detail objects leave the solid pass at half their distance.
-        let t = view.distance_factor.abs() * distance / shape.far;
-        let faded_detail = object.detail && t >= 0.5;
+        let faded_detail = detail_fade(view, &object, distance).is_some();
         let number = self.objects.len();
         let mut walk = Walk {
             view,
@@ -442,12 +445,6 @@ impl Lists {
                 object: object.clone(),
                 instances: pieces,
                 distance,
-                detail_fade: if faded_detail {
-                    (1.0 - t.clamp(0.0, 1.0)) * 2.0
-                } else {
-                    1.0
-                },
-                faded_detail,
             });
         }
         self.objects.push(object);
@@ -761,7 +758,12 @@ fn lit_constants(
     let [a, r, g, b] = diffuse.map(|x| x * (1.0 / 255.0));
     c.0[14] = [r, g, b, a * opacity * detail];
     let [kind, strength, ..] = part.reflection.to_be_bytes();
-    let at_right_angle = if kind == 0 { 0.042_58 } else { 1.0 };
+    // The table at 0x58f6b8 has two numbers; for the many other kinds in the files the original reads the zeros behind it.
+    let at_right_angle = match kind {
+        0 => 0.042_58,
+        1 => 1.0,
+        _ => 0.0,
+    };
     let k = opacity * detail * f32::from(strength) * (1.0 / 255.0) * light.ambient[3];
     let specular = part.specular.to_be_bytes();
     c.0[15] = [
@@ -960,14 +962,17 @@ fn draw_translucent(frame: &mut Frame<'_>, view: &View, look: &Look, piece: &Pie
     let set = &object.scene.set;
     let mesh = &set.meshes[instance.mesh];
     let base = State::OPAQUE.z_write(false);
-    let solid = piece.faded_detail.then_some(&mesh.opaque);
+    // The view has another factor on distances now than when the object was queued, so this may come out differently.
+    let fade = detail_fade(view, object, piece.distance);
+    let detail_fade = fade.unwrap_or(1.0);
+    let solid = fade.map(|_| &mesh.opaque);
     for group in solid.into_iter().chain([&mesh.translucent]) {
         for part in group {
             let additive = part.f & surface::ADDITIVE != 0;
             let mut c = if mesh.prelit {
                 mesh_constants(view, mesh, instance)
             } else {
-                lit_constants(view, mesh, instance, object, part, piece.detail_fade)
+                lit_constants(view, mesh, instance, object, part, detail_fade)
             };
             if let Some(t) = part.transform {
                 c.set(24, &object.scene.transforms.get(t).copied().unwrap_or(UV_IDENTITY));
@@ -1001,7 +1006,7 @@ fn draw_translucent(frame: &mut Frame<'_>, view: &View, look: &Look, piece: &Pie
             continue;
         }
         for part in group.iter().filter(glossy) {
-            let mut c = lit_constants(view, mesh, instance, object, part, piece.detail_fade);
+            let mut c = lit_constants(view, mesh, instance, object, part, detail_fade);
             if view.fog_on {
                 c.fog([0.0; 3]);
             }
