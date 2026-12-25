@@ -8,6 +8,7 @@
 //! | `pages` | what the values of a page do and which page is next | 0x49b790, 0x49cbb0 |
 //! | [`race`] | the loaded race: made, stepped, paused, drawn, taken down | 0x49f610 .. 0x49f8f0 |
 //! | [`load`] | its files | 0x49f610 |
+//! | [`network`] | session, search and races of the network game | 0x49e9f0 .. 0x49ed5c |
 //! | `demo` | the attract demo | 0x499f60 .. 0x49a2c0 |
 //! | `films` | splash picture and films | 0x51c990, 0x42ffb0 |
 //! | [`pacing`] | lengths of passes and ticks | 0x4f8f90 .. 0x4f9320, the plugin |
@@ -18,6 +19,7 @@ mod demo;
 mod films;
 pub mod flow;
 pub mod load;
+pub mod network;
 pub mod pacing;
 mod pages;
 pub mod race;
@@ -38,7 +40,7 @@ use fr3_sim::camera::free::FreeCamera;
 use fr3_sim::create::Setup;
 use fr3_sim::replay::{self, Recording};
 use fr3_sim::world::race::race_state;
-use fr3_sim::world::{Generators, World};
+use fr3_sim::world::{CarId, Generators, World};
 use fr3_sim::{controls, session, tyres};
 use fr3_ui::{Context, FlowView, Module, Outcome, Ui};
 
@@ -85,6 +87,8 @@ pub struct Options {
     pub seed: u32,
     /// Pads and wheels, pad 1 first ([`Input::set_devices`]).
     pub devices: Vec<DeviceInfo>,
+    /// Name and network for network games.
+    pub online: network::Settings,
 }
 
 /// How the game ended.
@@ -139,6 +143,7 @@ pub struct Game {
     again: bool,
     rewards: Option<Chain>,
     demo: demo::Demo,
+    online: network::Online,
     camera: FreeCamera,
     /// This pass neither steps nor draws (0x5917bc).
     skip: bool,
@@ -194,6 +199,7 @@ impl Game {
             again: false,
             rewards: None,
             demo: demo::Demo::default(),
+            online: network::Online::new(options.online),
             camera: FreeCamera::default(),
             skip: false,
             unseen: 0.0,
@@ -232,11 +238,13 @@ impl Game {
         self.skip = false;
         self.passes += 1;
         self.pacing.refresh_rate = self.host.state().refresh_rate;
+        self.update_network(self.pacing.frame_dt);
         self.read_input().await?;
         self.force_results();
         self.rumble();
         self.sound.mix(self.pacing.frame_dt);
         self.update_flow().await?;
+        self.update_online();
         self.note_status();
         if self.quit {
             return Ok(());
@@ -360,7 +368,9 @@ impl Game {
             window,
             dt,
         };
-        f(&mut self.ui, &mut cx)
+        let result = f(&mut self.ui, &mut cx);
+        self.do_network_actions();
+        result
     }
 
     fn view(&self, dt: f32) -> FlowView {
@@ -372,10 +382,11 @@ impl Game {
             controls_player: f.controls_player,
             replay_valid: self.recording.is_some(),
             cars: f.cars,
-            network_class: 0,
+            network_class: self.online.class(),
             reward: f.rewards[0],
             other_reward: f.rewards[1],
-            network: Vec::new(),
+            network: self.online.places(self.live.as_ref().map(|l| &l.world)),
+            online: self.online.view(),
             from_back: f.moved == Move::Back,
             current: fr3_career::rewards::Current {
                 single_type: f.single,
@@ -534,6 +545,8 @@ impl Game {
             rng: self.career.rng.0,
             profile: self.career.current,
             passes: self.passes,
+            session: self.online.game.state().map_or(0, |s| s as i32),
+            members: self.online.members(self.live.as_ref().map(|l| &l.world)),
             ..Status::default()
         };
         if let Some(live) = &self.live {
@@ -559,6 +572,9 @@ impl Game {
                         position: car.place.into(),
                         speed: car.speed,
                         place: [car.matrix.pos.x, car.matrix.pos.y, car.matrix.pos.z],
+                        opacity: car.network_opacity[0],
+                        solid: w.body(CarId::new(p.grid_index as usize)).active != 0,
+                        rpm: car.rpm,
                     }
                 })
                 .collect();

@@ -291,7 +291,11 @@ fn submit(frame: &mut Frame<'_>, geometry: Geometry, fill: Fill) {
     }
     frame.draw(&Draw {
         shader: Shader {
-            fs: if fill.texture.is_some() { "texture_fs" } else { "colour_fs" },
+            fs: if fill.texture.is_some() {
+                "texture_fs"
+            } else {
+                "colour_fs"
+            },
             ..Shader::TEXTURE
         },
         state: fill.state,

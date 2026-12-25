@@ -4,7 +4,7 @@ This repository contains the **Ford Racing 3 Shuffle** game files under `game/`
 (4,446 verified files, 148 cars, 125 tracks, manifested in
 [`analysis/game-file-manifest.json`](analysis/game-file-manifest.json)), two
 independent rebuilds that read them (a playable TypeScript + WebGL2 engine in
-`engine/` and a Rust rewrite in progress in `rust/`), and the static
+`engine/` and a Rust port of the original program in `rust/`), and the static
 reverse-engineering analysis of the 2004 public demo (`analysis/`).
 [Where everything lives](#where-everything-lives) maps every folder.
 
@@ -35,15 +35,15 @@ original game files.
 | Rebuild | Source | State | Build output (ignored) |
 |---|---|---|---|
 | TypeScript + WebGL2 engine | `engine/src/`, tests in `engine/tests/`, tools in `engine/scripts/` | Playable in the browser; plays 5 of the 11 race modes ([game modes](docs/game-modes.md)) | `engine/dist/fr3-engine.js` |
-| Rust rewrite | `rust/crates/`: `fr3-vfs`, `fr3-formats`, `fr3-physics`, `fr3-render`, `fr3-play` | Plays one race (ENGAF, five AI rivals) in a native window or a browser page; downloads for Linux, Windows and macOS and the browser bundle are built by `.github/workflows/rust-downloads.yml` ([rust/README.md](rust/README.md)) | `rust/target/` |
+| Rust rebuild | `rust/crates/` ([rust/README.md](rust/README.md), specifications in [docs/original/](docs/original/)) | A port of `game/fr3.exe` and its plugin from the machine code: menus, career, cups, challenges, all 11 modes, split screen; in a window or a browser page. Downloads for Linux, Windows and macOS and the browser bundle are built by `.github/workflows/rust-downloads.yml` | `rust/target/` |
 
 Inside `engine/src/`, `main.ts` and `app.ts` tie the engine together;
 `vfs/` reads game files (over HTTP, from a ZIP or from disk), `formats/` parses
 them, `physics/` moves the cars, `game/` holds the race rules, AI, camera and
 cups, `render/` draws with WebGL2, `ui/` runs the menus and HUD, and `audio/`,
-`input/` and `math/` do what their names say. The Rust crates are ported from
-those files; `engine/scripts/rust-oracle*.ts` write the TypeScript engine's
-results for the Rust tests to match.
+`input/` and `math/` do what their names say. The Rust crates do not use it, but
+for the binary file formats their tests also compare with its readers
+(`engine/scripts/rust-oracle*.ts`).
 
 ### The browser build and website
 
@@ -66,7 +66,7 @@ results for the Rust tests to match.
 | `scripts/` | Python tools: game and demo verification, the Ghidra pipeline (`run_analysis.py` and the `*.java` Ghidra scripts), the text-database parser and research pages, `build_web.py` and `build_releases.py` | Yes |
 | `tests/` | Python tests for `scripts/`, and Node tests for the web launcher in `tests/js/` | Yes |
 | `release/` | Launch scripts and third-party notes for the Ford Racing 3 Shuffle Wine packages. `scripts/build_releases.py` bundles them with Wine and `game/` into `artifacts/releases/`. The one published Wine release, v0.1.0-preview, predates the switch and holds the 2004 demo ([Wine releases](docs/releases.md)) | Yes |
-| `.github/workflows/` | CI: `tests.yml` (lint, Python, Node and engine tests), `rust-tests.yml` (the Rust tests and oracles), `pages.yml` (the website), `releases.yml` (draft Wine releases), `rust-downloads.yml` (the Rust build's downloads and browser bundle) | Yes |
+| `.github/workflows/` | CI: `tests.yml` (lint, Python, Node and engine tests), `rust-tests.yml` (the Rust tests), `pages.yml` (the website), `releases.yml` (draft Wine releases), `rust-downloads.yml` (the Rust build's downloads and browser bundle) | Yes |
 | `inputs/` | The downloaded demo: archive, extracted installer and its `fr3.exe` | No |
 | `artifacts/` | Every generated output: `web/` (browser build), `releases/`, `research/` and `dossier/` (research pages), `text-databases/`, `ghidra/`, `bench/`, and the analysis and research ZIPs (see [Outputs](#outputs)) | No |
 

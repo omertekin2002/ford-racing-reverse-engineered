@@ -1,6 +1,5 @@
 //! The bitmap fonts in `FONTS/fontbase.dat` and `FONTS/fontdata.dat`, and the atlases the UI renderer draws text
-//! from. Ports the parsing and atlas half of `engine/src/formats/fonts.ts`; the text shaping half is
-//! [`crate::text`].
+//! from. How a line of text is set is in `fr3-ui` and `fr3-render`.
 //!
 //! `fontbase.dat` is a run of 172-byte descriptors: a NUL-terminated name in the first 128 bytes, then eleven `u32`s
 //! (with the weight an `f32`) giving each font's cell size, glyph and kerning counts and their offsets in

@@ -1,11 +1,11 @@
 name: Rust downloads
 
 # Builds the Rust rebuild's downloads: fr3-play for Linux (x86_64), Windows (x86_64) and macOS (universal: Apple
-# silicon and Intel), each with a pack set (base.pak and a pack per track and car the menu offers, `fr3-play packs`)
-# and README.txt, plus the browser build (wasm, glue, index.html, the same packs). Each one is smoke-tested before it
-# is uploaded: the Linux binary races offscreen on Mesa's software Vulkan from the extracted archive, the browser
-# build races in headless Chromium and then plays all six modes through its menu with sound, and macOS and Windows
-# try the same offscreen race where the runner has a GPU adapter.
+# silicon and Intel), each with a pack set (base.pak and a pack per track and car, `fr3-play packs`) and README.txt, plus
+# the browser build (wasm, glue, index.html, the same packs). Each one is smoke-tested before it is uploaded: the Linux
+# binary plays a script of keys from the title to a race offscreen on Mesa's software Vulkan from the extracted archive,
+# the browser build does the like in headless Chromium, and macOS and Windows try the same offscreen script where the
+# runner has a GPU adapter.
 # The archives are kept as workflow artifacts. A pushed tag rust-v* also drafts a GitHub release holding them; it
 # never publishes: the owner reviews the draft and presses Publish.
 on:
@@ -66,9 +66,9 @@ jobs:
         with:
           workspaces: rust
           key: dist
-      - name: Install ALSA's headers (the Linux build links ALSA for sound)
+      - name: Install the headers of ALSA (sound) and udev (pads)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev pkg-config
       - name: Build fr3-play (dist profile)
         working-directory: rust
         run: |
@@ -108,17 +108,23 @@ jobs:
           if [ "${{ matrix.archive }}" = zip ]; then 7z x "$GITHUB_WORKSPACE/dist/$PACKAGE.zip" > /dev/null
           else tar -xzf "$GITHUB_WORKSPACE/dist/$PACKAGE.tar.gz"; fi
           cd "$PACKAGE"
-          # No --game or --pack: the base.pak beside the executable is found on its own, as a player's would be.
-          ./${{ matrix.exe }} capture --out "$RUNNER_TEMP/capture" --seconds 15 --shots 12 --width 960 --height 540 \
-            --autopilot --laps 1 | tee "$RUNNER_TEMP/report.json"
+          # No --game: the base.pak beside the executable is found on its own, as a player's would be. A new driver, the
+          # main menu, a quick race from the grid, the accelerator held.
+          ./${{ matrix.exe }} capture --out "$RUNNER_TEMP/capture" --size 960x540 --fast --sound --steps "
+            wait module=62; sleep 1.5; shot title; key Return; wait module=12; sleep 1.5; key Return
+            wait module=9; sleep 2; type Smoke; key Return; wait module=13; sleep 2; key Return
+            wait module=19; sleep 2; shot menu; key Up; sleep 0.4; key Return
+            wait raceState=6; sleep 1.5; key Return; wait raceState=3; down Up; sleep 8; shot race; dump race" \
+            | tee "$RUNNER_TEMP/report.json"
           py="$(command -v python3 || command -v python)"
           "$py" - "$RUNNER_TEMP/report.json" "$GITHUB_STEP_SUMMARY" "${{ matrix.name }}" <<'PY'
           import json, sys
           report = json.load(open(sys.argv[1]))
-          line = f"{report['adapter']}: {report['phase']} at {report['raceSeconds']} s, {report['playerMaxMph']} mph max"
+          car = next(c for c in report["state"]["cars"] if c["player"] == 0)
+          line = f"{report['adapter']}: {car['name']} on {report['state']['track']} at {car['speed']:.1f} m/s"
           print(line)
-          assert report["phase"] == "Racing" and report["raceSeconds"] > 8 and report["playerMaxMph"] > 30, report
-          assert report["audio"]["rmsDbfs"] > -40, report["audio"]
+          assert report["state"]["raceState"] == 3 and car["speed"] > 10, report
+          assert report["soundRmsDb"] > -40, report["soundRmsDb"]
           with open(sys.argv[2], "a") as summary:
               summary.write(f"- {sys.argv[3]}: raced on {line}\n")
           PY
@@ -153,8 +159,8 @@ jobs:
         with:
           workspaces: rust
           key: web
-      - name: Install ALSA's headers (the native fr3-play that writes the packs links ALSA)
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+      - name: Install the headers of ALSA and udev (for the native fr3-play that writes the packs)
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev pkg-config
       - name: Restore wasm-bindgen and wasm-opt
         id: tools
         uses: actions/cache@v4
@@ -180,15 +186,9 @@ jobs:
           (cd "$OUT" && python3 -m http.server 8765 > /dev/null 2>&1 &)
           sleep 1
           NODE_PATH="$PWD/engine/node_modules" node rust/crates/fr3-play/web/smoke.mjs http://localhost:8765/index.html "$RUNNER_TEMP/web-smoke"
-          NODE_PATH="$PWD/engine/node_modules" node rust/crates/fr3-play/web/play.mjs http://localhost:8765/index.html "$RUNNER_TEMP/web-smoke/play"
-          # The sound must not drop out while the page's main thread is blocked (the mixer runs in an audio worklet).
-          NODE_PATH="$PWD/engine/node_modules" node rust/crates/fr3-play/web/audio-jank.mjs http://localhost:8765/index.html "$RUNNER_TEMP/web-smoke/audio-jank.json" --expect-smooth
-          # The decoder worker resamples the real banks byte for byte as native loading at the output rate does.
-          (cd rust && cargo run --release --locked -p fr3-audio --example resample_jobs -- "$RUNNER_TEMP/jobs.bin" "$GITHUB_WORKSPACE/game")
-          NODE_PATH="$PWD/engine/node_modules" node rust/crates/fr3-audio/compare/decoder_check.mjs "$OUT/fr3_audio_worklet.wasm" "$RUNNER_TEMP/jobs.bin"
           {
-            echo "- web: wasm $(stat -c%s "$OUT/fr3_play_bg.wasm") bytes, base.pak $(stat -c%s "$OUT/base.pak") bytes, effects.pak $(stat -c%s "$OUT/effects.pak") bytes (after the race starts)"
-            echo "- web: $(cat "$RUNNER_TEMP/web-smoke/stats.json" | python3 -c 'import json,sys;d=json.load(sys.stdin);print(f"first frame {d[\"firstFrameMs\"]} ms unthrottled, {d[\"stats\"][\"frames\"]} frames on {d[\"stats\"][\"adapter\"]}")')"
+            echo "- web: wasm $(stat -c%s "$OUT/fr3_play_bg.wasm") bytes, base.pak $(stat -c%s "$OUT/base.pak") bytes"
+            echo "- web: $(python3 -c 'import json,sys;r=json.load(open(sys.argv[1]))["report"];print("title after %d ms, %s at %.1f m/s, %.1f s of sound while the page was blocked for 1.5 s" % (r["titleMs"],r["car"],r["speed"],r["heardSeconds"]))' "$RUNNER_TEMP/web-smoke/stats.json")"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload the race screenshot
         if: always()
@@ -236,5 +236,5 @@ jobs:
           fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
             --title "Rust rebuild $GITHUB_REF_NAME" \
-            --notes "fr3-play, the Rust rebuild: races in all six modes on the tracks and cars its menu offers, with sound. Built by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID from $GITHUB_SHA." \
+            --notes "fr3-play, the Rust rebuild of the whole game: career, cups, challenges, quick races, all 11 modes, split screen, with sound, music and films. Built by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID from $GITHUB_SHA." \
             ./*

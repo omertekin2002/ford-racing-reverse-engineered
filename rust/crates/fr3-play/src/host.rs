@@ -44,7 +44,7 @@ pub enum Time {
 }
 
 /// Changes of the result of a race that is over, for tests of the ways behind a race.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Force {
     /// Results +0: won.
     Won(i32),
@@ -52,6 +52,8 @@ pub enum Force {
     Finished(i32),
     /// Player 1 changes places with the car that has this one.
     Place(i32),
+    /// The race runs: player 1 is put on the track, laps since the start and m/s.
+    Way(f32, f32),
 }
 
 /// The state behind [`Host`].

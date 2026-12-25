@@ -1,13 +1,13 @@
 [package]
 name = "fr3-audio"
 version = "0.1.0"
-description = "The game's audio: a software mixer that reproduces the TypeScript engine's WebAudio graph (engine sample layers, wind, tyre skid, impacts, boost and the procedural fallbacks), the engine and effect bank selection from ENGSND.DAT and the SPC banks, and a cpal output for native builds and the browser."
+description = "The sound of Ford Racing 3: a software mixer that does what the original asks of DirectSound, with engines, tyres, ambience, music, announcer and films, and a cpal output."
 edition.workspace = true
 publish.workspace = true
 
 [features]
 default = ["output"]
-# `AudioOutput`, which plays the mixer through cpal (a native audio device, or WebAudio in the browser).
+# `original::output`, which plays the mixer through cpal.
 output = ["dep:cpal", "dep:log"]
 
 [dependencies]

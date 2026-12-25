@@ -173,6 +173,7 @@ impl Pads {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn drive(&mut self, motors: &[(Port, Feedback)]) {
         use gilrs::ff::{BaseEffect, BaseEffectType, EffectBuilder, Repeat};
+        use std::collections::hash_map::Entry;
         let Some(gilrs) = &mut self.gilrs else { return };
         let pads = Self::standard_pads(gilrs);
         for (port, feedback) in motors {
@@ -185,29 +186,30 @@ impl Pads {
                 continue;
             };
             let strength = strength.clamp(0.0, 1.0);
-            if !self.motors.contains_key(&id) {
-                if strength == 0.0 {
-                    continue;
-                }
-                let base = |kind| BaseEffect {
-                    kind,
-                    ..Default::default()
-                };
-                let effect = EffectBuilder::new()
-                    .add_effect(base(BaseEffectType::Strong { magnitude: u16::MAX }))
-                    .add_effect(base(BaseEffectType::Weak { magnitude: u16::MAX }))
-                    .repeat(Repeat::Infinitely)
-                    .gamepads(&[id])
-                    .finish(gilrs);
-                match effect.and_then(|e| e.play().map(|()| e)) {
-                    Ok(effect) => self.motors.insert(id, effect),
-                    Err(error) => {
-                        log::warn!("vibration: {error}");
-                        continue;
+            let effect = match self.motors.entry(id) {
+                Entry::Occupied(effect) => effect.into_mut(),
+                Entry::Vacant(_) if strength == 0.0 => continue,
+                Entry::Vacant(place) => {
+                    let base = |kind| BaseEffect {
+                        kind,
+                        ..Default::default()
+                    };
+                    let effect = EffectBuilder::new()
+                        .add_effect(base(BaseEffectType::Strong { magnitude: u16::MAX }))
+                        .add_effect(base(BaseEffectType::Weak { magnitude: u16::MAX }))
+                        .repeat(Repeat::Infinitely)
+                        .gamepads(&[id])
+                        .finish(gilrs);
+                    match effect.and_then(|e| e.play().map(|()| e)) {
+                        Ok(effect) => place.insert(effect),
+                        Err(error) => {
+                            log::warn!("vibration: {error}");
+                            continue;
+                        }
                     }
-                };
-            }
-            if let Err(error) = self.motors[&id].set_gain(strength) {
+                }
+            };
+            if let Err(error) = effect.set_gain(strength) {
                 log::warn!("vibration: {error}");
             }
         }

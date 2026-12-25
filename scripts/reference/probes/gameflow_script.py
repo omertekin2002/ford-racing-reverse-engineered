@@ -2,7 +2,8 @@
 """Play a script of `fr3-play capture` (steps: rust/crates/fr3-play/src/capture.rs) in the running original, and compare what both left.
 
   gameflow_script.py run N SCRIPT OUT [--save FILE|none] [--size 640x480] [--keep]   plays it, writes OUT/way.jsonl, NAME.png, NAME.json, autosave
-  gameflow_script.py compare ORIGINAL PORT [--png] [--from MODULE]                    way, states, save files (and pictures) of two output folders
+  gameflow_script.py compare ORIGINAL PORT [--png]                                    way, states, save files (and pictures) of two output folders
+  gameflow_script.py golden SCRIPT ORIGINAL FILE                                      packs script, way, states and save file as test data
 
 `compare` prints the ways side by side where they differ. A stage that lasts one pass can be missing in the original's log: it is read from
 outside, about 2000 times a second."""
@@ -99,9 +100,10 @@ def force(r, g, what, value):
         model = g.u(model + 0x10)
     now = g.mem(own + 0x1D8, 1)
     for c in cars:
-        if g.mem(c + 0x1D8, 1)[0] == value:
+        if now[0] != value and g.mem(c + 0x1D8, 1)[0] == value:
             r.write(c + 0x1D8, now)
-    r.write(own + 0x1D8, bytes([value]))
+    if now[0] != value:
+        r.write(own + 0x1D8, bytes([value]))
 
 
 def steps(text):
@@ -140,6 +142,8 @@ def run(n, script, out, save=None, size="640x480", keep=False):
     t0 = time.time()
     done = threading.Event()
 
+    forced = {}  # the cars race on behind the results and change places: held as long as RACE RESULTS is open
+
     def log():
         last = None
         with open(f"{out}/way.jsonl", "w") as f:
@@ -148,6 +152,10 @@ def run(n, script, out, save=None, size="640x480", keep=False):
                     s = g.state()
                 except (OSError, struct.error):
                     return
+                if forced and s["module"] != 58:
+                    forced.clear()
+                for what, value in list(forced.items()):
+                    force(r, g, what, value)
                 way = [s[k] for k in WAY]
                 if way != last:
                     last = way
@@ -201,10 +209,11 @@ def run(n, script, out, save=None, size="640x480", keep=False):
                 while not all(holds(c, g.state()) for c in conds):
                     if time.time() > end or not r.pid():
                         raise TimeoutError(f"{word} {rest}: {g.state()}")
-                    r.key(f"{key}:{PRESS}", gap=float(gap))
+                    for one in key.split(","):
+                        r.key(f"{one}:{PRESS}", gap=float(gap))
             elif word == "force":
                 what, _, value = rest.partition(" ")
-                force(r, g, what, int(value or 1))
+                forced[what] = int(value or 1)
             elif word == "click":
                 r.xdo("click", 1)
             elif word == "wheel":
@@ -277,6 +286,41 @@ def compare(a, b, png=False):
                 print(f"{name}: mean difference {mean:.3f}, {far} of {x.width * x.height} pixels by more than 2, largest {max(e[1] for e in d.getextrema())}")
 
 
+def golden(script, folder, out):
+    """Test data for fr3-play/tests/gameflow.rs. The game generator is the same up to the first race; there it also draws sounds and cameras,
+    which depend on the moment."""
+    import base64
+    import zlib
+
+    dumps = []
+    with open(script) as f:
+        text = f.read()
+    same = True
+    for word, name in steps(text):
+        if word == "dump":
+            with open(f"{folder}/{name}.json") as f:
+                s = json.load(f)
+            keep = ["stage", "module", "depth", "raceState", "kind", "single", "profile", "track", "mode", "laps", "level", "cars"]
+            d = {k: s[k] for k in keep if k in s} | {"name": name}
+            if same:
+                d["rng"] = s["rng"]
+            same = same and not s["race"]
+            dumps.append(d)
+    with open(f"{folder}/autosave", "rb") as f:
+        save = f.read()
+    save = save[:4] + bytes(20) + save[24:]
+    packed = zlib.compress(save, 9)
+    data = {
+        "script": text,
+        "way": [list(w) for w, s in ways(folder) if s["race"] or s["raceState"] == 4 and s["module"] not in (56, 71)],
+        "dumps": dumps,
+        "save": base64.b64encode(packed).decode(),
+    }
+    with open(out, "w") as f:
+        json.dump(data, f)
+    print(f"{out}: {len(data['way'])} states, {len(dumps)} dumps, save file {len(packed)} bytes")
+
+
 def sorted_by_grid(state):
     cars = state["cars"]
     return sorted(cars, key=lambda c: c.get("grid", 0))
@@ -284,7 +328,7 @@ def sorted_by_grid(state):
 
 def main():
     a = sys.argv[1:]
-    if len(a) < 3 or a[0] not in ("run", "compare"):
+    if len(a) < 3 or a[0] not in ("run", "compare", "golden"):
         sys.exit(__doc__)
 
     def opt(k, d=None):
@@ -293,6 +337,8 @@ def main():
     if a[0] == "run":
         with open(a[2]) as f:
             run(a[1], f.read(), a[3], opt("--save"), opt("--size", "640x480"), "--keep" in a)
+    elif a[0] == "golden":
+        golden(*a[1:4])
     else:
         compare(a[1], a[2], "--png" in a)
 

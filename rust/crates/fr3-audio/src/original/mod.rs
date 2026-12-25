@@ -1,5 +1,4 @@
-//! The original's sound system in software (`audio-effects.md`, `music-speech-movies.md`). It replaces
-//! [`crate::engine`]; until `fr3-play` uses it both exist.
+//! The original's sound system in software (`audio-effects.md`, `music-speech-movies.md`).
 //!
 //! | file | what | task |
 //! |---|---|---|

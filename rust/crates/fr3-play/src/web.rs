@@ -266,6 +266,7 @@ async fn run() -> Result<(), String> {
                 skip_intro,
                 seed: js_sys::Date::now() as u64 as u32,
                 devices: pads.list(),
+                online: crate::gameflow::network::Settings::default(),
             })
         }),
     };

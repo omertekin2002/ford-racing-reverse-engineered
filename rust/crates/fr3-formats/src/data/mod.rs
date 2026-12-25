@@ -14,8 +14,8 @@
 //! | [`vibration`] | `VIBRATE/PC.DAT` | 0x497b30 |
 //!
 //! The records carry their original offsets ([`fr3_base::original!`]), so each table is compared bit by bit with what
-//! the original's loader puts into memory (`tests/data_tables.rs`). Numbers are `f32`s that the original stores; do not
-//! parse these files with [`crate::databases`], which rounds correctly and is kept for the older crates only.
+//! the original's loader puts into memory (`tests/data_tables.rs`). Numbers are the `f32`s that the original
+//! stores.
 //!
 //! Files that no code of the original opens: `CARS/OVERDATA.DAT`, `SPEECH.DAT`, `UNLOCK/UNLOCK.DAT`, `CAMERAS/CA_ALL.DAT`,
 //! `CAMERAS/CA_DEBUG.DAT`, `REWARD/REWARD_NORMAL.DAT`, `VIBRATE/PS2.DAT`, `VIBRATE/XBOX.DAT`, `CONES/*.DAT`.

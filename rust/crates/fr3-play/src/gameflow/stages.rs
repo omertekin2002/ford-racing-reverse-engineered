@@ -25,7 +25,8 @@ impl Game {
                 self.flow.keep_kind(kind::QUICK);
             }
             Stage::Page => self.update_page().await?,
-            Stage::Race | Stage::Lobby => {}
+            Stage::Race => {}
+            Stage::Lobby => self.flow.open(Module::NetLobby),
             Stage::QuickRace => self.quick_race()?,
             Stage::Prepare => self.prepare_race().await,
             Stage::Load => self.load_race().await?,
@@ -143,6 +144,10 @@ impl Game {
 
     /// Back to the page from which the race was started.
     fn leave(&mut self) {
+        if self.flow.kind == kind::NETWORK {
+            let module = self.network_page_after_race();
+            return self.flow.open(module);
+        }
         self.flow.open(match (self.flow.kind, self.flow.single) {
             (kind::SINGLE_PLAYER, single::COMPETITION) => Module::CompetitionSelect,
             (kind::SINGLE_PLAYER, single::CHALLENGE) => Module::ChallengeSelect,

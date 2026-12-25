@@ -1,6 +1,7 @@
 //! `fr3-play capture`: plays a script through the whole game without a window, as `fr3ref.py` and `gameflow_script.py` do with the original.
 //!
-//! The clock stands still while the game computes: a picture takes one period of the display, so a script gives the same on every machine.
+//! The clock stands still while the game computes: a picture takes one period of the display, so a script gives the same on every machine
+//! (`--live`: it follows the real one).
 //! In the folder of the output are the pictures, the states, every change of the way through the game in `way.jsonl`, and all that was heard in
 //! `sound.wav`.
 //!
@@ -13,8 +14,8 @@
 //! | `type Name` | types letters |
 //! | `sleep 1.5` | waits |
 //! | `at 12.5` | waits until this time since the start |
-//! | `wait module=19 raceState=3 [timeout=60]` | waits until the state is so; `raceTicks>=100` and `<=` too |
-//! | `press Return 3 until module=56` | presses a key every 3 s until the state is so |
+//! | `wait module=19 raceState=3 [timeout=60]` | waits until the state is so; `ticks>=100` and `<=` too |
+//! | `press Return 3 until module=56` | presses a key every 3 s until the state is so; `press Return,Left,Return 2 until ...` several in turn |
 //! | `shot name` | writes the next picture as `name.png` |
 //! | `dump name` | writes the state as `name.json` |
 //! | `focus off`, `focus on` | the window loses or gets the focus |
@@ -22,6 +23,7 @@
 //! | `wheel 1` | the mouse wheel, above 0 is up |
 //! | `size 1280x720` | another size of the window |
 //! | `force won 1` | changes the result of the race that is over: `won`, `finished`, or `place` of player 1, who changes places with that car. For the ways behind a race that a script cannot win |
+//! | `force way 0.99 30` | puts the car of player 1 on the track: laps since the start, m/s |
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -34,6 +36,7 @@ use fr3_render::wgpu;
 use serde_json::{Value, json};
 
 use crate::files::GameFiles;
+use crate::gameflow::network::Settings;
 use crate::gameflow::saves::Saves;
 use crate::gameflow::status::Status;
 use crate::gameflow::{Exit, Options, Speakers};
@@ -64,12 +67,27 @@ pub struct Script {
     pub refresh_rate: u32,
     /// With the splash picture and the films at the start.
     pub intro: bool,
-    /// Only the pictures of the last second before each `shot` are drawn.
-    pub fast: bool,
+    /// Which pictures are drawn.
+    pub draw: Draw,
     /// Rate of the sound that is written, 0 for none.
     pub sound_rate: u32,
     /// Language number.
     pub language: i32,
+    /// Name and network for network games.
+    pub online: Settings,
+    /// The clock follows the real one, for a race against other programs.
+    pub live: bool,
+}
+
+/// Which pictures a script draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Draw {
+    /// All.
+    All,
+    /// Those of the last second before each `shot`.
+    BeforeShots,
+    /// None: for a graphics card that is not there. A `shot` is left out.
+    None,
 }
 
 /// A step of a script.
@@ -87,8 +105,8 @@ enum Step {
     Wheel(f32),
     Size([u32; 2]),
     Force(Force),
-    /// Key, what it types, seconds between two presses, until.
-    Press(u8, Option<char>, f64, Vec<Condition>),
+    /// Keys and what they type, seconds between two presses, until.
+    Press(Vec<(u8, Option<char>)>, f64, Vec<Condition>),
 }
 
 /// A number of the state and what it must be.
@@ -183,14 +201,20 @@ fn parse(text: &str) -> Result<Vec<Step>, String> {
             "wheel" => steps.push(Step::Wheel(number()? as f32)),
             "press" => {
                 let mut words = rest.split_whitespace();
-                let (name, gap) = (words.next().unwrap_or_default(), words.next().unwrap_or_default());
-                let (number, typed) = key(name)?;
+                let (names, gap) = (words.next().unwrap_or_default(), words.next().unwrap_or_default());
+                let keys: Result<Vec<_>, _> = names.split(',').map(key).collect();
                 let gap = gap.parse().map_err(|_| format!("{line}: no time"))?;
                 let conditions: Result<Vec<_>, _> = words.skip(1).map(Condition::read).collect();
-                steps.push(Step::Press(number, typed, gap, conditions?));
+                steps.push(Step::Press(keys?, gap, conditions?));
             }
             "force" => {
                 let (what, value) = rest.split_once(' ').unwrap_or((rest, "1"));
+                if what == "way" {
+                    let (laps, speed) = value.split_once(' ').unwrap_or((value, "0"));
+                    let number = |t: &str| t.trim().parse().map_err(|_| format!("{line}: no number"));
+                    steps.push(Step::Force(Force::Way(number(laps)?, number(speed)?)));
+                    continue;
+                }
                 let value = value.trim().parse().map_err(|_| format!("{line}: no number"))?;
                 steps.push(Step::Force(match what {
                     "won" => Force::Won(value),
@@ -212,7 +236,7 @@ fn parse(text: &str) -> Result<Vec<Step>, String> {
 }
 
 /// The graphics card without a window.
-struct Card {
+pub struct Card {
     device: wgpu::Device,
     queue: wgpu::Queue,
     target: wgpu::Texture,
@@ -228,12 +252,18 @@ impl Card {
             .map_err(|e| format!("no GPU adapter: {e}"))?;
         let info = adapter.get_info();
         let (device, queue) = crate::window::request_device(&adapter).await?;
-        Ok(Self {
+        let name = format!("{} ({:?})", info.name, info.backend);
+        Ok(Self::new(device, queue, name, size))
+    }
+
+    /// A card that is open already.
+    pub fn new(device: wgpu::Device, queue: wgpu::Queue, adapter: String, size: [u32; 2]) -> Self {
+        Self {
             target: Self::target(&device, size),
             device,
             queue,
-            adapter: format!("{} ({:?})", info.name, info.backend),
-        })
+            adapter,
+        }
     }
 
     fn target(device: &wgpu::Device, [width, height]: [u32; 2]) -> wgpu::Texture {
@@ -385,7 +415,7 @@ impl Player {
                     let path = self.out.join(format!("{name}.json"));
                     std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
                 }
-                Step::Press(key, typed, gap, conditions) => {
+                Step::Press(keys, gap, conditions) => {
                     let state = self.state();
                     if conditions.iter().all(|c| c.holds(&state)) {
                         self.presses = None;
@@ -394,15 +424,14 @@ impl Player {
                     if now - *self.presses.get_or_insert(now) > TIMEOUT {
                         return Err(format!("{conditions:?} did not come true; the state is {state}"));
                     }
-                    let again = [
-                        Step::Key(key, true),
-                        Step::Sleep(PRESS),
-                        Step::Key(key, false),
-                        Step::Sleep(gap),
-                        Step::Press(key, typed, gap, conditions),
-                    ];
+                    let mut again = Vec::new();
+                    for &(key, typed) in &keys {
+                        again.push(Step::Key(key, true));
+                        again.extend(typed.map(Step::Type));
+                        again.extend([Step::Sleep(PRESS), Step::Key(key, false), Step::Sleep(gap)]);
+                    }
+                    again.push(Step::Press(keys, gap, conditions));
                     again.into_iter().rev().for_each(|s| self.steps.push_front(s));
-                    typed.into_iter().for_each(|c| host.state_mut().character(c));
                 }
                 wait => self.waits = Some((wait, now)),
             }
@@ -433,9 +462,14 @@ impl Player {
 
 /// Plays a script to its end, or until the game is left. Returns a report.
 pub fn run(script: Script) -> Result<Value, String> {
+    let card = pollster::block_on(Card::open(script.size))?;
+    run_on(card, script)
+}
+
+/// The same with a card of the caller.
+pub fn run_on(mut card: Card, script: Script) -> Result<Value, String> {
     let steps = parse(&script.text)?;
     std::fs::create_dir_all(&script.out).map_err(|e| format!("{}: {e}", script.out.display()))?;
-    let mut card = pollster::block_on(Card::open(script.size))?;
     let renderer = OriginalRenderer::new(&card.device, &card.queue, FORMAT, script.files.get.clone());
     let period = 1.0 / f64::from(script.refresh_rate);
     let host = Host::new(renderer, script.size, Time::Virtual(0.0), script.refresh_rate as i32);
@@ -454,6 +488,7 @@ pub fn run(script: Script) -> Result<Value, String> {
         skip_intro: !script.intro,
         seed: 1,
         devices: vec![DeviceInfo::xinput(0)],
+        online: script.online,
     };
     let mut program = Program::new(host.clone(), options);
     let mut player = Player {
@@ -472,6 +507,7 @@ pub fn run(script: Script) -> Result<Value, String> {
     let mut heard: Vec<f32> = Vec::new();
     let mut pictures = 0u64;
     let mut end = "script";
+    let start = web_time::Instant::now();
     loop {
         if !player.go()? {
             break;
@@ -495,13 +531,22 @@ pub fn run(script: Script) -> Result<Value, String> {
         let next = match host.take_picture() {
             Some(picture) => {
                 pictures += 1;
-                if !script.fast || player.needs_pictures() {
-                    show(&host, &mut card, &mut player, &picture)?;
+                match script.draw {
+                    Draw::BeforeShots if !player.needs_pictures() => {}
+                    Draw::None => player.shots.clear(),
+                    _ => show(&host, &mut card, &mut player, &picture)?,
                 }
                 // the display takes the next picture at its next beat
                 ((now / period + 1e-6).floor() + 1.0) * period
             }
             None => host.wake().max(now + 1e-4),
+        };
+        let next = if script.live {
+            let real = start.elapsed().as_secs_f64();
+            std::thread::sleep(std::time::Duration::from_secs_f64((next - real).max(0.0)));
+            next.max(real)
+        } else {
+            next
         };
         host.state_mut().time = Time::Virtual(next);
         if script.sound_rate > 0 {
@@ -551,7 +596,7 @@ mod tests {
 
     #[test]
     fn scripts_are_read() {
-        let steps = parse("key Return Up:1.5 # go\nwait module=19 raceTicks>=5 timeout=3; shot menu").unwrap();
+        let steps = parse("key Return Up:1.5 # go\nwait module=19 ticks>=5 timeout=3; shot menu").unwrap();
         assert_eq!(steps[0], Step::Key(0x1c, true));
         assert_eq!(steps[1], Step::Type('\r'));
         assert_eq!(steps[6], Step::Sleep(1.5));
@@ -559,7 +604,7 @@ mod tests {
             panic!("{steps:?}")
         };
         assert_eq!((conditions.len(), *timeout), (2, 3.0));
-        assert!(conditions[1].holds(&json!({ "raceTicks": 6 })) && !conditions[0].holds(&json!({ "module": 1 })));
+        assert!(conditions[1].holds(&json!({ "ticks": 6 })) && !conditions[0].holds(&json!({ "module": 1 })));
         assert_eq!(steps[10], Step::Shot("menu".to_owned()));
         assert!(parse("jump").is_err() && parse("key Nothing").is_err() && parse("size 3").is_err());
     }

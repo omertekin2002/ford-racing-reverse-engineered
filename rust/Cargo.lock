@@ -670,16 +670,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fr3-physics"
-version = "0.1.0"
-dependencies = [
- "fr3-formats",
- "fr3-vfs",
- "libm",
- "serde_json",
-]
-
-[[package]]
 name = "fr3-play"
 version = "0.1.0"
 dependencies = [
@@ -690,6 +680,7 @@ dependencies = [
  "fr3-career",
  "fr3-formats",
  "fr3-input",
+ "fr3-net",
  "fr3-render",
  "fr3-sim",
  "fr3-ui",
@@ -698,6 +689,7 @@ dependencies = [
  "gilrs",
  "js-sys",
  "log",
+ "miniz_oxide 0.8.9",
  "png",
  "pollster",
  "ruzstd",
@@ -724,7 +716,6 @@ dependencies = [
  "fr3-sim",
  "fr3-ui",
  "fr3-vfs",
- "glam",
  "png",
  "pollster",
  "serde_json",
@@ -880,12 +871,6 @@ dependencies = [
  "log",
  "xml-rs",
 ]
-
-[[package]]
-name = "glam"
-version = "0.30.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "19fc433e8437a212d1b6f1e68c7824af3aed907da60afa994e7f542d18d12aa9"
 
 [[package]]
 name = "glow"

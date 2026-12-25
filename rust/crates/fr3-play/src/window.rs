@@ -313,7 +313,15 @@ impl ApplicationHandler<Event> for App {
                 Some([w, h]) => attributes
                     .with_inner_size(winit::dpi::PhysicalSize::new(w, h))
                     .with_resizable(true),
-                None => attributes.with_fullscreen(Some(winit::window::Fullscreen::Borderless(None))),
+                None => {
+                    // a system without a window manager only knows the size
+                    if let Some(monitor) = event_loop.available_monitors().next() {
+                        attributes = attributes.with_inner_size(monitor.size());
+                    }
+                    attributes
+                        .with_decorations(false)
+                        .with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)))
+                }
             };
         }
         #[cfg(target_arch = "wasm32")]

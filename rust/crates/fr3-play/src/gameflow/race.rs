@@ -98,7 +98,7 @@ impl Game {
         let (window, refresh_rate) = (state.window, state.refresh_rate);
         drop(state);
         let mut rng = self.generators.clone();
-        rng.game = self.career.rng.clone();
+        rng.game = self.career.rng;
         let last = self.last.take();
         let around = Around {
             flow: (if demo { 1 } else { self.flow.flow().numbers().0 }, self.flow.single),
@@ -154,6 +154,7 @@ impl Game {
             hud,
             before: Between::default(),
         });
+        self.enter_network_race();
         (self.unseen, self.new_step) = (0.0, true);
         Ok(())
     }
@@ -169,7 +170,7 @@ impl Game {
     pub(super) fn destroy_race(&mut self) {
         let Some(live) = self.live.take() else { return };
         let Live { world, hud, .. } = live;
-        self.career.rng = world.rng.game.clone();
+        self.career.rng = world.rng.game;
         self.generators = world.rng.clone();
         self.game_time = world.clock.game_time;
         self.last = Some(Box::new(world));
@@ -194,6 +195,7 @@ impl Game {
         let counting = w.session.flags & 1 != 0;
         live.before.before_tick(&live.draw);
         tick::game_tick(w);
+        self.online.game.after_ticks(w);
         live.draw = race_draw(w);
         self.tick_dt = w.clock.tick_dt;
         self.unseen = (r(self.unseen) + w.clock.tick_dt).s();
@@ -299,19 +301,37 @@ impl Game {
 
     /// Carries out [`Force`].
     pub(super) fn force_results(&mut self) {
-        let forced = std::mem::take(&mut self.host.state_mut().forced);
-        let Some(live) = &mut self.live else { return };
+        let mut state = self.host.state_mut();
+        if let Some(live) = &mut self.live
+            && let (Some(&Force::Way(laps, speed)), Some(own)) = (state.forced.first(), live.world.session.players[0])
+        {
+            create::place_car(&mut live.world, own, laps, 0.0, speed);
+            state.forced.clear();
+        }
+        // the cars race on behind the results and change places: the result holds as long as that page is open
+        let Some(live) = self
+            .live
+            .as_mut()
+            .filter(|_| self.flow.module == Some(Module::RaceResults))
+        else {
+            return state.forced.clear();
+        };
         let w = &mut live.world;
-        for force in forced {
+        for force in state.forced.iter().copied() {
             match force {
                 Force::Won(won) => w.flow.results.won = won,
                 Force::Finished(finished) => w.flow.results.finished[0] = finished,
+                Force::Way(..) => {}
                 Force::Place(place) => {
                     let Some(own) = w.session.players[0].map(|c| c.i()) else {
                         continue;
                     };
                     let place = place as u8;
-                    if let Some(other) = w.cars.iter().position(|c| c.place == place) {
+                    if let Some(other) = w
+                        .cars
+                        .iter()
+                        .position(|c| c.place == place && w.cars[own].place != place)
+                    {
                         w.cars[other].place = w.cars[own].place;
                     }
                     w.cars[own].place = place;
@@ -333,6 +353,7 @@ impl Game {
             Module::PauseOptionsPlayer1
         });
         self.page = super::Page::Wanted;
+        self.tell_network();
         self.take_output();
     }
 
@@ -342,6 +363,7 @@ impl Game {
             live.world.clock.frame_dt = self.pacing.frame_dt;
             f(&mut live.world);
         }
+        self.tell_network();
         self.take_output();
     }
 

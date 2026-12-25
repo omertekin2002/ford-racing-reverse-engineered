@@ -25,6 +25,29 @@ pub struct CarStatus {
     pub speed: f32,
     /// Place in the world.
     pub place: [f32; 3],
+    /// Opacity by the network game, and whether others touch the car.
+    pub opacity: f32,
+    /// See `opacity`.
+    pub solid: bool,
+    /// Revolutions a minute.
+    pub rpm: f32,
+}
+
+/// A member of a network game.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MemberStatus {
+    /// His number.
+    pub id: i32,
+    /// His name.
+    pub name: String,
+    /// 1 SELECT CAR, 2 RACING, 3 READY, 4 SETTINGS, 5 WAITING.
+    pub status: i32,
+    /// Number of his car and its livery letter.
+    pub car: [i32; 2],
+    /// Place on the grid, 0 = first.
+    pub start_place: i32,
+    /// Place and time of the last race, -1 and 0 while they are not known.
+    pub result: (i32, f32),
 }
 
 /// The state at the end of a pass.
@@ -76,6 +99,10 @@ pub struct Status {
     pub cars: Vec<CarStatus>,
     /// Passes of the main loop.
     pub passes: u64,
+    /// State of the network session, 0 without one (0x58f68c).
+    pub session: i32,
+    /// Its members.
+    pub members: Vec<MemberStatus>,
 }
 
 impl Status {
@@ -84,10 +111,19 @@ impl Status {
         let cars = self.cars.iter().map(|c| {
             json!({
                 "grid": c.grid, "name": c.name, "livery": c.livery, "player": c.player, "control": c.control, "progress": c.progress,
-                "lap": c.lap, "position": c.position, "speed": c.speed, "place": c.place,
+                "lap": c.lap, "position": c.position, "speed": c.speed, "place": c.place, "opacity": c.opacity, "solid": c.solid, "rpm": c.rpm,
             })
         });
+        let members = self.members.iter().map(|m| {
+            json!({
+                "id": m.id, "name": m.name, "status": m.status, "car": m.car, "startPlace": m.start_place,
+                "place": m.result.0, "time": m.result.1,
+            })
+        });
+        let of_status = |status: i32| self.members.iter().filter(|m| m.status == status).count();
         json!({
+            "session": self.session, "netMembers": self.members.len(), "netRacing": of_status(2), "netReady": of_status(3),
+            "members": members.collect::<Vec<_>>(),
             "stage": self.stage, "module": self.module, "depth": self.depth, "raceState": self.race_state, "kind": self.kind,
             "single": self.single, "show": self.show, "race": self.race, "paused": self.paused, "demo": self.demo,
             "replay": self.replay, "track": self.track, "mode": self.mode, "laps": self.laps, "gameTime": self.game_time,

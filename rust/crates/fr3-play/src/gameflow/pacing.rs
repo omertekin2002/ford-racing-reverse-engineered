@@ -213,13 +213,13 @@ mod tests {
             p.begin_ticks(0.0);
             p.begin_tick(0.0);
             p.end_tick(0.0, 0);
-            let mut ticks = 0;
+            let mut ticks = 0i32;
             while p.is_due(late) && ticks < 20 {
                 p.begin_tick(late);
                 p.end_tick(late, 0);
                 ticks += 1;
             }
-            assert!((ticks as i32 - want).abs() <= 1, "{late}: {ticks}");
+            assert!(ticks.abs_diff(want) <= 1, "{late}: {ticks}");
         }
     }
 

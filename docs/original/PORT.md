@@ -1,7 +1,7 @@
 # Port plan: how the Rust rebuild is put together
 
 The rebuild is a **port of `fr3.exe` + `FR3AddOns.asi`**, function by function, from the specs in this folder and the machine
-code itself. The earlier Rust code (a port of the TypeScript guess) is replaced, not patched. `BRIEF.md` has the authority order and
+code itself. The earlier Rust code (a port of the TypeScript guess) is gone; `replaced-tests.md` lists its tests and what replaced them. `BRIEF.md` has the authority order and
 the tools; `gaps/<area>.json` lists what was wrong; specs win over gap texts, machine code wins over specs.
 
 ## 1. Crates
@@ -16,12 +16,9 @@ the tools; `gaps/<area>.json` lists what was wrong; specs win over gap texts, ma
 | `fr3-ui` | the .UI engine, text, every menu screen, the HUD | api, base, career, formats, input, sim |
 | `fr3-input` | bindings, rebinding, keyboard/pad/wheel events, vibration effects | api, base, career, formats |
 | `fr3-video` | ASF, WMV1, WMV3 and WMA 2 decoding: `Movie` and `Player` for the movies, `Sound` for the `.WMA` music | - |
-| `fr3-render` | `pipeline/`: the Direct3D 9 pipeline of the original on wgpu. The rest is old | api, base, formats |
-| `fr3-audio` | `original/`: software mixer, car/world/menu sounds, music, announcer. The rest is old | api, base, formats |
-| `fr3-play` | `gameflow/`: gameflow object, main loop and pacing, window, glue, `capture`. The rest is old | all |
-
-Old code (`fr3-physics`, the old modules of render, audio, play) must keep working until gameflow switches `fr3-play` over; then the task that owns
-the replacement deletes the old modules with their tests. New code never uses old code.
+| `fr3-render` | `pipeline/`: the Direct3D 9 pipeline of the original on wgpu | api, base, formats |
+| `fr3-audio` | `original/`: software mixer, car/world/menu sounds, music, announcer | api, base, formats |
+| `fr3-play` | `gameflow/`: gameflow object, main loop and pacing, window, browser, glue, `capture` | all |
 
 ## 2. Numbers
 
@@ -34,7 +31,7 @@ simulation, the menus and the HUD. Use `fr3_base`:
 - `sin cos tan atan2 atan asin acos ln exp powf f2xm1 y_log2` are the x87 instructions or the exe's C library. Do not use `f32::sin` and friends.
 - `Vec3`, `Mat`: every method is one function of 0x42a0c0..0x42cfb0 in its operation order; look there before writing your own dot product.
   Rows of a matrix are right, up, forward, position; body to world is `m.rotate(v)`. Angular signs: `physics-core.md` 2.
-- Text numbers of all .DAT files: `fr3_base::text::parse_f32` (`1.75` is 1.7499999). The .UI files round differently (`ui-engine.md` 3.2). All text files are read by `fr3_formats::data`, not by `databases`.
+- Text numbers of all .DAT files: `fr3_base::text::parse_f32` (`1.75` is 1.7499999). The .UI files round differently (`ui-engine.md` 3.2). All text files are read by `fr3_formats::data`.
 - Proof: `fr3-base/tests`: basic operations equal a real x87 bit for bit on millions of inputs, the library equals the original's own functions, and the same tests pass on wasm32.
   The emulator's FYL2X is less exact than hardware (last bits of `powf`, `ln` as f64); its FSIN reduces large arguments with the exact pi, hardware with 66 bits. Neither shows in a stored f32 in practice.
 
@@ -117,10 +114,10 @@ S = `rust/crates/fr3-sim/src`. "World file" = the state structs the task keeps (
 | ui-race-setup | `fr3-ui/src/screens/setup*` | - | ui-race-setup |
 | ui-career | `fr3-ui/src/screens/career*` | - | ui-career |
 | hud | `fr3-ui/src/hud/`, S/`overlay.rs` | `overlay.rs` | hud |
-| render-world | `fr3-render/src/pipeline/{mod,gpu}.rs`, `pipeline/world/`, `fr3-render/src/lib.rs`, the old renderer | - | render-world |
+| render-world | `fr3-render/src/pipeline/{mod,gpu}.rs`, `pipeline/world/`, `fr3-render/src/lib.rs` | - | render-world |
 | render-cars | `fr3-render/src/pipeline/cars/` | - | render-cars |
 | render-effects-2d | `fr3-render/src/pipeline/{effects,ui2d}/` | - | effects (drawing), hud 1, ui-engine 6, 9, 10, addons-plugin 2 |
-| audio-effects | `fr3-audio/src/original/` (not music, speech), `fr3-audio/src/lib.rs`, the old engine, `fr3-audio-worklet` | - | audio-effects |
+| audio-effects | `fr3-audio/src/original/` (not music, speech), `fr3-audio/src/lib.rs`, `fr3-audio-worklet` | - | audio-effects |
 | audio-music | `fr3-audio/src/original/{music,speech,stream}.rs` | - | music-speech-movies 1 to 3, audio-effects 10 |
 | input | `fr3-input`, S/`controls.rs` | - | input-controls, addons-plugin 9 |
 | video | `fr3-video` | - | music-speech-movies 4 |

@@ -31,6 +31,12 @@ mod value {
     pub const SINGLE_PLAYER: i32 = 0x1a;
     pub const GAME: i32 = 0x1b;
     pub const LEVEL: i32 = 0x1c;
+    pub const NET_SETTINGS: i32 = 0x25;
+    pub const NET_CAR: i32 = 0x26;
+    pub const NET_CREATE: i32 = 0x27;
+    pub const NET_SEARCH: i32 = 0x28;
+    pub const NET_ADDRESS: i32 = 0x29;
+    pub const NET_START: i32 = 0x2a;
     pub const MAIN_MENU: i32 = 0x2d;
     pub const NEXT_ROUND: i32 = 0x2e;
     pub const SAVE: i32 = 0x2f;
@@ -46,10 +52,20 @@ impl Game {
     /// 0x49b790: opens the page of the gameflow object, or goes on from the one that has ended.
     pub(super) async fn update_page(&mut self) -> Result<(), String> {
         let Some(module) = self.flow.module else { return Ok(()) };
+        if std::mem::take(&mut self.online.failed) {
+            self.flow.open(Module::NetMenu);
+            self.page = Page::Wanted;
+            return Ok(());
+        }
         match std::mem::replace(&mut self.page, Page::Wanted) {
             Page::Wanted => self.open_page(module).await,
             Page::Open => self.page = Page::Open,
             Page::Ended(Outcome::Done(values)) => {
+                // 0x49b8bc
+                if let Some(next) = self.ui.take_forced() {
+                    self.flow.open(next);
+                    return Ok(());
+                }
                 self.interpret(module, &values).await?;
                 self.next_page(module).await?;
             }
@@ -71,6 +87,12 @@ impl Game {
         self.page = Page::Open;
         let sounds = self.ui.take_sounds();
         self.hear(&sounds);
+        match module {
+            // 0x49b7fa, 0x49b86a
+            Module::NetCarSelect => self.network_status(fr3_net::status::SELECT_CAR),
+            Module::NetAlterSettings => self.network_status(fr3_net::status::SETTINGS),
+            _ => {}
+        }
         match module {
             Module::CompetitionIntro | Module::RoundIntro => {
                 self.hear(&[SoundEvent::Music(Music::None)]);
@@ -134,6 +156,11 @@ impl Game {
         match module {
             // 0x49c25e
             Module::GameFlow => self.flow.open(Module::Start),
+            // 0x49c158
+            Module::NetAlterSettings | Module::NetCarSelect => {
+                self.network_status(fr3_net::status::WAITING);
+                self.flow.back(Stage::Page);
+            }
             Module::Options => {
                 self.flow.back(Stage::Page);
                 if self.career.changed {
@@ -242,6 +269,28 @@ impl Game {
                     self.career.choose_cup_car(index, livery);
                 }
             }
+            // 0x49e9f0
+            (Module::NetMenu, value::NET_CREATE) => self.flow.open(Module::NetCreate),
+            (Module::NetMenu, value::NET_SEARCH) => {
+                self.begin_search();
+                self.flow.open(Module::NetOptiSearchSettings);
+            }
+            (Module::NetMenu, value::NET_ADDRESS) => self.flow.open(Module::EnterGameServer),
+            (Module::NetCarSelect, setup::CAR) => {
+                let livery = self.career.profile().map_or(0, |p| p.liveries[0][index]);
+                self.flow.set_car(0, index);
+                self.choose_network_car(index, livery);
+            }
+            // 0x49ec80
+            (Module::NetLobby, value::NET_SETTINGS) => {
+                self.network_status(fr3_net::status::SETTINGS);
+                self.flow.open(Module::NetAlterSettings);
+            }
+            (Module::NetLobby, value::NET_CAR) => {
+                self.network_status(fr3_net::status::SELECT_CAR);
+                self.flow.open(Module::NetCarSelect);
+            }
+            (Module::NetLobby, value::NET_START) => self.start_match(),
             // 0x49ceb0
             (Module::TrackSelect, setup::TRACK) => {
                 (self.flow.choice.track, self.flow.pending.track) = (index, index);
@@ -424,6 +473,7 @@ impl Game {
             Module::OptionsControlsButtonConfig => flow.open(Module::OptionsControlsPlayer),
             Module::OptionsControlsCalibration => flow.open(Module::OptionsControlsSteeringWheel),
             Module::OptionsControlsPlayer => flow.open(Module::OptionsControlsType),
+            Module::RaceResults if flow.kind == kind::NETWORK => self.end_network_race().await?,
             Module::RaceResults => self.after_results(),
             Module::Rewards => flow.go(Stage::Rewards),
             Module::Start => {
@@ -471,7 +521,7 @@ impl Game {
                 }
             }
             Module::EndOfAllCompetitions => self.after_cup(SoundEvent::PauseAll),
-            _ => {}
+            _ => self.next_network_page(module),
         }
         Ok(())
     }
@@ -612,6 +662,7 @@ impl Game {
         self.again = false;
         self.loading_picture(Module::LoadingRace).await;
         self.page = Page::Wanted;
+        self.leave_network_race();
         self.destroy_race();
         self.host.state_mut().renderer.unload_race();
         self.set_keys(Keys::None);

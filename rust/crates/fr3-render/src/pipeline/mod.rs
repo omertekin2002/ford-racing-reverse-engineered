@@ -1,5 +1,4 @@
-//! The original's Direct3D 9 renderer on wgpu (`render-world.md` 1, `render-cars.md` 1). It replaces
-//! [`crate::renderer`]; until `fr3-play` uses it both exist.
+//! The original's Direct3D 9 renderer on wgpu (`render-world.md` 1, `render-cars.md` 1).
 //!
 //! | place | what | task |
 //! |---|---|---|

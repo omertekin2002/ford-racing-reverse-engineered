@@ -32,12 +32,14 @@ mod native {
     use fr3_audio::original::Off;
     use fr3_audio::original::device::Device;
     use fr3_audio::original::output::Output;
+    use fr3_play::capture::{self, Draw};
     use fr3_play::files::packs::{self, BASE};
     use fr3_play::files::{GameFiles, PackSet};
+    use fr3_play::gameflow::network::Settings;
     use fr3_play::gameflow::saves::SaveFile;
     use fr3_play::gameflow::{Options, Speakers};
+    use fr3_play::window;
     use fr3_play::window::{App, Start};
-    use fr3_play::{capture, window};
     use fr3_vfs::DirVfs;
     use winit::event_loop::EventLoop;
 
@@ -117,6 +119,17 @@ mod native {
         }
     }
 
+    /// Network games: `--name` of the driver, `--address` of the interface, `--broadcast` address of its network.
+    fn network(arguments: &Arguments) -> Result<Settings, String> {
+        let mut online = Settings::default();
+        if let Some(name) = arguments.text("--name") {
+            online.name = name.to_owned();
+        }
+        online.network.address = arguments.number("--address", online.network.address)?;
+        online.network.broadcast = arguments.number("--broadcast", online.network.broadcast)?;
+        Ok(online)
+    }
+
     fn save_file(arguments: &Arguments, dir: &Path) -> SaveFile {
         arguments
             .text("--save")
@@ -139,11 +152,13 @@ mod native {
         };
         let language = arguments.number("--language", 0)?;
         let skip_intro = arguments.has("--no-intro");
+        let online = network(arguments)?;
         let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
         let seed = since.map_or(1, |t| t.as_millis() as u32);
+        let size = arguments.size("--window")?;
         let start = Start {
             files: files.get.clone(),
-            size: arguments.size("--window")?,
+            size,
             options: Box::new(move |pads| {
                 Ok(Options {
                     files,
@@ -154,6 +169,7 @@ mod native {
                     skip_intro,
                     seed,
                     devices: pads.list(),
+                    online,
                 })
             }),
         };
@@ -188,9 +204,15 @@ mod native {
             size: arguments.size("--size")?.unwrap_or([640, 480]),
             refresh_rate: arguments.number("--hz", 60)?,
             intro: arguments.has("--intro"),
-            fast: arguments.has("--fast"),
+            draw: if arguments.has("--fast") {
+                Draw::BeforeShots
+            } else {
+                Draw::All
+            },
             sound_rate: if arguments.has("--sound") { 48_000 } else { 0 },
             language: arguments.number("--language", 0)?,
+            online: network(arguments)?,
+            live: arguments.has("--live"),
             out,
         })?;
         println!("{report}");

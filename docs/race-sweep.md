@@ -1146,8 +1146,7 @@ most.
 
 The rivals now block the first car with `OTMOD.DAT`'s strength for the track
 and its group (`overtakeBlock` and `overtakeBlockLane` in
-`engine/src/game/aiDriver.ts`; `overtake_block` and `overtake_block_lane` in
-`rust/crates/fr3-physics/src/ai.rs`). For `SHELBY_GR1`'s group at MEDIUM, 110
+`engine/src/game/aiDriver.ts`). For `SHELBY_GR1`'s group at MEDIUM, 110
 tracks have 1.0. The other 15 range from 0 (`ENGCR`, which races exactly as
 before) to 1.4 (`SANTA1F`), and the table at the end lists them.
 

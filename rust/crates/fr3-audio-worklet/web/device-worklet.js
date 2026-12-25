@@ -1,11 +1,11 @@
-// The original's sound buffers on WebAudio's rendering thread: fr3_audio_worklet.wasm (src/device.rs) mixes every
+// The original's sound buffers on WebAudio's rendering thread: fr3_audio_worklet.wasm (src/lib.rs) mixes every
 // quantum here. The page posts the calls of each pass (Sound::take_message) and gets back the one-shots that have ended.
 class Fr3Device extends AudioWorkletProcessor {
   constructor(options) {
     super();
     this.wasm = new WebAssembly.Instance(new WebAssembly.Module(options.processorOptions.wasm), {}).exports;
     this.wasm.fr3_device_init(sampleRate);
-    this.right = this.wasm.fr3_audio_right_offset();
+    this.right = this.wasm.fr3_device_right_offset();
     this.quanta = 0;
     this.errors = 0;
     this.port.onmessage = ({ data }) => {
