@@ -25,7 +25,7 @@ use crate::world::modes::{BoostKeys, BoostRules, mode};
 use crate::world::overlay::{Word, Words};
 use crate::world::race::{FadeDone, MAX_EVENTS, Results, event, race_state};
 use crate::world::{BodyId, CarId, Event, PropId, RecordOffer, Subject, World};
-use crate::{ai, core, create, drivetrain, faders, session};
+use crate::{ai, core, create, drivetrain, faders, multiplayer, session};
 use fr3_api::sound::{SoundEvent, Speech, UiSound};
 use fr3_base::mem::Field;
 use fr3_base::num::{clamp, wrap01};
@@ -67,6 +67,15 @@ pub trait Mode {
     fn boost_released(&self, _w: &mut World, _car: CarId) {}
 }
 
+/// The rules of a race: those of its mode number, or of a network race (0x4efee0).
+fn rules_of(w: &World) -> &'static dyn Mode {
+    if w.flow.flow == multiplayer::NETWORK && w.mode() == mode::RACING {
+        &multiplayer::race::Network
+    } else {
+        rules(w.mode())
+    }
+}
+
 /// The rules of a mode number.
 pub fn rules(id: i32) -> &'static dyn Mode {
     match id {
@@ -94,7 +103,7 @@ fn at_work(w: &World) -> bool {
 pub fn write_results(w: &mut World) -> bool {
     let there = at_work(w);
     if there {
-        rules(w.mode()).result(w);
+        rules_of(w).result(w);
         w.session.rules_gone = true;
     }
     there
@@ -105,7 +114,7 @@ pub fn init(w: &mut World) {
     w.modes = Field::zero();
     w.boost_keys = BoostKeys::of_mode(w.mode());
     w.session.rules_gone = false;
-    rules(w.mode()).init(w);
+    rules_of(w).init(w);
     w.events.clear();
 }
 
@@ -170,7 +179,7 @@ pub fn update(w: &mut World) {
     }
     w.events.clear();
     if at_work(w) {
-        rules(w.mode()).end_tick(w);
+        rules_of(w).end_tick(w);
     }
 }
 
@@ -196,7 +205,7 @@ fn drop_early(events: &mut [Event]) {
 
 /// 0x4f0243.
 fn dispatch(w: &mut World, e: Event) {
-    let mode = rules(w.mode());
+    let mode = rules_of(w);
     match (e.kind, e.a, e.b) {
         (event::END_RACE, ..) => {
             w.flow.results = Results {
@@ -242,7 +251,7 @@ pub fn hud_drawn(w: &mut World, dt: f32) {
 /// [`hud_drawn`] for the view of one player: he looks at `car`.
 pub fn view_drawn(w: &mut World, car: CarId, player: usize, dt: f32) {
     if at_work(w) {
-        rules(w.mode()).hud_drawn(w, car, player, dt);
+        rules_of(w).hud_drawn(w, car, player, dt);
     }
 }
 

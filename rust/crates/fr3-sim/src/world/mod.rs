@@ -172,6 +172,8 @@ pub struct World {
     pub ticks: u64,
     /// What the tick produced for the outside.
     pub output: Output,
+    /// A network race: what the rules know of the session, and what they want to be sent. Not in an image.
+    pub network: crate::multiplayer::race::NetworkRace,
 }
 
 /// Next-link offset of the entity types' own update list (message 0x19 of the entity system).
@@ -511,6 +513,7 @@ impl World {
             window: DEFAULT_WINDOW,
             ticks: 0,
             output: Output::default(),
+            network: Default::default(),
         })
     }
 

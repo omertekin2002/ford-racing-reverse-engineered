@@ -316,7 +316,7 @@ Recorded (type, member, data): client READY `9, 1, 03000000`; host's start `8, 1
 
 Types 9 and 11 are forwarded by the host to all others, 3 and 10 to all others who are racing.
 
-Car state (car data +0x12c, written `4ded30`, used `4dee80`): +0 u32 packed rotation; +4, +8, +0xc u32 packed directions and +0x10, +0x12, +0x14 u16 lengths (0..112, 0..80, 0..20000) of the velocity (car +0x54), angular velocity (body +0x620) and body vector +0x4e0;
+Car state (car data +0x12c, written `4ded30`, used `4dee80`): +0 u32 packed rotation; +4, +8, +0xc u32 packed directions and +0x10, +0x12, +0x14 u16 lengths (0..112, 0..80, 0..20000) of the velocity (car +0x54), acceleration (body +0x620) and angular momentum (body +0x4e0);
 +0x16 u16 rpm; +0x18 f32[3] position; +0x24 f32 progress in laps; +0x28 u8 brake, +0x29 u8 throttle, +0x2a i8 gear, +0x2b i8 steering.
 The receiver sets speed, rpm, gear and pedals at once, keeps the difference between the drawn and the new pose (+0x198) and fades it out while the car is simulated on with the last pedals (control type 3). 
 Packing (`multiplayer_pack.py`, all conversions truncate): direction = unit vector, `q = trunc((c + 1) * 0.5 * N)`, x in bits 31..21 (N = 2047), y in bits 20..11 (N = 1023), z in bits 10..0 (N = 2047); back `c = q / N * 2 - 1`, then normalised. Length `trunc((|v| - lo) / (hi - lo) * 65535)`.

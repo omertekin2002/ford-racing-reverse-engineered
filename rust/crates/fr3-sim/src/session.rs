@@ -1,6 +1,7 @@
 //! Pre-race timer, countdown, start, pause and end of a race (`race-flow.md` 6, 7, 8). Owner: sim-modes.
 
 use crate::core::MIN_RATE;
+use crate::multiplayer::{self, NETWORK, race::Message};
 use crate::replay::{self, request};
 use crate::world::World;
 use crate::world::modes::mode;
@@ -13,8 +14,6 @@ use fr3_base::{Real, r};
 pub const PRE_RACE_TIME: f32 = 2.25;
 /// Bit of `Session::flags`: the countdown has started.
 const COUNTDOWN_STARTED: i32 = 1;
-/// Flow type of a network game.
-const NETWORK: i32 = 6;
 /// Stages of the gameflow object that the race itself sets.
 pub mod stage {
     /// A menu page is open: the race is paused, or the demo is over.
@@ -75,6 +74,7 @@ pub fn update_timer(w: &mut World) {
                 replay::start_recording(w);
             }
         } else if w.session.network_ready {
+            w.network.messages.push(Message::StartCountdown);
             start_countdown(w);
         }
     }
@@ -148,8 +148,12 @@ pub fn end_race(w: &mut World) {
     w.output.sounds.push(SoundEvent::Music(Music::Menu));
 }
 
-/// 0x49ef30: the race stands still behind the pause menu: time scale 0, sounds paused, vibration off. False when it does already.
+/// 0x49ef30: the race stands still behind the pause menu: time scale 0, sounds paused, vibration off. False when it does already. A network race goes on
+/// ([`crate::multiplayer`], 0x49f1c0).
 pub fn pause(w: &mut World) -> bool {
+    if w.flow.flow == NETWORK {
+        return multiplayer::pause(w);
+    }
     if w.session.paused != 0 {
         return false;
     }
@@ -176,6 +180,9 @@ pub fn resume(w: &mut World) {
 
 /// 0x49f080: the race runs again; without vibration, which only CONTINUE switches on.
 fn go_on(w: &mut World) {
+    if w.flow.flow == NETWORK {
+        return multiplayer::resume(w);
+    }
     w.session.paused = 0;
     set_time_scale(w, 1.0);
     w.flow.stage = stage::RACE;

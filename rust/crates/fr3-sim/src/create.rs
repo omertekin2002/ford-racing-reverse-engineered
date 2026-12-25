@@ -319,6 +319,7 @@ fn empty_world(setup: Setup) -> (World, Rest) {
         window: setup.window,
         ticks: 0,
         output: Default::default(),
+        network: Default::default(),
     };
     // 0x4eeef0
     props::create_segments(&mut w, &setup.segment_limits);
@@ -378,6 +379,7 @@ fn create_car(w: &mut World, p: &Participant, model: &CarModel) {
         ghost::create(w, car);
     }
     effects::parts::pose(w, car, 0.0);
+    w.cars[i].shown = w.cars[i].matrix;
 }
 
 /// 0x50c800: the model of a car, which puts it beside the racing line.

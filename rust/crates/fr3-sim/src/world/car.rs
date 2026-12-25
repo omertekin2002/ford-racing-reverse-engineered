@@ -1,7 +1,7 @@
 //! Car entity data and the AI driver's memory. Keeper: sim-core (driver: sim-ai).
 
 use super::ids::{BodyId, CarId, CarRecordId, TriggerId};
-use fr3_base::{Mat, Vec3, original};
+use fr3_base::{Mat, Vec3, Vec4, original};
 
 /// Values of [`Car::control`].
 pub mod control {
@@ -98,6 +98,23 @@ original! {
         0x110 last_lap_progress: f32,
         /// [`control`].
         0x11c control: i32,
+        /// A car of another computer: how far its picture has turned from [`Car::remote_from`] to [`Car::remote_to`], 0..=1 ([`crate::multiplayer`]).
+        0x120 remote_part: f32,
+        /// Time between its last two reports, s.
+        0x124 remote_interval: f32,
+        /// Time since its last report, s.
+        0x128 remote_silence: f32,
+        /// Two times that nothing writes: the pedals do not go on beyond a report.
+        0x158 remote_times: [f32; 2],
+        /// Brake, steering and throttle of the last report, and of the one before.
+        0x160 remote_pedals: [f32; 3],
+        0x16c remote_pedals_before: [f32; 3],
+        /// Rotation of the last report, and that of the picture when it came.
+        0x178 remote_to: Vec4,
+        0x188 remote_from: Vec4,
+        /// From the reported place to the picture when the report came, and what is left of that.
+        0x198 remote_gap: Vec3,
+        0x1a8 remote_left: Vec3,
         /// Race position, 1 = first.
         0x1d8 place: u8,
         0x1d9 boosts: u8,
