@@ -113,7 +113,8 @@ fn compare(name: &str, start: Option<&[u8]>, cars_until: usize) {
         return;
     }
     let wanted = data(name);
-    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("gameflow_{name}"));
+    // several runs of the tests may share the directory
+    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("gameflow_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir_all(&out).unwrap();
     let save = out.join("autosave");
@@ -189,4 +190,10 @@ fn challenge() {
 #[test]
 fn split_screen() {
     compare("split", Some(&saved(&data("quick"))), 1);
+}
+
+/// Every page of the options with changes, and those of the driver's details. No race: the generator is compared to the end.
+#[test]
+fn options() {
+    compare("options", Some(&saved(&data("quick"))), usize::MAX);
 }

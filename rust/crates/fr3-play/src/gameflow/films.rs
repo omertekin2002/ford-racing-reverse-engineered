@@ -14,6 +14,8 @@ use crate::host::Picture;
 const FADE: f32 = 0.25;
 /// How long the splash picture stays, s.
 const SPLASH: f32 = 5.0;
+/// Its directory and name.
+const SPLASH_PICTURE: (&str, &str) = ("graphics\\boot", "pclegleu");
 const WHITE: Argb = 0xffff_ffff;
 const BLACK: Argb = 0xff00_0000;
 
@@ -59,7 +61,7 @@ impl Game {
 
     /// 0x51c990, 0x51cae0: the picture of the publisher comes in a quarter of a second and stays for five, or until something is pressed.
     pub(super) async fn splash(&mut self) {
-        let name = || Name::Pcg("graphics\\boot\\graphics".to_owned(), "pclegleu".to_owned());
+        let name = || Name::Pcg(SPLASH_PICTURE.0.to_owned(), SPLASH_PICTURE.1.to_owned());
         self.pacing.restart(self.host.now());
         let mut time = 0.0f32;
         loop {
@@ -182,5 +184,26 @@ impl Game {
         let mut picture = Picture::default();
         self.page_pass(0.0, &mut picture.list);
         self.show(picture).await;
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use fr3_vfs::Vfs;
+
+    /// A picture that is missing would only be black.
+    #[test]
+    fn the_splash_picture_is_there() {
+        let game = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../game");
+        if !game.is_dir() {
+            assert!(std::env::var_os("CI").is_none(), "this test needs game/ in CI");
+            return;
+        }
+        let vfs = fr3_vfs::DirVfs::open(game).unwrap();
+        let path = format!("{}/graphics.pcg", SPLASH_PICTURE.0.replace('\\', "/"));
+        let file = vfs.read_unpacked(&path).unwrap();
+        let pictures = fr3_formats::pcg::parse_pcg(&file).unwrap();
+        assert!(fr3_formats::pcg::find_pcg_entry(&pictures, SPLASH_PICTURE.1).is_some());
     }
 }

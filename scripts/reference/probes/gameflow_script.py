@@ -8,6 +8,7 @@
 `compare` prints the ways side by side where they differ. A stage that lasts one pass can be missing in the original's log: it is read from
 outside, about 2000 times a second."""
 
+import itertools
 import json
 import os
 import struct
@@ -204,13 +205,13 @@ def run(n, script, out, save=None, size="640x480", keep=False):
                 with open(f"{out}/{rest}.json", "w") as f:
                     json.dump(g.state(cars=True), f, indent=1)
             elif word == "press":
-                key, gap, _, *conds = rest.split()
+                keys, gap, _, *conds = rest.split()
+                turn = itertools.cycle(keys.split(","))
                 end = time.time() + TIMEOUT
                 while not all(holds(c, g.state()) for c in conds):
                     if time.time() > end or not r.pid():
                         raise TimeoutError(f"{word} {rest}: {g.state()}")
-                    for one in key.split(","):
-                        r.key(f"{one}:{PRESS}", gap=float(gap))
+                    r.key(f"{next(turn)}:{PRESS}", gap=float(gap))
             elif word == "force":
                 what, _, value = rest.partition(" ")
                 forced[what] = int(value or 1)
