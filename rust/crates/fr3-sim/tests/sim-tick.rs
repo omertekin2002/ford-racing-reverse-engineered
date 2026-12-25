@@ -16,7 +16,7 @@ use fr3_sim::tick::game_tick;
 use fr3_sim::world::CarId;
 use fr3_sim::world::car::control;
 use fr3_sim::world::model::input;
-use fr3_sim::world::modes::{BoostKeys, BoostRules};
+use fr3_sim::world::modes::{BoostKeys, BoostRules, mode};
 use fr3_sim::world::race::race_state;
 use fr3_sim::{World, drivetrain};
 use serde_json::Value;
@@ -612,6 +612,13 @@ fn recorded(name: &str, file: &str) {
             tick + 1
         );
     }
+    if w.session.rules_gone && [mode::RACING, mode::RACING_BOOST, mode::RACELINE].contains(&w.mode()) {
+        assert_eq!(
+            w.boost_keys.pressed,
+            BoostRules::None,
+            "{name}: the button of the last race"
+        );
+    }
     let r = &w.flow.results;
     let results = [
         (0, r.won),
@@ -660,6 +667,8 @@ fn by_hand() {
 
 macro_rules! recorded {
     ($($name:ident)*) => {
+        // the names are those of the probe
+        #[allow(non_snake_case)]
         mod races {
             $(
                 #[test]
@@ -670,7 +679,7 @@ macro_rules! recorded {
         }
     };
 }
-recorded! { out duel slow_machine draft_ram snow props_florida pile_up boost_wall line_wild overtake_wild rammer_split slow_walls big_field after_line after_line_elimination }
+recorded! { out duel slow_machine draft_ram snow props_florida pile_up boost_wall line_wild overtake_wild rammer_split slow_walls big_field after_line after_line_elimination line_ended r4 r5 r10 r12 r19 r20 ch_HATCH_2 cup_8_2 }
 
 /// Six cars on a track with props. The time counts of the fastest 4 ticks of a race, so that other work of the machine does not matter.
 #[test]

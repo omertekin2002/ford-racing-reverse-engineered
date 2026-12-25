@@ -119,7 +119,7 @@ pub fn carry_on(w: &mut World, old: &World) {
     new.pressed = kept(new.pressed, before.pressed);
     new.held = kept(new.held, before.held);
     new.released = kept(new.released, before.released);
-    if w.mode() != mode::RACELINE {
+    if w.boost_keys.held == BoostRules::Raceline && w.mode() != mode::RACELINE {
         let (new, old) = (&mut w.modes.raceline, &old.modes.raceline);
         (new.charging, new.charge, new.bar_state) = (old.charging, old.charge, old.bar_state);
     }

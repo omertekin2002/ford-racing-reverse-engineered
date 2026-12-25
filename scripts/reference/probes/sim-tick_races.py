@@ -174,10 +174,17 @@ def down(x):
 def happen(x, numbers, event):
     """Something that no player can do, before a tick. kinds: row R; throw CAR vx vy lx ly lz vz; place CAR laps lateral speed; end."""
     _, kind, *a = event
+    offline = hasattr(x, "e")
+    more = dict(max_insn=0) if offline else {}
     if kind == "row":
-        x.index = a[0]
+        if offline:
+            x.index = a[0]
+        else:
+            # the gate has written the index of this pass already
+            x.w32(0x8FDC34, a[0])
+            x.w32(0x592C10, a[0])
     elif kind == "end":
-        x.call(0x4F0530, max_insn=0)
+        x.call(0x4F0530, **more)
     elif kind == "throw":
         i, vx, vy, lx, ly, lz, vz = a
         body = numbers.cars[i][2]
@@ -191,10 +198,10 @@ def happen(x, numbers, event):
         u = laps
         while not 0 <= u < 1:
             u = down(u - 1 if u >= 1 else u + 1)
-        node = x.call(0x5284D0, stack=[f32(u), 0], max_insn=0)[0]
-        x.call(0x5296E0, stack=[f32(u), node, q], max_insn=0)
+        node = x.call(0x5284D0, stack=[f32(u), 0], **more)[0]
+        x.call(0x5296E0, stack=[f32(u), node, q], **more)
         x.wr(q + 16, struct.pack("<4f", *(down(v * speed) for v in x._f(q, 3)), 0.0))
-        x.call(0x50B1F0, eax=m, stack=[f32(laps), f32(lateral), q, q + 16 if speed else 0], max_insn=0)
+        x.call(0x50B1F0, eax=m, stack=[f32(laps), f32(lateral), q, q + 16 if speed else 0], **more)
     else:
         raise ValueError(kind)
 
@@ -600,17 +607,20 @@ def live(Game, n, names):
             size = [len(r) for r in first]
             crc, low = 0, []
             k, held, bad = 0, {}, None
+            events = list(spec.get("events", ()))
             out = open(WORK + "live/" + name + ".raw", "wb")
             with open(WORK + name + ".raw", "rb") as raw:
                 for tick in range(spec["ticks"] + 1):
                     t = tick - 1 - spec["go"]
+                    while events and events[0][0] == t:
+                        happen(g, numbers, events.pop(0))
                     while k < len(spec["drives"]) and spec["drives"][k][0] == t:
                         held[spec["drives"][k][1]] = spec["drives"][k][2:]
                         k += 1
                     if t >= 0:
                         for i, c in humans(g):
-                            a, b, w, m, h = held[i]
-                            g.controls(c, throttle=a, brake=b, steer=w, boost=m, handbrake=h)
+                            a, b, w, m, h, *q = held[i]
+                            g.controls(c, throttle=a, brake=b, steer=w, boost=m, handbrake=h, **(dict(gear_up=q[0], gear_down=q[1]) if q else {}))
                     if tick:
                         g.step()
                     want = [raw.read(q) for q in size]
