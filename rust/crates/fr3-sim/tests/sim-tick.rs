@@ -5,9 +5,11 @@
 //! - [`recorded`]: races of `scripts/reference/probes/sim-tick_races.py` in all modes, driven well and badly, every tick from the loaded race on. With `FR3_RACES`, the
 //!   folder of the probe's full recordings, the whole world is compared with its images too.
 
+use fr3_api::sound::SoundEvent;
 use fr3_base::mem::Image;
+use fr3_base::{r, vec3};
 use fr3_sim::ai;
-use fr3_sim::create::create_race;
+use fr3_sim::create::{self, create_race};
 use fr3_sim::modes;
 use fr3_sim::session;
 use fr3_sim::tick::game_tick;
@@ -414,6 +416,48 @@ fn name(w: &World, mut at: usize) -> String {
     format!("prop {} [{}]", w.props.len() - 1 - at / 13, at % 13)
 }
 
+/// What the race has said and played since the last call, as `listen` of the probe writes it down.
+fn heard(w: &mut World) -> Vec<[i64; 3]> {
+    let word = |v: f32| v.to_bits();
+    let sound = |s: SoundEvent| match s {
+        SoundEvent::Speech { line, force, .. } => Some([0, line.0.into(), force.into()]),
+        SoundEvent::UiInRace(sound) => Some([1, sound as i64, 0]),
+        SoundEvent::Place {
+            id,
+            position: p,
+            velocity: v,
+            volume,
+        } => {
+            let mut crc = Crc::new();
+            crc.add(&[p.x, p.y, p.z, v.x, v.y, v.z, volume].map(word));
+            Some([2, id.into(), crc.value.into()])
+        }
+        _ => None,
+    };
+    let sounds = std::mem::take(&mut w.output.sounds);
+    sounds.into_iter().filter_map(sound).collect()
+}
+
+/// `happen` of the probe: something that no player can do, before a tick.
+fn happen(w: &mut World, event: &Value, row: &mut i32) {
+    let v = |i: usize| event[i].as_f64().unwrap() as f32;
+    let car = || CarId::new(event[2].as_u64().unwrap() as usize);
+    match event[1].as_str().unwrap() {
+        "row" => *row = event[2].as_i64().unwrap() as i32,
+        "end" => modes::end(w),
+        "throw" => {
+            let state = &mut w.body_mut(car()).state;
+            *state.velocity[0] = vec3(v(3), v(4), v(8) / 1000.0);
+            *state.angular_momentum[0] = vec3(v(5), v(6), v(7));
+        }
+        "place" => {
+            let laps = (r(w.cars[car().i()].progress) + v(3)).s();
+            create::place_car(w, car(), laps, v(4), v(5));
+        }
+        other => panic!("{other}"),
+    }
+}
+
 /// A race of `sim-tick_races.py` in all its ticks.
 fn recorded(name: &str, file: &str) {
     let folder = std::env::var_os("FR3_RACES").map(std::path::PathBuf::from);
@@ -516,12 +560,20 @@ fn recorded(name: &str, file: &str) {
     let mut script = script.map(Script::new);
     let mut drives = spec["drives"].as_array().unwrap().iter().peekable();
     let mut held = vec![None; w.cars.len()];
+    let mut keys = vec![[false; 2]; w.cars.len()];
+    let mut events = spec["events"].as_array().into_iter().flatten().peekable();
+    let mut noise = spec["heard"].as_array().into_iter().flatten().peekable();
+    w.output.sounds.clear();
+    let mut row = number("row") as i32;
     let go = number("go");
     for tick in 0..number("ticks") {
         if tick == go && spec["hand"] == true {
             ai::hand_over(&mut w, CarId::new(0));
         }
         if tick >= go {
+            while let Some(e) = events.next_if(|e| e[0].as_i64().unwrap() == tick - go) {
+                happen(&mut w, e, &mut row);
+            }
             if let Some(script) = &mut script {
                 script.drive(&mut w, tick - go);
             }
@@ -533,19 +585,32 @@ fn recorded(name: &str, file: &str) {
                     steer: v(4),
                     boost: v(5) != 0.0,
                     handbrake: v(6) != 0.0,
-                    gears: [false; 2],
+                    gears: [7, 8].map(|i| d[i].as_i64().is_some_and(|v| v != 0)),
                 });
             }
             for (car, controls) in held.iter().enumerate() {
                 if let (Some(c), control::PLAYER_ACTIVE) = (controls, w.cars[car].control) {
-                    c.apply(&mut w, CarId::new(car), &mut [false; 2]);
+                    c.apply(&mut w, CarId::new(car), &mut keys[car]);
                 }
             }
         }
-        w.clock.rate_index = number("row") as i32;
+        w.clock.rate_index = row;
         game_tick(&mut w);
         assert_eq!(w.flow.race_state != race_state::PRE_RACE, tick + 1 >= go, "{name}: GO");
         check(&w, tick as usize + 1);
+        let sounds = heard(&mut w);
+        let original: Vec<_> = std::iter::from_fn(|| noise.next_if(|n| n[0] == tick + 1))
+            .map(|n| {
+                let kind = ["say", "play", "place"].iter().position(|k| n[1] == *k).unwrap();
+                [kind as i64, n[2].as_i64().unwrap(), n[3].as_i64().unwrap()]
+            })
+            .collect();
+        // older recordings are silent
+        assert!(
+            spec["heard"].is_null() || sounds == original,
+            "{name}, tick {}: {sounds:?}, original {original:?}",
+            tick + 1
+        );
     }
     let r = &w.flow.results;
     let results = [

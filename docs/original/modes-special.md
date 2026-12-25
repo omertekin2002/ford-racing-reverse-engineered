@@ -256,10 +256,10 @@ if progress > 0:         timer = clamp(timer + (on ? T : -T), 0, 0.25); k = 4 * 
 No speed condition; **charging also runs during a burn** (net -0.5 s per second on the line). A full bar takes 10 s on the line.
 
 Boost control (0x50d782.., each physics substep, player only): new press -> 0x4f3b40; still held -> 0x4f3b80; not held -> 0x4f3bf0.
-- **The three buttons stay for later races.** Only the start of the program clears their functions (0x8d8c0c pressed, 0x8d8c14 held, 0x8d8c10 released; 0x495a30, from 0x51c760). Neither the end of a race nor another mode does:
-  RACELINE sets all three, RACING_BOOST only the first, the others none. So after a RACELINE race, until the program ends, the boost button burns in every mode what was left of the RACELINE charge (0x8e12a0); in RACING_BOOST a press takes
-  one boost, and the next tick replaces its 7 s by that charge, or ends it. After RACING_BOOST the button says BOOST_EMPTY in the other modes (listing of 0x4f4050; the sound was not listened to). EMU from snapshots of the running game (`sim-tick_races.py`: `after_line`,
-  `after_line_elimination`, `after_boost`); port: `modes::carry_on`.
+- The functions of the three buttons (0x8d8c0c pressed, 0x8d8c14 held, 0x8d8c10 released): RACELINE sets all three, RACING_BOOST only the first, the others none. **The result callbacks take them away** (0x4f37a0 all three, 0x4f3ea0 the first, also in RACING;
+  both end a race and a RESTART, 0x4f01a0; Ghidra has no function there, so its xrefs do not show them). They stay only when a race is unloaded without results: an abandoned network race (stage 7), or `navigate.py`'s `leave_race`, which calls 0x49f120 itself. After such a
+  RACELINE race the button burns in every mode what was left of the charge (0x8e12a0); in RACING_BOOST a press takes one boost, and the next tick replaces its 7 s by that charge, or ends it. After such a race of RACING_BOOST the button says BOOST_EMPTY in the other modes.
+  EMU: `sim-tick_races.py` `after_line`, `after_line_elimination`, `after_boost` (all three made with `leave_race`), and the end of `r2`; port: `modes::carry_on` and the results of the modes.
 - press: car+0x1e4 = charge, car tick callback = 0x4f3c40; if charge == 0: sound 3 (BOOST_EMPTY). No sound 4.
 - held: charge = max(0, charge - T); car+0x1e4 = charge; if > 0: state = 2. (Every **substep** subtracts the whole frame time T: right at 50 frames/s and more, one substep a frame; twice as fast between 25 and 50 frames/s.)
 - released: car+0x1e4 = 0; state = charging ? 4 : charge > 0 ? 1 : 3.

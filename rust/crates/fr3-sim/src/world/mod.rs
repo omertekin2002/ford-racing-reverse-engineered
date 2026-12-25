@@ -437,6 +437,8 @@ impl World {
                 value: m.get(at + 12)?,
             });
         }
+        // the pointer to the mode's result callback, which that callback clears as the last of its work; small images do not hold it
+        let rules_gone = m.get::<u32>(gameplay + 0x33c).is_ok_and(|f| f == 0);
         let mut faders = Vec::new();
         for i in 0..15 {
             let p = m.ptr(0x8e_17a0 + 4 * i)?;
@@ -459,7 +461,10 @@ impl World {
             frame_rates: m.array(0x59_2c18, 35)?,
             rng: m.get(0)?,
             flow: m.get(flow)?,
-            session: m.get(session_data)?,
+            session: Session {
+                rules_gone,
+                ..m.get(session_data)?
+            },
             settings: [PlayerSettings::load(m, 0)?, PlayerSettings::load(m, 1)?],
             db,
             line: m.get(m.ptr(0x8f_9e30)?)?,
@@ -497,7 +502,7 @@ impl World {
             ghosts: all(m, &update_list(m, 6, NEXT_MOBILE)?)?,
             events,
             modes: ModeStates::load(m, m.get(flow + 0x30)?)?,
-            boost_keys: BoostKeys::load(m, m.get(flow + 0x30)?),
+            boost_keys: BoostKeys::load(m, if rules_gone { 0 } else { m.get(flow + 0x30)? }),
             faders,
             overlay: Overlay::default(),
             effects: Effects::load(m, &groups)?,
@@ -541,6 +546,7 @@ impl Field for World {
         d.field("rng", &self.rng, &o.rng);
         d.field("flow", &self.flow, &o.flow);
         d.field("session", &self.session, &o.session);
+        d.field("session.rules_gone", &self.session.rules_gone, &o.session.rules_gone);
         d.field("cars", &self.cars, &o.cars);
         d.field("models", &self.models, &o.models);
         d.field("drivers", &self.drivers, &o.drivers);

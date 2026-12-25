@@ -72,8 +72,9 @@ impl Mode for Racing {
         }
     }
 
-    /// 0x4f4030, 0x4f41e0. The demo has no results.
+    /// 0x4f4030, 0x4f41e0, 0x4f3ea0: the boost button does nothing any more. The demo has no results.
     fn result(&self, w: &mut World) {
+        w.boost_keys.pressed = BoostRules::None;
         if w.clock.attract_demo != 0 {
             return;
         }

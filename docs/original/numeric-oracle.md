@@ -282,6 +282,8 @@ RNG at GO in the first such race (JAPBF, QRACE_1) after boot is 361751655 (0x158
 - With the plugin the un-gated live game picks its frame-table index from the measured time of a tick (snap_race0: 0x5917c4 steps of 0.0166 and frames of 4 ticks). Never compare un-gated recordings tick by tick.
 - The announcer (0x475c80 play, 0x475d40 stop, 0x475d60 is playing) uses the sound device; `Sim` answers 0. An intro that waits for speech (DRAFTING, RACELINE, DRIVING_SKILLS, SECONDS_OUT) therefore ends earlier offline than live unless it is skipped in both.
 - Some probes and documents of this folder were made with fpcw 0x7f (24-bit, nearest). Their formulas hold, their last digits do not: re-check vectors with 0x1e7f.
+- `leave_race` ends a race with 0x49f120, without the mode's result callback (the game itself goes there only through event 5, 0x4f0530). What the callbacks clear, for example the functions of the boost buttons, then stays for the next race. Where it matters
+  call 0x4f0530 and make one tick first.
 - Offline, call `game_tick` with draw = 0: drawing needs Direct3D (the render documents' probes hook it).
 
 - Sine and cosine of tiny angles: a real x87 that rounds toward zero gives the next f32 **below** the angle and 0.99999994 (checked with FSIN and FCOS on the machine), Unicorn gives the angle itself and 1. It shows in `wheel.direction` (wheel +0x60) of
@@ -292,7 +294,7 @@ RNG at GO in the first such race (JAPBF, QRACE_1) after boot is 361751655 (0x158
 ## 9. The Rust side
 
 `fr3_sim::tick::game_tick` is one call of 0x49a6a0(0, 1); `fr3-sim/tests/sim-tick.rs` makes races from a race file, `fr3_career::race_setup` and the files of the game alone. Nothing of the original goes in but what
-goes on from race to race: clock (0x5917c4), game generator, ends of the prop segments (tracks with at most 10 props), boost buttons (`modes-special.md` 4). All results have the same bits:
+goes on from race to race: clock (0x5917c4), game generator, ends of the prop segments (tracks with at most 10 props), and the boost buttons after a race that ended without results (`modes-special.md` 4). All results have the same bits:
 
 | compared | what | extent |
 |---|---|---|

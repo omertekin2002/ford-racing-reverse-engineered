@@ -189,11 +189,7 @@ fn run(w: &mut World, step: &Value) {
     let player = CarId::new(0);
     match step["what"].as_str().unwrap() {
         "init" => modes::init(w),
-        "update" => {
-            // an image does not tell that the callbacks are gone
-            w.session.rules_gone = w.flow.stage == session::stage::UI;
-            modes::update(w);
-        }
+        "update" => modes::update(w),
         "hud" => {
             for p in (0..step["humans"].as_u64().unwrap() as usize).rev() {
                 rules(w.mode()).hud_drawn(w, CarId::new(p), p, float(&step["dt"]));

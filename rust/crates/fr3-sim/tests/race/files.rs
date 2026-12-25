@@ -46,7 +46,7 @@ fn race_file(career: &Career, args: &Value) -> Vec<u8> {
 }
 
 /// The race record of the race that the career has prepared.
-fn record(career: &Career, race: &Race) -> RaceRecord {
+fn record(career: &Career, race: &Race, flow: Flow) -> RaceRecord {
     let track = &career.content.tracks[race.track];
     let line = track::with_files(&track.name, |f| {
         let geometry = fr3_sim::track::ground::Geometry::new(f, &fr3_sim::track::ground::SURFACE_NAMES, 0).unwrap();
@@ -75,7 +75,8 @@ fn record(career: &Career, race: &Race) -> RaceRecord {
         triggers: 0,
         cars: participants.len() as i32,
         mode: race.mode,
-        difficulty: 0,
+        // only the rounds of a cup write their level here
+        difficulty: if flow == Flow::Cup { race.level } else { 0 },
         participants,
     }
 }
@@ -88,15 +89,24 @@ pub fn setup(args: &Value, level: i32) -> Setup {
     career.profile_mut().unwrap().level = level;
     let flow = match args["flow"].as_i64() {
         Some(3) => Flow::SplitScreen,
+        Some(2) if args["fr_type"] == 1 => Flow::Cup,
         Some(2) if args["fr_type"] == 2 => Flow::Challenge,
         Some(2) => Flow::Collection,
         _ => Flow::Quick,
     };
-    let text = match args["file"].as_str() {
-        Some(name) => track::file(&format!("DATA/ASCII/GAMEPLAY/{name}.DAT")).unwrap(),
-        None => race_file(&career, args),
+    let mut race = if let Some(cup) = args["cup"].as_i64() {
+        // the round `args["round"]` with the car that the cup proposes
+        let first = career.choose_cup(cup as i32).unwrap();
+        let round = args["round"].as_u64().unwrap() as usize - 1;
+        let own = first.entrants.iter().find(|e| e.player == 0).unwrap();
+        Race::cup_round(&career.content, cup as usize - 1, round, own.car, own.livery)
+    } else {
+        let text = match args["file"].as_str() {
+            Some(name) => track::file(&format!("DATA/ASCII/GAMEPLAY/{name}.DAT")).unwrap(),
+            None => race_file(&career, args),
+        };
+        read_race_file(&career.content, &text).unwrap()
     };
-    let mut race = read_race_file(&career.content, &text).unwrap();
     assert!((1..MODES.len() as i32).contains(&race.mode));
     prepare(&mut career, &mut race, flow);
     let settings = PlayerSettings {
@@ -117,5 +127,5 @@ pub fn setup(args: &Value, level: i32) -> Setup {
         segment_limits: props::FIRST_LIMITS,
         demo: false,
     };
-    setup_of(record(&career, &race), start)
+    setup_of(record(&career, &race, flow), start)
 }

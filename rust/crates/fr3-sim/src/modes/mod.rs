@@ -109,9 +109,10 @@ pub fn init(w: &mut World) {
     w.events.clear();
 }
 
-/// What the modes leave behind for the next race, `old` being the world of the race before. The original sets the functions of the boost buttons when a race of
-/// RACING_BOOST or RACELINE is made and never takes them away. So in every race after RACELINE the button burns what was left of its charge, and in RACING_BOOST
-/// it ends the burn that it has just begun. After RACING_BOOST the button says in all other modes that there is no boost.
+/// What the modes leave behind for the next race, `old` being the world of the race before. The result callbacks of RACING_BOOST and RACELINE take the functions of
+/// the boost buttons away, so there is something left only of a race that ended without results: a network race that was abandoned. After such a race of RACELINE
+/// the button burns what was left of its charge, and in RACING_BOOST it ends the burn that it has just begun. After one of RACING_BOOST the button says in all other
+/// modes that there is no boost.
 pub fn carry_on(w: &mut World, old: &World) {
     let kept = |new, old| if new == BoostRules::None { old } else { new };
     let (new, before) = (&mut w.boost_keys, old.boost_keys);

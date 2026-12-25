@@ -193,7 +193,7 @@ original! {
         /// Members of a network race who are racing or have finished (0x8e1770), the HUD shows it behind the place. All cars when the race is made
         /// (0x4f6937); then the network code counts in every tick those members whose state is 2 (0x4f6aa3, 0x4f6f10).
         network_members: i32 = 0,
-        /// The mode's result callback has run and has taken all callbacks away (0x4f04c0): laps and ticks do not count any more.
+        /// The mode's result callback has run and has taken all callbacks away (0x4f04c0): laps and ticks do not count any more. (Of the gameplay data: +0x33c is 0.)
         rules_gone: bool = false,
         /// Vibration and wheel force of a player are switched off (0x498510 with 0): the hand-over of RELAY and a pause do it, and only CONTINUE
         /// switches them on again (0x49f03a).
@@ -214,6 +214,7 @@ original! {
         0x28 cars: i32,
         /// 1 RACING ... 11 TIMEATTACK.
         0x30 mode: i32,
+        /// Level that a round of a cup writes here, 1..=3; 0 in all other races.
         0x34 difficulty: i32,
         /// In list order; new participants go to the head.
         0x44 participants: Vec<Participant> = |m, at| m.linked_list(at + 0x44, 0x68),

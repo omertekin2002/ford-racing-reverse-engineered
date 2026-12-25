@@ -8,6 +8,8 @@ generator on every tick, from the loaded race over the countdown to the end or a
   $PY sim-tick_races.py keep NAME ...               copies NAME.json into the crate: tests/data/sim-tick_NAME.json
   $PY sim-tick_races.py live N NAME ...             the same controls in the running game: cars and props against the numbers of the emulator
   $PY sim-tick_races.py list
+A NAME like r17 is a race drawn by lot with the seed 17 (`by_lot`): any track, cars, mode, level and laps, one or two players, manual gears, a changing row of the frame
+table, cars that are thrown about or put somewhere else, a race that is ended early. A NAME like ch_OLD_1 is the race of a challenge, cup_3_2 the second round of cup 3.
 A pilot drives the humans in one of several styles; what he does is written down and repeated by the test. The hash of a tick goes on from that of the tick before;
 its low 16 bits are kept for each tick. `FR3_RACES=WORK cargo test --release -p fr3-sim --test sim-tick by_hand` compares
 all races of the folder, with their images."""
@@ -80,9 +82,11 @@ RACES = dict(
     boost_wall=race("TOVAL1R", "INDIGO", "RACING_BOOST", 3, "boost_wild", laps=3, most=3500),
     duel_ram=race("TSILVER", "GT70_OFFROAD", "DUEL", 3, "ram", ai=["RS200_EVOLUTION"], most=3500),
     overtake_wild=race("TROCK", "SHELBY_GR1", "OVERTAKE", 2, "wild", most=3500),
-    # after RACELINE the button of RACING_BOOST ends the burn; elsewhere it burns what was left
+    # after RACELINE the button of RACING_BOOST ends the burn; elsewhere it burns what was left. Only because `leave_race` ends the race before without the
+    # result callback, which would take the buttons away, as an abandoned network race does
     after_line=race("JAPBF", "COBRA", "RACING_BOOST", 2, "boost", laps=2, most=1500, before=race("BEACH3F", "FORD_GT", "RACELINE", ai=1)),
     after_line_elimination=race("JAPBF", "COBRA", "ELIMINATION", 2, "boost", laps=2, most=1500, before=race("BEACH3F", "FORD_GT", "RACELINE", ai=1)),
+    line_ended=race("JAPBF", "COBRA", "RACING_BOOST", 2, "boost", laps=2, most=900, before=dict(race("BEACH3F", "FORD_GT", "RACELINE", ai=1), ended=True)),
     after_boost=race("JAPBF", "COBRA", "RACING", 2, "boost", laps=2, most=600, before=race("JAPBF", "FORD_GT", "RACING_BOOST", ai=1)),
     line_wild=race("DESAR", "STORMER", "RACELINE", 3, "boost_wild", most=3500),
     draft_ram=race("OVAL2", "FR500", "DRAFTING", 2, "ram", laps=3, most=3000),
@@ -99,6 +103,100 @@ def oracle():
         hand = name in ("all_ai", "finish")
         out["case_" + name] = dict(race=dict(dict(difficulty=1), **args), style="script", script=script, hand=hand, most=ticks, row=row)
     return out
+
+
+def by_lot(seed):
+    """A race drawn by lot. events: [tick after GO, kind, ...], see `happen`."""
+    from navigate import names
+
+    rng = random.Random(seed)
+    files = R + "/game/DATA/ASCII/"
+    # DTOWN3 crashes the original; FR3TPF is not a race track
+    tracks = [t for t in names("tracks") if not t.startswith("DTOWN3") and t != "FR3TPF"]
+    cars = names("cars")
+    mode = rng.choice("RACING RACING RACING_BOOST RACING_BOOST ELIMINATION OVERTAKE DUEL DRAFTING RACELINE RELAY DRIVING_SKILLS SECONDS_OUT TIMEATTACK".split())
+    own = {"DRIVING_SKILLS": "GATE/MAIN/", "SECONDS_OUT": "BONUS/"}.get(mode)
+    if own:
+        tracks = [t for t in tracks if os.path.exists(f"{files}{own}{t}.DAT")]
+    track, car = rng.choice(tracks), rng.choice(cars)
+    alone = mode in ("DRIVING_SKILLS", "SECONDS_OUT", "TIMEATTACK")
+    two = not alone and rng.random() < 0.3
+    most = {"DUEL": 1, "RELAY": 5}.get(mode, 5) - two
+    ai = 0 if alone else max(0, most if mode in ("DUEL", "RELAY", "OVERTAKE", "DRAFTING", "ELIMINATION") else rng.randint(1, most))
+    more = dict(p2=rng.choice(cars), flow=3) if two else {}
+    manual = rng.random() < 0.3
+    style = rng.choice("clean boost wild boost_wild ram props spin block".split())
+    ticks = 1600
+    out = race(track, car, mode, rng.randint(1, 3), style, rng.randint(1, 3), [rng.choice(cars) for _ in range(ai)], ticks, manual=manual, **more)
+    events, n = [], 1 + two + ai
+    t = rng.randrange(40, 200)
+    while t < ticks:
+        k = rng.random()
+        i = rng.randrange(n) if rng.random() < 0.5 else 0
+        if k < 0.25:
+            events.append([t, "row", rng.choice([1, 1, 5, 11, 13, 13, 13, 16, 20, 23, 26, 28, 31])])
+        elif k < 0.7:
+            # speeds in m/s, momentum in kg m2/s: tumbling in the air, on the roof, over the wall
+            events.append([t, "throw", i, *(rng.randrange(-16, 17) * 1.0 for _ in "x"), rng.randrange(0, 13) * 1.0, *(rng.randrange(-12, 13) * 1000.0 for _ in "xyzw")])
+        elif k < 0.95:
+            events.append([t, "place", i, rng.choice([-0.75, -0.0625, 0.0, 0.03125, 0.25]), rng.randrange(-40, 41) * 1.0, rng.randrange(0, 50) * 1.0])
+        elif t > 900:
+            events.append([t, "end"])
+        t += rng.randrange(30, 330)
+    return dict(out, events=events)
+
+
+def challenge(file):
+    return race("JAPBF", "COBRA", most=1500, style="boost", file=file, flow=2, fr_type=2)
+
+
+def cup(number, round_):
+    more = dict(cup=number, round=round_, flow=2, fr_type=1, difficulty=1)
+    return dict(race=more, style="boost", most=1200, row=13)
+
+
+def lookup(name):
+    if name[:1] == "r" and name[1:].isdigit():
+        return by_lot(int(name[1:]))
+    if name.startswith("ch_"):
+        return challenge(name[3:])
+    if name.startswith("cup_"):
+        return cup(*map(int, name.split("_")[1:]))
+    return dict(RACES, **oracle())[name]
+
+
+def down(x):
+    """The next f32 toward zero, as the processor of the original stores it."""
+    v = struct.unpack("<f", struct.pack("<f", x))[0]
+    return struct.unpack("<f", struct.pack("<I", f32(v) - 1))[0] if abs(v) > abs(x) else v
+
+
+def happen(x, numbers, event):
+    """Something that no player can do, before a tick. kinds: row R; throw CAR vx vy lx ly lz vz; place CAR laps lateral speed; end."""
+    _, kind, *a = event
+    if kind == "row":
+        x.index = a[0]
+    elif kind == "end":
+        x.call(0x4F0530, max_insn=0)
+    elif kind == "throw":
+        i, vx, vy, lx, ly, lz, vz = a
+        body = numbers.cars[i][2]
+        x.wr(body + 0x5D0, struct.pack("<3f", vx, vy, vz / 1000))
+        x.wr(body + 0x4E0, struct.pack("<3f", lx, ly, lz))
+    elif kind == "place":
+        i, laps, lateral, speed = a
+        m, _, _, c = numbers.cars[i]
+        laps = down(x._f(c + 0x64) + laps)
+        q = x.scratch(64)
+        u = laps
+        while not 0 <= u < 1:
+            u = down(u - 1 if u >= 1 else u + 1)
+        node = x.call(0x5284D0, stack=[f32(u), 0], max_insn=0)[0]
+        x.call(0x5296E0, stack=[f32(u), node, q], max_insn=0)
+        x.wr(q + 16, struct.pack("<4f", *(down(v * speed) for v in x._f(q, 3)), 0.0))
+        x.call(0x50B1F0, eax=m, stack=[f32(laps), f32(lateral), q, q + 16 if speed else 0], max_insn=0)
+    else:
+        raise ValueError(kind)
 
 
 # ---- numbers
@@ -161,6 +259,20 @@ def clocks(x, numbers):
     return out
 
 
+def listen(s):
+    """What the race says and plays: [tick, kind, id, hash of place, velocity and volume]."""
+    heard = []
+
+    def place(e):
+        v = e.r(e.reg("edx"), 12) + e.r(e.reg("ebx"), 12) + e.r(e.reg("esp") + 4, 4)
+        heard.append([s.n + 1, "place", e.reg("eax"), zlib.crc32(v)])
+
+    s.e.watch(0x51D600, lambda e: heard.append([s.n + 1, "say", e.reg("eax"), e.reg("edx")]))
+    s.e.watch(0x51CE20, lambda e: heard.append([s.n + 1, "play", e.reg("eax"), 0]))
+    s.e.watch(0x493F80, place)
+    return heard
+
+
 # ---- pilot
 class Pilot:
     """Drives the car of a human in a style. Wheel in steps of 1/32."""
@@ -172,6 +284,16 @@ class Pilot:
         p.others = [c[2] for k, c in enumerate(s.cars()) if k != index]
         p.goal, p.until, p.what, p.length = 0.0, 0, "drive", s._f(s._u(TRACK) + 0x48)
         p.still = 0
+
+    def gears(p, t, back):
+        """Presses of the gear keys, for manual gears: neutral at GO, up and down by the engine speed, reverse to go back."""
+        m = p.s.cars()[p.i][0]
+        rpm, gear = p.s._f(m + 0x8C), struct.unpack("<b", p.s.rd(m + 0x11, 1))[0]
+        if t % 12 or p.rng.random() < 0.1:
+            return 0, 0
+        if back:
+            return 0, int(gear >= 0)
+        return int(gear < 1 or rpm > 5200), int(gear > 1 and rpm < 2200)
 
     def style(p, t):
         for name, n in p.parts:
@@ -297,6 +419,7 @@ def record(name, spec):
     # sine and cosine of tiny angles as the processor gives them
     importlib.import_module("sim-camera_data").hardware_sines(s.e)
     s.numbers = numbers = Numbers(s)
+    heard = listen(s)
     d = Dump(WORK + name, fresh=True)
     flow = s._u(FLOW)
     head = dict(spec, **clocks(s, numbers))
@@ -325,11 +448,14 @@ def record(name, spec):
     control = script(spec.get("script")) if spec["style"] == "script" else None
     pilots = {i: Pilot(s, i, spec["style"], i + 1) for i, _ in humans(s)}
     drives, last, over, seen = [], {}, 0, {}
+    events = list(spec.get("events", ()))
     resets = 0
     while s.n - go < spec["most"] and over < 120:
         t = s.n - go
         if s._u(flow + 0xC10) == OVER:
             over += 1
+        while events and events[0][0] == t:
+            happen(s, numbers, events.pop(0))
         for i, c in humans(s)[: 1 if control else 2]:
             if control:
                 s.controls(c, **control(t))
@@ -337,11 +463,14 @@ def record(name, spec):
             if t % 4 == 0 or i not in last:
                 a, b, w, n, h = pilots[i].drive(t)
                 now = [a, b, round(w * 32) / 32, n, h]
+                if spec["race"].get("manual"):
+                    back = pilots[i].what == "reverse"
+                    now = [1.0 if back else a, 0.0 if back else b, *now[2:], *pilots[i].gears(t, back)]
                 if last.get(i) != now:
                     drives.append([t, i, *now])
                 last[i] = now
-            a, b, w, n, h = last[i]
-            s.controls(c, throttle=a, brake=b, steer=w, boost=n, handbrake=h)
+            a, b, w, n, h, *g = last[i]
+            s.controls(c, throttle=a, brake=b, steer=w, boost=n, handbrake=h, **(dict(gear_up=g[0], gear_down=g[1]) if g else {}))
         for i, c in enumerate(s.cars()):
             up = s._f(numbers.cars[i][2] + 20)
             fader = s._u(c[0] + 0x104)
@@ -367,6 +496,7 @@ def record(name, spec):
         finish=[[s._u(c + 0x1E0), s.rd(c + 0x1D8, 1)[0], struct.unpack("<i", s.rd(c + 0x1F4, 4))[0]] for c in cars],
         results=list(struct.unpack("<19i", s.rd(flow + 0xC44, 0x4C))),
         drives=drives,
+        heard=heard,
         crc=crc,
         hashes="".join(f"{v:04x}" for v in low),
     )
@@ -393,17 +523,21 @@ def start(g, spec):
         g.handover()
         g.scripted()
         g.step(1200)
+        if spec["before"].get("ended"):  # as END RACE does it: with the results of the mode
+            g.call(0x4F0530)
+            g.step(2)
         g.scripted(False)
     args = dict(spec["race"])
     g.w32(0x8FDC34, 13)
+    if "cup" in args:
+        return g.cup_race(args["cup"], args["round"])
     g.race(args.pop("track"), **dict(dict(manual=False), **args))
 
 
 def main():
     a = sys.argv[1:]
-    known = dict(RACES, **oracle())
     if len(a) < 2:
-        sys.exit(__doc__ + "\n" + " ".join(known))
+        sys.exit(__doc__ + "\n" + " ".join(dict(RACES, **oracle())))
     from navigate import Game
 
     jobs = 2
@@ -414,7 +548,7 @@ def main():
         for name in a[1:]:
             shutil.copy(WORK + name + ".json", DATA + name + ".json")
         return None
-    names = a[2:] or list(known)
+    names = a[2:] or list(dict(RACES, **oracle()))
     os.makedirs(WORK, exist_ok=True)
     if a[0] == "live":
         return live(Game, int(a[1]), names)
@@ -422,9 +556,9 @@ def main():
     for k in range(0, len(names), BATCH):
         with Game(int(a[1])) as g:
             g.unlock_all()
-            made = [name for name in names[k : k + BATCH] if snapshot(g, name, known[name])]
+            made = [name for name in names[k : k + BATCH] if snapshot(g, name, lookup(name))]
         with multiprocessing.get_context("spawn").Pool(jobs, maxtasksperchild=1) as pool:
-            pool.starmap(job, [(name, known[name]) for name in made], chunksize=1)
+            pool.starmap(job, [(name, lookup(name)) for name in made], chunksize=1)
 
 
 def snapshot(g, name, spec):

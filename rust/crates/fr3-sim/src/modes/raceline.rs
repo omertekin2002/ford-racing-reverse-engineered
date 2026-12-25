@@ -110,8 +110,9 @@ impl Mode for Raceline {
         }
     }
 
-    /// 0x4f3b30, 0x4f3cd0. (A boost that burns now goes on: its button is not read any more.)
+    /// 0x4f3b30, 0x4f3cd0, 0x4f37a0: the boost buttons do nothing any more, so a boost that burns now goes on.
     fn result(&self, w: &mut World) {
+        w.boost_keys = BoostKeys::default();
         let s = w.modes.raceline.clone();
         set_winner(w, s.winner, s.humans);
         if let Some(player) = s.player {

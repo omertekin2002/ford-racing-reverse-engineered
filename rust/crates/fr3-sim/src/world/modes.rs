@@ -94,8 +94,8 @@ fr3_base::code_enum! {
     BoostRules { None = 0, Racing = 0x4f_4050, Raceline = 0x4f_3b40, Raceline = 0x4f_3b80, Raceline = 0x4f_3bf0 }
 }
 
-/// What the boost buttons do (0x8d8c0c .. 0x8d8c14). RACING_BOOST sets the first one, RACELINE all three, and nothing but the start of the program (0x495a30)
-/// takes them away: **they stay for all later races** ([`crate::modes::carry_on`]).
+/// What the boost buttons do (0x8d8c0c .. 0x8d8c14). RACING_BOOST sets the first one, RACELINE all three; the result callbacks take them away (0x4f3ea0,
+/// 0x4f37a0). A race without results leaves them to the next one ([`crate::modes::carry_on`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BoostKeys {
     /// Newly pressed (0x496500).
@@ -123,7 +123,7 @@ impl BoostKeys {
         }
     }
 
-    /// Old images do not hold them: then those of the running mode.
+    /// Old images do not hold them: then those of the running mode; 0 = its rules are gone.
     pub fn load(m: &Loader, mode: i32) -> Self {
         let own = Self::of_mode(mode);
         Self {
