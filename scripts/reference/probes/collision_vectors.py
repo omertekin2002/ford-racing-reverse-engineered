@@ -3,10 +3,18 @@
 the car pair 503830, the obstacle/car impulse with a fixed body, and the body-point pass 502760."""
 
 import json
-from collision_check4 import *
+import collision_port as P
+import math
+from collision_check import BS, R, e, read, refresh, rnd
+from collision_check2 import dt, ground, walls
+from collision_check4 import allw, full, node
+from collision_dump import slot
 
 rnd.seed(7)
-L = lambda v: [float(x) for x in v]
+
+
+def L(v):
+    return [float(x) for x in v]
 
 
 def st(x):

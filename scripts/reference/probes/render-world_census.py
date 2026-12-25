@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Per track: the render features its files use (part flags, special textures, texture transforms, special shapes, .cfg)."""
 
-import sys
 import os
 import struct
 import collections
@@ -12,7 +11,7 @@ P = os.path.dirname(os.path.abspath(__file__))
 sp = importlib.util.spec_from_file_location("ci", P + "/content-inventory_assets.py")
 ci = importlib.util.module_from_spec(sp)
 sp.loader.exec_module(ci)
-rd, bininfo, I = ci.rd, ci.bininfo, ci.I
+rd, bininfo, INDEX = ci.rd, ci.bininfo, ci.INDEX
 
 
 def slots(b):
@@ -52,7 +51,7 @@ if __name__ == "__main__":
     for t in sorted(
         {
             k.split("/")[2]
-            for k in I
+            for k in INDEX
             if k.startswith("3DDATA/TRACKS/") and k.endswith("/3DOBJS.XBX")
         }
     ):
@@ -70,9 +69,9 @@ if __name__ == "__main__":
         tot += c
         cf = {}
         key = f"3DDATA/TRACKS/CONFIGS/{t}.CFG"
-        if key in I:
-            for l in open(I[key], encoding="latin1"):
-                m = re.match(r"\s*([A-Z_]+):\s*(.*)", l)
+        if key in INDEX:
+            for line in open(INDEX[key], encoding="latin1"):
+                m = re.match(r"\s*([A-Z_]+):\s*(.*)", line)
                 if m:
                     cf[m[1]] = m[2].strip()
         sh = [s.upper() for s in N[0]]

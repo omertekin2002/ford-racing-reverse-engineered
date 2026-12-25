@@ -10,9 +10,10 @@ import struct
 import signal
 import shutil
 
-H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H + "/..")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from fr3ref import Ref
+
+H = os.path.dirname(os.path.abspath(__file__))
 
 r = Ref(sys.argv[1])
 out = sys.argv[2] + "/"
@@ -24,7 +25,10 @@ def log(*a):
     print(f"{time.time() - T0:7.1f}", *a, flush=True)
 
 
-F = lambda a, k=1: struct.unpack(f"<{k}f", r.mem(a, 4 * k))
+def F(a, k=1):
+    return struct.unpack(f"<{k}f", r.mem(a, 4 * k))
+
+
 Q = r.game + "/DATA/ASCII/GAMEPLAY/QRACE_1.DAT"
 if not os.path.exists(Q):
     r.start(size="640x480", wait=1)
@@ -65,7 +69,10 @@ try:
     for k in ("Return:.15", "Return:.15", "Up:.15", "Return:.15"):
         r.key(k)
         time.sleep(2)
-    st = lambda: r.get(r.get(0x5917B4) + 0xC10)
+
+    def st():
+        return r.get(r.get(0x5917B4) + 0xC10)
+
     log("grid", wait(lambda: st() == 6, 60))
     r.key("Return")
     log("race", wait(lambda: st() == 3, 60))
@@ -146,7 +153,7 @@ try:
         os.kill(r.pid(), signal.SIGCONT)
         if pt - last > 0.1 or not play:
             last = pt
-            d = sum((a - b) ** 2 for a, b in zip(gp, pp)) ** 0.5
+            d = sum((a - b) ** 2 for a, b in zip(gp, pp, strict=False)) ** 0.5
             log(
                 f"play {play} idx {i} t {pt:.3f} ghost {gp} dist {d:.2f} visible {vis} player u {F(v + 0x68)[0]:.5f}"
             )

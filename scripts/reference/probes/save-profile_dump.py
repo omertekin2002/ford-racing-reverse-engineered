@@ -19,8 +19,8 @@ class Snap:
         s.i = json.load(open(d + "/index.json"))
 
     def r(s, a, n):
-        for b, l, _ in s.i:
-            if b <= a < b + l:
+        for b, size, _ in s.i:
+            if b <= a < b + size:
                 f = open(f"{s.d}/{b:08x}", "rb")
                 f.seek(a - b)
                 return f.read(n)

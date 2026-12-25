@@ -5,11 +5,12 @@ Return-value-in-ST0 helpers used by the AI are known to the tracer, so expressio
 import sys
 import os
 import re
+import importlib.util
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import capstone
 
 H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H)
-import importlib.util
-import capstone
 
 sp = importlib.util.spec_from_file_location("sym", H + "/physics-core_sym.py")
 m = importlib.util.module_from_spec(sp)

@@ -7,9 +7,10 @@ import os
 import time
 import struct
 
-H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H + "/..")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from fr3ref import Ref
+
+H = os.path.dirname(os.path.abspath(__file__))
 
 n, what, out = sys.argv[1], sys.argv[2], sys.argv[3]
 MODE = what.upper()

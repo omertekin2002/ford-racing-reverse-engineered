@@ -5,15 +5,15 @@ Creates a session through the menus, reads its state, tries the LAN question (ty
 
 import sys
 import os
-import time
 import socket
 import struct
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from navigate import Game
+from multiplayer_menus import steps
+
 H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H + "/..")
-sys.path.insert(0, H)
-from navigate import Game, MODULES
-from multiplayer_menus import steps, dump
 
 
 def ask(ip):

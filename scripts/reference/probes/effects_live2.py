@@ -40,7 +40,7 @@ with Game(N) as g:
             ("paused", 1, 1),
             ("half", 0.5, 0),
         ):
-            for k in range(4):
+            for _k in range(4):
                 g.wf(cd + 0x220, f)
                 g.w32(ses + 0x50, p)
                 g.step(1)

@@ -12,10 +12,10 @@ import subprocess
 import time
 import wave
 import glob
-import signal
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from navigate import Game, REFROOT
+from fr3ref import S as REFROOT
+from navigate import Game
 
 W = REFROOT + "/work/audio-effects/pa"
 
@@ -23,8 +23,8 @@ W = REFROOT + "/work/audio-effects/pa"
 def setup():
     os.makedirs(W + "/deb", exist_ok=True)
     pk = [
-        l.split()[1]
-        for l in subprocess.run(
+        line.split()[1]
+        for line in subprocess.run(
             [
                 "apt-get",
                 "install",
@@ -36,7 +36,7 @@ def setup():
             capture_output=True,
             text=True,
         ).stdout.splitlines()
-        if l.startswith("Inst")
+        if line.startswith("Inst")
     ]
     subprocess.run(
         ["apt-get", "download"]

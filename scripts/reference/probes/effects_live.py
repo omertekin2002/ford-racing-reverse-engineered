@@ -35,6 +35,7 @@ def wheels(g, c):  # smoke amount and active emitters per wheel of a car
                             "SNOW_LOW",
                         ),
                         range(0x18, 0x3C, 4),
+                        strict=False,
                     )
                     if g._u(g._u(q + k))
                 ],
@@ -100,13 +101,13 @@ with Game(N) as g:
             g.step(150)
             cd = c[2]
             shot("boost_off")
-            for k in range(20):
+            for _k in range(20):
                 g.wf(cd + 0x220, 1.0)
                 g.step(1)
             shot("boost_on")
             print("flame", g._f(cd + 0x220))
             rep("boost")
-            for k in range(2):
+            for _k in range(2):
                 g.wf(cd + 0x220, 0.5)
                 g.step(1)
             shot("boost_half")

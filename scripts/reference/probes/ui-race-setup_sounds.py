@@ -14,9 +14,11 @@ import io
 import contextlib
 import importlib.util
 
-H = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [H + "/..", H]
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from fr3ref import Ref
+
+H = os.path.dirname(os.path.abspath(__file__))
 
 sp = importlib.util.spec_from_file_location("t", H + "/ui-engine_tree.py")
 T = importlib.util.module_from_spec(sp)
@@ -28,7 +30,10 @@ BUF = CAVE + 0x100
 
 def recorder(r, at, n, tag, cave):
     orig = r.mem(at, n)
-    u = lambda v: struct.pack("<I", v)
+
+    def u(v):
+        return struct.pack("<I", v)
+
     # sampler columns: time, frame dt, exit pending, module state, record class, table on, track info on, track slot 0 y, slot 5 y, slot 5 on, car slot 0 y, turntable x
     # pushfd; push ecx; mov ecx,[BUF]; and ecx,1023; mov [BUF+8+ecx*8],eax; mov dword [BUF+12+ecx*8],tag; inc dword [BUF]; pop ecx; popfd; original; jmp back
     c = (
@@ -76,7 +81,6 @@ def main():
                 for i in range(last, n)
             ]
             last = n
-            f = r.u32(0x5918E4)
             name = ""
             try:
                 t = list(T.tree(rd))
@@ -174,12 +178,12 @@ def main():
                 with open(W + name + ".tl", "w") as f:
                     while time.time() - t0 < float(secs):
                         try:
-                            vis = lambda p: (
-                                struct.unpack_from(
+
+                            def vis(p):
+                                return struct.unpack_from(
                                     "<4f", rd(r_u(rd, r_u(rd, p) + 4), 16)
-                                )
-                                + (rd(r_u(rd, r_u(rd, p) + 4) + 0xA4, 1)[0] >> 5 & 1,)
-                            )
+                                ) + (rd(r_u(rd, r_u(rd, p) + 4) + 0xA4, 1)[0] >> 5 & 1,)
+
                             s = [
                                 r_u(rd, 0x5918CC),
                                 r_u(rd, 0x591A80),
@@ -220,6 +224,9 @@ def main():
         r.stop()
 
 
-r_u = lambda rd, a: struct.unpack("<I", rd(a, 4))[0]
+def r_u(rd, a):
+    return struct.unpack("<I", rd(a, 4))[0]
+
+
 if __name__ == "__main__":
     main()

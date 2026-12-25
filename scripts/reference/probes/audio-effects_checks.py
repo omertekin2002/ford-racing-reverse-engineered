@@ -6,13 +6,14 @@
 
 import sys
 import os
-import time
 import collections
+import importlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-imp = __import__("importlib").import_module
-L = imp("audio-effects_live")
-from navigate import B, UISTATE
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from navigate import UISTATE
+
+L = importlib.import_module("audio-effects_live")
 
 
 def census(g, t):
@@ -68,7 +69,10 @@ with L.Pulse() as p, L.SoundGame(int(n), p) as g:
             g.wait(lambda: g.module == 0x38 and g.ui == 4, 30, "race end")
             g.passes(90)
             census(g, "RACE_END page")
-            box = lambda: g.call(0x4B8770)[0] != 0
+
+            def box():
+                return g.call(0x4B8770)[0] != 0
+
             g.key("Return")
             g.wait(box, 10, "question")
             g.passes(30)

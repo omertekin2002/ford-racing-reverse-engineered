@@ -7,13 +7,19 @@ import os
 import re
 import struct
 
-R = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, R + "/..")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from emu import Emu
+
+R = os.path.dirname(os.path.abspath(__file__))
 
 e = Emu(R + "/../../../artifacts/reference/snap_race0", fpcw=0x1E7F)
 G = R + "/../../../game/DATA/ASCII/GAMEPLAY/"
-u = lambda a: struct.unpack("<I", e.r(a, 4))[0]
+
+
+def u(a):
+    return struct.unpack("<I", e.r(a, 4))[0]
+
+
 LIV = "- A A1 A2 B B1 B2 C C1 C2 DEFAULT D1 D2".split()
 e.save()
 

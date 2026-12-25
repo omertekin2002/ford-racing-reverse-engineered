@@ -7,15 +7,15 @@ import sys
 import os
 import re
 import struct
-import bisect
+import importlib.util
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from capstone import CS_ARCH_X86, CS_GRP_JUMP, CS_MODE_32, Cs
+from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_OP_REG
 
 H = os.path.dirname(os.path.abspath(__file__))
 R = os.path.realpath(H + "/../../..")
-sys.path.insert(0, H + "/..")
-sys.path.insert(0, H)
-from capstone import *
-from capstone.x86 import *
-import importlib.util
 
 sp = importlib.util.spec_from_file_location("tx", H + "/save-profile_text.py")
 TX = importlib.util.module_from_spec(sp)
@@ -66,8 +66,8 @@ def astr(a):
 
 
 NM = {}
-for l in open(R + "/docs/original/names.tsv"):
-    p = l.rstrip("\n").split("\t")
+for line in open(R + "/docs/original/names.tsv"):
+    p = line.rstrip("\n").split("\t")
     try:
         NM[int(p[0], 16)] = p[1]
     except Exception:
@@ -85,10 +85,10 @@ NM.update(
 )
 # vtable slot -> meaning (ui-engine.md 2, 11)
 SLOT = {}
-for l in (
+for line in (
     open(H + "/ui-front_slots.tsv") if os.path.exists(H + "/ui-front_slots.tsv") else []
 ):
-    p = l.split("\t")
+    p = line.split("\t")
     SLOT[int(p[0], 16)] = p[1].strip()
 
 
@@ -208,8 +208,6 @@ def main(lo, hi):
                 )
             )
         m = mem(o_)
-        if m.startswith("["):
-            mm = re.fullmatch(r"\[([0-9a-f]{6})\]", m)
         return m
 
     for i in ins:

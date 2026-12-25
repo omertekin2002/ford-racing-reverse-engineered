@@ -3,7 +3,6 @@
 
 import sys
 import os
-import struct
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from navigate import Game
@@ -16,7 +15,10 @@ with Game(int(sys.argv[1])) as g:
     n = g._u(0x8DB7A0 + 4 * 3)
     e = g.call(g._u(g._u(n) * 0x68 + 0x8DCA20), eax=n, edx=0x10)[0]
     d = g._u(e + 4)
-    V = lambda a: g._f(a, 3)
+
+    def V(a):
+        return g._f(a, 3)
+
     q = V(d + 0x44)
     lap = g._f(d + 0x68)
     body = c[1]
@@ -27,8 +29,6 @@ with Game(int(sys.argv[1])) as g:
     def drop(
         dist, speed
     ):  # put the car `dist` m from the prop (along world x), moving at it
-        p = V(st + 0x580)
-        fx = [1.0, 0.0, 0.0]
         R = [[0.0, 0.0, -1.0, 0.0], [0.0, 1.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]]
         for i in range(3):
             g.wf(st + 16 * i, *R[i])
@@ -50,7 +50,7 @@ with Game(int(sys.argv[1])) as g:
         s = (bool(b), fl, vis)
         pos = V(d + 0x44)
         cp = V(st + 0x580)
-        far = sum((a - b_) ** 2 for a, b_ in zip(cp, pos)) ** 0.5
+        far = sum((a - b_) ** 2 for a, b_ in zip(cp, pos, strict=False)) ** 0.5
         if s != last or k < 40 and k % 4 == 0 or k % 60 == 0:
             print(
                 f"t {t:6.3f} awake {bool(b)} flags {fl:#x} drawn {vis} timer {g._f(d + 0xAC):.3f} pos",

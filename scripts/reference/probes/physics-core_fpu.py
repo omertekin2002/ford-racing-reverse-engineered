@@ -29,7 +29,7 @@ def fpu(tag):
         text=True,
         timeout=60,
     ).stdout
-    print(tag, [l for l in o.splitlines() if "fctrl" in l], flush=True)
+    print(tag, [line for line in o.splitlines() if "fctrl" in line], flush=True)
 
 
 try:
@@ -39,7 +39,7 @@ try:
     r.key("Up", "Return", gap=1)
     time.sleep(7)
     r.xdo("keydown", "Up")
-    for i in range(4):
+    for _i in range(4):
         fpu("race")
         time.sleep(0.3)
     r.shot(W + "/race.png")

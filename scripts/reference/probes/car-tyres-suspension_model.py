@@ -11,7 +11,6 @@ import sys
 import os
 import math
 import random
-import struct
 import importlib
 import importlib.util
 
@@ -58,13 +57,30 @@ class X(
         return X(abs(float(a)))
 
 
-x3 = lambda fn: lambda *a: [X(v) for v in fn(*a)]
-S = lambda x: X(P.S(float(x)))
-f32 = lambda x: X(P.f32(x))
-dot = lambda a, b: X(P.dot(a, b))
+def x3(fn):
+    return lambda *a: [X(v) for v in fn(*a)]
+
+
+def S(x):
+    return X(P.S(float(x)))
+
+
+def f32(x):
+    return X(P.f32(x))
+
+
+def dot(a, b):
+    return X(P.dot(a, b))
+
+
 cross, norm, rot, rotT = map(x3, (P.cross, P.norm, P.rot, P.rotT))
 add_force = P.add_force
-sqrt = lambda x: X(P.Q(float(x)))
+
+
+def sqrt(x):
+    return X(P.Q(float(x)))
+
+
 atan2, sin, cos, tan, acos = (
     lambda *a, g=g: X(g(*a))
     for g in (math.atan2, math.sin, math.cos, math.tan, math.acos)
@@ -76,9 +92,18 @@ class Mem(K.Mem):
         return X(K.Mem.f(s, a))
 
 
-v3 = lambda m, a: [m.f(a), m.f(a + 4), m.f(a + 8)]
-mat = lambda m, a: [v3(m, a), v3(m, a + 16), v3(m, a + 32)]
-clamp = lambda x, a, b: a if x < a else b if x > b else x
+def v3(m, a):
+    return [m.f(a), m.f(a + 4), m.f(a + 8)]
+
+
+def mat(m, a):
+    return [v3(m, a), v3(m, a + 16), v3(m, a + 32)]
+
+
+def clamp(x, a, b):
+    return a if x < a else b if x > b else x
+
+
 D2R, R2D, TAU, PI = f32(0.0174532924), f32(57.2957802), f32(6.28318548), f32(3.14159274)
 HUMAN, AI = 5, 1
 
@@ -141,7 +166,10 @@ def combined(
     x = slip * f32(0.1) if cols == 11 else slip * 0.19  # 0.19 is a double
     i = min(max(int(x), 0), cols - 3)
     k = clamp(S(S(x) - i), 0.0, 1.0)
-    q = lambda c: a * (t[(r + 1) * cols + c] - t[r * cols + c]) + t[r * cols + c]
+
+    def q(c):
+        return a * (t[(r + 1) * cols + c] - t[r * cols + c]) + t[r * cols + c]
+
     return q(i + 1) + (q(i + 2) - q(i + 1)) * k
 
 
@@ -183,8 +211,8 @@ def basis(n, h):  # 0x42a800: rows right, up, forward
         return [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
     s, k = S(sin(h)), S(cos(h))
     F = [s, S(-(n[0] * s + n[2] * k) / n[1]), k]
-    l = 1 / sqrt(dot(F, F))
-    F = [S(x * l) for x in F]
+    length = 1 / sqrt(dot(F, F))
+    F = [S(x * length) for x in F]
     return [cross(n, F), list(n), F]
 
 
@@ -196,8 +224,13 @@ def tyre(m, c, w):  # 0x4ff9d0
     p, W, ty = c.p[w], c.W[w], c.ty[w]
     inv = m.f(0x5948D0)
     n = v3(m, p + 0x74)
-    g = lambda o: m.f(W + o)
-    put = lambda o, x: m.wf(W + o, x)
+
+    def g(o):
+        return m.f(W + o)
+
+    def put(o, x):
+        return m.wf(W + o, x)
+
     if w <= 1:
         B = basis(n, S(g(0xD0) + m.f(c.ph + 0x1C)))
     else:
@@ -214,7 +247,10 @@ def tyre(m, c, w):  # 0x4ff9d0
         [put(o, 1.0) for o in (0xD4, 0xDC, 0xE4, 0xE8)]
         return
     P0 = v3(m, p + 0x50)
-    v = [S(x + y) for x, y in zip(v3(m, c.b + 0x5D0), cross(P0, v3(m, c.ph + 0x8C)))]
+    v = [
+        S(x + y)
+        for x, y in zip(v3(m, c.b + 0x5D0), cross(P0, v3(m, c.ph + 0x8C)), strict=False)
+    ]
     sp = S(sqrt(dot(v, v)))
     u = [S(x * (1 / sp)) for x in v] if sp > 0 else v
     ws = S(((g(0xC4) * f32(1 / 60)) * R0) * TAU)
@@ -257,11 +293,18 @@ def tyre(m, c, w):  # 0x4ff9d0
         Z0 = S((z0 * sg) * S(S(abs(ws - vl) * inv) * mass))
     put(0xA0, S(look(m, ty, LAT, slip, f32(0.244346097)) * Fy))
     put(0xA4, S(look(m, ty, LONG, 14.0, al) * Fx))
-    mix = lambda a, b: S((b - a) * t + a)
+
+    def mix(a, b):
+        return S((b - a) * t + a)
+
     old = [g(0x80 + 4 * k) for k in range(4)]
     if t < 1:
         X, Z = mix(X0, X), mix(Z0, Z)
-        P.wv(m, W + 0x90, [mix(a, b) for a, b in zip((X0, 0.0, 0.0, 0.0), old)])
+        P.wv(
+            m,
+            W + 0x90,
+            [mix(a, b) for a, b in zip((X0, 0.0, 0.0, 0.0), old, strict=False)],
+        )
         put(0xE4, mix(0.0, cy))
         put(0xE8, mix(z0, cx))
         put(0xDC, mix(0.0, dc))
@@ -331,7 +374,10 @@ def wheels_contact(m, c):  # 0x502760, wheels part (body points: collision.md se
         d = S((1 - abs(rotT(mat(m, c.b), n)[0])) * d)
         if d > 0:
             arm = [S(q[i] - m.f(c.ph + 0x6C + 4 * i)) for i in range(3)]
-            v = [S(x + y) for x, y in zip(v3(m, c.b + 0x5D0), cross(arm, w_))]
+            v = [
+                S(x + y)
+                for x, y in zip(v3(m, c.b + 0x5D0), cross(arm, w_), strict=False)
+            ]
             rel = S(S(d * inv) - dot(v3(m, c.b + 0x10), v))
             for s in range(5):
                 k = 4 * s
@@ -500,10 +546,10 @@ def antiroll(m, c):  # 0x50f100
 def aero(m, c):  # 0x511290, second half
     T = S(m.f(0x594A7C) / m.f(0x5948C8))
     r = [S(m.f(c.st + 4 * i) - m.f(0x8F2580 + 4 * i)) for i in range(3)]
-    l = S(sqrt(dot(r, r)))
-    r = [S(x * (1 / l)) for x in r] if l > 0 else r
+    length = S(sqrt(dot(r, r)))
+    r = [S(x * (1 / length)) for x in r] if length > 0 else r
     M = mat(m, c.b)
-    q = S((l * l) * (m.f(0x5948E4) * 0.5))
+    q = S((length * length) * (m.f(0x5948E4) * 0.5))
     u = rotT(M, r)
     a = m.u(c.body + 0x24)
     cd, df = m.f(c.body + 0x3C), m.f(c.body + 0x40)
@@ -512,7 +558,10 @@ def aero(m, c):  # 0x511290, second half
         d = S(dot(n, u))
         A = m.f(a + 4)
         if d < 0:
-            F = [S((((k * q) * d) * A) * x) for k, x in zip((cd, df, cd), n)]
+            F = [
+                S((((k * q) * d) * A) * x)
+                for k, x in zip((cd, df, cd), n, strict=False)
+            ]
             mid = [
                 S(
                     (m.f(a + 0x58 + 4 * i) - m.f(a + 0x38 + 4 * i)) * 0.5
@@ -538,9 +587,9 @@ def skid(m, c):  # 0x510b50 -> state+0x210[4]
         W = c.W[w]
         r = 0
         if abs(m.f(W + 0xC4)) > 300 or abs(m.f(c.st + 0x234)) > 5:
-            l = clamp(S(m.f(W + 0xD8) * f32(0.01)), 0.0, 1.0)
+            load = clamp(S(m.f(W + 0xD8) * f32(0.01)), 0.0, 1.0)
             a = clamp(S(m.f(W + 0xD4) * R2D * f32(1 / 90)), 0.0, 1.0)
-            r = 2 if l > 0.25 else 0
+            r = 2 if load > 0.25 else 0
             r = 1 if a > 0.5 else r
             r = 3 if a > f32(0.55) else r
         m.wu(c.st + 0x210 + 4 * w, r)
@@ -550,10 +599,11 @@ def slide_flags(m, c):  # 0x50cef0, first part -> MODEL+0xfd bits 0, 1
     fl = m.b(c.m + 0xFD) & 0xFC
     st = m.f(c.m + 0x44)
     if m.f(0x8F256C) > 8.938888888888888:
-        l = S(dot(norm(v3(m, 0x8F2580)), v3(m, 0x8F2590)))
-        if abs(l) > 0.1745329251994444:
+        along = S(dot(norm(v3(m, 0x8F2580)), v3(m, 0x8F2590)))
+        if abs(along) > 0.1745329251994444:
             fl |= 2 | (
-                l * (-1.0 if st < 0 else 1.0) > 0.1745329251994444 and st * l > 0
+                along * (-1.0 if st < 0 else 1.0) > 0.1745329251994444
+                and st * along > 0
             )
     m.wb(c.m + 0xFD, fl)
 
@@ -657,22 +707,23 @@ def run(n=60, only=()):
     e = V.E()
     rnd = random.Random(5)
     stat = {}
-    box = e.alloc(16)
+
+    def C(fn, **k):
+        return lambda c: e.call(fn, **{"eax": c.m, **k})
+
     for it in range(n):
         for ci in range(6):
-            c0 = Car(e, ci)
             inp = rnd.choice([0, rnd.uniform(-1, 1)])
             w = rnd.randrange(4)
             L = rnd.uniform(1, 1600)
             s_, a_ = rnd.uniform(0, 100), rnd.uniform(0, 1.57)
-            C = lambda fn, **k: lambda c: e.call(fn, **{"eax": c.m, **k})
             T = dict(
                 tables=(
-                    lambda m, c: [
+                    lambda m, c, a_=a_, s_=s_, w=w: [
                         S(look(m, c.ty[w], LONG, S(s_), S(a_))),
                         S(look(m, c.ty[w], LAT, S(s_), S(a_))),
                     ],
-                    lambda c: [
+                    lambda c, a_=a_, s_=s_, w=w: [
                         S(
                             e.call(
                                 f_, eax=w, stack=[e.f(S(s_)), e.f(S(a_)), c.ty[w]]
@@ -682,14 +733,14 @@ def run(n=60, only=()):
                     ],
                 ),
                 grip=(
-                    lambda m, c: [grip(m, c, w, S(L))],
-                    lambda c: [
+                    lambda m, c, L=L, w=w: [grip(m, c, w, S(L))],
+                    lambda c, L=L, w=w: [
                         e.call(0x500ED0, eax=c.ph, edx=c.p[w], stack=[e.f(S(L))]).st0
                     ],
                 ),
                 tyre=(
-                    lambda m, c: tyre(m, c, w),
-                    lambda c: e.call(0x4FF9D0, eax=c.ph, edx=c.p[w]),
+                    lambda m, c, w=w: tyre(m, c, w),
+                    lambda c, w=w: e.call(0x4FF9D0, eax=c.ph, edx=c.p[w]),
                 ),
                 contact=(
                     wheels_contact,
@@ -699,12 +750,12 @@ def run(n=60, only=()):
                     ),
                 ),
                 bump=(
-                    lambda m, c: [S(bump(m, c, w))],
-                    lambda c: [S(e.call(0x5077F0, eax=c.p[w]).st0)],
+                    lambda m, c, w=w: [S(bump(m, c, w))],
+                    lambda c, w=w: [S(e.call(0x5077F0, eax=c.p[w]).st0)],
                 ),
                 steer=(
-                    lambda m, c: steer(m, c, S(inp), c.m + 0xCC),
-                    lambda c: e.call(
+                    lambda m, c, inp=inp: steer(m, c, S(inp), c.m + 0xCC),
+                    lambda c, inp=inp: e.call(
                         0x50F320, eax=c.m, stack=[e.f(S(inp)), c.m + 0xCC]
                     ),
                 ),
@@ -755,7 +806,10 @@ def run(n=60, only=()):
                 b = orig(c) or []
                 q = stat.setdefault(t, [0, 0, 0.0, "", set()])
                 b = b if isinstance(b, list) and a else []
-                pairs = [(f"ret{i}", x, y) for i, (x, y) in enumerate(zip(a, b))] + [
+                pairs = [
+                    (f"ret{i}", x, y)
+                    for i, (x, y) in enumerate(zip(a, b, strict=False))
+                ] + [
                     (k_name(reg, k), P._F.unpack(P._I.pack(x))[0], e.rf32(k))
                     for k, x in m.o.items()
                 ]
@@ -831,7 +885,9 @@ def level(e, ci, sp=0, side=0, yaw=0):
 
 def vectors():
     e = V.E()
-    F = lambda x: "%.9g" % float(x)
+
+    def F(x):
+        return "%.9g" % float(x)
 
     def T(*r):
         print("| " + " | ".join(map(str, r)) + " |")
@@ -893,7 +949,10 @@ def vectors():
         e.wf32(W + 0xD0, st)
         zero_acc(c)
         e.call(0x4FF9D0, eax=c.ph, edx=c.p[w], ebx=0, ecx=0)
-        g = lambda o: F(c.g(W + o))
+
+        def g(o, W=W, c=c):
+            return F(c.g(W + o))
+
         T(
             ci,
             w,
@@ -1003,7 +1062,7 @@ def vectors():
             c = level(e, ci)
             [
                 (e.wf32(p + 4, y), e.wf32(W + 0xA8, 15000.0), e.wf32(W, 1, 0, 0, 0))
-                for p, W in zip(c.p, c.W)
+                for p, W in zip(c.p, c.W, strict=False)
             ]
             zero_acc(c)
             e.call(0x50E940, eax=c.m, edx=0, ebx=0, ecx=0, stack=[0, c.m + 0x44])
@@ -1016,7 +1075,10 @@ def vectors():
     for ci in (1, 3):
         e.save()
         c = level(e, ci)
-        [e.wf32(W + 0xF0, v) for W, v in zip(c.W, (9000, 6000, 8000, 7000))]
+        [
+            e.wf32(W + 0xF0, v)
+            for W, v in zip(c.W, (9000, 6000, 8000, 7000), strict=False)
+        ]
         zero_acc(c)
         e.call(0x50F100, eax=c.m, edx=0, ebx=0, ecx=0)
         T(ci, " ".join(map(F, c.v(c.b + 0x490))), " ".join(map(F, c.v(c.b + 0x440))))

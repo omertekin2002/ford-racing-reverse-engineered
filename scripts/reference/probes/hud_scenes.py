@@ -47,19 +47,27 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["--json"]:
         s.rec = {}
         sys.argv[1:] = []
-    pic = lambda n: lambda p: p[0] != "pic" or p[1] not in n
+
+    def pic(n):
+        return lambda p: p[0] != "pic" or p[1] not in n
+
     e.wf32(0x8E3550, 1 / 60)
     want = sys.argv[1:]
 
     def go(n):
         return not want or any(w in n for w in want)
 
-    base = lambda: (s.reset(), e.wu32(s.cg, 3))
+    def base():
+        return (s.reset(), e.wu32(s.cg, 3))
+
     noG = pic(
         ("revc", "revb", "needle", "spd", "panpos", "panlap")
         + tuple(f"revcn{i}" for i in (4, 6, 7, 8, 9, 10))
     )
-    tail = lambda n: lambda p, c=[0]: True
+
+    def tail(n):
+        return lambda p, c=[0]: True
+
     CD = s.cd
 
     def lap(cur, last, best):

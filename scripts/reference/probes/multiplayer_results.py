@@ -8,11 +8,12 @@ import os
 import time
 import struct
 
-H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H + "/..")
-sys.path.insert(0, H)
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from navigate import Game, MODES
 import multiplayer_split as S
+
+H = os.path.dirname(os.path.abspath(__file__))
 
 
 def res(g, out, n):
@@ -75,7 +76,7 @@ def menu(g, m):
         if [x["id"] for x in S.MM.T.tree(g.rd) if x["focus"]] == [f"BUTTON{m}"]:
             break
         g.key("Right:.15", gap=0.4)
-    for k in range(9):
+    for _k in range(9):
         if g.module == 0x39 or g.stage != 0x18:
             break
         g.key("Return")
@@ -153,7 +154,7 @@ def raceline(g, out):
     g.step(5)
     g.wf(0x8E12A0, 3.0)
     print("charge before", g._f(0x8E12A0))
-    for k in range(50):
+    for _k in range(50):
         g.controls(p2, throttle=1.0, boost=1)
         g.step(1)
     print(

@@ -9,11 +9,13 @@ import sys
 import struct
 import os
 
-H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(H, ".."))
-SNAP = os.path.join(H, "../../../artifacts/reference/snap_race0")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from emu import Emu
-from unicorn.x86_const import *
+from unicorn import UC_HOOK_BLOCK, UC_HOOK_CODE
+from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_EIP, UC_X86_REG_ESP
+
+H = os.path.dirname(os.path.abspath(__file__))
+SNAP = os.path.join(H, "../../../artifacts/reference/snap_race0")
 
 # IDirect3DDevice9 vtable: (name, number of dword args excluding this)
 DEV = """QueryInterface 2;AddRef 0;Release 0;TestCooperativeLevel 0;GetAvailableTextureMem 0;EvictManagedResources 0;GetDirect3D 1;GetDeviceCaps 1;GetDisplayMode 2;GetCreationParameters 1;SetCursorProperties 3;SetCursorPosition 3;ShowCursor 1;CreateAdditionalSwapChain 2;GetSwapChain 2;GetNumberOfSwapChains 0;Reset 1;Present 4;GetBackBuffer 4;GetRasterStatus 2;SetDialogBoxMode 1;SetGammaRamp 3;GetGammaRamp 2;CreateTexture 8;CreateVolumeTexture 9;CreateCubeTexture 7;CreateVertexBuffer 6;CreateIndexBuffer 6;CreateRenderTarget 8;CreateDepthStencilSurface 8;UpdateSurface 4;UpdateTexture 2;GetRenderTargetData 2;GetFrontBufferData 2;StretchRect 5;ColorFill 3;CreateOffscreenPlainSurface 6;SetRenderTarget 2;GetRenderTarget 2;SetDepthStencilSurface 1;GetDepthStencilSurface 1;BeginScene 0;EndScene 0;Clear 6;SetTransform 2;GetTransform 2;MultiplyTransform 2;SetViewport 1;GetViewport 1;SetMaterial 1;GetMaterial 1;SetLight 2;GetLight 2;LightEnable 2;GetLightEnable 2;SetClipPlane 2;GetClipPlane 2;SetRenderState 2;GetRenderState 2;CreateStateBlock 2;BeginStateBlock 0;EndStateBlock 1;SetClipStatus 1;GetClipStatus 1;GetTexture 2;SetTexture 2;GetTextureStageState 3;SetTextureStageState 3;GetSamplerState 3;SetSamplerState 3;ValidateDevice 1;SetPaletteEntries 2;GetPaletteEntries 2;SetCurrentTexturePalette 1;GetCurrentTexturePalette 1;SetScissorRect 1;GetScissorRect 1;SetSoftwareVertexProcessing 1;GetSoftwareVertexProcessing 0;SetNPatchMode 1;GetNPatchMode 0;DrawPrimitive 3;DrawIndexedPrimitive 6;DrawPrimitiveUP 4;DrawIndexedPrimitiveUP 8;ProcessVertices 6;CreateVertexDeclaration 2;SetVertexDeclaration 1;GetVertexDeclaration 1;SetFVF 1;GetFVF 1;CreateVertexShader 2;SetVertexShader 1;GetVertexShader 1;SetVertexShaderConstantF 3;GetVertexShaderConstantF 3;SetVertexShaderConstantI 3;GetVertexShaderConstantI 3;SetVertexShaderConstantB 3;GetVertexShaderConstantB 3;SetStreamSource 4;GetStreamSource 4;SetStreamSourceFreq 2;GetStreamSourceFreq 2;SetIndices 1;GetIndices 1;CreatePixelShader 2;SetPixelShader 1;GetPixelShader 1;SetPixelShaderConstantF 3;GetPixelShaderConstantF 3;SetPixelShaderConstantI 3;GetPixelShaderConstantI 3;SetPixelShaderConstantB 3;GetPixelShaderConstantB 3;DrawRectPatch 3;DrawTriPatch 3;DeletePatch 1;CreateQuery 2""".split(
@@ -80,9 +82,6 @@ class Tracer:
             e.wu32(v[-1], 0xDEAD0000)
 
 
-from unicorn import UC_HOOK_CODE
-
-
 def mark(t, a, name, info=None):
     def h(u, addr, sz, _):
         if addr == a:
@@ -104,7 +103,6 @@ COM = {
     0x4: ("AddRef", 0),
     0x24: ("PreLoad", 0),
 }
-from unicorn import UC_HOOK_BLOCK
 
 
 def externals(t):
@@ -182,7 +180,8 @@ def externals(t):
     u.hook_add(UC_HOOK_BLOCK, h)
 
 
-S = lambda e, a: e.r(a, 40).split(b"\0")[0].decode("latin1")
+def S(e, a):
+    return e.r(a, 40).split(b"\0")[0].decode("latin1")
 
 
 def tree(e, obj, verbose=True):
@@ -315,7 +314,9 @@ SS = {
     11: "SRGB",
 }
 
-f = lambda v: " ".join("%.6g" % x for x in v)
+
+def f(v):
+    return " ".join("%.6g" % x for x in v)
 
 
 def show(L, a=0, b=1 << 30):
@@ -394,7 +395,10 @@ def surface(
 
 def vectors():
     e = Emu(SNAP)
-    r = lambda v: "(" + ", ".join("%.7g" % x for x in v) + ")"
+
+    def r(v):
+        return "(" + ", ".join("%.7g" % x for x in v) + ")"
+
     print("surface: flags colour spec env opacity brightness -> c14 | c15 | spec")
     sun = (0.6980392, 0.6980392, 0.6980392, 0.5)
     for a in (

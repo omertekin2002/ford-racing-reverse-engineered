@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 """Ground/wall query of the contact points: collision_port.contact_query against 501e30, with random displaced cars."""
 
-from collision_check import *
+import collision_port as P
+import struct
+from collision_check import BS, cmp, e, read, refresh, rnd, worst
+from collision_dump import F
 from collision_walls import grid, cell, walls as wl
 
 g_ = grid(e)
-O = e.alloc(64)
+OUT = e.alloc(64)
 CACHE = None
 CELLS = {}
 
 
 def ground(p):
-    e.wf32(O, 0, 0, 0, 0, 0, 0, 0, 0)
+    e.wf32(OUT, 0, 0, 0, 0, 0, 0, 0, 0)
     ok = e.call(
         0x4676B0,
         stack=[
@@ -19,13 +22,13 @@ def ground(p):
             e.f(float(p[1])),
             e.f(float(p[2])),
             0,
-            O + 32,
-            O + 16,
-            O,
+            OUT + 32,
+            OUT + 16,
+            OUT,
             0,
         ],
     ).eax
-    return (P.f(e.rf32(O + 16)), P.v3(e.rf32(O, 3))) if ok else None
+    return (P.f(e.rf32(OUT + 16)), P.v3(e.rf32(OUT, 3))) if ok else None
 
 
 def walls(x, z):
@@ -43,7 +46,10 @@ def walls(x, z):
 
 def rp(c):
     p = P.Probe()
-    v = lambda o: P.v3(e.rf32(c + o, 3))
+
+    def v(o):
+        return P.v3(e.rf32(c + o, 3))
+
     p.pa, p.na, p.pb, p.nb, p.dir = v(0xA4), v(0xB4), v(0xC4), v(0xD4), v(0x84)
     p.len, p.at, p.ilen = (P.f(e.rf32(c + o)) for o in (0xE4, 0xE8, 0xF4))
     p.kind = e.ru32(c + 0x60)

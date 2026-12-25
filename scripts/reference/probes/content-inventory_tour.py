@@ -8,9 +8,11 @@ import time
 import json
 import importlib.util
 
-H = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [H + "/..", H]
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from fr3ref import Ref
+
+H = os.path.dirname(os.path.abspath(__file__))
 
 sp = importlib.util.spec_from_file_location("t", H + "/ui-engine_tree.py")
 T = importlib.util.module_from_spec(sp)
@@ -59,7 +61,10 @@ try:
 
     def st():
         t = {x["id"]: x for x in tree() if x["id"]}
-        g = lambda i: t.get(i, {})
+
+        def g(i):
+            return t.get(i, {})
+
         f = [x for x in t.values() if x["focus"]]
         nm = g("CARNAME") or g("TRACKNAME")
         name = nm.get("text") or TX.get(nm.get("textid"), nm.get("textid"))

@@ -11,8 +11,9 @@ import json
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from emu import Emu
-from unicorn import *
-from unicorn.x86_const import *
+from unicorn import UC_HOOK_CODE, UcError
+from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_EIP, UC_X86_REG_ESP
+
 
 DEV = """QueryInterface:3 AddRef:1 Release:1 TestCooperativeLevel:1 GetAvailableTextureMem:1 EvictManagedResources:1 GetDirect3D:2 GetDeviceCaps:2
 GetDisplayMode:3 GetCreationParameters:2 SetCursorProperties:4 SetCursorPosition:4 ShowCursor:2 CreateAdditionalSwapChain:3 GetSwapChain:3
@@ -114,7 +115,7 @@ class Tracer:
         e.u.mem_write(0xD0000000, b"\xcc" * 4096)
         e.u.hook_add(UC_HOOK_CODE, self.ext, begin=0xD0000000, end=0xD0000FFF)
         self.exp = {}
-        for b, l, p in json.load(
+        for b, _l, _p in json.load(
             open(snap + "/index.json")
         ):  # every loaded DLL except the game and the plugin is answered here
             if b < 0x20000000 or e.r(b, 2) != b"MZ":
@@ -187,7 +188,7 @@ class Tracer:
             self.names[e.ru32(0x872AB0 + 4 * i)] = f"BLOOM{i}"
             self.names[e.ru32(0x872AC0 + 4 * i)] = f"BLOOM{i}.surf"
         self.state = {}
-        for a, b, n in ((0x5B6F78, 210, "RS"),):
+        for a, b, _n in ((0x5B6F78, 210, "RS"),):
             for i, v in enumerate(e.ru32(a, b)):
                 self.state[f"RS {RS.get(i, i)}"] = f"{v:#x}"
         for st in range(4):
@@ -222,7 +223,6 @@ class Tracer:
         r = []
         e = self.e
         d = e.ru32(sp, 1500) if sp < e.sp - 6100 else e.ru32(sp, (e.sp - sp) // 4)
-        import bisect
 
         for v in d:
             if 0x401000 < v < 0x541000:
@@ -301,7 +301,10 @@ class Tracer:
 
     def device(self, nm, a, sp):
         e = self.e
-        F = lambda i: struct.unpack("<f", struct.pack("<I", a[i]))[0]
+
+        def F(i):
+            return struct.unpack("<f", struct.pack("<I", a[i]))[0]
+
         if nm == "SetRenderState":
             v = a[2]
             self.w(
@@ -513,7 +516,9 @@ def summary(log, init):
     snap = {}
 
     def eff():
-        g = lambda k, d="0x0": int(st.get(k, d), 16)
+        def g(k, d="0x0"):
+            return int(st.get(k, d), 16)
+
         r = [
             "rt=" + st.get("rt", "?"),
             "vs=" + st.get("vs", "?"),
@@ -562,8 +567,8 @@ def summary(log, init):
                 + " | ".join(f"c{k}={v[:150]}" for k, v in sorted(snap.items()))
             )
 
-    for l in log:
-        w = l.split()
+    for entry in log:
+        w = entry.split()
         if not w:
             continue
         if w[0] == "RS":
@@ -580,11 +585,11 @@ def summary(log, init):
         elif w[0] == "SetVertexDeclaration":
             st["decl"] = st["fvf"] = w[1]
         elif w[0] == "FVF":
-            st["fvf"] = l
+            st["fvf"] = entry
         elif w[0] == "SetRenderTarget":
             st["rt"] = w[2]
         elif w[0] in ("VSC", "PSC"):
-            cons[("p" if w[0][0] == "P" else "") + f"{int(w[1]):02d}"] = l.split(
+            cons[("p" if w[0][0] == "P" else "") + f"{int(w[1]):02d}"] = entry.split(
                 ":", 1
             )[1]
         elif w[0] in ("CLEAR", "VIEWPORT"):
@@ -592,11 +597,11 @@ def summary(log, init):
             last = None
             n = tri = 0
             use = {}
-            out.append("** " + l)
+            out.append("** " + entry)
         elif w[0] in ("DRAW", "DRAWI", "DRAWUP"):
             e = eff()
             c = int([x for x in w if x.startswith("count")][0][5:])
-            f = l.split("<-")[1].split()
+            f = entry.split("<-")[1].split()
             if e != last or f[:4] != fr.split()[:4]:
                 flush()
                 last = e

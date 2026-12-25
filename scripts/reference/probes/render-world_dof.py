@@ -5,9 +5,10 @@ import sys
 import os
 import time
 
-H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H + "/..")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from navigate import Game
+
+H = os.path.dirname(os.path.abspath(__file__))
 
 n, out, t = int(sys.argv[1]), sys.argv[2], (sys.argv[3:] or ["DESA"])[0]
 os.makedirs(out, exist_ok=True)
@@ -19,11 +20,6 @@ with Game(n) as g:
     g.drawing(True)
     u = g._u
     D = u(u(u(u(0x592278) + 4)) + 4)
-    try:
-        import numpy as np
-        from PIL import Image
-    except ImportError:
-        np = None
 
     def shot(name, dof, haze):
         g.w32(D + 0x44, dof)

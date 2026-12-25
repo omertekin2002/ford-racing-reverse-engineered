@@ -16,7 +16,9 @@ n, out, cj = sys.argv[1:4]
 F = json.load(open(cj))
 os.makedirs(out, exist_ok=True)
 lg = out + "/log.tsv"
-done = {tuple(l.split("\t")[:2]) for l in open(lg)} if os.path.exists(lg) else set()
+done = (
+    {tuple(line.split("\t")[:2]) for line in open(lg)} if os.path.exists(lg) else set()
+)
 W = sys.argv[4].split(",") if len(sys.argv) > 4 else F
 L = [(t, m) for m in ("SECONDS_OUT", "DRIVING_SKILLS") for t in W if (t, m) not in done]
 r = Ref(n)

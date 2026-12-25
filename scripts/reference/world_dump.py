@@ -29,9 +29,21 @@ sys.path.insert(0, R + "/scripts/reference")
 def ranges(snapshot, fresh=False):
     f = snapshot + "/world_ranges.txt"
     if fresh or not os.path.exists(f):
-        env = dict(os.environ, CARGO_TARGET_DIR=R + "/rust/target", CARGO_BUILD_JOBS="2")
+        env = dict(
+            os.environ, CARGO_TARGET_DIR=R + "/rust/target", CARGO_BUILD_JOBS="2"
+        )
         t = subprocess.run(
-            ["cargo", "run", "-q", "--release", "-p", "fr3-sim", "--example", "world_ranges", os.path.abspath(snapshot)],
+            [
+                "cargo",
+                "run",
+                "-q",
+                "--release",
+                "-p",
+                "fr3-sim",
+                "--example",
+                "world_ranges",
+                os.path.abspath(snapshot),
+            ],
             cwd=R + "/rust",
             env=env,
             stdout=subprocess.PIPE,
@@ -39,7 +51,7 @@ def ranges(snapshot, fresh=False):
             check=True,
         ).stdout
         open(f, "w").write(t)
-    return [tuple(int(x, 16) for x in l.split()) for l in open(f)]
+    return [tuple(int(x, 16) for x in line.split()) for line in open(f)]
 
 
 class Dump:
@@ -62,7 +74,7 @@ class Dump:
         first = d.states[0][1]
         for i, (name, data) in enumerate(d.states):
             seg = []
-            for (a, n), x, y in zip(d.ranges, data, first):
+            for (a, n), x, y in zip(d.ranges, data, first, strict=False):
                 if i == 0:
                     seg.append((a, x))
                     continue
@@ -85,7 +97,9 @@ class Dump:
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     p.add_argument("snapshot")
     p.add_argument("out")
     p.add_argument("--ticks", default="")
@@ -93,7 +107,12 @@ def main():
     p.add_argument("--index", type=int)
     p.add_argument("--around", type=lambda x: int(x, 16))
     p.add_argument("--hit", type=int, default=1)
-    p.add_argument("--after-ticks", type=int, default=0, help="with --around: run this many ticks first")
+    p.add_argument(
+        "--after-ticks",
+        type=int,
+        default=0,
+        help="with --around: run this many ticks first",
+    )
     p.add_argument("--fresh", action="store_true")
     a = p.parse_args()
     from trace import Sim, script
@@ -142,8 +161,19 @@ def main():
             d.state(name, s.rd)
             if name == "before":
                 e = s.e
-                print("call", hex(a.around), "eax edx ebx ecx", *(hex(e.reg(r)) for r in ("eax", "edx", "ebx", "ecx")), end=" ")
-                print("stack", *(hex(x) for x in e.ru32(e.reg("esp") + 4, 6)), "tick_dt substep", *map(s._f, (0x8E3550, 0x5948C8)))
+                print(
+                    "call",
+                    hex(a.around),
+                    "eax edx ebx ecx",
+                    *(hex(e.reg(r)) for r in ("eax", "edx", "ebx", "ecx")),
+                    end=" ",
+                )
+                print(
+                    "stack",
+                    *(hex(x) for x in e.ru32(e.reg("esp") + 4, 6)),
+                    "tick_dt substep",
+                    *map(s._f, (0x8E3550, 0x5948C8)),
+                )
 
         around(back[0], seen)
         assert len(d.states) == 2, "the function did not return to its caller"

@@ -9,13 +9,13 @@ import sys
 import os
 import time
 import struct
-import json
+import importlib.util
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from navigate import Game, MODES
 
 H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H + "/..")
-sys.path.insert(0, H)
-from navigate import Game, MODULES, MODES
-import importlib.util
 
 sp = importlib.util.spec_from_file_location("mm", H + "/multiplayer_menus.py")
 MM = importlib.util.module_from_spec(sp)
@@ -28,8 +28,13 @@ def views(g):
         for t in (0, 2):
             a = 0x8F3600 + p * 0x840 + t * 0x2C0
             d = g.rd(a, 0x2C0)
-            u = lambda o: struct.unpack_from("<I", d, o)[0]
-            f = lambda o: struct.unpack_from("<f", d, o)[0]
+
+            def u(o, d=d):
+                return struct.unpack_from("<I", d, o)[0]
+
+            def f(o, d=d):
+                return struct.unpack_from("<f", d, o)[0]
+
             print(
                 f" view p{p} type{t} used={u(0)} on={u(0x29C)} rect={[round(f(o), 3) for o in (0x10, 0x14, 0x18, 0x1C)]} hfov={f(0x248):.7f} vfov={f(0x24C):.7f} near={f(0x250):.7f} mode={u(0x2A0)} fov2b4={f(0x2B4):.7f} asp={f(0x2B8):.4f}/{f(0x2BC):.4f} ring={u(0x23C)}"
             )
@@ -110,7 +115,7 @@ def race(g, out):
     views(g)
     g.step(2)
     shot(g, out, "s1_go")
-    for k in range(90):
+    for _k in range(90):
         g.controls(g.cars()[0], throttle=1.0)
         g.controls(g.cars()[1], throttle=1.0)
         g.step(1)
@@ -149,7 +154,7 @@ def race(g, out):
     g.freeze()
     g.scripted(True, True)
     g.place(g.cars()[0], 0.9995, 0, 40)
-    for k in range(60):
+    for _k in range(60):
         g.controls(g.cars()[1], throttle=0.5)
         g.step(1)
     shot(g, out, "s8_first_done")
@@ -186,7 +191,7 @@ def end(g, out):
         if [x["id"] for x in MM.T.tree(g.rd) if x["focus"]] == ["BUTTON1"]:
             break
         g.key("Right:.15", gap=0.4)
-    for k in range(9):
+    for _k in range(9):
         if g.module == 0x39:
             break
         g.key("Return")
@@ -247,7 +252,7 @@ def modes(g, out, ms):
             if [x["id"] for x in MM.T.tree(g.rd) if x["focus"]] == [f"BUTTON{m}"]:
                 break
             g.key("Right:.15", gap=0.4)
-        for k in range(9):
+        for _k in range(9):
             if g.module == 0x39 or g.stage != 0x18:
                 break
             g.key("Return")
@@ -263,7 +268,7 @@ def modes(g, out, ms):
         g.step(1)
         g.wait_go()
         g.scripted(True, True)
-        for k in range(75):
+        for _k in range(75):
             g.controls(g.cars()[0], throttle=1.0)
             g.controls(g.cars()[1], throttle=0.6)
             g.step(1)

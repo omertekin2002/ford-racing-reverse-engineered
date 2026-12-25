@@ -8,9 +8,10 @@ import math
 import struct
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-sys.argv = sys.argv[:1]
-from emu import *
+from emu import Emu
+from unicorn.x86_const import UC_X86_REG_EBP, UC_X86_REG_ESP, UC_X86_REG_FPCW
 
+sys.argv = sys.argv[:1]
 e = Emu(None, fpcw=0x0E7F)
 u = e.u
 u.reg_write(UC_X86_REG_EBP, e.sp)
@@ -24,7 +25,7 @@ mine = [-10000] + [
 ]
 print(
     "formula differs at",
-    [(i, a, b) for i, (a, b) in enumerate(zip(tab, mine)) if a != b],
+    [(i, a, b) for i, (a, b) in enumerate(zip(tab, mine, strict=False)) if a != b],
 )
 
 
@@ -60,7 +61,7 @@ seq = []
 e.hook(0x474880, lambda e: 1)
 e.hook(0x4758F0, lambda e: (seq.append(e.reg("eax")), 1)[1])
 wu(0x8B0B2C, 0)
-for i in range(43):
+for _i in range(43):
     e.call(0x4720D0, eax=0xFFFFFFFF)
 print("next track, 43 calls:", seq)
 assert seq == [o[i % 41] for i in range(43)]

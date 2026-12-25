@@ -24,8 +24,8 @@ C = mod("physics-core_check")
 P = C.P
 Emu = C.Emu
 NM = {}
-for l in open(H + "/../../../docs/original/names.tsv"):
-    p = l.rstrip("\n").split("\t")
+for line in open(H + "/../../../docs/original/names.tsv"):
+    p = line.rstrip("\n").split("\t")
     if len(p) > 1:
         NM[int(p[0], 16)] = p[1]
 e = Emu(C.SNAP, fpcw=0x1E7F)
@@ -67,7 +67,7 @@ def trace(on):
     if on:
         import unicorn
 
-        h = e.u.hook_add(unicorn.UC_HOOK_BLOCK, blk)
+        e.u.hook_add(unicorn.UC_HOOK_BLOCK, blk)
     return seq
 
 
@@ -88,7 +88,7 @@ if av[0] == "order":
     last = None
     n = 0
     out = []
-    for a, x in s:
+    for a, _x in s:
         t = f"{a:06x} {NM.get(a, '')}"
         if out and out[-1][0] == t:
             out[-1][1] += 1
@@ -103,17 +103,17 @@ elif av[0] == "water":
         import unicorn
 
         if ty:  # fixed surface id seen by the drag code only
-            e.hook(0x523670, lambda e: tab)
             tab = e.alloc(0x24)
+            e.hook(0x523670, lambda e, tab=tab: tab)
             e.wu32(tab + 4, ty)
             e.wf32(tab + 0x10, 0.95)
         else:
             tab0 = e.alloc(0x24)
-            e.hook(0x523670, lambda e: tab0)
+            e.hook(0x523670, lambda e, tab0=tab0: tab0)
             e.wu32(tab0 + 4, 14)
             e.wf32(tab0 + 0x10, 0.95)
 
-        def blk(u, a, n, _):
+        def blk(u, a, n, _, hits=hits):
             if a == 0x4FE350:
                 hits.append(e.ru32(e.reg("esp") + 8) & 255)
 
@@ -140,7 +140,7 @@ elif av[0] == "prop":
     R = random.Random(3)
     st = {}
     miss = set()
-    for k in range(300):
+    for _k in range(300):
         e.save()
         e.hook(0x40A860, lambda e: 0)
         b = e.alloc(0xBC)
@@ -187,9 +187,10 @@ elif av[0] == "vectors":
     R = random.Random(11)
     out = []
     gf = e.ru32(0x5917B4)
-    hx = lambda a, n: (
-        [f"{x:08x}" for x in e.ru32(a, n)] if n > 1 else f"{e.ru32(a):08x}"
-    )
+
+    def hx(a, n):
+        return [f"{x:08x}" for x in e.ru32(a, n)] if n > 1 else f"{e.ru32(a):08x}"
+
     e.hook(0x5082E0, lambda e: 0)
     e.hook(0x40A860, lambda e: 0)
     for case in range(12):
@@ -201,10 +202,13 @@ elif av[0] == "vectors":
         stp = e.ru32(c0 + 0x294)
         dt = P.S(R.choice([0.0083, 0.0166, 0.01664999]))
         if case >= 2:
-            j = lambda a, n, s: [
-                e.wf32(a + 4 * i, e.rf32(a + 4 * i) + R.uniform(-s, s))
-                for i in range(n)
-            ]
+
+            def j(a, n, s):
+                return [
+                    e.wf32(a + 4 * i, e.rf32(a + 4 * i) + R.uniform(-s, s))
+                    for i in range(n)
+                ]
+
             j(p + 0x5D0, 3, 20)
             j(p + 0x4E0, 3, 2000)
             j(p + 0x440, 3, 6000)

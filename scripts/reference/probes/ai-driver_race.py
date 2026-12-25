@@ -100,7 +100,10 @@ def main():
                         for c in C
                         if r.u32(c + 0x11C) == 5
                     ]
-                rows = [(r.mem(c, 0x260), r.mem(m, 0x160)) for c, m in zip(C, M)]
+                rows = [
+                    (r.mem(c, 0x260), r.mem(m, 0x160))
+                    for c, m in zip(C, M, strict=False)
+                ]
                 d = r.f32(0x8E3550), r.f32(0x5948C8)
                 if r.f32(0x5917C4) != T:
                     continue
@@ -108,7 +111,10 @@ def main():
                 time.sleep(0.01)
                 continue
             last = T
-            u = lambda b, o, t="f": struct.unpack_from("<" + t, b, o)[0]
+
+            def u(b, o, t="f"):
+                return struct.unpack_from("<" + t, b, o)[0]
+
             for i, (b, m) in enumerate(rows):
                 f.write(
                     "\t".join(

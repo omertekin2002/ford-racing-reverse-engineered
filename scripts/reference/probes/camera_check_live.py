@@ -5,13 +5,12 @@ drive: the chase cameras against the Python port on a real drive with walls | bo
 import sys
 import os
 import time
-import struct
 import math
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from navigate import Game, SES
-from camera_port import Car, Chase, ReverseChase, PAR, look, hood, add, sub, ln
+from camera_port import Car, Chase, ReverseChase, PAR, look, hood, sub, ln
 
 N, OUT = int(sys.argv[1]), sys.argv[2]
 what = (sys.argv[3] if len(sys.argv) > 3 else "drive,bonnet,elim,replay").split(",")
@@ -87,7 +86,8 @@ class Cams:
         )
 
 
-err = lambda a, b: max(abs(x - y) for x, y in zip(a, b))
+def err(a, b):
+    return max(abs(x - y) for x, y in zip(a, b, strict=False))
 
 
 def drive(g, c):
@@ -103,7 +103,6 @@ def drive(g, c):
         m.init(c.car(bb, gb))
         clip = ground = 0
         worst = [0, 0, 0]
-        gmin = 9
         for i in range(330):
             g.controls(
                 h,
@@ -140,7 +139,10 @@ def drive(g, c):
             else:
                 worst[0] = max(worst[0], err(P, eye))
             worst[1] = max(worst[1], err(T, tgt))
-            worst[2] = max(worst[2], max(err(a, b) for a, b in zip(look(eye, tgt), M)))
+            worst[2] = max(
+                worst[2],
+                max(err(a, b) for a, b in zip(look(eye, tgt), M, strict=False)),
+            )
             m.e, m.h = g._f(q), g._f(q + 12)
         print(
             f"{nm}: 330 live ticks at dt {dt:.4f}, speed now {C.v:.1f}; {clip} ticks moved in the plane (walls), {ground} only in height; else eye {worst[0]:.1e}, look-at {worst[1]:.1e}, matrix {worst[2]:.1e}; fov {fov}",
@@ -164,7 +166,10 @@ def bonnet(g, c):
             n,
             c.line(),
             "eye error %.1e matrix error %.1e"
-            % (err(hood(C, off, mz), eye), max(err(a, b) for a, b in zip(W, M))),
+            % (
+                err(hood(C, off, mz), eye),
+                max(err(a, b) for a, b in zip(W, M, strict=False)),
+            ),
         )
         g.drawing(True)
         g.step(3)
@@ -172,7 +177,7 @@ def bonnet(g, c):
         g.shot(f"{OUT}/{n}.png")
         g.drawing(False)
         g.call(0x4E3080, eax=c.D())
-    for i, n in enumerate(("a", "b", "c", "d")):
+    for _i, n in enumerate(("a", "b", "c", "d")):
         g.call(0x4E3140, eax=c.D())
         g.step(60)
         g.drawing(True)
@@ -241,10 +246,10 @@ def track(g, c, n, ev=lambda i: None):
     for i in range(n):
         ev(i)
         g.step(1)
-        l = c.line()
-        k = l[:-1]
+        line = c.line()
+        k = line[:-1]
         if k != prev:
-            print("  tick", i, *l, flush=True)
+            print("  tick", i, *line, flush=True)
             prev = k
 
 
@@ -291,7 +296,7 @@ def main():
             g.wait_go()
             g.scripted()
             h = g.cars()[0]
-            for i in range(500):
+            for _i in range(500):
                 g.controls(h, 1.0, 0, 0, 0.0)
                 g.step(1)
             g.call(0x49F120)
@@ -317,7 +322,6 @@ def main():
                 g._u(c.subj() + 0x11C),
                 flush=True,
             )
-            t0 = None
             for k in ["-"] + ["F2"] * 7 + ["Return", "BackSpace"]:
                 if k != "-":
                     g.xdo("keydown", k)

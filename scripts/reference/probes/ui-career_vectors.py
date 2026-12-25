@@ -5,9 +5,10 @@ usage: ~/.local/share/fr3-tools/venv/bin/python ui-career_vectors.py"""
 import sys
 import os
 
-H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H + "/..")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from emu import Emu
+
+H = os.path.dirname(os.path.abspath(__file__))
 
 e = Emu(H + "/../../../artifacts/reference/snap_race0", fpcw=0x1E7F)
 box = e.alloc(64)
@@ -23,9 +24,12 @@ def run(fn, bb, name=b"X\0", tokens=0):
     e.wu32(0x8DABD8, v)
     e.wu32(0x591FF8, tokens)
     e.call(fn, eax=v)
-    f = lambda o, n=3: [
-        round(x, 5) for x in ((e.rf32(v + o, n),) if n == 1 else e.rf32(v + o, n))
-    ]
+
+    def f(o, n=3):
+        return [
+            round(x, 5) for x in ((e.rf32(v + o, n),) if n == 1 else e.rf32(v + o, n))
+        ]
+
     return dict(
         objpos=f(0x18),
         objrot=f(0x24),

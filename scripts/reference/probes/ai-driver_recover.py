@@ -59,7 +59,7 @@ for i in range(int(secs / dt)):
     nd = struct.unpack("<h", e.r(d + 0x12, 2))[0]
     fw = e.rf32(d + 0x34, 3)
     tg = e.rf32(e.ru32(T + 8) + 16 * nd, 3)
-    hd = sum(x * y for x, y in zip(fw, tg))
+    hd = sum(x * y for x, y in zip(fw, tg, strict=False))
     if b != last or i % 60 == 0:
         print(
             f"t {i * dt:6.2f} id {b:2d} heading {hd:6.3f} v {e.rf32(d + 0xD4):5.2f} lat {e.rf32(d + 0x100) + e.rf32(d + 0x104):6.2f} thr {e.rf32(d + 0xFC):.2f} brk {e.rf32(d + 0xE0):.2f} steer {e.rf32(d + 0xF8):5.2f} handbrake {e.rf32(M + 0x38):.1f} contact {e.ru32(e.ru32(d + 0x78) + 0x20):#x}"

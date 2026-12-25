@@ -25,7 +25,7 @@ import re
 import subprocess
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from fr3ref import Ref, S as REFROOT
+from fr3ref import Ref
 
 GF, SES, UISTATE = 0x5917B4, 0x592278, 0x591A80
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../game/DATA/ASCII")
@@ -132,9 +132,12 @@ class View:
         m, p, car, st = c
         b = s._u(p + 0x2C)
         M, C, D = s.rd(m, 0x160), s.rd(car, 0x210), s.rd(b, 0x670)
-        u = lambda d, o, t="f", n=1: (lambda v: v[0] if n == 1 else list(v))(
-            struct.unpack_from(f"<{n}{t}", d, o)
-        )
+
+        def u(d, o, t="f", n=1):
+            return (lambda v: v[0] if n == 1 else list(v))(
+                struct.unpack_from(f"<{n}{t}", d, o)
+            )
+
         r = dict(
             pos=u(D, 0x580, "f", 3),
             vel=u(D, 0x5D0, "f", 3),
@@ -208,7 +211,10 @@ class View:
         was = q.get(m, 0)
         now = (1 if gear_up else 0) | (2 if gear_down else 0)
         q[m] = now
-        clutch = lambda on: f if hold else f | 0x40 if on else f & ~0x40
+
+        def clutch(on):
+            return f if hold else f | 0x40 if on else f & ~0x40
+
         for v, bit, tgt, ramp in ((throttle, 8, 0x14, 0x20), (brake, 0x10, 0x18, 0x24)):
             if v > 0:
                 f |= bit
@@ -245,7 +251,10 @@ class View:
     def place(s, c, laps, lateral=0.0, speed=0.0):
         """Reset a car and put it on the track: laps = total progress (0.25 = a quarter of the first lap), lateral metres from the centre (+ = right), speed m/s
         along the track with the matching gear and revs (0x50b1f0, what the game's own placements use). Wheels touch down in the next ticks."""
-        v = lambda x: struct.unpack("<I", struct.pack("<f", x))[0]
+
+        def v(x):
+            return struct.unpack("<I", struct.pack("<f", x))[0]
+
         u = laps % 1.0
         q = s.scratch(32)
         node = s.call(0x5284D0, stack=[v(u), 0])[0]
@@ -284,8 +293,11 @@ class Game(Ref, View):
         g._mem.seek(a)
         g._mem.write(d)
 
-    mem = lambda g, a, n: g.rd(a, n)
-    write = lambda g, a, d: g.wr(a, d)
+    def mem(g, a, n):
+        return g.rd(a, n)
+
+    def write(g, a, d):
+        return g.wr(a, d)
 
     def w32(g, a, *v):
         g.wr(a, struct.pack(f"<{len(v)}I", *(x & 0xFFFFFFFF for x in v)))
@@ -330,9 +342,9 @@ class Game(Ref, View):
 
     def _crash(g):
         w = [
-            l
-            for l in open(g.dir + "/wine.log", errors="replace")
-            if l.startswith("wine: ")
+            line
+            for line in open(g.dir + "/wine.log", errors="replace")
+            if line.startswith("wine: ")
         ]
         q = subprocess.run(
             ["xdotool", "search", "--name", "^ERROR$"],
@@ -555,7 +567,7 @@ class Game(Ref, View):
                 else:
                     g.w32(0x5917D8, m)
                     g.w32(UISTATE, 2)
-                g.wait(lambda: g.module == k and g.ui == 4, 15, "controls")
+                g.wait(lambda k=k: g.module == k and g.ui == 4, 15, "controls")
                 time.sleep(settle)
             g._crash()
             return g  # 0x2d and 0x2f assert ("Input device not found with that GUID") when the player's device is the keyboard
@@ -601,7 +613,10 @@ class Game(Ref, View):
         if (
             g.race_state == 1
         ):  # RACE_END, cursor on EXIT -> "are you sure", cursor on NO
-            box = lambda: g.call(0x4B8770)[0] != 0
+
+            def box():
+                return g.call(0x4B8770)[0] != 0
+
             for _ in range(6):
                 g.wait(lambda: g.stage == 0x18 and g.ui == 4, 60, "after the race")
                 if g.module != 0x38:
@@ -804,10 +819,10 @@ def same_class(car, n):
     t = open(DATA + "/CARS/CARDATA.DAT", encoding="latin1").read()
     r = re.findall(r"(?ms)^:CAR_TYPE\s+(\S+).*?^:CAR_GROUP_TYPE\s+(\S+)", t)
     k = dict(r)[car]
-    l = [c for c, q in r if q == k]
-    i = l.index(car)
-    l = l[i + 1 :] + l[:i]
-    return (l * 6)[:n]
+    cars = [c for c, q in r if q == k]
+    i = cars.index(car)
+    cars = cars[i + 1 :] + cars[:i]
+    return (cars * 6)[:n]
 
 
 def kv(a):
@@ -822,12 +837,15 @@ cup N ROUND | challenge FILE [DIFFICULTY] | cars | state | where | world | contr
 
 
 def shell(g, lines):
-    for l in lines:
-        a = l.split()
+    for line in lines:
+        a = line.split()
         if not a or a[0][0] == "#":
             continue
         c, a = a[0], a[1:]
-        n = lambda x: int(x, 0)
+
+        def n(x):
+            return int(x, 0)
+
         try:
             if c == "help":
                 print(HELP)
@@ -932,7 +950,7 @@ def shell(g, lines):
             IndexError,
             AssertionError,
         ) as e:
-            print("ERROR", l.strip(), repr(e))
+            print("ERROR", line.strip(), repr(e))
         sys.stdout.flush()
 
 
@@ -947,7 +965,10 @@ def main():
     if a[0] == "modules":
         return print("\n".join(f"{k:#04x} {v}" for k, v in MODULES.items() if k))
     n, cmd, a = int(a[0]), a[1], a[2:]
-    opt = lambda k, d=None: a[a.index(k) + 1] if k in a else d
+
+    def opt(k, d=None):
+        return a[a.index(k) + 1] if k in a else d
+
     with Game(n, size=opt("--size", "640x480"), index=int(opt("--index", 13))) as g:
         print("booted", g.where(), flush=True)
         g.unlock_all()

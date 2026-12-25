@@ -4,7 +4,6 @@ Usage: camera_lib.py SNAPSHOT        lists directors, cameras (in list order), m
 
 import os
 import sys
-import struct
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from emu import Emu

@@ -11,9 +11,10 @@ import importlib.util
 import struct
 import time
 
-H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H + "/..")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from fr3ref import Ref
+
+H = os.path.dirname(os.path.abspath(__file__))
 
 sp = importlib.util.spec_from_file_location("t", H + "/ui-engine_tree.py")
 T = importlib.util.module_from_spec(sp)
@@ -29,7 +30,9 @@ def main(n, out, steps):
         m.seek(a)
         return m.read(k)
 
-    u = lambda a: struct.unpack("<I", rd(a, 4))[0]
+    def u(a):
+        return struct.unpack("<I", rd(a, 4))[0]
+
     for s in steps:
         name, _, ks = s.partition("=")
         for k in filter(None, ks.split(",")):

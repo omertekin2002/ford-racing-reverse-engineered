@@ -13,7 +13,6 @@ from navigate import Game
 
 def row(g, m, p):
     w = g._u(m + 4)
-    st = g._u(p + 0x5C) if False else 0
     return (
         "%04x acT %.3g brT %.3g acc %.5f brk %.5f thr %.5f b %.5f hb %.4f steer %.4f gear %d eng %.3f"
         % (
@@ -84,7 +83,6 @@ def main(n):
         do("keyup:comma", n=8)
         do("keydown:Control_R", n=4)
         do("keyup:Control_R", n=3)
-        view = lambda: g._u(0x8D99CC + 0x80 + 0)
         print("camera", g._u(0x8D9960 + 0xEC))
         do("keydown:Return", n=3)
         do("keyup:Return", n=2)

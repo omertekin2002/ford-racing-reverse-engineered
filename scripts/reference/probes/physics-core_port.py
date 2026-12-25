@@ -55,7 +55,10 @@ def Q(a):
     return _z(r, -math.fma(r, r, -a))  # FSQRT
 
 
-f32 = lambda x: _F.unpack(_F.pack(x))[0]
+def f32(x):
+    return _F.unpack(_F.pack(x))[0]
+
+
 C6, C05, C033, C1K = f32(1 / 6), 0.5, f32(0.333), f32(1.001)
 
 
@@ -99,10 +102,10 @@ def cross(a, b):
 
 
 def norm(a):  # 42b6d0
-    l = S(Q(dot(a, a)))
-    if not l > 0:
+    length = S(Q(dot(a, a)))
+    if not length > 0:
         return [0.0, 0.0, 0.0]
-    k = D(1.0, l)
+    k = D(1.0, length)
     return [S(M(x, k)) for x in a]
 
 
@@ -122,7 +125,9 @@ def ortho(R):  # 42a770: forward kept, up = f x r, right = u x f
 
 
 def inv3(a):  # 42c920
-    c = lambda p, q, r, s: S(B(M(p, q), M(r, s)))
+    def c(p, q, r, s):
+        return S(B(M(p, q), M(r, s)))
+
     c00 = c(a[1][1], a[2][2], a[1][2], a[2][1])
     c01 = c(a[0][1], a[2][2], a[0][2], a[2][1])
     c02 = c(a[0][1], a[1][2], a[0][2], a[1][1])
@@ -172,29 +177,33 @@ def g(m, a):
 
 # ---- 4fe350
 def add_force(m, b, point, d, k):
-    l = lay(m, b)
+    layout = lay(m, b)
     p = m.u(b + 0x2C)
     r = [S(B(point[i], m.f(b + 0x6C + 4 * i))) for i in range(3)]
     for i in range(3):
         m.wf(
-            p + l.fc + 4 * i,
-            S(A(S(M(d[0], k)) if i == 0 else M(d[i], k), m.f(p + l.fc + 4 * i))),
+            p + layout.fc + 4 * i,
+            S(A(S(M(d[0], k)) if i == 0 else M(d[i], k), m.f(p + layout.fc + 4 * i))),
         )
     t = cross(d, r)
     for i in range(3):
-        m.wf(p + l.tq + 4 * i, S(A(M(t[i], k), m.f(p + l.tq + 4 * i))))
+        m.wf(p + layout.tq + 4 * i, S(A(M(t[i], k), m.f(p + layout.tq + 4 * i))))
 
 
 # ---- 4ff910
 def world_inertia(m, b, s):
-    l = lay(m, b)
+    layout = lay(m, b)
     p = m.u(b + 0x2C)
-    R = rm(m, p + l.att + 64 * s)
-    W = mul3T(R, mul3(rm(m, p + l.Ii), R))  # algebraically R*(Ii*R)^T = Ii: body axes
+    R = rm(m, p + layout.att + 64 * s)
+    W = mul3T(
+        R, mul3(rm(m, p + layout.Ii), R)
+    )  # algebraically R*(Ii*R)^T = Ii: body axes
     for i in range(3):
-        wv(m, p + l.Iw + 64 * s + 16 * i, W[i])
+        wv(m, p + layout.Iw + 64 * s + 16 * i, W[i])
     wv(
-        m, p + l.w + 16 * s, rot(rm(m, p + l.Iw), rv(m, p + l.L + 16 * s))
+        m,
+        p + layout.w + 16 * s,
+        rot(rm(m, p + layout.Iw), rv(m, p + layout.L + 16 * s)),
     )  # always the tensor of stage 0 (4th argument is 0 at every call)
 
 
@@ -220,18 +229,23 @@ def gravity_springs(m, b):
 
 # ---- 4fe520
 def damping(m, b, s):
-    l = lay(m, b)
+    layout = lay(m, b)
     p = m.u(b + 0x2C)
     mass = m.f(b + 0x10)
     k = -M(m.f(b + 0xB8), mass)
     for i in range(3):
         m.wf(
-            p + l.fc + 16 * s + 4 * i,
-            S(A(M(k, m.f(p + l.v + 16 * s + 4 * i)), m.f(p + l.fc + 16 * s + 4 * i))),
+            p + layout.fc + 16 * s + 4 * i,
+            S(
+                A(
+                    M(k, m.f(p + layout.v + 16 * s + 4 * i)),
+                    m.f(p + layout.fc + 16 * s + 4 * i),
+                )
+            ),
         )
     for i in range(3):
         t = S(M(M(m.f(b + 0x5C + 4 * i), mass), m.f(b + 0x8C + 4 * i)))
-        a = p + l.tq + 16 * s + 4 * i
+        a = p + layout.tq + 16 * s + 4 * i
         m.wf(a, S(B(m.f(a), t)))
 
 
@@ -299,42 +313,45 @@ def skew(w):
 
 # ---- 4fe7a0 (cars) / 4feae0 (others: s = n = 0, semi-implicit Euler)
 def body_stage(m, b, s, n, h):
-    l = lay(m, b)
+    layout = lay(m, b)
     p = m.u(b + 0x2C)
     im = m.f(b + 0x14)
-    car = l is CAR
+    car = layout is CAR
     for i in range(3):
-        a_ = M(m.f(p + l.fc + 16 * s + 4 * i), im)
+        a_ = M(m.f(p + layout.fc + 16 * s + 4 * i), im)
         a = S(a_)
-        m.wf(p + l.a + 16 * s + 4 * i, a)
-        v_ = A(M(a, h), m.f(p + l.v + 4 * i))
+        m.wf(p + layout.a + 16 * s + 4 * i, a)
+        v_ = A(M(a, h), m.f(p + layout.v + 4 * i))
         v = S(v_)
-        m.wf(p + l.v + 16 * n + 4 * i, v)
+        m.wf(p + layout.v + 16 * n + 4 * i, v)
         m.wf(
-            p + l.x + 16 * n + 4 * i,
+            p + layout.x + 16 * n + 4 * i,
             S(
                 A(
-                    M(m.f(p + l.v + 16 * s + 4 * i) if car else v_, h),
-                    m.f(p + l.x + 4 * i),
+                    M(m.f(p + layout.v + 16 * s + 4 * i) if car else v_, h),
+                    m.f(p + layout.x + 4 * i),
                 )
             ),
         )
-    R = rm(m, p + l.att + 64 * s)
-    d = mul3(skew(rv(m, p + l.w + 16 * s)), R)
-    R0 = rm(m, p + l.att)
+    R = rm(m, p + layout.att + 64 * s)
+    d = mul3(skew(rv(m, p + layout.w + 16 * s)), R)
+    R0 = rm(m, p + layout.att)
     for i in range(3):
-        wv(m, p + l.datt + 64 * n + 16 * i, d[i])
+        wv(m, p + layout.datt + 64 * n + 16 * i, d[i])
     N = [[S(A(M(d[i][k], h), R0[i][k])) for k in range(3)] + [0.0] for i in range(3)]
     for i in range(3):
-        wv(m, p + l.att + 64 * n + 16 * i, N[i])
-    t = rotT(R if car else N, rv(m, p + l.tq + 16 * s))
-    L0 = rv(m, p + l.L)
-    wv(m, p + l.L + 16 * n, [S(A(M(t[i], h), L0[i])) for i in range(3)] + [0.0])
+        wv(m, p + layout.att + 64 * n + 16 * i, N[i])
+    t = rotT(R if car else N, rv(m, p + layout.tq + 16 * s))
+    L0 = rv(m, p + layout.L)
+    wv(m, p + layout.L + 16 * n, [S(A(M(t[i], h), L0[i])) for i in range(3)] + [0.0])
 
 
 def comb(m, dst, k1, k2, k3, k4, h6):  # 4f9be0: x, y, z have three different groupings
     a, b, c, d, o = (rv(m, q) for q in (k1, k2, k3, k4, dst))
-    T = lambda i: A(M(A(b[i], c[i]), 2.0), a[i])
+
+    def T(i):
+        return A(M(A(b[i], c[i]), 2.0), a[i])
+
     wv(
         m,
         dst,
@@ -355,11 +372,11 @@ def comb1(m, dst, a, h6):
 def recentre(
     m, b, old
 ):  # keep the centre of gravity where the integration put it although the matrix changed
-    l = lay(m, b)
+    layout = lay(m, b)
     p = m.u(b + 0x2C)
     r = rot(rm(m, p), rv(m, b + 0x3C))
-    x = [S(A(m.f(p + l.x + 4 * i), old[i])) for i in range(3)]
-    wv(m, p + l.x, [S(B(x[i], r[i])) for i in range(3)])
+    x = [S(A(m.f(p + layout.x + 4 * i), old[i])) for i in range(3)]
+    wv(m, p + layout.x, [S(B(x[i], r[i])) for i in range(3)])
 
 
 # ---- 4ff090. state = race state [gameflow+0xc10]; go = [0x8d9780]
@@ -405,9 +422,9 @@ def step_car(m, b, dt, state=4, go=1):
     wv(m, SCR, rot(R, rv(m, p + 0x4E0)))
     comb(m, SCR, p + 0x440, p + 0x450, p + 0x460, p + 0x470, h6)
     wv(m, p + 0x4E0, rotT(R, rv(m, SCR)) + [0.0])
-    O = ortho(R)
+    turn = ortho(R)
     for i in range(3):
-        wv(m, p + 16 * i, O[i] + [0.0])
+        wv(m, p + 16 * i, turn[i] + [0.0])
     world_inertia(m, b, 0)
     limits(m, b, h6)
     recentre(m, b, old)
@@ -460,9 +477,9 @@ def step_prop(m, b, dt):
     body_stage(m, b, 0, 0, dt)
     m.wb(b + 7, 0)
     wv(m, b + 0x4C, rv(m, p + PROP.v, 4))
-    O = ortho(rm(m, p))
+    rot = ortho(rm(m, p))
     for i in range(3):
-        wv(m, p + 16 * i, O[i] + [0.0])
+        wv(m, p + 16 * i, rot[i] + [0.0])
     world_inertia(m, b, 0)
     recentre(m, b, old)
 
@@ -491,7 +508,7 @@ def angular_damping(m, b):
 # ---- 500b60: mass, centre of gravity, inertia from the MASS list (nodes: kind, x, y, z, 0, mass, next)
 def mass_properties(m, b, node):
     c0 = slot(m, b)
-    l = lay(m, b)
+    layout = lay(m, b)
     p = m.u(b + 0x2C)
     T = [[0.0] * 3 for _ in range(3)]
     cg = [0.0] * 3
@@ -534,23 +551,23 @@ def mass_properties(m, b, node):
     cg = [S(M(im if i == 0 else S(im), v)) for i, v in enumerate(cg)]
     wv(m, b + 0x3C, cg + [0.0])
     for i in range(3):
-        wv(m, p + l.I + 16 * i, T[i] + [0.0])
+        wv(m, p + layout.I + 16 * i, T[i] + [0.0])
     V = inv3(T)
     for i in range(3):
-        wv(m, p + l.Ii + 16 * i, V[i])
+        wv(m, p + layout.Ii + 16 * i, V[i])
     wv(m, b + 0x6C, rot(rm(m, p), cg))
-    [world_inertia(m, b, s) for s in range(l.n)]
+    [world_inertia(m, b, s) for s in range(layout.n)]
 
 
 # ---- 4fd070, per body, without the ground queries
 def prologue(m, b, k):
-    l = lay(m, b)
+    layout = lay(m, b)
     p = m.u(b + 0x2C)
     R = rm(m, p)
     c0 = slot(m, b)
     m.wu(c0 + 0x2C8, 0)
     wv(m, b + 0x6C, rot(R, rv(m, b + 0x3C)))
-    wv(m, b + 0x8C, rot(R, rv(m, p + l.w)))
+    wv(m, b + 0x8C, rot(R, rv(m, p + layout.w)))
     m.wf(b + 0x1C, S(math.atan2(R[2][0], R[2][2])))
     for i in range(m.b(b + 5)):
         c = m.u(b + 0x9C) + 0x10C * i

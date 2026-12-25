@@ -5,13 +5,16 @@ import sys
 import os
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from collision_dump import *
+from collision_dump import bodies
+from emu import Emu
 
 
 def woken(
     tree, awake, h
 ):  # tree: parent -> children in list order (the last one created first); changed in place like the original's
-    par = lambda n: next((p for p, c in tree.items() if n in c), None)
+    def par(n):
+        return next((p for p, c in tree.items() if n in c), None)
+
     awake.add(h)
     n = (tree.get(h) or [None])[0] or par(h)
     while n:
@@ -32,7 +35,10 @@ if __name__ == "__main__":
     e.wf32(0x5948C8, 1 / 60)
     e.wf32(0x5948D0, 60.0)
     E = []
-    nx = lambda c, off, r: e.call(e.ru32(e.ru32(c) * 0x68 + off), eax=c, edx=r).eax
+
+    def nx(c, off, r):
+        return e.call(e.ru32(e.ru32(c) * 0x68 + off), eax=c, edx=r).eax
+
     for i in range(10):
         n = e.ru32(0x8DB7A0 + 4 * i)
         c = nx(n, 0x8DCA20, 0x10) if n else 0

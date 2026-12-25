@@ -23,7 +23,10 @@ def log(*a):
     print(f"{time.time() - T0:7.2f}", *a, flush=True)
 
 
-g = lambda o=0: r.get(0x5917B4) + o
+def g(o=0):
+    return r.get(0x5917B4) + o
+
+
 NAMES = {1: "RACING", 2: "RACING_BOOST", 3: "ELIMINATION", 5: "DUEL", 11: "TIMEATTACK"}
 AI = os.environ.get("AI", "FR500 FR100 MUSTANG_GTR GT90 VISOS").split()
 ME = os.environ.get("ME", "COBRA")
@@ -39,11 +42,11 @@ Q = r.game + "/DATA/ASCII/GAMEPLAY/QRACE_1.DAT"
 
 def cars():
     c = r.get(r.get(r.get(0x592278) + 4) + 8)
-    l = []
+    found = []
     while c:
-        l.append(c)
+        found.append(c)
         c = r.get(r.get(c + 4) + 0xAC)
-    return l
+    return found
 
 
 def pid(c):
@@ -155,7 +158,7 @@ try:
             for k in range(3):
                 n0 = r.get(d + 0x1D9, "u8")
                 r.write(0x4971AE, bytes.fromhex("80480504"))
-                wait(lambda: r.get(d + 0x1D9, "u8") != n0, 2)
+                wait(lambda d=d, n0=n0: r.get(d + 0x1D9, "u8") != n0, 2)
                 r.write(0x4971AE, bytes.fromhex("806005f3"))
                 log(
                     "press",
@@ -174,7 +177,7 @@ try:
                     r.f32(r.get(d + 0xC0) + 0x74),
                 )
                 r.shot(f"{out}boost{k}.png")
-                wait(lambda: r.f32(d + 0x1E4) == 0, 60)
+                wait(lambda d=d: r.f32(d + 0x1E4) == 0, 60)
                 time.sleep(0.5)
                 log("burn over", st(p))
             r.xdo("keyup", "Up")

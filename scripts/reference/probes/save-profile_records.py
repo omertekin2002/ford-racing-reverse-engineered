@@ -12,7 +12,10 @@ sp = importlib.util.spec_from_file_location("d", H + "/save-profile_dump.py")
 D = importlib.util.module_from_spec(sp)
 sp.loader.exec_module(D)
 s = D.Snap(D.S + "snap_race0")
-f32 = lambda a: struct.unpack("<f", s.r(a, 4))[0]
+
+
+def f32(a):
+    return struct.unpack("<f", s.r(a, 4))[0]
 
 
 def st(a, n=48):
@@ -68,7 +71,9 @@ if __name__ == "__main__":
     print({k: len(v) for k, v in cars.items()})
     print(cars[1][:6])
     K = struct.unpack("<f", struct.pack("<f", 0.01))[0]
-    nx = lambda x: (x * 0x41C64E6D + 0x3039) & 0xFFFFFFFF
+
+    def nx(x):
+        return (x * 0x41C64E6D + 0x3039) & 0xFFFFFFFF
 
     def want(pr):
         """the 5-place runs of a profile in fill order: (class, [car ids]) after checking times and names"""
@@ -101,7 +106,9 @@ if __name__ == "__main__":
         while k < 400000:
             x = seed
             ok = True
-            for n, (cl, car) in enumerate(W):
+            n = -1
+            for cl, car in W:
+                n += 1
                 x = nx(x)
                 if cars[cl][((x >> 16) & 0x7FFF) % len(cars[cl])][0] != car:
                     ok = False

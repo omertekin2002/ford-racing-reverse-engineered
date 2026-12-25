@@ -3,7 +3,6 @@
 venv python hud_anim.py countdown|banner|banner2|bonus|elim|elim2|beaten|new [DT=1/60]      prints only frames whose drawing changed"""
 
 import sys
-import struct
 from hud_scenes import S
 
 
@@ -23,11 +22,13 @@ def run(kind, dt=1 / 60, frames=None, quiet=False):
     ):
         e.hook(a, lambda e, n=n: ev.append(f"{n} {e.reg('eax'):#x}") or 0)
     e.wu32(0x8FBB28, 0, 0)
-    txt = lambda i: e.call(0x4F9630, eax=i).eax
+
+    def txt(i):
+        return e.call(0x4F9630, eax=i).eax
+
     e.call(0x52FAF0, eax=e.call(0x52ABC0, eax=0, edx=0, ebx=0).eax)
     e.wu32(0x8FA770, 1)
     cars = e.alloc(64)
-    import re
 
     lst = []
     k = e.call(0x4EB320).eax

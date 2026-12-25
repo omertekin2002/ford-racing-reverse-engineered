@@ -20,7 +20,7 @@ def info(p):
     o = 4
     out = []
     # 11 tables: count, then that many absolute offsets
-    for t in T:
+    for _t in T:
         if first and o >= first:
             break
         (c,) = struct.unpack_from("<I", b, o)
@@ -30,7 +30,7 @@ def info(p):
         if v and first is None:
             first = min(v)
         out.append([b[x : b.index(0, x)].decode("latin1") for x in v])
-    return dict(zip(T, out))
+    return dict(zip(T, out, strict=False))
 
 
 if __name__ == "__main__":

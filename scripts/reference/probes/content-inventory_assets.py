@@ -6,17 +6,16 @@ import os
 import json
 import struct
 import zlib
-import re
 
 G = os.path.realpath(os.path.dirname(os.path.abspath(__file__)) + "/../../../game")
-I = {}
+INDEX = {}
 for d, _, fs in os.walk(G):
     for f in fs:
-        I[os.path.relpath(os.path.join(d, f), G).upper()] = os.path.join(d, f)
+        INDEX[os.path.relpath(os.path.join(d, f), G).upper()] = os.path.join(d, f)
 
 
 def rd(p):
-    b = open(I[p.upper()], "rb").read()
+    b = open(INDEX[p.upper()], "rb").read()
     if len(b) > 6 and b[4] == 0x78:
         try:
             u = zlib.decompress(b[4:])
@@ -33,7 +32,7 @@ def pcg(p):
     out = []
     cnt = next(c for c in n if 0 < c < 5000 and b[16 + 4] > 32)
     o = 16
-    for i in range(cnt):
+    for _i in range(cnt):
         out.append(b[o + 4 : o + 16].split(b"\0")[0].decode("latin1").upper())
         o += 16
     return n, out
@@ -44,7 +43,7 @@ def bininfo(p):
     o = 4
     t = []
     first = None
-    for i in range(11):
+    for _i in range(11):
         if o >= len(b) or (first and o == first):
             break
         (n,) = struct.unpack_from("<I", b, o)
@@ -80,7 +79,7 @@ if __name__ == "__main__":
                 "BININFO.BIN",
                 "TEXTURES.DXT",
             )
-            if f"3DDATA/CARS/{f}/{x}".upper() not in I
+            if f"3DDATA/CARS/{f}/{x}".upper() not in INDEX
         ]
         t = bininfo(f"3DDATA/CARS/{f}/BININFO.BIN")
         liv = max(
@@ -90,14 +89,16 @@ if __name__ == "__main__":
         )
         c["model_liveries"] = liv
         miss = [
-            l for l, _ in c["liveries"] if l.upper() not in [x.upper() for x in liv]
+            livery
+            for livery, _ in c["liveries"]
+            if livery.upper() not in [x.upper() for x in liv]
         ]
         pic = [p for _, p in c["liveries"] if p.upper() not in P["MATRIX"][1]]
         used |= {p.upper() for _, p in c["liveries"]}
         extra = [
             x
             for x in liv
-            if x.upper() not in [l for l, _ in c["liveries"]]
+            if x.upper() not in [livery for livery, _ in c["liveries"]]
             and x.upper() in "A A1 A2 B B1 B2 C C1 C2 DEFAULT D1 D2".split()
         ]
         shapes = t[0]
@@ -126,7 +127,7 @@ if __name__ == "__main__":
         sorted(
             {
                 k.split("/")[2]
-                for k in I
+                for k in INDEX
                 if k.startswith("3DDATA/CARS/") and k.count("/") == 3
             }
             - folders
@@ -150,10 +151,10 @@ if __name__ == "__main__":
                 "BININFO.BIN",
                 "TEXTURES.DXT",
             )
-            if f"3DDATA/TRACKS/{n}/{x}" not in I
+            if f"3DDATA/TRACKS/{n}/{x}" not in INDEX
         ]
         have = {
-            k: k2 in I
+            k: k2 in INDEX
             for k, k2 in dict(
                 cfg=f"3DDATA/TRACKS/CONFIGS/{n}.CFG",
                 line=f"DATA/ASCII/TRACKS/{n}.DAT",
@@ -164,7 +165,9 @@ if __name__ == "__main__":
             ).items()
         }
         snd = sorted(
-            k.split("/")[-1] for k in I if k.startswith(f"DATA/ASCII/SOUND/{g}/{n}/")
+            k.split("/")[-1]
+            for k in INDEX
+            if k.startswith(f"DATA/ASCII/SOUND/{g}/{n}/")
         )
         t["files"] = have
         t["sound"] = snd
@@ -198,7 +201,7 @@ if __name__ == "__main__":
         sorted(
             {
                 k.split("/")[2]
-                for k in I
+                for k in INDEX
                 if k.startswith("3DDATA/TRACKS/") and k.count("/") == 3
             }
             - names

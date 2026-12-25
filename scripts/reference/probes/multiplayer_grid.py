@@ -6,13 +6,22 @@ import os
 import struct
 import sys
 
-H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H + "/..")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from emu import Emu
 
+H = os.path.dirname(os.path.abspath(__file__))
+
 e = Emu(H + "/../../../artifacts/reference/snap_race0", fpcw=0x1E7F)
-u = lambda a: struct.unpack("<I", e.r(a, 4))[0]
-w = lambda a, v: e.u.mem_write(a, struct.pack("<I", v & 0xFFFFFFFF))
+
+
+def u(a):
+    return struct.unpack("<I", e.r(a, 4))[0]
+
+
+def w(a, v):
+    return e.u.mem_write(a, struct.pack("<I", v & 0xFFFFFFFF))
+
+
 w(u(0x5917B4) + 0xB98, 3)
 for a, old in (
     (0x53485A, "060fa00fa8"),

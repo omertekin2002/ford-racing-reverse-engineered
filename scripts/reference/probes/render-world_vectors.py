@@ -4,9 +4,10 @@
 import sys
 import os
 
-H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H + "/..")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from emu import Emu
+
+H = os.path.dirname(os.path.abspath(__file__))
 
 e = Emu(H + "/../../../artifacts/reference/snap_race0")
 N = "- WATERFALL WATER ARROWSLEFT ROTOR SURF WAVES WAVES2".split()
@@ -44,7 +45,7 @@ a = 0x894E40
 e.wu32(0x896C00, 0)
 e.wu32(a, 50, s, 3, 0, e.f(0.25), 0, 100, 101, 102, 0xFFFFFFFF)
 r = []
-for i in range(9):
+for _i in range(9):
     e.call(0x464260, eax=1, stack=[e.f(0.1)])
     r.append(e.ru32(t + 200) - 1000)
 print(

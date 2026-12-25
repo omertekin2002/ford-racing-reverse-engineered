@@ -6,10 +6,12 @@ import os
 import random
 import math
 
-R = os.path.realpath(os.path.dirname(os.path.abspath(__file__)) + "/../../..")
-sys.path.insert(0, R + "/scripts/reference/probes")
-from collision_dump import *
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from collision_dump import F, bodies, slot
+from emu import Emu
 import collision_port as P
+
+R = os.path.realpath(os.path.dirname(os.path.abspath(__file__)) + "/../../..")
 
 e = Emu(
     sys.argv[1]
@@ -65,7 +67,7 @@ worst = {}
 
 
 def cmp(name, got, want, ref):
-    err = max(abs(float(g) - float(w)) for g, w in zip(got, want)) / max(
+    err = max(abs(float(g) - float(w)) for g, w in zip(got, want, strict=False)) / max(
         ref, max(map(abs, map(float, want)))
     )
     worst[name] = max(worst.get(name, 0), err)
@@ -86,6 +88,7 @@ def refresh(b):  # 4fd070's per-body part: cg, ang vel
 
 
 hits = 0
+sg = None
 for t in range(400):
     e.save()
     b = BS[t % len(BS)]
@@ -104,7 +107,8 @@ for t in range(400):
     x0 = float(c[0]) - n[0] * off - dx * al
     z0 = float(c[2]) - n[1] * off - dz * al
     seg = [P.f(q) for q in (x0, z0, dx, dz, ln)]
-    sg = e.alloc(256) if t == 0 else sg
+    if sg is None:
+        sg = e.alloc(256)
     p1x = P.S(seg[2] * seg[4] + seg[0])
     p1z = P.S(seg[3] * seg[4] + seg[1])
     e.wf32(
@@ -173,7 +177,11 @@ for t in range(400):
                 "-> n",
                 F(tuple(map(float, n))),
                 "dpos",
-                F(tuple(float(P.f(p - q)) for p, q in zip(g.pos, y0.pos))),
+                F(
+                    tuple(
+                        float(P.f(p - q)) for p, q in zip(g.pos, y0.pos, strict=False)
+                    )
+                ),
                 "vel",
                 F(tuple(map(float, g.vel))),
                 "angvel",

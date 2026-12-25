@@ -1,16 +1,22 @@
 #!/usr/bin/env python3
 """Whole wall pass (504ff0) and whole car pair (503830) on random placements next to real walls / other cars."""
 
-from collision_check2 import *
+import collision_port as P
+import math
+from collision_check import BS, cmp, e, read, refresh, rnd, worst
+from collision_check2 import dt, g_, walls
+from collision_dump import F, slot
 
 worst.clear()
 nw = nh = 0
-for a in (0x507C40, 0x46BD50, 0x508010):
+for _a in (0x507C40, 0x46BD50, 0x508010):
     pass
 
 
 def quiet(pop):
-    h = lambda e: 0
+    def h(e):
+        return 0
+
     return h
 
 
@@ -103,7 +109,7 @@ def node(b):
     return b - 0x20
 
 
-for t in range(200):
+for _t in range(200):
     e.save()
     i, k = sorted(rnd.sample(range(6), 2))
     a, b = BS[i], BS[k]

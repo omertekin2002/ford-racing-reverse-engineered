@@ -6,9 +6,17 @@ import sys
 import os
 import struct
 
-H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H + "/..")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from emu import Emu
+from unicorn.x86_const import (
+    UC_X86_REG_EBP,
+    UC_X86_REG_ESI,
+    UC_X86_REG_ESP,
+    UC_X86_REG_FPCW,
+    UC_X86_REG_FPTAG,
+)
+
+H = os.path.dirname(os.path.abspath(__file__))
 
 e = Emu(
     sys.argv[1]
@@ -32,7 +40,12 @@ print(
 )
 print("ypr .3 .2 .1", ypr(0.3, 0.2, 0.1, 1, 2, 3))
 r = e.alloc(512)
-neg = lambda h: struct.unpack("<f", struct.pack("<I", h))[0]
+
+
+def neg(h):
+    return struct.unpack("<f", struct.pack("<I", h))[0]
+
+
 e.call(
     0x436180,
     eax=r,
@@ -67,7 +80,6 @@ print(
 gf = e.ru32(0x5917B4)
 print("car sel", [hex(x) for x in e.ru32(gf + 0xC24, 4)], "liv", e.ru32(gf + 0xC08, 3))
 # rating bar: run the original instructions 4ab3d1..4ab404 with the value at [ebp-0x18], result f32 at [ebp-0x1c]
-from unicorn.x86_const import *
 
 for cw in (0x1E7F, 0x027F, 0x007F):
     out = []

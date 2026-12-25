@@ -5,12 +5,18 @@ import sys
 import os
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from collision_dump import *
+from collision_dump import R, bodies, slot
+from emu import Emu
 
 e = Emu(R + "/artifacts/reference/snap_race0", fpcw=0x1E7F)
 BS = [b for _, b in bodies(e)]
 log = []
-sp = lambda i: e.ru32(e.reg("esp") + 4 + 4 * i)
+
+
+def sp(i):
+    return e.ru32(e.reg("esp") + 4 + 4 * i)
+
+
 e.hook(
     0x493F80,
     lambda _: (
@@ -21,7 +27,12 @@ e.hook(
 e.hook(0x497DB0, lambda _: log.append(("rumble", e.reg("edx"))) or 0)
 e.hook(0x4EE650, lambda _: log.append(("msg", sp(0))) or 0)
 e.hook(0x46BD50, lambda _: log.append(("sparks",)) or 0, 4)
-ct = lambda b: e.ru32(e.ru32(e.ru32(b + 0xC) + 4) + 0x11C)
+
+
+def ct(b):
+    return e.ru32(e.ru32(e.ru32(b + 0xC) + 4) + 0x11C)
+
+
 H = [b for b in BS if ct(b) == 5][0]
 A = [b for b in BS if b != H]
 print("replay", e.call(0x524680).eax)
@@ -41,11 +52,11 @@ for name, a, b in (
             for z in (a, b):
                 e.wf32(e.ru32(e.ru32(z + 0xC) + 4) + 0xD4, sp_)
             e.call(0x507C40, eax=a, edx=b, stack=[0] * 4 + [e.f(1.0), 0, 0, 0])
-            l = list(log)
+            calls = list(log)
             cd = (e.rf32(slot(e, a) + 0x2F4), e.rf32(slot(e, b) + 0x2F4))
             log.clear()
             e.call(0x507C40, eax=a, edx=b, stack=[0] * 4 + [e.f(1.0), 0, 0, 0])
-            print(name, v, sp_, l, "cooldown", cd, "2nd", log)
+            print(name, v, sp_, calls, "cooldown", cd, "2nd", log)
             e.restore()
 for who, b in (("human", H), ("ai", A[0])):
     for v in (0.4, 1.5, 2.7, 3.5, 20):

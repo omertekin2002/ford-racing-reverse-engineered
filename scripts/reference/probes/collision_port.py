@@ -74,10 +74,13 @@ def S(x):
     return Z(y)
 
 
-f = lambda x: Z(
-    _P.unpack(_P.pack(float(x)))[0]
-)  # a value that is already an f32 constant
+def f(x):
+    return Z(_P.unpack(_P.pack(float(x)))[0])  # a value that is already an f32 constant
+
+
 FMAX = f(3.4028234663852886e38)
+WALL_ARM_Z = f(0.1)  # default lever arm of wall_hit
+PAIR_BOUNCE = f(0.05)  # default restitution of collide
 
 
 def v3(x):
@@ -97,11 +100,11 @@ def cross(a, b):
 
 
 def add(a, b):
-    return [S(x + y) for x, y in zip(a, b)]
+    return [S(x + y) for x, y in zip(a, b, strict=False)]
 
 
 def sub(a, b):
-    return [S(x - y) for x, y in zip(a, b)]
+    return [S(x - y) for x, y in zip(a, b, strict=False)]
 
 
 def scale(a, s):
@@ -109,7 +112,7 @@ def scale(a, s):
 
 
 def madd(a, s, b):
-    return [S(x * s + y) for x, y in zip(a, b)]  # a*s + b
+    return [S(x * s + y) for x, y in zip(a, b, strict=False)]  # a*s + b
 
 
 def to_world(m, v):
@@ -125,8 +128,8 @@ def to_local(m, v):
 
 
 def norm(a):  # 42b6d0
-    l = S(root((a[1] * a[1] + a[0] * a[0]) + a[2] * a[2]))
-    return [S(x * (1 / l)) for x in a] if l > 0 else [0.0, 0.0, 0.0]
+    length = S(root((a[1] * a[1] + a[0] * a[0]) + a[2] * a[2]))
+    return [S(x * (1 / length)) for x in a] if length > 0 else [0.0, 0.0, 0.0]
 
 
 class Body:
@@ -134,7 +137,7 @@ class Body:
 
     def vel_at(s, arm):
         return [
-            S(x + y) for x, y in zip(s.vel, cross(arm, s.w))
+            S(x + y) for x, y in zip(s.vel, cross(arm, s.w), strict=False)
         ]  # left-handed; w (+0x8c) = rot(M, ang_vel), latched at the substep start by 4fd070; ang_vel is in body axes
 
 
@@ -144,13 +147,13 @@ def sphere_sphere(ca, ra, cb, rb):
     q = ((cb[0] - ca[0]) ** 2 + (cb[1] - ca[1]) ** 2) + (cb[2] - ca[2]) ** 2
     if q > s2:
         return None
-    l = S(root(S(q)))
+    length = S(root(S(q)))
     d = sub(cb, ca)
-    n = [S(x * (1 / l)) for x in d] if l > 0 else [0.0, 0.0, 0.0]
+    n = [S(x * (1 / length)) for x in d] if length > 0 else [0.0, 0.0, 0.0]
     return (
         madd(n, ra, ca),
         n,
-        S((ra + rb) - l),
+        S((ra + rb) - length),
     )  # point on A's surface, normal A->B, depth
 
 
@@ -184,7 +187,7 @@ def wall_hit(
     dt,
     rx=0.0,
     ry=0.5,
-    rz=f(0.1),
+    rz=WALL_ARM_Z,
     front=0.5,
     fr0=40.0,
     fr1=1000.0,
@@ -207,11 +210,11 @@ def wall_hit(
     j = S((1 / (k + b.inv_mass)) * S(-(1 + b.wall_rest) * vn))
     j = 0.0 if j < 0 else min(j, jmax)
     J = scale(n, j)
-    l = to_local(b.m, arm)
-    l = [S((l[i] - b.cg_local[i]) * (rx, ry, rz)[i]) for i in range(3)]
-    if l[2] < 0:
-        l[2] = S(l[2] * front)
-    apply_impulse(b, J, to_world(b.m, l))
+    local = to_local(b.m, arm)
+    local = [S((local[i] - b.cg_local[i]) * (rx, ry, rz)[i]) for i in range(3)]
+    if local[2] < 0:
+        local[2] = S(local[2] * front)
+    apply_impulse(b, J, to_world(b.m, local))
     if not any(b.wheel_touch):
         b.vel[1] = min(b.vel[1], 0.0)
     if b.type == 5:
@@ -285,7 +288,7 @@ def separate(a, b, pos_a, n, depth, rel):  # rel: contact point minus A.pos
 
 
 # ---- 504830 impulse, added to the force accumulators (integrated later in the same tick)
-def collide(a, b, pos_a, n, rel, dt, ea=f(0.05), eb=f(0.05)):
+def collide(a, b, pos_a, n, rel, dt, ea=PAIR_BOUNCE, eb=PAIR_BOUNCE):
     fa = not light(b, a)
     fb = not light(a, b)
     ra = sub(rel, a.cg_world) if a is not None else None
@@ -352,8 +355,13 @@ def resample(b, p, pos, vp, ground, walls, dt):  # 506d60
     p.len = min(max(S(abs(dot(b.vel, b.m[2])) * 0.125), 0.25), 5.0)
     pb = madd(d, p.len, pos)
     pb = madd(cross(sub(pb, b.pos), b.ang_vel), dt, pb)
-    inside = lambda x: x is not None and 0 <= x[2] <= 1 and 0 <= x[1] <= 1
-    side = lambda w0, w1: norm([S(w0[2] - w1[2]), 0.0, -S(w0[0] - w1[0])])
+
+    def inside(x):
+        return x is not None and 0 <= x[2] <= 1 and 0 <= x[1] <= 1
+
+    def side(w0, w1):
+        return norm([S(w0[2] - w1[2]), 0.0, -S(w0[0] - w1[0])])
+
     if b.type == 5:
         best = 1.0
         a0 = [pos[0], 0.0, pos[2]]
@@ -408,7 +416,7 @@ def contact_query(
     vp = (
         b.vel_at(arm)
         if b.type == 5
-        else [S(x + y) for x, y in zip(b.vel, cross(arm, b.ang_vel))]
+        else [S(x + y) for x, y in zip(b.vel, cross(arm, b.ang_vel), strict=False)]
     )  # props: arm from the origin, body-axes w (sic)
     lat = S(dot([p.dir[2], 0.0, -p.dir[0]], sub(pos, p.pb)))
     if p.at > p.len or p.at < 0 or abs(lat) > p.len * 0.25:
@@ -448,7 +456,7 @@ def body_points(
     deep = FMAX
     hit = []
     di = 0
-    for i, (o, g, n, mu) in enumerate(pts):
+    for i, (o, g, n, _mu) in enumerate(pts):
         d = S(
             dot(
                 [
@@ -477,7 +485,7 @@ def body_points(
             if q < 0:
                 b.accel = madd(n, -q, b.accel)
         if mu > 0:
-            v = [S(x + y) for x, y in zip(b.vel, cross(o, b.w))]
+            v = [S(x + y) for x, y in zip(b.vel, cross(o, b.w), strict=False)]
             k = dot(v, n)
             v = madd(n, -k, v)  # arm from the body origin, not the CG
             body_force(b, o, scale(v, -mu), S(S(1 / dt) * b.mass))

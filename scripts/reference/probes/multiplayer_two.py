@@ -11,14 +11,14 @@ import time
 import socket
 import struct
 import threading
-import collections
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from navigate import Game
+import multiplayer_split as S
+from multiplayer_menus import dump
 
 H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H + "/..")
-sys.path.insert(0, H)
-from navigate import Game, MODULES
-import multiplayer_split as S
-from multiplayer_menus import steps, dump
 
 LOG = []
 T0 = time.time()
@@ -87,7 +87,7 @@ def member(g):
 
 
 def show(tag, *gs):
-    for q, g in zip("hc", gs):
+    for q, g in zip("hc", gs, strict=False):
         s = g._u(0x59133C)
         print(
             f"{time.time() - T0:7.2f} {tag} {q}",
@@ -111,7 +111,7 @@ def show(tag, *gs):
 
 
 def cars(tag, *gs):
-    for q, g in zip("hc", gs):
+    for q, g in zip("hc", gs, strict=False):
         for c in g.cars():
             s = g.state(c)
             print(
@@ -143,7 +143,9 @@ def shots(out, n, h, c):
 def lan(a, b, out):
     os.makedirs(out, exist_ok=True)
     threading.Thread(target=record, daemon=True).start()
-    focus = lambda g: [x["id"] for x in S.MM.T.tree(g.rd) if x["focus"]]
+
+    def focus(g):
+        return [x["id"] for x in S.MM.T.tree(g.rd) if x["focus"]]
 
     def go(g, key, f, n=8):
         for _ in range(n):
@@ -205,12 +207,12 @@ def lan(a, b, out):
             go(h, "Down", "START_MATCH_BUTTON")
             h.key("Return")
             for g in (h, c):
-                g.wait(lambda: g.race_state == 6 and g.stage == 0xF, 90, "loaded")
+                g.wait(lambda g=g: g.race_state == 6 and g.stage == 0xF, 90, "loaded")
             time.sleep(1)
             h.key("Return")
             c.key("Return")
             for g in (h, c):
-                g.wait(lambda: g.race_state == 3, 60, "go")
+                g.wait(lambda g=g: g.race_state == 3, 60, "go")
             time.sleep(1)
             me = next(x for x in c.cars() if c._u(x[2] + 0x11C) == 5)
             hm = next(x for x in h.cars() if h._u(x[2] + 0x11C) == 5)
@@ -233,7 +235,7 @@ def lan(a, b, out):
             time.sleep(3)
             state("client ended race")
             cars("client ended race", h)
-            for k in range(3):
+            for _k in range(3):
                 c.key("Return", gap=2.5)
             state("client after results")
             h.key("Escape", gap=1.5)
@@ -243,7 +245,7 @@ def lan(a, b, out):
             h.key("Return")
             time.sleep(3)
             state("host ended race")
-            for k in range(3):
+            for _k in range(3):
                 if h.module != 0x20:
                     h.key("Return", gap=2.5)
             state("host after results")

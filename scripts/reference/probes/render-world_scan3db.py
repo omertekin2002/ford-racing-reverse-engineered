@@ -2,7 +2,6 @@
 """Every track's 3DOBJDB.BIN: camera-flash points of T_CUT_UP, SUNLIGHT / SPECULAR_REFLECTION records, translucent or prelit detail
 objects, dynamic and always-tested object counts, placed objects drawn in the reflection picture, sector link types."""
 
-import sys
 import os
 import struct
 import collections
@@ -20,7 +19,7 @@ def mod(n, f):
 
 ci = mod("ci", "content-inventory_assets.py")
 ce = mod("ce", "render-world_census.py")
-rd, bininfo, I = ci.rd, ci.bininfo, ci.I
+rd, bininfo, INDEX = ci.rd, ci.bininfo, ci.INDEX
 
 
 def roots(b):
@@ -91,7 +90,7 @@ if __name__ == "__main__":
     for t in sorted(
         {
             k.split("/")[2]
-            for k in I
+            for k in INDEX
             if k.startswith("3DDATA/TRACKS/") and k.endswith("/3DOBJDB.BIN")
         }
     ):
@@ -99,16 +98,22 @@ if __name__ == "__main__":
         R = roots(rd(f"3DDATA/TRACKS/{t}/3DOBJDB.BIN"))
         S = ce.slots(rd(f"3DDATA/TRACKS/{t}/3DOBJS.XBX"))
         nm = [s.upper() for s in N[0]]
-        g = lambda s: R.get(nm.index(s)) if s in nm else None
+
+        def g(s, R=R, nm=nm):
+            return R.get(nm.index(s)) if s in nm else None
+
         lt = [x.upper() for x in N[6]]
-        L = lambda r: (
-            [
-                dict(enumerate(lt)).get(struct.unpack_from("<I", x, 60)[0], "-")
-                for x in r["lights"]
-            ]
-            if r
-            else []
-        )
+
+        def L(r, lt=lt):
+            return (
+                [
+                    dict(enumerate(lt)).get(struct.unpack_from("<I", x, 60)[0], "-")
+                    for x in r["lights"]
+                ]
+                if r
+                else []
+            )
+
         cut, ob, sky = g(t + "_CUT_UP"), g(t + "_OBJECTS"), g("SKYDOME")
         if not cut:
             print(t, "no CUT_UP")
@@ -117,13 +122,13 @@ if __name__ == "__main__":
         det = collections.Counter()
         far = 0
         for o in (ob or {"objs": []})["objs"]:
-            s, l, f = struct.unpack_from("<IHH", o)
+            s, length, f = struct.unpack_from("<IHH", o)
             k = {
                 0xFFFF: "plain",
                 0xFFFE: "detail",
                 0xFFFD: "billboard",
                 0xFFFC: "twosided",
-            }.get(l, "dynamic")
+            }.get(length, "dynamic")
             c[k] += 1
             c["reflected"] += f >> 1 & 1
             c["extra"] += f & 1

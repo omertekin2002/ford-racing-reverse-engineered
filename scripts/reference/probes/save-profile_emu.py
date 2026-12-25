@@ -6,13 +6,20 @@ import sys
 import os
 import struct
 
-R = os.path.realpath(os.path.dirname(os.path.abspath(__file__)) + "/../../..")
-sys.path.insert(0, R + "/scripts/reference")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from emu import Emu
 
+R = os.path.realpath(os.path.dirname(os.path.abspath(__file__)) + "/../../..")
+
 e = Emu(R + "/artifacts/reference/snap_race0")
-u = lambda a: struct.unpack("<I", e.r(a, 4))[0]
-i32 = lambda a: struct.unpack("<i", e.r(a, 4))[0]
+
+
+def u(a):
+    return struct.unpack("<I", e.r(a, 4))[0]
+
+
+def i32(a):
+    return struct.unpack("<i", e.r(a, 4))[0]
 
 
 def wr(a, b):

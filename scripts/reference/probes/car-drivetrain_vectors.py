@@ -6,9 +6,10 @@ Importable: E() loads the snapshot, car(e, i) selects car i (sets the per-car gl
 import sys
 import os
 
-R = os.path.realpath(os.path.dirname(os.path.abspath(__file__)) + "/../../..")
-sys.path.insert(0, R + "/scripts/reference")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from emu import Emu
+
+R = os.path.realpath(os.path.dirname(os.path.abspath(__file__)) + "/../../..")
 
 PC = 0x1E7F  # the live game: 53-bit precision, round toward zero (race-flow.md)
 
@@ -35,7 +36,10 @@ def car(e, i):
     ph = e.ru32(m)
     idx = e.r(ph, 1)[0]
     st = 0x8ECF88 + idx * 0x31C
-    k = lambda o: e.ru32(st + o)
+
+    def k(o):
+        return e.ru32(st + o)
+
     for g, v in (
         (0x8F2538, e.ru32(ph + 0xC)),
         (0x8F2534, e.r(k(0x1F0), 1)[0]),
@@ -111,7 +115,9 @@ def torque(e, eng, rpm):
 def engine(
     e, m, i=0
 ):  # 0050dbb0, 0050dd60, 0050e010 with the argument layout of 0050c910
-    p = lambda o: m + o
+    def p(o):
+        return m + o
+
     v = e.ru32
     e.call(0x50DBB0, eax=m, stack=[v(p(0x8C)), p(0x6C), p(0x58), p(0x60), v(p(0x94))])
     c = e.alloc(4)
@@ -143,7 +149,9 @@ def engine(
 
 
 def clutch(e, m):
-    p = lambda o: m + o
+    def p(o):
+        return m + o
+
     v = e.ru32
     e.call(
         0x50E1E0,
@@ -153,7 +161,9 @@ def clutch(e, m):
 
 
 def gearbox(e, m):
-    p = lambda o: m + o
+    def p(o):
+        return m + o
+
     v = e.ru32
     g = int.from_bytes(e.r(m + 0x11, 1), "little", signed=True)
     e.call(
@@ -424,7 +434,7 @@ if __name__ == "__main__":
             m, st = car(e, i)
             ph = e.ru32(m)
             W = [e.ru32(e.ru32(ph + 0x9C) + 0x100 + 0x10C * k) for k in range(4)]
-            for w, r in zip(W, ws):
+            for w, r in zip(W, ws, strict=False):
                 e.wf32(w + 0xC4, r)
             setm(e, m, axt=1000.0, nitro=nit, steer=0.3)
             o = e.alloc(16)
@@ -505,12 +515,19 @@ if __name__ == "__main__":
         g = e.ru32(st + 0x294)
         n = e.r(g + 0x14, 1)[0] - 2
         out = []
-        d = lambda r, k: e.call(0x511650, eax=m, stack=[e.f(r), k]).eax & 0xFFFF
+
+        def d(r, k, m=m):
+            return e.call(0x511650, eax=m, stack=[e.f(r), k]).eax & 0xFFFF
+
         for k in range(1, n + 1):
             xs = [r for r in range(0, 11001, 10)]
             v = [d(r, k) for r in xs]
-            up = next((r for r, q in zip(xs, v) if q == 0x80 and r > 500), None)
-            dn = max((r for r, q in zip(xs, v) if q == 0x100), default=None)
+            up = next(
+                (r for r, q in zip(xs, v, strict=False) if q == 0x80 and r > 500), None
+            )
+            dn = max(
+                (r for r, q in zip(xs, v, strict=False) if q == 0x100), default=None
+            )
             out.append((k, "down<=%s" % dn, "up>=%s" % up))
         print(i, name(e, e.ru32(st + 0x290) + 1), out)
     m, st = car(e, 1)

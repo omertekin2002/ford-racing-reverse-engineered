@@ -87,12 +87,14 @@ def main():
             g.keyboard()
             r[how] = rows
         first = {}
-        for i, (a, b) in enumerate(zip(r["keys"], r["controls"])):
+        for i, (a, b) in enumerate(zip(r["keys"], r["controls"], strict=False)):
             for k in a:
                 if k == "raw":
                     [
                         first.setdefault(f"model+{4 * q:#x}", (i, x, y))
-                        for q, (x, y) in enumerate(zip(a[k].split(), b[k].split()))
+                        for q, (x, y) in enumerate(
+                            zip(a[k].split(), b[k].split(), strict=False)
+                        )
                         if x != y
                     ]
                 elif a[k] != b[k]:

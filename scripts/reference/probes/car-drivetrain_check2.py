@@ -6,17 +6,24 @@ original functions on random states (snapshot snap_race0, fpcw 0x1e7f).
 import sys
 import os
 import random
-import math
 import importlib
-import struct
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 V = importlib.import_module("car-drivetrain_vectors")
 K = 6.2831855
 I60 = 0.016666668
-cl = lambda x, a, b: a if x < a else b if x > b else x
-sg = lambda x: -1.0 if x < 0 else 1.0
-s8 = lambda b: b - 256 if b > 127 else b
+
+
+def cl(x, a, b):
+    return a if x < a else b if x > b else x
+
+
+def sg(x):
+    return -1.0 if x < 0 else 1.0
+
+
+def s8(b):
+    return b - 256 if b > 127 else b
 
 
 def main(n):
@@ -53,7 +60,7 @@ def main(n):
             en, gb, su, br = (e.ru32(st + o) for o in (0x2A4, 0x2A8, 0x294, 0x29C))
             ctl = random.choice((1, 5, 5, 5))
             auto = random.random() < 0.5 or ctl == 1
-            pr = e.call(0x4A1320)
+            e.call(0x4A1320)
             e.wu32(ent + 0x11C, ctl)
             e.hook(0x4A1320, lambda e, a=auto: int(a))
             e.wu32(e.ru32(0x595260) + 0xC, 0)
@@ -80,7 +87,7 @@ def main(n):
                 steer=R(-1, 1),
                 ve4=R(-5, 5),
             )
-            O = dict(
+            orig = dict(
                 accT=0x14,
                 brkT=0x18,
                 axis=0x1C,
@@ -96,8 +103,8 @@ def main(n):
                 ve4=0xE4,
             )
             for k, x in v.items():
-                e.wf32(m + O[k], x)
-            v = {k: f(m + O[k]) for k in O}
+                e.wf32(m + orig[k], x)
+            v = {k: f(m + orig[k]) for k in orig}
             hold = random.random() < 0.15
             e.w(m + 0x12, bytes([hold]))
             mg = e.r(su + 0x14, 1)[0] - 2
@@ -106,7 +113,7 @@ def main(n):
             sp = R(-6, 6)
             fw = f(body + 0x20, 3)
             e.wf32(body + 0x5D0, *(x * sp for x in fw))
-            fv = sum(a * b for a, b in zip(f(body + 0x5D0, 3), fw))
+            fv = sum(a * b for a, b in zip(f(body + 0x5D0, 3), fw, strict=False))
             e.call(
                 0x50D530,
                 eax=m,
@@ -160,7 +167,7 @@ def main(n):
             eq("pedals.gear", s8(e.r(m + 0x11, 1)[0]), g)
             eq("pedals.swapped", e.r(m + 0xC, 1)[0], int(sw))
             for k in ("acc", "brk", "thr", "b", "hb", "eng", "steer"):
-                cmp("pedals." + k, f(m + O[k]), v[k])
+                cmp("pedals." + k, f(m + orig[k]), v[k])
             e.hooks.pop(0x4A1320)
             e.restore()
             # ---- split, all differential and drive types
@@ -179,7 +186,7 @@ def main(n):
                 if random.random() < 0.5
                 else [500 + R(-60, 60) for _ in range(4)]
             )
-            [e.wf32(a + 0xC4, x) for a, x in zip(W, ws)]
+            [e.wf32(a + 0xC4, x) for a, x in zip(W, ws, strict=False)]
             Td = R(-900, 4000)
             st_ = R(-1, 1)
             V.setm(e, m, axt=Td, nitro=boost, steer=st_)
@@ -321,7 +328,9 @@ def main(n):
             for k in range(4):
                 e.w(B + 0xFC + 0x10C * k, bytes([gr[k]]))
                 e.w(B + 0x106 + 0x10C * k, bytes([sf[k]]))
-            e.hook(0x4FE350, lambda e: got.append(e.rf32(e.reg("edx"), 3)), pop=12)
+            e.hook(
+                0x4FE350, lambda e, got=got: got.append(e.rf32(e.reg("edx"), 3)), pop=12
+            )
             e.call(
                 0x510270,
                 eax=m,
@@ -355,11 +364,14 @@ def main(n):
             v = R(-20, 90)
             p = main.buf
             e.wf32(p, *(x * v for x in fw), 0.0)
-            vv = sum(a * b for a, b in zip(f(p, 3), fw))
+            vv = sum(a * b for a, b in zip(f(p, 3), fw, strict=False))
             e.call(0x50C270, eax=m, edx=p)
             ty = e.ru32(st + (0x2B4 if e.ru32(gb + 0x2C) == 1 else 0x2B8))
             ax = f(ty + 0x3C) * 0.15915494 * vv * 60
-            G = lambda k: f(su + 0x20 + 4 * k) if k >= 0 else f(su + 0x1C)
+
+            def G(k, f=f, su=su):
+                return f(su + 0x20 + 4 * k) if k >= 0 else f(su + 0x1C)
+
             F0 = f(su + 0x20)
             r = 0.0
             if ax < 0:

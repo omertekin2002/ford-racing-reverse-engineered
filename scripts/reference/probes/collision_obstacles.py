@@ -3,14 +3,20 @@
 
 import sys
 import os
-import struct
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from collision_dump import F
+from emu import Emu
 
 R = os.path.realpath(os.path.dirname(os.path.abspath(__file__)) + "/../../..")
-sys.path.insert(0, R + "/scripts/reference/probes")
-from collision_dump import *
 
 e = Emu(sys.argv[1] if len(sys.argv) > 1 else R + "/artifacts/reference/snap_race0")
-s = lambda a: e.r(a, 32).split(b"\0")[0].decode("latin1")
+
+
+def s(a):
+    return e.r(a, 32).split(b"\0")[0].decode("latin1")
+
+
 n = e.ru32(e.ru32(0x594D40) + 0x10)
 print("materials")
 while n:

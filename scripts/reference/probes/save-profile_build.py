@@ -20,8 +20,13 @@ def chunks(tracks=125, cars=148, cups=14, modes=11):
         )
     ]
     for s in range(3):
-        a = lambda n, z=4, i=s: o.append((n, z, i))
-        f = lambda *n: [a("&" + DP + x) for x in n]
+
+        def a(n, z=4, i=s):
+            return o.append((n, z, i))
+
+        def f(*n, a=a):
+            return [a("&" + DP + x) for x in n]
+
         a("&" + DP + "item_used_before", 20)
         a("&" + DP + "cheat_flag", 1)
         a("&" + DP + "multiplayer_catchup_flag", 1)

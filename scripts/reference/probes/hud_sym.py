@@ -6,12 +6,12 @@ The exe's own listing of overlay/hud.c is chopped up by that patch; use this one
 import sys
 import os
 import json
+import importlib.util
 
 H = os.path.dirname(os.path.abspath(__file__))
 argv = sys.argv
 sys.argv = argv[:1]
 sys.path.insert(0, H)
-import importlib.util
 
 sp = importlib.util.spec_from_file_location("symx", H + "/ai-driver_symx.py")
 X = importlib.util.module_from_spec(sp)
@@ -21,8 +21,8 @@ S = H + "/../../../artifacts/reference/snap_race0"
 
 
 def rd(a, n):
-    for b, l, p in json.load(open(S + "/index.json")):
-        if b <= a < b + l:
+    for b, size, _p in json.load(open(S + "/index.json")):
+        if b <= a < b + size:
             with open(f"{S}/{b:08x}", "rb") as f:
                 f.seek(a - b)
                 return f.read(n)
@@ -38,7 +38,7 @@ def starts():
     r = set()
     for a in m.asm:
         if 0x52A3D0 <= a < 0x532340:
-            refs = {f for f, l in m.ref.get(a, []) if not 0x583000 <= f < 0x585000}
+            refs = {f for f, line in m.ref.get(a, []) if not 0x583000 <= f < 0x585000}
             if refs or not m.ref.get(a):
                 r.add(a)
     return sorted(r)
@@ -48,7 +48,7 @@ if __name__ == "__main__":
     A = argv[1:]
     st = starts() + [0x532340]
     if A == ["all"]:
-        A = [f"{a:x}-{b:x}" for a, b in zip(st, st[1:])]
+        A = [f"{a:x}-{b:x}" for a, b in zip(st, st[1:], strict=False)]
     for x in A:
         lo, _, hi = x.partition("-")
         lo = int(lo, 16)

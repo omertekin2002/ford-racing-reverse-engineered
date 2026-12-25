@@ -8,9 +8,10 @@ import subprocess
 import shutil
 import time
 
-H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H + "/..")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from navigate import Game
+
+H = os.path.dirname(os.path.abspath(__file__))
 
 PY = os.path.expanduser("~/.local/share/fr3-tools/venv/bin/python")
 
@@ -26,7 +27,6 @@ def one(n, out, spec, keep):
         g.race(t, car=car, laps=2, ai=5)
         g.wait_go()
         g.handover()
-        c = g.cars()[0]
         g.run()
         g.xdo("keydown", "Up")
         time.sleep(sec)

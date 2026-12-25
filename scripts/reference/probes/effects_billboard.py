@@ -4,17 +4,19 @@ captures states and vertices, compares with the formulas of docs/original/effect
 
 import sys
 import os
+import random
+import struct
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from effects_port import F, Orig, TR, colour
 
 H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H)
-from effects_port import *
-import effects_port as EP
 
 
 def main():
-    O = Orig()
-    e = O.e
-    fx = O.effects()
+    ORIG = Orig()
+    e = ORIG.e
+    fx = ORIG.effects()
     R = random.Random(3)
     near = e.rf32(0x5B2D24)
     pr = e.rf32(e.ru32(0x58F6B0), 2)
@@ -114,7 +116,7 @@ def main():
             or V[2] < near
         ):
             vis = False
-        n = sum(l[2] for l in log if l[0] == "draw") // 2
+        n = sum(entry[2] for entry in log if entry[0] == "draw") // 2
         st["n"] += 1
         if n != int(vis):
             st["bad"] += 1
@@ -152,7 +154,9 @@ def main():
                 bot,
             )
             [print("   ", v[0], list(v[1]), v[2]) for v in vs]
-            print("   ", [l for l in log if l[0] != "tss"][-14:]) if it < 3 else 0
+            print(
+                "   ", [entry for entry in log if entry[0] != "tss"][-14:]
+            ) if it < 3 else 0
         ok = all(
             abs(v[0][0] - float(X + (h if v[2][0] else -h))) < 0.01
             and abs(v[0][1] - float(Y + (h if v[2][1] else -h))) < 0.01

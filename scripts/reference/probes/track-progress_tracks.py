@@ -7,12 +7,17 @@ import os
 import sys
 import math
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from emu import Emu
+
 R = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../..")
 D = R + "/game/DATA/ASCII/"
 db = re.sub(r"//[^\n]*", "", open(D + "TRACKS.DAT", "rb").read().decode("latin1"))
 recs = re.split(r':TRACK\s+"', db)[1:]
 names = [x.split('"')[0] for x in recs]
-rev = {n: re.search(r":REVERSE\s+(\d)", x)[1] for n, x in zip(names, recs)}
+rev = {
+    n: re.search(r":REVERSE\s+(\d)", x)[1] for n, x in zip(names, recs, strict=False)
+}
 P = {}
 for f in glob.glob(D + "TRACKS/*.DAT"):
     t = open(f, "rb").read().decode("latin1")
@@ -58,8 +63,6 @@ of = max((abs(q[10]) - q[9] / 2, n) for n, (p, _, _) in P.items() for q in p)
 print(
     "width range", min(wd), max(wd), "raceline offset beyond half width by at most", of
 )
-sys.path.insert(0, R + "/scripts/reference")
-from emu import Emu
 
 e = Emu(R + "/artifacts/reference/snap_race0")
 f = e.f

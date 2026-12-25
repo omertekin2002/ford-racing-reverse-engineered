@@ -7,7 +7,7 @@ import os
 import json
 import struct
 import re
-import subprocess
+from capstone import CS_ARCH_X86, CS_MODE_32, Cs
 
 H = os.path.dirname(os.path.abspath(__file__))
 REPO = H + "/../../.."
@@ -16,16 +16,16 @@ IDX = json.load(open(SNAP + "/index.json"))
 
 
 def rd(a, n):
-    for b, s, p in IDX:
+    for b, s, _p in IDX:
         if b <= a < b + s:
             with open(f"{SNAP}/{b:08x}", "rb") as f:
                 f.seek(a - b)
                 return f.read(n)
 
 
-u32 = lambda a: struct.unpack("<I", rd(a, 4))[0]
-sys.path.insert(0, H + "/..")
-from capstone import *
+def u32(a):
+    return struct.unpack("<I", rd(a, 4))[0]
+
 
 md = Cs(CS_ARCH_X86, CS_MODE_32)
 

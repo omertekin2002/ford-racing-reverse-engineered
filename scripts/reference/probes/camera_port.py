@@ -8,26 +8,45 @@ import math
 import json
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from camera_lib import *
+from camera_lib import Cam
+from emu import Emu
 
-add = lambda a, b: [x + y for x, y in zip(a, b)]
-sub = lambda a, b: [x - y for x, y in zip(a, b)]
-mul = lambda a, k: [x * k for x in a]
-dot = lambda a, b: sum(x * y for x, y in zip(a, b))
-ln = lambda a: math.sqrt(dot(a, a))
+
+def add(a, b):
+    return [x + y for x, y in zip(a, b, strict=False)]
+
+
+def sub(a, b):
+    return [x - y for x, y in zip(a, b, strict=False)]
+
+
+def mul(a, k):
+    return [x * k for x in a]
+
+
+def dot(a, b):
+    return sum(x * y for x, y in zip(a, b, strict=False))
+
+
+def ln(a):
+    return math.sqrt(dot(a, a))
 
 
 def norm(a):
-    l = ln(a)
-    return mul(a, 1 / l) if l > 0 else [0.0] * 3
+    length = ln(a)
+    return mul(a, 1 / length) if length > 0 else [0.0] * 3
 
 
-cross = lambda a, b: [
-    a[1] * b[2] - b[1] * a[2],
-    a[2] * b[0] - b[2] * a[0],
-    a[0] * b[1] - b[0] * a[1],
-]
-clamp = lambda v, a, b: a if v < a else b if v > b else v
+def cross(a, b):
+    return [
+        a[1] * b[2] - b[1] * a[2],
+        a[2] * b[0] - b[2] * a[0],
+        a[0] * b[1] - b[0] * a[1],
+    ]
+
+
+def clamp(v, a, b):
+    return a if v < a else b if v > b else v
 
 
 class Car:  # R: rows x (right), y (up), z (forward); bbox: minx maxx miny maxy minz maxz of the car model; g: of GENERIC_CAR
@@ -302,8 +321,8 @@ def main():
         q = h.pose(p)
         d = max(
             abs(x - y)
-            for a, b in zip(P, (q["eye"], q["tgt"], *q["M"]))
-            for x, y in zip(a, b)
+            for a, b in zip(P, (q["eye"], q["tgt"], *q["M"]), strict=False)
+            for x, y in zip(a, b, strict=False)
         )
         worst = max(worst, d)
         return d, q
@@ -464,11 +483,14 @@ def main():
     for zoom, shk in ((0, 0), (1, 0), (1, 1)):
         e.save()
         shake = e.ru32(h.c.d(trk) + 0xB8)
-        w0 = lambda i: (
-            [-eye0[0] + 25 + 20 * i * dt, eye0[1] - 6, eye0[2] + 30 - 6 * i * dt],
-            R(1.3, 0, 0),
-            20.9,
-        )
+
+        def w0(i):
+            return (
+                [-eye0[0] + 25 + 20 * i * dt, eye0[1] - 6, eye0[2] + 30 - 6 * i * dt],
+                R(1.3, 0, 0),
+                20.9,
+            )
+
         e.wu32(rec + 0x24, zoom)
         e.wu32(0x592620, 1)
         c = h.put(*w0(0))
@@ -534,15 +556,18 @@ def main():
             continue
         rec = e.ru32(a + 0x110)
         nm = e.r(a + 0x134, 32).split(b"\0")[0].decode()
-        r = [
+        matches = [
             r
             for r in recs
             if r["name"] == nm
             and abs(r["dur"] - e.rf32(rec + 0x5C)) < 1e-4
-            and all(abs(x - y) < 1e-3 for x, y in zip(r["base"], e.rf32(rec, 7)))
+            and all(
+                abs(x - y) < 1e-3
+                for x, y in zip(r["base"], e.rf32(rec, 7), strict=False)
+            )
         ]
         best = 1e9
-        for r in r:
+        for r in matches:
             e.save()
             h.activate(o)
             d1 = 0
@@ -561,8 +586,8 @@ def main():
                     [d1]
                     + [
                         abs(x - y)
-                        for u, v in zip((eye, *W), (q["eye"], *q["M"]))
-                        for x, y in zip(u, v)
+                        for u, v in zip((eye, *W), (q["eye"], *q["M"]), strict=False)
+                        for x, y in zip(u, v, strict=False)
                     ]
                 )
                 fv = (
@@ -570,7 +595,13 @@ def main():
                 )
                 d1 = max(d1, abs(fv - q["fov"]) * 0.01)
                 if r["look"]:
-                    d1 = max([d1] + [abs(x - y) for x, y in zip(c.centre(), q["tgt"])])
+                    d1 = max(
+                        [d1]
+                        + [
+                            abs(x - y)
+                            for x, y in zip(c.centre(), q["tgt"], strict=False)
+                        ]
+                    )
                 if (
                     i == 60
                     and len(J) < 100

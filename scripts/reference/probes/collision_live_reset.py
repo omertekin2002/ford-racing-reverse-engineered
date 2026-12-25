@@ -24,7 +24,10 @@ def human():
             n = r.u32(n + 0x10)
 
 
-F = lambda a, k: struct.unpack(f"<{k}f", r.mem(a, 4 * k))
+def F(a, k):
+    return struct.unpack(f"<{k}f", r.mem(a, 4 * k))
+
+
 try:
     r.start(size="640x480", wait=22)
     for k in "Return Return Up Return".split():

@@ -4,8 +4,6 @@ Prints TSV: id, enum name, English wav, seconds, German wav (when different)."""
 
 import struct
 import os
-import wave
-import sys
 
 R = os.path.realpath(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../..")
@@ -18,15 +16,27 @@ SEC = [
     (0x544000, 0x141E00, 0x57800),
     (0x8FE000, 0x199600, 0x16800),
 ]
-off = lambda va: next(o + va - v for v, o, s in SEC if v <= va < v + s)
-u = lambda a: struct.unpack_from("<I", E, off(a))[0]
-st = lambda a: E[off(a) : off(a) + 80].split(b"\0")[0].decode("latin1")
+
+
+def off(va):
+    return next(o + va - v for v, o, s in SEC if v <= va < v + s)
+
+
+def u(a):
+    return struct.unpack_from("<I", E, off(a))[0]
+
+
+def st(a):
+    return E[off(a) : off(a) + 80].split(b"\0")[0].decode("latin1")
 
 
 def vpc(p):
     b = open(p, "rb").read()
     (n,) = struct.unpack_from("<I", b)
-    z = lambda o: b[o : o + 64].split(b"\0")[0].decode("latin1")
+
+    def z(o):
+        return b[o : o + 64].split(b"\0")[0].decode("latin1")
+
     return {z(4 + 128 * i): z(68 + 128 * i) for i in range(n)}
 
 

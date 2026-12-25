@@ -7,21 +7,34 @@ import sys
 import os
 import struct
 
-R = os.path.realpath(os.path.dirname(os.path.abspath(__file__)) + "/../../..")
-sys.path.insert(0, R + "/scripts/reference")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from emu import Emu
 
+R = os.path.realpath(os.path.dirname(os.path.abspath(__file__)) + "/../../..")
+
 e = Emu(R + "/artifacts/reference/snap_race0")
-u = lambda a: struct.unpack("<I", e.r(a, 4))[0]
-i32 = lambda a: struct.unpack("<i", e.r(a, 4))[0]
-f32 = lambda a: struct.unpack("<f", e.r(a, 4))[0]
+
+
+def u(a):
+    return struct.unpack("<I", e.r(a, 4))[0]
+
+
+def i32(a):
+    return struct.unpack("<i", e.r(a, 4))[0]
+
+
+def f32(a):
+    return struct.unpack("<f", e.r(a, 4))[0]
 
 
 def wr(a, b):
     e.u.mem_write(a, bytes(b))
 
 
-w = lambda a, v: wr(a, struct.pack("<I", v & 0xFFFFFFFF))
+def w(a, v):
+    return wr(a, struct.pack("<I", v & 0xFFFFFFFF))
+
+
 P = 0x8D9960
 S = 0x1DC
 e.hook(0x40B6E0, lambda e: e.alloc(e.reg("edx")))

@@ -17,10 +17,15 @@ SEC = [
     (0x544000, 0x141E00, 0x57800),
     (0x8FE000, 0x199600, 0x16800),
 ]
-off = lambda va: next((o + va - v for v, o, s in SEC if v <= va < v + s), None)
+
+
+def off(va):
+    return next((o + va - v for v, o, s in SEC if v <= va < v + s), None)
+
+
 N = {}
-for l in open(R + "/docs/original/names.tsv"):
-    p = l.rstrip("\n").split("\t")
+for line in open(R + "/docs/original/names.tsv"):
+    p = line.rstrip("\n").split("\t")
     if len(p) > 1:
         N[int(p[0], 16)] = p[1]
 s = sorted(asm)
@@ -28,10 +33,12 @@ s = sorted(asm)
 
 def show(a):
     print(f"=== {a:08x} {N.get(a, '')}")
-    tg = set(int(h, 16) for l in asm[a] for h in re.findall(r"J\w+ 0x([0-9a-f]{8})", l))
-    for l in asm[a]:
-        ad = int(l[:8], 16)
-        t = re.sub(r"^\S+\s+\S+\s+", "", l).strip()
+    tg = set(
+        int(h, 16) for line in asm[a] for h in re.findall(r"J\w+ 0x([0-9a-f]{8})", line)
+    )
+    for line in asm[a]:
+        ad = int(line[:8], 16)
+        t = re.sub(r"^\S+\s+\S+\s+", "", line).strip()
         c = ""
         for h in re.findall(r"0x([0-9a-f]{6,8})", t):
             v = int(h, 16)

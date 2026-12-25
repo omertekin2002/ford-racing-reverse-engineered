@@ -2,7 +2,6 @@
 """Checks that need no port of the forces: list walk quirks, guard, once-per-tick model forces, type 4 points, energy, text numbers.
 ~/.local/share/fr3-tools/venv/bin/python physics-core_lists.py"""
 
-import sys
 import os
 import random
 import importlib.util
@@ -23,12 +22,12 @@ def lists():
     r = {}
     for i in range(10):
         n = e.ru32(e.ru32(0x8ECF40 + 4 * i) + 0x10)
-        l = []
+        nodes = []
         while n:
-            l.append(e.r(n + 0x20, 1)[0])
+            nodes.append(e.r(n + 0x20, 1)[0])
             n = e.ru32(n + 0x10)
-        if l:
-            r[i] = l
+        if nodes:
+            r[i] = nodes
     return r
 
 
@@ -39,8 +38,13 @@ def step(k=0):
 
 
 bs = C.bodies(e)
-st = lambda b: e.ru32(b + 0x2C)
-for t in bs:
+
+
+def st(b):
+    return e.ru32(b + 0x2C)
+
+
+for _t in bs:
     assert e.r(e.ru32(0x594AF0), 1) is not None
 ns = []
 n = e.ru32(e.ru32(0x594AF0) + 0x10)
@@ -102,7 +106,10 @@ for t in range(400):
     pts = e.alloc(8 * 0x10C)
     ent = e.alloc(16)
     data = e.alloc(0x400)
-    u = lambda k, n: [R.uniform(-k, k) for _ in range(n)]
+
+    def u(k, n):
+        return [R.uniform(-k, k) for _ in range(n)]
+
     e.w(b, bytes([20, 4, 1, 1, 0, 8]))
     e.wu32(b + 0xC, ent)
     e.wu32(ent, 10, data)
@@ -134,11 +141,14 @@ for t in range(400):
     old = [e.rf32(pts + 0x10C * i, 3) for i in range(8)]
     e.call(0x4FD070, eax=1)
     mn, mx = bx[:3], bx[3:]
-    ring = lambda s, c: (
-        S(M(M(d[0], s), mx[0])),
-        S(M(mn[1], c)),
-        S(M(M(d[2], s), mx[2])),
-    )
+
+    def ring(s, c, d=d, mn=mn, mx=mx):
+        return (
+            S(M(M(d[0], s), mx[0])),
+            S(M(mn[1], c)),
+            S(M(M(d[2], s), mx[2])),
+        )
+
     w = [
         (0, mn[1], 0),
         ring(*f4[:2]),
@@ -151,12 +161,17 @@ for t in range(400):
     ]
     for i in range(8):
         for g, h in zip(
-            e.rf32(pts + 0x10C * i, 3), P.rotT(X, [float(x) for x in w[i]])
+            e.rf32(pts + 0x10C * i, 3),
+            P.rotT(X, [float(x) for x in w[i]]),
+            strict=False,
         ):
             n += 1
             bad += g != h
         late += list(e.rf32(pts + 0x10C * i + 0x50, 3)) == P.rot(X, old[i])
-    ln = lambda v: P.Q(P.dot(v, v))
+
+    def ln(v):
+        return P.Q(P.dot(v, v))
+
     mass = e.rf32(b + 0x10)
     py = e.rf32(p + 0x184)
     low = 3.4028234663852886e38
@@ -242,7 +257,12 @@ print(
     "game time",
     e.rf32(0x5917C4),
 )
-g = lambda: pool.index(e.call(0x50AFE0, eax=0).eax)
+
+
+def g():
+    return pool.index(e.call(0x50AFE0, eax=0).eax)
+
+
 print("all unused -> entry", g())
 e.restore()
 e.wf32(pool[7] + 0x18, 1.5)

@@ -11,7 +11,10 @@ from emu import Emu
 
 e = Emu(sys.argv[1])
 u, f = e.ru32, e.rf32
-s16 = lambda a: e.r(a, 2)[0] | e.r(a, 2)[1] << 8
+
+
+def s16(a):
+    return e.r(a, 2)[0] | e.r(a, 2)[1] << 8
 
 
 def cs(a):
@@ -87,10 +90,10 @@ if root:
     ex = {}
     for i in range(n):
         r = u(root + 0x30) + 36 * i
-        h, l, fl = u(r, 3)
+        h, lit, fl = u(r, 3)
         m = model(h)
         k = (
-            hex(l >> 16),
+            hex(lit >> 16),
             hex(fl),
             "mode%x" % e.r(m + 0x17, 1)[0],
             "n%d/%d" % tuple(e.r(m + 0x11, 2)),

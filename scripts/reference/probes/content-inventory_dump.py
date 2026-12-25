@@ -8,9 +8,10 @@ import os
 import json
 import struct
 
-R = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, R + "/..")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from emu import Emu
+
+R = os.path.dirname(os.path.abspath(__file__))
 
 G = os.path.realpath(R + "/../../../game")
 e = Emu(
@@ -19,9 +20,18 @@ e = Emu(
     else R + "/../../../artifacts/reference/snap_race0",
     fpcw=0x1E7F,
 )
-u = lambda a: struct.unpack("<I", e.r(a, 4))[0]
-f = lambda a: struct.unpack("<f", e.r(a, 4))[0]
-s = lambda a, n=32: e.r(a, n).split(b"\0")[0].decode("latin1")
+
+
+def u(a):
+    return struct.unpack("<I", e.r(a, 4))[0]
+
+
+def f(a):
+    return struct.unpack("<f", e.r(a, 4))[0]
+
+
+def s(a, n=32):
+    return e.r(a, n).split(b"\0")[0].decode("latin1")
 
 
 def text(i):

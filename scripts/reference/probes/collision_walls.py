@@ -7,9 +7,10 @@ import struct
 import collections
 import math
 
-R = os.path.realpath(os.path.dirname(os.path.abspath(__file__)) + "/../../..")
-sys.path.insert(0, R + "/scripts/reference")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from emu import Emu
+
+R = os.path.realpath(os.path.dirname(os.path.abspath(__file__)) + "/../../..")
 
 
 def grid(e):

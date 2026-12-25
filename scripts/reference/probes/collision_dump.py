@@ -6,9 +6,10 @@ import sys
 import os
 import struct
 
-R = os.path.realpath(os.path.dirname(os.path.abspath(__file__)) + "/../../..")
-sys.path.insert(0, R + "/scripts/reference")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from emu import Emu
+
+R = os.path.realpath(os.path.dirname(os.path.abspath(__file__)) + "/../../..")
 
 SLOT = 0x8ECF88
 
@@ -26,7 +27,10 @@ def bodies(e):
             n = e.ru32(n + 0x10)
 
 
-F = lambda t: " ".join(f"{x:.7g}" for x in (t if isinstance(t, tuple) else (t,)))
+def F(t):
+    return " ".join(f"{x:.7g}" for x in (t if isinstance(t, tuple) else (t,)))
+
+
 if __name__ == "__main__":
     e = Emu(sys.argv[1] if len(sys.argv) > 1 else R + "/artifacts/reference/snap_race0")
     for i, b in bodies(e):

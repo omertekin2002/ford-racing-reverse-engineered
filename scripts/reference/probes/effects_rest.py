@@ -5,10 +5,16 @@ boost blur table 0x45d010 and wedges 0x45d700, low-speed sparks 0x46bd50, half p
 
 import sys
 import os
+import math
+import random
+import struct
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from effects_port import F, Lcg16, Lcg32, Orig, S, SNAP, TR, close
+from effects_ring import cross, norm
+from emu import Emu
 
 H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H)
-from effects_ring import *
 
 K = F(3.05185094e-05)
 V = "vectors" in sys.argv
@@ -33,7 +39,10 @@ def blur_table():
         t = S(math.tan(g))
         n = 1 / math.sqrt(t * t + 1)
         c, s = S(n / 32), S(t * n / 32)
-        cl = lambda v: min(max(v, F(0)), F(1))
+
+        def cl(v):
+            return min(max(v, F(0)), F(1))
+
         o = [cl(S(1 - s)), cl(S(t + c)), cl(S(1 + s)), cl(S(t - c))]
         T.append([j, o + [S(q * F(0.1 if j & 1 else 0.2)) for q in o]])
     g = Lcg32(1)
@@ -119,22 +128,22 @@ def leaf_new(c, X, Y, Z, g):
 def leaf_box_step(L, c, X, Y, Z, g, dt):
     dt = F(dt)
     lim = S(c[1] + F(-11.5))
-    for l in L:
-        if lim - r15(g) > l[0][1]:
+    for leaf in L:
+        if lim - r15(g) > leaf[0][1]:
             a = [r15(g) for _ in range(4)]
             b = [r15(g) for _ in range(4)]
             d = [r15(g) for _ in range(4)]
             h = F(-0.5)
-            l[0] = [
+            leaf[0] = [
                 S(
                     S(S(c[i] + (a[i] + h) * X[i]) + (F(2) - b[i] * F(0.3)) * Y[i])
                     + (d[i] + h) * Z[i]
                 )
                 for i in range(3)
             ]
-            l[2] = F(0)
-        l[2] = S(l[2] + dt)
-        l[0] = [S(l[0][i] + l[1][i] * dt) for i in range(3)]
+            leaf[2] = F(0)
+        leaf[2] = S(leaf[2] + dt)
+        leaf[0] = [S(leaf[0][i] + leaf[1][i] * dt) for i in range(3)]
 
 
 # ---------------------------------------------------------------- skid strips
@@ -219,7 +228,7 @@ def main():
     for i in range(32):
         rec(
             "blur table and shuffle (running game)",
-            all(close(a, b, 1e-6) for a, b in zip(T[i][1], live[i])),
+            all(close(a, b, 1e-6) for a, b in zip(T[i][1], live[i], strict=False)),
         )
     if V:
         print("blur order of j:", [q[0] for q in T])
@@ -227,7 +236,7 @@ def main():
     e.hook(0x41E260, lambda e: buf)
     for a in (0x45D390, 0x41E310, 0x45DA20):
         e.hook(a, lambda e: 0)
-    for it in range(60):
+    for _it in range(60):
         e.restore()
         f_, tm = R.random(), R.uniform(0, 100)
         e.wu32(0x58FCB0, 1)
@@ -290,14 +299,13 @@ def main():
             )
             if i == 0 and it == 0 and V:
                 print("streak 0", got, float(a), float(b))
-            sc, fd = b * F(0.25) + a * F(0.5), None
             S.append([got[0], F(got[1]), F(got[2])])
             rec(
                 "streak start",
                 got[0] == (i & 1) and 0 <= got[1] <= 1 and 0 <= got[2] <= 1,
             )
         dt = R.choice([1 / 60, 1 / 30])
-        for t in range(200):
+        for _t in range(200):
             e.call(0x51A470, stack=[e.f(dt)])
             [streak_step(s, dt) for s in S]
         rec(
@@ -311,7 +319,9 @@ def main():
         )
         out = []
         e.hook(0x44DF10, lambda e: 0)
-        e.hook(0x41BAD0, lambda e: (out.append(e.r(e.reg("eax"), 0x100)), 0)[1])
+        e.hook(
+            0x41BAD0, lambda e, out=out: (out.append(e.r(e.reg("eax"), 0x100)), 0)[1]
+        )
         st = R.uniform(0.1, 1)
         col = 0xFFFFFFFF
         x0, y0, x1, y1 = 0.0, 0.0, 640.0, 480.0
@@ -348,18 +358,6 @@ def main():
             )
             q = out[n]
             n += 1
-            fv = lambda o: struct.unpack_from("<f", q, o)[0]
-            vs = [
-                (
-                    fv(0x40 * j + 0x10),
-                    fv(0x40 * j + 0x14),
-                    fv(0x40 * j + 0x18),
-                    fv(0x40 * j + 0x1C),
-                    fv(0x40 * j + 0xC),
-                    struct.unpack_from("<I", q, 0x40 * j + 0x30)[0],
-                )
-                for j in range(4)
-            ]
             if it == 0 and i in (0, 1) and V:
                 print("streak quad", i, "state", [float(z) for z in s], "strength", st)
                 [
@@ -368,10 +366,11 @@ def main():
                 ]
             inn = []
             for p in (P0, P1):
-                l = math.hypot(p[0] - cx, p[1] - cy)
-                inn.append((cx + (p[0] - cx) / l * rad, cy + (p[1] - cy) / l * rad))
-            I = float(s[2]) * st * m
-            cr = lambda c: TR(c * I)
+                length = math.hypot(p[0] - cx, p[1] - cy)
+                inn.append(
+                    (cx + (p[0] - cx) / length * rad, cy + (p[1] - cy) / length * rad)
+                )
+            strength = float(s[2]) * st * m
             A, B = (0, 1) if not 0 else (1, 0)
             allf = [struct.unpack_from("<16f", q, 0x40 * j) for j in range(4)]
             pts = [(f[4], f[5]) for f in allf]
@@ -396,12 +395,12 @@ def main():
                 ok &= (
                     abs(allf[j][6] - float(u)) < 1e-4
                     and allf[j][7] == v
-                    and all(abs(z - TR(c * I)) <= 1 for z in b)
+                    and all(abs(z - TR(c * strength)) <= 1 for z in b)
                     and allf[j][3] == (1.0 if c == 255 else 0.25)
                 )
         rec("streak quads", ok and n == len(out))
     # leaf boxes
-    for it in range(20):
+    for _it in range(20):
         e.restore()
         sd = R.getrandbits(32)
         e.wu32(0x58F3D4, sd)
@@ -422,15 +421,15 @@ def main():
             e.wf32(b + o, *[float(q) for q in v], 0.0)
         e.call(0x46C480, eax=0)
         L = [leaf_new(c, X, Y, Z, g) for _ in range(128)]
-        same = lambda eps: (
-            g.s == e.ru32(0x58F3D4)
-            and all(
+
+        def same(eps, L=L, ar=ar, g=g):
+            return g.s == e.ru32(0x58F3D4) and all(
                 close(L[i][0][k], w[k], eps) and close(L[i][1][k], w[4 + k], eps)
                 for i in range(128)
                 for w in [e.rf32(ar + 64 * i, 16)]
                 for k in range(3)
             )
-        )
+
         rec("leaf box start", same(2e-6))
         cam = e.alloc(16)
         pp = e.alloc(8)
@@ -438,7 +437,7 @@ def main():
         d = R.choice([10, 100, 119, 121])
         e.wf32(cam, float(c[0]) + d, float(c[1]), float(c[2]), 1.0)
         dt = R.choice([1 / 60, 1 / 20])
-        for t in range(150):
+        for _t in range(150):
             e.call(0x46CC10, eax=pp, edx=2, stack=[e.f(dt)])
             if d < 120:
                 leaf_box_step(L, c, X, Y, Z, g, dt)
@@ -458,7 +457,7 @@ def main():
     P = e.rf32(e.ru32(ph + 0x2C) + 0x580, 3)
     L = [F(q) for q in e.rf32(e.ru32(0x898FF0), 3)] if 0 else None
     lp = e.alloc(16)
-    for it in range(40):
+    for _it in range(40):
         e.restore()
         W, phy, wh, whx, fx, gc, ty, mo = (
             e.alloc(n) for n in (0x60, 0x100, 0x440, 0x40, 0x40, 0x40, 0x40, 8)
@@ -529,7 +528,7 @@ def main():
                     v += 0x18
         rec("skid strips", ok)
     # boost flame, exhaust smoke
-    for it in range(100):
+    for _it in range(100):
         e.restore()
         car, cd, mo, phy, body, wh = (
             e.alloc(n) for n in (8, 0x400, 0x200, 0x100, 0x600, 0x440)
@@ -661,7 +660,7 @@ def main():
         e.wf32(0x89C470, 0.0)
         e.call(0x46DC30, eax=em)
         free = e.ru32(0x89C4A0)
-        for t in range(4):
+        for _t in range(4):
             e.wf32(em + 0x3C, 0.0)
             e.call(0x46DC60, stack=[e.f(0.25), 0, 0])
         rec("particle share %g" % share, free - e.ru32(0x89C4A0) == want)

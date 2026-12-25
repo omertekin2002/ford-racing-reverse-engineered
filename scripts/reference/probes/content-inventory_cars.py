@@ -17,7 +17,7 @@ os.makedirs(out, exist_ok=True)
 D = r.game + "/DATA/ASCII/GAMEPLAY/"
 G = [C[i : i + 6] for i in range(0, len(C), 6)]
 lg = out + "/log.tsv"
-done = {l.split("\t")[0] for l in open(lg)} if os.path.exists(lg) else set()
+done = {line.split("\t")[0] for line in open(lg)} if os.path.exists(lg) else set()
 G = [g for g in G if g[0] not in done]
 try:
     while G:

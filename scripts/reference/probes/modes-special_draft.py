@@ -4,7 +4,6 @@ Usage: ~/.local/share/fr3-tools/venv/bin/python modes-special_draft.py"""
 
 import importlib.util
 import os
-import struct
 
 H = os.path.dirname(os.path.abspath(__file__))
 sp = importlib.util.spec_from_file_location("sp", H + "/modes-special_emu.py")
@@ -20,9 +19,9 @@ def strength(pp, tp, dx=0.0, state=0):
     """progress of player and target; every other car far behind"""
     for i, c in enumerate(x for x in r.cars if x not in (P, a)):
         r.wf(r.d(c) + 0x64, 0.1 + 0.01 * i, 0.1 + 0.01 * i)
-    for c, p, l in ((P, pp, 0.0), (a, tp, dx)):
+    for c, p, lead in ((P, pp, 0.0), (a, tp, dx)):
         r.wf(r.d(c) + 0x64, p, p % 1)
-        r.wf(r.d(c) + 0x100, l, 0.0)
+        r.wf(r.d(c) + 0x100, lead, 0.0)
         r.w(r.d(c) + 0x1F4, state if c == a else 0)
     r.e.call(0x4DD2C0)
     r.flush()

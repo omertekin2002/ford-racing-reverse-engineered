@@ -13,9 +13,10 @@ import math
 import random
 import struct
 
-R = os.path.realpath(os.path.dirname(os.path.abspath(__file__)) + "/../../..")
-sys.path.insert(0, R + "/scripts/reference")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from emu import Emu
+
+R = os.path.realpath(os.path.dirname(os.path.abspath(__file__)) + "/../../..")
 
 FMAX = struct.unpack("<f", b"\xff\xff\x7f\x7f")[0]
 
@@ -30,7 +31,10 @@ def S(x):  # store to f32 with truncation (the game runs the x87 in round-to-zer
     return y
 
 
-f1 = lambda x: struct.unpack("<f", struct.pack("<f", x))[0]
+def f1(x):
+    return struct.unpack("<f", struct.pack("<f", x))[0]
+
+
 C = {
     k: f1(v)
     for k, v in dict(
@@ -55,22 +59,36 @@ for n, a in dict(
 ).items():
     o = a - 0x544000 + 0x141E00
     C[n] = struct.unpack("<f", open(R + "/game/fr3.exe", "rb").read()[o : o + 4])[0]
-clamp = lambda x, a, b: a if x < a else b if x > b else x
-sgn = lambda x: -1.0 if x < 0 else 1.0
-dot = lambda a, b: a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def clamp(x, a, b):
+    return a if x < a else b if x > b else x
+
+
+def sgn(x):
+    return -1.0 if x < 0 else 1.0
+
+
+def dot(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
 
 def norm(v):
-    l = S(math.sqrt(v[1] * v[1] + v[0] * v[0] + v[2] * v[2]))
-    return [S(x * (1 / l)) for x in v[:3]] if l > 0 else [0.0] * 3
+    length = S(math.sqrt(v[1] * v[1] + v[0] * v[0] + v[2] * v[2]))
+    return [S(x * (1 / length)) for x in v[:3]] if length > 0 else [0.0] * 3
 
 
 class Track:
     def __init__(s, e):
         t = e.ru32(0x8F9E30)
         n = s.n = e.ru32(t + 0x94)
-        arr = lambda o, k: e.rf32(e.ru32(t + o), n * k)
-        v = lambda o: [arr(o, 4)[4 * i : 4 * i + 3] for i in range(n)]
+
+        def arr(o, k):
+            return e.rf32(e.ru32(t + o), n * k)
+
+        def v(o):
+            return [arr(o, 4)[4 * i : 4 * i + 3] for i in range(n)]
+
         s.pos, s.lat, s.tan = v(0), v(4), v(8)
         s.u, s.w, s.rl, s.rad, s.camb = (
             arr(o, 1) for o in (0x24, 0x28, 0x2C, 0x30, 0x34)
@@ -165,8 +183,13 @@ def load(e, a):
     c = Car()
     c.a = a
     d = c.d = e.ru32(a + 4)
-    f = lambda o: e.rf32(d + o)
-    v = lambda o: e.rf32(d + o, 3)
+
+    def f(o):
+        return e.rf32(d + o)
+
+    def v(o):
+        return e.rf32(d + o, 3)
+
     c.right, c.fwd, c.pos, c.vel = v(0x14), v(0x34), v(0x44), v(0x54)
     c.prog, c.u, c.v, c.acc = f(0x64), f(0x68), f(0xD4), f(0xE4)
     c.node = struct.unpack("<h", e.r(d + 0x12, 2))[0]
@@ -321,10 +344,10 @@ class AI:
                 g["dead"] = True
                 continue
             g["d"] = S(d - ls)
-            l = S(s.lat(o))
+            lat = S(s.lat(o))
             g["w"] = w = s.extent(o)
             h = w * 0.5 + cl
-            g["lo"], g["hi"] = S(l - h), S(l + h)
+            g["lo"], g["hi"] = S(lat - h), S(lat + h)
             ow = S(T.w[o.node] * 0.5)
             if (
                 g["lo"] >= 0
@@ -337,7 +360,7 @@ class AI:
                 continue
             if abs(d) < ls:
                 any_ = g["side"] = True
-                if me > l:
+                if me > lat:
                     lo = max(lo, g["hi"])
                 else:
                     hi = min(hi, g["lo"])
@@ -442,7 +465,6 @@ class AI:
         best = FMAX
         bi = -1
         P.found = 0
-        T = s.T
         for k in range(0, len(B) // 2 * 2, 2):
             w = S(B[k + 1] - B[k])
             mid = S(w * 0.5 + B[k])
@@ -472,58 +494,60 @@ class AI:
             c.gap = -1
 
     # ---- behaviours (0 = O.spd target speed, off = metres right of the racing line) ----
-    def follow_line(s, c, P, O):  # 0x4e7380, id 8
+    def follow_line(s, c, P, out):  # 0x4e7380, id 8
         k = clamp(S((c.v - 10) * C["p0333"]), 0, 1)
         p = S(s.T.wrap(S(c.idx * C["p16"] * 14 + c.u)))
         w = S(((min(p, 0.5) - S(max(p, 0.5) - 0.5)) * 2 * 2 - 1) * s.D["var"])
         lim = max(S(P.hw - 1), 0.0)
         w = clamp3(w, min(-lim, c.rl), max(lim, c.rl))
         w = S((w - c.off) * k + c.off)
-        O.off = clamp3(w, min(-lim, c.off), max(lim, c.off))
-        O.steer, O.acc_t, O.spd, O.id = 2, 3, 200.0, 8
+        out.off = clamp3(w, min(-lim, c.off), max(lim, c.off))
+        out.steer, out.acc_t, out.spd, out.id = 2, 3, 200.0, 8
         return 1
 
-    def tuck_in(s, c, O):
-        O.spd, O.acc_t, O.steer, O.id, O.off = 0.0, 3, 2, 13, c.off
+    def tuck_in(s, c, out):
+        out.spd, out.acc_t, out.steer, out.id, out.off = 0.0, 3, 2, 13, c.off
         return 1  # 0x4e78e0
 
-    def follow_car(s, c, P, O):  # 0x4e7150, id 7
+    def follow_car(s, c, P, out):  # 0x4e7150, id 7
         if P.car is None:
             return 0
         need = S(P.close / c.acc * P.close + 5) if c.acc > 0 else 5.0
         if P.dist < 5 and c.v > 5:
-            return s.tuck_in(c, O)
+            return s.tuck_in(c, out)
         if P.dist >= need:
             return 0
-        s.follow_line(c, P, O)
+        s.follow_line(c, P, out)
         h = S(need * 0.5)
         if P.dist < h or c.acc * 0.5 < P.close:
             v = S(c.v - P.close * C["p1_1"])
         else:
             v = S((c.v - P.car.v) * clamp(S((P.dist - h) / h), 0, 1) + P.car.v)
-        O.spd, O.id, O.acc_t = max(v, 0.0), 7, 3
+        out.spd, out.id, out.acc_t = max(v, 0.0), 7, 3
         return 1
 
-    def alongside(s, c, P, O):  # 0x4e7670, id 4
+    def alongside(s, c, P, out):  # 0x4e7670, id 4
         u, i = s.look(c.u, max(c.v, 1.0))
         x = S(P.tlat - s.T.rl[i])
-        O.off = P.lo if x < P.lo else P.hi if x > P.hi else x
-        O.steer, O.acc_t, O.spd, O.id = 2, 3, 200.0, 4
+        out.off = P.lo if x < P.lo else P.hi if x > P.hi else x
+        out.steer, out.acc_t, out.spd, out.id = 2, 3, 200.0, 4
         return 1
 
-    def pass_car(s, c, P, O):  # 0x4e7760, id 1
+    def pass_car(s, c, P, out):  # 0x4e7760, id 1
         if P.car is None:
             return 0
         if not P.ingap:
             q = max(S(P.radius * P.radius - c.v * c.v), 1.0)
-            O.off = S(sgn(P.tlat - S(s.lat(c))) * max(S(P.radius - math.sqrt(q)), 0.0))
+            out.off = S(
+                sgn(P.tlat - S(s.lat(c))) * max(S(P.radius - math.sqrt(q)), 0.0)
+            )
         else:
             u, i = s.look(c.u, max(S(c.v * 0.5), 1.0))
-            O.off = S(s.lat(c) - s.T.rl[i])
-        O.steer, O.acc_t, O.spd, O.id = 2, 3, 200.0, 1
+            out.off = S(s.lat(c) - s.T.rl[i])
+        out.steer, out.acc_t, out.spd, out.id = 2, 3, 200.0, 1
         return 1
 
-    def traffic(s, c, P, O):  # 0x4e6e40
+    def traffic(s, c, P, out):  # 0x4e6e40
         r = 1.0
         want = 0
         if P.car is None:
@@ -533,8 +557,8 @@ class AI:
             q = clamp(S(q + S(c.W * 0.5)), 5.0, 1000.0)
             dy = S(P.tlat - s.lat(c))
             h = c.W * 0.5
-            l = s.lat(c)
-            P.ingap = want = int(P.lo <= l - h and S(l + h) <= P.hi)
+            lat = s.lat(c)
+            P.ingap = want = int(P.lo <= lat - h and S(lat + h) <= P.hi)
             if P.close > 0:
                 x = S((q - abs(dy * 0.5)) / q)
                 x = S(math.sqrt(x)) if x > 0 else 0.0
@@ -563,217 +587,224 @@ class AI:
         if not P.ingap and R < 500 and sgn((P.hi - P.lo) * 0.5 + P.lo) == sgn(R):
             if r > 0.5:
                 return 0
-            return s.follow_car(c, P, O)
-        return s.pass_car(c, P, O) if want and P.found else s.follow_car(c, P, O)
+            return s.follow_car(c, P, out)
+        return s.pass_car(c, P, out) if want and P.found else s.follow_car(c, P, out)
 
-    def keep_wheels(s, c, O, k):  # 0x4e8420
+    def keep_wheels(s, c, out, k):  # 0x4e8420
         if dot(c.fwd, c.vel) * k <= 1:
             return 0
-        O.dir = norm(c.wdir)
-        O.steer = 1
+        out.dir = norm(c.wdir)
+        out.steer = 1
         return 1
 
-    def reverse(s, c, O):  # 0x4e81f0, id 11
-        s.keep_wheels(c, O, 1.0)
-        if O.steer != 1:
+    def reverse(s, c, out):  # 0x4e81f0, id 11
+        s.keep_wheels(c, out, 1.0)
+        if out.steer != 1:
             t = S(c.t_rev - s.dt)
             if s.heading(c) > C["p92"]:
-                O.dir = list(c.fwd)
+                out.dir = list(c.fwd)
                 t = 0.0
             else:
-                O.dir = [S(x * -10) for x in c.right]
-            O.steer = 1
+                out.dir = [S(x * -10) for x in c.right]
+            out.steer = 1
             c.t_rev = t
-        O.spd, O.acc_t, O.id, O.stage, O.brake = 10.0, 1, 11, 1, -c.acc
+        out.spd, out.acc_t, out.id, out.stage, out.brake = 10.0, 1, 11, 1, -c.acc
 
-    def spin_turn(s, c, P, O):  # 0x4e7c10, id 14
-        s.keep_wheels(c, O, -1.0)
+    def spin_turn(s, c, P, out):  # 0x4e7c10, id 14
+        s.keep_wheels(c, out, -1.0)
         y = abs(c.yaw)
         t = c.turn
         if t == 2:
             x = S(sgn(s.lat(c)) * s.T.w[c.node] * 0.5)
-            O.off = S((x - sgn(x) * 3.5) - c.rl)
-            O.look = S(clamp(S(c.v * C["m0667"]), 0, 1) * -15 - 5)
-            O.steer = 3
+            out.off = S((x - sgn(x) * 3.5) - c.rl)
+            out.look = S(clamp(S(c.v * C["m0667"]), 0, 1) * -15 - 5)
+            out.steer = 3
         else:
             k = -1.0 if t == 1 else 1.0
-            O.dir = [S(x * k) for x in c.right]
-            O.steer = 4
-        O.spd = 30.0 if P.head < -0.25 else 5.0
+            out.dir = [S(x * k) for x in c.right]
+            out.steer = 4
+        out.spd = 30.0 if P.head < -0.25 else 5.0
         if c.v > 22:
             t = 1 if sgn(P.lat) == 1 else 3
         if y > 2.5 or c.v < 5:
             t = 2
         if P.head > C["p707"] or P.head > C["p2"] and y < 0.25:
-            O.stage = 4
+            out.stage = 4
             c.turn = 2
             c.hb_on = False
             return 0
-        O.id, O.stage, O.acc_t = 14, 1, 3
+        out.id, out.stage, out.acc_t = 14, 1, 3
         c.hb_on = t != 2
         c.turn = t
         return 1
 
-    def off_road(s, c, P, O):  # 0x4e8050, id 10
-        l = s.lat(c)
-        x = S(-(S(l) - sgn(S(l)) * P.hw))
+    def off_road(s, c, P, out):  # 0x4e8050, id 10
+        lat = s.lat(c)
+        x = S(-(S(lat) - sgn(S(lat)) * P.hw))
         u = s.T.wrap(S((1 - clamp(abs(x), 0, 5) * C["p2"]) * 10 * s.T.inv + c.u))
         p = s.T.centre(u, s.T.node(u))
         if dot(
             c.fwd, norm([S(p[k] - c.pos[k]) for k in range(3)])
-        ) < 0.5 and s.spin_turn(c, P, O):
+        ) < 0.5 and s.spin_turn(c, P, out):
             return
-        O.steer, O.off, O.acc_t, O.id, O.spd, O.stage = 2, x, 3, 10, 200.0, 1
+        out.steer, out.off, out.acc_t, out.id, out.spd, out.stage = (
+            2,
+            x,
+            3,
+            10,
+            200.0,
+            1,
+        )
 
-    def wrong_way(s, c, P, O):  # 0x4e8010
-        if s.keep_wheels(c, O, -1.0):
-            return s.tuck_in(c, O)
-        O.dir = [S(x * 10) for x in c.right]
+    def wrong_way(s, c, P, out):  # 0x4e8010
+        if s.keep_wheels(c, out, -1.0):
+            return s.tuck_in(c, out)
+        out.dir = [S(x * 10) for x in c.right]
         x = S(10 - c.v)
-        O.acc, O.brake = (x, 0.0) if x >= 0 else (0.0, x)
-        O.acc_t = O.steer = 1
+        out.acc, out.brake = (x, 0.0) if x >= 0 else (0.0, x)
+        out.acc_t = out.steer = 1
 
-    def recover(s, c, P, O):  # 0x4e67b0
+    def recover(s, c, P, out):  # 0x4e67b0
         P.head = S(s.heading(c))
         P.lat = S(s.lat(c))
         P.hw = S(s.T.w[c.node] * 0.5)
-        O.stage = 4
+        out.stage = 4
         front, rear = c.flags & 2, c.flags & 0x44
         if not (front and rear):
             if c.beh == 11:
                 if rear or c.t_rev <= 0:
                     c.beh = 0
                 else:
-                    s.reverse(c, O)
+                    s.reverse(c, out)
             elif c.v < 20 and front and (P.head <= 0 or abs(c.ndot) > C["p707"]):
                 c.t_rev = 10.0
-                s.reverse(c, O)
-        if O.stage != 1 and abs(P.lat) > P.hw + S(s.extent(c) * 0.5):
-            s.off_road(c, P, O)
-        if O.stage != 1 and (c.beh == 14 or P.head < -0.1):
-            s.wrong_way(c, P, O)
-            O.stage = 1
+                s.reverse(c, out)
+        if out.stage != 1 and abs(P.lat) > P.hw + S(s.extent(c) * 0.5):
+            s.off_road(c, P, out)
+        if out.stage != 1 and (c.beh == 14 or P.head < -0.1):
+            s.wrong_way(c, P, out)
+            out.stage = 1
             return
         if c.hb > 0:
             c.hb_on = False
             c.turn = 2
 
-    def drive(s, c, P, O):  # 0x4e6a90
+    def drive(s, c, P, out):  # 0x4e6a90
         s.choose(c, P)
-        O.stage = 1
-        if P.side and s.alongside(c, P, O):
+        out.stage = 1
+        if P.side and s.alongside(c, P, out):
             return
-        if s.traffic(c, P, O):
+        if s.traffic(c, P, out):
             return
-        s.follow_line(c, P, O)
-        O.acc_t = 3
+        s.follow_line(c, P, out)
+        out.acc_t = 3
 
     # ---- mode extras ----
-    def block(s, c, O):  # 0x4eaae0 (OVERTAKE)
+    def block(s, c, out):  # 0x4eaae0 (OVERTAKE)
         k = s.cars.index(c)
         h = s.cars[(k + 1) % len(s.cars)]
         T = s.T
         if h.ctl == 5 and S(abs((c.prog - h.prog) * T.len)) < 200:
-            m, l = S(s.lat(c)), S(s.lat(h))
+            m, lat = S(s.lat(c)), S(s.lat(h))
             lim = S(S(min(T.w[h.node], T.w[c.node]) * 0.5) - 0.5 * c.W)
-            if abs(l) < lim:
-                x = S(l - m)
+            if abs(lat) < lim:
+                x = S(lat - m)
                 q = S((clamp(c.v, 10, 30) - 10) * C["p05"])
                 q = S(abs(q * q * s.tun * x))
-                O.off = clamp3(x, S(-q), q)
-        O.spd = 30.0
+                out.off = clamp3(x, S(-q), q)
+        out.spd = 30.0
         c.acc = max(S(c.acc * s.D["otpow"]), 7.0)
 
     def side_by_side(
-        s, c, h, P, O, always
+        s, c, h, P, out, always
     ):  # 0x4ea530 (RELAY): steer in front of / behind car h
         T = s.T
         if not c.prog < h.prog:
             return
         g = S(abs((h.prog - c.prog) * T.len))
         if not always and not (T.rad[c.node] > 100 or 0 < g < 30):
-            O.off = 0.0
+            out.off = 0.0
             return
-        m, l = S(s.lat(c)), S(s.lat(h))
+        m, lat = S(s.lat(c)), S(s.lat(h))
         lim = S(S(min(T.w[h.node], T.w[c.node]) * 0.5) - 0.5 * c.W)
-        if not always and abs(l) >= lim:
+        if not always and abs(lat) >= lim:
             return
-        x = S(l - m)
+        x = S(lat - m)
         x = S(c.off + x)
         q = S((clamp(c.v, 10, 30) - 10) * C["p05"])
         q = S(abs(q * q * x))
-        O.off = clamp3(x, S(-q), q)
+        out.off = clamp3(x, S(-q), q)
         if P.side:
             n = P.car
             dn = S(s.lat(n) - m)
-            z = S(m + O.off - l)
+            z = S(m + out.off - lat)
             if dn > 0 and z < c.W or dn < 0 and z < c.W:
                 if not n.prog > c.prog:
-                    O.spd = S(n.v + 20)
+                    out.spd = S(n.v + 20)
                 elif n.ctl == 1:
-                    O.spd = max(S(n.v - 5), 10.0)
+                    out.spd = max(S(n.v - 5), 10.0)
                 u, i = s.look(c.prog, c.v)
-                O.off = S(S(c.rl + c.off) - T.raceline(u, i))
+                out.off = S(S(c.rl + c.off) - T.raceline(u, i))
 
     def relay(
-        s, c, P, O, cur, nxt, lane
+        s, c, P, out, cur, nxt, lane
     ):  # 0x4ea880: cur = runner bringing the baton, nxt = his team mate waiting, lane = -2 / +2
         T = s.T
         if c is cur:
-            s.side_by_side(c, nxt, P, O, 1)
+            s.side_by_side(c, nxt, P, out, 1)
             g = S(s.fdist(c, nxt))
             if g <= S(T.inv * 10) or g >= T.len * 0.5:
-                O.spd = 0.0
+                out.spd = 0.0
                 return  # (sic) metres against 10 / length
-            O.spd = FMAX
+            out.spd = FMAX
             b = s.bdist(c.v, nxt.v, c.acc)[1]
             if 0 < b and S(g - 10) < b:
-                O.spd = 0.0
+                out.spd = 0.0
         else:
             u, i = s.look(c.u, max(c.v, 1.0))
-            O.off = S(lane - T.rl[i])
+            out.off = S(lane - T.rl[i])
             if nxt.prog - cur.prog <= T.inv * 30:
-                O.spd = 25.0
+                out.spd = 25.0
                 return
             if S(nxt.v - cur.v) > -5:
-                O.spd = S(cur.v - 2.5)
-            O.spd = max(O.spd, 25.0)
+                out.spd = S(cur.v - 2.5)
+            out.spd = max(out.spd, 25.0)
 
-    def apply(s, c, O):  # 0x4e6ce0
+    def apply(s, c, out):  # 0x4e6ce0
         T = s.T
-        if O.steer in (2, 3):  # 0x4e9ed0
-            s.keep_wheels(c, O, -1.0)
-            if O.steer != 1:
-                u, i = s.look(c.u, O.look if O.steer == 3 else S(s.ahead(c)))
-                p = T.line(u, i, O.off)
-                O.dir = norm([S(p[k] - c.pos[k]) for k in range(3)])
-                O.steer = 1
-        elif O.steer == 4:
-            O.dir = norm(O.dir)
-        if O.acc_t == 3:
-            dv = S(s.scan(c, s.bdist(c.v, 0.0, c.acc)[1], O.rmul))  # 0x4e9fa0
-            if O.spd < c.v and S(O.spd - c.v) < dv:
-                dv = S(O.spd - c.v)
-            O.acc, O.brake = (0.0, dv) if dv < 0 else (dv, 0.0)
+        if out.steer in (2, 3):  # 0x4e9ed0
+            s.keep_wheels(c, out, -1.0)
+            if out.steer != 1:
+                u, i = s.look(c.u, out.look if out.steer == 3 else S(s.ahead(c)))
+                p = T.line(u, i, out.off)
+                out.dir = norm([S(p[k] - c.pos[k]) for k in range(3)])
+                out.steer = 1
+        elif out.steer == 4:
+            out.dir = norm(out.dir)
+        if out.acc_t == 3:
+            dv = S(s.scan(c, s.bdist(c.v, 0.0, c.acc)[1], out.rmul))  # 0x4e9fa0
+            if out.spd < c.v and S(out.spd - c.v) < dv:
+                dv = S(out.spd - c.v)
+            out.acc, out.brake = (0.0, dv) if dv < 0 else (dv, 0.0)
             a = max(clamp(S(x * f1(57.29578) * f1(1 / 90)), 0, 1) for x in c.slipa)
             b = max(clamp(S(x * C["p01"]), 0, 1) for x in c.slip)
             if a >= b > 0.5:
-                O.acc = 0.5  # 0x4e84f0
+                out.acc = 0.5  # 0x4e84f0
             d = norm(c.vel)  # 0x4e8580
             if c.v > 5 and S(abs(dot(d, c.fwd))) < C["p97"]:
-                O.dir = norm([S(c.fwd[k] + S(d[k] - c.fwd[k])) for k in range(3)])
-                O.acc = 0.0
+                out.dir = norm([S(c.fwd[k] + S(d[k] - c.fwd[k])) for k in range(3)])
+                out.acc = 0.0
         if s.mode == 4:
-            O.brake = 0.0
+            out.brake = 0.0
 
-    def pedals(s, c, O):  # 0x4e03c0 -> throttle, brake, steer
+    def pedals(s, c, out):  # 0x4e03c0 -> throttle, brake, steer
         t, b = (
-            (clamp(S(O.acc / c.acc), 0, 1), clamp(S(abs(O.brake) / c.acc), 0, 1))
+            (clamp(S(out.acc / c.acc), 0, 1), clamp(S(abs(out.brake) / c.acc), 0, 1))
             if c.acc > 0
             else (0.0, 0.0)
         )
         m = S(c.steermax)
-        return t, b, S(S(clamp3(S(dot(c.right, O.dir)), -m, m)) / m)
+        return t, b, S(S(clamp3(S(dot(c.right, out.dir)), -m, m)) / m)
 
     def run(s, c):  # 0x4e6c20
         P = Car()
@@ -791,8 +822,8 @@ class AI:
             ttc=0.0,
             dist=0.0,
         )
-        O = Car()
-        O.__dict__.update(
+        out = Car()
+        out.__dict__.update(
             dir=[0.0] * 3,
             brake=0.0,
             spd=200.0,
@@ -807,24 +838,25 @@ class AI:
         )
         c.hb_on = None
         if s.state in (2, 4, 6):
-            O.dir = list(c.fwd)
-            O.steer = 1
-            O.acc = S((math.sin(f1(0.01) * c.crank) + 1) * 0.5 * c.acc)
-            O.acc_t, O.id = 2, 9  # 0x4e8360
+            out.dir = list(c.fwd)
+            out.steer = 1
+            out.acc = S((math.sin(f1(0.01) * c.crank) + 1) * 0.5 * c.acc)
+            out.acc_t, out.id = 2, 9  # 0x4e8360
         else:
-            s.recover(c, P, O)
-            if O.stage == 4:
-                s.drive(c, P, O)
-        c.beh = O.id
+            s.recover(c, P, out)
+            if out.stage == 4:
+                s.drive(c, P, out)
+        c.beh = out.id
         if s.mode == 4:
-            s.block(c, O)
+            s.block(c, out)
         if s.mode == 8 and s.team and c in s.team[:2]:
-            s.relay(c, P, O, *s.team)
-        s.apply(c, O)
-        return s.pedals(c, O), O, P
+            s.relay(c, P, out, *s.team)
+        s.apply(c, out)
+        return s.pedals(c, out), out, P
 
 
-lerp = lambda a, b, t: (b - a) * t + a
+def lerp(a, b, t):
+    return (b - a) * t + a
 
 
 def skill(idx, base, spread, tuning, mode):  # 0x4df860: car+0x204
@@ -837,7 +869,10 @@ def catchup(
     prog, ctl, skills, G, length
 ):  # 0x4e10e0: car+0xec for cars in list order; G[row] = GAMEDATA rows 1 EASY, 3 HARD
     k = skills[-1]
-    L = lambda n: S(lerp(G[1][n], G[3][n], k))
+
+    def L(n):
+        return S(lerp(G[1][n], G[3][n], k))
+
     ah, be, st = (
         L("ahead"),
         L("behind"),
@@ -849,7 +884,7 @@ def catchup(
     )  # sic: not stop - start
     H = A = 0.0
     nh = na = 0
-    for p, c in zip(prog, ctl):
+    for p, c in zip(prog, ctl, strict=False):
         if c == 5:
             H = S(H + p)
             nh += 1
@@ -858,7 +893,7 @@ def catchup(
             na += 1
     ref = S(H / nh) if nh else S(A / na) if na else 0.0
     out = []
-    for p, c in zip(prog, ctl):
+    for p, c in zip(prog, ctl, strict=False):
         if c not in (1, 2):
             out.append(0.0)
             continue
@@ -890,7 +925,9 @@ def power(
 def grips(
     la, lo, thr, brk, invm, surf=0, s=1.0
 ):  # 0x4e1500 -> car+0x108, 0x4e17f0 -> car+0xe4; la, lo = W+0xa0, W+0xa4 of the four wheels
-    mix = lambda a, b: (max(a, b) - min(a, b)) * s + min(a, b)
+    def mix(a, b):
+        return (max(a, b) - min(a, b)) * s + min(a, b)
+
     F, B, D = (
         S(mix(la[0], la[1]) * 2),
         S(mix(la[2], la[3]) * 2),
@@ -933,9 +970,10 @@ def boost(
     return (S(q - 10), True) if q >= 1 else (q, False)
 
 
-clamp3 = lambda x, a, b: (
-    a if x < a else b if b < x else x
-)  # order of tests as in the original
+def clamp3(x, a, b):
+    return a if x < a else b if b < x else x  # order of tests as in the original
+
+
 GD = {
     1: dict(var=1.5, clear=1.5, otpow=1.0),
     2: dict(var=1.0, clear=1.5, otpow=1.0),
@@ -1103,8 +1141,7 @@ def main(vec=None, mode=None, lev=1):  # argv: N seed mode [difficulty 1..3] [sn
         import json
 
         rec = rec and json.loads(json.dumps(rec))
-        (th, br, st), O, P = ai.run(me)
-        heap = e.heap
+        (th, br, st), out, P = ai.run(me)
         e.call(
             0x4E6C20,
             eax=e.call(e.ru32(0x8DE8D0 + e.ru32(me.a) * 0x68), eax=me.a, edx=4).eax,
@@ -1113,7 +1150,7 @@ def main(vec=None, mode=None, lev=1):  # argv: N seed mode [difficulty 1..3] [sn
         m2 = load(e, me.a)
         hb = {None: hb0 & 0x20, True: 0x20, False: 0}[me.hb_on]
         ok = (
-            all(abs(a - b) < 2e-5 for a, b in zip(got, (th, br, st)))
+            all(abs(a - b) < 2e-5 for a, b in zip(got, (th, br, st), strict=False))
             and m2.beh == me.beh
             and (m2.turn, m2.gap, m2.gap2) == (me.turn, me.gap, me.gap2)
             and abs(m2.t_rev - me.t_rev) < 1e-5
@@ -1201,7 +1238,10 @@ def misc(N=400, seed=1):
     L = cars_in_order(e)
     ss = e.call(0x4EB320).eax
     sess = e.ru32(ss + 4)
-    G = {d: dict(zip(GF, e.rf32(sess + 0x80 + d * 0x48, 18))) for d in (1, 2, 3)}
+    G = {
+        d: dict(zip(GF, e.rf32(sess + 0x80 + d * 0x48, 18), strict=False))
+        for d in (1, 2, 3)
+    }
     st = {}
     e.hook(0x49C5A0, lambda e: st["mode"])
     e.hook(0x49C5B0, lambda e: st["laps"])
@@ -1212,8 +1252,11 @@ def misc(N=400, seed=1):
         e.ru32(e.call(e.ru32(0x8DE8D0 + e.ru32(a) * 0x68), eax=a, edx=4).eax + 4)
         for a in L
     ]
-    near = lambda a, b, t=2e-5: abs(a - b) <= t * max(1, abs(b))
-    for n in range(N):
+
+    def near(a, b, t=2e-05):
+        return abs(a - b) <= t * max(1, abs(b))
+
+    for _n in range(N):
         st["mode"] = mode = rnd.randint(1, 8)
         st["laps"] = laps = rnd.randint(1, 3)
         diff = rnd.randint(1, 3)
@@ -1226,7 +1269,7 @@ def misc(N=400, seed=1):
             for _ in L
         ]
         ks = []
-        for a, d, r, p in zip(L, D, dr, prog):
+        for a, d, r, p in zip(L, D, dr, prog, strict=False):
             e.call(0x4DF860, eax=a)
             g = e.rf32(d + 0x204)
             w = skill(e.ru32(r + 0x2C), G[diff]["base"], G[diff]["spread"], tun, mode)
@@ -1237,11 +1280,11 @@ def misc(N=400, seed=1):
         ctl = (
             ctl if ctl.count(5) < 4 else [1] * 6
         )  # 4 humans overrun the original's buffer: cannot happen
-        [e.wu32(d + 0x11C, c) for d, c in zip(D, ctl)]
+        [e.wu32(d + 0x11C, c) for d, c in zip(D, ctl, strict=False)]
         e.call(0x4E10E0)
         g = [e.rf32(d + 0xEC) for d in D]
         w = catchup(prog, ctl, ks, G, T.len)
-        ok = all(near(a, b, 1e-4) for a, b in zip(g, w))
+        ok = all(near(a, b, 1e-4) for a, b in zip(g, w, strict=False))
         bad[1] += not ok
         ok or print("catchup", diff, prog, ctl, ks[-1], g, w)
         i = rnd.randrange(len(L))
@@ -1254,7 +1297,7 @@ def misc(N=400, seed=1):
         wh = e.ru32(e.ru32(c.M) + 0x9C)
         W = [e.ru32(wh + 0x100 + j * 0x10C) for j in range(4)]
         la, lo = ([S(rnd.uniform(3000, 12000)) for _ in W] for _ in "ab")
-        [e.wf32(x + 0xA0, p, q) for x, p, q in zip(W, la, lo)]
+        [e.wf32(x + 0xA0, p, q) for x, p, q in zip(W, la, lo, strict=False)]
         th, br = rnd.choice(((1, 0), (0, 1), (0.4, 0), (0, 0.3), (0, 0)))
         e.wf32(c.M + 0x30, th, br)
         e.call(0x4E0CD0, eax=L[i])
@@ -1324,17 +1367,20 @@ def vectors(out):
     import json
 
     v = []
-    for m, l in ((1, 1), (4, 1), (8, 1), (1, 2), (1, 3)):
-        main(v, m, l)
-    sig = lambda x: (
-        {k: sig(y) for k, y in x.items()}
-        if isinstance(x, dict)
-        else [sig(y) for y in x]
-        if isinstance(x, list)
-        else float("%.9g" % x)
-        if isinstance(x, float)
-        else x
-    )
+    for m, lane in ((1, 1), (4, 1), (8, 1), (1, 2), (1, 3)):
+        main(v, m, lane)
+
+    def sig(x):
+        return (
+            {k: sig(y) for k, y in x.items()}
+            if isinstance(x, dict)
+            else [sig(y) for y in x]
+            if isinstance(x, list)
+            else float("%.9g" % x)
+            if isinstance(x, float)
+            else x
+        )
+
     json.dump(sig(v), open(out, "w"), separators=(",", ":"))
     print(len(v), "vectors")
 

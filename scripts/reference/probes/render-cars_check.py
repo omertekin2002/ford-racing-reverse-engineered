@@ -99,7 +99,7 @@ def live(N, out):
             if k == 10:
                 g.shot(out + "/brake.png")
         print("largest disc glow", m, "lamp fade", g._f(d + 0x224))
-        for k in range(8):
+        for _k in range(8):
             g.controls(c)
             g.step(1)
             print("released", g._f(d + 0x224))

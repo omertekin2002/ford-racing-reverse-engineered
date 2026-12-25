@@ -5,7 +5,7 @@ import sys
 import os
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from camera_port import *
+from camera_port import Car, H, PAR, add, ln, mul, scale_offset, sub
 
 h = H(sys.argv[1])
 e = h.e
@@ -15,7 +15,10 @@ ses = h.c.session()
 cars = list(h.c.walk(ses, 0x13))
 dt = 1 / 60
 e.wf32(0x8E3550, dt)
-nm = lambda o: e.r(h.c.d(o) + 0x134, 32).split(bytes(1))[0].decode()
+
+
+def nm(o):
+    return e.r(h.c.d(o) + 0x134, 32).split(bytes(1))[0].decode()
 
 
 def car(o):
@@ -49,10 +52,13 @@ for start in ("GAMECHASEA", "GAMECHASEB", "GAMEBONNET", "Reverse Chase"):
         off, tgt, chase = PAR[base][0], PAR[base][1], True
     else:
         off, tgt, chase = [0, 1.5, -1.05], [0, 1.5, 10.0], False
-    ideal = lambda c: (
-        add(c.centre(), c.rot(scale_offset(c, off, chase))),
-        add(c.centre(), c.rot(tgt)),
-    )
+
+    def ideal(c, chase=chase, off=off, tgt=tgt):
+        return (
+            add(c.centre(), c.rot(scale_offset(c, off, chase))),
+            add(c.centre(), c.rot(tgt)),
+        )
+
     A, B = ideal(car(old)), ideal(car(new))
     E, G = sub(A[0], B[0]), sub(A[1], B[1])
     f = 1.0
@@ -75,8 +81,8 @@ for start in ("GAMECHASEA", "GAMECHASEB", "GAMEBONNET", "Reverse Chase"):
         q = h.pose(h.c.camera())
         W = max(
             W,
-            *(abs(x - y) for x, y in zip(add(B[0], mul(E, f)), q["eye"])),
-            *(abs(x - y) for x, y in zip(add(B[1], mul(G, f)), q["tgt"])),
+            *(abs(x - y) for x, y in zip(add(B[0], mul(E, f)), q["eye"], strict=False)),
+            *(abs(x - y) for x, y in zip(add(B[1], mul(G, f)), q["tgt"], strict=False)),
         )
         f = max(0.0, f - dt)
     print(

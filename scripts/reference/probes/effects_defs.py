@@ -4,14 +4,19 @@ the texture slots, read from a race snapshot.   effects_defs.py [SNAPSHOT]     r
 
 import sys
 import os
-import struct
 
-R = os.path.realpath(os.path.dirname(os.path.abspath(__file__)) + "/../../..")
-sys.path.insert(0, R + "/scripts/reference")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from emu import Emu
 
+R = os.path.realpath(os.path.dirname(os.path.abspath(__file__)) + "/../../..")
+
 e = Emu(sys.argv[1] if len(sys.argv) > 1 else R + "/artifacts/reference/snap_race0")
-s = lambda a, n=64: e.r(a, n).split(b"\0")[0].decode("latin1")
+
+
+def s(a, n=64):
+    return e.r(a, n).split(b"\0")[0].decode("latin1")
+
+
 AN = "NONE LINEAR_UP LINEAR_DOWN SQUARE_UP_ACC SQUARE_UP_DEC SQUARE_DOWN SQUARE_UP_DOWN_20 SQUARE_UP_20 SIN SIN_HS SIN_RAMP_SUSTAIN".split()
 print("slots", {i: s(0x8989A0 + i * 0x44) for i in range(e.ru32(0x58FEE4))})
 for i in range(e.ru32(0x590648)):

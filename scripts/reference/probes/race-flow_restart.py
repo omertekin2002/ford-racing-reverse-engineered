@@ -5,10 +5,10 @@ import sys
 import os
 import time
 import signal
+import importlib.util
 
 sys.argv += ["0", "--keep"]
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import importlib.util
 
 sp = importlib.util.spec_from_file_location(
     "rp",

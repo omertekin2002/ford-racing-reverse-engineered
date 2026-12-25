@@ -35,7 +35,7 @@ KEYS = dict(
 def script(s):
     if s and os.path.exists(s):
         s = ",".join(
-            l.split("#")[0].strip() for l in open(s) if l.split("#")[0].strip()
+            line.split("#")[0].strip() for line in open(s) if line.split("#")[0].strip()
         )
     ev = {}
     for e in filter(None, (s or "").split(",")):
@@ -76,7 +76,7 @@ def make_emu(snapshot, fpcw):
     teb = 0
     esp = e.ru32(0x8FDC28)
     idx = json.load(open(snapshot + "/index.json")) if snapshot else []
-    for a, n, perm in idx:
+    for a, n, _perm in idx:
         if 0x7F000000 <= a < 0x80000000 and n < 0x200000:
             b = e.r(a, n)
             for o in range(0, n, 0x1000):
@@ -84,9 +84,12 @@ def make_emu(snapshot, fpcw):
                     hi, lo = struct.unpack_from("<II", b, o + 4)
                     if lo <= esp < hi or not teb:
                         teb = a + o
-    d = lambda acc, base=0: struct.pack(
-        "<HHBBBB", 0xFFFF, base & 0xFFFF, base >> 16 & 255, acc, 0xCF, base >> 24
-    )
+
+    def d(acc, base=0):
+        return struct.pack(
+            "<HHBBBB", 0xFFFF, base & 0xFFFF, base >> 16 & 255, acc, 0xCF, base >> 24
+        )
+
     e.teb = teb
     u.mem_write(G, bytes(8) + d(0x9B) + d(0x93) + d(0x93, teb))
     u.reg_write(X.UC_X86_REG_GDTR, (0, G, 0x1F, 0))
@@ -319,7 +322,10 @@ def show(t, fields, out):
 
 def main():
     a = sys.argv[1:]
-    opt = lambda k, d=None: a[a.index(k) + 1] if k in a else d
+
+    def opt(k, d=None):
+        return a[a.index(k) + 1] if k in a else d
+
     if len(a) < 3:
         sys.exit(__doc__)
     if a[0] == "diff":

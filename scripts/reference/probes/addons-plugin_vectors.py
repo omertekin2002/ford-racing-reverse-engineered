@@ -5,17 +5,22 @@ Plugin image address A (Ghidra base 0x10000000) is live at A+D; D is found from 
 
 import os
 import sys
-import struct
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from emu import Emu
 
 R = os.path.realpath(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../..")
 )
-sys.path.insert(0, R + "/scripts/reference")
-from emu import Emu
 
 e = Emu(sys.argv[1] if len(sys.argv) > 1 else R + "/artifacts/reference/snap_race0")
 D = (0x4AB480 + 5 + e.ru32(0x4AB481)) % 2**32 - 0x100014D0
-P = lambda a: a + D
+
+
+def P(a):
+    return a + D
+
+
 W, H, TWO_D, HUD, BG = 0x5B34A4, 0x5B34A8, 0x58F3C0, P(0x1004609C), P(0x100460A0)
 
 
@@ -27,7 +32,11 @@ def size(w, h):
 def quad(x0, y0, x1, y1):
     v = [e.alloc(0x40) for _ in range(4)]
     for i, (p, (x, y, u, t)) in enumerate(
-        zip(v, [(x0, y0, 0, 0), (x1, y0, 1, 0), (x1, y1, 1, 1), (x0, y1, 0, 1)])
+        zip(
+            v,
+            [(x0, y0, 0, 0), (x1, y0, 1, 0), (x1, y1, 1, 1), (x0, y1, 0, 1)],
+            strict=False,
+        )
     ):
         e.w(p, bytes(0x40))
         e.wf32(p + 0x10, x, y, u, t)

@@ -4,11 +4,11 @@ Run: ~/.local/share/fr3-tools/venv/bin/python scripts/reference/probes/track-pro
 
 import sys
 import os
-import math
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from emu import Emu
 
 H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H + "/..")
-from emu import Emu
 
 e = Emu(H + "/../../../artifacts/reference/snap_race0")
 f = e.f

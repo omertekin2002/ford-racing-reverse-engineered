@@ -7,11 +7,11 @@ import struct
 import sys
 import time
 import importlib.util
-import shutil
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from navigate import Game
 
 H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H + "/..")
-from navigate import Game, MODULES
 
 sp = importlib.util.spec_from_file_location("b", H + "/save-profile_build.py")
 B = importlib.util.module_from_spec(sp)
@@ -23,9 +23,18 @@ t0 = time.time()
 SV = g.game + "/SAVEDATA/AUTOSAVE/autosave"
 NAMES = [(a, i) for a, z, i in B.chunks()]
 P = 0x8D9960
-ix = lambda name, i: NAMES.index((name, i))
-say = lambda *a: print(f"{time.time() - t0:7.2f}", *a, flush=True)
-shot = lambda t: g.shot(f"{out}/{t}.png")
+
+
+def ix(name, i):
+    return NAMES.index((name, i))
+
+
+def say(*a):
+    return print(f"{time.time() - t0:7.2f}", *a, flush=True)
+
+
+def shot(t):
+    return g.shot(f"{out}/{t}.png")
 
 
 def row(slot, track, cls, rd=None):
@@ -81,9 +90,10 @@ if what == "exchange":
     g.start(size="640x480", wait=0)
     g.stop()  # make the private copy, then replace its save
     v = B.values(open(SV, "rb").read())
-    w = lambda name, i, b: v.__setitem__(
-        ix(name, i), b.ljust(len(v[ix(name, i)]), b"\0")
-    )
+
+    def w(name, i, b):
+        return v.__setitem__(ix(name, i), b.ljust(len(v[ix(name, i)]), b"\0"))
+
     w("&game_settings.current_driver_profile", 0, struct.pack("<i", 1))
     u = "HANDMADE".encode("utf-16le")
     w(B.DP + "name", 1, u)
@@ -137,7 +147,7 @@ try:
         tk = "BAYAF"
         ti = 0
         g.setting(0, 1)
-        for name, how in (("quit", "Left"), ("restart", None)):
+        for name, _how in (("quit", "Left"), ("restart", None)):
             g.race(tk, car="COBRA", mode="RACING", laps=2, ai=2)
             g.wait_go(freeze=False)
             c = car()
@@ -157,7 +167,10 @@ try:
             g.passes(60)
             g.key("Up" if name == "quit" else "Down")
             g.passes(60)
-            box = lambda: g.call(0x4B8770)[0] != 0
+
+            def box():
+                return g.call(0x4B8770)[0] != 0
+
             for _ in range(5):
                 g.key("Return")
                 try:

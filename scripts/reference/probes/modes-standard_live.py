@@ -22,7 +22,8 @@ def log(*a):
     print(f"{time.time() - T0:7.1f}", *a, flush=True)
 
 
-g = lambda o=0: r.get(0x5917B4) + o
+def g(o=0):
+    return r.get(0x5917B4) + o
 
 
 def st():
@@ -44,7 +45,10 @@ def carlist():
 
 def car(c):
     d = r.get(c + 4)
-    f = lambda o: round(r.f32(d + o), 4)
+
+    def f(o):
+        return round(r.f32(d + o), 4)
+
     return dict(
         pos=r.get(d + 0x1D8, "u8"),
         boost=r.get(d + 0x1D9, "u8"),
@@ -159,7 +163,7 @@ try:
         log("racing", ok, "after", round(time.time() - t, 1), car(p))
         r.shot(f"{out}m{m}_go.png")
         r.xdo("keydown", "Up")
-        ok = wait(lambda: r.get(r.get(p + 4) + 0x1F4, "i32") == 0, 60)
+        ok = wait(lambda p=p: r.get(r.get(p + 4) + 0x1F4, "i32") == 0, 60)
         log("over the line", ok, car(p))
         time.sleep(3)
         log(car(p))

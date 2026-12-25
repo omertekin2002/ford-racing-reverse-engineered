@@ -6,12 +6,16 @@ import os
 import sys
 import struct
 
-H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H + "/..")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from emu import Emu
 
+H = os.path.dirname(os.path.abspath(__file__))
+
 e = Emu(H + "/../../../artifacts/reference/snap_race0", fpcw=0x1E7F)
-u32 = lambda a: struct.unpack("<I", e.r(a, 4))[0]
+
+
+def u32(a):
+    return struct.unpack("<I", e.r(a, 4))[0]
 
 
 def obj(t=3, **f):

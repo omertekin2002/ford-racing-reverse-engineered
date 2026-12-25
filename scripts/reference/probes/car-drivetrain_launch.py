@@ -42,9 +42,12 @@ def run(
     s = start(d, index)
     c = s.cars()[0]
     e = s.e
-    m, ph, car = c[0], c[1], c[2]
+    m, car = c[0], c[2]
     go = None
-    f = lambda o, b=m: e.rf32(b + o)
+
+    def f(o, b=m):
+        return e.rf32(b + o)
+
     if manual:
         e.hook(
             0x4A1320, lambda e: 0
@@ -91,7 +94,13 @@ if __name__ == "__main__":
             print(f"\nkey held while rpm < {lo}, then flat out; COBRA PEAK 5500")
             print(HEAD)
             go = run(
-                A, ix, lambda r: r < lo, lambda k: True, 3, show=lambda k: True, msgs=ms
+                A,
+                ix,
+                lambda r, lo=lo: r < lo,
+                lambda k: True,
+                3,
+                show=lambda k: True,
+                msgs=ms,
             )
             print("GO tick", go, "message", ms)
     elif what == "flat":

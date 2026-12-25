@@ -5,16 +5,17 @@ venv python collision_props.py SNAPSHOT [vectors.json]   (make one: navigate.py 
 
 import sys
 import os
-import struct
 import random
 import math
 import json
 import importlib.util
 
-R = os.path.realpath(os.path.dirname(os.path.abspath(__file__)) + "/../../..")
-sys.path[:0] = [R + "/scripts/reference/probes", R + "/scripts/reference"]
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import collision_port as P
 from collision_port import S
+
+R = os.path.realpath(os.path.dirname(os.path.abspath(__file__)) + "/../../..")
 
 _s = importlib.util.spec_from_file_location(
     "physics_core_port", R + "/scripts/reference/probes/physics-core_port.py"
@@ -50,19 +51,23 @@ class Body(P.Body):
 def body_record(
     box, records
 ):  # 51e8a0. box: min x, max x, min y, max y, min z, max z; records: [(name, (dx, dy, dz))] in memory order
-    q = lambda x, y, z: (S(C.D(x, z)), S(M(x, C.D(1.0, y))), S(M(z, C.D(1.0, y))))
+    def q(x, y, z):
+        return (S(C.D(x, z)), S(M(x, C.D(1.0, y))), S(M(z, C.D(1.0, y))))
+
     e = [S(B(box[i + 1], box[i])) for i in (0, 2, 4)]
     a = q(*e)
     best = P.FMAX
     r = None
     for name, d in records:
-        v = [S(C.D(x, y) if x < y else C.D(y, x)) for x, y in zip(a, q(*d))]
+        v = [
+            S(C.D(x, y) if x < y else C.D(y, x)) for x, y in zip(a, q(*d), strict=False)
+        ]
         k = abs(
             B(1.0, S(abs(M(M(v[0], v[1]), v[2]))))
         )  # each ratio smaller / larger, so <= 1
         if k < best:
             best = S(k)
-            s = [S(C.D(x, y)) for x, y in zip(e, d)]
+            s = [S(C.D(x, y)) for x, y in zip(e, d, strict=False)]
             r = name, s, S(M(A(A(s[0], s[1]), s[2]), P.f(1 / 3)))
     return r
 
@@ -126,19 +131,23 @@ def box_points(b, pts, dt):  # 5023d0
         p = pts[i]
         n = p["n"]
         arm = [S(B(p["off"][k], b.cg_world[k])) for k in range(3)]
-        vn = S(C.dot([S(A(x, y)) for x, y in zip(b.vel, C.cross(arm, b.w))], n))
+        vn = S(
+            C.dot(
+                [S(A(x, y)) for x, y in zip(b.vel, C.cross(arm, b.w), strict=False)], n
+            )
+        )
         if vn <= 0:  # 503250
             k = S(C.dot(C.cross(C.rot(b.inv_i, C.cross(arm, n)), arm), n))
             j = C.D(S(M(-A(1.0, p["rest"]), vn)), A(b.inv_mass, k))
             J = [S(M(x, j)) for x in n]
             b.vel = [S(A(M(J[i], b.inv_mass), b.vel[i])) for i in range(3)]
             t = C.rotT(b.m, C.cross(J, arm))
-            b.ang_mom = [S(A(x, y)) for x, y in zip(b.ang_mom, t)]
+            b.ang_mom = [S(A(x, y)) for x, y in zip(b.ang_mom, t, strict=False)]
             b.ang_vel = C.rot(b.inv_i, b.ang_mom)
             q = S(C.dot(b.accel, n))
             if q < 0:
                 b.accel = [S(A(M(n[i], -q), b.accel[i])) for i in range(3)]
-        v = [S(A(x, y)) for x, y in zip(b.vel, C.cross(arm, b.w))]
+        v = [S(A(x, y)) for x, y in zip(b.vel, C.cross(arm, b.w), strict=False)]
         q = -C.dot(v, n)
         v = [S(A(M(n[i], q), v[i])) for i in range(3)]  # latched w, new V
         P.body_force(
@@ -156,20 +165,27 @@ def first_contact(
     a = None
     hits = 0
     q = A(car.radius, prop.radius)
-    d = [B(x, y) for x, y in zip(prop.pos, car.pos)]
+    d = [B(x, y) for x, y in zip(prop.pos, car.pos, strict=False)]
     if M(q, q) < sum(x * x for x in d):
         return a, 0
     if car.world_spheres is None:
         P.place_spheres(car)
     for s in prop.spheres:
-        base = [S(A(x, y)) for x, y in zip(C.rot(prop.m, s[:3]), prop.pos)]
-        for (c, rc), cs, raw in zip(car.world_spheres, car.spheres, car.raw):
+        base = [
+            S(A(x, y)) for x, y in zip(C.rot(prop.m, s[:3]), prop.pos, strict=False)
+        ]
+        for (c, rc), _cs, raw in zip(
+            car.world_spheres, car.spheres, car.raw, strict=False
+        ):
             p = base
-            mir = lambda: [
-                S(A(M(M(M(-2.0, raw), car.sx), car.m[0][i]), c[i])) for i in range(3)
-            ]
 
-            def test(p, c):
+            def mir(c=c, raw=raw):
+                return [
+                    S(A(M(M(M(-2.0, raw), car.sx), car.m[0][i]), c[i]))
+                    for i in range(3)
+                ]
+
+            def test(p, c, rc=rc, s=s):
                 nonlocal a, hits
                 h = P.sphere_sphere(p, s[3], c, rc)
                 if not h:
@@ -177,7 +193,10 @@ def first_contact(
                 hits += 1
                 at, n, depth = h
                 arm = [S(B(S(B(at[i], car.pos[i])), car.cg_world[i])) for i in range(3)]
-                v = [S(A(x, y)) for x, y in zip(car.vel, C.cross(arm, car.w))]
+                v = [
+                    S(A(x, y))
+                    for x, y in zip(car.vel, C.cross(arm, car.w), strict=False)
+                ]
                 if (
                     (abs(C.dot(v, n)) > 0.25 or depth > P.f(0.03))
                     and prop.moveable
@@ -207,21 +226,24 @@ def step(
     P.body_force(b, old, [0.0, -1.0, 0.0], S(M(g, b.mass)))
     F, T = b.force, b.torque
     k = -M(b.drag, b.mass)
-    F = [S(A(M(k, v), x)) for v, x in zip(b.vel, F)]
-    T = [S(B(x, S(M(M(d, b.mass), w)))) for x, d, w in zip(T, b.ang_drag, b.w)]
+    F = [S(A(M(k, v), x)) for v, x in zip(b.vel, F, strict=False)]
+    T = [
+        S(B(x, S(M(M(d, b.mass), w))))
+        for x, d, w in zip(T, b.ang_drag, b.w, strict=False)
+    ]
     b.accel = [S(M(x, b.inv_mass)) for x in F]
-    v = [A(M(a, dt), x) for a, x in zip(b.accel, b.vel)]
+    v = [A(M(a, dt), x) for a, x in zip(b.accel, b.vel, strict=False)]
     b.vel = [S(x) for x in v]
-    b.pos = [S(A(M(x, dt), y)) for x, y in zip(v, b.pos)]
+    b.pos = [S(A(M(x, dt), y)) for x, y in zip(v, b.pos, strict=False)]
     d = C.mul3(C.skew(b.ang_vel), b.m)
     N = [[S(A(M(d[i][j], dt), b.m[i][j])) for j in range(3)] for i in range(3)]
     t = C.rotT(N, T)
-    b.ang_mom = [S(A(M(x, dt), y)) for x, y in zip(t, b.ang_mom)]
+    b.ang_mom = [S(A(M(x, dt), y)) for x, y in zip(t, b.ang_mom, strict=False)]
     b.m = C.ortho(N)
     b.inv_i = C.mul3T(b.m, C.mul3(b.inv_body, b.m))
     b.ang_vel = C.rot(b.inv_i, b.ang_mom)
     r = C.rot(b.m, b.cg_local)
-    b.pos = [S(B(S(A(x, y)), z)) for x, y, z in zip(b.pos, old, r)]
+    b.pos = [S(B(S(A(x, y)), z)) for x, y, z in zip(b.pos, old, r, strict=False)]
     b.force = [0.0] * 3
     b.torque = [0.0] * 3
 
@@ -272,8 +294,8 @@ def upkeep(
         return act
     for q, lap in cars:  # any car within 100 m, straight or along the track, keeps it
         d2 = S(sum(S(q[i] - p["pos"][i]) ** 2 for i in range(3)))
-        l = (p["lap"] - lap) * length
-        if min(d2, l * l) < 10000.0:
+        ahead = (p["lap"] - lap) * length
+        if min(d2, ahead * ahead) < 10000.0:
             return act
     if p["resettable"]:
         p.update(touched=False, body=False)
@@ -289,7 +311,7 @@ def upkeep(
 # ---- comparison with the original
 if __name__ == "__main__":
     from emu import Emu
-    from collision_dump import bodies, slot, F
+    from collision_dump import bodies, slot
     from collision_ground import Mesh, load
     import collision_walls as W
 
@@ -303,9 +325,15 @@ if __name__ == "__main__":
     e.wf32(0x5948D0, S(C.D(1.0, dt)))
     idt = P.f(e.rf32(0x5948D0))
     BS = [b for _, b in bodies(e)]
-    name = lambda a: e.r(a, 32).split(b"\0")[0].decode("latin1")
-    v3 = lambda a: list(e.rf32(a, 3))
-    m3 = lambda a: [v3(a + 16 * i) for i in range(3)]
+
+    def name(a):
+        return e.r(a, 32).split(b"\0")[0].decode("latin1")
+
+    def v3(a):
+        return list(e.rf32(a, 3))
+
+    def m3(a):
+        return [v3(a + 16 * i) for i in range(3)]
 
     def chain(h, nx):
         while h:
@@ -325,20 +353,20 @@ if __name__ == "__main__":
         if e.r(n + 0x20, 1)[0]
     ]
     ok = 0
-    O = e.alloc(256)
+    OUT = e.alloc(256)
     for _ in range(1000):
         x, y, z = [10 ** rnd.uniform(-1, 1) for _ in range(3)]
-        e.wf32(O, -x / 2, x / 2, 0, y, -z / 2, z / 2)
+        e.wf32(OUT, -x / 2, x / 2, 0, y, -z / 2, z / 2)
         r = e.call(
             0x51E8A0,
-            eax=O,
-            edx=O + 64,
-            ebx=O + 68,
-            ecx=O + 72,
-            stack=[O + 76, 0xFFFFFFFF],
+            eax=OUT,
+            edx=OUT + 64,
+            ebx=OUT + 68,
+            ecx=OUT + 72,
+            stack=[OUT + 76, 0xFFFFFFFF],
         ).eax
-        g = body_record(e.rf32(O, 6), recs)
-        ok += (r, *e.rf32(O + 64, 4)) == (g[0], *g[1], g[2])
+        g = body_record(e.rf32(OUT, 6), recs)
+        ok += (r, *e.rf32(OUT + 64, 4)) == (g[0], *g[1], g[2])
     print("props", len(ents), "| body record: equal", ok, "of 1000")
     g_, cells = load(e, W)
     mesh = Mesh({k: v[:2] for k, v in cells.items()}, g_["x0"], g_["z0"], g_["size"])
@@ -413,10 +441,12 @@ if __name__ == "__main__":
                 bad[tag + k] = bad.get(tag + k, 0) + 1
                 "-v" in sys.argv and print(tag, k, getattr(x, k), getattr(g, k))
 
-    J = lambda x: {
-        k: getattr(x, k)
-        for k in "type mass inv_mass pos m vel w ang_mom inv_i cg_world cg_local box_min box_max radius spheres".split()
-    }
+    def J(x):
+        return {
+            k: getattr(x, k)
+            for k in "type mass inv_mass pos m vel w ang_mom inv_i cg_world cg_local box_min box_max radius spheres".split()
+        }
+
     vec = dict(dt=dt, first_contact=[], motion=[])
     import unicorn
 
@@ -472,7 +502,7 @@ if __name__ == "__main__":
             a0 = read(real)
             a0.radius = p.radius
             before = J(a0)
-        a, n = first_contact(x, p, lambda: a0, dt)
+        a, n = first_contact(x, p, lambda a0=a0: a0, dt)
         hits += n
         act += bool(a)
         assert bool(a) == bool(real) and bool(n) == bool(flags & 4), (
@@ -551,7 +581,7 @@ if __name__ == "__main__":
         return first[0] if first else 0
 
     e.hook(0x507C40, lambda _e: 0, 0x20)
-    for t in range(NT[1]):
+    for _t in range(NT[1]):
         e.save()
         ent = rnd.choice(ents)
         b = wake(ent)
@@ -641,6 +671,7 @@ if __name__ == "__main__":
         bad,
     )
     bad.clear()
+    L = None
     for t in range(NT[2]):  # an awake prop against a car, whole pair test, both orders
         e.save()
         ent = rnd.choice(ents)
@@ -666,7 +697,8 @@ if __name__ == "__main__":
             e.w(z + 3, b"\1" if z in (b, car) else b"\0")
         a_, b_ = (b, car) if t % 2 else (car, b)
         xa, xb = read(a_), read(b_)
-        L = e.alloc(64) if t == 0 else L
+        if L is None:
+            L = e.alloc(64)
         e.wu32(L + 0x10, b_ - 0x20)
         nx = e.ru32(b_ - 0x10)
         e.wu32(b_ - 0x10, 0)

@@ -105,7 +105,8 @@ def frame():
     return list(LOG)
 
 
-state = lambda c: e.ru32(c[0] + 0x54)
+def state(c):
+    return e.ru32(c[0] + 0x54)
 
 
 def clear():

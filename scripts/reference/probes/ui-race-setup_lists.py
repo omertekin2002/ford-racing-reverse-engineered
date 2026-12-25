@@ -30,11 +30,11 @@ def pcg(p):
 
 def blocks(path, start):
     cur = None
-    for l in open(G + path, encoding="latin1"):
-        l = l.split("//")[0].strip()
-        if not l.startswith(":"):
+    for line in open(G + path, encoding="latin1"):
+        line = line.split("//")[0].strip()
+        if not line.startswith(":"):
             continue
-        k, _, v = l[1:].partition(" ")
+        k, _, v = line[1:].partition(" ")
         k = k.strip()
         v = v.strip().strip('"')
         if "\t" in k:
@@ -50,7 +50,8 @@ def blocks(path, start):
         yield cur
 
 
-f32 = lambda x: struct.unpack("<f", struct.pack("<f", x))[0]
+def f32(x):
+    return struct.unpack("<f", struct.pack("<f", x))[0]
 
 
 def cars():
@@ -84,8 +85,8 @@ if __name__ == "__main__":
         if c["ok"] != "0":
             by.setdefault(c["cls"], []).append(c)
     print("cars", len(C), "not approved", [c["name"] for c in C if c["ok"] == "0"])
-    for k, l in by.items():
-        print(f"{k} ({len(l)}): " + " ".join(f"{c['name']}" for c in l))
+    for k, items in by.items():
+        print(f"{k} ({len(items)}): " + " ".join(f"{c['name']}" for c in items))
     print(
         "livery pictures not in the matrix archive:",
         [(c["name"], x) for c in C for x in c["liv"] if (x[1][:12].upper()) not in ms],
@@ -125,14 +126,14 @@ if __name__ == "__main__":
             (d["TRACK"], d["ICON_FILENAME"], d["INGAME_TEXT_ENUM"], d.get("REVERSE"))
         )
     print("tracks", n)
-    for k, l in tb.items():
+    for k, items in tb.items():
         print(
-            f"{k} ({len(l)}): "
-            + " ".join(x[0] + ("" if x[0] == x[1] else f"[{x[1]}]") for x in l)
+            f"{k} ({len(items)}): "
+            + " ".join(x[0] + ("" if x[0] == x[1] else f"[{x[1]}]") for x in items)
         )
         print(
             "   no picture:",
-            [x[1] for x in l if x[1][:12].upper() not in T[1]],
+            [x[1] for x in items if x[1][:12].upper() not in T[1]],
             "no ribbon:",
-            [x[1] for x in l if x[1][:12].upper() not in R[1]],
+            [x[1] for x in items if x[1][:12].upper() not in R[1]],
         )

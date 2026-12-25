@@ -251,7 +251,6 @@ def rewards():
         return d
 
     car = g.cars()
-    cid = lambda n: g.i(n + 4)
     ch = [n for n in car if g.u(n + 0x17C)]
     for lvl in (1, 2, 3):
         n = ch[0]

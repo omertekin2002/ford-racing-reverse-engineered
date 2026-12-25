@@ -5,7 +5,6 @@ effects_emitters.py [TRACK...]     without arguments: one summary line per track
 import sys
 import os
 import struct
-import math
 import re
 import importlib.util
 
@@ -92,7 +91,10 @@ def scan(t):
         R[i] = rec
     S = [s.upper() for s in N[0]]
     T = t.upper()
-    f = lambda k: R[S.index(T + k)] if T + k in S else []
+
+    def f(k):
+        return R[S.index(T + k)] if T + k in S else []
+
     em = []
     for g in f("_PARTICLES"):
         em += [
@@ -106,7 +108,7 @@ if __name__ == "__main__":
     L = A or sorted(
         {
             k.split("/")[2]
-            for k in ci.I
+            for k in ci.INDEX
             if k.startswith("3DDATA/TRACKS/") and k.endswith("/3DOBJDB.BIN")
         }
     )
@@ -116,7 +118,7 @@ if __name__ == "__main__":
         except Exception as x:
             print(t, "ERROR", repr(x))
             continue
-        cf = ci.I.get(f"3DDATA/TRACKS/CONFIGS/{t.upper()}.CFG")
+        cf = ci.INDEX.get(f"3DDATA/TRACKS/CONFIGS/{t.upper()}.CFG")
         sn = (
             re.search(r"SNOW_DENSITY:\s*([\d.]+)", open(cf, encoding="latin1").read())
             if cf

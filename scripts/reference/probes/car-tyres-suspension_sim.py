@@ -71,11 +71,11 @@ def sim(
     e.wu32(lst + 0x10, c.m - 0x20)
     e.wu32(c.m - 0x20 + 0x10, 0)
     for k in range(10):
-        l = e.ru32(0x8ECF40 + 4 * k)
-        q = e.ru32(l + 0x10)
+        head = e.ru32(0x8ECF40 + 4 * k)
+        q = e.ru32(head + 0x10)
         while q and q != c.ph - 0x20:
             q = e.ru32(q + 0x10)
-        e.wu32(l + 0x10, q)
+        e.wu32(head + 0x10, q)
         if q:
             e.wu32(q + 0x10, 0)
     for s in range(5):  # matrix, position and velocities of the five integrator stages
@@ -150,7 +150,10 @@ HEAD = "t x y z vx vy vz wx wy wz yaw pitch roll speed gear rpm steer | rpmFL rp
 def row(c, i, t):
     e, g = c.e, c.g
     B = c.M(c.b)
-    f3 = lambda a: [float(x) for x in c.v(a)]
+
+    def f3(a):
+        return [float(x) for x in c.v(a)]
+
     return [
         t,
         *f3(c.b + 0x580),

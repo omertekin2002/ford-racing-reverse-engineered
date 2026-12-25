@@ -5,9 +5,10 @@ import json
 import os
 import sys
 
-D = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, D)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import collision_port as P
+
+D = os.path.dirname(os.path.abspath(__file__))
 
 V = json.load(open(D + "/../../../docs/original/collision-vectors.json"))
 dt = V["dt"]

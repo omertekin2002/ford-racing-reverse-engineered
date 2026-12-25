@@ -37,7 +37,7 @@ r = Ref(sys.argv[1])
 p = r.pid()
 c = collections.Counter()
 main = p
-for k in range(int(sys.argv[2]) if len(sys.argv) > 2 else 200):
+for _k in range(int(sys.argv[2]) if len(sys.argv) > 2 else 200):
     v = cw(main)
     if v:
         c[

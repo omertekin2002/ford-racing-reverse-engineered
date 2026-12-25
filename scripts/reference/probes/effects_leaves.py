@@ -3,10 +3,14 @@
 
 import sys
 import os
+import random
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from effects_port import F, Lcg32, S, SNAP, close, length
+from effects_ring import cross, norm
+from emu import Emu
 
 H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H)
-from effects_ring import *
 
 
 def throw(pos, vel, idx, rng):  # 0x46d200: ring entries idx .. idx+9
@@ -54,7 +58,7 @@ R = random.Random(2)
 e = Emu(SNAP, fpcw=0x1E7F)
 e.save()
 ok = n = 0
-for it in range(60):
+for _it in range(60):
     e.restore()
     sd = R.getrandbits(32)
     e.wu32(0x58F3D4, sd)
@@ -71,7 +75,7 @@ for it in range(60):
     L = throw(pos, vel, idx, rng)
     n += 1
     good = e.ru32(0x89B2E0) == len(L)
-    for t in range(20):
+    for _t in range(20):
         e.call(0x46D040, stack=[e.f(1 / 60)])
         [leaf_step(p, 1 / 60) for p in L]
     ar = e.ru32(0x89B2C0)

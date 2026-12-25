@@ -7,13 +7,13 @@ import sys
 import os
 import struct
 import collections
+import importlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)) + "/..")
-import importlib
+from navigate import Game
 
 M = importlib.import_module("car-tyres-suspension_model")
-from navigate import Game
 
 
 class Live:  # the emulator interface the model needs, on the live game
@@ -45,8 +45,6 @@ def pose(e, tag):
     for i in range(6):
         c = M.Car(e, i)
         p = c.v(c.b + 0x580)
-        mem = M.Mem(e)
-        B = M.mat(mem, c.b)
         w0 = c.p[0]
         n = c.v(w0 + 0x74)
         q = c.v(w0 + 0x94)
@@ -101,32 +99,47 @@ def main():
                 for t, port, fn, a in (
                     (
                         "tyre",
-                        lambda m: M.tyre(m, c, k & 3),
+                        lambda m, c=c, k=k: M.tyre(m, c, k & 3),
                         0x4FF9D0,
                         dict(eax=c.ph, edx=c.p[k & 3]),
                     ),
-                    ("contact_x", lambda m: M.contact_x(m, c), 0x5101D0, dict(eax=c.m)),
+                    (
+                        "contact_x",
+                        lambda m, c=c: M.contact_x(m, c),
+                        0x5101D0,
+                        dict(eax=c.m),
+                    ),
                     (
                         "steer",
-                        lambda m: M.steer(m, c, c.g(c.m + 0x44), c.m + 0xCC),
+                        lambda m, c=c: M.steer(m, c, c.g(c.m + 0x44), c.m + 0xCC),
                         0x50F320,
                         dict(eax=c.m, stack=[e.ru32(c.m + 0x44), c.m + 0xCC]),
                     ),
                     (
                         "ackermann",
-                        lambda m: M.ackermann(m, c, c.m + 0xCC),
+                        lambda m, c=c: M.ackermann(m, c, c.m + 0xCC),
                         0x50F870,
                         dict(eax=c.m, stack=[0, c.m + 0xCC]),
                     ),
                     (
                         "camber",
-                        lambda m: M.camber(m, c),
+                        lambda m, c=c: M.camber(m, c),
                         0x50E940,
                         dict(eax=c.m, stack=[0, g.scratch(16)]),
                     ),
-                    ("antiroll", lambda m: M.antiroll(m, c), 0x50F100, dict(eax=c.m)),
-                    ("skid", lambda m: M.skid(m, c), 0x510B50, dict(eax=c.m)),
-                    ("publish", lambda m: M.publish(m, c), 0x512AD0, dict(eax=c.m)),
+                    (
+                        "antiroll",
+                        lambda m, c=c: M.antiroll(m, c),
+                        0x50F100,
+                        dict(eax=c.m),
+                    ),
+                    ("skid", lambda m, c=c: M.skid(m, c), 0x510B50, dict(eax=c.m)),
+                    (
+                        "publish",
+                        lambda m, c=c: M.publish(m, c),
+                        0x512AD0,
+                        dict(eax=c.m),
+                    ),
                 ):
                     m = M.Mem(e)
                     port(m)

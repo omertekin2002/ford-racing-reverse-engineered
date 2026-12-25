@@ -5,7 +5,7 @@ import sys
 import os
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from camera_port import *
+from camera_port import H
 
 h = H(sys.argv[1])
 e = h.e
@@ -44,7 +44,12 @@ e.save()
 e.hook(0x524680, lambda e: 3)
 e.call(0x4E5280, eax=D, edx=1, ebx=0)
 e.wf32(0x8E3550, 1 / 60)
-upd = lambda: e.call(0x4E57A0, eax=D, stack=[e.f(1 / 60)])
+
+
+def upd():
+    return e.call(0x4E57A0, eax=D, stack=[e.f(1 / 60)])
+
+
 upd()
 print("replay:", act(), end="")
 for _ in range(8):

@@ -37,7 +37,10 @@ def sample(r):
     o = {}
     if g:
         b = r.mem(g + 0xB90, 0x90)
-        u = lambda k: struct.unpack_from("<i", b, k - 0xB90)[0]
+
+        def u(k):
+            return struct.unpack_from("<i", b, k - 0xB90)[0]
+
         o.update(
             stage=u(0xBA0),
             module=u(0xBA8),
@@ -52,7 +55,10 @@ def sample(r):
         p = r.u32(s + 4)
         if p:
             b = r.mem(p, 0x1D0)
-            f = lambda k, t="i": struct.unpack_from("<" + t, b, k)[0]
+
+            def f(k, t="i"):
+                return struct.unpack_from("<" + t, b, k)[0]
+
             o.update(
                 paused=f(0x50),
                 sflags=f(0x60) & 0xFF,

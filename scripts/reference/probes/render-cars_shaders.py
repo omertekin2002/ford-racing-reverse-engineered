@@ -177,4 +177,4 @@ if __name__ == "__main__":
         glob.glob(G + "/?SHADERS/**/*.?so", recursive=True)
     ):
         print("==", os.path.relpath(f, G))
-        print("\n".join("  " + l for l in dis(open(f, "rb").read())))
+        print("\n".join("  " + line for line in dis(open(f, "rb").read())))

@@ -6,9 +6,10 @@ import sys
 import os
 import struct
 
-H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H + "/..")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from emu import Emu
+
+H = os.path.dirname(os.path.abspath(__file__))
 
 e = Emu(
     sys.argv[1]
@@ -16,8 +17,16 @@ e = Emu(
     else H + "/../../../artifacts/reference/snap_race0",
     fpcw=0xE7F,
 )
-u = lambda a: e.ru32(a)
-fl = lambda a: e.rf32(a)
+
+
+def u(a):
+    return e.ru32(a)
+
+
+def fl(a):
+    return e.rf32(a)
+
+
 w32 = e.wu32
 wf = e.wf32
 race = u(0x592278)
@@ -29,7 +38,12 @@ js = bytearray(0x110)
 keys = bytearray(256)
 log = []
 eff = []
-args = lambda e, n: e.ru32(e.reg("esp") + 4, n)
+
+
+def args(e, n):
+    return e.ru32(e.reg("esp") + 4, n)
+
+
 stub = e.alloc(1024)
 e.u.mem_write(stub, b"\xf4" * 1024)
 

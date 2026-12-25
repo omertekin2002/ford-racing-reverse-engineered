@@ -14,7 +14,8 @@ TYPE = ["?", "AREA", "BASIC", "BUTTON", "GRAPHIC", "TEXT", "SCREEN", "LIST_BOX"]
 
 
 def tree(rd, only_top=True):
-    u = lambda a: struct.unpack("<I", rd(a, 4))[0]
+    def u(a):
+        return struct.unpack("<I", rd(a, 4))[0]
 
     def ws(a, n=80):
         if not a:
@@ -27,9 +28,16 @@ def tree(rd, only_top=True):
     def node(o, depth):
         t, d = struct.unpack("<II", rd(o, 8))
         b = rd(d, 0x1B8 if t in (3, 6, 7, 1) else 0x170)
-        U = lambda x: struct.unpack_from("<I", b, x)[0]
-        F = lambda x: struct.unpack_from("<f", b, x)[0]
-        C = lambda x: (b[x + 2], b[x + 1], b[x], b[x + 3])
+
+        def U(x):
+            return struct.unpack_from("<I", b, x)[0]
+
+        def F(x):
+            return struct.unpack_from("<f", b, x)[0]
+
+        def C(x):
+            return (b[x + 2], b[x + 1], b[x], b[x + 3])
+
         fl = U(0xA4)
         r = dict(
             obj=o,
@@ -149,7 +157,9 @@ def show(rd):
         e.append(
             ",".join(
                 f"{n}={c}"
-                for n, c in zip(("act", "draw", "ev", "e0", "e1", "e2", "e3"), r["cb"])
+                for n, c in zip(
+                    ("act", "draw", "ev", "e0", "e1", "e2", "e3"), r["cb"], strict=False
+                )
                 if c != "0x0"
             )
         )
@@ -161,7 +171,7 @@ if __name__ == "__main__":
         idx = json.load(open(sys.argv[2] + "/index.json"))
 
         def rd(a, n):
-            for b, s, p in idx:
+            for b, s, _p in idx:
                 if b <= a < b + s:
                     with open(f"{sys.argv[2]}/{b:08x}", "rb") as f:
                         f.seek(a - b)

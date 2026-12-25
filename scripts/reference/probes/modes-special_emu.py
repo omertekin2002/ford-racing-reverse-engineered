@@ -8,9 +8,10 @@ import os
 import struct
 import sys
 
-H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H + "/..")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import emu
+
+H = os.path.dirname(os.path.abspath(__file__))
 
 _E = emu.Emu
 
@@ -176,7 +177,7 @@ def overtake():
     r.w(0x8E1234, 0)
     r.w(0x8E1240, 0)
     pos(1)
-    for n in range(26):
+    for _n in range(26):
         r.w(0x8E1234, 0)
         r.tick()
         t = r.texts()
@@ -341,7 +342,6 @@ def raceline():
 def relay():
     r = R(8)  # four cars: two teams, control 5/6 and 1/2
     a = r.ais()
-    keep = [r.player, a[0], a[1], a[2]]
     t = {r.player: (0, 5), a[0]: (0, 6), a[1]: (1, 1), a[2]: (1, 2)}
     for c in r.cars:
         tm, ct = t.get(c, (9, 4))
@@ -503,11 +503,12 @@ def skills():
 
 def seconds():
     r = R(10)
-    n = {1: 10, 2: 0, 3: 0, 4: 4}
     for diff in (1, 2, 3):
         for good in (10, 12, 15, 20):
             r = R(10, diff=diff)
-            r.e.hook(0x4ED050, lambda e: {1: good, 4: 4}.get(e.reg("eax"), 0))
+            r.e.hook(
+                0x4ED050, lambda e, good=good: {1: good, 4: 4}.get(e.reg("eax"), 0)
+            )
             r.init()
             print(
                 "diff",

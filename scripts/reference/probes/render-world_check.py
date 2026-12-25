@@ -5,9 +5,10 @@ off-screen flare rejection and depth offset.  venv/bin/python render-world_check
 import sys
 import os
 
-H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H + "/..")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from emu import Emu
+
+H = os.path.dirname(os.path.abspath(__file__))
 
 e = Emu(
     sys.argv[1] if len(sys.argv) > 1 else H + "/../../../artifacts/reference/snap_race0"

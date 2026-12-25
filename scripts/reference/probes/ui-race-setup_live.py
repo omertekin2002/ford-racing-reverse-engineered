@@ -14,9 +14,11 @@ import contextlib
 import importlib.util
 import struct
 
-H = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [H + "/..", H]
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from fr3ref import Ref
+
+H = os.path.dirname(os.path.abspath(__file__))
 
 sp = importlib.util.spec_from_file_location("t", H + "/ui-engine_tree.py")
 T = importlib.util.module_from_spec(sp)

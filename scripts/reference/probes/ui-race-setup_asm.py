@@ -6,7 +6,6 @@ usage: ~/.local/share/fr3-tools/venv/bin/python ui-race-setup_asm.py START END|+
 import sys
 import os
 import re
-import json
 import struct
 import importlib.util
 
@@ -93,12 +92,6 @@ F = {
 
 def slots():
     out = {}
-    man = {
-        0x8C9CF0: "setDRAWABLE",
-        0x8C9B30: "setUSERPTR",
-        0x8C9B10: "getUSERPTR",
-        0x8CAE50: "setTEXTURE",
-    }
     for sl in range(0x8C86F0, 0x8CB970, 0x20):
         f = m.u32(sl + 12)
         b = m.rd(f, 160) if 0x401000 <= f < 0x542000 else None
@@ -131,8 +124,8 @@ def slots():
 
 
 NAMES = {}
-for l in open(H + "/../../../docs/original/names.tsv", encoding="utf8"):
-    p = l.rstrip("\n").split("\t")
+for line in open(H + "/../../../docs/original/names.tsv", encoding="utf8"):
+    p = line.rstrip("\n").split("\t")
     try:
         NAMES[int(p[0], 16)] = p[1]
     except (ValueError, IndexError):

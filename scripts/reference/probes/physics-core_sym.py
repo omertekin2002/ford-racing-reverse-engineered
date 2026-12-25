@@ -18,10 +18,15 @@ SEC = [
     (0x544000, 0x141E00, 0x57800),
     (0x8FE000, 0x199600, 0x16800),
 ]
-off = lambda va: next((o + va - v for v, o, s in SEC if v <= va < v + s), None)
+
+
+def off(va):
+    return next((o + va - v for v, o, s in SEC if v <= va < v + s), None)
+
+
 N = {}
-for l in open(R + "/docs/original/names.tsv"):
-    p = l.rstrip("\n").split("\t")
+for line in open(R + "/docs/original/names.tsv"):
+    p = line.rstrip("\n").split("\t")
     if len(p) > 1:
         N[int(p[0], 16)] = p[1]
 s = sorted(asm)
@@ -68,9 +73,9 @@ def show(a):
     lines = asm[a]
     print(f"\n=== {a:08x} {N.get(a, '')}")
     tg = {}
-    for l in lines:
-        for h in re.findall(r" J\w+ 0x([0-9a-f]{8})", l):
-            tg.setdefault(int(h, 16), []).append(int(l[:8], 16))
+    for line in lines:
+        for h in re.findall(r" J\w+ 0x([0-9a-f]{8})", line):
+            tg.setdefault(int(h, 16), []).append(int(line[:8], 16))
     regs = {r: r.lower() for r in REG}
     st = []
     saved = {}
@@ -152,10 +157,10 @@ def show(a):
         for r in REG:
             regs[r] = q.sub(m + "~", regs[r])
 
-    for i, l in enumerate(lines):
-        ad = int(l[:8], 16)
-        by = l.split()[1]
-        t = re.sub(r"^\S+\s+\S+\s+", "", l).strip()
+    for line in lines:
+        ad = int(line[:8], 16)
+        by = line.split()[1]
+        t = re.sub(r"^\S+\s+\S+\s+", "", line).strip()
         t = t.replace("float ptr", "dword ptr")
         op, _, rest = t.partition(" ")
         args = [x for x in re.split(r",(?![^\[]*\])", rest)] if rest else []
@@ -192,22 +197,27 @@ def show(a):
             m1 = int(by[2:4], 16) if len(by) > 3 else 0
             r1 = (m1 >> 3) & 7
             ismem = m1 < 0xC0 and b0 != 0x9B
-            P = lambda x: (
-                x
-                if re.fullmatch(r"[\w.:{}@-]*(\[\])?|-?(sqrt|abs)\(\)", strip(x))
-                and not re.search(r".-", strip(x))
-                else f"({x})"
-            )
-            B = lambda k, x, y: [
-                f"{P(x)}+{P(y)}",
-                f"{P(x)}*{P(y)}",
-                None,
-                None,
-                f"{P(x)}-{P(y)}",
-                f"{P(y)}-{P(x)}",
-                f"{P(x)}/{P(y)}",
-                f"{P(y)}/{P(x)}",
-            ][k]
+
+            def P(x):
+                return (
+                    x
+                    if re.fullmatch(r"[\w.:{}@-]*(\[\])?|-?(sqrt|abs)\(\)", strip(x))
+                    and not re.search(r".-", strip(x))
+                    else f"({x})"
+                )
+
+            def B(k, x, y, P=P):
+                return [
+                    f"{P(x)}+{P(y)}",
+                    f"{P(x)}*{P(y)}",
+                    None,
+                    None,
+                    f"{P(x)}-{P(y)}",
+                    f"{P(y)}-{P(x)}",
+                    f"{P(x)}/{P(y)}",
+                    f"{P(y)}/{P(x)}",
+                ][k]
+
             try:
                 if op == "FWAIT":
                     continue
@@ -434,8 +444,8 @@ def raw(
         text=True,
     ).stdout
     r = []
-    for l in o.splitlines():
-        m = re.match(r"\s*([0-9a-f]+):\t([0-9a-f ]+?)\s*\t(.*)", l)
+    for line in o.splitlines():
+        m = re.match(r"\s*([0-9a-f]+):\t([0-9a-f ]+?)\s*\t(.*)", line)
         if not m:
             continue
         t = re.sub(r"\s*[#<].*", "", m[3]).strip()

@@ -13,14 +13,22 @@ import math
 import random
 import numpy as np
 
-H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H + "/..")
-np.seterr(all="ignore")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from emu import Emu
 
-F = lambda x: float(np.float32(x))
+H = os.path.dirname(os.path.abspath(__file__))
+np.seterr(all="ignore")
+
+
+def F(x):
+    return float(np.float32(x))
+
+
 SNAP = H + "/../../../artifacts/reference/snap_race0"
-TR = lambda x: int(x)  # 0x5336da + fistp = truncate toward zero
+
+
+def TR(x):
+    return int(x)  # 0x5336da + fistp = truncate toward zero
 
 
 def S(x):  # store as f32, toward zero
@@ -133,8 +141,15 @@ def spawn(em, fx, pos, age, rng):
         b = S((rng.r() - 0.5) * em["spread"] * 2)
         m = dir_matrix(em["dir"])
         sb, cb, sa, ca = S(math.sin(b)), S(math.cos(b)), S(math.sin(a)), S(math.cos(a))
-        l = [S(cb * sa * em["speed"]), S(sb * em["speed"]), S(cb * ca * em["speed"])]
-        v = [S(l[0] * m[0][i] + l[1] * m[1][i] + l[2] * m[2][i]) for i in range(3)]
+        local = [
+            S(cb * sa * em["speed"]),
+            S(sb * em["speed"]),
+            S(cb * ca * em["speed"]),
+        ]
+        v = [
+            S(local[0] * m[0][i] + local[1] * m[1][i] + local[2] * m[2][i])
+            for i in range(3)
+        ]
     p["vel"] = v
     return p
 
@@ -206,8 +221,8 @@ def lit(
 ):  # 0x5181d0: light = 3 floats r,g,b (ambient + directional, 0..2)
     a, r, g, b = argb >> 24, argb >> 16 & 255, argb >> 8 & 255, argb & 255
     o = []
-    for c, l in zip((r, g, b), light):
-        x = clamp255(F(c) * F(l))
+    for c, lit in zip((r, g, b), light, strict=False):
+        x = clamp255(F(c) * F(lit))
         o.append(TR(F(c) + (x - F(c)) * F(k)) & 255)
     return a << 24 | o[0] << 16 | o[1] << 8 | o[2]
 
@@ -278,8 +293,8 @@ def smoke_intensity(
 
 
 def rubber(w, m, light, rng):  # 0x5189b0: emitter settings of tyre smoke, None = off
-    I = min(F(w["amount"]), F(1))
-    a = TR(I * I * F(96))
+    strength = min(F(w["amount"]), F(1))
+    a = TR(strength * strength * F(96))
     if w["amount"] <= 0 or a <= 0:
         return None
     col = lit(a << 24 | 0xDCE2EE, light, 0.75)
@@ -332,17 +347,19 @@ def wheel_effect(kind, w, m, light, rng, big, overhang):
             cols=[w["tex"]],
         )
     if kind == "stream":
-        v = [(q * F(2) if right else -(q * F(2))) + uu for q, uu in zip(r, u)]
+        v = [
+            (q * F(2) if right else -(q * F(2))) + uu
+            for q, uu in zip(r, u, strict=False)
+        ]
         n = F(1) / length(v)
         k = (F(0.0153846154) * sp) * F(3)
         return dict(em="STREAM", pos=pos, vel=[k * (q * n) for q in v], cols=[])
     v = [(sp * F(0.5)) * F(q) for q in w["dir"]]
     low = w["i"] != big
-    c = scaled if kind != "mud" else None
     col = lit(jitter(w["ground"], rng), light, 0.75)
     if low and w["i"] < 2:
         k = sp * F(0.1)
-        v = [q + (rr * k if right else -(rr * k)) for q, rr in zip(v, r)]
+        v = [q + (rr * k if right else -(rr * k)) for q, rr in zip(v, r, strict=False)]
     if kind != "mud":
         return dict(
             em=kind.upper() + "_LOW" * low, pos=pos, vel=v, cols=[scaled(col, 1.4)]
@@ -376,8 +393,13 @@ class Orig:
         for i in range(e.ru32(0x590648)):
             a = 0x899330 + i * 0xF8
             b = e.r(a, 0xF8)
-            g = lambda k: struct.unpack_from("<f", b, k)[0]
-            u = lambda k: struct.unpack_from("<I", b, k)[0]
+
+            def g(k, b=b):
+                return struct.unpack_from("<f", b, k)[0]
+
+            def u(k, b=b):
+                return struct.unpack_from("<I", b, k)[0]
+
             o.append(
                 dict(
                     i=i,
@@ -411,9 +433,9 @@ def close(a, b, eps=2e-6):
 
 def check():
     R = random.Random(5)
-    O = Orig()
-    e = O.e
-    fx = O.effects()
+    orig = Orig()
+    e = orig.e
+    fx = orig.effects()
     res = {}
 
     def rec(n, ok):
@@ -427,7 +449,7 @@ def check():
             t = F(j / 100)
             rec("curve", close(curve(k, t), e.call(h, stack=[e.f(float(t))]).st0))
     # emitters + particles: one group with one emitter, own list head
-    for it in range(300):
+    for _it in range(300):
         e.restore()
         x = R.choice(fx)
         g = e.alloc(0x60)
@@ -462,7 +484,8 @@ def check():
         ok = True
         prev = None
         e.wf32(0x89C470, 0.0)
-        for tick in range(R.choice([3, 30, 90])):
+        ticks = R.choice([3, 30, 90])
+        for _tick in range(ticks):
             e.call(0x46DC60, stack=[e.f(dt), 0, 0])
             ages, timer = spawn_times(timer, x["rate"], dt)
             old = (
@@ -522,11 +545,11 @@ def check():
                 "dt",
                 dt,
                 "tick",
-                tick,
+                ticks - 1,
                 [(i, p["pos"], p["vel"], p["size"]) for i, p in enumerate(P)][:2],
                 e.rf32(e.ru32(g + 4), 20),
             )
-    for it in range(400):
+    for _it in range(400):
         e.restore()
         c = R.getrandbits(32)
         k = R.uniform(0, 1.6)
@@ -549,7 +572,7 @@ def check():
         B = [R.uniform(0, 1.2) for _ in range(3)]
         e.wf32(ar + 0x30, *A)
         e.wf32(ar + 0x40, *B)
-        L = [F(b) + F(a) for a, b in zip(A, B)]
+        L = [F(b) + F(a) for a, b in zip(A, B, strict=False)]
         rec(
             "0x5181d0 lit",
             e.call(0x5181D0, eax=car, edx=c, stack=[e.f(0.75)]).eax == lit(c, L, 0.75),
@@ -644,7 +667,7 @@ def check():
         "SNOW",
         "SNOW_LOW",
     ]
-    for it in range(1000):
+    for _it in range(1000):
         e.restore()
         kind, fn = R.choice(
             [
@@ -667,7 +690,7 @@ def check():
         B = [R.uniform(0, 1.2) for _ in range(3)]
         e.wf32(ar + 0x30, *A)
         e.wf32(ar + 0x40, *B)
-        L = [F(b) + F(a) for a, b in zip(A, B)]
+        L = [F(b) + F(a) for a, b in zip(A, B, strict=False)]
         W = e.alloc(0x60)
         fxp = e.alloc(0x40)
         mat = e.alloc(64)
@@ -697,12 +720,12 @@ def check():
             e.wf32(mat + 16 * i, *[float(q) for q in M[i]], 0.0)
         e.wu32(0x8F7030, mat)
         ems = [e.alloc(0xB0) for _ in names]
-        for i, q in enumerate(ems):
+        for _i, q in enumerate(ems):
             e.w(q, bytes(0xB0))
             e.wu32(q + 0x88, 3, 3, 3)
         e.wu32(fxp + 0x18, *ems)
         e.wu32(0x899220, s)
-        e.hook(0x519EC0, lambda e: 3 if ov > 0.9 else 1)
+        e.hook(0x519EC0, lambda e, ov=ov: 3 if ov > 0.9 else 1)
         e.call(fn, eax=W, edx=big)
         r = wheel_effect(
             kind,
@@ -713,7 +736,7 @@ def check():
             big,
             F(ov),
         )
-        on = [n for n, q in zip(names, ems) if e.ru32(q)]
+        on = [n for n, q in zip(names, ems, strict=False) if e.ru32(q)]
         if r is None:
             rec("wheel " + kind, not on)
             continue
@@ -750,8 +773,8 @@ if __name__ == "__main__":
             for k in range(11)
         ]
         print("lcg16 from 1:", [Lcg16.i(r) for r in [Lcg16(1)] for _ in range(4)])
-        O = Orig()
-        fx = {x["name"]: x for x in O.effects()}
+        game = Orig()
+        fx = {x["name"]: x for x in game.effects()}
         for name, v, seed in (
             ("RUBBER", (3.0, 0.0, 4.0), 1234),
             ("SAND", (0.0, 0.0, 10.0), 1234),

@@ -32,16 +32,24 @@ SEC = [
     (0x544000, 0x141E00, 0x57800),
     (0x8FE000, 0x199600, 0x16800),
 ]
-off = lambda va: next((o + va - v for v, o, s in SEC if v <= va < v + s), None)
-vaof = lambda o: next((v + o - f for v, f, s in SEC if f <= o < f + s), None)
+
+
+def off(va):
+    return next((o + va - v for v, o, s in SEC if v <= va < v + s), None)
+
+
+def vaof(o):
+    return next((v + o - f for v, f, s in SEC if f <= o < f + s), None)
+
+
 NAMES = os.environ.get("FR3_NAMES") or REPO + "/docs/original/names.tsv"
 
 
 def names():
     d = {}
     if os.path.exists(NAMES):
-        for l in open(NAMES):
-            p = l.rstrip("\n").split("\t")
+        for line in open(NAMES):
+            p = line.rstrip("\n").split("\t")
             d[int(p[0], 16)] = p[1:]
     return d
 
@@ -63,19 +71,19 @@ def load():
         }
     asm = {}
     cur = None
-    for l in open(G + "wat/disassembly.txt"):
-        if l[0] == ";":
-            cur = int(l.split()[1], 16)
+    for line in open(G + "wat/disassembly.txt"):
+        if line[0] == ";":
+            cur = int(line.split()[1], 16)
             asm[cur] = []
-        elif l.strip():
-            asm[cur].append(l.rstrip())
+        elif line.strip():
+            asm[cur].append(line.rstrip())
     ref = {}
     for f, ls in asm.items():
-        for l in ls:
-            for h in re.findall(r"0x([0-9a-f]{6,8})", l[42:]):
+        for line in ls:
+            for h in re.findall(r"0x([0-9a-f]{6,8})", line[42:]):
                 v = int(h, 16)
                 if 0x401000 <= v < 0x915000:
-                    ref.setdefault(v, []).append((f, l))
+                    ref.setdefault(v, []).append((f, line))
     r = (dec, asm, ref)
     pickle.dump(r, open(c, "wb"))
     return r
@@ -138,7 +146,8 @@ def main():
             t,
         )
 
-    nm = lambda v: f"{v:08x} {N.get(v, [''])[0]}"
+    def nm(v):
+        return f"{v:08x} {N.get(v, [''])[0]}"
 
     def addr(x):
         try:
@@ -156,8 +165,8 @@ def main():
         if "--asm" in a:
             print(
                 "\n".join(
-                    rn(re.sub(r"0x00([4-8][0-9a-f]{5})", r"DAT_00\1", l))
-                    for l in asm[v]
+                    rn(re.sub(r"0x00([4-8][0-9a-f]{5})", r"DAT_00\1", line))
+                    for line in asm[v]
                 )
             )
         else:
@@ -169,12 +178,14 @@ def main():
                 )
             )
     elif a[0] == "x":
-        for f, l in ref.get(addr(a[1]), []):
-            print(nm(f), "::", l)
+        for f, line in ref.get(addr(a[1]), []):
+            print(nm(f), "::", line)
     elif a[0] == "c":
         v = fn(addr(a[1]))
         for t in dict.fromkeys(
-            int(m[1], 16) for l in asm[v] if (m := re.search(r"CALL 0x([0-9a-f]+)", l))
+            int(m[1], 16)
+            for line in asm[v]
+            if (m := re.search(r"CALL 0x([0-9a-f]+)", line))
         ):
             print(nm(t))
     elif a[0] == "s":

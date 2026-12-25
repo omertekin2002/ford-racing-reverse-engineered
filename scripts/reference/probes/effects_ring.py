@@ -4,10 +4,14 @@ as float32 Python, checked against the original in the emulator.  effects_ring.p
 
 import sys
 import os
+import math
+import random
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from effects_port import F, Lcg32, S, SNAP, TR, close, length
+from emu import Emu
 
 H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H)
-from effects_port import *
 
 
 def cross(a, b):
@@ -35,7 +39,6 @@ class Sparks:
         d = norm([-q for q in v])
         a = cross(d, up)
         n = cross(d, a)
-        n2 = n
         k = min(max(sp + F(-15), F(0)), F(30))
         if sp + F(-15) <= 0:
             k = F(0)
@@ -109,13 +112,13 @@ def spark_quad(
     if not i & 0x20:
         al = al << 2 & 255
     L = L * F(0.8)
-    A = [r + q * w for r, q in zip(rel, s)]
-    B = [r - q * w for r, q in zip(rel, s)]
+    A = [r + q * w for r, q in zip(rel, s, strict=False)]
+    B = [r - q * w for r, q in zip(rel, s, strict=False)]
     T = [q * L for q in p["tail"]]  # raw tail, not its direction
     return [
         (A, 0, 0),
-        ([x + y for x, y in zip(A, T)], 1, 0),
-        ([x + y for x, y in zip(B, T)], 1, 1),
+        ([x + y for x, y in zip(A, T, strict=False)], 1, 0),
+        ([x + y for x, y in zip(B, T, strict=False)], 1, 1),
         (B, 0, 1),
     ], al << 24 | 0xFF0000 | gb << 8 | gb
 
@@ -279,7 +282,7 @@ def check2():
                 (0x428910, 0),
             )
         ]
-        e.hook(0x41E260, lambda e: buf)
+        e.hook(0x41E260, lambda e, buf=buf: buf)
         e.call(0x471850, eax=r)
         cam = e.rf32(e.ru32(0x751884) + 0x30, 3)
         q = buf
@@ -294,7 +297,7 @@ def check2():
                 X, U0, V0 = Q[j]
                 rec(
                     "spark vertex",
-                    all(abs(a - float(b)) < 2e-3 for a, b in zip(w, X))
+                    all(abs(a - float(b)) < 2e-3 for a, b in zip(w, X, strict=False))
                     and uv == (U0, V0)
                     and cc == col,
                 )
@@ -314,7 +317,7 @@ def check2():
                     )
     e.restore()
     e.hooks.clear()
-    for it in range(4):
+    for _it in range(4):
         e.restore()
         s0 = e.ru32(0x89B240)
         arr = e.ru32(s0)
@@ -341,8 +344,8 @@ def check2():
         e.wu32(pp, q, 0)
         ok = True
         dv = [R.uniform(-1, 1), R.uniform(-0.05, 0.05), 0.5]
-        for t in range(90):
-            cam = [a + b for a, b in zip(cam, dv)]
+        for _t in range(90):
+            cam = [a + b for a, b in zip(cam, dv, strict=False)]
             e.wf32(q, *cam, 1.0)
             e.call(0x46B4A0, eax=1, edx=pp, stack=[e.f(1 / 60)])
             snow_step(P, st, cam, 1 / 60, rng)

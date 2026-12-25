@@ -14,8 +14,14 @@ import random
 import struct
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-f32 = lambda x: struct.unpack("<f", struct.pack("<f", x))[0]
-clamp01 = lambda x: 0.0 if x < 0 else 1.0 if x > 1 else x
+
+
+def f32(x):
+    return struct.unpack("<f", struct.pack("<f", x))[0]
+
+
+def clamp01(x):
+    return 0.0 if x < 0 else 1.0 if x > 1 else x
 
 
 def rint(x):
@@ -57,7 +63,10 @@ def engine_channel(t, s, snd, car, rate):
     freq = rint(f32(k * car["rpm"]))
     v = 0.0
     p = snd["pitch"]
-    vol = lambda x: fade(x, s["points"]) * s["max"]
+
+    def vol(x):
+        return fade(x, s["points"]) * s["max"]
+
     if t in (1, 3):
         v = vol(r) * fade(L, snd["xf"][t])
         freq = rint(f32(freq * p))
@@ -327,7 +336,7 @@ if __name__ == "__main__":
                     ),
                 )
             )
-        e.hook(0x49C5A0, lambda _: 1 if it % 5 else 4)
+        e.hook(0x49C5A0, lambda _, it=it: 1 if it % 5 else 4)
         e.call(0x4948D0)
         for c in cars:
             S = c["S"]
@@ -501,7 +510,7 @@ if __name__ == "__main__":
     em = e.alloc(0x38)
     L = e.alloc(0x58)
     P = e.alloc(16)
-    for i in range(500):
+    for _i in range(500):
         ang = R.uniform(0, 6.28)
         right = [f32(math.cos(ang)), 0.0, f32(math.sin(ang))]
         lp = [f32(R.uniform(-50, 50)) for _ in range(3)]

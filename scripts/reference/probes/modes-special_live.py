@@ -144,7 +144,6 @@ try:
     )
 
     def cars():
-        o = []
         s = r.u32(r.u32(0x592278) + 4)
         return r.u32(s + 0x1B4)
 

@@ -1,15 +1,15 @@
 """Check the text-number parser (port.number = 0x42d430) against the MASS values the running game holds (snapshot race0)."""
 
+import importlib.util
 import os
+import re
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from emu import Emu
 
 os.chdir(os.path.dirname(os.path.abspath(__file__)) + "/../../..")
-import sys
-import re
-import struct
-
-sys.path.insert(0, "scripts/reference")
-sys.path.insert(0, "scripts/reference/probes")
-import importlib.util
 
 s = importlib.util.spec_from_file_location(
     "port", "scripts/reference/probes/physics-core_port.py"
@@ -17,7 +17,6 @@ s = importlib.util.spec_from_file_location(
 P = importlib.util.module_from_spec(s)
 s.loader.exec_module(P)
 S, A, M, D = P.S, P.A, P.M, P.D
-from emu import Emu
 
 e = Emu("artifacts/reference/snap_race0", fpcw=0x1E7F)
 txt = open("game/DATA/ASCII/CARS/BODYDATA.DAT", errors="replace").read()
@@ -42,7 +41,7 @@ for i in range(10):
             v = e.rf32(nd + 4, 3) + (e.rf32(nd + 0x14),)
             w = L[k]
             w = (w[2], w[3], w[4], w[1])
-            for x, y in zip(v, w):
+            for x, y in zip(v, w, strict=False):
                 tot += 1
                 b64 += P.number(y) != x
                 up += P.f32(float(y)) != x

@@ -35,7 +35,12 @@ def f(a):
 
 
 t0 = time.time()
-log = lambda *a: print(f"{time.time() - t0:8.3f}", *a, flush=True)
+
+
+def log(*a):
+    return print(f"{time.time() - t0:8.3f}", *a, flush=True)
+
+
 runs = []
 stop = False
 
@@ -285,7 +290,10 @@ if __name__ == "__main__":
             A = runs[0]["S"]
             B = next(c for c in runs if c["mode"] == 3)["S"]
             k = sorted(set(A) & set(B))
-            dist = lambda p, q: sum((x - y) ** 2 for x, y in zip(p, q)) ** 0.5
+
+            def dist(p, q):
+                return sum((x - y) ** 2 for x, y in zip(p, q, strict=False)) ** 0.5
+
             for t in k[:: max(1, len(k) // 25)]:
                 for d in (-1, 0, 1):
                     if t + d in B and A[t][1] == B[t + d][1]:
@@ -293,6 +301,7 @@ if __name__ == "__main__":
                         break
                 else:
                     m = "max diff per car " + " ".join(
-                        "%.4g" % dist(p, q) for p, q in zip(A[t][1], B[t][1])
+                        "%.4g" % dist(p, q)
+                        for p, q in zip(A[t][1], B[t][1], strict=False)
                     )
                 log("tick", t, "states", A[t][0], B[t][0], m)

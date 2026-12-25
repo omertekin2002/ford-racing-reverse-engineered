@@ -9,9 +9,10 @@ import contextlib
 import importlib.util
 import time
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from navigate import Game
+
 H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H + "/..")
-from navigate import Game, MODULES
 
 sp = importlib.util.spec_from_file_location("t", H + "/ui-engine_tree.py")
 T = importlib.util.module_from_spec(sp)

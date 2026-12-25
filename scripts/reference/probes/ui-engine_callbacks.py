@@ -6,7 +6,7 @@ usage: ~/.local/share/fr3-tools/venv/bin/python ui-engine_callbacks.py"""
 import re
 import struct
 import os
-from capstone import *
+from capstone import CS_ARCH_X86, CS_MODE_32, Cs
 
 H = os.path.dirname(os.path.abspath(__file__))
 EXE = open(H + "/../../../game/fr3.exe", "rb").read()
@@ -16,7 +16,12 @@ SEC = [
     (0x544000, 0x141E00, 0x57800),
     (0x8FE000, 0x199600, 0x16800),
 ]
-off = lambda va: next((o + va - v for v, o, s in SEC if v <= va < v + s), None)
+
+
+def off(va):
+    return next((o + va - v for v, o, s in SEC if v <= va < v + s), None)
+
+
 SL = {
     0x8CA330: "activate(+fc)",
     0x8CA4D0: "draw(+100)",

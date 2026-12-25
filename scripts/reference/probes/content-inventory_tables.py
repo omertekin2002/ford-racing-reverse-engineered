@@ -3,13 +3,17 @@
 
 import json
 import sys
-import re
 
 d = json.load(open(sys.argv[1]))
 C, T = d["cars"], d["tracks"]
 SF = "INVALID DIRT_ALASKA GRAVEL_ALASKA SNOW_ALASKA SNOW_DRIVEABLE_ALASKA STREAM_ALASKA TARMAC_ALASKA WOOD_ALASKA CONCRETE_ENGLAND DIRT_ENGLAND GRASS_ENGLAND GRASS_GRIPPY_ENGLAND GRAVEL_ENGLAND LEAVES_ENGLAND TARMAC_ENGLAND TARMAC_MOTORWAY_ENGLAND DIRT_JAPAN GRASS_JAPAN TARMAC_JAPAN CONCRETE_OVAL GRASS_OVAL KERB_OVAL SAND_OVAL TARMAC_OVAL DIRT_PACIFIC GRASS_LONG_PACIFIC GRASS_SHORT_PACIFIC SAND_PACIFIC SAND_WET_PACIFIC SEA_BED_PACIFIC SEA_SHORE_PACIFIC STREAM_FAST_PACIFIC STREAM_PACIFIC TARMAC_PACIFIC WOOD_PACIFIC CONCRETE GRASS GRAVEL PAVING STONE STREAM TARMAC WATERFALL WOOD UNKNOWN".split()
 TR = ["INVALID", "OFFROAD", "OVAL", "ROAD"]
-esc = lambda s: str(s).replace("|", "\\|")
+
+
+def esc(s):
+    return str(s).replace("|", "\\|")
+
+
 if sys.argv[2] == "tracks":
     k = {}
     print(
@@ -42,9 +46,9 @@ else:
         k[c["cls"]] = i + 1
         L = c["liveries"]
         if len({p for _, p in L}) == 1 and len(L) > 1:
-            lv = " ".join(l for l, _ in L) + " :" + L[0][1]
+            lv = " ".join(livery for livery, _ in L) + " :" + L[0][1]
         else:
-            lv = " ".join(f"{l}:{p}" for l, p in L)
+            lv = " ".join(f"{livery}:{p}" for livery, p in L)
         lv = lv.replace("DEFAULT", "*")
         tc = "" if c["time_cls"] == c["cls"] else f" (time {c['time_cls']})"
         print(

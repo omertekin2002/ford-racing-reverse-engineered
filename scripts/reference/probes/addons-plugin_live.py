@@ -8,9 +8,10 @@ import time
 import struct
 import traceback
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from navigate import Game
+
 H = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [H + "/.."]
-from navigate import Game, B
 
 out = os.path.realpath(H + "/../../../artifacts/reference/work/addons-plugin-check")
 os.makedirs(out, exist_ok=True)
@@ -27,7 +28,10 @@ def part(f):
 
 with Game(int(sys.argv[1]), size=os.environ.get("SIZE", "640x480"), index=0) as g:
     D = (0x4AB485 + struct.unpack("<i", g.rd(0x4AB481, 4))[0]) - 0x100014D0
-    P = lambda a: a + D
+
+    def P(a):
+        return a + D
+
     print(
         "plugin at",
         hex(P(0x10000000)),
@@ -36,26 +40,32 @@ with Game(int(sys.argv[1]), size=os.environ.get("SIZE", "640x480"), index=0) as 
         "layout flag code 4a1e40",
         g.rd(0x4A1E40, 6).hex(),
     )
-    views = lambda: [
-        (
-            i,
-            [round(x, 3) for x in g._f(0x8F3610 + 0x2C0 * i, 4)],
-            g._f(0x8F3600 + 0x2C0 * i + 0x248, 3),
-        )
-        for i in range(6)
-        if g._u(0x8F3600 + 0x2C0 * i)
-    ]
+
+    def views():
+        return [
+            (
+                i,
+                [round(x, 3) for x in g._f(0x8F3610 + 0x2C0 * i, 4)],
+                g._f(0x8F3600 + 0x2C0 * i + 0x248, 3),
+            )
+            for i in range(6)
+            if g._u(0x8F3600 + 0x2C0 * i)
+        ]
+
     g.unlock_all()
 
     def wheel():
         g.screen("CAR_SELECT", car="COBRA")
         g.key("Return")
         time.sleep(3)
-        page = lambda: (
-            g._u(P(0x100A5490)),
-            g._u(0x591AF0),
-            g.rd(P(0x100C9808), 24).decode("utf-16le"),
-        )
+
+        def page():
+            return (
+                g._u(P(0x100A5490)),
+                g._u(0x591AF0),
+                g.rd(P(0x100C9808), 24).decode("utf-16le"),
+            )
+
         print("car page", page())
         for v in (-1.0, -1.0, 1.0, 1.0):
             g.wf(0x590804, v)
@@ -105,23 +115,25 @@ with Game(int(sys.argv[1]), size=os.environ.get("SIZE", "640x480"), index=0) as 
     part(clock)
 
     def freecam():
-        st = lambda t: print(
-            t,
-            "on",
-            g._u(P(0x100C95B4)),
-            "pos",
-            [round(x, 2) for x in g._f(P(0x100C9600), 3)],
-            "yaw pitch roll",
-            [round(x, 4) for x in g._f(P(0x100C95F4), 3)],
-            "fov",
-            g._f(P(0x100C960C)),
-            "frozen",
-            g._u(0x5948A8),
-            "game cam",
-            [round(x, 2) for x in g._f(0x8F3600 + 0x258 + 48, 3)],
-            "far",
-            g._f(0x515F1D),
-        )
+        def st(t):
+            return print(
+                t,
+                "on",
+                g._u(P(0x100C95B4)),
+                "pos",
+                [round(x, 2) for x in g._f(P(0x100C9600), 3)],
+                "yaw pitch roll",
+                [round(x, 4) for x in g._f(P(0x100C95F4), 3)],
+                "fov",
+                g._f(P(0x100C960C)),
+                "frozen",
+                g._u(0x5948A8),
+                "game cam",
+                [round(x, 2) for x in g._f(0x8F3600 + 0x258 + 48, 3)],
+                "far",
+                g._f(0x515F1D),
+            )
+
         if g.race_state != 3:
             g.race("JAPBF", car="COBRA", ai=5)
             g.wait_go(freeze=False)

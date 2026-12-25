@@ -3,13 +3,13 @@
 
 import math
 import os
-import struct
 import sys
 
-H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H + "/..")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from emu import Emu
 from unicorn.x86_const import UC_X86_REG_ESI
+
+H = os.path.dirname(os.path.abspath(__file__))
 
 e = Emu(H + "/../../../artifacts/reference/snap_race0", fpcw=0x1E7F)
 f = e.f

@@ -4,11 +4,11 @@
 
 import sys
 import os
-import struct
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from emu import Emu
 
 H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(H, ".."))
-from emu import Emu
 
 e = Emu(
     sys.argv[1]
@@ -16,15 +16,26 @@ e = Emu(
     else os.path.join(H, "../../../artifacts/reference/snap_race0"),
     fpcw=0x1E7F,
 )
-W32 = lambda: e.ru32(0x90 and (e.reg("esp")), 12)
+
+
+def W32():
+    return e.ru32(0x90 and (e.reg("esp")), 12)
+
+
 e.hook(0x51D660, lambda e: print("  preload speech", e.reg("eax")))
 order = []
 
 
 def dump(p, seen, depth=0):
-    f = lambda o: e.rf32(p + o)
-    u = lambda o: e.ru32(p + o)
-    b = lambda o: e.r(p + o, 1)[0]
+    def f(o):
+        return e.rf32(p + o)
+
+    def u(o):
+        return e.ru32(p + o)
+
+    def b(o):
+        return e.r(p + o, 1)[0]
+
     anim = u(0x30)
     print(
         f"{'  ' * depth}{p:08x} x={f(0x10):g} y={f(0x14):g} dur={f(0x18):.4f} speech(+3c)={u(0x3C):#x} head0={u(0):#x} fx(+38)={u(0x38)} cb(+5c)={u(0x5C):#x} colour(+50)={u(0x50):#x} slide={b(10)}:({f(0x20):g},{f(0x24):g}) ease(+7,+8)={b(7)},{b(8)} scale={b(9)} flags={e.ru32(anim)} s1=({e.rf32(anim + 4):g},{e.rf32(anim + 8):g}) s2=({e.rf32(anim + 12):g},{e.rf32(anim + 16):g}) spr={u(0x40):#x} n={u(0x44)} +5={b(5)} +6={b(6)} +d={b(13)} +e={b(14)}"
@@ -37,12 +48,12 @@ def dump(p, seen, depth=0):
 if __name__ == "__main__":
     e.save()
     lists = (0x8FBB2C, 0x8FBB28)
-    for l in lists:
-        e.wu32(l, 0)
+    for head_ptr in lists:
+        e.wu32(head_ptr, 0)
     e.call(0x531670)
-    for l in lists:
-        p = e.ru32(l)
-        print("list", hex(l))
+    for head_ptr in lists:
+        p = e.ru32(head_ptr)
+        print("list", hex(head_ptr))
         L = []
         while p:
             L.append(p)
@@ -54,17 +65,18 @@ if __name__ == "__main__":
     for ft in map(
         float.fromhex, ("0x1.0ff97p-7", "0x1.0ff97p-6", "0x1.10cb28p-5")
     ):  # table entries 1 (>=120 Hz), 13 (60 Hz), 23 (30 fps)
-        for l in lists:
-            e.wu32(l, 0)
+        for head_ptr in lists:
+            e.wu32(head_ptr, 0)
         # refill the free list the snapshot had: reuse the original allocator state by restoring memory
         e.restore()
         e.save()
-        for l in lists:
-            e.wu32(l, 0)
+        for head_ptr in lists:
+            e.wu32(head_ptr, 0)
         e.call(0x531670)
         e.wf32(0x8E3550, ft)
         go = []
-        e.hook(0x4ECB50, lambda e: go.append(tick))
+        clock = {"tick": 0}  # the hook must see the tick it is called in
+        e.hook(0x4ECB50, lambda e, go=go, clock=clock: go.append(clock["tick"]))
         head = None
         tick = 0
         ev = []
@@ -80,6 +92,7 @@ if __name__ == "__main__":
                     )
                 )
                 head = h
+            clock["tick"] = tick
             e.call(0x52D1D0)
             tick += 1
         print(

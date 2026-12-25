@@ -5,16 +5,18 @@ usage: input-controls_keynames.py"""
 import struct
 import sys
 import os
-import re
+import importlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 B = open(
     os.path.dirname(os.path.abspath(__file__)) + "/../../../game/fr3.exe", "rb"
 ).read()
-import importlib
 
 tx = importlib.import_module("save-profile_text")
-code = lambda v: v - 0x401000 + 0x400
+
+
+def code(v):
+    return v - 0x401000 + 0x400
 
 
 def name(dik):

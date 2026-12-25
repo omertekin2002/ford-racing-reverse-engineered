@@ -105,7 +105,6 @@ class L:
         time.sleep(1.5)
         s.say("racing", "mode", s.gf(0x30), "laps", s.gf(0x10))
         d = s.car()
-        ses = s.u(s.u(SES) + 4)
         if place:  # finished = +0x1f4 1; order is by +0x68 inside equal +0x1f4 (modes-standard 4)
             s.w(d + 0x1F4, 1)
             s.w(0x8E12CC, 1)
@@ -128,58 +127,58 @@ class L:
 
 
 def main():
-    n, out, what = int(sys.argv[1]), sys.argv[2], sys.argv[3]
-    l = L(n, out)
-    print("pid", l.r.start(size="640x480"))
+    n, out, _what = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+    live = L(n, out)
+    print("pid", live.r.start(size="640x480"))
     try:
-        l.wait(lambda: l.mod() in (0x3E, 0x13))
+        live.wait(lambda: live.mod() in (0x3E, 0x13))
         time.sleep(3)
-        l.say("start", l.st(), l.points())
-        if l.mod() == 0x3E:
-            l.r.key("Return")
+        live.say("start", live.st(), live.points())
+        if live.mod() == 0x3E:
+            live.r.key("Return")
             time.sleep(1.5)
-            l.shot("title")
-        if l.mod() == 12:
-            l.r.key("Return")
-        l.go(0x13)
-        l.shot("main")
-        l.r.key("Return")
-        l.go(0x3D)
-        l.shot("single")
+            live.shot("title")
+        if live.mod() == 12:
+            live.r.key("Return")
+        live.go(0x13)
+        live.shot("main")
+        live.r.key("Return")
+        live.go(0x3D)
+        live.shot("single")
         steps = sys.argv[4:]
         for a in steps:  # script: key names, shot:TAG, wait:MODULE, sleep:S, cup, points, race:PLACE, poke:ADDR:VALUE, to:MODULE, until:MODULE
             k, _, v = a.partition(":")
             if k == "shot":
-                l.shot(v)
+                live.shot(v)
             elif k == "wait":
-                l.go(int(v, 0))
+                live.go(int(v, 0))
             elif k == "sleep":
                 time.sleep(float(v))
             elif k == "to":  # press Return until the module is M
                 for _ in range(20):
-                    if l.mod() == int(v, 0):
+                    if live.mod() == int(v, 0):
                         break
-                    l.r.key("Return")
-                    l.wait(lambda: l.mod() == int(v, 0), 2.5)
+                    live.r.key("Return")
+                    live.wait(lambda v=v: live.mod() == int(v, 0), 2.5)
                 time.sleep(1.8)
             elif (
                 k == "until"
             ):  # press Return and photograph every new module until module M (all of the end-of-race chain)
                 for _ in range(60):
-                    m = l.mod()
-                    l.go(m, 5)
+                    m = live.mod()
+                    live.go(m, 5)
                     time.sleep(1.5)
-                    l.shot(f"m{m:02x}")
-                    l.say(l.cup())
+                    live.shot(f"m{m:02x}")
+                    live.say(live.cup())
                     if m == int(v, 0):
                         break
-                    if l.mod() == m and m != 0xF:
-                        l.r.key("Return")
-                    l.wait(lambda: l.mod() != m, 4)
+                    if live.mod() == m and m != 0xF:
+                        live.r.key("Return")
+                    live.wait(lambda m=m: live.mod() != m, 4)
             elif k == "cheat":  # on the main menu: hold C, type the sequence
-                l.r.xdo("keydown", "c")
+                live.r.xdo("keydown", "c")
                 time.sleep(0.4)
-                l.r.key(
+                live.r.key(
                     "Up",
                     "Down",
                     "Left",
@@ -192,27 +191,27 @@ def main():
                     "Up",
                     gap=0.25,
                 )
-                l.r.xdo("keyup", "c")
+                live.r.xdo("keyup", "c")
                 time.sleep(1)
             elif k == "diff":
-                l.w(0x8D9960 + l.i(0x8D9830) * 0x1DC + 0x88, int(v))
+                live.w(0x8D9960 + live.i(0x8D9830) * 0x1DC + 0x88, int(v))
             elif k == "cup":
-                l.say(l.cup())
+                live.say(live.cup())
             elif k == "points":
-                l.say(l.points())
+                live.say(live.points())
             elif k == "race":
-                l.race(int(v))
+                live.race(int(v))
             elif k == "poke":
                 x, y = v.split(":")
-                l.w(int(x, 0), int(y, 0))
+                live.w(int(x, 0), int(y, 0))
             elif k == "fold":
-                l.r.key(*v.split("+"))
+                live.r.key(*v.split("+"))
             else:
-                l.r.key(a)
+                live.r.key(a)
                 time.sleep(0.5)
-            l.say(a, l.st())
+            live.say(a, live.st())
     finally:
-        l.r.stop()
+        live.r.stop()
 
 
 if __name__ == "__main__":

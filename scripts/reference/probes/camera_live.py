@@ -32,8 +32,13 @@ class State:
             return None
         a = r.mem(r.u32(cam + 4), 0x174)
         d = r.mem(r.u32(D + 4), 0x120)
-        f = lambda b, o, n=1: struct.unpack_from(f"<{n}f", b, o)
-        u = lambda b, o: struct.unpack_from("<I", b, o)[0]
+
+        def f(b, o, n=1):
+            return struct.unpack_from(f"<{n}f", b, o)
+
+        def u(b, o):
+            return struct.unpack_from("<I", b, o)[0]
+
         c = r.mem(r.u32(car + 4), 0xE0) if car else bytes(0xE0)
         return dict(
             T=r.f32(0x5917C4),

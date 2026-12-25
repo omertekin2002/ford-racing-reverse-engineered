@@ -17,7 +17,12 @@ stop = False
 t0 = time.time()
 # Wine cannot play WMA or DirectMusic here: log the calls and skip the playing. 0x8fdc00: speech id, count; 0x8fdc10: music track, count (EAX of 0x4758f0)
 C = 0x8FDC00
-rec = lambda a: b"\xa3" + struct.pack("<I", a) + b"\xff\x05" + struct.pack("<I", a + 4)
+
+
+def rec(a):
+    return b"\xa3" + struct.pack("<I", a) + b"\xff\x05" + struct.pack("<I", a + 4)
+
+
 r.write(0x51D5D0, rec(C) + b"\xc3")
 r.write(0x51D600, rec(C) + b"\xc3")
 r.write(0x4758F0, rec(C + 16) + b"\xb8\1\0\0\0\xc3")
@@ -57,7 +62,7 @@ def logger():
     while not stop:
         try:
             o = look()
-        except Exception as e:
+        except Exception:
             time.sleep(0.1)
             continue
         d = {k: v for k, v in o.items() if last.get(k) != v}

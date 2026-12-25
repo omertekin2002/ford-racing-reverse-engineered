@@ -9,8 +9,6 @@ import os
 import re
 import struct
 import importlib.util
-import io
-import contextlib
 
 H = os.path.dirname(os.path.abspath(__file__))
 argv = sys.argv
@@ -73,20 +71,20 @@ OFF.update(
 def rename():
     for sl in S:
         f = m.u32(sl + 12)
-        I = []
+        INS = []
         for i in m.md.disasm(m.rd(f, 400), f):
-            I.append(
+            INS.append(
                 f"{i.mnemonic} {i.op_str}".replace("dword ptr ", "").replace(
                     "byte ptr ", ""
                 )
             )
             if (
                 i.mnemonic == "ret"
-                and not any(y.startswith("fld") for y in I[-6:])
+                and not any(y.startswith("fld") for y in INS[-6:])
                 or i.mnemonic == "jmp"
             ):
                 break
-        t = " ; ".join(I)
+        t = " ; ".join(INS)
         k = "set" if S[sl].startswith("set") else "get"
         n = None
         q = re.search(
@@ -207,7 +205,7 @@ def entries(a, e):
 
 def code(a, e):
     """instructions reachable from the entry points; switch tables are followed"""
-    I = {}
+    IDX = {}
     SW = {}
     lim = 0
     W = list(entries(a, e))
@@ -215,11 +213,11 @@ def code(a, e):
     by = m.rd(a, e - a)
     while W:
         x = W.pop()
-        while a <= x < e and x not in I:
+        while a <= x < e and x not in IDX:
             i = next(m.md.disasm(by[x - a : x - a + 16], x, 1), None)
             if not i:
                 break
-            I[x] = i
+            IDX[x] = i
             mn, op = i.mnemonic, i.op_str
             if mn == "cmp" and re.search(r", (0x[0-9a-f]+|\d+)$", op):
                 lim = int(op.split(", ")[-1], 0)
@@ -234,14 +232,14 @@ def code(a, e):
                     if not a <= v < e:
                         break
                     T.append(v)
-                    if t + 4 * len(T) in I:
+                    if t + 4 * len(T) in IDX:
                         break
                 SW[x] = T
                 W += T
             if mn in ("ret", "jmp", "int3"):
                 break
             x += i.size
-    return [I[k] for k in sorted(I)], SW, fn
+    return [IDX[k] for k in sorted(IDX)], SW, fn
 
 
 AT = {
@@ -357,13 +355,18 @@ def lift(a, e):
         if i.mnemonic[0] == "j" and i.op_str.startswith("0x")
     } | {t for T in SW.values() for t in T}
     R = {}
-    init = lambda: {r: r for r in REG}
+
+    def init():
+        return {r: r for r in REG}
+
     R = init()
     fp = []
     esp = 0
     st = {}
     D = {}
-    out = lambda x, s: print(f"{x:x}  {s}")
+
+    def out(x, s):
+        return print(f"{x:x}  {s}")
 
     def flush(x):
         for r in REG:
@@ -565,7 +568,6 @@ def lift(a, e):
                 sl = int(q[1], 16)
                 f = S[sl].split("<")[0]
                 n = retn(m.u32(sl + 12))
-                ui = 1
             elif op.startswith("0x"):
                 t = int(op, 16)
                 f = NAMES.get(t, f"{t:x}")
@@ -614,15 +616,8 @@ def lift(a, e):
                 R.update(init())
                 continue
             nx = L[k + 1 : k + 4]
-            st0 = [
-                y
-                for y in nx
-                if y.mnemonic
-                in ("fstp", "fst", "fmul", "fadd", "fsub", "fcomp", "fdiv")
-            ]
             out(x, f"r{x & 0xFFFF:x} = " + s)
             R["eax"] = f"r{x & 0xFFFF:x}"
-            fpret = R["eax"]
             if not fp and any(
                 y.mnemonic
                 in (
@@ -683,7 +678,7 @@ def lift(a, e):
                     t = addr(q[2], " ")
                     if t[0] in "La":
                         st[t] = P(v)
-                    if t == "L%x" % -(-esp) or t[0] == "L" and esp == -int(t[2:], 16):
+                    if t == "L%x" % esp or t[0] == "L" and esp == -int(t[2:], 16):
                         if pend:
                             pend[-1] = v
                         if q[1] == "qword" and len(pend) > 1:

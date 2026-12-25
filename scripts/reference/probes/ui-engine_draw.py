@@ -7,15 +7,22 @@ import os
 import sys
 import struct
 
-H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H + "/..")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from emu import Emu
 from unicorn import UC_HOOK_CODE
 from unicorn.x86_const import UC_X86_REG_EIP
 
+H = os.path.dirname(os.path.abspath(__file__))
+
 e = Emu(H + "/../../../artifacts/reference/snap_race0", fpcw=0x1E7F)
-u = lambda a: struct.unpack("<I", e.r(a, 4))[0]
-F = lambda a, n=1: struct.unpack(f"<{n}f", e.r(a, 4 * n))
+
+
+def u(a):
+    return struct.unpack("<I", e.r(a, 4))[0]
+
+
+def F(a, n=1):
+    return struct.unpack(f"<{n}f", e.r(a, 4 * n))
 
 
 def W(a, f, *v):
@@ -42,7 +49,10 @@ out = []
 
 def rect(e):
     sp = e.reg("esp")
-    s = lambda n: e.reg(n) - (1 << 32 if e.reg(n) >> 31 else 0)
+
+    def s(n):
+        return e.reg(n) - (1 << 32 if e.reg(n) >> 31 else 0)
+
     out.append(("rect", s("eax"), s("edx"), s("ebx"), s("ecx"), hex(u(sp + 4))))
 
 
@@ -94,7 +104,7 @@ def case(t, box, parent=(0, 0, 640, 480), tex=0, stretch=0, fx=0, fy=0, offs=(0,
     else:
         W(d + 0x174, "II", 0xFF102030, 0xFF102030)
     e.call(0x489FB0, eax=p)
-    return " ".join(str(x) for l in out for x in l) or "(nothing)"
+    return " ".join(str(x) for row in out for x in row) or "(nothing)"
 
 
 print("# fills: type, box x y w h, parent -> rectangle x0 y0 x1 y1 colour")

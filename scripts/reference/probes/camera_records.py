@@ -9,8 +9,13 @@ import sys
 import os
 import math
 
-U = lambda b, o, n=1: struct.unpack_from(f"<{n}I", b, o)
-F = lambda b, o, n=1: struct.unpack_from(f"<{n}f", b, o)
+
+def U(b, o, n=1):
+    return struct.unpack_from(f"<{n}I", b, o)
+
+
+def F(b, o, n=1):
+    return struct.unpack_from(f"<{n}f", b, o)
 
 
 def names(path):
@@ -117,7 +122,7 @@ def curve(
 ):  # 0x438030 / 0x437f70 (coefficients 0x437e80): cubic Hermite, clamped outside; a key with both out-tangent values 0 is held
     if t < keys[0][0]:
         return keys[0][1]
-    for k, n in zip(keys, keys[1:]):
+    for k, n in zip(keys, keys[1:], strict=False):
         if t < n[0]:
             if k[4] == 0 and k[5] == 0:
                 return k[1]
@@ -170,18 +175,15 @@ def pose(r, t):
     )
 
 
-ORDER = lambda X, Y, Z, H: mm(H, mm(mm(X, Y), Z))
+def ORDER(X, Y, Z, H):
+    return mm(H, mm(mm(X, Y), Z))
 
 
 def check(snap):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from camera_lib import Emu, Cam
-    import itertools
 
     global ORDER
-    G = os.path.join(
-        os.path.dirname(os.path.abspath(__file__)), "../../../game/3DDATA/"
-    )
     e = Emu(snap)
     c = Cam(e)
     live = [
@@ -201,7 +203,10 @@ def check(snap):
                 for r in recs
                 if r["name"] == nm
                 and abs(r["dur"] - e.rf32(p + 0x5C)) < 1e-4
-                and all(abs(x - y) < 1e-3 for x, y in zip(r["base"], e.rf32(p, 7)))
+                and all(
+                    abs(x - y) < 1e-3
+                    for x, y in zip(r["base"], e.rf32(p, 7), strict=False)
+                )
             ]
             if not m:
                 print("no record", nm)
@@ -217,9 +222,12 @@ def check(snap):
                         + [
                             abs(a - b)
                             for i in range(3)
-                            for a, b in zip(M[i], e.rf32(out + 16 * i, 3))
+                            for a, b in zip(M[i], e.rf32(out + 16 * i, 3), strict=False)
                         ]
-                        + [abs(a - b) for a, b in zip(P, e.rf32(out + 48, 3))]
+                        + [
+                            abs(a - b)
+                            for a, b in zip(P, e.rf32(out + 48, 3), strict=False)
+                        ]
                     )
                 best.append(d)
             w = max(w, min(best))

@@ -21,8 +21,13 @@ def handlers(s, c, k, st):
     s.wr(q, bytes(64))
     s.wr(q + 0x14, struct.pack("<f", 1.0))
     m = c[0]
-    F = lambda a, v=1.0: (s.wr(q + 0x14, struct.pack("<f", v)), s.call(a, eax=m, edx=q))
-    new = lambda n: k.get(n) and not st.get(n)
+
+    def F(a, v=1.0):
+        return (s.wr(q + 0x14, struct.pack("<f", v)), s.call(a, eax=m, edx=q))
+
+    def new(n):
+        return k.get(n) and not st.get(n)
+
     F(0x496FC0) if k.get("throttle") else F(0x497040)
     F(0x497060) if k.get("brake") else F(0x4970E0)
     if new("gear_down"):
@@ -86,8 +91,8 @@ def controls(snap, n):
                 shift.append((i + 1, g[0]))
             if wa != wb:
                 miss.setdefault("input word", (i, hex(wa), hex(wb)))
-            for j, (x, y) in enumerate(zip(raw(a), raw(b))):
-                for nm, u, v in zip(("model", "car", "body"), x, y):
+            for j, (x, y) in enumerate(zip(raw(a), raw(b), strict=False)):
+                for nm, u, v in zip(("model", "car", "body"), x, y, strict=False):
                     for o in range(0, len(u), 4):
                         if u[o : o + 4] != v[o : o + 4]:
                             miss.setdefault(
@@ -112,12 +117,14 @@ def rng(snap, n):
     R = []
     for d in ((0, 0), (0x1234567, 0), (0, 0x1234567)):
         s = T.Sim(snap)
-        for a, x in zip((0x592620, 0x59261C), d):
+        for a, x in zip((0x592620, 0x59261C), d, strict=False):
             s.wr(a, struct.pack("<I", s._u(a) ^ x))
         R.append(
             dict(ticks=T.run(s, n, T.script("0:t=1,200:s=.4,260:s=0"), 1, None, s.tick))
         )
-    for r, nm in zip(R[1:], ("game generator changed", "app generator changed")):
+    for r, nm in zip(
+        R[1:], ("game generator changed", "app generator changed"), strict=False
+    ):
         for a in R[0]["ticks"] + r["ticks"]:
             a["world"].pop("rng", 0)
             a["world"].pop("rng_app", 0)
@@ -127,8 +134,6 @@ def rng(snap, n):
 
 def live(n, w, what):
     from navigate import Game, MODULES
-    from importlib import import_module
-    import json
     import shutil
 
     os.makedirs(w, exist_ok=True)
@@ -159,7 +164,6 @@ def live(n, w, what):
                 rows = []
                 if how == "controls":
                     g.keyboard(False)
-                seen = {}
                 for i in range(520):
                     if how == "keys":
                         if i in plan:
@@ -206,7 +210,9 @@ def live(n, w, what):
             d = next(
                 (
                     (i, f, a[f], b[f])
-                    for i, ((_, a), (_, b)) in enumerate(zip(r["keys"], r["controls"]))
+                    for i, ((_, a), (_, b)) in enumerate(
+                        zip(r["keys"], r["controls"], strict=False)
+                    )
                     for f in a
                     if a[f] != b[f] and f not in ("word", "steer_in")
                 ),
@@ -236,13 +242,15 @@ def live(n, w, what):
             b = T.run(g, 780, None, 1, None, g.step)
             go = next(i for i, x in enumerate(b) if x["world"]["race_state"] == 3)
             print("GO at replay tick", go)
-            keep = ("race_state",)
-            strip = lambda rows, o: dict(
-                ticks=[
-                    dict(tick=i, world={}, cars=x["cars"])
-                    for i, x in enumerate(rows[o : o + 580])
-                ]
-            )
+
+            def strip(rows, o):
+                return dict(
+                    ticks=[
+                        dict(tick=i, world={}, cars=x["cars"])
+                        for i, x in enumerate(rows[o : o + 580])
+                    ]
+                )
+
             print("== the replay against the race it recorded")
             T.diff(strip(a, 0), strip(b, go))
             s = T.Sim(w + "/snap", 13)

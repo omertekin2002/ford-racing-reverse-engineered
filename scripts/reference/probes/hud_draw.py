@@ -5,12 +5,12 @@ Import: H = Hud(snap); H.e.wf32(...); for p in H.draw(): ..."""
 
 import sys
 import os
-import re
 import struct
 
-R = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, R + "/..")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from emu import Emu
+
+R = os.path.dirname(os.path.abspath(__file__))
 
 SNAP = R + "/../../../artifacts/reference/snap_race0"
 
@@ -114,8 +114,12 @@ class Hud:
             t = e.ru32(a)
             if t:
                 s.tex.setdefault(t, n)
-        A = lambda n, o=0: struct.unpack(f"<{n}I", e.r(e.reg("esp") + 4 + o, 4 * n))
-        F = lambda v: struct.unpack("<f", struct.pack("<I", v))[0]
+
+        def A(n, o=0):
+            return struct.unpack(f"<{n}I", e.r(e.reg("esp") + 4 + o, 4 * n))
+
+        def F(v):
+            return struct.unpack("<f", struct.pack("<I", v))[0]
 
         def col(a):
             return e.ru32(a) if a > 0x10000 else a

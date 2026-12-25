@@ -8,7 +8,10 @@ import os
 
 R = os.path.realpath(os.path.dirname(os.path.abspath(__file__)) + "/../../..")
 B = open(R + "/game/fr3.exe", "rb").read()
-off = lambda v: v - 0x544000 + 0x141E00
+
+
+def off(v):
+    return v - 0x544000 + 0x141E00
 
 
 def ws(v):
@@ -22,10 +25,10 @@ def ws(v):
 
 T = {}
 for f in ("ADDON", "TLATE_EN"):
-    for l in (
+    for line in (
         open(f"{R}/game/LANGUAGE/{f}.DAT", "rb").read().decode("utf-16").splitlines()
     ):
-        m = re.match(r"\s*(TXT_\w+)[ \t]+(.*?)\s*$", l)
+        m = re.match(r"\s*(TXT_\w+)[ \t]+(.*?)\s*$", line)
         if m:
             T[m[1]] = m[2]
 

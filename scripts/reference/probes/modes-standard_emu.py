@@ -47,11 +47,7 @@ class Race:
         for a, n in H.items():
             e.hook(
                 a,
-                (
-                    lambda n: (
-                        lambda e: s.say(n, *[e.reg(r) for r in ("eax", "edx", "ebx")])
-                    )
-                )(n),
+                lambda e, n=n: s.say(n, *[e.reg(r) for r in ("eax", "edx", "ebx")]),
                 pop=pops.get(a, 0),
             )
         for a in (0x494030, 0x4940B0, 0x494130):
@@ -139,8 +135,8 @@ class Race:
             s.wf(s.d(c) + 0x64, 1 - 0.01 * i)
 
     def flush(s):
-        l, s.log = s.log, []
-        return l
+        log, s.log = s.log, []
+        return log
 
     def state(s, c):
         d = s.d(c)
@@ -160,8 +156,8 @@ class Race:
 
 def show(r, title, cars=None):
     print("--", title)
-    for l in r.flush():
-        print("   ", *l)
+    for line in r.flush():
+        print("   ", *line)
     for c in cars or []:
         print("   ", r.state(c))
 
@@ -236,17 +232,17 @@ def elimination():
                     continue
                 r.wf(r.d(c) + 0x1EC, 50.0)
                 r.lap(c)
-                l = r.flush()
+                log = r.flush()
                 r.e.call(r.cb(0x344))
                 print(
                     f"lap {lap} {r.name(c)} crosses:",
-                    l,
+                    log,
                     "out=",
                     [r.name(x) for x in o if r.u(r.d(x) + 0x1F4) == 0xFFFFFFFE],
                     "winner",
                     r.name(r.u(0x8E1204)),
                 )
-                done = any(x[0] == "message" for x in l)
+                done = any(x[0] == "message" for x in log)
             alive = [c for c in o if r.u(r.d(c) + 0x1F4) != 0xFFFFFFFE]
         r.e.call(0x4F2A90)
         res(r)
@@ -258,7 +254,7 @@ def duel():
         made = []
         r.e.hook(
             0x4F1270,
-            lambda e: (
+            lambda e, made=made, r=r: (
                 r.say("spawn"),
                 made.append(
                     (

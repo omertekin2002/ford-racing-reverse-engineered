@@ -12,8 +12,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 V = importlib.import_module("car-drivetrain_vectors")
 K = 6.2831855
 W = 0.00019040366
-cl = lambda x, a, b: a if x < a else b if x > b else x
-sg = lambda x: -1.0 if x < 0 else 1.0
+
+
+def cl(x, a, b):
+    return a if x < a else b if x > b else x
+
+
+def sg(x):
+    return -1.0 if x < 0 else 1.0
 
 
 class Car:
@@ -123,7 +129,10 @@ class Car:
     def decide(s, r, g, m, fy):
         if g == 0:
             return 0x80
-        P = lambda q: s.curve(q) * q * W
+
+        def P(q):
+            return s.curve(q) * q * W
+
         now = P(r)
         lo = hi = -10000.0
         rl = 3.4e38
@@ -278,7 +287,6 @@ def main(n):
             if con == 1:
                 e.w(B + 0x10C * w[1] + 0x108, b"\2")
             if hold:
-                want = None
                 e.w(m + 0x12, b"\0")
                 hold = False
             V.gearbox(e, m)

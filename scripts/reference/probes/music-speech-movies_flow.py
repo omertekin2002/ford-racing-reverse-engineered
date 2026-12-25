@@ -13,7 +13,10 @@ from navigate import Game
 C = 0x8FDFA0  # counters: play, stop, pause, resume, fade; last speech id, speech count
 short = "demo" in sys.argv  # only the last part
 with Game(int(sys.argv[1])) as g:
-    inc = lambda k: b"\xff\x05" + struct.pack("<I", C + 4 * k)
+
+    def inc(k):
+        return b"\xff\x05" + struct.pack("<I", C + 4 * k)
+
     g.w32(C, *[0] * 8)
     g.wr(0x4758F0, inc(0) + b"\xb8\1\0\0\0\xc3")
     g.wr(0x475910, inc(1) + b"\xc3")
@@ -44,7 +47,10 @@ with Game(int(sys.argv[1])) as g:
     look("menu")
     run = do
     if short:
-        do = lambda name, f: None
+
+        def do(name, f):
+            return None
+
     do("race loaded", lambda: g.race("JAPBF", freeze_at_load=False))
     do("GO", lambda: g.wait_go(freeze=False))
 
@@ -69,7 +75,7 @@ with Game(int(sys.argv[1])) as g:
             [round(x, 3) for x in g._f(0x8D9A64 + g.profile * 0x1DC, 6)],
         )
     for k in ("Left", "Down Left", "Down Left", "Down Left"):
-        do("  keys " + k, lambda: (g.key(*k.split()), time.sleep(0.6)))
+        do("  keys " + k, lambda k=k: (g.key(*k.split()), time.sleep(0.6)))
     do("page left", lambda: (g.key("Escape"), time.sleep(3)))
     if not short:
         print(

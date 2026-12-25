@@ -18,7 +18,6 @@ SES, TRK, GF = 0x592278, 0x8F9E30, 0x5917B4
 
 def cars():
     s = r.u32(r.u32(SES) + 4)
-    hd = r.u32(s + 0xB4 * 0 + 0)
     L = []
     # list 0x13: car +0xa8 next, +0xac prev (getters 4dfa70/4dfb20); start from player 1's car and walk both ways
     c = r.u32(s + 0x1B4)
@@ -34,8 +33,13 @@ def cars():
 def row(c):
     v = r.u32(c + 4)
     b = r.mem(v, 0x260)
-    f = lambda o, n=1: struct.unpack_from("<%df" % n, b, o)
-    i = lambda o: struct.unpack_from("<i", b, o)[0]
+
+    def f(o, n=1):
+        return struct.unpack_from("<%df" % n, b, o)
+
+    def i(o):
+        return struct.unpack_from("<i", b, o)[0]
+
     return dict(
         ctl=i(0x11C),
         place=b[0x1D8],

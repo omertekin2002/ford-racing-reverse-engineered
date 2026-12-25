@@ -21,7 +21,6 @@ import sys
 import subprocess
 import time
 import struct
-import shutil
 import signal
 import glob
 
@@ -109,8 +108,8 @@ class Ref:
     def slot(self, limit=3):
         # the machine has 4 cores: at most `limit` originals run at once; wait for a free slot
         while True:
-            with open(f"{S}/inst/.lock", "w") as l:
-                fcntl.flock(l, fcntl.LOCK_EX)
+            with open(f"{S}/inst/.lock", "w") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
                 live = 0
                 for f in glob.glob(f"{S}/inst/*/pids"):
                     try:
@@ -136,12 +135,12 @@ class Ref:
         os.kill(p, signal.SIGSTOP)
         try:
             with open(f"/proc/{p}/mem", "rb", 0) as m:
-                for l in open(f"/proc/{p}/maps"):
+                for line in open(f"/proc/{p}/maps"):
                     (
                         r,
                         perm,
                         *_,
-                    ) = l.split()[:2]
+                    ) = line.split()[:2]
                     a, b = (int(x, 16) for x in r.split("-"))
                     if b > 1 << 32 or "r" not in perm or b - a > 600 << 20:
                         continue

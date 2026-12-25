@@ -7,11 +7,13 @@ import sys
 import os
 import struct
 import random
+import math
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from collision_port import S, f, cross
 
 R = os.path.realpath(os.path.dirname(os.path.abspath(__file__)) + "/../../..")
-sys.path[:0] = [R + "/scripts/reference/probes", R + "/scripts/reference"]
-from collision_port import S, f, cross
-import math
 
 
 # The x87 also chops every f64 operation. Nearest f64 is not enough here: a flat triangle's normal is (0, 0.99999994, 0), not (0, 1, 0).
@@ -44,8 +46,8 @@ def root(a):
 
 
 def norm(v):
-    l = S(root(add(add(v[0] * v[0], v[1] * v[1]), v[2] * v[2])))
-    return [S(mul(x, div(1.0, l))) for x in v] if l > 0 else [0.0, 0.0, 0.0]
+    length = S(root(add(add(v[0] * v[0], v[1] * v[1]), v[2] * v[2])))
+    return [S(mul(x, div(1.0, length))) for x in v] if length > 0 else [0.0, 0.0, 0.0]
 
 
 class Tree:
@@ -55,7 +57,7 @@ class Tree:
         t.parts = parts
         t.box = tuple(box)
         t.root = [0, [], [None] * 4]
-        for p, (vs, strips) in enumerate(parts):
+        for p, (_vs, strips) in enumerate(parts):
             for si, s in enumerate(strips):
                 for i in range(len(s) - 2):
                     if s[i] != s[i + 1] and s[i] != s[i + 2] and s[i + 2] != s[i + 1]:
@@ -124,7 +126,10 @@ class Tree:
 
     def plane(t, tri, x, z):  # height relative to the cell, unit normal
         v0, v1, v2 = t.pts(tri)
-        d = lambda p, q: [S(p[i] - q[i]) for i in range(3)]
+
+        def d(p, q):
+            return [S(p[i] - q[i]) for i in range(3)]
+
         n = norm(
             cross(d(v1, v2), d(v0, v1)) if tri[2] & 1 else cross(d(v0, v2), d(v1, v0))
         )
@@ -239,7 +244,7 @@ if __name__ == "__main__":
                     stack.append((n[2][q], na + 12 * ch[q]))
     print("cells", len(cells), "nodes", nodes, "nodes that differ", bad)
     M = Mesh({k: v[:2] for k, v in cells.items()}, g["x0"], g["z0"], g["size"])
-    O = e.alloc(64)
+    OUT = e.alloc(64)
     C = e.alloc(64)
     rnd = random.Random(3)
     diff = hits = multi = 0
@@ -258,11 +263,11 @@ if __name__ == "__main__":
             z += rnd.uniform(-3, 3)
         e.wu32(C, e.ru32(0x58FD44))
         r = e.call(
-            0x4676B0, stack=[e.f(x), e.f(0.0), e.f(z), 0, O + 32, O + 16, O, C]
+            0x4676B0, stack=[e.f(x), e.f(0.0), e.f(z), 0, OUT + 32, OUT + 16, OUT, C]
         ).eax
         h, y, n = M.query(x, z, cache)
         hits += h
-        diff += (bool(r), e.rf32(O + 16), *e.rf32(O, 3)) != (h, y, *n)
+        diff += (bool(r), e.rf32(OUT + 16), *e.rf32(OUT, 3)) != (h, y, *n)
         multi += (
             h
             and sum(

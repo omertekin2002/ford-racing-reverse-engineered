@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Car body points on the ground (roll-over, bottoming): collision_port.body_points against 502760 with the wheels in the air."""
 
-from collision_check import *
+import collision_port as P
+from collision_check import BS, cmp, e, read, refresh, rnd, worst
+from collision_dump import F
 
 worst.clear()
 e.wf32(0x5948C8, 1 / 60)
@@ -67,7 +69,6 @@ for t in range(120):
     e.restore()
 print("contacts", tot)
 [print(f"{k:20} worst relative error {v:.2e}") for k, v in worst.items()]
-import math as m
 
 print(
     "roll test",

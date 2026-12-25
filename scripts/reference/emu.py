@@ -16,8 +16,31 @@ import json
 import struct
 import os
 from collections import namedtuple
-from unicorn import *
-from unicorn.x86_const import *
+import unicorn.x86_const as x86_const
+from unicorn import (
+    UC_ARCH_X86,
+    UC_HOOK_BLOCK,
+    UC_HOOK_MEM_UNMAPPED,
+    UC_HOOK_MEM_WRITE,
+    UC_MODE_32,
+    UC_PROT_ALL,
+    Uc,
+    UcError,
+)
+from unicorn.x86_const import (
+    UC_X86_REG_EAX,
+    UC_X86_REG_EBP,
+    UC_X86_REG_EBX,
+    UC_X86_REG_ECX,
+    UC_X86_REG_EDX,
+    UC_X86_REG_EIP,
+    UC_X86_REG_ESP,
+    UC_X86_REG_FP0,
+    UC_X86_REG_FPCW,
+    UC_X86_REG_FPSW,
+    UC_X86_REG_FPTAG,
+)
+
 
 R = namedtuple("R", "eax edx ebx ecx st0")
 EXE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../game/fr3.exe")
@@ -35,7 +58,7 @@ class Emu:
 
         self.maps = []
         if snap:  # copy-on-write maps of the snapshot files: cheap in RAM, never modifies them
-            for a, n, perm in json.load(open(snap + "/index.json")):
+            for a, n, _perm in json.load(open(snap + "/index.json")):
                 with open(f"{snap}/{a:08x}", "rb") as f:
                     m = mmap.mmap(f.fileno(), n, access=mmap.ACCESS_COPY)
                 self.maps.append(m)
@@ -96,7 +119,7 @@ class Emu:
         self.hooks[a] = h
 
     def reg(self, n):
-        return self.u.reg_read(globals()["UC_X86_REG_" + n.upper()])
+        return self.u.reg_read(getattr(x86_const, "UC_X86_REG_" + n.upper()))
 
     def save(self):
         self.dirty = {}

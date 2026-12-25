@@ -7,9 +7,10 @@ import sys
 import struct
 import importlib.util
 
-H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H + "/..")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from emu import Emu
+
+H = os.path.dirname(os.path.abspath(__file__))
 
 
 def imp(n):
@@ -21,9 +22,20 @@ def imp(n):
 
 C = imp("ui-front_code")
 TX = C.TX
-u32 = lambda a: struct.unpack("<I", C.rd(a, 4))[0]
-f32 = lambda a: struct.unpack("<f", C.rd(a, 4))[0]
-txt = lambda i: f'{i:#x} {TX.name(i)} "{TX.T.get(TX.name(i))}"'
+
+
+def u32(a):
+    return struct.unpack("<I", C.rd(a, 4))[0]
+
+
+def f32(a):
+    return struct.unpack("<f", C.rd(a, 4))[0]
+
+
+def txt(i):
+    return f'{i:#x} {TX.name(i)} "{TX.T.get(TX.name(i))}"'
+
+
 print(
     "GAMEF text ids 591ca0:",
     *[
@@ -128,8 +140,6 @@ for k in range(256):
 print()
 S = H + "/../../../artifacts/reference/snap_race0"
 if os.path.isdir(S):
-    import re
-
     s = Emu(S)
     names = [C.ustr(u32(0x592070 + 4 * i)) for i in range(11)]
     e.hooks.pop(0x4F9630)

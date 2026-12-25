@@ -5,15 +5,21 @@ Run: ~/.local/share/fr3-tools/venv/bin/python scripts/reference/probes/track-pro
 import sys
 import os
 
-H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H + "/..")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from emu import Emu
+
+H = os.path.dirname(os.path.abspath(__file__))
 
 e = Emu(
     sys.argv[1] if len(sys.argv) > 1 else H + "/../../../artifacts/reference/snap_race0"
 )
 f = e.f
-g9 = lambda v: " ".join("%.9g" % x for x in v)
+
+
+def g9(v):
+    return " ".join("%.9g" % x for x in v)
+
+
 e.save()
 T = e.ru32(0x8F9E30)
 N = e.ru32(T + 0x94)

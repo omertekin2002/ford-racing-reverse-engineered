@@ -58,7 +58,10 @@ def swap(r, p, i):
         n = r.u32(n + 0x10)
         k += 1
     me, ot = (r.u32(r.u32(r.u32(x) + 0xC) + 4) for x in (p[0], n + 0x20))
-    st = lambda x: 0x8ECF88 + r.mem(r.u32(x), 1)[0] * 0x31C
+
+    def st(x):
+        return 0x8ECF88 + r.mem(r.u32(x), 1)[0] * 0x31C
+
     for o, q in ((0x19C, 0x294), (0x1A8, 0x2A4), (0x1AC, 0x2A8)):
         v = r.u32(r.u32(ot + 0x208) + o)
         r.write(r.u32(me + 0x208) + o, struct.pack("<I", v))
@@ -132,7 +135,10 @@ def trace(r, out, script):
             if w != held and st in (3, 6):
                 r.xdo("keydown" if w else "keyup", "Up")
                 held = w
-        u = lambda o: struct.unpack_from("<f", b, o)[0]
+
+        def u(o, b=b):
+            return struct.unpack_from("<f", b, o)[0]
+
         f.write(
             "\t".join(
                 map(

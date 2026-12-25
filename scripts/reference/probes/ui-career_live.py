@@ -12,7 +12,6 @@ import threading
 import io
 import contextlib
 import importlib.util
-import struct
 
 H = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [H + "/..", H]
@@ -32,8 +31,8 @@ P = imp("P", "progression_live.py")
 def main():
     n, size, out, *steps = sys.argv[1:]
     W = H + "/../../../artifacts/reference/work/ui-career/" + out + "/"
-    l = P.L(int(n), W)
-    r = l.r
+    live = P.L(int(n), W)
+    r = live.r
     try:
         print("pid", r.start(size=size), flush=True)
         m = open(f"/proc/{r.pid()}/mem", "rb", 0)
@@ -51,10 +50,9 @@ def main():
                     print("ERR", e)
             open(W + tag + ".txt", "w").write(f.getvalue())
             r.shot(W + tag + ".png")
-            l.say("dump", tag, l.st())
+            live.say("dump", tag, live.st())
 
         run = [None]
-        stop = [False]
         mark = [""]
 
         def samp(log):
@@ -79,7 +77,9 @@ def main():
                     ch.update({k: None for k in last if k not in now})
                     last = now
                     print(
-                        json.dumps([round(time.time() - t0, 3), mark[0], l.st(), ch]),
+                        json.dumps(
+                            [round(time.time() - t0, 3), mark[0], live.st(), ch]
+                        ),
                         file=log,
                     )
                 except Exception as e:
@@ -90,21 +90,21 @@ def main():
                 time.sleep(0.004)
             log.close()
 
-        l.wait(lambda: l.mod() in (0x3E, 0x13))
+        live.wait(lambda: live.mod() in (0x3E, 0x13))
         time.sleep(3)
-        if l.mod() == 0x3E:
+        if live.mod() == 0x3E:
             r.key("Return")
             time.sleep(1.5)
-        if l.mod() == 12:
+        if live.mod() == 12:
             r.key("Return")
-        l.go(0x13)
+        live.go(0x13)
         for a in steps:
             k, _, v = a.partition(":")
             mark[0] = a
             if k == "dump":
                 dump(v)
             elif k == "wait":
-                l.go(int(v, 0))
+                live.go(int(v, 0))
             elif k == "sleep":
                 time.sleep(float(v))
             elif k == "on":
@@ -119,16 +119,16 @@ def main():
                 t.join()
             elif k == "poke":
                 x, y = v.split(":")
-                l.w(int(x, 0), int(y, 0))
+                live.w(int(x, 0), int(y, 0))
             elif k == "pokep":
                 x, y = v.split(":")
-                l.w(0x8D9960 + l.i(0x8D9830) * 0x1DC + int(x, 0), int(y, 0))
+                live.w(0x8D9960 + live.i(0x8D9830) * 0x1DC + int(x, 0), int(y, 0))
             elif k == "result":
                 c, x, y = v.split(":")
-                l.w(
-                    l.u(
+                live.w(
+                    live.u(
                         0x8D9960
-                        + l.i(0x8D9830) * 0x1DC
+                        + live.i(0x8D9830) * 0x1DC
                         + (0xAC if c == "cup" else 0xB0)
                     )
                     + 4 * int(x),
@@ -136,12 +136,12 @@ def main():
                 )
             elif k == "cup":
                 x, y = v.split(":")
-                l.w(0x8F9C20 + l.i(0x8D9830) * 0xAC + int(x, 0), int(y, 0))
+                live.w(0x8F9C20 + live.i(0x8D9830) * 0xAC + int(x, 0), int(y, 0))
             elif k == "get":
                 x, y = v.split(":")
-                l.say(a, r.get(int(x, 0), y))
+                live.say(a, r.get(int(x, 0), y))
             elif k == "race":
-                l.race(int(v))
+                live.race(int(v))
             elif k == "cheat":
                 r.xdo("keydown", "c")
                 time.sleep(0.4)
@@ -162,16 +162,16 @@ def main():
                 time.sleep(1)
             elif k == "to":
                 for _ in range(20):
-                    if l.mod() == int(v, 0):
+                    if live.mod() == int(v, 0):
                         break
                     r.key("Return")
-                    l.wait(lambda: l.mod() == int(v, 0), 2.5)
+                    live.wait(lambda v=v: live.mod() == int(v, 0), 2.5)
                 time.sleep(1.5)
             else:
                 r.key(a)
                 time.sleep(0.15)
             if k not in ("sleep", "dump"):
-                l.say(a, l.st())
+                live.say(a, live.st())
     finally:
         run[0] = None
         r.stop()

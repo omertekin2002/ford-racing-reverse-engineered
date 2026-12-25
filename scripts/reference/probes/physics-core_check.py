@@ -8,9 +8,10 @@ import struct
 import random
 import importlib.util
 
-H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H + "/..")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from emu import Emu
+
+H = os.path.dirname(os.path.abspath(__file__))
 
 sp = importlib.util.spec_from_file_location("port", H + "/physics-core_port.py")
 P = importlib.util.module_from_spec(sp)
@@ -109,9 +110,13 @@ def main():
 
     def perturb(b):
         p = e.ru32(b + 0x2C)
-        j = lambda a, n, s: [
-            e.wf32(a + 4 * i, e.rf32(a + 4 * i) + R.uniform(-s, s)) for i in range(n)
-        ]
+
+        def j(a, n, s):
+            return [
+                e.wf32(a + 4 * i, e.rf32(a + 4 * i) + R.uniform(-s, s))
+                for i in range(n)
+            ]
+
         j(p + 0x5D0, 3, 20)
         j(p + 0x4E0, 3, 3000)
         j(p + 0x440, 3, 9000)
@@ -134,51 +139,51 @@ def main():
             j(w + 0xF0, 1, 3000)
             j(w + 0x118, 1, 1500)
 
-    for r in range(rounds):
+    for _r in range(rounds):
         for b in bs:
             dt = R.choice([0.0083, 0.0166, 0.0181, 0.01664999, 0.0199])
             dt = P.S(dt)
             ent = e.ru32(e.ru32(b + 0xC) + 4)
             drv = e.ru32(ent + 0xC0)
             for name, orig, port in (
-                ("pre_iterate_body", None, lambda m: P.prologue(m, b, 0)),
+                ("pre_iterate_body", None, lambda m, b=b: P.prologue(m, b, 0)),
                 (
                     "rk4 4ff090",
-                    lambda: e.call(0x4FF090, eax=b, stack=[e.f(dt)]),
-                    lambda m: P.step_car(
+                    lambda b=b, dt=dt: e.call(0x4FF090, eax=b, stack=[e.f(dt)]),
+                    lambda m, b=b, dt=dt: P.step_car(
                         m, b, dt, e.ru32(gf + 0xC10), e.ru32(0x8D9780)
                     ),
                 ),
                 (
                     "rk4 state 2 (grid)",
-                    lambda: (
+                    lambda b=b, dt=dt: (
                         e.wu32(gf + 0xC10, 2),
                         e.wu32(0x8D9780, 0),
                         e.call(0x4FF090, eax=b, stack=[e.f(dt)]),
                     ),
-                    lambda m: P.step_car(m, b, dt, 2, 0),
+                    lambda m, b=b, dt=dt: P.step_car(m, b, dt, 2, 0),
                 ),
                 (
                     "rk4 state 6",
-                    lambda: (
+                    lambda b=b, dt=dt: (
                         e.wu32(gf + 0xC10, 6),
                         e.call(0x4FF090, eax=b, stack=[e.f(dt)]),
                     ),
-                    lambda m: P.step_car(m, b, dt, 6, 1),
+                    lambda m, b=b, dt=dt: P.step_car(m, b, dt, 6, 1),
                 ),
                 (
                     "angular damping 4fdbf0",
-                    lambda: e.call(0x4FDBF0, eax=b),
-                    lambda m: P.angular_damping(m, b),
+                    lambda b=b: e.call(0x4FDBF0, eax=b),
+                    lambda m, b=b: P.angular_damping(m, b),
                 ),
                 (
                     "mass 500b60",
-                    lambda: e.call(
+                    lambda b=b: e.call(
                         0x500B60,
                         eax=b,
                         edx=e.ru32(P.CARS + 0x31C * e.r(b, 1)[0] + 0x2C0),
                     ),
-                    lambda m: P.mass_properties(
+                    lambda m, b=b: P.mass_properties(
                         m, b, e.ru32(P.CARS + 0x31C * e.r(b, 1)[0] + 0x2C0)
                     ),
                 ),

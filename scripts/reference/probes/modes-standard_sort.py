@@ -30,7 +30,7 @@ def run(names):
 
 for h in (1, 2):
     for n in range(h + 0, 7):
-        l = ["A%d" % i for i in range(n - h, 0, -1)] + (
+        order = ["A%d" % i for i in range(n - h, 0, -1)] + (
             ["P"] if h == 1 else ["P2", "P1"]
         )
-        print(h, "human(s)", n, "cars: grid index 0.. =", run(l))
+        print(h, "human(s)", n, "cars: grid index 0.. =", run(order))

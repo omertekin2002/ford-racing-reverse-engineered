@@ -6,9 +6,10 @@ import sys
 import os
 import struct
 
-H = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, H + "/..")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from emu import Emu
+
+H = os.path.dirname(os.path.abspath(__file__))
 
 e = Emu(
     sys.argv[1]
@@ -16,10 +17,24 @@ e = Emu(
     else H + "/../../../artifacts/reference/snap_race0",
     fpcw=0xE7F,
 )
-u = lambda a: struct.unpack("<I", e.r(a, 4))[0]
-fl = lambda a: struct.unpack("<f", e.r(a, 4))[0]
-w32 = lambda a, v: e.u.mem_write(a, struct.pack("<I", v & 0xFFFFFFFF))
-wf = lambda a, v: e.u.mem_write(a, struct.pack("<f", v))
+
+
+def u(a):
+    return struct.unpack("<I", e.r(a, 4))[0]
+
+
+def fl(a):
+    return struct.unpack("<f", e.r(a, 4))[0]
+
+
+def w32(a, v):
+    return e.u.mem_write(a, struct.pack("<I", v & 0xFFFFFFFF))
+
+
+def wf(a, v):
+    return e.u.mem_write(a, struct.pack("<f", v))
+
+
 race = u(0x592278)
 car = u(u(race + 4) + 0x1B4)
 body = u(car + 4)
@@ -192,9 +207,9 @@ if __name__ == "__main__":
     print("force accumulator MODEL+100 after 0x513320(l, r):", end=" ")
     e.save()
     wf(M + 0x100, 0)
-    for l, r in ((0.2, -0.5), (0.4, 0.1), (-0.9, -0.2), (1.5, 0), (0.3, 0.3)):
-        e.call(0x513320, eax=M, stack=[e.f(l), e.f(r), 4])
-        print("(%g,%g) -> %.6g" % (l, r, fl(M + 0x100)), end="; ")
+    for left, r in ((0.2, -0.5), (0.4, 0.1), (-0.9, -0.2), (1.5, 0), (0.3, 0.3)):
+        e.call(0x513320, eax=M, stack=[e.f(left), e.f(r), 4])
+        print("(%g,%g) -> %.6g" % (left, r, fl(M + 0x100)), end="; ")
     e.restore()
     print()
     # whole force function with the wheel records as they are in the snapshot and a few overrides
