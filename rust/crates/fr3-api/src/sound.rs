@@ -164,14 +164,14 @@ pub struct CarSound {
     pub u: f32,
 }
 
-/// A listener: the camera of a view with the velocity of the car it films.
+/// A listener: the camera of a view with the velocity of its mounting.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Listener {
     /// Grid index of the car that the view follows: ambience one-shots go by its place on the lap (0x4dbf60).
     pub car: u8,
     /// Camera axes and position.
     pub camera: Mat,
-    /// Velocity of the car.
+    /// +0x54 of the camera's mounting (0x4e4ba0): the car's velocity for a camera on a car.
     pub velocity: Vec3,
     /// Trackside camera: ambience is silent.
     pub trackside: bool,

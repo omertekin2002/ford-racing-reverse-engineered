@@ -63,7 +63,8 @@ impl Ambience {
                     let e = mixer.emitter_mut(emitter);
                     (e.min, e.max) = (sound.min_distance, sound.max_distance);
                     if let Some(sample) = animated_bank.find(&sound.sample) {
-                        mixer.channel(emitter, sample, Kind::AmbientAnimated);
+                        let channel = mixer.channel(emitter, sample, Kind::AmbientAnimated);
+                        mixer.set_frequency(channel, sample.rate as i32); // 0x4db1a2
                     }
                     mixer.play(emitter, true, false);
                 }
@@ -110,7 +111,8 @@ impl Ambience {
         }
         for s in &mut self.statics {
             if s.sound.looped == 0 {
-                for (l, listener) in race.listeners.iter().enumerate().take(s.emitters.len()) {
+                // the second player's director comes first in the original's list
+                for (l, listener) in race.listeners.iter().enumerate().take(s.emitters.len()).rev() {
                     let Some(car) = race.cars.iter().find(|c| c.car == listener.car) else { continue };
                     if !near(s.sound.progress, car.u) {
                         s.played = false;

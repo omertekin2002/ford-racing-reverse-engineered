@@ -93,12 +93,12 @@ pub struct EmitterId(u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChannelId(u32);
 
-/// Who hears: a camera with the velocity of the car it films (0x4e4ba0).
+/// Who hears: a camera with the velocity of its mounting (0x4e4ba0).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Ear {
     /// Axes and position of the camera.
     pub camera: Mat,
-    /// Velocity of the car.
+    /// Velocity of the mounting.
     pub velocity: Vec3,
     /// Bit 4 of +0x50, set by the plugin.
     pub reverb: bool,
@@ -306,7 +306,7 @@ impl Mixer {
     }
 
     fn each(&mut self, id: EmitterId, mut f: impl FnMut(&mut Vec<Command>, u32, &mut Channel)) {
-        for &c in &self.emitters[id.0 as usize].channels {
+        for &c in self.emitters[id.0 as usize].channels.iter().rev() {
             f(&mut self.commands, c.0, &mut self.channels[c.0 as usize]);
         }
     }
@@ -334,9 +334,10 @@ impl Mixer {
 
     /// 0x4722c0.
     pub fn pause_all(&mut self) {
-        for (i, c) in self.channels.iter_mut().enumerate() {
+        for &id in self.emitters.iter().rev().flat_map(|e| e.channels.iter().rev()) {
+            let c = &mut self.channels[id.0 as usize];
             if c.state != State::Stopped {
-                self.commands.push(Command::Stop(i as u32));
+                self.commands.push(Command::Stop(id.0));
                 c.state = State::Paused;
             }
         }
@@ -409,9 +410,13 @@ impl Mixer {
         std::mem::take(&mut self.commands)
     }
 
-    /// State, wanted volume and wanted frequency of each channel in the order of creation, for tests.
-    pub fn states(&self) -> impl Iterator<Item = (State, f32, i32)> + '_ {
-        self.channels.iter().map(|c| (c.state, c.wanted_volume, c.wanted_frequency))
+    /// Buffer, state, wanted volume and wanted frequency of each channel, for tests: the original's lists from their end, that is by
+    /// the age of the emitter and then of the channel.
+    pub fn states(&self) -> impl Iterator<Item = (u32, State, f32, i32)> + '_ {
+        self.emitters.iter().flat_map(|e| &e.channels).map(|&id| {
+            let c = &self.channels[id.0 as usize];
+            (id.0, c.state, c.wanted_volume, c.wanted_frequency)
+        })
     }
 }
 
