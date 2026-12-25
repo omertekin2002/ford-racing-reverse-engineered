@@ -169,6 +169,9 @@ original! {
         targets: Vec<f32> = Vec::new(),
         /// The host of a network race sets it when all are ready (0x493620): his countdown may start.
         network_ready: bool = false,
+        /// Vibration and wheel force of a player are switched off (0x498510 with 0): the hand-over of RELAY does it, and only a pause that ends
+        /// switches them on again (0x49f03a).
+        feedback_off: [bool; 2] = [false; 2],
     }
 
     /// The race as chosen (gameflow +0, 0x48 bytes).
