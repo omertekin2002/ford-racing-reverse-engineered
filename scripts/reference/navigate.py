@@ -448,6 +448,45 @@ class Game(Ref, View):
                 raise TimeoutError("step")
             time.sleep(0.0004)
 
+    def presented(g, out=None):
+        """What the last drawn frame of the stopped main loop looks like, from Direct3D's back buffer -> (width, height, RGB bytes); out: also save it.
+        Equal to the X screen byte for byte, without a wait. It is an OLD frame when the last step was not drawn: see every_step_draws()."""
+        dev, tmp = g._u(0x5B36F4), B + 0x340
+
+        def com(this, slot, *args):
+            hr = g.call(g._u(g._u(this) + 4 * slot), stack=(this, *args))[0]
+            if hr & 0x80000000:
+                raise RuntimeError(f"Direct3D method {slot}: {hr:#x}")
+
+        com(dev, 18, 0, 0, 0, tmp + 4)  # GetBackBuffer
+        back = g._u(tmp + 4)
+        com(
+            back, 12, tmp + 0x10
+        )  # GetDesc: format, type, usage, pool, samples, quality, width, height
+        w, h = g._u(tmp + 0x28), g._u(tmp + 0x2C)
+        com(
+            dev, 36, w, h, g._u(tmp + 0x10), 2, tmp, 0
+        )  # CreateOffscreenPlainSurface SYSTEMMEM
+        surface = g._u(tmp)
+        try:
+            com(dev, 32, back, surface)  # GetRenderTargetData
+            com(surface, 13, tmp + 8, 0, 0x10)  # LockRect, read only: pitch, bits
+            pitch, bits = g._u(tmp + 8), g._u(tmp + 12)
+            raw = g.rd(bits, pitch * h)
+            com(surface, 14)  # UnlockRect
+        finally:
+            for x in (surface, back):
+                g.call(g._u(g._u(x) + 8), stack=(x,))  # Release
+        rgb = bytearray(w * h * 3)
+        for y in range(h):
+            row = raw[y * pitch : y * pitch + 4 * w]
+            for c in range(3):
+                rgb[3 * w * y + c : 3 * w * (y + 1) : 3] = row[2 - c :: 4]
+        if out:
+            ppm = b"P6 %d %d 255\n" % (w, h) + rgb
+            subprocess.run(["convert", "ppm:-", out], input=ppm, check=True)
+        return w, h, bytes(rgb)
+
     def run(g):
         g.w32(B, 0xFFFFFFFF)
 
@@ -456,6 +495,12 @@ class Game(Ref, View):
         if g.rd(a, len(old)) not in (old, new):
             raise RuntimeError(f"unexpected bytes at {a:#x}: {g.rd(a, len(old)).hex()}")
         g.wr(a, new)
+
+    def every_step_draws(g, on=True):
+        """In a race the plugin keeps its own clock and leaves the drawing out for up to 8 steps while it is behind real time, so after any pause step(1) steps
+        WITHOUT drawing and a screenshot shows an old frame. It does that only at a time scale of exactly 1.0 (addons-plugin.md 3): one bit more gives the game's own
+        loop, one drawing per step. The cars' states stay bit-equal (210 steps compared); 0x5143b0 multiplies by the scale."""
+        g.w32(0x8E3544, 0x3F800001 if on else 0x3F800000)
 
     def drawing(g, on=True):
         """off: 0x5257e0 (all 3D and 2D drawing) returns at once. A software-rendered race runs at 4 to 30 passes a second, without drawing at 60. Nothing in the simulation changes."""

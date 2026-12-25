@@ -52,8 +52,10 @@ class Ref:
     def start(
         self, size="1024x768", asi=True, args="nomusic nostream", wait=9, ttl=900
     ):
+        self.claim()
         self.stop()
         os.makedirs(self.dir, exist_ok=True)
+        open(self.dir + "/owner", "w").write(str(os.getpid()))
         self.slot()
 
         # big read-only trees are hard links to the shared copies: never edit files in place there
@@ -104,6 +106,21 @@ class Ref:
             time.sleep(0.3)
         time.sleep(wait)
         return self.pid()
+
+    def claim(self):
+        # start() stops what runs under this number: refuse while another live script uses it
+        try:
+            owner = int(open(self.dir + "/owner").read())
+        except (OSError, ValueError):
+            return
+        if (
+            os.path.exists(self.dir + "/pids")
+            and owner not in (os.getpid(), os.getppid())
+            and os.path.exists(f"/proc/{owner}")
+        ):
+            raise RuntimeError(
+                f"instance {self.n} is in use by process {owner}: take another number"
+            )
 
     def slot(self, limit=3):
         # the machine has 4 cores: at most `limit` originals run at once; wait for a free slot
