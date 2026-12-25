@@ -175,7 +175,7 @@ Strength by difficulty (alpha byte with blending, `4a6ea0`): EASY can 45, token 
 ## 7. Pause, PAUSE.UI (`4bca20` show, accept `4bcd90`)
 
 Overlay. Rows (object: shown text): RESUME `CONTINUE`, RESTART `RESTART`, RULES `RACE RULES`, OPTIONS `OPTIONS`, RETIRE `END RACE` (EXITREPLAY only in a replay: then RESUME and EXITREPLAY only). RESTART is missing in a cup (`4bd290`: flow 2 and type 1); **RULES** is missing in a network game (`4bd06b`; from the code), where RESTART stays. **When a row is missing, the rows below it move up** to the previous row's y, but keep their own x (`4bd180`).
-Item values: RESUME 1, RESTART 2, RULES 3, OPTIONS 4, RETIRE 5 (EXITREPLAY 5). Light colours. Player 2's pause (module 0x36): RULES and OPTIONS disabled (50,50,50,102).
+Item values: RESUME 1, RESTART 2, RULES 3, OPTIONS 4, RETIRE 5 (EXITREPLAY 5). Light colours. Player 2's pause (module 0x36): RULES and OPTIONS disabled (50,50,50,102), and the menu takes the keyboard and **player 2's pad** instead of player 1's (`4bcbdb` pushes `4a53b0`: `[5918e8]` = 1, so `4a53d0` installs his menu set).
 Focus: RESUME (`8da7e4`) when opened, the last focused row when coming back from RULES or OPTIONS.
 DARKBKG is fitted: `y = y(first visible row) - 12/H`, `h = y(last) + h(last) - y + 12/H`; it widens from the middle in 0.1667 s, and only then BUTTONSWINDOW (all rows) is shown (they do not slide).
 
@@ -193,7 +193,7 @@ RESUME, RULES, OPTIONS, EXITREPLAY: DONE in the same frame. RESTART: box T[0x2a3
 
 Overlay. Three pages of one screen, `591eac` = 0 emblem, 1 table, 2 leaving. No back.
 
-**Emblem text** MODETITLE = mode name; BUTTON1 (always the highlighted look, text (255,255,124)): flow 1, 2 (quick race, single player): results +4 = 0 → T[0x21a] `DNF`; else competition: the place `1ST`..`6TH`; else +0 won ? T[0x216] `WON` : T[0x215] `LOST`. Split screen: either player unfinished → `DNF`; won: +0x48 = 0 T[0x20c] `PLAYER 1 WINS`, 1 T[0x20d] `PLAYER 2 WINS`;
+**Emblem text** MODEICON and MODETITLE: quick race and challenge the mode of the race (`+0x30`), all others the chosen mode (`+0xc2c`) (`4bdcfd`, `4bddf9`); the rows always go by `+0x30`. MODETITLE = mode name; BUTTON1 (always the highlighted look, text (255,255,124)): flow 1, 2 (quick race, single player): results +4 = 0 → T[0x21a] `DNF`; else competition: the place `1ST`..`6TH`; else +0 won ? T[0x216] `WON` : T[0x215] `LOST`. Split screen: either player unfinished → `DNF`; won: +0x48 = 0 T[0x20c] `PLAYER 1 WINS`, 1 T[0x20d] `PLAYER 2 WINS`;
 else T[0x207] `YOU LOSE`. Speech on show: modes ELIMINATION 3 and DUEL 5 when lost ELIMINATED_YOU 0x52, all other cases END_OF_RACE_FINISH 0x53; none for DNF, split screen and network.
 
 **Enter 1** (page 0 → 1): `4bf930`, and speech except in split screen: won END_OF_RACE_YOU_WIN 0x55; lost END_OF_RACE_YOU_LOSE 0x54 (not in a competition). **Enter 2** (1 → 2): `4bfdc0`; when REEF has faded: DONE. Input stays on during the animations; Enter pressed early jumps to the next page's animation.
@@ -215,7 +215,7 @@ LISTBOXBKG x 0.5 → 0, y 0.516665, w 0 → 1, h 0.281252, black 0 → 102; both
 Page 2: REEF stays, alpha 255 → 0, 0.1333332 / 0.1666665 (its end = DONE, 0.30 s after the key) · MODEICONBKG y 0 → -0.25, same time · MODEICON y → 0.214, h → 0.083 in 0.0999999, then y → -0.214, h → 0.108 in 0.1666665 · FLAGS y → 0.27, h → 0.154 in 0.0999999, then y → -0.27, h → 0.213 in 0.1666665 ·
 MODETITLE and BUTTON1 x 0 → 0.5, w 1 → 0, fading, 0.1333332 / 0.1666665 · LISTBOXBKG x 0 → 0.5, fading, **w stays 1** · lists hidden at once.
 
-**Table rows** (left column LISTBOX1, right LISTBOX2; `"%s:"` unless noted; text (206,206,206,255), fading in from alpha 0; font 2):
+**Table rows** (every text but the two parts of `1ST - ELIMINATED!` goes through a buffer of 32: 31 characters are left of a longer one, which happens to the Spanish `NÚMERO DE RECOMPENSAS POR COMBOS:`) (left column LISTBOX1, right LISTBOX2; `"%s:"` unless noted; text (206,206,206,255), fading in from alpha 0; font 2):
 
 1. Challenge: `CHALLENGE RESULT:` `PASSED` 0x20a / `FAILED` 0x200. Quick race, collection: `RACE RESULT:` `WON` / `LOST`. Competition and split screen: no such row.
 2. Not in split screen or network: `DIFFICULTY:` + level, coloured EASY (123,212,0), MEDIUM (200,175,0), HARD (200,83,30), alpha 0 → 255. (Challenge uses text 0x1d8, others 0x194; both read DIFFICULTY.)
@@ -310,7 +310,7 @@ REPLAY: DONE at once. RETRY: music paused, box T[0x1fb], EXIT: box T[0x1f8]; YES
 
 **DRDET.UI** (`4b2660`): show A, title T[0x1a0] `SELECT DRIVER DETAILS CATEGORY`. Rows SUMMARY (value 1, speech UI_MAIN_SUMMARY 0xc7), RECORDS (4, 0xc3), TROPHIES (5, 0xc8). Focus: the last one (kept for the session), first SUMMARY. Accept.
 
-**SUMMARY, STATS.UI** (`4c3cf0`): show A, title T[0x1a2] `VIEW YOUR GAME STATISTICS`; focus BACK_ICON (nothing to select; Enter plays nothing). Values: `progression.md` 7. Labels `PLAYER:`, `RATING:` with colon. Counter: per drawn frame `c += tick_dt * P * 1.4285714626312256`, not beyond P; text `"%3d"` of c converted by `40a070` = fistp with the running control word, i.e. truncated;
+**SUMMARY, STATS.UI** (`4c3cf0`): show A, title T[0x1a2] `VIEW YOUR GAME STATISTICS`; focus BACK_ICON (nothing to select; Enter plays nothing). Values: `progression.md` 7. Labels `PLAYER:`, `RATING:` with colon. Counter: per drawn frame `c += tick_dt * P * 1.4285714626312256`, not beyond P (tick_dt `[8e3550]` is a row of the frame table also in the menus: 0.0166 at 60 Hz, live, while the measured frame time `[5879f4]` runs all animations; DRIVER_RATING's 1.5 s use it too); text `"%3d"` of c converted by `40a070` = fistp with the running control word, i.e. truncated;
 PERCENTAGE_SIGN x = x of the number + width of its text.
 
 **RECORDS, DHSC.UI** (`4cf2c0`): show A, title T[0x12e] `RECORDS`. Upper block: header DRIVING SKILLS / BEST; BIG AIR and DRIFT `"%0.0f %s"` metres, WHEELSPIN `"%0.1f %s"` SECONDS (`4cf7af`: only the third row; the library rounds halves up: 0.25 is `0.3`, 2.5 is `3`); metres, or feet = m * 3.2808 (`4a1e80`, see `save-profile.md` 5) by speed unit: `0 FEET`.
@@ -336,7 +336,7 @@ Highlight box = icon box grown by 2 px. LEFT / RIGHT wrap **within the row**, UP
 
 ## 17. 3D areas (`4a6830`), what INSTR, REWRD and TROPH need beyond `ui-engine.md` 12
 
-- Viewport = the AREA's fractional box (x, y clamped to 0..1); on wide screens narrowed like all menu views. Horizontal FOV 1.1344640255 rad whatever the box; `vfov = 2 atan(tan(hfov / 2) * (3 h) / (4 w))` with w, h the area's fractions.
+- Viewport = the AREA's fractional box (x, y clamped to 0..1); on wide screens narrowed like all menu views. Horizontal FOV 1.1344640255 rad whatever the box; The vertical one is `2 atan(0.75 tan(hfov / 2))` whatever the box (draws in the emulator with boxes of other shapes, `render-cars_menus.py draws`); the plugin makes the horizontal angle that is drawn from it and the shape of the box in pixels.
 - Order of the drawing: the area's place in the tree (INSTR: after the texts, before the rows if the file says so). Each area is drawn alone, clearing depth.
 - object matrix = rotation(yaw, pitch, roll from +0x24, +0x28, +0x2c) with translation (+0x18..), after the centring translation `-(minx + maxx)/2, 0, -(minz + maxz)/2` if +0x17c = 1. Camera matrix the same function on +0x3c.. and +0x30.. (`42a410`; vectors in `ui-race-setup_vectors.py`).
 - light: ambient colour +0x160 at factor **0.7**, one directional light colour +0x164 at 1.0, yaw = -(+0x178), pitch = -(+0x174) in degrees.
@@ -373,12 +373,16 @@ Live timelines (640x480, seconds after the key or the opening; frame quantisatio
 ## 20. The Rust build against the original
 
 - `ui-career_port.py` runs the original's own code of all pages under the emulator (files, sound and the drawing of models replaced) with random careers, keys and frame times at two window sizes and writes down sounds, values, everything drawn and every word of every object; `ui-career_screens.bin`.
+- `ui-career_more.py` does the same in all six languages and other windows (5:4, 16:9, 21:9, upright), with a race that is not what was chosen last, few results (low ratings), negative and very long times, passes without time, a clock that differs from the
+  frame time, ESC on every page, and drivers who arrive while RACE RESULTS of a network race is up; `ui-career_more.bin`.
 - `ui-career_live_pages.py` lets the running game show 20 of the pages (all but the intros and those that nothing opens), again with random careers and keys, and writes down every word of every object after each pass of its main loop; `ui-career_live.bin`. Fourteen of them were compared at 1280x720 too.
+- `ui-career_pictures.py` takes the back buffer of the running game on 15 pages (those that lie over a race: over black), 640x480 and 1280x720; `fr3-render/tests/ui-career_pictures.rs` draws the same with pages and renderer of the rebuild. 64 pictures at
+  640x480 and 51 at 1280x720: within 1 step of 255, but for one or two pixels at the edges of 3D models in nine of them.
 
-`rust/crates/fr3-ui/src/screens/career/tests.rs` replays both and finds no difference. One thing is left out: how far the clocks of the closed message box are (+bc..+c8; their times are compared). The original brings them up to date once more when a page moves its bar
+`rust/crates/fr3-ui/src/screens/career/tests.rs` replays the first three and finds no difference. One thing is left out: how far the clocks of the closed message box are (+bc..+c8; their times are compared). The original brings them up to date once more when a page moves its bar
 while the box goes; nothing of it can be seen.
 
 ## 21. Not determined
 
-- END_OF_ROUND's "4 lines" of network module 0x24 and network texts are out of scope; the network variants of RCRES and PAUSE were read from the code, not seen (UNVERIFIED live);
+- END_OF_ROUND's "4 lines" of network module 0x24 and network texts are out of scope; the network variants of RCRES and PAUSE were compared with the original's code under the emulator, also while drivers arrive, not in a network session (UNVERIFIED live);
 - the movies behind the intros (stubbed in the harness); their text overlay is compared with the original's code.

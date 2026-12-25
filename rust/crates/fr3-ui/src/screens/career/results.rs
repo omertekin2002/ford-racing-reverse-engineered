@@ -64,7 +64,10 @@ struct Game {
     flow: i32,
     cup: bool,
     challenge: bool,
+    /// Mode of the race, for the rows.
     mode: i32,
+    /// Mode of picture and title: outside quick races and challenges what was chosen last (0x4bdcf6, 0x4bddf9).
+    title: i32,
     results: Record,
 }
 
@@ -81,6 +84,11 @@ impl Game {
             cup: single == 1,
             challenge: single == 2,
             mode: flow.race.mode,
+            title: if flow.flow == 1 || single == 2 {
+                flow.race.mode
+            } else {
+                flow.current.mode
+            },
             results: h.cx.world.map(|w| w.flow.results.clone()).unwrap_or_else(Record::zero),
         }
     }
@@ -391,7 +399,7 @@ impl Results {
         h.show_overlay();
         Self::show_emblem(h);
         Self::clear(h);
-        let mode = h.cx.career.content.mode(game.mode).clone();
+        let mode = h.cx.career.content.mode(game.title).clone();
         let icon = h.tree.get("MODEICON");
         let picture = h.tree.assets.textures.index(&mode_picture(&mode.icon));
         h.tree.set_texture_index(icon, picture);
@@ -469,8 +477,10 @@ impl Table<'_, '_, '_> {
         row
     }
 
+    /// The labels are put together in a buffer of 32 (0x401b80), which cuts off the end of a longer one: in Spanish one is.
     fn row(&mut self, label: &str, value: &str) -> Object {
-        self.add("LISTBOX1", label);
+        let label: Vec<u16> = label.encode_utf16().take(31).collect();
+        self.add("LISTBOX1", &String::from_utf16_lossy(&label));
         self.add("LISTBOX2", value)
     }
 

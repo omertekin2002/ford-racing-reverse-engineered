@@ -7,6 +7,7 @@ use crate::engine::tree::Object;
 use crate::engine::{Event, Handle, Screen};
 use fr3_api::sound::SoundEvent;
 use fr3_base::{Real, r};
+use fr3_input::Context;
 use fr3_sim::replay::mode::PLAYING;
 
 /// Modules 0x35 and 0x36, the same menu for player 1 and 2 (0x4bc8a0 .. 0x4bd3b0).
@@ -148,6 +149,10 @@ impl Pause {
             let enabled = h.module == Module::PauseOptionsPlayer1 || !matches!(value, 3 | 4);
             let o = Self::row(h, i);
             h.light_row(o, enabled);
+        }
+        if h.module == Module::PauseOptionsPlayer2 {
+            // 0x4bcbdb with 0x4a53b0: who stopped the race has the menu, with his own pad
+            h.cx.input.set_context(Context::Menu(1), None);
         }
         h.ctl.handles_back = true;
         Self::fit_box(h);

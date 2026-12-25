@@ -103,7 +103,7 @@ Views `8f3600 + player*0x840 + type*0x2c0` (type 0 main, 2 reflection; 1 mirror 
 - Gear mode, camera setting, controller, rumble are read per player from the **same** profile (arrays of two; `save-profile.md`).
 - Cameras: groups 1 and 3 only: GAMECHASEA -> GAMECHASEC -> GAMECHASED -> GAMEBONNET -> ...; a start setting 2 is treated as 3. Each player changes his own.
 - **Only player 1's keyboard has PAUSE** (Escape, P): module 0x35. Module 0x36 (PAUSE_OPTIONS_PLAYER_2, same screen) opens when player 2 presses PAUSE on a pad. The pause menu is one screen over both views (CONTINUE, RESTART, RACE RULES, OPTIONS, END RACE;
-  darkened), and both cars stop. The menu is operated with player 1's menu keys (code: `[5918e8]` = 0).
+  darkened), and both cars stop. The menu is operated with player 1's menu keys (code: `[5918e8]` = 0); module 0x36 puts the set of player 2 over them (`4bcbdb` pushes `4a53b0`, `[5918e8]` = 1): the keyboard and **his** pad.
 - Intro: both directors play the intro sequence; Enter ends it for both.
 
 ## 5. Rules
