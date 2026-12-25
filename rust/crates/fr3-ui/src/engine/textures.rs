@@ -20,6 +20,8 @@ pub struct TextureInfo {
     pub picture: Picture,
     /// Used size in pixels (entry header +0x10, +0x14). `None`: the collection has no such picture, nothing is drawn.
     pub size: Option<[i32; 2]>,
+    /// Size of the whole texture (+0x08, +0x0c).
+    pub texture: [i32; 2],
 }
 
 /// All pictures known by name. The first ones are the registered textures with the original's numbers: 0 is none.
@@ -33,7 +35,7 @@ pub struct Textures {
 struct Known {
     list: Vec<Arc<TextureInfo>>,
     /// Sizes in the collections read so far, by directory.
-    collections: HashMap<String, HashMap<String, [i32; 2]>>,
+    collections: HashMap<String, HashMap<String, [[i32; 2]; 2]>>,
     /// How many textures TEXTURE_ENUM can name.
     registered: usize,
 }
@@ -44,18 +46,19 @@ impl std::fmt::Debug for Textures {
     }
 }
 
-/// Used sizes of the pictures in a `graphics.pcg` by name.
-fn sizes(file: &[u8]) -> HashMap<String, [i32; 2]> {
+/// Used sizes of the pictures in a `graphics.pcg` and sizes of their textures by name.
+fn sizes(file: &[u8]) -> HashMap<String, [[i32; 2]; 2]> {
     let word = |at: usize| Some(u32::from_le_bytes(file.get(at..at + 4)?.try_into().ok()?));
-    let read = || -> Option<HashMap<String, [i32; 2]>> {
+    let read = || -> Option<HashMap<String, [[i32; 2]; 2]>> {
         let count = word(0)? as usize;
         let base = (16 + 16 * count).next_multiple_of(128);
         let entry = |i: usize| {
             let at = 16 + 16 * i;
             let name = file.get(at + 4..at + 16)?.split(|&c| c == 0).next()?;
             let header = base + word(at)? as usize;
-            let size = [word(header + 0x10)? as i32, word(header + 0x14)? as i32];
-            Some((String::from_utf8_lossy(name).to_ascii_uppercase(), size))
+            let size = |at: usize| Some([word(header + at)? as i32, word(header + at + 4)? as i32]);
+            let name = String::from_utf8_lossy(name).to_ascii_uppercase();
+            Some((name, [size(0x10)?, size(0x08)?]))
         };
         Some((0..count).filter_map(entry).collect())
     };
@@ -69,6 +72,7 @@ impl Textures {
             name: "none".into(),
             picture: Picture::Pcg(String::new(), String::new()),
             size: None,
+            texture: [0; 2],
         };
         let known = Known {
             list: vec![Arc::new(none)],
@@ -105,11 +109,12 @@ impl Textures {
             let file = self.files.as_ref().and_then(|f| f(&format!("{dir}/GRAPHICS.PCG")));
             sizes(&file.unwrap_or_default())
         });
-        let size = collection.get(&entry.to_ascii_uppercase()).copied();
+        let sizes = collection.get(&entry.to_ascii_uppercase()).copied();
         known.list.push(Arc::new(TextureInfo {
             name: name.into(),
             picture: Picture::Pcg(dir, entry.into()),
-            size,
+            size: sizes.map(|s| s[0]),
+            texture: sizes.map_or([0; 2], |s| s[1]),
         }));
         Texture(known.list.len() as u16 - 1)
     }

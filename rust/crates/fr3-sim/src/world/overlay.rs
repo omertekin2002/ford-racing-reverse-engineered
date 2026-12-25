@@ -65,9 +65,14 @@ pub struct Step {
     pub duration: f32,
     /// Offset that falls to 0 over the duration. +0x20.
     pub slide: [f32; 2],
-    /// Scale: x from, x change, y from, y change. Behind +0x30.
+    /// Scale: x from, x change, y from, y change. Behind +0x30. A picture grows about its anchor by both, a text by the larger one.
     pub scale: [f32; 4],
-    /// Fade in the first and the last 0.1 s.
+    /// The scale of a text counts (+0x09). Without it the text is drawn on whole pixels.
+    pub scaled: bool,
+    /// Panel behind a banner: its x scale is also multiplied by what makes it as wide as the widest of these lines
+    /// ([`crate::overlay::panel_scale`]). The original does that when it makes the item (0x531e97, 0x5320b6).
+    pub behind: Vec<Words>,
+    /// Fade in the first and in the last 0.1 s.
     pub fade: [bool; 2],
     /// The two colours of a flashing step.
     pub flash: Option<[u32; 2]>,

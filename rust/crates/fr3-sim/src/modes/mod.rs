@@ -188,7 +188,7 @@ fn dispatch(w: &mut World, e: Event) {
 ///
 /// The HUD of a view is drawn when its camera is a driving camera and no replay or demo runs.
 pub fn hud_drawn(w: &mut World, dt: f32) {
-    if !at_work(w) || w.clock.replay_mode == crate::replay::mode::PLAYING || w.clock.attract_demo != 0 {
+    if w.clock.replay_mode == crate::replay::mode::PLAYING || w.clock.attract_demo != 0 {
         return;
     }
     // the session's list of directors begins with the one made last
@@ -199,9 +199,21 @@ pub fn hud_drawn(w: &mut World, dt: f32) {
             continue;
         };
         if matches!(group, Some(group::BONNET | group::CHASE_HIGH | group::CHASE_LOW)) {
-            rules(w.mode()).hud_drawn(w, car, player, dt);
+            view_drawn(w, car, player, dt);
         }
     }
+}
+
+/// [`hud_drawn`] for the view of one player: he looks at `car`.
+pub fn view_drawn(w: &mut World, car: CarId, player: usize, dt: f32) {
+    if at_work(w) {
+        rules(w.mode()).hud_drawn(w, car, player, dt);
+    }
+}
+
+/// The mode still has its callbacks, that of the HUD too: its panels are drawn until its results are written.
+pub fn has_panels(w: &World) -> bool {
+    at_work(w)
 }
 
 /// The player who drives a car: 0 or 1 ([`crate::world::Driver::player`]).

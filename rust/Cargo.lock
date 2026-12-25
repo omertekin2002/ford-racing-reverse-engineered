@@ -697,6 +697,7 @@ dependencies = [
  "fr3-api",
  "fr3-base",
  "fr3-formats",
+ "fr3-sim",
  "fr3-vfs",
  "glam",
  "png",
@@ -727,6 +728,7 @@ dependencies = [
  "fr3-input",
  "fr3-sim",
  "fr3-vfs",
+ "serde_json",
 ]
 
 [[package]]
