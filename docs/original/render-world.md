@@ -7,7 +7,9 @@ How the original draws a race frame: passes, visibility, materials, light, fog, 
 snapshot against a fake Direct3D device and logs every call with the game's call stack. `render-world_shaders.py`
 disassembles `game/VSHADERS`, `game/PSHADERS`. `render-world_scene.py` dumps the loaded track, `render-world_census.py`
 reads all 127 track folders, `render-world_scan3db.py` reads their scene files (lights, flash points, link types), `render-world_live.py`
-photographs races, `render-world_dof.py` depth of field, `render-world_check.py` recomputes queue order, draw-distance factors and flare quads. Unless marked, values come from these tools with
+photographs races, `render-world_dof.py` depth of field, `render-world_check.py` recomputes queue order, draw-distance factors and flare quads. `render-world_random.py` gives every draw call with its states, samplers and registers for random cameras, one or two players; `render-world_pictures.py --random` screenshots of such cameras;
+`render-world_animation.py` the animations over many frames. The port equals the original in all of them: 356 frames on 27 tracks without a difference in the draw calls; screenshots with zoom, roll, split screen, depth of field, cones and tokens at five window sizes; Chrome with WebGL2 and WebGPU (software) gives the same pictures.
+Unless marked, values come from these tools with
 the shipped settings (all five effects on, pipeline 4 = `[58c89c]`, vertex shaders 1.1 + pixel shaders 2.0).
 
 Notation: D3D9 left-handed view space, z forward, metres; colours 0..1; `x.sat` = clamp to 0..1. The back buffer is

@@ -59,7 +59,7 @@ def main():
     def say(*x):
         out.append(" ".join(v if isinstance(v, str) else repr(v) for v in x))
 
-    for n, a in zip(number, tables):
+    for n, a in zip(number, tables, strict=True):
         say("start motion", n, f(a + 4))
     for a in slots:
         say("start texture", text(u(titles + 4 * u(a))), f(a + 12), u(a + 20), shown(a))
@@ -88,7 +88,7 @@ def main():
         e.call(0x464910, eax=1, edx=eye)
         say("step", dt, *f(eye, 3))
         if k % 10 == 0:
-            for n, a in zip(number, tables):
+            for n, a in zip(number, tables, strict=True):
                 m = f(a + 12, 16)
                 say("motion", n, m[0], m[4], m[8], m[1], m[5], m[9])
             for a in slots:

@@ -100,6 +100,13 @@ def scene_text(rd, track, size, dof=0, camera=VIEW + 0x258, players=1, fovs=None
         o, rec, fl = u(a, 3)
         part = fl >> 8 & 0xFF if fl & 1 else -1
         out.append(f"prop {rec} {part} {u(o + 0x70) & 1} " + nums(rows(o + 0x10)))
+    for i in range(u(0x8F6E60)):
+        o = u(0x8F2600 + 4 * i)
+        h = u(o + 4)
+        name = text(u(u(0x751B40 + (h >> 8 & 15) * 0x118 + 0x8C) + (h >> 16) * 4))
+        if name == "TIMER5":
+            name = "badtoken" if f(u(o + 0x74) + 0x30) > 0.5 else "token"
+        out.append(f"cone {name} {u(o + 0x70) & 1} " + nums(rows(o + 0x10)))
     return "\n".join(out) + "\n"
 
 
@@ -146,8 +153,8 @@ def random_camera(g, rnd):
     sy, cy, sp, cp = math.sin(yaw), math.cos(yaw), math.sin(pitch), math.cos(pitch)
     r, u, f = (cy, 0, -sy), (-sy * sp, cp, -cy * sp), (sy * cp, sp, cy * cp)
     s, c = math.sin(roll), math.cos(roll)
-    right = [c * a + s * b for a, b in zip(r, u)]
-    up = [c * b - s * a for a, b in zip(r, u)]
+    right = [c * a + s * b for a, b in zip(r, u, strict=True)]
+    up = [c * b - s * a for a, b in zip(r, u, strict=True)]
     return struct.pack("<16f", *right, 0, *up, 0, *f, 0, *m[12:15], 1)
 
 

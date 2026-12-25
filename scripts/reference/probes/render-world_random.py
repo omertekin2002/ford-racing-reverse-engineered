@@ -53,8 +53,8 @@ def camera(angles, position):
     right = (cy, 0.0, -sy)
     up = (-sy * sp, cp, -cy * sp)
     s, c = math.sin(roll), math.cos(roll)
-    r = [c * a + s * b for a, b in zip(right, up)]
-    u = [c * b - s * a for a, b in zip(right, up)]
+    r = [c * a + s * b for a, b in zip(right, up, strict=True)]
+    u = [c * b - s * a for a, b in zip(right, up, strict=True)]
     return [*r, 0.0, *u, 0.0, *forward, 0.0, *position, 1.0]
 
 
@@ -101,7 +101,7 @@ def rows(log, state):
                     (m[2] if m[1] == "1" else f"{m[1]}:{m[2]}") if on and m else "-"
                 )
 
-                def s(k):
+                def s(k, i=i):
                     return int(st.get(f"SS {i} {k}", "0"), 16)
 
                 bias = struct.unpack("<f", struct.pack("<I", s(8)))[0]
@@ -140,23 +140,6 @@ def rows(log, state):
             out.append(
                 f"draw {k} {target} {shader} {' '.join(names)} {count} {state_word} {c} | {' '.join(samplers)} | {' '.join(more)}"
             )
-    return out
-
-
-def mode_props(e, v):
-    """cone NAME VISIBLE LIGHT matrix: LIGHT 0 = that of the track, else 10 numbers follow the matrix."""
-    out = []
-    for i in range(e.ru32(0x8F6E60)):
-        o = e.ru32(0x8F2600 + 4 * i)
-        h = e.ru32(o + 4)
-        db = 0x751B40 + (h >> 8 & 15) * 0x118
-        name = e.r(e.ru32(e.ru32(db + 0x8C) + (h >> 16) * 4), 40).split(b"\0")[0]
-        flags = e.ru32(o + 0x70)
-        m = [x for r in range(4) for x in e.rf32(o + 0x10 + 16 * r, 3)]
-        name = name.decode().upper()
-        if name == "TIMER5":
-            name = "badtoken" if e.rf32(e.ru32(o + 0x74) + 0x30, 1) > 0.5 else "token"
-        out.append(f"cone {name} {flags & 1} " + " ".join(repr(x) for x in m))
     return out
 
 
@@ -247,7 +230,6 @@ def main():
                 "centre "
                 + " ".join(repr(x) for x in e.rf32(q + 0x30 if q else v + 0x288, 3))
             )
-        lines += mode_props(e, None)
         drawn = rows(t.log, state)
         open(f"{out}_{number}.txt", "w").write("\n".join(lines + drawn) + "\n")
         print(f"{out}_{number}", len(drawn), "draws", flush=True)
