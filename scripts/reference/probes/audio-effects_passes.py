@@ -264,7 +264,7 @@ def main():
         for _ in range(rng.choice([0, 0, 1, 2, 4])):
             k += 1
             what = rng.choice(
-                "ui ui loop place place place place boost balance master pause resume".split()
+                "ui ui loop place place place place boost balance master pause resume mix file".split()
             )
             if what in ("pause", "resume"):
                 if (what == "resume") != paused or (not paused and rng.random() < 0.8):
@@ -273,6 +273,12 @@ def main():
                 paused = not paused
                 e.call(0x4722C0 if paused else 0x4722E0)
                 events.u(5 if paused else 6)
+            elif what == "mix":  # the mixer runs again in the middle of a pass
+                e.call(0x472A90)
+                events.u(9)
+            elif what == "file":  # interface sounds go on during a pause
+                e.call(0x51CE90)
+                events.u(8)
             elif what == "ui":
                 i = rng.randrange(1, 18)
                 e.call(0x51CE00, eax=i)

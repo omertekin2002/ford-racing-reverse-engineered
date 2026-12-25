@@ -100,6 +100,11 @@ pub enum SoundEvent {
     PauseAll,
     /// All voices go on (0x4722e0).
     ResumeAll,
+    /// Paused interface sounds go on, the rest stays paused (0x51ce90): a file page over a race, right after its `PauseAll`.
+    ResumeInterface,
+    /// The mixer step 0x472a90 runs once more here, so that a pause or its end does not wait for the next pass: pause menu (0x49ef89, 0x49f274),
+    /// file page opened (0x4b3557) and closed (0x4b3596).
+    Mix,
     /// Music changes.
     Music(Music),
 }

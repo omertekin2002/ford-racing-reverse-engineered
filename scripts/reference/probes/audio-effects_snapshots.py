@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Snapshots and recordings for audio-effects_passes.py, audio-effects_model.py and audio-effects_recording.py: races with the sound device of audio-effects_live.py (run its `setup` once).
-  audio-effects_snapshots.py N DIR
+  audio-effects_snapshots.py N DIR [NAME ...]
 N must be a free instance number: starting an instance stops whatever runs under the same number.
 DIR/one: six cars with boosts on JAPCF (moving objects); DIR/two: split screen there; DIR/zones: FLORB, whose reverb zones and one-shots are many.
 DIR/rec0..2.wav with .json: 4 s of the original while it stands still in that race, and its channels at that moment.
+With names, only these races (`MORE`), without recordings: other modes, one car, no human, no reverb, cars without a sound layer.
 About 800 MB a snapshot: delete them when done."""
 
 import importlib
@@ -13,6 +14,38 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 L = importlib.import_module("audio-effects_live")
+
+
+# track, arguments of Game.race, ticks after GO
+MORE = dict(
+    line=(
+        "ALASBF",
+        dict(car="F150", mode="RACELINE", ai=["ESCORT_RS", "FOCUS_WRC"]),
+        80,
+    ),
+    alone=("PACAF", dict(car="ESCORT_RS", mode="TIMEATTACK", ai=0), 80),
+    oval=(
+        "OVAL1F",
+        dict(
+            car="MODEL_T",
+            mode="OVERTAKE",
+            ai=["TAURUS_STOCK_A", "SHELBY_GR1", "INDIGO"],
+        ),
+        80,
+    ),
+    boost=(
+        "JAPCF",
+        dict(
+            car="F150",
+            mode="RACING_BOOST",
+            ai=["FOCUS_WRC", "GT90", "F350", "COBRA", "RS500_RALLY"],
+        ),
+        150,
+    ),
+    split=("FLORB", dict(car="ESCORT_RS", p2="F150", ai=["GT90"], flow=3), 60),
+    # leaving this race with leave_race() crashes the game: the last one
+    demo=("SPRING", dict(car=None, ai=["GT90", "THUNDERBIRD"]), 80),
+)
 
 
 def drive(g, ticks, humans=1):
@@ -50,6 +83,16 @@ if __name__ == "__main__":
     n, out = int(sys.argv[1]), sys.argv[2]
     with L.Pulse() as p, L.SoundGame(n, p) as g:
         g.unlock_all()
+        for name in [m for m in MORE if m in sys.argv[3:]]:
+            track, race, ticks = MORE[name]
+            g.race(track, **race)
+            g.wait_go(400)
+            drive(g, ticks, humans=int(bool(race["car"])))
+            print(name, g.snapshot(f"{out}/{name}"), flush=True)
+            if name != "demo":
+                g.leave_race()
+        if sys.argv[3:]:
+            sys.exit()
         field = ["FOCUS_WRC", "COBRA", "F150", "GT70", "MODEL_T"]
         g.race("JAPCF", car="FORD_GT", mode="RACING_BOOST", ai=field)
         g.wait_go(400)

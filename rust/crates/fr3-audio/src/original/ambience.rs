@@ -122,7 +122,8 @@ impl Ambience {
                 set(mixer, emitter, volume(l, a.volume));
             }
         }
-        for s in &mut self.statics {
+        // the original's list has the last line of the file first
+        for s in self.statics.iter_mut().rev() {
             if s.sound.looped == 0 {
                 // the second player's director comes first in the original's list
                 for (l, listener) in race.listeners.iter().enumerate().take(s.emitters.len()).rev() {

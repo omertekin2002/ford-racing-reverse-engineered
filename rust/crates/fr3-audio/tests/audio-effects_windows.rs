@@ -55,44 +55,69 @@ fn reverb_is_the_same_in_every_bit() {
     }
 }
 
+/// Plays the test sound through the port and gives the largest difference from `want` (`frames` of 1 or 2 channels). `again`: stopped after
+/// so many frames and played from its beginning.
+fn converted(v: &HashMap<String, Vec<i32>>, name: &str, want: &[i32], again: Option<usize>) -> f32 {
+    let numbers: Vec<u32> = name.split(' ').skip(1).map(|n| n.parse().unwrap()).collect();
+    let [channels, frequency, rate] = numbers[..] else {
+        panic!("{name}")
+    };
+    let sample = Sample {
+        rate: 22_050,
+        channels: channels as u8,
+        effects: false,
+        pcm: pcm(&v["pcm"]),
+    };
+    let play = |start| Command::Play {
+        buffer: 0,
+        looped: true,
+        rewind: true,
+        start,
+    };
+    let mut device = Device::new(rate);
+    device.run(Command::Sample(0, Arc::new(sample)));
+    device.run(Command::Buffer(0, 0));
+    device.run(play(1));
+    device.run(Command::Frequency(0, frequency));
+    let mut out = vec![0.0; want.len() / channels as usize * 2];
+    let (first, second) = out.split_at_mut(2 * again.unwrap_or(0));
+    if again.is_some() {
+        device.render(first);
+        device.run(Command::Stop(0));
+        device.run(play(2));
+    }
+    device.render(second);
+    let side = |frame: &[f32; 2]| if channels == 1 { vec![frame[0]] } else { frame.to_vec() };
+    let got: Vec<f32> = out.as_chunks::<2>().0.iter().flat_map(side).collect();
+    let worst = got
+        .iter()
+        .zip(want)
+        .map(|(a, &b)| (a - f32::from_bits(b as u32)).abs())
+        .fold(0.0, f32::max);
+    println!("{name}: worst difference {worst}");
+    worst
+}
+
+// The DLL adds up the place between two frames in single precision, times 0.55 and 0.79, and begins anew every 10 ms:
+// it drifts by some 1e-6 of a frame, here it does not. That is about one step of 16 bits on this loud noise.
+const DRIFT: f32 = 5e-5;
+
 #[test]
 fn rate_conversion_follows_the_mixer_of_windows() {
     let v = vectors();
     let cases: Vec<_> = v.iter().filter(|(name, _)| name.starts_with("src")).collect();
     assert_eq!(cases.len(), 7);
     for (name, want) in cases {
-        let numbers: Vec<u32> = name[4..].split(' ').map(|n| n.parse().unwrap()).collect();
-        let [channels, frequency, rate] = numbers[..] else {
-            panic!("{name}")
-        };
-        let sample = Sample {
-            rate: 22_050,
-            channels: channels as u8,
-            effects: false,
-            pcm: pcm(&v["pcm"]),
-        };
-        let mut device = Device::new(rate);
-        device.run(Command::Sample(0, Arc::new(sample)));
-        device.run(Command::Buffer(0, 0));
-        device.run(Command::Play {
-            buffer: 0,
-            looped: true,
-            rewind: true,
-            start: 1,
-        });
-        device.run(Command::Frequency(0, frequency));
-        let mut out = vec![0.0; want.len() / channels as usize * 2];
-        device.render(&mut out);
-        let side = |frame: &[f32; 2]| if channels == 1 { vec![frame[0]] } else { frame.to_vec() };
-        let got: Vec<f32> = out.as_chunks::<2>().0.iter().flat_map(side).collect();
-        let worst = got
-            .iter()
-            .zip(want)
-            .map(|(a, &b)| (a - f32::from_bits(b as u32)).abs())
-            .fold(0.0, f32::max);
-        // The DLL adds up the place between two frames in single precision, times 0.55 and 0.79, and begins anew every 10 ms:
-        // it drifts by some 1e-6 of a frame, here it does not. That is about one step of 16 bits on this loud noise.
-        assert!(worst < 5e-5, "{name}: {worst}");
-        println!("{name}: worst difference {worst}");
+        assert!(converted(&v, name, want, None) < DRIFT, "{name}");
+    }
+}
+
+#[test]
+fn a_sound_that_starts_again_follows_on_its_last_frames() {
+    let v = vectors();
+    let cases: Vec<_> = v.iter().filter(|(name, _)| name.starts_with("again")).collect();
+    assert_eq!(cases.len(), 3);
+    for (name, want) in cases {
+        assert!(converted(&v, name, want, Some(960)) < DRIFT, "{name}");
     }
 }

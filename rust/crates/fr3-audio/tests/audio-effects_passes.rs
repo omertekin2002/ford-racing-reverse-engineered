@@ -3,13 +3,15 @@
 //! to a sound buffer. The port gets the same input and must make the same calls, in the same order, and hold the same volumes and frequencies.
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use fr3_api::sound::{Balance, CarSound, Listener, RaceSound, SoundEvent, UiSound, WheelSound};
-use fr3_audio::original::device::{Command, Device};
-use fr3_audio::original::{Files, RaceSetup, Sound, Volumes, remote};
+use fr3_audio::original::device::Device;
+use fr3_audio::original::{RaceSetup, Sound, Volumes, remote};
 use fr3_base::{Vec3, vec3};
+
+mod common;
+use common::{Buffers, game_files};
 
 struct Words<'a>(&'a [u8]);
 
@@ -39,12 +41,6 @@ impl Words<'_> {
     }
 }
 
-fn game_files() -> Files {
-    let game = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../game");
-    let vfs = fr3_vfs::DirVfs::open(&game).expect("the game's files");
-    Arc::new(move |path: &str| fr3_vfs::Vfs::read_unpacked(&vfs, path).ok())
-}
-
 const UI: [UiSound; 17] = [
     UiSound::Accept,
     UiSound::Back,
@@ -65,56 +61,9 @@ const UI: [UiSound; 17] = [
     UiSound::Warning,
 ];
 
-/// The buffers as the original sees them: turns the port's commands into the calls that reach DirectSound.
-#[derive(Default)]
-struct Buffers {
-    playing: HashMap<u32, bool>,
-    looped: HashMap<u32, bool>,
-    frequency: HashMap<u32, u32>,
-}
-
-impl Buffers {
-    fn calls(&mut self, command: &Command) -> Vec<[u32; 3]> {
-        let mut calls = Vec::new();
-        match *command {
-            Command::Play {
-                buffer, looped, rewind, ..
-            } => {
-                if rewind && !self.playing.get(&buffer).is_some_and(|p| *p) {
-                    calls.push([0, buffer, 0]);
-                }
-                if self.frequency.get(&buffer).is_some_and(|&f| f != 0 && f < 1000) {
-                    calls.push([1, buffer, 0]);
-                    self.frequency.insert(buffer, 0);
-                }
-                self.playing.insert(buffer, true);
-                self.looped.insert(buffer, looped);
-                calls.push([2, buffer, u32::from(looped)]);
-            }
-            Command::Stop(b) => {
-                self.playing.insert(b, false);
-                calls.push([3, b, 0]);
-            }
-            Command::Rewind(b) => calls.push([0, b, 0]),
-            Command::Volume(b, level) => calls.push([4, b, level as u32]),
-            Command::Pan(b, level) => calls.push([5, b, level as u32]),
-            Command::Frequency(b, f) => {
-                self.frequency.insert(b, f);
-                calls.push([1, b, f]);
-            }
-            // the plugin stops a sounding buffer for the change (P:bc30)
-            Command::Reverb(b, on) if self.playing.get(&b).is_some_and(|p| *p) => {
-                calls.extend([[3, b, 0], [6, b, u32::from(on)], [2, b, u32::from(self.looped[&b])]]);
-            }
-            Command::Reverb(b, on) => calls.push([6, b, u32::from(on)]),
-            Command::Sample(..) | Command::Buffer(..) | Command::Clear => {}
-        }
-        calls
-    }
-}
-
-fn event(w: &mut Words, effects: &mut Option<f32>) -> Option<SoundEvent> {
-    Some(match w.u() {
+/// The next event, or a new profile volume of the effects.
+fn event(w: &mut Words) -> Result<SoundEvent, f32> {
+    Ok(match w.u() {
         0 => SoundEvent::Ui(UI[w.n() - 1]),
         1 => SoundEvent::UiLoop(UI[w.n() - 1], w.on()),
         2 => SoundEvent::Place {
@@ -133,10 +82,9 @@ fn event(w: &mut Words, effects: &mut Option<f32>) -> Option<SoundEvent> {
         4 => SoundEvent::Balance([Balance::Attract, Balance::InGame, Balance::Ui][w.n() - 1]),
         5 => SoundEvent::PauseAll,
         6 => SoundEvent::ResumeAll,
-        _ => {
-            *effects = Some(w.f());
-            return None;
-        }
+        8 => SoundEvent::ResumeInterface,
+        9 => SoundEvent::Mix,
+        _ => return Err(w.f()),
     })
 }
 
@@ -204,7 +152,7 @@ fn replay(file: &[u8]) -> usize {
     let mut states: Vec<[u32; 3]> = vec![[u32::MAX; 3]; channels];
     let mut compared = 0;
     // the vectors begin with the balance of the race and volume 0.7
-    let mut first = vec![SoundEvent::Balance(Balance::InGame)];
+    sound.events(&[SoundEvent::Balance(Balance::InGame)], false);
     let silent = Volumes {
         race_music: 0.0,
         menu_music: 0.0,
@@ -224,10 +172,13 @@ fn replay(file: &[u8]) -> usize {
             .flat_map(|&[b, start]| [loaded[b as usize].0, start])
             .collect();
         sound.receive_ended(&ended.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>());
-        let mut effects = None;
-        let mut events = std::mem::take(&mut first);
-        for _ in 0..w.u() {
-            events.extend(event(&mut w, &mut effects));
+        sound.mix(0.0166);
+        let events: Vec<_> = (0..w.u()).map(|_| event(&mut w)).collect();
+        for event in &events {
+            match *event {
+                Ok(event) => sound.events(&[event], false),
+                Err(effects) => sound.set_volumes(Volumes { effects, ..silent }),
+            }
         }
         let (mode, race_state) = (w.i(), w.i());
         let race = RaceSound {
@@ -253,10 +204,7 @@ fn replay(file: &[u8]) -> usize {
             animated: animated.iter().map(|_| w.v()).collect(),
             tick_dt: 0.0166,
         };
-        sound.pass(&events, Some(&race), false, 0.0166);
-        if let Some(effects) = effects {
-            sound.set_volumes(Volumes { effects, ..silent });
-        }
+        sound.race(&race);
 
         let message = sound.take_message();
         let mut bytes = &message[..];
@@ -299,9 +247,26 @@ fn every_call_to_a_buffer_is_the_original_s() {
         &include_bytes!("data/audio-effects_one.bin")[..],
         &include_bytes!("data/audio-effects_two.bin")[..],
         &include_bytes!("data/audio-effects_zones.bin")[..],
+        // split screen among reverb zones and one-shots; RACELINE on snow with a car that lacks a layer; OVERTAKE on an oval; one car; no human
+        &include_bytes!("data/audio-effects_split.bin")[..],
+        &include_bytes!("data/audio-effects_line.bin")[..],
+        &include_bytes!("data/audio-effects_oval.bin")[..],
+        &include_bytes!("data/audio-effects_alone.bin")[..],
+        &include_bytes!("data/audio-effects_demo.bin")[..],
     ];
     let compared: usize = files.into_iter().map(replay).sum();
     assert!(compared > 10_000, "{compared}");
+}
+
+/// More vectors, not kept: `AUDIO_EFFECTS_PASSES` is a list of files of the probe, separated by `:`.
+#[test]
+fn other_vectors_of_the_probe() {
+    for file in std::env::var("AUDIO_EFFECTS_PASSES")
+        .iter()
+        .flat_map(|list| list.split(':'))
+    {
+        replay(&std::fs::read(file).unwrap());
+    }
 }
 
 #[test]

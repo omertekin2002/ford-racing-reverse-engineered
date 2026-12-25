@@ -1,0 +1,2 @@
+**Pause menu.** 0x49ef30 (and the network pause 0x49f1c0) runs the mixer once more right after pause all (0x49ef84, 0x49ef89; 0x49f26f, 0x49f274). `SoundEvent::Mix` is new for that: please push it after `PauseAll` in
+`session::pause`. It starts an interface sound that is waiting to start in this pass and not in the next one; nothing else is heard of it. `of_the_race` in `tests/sim-modes.rs` must leave it out too.

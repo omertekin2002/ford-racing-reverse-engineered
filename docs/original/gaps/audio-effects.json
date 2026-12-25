@@ -220,7 +220,8 @@
   "ADD 'Impact and pop variants must draw from the game random generator' (0x592620): one draw per event even when inaudible, otherwise later random numbers diverge.",
   "KEEP all other listed gaps. No title was found to be false from the original's side; the Rust audio code was not audited in this check.",
   "CHANGE 'Mixer model is invented': the listener's velocity is that of the camera's mounting; animated ambience has a frequency and so Doppler; the gearbox whine follows engine speed times axle speed. See the corrected audio-effects.md.",
-  "DONE in fr3-audio/src/original (25 December 2026): gaps 01 to 05, 07, 09 to 16 on the audio side. They reach the player when fr3-play uses fr3_audio::original::Sound; 06 is the audio-music task."
+  "DONE in fr3-audio/src/original (25 December 2026): gaps 01 to 05, 07, 09 to 16 on the audio side. They reach the player when fr3-play uses fr3_audio::original::Sound; 06 is the audio-music task.",
+  "CHECKED AGAIN (25 December 2026): four things were wrong in the port and are corrected: sounds of input handlers are heard in the same pass (Sound::events / mix / race instead of one call), a buffer that starts again keeps the converter's last frames, the tyre sounds use the last hub node of the model, one-shots of the track are looked at from the last line. New events ResumeInterface and Mix for the file page and the pause menus."
  ],
  "unknowns": [
   "DirectSound's sample-rate conversion quality and summing on the original's Windows version; only parameters handed to the device are verified",

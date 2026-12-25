@@ -11,8 +11,9 @@
 //! | [`output`], [`remote`] | the device behind cpal, or in the browser's audio worklet | audio-effects |
 //! | [`music`], [`speech`] | | audio-music |
 //!
-//! The game's thread owns [`Sound`]. Once per pass of the main loop it hands over the pass's events and the state of the race;
-//! the resulting calls reach the [`device::Device`] together, wherever it runs ([`Link`]).
+//! The game's thread owns [`Sound`]. In every pass of the main loop (0x49a530) it does, in this order: [`Sound::events`] with those of the input;
+//! [`Sound::mix`]; [`Sound::events`] with those of the menus and the simulation; [`Sound::race`] with the state after the tick, while a race is loaded.
+//! The resulting calls reach the [`device::Device`] wherever it runs ([`Link`]).
 
 pub mod ambience;
 pub mod bank;
@@ -204,19 +205,30 @@ impl Sound {
         Ok(())
     }
 
-    /// One main-loop pass, in the original's order: the mixer step 0x472a90 on what the last pass left, then `events`,
-    /// then ambience and cars of `race`, which is `None` when the original does not get to them. `replay` silences interface sounds of the race
-    /// (0x51ce20). Everything computed here is heard from the next pass on.
+    /// The mixer step 0x472a90: what the calls since the last step have left becomes audible. Once per main-loop pass, **after** the
+    /// input (whose sounds are heard in the same pass) and before the menus and the simulation (theirs are heard in the next one).
     /// `dt` is the time of the pass; only the music needs it.
-    pub fn pass(&mut self, events: &[SoundEvent], race: Option<&RaceSound>, replay: bool, dt: f32) {
+    pub fn mix(&mut self, dt: f32) {
         let _ = dt;
         self.fetch_ended();
         self.mixer.update(&self.ended);
         self.ended.clear();
+        self.send();
+    }
+
+    /// What input, menus or simulation have triggered, in their order. Heard from the next [`Sound::mix`] on, but a pause holds the
+    /// sounds at once. `replay` silences the interface sounds of the race (0x51ce20).
+    pub fn events(&mut self, events: &[SoundEvent], replay: bool) {
         for event in events {
             self.event(event, replay);
         }
-        if let (Some(sounds), Some(race)) = (&mut self.race, race) {
+        self.send();
+    }
+
+    /// The end of a pass: ambience (`update_entities` 0xb) and the cars (0x4948d0) in the state after the tick. In every pass while a race
+    /// is loaded, also when it is paused.
+    pub fn race(&mut self, race: &RaceSound) {
+        if let Some(sounds) = &mut self.race {
             for (ear, listener) in self.mixer.ears.iter_mut().zip(&race.listeners) {
                 (ear.camera, ear.velocity) = (listener.camera, listener.velocity);
             }
@@ -224,6 +236,15 @@ impl Sound {
             sounds.cars.update(&mut self.mixer, race);
         }
         self.send();
+    }
+
+    /// A whole pass without sounds of the input: [`Sound::mix`], [`Sound::events`], [`Sound::race`].
+    pub fn pass(&mut self, events: &[SoundEvent], race: Option<&RaceSound>, replay: bool, dt: f32) {
+        self.mix(dt);
+        self.events(events, replay);
+        if let Some(race) = race {
+            self.race(race);
+        }
     }
 
     fn event(&mut self, event: &SoundEvent, replay: bool) {
@@ -251,6 +272,8 @@ impl Sound {
             SoundEvent::Balance(balance) => self.balance(balance),
             SoundEvent::PauseAll => mixer.pause_all(),
             SoundEvent::ResumeAll => mixer.resume_all(),
+            SoundEvent::ResumeInterface => self.interface.resume(mixer),
+            SoundEvent::Mix => self.mix(0.0),
             // of the announcer and the music (task audio-music)
             SoundEvent::Speech { .. } | SoundEvent::SpeechStop | SoundEvent::Music(_) => {}
         }
@@ -260,11 +283,6 @@ impl Sound {
     fn balance(&mut self, balance: Balance) {
         self.mixer.mode = balance as usize;
         self.interface.rebalance(&mut self.mixer);
-    }
-
-    /// 0x51ce90: interface sounds go on while the rest stays paused (a file screen over a race).
-    pub fn resume_interface(&mut self) {
-        self.interface.resume(&mut self.mixer);
     }
 
     fn fetch_ended(&mut self) {

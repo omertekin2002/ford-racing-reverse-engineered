@@ -137,8 +137,10 @@ struct Buffer {
     start: u32,
     /// Frame that is read next.
     position: usize,
-    /// The last four frames read, by channel.
+    /// The last four frames read, by channel. Never cleared: `CAudioSRC::Reset` (0x2e5c0) does nothing.
     window: [[f32; 4]; 2],
+    /// A frame has been read.
+    fed: bool,
     /// Place between the middle two of them.
     phase: f64,
     frequency: u32,
@@ -159,6 +161,7 @@ impl Buffer {
             start: 0,
             position: 0,
             window: [[0.0; 4]; 2],
+            fed: false,
             phase: 0.0,
             volume: 0,
             pan: 0,
@@ -191,11 +194,12 @@ impl Buffer {
             if rewind {
                 self.position = 0;
             }
-            self.window = [[0.0; 4]; 2];
-            self.phase = 0.0;
             self.prepare_reverb();
-            // the two frames before the first one are silent
-            self.feed();
+            // the converter keeps its last frames and its phase over a stop, also when the sound starts again from its
+            // beginning; before the very first frame it has silence
+            if !self.fed {
+                self.feed();
+            }
         }
         if self.frequency < PITCH_FLOOR {
             self.frequency = self.sample.rate;
@@ -205,6 +209,7 @@ impl Buffer {
 
     /// Reads the next frame into the window. After the last frame of a one-shot comes silence.
     fn feed(&mut self) {
+        self.fed = true;
         let frames = self.sample.frames();
         if self.looped && self.position >= frames {
             self.position = 0;
