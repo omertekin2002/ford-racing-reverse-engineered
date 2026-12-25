@@ -5,6 +5,13 @@
 //! |---|---|---|
 //! | [`scanner`], [`names`] | how words, tags and numbers are read; lists of words | 0x42cfc0..0x42e8e0 |
 //! | [`cars`] | `CARS/*.DAT`, `ENGSND.DAT` | 0x51dc80..0x5224e0, 0x51ee10 |
+//! | [`tracks`] | `TRACKS.DAT`, `TIME/`, `SURFACE.DAT`, `TRACKS/`, `3DDATA/TRACKS/CONFIGS/` | 0x522ed0, 0x4d1790, 0x523440, 0x5283c0, 0x462600 |
+//! | [`rules`] | `RULES`, `COMP`, `REWARD`, `WORLD`, `GAMEDATA`, `DIFFMULT/`, `TUNING/` | 0x521160, 0x51fad0, 0x498f90, 0x4d2310, 0x4ebf00, 0x4d1600, 0x523ab0 |
+//! | [`races`] | `GAMEPLAY/`, `BONUS/`, `GATE/`, `CONES/` | 0x526990 |
+//! | [`sounds`] | `VOLUMES.DAT`, `SOUND/` | 0x51d050, 0x4dbd60 |
+//! | [`cameras`] | `CAMERAS/` | 0x4e4770, 0x4e4800 |
+//! | [`effects`] | `EFFECTS/`, `TRK_PART.TPE` | 0x4699e0, 0x469380 |
+//! | [`vibration`] | `VIBRATE/PC.DAT` | 0x497b30 |
 //!
 //! The records carry their original offsets ([`fr3_base::original!`]), so each table is compared bit by bit with what
 //! the original's loader puts into memory (`tests/data_tables.rs`). Numbers are `f32`s that the original stores; do not
@@ -13,10 +20,18 @@
 //! Files that no code of the original opens: `CARS/OVERDATA.DAT`, `SPEECH.DAT`, `UNLOCK/UNLOCK.DAT`, `CAMERAS/CA_ALL.DAT`,
 //! `CAMERAS/CA_DEBUG.DAT`, `REWARD/REWARD_NORMAL.DAT`, `VIBRATE/PS2.DAT`, `VIBRATE/XBOX.DAT`, `CONES/*.DAT`.
 
+pub mod cameras;
 pub mod cars;
+pub mod effects;
 pub mod names;
+pub mod races;
+pub mod rules;
+mod scan;
 pub mod scanner;
+pub mod sounds;
 mod tags;
+pub mod tracks;
+pub mod vibration;
 
 pub use scanner::{Error, Result, Scanner, Tag, Tags};
 

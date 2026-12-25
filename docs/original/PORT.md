@@ -34,7 +34,7 @@ simulation, the menus and the HUD. Use `fr3_base`:
 - `sin cos tan atan2 atan asin acos ln exp powf f2xm1 y_log2` are the x87 instructions or the exe's C library. Do not use `f32::sin` and friends.
 - `Vec3`, `Mat`: every method is one function of 0x42a0c0..0x42cfb0 in its operation order; look there before writing your own dot product.
   Rows of a matrix are right, up, forward, position; body to world is `m.rotate(v)`. Angular signs: `physics-core.md` 2.
-- Text numbers of all .DAT files: `fr3_base::text::parse_f32` (`1.75` is 1.7499999). The .UI files round differently (`ui-engine.md` 3.2).
+- Text numbers of all .DAT files: `fr3_base::text::parse_f32` (`1.75` is 1.7499999). The .UI files round differently (`ui-engine.md` 3.2). All text files are read by `fr3_formats::data`, not by `databases`.
 - Proof: `fr3-base/tests`: basic operations equal a real x87 bit for bit on millions of inputs, the library equals the original's own functions, and the same tests pass on wasm32.
   The emulator's FYL2X is less exact than hardware (last bits of `powf`, `ln` as f64); its FSIN reduces large arguments with the exact pi, hardware with 66 bits. Neither shows in a stored f32 in practice.
 
