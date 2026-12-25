@@ -196,26 +196,29 @@ pub type ViewportSet = [[[Viewport; 2]; 2]; 2];
 
 /// 0x4e4800: `CA_VPORT.DAT` by index of [`VIEWPORT_CONFIGS`].
 pub fn viewports(files: Files) -> Result<[ViewportSet; 3]> {
+    const SET: &str = "CAMERA_SYSTEM_DIRECTOR_VIEWPORT";
     with_file(files, "DATA/ASCII/CAMERAS/CA_VPORT.DAT", |s| {
         let mut sets = [ViewportSet::default(); 3];
+        match s.tag() {
+            Tag::End => return Ok(sets),
+            Tag::Name(SET) => {}
+            tag => return s.unexpected(tag),
+        }
         loop {
-            match s.tag() {
-                Tag::End => return Ok(sets),
-                Tag::Name("CAMERA_SYSTEM_DIRECTOR_VIEWPORT") => {
-                    let config = s.choice(&VIEWPORT_CONFIGS)? as usize;
-                    for (shape, [high, wide]) in sets[config].iter_mut().zip([[3.0f32, 4.0f32], [9.0, 16.0]]) {
-                        // The order counts, not the word.
-                        s.choice(&VIEWPORT_ASPECTS)?;
-                        let [one, two] = shape;
-                        for view in one[..1].iter_mut().chain(two) {
-                            let edges: [f32; 4] = s.floats()?;
-                            let [x0, y0, x1, y1] = edges;
-                            let shape = [((r(y1) - y0) * high).s(), ((r(x1) - x0) * wide).s()];
-                            *view = Viewport { shape, edges };
-                        }
-                    }
+            let config = s.choice(&VIEWPORT_CONFIGS)? as usize;
+            for (shape, [high, wide]) in sets[config].iter_mut().zip([[3.0f32, 4.0f32], [9.0, 16.0]]) {
+                // The order counts, not the word.
+                s.choice(&VIEWPORT_ASPECTS)?;
+                let [one, two] = shape;
+                for view in one[..1].iter_mut().chain(two) {
+                    let edges: [f32; 4] = s.floats()?;
+                    let [x0, y0, x1, y1] = edges;
+                    let shape = [((r(y1) - y0) * high).s(), ((r(x1) - x0) * wide).s()];
+                    *view = Viewport { shape, edges };
                 }
-                tag => return s.unexpected(tag),
+            }
+            if !s.seek(SET) {
+                return Ok(sets);
             }
         }
     })

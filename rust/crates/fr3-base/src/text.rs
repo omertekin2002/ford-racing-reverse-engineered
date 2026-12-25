@@ -6,7 +6,7 @@ use crate::num::{Real, r};
 fn is_separator(c: u8) -> bool {
     matches!(
         c,
-        b'.' | b',' | b'(' | b')' | b':' | b';' | b'[' | b']' | b' ' | b'\t' | b'\n' | b'\r'
+        b'.' | b',' | b')' | b':' | b';' | b'[' | b']' | b' ' | b'\t' | b'\n' | b'\r'
     )
 }
 
@@ -27,7 +27,7 @@ pub fn parse_f32(text: &[u8]) -> f32 {
     }
     let mut v = Real::ZERO;
     while let Some(&c) = text.get(i).filter(|&&c| !is_separator(c)) {
-        v = v * 10.0 + Real::int(i32::from(c as i8) - 48);
+        v = v * 10.0 + Real::int(i32::from(c) - 48);
         i += 1;
     }
     if text.get(i) == Some(&b'.') {

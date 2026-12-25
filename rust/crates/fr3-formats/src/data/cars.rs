@@ -450,18 +450,11 @@ fn last<'a, T>(s: &Scanner, list: &'a mut [T]) -> Result<&'a mut T> {
     }
 }
 
-/// Splits off the record being filled, for looking at those before it.
-fn current<'a, T>(s: &Scanner, list: &'a mut [T]) -> Result<(&'a mut T, &'a [T])> {
-    match list.split_last_mut() {
-        Some((x, before)) => Ok((x, before)),
-        None => Err(s.error("a value before the first record")),
-    }
-}
-
-/// INHERIT_TYPE: the parent among the records before this one.
-fn parent<T: Named, K>(s: &mut Scanner, before: &[T]) -> Result<Id<K>> {
-    let id = link(s, before, NAME)?;
-    id.ok_or_else(|| s.error("no parent"))
+/// INHERIT_TYPE: the parent and what is taken over from it. A record is in the list before it names its parent, so its own
+/// name finds the record itself.
+fn parent<T: Named + Clone, K>(s: &mut Scanner, list: &[T]) -> Result<(Id<K>, T)> {
+    let id = link(s, list, NAME)?.ok_or_else(|| s.error("no parent"))?;
+    Ok((id, list[id.i()].clone()))
 }
 
 impl Databases {
@@ -526,9 +519,9 @@ fn bodies(s: &mut Scanner) -> Result<Vec<BodyRecord>> {
             }),
             Tag::Name("GENERIC_BODY_FLAG") => last(s, &mut list)?.generic = s.int()? as u8,
             Tag::Name("INHERIT_TYPE") => {
-                let (b, before) = current(s, &mut list)?;
-                let id: BodyRecordId = parent(s, before)?;
-                b.inherit(&before[id.i()]);
+                let (id, from) = parent(s, &list)?;
+                let b = last(s, &mut list)?;
+                b.inherit(&from);
                 b.parent = Some(id);
             }
             Tag::Name("MODEL_CD_FACTOR") => last(s, &mut list)?.drag_factor = s.float()?,
@@ -685,11 +678,11 @@ fn brakes(s: &mut Scanner) -> Result<Vec<Brakes>> {
             Tag::Name("BRAKE_RADIUS") => last(s, &mut list)?.radius = s.floats()?,
             Tag::Name("BRAKE_SPEED") => last(s, &mut list)?.speed = s.float()?,
             Tag::Name("INHERIT_TYPE") => {
-                let (b, before) = current(s, &mut list)?;
-                let id: BrakesId = parent(s, before)?;
+                let (_, from): (BrakesId, _) = parent(s, &list)?;
+                let b = last(s, &mut list)?;
                 *b = Brakes {
                     name: std::mem::take(&mut b.name),
-                    ..before[id.i()].clone()
+                    ..from
                 };
             }
             tag => return s.unexpected(tag),
@@ -783,15 +776,15 @@ fn controls(s: &mut Scanner) -> Result<Vec<Control>> {
             Tag::Name("STEERING_RETURN_SPEED") => last(s, &mut list)?.steering_return_speed = s.float()?,
             Tag::Name("INHERIT_TYPE") => {
                 // 0x520a90: everything but the d-pad table and the two factors.
-                let (c, before) = current(s, &mut list)?;
-                let id: ControlId = parent(s, before)?;
+                let (id, from) = parent(s, &list)?;
+                let c = last(s, &mut list)?;
                 *c = Control {
                     name: std::mem::take(&mut c.name),
                     parent: Some(id),
                     angle_factor: c.angle_factor,
                     rate_factor: c.rate_factor,
                     dpad_input: c.dpad_input,
-                    ..before[id.i()].clone()
+                    ..from
                 };
             }
             tag => return s.unexpected(tag),
@@ -838,12 +831,12 @@ fn engines(s: &mut Scanner) -> Result<Vec<Engine>> {
                 };
             }
             Tag::Name("INHERIT_TYPE") => {
-                let (e, before) = current(s, &mut list)?;
-                let id: EngineId = parent(s, before)?;
+                let (id, from) = parent(s, &list)?;
+                let e = last(s, &mut list)?;
                 *e = Engine {
                     name: std::mem::take(&mut e.name),
                     parent: Some(id),
-                    ..before[id.i()].clone()
+                    ..from
                 };
             }
             tag => return s.unexpected(tag),
@@ -898,11 +891,11 @@ fn gearboxes(s: &mut Scanner) -> Result<Vec<Gearbox>> {
             Tag::Name("TORQUE_SHIFT") => last(s, &mut list)?.torque_shift = s.float()?,
             Tag::Name("TRANSMISSION_TYPE") => last(s, &mut list)?.transmission = s.choice(&TRANSMISSIONS)?,
             Tag::Name("INHERIT_TYPE") => {
-                let (g, before) = current(s, &mut list)?;
-                let id: GearboxId = parent(s, before)?;
+                let (_, from): (GearboxId, _) = parent(s, &list)?;
+                let g = last(s, &mut list)?;
                 *g = Gearbox {
                     name: std::mem::take(&mut g.name),
-                    ..before[id.i()].clone()
+                    ..from
                 };
             }
             tag => return s.unexpected(tag),
@@ -970,9 +963,8 @@ fn tyres(s: &mut Scanner) -> Result<Vec<Tyre>> {
             }
             Tag::Name("INHERIT_TYPE") => {
                 // 0x522440: the numbers, not the tables.
-                let (t, before) = current(s, &mut list)?;
-                let id: TyreId = parent(s, before)?;
-                let from = &before[id.i()];
+                let (id, from) = parent(s, &list)?;
+                let t = last(s, &mut list)?;
                 *t = Tyre {
                     name: std::mem::take(&mut t.name),
                     parent: Some(id),
@@ -981,7 +973,7 @@ fn tyres(s: &mut Scanner) -> Result<Vec<Tyre>> {
                     vertical_load: t.vertical_load.take(),
                     camber_thrust: t.camber_thrust.take(),
                     sounds: t.sounds.take(),
-                    ..*from
+                    ..from
                 };
             }
             tag => return s.unexpected(tag),
@@ -1050,11 +1042,11 @@ fn setups(s: &mut Scanner, bodies: &mut [BodyRecord]) -> Result<Vec<Setup>> {
                 }
             }
             Tag::Name("INHERIT_TYPE") => {
-                let (t, before) = current(s, &mut list)?;
-                let id: SetupId = parent(s, before)?;
+                let (_, from): (SetupId, _) = parent(s, &list)?;
+                let t = last(s, &mut list)?;
                 *t = Setup {
                     name: std::mem::take(&mut t.name),
-                    ..before[id.i()].clone()
+                    ..from
                 };
                 bodies[body].set_spoilers(t.aerofoil_angles);
             }
@@ -1153,7 +1145,12 @@ fn cars(s: &mut Scanner, db: &Databases) -> Result<Vec<Car>> {
                 let letter = s.choice(&LIVERIES)?;
                 // The rest of the line, cut to 14 letters.
                 let picture = s.text(0x10)?;
-                last(s, &mut list)?.liveries.push(Livery { picture, letter });
+                let car = last(s, &mut list)?;
+                if car.liveries.len() == 13 {
+                    // A record has room for 13. The original writes the next one over the class and what follows.
+                    return Err(s.error("too many liveries"));
+                }
+                car.liveries.push(Livery { picture, letter });
             }
             tag => return s.unexpected(tag),
         }

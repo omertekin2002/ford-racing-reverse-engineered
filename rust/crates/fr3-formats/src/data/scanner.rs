@@ -59,11 +59,11 @@ pub struct Scanner<'a> {
     tags: Tags,
 }
 
-/// 0x42d040: ends a tag, a word and the whole part of a number.
+/// 0x42d040: ends a tag, a word and the whole part of a number. `)` does, `(` does not.
 fn is_separator(c: u8) -> bool {
     matches!(
         c,
-        b'\t' | b'\n' | b'\r' | b' ' | b'(' | b')' | b',' | b'.' | b':' | b';' | b'[' | b']'
+        b'\t' | b'\n' | b'\r' | b' ' | b')' | b',' | b'.' | b':' | b';' | b'[' | b']'
     )
 }
 
@@ -97,6 +97,11 @@ impl<'a> Scanner<'a> {
         }
     }
 
+    /// Number of characters read.
+    pub fn position(&self) -> usize {
+        self.at
+    }
+
     /// For a tag the loader does not know: the original stops with the same complaint.
     pub fn unexpected<T>(&self, tag: Tag) -> Result<T> {
         Err(self.error(format_args!("unknown tag {tag:?}")))
@@ -120,7 +125,7 @@ impl<'a> Scanner<'a> {
     }
 
     /// 0x4019b0: a line with its end, at most `max` characters.
-    fn line(&mut self, max: usize) -> Vec<u8> {
+    pub(crate) fn line(&mut self, max: usize) -> Vec<u8> {
         let mut line = Vec::new();
         while line.len() < max {
             match self.next() {
@@ -204,6 +209,21 @@ impl<'a> Scanner<'a> {
         }
     }
 
+    /// 0x42e5a0: goes behind the next tag of this name that has a colon before it (0x42d2a0). Everything else is skipped.
+    /// False when END or the end of the file comes first.
+    pub fn seek(&mut self, name: &str) -> bool {
+        loop {
+            self.skip();
+            while !matches!(self.next(), Some(b':') | None) {}
+            self.back();
+            match self.tag() {
+                Tag::Name(n) if n == name => return true,
+                Tag::End => return false,
+                _ => {}
+            }
+        }
+    }
+
     /// 0x42d350: the next tag, without moving.
     pub fn peek_tag(&self) -> Tag {
         self.clone().tag()
@@ -242,6 +262,9 @@ impl<'a> Scanner<'a> {
         self.until_separator()?;
         if self.text.get(self.at) == Some(&b'.') {
             self.at += 1;
+            if self.at == self.text.len() {
+                return Err(ends(self));
+            }
             loop {
                 match self.next() {
                     Some(c) if c.is_ascii_digit() => {}
@@ -250,8 +273,7 @@ impl<'a> Scanner<'a> {
                         self.back();
                         break;
                     }
-                    Some(_) => break,
-                    None => return Err(ends(self)),
+                    Some(_) | None => break,
                 }
             }
         }
@@ -267,12 +289,11 @@ impl<'a> Scanner<'a> {
         Ok(v)
     }
 
-    /// 0x42d7b0: a word of at most `max` characters, or a text in quotes, which may not contain a line end.
+    /// 0x42d7b0: a word of at most `max` characters, or a text in quotes, which may not contain a line end. The end of the
+    /// file ends a word too, but not a text in quotes.
     pub fn word(&mut self, max: usize) -> Result<String> {
         self.skip();
-        let Some(mut c) = self.next() else {
-            return Ok(String::new());
-        };
+        let mut c = self.next().unwrap_or(0);
         let mut word = Vec::new();
         let quoted = c == b'"';
         if quoted {
@@ -280,8 +301,8 @@ impl<'a> Scanner<'a> {
         }
         while word.len() < max {
             word.push(c);
-            c = self.next().ok_or_else(|| self.error("unfinished string"))?;
-            if quoted && c == b'\n' {
+            c = self.next().unwrap_or(0);
+            if quoted && matches!(c, b'\n' | 0) {
                 return Err(self.error("unfinished string"));
             }
             if (quoted && c == b'"') || (!quoted && is_separator(c)) {
@@ -301,7 +322,7 @@ impl<'a> Scanner<'a> {
                 loop {
                     match self.next() {
                         Some(b'"') => return Ok(text_of(&word)),
-                        Some(b'\n') | None => return Err(self.error("unfinished string")),
+                        Some(b'\n' | 0) | None => return Err(self.error("unfinished string")),
                         Some(c) => word.push(c),
                     }
                 }

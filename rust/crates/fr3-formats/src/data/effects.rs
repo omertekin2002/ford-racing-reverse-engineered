@@ -87,22 +87,35 @@ pub struct TrackEffect {
 }
 
 /// The lines of a file that hold something, without leading tabs and comments, with their numbers.
-fn statements(text: &[u8]) -> impl Iterator<Item = (usize, &[u8])> {
+fn statements(text: &[u8]) -> impl Iterator<Item = (usize, Vec<u8>)> {
     lines(text)
         .enumerate()
         .map(|(i, l)| {
             let l = &l[l.iter().take_while(|&&c| c == b'\t').count()..];
             let end = l.windows(2).position(|w| w == b"//").unwrap_or(l.len());
-            (i + 1, &l[..end])
+            (i + 1, l[..end].to_vec())
         })
         .filter(|(_, l)| !l.is_empty())
 }
 
-/// What stands between the quotes.
+/// What stands between the quotes: `"%[^"]"`, which wants at least one character and no second quote.
 fn quoted(text: &[u8]) -> Option<String> {
     let rest = text.strip_prefix(b"\"")?;
-    let end = rest.iter().position(|&c| c == b'"')?;
-    Some(rest[..end].iter().map(|&c| c as char).collect())
+    let end = rest.iter().position(|&c| c == b'"').unwrap_or(rest.len());
+    (end > 0).then(|| rest[..end].iter().map(|&c| c as char).collect())
+}
+
+/// Where a script stands: BEGIN:EFFECT may not come twice, END:EFFECT needs one before.
+fn enter(inside: &mut bool, tag: &str) -> Result<(), &'static str> {
+    match (tag, *inside) {
+        ("BEGIN:EFFECT", true) => Err("BEGIN:EFFECT within an effect"),
+        ("END:EFFECT", false) => Err("END:EFFECT outside an effect"),
+        ("BEGIN:EFFECT" | "END:EFFECT", _) => {
+            *inside = !*inside;
+            Ok(())
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Finds the tag of a statement. The original compares as many letters as the tag has.
@@ -137,7 +150,8 @@ fn fail(file: &str, line: usize, message: &str) -> Error {
 }
 
 impl Effect {
-    /// 0x469b90: a .PSE file. A tag that is missing leaves 0.
+    /// 0x469b90: a .PSE file. Every tag must be there but the last two, FADE_DISTANCE and UPDATE_RADIUS, which leave 0. A
+    /// number that cannot be read leaves what was there.
     pub fn parse(file: &str, text: &[u8]) -> Result<Self> {
         const TAGS: [&str; 23] = [
             "BEGIN:EFFECT",
@@ -166,12 +180,15 @@ impl Effect {
         ];
         const DEGREE: f32 = 0.017_453_292;
         let mut e: Self = fr3_base::mem::Field::zero();
+        let mut inside = false;
+        let mut missing = TAGS[2..21].to_vec();
         for (line, statement) in statements(text) {
             let bad = |what: &str| fail(file, line, what);
-            let (tag, rest) = split(&TAGS, statement).ok_or_else(|| bad("unknown tag"))?;
-            let number = || scan_f32(rest).map(|x| x.0).ok_or_else(|| bad("no number"));
-            let numbers = || values(rest).ok_or_else(|| bad("no list of numbers"));
-            let colours = || colours(rest).ok_or_else(|| bad("no list of colours"));
+            let (tag, rest) = split(&TAGS, &statement).ok_or_else(|| bad("unknown tag"))?;
+            enter(&mut inside, tag).map_err(bad)?;
+            missing.retain(|t| *t != tag);
+            let number = |x: &mut f32| *x = scan_f32(rest).map_or(*x, |v| v.0);
+            let colours = |to: &mut [u32; 3], count: &mut i32| colours(rest, to, count).map_err(bad);
             let word = std::str::from_utf8(rest).map_err(|_| bad("no word"))?;
             let curve = || {
                 let name = word.strip_prefix("PARTICLE_ANIM_");
@@ -184,7 +201,7 @@ impl Effect {
                 _ => Err(bad("neither TRUE nor FALSE")),
             };
             match tag {
-                "NAME:" => e.name = quoted(rest).ok_or_else(|| bad("no name"))?,
+                "NAME:" => e.name = quoted(rest).unwrap_or(e.name),
                 "TEXTURE_SLOT:" => {
                     let name = quoted(rest).unwrap_or_default();
                     let slot = TEXTURE_SLOTS
@@ -192,19 +209,26 @@ impl Effect {
                         .position(|s| name.strip_prefix("TEXTURE_SLOT_") == Some(*s));
                     e.slot = slot.ok_or_else(|| bad("unknown texture slot"))? as i32;
                 }
-                "START_COLOUR:" => (e.start_colour, e.colours) = colours()?,
-                "END_COLOUR:" => (e.end_colour, e.colours) = colours()?,
-                "START_SIZE:" => (e.start_size, e.sizes) = numbers()?,
-                "END_SIZE:" => (e.end_size, e.sizes) = numbers()?,
+                "START_COLOUR:" => colours(&mut e.start_colour, &mut e.colours)?,
+                "END_COLOUR:" => colours(&mut e.end_colour, &mut e.colours)?,
+                "START_SIZE:" => values(rest, &mut e.start_size)
+                    .and_then(|n| same(&mut e.sizes, n))
+                    .map_err(bad)?,
+                "END_SIZE:" => values(rest, &mut e.end_size)
+                    .and_then(|n| same(&mut e.sizes, n))
+                    .map_err(bad)?,
                 "LIFE:" => {
-                    (e.life, e.lives) = numbers()?;
+                    e.lives = values(rest, &mut e.life).map_err(bad)?;
                     for i in 0..e.lives as usize {
                         e.inverse_life[i] = (r(1.0) / e.life[i]).s();
                     }
                 }
-                "SPREAD:" => e.spread = (r(number()?) * DEGREE).s(),
-                "RATE:" => e.rate = number()?,
-                "GRAVITY:" => e.gravity = number()?,
+                "SPREAD:" => {
+                    number(&mut e.spread);
+                    e.spread = (r(e.spread) * DEGREE).s();
+                }
+                "RATE:" => number(&mut e.rate),
+                "GRAVITY:" => number(&mut e.gravity),
                 "GROWTH:" => e.growth = curve()?,
                 "GROWTH_ORIGIN:" => match word {
                     "PARTICLE_GROWTH_ORIGIN_CENTRE" => e.flags &= !2,
@@ -219,37 +243,59 @@ impl Effect {
                 "ROLL:" => e.flags &= !1,
                 "DRAG:" => e.drag = flag()?,
                 "FADE_DISTANCE:" => {
-                    e.fade_distance = number()?;
-                    e.inverse_fade_distance = (r(1.0) / e.fade_distance).s();
+                    let x = scan_f32(rest).ok_or_else(|| bad("no number"))?.0;
+                    if x != 0.0 {
+                        e.fade_distance = x;
+                        e.inverse_fade_distance = (r(1.0) / x).s();
+                    }
                 }
                 "UPDATE_RADIUS:" => {
-                    let x = number()?;
+                    let x = scan_f32(rest).ok_or_else(|| bad("no number"))?.0;
                     e.update_radius_squared = (r(x) * x).s();
                 }
                 _ => {}
             }
         }
-        Ok(e)
+        match missing.first() {
+            Some(tag) => Err(fail(file, 0, &format!("{tag} is missing"))),
+            None => Ok(e),
+        }
     }
 }
 
-/// `(a):(b):(c)`.
-fn values(text: &[u8]) -> Option<([f32; 3], i32)> {
-    let mut v = [0.0; 3];
-    let mut n = 0;
-    for part in text.split(|&c| c == b':') {
-        *v.get_mut(n)? = scan_f32(part.strip_prefix(b"(")?)?.0;
-        n += 1;
+/// The start and the end of a curve must have the same number of entries.
+fn same(count: &mut i32, n: i32) -> Result<(), &'static str> {
+    if *count != 0 && *count != n {
+        return Err("lists of different length");
     }
-    Some((v, n as i32))
+    *count = n;
+    Ok(())
+}
+
+/// What `:` separates. (The original writes over the next fields when there are more than three.)
+fn parts(text: &[u8]) -> Result<Vec<&[u8]>, &'static str> {
+    let parts: Vec<_> = text.split(|&c| c == b':').collect();
+    if parts.len() > 3 {
+        return Err("more than three entries");
+    }
+    Ok(parts)
+}
+
+/// `(a):(b):(c)`. Gives the number of entries.
+fn values(text: &[u8], to: &mut [f32; 3]) -> Result<i32, &'static str> {
+    let parts = parts(text)?;
+    for (x, part) in to.iter_mut().zip(&parts) {
+        if let Some((v, _)) = part.strip_prefix(b"(").and_then(scan_f32) {
+            *x = v;
+        }
+    }
+    Ok(parts.len() as i32)
 }
 
 /// `(R,G,B,A):...` as ARGB.
-fn colours(text: &[u8]) -> Option<([u32; 3], i32)> {
-    let mut v = [0; 3];
-    let mut n = 0;
-    for part in text.split(|&c| c == b':') {
-        let mut rest = part.strip_prefix(b"(")?;
+fn colours(text: &[u8], to: &mut [u32; 3], count: &mut i32) -> Result<(), &'static str> {
+    fn colour(text: &[u8]) -> Option<u32> {
+        let mut rest = text.strip_prefix(b"(")?;
         let mut c = [0u8; 4];
         for (i, c) in c.iter_mut().enumerate() {
             if i > 0 {
@@ -259,10 +305,13 @@ fn colours(text: &[u8]) -> Option<([u32; 3], i32)> {
             (*c, rest) = (x as u8, after);
         }
         let [red, green, blue, alpha] = c;
-        *v.get_mut(n)? = u32::from_be_bytes([alpha, red, green, blue]);
-        n += 1;
+        Some(u32::from_be_bytes([alpha, red, green, blue]))
     }
-    Some((v, n as i32))
+    let parts = parts(text)?;
+    for (x, part) in to.iter_mut().zip(&parts) {
+        *x = colour(part).ok_or("no colour")?;
+    }
+    same(count, parts.len() as i32)
 }
 
 /// 0x469380: `TRK_PART.TPE`.
@@ -276,23 +325,25 @@ pub fn track_effects(files: Files) -> Result<Vec<TrackEffect>> {
         "VELOCITY_MAGNITUDE:",
     ];
     let text = read(files, FILE)?;
-    let mut list: Vec<TrackEffect> = Vec::new();
+    let mut list = Vec::new();
+    // The effect being read; it counts from its END:EFFECT on.
+    let new = || TrackEffect {
+        effect: String::new(),
+        group: String::new(),
+        speed: 0.0,
+    };
+    let (mut e, mut inside) = (new(), false);
     for (line, statement) in statements(&text) {
         let bad = |what: &str| fail(FILE, line, what);
-        let (tag, rest) = split(&TAGS, statement).ok_or_else(|| bad("unknown tag"))?;
-        if tag == "BEGIN:EFFECT" {
-            list.push(TrackEffect {
-                effect: String::new(),
-                group: String::new(),
-                speed: 0.0,
-            });
-        }
-        let e = list.last_mut().ok_or_else(|| bad("a value outside an effect"))?;
+        let (tag, rest) = split(&TAGS, &statement).ok_or_else(|| bad("unknown tag"))?;
+        enter(&mut inside, tag).map_err(bad)?;
         match tag {
-            "EFFECT_NAME:" => e.effect = quoted(rest).ok_or_else(|| bad("no name"))?,
-            "MAYA_NAME:" => e.group = quoted(rest).ok_or_else(|| bad("no name"))?,
-            "VELOCITY_MAGNITUDE:" => e.speed = scan_f32(rest).ok_or_else(|| bad("no number"))?.0,
-            _ => {}
+            "BEGIN:EFFECT" => {}
+            "END:EFFECT" => list.push(std::mem::replace(&mut e, new())),
+            _ if !inside => return Err(bad("a value outside an effect")),
+            "EFFECT_NAME:" => e.effect = quoted(rest).unwrap_or(e.effect),
+            "MAYA_NAME:" => e.group = quoted(rest).unwrap_or(e.group),
+            _ => e.speed = scan_f32(rest).map_or(e.speed, |x| x.0),
         }
     }
     Ok(list)
