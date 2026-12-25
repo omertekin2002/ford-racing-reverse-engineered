@@ -632,6 +632,7 @@ dependencies = [
 name = "fr3-formats"
 version = "0.1.0"
 dependencies = [
+ "fr3-base",
  "fr3-vfs",
  "serde_json",
  "sha2",

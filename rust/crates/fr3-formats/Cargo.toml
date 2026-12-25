@@ -6,6 +6,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+fr3-base = { path = "../fr3-base" }
 
 [dev-dependencies]
 fr3-vfs = { path = "../fr3-vfs" }
