@@ -52,7 +52,7 @@ def hardware_sines(e):
         if 0 < abs(a) < 1e-3:
             x = Fraction(a)
             s, c = x - x**3 / 6 + x**5 / 120, 1 - x**2 / 2 + x**4 / 24
-        e.wf32(e.ru32(sp + 8), chop(s))
+        e.wf32(e.ru32(sp + 8), chop(s) if a else a)  # a fraction has no -0
         e.wf32(e.ru32(sp + 12), chop(c))
 
     e.hook(0x42CF90, sin_cos, 12)

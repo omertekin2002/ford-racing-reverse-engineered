@@ -175,7 +175,7 @@ The race goes on behind the result screens with the AI driving the player's car,
 
 `M = Y180 * Rx(rx) * Ry(-ry) * Rz(-rz)`, position (-x, y, z), with (rows) Rx(a) = (1,0,0)(0,c,s)(0,-s,c), Ry(a) = (c,0,-s)(0,1,0)(s,0,c), Rz(a) = (c,s,0)(-s,c,0)(0,0,1), Y180 = diag(-1, 1, -1) (0x4380e0; the port matches 76 records at 5 times to 3e-5).
 
-Animation: group = a set of curves; curve {u16 keys, u8 weighted, u8 channel}, channel 0..2 position, 3..5 rotation, 6 focal length; key = {time s, value, in x, in y, out x, out y}. Value at t (0x438030): before the first key its value, after the last its value; a key whose out x and out y are both 0 holds its value;
+Animation: group = a set of curves; curve {u16 keys, u8 weighted, u8 channel}, channel 0..2 position, 3..5 rotation, 6 focal length; key = {time s, value, in x, in y, out x, out y}. Value at t (0x438030): before the first key the curve to the second key is continued backwards (0x437fa0 answers segment 0; it moves 38 cameras of FLORA, FLORC, JUNGC and SPRING, whose curves begin after time 0), after the last key its value; a key whose out x and out y are both 0 holds its value;
 otherwise the cubic Hermite with slopes m0 = out y / out x of this key and m1 = in y / in x of the next. No camera in the game uses the weighted form. Duration = the last key's time. Animations do not loop.
 
 A model root lists its cameras in `references`: pairs (index into bininfo's `cameras` names, record index). That name is the **role**: tracks have `CAMERA` or `CAR_<role>`; GENERIC_CAR (3DDATA/MISC, 51 records) has FRONT, BACK, BACK_BOUNCE, BACK_UP, LEFT, RIGHT, ROOF, ROOF_FORWARD, ROOF_REVERSE, COCKPIT, BUMPER, SCREENSHOT_FRONTRIGHT, ...
