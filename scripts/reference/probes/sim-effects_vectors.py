@@ -4,6 +4,7 @@
 venv python sim-effects_vectors.py SNAPSHOT OUT.bin [EPISODES] [SEED] [FIRST]          episodes
 venv python sim-effects_vectors.py race SNAPSHOT OUT.bin TICKS EVERY SCRIPT [N]        calls that the game makes itself while it races (trace.py's scripts)
 venv python sim-effects_vectors.py colours SNAPSHOT OUT.json                           colours of particles as 0x46faa0 draws them
+venv python sim-effects_vectors.py areas OUT.bin TRACK=SNAPSHOT ...                    which light area holds a place (0x465550), 2000 places a track
 An episode: cars, wheels, pedals, surfaces, cameras and the tick get random values (state "N before"), then K ticks run (state "N after"). In each tick
   for every car in the order of its update list: 0x517930 wheel effects, 0x4e06b0 boost flame; 0x46bd50 for some contacts; 0x514f60; 0x4df0d0 for every car (parts and
   exhaust smoke); 0x514ac0 light; then cars move by velocity * tick and the active cameras by a fixed step.
@@ -414,7 +415,45 @@ def colours(snapshot, out):
         f.write("[\n" + ",\n".join(json.dumps(v) for v in vectors) + "\n]\n")
 
 
+def areas(out, tracks):
+    """Text: a line TRACK, then lines X Z AREA; X and Z are the bits of f32, AREA counts the lights that name triangles, -1 none."""
+    lines = []
+    for item in tracks:
+        name, snapshot = item.split("=")
+        s = Sim(snapshot)
+        e, u, rnd = s.e, s.e.ru32, random.Random(name)
+        shape = s.call(0x438810, eax=u(0x894DB4)).eax
+        groups = u(s.call(0x4387E0, eax=u(0x894DB4)).eax + 0x28)
+        lights = [
+            u(shape + 0x38) + 0x5C * i for i in range(e.r(shape + 0x17, 1)[0] & 0x3F)
+        ]
+        lights = [a for a in lights if u(a + 0x58) != 0xFFFFFFFF]
+        triangles = []
+        for light in lights:
+            n, first = e.ru32(groups + 8 * u(light + 0x58), 2)
+            triangles += [e.rf32(first + 0x18 * i, 6) for i in range(n)]
+        place = e.alloc(64)
+        lines.append(name)
+        for i in range(2000):
+            t = rnd.choice(triangles)
+            a, b = sorted((rnd.random(), rnd.random()))
+            w = (a, b - a, 1 - b)
+            x = sum(k * t[2 * j] for j, k in enumerate(w)) + (i % 2) * rnd.gauss(0, 9)
+            z = sum(k * t[2 * j + 1] for j, k in enumerate(w))
+            x, z = store(x), store(z)
+            e.wf32(place, x, 0.0, z, 1.0)
+            light = s.call(0x465550, eax=place).eax
+            bits = struct.unpack("<2I", struct.pack("<2f", x, z))
+            lines.append(
+                f"{bits[0]:x} {bits[1]:x} {lights.index(light) if light else -1}"
+            )
+    with open(out, "w") as f:
+        f.write("\n".join(lines) + "\n")
+
+
 def main():
+    if sys.argv[1] == "areas":
+        return areas(sys.argv[2], sys.argv[3:])
     if sys.argv[1] == "race":
         return race(
             sys.argv[2],

@@ -347,6 +347,28 @@ fn a_new_race_has_the_emitters_of_the_original() {
     }
 }
 
+/// 0x465550 at 2000 places of three tracks. Many lie in an area and yet have the track's light, because the triangle reaches around their cell.
+#[test]
+fn light_areas_and_the_cells_that_forget_them() {
+    let mut lines = include_str!("data/sim-effects_areas.txt").lines().peekable();
+    while let Some(name) = lines.next() {
+        let geometry = track::geometry(name, 1);
+        let areas = track::with_files(name, |f| {
+            effects::files::effect_set(&track::file, f, vec![]).unwrap().light_areas
+        });
+        while let Some(line) = lines.next_if(|l| l.contains(' ')) {
+            let [x, z, want] = std::array::from_fn(|i| line.split(' ').nth(i).unwrap());
+            let number = |s| f32::from_bits(u32::from_str_radix(s, 16).unwrap());
+            let own = light::area(&areas, &geometry, Vec3::new(number(x), 0.0, number(z)));
+            assert_eq!(
+                own.map_or(-1, |a| a as i32),
+                want.parse::<i32>().unwrap(),
+                "{name}: {line}"
+            );
+        }
+    }
+}
+
 /// Loading a race leaves the flakes, sparks, thrown leaves and streaks in the air (seen in the running game: ALASBF, then ENGAF); it only counts the flakes anew.
 #[test]
 fn what_goes_on_from_race_to_race() {

@@ -15,7 +15,7 @@ Original: `game/fr3.exe`, library particle code 0x468ef0..0x471f30 and game code
 | `effects_emitters.py [TRACK]` | emitters, leaf boxes, snow of every track, from the files | - |
 | `effects_live.py N DIR` | photographs and pool counts in the running game | - |
 | `effects_live2.py N DIR` | control word, split-screen share, leaf boxes, slot textures, blur while paused, in the running game | - |
-| `sim-effects_whole.py` | whole races **with their pictures** (0x49a6a0 with drawing, on a stand-in for Direct3D) against races that the port runs alone from the files: leaves, snow, waterfalls, chimneys, mist in split screen, boost, slipstream, relay, night, demo; 900 to 1300 ticks each | every number of the world equal |
+| `sim-effects_whole.py` | whole races **with their pictures** (0x49a6a0 with drawing, on a stand-in for Direct3D) against races that the port runs alone from the files: leaves, snow, waterfalls, chimneys, mist in split screen, boost, sparks at a wall, slipstream, relay, OVERTAKE, time attack, demo, 60 and 120 Hz and two substeps in a tick; 900 to 1300 ticks each | every number of the world equal |
 | `sim-effects_vectors.py` | the port (`fr3-sim/src/effects`): whole ticks of wheel effects, flames, sparks, particles, snow, leaves, streaks, car parts, light on cars, on random cars on four tracks and with two players; the same calls inside real races; colours | every stored number equal: 270 episodes of 1 to 30 ticks, 310 calls of races, 600 colours |
 
 **The Python probes are the authoritative form of this spec**; the text gives the same rules. Not here: exhaust flame *meshes* and lamp flares (`render-cars.md` 3.5, 11), sun and street-lamp flares
@@ -389,6 +389,6 @@ falls in the next. The count of the particles left out in split screen (0x89c470
 ## 12. Not determined
 - What a texture `ANIMATED<n>` does to the colour of dirt: the original takes the average of the picture that is shown. No shipped track has one on its ground.
 - UNVERIFIED: the point sampling of the 256x256 copy (section 9) was read from the sampler states, not measured in a picture.
-- UNVERIFIED: sparks from movable objects (section 6) were read from code, not seen live.
+- Sparks from movable objects (section 6): their calls were compared (`collision.md`), but none of the whole races had one.
 - Sort order between buckets when ZWRITE effects exist (none do).
 - The probes for sections 4 to 10 build their own car and wheel records in memory; `sim-effects_vectors.py race` then compared the calls that the game itself makes (wheels, flames, sparks at walls, the update once per tick).

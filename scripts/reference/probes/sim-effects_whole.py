@@ -73,7 +73,10 @@ RACES["posts"] = (
     "0:t=1,520:s=0.12,560:s=0,700:s=-0.12,760:s=0.12,820:s=0",
 )
 # the AI drives the player's car, so that a ghost shows its first lap in the second one
-RACES["shade"] = (dict(track="OVAL2F", car="FORD_GT", mode="TIMEATTACK", laps=3, ai=0), "")
+RACES["shade"] = (
+    dict(track="OVAL2F", car="FORD_GT", mode="TIMEATTACK", laps=3, ai=0),
+    "",
+)
 TAKEN_OVER = dict(shade=380)
 RACES["film"] = (dict(demo=True), "")
 # rows of the frame table: two substeps in a tick, 120 Hz

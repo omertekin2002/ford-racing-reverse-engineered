@@ -128,6 +128,28 @@ impl Lights {
     }
 }
 
+/// 0x461c30, 0x461f20: a cell knows a triangle whose corners all lie in it, or one of whose sides crosses one of its own. A triangle around the whole cell is
+/// forgotten: there the track's light holds, in the middle of an area.
+fn known_to(t: &[[f32; 2]; 3], low: [f32; 2], high: [f32; 2]) -> bool {
+    let outside = t.map(|p| [p[0] < low[0], p[1] < low[1], p[0] > high[0], p[1] > high[1]]);
+    if (0..4).any(|side| outside.iter().all(|o| o[side])) {
+        return false;
+    }
+    if !outside.iter().flatten().any(|&o| o) {
+        return true;
+    }
+    let corners = [low, [high[0], low[1]], high, [low[0], high[1]]];
+    let crosses = |a: [f32; 2], b: [f32; 2], c: [f32; 2], d: [f32; 2]| {
+        let along = |p: [f32; 2], q: [f32; 2]| [f64::from(q[0] - p[0]), f64::from(q[1] - p[1])];
+        let cross = |p: [f64; 2], q: [f64; 2]| p[1] * q[0] - p[0] * q[1];
+        let (side, border, gap) = (along(a, b), along(c, d), along(c, a));
+        let k = cross(border, side);
+        let within = 0.0..=1.0;
+        k != 0.0 && within.contains(&(cross(gap, border) / k)) && within.contains(&(cross(gap, side) / k))
+    };
+    (0..3).any(|i| (0..4).any(|j| crosses(t[i], t[(i + 1) % 3], corners[j], corners[(j + 1) % 4])))
+}
+
 /// A placed object.
 #[derive(Clone, Debug)]
 pub struct Scenery {
@@ -306,14 +328,19 @@ impl World {
     /// into it (`render-cars.md` 6).
     pub fn light_at(&self, position: [f32; 3]) -> Option<Lighting> {
         // Only cells with ground know the areas.
-        self.grid.cell(self.grid.cell_at(position)?).sector.as_ref()?;
-        let [px, _, pz] = position;
-        let inside = |[[x0, z0], [x1, z1], [x2, z2]]: &[[f32; 2]; 3]| {
+        let cell = self.grid.cell_at(position)?;
+        self.grid.cell(cell).sector.as_ref()?;
+        let low = [0, 1].map(|i| cell[i] as f32 * self.grid.size + self.grid.origin[i]);
+        let high = low.map(|x| x + self.grid.size);
+        let [px, _, pz] = position.map(f64::from);
+        let inside = |t: &[[f32; 2]; 3]| {
+            let [[x0, z0], [x1, z1], [x2, z2]] = t.map(|p| p.map(f64::from));
             (x1 - px) * (z0 - z1) - (z1 - pz) * (x0 - x1) >= 0.0
                 && (x0 - px) * (z2 - z0) - (z0 - pz) * (x2 - x0) >= 0.0
                 && (x2 - px) * (z1 - z2) - (z2 - pz) * (x1 - x2) >= 0.0
         };
-        let area = self.lights.areas.iter().find(|(_, t)| t.iter().any(inside));
+        let holds = |t: &[[f32; 2]; 3]| inside(t) && known_to(t, low, high);
+        let area = self.lights.areas.iter().find(|(_, t)| t.iter().any(holds));
         area.map(|(light, _)| *light)
     }
 
