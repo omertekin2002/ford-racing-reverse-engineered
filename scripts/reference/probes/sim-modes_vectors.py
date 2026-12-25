@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test data of rust/crates/fr3-sim/tests/sim-modes.rs: the rules of RACING, RACING_BOOST, ELIMINATION, DUEL and TIMEATTACK, the faders, the pre-race
 timer and the end of a race, called one by one in the original on states that this script makes up.
-  ~/.local/share/fr3-tools/venv/bin/python sim-modes_vectors.py [rules] [duel] [prerace]        default: all
+  ~/.local/share/fr3-tools/venv/bin/python sim-modes_vectors.py [rules] [duel] [races] [prerace]        default: all
 SNAP = the clean snapshot artifacts/reference/work/numeric-oracle/snapA (JAPBF, COBRA, at GO).
 Writes sim-modes_*.bin (states "N before" and "N after") and sim-modes_*.json (step N: what was called and what it said to HUD, sound and records)."""
 
@@ -288,6 +288,55 @@ def duel():
     t.save("duel")
 
 
+def races():
+    """Whole races in the original's own ticks: the AI drives all cars, the player's too. A lap is short: soon after its line crossing each car is put on the road
+    again shortly before the line. Every tick in which a car completes a lap gives a pair of states around 0x4f1940."""
+    t = Steps()
+    for mode, laps in ((RACING, 2), (BOOST, 3), (ELIMINATION, 3), (DUEL, 3), (TIMEATTACK, 2)):
+        s = t.fresh()
+        e = s.e
+        s.race(mode, 1, laps)
+        s.call(0x4EFEE0, eax=mode)
+        e.wu32(s.data[0] + 0x11C, 1)
+        for n, c in enumerate(s.cars()):
+            if s._u(s.data[n] + 0x11C) == 1 and not (mode == DUEL and n):
+                s.place(c, -0.004 - 0.0023 * n, -2.5 + 5 * (n % 2), 20.0)
+        if mode == ELIMINATION:
+            # the director of this mode has a timer for the change to another car (+0x54); the snapshot's has none
+            director = s._u(s._u(s._u(0x8DB740 + 16) + 4))
+            e.wu32(s._u(director + 4) + 0x54, e.alloc(16))
+        call = {"back": 0, "open": False}
+
+        def enter(e, s=s, call=call):
+            count = s._u(s.gameplay + 0x18)
+            if any(s._u(s.gameplay + 0x1C + 16 * i) == 8 for i in range(count)):
+                s.flush()
+                t.dump.state(f"{len(t.steps)} before", s.rd)
+                call["back"], call["open"] = e.ru32(e.reg("esp")), True
+
+        def leave(_e, s=s, call=call, mode=mode):
+            if call["open"]:
+                call["open"] = False
+                if not s.sounds + s.messages:
+                    t.dump.states.pop()  # many cars pass without an effect; a pair of states is 100 KB
+                    return
+                t.dump.state(f"{len(t.steps)} after", s.rd)
+                t.steps.append(dict(what="update", mode=mode, tick=s.n, **s.flush()))
+
+        e.watch(0x4F1940, enter)
+        e.watch(0x4D2140, leave)  # behind the call in the list walk 0x4d20f0
+        after = 0
+        while not after and s.n < 2500:
+            s.tick()
+            after += s._u(s.flow + 0xC10) == 1
+            for n, c in enumerate(s.cars()):
+                lap = s.rd(s.data[n] + 0x1DA, 1)[0]
+                if s._u(s.data[n] + 0x1F4) == 0 and s._f(s.data[n] + 0x64) < lap - 0.5:
+                    s.place(c, lap - 0.03 - 0.0015 * s.place_of(n), -2.5 + 5 * (n % 2), 30.0)
+        print("mode", mode, "over after", s.n, "ticks", flush=True)
+    t.save("races")
+
+
 def prerace():
     """From the end of the intro over the countdown to GO; the end of a race before GO."""
     t = Steps()
@@ -336,5 +385,5 @@ def prerace():
 
 
 if __name__ == "__main__":
-    for name in sys.argv[1:] or ["rules", "duel", "prerace"]:
+    for name in sys.argv[1:] or ["rules", "duel", "races", "prerace"]:
         globals()[name]()

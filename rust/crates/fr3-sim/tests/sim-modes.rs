@@ -184,6 +184,13 @@ fn laps_boosts_ends_and_faders() {
     assert!(compare(include_bytes!("data/sim-modes_rules.bin"), steps, false, run) > 250);
 }
 
+/// The laps in whole ticks of the original's races.
+#[test]
+fn laps_of_whole_races() {
+    let steps = include_str!("data/sim-modes_races.json");
+    assert!(compare(include_bytes!("data/sim-modes_races.bin"), steps, false, run) >= 9);
+}
+
 #[test]
 fn duels_with_cars_put_on_the_road() {
     let steps = include_str!("data/sim-modes_duel.json");

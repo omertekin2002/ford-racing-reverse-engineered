@@ -114,7 +114,7 @@ then A1, A2 ... (`modes-standard_sort.py`), grid from **pole backwards**:
 | 6 | A1 ... A5, P | A1 ... A4, P1, P2 |
 
 The six-car row (JAPBF QRACE_1 = COBRA, EX_PERFORMANCE, SHELBY_GT500, TICKFORD_TS50, VISOS, player) and the four-car row are confirmed in the running game.
-That split screen adds player 1 before player 2, and both before the AIs, is read from the code order only (UNVERIFIED live).
+The orders of two humans with 1, 2 and 4 AI cars are confirmed in the running game (`sim-modes_live.py`; `multiplayer.md` 2).
 
 `k = cars - (index + 1)`; `start metres = -(k * S + F)`; progress = metres / track length (track +0x48, m); lateral = -2.5 m
 for even index, +2.5 m for odd (0x526950).
@@ -440,6 +440,8 @@ Name = INGAME_TEXT_ENUM: 1 STANDARD RACE, 5 is `TXT_GAME_MODE_VERSUS` = "GAUNTLE
 
 ## 13. Not determined
 
-- UNVERIFIED live: split-screen (type 3) and network behaviour of these modes, TIMEATTACK record mode (code and EMU only), a TIMEATTACK win on track
+- Split-screen RACING, RACING_BOOST and ELIMINATION, a won DUEL (three stages), a lost and a won TIMEATTACK and its record mode ran live tick by tick (`sim-modes_live.py`, 10 races, 56 laps; the port decides the same, `fr3-sim/tests/sim-modes_live.rs`).
+  Laps were made short by putting cars on the road again, and a minute was added to some lap clocks.
+- UNVERIFIED live: network behaviour of these modes; seen before: a TIMEATTACK win on track
   (target 30.0 s and a missed first lap of 31.79 s were seen, HUD labels TARGET / ATTEMPT 1/3 / TIME).
 - Speed cap functions used by put_in (0x4e8660, 0x4e1500) belong to `ai-driver.md`; boost forces to the car documents.

@@ -6,4 +6,4 @@
   grip into `Car::cornering_limit` (`.s()`) and compare the speed both unrounded and stored, see the listing.
 - `Car::behaviour` has names in `ai::behaviour`.
 
-Delete this file when both have read it.
+sim-modes has read it; sim-modes-special deletes it.

@@ -241,7 +241,7 @@ Every tick in state 6 (0x4ec900, dt = tick_dt):
    replaced by the driving keys (pause is possible from here), overlay chain 0x531670 queued, replay recording (0x524340) or playing (0x5245a0) started, +0x60 |= 1.
 4. from that same tick on: timer = min(max(timer - dt, 0), 100000). The 2.25 s timer releases nothing; 0x49f120 and the network code read it. The release is the overlay's callback.
 
-**The intro is one programmed camera and lasts 3.0 s of game time plus one tick** on every track (camera.md 6.2; live state 6 to countdown: 3.04 s in three runs), longer only if the mode's speech is still playing. **Skip**: Enter (DirectInput 0x1c) or pad button 0 during the intro (0x49ee70): cameras jump to the driving view, speech stops,
+**The intro is one programmed camera and lasts 3.0 s of game time plus one tick** on every track (camera.md 6.2; live state 6 to countdown: 3.04 s in three runs; stepped at 0.0166 s, ten races with one or two players: 181 or 182 ticks, then 195 to GO), longer only if the mode's speech is still playing. **Skip**: Enter (DirectInput 0x1c) or pad button 0 during the intro (0x49ee70): cameras jump to the driving view, speech stops,
 timer = 2.25, countdown starts on the same tick (live: Enter at 17.00 s, countdown at 17.08 s). No other key skips it; Escape does nothing during the intro (live).
 
 **Countdown** (0x531670): one chain of 20 keyframes; the digits 3, 2, 1, GO have 5 each, centred at x = 320 (640 wide space), y = 260 (290 for the second):

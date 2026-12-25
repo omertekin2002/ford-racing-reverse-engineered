@@ -164,6 +164,7 @@ pub fn resume(w: &mut World) {
         return;
     }
     w.session.paused = 0;
+    w.session.feedback_off = [false; 2];
     set_time_scale(w, 1.0);
     w.flow.stage = stage::RACE;
     w.output.sounds.push(SoundEvent::ResumeAll);
