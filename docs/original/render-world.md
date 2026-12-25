@@ -344,6 +344,7 @@ more than 8/640 of the width outside the picture, however large the quad is.
 
 **Visibility**: a small quad (table size, in 640x480 units) is drawn against the Z buffer with an occlusion query; its depth is that of a point **1.5 m nearer** to the camera than the flare (`z_ndc` below is this depth too);
 visible = drawn pixels / quad pixels, .sat. The result of the **previous finished** query is used, so it lags a frame or more.
+Original bug: while a query is unfinished `41e6e0` stores an unset word of the stack as its pixel count (seen: 1034918667), which counts as fully visible: a hidden sun can shine through a building for a frame. Pictures taken in such a frame differ (`deviations.md`).
 
 **Size and colour** (`445c10`), h = half size in pixels, focal = H / (2 tan(vfov/2)); every byte product is truncated:
 
