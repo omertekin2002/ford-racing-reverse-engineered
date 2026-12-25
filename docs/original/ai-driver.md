@@ -7,6 +7,9 @@ catch-up 0x4e10e0, `ss_in*.c` 0x4ebf00. The plugin patches nothing in these func
 RACING, OVERTAKE, RELAY; all three difficulty rows; sliding and spinning tyres) give the same behaviour, driver memory, throttle, brake and steering (< 2e-5) as the original machine code, and 400
 random cases of skill, catch-up (up to 3 humans), power, grip and boost agree. Read that file beside this text: it is the executable form of the specification.
 A basic-block count over these runs shows that every branch below was executed except assertions, a few clamp ends and code no caller reaches; the low clamp of the corner speed and the water surfaces were checked by direct calls.
+**The Rust port is `rust/crates/fr3-sim/src/ai/`**. It has the bits of the original in every field of cars, models, drivers, bodies and slots; its test data comes from
+`scripts/reference/probes/sim-ai_vectors.py` (random situations on four tracks, whole races, recoveries). The Python port rounds a few intermediate values that the original keeps on
+the x87 stack; where a last bit matters, the Rust code has the exact stores.
 `ai-driver_vectors.json` (same folder) holds 70 complete cases on JAPBF (all inputs and the ORIGINAL's outputs; all three difficulty levels) for unit tests.
 
 Arithmetic: x87, 53 bit, **round toward zero**; every named value is stored as f32. `S()` in the port marks each store.
@@ -75,7 +78,7 @@ GAMEDATA.DAT (0x4ebf00) -> session + 0x80 + level*0x48, level 1 EASY, 2 MEDIUM, 
 
 Session +0x7c = level: 0x4a1520 (cup's own / profile, race-flow spec); **MEDIUM when there is no human in the race** (attract). Only `var` is read with a fresh 0x4a1520 call every substep (0x4e73c0), everything else with +0x7c; the two agree in every race. Session +0x4c = number of humans, +0x1b4[p] = human cars.
 
-Session +0x6c `tuning` = value for (track name, **the player's car class**, level): modes 1, 2, 3, 5, 8 AIMOD.DAT; 7 RLMOD.DAT; 6 DRMOD.DAT; 4 OTMOD.DAT; else 0.
+Session +0x6c `tuning` = value for (track name, **CAR_GROUP class of the car at the head of the participant list** (0x49f65a: normally a rival's; `modes-special.md` 1.2), level): modes 1, 2, 3, 5, 8 AIMOD.DAT; 7 RLMOD.DAT; 6 DRMOD.DAT; 4 OTMOD.DAT; else 0.
 The plugin reads classes HIGH_PERFORMANCE as PERFORMANCE and RALLY as OFFROAD here. No -0.1 "default" sentinel exists: only 0.0 means "not set".
 TRACKS.DAT `:DIFFICULTY_DATA` is **parsed and then overwritten with zeros** (0x523163..0x523175): it has no effect at all. DIFFMULT\*.DAT belongs to time targets, not to the AI.
 SURFACE_AI_GRIP_MODIFIER is 1 for every surface.
@@ -207,7 +210,7 @@ The others are taken in race order walking towards the leader from the car itsel
 3. For each remaining: closing `c = v*sgn(h) - o.v*sgn(o.h)`; `T = c > 0 ? max(((o.u + (u > o.u ? 1 : 0) - u)*len - Ls)/c, 0) : inf`; T = 0 for a car beside. Keep it if |D| < 6 or (c > 0 and T < 20) (a car beside reuses the c-flag of the previous car); then `hi = min(hi, o.hw); lo = max(lo, -o.hw)`; if o.lo < hi < o.hi: hi = o.lo; if o.lo < lo < o.hi: lo = o.hi.
    The smallest T (first wins) is the **target car**: P.car, P.ttc = T, P.close = c, P.dist = smallest D met while T kept improving, P.side = beside.
 4. Predict (0x4e9580): `s = v*clamp(T, 0, 10); u' = 0 < s < 1000 ? wrap(o.u + s/len*0.5) : o.u; m = rl(u') + (o.id == 8 ? 0 : o.off)`; span = m -+ (w*0.5 + clear). (A rival on the racing line is expected to be on it.)
-5. Sort by span low (dropped ones last; the comparison is int((a-b)*100), so ties within 1 cm keep an arbitrary order). Sweep `lo..hi` and list the free intervals (exact order in the port, `gaps`; 0x4e9750). lo >= hi gives the single interval -0.01..0.01.
+5. Sort by span low (dropped ones last; the comparison is int((a-b)*100), so cars within 1 cm are equal; the C library's sort 0x534858 is for so few entries a Shell sort: first entry 0 with entry 3, then an insertion sort). Sweep `lo..hi` and list the free intervals (exact order in the port, `gaps`; 0x4e9750). lo >= hi gives the single interval -0.01..0.01.
 6. Choose (0x4e99e0), my ext as needed width: for each interval k (size s, middle m): `d = |m - lat|; if d > ext: d -= s - ext`. Candidates have s >= ext; smallest d wins, provided the look distance (no target: D of section 5; target: v*ttc) is < 1000 (otherwise only P.found = 1).
    Target lateral `tlat = m`, or if s > ext: `near = the edge closer to the centre line; tlat = near + sgn(far - near)*ext*0.5`: **it passes as close to the centre as fits**. P.lo, P.hi = the interval, gap = its index*2, P.found = 1. No candidate: P.lo, P.hi = first interval, gap = -1.
 
@@ -230,7 +233,7 @@ if not ingap and radius[node] < 500 (signed) and sgn((lo+hi)/2) == sgn(radius[no
     return r > 0.5 ? 0 : follow_car()                        # does not start a pass towards that side of a bend
 return (want and found) ? pass_car() : follow_car()
 ```
-(acos and 1/(2 pi) = 0x55e58c 0.159154937, 2 pi = 6.28318548. spare, radius are 0 when not computed.)
+(acos and 1/(2 pi) = 0x55e58c 0.159154937, 2 pi = 6.28318548. spare, radius are 0 when not computed. Standing still, `need` is infinite or, with dy = 0, no number; the tests of `spare` compare the bits as integers, so both count as "no time left".)
 
 - `pass_car` 0x4e7760, id 1: not ingap: `offset = sgn(tlat - lat)*max(radius - sqrt(max(radius^2 - v^2, 1)), 0)` (the sagitta after 1 s, used as the offset from the racing line); ingap: hold the lateral: `offset = lat - line[node(wrap(u + max(v*0.5,1)/len))]`. speed 200, pedals 3.
 - `follow_car` 0x4e7150, id 7: `need = a > 0 ? close/a*close + 5 : 5`. If dist < 5 and v > 5: `tuck_in()` id 13: target speed **0**, offset = off (full braking until the gap opens). If dist >= need: return 0. Else follow_line's offset and `half = need*0.5`;
@@ -324,6 +327,9 @@ Logged MODEL+0x154 against the formula of section 4, all frames: median differen
 
 So a car facing the wrong way **on** the road never uses the spin turn (id 14); that starts only from "off the road".
 
+The spin turn with the original physics (`sim-ai_vectors.py recover`, whole ticks, first rival, road of FLORB 10.1 m wide), put 14 m left of the centre, turned by 160 degrees, at 30 m/s:
+0: id 14, throttle 1, steers back (.39). 0.65: on the road, id 0, handbrake .7, brake 1, full right lock. 1.48: id 8, h -.09. 1.91: nose at the wall, id 11. 3.39: id 8, h .93. 3.98: h 1, drives on.
+Below 22 m/s the handbrake is not used and the car makes a wide curve beside the road; at ALASBF (25 m/s, turned by 120 degrees to the right, open snow) it did not find back within 6 s.
+
 ## 12. Not determined
-- UNVERIFIED in a running race: the spin turn (id 14) and reverse (id 11). Id 11 ran as described with the original physics in the emulator (table above); id 14 was only compared function by function (about 160 cases).
-- Cars whose span edges lie within 1 cm: the C library's qsort (0x4e9730) decides, and it is not stable. No difference in the random cases; a port with a stable sort is UNVERIFIED for exact ties.
+- Reverse and spin turn were not seen in a running race of the live game; both ran as described in the emulator with the original physics and the whole tick.

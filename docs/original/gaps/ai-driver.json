@@ -262,19 +262,13 @@
   "EXTEND 'Stuck recovery differs': Rust uses blocked, stall and low-speed-contact timers. The original only tests nose contact below 20 m/s with a heading or wall-normal condition, then reverses for at most 10 s."
  ],
  "unknowns": [
-  "Whether MODEL+0x150 = 1.2, set when skill >= 0.9 and the car class is not OFFROAD, is read anywhere: no reader was found in the model code.",
-  "Order of cars whose span edges are within 1 cm when gaps are sorted: the original's qsort is not stable. It made no difference in the random tests.",
-  "The spin turn (id 14) and reverse (id 11) behaviours were verified in the emulator only; they did not occur in the three live races.",
   "The live reference races were traced at EASY and HARD only. MEDIUM is covered by the emulator checks, not by a live trace.",
-  "Live races are not repeatable to the metre because tick length follows the frame rate, so the race table is a tolerance check, not an exact oracle."
+  "Live races are not repeatable to the metre because tick length follows the frame rate, so the race table is a tolerance check, not an exact oracle.",
+  "Reverse (id 11) and the spin turn (id 14) did not occur in the live races; both ran in the emulator with the original physics."
  ],
  "still_unproven": [
-  "The spin turn (id 14) was not seen in a running race or in the whole-substep emulation; it was only compared function by function (roughly 160 random cases).",
-  "Reverse (id 11) was not seen in a live race; it ran as described only in the emulator with the original physics.",
-  "Order of cars whose span edges lie within 1 cm: the C library's qsort is not stable, so a port using a stable sort is unverified for exact ties.",
+  "Reverse (id 11) and the spin turn (id 14) were not seen in a live race; they ran in the emulator with the original physics and whole ticks (ai-driver.md 11).",
   "The live MEDIUM trace covers only the first 47 s, so there is no MEDIUM lap time.",
-  "Live races are not repeatable to the metre, so the race table is a tolerance check, not an exact oracle.",
-  "The track queries and random driver cases were run on JAPBF only, the one race snapshot available.",
-  "docs/original/modes-special.md (lines 43-45) still says the DRMOD/RLMOD values have no effect in modes 6 and 7. The machine code at 0x4e0d2e, 0x4e0d4a and 0x4e0eb6 shows they do. I did not edit that file, so it needs correcting."
+  "Live races are not repeatable to the metre, so the race table is a tolerance check, not an exact oracle."
  ]
 }
