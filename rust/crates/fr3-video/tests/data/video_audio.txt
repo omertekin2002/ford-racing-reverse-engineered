@@ -1,0 +1,10 @@
+# file, samples of all channels compared (all, or the first ones); every 97th is in video_audio.bin
+ANIMS/EUROPEAN/empire25.wmv 28672
+ANIMS/EUROPEAN/razor25.wmv 28672
+ANIMS/UI/comp.wmv 688128
+ANIMS/UI/round.wmv 499712
+ANIMS/UI/sting.wmv 299008
+SND/MUSIC/FRONTEND/FSR_MENU.WMA 441000
+SND/MUSIC/FRONTEND/BJ_MENU1.wma 441000
+SND/MUSIC/FRONTEND/E6_MENU1.wma 441000
+SND/MUSIC/INGAME/PY_RACE3.wma 441000

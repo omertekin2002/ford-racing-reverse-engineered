@@ -15,7 +15,7 @@ the tools; `gaps/<area>.json` lists what was wrong; specs win over gap texts, ma
 | `fr3-career` | content lists, profiles, records, unlocks, cups, challenges, rewards, rating, the AUTOSAVE format, race setup (opponents, liveries, grid, targets) | base, formats |
 | `fr3-ui` | the .UI engine, text, every menu screen, the HUD | api, base, career, formats, sim |
 | `fr3-input` | bindings, keyboard/pad/wheel events, vibration effects | api |
-| `fr3-video` | ASF/WMV3/WMA decoding for the movies | - |
+| `fr3-video` | ASF, WMV1, WMV3 and WMA 2 decoding: `Movie` and `Player` for the movies, `Sound` for the `.WMA` music | - |
 | `fr3-render` | `pipeline/`: the Direct3D 9 pipeline of the original on wgpu. The rest is old | api, base, formats |
 | `fr3-audio` | `original/`: software mixer, car/world/menu sounds, music, announcer. The rest is old | api, base, formats |
 | `fr3-play` | `gameflow/`: gameflow object, main loop and pacing, window, glue, `capture`. The rest is old | all |
@@ -83,6 +83,7 @@ Frame table row: 13 (0.0166 s) at 60 Hz, which every trace uses; 1 (0.0083 s) at
 | ui | gameflow | `Outcome::Done(values)` or `Back`. Screens never choose the next screen; gameflow routes (`race-flow.md` 3, 4) |
 | career | ui, gameflow | `Career` (profiles, content, unlocks, records, cups). The game random generator lives in `Career::rng` in the menus and in `World::rng.game` during a race: gameflow moves it there and back |
 | career | sim | `race_setup::Race` (entrants, grid, tuning, targets) -> gameflow builds `create::Setup` with the records of `fr3_sim::data` |
+| files | movies, music | `fr3_video::{Movie, Player, Sound}` from the bytes of a file: pictures and f32 samples with times. It has no clock, volume or resampling |
 | files | everyone | a function from upper-case path with `/` to unpacked bytes; no crate but `fr3-play` does IO |
 
 Texts travel as ids (`overlay::Word::Id`) or are resolved in `fr3-ui`; the simulation does not know the language.

@@ -251,7 +251,10 @@ GEN12 1.18 s is the sample of **every** car, ids 03..3a. Lengths in seconds.
 
 ### 4.1 Files
 
-All pictures are **greyscale** WMV (checked with ffmpeg: every frame decodes to grey).
+All pictures are **greyscale** but for traces of colour in `comp` (pictures 102 to 137: U and V up to 3 steps off 128 in at most 790 samples of a picture; all other files have
+U = V = 128 everywhere). Codecs: `empire25` and `razor25`, which are the same file twice, are WMV3 (main profile, 8 intra pictures, every Y = 17), **all others are WMV1**. The sound is
+WMA 2: 48 kbit/s in `comp`, `round`, `sting`, 96 kbit/s in the two black ones; the 41 music files are WMA 2 too, 64 to 320 kbit/s, 7 of them with 48000 Hz, the others 44100 Hz.
+`fr3-video` decodes all of them; its pictures equal ffmpeg's bit for bit (`probes/video_vectors.py compare`).
 
 | file in ANIMS | size | frames, picture length s (sound s) | header length s | sound | used |
 |---|---|---|---|---|---|
@@ -263,7 +266,9 @@ All pictures are **greyscale** WMV (checked with ffmpeg: every frame decodes to 
 
 **Do not use the length in the file header** (what players and ffprobe show): except for the two black ones it is 2.7 to 4 s longer than the content. Measured from the packets' times: no picture or sound sample exists after the lengths
 in the third column. The game does not read any length; it waits for EC_COMPLETE, which DirectShow sends when every stream has played its last sample, so the film ends at about the longer of picture and sound
-(the exact moment was not observed: UNVERIFIED). Show each frame at its own time stamp.
+(the exact moment was not observed: UNVERIFIED). Show each frame at its own time stamp (`fr3_video::Player`; its length is the longer of the two).
+The sound: a WMA decoder gives two frames (4096 samples, 93 ms) of nothing first, which ffmpeg and `fr3-video` drop; the sample after them is the first one of the film. That it belongs to the
+time of the first packet (0; 40 ms in the black films) follows from the lengths only (sound and picture then end within 50 ms of each other). What Microsoft's decoder did is UNVERIFIED.
 
 `getkey.dll` (`create_wmv_graph(graph, path, sound on, 32 or 16 bits)`, `clean_up`) only builds the DirectShow graph and carries the WM reader key. `moviesys.dll` is not referenced by the exe.
 
@@ -297,7 +302,7 @@ nothing calls: **it does not switch off the boot and intro movies** (0x42ffb0 do
 
 ## 6. Not determined
 
-- The heard result of WMA, DirectMusic and WMV (not playable in this harness); the real gap between two tracks (graph set-up on a thread, some 10 ms to 100 ms) is UNVERIFIED.
+- The heard and seen result of WMA, DirectMusic and WMV with Microsoft's decoders (not playable in this harness): the port follows ffmpeg, whose arithmetic (inverse transform of WMV1, YUV to RGB) can differ from theirs by a step or two of 255, and post-processing in their decoder is unknown; the real gap between two tracks (graph set-up on a thread, some 10 ms to 100 ms) is UNVERIFIED.
 - Movie screens were not seen (stubbed): section 4 is from the code and the files; when exactly EC_COMPLETE arrives is UNVERIFIED.
 - Whether an announcer line really keeps sounding while its bank is unloaded (3.2) is UNVERIFIED by ear.
 - `PI_RACE5.wma` has no duration in its header (0); it decodes to 123.25 s.
