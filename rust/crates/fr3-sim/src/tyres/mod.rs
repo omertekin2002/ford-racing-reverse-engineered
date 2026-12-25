@@ -1,108 +1,115 @@
-//! Tyres, wheels on the ground, suspension, camber, anti-roll, steering, grip, aerodynamics, slipstream, reset of an
-//! overturned car's wheels (`car-tyres-suspension.md`). Owner: sim-tyres.
+//! Tyres, wheels on the ground, suspension, camber, anti-roll, steering, grip, aerodynamics, slipstream, wheel force
+//! and surface rumble (`car-tyres-suspension.md`). Owner: sim-tyres.
+//!
+//! | when | what |
+//! |---|---|
+//! | ground query of every substep | [`surface_bump`] |
+//! | ground response | [`wheels_on_ground`]: contact, suspension state, tyre force |
+//! | integrator | [`spring_stage`], [`wheel_stage`], [`travel_limits`], then [`angular_damping`] |
+//! | car model, every substep | [`grip_factors`] (humans) |
+//! | car model, once per tick | [`slide_flags`], [`camber`], [`anti_roll`], [`steer`], [`wheel_offsets`], [`skid_state`], [`slipstream_and_aero`] |
+//! | after the model step of a human in a running race | [`wheel_force`] |
+//! | once per pass of the main loop | [`surface_rumble`] |
+//! | when a car is made | [`ai_grip`] |
 
-use crate::world::{CarId, World};
+mod aero;
+mod feedback;
+mod force;
+mod steering;
+mod suspension;
 
-/// 0x502760, wheel part: contact test, suspension state and tyre force (0x4ff9d0) of the four wheels. Runs after
-/// the body points of the car.
-pub fn wheels_on_ground(w: &mut World, car: CarId) {
-    let _ = (w, car);
-    todo!("sim-tyres: 0x502760")
+pub use aero::{angular_damping, slipstream_and_aero};
+pub use feedback::{surface_rumble, surface_rumble_on, wheel_force};
+pub use force::{ai_grip, grip_factors, skid_state, surface_bump, wheels_on_ground};
+pub use steering::{ackermann, front_angle, slide_flags, steer};
+pub use suspension::{anti_roll, camber, spring_stage, travel_limits, wheel_offsets, wheel_stage};
+
+use crate::world::records::{Setup, SurfaceType, Tyre};
+use crate::world::{Body, Car, CarId, Clock, Model, Records, Slot, TyreId, Wheel, World};
+use fr3_base::{Real, r};
+
+/// Degrees to radians as the exe stores it (0x57d80c).
+const RADIANS: f32 = 0.017_453_292;
+/// Radians to degrees (0x57bd98).
+const DEGREES: f32 = 57.295_78;
+/// TRACK_TERRAIN_TYPE that selects the off-road grip numbers.
+const OFFROAD: i32 = 1;
+
+/// Everything of one car, borrowed apart so that the records can be read while the state changes.
+struct Parts<'a> {
+    car: &'a mut Car,
+    model: &'a mut Model,
+    body: &'a mut Body,
+    slot: &'a mut Slot,
+    clock: &'a Clock,
+    db: &'a Records,
+    setup: &'a Setup,
 }
 
-/// 0x5077f0: bump height of a wheel on its surface, added to the ground point by the ground query.
-pub fn surface_bump(w: &mut World, car: CarId, wheel: usize) {
-    let _ = (w, car, wheel);
-    todo!("sim-tyres: 0x5077f0")
+fn parts(w: &mut World, car: CarId) -> Parts<'_> {
+    let slot = &mut w.slots[car.i()];
+    let setup = slot.setup.expect("a car has a setup");
+    Parts {
+        car: &mut w.cars[car.i()],
+        model: &mut w.models[car.i()],
+        body: w.bodies[car.i()].as_mut().expect("a car has a body"),
+        slot,
+        clock: &w.clock,
+        setup: &w.db.setups[setup.i()],
+        db: &w.db,
+    }
 }
 
-/// 0x500990 and 0x4fed90: springs of a wheel for one integrator stage: evaluate stage `s`, write stage `n`, step
-/// `h`. Called by the car integrator.
-pub fn wheel_stage(w: &mut World, car: CarId, s: usize, n: usize, h: f32) {
-    let _ = (w, car, s, n, h);
-    todo!("sim-tyres: 0x500990")
+impl<'a> Parts<'a> {
+    fn tyre_id(&self, wheel: usize) -> TyreId {
+        self.slot.tyres[wheel].expect("a wheel has a tyre")
+    }
+
+    fn tyre(&self, wheel: usize) -> &'a Tyre {
+        &self.db.tyres[self.tyre_id(wheel).i()]
+    }
+
+    /// The surface under a wheel.
+    fn surface(&self, wheel: usize) -> &'a SurfaceType {
+        &self.db.surfaces[self.body.points[wheel].surface as usize]
+    }
+
+    fn wheel(&self, wheel: usize) -> &Wheel {
+        self.body.points[wheel].wheel.as_ref().expect(NO_WHEEL)
+    }
+
+    fn wheel_mut(&mut self, wheel: usize) -> &mut Wheel {
+        self.body.points[wheel].wheel.as_mut().expect(NO_WHEEL)
+    }
+
+    /// Tick length over substep length, on the stack: the factor of forces that are made once per tick.
+    fn tick_ratio(&self) -> Real {
+        r(self.clock.model_dt) / self.clock.substep
+    }
 }
 
-/// 0x500990: spring, damper and deflection of all wheels before stage `s`.
-pub fn spring_stage(w: &mut World, car: CarId, s: usize, h: f32) {
-    let _ = (w, car, s, h);
-    todo!("sim-tyres: 0x500990")
+const NO_WHEEL: &str = "the first four points of a car are wheels";
+
+/// Front (0) or rear (1) value of a setup pair for a wheel.
+fn axle(wheel: usize) -> usize {
+    wheel / 2
 }
 
-/// 0x4ff553: travel limits after the integration. Moves the body and starts the bottom-out rumble.
-pub fn travel_limits(w: &mut World, car: CarId) {
-    let _ = (w, car);
-    todo!("sim-tyres: 0x4ff553")
+/// A table of a tyre, or that of the nearest ancestor that has one (0x522200 .. 0x522280).
+fn inherited<T: ?Sized>(db: &Records, mut tyre: TyreId, table: impl Fn(&Tyre) -> Option<&T>) -> &T {
+    loop {
+        let t = &db.tyres[tyre.i()];
+        match table(t) {
+            Some(x) => return x,
+            None => tyre = t.parent.expect("some ancestor of a tyre has the table"),
+        }
+    }
 }
 
-/// 0x4fdbf0: angular damping for the next substep.
-pub fn angular_damping(w: &mut World, car: CarId) {
-    let _ = (w, car);
-    todo!("sim-tyres: 0x4fdbf0")
-}
-
-/// 0x511d30: grip numbers of a human car, every substep.
-pub fn grip_factors(w: &mut World, car: CarId) {
-    let _ = (w, car);
-    todo!("sim-tyres: 0x511d30")
-}
-
-/// 0x4de8b0: grip numbers of an AI car, once.
-pub fn ai_grip(w: &mut World, car: CarId) {
-    let _ = (w, car);
-    todo!("sim-tyres: 0x4de8b0")
-}
-
-/// 0x50cef0, first part: counter-steer and slide flags.
-pub fn slide_flags(w: &mut World, car: CarId) {
-    let _ = (w, car);
-    todo!("sim-tyres: 0x50cef0")
-}
-
-/// 0x50e940: camber and camber thrust.
-pub fn camber(w: &mut World, car: CarId) {
-    let _ = (w, car);
-    todo!("sim-tyres: 0x50e940")
-}
-
-/// 0x50f100: anti-roll bars and anti-dive.
-pub fn anti_roll(w: &mut World, car: CarId) {
-    let _ = (w, car);
-    todo!("sim-tyres: 0x50f100")
-}
-
-/// 0x50f320: front wheel angle, then 0x50f870: Ackermann.
-pub fn steer(w: &mut World, car: CarId) {
-    let _ = (w, car);
-    todo!("sim-tyres: 0x50f320")
-}
-
-/// 0x5101d0: lateral offsets of the contact points.
-pub fn wheel_offsets(w: &mut World, car: CarId) {
-    let _ = (w, car);
-    todo!("sim-tyres: 0x5101d0")
-}
-
-/// 0x510b50: skid state for effects and sound.
-pub fn skid_state(w: &mut World, car: CarId) {
-    let _ = (w, car);
-    todo!("sim-tyres: 0x510b50")
-}
-
-/// 0x511290: slipstream (event 12) and aerodynamic forces.
-pub fn slipstream_and_aero(w: &mut World, car: CarId) {
-    let _ = (w, car);
-    todo!("sim-tyres: 0x511290")
-}
-
-/// 0x512900: spoiler geometry from the setup angles, at creation.
-pub fn init_aerofoils(w: &mut World, car: CarId) {
-    let _ = (w, car);
-    todo!("sim-tyres: 0x512900")
-}
-
-/// Linear interpolation in a table of ten values, `x` in entries (0x5017a0).
-pub fn lerp10(table: &[f32; 10], x: f32) -> f32 {
-    let _ = (table, x);
-    todo!("sim-tyres: 0x5017a0")
+/// 0x5017a0: linear interpolation in a table, `x` in entries, limited to the ends. The result stays on the stack.
+pub fn table_lerp(table: &[f32], x: f32) -> Real {
+    let i = r(x).to_i32().clamp(0, table.len() as i32 - 2);
+    let part = (r(x) - Real::int(i)).s();
+    let i = i as usize;
+    (r(table[i + 1]) - table[i]) * r(part).clamp(0.0, 1.0) + table[i]
 }

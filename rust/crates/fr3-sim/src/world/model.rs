@@ -114,6 +114,12 @@ original! {
         0x0fd flags: u8,
         /// Force feedback sum of a steering wheel (`input-controls.md` 7).
         0x100 force_feedback: f32,
+        /// Number of the fader + 1 that blinks the overturned car, 0 = none (`collision.md` 11).
+        0x104 reset_fader: i32 = |m, at| {
+            let fader = m.ptr(at + 0x104)?;
+            let slots: [u32; 15] = m.get(0x8e_17a0)?;
+            Ok(slots.iter().position(|&s| s == fader && s != 0).map_or(0, |i| i as i32 + 1))
+        },
         /// Drift counter of the HUD: running, best, last, timer (`hud.md` 7).
         0x10c drift: [f32; 4],
         0x11c wheelspin: [f32; 4],
@@ -124,5 +130,8 @@ original! {
         /// Running mean of `axle_speed` and its count.
         0x158 mean_speed: f32,
         0x15c mean_count: i32,
+        ;
+        /// Vibration effect by the surface under each front wheel, 0 none. The original keeps it per player (0x8d8c48).
+        surface_rumble: [u8; 2] = [0; 2],
     }
 }

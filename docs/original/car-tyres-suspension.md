@@ -6,6 +6,7 @@ Two probes make every statement executable:
   emulator on random states (section 15: **0 bits differ**). **It is the authoritative form of this spec**, including the exact points where a value is stored; `--vectors` prints section 14.
 - `scripts/reference/probes/car-tyres-suspension_sim.py`: runs the ORIGINAL full substep on an infinite plane for any car, controls, step rate and
   surface, and prints the trajectory: the acceptance test for a port (section 16).
+- `scripts/reference/probes/sim-tyres_vectors.py`: single calls of the original on random states and inside whole race ticks, as memory images for the Rust port (`fr3-sim/tests/sim-tyres.rs`, section 15).
 - `scripts/reference/probes/car-tyres-suspension_live.py N`: the same port compared with the functions of the RUNNING game (section 15).
 
 Companions: `car-drivetrain.md` (engine, brakes, wheel spin, TC/ABS; its MODEL table is used here), the physics-core spec (rigid body, body and wall contacts).
@@ -107,6 +108,7 @@ Ground point p.94, normal p.74. At 40 m/s a wheel therefore rolls on straight 5 
 
 ## 5. Wheel contact and suspension state 0x502760 (wheels part; `wheels_contact` in the probe, bit-exact)
 
+The contacts of all four wheels are tested first (0x50296e, after the body points have lifted the car, before their friction acts); each contact adds 1 to the body's count of touching points (phys+6). Then wheel by wheel:
 For each wheel: dist = dot(bodyPos + p.50 - p.94, n). In contact (p.fc = 1) when dist <= TYRE_GRIP_DEPTH (0.1): a wheel up to 10 cm above the ground still grips. Otherwise p.fc = 0, W.a8, d8, ac, 90..9c = 0 and d4, dc, e4, e8 = 1, no tyre force.
 In contact, d = -dist * (1 - |local n.x|) (local n = M^T n; positive d = below the ground). If d > 0, for **all five** stages s:
 ```
@@ -210,7 +212,8 @@ cur += clamp(target - cur, -rate*T, rate*T);   cur = clamp(cur, -2*mx, 2*mx)
 ```
 Flags (MODEL+0xfd, cleared and set again in 0x50cef0 each tick, before the steering, when speed > 8.938889 m/s (20 mph)): lat = dot(norm V, bodyRight); |lat| > 0.17453293: flag 2; and if additionally lat*sgn(input) > 0.17453293 **and** input*lat > 0: flag 1. So when the player steers into the slide the game itself aims the wheels along the slide: this is the only steering assist.
 
-Steering-wheel mode (0x511920 returns 3): mx = lerp10(WHEEL_ANGLE, |v|*10/ANGLE_MAX_SPEED) deg; e = profile linearity (0x4a1de0) + 0.5; i from |input|*10; angle = sgn(input)*mx*lerp(WHEEL_INPUT[i]^e, WHEEL_INPUT[i+1]^e, frac), set directly without a rate.
+Steering-wheel mode (0x511920 returns 3: the controller type of the profile; in a replay, that of the recording): mx = lerp10(WHEEL_ANGLE, |v|*10/ANGLE_MAX_SPEED) deg (without the factor CONTROL+0x18); e = profile linearity (0x4a1de0) + 0.5; x = |input|*10; i = clamp(trunc x, 0, 9), j = clamp(trunc(1 + x), 1, 10);
+f = clamp(x - i, 0, 1); angle = sgn(input)*mx*lerp(WHEEL_INPUT[min(i,8)]^e, WHEEL_INPUT[min(j,9)]^e, f), set directly without a rate, then limited to +-2*mx like the other modes (0x50f50b).
 
 **Ackermann** 0x50f870(cur): all W.d0 = 0. If cur != 0: d = p0.z - p2.z (wheelbase); w = (p1.x - p0.x)*0.5; r = d/tan(clamp(cur, +-pi/2)); W0.d0 = atan2(d, r + w) - toeF; W1.d0 = atan2(d, r - w) + toeF; if r < 0 both -= pi. (The contact x of the previous tick is used, and rear wheels never get toe. The clamp to +-pi/2 is written back to MODEL+0xcc.) With cur = 0 there is no toe either.
 
@@ -247,7 +250,7 @@ Pairs (0,1,+0x70), (2,3,+0x74), (0,2,+0x7c), (1,3,+0x7c): f = (stiffness*0.001)*
 
 Body aerofoil element (0x7c bytes): +0 kind (1 FRONT_SPOILER, 2 FRONT_GRILL, 3 BONNET, 4 FRONT_SCREEN, 5 ROOF, 6 REAR_SCREEN, 7 BOOT_SPOILER, 8 REAR_SPOILER, 9 BACK, 10 FLOOR_PAN, 11 GROUND_EFFECT_SPOILER), +4 area, +8 normal, +0x18/28/58/68 the four authored corners P1 P2 P3 P4 in :POSITION order, +0x38, +0x48 working corners, +0x78 next.
 Setup AEROFOIL_ANGLES (front, rear, degrees; front changes FRONT_SPOILER, rear REAR_SPOILER; 0x512900): a = angle*(pi/180); m1 = mid(P1, P2), m2 = mid(+0x58, +0x68), chord = |m1 - m2|, span = |P1 - P2|; normal = (0, sin(a + pi/2), cos(a + pi/2)); centre = m2 + (0, sin a, cos a)*chord; +0x38 / +0x48 = centre +- norm(P1 - P2)*span/2. Area unchanged.
-(The elements belong to the body record, so two setups of one body overwrite each other: the last setup loaded wins.)
+(A setup changes the body record with its **own name** (0x51e660); names are unique, so every body has one setup. INHERIT_TYPE of a body copies the elements of the parent if the body has none yet, in reversed order (0x51e440); INHERIT_TYPE of a setup sets the angles too (0x522dbf, 0x522e32).)
 ```
 rel = wind - V   (wind = state+0, always 0: only cleared, by 0x4fda80; not written during a race tick);  q = |rel|^2 * 0.5 (air density constant 1.0);  u = M^T norm(rel)
 for each element: d = dot(normal, u); if d < 0:                       // only surfaces facing the flow
@@ -422,7 +425,12 @@ Slipstream (one car ahead, others far): gap 1, 10, 22.4 m -> 1; 30 -> 0.666666; 
 | grip factors 0x511d30, contact x 0x5101d0, skid state 0x510b50, publish 0x512ad0 | 28500 | 0 |
 
 Suspension stages, spring force, integration, travel limits, angular damping: `physics-core_check.py` (0 bits differ). Ground probes: `collision_check*.py` (0 bits differ).
-Not covered by a comparison: the slipstream loop (section 13; read from the code, vectors in 14), the steering-wheel mode, the input curves and section 17.
+The Rust port (`fr3-sim/src/tyres`), all functions of this document with the slipstream loop, the steering-wheel mode, travel limits and section 17: see below. Not covered: the input curves (`input-controls.md`).
+
+**Rust port** (`fr3-sim/src/tyres`), compared by `tests/sim-tyres.rs` with images of `sim-tyres_vectors.py`. After each call the whole body with all points and wheels, the slot, the model and the car data must have the original's bits:
+- `calls`: 600 random states (100 per car; four pairs of tick and substep length, all surfaces, terrain types, wheel mode, slipstream from other cars, wheels beyond the upper stop), each with 18 functions: 0 bits differ. (55 of the 600 used the wheel mode, 400 had a slipstream, 18 hit the THUMP.) A file of 7 states is in the crate.
+- `race`: the same calls inside whole ticks of the JAPBF race (ticks 0, 5, 30, 60, 90, 200 with steering, braking, handbrake): 0 bits differ, but for one thing that is the emulator's: its FSIN/FCOS of angles near 1e-8 give x and 1.0, the hardware's (and the port's) are a little smaller and are stored one step lower.
+- `rumble`: 0x498010 over 400 changes of surface, contact, speed, side and vibration setting: the same 549 stops, starts and scales.
 
 **Live game** (`car-tyres-suspension_live.py`, quick race JAPBF, 6 cars, frozen every 45 ticks after GO, the original functions called on the game's own thread): tyre, contact x, steering, Ackermann, camber, anti-roll, skid state, publish: 10 080 values, 0 bits different.
 Seen in it: control word 0x0e7f (= 0x1e7f), S = T = 0.0166, 1/S = 60.24097; wind, W.b4 and [0x5948f8] always 0; probe lengths p.e4 0.5..4.9 m; at the start grid p.e4 = 1.000 or 0.25 for cars that took new probes while settling.
@@ -557,20 +565,19 @@ Columns: t, x, z, vx, vz, yaw rate (body), yaw, speed, gear (255 = reverse), rpm
 Slides and wheelspin are chaotic to some degree: a port with other rounding agrees to 3-4 digits in the settled phases only, and only when the drivetrain is ported too. The runs are deterministic: a bit-exact port reproduces every digit.
 
 ## 17. Rumble and wheel force (human car, every substep in system state 6; read from the code, not compared numerically)
-**Surface rumble** 0x498010, front wheels 0 and 1 separately: when the wheel is grounded and its surface has RUMBLE id > 0, effect `id` runs on the player's pad (a change of id stops the old one); scale = clamp(ve4*0.04, 0, 1), ve4 = MODEL+0xe4 (car-drivetrain.md).
-With SURFACE_SCALE_BUMPS the product is first multiplied by lateral / track half width of the node ([track+0x28][node]); a negative lateral therefore gives 0 (sic).
-The surface here is that of the cached triangle, as in section 4. **Bottoming** (section 7): effect 10, only when [race record 0x49c790 +0x6c] is 1 or 6, only when the slot's cooldown +0x2f4 is 0, then +0x2f4 = 0.5 s. Engine and skid rumble 0x498280: car-drivetrain.md.
+**Surface rumble** 0x498010, called by the effect player 0x497ed0 once per pass (race state 3, not paused), front wheels 0 and 1 separately: when the wheel is grounded and the surface of its cached triangle has RUMBLE id > 0, effect `id` loops on the player's pad; another id, no contact or no material stops the old one.
+One effect runs only once per player: with both wheels on the same surface the second one gets no handle (0x497db0 returns 0) and tries again in every pass, so it takes over when the first wheel leaves. scale = clamp(ve4*0.04, 0, 1), ve4 = MODEL+0xe4 (signed: 0 in reverse).
+With SURFACE_SCALE_BUMPS the product is first multiplied by lateral / width of the node ([track+0x28][node]); a negative lateral therefore gives 0 (sic).
+**Bottoming** (section 7): effect 10, only when [race record 0x49c790 +0x6c] (location) is 1 or 6, only when the slot's cooldown +0x2f4 is 0, then +0x2f4 = 0.5 s (also when the profile has the vibration off). Engine and skid rumble 0x498280: car-drivetrain.md.
 
-**Steering-wheel force** 0x512d80 fills MODEL+0x100, 0x5133e0 sends it (only controller type 3 = wheel; times the profile's FFSTRENGTH) and clears it. Each part adds the one of its two values with the larger magnitude, and the sum is clamped to -1..1 after every part (0x513320). v = |ve4|, vq = v/100:
+**Steering-wheel force** 0x512d80 fills MODEL+0x100, 0x5133e0 sends it (only controller type 3 = wheel; times the profile's FFSTRENGTH) and clears it. Each part adds the one of its two values with the larger magnitude (the second when equal), and the sum is clamped to -1..1 after every part (0x513320); nothing is added in a replay. v = |ve4|:
 1. self-aligning, v > 1 and a front wheel grounded: 0.5 * sum over grounded front wheels of W.e4*sgn(W.dc).
-2. slip shake, v > 2, speed > 1 and the largest slip W.d8 of the grounded wheels > 50: pair (W0.c8*2*max(W0.d8, W2.d8), -W1.c8*2*max(W1.d8, W3.d8)), each only if its front wheel is grounded.
-3. drag difference: -(DRAG(FL) - DRAG(FR))*vq (0 for an airborne wheel), if its magnitude > 0.01.
+2. slip shake, v > 2, state speed > 1 and the largest slip W.d8 of the grounded wheels > 50: pair (2*max(W0.d8, W2.d8)*W0.c8, 2*max(W1.d8, W3.d8)*-W1.c8), each 0 if its front wheel is airborne.
+3. drag difference: -(v/100)*(DRAG(FL) - DRAG(FR)) (0 for an airborne wheel), if its magnitude > 0.01.
 4. idle shake, only in neutral (gear 0): sin(crank angle MODEL+0x90) * rpm/[engine+0x30], if its magnitude > 0.25.
-5. bumps: FL value -20*|W0.ec|, FR value +20*|W1.ec| (last deflection change). When the bump height |p.f0| of that wheel is below 0.0001, a change below S*0.5 counts as 0. If either front surface has SURFACE_SCALE_BUMPS, both are multiplied by clamp(3*|lateral / half width|, 0, 1). Then 0x513320 as above.
-
-The exact branch conditions of part 5 for airborne wheels and the KERB_OVAL (21) test in 0x5131b7..0x5131f4 are UNVERIFIED (no numeric comparison).
+5. bumps: for each grounded front wheel d = |W.ec| (last deflection change; 0 when airborne). Bump height |p.f0| < 0.0001: d = 0 if d < S*0.5, factor 20; else factor 15 without the threshold. FL value -factor*d, FR value +factor*d. If **both** front surfaces have SURFACE_SCALE_BUMPS (the smaller of the two bytes is not 0), both are multiplied by clamp(3*|car+0x100 / width|, 0, 1) (the distance from the racing line, not the lateral).
+   The test for KERB_OVAL (21) in 0x5131b7..0x5131f4 only chooses the number of the part, which nothing reads.
 
 ## 18. Open points
-- Slipstream loop, steering-wheel mode (0x5124f0 path), input curves 0x497440 / 0x497590 / 0x4976c0 and section 17 have no bit comparison: UNVERIFIED beyond reading the code.
 - The start poses of section 16 are for a flat plane; on a real grid the ground under each wheel changes them. Live, JAPBF, player CAPRI_RS2600_EV in the pre-race state: height over the plane of wheel 0 -0.02770, y (0.01353, 0.01385, 0.02554, 0.02526), springs (6293.4, 6325.6, 5700.5, 5670.7).
 - Writers of W.b4 (extra grip) other than the one that clears it (0x50d200, end of the super start): none found; it is 0 in every tick observed.
