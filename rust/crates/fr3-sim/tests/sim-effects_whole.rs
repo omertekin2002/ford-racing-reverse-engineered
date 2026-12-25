@@ -288,7 +288,7 @@ macro_rules! races {
         }
     )*};
 }
-races! { leaves falls flakes chimneys mist streaks partners burn town wall gone }
+races! { leaves falls flakes chimneys mist streaks partners burn town wall gone shade }
 
 #[test]
 fn files_given_by_hand() {
