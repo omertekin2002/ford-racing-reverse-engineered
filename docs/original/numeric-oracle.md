@@ -306,6 +306,17 @@ The 40: classes from VINTAGE to HIGH_PERFORMANCE, mixed fields, all three levels
 walls, driving against the traffic, ramming, blocking the road, props, falls and put-back cars, boosts. A pilot drives the humans; his controls are in the JSON. 15 of them are tests of the crate, the others are made again by
 `sim-tick_races.py record N NAME` and compared with `FR3_RACES=.. cargo test --release -p fr3-sim --test sim-tick by_hand`.
 
+Compared later, by a second hand (names `rN`, `t_TRACK`, `ch_FILE`, `cup_C_R` of the same probe):
+
+| compared | extent |
+|---|---|
+| 64 races drawn by lot (`r1` .. `r64`: any track, any cars, all modes but the shipped line-ups, 1 or 2 players, automatic and manual gears) in which cars are thrown through the air with a spin, put beside the road, behind or a lap back, the row of the frame table changes in the middle of the race (rows 1 to 31) and races are ended early; the same with 900 ticks on each of the 53 tracks that no other race had used (`t_..`), the cars going through the whole list | every tick, whole worlds every 50 or 150 ticks, and **what is said and played** (0x51d600, 0x51ce20, 0x493f80 with place, velocity and volume) on every tick |
+| 11 challenges, 5 cup rounds | the same |
+| 15 of them in the running game | every tick; the port directly with whole worlds |
+
+They showed two errors of the port, both mended: the boost buttons stayed set after RACELINE and RACING_BOOST (`modes-special.md` 4), and cones and tokens over a hole of the road stood at height 0 (`modes-special.md` 7). So every track that the original
+can load has been driven on, in all 11 modes together, and cars lay on roof and side and were put back in most of these races.
+
 Seen on the way:
 - **Clock.** The game time of the program is part of the state: it decides through rounding which prop loses its body when all 20 are in use (`collision.md` 8.2). The race `props_florida` started at 6.4 s and at 75.7 s
   is the same for 4220 ticks, then a prop falls in another way. The port, given the same clock, does the same.

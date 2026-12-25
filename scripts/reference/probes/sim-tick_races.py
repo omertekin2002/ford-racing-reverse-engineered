@@ -11,7 +11,8 @@ generator on every tick, from the loaded race over the countdown to the end or a
                                                     have no ground: tests/data/sim-tick_stand.json
   $PY sim-tick_races.py list
 A NAME like r17 is a race drawn by lot with the seed 17 (`by_lot`): any track, cars, mode, level and laps, one or two players, manual gears, a changing row of the frame
-table, cars that are thrown about or put somewhere else, a race that is ended early. A NAME like ch_OLD_1 is the race of a challenge, cup_3_2 the second round of cup 3.
+table, cars that are thrown about or put somewhere else, a race that is ended early. A NAME like ch_OLD_1 is the race of a challenge, cup_3_2 the second round of cup 3,
+t_JAPBF a race drawn by lot on that track.
 A pilot drives the humans in one of several styles; what he does is written down and repeated by the test. The hash of a tick goes on from that of the tick before;
 its low 16 bits are kept for each tick. `FR3_RACES=WORK cargo test --release -p fr3-sim --test sim-tick by_hand` compares
 all races of the folder, with their images."""
@@ -148,6 +149,23 @@ def by_lot(seed):
     return dict(out, events=events)
 
 
+def on_track(track):
+    """A shorter race drawn by lot on a track of one's choice. The cars go through the whole list from track to track, so that all tracks together use every car."""
+    from navigate import names
+
+    tracks, cars = names("tracks"), names("cars")
+    k = tracks.index(track)
+    alone = "DRIVING_SKILLS SECONDS_OUT TIMEATTACK".split()
+    spec = next(s for s in (by_lot(n) for n in range(1000 + 100 * k, 1100 + 100 * k)) if s["race"]["mode"] not in alone and len(s["race"]["ai"]) > 2)
+    line = iter(cars[(6 * k + j) % len(cars)] for j in range(7))
+    r = spec["race"]
+    r["track"], r["car"] = track, next(line)
+    if "p2" in r:
+        r["p2"] = next(line)
+    r["ai"] = [next(line) for _ in r["ai"]]
+    return dict(spec, most=900, events=[e for e in spec["events"] if e[0] < 900])
+
+
 def challenge(file):
     return race("JAPBF", "COBRA", most=1500, style="boost", file=file, flow=2, fr_type=2)
 
@@ -160,6 +178,8 @@ def cup(number, round_):
 def lookup(name):
     if name[:1] == "r" and name[1:].isdigit():
         return by_lot(int(name[1:]))
+    if name.startswith("t_"):
+        return on_track(name[2:])
     if name.startswith("ch_"):
         return challenge(name[3:])
     if name.startswith("cup_"):
@@ -638,7 +658,8 @@ def live(Game, n, names):
             d = Dump(WORK + name + "_live", fresh=True)
             shutil.rmtree(WORK + name + "_live")
             numbers = Numbers(g)
-            head = dict(spec, **clocks(g, numbers))
+            # the samples depend on the generator, and that on the races before
+            head = dict(spec, heard=None, **clocks(g, numbers))
             first = numbers.tick()
             d.state("0", g.rd)
             g.skip_intro()
