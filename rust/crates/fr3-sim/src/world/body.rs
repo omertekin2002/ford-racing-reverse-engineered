@@ -1,9 +1,10 @@
 //! Rigid bodies, their contact points and wheels, and the per-slot record. Keeper: sim-core (wheels: sim-tyres).
 
 use super::ids::{BodyId, BodyKind, BodyRecordId, BrakesId, CarRecordId, ControlId, EngineId, GearboxId, MaterialId};
-use super::ids::{SetupId, TyreId};
+use super::ids::{PropId, SetupId, TyreId};
 use super::records::MassElement;
-use fr3_base::mem::{Cell16, Diff, Error, Field, Loader, Original, Raw};
+use crate::track::ground::GroundCache;
+use fr3_base::mem::{Cell16, Diff, Error, Field, Loader, Original};
 use fr3_base::{Mat, Vec3, Vec4, original};
 
 /// Number of integrator stages of a car. Other bodies use stage 0 only.
@@ -125,6 +126,8 @@ original! {
         /// Points that touched in the last substep.
         0x06 touching: u8,
         0x07 next_free_force: u8,
+        /// The prop that this body moves. The original has the entity here; a car's body has the car's index.
+        0x0c prop: Option<PropId> = |m, at| Ok(m.id_of(m.ptr(at + 0x0c)?)),
         0x10 mass: f32,
         0x14 inverse_mass: f32,
         /// Props: energy, the replacement priority of the pool.
@@ -192,8 +195,8 @@ original! {
         /// Bump height, m.
         0x0f0 bump: f32,
         0x0f4 inverse_probe_length: f32,
-        /// The cached ground triangle. The port keeps its own handle in `triangle`.
-        0x0f8 cache: Raw,
+        /// Cache of the ground query: triangle, place, height and normal of the last hit.
+        0x0f8 cache: GroundCache = |m, at| crate::track::ground::cache(m, at),
         0x0fc grounded: u8,
         /// Wheels only.
         0x100 wheel: Option<Box<Wheel>>,
@@ -205,9 +208,6 @@ original! {
         0x107 force_tag: u8,
         /// Wheel: 0 rolling, 2 wheelspin, 3 locked (`car-drivetrain.md` 13.4).
         0x108 spin_state: u8,
-        ;
-        /// Triangle of the last ground query.
-        triangle: Option<crate::track::ground::TriangleRef> = None,
     }
 
     /// Wheel (`car-tyres-suspension.md` 3).
@@ -273,14 +273,22 @@ original! {
         0x1f0 body: Option<BodyId>,
         /// Collision list 0..=9 of the body.
         0x1f4 list: i32,
+        /// 1 since the slot was filled.
         0x1f8 flag_1f8: i32,
-        0x204 value_204: f32,
-        0x208 value_208: f32,
+        /// Control type of the car when it was made.
+        0x1fc control_type: i32,
+        /// Human player, 0 for others.
+        0x200 player: i32,
+        0x204 value_204: i32,
+        /// Node of the track line.
+        0x208 node: i32,
         /// -1, 0, 1 ...
         0x20c gear: i32,
         /// Skid state per wheel for sound and effects (`car-tyres-suspension.md` 13).
         0x210 skid: [i32; 4],
         0x220 model_id: i32,
+        /// Bounding radius of the model (0x43f2b0), 0 when an image does not hold the model table.
+        0x220 radius: f32 = |m, at| Ok(crate::collision::props::PropShape::of_model(m, m.ptr(at + 0x220)?).radius),
         0x224 lap_fraction: f32,
         /// The lap fraction that chooses the collision list.
         0x228 list_lap_fraction: f32,
@@ -307,7 +315,7 @@ original! {
         /// Per wheel.
         0x2b0 tyres: [Option<TyreId>; 4],
         0x2c0 masses: Vec<MassElement> = |m, at| m.linked_list(at + 0x2c0, 0x18),
-        0x2c4 spheres: Vec<Vec4> = |m, at| m.linked_list(at + 0x2c4, 0x14),
+        0x2c4 spheres: Vec<Vec4> = |m, at| super::records::spheres(m, at + 0x2c4),
         0x2c8 spheres_placed: i32,
         0x2cc mark_2cc: i32,
         /// The car touched a wall in this tick.
@@ -345,6 +353,8 @@ pub struct Physics {
     pub pool: Vec<BodyId>,
     /// The body released last: the next one handed out (0x594a54).
     pub last_freed: Option<BodyId>,
+    /// Game time at which each body of the pool was taken (0x8f24e0).
+    pub pool_times: [f32; 20],
 }
 
 impl Physics {
@@ -375,6 +385,7 @@ impl Physics {
                 .flatten()
                 .collect(),
             last_freed: m.get(0x59_4a54)?,
+            pool_times: m.get(0x8f_24e0)?,
         })
     }
 }
@@ -401,5 +412,6 @@ impl Field for Physics {
         };
         d.field("lists", &all(self), &all(o));
         d.field("last_freed", &self.last_freed, &o.last_freed);
+        d.field("pool_times", &self.pool_times, &o.pool_times);
     }
 }

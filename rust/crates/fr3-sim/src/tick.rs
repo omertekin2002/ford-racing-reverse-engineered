@@ -1,10 +1,14 @@
 //! The tick (0x49a6a0) and the frame table (`race-flow.md` 5). Owner: sim-core.
 
-use crate::world::World;
 use crate::world::race::race_state;
+use crate::world::{Clock, World};
 use crate::{
     ai, camera, collision, core, drivetrain, effects, faders, modes, multiplayer, overlay, replay, session, track,
 };
+use fr3_base::{Real, r};
+
+/// Number of rows of the frame table 0x592c18; row 0 is not used.
+const LAST_RATE: usize = 34;
 
 /// One tick: 0x49a6a0 with step = 1. Drawing happens between ticks, from [`crate::draw::race_draw`].
 ///
@@ -44,8 +48,45 @@ pub fn game_tick(w: &mut World) {
     camera::fade_near_cars(w);
 }
 
+impl Clock {
+    /// 0x4f9140: length of the tick.
+    pub fn set_tick(&mut self, dt: f32) {
+        self.tick_dt = dt;
+        self.inverse_tick_dt = inverse(dt);
+    }
+
+    /// 0x5016c0: length of the physics substep.
+    pub fn set_substep(&mut self, dt: f32) {
+        self.substep = dt;
+        self.inverse_substep = inverse(dt);
+    }
+}
+
+fn inverse(dt: f32) -> f32 {
+    if dt == 0.0 { f32::MAX } else { (1.0 / r(dt)).s() }
+}
+
 /// Row of the frame table for a measured frame time and a refresh rate, 0 or -1 = unknown (0x4f8f90).
 pub fn rate_index(w: &World, measured: f32, refresh: i32) -> usize {
-    let _ = (w, measured, refresh);
-    todo!("sim-core: 0x4f8f90")
+    let target = if measured == 0.0 { 1.0 } else { (1.0 / r(measured)).s() };
+    let known = refresh != 0 && refresh != -1;
+    let refresh = Real::int(refresh);
+    let table = &w.frame_rates;
+    let last = LAST_RATE;
+    let mut best: Option<(usize, f32)> = None;
+    for i in 1..=last {
+        let rate = table[i].rate;
+        let distance = (r(rate) - target).abs().s();
+        if known && refresh < r(rate) && r((refresh - rate).abs().s()) / refresh > r(0.01) {
+            continue; // the display cannot show it
+        }
+        let near = || (r(rate) - table[i + 1].rate).abs() * 0.05f32 >= r(distance);
+        if !(target >= rate || i == last || near()) {
+            continue;
+        }
+        if best.is_none_or(|(_, d)| distance < d) {
+            best = Some((i, distance));
+        }
+    }
+    best.map_or(0, |(i, _)| i)
 }

@@ -91,6 +91,8 @@ original! {
         0x59_48a8 frozen: i32,
         /// 1 uninitialised, 2 deinitialising, 3 initialised, 4 initialising, 5 settling, 6 running.
         0x8f_2060 system_state: i32,
+        /// Refresh rate of the display, Hz; 0 or -1 = unknown. The caller sets it. (0 when an image does not hold it.)
+        0x5b_3488 refresh_rate: i32 = |m, at| Ok(m.get(at + 0x5b_3488).unwrap_or_default()),
         /// The attract demo is running.
         0x8d_9780 attract_demo: i32,
         /// Replay: 0 none, 1 watch, 2 watched. The request behind [0x595260].
@@ -160,6 +162,9 @@ original! {
         /// EASY, MEDIUM, HARD.
         0x0c8 difficulty: [Difficulty; 3],
         0x1b4 players: [Option<CarId>; 2],
+        ;
+        /// Cars touch each other: attribute 3 of a network session (0x431e80), else always.
+        collisions: bool = true,
     }
 
     /// The race as chosen (gameflow +0, 0x48 bytes).
@@ -228,6 +233,12 @@ original! {
         /// Single player: 1 competition, 2 challenge, 3 collection.
         0xb98 single_type: i32,
         0xba0 stage: i32,
+        /// Surface of the track for contact points that have not found their own yet (TRACKS record +0x64). 0 when the image does not hold the record.
+        0xc30 default_surface: u8 = |m, at| Ok(m.ptr(at + 0xc30).and_then(|t| m.get(t + 0x64)).unwrap_or_default()),
+        /// Location of the track: 1 ALASKA, 2 ARENA, 3 ENGLAND, 4 JAPAN, 5 OVAL, 6 PACIFIC (TRACKS record +0x6c). 0 when the image does not hold the record.
+        0xc30 location: i32 = |m, at| Ok(m.ptr(at + 0xc30).and_then(|t| m.get(t + 0x6c)).unwrap_or_default()),
+        /// TRACK_TERRAIN_TYPE: 1 OFFROAD, 2 OVAL, 3 ROAD; chooses the grip numbers (TRACKS record +0x74). See `location`.
+        0xc30 terrain: i32 = |m, at| Ok(m.ptr(at + 0xc30).and_then(|t| m.get(t + 0x74)).unwrap_or_default()),
         /// [`race_state`].
         0xc10 race_state: i32,
         0xc44 results: Results,
@@ -307,6 +318,8 @@ pub struct PlayerSettings {
     pub camera: i32,
     /// Two-player catch-up (+0x05).
     pub catch_up: bool,
+    /// Strength of the wheel force (+0x198).
+    pub wheel_strength: f32,
     /// Wheel linearity (+0x1a0).
     pub wheel_linearity: f32,
     /// Controller type: 1 keyboard, 2 pad, 3 steering wheel (+0x1ac).
@@ -321,6 +334,7 @@ impl Default for PlayerSettings {
             automatic: true,
             camera: 3,
             catch_up: true,
+            wheel_strength: f32::from_bits(0x3f2a_aa9f),
             wheel_linearity: 0.8,
             controller: 1,
             vibration: true,
@@ -340,6 +354,7 @@ impl PlayerSettings {
             automatic: m.get::<i32>(p + 0xe0)? != 0,
             camera: m.get(p + 0xec + 4 * player)?,
             catch_up: m.get::<u8>(p + 0x05)? != 0,
+            wheel_strength: m.get(p + 0x198 + 4 * player)?,
             wheel_linearity: m.get(p + 0x1a0 + 4 * player)?,
             controller: m.get(p + 0x1ac + 4 * player)?,
             vibration: m.get::<i32>(p + 0x168 + 4 * player)? != 0,

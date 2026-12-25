@@ -1,7 +1,9 @@
 //! From parsed files (`fr3-formats`) to the records and measures that the simulation uses. Owner: sim-core; the
 //! databases themselves are formats-content's.
 
-use crate::world::{Records, TrackLine};
+mod load;
+
+use crate::world::{BodyRecord, Records, TrackLine};
 use fr3_base::{Mat, Vec3};
 use fr3_formats::databases;
 
@@ -20,6 +22,13 @@ pub struct CarModel {
     pub exhausts: Vec<(Vec3, Vec3)>,
     /// The model has flame meshes.
     pub has_flames: bool,
+}
+
+impl CarModel {
+    /// 0x51e760: when the model of a car is loaded, the DIMENSIONS of its body record become the extents of the model.
+    pub fn measure(&self, body: &mut BodyRecord) {
+        body.dimensions = self.box_max.minus(self.box_min);
+    }
 }
 
 /// A movable object of the track file (`collision.md` 8.1).
@@ -82,10 +91,9 @@ pub struct EffectSet {
     pub texture_colours: Vec<u32>,
 }
 
-/// The records of all vehicle databases, linked (0x51c760). `text` gives the content of a file by its path.
+/// The records of all vehicle databases and SURFACE.DAT, linked (0x4f9c90). `text` gives the content of a file by its upper-case path.
 pub fn records(text: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<Records, String> {
-    let _ = text;
-    todo!("sim-core")
+    load::records(text).map_err(|e| e.to_string())
 }
 
 /// The line file `DATA/ASCII/TRACKS/<track>.DAT` (0x527c10): heights and camber come from the ground.

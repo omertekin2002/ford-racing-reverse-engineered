@@ -466,7 +466,7 @@ impl World {
             faders,
             overlay: Overlay::default(),
             effects: Effects::load(m, &groups)?,
-            recording: crate::replay::Recording::default(),
+            recording: crate::replay::Recording::load(m),
             speaking: false,
             output: Output::default(),
         })

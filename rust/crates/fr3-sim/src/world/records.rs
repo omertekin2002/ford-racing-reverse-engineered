@@ -4,6 +4,10 @@
 
 use fr3_base::mem::{Error, Id, Kind, Loader};
 use fr3_base::{Vec3, Vec4, original};
+pub use fr3_formats::data::cars::{
+    Aerofoil, BodyKind, BodyRecordId, BrakeKind, Brakes, BrakesId, ControlId, ControlKind, EngineId, EngineKind,
+    Gearbox, GearboxId, GearboxKind, MassElement, SetupId, SetupKind, TyreId, TyreKind,
+};
 
 macro_rules! kinds {
     ($($(#[$m:meta])* $name:ident $label:literal, $id:ident;)*) => {$(
@@ -20,26 +24,23 @@ macro_rules! kinds {
 kinds! {
     /// CARDATA.DAT.
     CarKind "CARDATA", CarRecordId;
-    /// CARSETUP.DAT.
-    SetupKind "CARSETUP", SetupId;
-    /// CTRLDATA.DAT.
-    ControlKind "CTRLDATA", ControlId;
-    /// BRAKDATA.DAT.
-    BrakeKind "BRAKDATA", BrakesId;
-    /// BODYDATA.DAT.
-    BodyKind "BODYDATA", BodyRecordId;
-    /// ENGDATA.DAT.
-    EngineKind "ENGDATA", EngineId;
-    /// GEARDATA.DAT.
-    GearboxKind "GEARDATA", GearboxId;
     /// MATDATA.DAT.
     MaterialKind "MATDATA", MaterialId;
-    /// TYREDATA.DAT.
-    TyreKind "TYREDATA", TyreId;
 }
 
 fn name(m: &Loader, at: u32) -> Result<String, Error> {
     m.string(at, 20)
+}
+
+/// A list of collision spheres: x, y, z, 0, radius, next.
+pub(super) fn spheres(m: &Loader, head: u32) -> Result<Vec<Vec4>, Error> {
+    let (mut out, mut p) = (Vec::new(), m.ptr(head)?);
+    while p != 0 {
+        let [x, y, z, _, w]: [f32; 5] = m.get(p)?;
+        out.push(Vec4 { x, y, z, w });
+        p = m.ptr(p + 0x14)?;
+    }
+    Ok(out)
 }
 
 original! {
@@ -47,7 +48,7 @@ original! {
     pub struct CarRecord: 0x1bc {
         /// Database index.
         0x000 index: u8,
-        0x003 name: String = |m, at| name(m, at + 3),
+        0x003 name: String = |m, at| m.string(at + 3, 32),
         /// CAR_GROUP class: 1 CLASSIC, 2 MODERN, 3 OFFROAD, 4 PERFORMANCE, 5 VINTAGE, 6 HIGH_PERFORMANCE, 7 RALLY.
         0x154 class: i32,
         /// TIME_CAR_GROUP class, for the time tables.
@@ -70,7 +71,7 @@ original! {
     }
 
     /// CARSETUP record. Pairs are (front, rear).
-    pub struct Setup: 0x120 {
+    pub struct Setup: 0x130 {
         0x000 name: String = name,
         /// Rows of GEARING_ARRAY: reverse, final drive and the forward gears.
         0x014 gear_rows: u8,
@@ -112,6 +113,10 @@ original! {
         0x100 wheel_spacing: [f32; 2],
         /// WHEEL_TOE_IN.
         0x10c toe_in: [f32; 2],
+        /// Position of the MASS line: the BALLAST of the body is put here. (Images of before this field do not hold it: 0.)
+        0x118 ballast_position: Vec3 = |m, at| Ok(m.get(at + 0x118).unwrap_or_default()),
+        /// Mass of that line, kg.
+        0x128 ballast_mass: f32 = |m, at| Ok(m.get(at + 0x128).unwrap_or_default()),
     }
 
     /// CTRLDATA record: steering tables of ten values each.
@@ -132,16 +137,6 @@ original! {
         0x0ec steering_speed: [f32; 10],
         0x114 steering_speed_max_speed: f32,
         0x118 steering_return_speed: f32,
-    }
-
-    /// BRAKDATA record.
-    pub struct Brakes: 0x34 {
-        0x000 name: String = name,
-        0x014 speed: f32,
-        /// Front, rear.
-        0x01c radius: [f32; 2],
-        0x028 max_force: [f32; 2],
-        0x030 additional_braking: f32,
     }
 
     /// ENGDATA record.
@@ -171,25 +166,6 @@ original! {
         0x0ac max_delta_fuelflow: f32,
     }
 
-    /// GEARDATA record.
-    pub struct Gearbox: 0x34 {
-        0x000 name: String = name,
-        0x014 clutch_speed: f32,
-        0x018 clutch_max_power: f32,
-        0x01c torque_shift: f32,
-        /// Share of the front axle with all-wheel drive.
-        0x020 drive_split: f32,
-        0x024 transmission: i32,
-        /// 0 NONE, 1 LOCKED, 2 TORSON, 3 QUAIFE.
-        0x028 differential: i32,
-        /// 1 FRONT, 2 REAR, 3 ALL.
-        0x02c drive: i32,
-        /// Traction control.
-        0x030 anti_wheelspin: u8,
-        /// ABS.
-        0x031 anti_wheelskid: u8,
-    }
-
     /// TYREDATA record. A table that the record does not author is taken from the nearest ancestor that has it.
     pub struct Tyre: 0x58 {
         0x000 name: String = name,
@@ -215,40 +191,16 @@ original! {
     }
 
     /// MATDATA record.
-    pub struct Material: 0x30 {
+    pub struct Material: 0x28 {
         0x000 name: String = name,
-        0x014 moveable: u8,
-        0x015 sparkable: u8,
+        0x014 sparkable: u8,
+        /// 0: a prop of this material never gets a body.
+        0x015 moveable: u8,
         0x018 mass_scaling_factor: f32,
     }
 
-    /// One MASS line of a body, 0x1c bytes.
-    pub struct MassElement: 0x1c {
-        /// 1 BALLAST, 2 BODYWORK, 3 DRIVER, 4 ENGINE, 5 FUEL, 6 TRANSMISSION, 7 WHEEL.
-        0x00 kind: i32,
-        0x04 position: Vec3,
-        0x14 mass: f32,
-    }
-
-    /// One aerodynamic surface of a body, 0x7c bytes.
-    pub struct Aerofoil: 0x7c {
-        /// 1 FRONT_SPOILER, 2 FRONT_GRILL, 3 BONNET, 4 FRONT_SCREEN, 5 ROOF, 6 REAR_SCREEN, 7 BOOT_SPOILER, 8 REAR_SPOILER,
-        /// 9 BACK, 10 FLOOR_PAN, 11 GROUND_EFFECT_SPOILER.
-        0x00 kind: i32,
-        0x04 area: f32,
-        0x08 normal: Vec3,
-        /// The authored corners P1 and P2.
-        0x18 p1: Vec3,
-        0x28 p2: Vec3,
-        /// The two corners that move with the spoiler angle.
-        0x38 w1: Vec3,
-        0x48 w2: Vec3,
-        0x58 p3: Vec3,
-        0x68 p4: Vec3,
-    }
-
-    /// BODYDATA record. The lists are the body's own or those of the nearest ancestor that has one, in memory order
-    /// (reverse file order: it decides the rounding of the sums).
+    /// BODYDATA record. Its lists are its own; [`Records::masses`] and [`Records::spheres`] look for them in the ancestors too. Masses and aerofoils
+    /// stand in reverse file order: it decides the rounding of the sums.
     pub struct BodyRecord: 0x58 {
         /// GENERIC_BODY_FLAG: a body for props.
         0x000 generic: u8,
@@ -257,7 +209,7 @@ original! {
         0x020 masses: Vec<MassElement> = |m, at| m.linked_list(at + 0x20, 0x18),
         0x024 aerofoils: Vec<Aerofoil> = |m, at| m.linked_list(at + 0x24, 0x78),
         /// Collision spheres (x, y, z, radius); the +x half of a car.
-        0x028 spheres: Vec<Vec4> = |m, at| m.linked_list(at + 0x28, 0x14),
+        0x028 spheres: Vec<Vec4> = |m, at| spheres(m, at + 0x28),
         /// MODEL_CD_FACTOR.
         0x03c drag_factor: f32,
         /// MODEL_DOWNFORCE_FACTOR.
@@ -303,4 +255,28 @@ pub struct Records {
     pub tyres: Vec<Tyre>,
     /// By surface id.
     pub surfaces: Vec<SurfaceType>,
+}
+
+impl Records {
+    /// The record itself and its ancestors.
+    fn line(&self, body: BodyRecordId) -> impl Iterator<Item = &BodyRecord> {
+        let at = |id: BodyRecordId| &self.bodies[id.i()];
+        std::iter::successors(Some(at(body)), move |b| b.parent.map(at))
+    }
+
+    /// 0x51e7c0: the mass list of a body or of the nearest ancestor that has one.
+    pub fn masses(&self, body: BodyRecordId) -> &[MassElement] {
+        self.line(body)
+            .map(|b| &b.masses[..])
+            .find(|l| !l.is_empty())
+            .unwrap_or_default()
+    }
+
+    /// 0x51e7e0: the collision spheres of a body or of the nearest ancestor that has some.
+    pub fn spheres(&self, body: BodyRecordId) -> &[Vec4] {
+        self.line(body)
+            .map(|b| &b.spheres[..])
+            .find(|l| !l.is_empty())
+            .unwrap_or_default()
+    }
 }
