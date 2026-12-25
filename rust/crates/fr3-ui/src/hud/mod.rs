@@ -22,12 +22,13 @@ use crate::Files;
 use fr3_api::ui2d::DrawList;
 use fr3_career::content::Content;
 use fr3_career::text::Texts;
+use fr3_sim::modes::{self, drafting};
 use fr3_sim::overlay::{self, colour, stunts};
+use fr3_sim::replay;
 use fr3_sim::track::progress::wrong_way;
 use fr3_sim::world::camera::group;
 use fr3_sim::world::overlay::{Word, Words};
 use fr3_sim::world::{CarId, World};
-use fr3_sim::{modes, replay};
 use layout::Layout;
 use map::Map;
 use paint::{Kit, Painter};
@@ -53,6 +54,8 @@ pub struct Hud {
     names: Names,
     /// Best drift, air and wheel spin of the race that the profile has not got yet.
     bests: [Option<f32>; 3],
+    /// The unit in which the distance line of DRAFTING was written last (0x4f0f10): it is written once per second, so it keeps an old unit until then.
+    distance_units: i32,
 }
 
 /// Texts by id and names of cars.
@@ -90,6 +93,8 @@ struct View<'a> {
     names: &'a Names,
     layout: &'static Layout,
     settings: HudSettings,
+    /// [`Hud::distance_units`].
+    distance_units: i32,
     split: bool,
     player: usize,
     /// The car that the player looks at.
@@ -101,7 +106,8 @@ fn window(w: &World) -> [i32; 2] {
 }
 
 impl Hud {
-    /// For a new race, also when it is made again (0x52ae90, 0x52afc1, 0x52b660): reads pictures and fonts and makes the map.
+    /// For a race that is loaded (0x52ae90, 0x52afc1, 0x52b660): reads pictures and fonts and makes the map. After RESTART the original goes on with what it
+    /// has (0x49f6e9 calls 0x52b660 only, which empties the queue): keep this object then. The queue is in the new world.
     pub fn new(files: &Files, content: &Content, world: &World) -> Self {
         let cars = content.cars.iter();
         Self {
@@ -113,6 +119,7 @@ impl Hud {
                 cars: cars.map(|c| (c.name.to_ascii_uppercase(), c.short_text)).collect(),
             },
             bests: [None; 3],
+            distance_units: 0,
         }
     }
 
@@ -141,18 +148,22 @@ impl Hud {
                         continue;
                     }
                     let split = world.flow.flow == SPLIT_SCREEN;
-                    let view = View::new(world, &self.names, settings, player, car);
+                    if drafting::writes_distance(world) {
+                        self.distance_units = settings.units;
+                    }
+                    let units = self.distance_units;
+                    let view = View::new(world, &self.names, settings, units, player, car);
                     view.dials(&mut p, group);
                     view.turn_round(&mut p);
                     view.map(&mut p, &self.map);
                     if !split {
                         let rows = stunts::advance(world, car, step);
-                        View::new(world, &self.names, settings, player, car).stunts(&mut p, &rows.shown);
+                        View::new(world, &self.names, settings, units, player, car).stunts(&mut p, &rows.shown);
                         for (best, new) in self.bests.iter_mut().zip(rows.bests) {
                             *best = new.or(*best);
                         }
                     }
-                    View::new(world, &self.names, settings, player, car).panels(&mut p);
+                    View::new(world, &self.names, settings, units, player, car).panels(&mut p);
                     modes::view_drawn(world, car, player, step);
                 }
                 p.flush();
@@ -173,14 +184,14 @@ impl Hud {
 /// Car, player and camera group of a director; `None` when nothing of the HUD happens in his view.
 fn view(w: &World, director: usize) -> Option<(CarId, usize, i32)> {
     let d = &w.directors[director];
-    let camera = d.active?.i();
-    let group = match w.cameras[camera].group {
-        // the mirror counts as the camera behind it in the list
-        group::MIRROR => w.cameras.get(camera + 1)?.group,
+    let camera = &w.cameras[d.active?.i()];
+    let group = match camera.group {
+        // the mirror counts as the next active camera
+        group::MIRROR => w.cameras[camera.next_active?.i()].group,
         group => group,
     };
     let player = usize::try_from(d.player).ok()?;
-    (group != group::INTRO).then_some((d.subject?, player, group))
+    (camera.group != group::INTRO).then_some((d.subject?, player, group))
 }
 
 /// 0x52c380.
@@ -191,13 +202,21 @@ fn attract(p: &mut Painter, names: &Names) {
 }
 
 impl<'a> View<'a> {
-    fn new(world: &'a World, names: &'a Names, settings: HudSettings, player: usize, car: CarId) -> Self {
+    fn new(
+        world: &'a World,
+        names: &'a Names,
+        settings: HudSettings,
+        distance_units: i32,
+        player: usize,
+        car: CarId,
+    ) -> Self {
         let split = world.flow.flow == SPLIT_SCREEN;
         Self {
             world,
             names,
             layout: Layout::of(split, player),
             settings,
+            distance_units,
             split,
             player,
             car,

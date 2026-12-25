@@ -113,14 +113,20 @@ impl Mode for Drafting {
 
     /// 0x4f21e2: the line with the distance to the target, once per second. The HUD draws what [`distance`] says.
     fn hud_drawn(&self, w: &mut World, _car: CarId, _player: usize, dt: f32) {
-        let shown = distance(w);
+        let (shown, renewed) = (distance(w), writes_distance(w));
         let s = &mut w.modes.drafting;
-        if s.distance_timer <= 0.0 && s.player.is_some() && s.target.is_some() {
+        if renewed {
             s.distance_timer = 1.0;
         }
         s.shown = shown;
         s.distance_timer = (r(s.distance_timer) - dt).s();
     }
+}
+
+/// 0x4f21e2: the distance line is written anew in the picture that is drawn now.
+pub fn writes_distance(w: &World) -> bool {
+    let s = &w.modes.drafting;
+    s.distance_timer <= 0.0 && s.player.is_some() && s.target.is_some()
 }
 
 /// 0x4f0f10: what the distance line shows in the picture that is drawn now. `None` before the first target.

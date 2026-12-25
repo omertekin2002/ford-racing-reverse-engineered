@@ -189,6 +189,7 @@ The box leaves out the second point: 0x52f640 counts on twice after the first on
 (mx, my) = (85, 390) in the chase views, **(85, 310) in the bonnet view**: it is built with (0, 0) and 0x52f740 moves the finished points in pixels, which leaves small rounding errors that depend on the changes of view; it jumps when the group changes among 1, 2, 3 and keeps its place otherwise.
 
 Draw (0x52f8b0): 1. closed polyline through Q with texture `MAP_TRACK`, white, 8 units wide (4 to each side), in strips of at most 47 points that share their end points.
+All strips go into one buffer and out as **one** triangle strip (0x415560, 0x41df50): two more triangles join the last pair of points of a strip with the first pair of the next (live).
 Strip (0x41a300, a triangle strip): at each point `d = normalise(normalise(P - previous) + normalise(next - P))` (pixels), at the two ends of a **strip** only the one segment (so also where two strips meet, and at the start line: no join there);
 vertices `P + 4 (-d.y, d.x)` with u = 0 and `P + 4 (d.y, -d.x)` with u = 1. No mitre lengthening: bends get thinner. **v is 0 everywhere**: only the first texel row is seen, across the line. Bilinear, no mipmaps, alpha blended.
 The strips are **one** strip for Direct3D: 0x415560 appends corners and indices to the same buffer (0x5b6664, at most 377 corners), which is drawn when something else comes. So two more triangles, (a0, a1, b0) and (b0, a1, b1), join the last pair of a strip
@@ -378,7 +379,11 @@ with sounds, speech, callbacks and stored bests. The port equals all of it in ev
   RACELINE, RELAY of two humans, DRIVING_SKILLS, SECONDS_OUT with one and with two humans, and the attract demo (9000 ticks). Four of them are in the crate, others can be named in `HUD_RACES`.
 - `hud_vectors.json`, 33 of its 34 scenes (not the exe's own wide layout).
 
-Not compared: the picture on the screen; drawing it is the renderer's work. Wide screens are compared before the plugin's squeeze (§1), except for the flying sprites, which the emulator squeezes too.
+- **Unusual states** (`--wild`, 2600 lists, 144 in the crate): track PACBR, numbers at the limits, map lines of 3 to 500 points of any shape, up to six changes of the view before the picture, a mirror as the active camera.
+- **Finished pictures** (`probes/hud_live.py`, `fr3-render/tests/hud_pictures.rs`): 156 pictures of the running original on a plain background, 96 of random states and 60 of messages (all kinds, both halves), at 640x480, 1024x768 and 1280x720, on
+  PACBR, TMONZA and DTOWN1F: the port's HUD and renderer give every pixel within 2 of 255. 34 of them are in the crate.
+
+In the lists wide screens are compared before the plugin's squeeze (§1), except for the flying sprites, which the emulator squeezes too; the pictures have it.
 
 `probes/hud_vectors.json` is older and rounded to 4 decimals: `scenes[name]` = list of primitives in draw order; `timelines[kind]` = `[t, events, primitives]` at dt 1/60 (every frame for the countdown, every 5th for the others; events are the sounds, speech and callbacks since the last entry).
 Regenerate with `hud_scenes.py --json`. Primitives:
@@ -406,7 +411,7 @@ In the vectors the word RANGE stands for a text without meaning (banner2 test). 
 ## 14. Not determined
 
 - The plugin sets a flag around the bonnet dials (`P:1950`), read by its HUD code for `HUD=edges`; at 1280x720 with the shipped ini they follow the normal rule (live).
-- Seen live: the HUD of a real split screen race (ELIMINATION on OVAL1F, both halves with position, lap, lap time, dial, and GO! in the middle). Not seen live: the network HUD, the name lists and the bonus message; their code was run in the emulator, and the port equals what it draws.
+- Seen live in made-up states only: the network HUD, the name lists and the bonus message (pictures of §13). In a real race: split screen (ELIMINATION on OVAL1F, both halves, and GO! in the middle).
 - Answered since: the counters kept inside the HUD's draw code (drift, air, spin, boost refill, drafting distance timer) add tick_dt per draw, and during a drawn frame the plugin sets tick_dt to the time of the steps made since the last drawn frame, 0 if none (`addons-plugin.md` §3).
   They run at the right speed: advance them by the step time, once per step.
 - Glyph bitmaps, kerning table and shades: the font files' document.

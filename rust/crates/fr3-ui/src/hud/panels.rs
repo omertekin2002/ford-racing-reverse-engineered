@@ -279,7 +279,7 @@ impl View<'_> {
             return String::new();
         };
         let where_ = if d.behind { id::BEHIND } else { id::AHEAD };
-        let (value, unit) = if self.settings.units == 1 {
+        let (value, unit) = if self.distance_units == 1 {
             (d.metres, id::METRES)
         } else {
             (d.feet, id::FEET)

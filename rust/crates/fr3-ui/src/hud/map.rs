@@ -40,12 +40,13 @@ pub struct Map {
     placed: [i32; 2],
 }
 
-/// 0x52f640: smallest and largest corner of the line at a scale.
+/// 0x52f640: smallest and largest corner of the line at a scale. The original counts on twice after the first point and so never sees the second one: where
+/// that is the outermost, the map is a little larger than it should be and out of its centre.
 fn bounds(points: &[[f32; 2]], scale: f32) -> [[f32; 2]; 2] {
     let unit = (r(scale) * UNIT).s();
     let at = |p: &[f32; 2]| [(r(p[0]) * unit).s(), (-r(unit) * p[1]).s()];
     let first = points.first().map_or([0.0; 2], at);
-    points.iter().map(at).fold([first; 2], |[a, b], p| {
+    points.iter().skip(2).map(at).fold([first; 2], |[a, b], p| {
         [[a[0].min(p[0]), a[1].min(p[1])], [b[0].max(p[0]), b[1].max(p[1])]]
     })
 }

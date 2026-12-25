@@ -3,6 +3,10 @@
 
 use fr3_api::sound::{SoundEvent, Speech};
 use fr3_api::ui2d::{Layer, Picture, Prim};
+use fr3_sim::overlay;
+use fr3_sim::world::overlay::{StepDone, Word};
+use fr3_sim::world::{CarId, World};
+use fr3_ui::hud::HudSettings;
 use serde_json::Value;
 
 /// The lines of a list file: `u32` length and zlib around a JSON object per line.
@@ -128,4 +132,46 @@ pub fn original_sounds(calls: &Value) -> Vec<(String, i64)> {
         .iter()
         .map(|c| (c[0].as_str().unwrap().to_owned(), int(&c[1])));
     calls.filter(|c| c.0 == "sound" || c.0 == "speech").collect()
+}
+
+/// Size of the window.
+pub fn screen(row: &Value) -> [u32; 2] {
+    [0, 1].map(|i| int(&row["screen"][i]) as u32)
+}
+
+/// What a state of the probe does not hold, and the settings of its profile.
+pub fn prepare(w: &mut World, row: &Value) -> HudSettings {
+    w.window = screen(row);
+    if let Some(members) = row["members"].as_i64() {
+        w.session.network_members = members as i32;
+    }
+    // behind a pointer that an image does not follow: the probe has them in the order of the grid
+    w.modes.elimination.by_place = (0..w.cars.len()).map(CarId::new).collect();
+    w.overlay.start_message = [None; 2];
+    if let [player, message] = list(&row["message"]) {
+        w.overlay.start_message[int(player) as usize] = Some(int(message) as u16).filter(|&m| m != 0);
+    }
+    HudSettings {
+        units: int(&row["units"]) as i32,
+        track_map: int(&row["map"]) != 0,
+    }
+}
+
+/// Asks for a message as a rule does.
+pub fn ask(w: &mut World, kind: &str, player: usize) {
+    let (what, n) = kind.split_once(' ').unwrap_or((kind, "0"));
+    let n: usize = n.parse().unwrap();
+    let names: Vec<_> = (0..n).map(|i| vec![Word::CarName(CarId::new(i))]).collect();
+    let id = |id: u16| vec![Word::Id(id)];
+    match what {
+        "countdown" => overlay::countdown(w),
+        "banner" => overlay::banner(w, player, id(0x31b)),
+        "banner2" => overlay::banner2(w, player, id(0x314), vec![Word::Raw("+00:03.21".into())]),
+        "overtake" => overlay::bonus(w, id(0x31c), StepDone::OvertakeBonus),
+        "clean" => overlay::bonus(w, id(0x31d), StepDone::CleanSection),
+        "eliminated" => overlay::eliminated(w, player, &names, if n < 3 { 1 } else { 2 }),
+        "beaten" => overlay::beaten(w, &names),
+        "new" => overlay::new_opponents(w, player, &names),
+        other => panic!("{other}"),
+    }
 }

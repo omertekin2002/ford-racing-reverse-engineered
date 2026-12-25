@@ -21,6 +21,7 @@ fr3-sim = { path = "../fr3-sim" }
 fr3-vfs = { path = "../fr3-vfs" }
 png = "0.18"
 pollster = "0.4"
+serde_json = "1"
 wgpu = { version = "31", features = ["noop"] }
 
 [lints.cargo]

@@ -3,7 +3,7 @@
 it hands to Direct3D: the vertices of its quads (0x41ba50), texts, lines, fills, clips, all as the bits of the f32.
 
   PY=~/.local/share/fr3-tools/venv/bin/python
-  $PY hud_dump.py scenes OUT [--n 200] [--seed 1] [--snap DIR]     random states of all modes, cameras, split screen halves and screen sizes; world image OUT.bin, lists OUT.txt
+  $PY hud_dump.py scenes OUT [--n 200] [--seed 1] [--snap DIR] [--wild: values that no race has]     random states of all modes, cameras, split screen halves and screen sizes; world image OUT.bin, lists OUT.txt
   $PY hud_dump.py queue  OUT [--snap DIR]     countdown, banners, bonus and name lists tick by tick, in both layouts and at several screen sizes
   $PY hud_dump.py vectors OUT                the states of the race behind the scenes of hud_vectors.json: image OUT.bin
   $PY hud_dump.py live   N [NAME ..]       snapshots of races as they are loaded, into artifacts/reference/work/hud/NAME (700 MB each: delete them)
@@ -16,6 +16,7 @@ OUT.txt is packed like the files of the game: u32 length and zlib."""
 
 import argparse
 import json
+import math
 import os
 import random
 import struct
@@ -246,7 +247,8 @@ class Hud:
         s.session = s.call(0x4EB320).eax
         s.director = s.slot(0x8DC9F4, s.session, 5)
         car = s.slot(0x8DC9F8, s.director, 6)
-        s.camera = e.ru32(s.slot(0x8DCA00, s.director, 8) + 4)
+        s.camera_entity = s.slot(0x8DCA00, s.director, 8)
+        s.camera = e.ru32(s.camera_entity + 4)
         s.cars = s.sim.cars()
         s.car = e.ru32(car + 4)
         s.entity = car
@@ -277,7 +279,7 @@ class Hud:
         s.prims, s.calls = [], []
         s.e.wf32(0x73A470, -FAR, -FAR, FAR, FAR)
         s.e.wf32(0x8E3550, step)
-        s.call(0x52BCD0)
+        s.call(0x52BCD0, max_insn=0)
         return s.prims
 
     def row(s, name, step, **more):
@@ -305,8 +307,8 @@ KEEP = [(0x8FA000, 0x3000), (0x595000, 0x400), (0x8E1000, 0xC00), (0x5B34A0, 0x1
 
 
 class Scenes:
-    def __init__(s, h, seed):
-        s.h, s.e, s.g = h, h.e, random.Random(seed)
+    def __init__(s, h, seed, wild=False):
+        s.h, s.e, s.g, s.wild = h, h.e, random.Random(seed), wild
         s.dump = Dump(h.sim_dir)
         s.keep = [(a, h.e.r(a, n)) for a, n in s.dump.ranges + KEEP]
 
@@ -316,6 +318,8 @@ class Scenes:
 
     def time(s, most=200.0):
         g = s.g
+        if s.wild and g.random() < 0.3:
+            return g.choice([-0.004, 6000.5, 9.999, 3599.996, 12345.67])
         return g.choice(
             [0.0, 0.0, g.uniform(0, most), g.uniform(0, 12), 59.999, g.uniform(0, 9)]
         )
@@ -408,6 +412,55 @@ class Scenes:
             e.wf32(0x8E1620, t(), t(), t())
         return car
 
+    def other_line(s):
+        """a line of any number of points for the map, at random or along an ellipse"""
+        g, e = s.g, s.e
+        track = e.ru32(0x8F9E30)
+        most, points = e.ru32(track + 0x94), e.ru32(track)
+        n = g.choice([most, g.randint(3, most), g.randint(3, 140), 127, 128, 94, 95])
+        n = min(n, most)
+        e.wu32(track + 0x94, n)
+        e.w(s.h.car + 0x12, struct.pack("<H", g.randrange(n)))
+        a, b, rough = g.uniform(20, 2000), g.uniform(20, 2000), g.choice([0, 0.05, 1])
+        turn = g.uniform(0, 7)
+        for i in range(n):
+            t = turn + 6.283 * i / n
+            far = 1 + g.uniform(-rough, rough)
+            e.wf32(
+                points + 16 * i,
+                a * far * math.cos(t) - 300,
+                0.0,
+                b * far * math.sin(t) + 77,
+            )
+
+    def beyond(s):
+        """values that a race hardly has"""
+        g, e, h = s.g, s.e, s.h
+        if g.random() < 0.2:
+            # the mirror counts as the next active camera: here any other one of the director
+            behind = h.slot(0x8DCA00, h.director, 9)
+            if behind != h.camera_entity:
+                e.wu32(h.camera + 0xAC, 9)
+                e.wu32(h.camera + 0x88, behind)
+                e.wu32(e.ru32(behind + 4) + 0xAC, g.choice([1, 2, 3, 7, 0xB]))
+        if g.random() < 0.5:
+            e.wf32(h.car + 0xD4, g.choice([300.0, 700.0, 44.7, 1e-5]))
+        if g.random() < 0.5:
+            e.wf32(h.model + 0x8C, g.choice([-500.0, 0.0, 30000.0]))
+        if g.random() < 0.3:
+            e.w(h.model + 0x11, struct.pack("b", g.choice([-2, 7, 10, 100])))
+        if g.random() < 0.4:
+            e.w(
+                h.car + 0x1D8,
+                bytes(
+                    [
+                        g.choice([0, 7, 12, 200]),
+                        g.randint(0, 2),
+                        g.choice([10, 99, 200]),
+                    ]
+                ),
+            )
+
     def flying(s, at):
         g = s.g
         for k in range(8):
@@ -426,6 +479,9 @@ class Scenes:
         e.wu32(0x8D9780, int(0.03 < special < 0.06))
         units, track_map = 1 if kmh else 2, int(g.random() < 0.9)
         flow = 6 if network else None
+        placed = []
+        if s.wild:
+            s.other_line()
         h.load(g.choice(SCREENS), split, units, track_map, flow=flow)
         car, model, body = h.car, h.model, h.body
         player = g.randint(0, 1) if split else 0
@@ -501,6 +557,12 @@ class Scenes:
             if g.random() < 0.1:
                 o = e.ru32(c[2] + 0xC4) + 0x70
                 e.wu32(o, e.ru32(o) & ~1)
+        if s.wild:
+            s.beyond()
+            # changes of the view move the map
+            placed = [g.choice([1, 2, 3, 7]) for _ in range(g.randint(0, 6))]
+            for group in placed:
+                h.call(0x52C420, eax=player, edx=group)
         members = g.randint(1, 6)
         if network:
             e.wu32(car + 0x1F4, g.choice([0, 0, 0, 1]))
@@ -521,6 +583,7 @@ class Scenes:
             step,
             message=[player, message],
             members=members,
+            placed=placed,
             left=list(e.ru32(0x8FA7A0, 2)),
         )
         s.dump.state(f"{n} after", e.r)
@@ -530,7 +593,7 @@ class Scenes:
 def scenes(a):
     h = Hud(a.snap)
     h.sim_dir = a.snap
-    s = Scenes(h, a.seed)
+    s = Scenes(h, a.seed, a.wild)
     # the list of ELIMINATION: cars by place, behind a pointer
     s.places = h.e.alloc(32)
     h.e.wu32(s.places, *h.entities)
@@ -791,6 +854,7 @@ if __name__ == "__main__":
     p.add_argument("--n", type=int, default=200)
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("names", nargs="*")
+    p.add_argument("--wild", action="store_true")
     p.add_argument("--race")
     p.add_argument("--ticks", type=int, default=9000)
     p.add_argument("--every", type=int, default=200)

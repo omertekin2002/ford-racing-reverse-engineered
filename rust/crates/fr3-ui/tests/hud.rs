@@ -9,11 +9,10 @@ use fr3_api::ui2d::{DrawList, Picture, Prim};
 use fr3_base::mem::{Image, assert_same};
 use fr3_career::content::Content;
 use fr3_sim::overlay;
-use fr3_sim::world::overlay::{StepDone, Word};
-use fr3_sim::world::{CarId, World};
+use fr3_sim::world::World;
 use fr3_ui::Files;
 use fr3_ui::hud::{Hud, HudSettings};
-use hud_lists::{call, float, int, list, original_sounds, rows, same};
+use hud_lists::{ask, call, float, int, list, original_sounds, prepare, rows, same, screen};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -31,10 +30,6 @@ fn cached() -> Files {
         })
     });
     FILES.clone()
-}
-
-fn screen(row: &Value) -> [u32; 2] {
-    [0, 1].map(|i| int(&row["screen"][i]) as u32)
 }
 
 /// The plugin squeezes pictures for a wide screen before they reach the place where the probe sees them, but the probe calls the HUD without the switch that
@@ -69,17 +64,16 @@ fn compare_scenes(content: &Content, bin: &[u8], rows: &[Value]) -> usize {
     for row in rows {
         let name = row["name"].as_str().unwrap();
         let mut w = state(format!("{name} before"));
-        w.window = screen(row);
-        w.session.network_members = int(&row["members"]) as i32;
-        // behind a pointer that an image does not follow: the probe has them in the order of the grid
-        w.modes.elimination.by_place = (0..w.cars.len()).map(CarId::new).collect();
-        let message = Some(int(&row["message"][1]) as u16).filter(|&m| m != 0);
-        w.overlay.start_message[int(&row["message"][0]) as usize] = message;
+        let settings = prepare(&mut w, row);
         let mut hud = Hud::new(&cached(), content, &w);
-        let settings = HudSettings {
-            units: int(&row["units"]) as i32,
-            track_map: int(&row["map"]) != 0,
-        };
+        for group in list(&row["placed"]) {
+            // each change of the view moves the map
+            let mut w = w.clone();
+            let camera = w.directors[0].active.unwrap().i();
+            w.cameras[camera].group = int(group) as i32;
+            hud.draw(&mut w, settings, 0.0, &mut DrawList::default());
+            hud.take_bests();
+        }
         let mut out = DrawList::default();
         hud.draw(&mut w, settings, float(&row["step"]), &mut out);
         compared += same(name, &out.prims, list(&row["prims"]), |want, have| {
@@ -116,6 +110,50 @@ fn compare_scenes(content: &Content, bin: &[u8], rows: &[Value]) -> usize {
 fn scenes_of_all_modes() {
     let n = compare_scenes(&content(), SCENES, &rows(include_bytes!("data/hud_scenes.txt")));
     assert!(n > 7000, "{n}");
+}
+
+/// The distance line of DRAFTING is written once per second, so after a change of the unit in the pause menu the old text stays until then.
+#[test]
+fn distance_keeps_its_unit() {
+    const DRAFTING: i32 = 6;
+    let images = Image::parse(SCENES).unwrap();
+    let rows = rows(include_bytes!("data/hud_scenes.txt"));
+    let mut worlds = images.iter().filter(|i| i.0.ends_with(" before")).zip(&rows);
+    let (mut w, row) = worlds
+        .find_map(|(image, row)| {
+            let w = World::load(&image.1).unwrap();
+            let seen = list(&row["prims"])
+                .iter()
+                .any(|p| p.as_str().unwrap().starts_with("t AHEAD"));
+            (w.mode() == DRAFTING && seen).then_some((w, row))
+        })
+        .unwrap();
+    let mut settings = prepare(&mut w, row);
+    w.modes.drafting.distance_timer = 0.0;
+    let mut hud = Hud::new(&cached(), &content(), &w);
+    let mut line = |w: &mut World, units| {
+        settings.units = units;
+        let mut out = DrawList::default();
+        hud.draw(w, settings, 1.0 / 60.0, &mut out);
+        let mut texts = out.prims.iter().filter_map(|p| match &p.1 {
+            Prim::Text { text, .. } if text.starts_with("AHEAD ") => Some(text.clone()),
+            _ => None,
+        });
+        texts.next().unwrap()
+    };
+    let feet = line(&mut w, 2);
+    assert!(feet.ends_with("ft"), "{feet}");
+    assert_eq!(line(&mut w, 1), feet);
+    let after: Vec<_> = (0..61).map(|_| line(&mut w, 1)).collect();
+    assert!(after[60].ends_with('m') && after[50] == feet, "{after:?}");
+}
+
+/// Another track and car, numbers at the limits, map lines of any shape after several changes of the view, a mirror in front (`--wild` of the probe).
+#[test]
+fn unusual_scenes() {
+    let bin = include_bytes!("data/hud_unusual.bin");
+    let n = compare_scenes(&content(), bin, &rows(include_bytes!("data/hud_unusual.txt")));
+    assert!(n > 2500, "{n}");
 }
 
 /// Files of `hud_dump.py scenes` with other numbers, for a look: names without their ending in `HUD_SCENES`, separated by colons.
@@ -193,25 +231,6 @@ fn compare_queue(content: &Content, start: &World, run: &[Value]) -> usize {
     let theirs: Vec<_> = theirs.filter(|c| c.1 != "load voice").collect();
     assert_eq!(calls, theirs, "{kind}");
     compared
-}
-
-/// Asks for a message as a rule does.
-fn ask(w: &mut World, kind: &str, player: usize) {
-    let (what, n) = kind.split_once(' ').unwrap_or((kind, "0"));
-    let n: usize = n.parse().unwrap();
-    let names: Vec<_> = (0..n).map(|i| vec![Word::CarName(CarId::new(i))]).collect();
-    let id = |id: u16| vec![Word::Id(id)];
-    match what {
-        "countdown" => overlay::countdown(w),
-        "banner" => overlay::banner(w, player, id(0x31b)),
-        "banner2" => overlay::banner2(w, player, id(0x314), vec![Word::Raw("+00:03.21".into())]),
-        "overtake" => overlay::bonus(w, id(0x31c), StepDone::OvertakeBonus),
-        "clean" => overlay::bonus(w, id(0x31d), StepDone::CleanSection),
-        "eliminated" => overlay::eliminated(w, player, &names, if n < 3 { 1 } else { 2 }),
-        "beaten" => overlay::beaten(w, &names),
-        "new" => overlay::new_opponents(w, player, &names),
-        other => panic!("{other}"),
-    }
 }
 
 /// `scripts/reference/probes/hud_vectors.json`: what the HUD hands to its drawing functions, rounded to four decimals, points of the map to two. The states

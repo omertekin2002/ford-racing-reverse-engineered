@@ -190,7 +190,8 @@ original! {
         targets: Vec<f32> = Vec::new(),
         /// The host of a network race sets it when all are ready (0x493620): his countdown may start.
         network_ready: bool = false,
-        /// Members of a network race who are racing or have finished (0x8e1770), counted by the network code; the HUD shows it behind the place.
+        /// Members of a network race who are racing or have finished (0x8e1770), the HUD shows it behind the place. All cars when the race is made
+        /// (0x4f6937); then the network code counts in every tick those members whose state is 2 (0x4f6aa3, 0x4f6f10).
         network_members: i32 = 0,
         /// The mode's result callback has run and has taken all callbacks away (0x4f04c0): laps and ticks do not count any more.
         rules_gone: bool = false,
