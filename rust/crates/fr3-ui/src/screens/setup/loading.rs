@@ -26,6 +26,8 @@ impl Loading {
         let width = r(h.tree.assets.fonts.text_width(FONT, &text, screen)) / Real::int(screen[0]);
         let x = (r((r(RIGHT) - width).s()) * Real::int(screen[0])).s();
         let y = (r(TOP) * Real::int(screen[1])).s();
+        // 0x41f1b8: unlike the text of an object, which has a scale, this one starts at a whole pixel
+        let [x, y] = [x, y].map(|v| r(v).to_i32() as f32);
         h.send_clip();
         h.out.push(
             Layer::Menu,

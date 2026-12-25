@@ -2,7 +2,7 @@
 """Test data of the race setup screens of the Rust port (rust/crates/fr3-ui/src/screens/setup): the original's code of CMODE, CAR, TRACK and ROPT runs in
 the emulator from its init function on, with the plugin, and gets keys pass by pass. Written down after every pass: what it drew, sounds, speech, where it told
 the gameflow to go, and every word of every object that changed. The 3D side is replaced: the pose of the car is written down in place of its picture.
-usage: ~/.local/share/fr3-tools/venv/bin/python ui-race-setup_port.py [OUT.bin [walks SEED COUNT]]  |  times      default ui-race-setup_pages.bin; OUT with a leading / gets the text
+usage: ~/.local/share/fr3-tools/venv/bin/python ui-race-setup_port.py [OUT.bin [walks SEED COUNT | more SEED COUNT]]  |  times      default ui-race-setup_pages.bin; OUT with a leading / gets the text
 itself, for `FR3_SETUP_TRACE=OUT cargo test -p fr3-ui setup`"""
 
 import importlib.util
@@ -478,7 +478,10 @@ class Pages(P.Frames):
         def text(uc, ad, n, _):
             if ad == 0x41F140:
                 sp = e.reg("esp")
-                at = s.hexes(sp + 4, 2)
+                x, y, _, _, _, _, _, scaled = struct.unpack("<2f6I", e.r(sp + 4, 32))
+                assert not scaled
+                # 0x41f1b8 cuts the place to whole pixels
+                at = f"{s.truncated(int(x))} {s.truncated(int(y))}"
                 s.log.append(
                     f"text {s.ws(e.reg('eax'))!r} {at} font {s.u(0x58C7E4)} {s.u(sp + 12)} {s.u(0x5B1490):08x} about {at} scale 3f800000 clip {s.hexes(0x73A470, 4)}"
                 )
@@ -498,11 +501,16 @@ class Pages(P.Frames):
         print("parts of the loading bar (x0 y0 x1 y1 test reference picture colour):", [[hex(v) for v in b] for b in bars[:2]], len(bars), file=sys.stderr)
 
     def play(s, title, screen, state, script):
-        """script: numbers are passes, words are keys pressed together with `+`, `open`, `reopen`."""
+        """script: numbers are passes, words are keys pressed together with `+`, `open`, `reopen`, `set:MODE,CAR,CAR` for what the gameflow notes between
+        two visits. With `odd` in the state the passes have all sorts of lengths."""
         s.begin(title, screen, state)
         s.enter(state.get("how", 0))
         i = 0
+        rng = random.Random(title)
         for w in script.split():
+            if w.startswith("set:"):
+                s.chosen(*map(int, w[4:].split(",")))
+                continue
             if s.over and w not in ("open", "reopen"):
                 continue
             if w in ("open", "reopen"):
@@ -512,10 +520,19 @@ class Pages(P.Frames):
                     if s.over:
                         break
                     i += 1
-                    s.frame(1 / 60 if i % 5 else 1 / 45)
+                    s.frame(rng.choice([1 / 60, 1 / 60, 1 / 45, 1 / 120, 0.0, 0.05, 0.13]) if state.get("odd") else 1 / 60 if i % 5 else 1 / 45)
             else:
                 s.frame(1 / 60, w.split("+"))
         s.e.heap = s.heap
+
+    def chosen(s, mode, *cars):
+        def run():
+            s.word(s.gf + 0xC2C, s.modes[mode - 1])
+            s.word(s.gf + 0x48 + 0x30, mode)
+            for p, c in enumerate(cars):
+                s.word(s.gf + 0xC24 + 4 * p, s.cars[c - 1] if c else 0)
+
+        s.step("set", f"{mode} {cars[0]},{cars[1]}", run)
 
 
 def state(flow=2, mode=1, cars=(0, 0), track=0, help_=1, locks=None, level=1, catch=1, **more):
@@ -600,6 +617,51 @@ def scenarios(s):
     yield "options, limits", "ropt", state(flow=3), "14 down 8 " + "right 1 " * 100 + "down 8 " + "left 1 " * 8 + "right 1 " * 8 + "up 8 " + "left 1 " * 100 + "up 6 open 10 down 5 enter 5 enter 40"
 
 
+def edges(s):
+    """What the scenarios and the walks do not reach: nothing or nearly nothing unlocked, a page without the column that had the focus, no session."""
+    modern = next(c for c in s.classes if s.u(s.cars[c] + 0x174) == 2)
+    model_t = next(i for i, c in enumerate(s.cars) if s.astr(c + 0x23) == "MODEL_T")
+    yield "no mode", "cmode", state(locks={MODES: list(range(1, 12))}), "20 enter 5 left 14 enter 5 right 3 right 14 enter 20"
+    yield "a locked mode", "cmode", state(flow=3, locks={MODES: [1, 2, 4]}), "20 right 14 enter 5 left 4 left 4 enter 5 left 4 enter 40"
+    yield "no car", "car", state(locks={CARS: list(range(len(s.cars)))}), "20 down 14 enter 70 enter 5 c 5 right 14 enter 5 pgdn 20 enter 5 back 20 enter 60"
+    yield "a short page", "car", state(cars=(modern + 1, 0)), "20 enter 60 left 5 left 5 pgdn 30 right 5 down 20 left 30 pgup 20 left 5 down 5 wheeldown 30 enter 60"
+    yield "a cup with one car", "car", state(module=5, cars=(model_t + 1, 0), locks={CARS: list(range(len(s.cars)))}), "60 c 20 right 20 enter 5 left 20 enter 60"
+    yield "no session", "car", state(module=0x1D, cars=(20, 0)), "30"
+    yield "no track", "track", state(cars=(20, 0), track=3, locks={TRACKS: list(range(len(s.tracks)))}), "20 enter 60 enter 5 left 14 enter 5 right 300 back 20 enter 50"
+
+
+SIZES = [(800, 600), (1024, 768), (1280, 1024), (1366, 768), (1920, 1080), (2560, 1080), (1680, 1050), (3840, 2160)]
+
+
+def long_walk(s, rng, name):
+    """Visit after visit, with other choices of the gameflow in between, two keys at once, a cup, a network game."""
+    screen = rng.choice(["cmode", "car", "car", "car", "track", "track", "track", "ropt", "ropt"])
+    st = random_state(s, rng, screen)
+    if screen == "car" and rng.random() < 0.3:
+        st["module"] = rng.choice([5, 0x1D])
+        st["flow"] = 2
+        if st["module"] == 0x1D:
+            st["net"] = rng.randrange(0, 8)
+    if screen == "car" and rng.random() < 0.2:
+        st["cars"] = (0, 0)
+    st["odd"] = rng.random() < 0.5
+
+    def keys(n):
+        out = []
+        for _ in range(n):
+            k = rng.choices(KEYS, [8, 8, 8, 8, 5, 2, 4, 1.5, 1.5, 0.5, 0.5, 1, 1])[0]
+            if rng.random() < 0.12:
+                k += "+" + rng.choice(KEYS)
+            out += [k, str(rng.choice([0, 0, 1, 2, 5, 14, 30, 45]))]
+        return " ".join(w for w in out if w != "0")
+
+    script = f"{rng.choice([1, 5, 20])} {keys(30)}"
+    for _ in range(3):
+        script += " enter" if screen == "cmode" else f" set:{rng.randrange(1, 12)},{rng.randrange(1, 149)},{rng.randrange(1, 149)}"
+        script += f" {rng.choice(['open', 'open', 'open' if st.get('module') else 'reopen'])} {rng.choice([2, 20, 60])} {keys(18)}"
+    return name, screen, st, script
+
+
 def prepare(s):
     s.classes = []
     seen = set()
@@ -677,7 +739,7 @@ def run(job):
     s = Pages(size)
     prepare(s)
     out = [header(s)] if part == 0 else []
-    rng = random.Random(seed * 2 + (size[0] == 1280))
+    rng = random.Random(f"{seed} {size[0]}" if what == "more" else seed * 2 + (size[0] == 1280))
     if what == "walks":
         jobs = []
         for i in range(count):
@@ -687,6 +749,10 @@ def run(job):
                 # nothing opens over the help box: Enter takes it away
                 script = script.replace(" open", " enter open").replace(" reopen", " enter reopen")
             jobs.append((f"walk {seed}.{i}", screen, random_state(s, rng, screen), script))
+    elif what == "more":
+        jobs = [long_walk(s, rng, f"long walk {seed}.{i}") for i in range(count)]
+        if size == (640, 480):
+            jobs = list(edges(s))
     else:
         jobs = [j for j in scenarios(s) if what in ("pages", j[0])]
     if what == "pages" and part == 0:
@@ -717,7 +783,8 @@ def main(out="ui-race-setup_pages.bin", what="pages", seed="1", count="0", *_):
     RAW = out.startswith("/")
     text = []
     with multiprocessing.get_context("fork").Pool(PARTS) as pool:
-        for size in ((640, 480), (1280, 720)):
+        sizes = [(640, 480), *random.Random(int(seed)).sample(SIZES, 3)] if what == "more" else [(640, 480), (1280, 720)]
+        for size in sizes:
             parts = pool.map(run, [(size, what, int(seed), int(count), part) for part in range(PARTS)], 1)
             head = parts[0].pop(0)
             if not text:

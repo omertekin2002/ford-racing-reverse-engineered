@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The race setup pages of the running original, pass by pass, in the format of `ui-race-setup_port.py`: the words of all objects after every pass of the main
 loop. Real files, real loading, the game's own main loop; keys go to the handlers that the bindings call. The Rust pages must reach the same words.
-usage: ~/.local/share/fr3-tools/venv/bin/python ui-race-setup_live_pages.py INSTANCE [OUT] [alone] [wide] [split]
+usage: ~/.local/share/fr3-tools/venv/bin/python ui-race-setup_live_pages.py INSTANCE [OUT] [alone] [wide] [split] [wide_split] [others] [others_wide] [net] [net_wide]
        writes rust/crates/fr3-ui/tests/data/ui-race-setup_live.bin; about five minutes"""
 
 import importlib.util
@@ -70,7 +70,7 @@ class Live(Q.Pages):
         """Before the first visit of a page: its objects are those of the script and of the init function."""
         s.templates, s.names = {}, {}
         g = s.g
-        s.module = Q.SCREENS[screen][2]
+        s.module = state.get("module", Q.SCREENS[screen][2])
         s.root = s.u(ROOTS[screen])
         made = []
         if screen in MADE:
@@ -84,6 +84,14 @@ class Live(Q.Pages):
         g.w32(s.gf + 0x48 + 0x30, state["mode"])
         g.w32(s.gf + 0x48 + 0x20, 1 + (state["flow"] == 3))
         g.w32(s.gf + 0xB90, state["flow"])
+        if s.module == 5:
+            # the car of the cup
+            g.w32(0x8F9C34 + s.slot * 0xAC, s.cars[(state["cars"][0] or 1) - 1] + 0x20)
+        net = state.get("net", 0)
+        if net:
+            # as in a session whose class is chosen: 0x4929b0 and 0x431e80 answer
+            g.patch(0x4929B0, b"\xb8\1\0\0\0\xc3", g.rd(0x4929B0, 6))
+            g.patch(0x431E80, b"\xb8" + struct.pack("<I", net) + b"\xc3", g.rd(0x431E80, 6))
         profile = 0x8D9960 + s.slot * 0x1DC
         for i in range(1, 5):
             g.w32(profile + 0x8C + 4 * i, state["help"])
@@ -93,7 +101,7 @@ class Live(Q.Pages):
             shut = [i for i in range(first, count) if not g.call(0x4988F0, eax=kind, edx=i)[0]]
             if shut:
                 locks.append(f"{kind}:{','.join(map(str, shut))}")
-        head = f"{screen} {s.module} flow {state['flow']} mode {state['mode']} cars {state['cars'][0]},{state['cars'][1]} last 0 help {state['help']} level {level} catch {catch} net 0"
+        head = f"{screen} {s.module} flow {state['flow']} mode {state['mode']} cars {state['cars'][0]},{state['cars'][1]} last 0 help {state['help']} level {level} catch {catch} net {net}"
         s.out.append(f"= live {title} | {head} | {' '.join(locks)} | {s.size[0]} {s.size[1]}")
         s.seen = {}
         s.number()
@@ -106,7 +114,7 @@ class Live(Q.Pages):
         for _ in range(200):
             g.step()
             # shown and not drawn yet
-            if g.module == s.module and s.u(UISTATE) == 4 and s.u(s.u(s.root + 4) + 0xD0) == 0:
+            if g.module == s.module and s.u(UISTATE) == 4:
                 break
         else:
             raise RuntimeError(f"the page did not open: {g.where()}")
@@ -128,7 +136,8 @@ class Live(Q.Pages):
             elif k == "c":
                 g.call(0x4AB260, eax=a)
             elif k == "back":
-                g.call({"car": 0x4AB230, "track": 0x4C56A0}[s.screen], eax=a)
+                own = {"car": 0x4AB230, "track": 0x4C56A0}[s.screen]
+                g.call(0x4A5450 if s.module in (5, 0x1D) else own, eax=a)
         if s.u(UISTATE) != 4:
             return False
         g.wr(0x5879F4, struct.pack("<f", dt))
@@ -169,7 +178,17 @@ SPLIT = (
     ("tracks for off-road cars", "track", dict(flow=3, mode=9, cars=(100, 100)), "20 enter 8 up 14 enter 8 down 14 down 14 enter 60 left 20 right 300 enter 60"),
     ("options, split screen", "ropt", dict(flow=3, mode=1), "20 down 10 down 10 left 8 left 8 " + "right 5 " * 7 + "left 5 left 5 left 5 left 5 left 5 down 8 down 8 right 5 down 8 left 5 enter 10 enter 40"),
 )
-RUNS = {"alone": ("640x480", ALONE), "wide": ("1280x720", ALONE), "split": ("640x480", SPLIT)}
+# the cup's page asks for the class of the car that stands in the record of the cup; the network's leaves BACK to the menu as well
+OTHERS = (
+    ("track after ESC", "track", dict(cars=(112, 0), mode=2), "20 enter 70 back 20 down 20 enter 70 left 25 enter 60"),
+    ("cars of a cup", "car", dict(module=5, cars=(75, 0)), "70 right 25 c 20 down 25 up 25 left 30 c 5 c 30 enter 60"),
+)
+# alone: from here on the program takes itself for one of a network
+NET = (
+    ("cars of a network game", "car", dict(module=0x1D, net=1, cars=(10, 0)), "70 down 25 right 25 c 20 left 30 enter 60"),
+)
+RUNS = {"alone": ("640x480", ALONE), "wide": ("1280x720", ALONE), "split": ("640x480", SPLIT), "wide_split": ("1280x720", SPLIT), "others": ("640x480", OTHERS), "others_wide": ("1280x720", OTHERS), "net": ("640x480", NET),
+        "net_wide": ("1280x720", NET)}
 
 
 def main(n, out="ui-race-setup_live.bin", *runs):

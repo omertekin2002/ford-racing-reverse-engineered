@@ -14,6 +14,9 @@ bytemuck = { version = "1", features = ["derive"] }
 glam = "0.30"
 
 [dev-dependencies]
+fr3-career = { path = "../fr3-career" }
+fr3-input = { path = "../fr3-input" }
+fr3-ui = { path = "../fr3-ui" }
 fr3-sim = { path = "../fr3-sim" }
 fr3-vfs = { path = "../fr3-vfs" }
 png = "0.18"

@@ -346,6 +346,12 @@ impl Player {
         let mut draws = false;
         match f.next().unwrap() {
             "load" => {}
+            // what the gameflow has noted between two visits
+            "set" => {
+                self.flow.race.mode = f.next().unwrap().parse().unwrap();
+                let mut cars = f.next().unwrap().split(',').map(|c| c.parse::<usize>().unwrap());
+                self.flow.cars = std::array::from_fn(|_| cars.next().unwrap().checked_sub(1));
+            }
             "open" => {
                 self.flow.from_back = f.next() == Some("1");
                 self.over = false;
@@ -607,11 +613,11 @@ fn pages_like_the_original() {
     assert!(steps > 10_000 && scenarios > 50, "{steps} {scenarios}");
 }
 
-/// The running game: the words of all objects of the four pages after every pass (`ui-race-setup_live_pages.py`).
+/// The running game: the words of all objects of the four pages after every pass, also for a cup and a network game (`ui-race-setup_live_pages.py`).
 #[test]
 fn pages_like_the_running_original() {
     let (steps, scenarios) = play(&common::data("ui-race-setup_live.bin"));
-    assert!(steps > 3000 && scenarios == 12, "{steps} {scenarios}");
+    assert!(steps > 5000 && scenarios == 22, "{steps} {scenarios}");
 }
 
 /// Keys at random from random states, with things that are locked (`ui-race-setup_port.py ui-race-setup_walks.bin walks 1 12`).

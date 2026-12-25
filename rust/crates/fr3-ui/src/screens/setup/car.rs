@@ -151,8 +151,11 @@ impl CarSelect {
             let cup = career.current.map(|slot| career.cups[slot].car);
             let car = cup.and_then(|c| usize::try_from(c).ok()).unwrap_or(0);
             self.open_class(career.content.cars[car].class, h);
-        } else if h.module == Module::NetCarSelect && h.cx.flow.network_class != 0 {
-            self.open_class(h.cx.flow.network_class, h);
+        } else if h.module == Module::NetCarSelect {
+            // without a session no page opens
+            if h.cx.flow.network_class != 0 {
+                self.open_class(h.cx.flow.network_class, h);
+            }
         } else {
             self.class_page(h);
         }
