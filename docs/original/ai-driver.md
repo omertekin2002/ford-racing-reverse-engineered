@@ -8,7 +8,7 @@ RACING, OVERTAKE, RELAY; all three difficulty rows; sliding and spinning tyres) 
 random cases of skill, catch-up (up to 3 humans), power, grip and boost agree. Read that file beside this text: it is the executable form of the specification.
 A basic-block count over these runs shows that every branch below was executed except assertions, a few clamp ends and code no caller reaches; the low clamp of the corner speed and the water surfaces were checked by direct calls.
 **The Rust port is `rust/crates/fr3-sim/src/ai/`**. It has the bits of the original in every field of cars, models, drivers, bodies and slots; its test data comes from
-`scripts/reference/probes/sim-ai_vectors.py` (random situations on four tracks, whole races, recoveries). The Python port rounds a few intermediate values that the original keeps on
+`scripts/reference/probes/sim-ai_vectors.py` (2460 random situations on five tracks, races of RACING, RACING_BOOST, OVERTAKE, DUEL and RELAY, recoveries: 14,900 calls, no difference). The Python port rounds a few intermediate values that the original keeps on
 the x87 stack; where a last bit matters, the Rust code has the exact stores.
 `ai-driver_vectors.json` (same folder) holds 70 complete cases on JAPBF (all inputs and the ORIGINAL's outputs; all three difficulty levels) for unit tests.
 

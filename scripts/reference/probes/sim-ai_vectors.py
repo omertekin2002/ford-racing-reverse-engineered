@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test data of rust/crates/fr3-sim/tests/sim-ai.rs: the original's AI functions on random situations and inside whole races.
   PY=~/.local/share/fr3-tools/venv/bin/python
-  $PY scripts/reference/probes/sim-ai_vectors.py calls OUT.bin SNAPSHOT [ROUNDS] [SEED]    states "N before", "N FUNCTION [CAR]" of round N: all six cars scrambled, in a
+  $PY scripts/reference/probes/sim-ai_vectors.py calls OUT.bin SNAPSHOT [ROUNDS] [SEED]    states "N before", "N FUNCTION [CAR]" of round N: all cars scrambled, in a
                                                                                            random mode (1..8), level, tuning value and race state; every function starts from "before"
   $PY scripts/reference/probes/sim-ai_vectors.py race OUT.bin SNAPSHOT FIRST,LAST,STEP [SCRIPT] [FLAGS]   the same functions as they are called in every STEP-th tick of a race (script of
                                                                                            trace.py); FLAGS: h = the player's car is handed to the AI first
@@ -48,7 +48,7 @@ class Rig:
 
 def scramble(s, rnd):
     e, T, U, pick = s.e, s.T, rnd.uniform, rnd.choice
-    mode = pick([1, 1, 2, 2, 2, 3, 4, 4, 5, 6, 7, 8, 8, 8])
+    mode = pick([1, 1, 2, 2, 2, 3, 4, 4, 5, 6, 7] + [8, 8, 8] * (len(s.cars) >= 4))
     e.wu32(s.flow + 0x30, mode)
     e.wu32(s.flow + 0x10, rnd.randint(1, 3))
     e.wu32(s.session + 0x7C, rnd.randint(1, 3))
@@ -169,7 +169,7 @@ def calls(out, snapshot, rounds=20, seed=1):
                 e.call(0x4E66F0, eax=a)
 
         def corner():
-            car = rnd.randrange(6)
+            car = rnd.randrange(len(s.cars))
             node = rnd.randrange(s.T.n)
             radius = S(rnd.choice([-1, 1]) * 10 ** rnd.uniform(0.5, 3.5))
             slot = e.ru32(0x8ECF88 + 0x31C * car + 0x1F0)
@@ -227,7 +227,11 @@ def race(out, snapshot, ticks, script="", flags=""):
 
     def enter(e, name):
         car = number(name, e.reg("eax")) if now["on"] else None
-        if car is None or name != "catchup" and car != (now["tick"] // 3 + 1) % 6:
+        if (
+            car is None
+            or name != "catchup"
+            and car != (now["tick"] // 3 + 1) % len(s.cars)
+        ):
             return
         now["n"] += 1
         now["inside"] = f"{now['n']} {name} {car}"
