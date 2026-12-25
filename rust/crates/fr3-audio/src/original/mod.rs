@@ -420,6 +420,23 @@ impl Sound {
                 }
             }
             SoundEvent::SpeechStop => self.speech.stop(),
+            SoundEvent::EffectsVolume(volume) => self.set_effects_volume(volume),
+            SoundEvent::MenuMusicVolume(volume) => self.set_menu_music_volume(volume),
+            SoundEvent::ProfileVolumes {
+                racing,
+                race_music,
+                menu_music,
+                effects,
+                speech,
+            } => {
+                let volumes = Volumes {
+                    race_music,
+                    menu_music,
+                    effects,
+                    speech,
+                };
+                self.apply_volumes(volumes, racing);
+            }
             SoundEvent::Music(music) => self.play_music(music),
             SoundEvent::MusicPause => self.music.pause(),
             SoundEvent::MusicResume => self.music.resume(),

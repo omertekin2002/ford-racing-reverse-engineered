@@ -156,6 +156,7 @@ n = trunc(volume * 10 + 0.5), 0..10. RIGHT n+1, LEFT n−1, clamped; sound 8 onl
 - arrows: left = floor(area.x) − 19 − 5 = 283, right = area right + 5 = 491; y = row.y + 4; the bar's right end is at right.x + 19 = 510 (bar.x −130).
 
 Heard at once: ENGINE / EFFECTS (`51cf40` → sound volume `4742e0(n·0.1)`, so the key sounds themselves change) and MENU MUSIC (`51cf90`, and the profile's volume 3 is written at every step with the changed flag). SPEECH and RACE MUSIC are heard only after leaving: on hide `51cfe0` applies the profile's race music (in race) or menu music, effects and speech volumes. No test sound is played.
+Both music rows run the same code (`4a8331`, `4a84c4`): a step on RACE MUSIC also writes *its* value into the profile's volume 3, that of the menu music, without a sound. Leaving the page writes both volumes right again.
 MENU MUSIC steps set the one music output to n·0.1·0.45 (`51cf90`) even in race, where that output belongs to the race music, until `51cfe0` restores it on leaving. Enter: refused (9).
 Leave: [0x38] engine n·0.1, [0x3e] speech, [0x3a] race music, [0x3b] menu music, [0x3c] output, [0x3d] soundtrack. `49ddc0` stores a volume and sets the changed flag only if it differs from the old one by more than 0.001; this happens before the old screen is hidden, so `51cfe0` applies the new values.
 
@@ -211,8 +212,9 @@ BRAKE, ACCELERATE, STEER LEFT, STEER RIGHT, GEAR UP, GEAR DOWN, HANDBRAKE, CHANG
 
 Enter: box 0x413 `Press the desired button`, icon `!`, no button, all menu input consumed. The next key of the keyboard (**also Escape, Return and B**; not left Shift, Ctrl, Alt: `input-controls.md` 5), or pad button, or axis that moved more than 0.1 from its first reading, or POV, is bound to the row, silently; box closes; mapping type becomes 6 (user defined; all bindings of the preset are copied first), changed flag set. The focus stays on the row.
 An axis on a row that has no axis action (gears, handbrake, view, behind, boost) closes the box with sound 9 and binds nothing (`4966e0`, `4963d0`).
-Pad texts: `BUTTON %d` (number + 1), `POV %d`, axis names. **Conflicts are looked for between pad buttons and between POV bindings** (`4ca100`, only with mapping type 6: same device kind, same control id ≥ 8 (8 = POV, 9 = button), same number, for POV also the same angle): both values turn (173,44,75,255) and ESC, if something was bound in this visit, opens box 0x472 `There are conflicts with the current mapping. Please change before continuing.`. The same key, or the same axis, on several rows is accepted silently (live: A on three rows, ESC leaves).
-ESC → **PLAYR** (not CTRLS; live, both devices).
+Pad texts: `BUTTON %d` (number + 1), `POV %d`, axis names. **Conflicts are looked for between pad buttons and between POV bindings** (`4ca100`, only with mapping type 6: same device kind, same control id ≥ 8 (8 = POV, 9 = button), same number, for POV also the same angle): the value turns (173,44,75,255) in the row that has
+a **later** row with the same control (in the order of the items: ACCELERATE, BOOST, BRAKE, STEER LEFT, STEER RIGHT, HANDBRAKE, CHANGE VIEW, LOOK BEHIND, GEAR UP, GEAR DOWN), not in the last of them: each row starts with (50,50,50) when its turn comes. ESC, if something was bound in this visit, opens box 0x472 `There are conflicts with the current mapping. Please change before continuing.`. The same key, or the same axis, on several rows is accepted silently (live: A on three rows, ESC leaves).
+ESC → **PLAYR** (not CTRLS; live, both devices). The menu keys of this page are those of the page's player (`5918e8`). When something was bound, the next page has them, too (`4c9e7a` sets the player after the bindings were installed): with player 2 one more page listens to player 2's pad.
 
 Key names (DIK → text): letters and digits as themselves (0x02 `1` .. 0x0b `0`); 0c `-` 0d `=` 0e BACKSPACE 0f TAB 1a `(` 1b `)` 1c RETURN 1d LEFT CTRL 27 `;` 28 `'` 29 `` ` `` 2a LEFT SHIFT 2b `/` 33 `,` 34 `.` 35 `\` 36 RIGHT SHIFT 37 `*` 38 ALT 39 SPACE 3a CAPS LOCK 3b..44 F1..F10 45 Numlock 46 Scroll
 47 Numpad7 48 Numpad8 49 Numpad9 4a `-` 4b Numpad4 4c Numpad5 4d Numpad6 4e `+` 4f Numpad1 50 Numpad2 51 Numpad3 52 Numpad0 53 DECIMAL 56 OEM_102 57 F11 58 F12 9c NUMPADENTER 9d RIGHT CTRL b5 DIVIDE b8 ALT GR c7 HOME c8 UP c9 PAGE UP cb LEFT cd RIGHT cf END d0 DOWN d1 PAGE DOWN d2 INSERT d3 DELETE db LWIN dc RWIN dd APPS;
@@ -224,12 +226,12 @@ Title 0x1b4. Pads only. Rows: FFENABLED `FORCE FEEDBACK` 103 (`ON`/`OFF`, font 1
 **FFENABLED always opens as OFF**, whatever the profile holds: both branches of `4c8238` zero it (`4c8252`, `4c8356`). So a visit that does not switch it on again stores OFF (live, stored flag slot + 0x170 + 4·player: 1, open and ESC → 0, switch ON → 1, open and ESC → 0).
 If the device has no force feedback (`479160` = 0): FFENABLED disabled, label and value (50,50,50,102), focus DEADZONE; UP and DOWN go round DEADZONE, LINEARITY, CALIBRATE (live with `479160` patched to 0). FFENABLED OFF: STRENGTH disabled (50,50,50,102), its slider's filled part and marker hidden; ON: normal, but its label stays (50,50,50) when focused. Always opens with focus FFENABLED (if enabled).
 Sliders n 0..10, n = trunc(v·10 + 0.5), clamped, sound 8 if it could move: VOLBAR 168x9 at 310, (150,150,150) and the first n parts black; marker VOLSLIDE at 310 + 16.8 n − 5.5, (204,204,204), focused (255,255,124,255). DEADZONE and LINEARITY are the joystick or the wheel set of the profile by type.
-Arrows for rows 1..6: right.x = value.x + text w + 0.0125 for ON/OFF; y = row.y + 0.148148·row.h; bar.x = right.x + aw + 0.00625 − 1. CALIBRATE: Enter icon at the right end, bar.x = row.x + row.w − 0.95.
+Arrows for rows 1..6: right.x = value.x + text w + 0.0125 for ON/OFF; y = row.y + 0.148148·bar.h (`4c8d9b`); bar.x = right.x + aw + 0.00625 − 1. CALIBRATE: Enter icon at the right end, bar.x = row.x + row.w − 0.95.
 Enter: only CALIBRATE (accept transition → 0x2d); others refused. ESC and CALIBRATE store [0x14] vibration, [0x10] pressure, [0xc] ff, [0xd] strength, [0xe] linearity, [0xa] dead zone (n·0.1); ESC → CTRLS.
 
 ### 7.8 CALIBRATION, module 0x2d, CALIB.UI (`4a8bd0`, `4a8d70`, per frame `4a8eb0`)
 
-Title 0x1b3. No focus, no menu bar. Six rows y 94, 120, 146, 172, 198, 224.1: labels `X AXIS`, `Y AXIS`, `X AXIS` (the file repeats text 0xd2), `RX AXIS`, `RY AXIS`, `RZ AXIS`; per axis minimum seen (font 1, right aligned to 265), slider at 271.6 (value 0..1 → trunc(v·10+0.5) of 10 parts), maximum seen (x 450). Starts from 99999 / −99999.
+Title 0x1b3. No focus of its own, no menu bar. **Enter locks the menus for good** (live): it presses CALIBRATE of the hidden page before, whose exit animation takes the input away and never ends, as the page is not drawn (`deviations.md`). The arrow keys move the focus and the values of that hidden page, with their sounds. Six rows y 94, 120, 146, 172, 198, 224.1: labels `X AXIS`, `Y AXIS`, `X AXIS` (the file repeats text 0xd2), `RX AXIS`, `RY AXIS`, `RZ AXIS`; per axis minimum seen (font 1, right aligned to 265), slider at 271.6 (value 0..1 → trunc(v·10+0.5) of 10 parts), maximum seen (x 450). Starts from 99999 / −99999.
 ESC: box 0x475 `Are you sure you wish to use this calibration?` YES / NO; YES stores the ranges, NO closes the box only.
 
 ### 7.9 LANGUAGE (0x18, LANG.UI), SCREEN FREQUENCY (0x3c, FREQ.UI)
@@ -286,4 +288,27 @@ From the live trees, 640x480; more in `ui-front_trees.json`.
 ## 11. Not determined
 
 - Mouse in these screens: moving the pointer changed nothing in the harness and no UI handler for it exists (`ui-engine.md` 7.6).
-- Two pad buttons or POV directions in conflict: from code only (`4ca1d7`..`4ca288`), no pad input in the harness. The same holds for pad button 0 on START.
+- Pad button 0 on START: from code only, no pad input in the harness.
+
+## 12. From one page to the next (live, `ui-front_walk.py`)
+
+State 2 (DONE) or 1 (BACK) → in the same pass of the main loop the gameflow takes the values, names the next module and sets state 3; **the old page is drawn once more**, its clocks go on → in the next pass, after the poll,
+the new page opens (state 4) and is drawn. So one picture of the old page lies between a key and the next page. The work of a FILE page and its wait of 0.2 s happen while it
+opens, so it ends at once: it is drawn twice.
+
+## 13. The Rust pages and what they were compared with
+
+`rust/crates/fr3-ui/src/screens/front/`; `store.rs` is the gameflow's part, which writes the values into the profile (`49cbb0` for the modules 9, 0xd, 0x2b, 0x2e, 0x2f, 0x30, 0x32, 0x33). LANGUAGE and SCREEN FREQUENCY (7.9)
+are not ported: nothing on a PC opens them.
+
+Compared are, after every step (a key press, a pass, a typed character), every word of every object of the page, every primitive with its clip, every sound, the end of the
+page with its values, and all settings of the profiles. A page starts from the same profile and devices on both sides.
+
+| data | what | result |
+|---|---|---|
+| `ui-front_pages.bin` | the original's page code under `emu.py` (`ui-front_port.py pages`): START, DRIVER SELECT, name entry, settings of a new driver, GAME, main menu with every row, cheat and missing controller, MULTIPLAYER, OPTIONS, AUDIO and DISPLAY with and without a race behind, CREDITS, PLAYER, DEVICE, MAPPING, CONTROLLER SETUP, CALIBRATION; 640x480, 1280x720 and (not kept in the crate) 1024x768 | 4653 steps, 168130 lines equal |
+| `ui-front_random.bin` | walks of 220 random steps through these pages with random keys, frame times, profiles and three devices (`random`); 640x480, 1280x720, 1366x768, 640x400; the crate keeps 8 of the 24 walks of seed 3 | 24 walks, 5766 steps, 105466 lines equal |
+| `ui-front_live.bin` | the running game (`ui-front_walk.py`), led by its own gameflow, words of the objects only: all pages above except START, and the FILE page for the autosave, at 640x480 and 1280x720; OPTIONS, AUDIO, DISPLAY over a paused race with one and with two drivers at 640x480 | 1734 steps, 39661 lines equal |
+
+Given to the port, not computed by it: how far the clocks of the FILE page and of the rings of DRIVER SELECT are when the page opens (live), as they go on from the start of the game; and the values of the pad's axes on CALIBRATION.
+In the emulated runs file work, sound, drawing and the device driver are replaced; pads are only emulated, none was connected to the running game.
