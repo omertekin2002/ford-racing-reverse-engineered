@@ -76,7 +76,7 @@ Frame table row: 13 (0.0166 s) at 60 Hz, which every trace uses; 1 (0.0083 s) at
 | sim | audio | `world.output.sounds` (events, in order; the caller empties it) and `sound::race_sound(world)` once per pass |
 | gameflow | audio | `Sound::with_device(files, Output::open()?.device())`, or `Sound::remote` with `fr3-audio-worklet/web/device_output.js` in the browser; `load_race` with the kinds of the animated objects; then `pass` first thing in each main-loop pass, with the events of the pass before |
 | sim | input | once per pass `tyres::surface_rumble(world)`, then `world.output.rumble` into `Input::feedback` and each of `world.output.wheel_forces` into `Input::wheel_force` (the caller empties both); `Input::outputs` drives the motors |
-| sim | render | `draw::race_draw(world)` after each tick: a plain copy. Between ticks gameflow interpolates the matrices of cars and cameras (`addons-plugin.md` 3) and passes `new_step = false` |
+| sim | render | `draw::race_draw(world)` after each tick: a plain copy. Between ticks gameflow interpolates the matrices of cars and cameras (`fr3_sim::camera::between`), then lets `camera::free::FreeCamera` replace player 1's (`addons-plugin.md` 3, 11), and passes `new_step = false` |
 | sim | HUD | `Hud::draw(&world, ..)` reads the world directly; the queue of banners and digits is `world.overlay`, its clock is `overlay::update` in the tick |
 | ui | render | `api::ui2d::DrawList`: pictures, fills, text, lines, clips, `Model` views, and `Scene(n)` where race view n belongs. Coordinates before the wide-screen rule; the renderer applies it by `Layer` |
 | ui | audio | sound events appended in order |

@@ -18,6 +18,7 @@ mod force;
 mod steering;
 mod suspension;
 
+pub(crate) use suspension::HUB_RAISE;
 pub use aero::{angular_damping, slipstream_and_aero};
 pub(crate) use feedback::may_vibrate;
 pub use feedback::{surface_rumble, surface_rumble_on, wheel_force};

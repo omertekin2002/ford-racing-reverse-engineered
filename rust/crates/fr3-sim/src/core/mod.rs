@@ -30,7 +30,7 @@ const MAX_POSITION: f32 = 99999.0;
 /// Limit of velocities and spins (0x57bcf0).
 const MAX_SPEED: f32 = 9999.0;
 /// Shortest rate of the substeps, 0x5948ac.
-const MIN_RATE: i32 = 50;
+pub(crate) const MIN_RATE: i32 = 50;
 
 /// The body in a slot.
 ///
@@ -226,7 +226,6 @@ pub fn settle(w: &mut World) {
         drivetrain::model_step(w, 0);
         left = (r(left) - 1.0).s();
     }
-    w.output.wheel_force = [0.0; 2];
     for car in w.car_ids() {
         let travel = w.slots[car.i()].wheel_travel;
         reset_slot(w, BodyId::new(car.i()), false);

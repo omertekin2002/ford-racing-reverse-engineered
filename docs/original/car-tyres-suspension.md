@@ -7,6 +7,7 @@ Two probes make every statement executable:
 - `scripts/reference/probes/car-tyres-suspension_sim.py`: runs the ORIGINAL full substep on an infinite plane for any car, controls, step rate and
   surface, and prints the trajectory: the acceptance test for a port (section 16).
 - `scripts/reference/probes/sim-tyres_vectors.py`: single calls of the original on random states and inside whole race ticks, as memory images for the Rust port (`fr3-sim/tests/sim-tyres.rs`, section 15).
+- `scripts/reference/probes/sim-tyres_live.py N OUT`: whole races of the running game, tick by tick, for `fr3-sim/tests/sim-tyres_race.rs` (section 15).
 - `scripts/reference/probes/car-tyres-suspension_live.py N`: the same port compared with the functions of the RUNNING game (section 15).
 
 Companions: `car-drivetrain.md` (engine, brakes, wheel spin, TC/ABS; its MODEL table is used here), the physics-core spec (rigid body, body and wall contacts).
@@ -429,12 +430,18 @@ The Rust port (`fr3-sim/src/tyres`), all functions of this document with the sli
 
 **Rust port** (`fr3-sim/src/tyres`), compared by `tests/sim-tyres.rs` with images of `sim-tyres_vectors.py`. After each call the whole body with all points and wheels, the slot, the model and the car data must have the original's bits:
 - `calls`: 600 random states (100 per car; four pairs of tick and substep length, all surfaces, terrain types, wheel mode, slipstream from other cars, wheels beyond the upper stop), each with 18 functions: 0 bits differ. (55 of the 600 used the wheel mode, 400 had a slipstream, 18 hit the THUMP.) A file of 7 states is in the crate.
-- `race`: the same calls inside whole ticks of the JAPBF race (ticks 0, 5, 30, 60, 90, 200 with steering, braking, handbrake): 0 bits differ, but for one thing that is the emulator's: its FSIN/FCOS of angles near 1e-8 give x and 1.0, the hardware's (and the port's) are a little smaller and are stored one step lower.
-- `runs` (`tests/sim-tyres_runs.rs`): section 16's scenarios, chained tick after tick with no correction from the original but the drivetrain's part (pedals, wheel speeds, ground drag): launch, corner (human and AI car), slalom, brake, handbrake, slalom on GRASS_JAPAN, corner on GRAVEL, slalom at 0.0083 s and the 3 s before a race:
-  1770 ticks (up to 600 per run outside of the crate), every position, velocity, spin, wheel height, spring, steering angle, speed, grip number and skid state has the original's bits. The runs start with a heading of 0.7 rad because of the emulator's sine near 0.
+- `race`: the same calls inside whole ticks of the JAPBF race (ticks 0, 5, 30, 60, 90, 200 with steering, braking, handbrake): 0 bits differ, but for one thing that is the emulator's: its FSIN/FCOS of angles near 1e-8 give x and 1.0, the hardware's (and the port's) are a little smaller and are stored one step lower
+  (FSINCOS of 0x32008d34 on this machine's CPU with 0x1e7f: 0x32008d33 and 0.99999994).
+- `calls .. wild`: 240 more states that a race hardly has: control types 1, 2, 3 and 5, speed exactly 0 and up to 160 m/s, any attitude, steep slopes, wheels at 0, 60 and 300 rpm, tyres with grip number 0, all surfaces with water,
+  replay modes with a recorded controller that is not the profile's (0x511920), front wheels beyond a right angle: 0 bits differ. Ten of them are in the crate.
+- `runs` (`tests/sim-tyres_runs.rs`): section 16's scenarios with the ported drivetrain, chained tick after tick with **only the controls** given: launch, corner (human and AI car), slalom, brake, handbrake, slalom on GRASS_JAPAN, corner on GRAVEL,
+  slalom at 0.0083 s and the 3 s before a race: 1770 ticks, every position, velocity, spin, wheel height, wheel speed, spring, steering angle, speed, grip number and skid state has the original's bits, and at the end the whole body, model and slot.
+  The runs start with a heading of 0.7 rad because of the emulator's sine near 0.
 - `rumble`: 0x498010 over 400 changes of surface, contact, speed, side and vibration setting: the same 549 stops, starts and scales.
 
-**Live game** (`car-tyres-suspension_live.py`, quick race JAPBF, 6 cars, frozen every 45 ticks after GO, the original functions called on the game's own thread): tyre, contact x, steering, Ackermann, camber, anti-roll, skid state, publish: 10 080 values, 0 bits different.
+**Races of the running game** (`sim-tyres_live.py`, `tests/sim-tyres_race.rs`): from the world at GO the port runs the physics, car model, track line, AI and catch-up with the controls that the player's car got (pseudo-random throttle, brake, handbrake, steering).
+Results: see the end of this section.
+**Live game, single functions** (`car-tyres-suspension_live.py`, quick race JAPBF, 6 cars, frozen every 45 ticks after GO, the original functions called on the game's own thread): tyre, contact x, steering, Ackermann, camber, anti-roll, skid state, publish: 10 080 values, 0 bits different.
 Seen in it: control word 0x0e7f (= 0x1e7f), S = T = 0.0166, 1/S = 60.24097; wind, W.b4 and [0x5948f8] always 0; probe lengths p.e4 0.5..4.9 m; at the start grid p.e4 = 1.000 or 0.25 for cars that took new probes while settling.
 
 ## 16. Whole-car reference runs (original code, control word 0x1e7f, flat plane, tick 0.0166 s, one substep, tarmac 18, no super start)
@@ -566,8 +573,8 @@ Columns: t, x, z, vx, vz, yaw rate (body), yaw, speed, gear (255 = reverse), rpm
 
 Slides and wheelspin are chaotic to some degree: a port with other rounding agrees to 3-4 digits in the settled phases only, and only when the drivetrain is ported too. The runs are deterministic: a bit-exact port reproduces every digit.
 
-## 17. Rumble and wheel force (human car, every substep in system state 6; read from the code, not compared numerically)
-**Surface rumble** 0x498010, called by the effect player 0x497ed0 once per pass (race state 3, not paused), front wheels 0 and 1 separately: when the wheel is grounded and the surface of its cached triangle has RUMBLE id > 0, effect `id` loops on the player's pad; another id, no contact or no material stops the old one.
+## 17. Rumble and wheel force (human car, every substep in system state 6; compared numerically, section 15)
+**Surface rumble** 0x498010, called by the effect player 0x497ed0 once per pass (race state 3, not paused), front wheels 0 and 1 separately: when the wheel is grounded and the surface of its cached triangle has RUMBLE id > 0, effect `id` loops on the player's pad; another id, no contact or no material stops the old one. The update stands in the main loop behind the input and before the tick (0x49a579), so it sees the state after the tick before.
 One effect runs only once per player: with both wheels on the same surface the second one gets no handle (0x497db0 returns 0) and tries again in every pass, so it takes over when the first wheel leaves. scale = clamp(ve4*0.04, 0, 1), ve4 = MODEL+0xe4 (signed: 0 in reverse).
 With SURFACE_SCALE_BUMPS the product is first multiplied by lateral / width of the node ([track+0x28][node]); a negative lateral therefore gives 0 (sic).
 **Bottoming** (section 7): effect 10, only when [race record 0x49c790 +0x6c] (location) is 1 or 6, only when the slot's cooldown +0x2f4 is 0, then +0x2f4 = 0.5 s (also when the profile has the vibration off). Engine and skid rumble 0x498280: car-drivetrain.md.

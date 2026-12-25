@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test data of rust/crates/fr3-sim/tests/sim-tyres.rs: calls of the original's tyre, suspension, steering and aero functions on random states.
   PY=~/.local/share/fr3-tools/venv/bin/python
-  $PY scripts/reference/probes/sim-tyres_vectors.py calls OUT.bin [ROUNDS] [SEED] [RANGES]    states "N before", "N FUNCTION ARG.." of round N (one car per round)
+  $PY scripts/reference/probes/sim-tyres_vectors.py calls OUT.bin [ROUNDS] [SEED] [RANGES] [wild]    (wild: also states that a race hardly has) states "N before", "N FUNCTION ARG.." of round N (one car per round)
   $PY scripts/reference/probes/sim-tyres_vectors.py race OUT.bin SNAPSHOT TICK,TICK.. CAR,CAR.. "SCRIPT" [RANGES]    the same calls inside whole ticks of a race (script of trace.py)
   $PY scripts/reference/probes/sim-tyres_vectors.py runs OUT.bin [RANGES] [TICKS]             whole runs of car-tyres-suspension_sim.py on a plane: states "NAME start", "NAME end" and a table by tick
   $PY scripts/reference/probes/sim-tyres_vectors.py rumble OUT.json                           surface vibration 0x498010 over changing surfaces
@@ -43,7 +43,9 @@ def dump(e, snapshot, ranges):
         else W.ranges(snapshot)
     )
     d.ranges = []
-    for a, n in sorted(r + [(track + 0x60, 0x20), (gameplay, 0x330)]):
+    for a, n in sorted(
+        r + [(track + 0x60, 0x20), (gameplay, 0x330), (e.ru32(0x595260), 0x470)]
+    ):
         if d.ranges and a <= d.ranges[-1][0] + d.ranges[-1][1]:
             b, m = d.ranges[-1]
             d.ranges[-1] = (b, max(m, a + n - b))
@@ -54,7 +56,8 @@ def dump(e, snapshot, ranges):
 
 
 class Calls:
-    def __init__(s, seed, ranges=None):
+    def __init__(s, seed, ranges=None, wild=False):
+        s.wild = wild
         s.e = e = M.V.E()
         s.rnd = random.Random(seed)
         s.args = [0.0] * 4
@@ -134,7 +137,66 @@ class Calls:
             e.wf32(ent + 0x104, U(-0.5, 0.5))
         gameplay = e.ru32(e.ru32(0x5924DC) + 4)
         e.wu32(gameplay + 0x18, 0)
+        if s.wild:
+            s.extremes(c)
         M.zero_acc(c)
+
+    def extremes(s, c):
+        """Edges and rare states: all control types, standing cars, any attitude and slope, speeds beyond the tables, replays."""
+        e, U, pick = s.e, s.rnd.uniform, s.rnd.choice
+        if c.kind == M.HUMAN:
+            e.wu32(c.ent + 0x11C, pick([5, 5, 5, 3, 2]))
+        else:
+            e.wu32(c.ent + 0x11C, pick([1, 1, 2, 3]))
+        c.kind = e.ru32(c.ent + 0x11C)
+        speed = pick([0.0, U(-0.01, 0.01), U(8.8, 9.1), U(60, 160), U(-30, 30)])
+        yaw, slide = (
+            U(-3.14, 3.14),
+            pick([0.0, U(-3.14, 3.14), U(0.17, 0.18), U(-0.18, -0.17)]),
+        )
+        up = pick([0.02, 0.4, 1.5])
+        rows = M.P.ortho(
+            [
+                [M.math.cos(yaw), U(-up, up), -M.math.sin(yaw)],
+                [U(-up, up), 1, U(-up, up)],
+                [M.math.sin(yaw), U(-up, up), M.math.cos(yaw)],
+            ]
+        )
+        for i in range(3):
+            e.wf32(c.b + 16 * i, *rows[i])
+        v = [
+            S(speed * (M.math.cos(slide) * float(f) + M.math.sin(slide) * float(r)))
+            for f, r in zip(rows[2], rows[0], strict=True)
+        ]
+        e.wf32(c.b + 0x5D0, *v)
+        for a in (0x8F256C, c.st + 0x234, c.ent + 0xD4):
+            e.wf32(a, abs(speed))
+        for a in (c.ph + 0x8C, c.b + 0x530):
+            e.wf32(a, *pick([(0, 0, 0), (U(-6, 6), U(-6, 6), U(-6, 6))]))
+        e.wf32(c.m + 0x44, pick([0, 1, -1, S(4 / 127), S(-7 / 127), S(0.9), U(-1, 1)]))
+        e.wf32(c.m + 0x30, pick([0, 1, U(0, 1)]))
+        e.wf32(c.m + 0xCC, pick([0, U(-1.7, 1.7), U(-1e-3, 1e-3), 1.6, -1.6]))
+        flow = e.ru32(
+            0x595260
+        )  # replay: request +8, mode +0xc, controller of the record +0xb4
+        e.wu32(flow + 8, pick([0, 0, 1, 2]))
+        e.wu32(flow + 0xC, pick([1, 2, 2, 3]))
+        for i in range(6):
+            e.wu32(flow + 0x10 + 0xB8 * i + 0xB4, pick([1, 2, 3, 3]))
+        for i in range(4):
+            W, p = c.W[i], c.p[i]
+            e.wf32(W + 0xC4, pick([0, 60, -60, 300, U(-61, 61), U(-3000, 3000)]))
+            e.wf32(W + 0xC0, pick([0, 1, U(-1, 1)]))
+            e.wf32(W + 0xF0, pick([0, U(-2000, 60000), U(-300, 300)]))
+            e.wf32(W + 0xD8, pick([0, 25, 50, S(50.00001), 100]))
+            e.wf32(W + 0xD4, pick([0, U(0.75, 0.9), 1.5707963]))
+            e.wf32(W + 0xB0, pick([0, 1, U(20, 90)]))
+            e.wf32(p + 0xF0, pick([0, S(0.0001), S(-0.0001), U(-0.0002, 0.0002)]))
+            e.wf32(W + 0xEC, pick([0, U(-0.01, 0.01)]))
+            n = [U(-1, 1) * up, 1.0, U(-1, 1) * up]
+            size = sum(x * x for x in n) ** 0.5
+            e.wf32(p + 0x74, *[S(x / size) for x in n])
+            e.w(p + 0x106, bytes([pick(range(0, 45))]))
 
     def round(s, n):
         e, rnd = s.e, s.rnd
@@ -227,8 +289,8 @@ class Calls:
         e.restore()
 
 
-def calls(out, rounds=12, seed=7, ranges=None):
-    s = Calls(int(seed), ranges)
+def calls(out, rounds=12, seed=7, ranges=None, wild=""):
+    s = Calls(int(seed), ranges or None, wild == "wild")
     for n in range(int(rounds)):
         s.round(n)
     s.d.save(out)

@@ -7,7 +7,7 @@ use fr3_base::{Real, r, vec::vec3};
 
 /// The hubs of the car model are raised by this much when the wheels are made (0x50c5e0); the wishbones hang from the
 /// authored height.
-const HUB_RAISE: f32 = 0.3;
+pub(crate) const HUB_RAISE: f32 = 0.3;
 
 /// 0x500990: spring, damper and deflection of all wheels for stage `s`, `h` = length of the step that led to it.
 pub fn spring_stage(w: &mut World, car: CarId, s: usize, h: f32) {

@@ -98,8 +98,9 @@ impl Recording {
     pub(crate) fn load(m: &Loader) -> Self {
         let mut out = Self::default();
         for (i, record) in out.inputs.iter_mut().enumerate() {
-            let word = m.ptr(0x59_5260).and_then(|p| m.ptr(p + 0x10 + 0xb8 * i as u32));
-            record.input = word.unwrap_or(1);
+            let at = |offset: u32| m.ptr(m.ptr(0x59_5260)? + 0xb8 * i as u32 + offset);
+            record.input = at(0x10).unwrap_or(1);
+            record.controller = at(0xc4).unwrap_or_default() as i32;
         }
         out
     }

@@ -81,11 +81,8 @@ fn run(file: &[u8]) -> Tally {
             "limits" => {
                 tyres::travel_limits(&mut w, car);
                 let started = w.slots[i].impact_timer != start.slots[i].impact_timer;
-                assert_eq!(
-                    !w.output.rumble.is_empty(),
-                    started && w.settings[0].vibration,
-                    "{name}"
-                );
+                let allowed = w.settings[0].vibration && w.clock.replay_mode != fr3_sim::replay::mode::PLAYING;
+                assert_eq!(!w.output.rumble.is_empty(), started && allowed, "{name}");
             }
             "damping" => {
                 tyres::angular_damping(&mut w, car);
@@ -112,7 +109,8 @@ fn run(file: &[u8]) -> Tally {
             }
             "force" => {
                 tyres::wheel_force(&mut w, car);
-                t.check(&name, &w.output.wheel_force[0], &result[0]);
+                let sent = w.output.wheel_forces.last().map_or(0.0, |f| f.1);
+                t.check(&name, &sent, &result[0]);
             }
             _ => panic!("{name}"),
         }
@@ -124,13 +122,8 @@ fn run(file: &[u8]) -> Tally {
     t
 }
 
-#[test]
-fn single_calls_have_the_bits_of_the_original() {
-    let file = match std::env::var("SIM_TYRES_CALLS") {
-        Ok(path) => std::fs::read(path).unwrap(),
-        Err(_) => include_bytes!("data/sim-tyres_calls.bin").to_vec(),
-    };
-    let t = run(&file);
+fn compare(file: &[u8]) {
+    let t = run(file);
     let mut bad = Vec::new();
     for (kind, (n, d)) in &t.values {
         println!("{kind:10} {n:6} structs, {} values differ", d.len());
@@ -138,6 +131,21 @@ fn single_calls_have_the_bits_of_the_original() {
     }
     assert!(t.values.len() >= 15, "{} functions", t.values.len());
     assert!(bad.is_empty(), "\n{}", bad.join("\n"));
+}
+
+#[test]
+fn single_calls_have_the_bits_of_the_original() {
+    match std::env::var("SIM_TYRES_CALLS") {
+        Ok(path) => compare(&std::fs::read(path).unwrap()),
+        Err(_) => compare(include_bytes!("data/sim-tyres_calls.bin")),
+    }
+}
+
+/// States that a race hardly has: every type of control, standing cars, any attitude and slope, speeds beyond the tables, tyres without grip, the
+/// recorded controller of a replay.
+#[test]
+fn calls_on_extreme_states_have_the_bits_of_the_original() {
+    compare(include_bytes!("data/sim-tyres_wild.bin"));
 }
 
 fn json(text: &str) -> Value {

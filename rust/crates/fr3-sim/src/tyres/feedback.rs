@@ -207,13 +207,15 @@ pub fn wheel_force(w: &mut World, car: CarId) {
 /// 0x5133e0: a player with a steering wheel gets the sum times the strength of the profile; the sum starts again at 0.
 fn send(w: &mut World, car: CarId) {
     let force = r(std::mem::take(&mut w.models[car.i()].force_feedback)).clamp(-1.0, 1.0);
-    let player = w.drivers[car.i()].player;
-    if w.cars[car.i()].control != control::PLAYER_ACTIVE || !(0..2).contains(&player) {
+    if w.cars[car.i()].control != control::PLAYER_ACTIVE {
         return;
     }
-    let player = player as usize;
-    let settings = &w.settings[player];
+    let player = w.slots[car.i()].player;
+    let Some(settings) = usize::try_from(player).ok().and_then(|p| w.settings.get(p)) else {
+        return;
+    };
     if settings.controller == STEERING_WHEEL && w.clock.replay_mode != PLAYING {
-        w.output.wheel_force[player] = (Real::from(settings.wheel_strength) * force).s();
+        let force = (Real::from(settings.wheel_strength) * force).s();
+        w.output.wheel_forces.push((player as u8, force));
     }
 }

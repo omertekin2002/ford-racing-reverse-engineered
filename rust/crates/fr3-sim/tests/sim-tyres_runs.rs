@@ -1,52 +1,57 @@
 //! Whole runs of one car on a plane, tick after tick, against the original's own substep
 //! (`scripts/reference/probes/sim-tyres_vectors.py runs`, `car-tyres-suspension.md` 16): latches, ground, wheels, tyres,
-//! integration, and the tyre side of the car model. Nothing is put right between the ticks but what belongs to the
-//! drivetrain: pedals, wheel speeds and the drag of the ground come from the recording.
+//! integration and the car model with its drivetrain. Only the controls go in; nothing is put right between the ticks.
 
 use fr3_base::mem::{Image, Loader, differences};
-use fr3_base::{Vec3, r, vec3};
+use fr3_base::{Vec3, r};
 use fr3_sim::track::ground::Geometry;
 use fr3_sim::world::car::control;
+use fr3_sim::world::model::input;
 use fr3_sim::world::{CarId, Wheel, World};
-use fr3_sim::{core, tyres};
+use fr3_sim::{core, drivetrain};
 use std::sync::Arc;
 
 const TABLE: u32 = 0x7fe0_0000;
 const COLUMNS: usize = 42;
 
-/// What 0x512ad0 publishes for the next substep: the speed in the floor plane of the car.
-fn publish_speed(w: &mut World, car: CarId) {
-    let state = &w.body(car).state;
-    let (v, up) = (*state.velocity[0], state.attitude[0].up);
-    let k = v.dot(up).s();
-    let speed = v.plus_scaled(up, r(-k)).length().s();
-    w.slots[car.i()].speed = speed;
-    w.cars[car.i()].speed = speed;
+/// Throttle, brake, handbrake and steering of a scenario of `car-tyres-suspension_sim.py` in tick `n`.
+fn driver(name: &str, n: usize, dt: f32) -> [f32; 4] {
+    let t = n as f64 * f64::from(dt);
+    let slalom = if (t * 3.0).sin() < 0.0 { -1.0 } else { 1.0 };
+    match name {
+        "launch" => [1.0, 0.0, 0.0, 0.0],
+        "corner" | "corner_ai" | "gravel" => [1.0, 0.0, 0.0, if t > 1.0 { 0.3 } else { 0.0 }],
+        "slalom" | "grass" | "half_steps" => [1.0, 0.0, 0.0, slalom],
+        "brake" => [0.0, 1.0, 0.0, 0.0],
+        "handbrake" => [0.0, 0.0, 1.0, 1.0],
+        "prewarm" => [0.0; 4],
+        _ => panic!("{name}"),
+    }
 }
 
-/// The model step of 0x50c910 for k = 0 without the drivetrain.
-fn model_step(w: &mut World, car: CarId, row: &[f32; COLUMNS]) {
-    let i = car.i();
-    w.models[i].steer = row[0];
-    w.models[i].throttle = row[1];
-    tyres::slide_flags(w, car);
-    if w.cars[i].control == control::PLAYER_ACTIVE {
-        tyres::grip_factors(w, car);
+/// Puts the controls where the input handlers and the AI put them.
+fn set_controls(w: &mut World, car: CarId, [throttle, brake, handbrake, steer]: [f32; 4]) {
+    let m = &mut w.models[car.i()];
+    m.input &= !(input::ACCELERATE | input::BRAKE | input::HANDBRAKE);
+    for (value, bit) in [
+        (throttle, input::ACCELERATE),
+        (brake, input::BRAKE),
+        (handbrake, input::HANDBRAKE),
+    ] {
+        if value > 0.0 {
+            m.input |= bit;
+        }
     }
-    tyres::camber(w, car);
-    tyres::anti_roll(w, car);
-    tyres::steer(w, car);
-    tyres::wheel_offsets(w, car);
-    let body = w.body_mut(car);
-    for (n, p) in body.points.iter_mut().take(4).enumerate() {
-        let wheel = p.wheel.as_mut().unwrap();
-        (wheel.rpm, wheel.angle_step, wheel.angle) = (row[2 + n], row[6 + n], row[10 + n]);
+    (m.accelerate_target, m.brake_target, m.steer) = (throttle, brake, r(steer).s());
+    if throttle == 0.0 {
+        m.accelerate_ramp = 0.0;
     }
-    body.state.force[0].0 = vec3(row[14], row[15], row[16]);
-    body.state.torque[0].0 = vec3(row[17], row[18], row[19]);
-    tyres::skid_state(w, car);
-    tyres::slipstream_and_aero(w, car);
-    publish_speed(w, car);
+    if brake == 0.0 {
+        m.brake_ramp = 0.0;
+    }
+    if w.cars[car.i()].control == control::AI_ACTIVE {
+        (m.ai_throttle, m.ai_brake) = (throttle, brake);
+    }
 }
 
 /// The results in the order of the recording.
@@ -55,7 +60,10 @@ fn results(w: &World, car: CarId) -> Vec<f32> {
     let wheels: Vec<&Wheel> = body.points[..4].iter().map(|p| p.wheel.as_deref().unwrap()).collect();
     let triple = |v: Vec3| [v.x, v.y, v.z];
     let s = &body.state;
-    let mut out = Vec::new();
+    let mut out = vec![w.models[i].steer, w.models[i].throttle];
+    out.extend(wheels.iter().map(|w| w.rpm));
+    out.extend(wheels.iter().map(|w| w.angle_step));
+    out.extend(wheels.iter().map(|w| w.angle));
     out.extend(
         [s.position[0], s.velocity[0], s.angular_velocity[0]]
             .map(|v| triple(*v))
@@ -92,13 +100,17 @@ fn whole_runs_on_a_plane_have_the_bits_of_the_original() {
         let end = load(&pair[1].1);
         let table: Vec<[f32; COLUMNS]> = Loader::new(&pair[1].1).array(TABLE, ticks).unwrap();
         let first = (0..ticks).find_map(|n| {
+            let dt = w.clock.tick_dt;
+            set_controls(&mut w, car, driver(name, n, dt));
             core::prologue(&mut w, 0);
             core::step(&mut w, 0);
-            model_step(&mut w, car, &table[n]);
+            drivetrain::model_step(&mut w, 0);
             let got = results(&w, car);
-            let d: Vec<String> = (got.iter().zip(&table[n][20..]).enumerate())
+            // columns 14..20 are the force accumulators before the slipstream call
+            let want = table[n][..14].iter().chain(&table[n][20..]);
+            let d: Vec<String> = (got.iter().zip(want).enumerate())
                 .filter(|(_, (a, b))| a.to_bits() != b.to_bits())
-                .map(|(c, (a, b))| format!("column {}: {a} {b}", c + 20))
+                .map(|(c, (a, b))| format!("value {c}: {a} {b}"))
                 .collect();
             (!d.is_empty()).then(|| format!("{name}, tick {n}: {}", d.join(", ")))
         });
@@ -108,6 +120,8 @@ fn whole_runs_on_a_plane_have_the_bits_of_the_original() {
             for (p, q) in a.points[..4].iter().zip(&b.points[..4]) {
                 d.extend(differences(p.wheel.as_deref().unwrap(), q.wheel.as_deref().unwrap()));
             }
+            d.extend(differences(&w.models[car.i()], &end.models[car.i()]));
+            d.extend(differences(&w.slots[car.i()], &end.slots[car.i()]));
             bad.extend(d.into_iter().map(|d| format!("{name}, end: {d}")));
         }
         bad.extend(first);

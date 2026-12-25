@@ -231,12 +231,6 @@ pub fn release_controls(w: &mut World, car: CarId) {
         controller: record.controller,
         ..Default::default()
     };
-    if let Some(force) = usize::try_from(w.drivers[car.i()].player)
-        .ok()
-        .and_then(|player| w.output.wheel_force.get_mut(player))
-    {
-        *force = 0.0;
-    }
 }
 
 /// The row of GAMEDATA.DAT for the level of the race.
