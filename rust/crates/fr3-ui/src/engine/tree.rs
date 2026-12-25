@@ -730,11 +730,9 @@ impl Tree {
     /// How the plain setters (`8cb910` ...) refresh the present value before everything else.
     fn preset(&mut self, o: Object, v: f32, axis: usize, size: bool) {
         self[o].relative = true;
-        if let Some(p) = self[o].parent {
-            let v = (r(self[p].shown().size[axis]) * v).s();
-            let look = &mut self[o].looks[0];
-            (if size { &mut look.size } else { &mut look.position })[axis] = v;
-        }
+        let v = (self.extent(self[o].parent, axis) * v).s();
+        let look = &mut self[o].looks[0];
+        (if size { &mut look.size } else { &mut look.position })[axis] = v;
         self.update_after_change(o);
     }
 

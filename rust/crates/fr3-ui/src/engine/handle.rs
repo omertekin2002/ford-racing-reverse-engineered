@@ -773,10 +773,7 @@ impl Handle<'_, '_> {
         let assets = t.assets.clone();
         let bar = t.find("SELECT_BAR_2").unwrap_or_else(|| {
             let common = assets.common.as_ref().expect("read before any screen");
-            let bar = t.copy_from(Some(common), common.get("SELECT_BAR_2"), None);
-            let icon = t.find_from(bar, "BAR_ICON").expect("BAR_ICON");
-            t.set_texture(icon, Some(assets.icons.enter));
-            bar
+            t.copy_from(Some(common), common.get("SELECT_BAR_2"), None)
         });
         let parent = t.parent(target);
         t.attach(bar, parent);

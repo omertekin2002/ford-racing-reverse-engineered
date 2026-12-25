@@ -77,6 +77,8 @@ pub fn words(n: &Node) -> Vec<(u32, u32)> {
             | state << 3
             | bit(n.drawable, 5)
             | bit(n.clear, 6)
+            // the mark of a list's row; nothing reads it
+            | bit(n.on_activate == Callback::ListRow, 7)
             | u32::from(n.event_mode) << 8
             | u32::from(n.activate_mode) << 12,
     );
@@ -91,7 +93,13 @@ pub fn words(n: &Node) -> Vec<(u32, u32)> {
         put(0xcc + i, c.elapsed.to_bits());
         put(0xdc + i, c.offset.to_bits());
         put(0xec + i, c.length.to_bits());
-        put(0x108 + i, callback(c.end));
+        // the box itself has another callback for its clock than for drawing
+        let end = if c.end == Callback::MessageBox {
+            0x4b_87c0
+        } else {
+            callback(c.end)
+        };
+        put(0x108 + i, end);
     }
     put(0x100, callback(n.on_draw));
     // fields that sit at other places in GRAPHIC and TEXT
@@ -172,7 +180,7 @@ fn callback(c: Callback) -> u32 {
     }
 }
 
-fn repr(t: Option<&str>) -> String {
+pub fn repr(t: Option<&str>) -> String {
     match t {
         None => "None".into(),
         Some(t) => {

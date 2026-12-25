@@ -22,6 +22,10 @@
 //! BACK, and the gameflow of `fr3-play` routes (`race-flow.md` 4).
 #![deny(missing_docs)]
 
+// the tests in the crate and beside it share helpers
+#[cfg(test)]
+extern crate self as fr3_ui;
+
 pub mod engine;
 pub mod hud;
 pub mod module;

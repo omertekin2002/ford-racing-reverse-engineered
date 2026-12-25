@@ -189,6 +189,7 @@ def scripts(flt=""):
     s.e.save()
     s.fresh_templates()
     s.e.call(0x4A7220)
+    s.e.call(0x4A72B0)
     s.e.save()
     for f in sorted(files):
         if not re.search(flt, f):
@@ -213,5 +214,556 @@ def scripts(flt=""):
     write("ui-engine_scripts.bin", "\n".join(out))
 
 
+SETTERS = {
+    # name: slot of the original's function table, kinds of the arguments (f: float on the stack, i: edx, c: colour)
+    "set_x": (0x8CB910, "f"),
+    "set_y": (0x8CB670, "f"),
+    "set_x_end": (0x8CB6D0, "f"),
+    "set_y_end": (0x8CB6F0, "f"),
+    "set_x_start": (0x8CB4F0, "f"),
+    "set_y_start": (0x8CB510, "f"),
+    "move_end_x": (0x8CB790, "f"),
+    "move_end_y": (0x8CB750, "f"),
+    "move_start_x": (0x8CB830, "f"),
+    "move_start_y": (0x8CB810, "f"),
+    "place_x": (0x8CB8F0, "f"),
+    "place_y": (0x8CB8D0, "f"),
+    "set_width": (0x8C8F10, "f"),
+    "set_height": (0x8C8ED0, "f"),
+    "grow_end_w": (0x8C9050, "f"),
+    "grow_end_h": (0x8C8D50, "f"),
+    "grow_start_w": (0x8C8EF0, "f"),
+    "grow_start_h": (0x8C8DB0, "f"),
+    "colour": (0x8C9FF0, "c"),
+    "colour_end": (0x8C9FD0, "c"),
+    "colour_start": (0x8C9F90, "c"),
+    "high_colour": (0x8C9E70, "c"),
+    "high_colour_end": (0x8C9FB0, "c"),
+    "high_colour_start": (0x8C9EB0, "c"),
+    "font_colour": (0x8CAA10, "c"),
+    "font_colour_end": (0x8CA930, "c"),
+    "font_colour_start": (0x8CAA30, "c"),
+    "high_font_colour": (0x8CA770, "c"),
+    "font": (0x8CABD0, "i"),
+    "high_font": (0x8CA790, "i"),
+    "text_id": (0x8CAA90, "i"),
+    "justify": (0x8CAAD0, "i"),
+    "texture_index": (0x8CAEB0, "i"),
+    "drawable": (0x8C9CF0, "i"),
+    "disabled": (0x8C9AB0, "i"),
+    "clear": (0x8C9A90, "i"),
+    "highlighted": (0x8C9B90, "i"),
+    "state": (0x8C9C90, "i"),
+}
+CALLS = {
+    # name: address, arguments: o object, i number, f float on the stack
+    "show_standard": (0x4A2940, "oiii"),
+    "show_plain": (0x4A29F0, "oi"),
+    "show_overlay": (0x4A2A90, "o"),
+    "menubar": (0x4A2AF0, "o"),
+    "single_ring": (0x4A4D00, "o"),
+    "disable": (0x4A4C50, "oi"),
+    "text_colours": (0x4A4BA0, "o"),
+    "button_colours": (0x4A2D30, "o"),
+    "animate": (0x4A3950, "oi"),
+    "move_bar": (0x4A2F10, "oo"),
+    "copy_look": (0x4A2F90, "oo"),
+    "accept": (0x4A3670, "o"),
+    "quick_exit": (0x4A3860, "oi"),
+    "value_row": (0x4A3D60, "ooii|i"),
+    "arrows_at_slider": (0x4A3360, "oooi"),
+    "arrows_at_label": (0x4A3150, "ooo"),
+    "select_bar": (0x4A7340, "ooi"),
+    "select_bar_2": (0x4A75C0, "oi"),
+    "text_box_open": (0x4A7720, "o"),
+    "text_box_delete": (0x4A78F0, "o"),
+    "focus": (0x4A5920, "o"),
+    "release": (0x4A6060, "o"),
+    "up": (0x4A54E0, ""),
+    "left": (0x4A5660, ""),
+    "right": (0x4A5720, ""),
+    "down": (0x4A55A0, ""),
+    "animation": (0x481610, "oi"),
+    "length": (0x4816D0, "o|f"),
+    "offset": (0x481890, "o|f"),
+    "elapsed": (0x4817B0, "o|f"),
+    "restart_object": (0x4825D0, "o"),
+    "restart": (0x4825F0, "o"),
+    "restart_value": (0x482610, "o"),
+    "restart_colour": (0x482640, "o"),
+    "restart_position": (0x482670, "o"),
+    "restart_size": (0x4826A0, "o"),
+    "to_front": (0x4A3410, "o"),
+    "list_clear": (0x48D260, "o"),
+    "message_close": (0x4B84C0, ""),
+}
+
+
+class Frames(Ui):
+    """Runs a scenario and writes what it does."""
+
+    def __init__(s, size):
+        super().__init__(size)
+        e = s.e
+        s.log = []
+        e.hook(0x47E6F0, lambda e: 1)
+        e.hook(0x47E7A0, lambda e: 1)
+        e.hook(0x51CE00, lambda e: s.log.append(f"sound {e.reg('eax')}"))
+        e.hook(0x477A90, lambda e: s.log.append("input off"))
+        e.hook(0x4A6040, lambda e: s.log.append(f"module {e.reg('eax')}"))
+        e.hook(0x418470, s.fill, 4)
+        e.hook(0x401B80, s.sprintf)  # the C library's far pointers do not work under unicorn
+        e.hook(0x48F720, s.quad, 24)
+        a = e.alloc(16)
+        e.u.mem_write(a, struct.pack("<f", 0))
+        s.stub = e.alloc(16)
+        e.u.mem_write(s.stub, b"\xd9\x05" + struct.pack("<I", a) + b"\xc2\x24\x00")
+        e.u.hook_add(UC_HOOK_CODE, s.text, begin=0x40E960, end=0x40E961)
+        s.cb = {}
+        for n in ("activate", "event", "end", "draw", "message", "deferred"):
+            s.cb[n] = e.alloc(16)
+            e.u.mem_write(s.cb[n], b"\xc3" * 16)
+            e.hook(s.cb[n], lambda e, n=n: s.called(n))
+        s.fresh_templates()
+        e.call(0x4A7220)
+        e.call(0x4A72B0)
+        for a in (0x591D54, 0x591D5C, 0x591D4C, 0x591D44, 0x591D58, 0x591D50, 0x591D48, 0x591D40):
+            s.word(a, 0)
+        before = len(s.used())
+        e.call(0x4B7700)
+        new = s.used()
+        s.box = new[: len(new) - before][::-1]
+        # no screen is open, nothing has the focus
+        for a in (0x8CB970, 0x8CB974, 0x8CB978, 0x5918E4, 0x5918CC, 0x590948):
+            s.word(a, 0)
+        s.word(0x5918E0, 1)
+        e.save()
+
+    def word(s, a, v):
+        s.e.u.mem_write(a, struct.pack("<I", v & 0xFFFFFFFF))
+
+    def hexes(s, a, n):
+        return " ".join(f"{x:08x}" for x in struct.unpack(f"<{n}I", s.e.r(a, 4 * n)))
+
+    def name(s, o):
+        return f"#{s.num[o]}" if o in s.num else "-"
+
+    def called(s, n):
+        e = s.e
+        o = s.name(e.reg("eax"))
+        if n == "event":
+            d = e.reg("edx")
+            s.log.append(f"direction {o} {s.u(d)}" if d else f"focus {o}")
+        elif n in ("message", "deferred"):
+            s.log.append(n)
+        else:
+            s.log.append(f"{n} {o}")
+
+    def fill(s, e):
+        v = [e.reg(x) for x in ("eax", "edx", "ebx", "ecx")]
+        v = [x - (1 << 32) if x >> 31 else x for x in v]
+        s.log.append("fill {} {} {} {} {:08x}".format(*v, s.u(e.reg("esp") + 4)))
+
+    def sprintf(s, e):
+        sp = e.reg("esp")
+        to, size, form = struct.unpack("<3I", e.r(sp + 4, 12))
+        form = s.ws(form)
+        assert form.replace("%s", "") == "", form
+        t = "".join(s.ws(s.u(sp + 16 + 4 * i)) for i in range(form.count("%s")))
+        assert len(t) < size
+        e.u.mem_write(to, t.encode("utf-16le") + b"\0\0")
+        return len(t)
+
+    def quad(s, e):
+        sp = e.reg("esp")
+        s.log.append(f"picture {s.texture(s.u(sp + 20))} {s.hexes(sp + 4, 4)} {s.u(sp + 24):08x} clip {s.hexes(0x73A470, 4)}")
+
+    def text(s, uc, ad, n, _):
+        if ad != 0x40E960:
+            return
+        e = s.e
+        sp = e.reg("esp")
+        t = s.ws(e.reg("eax"))
+        slot, colour = s.u(0x58C7E4), s.u(0x5B1490)
+        s.log.append(
+            f"text {t!r} {s.hexes(sp + 4, 2)} font {slot} {s.u(sp + 12)} {colour:08x} about {s.hexes(sp + 28, 2)} scale {s.hexes(sp + 36, 1)} clip {s.hexes(0x73A470, 4)}"
+        )
+        uc.reg_write(UC_X86_REG_EIP, s.stub)
+
+    def scenario(s, title, file, ops):
+        """ops: tuples (name, arguments); objects by number or id."""
+        e = s.e
+        e.restore()
+        heap = e.heap
+        before = len(s.used())
+        s.parse(file)
+        new = s.used()
+        s.objs = new[: len(new) - before][::-1]
+        s.root = s.objs[0]
+        s.word(0x590944, 0)
+        s.num = {o: i for i, o in enumerate(s.objs)}
+        s.out.append(f"= {title} | {file} | {s.size[0]} {s.size[1]}")
+        s.seen = {}
+        s.changes(False)
+        for op in ops:
+            s.log = []
+            args = s.run(op[0], op[1:])
+            s.out.append(f"> {op[0]} {' '.join(args)}".rstrip())
+            s.out += s.log
+            s.changes(True)
+        e.heap = heap
+
+    def by_id(s, k):
+        if isinstance(k, int):
+            return s.objs[k]
+        return next(o for o in s.objs if s.ws(s.u(s.u(o + 4) + 0xB8)) == k)
+
+    def run(s, name, args):
+        e = s.e
+        o = s.by_id(args[0]) if args and name not in ("pass", "message") else 0
+        d = s.u(o + 4) if o else 0
+        shown = [f"#{s.num[o]}"] if o else []
+        if name == "pass":
+            s.e.u.mem_write(0x5879F4, struct.pack("<f", args[0]))
+            w, h = map(float, s.size)
+            e.u.mem_write(0x73A470, struct.pack("<4f", 0, 0, w, h))
+            e.call(0x48E690, stack=[e.f(0.0), e.f(0.0), e.f(w), e.f(h)])  # the object clip becomes the window
+            e.call(0x48B6F0)
+            return [f"{e.f(args[0]):08x}"]
+        if name in SETTERS:
+            slot, kinds = SETTERS[name]
+            f = s.u(slot + 4 * s.u(o))
+            v = args[1]
+            if kinds == "f":
+                e.call(f, eax=o, stack=[e.f(v)])
+                return shown + [f"{e.f(v):08x}"]
+            if kinds == "c":
+                r, g, b, a = v
+                e.call(f, eax=o, edx=r, ebx=g, ecx=b, stack=[a])
+                return shown + [f"{a << 24 | r << 16 | g << 8 | b:08x}"]
+            e.call(f, eax=o, edx=v)
+            return shown + [str(v)]
+        if name == "set_text":
+            e.call(s.u(0x8CAC30 + 4 * s.u(o)), eax=o, edx=s.cstr(args[1], True))
+            return shown + [args[1].replace("\t", "\\t").replace("\n", "\\n")]
+        if name == "callbacks":
+            # activate, event, draw, end of the four clocks
+            for bit, (at, n) in enumerate(
+                [(0xFC, "activate"), (0x104, "event"), (0x100, "draw")] + [(0x108 + 4 * i, "end") for i in range(4)]
+            ):
+                if args[1] >> bit & 1:
+                    s.word(d + at, s.cb[n])
+            return shown + [str(args[1])]
+        if name == "flags":
+            # stretch, flip x, flip y; offset of the picture
+            _, bits, x, y = args
+            at, low, off = (0x124, 1, 0x11C) if s.u(o) == 4 else (0x13C, 2, 0x124)
+            s.word(d + at, s.u(d + at) & ~(7 << low) | bits << low)
+            s.e.u.mem_write(d + off, struct.pack("<2f", x, y))
+            return shown + [str(bits), f"{e.f(x):08x}", f"{e.f(y):08x}"]
+        if name == "wrap":
+            at, bit = (0x12C, 7) if s.u(o) == 5 else (0x13C, 15)
+            s.word(d + at, s.u(d + at) & ~(1 << bit) | args[1] << bit)
+            return shown + [str(args[1])]
+        if name == "mode":
+            s.word(d + 0xA4, s.u(d + 0xA4) & ~0xFF00 | args[1] << 12 | args[2] << 8)
+            return shown + [str(args[1]), str(args[2])]
+        if name == "show":
+            e.call(0x48B280, eax=o)
+            return shown
+        if name == "deferred":
+            s.word(0x5918CC, s.cb["deferred"])
+            return shown
+        if name == "select":
+            a = e.alloc(16)
+            s.word(a + 4, 1)  # pressed
+            e.call(0x4A53F0, eax=a)
+            return []
+        if name == "text_size":
+            a = e.alloc(16)
+            e.call(0x4A46A0, eax=o, edx=a, ebx=a + 4)
+            s.log.append("= " + s.hexes(a, 2))
+            return shown
+        if name == "text_box":
+            a = e.alloc(16)
+            e.call(0x4A4480, eax=o, edx=a)
+            s.log.append("= " + s.hexes(a, 4))
+            return shown
+        if name == "stack":
+            objs = [s.by_id(k) for k in args]
+            a, b = e.alloc(64), e.alloc(64)
+            e.u.mem_write(a, struct.pack(f"<{len(objs) + 1}I", *objs, 0))
+            e.call(0x4A4B00, eax=a, edx=b)
+            s.log.append("= " + s.hexes(b, len(objs)))
+            return [f"#{s.num[x]}" for x in objs]
+        if name == "text_box_type":
+            e.call(0x4A7760, eax=o, edx=s.cstr(args[1], True))
+            return shown + [args[1].replace(" ", "space")]
+        if name == "list_add":
+            _, text, item, font, (r, g, b, a) = args
+            before = len(s.used())
+            e.call(0x48D2E0, eax=s.cstr(text, True), edx=o, ebx=0, ecx=item, stack=[font & 0xFFFFFFFF, a << 24 | r << 16 | g << 8 | b])
+            new = s.used()
+            for x in new[: len(new) - before][::-1]:
+                s.num[x] = len(s.objs)
+                s.objs.append(x)
+            return shown + [str(item), str(font), f"{a << 24 | r << 16 | g << 8 | b:08x}", text]
+        if name == "message":
+            text, two = args
+            if s.box[0] not in s.num:
+                for x in s.box:
+                    s.num[x] = len(s.objs)
+                    s.objs.append(x)
+            e.call(0x4B8020, eax=s.cstr(text, True), edx=two, ebx=s.cb["message"], ecx=1)
+            return [str(two), text]
+        a, kinds = CALLS[name]
+        regs, _, stack = kinds.partition("|")
+        v = []
+        shown = []
+        for k, x in zip(regs + stack, args, strict=True):
+            if k == "o":
+                x = s.by_id(x)
+                shown.append(f"#{s.num[x]}")
+            elif k == "f":
+                x = e.f(x)
+                shown.append(f"{x:08x}")
+            else:
+                shown.append(str(x))
+            v.append(x)
+        e.call(a, **dict(zip(("eax", "edx", "ebx", "ecx"), v[: len(regs)])), stack=v[len(regs) :])
+        if name == "select_bar_2" and s.u(0x8D9F70) not in s.num:
+            todo = [s.u(0x8D9F70)]
+            while todo:
+                x = todo.pop(0)
+                s.num[x] = len(s.objs)
+                s.objs.append(x)
+                kids = []
+                c = s.u(s.u(x + 4) + 0x98)
+                while c:
+                    kids.append(c)
+                    c = s.u(s.u(c + 4) + 0x9C)
+                todo = kids + todo
+        if name == "message_close":
+            for x in s.box:
+                del s.num[x]
+            s.objs = [x for x in s.objs if x in s.num]
+        if name == "list_clear":
+            live = set(s.used())
+            s.objs = [x for x in s.objs if x in live]
+            s.num = {x: n for x, n in s.num.items() if x in live}
+        return shown
+
+    def changes(s, show):
+        """The words of every object that are not what they were."""
+        names = {s.cb[n]: 1 for n in s.cb}
+        for o in s.objs:
+            t, d = struct.unpack("<II", s.e.r(o, 8))
+            w = {}
+            for k in s.words(o, s.num):
+                at, _, v = k.partition("=")
+                if at in ("fc", "104") or at == "1b4" and t == 3 or at == "1a4" and t == 6:
+                    continue
+                if v[0] not in "#@" and int(v, 16) in names:
+                    v = "1"
+                w[at] = v
+            tx = s.ws(s.u(d + TEXT[t])) if t in TEXT else None
+            w["text"] = repr(tx)
+            kids = []
+            c = s.u(d + 0x98)
+            while c:
+                kids.append(str(s.num.get(c, "?")))
+                c = s.u(s.u(c + 4) + 0x9C)
+            w["kids"] = ",".join(kids)
+            old = s.seen.get(s.num[o], {})
+            if show and w != old:
+                new = [f"{k}={v}" for k, v in w.items() if old.get(k) != v]
+                gone = [k for k in old if k not in w]
+                s.out.append(f"~ #{s.num[o]} " + " ".join(sorted(new) + sorted("-" + k for k in gone)))
+            s.seen[s.num[o]] = w
+        for k in list(s.seen):
+            if k not in s.num.values():
+                del s.seen[k]
+
+
+def passes(n, dt=1 / 60):
+    return [("pass", dt)] * n
+
+
+def random_changes(rng, s, file, n):
+    """Setters with values from anywhere, a pass after each few."""
+    s.e.restore()
+    before = len(s.used())
+    s.parse(file)
+    count = len(s.used()) - before
+    kinds = [s.u(o) for o in s.used()[:count][::-1]]
+    ops = [("show", 0)]
+    floats = [n for n, v in SETTERS.items() if v[1] == "f"]
+    colours = [n for n, v in SETTERS.items() if v[1] == "c"]
+    for _ in range(n):
+        o = rng.randrange(count)
+        k = rng.random()
+        if k < 0.4:
+            ops.append((rng.choice(floats), o, struct.unpack("<f", struct.pack("<f", rng.uniform(-0.3, 1.2)))[0]))
+        elif k < 0.55:
+            ops.append((rng.choice(colours), o, tuple(rng.randrange(256) for _ in range(4))))
+        elif k < 0.65:
+            ops.append(("animation", o, rng.randrange(5)))
+        elif k < 0.72:
+            ops.append((rng.choice(["length", "offset", "elapsed"]), o, rng.uniform(0, 0.4)))
+        elif k < 0.8:
+            ops.append((rng.choice(["restart_object", "restart", "restart_value", "restart_colour", "restart_position", "restart_size"]), o))
+        elif k < 0.84:
+            ops.append(("callbacks", o, rng.randrange(1, 128)))
+        elif k < 0.88:
+            o = rng.choice([i for i in range(count) if kinds[i] not in (2, 5)])
+            ops.append(("flags", o, rng.randrange(8), rng.uniform(-0.5, 0.5), rng.uniform(-0.5, 0.5)))
+        elif k < 0.9:
+            o = rng.choice([i for i in range(count) if kinds[i] not in (2, 4)])
+            ops.append(("wrap", o, rng.randrange(2)))
+        elif k < 0.93:
+            ops.append(("set_text", o, rng.choice(["one two three four five six", "A\tB\tC", "", "Ford\nRacing", "x"])))
+        else:
+            n_, v = rng.choice(
+                [
+                    ("font", rng.randrange(6)),
+                    ("high_font", rng.randrange(6)),
+                    ("text_id", rng.choice([0, 0x2A8, 0x1AB])),
+                    ("justify", rng.randrange(9)),
+                    ("texture_index", rng.choice([0, 1, 5, 41])),
+                    ("drawable", 1),
+                    ("clear", rng.randrange(2)),
+                    ("highlighted", rng.randrange(2)),
+                    ("state", rng.randrange(3)),
+                    ("disabled", rng.randrange(2)),
+                ]
+            )
+            ops.append((n_, o, v))
+        if rng.random() < 0.3:
+            ops.append(("pass", rng.choice([1 / 60, 1 / 30, 0.0083, 0.1, 0.6, 0.0])))
+    return ops
+
+
+def frames(flt=""):
+    out = []
+    for size in ((640, 480), (1280, 720), (1920, 1080), (1024, 768)):
+        s = Frames(size)
+        s.out = out
+        for title, file, ops in scenarios(s, size):
+            if re.search(flt, title):
+                s.scenario(title, file, ops)
+                print(size, title, len(out), file=sys.stderr)
+    write("ui-engine_frames.bin", "\n".join(out))
+
+
+def scenarios(s, size):
+    import random
+
+    rows = [f"BUTTON{i}" for i in range(1, 7)]
+    first = size == (640, 480)
+    G = "UI\\GAMEF.UI"
+    shown = [("drawable", i, 1) for i in rows]
+    yield "standard page", G, shown + [("show", 0), ("focus", "BUTTON1"), ("show_standard", 0, 0x1CF, 1, 1), ("callbacks", "BUTTON1", 3), ("callbacks", "BUTTON2", 3)] + passes(
+        30 if first else 12
+    ) + [("down",), ("move_bar", "MENUBAR", "BUTTON2")] + passes(4) + [("up",), ("up",), ("left",), ("right",), ("select",), ("focus", "BUTTON1"), ("select",), ("accept", 0)] + passes(24 if first else 3)
+    if not first:
+        for i in range(2):
+            rng = random.Random(size[0] + i)
+            yield f"random {i}", G, random_changes(rng, s, G, 60)
+        return
+    yield "fast page", G, [("show", 0), ("focus", "BUTTON3"), ("show_standard", 0, 0x1CF, 0, 0)] + passes(4, 0.1) + [("deferred", 0), ("quick_exit", 0, 1)] + passes(4, 0.1) + [("quick_exit", 0, 0)]
+    yield "overlay", "UI\\PAUSE.UI", [("show", 0), ("show_overlay", 0)] + passes(6, 0.05) + [("animate", 0, 0)] + passes(6, 0.05)
+    yield "plain", "UI\\OPTS.UI", [("show", 0), ("show_plain", 0, 1)] + passes(6, 0.05)
+    yield "message", G, shown + [("show", 0), ("focus", "BUTTON2"), ("show_standard", 0, 0x1CF, 1, 1)] + passes(14) + [("message", "Do you want to quit the game and lose everything?", 1)] + passes(14) + [
+        ("left",),
+        ("pass", 1 / 60),
+        ("select",),
+        ("message_close",),
+    ] + passes(2) + [("message", "Not possible.", 0)] + passes(12, 1 / 30) + [("select",), ("message_close",), ("pass", 1 / 60)]
+    O = "UI\\GMOPT.UI"
+    yield "value rows", O, [
+        ("show", 0),
+        ("focus", "SAVE"),
+        ("show_plain", 0, 1),
+        ("set_text", "SAVENUMBER", "ON"),
+        ("set_text", "GEARSNUMBER", "AUTOMATIC"),
+        ("copy_look", "SAVENUMBER", "SAVE"),
+        ("value_row", 0, "SAVENUMBER", 1, 1, 0),
+        *passes(8, 1 / 30),
+        ("text_box", "SAVENUMBER"),
+        ("text_size", "GEARSNUMBER"),
+        ("text_size", "SAVE"),
+        ("text_box", "GEARSNUMBER"),
+        ("focus", "GEARS"),
+        ("copy_look", "GEARSNUMBER", "GEARS"),
+        ("copy_look", "SAVENUMBER", "SAVE"),
+        ("value_row", 0, "GEARSNUMBER", 1, 1, 1),
+        *passes(8, 1 / 30),
+        ("value_row", 0, "SAVE", 0, 1, 1),
+        *passes(8, 1 / 30),
+        ("value_row", 0, "GEARSNUMBER", 1, 0, 1),
+        *passes(3, 1 / 30),
+        ("arrows_at_slider", "GEARSNUMBER", "LEFTARROW", "RIGHTARROW", 5),
+        ("arrows_at_label", "GEARSNUMBER", "LEFTARROW", "RIGHTARROW"),
+        ("justify", "GEARSNUMBER", 1),
+        ("arrows_at_label", "GEARSNUMBER", "LEFTARROW", "RIGHTARROW"),
+        *[x for j in range(9) for x in [("justify", "GEARSNUMBER", j), ("text_box", "GEARSNUMBER")]],
+        ("disable", "SAVE", 1),
+        ("text_colours", "SAVE"),
+        ("text_colours", "GEARS"),
+        ("disable", "SAVE", 0),
+        ("stack", "SAVE", "GEARS", "SAVENUMBER"),
+        ("single_ring", 0),
+        *passes(2),
+        ("to_front", "SAVE"),
+        ("release", 0),
+        *passes(1),
+    ]
+    yield "select bars", "UI\\KEYBD.UI", [
+        ("show", 0),
+        ("focus", "BUTTON1"),
+        ("button_colours", 0),
+        *passes(3),
+        ("select_bar_2", "BUTTON2", 1),
+        *passes(3),
+        ("select_bar_2", "OK", 2),
+        *passes(20),
+        ("text_box_open", "PROFILE_NAME_TEXTBOX"),
+        *passes(2, 0.3),
+        *[("text_box_type", "PROFILE_NAME_TEXTBOX", c) for c in "FORD"],
+        *passes(3, 0.3),
+        ("focus", "PROFILE_NAME_TEXTBOX"),
+        *passes(6, 0.3),
+        *[x for c in "RACING 3 AND THEN SOME MORE" for x in [("text_box_type", "PROFILE_NAME_TEXTBOX", c), ("pass", 0.2)]],
+        *[x for _ in range(24) for x in [("text_box_delete", "PROFILE_NAME_TEXTBOX"), ("pass", 0.2)]],
+        *[("text_box_delete", "PROFILE_NAME_TEXTBOX")] * 8,
+        *passes(4, 0.3),
+    ]
+    yield "select bar", "UI\\REWRD.UI", [
+        ("show", 0),
+        ("select_bar", 0, 4, 1),
+        *passes(2, 0.1),
+        ("select_bar", 0, 4, 2),
+        *passes(2, 0.1),
+        ("select_bar", 0, 4, 3),
+        *passes(6, 0.1),
+    ]
+    row = (155, 155, 155, 255)
+    yield "lists", "UI\\CMPR.UI", [
+        ("show", 0),
+        *passes(2, 0.2),
+        *[("list_add", "CAR_NAME_LIST", t, i, 2, row) for i, t in enumerate(["FORD GT", "MUSTANG", "A LONG NAME THAT DOES NOT FIT INTO THE LIST AT ALL"])],
+        *[("list_add", "POSITION_LIST", str(i), i, 1, (1, 2, 3, 200)) for i in range(4)],
+        *passes(3, 0.2),
+        ("wrap", "CAR_NAME_LIST", 1),
+        *[("list_add", "CAR_NAME_LIST", t, i, 3, row) for i, t in enumerate(["ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE TEN ELEVEN TWELVE", "T-BUCKET"])],
+        ("highlighted", "POSITION_LIST", 1),
+        *passes(3, 0.2),
+        ("list_clear", "CAR_NAME_LIST"),
+        *passes(1),
+    ]
+    for i, f in enumerate([G, "UI\\AUDIO.UI", "UI\\RCRES.UI", "UI\\NTGMS.UI", "UI\\CAR.UI", "UI\\START.UI", "UI\\TRACK.UI", "UI\\STATS.UI"]):
+        yield f"random {i}", f, random_changes(random.Random(i), s, f, 160)
+
+
 if __name__ == "__main__":
-    dict(scripts=scripts)[sys.argv[1]](*sys.argv[2:])
+    dict(scripts=scripts, frames=frames)[sys.argv[1]](*sys.argv[2:])

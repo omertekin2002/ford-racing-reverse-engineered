@@ -20,6 +20,8 @@ pub mod handle;
 pub mod list;
 pub mod message;
 pub mod script;
+#[cfg(test)]
+mod tests;
 pub mod text;
 pub mod textures;
 pub mod tree;
@@ -109,6 +111,11 @@ impl Assets {
         let c = common.clock_mut(ring, Channel::Colour);
         (c.animation, c.length, c.end) = (Animation::Loop, f32::from_bits(0x3e88_8894), Callback::RingBlink);
         let icon = common.find_from(bar, "SELECT_ICON").expect("SELECT_ICON");
+        common.set_texture(icon, Some(assets.icons.enter));
+        // 0x4a72b0
+        let icon = common
+            .find_from(common.get("SELECT_BAR_2"), "BAR_ICON")
+            .expect("BAR_ICON");
         common.set_texture(icon, Some(assets.icons.enter));
         assets.common = Some(common);
         Ok(Arc::new(assets))

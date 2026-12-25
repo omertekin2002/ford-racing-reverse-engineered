@@ -79,7 +79,7 @@ impl MessageBox {
     /// 0x4b7700: makes the objects.
     pub fn build(&mut self, assets: &Arc<Assets>, texts: &Arc<Texts>, screen: [i32; 2]) {
         let mut t = Tree::new(assets.clone(), texts.clone(), screen);
-        let length = f(0.166_666_7);
+        let length = f32::from_bits(0x3e2a_aac1);
         let picture = |name: &str| assets.textures.index(name);
         let timed = |t: &mut Tree, o: Object, s: f32| {
             for c in [Channel::Colour, Channel::Position, Channel::Size] {
