@@ -250,6 +250,9 @@ fn run(name: &str, file: &[u8]) -> Vec<String> {
             if name == "shade" && tick == 380 {
                 ai::hand_over_all(&mut w);
             }
+            if name == "gone" && tick == 450 {
+                w.cars[1].hidden = true;
+            }
             drive(&mut w, script(name, tick));
             w.clock.rate_index = row;
             // the picture with its HUD comes before the tick
@@ -285,7 +288,7 @@ macro_rules! races {
         }
     )*};
 }
-races! { leaves falls flakes chimneys mist streaks partners burn town wall }
+races! { leaves falls flakes chimneys mist streaks partners burn town wall gone }
 
 #[test]
 fn files_given_by_hand() {

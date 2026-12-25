@@ -78,6 +78,9 @@ RACES["shade"] = (
     "",
 )
 TAKEN_OVER = dict(shade=380)
+# the car on place 1 of the grid is taken out of the picture, as one that is eliminated
+RACES["gone"] = (dict(track="JAPBR", car="RS500", mode="RACING", laps=2, ai=3), WILD)
+HIDDEN = dict(gone=(450, 1))
 RACES["film"] = (dict(demo=True), "")
 # rows of the frame table: two substeps in a tick, 120 Hz
 ROWS = dict(slow=23, fast=1)
@@ -211,6 +214,12 @@ def image(out, name, wanted):
     for i in range(max(wanted) + 1):
         if i == TAKEN_OVER.get(name):
             g.sim.handover()
+        if i == HIDDEN.get(name, (None,))[0]:
+            u = g.sim.e.ru32
+            for _, _, data, *_ in g.sim.cars():
+                if g.sim.rd(u(data + 0x78), 1)[0] == HIDDEN[name][1]:
+                    flags = u(data + 0xC4) + 0x70
+                    g.sim.e.wu32(flags, u(flags) & ~1)
         human = g.human()
         if human:
             g.sim.controls(human, **ctl(i))
