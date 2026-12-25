@@ -63,7 +63,8 @@ pub fn markers(
             let [height, radius] = sizes.of(car.car)?;
             let place = projector.to_view(car.matrix.pos);
             let listed = view.sees([place.x, place.y, place.z], radius);
-            Some((place.z, over(car, height), car.marker?)).filter(|_| listed)
+            let marker = car.marker?;
+            listed.then(|| (place.z, over(car, height), marker))
         })
         .collect();
     cars.sort_by(|a, b| b.0.total_cmp(&a.0));

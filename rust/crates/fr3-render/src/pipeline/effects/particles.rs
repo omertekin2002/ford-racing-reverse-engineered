@@ -86,7 +86,7 @@ impl Projector {
             (r(y) + half).s(),
         ];
         let outside = z < self.near || edges[2] < left || edges[0] > right || edges[3] < top || edges[1] > bottom;
-        (!outside).then(|| Square { edges, depth, rhw })
+        (!outside).then_some(Square { edges, depth, rhw })
     }
 }
 
@@ -206,7 +206,7 @@ fn alpha(alpha: u8, size: f32, z: f32, fade_distance: f32, projector: &Projector
 fn shades(colour: u32, additive: bool) -> [u32; 2] {
     let [b, g, r_, a] = colour.to_le_bytes();
     let factor = if additive {
-        (r(f32::from(a)) * 0.003_921_568_9f32).s()
+        (r(f32::from(a)) * 0.003_921_569f32).s()
     } else {
         1.0
     };

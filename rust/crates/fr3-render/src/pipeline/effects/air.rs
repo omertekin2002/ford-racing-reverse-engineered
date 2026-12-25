@@ -69,7 +69,8 @@ pub fn leaves(frame: &mut Frame<'_>, view: &View, leaves: &LeavesDraw, material:
 
 /// Corners of a leaf about its place: a flat square that turns, two of its corners up and two down.
 fn pose(number: usize, time: f32) -> [Vec3; 4] {
-    const TURNS: [f32; 4] = [0.0, 1.570_796_4, 3.141_592_7, 4.712_389];
+    use std::f32::consts::{FRAC_PI_2, PI};
+    const TURNS: [f32; 4] = [0.0, FRAC_PI_2, PI, 4.712_389];
     let angle = (r(number as f32) * 0.5 + r(time) * 2.0).s();
     let points = TURNS.map(|turn| {
         let (sin, cos) = sin_cos((r(angle) + turn).s());

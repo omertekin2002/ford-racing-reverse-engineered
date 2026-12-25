@@ -7,7 +7,9 @@ Importable: g = Drawn(SNAPSHOT); g.sim (trace.Sim), g.frame() -> [Call]: draws o
   $PY render-effects-2d_draws.py random SNAPSHOT OUT COUNT [--seed S] [--script S --ticks N] [--what WORDS]
       test data of fr3-render: OUT.bin has COUNT states of the race (world_dump.py) with random cameras and effects, OUT_draws.bin what the original drew of each:
       lines of a scene file (camera, centre) and "draw PLACE TARGET STATE TEXTURE:SAMPLER KIND N" with N corners behind it. WORDS: what is made up, by
-      commas, of particles,sparks,snow,thrown,boxes,strips,blur,streaks (all). Everything else is as the race left it."""
+      commas, of particles,sparks,snow,thrown,boxes,strips,blur,streaks (all). Everything else is as the race left it.  $PY render-effects-2d_draws.py flat SNAPSHOT OUT.bin COUNT [--seed S]
+      the 2D layer: random calls of the functions that draw pictures, text, fills and lines, at window sizes of all shapes, in a menu, in the HUD and outside
+      the 2D mode; each as a line for the primitive of fr3-api with the triangles that Direct3D 9 got behind it."""
 
 import importlib.util
 import math
@@ -93,7 +95,8 @@ def tracer(sim):
     class Full(trace.Tracer):
         nvert = 0
         K = dict(trace.Tracer.K, XInputSetState=lambda t, a: (0, 2), MultiByteToWideChar=widen)
-        only = None
+        # every draw counts, wherever it comes from
+        any = False
 
         def begin(self):
             self.calls = []
@@ -138,8 +141,9 @@ def tracer(sim):
 
         def drawn(self, nm, a, sp):
             e = self.e
-            fvf = self.where["fvf"]
-            place = self.place(sp)
+            # the snapshot was taken after the 2D layer of a frame, whose format is still set
+            fvf = self.where["fvf"] or 0x1C4
+            place = self.place(sp) or ("?" if self.any else None)
             if place is None or self.where["vs"] != "0":
                 return
             prim, corners = a[1], []
@@ -157,8 +161,10 @@ def tracer(sim):
                 # Index buffers were filled before the snapshot: 0x4689f0 for the racing line, 0x44e520 for quads over the screen.
                 each = (0, 2, 1, 2, 3, 1) if place == "line" else (0, 1, 2, 0, 2, 3)
                 step = 2 if place == "line" else 4
-                assert start % 6 == 0, start
                 order = [a[2] + (start // 6 + q) * step + i for q in range(count // 2) for i in each]
+                known = self.bufs.get(self.where["indices"])
+                if known:
+                    order = [a[2] + i for i in struct.unpack(f"<{n}H", e.r(known + 2 * start, 2 * n))]
             rhw = fvf & 0xE == 4
             if base is None:  # filled before the snapshot
                 self.calls.append(Call(place, self.where["target"], self.word(), self.stages(), False, [], self.where.get("viewport")))
@@ -399,6 +405,148 @@ def save_texts(path, texts):
     print(path, len(texts), "states", os.path.getsize(path), "bytes")
 
 
+# pictures of the HUD: name in hud_draw.pics(), list
+FLAT = dict(turnrnd="GENERIC", start0="GENERIC", air="GENERIC", panpos="PANEL", panbst="PANEL", boostbit="PANEL", needle="REV", revc="REV") | {"5": "NUMBERS", "slash": "NUMBERS"}
+WORDS = ["POSITION", "LAST 01:35.12", "To Wave AVA. ~|", "\u00c0 la carte \u4e00", "TAB\there", "", "x", "+12.5 km/h LTd."]
+SIZES = [(640, 480), (640, 480), (1280, 720), (1920, 1080), (1024, 768), (2560, 1080), (1280, 1024), (800, 600)]
+
+
+def flat_states(g, out, count, seed):
+    hud = load("hud_draw")
+    e, rnd = g.sim.e, random.Random(seed)
+    u = e.ru32
+    pictures = {}
+    for address, name in hud.pics().items():
+        if name in FLAT and u(address):
+            pictures[name] = u(address)
+    db = 0x751B40
+    names, textures = u(db + 0x108), u(db + 0xF8)
+    dot = next(u(textures + 4 * i) for i in range(u(db + 0xF0)) if e.r(u(names + 4 * i), 8) == b"MAP_DOT\0")
+    track = next(u(textures + 4 * i) for i in range(u(db + 0xF0)) if e.r(u(names + 4 * i), 10) == b"MAP_TRACK\0")
+    plugin = next(b for b in range(0x79780000, 0x797A0000, 0x1000) if e.r(b, 2) == b"MZ")
+    race = plugin + 0xA7B50
+    # the call of 0x41a300 in the HUD goes through the plugin
+    code = e.r(0x52F8B0, 0x150)
+    calls = [0x52F8B0 + i + 5 + struct.unpack_from("<i", code, i + 1)[0] for i in range(len(code) - 5) if code[i] == 0xE8]
+    strip_call = next(c for c in calls if plugin <= c & 0xFFFFFFFF < plugin + 0x100000) & 0xFFFFFFFF
+    corners = []
+    e.watch(0x41A940, lambda e: corners.append(e.rf32(e.reg("esp") + 4, 2)))
+    lines = []
+    f = e.f
+
+    def text(s):
+        a = e.alloc(2 * len(s) + 4)
+        e.w(a, s.encode("utf-16le") + b"\0\0")
+        return a
+
+    def number(x):
+        return repr(struct.unpack("<f", struct.pack("<f", x))[0])
+
+    for _ in range(count):
+        g.t.begin()
+        e.wu32(0x58C994, 1)  # between BeginScene and EndScene
+        corners.clear()
+        w, h = rnd.choice(SIZES)
+        layer = rnd.choice(["menu", "hud", "raw"])
+        e.wu32(0x5B34A4, w, h)
+        e.wu32(0x58F3C0, int(layer != "raw"))
+        e.wu32(race, int(layer == "hud"))
+        clip = (0.0, 0.0, float(w), float(h))
+        if rnd.random() < 0.4:
+            x, y = sorted(round(rnd.uniform(0, w), 1) for _ in range(2)), sorted(round(rnd.uniform(0, h), 1) for _ in range(2))
+            clip = (x[0], y[0], x[1], y[1])
+        e.call(0x4258E0, stack=[f(x) for x in clip])
+
+        def place(big=1.0, w=w, h=h):
+            """Edges of a rectangle: anywhere, over a border, over the whole width or window."""
+            kind = rnd.random()
+            x0, y0 = rnd.uniform(-0.2, 1) * w, rnd.uniform(-0.1, 1) * h
+            box = [x0, y0, x0 + rnd.uniform(0.01, 0.5) * w * big, y0 + rnd.uniform(0.01, 0.4) * h * big]
+            if kind < 0.15:
+                box[0], box[2] = 0, w
+            if kind < 0.07:
+                box[1], box[3] = 0, h
+            if kind > 0.9:
+                box = [round(x) for x in box]
+            return [struct.unpack("<f", struct.pack("<f", x))[0] for x in box]
+
+        colour = rnd.getrandbits(24) | rnd.choice([255, 255, rnd.randrange(256)]) << 24
+        what = rnd.choice(["picture", "picture", "text", "text", "fill", "dot", "strip", "line"])
+        if what == "picture":
+            name = rnd.choice(list(pictures))
+            box = place()
+            if rnd.random() < 0.2:
+                box[0], box[2] = box[2], box[0]
+            turned = rnd.random() < 0.3
+            pivot = [rnd.uniform(0, w), rnd.uniform(0, h), rnd.uniform(-7, 7), rnd.choice([1.0, w * 3 / (h * 4)])]
+            e.call(0x420D90, stack=[*(f(x) for x in box), int(turned), *(f(x) for x in pivot), 8, 0, pictures[name], colour])
+            points = " ".join(number(x) for c in corners[:4] for x in c)
+            head = f"picture GRAPHICS/HUD/{FLAT[name]} {name} {colour:08x} {points}"
+        elif what == "text":
+            word, font, style = rnd.choice(WORDS), rnd.randrange(6), rnd.choice([0, 0, 0, 1, 2, 5])
+            scaled = layer != "hud" or rnd.random() < 0.4
+            x, y = place()[:2]
+            # a text of the HUD that is stretched has another scale than 1
+            about, scale = place()[:2], rnd.choice([1.0 if layer != "hud" else 0.5, rnd.uniform(0.2, 3)])
+            if not scaled:
+                x, y, scale = float(int(x)), float(int(y)), 1.0
+            e.call(0x40E0C0, eax=font)
+            e.call(0x40E180, eax=colour)
+            stack = [f(x), f(y), style, 0, 0, 0, 0, int(scaled), f(about[0]), f(about[1]), f(scale)]
+            e.call(0x41F140, eax=text(word), stack=stack)
+            numbers = " ".join(number(v) for v in (x, y, scale, *about))
+            head = f"text {font} {style} {colour:08x} {numbers} {word.encode('utf-16be').hex() or '-'}"
+        elif what == "fill":
+            box = [int(x) for x in place()]
+            e.call(0x418470, eax=box[0] & 0xFFFFFFFF, edx=box[1] & 0xFFFFFFFF, ebx=box[2], ecx=box[3], stack=[colour])
+            head = f"fill {colour:08x} " + " ".join(number(x) for x in box)
+        elif what == "dot":
+            box = place(0.1)
+            colour = colour & 0xFFFFFF | 0xB4000000
+            e.call(0x4185D0, stack=[*(f(x) for x in box), colour, dot])
+            x0, y0, x1, y1 = box
+            head = f"dot {colour:08x} " + " ".join(number(x) for x in (x0, y0, x1, y0, x1, y1, x0, y1))
+        elif what == "strip":
+            n = rnd.randrange(2, 48)
+            points = [(rnd.uniform(0, w), rnd.uniform(0, h))]
+            for _ in range(n - 1):
+                points.append((points[-1][0] + rnd.uniform(-20, 20), points[-1][1] + rnd.uniform(-20, 20)))
+            wide = rnd.uniform(1, 20)
+            # each point has an opacity of its own, which takes the place of the colour's alpha
+            solid = rnd.choice([1.0, 1.0, rnd.randrange(256) / 256])
+            colour = colour & 0xFFFFFF | int(solid * 255) << 24
+            # the HUD keeps its points in this array, and the plugin asks for their number
+            at = 0x8FC320
+            for i, (x, y) in enumerate(points):
+                e.wf32(at + 16 * i, x, y, wide, solid)
+            e.wu32(0x5952EC, n)
+            points = [e.rf32(at + 16 * i, 3) for i in range(n)]
+            e.call(strip_call, eax=n, edx=at, ebx=colour, ecx=track)
+            head = f"strip {colour:08x} {number(points[0][2])} " + " ".join(number(x) for q in points for x in q[:2])
+        else:
+            a, b = place()[:2], place()[:2]
+            half = round(rnd.uniform(0.5, 4) * 4) / 4
+            e.call(0x419700, stack=[*(f(x) for x in (*a, *b)), colour, f(half)])
+            head = f"line {colour:08x} {number(2 * half)} " + " ".join(number(x) for x in (*a, *b))
+        for flush in (0x415090, 0x4151C0, 0x4152F0):
+            e.call(flush)
+        assert not g.t.log, g.t.log
+        lines.append(f"size {w} {h} {layer} clip " + " ".join(number(x) for x in clip))
+        lines.append(head)
+        for c in g.t.calls:
+            # Stage 0 of a fill takes the colour alone.
+            stage = c.stages.split(" ")[0]
+            kind = "plain" if what in ("fill", "line") else "textured"
+            if kind == "textured":
+                assert "|4:2,0|4:2,0|" in stage and stage.split("|")[-1][4] == "0", stage
+            # addresses and magnification filter
+            sampler = stage.split("|")[-1][:3] if kind == "textured" else "-"
+            lines.append(f"draw {c.state} {sampler} {len(c.corners)}")
+            for v in c.corners:
+                lines.append("v " + " ".join(f"{x:08x}" if isinstance(x, int) else f"{x:.8g}" for x in (v[0], v[1], v[4], v[5], v[6])))
+    save_texts(out, [("calls", "\n".join(lines).encode())])
+
+
 WHAT = "particles,sparks,snow,thrown,boxes,strips,blur,streaks"
 
 
@@ -472,6 +620,9 @@ def main():
         script, ticks = a[i + 1], int(a[a.index("--ticks") + 1])
         del a[i : i + 4]
     g = Drawn(a[0])
+    if sys.argv[1] == "flat":
+        g.t.any = True
+        return flat_states(g, a[1], int(a[2]), seed)
     g.run(script, ticks)
     if sys.argv[1] == "random":
         return random_states(g, a[1], int(a[2]), seed, what.split(","))
