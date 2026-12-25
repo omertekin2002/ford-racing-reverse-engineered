@@ -71,27 +71,28 @@ pub fn engine_rumble(w: &mut World, car: CarId) {
         return;
     }
     let allowed = may_vibrate(w, player as usize);
-    let player = player as u8;
     let engine = &w.db.engines[record(w, car).engine.expect(NO_RECORD).i()];
     let max = r(engine.max_rpm);
-    let m = &mut w.models[i];
+    let m = &w.models[i];
+    let running = &mut w.session.vibration[player as usize];
+    let player = player as u8;
     let events = &mut w.output.rumble;
 
     let part = ((r(m.rpm) - max * 0.99f32) / (max * 0.01f32)).s();
     let part = part.clamp(0.0, 1.0);
     if part > 0.0 {
-        if !m.limiter_rumble && allowed {
-            m.limiter_rumble = true;
+        if !running.limiter && allowed {
+            running.limiter = true;
             events.push(start(player, LIMITER));
         }
-        if m.limiter_rumble {
+        if running.limiter {
             events.push(Rumble::Scale {
                 player,
                 id: LIMITER,
                 scale: part,
             });
         }
-    } else if std::mem::take(&mut m.limiter_rumble) {
+    } else if std::mem::take(&mut running.limiter) {
         events.push(Rumble::Stop { player, id: LIMITER });
     }
 
@@ -100,11 +101,11 @@ pub fn engine_rumble(w: &mut World, car: CarId) {
     let body = w.bodies[i].as_ref().expect("a car has a body");
     for (n, point) in body.points[..4].iter().enumerate() {
         if m.gear <= 2 && matches!(point.spin_state, 1..=3) {
-            if moves && allowed && m.skid_rumble == [false; 4] {
-                m.skid_rumble[n] = true;
+            if moves && allowed && running.skid == [false; 4] {
+                running.skid[n] = true;
                 events.push(start(player, SKID));
             }
-        } else if std::mem::take(&mut m.skid_rumble[n]) {
+        } else if std::mem::take(&mut running.skid[n]) {
             events.push(Rumble::Stop { player, id: SKID });
         }
     }

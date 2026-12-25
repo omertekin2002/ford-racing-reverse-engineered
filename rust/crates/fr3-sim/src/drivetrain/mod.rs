@@ -258,9 +258,6 @@ pub fn reset(w: &mut World, car: CarId) {
         air_time: m.air_time,
         mean_speed: m.mean_speed,
         mean_count: m.mean_count,
-        surface_rumble: m.surface_rumble,
-        limiter_rumble: m.limiter_rumble,
-        skid_rumble: m.skid_rumble,
         ..fr3_base::mem::Field::zero()
     };
     let s = &mut w.body_mut(car).state;

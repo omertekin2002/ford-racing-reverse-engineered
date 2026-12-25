@@ -130,12 +130,5 @@ original! {
         /// Running mean of `axle_speed` and its count.
         0x158 mean_speed: f32,
         0x15c mean_count: i32,
-        ;
-        /// Vibration effect by the surface under each front wheel, 0 none. The original keeps it per player (0x8d8c48).
-        surface_rumble: [u8; 2] = [0; 2],
-        /// The vibration of the rev limiter runs (0x8d8c60 of the player).
-        limiter_rumble: bool = false,
-        /// The wheel that runs the vibration of skidding (0x8d8c28 of the player).
-        skid_rumble: [bool; 4] = [false; 4],
     }
 }

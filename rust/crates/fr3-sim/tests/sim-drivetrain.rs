@@ -51,11 +51,11 @@ impl Tally {
 fn load(name: &str, image: &Image) -> (World, Vec<Said>) {
     let m = Loader::new(image);
     let mut w = World::load(image).unwrap_or_else(|e| panic!("{name}: {e:?}"));
-    for i in 0..w.cars.len() {
-        if w.drivers[i].player == 0 {
-            w.models[i].limiter_rumble = m.get::<u32>(0x8d_8c60).unwrap() != 0;
-            w.models[i].skid_rumble = m.get::<[u32; 4]>(0x8d_8c28).unwrap().map(|x| x != 0);
-        }
+    let limiter: [u32; 2] = m.get(0x8d_8c60).unwrap();
+    let skid: [[u32; 4]; 2] = m.get(0x8d_8c28).unwrap();
+    for (p, loops) in w.session.vibration.iter_mut().enumerate() {
+        loops.limiter = limiter[p] != 0;
+        loops.skid = skid[p].map(|x| x != 0);
     }
     let n = m.get::<u32>(ARGS).unwrap() as usize;
     (w, m.array(ARGS + 4, n).unwrap())
@@ -181,15 +181,16 @@ fn run(t: &mut Tally, file: &[u8]) {
         if kind == "end" {
             d::model_step(&mut w, number as i32);
             forgive_tiny_angles(&mut w, &world);
+            let got = said(&w);
+            if got != want {
+                t.check(name, kind, &format!("{got:x?}, original {want:x?}"), &false, &true);
+            }
             t.check(name, kind, "events", &(w.events == world.events), &true);
         } else {
             call(&mut w, kind, words.get(3).copied(), CarId::new(number), &arguments);
             let got = said(&w);
-            if kind == "rumble" {
-                // the images have several cars of the same player, who share the vibrations
-                let run = |w: &World| (w.models[number].limiter_rumble, w.models[number].skid_rumble);
-                t.check(name, kind, "vibration", &(run(&w) == run(&world)), &true);
-            }
+            let same = w.session.vibration == world.session.vibration;
+            t.check(name, kind, "vibration", &same, &true);
             if kind != "match_speed" && got != want {
                 t.check(name, kind, &format!("{got:x?}, original {want:x?}"), &false, &true);
             }

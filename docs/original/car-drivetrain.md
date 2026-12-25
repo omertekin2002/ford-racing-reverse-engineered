@@ -246,7 +246,7 @@ Boost flame: car+0x220 += 4*S towards 1 while speed >= 15 m/s and the timer runs
 ### 13.1 Split 0x0050fb40
 h = ALL ? 0.25 : 0.5; f = {0,0,0,0}; sT = sgn(Td).
 Front driven (1, 3): LOCKED 1,1; TORSON: x = clamp((W0.rpm - W1.rpm)*0.005, -1, 1), k = 0.1*sT*x, f0 = 1 - k, f1 = 1 + k; QUAIFE: k = TORQUE_SHIFT*steer (the input -1..1, not an angle; no clamp), f0 = 1 + k, f1 = 1 - k.
-Rear driven (2, 3): the same with W2, W3; the clamp is -0.1..0.1 while boost > 0; QUAIFE on a rear axle is an error (torque 0).
+Rear driven (2, 3): the same with W2, W3; the clamp is -0.1..0.1 while boost > 0; QUAIFE on a rear axle is an error (torque 0). No car has it: of the 148 cars 82 are TORSON REAR, 48 TORSON ALL, 8 TORSON FRONT and 10 QUAIFE FRONT, all without ANTI_WHEELSPIN and ANTI_WHEELSKID.
 Dr[i] = h * Td * f[i]. ALL only: fronts *= 2*DRIVE_SPLIT; rears *= 1 - (2*DRIVE_SPLIT - 1). Front share = DRIVE_SPLIT.
 
 ### 13.2 Brakes 0x0050fed0 (dt = S), for i = 0..3, a = ax(i)
@@ -461,8 +461,12 @@ Exhaust smoke 0x4dca60 only below 10 m/s.
 Rumble 0x498280: strength clamp((rpm - 0.99*MAX_RPM)/(0.01*MAX_RPM), 0, 1), wheel-spin rumble only below third gear.
 
 ## 17. Open points
-- UNVERIFIED on screen: SUPER START and SHORT REVS were reproduced with the exe's own tick offline, not photographed live.
 - UNVERIFIED: the traction control / ABS branch was only tested with the flags forced on (random states), because no car has it.
-- UNVERIFIED in a real two-player race: the catch-up power (function called with the split-screen flow type forced).
 - The port (`fr3_sim::drivetrain`) gives the bits of every function here on random states with records drawn from the 143 engines, 54 gearboxes, 137 setups and 52 brakes, and of the whole model step 0x50c910 in races of
   COBRA (rear drive) and FOCUS_FR200 (front drive, QUAIFE, turbo) with super start, boost, manual gears, handbrake and reverse, at 0.0166 s, 0.0083 s and 2 x 0.01665 s: `scripts/reference/probes/sim-drivetrain_vectors.py`.
+- Settled in the RUNNING game (`sim-drivetrain_live.py`; the port's whole tick gives its bits in every tick, model words, vibration and field of view, `fr3-sim/tests/sim-drivetrain_race.rs`): six races, five of them from the
+  first tick of the countdown, 5800 ticks, with all four judgements (SUPER START, GOOD START, SHORT REVS, OVER REVS), manual gears down to reverse, the automatic's reverse, boost, handbrake, rev limiter, ticks of 0.0083 s, 0.0166 s
+  and two substeps; split screen with the catch-up power; the change of cars in RELAY.
+- The handles of the looped vibrations (rev limiter 0x8d8c60, skid 0x8d8c28, surface 0x8d8c48) belong to the **player**, not to the car: after the change of cars in RELAY the first model step of the new car stops what the old one left
+  (seen live: skid effect on in tick 425, change in tick 426, off).
+- Random states with values on every branch limit (0, 0.2, 0.25, 0.99, 1, 2.5 m/s, 100 rpm, 20000 rpm ..), any slope, all 34 rows of the frame table and either player: 0 different values.

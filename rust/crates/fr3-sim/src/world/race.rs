@@ -104,14 +104,16 @@ original! {
         0x8f_2060 system_state: i32,
         /// Refresh rate of the display, Hz; 0 or -1 = unknown. The caller sets it. (0 when an image does not hold it.)
         0x5b_3488 refresh_rate: i32 = |m, at| Ok(m.get(at + 0x5b_3488).unwrap_or_default()),
-        /// Measured length of the last frame, s: 0x49f080 takes it for the tick when the race goes on. The caller sets it. (0 when an image does not hold it.)
-        0x58_79f4 frame_dt: f32 = |m, at| Ok(m.get(at + 0x58_79f4).unwrap_or_default()),
         /// The attract demo is running.
         0x8d_9780 attract_demo: i32,
         /// Replay: 0 none, 1 watch, 2 watched. The request behind [0x595260].
         0x59_5260 replay_request: i32 = |m, at| m.get(m.ptr(at + 0x59_5260)? + 8),
         /// 1 idle, 2 recording, 3 playing.
         0x59_5260 replay_mode: i32 = |m, at| m.get(m.ptr(at + 0x59_5260)? + 0xc),
+        ;
+        /// Measured length of the last frame, s (0x5879f4), which the caller sets: the race takes it for its tick when it goes on after a pause
+        /// ([`crate::session::set_time_scale`]).
+        frame_dt: f32 = 0.0,
     }
 
     /// One row of the frame table 0x592c18.
@@ -174,6 +176,12 @@ original! {
         0x07c level: i32,
         /// EASY, MEDIUM, HARD.
         0x0c8 difficulty: [Difficulty; 3],
+        /// Two humans on one screen: added engine power of the one in front and of the other ([`crate::multiplayer::catch_up`]), GAMEDATA.DAT.
+        0x1a4 leader_power: f32,
+        0x1a8 loser_power: f32,
+        /// Between these distances it grows, m.
+        0x1ac catch_up_min: f32,
+        0x1b0 catch_up_max: f32,
         0x1b4 players: [Option<CarId>; 2],
         ;
         /// Cars touch each other: attribute 3 of a network session (0x431e80), else always.
@@ -182,7 +190,9 @@ original! {
         targets: Vec<f32> = Vec::new(),
         /// The host of a network race sets it when all are ready (0x493620): his countdown may start.
         network_ready: bool = false,
-        /// Vibration and wheel force of a player are switched off (0x498510 with 0): the hand-over of RELAY does it, and only a pause that ends
+        /// The mode's result callback has run and has taken all callbacks away (0x4f04c0): laps and ticks do not count any more.
+        rules_gone: bool = false,
+        /// Vibration and wheel force of a player are switched off (0x498510 with 0): the hand-over of RELAY and a pause do it, and only CONTINUE
         /// switches them on again (0x49f03a).
         feedback_off: [bool; 2] = [false; 2],
         /// Looped vibrations that run for each player. They stay with him when he goes on in another car (RELAY).

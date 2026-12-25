@@ -66,7 +66,9 @@ pub fn surface_rumble_on(w: &mut World, player: usize, car: CarId, surfaces: [Op
         let c = &w.cars[car.i()];
         (r(c.line_distance) + c.line_offset) / w.line.width[c.node as usize]
     };
+    let mut loops = w.session.vibration[player].surface;
     let p = parts(w, car);
+    let index = player;
     let player = player as u8;
     let mut events = Vec::new();
     for (i, surface) in surfaces.into_iter().enumerate() {
@@ -75,20 +77,20 @@ pub fn surface_rumble_on(w: &mut World, player: usize, car: CarId, surfaces: [Op
             .map(|s| &p.db.surfaces[s as usize])
             .filter(|s| s.rumble > 0);
         let id = surface.map_or(0, |s| s.rumble as u8);
-        let running = p.model.surface_rumble[i];
+        let running = loops[i];
         if running != 0 && running != id {
             events.push(Rumble::Stop { player, id: running });
-            p.model.surface_rumble[i] = 0;
+            loops[i] = 0;
         }
         let Some(surface) = surface else {
             continue;
         };
-        if p.model.surface_rumble[i] == 0 {
+        if loops[i] == 0 {
             // one effect runs once: the second wheel on the same surface waits until the first one leaves it
-            if !allowed || p.model.surface_rumble[1 - i] == id {
+            if !allowed || loops[1 - i] == id {
                 continue;
             }
-            p.model.surface_rumble[i] = id;
+            loops[i] = id;
             events.push(Rumble::Start {
                 player,
                 id,
@@ -106,6 +108,7 @@ pub fn surface_rumble_on(w: &mut World, player: usize, car: CarId, surfaces: [Op
             scale: r(scale).clamp(0.0, 1.0).s(),
         });
     }
+    w.session.vibration[index].surface = loops;
     w.output.rumble.append(&mut events);
 }
 

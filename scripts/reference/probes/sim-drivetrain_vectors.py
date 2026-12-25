@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Test data of rust/crates/fr3-sim/tests/sim-drivetrain.rs: the car model 0x50c910 of the original, function by function.
   PY=~/.local/share/fr3-tools/venv/bin/python
-  $PY scripts/reference/probes/sim-drivetrain_vectors.py calls OUT.bin [ROUNDS] [SEED] [RANGES]       random states of 6 cars with the records of all cars
+  $PY scripts/reference/probes/sim-drivetrain_vectors.py calls OUT.bin [ROUNDS] [SEED] [RANGES]       random states of 6 cars with the records of all cars; 200 MB of memory per round
   $PY scripts/reference/probes/sim-drivetrain_vectors.py race OUT.bin SNAPSHOT TICK,TICK.. "SCRIPT" [grid] [rev=RPM] [manual] [index=N]   whole ticks of a race (script of trace.py)
      grid: the snapshot is from before the countdown: the intro is skipped, ticks and script count from GO (negative ticks before it); rev: until then the key is held below RPM
 States: "N CAR before", then "N CAR FUNCTION" after each function; "N K start" and "N K end" around a whole 0x50c910(K). Memory at ARGS holds what the functions said to the
 outside since the last state: u32 count, then (kind, a, b, value): 1 start message, 2 sound, 3 vibration on, 4 off, 5 scale."""
 
 import importlib
+import math
 import os
 import random
 import struct
@@ -26,6 +27,32 @@ PROFILE = 0x8D9960
 S = T.S
 
 # name, first address, address after it; the register with the model is ESI
+# values at which the code branches, by field of the model
+EDGES = {
+    0x1C: (-1.0, 1.0, -0.0),
+    0x20: (0.0, 1.0),
+    0x24: (0.0, 1.0),
+    0x30: (0.0, 0.2, 0.25, 0.2500001, 1.0),
+    0x34: (0.0, 0.1, 0.1000001, 0.25, 1.0),
+    0x38: (0.0, 1e-30, 1.0),
+    0x3C: (0.0, 0.25, 0.5, 0.99, 0.9900001, 0.9999999, 1.0),
+    0x44: (-1.0, 1.0, 0.0, -0.0, 0.003937, -0.003937),
+    0x60: (0.0, 1e-30),
+    0x68: (0.0, 1e-30),
+    0x70: (0.0, 1.0, 1e-20),
+    0x78: (-0.15, 0.25),
+    0x80: (0.0, 0.0166, 0.0083, 4.0, 5.0),
+    0x8C: (0.0, 100.0, 100.00001, 0.001, 20000.0, 25000.0, 9999.0),
+    0x94: (-1.0, 1.0, 0.25, 0.2499999),
+    0x98: (0.0, 5000.0),
+    0xA0: (0.0, 60000.0),
+    0xA4: (0.0, 5000.0),
+    0xAC: (0.0, -0.0, 1e-20, -1e-20, 3000.0, -3000.0),
+    0xB0: (0.0, 1.0),
+    0xE4: (2.5, -2.5, 2.4999998, 0.0, 100.0, 99.0),
+    0x154: (0.0, 2.0),
+}
+
 SITES = [
     ("pedals", 0x50CB1C, 0x50CB21),
     ("launch", 0x50CB2A, 0x50CB2F),
@@ -62,25 +89,24 @@ class Log:
                 merged.append((a, n))
         s.d.ranges = merged + [(ARGS, ARGS_SIZE)]
         s.events = []
+        s.step = []  # of the whole model step
         s.asked = None
         s.on = False
         w = e.watch
         w(0x52D970, lambda e: s.say(1, e.reg("eax"), e.reg("edx")))
         w(0x493F80, lambda e: s.say(2, 0, e.reg("eax"), e.ru32(e.reg("esp") + 4)))
         w(0x497DB0, lambda e: setattr(s, "asked", (e.reg("eax"), e.reg("edx"))))
-        for a in (0x4983BF, 0x498430):
-            w(a, s.started)
+        w(0x497E45, s.started)
         w(0x497E50, s.stopped)
         w(0x497EB0, s.scaled)
 
     def say(s, *a):
         if s.on:
             s.events.append(tuple(x & 0xFFFFFFFF for x in (*a, 0, 0)[:4]))
+            s.step.append(s.events[-1])
 
     def started(s, e):
-        if e.reg("eax") and s.asked:
-            s.say(3, *s.asked)
-        s.asked = None
+        s.say(3, *s.asked)
 
     def effect(s, rec):
         return s.e.ru32(rec + 4), s.e.ru32(s.e.ru32(rec + 0x14))
@@ -154,6 +180,9 @@ class Calls:
         ]
         s.log = Log(e, SNAP, extra, ranges)
         s.log.sites(lambda: s.n)
+        s.directors = []
+        e.watch(0x4EBBD9, lambda e: s.directors.append(e.ru32(e.reg("eax") + 4)))
+        e.call(0x4EBBB0, eax=e.ru32(0x592278), edx=0)
         s.profile = PROFILE + 0x1DC * max(e.ru32(0x8D9830), 0)
 
     def pools(s):
@@ -193,6 +222,18 @@ class Calls:
         if rnd.random() < 0.4:
             e.wu32(gb + 0x28, pick([1, 2, 3, 2, 1, 0]))
             e.wu32(gb + 0x2C, pick([1, 2, 3]))
+        if rnd.random() < 0.2:  # any slope, fast enough not to count as overturned
+            a, b = U(-1.5, 1.5), U(-3, 3)
+            sa, ca, sb, cb = math.sin(a), math.cos(a), math.sin(b), math.cos(b)
+            for k, row in enumerate(
+                ((cb, 0, -sb), (sa * sb, ca, sa * cb), (ca * sb, -sa, ca * cb))
+            ):
+                e.wf32(c.b + 16 * k, *(S(x) for x in row))
+            v = [S(U(-40, 40)) for _ in range(3)]
+            v[0] = S(U(10, 60))
+            e.wf32(c.b + 0x5D0, *v)
+            for a in (0x8F256C, st + 0x234, ent + 0xD4):
+                e.wf32(a, S(math.hypot(*v)))
         drive = e.ru32(gb + 0x2C)
         for w in range(4):
             e.w(c.W[w] + 0x154, bytes([drive == 3 or (drive == 1) == (w < 2)]))
@@ -211,7 +252,9 @@ class Calls:
         e.wu32(ent + 0x11C, kind)
         entity = e.ru32(c.ph + 0xC)  # every car of a human is player 1's
         driver = e.call(e.ru32(0x8DE8D0 + e.ru32(entity) * 0x68), eax=entity, edx=4).eax
-        e.wu32(e.ru32(driver + 4) + 0x28, 0 if kind == 5 else 0xFFFFFFFF)
+        e.wu32(e.ru32(driver + 4) + 0x28, s.player if kind == 5 else 0xFFFFFFFF)
+        if kind == 5:
+            e.wu32(st + 0x200, s.player)
         word = 1
         for bit, p in (
             (8, 0.6),
@@ -271,6 +314,17 @@ class Calls:
             (0x158, U(0, 50)),
         ):
             e.wf32(m + o, S(v))
+        for o, values in EDGES.items():
+            if rnd.random() < 0.12:
+                e.wf32(m + o, S(pick(values)))
+        for w in range(4):
+            if rnd.random() < 0.08:
+                e.wf32(
+                    c.W[w] + 0xC4,
+                    S(pick([0.0, -0.0, 1e-20, -1e-20, 5000.0, -5000.0, 6000.0])),
+                )
+            if rnd.random() < 0.08:
+                e.wf32(c.W[w] + 0xD8, S(pick([4.0, 45.0, 45.00001, 1000.0])))
         e.wu32(m + 0x50, pick([0, 1, 4, 5, 5, 2, 3]))
         e.wu32(m + 0x15C, rnd.randrange(5000))
         e.w(m + 0xFC, bytes([pick([1, 1, 1, 0])]))
@@ -292,8 +346,13 @@ class Calls:
     def setup(s, race):
         """clock, profile, race state"""
         e, pick = s.e, s.rnd.choice
-        tick = S(pick([0.0166, 0.0166, 0.0083, 0.0333]))
-        sub = pick([tick, tick, S(tick / 2)])
+        # a row of the frame table: 13 at 60 Hz, 1 at 120 Hz
+        row = 0x592C18 + 16 * pick([13, 13, 1, s.rnd.randrange(1, 35)])
+        tick, sub = e.rf32(row + 8), e.rf32(row + 12)
+        # one human player in a round, the first or the second one
+        s.player = pick([0, 0, 1])
+        for d in s.directors:
+            e.wu32(d + 0x104, s.player)
         for a, x in (
             (0x594A7C, tick),
             (0x8E3550, tick),
@@ -323,10 +382,10 @@ class Calls:
             log.events = []
             log.state(f"{n} {k} start")
             s.n = f"{n}" if k == 0 else None
-            keep = log.events
+            log.step = []
             e.call(0x50C910, eax=k)
             s.n = None
-            log.events = keep
+            log.events = log.step
             log.state(f"{n} {k} end")
         # a playing replay
         e.wu32(e.ru32(0x595260) + 0xC, 3)

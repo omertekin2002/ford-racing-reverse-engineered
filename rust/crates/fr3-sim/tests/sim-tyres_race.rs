@@ -102,9 +102,9 @@ fn play(w: &mut World, scales: &mut Scales) {
     }
 }
 
-/// Effects under the front wheels of a car and their scales, 0 when none runs.
-fn vibration(w: &World, car: usize, scales: &[f32; 256]) -> [u32; VIBRATION] {
-    let ids = w.models[car].surface_rumble;
+/// Effects under the front wheels of a player's car and their scales, 0 when none runs.
+fn vibration(w: &World, player: usize, scales: &[f32; 256]) -> [u32; VIBRATION] {
+    let ids = w.session.vibration[player].surface;
     let scale = |id: u8| if id == 0 { 0 } else { scales[usize::from(id)].to_bits() };
     [ids[0].into(), ids[1].into(), scale(ids[0]), scale(ids[1])]
 }
@@ -126,8 +126,8 @@ fn run(name: &str, file: &[u8]) -> Vec<String> {
     let at = at + 4 * (VIBRATION * humans) as u32;
     let table: Vec<u32> = m.array(at, width * ticks as usize).unwrap();
     let (mut scales, mut felt) = ([[0.0; 256]; 2], 0);
-    for (&car, [first, second, ..]) in players.iter().zip(&running) {
-        w.models[car as usize].surface_rumble = [*first as u8, *second as u8];
+    for (loops, [first, second, ..]) in w.session.vibration.iter_mut().zip(&running) {
+        loops.surface = [*first as u8, *second as u8];
     }
     for (n, want) in table.chunks(width).enumerate() {
         let (controls, want) = want.split_at(CONTROLS * humans);
@@ -148,7 +148,7 @@ fn run(name: &str, file: &[u8]) -> Vec<String> {
         tyres::surface_rumble(&mut w);
         play(&mut w, &mut scales);
         for (p, want) in vibrations.chunks(VIBRATION).enumerate() {
-            let got = vibration(&w, players[p] as usize, &scales[p]);
+            let got = vibration(&w, p, &scales[p]);
             felt += usize::from(want[0] != 0) + usize::from(want[1] != 0);
             if got != want {
                 bad.push(format!("{name}, tick {n}, player {p}: vibration {got:x?} {want:x?}"));
