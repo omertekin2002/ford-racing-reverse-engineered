@@ -8,6 +8,7 @@ Without arguments it writes rust/crates/fr3-ui/tests/data/ui-career_screens.bin.
 Lines: `= TITLE | WIDTH HEIGHT`, `> ` an operation, then what came out of it: sounds, values, primitives, and `~ PLACE ...`, the words that
 changed of the object at that place of the tree, counted in drawing order."""
 
+import decimal
 import importlib.util
 import os
 import random
@@ -91,8 +92,11 @@ def bits(*v):
 
 
 def c_format(value, places):
-    """printf of a double."""
-    return f"{value:.{places}f}"
+    """printf of a double. The original's library rounds halves up (508 values in the running game)."""
+    exact = decimal.Decimal(value)
+    return str(
+        exact.quantize(decimal.Decimal(1).scaleb(-places), decimal.ROUND_HALF_UP)
+    )
 
 
 def mesh_box(folder):

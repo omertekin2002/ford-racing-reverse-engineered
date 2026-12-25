@@ -628,3 +628,29 @@ fn screens_like_the_original() {
 fn screens_like_the_running_game() {
     like_the_original("ui-career_live.bin", 1, [600, 14_000]);
 }
+
+/// What the running game's 0x401b80 writes for `%0.0f` and `%0.1f`; the only cases of 508 where Rust's own rounding differs are the halves.
+#[test]
+fn decimals_like_the_running_game() {
+    for (value, places, text) in [
+        (0.5, 0, "1"),
+        (1.5, 0, "2"),
+        (2.5, 0, "3"),
+        (128.5, 0, "129"),
+        (180.5, 0, "181"),
+        (99.95, 0, "100"),
+        (0.25, 1, "0.3"),
+        (0.75, 1, "0.8"),
+        (0.05, 1, "0.1"),
+        (0.35, 1, "0.3"),
+        (12.25, 1, "12.3"),
+        (497.25, 1, "497.3"),
+        (0.0, 1, "0.0"),
+    ] {
+        assert_eq!(
+            super::records::decimal(f64::from(value as f32), places),
+            text,
+            "{value}"
+        );
+    }
+}

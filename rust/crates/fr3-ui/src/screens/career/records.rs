@@ -96,13 +96,15 @@ impl Records {
         let Some(p) = h.cx.career.profile() else { return };
         // 0x4a1e80: 1 km/h, 2 mph
         let distance = |metres: f32| {
-            if p.units == 1 {
-                format!("{metres:.0} {}", h.tree.texts.get(0x307))
+            let (length, unit) = if p.units == 1 {
+                (r(metres).get(), 0x307)
             } else {
-                format!("{:.0} {}", (r(metres) * 3.2808f32).get(), h.tree.texts.get(0x302))
-            }
+                ((r(metres) * 3.2808f32).get(), 0x302)
+            };
+            format!("{} {}", decimal(length, 0), h.tree.texts.get(unit))
         };
-        let spin = format!("{:.1} {}", p.best_wheelspin, h.tree.texts.get(0x30f));
+        let spin = decimal(r(p.best_wheelspin).get(), 1);
+        let spin = format!("{spin} {}", h.tree.texts.get(0x30f));
         let values = [distance(p.best_air), distance(p.best_drift), spin];
         let bar = h.tree.get("INFO_BAR_TYPE_1");
         for (id, text) in [("RECORD_NAME", 0x1dd), ("RECORD_VALUE", 0x2a9)] {
@@ -197,6 +199,15 @@ impl Records {
             }
         }
     }
+}
+
+/// `%0.<places>f` of the original's C library: halves go up, where Rust takes the even digit.
+pub(super) fn decimal(value: f64, places: usize) -> String {
+    let exact = format!("{value:.200}");
+    let rest = exact.split('.').nth(1).map_or("", |digits| &digits[places..]);
+    let half = rest.starts_with('5') && rest[1..].bytes().all(|b| b == b'0');
+    let value = if half { value.next_up() } else { value };
+    format!("{value:.places$}")
 }
 
 impl Screen for Records {
