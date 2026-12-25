@@ -203,8 +203,19 @@ fn add(w: &mut World, mut p: Prop) -> PropId {
     id
 }
 
+/// The cones that a mode puts on the road, one after the other.
+#[derive(Clone, Debug, Default)]
+pub struct Cones {
+    /// Measures of their model.
+    pub shape: PropShape,
+    /// Ground under the last one. Where the road has a hole or the cone stands beside the mesh, the original finds nothing and goes on with height and normal of the
+    /// query before, which are still on its stack.
+    pub ground: Ground,
+}
+
 /// 0x4da7a0: puts a prop of a mode (cone) at a lap fraction, `lateral` metres right of the centre, upright on the ground.
-pub fn add_mode_prop(w: &mut World, model: &PropShape, u: f32, lateral: f32) -> PropId {
+pub fn add_mode_prop(w: &mut World, cones: &mut Cones, u: f32, lateral: f32) -> PropId {
+    let model = &cones.shape;
     let at = line::at_offset(&w.line, u, lateral);
     let mut p = Prop::zero();
     p.subtype = FROM_MODE;
@@ -216,7 +227,8 @@ pub fn add_mode_prop(w: &mut World, model: &PropShape, u: f32, lateral: f32) -> 
     p.material = material(w, "RUBBER");
     p.flags = MODE_PROP | prop_flags::RESETTABLE;
     // 0x4d9770: upright on the ground, the lowest point of the box on it
-    let ground = w.geometry.query(at.x, at.z, &Ground::default());
+    let ground = w.geometry.query(at.x, at.z, &cones.ground);
+    cones.ground = ground;
     p.matrix = Mat::from_up_heading(ground.normal, 0.0);
     p.matrix.pos = vec3(at.x, (r(ground.height) - model.bounds[0].y).s(), at.z);
     p.start = p.matrix;

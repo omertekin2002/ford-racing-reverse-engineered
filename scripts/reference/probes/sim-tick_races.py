@@ -7,6 +7,8 @@ generator on every tick, from the loaded race over the countdown to the end or a
                                                     to artifacts/reference/work/sim-tick (WORK): NAME.json, NAME.raw (all numbers), NAME.bin (images of the whole world)
   $PY sim-tick_races.py keep NAME ...               copies NAME.json into the crate: tests/data/sim-tick_NAME.json
   $PY sim-tick_races.py live N NAME ...             the same controls in the running game: cars and props against the numbers of the emulator
+  $PY sim-tick_races.py stand N                     the cones of DRIVING_SKILLS and the tokens of SECONDS_OUT in the running game on the tracks where some of them
+                                                    have no ground: tests/data/sim-tick_stand.json
   $PY sim-tick_races.py list
 A NAME like r17 is a race drawn by lot with the seed 17 (`by_lot`): any track, cars, mode, level and laps, one or two players, manual gears, a changing row of the frame
 table, cars that are thrown about or put somewhere else, a race that is ended early. A NAME like ch_OLD_1 is the race of a challenge, cup_3_2 the second round of cup 3.
@@ -557,6 +559,8 @@ def main():
         return None
     names = a[2:] or list(dict(RACES, **oracle()))
     os.makedirs(WORK, exist_ok=True)
+    if a[0] == "stand":
+        return stand(Game, int(a[1]))
     if a[0] == "live":
         return live(Game, int(a[1]), names)
     # the game runs only while it makes snapshots
@@ -566,6 +570,41 @@ def main():
             made = [name for name in names[k : k + BATCH] if snapshot(g, name, lookup(name))]
         with multiprocessing.get_context("spawn").Pool(jobs, maxtasksperchild=1) as pool:
             pool.starmap(job, [(name, lookup(name)) for name in made], chunksize=1)
+
+
+# where the port found no ground under a cone or a token
+HOLES = dict(
+    DRIVING_SKILLS="ALASAF ALASAR ALASBF ALASBR DTOWN2R FWAY1F FWAY1R ICECF ICEDF ICEDR PACAF PACAR PACBF PACBR PACCF PACCR SUN1R TOPAN1F TOPAN1R TOPAN2F TOPAN2R",
+    SECONDS_OUT="FWAY1F FWAY1R JAPBR OVAL2F SUN1R TOPAN1F TOPAN2F TOPAN2R",
+)
+
+
+def stand(Game, n):
+    """Pose of each cone or token when the race is loaded, before the first tick: the cones in the order in which they were made, the tokens in that of the file."""
+    out = {}
+    with Game(n, ttl=3000) as g:
+        g.unlock_all()
+        for mode, tracks in HOLES.items():
+            for track in tracks.split():
+                g.race(track, mode=mode, ai=0, laps=1, difficulty=1)
+                found, e = [], g._u(g._u(g._u(0x8DB740 + (4 if mode == "SECONDS_OUT" else 36)) + 4))
+                while e:
+                    d = g._u(e + 4)
+                    if mode == "SECONDS_OUT":
+                        found.append(g.rd(d + 0x2C, 64))
+                        e = g._u(d + 0x10)
+                    else:
+                        if g.rd(d + 0xA8, 1)[0] & 8:  # a cone of the mode
+                            found.append(g.rd(d + 0x14, 64))
+                        e = g._u(d + 4)
+                rows = [b"".join(m[16 * i : 16 * i + 12] for i in range(4)) for m in found]
+                if mode != "SECONDS_OUT":
+                    rows.reverse()
+                out[f"{mode} {track}"] = "".join(f"{zlib.crc32(r):08x}" for r in rows)
+                print(mode, track, len(rows), flush=True)
+    with open(DATA + "stand.json", "w") as f:
+        json.dump(out, f, indent=0)
+        f.write("\n")
 
 
 def snapshot(g, name, spec):

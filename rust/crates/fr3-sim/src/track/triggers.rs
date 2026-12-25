@@ -1,7 +1,7 @@
 //! Triggers (`track-progress.md` 5). Owner: sim-track.
 
 use super::line;
-use crate::collision::props::{self, PropShape};
+use crate::collision::props::{self, Cones};
 use crate::modes;
 use crate::world::race::event;
 use crate::world::{Car, CarId, Subject, Trigger, TriggerId, World};
@@ -68,17 +68,17 @@ pub fn check(w: &mut World, car: CarId, forced: bool) {
     w.cars[car.i()].next_trigger = next;
 }
 
-/// 0x4ef490: adds a trigger in order of `u`, before those with the same one. `cone` is the shape that marks the ends of a gate; other kinds ignore it.
+/// 0x4ef490: adds a trigger in order of `u`, before those with the same one. `cones` mark the ends of a gate; other kinds ignore them.
 ///
 /// The cars get their first trigger by [`start`], after all triggers have been made.
-pub fn create(w: &mut World, kind: i32, u: f32, offset: f32, radius: f32, cone: Option<&PropShape>) -> TriggerId {
+pub fn create(w: &mut World, kind: i32, u: f32, offset: f32, radius: f32, marks: Option<&mut Cones>) -> TriggerId {
     let mut cones = [None; 2];
     let mut position = Vec3::ZERO;
     match kind {
         kind::GATE_LEAD | kind::GATE_MAIN => {
-            if let Some(shape) = cone {
+            if let Some(marks) = marks {
                 let ends = [(r(offset) - radius).s(), (r(offset) + radius).s()];
-                cones = ends.map(|end| Some(props::add_mode_prop(w, shape, u, end)));
+                cones = ends.map(|end| Some(props::add_mode_prop(w, marks, u, end)));
             }
         }
         kind::START_FINISH_LINE | kind::TARGET_POINT => position = line::at_offset(&w.line, u, offset),

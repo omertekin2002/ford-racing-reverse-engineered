@@ -5,7 +5,7 @@ mod create;
 
 pub use contact::first_contacts;
 pub use create::{
-    FIRST_LIMITS, add_mode_prop, add_track_props, build_segments, cone, create, create_segments, models, shape,
+    Cones, FIRST_LIMITS, add_mode_prop, add_track_props, build_segments, cone, create, create_segments, models, shape,
 };
 pub(crate) use create::{body_record, nearest};
 

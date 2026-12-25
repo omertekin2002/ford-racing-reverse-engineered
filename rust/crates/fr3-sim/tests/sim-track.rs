@@ -6,7 +6,7 @@ mod track;
 use fr3_base::mem::{Image, assert_same};
 use fr3_base::vec3;
 use fr3_formats::{scene, xbx};
-use fr3_sim::collision::props::PropShape;
+use fr3_sim::collision::props::{Cones, PropShape};
 use fr3_sim::track::progress::{self, distance_ahead, distance_between, touched, wrong_way};
 use fr3_sim::track::{positions, triggers};
 use fr3_sim::world::{CarId, Subject, Trigger, TriggerId, World};
@@ -264,10 +264,13 @@ fn gates_with_cones() {
     let mut w = want.clone();
     w.geometry = track::geometry("JAPBF", 0);
     w.triggers.clear();
-    let cone = marker_cone();
+    let mut cones = Cones {
+        shape: marker_cone(),
+        ..Cones::default()
+    };
     let mut gates = 0;
     for t in &want.triggers {
-        let made = triggers::create(&mut w, t.kind, t.u, t.offset, t.radius, Some(&cone));
+        let made = triggers::create(&mut w, t.kind, t.u, t.offset, t.radius, Some(&mut cones));
         let got = w.triggers[made.i()].clone();
         let cones = got.cones;
         assert_same(&Trigger { cones: t.cones, ..got }, t);

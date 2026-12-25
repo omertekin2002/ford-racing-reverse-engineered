@@ -644,6 +644,39 @@ fn recorded(name: &str, file: &str) {
     );
 }
 
+/// Cones and tokens on the tracks where some of them stand over a hole of the road or beside the mesh: there the original goes on with the ground under the one that
+/// was made before. Poses of the running game (`stand` of the probe).
+#[test]
+fn cones_and_tokens_without_ground() {
+    let all: Value = serde_json::from_str(include_str!("data/sim-tick_stand.json")).unwrap();
+    let mut bad = Vec::new();
+    for (name, want) in all.as_object().unwrap() {
+        let (mode, track) = name.split_once(' ').unwrap();
+        let args = serde_json::json!({"track": track, "car": "COBRA", "mode": mode, "laps": 1, "ai": 0});
+        let w = create_race(files::setup(&args, 1));
+        // before the first picture nothing has moved
+        let cones = w.props.iter().filter(|p| p.flags & 8 != 0).map(|p| p.start);
+        let tokens = w.bonuses.iter().map(|b| b.matrix);
+        let got: Vec<String> = cones
+            .chain(tokens)
+            .map(|m| {
+                let mut crc = Crc::new();
+                let words = [m.right, m.up, m.forward, m.pos].map(|v| [v.x, v.y, v.z]).concat();
+                crc.add(&words.into_iter().map(f32::to_bits).collect::<Vec<_>>());
+                format!("{:08x}", crc.value)
+            })
+            .collect();
+        let want = want.as_str().unwrap();
+        assert_eq!(want.len(), 8 * got.len(), "{name}");
+        let other = |i: &usize| got[*i] != want[8 * i..][..8];
+        let differ: Vec<usize> = (0..got.len()).filter(other).collect();
+        if !differ.is_empty() {
+            bad.push(format!("{name}: {differ:?} of {}", got.len()));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
 /// All races in the folder that `FR3_RACES` names.
 #[test]
 fn by_hand() {

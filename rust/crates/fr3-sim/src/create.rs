@@ -1,7 +1,7 @@
 //! Making a race: from the race record and the track to a [`World`] in race state 2, 0x49f610 (`race-flow.md` 3, 6).
 //! Owner: sim-core. Each area initialises its own state through the function named here.
 
-use crate::collision::props::{self, PropShape};
+use crate::collision::props::{self, Cones, PropShape};
 use crate::data::{CameraSet, CarModel, EffectSet, PropModel};
 use crate::replay::{self, Recording};
 use crate::track::ground::Geometry;
@@ -153,8 +153,12 @@ pub fn create_race(setup: Setup) -> World {
     let demo = setup.demo;
     let (mut w, made) = empty_world(setup);
     // 0x525eb0: triggers, tokens, cars. The record's list of triggers begins with the last gate of the file and ends with the finish line (0x49f590, 0x525e50)
+    let mut cones = Cones {
+        shape: made.shapes.marker_cone,
+        ..Cones::default()
+    };
     for g in made.gates.iter().rev() {
-        triggers::create(&mut w, g.kind, g.u, g.offset, g.radius, Some(&made.shapes.marker_cone));
+        triggers::create(&mut w, g.kind, g.u, g.offset, g.radius, Some(&mut cones));
     }
     triggers::create(&mut w, triggers::kind::START_FINISH_LINE, 1.0, 0.0, 0.0, None);
     modes::tokens::create(&mut w, &made.tokens, &made.shapes.token);

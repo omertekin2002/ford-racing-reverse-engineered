@@ -34,12 +34,14 @@ pub(super) fn in_play(token: &Bonus) -> bool {
 }
 
 /// 0x4ecd30 for every token of the race (kind, lap fraction, metres right of the centre), in the order of the file. `model`: the measures of
-/// [`MODEL`]. The original turns the order round when it reads the file and again when it makes the tokens, so its list has that of the file.
+/// [`MODEL`]. The original turns the order round when it reads the file and again when it makes the tokens, so the last one of the file is made first and the list has the order of the file.
 pub fn create(w: &mut World, tokens: &[(i32, f32, f32)], model: &PropShape) {
     let (record, scale) = body_record(w, model.bounds);
-    for &(kind, u, lateral) in tokens {
+    // where the original finds no ground it goes on with height and normal of the token before, which are still on its stack
+    let mut ground = Ground::default();
+    for &(kind, u, lateral) in tokens.iter().rev() {
         let at = line::at_offset(&w.line, u, lateral);
-        let ground = w.geometry.query(at.x, at.z, &Ground::default());
+        ground = w.geometry.query(at.x, at.z, &ground);
         let height = r(model.bounds[1].y) - model.bounds[0].y;
         let foot = vec3(at.x, ground.height, at.z);
         let token = Bonus {
@@ -57,6 +59,7 @@ pub fn create(w: &mut World, tokens: &[(i32, f32, f32)], model: &PropShape) {
         };
         w.bonuses.push(token);
     }
+    w.bonuses.reverse();
 }
 
 /// 0x4ed490 for every token: they turn, once in a second.
