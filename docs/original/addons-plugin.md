@@ -22,6 +22,7 @@ and settings; only its last block fits the shipped ini.
 | VSync=1, RefreshRate=0, FrameCap=0 | drawing at the monitor rate, race simulated in fixed frames (§3) | §3 |
 | Anisotropy=16 | none: linear min filters become anisotropic, but the game sets MAXANISOTROPY back to 1 (`415a08`) after the plugin has set 16 | no anisotropy (`render-world.md` 4.2) |
 | MSAA=0 | none | none |
+| (always) | depth buffer D24S8 (0x4b) in place of the game's D16 | 24 bit depth: pictures of coplanar and distant surfaces agree with 24 bits, not with 16 |
 | FOV=1.0 | no change | - |
 | Widescreen=1 | wider 3D view, vertical angle kept (§2.1) | §2.1 |
 | UndoExeWidescreen=1 | takes the exe's own 16:9 hex patch out: 106 runs of code restored, including all 853x480 coordinates | use the 640x480 coordinates and 4:3 angles everywhere; never the 853-wide values in `game/fr3.exe` |

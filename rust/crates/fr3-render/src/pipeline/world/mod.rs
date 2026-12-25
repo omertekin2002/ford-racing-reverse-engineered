@@ -81,7 +81,7 @@ impl Config {
 }
 
 /// Lights of a track (0x462170).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Lights {
     /// `SUNLIGHT` of the objects shape: light on cars and props.
     pub sun: Lighting,
@@ -89,6 +89,8 @@ pub struct Lights {
     pub flare: Option<([f32; 3], u32)>,
     /// Colour of the glint on the road, R, G, B, A.
     pub glint: [f32; 4],
+    /// Areas with a light of their own (tunnels, tree shade): triangles in x, z.
+    areas: Vec<(Lighting, Vec<[[f32; 2]; 3]>)>,
 }
 
 /// Colour as bytes, cut, and back.
@@ -121,7 +123,26 @@ impl Lights {
         let glint = sky
             .and_then(|s| set.light(s, "SPECULAR_REFLECTION"))
             .map_or(sun.diffuse, |light| bytes(light.colour));
-        Self { sun, flare, glint }
+        // 0x461c30: every light of the objects shape that names a group of triangles.
+        let areas = objects
+            .map_or(&[][..], |o| &set.shapes[o].lights)
+            .iter()
+            .filter_map(|light| {
+                let triangles = set.areas.get(usize::try_from(light.area).ok()?)?;
+                let own = Lighting {
+                    direction: light.direction,
+                    diffuse: light.colour,
+                    ambient: light.ambient,
+                };
+                Some((own, triangles.clone()))
+            })
+            .collect();
+        Self {
+            sun,
+            flare,
+            glint,
+            areas,
+        }
     }
 }
 
@@ -301,6 +322,21 @@ impl World {
         self.animations.apply(&mut self.scene);
     }
 
+    /// The light of the area at a position, if there is one (0x465550). It lights movable objects at once; cars blend
+    /// into it (`render-cars.md` 6).
+    pub fn light_at(&self, position: [f32; 3]) -> Option<Lighting> {
+        // Only cells with ground know the areas.
+        self.grid.cell(self.grid.cell_at(position)?).sector.as_ref()?;
+        let [px, _, pz] = position;
+        let inside = |[[x0, z0], [x1, z1], [x2, z2]]: &[[f32; 2]; 3]| {
+            (x1 - px) * (z0 - z1) - (z1 - pz) * (x0 - x1) >= 0.0
+                && (x0 - px) * (z2 - z0) - (z0 - pz) * (x2 - x0) >= 0.0
+                && (x2 - px) * (z1 - z2) - (z2 - pz) * (x1 - x2) >= 0.0
+        };
+        let area = self.lights.areas.iter().find(|(_, t)| t.iter().any(inside));
+        area.map(|(light, _)| *light)
+    }
+
     /// The sky dome of a view: the camera turns in it but never moves (0x51a8c0, 0x437300). First its solid part
     /// without Z, then the clouds, which test Z but do not write it.
     pub fn draw_sky(&self, frame: &mut Frame<'_>, view: &View, look: &Look) {
@@ -359,7 +395,9 @@ impl World {
                 if self.grid.cell_at(place) == Some(visible.index)
                     && let Some(shape) = self.prop_shape(&prop.model)
                 {
-                    queue.add(view, Object::new(&self.scene, shape, M4::from(&prop.matrix)));
+                    let mut object = Object::new(&self.scene, shape, M4::from(&prop.matrix));
+                    object.light = self.light_at(place);
+                    queue.add(view, object);
                 }
             }
         }
@@ -466,7 +504,7 @@ impl ModeProps {
                 continue;
             }
             let mut object = Object::new(&self.scene, shape, matrix);
-            object.light = light;
+            object.light = light.or_else(|| world.light_at(object.matrix.position()));
             if distance >= 100.0 {
                 object.opacity = Some(255 - ((distance - 100.0) * 0.02 * 255.0) as i32 as u8);
             }

@@ -506,11 +506,28 @@ fn upload(gpu: &mut Gpu, texture: &Texture<'_>) -> Option<TexId> {
         Storage::Dxt3 if gpu.block_textures() => Pixels::Dxt3(blocks()),
         _ => Pixels::Rgba(
             (0..mips.len())
-                .map(|level| decode_texture_mip(texture, level).ok())
+                .map(|level| {
+                    let mut pixels = decode_texture_mip(texture, level).ok()?;
+                    if texture.format_class == 2 && texture.storage == Storage::A8R8G8B8 {
+                        cut_to_a1r5g5b5(&mut pixels);
+                    }
+                    Some(pixels)
+                })
                 .collect::<Option<_>>()?,
         ),
     };
     Some(gpu.texture(texture.name, size, &pixels))
+}
+
+/// Uncompressed textures of class 2 (alpha on or off) go into the format A1R5G5B5 (0x424bd0); classes 1, 3 and 5 keep
+/// eight bits a channel.
+fn cut_to_a1r5g5b5(pixels: &mut [u8]) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        for c in &mut pixel[..3] {
+            *c = *c & 0xf8 | *c >> 5;
+        }
+        pixel[3] = if pixel[3] >= 128 { 255 } else { 0 };
+    }
 }
 
 fn read_part(part: &MeshPartGeometry<'_>, prelit: bool, buffer: &mut (Vec<MeshVertex>, Vec<u32>)) -> Part {
@@ -546,7 +563,7 @@ fn read_part(part: &MeshPartGeometry<'_>, prelit: bool, buffer: &mut (Vec<MeshVe
     let vertices: Vec<MeshVertex> = (0..count)
         .map(|i| {
             let c = &part.colors[i * 4..i * 4 + 4];
-            // 0x444630: 255 becomes 254, alpha stays.
+            // 0x444630: 255 becomes 254; alpha is that of the surface's colour, the one in the file is not used.
             let dim = |x: u8| x - (x >> 7);
             MeshVertex {
                 position: std::array::from_fn(|a| part.positions[i * 3 + a]),
@@ -555,7 +572,7 @@ fn read_part(part: &MeshPartGeometry<'_>, prelit: bool, buffer: &mut (Vec<MeshVe
                 } else {
                     std::array::from_fn(|a| part.normals[i * 3 + a])
                 },
-                colour: [dim(c[0]), dim(c[1]), dim(c[2]), c[3]],
+                colour: [dim(c[0]), dim(c[1]), dim(c[2]), (colour >> 24) as u8],
                 uv: [uv(part.uv0.as_ref(), i), uv(uv_dark, i), uv(uv_overlay, i)],
             }
         })

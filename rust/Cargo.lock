@@ -643,6 +643,10 @@ name = "fr3-input"
 version = "0.1.0"
 dependencies = [
  "fr3-api",
+ "fr3-base",
+ "fr3-career",
+ "fr3-formats",
+ "fr3-vfs",
 ]
 
 [[package]]

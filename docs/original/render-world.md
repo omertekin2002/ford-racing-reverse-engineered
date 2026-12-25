@@ -158,14 +158,13 @@ Because height is ignored, a tall object behind a low wall disappears in the ori
 
 f: 0x01 additive, 0x02/0x04 uses the colour word (0x04: self-lit), 0x08 specular, 0x10 reflective, 0x20 no effect, 0x40 overlay, 0x80 dark
 map. g: 0x01 animated UV, 0x08 skinned. The part decoder (`441020`) and the list builders read no other bit of f or g, so 0x20 and the other g bits can be ignored for drawing (g & 6 often marks sectors, g >> 4 has many values;
-their purpose in the exporter is UNVERIFIED). Prelit parts ignore the colour word.
+their purpose in the exporter is UNVERIFIED). Of the colour word prelit parts use only the alpha, as the alpha of all vertices (matters for translucent parts).
 
 Slot header flags (u16 at +0x2a for group 1, +0x3a for group 2): bit 0 **prelit** (vertex word is a colour; else a normal), bit 7 positions are world positions (draw
 with the identity matrix, add the slot's X/Z offset), 0x100 skinned. Group 1 is opaque, group 2 (count +0x38) translucent. This header bit, not a
 heuristic, decides prelit.
 
-Vertex colour: file bytes are R, G, B, A. The loader stores `c - (c >> 7)` for R, G and B (127 -> 127, 128 -> 127, 255 -> 254), alpha
-unchanged (all of 3005 sampled vertices). UV = i16 / 2048.
+Vertex colour: file bytes are R, G, B, A. The loader stores `c - (c >> 7)` for R, G and B (127 -> 127, 128 -> 127, 255 -> 254). **The alpha of the file is not used**: every vertex gets the alpha of the part's colour word (`444630`, `7ba49b`), 255 for parts without one (e.g. 0x7f on SHADOW_SKIDS6_DARK of TMONZA). UV = i16 / 2048.
 
 ### 4.2 Samplers
 
@@ -177,6 +176,8 @@ Texture flags word of `textures.DXT` (`44280a`..`4428d9`; the runtime byte is at
 | 0x40 | 0x10 | clamp V (else wrap) |
 | 0x80 | 0x20 | linear min and mag (else point) |
 | 0x100 | 0x40 | mip maps, linear between levels (else only the top level is used) |
+
+Formats (`4252d0`, table `63a038`): DXT textures stay as they are. Uncompressed ones (flag 0x10) become X8R8G8B8 (class 1, 5), A8R8G8B8 (class 3) or, for class 2, **A1R5G5B5**: each channel cut to 5 bits, alpha on from 128 (`424bd0`; e.g. ROCK_BANNERS_LAYERED of TROCK).
 
 Bits 0x200, 0x800, 0x1000 have nothing to do with addressing. **No anisotropy**: the plugin turns linear min filters into anisotropic ones and sets MAXANISOTROPY to 16 when it has made the device, but the game's own set-up sets it back to 1 afterwards (`415a08`); pictures agree. The bias given for every world
 texture is stage state 8 = -1.0 (0xbf800000): **LOD bias -1** on stage 0 of main and reflection views (`51ac50`, `51af70` set it; pass 2 inherits it);
@@ -262,6 +263,9 @@ direction (xyzw), +0x30 colour RGBA, +0x40 ambient RGBA, +0x54 light type index.
 * Flare: `SUNLIGHT` in the **SKYDOME** shape: D = normalise(-position); colour from +0x30, alpha 255. No such light: no flare. The glint sprite is then still drawn from the stored position, which is (0, 0, 0) at program start (nothing drawn)
   but **keeps the value of the last frame of the previous track that had one** (`465440` is its only writer): read from code, not seen live. 30 folders have none: ALASBF/R, ALASCF/R, BAYC, ICECF/R, JAPAF/R, JUNGB, SPRING, SPRING2, SUN1F/R and most of the `T...` circuits.
 * Glint colour: `SPECULAR_REFLECTION` in SKYDOME, its +0x30 colour with alpha; else the track light's colour.
+
+* **Light areas**: every light of `T_OBJECTS` whose word 10 names a group of triangles (`461c30`, in x, z; cells without ground know none). The first light, in file order, with a triangle around the position holds (`465550`, only one winding counts). Movable objects
+  (list `894d0c`) and props of the modes take its raw numbers at once wherever they stand (`464a00`; e.g. the markers of TMONZA, TSPRING, TSEBRING); placed scenery always has the global light; cars blend (`render-cars.md` 6).
 
 They light only parts with normals (cars, cones, a few props) and give the bloom its colour. They do not touch prelit parts.
 
