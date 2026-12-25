@@ -13,12 +13,14 @@
 pub mod challenge;
 pub mod content;
 pub mod cup;
+mod dat;
 pub mod profile;
 pub mod race_setup;
 pub mod rating;
 pub mod records;
 pub mod rewards;
 pub mod save;
+pub mod text;
 pub mod unlock;
 
 use fr3_base::rng::Lcg;

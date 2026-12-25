@@ -45,7 +45,7 @@ available from the first start (`REWARD_normal.DAT`, unused, is the retail progr
 
 ### 1.1 RULES.DAT record (0x521160; list node, data at +0x20; offsets from the node)
 
-`+0x20` ICON_FILENAME char[32] (first set to the mode name) · `+0x60` mode enum · `+0x64` UNLOCKED · `+0x68` MIN_CARS ·
+`+0x20` mode name char[32] · `+0x40` ICON_FILENAME char[32] · `+0x60` mode enum · `+0x64` UNLOCKED · `+0x68` MIN_CARS ·
 `+0x6c` MAX_CARS · `+0x70` MAX_LAPS · `+0x74` MULTIPLAYER · `+0x78` CUP_TEXT · `+0x7c` INGAME_TEXT_ENUM ·
 `+0x80` HELP · `+0x84` HOWTO · `+0x88` DESCRIPTION_TEXT (text enums) · `+0x8c` SPEECH_TYPE. MULTIPLAYER is 1 for all.
 

@@ -19,6 +19,28 @@ pub enum Item {
     Trophy = 12,
 }
 
+impl Item {
+    /// The kind with an original number.
+    pub fn from_number(number: i32) -> Option<Self> {
+        use Item::*;
+        const ALL: [Item; 12] = [
+            Car,
+            Challenge,
+            Competition,
+            Cup,
+            GameMode,
+            Liveries,
+            Movie,
+            PicturePack,
+            Shield,
+            Token,
+            Track,
+            Trophy,
+        ];
+        ALL.into_iter().find(|&k| k as i32 == number)
+    }
+}
+
 /// A byte per item, bit s = profile s; lists by [`Item`] number.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Unlocks {
