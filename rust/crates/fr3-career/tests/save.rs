@@ -43,3 +43,88 @@ fn reads_its_own_and_refuses_others() {
     assert_eq!(load(&mut c, &[]), Err(LoadError::Unreadable));
     assert_eq!(load(&mut c, &golden[..20]), Err(LoadError::WrongLayout));
 }
+
+/// Inserting times gives the same tables as 0x5327d0, down to the letters left over from older names.
+#[test]
+fn records() {
+    use fr3_career::records::RecordTable;
+    let golden = String::from_utf8(common::data("records.txt")).unwrap();
+    for line in golden.lines() {
+        let (ops, table) = line.split_once('|').unwrap();
+        let mut t = RecordTable::new(1);
+        for op in ops.split(' ') {
+            let f: Vec<&str> = op.split(',').collect();
+            let number = |i: usize| f[i].parse::<i32>().unwrap();
+            let inserted = t.insert(0, number(0) as usize, number(1), number(2), &f[3].replace('_', " "));
+            assert_eq!(i32::from(inserted), number(4), "{line}");
+        }
+        let mut mine = String::new();
+        for r in t.places[1..].as_flattened() {
+            let mut b = vec![u8::from(r.used), u8::from(r.player), u8::from(r.new), 0xdd];
+            b.extend(r.time.to_le_bytes());
+            b.extend(r.car.to_le_bytes());
+            b.extend(r.name.0.iter().flat_map(|u| u.to_le_bytes()));
+            mine.extend(b.iter().map(|x| format!("{x:02x}")));
+        }
+        assert_eq!(mine, table);
+    }
+}
+
+/// Splits a file into its chunks: position and length of their contents.
+fn chunks(file: &[u8]) -> Vec<(usize, usize)> {
+    let mut at = 28;
+    let mut out = Vec::new();
+    while at < file.len() {
+        let size = u32::from_le_bytes(file[at + 4..at + 8].try_into().unwrap()) as usize;
+        out.push((at + 8, size));
+        at += 8 + size;
+    }
+    out
+}
+
+/// Files with missing, moved, doubled and foreign chunks, cut or too long: the same chunks are read as by 0x4f84a0.
+#[test]
+fn damaged_files() {
+    let a = common::data("new_profile.sav");
+    let list = chunks(&a);
+    assert_eq!(list.len(), 223);
+    // Another file in which one byte of each chunk differs.
+    let mut b = a.clone();
+    let mark = |k: usize| list[k].0 + if list[k].1 == 100_000 { 104 } else { 0 };
+    for k in 0..list.len() {
+        b[mark(k)] ^= 1;
+    }
+    // Two chunks of each profile hold the numbers of cars and cups; the port has no field for them.
+    let fixed = |k: usize| (4..211).contains(&k) && matches!((k - 4) % 69, 16 | 17);
+    let mut base = Career::new(&common::game, 0).unwrap();
+    load(&mut base, &b).unwrap();
+    let golden = String::from_utf8(common::data("damaged.txt")).unwrap();
+    let mut n = 0;
+    for line in golden.lines() {
+        let f: Vec<&str> = line.split('|').collect();
+        let mut file = a[..28].to_vec();
+        for token in f[0].split(' ') {
+            if let Some((id, size)) = token.strip_prefix('x').and_then(|t| t.split_once(':')) {
+                let size: u32 = size.parse().unwrap();
+                file.extend(id.parse::<i32>().unwrap().to_le_bytes());
+                file.extend(size.to_le_bytes());
+                file.resize(file.len() + size as usize, 0);
+            } else {
+                let (from, to) = token.split_once('-').unwrap_or((token, token));
+                for k in from.parse::<usize>().unwrap()..=to.parse().unwrap() {
+                    file.extend(&a[list[k].0 - 8..list[k].0 + list[k].1]);
+                }
+            }
+        }
+        file.truncate(f[1].parse().unwrap());
+        let mut c = base.clone();
+        assert_eq!(load(&mut c, &file).is_ok(), f[2] != "0", "{line}");
+        let saved = save(&c);
+        let missing: Vec<usize> = (0..list.len()).filter(|&k| saved[mark(k)] != a[mark(k)]).collect();
+        let golden = f[3].split(' ').filter_map(|k| k.parse().ok());
+        let golden: Vec<usize> = golden.filter(|&k| !fixed(k)).collect();
+        assert_eq!(missing, golden, "{line}");
+        n += 1;
+    }
+    assert_eq!(n, 150);
+}
