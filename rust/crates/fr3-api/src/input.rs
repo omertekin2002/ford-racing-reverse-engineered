@@ -35,6 +35,10 @@ pub enum Action {
     ReplayPlayer = 33,
     /// Ends the intro (Enter, pad button 0).
     SkipIntro = 34,
+    /// Ends a movie (Escape, Enter, pad button 0).
+    SkipMovie = 35,
+    /// Any key, button or POV direction of player 1 while the demo runs.
+    EndDemo = 36,
 }
 
 /// The four events of a key or button and the one of an axis (`input-controls.md` 1.1).
