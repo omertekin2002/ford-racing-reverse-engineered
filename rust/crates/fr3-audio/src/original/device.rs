@@ -4,7 +4,7 @@
 //! [`Command`]s and gets back which one-shots have ended, so the device can run on another thread or in the browser's audio worklet
 //! ([`super::remote`]).
 //!
-//! The arithmetic is that of the software mixer in Windows' dsound.dll (Vista and later; `audio-effects.md` 2.4): third-order
+//! The arithmetic is that of the software mixer in Windows' dsound.dll (Vista and later; `audio-effects.md` 2.5): third-order
 //! interpolation between four frames, levels in steps of 0.1 dB, 4 ms from an old level to a new one, reverb before the rate conversion.
 
 use std::collections::HashMap;
@@ -97,14 +97,22 @@ impl Gain {
     }
 
     fn jump(&mut self, goal: [f32; 2]) {
-        *self = Self { now: goal, goal, ..Self::default() };
+        *self = Self {
+            now: goal,
+            goal,
+            ..Self::default()
+        };
     }
 
     fn next(&mut self) -> [f32; 2] {
         let now = self.now;
         if self.left > 0 {
             self.left -= 1;
-            self.now = if self.left == 0 { self.goal } else { [now[0] + self.step[0], now[1] + self.step[1]] };
+            self.now = if self.left == 0 {
+                self.goal
+            } else {
+                [now[0] + self.step[0], now[1] + self.step[1]]
+            };
         }
         now
     }
@@ -162,7 +170,10 @@ impl Buffer {
 
     /// Factors of the two sides (`FillDsVolumePan`).
     fn sides(&self) -> [f32; 2] {
-        [amplitude(self.volume - self.pan.max(0)), amplitude(self.volume + self.pan.min(0))]
+        [
+            amplitude(self.volume - self.pan.max(0)),
+            amplitude(self.volume + self.pan.min(0)),
+        ]
     }
 
     /// `StartFxProcessing`: the effect begins empty, 32 frames before the first one that is heard.
@@ -229,7 +240,11 @@ impl Buffer {
         for frame in out {
             let phase = self.phase as f32;
             let left = interpolate(self.window[0], phase);
-            let right = if self.sample.channels == 2 { interpolate(self.window[1], phase) } else { left };
+            let right = if self.sample.channels == 2 {
+                interpolate(self.window[1], phase)
+            } else {
+                left
+            };
             let gain = self.gain.next();
             frame[0] += left * gain[0];
             frame[1] += right * gain[1];
@@ -266,7 +281,13 @@ const BLOCK: usize = 512;
 impl Device {
     /// A silent device with `rate` frames per second.
     pub fn new(rate: u32) -> Self {
-        Self { rate, samples: HashMap::new(), buffers: Vec::new(), ended: Vec::new(), mix: vec![[0.0; 2]; BLOCK] }
+        Self {
+            rate,
+            samples: HashMap::new(),
+            buffers: Vec::new(),
+            ended: Vec::new(),
+            mix: vec![[0.0; 2]; BLOCK],
+        }
     }
 
     /// Frames per second.
@@ -291,7 +312,12 @@ impl Device {
                 self.buffers.clear();
                 self.ended.clear();
             }
-            Command::Play { buffer, looped, rewind, start } => self.on(buffer, |b| b.play(looped, rewind, start)),
+            Command::Play {
+                buffer,
+                looped,
+                rewind,
+                start,
+            } => self.on(buffer, |b| b.play(looped, rewind, start)),
             Command::Stop(buffer) => self.on(buffer, |b| b.playing = false),
             Command::Rewind(buffer) => self.on(buffer, |b| b.position = 0),
             Command::Volume(buffer, level) => self.on(buffer, |b| b.volume = level),
@@ -323,7 +349,9 @@ impl Device {
             let mix = &mut self.mix[..out.len()];
             mix.fill([0.0; 2]);
             for (id, buffer) in self.buffers.iter_mut().enumerate() {
-                let Some(b) = buffer.as_mut().filter(|b| b.playing) else { continue };
+                let Some(b) = buffer.as_mut().filter(|b| b.playing) else {
+                    continue;
+                };
                 if !b.mix(mix, self.rate) {
                     b.playing = false;
                     b.position = 0;

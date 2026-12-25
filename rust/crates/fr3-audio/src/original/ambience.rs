@@ -68,7 +68,11 @@ impl Ambience {
                     }
                     mixer.play(emitter, true, false);
                 }
-                animated.push(Animated { object, volume: sound.volume, emitters });
+                animated.push(Animated {
+                    object,
+                    volume: sound.volume,
+                    emitters,
+                });
             }
         }
         let mut statics = Vec::new();
@@ -85,9 +89,17 @@ impl Ambience {
                     mixer.play(emitter, true, false);
                 }
             }
-            statics.push(Static { sound, emitters, played: false });
+            statics.push(Static {
+                sound,
+                emitters,
+                played: false,
+            });
         }
-        Self { statics, animated, zones: files.reverb }
+        Self {
+            statics,
+            animated,
+            zones: files.reverb,
+        }
     }
 
     /// The update of the sound entities (0x4dc100, 0x4dc050, 0x4dbee0), once per pass before the cars.
@@ -97,7 +109,8 @@ impl Ambience {
             Some(l) if !l.trackside => Some(volume),
             _ => None,
         };
-        let set = |mixer: &mut Mixer, emitter, volume: Option<f32>| mixer.set_emitter_volume(emitter, volume.unwrap_or(0.0));
+        let set =
+            |mixer: &mut Mixer, emitter, volume: Option<f32>| mixer.set_emitter_volume(emitter, volume.unwrap_or(0.0));
         for (ear, listener) in mixer.ears.iter_mut().zip(&race.listeners) {
             ear.reverb = reverb::inside(&self.zones, listener.camera.pos);
         }
@@ -113,7 +126,9 @@ impl Ambience {
             if s.sound.looped == 0 {
                 // the second player's director comes first in the original's list
                 for (l, listener) in race.listeners.iter().enumerate().take(s.emitters.len()).rev() {
-                    let Some(car) = race.cars.iter().find(|c| c.car == listener.car) else { continue };
+                    let Some(car) = race.cars.iter().find(|c| c.car == listener.car) else {
+                        continue;
+                    };
                     if !near(s.sound.progress, car.u) {
                         s.played = false;
                     } else if !s.played {

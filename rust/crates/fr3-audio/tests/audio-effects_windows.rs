@@ -15,7 +15,12 @@ fn vectors() -> HashMap<String, Vec<i32>> {
         let (name, tail) = tail.split_at(usize::from(len));
         let (count, tail) = tail[1..].split_first_chunk::<4>().unwrap();
         let (values, tail) = tail.split_at(4 * u32::from_le_bytes(*count) as usize);
-        let values = values.as_chunks::<4>().0.iter().map(|&b| i32::from_le_bytes(b)).collect();
+        let values = values
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&b| i32::from_le_bytes(b))
+            .collect();
         sections.insert(String::from_utf8(name.to_vec()).unwrap(), values);
         rest = tail;
     }
@@ -57,18 +62,34 @@ fn rate_conversion_follows_the_mixer_of_windows() {
     assert_eq!(cases.len(), 7);
     for (name, want) in cases {
         let numbers: Vec<u32> = name[4..].split(' ').map(|n| n.parse().unwrap()).collect();
-        let [channels, frequency, rate] = numbers[..] else { panic!("{name}") };
-        let sample = Sample { rate: 22_050, channels: channels as u8, effects: false, pcm: pcm(&v["pcm"]) };
+        let [channels, frequency, rate] = numbers[..] else {
+            panic!("{name}")
+        };
+        let sample = Sample {
+            rate: 22_050,
+            channels: channels as u8,
+            effects: false,
+            pcm: pcm(&v["pcm"]),
+        };
         let mut device = Device::new(rate);
         device.run(Command::Sample(0, Arc::new(sample)));
         device.run(Command::Buffer(0, 0));
-        device.run(Command::Play { buffer: 0, looped: true, rewind: true, start: 1 });
+        device.run(Command::Play {
+            buffer: 0,
+            looped: true,
+            rewind: true,
+            start: 1,
+        });
         device.run(Command::Frequency(0, frequency));
         let mut out = vec![0.0; want.len() / channels as usize * 2];
         device.render(&mut out);
         let side = |frame: &[f32; 2]| if channels == 1 { vec![frame[0]] } else { frame.to_vec() };
         let got: Vec<f32> = out.as_chunks::<2>().0.iter().flat_map(side).collect();
-        let worst = got.iter().zip(want).map(|(a, &b)| (a - f32::from_bits(b as u32)).abs()).fold(0.0, f32::max);
+        let worst = got
+            .iter()
+            .zip(want)
+            .map(|(a, &b)| (a - f32::from_bits(b as u32)).abs())
+            .fold(0.0, f32::max);
         // The DLL adds up the place between two frames in single precision, times 0.55 and 0.79, and begins anew every 10 ms:
         // it drifts by some 1e-6 of a frame, here it does not. That is about one step of 16 bits on this loud noise.
         assert!(worst < 5e-5, "{name}: {worst}");

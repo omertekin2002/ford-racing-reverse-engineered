@@ -2,12 +2,13 @@
 
 Evidence marks: ASM = read from the machine code at the address given; EMU = the exe's own code run in `emu.py`; LIVE = memory of the running game **with a sound device**
 (`probes/audio-effects_live.py`: a private PulseAudio null sink; without a device every sound object stays empty). Probes:
-`probes/audio-effects_model.py` is an executable Python version of sections 3 to 6 and of the volume table; on randomised inputs it agrees with the exe in **every** case (EMU:
-1860 engine channels, 9600 tyre channels, 500 positions: frequencies equal to the Hz, volumes within 2e-7). `probes/audio-effects_vectors.json` holds the test vectors. `probes/audio-effects_mixer.py` runs the exe's own mixer,
-play, pause and resume on fake sound buffers (section 2.1, 2.2); `probes/audio-effects_checks.py` reads the live game (results screens, split screen). Where prose and model differ, the model is right.
+`probes/audio-effects_passes.py` runs whole passes of the exe with the plugin's hooks (mixer, events, ambience, cars, tyres) on random races and notes every call to a sound buffer. **The port `fr3-audio/src/original` makes the
+same calls bit for bit** (`tests/audio-effects_passes.rs`: 35672 calls in 600 passes on three snapshots, one player, split screen, reverb zones; another 247000 with other seeds): where prose and port differ, the port is right.
+`probes/audio-effects_model.py` is a Python version of sections 3 to 6 (1920 engine channels within 1 Hz, 9600 tyre channels, 500 positions) and makes `probes/audio-effects_vectors.json`. `probes/audio-effects_mixer.py` runs the bare exe's mixer
+on fake sound buffers (section 2.1, 2.2); `probes/audio-effects_checks.py` reads the live game (results screens, split screen). `probes/audio-effects_windows.py` runs Windows' own dsound.dll and dsdmo.dll (WIN), `probes/audio-effects_recording.py` takes a recording of the original apart (2.5).
 Music is only touched where it shares the volume mathematics. Which screen plays which cue: `ui-*.md`, `hud.md`, `modes-*.md`.
 
-`trunc` = toward zero (0x5336da), `rint` = nearest, ties to even (FISTP, 0x40a070). All floats are f32 in memory. clamp01(x) = min(1, max(0, x)).
+`trunc` = toward zero: 0x5336da, and also FISTP in 0x40a070, because the game's control word 0x1e7f truncates. All floats are f32 in memory. clamp01(x) = min(1, max(0, x)).
 
 ## 1. Samples
 
@@ -38,11 +39,12 @@ So what the race computes in one frame (section 9) is heard from the next frame 
 **Emitter** (0x38 bytes, made by 0x472160): +0 position, +0x10 velocity m/s, +0x24 minimum distance (1.0), +0x28 maximum distance (50.0), +0x2c listener or 0, +0x30 first channel. Setters: 0x4723f0 position, 0x472410 velocity, 0x472450 (min, max), 0x4723e0 listener.
 **Channel** (0xa0 bytes, 0x4731f0): +0 DirectSound buffer, +8 sample name, +0x4c flags, +0x54 state (0 to start, 1 playing, 2 stopped, 3 paused), +0x60 volume type, +0x68 wanted frequency, +0x6c frequency, +0x70 sample rate,
 +0x78 priority (always 1.0), +0x7c wanted volume (balance included), +0x80 wanted pan (always 0), +0x88 final volume, +0x8c final pan, +0x94 emitter, +0x9c next. New channels are in state 2.
-**Listener**: +0, +0x10, +0x20 the camera's three axis rows, +0x30 camera position, +0x40 **velocity of the car the camera follows** (not of the camera), +0x50 effect bits (section 8). Written by 0x4e4ba0 (from director_update 0x4e57a0) from the camera entity's matrix (+0x14) and the car's +0x54.
+**Listener**: +0, +0x10, +0x20 the camera's three axis rows, +0x30 camera position, +0x40 **velocity of the camera's mounting** (its +0x54: the car's velocity for a camera on a car; EMU), +0x50 effect bits (section 8). Written by 0x4e4ba0 (from director_update 0x4e57a0) from the camera entity's matrix (+0x14).
 There is one listener and one set of emitters per human, at least 1 (the demo, which has no human) and at most 2 (0x494180, 0x493c00).
 
 ### 2.1 Play, stop, pause
-- 0x472250(emitter, bits) play: loop flag = bit 0; if bit 1, stop and rewind first; state = 0. One-shots use 2, engine, tyre and ambient loops 1. A sound played again while it sounds starts over (one voice per channel).
+- 0x472250(emitter, bits) play: loop flag = bit 0; if bit 1, stop and rewind first; state = 0. One-shots use 2, engine, tyre and ambient loops 1. A sound played again while it sounds starts over (one voice per channel); with FR3AddOns it is rewound in every state, also paused (P:db20).
+  Stop (0x472300) does nothing to a channel in state 0: a loop that is started and stopped within one pass still starts.
 - 0x4733d0 stop: only from state 1; stops, rewinds, state 2.
 - 0x4722c0 pause all: every channel not in state 2 -> 3, position kept. 0x4722e0 resume all: 3 -> 0, playing on from the same position (EMU: no rewind; FR3AddOns exempts resumed channels from its rewind, P:db60). A channel that was in state 0 also becomes 3 and then 0. Interface sounds
   that are sounding are paused too; new ones start normally. LIVE: in the pause menu all race channels are 3 while the interface sounds keep playing (they start after the pause).
@@ -74,9 +76,9 @@ What the device gets:
 - pan p in -1..1: p >= 0: `-tab[trunc((1 - p) * 255)]` (left channel attenuated by that much), p < 0: `tab[trunc((1 + p) * 255)]` (right channel attenuated). The louder side is never raised; p = 0.5 is 10 dB down on the far side; |p| = 1 silences it.
 - frequency in Hz (playback rate = frequency / sample rate). Limits at 0x8b1330: device minimum * 1.2 and maximum * 0.95 = **120 and 190000** (LIVE).
 
-FR3AddOns (P:da70, at every start): a channel that is **started** (or resumed) while its buffer's frequency is below 1000 plays at its own sample rate (`PitchFloor`), and starting always begins at the first frame, except after a pause. This decides the pitch of all MISC and animated-ambience sounds: their wanted frequency is never set (0, raised to 120 by 2.3; LIVE), so they
+FR3AddOns (P:da70, at every start): a channel that is **started** (or resumed) while its buffer's frequency is below 1000 plays at its own sample rate (`PitchFloor`), and starting always begins at the first frame, except after a pause. This decides the pitch of all MISC sounds: their wanted frequency is never set (0, raised to 120 by 2.3; LIVE), so they
 **play at their recorded pitch, without Doppler**. A later change of an engine channel's frequency is applied as computed.
-The resampling and the summing of the voices are the operating system's; sum the voices linearly with clipping at full scale. UNVERIFIED: the interpolation quality of the original's Windows version.
+What the buffers make of these calls: 2.5.
 
 ### 2.3 Distance, pan, Doppler (0x473f20)
 d = |position - listener position|. d^2 >= max^2: volume 0. d = 0: full volume, pan 0 (EMU). If d > min: `volume *= clamp01((1 - (d - min) / (max - min))^2)` (full inside min).
@@ -103,6 +105,17 @@ The types are multiplied in whenever a volume is computed, i.e. every frame for 
 Profile volumes (0x4a1670, defaults 0.7 each, 1.0 without a profile): 2 race music, 3 menu music, 4 engine / effects (= master of everything in this document, also of the interface sounds), 5 speech.
 Race music plays at profile[2] * 0.8, menu music at profile[3] * 0.45 (always these two table cells), speech at profile[5] * balance[mode][10].
 
+### 2.5 The sound buffers (Windows' side)
+WIN = the code of dsound.dll and dsdmo.dll 10.0.19041.1 (x86, from Microsoft's symbol server) read and run. Windows Vista and later mix DirectSound buffers in this DLL; Windows XP did it in the kernel mixer, which was not looked at.
+- **Rate conversion** (0x32a50): third-order interpolation through four frames, no low-pass filter: `y = ((c3 t + c2) t + c1) t + x1` with c1 = x2 - x0/3 - x1/2 - x3/6, c2 = (x0 + x2)/2 - x1, c3 = (x3 - x0)/6 + (x1 - x2)/2; samples / 32768, step = 1 / f32(output rate / frequency). Two silent frames come first.
+- **Levels** (0x3372e): a table in steps of 0.1 dB: n = clamp(trunc((level + 5) / 10), -964, -1), factor = floor(65536 * 10^(n / 200)) / 65535, 1 at level 0. Left = level - max(pan, 0), right = level + min(pan, 0) (0x34a5a); a mono sample goes to both sides at full level (0x71613).
+- **A new level is reached in 4 ms**, in a straight line (0x64690); the first one of a buffer at once. A new frequency counts at once.
+- Effects run on the sample's own frames, **before** rate conversion, level and pan (CEffectChain 0x4c8ac). Each start clears them and feeds them the 32 frames before the first one (0x4c93a); when a one-shot ends or the effect goes off, the tail is cut.
+- The sum is a float; Windows' audio engine limits it. The port cuts at full scale.
+
+**Recorded** (`audio-effects_recording.py`): the original under Wine with the game standing still, FLORB, 13 to 16 loops, three times: the sum of the predicted voices leaves a rest of **-34 dB**; every voice above RMS 0.004 has the predicted level on both sides within 0.2 dB.
+(Wine has its own converter and rounds levels a little differently; it has no reverb.)
+
 ## 3. Engine (0x4948d0, once per frame and car)
 
 **Voice** of a car (0x4943f0, 0x1b0 bytes): one emitter per human with (5, 125); channels from the car's ENGSND record. For every `SOUND_INFO` of the record: types 1..5 from the car's bank, volume type 2; types 6..9 from GEN_ENG, volume type 3, **only for a human's car** (control 5 or 6).
@@ -117,21 +130,21 @@ Several cars with the same bank share the data, not the channels.
 
 Inputs: rpm = car +0xdc, speed = car +0xd4, top = car +0xd8 (top speed), gear = MODEL +0x11, load = MODEL +0x94 (smoothed engine load, `car-drivetrain.md`), thr = MODEL +0x30, MAX = ENGDATA +0x30 MAX_RPM.
 r = clamp01(rpm / MAX), L = clamp01(load), AI = control type 1, OT = the mode is OVERTAKE (4) (counted as "no" while the race state is 4, front end), V(x) = fade(x; EDIT_POINTS) * MAX_VOLUME, xf(..) = fade(L; ..).
-k = sample rate / START_RPM; **in neutral (gear 0) k *= max(0.95, L)**; k *= RPM_TO_HZ; f = rint(k * rpm). P = pitch modifier.
+k = sample rate / START_RPM; **in neutral (gear 0) k *= max(0.95, L)**; k *= RPM_TO_HZ; f = trunc(k * rpm). P = pitch modifier.
 
 | type | frequency | volume |
 |---|---|---|
-| 1 HIGH_LOADED | rint(f * P) | V(r) * xf(HIGH_LOAD_IN); 0 if OT and AI |
-| 2 HIGH_UNLOADED | rint(f * P) | **V(r) at any load**; only for an AI car outside OT: * xf(HIGH_LOAD_OUT) |
-| 3 LOW_LOADED | rint(f * P) | V(r) * xf(LOW_LOAD_IN); 0 if OT and AI |
-| 4 LOW_UNLOADED | rint(f * P) | V(r); AI outside OT: * xf(LOW_LOAD_OUT) |
-| 5 TICKOVER | rint(rint(k * R) * P), R = max(rpm, TICKOVER_RPM) | V(clamp01(R / MAX)) |
-| 6 GEARBOX_WHINE | trunc(rate / START_RPM * RPM_TO_HZ * w) | V(g) * g, g = clamp01(w / MAX) |
+| 1 HIGH_LOADED | trunc(f * P) | V(r) * xf(HIGH_LOAD_IN); 0 if OT and AI |
+| 2 HIGH_UNLOADED | trunc(f * P) | **V(r) at any load**; only for an AI car outside OT: * xf(HIGH_LOAD_OUT) |
+| 3 LOW_LOADED | trunc(f * P) | V(r) * xf(LOW_LOAD_IN); 0 if OT and AI |
+| 4 LOW_UNLOADED | trunc(f * P) | V(r); AI outside OT: * xf(LOW_LOAD_OUT) |
+| 5 TICKOVER | trunc(trunc(k * R) * P), R = max(rpm, TICKOVER_RPM) | V(clamp01(R / MAX)) |
+| 6 GEARBOX_WHINE | trunc(**f** / START_RPM * RPM_TO_HZ * w): the variable that held the rate holds f by then (0x494fe9; EMU), so the pitch goes with engine speed times axle speed | V(g) * g, g = clamp01(w / MAX) |
 | 7 SUPERCHARGER | f | L * MAX_VOLUME * thr * (1 - r) |
 | 8 TURBO | f + trunc(f * 0.5 * turbo * 0.00001), turbo = MODEL +0x58 (turbine speed) | MODEL +0x60 (pressure) / MAX_TURBO_PRESSURE * MAX_VOLUME (0 if that is 0) |
 | 9 WIND_NOISE | f * trunc(1 + abs speed / 300) | abs speed / top * (1 - MODEL +0xe8 slipstream) * MAX_VOLUME; never exists, section 1 |
 
-w = MODEL +0xac (driven axle rpm) * final drive * f32[SETUP + 0x14 + 4 * rows]: with the rows of GEARING_ARRAY this is the ratio of the **last but one** gear, whatever gear is engaged. The neutral factor does not apply to type 6.
+w = MODEL +0xac (driven axle rpm) * final drive * f32[SETUP + 0x14 + 4 * rows]: with the rows of GEARING_ARRAY this is the ratio of the **last but one** gear, whatever gear is engaged. The neutral factor gets into type 6 through f.
 Then frequency is clamped to 100..50000, volume to 0..1, volume * balance (type 2 or 3) is set, and the emitter gets the car's position (+0x44) and velocity (+0x54). There is **no smoothing**: load and rpm carry it.
 **Split screen**: the balance is multiplied in inside the loop over the listeners into the same variable (0x494e2f..0x494e37), so the second listener's engine channels get `volume * balance^2` (0.85 -> 0.7225 of the computed volume): the cars are
 quieter by 2.3 dB for player 2 (ASM; LIVE: ratio 0.85 on every engine channel of both cars).
@@ -200,12 +213,12 @@ No other sound belongs to the car: no horn, no landing, no gear change, no start
 Only for tracks listed in SND_TRKS.DAT (46). Files `DATA\ASCII\SOUND\<group>\<track>\`. Emitters per human. **Volume 0 while that human's camera is of sub type 2 ARTIST_TRACK or 14 TRACK** (0x4dad70): silent under trackside cameras (intro, replay, demo).
 
 **STATIC.DAT**: `:SOUND_EFFECT "sample" index, x, y, z, progress, volume, min, max, loop, play_type [n]`, index unused. Volume type 5, frequency = sample rate (so with Doppler).
-- loop = 1: played as a loop from the creation of the track on; every frame volume = volume * balance. (407 records)
-- loop = 0 (256 records): one-shot, triggered when a human's car is just before the point: `0 < progress - car.progress(+0x68) < 0.001` (0x4daaf0); armed again when the condition is false. It plays from the start. The difference is not wrapped at the line. A fast frame can jump over the window (0.001 lap = 3 m on 3 km), then there is no sound.
-  Split screen: the "armed" flag is shared by both players (0x4dbf60), and the player outside the window clears it, so while exactly one player is inside, the sound is restarted every frame and is heard from the moment that player leaves the window.
+- loop = 1: played as a loop from the creation of the track on (LIVE: also when a replay is loaded, whose first camera is a trackside one); every frame volume = volume * balance. (407 records)
+- loop = 0 (256 records): one-shot, triggered when a human's car is just before the point: `0 < progress - car.progress(+0x68) < 0.001` (0x4daaf0); armed again when the condition is false. It plays from the start. While that player's camera is a trackside one it is not started, but counts as played (0x4daa60). The difference is not wrapped at the line. A fast frame can jump over the window (0.001 lap = 3 m on 3 km), then there is no sound.
+  Split screen: the "armed" flag is shared by both players (0x4dbf60), the second player is looked at first (EMU), and the player outside the window clears it, so while exactly one player is inside, the sound is restarted every frame and is heard from the moment that player leaves the window.
 - play_type 1 always (242 of the 256), 2 every n-th lap (14 records, n = 2 or 3), 3 at random (none shipped; would draw from the game's generator): evaluated (0x4dab60) but **the result is ignored** (0x4dc00b compares a register with itself), so every pass plays.
 
-**ANIMATED.DAT**: `:SOUND_EFFECT <TRACK_ANIMATING_OBJECT type>, "sample", volume, min, max`: a loop (whatever the file flag says) on **each** animated track object of that type; each frame the position is the object's matrix translation (+0x40), velocity 0 (never set). Volume type 6, own pitch (2.2). A sample name that is missing from the bank is silent.
+**ANIMATED.DAT**: `:SOUND_EFFECT <TRACK_ANIMATING_OBJECT type>, "sample", volume, min, max`: a loop (whatever the file flag says) on **each** animated track object of that type; each frame the position is the object's matrix translation (+0x40), velocity 0 (never set). Volume type 6, frequency = sample rate (0x4db1a2; EMU), so the listener's own speed gives them Doppler. A sample name that is missing from the bank is silent.
 
 ## 7. Interface sounds (0x51ce00 play; 0x51ce20 the same but silent while a replay plays (0x524680 == 3); 0x51ce50 loop; 0x51ce70 stop)
 
@@ -239,7 +252,11 @@ Only for tracks listed in SND_TRKS.DAT (46). Files `DATA\ASCII\SOUND\<group>\<tr
 
 `REVERB.DAT`: `:SOUND_EFFECT x, y, z, radius`. The **camera** (listener position, not the car) of a player within the radius (d <= r) of any zone switches the effect on for that player's listener, else off (0x4dc100: director -> camera +0x44, every step; EMU: a 1 m zone at the camera counts, one at the car does not). 46 files, 415 zones in 36 of them. It applies to every channel with that listener whose sample has flag 4: engine, tyres and MISC, **not** the ambience (flags 0..3) and not the interface.
 When the effect changes, a sounding channel is stopped and started again without a rewind (P:bc30).
-Effect, DirectX WavesReverb after the voice's own rate conversion, before volume and pan: input gain -1 dB, reverb mix -8 dB, time 1500 ms, high-frequency ratio 0.3; dry signal at full level (`addons-plugin.md` 10). Not compared by ear or by recording.
+Effect: DirectX WavesReverb on the sample's own frames (2.5) with input gain -1 dB, reverb mix -8 dB, time 1500 ms, high-frequency ratio 0.3 (P:46058; EMU: these four reach SetAllParameters).
+
+WIN, `SVerbMonoToMonoShort` (dsdmo.dll 0x11790, all numbers 15-bit integers; port: `original/reverb.rs`, equal in every bit at the six rates of the banks): four delay lines with a decay of 60 dB in 1.5 s, whose ends pass two pairs of all-pass filters (factor 0.618)
+and go back damped. First delay 45 ms, each next one 1.189 times longer; 0.1155 of the sum of two of them is in the all-pass. **The dry sound does not stay at full level**: its factor is sqrt(1 - 10^(mix/10)) * 10^(gain/20) = 0.818, that is -1.75 dB, so a car also gets a little quieter in a tunnel.
+Under Wine this effect is an empty function.
 
 ## 9. Order and life cycle
 - Frame (0x49a530): mixer 0x472a90 (also music and speech) -> gameplay and ticks -> ambience update (entity list 0xb) -> engine and tyres 0x4948d0.
@@ -257,7 +274,7 @@ Fixed choices (ASM): class chosen 0x51d6c0: 0x89, 0x8f, 0x90, 0x92, 0x98 for cla
 reward kinds 1..12 (0x51d890): 0xd1, 0xd2, 0xd3, 0xd4, 0xdd, 0xda, 0xdb, 0xdc, 0xde, 0xdf, 0xe0, 0xe1; mode intro 0x51d9c0: `modes-special.md` 1.7; one lap to go 0x51da40: 0x65; welcome 0x51dbb0: 0x56, and if the speech volume is above 0.7 it is first set to 0.5.
 
 ## 11. Test vectors
-All in `probes/audio-effects_vectors.json`: `volume_table` (256), `crossfade` (24), `engine` (60: record, rate, inputs -> frequency, volume), `tyre_curve` (98), `tyres` (25 whole cars, 4 wheels -> all channels), `spatial` (40). Samples:
+All in `probes/audio-effects_vectors.json` (made at the game's control word; the samples below are older, their frequencies can be 1 Hz higher): `volume_table` (256), `crossfade` (24), `engine` (60: record, rate, inputs -> frequency, volume), `tyre_curve` (98), `tyres` (25 whole cars, 4 wheels -> all channels), `spatial` (40). Samples:
 
 | fade x | points | out |
 |---|---|---|
@@ -294,8 +311,7 @@ All in `probes/audio-effects_vectors.json`: `volume_table` (256), `crossfade` (2
 LIVE, JAPAF, 1 s after GO, camera at (55.9, 10.1, 358.0) facing +x, right row (-0.071, 0, -0.998): the opponent at (89.8, 8.4, 361.4), 19.4 m/s, HIGH_LOADED wanted 25365 Hz, 0.552 -> played 24142 Hz, 0.222, pan -0.168.
 
 ## 12. Not determined
-- UNVERIFIED: the exact sample-rate conversion, dithering and summing of DirectSound on the original's Windows. Only the volume, pan and frequency handed to the device are proven.
-- UNVERIFIED: the sound of WavesReverb (closed Microsoft code; only its four parameters are proven, P:46058 = -1, -8, 1500, 0.3), and whether its tail rings on when the effect is switched off or a one-shot ends.
-- Read from the code, not observed live: ambience one-shots and animated ambience, boost loop, waste gate and pops, a one-shot that waits for the listener (EMU), pauses other than the pause menu and the EXIT question, reverb switching.
+- UNVERIFIED: DirectSound of Windows XP (kernel mixer) and the limiter of Windows' audio engine after the sum. That a one-shot is cut at its end with the reverb on is read from dsound.dll, not heard.
+- Read from the code and run in the emulator, not observed live: ambience one-shots, boost loop, waste gate and pops, reverb switching, pauses other than the pause menu and the EXIT question.
 - `SPEECHXX.VPC` and `SND\speech.vpc` are not read by the code found.
 - 0x474d20 / 0x474c60 (distortion, echo of the exe) are never switched on; not specified. 0x474e00 (the exe's reverb) is what FR3AddOns replaces by WavesReverb (listener bit 4).

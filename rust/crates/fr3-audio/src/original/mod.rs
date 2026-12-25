@@ -119,7 +119,15 @@ impl Sound {
         let mut mixer = Mixer::default();
         mixer.balance = sounds::volumes(&*files).map_err(|e| e.to_string())?;
         let interface = interface::Interface::new(&mut mixer, &Bank::load(&files, "SND/UI.SPC")?);
-        let mut sound = Self { files, link, mixer, databases: None, interface, race: None, ended: Vec::new() };
+        let mut sound = Self {
+            files,
+            link,
+            mixer,
+            databases: None,
+            interface,
+            race: None,
+            ended: Vec::new(),
+        };
         sound.balance(Balance::Ui);
         sound.send();
         Ok(sound)
@@ -144,11 +152,24 @@ impl Sound {
             .find(|t| t.name.eq_ignore_ascii_case(race.track))
             .ok_or_else(|| format!("no track {}", race.track))?;
         let ambience = sounds::Ambience::load(&*files, &track).map_err(|e| e.to_string())?;
-        let folder = format!("SND/TRACK/{}/{}", LOCATIONS[track.location as usize], track.name.to_uppercase());
+        let folder = format!(
+            "SND/TRACK/{}/{}",
+            LOCATIONS[track.location as usize],
+            track.name.to_uppercase()
+        );
         let listed = ambience != sounds::Ambience::default();
-        let track_bank = |kind: &str| if listed { bank(&format!("{folder}/{kind}/{kind}.SPC")) } else { Ok(Bank::default()) };
+        let track_bank = |kind: &str| {
+            if listed {
+                bank(&format!("{folder}/{kind}/{kind}.SPC"))
+            } else {
+                Ok(Bank::default())
+            }
+        };
         let (static_bank, animated_bank) = (track_bank("STATIC")?, track_bank("ANIMATED")?);
-        let shared = cars::SharedBanks { engine: bank("SND/GEN_ENG.SPC")?, tyres: bank("SND/TYRES.SPC")? };
+        let shared = cars::SharedBanks {
+            engine: bank("SND/GEN_ENG.SPC")?,
+            tyres: bank("SND/TYRES.SPC")?,
+        };
         let (misc, interface) = (bank("SND/MISC.SPC")?, bank("SND/UI.SPC")?);
 
         let listeners = race.humans.clamp(1, 2);
@@ -212,7 +233,12 @@ impl Sound {
             SoundEvent::UiInRace(sound) if !replay => self.interface.play(mixer, sound),
             SoundEvent::UiInRace(_) => {}
             SoundEvent::UiLoop(sound, on) => self.interface.set_loop(mixer, sound, on),
-            SoundEvent::Place { id, position, velocity, volume } => {
+            SoundEvent::Place {
+                id,
+                position,
+                velocity,
+                volume,
+            } => {
                 if let Some(race) = &mut self.race {
                     race.places.play(mixer, id, position, velocity, volume);
                 }
@@ -243,7 +269,10 @@ impl Sound {
 
     fn fetch_ended(&mut self) {
         if let Link::Shared(device) = &self.link {
-            device.lock().unwrap_or_else(PoisonError::into_inner).take_ended(&mut self.ended);
+            device
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take_ended(&mut self.ended);
         }
     }
 

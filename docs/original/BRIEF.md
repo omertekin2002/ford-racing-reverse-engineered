@@ -32,7 +32,6 @@
 - Commands: finish within a couple of minutes each; run at most 2 parallel jobs (`CARGO_BUILD_JOBS=2`).
 - **Rounding of older emulator numbers.** Until 25 December 2026, 11:35 UTC, `Emu(...)` without `fpcw=` ran at 0x7f (24 bits, round to
   nearest) instead of the game's 0x1e7f (53 bits, truncation). Always pass `fpcw=0x1E7F`. Float results in the specs that came from these probes may be off in the
-  last digits; make them again before using them as exact test data: `addons-plugin_vectors`, `audio-effects_mixer`, `audio-effects_model`
-  (`audio-effects_vectors.json` is NOT remade yet: it needs a snapshot with sound on, see `audio-effects_live.py`), `camera_lib`, `camera_records`, `collision_dump`,
+  last digits; make them again before using them as exact test data: `addons-plugin_vectors`, `camera_lib`, `camera_records`, `collision_dump`,
   `collision_obstacles`, `collision_walls`, `effects_defs`, `render-cars_check`, `render-cars_trace`, `render-world_*`, `save-profile_*`, `track-progress_*`,
-  `ui-front_tables`. `camera_vectors.json` has been remade. The race traces and the collision, physics-core, AI and HUD vectors were made at 0x1e7f.
+  `ui-front_tables`. `camera_vectors.json` and `audio-effects_vectors.json` have been remade. The race traces and the collision, physics-core, AI and HUD vectors were made at 0x1e7f.

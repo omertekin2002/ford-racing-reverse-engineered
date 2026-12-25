@@ -218,7 +218,9 @@
   "CHANGE 'Mixer model is invented': include queued one-shots that start when the listener comes into range, loops restarting from their first frame after being inaudible, resume without a rewind, and updates once per simulation step rather than per drawn picture.",
   "ADD 'Split-screen sound quirks': the engine balance is applied twice for player 2, tyre volume for player 2 is fed from player 1's result, and ambient one-shots share one armed flag.",
   "ADD 'Impact and pop variants must draw from the game random generator' (0x592620): one draw per event even when inaudible, otherwise later random numbers diverge.",
-  "KEEP all other listed gaps. No title was found to be false from the original's side; the Rust audio code was not audited in this check."
+  "KEEP all other listed gaps. No title was found to be false from the original's side; the Rust audio code was not audited in this check.",
+  "CHANGE 'Mixer model is invented': the listener's velocity is that of the camera's mounting; animated ambience has a frequency and so Doppler; the gearbox whine follows engine speed times axle speed. See the corrected audio-effects.md.",
+  "DONE in fr3-audio/src/original (25 December 2026): gaps 01 to 05, 07, 09 to 16 on the audio side. They reach the player when fr3-play uses fr3_audio::original::Sound; 06 is the audio-music task."
  ],
  "unknowns": [
   "DirectSound's sample-rate conversion quality and summing on the original's Windows version; only parameters handed to the device are verified",
@@ -229,10 +231,8 @@
   "The private PulseAudio files used for the sound device are under artifacts/reference/work/audio-effects/pa; the setup command that recreates them was not run in its final script form"
  ],
  "still_unproven": [
-  "DirectSound's sample-rate conversion, dithering and summing on the original's Windows version. Only the volume, pan and frequency handed to the device are proven.",
-  "The audible result of WavesReverb, and whether its tail rings on after switching off or after a one-shot ends. Only its four parameters are proven.",
-  "Read from the code, not observed live: ambience one-shots and animated ambience, boost loop, waste gate and pops, reverb switching, and pauses other than the pause menu and the EXIT question.",
-  "The queued one-shot starting when the listener approaches is proven in the emulator and code only, not heard in a race. The emulator case ran the bare exe without FR3AddOns.",
-  "No recording of the original was compared with a synthesis from this specification."
+  "DirectSound of Windows XP (kernel mixer), and the limiter of Windows' audio engine after the sum",
+  "Read from the code and run in the emulator, not observed live: ambience one-shots, boost loop, waste gate and pops, reverb switching, pauses other than the pause menu and the EXIT question",
+  "The tunnel reverb was compared with Microsoft's code in the emulator only: Wine has no such effect, so no recording of the original contains it"
  ]
 }

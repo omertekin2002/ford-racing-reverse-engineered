@@ -13,12 +13,26 @@ pub fn write(command: &Command, out: &mut Vec<u8>) {
     };
     match command {
         Command::Sample(id, s) => {
-            put(0, &[*id, s.rate, u32::from(s.channels), u32::from(s.effects), s.pcm.len() as u32]);
+            put(
+                0,
+                &[
+                    *id,
+                    s.rate,
+                    u32::from(s.channels),
+                    u32::from(s.effects),
+                    s.pcm.len() as u32,
+                ],
+            );
             s.pcm.iter().for_each(|x| out.extend(x.to_le_bytes()));
         }
         Command::Buffer(id, sample) => put(1, &[*id, *sample]),
         Command::Clear => put(2, &[]),
-        Command::Play { buffer, looped, rewind, start } => {
+        Command::Play {
+            buffer,
+            looped,
+            rewind,
+            start,
+        } => {
             put(3, &[*buffer, u32::from(*looped), u32::from(*rewind), *start]);
         }
         Command::Stop(id) => put(4, &[*id]),
@@ -54,7 +68,12 @@ pub fn read(bytes: &mut &[u8]) -> Option<Command> {
         }
         1 => Command::Buffer(word()?, word()?),
         2 => Command::Clear,
-        3 => Command::Play { buffer: word()?, looped: word()? != 0, rewind: word()? != 0, start: word()? },
+        3 => Command::Play {
+            buffer: word()?,
+            looped: word()? != 0,
+            rewind: word()? != 0,
+            start: word()?,
+        },
         4 => Command::Stop(word()?),
         5 => Command::Rewind(word()?),
         6 => Command::Volume(word()?, word()? as i32),
@@ -68,5 +87,9 @@ pub fn read(bytes: &mut &[u8]) -> Option<Command> {
 /// Ended one-shots, as the worklet sends them: pairs of the buffer and the number of its start.
 pub fn read_ended(bytes: &[u8]) -> impl Iterator<Item = (u32, u32)> + '_ {
     let word = |b: &[u8]| b.iter().rev().fold(0, |n, &b| n << 8 | u32::from(b));
-    bytes.as_chunks::<8>().0.iter().map(move |b| (word(&b[..4]), word(&b[4..])))
+    bytes
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(move |b| (word(&b[..4]), word(&b[4..])))
 }

@@ -60,14 +60,22 @@ impl Places {
                 emitter
             };
             let voices: Vec<Vec<_>> = (0..count).map(|_| (0..listeners).map(&mut voice).collect()).collect();
-            Ring { next: voices.len().saturating_sub(1), voices }
+            Ring {
+                next: voices.len().saturating_sub(1),
+                voices,
+            }
         });
-        Self { rings, boosting: vec![None; cars] }
+        Self {
+            rings,
+            boosting: vec![None; cars],
+        }
     }
 
     /// 0x493f80.
     pub fn play(&mut self, mixer: &mut Mixer, id: u8, position: Vec3, velocity: Vec3, volume: f32) {
-        let Some(ring) = self.rings.get_mut(usize::from(id).wrapping_sub(1)) else { return };
+        let Some(ring) = self.rings.get_mut(usize::from(id).wrapping_sub(1)) else {
+            return;
+        };
         let Some(voice) = ring.take() else { return };
         for &emitter in &ring.voices[voice] {
             place(mixer, emitter, position, velocity);

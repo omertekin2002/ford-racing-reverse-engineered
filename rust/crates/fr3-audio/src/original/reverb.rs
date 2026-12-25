@@ -64,7 +64,10 @@ impl Coefficients {
         let third = step(second);
         let fourth = step(third);
         let share = f64::from(0.115_466_67_f32);
-        let pass = [round((third + first) as f64 * share), round((fourth + second) as f64 * share)];
+        let pass = [
+            round((third + first) as f64 * share),
+            round((fourth + second) as f64 * share),
+        ];
         let delays = [first - pass[0], third - pass[0], second - pass[1], fourth - pass[1]];
 
         let decibels = single(-3000.0 / (single(TIME) * rate)); // of a frame, in powers of ten
@@ -128,7 +131,13 @@ impl Reverb {
 
     /// One sample in, one out.
     pub fn process(&mut self, sample: i16) -> i16 {
-        let Self { k, lines, passes, line, pass } = self;
+        let Self {
+            k,
+            lines,
+            passes,
+            line,
+            pass,
+        } = self;
         let sample = i32::from(sample) >> 1;
         let dry = mul(sample, k.dry) >> 15;
         let wet = mul(sample, k.wet) >> 15;
@@ -151,7 +160,11 @@ impl Reverb {
         for i in 0..4 {
             let [now, before] = k.damping[i];
             let fed_back = mul(ends[i], now).wrapping_add(mul(lines[previous[i]], before)) >> 15;
-            lines[*line + i] = if i == 2 { fed_back.wrapping_sub(wet) } else { fed_back.wrapping_add(wet) };
+            lines[*line + i] = if i == 2 {
+                fed_back.wrapping_sub(wet)
+            } else {
+                fed_back.wrapping_add(wet)
+            };
         }
         *line = line.wrapping_sub(4) & (LINES - 1);
         *pass = pass.wrapping_sub(2) & (PASSES - 1);

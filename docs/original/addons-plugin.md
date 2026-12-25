@@ -377,7 +377,7 @@ change view, LB/RB gear down/up, Start pause.
 - **Tunnel reverb.** Zones: `DATA\ASCII\SOUND\<TRACK_GROUP_TYPE>\<track>\REVERB.DAT`, lines `:SOUND_EFFECT x, y, z, radius` (46
   tracks have the file, 10 of these hold no line, so **36 tracks have zones**). `4dc100` tests every step whether the player's listener is in at least one sphere (d <= radius); entering
   switches the effect on, leaving off, for all sounds of that listener with effect flag 4 (engine, tyres, collisions; `audio-effects.md` 8), not ambience. Effect: DirectX WavesReverb with input gain -1 dB, reverb
-  mix -8 dB, reverb time 1500 ms, high-frequency ratio 0.3. In DirectX's terms the dry signal stays at full level. When the effect
+  mix -8 dB, reverb time 1500 ms, high-frequency ratio 0.3. The dry signal goes down by 1.75 dB (`audio-effects.md` 8). When the effect
   changes the sound is stopped and started again (a looping one keeps looping).
 
 ## 11. Free camera (races only; keys read once per step, on the press)
@@ -407,7 +407,7 @@ Time step limited to 0.1 s. While on, the far plane is 30000 m instead of 4000 (
 
 ## 13. Not determined
 
-- Exact audible result of WavesReverb (Microsoft code); a rebuild needs a matching reverb with the parameters above (UNVERIFIED by ear).
+- WavesReverb: settled, `audio-effects.md` 8 (Microsoft's own code run in the emulator).
 - The rows for monitors other than 60 Hz come from the original function in the emulator, not from a live run.
 - Pads and rumble are from the code; no pad was available.
 - Announcer samples 55 and 56 are two of the ids 3..58, one per car, which all play the same file GEN12.wav (`music-speech-movies.md`); not listened to.

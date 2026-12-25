@@ -4,7 +4,7 @@
 The two DLLs (Windows 10.0.19041.1, x86) come from Microsoft's symbol server into artifacts/reference/work/audio-effects/windows and are checked by hash.
 They only run in the emulator and are never committed. OUT.bin holds the test vectors of rust/crates/fr3-audio/tests: sections of name, count and i32 or f32 values.
 Functions used: dsound 0x3372e DBToAmpFactor, 0x32a50 SRCFromInt16MonoSse2, 0x68130 SRCFromInt16GeneralSafe, 0x71613 SetMixFromChannelMaskF;
-dsdmo 0x11110 InitSVerb, 0x11260 SetSVerb, 0x11790 SVerbMonoToMonoShort. docs/original/audio-effects.md 2.4, 8."""
+dsdmo 0x11110 InitSVerb, 0x11260 SetSVerb, 0x11790 SVerbMonoToMonoShort. docs/original/audio-effects.md 2.5, 8."""
 
 import hashlib
 import math

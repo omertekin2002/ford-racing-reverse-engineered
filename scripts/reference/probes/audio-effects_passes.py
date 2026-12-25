@@ -75,6 +75,7 @@ class Sounds:
         s.of = {e.ru32(c): i for i, c in enumerate(s.channels)}
         n = len(s.channels)
         s.playing, s.looped, s.starts = [False] * n, [False] * n, [0] * n
+        s.effects = [0] * n
         s.own = [e.ru32(c + 0x70) for c in s.channels]
         s.frequency = list(s.own)
         table = e.ru32(e.ru32(s.channels[0]))
@@ -86,6 +87,19 @@ class Sounds:
             )
         for a in (0x475990, 0x475DA0):  # music and announcer
             e.hook(a, lambda _: 0)
+        # the effect object of a buffer: Release and SetAllParameters
+        code, methods, s.effect = e.alloc(16), e.alloc(64), e.alloc(16)
+        e.w(code, b"\xc3" * 16)
+        e.wu32(methods, *[code] * 3, code + 4)
+        e.wu32(s.effect, methods)
+        e.hook(code, lambda _: 0, pop=4)
+        e.hook(code + 4, s.parameters, pop=8)
+
+    def parameters(s, e):
+        want = (-1.0, -8.0, 1500.0, 0.3)
+        got = e.rf32(e.ru32(e.reg("esp") + 8), 4)
+        assert all(abs(a - b) < 1e-6 for a, b in zip(got, want, strict=True)), got
+        return 0
 
     def call(s, name, args):
         e = s.e
@@ -98,12 +112,14 @@ class Sounds:
         elif name == "GetStatus":
             e.wu32(a[1], int(s.playing[i]))
         elif name == "GetObjectInPath":
-            return 0x80004005
+            e.wu32(a[4], s.effect)
         elif name in OPS:
             value = 0
             if name == "Play":
                 s.playing[i], s.looped[i] = True, bool(a[3] & 1)
-                s.starts[i] += 1
+                # the plugin stops a sounding buffer to change its effect
+                change = [(OPS["Stop"], i, 0), (OPS["SetFX"], i, s.effects[i])]
+                s.starts[i] += s.log[-2:] != change
                 value = a[3]
             elif name == "Stop":
                 s.playing[i] = False
@@ -112,6 +128,8 @@ class Sounds:
                 value = a[1]
             elif name in ("SetVolume", "SetPan", "SetFX", "SetCurrentPosition"):
                 value = a[1]
+                if name == "SetFX":
+                    s.effects[i] = value
             s.log.append((OPS[name], i, value))
         return 0
 
@@ -161,20 +179,14 @@ def main():
     ]
 
     def camera(d):
-        return e.ru32(
-            e.call(e.ru32(0x8DCA00 + 0x68 * e.ru32(d)), eax=d, edx=8).eax + 4
-        )
+        return e.ru32(e.call(e.ru32(0x8DCA00 + 0x68 * e.ru32(d)), eax=d, edx=8).eax + 4)
 
     def filmed(d):
-        return e.ru32(
-            e.call(e.ru32(0x8DC9F8 + 0x68 * e.ru32(d)), eax=d, edx=6).eax + 4
-        )
+        return e.ru32(e.call(e.ru32(0x8DC9F8 + 0x68 * e.ru32(d)), eax=d, edx=6).eax + 4)
 
     def mounting(d):
         c = e.call(e.ru32(0x8DCA00 + 0x68 * e.ru32(d)), eax=d, edx=8).eax
-        return e.ru32(
-            e.call(e.ru32(0x8DC9EC + 0x68 * e.ru32(c)), eax=c, edx=3).eax + 4
-        )
+        return e.ru32(e.call(e.ru32(0x8DC9EC + 0x68 * e.ru32(c)), eax=c, edx=3).eax + 4)
 
     ears = [e.ru32(e.ru32(d + 4) + 0x74) for d in directors]
     snd.reset()
@@ -311,6 +323,9 @@ def main():
         # the race
         fake_state[0] = 4 if rng.random() < 0.05 else 3
         fake_mode[0] = 4 if rng.random() < 0.2 else mode
+        if zones and rng.random() < 0.15:
+            home = rng.choice(zones)[:3]
+            base = [[x + rng.uniform(-20, 20) for x in home] for _ in cars]
         for i, c in enumerate(cars):
             move(e, rng, c, base[i], n)
             if points and rng.random() < 0.3:
@@ -353,9 +368,7 @@ def main():
             total[op[0]] = total.get(op[0], 0) + 1
             out.u(*op)
         now = snd.states()
-        changed = [
-            i for i, (a, b) in enumerate(zip(now, last, strict=True)) if a != b
-        ]
+        changed = [i for i, (a, b) in enumerate(zip(now, last, strict=True)) if a != b]
         out.u(len(changed))
         for i in changed:
             out.u(i, *now[i])
@@ -431,9 +444,7 @@ def move(e, rng, c, home, n):
         hub = e.ru32(e.ru32(m) + 0x9C) + 0x10C * i
         wheel = e.ru32(hub + 0x100)
         e.w(hub + 0xFC, bytes([int(rng.random() < 0.85)]))
-        e.w(
-            hub + 0x106, bytes([surface if rng.random() < 0.7 else rng.randrange(45)])
-        )
+        e.w(hub + 0x106, bytes([surface if rng.random() < 0.7 else rng.randrange(45)]))
         e.wf32(wheel + 0xD4, rng.uniform(-0.2, 1.2), rng.uniform(-20, 120))
 
 
@@ -445,10 +456,7 @@ def car_state(e, out, c, tmp):
     out.u(*(e.ru32(c + o) for o in (0xDC, 0xD4, 0xD8)))
     out.u(struct.unpack("b", e.r(m + 0x11, 1))[0])
     out.u(
-        *(
-            e.ru32(m + o)
-            for o in (0x94, 0x30, 0x34, 0x38, 0xAC, 0xE4, 0x58, 0x60, 0xE8)
-        )
+        *(e.ru32(m + o) for o in (0x94, 0x30, 0x34, 0x38, 0xAC, 0xE4, 0x58, 0x60, 0xE8))
     )
     for i in range(4):
         hub = e.ru32(e.ru32(m) + 0x9C) + 0x10C * i

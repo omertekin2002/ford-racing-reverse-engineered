@@ -11,8 +11,12 @@
 //! [`fr3_decode_run`] and hands the commands [`fr3_decode_output`] points at back to the page, for the worklet. The
 //! worklet never calls these, and the worker never renders.
 //!
+//! The port of the original's sound uses the other half of this module, [`device`]; what is in this file goes with `fr3_audio::engine`.
+//!
 //! WebAssembly runs a module on one thread, and each export runs to completion, so the state lives in a
 //! thread-local.
+
+pub mod device;
 
 use std::cell::RefCell;
 

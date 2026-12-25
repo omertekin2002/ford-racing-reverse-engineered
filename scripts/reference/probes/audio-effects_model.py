@@ -25,7 +25,7 @@ def clamp01(x):
 
 
 def rint(x):
-    return round(x)  # Python's round is half-to-even, as FISTP
+    return int(x)  # FISTP (0x40a070) with the game's control word 0x1e7f truncates
 
 
 def fade(x, p, square=False):  # 0x520180: p = four edit points
@@ -84,7 +84,8 @@ def engine_channel(t, s, snd, car, rate):
     elif t == 6:
         w = car["top_ratio"] * car["final"] * car["axle"]
         g = clamp01(w * inv)
-        freq = int(rate / s["start_rpm"] * s["rpm_to_hz"] * w)
+        # the variable holds the frequency by engine speed here, no longer the sample rate (0x494fe9)
+        freq = int(freq / s["start_rpm"] * s["rpm_to_hz"] * w)
         v = vol(g) * g
     elif t == 7:
         v = L * s["max"] * car["thr"] * (1 - r)

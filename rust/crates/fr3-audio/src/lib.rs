@@ -1,4 +1,5 @@
-//! The game's audio, ported from `engine/src/audio/audioEngine.ts` and the bank selection of `engine/src/app.ts`.
+//! The game's audio. [`original`] is the port of the original's sound system, checked against its code call by call. The other modules are the
+//! earlier engine, which `fr3-play` uses until it switches over: ported from `engine/src/audio/audioEngine.ts` and the bank selection of `engine/src/app.ts`.
 //!
 //! - [`AudioEngine`] is the TypeScript `AudioEngine` over a pure-Rust software mixer that reproduces the WebAudio
 //!   graph it builds: engine sample layers crossfaded by revs and load, the wind and tyre-skid loops (or filtered

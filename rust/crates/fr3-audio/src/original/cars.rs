@@ -21,7 +21,9 @@ const FRONT_END: i32 = 4;
 const FREQUENCIES: [i32; 2] = [100, 50_000];
 
 /// Volume factor of the tyre samples (0x59141c).
-const TYRE_VOLUME: [f32; 15] = [0.0, 0.5, 1.0, 1.0, 1.0, 0.8, 0.6, 0.6, 0.8, 0.6, 0.6, 0.45, 0.5, 0.7, 0.7];
+const TYRE_VOLUME: [f32; 15] = [
+    0.0, 0.5, 1.0, 1.0, 1.0, 0.8, 0.6, 0.6, 0.8, 0.6, 0.6, 0.45, 0.5, 0.7, 0.7,
+];
 
 /// Tyre samples by surface (0x591458): the one that skids (0: any of 1 to 4) and the one that rolls.
 #[rustfmt::skip]
@@ -104,7 +106,11 @@ pub fn fade(x: f32, [a, b, c, d]: [f32; 4]) -> f32 {
     const QUARTER: f32 = 1.570_796_4;
     let part = |from: f32, to: f32| {
         let width = (r(to) - from).s();
-        let part = if width > 0.0 { (Real::ONE / width * (r(x) - from)).s() } else { 0.0 };
+        let part = if width > 0.0 {
+            (Real::ONE / width * (r(x) - from)).s()
+        } else {
+            0.0
+        };
         r(part.clamp(0.0, 1.0)) * QUARTER
     };
     if x < b {
@@ -159,7 +165,11 @@ fn engine_sample(record: &Record, sample: &EngineSample, car: &CarSound, mode: i
         3 => (pitched(frequency), loaded(record.sound.low_load_in)),
         4 => (pitched(frequency), unloaded(record.sound.low_load_out)),
         5 => {
-            let rpm = if car.rpm > record.tickover_rpm { car.rpm } else { record.tickover_rpm };
+            let rpm = if car.rpm > record.tickover_rpm {
+                car.rpm
+            } else {
+                record.tickover_rpm
+            };
             let frequency = r((r(per_rpm.s()) * rpm).s()).to_i32();
             (pitched(frequency), faded(unit((r(rpm) * inverse).s())).s())
         }
@@ -169,7 +179,10 @@ fn engine_sample(record: &Record, sample: &EngineSample, car: &CarSound, mode: i
             let frequency = Real::int(frequency) / sample.start_rpm * sample.rpm_to_hz * speed.s();
             (frequency.to_i32(), (faded(part) * part).s())
         }
-        7 => (frequency, (r(load) * sample.max_volume * car.throttle * (Real::ONE - revs).s()).s()),
+        7 => (
+            frequency,
+            (r(load) * sample.max_volume * car.throttle * (Real::ONE - revs).s()).s(),
+        ),
         8 => {
             let [turbine, pressure] = car.turbo;
             let full = record.max_turbo_pressure;
@@ -287,14 +300,7 @@ impl Cars {
 }
 
 impl Voice {
-    fn new(
-        mixer: &mut Mixer,
-        record: Record,
-        own: &Bank,
-        shared: &SharedBanks,
-        human: bool,
-        listeners: usize,
-    ) -> Self {
+    fn new(mixer: &mut Mixer, record: Record, own: &Bank, shared: &SharedBanks, human: bool, listeners: usize) -> Self {
         let mut tyres = [[None; 2]; 15];
         let mut tyre_emitters = Vec::new();
         for (kind, name) in TYRE_SAMPLES.iter().enumerate() {
@@ -333,7 +339,13 @@ impl Voice {
         for &emitter in &engine_emitters {
             mixer.play(emitter, true, false);
         }
-        Self { record, engine_emitters, engine, tyre_emitters, tyres }
+        Self {
+            record,
+            engine_emitters,
+            engine,
+            tyre_emitters,
+            tyres,
+        }
     }
 
     fn engine(&self, mixer: &mut Mixer, car: &CarSound, mode: i32, listeners: usize) {
@@ -363,7 +375,11 @@ impl Voice {
     /// 0x4951d0.
     fn tyres(&self, mixer: &mut Mixer, car: &CarSound, listeners: usize) {
         if !car.visible {
-            self.tyres.iter().flatten().flatten().for_each(|&c| mixer.set_volume(c, 0.0));
+            self.tyres
+                .iter()
+                .flatten()
+                .flatten()
+                .for_each(|&c| mixer.set_volume(c, 0.0));
             return;
         }
         let rates = self.tyres.map(|c| c[0].map(|c| mixer.sample_rate(c)));
@@ -377,7 +393,11 @@ impl Voice {
                 volume = mixer.balanced(channel, volume);
                 mixer.set_volume(channel, volume);
                 mixer.set_frequency(channel, sample.frequency);
-                let place = if sample.wheels > 0 { sample.place } else { vec3(0.0, 0.0, 0.0) };
+                let place = if sample.wheels > 0 {
+                    sample.place
+                } else {
+                    vec3(0.0, 0.0, 0.0)
+                };
                 let e = mixer.emitter_mut(self.tyre_emitters[kind][l]);
                 (e.position, e.velocity) = (place, car.velocity);
             }

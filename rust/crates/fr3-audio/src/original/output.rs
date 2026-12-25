@@ -24,7 +24,9 @@ impl Output {
     pub fn open() -> Result<Self, String> {
         let host = cpal::default_host();
         let device = host.default_output_device().ok_or("no audio output device")?;
-        let supported = device.default_output_config().map_err(|e| format!("audio output config: {e}"))?;
+        let supported = device
+            .default_output_config()
+            .map_err(|e| format!("audio output config: {e}"))?;
         let format = supported.sample_format();
         let mut config: StreamConfig = supported.into();
         if cfg!(target_arch = "wasm32") {

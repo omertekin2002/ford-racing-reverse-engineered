@@ -139,7 +139,11 @@ pub fn level(volume: impl Into<Real>) -> i32 {
 
 /// `SetPan` of a side -1..=1.
 fn pan_level(pan: f32) -> i32 {
-    if pan < 0.0 { level(Real::ONE + pan) } else { -level(Real::ONE - pan) }
+    if pan < 0.0 {
+        level(Real::ONE + pan)
+    } else {
+        -level(Real::ONE - pan)
+    }
 }
 
 /// Volume, pan and frequency at a listener (0x473f20). `None`: out of earshot; volume 0 with the old pan: not worth going on.
@@ -162,9 +166,16 @@ pub fn spatial(volume: f32, frequency: i32, e: &Emitter, ear: &Ear) -> (f32, Opt
         return (volume, None, frequency);
     }
     let pan = away.unit_len(distance).dot(ear.camera.right).s().clamp(-1.0, 1.0);
-    let before = e.position.minus(e.velocity).distance(ear.camera.pos.minus(ear.velocity));
+    let before = e
+        .position
+        .minus(e.velocity)
+        .distance(ear.camera.pos.minus(ear.velocity));
     let shifted = (r(340.0) - (r(distance) - before)) * 0.002_941_176_5_f32 * Real::int(frequency);
-    (volume, Some(pan), shifted.to_i32().max(FREQUENCIES[0]).min(FREQUENCIES[1]))
+    (
+        volume,
+        Some(pan),
+        shifted.to_i32().max(FREQUENCIES[0]).min(FREQUENCIES[1]),
+    )
 }
 
 /// 0x474140: sorts the keys from the largest to the smallest and takes the channels along.
@@ -235,11 +246,16 @@ impl Mixer {
 
     /// 0x4731f0: a stopped channel with volume 0 and without a frequency.
     pub fn channel(&mut self, emitter: EmitterId, sample: &Arc<Sample>, kind: Kind) -> ChannelId {
-        let known = self.samples.iter().position(|s| Arc::ptr_eq(s, sample)).unwrap_or_else(|| {
-            self.commands.push(Command::Sample(self.samples.len() as u32, sample.clone()));
-            self.samples.push(sample.clone());
-            self.samples.len() - 1
-        });
+        let known = self
+            .samples
+            .iter()
+            .position(|s| Arc::ptr_eq(s, sample))
+            .unwrap_or_else(|| {
+                self.commands
+                    .push(Command::Sample(self.samples.len() as u32, sample.clone()));
+                self.samples.push(sample.clone());
+                self.samples.len() - 1
+            });
         let id = ChannelId(self.channels.len() as u32);
         self.commands.push(Command::Buffer(id.0, known as u32));
         self.channels.push(Channel {
@@ -463,7 +479,12 @@ impl Channel {
             self.state = State::Playing;
             self.start = self.start.wrapping_add(1);
             let rewind = !std::mem::take(&mut self.resumed);
-            commands.push(Command::Play { buffer, looped: self.looped, rewind, start: self.start });
+            commands.push(Command::Play {
+                buffer,
+                looped: self.looped,
+                rewind,
+                start: self.start,
+            });
         }
     }
 }

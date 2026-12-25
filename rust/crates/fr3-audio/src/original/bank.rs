@@ -80,8 +80,18 @@ fn wave_file(file: &[u8], effects: bool) -> Option<Sample> {
                 let (channels @ 1..=2, rate, 16) = format? else {
                     return None;
                 };
-                let pcm = chunk.as_chunks::<2>().0.iter().map(|&b| i16::from_le_bytes(b)).collect();
-                return Some(Sample { rate, channels: channels as u8, effects, pcm });
+                let pcm = chunk
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|&b| i16::from_le_bytes(b))
+                    .collect();
+                return Some(Sample {
+                    rate,
+                    channels: channels as u8,
+                    effects,
+                    pcm,
+                });
             }
             _ => {}
         }

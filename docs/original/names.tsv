@@ -1576,3 +1576,6 @@
 00534448	c_acos	
 0053437e	c_atan	
 004d4c70	camera_mode	
+004daa60	ambient_start	plays only while the player's camera is not a trackside one
+004db150	ambient_channel_create	sets the sample rate as frequency for static and animated sounds
+004726c0	snd_init	volume table 0x8b1b40
