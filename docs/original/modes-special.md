@@ -19,7 +19,6 @@ An event 5 (race over) sent by any callback is appended and handled after the ti
 - a lap crossing in the frame in which the clock would reach 0 comes before the clock step: SKILLS / SECONDS_OUT are won (the "OUT OF TIME!" banner is still shown; EMU);
 - DRAFTING: draft and contact act before the pauses and the clock are stepped; RELAY: a draft event is used by the tick of the same frame;
 - OVERTAKE: a contact sets streak 0 and the 2 s cooldown before the passes of that frame are counted, so a pass in the frame of a contact raises the count but not the streak (EMU).
-(`modes-standard.md` section on the queue says "ascending": wrong.)
 
 The car list which the draft test and the AI neighbour search walk is ordered by **lap fraction** (car+0x68, descending), not by race place (0x4dd2c0: only its first sort reorders the list).
 
@@ -38,11 +37,10 @@ Lookup `value(track name, class, difficulty 1..3)`, track by case-insensitive na
 | SECONDS | 0x523e20 | SECONDS_OUT | **+0x158 TIME_CAR_GROUP** | multiplies the time |
 | SKILLS | 0x523e40 | DRIVING_SKILLS | **+0x158** | multiplies the time |
 | AIMOD | 0x523e60 | AI, modes 1, 2, 3, 5, 8 | +0x154 | AI level: replaces GAMEDATA CAR_BASE_DIFFICULTY_LEVEL when not 0 (0x4df860) |
-| RLMOD, DRMOD | 0x523e80, 0x523ea0 | loaded in modes 7 and 6 | +0x154 | **no effect** |
+| RLMOD, DRMOD | 0x523e80, 0x523ea0 | AI, modes 7 and 6 | +0x154 | base term of the AI engine power (`ai-driver.md` 4), replaces GAMEDATA's AI_RACELINE_POWER_BOOST / AI_DRAFTING_POWER_MODIFIER when not 0 |
 
-The AI value is chosen at session start (0x4ec300) into session +0x6c. Only two functions read it: 0x4df860 (modes 1, 2, 3, 5, 8) and 0x4eaae0 (mode 4). In modes 6 and 7 the AI level is
-GAMEDATA's `CAR_BASE_DIFFICULTY_LEVEL` for the difficulty. Likewise GAMEDATA's `AI_DRAFTING_POWER_MODIFIER` (session difficulty block +0xc0) and `AI_RACELINE_POWER_BOOST` (+0xc4) are stored but
-**never read** (byte search of the whole .text for the indexed access; only +0xbc AI_OVERTAKE_POWER_MODIFIER is, at 0x4eac51). The files' comments promise effects the program does not have.
+The AI value is chosen at session start (0x4ec300) into session +0x6c. Three functions read it: 0x4df860 (skill, modes 1, 2, 3, 5, 8), 0x4eaae0 (blocking, mode 4) and 0x4e0cd0 (engine power, modes 6 and 7: `[session+0xc0+level*0x48]`
+DRAFTING or `+0xc4` RACELINE power, replaced by +0x6c when that is not 0; read at 0x4e0d2e, 0x4e0eb6, 0x4e0d4a). In modes 6 and 7 the AI *level* is GAMEDATA's `CAR_BASE_DIFFICULTY_LEVEL` for the difficulty.
 AI level (0x4df860), car + 0x204 = clamp(base + (grid index * 0.2 * spread - 0.5 * spread), 0, 1), spread = CAR_DIFFICULTY_LEVEL_SPREAD.
 
 `DIFFMULT/*.DAT` (0x4d1600, lookup 0x4d1700(mode, difficulty, n)):
@@ -74,7 +72,7 @@ g = metres from this car's reference point to the target's along the track (prog
 **While the start line lies between the two cars there is no slipstream at all** (EMU: player u 0.998, target 0.002: 0; both past the line: 1).
 A candidate fails if g >= 45 or dx > 2. `strength = (g <= 22.5 ? 1 : 1 - clamp((g - 22.5) * 0.0444444455, 0, 1)) * clamp(1 - 0.5 * dx, 0, 1)`.
 EMU: g 5 -> 1, 22.5 -> 1, 30 -> 0.66667, 39.375 -> 0.25001, 44.9 -> 0.00445, 45.1 -> 0 (dx 0); g 10: dx 1 -> 0.5, 1.5 -> 0.25, 1.99 -> 0.005; g 30, dx 1 -> 0.33333.
-Reference points, not bumpers. No speed condition. Not sent while the body is inactive (body byte +2). (Strength also cuts the car's drag: car-tyres-suspension / drivetrain documents.)
+Reference points, not bumpers. No speed condition. Not sent while the body is inactive (body byte +2). (Strength has no effect on the car itself: drag, speed and power do not read it, `car-tyres-suspension.md` 13.)
 
 ### 1.5 Slipstream screen effect 0x4f2000(car)
 Only while the car is player controlled (type 5) and not in the attract demo. a = clamp(ve4 * 0.0500000007, 0, 1); b = a * (strength - 0.25) * 1.33333337. b <= 0: effect off; else on with intensity clamp(b, 0.1, 1), colour `[0x5b1cf4]`.
@@ -258,7 +256,7 @@ Boost control (0x50d782.., each physics substep, player only): new press -> 0x4f
 - held: charge = max(0, charge - T); car+0x1e4 = charge; if > 0: state = 2. (Every **substep** subtracts the whole frame time T: right at 50 frames/s and more, one substep a frame; twice as fast between 25 and 50 frames/s.)
 - released: car+0x1e4 = 0; state = charging ? 4 : charge > 0 ? 1 : 3.
 - car tick: car+0x1e4 != 0: model +0x74 = 2.0 (the same boost as RACING_BOOST) and the **looped MISC sound 6 BOOSTING** at the car (car+0x27c holds the voice); else +0x74 = 0, the loop is stopped and the callback cleared.
-So **any amount of charge can be used, for as long as the button is held**. Rivals never boost and get no power bonus. Details to keep: the state is 0 only before the first substep; it stays 2 when the charge runs out while held.
+So **any amount of charge can be used, for as long as the button is held**. Rivals never boost; their engine power has the RLMOD / AI_RACELINE_POWER_BOOST term of `ai-driver.md` 4. Details to keep: the state is 0 only before the first substep; it stays 2 when the charge runs out while held.
 
 ### 4.1 The drawn line (0x467f50 build at track load, 0x468b20 draw; EMU `probes/modes-special_line.py`)
 Ribbon 0.6 m wide centred on the racing line (offsets +0.3 and -0.3 m, 0x528d40), 0.08 m above the ground under each edge. Texture `RACELINE` (model set `3DDATA/MISC`), wrapped in u and v, linear, no mip maps.

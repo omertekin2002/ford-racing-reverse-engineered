@@ -311,7 +311,7 @@ No intro, no HUD, no countdown picture, no race speech; TV cameras. Keys (0x5255
 
 - Idle time `[0x590784]` += dt each pass, reset by any input, on every module other than START, in the pause modules and while a message box is open.
 - START open, race state 4, idle >= **60.0 s**: demo counter = counter + 1, 8 -> 1 (order AM_1 ... AM_7); keep the menu's race record (0x8d9730), profile and flow type; profile = none, flow = 1; module 0x19 (loading screen); load `AM_<n>.DAT`; create the session;
-  directors use TV cameras; render set 4 (no HUD: logo top left, "DEMO" top right, blinking "PRESS ANY KEY" at the bottom); in-game music; race state stays 2, so there is **no intro and no countdown**, the AI cars are off at once (control AI_ACTIVE, no hold).
+  directors use TV cameras; render set 4 (no HUD: logo top left, "DEMO" top right, "PRESS ANY KEY" at the bottom, nothing blinks, `hud.md` 2); in-game music; race state stays 2, so there is **no intro and no countdown**, the AI cars are off at once (control AI_ACTIVE, no hold).
 - Ends after **120.0 s** (sum of measured dt), on any key or when the window loses the focus: loading screen, session destroyed, everything restored, START again with music. Idle starts again at 0 (live: demos at 60.3 s and 247.7 s; first one ran 120.6 s of game time).
 
 ## 11. Random numbers

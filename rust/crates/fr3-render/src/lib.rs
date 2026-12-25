@@ -4,6 +4,7 @@
 
 pub mod geometry;
 pub mod math;
+pub mod pipeline;
 pub mod renderer;
 
 pub use geometry::{CompileOptions, CompiledGeometry, compile_model_geometry};

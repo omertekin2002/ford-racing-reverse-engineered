@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write docs/original/collision-vectors.json: complete inputs and ORIGINAL outputs (emulated, fpcw 0x7f) of the wall pass 504ff0,
+"""Write docs/original/collision-vectors.json: complete inputs and ORIGINAL outputs (emulated, fpcw 0x1e7f) of the wall pass 504ff0,
 the car pair 503830, the obstacle/car impulse with a fixed body, and the body-point pass 502760."""
 
 import json

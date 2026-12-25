@@ -63,7 +63,7 @@ that name (all LODs). Wheel order: 0 front left, 1 front right, 2 back left, 3 b
 
 ### 3.1 Hubs (`4dc6e0`)
 
-    hub.x    = WHEEL_SPACING(axle) (setup +0xfc front, +0x100 rear), negated for wheels 0 and 2; left as authored when the value is 0
+    hub.x    = WHEEL_SPACING(axle) (setup +0x100 front, +0x104 rear), negated for wheels 0 and 2; left as authored when the value is 0
     hub.y    = st[0x240 + 4w] (wheel travel) + axle[+0x28] (wheel radius)
     hub.yaw  = st[0x250 + 4w]  (steer angle, rad)
     hub.roll = st[0x260 + 4w]  (camber, rad)         z stays authored

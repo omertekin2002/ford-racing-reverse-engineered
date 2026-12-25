@@ -277,6 +277,15 @@ impl World {
 
     /// Same, with the caller's loader: afterwards [`Loader::touched`] tells which memory was needed.
     pub fn load_from(m: &mut Loader) -> Result<Self, Error> {
+        // the program's variables around those that are read, for fields that come later
+        for (at, len) in [
+            (0x58_f000, 0x7000),
+            (0x8d_9000, 0x3000),
+            (0x8e_0000, 0x4000),
+            (0x8e_c000, 0x1_0000),
+        ] {
+            m.note(at, len);
+        }
         let session_data = m.ptr(m.ptr(0x59_2278)? + 4)?;
         let flow = m.ptr(0x59_17b4)?;
 

@@ -24,7 +24,7 @@ EXE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../game/fr3.e
 
 
 class Emu:
-    def __init__(self, snap=None, fpcw=0x007F):
+    def __init__(self, snap=None, fpcw=0x1E7F):
         u = self.u = Uc(UC_ARCH_X86, UC_MODE_32)
         self.fpcw = fpcw
         self.trace = False

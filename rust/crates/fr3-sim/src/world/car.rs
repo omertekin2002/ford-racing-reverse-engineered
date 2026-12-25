@@ -137,6 +137,15 @@ original! {
         },
         /// Wheel effects, FL FR RL RR.
         0x280 wheel_effects: Option<Box<[super::effects::WheelEffects; 4]>>,
+        /// EXHAUST emitter of each exhaust point.
+        0x2f4 exhaust_emitters: [Option<super::effects::EmitterId>; 4],
+        /// BOOST emitters at the rear wheels.
+        0x308 boost_emitters: [Option<super::effects::EmitterId>; 2],
+        ;
+        /// Turn of the drawn wheels, -pi..=pi; the original keeps it in the nodes of the car model (`render-cars.md` 3.2).
+        wheel_spin: [f32; 4] = [0.0; 4],
+        /// Angle of the moving spoiler, rad (0x4dc480).
+        spoiler: f32 = 0.0,
     }
 
     /// An exhaust end of a car model, 0x1c bytes.

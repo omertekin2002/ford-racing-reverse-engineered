@@ -19,6 +19,7 @@ pub mod bank;
 pub mod biquad;
 pub mod engine;
 pub mod job;
+pub mod original;
 #[cfg(feature = "output")]
 pub mod output;
 pub mod param;

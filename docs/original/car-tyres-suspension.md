@@ -264,12 +264,12 @@ t = clamp(speed/60, 0, 1); c = lerp((0.85, 1.5, 1.25), (1.75, 3.1, 2.75), t) + |
 ## 13. Slipstream 0x511290 (first half, once per tick), MODEL+0xe8
 ```
 slip = 0;  o = me
-loop: o = next car ahead of o in race order (entity message 0x13); none: stop
+loop: o = the car before o in the session's car list 0x13 (by lap fraction, descending; not race order); at the head of the list: stop (no wrap at the line)
       if o.lap (car+0x64) <= my lap: continue;   gap = (o.lap - my.lap)*track length (wrapped into 0..length); if gap >= 45: continue
       lat = |lateral(o) - lateral(me)| (car+0x100 + car+0x104); if lat > 2.0: continue
       slip = (gap <= 22.5 ? 1 : 1 - clamp((gap - 22.5)*0.0444444455, 0, 1)) * clamp(1 - lat*0.5, 0, 1);  stop
 ```
-For slip > 0, human or AI cars (active, system state not 5) send message 12 with slip to the game mode (0x4ee650). **It has no physical effect**: drag, speed and power do not read it. It is a scoring input for the mode (DRAFTING, see the modes specs).
+For slip > 0, human or AI cars (active, system state not 5) send message 12 with slip to the game mode (0x4ee650). **It has no physical effect**: drag, speed and power do not read it (0x511290 only stores it and sends the message). It is a scoring input for the mode (DRAFTING, see the modes specs).
 
 Skid state for effects and sound 0x510b50 (state+0x210[i]): 0 unless |rpm| > 300 or |speed| > 5; l = clamp(slip*0.01, 0, 1) > 0.25: 2; then a = clamp(deg(W.d4)/90, 0, 1): > 0.5: 1, > 0.55: 3 (later tests overwrite).
 

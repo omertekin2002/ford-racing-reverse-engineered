@@ -134,7 +134,7 @@ p = clamp(p, 0, 2)    (mode 7: 0 .. 10)
 ```
 So a rival level with the player has only 0.45 (EASY) .. 0.81 (HARD) of its engine. If skill >= 0.9 and class != 3 OFFROAD, MODEL+0x150 = 1.2, which **has no effect**: no code reads it (whole substeps with a read watch, `ai-driver_mult150.py`: +0x154 is read by the engine torque 0x50e074, +0x150 never). In mode 4 the power has no base term: OTMOD and AI_OVERTAKE_POWER_MODIFIER act elsewhere (7.1).
 
-**Note on DRAFTING and RACELINE**: 0x4e0cd0 reads session+0x6c (DRMOD / RLMOD) and rows +0x40 / +0x44 in modes 6 and 7 (`mov eax,[edx+eax+0xc0]` at 0x4e0d2e, `+0xc4` at 0x4e0eb6, `+0x6c` at 0x4e0d4a). The function is missing from the decompiler's list, so searches there do not find it (modes-special.md 1.2 says "no effect": wrong); the emulator runs of modes 6 and 7 with different tuning values confirm the formula.
+**Note on DRAFTING and RACELINE**: 0x4e0cd0 reads session+0x6c (DRMOD / RLMOD) and rows +0x40 / +0x44 in modes 6 and 7 (`mov eax,[edx+eax+0xc0]` at 0x4e0d2e, `+0xc4` at 0x4e0eb6, `+0x6c` at 0x4e0d4a). The function is missing from the decompiler's list, so searches there do not find it; the emulator runs of modes 6 and 7 with different tuning values confirm the formula.
 
 **Cornering limit g** (0x4e1500) and **braking limit a** (0x4e17f0), every substep. A0[w], A4[w] = wheel W+0xa0 (lateral force at 14 degrees), W+0xa4 (longitudinal force at 14 % slip) of the tyre spec; thr, brk = MODEL+0x30, +0x34; surf = surface id under wheel 0; s = its AI grip modifier (1):
 ```

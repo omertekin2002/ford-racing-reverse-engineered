@@ -173,6 +173,12 @@ impl<'a> Loader<'a> {
         Ok(b)
     }
 
+    /// Remembers a range for [`Loader::touched`] as if it had been read, if the image has it. Structs note their whole
+    /// extent, so that an image made today still holds the fields that are added tomorrow.
+    pub fn note(&self, at: u32, len: u32) {
+        let _ = self.bytes(at, len);
+    }
+
     /// A value of any type at an address.
     pub fn get<T: Original>(&self, at: u32) -> Result<T, Error> {
         T::load(self, at)
@@ -675,6 +681,7 @@ macro_rules! original {
             const SIZE: u32 = $size;
             #[allow(clippy::int_plus_one)]
             fn load(m: &$crate::mem::Loader, at: u32) -> Result<Self, $crate::mem::Error> {
+                m.note(at, $size);
                 Ok(Self {
                     $( $f: $crate::original!(@load m, at, $size, $off, $t $(, $load)?), )*
                     $($( $p: $init, )*)?

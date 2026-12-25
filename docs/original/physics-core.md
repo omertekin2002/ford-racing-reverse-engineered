@@ -33,7 +33,7 @@ fn s(x: f64) -> f32 {                         // FSTP m32 with RC = chop
 }
 // exact chop of an f64 operation: r = a op b; e = exact error (two_sum, or mul_add); if e and r have opposite signs, next f64 toward 0
 ```
-The 24-bit setting (0x7f) of `emu.py`'s default is not what the game uses; pass `fpcw=0x1e7f`.
+`emu.py` uses the game's control word 0x1e7f by default. (It was 0x7f, 24 bits and nearest, when some of the older probes were written: vectors made with that differ in their last digits.)
 
 ## 2. Conventions
 

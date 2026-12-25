@@ -1546,3 +1546,33 @@
 00433120	net_interface_find	last non-loopback, or registry Interface
 00433fe0	net_search_start	sends type 8
 004bdef8	rcres_split_emblem	DNF unless results +4 and +8
+0042a0c0	mat_from_angles	yaw,pitch,roll
+0042a410	mat_from_angles_pos	zero_angles_skip_fsin
+0042a1b0	mat_from_yaw_pitch	
+0042a260	mat_from_yaw	
+0042a8b0	mat_from_quaternion	
+0042aa00	quaternion_from_mat	
+0042aec0	vec_to_yaw_pitch	
+0042afe0	vec_from_yaw_pitch	
+0042b030	vec_from_yaw	
+0042b0c0	spline_neighbours	
+0042b540	quaternion_slerp	
+0042b690	vec3_normalise_fast	length_not_stored
+0042b770	vec3_normalise_len_safe	
+0042b8c0	vec3_length_squared	
+0042b930	vec4_dot	
+0042b9f0	vec3_distance_xz	
+0042ba30	vec3_distance	
+0042ba80	vec3_distance_xz_sq	
+0042bac0	vec3_distance_sq	
+0042c5b0	vec4_times_mat4	
+0042c880	mat4_mul	
+0042cc40	mat_from_axis_angle	
+0053415d	c_floor	
+005343c4	c_ceil	
+00538faa	c_exp	ST0
+005342f9	c_pow	
+00534420	c_asin	
+00534448	c_acos	
+0053437e	c_atan	
+004d4c70	camera_mode	

@@ -12,6 +12,7 @@ pub mod cup_progress;
 pub mod field;
 pub mod front;
 pub mod game;
+pub mod gameflow;
 pub mod hud;
 pub mod menu;
 #[cfg(not(target_arch = "wasm32"))]

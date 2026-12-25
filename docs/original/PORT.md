@@ -4,31 +4,147 @@ The rebuild is a **port of `fr3.exe` + `FR3AddOns.asi`**, function by function, 
 code itself. The earlier Rust code (a port of the TypeScript guess) is replaced, not patched. `BRIEF.md` has the authority order and
 the tools; `gaps/<area>.json` lists what was wrong; specs win over gap texts, machine code wins over specs.
 
-## Crates
+## 1. Crates
 
 | crate | holds | depends on |
 |---|---|---|
-| `fr3-vfs`, `fr3-formats` | files and file formats (kept, corrected) | - |
-| `fr3-sim` (new) | everything that runs in `game_tick`: number model, RNG, world state, bodies, cars, tyres, drivetrain, collision, track line, AI, modes, race events, timers, cameras, effect particles. No IO, no clock, no graphics | formats |
-| `fr3-career` (new) | content lists (cars, tracks, names, limits), profiles, records, unlocks, cups, challenges, rewards, rating, statistics, the AUTOSAVE format, opponent choice | formats |
-| `fr3-ui` (new) | the .UI engine, text, every menu screen, the HUD. Input: ui events + read-only state. Output: a list of 2D primitives, 3D turntable requests, sound ids and commands | formats, sim, career |
-| `fr3-input` (new) | bindings, keyboard/pad/wheel events, shaping, repeat, rumble | - |
-| `fr3-video` (new) | ASF/WMV3/WMA decoding for the intro movies | - |
-| `fr3-render` | the Direct3D 9 pipeline of the original on wgpu | formats |
-| `fr3-audio` | software mixer, car/world/menu sounds, music, announcer | formats |
-| `fr3-play` | gameflow object, main loop and pacing, window, glue, `capture` | all |
+| `fr3-vfs`, `fr3-formats` | files and file formats (kept, corrected) | formats may use base |
+| `fr3-base` | number model, text numbers, random generators, vectors, memory images of the original | vfs |
+| `fr3-api` | plain data that crosses borders: input events, sound events, race draw state, 2D primitives. No logic | base |
+| `fr3-sim` | everything that runs in `game_tick`: world state, bodies, cars, tyres, drivetrain, collision, track line, AI, modes, race events, timers, cameras, effect particles, clock of the HUD queue. No IO, no clock, no graphics | api, base, formats |
+| `fr3-career` | content lists, profiles, records, unlocks, cups, challenges, rewards, rating, the AUTOSAVE format, race setup (opponents, liveries, grid, targets) | base, formats |
+| `fr3-ui` | the .UI engine, text, every menu screen, the HUD | api, base, career, formats, sim |
+| `fr3-input` | bindings, keyboard/pad/wheel events, vibration effects | api |
+| `fr3-video` | ASF/WMV3/WMA decoding for the movies | - |
+| `fr3-render` | `pipeline/`: the Direct3D 9 pipeline of the original on wgpu. The rest is old | api, base, formats |
+| `fr3-audio` | `original/`: software mixer, car/world/menu sounds, music, announcer. The rest is old | api, base, formats |
+| `fr3-play` | `gameflow/`: gameflow object, main loop and pacing, window, glue, `capture`. The rest is old | all |
 
-`fr3-physics` stays only until `fr3-play` no longer uses it, then goes.
+Old code (`fr3-physics`, the old modules of render, audio, play) must keep working until gameflow switches `fr3-play` over; then the task that owns
+the replacement deletes the old modules with their tests. New code never uses old code.
 
-## Rules for ported code
+## 2. Numbers
 
-- **Numbers.** The original runs x87 at 53-bit precision rounding toward zero; each f32 store truncates. The simulation
-  uses the `fr3-sim` number type that reproduces this, in the original's order of operations. Target: bit-identical. A tolerance in a
-  test needs a stated reason.
-- **Order and state.** Keep the original's update order and state fields. Name things for what they are and put the original address in
-  the doc comment (`/// 0x50c910`), with constants as the exe has them.
-- **Quirks are features.** Reproduce the original's bugs as they show to the player. Only a crash or memory corruption of the original
-  is not reproduced; list each in `docs/original/deviations.md` with what the port does instead.
-- **Plugin on.** FR3AddOns.asi with the shipped ini is part of the original.
-- **Targets.** Everything also builds for `wasm32-unknown-unknown`; library crates have no native-only dependency.
-- **Tests** compare with data taken from the original (vectors in this folder or `scripts/reference/probes`), never with `engine/`.
+The original computes on the x87 with 53 bits, **rounding toward zero**, and every store to an f32 truncates (control word 0x1e7f). It is the same in the
+simulation, the menus and the HUD. Use `fr3_base`:
+
+- `r(x)` loads an f32, `+ - * /`, `.sqrt()` and comparisons work on the stack value (`Real`), `.s()` stores. `(r(a) * b + c).s()`. `a * b` on two plain `f32` is a bug.
+  What is stored and what stays on the stack comes from the listing: `scripts/reference/probes/physics-core_sym.py ADDR` prints one expression per store (`=S`).
+- Float to integer: `.to_i32()` truncates (0x40a070 and the FISTP after 0x5336da are the same thing here). `.floor()`, `.ceil()`, `.frac()`.
+- `sin cos tan atan2 atan asin acos ln exp powf f2xm1 y_log2` are the x87 instructions or the exe's C library. Do not use `f32::sin` and friends.
+- `Vec3`, `Mat`: every method is one function of 0x42a0c0..0x42cfb0 in its operation order; look there before writing your own dot product.
+  Rows of a matrix are right, up, forward, position; body to world is `m.rotate(v)`. Angular signs: `physics-core.md` 2.
+- Text numbers of all .DAT files: `fr3_base::text::parse_f32` (`1.75` is 1.7499999). The .UI files round differently (`ui-engine.md` 3.2).
+- Proof: `fr3-base/tests`: basic operations equal a real x87 bit for bit on millions of inputs, the library equals the original's own functions, and the same tests pass on wasm32.
+  The emulator's FYL2X is less exact than hardware (last bits of `powf`, `ln` as f64); its FSIN reduces large arguments with the exact pi, hardware with 66 bits. Neither shows in a stored f32 in practice.
+
+Target: **bit-identical**. A tolerance in a test needs a stated reason.
+
+## 3. The world and its images
+
+`fr3_sim::World` is the complete state of a race. Each struct is declared with `original!`: field, original offset, type. That gives a loader from memory of the original, a bit comparison
+with the path of each difference, and a zero value. Cars, models, drivers and slots 0..5 share one index (`CarId`, the grid index).
+
+```
+PY=~/.local/share/fr3-tools/venv/bin/python;  D=rust/crates/fr3-sim/tests/data
+$PY scripts/reference/world_dump.py SNAPSHOT $D/x.bin --ticks 1,2,60 --script "0:t=1"          # states "start", "1", "2", "60"
+$PY scripts/reference/world_dump.py SNAPSHOT $D/x.bin --around 0x4fdbf0 --hit 2 --after-ticks 5   # states "before", "after" of one call, prints its arguments
+```
+```rust
+let mut w = World::load(&Image::state(FILE, "before")?)?;
+my_function(&mut w, car);
+assert_same(&w.bodies, &World::load(&Image::state(FILE, "after")?)?.bodies);
+```
+- `world_dump.Dump` does the same inside a probe (any emulator state, extra memory for arguments). So **each area is tested alone**: the state before comes from the original, no other area has to work.
+- Clean snapshot of a race at GO: `artifacts/reference/work/numeric-oracle/snapA` (JAPBF, COBRA, RACING). Others: `navigate.py N race TRACK --car .. --mode .. --snapshot DIR`; delete them when done.
+- Images already in `fr3-sim/tests/data`: `japbf_racing` (start, 1, 2, 5, 60; full throttle from GO), and every other mode 150 ticks after GO: `florb_boost` (with props), `alas_elimination` (snow), `oval_overtake`, `oval_duel`, `oval_drafting`, `jap_raceline`, `jap_relay`, `jap_skills`, `jap_seconds_out`, `jap_timeattack`. An image is 100 to 250 KB; keep a crate's data below about 5 MB,
+  put many calls into one file as states (a state stores only what differs), not many files.
+- Not in an image: walls and ground (`track::ground::Geometry`, from the track files), the overlay queue, the replay. Mode blocks other than the running mode's are zero.
+- Race flow end to end: `trace.py` JSON and `numeric-oracle-traces.json` (`numeric-oracle.md` 7).
+
+Frame table row: 13 (0.0166 s) at 60 Hz, which every trace uses; 1 (0.0083 s) at 120 Hz and more, and when the refresh rate is unknown.
+
+## 4. Borders
+
+| from | to | how |
+|---|---|---|
+| devices | `fr3-input` | `Devices` once per main-loop pass; `Input::poll` gives `api::input::InputEvent`s in the original's order |
+| input | sim | `fr3_sim::controls::apply(world, event)` for each event **before** the tick |
+| input | ui | `Ui::input(events, raw, cx)` |
+| gameflow | sim | `create::create_race(Setup)`, `tick::game_tick(world)`, `world.speaking` before each tick, `session::{skip_intro, request_end, write_results}` |
+| sim | audio | `world.output.sounds` (events, in order; the caller empties it) and `sound::race_sound(world)` once per pass |
+| sim | input | `world.output.rumble` and `wheel_force` into `Input::feedback` |
+| sim | render | `draw::race_draw(world)` after each tick: a plain copy. Between ticks gameflow interpolates the matrices of cars and cameras (`addons-plugin.md` 3) and passes `new_step = false` |
+| sim | HUD | `Hud::draw(&world, ..)` reads the world directly; the queue of banners and digits is `world.overlay`, its clock is `overlay::update` in the tick |
+| ui | render | `api::ui2d::DrawList`: pictures, fills, text, lines, clips, `Model` views, and `Scene(n)` where race view n belongs. Coordinates before the wide-screen rule; the renderer applies it by `Layer` |
+| ui | audio | sound events appended in order |
+| ui | gameflow | `Outcome::Done(values)` or `Back`. Screens never choose the next screen; gameflow routes (`race-flow.md` 3, 4) |
+| career | ui, gameflow | `Career` (profiles, content, unlocks, records, cups). The game random generator lives in `Career::rng` in the menus and in `World::rng.game` during a race: gameflow moves it there and back |
+| career | sim | `race_setup::Race` (entrants, grid, tuning, targets) -> gameflow builds `create::Setup` with the records of `fr3_sim::data` |
+| files | everyone | a function from upper-case path with `/` to unpacked bytes; no crate but `fr3-play` does IO |
+
+Texts travel as ids (`overlay::Word::Id`) or are resolved in `fr3-ui`; the simulation does not know the language.
+`todo!("task: 0xADDR")` marks each function that a task still has to write, with a signature the callers may already use. No `todo!` may be left in a task's files when it is finished.
+
+## 5. Tasks and their files
+
+S = `rust/crates/fr3-sim/src`. "World file" = the state structs the task keeps (section 6). Tests and test data named after the task (`tests/<task>*.rs`, `tests/data/<task>*`) belong to it, in every crate.
+
+| task | owns | world file | specs |
+|---|---|---|---|
+| formats-content | `fr3-vfs`, `fr3-formats` | - | content-inventory, save-profile 4 (time tables), render-cars 4, 12 (file side), effects 2, camera 7.1 |
+| sim-core | S/`tick.rs core/ create.rs data.rs replay.rs draw.rs sound.rs lib.rs` | `mod.rs ids.rs body.rs` (not Wheel), `car.rs` (not Driver), `records.rs` | physics-core, numeric-oracle, race-flow 5, 6, 9 |
+| sim-tyres | S/`tyres/` | Wheel in `body.rs` | car-tyres-suspension |
+| sim-drivetrain | S/`drivetrain/` | `model.rs` | car-drivetrain |
+| sim-collision | S/`collision/`, S/`track/ground.rs` | `props.rs` | collision |
+| sim-track | S/`track/` (not `ground.rs`), `data::track_line` | `track.rs`, `camera::ghost` | track-progress |
+| sim-ai | S/`ai/` | Driver in `car.rs` | ai-driver |
+| sim-modes | S/`modes/{mod,racing,elimination,duel,time_attack}.rs`, S/`session.rs`, S/`faders.rs` | `race.rs`, their blocks in `modes.rs` | modes-standard, race-flow 6, 8, 12 |
+| sim-modes-special | S/`modes/{overtake,drafting,raceline,relay,skills,seconds_out,tokens}.rs` | their blocks in `modes.rs`, Bonus in `props.rs` | modes-special |
+| sim-camera | S/`camera/` | `camera.rs` | camera |
+| sim-effects | S/`effects/` | `effects.rs` | effects |
+| career-profile | `fr3-career/src/{profile,save,records}.rs` | - | save-profile |
+| career-progression | `fr3-career/src/` (the rest, with `lib.rs`) | - | progression, content-inventory, modes-standard 2, 3, 10 (targets), modes-special 1.2, addons-plugin 4 to 7 |
+| ui-engine | `fr3-ui/src/{lib,module}.rs`, `engine/`, `screens/mod.rs` | - | ui-engine, ui-front 8, 9 |
+| ui-front | `fr3-ui/src/screens/front*` | - | ui-front 1 to 7 |
+| ui-race-setup | `fr3-ui/src/screens/setup*` | - | ui-race-setup |
+| ui-career | `fr3-ui/src/screens/career*` | - | ui-career |
+| hud | `fr3-ui/src/hud/`, S/`overlay.rs` | `overlay.rs` | hud |
+| render-world | `fr3-render/src/pipeline/{mod,gpu}.rs`, `pipeline/world/`, `fr3-render/src/lib.rs`, the old renderer | - | render-world |
+| render-cars | `fr3-render/src/pipeline/cars/` | - | render-cars |
+| render-effects-2d | `fr3-render/src/pipeline/{effects,ui2d}/` | - | effects (drawing), hud 1, ui-engine 6, 9, 10, addons-plugin 2 |
+| audio-effects | `fr3-audio/src/original/` (not music, speech), `fr3-audio/src/lib.rs`, the old engine, `fr3-audio-worklet` | - | audio-effects |
+| audio-music | `fr3-audio/src/original/{music,speech}.rs` | - | music-speech-movies 1 to 3, audio-effects 10 |
+| input | `fr3-input`, S/`controls.rs` | - | input-controls, addons-plugin 9 |
+| video | `fr3-video` | - | music-speech-movies 4 |
+| multiplayer | S/`multiplayer.rs`, `fr3-ui/src/screens/network*`, two-player parts in other areas by request | - | multiplayer |
+| gameflow | `fr3-play` | - | race-flow, addons-plugin 3, 11, music-speech-movies 4.3 |
+| foundation (later: whoever a task names here) | `fr3-base`, `fr3-api`, `PORT.md`, all `Cargo.toml` of new crates | - | - |
+
+A task may split its files into more files and folders below them. A single file `x.rs` may become `x/mod.rs`. It adds `mod` lines for them only in its own files.
+Each spec belongs to the task that lists it first: that task corrects it. Others who find an error correct the wrong sentence in place, with the evidence, and nothing else.
+
+## 6. Shared types
+
+Shared are: `fr3-base`, `fr3-api`, S/`world/`, the public signatures in the skeletons, `Career`.
+
+1. **Adding** is allowed to everyone, at once: a field that a spec or the machine code names (with its offset and a doc line), an enum variant, a new function, a new struct. Make the edit small, check
+   `cargo check --workspace` and `cargo test --release -p fr3-sim --test world_image`, commit it alone with `checkpoint.sh`, then go on. After a new field delete `SNAPSHOT/world_ranges.txt`: `world_dump.py` asks the loader which memory it needs.
+   An image holds the full extent of every struct and the program's variables around them, so a new field inside a struct works with the old images. A field behind a **new pointer** does not:
+   then make the images again (the ten mode images need a live game, `navigate.py`: JAPBF COBRA, OVAL1F FORD_GT, FLORB COBRA, ALASBF F150, EASY, throttle held), or load it as an `Option` that is `None` when the memory is missing.
+2. **Changing** (type, name, meaning, removal, a signature that others call) is the keeper's: the owner in section 5. If you are not the keeper, write `docs/original/requests/<keeper>--<you>-<topic>.md`: what, why (address or spec), the exact new form, and what you do
+   until then. Keepers look into that folder when they start, before every commit and at the end; they make the change, fix the callers or tell them the same way, and delete the file.
+3. If the keeper's task has already ended (its commits say so) or does not react and you cannot work around it, make the change yourself: all callers, whole workspace compiles, tests pass, one commit that names the request.
+4. Never copy a shared type to avoid a change, never keep a second state for something that is in the world.
+5. State that the original does not have (a handle, a cache) goes behind the `;` in an `original!` struct: it is not loaded and not compared.
+
+## 7. Rules for ported code
+
+- **Order and state.** Keep the original's update order, state fields and constants. Name things for what they are and put the original address in the doc comment (`/// 0x50c910: ...`).
+- **Random numbers.** Which generator is drawn from, how often and in which order is behaviour: the game generator (0x592620) also chooses opponents and TV cameras.
+- **Quirks are features.** Reproduce the original's bugs as they show to the player. Only a crash or memory corruption of the original is not reproduced; list each in `deviations.md` with what the port does instead.
+- **Plugin on.** FR3AddOns.asi with the shipped ini is part of the original. It patches 248 places of the code: compare with a snapshot before trusting a listing.
+- **Targets.** Library crates also build for `wasm32-unknown-unknown`, have no native-only dependency and no `unsafe`.
+- **Tests** compare with data taken from the original, never with `engine/`. A crate's suite stays under a minute in release.
+- **Style.** `cargo fmt`, `cargo clippy --all-targets -- -D warnings` clean. Build with `CARGO_BUILD_JOBS=2`, `CARGO_TARGET_DIR=rust/target`, `-p` your crate.
+- **Commits** only with `artifacts/reference/checkpoint.sh "message" path...`, only your own paths. If another task's half-finished file breaks the build, wait and retry.

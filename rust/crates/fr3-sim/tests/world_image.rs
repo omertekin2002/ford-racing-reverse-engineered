@@ -104,4 +104,16 @@ fn the_state_of_every_kind_of_mode_is_read() {
     assert!(w.modes.drafting.target.is_some() && w.cars.iter().any(|c| c.hidden));
     let w = world(image!("jap_timeattack"), "start");
     assert_eq!((w.ghosts.len(), w.modes.time_attack.target), (1, 96.0));
+
+    let w = world(image!("alas_elimination"), "start");
+    assert_eq!((w.modes.elimination.laps, w.modes.elimination.cars), (3, 6));
+    let w = world(image!("jap_raceline"), "start");
+    assert_eq!(w.modes.raceline.player.unwrap().i(), 0);
+    let w = world(image!("oval_overtake"), "start");
+    assert_eq!((w.modes.overtake.needed, w.modes.overtake.start_spacing), (20, 25.0));
+    let w = world(image!("oval_duel"), "start");
+    assert_eq!(
+        (w.modes.duel.stage, w.modes.duel.ids[..5].to_vec()),
+        (1, vec![1, 2, 3, 4, 5])
+    );
 }

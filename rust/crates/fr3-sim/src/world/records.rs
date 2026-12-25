@@ -52,8 +52,12 @@ original! {
         0x154 class: i32,
         /// TIME_CAR_GROUP class, for the time tables.
         0x158 time_class: i32,
+        /// CAR_APPROXIMATE_TOP_SPEED.
+        0x164 top_speed: f32,
         /// AI_LATERAL_GRIP_MODIFIER.
         0x168 ai_lateral_grip: f32,
+        /// CAR_CAMERA_COLLISION_SPHERE_RADIUS: a camera nearer than this makes the car transparent.
+        0x16c camera_sphere: f32,
         /// The body; its dimensions x and z are the width and length that the AI and RACELINE use.
         0x194 body: Option<BodyRecordId>,
         0x198 brakes: Option<BrakesId>,

@@ -598,6 +598,8 @@ name = "fr3-audio"
 version = "0.1.0"
 dependencies = [
  "cpal",
+ "fr3-api",
+ "fr3-base",
  "fr3-formats",
  "fr3-vfs",
  "log",
@@ -684,6 +686,8 @@ name = "fr3-render"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "fr3-api",
+ "fr3-base",
  "fr3-formats",
  "fr3-vfs",
  "glam",

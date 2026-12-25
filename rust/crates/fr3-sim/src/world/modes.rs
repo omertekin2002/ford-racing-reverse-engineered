@@ -227,6 +227,8 @@ original! {
 
     /// SECONDS_OUT, 0x8e1370.
     pub struct SecondsOut: 0x188 {
+        /// Delay of the next flying sprite, s (0x5924e0).
+        0x000 sprite_delay: f32 = |m, _| m.get(0x59_24e0),
         0x00 finished: [i32; 2],
         /// Tokens still needed.
         0x08 left: i32,
@@ -250,6 +252,8 @@ original! {
 
     /// DRIVING_SKILLS, 0x8e1500.
     pub struct Skills: 0x10c {
+        /// Delay of the next flying sprite, s (0x5924e4).
+        0x000 sprite_delay: f32 = |m, _| m.get(0x59_24e4),
         0x00 plus: [Flying; 8],
         /// Next free sprite and the colour.
         0x80 next: [u32; 2],

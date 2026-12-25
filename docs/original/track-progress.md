@@ -1,7 +1,7 @@
 # Track line, progress, lap line, grid, positions, wrong way, ghost car
 
 Sources: `ai_track\ai_track.c` 0x527b10..0x52a1c0, `entity\trigs\trigs.c` 0x4ef490..0x4efa00, car update 0x4dfe50, progress 0x4d2770, ghost 0x4e1930..0x4e2e10.
-Evidence tags: CODE = read in the machine code, EMU = original function run by `emu.py`, LIVE = read from the running game. Everything is f32 with rounding after every operation (FPU 0x7f).
+Evidence tags: CODE = read in the machine code, EMU = original function run by `emu.py`, LIVE = read from the running game. Arithmetic: x87 at 53 bits, round toward zero, every store truncated (control word 0x1e7f, `PORT.md` "Numbers"); the JAPBF tables of sections 2 and 3 and the grid values were made with it.
 Probes (all in `scripts/reference/probes/`): `track-progress_vectors.py` (all EMU tables here), `track-progress_tracks.py` (data survey), `track-progress_live.py` (LIVE grid, line, wrong way), `track-progress_ghost.py`, `track-progress_ghost_live.py` (LIVE time attack).
 Related: `modes-standard.md` (events, laps), `modes-special.md` (gates, relay, recycled cars), `ai-driver.md` (camber, steering points), `collision.md` (ground query 0x4676b0), `hud.md` (map, sign), `race-flow.md` (tick order).
 
@@ -61,24 +61,24 @@ u is a lap fraction. `wrap01(x)` 0x42b070: while x >= 1 subtract 1; while x < 0 
 | 0x529350 line_dir(u) | normalised `line(t + e) - line(t)` in the same segment, `e = max(5.0 * (1/length), 0.001)` in t units; if t >= 1 - e it uses 1-e and 1 (0x528f70) = d; result **(d.z, d.y, -d.x)**, i.e. across the line, like forward from side |
 | 0x529d10 to_u(m, wrap) | `m / length`; if wrap: first m brought into 0..length |
 
-Lateral 0x529c40 (each substep): `rel = |car - line(u)| (3D) * sign`, sign = +1 when dot(car - line(u), side(u)) (3D) >= 0, else -1. Car +0x100 = rel (previous in +0x10c), +0x104 = line_offset(u).
-Distance from the road centre = +0x100 + +0x104 (0x4e8a40). It includes the height difference and any offset along the track.
+Lateral 0x529c40 (each substep): `rel = distance(car, line(u)) in x and z only (0x42b9f0) * sign`, sign = +1 when dot(car - line(u), side(u)) (3D) >= 0, else -1. Car +0x100 = rel (previous in +0x10c), +0x104 = line_offset(u).
+Distance from the road centre = +0x100 + +0x104 (0x4e8a40). It includes any offset along the track, not the height.
 
 EMU, JAPBF (n 327, length 4407.40430, spacing 13.4783001):
 
 | u | node | centre x, y, z | side x, z | forward x, z | at_offset 2.5 x, z | line x, z | line_offset |
 |---|---|---|---|---|---|---|---|
-| 0 | 0 | -947.041626 -27.6082802 414.393555 | 0.814981639 0.579486907 | 0.579486907 -0.814981639 | -945.00415 415.842285 | -949.241699 412.829193 | -2.699564 |
-| 0.0005 | 0 | -945.837219 -27.4747467 412.489136 | 0.817555189 0.575850308 | 0.575850308 -0.817555189 | -943.793396 413.928711 | -947.970459 410.983734 | -2.611075 |
-| 0.0015 | 0 | -943.514954 -27.1941605 408.678009 | 0.824617445 0.565690815 | 0.565690815 -0.824617445 | -941.45343 410.092255 | -945.441833 407.352081 | -2.339145 |
-| 0.25 | 81 | -486.989075 0.409379989 204.529022 | -0.889296293 -0.457331657 | -0.457331657 0.889296293 | -489.212372 203.385635 | -484.424683 205.850113 | -2.884382 |
-| 0.5 | 163 | 94.1040497 -31.6691189 929.152039 | -0.872319758 -0.488935947 | -0.488935947 0.872319758 | 91.9233246 927.929688 | 93.2362137 928.66571 | 0.9954075 |
-| 0.7531 | 246 | -887.809387 -66.4110947 893.526062 | 0.722257912 -0.691623867 | -0.691623867 -0.722257912 | -886.00354 891.796875 | -889.553894 895.208069 | -2.425431 |
-| 0.9985 | 326 | -950.871521 -27.9880066 420.175659 | 0.814471364 0.580203772 | 0.580203772 -0.814471364 | -948.834961 421.626495 | -953.11792 418.577301 | -2.700192 |
+| 0 | 0 | -947.041626 -27.6082802 414.393555 | 0.81498152 0.579486847 | 0.579486847 -0.81498152 | -945.00415 415.842255 | -949.241699 412.829163 | -2.699564 |
+| 0.0005 | 0 | -945.837097 -27.4747391 412.489014 | 0.81755513 0.575850248 | 0.575850248 -0.81755513 | -943.793152 413.928589 | -947.970276 410.983582 | -2.611074 |
+| 0.0015 | 0 | -943.514832 -27.1941547 408.677948 | 0.824617445 0.565690815 | 0.565690815 -0.824617445 | -941.453247 410.092163 | -945.44165 407.35199 | -2.339145 |
+| 0.25 | 81 | -486.988983 0.409379929 204.528992 | -0.889296234 -0.457331598 | -0.457331598 0.889296234 | -489.21228 203.38562 | -484.424622 205.850082 | -2.884382 |
+| 0.5 | 163 | 94.1040344 -31.6691151 929.151855 | -0.872319698 -0.488935918 | -0.488935918 0.872319698 | 91.9232941 927.929565 | 93.2361908 928.665466 | 0.9954075 |
+| 0.7531 | 246 | -887.809143 -66.4110641 893.526001 | 0.722257972 -0.691623807 | -0.691623807 -0.722257972 | -886.003296 891.796753 | -889.553589 895.207825 | -2.42543 |
+| 0.9985 | 326 | -950.871399 -27.987999 420.175598 | 0.814471364 0.580203772 | 0.580203772 -0.814471364 | -948.834839 421.626373 | -953.117737 418.577209 | -2.700192 |
 
 line_plus(0.25, d, limited): d 0 -> (-484.424683, 205.850113); 3 -> (-487.092682, 204.478073); 10 -> (-493.317932, 201.276642); -10 -> (-478.801636, 208.739487); 60 not limited -> (-531.455383, 181.661652).
-line_dir: u 0 -> (-0.825200021, 0.0581590459, -0.561838329); 0.25 -> (0.890416861, 1.94e-06, 0.455146104); 0.5 -> (0.870720685, 0.000624083, 0.49177745).
-to_u(m, no wrap): -110 -> -0.0249580014; -10 -> -0.00226890924; -450 -> -0.102100909; 0.0001 -> 2.26890915e-08. With wrap: -450 -> 0.897899091; 5000 -> 0.134454578.
+line_dir: u 0 -> (-0.82165277, 0.0577423237, -0.567056119); 0.25 -> (0.890210629, 1.94267341e-06, 0.455549121); 0.5 -> (0.870720685, 0.000624083041, 0.49177745).
+to_u(m, no wrap): -110 -> -0.0249580008; -10 -> -0.00226890916; -450 -> -0.102100912; 0.0001 -> 2.26890911e-08. With wrap: -450 -> 0.897899088; 5000 -> 0.134454582.
 
 ## 3. Progress of a car (0x4d2770)
 **Not a nearest-point search.** Each substep moves the stored position by projecting the car on the segment it was last in. Car data `v = *(car+4)`: +0x12 i16 node, +0x44 position (model origin, x y z), +0x64 total laps, +0x68 u, +0x6c / +0x70 the previous total / u.
@@ -103,16 +103,16 @@ EMU (JAPBF): start (total, u) , car at `at_offset(u1, off)` -> total, u, node ; 
 
 | start | u1, off | result |
 |---|---|---|
-| 0, 0 | 0.001, 0 | 0.00101697783, 0.00101697783, 0 ; 2.487336, -2.481752 |
-| -0.0068, 0.9932 | 0.995, 2.5 | -0.00611317577, 0.993886828, 325 ; 6.951565, -2.516826 |
-| -0.001, 0.999 | 0.0005, 0 | 3.08651943e-06, 3.09944153e-06, 0 ; 3.412457, -2.699154 |
-| 0.0005, 0.0005 | 0.9995, 0 | -3.06317816e-06, 0.99999696, 326 ; 3.602577, -2.700793 |
-| 1.5, 0.5 | 0.5015, -4 | 1.50153208, 0.501532078, 164 ; -4.872056, 0.8669389 |
-| 1.5, 0.5 | 0.52, 0 | 1.50153208, 0.501532078, 164 ; 81.14363, 0.8669389 |
-| 1.5, 0.5 | 0.48, 0 | 1.49846792, 0.498467863, 162 ; 79.08126, 1.057352 |
-| 1.5, 0.5 | 0.5, 30 | 1.50001502, 0.50001502, 163 ; 29.00419, 0.9945039 |
+| 0, 0 | 0.001, 0 | 0.00101700728, 0.00101700728, 0 ; 2.4875, -2.481744 |
+| -0.0068, 0.9932 | 0.995, 2.5 | -0.00611317577, 0.993886828, 325 ; 6.951632, -2.516826 |
+| -0.001, 0.999 | 0.0005, 0 | 2.96731014e-06, 2.98023224e-06, 0 ; 3.412807, -2.69917 |
+| 0.0005, 0.0005 | 0.9995, 0 | -3.1227828e-06, 0.999996901, 326 ; 3.60242, -2.700793 |
+| 1.5, 0.5 | 0.5015, -4 | 1.50153208, 0.501532078, 164 ; -4.872107, 0.8669388 |
+| 1.5, 0.5 | 0.52, 0 | 1.50153208, 0.501532078, 164 ; 81.14365, 0.8669388 |
+| 1.5, 0.5 | 0.48, 0 | 1.4984678, 0.498467863, 162 ; 79.08125, 1.057352 |
+| 1.5, 0.5 | 0.5, 30 | 1.5000149, 0.500014961, 163 ; 29.00417, 0.9945074 |
 
-(First car positions: -944.663574 -27.3365784 410.584656; -957.995972 -28.6567574 434.127502; -945.837219 -27.4747467 412.489136.)
+(First car positions: -944.663391 -27.3365726 410.584625; -957.995789 -28.6567516 434.12738; -945.837097 -27.4747391 412.489014.)
 
 Distances between cars: ahead-or-behind 0x4e8a70(a, b) = `|total_b - total_a| * length`, reduced modulo length; 0x4e8b10(a, b) = `(total_b - total_a) * length` brought into 0..length (metres from a forward to b).
 EMU (total a, b -> both): 1.0, 1.01 -> 44.074, 44.074; 1.01, 1.0 -> 44.074, 4363.33; 0.1, 1.3 -> 881.4805, 881.4805; 1.3, 0.1 -> 881.4805, 3525.924.
@@ -152,7 +152,7 @@ EMU total, prev total, u, prev u, t -> fired: (1.0002, .9999, .0002, .9999, 1.0)
 Order (0x5261b0): player first (index 0), then the others; **the player starts last**. Cars are added player, AI1 .. AIn (file or menu order), each to the **front** of the list, and the list is sorted with an unstable library sort (0x534858: for fewer than 16 entries insertion passes with gap 3, then 1), so (EMU, index 0 first; the last one is on pole):
 player + 1 AI: P 1; + 2: P 2 1; **+ 3: P 2 1 3**; + 4: P 4 3 2 1; + 5: P 5 4 3 2 1 (AI1 on pole, also LIVE). Two humans: `multiplayer.md` §2.
 With k = cars - 1 - index: metres = -(20 k + 10), or -(15 k + 20) on the 17 FR2 tracks (plugin, folder has FR2PORT.TXT); lateral -2.5 m for even index, +2.5 for odd. Other modes, two-human case and AI super starts: `modes-standard.md` §3.
-u of slot k, JAPBF (0x5268f0): -0.00226890924, -0.0068067275, -0.0113445455, -0.0158823635, -0.0204201825, -0.0249580014.
+u of slot k, JAPBF (0x5268f0): -0.00226890901, -0.00680672703, -0.0113445455, -0.0158823635, -0.0204201806, -0.0249579996.
 
 Placing (0x4dea40 then 0x50c800 -> 0x50b1f0):
 - total = prev total = -metres/length, **negative**; u = wrap01; node; lap = 1; state -1; +0x104 = line_offset(u), +0x100 = lateral - line_offset(u).

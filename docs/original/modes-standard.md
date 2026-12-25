@@ -173,7 +173,7 @@ first sort. Both sorts are stable (bubble sort 0x4f9900). Mode events therefore 
 ## 5. Mode event machine (gameplay entity: 0x5924dc, data size 0x368)
 
 Queue: count +0x18 (never above 49: with a full queue the last entry is overwritten), entries of {type, a, b, f} at +0x1c. Update 0x4f1940, once per tick after the
-physics substeps: queue event 7, insertion-sort by type ascending (stable), dispatch, clear, then the end-tick callback. In race state 6
+physics substeps: queue event 7, insertion-sort by type **descending** (stable, 0x4f00b0: the tick event runs last), dispatch, clear, then the end-tick callback. In race state 6
 (pre-race) events of type > 6 are dropped.
 
 | event | sent when | callback |

@@ -75,7 +75,7 @@ Pointer: car+0xc0. `+0` -> phys (rigid body: +0 s8 car index, +0x10 mass, +0x14 
 | 58, 5c, 60 | tspin, dpres, pres | 0 | turbo speed, last pressure step, pressure |
 | 64 | - | 0 | unused fuel output |
 | 68, 6c, 70 | fuel, air, eff | 0 | fuel flow, air flow, effective throttle |
-| 74 | boost | 0 | 2.0 while boost burns, else 0 (DRAFTING/RELAY use -0.5 on some AI cars) |
+| 74 | boost | 0 | 2.0 while boost burns, else 0 (RELAY: -0.5 on a waiting partner) |
 | 78 | catchup | 0 | two-player power adjustment (0x511fc0) |
 | 7c, 80 | ssPow, ssT | 0 | super start acceleration (m/s^2) and seconds left |
 | 84 | rpm1 | 0 | rpm used by the last torque calculation |
@@ -126,7 +126,7 @@ CARSETUP: +0x14 u8 count of GEARING_ARRAY rows, ratios by index: +0x1c reverse (
 BRAKDATA (0x0051ebd0, 0x34): +0x14 BRAKE_SPEED, +0x1c/20 BRAKE_RADIUS f/r, +0x28/2c BRAKE_MAX_FORCE f/r, +0x30 ADDITIONAL_BRAKING.
 Tyre: +0x28 RADIUS `R`, +0x34 MASS `m`, +0x3c 1/R, +0x40 ROLLING_RESISTANCE. Surface table 0x8f9574 + id*0x24: +0x0c rolling drag, +0x14 body drag.
 
-CARDATA is used only for the record links (car+0x208: +0x19c setup, +0x1a0 brakes, +0x1a8 engine, +0x1ac gearbox, +0x1b4/1b8 tyres) and +0x154 class. GAMEDATA/tuning values reach the drivetrain only through `pow` (AI spec)
+CARDATA is used only for the record links (car+0x208: +0x194 body, +0x198 brakes, +0x19c setup, +0x1a0 sound, +0x1a4 control, +0x1a8 engine, +0x1ac gearbox, +0x1b4/1b8 tyres) and +0x154 class. GAMEDATA/tuning values reach the drivetrain only through `pow` (AI spec)
 and `catchup`: 0x511fc0, split screen only (0x49c610 = 3), once per tick from 0x49a820 after the car updates in every race state except 4: gap = |lap fraction difference| * track length, clamped to 0..MAX_RANGE; x = clamp((gap - MIN)/(MAX - MIN), 0, 1);
 leader catchup = LEADER_POWER_ADJUSTMENT * x (-0.15), other = LOSER_POWER_ADJUSTMENT * x (0.25), ranges 40 and 100 m (called in the emulator: gap 70 m gives -0.075 and +0.125).
 
@@ -200,7 +200,7 @@ s = sgn(axrpm) * 0.01. tg += T. fm = FLYWHEEL_MASS*FLYWHEEL_RADIUS. `ratio` belo
 c0 = cs + T * (Tc/fm*60); l0 = |cs * s|. e = eng; tcl = |(L - l0)*e + l0|; cs = (c1 - c0)*e + c0. If eng > 0: e = 1.
 Td = (T1 + s)*e - s. ratio = (r - F)*e + F, then ratio = ratio / (boost*0.2 + 1). cs = max(cs, 0).
 In neutral with the clutch closed (manual gears, after GO) cs has no upper limit: COBRA at full throttle reached 59918 in 89 ticks, and its slipLoad (599) then loads the engine at the first gear change.
-So while the clutch is open the ratio reads F; boost (2.0) divides the ratio by 1.4; -0.5 (drafting) multiplies it by 1/0.9.
+So while the clutch is open the ratio reads F; boost (2.0) divides the ratio by 1.4; -0.5 (RELAY partner) multiplies it by 1/0.9.
 
 Shift logic, in order (network cars stop here):
 1. If (eng == 0 or in & 0x40) and tg >= CLUTCH_SPEED: clear 0x40 (not while hold).
@@ -239,7 +239,7 @@ If forward.y > 0: k = asin(clamp(forward.y, -1, 1)); lower *= 1 + 0.2*k; higher 
 While boost (+0x74) is non-zero, each tick: force `2.5 * boost * mass * thr` along body forward at the centre of mass (5 m/s^2 at full throttle for boost = 2, negative for -0.5), and the ratio change of section 10, and the
 rear differential limit of 13.1. Nothing else in the drivetrain (no torque change; the lower ratio even cuts the wheel torque by 1.4, and the ratio returns to normal at the end, which usually triggers a down-shift). Mode RACING_BOOST (0x4f4050): needs charges (car+0x1d9) > 0, timer car+0x1e4 == 0, state 3: charge -1, timer 7.0 s;
 the timer falls by S per car update (0x4f40f0) and boost = 2.0 until it is 0. Timing (offline run, both tick lengths): the press on tick n takes the charge in section 4 step 7; the car update of tick n sets boost = 2 and the timer to 7 - S; force and
-  ratio act on ticks n+1 .. n+422 (T = 0.0166) or n+844 (0.0083) = ceil(7/S) ticks; COBRA (3089.5 kg) gets 15447.49 N. AI cars: 0x4dd650 / 0x4dd6b0, the same numbers. Charges, refill and RACELINE energy: modes specs. DRAFTING and RELAY set -0.5 on cars that have finished their part (0x4f2e35, 0x4f4773).
+  ratio act on ticks n+1 .. n+422 (T = 0.0166) or n+844 (0.0083) = ceil(7/S) ticks; COBRA (3089.5 kg) gets 15447.49 N. AI cars: 0x4dd650 / 0x4dd6b0, the same numbers. Charges, refill and RACELINE energy: modes specs. RELAY sets -0.5 on the waiting partner (0x4f4773 -> 0x4f4a20); OVERTAKE writes -0.5 too (0x4f2e35), but the placement clears it.
 Boost flame: car+0x220 += 4*S towards 1 while speed >= 15 m/s and the timer runs, else falls by S (0x4e05c0).
 
 ## 13. Axles and wheels
