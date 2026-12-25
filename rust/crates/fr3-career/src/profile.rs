@@ -176,7 +176,7 @@ pub struct Binding {
 }
 
 impl Profile {
-    /// 0x4a0a70: a slot after a reset, still without a name. `language` chooses the speed unit.
+    /// 0x4a0a70: a slot after a reset, still without a name. The language chooses the speed unit.
     pub fn new(content: &Content) -> Self {
         let liveries: Vec<u8> = content.cars.iter().map(|c| c.first_livery()).collect();
         let volume = f32::from_bits(0x3f33_3333);
@@ -253,7 +253,8 @@ impl Profile {
 }
 
 impl Career {
-    /// 0x4a0a70: resets a slot: options, results, cup, unlocks with the rewards of a new profile, default records. The
+    /// 0x4a0a70: resets a slot: options, results, cup, unlocks with the rewards of a new profile, goals that
+    /// may give their reward again, default records. The
     /// records draw from the game generator. The name fields keep the end of the old name.
     pub fn reset_profile(&mut self, slot: usize) {
         let old = &self.profiles[slot];
@@ -271,6 +272,7 @@ impl Career {
             ..CupProgress::default()
         };
         self.unlocks.reset(slot, &self.content);
+        self.goals_done.reset(slot, &self.content);
         self.records[slot] = RecordTable::defaults(&self.content, &mut self.rng);
     }
 

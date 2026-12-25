@@ -385,13 +385,14 @@ impl Content {
             ..Self::default()
         };
         let read = |path: &str| files(path).ok_or_else(|| format!("{path} is missing"));
-        let bodies = body_models(&read("DATA/ASCII/CARS/BODYDATA.DAT")?);
-        c.read_cars(&read("DATA/ASCII/CARS/CARDATA.DAT")?, &bodies)?;
+        // The order of 0x51dbe0: names without a text get their ids in it.
         c.read_tracks(&read("DATA/ASCII/TRACKS.DAT")?)?;
         for t in &mut c.tracks {
             t.fr2 = files(&format!("3DDATA/TRACKS/{}/FR2PORT.TXT", t.name.to_ascii_uppercase())).is_some();
         }
         c.read_modes(&read("DATA/ASCII/GAMEPLAY/RULES.DAT")?)?;
+        let bodies = body_models(&read("DATA/ASCII/CARS/BODYDATA.DAT")?);
+        c.read_cars(&read("DATA/ASCII/CARS/CARDATA.DAT")?, &bodies)?;
         c.read_cups(&read("DATA/ASCII/COMP.DAT")?)?;
         c.read_rewards(&read("DATA/ASCII/REWARD/REWARD.DAT")?)?;
         c.read_tables(&read)?;

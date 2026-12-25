@@ -2,7 +2,7 @@
 //!
 //! The exe has 1649 names; the plugin gives new ids, in this order, to `TXT_ADDON_MISSING_CAR`, its two class names and
 //! every unknown name in the order in which the language file, `ADDON_xx.DAT`, `ADDON.DAT` and then the databases
-//! bring them (0x1000c300 of the plugin). **Ids above 1651 therefore depend on the language**: with the shipped files
+//! (TRACKS, RULES, CARDATA, COMP) bring them (0x1000c300 of the plugin). **Ids above 1651 therefore depend on the language**: with the shipped files
 //! `TBIRD_62` is text 1666 in English and another number in French. Lap records keep the car as such an id.
 
 use crate::content::Files;
@@ -11,8 +11,20 @@ use std::collections::HashMap;
 /// `CustomTracksName` of the shipped FR3AddOns.ini: the name of the location ARENA in every language.
 pub const ARENA: &str = "TOTAL IMMERSION RACING";
 
-/// Files by language number (0x592e48). The number is 0 in the shipped game.
+/// Files by language number (0x592e48). There is no JP file.
 pub const LANGUAGES: [&str; 7] = ["EN", "US", "FR", "GR", "IT", "SP", "JP"];
+
+/// 0x40c1f0: the language at program start, from the number `Language` that the installer leaves in the registry
+/// (`HKLM\Software\Empire Interactive\Ford Racing 3`, a Windows language number). English without one.
+pub fn language_of_installation(number: Option<u32>) -> i32 {
+    match number {
+        Some(7) => 3,
+        Some(10) => 5,
+        Some(12) => 2,
+        Some(16) => 4,
+        _ => 0,
+    }
+}
 
 /// Names with their ids and texts.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -87,6 +99,11 @@ impl Texts {
             Ok(i) if i > 0 && i < self.names.len() => self.texts[i].as_deref().unwrap_or(&self.names[i]),
             _ => "",
         }
+    }
+
+    /// The text of an id; `None` for a name without one.
+    pub fn text(&self, id: i32) -> Option<&str> {
+        self.texts.get(usize::try_from(id).ok()?)?.as_deref()
     }
 
     /// The name of an id.

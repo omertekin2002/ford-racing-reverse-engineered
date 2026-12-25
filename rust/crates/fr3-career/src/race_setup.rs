@@ -396,9 +396,15 @@ impl Race {
         self.read_tuning(content);
     }
 
-    /// The car of the first player, or without one the car in the last grid place.
+    /// The car in the last grid place, which the original makes last and finds first (0x4f2d5a, 0x4f19a2). With two
+    /// players it is mostly that of player 2.
     fn first_car(&self) -> Option<usize> {
         self.entrants.iter().find(|e| e.grid_index == 0).map(|e| e.car)
+    }
+
+    /// 0x4f0900(0): the car of player 1.
+    fn car_of_player_one(&self) -> Option<usize> {
+        self.entrants.iter().find(|e| e.player == 0).map(|e| e.car)
     }
 }
 
@@ -419,12 +425,12 @@ pub fn prepare(career: &mut Career, race: &mut Race, flow: Flow) {
     race.assign_liveries(content, &mut career.rng);
     race.read_tuning(content);
     race.place_on_grid(content);
-    let Some(car) = race.first_car().map(|c| &content.cars[c]) else {
-        return;
-    };
+    let Some(first) = race.first_car() else { return };
+    let car = &content.cars[first];
+    // The timed modes read the class of player 1's car, OVERTAKE and DRAFTING that of the first car.
+    let timed = content.cars[race.car_of_player_one().unwrap_or(first)].time_class;
     let track = &content.tracks[race.track];
     let l = race.level as usize - 1;
-    let timed = car.time_class;
     race.targets = match race.mode {
         4 => [
             Tuning::OvertakeTime,

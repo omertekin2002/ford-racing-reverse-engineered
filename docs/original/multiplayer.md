@@ -154,6 +154,7 @@ They were written for one player: one set of counters and one clock, and "the pl
 | SECONDS_OUT 10 | collects tokens into the same counter | first car over the line ends it; if no token is missing the winner is **that car** (live: player 2, winner 1); the clock at 0: nobody |
 | TIMEATTACK 11 | his laps are compared with the same target | a lap below the target ends it, winner = that car; or the last lap of either car |
 
+The time targets of RACELINE, DRIVING_SKILLS, SECONDS_OUT and TIMEATTACK are those of **player 1's** car (its TIME_CAR_GROUP class can differ from player 2's, e.g. VISOS 28 s and TICKFORD_TS50 32 s on OVAL1F; live: `career-profile_races.py`); OVERTAKE and DRAFTING read the class of the car with grid index 0.
 Player 2 drives in full physics, with collisions and catch-up. The mode's HUD callback is called once per view with that view's car: the shared counters appear in both halves; position, lap and lap times are those of the view's own car (DUEL, RACELINE, TIMEATTACK).
 Build it this way (shared state, events of both humans) rather than inventing two-player rules.
 

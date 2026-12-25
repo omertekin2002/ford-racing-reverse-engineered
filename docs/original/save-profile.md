@@ -83,6 +83,7 @@ Standings are always recomputed from the places with the points table `5952a4[pl
 A new profile (live, all three slots the same): list 1 all; 2: 28 of 148; 3: 1..14; 5: 1..11; 6: 145 of 148; 11 all; the others none.
 Leaving DRIVER_SELECT runs `499b00`, which marks challenge-count goals with several reward choices as done when one is unlocked; the shipped REWARD.DAT has none, so it does nothing.
 The reward goals' done bits are **not saved**: after a restart they are clear.
+A reset of a slot clears its done bits too (`499ab0`, called by `498c00`), then the INITIALISATION goal marks itself done.
 
 ## 2. Save file
 
@@ -327,4 +328,5 @@ Chosen car, track, mode, laps, opponents, colours, menu cursor positions, langua
 
 - Settled: text ids from 1649 on change with the language and with every line added to the language files; the hash does not notice (it changes only with the counts of cars, tracks, cups or modes).
 - Settled: exchange both ways. A Rust file with values other than a new game's in 176 of the 223 chunks was loaded by the original (all 223 chunks equal in its memory), saved again and came back identical; so did the files after a lap record and after overwriting a slot.
-- UNVERIFIED live: two-player use of the per-player fields, records of both split-screen drivers, and the network race (code only).
+- Settled live: records of both split-screen drivers (`4ec810` called in a running split-screen race, both rows entered: `career-profile_races.py`), and the record of a race driven to the line (`career-profile_menu.py`).
+- UNVERIFIED live: two-player use of the per-player fields, and records of a network race (code only).

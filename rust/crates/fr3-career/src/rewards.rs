@@ -1,11 +1,34 @@
 //! REWARD.DAT: goals and what they give (`progression.md` 2). Task: career-progression.
 
 use crate::Career;
+use crate::content::Content;
 use crate::unlock::Item;
 
-/// The done bits of the goals, one byte a goal, bit s = profile s. Not saved.
+/// The done bits of the goals, one byte a goal, bit s = profile s. Not saved. The goals are numbered through all
+/// objectives in the order of the file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GoalsDone(pub Vec<u8>);
+
+impl GoalsDone {
+    /// What a reset of a slot leaves: 0x499ab0 clears all goals, then the grant to a new profile (0x4994e0, 0x4996a0)
+    /// marks its goals that name an item.
+    pub fn reset(&mut self, slot: usize, content: &Content) {
+        let goals = content
+            .objectives
+            .iter()
+            .flat_map(|o| o.goals.iter().map(move |g| (o, g)));
+        self.0.resize(goals.clone().count(), 0);
+        for (done, (objective, goal)) in self.0.iter_mut().zip(goals) {
+            let mut given = goal
+                .blocks
+                .first()
+                .into_iter()
+                .flatten()
+                .map(|&r| objective.rewards[r].1);
+            *done = *done & !(1 << slot) | u8::from(goal.kind == 7 && given.any(|item| item.is_some())) << slot;
+        }
+    }
+}
 
 /// Goal types with the numbers that the caller knows (0x499670's a, b, c).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

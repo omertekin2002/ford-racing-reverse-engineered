@@ -82,7 +82,8 @@ impl Unlocks {
         }
         for objective in &content.objectives {
             for goal in objective.goals.iter().filter(|g| g.kind == 7) {
-                for &reward in goal.blocks.iter().flatten() {
+                // Of alternatives the first.
+                for &reward in goal.blocks.first().into_iter().flatten() {
                     if let (kind, Some(index)) = objective.rewards[reward] {
                         self.set(slot, kind, index, true);
                     }
