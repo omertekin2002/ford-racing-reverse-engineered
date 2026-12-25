@@ -12,10 +12,10 @@ import struct
 import sys
 import types
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE + "/..")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from navigate import UISTATE, Game
 
+HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("career", HERE + "/ui-career_port.py")
 P = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(P)

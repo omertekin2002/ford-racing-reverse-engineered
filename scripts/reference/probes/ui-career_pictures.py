@@ -25,18 +25,78 @@ PAGES = (
     ("ford", "ford", 1, {}, "8 !ford_opening 40 !ford down 3 !ford_moving 20 !ford2"),
     ("drdet", "drdet", 1, {}, "40 down 20 !drdet"),
     ("stats", "stats", 2, {}, "20 !stats_counting 60 !stats"),
-    ("cmpsl", "cmpsl", 3, {"active": 0}, "40 !cmpsl right 14 right 14 down 14 !cmpsl2 right 14 right 14 right 14 !cmpsl3"),
+    (
+        "cmpsl",
+        "cmpsl",
+        3,
+        {"active": 0},
+        "40 !cmpsl right 14 right 14 down 14 !cmpsl2 right 14 right 14 right 14 !cmpsl3",
+    ),
     ("cmpds", "cmpds", 4, {"raced": 2}, "4 !cmpds_opening 60 !cmpds"),
-    ("chall", "chall", 5, {"open": (2,)}, "40 !themes down 5 !themes_moving 20 down 20 !themes2 select 50 !cars right 30 !cars2"),
-    ("chall_locked", "chall", 6, {}, "40 select 50 right 4 !cars_locking 30 !cars_locked"),
-    ("instr", "instr", 7, {"flow": (2, 2)}, "60 !instr right 14 !instr2 right 14 !instr3 down 14 !instr4"),
+    (
+        "chall",
+        "chall",
+        5,
+        {"open": (2,)},
+        "40 !themes down 5 !themes_moving 20 down 20 !themes2 select 50 !cars right 30 !cars2",
+    ),
+    (
+        "chall_locked",
+        "chall",
+        6,
+        {},
+        "40 select 50 right 4 !cars_locking 30 !cars_locked",
+    ),
+    (
+        "instr",
+        "instr",
+        7,
+        {"flow": (2, 2)},
+        "60 !instr right 14 !instr2 right 14 !instr3 down 14 !instr4",
+    ),
     ("dhsc", "dhsc", 8, {}, "6 !dhsc_opening 50 !dhsc down 14 right 14 !dhsc2"),
-    ("troph", "troph", 9, {"open": (4, 9, 10, 12)}, "60 !tokens select 100 !token right 60 !token2 down 60 !token3"),
-    ("troph2", "troph", 10, {"open": (4, 9, 10, 12)}, "40 down 60 !shields select 100 right 60 !shield"),
-    ("troph3", "troph", 11, {"open": (4, 9, 10, 12)}, "40 down 14 down 60 !cups select 100 right 60 down 60 !cup"),
-    ("troph4", "troph", 12, {"open": (4, 9, 10, 12)}, "40 up 60 !trophies select 100 !trophy"),
-    ("troph5", "troph", 13, {"open": ()}, "60 !tokens_locked select 100 !token_locked right 20 !token_locked2"),
-    ("rewrd_token", "rewrd", 14, {"reward": "10:20"}, "10 !reward_opening 90 !reward_token"),
+    (
+        "troph",
+        "troph",
+        9,
+        {"open": (4, 9, 10, 12)},
+        "60 !tokens select 100 !token right 60 !token2 down 60 !token3",
+    ),
+    (
+        "troph2",
+        "troph",
+        10,
+        {"open": (4, 9, 10, 12)},
+        "40 down 60 !shields select 100 right 60 !shield",
+    ),
+    (
+        "troph3",
+        "troph",
+        11,
+        {"open": (4, 9, 10, 12)},
+        "40 down 14 down 60 !cups select 100 right 60 down 60 !cup",
+    ),
+    (
+        "troph4",
+        "troph",
+        12,
+        {"open": (4, 9, 10, 12)},
+        "40 up 60 !trophies select 100 !trophy",
+    ),
+    (
+        "troph5",
+        "troph",
+        13,
+        {"open": ()},
+        "60 !tokens_locked select 100 !token_locked right 20 !token_locked2",
+    ),
+    (
+        "rewrd_token",
+        "rewrd",
+        14,
+        {"reward": "10:20"},
+        "10 !reward_opening 90 !reward_token",
+    ),
     ("rewrd_shield", "rewrd", 15, {"reward": "9:3"}, "100 !reward_shield"),
     ("rewrd_cup", "rewrd", 16, {"reward": "4:5"}, "100 !reward_cup"),
     ("rewrd_trophy", "rewrd", 17, {"reward": "12:3"}, "100 !reward_trophy"),
@@ -45,13 +105,31 @@ PAGES = (
     ("rewrd_track", "rewrd", 20, {"reward": "11:12"}, "100 !reward_track"),
     ("rewrd_mode", "rewrd", 21, {"reward": "5:4"}, "100 !reward_mode"),
     ("rewrd_comp", "rewrd", 22, {"reward": "3:4"}, "100 !reward_competition"),
-    ("ernd", "ernd", 23, {"replay": 1, "raced": 1}, "50 up 14 select 40 !question left 14 !question2"),
+    (
+        "ernd",
+        "ernd",
+        23,
+        {"replay": 1, "raced": 1},
+        "50 up 14 select 40 !question left 14 !question2",
+    ),
 )
 # the pages that lie over a race, here over black: nothing else clears the window for them in the front end
 PAGES += (
-    ("pause", "pause", 24, {"race": 0, "flow": (1, 0), "replay": 1}, "8 !pause_opening 40 !pause down 14 !pause2"),
+    (
+        "pause",
+        "pause",
+        24,
+        {"race": 0, "flow": (1, 0), "replay": 1},
+        "8 !pause_opening 40 !pause down 14 !pause2",
+    ),
     ("rcend", "rcend", 25, {"replay": 1}, "40 !race_end up 14 !race_end2"),
-    ("rcres", "rcres", 26, {"flow": (2, 3), "won": 1}, "14 !emblem_opening 30 !emblem_falling 60 !emblem select 6 !table_opening 40 !table select 10 !table_leaving"),
+    (
+        "rcres",
+        "rcres",
+        26,
+        {"flow": (2, 3), "won": 1},
+        "14 !emblem_opening 30 !emblem_falling 60 !emblem select 6 !table_opening 40 !table select 10 !table_leaving",
+    ),
     ("round", "cmpr", 28, {}, "8 !round_opening 40 !round"),
 )
 # the model areas of each page: a pointer to the view
@@ -82,7 +160,10 @@ class Pictures(L.Live):
         s.go(0.0)
         views = [s.u(p) for p in VIEWS.get(s.page, ())]
         # the next pass draws with these and changes them behind it
-        at = [g.rd(v + 0x18, 4)[::-1].hex() + "," + g.rd(v + 0x24, 4)[::-1].hex() for v in views]
+        at = [
+            g.rd(v + 0x18, 4)[::-1].hex() + "," + g.rd(v + 0x24, 4)[::-1].hex()
+            for v in views
+        ]
         dev = s.u(0x5B36F4)
         clear = s.u(s.u(dev) + 4 * 43)
         g.call(clear, stack=(dev, 0, 0, 1, 0xFF000000, 0x3F800000, 0))

@@ -160,7 +160,7 @@ impl Summary {
     /// 0x4c3dd0: all of it in 0.7 s, whatever it is.
     fn count(&mut self, h: &mut Handle) {
         let all = Real::int(h.cx.career.profile().map_or(0, |p| p.percent_complete()));
-        self.percent = (all * h.cx.dt * 1.428_571_5 + self.percent).s();
+        self.percent = (all * h.tick_dt() * 1.428_571_5 + self.percent).s();
         if r(self.percent) >= all {
             self.percent = all.s();
         }

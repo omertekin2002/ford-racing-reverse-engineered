@@ -103,6 +103,9 @@ pub struct FlowView {
     pub from_back: bool,
     /// Car, cup, mode and track chosen last (gameflow +0xc24 .. +0xc34).
     pub current: fr3_career::rewards::Current,
+    /// Length of the last step of the game's clock (0x8e3550), which runs in the menus too: a row of the frame table
+    /// (`fr3_sim::tick`), 0.0166 at 60 Hz, where [`Context::dt`] is measured. SUMMARY and DRIVER RATING count with it. `None`: as `dt`.
+    pub tick_dt: Option<f32>,
 }
 
 /// A job for the gameflow, which does all file work.

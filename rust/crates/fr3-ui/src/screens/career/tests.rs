@@ -3,15 +3,16 @@
 
 use crate::engine::tests::common;
 use crate::engine::{Assets, InputMode, Object, Texture, Tree};
-use crate::{Context, Direction, FlowView, Module, Outcome, Ui};
+use crate::{Context, Direction, Module, Outcome, Ui};
 use fr3_api::sound::SoundEvent;
 use fr3_api::ui2d::{Picture, Prim};
 use fr3_base::r;
-use fr3_career::Career;
-use fr3_career::rewards::Reward;
-use fr3_career::unlock::Item;
-use fr3_sim::World;
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+
+#[path = "../../../tests/ui-career_state/mod.rs"]
+mod career_state;
+use career_state::{State, drivers, float, number};
 
 fn module(number: i32) -> Module {
     use Module::*;
@@ -48,148 +49,6 @@ fn module(number: i32) -> Module {
 fn bits(v: impl IntoIterator<Item = f32>) -> String {
     let words: Vec<_> = v.into_iter().map(|v| format!("{:08x}", v.to_bits())).collect();
     words.join(" ")
-}
-
-fn number(s: &str) -> i32 {
-    s.parse().unwrap_or_else(|_| panic!("{s}"))
-}
-
-fn numbers(s: &str) -> Vec<i32> {
-    s.split(',').map(number).collect()
-}
-
-fn float(s: &str) -> f32 {
-    f32::from_bits(u32::from_str_radix(s, 16).unwrap())
-}
-
-/// `kind:index`, or `-`.
-fn reward(s: &str) -> Option<Reward> {
-    let (kind, index) = s.split_once(':')?;
-    let kind = Item::from_number(number(kind))?;
-    Some(Reward {
-        kind,
-        index: number(index) as usize,
-    })
-}
-
-/// The state that a `state` line describes.
-#[derive(Clone)]
-struct State {
-    career: Career,
-    flow: FlowView,
-    world: World,
-    in_race: bool,
-}
-
-impl State {
-    fn new() -> Self {
-        let image = concat!(env!("CARGO_MANIFEST_DIR"), "/../fr3-sim/tests/data/japbf_racing.bin");
-        let image = std::fs::read(image).unwrap();
-        Self {
-            career: Career::new(&common::game, 0).unwrap(),
-            flow: FlowView::default(),
-            world: World::load(&fr3_base::mem::Image::state(&image, "start").unwrap()).unwrap(),
-            in_race: false,
-        }
-    }
-
-    fn read(&mut self, line: &str) {
-        const SLOT: usize = 1;
-        let v: BTreeMap<&str, &str> = line.split(' ').filter_map(|w| w.split_once('=')).collect();
-        let int = |k: &str| number(v[k]);
-        let c = &mut self.career;
-        c.current = Some(SLOT);
-        let p = &mut c.profiles[SLOT];
-        p.level = int("level");
-        p.help_seen[1..].copy_from_slice(&numbers(v["help"]));
-        p.units = int("units");
-        let skills: Vec<f32> = v["skills"].split(',').map(float).collect();
-        [p.best_drift, p.best_wheelspin, p.best_air] = skills.try_into().unwrap();
-        let name = v["name"].replace('_', " ");
-        p.name.set(&name);
-        p.high_score_name.set(&name);
-        p.cup_results[1..].copy_from_slice(&numbers(v["cups"]));
-        p.challenge_results.fill(0);
-        for w in v["challenges"].split(',') {
-            let (i, x) = w.split_once(':').unwrap();
-            p.challenge_results[number(i) as usize] = number(x);
-        }
-        for (row, text) in p.liveries.iter_mut().zip(v["liveries"].split('/')) {
-            *row = numbers(text).into_iter().map(|l| l as u8).collect();
-        }
-        p.update_rating();
-        let n = numbers(v["progress"]);
-        let cup = &mut c.cups[SLOT];
-        cup.active = n[0] != 0;
-        [cup.car, cup.cup, cup.rounds_raced, cup.livery] = [n[1], n[2], n[3], n[4]];
-        for (row, places) in cup.places.iter_mut().zip(n[5..].chunks(6)) {
-            row.copy_from_slice(places);
-        }
-        for t in 1..13 {
-            let digits = v[format!("open{t}").as_str()].as_bytes();
-            let bit = |i: usize| {
-                let digit = digits.len().checked_sub(1 + i / 4).map_or(b'0', |at| digits[at]);
-                (digit as char).to_digit(16).unwrap() >> (i % 4) & 1
-            };
-            for (i, b) in c.unlocks.lists[t].iter_mut().enumerate() {
-                *b = *b & !(1 << SLOT) | (bit(i) as u8) << SLOT;
-            }
-        }
-        for row in c.records[SLOT].places.iter_mut().flatten() {
-            *row = Default::default();
-        }
-        for w in v["records"].split(',') {
-            let f: Vec<&str> = w.split(':').collect();
-            let place = number(f[0]) as usize * 8 + number(f[1]) as usize;
-            let row = &mut c.records[SLOT].places[place][number(f[2]) as usize];
-            (row.used, row.player, row.new) = (f[3] == "1", f[4] == "1", f[5] == "1");
-            row.time = number(f[6]);
-            row.car = c.content.cars[number(f[7]) as usize].text;
-            row.name.set(&f[8].replace('_', " "));
-        }
-        let f = &mut self.flow;
-        (f.flow, f.single_type) = (int("flow"), int("kind"));
-        f.from_back = int("back") == 1;
-        f.replay_valid = int("replay") == 1;
-        (f.reward, f.other_reward) = (reward(v["reward"]), reward(v["other"]));
-        f.race.mode = int("mode");
-        f.race.track = int("track") as usize;
-        f.current.car = int("car") as usize;
-        f.current.cup = int("cup");
-        f.current.mode = int("mode");
-        f.current.track = f.race.track;
-        let driver = |w: &str| {
-            let f: Vec<&str> = w.split(':').collect();
-            crate::NetworkPlace {
-                name: f[0].replace('_', " "),
-                place: number(f[1]),
-                time: float(f[2]),
-            }
-        };
-        f.network = v["network"].split('/').filter(|w| *w != "-").map(driver).collect();
-        let raw = v["results"].as_bytes();
-        let word = |i: usize| {
-            let byte = |j: usize| std::str::from_utf8(&raw[8 * i + 2 * j..8 * i + 2 * j + 2]).unwrap();
-            i32::from_le_bytes(std::array::from_fn(|j| u8::from_str_radix(byte(j), 16).unwrap()))
-        };
-        let real = |i: usize| f32::from_bits(word(i) as u32);
-        let w = &mut self.world;
-        let res = &mut w.flow.results;
-        res.won = word(0);
-        res.finished = [word(1), word(2)];
-        [res.needed, res.done, res.humans] = [word(3), word(4), word(5)];
-        [res.gates_hit, res.gates_missed, res.gates_passed, res.combos] = [word(6), word(7), word(8), word(9)];
-        res.position = [word(10), word(11)];
-        [res.time_left, res.time_limit] = [real(12), real(13)];
-        res.best_lap = [real(15), real(16)];
-        res.winner = word(18);
-        self.in_race = int("race") == 1;
-        w.flow.race_state = if self.in_race { 3 } else { 4 };
-        w.clock.replay_mode = if v["playing"] == "1" { 3 } else { 1 };
-        let car = w.session.players[0].unwrap();
-        let record = w.cars[car.i()].record.unwrap();
-        w.db.cars[record.i()].class = c.content.cars[f.current.car].class;
-    }
 }
 
 fn texture(assets: &Assets, t: Texture) -> String {
@@ -400,6 +259,13 @@ impl Player {
             self.state.read(rest);
             return Vec::new();
         }
+        if name == "network" {
+            self.state.flow.network = drivers(rest);
+            return Vec::new();
+        }
+        // `pass DT`, or `pass DT TICK`
+        let (rest, tick) = rest.split_once(' ').filter(|_| name == "pass").unwrap_or((rest, ""));
+        self.state.flow.tick_dt = (!tick.is_empty()).then(|| float(tick));
         let s = &mut self.state;
         let mut cx = Context {
             career: &mut s.career,
@@ -516,12 +382,19 @@ fn nameless(line: &str) -> String {
 fn play(golden: &str) -> (usize, usize, Vec<String>) {
     let mut lines = golden.lines().peekable();
     let input = fr3_input::Input::new(&*common::files()).unwrap();
-    let state = State::new();
+    let mut states: BTreeMap<i32, State> = BTreeMap::new();
     let (mut steps, mut compared, mut bad) = (0, 0, Vec::new());
     let mut running: Option<(String, Player)> = None;
+    // pictures, fonts and texts by window and language: reading them takes longer than most sequences
+    let mut read: HashMap<[i32; 3], _> = HashMap::new();
     while let Some(head) = lines.next() {
         let (title, size) = head.strip_prefix("= ").unwrap().split_once(" | ").unwrap();
         let size: Vec<u32> = size.split(' ').map(|v| v.parse().unwrap()).collect();
+        // width, height and, if not English, the language
+        let language = size.get(2).map_or(0, |&l| l as i32);
+        let state = states
+            .entry(language)
+            .or_insert_with(|| State::new(&common::game, language));
         // `live0`, `live1` ..: a run of the game shows many pages, with one message box for all of them
         let live = title.starts_with("live");
         let run = title.split(' ').next().unwrap().to_owned();
@@ -530,6 +403,14 @@ fn play(golden: &str) -> (usize, usize, Vec<String>) {
             || Player::new([size[0], size[1]], input.clone(), state.clone()),
             |(_, p)| p,
         );
+        let key = [size[0] as i32, size[1] as i32, language];
+        match read.get(&key) {
+            Some((assets, texts)) if p.ui.shared.is_none() => {
+                p.ui.ctl.message.build(assets, texts, [key[0], key[1]]);
+                p.ui.shared = Some((Arc::clone(assets), Arc::clone(texts)));
+            }
+            _ => {}
+        }
         p.seen.clear();
         let mut n = 0;
         while let Some(op) = lines.next_if(|l| l.starts_with("> ")) {
@@ -564,6 +445,13 @@ fn play(golden: &str) -> (usize, usize, Vec<String>) {
                     *l = l.split(' ').filter(kept).collect::<Vec<_>>().join(" ");
                 }
             }
+            if language != 0 {
+                // the numbers of the add-on's texts depend on the language, and the probe has those of English
+                for l in ours.iter_mut().chain(&mut original).filter(|l| l.starts_with('~')) {
+                    let kept = |w: &&str| !w.starts_with("150=") && !w.starts_with("160=");
+                    *l = l.split(' ').filter(kept).collect::<Vec<_>>().join(" ");
+                }
+            }
             let empty = |l: &String| l.starts_with('~') && l.split(' ').count() == 2;
             ours.retain(|l| !empty(l));
             original.retain(|l| !empty(l));
@@ -584,6 +472,9 @@ fn play(golden: &str) -> (usize, usize, Vec<String>) {
                 while lines.next_if(|l| !l.starts_with("= ")).is_some() {}
                 break;
             }
+        }
+        if let Some(shared) = &p.ui.shared {
+            read.insert(key, shared.clone());
         }
         if live {
             running = Some((run, p));
@@ -611,6 +502,13 @@ fn like_the_original(file: &str, threads: usize, least: [usize; 2]) {
     assert!(steps >= least[0] && lines >= least[1], "{steps} {lines}");
 }
 
+/// The other languages, other windows, choices that differ from the race that runs, few results, odd times, a clock beside the frame time, ESC on
+/// every page, drivers who arrive late (`ui-career_more.py`).
+#[test]
+fn more_states_like_the_original() {
+    like_the_original("ui-career_more.bin", 4, [2000, 50_000]);
+}
+
 /// `FR3_UI_CAREER` names further files of the probes.
 #[test]
 fn screens_like_the_original() {
@@ -627,6 +525,24 @@ fn screens_like_the_original() {
 #[test]
 fn screens_like_the_running_game() {
     like_the_original("ui-career_live.bin", 1, [600, 14_000]);
+}
+
+/// 0x4bcbcf: module 0x36 pushes 0x4a53b0, which asks for the menu set of player 2 ([0x5918e8] = 1); 0x4a53d0 makes it player 1's again with the
+/// next page.
+#[test]
+fn player_2_has_his_own_pause_menu() {
+    use fr3_input::Context::Menu;
+    let input = fr3_input::Input::new(&*common::files()).unwrap();
+    let mut p = Player::new([640, 480], input, State::new(&common::game, 0));
+    (p.state.flow.race.mode, p.state.flow.current.mode) = (1, 1);
+    for (page, keys) in [
+        (Module::PauseOptionsPlayer1, Menu(0)),
+        (Module::PauseOptionsPlayer2, Menu(1)),
+        (Module::RaceResults, Menu(0)),
+    ] {
+        p.step(&format!("open {}", page as i32));
+        assert_eq!(p.input.context(), keys, "{page:?}");
+    }
 }
 
 /// What the running game's 0x401b80 writes for `%0.0f` and `%0.1f`; the only cases of 508 where Rust's own rounding differs are the halves.

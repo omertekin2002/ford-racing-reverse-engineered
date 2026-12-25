@@ -108,6 +108,11 @@ impl Handle<'_, '_> {
         career.profile().map_or(1, |p| p.level)
     }
 
+    /// 0x8e3550, the clock of the few things here that do not run with the frame time.
+    pub(super) fn tick_dt(&self) -> f32 {
+        self.cx.flow.tick_dt.unwrap_or(self.cx.dt)
+    }
+
     /// Whether a race is loaded and running behind the page (0x49c960).
     pub(super) fn in_race(&self) -> bool {
         use fr3_sim::world::race::race_state::{PRE_RACE, RACING};

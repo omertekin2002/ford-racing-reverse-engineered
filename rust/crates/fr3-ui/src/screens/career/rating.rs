@@ -146,7 +146,7 @@ impl Rating {
     /// 0x4d0320: after 1.5 s the bar of the next row drains.
     fn step(&mut self, h: &mut Handle, clock: Object) {
         Self::buzz(h, false);
-        let waited = r(h.cx.dt) + self.waited;
+        let waited = r(h.tick_dt()) + self.waited;
         self.waited = waited.s();
         if waited < 1.5 {
             return;
