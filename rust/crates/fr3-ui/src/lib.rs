@@ -13,7 +13,8 @@
 //!
 //! 1. [`Ui::input`] with the events of the pass;
 //! 2. [`Ui::outcome`]: Enter or ESC may have ended the module. It counts more than one that [`Ui::frame`] returned in the
-//!    pass before. The gameflow then opens the next one before anything is drawn, as the original does;
+//!    pass before. The gameflow then takes the values; it opens the next module at the same point of the **next** pass, so the old
+//!    page is drawn once more, as in the original (`ui-front.md` 12);
 //! 3. [`Ui::frame`]: animations, handlers and the picture, which [`Ui::draw`] hands over. An outcome that it returns is
 //!    acted on in the next pass, after the input;
 //! 4. [`Ui::take_file_action`]: a file to read or write, once this picture is on the screen.
@@ -37,6 +38,7 @@ use fr3_api::sound::{SoundEvent, UiSound};
 use fr3_api::ui2d::{DrawList, Layer, Prim, Rect};
 use fr3_base::{Real, r};
 use fr3_career::Career;
+use fr3_career::cheat::Arrow;
 use fr3_career::text::Texts;
 use fr3_sim::World;
 pub use module::{Module, Outcome, Value};
@@ -61,6 +63,17 @@ pub struct Context<'a> {
     pub dt: f32,
 }
 
+/// A driver of a network race for RACE_RESULTS (0x8e1640, 0x30 bytes).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NetworkPlace {
+    /// +00.
+    pub name: String,
+    /// +28. Place 1..=6, -1 while it is not known.
+    pub place: i32,
+    /// +2c. Seconds; 0 for a driver who did not finish.
+    pub time: f32,
+}
+
 /// What gameflow tells the screens (gameflow object, `race-flow.md` 2).
 #[derive(Clone, Debug, Default)]
 pub struct FlowView {
@@ -70,10 +83,26 @@ pub struct FlowView {
     pub single_type: i32,
     /// The choices so far.
     pub race: fr3_career::race_setup::Race,
+    /// 0x49c9a0: the player whose controls are shown, 0 or 1 (gameflow +0xb9c). The page OPTIONS_CONTROLS_PLAYER leaves it as value 0x11.
+    pub controls_player: usize,
     /// A replay can be watched.
     pub replay_valid: bool,
+    /// The car that each player chose last (gameflow +0xc24), `None` before his first choice since the program start. The first is also
+    /// that of `current`.
+    pub cars: [Option<usize>; 2],
+    /// The class of a network session, 0 without one (0x431e80).
+    pub network_class: i32,
     /// The reward that REWARDS shows.
     pub reward: Option<fr3_career::rewards::Reward>,
+    /// The second one, when the player has to choose between two (`fr3_career::rewards::Step::Show`).
+    pub other_reward: Option<fr3_career::rewards::Reward>,
+    /// The drivers of the network race that is over, in the order of their slots. RACE_RESULTS follows its changes.
+    pub network: Vec<NetworkPlace>,
+    /// 0x49c6a0: the module before this one ended with BACK (gameflow +0xba4 = 1). Pages then leave their help box out;
+    /// car and track select open on their second page.
+    pub from_back: bool,
+    /// Car, cup, mode and track chosen last (gameflow +0xc24 .. +0xc34).
+    pub current: fr3_career::rewards::Current,
 }
 
 /// A job for the gameflow, which does all file work.
@@ -139,6 +168,8 @@ pub struct Ui {
     ctl: Control,
     module: Module,
     outcome: Outcome,
+    /// The gameflow knows that the open page has ended.
+    ended: bool,
     list: DrawList,
     sounds: Vec<SoundEvent>,
     repeat: [Repeat; 4],
@@ -157,6 +188,7 @@ impl Ui {
             ctl: Control::new([640, 480]),
             module: Module::Start,
             outcome: Outcome::Open,
+            ended: false,
             list: DrawList::default(),
             sounds: Vec::new(),
             repeat: [Repeat::default(); 4],
@@ -205,6 +237,7 @@ impl Ui {
             screen: &mut *l.screen,
             h: Handle {
                 tree: &mut l.tree,
+                files: &self.files,
                 cx,
                 sounds: &mut self.sounds,
                 outcome: &mut self.outcome,
@@ -273,12 +306,15 @@ impl Ui {
         // 0x4a5f89: the loading pages leave the stack of input handlers as 0x4a5ff0 left it, empty
         self.ctl.input = match module {
             Module::LoadingAttractMode | Module::LoadingRace => InputMode::Ignored,
-            _ => InputMode::Menu,
+            _ => {
+                cx.input.open_menu();
+                InputMode::Menu
+            }
         };
         (self.ctl.put_aside, self.ctl.exit_over) = (None, false);
         self.ctl.values.clear();
         self.ctl.handles_back = false;
-        self.outcome = Outcome::Open;
+        (self.outcome, self.ended) = (Outcome::Open, false);
         let i = self.screen(screens::screen(module), cx);
         if let Some(&below) = self.stack.last() {
             self.show(below, cx, false);
@@ -294,7 +330,7 @@ impl Ui {
             self.pop(cx);
         }
         self.list.prims.clear();
-        self.outcome = Outcome::Open;
+        (self.outcome, self.ended) = (Outcome::Open, false);
     }
 
     /// The open module.
@@ -316,7 +352,7 @@ impl Ui {
     fn poll(&mut self, events: &[InputEvent], raw: &[RawInput], cx: &mut Context) {
         for e in events {
             let Some(&top) = self.stack.last() else { return };
-            if self.outcome != Outcome::Open {
+            if self.ended || self.outcome != Outcome::Open {
                 return;
             }
             match self.ctl.input {
@@ -327,15 +363,31 @@ impl Ui {
                         self.run(top, cx, |r| r.screen.event(Event::Activate(root), &mut r.h));
                     }
                 }
+                InputMode::CheatCode => {
+                    let event = match (e.action, e.phase) {
+                        (Action::Up, Phase::Pressed) => Event::Arrow(Arrow::Up),
+                        (Action::Down, Phase::Pressed) => Event::Arrow(Arrow::Down),
+                        (Action::Left, Phase::Pressed) => Event::Arrow(Arrow::Left),
+                        (Action::Right, Phase::Pressed) => Event::Arrow(Arrow::Right),
+                        (Action::Cheat, Phase::Released) => Event::Cheat(false),
+                        _ => continue,
+                    };
+                    self.run(top, cx, |r| r.screen.event(event, &mut r.h));
+                }
                 InputMode::Menu => self.menu_input(top, e, cx),
             }
         }
         for &e in raw {
             let Some(&top) = self.stack.last() else { return };
-            if self.outcome == Outcome::Open && self.ctl.input != InputMode::Ignored {
+            if !self.ended && self.outcome == Outcome::Open && self.ctl.input != InputMode::Ignored {
                 self.run(top, cx, |r| r.screen.event(Event::Raw(e), &mut r.h));
             }
         }
+    }
+
+    /// The page that has the focus. On CALIBRATION it is the hidden page before, whose rows still answer to the arrow keys.
+    fn focus_page(&self, top: usize) -> usize {
+        self.ctl.focus.map_or(top, |f| f.screen)
     }
 
     fn menu_input(&mut self, top: usize, e: &InputEvent, cx: &mut Context) {
@@ -360,12 +412,15 @@ impl Ui {
         if let Some(d) = direction.filter(|_| held) {
             let repeat = &mut self.repeat[usize::from(e.player & 3)];
             if repeat.fires(e.phase == Phase::Pressed, cx.dt) {
-                self.run(top, cx, |r| r.direction(d));
+                self.run(self.focus_page(top), cx, |r| r.direction(d));
             }
             return;
         }
         match (e.action, e.phase) {
-            (Action::Select, Phase::Pressed) => self.run(top, cx, |r| r.select()),
+            (Action::Select, Phase::Pressed) => {
+                let page = self.focus_page(top);
+                self.run(page, cx, |r| if page == top { r.select() } else { r.select_hidden() });
+            }
             (Action::Back, Phase::Pressed) => self.run(top, cx, |r| r.back()),
             (Action::Cheat, Phase::Pressed | Phase::Released) => {
                 let down = e.phase == Phase::Pressed;
@@ -376,8 +431,17 @@ impl Ui {
         }
     }
 
-    /// How the module ended, once; [`Outcome::Open`] while it runs. Ask after [`Ui::input`].
+    /// How the module ended, once; [`Outcome::Open`] while it runs. Ask after [`Ui::input`]. A page that ended has let go of the pressed
+    /// object and takes no more input (0x4a5ff0); it is drawn once more, then the gameflow opens the next one.
     pub fn outcome(&mut self) -> Outcome {
+        if self.outcome != Outcome::Open
+            && let Some(&top) = self.stack.last()
+        {
+            self.ctl.handles_back = false;
+            self.ended = true;
+            let tree = &mut self.loaded[top].tree;
+            tree.release(tree.root());
+        }
         std::mem::replace(&mut self.outcome, Outcome::Open)
     }
 
@@ -427,6 +491,13 @@ impl Ui {
         self.ctl.file_action.take()
     }
 
+    /// The film of an intro page is over or was skipped; the page ends in this pass.
+    pub fn film_ended(&mut self, cx: &mut Context) {
+        if let Some(&top) = self.stack.last() {
+            self.run(top, cx, |r| r.screen.event(Event::FilmEnded, &mut r.h));
+        }
+    }
+
     /// The file work is done.
     pub fn file_done(&mut self, result: FileResult, cx: &mut Context) {
         if let Some(&top) = self.stack.last() {
@@ -471,6 +542,18 @@ impl Runner<'_, '_, '_> {
         let n = &self.h.tree[focus];
         if n.on_event != Callback::None && matches!(n.event_mode, 3 | 6) {
             self.screen.event(Event::Direction(focus, code), &mut self.h);
+        }
+    }
+
+    /// Enter on CALIBRATION, which has no object of its own for the focus: the original presses the hidden CALIBRATE button of the page
+    /// before, whose exit animation takes the input away and never ends (`deviations.md`). Here only the sound is left.
+    fn select_hidden(&mut self) {
+        if self
+            .h
+            .focus()
+            .is_some_and(|o| self.h.tree[o].on_activate != Callback::None)
+        {
+            self.h.sound(UiSound::Accept);
         }
     }
 

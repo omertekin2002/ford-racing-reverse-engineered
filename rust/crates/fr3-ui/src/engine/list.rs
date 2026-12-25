@@ -29,7 +29,7 @@ impl Tree {
             font
         };
         let height = n.looks[0].size[1];
-        let y = (r(self.list_end(list)) / height).s();
+        let y = (r(self.rows_height(list)) / height).s();
         let line = self.assets.fonts.line_height(font, screen);
         // the present height, measured again
         let h = (r(line) / self.present_size(list, 1)).s();
@@ -65,7 +65,7 @@ impl Tree {
     }
 
     /// 0x48d0f0: lower edge of the lowest row plus the gap, pixels from the top of the list.
-    fn list_end(&self, list: Object) -> f32 {
+    pub fn rows_height(&self, list: Object) -> f32 {
         let n = &self[list];
         let boxes = n
             .children

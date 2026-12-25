@@ -856,7 +856,7 @@ impl Tree {
     }
 
     /// `8c90d0`, `8c90f0`: end and start without touching anything else.
-    pub(super) fn resize(&mut self, o: Object, axis: usize, v: f32) {
+    pub fn resize(&mut self, o: Object, axis: usize, v: f32) {
         for g in &mut self[o].looks {
             (g.size_end[axis], g.size_start[axis], g.size[axis]) = (v, v, v);
         }
@@ -1269,11 +1269,11 @@ impl Tree {
         let Some(size) = self.assets.textures.natural_size(t, self.screen) else {
             return;
         };
-        for axis in 0..2 {
+        for (axis, pixels) in size.into_iter().enumerate() {
             if self[parent].looks[0].size[axis] == 0.0 {
                 continue;
             }
-            let share = Real::int(size[axis]) / self.size_of(parent, Look::Normal, axis);
+            let share = Real::int(pixels) / self.size_of(parent, Look::Normal, axis);
             let v = if self[o].relative {
                 share.s()
             } else {

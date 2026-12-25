@@ -266,6 +266,9 @@ impl Runner<'_, '_, '_> {
 
     /// 0x486cb0: the draw callback.
     fn drawn(&mut self, o: Object) {
+        if self.h.tree[o].kind == Kind::Screen {
+            self.screen.event(Event::Frame, &mut self.h);
+        }
         match self.h.tree[o].on_draw {
             Callback::None => {}
             Callback::Caret => self.h.blink_caret(o),

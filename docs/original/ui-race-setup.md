@@ -64,7 +64,7 @@ With `p = 0.15166`:
 (The same `set position` call writes start and end, so the buttons do not slide.) LEFT/RIGHT only, in button order with wrap
 (1-2-3-...-11-1), so the focus alternates between the rows. UP/DOWN do nothing.
 
-**Colours** (picture tint): allowed (199,255,255,255), focused (255,255,124,255); locked mode (50,50,50,102), focused (255,128,64,255). No mode is locked in
+**Colours** (picture tint): allowed (199,255,255,255), focused (255,255,124,255); locked mode (50,50,50,102), focused (128,128,64,255). No mode is locked in
 this game.
 
 MODENAME takes its row's place: at first show its position := MENUBAR's end position (89.1, 217.0). On focus: set MODENAME
@@ -167,7 +167,8 @@ FR3_PAGE_HELPER_TEXT `PGUP/PGDN PAGE`, empty with one page.
 
 ### 3.5 Focus on a car (`4aa900`)
 
-1. Allowed: read its stored livery letter; livery index i = first line with that letter. Remember the letter for the race.
+1. Allowed: read its stored livery letter; livery index i = first line with that letter. Remember the letter for the race. All thumbnails of the page get
+   the picture of the present player's letters again (`4aa2b0` through the plugin's P:c180): on player 2's page the colours that player 1 picked are gone.
 2. The old model is removed **at once** and the new car's files (`3ddata\cars\<folder>`) load in the background; the turntable is empty until they are in (0.15 s live).
 3. CARNAME := the car's name, animation restarted: it slides in from x 677 to 37.03 in 0.1667 s at y 81 while the bar stays (the bar is at CARNAME's end place).
 4. LOCKEDTEXT empty if allowed; locked: 0x4c6 (cup car) or 0x4c7 (challenge car, `r+0x15c` != 0), glow colour (255,0,0,255), and the four bars hidden.
@@ -175,8 +176,8 @@ FR3_PAGE_HELPER_TEXT `PGUP/PGDN PAGE`, empty with one page.
 6. The bars restart (3.6), the glow moves.
 
 Sound: the standard 8/16, recorded live. **C** (`4ab260`): only if the model is on show, allowed, liveries unlocked and more than one: i = (i + 1) mod count (line order);
-the letter is stored for this car in the profile, the thumbnail changes to that livery's picture, the model is built again with the new skin (same camera slide from x = 10 as a new car,
-angle kept), sound 1 ACCEPT. Otherwise sound 9 LOCKED.
+the letter is stored for this car in the profile, the thumbnail changes to that livery's picture, sound 1 ACCEPT, the model is built again with the new skin **where the old one stood, angle
+and x kept** (`4ab8d0`: only a model put on an empty turntable starts at x = 10). Otherwise sound 9 LOCKED.
 The set of keys is put on by `4ab170` when the page opens: C is bound first, **in every car select, the cup's (module 5) and the network one (0x1d) included**; the test for these two modules
 comes after it and only leaves out the page's own back keys (ESC, Backspace, pad button 1), so there ESC is the standard back and leaves the screen instead of
 going to a class page. (Live with the module variable set to 5: C changed the livery with sound 1, ESC left CAR.)
@@ -211,12 +212,14 @@ off, the screen still changes (tried with slot 7 of the car page and slot 5 of t
 Drawn after CARNAMEWINDOW and before DARKPANEL, the thumbnails, GROUPWINDOW and CARINFOWINDOW: the car covers the name bar, and
 the panel, thumbnails and texts cover the car. The background picture stays behind it.
 
-**View**: viewport the whole screen; on wide screens narrowed to the middle 4:3 (`addons-plugin.md` 2.1), so the car sits exactly where it does at 4:3. Horizontal FOV 1.134464 rad (65 degrees), aspect 4:3: vertical = 2 atan(0.75 tan(hfov/2)) = 0.891465 rad.
+**View**: viewport the whole screen, on wide screens too, with a wider horizontal angle (`addons-plugin.md` 2.1): the car stands where it does at 4:3, and on its way in and
+out it is seen up to the edge of the window, beyond the 4:3 area where all pictures and texts end (live, 1280x720). Horizontal FOV 1.134464 rad (65 degrees), aspect 4:3: vertical = 2 atan(0.75 tan(hfov/2)) = 0.891465 rad.
 Left-handed, x right, y up, z into the screen. Camera at (0, 0, -8), looking down 0.0757473 rad (4.34 degrees): `yaw 0, pitch -0.0757472887, roll 0`.
 There is no sway, zoom or user control. Near plane tan(0.4749913559302881) / tan(hfov/2) = 0.8072284, far 4000 (`5167a0`, `515f00`).
 It draws, turns and slides only while CARINFOWINDOW is shown; loading files are also picked up there (`4ab480`, first test).
 
-**Object**: with the model's bounding box (min, max) and row vectors `p' = p * C * R * T`:
+**Object**: with a bounding box (min, max) and row vectors `p' = p * C * R * T`. The box of C is that of the shape's own mesh or first part (`43f240`), the one
+of L that of **the second mesh that the shape's record names** (`43e360`: file word `control_words[1]`, else `[0]`, else like C; all 148 cars live, `ui-race-setup_cars.py`):
 
     C = translate(-(minx + maxx)/2, 0, -(minz + maxz)/2)
     R = rotation about y by angle a (matrix [cos a, 0, -sin a; 0 1 0; sin a, 0, cos a], rows)
@@ -228,7 +231,7 @@ It draws, turns and slides only while CARINFOWINDOW is shown; loading files are 
 
 Each drawn frame **with a model on show**, after drawing with the old values: `a += 0.17453292 * dt` (10 degrees a second; a full turn takes 36 s), and tx moves toward its target at 55.500023 units
 a second, ending exactly on it. The angle starts at 8.8 rad when the page opens and runs on over car changes; it stands still while no model is loaded.
-tx starts at 10 for every new model (car or livery) and goes to 0.75: the car **slides in from the right** in 0.167 s; on leaving the target is 10.
+tx starts at 10 for every new car and goes to 0.75: the car **slides in from the right** in 0.167 s; on leaving the target is 10.
 dt is the frame time `5879f4`, not limited here.
 
 **Parts drawn** (`4abad0`): headlight, brake and reversing light parts in their OFF version, no exhaust flames, static wheels with rotation 0, moving wheel blur hidden. Livery = the chosen letter (`4abe10`).
@@ -289,7 +292,7 @@ At 640x480 x 47 141 235 329 423 517, y 265, 89x131 (1280x720: x 94, pitch 183, 1
 Glow: slot box, `floor(x W) - 4 + 0.05` etc., `floor(size) + 8 + 0.05`: slot 0 = 42.05, 260.05, 97.05 x 139.05.
 LEFT/RIGHT move and page (`addons-plugin.md` 4); the page is not shown anywhere. TRACKNAME slides from 690 to 50 in 0.1667 s on each focus, bar fixed at (50, 71). BACK_ICON (42, 412), BACK_TEXT (68, 404).
 
-**Track map**: only while UNLOCKTEXT is hidden, after all objects of the screen: the ribbon picture, white tint, natural size, with
+**Track map**: only while UNLOCKTEXT is hidden, right behind the background and **before** all objects of the screen (draw callback of the SCREEN): the ribbon picture, white tint, natural size, with
 `x = 0.082 + (bw - rw)/2`, `y = 0.216667 + (bh - rh)/2` (fractions; b = size of RIBBAK.PSD, r = size of the ribbon). RIBBAK is loaded only for its size; the grid is part of the ribbon picture.
 
 **Record table** HSC_TABLE_AREA (184, 103, 413x123, black alpha 90): `VEHICLE_CLASS_TXT` = `"%s : %s"` of 0x381 `VEHICLE CLASS` and the class name; headers DRIVER, VEHICLE, TIME (50,50,50); five rows from y 142, pitch 17, colour (204,204,204,255), x 188 / 320 / 507:
@@ -369,8 +372,20 @@ Accept: key 0; slots gone .15; tx 10 at .18; glow blinks until .18, fades until 
 
 Class allowed on location (mask): classes 1 2 4 5 6: 2 3 4 5; classes 3 7: 1..6.
 
-## 11. Not determined
+## 11. How the port was compared
 
-- Page changes and ESC during the opening animation: ESC is bound when the page is open; keys before are dropped (code, UNVERIFIED live).
-- The attract demo's loading screen and a locked car or track were not seen (from code only).
+`fr3-ui/src/screens/setup/` holds the pages. Test data, all from the original:
+
+- `ui-race-setup_port.py`: the original's code of CMODE, CAR, TRACK and ROPT with the plugin, from the init functions on, in the emulator, at 640x480 and 1280x720. After every pass:
+  each picture, fill and text with its clip, sounds, speech, input state, values and way out, and all words of all objects; also locked cars, tracks, liveries and modes, the
+  cup and network car select, all pages of the grids, all modes on ROPT, random keys from random states.
+- `ui-race-setup_live_pages.py`: the four pages in the running game, pass by pass, all words of all objects, both sizes.
+- `ui-race-setup_cars.py`: length box and place of all 148 cars on the turntable of the running game.
+
+Two things seen on the way: input is off from Enter until slot 0 has arrived (two entries of `_Consume_Events` lie on the stack, `4a3670` and `4aa330`), so keys during the
+opening are lost; the plugin's page keys are looked at in the draw callback of MATRIXWINDOW, so the new page is in the same picture.
+
+## 12. Not determined
+
+- The attract demo's loading screen was not seen (the code opens it with the same call).
 - Starting a split-screen race with OPPS -1 was not tried; from the code it has two cars.

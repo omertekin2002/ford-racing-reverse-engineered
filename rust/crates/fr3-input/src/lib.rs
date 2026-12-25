@@ -313,6 +313,12 @@ impl Input {
         self.bindings = bindings::install(context, profile, &self.database, [self.product(0), self.product(1)]);
     }
 
+    /// 0x4a5f9d, 0x4a53d0: a menu page opens. Its keys are those of player 1; those of player 2 for the page behind his BUTTON MAPPING when he
+    /// has bound something there.
+    pub fn open_menu(&mut self) {
+        self.set_context(Context::Menu(self.menu_player), None);
+    }
+
     /// The active bindings.
     pub fn context(&self) -> Context {
         self.context

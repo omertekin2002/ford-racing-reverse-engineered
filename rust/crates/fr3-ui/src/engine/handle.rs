@@ -61,6 +61,8 @@ pub enum InputMode {
     Ignored,
     /// `UI_START Events` (0x4c3650): only Enter of the keyboard, as [`super::Event::Activate`] of the SCREEN.
     EnterOnly,
+    /// C is held on the main menu (0x49ffe0): arrow keys as [`super::Event::Arrow`] and the end of C as [`super::Event::Cheat`].
+    CheatCode,
 }
 
 /// State of the interface that does not belong to one screen.
@@ -151,6 +153,8 @@ impl Control {
 pub struct Handle<'a, 'b> {
     /// The screen's objects.
     pub tree: &'a mut Tree,
+    /// Files of the game, for pages that read more than their script.
+    pub files: &'a crate::Files,
     /// Career, race, window.
     pub cx: &'a mut Context<'b>,
     /// Sounds, in order.
@@ -204,6 +208,11 @@ impl Handle<'_, '_> {
         *self.outcome = Outcome::Back;
     }
 
+    /// 0x49a7d0: the program ends.
+    pub fn quit(&mut self) {
+        *self.outcome = Outcome::Quit;
+    }
+
     /// Asks gameflow to load or save the career; [`super::Event::FileDone`] brings the result.
     pub fn file_action(&mut self, action: FileAction) {
         self.ctl.file_action = Some(action);
@@ -238,20 +247,29 @@ impl Handle<'_, '_> {
 impl Handle<'_, '_> {
     /// 0x4a2940, "show A": menu bar, title, icons, button colours, enter animation.
     pub fn show_standard(&mut self, title: i32, menu_icons: bool, back_icon: bool) {
-        let root = self.tree.root();
-        let title_object = self.tree.get("TITLE");
-        if let Some(bar) = self.tree.find("MENUBAR") {
+        self.show_standard_in(self.tree.root(), title, menu_icons, back_icon);
+    }
+
+    /// 0x4a2940 for one window of a page, which has its own title and icons.
+    pub fn show_standard_in(&mut self, start: Object, title: i32, menu_icons: bool, back_icon: bool) {
+        let find = |t: &Tree, id| t.find_from(start, id);
+        let title_object = find(self.tree, "TITLE").expect("TITLE");
+        if let Some(bar) = find(self.tree, "MENUBAR") {
             self.set_up_menubar(bar);
         }
-        let icon = self.tree.get("BACK_ICON");
-        self.show_icons(menu_icons, back_icon);
-        self.show_live_icon(false);
+        let icon = find(self.tree, "BACK_ICON").expect("BACK_ICON");
+        self.show_icons_in(start, menu_icons, back_icon);
+        // 0x4a2ce0
+        if let (Some(a), Some(b)) = (find(self.tree, "XBOX_LIVE_ICON"), find(self.tree, "XBOX_LIVE_TEXT")) {
+            self.tree.set_drawable(a, false);
+            self.tree.set_drawable(b, false);
+        }
         self.tree.set_texture(icon, Some(self.tree.assets.icons.escape));
         self.tree.set_text_id(title_object, title);
         self.tree.restart(title_object);
-        self.standard_button_colours(root);
-        self.animate(root, true);
-        self.tree.restart(root);
+        self.standard_button_colours(start);
+        self.animate(start, true);
+        self.tree.restart(start);
     }
 
     /// 0x4a29f0: the same without title and without a choice of icons. The screen's callback then also runs on hide.
@@ -289,11 +307,15 @@ impl Handle<'_, '_> {
 
     /// 0x4a2c20, 0x4a2c80: shows or hides the bar's icons and BACK.
     pub fn show_icons(&mut self, menu_icons: bool, back_icon: bool) {
-        if let Some(o) = self.tree.find("MENUBAR_ICONS") {
+        self.show_icons_in(self.tree.root(), menu_icons, back_icon);
+    }
+
+    fn show_icons_in(&mut self, start: Object, menu_icons: bool, back_icon: bool) {
+        if let Some(o) = self.tree.find_from(start, "MENUBAR_ICONS") {
             self.tree.set_drawable(o, menu_icons);
         }
         for id in ["BACK_ICON", "BACK_TEXT"] {
-            let o = self.tree.get(id);
+            let o = self.tree.find_from(start, id).expect(id);
             self.tree.set_drawable(o, back_icon);
         }
     }
@@ -334,11 +356,16 @@ impl Handle<'_, '_> {
         self.tree.set_y(bar, y);
     }
 
-    /// 0x4a4d00: a screen with one ring.
+    /// 0x4a4d00 for a whole screen with one ring.
     pub fn set_up_single_ring(&mut self) {
-        let icon = self.tree.get("MENUBAR_ICON");
+        self.set_up_ring_of(self.tree.root());
+    }
+
+    /// 0x4a4d00: Enter icon and blinking ring of the first bar from `start` on.
+    pub fn set_up_ring_of(&mut self, start: Object) {
+        let icon = self.tree.find_from(start, "MENUBAR_ICON").expect("MENUBAR_ICON");
         self.tree.set_texture(icon, Some(self.tree.assets.icons.enter));
-        let ring = self.tree.get("MENUBAR_PULSE");
+        let ring = self.tree.find_from(start, "MENUBAR_PULSE").expect("MENUBAR_PULSE");
         self.blink(ring);
     }
 
@@ -469,14 +496,18 @@ impl Handle<'_, '_> {
     /// 0x4a3670: everything slides back, the accepted item blinks and fades; then the module is done, or
     /// [`super::Event::Deferred`] comes if [`Control::deferred`] was set. Takes 0.33 s.
     pub fn accept_transition(&mut self) {
-        let root = self.tree.root();
-        let title = self.tree.get("TITLE");
+        self.accept_transition_in(self.tree.root());
+    }
+
+    /// 0x4a3670 for one window of a page and those behind it.
+    pub fn accept_transition_in(&mut self, start: Object) {
+        let title = self.tree.find_from(start, "TITLE").expect("TITLE");
         let Some(focus) = self.focus() else { return };
-        let bar = self.tree.find("MENUBAR");
-        let rings = ["MENUBAR_PULSE", "MENUBAR_PULSE2"].map(|id| self.tree.find(id));
+        let bar = self.tree.find_from(start, "MENUBAR");
+        let rings = ["MENUBAR_PULSE", "MENUBAR_PULSE2"].map(|id| self.tree.find_from(start, id));
         self.ctl.ignore_input();
         self.tree.set_state(focus, State::Normal);
-        self.animate(root, false);
+        self.animate(start, false);
         for ring in rings.into_iter().flatten() {
             let length = bar.map_or(0.0, |b| self.tree.clock(b, Channel::Colour).length);
             let c = self.tree.clock_mut(ring, Channel::Colour);

@@ -34,7 +34,7 @@ pub mod list;
 pub mod message;
 pub mod script;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 pub mod text;
 pub mod textures;
 pub mod tree;
@@ -50,6 +50,7 @@ pub use view3d::View3d;
 use crate::FileResult;
 use crate::Files;
 use fr3_api::input::RawInput;
+use fr3_career::cheat::Arrow;
 use fr3_career::text::Texts;
 use fr3_formats::data::scanner::Error;
 use std::sync::Arc;
@@ -155,6 +156,8 @@ pub enum Event {
     Back,
     /// The C key went down or up.
     Cheat(bool),
+    /// An arrow key went down while the input mode is [`InputMode::CheatCode`].
+    Arrow(Arrow),
     /// An animation of a channel ended: 0 value, 1 colour, 2 position, 3 size. Fires in every pass until the callback is
     /// taken away or the clock restarted.
     AnimationEnd(Object, u8),
@@ -169,6 +172,8 @@ pub enum Event {
     Deferred,
     /// A button of the message box, by item number ([`message::LEFT`] ...). The box is still open.
     Message(i32),
+    /// The film of the page is over ([`crate::Ui::film_ended`]).
+    FilmEnded,
     /// What gameflow says to [`Handle::file_action`].
     FileDone(FileResult),
     /// A key, button, axis or character, before bindings.

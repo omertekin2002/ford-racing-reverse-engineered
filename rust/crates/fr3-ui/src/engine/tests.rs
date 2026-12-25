@@ -2,7 +2,7 @@
 //! of every object (`scripts/reference/probes/ui-engine_port.py frames`).
 
 #[path = "../../tests/common/mod.rs"]
-mod common;
+pub(crate) mod common;
 
 use super::tree::Range;
 use super::*;
@@ -54,7 +54,7 @@ fn float(s: &str) -> f32 {
 }
 
 /// The names of the pictures as the probe writes them.
-fn texture(assets: &Assets, t: Texture) -> String {
+pub(crate) fn texture(assets: &Assets, t: Texture) -> String {
     match t {
         t if t == assets.icons.enter => "enter".into(),
         t if t == assets.icons.escape => "escape".into(),
@@ -64,7 +64,7 @@ fn texture(assets: &Assets, t: Texture) -> String {
 }
 
 /// The primitives as lines. Corners of pictures are half a pixel up and left of the edges.
-fn drawn(ui: &Ui, assets: &Assets, out: &mut Vec<String>, screen: [i32; 2]) {
+pub(crate) fn drawn(ui: &Ui, assets: &Assets, out: &mut Vec<String>, screen: [i32; 2]) {
     let mut clip = bits([0.0, 0.0, screen[0] as f32, screen[1] as f32]);
     for (_, p) in &ui.list.prims {
         match p {
@@ -115,7 +115,7 @@ fn drawn(ui: &Ui, assets: &Assets, out: &mut Vec<String>, screen: [i32; 2]) {
 }
 
 /// The same shift for the original's edges.
-fn shifted(line: &str) -> String {
+pub(crate) fn shifted(line: &str) -> String {
     let Some(rest) = line.strip_prefix("picture ") else {
         return line.to_owned();
     };
@@ -127,9 +127,13 @@ fn shifted(line: &str) -> String {
 }
 
 /// What the probe writes about one object, by offset.
-fn fields(t: &Tree, o: Object, assets: &Assets) -> BTreeMap<String, String> {
-    let number = |o: Object| o.0.to_string();
-    let line = common::line(t, o, &number, &|x| texture(assets, x));
+pub(crate) fn fields(
+    t: &Tree,
+    o: Object,
+    assets: &Assets,
+    number: &dyn Fn(Object) -> String,
+) -> BTreeMap<String, String> {
+    let line = common::line(t, o, number, &|x| texture(assets, x));
     let n = &t[o];
     let text = match n.kind {
         Kind::Basic | Kind::Graphic => None,
@@ -164,7 +168,10 @@ struct Player {
 impl Player {
     fn changes(&mut self) -> Vec<String> {
         let tree = &self.ui.loaded[0].tree;
-        let now: BTreeMap<_, _> = tree.objects().map(|o| (o.0, fields(tree, o, &self.assets))).collect();
+        let now: BTreeMap<_, _> = tree
+            .objects()
+            .map(|o| (o.0, fields(tree, o, &self.assets, &|o| o.0.to_string())))
+            .collect();
         let mut out = Vec::new();
         let none = BTreeMap::new();
         for (o, w) in &now {
@@ -322,10 +329,12 @@ impl Player {
         if std::mem::take(&mut self.ui.ctl.input) == InputMode::Ignored {
             out.push("input off".into());
         }
-        match self.ui.outcome() {
+        // no gameflow takes notice of the end of the page here, so it goes on
+        match std::mem::replace(&mut self.ui.outcome, Outcome::Open) {
             Outcome::Open => {}
             Outcome::Back => out.push("module 1".into()),
             Outcome::Done(_) => out.push("module 2".into()),
+            Outcome::Quit => out.push("quit".into()),
         }
         drawn(&self.ui, &self.assets, &mut out, screen);
         out.append(&mut extra);

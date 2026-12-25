@@ -106,6 +106,24 @@ pub enum SoundEvent {
     /// The mixer step 0x472a90 runs once more here, so that a pause or its end does not wait for the next pass: pause menu (0x49ef89, 0x49f274),
     /// file page opened (0x4b3557) and closed (0x4b3596).
     Mix,
+    /// 0x51cf40: the AUDIO page tries a volume of engines and effects, interface sounds included.
+    EffectsVolume(f32),
+    /// 0x51cf90: the AUDIO page tries a volume of the menu music. It sets whatever music plays.
+    MenuMusicVolume(f32),
+    /// 0x51cfe0: the AUDIO page closes and the volumes of the profile count again. A race waits behind the page: that of the race music, not of
+    /// the menu music.
+    ProfileVolumes {
+        /// The race music is what plays.
+        racing: bool,
+        /// Volume 2 of the profile.
+        race_music: f32,
+        /// Volume 3.
+        menu_music: f32,
+        /// Volume 4: engines, effects and interface.
+        effects: f32,
+        /// Volume 5.
+        speech: f32,
+    },
     /// Music changes.
     Music(Music),
     /// 0x475930: the pause menu opens. [`SoundEvent::PauseAll`] does not hold the music.

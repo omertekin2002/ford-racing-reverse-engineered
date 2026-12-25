@@ -142,4 +142,6 @@ pub enum Outcome {
     Done(Vec<Value>),
     /// Ended with BACK (1).
     Back,
+    /// 0x49a7d0: EXIT TO OS was confirmed. The program ends without saving.
+    Quit,
 }

@@ -286,7 +286,9 @@
   "New gap: help boxes on CMODE (texts 0x1c3 and 0x1c4 with speech 0xb0 and 0xbb) are missing. They must return on every entry until a race of that kind is finished; no HELP_BOX handling was found in the Rust source.",
   "'Turntable reflection, shadow pass, light and draw order are missing': also needs a depth-only clear before every pass, near 0.80723, far 4000, and reflection opacity 0.125 with reversed culling.",
   "'Quick race order and content are wrong': the player's car must use its first VALID_LIVERY line and never the letter picked on the car page.",
-  "Not a gap: the Rust UI runtime already crops unstretched graphics to the picture's top-left part (ui/runtime.rs, about lines 838-862), so the rating bars need no new crop rule."
+  "Not a gap: the Rust UI runtime already crops unstretched graphics to the picture's top-left part (ui/runtime.rs, about lines 838-862), so the rating bars need no new crop rule.",
+  "'Turntable slide-in, slide-out and empty phase are missing': a new livery does not slide in; the model stays where it is (code, emulator, live).",
+  "'Track map is missing': it is drawn right behind the background, before all objects of the page."
  ],
  "unknowns": [
   "Exact blend and depth states of the turntable's reflection pass, its near and far planes, and which buffers are cleared before it.",
@@ -298,11 +300,8 @@
   "Whether the Rust UI runtime crops unstretched graphics to their box, as the original does, was not checked."
  ],
  "still_unproven": [
-  "Page changes and ESC during the opening animation: from code only.",
   "The attract demo's loading screen was not watched; the code uses the same call as the race loading screen.",
-  "The appearance of a locked car or track is from code only; nothing is locked in this game.",
-  "Starting a split-screen race with OPPS -1 was not tried; the code gives no opponents.",
-  "Backspace on the track page and pad button 1 on both pages were read from code. RELAY's N/A rows in split screen were also read from code.",
-  "C in the cup was tried live by setting the module variable to 5, not by playing through a cup."
+  "How long the turntable stays empty while a car loads depends on disk and processor (0.15 s in the harness).",
+  "Starting a split-screen race with OPPS -1 was not tried; the code gives no opponents."
  ]
 }

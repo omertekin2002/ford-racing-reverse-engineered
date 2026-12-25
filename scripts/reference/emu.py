@@ -84,9 +84,9 @@ class Emu:
         self.stop = self.base + 0x1FFF000
         u.mem_write(self.stop, b"\xf4" * 16)
         self.dirty = None
-        u.hook_add(UC_HOOK_BLOCK, self._block)
+        self.blocks = u.hook_add(UC_HOOK_BLOCK, self._block)
         u.hook_add(UC_HOOK_MEM_UNMAPPED, self._bad)
-        u.hook_add(UC_HOOK_MEM_WRITE, self._wr)
+        self.writes = u.hook_add(UC_HOOK_MEM_WRITE, self._wr)
 
     def _wr(self, u, acc, a, n, v, _):
         if self.dirty is not None:

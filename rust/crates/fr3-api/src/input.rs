@@ -98,8 +98,10 @@ pub enum RawInput {
     Button(u8),
     /// Pad axis and its value 0..=1.
     Axis(u8, f32),
-    /// A typed character.
+    /// A typed character as Windows reports it (WM_CHAR); Backspace is U+0008.
     Char(char),
+    /// The mouse wheel turned in this pass; above 0 is up (0x590804). It turns the pages of the car grid.
+    MouseWheel(f32),
     /// Pointer in window pixels, and whether its button was pressed in this pass.
     Pointer {
         /// Pixels from the left.
