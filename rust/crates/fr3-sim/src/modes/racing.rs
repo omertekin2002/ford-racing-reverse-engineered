@@ -92,7 +92,7 @@ impl Mode for Racing {
     /// 0x4f4050. Works in the whole race, also before the line.
     fn boost_pressed(&self, w: &mut World, car: CarId) {
         let c = &mut w.cars[car.i()];
-        if w.modes.racing.boost == 0 || c.boost_time != 0.0 {
+        if c.boost_time != 0.0 {
             return;
         }
         if c.boosts == 0 {

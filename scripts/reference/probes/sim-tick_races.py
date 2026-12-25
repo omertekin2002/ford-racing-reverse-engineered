@@ -12,6 +12,8 @@ A pilot drives the humans in one of several styles; what he does is written down
 its low 16 bits are kept for each tick. `FR3_RACES=WORK cargo test --release -p fr3-sim --test sim-tick by_hand` compares
 all races of the folder, with their images."""
 
+import importlib
+import importlib.util
 import json
 import multiprocessing
 import os
@@ -26,6 +28,7 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 R = os.path.realpath(HERE + "/../../..")
 sys.path.insert(0, R + "/scripts/reference")
+sys.path.insert(0, HERE)
 WORK = R + "/artifacts/reference/work/sim-tick/"
 DATA = R + "/rust/crates/fr3-sim/tests/data/sim-tick_"
 FLOW, SESSION, TRACK, PROPS = 0x5917B4, 0x592278, 0x8F9E30, 0x8DB740 + 36
@@ -33,8 +36,9 @@ SKIP_INTRO, GO, OVER = 0x49EE70, 3, 1
 BATCH = 8
 
 
-def race(track, car, mode="RACING", level=1, style="clean", laps=1, ai=5, most=14000, row=13, **more):
-    return dict(race=dict(track=track, car=car, mode=mode, laps=laps, ai=ai, difficulty=level, **more), style=style, most=most, row=row)
+def race(track, car, mode="RACING", level=1, style="clean", laps=1, ai=5, most=14000, row=13, before=None, **more):
+    out = dict(race=dict(track=track, car=car, mode=mode, laps=laps, ai=ai, difficulty=level, **more), style=style, most=most, row=row)
+    return dict(out, before=before) if before else out
 
 
 # a style is a list of parts "NAME:TICKS"; the last one goes on. most: ticks after GO
@@ -76,6 +80,10 @@ RACES = dict(
     boost_wall=race("TOVAL1R", "INDIGO", "RACING_BOOST", 3, "boost_wild", laps=3, most=3500),
     duel_ram=race("TSILVER", "GT70_OFFROAD", "DUEL", 3, "ram", ai=["RS200_EVOLUTION"], most=3500),
     overtake_wild=race("TROCK", "SHELBY_GR1", "OVERTAKE", 2, "wild", most=3500),
+    # after RACELINE the button of RACING_BOOST ends the burn; elsewhere it burns what was left
+    after_line=race("JAPBF", "COBRA", "RACING_BOOST", 2, "boost", laps=2, most=1500, before=race("BEACH3F", "FORD_GT", "RACELINE", ai=1)),
+    after_line_elimination=race("JAPBF", "COBRA", "ELIMINATION", 2, "boost", laps=2, most=1500, before=race("BEACH3F", "FORD_GT", "RACELINE", ai=1)),
+    after_boost=race("JAPBF", "COBRA", "RACING", 2, "boost", laps=2, most=600, before=race("JAPBF", "FORD_GT", "RACING_BOOST", ai=1)),
     line_wild=race("DESAR", "STORMER", "RACELINE", 3, "boost_wild", most=3500),
     draft_ram=race("OVAL2", "FR500", "DRAFTING", 2, "ram", laps=3, most=3000),
 )
@@ -83,8 +91,6 @@ RACES = dict(
 
 def oracle():
     """The cases of numeric-oracle_selftest.py, with the script that they have there."""
-    import importlib.util
-
     spec = importlib.util.spec_from_file_location("selftest", HERE + "/numeric-oracle_selftest.py")
     selftest = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(selftest)
@@ -142,6 +148,17 @@ class Numbers:
         x = n.x
         world = struct.pack("<II", x._u(x._u(FLOW) + 0xC10), x._u(0x592620)) + x.rd(0x5917C4, 4)
         return [world, *(n.car(i) for i in range(len(n.cars))), b"".join(n.prop(d) for d in n.props)]
+
+
+def clocks(x, numbers):
+    """What goes on from race to race, and how many ticks the race is old."""
+    director = x._u(x._u(x._u(x._u(0x8DB740 + 16) + 4)) + 4)
+    out = dict(age=round(x._f(director + 0x88) / 0.0166), rng=x._u(0x592620), game_time=x._u(0x5917C4))
+    # functions of the boost buttons and what RACELINE has left for them
+    out["boost"] = [x._u(a) for a in (0x8D8C0C, 0x8D8C14, 0x8D8C10, 0x8E1280, 0x8E12A0, 0x8E12B0)]
+    if len(numbers.props) <= 10:
+        out["segments"] = [x._u(x._u(x._u(0x8DB7A0 + 4 * i) + 4) + 0x10) for i in range(10)]
+    return out
 
 
 # ---- pilot
@@ -277,14 +294,12 @@ def record(name, spec):
 
     begin = time.time()
     s = Sim(WORK + name, index=spec["row"])
+    # sine and cosine of tiny angles as the processor gives them
+    importlib.import_module("sim-camera_data").hardware_sines(s.e)
     s.numbers = numbers = Numbers(s)
     d = Dump(WORK + name, fresh=True)
     flow = s._u(FLOW)
-    director = s._u(s._u(s._u(s._u(0x8DB740 + 16) + 4)) + 4)
-    few = len(numbers.props) <= 10
-    head = dict(spec, age=round(s._f(director + 0x88) / 0.0166), rng=s._u(0x592620), game_time=s._u(0x5917C4))
-    if few:
-        head["segments"] = [s._u(s._u(s._u(0x8DB7A0 + 4 * i) + 4) + 0x10) for i in range(10)]
+    head = dict(spec, **clocks(s, numbers))
     raw = open(WORK + name + ".raw", "wb")
     crc, low = 0, []
 
@@ -372,6 +387,13 @@ def job(name, spec):
 
 
 def start(g, spec):
+    if "before" in spec:  # another race first, which the AI drives for 20 s
+        start(g, spec["before"])
+        g.wait_go()
+        g.handover()
+        g.scripted()
+        g.step(1200)
+        g.scripted(False)
     args = dict(spec["race"])
     g.w32(0x8FDC34, 13)
     g.race(args.pop("track"), **dict(dict(manual=False), **args))
@@ -421,6 +443,10 @@ def snapshot(g, name, spec):
 
 
 def live(Game, n, names):
+    """Also writes WORK/live/NAME.json, .raw and .bin of what the running game did, for the test."""
+    from world_dump import Dump
+
+    os.makedirs(WORK + "live", exist_ok=True)
     with Game(n, ttl=5000) as g:
         g.unlock_all()
         for name in names:
@@ -428,14 +454,21 @@ def live(Game, n, names):
                 spec = json.load(f)
             start(g, spec)
             g.w32(0x8FDC34, spec["row"])
+            g.snapshot(WORK + name + "_live")
+            d = Dump(WORK + name + "_live", fresh=True)
+            shutil.rmtree(WORK + name + "_live")
             numbers = Numbers(g)
+            head = dict(spec, **clocks(g, numbers))
+            first = numbers.tick()
+            d.state("0", g.rd)
             g.skip_intro()
             g.scripted()
-            size = [len(r) for r in numbers.tick()]
+            size = [len(r) for r in first]
+            crc, low = 0, []
             k, held, bad = 0, {}, None
+            out = open(WORK + "live/" + name + ".raw", "wb")
             with open(WORK + name + ".raw", "rb") as raw:
-                raw.seek(sum(size))
-                for tick in range(1, spec["ticks"] + 1):
+                for tick in range(spec["ticks"] + 1):
                     t = tick - 1 - spec["go"]
                     while k < len(spec["drives"]) and spec["drives"][k][0] == t:
                         held[spec["drives"][k][1]] = spec["drives"][k][2:]
@@ -444,18 +477,29 @@ def live(Game, n, names):
                         for i, c in humans(g):
                             a, b, w, m, h = held[i]
                             g.controls(c, throttle=a, brake=b, steer=w, boost=m, handbrake=h)
-                    g.step()
+                    if tick:
+                        g.step()
                     want = [raw.read(q) for q in size]
-                    got = numbers.tick()
+                    got = numbers.tick() if tick else first
+                    for row in got:
+                        crc = zlib.crc32(row, crc)
+                        out.write(row)
+                    low.append(crc & 0xFFFF)
                     # generator and clock go on from race to race
                     diff = [i for i in range(1, len(size)) if got[i] != want[i]]
                     if got[0][:4] != want[0][:4]:
                         diff.append(0)
-                    if diff:
-                        bad = tick, diff, [[(o, x.hex(), y.hex()) for o in range(0, len(got[i]), 4) if (x := got[i][o : o + 4]) != (y := want[i][o : o + 4])][:6] for i in diff[:3]]
-                        break
+                    if diff and tick and not bad:
+                        bad = tick, diff
+                    if tick and (tick % 600 == 0 or tick == spec["ticks"] or bad and tick < bad[0] + 3):
+                        d.state(str(tick), g.rd)
+            out.close()
+            d.save(WORK + "live/" + name + ".bin")
+            head.update(crc=crc, hashes="".join(f"{v:04x}" for v in low), results=list(struct.unpack("<19i", g.rd(g._u(FLOW) + 0xC44, 0x4C))))
+            with open(WORK + "live/" + name + ".json", "w") as f:
+                json.dump(head, f)
             g.scripted(False)
-            print(name, f"live and emulator identical, {spec['ticks']} ticks" if bad is None else f"DIFFERENT {bad}", flush=True)
+            print(name, f"live and emulator identical, {spec['ticks']} ticks" if bad is None else f"DIFFERENT from tick {bad}", flush=True)
 
 
 if __name__ == "__main__":

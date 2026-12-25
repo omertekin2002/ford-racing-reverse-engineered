@@ -122,9 +122,6 @@ impl Mode for Raceline {
 
     /// 0x4f3b40. All humans use the one charge.
     fn boost_pressed(&self, w: &mut World, car: CarId) {
-        if !at_work(w) {
-            return;
-        }
         let charge = w.modes.raceline.charge;
         let c = &mut w.cars[car.i()];
         c.boost_time = charge;
@@ -136,9 +133,6 @@ impl Mode for Raceline {
 
     /// 0x4f3b80. Every substep takes the time of a whole tick away.
     fn boost_held(&self, w: &mut World, car: CarId) {
-        if !at_work(w) {
-            return;
-        }
         let s = &mut w.modes.raceline;
         s.charge = count_down(s.charge, w.clock.tick_dt, FULL);
         w.cars[car.i()].boost_time = s.charge;
@@ -149,9 +143,6 @@ impl Mode for Raceline {
 
     /// 0x4f3bf0.
     fn boost_released(&self, w: &mut World, car: CarId) {
-        if !at_work(w) {
-            return;
-        }
         w.cars[car.i()].boost_time = 0.0;
         let s = &mut w.modes.raceline;
         s.bar_state = if s.charging != 0 {

@@ -33,7 +33,7 @@ pub use car::{Car, CarTick, Driver};
 pub use effects::Effects;
 pub use ids::*;
 pub use model::Model;
-pub use modes::ModeStates;
+pub use modes::{BoostKeys, ModeStates};
 pub use overlay::Overlay;
 pub use props::{Bonus, Prop, Segment};
 pub use race::{Clock, Event, Fader, Flow, FrameRate, Generators, PlayerSettings, Session, Subject, Trigger};
@@ -154,6 +154,8 @@ pub struct World {
     pub events: Vec<Event>,
     /// State of the modes.
     pub modes: ModeStates,
+    /// What the boost buttons do.
+    pub boost_keys: BoostKeys,
     /// The 15 faders.
     pub faders: Vec<Fader>,
     /// Overlay queue of the HUD.
@@ -495,6 +497,7 @@ impl World {
             ghosts: all(m, &update_list(m, 6, NEXT_MOBILE)?)?,
             events,
             modes: ModeStates::load(m, m.get(flow + 0x30)?)?,
+            boost_keys: BoostKeys::load(m, m.get(flow + 0x30)?),
             faders,
             overlay: Overlay::default(),
             effects: Effects::load(m, &groups)?,
@@ -554,6 +557,7 @@ impl Field for World {
         d.field("mountings", &self.mountings, &o.mountings);
         d.field("ghosts", &self.ghosts, &o.ghosts);
         d.field("modes", &self.modes, &o.modes);
+        d.field("boost_keys", &self.boost_keys, &o.boost_keys);
         d.field("faders", &self.faders, &o.faders);
         d.field("effects", &self.effects, &o.effects);
     }

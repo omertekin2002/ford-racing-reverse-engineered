@@ -112,7 +112,7 @@ impl Dd {
 
 /// The next `f64` toward zero. `x` is finite and not zero.
 #[inline]
-pub(crate) fn toward_zero(x: f64) -> f64 {
+fn toward_zero(x: f64) -> f64 {
     f64::from_bits(x.to_bits() - 1)
 }
 

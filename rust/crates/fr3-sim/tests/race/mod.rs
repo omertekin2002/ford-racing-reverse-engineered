@@ -42,6 +42,14 @@ pub const DRAWN: [&str; 13] = [
 /// Generators that only effects draw from.
 pub const EFFECT_GENERATORS: [&str; 2] = ["rng.engine", "rng.particles"];
 
+/// What a slot that nothing uses keeps of its last prop, of this race or the one before.
+fn forget_unused(s: &mut Slot) {
+    if s.in_use == 0 {
+        (s.radius, s.flag_1f8, s.control_type, s.gear) = (0.0, 0, 0, 0);
+        (s.rpm, s.value_230, s.value_238, s.value_23c) = (0.0, 0.0, 0.0, 0.0);
+    }
+}
+
 /// The differences of two worlds without the fields whose path contains one of `but`.
 pub fn compare(w: &World, want: &World, but: &[&str]) -> Vec<String> {
     let mut w = w.clone();
@@ -50,7 +58,28 @@ pub fn compare(w: &World, want: &World, but: &[&str]) -> Vec<String> {
         .iter_mut()
         .filter(|f| f.active == 0)
         .for_each(|f| *f = Fader::zero());
+    w.slots.iter_mut().filter(|s| s.body.is_some()).for_each(forget_unused);
     let mut d = differences(&w, want);
+    // a body that no prop has keeps numbers of the last one that had it, perhaps in the race before; the next prop fills it anew
+    let unused = |w: &World, slot: usize| {
+        let body = w.bodies[slot].as_ref();
+        body.is_some_and(|b| b.active == 0 && b.prop.is_none())
+    };
+    let idle = |d: &str| {
+        let Some((list, rest)) = d
+            .split_once('[')
+            .filter(|(list, _)| matches!(*list, "bodies" | "slots"))
+        else {
+            return false;
+        };
+        let (slot, field) = rest.split_once(']').unwrap();
+        let slot = slot.parse().unwrap();
+        let left = list == "slots" || ["mass", "inertia", ".cg"].iter().any(|f| field.contains(f));
+        // the last prop had more spheres than this one, which has never placed so many
+        let sphere = field.starts_with(".placed_spheres") && field.contains(": 0 ");
+        sphere || left && unused(&w, slot) && unused(want, slot)
+    };
+    d.retain(|d| !idle(d));
     d.retain(|d| !but.iter().any(|b| d.contains(b)) && !is_tiny_sine(d));
     d
 }
@@ -159,9 +188,8 @@ pub fn renumber(w: &mut World, db: &Records) {
         // slots without a car keep something of the race before; those of props get it with a prop
         if s.body.is_none() {
             *s = Slot::zero();
-        } else if s.in_use == 0 {
-            (s.radius, s.flag_1f8, s.control_type, s.gear) = (0.0, 0, 0, 0);
-            (s.rpm, s.value_230, s.value_238, s.value_23c) = (0.0, 0.0, 0.0, 0.0);
+        } else {
+            forget_unused(s);
         }
     }
     w.cars.iter_mut().for_each(|c| car(&mut c.record));

@@ -133,6 +133,12 @@ impl Setup {
     }
 }
 
+/// What goes on from race to race and is not part of a [`Setup`]: effects and the functions of the boost buttons. Call it for a new race when there was one before.
+pub fn carry_on(w: &mut World, old: &World) {
+    effects::carry_on(w, old);
+    modes::carry_on(w, old);
+}
+
 /// Ends of the ten lap segments, for the [`Setup`] of the next race (0x592250).
 pub fn segment_limits(w: &World) -> [f32; 10] {
     // the end of the last one is never written back
@@ -300,6 +306,7 @@ fn empty_world(setup: Setup) -> (World, Rest) {
         ghosts: Vec::new(),
         events: Vec::new(),
         modes: ModeStates::zero(),
+        boost_keys: Field::zero(),
         faders: vec![Fader::zero(); 15],
         overlay: Default::default(),
         effects: Field::zero(),

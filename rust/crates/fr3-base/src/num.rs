@@ -23,7 +23,7 @@
 //! exact value truncated to 53 bits. A direct store therefore gives the same `f32`; the exceptions are arguments for
 //! which the hardware's own last bit decides (about one in 2^29).
 
-use crate::dd::{self, Dd, exp2m1, sin_cos_x87, toward_zero, two_prod, two_sum, y_log2};
+use crate::dd::{self, Dd, exp2m1, sin_cos_x87, two_prod, two_sum, y_log2};
 use std::cmp::Ordering;
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
@@ -40,11 +40,9 @@ pub const fn r(x: f32) -> Real {
 /// Rounds `v`, the nearest `f64` to a value with rounding error `e`, toward zero.
 #[inline]
 fn chop(v: f64, e: f64) -> Real {
-    if e != 0.0 && v != 0.0 && (e < 0.0) == (v > 0.0) && v.is_finite() {
-        Real(toward_zero(v))
-    } else {
-        Real(v)
-    }
+    // whether a result was rounded up is a coin toss, so there is no branch
+    let up = (e != 0.0) & (v != 0.0) & ((e < 0.0) == (v > 0.0)) & v.is_finite();
+    Real(f64::from_bits(v.to_bits() - u64::from(up)))
 }
 
 /// The exponential of a stack value of up to 64 bits.
@@ -98,11 +96,8 @@ impl Real {
     #[inline]
     pub fn s(self) -> f32 {
         let y = self.0 as f32;
-        if (y as f64).abs() > self.0.abs() {
-            f32::from_bits(y.to_bits() - 1)
-        } else {
-            y
-        }
+        let up = f64::from(y).abs() > self.0.abs();
+        f32::from_bits(y.to_bits() - u32::from(up))
     }
 
     /// FABS.

@@ -20,8 +20,8 @@ use crate::replay::request;
 use crate::track::line;
 use crate::track::progress::offset_from_centre;
 use crate::world::camera::group;
-use crate::world::car::{control, finish};
-use crate::world::modes::mode;
+use crate::world::car::{CarTick, control, finish};
+use crate::world::modes::{BoostKeys, BoostRules, mode};
 use crate::world::overlay::{Word, Words};
 use crate::world::race::{FadeDone, MAX_EVENTS, Results, event, race_state};
 use crate::world::{BodyId, CarId, Event, PropId, RecordOffer, Subject, World};
@@ -103,9 +103,43 @@ pub fn write_results(w: &mut World) -> bool {
 /// 0x4efee0, when the race is made: the mode puts its cars in place, and the queue is emptied.
 pub fn init(w: &mut World) {
     w.modes = Field::zero();
+    w.boost_keys = BoostKeys::of_mode(w.mode());
     w.session.rules_gone = false;
     rules(w.mode()).init(w);
     w.events.clear();
+}
+
+/// What the modes leave behind for the next race, `old` being the world of the race before. The original sets the functions of the boost buttons when a race of
+/// RACING_BOOST or RACELINE is made and never takes them away. So in every race after RACELINE the button burns what was left of its charge, and in RACING_BOOST
+/// it ends the burn that it has just begun. After RACING_BOOST the button says in all other modes that there is no boost.
+pub fn carry_on(w: &mut World, old: &World) {
+    let kept = |new, old| if new == BoostRules::None { old } else { new };
+    let (new, before) = (&mut w.boost_keys, old.boost_keys);
+    new.pressed = kept(new.pressed, before.pressed);
+    new.held = kept(new.held, before.held);
+    new.released = kept(new.released, before.released);
+    if w.mode() != mode::RACELINE {
+        let (new, old) = (&mut w.modes.raceline, &old.modes.raceline);
+        (new.charging, new.charge, new.bar_state) = (old.charging, old.charge, old.bar_state);
+    }
+}
+
+/// The function of a boost button (0x497210, 0x497250, 0x497230), if it has one.
+pub fn boost_rules(rules: BoostRules) -> Option<&'static dyn Mode> {
+    match rules {
+        BoostRules::None => None,
+        BoostRules::Racing => Some(&racing::Racing),
+        BoostRules::Raceline => Some(&raceline::Raceline),
+    }
+}
+
+/// 0x4dfe50: the function that a car runs in each update as long as its boost burns (+0xcc).
+pub fn car_tick(w: &mut World, car: CarId) {
+    match w.cars[car.i()].tick {
+        CarTick::None => {}
+        CarTick::BoostBurn => racing::Racing.car_tick(w, car),
+        CarTick::RacelineBoost => raceline::Raceline.car_tick(w, car),
+    }
 }
 
 /// 0x4ee650 -> 0x4f0040: appends an event. A full queue loses it.

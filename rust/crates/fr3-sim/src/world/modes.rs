@@ -35,7 +35,7 @@ pub mod mode {
 macro_rules! states {
     ($($f:ident: $t:ident at $a:literal if $($m:ident)|+;)*) => {
         /// The blocks of all modes. The original never clears the block of an old race, so only the running mode's block
-        /// is read from an image; the others are zero.
+        /// is read from an image; the others are zero, except what the boost buttons of [`BoostRules::Raceline`] use.
         #[derive(Clone, Debug)]
         #[allow(missing_docs)]
         pub struct ModeStates {
@@ -45,7 +45,13 @@ macro_rules! states {
         impl ModeStates {
             /// Reads the block of `mode`.
             pub fn load(m: &Loader, mode: i32) -> Result<Self, Error> {
-                Ok(Self { $($f: if [$(mode::$m),+].contains(&mode) { m.get($a)? } else { Field::zero() },)* })
+                let mut states = Self { $($f: if [$(mode::$m),+].contains(&mode) { m.get($a)? } else { Field::zero() },)* };
+                if mode != mode::RACELINE && BoostKeys::load(m, mode).held == BoostRules::Raceline {
+                    states.raceline.charging = m.get(0x8e_1280)?;
+                    states.raceline.charge = m.get(0x8e_12a0)?;
+                    states.raceline.bar_state = m.get(0x8e_12b0)?;
+                }
+                Ok(states)
             }
         }
 
@@ -70,6 +76,73 @@ states! {
     seconds: SecondsOut at 0x8e_1370 if SECONDS_OUT;
     skills: Skills at 0x8e_1500 if DRIVING_SKILLS;
     time_attack: TimeAttack at 0x8e_1610 if TIMEATTACK;
+}
+
+/// The rules that a boost button asks (the original stores the address of a function for each kind of event).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BoostRules {
+    /// None.
+    #[default]
+    None,
+    /// RACING_BOOST.
+    Racing,
+    /// RACELINE.
+    Raceline,
+}
+
+fr3_base::code_enum! {
+    BoostRules { None = 0, Racing = 0x4f_4050, Raceline = 0x4f_3b40, Raceline = 0x4f_3b80, Raceline = 0x4f_3bf0 }
+}
+
+/// What the boost buttons do (0x8d8c0c .. 0x8d8c14). RACING_BOOST sets the first one, RACELINE all three, and nothing but the start of the program (0x495a30)
+/// takes them away: **they stay for all later races** ([`crate::modes::carry_on`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BoostKeys {
+    /// Newly pressed (0x496500).
+    pub pressed: BoostRules,
+    /// Still held (0x496520).
+    pub held: BoostRules,
+    /// Not held (0x496510).
+    pub released: BoostRules,
+}
+
+impl BoostKeys {
+    /// What a race of `mode` sets.
+    pub fn of_mode(mode: i32) -> Self {
+        match mode {
+            mode::RACING_BOOST => Self {
+                pressed: BoostRules::Racing,
+                ..Self::default()
+            },
+            mode::RACELINE => Self {
+                pressed: BoostRules::Raceline,
+                held: BoostRules::Raceline,
+                released: BoostRules::Raceline,
+            },
+            _ => Self::default(),
+        }
+    }
+
+    /// Old images do not hold them: then those of the running mode.
+    pub fn load(m: &Loader, mode: i32) -> Self {
+        let own = Self::of_mode(mode);
+        Self {
+            pressed: m.get(0x8d_8c0c).unwrap_or(own.pressed),
+            held: m.get(0x8d_8c14).unwrap_or(own.held),
+            released: m.get(0x8d_8c10).unwrap_or(own.released),
+        }
+    }
+}
+
+impl Field for BoostKeys {
+    fn zero() -> Self {
+        Self::default()
+    }
+    fn diff(&self, o: &Self, d: &mut Diff) {
+        d.field("pressed", &self.pressed, &o.pressed);
+        d.field("held", &self.held, &o.held);
+        d.field("released", &self.released, &o.released);
+    }
 }
 
 original! {

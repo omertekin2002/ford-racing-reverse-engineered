@@ -1,7 +1,7 @@
 //! Car updates around the line (`track-progress.md` 3, 4). Owner: sim-track.
 
 use super::{ghost, line, triggers};
-use crate::world::car::{CarTick, control, finish};
+use crate::world::car::{control, finish};
 use crate::world::race::race_state;
 use crate::world::{Car, CarId, TrackLine, World};
 use crate::{ai, drivetrain, effects, modes, multiplayer};
@@ -30,9 +30,7 @@ fn update_car(w: &mut World, car: CarId) {
         effects::car_off(w, car);
         return;
     }
-    if w.cars[car.i()].tick != CarTick::None {
-        modes::rules(w.flow.race.mode).car_tick(w, car);
-    }
+    modes::car_tick(w, car);
     boost_flame(w, car);
     effects::exhausts(w, car);
     match w.cars[car.i()].control {

@@ -111,13 +111,23 @@ pub fn pedals(w: &mut World, car: CarId) {
     p.car.brake_lights = u8::from(m.brake > 0.0 || m.handbrake > 0.0);
 
     if p.car.control == control::PLAYER_ACTIVE {
-        let rules = modes::rules(w.flow.race.mode);
-        if held(input::BOOST) {
-            rules.boost_pressed(w, car);
-        } else if held(input::BOOST_HELD) {
-            rules.boost_held(w, car);
+        let (pressed, still) = (held(input::BOOST), held(input::BOOST_HELD));
+        let keys = w.boost_keys;
+        let rules = if pressed {
+            keys.pressed
+        } else if still {
+            keys.held
         } else {
-            rules.boost_released(w, car);
+            keys.released
+        };
+        if let Some(rules) = modes::boost_rules(rules) {
+            if pressed {
+                rules.boost_pressed(w, car);
+            } else if still {
+                rules.boost_held(w, car);
+            } else {
+                rules.boost_released(w, car);
+            }
         }
     }
 

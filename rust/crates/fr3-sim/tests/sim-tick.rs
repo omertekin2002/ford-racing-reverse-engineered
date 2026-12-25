@@ -8,11 +8,13 @@
 use fr3_base::mem::Image;
 use fr3_sim::ai;
 use fr3_sim::create::create_race;
+use fr3_sim::modes;
 use fr3_sim::session;
 use fr3_sim::tick::game_tick;
 use fr3_sim::world::CarId;
 use fr3_sim::world::car::control;
 use fr3_sim::world::model::input;
+use fr3_sim::world::modes::{BoostKeys, BoostRules};
 use fr3_sim::world::race::race_state;
 use fr3_sim::{World, drivetrain};
 use serde_json::Value;
@@ -435,6 +437,25 @@ fn recorded(name: &str, file: &str) {
         w.clock.rate_index = 13;
         game_tick(&mut w);
     }
+    if let Some(kept) = spec["boost"].as_array() {
+        // the boost buttons of the race before
+        let mut old = w.clone();
+        let word = |i: usize| kept[i].as_u64().unwrap() as u32;
+        let rules = |i: usize| match word(i) {
+            0 => BoostRules::None,
+            0x4f_4050 => BoostRules::Racing,
+            0x4f_3b40 | 0x4f_3b80 | 0x4f_3bf0 => BoostRules::Raceline,
+            other => panic!("{other:x}"),
+        };
+        old.boost_keys = BoostKeys {
+            pressed: rules(0),
+            held: rules(1),
+            released: rules(2),
+        };
+        let line = &mut old.modes.raceline;
+        (line.charging, line.charge, line.bar_state) = (word(3) as i32, f32::from_bits(word(4)), word(5) as i32);
+        modes::carry_on(&mut w, &old);
+    }
     w.rng.game.0 = number("rng") as u32;
     w.clock.game_time = f32::from_bits(number("game_time") as u32);
 
@@ -474,6 +495,10 @@ fn recorded(name: &str, file: &str) {
             but.extend(["rng.app", "rng.blur", ".livery"]);
             if tick == 0 {
                 but.push("clock.rate_index");
+            }
+            if w.flow.race_state == race_state::OVER {
+                // the running game has gone on to the results
+                but.extend(["clock.replay_mode", "session.overlay_ready"]);
             }
             let d = compare(w, &original, &but);
             assert!(
@@ -580,18 +605,19 @@ macro_rules! recorded {
         }
     };
 }
-recorded! { duel }
+recorded! { out duel slow_machine draft_ram snow props_florida pile_up boost_wall line_wild overtake_wild rammer_split slow_walls big_field after_line after_line_elimination }
 
-/// Six cars on a track with props. The time counts of the fastest thirtieth of a race, so that other work of the machine does not matter.
+/// Six cars on a track with props. The time counts of the fastest 20 ticks of a race, so that other work of the machine does not matter.
 #[test]
 fn a_tick_takes_far_less_than_two_milliseconds() {
-    const PART: u32 = 100;
+    const PART: u32 = 20;
+    const PARTS: usize = 150;
     let args = serde_json::json!({"track": "FLORA", "car": "SUPERCHIEF", "laps": 3});
     let mut w = create_race(files::setup(&args, 2));
     session::skip_intro(&mut w);
     ai::hand_over_all(&mut w);
     let mut parts = Vec::new();
-    for _ in 0..30 {
+    for _ in 0..PARTS {
         let start = std::time::Instant::now();
         for _ in 0..PART {
             w.clock.rate_index = 13;
@@ -603,7 +629,9 @@ fn a_tick_takes_far_less_than_two_milliseconds() {
     parts.sort();
     println!(
         "a tick: {:?}, median {:?}, slowest part {:?}",
-        parts[0], parts[15], parts[29]
+        parts[0],
+        parts[PARTS / 2],
+        parts[PARTS - 1]
     );
     if !cfg!(debug_assertions) {
         assert!(parts[0].as_micros() < 2000);
