@@ -160,8 +160,7 @@ pub(super) fn next_view(w: &mut World, d: usize, camera: CameraId) {
 }
 
 /// 0x4e5940: ELIMINATION: when the player's car is out, the view stays with it for a while and then goes to another car, chosen anew in every tick.
-pub(super) fn follow_survivors(w: &mut World, d: usize) {
-    let dt = w.clock.tick_dt;
+pub(super) fn follow_survivors(w: &mut World, d: usize, step: f32) {
     if !is_out(w, d) {
         return;
     }
@@ -169,7 +168,7 @@ pub(super) fn follow_survivors(w: &mut World, d: usize) {
         return;
     };
     if e.time <= e.stay {
-        e.time = (r(e.time) + dt).s();
+        e.time = (r(e.time) + step).s();
         if let Some(camera) = w.directors[d].active {
             aim::reset(w, camera);
         }

@@ -244,8 +244,8 @@ fn compare(w: &World, i: &mut Words) -> Vec<String> {
         c.same("chase", chase, [i.f(), i.f()]);
         c.same("reverse", m.reverse.as_ref().map_or(Vec3::ZERO, |r| r.position), i.v());
     }
-    for player in 0..w.directors.len() {
-        c.same("setting", w.settings[player].camera, i.int());
+    for settings in &w.settings[..w.directors.len()] {
+        c.same("setting", settings.camera, i.int());
     }
     let views = camera::views(w);
     for player in 0..w.directors.len() {
@@ -319,8 +319,8 @@ fn creation() {
             c.same("intro", got.intro_rate.clone(), want.intro_rate.clone());
             c.same("viewport", got.viewport, want.viewport);
             c.same("offset", got.look_at_offset, want.look_at_offset);
+            c.same("name", got.name.clone(), want.name.clone());
             if !matches!(got.group, group::TV_CAR | group::TV_TRACK) {
-                c.same("name", got.name.clone(), want.name.clone());
                 c.same("fov", got.fov, want.fov);
             }
             let (got, want) = (&w.mountings[n], &original.mountings[n]);

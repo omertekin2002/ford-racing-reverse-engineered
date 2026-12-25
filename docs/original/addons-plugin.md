@@ -400,6 +400,10 @@ change view, LB/RB gear down/up, Start pause.
 | Z / C / X | roll left / right at 90 degrees a second / roll 0 |
 | PageUp / PageDown | horizontal angle +10 / -10 degrees, 10..150, starts at 90; vertical `2 atan(tan(h/2) H/W)` |
 
+Exact form: `fr3-sim/src/camera/free.rs`, compared bit for bit with the plugin's own code over 540 passes (`sim-camera_addons.py`; `between.rs`, the rule of section 3, over 400 pairs of matrices).
+A press is a key that was up when it was asked for last, and all keys but F10, F9 and F7 are asked for only while the camera films: PageUp held while it is switched on widens the angle at once. The camera takes its place at the first picture
+after it was switched on or reset; keys and mouse of that pass are ignored. It keeps the handedness of the game's camera axes (an axis that points the other way changes its sign for good). 0.002 is 0.0019999999 (0x3b03126e).
+Only the first view (player 1) is replaced. Near plane and distance factor stay those of the game's camera.
 Time step limited to 0.1 s. While on, the far plane is 30000 m instead of 4000 (`515f1c`) and the 18 scenery radii at
 `8f6e70` are multiplied by 4 (at most 255). With the camera at 100 degrees and 1280x720 the live view had hfov
 1.7453300, vfov 1.1811129. The race ending switches it off.

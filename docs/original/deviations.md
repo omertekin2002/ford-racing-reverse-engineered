@@ -11,3 +11,5 @@ Only crashes, memory corruption and things a rebuild cannot have. One row each: 
 | 0x44248b, tracks DTOWN3F and DTOWN3R | a texture record without its format flag; the game crashes while the track loads (`content-inventory.md` 9) | the reader recognises the record; both tracks can be raced |
 | 0x4968b0, user bindings copied from the controller database | the key number of an axis entry is an unset word of the stack and goes into the save file; nothing reads it | 0 |
 | DIPROP_CALIBRATION, 0x479a50 | DirectInput stretches the axes of a calibrated joystick | `fr3_input::calibration` does it with straight lines on both sides of the middle; Windows' own rounding was not compared |
+| 0x4e5700, attract demo | when no car has a behaviour with a score, the choice of the next car reads address 4 and crashes (not seen: the AI always has one) | the view stays with its car |
+| 0x41e6e0, visibility of flares | as long as the graphics card has not answered an occlusion query, the pixel count is an unset word of the stack, mostly huge: a hidden sun or lamp flashes at full strength for a frame, depending on the card's speed | the count of the frame before is used |

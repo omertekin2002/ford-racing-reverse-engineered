@@ -125,13 +125,12 @@ pub(super) fn target(w: &World, camera: CameraId) -> Vec3 {
     }
 }
 
-/// 0x4d3fd0: moves a camera by one tick.
-pub(super) fn update(w: &mut World, camera: CameraId) {
+/// 0x4d3fd0: moves a camera by one tick. `step`: how much older it gets.
+pub(super) fn update(w: &mut World, camera: CameraId, step: f32) {
     eye::update(w, camera, false);
     let position = w.mountings[camera.i()].position;
-    let dt = w.clock.tick_dt;
     let c = &mut w.cameras[camera.i()];
-    c.time = (r(c.time) + dt).s();
+    c.time = (r(c.time) + step).s();
     c.matrix.pos = position;
     let Some(model) = c.model.clone() else {
         // 0x4d4070
@@ -213,7 +212,7 @@ fn swoop(w: &mut World, camera: CameraId) -> Vec3 {
     let Some(driving) = driving_camera(w, camera) else {
         return from;
     };
-    update(w, driving);
+    update(w, driving, w.clock.tick_dt);
     let c = &w.cameras[camera.i()];
     let rate = c.intro_rate.as_deref().copied().unwrap_or(0.0);
     eye::towards(from, w.cameras[driving.i()].look_at, c, rate)

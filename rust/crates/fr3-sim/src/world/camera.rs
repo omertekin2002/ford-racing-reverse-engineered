@@ -4,7 +4,7 @@ use super::ids::{CameraId, CameraKind, CarId};
 use crate::collision::props::PropShape;
 use crate::data::CameraRecord;
 use crate::track::ground::{Ground, GroundCache};
-use fr3_base::mem::{Error, Loader, Original, Raw};
+use fr3_base::mem::{Error, Loader, Original};
 use fr3_base::{Mat, Vec3, original};
 use std::sync::Arc;
 
@@ -131,14 +131,17 @@ original! {
         0x0fc viewport: [f32; 4],
         /// Degrees, horizontal at 4:3.
         0x10c fov: f32,
-        /// Record in a model file.
-        0x110 record: Raw,
         0x114 look_at: Vec3,
         /// Look-at offset in car axes.
         0x124 look_at_offset: Vec3,
-        0x134 name: String = |m, at| m.string(at + 0x134, 32),
+        /// Name of a camera of CAMERAS.DAT. Those of the model files have one too, but nothing asks for it; here it is empty.
+        0x134 name: String = |m, at| if m.ptr(at + 0x110)? == 0 {
+            m.string(at + 0x134, 32)
+        } else {
+            Ok(String::new())
+        },
         ;
-        /// What `record` points to; a world that was read from an image gets it from [`crate::camera::attach`].
+        /// The record of a camera of a model file (+0x110). A world that was read from an image gets it from [`crate::camera::attach`].
         model: Option<Arc<CameraRecord>> = None,
     }
 

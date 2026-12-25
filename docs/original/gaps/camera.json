@@ -209,12 +209,6 @@
   "The full per-tick history of a live drive was not compared with the port; the comparison uses made-up car motion in the emulator."
  ],
  "still_unproven": [
-  "Split screen cameras and viewports were read from the code only; the view rectangles were not re-derived in this check.",
-  "The demo's automatic change of followed car: score table and conditions re-read from the code, never watched live or emulated.",
-  "The RELAY transition was emulated only, not watched live.",
-  "The ground clamp (ground + 0.4 m) was read from the code only; it never acted in the 1320 live ticks.",
-  "The good start and super start FOV pulse was read from the code and constants, not seen on screen.",
-  "The wall list order and cell lookup were not compared with a live wall list. Live, only the direction and size of the clip were checked.",
-  "The exact tick on which the intro ends depends on the frame-table entry; 181 ticks is the emulator value at 1/60 s."
+  "Not watched on the screen of the running game, only run as machine code in the emulator: split screen, the demo's change of followed car, the RELAY hand-over, the ground clamp, the FOV pulse."
  ]
 }

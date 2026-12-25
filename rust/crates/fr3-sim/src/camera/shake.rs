@@ -18,7 +18,7 @@ pub(super) fn update(s: &mut Shake, axes: &Mat, dt: f32, rng: &mut Lcg) {
 
 /// 0x4d4b10, 0x4d7a50.
 fn choose_target(s: &mut Shake, axes: &Mat, rng: &mut Lcg) {
-    let positive = rng.draw() % 2 != 0;
+    let positive = rng.draw() & 1 != 0;
     let (x, y) = (rng.unit().s(), rng.unit().s());
     let target = axes.rotate(vec3(x, y, 0.0).unit().times(s.amplitude));
     s.target = if positive { target } else { target.negated() };

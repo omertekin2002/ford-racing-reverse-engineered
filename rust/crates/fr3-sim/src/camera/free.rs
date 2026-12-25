@@ -180,7 +180,7 @@ impl FreeCamera {
 
     fn turn(&mut self, keys: &Keys, mouse: [f32; 2], dt: f32) {
         self.yaw += mouse[0] * MOUSE;
-        self.pitch += mouse[1] * MOUSE * -1.0;
+        self.pitch -= mouse[1] * MOUSE;
         let most = MOST_PITCH * RADIANS;
         self.pitch = self.pitch.clamp(-most, most);
         if keys.roll_left {

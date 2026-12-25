@@ -2,6 +2,7 @@
 
 Evidence: machine code of `game/fr3.exe` (addresses below), emulation of it on `snap_race0` (`scripts/reference/probes/camera_port.py`: a Python port that matches the original to
 1e-4 over 120 ticks), live runs (`camera_live.py`), emulated key handlers (`camera_cycle.py`), model files (`camera_records.py`). Vectors: `scripts/reference/probes/camera_vectors.json`.
+**Port:** `rust/crates/fr3-sim/src/camera/`, equal bit for bit to the original's directors in 3018 ticks (`sim-camera_data.py`, section 11); its code is the exact form of the formulas below.
 Live tick-by-tick checks: `camera_check_live.py N OUTDIR drive,walls,sphere,bonnet,elim,replay` (real drives, F2, elimination); `camera_transition.py SNAPSHOT` (RELAY transition, TV candidate lists).
 The car-select / showroom turntable is in `ui-race-setup.md` ("View") and `ui-career.md`; the free camera and FOV at other screen shapes in `addons-plugin.md`; the HUD per camera group in `hud.md` §3.
 
@@ -14,8 +15,9 @@ The car-select / showroom turntable is in `ui-race-setup.md` ("View") and `ui-ca
 
 ## 2. Objects
 
-Director data (one per human player): +0 subject car, +8 first active camera (list 8: the primary first, then secondaries), +0x18 first camera (list 7), +0x44/+0x48 TV mode on (post effects, §9), +0x58/+0x5c group of the running sequence / group after it, +0x60 subject after it, +0x64 plays done, +0x68 plays wanted (1),
-+0x6c sequence running, +0x70 repeat for ever, +0x88 time since the last subject change, +0x94 = 5.0 lead distance, +0xa4 = 100.0 spring, +0xa8 = 3.6 damping (f32 3.5999999), +0xac.. subject score by position, +0xec TV camera chosen, +0xf0 TV mode, +0xf4 automatic subject, +0x104 player, +0x108 active, +0x110 always 0 (a hold flag nobody sets), +0x114 function to run at the next tick (all key handlers go through it).
+Director data (one per human player): +0 subject car, +8 first active camera (list 8: the primary first, then secondaries), +0x10 the camera before it (list 9: the way back from looking behind and from the hand-over), +0x18 first camera (list 7), +0x20 the subject before (list 10), +0x54 ELIMINATION only: {seconds out, 3.0}, +0x44/+0x48 TV mode on (post effects, §9), +0x58/+0x5c group of the running sequence / group after it, +0x60 subject after it, +0x64 plays done, +0x68 plays wanted (1),
++0x6c sequence running, +0x70 repeat for ever, +0x88 time since the last subject change, +0x94 = 5.0 lead distance, +0xa4 = 100.0 spring, +0xa8 = 3.6 damping (f32 3.5999999), +0xac.. subject score by position, +0xec TV camera chosen, +0xf0 TV mode, +0xf4 automatic subject, +0x104 player, +0x108 active, +0x110 always 0 (a hold flag nobody sets), +0x114 function to run at the next tick (all key handlers go through it; it holds one, so a second key before the tick replaces the first).
+The game's list of directors begins with the one made last: with two players, player 2's director is updated first and draws its random numbers first.
 
 Camera data: +0x0c subtype, +0x14 matrix (rows at +0x14, +0x24, +0x34, position +0x44), +0xa8 level (1 primary, 2 secondary), +0xac group, +0xb0 secondary's group, +0xb8 -> shake, +0xc0/+0xc4 re-initialise position / type data when the subject changes (1), +0xcc subject visible (1), +0xd0 duration, +0xd4 time since activation,
 +0xd8/+0xdc zone on the track (lap fractions), +0xe4 .. +0xf0 type data, +0x10c FOV in degrees, +0x110 -> model camera record, +0x114 look-at point, +0x124 look-at offset, +0x134 name.
@@ -100,7 +102,7 @@ Live (JAPBF, looking back with the nose at a wall): the eye was cut to 0.61 .. 0
 
 ### 3.7 Ground (0x4d9560), subtypes 3 to 0xd
 
-`P.y = max(P.y, ground height at P + 0.4)` (ground query 0x4676b0 from P). There is no other terrain, tree or building avoidance. The clamp was only read from the code: it never acted in 1320 live ticks of JAPBF, so its effect on a live drive is UNVERIFIED.
+`P.y = max(P.y, ground height at P + 0.4)` (ground query 0x4676b0 from P). There is no other terrain, tree or building avoidance. It never acted in 1320 live ticks of JAPBF; in the emulator, with the car put below the road, it acted in 88 ticks (section 11). Off the ground mesh the height is that of the last query of the shared cache 0x897140.
 
 ### 3.8 Shake (0x4d7950 for mountings, 0x4d4a50 for the look-at point)
 
@@ -207,7 +209,7 @@ Eye: the record's position at camera time t (t before this tick's dt; walls, gro
 
 - look-at 1: target T = C + normalise(Z) * (speed / top speed) * 5.0, + 0.5 in y (0x4d59b0); + shake (3.8); then a spring per component from the previous look-at L with velocity V (0x4d4890):
   `D = T - L; if |D| > 5: L = T (V kept); else V += (D * 100 - V * 3.6) * dt; L += V * dt`. Start: L = T, V = the car's velocity (+0x54). Direction as in §4.
-- look-at 0: the record's rotation at t (after dt).
+- look-at 0: the record's rotation at t (after dt), stored as it is (0x4d42e0 orthonormalises a copy that nobody uses).
 - zoom 0: FOV = the focal length at t (after dt), no limits. zoom 1 (0x4d5c00, 0x4d4170): w = X * 2.2 (X of the camera's matrix of the previous tick); f = the angle at the eye between C - w and C + w, in degrees; f = max(f, 5), then limited to min..max of the record.
 
 ### 7.5 Car camera (subtype 1)
@@ -217,8 +219,10 @@ FOV from the focal length; with zoom 1 the FOV is the camera's stored FOV (the r
 
 ### 7.6 Replay and demo
 
-- Replay: TV mode from the start; no intro, no HUD. In race state 6 already the first track camera's successor is chosen (live: "Start", FOV 14.0, spring from the grid). Keys: **F2** = next camera: TV -> GAMEBONNET -> GAMECHASEA -> B -> C -> D -> TV (0x4e32b0, 0x4e3210); F1 = the other player's view (split-screen races only, 0x4ebb00); Escape = pause menu. The view cycle does not save the setting. These three keys are the whole key set 0x5255c0 (live: F2 pressed seven times gave exactly this cycle, from race state 6 on, each view starting with time 0 and FOV 70; Return and Backspace do nothing).
+- Replay: TV mode from the start; no intro, no HUD. In race state 6 already the first track camera's successor is chosen (live: "Start", FOV 14.0, spring from the grid). Keys: **F2** = next camera: TV -> GAMEBONNET -> GAMECHASEA -> B -> C -> D -> TV (0x4e32b0, 0x4e3210); F1 = the other player's view (0x4ebb00: with two directors and one view on; the next of the list, and from its end the first); Escape = pause menu. The view cycle does not save the setting. These three keys are the whole key set 0x5255c0 (live: F2 pressed seven times gave exactly this cycle, from race state 6 on, each view starting with time 0 and FOV 70; Return and Backspace do nothing).
+- When exactly one of two views is on, F2 and CHANGE_VIEW act on that one, whichever player pressed (0x4eba4f).
 - Demo: TV mode plus automatic subject: when the subject has been kept for more than 7.0 s and the active camera's time passes 2.0 s (0x4e5660, 0x4e5700): the car with the highest score is taken, score by its AI behaviour id (car +0x1f8, `ai-driver.md`; first car wins ties, 0 never): 6 -> 1, 9 -> 2, 13 -> 3, 11 -> 4, 3 -> 5, 10 -> 6, 7 -> 7, 14 -> 8, 8 -> 9, 12 -> 10, 4 -> 11, 2 -> 12, 1 -> 13, 5 -> 14.
+  No car with a score above 0 (all behaviour 0): the original reads address 4 and crashes; it does not happen while the AI drives.
   Not taken if it is the current one, or if the current TV camera would still be right for the new car. The subject change re-initialises the look-at and zoom only.
 - ELIMINATION (mode 3): when the player's car is out (+0x1f4 = -2) the camera stays on it for 3.0 s as before (each tick 0x4d3360 re-initialises only the look-at point and its shake, not the eye, so a chase camera keeps its lag). From then on **on every tick** (0x4e5940, 0x4e5100, 0x4e51d0) a car is chosen, made the subject, and TV mode with automatic subject is switched on. The rule, over the session's car list 0x13, which is sorted by **lap fraction** (+0x68, descending), not by race place (`track-progress.md`):
   X = the last car in that list (smallest lap fraction) that is not out and that no other director follows. If no car stands before X in the list: no change. Y = the car directly before X, out or not. If Y is not out, not followed by another director and at most one human is out: Y; else X. So one player sees the car with the second-smallest lap fraction (X when Y is out, or when both players of a split screen are out); around the finish line that can be the leader.
@@ -302,7 +306,23 @@ TV choice on JAPBF, emulated with the car's lap fraction moved along the lap: 0.
 
 Live drive (`camera_check_live.py drive`, COBRA on JAPBF, 330 consecutive ticks of 0.0166 s with each of GAMECHASEA .. GAMECHASED, from the start on, steering into walls): the port fed with the live car matrices follows the original eye within 2e-3 m, look-at 1.2e-4, matrix 3e-7. Bonnet and Reverse Bonnet live: eye 1.2e-4, matrix exact.
 
-## 11. Not determined
+## 11. What the port was compared with, and what is open
 
-- UNVERIFIED live: split screen, the demo's change of followed car, the RELAY transition (emulated only), the ground clamp of 3.7 and the FOV pulse of §5 on screen.
-- Frame-exact tick on which the intro ends depends on the frame-table entry (`race-flow.md`); in the emulator at 1/60 s the 181st tick is the last one of the intro.
+`scripts/reference/probes/sim-camera_data.py` runs the original's directors (0x4e5780, then 0x4ddfd0) in the emulator; `fr3-sim/tests/sim-camera.rs` puts the same cars into the port and compares after every tick, bit by bit: subject, cameras, mode words, matrix, eye,
+look-at point, velocities, FOV, time, shake, spring data, generator, camera setting, opacities, and the views as the renderer gets them (0x516b50, 0x516d30, 0x516c90, 0x4d4f00, 0x4e3a00); after each scene the whole data of all cameras.
+
+| scene (JAPBF, six cars) | ticks | |
+|---|---|---|
+| all driving views and both rear ones, dt 0 .. 0.2 s | 330 | 55 cuts at walls, 50 at the ground, 140 fades |
+| intro to its end; intro of the high view, skipped | 128 | |
+| TV over a whole lap; each of the 76 stored cameras alone | 420 + 456 | |
+| demo with changing behaviours; replay with F2; end of a race | 401 + 150 + 60 | |
+| ELIMINATION after the player is out; RELAY hand-overs from chase, rear and bonnet views, beyond 1000 m, in a replay | 200 + 260 | |
+| whole race ticks of the original with throttle, steering, views | 240 | |
+| split screen (JAPCF): whole race ticks; then intro, end, F1, F2 | 200 + 73 | |
+
+Also bit for bit: 154 stored cameras at nine times (0x4380e0) and their zones and all other start values (0x4e3cb0) on both tracks.
+
+- The emulator's cosine of an angle below about 1e-8 is 1; a real x87 in the game's rounding mode gives 0.99999994 (tried with FCOS). The probe puts the processor's value in the place of 0x42cf90, the port has it anyway.
+- Look Ahead, Hill Climb, Plan and the debug camera have no eye of their own in the port, because nothing can choose them (section 8); the mirror's camera is moved like the original's although it never shows.
+- Not watched on the screen of the running game: split screen, the demo's change of car, the hand-over of RELAY, the ground clamp. The machine code that ran for them is the game's, with the plugin's patches.

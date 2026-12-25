@@ -2,6 +2,9 @@
 """Test data of the cameras for the Rust port: the original's directors (0x4e5780, once per tick) on arranged and on driven races.
   PY sim-camera_data.py SNAPSHOT NAME [SCENARIO..] [--out DIR]     PY sim-camera_data.py --poses SNAPSHOT OUT     adds the poses of the stored cameras (0x4380e0) to OUT
 
+The files of fr3-sim: sim-camera_one from the race snapshot numeric-oracle/snapA with the scenarios chase intro tv every demo replay outro elimination relay race;
+sim-camera_two from a split-screen race on JAPCF at 3 cars, taken like any other (navigate.py N race JAPCF --p2 CAR --ai 1 --snapshot DIR), with two two_end.
+
 Writes NAME.bin (memory images: "start" and the state after each scenario) and NAME_steps.bin (one image with a single range at 0x1000: for each scenario the
 words below, each XORed with the same word of the step before) and NAME.json (scenarios with their events).
 A step: dt, generator; per car: matrix (12), velocity, lap fraction, speed, opacity, finish, behaviour, body active, body position; order of the cars. Then what the
