@@ -14,7 +14,11 @@ D = importlib.util.module_from_spec(sp)
 sp.loader.exec_module(D)
 S = D.Snap(sys.argv[1] if len(sys.argv) > 1 else D.S + "snap_race0")
 u = S.u
-P = lambda a: a - 0x100014D0 + (0x4AB480 + 5 + u(0x4AB481)) % 2**32
+
+
+def P(a):
+    """Address in the plugin: its image base moves"""
+    return a - 0x100014D0 + (0x4AB480 + 5 + u(0x4AB481)) % 2**32
 
 
 def st(a, n=64):
@@ -36,8 +40,16 @@ def nodes(head):
 
 
 out = []
-w = lambda *a: out.append("\t".join(str(x) for x in a))
-bits = lambda a, n: " ".join(f"{x:08x}" for x in u(a, max(n, 2))[:n])
+
+
+def w(*a):
+    out.append("\t".join(str(x) for x in a))
+
+
+def bits(a, n):
+    return " ".join(f"{x:08x}" for x in u(a, max(n, 2))[:n])
+
+
 for i in range(u(P(0x10046004))):
     n, t = u(P(0x1008D408) + 4 * i), u(P(0x10089404) + 4 * i)
     w("text", i, ws(n), ws(t) if t else "")
@@ -45,20 +57,56 @@ index = {}
 for r in nodes(0x594C90):
     index[r] = len(index)
     k = S.r(r + 2, 1)[0]
-    liv = " ".join(f"{u(r + 0x60 + 20 * i)}:{st(r + 0x50 + 20 * i, 16)}" for i in range(k))
-    w("car", S.r(r, 1)[0], S.r(r + 1, 1)[0], st(r + 3, 32), st(r + 0x23, 16), st(r + 0x33, 16), *u(r + 0x44, 3), liv, *u(r + 0x154, 4),
-      bits(r + 0x164, 3), bits(r + 0x174, 6), struct.unpack("<H", S.r(r + 0x190, 2))[0], st(u(r + 0x194) + 0x5C))
+    liv = " ".join(
+        f"{u(r + 0x60 + 20 * i)}:{st(r + 0x50 + 20 * i, 16)}" for i in range(k)
+    )
+    w(
+        "car",
+        S.r(r, 1)[0],
+        S.r(r + 1, 1)[0],
+        st(r + 3, 32),
+        st(r + 0x23, 16),
+        st(r + 0x33, 16),
+        *u(r + 0x44, 3),
+        liv,
+        *u(r + 0x154, 4),
+        bits(r + 0x164, 3),
+        bits(r + 0x174, 6),
+        struct.unpack("<H", S.r(r + 0x190, 2))[0],
+        st(u(r + 0x194) + 0x5C),
+    )
 tracks = {}
 for r in nodes(0x59522C):
     tracks[r] = len(tracks)
-    w("track", S.r(r, 1)[0], st(r + 1, 20), st(r + 0x15, 32), *u(r + 0x38, 6), u(r + 0x54), bits(r + 0x8C + 16, 20))
+    w(
+        "track",
+        S.r(r, 1)[0],
+        st(r + 1, 20),
+        st(r + 0x15, 32),
+        *u(r + 0x38, 6),
+        u(r + 0x54),
+        bits(r + 0x8C + 16, 20),
+    )
 for r in nodes(0x594CE4):
     w("mode", u(r + 0x40), st(r + 0x20, 32), *u(r + 0x44, 11))
 for r in nodes(0x594CB4):
     n, m = u(r + 0x78, 2)
-    w("cup", u(r), st(r + 4, 32), st(r + 0x24, 16), st(r + 0x34, 16), u(r + 0x44), index[u(r + 0x48)], u(r + 0x98), u(r + 0xB4),
-      " ".join(str(index[u(r + 0x4C + 4 * i)]) for i in range(n)),
-      " ".join(f"{tracks[u(r + 0x60 + 4 * i)]}:{u(r + 0x80 + 4 * i)}:{u(r + 0x9C + 4 * i)}" for i in range(m)))
+    w(
+        "cup",
+        u(r),
+        st(r + 4, 32),
+        st(r + 0x24, 16),
+        st(r + 0x34, 16),
+        u(r + 0x44),
+        index[u(r + 0x48)],
+        u(r + 0x98),
+        u(r + 0xB4),
+        " ".join(str(index[u(r + 0x4C + 4 * i)]) for i in range(n)),
+        " ".join(
+            f"{tracks[u(r + 0x60 + 4 * i)]}:{u(r + 0x80 + 4 * i)}:{u(r + 0x9C + 4 * i)}"
+            for i in range(m)
+        ),
+    )
 for t, a in enumerate(range(0x595234, 0x595260, 4)):
     for r in nodes(a):
         w("tuning", t, st(r, 16), bits(r + 0x10, 15))

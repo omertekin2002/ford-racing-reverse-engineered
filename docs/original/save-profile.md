@@ -326,5 +326,5 @@ Chosen car, track, mode, laps, opponents, colours, menu cursor positions, langua
 ## 8. Not determined
 
 - Settled: text ids from 1649 on change with the language and with every line added to the language files; the hash does not notice (it changes only with the counts of cars, tracks, cups or modes).
-- Settled: exchange both ways. A Rust file with other values in 221 of 223 chunks was loaded by the original (all 223 chunks equal in its memory), saved again and came back identical; so did the files after a lap record and after overwriting a slot.
+- Settled: exchange both ways. A Rust file with values other than a new game's in 176 of the 223 chunks was loaded by the original (all 223 chunks equal in its memory), saved again and came back identical; so did the files after a lap record and after overwriting a slot.
 - UNVERIFIED live: two-player use of the per-player fields, records of both split-screen drivers, and the network race (code only).

@@ -9,18 +9,16 @@ usage: career-profile_live.py N OUTDIR       needs rust/target/release/examples/
 4. every file of the original is read and written by Rust and compared; the last one is loaded by a new instance of the original and its memory compared."""
 
 import os
-import struct
 import subprocess
 import sys
 import time
+import importlib.util
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from navigate import Game
 
 H = os.path.dirname(os.path.abspath(__file__))
 R = os.path.realpath(H + "/../../..")
-sys.path.insert(0, H + "/..")
-sys.path.insert(0, H)
-import importlib.util
-
-from navigate import Game
 
 sp = importlib.util.spec_from_file_location("b", H + "/save-profile_build.py")
 B = importlib.util.module_from_spec(sp)
@@ -29,11 +27,18 @@ n, out = int(sys.argv[1]), os.path.realpath(sys.argv[2])
 os.makedirs(out, exist_ok=True)
 NAMES = B.chunks()
 t0 = time.time()
-say = lambda *a: print(f"{time.time() - t0:7.2f}", *a, flush=True)
+
+
+def say(*a):
+    print(f"{time.time() - t0:7.2f}", *a, flush=True)
 
 
 def rust(*a):
-    r = subprocess.run([R + "/rust/target/release/examples/career_save", R + "/game", *map(str, a)], capture_output=True, text=True)
+    r = subprocess.run(
+        [R + "/rust/target/release/examples/career_save", R + "/game", *map(str, a)],
+        capture_output=True,
+        text=True,
+    )
     assert r.returncode == 0, r.stderr
     if r.stdout.strip():
         say("rust:", r.stdout.strip())
@@ -41,7 +46,18 @@ def rust(*a):
 
 def differences(a, b, what):
     """a, b: contents of all chunks"""
-    bad = [(k, NAMES[k][0], NAMES[k][2], x[:24].hex(), y[:24].hex(), sum(p != q for p, q in zip(x, y))) for k, (x, y) in enumerate(zip(a, b, strict=True)) if x != y]
+    bad = [
+        (
+            k,
+            NAMES[k][0],
+            NAMES[k][2],
+            x[:24].hex(),
+            y[:24].hex(),
+            sum(p != q for p, q in zip(x, y, strict=True)),
+        )
+        for k, (x, y) in enumerate(zip(a, b, strict=True))
+        if x != y
+    ]
     say(f"{what}: {len(a) - len(bad)} of {len(a)} chunks equal")
     for d in bad:
         print("        ", *d)
@@ -75,12 +91,19 @@ def start(data):
 
 def memory(g):
     assert g._u(0x592658) == len(NAMES)
-    return [g.rd(g._u(0x8E1D40 + 12 * k), g._u(0x8E1D44 + 12 * k)) for k in range(len(NAMES))]
+    return [
+        g.rd(g._u(0x8E1D40 + 12 * k), g._u(0x8E1D44 + 12 * k))
+        for k in range(len(NAMES))
+    ]
 
 
 def fetch(sv, name, since):
     for _ in range(100):
-        if os.path.exists(sv) and os.path.getmtime(sv) > since and os.path.getsize(sv) == 336457:
+        if (
+            os.path.exists(sv)
+            and os.path.getmtime(sv) > since
+            and os.path.getsize(sv) == 336457
+        ):
             break
         time.sleep(0.1)
     else:
@@ -100,7 +123,11 @@ rust("rich", out + "/rich")
 g, sv = start(open(out + "/rich", "rb").read())
 try:
     # 1
-    differences(memory(g), B.values(open(out + "/rich", "rb").read()), "original's memory after loading the Rust file")
+    differences(
+        memory(g),
+        B.values(open(out + "/rich", "rb").read()),
+        "original's memory after loading the Rust file",
+    )
     g.shot(out + "/main.png")
     g.key("Return")
     until(g, 0x3D)
@@ -166,7 +193,9 @@ try:
             time.sleep(2)
     fetch(sv, "lap", t)
     rust("lap", out + "/saved", "BAYAF", "COBRA", lap, out + "/lap.predicted")
-    files(out + "/lap", out + "/lap.predicted", "record after END RACE, original and Rust")
+    files(
+        out + "/lap", out + "/lap.predicted", "record after END RACE, original and Rust"
+    )
     # 3
     g.leave_race()
     time.sleep(2)
@@ -206,7 +235,11 @@ try:
     fetch(sv, "overwritten", t)
     rust("overwrite", out + "/lap", slot, seed, "new", out + "/overwritten.predicted")
     say("seed of the original", g._u(0x592620))
-    files(out + "/overwritten", out + "/overwritten.predicted", "overwritten profile, original and Rust")
+    files(
+        out + "/overwritten",
+        out + "/overwritten.predicted",
+        "overwritten profile, original and Rust",
+    )
 finally:
     g.shot(out + "/last.png")
     say("last", g.where())
@@ -214,6 +247,10 @@ finally:
 # 4
 g, sv = start(open(out + "/overwritten.rust", "rb").read())
 try:
-    differences(memory(g), B.values(open(out + "/overwritten", "rb").read()), "memory of a new original with the file that went through Rust")
+    differences(
+        memory(g),
+        B.values(open(out + "/overwritten", "rb").read()),
+        "memory of a new original with the file that went through Rust",
+    )
 finally:
     g.stop()
