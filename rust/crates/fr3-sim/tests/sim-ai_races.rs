@@ -10,7 +10,7 @@ use fr3_sim::world::model::input;
 
 mod track;
 
-const RACES: [(&str, &[u8]); 5] = [
+const RACES: [(&str, &[u8]); 7] = [
     // six cars thrown beside the road, against the walls and backwards: reverse and spin turns
     ("recovery", include_bytes!("data/sim-ai_races_recovery.bin")),
     // the human crosses the finish line and his car goes on under the AI
@@ -18,6 +18,9 @@ const RACES: [(&str, &[u8]); 5] = [
     ("boost", include_bytes!("data/sim-ai_races_boost.bin")),
     ("overtake", include_bytes!("data/sim-ai_races_overtake.bin")),
     ("relay", include_bytes!("data/sim-ai_races_relay.bin")),
+    ("raceline", include_bytes!("data/sim-ai_races_raceline.bin")),
+    // two humans on one screen and two rivals
+    ("split", include_bytes!("data/sim-ai_races_split.bin")),
 ];
 
 /// What the comparison leaves out: other tests have it, and it does not act on the cars.

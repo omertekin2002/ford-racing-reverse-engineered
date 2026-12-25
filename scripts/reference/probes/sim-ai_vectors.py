@@ -9,10 +9,11 @@
                                                                                            trace.py); FLAGS: h = the player's car is handed to the AI first
   $PY scripts/reference/probes/sim-ai_vectors.py recover OUT.bin SNAPSHOT YAW LATERAL SPEED SECONDS EVERY [LAPS]   the first rival is put on the track turned by YAW degrees, LATERAL m from the
                                                                                            centre, and driven by the whole tick; prints every change of behaviour and keeps every EVERY-th call
-  $PY scripts/reference/probes/sim-ai_vectors.py loop OUT.bin SNAPSHOT TICK,TICK,.. [SCRIPT]   states "0", "TICK".. of a race that the original's tick runs alone, for
+  $PY scripts/reference/probes/sim-ai_vectors.py loop OUT.bin SNAPSHOT TICK,TICK,.. [SCRIPT] [INDEX]   states "0", "TICK".. of a race that the original's tick runs alone, for
                                                                                            a race that the port runs alone. Without a script the player's car is handed to the AI;
                                                                                            "YAW,LATERAL,SPEED,LAPS/..;;[SCRIPT]" first puts the first cars there; with a script
-                                                                                           behind it the race has one lap only
+                                                                                           behind it the race has one lap only.
+                                                                                           INDEX: row of the frame table (13), another tick length and number of substeps
 FUNCTION: skill 0x4df860, limits 0x4e0cd0, catchup 0x4e10e0, drivers 0x4e66f0 of all drivers, handover 0x4e6210, corner 0x4e8660 (arguments and result in extra memory)."""
 
 import importlib
@@ -352,10 +353,10 @@ def place(s, d, yaw, lateral, speed, laps=""):
     return [e.f(laps), e.f(float(lateral)), w, w + 16 if float(speed) else 0]
 
 
-def loop(out, snapshot, ticks, script=""):
+def loop(out, snapshot, ticks, script="", index=0):
     from trace import Sim, script as parse
 
-    x = Sim(snapshot)
+    x = Sim(snapshot, index=int(index))
     where, _, script = script.rpartition(";;")
     if not script:
         x.handover()
@@ -377,8 +378,8 @@ def loop(out, snapshot, ticks, script=""):
     for n in map(int, ticks.split(",")):
         while x.n < n:
             human = [c for c in x.cars() if x._u(c[2] + 0x11C) == 5]
-            if human and script:
-                x.controls(human[0], **ctl(x.n))
+            for c in human if script else ():
+                x.controls(c, **ctl(x.n))
             x.tick()
             for c in x.cars():
                 b = x._u(c[2] + 0x1F8)

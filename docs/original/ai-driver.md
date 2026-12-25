@@ -8,7 +8,7 @@ RACING, OVERTAKE, RELAY; all three difficulty rows; sliding and spinning tyres) 
 random cases of skill, catch-up (up to 3 humans), power, grip and boost agree. Read that file beside this text: it is the executable form of the specification.
 A basic-block count over these runs shows that every branch below was executed except assertions, a few clamp ends and code no caller reaches; the low clamp of the corner speed and the water surfaces were checked by direct calls.
 **The Rust port is `rust/crates/fr3-sim/src/ai/`**. It has the bits of the original in every field of cars, models, drivers, bodies and slots; its test data comes from
-`scripts/reference/probes/sim-ai_vectors.py` (2460 random situations on five tracks, races of RACING, RACING_BOOST, OVERTAKE, DUEL and RELAY, recoveries: 14,900 calls, no difference). The Python port rounds a few intermediate values that the original keeps on
+`scripts/reference/probes/sim-ai_vectors.py` (2460 random situations on five tracks, races of RACING, RACING_BOOST, OVERTAKE, DUEL and RELAY, recoveries: 14,900 calls, no difference; and about 9800 calls more of the `wide` kind on 15 tracks with 1 to 6 cars: other road widths, radii, cambers, difficulty rows, grips, no human or two, modes 1 to 11, speeds to 130 m/s, the end of the race). Whole races that the port runs alone (`loop`, test `sim-ai_races`) stay equal to the original's too, see section 11. The Python port rounds a few intermediate values that the original keeps on
 the x87 stack; where a last bit matters, the Rust code has the exact stores.
 `ai-driver_vectors.json` (same folder) holds 70 complete cases on JAPBF (all inputs and the ORIGINAL's outputs; all three difficulty levels) for unit tests.
 
@@ -290,7 +290,7 @@ if q >= 1: q -= 10 (also when the start is refused), fire (0x4dd650: race state 
 
 ## 11. After the finish
 
-0x49f120 -> 0x4e6210: every car with control 5 or 6 gets type 1 at once (0x4e6270), its MODEL inputs are cleared, pads off. From the next substep it is an ordinary AI car: skill of grid index 0, limits and **reduced engine power** (section 4), racing line, traffic. There is no blending from the player's inputs. Without humans the
+0x49f120 -> 0x4e6210: every car with control 5 or 6 gets type 1 at once (0x4e6270), its MODEL inputs are cleared (0x50c760), vibration and wheel force of the player off (0x498510 with 0). Then 0x477c80 removes the whole stack of input bindings, the race's and the "Event Stop" below them (seen in memory: `Time acceleration Events`, `Model Events`, `Event Stop` before, nothing after); it is not a queue of events. From the next substep it is an ordinary AI car: skill of grid index 0, limits and **reduced engine power** (section 4), racing line, traffic. There is no blending from the player's inputs. Without humans the
 catch-up reference becomes the AI mean. The other cars simply continue; finished AI cars also drive on at race pace.
 
 ### Live reference: QRACE_1 (JAPBF, 4407.4 m; grid index 1 VISOS, 2 TICKFORD_TS50, 3 SHELBY_GT500, 4 EX_PERFORMANCE, 5 COBRA; player 0 CAPRI_RS2600_EV)
@@ -331,5 +331,23 @@ The spin turn with the original physics (`sim-ai_vectors.py recover`, whole tick
 0: id 14, throttle 1, steers back (.39). 0.65: on the road, id 0, handbrake .7, brake 1, full right lock. 1.48: id 8, h -.09. 1.91: nose at the wall, id 11. 3.39: id 8, h .93. 3.98: h 1, drives on.
 Below 22 m/s the handbrake is not used and the car makes a wide curve beside the road; at ALASBF (25 m/s, turned by 120 degrees to the right, open snow) it did not find back within 6 s.
 
+### Whole races of the port
+
+The Rust tick alone, started once from the original's memory, against the original's own tick (`sim-ai_vectors.py loop`): every bit of cars, engines, drivers, bodies, slots and rules after each listed tick (0.0166 s).
+
+| race (all cars AI unless noted) | ticks compared | result |
+|---|---|---|
+| RACING: JAPBF EASY, FLORB HARD, DESBF MEDIUM, DTOWN1F HARD, ENGCF EASY | 1, 60 .. 3000 (JAPBF 600, ENGCF 5000) | equal |
+| RACING_BOOST: PACBF EASY and HARD | 1 .. 5000, 1 .. 3000 | equal |
+| OVERTAKE OVAL1F MEDIUM; DUEL FUKUOKA HARD; RACELINE ALASAF HARD; RELAY JAPBR HARD; ELIMINATION ENGBR MEDIUM; SECONDS_OUT DESBF EASY | 1 .. 3000 | equal |
+| DRAFTING OVAL2F MEDIUM | 1 .. 1200 | equal; then the port needed a HUD message that was not written yet |
+| split screen ENGAF MEDIUM, two humans at full throttle, two rivals | 1 .. 1800 | equal |
+| JAPBF with rows 1, 26 and 32 of the frame table | 1, 60, 300 | equal |
+
+(After tick 1 of JAPBF eight last bits of wheel directions differ: the emulator's `cos` of 7e-9 is 1, a real x87 gives 0.99999994 like the port. Not compared here: cameras, particles, lamps and moving parts, which have tests of their own.)
+
+Recoveries: all six cars of JAPBF put beside the road, against the walls or backwards at up to 35 m/s and left alone: id 14 in 585, id 11 in 450 and id 0 in 830 car ticks of 700 ticks, no difference. Finish: the human crosses the line with full throttle, his car goes on under the AI for 7 s in traffic, no difference.
+Both also come up by themselves in ordinary races: id 11 in 33 car ticks of 50 s of RACING_BOOST on PACBF, id 14 in 10 of 50 s of RACELINE on ALASAF, both at HARD.
+
 ## 12. Not determined
-- Reverse and spin turn were not seen in a running race of the live game; both ran as described in the emulator with the original physics and the whole tick.
+Nothing in the AI. Left out of the port because nothing reaches or reads it: assertions; the clamps of the pass time below 0.5 and above 100 (time / need is above 1 and below 21 there) and of values that cannot leave their range; the last argument 0 of 0x4ea530; MODEL+0x150.
