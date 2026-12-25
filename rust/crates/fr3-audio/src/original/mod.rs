@@ -9,7 +9,8 @@
 //! | [`bank`] | SPC files | audio-effects |
 //! | [`device`], [`reverb`] | the sound buffers: Windows' side of DirectSound | audio-effects |
 //! | [`output`], [`remote`] | the device behind cpal, or in the browser's audio worklet | audio-effects |
-//! | [`music`], [`speech`] | | audio-music |
+//! | [`music`], [`speech`] | track lists, player, fade, sound of movies; the announcer | audio-music |
+//! | [`stream`] | the device's side of these three | audio-music |
 //!
 //! The game's thread owns [`Sound`]. In every pass of the main loop (0x49a530) it does, in this order: [`Sound::events`] with those of the input;
 //! [`Sound::mix`]; [`Sound::events`] with those of the menus and the simulation; [`Sound::race`] with the state after the tick, while a race is loaded.
@@ -28,11 +29,14 @@ pub mod places;
 pub mod remote;
 pub mod reverb;
 pub mod speech;
+pub mod stream;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use fr3_api::sound::{Balance, RaceSound, SoundEvent};
+use fr3_api::sound::{self, Balance, RaceSound, SoundEvent};
+use fr3_base::r;
+use fr3_base::rng::Lcg;
 use fr3_formats::data::cars::Databases;
 use fr3_formats::data::names::LOCATIONS;
 use fr3_formats::data::{sounds, tracks};
@@ -44,8 +48,7 @@ use mixer::Mixer;
 /// Gives any file of the game directory, unpacked, by its upper-case path with `/`.
 pub type Files = Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
 
-/// Volumes of the profile, 0..=1 (0x4a1670). Each is 0.7 in a new profile; without a profile the original uses 0.5 for the
-/// effects and the menu music.
+/// Volumes of the profile, 0..=1 (0x4a1670). Each is 0.7 in a new profile.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Volumes {
     /// Volume 2.
@@ -98,7 +101,19 @@ pub struct Sound {
     interface: interface::Interface,
     race: Option<Race>,
     ended: Vec<(u32, u32)>,
+    music: music::Music,
+    movie: music::MovieSound,
+    speech: speech::Speech,
+    /// Those of the profile in use.
+    volumes: Option<Volumes>,
+    /// Two players on one screen (0x49c610 == 3).
+    split: bool,
 }
+
+/// Rows and columns of VOLUMES.DAT that the music uses whatever the balance in force is, and the column of the announcer.
+const RACE_MUSIC: (usize, usize) = (2, 7);
+const MENU_MUSIC: (usize, usize) = (3, 8);
+const SPEECH: usize = 10;
 
 impl Sound {
     /// Loads what the menus need (0x51cba0), with a device of its own that only [`Sound::render`] plays. `rate` is the output rate.
@@ -128,15 +143,108 @@ impl Sound {
             interface,
             race: None,
             ended: Vec::new(),
+            music: music::Music::default(),
+            movie: music::MovieSound::default(),
+            speech: speech::Speech::default(),
+            volumes: None,
+            split: false,
         };
         sound.balance(Balance::Ui);
         sound.send();
         Ok(sound)
     }
 
-    /// Profile volumes changed (0x4742e0 for the effects). They are heard from the next pass on.
+    /// 0x51d470: the announcer's language, by the original's number of it (3 is German). Until the first call he is silent.
+    pub fn set_language(&mut self, language: i32) -> Result<(), String> {
+        self.speech.load(&self.files, language)
+    }
+
+    /// 0x51d370, 0x51d330: a track list in a new random order, drawn from the engine's generator (0x58f3d4). The menu list at the start of
+    /// the program, after each [`Sound::unload_race`] and after the demo; the race list with each [`Sound::load_race`].
+    pub fn load_music(&mut self, list: music::List, engine: &mut Lcg) -> Result<(), String> {
+        self.music.load(&self.files, list, engine)
+    }
+
+    /// 0x4a0e80 with a profile: it is in use from now on. Effects and menu music get its volumes at once (whatever music plays), the race
+    /// music when it starts, the announcer with [`Sound::apply_volumes`].
     pub fn set_volumes(&mut self, volumes: Volumes) {
-        self.mixer.master = volumes.effects;
+        self.volumes = Some(volumes);
+        self.set_effects_volume(volumes.effects);
+        self.set_menu_music_volume(volumes.menu_music);
+    }
+
+    /// 0x4a0e80 without one (the demo is over, and there was none before): all volumes stay as they are.
+    pub fn clear_profile(&mut self) {
+        self.volumes = None;
+    }
+
+    /// 0x51cfe0, right after a profile was chosen and when the AUDIO page closes, with the volumes that the profile has now. `racing`: the
+    /// race is loaded and in state 3 or 6 (0x49c960).
+    pub fn apply_volumes(&mut self, volumes: Volumes, racing: bool) {
+        self.volumes = Some(volumes);
+        if racing {
+            self.set_music_volume(volumes.race_music, RACE_MUSIC);
+        } else {
+            self.set_menu_music_volume(volumes.menu_music);
+        }
+        self.set_effects_volume(volumes.effects);
+        let balance = self.mixer.balance[self.mixer.mode][SPEECH];
+        self.speech.set_volume((r(volumes.speech) * balance).s());
+        self.send();
+    }
+
+    /// 0x51cf40: also while the bar ENGINE / EFFECTS of the AUDIO page moves. Heard from the next pass on.
+    pub fn set_effects_volume(&mut self, volume: f32) {
+        self.mixer.master = volume;
+    }
+
+    /// 0x51cf90: also while the bar MENU MUSIC of the AUDIO page moves, even if the race music is what plays.
+    pub fn set_menu_music_volume(&mut self, volume: f32) {
+        self.set_music_volume(volume, MENU_MUSIC);
+    }
+
+    fn set_music_volume(&mut self, volume: f32, (mode, kind): (usize, usize)) {
+        self.music.set_volume((r(volume) * self.mixer.balance[mode][kind]).s());
+        self.send();
+    }
+
+    /// The loop of 0x474330 and 0x51cbd0, which blocks the original before it loads a race or the demo: the last picture stays, input has no
+    /// effect, the music fades out and the current line is waited for. Call it every 5 ms or once per pass with the time of the pass before
+    /// until it returns true.
+    pub fn fade_out(&mut self, dt: f32) -> bool {
+        if self.music.fade_step(dt, self.speech.is_speaking()).is_some() {
+            self.mix(dt);
+            return false;
+        }
+        self.music.stop();
+        self.mix(0.0);
+        self.music.end_fade();
+        self.send();
+        true
+    }
+
+    /// Starts the sound of a movie with a volume of its own: that of the effects for the two of a cup, 1 for those at the start of the
+    /// program (0x4277a0). Then call [`Sound::movie_pass`] once per picture; [`Sound::mix`] is not needed meanwhile.
+    pub fn play_movie(&mut self, file: Vec<u8>, volume: f32) {
+        self.movie.play(file, volume);
+        self.send();
+    }
+
+    /// The movie goes on, or fades: `volume` is the one of [`Sound::play_movie`] times 1 - t / 0.25 after a key.
+    pub fn movie_pass(&mut self, volume: Option<f32>, dt: f32) {
+        self.speech.advance(dt);
+        self.fetch_ended();
+        self.movie.update();
+        if let Some(volume) = volume {
+            self.movie.set_volume(volume);
+        }
+        self.send();
+    }
+
+    /// The movie is over.
+    pub fn stop_movie(&mut self) {
+        self.movie.stop();
+        self.send();
     }
 
     /// Loads the banks of a race and makes all its channels; the loops run from here on (0x51cc00, 0x49f610). What sounded before is cut
@@ -191,12 +299,15 @@ impl Sound {
         let ambience = ambience::Ambience::new(mixer, ambience, &static_bank, &animated_bank, race.animated, listeners);
         let places = places::Places::new(mixer, &misc, race.cars.len(), listeners, race.mode);
         self.race = Some(Race { cars, places, ambience });
+        self.split = race.humans == 2;
         self.send();
         Ok(())
     }
 
-    /// Releases the sounds of the race (0x51cc50) and makes those of the menus.
+    /// Releases the sounds of the race (0x51cc50), stops the music and makes the sounds of the menus. The announcer is not cut off.
     pub fn unload_race(&mut self) -> Result<(), String> {
+        self.music.stop();
+        self.split = false;
         let bank = Bank::load(&self.files, "SND/UI.SPC")?;
         self.race = None;
         self.mixer.clear();
@@ -207,12 +318,13 @@ impl Sound {
 
     /// The mixer step 0x472a90: what the calls since the last step have left becomes audible. Once per main-loop pass, **after** the
     /// input (whose sounds are heard in the same pass) and before the menus and the simulation (theirs are heard in the next one).
-    /// `dt` is the time of the pass; only the music needs it.
+    /// `dt` is the time since the last call; only the announcer needs it.
     pub fn mix(&mut self, dt: f32) {
-        let _ = dt;
+        self.speech.advance(dt);
         self.fetch_ended();
         self.mixer.update(&self.ended);
         self.ended.clear();
+        self.music.update(&self.files);
         self.send();
     }
 
@@ -274,8 +386,36 @@ impl Sound {
             SoundEvent::ResumeAll => mixer.resume_all(),
             SoundEvent::ResumeInterface => self.interface.resume(mixer),
             SoundEvent::Mix => self.mix(0.0),
-            // of the announcer and the music (task audio-music)
-            SoundEvent::Speech { .. } | SoundEvent::SpeechStop | SoundEvent::Music(_) => {}
+            SoundEvent::Speech { line, in_race, force } => {
+                if in_race {
+                    self.speech.say_in_race(&self.files, line.0, force, replay, self.split);
+                } else {
+                    self.speech.say(&self.files, line.0);
+                }
+            }
+            SoundEvent::SpeechStop => self.speech.stop(),
+            SoundEvent::Music(music) => self.play_music(music),
+            SoundEvent::MusicPause => self.music.pause(),
+            SoundEvent::MusicResume => self.music.resume(),
+        }
+    }
+
+    fn play_music(&mut self, music: sound::Music) {
+        match music {
+            // 0x51d440
+            sound::Music::None => self.music.stop(),
+            // 0x51d3b0: without a profile only the volume
+            sound::Music::Menu => {
+                self.set_menu_music_volume(self.volumes.map_or(0.5, |v| v.menu_music));
+                if self.volumes.is_some() {
+                    self.music.play_next(&self.files);
+                }
+            }
+            // 0x51d410
+            sound::Music::Race => {
+                self.set_music_volume(self.volumes.map_or(1.0, |v| v.race_music), RACE_MUSIC);
+                self.music.play_next(&self.files);
+            }
         }
     }
 
@@ -292,10 +432,18 @@ impl Sound {
                 .unwrap_or_else(PoisonError::into_inner)
                 .take_ended(&mut self.ended);
         }
+        self.ended.retain(|&(id, number)| {
+            self.music.notice(id, number);
+            self.movie.notice(id, number);
+            id < stream::FIRST
+        });
     }
 
     fn send(&mut self) {
-        let commands = self.mixer.take_commands();
+        let mut commands = self.mixer.take_commands();
+        commands.extend(self.music.take_commands());
+        commands.extend(self.movie.take_commands());
+        commands.extend(self.speech.take_commands());
         if commands.is_empty() {
             return;
         }
@@ -316,14 +464,24 @@ impl Sound {
         }
     }
 
-    /// One-shots that have ended in a remote device (bytes of `fr3_device_ended` of the worklet). To be given before the next pass.
+    /// What has ended in a remote device (bytes of `fr3_device_ended` of the worklet). To be given before the next pass.
     pub fn receive_ended(&mut self, bytes: &[u8]) {
         self.ended.extend(remote::read_ended(bytes));
     }
 
-    /// The announcer speaks (0x475d60).
+    /// The announcer speaks (0x475d60). Before the race has started, `World::speaking` in each tick.
     pub fn is_speaking(&self) -> bool {
-        todo!("audio-music: 0x475d60")
+        self.speech.is_speaking()
+    }
+
+    /// The music, for tests.
+    pub fn music(&self) -> &music::Music {
+        &self.music
+    }
+
+    /// The announcer, for tests.
+    pub fn speech(&self) -> &speech::Speech {
+        &self.speech
     }
 
     /// Mixes interleaved stereo from a device in this process; silence for a remote one.

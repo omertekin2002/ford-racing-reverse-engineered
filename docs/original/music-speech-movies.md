@@ -2,6 +2,7 @@
 
 Sources: code addresses of `game/fr3.exe`; LIVE = `probes/music-speech-movies_live.py` (the original with music and speech switched on; WMA and DirectMusic do not
 play under this Wine, so the "play" calls were logged instead); EMU = `probes/music-speech-movies_vectors.py`; sample list = `probes/music-speech-movies_speech.py`; end of race = `probes/music-speech-movies_raceend.py`;
+PORT = `probes/audio-music_vectors.py` (1757 calls of the functions below in random order, 40 fades, all lines; the port gives the same); WIN = Windows' own DLLs, read, and run in the emulator (`probes/audio-music_windows.py`);
 whole flow (pause, AUDIO page, RESTART, race end, replay, menus, demo) = `probes/music-speech-movies_flow.py`, marked FLOW.
 What the player hears was therefore not recorded: levels below are the values the game gives to DirectShow / DirectMusic.
 
@@ -33,7 +34,9 @@ Profile volume `p[k]` = f32 `[0x8d9a64 + slot*0x1dc + k*4]`, k = 2 race music, 3
 Speech always gets +1000 (0x476769): p = 1 gives -1005 + 1000 = -5, practically full level. LIVE: 0.315, 0.56, 0.35.
 
 When they are applied:
-- profile made current (0x4a0e80): menu music and effects; with no profile (-1) both use **0.5** (menu music 0.225, LIVE).
+- profile made current (0x4a0e80, slot 0..2): menu music and effects. **With no profile (-1) it changes nothing** (ASM 4a0e85, PORT): the 0.5 in 0x51cec0 and 0x51cf00 is never reached. So from the start of the program until
+  DRIVER_SELECT the effects master `[5906f4]` is its initial **1.0** (START sounds louder than in the menus after it), and after a demo without a profile it stays that of slot 0. Only the start of the menu music (0x51d3b0)
+  really uses 0.5 without a profile: 0.225 (LIVE), and then plays nothing.
   Selecting the profile does not change the speech or race music volume; 0x51cfe0 right after it does.
 - 0x51cfe0 (profile chosen on DRIVER_SELECT, AUDIO page left): effects, speech and one music volume: race music if the race is running (session exists, its [+4]+0x44 and +0x1b4 not 0, race state 3 or 6: `49c960`), else menu music.
 - AUDIO page, live while the bar moves (0x4a7d70): row 4 MENU MUSIC -> menu music volume at once (also in the pause menu, where the music is paused and the value is replaced when the page closes); row 1 ENGINE / EFFECTS -> effects at once. SPEECH and RACE MUSIC only when the page closes (FLOW, over a race: three bars one step down
@@ -94,7 +97,7 @@ Nothing shows the title of a track. `music_group` (profile +0x11c) has no widget
 | a race is about to load (stage 0xd, 0x49a9ca) or a demo (0x49a126) | fade out, 2.4 |
 | demo running (0x49a09f) | a fresh INGAME shuffle, entry 0, at the race volume **of profile slot 0**, whichever profile was active: the demo selects slot 0 (0x49a083, before the fade) and puts the old one back at its end. FLOW: 0.56 |
 | race created, before the intro cameras (0x49aa66) | race volume, INGAME list entry 0. Runs through intro, countdown, race. |
-| pause menu opens (0x49ef30; network 0x49f1c0) / closes with CONTINUE (0x49f080; 0x49f2b0) | paused / goes on at the same place (0x475930 / 0x475950). Leaving to END RACE also resumes it first |
+| pause menu opens (0x49ef30; network 0x49f1c0) / closes with CONTINUE (0x49f080; 0x49f2b0) | paused / goes on at the same place (0x475930 / 0x475950), each just before the effects' pause all / resume all. Leaving to END RACE also resumes it first |
 | RESTART and watching a replay (both stage 0x14 -> 0xa, 0x49b40a) | stopped at once, no fade; the race is created again: freshly shuffled INGAME list, entry 0, at race volume. FLOW, both: new order, cursor 1 |
 | race finished or ended (0x49eeb0, stage 0x10, with the results) | menu volume and the **next INGAME track** starts at once (the list is still the race's). LIVE: same order, cursor 1 -> 2, volume 0.56 -> 0.315. The same at the end of a watched replay (FLOW) |
 | race unloaded: back to menus, ERND/ENDC, rewards, next round (0x49c360) | stopped, loading screen, then a new FRONTEND shuffle starts (only with a profile). FLOW: 18 entries, cursor 1, 0.315 |
@@ -247,6 +250,20 @@ GEN12 1.18 s is the sample of **every** car, ids 03..3a. Lengths in seconds.
 | 70 TIME_ATTACK_1_LAP_LEFT TIM03 1.24 | a9 UI_COMP_STOCK_CAR_CIRCUIT COMP24 1.49 |  |
 | 71 TIME_ATTACK_2_LAP_LEFT TIM04 1.21 | aa UI_COMP_THIRD COMP09 2.09 |  |
 
+### 3.5 What is heard of a line (WIN)
+
+Under Wine FR3AddOns.asi plays the lines itself through DirectSound (it replaces 0x475c80, 0x475d40, 0x475d60, 0x475da0); on Windows the exe's DirectMusic code runs, with the plugin only handing over the game's DirectSound device in
+`InitAudio` (0x476095). The following is Windows. Read from dmime, dmsynth, dsound and msadp32 10.0.19041.1 with Microsoft's symbols; dmime and dmsynth of DirectX 9.0c (2004) have the same default rate and the same boost.
+
+- **The announcer has 22050 Hz.** `InitAudio(.., DMUS_APATH_DYNAMIC_STEREO, 128 channels, all features, no parameters)`: without parameters the synthesizer mixes 22050 frames per second (0x5622). The files have 44100, so the pitch factor
+  is exactly 2 and it takes **every second frame, without a filter** (what lies above 11 kHz folds down). Its buffer then goes through DirectSound's rate converter like any other (`audio-effects.md` 2.5).
+- MS ADPCM: the usual arithmetic, prediction `(s1*c1 + s2*c2) >> 8` (rounds down), step at least 16. Cut to the length in `fact`.
+- Loudness of each side: `(master + 600 - 415 + pan) / 10` in steps of 0.1 dB (toward 0, at most 0 dB), factor `trunc(4095 * 10^(n/200)) / 4096`. master = the level of 1.2 with its +1000; 600 = the synthesizer's boost; -415 = channel volume
+  100 of 127; pan = -304 left, -297 right (position 64 of 127). So at the default 0.7: -63 steps, **-6.3 dB on both sides**, 1.0: -1.2 left, -1.1 right. Every sample is `((s * factor) >> 13) * 2` in 16 bits.
+- A voice starts and ends within 88 frames (4 ms), 22 steps of volume in a straight line.
+- Start: each line is preceded by `Stop` for everything. The synthesizer is about 55 ms ahead (default of its sink), and after a stop nothing starts for 60 ms more: **a line starts about 115 ms after the call**, the line before
+  ends about 55 ms after it. `IsPlaying` (0x475d60) compares with the time that is heard: it is **false until the line starts**, then true for `trunc(frames / 44100 / 60 * 120 * 768)` ticks of 1/1536 s (0x4767f0).
+
 ## 4. Movies
 
 ### 4.1 Files
@@ -316,4 +333,5 @@ nothing calls: **it does not switch off the boot and intro movies** (0x42ffb0 do
 - (WMA is settled but for the end of a stream: 4.1.) The heard and seen result of DirectMusic and WMV with Microsoft's decoders (not playable in this harness): the port follows ffmpeg, whose arithmetic (inverse transform of WMV1, YUV to RGB) can differ from theirs by a step or two of 255, and post-processing in their decoder is unknown; the real gap between two tracks (graph set-up on a thread, some 10 ms to 100 ms) is UNVERIFIED.
 - Movie screens were not seen (stubbed): section 4 is from the code, the files and Microsoft's documentation of the DirectShow filters; the one-picture lead and the moment of EC_COMPLETE follow from these and were not watched.
 - Whether an announcer line really keeps sounding while its bank is unloaded (3.2) is UNVERIFIED by ear.
+- 3.5 was not recorded: DirectMusic does not work under this Wine. The arithmetic was run, the delays (55 and 60 ms) are only read; the registry can change the first one, and it is a few ms more or less from line to line.
 - `PI_RACE5.wma` has no duration in its header (0); it decodes to 123.25 s.

@@ -14,6 +14,7 @@ output = ["dep:cpal", "dep:log"]
 fr3-api = { path = "../fr3-api" }
 fr3-base = { path = "../fr3-base" }
 fr3-formats = { path = "../fr3-formats" }
+fr3-video = { path = "../fr3-video" }
 log = { version = "0.4", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

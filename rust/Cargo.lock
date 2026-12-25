@@ -603,6 +603,7 @@ dependencies = [
  "fr3-formats",
  "fr3-sim",
  "fr3-vfs",
+ "fr3-video",
  "log",
  "serde_json",
 ]

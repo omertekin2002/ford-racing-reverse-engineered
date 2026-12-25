@@ -45,14 +45,15 @@ pub enum Balance {
     Ui = 3,
 }
 
-/// What music should play.
+/// What music should play. Each starts the next track of the list that is loaded, whichever it is: at the end of a race
+/// [`Music::Menu`] plays a race track with the volume of the menus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Music {
-    /// Silence.
+    /// 0x51d440: silence, at once.
     None,
-    /// Menu list.
+    /// 0x51d3b0: with the volume of the menu music; silent without a profile.
     Menu,
-    /// Race list, from the next track on.
+    /// 0x51d410: with the volume of the race music.
     Race,
 }
 
@@ -107,6 +108,10 @@ pub enum SoundEvent {
     Mix,
     /// Music changes.
     Music(Music),
+    /// 0x475930: the pause menu opens. [`SoundEvent::PauseAll`] does not hold the music.
+    MusicPause,
+    /// 0x475950: it closes, and the music goes on where it was.
+    MusicResume,
 }
 
 /// A wheel as the tyre sounds read it.

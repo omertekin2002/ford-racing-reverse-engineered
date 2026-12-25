@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use super::reverb::Reverb;
+use super::stream::{self, Order, Stream};
 
 /// A sound of 16 bits, one or two channels.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,7 +40,7 @@ pub enum Command {
     Sample(u32, Arc<Sample>),
     /// Makes a buffer (first number) that plays a sample (second number).
     Buffer(u32, u32),
-    /// Forgets all buffers and samples.
+    /// Forgets all buffers and samples; the streams play on.
     Clear,
     /// Plays a buffer.
     Play {
@@ -64,6 +65,8 @@ pub enum Command {
     Frequency(u32, u32),
     /// Reverb on or off.
     Reverb(u32, bool),
+    /// To one of the [`stream::COUNT`] streams, which are always there.
+    Stream(u32, Order),
 }
 
 /// Below this rate a sound that starts plays at its own rate (PitchFloor of the plugin).
@@ -80,7 +83,7 @@ pub fn amplitude(level: i32) -> f32 {
 
 /// A loudness that moves to a new value within 4 ms.
 #[derive(Clone, Copy, Debug, Default)]
-struct Gain {
+pub(super) struct Gain {
     now: [f32; 2],
     step: [f32; 2],
     left: u32,
@@ -88,7 +91,7 @@ struct Gain {
 }
 
 impl Gain {
-    fn set(&mut self, goal: [f32; 2], frames: u32) {
+    pub(super) fn set(&mut self, goal: [f32; 2], frames: u32) {
         if goal != self.goal {
             self.goal = goal;
             self.left = frames.max(1);
@@ -96,7 +99,7 @@ impl Gain {
         }
     }
 
-    fn jump(&mut self, goal: [f32; 2]) {
+    pub(super) fn jump(&mut self, goal: [f32; 2]) {
         *self = Self {
             now: goal,
             goal,
@@ -104,7 +107,7 @@ impl Gain {
         };
     }
 
-    fn next(&mut self) -> [f32; 2] {
+    pub(super) fn next(&mut self) -> [f32; 2] {
         let now = self.now;
         if self.left > 0 {
             self.left -= 1;
@@ -119,7 +122,7 @@ impl Gain {
 }
 
 /// `SRCFromInt16MonoSse2` (0x32a50): third-order interpolation at `t` between the middle two of four values.
-fn interpolate(x: [f32; 4], t: f32) -> f32 {
+pub(super) fn interpolate(x: [f32; 4], t: f32) -> f32 {
     const SIXTH: f32 = 1.0 / 6.0;
     const THIRD: f32 = 1.0 / 3.0;
     let [a, b, c, d] = x;
@@ -273,6 +276,9 @@ pub struct Device {
     rate: u32,
     samples: HashMap<u32, Arc<Sample>>,
     buffers: Vec<Option<Buffer>>,
+    streams: [Stream; stream::COUNT],
+    /// Pieces of streams that are over, kept so that [`Device::render`] frees no memory.
+    spent: Vec<(u32, Arc<Vec<i16>>)>,
     ended: Vec<(u32, u32)>,
     mix: Vec<[f32; 2]>,
 }
@@ -290,7 +296,9 @@ impl Device {
             rate,
             samples: HashMap::new(),
             buffers: Vec::new(),
-            ended: Vec::new(),
+            streams: Default::default(),
+            spent: Vec::with_capacity(256),
+            ended: Vec::with_capacity(256),
             mix: vec![[0.0; 2]; BLOCK],
         }
     }
@@ -302,6 +310,7 @@ impl Device {
 
     /// Carries out a call. Calls to a buffer that does not exist do nothing.
     pub fn run(&mut self, command: Command) {
+        self.spent.clear();
         match command {
             Command::Sample(id, sample) => drop(self.samples.insert(id, sample)),
             Command::Buffer(id, sample) => {
@@ -310,12 +319,12 @@ impl Device {
                     self.buffers.resize(id + 1, None);
                 }
                 self.buffers[id] = self.samples.get(&sample).cloned().map(Buffer::new);
-                self.ended.reserve(self.buffers.len());
+                self.ended.reserve(self.buffers.len() + 256);
             }
             Command::Clear => {
                 self.samples.clear();
                 self.buffers.clear();
-                self.ended.clear();
+                self.ended.retain(|e| e.0 >= stream::FIRST);
             }
             Command::Play {
                 buffer,
@@ -334,6 +343,11 @@ impl Device {
                     b.prepare_reverb();
                 }
             }),
+            Command::Stream(id, order) => {
+                if let Some(stream) = self.streams.get_mut(id as usize) {
+                    stream.order(order, self.rate);
+                }
+            }
         }
     }
 
@@ -343,7 +357,8 @@ impl Device {
         }
     }
 
-    /// One-shots that have ended by themselves since the last call: buffer and the number of its start.
+    /// What has ended by itself since the last call. One-shots: buffer and the number of its start. Pieces of streams:
+    /// [`stream::FIRST`] plus the stream, and the number of the piece.
     pub fn take_ended(&mut self, into: &mut Vec<(u32, u32)>) {
         into.append(&mut self.ended);
     }
@@ -361,6 +376,13 @@ impl Device {
                     b.playing = false;
                     b.position = 0;
                     self.ended.push((id as u32, b.start));
+                }
+            }
+            for (id, stream) in (stream::FIRST..).zip(&mut self.streams) {
+                if stream.is_active() {
+                    let known = self.spent.len();
+                    stream.mix(mix, self.rate, &mut self.spent);
+                    self.ended.extend(self.spent[known..].iter().map(|piece| (id, piece.0)));
                 }
             }
             for (out, mix) in out.iter_mut().zip(mix) {

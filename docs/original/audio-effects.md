@@ -64,7 +64,7 @@ There is one listener and one set of emitters per human, at least 1 (the demo, w
 For every channel:
 1. State 1 and not looping: ask the buffer; if it has ended, state 2.
 2. States 2 and 3: skip.
-3. frequency = wanted frequency; pan = wanted pan (0); volume = wanted volume * **master** (0x5906f4 = profile volume 4 "engine / effects", 0.5 without a profile). Emitter has a listener: section 2.3.
+3. frequency = wanted frequency; pan = wanted pan (0); volume = wanted volume * **master** (0x5906f4 = profile volume 4 "engine / effects"; **1.0** from the start of the program until a profile is chosen, `music-speech-movies.md` 1.2). Emitter has a listener: section 2.3.
 4. Volume <= 0: a **playing** channel is stopped and rewound: a loop goes back to state 0, a one-shot to state 2 (lost). So a **loop that becomes inaudible starts again from its first frame** when it is heard again.
    A one-shot that has **not started yet** (state 0: triggered out of earshot, e.g. an AI crash 60 m away) stays in state 0 and **starts, at the volume of that moment, when the listener comes within its range**, however much later, unless the
    same voice of the ring was used again meanwhile (EMU: `audio-effects_mixer.py`, first case). A volume of 0 from the balance (crash type in mode 3) is part of its wanted volume and stays 0.

@@ -112,7 +112,7 @@ pub struct Mixer {
     samples: Vec<Arc<Sample>>,
     /// The listeners.
     pub ears: [Ear; 2],
-    /// Profile volume 4 (0x5906f4), 0.5 without a profile.
+    /// Profile volume 4 (0x5906f4). 1 until the first profile is in use: 0x4a0e80 does nothing without one.
     pub master: f32,
     /// VOLUMES.DAT.
     pub balance: [[f32; 12]; 4],
@@ -214,7 +214,7 @@ impl Default for Mixer {
             channels: Vec::new(),
             samples: Vec::new(),
             ears: [Ear::default(); 2],
-            master: 0.5,
+            master: 1.0,
             balance: [[0.0; 12]; 4],
             mode: 3,
             commands: Vec::new(),
