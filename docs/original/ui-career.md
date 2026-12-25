@@ -370,10 +370,13 @@ Live timelines (640x480, seconds after the key or the opening; frame quantisatio
 
 `POSN.UI` (module 55 has no code), `STATE.UI` (module 4: exists, prints fixed 2/2 numbers, never opened), `ENDFC.UI` (0x49, needs 15 unlocked cups: never), `DRIVR.UI`, `CONTINUE.UI`, `FORDBAR.UI`: no reachable screen uses them. `INFST.UI` is only the LOCKED strip of TROPHIES.
 
-## 20. The Rust build against the original's code
+## 20. The Rust build against the original
 
-`ui-career_port.py` runs the original's own code of all pages (not of the engine's loop, sound or renderer) under the emulator with random careers, keys and frame times and writes down sounds, values, everything drawn and every word of every object;
-`rust/crates/fr3-ui/src/screens/career/tests.rs` replays it. No differences are left.
+- `ui-career_port.py` runs the original's own code of all pages under the emulator (files, sound and the drawing of models replaced) with random careers, keys and frame times at two window sizes and writes down sounds, values, everything drawn and every word of every object; `ui-career_screens.bin`.
+- `ui-career_live_pages.py` lets the running game show 20 of the pages (all but the intros and those that nothing opens), again with random careers and keys, and writes down every word of every object after each pass of its main loop; `ui-career_live.bin`.
+
+`rust/crates/fr3-ui/src/screens/career/tests.rs` replays both and finds no difference. One thing is left out: how far the clocks of the closed message box are (+bc..+c8; their times are compared). The original brings them up to date once more when a page moves its bar
+while the box goes; nothing of it can be seen.
 
 ## 21. Not determined
 

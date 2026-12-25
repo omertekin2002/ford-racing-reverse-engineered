@@ -2,7 +2,7 @@
 """The career pages of the running original, pass by pass, in the format of `ui-career_port.py`: the words of all objects after every pass of the main loop.
 Real files, real loading, the game's own main loop; the careers and the keys are random as there. What is drawn is not written down.
 usage: ~/.local/share/fr3-tools/venv/bin/python ui-career_live_pages.py INSTANCE [OUT [SIZE [SEED [FILTER]]]]
-       writes rust/crates/fr3-ui/tests/data/ui-career_live.bin; five starts of the game, about ten minutes"""
+       writes rust/crates/fr3-ui/tests/data/ui-career_live.bin; six starts of the game, about ten minutes"""
 
 import importlib.util
 import os
@@ -21,14 +21,16 @@ P = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(P)
 
 FORCED, CONSUME = 0x5917D8, 0x4A3940
-# One start of the game for each group. The first two need nothing but what the state holds, the others the cars of a race. A page that ends a race or a cup
+# One start of the game for each group. The first two need nothing but what the state holds, the others the cars of a race. Two pages of one
+# file are never in one group: the last pass of a page is not written, and its places show when the file is opened again. A page that ends a race or a cup
 # leaves the gameflow on its way to somewhere else and is the last of its group.
 PAGES = [
     group.split()
     for group in (
         "ford drdet stats cmpsl cmpds chall instr pause rcend ernd rcres dhsc troph rewrd",
         "drrat",
-        "rules cmpr status",
+        "rules cmpr",
+        "status",
         "endc",
         "high",
     )

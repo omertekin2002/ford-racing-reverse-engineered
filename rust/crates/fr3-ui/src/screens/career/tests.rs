@@ -11,7 +11,7 @@ use fr3_career::Career;
 use fr3_career::rewards::Reward;
 use fr3_career::unlock::Item;
 use fr3_sim::World;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 fn module(number: i32) -> Module {
     use Module::*;
@@ -73,6 +73,7 @@ fn reward(s: &str) -> Option<Reward> {
 }
 
 /// The state that a `state` line describes.
+#[derive(Clone)]
 struct State {
     career: Career,
     flow: FlowView,
@@ -157,6 +158,15 @@ impl State {
         f.current.cup = int("cup");
         f.current.mode = int("mode");
         f.current.track = f.race.track;
+        let driver = |w: &str| {
+            let f: Vec<&str> = w.split(':').collect();
+            crate::NetworkPlace {
+                name: f[0].replace('_', " "),
+                place: number(f[1]),
+                time: float(f[2]),
+            }
+        };
+        f.network = v["network"].split('/').filter(|w| *w != "-").map(driver).collect();
         let raw = v["results"].as_bytes();
         let word = |i: usize| {
             let byte = |j: usize| std::str::from_utf8(&raw[8 * i + 2 * j..8 * i + 2 * j + 2]).unwrap();
@@ -234,17 +244,20 @@ struct Player {
     seen: BTreeMap<usize, BTreeMap<String, String>>,
     window: [u32; 2],
     module: Module,
+    /// Numbers of the pictures.
+    numbers: std::cell::OnceCell<HashMap<String, i32>>,
 }
 
 impl Player {
-    fn new(window: [u32; 2], input: fr3_input::Input) -> Self {
+    fn new(window: [u32; 2], input: fr3_input::Input, state: State) -> Self {
         Self {
             ui: Ui::new(common::files()),
-            state: State::new(),
+            state,
             input,
             seen: BTreeMap::new(),
             window,
             module: Module::SingleplayerMode,
+            numbers: Default::default(),
         }
     }
 
@@ -273,11 +286,21 @@ impl Player {
     }
 
     fn drawn(&self, out: &mut Vec<String>) {
-        let before = out.len();
         let whole = bits([0.0, 0.0, self.window[0] as f32, self.window[1] as f32]);
         let mut clip = whole;
         let top = *self.ui.stack.last().unwrap();
         let assets = &self.ui.loaded[top].tree.assets;
+        let before = out.len();
+        let numbers = self.numbers.get_or_init(|| {
+            let of = |i: i32| {
+                Some((
+                    format!("{:?}", assets.textures.info(assets.textures.by_index(i)?).picture),
+                    i,
+                ))
+            };
+            // the first of two numbers with one picture counts
+            (1..2000).rev().filter_map(of).collect()
+        });
         for (_, p) in &self.ui.list.prims {
             out.push(match p {
                 Prim::Clip(c) => {
@@ -309,10 +332,7 @@ impl Player {
                     let Picture::Pcg(dir, entry) = picture else {
                         panic!("{picture:?}")
                     };
-                    let known = (1..2000).find(|&i| {
-                        let t = assets.textures.by_index(i);
-                        t.is_some_and(|t| assets.textures.info(t).picture == *picture)
-                    });
+                    let known = numbers.get(&format!("{picture:?}"));
                     let mut name = known.map_or(format!("{}\\{entry}.PSD", dir.replace('/', "\\")), |i| i.to_string());
                     for (special, t) in [
                         ("enter", assets.icons.enter),
@@ -496,6 +516,7 @@ fn nameless(line: &str) -> String {
 fn play(golden: &str) -> (usize, usize, Vec<String>) {
     let mut lines = golden.lines().peekable();
     let input = fr3_input::Input::new(&*common::files()).unwrap();
+    let state = State::new();
     let (mut steps, mut compared, mut bad) = (0, 0, Vec::new());
     let mut running: Option<(String, Player)> = None;
     while let Some(head) = lines.next() {
@@ -505,7 +526,10 @@ fn play(golden: &str) -> (usize, usize, Vec<String>) {
         let live = title.starts_with("live");
         let run = title.split(' ').next().unwrap().to_owned();
         let same = running.take().filter(|(of, _)| *of == run);
-        let mut p = same.map_or_else(|| Player::new([size[0], size[1]], input.clone()), |(_, p)| p);
+        let mut p = same.map_or_else(
+            || Player::new([size[0], size[1]], input.clone(), state.clone()),
+            |(_, p)| p,
+        );
         p.seen.clear();
         let mut n = 0;
         while let Some(op) = lines.next_if(|l| l.starts_with("> ")) {
@@ -569,7 +593,25 @@ fn play(golden: &str) -> (usize, usize, Vec<String>) {
     (steps, compared, bad)
 }
 
-/// `FR3_UI_CAREER` names further files of the probe.
+fn like_the_original(file: &str, threads: usize, least: [usize; 2]) {
+    let golden = common::data(file);
+    let mut parts = vec![String::new(); threads];
+    for (i, sequence) in golden.split("\n= ").enumerate() {
+        let mark = if i == 0 { "" } else { "= " };
+        parts[i % threads] += &format!("{mark}{sequence}\n");
+    }
+    let results = std::thread::scope(|s| {
+        let runs: Vec<_> = parts.iter().map(|part| s.spawn(|| play(part))).collect();
+        runs.into_iter().map(|r| r.join().unwrap()).collect::<Vec<_>>()
+    });
+    let steps: usize = results.iter().map(|r| r.0).sum();
+    let lines: usize = results.iter().map(|r| r.1).sum();
+    let bad: Vec<_> = results.into_iter().flat_map(|r| r.2).collect();
+    assert!(bad.is_empty(), "differences in {bad:?}");
+    assert!(steps >= least[0] && lines >= least[1], "{steps} {lines}");
+}
+
+/// `FR3_UI_CAREER` names further files of the probes.
 #[test]
 fn screens_like_the_original() {
     if let Ok(files) = std::env::var("FR3_UI_CAREER") {
@@ -578,7 +620,11 @@ fn screens_like_the_original() {
         assert!(bad.is_empty(), "differences in {bad:?}");
         return;
     }
-    let (steps, lines, bad) = play(&common::data("ui-career_screens.bin"));
-    assert!(bad.is_empty(), "differences in {bad:?}");
-    assert!(steps > 1000 && lines > 10_000, "{steps} {lines}");
+    like_the_original("ui-career_screens.bin", 4, [3000, 100_000]);
+}
+
+/// 20 pages of the running game with its own files, loader and main loop.
+#[test]
+fn screens_like_the_running_game() {
+    like_the_original("ui-career_live.bin", 1, [600, 14_000]);
 }

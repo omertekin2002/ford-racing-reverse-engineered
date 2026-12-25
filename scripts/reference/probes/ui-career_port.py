@@ -650,7 +650,8 @@ class Career(port.Frames):
         ]
         r += [rng.randrange(1, 7), rng.randrange(1, 7)]
         fl = [rng.choice([0.0, rng.uniform(0, 200)]) for _ in range(5)]
-        raw = struct.pack("<12i5f2i", *r, *fl, 1, rng.randrange(-1, 2))
+        winner = max(rng.randrange(-1, 2), 0 if r[0] else -1)
+        raw = struct.pack("<12i5f2i", *r, *fl, 1, winner)
         e.u.mem_write(s.gf + 0xC44, raw[:0x4C])
         v["results"] = raw[:0x4C].hex()
         g = s.gf
@@ -681,6 +682,19 @@ class Career(port.Frames):
             s.word(0x8DA214, s.cars[car] + 0x20)
         # the class of the player's car
         s.racing_car(car)
+        # the drivers of a network race: name, place, seconds
+        drivers = k.get("network", [])
+        s.word(0x5924E8, len(drivers))
+        for i, (who, place, seconds) in enumerate(drivers):
+            text = who.encode("utf-16le").ljust(0x28, b"\0")
+            e.w(0x8E1640 + 0x30 * i, text + struct.pack("<if", place, seconds))
+        v["network"] = (
+            "/".join(
+                f"{who.replace(' ', '_')}:{place}:{bits(seconds)}"
+                for who, place, seconds in drivers
+            )
+            or "-"
+        )
         s.out.append("> state " + " ".join(f"{a}={b}" for a, b in v.items()))
 
     def choose_liveries(s, v):
@@ -847,6 +861,13 @@ def states(s, module):
         k["race"] = 1
     if module in (0x17, 0x34) or module == 0x3A:
         k["car"] = rng.choice([i for i, n in enumerate(s.cars) if s.u(n + 0x17C)])
+    if module == 0x3A and rng.random() < 0.25:
+        k["flow"] = (6, 0)
+        places = rng.sample(range(1, 7), rng.randrange(1, 7))
+        k["network"] = [
+            (f"DRIVER {p}", rng.choice([p, p, -1]), rng.choice([0.0, 61.5]))
+            for p in places
+        ]
     if module in (0x35, 0x36):
         k["playing"] = int(rng.random() < 0.15)
         k["flow"] = rng.choice([(1, 0), (2, 1), (2, 2), (2, 3), (3, 0), (6, 0)])
