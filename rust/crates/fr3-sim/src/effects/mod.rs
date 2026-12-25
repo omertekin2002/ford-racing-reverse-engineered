@@ -3,7 +3,7 @@
 //!
 //! | when | what |
 //! |---|---|
-//! | a race is made | [`create`] for the track, then [`create_car`] for each car, before the first [`parts::pose`] |
+//! | a race is made | [`create`] for the track, then [`create_car`] for each car, before the first [`parts::pose`]; [`carry_on`] after a race before |
 //! | update of a car | [`exhausts`], [`wheels`], or [`car_off`] when it is out |
 //! | a contact | [`sparks`] |
 //! | once per tick, after all entities | [`update`] |
@@ -72,12 +72,12 @@ pub fn update(w: &mut World) {
     e.blur_phase = (r(e.blur_phase) + dt).s();
 }
 
-/// What the original changes while it draws the cars after a tick (0x4df0d0 for each car, 0x514ac0): parts, exhaust smoke, light.
+/// What the original changes while it draws the cars after a tick (0x514ac0, then 0x4df0d0 for each car): light, parts, exhaust smoke.
 pub fn after_tick(w: &mut World) {
+    light::update(w);
     for car in w.car_updates.clone() {
         parts::pose(w, car, w.clock.tick_dt);
     }
-    light::update(w);
 }
 
 /// 0x517930: wheel effects of a car, at the end of its update.
@@ -122,8 +122,7 @@ fn at_program_start(e: &mut Effects, rng: &mut Lcg) {
 
 /// 0x469110, 0x46b450, 0x463120, 0x46f050: pools and emitters of a new race. [`create_car`] follows for each car.
 ///
-/// What the original keeps from race to race (flakes, places of the sparks, phase of the streaks) starts anew here: it only decides where a flake is
-/// in the first moments.
+/// What the original keeps from race to race starts anew here: [`carry_on`].
 pub fn create(w: &mut World, set: &EffectSet) {
     let e = &mut w.effects;
     *e = Effects::zero();
@@ -149,6 +148,23 @@ pub fn create(w: &mut World, set: &EffectSet) {
     e.texture_colours = set.texture_colours.clone();
     // 0x49f847: with two humans every second particle is left out
     e.share = if w.flow.race.humans == 2 { 0.5 } else { 1.0 };
+}
+
+/// What goes on from race to race in the original, because only the start of the program makes it (0x514f20, 0x436280): flakes, the ring of sparks, leaves that wheels
+/// threw up, wedges of the speed streaks, phase of the blur, count of the particles left out in split screen. For the world of a new race, `old` being that of the race
+/// before.
+pub fn carry_on(w: &mut World, old: &World) {
+    let (new, old) = (&mut w.effects, &old.effects);
+    for (new, old) in new.snow.iter_mut().zip(&old.snow) {
+        let count = new.count;
+        *new = old.clone();
+        new.count = count;
+    }
+    new.sparks.clone_from(&old.sparks);
+    new.thrown.clone_from(&old.thrown);
+    new.streaks = old.streaks;
+    new.blur_phase = old.blur_phase;
+    new.share_counter = old.share_counter;
 }
 
 /// 0x518440 and 0x4de410: the emitters of a car and the parts of its model that move. The cars follow in the order in which they are made; then

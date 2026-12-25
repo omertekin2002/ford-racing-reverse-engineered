@@ -17,7 +17,10 @@ const LAST_RATE: usize = 34;
 /// Controls that were applied before the tick ([`crate::controls`]) act in it. The caller empties `world.output`.
 pub fn game_tick(w: &mut World) {
     replay::select_rate(w);
-    draw::mark_visible_cars(w);
+    // [`crate::create::create_race`] has done it for the first picture
+    if w.ticks > 0 {
+        draw::mark_visible_cars(w);
+    }
     if w.clock.frozen == 0 {
         for k in 0..w.frame_rates[w.clock.rate_index as usize].passes {
             core::prologue(w, k);

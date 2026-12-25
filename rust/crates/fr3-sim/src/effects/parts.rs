@@ -68,9 +68,12 @@ pub fn wheel(w: &World, car: CarId, i: usize) -> WheelDraw {
     }
 }
 
-/// 0x4dc1e0: poses the parts of a car after a tick; `dt` = length of the tick, 0 when the car is made.
+/// 0x4df0d0, 0x4dc1e0: puts the drawn car where the car is and poses its parts after a tick; `dt` = length of the tick, 0 when the car is made.
 pub fn pose(w: &mut World, car: CarId, dt: f32) {
     let i = car.i();
+    if let Some(l) = w.effects.car_lights.get_mut(i) {
+        l.place = w.cars[i].matrix.pos;
+    }
     let record = w.cars[i].record.map(|c| &w.db.cars[c.i()]);
     let setup = record.and_then(|c| c.setup).map(|s| &w.db.setups[s.i()]);
     let s = &w.slots[i];
@@ -130,9 +133,9 @@ fn spoiler(w: &mut World, car: CarId, dt: f32) {
     c.spoiler = (r(c.spoiler) + step).s();
 }
 
-/// 0x5152f0: the opacity byte that the render object got when it was drawn last: in the view of the last player.
+/// 0x5152f0: the opacity byte that the render object got when it was drawn last. The original sets it for both views one after the other, also when there
+/// is only one player: it is always that of the second view, which no camera of a single player fades.
 pub fn opacity_byte(w: &World, car: CarId) -> u8 {
-    let views = w.directors.len().clamp(1, 2);
-    let o = w.cars[car.i()].view_opacity[views - 1];
+    let o = w.cars[car.i()].view_opacity[1];
     if o < 1.0 { (r(o) * 255.0f32).to_i32() as u8 } else { 255 }
 }

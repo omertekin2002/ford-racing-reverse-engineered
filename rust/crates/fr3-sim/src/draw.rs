@@ -130,11 +130,16 @@ fn props(w: &World) -> Vec<PropDraw> {
 ///
 /// It depends on the shape of the window: [`World::window`].
 pub(crate) fn mark_visible_cars(w: &mut World) {
+    mark_cars(w, &camera::views(w));
+}
+
+/// The same for these views.
+pub(crate) fn mark_cars(w: &mut World, views: &[View]) {
     let players = w.directors.len();
-    for v in camera::views(w) {
+    for v in views {
         // a bit for each kind of view of a player; only the main ones look for cars
         let bit = 1 << (2 * v.player);
-        let picture = Picture::new(&v, players, w.window);
+        let picture = Picture::new(v, players, w.window);
         for (c, slot) in w.cars.iter_mut().zip(&w.slots) {
             c.visible &= !bit;
             if !c.hidden && picture.shows(&v.camera, c.matrix.pos, slot.radius) {

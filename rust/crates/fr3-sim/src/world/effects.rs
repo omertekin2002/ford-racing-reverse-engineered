@@ -205,6 +205,8 @@ original! {
         ;
         /// Index of the area. An image does not tell it: [`crate::effects::light::attach`].
         area: Option<usize> = None,
+        /// Where the car was drawn last (render object +0x40): there the light is looked up.
+        place: Vec3 = Vec3::ZERO,
     }
 
     /// Snow flake, 0x2c bytes.

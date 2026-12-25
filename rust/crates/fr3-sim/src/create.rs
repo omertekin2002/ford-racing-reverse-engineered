@@ -15,7 +15,7 @@ use crate::world::{
     Body, BodyId, Car, CarId, Clock, Driver, Fader, Flow, Generators, ModeStates, Model, Physics, PlayerSettings,
     Records, SLOTS, Session, Slot, TrackLine, Wheel, World,
 };
-use crate::{ai, camera, core, drivetrain, effects, modes, session, tick, tyres};
+use crate::{ai, camera, core, draw, drivetrain, effects, modes, session, tick, tyres};
 use fr3_base::mem::Field;
 use fr3_base::num::wrap01;
 use fr3_base::rng::{Lcg, Lcg16};
@@ -160,6 +160,8 @@ pub fn create_race(setup: Setup) -> World {
     positions::update(&mut w);
     camera::create(&mut w, &made.cameras);
     camera::first_update(&mut w);
+    // the first picture still has these cameras: the next update is that of the first tick, after it
+    let first_views = camera::views(&w);
 
     create_pool(&mut w);
     let mut limits = made.segment_limits;
@@ -179,6 +181,7 @@ pub fn create_race(setup: Setup) -> World {
     let settling = w.clock.tick_dt;
     w.clock.set_tick(made.tick_dt);
     tick::pose_picture(&mut w);
+    draw::mark_cars(&mut w, &first_views);
     w.clock.set_tick(settling);
     // the demo keeps the stage of the menu; here it says that the race runs ([`session::end_race`])
     w.flow.stage = session::stage::RACE;

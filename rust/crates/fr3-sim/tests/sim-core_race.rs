@@ -189,7 +189,7 @@ fn run(name: &str, file: &[u8], script: fn(i32) -> Controls, row: i32) {
     }
     // clocks that go on from race to race, flakes and sparks that fly on, generators that the menus used
     (w.clock.game_time, w.rng) = (want.clock.game_time, want.rng.clone());
-    // in its first picture the original finds only the player's car in the view; from the second on it is as here
+    // the image was taken before the first picture, which the port has seen already
     let but: Vec<_> = [
         "effects.",
         ".visible",
@@ -227,8 +227,7 @@ fn run(name: &str, file: &[u8], script: fn(i32) -> Controls, row: i32) {
         }
         let mut want = world(i);
         race::renumber(&mut want, &db);
-        let mut d = compare(&w, &want, but);
-        d.retain(|d| before + tick > 1 || !d.contains(".visible"));
+        let d = compare(&w, &want, but);
         check(&format!("tick {state}"), d, &mut bad);
         if !bad.is_empty() {
             break;

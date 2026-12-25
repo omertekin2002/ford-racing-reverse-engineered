@@ -139,7 +139,8 @@ fn contact(w: &World, car: CarId, i: usize, wheel: &mut WheelEffects, speed: f32
     position.y = point.ground.y;
     w.geometry.query_cached(position.x, position.z, &mut wheel.ground);
     let triangle = wheel.ground.ground.triangle?;
-    let (texture, surface) = w.geometry.surface(triangle)?;
+    // surface 0, INVALID, counts as unknown
+    let (texture, surface) = w.geometry.surface(triangle).filter(|s| s.1 != 0)?;
     let vertex = w.geometry.colour(triangle, wheel.ground.x, wheel.ground.z);
     let texture = w
         .effects

@@ -79,7 +79,11 @@ fn run(w: &mut World, ticks: u32, step: Vec3, contacts: &[Contact]) {
             effects::sparks(w, v(0), v(3), v(6), c[9]);
         }
         effects::update(w);
-        effects::after_tick(w);
+        // the probe draws the cars before it looks up their light; the game does it after (`sim-effects_whole.rs`)
+        for car in w.car_updates.clone() {
+            parts::pose(w, car, dt);
+        }
+        light::update(w);
         for c in &mut w.cars {
             c.matrix.pos = c.matrix.pos.plus_scaled(c.velocity, dt);
         }

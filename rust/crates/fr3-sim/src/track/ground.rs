@@ -671,6 +671,14 @@ impl Geometry {
         self.cell_at(x, z).is_some_and(|i| self.cell(i).is_some())
     }
 
+    /// Low and high corner, x and z, of the cell at a point as 0x461c30 works them out, if the grid has one.
+    pub fn cell_corners(&self, x: f32, z: f32) -> Option<[[f32; 2]; 2]> {
+        let (ix, iz) = self.column_row(x, z);
+        self.cell(self.index(ix, iz)?)?;
+        let low = [(ix, self.x0), (iz, self.z0)].map(|(i, start)| (Real::int(i) * self.size + start).s());
+        Some([low, low.map(|v| (r(v) + self.size).s())])
+    }
+
     /// Column and row of a point; they may lie outside of the grid.
     pub fn place(&self, x: f32, z: f32) -> [i32; 2] {
         let (column, row) = self.column_row(x, z);
