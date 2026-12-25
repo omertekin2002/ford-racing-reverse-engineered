@@ -5,9 +5,8 @@ mod load;
 
 use crate::world::{BodyRecord, Records, TrackLine};
 use fr3_base::{Mat, Vec3};
-use fr3_formats::databases;
 
-/// Measures of a car model (from its scene files).
+/// Measures of a car model, from its scene files ([`crate::effects::files::car_model`]).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CarModel {
     /// Bounding box.
@@ -22,6 +21,8 @@ pub struct CarModel {
     pub exhausts: Vec<(Vec3, Vec3)>,
     /// The model has flame meshes.
     pub has_flames: bool,
+    /// The model has a moving spoiler.
+    pub has_spoiler: bool,
 }
 
 impl CarModel {
@@ -64,8 +65,10 @@ pub struct CameraRecord {
 /// All cameras of a race.
 #[derive(Clone, Debug, Default)]
 pub struct CameraSet {
-    /// Parsed CAMERAS.DAT.
-    pub database: Vec<databases::CameraDefinition>,
+    /// CAMERAS.DAT.
+    pub database: Vec<fr3_formats::data::cameras::Camera>,
+    /// CA_VPORT.DAT.
+    pub viewports: [fr3_formats::data::cameras::ViewportSet; 3],
     /// The track's records, file order.
     pub track: Vec<CameraRecord>,
     /// GENERIC_CAR's records, file order.
@@ -74,20 +77,22 @@ pub struct CameraSet {
     pub generic_box: [Vec3; 2],
 }
 
-/// What the effects need of files.
+/// What the effects need of files ([`crate::effects::files::effect_set`]).
 #[derive(Clone, Debug, Default)]
 pub struct EffectSet {
     /// The 24 .PSE effects in the order of INCLUDE.INC.
     pub defs: Vec<crate::world::effects::EffectDef>,
     /// Emitters of the track: effect index, position, direction, speed.
     pub emitters: Vec<(usize, Vec3, Vec3, f32)>,
-    /// Falling leaves: centre and three half axes.
+    /// Falling leaves: centre and the axes forward, up, right in world directions.
     pub leaf_boxes: Vec<[Vec3; 4]>,
     /// Snow density 0..=1.
     pub snow: f32,
-    /// Direction, colour and ambient colour of the track light.
-    pub light: [Vec3; 3],
-    /// Average colour of each track texture.
+    /// Light of the track.
+    pub sun: Option<crate::world::effects::Sun>,
+    /// Areas with a light of their own.
+    pub light_areas: Vec<crate::world::effects::LightArea>,
+    /// Average colour of each track texture, ARGB.
     pub texture_colours: Vec<u32>,
 }
 

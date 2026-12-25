@@ -70,6 +70,8 @@ original! {
         0x078 body: Option<BodyId>,
         /// Not 0: the car is drawn and has wheel effects.
         0x080 visible: i32,
+        /// Smallest and largest corner of the car model (0x43e360). Zero when the image does not hold it.
+        0x0c8 model_box: [Vec3; 2] = |m, at| Ok(crate::collision::props::PropShape::of_model(m, m.ptr(at + 0xc8)?).bounds),
         /// Bit 0 of the render object's flags (+0x70) is clear: the car is out and is not updated.
         0x0c4 hidden: bool = |m, at| Ok(m.get::<u32>(m.ptr(at + 0xc4)? + 0x70)? & 1 == 0),
         0x0cc tick: CarTick,
@@ -133,6 +135,23 @@ original! {
         0x23c camera_opacity: [f32; 2],
         /// Opacity of a network car, per view.
         0x24c network_opacity: [f32; 2],
+        /// Places of the first node of each hub in the drawn model (`render-cars.md` 3.1): x, y and z in car axes. The wheel effects start there.
+        0x284 hubs: [Vec3; 4] = |m, at| Ok(std::array::from_fn(|w| {
+            let node = m.ptr(at + 0x288 + 0x1c * w as u32).and_then(|list| m.ptr(list));
+            node.and_then(|n| m.get(n + 0x10)).unwrap_or(Vec3::ZERO)
+        })),
+        /// Turn of the drawn wheels, -pi..=pi (first node of each, +0x24; `render-cars.md` 3.2).
+        0x284 wheel_spin: [f32; 4] = |m, at| Ok(std::array::from_fn(|w| {
+            let node = m.ptr(at + 0x28c + 0x1c * w as u32).and_then(|list| m.ptr(list));
+            node.and_then(|n| m.get(n + 0x24)).unwrap_or(0.0)
+        })),
+        /// Angle of the moving spoiler, rad (0x4dc480); 0 for a car without one.
+        0x318 spoiler: f32 = |m, at| {
+            let node = m.ptr(at + 0x318).and_then(|list| m.ptr(list));
+            Ok(node.and_then(|n| m.get(n + 0x24)).unwrap_or(0.0))
+        },
+        /// The car model has a moving spoiler.
+        0x20c has_spoiler: bool = |m, at| Ok(m.get::<u8>(at + 0x20c)? != 0),
         /// Exhaust points of the car model.
         0x25c exhaust_points: Vec<Exhaust> = |m, at| {
             (0..m.get::<u32>(at + 0x21c)?).map(|i| m.get(m.ptr(at + 0x25c + 4 * i)?)).collect()
@@ -144,12 +163,10 @@ original! {
         /// BOOST emitters at the rear wheels.
         0x308 boost_emitters: [Option<super::effects::EmitterId>; 2],
         ;
-        /// Turn of the drawn wheels, -pi..=pi; the original keeps it in the nodes of the car model (`render-cars.md` 3.2).
-        wheel_spin: [f32; 4] = [0.0; 4],
         /// Pose of the drawn object of a remote car (render object +0x10, +0x40), which body contacts are tested with. Only `multiplayer` sets it.
         shown: Mat = Mat::IDENTITY,
-        /// Angle of the moving spoiler, rad (0x4dc480).
-        spoiler: f32 = 0.0,
+        /// Opacity in the two views as the last tick published it (0x515290), 0..=1.
+        view_opacity: [f32; 2] = [1.0; 2],
     }
 
     /// An exhaust end of a car model, 0x1c bytes.

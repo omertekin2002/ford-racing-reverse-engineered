@@ -95,6 +95,7 @@ impl SceneFile {
                     },
                     camera: matrix(numbers.get(2..)?)?,
                     fov: number(0)?,
+                    free: None,
                     group: 3,
                     cut: true,
                     car: player,
