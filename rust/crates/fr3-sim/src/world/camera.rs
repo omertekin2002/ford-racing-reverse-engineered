@@ -132,6 +132,9 @@ original! {
         0x0f0 tv_mode: i32,
         0x0f4 automatic_subject: i32,
         0x104 player: i32,
+        /// The view widens because of a good or super start (0x8f25d8 of the player), and for how long, s (0x8f25d0).
+        0x104 pulse_running: i32 = |m, at| m.get(0x8f_25d8 + 4 * m.get::<i32>(at + 0x104)?.clamp(0, 1) as u32),
+        0x104 pulse_time: f32 = |m, at| m.get(0x8f_25d0 + 4 * m.get::<i32>(at + 0x104)?.clamp(0, 1) as u32),
         0x108 enabled: i32,
         /// Function to run at the next update.
         0x114 pending: Raw,
@@ -169,27 +172,46 @@ pub mod ghost {
     original! {
         /// Ghost entity data.
         pub struct Ghost: 0x8ee8 {
-            0x0014 matrix: Mat = |m, at| {
-                Ok(Mat { pos: m.get(at + 0x44)?, ..m.get(at + 0x14)? })
-            },
+            /// Pose of the drawn car.
+            0x0014 matrix: Mat,
+            /// The player's car.
+            0x00a0 car: Option<CarId>,
+            /// The best lap is being played.
             0x0120 playing: i32,
             0x0124 have_best: i32,
+            /// Samples of the running lap.
             0x0128 recorded: i32,
             /// Samples of the best lap - 1.
             0x012c best_count: i32,
+            /// Sample of the best lap that was passed last.
             0x0130 index: i32,
             0x0134 best_time: f32,
             0x0138 lap_time: f32,
             0x013c play_time: f32,
             0x0140 record_time: f32,
+            /// Progress of the car when it last crossed the line, -1 at first.
             0x0144 last_crossing: f32,
             0x0148 next_sample: f32,
+            /// The spline between the samples `index` and `index + 1`: both points and both slopes. Set when `index` moves on, so at sample 0 it is
+            /// still that of the lap before.
+            0x014c spline: [Cell16; 4],
             0x020c positions: [Cell16; 500],
             0x214c rotations: [Vec4; 500],
             0x408c times: [f32; 500],
             0x485c best_positions: [Cell16; 500],
             0x679c best_rotations: [Vec4; 500],
             0x86dc best_times: [f32; 500],
+            ;
+            /// Bit 0 of the flags of the drawn object (+0xac).
+            visible: bool = false,
+            /// Its opacity, the same in both views (0x8f47b4).
+            opacity: f32 = 0.0,
+            /// Steering angle of the front wheels, rad.
+            steer: f32 = 0.0,
+            /// Turn of all wheels, -pi..=pi.
+            spin: f32 = 0.0,
+            /// The blurred wheels are shown.
+            moving: bool = false,
         }
     }
 }

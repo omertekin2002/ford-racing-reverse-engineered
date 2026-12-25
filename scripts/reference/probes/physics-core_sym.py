@@ -421,7 +421,8 @@ def show(a):
                     regs[x] = f"{x.lower()}.{ad:x}"
 
 
-RETF = {0x42B8F0, 0x42B830, 0x534393, 0x5017A0, 0x5013E0}
+# functions that return a number on the FPU stack
+RETF = {0x42B8F0, 0x42B830, 0x534393, 0x5017A0, 0x5013E0, 0x512110, 0x5118A0, 0x534420, 0x511BC0, 0x511C40, 0x511C80}
 
 
 def raw(

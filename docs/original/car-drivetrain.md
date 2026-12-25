@@ -29,9 +29,9 @@ model_step 0x0050c910, for every car model in list order. If the rigid body is o
 |---|---|---|
 | 1 | - | cache pointers: 0x8f2540 setup, 0x8f2544 control, 0x8f2548 brakes, 0x8f2550 engine, 0x8f2554 gearbox, 0x8f2560/64 front/rear tyre, 0x8f256c = state+0x234 (speed), 0x8f2580 velocity, 0x8f2590 body matrix (row0 right, row1 up, row2 forward) |
 | 2 | 0: 0x50cd90 | automatic reset of an overturned car (`collision.md` section 11); no drivetrain formula |
-| 3 | 0: 0x5143b0 | copies model+0x04 (input word) to the per-car input record `*(0x595260)+0x10+car*0xb8`, which section 4 reads (the record has a 0.0001 s timer, so in practice every tick; in session type 3 = network it is not copied for non-AI cars) |
+| 3 | 0: 0x5143b0 | copies model+0x04 (input word) to the per-car input record `*(0x595260)+0x10+car*0xb8`, which section 4 reads (the record has a 0.0001 s timer, so in practice every tick; while a replay plays, `*(0x595260)+0xc` = 3, the word and the quantised pedals of a human's car come from the recording instead) |
 | 4 | 0: 0x50d530 | pedals, manual gear steps, clutch (section 4) |
-| 5 | 0: 0x514260 | network packet out, same quantisation as section 4 |
+| 5 | 0: 0x514260 | recording of the replay, same quantisation as section 4 (`race-flow.md` 9) |
 | 6 | 0: 0x50cef0 | super start and boost force (sections 11, 12) |
 | 7 | human only: 0x511d30 | tyre grip factors (tyre spec) |
 | 8 | - | running mean of +0xe4: +0x158 = (+0x158 * n + ve4)/(n+1), n = +0x15c++ |
@@ -40,7 +40,7 @@ model_step 0x0050c910, for every car model in list order. If the rigid body is o
 | 11 | 0: 0x50dd60 | fuel, roughness, effective throttle (7) |
 | 12 | 0: 0x50e010 | engine torque (8) |
 | 13 | 0: 0x50e1e0 | clutch, engine speed (9) |
-| 14 | 0: callback 0x4f0470 | mode hook |
+| 14 | 0: callback 0x4f0470 | mode hook (gameplay data +0x34c): its setter 0x4f0450 is only ever called with 0, so nothing runs |
 | 15 | 0: 0x50e510 | gearbox, automatic shift decision (10) |
 | 16 | 0: 0x50e940, 0x50f100, 0x50f320, 0x50f870 | camber thrust, anti-roll, steering, Ackermann (other specs) |
 | 17 | 0: 0x50fb40 | differential / drive split (13.1) |
@@ -148,7 +148,7 @@ in the tick when tg >= CLUTCH_SPEED; the *held* handler sets it again on the nex
 7. Human: 0x400 -> pressed callback (0x497210, boost), 0x800 -> 0x497250, neither -> 0x497230.
 8. swapped = 0. If isAuto and (gear == -1 or dot(forward, velocity) < -2.0): exchange thr and b, swapped = 1.
 9. Cars that are not AI (control 1, 2): quantise: q = [thr*255 + 0.5], [b*255 + 0.5], [steer*127 + 0.5*sgn(steer)], then thr = q*0.003921569, b likewise, steer = q/127. So a human's
-   throttle, brake and steering input move in steps of 1/255, 1/255 and 1/127 of full travel. (Skipped when the session type *(0x595260)+0xc is 3 = network: the received values are used.)
+   throttle, brake and steering input move in steps of 1/255, 1/255 and 1/127 of full travel. (While a replay plays, *(0x595260)+0xc = 3, the quantised bytes of the recording are used instead: 0x50db41.)
 Steps 3 and 4 skip the final writes of thr and b for control type 3 (network). The AI writes only one of accA / brkA, the other is 0 (0x4e03c0).
 
 ## 5. Stall 0x0050db60
@@ -202,7 +202,7 @@ Td = (T1 + s)*e - s. ratio = (r - F)*e + F, then ratio = ratio / (boost*0.2 + 1)
 In neutral with the clutch closed (manual gears, after GO) cs has no upper limit: COBRA at full throttle reached 59918 in 89 ticks, and its slipLoad (599) then loads the engine at the first gear change.
 So while the clutch is open the ratio reads F; boost (2.0) divides the ratio by 1.4; -0.5 (RELAY partner) multiplies it by 1/0.9.
 
-Shift logic, in order (network cars stop here):
+Shift logic, in order (a human's car in a playing replay, *(0x595260)+0xc = 3, stops here: the recording holds the gear bits):
 1. If (eng == 0 or in & 0x40) and tg >= CLUTCH_SPEED: clear 0x40 (not while hold).
 2. If in & 0x380: clear 0x180 (the request was consumed by section 4 this tick) and return. If hold: return.
 3. d = control type 3 ? 1 : decide(|axrpm| * ratio, gear). Contact c (0x5121a0) on wheels 0,1 for FRONT, 2,3 for REAR and ALL: 2 = both airborne, 1 = a wheel has spin state 2 (wheelspin), 3 = gripping.
@@ -230,7 +230,7 @@ If forward.y > 0: k = asin(clamp(forward.y, -1, 1)); lower *= 1 + 0.2*k; higher 
 - Every tick in state 3 with ss 1..4: ssT -= T. If ssT < 0: ss = 0, ssPow = 0, all W+0xb4 = 0. Else car+0x220 = ssT / 5 (exhaust flame size; 0x4e05c0 then subtracts S in the same tick) and a force
   `ssPow * mass * thr` along the body forward axis at the centre of mass. The judging tick already counts: type 4 pushes 301 ticks at T = 0.0166 (602 at 0.0083), type 1 240 (481); types 2 and 3 end on the judging tick (ssT = 0 - T < 0).
   thr is the value after the pedal exchange, so braking into reverse during the 4 or 5 s still pushes the car **forwards**. The force does not depend on gear, clutch or wheel contact.
-- AI: 0x527010 at race creation, walking the cars from **pole position backwards**, skipping humans: the first `a` get type 4, the next `g` type 1, the rest 0 (hard race with 5 AI in memory: places 1, 2, 3 = 4, places 4, 5 = 1; easy boost race: places 1, 2 = 1).
+- AI: 0x527010 at race creation, walking session list 0x13 **from its end** (0x8de154; cars are added at the head, so at creation this is pole position backwards), skipping humans: the first `a` get type 4, the next `g` type 1, the rest 0 (hard race with 5 AI in memory: places 1, 2, 3 = 4, places 4, 5 = 1; easy boost race: places 1, 2 = 1).
   The AI timers start at GO like the human's, without a judgement or message.
   Modes 1, 2, 3, 7, 8: easy (a 0, g 2), medium (1, 2), hard (3, 2). Mode 5: easy (0, 5), medium and hard (5, 0). Other modes none.
 - Camera distance pulse: car camera +0x10c (field) = 70 + 30*p for ss 1 and 70 + 50*p for ss 4; t = seconds since start; p = clamp(4t, 0, 1) for t < 0.25, then 1 - clamp((t - 0.25)*q, 0, 1) with q = 0.26666668 (ss 1), 0.21052632 (ss 4); otherwise 70.
@@ -464,4 +464,5 @@ Rumble 0x498280: strength clamp((rpm - 0.99*MAX_RPM)/(0.01*MAX_RPM), 0, 1), whee
 - UNVERIFIED on screen: SUPER START and SHORT REVS were reproduced with the exe's own tick offline, not photographed live.
 - UNVERIFIED: the traction control / ABS branch was only tested with the flags forced on (random states), because no car has it.
 - UNVERIFIED in a real two-player race: the catch-up power (function called with the split-screen flow type forced).
-- The natural multi-gear run is COBRA (rear drive, TORSON, normal aspiration). A turbo or front-drive car was compared function by function, not over a whole race.
+- The port (`fr3_sim::drivetrain`) gives the bits of every function here on random states of all 143 engines, 54 gearboxes, 137 setups and 52 brakes, and of the whole model step 0x50c910 in races of
+  COBRA (rear drive) and FOCUS_FR200 (front drive, QUAIFE, turbo) with super start, boost, manual gears, handbrake and reverse, at 0.0166 s, 0.0083 s and 2 x 0.01665 s: `scripts/reference/probes/sim-drivetrain_vectors.py`.

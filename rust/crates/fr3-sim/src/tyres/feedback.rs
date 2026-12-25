@@ -18,7 +18,7 @@ const PACIFIC: i32 = 6;
 
 /// 0x497db0: may a vibration start for this player? (That the effect runs already, or that no record is free, is known
 /// to the player of effects in `fr3-input`.)
-fn may_vibrate(w: &World, player: usize) -> bool {
+pub(crate) fn may_vibrate(w: &World, player: usize) -> bool {
     w.settings[player].vibration && w.clock.replay_mode != PLAYING
 }
 

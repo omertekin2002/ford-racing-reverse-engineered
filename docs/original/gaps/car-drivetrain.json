@@ -286,7 +286,6 @@
   "SUPER START and SHORT REVS were reproduced only with the exe's own tick offline, not on a live screen.",
   "The TC/ABS branch was tested only with the gearbox flags forced on; no shipped car has them.",
   "The two-player catch-up was tested only by calling the function with the split-screen flow type forced, not in a real two-player race.",
-  "No whole race was traced for a car that naturally has a turbo or front-wheel drive; those paths were compared function by function.",
   "The large rolling load in the COBRA trace from about tick 300 is probably the car off the tarmac; this was not checked.",
   "MODEL+0x54 is reset to 5.0; no use was found among the functions read."
  ]

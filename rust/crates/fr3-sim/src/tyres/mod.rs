@@ -19,6 +19,7 @@ mod steering;
 mod suspension;
 
 pub use aero::{angular_damping, slipstream_and_aero};
+pub(crate) use feedback::may_vibrate;
 pub use feedback::{surface_rumble, surface_rumble_on, wheel_force};
 pub use force::{ai_grip, grip_factors, skid_state, surface_bump, wheels_on_ground};
 pub use steering::{ackermann, front_angle, slide_flags, steer};
