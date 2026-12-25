@@ -259,16 +259,14 @@
   "EXTEND 'AI update rate and order': cars must be updated in grid-index order within each substep, because each reads the behaviour ids already chosen by earlier cars. Limits must also be computed for inactive (type 2) cars.",
   "EXTEND 'Player car after the finish': the human's car needs its own skill (grid index 0) from creation, because it is used at hand-over and whenever the human is last.",
   "EXTEND 'Speed planning differs': Rust adds a crest-curvature speed limit, per-track grip/speed/brake scales and a default top speed of 65 m/s. None of these exist in the original's planner, which uses camber, radius and g with a 200 m/s target.",
-  "EXTEND 'Stuck recovery differs': Rust uses blocked, stall and low-speed-contact timers. The original only tests nose contact below 20 m/s with a heading or wall-normal condition, then reverses for at most 10 s."
+  "EXTEND 'Stuck recovery differs': Rust uses blocked, stall and low-speed-contact timers. The original only tests nose contact below 20 m/s with a heading or wall-normal condition, then reverses for at most 10 s.",
+  "ADD to 'Player car after the finish': 0x477c80 at the end of the hand-over removes all input bindings of the race, so no key of the race works from the finish on."
  ],
  "unknowns": [
   "The live reference races were traced at EASY and HARD only. MEDIUM is covered by the emulator checks, not by a live trace.",
-  "Live races are not repeatable to the metre because tick length follows the frame rate, so the race table is a tolerance check, not an exact oracle.",
-  "Reverse (id 11) and the spin turn (id 14) did not occur in the live races; both ran in the emulator with the original physics."
+  "Live races are not repeatable to the metre because tick length follows the frame rate, so the race table is a tolerance check, not an exact oracle."
  ],
  "still_unproven": [
-  "Reverse (id 11) and the spin turn (id 14) were not seen in a live race; they ran in the emulator with the original physics and whole ticks (ai-driver.md 11).",
-  "The live MEDIUM trace covers only the first 47 s, so there is no MEDIUM lap time.",
-  "Live races are not repeatable to the metre, so the race table is a tolerance check, not an exact oracle."
+  "The live MEDIUM trace covers only the first 47 s, so there is no MEDIUM lap time from the running game. Races of the original's own tick in the emulator, MEDIUM included, are the exact oracle now (ai-driver.md 11, whole races of the port)."
  ]
 }

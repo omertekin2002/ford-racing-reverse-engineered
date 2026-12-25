@@ -194,7 +194,8 @@ fn drive(w: &mut World, car: CarId) {
     steer::write_pedals(w, car, &plan);
 }
 
-/// 0x4e6210: after the finish the AI drives the humans' cars. (The original also empties the input queue here.)
+/// 0x4e6210: after the finish the AI drives the humans' cars. The original also takes down all bindings of the race (0x477c80): from
+/// here on no key or button of a race does anything. That is the caller's part, when [`crate::world::race::Flow::stage`] says so.
 pub fn hand_over_all(w: &mut World) {
     for car in w.car_order.clone() {
         hand_over(w, car);

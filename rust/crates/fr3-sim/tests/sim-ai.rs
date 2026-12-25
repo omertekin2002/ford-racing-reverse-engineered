@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 const ARGS: u32 = 0x7ff1_0000;
 
 /// Random situations on four tracks, calls during three races, and a car that comes back to the road with the handbrake.
-const DATA: [&[u8]; 8] = [
+const DATA: [&[u8]; 10] = [
     include_bytes!("data/sim-ai_japbf.bin"),
     include_bytes!("data/sim-ai_florb.bin"),
     include_bytes!("data/sim-ai_pacaf.bin"),
@@ -22,6 +22,9 @@ const DATA: [&[u8]; 8] = [
     include_bytes!("data/sim-ai_relay.bin"),
     include_bytes!("data/sim-ai_boost.bin"),
     include_bytes!("data/sim-ai_recover.bin"),
+    // with what the files of the game never have, no human or two, all modes and speeds to 130 m/s
+    include_bytes!("data/sim-ai_wide.bin"),
+    include_bytes!("data/sim-ai_wide2.bin"),
 ];
 
 /// Number of calls and the differences, by function.
