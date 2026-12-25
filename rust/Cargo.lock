@@ -663,7 +663,6 @@ name = "fr3-net"
 version = "0.1.0"
 dependencies = [
  "fr3-base",
- "fr3-career",
  "fr3-formats",
  "fr3-sim",
  "fr3-vfs",

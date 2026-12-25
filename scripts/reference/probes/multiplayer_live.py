@@ -3,6 +3,7 @@
 
   multiplayer_live.py guest N OUT      the Rust game makes the session, the original joins it through INTERNET
   multiplayer_live.py host N OUT       the other way round
+  multiplayer_live.py close N OUT      the Rust game closes its session, then it is killed: what the original makes of it
   multiplayer_live.py lan N OUT        LAN SEARCH both ways; also whether the original's question to all computers leaves the machine
 N: instance number of the original, one of the machine's three slots, about 4 minutes. Root, for the packet recorder. Prints what both sides say about the
 same thing and writes pictures, the ways and all datagrams to OUT. The Rust game has the address 127.0.0.2, the original its own.
@@ -190,11 +191,27 @@ def focus(g):
     return [x["id"] for x in T.S.MM.T.tree(g.rd) if x["focus"]]
 
 
+def escape(g):
+    """ESC until a page or a box answers: a short press can fall between two passes."""
+    before = (g.module, focus(g))
+    for _ in range(6):
+        g.key("Escape:0.2", gap=1.2)
+        if (g.module, focus(g)) != before:
+            return
+    log("no answer to ESC", g.where())
+
+
+def leave(g):
+    escape(g)
+    g.key("Left:0.2", gap=0.5)
+    g.key("Return:0.2")
+
+
 def go(g, key, wanted, n=8):
     for _ in range(n):
         if focus(g) == [wanted]:
             return
-        g.key(key, gap=0.6)
+        g.key(key + ":0.2", gap=0.6)
     log("focus", focus(g), "wanted", wanted)
 
 
@@ -219,12 +236,15 @@ def race(g, r, out, rust_first):
     time.sleep(0.5)
     compare("Rust goes on", d, g)
     time.sleep(3)
-    g.key("Escape")
+    escape(g)
     d = r.dump("their_pause")
     log("original", g.where())
     compare("original pauses", d, g)
     g.shot(out + "/o_pause.png")
-    g.key("Return")
+    for _ in range(5):
+        if g.stage == 0xF:
+            break
+        g.key("Return:0.2", gap=1)
     d = r.dump("their_resumed")
     compare("original goes on", d, g)
     if not rust_first:
@@ -250,52 +270,71 @@ def race(g, r, out, rust_first):
     g.shot(out + "/o_back.png")
 
 
+def type_address(g):
+    g.key("Return", gap=0.8)
+    g.key(*["period" if k == "." else k for k in RUST], gap=0.25)
+    g.key("Return", gap=0.8)
+    g.key("Down", gap=0.6)
+
+
+def join(g, out):
+    """INTERNET with the address of the Rust game."""
+    go(g, "Up", "BUTTON1")
+    g.key("Return")
+    g.wait(lambda: g.module == 0x4B and g.ui == 4, 20, "address")
+    time.sleep(1)
+    if focus(g) != ["CONNECT_BUTTON"]:  # else it was here before and has kept the text
+        type_address(g)
+    g.key("Return")
+    time.sleep(0.4)
+    g.shot(out + "/o_connecting.png")
+    g.wait(lambda: g.module == 0x20 and g.ui == 4, 40, "lobby")
+    time.sleep(1.5)
+
+
 def guest(n, out):
     """The original joins."""
     with Game(n, index=0) as g:
         network_menu(g)
         script = TO_NETWORK + MAKE + "wait netMembers=2 timeout=120; sleep 2; dump joined; shot joined\nwait netReady=1 timeout=120; sleep .5; key Return\n"
         script += RACE + FINISH + RESULTS
-        script += "wait netMembers=1 timeout=60; sleep .5; dump left\nwait netMembers=2 timeout=90; sleep 2; dump again; key Escape; sleep 1; key Left; key Return; wait module=19; sleep 1; dump closed; sleep 1\n"
+        script += "wait netMembers=1 timeout=60; sleep .5; dump left\n"
         r = Rust(out + "/rust", script, address(g))
         try:
             r.dump("alone")
 
-            def join():
-                go(g, "Up", "BUTTON1")
-                g.key("Return")
-                g.wait(lambda: g.module == 0x4B and g.ui == 4, 20, "address")
-                time.sleep(1)
-                g.key("Return", gap=0.8)
-                g.key(*["period" if k == "." else k for k in RUST], gap=0.25)
-                g.key("Return", gap=0.8)
-                g.key("Down", gap=0.6)
-                g.key("Return")
-                time.sleep(0.4)
-                g.shot(out + "/o_connecting.png")
-                g.wait(lambda: g.module == 0x20 and g.ui == 4, 40, "lobby")
-                time.sleep(1.5)
-
-            join()
+            join(g, out)
             say("joined", r.dump("joined"), g)
             g.shot(out + "/o_joined.png")
             g.key("Return")
             race(g, r, out, True)
-            g.key("Escape", gap=1.2)
-            g.key("Left", gap=0.4)
-            g.key("Return")
+            leave(g)
             say("original left", r.dump("left"), g)
-            time.sleep(3)
-            network_menu(g)
-            join()
-            say("joined again", r.dump("again"), g)
+        except Exception as e:
+            log("ERR", repr(e), g.where())
+            g.shot(out + "/o_err.png")
+        finally:
+            r.stop()
+
+
+def close(n, out):
+    """The original has joined; the Rust game closes the session, and another one is killed."""
+    with Game(n, index=0) as g:
+        network_menu(g)
+        script = TO_NETWORK + MAKE + "wait netMembers=2 timeout=90; sleep 2; dump joined; key Escape; sleep 1; key Left; key Return; wait module=19; sleep 1; dump closed; sleep 1\n"
+        r = Rust(out + "/rust", script, address(g))
+        try:
+            r.dump("alone")
+            join(g, out)
+            say("joined", r.dump("joined"), g)
             say("Rust closes", r.dump("closed"), g)
+            g.shot(out + "/o_closed.png")
             time.sleep(3)
             log("original afterwards", g.where(), original_members(g))
             r = Rust(out + "/rust2", TO_NETWORK + MAKE + "sleep 200\n", address(g))
             r.dump("alone")
             network_menu(g)
-            join()
+            join(g, out)
             r.p.kill()
             t = time.time()
             g.wait(lambda: g.module != 0x20, 60, "end of the session")
@@ -370,9 +409,7 @@ def lan(n, out):
             time.sleep(1.5)
             say("joined by LAN", r.dump("joined"), g)
             g.shot(out + "/o_lobby.png")
-            g.key("Escape", gap=1.2)
-            g.key("Left", gap=0.4)
-            g.key("Return")
+            leave(g)
             say("original left", r.dump("left"), g)
             time.sleep(2)
             network_menu(g)
@@ -403,7 +440,7 @@ if __name__ == "__main__":
     os.makedirs(folder, exist_ok=True)
     threading.Thread(target=record, daemon=True).start()
     try:
-        {"guest": guest, "host": host, "lan": lan}[what](number, folder)
+        {"guest": guest, "host": host, "close": close, "lan": lan}[what](number, folder)
     finally:
         with open(folder + "/packets.pkl", "wb") as f:
             pickle.dump(T.LOG, f)

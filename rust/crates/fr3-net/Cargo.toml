@@ -7,7 +7,6 @@ publish.workspace = true
 
 [dependencies]
 fr3-base = { path = "../fr3-base" }
-fr3-career = { path = "../fr3-career" }
 fr3-sim = { path = "../fr3-sim" }
 
 [dev-dependencies]
