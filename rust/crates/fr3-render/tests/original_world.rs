@@ -12,7 +12,7 @@ fn main_view(size: [u32; 2], fov: f32) -> View {
         size[0], size[1]
     );
     let view = SceneFile::parse(&text).unwrap().draw.views[0];
-    View::main(&view, 1, size, japbf_fog())
+    View::main(&view, 1, size, japbf_fog(), false)
 }
 
 fn japbf_fog() -> Fog {
@@ -64,6 +64,23 @@ fn draw_distance_factor() {
     );
     assert_eq!((main.ring, reflection.ring), (12, 4));
     assert_eq!(View::reflection(&main, 2, Target::MAIN, [640, 480]).ring, 3);
+}
+
+/// Angles seen live with the free camera at 100 degrees and 1280x720 (`docs/original/addons-plugin.md` 11).
+#[test]
+fn free_camera() {
+    let text = "players 1\nsize 1280 720\nview 70 0 1 0 0 0 1 0 0 0 1 0 0 0";
+    let mut view = SceneFile::parse(text).unwrap().draw.views[0];
+    let race = View::main(&view, 1, [1280, 720], japbf_fog(), false);
+    view.free = Some(100.0);
+    let main = View::main(&view, 1, [1280, 720], japbf_fog(), true);
+    assert!((main.angles[0] - 1.745_33).abs() < 1e-6 && (main.angles[1] - 1.181_112_9).abs() < 1e-6);
+    assert_eq!(
+        (main.range, main.distance_factor),
+        ([race.range[0], 30_000.0], race.distance_factor)
+    );
+    let reflection = View::reflection(&main, 1, Target::MAIN, [1280, 720]);
+    assert_eq!((main.ring, reflection.ring, reflection.range[1]), (48, 16, 30_000.0));
 }
 
 #[test]

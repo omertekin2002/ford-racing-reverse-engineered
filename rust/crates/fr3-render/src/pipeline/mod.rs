@@ -347,12 +347,13 @@ impl SceneParts<'_> {
             reflection: (TexId::BLACK, Sampler::CLAMP),
             ..look
         };
+        let free_camera = draw.views.iter().any(|v| v.free.is_some());
         let mut views: Vec<_> = draw
             .views
             .iter()
             .enumerate()
             .map(|(index, view)| {
-                let mut main = View::main(view, draw.views.len(), window, fog);
+                let mut main = View::main(view, draw.views.len(), window, fog, free_camera);
                 if let Some(centre) = world.centre {
                     main.centre = centre;
                 } else if let Some(car) = draw.cars.iter().find(|c| c.car == view.car && !c.ghost) {

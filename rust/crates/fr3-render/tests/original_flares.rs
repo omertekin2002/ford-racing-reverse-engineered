@@ -21,7 +21,7 @@ fn lamp_flares() {
     let texture = common::picture(&device);
     let target = texture.create_view(&Default::default());
     let scene = SceneFile::parse("players 1\nsize 640 480\nview 70 0 1 0 0 0 1 0 0 0 1 0 0 0").unwrap();
-    let view = View::main(&scene.draw.views[0], 1, SIZE, Fog::default());
+    let view = View::main(&scene.draw.views[0], 1, SIZE, Fog::default(), false);
     // The vectors have z_ndc 0.99 at z 10; here the depth follows from z, so size and z grow by the same factor.
     let mut z = 10.0;
     while view.depth(z - 1.5) < 0.99 {

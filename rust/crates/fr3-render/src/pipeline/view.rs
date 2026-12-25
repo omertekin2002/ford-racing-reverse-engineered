@@ -87,8 +87,9 @@ const RACE_ANGLE: f32 = 1.221_730_5;
 const NEAR_ANGLE: f64 = 0.474_991_355_930_288_1;
 
 impl View {
-    /// The main view of a player in a window (0x5167a0 with the plugin's rule for the window's shape).
-    pub fn main(view: &draw::View, players: usize, size: [u32; 2], fog: Fog) -> Self {
+    /// The main view of a player in a window (0x5167a0 with the plugin's rule for the window's shape). While the free
+    /// camera films in any view, all views see farther (`addons-plugin.md` 11).
+    pub fn main(view: &draw::View, players: usize, size: [u32; 2], fog: Fog, free_camera: bool) -> Self {
         let [left, top, right, bottom] = [
             view.rect[0] * size[0] as f32,
             view.rect[1] * size[1] as f32,
@@ -107,9 +108,12 @@ impl View {
             rect,
             camera: M4::from(&view.camera),
             centre: M4::from(&view.camera).position(),
-            ring: 12,
+            ring: if free_camera { 48 } else { 12 },
             angles: [horizontal as f32, vertical as f32],
-            range: [(NEAR_ANGLE.tan() / half) as f32, 4000.0],
+            range: [
+                (NEAR_ANGLE.tan() / half) as f32,
+                if free_camera { 30_000.0 } else { 4000.0 },
+            ],
             distance_factor: if horizontal as f32 > RACE_ANGLE {
                 1.0
             } else {
@@ -122,6 +126,12 @@ impl View {
             pixels: M4::IDENTITY,
             planes: [0.0; 4],
         };
+        // The plugin changes the angles after near plane and distance factor were made.
+        if let Some(degrees) = view.free {
+            let half = (f64::from(degrees).to_radians() * 0.5).tan();
+            let vertical = (half * f64::from(rect[3]) / f64::from(rect[2])).atan() * 2.0;
+            v.angles = [degrees.to_radians(), vertical as f32];
+        }
         v.finish(size);
         v
     }
@@ -135,9 +145,9 @@ impl View {
             kind: ViewKind::Reflection,
             target,
             rect: [0, 0, 256, 256],
-            ring: if players > 1 { 3 } else { 4 },
+            ring: if players > 1 { 3 } else { 4 } * if main.ring > 12 { 4 } else { 1 },
             angles: [1.745_329_3, 1.308_996_9],
-            range: [0.25, 4000.0],
+            range: [0.25, main.range[1]],
             distance_factor: (half.tan() / f64::from(35.0f32).to_radians().tan()) as f32 * near.clamp(0.1, 2.0),
             ..main.clone()
         };
