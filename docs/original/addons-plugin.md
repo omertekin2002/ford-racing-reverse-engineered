@@ -330,6 +330,10 @@ Sources, first match wins:
 4. `LANGUAGE\ADDON.DAT` (shipped, 218 lines, English in every language);
 5. `TXT_ADDON_MISSING_CAR` -> `UNKNOWN CAR`; any other name -> the name itself is shown.
 
+**Text ids** (`P:c300`): the exe's 1649 names have 0..1648; new names get the next number when they are first met: 1649 TXT_ADDON_MISSING_CAR, 1650 and 1651 the two class names, then the unknown names of the language file in its order, `ADDON_xx.DAT`,
+`ADDON.DAT`, the databases. 2281 in English (all names and texts read from memory and rebuilt from the files: `career-profile_golden.py`). In another language the numbers above 1651 are others.
+In the language file (`4f94a0`, `42ea60`) names and texts alternate: a name without a text takes the next line as its text.
+
 Add-on files are UTF-16LE with a BOM. A line is `NAME text`: leading blanks skipped, `//` lines ignored, the name ends at a
 space or tab, blanks around the text are cut, a repeated name takes its last line.
 

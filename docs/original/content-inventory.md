@@ -623,7 +623,7 @@ So nobody can finish this challenge, and the 28th token, the WORKHORSES shield, 
 A rebuild has to decide what to do instead of crashing. What the data says about the missing car: CARDATA.DAT line 4320 heads the record of **SUPERCHIEF** (index 95, OFFROAD) with `2006 F-250 Super Chief Concept (formerly powerstroke clone)`; that record
 still has the tyres, sound and speech of POWERSTROKE. ENGDATA.DAT still has an engine POWERSTROKE_OFFROAD (POWERSTROKE's, MAX_TURBO_PRESSURE 3.0, TORQUE_MODIFIER 3.33) and the text file `TXT_CARS_CLONE_POWERSTROKE` = `!!clone!! 1994 POWERSTROKE CONCEPT`.
 So POWERSTROKE_OFFROAD was the off-road copy of the 1994 POWERSTROKE, and its place in the car list was given to SUPERCHIEF without changing WORK_4. Car that takes its place in the list: SUPERCHIEF. Car that looks like the one meant: POWERSTROKE (31, MODERN).
-Which one a rebuild uses is a decision; the original gives no answer.
+Which one a rebuild uses is a decision; the original gives no answer. The port uses POWERSTROKE (`deviations.md`).
 
 ## 10. The current Rust build against this list
 
@@ -666,4 +666,4 @@ every car without getting stuck or NaN; car paint agrees with the live car pages
 - UNVERIFIED: the 3D look of about 100 of the 148 cars in the Rust build against the original. They were compared by list, name, livery and picture data only.
 - UNVERIFIED: in the original, that a reward screen with the `CHALL/RWD` pictures can still appear.
 - UNVERIFIED: the number of bad tokens the game places on each track (read from the files; the good ones and the gates were counted in the game).
-- Decision, not a finding: the car that replaces POWERSTROKE_OFFROAD in WORK_4 (section 9).
+- Decision, not a finding: POWERSTROKE replaces POWERSTROKE_OFFROAD in WORK_4 (section 9).

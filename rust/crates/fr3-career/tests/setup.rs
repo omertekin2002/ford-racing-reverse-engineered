@@ -137,7 +137,7 @@ fn targets() {
     prepare(&mut c, &mut race, Flow::Challenge);
     assert_eq!((race.level, race.laps, &race.targets[..]), (1, 3, &[80.0, 0.0][..]));
     assert_eq!(race.entrants[0].start, [-450.0, 0.0]);
-    assert_eq!(race.tuning, 100.0);
+    assert_eq!(race.tuning.to_bits(), 0x3ee6_6666);
     // In the collection an own first place in the table of the *time class* is the target.
     let car = race.entrants[0].car;
     assert!(c.records[0].insert(race.track, 4, 65_000, 1, "bob"));
@@ -156,4 +156,62 @@ fn targets() {
     assert_eq!(order, [1, 2, 3, 4, 5, 0]);
     assert_eq!(opponent_range(c.content.mode(1), 2, true), [-1, 4]);
     assert_eq!(opponent_range(c.content.mode(1), 1, false), [0, 5]);
+}
+
+/// Eleven races that ran in the live game, one of each mode: rivals and players as they were chosen there, everything
+/// else as `prepare` makes it (`career-profile_images.py`).
+#[test]
+fn live_races() {
+    let golden = String::from_utf8(common::data("live_races.txt")).unwrap();
+    let mut c = Career::new(&common::game, 0).unwrap();
+    c.current = Some(0);
+    let hex = |s: &str| u32::from_str_radix(s, 16).unwrap();
+    for line in golden.lines() {
+        let f: Vec<&str> = line.split('|').collect();
+        let number = |i: usize| f[i].parse::<i32>().unwrap();
+        let mut race = Race {
+            track: c.content.track_by_name(f[1]).unwrap(),
+            mode: number(2),
+            laps: number(3),
+            ..Race::default()
+        };
+        // The six-car sort leaves the first added rival on pole; RELAY keeps the order of creation, last one first.
+        let mut order: Vec<&str> = f[7].split(' ').rev().collect();
+        if race.mode != 8 {
+            order[1..].reverse();
+        }
+        for p in order {
+            let p: Vec<&str> = p.split(':').collect();
+            let number = |i: usize| p[i].parse::<i32>().unwrap();
+            let car = c.content.car_by_name(p[0]).unwrap();
+            race.add(car, number(2), number(1), number(4)).livery = number(3) as u8;
+        }
+        prepare(&mut c, &mut race, Flow::Quick);
+        assert_eq!(race.level, number(4));
+        assert_eq!(race.tuning.to_bits(), hex(f[5]), "{line}");
+        let length = f32::from_bits(hex(f[6]));
+        let row = |e: &Entrant| {
+            let name = &c.content.cars[e.car].name;
+            let u = metres_to_u(e.start[0], length).to_bits();
+            let side = e.start[1].to_bits();
+            let (player, control, livery, team, index) = (e.player, e.control, e.livery, e.team, e.grid_index);
+            format!("{name}:{player}:{control}:{livery}:{team}:{index}:{u:08x}:{side:08x}")
+        };
+        let list: Vec<String> = race.entrants.iter().map(row).collect();
+        assert_eq!(list.join(" "), f[7]);
+        for (i, v) in f[8].split(' ').filter(|v| !v.is_empty()).enumerate() {
+            if (race.mode, i) == (4, 0) {
+                continue; // OVERTAKE's clock already runs in the image.
+            }
+            let mine = race.targets[i];
+            // OVERTAKE keeps its fourth number, the overtakes needed, as an integer.
+            let mine = if (race.mode, i) == (4, 3) {
+                mine as u32
+            } else {
+                mine.to_bits()
+            };
+            assert_eq!(mine, hex(v), "{line}");
+        }
+    }
+    assert_eq!(golden.lines().count(), 11);
 }

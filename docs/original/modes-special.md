@@ -32,12 +32,15 @@ Lookup `value(track name, class, difficulty 1..3)`, track by case-insensitive na
 | OTSPC1 | 0x523f20 | OVERTAKE | +0x154 | start spacing, m |
 | OTSPC2 | 0x523f40 | OVERTAKE | +0x154 | distance ahead of the leader for a recycled car, m |
 | OTLIMIT | 0x523f60 | OVERTAKE | +0x154 | overtakes needed |
-| OTMOD | 0x523ee0 | AI, mode 4 | +0x154 of the player's car | blocking strength (section 2.5) |
+| OTMOD | 0x523ee0 | AI, mode 4 | +0x154 of the head of the participant list (below) | blocking strength (section 2.5) |
 | DRTIME | 0x523ec0 | DRAFTING | +0x154 | start clock; value <= 0 means **90** |
 | SECONDS | 0x523e20 | SECONDS_OUT | **+0x158 TIME_CAR_GROUP** | multiplies the time |
 | SKILLS | 0x523e40 | DRIVING_SKILLS | **+0x158** | multiplies the time |
 | AIMOD | 0x523e60 | AI, modes 1, 2, 3, 5, 8 | +0x154 | AI level: replaces GAMEDATA CAR_BASE_DIFFICULTY_LEVEL when not 0 (0x4df860) |
 | RLMOD, DRMOD | 0x523e80, 0x523ea0 | AI, modes 7 and 6 | +0x154 | base term of the AI engine power (`ai-driver.md` 4), replaces GAMEDATA's AI_RACELINE_POWER_BOOST / AI_DRAFTING_POWER_MODIFIER when not 0 |
+
+**Class of the AI tables** (AIMOD, RLMOD, DRMOD, OTMOD): 0x49f65d passes +0x154 of the car at the *head of the participant list*, before the grid is sorted: the participant added last, normally a rival. RESTART and RETRY do it again with the sorted list: then it is the car on pole.
+It differs from the player's class only in races with mixed classes (some race files). For modes 9, 10, 11 the value is the last number of GAMEDATA.DAT, HARD's AI_RACELINE_POWER_BOOST 0.45 (every number is stored in the same variable, 0x4ec2ec; seen in three live races).
 
 The AI value is chosen at session start (0x4ec300) into session +0x6c. Three functions read it: 0x4df860 (skill, modes 1, 2, 3, 5, 8), 0x4eaae0 (blocking, mode 4) and 0x4e0cd0 (engine power, modes 6 and 7: `[session+0xc0+level*0x48]`
 DRAFTING or `+0xc4` RACELINE power, replaced by +0x6c when that is not 0; read at 0x4e0d2e, 0x4e0eb6, 0x4e0d4a). In modes 6 and 7 the AI *level* is GAMEDATA's `CAR_BASE_DIFFICULTY_LEVEL` for the difficulty.

@@ -263,11 +263,6 @@ impl Career {
         self.profiles[slot] = Profile {
             name,
             high_score_name,
-            soundtrack: {
-                let mut s = old.soundtrack;
-                s.set("DEFAULT");
-                s
-            },
             volumes: [old.volumes[0], 0.7, 0.7, 0.7, 0.7, 0.7],
             ..Profile::new(&self.content)
         };

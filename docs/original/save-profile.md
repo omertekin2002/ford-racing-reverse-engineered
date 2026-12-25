@@ -171,7 +171,10 @@ The bare exe uses 600 * tracks for the records chunk (6 class slots) and stops w
 | offset of chunk 4 / 32 / 66 / 211 | 76 / 1254 / 101686 / 335566 |
 
 A program that writes this layout can exchange saves with the original (live: a file written by `save-profile_build.py` with a new name, volume, cup results and a record was loaded with all values and slot 1 selected). A car in a record is the car's *name text id* (`text` in
-`save-profile_tables.json`; ids above 1665 are given by the plugin at run time in the order names are first met; the same in both runs checked).
+`save-profile_tables.json`; ids from 1649 on are given by the plugin when the language files are read, `addons-plugin.md` 7: **they depend on the language**, so a save made in English names other cars in another language).
+
+Unused bytes, needed only for a byte-identical file: byte +3 of every record place is always 0xdd (the heap's fill, nothing writes it), header bytes 17..19 are dd dd dd. A text field keeps the end of an older, longer text behind its zero
+(`532cf0` copies up to the zero and no further). With this a new profile, a lap record and an overwritten profile written by the port are byte-identical to the original's file but for the memory pointer at 20..23 (`career-profile_live.py`, live). The reset clears the soundtrack field completely.
 
 ## 3. When it is loaded and saved
 
@@ -263,7 +266,8 @@ The "new" marks of the whole profile are cleared when a race session is created 
 
 Name "Tester" is stored as "Tes".
 
-TIMEATTACK in collection uses the first row with the player mark as its target ("record mode", `modes-standard.md`).
+TIMEATTACK in collection uses the **first** place as its target if it has the player mark (`4f6790`; "record mode", `modes-standard.md`). It looks in the table of the car's TIME_CAR_GROUP class, while records are entered under CAR_GROUP: for a
+HIGH_PERFORMANCE car it reads PERFORMANCE's table, for a RALLY car OFFROAD's.
 
 ## 5. Best drift, wheel spin, air (`52e950`)
 
@@ -321,5 +325,6 @@ Chosen car, track, mode, laps, opponents, colours, menu cursor positions, langua
 
 ## 8. Not determined
 
-- UNVERIFIED: whether the text ids of plugin-named cars (above 1665, stored in records) stay the same when the content changes. The hash refuses saves only when the counts of cars, tracks, cups or modes change.
+- Settled: text ids from 1649 on change with the language and with every line added to the language files; the hash does not notice (it changes only with the counts of cars, tracks, cups or modes).
+- Settled: exchange both ways. A Rust file with other values in 221 of 223 chunks was loaded by the original (all 223 chunks equal in its memory), saved again and came back identical; so did the files after a lap record and after overwriting a slot.
 - UNVERIFIED live: two-player use of the per-player fields, records of both split-screen drivers, and the network race (code only).

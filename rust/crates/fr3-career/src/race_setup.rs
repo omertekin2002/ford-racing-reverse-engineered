@@ -108,7 +108,7 @@ pub struct Race {
     /// [`prepare`] the last one added is first; afterwards the car on pole is first and the player last.
     pub entrants: Vec<Entrant>,
     /// Session +6c: the mode's value of the tuning tables for track, class and level (0x4ec2fd). For the solo modes 9, 10
-    /// and 11 the last number that was read from GAMEDATA.DAT before.
+    /// and 11 the last number of GAMEDATA.DAT.
     pub tuning: f32,
     /// What the mode's init reads, in its order:
     ///

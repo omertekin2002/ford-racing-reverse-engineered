@@ -128,3 +128,34 @@ fn damaged_files() {
     }
     assert_eq!(n, 150);
 }
+
+/// Files of one session of the live original, started with a save written by the port (`career-profile_live.py`): its own
+/// SAVE GAME, the autosave after a lap record on END RACE, the autosave after a slot was overwritten with a new profile.
+#[test]
+fn a_session_of_the_original() {
+    let saved = common::data("exchange.sav");
+    let mut c = Career::new(&common::game, 0).unwrap();
+    load(&mut c, &saved).unwrap();
+    same(&save(&c), &saved);
+    let p = c.profile().unwrap();
+    assert_eq!((p.name.to_string().as_str(), p.level, p.units), ("Second_1.2", 2, 1));
+    assert_eq!(c.cups[1].cup, 6);
+    // 40.0009 s with a COBRA on BAYAF.
+    let mut lap = saved.clone();
+    let changes = String::from_utf8(common::data("lap_changes.txt")).unwrap();
+    for change in changes.lines() {
+        let (at, byte) = change.split_once(' ').unwrap();
+        lap[at.parse::<usize>().unwrap()] = byte.parse().unwrap();
+    }
+    c.records[1].clear_new();
+    let car = c.content.car_by_name("COBRA").unwrap();
+    assert!(c.offer_lap(0, car, 40.0009));
+    c.profile_mut().unwrap().help_seen[4] = 1;
+    same(&save(&c), &lap);
+    // YES to the overwrite question, then the name.
+    c.rng = fr3_base::rng::Lcg(2_957_449_968);
+    c.reset_profile(1);
+    c.name_profile("new");
+    assert_eq!(c.rng.0, 2_604_214_890);
+    same(&save(&c), &common::data("overwritten.sav"));
+}

@@ -177,6 +177,9 @@ Every wait checks for a dead process, an unhandled exception in `wine.log` and t
 
 ## 6. Proof: live game against emulator
 
+Seen once (1 of about 30 runs): for a whole process the emulator rounded to nearest although its control word read 0x1e7f; all stored floats were one bit off. The next run of the same script was right.
+A script that writes golden numbers should first check one known value, as `career-profile_vectors.py` does (`truncates`).
+
 `numeric-oracle_selftest.py` starts each race in the live game, takes a snapshot, runs the ticks below with the gate and a control script, runs the same ticks in the emulator and compares **every field of section 2 for every car on every
 tick, plus both random generators, bit for bit**. WEAVE = `0:t=1,100:s=0.35,140:s=-0.35,180:s=0,260:t=0;b=1,300:b=0;t=1;s=0.6,330:s=0;h=1,350:h=0;s=-0.5,400:s=0`.
 

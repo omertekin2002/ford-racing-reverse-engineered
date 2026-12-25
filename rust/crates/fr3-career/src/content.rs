@@ -342,7 +342,7 @@ pub struct Tables {
     pub skills: [[f32; 3]; 3],
     /// DIFFMULT/TIMEATTA.DAT by level.
     pub time_attack: [f32; 3],
-    /// The last number of GAMEDATA.DAT's general part, the "tuning value" of the modes without a table (0x4ec28c).
+    /// The last number of GAMEDATA.DAT, the "tuning value" of the modes without a table (0x4ec2ec).
     pub fallback: f32,
 }
 
@@ -704,7 +704,9 @@ impl Content {
         let text = read("DATA/ASCII/GAMEDATA.DAT")?;
         let mut d = Dat::new("GAMEDATA.DAT", &text);
         while let Some(tag) = d.tag() {
-            if tag.to_ascii_uppercase().starts_with("MULTIPLAYER_CATCHUP_") {
+            if tag.eq_ignore_ascii_case("DIFFICULTY_LEVEL") {
+                d.word();
+            } else {
                 t.fallback = d.float();
             }
         }
