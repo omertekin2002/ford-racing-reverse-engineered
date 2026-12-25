@@ -60,6 +60,8 @@ pub struct View {
     pub camera: M4,
     /// Middle of the cells that are shown: the car that the camera follows, not the camera (+0x298, 0x4d6040).
     pub centre: [f32; 3],
+    /// Cells are shown up to this many cells away (+0x23c, table 0x8f6e70).
+    pub ring: i32,
     /// Horizontal and vertical angle, radians.
     pub angles: [f32; 2],
     /// Near and far plane, m.
@@ -105,6 +107,7 @@ impl View {
             rect,
             camera: M4::from(&view.camera),
             centre: M4::from(&view.camera).position(),
+            ring: 12,
             angles: [horizontal as f32, vertical as f32],
             range: [(NEAR_ANGLE.tan() / half) as f32, 4000.0],
             distance_factor: if horizontal as f32 > RACE_ANGLE {
@@ -123,8 +126,8 @@ impl View {
         v
     }
 
-    /// The reflection picture seen from the same place (`render-world.md` 1).
-    pub fn reflection(main: &Self, target: Target, window: [u32; 2]) -> Self {
+    /// The reflection picture of one of `players` players, seen from the same place (`render-world.md` 1).
+    pub fn reflection(main: &Self, players: usize, target: Target, window: [u32; 2]) -> Self {
         const SIZE: f32 = 256.0;
         let near = (window[0] as f32 / SIZE + window[1] as f32 / SIZE) * 0.5;
         let half = f64::from(1.745_329_3f32) * 0.5;
@@ -132,6 +135,7 @@ impl View {
             kind: ViewKind::Reflection,
             target,
             rect: [0, 0, 256, 256],
+            ring: if players > 1 { 3 } else { 4 },
             angles: [1.745_329_3, 1.308_996_9],
             range: [0.25, 4000.0],
             distance_factor: (half.tan() / f64::from(35.0f32).to_radians().tan()) as f32 * near.clamp(0.1, 2.0),

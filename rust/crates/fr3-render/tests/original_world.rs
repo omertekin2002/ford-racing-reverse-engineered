@@ -1,0 +1,121 @@
+//! Numbers that the original's code gave in the emulator (`docs/original/render-world.md` 10).
+
+use fr3_render::pipeline::gpu::Target;
+use fr3_render::pipeline::scene_file::SceneFile;
+use fr3_render::pipeline::view::{Fog, View};
+use fr3_render::pipeline::world::Config;
+use fr3_render::pipeline::world::animate::{FrameTexture, Motion};
+
+fn main_view(size: [u32; 2], fov: f32) -> View {
+    let text = format!(
+        "players 1\nsize {} {}\nview {fov} 0 1 0 0 0 1 0 0 0 1 0 0 0",
+        size[0], size[1]
+    );
+    let view = SceneFile::parse(&text).unwrap().draw.views[0];
+    View::main(&view, 1, size, japbf_fog())
+}
+
+fn japbf_fog() -> Fog {
+    Config::parse("FOG: 0.25 128 180 209\r\n").fog
+}
+
+#[test]
+fn fog_factor() {
+    let view = main_view([640, 480], 70.0);
+    let [slope, offset, _, floor] = view.fog.constants();
+    for (z, expected) in [
+        (10.0, 1.0),
+        (45.0, 1.0),
+        (45.726, 1.0),
+        (100.0, 0.973_443),
+        (200.0, 0.924_511),
+        (300.0, 0.875_580),
+        (550.0, 0.753_251),
+        (551.0, 0.752_941),
+        (1000.0, 0.752_941),
+    ] {
+        // The shader takes the projected z.
+        let z_clip = view.depth(z) * z;
+        let factor = (z_clip * slope + offset).max(floor).min(1.0);
+        assert!((factor - expected).abs() < 2e-6, "{z} m: {factor}, original {expected}");
+    }
+}
+
+#[test]
+fn fog_of_the_configuration_files() {
+    for (line, expected) in [
+        ("FOG: 0.05 225 230 255", 0x0ce1_e6ff),
+        ("FOG: 0.20 255 255 179", 0x33ff_ffb3),
+        ("FOG: 0.25 128 180 209", 0x3f80_b4d1),
+    ] {
+        assert_eq!(Config::parse(line).fog.colour, expected, "{line}");
+    }
+}
+
+#[test]
+fn draw_distance_factor() {
+    let main = main_view([640, 480], 70.0);
+    assert_eq!(main.distance_factor, 1.0);
+    let reflection = View::reflection(&main, 1, Target::MAIN, [640, 480]);
+    assert!(
+        (reflection.distance_factor - 3.404).abs() < 5e-4,
+        "{}",
+        reflection.distance_factor
+    );
+    assert_eq!((main.ring, reflection.ring), (12, 4));
+    assert_eq!(View::reflection(&main, 2, Target::MAIN, [640, 480]).ring, 3);
+}
+
+#[test]
+fn texture_transforms_after_31_steps() {
+    for (motion, phase, u, v) in [
+        (Motion::Waterfall, -0.308_76, [1.0, 0.0, 0.0], [0.0, 1.0, -0.2988]),
+        (Motion::Water, -0.154_38, [1.0, 0.0, 0.0], [0.0, 1.0, -0.1494]),
+        (Motion::ArrowsLeft, 0.514_600_2, [1.0, 0.0, 0.25], [0.0, 1.0, 0.0]),
+        (
+            Motion::Rotor,
+            0.573_000_1,
+            [-0.998_026_8, 0.062_789_98, 0.967_618_4],
+            [-0.062_789_98, -0.998_026_8, 1.030_408],
+        ),
+        (Motion::Surf, 0.085_766_67, [1.0, 0.0, 0.0], [0.0, 1.0, -0.112_363_9]),
+        (Motion::Waves, -0.167_245, [1.0, 0.0, 0.0], [0.0, 1.0, -0.161_85]),
+        (
+            Motion::Waves2,
+            -0.028_302_99,
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, -0.027_389_99],
+        ),
+    ] {
+        let (mut p, mut rows) = (0.0, motion.rows(0.0));
+        for _ in 0..31 {
+            rows = motion.rows(p);
+            p = motion.step(p, 0.0166);
+        }
+        assert!((p - phase).abs() < 1e-5, "{motion:?}: phase {p}, original {phase}");
+        for (row, expected) in rows.iter().zip([u, v]) {
+            for (x, y) in row.iter().zip(expected) {
+                assert!((x - y).abs() < 1e-5, "{motion:?}: {rows:?}, original {u:?} {v:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn frames_of_an_animated_texture() {
+    let mut texture = FrameTexture {
+        texture: 0,
+        frames: vec![Some(1), Some(2), Some(3)],
+        period: 0.25,
+        timer: 0.0,
+        index: 0,
+        shown: 0,
+    };
+    let shown: Vec<usize> = (0..9)
+        .map(|_| {
+            texture.step(0.1);
+            texture.shown
+        })
+        .collect();
+    assert_eq!(shown, [0, 0, 2, 2, 3, 3, 3, 1, 1]);
+}

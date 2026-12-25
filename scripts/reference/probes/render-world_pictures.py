@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Pictures of the track alone from the ORIGINAL, each with the scene file that fr3-render needs to draw the same picture.
 
-  render-world_pictures.py N OUTDIR TRACK[:u[,u..]][@snapshot] ... [--size 640x480] [--dof] [--keep]
+  render-world_pictures.py N OUTDIR TRACK[:u[,u..]][@snapshot] ... [--size 640x480] [--dof] [--split]
 u = places on the lap (fraction, camera 2.2 m above the line looking along it; 0 = the race camera); default 0,0.13,0.37,0.61,0.86.
-For each place OUTDIR/TRACK_i.png and .txt. With @snapshot also a snapshot directory OUTDIR/TRACK_i.snap for render-world_draws.py.
+For each place OUTDIR/TRACK_i.png and .txt. --split: two players, both with the same camera. With @snapshot also a snapshot directory OUTDIR/TRACK_i.snap for render-world_draws.py.
 The race stands after GO. Switched off by RET patches: cars, their shadows and lamps, skid marks, particles, HUD, streaks, blur; the animations stand still.
 The camera comes from a buffer that a small hook copies over both views at the start of every frame.
 Importable: scene_text(rd, size, dof) works on a live game and on an emulator."""
@@ -33,7 +33,7 @@ OFF = dict(
 ANIMATE = (0x464260, 0x464910)
 
 
-def scene_text(rd, track, size, dof=0, camera=VIEW + 0x258):
+def scene_text(rd, track, size, dof=0, camera=VIEW + 0x258, players=1):
     u = lambda a, n=1: (lambda v: v[0] if n == 1 else v)(
         struct.unpack(f"<{n}I", rd(a, 4 * n))
     )
@@ -45,9 +45,9 @@ def scene_text(rd, track, size, dof=0, camera=VIEW + 0x258):
     nums = lambda v: " ".join(repr(float(x)) for x in v)
     import math
 
-    out = [f"track {track}", "players 1", "size %d %d" % size]
+    out = [f"track {track}", f"players {players}", "size %d %d" % size]
     fov = math.degrees(f(VIEW + 0x2B4))
-    out.append(f"view {fov!r} {dof} " + nums(rows(camera)))
+    out += [f"view {fov!r} {dof} " + nums(rows(camera))] * players
     db = 0x751B40 + (u(0x894DA0) >> 8 & 15) * 0x118
     names = u(db + 0x98)
     kinds = {}
@@ -96,14 +96,16 @@ def scene_text(rd, track, size, dof=0, camera=VIEW + 0x258):
 def install(g):
     """Hook at the start of the frame: copies 64 bytes of camera over the matrices of the main and the reflection view."""
     data = HOOK + 0x60
+    views = [VIEW + p * 0x840 + t + 0x258 for p in range(2) for t in (0, 0x580)]
+    n = 2 + 10 * len(views)
     code = b"\x60\xfc"
-    for v in (VIEW + 0x258, VIEW + 0x580 + 0x258):
-        code += b"\xbe" + struct.pack("<I", data) + b"\xbf" + struct.pack("<I", v)
-        code += b"\xb9\x10\0\0\0\xf3\xa5"
-        # +0x298: the cells about this matrix are shown; 0 = about the camera
-        code += b"\xc7\x05" + struct.pack("<II", v + 0x40, 0)
-    code += b"\x61\xe9"
-    code += struct.pack("<i", 0x51A710 - (HOOK + len(code) + 4))
+    for v in views:
+        code += b"\xbf" + struct.pack("<I", v)
+        code += b"\xe8" + struct.pack("<i", n + 6 - len(code) - 5)
+    code += b"\x61\xe9" + struct.pack("<i", 0x51A710 - (HOOK + n + 6))
+    # copy; then +0x298 = 0: the cells about the camera are shown, not those about the car
+    code += b"\xbe" + struct.pack("<I", data) + b"\x6a\x10\x59\xf3\xa5\x83\x27\0\xc3"
+    assert len(code) <= 0x60
     g.wr(data, g.rd(VIEW + 0x258, 64))
     g.wr(HOOK, code)
     g.wr(0x51A7A7, b"\xe8" + struct.pack("<i", HOOK - 0x51A7AC))
@@ -146,7 +148,8 @@ def main():
     a = sys.argv[1:]
     size = "640x480"
     dof = "--dof" in a
-    a = [x for x in a if x != "--dof"]
+    split = "--split" in a
+    a = [x for x in a if x not in ("--dof", "--split")]
     if "--size" in a:
         i = a.index("--size")
         size = a[i + 1]
@@ -161,7 +164,10 @@ def main():
         try:
             with Game(n, size=size) as g:
                 g.unlock_all()
-                g.race(t, car="COBRA", laps=2, ai=1)
+                if split:
+                    g.race(t, car="COBRA", p2="MUSTANG_GT03", laps=2, ai=0, flow=3)
+                else:
+                    g.race(t, car="COBRA", laps=2, ai=1)
                 g.wait_go()
                 g.handover()
                 g.freeze()
@@ -176,11 +182,13 @@ def main():
                     g.wr(data, own if u == 0 else camera_at(g, u))
                     if dof:
                         g.w32(D + 0x44, 1)
-                    g.step(6)
-                    time.sleep(1.2)
+                    # the flares need the answer to an occlusion query of an earlier frame
+                    for _ in range(3):
+                        g.step(3)
+                        time.sleep(0.6)
                     g.shot(f"{out}/{t}_{i}.png")
                     open(f"{out}/{t}_{i}.txt", "w").write(
-                        scene_text(g.rd, t, wh, int(dof), data)
+                        scene_text(g.rd, t, wh, int(dof), data, 2 if split else 1)
                     )
                     if snap:
                         g.snapshot(f"{out}/{t}_{i}.snap")

@@ -6,7 +6,7 @@ use super::Scenery;
 use crate::pipeline::math::{M4, cross, dot, normalise};
 use crate::pipeline::model::{ModelSet, transform_bounds};
 use crate::pipeline::object::{Object, Scene};
-use crate::pipeline::view::{View, ViewKind};
+use crate::pipeline::view::View;
 
 /// Column and row of a cell.
 pub type CellIndex = [usize; 2];
@@ -196,14 +196,11 @@ impl Grid {
         ]
     }
 
-    /// The cells that a view shows, row by row (0x465d10): in a circle of 12 cells (reflection 4), touching the
+    /// The cells that a view shows, row by row (0x465d10): in a circle about the car, touching the
     /// picture, not behind a wall.
     pub fn visible(&self, view: &View) -> Vec<VisibleCell> {
-        let ring: i32 = match view.kind {
-            ViewKind::Main => 12,
-            ViewKind::Reflection => 4,
-        };
-        // (q + 0.5)^2 to the nearest whole number, in the chopping mode of the game: 156 and 20.
+        let ring = view.ring;
+        // (q + 0.5)^2 to the nearest whole number, in the chopping mode of the game: 156, 20 and 12.
         let limit = ((ring as f32 + 0.5) * (ring as f32 + 0.5)) as i32;
         let here = [
             ((view.centre[0] - self.origin[0]) / self.size) as i32,

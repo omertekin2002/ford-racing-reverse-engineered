@@ -74,10 +74,10 @@ pub struct RaceView {
 }
 
 impl RaceView {
-    fn new(index: usize, main: View, reflection: Target, window: [u32; 2]) -> Self {
+    fn new(index: usize, players: usize, main: View, reflection: Target, window: [u32; 2]) -> Self {
         Self {
             index,
-            reflection: View::reflection(&main, reflection, window),
+            reflection: View::reflection(&main, players, reflection, window),
             main,
             translucents: Translucents::default(),
             reflected_translucents: Translucents::default(),
@@ -358,7 +358,7 @@ impl SceneParts<'_> {
                 } else if let Some(car) = draw.cars.iter().find(|c| c.car == view.car && !c.ghost) {
                     main.centre = M4::from(&car.matrix).position();
                 }
-                RaceView::new(index, main, self.reflection, window)
+                RaceView::new(index, draw.views.len(), main, self.reflection, window)
             })
             .collect();
         let race = Race {

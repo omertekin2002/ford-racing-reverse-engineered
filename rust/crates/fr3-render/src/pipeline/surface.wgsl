@@ -21,9 +21,9 @@ struct Prelit {
     @location(4) fog: f32,
 }
 
-// mad r1.x, r0.z, c2.x, c2.y ; max oFog, r1.x, c2.w -- oFog is clamped before it is interpolated.
+// mad r1.x, r0.z, c2.x, c2.y ; max oFog, r1.x, c2.w -- the reference clamps it to 0..1 behind the interpolation only.
 fn fog_factor(z: f32) -> f32 {
-    return saturate(max(z * k.c[2].x + k.c[2].y, k.c[2].w));
+    return max(z * k.c[2].x + k.c[2].y, k.c[2].w);
 }
 
 // Depth in the clip space of the original's viewport is the same as in ours.

@@ -164,6 +164,7 @@ impl FlarePainter {
                     place: [p.x, p.y, half, facing],
                     mode,
                 };
+                let sampler = Sampler { mips: false, ..sampler };
                 self.quad(frame, &quad, p, (id, sampler), [w, h]);
             }
         }
@@ -208,13 +209,7 @@ impl FlarePainter {
             state: State::SCREEN.add().write(Write::ALL),
             constants: c,
             textures: [
-                (
-                    texture.0,
-                    Sampler {
-                        mips: false,
-                        ..texture.1
-                    },
-                ),
+                texture,
                 (frame.gpu.target_texture(self.probe.counts), Sampler::CLAMP),
                 (TexId::BLACK, Sampler::CLAMP),
             ],

@@ -105,7 +105,8 @@ pub struct FrameTexture {
 }
 
 impl FrameTexture {
-    fn step(&mut self, dt: f32) {
+    /// Moves on by a time (0x462cc0).
+    pub fn step(&mut self, dt: f32) {
         self.timer += dt;
         if self.period > self.timer {
             return;

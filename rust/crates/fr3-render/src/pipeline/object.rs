@@ -932,23 +932,8 @@ pub struct Translucents {
 }
 
 impl Translucents {
-    /// 0x43fb40: the search begins at the object inserted last, so equal distances keep a peculiar order.
     fn add(&mut self, piece: Piece) {
-        let d = piece.distance;
-        let at = if self.pieces.is_empty() {
-            0
-        } else if d < self.pieces[self.cursor].distance {
-            // Towards nearer ones, in front of the first that is not farther than the new one.
-            (self.cursor..self.pieces.len())
-                .find(|i| d >= self.pieces[*i].distance)
-                .unwrap_or(self.pieces.len())
-        } else {
-            // Towards farther ones, behind the first that is not nearer.
-            (0..=self.cursor)
-                .rev()
-                .find(|i| d <= self.pieces[*i].distance)
-                .map_or(0, |i| i + 1)
-        };
+        let at = translucent_place(&self.pieces, self.cursor, piece.distance, |p| p.distance);
         self.pieces.insert(at, piece);
         self.cursor = at;
     }
@@ -1038,6 +1023,49 @@ fn draw_translucent(frame: &mut Frame<'_>, view: &View, look: &Look, piece: &Pie
                     geometry: geometry(object, part),
                 },
             );
+        }
+    }
+}
+
+/// Where a piece goes into a list that runs from far to near (0x43fb40). The search begins at the piece inserted last, so
+/// equal distances keep a peculiar order.
+fn translucent_place<T>(list: &[T], cursor: usize, d: f32, distance: impl Fn(&T) -> f32) -> usize {
+    if list.is_empty() {
+        0
+    } else if d < distance(&list[cursor]) {
+        // Towards nearer ones, in front of the first that is not farther than the new one.
+        (cursor..list.len())
+            .find(|i| d >= distance(&list[*i]))
+            .unwrap_or(list.len())
+    } else {
+        // Towards farther ones, behind the first that is not nearer.
+        (0..=cursor)
+            .rev()
+            .find(|i| d <= distance(&list[*i]))
+            .map_or(0, |i| i + 1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::translucent_place;
+
+    /// Distances in queue order and the drawing order that the original's 0x43fb40 made of them in the emulator.
+    #[test]
+    fn order_of_translucent_objects() {
+        for (distances, order) in [
+            (&[5.0, 5.0, 5.0][..], &[0, 1, 2][..]),
+            (&[5.0, 9.0, 5.0], &[1, 2, 0]),
+            (&[5.0, 1.0, 5.0], &[0, 2, 1]),
+            (&[5.0, 5.0, 9.0, 5.0, 1.0, 5.0], &[2, 3, 0, 1, 5, 4]),
+            (&[5.0, 1.0, 5.0, 9.0, 5.0], &[3, 4, 0, 2, 1]),
+        ] {
+            let (mut list, mut cursor) = (Vec::new(), 0);
+            for (i, d) in distances.iter().enumerate() {
+                cursor = translucent_place(&list, cursor, *d, |i: &usize| distances[*i]);
+                list.insert(cursor, i);
+            }
+            assert_eq!(list, order, "{distances:?}");
         }
     }
 }

@@ -144,7 +144,7 @@ S values used in cars: 00 02 04 05 08 0a 18 1a 1c 20 28 38. Bit 0x20 is never te
 ### 4.2 Constants
 
 Vertex: c0 = (0,0,0,1); c1 = (1, 0.5, 2, 1); c2 = fog (4.5); c3..6 = transpose(world*view*proj); c7..9 = transpose(world*view); c11 = (light diffuse rgb, 0); c12 = light direction in object space
-(normalised world direction times transpose(R)); c13 = camera position in object space; c14, c15, c17 above; c16 = (light ambient rgb, 1).
+(normalised world direction times transpose(R)); c13 = **minus** the camera position in object space (object origin relative to the eye, in object axes; the shader negates it); c14, c15, c17 above; c16 = (light ambient rgb, 1).
 Pixel: c0 = (2, 1, 0, -0.75); c1 = (4, 4, 4, 2); c2 = c17.
 
 Object matrix = node matrix; lighting is done in **object space** with the vertex normal as stored.
@@ -155,7 +155,7 @@ Object matrix = node matrix; lighting is done in **object space** with the verte
 
     oPos = v * c3..6;  oFog = max(oPos.z * c2.x + c2.y, c2.w)
     oD0.rgb = (max(c11 * dot(n, -c12), 0) + c16) * c14;  oD0.a = c14.a
-    e = normalize(c13 - v)
+    e = normalize(-c13 - v)
     x = 1 - max(dot(n, e), 0);   F = x^5 * c15.w + c15.z
     oD1 = F * min(n.y + 1, 1)                                   (all four components)
     h = normalize(e - c12)

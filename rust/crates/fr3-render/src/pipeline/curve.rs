@@ -2,26 +2,21 @@
 
 use fr3_formats::scene::{SceneCamera, SceneNamedRecord, SceneRangeBand};
 
+use fr3_base::num::Real;
+
 use super::math::M4;
 
+/// 0x54aa2c. Numbers are chopped as on the original's x87: long curves drift by centimetres otherwise.
 const THIRD: f32 = 0.333_333_34;
 
-/// Shape of a curve between a key and the next one.
+/// Shape of a curve between a key and the next one. The original also has Bezier pieces (0x437c40, 0x437dc0) for curves
+/// whose first option has bit 0 set; no shipped file has such a curve.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Segment {
     /// The value of the key.
     Step,
     /// Cubic in the time since the key: c3, c2, c1, c0 (0x437e80, 0x437f70).
     Hermite([f32; 4]),
-    /// Cubic curves for time (0..1 between the keys) and value over a parameter (0x437c40, 0x437dc0).
-    Bezier {
-        /// The time is the parameter itself.
-        even: bool,
-        /// c3, c2, c1, c0 of the time.
-        time: [f32; 4],
-        /// c3, c2, c1, c0 of the value.
-        value: [f32; 4],
-    },
 }
 
 /// Which number of a pose a curve drives.
@@ -69,13 +64,11 @@ impl Curve {
                     None => Segment::Step,
                     Some(_) if k[4] == 0.0 && k[5] == 0.0 => Segment::Step,
                     Some(next) => {
-                        let time = [k[0], k[4] * THIRD + k[0], next[0] - THIRD * next[2], next[0]];
-                        let value = [k[1], k[5] * THIRD + k[1], next[1] - THIRD * next[3], next[1]];
-                        if band.option0 & 1 == 0 {
-                            hermite(time, value)
-                        } else {
-                            bezier(time, value)
-                        }
+                        let after = |x: f32, d: f32| (Real::from(d) * THIRD + x).s();
+                        let before = |x: f32, d: f32| (Real::from(x) - Real::from(d) * THIRD).s();
+                        let time = [k[0], after(k[0], k[4]), before(next[0], next[2]), next[0]];
+                        let value = [k[1], after(k[1], k[5]), before(next[1], next[3]), next[1]];
+                        hermite(time, value)
                     }
                 };
                 (k[0], k[1], segment)
@@ -95,12 +88,7 @@ impl Curve {
         }
         match segment {
             Segment::Step => value,
-            Segment::Hermite(c) => cubic(c, t - start),
-            Segment::Bezier { even, time, value } => {
-                let end = self.keys.get(next).map_or(start, |k| k.0);
-                let x = if end == start { 0.0 } else { (t - start) / (end - start) };
-                cubic(value, if even { x } else { solve(time, x) })
-            }
+            Segment::Hermite(c) => cubic(c, Real::from(t) - start).s(),
         }
     }
 
@@ -110,75 +98,36 @@ impl Curve {
     }
 }
 
-fn cubic([c3, c2, c1, c0]: [f32; 4], x: f32) -> f32 {
-    ((c3 * x + c2) * x + c1) * x + c0
+/// 0x437f70
+fn cubic([c3, c2, c1, c0]: [f32; 4], x: Real) -> Real {
+    ((x * c3 + c2) * x + c1) * x + c0
 }
 
 /// 0x437e80
 fn hermite(x: [f32; 4], y: [f32; 4]) -> Segment {
     let slope = |a: usize, b: usize| {
-        if x[a] == x[b] {
+        let run = (Real::from(x[b]) - x[a]).s();
+        if run == 0.0 {
             5_729_578.0
         } else {
-            (y[b] - y[a]) / (x[b] - x[a])
+            ((Real::from(y[b]) - y[a]) / run).s()
         }
     };
     let (start, end) = (slope(0, 1), slope(2, 3));
-    let mut dx = x[3] - x[0];
-    if dx.abs() < 1e-5 {
+    let mut dx = (Real::from(x[3]) - x[0]).s();
+    if dx.abs() < 1e-6 {
         dx = 1.0;
     }
-    let dy = y[3] - y[0];
-    let (inverse, a, b) = (1.0 / (dx * dx), dx * start, dx * end);
+    let dy = (Real::from(y[3]) - y[0]).s();
+    let dx = Real::from(dx);
+    let (inverse, a, b) = (Real::from(1.0) / (dx * dx), dx * start, dx * end);
+    let dy = Real::from(dy);
     Segment::Hermite([
-        (a + b - dy - dy) * inverse / dx,
-        (dy + dy + dy - a - a - b) * inverse,
+        ((a + b - dy - dy) * inverse / dx).s(),
+        ((dy + dy + dy - a - a - b) * inverse).s(),
         start,
         y[0],
     ])
-}
-
-/// Power form of a Bezier curve (0x4374f0).
-fn power(p: [f32; 4]) -> [f32; 4] {
-    let first = p[1] - p[0];
-    let second = p[2] - p[1] - first;
-    [p[3] - p[2] - (p[2] - p[1]) - second, second * 3.0, first * 3.0, p[0]]
-}
-
-/// 0x437c40. The inner points are kept between the keys.
-fn bezier(time: [f32; 4], value: [f32; 4]) -> Segment {
-    let length = time[3] - time[0];
-    if length == 0.0 {
-        return Segment::Step;
-    }
-    let raw = [(time[1] - time[0]) / length, (time[2] - time[0]) / length];
-    let inner = [raw[0].clamp(0.0, 1.0), raw[1].clamp(0.0, 1.0)];
-    let mut value = value;
-    if inner[0] != raw[0] && raw[0] != 0.0 {
-        value[1] = (value[1] - value[0]) * inner[0] / raw[0] + value[0];
-    }
-    if inner[1] != raw[1] && raw[1] != 1.0 {
-        value[2] = value[3] - (1.0 - inner[1]) * (value[3] - value[2]) / (1.0 - raw[1]);
-    }
-    Segment::Bezier {
-        even: raw == [0.333_333_3, 0.666_666_7],
-        time: power([0.0, inner[0], inner[1], 1.0]),
-        value: power(value),
-    }
-}
-
-/// The parameter in 0..1 at which a rising cubic reaches `x`.
-fn solve(c: [f32; 4], x: f32) -> f32 {
-    let (mut low, mut high) = (0.0f32, 1.0f32);
-    for _ in 0..30 {
-        let middle = (low + high) * 0.5;
-        if cubic(c, middle) < x {
-            low = middle;
-        } else {
-            high = middle;
-        }
-    }
-    (low + high) * 0.5
 }
 
 /// The curves of one object, joint or camera.

@@ -367,7 +367,7 @@ Gate o = 1, r = 3: lateral 3.99 and -1.99 pass, 4.0 and -2.0 miss.
 ## 7. SECONDS_OUT ("TOKEN GRAB" EN, "SECONDS OUT" US; state 0x8e1370, init 0x4f5330)
 
 One car, one lap, start +0.0001 m. Tokens: `DATA/ASCII/BONUS/<track>.DAT`: `:BONUS :TYPE t :INTERPOLANT u :OFFSET lateral`, types SECONDS_OUT_1, _2, _3 (good) and _BAD; the shipped files use only _1 (4911) and _BAD (4539).
-All use model TIMER5 of CONE's set at ground level, with different texture coordinates for BAD (0x8db7d0) and good (0x8db82c); they turn about the up axis once per second (0x4ed490: angle += 2 pi T). On screen: green diamond = good, red diamond = BAD.
+All use model TIMER5 of CONE's set at ground level, lit by a light record of their own (direction = row 2 of R(30, 15, 0) degrees, w 0): BAD (0x8db7d0) diffuse (1, 0, 0), ambient (0.5, 0, 0); good (0x8db82c) the same in green; they turn about the up axis once per second (0x4ed490: angle += 2 pi T). On screen: green diamond = good, red diamond = BAD.
 
 needed = trunc((number of type _1) * k2) (0x8e138c; **only type _1 counts**; chop: 10 * 0.7 = 6, 15 * 0.8 = 11). Limit = BASE(3) * k1 * SECONDS(track, class, difficulty).
 left (0x8e1378) = needed. LIVE JAPAF, COBRA, EASY: 69 good tokens, needed 48, limit 131.75 = 85 * 1.55.

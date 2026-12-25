@@ -20,7 +20,7 @@ and settings; only its last block fits the shipped ini.
 |---|---|---|
 | WindowMode=borderless, Width=Height=0 | window covers the monitor, render size = monitor size, 32 bit | borderless at the monitor's size by default |
 | VSync=1, RefreshRate=0, FrameCap=0 | drawing at the monitor rate, race simulated in fixed frames (§3) | §3 |
-| Anisotropy=16 | min filter anisotropic on all 8 stages, up to min(16, device maximum) | 16x |
+| Anisotropy=16 | none: linear min filters become anisotropic, but the game sets MAXANISOTROPY back to 1 (`415a08`) after the plugin has set 16 | no anisotropy (`render-world.md` 4.2) |
 | MSAA=0 | none | none |
 | FOV=1.0 | no change | - |
 | Widescreen=1 | wider 3D view, vertical angle kept (§2.1) | §2.1 |

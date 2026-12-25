@@ -2,42 +2,13 @@
 //! files come from `scripts/reference/probes/render-world_draws.py`: a scene file followed by one line for each draw.
 //! No graphics hardware is needed: the device of these tests accepts everything and draws nothing.
 
-use std::path::Path;
-use std::sync::Arc;
+mod common;
 
+use std::path::Path;
+
+use fr3_render::pipeline::OriginalRenderer;
 use fr3_render::pipeline::gpu::{Cull, Draw, Factor, Geometry, Target, TexId, Write};
 use fr3_render::pipeline::scene_file::SceneFile;
-use fr3_render::pipeline::{Files, OriginalRenderer};
-use fr3_vfs::{DirVfs, Vfs};
-
-fn renderer() -> Option<OriginalRenderer> {
-    let game = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../game");
-    if !game.is_dir() {
-        assert!(std::env::var_os("CI").is_none(), "these tests need game/ in CI");
-        return None;
-    }
-    let vfs = DirVfs::open(game).unwrap();
-    let files: Files = Arc::new(move |path: &str| vfs.read_unpacked(path).ok());
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::NOOP,
-        backend_options: wgpu::BackendOptions {
-            noop: wgpu::NoopBackendOptions {
-                enable: true,
-                ..Default::default()
-            },
-            ..Default::default()
-        },
-        ..wgpu::InstanceDescriptor::new_without_display_handle()
-    });
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
-    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
-    Some(OriginalRenderer::new(
-        &device,
-        &queue,
-        wgpu::TextureFormat::Rgba8Unorm,
-        files,
-    ))
-}
 
 /// A draw in comparable form.
 #[derive(Clone, Debug, PartialEq)]
@@ -210,7 +181,7 @@ fn differences(original: &[Call], mine: &[Call]) -> Vec<String> {
 
 #[test]
 fn track_passes_give_the_same_draws_as_the_original() {
-    let Some(mut renderer) = renderer() else { return };
+    let Some(mut renderer) = common::renderer() else { return };
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
     let mut failed = false;
     for entry in std::fs::read_dir(data).unwrap() {
@@ -221,7 +192,7 @@ fn track_passes_give_the_same_draws_as_the_original() {
         let differences = compare(&mut renderer, name);
         failed |= !differences.is_empty();
         println!("{name}: {} differences", differences.len());
-        for line in differences.iter().take(400) {
+        for line in differences.iter().take(25) {
             println!("  {line}");
         }
     }
