@@ -163,13 +163,21 @@ impl Race {
                     s.skip_tag();
                     livery = Some(s.choice(&LIVERIES)?);
                 }
-                self.participants.push(Participant {
-                    player,
-                    team,
-                    car,
-                    control,
-                    livery,
-                });
+                // 0x525ca0: a player who is in the race already only changes his car.
+                let again = self
+                    .participants
+                    .iter_mut()
+                    .find(|p| player.is_some() && p.player == player);
+                match again {
+                    Some(p) => (p.car, p.livery) = (car, livery),
+                    None => self.participants.push(Participant {
+                        player,
+                        team,
+                        car,
+                        control,
+                        livery,
+                    }),
+                }
             }
             tag => return s.unexpected(tag),
         }
