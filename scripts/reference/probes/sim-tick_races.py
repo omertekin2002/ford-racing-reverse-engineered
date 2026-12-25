@@ -1,0 +1,462 @@
+#!/usr/bin/env python3
+"""Whole races for rust/crates/fr3-sim/tests/sim-tick.rs: every number of a trace (numeric-oracle.md 2) of every car, the poses of all props, race state, clock and game
+generator on every tick, from the loaded race over the countdown to the end or a given tick.
+
+  PY=~/.local/share/fr3-tools/venv/bin/python
+  $PY sim-tick_races.py record N [-j JOBS] [NAME ...]   races of the running game N up to their loaded state, the rest in the emulator (JOBS at once); writes
+                                                    to artifacts/reference/work/sim-tick (WORK): NAME.json, NAME.raw (all numbers), NAME.bin (images of the whole world)
+  $PY sim-tick_races.py keep NAME ...               copies NAME.json into the crate: tests/data/sim-tick_NAME.json
+  $PY sim-tick_races.py live N NAME ...             the same controls in the running game: cars and props against the numbers of the emulator
+  $PY sim-tick_races.py list
+A pilot drives the humans in one of several styles; what he does is written down and repeated by the test. The hash of a tick goes on from that of the tick before;
+its low 16 bits are kept for each tick. `FR3_RACES=WORK cargo test --release -p fr3-sim --test sim-tick by_hand` compares
+all races of the folder, with their images."""
+
+import json
+import multiprocessing
+import os
+import random
+import shutil
+import struct
+import sys
+import time
+import traceback
+import zlib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+R = os.path.realpath(HERE + "/../../..")
+sys.path.insert(0, R + "/scripts/reference")
+WORK = R + "/artifacts/reference/work/sim-tick/"
+DATA = R + "/rust/crates/fr3-sim/tests/data/sim-tick_"
+FLOW, SESSION, TRACK, PROPS = 0x5917B4, 0x592278, 0x8F9E30, 0x8DB740 + 36
+SKIP_INTRO, GO, OVER = 0x49EE70, 3, 1
+BATCH = 8
+
+
+def race(track, car, mode="RACING", level=1, style="clean", laps=1, ai=5, most=14000, row=13, **more):
+    return dict(race=dict(track=track, car=car, mode=mode, laps=laps, ai=ai, difficulty=level, **more), style=style, most=most, row=row)
+
+
+# a style is a list of parts "NAME:TICKS"; the last one goes on. most: ticks after GO
+RACES = dict(
+    # to the finish: classes, modes, levels, places, results
+    town=race("DTOWN1F", "MUSTANG_GTR", level=2),
+    rally=race("ALASCR", "FOCUS_WRC", level=3),
+    vintage=race("OVAL2F", "46_CONVERTIBLE", level=1),
+    classic_boost=race("NTOWN1R", "BOSS_429", "RACING_BOOST", 2, "boost"),
+    two_laps=race("OVAL2F", "AUDI_R8", level=3, laps=2),
+    out=race("OVAL3", "GT90", "ELIMINATION", 3, "slow", laps=4),
+    duel=race("HWOOD1F", "SHELBY_GT500", "DUEL", 2, ai=["GT90"]),
+    line=race("BEACH3F", "2006_FORD_GT", "RACELINE", 1, "boost"),
+    clock=race("TMONZA", "F1_1948", "TIMEATTACK", 1, ai=0),
+    split=race("SUN1F", "FALCON_XR8", level=2, p2="LIGHTNING_SVT", ai=3, flow=3),
+    split_boost=race("RIVER1F", "FR100", "RACING_BOOST", 3, "boost", p2="RANGER", ai=4, flow=3),
+    big_field=race("TSPRING", "MCLAREN_F1_GTR", level=3, ai=["F350", "MODEL_T", "FOCUS_WRC", "CHAMP_CAR", "MIGHT350"]),
+    slow_machine=race("SANTA1R", "RS200", level=2, row=26),
+    fast_machine=race("TOPAN1F", "FPV_BOSS_290", level=3, row=1),
+    # walls, contacts, props, jumps, water, falls, resets
+    walls=race("NTOWN2F", "COBRA", level=2, style="wild", most=4000),
+    walls_oval=race("OVAL1F", "FORD_GT", level=3, style="wild", laps=3, most=3500),
+    pile_up=race("ENGAF", "F350SD", level=3, style="block", laps=3, most=4000),
+    head_on=race("JAPCF", "BRONCO", level=2, style="clean:900,back", laps=2, most=3500),
+    rammer=race("THOCKEN", "EXPEDITION_98", level=1, style="ram", most=4500),
+    rammer_split=race("BEACH1R", "F150FX4", level=2, style="ram", p2="MODEL_A", ai=2, flow=3, most=3500),
+    props_florida=race("FLORA", "SUPERCHIEF", level=2, style="props", most=4500),
+    props_desert=race("DESB", "BRONCO_66", level=3, style="props", laps=2, most=4000),
+    props_town=race("DTOWN2R", "TAURUS_STOCK_A", "ELIMINATION", 2, "props", laps=3, most=4000),
+    jungle=race("JUNGC", "EXPLORER_ADR", "RACING_BOOST", 3, "boost_wild", most=4500),
+    pacific=race("PACCR", "RANGER", level=1, style="wild", most=4500),
+    pacific_boost=race("PACBF", "MIGHT350", "RACING_BOOST", 2, "boost_wild", most=4500),
+    snow=race("ALASAF", "F250SD", level=2, style="wild", most=4000),
+    ice=race("ICECR", "ESCORT_RS2000_73_RALLY", level=3, style="wild", most=4000),
+    river=race("WATCF", "EQUATOR", level=1, style="wild", most=4500),
+    desert_jumps=race("DESDF", "PUMA_RALLY", level=3, style="wild", most=4000),
+    skid_pan=race("SKID2F", "THUNDERBIRD", level=2, style="spin", laps=2, most=3000),
+    slow_walls=race("BAYB", "RANCH_1972", level=2, style="wild", most=2500, row=23),
+    boost_wall=race("TOVAL1R", "INDIGO", "RACING_BOOST", 3, "boost_wild", laps=3, most=3500),
+    duel_ram=race("TSILVER", "GT70_OFFROAD", "DUEL", 3, "ram", ai=["RS200_EVOLUTION"], most=3500),
+    overtake_wild=race("TROCK", "SHELBY_GR1", "OVERTAKE", 2, "wild", most=3500),
+    line_wild=race("DESAR", "STORMER", "RACELINE", 3, "boost_wild", most=3500),
+    draft_ram=race("OVAL2", "FR500", "DRAFTING", 2, "ram", laps=3, most=3000),
+)
+
+
+def oracle():
+    """The cases of numeric-oracle_selftest.py, with the script that they have there."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("selftest", HERE + "/numeric-oracle_selftest.py")
+    selftest = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(selftest)
+    out = {}
+    for name, (args, ticks, script, row, _) in selftest.CASES.items():
+        hand = name in ("all_ai", "finish")
+        out["case_" + name] = dict(race=dict(dict(difficulty=1), **args), style="script", script=script, hand=hand, most=ticks, row=row)
+    return out
+
+
+# ---- numbers
+def f32(v):
+    return struct.unpack("<I", struct.pack("<f", v))[0]
+
+
+class Numbers:
+    """The words of a tick, in the order of `words` in the test."""
+
+    def __init__(n, x):
+        n.x = x
+        cars = x.cars()
+        n.cars = [(m, p, x._u(p + 0x2C), c) for m, p, c, _ in cars]
+        n.points = [x._u(p + 0x9C) for _, p, _, _ in n.cars]
+        n.wheels = [[x._u(q + i * 0x10C + 0x100) for i in range(4)] for q in n.points]
+        n.props, e = [], x._u(x._u(x._u(PROPS) + 4))
+        while e:
+            d = x._u(e + 4)
+            n.props.append(d)
+            e = x._u(d + 4)
+
+    def car(n, i):
+        x, (m, _, b, c) = n.x, n.cars[i]
+        B, M, C = x.rd(b, 0x5E0), x.rd(m, 0x160), x.rd(c, 0x210)
+
+        def signed(d, o):
+            return struct.pack("<i", struct.unpack_from("<b", d, o)[0])
+
+        def byte(d, o):
+            return struct.pack("<I", d[o])
+
+        out = [B[0x580:0x58C], B[0x5D0:0x5DC], B[0x530:0x53C], B[0:12], B[16:28], B[32:44]]
+        out += [M[0x30:0x40], M[0x44:0x48], M[0xCC:0xD0], signed(M, 0x11), M[0x8C:0x90], M[0x88:0x8C], M[0xA8:0xB0], M[0x74:0x78], M[0x50:0x54], M[0x154:0x158]]
+        out += [C[0x11C:0x120], C[0x64:0x68], C[0xD4:0xD8], byte(C, 0x1D8), byte(C, 0x1DA), byte(C, 0x1D9), C[0x1F4:0x1F8], C[0x1E0:0x1E4], C[0x1EC:0x1F0]]
+        out += [C[0x100:0x108], C[0xEC:0xF0], C[0x1F8:0x1FC]]
+        W = [x.rd(w + 0xC4, 0x18) for w in n.wheels[i]]
+        P = [x.rd(n.points[i] + 0x10C * k, 0x10C) for k in range(4)]
+        out += [w[:4] for w in W] + [w[0x14:] for w in W] + [p[4:8] for p in P] + [byte(p, 0xFC) for p in P] + [byte(p, 0x106) for p in P]
+        return b"".join(out)
+
+    def prop(n, d):
+        b = n.x.rd(d + 0x14, 0x95)
+        return b[0:12] + b[16:28] + b[32:44] + b[48:60] + struct.pack("<I", b[0x94])
+
+    def tick(n):
+        x = n.x
+        world = struct.pack("<II", x._u(x._u(FLOW) + 0xC10), x._u(0x592620)) + x.rd(0x5917C4, 4)
+        return [world, *(n.car(i) for i in range(len(n.cars))), b"".join(n.prop(d) for d in n.props)]
+
+
+# ---- pilot
+class Pilot:
+    """Drives the car of a human in a style. Wheel in steps of 1/32."""
+
+    def __init__(p, s, index, style, seed):
+        p.s, p.i, p.rng = s, index, random.Random(seed)
+        p.car = s.cars()[index][2]
+        p.parts = [(q.partition(":")[0], int(q.partition(":")[2] or 1 << 30)) for q in style.split(",")]
+        p.others = [c[2] for k, c in enumerate(s.cars()) if k != index]
+        p.goal, p.until, p.what, p.length = 0.0, 0, "drive", s._f(s._u(TRACK) + 0x48)
+        p.still = 0
+
+    def style(p, t):
+        for name, n in p.parts:
+            if t < n:
+                return name
+            t -= n
+        return p.parts[-1][0]
+
+    def toward(p, u, lateral, speed):
+        """Wheel position for a place on the track."""
+        s = p.s
+        q = s.scratch(64)
+        node = s.call(0x5284D0, stack=[f32(u), 0], max_insn=0)[0]
+        s.call(0x529440, stack=[f32(u), node, f32(lateral), q], max_insn=0)
+        return p.steer(s._f(q), s._f(q + 8), speed)
+
+    def steer(p, x, z, speed):
+        s, d = p.s, p.car
+        x, z = x - s._f(d + 0x44), z - s._f(d + 0x4C)
+        right = x * s._f(d + 0x14) + z * s._f(d + 0x1C)
+        ahead = x * s._f(d + 0x34) + z * s._f(d + 0x3C)
+        if ahead < 0 and abs(right) < -ahead * 3:
+            return 1.0 if right >= 0 else -1.0
+        gain = 2.5 * min(1.0, 14.0 / max(speed, 1.0))
+        return max(-1.0, min(1.0, gain * right / max(1.0, abs(ahead))))
+
+    def drive(p, t):
+        """-> throttle, brake, steer, boost, handbrake"""
+        s, d, rng = p.s, p.car, p.rng
+        u, speed, line = s._f(d + 0x68), s._f(d + 0xD4), s._f(d + 0x104)
+        style = p.style(t)
+        boost = int("boost" in style and rng.random() < 0.6)
+        look = (u + max(12.0, speed * 0.65) / p.length) % 1.0
+        turn = abs(s._f(s._u(s._u(TRACK) + 0x30) + 4 * s.call(0x5284D0, stack=[f32((u + 1.6 * speed / p.length) % 1.0), 0], max_insn=0)[0]))
+        top = max(12.0, (16.0 * turn) ** 0.5) if 0 < turn < 3000 else 90.0
+        if style == "slow":
+            top = min(top, 26.0)
+        # stuck: back and turn the other way
+        p.still = p.still + 1 if speed < 1.5 and t > 60 else 0
+        if p.still > 25:
+            p.what, p.until, p.still, p.goal = "reverse", t + rng.randrange(60, 160), 0, rng.uniform(-1, 1)
+        if p.what == "reverse":
+            if t < p.until:
+                # backwards with the wheel turned away from the road, so that the nose comes round to it
+                way = p.toward(look, line, speed)
+                return 0.0, 1.0, p.goal if abs(way) < 0.3 else -1.0 if way > 0 else 1.0, 0, 0
+            p.what, p.goal, p.until = "drive", 0.0, t + 200
+        if style in ("clean", "boost", "slow", "script"):
+            return p.pedals(speed, top) + (p.toward(look, line, speed), boost, 0)
+        if style in ("wild", "boost_wild"):
+            if t >= p.until:
+                p.until = t + rng.randrange(40, 260)
+                p.what = rng.choice(["drive", "side", "side", "lane", "hand"])
+                p.goal = rng.uniform(-1, 1)
+            if p.what == "side":
+                return 1.0, 0.0, p.goal, boost, 0
+            if p.what == "hand":
+                return 1.0, 0.0, p.goal, boost, int(p.until - t > 30)
+            lateral = 25 * p.goal if p.what == "lane" else line
+            return ((1.0, 0.0) if p.what == "lane" else p.pedals(speed, top)) + (p.toward(look, lateral, speed), boost, 0)
+        if style == "props":
+            near = p.near_prop(u)
+            if near:
+                return 1.0 if speed < 32 else 0.0, 0.0, p.steer(*near, speed), 0, 0
+            return p.pedals(speed, min(top, 40)) + (p.toward(look, line, speed), 0, 0)
+        if style == "spin":
+            if t >= p.until:
+                p.until, p.goal = t + rng.randrange(60, 200), rng.choice([-1.0, 1.0, 0.0])
+            return 1.0, 0.0, p.goal, 0, int(p.goal != 0 and p.until - t < 40)
+        if style == "back":
+            back = (u - max(12.0, speed * 0.65) / p.length) % 1.0
+            return p.pedals(speed, min(top, 30)) + (p.toward(back, line, speed), 0, 0)
+        # the nearest car in the race
+        best = None
+        for x in p.others:
+            if s._u(x + 0x1F4) not in (0, 0xFFFFFFFF):
+                continue
+            a, b = s._f(x + 0x44) - s._f(d + 0x44), s._f(x + 0x4C) - s._f(d + 0x4C)
+            along = ((s._f(x + 0x68) - u + 0.5) % 1.0 - 0.5) * p.length
+            best = min(best or (1e9,), (a * a + b * b, x, along))
+        if style == "ram":
+            if best and best[0] < 90**2 and best[2] > -15:
+                x = best[1]
+                lead = min(1.0, best[0] ** 0.5 / 40)
+                v = s._f(x + 0x54), s._f(x + 0x5C)
+                return 1.0, 0.0, p.steer(s._f(x + 0x44) + v[0] * lead, s._f(x + 0x4C) + v[1] * lead, speed), 0, 0
+            if best and best[2] < -15 and speed > 8:
+                return 0.0, 0.4, p.toward(look, line, speed), 0, 0
+            return p.pedals(speed, top) + (p.toward(look, line, speed), 0, 0)
+        assert style == "block", style
+        # in front of the others, then across the road with the handbrake until they are there
+        if best and best[2] < -6 and best[0] < 60**2 and t > 200:
+            return 0.0, 1.0, 1.0 if t // 300 % 2 else -1.0, 0, int(speed > 6)
+        if best and best[2] < -60:
+            return 0.0, 0.6, p.toward(look, 0.0, speed), 0, 0
+        return p.pedals(speed, top) + (p.toward(look, line, speed), 0, 0)
+
+    def pedals(p, speed, top):
+        return (1.0 if speed < top else 0.0), (0.625 if speed > top + 4 else 0.0)
+
+    def near_prop(p, u):
+        """The nearest prop within 60 m in front that still stands."""
+        s, d, best = p.s, p.car, (1e9, None)
+        for q in p.s.numbers.props:
+            along = ((s._f(q + 0x68) - u + 0.5) % 1.0 - 0.5) * p.length
+            if 3 < along < 60 and not s.rd(q + 0xA8, 1)[0] & 4 and abs(s._f(q + 0xB0)) < 14:
+                a, b = s._f(q + 0x44), s._f(q + 0x4C)
+                best = min(best, ((a - s._f(d + 0x44)) ** 2 + (b - s._f(d + 0x4C)) ** 2, (a, b)))
+        return best[1]
+
+
+def humans(x):
+    return [(i, c) for i, c in enumerate(x.cars()) if x._u(c[2] + 0x11C) == 5]
+
+
+def record(name, spec):
+    """From the snapshot of the loaded race."""
+    from trace import Sim, script
+    from world_dump import Dump
+
+    begin = time.time()
+    s = Sim(WORK + name, index=spec["row"])
+    s.numbers = numbers = Numbers(s)
+    d = Dump(WORK + name, fresh=True)
+    flow = s._u(FLOW)
+    director = s._u(s._u(s._u(s._u(0x8DB740 + 16) + 4)) + 4)
+    few = len(numbers.props) <= 10
+    head = dict(spec, age=round(s._f(director + 0x88) / 0.0166), rng=s._u(0x592620), game_time=s._u(0x5917C4))
+    if few:
+        head["segments"] = [s._u(s._u(s._u(0x8DB7A0 + 4 * i) + 4) + 0x10) for i in range(10)]
+    raw = open(WORK + name + ".raw", "wb")
+    crc, low = 0, []
+
+    def note():
+        nonlocal crc
+        rows = numbers.tick()
+        for row in rows:
+            crc = zlib.crc32(row, crc)
+            raw.write(row)
+        low.append(crc & 0xFFFF)
+        if s.n % every == 0:
+            d.state(str(s.n), s.rd)
+
+    every = 50 if spec["most"] < 1500 else 150
+    note()
+    s.call(SKIP_INTRO, eax=s._u(SESSION), max_insn=0)
+    while s._u(flow + 0xC10) != GO:
+        s.tick()
+        note()
+    go = s.n
+    if spec.get("hand"):
+        s.handover()
+    control = script(spec.get("script")) if spec["style"] == "script" else None
+    pilots = {i: Pilot(s, i, spec["style"], i + 1) for i, _ in humans(s)}
+    drives, last, over, seen = [], {}, 0, {}
+    resets = 0
+    while s.n - go < spec["most"] and over < 120:
+        t = s.n - go
+        if s._u(flow + 0xC10) == OVER:
+            over += 1
+        for i, c in humans(s)[: 1 if control else 2]:
+            if control:
+                s.controls(c, **control(t))
+                continue
+            if t % 4 == 0 or i not in last:
+                a, b, w, n, h = pilots[i].drive(t)
+                now = [a, b, round(w * 32) / 32, n, h]
+                if last.get(i) != now:
+                    drives.append([t, i, *now])
+                last[i] = now
+            a, b, w, n, h = last[i]
+            s.controls(c, throttle=a, brake=b, steer=w, boost=n, handbrake=h)
+        for i, c in enumerate(s.cars()):
+            up = s._f(numbers.cars[i][2] + 20)
+            fader = s._u(c[0] + 0x104)
+            key = (up < 0, fader)
+            if fader not in (0, 0xFFFFFFFF) and seen.get(i, (0, fader))[1] != fader:
+                resets += 1
+            seen[i] = key
+        try:
+            s.tick()
+        except RuntimeError as x:
+            print(name, "STOPPED", x, flush=True)
+            head["stopped"] = str(x)[:80]
+            break
+        note()
+    d.state(str(s.n), s.rd) if s.n % every else None
+    d.save(WORK + name + ".bin")
+    raw.close()
+    cars = [c[2] for c in s.cars()]
+    moved = sum(1 for q in numbers.props if s.rd(q + 0xA8, 1)[0] & 4)
+    head.update(
+        go=go,
+        ticks=s.n,
+        finish=[[s._u(c + 0x1E0), s.rd(c + 0x1D8, 1)[0], struct.unpack("<i", s.rd(c + 0x1F4, 4))[0]] for c in cars],
+        results=list(struct.unpack("<19i", s.rd(flow + 0xC44, 0x4C))),
+        drives=drives,
+        crc=crc,
+        hashes="".join(f"{v:04x}" for v in low),
+    )
+    with open(WORK + name + ".json", "w") as f:
+        json.dump(head, f, separators=(",", ":"))
+        f.write("\n")
+    hits = [round(max(s._f(c + 0x64), 0), 2) for c in cars]
+    print(f"{name}: GO {go}, ticks {s.n}, state {s._u(flow + 0xC10)}, resets {resets}, props touched {moved}/{len(numbers.props)}, progress {hits}, places {[f[1] for f in head['finish']]}, drives {len(drives)}, {time.time() - begin:.0f} s", flush=True)
+
+
+def job(name, spec):
+    try:
+        record(name, spec)
+    except Exception:
+        traceback.print_exc()
+    finally:
+        shutil.rmtree(WORK + name, ignore_errors=True)
+
+
+def start(g, spec):
+    args = dict(spec["race"])
+    g.w32(0x8FDC34, 13)
+    g.race(args.pop("track"), **dict(dict(manual=False), **args))
+
+
+def main():
+    a = sys.argv[1:]
+    known = dict(RACES, **oracle())
+    if len(a) < 2:
+        sys.exit(__doc__ + "\n" + " ".join(known))
+    from navigate import Game
+
+    jobs = 2
+    if "-j" in a:
+        jobs = int(a.pop(a.index("-j") + 1))
+        a.remove("-j")
+    if a[0] == "keep":
+        for name in a[1:]:
+            shutil.copy(WORK + name + ".json", DATA + name + ".json")
+        return None
+    names = a[2:] or list(known)
+    os.makedirs(WORK, exist_ok=True)
+    if a[0] == "live":
+        return live(Game, int(a[1]), names)
+    # the game runs only while it makes snapshots
+    for k in range(0, len(names), BATCH):
+        with Game(int(a[1])) as g:
+            g.unlock_all()
+            made = [name for name in names[k : k + BATCH] if snapshot(g, name, known[name])]
+        with multiprocessing.get_context("spawn").Pool(jobs, maxtasksperchild=1) as pool:
+            pool.starmap(job, [(name, known[name]) for name in made], chunksize=1)
+
+
+def snapshot(g, name, spec):
+    for _ in range(2):
+        try:
+            start(g, spec)
+            g.snapshot(WORK + name)
+            return True
+        except (RuntimeError, OSError) as x:  # TimeoutError is an OSError
+            print(name, "FAILED", repr(x)[:300], flush=True)
+            shutil.rmtree(WORK + name, ignore_errors=True)
+            g.stop()
+            g.boot()
+            g.unlock_all()
+    return False
+
+
+def live(Game, n, names):
+    with Game(n, ttl=5000) as g:
+        g.unlock_all()
+        for name in names:
+            with open(WORK + name + ".json") as f:
+                spec = json.load(f)
+            start(g, spec)
+            g.w32(0x8FDC34, spec["row"])
+            numbers = Numbers(g)
+            g.skip_intro()
+            g.scripted()
+            size = [len(r) for r in numbers.tick()]
+            k, held, bad = 0, {}, None
+            with open(WORK + name + ".raw", "rb") as raw:
+                raw.seek(sum(size))
+                for tick in range(1, spec["ticks"] + 1):
+                    t = tick - 1 - spec["go"]
+                    while k < len(spec["drives"]) and spec["drives"][k][0] == t:
+                        held[spec["drives"][k][1]] = spec["drives"][k][2:]
+                        k += 1
+                    if t >= 0:
+                        for i, c in humans(g):
+                            a, b, w, m, h = held[i]
+                            g.controls(c, throttle=a, brake=b, steer=w, boost=m, handbrake=h)
+                    g.step()
+                    want = [raw.read(q) for q in size]
+                    got = numbers.tick()
+                    # generator and clock go on from race to race
+                    diff = [i for i in range(1, len(size)) if got[i] != want[i]]
+                    if got[0][:4] != want[0][:4]:
+                        diff.append(0)
+                    if diff:
+                        bad = tick, diff, [[(o, x.hex(), y.hex()) for o in range(0, len(got[i]), 4) if (x := got[i][o : o + 4]) != (y := want[i][o : o + 4])][:6] for i in diff[:3]]
+                        break
+            g.scripted(False)
+            print(name, f"live and emulator identical, {spec['ticks']} ticks" if bad is None else f"DIFFERENT {bad}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

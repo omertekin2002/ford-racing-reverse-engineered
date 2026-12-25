@@ -1,11 +1,17 @@
 //! Whole races of the port alone, from race file and game files over grid, countdown and driving to the finish, against recordings of the original: no state of the
 //! original goes in but the clock and the random generator, which go on from race to race.
+//!
+//! - [`live`]: 23 recordings of the running game, some ticks each;
+//! - [`recorded`]: races of `scripts/reference/probes/sim-tick_races.py` in all modes, driven well and badly, every tick from the loaded race on. With `FR3_RACES`, the
+//!   folder of the probe's full recordings, the whole world is compared with its images too.
 
+use fr3_base::mem::Image;
 use fr3_sim::ai;
 use fr3_sim::create::create_race;
 use fr3_sim::session;
 use fr3_sim::tick::game_tick;
 use fr3_sim::world::CarId;
+use fr3_sim::world::car::control;
 use fr3_sim::world::model::input;
 use fr3_sim::world::race::race_state;
 use fr3_sim::{World, drivetrain};
@@ -15,6 +21,7 @@ use serde_json::Value;
 mod files;
 mod race;
 mod track;
+use race::{DRAWN, EFFECT_GENERATORS, compare};
 
 /// The recordings of the running game of `numeric-oracle.md` 7.
 const LIVE: &str = include_str!("../../../../docs/original/numeric-oracle-traces.json");
@@ -73,11 +80,20 @@ impl Script {
         self.now
     }
 
-    /// What the input handlers leave in the car model of the first human (`numeric-oracle.md` 3).
+    /// Drives the car of the first human.
     fn drive(&mut self, w: &mut World, tick: i64) {
         let c = self.at(tick);
-        let human = (0..w.cars.len()).find(|&i| w.cars[i].control == 5);
-        let Some(car) = human.map(CarId::new) else { return };
+        let human = (0..w.cars.len()).find(|&i| w.cars[i].control == control::PLAYER_ACTIVE);
+        if let Some(car) = human {
+            c.apply(w, CarId::new(car), &mut self.held);
+        }
+    }
+}
+
+impl Controls {
+    /// What the input handlers leave in the car model (`numeric-oracle.md` 3); `held`: gear keys of the tick before.
+    fn apply(self, w: &mut World, car: CarId, held: &mut [bool; 2]) {
+        let c = self;
         let automatic = drivetrain::is_automatic(w, car);
         let m = &mut w.models[car.i()];
         let pedals = [
@@ -105,7 +121,7 @@ impl Script {
         } else if m.input & input::HANDBRAKE != 0 && free {
             m.input &= !(input::HANDBRAKE | clutch);
         }
-        let was = std::mem::replace(&mut self.held, c.gears);
+        let was = std::mem::replace(held, c.gears);
         if !automatic {
             for (i, bit) in [input::GEAR_UP, input::GEAR_DOWN].into_iter().enumerate() {
                 if c.gears[i] {
@@ -145,6 +161,13 @@ enum Number {
 }
 
 impl Number {
+    fn word(self) -> u32 {
+        match self {
+            Self::Float(f) => f.to_bits(),
+            Self::Int(i) => i as u32,
+        }
+    }
+
     fn is(self, want: &Value) -> bool {
         match self {
             Self::Float(f) => match want.as_f64() {
@@ -327,4 +350,262 @@ live! {
     beach: 1;
     bayou: 1;
     all_ai: 3;
+}
+
+/// CRC-32 as zlib computes it.
+struct Crc {
+    table: [u32; 256],
+    value: u32,
+}
+
+impl Crc {
+    fn new() -> Self {
+        let entry = |i: usize| (0..8).fold(i as u32, |v, _| if v & 1 != 0 { v >> 1 ^ 0xedb8_8320 } else { v >> 1 });
+        Self {
+            table: std::array::from_fn(entry),
+            value: 0,
+        }
+    }
+
+    fn add(&mut self, words: &[u32]) {
+        let mut v = !self.value;
+        for byte in words.iter().flat_map(|w| w.to_le_bytes()) {
+            v = v >> 8 ^ self.table[(v as u8 ^ byte) as usize];
+        }
+        self.value = !v;
+    }
+}
+
+/// All numbers of a tick in the order of the probe: race state, generator, clock; cars; props, the newest first.
+fn words(w: &World) -> Vec<u32> {
+    let mut out = vec![w.flow.race_state as u32, w.rng.game.0, w.clock.game_time.to_bits()];
+    for car in 0..w.cars.len() {
+        out.extend(state(w, car).iter().flat_map(|(_, v)| v).map(|n| n.word()));
+    }
+    for p in w.props.iter().rev() {
+        let m = &p.matrix;
+        out.extend(
+            [m.right, m.up, m.forward, m.pos]
+                .iter()
+                .flat_map(|v| [v.x, v.y, v.z])
+                .map(f32::to_bits),
+        );
+        out.push(p.flags.into());
+    }
+    out
+}
+
+/// Where a word of [`words`] comes from.
+fn name(w: &World, mut at: usize) -> String {
+    if at < 3 {
+        return ["race_state", "rng", "game_time"][at].to_owned();
+    }
+    at -= 3;
+    for car in 0..w.cars.len() {
+        for (field, v) in state(w, car) {
+            if at < v.len() {
+                return format!("car {car} {field}[{at}]");
+            }
+            at -= v.len();
+        }
+    }
+    format!("prop {} [{}]", w.props.len() - 1 - at / 13, at % 13)
+}
+
+/// A race of `sim-tick_races.py` in all its ticks.
+fn recorded(name: &str, file: &str) {
+    let folder = std::env::var_os("FR3_RACES").map(std::path::PathBuf::from);
+    let full = |kind: &str| std::fs::read(folder.as_ref()?.join(format!("{name}.{kind}"))).ok();
+    let raw = full("raw");
+    let images = full("bin").map(|f| Image::parse(&f).unwrap()).unwrap_or_default();
+    let spec: Value = serde_json::from_str(file).unwrap();
+    let number = |key: &str| spec[key].as_i64().unwrap();
+    let mut setup = files::setup(&spec["race"], spec["race"]["difficulty"].as_i64().unwrap() as i32);
+    if let Some(ends) = spec["segments"].as_array() {
+        // a track with few props has the segments of the race before
+        let ends: Vec<_> = ends
+            .iter()
+            .map(|v| f32::from_bits(v.as_u64().unwrap() as u32))
+            .collect();
+        setup.segment_limits = ends.try_into().unwrap();
+    }
+    let db = setup.db.clone();
+    let mut w = create_race(setup);
+    for _ in 0..number("age") {
+        w.clock.rate_index = 13;
+        game_tick(&mut w);
+    }
+    w.rng.game.0 = number("rng") as u32;
+    w.clock.game_time = f32::from_bits(number("game_time") as u32);
+
+    let mut crc = Crc::new();
+    let mut compared = 0;
+    let mut check = |w: &World, tick: usize| {
+        let got = words(w);
+        crc.add(&got);
+        let want = u32::from_str_radix(&spec["hashes"].as_str().unwrap()[4 * tick..][..4], 16).unwrap();
+        if crc.value & 0xffff != want {
+            let size = 4 * got.len();
+            let row = raw.as_ref().map(|r| &r[tick * size..][..size]);
+            let want = row
+                .into_iter()
+                .flat_map(|r| r.chunks(4))
+                .map(|b| u32::from_le_bytes(b.try_into().unwrap()));
+            for (i, (g, o)) in got
+                .iter()
+                .zip(want)
+                .enumerate()
+                .filter(|(_, (g, o))| **g != *o)
+                .take(40)
+            {
+                let [g, o] = [*g, o].map(|v| format!("{} ({v:x})", f32::from_bits(v)));
+                println!("   {}: {g}, original {o}", self::name(w, i));
+            }
+            panic!(
+                "{name}, tick {tick}, {} after GO: other numbers",
+                tick as i64 - number("go")
+            );
+        }
+        if let Some((_, image)) = images.iter().find(|i| i.0 == tick.to_string()) {
+            let mut original = World::load(image).unwrap();
+            race::renumber(&mut original, &db);
+            let mut but: Vec<_> = DRAWN.into_iter().chain(EFFECT_GENERATORS).collect();
+            // programs and menus before the race drew from these, and chose liveries
+            but.extend(["rng.app", "rng.blur", ".livery"]);
+            if tick == 0 {
+                but.push("clock.rate_index");
+            }
+            let d = compare(w, &original, &but);
+            assert!(
+                d.is_empty(),
+                "{name}, tick {tick}: {} differ\n{}",
+                d.len(),
+                d[..d.len().min(40)].join("\n")
+            );
+            compared += 1;
+        }
+    };
+    check(&w, 0);
+    session::skip_intro(&mut w);
+    let script = spec["script"].as_str();
+    let mut script = script.map(Script::new);
+    let mut drives = spec["drives"].as_array().unwrap().iter().peekable();
+    let mut held = vec![None; w.cars.len()];
+    let go = number("go");
+    for tick in 0..number("ticks") {
+        if tick == go && spec["hand"] == true {
+            ai::hand_over(&mut w, CarId::new(0));
+        }
+        if tick >= go {
+            if let Some(script) = &mut script {
+                script.drive(&mut w, tick - go);
+            }
+            while let Some(d) = drives.next_if(|d| d[0].as_i64().unwrap() == tick - go) {
+                let v = |i: usize| d[i].as_f64().unwrap() as f32;
+                held[d[1].as_u64().unwrap() as usize] = Some(Controls {
+                    throttle: v(2),
+                    brake: v(3),
+                    steer: v(4),
+                    boost: v(5) != 0.0,
+                    handbrake: v(6) != 0.0,
+                    gears: [false; 2],
+                });
+            }
+            for (car, controls) in held.iter().enumerate() {
+                if let (Some(c), control::PLAYER_ACTIVE) = (controls, w.cars[car].control) {
+                    c.apply(&mut w, CarId::new(car), &mut [false; 2]);
+                }
+            }
+        }
+        w.clock.rate_index = number("row") as i32;
+        game_tick(&mut w);
+        assert_eq!(w.flow.race_state != race_state::PRE_RACE, tick + 1 >= go, "{name}: GO");
+        check(&w, tick as usize + 1);
+    }
+    let r = &w.flow.results;
+    let results = [
+        (0, r.won),
+        (1, r.finished[0]),
+        (2, r.finished[1]),
+        (10, r.position[0]),
+        (11, r.position[1]),
+    ];
+    let results = results.into_iter().chain([
+        (12, r.time_left.to_bits() as i32),
+        (15, r.best_lap[0].to_bits() as i32),
+        (16, r.best_lap[1].to_bits() as i32),
+        (18, r.winner),
+    ]);
+    for (i, v) in results {
+        assert_eq!(spec["results"][i], v, "{name}, result {i}");
+    }
+    assert_eq!(u64::from(crc.value), spec["crc"].as_u64().unwrap());
+    println!(
+        "{name}: {} ticks, {} numbers in each, {compared} images",
+        number("ticks"),
+        words(&w).len()
+    );
+}
+
+/// All races in the folder that `FR3_RACES` names.
+#[test]
+fn by_hand() {
+    let Some(folder) = std::env::var_os("FR3_RACES") else {
+        return;
+    };
+    let only = std::env::var("FR3_RACE").unwrap_or_default();
+    let mut bad = Vec::new();
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+        if path.extension().is_some_and(|e| e == "json") && (only.is_empty() || only.split(',').any(|n| n == name)) {
+            let file = std::fs::read_to_string(&path).unwrap();
+            if std::panic::catch_unwind(|| recorded(&name, &file)).is_err() {
+                bad.push(name);
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
+macro_rules! recorded {
+    ($($name:ident)*) => {
+        mod races {
+            $(
+                #[test]
+                fn $name() {
+                    super::recorded(stringify!($name), include_str!(concat!("data/sim-tick_", stringify!($name), ".json")));
+                }
+            )*
+        }
+    };
+}
+recorded! { duel }
+
+/// Six cars on a track with props. The time counts of the fastest thirtieth of a race, so that other work of the machine does not matter.
+#[test]
+fn a_tick_takes_far_less_than_two_milliseconds() {
+    const PART: u32 = 100;
+    let args = serde_json::json!({"track": "FLORA", "car": "SUPERCHIEF", "laps": 3});
+    let mut w = create_race(files::setup(&args, 2));
+    session::skip_intro(&mut w);
+    ai::hand_over_all(&mut w);
+    let mut parts = Vec::new();
+    for _ in 0..30 {
+        let start = std::time::Instant::now();
+        for _ in 0..PART {
+            w.clock.rate_index = 13;
+            game_tick(&mut w);
+            w.output = fr3_sim::world::Output::default();
+        }
+        parts.push(start.elapsed() / PART);
+    }
+    parts.sort();
+    println!(
+        "a tick: {:?}, median {:?}, slowest part {:?}",
+        parts[0], parts[15], parts[29]
+    );
+    if !cfg!(debug_assertions) {
+        assert!(parts[0].as_micros() < 2000);
+    }
 }

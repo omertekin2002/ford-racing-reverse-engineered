@@ -2,65 +2,17 @@
 //! every mode, the demo, three rows of the frame table, from the loaded race over intro, countdown and GO to 700 ticks, and one in the live game. Every bit of the world
 //! is compared.
 
-use fr3_base::mem::{Field, Image, differences};
+use fr3_base::mem::{Image, differences};
 use fr3_sim::World;
 use fr3_sim::create::{Setup, create_race};
 use fr3_sim::replay;
 use fr3_sim::tick::game_tick;
-use fr3_sim::world::Fader;
 use fr3_sim::world::model::input;
 use fr3_sim::world::race::race_state;
 
 mod race;
 mod track;
-
-/// What the renderer of the original writes. Its ticks ran in an emulator, which draws nothing; in the live game the parts of the cars are one or two ticks behind, as it
-/// happens to draw. Tested in `sim-effects.rs`. The first one is compared with the live game.
-const DRAWN: [&str; 13] = [
-    ".visible",
-    "clock.frame_dt",
-    "flow.stage",
-    ".hubs[",
-    ".wheel_spin[",
-    ".spoiler",
-    ".brake_flare",
-    // clocks of the HUD's drift line
-    ".drift[",
-    ".wheelspin[",
-    ".air_time[",
-    "view_opacity",
-    "wheel_effects",
-    "effects.",
-];
-/// Generators that only effects draw from.
-const EFFECT_GENERATORS: [&str; 2] = ["rng.engine", "rng.particles"];
-
-fn compare(w: &World, want: &World, but: &[&str]) -> Vec<String> {
-    let mut w = w.clone();
-    // an image does not tell what is left in a free fader
-    w.faders
-        .iter_mut()
-        .filter(|f| f.active == 0)
-        .for_each(|f| *f = Fader::zero());
-    let mut d = differences(&w, want);
-    d.retain(|d| !but.iter().any(|b| d.contains(b)) && !is_tiny_sine(d));
-    d
-}
-
-/// Sine and cosine of a tiny angle are the next numbers below the angle and 1 on a real x87 that rounds toward zero (checked on the hardware); the emulator gives the
-/// angle itself, and 1.
-fn is_tiny_sine(line: &str) -> bool {
-    let Some((path, values)) = line.split_once(": ") else {
-        return false;
-    };
-    let mut values = values.split(' ').filter_map(|v| v.parse::<f32>().ok());
-    let (Some(got), Some(want)) = (values.next(), values.next()) else {
-        return false;
-    };
-    let one_less = got.to_bits() + 1 == want.to_bits();
-    let tiny = path.ends_with("wheel.direction[0]") && want.abs() < 1e-4;
-    one_less && (tiny || path.ends_with("wheel.direction[2]") && want == 1.0)
-}
+use race::{DRAWN, EFFECT_GENERATORS, compare};
 
 /// Controls from a tick on: the scripts of the probe.
 #[derive(Clone, Copy, Default)]

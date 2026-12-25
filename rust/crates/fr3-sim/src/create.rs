@@ -48,6 +48,7 @@ pub struct Gate {
 pub struct Setup {
     /// Track (name in capitals), mode, laps, participants with their grid places: `start_progress` in laps ([`grid::start_progress`] of the metres of
     /// `fr3_career::race_setup::Entrant::start`), `lateral` in metres. Its list has the order of `Race::entrants`.
+    /// Gates, tokens and triggers are counted here.
     pub race: RaceRecord,
     /// Of the track's record: DEFAULT_TRACK_SURFACE, TRACK_GROUP_TYPE and TRACK_TERRAIN_TYPE ([`Flow`]).
     pub default_surface: u8,
@@ -237,7 +238,11 @@ fn empty_world(setup: Setup) -> (World, Rest) {
     ] = setup.catch_up;
     session.targets = setup.targets;
     session.collisions = true;
+    // the race file's reader counts them; the finish line is a trigger too (0x525e50)
     flow.race = setup.race;
+    flow.race.gates = setup.gates.len() as i32;
+    flow.race.triggers = flow.race.gates + 1;
+    flow.race.bonuses = setup.tokens.len() as i32;
     let mut clock = Clock::zero();
     clock.rate_index = FIRST_RATE;
     clock.time_scale = 1.0;

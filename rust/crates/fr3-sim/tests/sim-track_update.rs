@@ -34,7 +34,11 @@ impl Track {
     fn world(&self, image: &Image) -> World {
         let mut w = World::load(image).unwrap();
         track::attach(&mut w, &self.geometry);
-        for wheel in w.cars.iter_mut().flat_map(|c| c.wheel_effects.iter_mut().flat_map(|w| w.iter_mut())) {
+        for wheel in w
+            .cars
+            .iter_mut()
+            .flat_map(|c| c.wheel_effects.iter_mut().flat_map(|w| w.iter_mut()))
+        {
             self.geometry.recall(&mut wheel.ground);
         }
         w.effects.light_areas = self.set.light_areas.clone();

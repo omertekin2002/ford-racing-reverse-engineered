@@ -108,7 +108,8 @@ pub fn setup(args: &Value, level: i32) -> Setup {
         tuning: race.tuning,
         targets: race.targets.clone(),
         settings: [settings; 2],
-        flow: flow.numbers(),
+        // `navigate.py` leaves the kind of a single player game set in every flow
+        flow: (flow.numbers().0, args["fr_type"].as_i64().unwrap_or(3) as i32),
         menu_liveries: [10, 0],
         rng: Setup::first_generators(1),
         game_time: 0.0,
