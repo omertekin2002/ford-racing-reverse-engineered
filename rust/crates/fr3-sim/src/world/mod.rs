@@ -39,10 +39,11 @@ pub use props::{Bonus, Prop, Segment};
 pub use race::{Clock, Event, Fader, Flow, FrameRate, Generators, PlayerSettings, Session, Subject, Trigger};
 pub use track::TrackLine;
 
-use crate::track::ground::Geometry;
+use crate::track::ground::{Geometry, GroundCache};
 use body::node_addresses;
 use fr3_api::input::Rumble;
 use fr3_api::sound::SoundEvent;
+use fr3_base::Vec3;
 use fr3_base::mem::{Error, Field, Id, Image, Kind, Loader, Original};
 use std::sync::Arc;
 
@@ -58,8 +59,9 @@ pub struct Output {
     pub sounds: Vec<SoundEvent>,
     /// Vibration.
     pub rumble: Vec<Rumble>,
-    /// Wheel force per player, -1..=1, already multiplied by the profile's strength (`input-controls.md` 7).
-    pub wheel_force: [f32; 2],
+    /// Player and force of a steering wheel of every model step, -1..=1, already multiplied by the profile's strength
+    /// (`input-controls.md` 7): a device gets the mean of all (0x479210).
+    pub wheel_forces: Vec<(u8, f32)>,
     /// Best laps that the end of the race offers to the track records.
     pub records: Vec<RecordOffer>,
 }
@@ -96,6 +98,8 @@ pub struct World {
     pub line: TrackLine,
     /// Walls and ground of the track. Not read from an image: it comes from the track files.
     pub geometry: Arc<Geometry>,
+    /// RACELINE: the line on the road, made with the mode. Not read from an image either.
+    pub ribbon: Arc<crate::modes::raceline::ribbon::Ribbon>,
 
     /// Cars.
     pub cars: Vec<Car>,
@@ -137,6 +141,10 @@ pub struct World {
     pub cameras: Vec<Camera>,
     /// The mounting of each camera.
     pub mountings: Vec<Mounting>,
+    /// Smallest and largest corner of the shape GENERIC_CAR, for which the cameras are made.
+    pub generic_box: [Vec3; 2],
+    /// Cache of the ground queries of the cameras (0x897140). Not compared.
+    pub camera_ground: GroundCache,
     /// Ghosts of TIMEATTACK, one per human car.
     pub ghosts: Vec<Ghost>,
 
@@ -323,7 +331,9 @@ impl World {
             *b = m.ptr(0x8e_cf88 + i as u32 * Slot::SIZE + 0x1f0)?;
             m.register(*b, BodyId::new(i));
         }
-        let director_list = update_list(m, 4, NEXT_DIRECTOR)?;
+        // the list begins with the director made last; here they stand by player
+        let mut director_list = update_list(m, 4, NEXT_DIRECTOR)?;
+        director_list.reverse();
         let mut camera_data = Vec::new();
         for (i, &(e, d)) in director_list.iter().enumerate() {
             m.register(e, DirectorId::new(i));
@@ -446,6 +456,7 @@ impl World {
             db,
             line: m.get(m.ptr(0x8f_9e30)?)?,
             geometry: Arc::default(),
+            ribbon: Arc::default(),
             cars: all(m, &cars)?,
             models,
             drivers,
@@ -473,6 +484,8 @@ impl World {
             directors: all(m, &director_list)?,
             cameras: camera_data.iter().map(|&d| m.get(d)).collect::<Result<_, _>>()?,
             mountings,
+            generic_box: camera::generic_box(m),
+            camera_ground: camera::shared_ground(m),
             ghosts: all(m, &update_list(m, 6, NEXT_MOBILE)?)?,
             events,
             modes: ModeStates::load(m, m.get(flow + 0x30)?)?,

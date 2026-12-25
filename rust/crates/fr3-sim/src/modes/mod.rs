@@ -6,6 +6,7 @@
 pub mod drafting;
 pub mod duel;
 pub mod elimination;
+pub mod flying;
 pub mod overtake;
 pub mod raceline;
 pub mod racing;
@@ -27,8 +28,10 @@ use crate::world::{BodyId, CarId, Event, PropId, RecordOffer, Subject, World};
 use crate::{ai, core, create, drivetrain, faders, session};
 use fr3_api::sound::{SoundEvent, Speech, UiSound};
 use fr3_base::mem::Field;
-use fr3_base::num::wrap01;
+use fr3_base::num::{clamp, wrap01};
 use fr3_base::{Real, r};
+
+pub use drafting::slipstream;
 
 /// The callbacks of a mode (gameplay data +0x33c .. +0x364). A mode implements what it uses.
 pub trait Mode {
@@ -278,13 +281,18 @@ pub fn take_out(w: &mut World, car: CarId, fade: f32) {
 
 /// 0x4f0b40: the AI drives the car again, at once or fading in for two seconds.
 pub fn activate(w: &mut World, car: CarId, fade: bool) {
+    activate_up_to(w, car, fade, 1.0);
+}
+
+/// [`activate`] with the opacity at the end of the fading.
+fn activate_up_to(w: &mut World, car: CarId, fade: bool, opacity: f32) {
     let c = &mut w.cars[car.i()];
     c.hidden = false;
     c.control = control::AI_ACTIVE;
     c.finish = finish::RACING;
     core::set_active(w, BodyId::new(car.i()), true);
     if fade {
-        faders::create(w, car, faders::kind::IN, 2.0, 1, [0.0, 1.0], FadeDone::None);
+        faders::create(w, car, faders::kind::IN, 2.0, 1, [0.0, opacity], FadeDone::None);
     } else {
         w.cars[car.i()].opacity = 1.0;
     }
@@ -399,4 +407,32 @@ pub fn car_of_player(w: &World, player: usize) -> Option<CarId> {
 /// [`car_of_player`] of all humans of the race.
 fn cars_of_players(w: &World, humans: i32) -> [Option<CarId>; 2] {
     [0, 1].map(|p| (p < humans).then(|| car_of_player(w, p as usize)).flatten())
+}
+
+/// 0x4f1200: takes all cars of the AI out.
+fn take_out_ai(w: &mut World) {
+    for car in w.car_order.clone() {
+        if w.cars[car.i()].control == control::AI_ACTIVE {
+            take_out(w, car, 0.0);
+        }
+    }
+}
+
+/// A clock that runs down to 0.
+fn count_down(time: f32, dt: f32, max: f32) -> f32 {
+    clamp((r(time) - dt).s(), 0.0, max)
+}
+
+/// Clock 0: the banner "OUT OF TIME!", and the race is over.
+fn out_of_time(w: &mut World) {
+    crate::overlay::banner(w, 0, vec![Word::Id(0x22a)]);
+    end(w);
+}
+
+/// 0x49c840, 0x49c850 and 0x49c860: what the results of the special modes have in common.
+fn set_score(w: &mut World, finished: i32, needed: i32, done: i32, time_left: f32) {
+    let results = &mut w.flow.results;
+    results.finished[0] = finished;
+    (results.needed, results.done) = (needed, done);
+    results.time_left = time_left;
 }

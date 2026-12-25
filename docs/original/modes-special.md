@@ -152,7 +152,7 @@ AI passing the player back during its fade does nothing.
 LIVE (OVAL1F, player moved in front of the nearest rival): count 1, recycling 1, streak 1; 2.2 s of wall time later the rival is 75 m ahead of the leader and recycling is 0.
 
 ### 2.3 Contact 0x4f3090 (event 9: the player's car touches any car, every substep of contact, no force threshold; not the cars that are fading, they are not solid)
-streak = 0 (always). If the cooldown is 0: penalty 1 s (EASY), 3 s (MEDIUM), 5 s (HARD) off the clock; banner "COLLISION PENALTY... -1 SECOND" / "-3 SECONDS" / "-5 SECONDS"
+streak = 0 (always, for a contact of any human's car). If the cooldown is 0: penalty 1 s (EASY), 3 s (MEDIUM), 5 s (HARD) off the clock; banner "COLLISION PENALTY... -1 SECOND" / "-3 SECONDS" / "-5 SECONDS"
 (format "%s -%d " + unit, texts 0x31b, 0x30e / 0x30f); cooldown = 2.0; sound 0xa. LIVE, EASY: clock -1, streak 1 -> 0, cooldown counting down from 2.
 The clock may go below 0 here; the tick of the same frame then ends the race. During the 2 s, contacts cost nothing and overtakes count but do not raise the streak.
 
@@ -240,12 +240,13 @@ BASE(3) * 1.5 / 1.4 / 1.2 (EASY / MEDIUM / HARD) is computed into 0x8e12a4 and n
 | 0x8e1298 / 9c | player car width (car record+0x194 +0x4c) / length (+0x54) |
 | 0x8e12a0 | charge, seconds of boost, 0..5 |
 | 0x8e12a8 | colour timer 0..0.25 |
+| 0x897188 | colour of the line (set by 0x467f00; not in the block) |
 | 0x8e12b0 | bar state: 1 has charge, 2 burning, 3 empty, 4 charging |
 | 0x8e12b4 | winner |
 
 Tick 0x4f37d0, before anything else both flags = 0:
 ```
-c = |dot(car forward (car+0x34), racing line direction at the car)|
+c = |dot(car forward (car+0x34), direction of the road at the car: 0x5296e0 of car+0x68)|
 r = width + (length - width) * (1 - c)
 on = |car+0x100| < r and |car+0x10c| < r          (car+0x100 = signed distance from the racing line, +0x10c = its value one physics substep earlier)
 if on and progress > 0:  charge = clamp(charge + 0.5 T, 0, 5); charging = 1
@@ -265,10 +266,11 @@ So **any amount of charge can be used, for as long as the button is held**. Riva
 Ribbon 0.6 m wide centred on the racing line (offsets +0.3 and -0.3 m, 0x528d40), 0.08 m above the ground under each edge. Texture `RACELINE` (model set `3DDATA/MISC`), wrapped in u and v, linear, no mip maps.
 - N = trunc(length * 0.1) segments of d = length / N; node i at u = i / N. EMU JAPBF: 4407.404 m, N 440, d 10.016828.
 - Cuts per segment i from c = dot(direction of node i-1 -> i, direction of i -> i+1), 3D on the ground: c < 0.76604 (40 deg) 10; < 0.86602 (30) 9; < 0.93969 (20) 8; < 0.96592 (15) 7; < 0.98480 (10) 6; < 0.99619 (5) 5; < 0.99756 (4) 4; < 0.99863 (3) 3; < 0.99939 (2) 2; else 1.
-  Then for bumps: every piece is compared at 20 points between its ends with the ground; if the ground is higher than the straight chord raised by 0.02 m, the segment gets one more cut and is tested again, up to 10.
+  Then for bumps: every piece is compared at 20 points between its ends with the ground; if the ground is higher than the straight chord, raised by 0.02 m **and by another 5 m** (0x54cc30 is added to the interpolated height and the sum is compared, 0x468374..0x4683a9),
+  the segment gets one more cut and is tested again, up to 10. So no road ever gets a cut for a bump.
 - Vertices: both edges at u_j = i/N + j * (1/N)/cuts, j = 0..cuts-1; texture u 0 on the +0.3 side, 1 on the other; v = 4 * j / cuts, and 4.0 at the end of the segment (so the picture repeats every 2.5 m).
-- Drawn for the player's view from segment trunc(N * u) - (n + 1), 2(n + 1) + 1 steps, n = trunc(140 / d), modulo N: about 140 m behind and ahead.
-- Colour per vertex = line colour (4, below) * f, f = 1 - clamp(|m| - 100, 0, 40) * 0.025, m = distance along the track from the viewed car (shorter way round), channels truncated; alpha 255. EMU for ff9b1734: 50 m ff9b1734, 100 m ff9a1633, 120 m ff4d0b19, 150 m ff000000.
+- Drawn for the player's view from segment trunc(N * u) - (n + 1), 2(n + 1) + 1 steps, n = trunc(140 / d), modulo N: about 140 m behind and ahead. u = lap fraction of the point of the track line next to the drawn car of the view (0x529fa0). Never more than N pairs of vertices in all (size of the buffer).
+- Colour per vertex = line colour (4, below) * f, f = 1 - clamp(|m| - 100, 0, 40) * 0.025, m = distance along the track from the viewed car (shorter way round), channels truncated; alpha 255. All pieces of a segment have the colour of its first vertex. EMU for ff9b1734: 50 m ff9b1734, 100 m ff9a1633, 120 m ff4d0b19, 150 m ff000000.
 - State: texture * vertex colour, **additive (ONE, ONE)**, depth test on, no depth write, no alpha test, no fog or lighting. Drawn in the track pass after skid marks, main view only, while session +0x54 != 0 (0x51ae33).
 
 Lap 0x4f3a50: the player's best lap; next_lap; a car that finishes in position 1 (last frame's) becomes the winner if there is none; when the **player** finishes: finished = 1, hand_over, event 5. No sounds, no last-lap speech.
@@ -306,6 +308,7 @@ Two humans: teams of (human, inactive, inactive) each. Car +0x1dc = team. Inacti
 4. Hand over (0x4f4d90): draft time = 4; runner taken out (0.25 s) and set to control 4 (gone for good); partner gets the runner's control type, solid, boost 0, input reset, alpha 0.5 -> 1 over 2 s, +0x1f4 = 0. For the player also: engine multiplier 1, camera moves to the new car
    (with the camera's blend 0x4e3390 if the limit had not run out), and current lap time, best and last lap are copied. For the **player's slot only**, the old runner's progress becomes "last change"; the AI team keeps the progress at which the trigger fired (EMU 0.97).
    The car changes on the spot: the player continues with the partner's position and speed.
+   Taking the runner out switches vibration and wheel force of the player off (0x4f0cb5 -> 0x498510(player, 0)), and nothing switches them on for the new car: they stay off until a pause ends (0x49f03a) or the next race.
 
 Lap 0x4f4850: best_lap; next_lap(c, 3); finished: hand_over to the AI, human flag, first finisher of either team = winner. Race over when every human runner is neither at -1 nor 0. The AI team finishing first does not end the race.
 Positions: only 2 cars count; the HUD clamps to 1..2 of 2.
@@ -367,13 +370,13 @@ Gate o = 1, r = 3: lateral 3.99 and -1.99 pass, 4.0 and -2.0 miss.
 ## 7. SECONDS_OUT ("TOKEN GRAB" EN, "SECONDS OUT" US; state 0x8e1370, init 0x4f5330)
 
 One car, one lap, start +0.0001 m. Tokens: `DATA/ASCII/BONUS/<track>.DAT`: `:BONUS :TYPE t :INTERPOLANT u :OFFSET lateral`, types SECONDS_OUT_1, _2, _3 (good) and _BAD; the shipped files use only _1 (4911) and _BAD (4539).
-All use model TIMER5 of CONE's set at ground level, lit by a light record of their own (direction = row 2 of R(30, 15, 0) degrees, w 0): BAD (0x8db7d0) diffuse (1, 0, 0), ambient (0.5, 0, 0); good (0x8db82c) the same in green; they turn about the up axis once per second (0x4ed490: angle += 2 pi T). On screen: green diamond = good, red diamond = BAD.
+All use model TIMER5 of CONE's set; its origin is half the height of its box + 0.25 m above the ground, along the ground's normal (0x4ecd30: 1.243 m), and with it the collision spheres. They are lit by a light record of their own (direction = row 2 of R(30, 15, 0) degrees, w 0): BAD (0x8db7d0) diffuse (1, 0, 0), ambient (0.5, 0, 0); good (0x8db82c) the same in green; they turn about the up axis once per second (0x4ed490: angle += 2 pi T). On screen: green diamond = good, red diamond = BAD.
 
 needed = trunc((number of type _1) * k2) (0x8e138c; **only type _1 counts**; chop: 10 * 0.7 = 6, 15 * 0.8 = 11). Limit = BASE(3) * k1 * SECONDS(track, class, difficulty).
 left (0x8e1378) = needed. LIVE JAPAF, COBRA, EASY: 69 good tokens, needed 48, limit 131.75 = 85 * 1.55.
 
 Pick-up (event 10, one frame later; only while +0x1f4 = 0): token hidden for good (flags +0x1c bit 0 cleared, bit 1 set);
-- overlap test 0x506520 (once per frame, all visible tokens against all cars): first the two bounding radii (3D distance between the car's and the token's centre), then **sphere against sphere**: the token has one sphere (its model's sphere, centre and radius multiplied by the token's scale), the car its collision spheres and their mirror images (`collision.md`). Only a car with control 5 collects;
+- overlap test 0x506520 (once per frame, one event for **every pair of spheres** that touch, the rules take the first; all visible tokens against all cars): first the two bounding radii (3D distance between the car's and the token's centre), then **sphere against sphere**: the token has one sphere (its model's sphere, centre and radius multiplied by the token's scale), the car its collision spheres and their mirror images (`collision.md`). Only a car with control 5 collects;
 - good (1, 2, 3): left = max(0, left - 1); collected++; sound 0xb; flying "-1" green;
 - BAD: left = min(needed, left + 1); bad++; sound 0xa; flying "+1" red. No time change for either.
 
@@ -403,7 +406,16 @@ alpha byte = clamp(trunc(255 * alpha), 0, 255)
 State 0x8e1760. Lap 0x4f6af0: lap++, last = current, best; when lap > laps: +0x1f4 = 1, hand_over, and the race time (+0x1e0) and last lap are reported. Server: result callback when every connected player finished, or
 **90 s after the first finisher** (0x8e1774). Final order = by race time ascending, 0 (not finished) last (0x4f70a0). HUD: POSITION n/connected, LAP, times; nothing once finished. Records are offered. The menus' network screens are another subsystem.
 
+### Port
+`fr3-sim/src/modes/{overtake,drafting,raceline,relay,skills,seconds_out,tokens,flying}.rs`, `modes/raceline/ribbon.rs`; tests `sim-modes-special.rs`, data from `probes/sim-modes-special_vectors.py` (the original's functions in the emulator at 0x1e7f).
+Equal bit by bit (cars, models, bodies, props, tokens, triggers, faders, mode block, results, queue, speed streak switch, and what is said to HUD and sound):
+- about 1100 single calls (init, queue of a tick, faders, boost buttons and burn, HUD clock of DRAFTING, turning of the tokens, token contacts) in made-up races of all six modes and levels, with every kind of end (won, out of time, line crossed too early), also with two humans;
+- 43 ticks with events (13, 12, 10, 9, 8, 5) out of races that run in the original's own tick, driven by a script;
+- the ribbon of JAPBF: 440 segments, 1076 edges and 12 pictures of it; the 139 tokens of JAPBF made from the file.
+Not compared: the camera call of the hand-over (`sim-camera` has it), the drawing. The game's own race start with two RELAY teams was not run for these data:
+a RELAY race of `navigate.py --mode RELAY` has five ordinary rivals and no teams, so the probe makes the teams itself and calls the rules' init again.
+
 ## 9. Not determined
-- UNVERIFIED live (code and emulator only): the OVERTAKE streak bonuses and a won OVERTAKE race, a RACELINE burn, a finished RELAY race, taking gates and tokens on screen, two-player RELAY.
+- Not seen on the screen of the running game (the original's code in the emulator only): the OVERTAKE streak bonuses and a won OVERTAKE race, a RACELINE burn, a finished RELAY race, two-player RELAY.
 - The network race of section 8 was read from code only; it was not re-checked against the message layer (`multiplayer.md`).
 - The order of opponents (1.3) for fields the menus generate.

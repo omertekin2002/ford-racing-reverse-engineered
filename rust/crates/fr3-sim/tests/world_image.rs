@@ -85,7 +85,7 @@ fn the_state_of_every_kind_of_mode_is_read() {
     );
     let cones = w.triggers[0].cones.map(|c| w.props[c.unwrap().i()].lateral);
     assert_eq!(cones.map(|x| x < w.triggers[0].offset), [true, false]);
-    assert_eq!(w.modes.skills.level, 45);
+    assert_eq!(w.modes.skills.gates, 45);
     assert!(w.segments.iter().map(|s| s.props.len()).sum::<usize>() == 90);
 
     let w = world(image!("jap_seconds_out"), "start");

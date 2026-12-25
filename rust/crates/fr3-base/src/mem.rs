@@ -9,7 +9,7 @@
 //! an all-zero value ([`Field::zero`]).
 
 use crate::vec::{Mat, Vec3, Vec4, vec3};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::marker::PhantomData;
@@ -80,10 +80,14 @@ impl Image {
 
     /// The bytes at an address.
     pub fn bytes(&self, at: u32, len: u32) -> Result<&[u8], Error> {
-        let missing = Error::Missing { at, len };
-        let (start, seg) = self.segments.range(..=at).next_back().ok_or(missing.clone())?;
-        let o = (at - start) as usize;
-        seg.get(o..o + len as usize).ok_or(missing)
+        let (start, seg) = self.segment(at).ok_or(Error::Missing { at, len })?;
+        part(start, seg, at, len).ok_or(Error::Missing { at, len })
+    }
+
+    /// The last segment that begins at or before an address.
+    fn segment(&self, at: u32) -> Option<(u32, &[u8])> {
+        let (&start, seg) = self.segments.range(..=at).next_back()?;
+        Some((start, seg))
     }
 
     /// Reads all states of an image file: the first in full, each later one as its changes against the first.
@@ -153,6 +157,12 @@ impl Image {
     }
 }
 
+/// The bytes `at..at + len` of a segment that begins at `start`.
+fn part(start: u32, seg: &[u8], at: u32, len: u32) -> Option<&[u8]> {
+    let o = at.checked_sub(start)? as usize;
+    seg.get(o..o + len as usize)
+}
+
 fn u32_of(b: &[u8]) -> u32 {
     u32::from_le_bytes([b[0], b[1], b[2], b[3]])
 }
@@ -161,7 +171,9 @@ fn u32_of(b: &[u8]) -> u32 {
 pub struct Loader<'a> {
     image: &'a Image,
     ids: HashMap<(&'static str, u32), u16>,
-    touched: RefCell<BTreeMap<u32, u32>>,
+    touched: Option<RefCell<BTreeMap<u32, u32>>>,
+    /// The segment that was read last: the next read is mostly in the same one.
+    last: Cell<(u32, &'a [u8])>,
 }
 
 impl<'a> Loader<'a> {
@@ -170,16 +182,35 @@ impl<'a> Loader<'a> {
         Self {
             image,
             ids: HashMap::new(),
-            touched: RefCell::default(),
+            touched: None,
+            last: Cell::new((0, &[])),
         }
     }
 
-    /// Memory at an address; the range is remembered for [`Loader::touched`].
+    /// The same, but it remembers what it reads for [`Loader::touched`], which takes most of the time of a load.
+    pub fn remembering(image: &'a Image) -> Self {
+        Self {
+            touched: Some(RefCell::default()),
+            ..Self::new(image)
+        }
+    }
+
+    /// Memory at an address.
     pub fn bytes(&self, at: u32, len: u32) -> Result<&'a [u8], Error> {
-        let b = self.image.bytes(at, len)?;
-        let mut t = self.touched.borrow_mut();
-        let e = t.entry(at).or_insert(len);
-        *e = (*e).max(len);
+        let (start, seg) = self.last.get();
+        let b = match part(start, seg, at, len) {
+            Some(b) => b,
+            None => {
+                let (start, seg) = self.image.segment(at).ok_or(Error::Missing { at, len })?;
+                self.last.set((start, seg));
+                part(start, seg, at, len).ok_or(Error::Missing { at, len })?
+            }
+        };
+        if let Some(touched) = &self.touched {
+            let mut t = touched.borrow_mut();
+            let e = t.entry(at).or_insert(len);
+            *e = (*e).max(len);
+        }
         Ok(b)
     }
 
@@ -237,10 +268,12 @@ impl<'a> Loader<'a> {
         self.ids.get(&(K::NAME, target)).map(|&i| Id::new(i as usize))
     }
 
-    /// Every range read so far, merged: what an image must hold for the same loading to work.
+    /// Every range read so far, merged: what an image must hold for the same loading to work. Empty for a loader that is not
+    /// [`remembering`](Loader::remembering).
     pub fn touched(&self) -> Vec<(u32, u32)> {
         let mut out: Vec<(u32, u32)> = Vec::new();
-        for (&at, &len) in self.touched.borrow().iter() {
+        let Some(touched) = &self.touched else { return out };
+        for (&at, &len) in touched.borrow().iter() {
             match out.last_mut() {
                 Some(l) if at <= l.0 + l.1 + 16 => l.1 = l.1.max(at + len - l.0),
                 _ => out.push((at, len)),

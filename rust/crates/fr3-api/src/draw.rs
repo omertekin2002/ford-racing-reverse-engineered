@@ -3,7 +3,7 @@
 //! `fr3-sim` fills a [`RaceDraw`] after every tick. Between two ticks `fr3-play` draws the newer one with the matrices of
 //! cars and cameras interpolated by the plugin's rule (`addons-plugin.md` 3). Everything else jumps from tick to tick.
 
-use fr3_base::{Mat, Vec3};
+use fr3_base::{Mat, Vec3, Vec4};
 
 /// A view on the screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -16,9 +16,12 @@ pub struct View {
     pub camera: Mat,
     /// Horizontal field of view at 4:3, degrees.
     pub fov: f32,
+    /// The free camera films (`addons-plugin.md` 11): its horizontal angle in this view, degrees; the vertical one is `2 atan(tan(h / 2) height / width)`.
+    /// Near plane and distance factor remain those of `fov`, the far plane is 30000 m and the scenery radii are four times as large, at most 255.
+    pub free: Option<f32>,
     /// Camera group (1 bonnet ... 0xf track).
     pub group: i32,
-    /// The camera was activated or its subject changed in this tick: do not interpolate.
+    /// Never set by the simulation: the plugin finds out from the matrices whether a view jumps (`fr3_sim::camera::between`).
     pub cut: bool,
     /// The car that the view follows.
     pub car: u8,
@@ -170,11 +173,15 @@ pub struct EffectVertex {
     pub uv: [f32; 2],
 }
 
-/// A skid strip (triangle strip).
+/// A skid strip (triangle strip). It is drawn when its cell of the track is (`effects.md` 5): first all of kind 1, then all of kind 2.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StripDraw {
     /// 1 `TYRE_SKID`, 2 `TYRE_DENT`.
     pub kind: u8,
+    /// Column and row of the cell of the track that it belongs to.
+    pub cell: [i32; 2],
+    /// Its box for the test against the view: smallest and largest corner.
+    pub bounds: [Vec3; 2],
     /// Two vertices a pair.
     pub vertices: Vec<EffectVertex>,
 }
@@ -194,6 +201,28 @@ pub struct SparkDraw {
     pub brightness: f32,
 }
 
+/// Leaves that turn with the same clock: those of a falling box, or those that wheels have thrown up.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LeavesDraw {
+    /// Turns the leaves, s.
+    pub time: f32,
+    /// Middle of the box: beyond 90 m from the eye, over the ground, the leaves fade until 120 m. `None`: thrown leaves, always in full.
+    pub centre: Option<Vec3>,
+    /// The leaves.
+    pub leaves: Vec<FlakeDraw>,
+}
+
+/// The light on a car (`render-cars.md` 6).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CarLight {
+    /// Unit vector; `w` = strength of the highlight.
+    pub direction: Vec4,
+    /// 0..=1; `w` = strength of the shadow.
+    pub diffuse: Vec4,
+    /// 0..=1.
+    pub ambient: Vec4,
+}
+
 /// A snow flake or a leaf.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FlakeDraw {
@@ -210,20 +239,22 @@ pub struct FlakeDraw {
 pub struct EffectsDraw {
     /// Groups, in the order in which `ParticleDraw::group` counts them.
     pub groups: Vec<GroupSphere>,
-    /// Live particles.
+    /// Live particles, group by group, the newest of each group first.
     pub particles: Vec<ParticleDraw>,
-    /// Skid marks.
+    /// Skid marks, the newest first.
     pub strips: Vec<StripDraw>,
     /// Sparks.
     pub sparks: Vec<SparkDraw>,
     /// Snow per player.
     pub snow: [Vec<FlakeDraw>; 2],
-    /// Leaves of the falling boxes and of the wheels, with the time that turns them.
-    pub leaves: Vec<(f32, Vec<FlakeDraw>)>,
+    /// Leaves of the wheels, then of the falling boxes that are near a camera.
+    pub leaves: Vec<LeavesDraw>,
     /// Phase of the boost blur, s.
     pub blur_phase: f32,
     /// Fade and scroll of the 42 speed streaks.
     pub streaks: Vec<[f32; 2]>,
+    /// Light on each car by grid index; `None` = the light of the track.
+    pub car_lights: Vec<Option<CarLight>>,
 }
 
 /// Everything the renderer needs of the race after a tick.
@@ -241,6 +272,6 @@ pub struct RaceDraw {
     pub props: Vec<PropDraw>,
     /// Effects.
     pub effects: EffectsDraw,
-    /// Colour of the racing line on the road (RACELINE).
-    pub racing_line: Option<u32>,
+    /// RACELINE: the line on the road for each view: each pair of vertices makes a quad with the next pair (`modes-special.md` 4.1). Empty in other modes.
+    pub racing_line: [Vec<[EffectVertex; 2]>; 2],
 }

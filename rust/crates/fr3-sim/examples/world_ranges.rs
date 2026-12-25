@@ -7,7 +7,7 @@ use fr3_sim::World;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = std::env::args().nth(1).ok_or("usage: world_ranges SNAPSHOT_DIR")?;
     let image = Image::from_snapshot_dir(dir.as_ref())?;
-    let mut m = Loader::new(&image);
+    let mut m = Loader::remembering(&image);
     let world = World::load_from(&mut m)?;
     eprintln!(
         "mode {}, {} cars, {} props, {} cameras",

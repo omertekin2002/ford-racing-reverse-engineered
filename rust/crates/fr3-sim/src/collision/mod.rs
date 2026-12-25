@@ -48,7 +48,7 @@ struct Sphere {
 }
 
 /// 0x5078d0: puts the collision spheres of a body into the world.
-fn place_spheres(slot: &mut Slot, body: &Body) {
+pub(crate) fn place_spheres(slot: &mut Slot, body: &Body) {
     use fr3_base::r;
     slot.spheres_placed = 1;
     let (m, pos, scale) = (&body.state.attitude[0], *body.state.position[0], body.scale);

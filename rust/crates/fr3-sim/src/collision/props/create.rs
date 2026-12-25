@@ -146,7 +146,7 @@ pub fn cone(misc: &TrackFiles, name: &str) -> Option<PropShape> {
 
 /// 0x51e8a0: the body record whose dimensions have the proportions of a box, and the scale from them to it. The records are searched from
 /// the last one of the file to the first.
-fn body_record(w: &World, [lo, hi]: [Vec3; 2]) -> (Option<BodyRecordId>, Vec4) {
+pub(crate) fn body_record(w: &World, [lo, hi]: [Vec3; 2]) -> (Option<BodyRecordId>, Vec4) {
     let ratios = |x: f32, y: f32, z: f32| {
         let k = Real::ONE / y;
         [(r(x) / z).s(), (r(x) * k).s(), (r(z) * k).s()]
@@ -328,7 +328,7 @@ pub fn build_segments(w: &mut World) -> bool {
 }
 
 /// 0x529fa0: lap fraction of the point of the line next to a position: on the segment between the two nearest points.
-fn nearest(line: &TrackLine, at: Vec3) -> f32 {
+pub(crate) fn nearest(line: &TrackLine, at: Vec3) -> f32 {
     let (mut d0, mut d1) = (f32::MAX, f32::MAX);
     let (mut first, mut second) = (None, None);
     for (i, p) in line.points.iter().enumerate() {

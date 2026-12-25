@@ -499,7 +499,7 @@ def race(mode, most, limit, jump):
         e.wu32(0x8E128C, 1)
     # particles and skid marks fill an image and mean nothing to the rules: those of the start stand in all states
     pool = s._u(0x590688)
-    still = [(pool, 1500 * 0x50), (0x890000, 0x20000)]
+    still = [(pool, 1500 * 0x50), (0x898000, 0x18000)]
     first = {a: s.rd(a, n) for a, n in still}
 
     def rd(a, n):

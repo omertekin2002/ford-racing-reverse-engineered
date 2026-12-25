@@ -69,8 +69,12 @@ original! {
         0x1c flags: i32,
         0x20 lateral: f32,
         0x24 u: f32,
+        /// Pose of the drawn token and of its collision spheres; it turns.
         0x2c matrix: Mat,
+        /// Scale x, y, z and radius scale from the body record to the model.
         0x6c scale: Vec4,
+        /// Bounding radius of the model behind +0x7c; zero when an image does not hold the model table.
+        0x7c radius: f32 = |m, at| Ok(PropShape::of_model(m, m.ptr(at + 0x7c)?).radius),
         0x84 record: Option<BodyRecordId>,
     }
 }

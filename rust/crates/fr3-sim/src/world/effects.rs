@@ -1,7 +1,12 @@
 //! Particles, skid marks, sparks, snow, leaves and screen effects (`effects.md`). Keeper: sim-effects.
 
-use fr3_base::mem::{Cell16, Diff, Error, Field, Id, Kind, Loader, Raw};
-use fr3_base::{Vec3, original};
+use super::ids::CarId;
+use crate::track::ground::{Ground, GroundCache};
+use fr3_base::mem::{Cell16, Diff, Error, Field, Id, Kind, Loader};
+use fr3_base::{Vec3, Vec4, original};
+
+/// Effect definition (table 0x899330), from the .PSE files.
+pub use fr3_formats::data::effects::Effect as EffectDef;
 
 macro_rules! kinds {
     ($($(#[$m:meta])* $name:ident $label:literal, $id:ident;)*) => {$(
@@ -53,38 +58,20 @@ original! {
         /// Smoke amount 0..=1.
         0x08 smoke: f32,
         0x0c strip: Option<StripId>,
-        0x10 ground: Raw,
+        /// Cache of its ground query.
+        0x10 ground: GroundCache = |m, at| Ok(ground_cache(m, m.ptr(at + 0x10)?)),
         0x14 group: Option<GroupId>,
         /// Indexed by [`wheel_emitter`].
         0x18 emitters: [Option<EmitterId>; 9],
     }
 
-    /// Effect definition, 0xf8 bytes (table 0x899330), from the .PSE files.
-    pub struct EffectDef: 0xf8 {
-        0x00 name: String = |m, at| m.string(at, 128),
-        0x80 start_size: [f32; 3],
-        0x8c end_size: [f32; 3],
+    /// Switch of the speed streaks of a player's view (0x8f7070, `modes-special.md` 1.5). The rules write it: [`crate::modes::slipstream`].
+    pub struct StreakView: 0xc {
+        0x0 on: i32,
         /// ARGB.
-        0x98 start_colour: [u32; 3],
-        0xa4 end_colour: [u32; 3],
-        0xb0 life: [f32; 3],
-        0xbc inverse_life: [f32; 3],
-        0xc8 gravity: f32,
-        /// Radians.
-        0xcc spread: f32,
-        0xd0 rate: f32,
-        0xd4 fade_distance: f32,
-        0xd8 inverse_fade_distance: f32,
-        0xdc update_radius_squared: f32,
-        0xe0 slot: i32,
-        /// Number of sizes, colours, lives.
-        0xe4 counts: [i32; 3],
-        /// Curves of growth, colour and fade, and the origin flag.
-        0xf0 curves: [u8; 4],
-        0xf4 bounce: u8,
-        0xf5 drag: u8,
-        0xf6 z_write: u8,
-        0xf7 additive: u8,
+        0x4 colour: u32,
+        /// 0.1..=1.
+        0x8 strength: f32,
     }
 
     /// Emitter, 0xb0 bytes.
@@ -121,7 +108,8 @@ original! {
         0x10 velocity: Vec3,
         0x20 start_colour: u32,
         0x24 end_colour: u32,
-        0x28 emitter: Raw,
+        /// The emitter it came from: its sizes are read from there.
+        0x28 emitter: Option<EmitterId> = |m, at| Ok(m.id_of(m.ptr(at + 0x28)?)),
         0x2c slot: u8,
         0x2d size_index: u8,
         /// Draw bucket.
@@ -134,9 +122,6 @@ original! {
         0x40 size: f32,
         0x44 roll: f32,
         0x48 curves: [u8; 4],
-        ;
-        /// The emitter it came from; its size pair is read from there.
-        source: Option<EmitterId> = None,
     }
 
     /// A group of emitters and the particles that they made, 0x30 bytes.
@@ -180,9 +165,9 @@ original! {
         0x00 position: Vec3,
         0x10 velocity: Vec3,
         0x20 tail: Vec3,
-        0x30 ground: f32,
-        0x34 age: f32,
-        0x38 alive: i32,
+        0x30 alive: i32,
+        0x34 ground: f32,
+        0x38 age: f32,
         /// Drawn once at program start.
         0x3c brightness: f32,
     }
@@ -193,6 +178,33 @@ original! {
         0x08 accumulator: f32,
         0x10 written: i32,
         0x14 allowed: i32,
+    }
+
+    /// A light, 0x5c bytes: of the track, of one of its areas, or on a car.
+    pub struct Light: 0x5c {
+        0x00 position: Vec3,
+        /// `w` = strength of the highlight.
+        0x10 direction: Vec4,
+        /// `w` = strength of the shadow.
+        0x30 diffuse: Vec4,
+        0x40 ambient: Vec4,
+    }
+
+    /// Light on a car (view car slot 0x8f4680 + 0x13c * i, `render-cars.md` 6).
+    pub struct CarLight: 0x13c {
+        /// Where the blending began.
+        0x00c from: Light,
+        /// Where it goes to.
+        0x068 to: Light,
+        /// The mix.
+        0x0c4 mix: Light,
+        /// The light of the area that the car is in.
+        0x120 area_light: Option<Box<Light>> = |m, at| Ok(m.get(at + 0x120).unwrap_or_default()),
+        /// Falls from 1 to 0 while the light changes.
+        0x12c left: f32,
+        ;
+        /// Index of the area. An image does not tell it: [`crate::effects::light::attach`].
+        area: Option<usize> = None,
     }
 
     /// Snow flake, 0x2c bytes.
@@ -214,25 +226,38 @@ original! {
         0x1c previous_camera: Vec3,
     }
 
-    /// Leaf, 0x40 bytes.
+    /// Leaf of a box, 0x40 bytes.
     pub struct Leaf: 0x40 {
         0x00 position: Vec3,
-        0x10 age: f32,
+        0x10 velocity: Vec3,
+        /// It has moved since the box was filled; only then it is drawn.
+        0x30 alive: i32,
+        0x38 age: f32,
+    }
+
+    /// Leaf that a wheel has thrown up, 0x40 bytes.
+    pub struct ThrownLeaf: 0x40 {
+        0x00 position: Vec3,
         0x20 velocity: Vec3,
+        0x30 alive: i32,
+        0x38 age: f32,
     }
 
     /// Leaves thrown up by wheels (0x89b2c0).
     pub struct ThrownLeaves: 0x30 {
-        0x00 leaves: Vec<Leaf> = |m, at| m.array(m.ptr(at)?, 128),
+        0x00 leaves: Vec<ThrownLeaf> = |m, at| m.array(m.ptr(at)?, 128),
+        /// Turns the leaves.
+        0x04 time: f32,
+        0x08 index_time: f32,
         0x20 live: i32,
-        0x24 index_time: f32,
+        /// Where the next handful goes.
         0x28 index: i32,
     }
 
-    /// Box of falling leaves, 0x70 bytes (0x89b2f0).
-    pub struct LeafBox: 0x70 {
+    /// Box of falling leaves, 0x80 bytes (0x89b2f0).
+    pub struct LeafBox: 0x80 {
         0x10 centre: Vec3,
-        /// Half axes in world directions.
+        /// Forward, up and right in world directions, as long as the box reaches from its origin.
         0x20 axes: [Cell16; 3],
         0x50 leaves: Vec<Leaf> = |m, at| m.array(m.ptr(at + 0x50)?, 128),
         0x54 time: f32,
@@ -262,10 +287,20 @@ pub struct Effects {
     pub thrown: ThrownLeaves,
     /// Falling leaves.
     pub leaf_boxes: Vec<LeafBox>,
+    /// Light of the track (0x894dd8, 0x894ddc, 0x894dfc).
+    pub sun: Sun,
+    /// Areas of the track with a light of their own. Not read from an image.
+    pub light_areas: Vec<LightArea>,
+    /// Average colour of each track texture, ARGB. Not read from an image.
+    pub texture_colours: Vec<u32>,
+    /// Light on each car.
+    pub car_lights: Vec<CarLight>,
     /// Phase of the boost blur (0x594b70).
     pub blur_phase: f32,
-    /// Speed streaks: fade direction, fade, scroll of 42 wedges (0x872d90, 0x872e38, 0x872ee0).
+    /// Speed streaks: fade direction, scroll, fade of 42 wedges (0x872d90, 0x872e38, 0x872ee0).
     pub streaks: [Streak; 42],
+    /// Speed streaks of the two players' views: on, colour, strength (0x8f7070).
+    pub streak_views: [StreakView; 2],
     /// Share of particle births that are kept: 1, or 0.5 with two players (0x58fef0).
     pub share: f32,
     /// Births since the last kept one (0x89c470).
@@ -279,6 +314,44 @@ original! {
         0x0c colour: u32,
         0x10 uv: [f32; 2],
     }
+}
+
+original! {
+    /// The light of a track as the exe keeps it, at absolute addresses.
+    pub struct Sun: 0x89_4e10 {
+        /// ARGB.
+        0x89_4dd8 ambient: u32,
+        /// ARGB; A = strength of the shadows.
+        0x89_4ddc diffuse: u32,
+        /// `w` = strength of the highlight.
+        0x89_4dfc direction: Vec4,
+    }
+}
+
+/// Part of a track with a light of its own: a tunnel, the shade of trees.
+#[derive(Clone, Debug)]
+pub struct LightArea {
+    /// Its light.
+    pub light: Light,
+    /// Triangles: x and z of three corners.
+    pub triangles: Vec<[f32; 6]>,
+}
+
+/// The 0x38 bytes of a ground query cache; zero when the image does not hold them.
+fn ground_cache(m: &Loader, at: u32) -> GroundCache {
+    m.note(at, 0x38);
+    let read = || {
+        Ok::<_, Error>(GroundCache {
+            ground: Ground {
+                height: m.get(at + 0x24)?,
+                normal: m.get(at + 0x28)?,
+                triangle: None,
+            },
+            x: m.get(at + 0x1c)?,
+            z: m.get(at + 0x20)?,
+        })
+    };
+    read().unwrap_or_default()
 }
 
 /// One wedge of the speed streaks.
@@ -297,7 +370,7 @@ pub struct Streak {
 pub struct Particles {
     /// The pool of 1500 (0x590688).
     pub pool: Vec<Particle>,
-    /// Free particles, the next one to be used first (0x89c4a4).
+    /// Free particles, the next one to be used **last** (list 0x89c4a4).
     pub free: Vec<ParticleId>,
     /// Emitters of all groups.
     pub emitters: Vec<Emitter>,
@@ -336,16 +409,14 @@ impl Particles {
     /// Reads the system; `groups` comes from [`Particles::register`].
     pub fn load(m: &Loader, groups: &[u32]) -> Result<Self, Error> {
         let base = m.ptr(0x59_0688)?;
-        let mut pool: Vec<Particle> = m.array(base, PARTICLES)?;
-        for p in &mut pool {
-            p.source = m.id_of(p.emitter.0);
-        }
+        let pool = m.array(base, PARTICLES)?;
         let mut free = Vec::new();
         let mut p = m.ptr(0x89_c4a4)?;
         while let Some(id) = m.id_of::<ParticleKind>(p) {
             free.push(id);
             p = m.ptr(p + 0x4c)?;
         }
+        free.reverse();
         let mut emitters = Vec::new();
         for &g in groups {
             emitters.extend(m.array::<Emitter>(m.ptr(g)?, m.get::<u32>(g + 0x20)? as usize)?);
@@ -387,9 +458,17 @@ impl Effects {
             let o = 4 * i as u32;
             *s = Streak {
                 rising: m.get(0x87_2d90 + o)?,
-                fade: m.get(0x87_2e38 + o)?,
-                scroll: m.get(0x87_2ee0 + o)?,
+                scroll: m.get(0x87_2e38 + o)?,
+                fade: m.get(0x87_2ee0 + o)?,
             };
+        }
+        let mut car_lights = vec![CarLight::zero(); 6];
+        for i in 0..6 {
+            let slot = 0x8f_4680 + 0x13c * i;
+            let car: Option<CarId> = m.id_of(m.ptr(slot + 8)?);
+            if let Some(car) = car {
+                car_lights[car.i()] = m.get(slot)?;
+            }
         }
         let mut snow = Vec::new();
         for i in 0..2 {
@@ -405,8 +484,13 @@ impl Effects {
             snow,
             thrown: m.get(0x89_b2c0)?,
             leaf_boxes: m.array(0x89_b2f0, m.get::<u32>(0x59_0680)? as usize)?,
+            sun: m.get(0).unwrap_or_else(|_| Sun::zero()),
+            light_areas: vec![],
+            texture_colours: vec![],
+            car_lights,
             blur_phase: m.get(0x59_4b70)?,
             streaks,
+            streak_views: m.get(0x8f_7070)?,
             share: m.get(0x58_fef0)?,
             share_counter: m.get(0x89_c470)?,
         })
@@ -431,8 +515,13 @@ impl Field for Effects {
                 ..Field::zero()
             },
             leaf_boxes: vec![],
+            sun: Sun::zero(),
+            light_areas: vec![],
+            texture_colours: vec![],
+            car_lights: vec![],
             blur_phase: 0.0,
             streaks: [Streak::default(); 42],
+            streak_views: Field::zero(),
             share: 1.0,
             share_counter: 0.0,
         }
@@ -446,10 +535,13 @@ impl Field for Effects {
         d.field("snow", &self.snow, &o.snow);
         d.field("thrown", &self.thrown, &o.thrown);
         d.field("leaf_boxes", &self.leaf_boxes, &o.leaf_boxes);
+        d.field("car_lights", &self.car_lights, &o.car_lights);
+        d.field("streak_views", &self.streak_views, &o.streak_views);
         d.field("blur_phase", &self.blur_phase, &o.blur_phase);
         d.field("share_counter", &self.share_counter, &o.share_counter);
         for (a, b) in self.streaks.iter().zip(&o.streaks) {
             d.field("streak", &[a.fade, a.scroll], &[b.fade, b.scroll]);
+            d.field("streak_rising", &a.rising, &b.rising);
         }
     }
 }

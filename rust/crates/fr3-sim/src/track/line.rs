@@ -112,6 +112,13 @@ pub fn line_plus(line: &TrackLine, u: f32, d: f32, limited: bool) -> Vec3 {
     })
 }
 
+/// 0x528d40: point `d` metres to the right of the racing line, without a limit; the offset of a node is not stored.
+pub fn beside(line: &TrackLine, u: f32, d: f32) -> Vec3 {
+    spline(line, node(line, u), u, |k| {
+        line.sides[k].times(r(line.line[k]) + d).plus(*line.points[k])
+    })
+}
+
 /// 0x529350: unit vector across the racing line, from its direction (0x528f70) at `u`.
 pub fn across(line: &TrackLine, u: f32) -> Vec3 {
     let step = r(line.inverse_length) * ACROSS_STEP;

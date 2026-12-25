@@ -5,6 +5,17 @@ use super::ids::CarId;
 use fr3_base::mem::{Diff, Error, Field, Loader};
 use fr3_base::original;
 
+/// The distance line of DRAFTING (0x4f0f10).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Distance {
+    /// BEHIND (text 0x316) instead of AHEAD (0x315).
+    pub behind: bool,
+    /// Metres between the cars, not less than 0. The line shows them, or `feet`, as an integer.
+    pub metres: f32,
+    /// The same in feet.
+    pub feet: f32,
+}
+
 /// The modes (0x590e30).
 #[allow(missing_docs)]
 pub mod mode {
@@ -76,9 +87,10 @@ original! {
         /// Time won per catch, s.
         0x1c extension: f32,
         0x20 clock: f32,
-        /// Refresh timer and text value of the distance line.
+        /// Time to the next refresh of the distance line, s.
         0x24 distance_timer: f32,
         0x28 track_length: f32,
+        /// Time since the last catch, s. Never read.
         0x2c time_used: f32,
         /// Seconds of draft left, 4.0 full.
         0x30 bar: f32,
@@ -88,6 +100,9 @@ original! {
         0x7c winner: Option<CarId>,
         0x80 target: Option<CarId>,
         0x84 player: Option<CarId>,
+        ;
+        /// What the distance line shows until the next refresh; the original keeps the finished text (+0x3c).
+        shown: Option<Distance> = None,
     }
 
     /// DUEL ("GAUNTLET"), 0x8e1110.
@@ -176,8 +191,8 @@ original! {
         0x24 target_time: f32,
         /// 0..=0.25.
         0x28 colour_timer: f32,
-        /// Colour of the drawn line, ARGB.
-        0x2c colour: u32,
+        /// Colour of the drawn line, ARGB. It belongs to the drawing code (0x897188); 0 when an image does not hold it.
+        0x2c colour: u32 = |m, _| Ok(m.get(0x89_7188).unwrap_or_default()),
         /// 1 has charge, 2 burning, 3 empty, 4 charging.
         0x30 bar_state: i32,
         0x34 winner: Option<CarId>,
@@ -226,25 +241,26 @@ original! {
         0x0 active: i32,
         /// Seconds since the start; negative while it waits.
         0x4 time: f32,
-        0x8 word_8: i32,
-        0xc word_c: i32,
+        /// Where it stands at first and where it flies to, fractions of the width of the screen.
+        0x8 x: [f32; 2],
     }
 
     /// SECONDS_OUT, 0x8e1370.
     pub struct SecondsOut: 0x188 {
         /// Delay of the next flying sprite, s (0x5924e0).
         0x000 sprite_delay: f32 = |m, _| m.get(0x59_24e0),
-        0x00 finished: [i32; 2],
+        0x04 finished: i32,
         /// Tokens still needed.
         0x08 left: i32,
-        0x0c bad: i32,
-        0x10 collected: i32,
+        0x0c collected: i32,
+        0x10 bad: i32,
         0x14 humans: i32,
+        /// Good tokens of the track.
         0x18 total: i32,
         0x1c needed: i32,
         0x20 clock: f32,
         0x24 limit: f32,
-        /// Factors k1 and k2.
+        /// Factors k1 of the time and k2 of the tokens.
         0x28 factors: [f32; 2],
         /// The sprites "-1" and "+1".
         0x78 minus: [Flying; 8],
@@ -262,13 +278,14 @@ original! {
         0x00 plus: [Flying; 8],
         /// Next free sprite and the colour.
         0x80 next: [u32; 2],
-        0x88 finished: [i32; 2],
-        0x90 level: i32,
+        0x8c finished: i32,
+        /// Gates of the track.
+        0x90 gates: i32,
         0x94 humans: i32,
         0x98 streak: i32,
-        0x9c passed: i32,
+        0x9c hits: i32,
         0xa0 missed: i32,
-        0xa4 hits: i32,
+        0xa4 passed: i32,
         0xa8 combos: i32,
         0xac clock: f32,
         0xb0 limit: f32,
