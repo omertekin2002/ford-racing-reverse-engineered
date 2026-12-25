@@ -19,6 +19,9 @@
 //! | 0xa opens | [`Career::award_cup`] stores | [`Career::award_challenge`] stores |
 //! | 0xa DRIVER_RATING | [`rewards::Chain::competition`] | [`rewards::Chain::challenge`] |
 //!
+//! The other games have no rewards: quick race, split screen and collection call only [`Career::results_seen`] when RACE_RESULTS
+//! closes, a network game [`Career::network_result`].
+//!
 //! [`Career`] is what `fr3-ui` and `fr3-play` hold. No IO: files come in and go out as bytes.
 #![deny(missing_docs)]
 

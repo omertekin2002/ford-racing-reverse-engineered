@@ -2,7 +2,7 @@
 
 Sources: machine code of `game/fr3.exe` (addresses below), the data files, the live game with FR3AddOns.asi, emulation. Probes (in
 `scripts/reference/probes/`): `progression_emu.py` (vectors from the original code), `progression_live.py` (plays cups and challenges with forced places,
-logs every module and takes pictures), `career-progression_vectors.py` (test data of `fr3-career`: 42 random careers (1050 rounds, 466 challenges, 1712 reward chains) played through the gameflow functions 0x49b790, 0x49a8e0, 0x4d05f0, a third of them with random goal lists), `progression_check.py` (independent check: places behind the results screen, full reward chain, warning box, ESC). "EMU" / "LIVE" mark those results; the rest is read from the listing. The profile's memory layout, save file, record
+logs every module and takes pictures), `career-progression_vectors.py` (test data of `fr3-career`: 42 random careers (1050 rounds, 466 challenges, 1712 reward chains) played through the gameflow functions 0x49b790, 0x49a8e0, 0x4d05f0, a third of them with random goal lists; and 400 random states of all three profiles with single steps from each), `progression_check.py` (independent check: places behind the results screen, full reward chain, warning box, ESC, the end of cup 14, REWARDS after a new start, the cheat's keys). "EMU" / "LIVE" mark those results; the rest is read from the listing. The profile's memory layout, save file, record
 tables and best drift/spin/air are in `save-profile.md`; layout, animation, camera and light of the screens in `ui-career.md`; module ids and the stage machine in `race-flow.md` sections 3 and 4; mode rules in `modes-*.md`.
 All arithmetic rounds toward zero (control word 0x1e7f).
 
@@ -66,7 +66,7 @@ goal's done bit; resolve CURRENT (0x499a20: CAR/CHALLENGE/LIVERIES/TOKEN = curre
 | the 4 challenges of a theme all won (any difficulty) | SHIELD of the theme |
 | 7 shields | TROPHY 1 "SHUFFLE CHALLENGE TROPHY" |
 | cup k won (1st) | CUP k |
-| cup 14 in place 1, 2 or 3 | also TROPHY 3 "SHUFFLE COMPETITION TROPHY" |
+| cup 14 in place 1, 2 or 3 | also TROPHY 3 "SHUFFLE COMPETITION TROPHY" (LIVE: second after END RACE in round 6: rating screen with 6 points, TROPHY COLLECTED, competition select) |
 | 14 cups and 28 tokens | TROPHY 4 "FORD RACING 3 SHUFFLE TROPHY" |
 | cup places 2, 3 elsewhere; round wins | nothing visible (cars, liveries, next cups, track, mode are open already). One hidden bit: cup 1 in place **2** sets LIVERIES 4 (49_COUPE_MOVIE, one livery: never shown, not counted anywhere) (EMU); in the same way a MEDIUM or HARD win with VISOS sets its LIVERIES bit |
 | cup place 4..6 | no goal |
@@ -108,6 +108,7 @@ Order on screen for the last possible hard win: token, shield, (FR3 trophy if 14
 
 Details of the chain (EMU): each check, each found reward and each stage 0x15 takes one pass of the main loop, so with nothing to show a challenge needs 6 passes or more with the old module closed. A matching goal **without** rewards ends its stage at once: nothing of
 that stage is granted, and stage 0x17 or 5 follows (not in the shipped file). A CHALLENGE_POSITION goal that names a car never matches, because a = -1. The search in 0x499770 goes on behind the goal shown last; goals with the done bit are passed over.
+The reward bits of a goal have room for 192 rewards per objective; bits 192 to 199 would fall on the done bits. Only INITIALISATION has more (471) and its done bits are always set again before they are read, so nothing shows; the largest other objective, Competition, has 187.
 When a used profile is chosen (module 0xc), 0x499b00 sets the lost done bits of CHALLENGE_COUNT goals with alternatives again if one of their CHALLENGE items is open: nothing in the shipped file.
 The place in stages 3 and 4 is looked up by the *grid index* of the player's car (driver +0x2c, 0x527370), not by its entrant number; in a cup both are 0.
 
@@ -197,7 +198,7 @@ In a cup race the pause menu has CONTINUE, RACE RULES, OPTIONS, END RACE: **no R
   1st (255,249,135), 2nd and 3rd (165,233,239), locked (102,102,102). Focus opens on the last chosen cup. First visit shows the help box 0x1c5 (flag, section 7).
 - **CMPDS** (module 6, title COMPETITION DETAILS): ACCEPT = cup title; table ROUNDS / POSITION / POINTS, rows `"%d:"`, track text (region - name, full), place `1ST`..`6TH` or `-`, points (0 if not raced); `TOTAL POINTS: %d`; EASY/MEDIUM/HARD
   under the icon. `VEHICLE CLASS:` class text; `REWARDS:` the rewards of a win still missing: cars (short name, with " + LIVERY PACK" if the livery is missing too and the car has more than one), liveries, "COMPETITION CUP"; a line break follows each line if the goal has any later reward, also when that one writes nothing (so the shipped texts end with one: `"COMPETITION CUP\n"`).
-  With the shipped data: `COMPETITION CUP` until the cup is won. Afterwards the line is **empty in the same session** (the goal's done bit hides it, LIVE) and `COLLECTED` (0x1d2) after a restart, because done bits are not saved (LIVE: cup bit set, done bit clear, which is the state after loading -> COLLECTED).
+  With the shipped data: `COMPETITION CUP` until the cup is won. Afterwards the line is **empty in the same session** (the goal's done bit hides it, LIVE) and `COLLECTED` (0x1d2) after a restart, because done bits are not saved (LIVE, with a real save and a new start).
   With 1 or more rounds raced: key icon C + VIEW LEADERBOARD: C swaps the table for the standings (DRIVER / - / POINTS; label becomes VIEW ROUNDS) and back.
 - **0x44**: title FINISHING POSITIONS, `ROUND : n`; rows by place: number, car short name, the points of that place. **0x45**: COMPETITION STATUS, same `ROUND : n`, standings with total points. Player row (255,255,153), others (204,204,204).
   Column headers POSITION, VEHICLE, POINTS. Rows name cars, never drivers. (Module 0x46 COMPETITION RESULTS exists but nothing opens it.)
@@ -287,8 +288,8 @@ again at every entry until a result has been seen. (So this field *is* read, con
   reads 1, 3, 2, 4); shields theme 1..7 with the theme texts; cups 1..14 with the cup titles; trophies 1 CHALLENGE, 3 COMPETITION, 4 FR3: "SHUFFLE CHALLENGE TROPHY", "SHUFFLE COMPETITION TROPHY", "FORD RACING 3 SHUFFLE TROPHY".
 
 **Cheat** (ga_cheat.c, 0x49ff10; LIVE). Main menu (module 0x13) only: **hold C** and press UP, DOWN, LEFT, RIGHT, LEFT, DOWN, UP, RIGHT, DOWN, UP (table 0x591808 of key codes, 10 keys). Only the four arrow keys are listened to; a wrong arrow resets to the start (and is not itself taken as a first key); after a complete sequence it can be typed again; releasing C ends it.
-C only starts it while the main menu is open and not closing (0x49ff10), but the arrows are then followed until C goes up, also on another page (from the code).
-The menu cursor moves with the keys. Effect (0x4a0250): all bits of types 1, 2, 3, 4, 5, 6, 9, 10, 11, 12 (except trophy 2) set, every challenge result HARD, every cup 1st, points 280, rating 6; sound 0xb, speech UI_MAIN_CHEAT_ACTIVATED 0xaf, changed flag set (saved
+C only starts it while the main menu is open and not closing (0x49ff10). **While C is held nothing but the four arrows and the release of C is bound** (0x477a90 puts the key set 0x49ffe0 over that of the menu): the cursor stays where it is and Return does nothing (LIVE), so the page cannot change in the middle of it.
+Effect (0x4a0250): all bits of types 1, 2, 3, 4, 5, 6, 9, 10, 11, 12 (except trophy 2) set, every challenge result HARD, every cup 1st, points 280, rating 6; sound 0xb, speech UI_MAIN_CHEAT_ACTIVATED 0xaf, changed flag set (saved
 when the main menu is left). HARD goes to **all 148 cars**, not only the 28 with a challenge, and the 280 points are set, not counted: the next recount (any challenge won, any cup ended in place 1 to 3) gives 148 * 5 + 14 * 10 = **880** points, still rating 6 and 100% (EMU). Summary then: 100%, SHUFFLE LEGEND, 3/3. No other cheat exists; the profile's cheat flag is never set.
 
 ## 8. Not determined

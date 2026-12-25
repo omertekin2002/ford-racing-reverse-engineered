@@ -2,8 +2,10 @@
 """Test vectors for the progression part of fr3-career from the original's code on snap_race0 (control word 0x1e7f): random careers played through the
 gameflow's own functions (0x49b790 closes a module, 0x49a8e0 runs a stage, 0x4d05f0 opens DRIVER_RATING), with the shipped REWARD.DAT and with random
 goal lists; rating of every number of points; cheat keys; orders, texts and samples.
-  ~/.local/share/fr3-tools/venv/bin/python career-progression_vectors.py [RUNS]
-Output: rust/crates/fr3-career/tests/data/career-progression_{runs,tables}.txt"""
+  ~/.local/share/fr3-tools/venv/bin/python career-progression_vectors.py [RUNS [SEED [SLOT [TRIALS]]]]
+Third file: random states of all three profiles (results, unlock bits, done bits, cups in progress), made by the same generator here and in the test;
+then a few calls of the original on each, with profiles switched and reset in between.
+Output: rust/crates/fr3-career/tests/data/career-progression_{runs,tables,states}.txt"""
 
 import os
 import random
@@ -16,11 +18,12 @@ from emu import Emu
 
 R = os.path.realpath(os.path.dirname(os.path.abspath(__file__)) + "/../../..")
 OUT = R + "/rust/crates/fr3-career/tests/data/career-progression_"
-RUNS = int(sys.argv[1]) if len(sys.argv) > 1 else 42
+RUNS, SEED, SLOT, TRIALS = [int(a) for a in sys.argv[1:]] + [42, 11, 1, 400][
+    len(sys.argv) - 1 :
+]
 e = Emu(R + "/artifacts/reference/snap_race0", fpcw=0x1E7F)
 u = e.ru32
-rnd = random.Random(11)
-SLOT = 1
+rnd = random.Random(SEED)
 GF = u(0x5917B4)
 PROFILE, CUP = 0x8D9960 + SLOT * 0x1DC, 0x8F9C20 + SLOT * 0xAC
 CHAIN = 0x8D979C
@@ -200,6 +203,22 @@ def packed(values):
 
 
 def state():
+    if len(logged) == 1:
+        s = state_of(SLOT)
+    else:
+        s = {f"{k}.{name}": v for k in logged for name, v in state_of(k).items()}
+    diff = " ".join(
+        f"{k}={v.replace(' ', ',')}" for k, v in s.items() if last.get(k) != v
+    )
+    last.update(s)
+    return diff
+
+
+logged = [SLOT]  # profiles whose state goes into the file
+
+
+def state_of(SLOT):
+    PROFILE, CUP = 0x8D9960 + SLOT * 0x1DC, 0x8F9C20 + SLOT * 0xAC
     c = i32(CUP, 0xAC // 4)
     ch = i32(u(PROFILE + 0xB0), 148)
     s = {
@@ -216,11 +235,7 @@ def state():
     }
     for t in range(1, 13):
         s[f"open{t}"] = packed(b >> SLOT & 1 for b in e.r(bits[t], sizes[t]))
-    diff = " ".join(
-        f"{k}={v.replace(' ', ',')}" for k, v in s.items() if last.get(k) != v
-    )
-    last.update(s)
-    return diff
+    return s
 
 
 out = []
@@ -293,7 +308,7 @@ def rating_screen():
     on = [k for k, v in lit if v]
     log(
         "rating",
-        f"{u(0x8DB6A4) + 1} {u(0x8DB684)} "
+        f"{u(0x8DB6A4) + 1} {i32(0x8DB684)} "
         + "".join(str(int(k in on)) for k in range(3)),
     )
     if close(0xA) not in "23":
@@ -465,6 +480,7 @@ def own_goals():
 
 
 GOALS_SHIPPED = GOALS[0]
+out.append(f"slot {SLOT}||")
 out.append(f"current {u(u(GF + 0xC2C) + 4)} {TRACKS.index(u(GF + 0xC30))}||")
 e.save()
 for run in range(RUNS):
@@ -540,10 +556,217 @@ for run in range(RUNS):
         else:
             for k in range(1, 15):
                 pages(k)
-open(OUT + "runs.txt", "w").write("\n".join(out) + "\n")
+if RUNS:  # 0 leaves the file as it is
+    open(OUT + "runs.txt", "w").write("\n".join(out) + "\n")
+
+# ---------------------------------------------------------------- random states
+
+
+class Gen:
+    """The generator that the test has too."""
+
+    def __init__(self, seed):
+        self.x = seed
+
+    def __call__(self, n):
+        self.x = (self.x * 6364136223846793005 + 1442695040888963407) & (1 << 64) - 1
+        return (self.x >> 33) % n
+
+
+def use_slot(slot):
+    global SLOT, PROFILE, CUP
+    SLOT, PROFILE, CUP = slot, 0x8D9960 + slot * 0x1DC, 0x8F9C20 + slot * 0xAC
+    e.wu32(0x8D9830, slot)
+
+
+def random_state(seed):
+    g = Gen(seed)
+    lists = {t: bytearray(sizes[t]) for t in sizes}
+    done = [0] * len(GOALS[0])
+    for slot in range(3):
+        use_slot(slot)
+        for t in range(1, 13):
+            density = [0, 1, 5, 9, 10][g(5)]
+            for i in range(sizes[t]):
+                lists[t][i] |= int(g(10) < density) << slot
+        density = [0, 0, 3][g(3)]
+        for i in range(len(done)):
+            done[i] |= int(g(10) < density) << slot
+        kind = g(4)
+        r = [
+            0
+            if kind == 0 or kind != 2 and i not in CHALLENGES
+            else 3
+            if kind == 3
+            else g(4)
+            for i in range(148)
+        ]
+        e.wu32(u(PROFILE + 0xB0), *r)
+        kind = g(3)
+        r = [kind if kind < 2 else g(7) for _ in range(14)]
+        e.wu32(u(PROFILE + 0xAC) + 4, *r)
+        if g(3):
+            e.call(0x4A22A0)
+        else:  # points and rating that do not belong together
+            e.wu32(PROFILE + 0xBC, g(900), 1 + g(6))
+        e.wu32(PROFILE + 0x88, 1 + g(3))
+        e.wu32(PROFILE + 0x90, *(g(2) for _ in range(4)))
+        e.call(0x5271C0, eax=slot)
+        if g(4):
+            cup = g(14)
+            car, record = g(148), CUPS[cup] + 0x20
+            letter = LETTERS[car][g(len(LETTERS[car]))]
+            raced = g(i32(record + 0x7C) + 1)
+            e.wu32(CUP, 1, car, cup + 1, raced, letter, CARS[car] + 0x20, record)
+            for n in range(raced):
+                p = list(range(1, 7))
+                for i in range(5, 0, -1):
+                    j = g(i + 1)
+                    p[i], p[j] = p[j], p[i]
+                for k in range(6):
+                    e.wu32(CUP + 0x1C + k * 0x18 + n * 4, p[k])
+    for t, b in lists.items():
+        e.w(bits[t], bytes(b))
+    for n, d in zip(GOALS[0], done, strict=True):
+        # rewards 192..199 of an objective share this byte with the done bits (INITIALISATION, always done)
+        if u(n + 0x20) != 7:
+            e.w(n + 0x9C, bytes([d]))
+    e.wu32(GF + 0xC98, g(2) << 1)
+    use_slot(g(3))
+
+
+def select(k):
+    e.wu32(GF + 0xC34, k)
+    out.append(f"select {k}||")
+
+
+def grant():
+    c = rnd.choice(CHALLENGES + [0, 62, 147])
+    e.wu32(GF + 0xC24, CARS[c])
+    select(rnd.randrange(1, 15))
+    t = rnd.choice([1, 2, 2, 3, 3, 4, 4, 4, 5, 5, 6, 7, 8, 9])
+    a = {2: rnd.choice([-1, c]), 3: rnd.randrange(1, 8), 4: rnd.randrange(1, 15),
+         5: rnd.randrange(1, 15), 6: 14, 8: 7}.get(t, rnd.randrange(30))  # fmt: skip
+    b = {2: rnd.choice([1, 1, 6]), 3: 4, 6: rnd.choice([27, 28])}.get(
+        t, rnd.randrange(1, 7)
+    )
+    v = {2: rnd.randrange(1, 4), 3: rnd.choice([3, 4])}.get(t, 0)
+    block = rnd.choice([0, 0, 0, 1])
+    e.call(0x499670, eax=t, edx=a & 0xFFFFFFFF, ebx=b, ecx=v, stack=[block])
+    log(f"grant {c} {t} {a} {b} {v} {block}")
+
+
+def results(flow, kind):
+    """RACE_RESULTS of another kind of game closes."""
+    e.wu32(GF + 0xB90, flow)
+    e.wu32(GF + 0xB98, kind)
+    has_table[0] = rnd.randrange(2)
+    route.clear()
+    e.wu32(GF + 0xBA0, 0x18)
+    e.wu32(GF + 0xBA8, 0x3A)
+    e.call(0x49B790, eax=0x3A)
+    e.wu32(GF + 0xB90, 2)
+    route.clear()
+
+
+def network():
+    n = rnd.randrange(1, 7)
+    me, place = rnd.randrange(n), rnd.choice([-1, 1, 1, 2, 3, 4, 5, 6])
+    e.wu32(0x5924E8, n)
+    for i in range(n):
+        p = place if i == me else rnd.choice([-1, 1, 2, 3, 4, 5, 6])
+        e.wu32(0x8E1660 + i * 0x30, 100 + i, rnd.randrange(400), p & 0xFFFFFFFF)
+    member, inner = e.alloc(0x20), e.alloc(0x200)
+    e.wu32(0x591364, member)
+    e.wu32(member + 0xC, inner)
+    e.wu32(inner + 0x104, 100 + me)
+    results(6, 0)
+    log(
+        f"network {place}",
+        f"{' '.join(map(str, i32(PROFILE + 0xC8, 3)))} {i32(PROFILE + 0xC4)}",
+    )
+
+
+def step():
+    w = rnd.random()
+    if w < 0.12:
+        grant()
+    elif w < 0.17:
+        network()
+    elif w < 0.2:
+        flow, kind = rnd.choice([(1, 0), (3, 0), (2, 3)])
+        results(flow, kind)
+        log(f"results {flow} {kind}")
+    elif w < 0.29:
+        use_slot(rnd.randrange(3))
+        e.call(0x499B00, eax=SLOT)
+        log(f"use {SLOT}")
+    elif w < 0.31:
+        k = rnd.randrange(3)
+        e.call(0x4A0A70, eax=k)
+        log(f"reset {k}")
+    elif w < 0.33:
+        cheat()
+    elif w < 0.4:
+        for k in rnd.sample(range(1, 15), 5):
+            pages(k)
+    elif w < 0.45:
+        v = [e.call(f).eax for f in (0x4A10C0, 0x4A1140)]
+        log("numbers", " ".join(str(signed(x)) for x in v))
+    elif w < 0.5:
+        # which challenges are won in the theme of a car
+        c = rnd.choice(CHALLENGES)
+        p = e.alloc(8)
+        e.call(0x49C460, eax=u(CARS[c] + 0x17C), edx=p, ebx=p + 4)
+        log(
+            f"theme {u(CARS[c] + 0x17C)}",
+            f"{i32(p)} {i32(p + 4)} "
+            + " ".join(str(e.call(0x4A2760, eax=r).eax) for r in range(1, 4)),
+        )
+    elif w < 0.7:
+        challenge(rnd.choice(CHALLENGES), rnd.randrange(1, 4), int(rnd.random() < 0.85))
+    elif not i32(CUP) or w < 0.75:
+        choose(rnd.randrange(1, 15))
+    elif w < 0.8:
+        select(i32(CUP + 8))
+        retire()
+    elif e.call(0x527310).eax:
+        select(i32(CUP + 8))
+        for _ in range(rnd.choice([1, 6])):
+            if not e.call(0x527310).eax:
+                break
+            e.call(0x527770)
+            log("round", race())
+            cup_round(rnd.sample(range(1, 7), 6), int(rnd.random() < 0.8))
+    else:  # loaded with all of its rounds raced
+        select(i32(CUP + 8))
+        e.call(0x527630)
+        e.wu32(GF + 0xB98, 1)
+        e.wu32(GF + 0xC24, u(CUP + 0x14) - 0x20)
+        log("last")
+        if close(0x48) == "18:a":
+            rating_screen()
+        chain()
+
+
+e.hook(0x5324E0, lambda e: 0)  # default records: slow, compared by tests/save.rs
+out = [out[1]]
+logged[:] = [0, 1, 2]
+for trial in range(TRIALS):
+    e.restore()
+    e.heap = e.base + 0x100000
+    GOALS[0] = GOALS_SHIPPED
+    last.clear()
+    seed = SEED * 100000 + trial
+    random_state(seed)
+    log(f"random {seed}")
+    for _ in range(6):
+        step()
+open(OUT + "states.txt", "w").write("\n".join(out) + "\n")
 
 # ---------------------------------------------------------------- tables
 e.restore()
+use_slot(1)
 GOALS[0] = GOALS_SHIPPED
 out = []
 for p in range(0, 1000):
@@ -581,6 +804,16 @@ out.append("shields " + " ".join(map(str, u(0x4C5B28, 7))))
 out.append("trophies " + " ".join(map(str, u(0x4C5B44, 3))))
 for t in (1, 3, 4):
     out.append(f"trophy {t} {text(e.call(0x4A27F0, eax=12, edx=t).eax)}")
+    text_id = {1: 0x4C19E0, 3: 0x4C1A77, 4: 0x4C1A6D}[t]
+    out.append(f"trophy_text {t} {u(text_id)}")
+for page, a in ((1, 0x4AC01B), (2, 0x4ADBF5), (3, 0x4AF16C), (4, 0x4ADB6A)):
+    # mov eax, page; call 0x4a0db0; ..; mov eax, text; ..; mov eax, sample; call 0x51d5d0
+    code = e.r(a, 64)
+    values = [
+        struct.unpack_from("<I", code, i + 1)[0] for i in range(48) if code[i] == 0xB8
+    ]
+    assert values[0] == page
+    out.append("help " + " ".join(map(str, values)))
 out.append("cup_points " + " ".join(str(e.call(0x527440, eax=p).eax) for p in range(1, 7)))  # fmt: skip
 e.call(0x4A0A70, eax=SLOT)
 for t in (5, 11, 12, 1):
@@ -624,4 +857,4 @@ for _ in range(300):
     out.append(f"cheat {keys} {result}")
 assert not bad, bad
 open(OUT + "tables.txt", "w").write("\n".join(out) + "\n")
-print([os.path.getsize(OUT + f) for f in ("runs.txt", "tables.txt")])
+print([os.path.getsize(OUT + f) for f in ("runs.txt", "states.txt", "tables.txt")])

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Checks of cup round places, ESC, the reward chain and the COMPETITION CUP line in the live original.
-progression_check.py N OUTDIR overtake | racing | late | chain | esc"""
+progression_check.py N OUTDIR overtake | racing | late | chain | esc | last | restart | held
+last: the last round of cup 14 not finished, second in the end. restart: a won cup saved, then its details after a new start. held: C held on the main menu: do the
+arrows move the cursor, does Return leave the page in the middle of the cheat?"""
 
 import os
 import struct
@@ -62,20 +64,33 @@ def torace(live):
 
 
 def quit_race(live):
+    """END RACE; again if a slow machine lost a key."""
+    for _ in range(4):
+        end_race(live)
+        if live.mod() == 0x3A:
+            return
+
+
+def end_race(live):
+    def paused():
+        return live.gf(0xBA0) == 0x18 and live.mod() == 0x35 and live.u(0x591A80) == 4
+
     for _ in range(8):
-        if live.mod() == 0x35:
+        if paused():
             break
-        live.r.key("Escape")
-        live.wait(lambda: live.mod() == 0x35, 2)
-    live.go(0x35)
-    live.r.key("Up")
-    time.sleep(1.5)
-    live.r.key("Return")
+        live.r.key("Escape:.4")
+        live.wait(paused, 4)
+    time.sleep(2)
+    live.r.key("Up:.4")
+    time.sleep(2)
+    live.shot("endrace")
+    live.r.key("Return:.4")
     time.sleep(3)
-    live.r.key("Left")
-    time.sleep(1.5)
-    live.r.key("Return")
-    live.go(0x3A, 30)
+    live.r.key("Left:.4")
+    time.sleep(2)
+    live.shot("question")
+    live.r.key("Return:.4")
+    live.go(0x3A, 25)
 
 
 def press(live, key, m, n=12):
@@ -138,6 +153,96 @@ def main():
     )  # slow frames lose short presses
     try:
         begin(live)
+        if what == "held":
+            live.r.key("Escape")
+            live.go(0x13)
+            keys = ["Up", "Down", "Left", "Right", "Left", "Down", "Up", "Right", "Down", "Up"]  # fmt: skip
+            live.r.xdo("keydown", "c")
+            time.sleep(0.6)
+            live.r.key("Down", "Down")
+            live.say("wrong keys", [live.i(0x591834 + 4 * j) for j in range(3)])
+            live.shot("cursor")
+            for i, k in enumerate(keys):
+                live.r.key(k)
+                live.say(k, live.mod(), [live.i(0x591834 + 4 * j) for j in range(3)])
+                if i == 3:
+                    live.r.key("Return")
+                    time.sleep(3)
+                    live.say("page", live.mod())
+                    live.shot("page")
+            live.r.xdo("keyup", "c")
+            time.sleep(1)
+            live.say([live.i(0x591834 + 4 * j) for j in range(3)], live.points())
+            live.shot("held")
+        if what == "last":
+            slot = live.i(0x8D9830)
+            pr, cup = 0x8D9960 + slot * 0x1DC, 0x8F9C20 + slot * 0xAC
+            [live.w(pr + 0x8C + 4 * i, 1) for i in range(1, 5)]
+            press(live, "Return", 7)
+            time.sleep(1)
+            for _ in range(13):
+                live.r.key("Right")
+                time.sleep(0.5)
+            live.shot("cmpsl")
+            press(live, "Return", 6)
+            live.say(live.cup())
+            # five rounds raced: the player second in all of them, rival 1 first, rival 2 third
+            for k, places in enumerate(((2,) * 5, (1,) * 5, (3,) * 5, (4,) * 5, (5,) * 5, (6,) * 5)):  # fmt: skip
+                live.w(cup + 0x1C + k * 0x18, *places)
+            live.r.key("Escape")
+            live.go(7)
+            live.w(cup + 0xC, 5)
+            time.sleep(1)
+            live.shot("inprogress")
+            press(live, "Return", 6)
+            live.shot("cmpds")
+            for _ in range(20):
+                if live.gf(0xC10) == 3 and live.gf(0xBA0) == 0xF:
+                    break
+                if live.gf(0xBA0) == 0x18:
+                    live.r.key("Return")
+                time.sleep(2)
+            live.wait(lambda: live.gf(0xC10) == 3 and live.gf(0xBA0) == 0xF, 60)
+            time.sleep(1)
+            quit_race(live)  # did not finish: sixth
+            old = None
+            for _ in range(60):
+                m = live.mod()
+                g = live.u(0x8D97A4) if m == 0x3B else 0
+                if (m, g) != old:
+                    time.sleep(1.5)
+                    live.shot(f"m{m:02x}")
+                    live.say("reward", (live.i(g), live.i(g + 4)) if g else None, live.points(), live.cup())  # fmt: skip
+                    old = m, g
+                if live.mod() == 7:
+                    break
+                live.r.key("Return")
+                time.sleep(1.5)
+        if what == "restart":
+            # cup 14 won by hand and saved with the changed flag, which is read when the main menu closes; then the game starts again
+            slot = live.i(0x8D9830)
+            pr = 0x8D9960 + slot * 0x1DC
+            unlock(live, 4, 14)
+            live.w(live.u(pr + 0xAC) + 14 * 4, 1)
+            [live.w(pr + 0x8C + 4 * i, 1) for i in range(1, 5)]
+            live.r.key("Escape")
+            live.go(0x13)
+            live.w(live.u(0x5917B4) + 0xC98, 2)
+            live.r.key("Return")
+            time.sleep(10)
+            live.shot("saved")
+            live.r.stop()
+            begin(live)
+            press(live, "Return", 7)
+            time.sleep(1)
+            for _ in range(13):
+                live.r.key("Right")
+                time.sleep(0.6)
+            live.shot("restarted")
+            press(live, "Return", 6)
+            time.sleep(1)
+            live.shot("details")
+            live.say(live.cup())
         if what == "esc":
             cupcar(live, ())
             live.r.key("Escape")

@@ -8,15 +8,13 @@ use fr3_career::Career;
 use fr3_career::challenge::*;
 use fr3_career::cheat::{Arrow, Cheat};
 use fr3_career::content::{GoalRule, Objective};
-use fr3_career::cup::{Finisher, points_for};
+use fr3_career::cup::{CupProgress, Finisher, points_for};
 use fr3_career::details::{HelpPage, cabinet, trophy_info};
 use fr3_career::race_setup::{Flow, Race};
 use fr3_career::rating::{self, Kind, row_shares};
-use fr3_career::rewards::{Chain, Current, GoalsDone, Reward, Step};
+use fr3_career::rewards::{Chain, Current, Goal, GoalsDone, Reward, Step, grant};
 use fr3_career::unlock::Item;
 use std::collections::BTreeMap;
-
-const SLOT: usize = 1;
 
 fn numbers(s: &str) -> Vec<i32> {
     s.split([' ', ','])
@@ -30,9 +28,9 @@ fn join<T: ToString>(items: impl IntoIterator<Item = T>, by: &str) -> String {
 }
 
 /// Bits of the slot as one hexadecimal number.
-fn packed(bytes: &[u8]) -> String {
+fn packed(bytes: &[u8], slot: usize) -> String {
     let nibbles = bytes.chunks(4).map(|c| {
-        let n = c.iter().enumerate().map(|(i, b)| u32::from(b >> SLOT & 1) << i).sum();
+        let n = c.iter().enumerate().map(|(i, b)| u32::from(b >> slot & 1) << i).sum();
         char::from_digit(n, 16).unwrap()
     });
     let text: String = nibbles.collect::<Vec<_>>().into_iter().rev().collect();
@@ -41,9 +39,9 @@ fn packed(bytes: &[u8]) -> String {
 }
 
 /// The parts of the state, written as in the file.
-fn state(c: &Career) -> BTreeMap<String, String> {
-    let p = &c.profiles[SLOT];
-    let cup = &c.cups[SLOT];
+fn state(c: &Career, slot: usize) -> BTreeMap<String, String> {
+    let p = &c.profiles[slot];
+    let cup = &c.cups[slot];
     let mut s = BTreeMap::new();
     let mut put = |k: &str, v: String| {
         s.insert(k.to_owned(), v);
@@ -71,10 +69,10 @@ fn state(c: &Career) -> BTreeMap<String, String> {
     put("rating", format!("{},{}", p.rating_points, p.rating));
     put("level", p.level.to_string());
     put("help", join(&p.help_seen[1..], ","));
-    put("done", packed(&c.goals_done.0));
+    put("done", packed(&c.goals_done.0, slot));
     put("changed", u8::from(c.changed).to_string());
     for (t, list) in c.unlocks.lists.iter().enumerate().skip(1) {
-        put(&format!("open{t}"), packed(list));
+        put(&format!("open{t}"), packed(list, slot));
     }
     s
 }
@@ -143,13 +141,15 @@ fn run_chain(chain: &mut Chain, c: &mut Career, current: &Current, expected: &st
     }
 }
 
-#[test]
-fn careers() {
-    let text = String::from_utf8(common::data("career-progression_runs.txt")).unwrap();
+/// Plays a file of the probe and compares the state after each step. Gives the number of steps by name.
+fn play(file: &str) -> BTreeMap<String, i32> {
+    let text = String::from_utf8(common::data(file)).unwrap();
     let mut fresh = Career::new(&common::game, 0).unwrap();
-    fresh.current = Some(SLOT);
-    let shipped = fresh.clone();
-    let mut c = shipped.clone();
+    // Without a slot in the first line, the states of all three profiles are compared.
+    let mut slot = 1;
+    let mut all = true;
+    fresh.current = Some(slot);
+    let mut c = fresh.clone();
     let mut current = Current::default();
     let mut expected = BTreeMap::new();
     let lines: Vec<&str> = text.lines().collect();
@@ -166,10 +166,15 @@ fn careers() {
                 (current.mode, current.track) = (v[0], v[1] as usize);
                 continue;
             }
+            "slot" => {
+                (slot, all) = (rest.parse().unwrap(), false);
+                continue;
+            }
             "new" => {
-                c = shipped.clone();
+                c = fresh.clone();
+                c.current = Some(slot);
                 c.rng = Lcg(1);
-                c.reset_profile(SLOT);
+                c.reset_profile(slot);
                 expected.clear();
                 (current.car, current.cup) = (c.content.challenges()[0], 0);
                 String::new()
@@ -183,10 +188,73 @@ fn careers() {
             "set" => {
                 let v = numbers(rest);
                 let kind = Item::from_number(v[0]).unwrap();
-                c.unlocks.set(SLOT, kind, v[1] as usize, v[2] == 1);
+                c.unlocks.set(slot, kind, v[1] as usize, v[2] == 1);
                 continue;
             }
             "start" => String::new(),
+            "random" => {
+                c = fresh.clone();
+                expected.clear();
+                slot = random_state(&mut c, rest.parse().unwrap());
+                String::new()
+            }
+            "select" => {
+                current.cup = numbers(rest)[0];
+                continue;
+            }
+            "use" => {
+                slot = rest.parse().unwrap();
+                c.current = Some(slot);
+                c.mark_done_choices();
+                String::new()
+            }
+            "reset" => {
+                c.reset_profile(rest.parse().unwrap());
+                String::new()
+            }
+            "grant" => {
+                let v = numbers(rest);
+                current.car = v[0] as usize;
+                let goal = match v[1] {
+                    1 => Goal::ChallengeCount(v[2]),
+                    2 => Goal::ChallengePosition(v[2], v[3], v[4]),
+                    3 => Goal::ChallengeTheme(v[2], v[3], v[4]),
+                    4 => Goal::CompetitionPosition(v[2], v[3]),
+                    5 => Goal::RoundPosition(v[2], v[3]),
+                    6 => Goal::CupAndTokenCount(v[2], v[3]),
+                    7 => Goal::Initialisation,
+                    8 => Goal::ShieldCount(v[2]),
+                    _ => Goal::TokenCount(v[2]),
+                };
+                grant(&mut c, &current, goal, v[5] as usize);
+                String::new()
+            }
+            "results" => {
+                c.results_seen(match rest {
+                    "1 0" => Flow::Quick,
+                    "3 0" => Flow::SplitScreen,
+                    _ => Flow::Collection,
+                });
+                String::new()
+            }
+            "network" => {
+                c.results_seen(Flow::Network);
+                c.network_result(numbers(rest)[0]);
+                let p = &c.profiles[slot];
+                format!("{} {}", join(p.online_places, " "), p.online_points)
+            }
+            "numbers" => {
+                let p = &c.profiles[slot];
+                format!("{} {}", p.rating_bar(), p.percent_complete())
+            }
+            "theme" => {
+                let (all, won) = c.theme_progress(numbers(rest)[0]);
+                format!("{all} {won} {}", join((1..4).map(|r| c.challenges_won(r)), " "))
+            }
+            "last" => {
+                (current.car, current.single_type) = (c.cups[slot].car as usize, 1);
+                String::new()
+            }
             "cheat" => {
                 c.unlock_everything();
                 String::new()
@@ -199,7 +267,7 @@ fn careers() {
                 let v = numbers(rest);
                 (car, won, table) = (v[0] as usize, v[2] == 1, v[3] == 1);
                 (current.car, current.single_type) = (car, 2);
-                c.profiles[SLOT].level = v[1];
+                c.profiles[slot].level = v[1];
                 String::new()
             }
             "page" => {
@@ -224,11 +292,11 @@ fn careers() {
             "places" => {
                 // The round itself was stored when RACE_RESULTS closed, one line before.
                 let mut cars = finishers(rest);
-                let before = c.cups[SLOT].clone();
+                let before = c.cups[slot].clone();
                 c.record_cup_round(&mut cars, rest.ends_with('1'));
-                assert_eq!(c.cups[SLOT], before);
+                assert_eq!(c.cups[slot], before);
                 cars.sort_by_key(|c| c.entrant);
-                let table = c.cups[SLOT].round_table();
+                let table = c.cups[slot].round_table();
                 for (i, &(entrant, points)) in table.iter().enumerate() {
                     assert_eq!(cars[entrant].position, i as i32 + 1);
                     assert_eq!(points, points_for(i as i32 + 1));
@@ -236,9 +304,9 @@ fn careers() {
                 join(cars.iter().map(|c| c.position), " ")
             }
             "standings" => {
-                let table = c.cups[SLOT].standings();
+                let table = c.cups[slot].standings();
                 for (i, &(entrant, _)) in table.iter().enumerate() {
-                    assert_eq!(c.cups[SLOT].place(entrant), i as i32 + 1);
+                    assert_eq!(c.cups[slot].place(entrant), i as i32 + 1);
                 }
                 join(table.iter().map(|(e, p)| format!("{e}:{p}")), " ")
             }
@@ -283,7 +351,7 @@ fn careers() {
                     "3".to_owned()
                 }
                 ("a", _) => {
-                    chain = Some(Chain::challenge(won, c.profiles[SLOT].level));
+                    chain = Some(Chain::challenge(won, c.profiles[slot].level));
                     "2".to_owned()
                 }
                 ("3a" | "16", 2) => {
@@ -297,7 +365,7 @@ fn careers() {
                         "18:a".to_owned()
                     } else {
                         c.finish_challenge(car, won);
-                        chain = Some(Chain::challenge(won, c.profiles[SLOT].level));
+                        chain = Some(Chain::challenge(won, c.profiles[slot].level));
                         "2".to_owned()
                     }
                 }
@@ -306,11 +374,11 @@ fn careers() {
             _ => panic!("{line}"),
         };
         if matches!(name, "choose" | "round" | "retire") {
-            current.car = c.cups[SLOT].car as usize;
+            current.car = c.cups[slot].car as usize;
             // The race lists the participants from the last one added.
             let race = c.cup_round().unwrap();
             for (i, e) in race.entrants.iter().rev().enumerate() {
-                assert_eq!(c.cups[SLOT].entrant_car(&c.content, i), Some(e.car));
+                assert_eq!(c.cups[slot].entrant_car(&c.content, i), Some(e.car));
             }
         }
         assert_eq!(result, f[1], "line {}: {line}", n + 1);
@@ -318,10 +386,161 @@ fn careers() {
             let (k, v) = part.split_once('=').unwrap();
             expected.insert(k.to_owned(), v.to_owned());
         }
-        assert_eq!(state(&c), expected, "line {}: {}", n + 1, f[0]);
+        let now: BTreeMap<_, _> = if all {
+            let of = |s: usize| state(&c, s).into_iter().map(move |(k, v)| (format!("{s}.{k}"), v));
+            (0..3).flat_map(of).collect()
+        } else {
+            state(&c, slot)
+        };
+        for (name, value) in &expected {
+            assert_eq!(now.get(name), Some(value), "{name} in line {}: {}", n + 1, f[0]);
+        }
+        assert_eq!(now.len(), expected.len());
     }
     println!("{steps:?} shown {shown:?}");
+    steps
+}
+
+/// The generator of the probe's random states.
+struct Gen(u64);
+
+impl Gen {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        ((self.0 >> 33) % n as u64) as usize
+    }
+}
+
+/// `random_state` of the probe: all three profiles; gives the one in use.
+fn random_state(c: &mut Career, seed: u64) -> usize {
+    let mut g = Gen(seed);
+    let challenges = c.content.challenges();
+    for slot in 0..3 {
+        c.current = Some(slot);
+        for number in 1..=12 {
+            let kind = Item::from_number(number).unwrap();
+            let density = [0, 1, 5, 9, 10][g.below(5)];
+            for i in 0..c.unlocks.size(kind) {
+                c.unlocks.set(slot, kind, i, g.below(10) < density);
+            }
+        }
+        let density = [0, 0, 3][g.below(3)];
+        let kinds = c.content.objectives.iter().flat_map(|o| o.goals.iter().map(|g| g.kind));
+        for (done, kind) in c.goals_done.0.iter_mut().zip(kinds) {
+            let on = g.below(10) < density || kind == 7; // the goal of a new profile always is
+            *done = *done & !(1 << slot) | u8::from(on) << slot;
+        }
+        let kind = g.below(4);
+        for (car, result) in c.profiles[slot].challenge_results.iter_mut().enumerate() {
+            *result = match kind {
+                0 => 0,
+                1 | 3 if !challenges.contains(&car) => 0,
+                3 => 3,
+                _ => g.below(4) as i32,
+            };
+        }
+        let kind = g.below(3);
+        for result in &mut c.profiles[slot].cup_results[1..] {
+            *result = if kind < 2 { kind } else { g.below(7) } as i32;
+        }
+        if g.below(3) != 0 {
+            c.update_rating();
+        } else {
+            c.profiles[slot].rating_points = g.below(900) as i32;
+            c.profiles[slot].rating = 1 + g.below(6) as i32;
+        }
+        c.profiles[slot].level = 1 + g.below(3) as i32;
+        for help in &mut c.profiles[slot].help_seen[1..] {
+            *help = g.below(2) as i32;
+        }
+        c.cups[slot] = CupProgress {
+            car: -1,
+            ..CupProgress::default()
+        };
+        if g.below(4) != 0 {
+            let (cup, car) = (g.below(14), g.below(148));
+            let liveries = &c.content.cars[car].liveries;
+            let livery = liveries[g.below(liveries.len())].letter;
+            let raced = g.below(c.content.cups[cup].rounds.len() + 1);
+            let mut places = [[0; 6]; 6];
+            for round in 0..raced {
+                let mut order = [1, 2, 3, 4, 5, 6];
+                for i in (1..6).rev() {
+                    order.swap(i, g.below(i + 1));
+                }
+                for (row, place) in places.iter_mut().zip(order) {
+                    row[round] = place;
+                }
+            }
+            c.cups[slot] = CupProgress {
+                active: true,
+                car: car as i32,
+                cup: cup as i32 + 1,
+                rounds_raced: raced as i32,
+                livery: i32::from(livery),
+                places,
+            };
+        }
+    }
+    c.changed = g.below(2) == 1;
+    let slot = g.below(3);
+    c.current = Some(slot);
+    slot
+}
+
+/// Whole careers from a new profile, a third of them with random goal lists.
+#[test]
+fn careers() {
+    let steps = play("career-progression_runs.txt");
     assert!(steps["chain"] > 1000 && steps["close"] > 2000 && steps["goals"] >= 10);
+}
+
+/// The running original (`progression_check.py last`): cup 14 with five rounds raced, END RACE in the sixth. The player was
+/// last on the grid and stays sixth, second in the end: rating screen, then the trophy of the competitions and nothing else.
+#[test]
+fn live_cup_14() {
+    let mut c = Career::new(&common::game, 0).unwrap();
+    c.current = Some(0);
+    c.choose_cup(14).unwrap();
+    let car = c.cups[0].car as usize;
+    c.cups[0].rounds_raced = 5;
+    for (entrant, place) in [2, 1, 3, 4, 5, 6].into_iter().enumerate() {
+        c.cups[0].places[entrant][..5].fill(place);
+    }
+    let round = c.cup_round().unwrap();
+    assert_eq!((round.mode, round.laps, round.level), (1, 4, 3));
+    // The rivals crossed the line in the order of the file.
+    let mut cars = finishers("0:6 1:1 2:2 3:3 4:4 5:5");
+    c.record_cup_round(&mut cars, false);
+    let current = Current {
+        car,
+        cup: 14,
+        mode: 1,
+        track: round.track,
+        single_type: 1,
+    };
+    assert_eq!(run_chain(&mut Chain::round(&c), &mut c, &current, ""), ". >18");
+    assert_eq!(
+        c.cups[0].standings(),
+        [(1, 60), (0, 30), (2, 26), (3, 14), (4, 7), (5, 1)]
+    );
+    assert!(!c.cup_rounds_left() && c.cup_is_better());
+    c.award_cup();
+    assert_eq!(state(&c, 0)["rating"], "6,1");
+    let shown = run_chain(&mut Chain::competition(&c), &mut c, &current, "");
+    let shown: Vec<&str> = shown.split(' ').filter(|w| w.contains('+')).collect();
+    assert_eq!(shown, ["12:3+-"]);
+    assert_eq!(c.cup_status(14).text(), 0x490);
+}
+
+/// Random states of all three profiles, a few steps from each; the other profiles must stay as they are.
+#[test]
+fn random_states() {
+    let steps = play("career-progression_states.txt");
+    assert!(steps["random"] >= 300 && steps["grant"] > 100 && steps["last"] > 20 && steps["use"] > 100);
 }
 
 /// `entrant:position` of each car, then whether the player finished.
@@ -340,6 +559,7 @@ fn finishers(text: &str) -> Vec<Finisher> {
 
 #[test]
 fn tables() {
+    const SLOT: usize = 1;
     let text = String::from_utf8(common::data("career-progression_tables.txt")).unwrap();
     let mut c = Career::new(&common::game, 0).unwrap();
     c.current = Some(SLOT);
@@ -378,6 +598,12 @@ fn tables() {
             "tokens" => assert_eq!(join(cabinet(&c.content, Item::Token), " "), rest),
             "shields" => assert_eq!(join(cabinet(&c.content, Item::Shield), " "), rest),
             "trophies" => assert_eq!(join(cabinet(&c.content, Item::Trophy), " "), rest),
+            "trophy_text" => assert_eq!(trophy_info(v(0) as usize).0, v(1)),
+            "help" => {
+                use HelpPage::*;
+                let page = [Challenge, Collection, Competition, SplitScreen][v(0) as usize - 1];
+                assert_eq!((page as i32, page.info()), (v(0), (v(1), v(2))));
+            }
             "trophy" => assert_eq!(trophy_info(v(0) as usize).1, f[1]),
             "cup_points" => assert_eq!(join((1..7).map(points_for), " "), rest),
             "count" => {

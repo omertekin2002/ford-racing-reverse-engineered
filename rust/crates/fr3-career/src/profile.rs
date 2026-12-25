@@ -312,6 +312,14 @@ impl Career {
         (if mine { own } else { letters }, texts.get(car.unwrap_or(0)))
     }
 
+    /// 0x4a22c0, when RACE_RESULTS of a network game closes: counts a place 1 to 3; -1 is no place. The ranking points that
+    /// the original computes here are never read or stored (`multiplayer.md` 8.4).
+    pub fn network_result(&mut self, place: i32) {
+        if let (Some(p), 1..=3) = (self.profile_mut(), place) {
+            p.online_places[place as usize - 1] += 1;
+        }
+    }
+
     /// 0x4ec810: offers a player's best lap in s to the records of the profile in use; 0 = no lap. When the race is over,
     /// and also on END RACE and RESTART, but not from a replay. Returns whether it entered the table.
     pub fn offer_lap(&mut self, track: usize, car: usize, best_lap: f32) -> bool {

@@ -42,13 +42,14 @@ impl Cheat {
         }
     }
 
-    /// 0x49ff80: C goes up, wherever the player is by now.
+    /// 0x49ff80: C goes up.
     pub fn end(&mut self) {
         *self = Self::default();
     }
 
-    /// 0x4a0100: an arrow goes down; true with the last one: then [`Career::unlock_everything`]. A wrong one starts again
-    /// and is not taken as the first. The menu gets the keys too.
+    /// 0x4a0100: an arrow goes down (repeats of a held key do not count); true with the last one: then
+    /// [`Career::unlock_everything`]. A wrong one starts again and is not taken as the first. While C is held the menu gets no keys at all: the input has only the arrows and the
+    /// release of C bound (0x49ffe0, `Context::CheatCode` of `fr3-input`).
     pub fn key(&mut self, arrow: Arrow) -> bool {
         if !self.listening {
             return false;
