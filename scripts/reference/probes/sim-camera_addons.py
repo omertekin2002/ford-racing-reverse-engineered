@@ -4,7 +4,8 @@ PY sim-camera_addons.py SNAPSHOT OUT    (P: addresses of the DLL at 0x10000000, 
 
 between  from[16] to[16] f wait | out[16]
 keys     dt mask dx dy | on hidden frozen fov | matrix[16] of the picture that follows (the game's camera while it is off)
-         The first line of a flight is  camera  m[16].  mask: bits in the order of `Keys` in camera/free.rs."""
+         The first line of a flight is  camera  m[16].  mask: bits in the order of `Keys` in camera/free.rs,
+         then 1 << 17 = no race is loaded."""
 
 import math
 import random
@@ -164,8 +165,9 @@ def main():
             Z=0x100C95E8, C=0x100C95EC, X=0x100C95F0).items()}  # fmt: skip
     code.update({k: ord(k) for k in "WSADQE"}, SHIFT=0x10, ALT=0x12)
     lines.append(f"# keys {code}")
-    assert e.ru32(p.there(0x592270))
-    for flight in range(6):
+    race = e.ru32(p.there(0x592270))
+    assert race
+    for flight in range(9):
         e.w(P(0x100C95B4), bytes(24))
         e.w(P(0x100C9AB8), bytes(256))
         e.wf32(P(0x100C960C), 90.0)
@@ -181,12 +183,15 @@ def main():
             if i == 2:
                 mask |= 1
             elif i % 4 == 0:
-                mask = rng.getrandbits(17) & rng.getrandbits(17) & ~3
+                mask = mask & 1 << 17 | rng.getrandbits(17) & rng.getrandbits(17) & ~3
                 if i % 32 == 24:
                     mask |= 2
                 if i % 40 == 36:
                     mask |= 1
             mask &= ~8 if flight % 2 else ~0
+            if flight > 5 and rng.random() < 0.3:
+                mask ^= 1 << 17  # no race is loaded
+            e.wu32(p.there(0x592270), 0 if mask >> 17 & 1 else race)
             dt = rng.choice((0.0083, 0.0166, 0.0333, 0.25))
             p.now += round(dt * FREQ)
             dx, dy = (

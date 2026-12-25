@@ -2,7 +2,7 @@
 
 Evidence: machine code of `game/fr3.exe` (addresses below), emulation of it on `snap_race0` (`scripts/reference/probes/camera_port.py`: a Python port that matches the original to
 1e-4 over 120 ticks), live runs (`camera_live.py`), emulated key handlers (`camera_cycle.py`), model files (`camera_records.py`). Vectors: `scripts/reference/probes/camera_vectors.json`.
-**Port:** `rust/crates/fr3-sim/src/camera/`, equal bit for bit to the original's directors in 3018 ticks (`sim-camera_data.py`, section 11); its code is the exact form of the formulas below.
+**Port:** `rust/crates/fr3-sim/src/camera/`, equal bit for bit to the original's directors in some 22,000 ticks (`sim-camera_data.py`, section 11); its code is the exact form of the formulas below.
 Live tick-by-tick checks: `camera_check_live.py N OUTDIR drive,walls,sphere,bonnet,elim,replay` (real drives, F2, elimination); `camera_transition.py SNAPSHOT` (RELAY transition, TV candidate lists).
 The car-select / showroom turntable is in `ui-race-setup.md` ("View") and `ui-career.md`; the free camera and FOV at other screen shapes in `addons-plugin.md`; the HUD per camera group in `hud.md` §3.
 
@@ -320,9 +320,17 @@ look-at point, velocities, FOV, time, shake, spring data, generator, camera sett
 | ELIMINATION after the player is out; RELAY hand-overs from chase, rear and bonnet views, beyond 1000 m, in a replay | 200 + 260 | |
 | whole race ticks of the original with throttle, steering, views | 240 | |
 | split screen (JAPCF): whole race ticks; then intro, end, F1, F2 | 200 + 73 | |
+| storms: random keys, sequences, TV modes, changes of car, hand-overs, replay, demo, cars that jump, fade, go out, change their order; ELIMINATION with six cars (ENGCF), split screen (PACAF), JAPBF, RELAY | 19,500, of which 2000 are kept | |
 
-Also bit for bit: 154 stored cameras at nine times (0x4380e0) and their zones and all other start values (0x4e3cb0) on both tracks.
+Also bit for bit: 154 stored cameras at nine times (0x4380e0) and their zones and all other start values (0x4e3cb0) on both tracks, start values and zones on ENGCF and PACAF; the poses of all 1445 stored cameras of the game (`sim-camera_tracks.py`: the
+loader's own loop at 0x43a104 prepares the curves, 0x4380e0 reads them).
+
+Two cases of the original that no race reaches: a director that takes a car which another director already shows keeps its old car behind the new one in list 6 (0x4e4e40), and the TV look-at point and zoom are then made for both (0x4d59b0, 0x4d5d00: the
+middle of the first and the last car of the list); a later change can close the list to a ring and hang the game. ELIMINATION leaves out cars that the other player watches, and ends when both players are out, so it does not happen. And looking behind with the
+view off (0x4eb970 after 0x4e5c10) reads address 4: the view that is switched off films with a TV camera by then, or the key is not bound.
 
 - The emulator's cosine of an angle below about 1e-8 is 1; a real x87 in the game's rounding mode gives 0.99999994 (tried with FCOS). The probe puts the processor's value in the place of 0x42cf90, the port has it anyway.
 - Look Ahead, Hill Climb, Plan and the debug camera have no eye of their own in the port, because nothing can choose them (section 8); the mirror's camera is moved like the original's although it never shows.
-- Not watched on the screen of the running game: split screen, the demo's change of car, the hand-over of RELAY, the ground clamp. The machine code that ran for them is the game's, with the plugin's patches.
+- **The running game** with its own keys and pictures (`sim-camera_live.py`, `fr3-sim/tests/sim-camera_live.rs`), 161 single ticks, every bit of directors, cameras and mountings: a race on a split screen on ENGAF (intro and its end, Enter, 1, Backspace, Tab, end of the race),
+  a replay of such a race with F2 and F1, and the attract demo for 1500 ticks, in which it went on to another car.
+- Not taken from the running game: the ground clamp and a hand-over beyond 1000 m. The machine code that ran for them is the game's, with the plugin's patches.

@@ -40,7 +40,10 @@ const HAND_OVER_RANGE: f32 = 1000.0;
 
 /// 0x4e57a0 for every director, once per tick after the cars. The listener of 0x4e4ba0 is read by `sound`.
 pub fn update_directors(w: &mut World) {
-    update_all(w, w.clock.tick_dt);
+    // the list begins with the director made last
+    for d in (0..w.directors.len()).rev() {
+        update(w, d, w.clock.tick_dt);
+    }
 }
 
 /// 0x4eb5c0, when the race has been made: the directors turn to their cars and their cameras take their places. No time passes for them, but springs and
@@ -48,14 +51,7 @@ pub fn update_directors(w: &mut World) {
 pub fn first_update(w: &mut World) {
     for d in (0..w.directors.len()).rev() {
         follow_own_car(w, d);
-    }
-    update_all(w, 0.0);
-}
-
-fn update_all(w: &mut World, step: f32) {
-    // the list begins with the director made last
-    for d in (0..w.directors.len()).rev() {
-        update(w, d, step);
+        update(w, d, 0.0);
     }
 }
 

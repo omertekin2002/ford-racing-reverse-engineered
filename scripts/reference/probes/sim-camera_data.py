@@ -3,7 +3,9 @@
   PY sim-camera_data.py SNAPSHOT NAME [SCENARIO..] [--out DIR]     PY sim-camera_data.py --poses SNAPSHOT OUT     adds the poses of the stored cameras (0x4380e0) to OUT
 
 The files of fr3-sim: sim-camera_one from the race snapshot numeric-oracle/snapA with the scenarios chase intro tv every demo replay outro elimination relay race;
-sim-camera_two from a split-screen race on JAPCF at 3 cars, taken like any other (navigate.py N race JAPCF --p2 CAR --ai 1 --snapshot DIR), with two two_end.
+sim-camera_two from a split-screen race on JAPCF at 3 cars, taken like any other (navigate.py N race JAPCF --p2 CAR --ai 1 --snapshot DIR), with two two_end;
+sim-camera_storm and sim-camera_storm_two from ELIMINATION races (ENGCF, 66_GT40, 5 others; PACAF, F150, --p2 MODEL_T, 4 others) with storm-31 storm-35 and storm-14 storm-17.
+`FR3_SCENES=DIR cargo test --release -p fr3-sim --test sim-camera many` runs all files of a folder (--out DIR): any storm-N, and relay_storm-N outside of ELIMINATION.
 
 Writes NAME.bin (memory images: "start" and the state after each scenario) and NAME_steps.bin (one image with a single range at 0x1000: for each scenario the
 words below, each XORed with the same word of the step before) and NAME.json (scenarios with their events).
@@ -251,6 +253,9 @@ class Rig:
         for d in s.dirs:
             s.e.wu32(s.c.d(d) + 0xEC, 0)
 
+    def do_attract(s, on):
+        s.e.wu32(0x8D9780, on)
+
     def do_seed(s, seed):
         s.e.wu32(0x592620, seed)
 
@@ -473,6 +478,88 @@ def race(g, rng, ticks=240, players=1):
         g.steps += 1
 
 
+def storm(g, rng, steps=500):
+    """Everything that can happen to the cameras, at random moments and places. Not in a mode: hand-overs outside of RELAY."""
+    e, n = g.e, len(g.cars)
+    players = len(g.dirs)
+    mode = e.ru32(e.ru32(0x5917B4) + 0x30)
+    replaying = 0
+    wild = rng.random()
+    for p in range(players):
+        g.event("setting", p, rng.randint(1, 3))
+    if rng.random() < 0.3:
+        g.event("replay_mode", 3)
+        replaying = 1
+    demo = rng.random() < 0.3 and mode != 3
+    if demo:
+        g.event("attract", 1)
+    if players == 2 and rng.random() < 0.4:
+        g.event("single_view", rng.randrange(2))
+    at = [[rng.random(), rng.uniform(5, 70)] for _ in range(n)]
+    walk = [[rng.uniform(0.1, 3) for _ in range(6)] for _ in range(n)]
+    close = rng.random() < 0.7
+    dts = [e.rf32(0x592C1C + 16 * i + 4) for i in rng.sample(range(1, 30), 3)]
+    t = 0.0
+    for i in range(steps):
+        dt = rng.choice(dts)
+        t += dt
+        if rng.random() < 0.02:
+            at[rng.randrange(n)][0] = rng.random()
+        for c in range(n):
+            at[c][1] = min(max(at[c][1] + rng.uniform(-2, 2), 0), 130)
+            at[c][0] = (at[c][0] + at[c][1] * dt / g.length) % 1.0
+            if close and c:
+                at[c][0] = (at[0][0] - (c * 2.5 - 6) / g.length) % 1.0
+            w = [math.sin(k * t + j) * wild for j, k in enumerate(walk[c])]
+            height = 0.2 + 0.8 * w[1] - (2.0 if (i // 40 + c) % 9 == 8 else 0)
+            g.pose(c, at[c][0], 8 * w[0], height, w[2], w[3], 1.5 * w[4], at[c][1])
+        e.call(0x4DD2C0)  # sorts the cars
+        g.placed = 1
+        k = rng.random()
+        p = rng.randrange(players)
+        on = [e.ru32(g.c.d(d) + 0x108) for d in g.dirs]
+        out = [e.ru32(a + 0x1F4) == 0xFFFFFFFE for a in g.data]
+        if k < 0.04:
+            g.event("next_view", p)
+        elif k < 0.10 and on[p]:  # with the view off the original reads address 4
+            g.event("look_behind", p, rng.randrange(2))
+        elif k < 0.11:
+            g.event("tv", 1, rng.randrange(2) if players == 1 else 0)
+        elif k < 0.115:
+            g.event("tv", 0, rng.randrange(2) if players == 1 else 0)
+        elif k < 0.12 and not replaying and not demo:
+            g.event("intro")
+        elif k < 0.13:
+            for q in range(players):
+                if e.ru32(g.c.d(g.dirs[q]) + 0x6C) == 1:
+                    g.event("end_sequence", q)
+        elif k < 0.133 and not demo:
+            g.event("outro")
+        elif k < 0.137 and sum(on) == 1 and players == 2:
+            g.event("other_player")
+        elif k < 0.14:
+            g.event("control", rng.randrange(n), rng.choice((1, 5, 5)))
+        elif k < 0.16 and mode == 3:
+            free = [c for c in range(n) if not out[c]]
+            if len(free) > 2:
+                e.wu32(g.data[rng.choice(free)] + 0x1F4, -2)
+        elif k < 0.18 and mode != 3:
+            subject = [g.car_id(g.c.first(d, 6)) for d in g.dirs]
+            others = [c for c in range(n) if c not in subject]
+            if on[p] and others:
+                g.event("subject", p, rng.choice(others), int(mode == 8))
+        elif k < 0.2:
+            e.wu32(g.data[rng.randrange(n)] + 0x1F8, rng.randrange(15))
+        elif k < 0.21:
+            e.wf32(g.data[rng.randrange(n)] + 0x74, rng.choice((0.0, 0.3, 1.0, 1.0)))
+        elif k < 0.215:
+            g.bodies[c := rng.randrange(n)]
+            e.w(g.bodies[c] + 2, bytes([rng.randrange(2)]))
+        elif k < 0.216:
+            g.event("setting", p, rng.randint(1, 3))
+        g.step(dt)
+
+
 def two(g, rng):
     race(g, rng, 200, 2)
 
@@ -514,7 +601,11 @@ def main():
     for k, scenario in enumerate(which):
         g = Rig(snap)
         g.event("seed", 1000 + k)
-        globals()[scenario](g, random.Random(scenario))
+        kind, *number = scenario.split("-")
+        if kind == "relay_storm":
+            g.event("mode", 8)
+        storm_of = kind.endswith("storm")
+        globals()["storm" if storm_of else kind](g, random.Random(scenario))
         dump.state(scenario, g.s.rd)
         scenarios.append(
             dict(

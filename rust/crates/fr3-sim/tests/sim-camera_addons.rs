@@ -100,7 +100,7 @@ fn free_camera() {
             keys: keys(mask),
             mouse,
             seconds,
-            in_race: true,
+            in_race: mask >> 17 & 1 == 0,
         });
         let mut view = View {
             player: 0,

@@ -23,7 +23,7 @@ def main():
     m = e.alloc(64)
     scene, curves, keys, record, group = (e.alloc(n) for n in (0x100, 12 * 16, 0x34 * 4000, 0x68, 8))
     code = 0x8FDC00  # unused tail of .bss: a frame for the loader's loop, which ends at 0x43a2b9
-    late = weighted = flat = 0
+    late = 0
     lines, result = open(src).read().splitlines(), []
     while lines:
         name, count = lines.pop(0).split()

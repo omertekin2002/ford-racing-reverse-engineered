@@ -3,6 +3,7 @@
 mod track;
 
 use fr3_base::Vec3;
+use fr3_formats::scene::StoredCamera;
 use fr3_sim::data::CameraRecord;
 use std::fmt::Write;
 
@@ -32,6 +33,12 @@ fn cameras(place: &str) -> Vec<CameraRecord> {
     };
     track::with_files(place, |f| {
         let list = f.scene.stored_cameras(f.info, &shape).into_iter();
+        // the original has another kind of curve, which no camera uses
+        let plain = |c: &StoredCamera| {
+            let group = f.scene.animation_groups.get(c.words[0] as usize);
+            group.is_none_or(|curves| curves.iter().all(|c| c.option0 & 1 == 0))
+        };
+        let list = list.inspect(|c| assert!(plain(c)));
         list.map(|c| CameraRecord {
             role: c.role.to_owned(),
             words: c.words,

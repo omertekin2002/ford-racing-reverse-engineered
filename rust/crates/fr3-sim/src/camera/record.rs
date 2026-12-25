@@ -81,8 +81,9 @@ fn rotation([x, y, z]: [f32; 3], pos: Vec3) -> Mat {
     }
 }
 
-/// 0x438030: value of a curve of keys (time, value, in x, in y, out x, out y). Before the first key the curve
-/// from it to the second one goes on backwards, after the last it has the last one's value; a key without outgoing tangent keeps its value. No camera of the game has a curve of the other, weighted kind.
+/// 0x438030: value of a curve of keys (time, value, in x, in y, out x, out y). Before the first key the curve from
+/// it to the second one goes on backwards, after the last it has the last one's value; a key without outgoing tangent keeps its value. No camera of the
+/// game has a curve of the other, weighted kind.
 fn curve(keys: &[[f32; 6]], t: f32) -> f32 {
     // 0x437fa0
     let next = keys.partition_point(|k| k[0] <= t).max(1);

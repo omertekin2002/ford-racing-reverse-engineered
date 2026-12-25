@@ -11,6 +11,7 @@ use fr3_sim::camera;
 use fr3_sim::data::{CameraRecord, CameraSet};
 use fr3_sim::track::ground::Geometry;
 use fr3_sim::world::camera::group;
+use fr3_sim::world::modes::mode;
 use fr3_sim::world::{CameraId, CarId, World};
 use serde_json::Value;
 use std::sync::Arc;
@@ -133,8 +134,10 @@ impl Scenes {
                 assert!(words.0.next().is_none());
             }
             let want = self.world(name);
-            // the images hold the memory that a race of the snapshot's mode needs, which is not ELIMINATION
-            w.directors.iter_mut().for_each(|d| d.eliminated = None);
+            if self.world("start").mode() != mode::ELIMINATION {
+                // the images hold the memory that a race of the snapshot's mode needs
+                w.directors.iter_mut().for_each(|d| d.eliminated = None);
+            }
             let mut d = differences(&w.directors, &want.directors);
             d.extend(differences(&w.cameras, &want.cameras));
             d.extend(differences(&w.mountings, &want.mountings));
@@ -200,6 +203,7 @@ fn event(w: &mut World, e: &Value) {
                 d.tv_camera_chosen = 0;
             }
         }
+        "attract" => w.clock.attract_demo = arg(0) as i32,
         "seed" => w.rng.game.0 = arg(0) as u32,
         other => panic!("{other}"),
     }
@@ -281,6 +285,30 @@ macro_rules! scenes {
     };
 }
 
+/// Other scenes of the probe, in the folder that FR3_SCENES names. Too much data to keep.
+#[test]
+fn many() {
+    let Some(folder) = std::env::var_os("FR3_SCENES") else {
+        return;
+    };
+    let mut bad = Vec::new();
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "json") {
+            continue;
+        }
+        let name = path.with_extension("");
+        let read = |end: &str| std::fs::read(format!("{}{end}", name.display())).unwrap();
+        let json = String::from_utf8(read(".json")).unwrap();
+        let scenes = Scenes::new(&json, &read(".bin"), &read("_steps.bin"));
+        println!("{}", name.display());
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| scenes.run())).is_err() {
+            bad.push(name);
+        }
+    }
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
 /// Driving views, intro, TV cameras, every stored camera, demo, replay, end of a race, ELIMINATION, RELAY, and a race of the whole original.
 #[test]
 fn one_player() {
@@ -293,10 +321,24 @@ fn two_players() {
     scenes!("sim-camera_two").run();
 }
 
+/// Random events at random moments, cars that jump, fade, go out and change their order: an ELIMINATION race on ENGCF with six cars, and one on a split screen on
+/// PACAF.
+#[test]
+fn storms() {
+    scenes!("sim-camera_storm").run();
+    scenes!("sim-camera_storm_two").run();
+}
+
 /// The cameras made from the files are those that the original made, with their zones along the lap.
 #[test]
 fn creation() {
-    for s in [scenes!("sim-camera_one"), scenes!("sim-camera_two")] {
+    let all = [
+        scenes!("sim-camera_one"),
+        scenes!("sim-camera_two"),
+        scenes!("sim-camera_storm"),
+        scenes!("sim-camera_storm_two"),
+    ];
+    for s in all {
         let original = s.world("start");
         let mut w = original.clone();
         camera::create(&mut w, &s.set);
