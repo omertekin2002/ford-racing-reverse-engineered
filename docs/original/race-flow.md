@@ -270,11 +270,12 @@ The callback of GO's 3rd keyframe is 0x4ecb50 -> **0x4ecb60 race_go**: hold off,
 
 - Trigger: the pause control (Escape on the keyboard) while the driving keys are active, i.e. from the countdown on (**live: Escape during the "3" opens the menu, race state stays 6, game time and countdown stand still, CONTINUE goes on with the countdown where it was**).
   Losing the window focus (0x499eb0): a running demo ends; without a session (menus) nothing; paused already: nothing; state 3: this pause menu for player 1; any other state with a session (6, and 1 behind the results): only time scale 0, back to 1 when the focus returns (0x499ea0).
-- 0x49ef30: nothing if already paused; time scale 0;
+- 0x49ef30: nothing if already paused; time scale 0 (0x4f8ee0: also tick_dt and substep 0, wheel force 0); stage 0x18;
   render set 2 (HUD gone, race frozen behind the menu); module 0x35 (player 1) or 0x36; wheels drawn with the moving mesh (0x5921d8 = 1, render-cars.md 3.2); music and all sounds paused; vibration off; session +0x50 = 1.
 - Menu: CONTINUE, RESTART, RACE RULES, OPTIONS, END RACE; during a replay CONTINUE, EXIT REPLAY. Cursor on CONTINUE. **Escape does not resume** (live, six tries); from RACE RULES and OPTIONS it returns to the pause menu.
   RESTART and END RACE ask for confirmation (YES on the left, NO on the right, cursor on NO; LEFT / RIGHT move, Up / Down do not; plain grey background, the race is not visible behind it; live).
-- CONTINUE 0x49f080: +0x50 = 0, render set 6, time scale 1, stage 0xf, sounds resume.
+- CONTINUE 0x49f000: 0x49f080 (+0x50 = 0, render set 6, time scale 1, stage 0xf, sounds resume), then vibration on (0x498510). END RACE runs only 0x49f080, so vibration stays off.
+  Until the next tick tick_dt is the last measured frame time (0x5879f4) and the substep 1 / 50 s (0x4f8f4f).
 - RESTART: mode result callback (0x4f01a0; RETRY of section 8 does not call it), stop all key sets, stage 0x14. The loading picture with LOADING appears for the 0.15 to 0.25 s of the rebuild (live, photographed with the process stopped: `race-flow_restart.py`), then the race starts again with intro and countdown. Liveries and opponents stay; the RNG goes on (section 11).
 - END RACE (and EXIT REPLAY): 0x49f050 resume, then message 5 to the gameplay entity: the race ends as in section 8 with the player unfinished: result "DNF", RACE RESULT: LOST.
 - OPTIONS over a race sets flow type 4 and restores it on leaving.

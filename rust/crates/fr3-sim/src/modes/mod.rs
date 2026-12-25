@@ -87,12 +87,23 @@ pub fn rules(id: i32) -> &'static dyn Mode {
 /// The rules are at work. The result callback of every mode ends with 0x4f04c0, which removes all callbacks; from then on laps and ticks change nothing
 /// in the mode's block. (The burn of a boost is not one of them: it goes on.)
 fn at_work(w: &World) -> bool {
-    w.flow.race_state != race_state::OVER
+    !w.session.rules_gone && w.flow.race_state != race_state::OVER
+}
+
+/// 0x4f01a0: the mode's result callback, once. Returns whether there was one.
+pub fn write_results(w: &mut World) -> bool {
+    let there = at_work(w);
+    if there {
+        rules(w.mode()).result(w);
+        w.session.rules_gone = true;
+    }
+    there
 }
 
 /// 0x4efee0, when the race is made: the mode puts its cars in place, and the queue is emptied.
 pub fn init(w: &mut World) {
     w.modes = Field::zero();
+    w.session.rules_gone = false;
     rules(w.mode()).init(w);
     w.events.clear();
 }
@@ -157,7 +168,7 @@ fn dispatch(w: &mut World, e: Event) {
                 winner: -1,
                 ..Field::zero()
             };
-            mode.result(w);
+            write_results(w);
             session::end_race(w);
             w.events.clear();
         }
@@ -173,7 +184,7 @@ fn dispatch(w: &mut World, e: Event) {
 }
 
 /// What the mode's HUD callback (0x8fa760, called by 0x52bcd0) changes in the state while it draws. Once per drawn frame **after** the HUD was drawn, with
-/// the game time since the last drawn frame: `clock.tick_dt`, 0 for a picture between two ticks. Then [`crate::overlay::drawn`].
+/// the game time since the last drawn frame: `clock.tick_dt` of each tick since then, 0 for a picture between two ticks. Then [`crate::overlay::drawn`].
 ///
 /// The HUD of a view is drawn when its camera is a driving camera and no replay or demo runs.
 pub fn hud_drawn(w: &mut World, dt: f32) {

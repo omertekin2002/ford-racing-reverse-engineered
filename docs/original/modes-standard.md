@@ -442,6 +442,9 @@ Name = INGAME_TEXT_ENUM: 1 STANDARD RACE, 5 is `TXT_GAME_MODE_VERSUS` = "GAUNTLE
 
 - Split-screen RACING, RACING_BOOST and ELIMINATION, a won DUEL (three stages), a lost and a won TIMEATTACK and its record mode ran live tick by tick (`sim-modes_live.py`, 10 races, 56 laps; the port decides the same, `fr3-sim/tests/sim-modes_live.rs`).
   Laps were made short by putting cars on the road again, and a minute was added to some lap clocks.
+- Port: whole races from GO to a second after the end on OVAL1F, nothing forced, AI in every car, have the bits of the original in every tick that was compared, cameras, sounds
+  and lines included (`sim-modes_whole.py`; RACING, RACING_BOOST at 60 and 22.5 frames per second, ELIMINATION with one and two players, DUEL, TIMEATTACK in record mode), and so have
+  1086 single calls in 80 random races on three cars' snapshots (`sim-modes_session.py fuzz`) and the session's own functions with one and two views (`sim-modes_session.py`).
 - UNVERIFIED live: network behaviour of these modes; seen before: a TIMEATTACK win on track
   (target 30.0 s and a missed first lap of 31.79 s were seen, HUD labels TARGET / ATTEMPT 1/3 / TIME).
 - Speed cap functions used by put_in (0x4e8660, 0x4e1500) belong to `ai-driver.md`; boost forces to the car documents.

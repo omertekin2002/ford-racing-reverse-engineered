@@ -1,12 +1,13 @@
 //! Pre-race timer, countdown, start, pause and end of a race (`race-flow.md` 6, 7, 8). Owner: sim-modes.
 
+use crate::core::MIN_RATE;
 use crate::replay::{self, request};
 use crate::world::World;
 use crate::world::modes::mode;
 use crate::world::race::race_state;
 use crate::{ai, camera, drivetrain, modes, overlay};
 use fr3_api::sound::{Balance, Music, SoundEvent, Speech};
-use fr3_base::r;
+use fr3_base::{Real, r};
 
 /// Length of the pre-race timer, s. It releases nothing.
 pub const PRE_RACE_TIME: f32 = 2.25;
@@ -16,7 +17,7 @@ const COUNTDOWN_STARTED: i32 = 1;
 const NETWORK: i32 = 6;
 /// Stages of the gameflow object that the race itself sets.
 pub mod stage {
-    /// A menu page is open; here after the end of the demo.
+    /// A menu page is open: the race is paused, or the demo is over.
     pub const UI: i32 = 0x18;
     /// The race runs.
     pub const RACE: i32 = 0xf;
@@ -147,48 +148,68 @@ pub fn end_race(w: &mut World) {
     w.output.sounds.push(SoundEvent::Music(Music::Menu));
 }
 
-/// 0x49ef30: the race stands still: time scale 0, sounds paused. False when it does already.
+/// 0x49ef30: the race stands still behind the pause menu: time scale 0, sounds paused, vibration off. False when it does already.
 pub fn pause(w: &mut World) -> bool {
     if w.session.paused != 0 {
         return false;
     }
     set_time_scale(w, 0.0);
+    w.flow.stage = stage::UI;
     w.output.sounds.push(SoundEvent::PauseAll);
+    // 0x498510 for each human
+    let humans = w.flow.race.humans.clamp(0, 2) as usize;
+    w.session.feedback_off[..humans].fill(true);
     w.session.paused = 1;
     true
 }
 
-/// 0x49f080: CONTINUE. Nothing when the race is not paused.
+/// 0x49f000: CONTINUE. Nothing when the race is not paused.
 pub fn resume(w: &mut World) {
-    if w.session.paused == 0 {
-        return;
+    if w.session.paused != 0 {
+        go_on(w);
+        w.session.feedback_off = [false; 2];
     }
+}
+
+/// 0x49f080: the race runs again; without vibration, which only CONTINUE switches on.
+fn go_on(w: &mut World) {
     w.session.paused = 0;
-    w.session.feedback_off = [false; 2];
     set_time_scale(w, 1.0);
     w.flow.stage = stage::RACE;
     w.output.sounds.push(SoundEvent::ResumeAll);
 }
 
-/// 0x4f8ee0: 0 stops the time, 1 is normal. The next tick sets its length from the frame table.
+/// 0x4f8ee0: 0 stops the time, 1 is normal. The next tick sets its length from the frame table; until then it is the measured one, with the longest substep.
 pub fn set_time_scale(w: &mut World, scale: f32) {
     let scale = scale.clamp(0.0, 100.0);
     w.clock.time_scale = scale;
-    if scale == 0.0 {
-        w.clock.set_tick(0.0);
-        w.clock.set_substep(0.0);
+    let (tick, substep) = if scale == 0.0 {
+        (0.0, 0.0)
+    } else {
+        (w.clock.frame_dt, (Real::ONE / Real::int(MIN_RATE)).s())
+    };
+    w.clock.set_tick(tick);
+    w.clock.set_substep(substep);
+}
+
+/// 0x4f90f0: ticks in a pass of the main loop. None while the race stands still.
+pub fn passes(time_scale: f32) -> i32 {
+    if 0.0 < time_scale && time_scale < 1.0 {
+        1
+    } else {
+        r(time_scale).to_i32()
     }
 }
 
 /// Message 5 of the pause menu: END RACE, also EXIT REPLAY (0x49f050, 0x4f0530). The race ends in the next tick.
 pub fn request_end(w: &mut World) {
-    resume(w);
+    if w.session.paused != 0 {
+        go_on(w);
+    }
     modes::end(w);
 }
 
-/// The mode's result callback before a RESTART (0x4f01a0): fills `flow.results`. The race is made again after it.
+/// The mode's result callback before a RESTART (0x49d9d7): fills `flow.results`. The race is made again after it.
 pub fn write_results(w: &mut World) {
-    if w.flow.race_state != race_state::OVER {
-        modes::rules(w.mode()).result(w);
-    }
+    modes::write_results(w);
 }

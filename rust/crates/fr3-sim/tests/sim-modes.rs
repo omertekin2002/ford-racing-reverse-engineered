@@ -1,5 +1,5 @@
 //! The rules of RACING, RACING_BOOST, ELIMINATION, DUEL and TIMEATTACK, the faders, the pre-race timer, the countdown and the end of a race against
-//! single calls of the original (`scripts/reference/probes/sim-modes_vectors.py`).
+//! single calls of the original (`scripts/reference/probes/sim-modes_vectors.py`, `sim-modes_session.py`).
 
 mod track;
 
@@ -15,6 +15,11 @@ use serde_json::Value;
 
 /// Fields that belong to other tasks: cameras are not driven here, the draws of the menu music are not the race's.
 const NOT_COMPARED: [&str; 4] = ["directors", "cameras", "mountings", "effects"];
+const TEXTURE: &str = ".texture:";
+
+fn load_with_cameras(image: &Image) -> World {
+    World::load(image).unwrap()
+}
 
 fn load(image: &Image) -> World {
     let mut w = World::load(image).unwrap();
@@ -48,6 +53,10 @@ fn messages(w: &World) -> Vec<String> {
 
 fn sounds(w: &World) -> Vec<String> {
     let one = |s: &SoundEvent| match s {
+        SoundEvent::Speech {
+            line, in_race: false, ..
+        } => format!("introduce {:x}", line.0),
+        SoundEvent::SpeechStop => "speech stop".into(),
         SoundEvent::Speech { line, force, .. } => format!("say {:x} {}", line.0, u8::from(*force)),
         SoundEvent::UiInRace(s) => format!("play {}", *s as u8),
         SoundEvent::Balance(Balance::Ui) => "balance 3".into(),
@@ -59,7 +68,9 @@ fn sounds(w: &World) -> Vec<String> {
         }
         other => panic!("{other:?}"),
     };
-    w.output.sounds.iter().map(one).collect()
+    // the pause of all sounds is the music library's, which the probe leaves out
+    let of_the_race = |s: &&SoundEvent| !matches!(s, SoundEvent::PauseAll | SoundEvent::ResumeAll);
+    w.output.sounds.iter().filter(of_the_race).map(one).collect()
 }
 
 fn records(w: &World) -> Vec<[i64; 2]> {
@@ -81,6 +92,18 @@ fn float(v: &Value) -> f32 {
 
 /// Runs the port on every state before a step and compares the state after it, the queue and what was said to the outside. Returns the number of steps.
 fn compare(file: &[u8], steps: &str, geometry: bool, run: impl Fn(&mut World, &Value)) -> usize {
+    compare_with(load, &NOT_COMPARED, file, steps, geometry, run)
+}
+
+/// [`compare`] with another loader and other exceptions.
+fn compare_with(
+    load: fn(&Image) -> World,
+    but: &[&str],
+    file: &[u8],
+    steps: &str,
+    geometry: bool,
+    run: impl Fn(&mut World, &Value),
+) -> usize {
     let steps: Vec<Value> = serde_json::from_str(steps).unwrap();
     let mut ground = None;
     let mut bad = Vec::new();
@@ -88,7 +111,7 @@ fn compare(file: &[u8], steps: &str, geometry: bool, run: impl Fn(&mut World, &V
     Image::each(file, |state, image| {
         let world = load(&image);
         let Some((n, when)) = state.split_once(' ') else {
-            ground = geometry.then(|| track::geometry("JAPBF", world.flow.default_surface));
+            ground = geometry.then(|| track::geometry(&world.flow.race.track, world.flow.default_surface));
             return;
         };
         if when == "before" {
@@ -100,6 +123,8 @@ fn compare(file: &[u8], steps: &str, geometry: bool, run: impl Fn(&mut World, &V
         if let Some(ground) = &ground {
             track::attach(&mut w, ground);
         }
+        // the measured frame time comes from outside too; only a race that goes on uses it
+        w.clock.frame_dt = want.clock.tick_dt;
         // the pictures' own list and the target come from outside
         w.session.targets = vec![want.modes.time_attack.start_target];
         w.modes.elimination.by_place = by_place(&w);
@@ -109,7 +134,10 @@ fn compare(file: &[u8], steps: &str, geometry: bool, run: impl Fn(&mut World, &V
             *f = Field::zero();
         }
         let mut d = differences(&w, &want);
-        d.retain(|l| !NOT_COMPARED.iter().any(|f| l.starts_with(f)));
+        d.retain(|l| {
+            !but.iter()
+                .any(|f| l.starts_with(f) || *f == TEXTURE && l.contains(TEXTURE))
+        });
         if w.events != want.events {
             d.push(format!("events: {:?}, original {:?}", w.events, want.events));
         }
@@ -158,7 +186,11 @@ fn run(w: &mut World, step: &Value) {
     let player = CarId::new(0);
     match step["what"].as_str().unwrap() {
         "init" => modes::init(w),
-        "update" => modes::update(w),
+        "update" => {
+            // an image does not tell that the callbacks are gone
+            w.session.rules_gone = w.flow.stage == session::stage::UI;
+            modes::update(w);
+        }
         "hud" => {
             for p in (0..step["humans"].as_u64().unwrap() as usize).rev() {
                 rules(w.mode()).hud_drawn(w, CarId::new(p), p, float(&step["dt"]));
@@ -169,12 +201,53 @@ fn run(w: &mut World, step: &Value) {
         "out" => modes::take_out(w, car(), float(&step["fade"])),
         "in" => modes::activate(w, car(), step["fade"] == 1),
         "faders" => faders::update(w),
-        "timer" => session::update_timer(w),
+        "timer" => {
+            w.speaking = step["speaking"] == 1;
+            session::update_timer(w);
+        }
         "tick" => {
             session::update_timer(w);
             overlay::update(w);
         }
+        "enter" => session::enter_pre_race(w),
+        "skip" => {
+            w.speaking = step["speaking"] == 1;
+            session::skip_intro(w);
+        }
+        "pause" => {
+            let stands = w.session.paused != 0;
+            assert_eq!(session::pause(w), !stands);
+        }
+        "resume" => session::resume(w),
+        "end" => session::request_end(w),
+        "restart" => session::write_results(w),
+        "views" => modes::hud_drawn(w, float(&step["dt"])),
         other => panic!("{other}"),
+    }
+}
+
+/// Begin of a race in every mode, intro cut short, pause, CONTINUE, END RACE, RESTART, an end before GO and in a replay, end of the demo, and which views count for
+/// the HUD's own state, all with the cameras: one player and two.
+#[test]
+fn sessions_with_cameras() {
+    let steps = include_str!("data/sim-modes_session.json");
+    let file = include_bytes!("data/sim-modes_session.bin");
+    assert_eq!(compare_with(load_with_cameras, &[], file, steps, false, run), 90);
+    let steps = include_str!("data/sim-modes_session_split.json");
+    let file = include_bytes!("data/sim-modes_session_split.bin");
+    assert_eq!(compare_with(load_with_cameras, &[], file, steps, false, run), 84);
+}
+
+/// Races of `sim-modes_session.py fuzz`, for a look: files without their ending in `SIM_MODES_FUZZ`, separated by colons.
+#[test]
+fn other_random_races() {
+    let names = std::env::var("SIM_MODES_FUZZ").unwrap_or_default();
+    // the handle of a texture counts the tracks that were loaded before
+    let but = ["directors", "cameras", "mountings", "effects", TEXTURE];
+    for name in names.split(':').filter(|n| !n.is_empty()) {
+        let file = std::fs::read(format!("{name}.bin")).unwrap();
+        let steps = std::fs::read_to_string(format!("{name}.json")).unwrap();
+        compare_with(load, &but, &file, &steps, true, run);
     }
 }
 
