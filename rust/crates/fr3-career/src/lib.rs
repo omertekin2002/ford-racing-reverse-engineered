@@ -34,6 +34,8 @@ pub struct Career {
     pub profiles: [profile::Profile; 3],
     /// The one in use (0x8d9830).
     pub current: Option<usize>,
+    /// Screen mode, 1 normal, 2 wide, and offsets of a console's screen (0x8d9834..0x8d983c). Saved, without effect.
+    pub screen: [i32; 3],
     /// Unlock bits of all profiles.
     pub unlocks: unlock::Unlocks,
     /// Lap records per profile.
@@ -48,6 +50,28 @@ pub struct Career {
 }
 
 impl Career {
+    /// Program start (0x4a0330): reads the databases and resets the three slots. The generator starts at 1; each slot
+    /// draws its default records.
+    pub fn new(files: content::Files, language: i32) -> Result<Self, String> {
+        let content = content::Content::load(files, language)?;
+        let empty = profile::Profile::new(&content);
+        let mut career = Self {
+            profiles: [empty.clone(), empty.clone(), empty],
+            current: None,
+            screen: [1, 0, 0],
+            unlocks: unlock::Unlocks::new(&content),
+            records: Default::default(),
+            cups: Default::default(),
+            goals_done: rewards::GoalsDone::default(),
+            rng: Lcg(1),
+            content,
+        };
+        for slot in 0..3 {
+            career.reset_profile(slot);
+        }
+        Ok(career)
+    }
+
     /// The profile in use.
     pub fn profile(&self) -> Option<&profile::Profile> {
         self.current.map(|i| &self.profiles[i])

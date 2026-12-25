@@ -1,5 +1,7 @@
 //! Unlock lists (`progression.md` 1). Task: career-progression.
 
+use crate::content::Content;
+
 /// Kind of item; the original's numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
@@ -49,6 +51,46 @@ pub struct Unlocks {
 }
 
 impl Unlocks {
+    /// 0x498590: the lists with their sizes, everything locked.
+    pub fn new(content: &Content) -> Self {
+        let (cars, cups) = (content.cars.len(), content.cups.len() + 1);
+        let modes = content.modes.len() + 1;
+        let sizes = [
+            0,
+            cars,
+            cars,
+            cups,
+            cups,
+            modes,
+            cars,
+            12,
+            11,
+            8,
+            cars,
+            content.tracks.len(),
+            5,
+        ];
+        Self {
+            lists: sizes.map(|n| vec![0; n]),
+        }
+    }
+
+    /// 0x498c00 and 0x4994e0(slot, 7): locks everything of a slot, then gives what a new profile has.
+    pub fn reset(&mut self, slot: usize, content: &Content) {
+        for byte in self.lists.iter_mut().flatten() {
+            *byte &= !(1 << slot);
+        }
+        for objective in &content.objectives {
+            for goal in objective.goals.iter().filter(|g| g.kind == 7) {
+                for &reward in goal.blocks.iter().flatten() {
+                    if let (kind, Some(index)) = objective.rewards[reward] {
+                        self.set(slot, kind, index, true);
+                    }
+                }
+            }
+        }
+    }
+
     /// 0x4988f0 for a given profile.
     pub fn has(&self, slot: usize, item: Item, index: usize) -> bool {
         self.lists[item as usize].get(index).is_some_and(|b| b >> slot & 1 == 1)
