@@ -319,7 +319,7 @@ class Frames(Ui):
         e.u.mem_write(s.stub, b"\xd9\x05" + struct.pack("<I", a) + b"\xc2\x24\x00")
         e.u.hook_add(UC_HOOK_CODE, s.text, begin=0x40E960, end=0x40E961)
         s.cb = {}
-        for n in ("activate", "event", "end", "draw", "message", "deferred"):
+        for n in ("activate", "event", "end", "draw", "message", "deferred", "row"):
             s.cb[n] = e.alloc(16)
             e.u.mem_write(s.cb[n], b"\xc3" * 16)
             e.hook(s.cb[n], lambda e, n=n: s.called(n))
@@ -368,6 +368,8 @@ class Frames(Ui):
         if n == "event":
             d = e.reg("edx")
             s.log.append(f"direction {o} {s.u(d)}" if d else f"focus {o}")
+        elif n == "row":
+            s.log.append(f"row {o} {e.reg('edx')}")
         elif n in ("message", "deferred"):
             s.log.append(n)
         else:
@@ -474,6 +476,9 @@ class Frames(Ui):
                 if args[1] >> bit & 1:
                     s.word(d + at, s.cb[n])
             return shown + [str(args[1])]
+        if name == "list_callback":
+            s.word(d + 0xFC, s.cb["row"])
+            return shown
         if name == "flags":
             # stretch, flip x, flip y; offset of the picture
             _, bits, x, y = args
@@ -804,6 +809,13 @@ def scenarios(s, size):
         ("wrap", "CAR_NAME_LIST", 1),
         *[("list_add", "CAR_NAME_LIST", t, i, 3, row) for i, t in enumerate(["ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE TEN ELEVEN TWELVE", "T-BUCKET"])],
         ("highlighted", "POSITION_LIST", 1),
+        ("list_callback", "POSITION_LIST"),
+        ("focus", 22),
+        ("select",),
+        ("pass", 1 / 60),
+        ("release", 22),
+        ("focus", 17),
+        ("select",),
         *passes(3, 0.2),
         ("list_clear", "CAR_NAME_LIST"),
         *passes(1),
@@ -839,6 +851,19 @@ def numbers():
             for _ in range(40):
                 t = "".join(rng.choice(letters) for _ in range(rng.randrange(1, 24)))
                 out.append(f"width {at} {slot} {bits(e.call(0x40E5E0, eax=s.cstr(t, True)).st0)} {t}")
+        # the window of a 3D view: an AREA of GAMEF.UI with other places and sizes
+        e.hook(0x47E6F0, lambda e: 1)
+        before = len(s.used())
+        s.parse("UI\\GAMEF.UI")
+        new = s.used()
+        area = new[: len(new) - before][::-1][13]
+        for _ in range(60):
+            v = [rng.uniform(-0.3, 1.2), rng.uniform(-0.3, 1.2), rng.uniform(0, 1), rng.uniform(0, 1)]
+            for name, x in zip(("set_x", "set_y", "set_width", "set_height"), v, strict=True):
+                e.call(s.u(SETTERS[name][0] + 4 * s.u(area)), eax=area, stack=[e.f(x)])
+            e.call(0x4A4190, eax=area)
+            r = struct.unpack("<4I", e.r(0x8F3600 + 0x2A4, 16))
+            out.append(f"view {at} {' '.join(f'{e.f(x):08x}' for x in v)} {' '.join(f'{x:08x}' for x in r)}")
         # the border: four polygons of four corners
         polygons = []
 

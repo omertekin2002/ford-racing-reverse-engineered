@@ -964,7 +964,13 @@ screens is described in `engine/mod.rs`. Test data comes from the original's cod
 
 | data | what | result |
 |---|---|---|
-| `ui-engine_scripts.bin` | all .UI files (91, 1832 objects) parsed at 640x480: every word of every object | equal |
-| `ui-engine_frames.bin` | 28 sequences at 640x480, 1280x720, 1920x1080, 1024x768: standard show routines, focus, value rows, arrows, bars, lists, text boxes, message box, transitions, and random setters on 8 pages; after each of 2712 calls every primitive with its clip, every sound, every changed word | equal |
-| `ui-engine_numbers.bin` | key repeat, 1200 text widths and 30 line heights in 5 window sizes, border of the B key | equal |
-| `ui-engine_live.bin` | main menu of the running game, pass by pass: opening, focus moves, EXIT question, accept transition; every word of every object | equal |
+| `ui-engine_scripts.bin` | all .UI files that the original can read (91, 1832 objects) parsed at 640x480: every word of every object | equal |
+| `ui-engine_frames.bin` | 33 sequences at 640x480, 1280x720, 1920x1080, 1024x768: standard show routines, focus, value rows, arrows, bars, lists, text boxes, message box, transitions, FILE page, and random setters on 8 pages; after each of 2774 calls every primitive with its clip (10761), every sound, every changed word | equal |
+| `ui-engine_numbers.bin` | key repeat (800 steps), 1200 text widths, 30 line heights, 300 windows of 3D views in 5 window sizes; border of the B key | equal (3D windows on wide screens: within 0.001 px, the plugin's shift is the renderer's) |
+| `ui-engine_live.bin` | main menu of the running game at 640x480, 1280x720, 1024x768, 423 passes: opening, focus moves, EXIT question, accept transition; every word of every object | equal |
+
+Against `ui-front_trees.json` (37 live states) the bare engine, without the code of the pages, gives 496 of 932 boxes; the others are placed by that code
+(rows of the selection bar, sliders, arrows, moved windows) and are the business of the pages.
+
+The templates of §2.4 are made when the window exists: their current size (+8, +c, +38, ...) is the window's, not 640x480. It shows in the geometry that children
+compute before their parent's first pass.

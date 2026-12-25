@@ -27,7 +27,7 @@ impl Screen for Recorder {
     fn event(&mut self, event: Event, _: &mut Handle) {
         let line = match event {
             Event::Activate(o) => format!("activate #{}", o.0),
-            Event::Row(o, _) => format!("row #{}", o.0),
+            Event::Row(o, number) => format!("row #{} {number}", o.0),
             Event::Focus(o) => format!("focus #{}", o.0),
             Event::Direction(o, code) => format!("direction #{} {code}", o.0),
             Event::AnimationEnd(o, _) => format!("end #{}", o.0),
@@ -407,6 +407,7 @@ fn tree_step(
                 }
             }
         }
+        "list_callback" => t[o].on_activate = Callback::Screen,
         "value" => {
             let (end, start) = (float(f[1]), float(f[2]));
             t[o].value = Range { end, start };
@@ -446,7 +447,10 @@ fn play(data: &str, live: bool) -> (usize, usize) {
             .unwrap();
         let screen: Vec<i32> = size.split(' ').map(|v| v.parse().unwrap()).collect();
         let screen = [screen[0], screen[1]];
-        let assets = known.entry(screen).or_insert_with(|| common::assets(&texts, screen)).clone();
+        let assets = known
+            .entry(screen)
+            .or_insert_with(|| common::assets(&texts, screen))
+            .clone();
         let log = Log::default();
         let mut tree = Tree::new(assets.clone(), texts.clone(), screen);
         tree.run_script(&common::files(), &assets, file, None).unwrap();
@@ -530,6 +534,7 @@ fn numbers_like_the_original() {
     let golden = common::data("ui-engine_numbers.bin");
     let fonts = text::Fonts::load(&common::files());
     let mut repeat = [crate::Repeat::default(); 2];
+    let mut career = fr3_career::Career::new(&common::game, 0).unwrap();
     let mut ui = Ui::new(common::files());
     ui.safe_area = true;
     let mut border = 0;
@@ -548,10 +553,56 @@ fn numbers_like_the_original() {
                 let text = line.splitn(6, ' ').nth(5).unwrap();
                 assert_eq!(bits([fonts.text_width(int(3), text, [int(1), int(2)])]), f[4], "{line}");
             }
+            "view" => {
+                let screen = [int(1), int(2)];
+                ui.loaded.clear();
+                let assets = Arc::new(Assets::default());
+                let mut tree = Tree::new(assets.clone(), Arc::default(), screen);
+                let root = tree.create(Kind::Screen, None);
+                let area = tree.create(Kind::Area, Some(root));
+                tree.set_position(area, float(f[3]), float(f[4]));
+                tree.set_size(area, float(f[5]), float(f[6]));
+                let log = Log::default();
+                ui.loaded.push(Loaded {
+                    file: "",
+                    tree,
+                    screen: Box::new(Recorder(log)),
+                });
+                let flow = FlowView::default();
+                let mut cx = Context {
+                    career: &mut career,
+                    world: None,
+                    flow: &flow,
+                    window: screen.map(|v| v as u32),
+                    dt: 0.0,
+                };
+                ui.list.prims.clear();
+                ui.run(0, &mut cx, |r| {
+                    r.h.attach_view(area).set = "3DDATA/CARS/COBRA".into();
+                    r.h.draw_view(area);
+                });
+                let [(_, Prim::Model(m))] = &ui.list.prims[..] else {
+                    panic!("{:?}", ui.list)
+                };
+                let ours = [m.rect.x0, m.rect.y0, m.rect.x1, m.rect.y1];
+                let [w, h] = screen.map(f64::from);
+                if w * 3.0 > h * 4.0 {
+                    // the plugin puts x into the middle 4:3 area; here the renderer does that for `Layer::Menu`
+                    let squeezed = |x: f32| (f64::from(x) - w / 2.0) * (h * 4.0 / 3.0 / w) + w / 2.0;
+                    let ours = [squeezed(ours[0]), ours[1].into(), squeezed(ours[2]), ours[3].into()];
+                    for (a, b) in ours.into_iter().zip(&f[7..]) {
+                        assert!((a - f64::from(float(b))).abs() < 1e-3, "{line}: {ours:?}");
+                    }
+                } else {
+                    assert_eq!(bits(ours), f[7..].join(" "), "{line}");
+                }
+            }
             "border" => {
                 let mut list = DrawList::default();
                 ui.draw_safe_area([int(1) as u32, int(2) as u32], &mut list);
-                let Prim::Fill { rect, colour } = &list.prims[border % 4].1 else { panic!() };
+                let Prim::Fill { rect, colour } = &list.prims[border % 4].1 else {
+                    panic!()
+                };
                 border += 1;
                 let swapped = |v: f32| v.to_bits().swap_bytes();
                 let corner = |x: f32, y: f32| format!("{:08x}{:08x}", swapped(x), swapped(y));
@@ -568,5 +619,72 @@ fn numbers_like_the_original() {
         }
     }
     println!("{kinds:?}");
-    assert_eq!(kinds.values().sum::<i32>(), 800 + 30 + 1200 + 20);
+    assert_eq!(kinds.values().sum::<i32>(), 800 + 30 + 1200 + 300 + 20);
+}
+
+/// The way that gameflow goes: open, input, outcome, frame, file work.
+#[test]
+fn file_pages_through_the_public_interface() {
+    use fr3_api::input::{Action, InputEvent, Phase, Source};
+    let mut career = fr3_career::Career::new(&common::game, 0).unwrap();
+    let flow = FlowView::default();
+    let mut cx = Context {
+        career: &mut career,
+        world: None,
+        flow: &flow,
+        window: [640, 480],
+        dt: 1.0 / 60.0,
+    };
+    let cx = &mut cx;
+    let mut sounds = Vec::new();
+    let enter = InputEvent {
+        action: Action::Select,
+        phase: Phase::Pressed,
+        player: 0,
+        value: 1.0,
+        source: Source::Keyboard,
+        control: 0,
+    };
+    let texts = |ui: &Ui, cx: &Context| -> Vec<String> {
+        let mut list = DrawList::default();
+        ui.draw(cx, &mut list);
+        let text = |p: (fr3_api::ui2d::Layer, Prim)| match p.1 {
+            Prim::Text { text, .. } => Some(text),
+            _ => None,
+        };
+        list.prims.into_iter().filter_map(text).collect()
+    };
+    let mut ui = Ui::new(common::files());
+
+    ui.open(Module::FileSave, cx, false);
+    assert_eq!(ui.frame(cx, &mut sounds), Outcome::Open);
+    assert_eq!(sounds, [SoundEvent::PauseAll]);
+    assert_eq!(texts(&ui, cx), ["SAVING", "PLEASE WAIT"]);
+    assert_eq!(ui.take_file_action(), Some(crate::FileAction::Save));
+    ui.input(&[enter], &[], cx);
+    assert_eq!(ui.outcome(), Outcome::Open, "no input while it saves");
+    ui.file_done(FileResult::Done, cx);
+    assert_eq!(ui.outcome(), Outcome::Done(vec![]));
+
+    ui.open(Module::FileLoadAtBootup, cx, false);
+    ui.frame(cx, &mut sounds);
+    assert_eq!(ui.take_file_action(), Some(crate::FileAction::Load));
+    ui.file_done(FileResult::Failed, cx);
+    assert!(ui.message_open());
+    for _ in 0..15 {
+        assert_eq!(ui.frame(cx, &mut sounds), Outcome::Open);
+    }
+    let shown = texts(&ui, cx);
+    assert!(
+        shown.contains(&"OK".to_string()) && shown.iter().any(|t| t.contains("UNABLE")),
+        "{shown:?}"
+    );
+    sounds.clear();
+    ui.input(&[enter], &[], cx);
+    assert_eq!(ui.outcome(), Outcome::Done(vec![]));
+    assert!(!ui.message_open());
+    ui.frame(cx, &mut sounds);
+    assert_eq!(sounds, [SoundEvent::Ui(fr3_api::sound::UiSound::Accept)]);
+    ui.close(cx);
+    assert_eq!(ui.module(), None);
 }

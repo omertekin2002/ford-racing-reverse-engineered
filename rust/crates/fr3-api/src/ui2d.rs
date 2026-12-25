@@ -128,7 +128,7 @@ pub enum Prim {
 /// A turning model of a menu page.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModelView {
-    /// Area in pixels.
+    /// Area in pixels, over the whole window. On a wide window its x moves by the rule of the layer, like all else.
     pub rect: Rect,
     /// Directory of the model set, e.g. `3DDATA/CARS/COBRA`.
     pub set: String,

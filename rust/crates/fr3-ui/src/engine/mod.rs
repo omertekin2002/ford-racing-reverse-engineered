@@ -8,11 +8,24 @@
 //! | [`handle`] | what screens work with: standard looks, animations, values, bars, arrows, text boxes |
 //! | [`list`] | rows of a LIST_BOX |
 //! | [`message`] | the message box |
-//! | [`file`] | the FILE screens |
+//! | [`mod@file`] | the FILE screens |
 //! | [`view3d`] | models in a page |
 //! | [`text`], [`textures`] | widths of texts, names and sizes of pictures |
 //!
-//! Screens (`crate::screens`) are built on [`Screen`], [`Handle`] and [`Tree`].
+//! Screens (`crate::screens`) are built on [`Screen`], [`Handle`] and [`Tree`]. [`file::FileScreen`] is a small example.
+//!
+//! How the original's code of a screen turns into a [`Screen`]:
+//!
+//! - the init function is [`Screen::load`], the hook of the SCREEN [`Event::Show`] and [`Event::Hide`]. An object only gives
+//!   events when its callback is set to [`Callback::Screen`]: `on_activate` (+fc), `on_event` (+104), `on_draw` (+100), `end`
+//!   of a clock (+108 ..). [`Event::Show`] and [`Event::Frame`] always come; [`Event::Hide`] needs
+//!   [`tree::MODE_SHOW_AND_HIDE`];
+//! - a slot call `[type * 4 + 0x8c....]` is the method of [`Tree`] whose description names the slot; a routine of `ui_funcs.c`
+//!   the method of [`Handle`] with its address;
+//! - 0x4a5920 is [`Screen::set_focus`], 0x4b8020 [`Handle::open_message`], 0x4b84c0 [`Screen::close_message`], 0x4a61c0
+//!   [`Handle::put_number`], 0x4a6040 [`Handle::done`] and [`Handle::back`], 0x5918e0 [`Control::accept_sound`], 0x8d9f30
+//!   [`Control::handles_back`], 0x4a3d40 [`Control::deferred`];
+//! - [`Tree::find`] and [`Tree::get`] compare ids exactly.
 
 mod draw;
 pub mod file;

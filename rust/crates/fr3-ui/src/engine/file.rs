@@ -77,7 +77,11 @@ impl Screen for FileScreen {
             Event::FileDone(FileResult::Failed) => {
                 // the original cannot fail to save on a PC; the box needs its button here
                 h.ctl.input = InputMode::Menu;
-                let (text, title) = if Self::saves(h.module) { (0x2d5, 0x2d7) } else { (0x2d4, 0x2d3) };
+                let (text, title) = if Self::saves(h.module) {
+                    (0x2d5, 0x2d7)
+                } else {
+                    (0x2d4, 0x2d3)
+                };
                 let [text, title] = [text, title].map(|id| h.tree.texts.get(id).to_owned());
                 h.open_message(&text, Buttons::One, true);
                 h.message_title(&title);

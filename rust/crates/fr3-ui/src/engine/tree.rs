@@ -1183,7 +1183,7 @@ impl Tree {
         }
     }
 
-    /// The text that [`super::draw`] shows (0x48e840): of the id, else the object's own.
+    /// The text that is drawn (0x48e840): of the id, else the object's own.
     pub fn shown_text(&self, o: Object) -> &str {
         let n = &self[o];
         if n.text_id > 0 {

@@ -149,7 +149,7 @@ impl Fonts {
         Some((text, None))
     }
 
-    /// 0x48f6d0: how many lines [`Self::line`] makes.
+    /// 0x48f6d0: how many lines a text breaks into.
     pub fn line_count(&self, slot: i32, text: &str, width: f32, screen: [i32; 2]) -> i32 {
         let text: Vec<u16> = text.encode_utf16().collect();
         let (mut rest, mut n) = (Some(&text[..]), 0);
