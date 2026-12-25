@@ -109,6 +109,9 @@ pub struct PropDraw {
 pub enum PropModel {
     /// Record of `<TRACK>_OBJECTS`, by its place in the file.
     Track(u32),
+    /// Part of an object that comes apart: the record, and the number of the part among the shape's `FRAGMENT` children
+    /// (0x465140, 0x465240).
+    TrackPart(u32, u8),
     /// Shape of the cone set: `MARKER_CONE`, `LEADERCONE`.
     Cone(String),
     /// Good token.

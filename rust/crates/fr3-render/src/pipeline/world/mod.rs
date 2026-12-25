@@ -1,1 +1,476 @@
-//! The track: scene, visibility, materials, sky, animation, fog, flares, bloom, depth of field (`render-world.md`). Task: render-world.
+//! The track: scene, visibility, materials, sky, animation, fog, flares, bloom, depth of field (`render-world.md`).
+//!
+//! | file | what |
+//! |---|---|
+//! | this file | loading (0x45e800), lights, configuration, sky, sectors, objects, props |
+//! | [`grid`] | cells, wall lines that hide things, visible cells |
+//! | [`animate`] | texture transforms, frame textures, moving objects, skeletons |
+//! | [`flares`] | sun, lamp and car flares with their visibility |
+//! | [`post`] | alpha clear, sun glint mask, bloom, depth of field |
+
+pub mod animate;
+pub mod flares;
+pub mod grid;
+pub mod post;
+
+use std::sync::Arc;
+
+use fr3_api::draw::{PropDraw, PropModel};
+
+use super::Files;
+use super::gpu::{Frame, Gpu, Sampler, TexId};
+use super::math::M4;
+use super::model::ModelSet;
+use super::object::{Lighting, Look, Object, ObjectQueue, Scene, Translucents};
+use super::view::{Fog, View, ViewKind};
+use animate::Animations;
+use flares::{Flare, FlareKind};
+use grid::{Grid, VisibleCell};
+
+/// Objects beyond this distance are not put into cells but always tested (0x44400000).
+const ALWAYS: f32 = 768.0;
+/// Distance at which the sun and its glint are placed.
+const SUN_DISTANCE: f32 = 4000.0;
+
+/// `3DDATA/TRACKS/CONFIGS/<track>.CFG` (0x462600).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Config {
+    /// Fog.
+    pub fog: Fog,
+    /// Strength of the lamp flares and light pools of cars.
+    pub headlights: f32,
+    /// Size of the sun's flare as a part of the picture's height.
+    pub sun_size: f32,
+    /// Density of snow.
+    pub snow: f32,
+}
+
+impl Config {
+    /// Reads the file; a missing one gives the default of every value.
+    pub fn parse(text: &str) -> Self {
+        let mut config = Self {
+            fog: Fog {
+                colour: 0,
+                start: 45.0,
+                end: 550.0,
+            },
+            headlights: 1.0,
+            sun_size: 0.25,
+            snow: 0.0,
+        };
+        for line in text.lines().filter(|l| !l.starts_with("//")) {
+            let line = line.to_ascii_uppercase();
+            let Some((key, values)) = line.split_once(':') else {
+                continue;
+            };
+            let numbers: Vec<f32> = values.split_ascii_whitespace().map_while(|v| v.parse().ok()).collect();
+            let Some(&first) = numbers.first() else { continue };
+            match key {
+                "FOG" => {
+                    let byte = |i: usize| numbers.get(i).map_or(0, |v| *v as i32 as u8);
+                    config.fog.colour = u32::from_be_bytes([(first * 255.0) as i32 as u8, byte(1), byte(2), byte(3)]);
+                }
+                "CAR_HEADLIGHT_STRENGTH" => config.headlights = first,
+                "SUN_FLARE_SIZE" => config.sun_size = first.max(0.0001),
+                "SNOW_DENSITY" => config.snow = first,
+                _ => {}
+            }
+        }
+        config
+    }
+}
+
+/// Lights of a track (0x462170).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lights {
+    /// `SUNLIGHT` of the objects shape: light on cars and props.
+    pub sun: Lighting,
+    /// Direction from the sun in the sky, and the colour of its flare (ARGB).
+    pub flare: Option<([f32; 3], u32)>,
+    /// Colour of the glint on the road, R, G, B, A.
+    pub glint: [f32; 4],
+}
+
+/// Colour as bytes, cut, and back.
+fn bytes(c: [f32; 4]) -> [f32; 4] {
+    c.map(|x| f32::from((x * 255.0) as i32 as u8) * (1.0 / 255.0))
+}
+
+impl Lights {
+    fn new(set: &ModelSet, objects: Option<usize>, sky: Option<usize>) -> Self {
+        let purple = f32::from(0x80u8) / 255.0;
+        let mut sun = Lighting {
+            direction: [0.0, -1.0, 0.0, 0.0],
+            diffuse: [purple, 0.0, purple, 0.0],
+            ambient: [purple, 0.0, purple, 1.0],
+        };
+        if let Some(light) = objects.and_then(|o| set.light(o, "SUNLIGHT")) {
+            let ambient = bytes(light.ambient);
+            sun = Lighting {
+                direction: light.direction,
+                diffuse: bytes(light.colour),
+                // 0x465510: the ambient light always reflects in full.
+                ambient: [ambient[0], ambient[1], ambient[2], 1.0],
+            };
+        }
+        let flare = sky.and_then(|s| set.light(s, "SUNLIGHT")).map(|light| {
+            let direction = super::math::normalise(light.position.map(|x| -x));
+            let [r, g, b, _] = light.colour.map(|x| (x * 255.0) as i32 as u8);
+            (direction, u32::from_be_bytes([255, r, g, b]))
+        });
+        let glint = sky
+            .and_then(|s| set.light(s, "SPECULAR_REFLECTION"))
+            .map_or(sun.diffuse, |light| bytes(light.colour));
+        Self { sun, flare, glint }
+    }
+}
+
+/// A placed object.
+#[derive(Clone, Debug)]
+pub struct Scenery {
+    /// Ready to queue.
+    pub object: Object,
+    /// Drawn in the reflection too (no shipped track has one).
+    pub reflected: bool,
+    /// Number of its skeleton in [`Animations::skeletons`].
+    pub skeleton: Option<usize>,
+}
+
+/// A track that is loaded.
+pub struct World {
+    /// Name.
+    pub name: String,
+    scene: Arc<Scene>,
+    /// Configuration.
+    pub config: Config,
+    /// Lights.
+    pub lights: Lights,
+    grid: Grid,
+    /// Scenery that belongs to no cell.
+    always: Vec<Scenery>,
+    sky: Option<usize>,
+    small_sky: Option<usize>,
+    /// Movements.
+    pub animations: Animations,
+    objects_shape: Option<usize>,
+    glint_mask: Option<(TexId, Sampler)>,
+    glint: Option<(TexId, Sampler)>,
+    windows: Option<TexId>,
+    flare_textures: [Option<(TexId, Sampler)>; 5],
+    lamp_texture: Option<(TexId, Sampler)>,
+}
+
+impl World {
+    /// 0x45e800. With two players objects with flag bit 0 are left out.
+    pub fn load(gpu: &mut Gpu, files: &Files, track: &str, players: usize) -> Result<Self, String> {
+        let track = track.to_ascii_uppercase();
+        let set = Arc::new(ModelSet::load(gpu, files, &format!("3DDATA/TRACKS/{track}"))?);
+        let config = files(&format!("3DDATA/TRACKS/CONFIGS/{track}.CFG"))
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            .unwrap_or_default();
+        let sky = set.shape("SKYDOME");
+        let ground = set
+            .shape(&format!("{track}_CUT_UP"))
+            .ok_or(format!("{track} has no ground"))?;
+        let objects_shape = set.shape(&format!("{track}_OBJECTS"));
+        let lights = Lights::new(&set, objects_shape, sky);
+        let mut scene = Scene::new(set.clone());
+        scene.light = lights.sun;
+        let scene = Arc::new(scene);
+
+        let mut grid = Grid::new(&scene, ground);
+        let mut always = Vec::new();
+        for placed in objects_shape
+            .map(|o| set.shapes[o].placed.as_slice())
+            .unwrap_or_default()
+        {
+            // Movable kinds come with the state of the race.
+            if (placed.flags & 1 != 0 && players > 1) || placed.link < 0xfffc {
+                continue;
+            }
+            let mut object = Object::new(&scene, placed.shape, placed.matrix());
+            object.two_sided = placed.link == 0xfffc;
+            object.billboard = matches!(placed.link, 0xfffd | 0xfffe);
+            object.detail = placed.link == 0xfffe;
+            let scenery = Scenery {
+                object,
+                reflected: placed.flags & 2 != 0,
+                skeleton: None,
+            };
+            let far = set.shapes[placed.shape].last_distance();
+            let cell = grid.cell_mut(placed.position);
+            match (placed.link, cell) {
+                (0xfffe, Some(cell)) => cell.details.push(scenery),
+                (0xfffe, None) => {}
+                _ if far == 0.0 || far > ALWAYS => always.push(scenery),
+                (_, Some(cell)) => cell.objects.push(scenery),
+                (_, None) => {}
+            }
+        }
+        if let Some(lamps) = set.shape(&format!("{track}_LIGHT_FLARES")) {
+            for lamp in &set.shapes[lamps].placed {
+                if let Some(cell) = grid.cell_mut(lamp.position) {
+                    cell.lamps.push((lamp.position, lamp.angles[0]));
+                }
+            }
+        }
+        grid.finish(&set);
+        let animations = Animations::new(
+            &scene,
+            set.shape(&format!("{track}_ANIMATIONS")),
+            &mut grid,
+            &mut always,
+        );
+        let texture = |name: &str| set.texture(name);
+        Ok(Self {
+            config: Config::parse(&config),
+            lights,
+            grid,
+            always,
+            sky,
+            small_sky: set.shape("MINI_SKYDOME"),
+            animations,
+            objects_shape,
+            glint_mask: texture("SPECULAR_SPRITE"),
+            glint: texture("TRACK_SPECULAR"),
+            windows: texture("TRACK_REFLECTION").map(|t| t.0),
+            flare_textures: [
+                texture("SUN_FLARE"),
+                None,
+                texture("HEADLIGHT_FLARE"),
+                texture("REARLIGHT_FLARE"),
+                texture("CAMERA_FLARE"),
+            ],
+            lamp_texture: texture("TRACK_LIGHT_FLARE"),
+            name: track,
+            scene,
+        })
+    }
+
+    /// Gives the device objects back.
+    pub fn free(self, gpu: &mut Gpu) {
+        let ids: Vec<_> = self.scene.set.textures.iter().filter_map(|t| t.id).collect();
+        gpu.free_textures(&ids);
+        gpu.free_mesh(self.scene.set.buffers);
+    }
+
+    /// The models of the track with the state of their animations.
+    pub fn scene(&self) -> &Arc<Scene> {
+        &self.scene
+    }
+
+    /// Cells and walls.
+    pub fn grid(&self) -> &Grid {
+        &self.grid
+    }
+
+    /// Texture of a kind of flare.
+    pub fn flare_texture(&self, kind: FlareKind) -> Option<(TexId, Sampler)> {
+        self.flare_textures[kind as usize]
+    }
+
+    /// Texture of street lamps.
+    pub fn lamp_texture(&self) -> Option<(TexId, Sampler)> {
+        self.lamp_texture
+    }
+
+    /// Sets the pictures that the surfaces of this track need.
+    pub fn look(&self, look: &mut Look) {
+        look.windows = self.windows;
+        look.glint = self.glint.map(|(id, sampler)| (id, sampler, self.lights.glint));
+    }
+
+    /// Advances all animations (0x464260) and starts those whose box the camera of player 1 has entered (0x464910).
+    pub fn animate(&mut self, dt: f32, camera: [f32; 3]) {
+        self.animations.advance(dt, camera, &self.scene.set);
+        self.animations.apply(&mut self.scene);
+    }
+
+    /// Brings the shown textures and transforms in line with the animation state, after it was set from outside.
+    pub fn refresh(&mut self) {
+        self.animations.apply(&mut self.scene);
+    }
+
+    /// The sky dome of a view: the camera turns in it but never moves (0x51a8c0, 0x437300). First its solid part, then
+    /// the clouds, all without Z.
+    pub fn draw_sky(&self, frame: &mut Frame<'_>, view: &View, look: &Look) {
+        let sky = match view.kind {
+            ViewKind::Main => self.sky,
+            ViewKind::Reflection => self.small_sky,
+        };
+        let Some(shape) = sky else { return };
+        let (mut queue, mut clouds) = (ObjectQueue::default(), Translucents::default());
+        queue.force(view, Object::new(&self.scene, shape, M4::IDENTITY.at(view.eye())));
+        queue.draw(frame, view, &Look { z: false, ..*look }, &mut clouds, &mut |_| {});
+        clouds.draw(frame, view, &Look { z: false, ..*look });
+    }
+
+    /// The cells that a view shows (0x465d10).
+    pub fn visible_cells(&self, view: &View) -> Vec<VisibleCell> {
+        self.grid.visible(view)
+    }
+
+    /// Queues the ground of the visible cells.
+    pub fn queue_sectors(&self, view: &View, cells: &[VisibleCell], queue: &mut ObjectQueue) {
+        let walls = self.grid.walls(view);
+        for cell in cells {
+            if let Some(sector) = &self.grid.cell(cell.index).sector {
+                let radius = self.scene.set.shapes[sector.shape].radius;
+                if !walls.hide(sector.matrix.position(), radius) {
+                    queue.add(view, sector.clone());
+                }
+            }
+        }
+    }
+
+    /// Queues scenery, movable objects of the track and moving objects (0x466220).
+    pub fn queue_objects(&self, view: &View, cells: &[VisibleCell], props: &[PropDraw], queue: &mut ObjectQueue) {
+        let set = &self.scene.set;
+        let main = view.kind == ViewKind::Main;
+        let walls = self.grid.walls(view);
+        let detail_range = (self.grid.detail_far + self.grid.size) / view.distance_factor.abs();
+        for visible in cells {
+            let cell = self.grid.cell(visible.index);
+            for scenery in cell.objects.iter().filter(|s| main || s.reflected) {
+                let radius = set.shapes[scenery.object.shape].radius;
+                if cell.touches_wall && walls.hide(scenery.object.matrix.position(), radius) {
+                    continue;
+                }
+                queue.add(view, self.present(scenery));
+            }
+            if main && visible.distance_squared < detail_range * detail_range {
+                for scenery in &cell.details {
+                    queue.add(view, self.present(scenery));
+                }
+            }
+            // The list of a cell has the object that came last at its head.
+            for prop in props.iter().rev().filter(|p| p.visible) {
+                let place = [prop.matrix.pos.x, prop.matrix.pos.y, prop.matrix.pos.z];
+                if self.grid.cell_at(place) == Some(visible.index)
+                    && let Some(shape) = self.prop_shape(&prop.model)
+                {
+                    queue.add(view, Object::new(&self.scene, shape, M4::from(&prop.matrix)));
+                }
+            }
+        }
+        for scenery in &self.always {
+            queue.add(view, self.present(scenery));
+        }
+        if main {
+            for object in self.animations.objects(&self.scene) {
+                queue.add(view, object);
+            }
+        }
+    }
+
+    /// The object with the present textures, transforms and skeleton.
+    fn present(&self, scenery: &Scenery) -> Object {
+        Object {
+            scene: self.scene.clone(),
+            palette: self.animations.palette(scenery.skeleton),
+            ..scenery.object.clone()
+        }
+    }
+
+    /// Shape of a movable object that belongs to the track file. An object of several parts lists them as placed
+    /// objects of the kind `FRAGMENT` (0x465140, 0x465240).
+    fn prop_shape(&self, model: &PropModel) -> Option<usize> {
+        let set = &self.scene.set;
+        let record = |n: &u32| set.shapes[self.objects_shape?].placed.get(*n as usize);
+        match model {
+            PropModel::Track(n) => Some(record(n)?.shape),
+            PropModel::TrackPart(n, part) => {
+                let fragment = set.links.iter().position(|l| l == "FRAGMENT")?;
+                let parts = &set.shapes[record(n)?.shape].placed;
+                let mut parts = parts.iter().filter(|p| usize::from(p.link) == fragment);
+                Some(parts.nth(usize::from(*part))?.shape)
+            }
+            _ => None,
+        }
+    }
+
+    /// The sun's flare for a main view (0x465440).
+    pub fn sun(&self, view: &View) -> Option<Flare> {
+        let (direction, colour) = self.lights.flare?;
+        let eye = view.eye();
+        Some(Flare {
+            kind: FlareKind::Sun,
+            position: std::array::from_fn(|i| eye[i] - direction[i] * SUN_DISTANCE),
+            direction: [0.0; 3],
+            colour,
+            size: self.config.sun_size,
+            slot: flares::sun_slot(view.player),
+        })
+    }
+
+    /// Draws the mask of the sun glint into the alpha of the picture (0x446ea0).
+    pub fn draw_glint_mask(&self, frame: &mut Frame<'_>, view: &View) {
+        let (Some(texture), Some((direction, _))) = (self.glint_mask, self.lights.flare) else {
+            return;
+        };
+        let eye = view.eye();
+        let sun = std::array::from_fn(|i| eye[i] - direction[i] * SUN_DISTANCE);
+        post::glint_mask(frame, view, texture, sun);
+    }
+}
+
+/// Models that modes put on the track: cones and tokens (0x516170). They come from `3DDATA/MISC`.
+pub struct ModeProps {
+    scene: Arc<Scene>,
+}
+
+impl ModeProps {
+    /// `misc` is the set `3DDATA/MISC`.
+    pub fn new(misc: Arc<ModelSet>, world: &World) -> Self {
+        let mut scene = Scene::new(misc);
+        scene.light = world.lights.sun;
+        scene.first_slot = 2;
+        Self { scene: Arc::new(scene) }
+    }
+
+    /// Queues them for a main view: opaque up to 100 m, gone at 150 m, and only in the cells about the camera.
+    pub fn queue(&self, view: &View, world: &World, props: &[PropDraw], queue: &mut ObjectQueue) {
+        let eye = view.eye();
+        let Some(here) = world.grid.cell_at(view.centre) else {
+            return;
+        };
+        for prop in props.iter().filter(|p| p.visible) {
+            let (name, light) = match &prop.model {
+                PropModel::Cone(name) => (name.as_str(), None),
+                PropModel::Token => ("TIMER5", Some(token_light([0.0, 1.0, 0.0]))),
+                PropModel::BadToken => ("TIMER5", Some(token_light([1.0, 0.0, 0.0]))),
+                PropModel::Track(_) | PropModel::TrackPart(..) => continue,
+            };
+            let Some(shape) = self.scene.set.shape(name) else {
+                continue;
+            };
+            let matrix = M4::from(&prop.matrix);
+            let Some(cell) = world.grid.cell_at(matrix.position()) else {
+                continue;
+            };
+            if cell[0].abs_diff(here[0]) > 3 || cell[1].abs_diff(here[1]) > 3 {
+                continue;
+            }
+            let distance = super::math::length(super::math::sub(matrix.position(), eye));
+            if distance * distance >= 22500.0 {
+                continue;
+            }
+            let mut object = Object::new(&self.scene, shape, matrix);
+            object.light = light;
+            if distance >= 100.0 {
+                object.opacity = Some(255 - ((distance - 100.0) * 0.02 * 255.0) as i32 as u8);
+            }
+            queue.add(view, object);
+        }
+    }
+}
+
+/// Light that gives the tokens of SECONDS OUT their colour (0x4ecd30).
+fn token_light([r, g, b]: [f32; 3]) -> Lighting {
+    let m = M4::from_angles(30f32.to_radians(), 15f32.to_radians(), 0.0, [0.0; 3]);
+    Lighting {
+        direction: [m.0[2][0], m.0[2][1], m.0[2][2], 0.0],
+        diffuse: [r, g, b, 0.0],
+        ambient: [r * 0.5, g * 0.5, b * 0.5, 1.0],
+    }
+}

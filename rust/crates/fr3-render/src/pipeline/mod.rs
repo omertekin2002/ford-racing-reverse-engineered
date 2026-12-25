@@ -1,48 +1,257 @@
 //! The original's Direct3D 9 renderer on wgpu (`render-world.md` 1, `render-cars.md` 1). It replaces
 //! [`crate::renderer`]; until `fr3-play` uses it both exist.
 //!
-//! | folder | task |
-//! |---|---|
-//! | this file, [`gpu`], [`world`] | render-world: frame order, device objects, track, sky, flares, bloom, depth of field |
-//! | [`cars`] | render-cars: cars, reflection view, shadows, lamps, menu models |
-//! | [`effects`], [`ui2d`] | render-effects-2d: particles, skids, sparks, snow, leaves, blur, streaks, markers; pictures, text, wide-screen rule |
+//! | place | what | task |
+//! |---|---|---|
+//! | this file | order of a frame, [`Passes`] that the other parts implement | render-world |
+//! | [`gpu`] | textures, targets, states, constant registers, the [`gpu::Frame`] that records draws | render-world |
+//! | [`view`] | camera, projection, visibility tests, fog | render-world |
+//! | [`model`], [`curve`] | model sets: meshes, textures, shapes, lights, paths, skeletons | render-world |
+//! | [`object`] | draws objects with every kind of surface, opaque, faded and translucent | render-world |
+//! | [`scene_file`] | a race picture as a text file, for comparisons with the original | render-world |
+//! | [`world`] | track, sky, flares, bloom, depth of field | render-world |
+//! | [`cars`] | cars, shadow pictures, lamps, liveries, menu models | render-cars |
+//! | [`effects`], [`ui2d`] | particles, skids, sparks, snow, leaves, blur, streaks, markers; pictures, text, wide-screen rule | render-effects-2d |
 //!
-//! Vertex positions in the specs are Direct3D 9 positions: pixel centres at whole numbers. Add 0.5 for wgpu.
+//! # How to plug in
+//!
+//! A part is a struct that implements [`Passes`] and is created in [`OriginalRenderer::new`] by its `passes` function.
+//! The renderer calls the methods at the place that the pass has in 0x51a750. Cars are [`object::Object`]s with node
+//! poses, a light and a livery: put them into the queue and the surfaces come out right, glass included. Everything
+//! else fills [`gpu::Draw`]s.
+//!
+//! Vertex positions in the specs are Direct3D 9 positions: pixel centres at whole numbers. `screen_vs` of `common.wgsl`
+//! and [`view::View::constants`] do the shift by half a pixel, nothing else must.
 
 pub mod cars;
+pub mod curve;
 pub mod effects;
 pub mod gpu;
+pub mod math;
+pub mod model;
+pub mod object;
+pub mod scene_file;
 pub mod ui2d;
+pub mod view;
 pub mod world;
 
+use std::sync::Arc;
+
 use fr3_api::draw::RaceDraw;
-use fr3_api::ui2d::DrawList;
+use fr3_api::ui2d::{DrawList, Layer, Prim};
+
+use gpu::{Frame, Gpu, Sampler, Stats, Target, TexId};
+use math::M4;
+use model::ModelSet;
+use object::{Look, Object, ObjectQueue, Translucents};
+use view::View;
+use world::flares::{Flare, FlarePainter};
+use world::grid::VisibleCell;
+use world::post::{self, Post};
+use world::{ModeProps, World};
 
 /// Gives any file of the game directory, unpacked, by its upper-case path with `/`.
 pub type Files = std::sync::Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
 
+/// A player's view with its reflection picture and what is waiting to be drawn in them.
+pub struct RaceView {
+    /// Place in [`RaceDraw::views`].
+    pub index: usize,
+    /// Main view.
+    pub main: View,
+    /// The picture that this player's cars reflect: the same target for all players.
+    pub reflection: View,
+    /// Translucent surfaces of the main view.
+    pub translucents: Translucents,
+    /// Translucent surfaces of the reflection.
+    pub reflected_translucents: Translucents,
+    /// Visible cells of the main view.
+    pub cells: Vec<VisibleCell>,
+    /// Visible cells of the reflection.
+    pub reflected_cells: Vec<VisibleCell>,
+    /// Ground of the visible cells, as queued: car shadows are drawn on these again.
+    pub sectors: Vec<Object>,
+}
+
+impl RaceView {
+    fn new(index: usize, main: View, reflection: Target, window: [u32; 2]) -> Self {
+        Self {
+            index,
+            reflection: View::reflection(&main, reflection, window),
+            main,
+            translucents: Translucents::default(),
+            reflected_translucents: Translucents::default(),
+            cells: Vec::new(),
+            reflected_cells: Vec::new(),
+            sectors: Vec::new(),
+        }
+    }
+}
+
+/// What a pass can look at.
+#[derive(Clone, Copy)]
+pub struct Race<'a> {
+    /// State of the race.
+    pub draw: &'a RaceDraw,
+    /// Track.
+    pub world: &'a World,
+    /// `3DDATA/MISC`.
+    pub misc: &'a Arc<ModelSet>,
+    /// Shaders and pictures for surfaces.
+    pub look: &'a Look,
+    /// Whether the simulation has made a step since the last frame.
+    pub new_step: bool,
+}
+
+/// The parts of a race frame that other modules draw. Every method does nothing unless a part implements it.
+#[allow(unused_variables)]
+pub trait Passes: Send {
+    /// A race is loaded: car name and livery number by grid index.
+    fn load_race(
+        &mut self,
+        gpu: &mut Gpu,
+        files: &Files,
+        world: &World,
+        misc: &Arc<ModelSet>,
+        cars: &[(String, u8)],
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// The race is over: free what [`Passes::load_race`] made.
+    fn unload_race(&mut self, gpu: &mut Gpu) {}
+
+    /// Before anything is drawn (0x514ac0, 0x51a710): lights, lists of visible cars.
+    fn begin(&mut self, race: Race<'_>, views: &[RaceView]) {}
+
+    /// Pass 3, 0x51ab30: shadow pictures.
+    fn shadow_pictures(&mut self, frame: &mut Frame<'_>, race: Race<'_>, views: &[RaceView]) {}
+
+    /// Pass 4, 0x4492d0: car shadows on the ground, between its solid surfaces and the lit ones. Main views.
+    fn ground_shadows(
+        &mut self,
+        frame: &mut Frame<'_>,
+        race: Race<'_>,
+        view: &View,
+        player: usize,
+        sectors: &[Object],
+    ) {
+    }
+
+    /// Pass 4, 0x46f400: skid marks, and in main views the racing line. Called for the reflection too.
+    fn ground_marks(&mut self, frame: &mut Frame<'_>, race: Race<'_>, view: &View, player: usize) {}
+
+    /// Pass 8, 0x51b160: queues the cars of a main view.
+    fn queue_cars(&mut self, race: Race<'_>, view: &View, player: usize, queue: &mut ObjectQueue) {}
+
+    /// Pass 11, 0x515710: adds the lamps of cars. Slots of [`Flare::slot`] below 2 belong to the sun.
+    fn flares(&mut self, race: Race<'_>, view: &View, player: usize, flares: &mut Vec<Flare>) {}
+
+    /// Pass 12, 0x51ba30: particles, snow, leaves, sparks.
+    fn particles(&mut self, frame: &mut Frame<'_>, race: Race<'_>, view: &View, player: usize) {}
+
+    /// Pass 13, 0x51bb20, 0x51bfd0: name tags and markers over cars.
+    fn markers(&mut self, frame: &mut Frame<'_>, race: Race<'_>, view: &View, player: usize) {}
+
+    /// Pass 15, 0x51b630, 0x51b740: speed streaks, boost blur.
+    fn full_screen(&mut self, frame: &mut Frame<'_>, race: Race<'_>, view: &View, player: usize) {}
+
+    /// A primitive of the 2D list, in window pixels of the original. The target is the main one, the clip the whole
+    /// window. Returns whether this part has drawn it.
+    fn primitive(&mut self, frame: &mut Frame<'_>, files: &Files, layer: Layer, prim: &Prim) -> bool {
+        false
+    }
+}
+
+struct Loaded {
+    world: World,
+    props: ModeProps,
+}
+
 /// The renderer: one per window.
-pub struct OriginalRenderer {}
+pub struct OriginalRenderer {
+    gpu: Gpu,
+    files: Files,
+    format: wgpu::TextureFormat,
+    parts: Vec<Box<dyn Passes>>,
+    look: Look,
+    flares: FlarePainter,
+    post: Post,
+    reflection: Target,
+    misc: Option<Arc<ModelSet>>,
+    race: Option<Loaded>,
+}
 
 impl OriginalRenderer {
     /// `format` is the format of the targets that [`OriginalRenderer::draw`] gets.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat, files: Files) -> Self {
-        let _ = (device, queue, format, files);
-        todo!("render-world")
+        let mut gpu = Gpu::new(device, queue);
+        let look = Look::new(&mut gpu);
+        let flares = FlarePainter::new(&mut gpu);
+        let post = Post::new(&mut gpu);
+        let reflection = gpu.target("reflection", [256, 256], true);
+        let parts = vec![
+            cars::passes(&mut gpu, &files),
+            effects::passes(&mut gpu, &files),
+            ui2d::passes(&mut gpu, &files),
+        ];
+        Self {
+            gpu,
+            files,
+            format,
+            parts,
+            look,
+            flares,
+            post,
+            reflection,
+            misc: None,
+            race: None,
+        }
     }
 
-    /// Loads a track and the cars of a race: track name and, by grid index, car name and livery number (0x45e800).
-    pub fn load_race(&mut self, track: &str, cars: &[(String, u8)]) -> Result<(), String> {
-        let _ = (track, cars);
-        todo!("render-world: 0x45e800")
+    /// Loads a track and the cars of a race: track name, number of human players (one or two) and, by grid index, car
+    /// name and livery number (0x45e800).
+    pub fn load_race(&mut self, track: &str, players: usize, cars: &[(String, u8)]) -> Result<(), String> {
+        self.unload_race();
+        let misc = match &self.misc {
+            Some(misc) => misc.clone(),
+            None => {
+                let misc = Arc::new(ModelSet::load(&mut self.gpu, &self.files, "3DDATA/MISC")?);
+                self.misc.insert(misc).clone()
+            }
+        };
+        let world = World::load(&mut self.gpu, &self.files, track, players)?;
+        for part in &mut self.parts {
+            part.load_race(&mut self.gpu, &self.files, &world, &misc, cars)?;
+        }
+        self.race = Some(Loaded {
+            props: ModeProps::new(misc, &world),
+            world,
+        });
+        Ok(())
     }
 
     /// Releases the race.
     pub fn unload_race(&mut self) {
-        todo!("render-world")
+        if let Some(race) = self.race.take() {
+            for part in &mut self.parts {
+                part.unload_race(&mut self.gpu);
+            }
+            race.world.free(&mut self.gpu);
+        }
     }
 
-    /// Draws the race views at the `Scene` entries of the list, the menu models at its `Model` entries and all 2D
+    /// The loaded track, for tests and tools that set its animation state.
+    pub fn world_mut(&mut self) -> Option<&mut World> {
+        self.race.as_mut().map(|r| &mut r.world)
+    }
+
+    /// The device objects, for tools that read pictures back.
+    pub fn gpu(&self) -> &Gpu {
+        &self.gpu
+    }
+
+    /// Draws the race views at the first `Scene` entry of the list, the menu models at its `Model` entries and all 2D
     /// primitives, in list order (0x51a750). `new_step` is false for a frame between two ticks: animations stand still.
     pub fn draw(
         &mut self,
@@ -51,8 +260,222 @@ impl OriginalRenderer {
         race: Option<&RaceDraw>,
         new_step: bool,
         list: &DrawList,
+    ) -> Stats {
+        let mut frame = Frame::new(&mut self.gpu, size);
+        frame.target(Target::MAIN);
+        frame.clear(Some([0.0; 4]), true);
+        let mut scene_drawn = false;
+        for (layer, prim) in &list.prims {
+            if let Prim::Scene(_) = prim {
+                // All views are drawn in one go: bloom works on the whole window.
+                if let (Some(draw), Some(loaded), false) = (race, &mut self.race, scene_drawn) {
+                    let misc = self.misc.as_ref().expect("loaded with the race");
+                    let mut parts = SceneParts {
+                        parts: &mut self.parts,
+                        flares: &self.flares,
+                        post: &mut self.post,
+                        reflection: self.reflection,
+                        look: self.look,
+                    };
+                    parts.draw(&mut frame, loaded, misc, draw, new_step);
+                    scene_drawn = true;
+                }
+                frame.target(Target::MAIN);
+                continue;
+            }
+            for part in &mut self.parts {
+                if part.primitive(&mut frame, &self.files, *layer, prim) {
+                    break;
+                }
+            }
+        }
+        frame.finish(Some((target, self.format)))
+    }
+}
+
+struct SceneParts<'a> {
+    parts: &'a mut [Box<dyn Passes>],
+    flares: &'a FlarePainter,
+    post: &'a mut Post,
+    reflection: Target,
+    look: Look,
+}
+
+impl SceneParts<'_> {
+    /// 0x51a750
+    fn draw(
+        &mut self,
+        frame: &mut Frame<'_>,
+        loaded: &mut Loaded,
+        misc: &Arc<ModelSet>,
+        draw: &RaceDraw,
+        new_step: bool,
     ) {
-        let _ = (target, size, race, new_step, list);
-        todo!("render-world: 0x51a750")
+        if draw.views.is_empty() {
+            return;
+        }
+        let window = frame.gpu.target_size(Target::MAIN);
+        let fog = loaded.world.config.fog;
+        let eye = draw.views[0].camera.pos;
+        let dt = if new_step { draw.animation_dt } else { 0.0 };
+        loaded.world.animate(dt, [eye.x, eye.y, eye.z]);
+        let Loaded { world, props } = &*loaded;
+        world.look(&mut self.look);
+        self.look.reflection = (frame.gpu.target_texture(self.reflection), Sampler::CLAMP);
+        let look = self.look;
+        // The glint belongs to main views, and a picture cannot reflect itself.
+        let plain = Look {
+            glint: None,
+            reflection: (TexId::BLACK, Sampler::CLAMP),
+            ..look
+        };
+        let mut views: Vec<_> = draw
+            .views
+            .iter()
+            .enumerate()
+            .map(|(index, view)| {
+                let mut main = View::main(view, draw.views.len(), window, fog);
+                if let Some(car) = draw.cars.iter().find(|c| c.car == view.car && !c.ghost) {
+                    main.centre = M4::from(&car.matrix).position();
+                }
+                RaceView::new(index, main, self.reflection, window)
+            })
+            .collect();
+        let race = Race {
+            draw,
+            world,
+            misc,
+            look: &look,
+            new_step,
+        };
+        for part in self.parts.iter_mut() {
+            part.begin(race, &views);
+        }
+
+        // 2: sky
+        for v in &views {
+            for (view, look) in [(&v.main, &look), (&v.reflection, &plain)] {
+                view.begin(frame);
+                if view.target != Target::MAIN {
+                    frame.clear(Some([0.0; 4]), true);
+                }
+                world.draw_sky(frame, view, look);
+            }
+        }
+        // 3: shadow pictures
+        for part in self.parts.iter_mut() {
+            part.shadow_pictures(frame, race, &views);
+        }
+        // 4: ground
+        for v in &mut views {
+            v.cells = world.visible_cells(&v.main);
+            let mut queue = ObjectQueue::default();
+            world.queue_sectors(&v.main, &v.cells, &mut queue);
+            v.sectors = queue.objects().cloned().collect();
+            v.main.begin(frame);
+            post::clear_alpha(frame, &v.main);
+            world.draw_glint_mask(frame, &v.main);
+            let (main, sectors, player) = (&v.main, &v.sectors, v.index);
+            queue.draw(frame, main, &look, &mut v.translucents, &mut |frame| {
+                for part in self.parts.iter_mut() {
+                    part.ground_shadows(frame, race, main, player, sectors);
+                }
+            });
+            for part in self.parts.iter_mut() {
+                part.ground_marks(frame, race, &v.main, v.index);
+            }
+
+            v.reflected_cells = world.visible_cells(&v.reflection);
+            world.queue_sectors(&v.reflection, &v.reflected_cells, &mut queue);
+            v.reflection.begin(frame);
+            post::clear_alpha(frame, &v.reflection);
+            queue.draw(frame, &v.reflection, &plain, &mut v.reflected_translucents, &mut |_| {});
+            for part in self.parts.iter_mut() {
+                part.ground_marks(frame, race, &v.reflection, v.index);
+            }
+        }
+        // 5: objects
+        for v in &mut views {
+            let mut queue = ObjectQueue::default();
+            for (view, cells, look, translucents) in [
+                (&v.main, &v.cells, &look, &mut v.translucents),
+                (&v.reflection, &v.reflected_cells, &plain, &mut v.reflected_translucents),
+            ] {
+                view.begin(frame);
+                post::clear_alpha(frame, view);
+                world.queue_objects(view, cells, &draw.props, &mut queue);
+                queue.draw(frame, view, look, translucents, &mut |_| {});
+            }
+        }
+        // 6: cones and tokens; 8: cars
+        for v in &mut views {
+            let mut queue = ObjectQueue::default();
+            v.main.begin(frame);
+            props.queue(&v.main, world, &draw.props, &mut queue);
+            queue.draw(frame, &v.main, &look, &mut v.translucents, &mut |_| {});
+        }
+        for v in &mut views {
+            let mut queue = ObjectQueue::default();
+            v.main.begin(frame);
+            for part in self.parts.iter_mut() {
+                part.queue_cars(race, &v.main, v.index, &mut queue);
+            }
+            queue.draw(frame, &v.main, &look, &mut v.translucents, &mut |_| {});
+        }
+        // 9: translucent surfaces, without fog from here on
+        for v in &mut views {
+            v.main.fog_on = false;
+            v.reflection.fog_on = false;
+            v.main.begin(frame);
+            v.translucents.draw(frame, &v.main, &look);
+            v.reflection.begin(frame);
+            v.reflected_translucents.draw(frame, &v.reflection, &plain);
+        }
+        // 10: bloom
+        self.post.bloom(frame, world.lights.sun.diffuse);
+        // 11: flares
+        for v in &views {
+            v.main.begin(frame);
+            let mut flares: Vec<_> = world.sun(&v.main).into_iter().collect();
+            for part in self.parts.iter_mut() {
+                part.flares(race, &v.main, v.index, &mut flares);
+            }
+            self.flares
+                .draw(frame, &v.main, &flares, |kind| world.flare_texture(kind));
+            v.main.begin(frame);
+            if let Some(texture) = world.lamp_texture() {
+                let lamps = v
+                    .cells
+                    .iter()
+                    .flat_map(|c| world.grid().cell(c.index).lamps.iter().copied());
+                self.flares.draw_lamps(frame, &v.main, lamps, texture);
+            }
+        }
+        // 12: particles; 13: markers
+        for v in &views {
+            v.main.begin(frame);
+            for part in self.parts.iter_mut() {
+                part.particles(frame, race, &v.main, v.index);
+            }
+        }
+        for v in &views {
+            v.main.begin(frame);
+            for part in self.parts.iter_mut() {
+                part.markers(frame, race, &v.main, v.index);
+            }
+        }
+        // 14: depth of field, only with one view
+        if let [v] = views.as_slice()
+            && draw.views[v.index].depth_of_field
+        {
+            self.post.depth_of_field(frame, &v.main);
+        }
+        // 15: streaks and blur
+        for v in &views {
+            v.main.begin(frame);
+            for part in self.parts.iter_mut() {
+                part.full_screen(frame, race, &v.main, v.index);
+            }
+        }
     }
 }

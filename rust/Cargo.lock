@@ -692,6 +692,8 @@ dependencies = [
  "fr3-formats",
  "fr3-vfs",
  "glam",
+ "png",
+ "pollster",
  "wgpu",
 ]
 
@@ -715,6 +717,7 @@ dependencies = [
  "fr3-career",
  "fr3-formats",
  "fr3-sim",
+ "fr3-vfs",
 ]
 
 [[package]]
