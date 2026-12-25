@@ -95,7 +95,7 @@ match decides:
 
 1. Not in 2D mode (`[58f3c0]` = 0): unchanged. Exception: the flying "+1" / "-1" sprites of the gate modes (drawn through
    `421520` from `4f5a60` and `4f645b`) get rule C.
-2. Movies: unchanged (stretched), because Backgrounds=stretch.
+2. Movies: unchanged (stretched), because Backgrounds=stretch. (The game does not cut them to the clip rectangle either.)
 3. The polygon's box covers the screen (min x <= 0.005 W, max x >= 0.995 W, and the same for y): unchanged (stretched).
 4. In a menu (not inside `515b00` / `52c480`, the race view and HUD passes called from `5257e0`): rule C, and an
    upright quad that reaches past the 4:3 area is first cut to `[0, W]` with u cut in proportion. A quad completely

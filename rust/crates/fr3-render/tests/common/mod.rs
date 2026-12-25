@@ -59,11 +59,12 @@ pub fn device() -> Option<(wgpu::Device, wgpu::Queue, bool)> {
     Some((device, queue, software))
 }
 
-/// Reads a picture of 640x480 back.
+/// Reads a picture back, whose width is a multiple of 64.
 pub fn pixels(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> Vec<[u8; 4]> {
+    let (width, height) = (texture.width(), texture.height());
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
-        size: u64::from(SIZE[0] * SIZE[1] * 4),
+        size: u64::from(width * height * 4),
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
@@ -74,7 +75,7 @@ pub fn pixels(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Textur
             buffer: &buffer,
             layout: wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(SIZE[0] * 4),
+                bytes_per_row: Some(width * 4),
                 rows_per_image: None,
             },
         },
@@ -89,11 +90,16 @@ pub fn pixels(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Textur
 
 /// A picture to draw into.
 pub fn picture(device: &wgpu::Device) -> wgpu::Texture {
+    picture_of(device, SIZE)
+}
+
+/// A picture of any size.
+pub fn picture_of(device: &wgpu::Device, [width, height]: [u32; 2]) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: None,
         size: wgpu::Extent3d {
-            width: SIZE[0],
-            height: SIZE[1],
+            width,
+            height,
             depth_or_array_layers: 1,
         },
         mip_level_count: 1,

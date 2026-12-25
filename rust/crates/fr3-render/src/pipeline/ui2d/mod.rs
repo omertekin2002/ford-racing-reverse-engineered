@@ -5,11 +5,13 @@
 //! | [`shape`] | cutting polygons to the clip, the squeeze on wide screens |
 //! | [`text`] | fonts |
 //! | [`pictures`] | textures |
+//! | [`tags`] | names over the cars of a network race |
 //!
 //! Everything is drawn without Z, linear and clamped from the top level of the texture, colour and alpha = texture * tint.
 
 pub mod pictures;
 pub mod shape;
+pub mod tags;
 pub mod text;
 
 use std::sync::Arc;
@@ -17,10 +19,12 @@ use std::sync::Arc;
 use fr3_api::ui2d::{Argb, Blend, Corner, Layer, Picture, Prim, Rect};
 use fr3_base::{Vec3, r};
 
+use super::effects::marker::Sizes;
 use super::gpu::{Constants, Cull, Draw, Frame, Gpu, Sampler, ScreenVertex, Shader, State, TexId, Write};
 use super::model::ModelSet;
+use super::view::View;
 use super::world::World;
-use super::{Files, Passes};
+use super::{Files, Passes, Race};
 use pictures::Pictures;
 use shape::Window;
 use text::{Font, Style};
@@ -41,6 +45,8 @@ pub struct Ui2d {
     fonts: Option<Vec<Font>>,
     /// 0x73a470; `None`: the window.
     clip: Option<Rect>,
+    /// Of the cars of the race.
+    sizes: Option<Sizes>,
 }
 
 /// Creates the part, see [`super::OriginalRenderer::new`].
@@ -106,8 +112,7 @@ impl Ui2d {
             return;
         };
         let size = frame.size();
-        let fonts = (self.fonts).get_or_insert_with(|| Font::load_all(frame.gpu, files));
-        let Some(font) = fonts.get(usize::from(*font)) else {
+        let Some(font) = self.font(frame.gpu, files, *font) else {
             return;
         };
         let written = Style {
@@ -125,6 +130,12 @@ impl Ui2d {
             state: blended(true),
         };
         self.polygons(frame, layer, true, &polygons, fill);
+    }
+
+    /// A font by its slot; all are loaded with the first text.
+    fn font(&mut self, gpu: &mut Gpu, files: &Files, slot: u8) -> Option<&Font> {
+        let fonts = self.fonts.get_or_insert_with(|| Font::load_all(gpu, files));
+        fonts.get(usize::from(slot))
     }
 
     /// 0x41a300: a strip with the texture across it. It is not cut to the clip, and the plugin squeezes it in the HUD only (P:cab0).
@@ -244,13 +255,22 @@ impl Passes for Ui2d {
     fn load_race(
         &mut self,
         _gpu: &mut Gpu,
-        _files: &Files,
+        files: &Files,
         _world: &World,
         misc: &Arc<ModelSet>,
-        _cars: &[(String, u8)],
+        cars: &[(String, u8)],
     ) -> Result<(), String> {
         self.pictures.keep_set("3DDATA/MISC", misc);
+        self.sizes = Some(Sizes::new(files, cars));
         Ok(())
+    }
+
+    fn unload_race(&mut self, _gpu: &mut Gpu) {
+        self.sizes = None;
+    }
+
+    fn markers(&mut self, frame: &mut Frame<'_>, race: Race<'_>, view: &View, _player: usize) {
+        self.name_tags(frame, race.draw, view);
     }
 
     fn begin_list(&mut self) {
@@ -279,8 +299,8 @@ impl Passes for Ui2d {
                     v: (r(if shown.flipped { 1.0 - c.v } else { c.v }) * shown.part[1]).s(),
                     ..c
                 });
-                // Those of model sets are the dots of the map, drawn by another function that does not cut (0x4185d0).
-                let clipped = !matches!(picture, Picture::Model(..));
+                // Films (0x4274a0) and those of model sets, the dots of the map (0x4185d0), are drawn by functions that do not cut.
+                let clipped = matches!(picture, Picture::Pcg(..));
                 let state = match blend {
                     Blend::Alpha => blended(shown.alpha || colour >> 24 != 0xff),
                     Blend::Add => blended(false).add(),

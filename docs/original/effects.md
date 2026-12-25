@@ -168,7 +168,7 @@ Vector (T = 0.0166, emitter at the origin just switched on, first particle, `eff
 
 ### 3.1 Drawing particles [P]
 
-Collect (0x46faa0): groups whose sphere touches the frustum, at most 128, sorted by depth of the group centre, far first; at most **512** particles per view. Buckets: additive (2), then normal (3) (0 and 1 are the ZWRITE variants, unused).
+Collect (0x46faa0): groups whose sphere touches the frustum, at most 128, sorted by depth of the group centre, **near first** (so the 512 go to the nearest groups; the insertion is not exact: a group farther than the one before it goes behind the first one that is not nearer); at most **512** particles per view. Drawing starts at the far end. Buckets: additive (2), then normal (3) (0 and 1 are the ZWRITE variants, unused).
 Inside a bucket by group order and then depth, far first (three groups at 10, 20, 30 m come out as 33 30 28 25 22 19 12 11 8).
 
     view = world - camera, rotated;  z = view.z;  W = viewport width in pixels;  f = projection scale (457.007 px at 640x480, 70 deg)
@@ -301,7 +301,7 @@ Kind of mark per surface id, for (sliding, rolling), table 0x8b0990 set by 0x517
 - New strip (0x519b30): first pair with alpha 0; colour black (kind 1) or trunc(ground rgb / 2) + 128 per channel (kind 2, from `ground`).
 - Same kind: timer 0 (as after opening a strip): add a pair and set the timer to 1/15 s; else move the last pair and take T off the timer. So the second pair comes one tick after the first, and at the usual T = 0.0166 the others every 6 ticks (5 moves between). Pair alpha trunc(kind 1: (r16()*64 + 96) * facing, kind 2: 64 * facing); a move (0x46f270) changes only positions and normals, not alpha or v. For kind 1 the random number is drawn on every tick, also when it only moves.
 - A strip holds 16 points (8 pairs); the 8th pair is added and then a new strip of the same colour starts at the same points **with the same alpha, not 0**, so the mark has no gap.
-- The strip belongs to the ground cell under its first point (no cell: no strip) and is drawn when that cell is visible. 800 strips in all (0x89f4c0, 0x58 bytes, 0x46f0a0); the oldest is reused. Cleared at race start.
+- The strip belongs to the ground cell under its first point (no cell: no strip) and is drawn when that cell is visible: a cell takes part when its ground is drawn, or, seen or not, when it lies within 2 (dx^2 + dz^2 in cells) of the followed car; beyond dx^2 + dz^2 = 5 none does. The strip's own box is then tested against the picture. 800 strips in all (0x89f4c0, 0x58 bytes, 0x46f0a0); the oldest is reused. Cleared at race start.
 
 Vertex: position, ARGB, u = 0 / 1 across the strip, v = 0.5 for kind 1; for kind 2 v = 0.5 + 0.5 * dot((dir.x, 0, dir.z), unit(L.z, 0, -L.x)), L = track light direction (0x519ac0): the dent texture is a shading ramp.
 Draw 0x46f400: kind 1 strips, then kind 2, triangle strips of n-2 triangles, only with n >= 4; alpha *= 1 - clamp((distance from the camera - 50) / 25, 0, 1) per vertex (nothing beyond 75 m); SRCALPHA/INVSRCALPHA, no Z write, alpha test >= 1, no fog,
@@ -365,7 +365,7 @@ Colour (205, 205, 205), alpha trunc(box opacity * 255 * min(1.6*age, 1)). SRCALP
 ## 9. Boost screen blur 0x51b740
 
 Drawn when the car of the player's view has F > 0 (4.4), the camera mode returned by 0x4d4c70 (director +0xac; 5 for four special car models) is 1, 2 or 3, and the game is **not paused** (session data +0x50, `race-flow.md`: set by the pause menu; live: with it set no wedge is drawn and no copy made, and the old copy stays valid). After the pass the finished 3D picture, **the blur just drawn included, HUD not**, is copied into a 256x256 texture for the next frame (0x45d9f0), so the smear feeds back on itself. No copy is made while nobody boosts, and that marks the old one as invalid: the first boosted frame draws nothing.
-The copy is one full-screen quad with **point sampling** (0x44ef00 with last argument 0: min and mag filter 1, mip 0; read from code), the wedges read it with linear filtering.
+The copy is one full-screen quad with **point sampling** (0x44ef00 with last argument 0: min and mag filter 1, mip 0; pictures of five boosted frames agree with it, `fr3-render/tests/render-effects-2d_pictures.rs`), the wedges read it with linear filtering.
 32 wedges, table 0x58fcbc (8 floats each) built once at program start (0x45d010, 0x45d110): for j = 0..31, g = j * 0.0322580636 * 0.760854483 + 0.0122718466 (0.0123..0.773 rad, always below pi/4, so all wedges end on the left and right
 borders): outer points (x0, y0) = (1 - sin g/32, tan g + cos g/32) and (x1, y1) = (1 + sin g/32, tan g - cos g/32), each coordinate clamped to 0..1; inner points = outer * 0.1 (odd j) or 0.2 (even j). Then entry n = 0..31 is swapped with entry `rand % 32` (ANSI generator 0x58fcc0, seed 1). Resulting order of j, equal to the table of the running game:
 6 16 0 11 3 27 25 26 10 22 13 31 28 12 2 8 14 18 21 1 9 4 5 15 23 17 24 30 19 20 29 7.
@@ -379,7 +379,7 @@ Without render-target textures (`[5b370c]` = 0, not the case here) 0x51b8b0 draw
 
 Strength from 0x4f2000, called each tick by the DRAFTING and RELAY modes for the human car: `clamp(speed*0.05, 0, 1) * (slipstream - 0.25)*1.33333337` (MODEL+0xe4, +0xe8); <= 0: off; otherwise limited to 0.1..1. Colour white. Below 0.01 nothing.
 42 wedges between the screen border and points at W/8 pixels from the centre: 12 along the top, 9 right, 12 bottom, 9 left. Per wedge: scroll += 1.5/s (mod 1), fade goes 0 > 1 > 0 at 3/s, turning by reflection. Start (0x44d850, once, engine seed, draws a, b per wedge): even wedges fall from fade 0.5 + 0.5a with scroll 0.25b, odd wedges rise from 0.5a with scroll 0.5 + 0.25b. Both run all the time, streaks shown or not. Outer corners colour*fade*strength, inner corners a quarter of it, bottom wedges i = 0..11 also * ((|i-6|)/6)^2.
-Texture `SPEED_STREAK`, u = scroll at the border and scroll + 1 at the inner end; v = 1 at the left (or upper) corner and 0 at the right (lower) one on even wedges, the other way round on odd ones. The inner corner is border corner moved toward the centre to exactly W/8 pixels from it; rhw 1 at the border and 0.25 inside (perspective); ONE/ONE.
+Texture `SPEED_STREAK`, u = scroll at the border and scroll + 1 at the inner end; v = 1 at the left (or upper) corner and 0 at the right (lower) one on even wedges, the other way round on odd ones. The inner corner is border corner moved toward the centre to exactly W/8 pixels from it; rhw 1 at the border and 0.25 inside (perspective); ONE/ONE. The texture is **point sampled**: the streaks set no filter, and the full-screen pass before them leaves it so. Each wedge is folded: its inner corners are given in the wrong turn, so its two triangles cross. The same holds for the wedges of the blur (section 9).
 
 ## 11. What goes on from race to race
 
@@ -388,7 +388,6 @@ falls in the next. The count of the particles left out in split screen (0x89c470
 
 ## 12. Not determined
 - What a texture `ANIMATED<n>` does to the colour of dirt: the original takes the average of the picture that is shown. No shipped track has one on its ground.
-- UNVERIFIED: the point sampling of the 256x256 copy (section 9) was read from the sampler states, not measured in a picture.
 - Sparks from movable objects (section 6): their calls were compared (`collision.md`), but none of the whole races had one.
 - Sort order between buckets when ZWRITE effects exist (none do).
 - The probes for sections 4 to 10 build their own car and wheel records in memory; `sim-effects_vectors.py race` then compared the calls that the game itself makes (wheels, flames, sparks at walls, the update once per tick).

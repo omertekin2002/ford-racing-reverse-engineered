@@ -2,88 +2,15 @@
 //! with the plugin's rule for wide screens (`scripts/reference/probes/render-effects-2d_draws.py flat`). Every corner that Direct3D 9 got is compared.
 
 mod common;
+#[path = "render-effects-2d_lines/mod.rs"]
+mod lines;
 
 use std::collections::BTreeMap;
 
-use fr3_api::ui2d::{Blend, Corner, DrawList, Layer, Picture, Prim, Rect};
+use fr3_api::ui2d::{DrawList, Prim, Rect};
 use fr3_base::mem::Image;
 use fr3_render::pipeline::gpu::{self, Cull, Factor};
-
-const MISC: &str = "3DDATA/MISC";
-
-fn numbers(words: &[&str]) -> Vec<f32> {
-    words.iter().map(|w| w.parse().unwrap()).collect()
-}
-
-fn argb(word: &str) -> u32 {
-    u32::from_str_radix(word, 16).unwrap()
-}
-
-/// The primitive of a line of the test data.
-fn primitive(line: &str) -> Prim {
-    let w: Vec<&str> = line.split(' ').collect();
-    let quad = |picture, colour, n: Vec<f32>| {
-        const UV: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-        Prim::Picture {
-            picture,
-            corners: std::array::from_fn(|i| Corner {
-                x: n[2 * i],
-                y: n[2 * i + 1],
-                u: UV[i][0],
-                v: UV[i][1],
-            }),
-            colour,
-            blend: Blend::Alpha,
-        }
-    };
-    let points = |n: &[f32]| n.chunks_exact(2).map(|p| [p[0], p[1]]).collect();
-    match w[0] {
-        "picture" => quad(Picture::Pcg(w[1].into(), w[2].into()), argb(w[3]), numbers(&w[4..])),
-        "dot" => quad(
-            Picture::Model(MISC.into(), "MAP_DOT".into()),
-            argb(w[1]),
-            numbers(&w[2..]),
-        ),
-        "text" => {
-            let n = numbers(&w[4..9]);
-            let units: Vec<u16> = (w[9].as_bytes().chunks_exact(4))
-                .map(|c| u16::from_str_radix(std::str::from_utf8(c).unwrap(), 16).unwrap())
-                .collect();
-            Prim::Text {
-                text: String::from_utf16(&units).unwrap(),
-                x: n[0],
-                y: n[1],
-                font: w[1].parse().unwrap(),
-                style: w[2].parse().unwrap(),
-                colour: argb(w[3]),
-                scale: n[2],
-                about: [n[3], n[4]],
-            }
-        }
-        "fill" => {
-            let n = numbers(&w[2..]);
-            Prim::Fill {
-                rect: Rect {
-                    x0: n[0],
-                    y0: n[1],
-                    x1: n[2],
-                    y1: n[3],
-                },
-                colour: argb(w[1]),
-            }
-        }
-        "strip" | "line" => {
-            let n = numbers(&w[2..]);
-            Prim::Line {
-                points: points(&n[1..]),
-                width: n[0],
-                colour: argb(w[1]),
-                picture: (w[0] == "strip").then(|| Picture::Model(MISC.into(), "MAP_TRACK".into())),
-            }
-        }
-        _ => panic!("{line}"),
-    }
-}
+use lines::{argb, layer, numbers, primitive};
 
 /// `cull - blend sampler` as the probe writes them. Lines and dots of the map take over the addresses of the picture drawn before them, and it is always one
 /// that is clamped.
@@ -103,6 +30,8 @@ fn state(draw: &gpu::Draw, kind: &str) -> String {
     let sampler = match kind {
         "fill" | "line" => "-".to_owned(),
         "dot" | "strip" => "  2".to_owned(),
+        // A film sets no blending and no culling. It covers what is behind it whatever was set before.
+        "movie" => return "film".to_owned() + if s.linear && s.clamp_u && s.clamp_v { " cc2" } else { "" },
         _ => format!(
             "{}{}{}",
             address(s.clamp_u),
@@ -172,11 +101,7 @@ fn random_calls() {
         // size W H LAYER clip x0 y0 x1 y1
         let w: Vec<&str> = head.split(' ').collect();
         let size = [w[1].parse().unwrap(), w[2].parse().unwrap()];
-        let layer = match w[3] {
-            "menu" => Layer::Menu,
-            "hud" => Layer::Hud,
-            _ => Layer::Raw,
-        };
+        let layer = layer(w[3]);
         let c = numbers(&w[5..]);
         let line = lines.next().unwrap();
         let kind = line.split(' ').next().unwrap();
@@ -189,7 +114,12 @@ fn random_calls() {
                 _ => w[2].to_owned(),
             };
             assert_eq!((&s[0][..1], s[3], s[4]), (".", "n", "n"), "{line}");
-            let mut draw = (format!("{}-{} {sampler}", s[1], s[2]), Vec::new(), Vec::new());
+            let state = if kind == "movie" {
+                format!("film {sampler}")
+            } else {
+                format!("{}-{} {sampler}", s[1], s[2])
+            };
+            let mut draw = (state, Vec::new(), Vec::new());
             for corner in lines.by_ref().take(w[3].parse().unwrap()) {
                 let v: Vec<&str> = corner.split(' ').collect();
                 let n = |i: usize| v[i].parse::<f32>().unwrap();
@@ -199,6 +129,11 @@ fn random_calls() {
                 draw.2.push(argb(v[3]));
             }
             want.push(draw);
+        }
+        if kind == "movie" {
+            let n = numbers(&line.split(' ').skip(1).take(2).collect::<Vec<_>>());
+            let film = [n[0] as u32, n[1] as u32];
+            renderer.movie(Some((film, &vec![255; (film[0] * film[1] * 4) as usize])));
         }
         let mut list = DrawList::default();
         let clip = Rect {

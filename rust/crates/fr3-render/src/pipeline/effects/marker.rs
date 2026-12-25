@@ -13,8 +13,16 @@ use crate::pipeline::gpu::{Frame, ScreenVertex, State};
 use crate::pipeline::model::ModelSet;
 use crate::pipeline::view::View;
 
-/// Height of the box about a car model, and its radius from the origin.
-type Size = [f32; 2];
+/// Size of a car model.
+#[derive(Clone, Copy, Debug)]
+pub struct Size {
+    /// Right side of its box.
+    pub right: f32,
+    /// Top of its box.
+    pub height: f32,
+    /// Radius from the origin.
+    pub radius: f32,
+}
 
 /// Sizes of the car models, read when a marker first needs one.
 pub struct Sizes {
@@ -33,7 +41,13 @@ impl Sizes {
         }
     }
 
-    fn of(&mut self, car: u8) -> Option<Size> {
+    /// The game's files.
+    pub fn files(&self) -> &Files {
+        &self.files
+    }
+
+    /// Of a car.
+    pub fn of(&mut self, car: u8) -> Option<Size> {
         let (files, cars) = (&self.files, &self.cars);
         *self.known.entry(car).or_insert_with(|| {
             let text = |path: &str| files(path);
@@ -41,7 +55,11 @@ impl Sizes {
             let car = databases.car(cars.get(usize::from(car))?)?;
             let folder = databases.shape(car).to_ascii_uppercase();
             let (bounds, radius) = ModelSet::measure(files, &format!("3DDATA/CARS/{folder}"), &folder)?;
-            Some([bounds[3], radius])
+            Some(Size {
+                right: bounds[1],
+                height: bounds[3],
+                radius,
+            })
         })
     }
 }
@@ -60,11 +78,11 @@ pub fn markers(
     // Only cars in the picture are in the view's list. The far end of it is drawn first.
     let mut cars: Vec<_> = (race.cars.iter().filter(marked))
         .filter_map(|car| {
-            let [height, radius] = sizes.of(car.car)?;
+            let size = sizes.of(car.car)?;
             let place = projector.to_view(car.matrix.pos);
-            let listed = view.sees([place.x, place.y, place.z], radius);
+            let listed = view.sees([place.x, place.y, place.z], size.radius);
             let marker = car.marker?;
-            listed.then(|| (place.z, over(car, height), marker))
+            listed.then(|| (place.z, over(car, size.height), marker))
         })
         .collect();
     cars.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -78,8 +96,8 @@ pub fn markers(
     }
 }
 
-/// The point over a car where its marker stands.
-fn over(car: &CarDraw, height: f32) -> Vec3 {
+/// The point over a car where its marker or name stands.
+pub fn over(car: &CarDraw, height: f32) -> Vec3 {
     let up = Mat {
         pos: Vec3::ZERO,
         ..car.matrix

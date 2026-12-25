@@ -83,6 +83,8 @@ pub struct CarDraw {
     pub height: f32,
     /// Marker over the car in a view: target of DRAFTING, partner of RELAY, other human.
     pub marker: Option<Marker>,
+    /// Name of the driver of a car of another computer (control type 3 in a network race, car data +0x1b8). It hangs over the car (`multiplayer.md` 8.4).
+    pub name: Option<String>,
 }
 
 /// Camera-facing marker over a car (`modes-special.md` 1.6).

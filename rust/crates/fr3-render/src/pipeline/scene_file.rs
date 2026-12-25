@@ -183,6 +183,7 @@ impl SceneFile {
                     height: number(9)?,
                     opacity: [number(10)?, number(11)?],
                     marker: None,
+                    name: None,
                 });
             }
             "carlight" => {

@@ -23,3 +23,4 @@ Only crashes, memory corruption and things a rebuild cannot have. One row each: 
 | 0x4b84c0, message box closed when no object had the focus before (no page does that) | the focus stays on the button of the closed box; Enter would run its handler again | no object has the focus |
 | 0x471f30, the memory of a track list | has room for 16 entries, 18 or 41 are written: other memory is overwritten (nothing seen of it) | the list has the size it needs |
 | 0x4a53f0, Enter on the page CALIBRATION | the page has no row for the focus, which still is on CALIBRATE of the hidden page before: its exit animation starts, takes the input away and never ends. The menus are locked for good, Escape too (seen live) | the sound of an accepted row, nothing else |
+| 0x51b740, boost blur in split screen | the strength for a second player who does not boost is an unset word of the stack: 240 when speed streaks were drawn before, else about 0 | no blur for a player who does not boost |

@@ -7,9 +7,12 @@ Importable: g = Drawn(SNAPSHOT); g.sim (trace.Sim), g.frame() -> [Call]: draws o
   $PY render-effects-2d_draws.py random SNAPSHOT OUT COUNT [--seed S] [--script S --ticks N] [--what WORDS]
       test data of fr3-render: OUT.bin has COUNT states of the race (world_dump.py) with random cameras and effects, OUT_draws.bin what the original drew of each:
       lines of a scene file (camera, centre) and "draw PLACE TARGET STATE TEXTURE:SAMPLER KIND N" with N corners behind it. WORDS: what is made up, by
-      commas, of particles,sparks,snow,thrown,boxes,strips,blur,streaks (all). Everything else is as the race left it.  $PY render-effects-2d_draws.py flat SNAPSHOT OUT.bin COUNT [--seed S]
+      commas, of particles,sparks,snow,thrown,boxes,strips,blur,streaks (all). Everything else is as the race left it.
+  $PY render-effects-2d_draws.py flat SNAPSHOT OUT.bin COUNT [--seed S]
       the 2D layer: random calls of the functions that draw pictures, text, fills and lines, at window sizes of all shapes, in a menu, in the HUD and outside
-      the 2D mode; each as a line for the primitive of fr3-api with the triangles that Direct3D 9 got behind it."""
+      the 2D mode; each as a line for the primitive of fr3-api with the triangles that Direct3D 9 got behind it.
+  $PY render-effects-2d_draws.py tags SNAPSHOT OUT.bin COUNT [--seed S]
+      the names over the cars of a network race, made of any race: COUNT cameras with the names and the triangles."""
 
 import importlib.util
 import math
@@ -442,7 +445,10 @@ def flat_states(g, out, count, seed):
     def number(x):
         return repr(struct.unpack("<f", struct.pack("<f", x))[0])
 
-    for _ in range(count):
+    # a film of each size in a texture whose sides are powers of two; only the size of the texture object is another one
+    films = [(320, 240, 512, 256), (640, 480, 1024, 512), (512, 384, 512, 512)]
+    whole = e.r(pictures["revc"], 0x40)
+    for number_of in range(count + 2 * len(films)):
         g.t.begin()
         e.wu32(0x58C994, 1)  # between BeginScene and EndScene
         corners.clear()
@@ -471,7 +477,7 @@ def flat_states(g, out, count, seed):
             return [struct.unpack("<f", struct.pack("<f", x))[0] for x in box]
 
         colour = rnd.getrandbits(24) | rnd.choice([255, 255, rnd.randrange(256)]) << 24
-        what = rnd.choice(["picture", "picture", "text", "text", "fill", "dot", "strip", "line"])
+        what = "movie" if number_of >= count else rnd.choice(["picture", "picture", "text", "text", "fill", "dot", "strip", "line"])
         if what == "picture":
             name = rnd.choice(list(pictures))
             box = place()
@@ -496,6 +502,14 @@ def flat_states(g, out, count, seed):
             e.call(0x41F140, eax=text(word), stack=stack)
             numbers = " ".join(number(v) for v in (x, y, scale, *about))
             head = f"text {font} {style} {colour:08x} {numbers} {word.encode('utf-16be').hex() or '-'}"
+        elif what == "movie":
+            fw, fh, tw, th = films[number_of % len(films)]
+            at = e.alloc(len(whole))
+            e.w(at, whole[:4] + struct.pack("<HH", tw, th) + whole[8:])
+            e.wu32(0x73A6D8, fw, fh)
+            colour = colour | 0xFF000000
+            e.call(0x4274A0, stack=[0, 0, f(float(w)), f(float(h)), colour, at])
+            head = f"movie {fw} {fh} {colour:08x} 0.0 0.0 {number(w)} 0.0 {number(w)} {number(h)} 0.0 {number(h)}"
         elif what == "fill":
             box = [int(x) for x in place()]
             e.call(0x418470, eax=box[0] & 0xFFFFFFFF, edx=box[1] & 0xFFFFFFFF, ebx=box[2], ecx=box[3], stack=[colour])
@@ -606,6 +620,68 @@ def random_states(g, out, count, seed, what):
     save_texts(out + "_draws.bin", texts)
 
 
+def tag_states(g, out, count, seed):
+    """The names over the cars of a network race: every car but one's own gets a name, cameras look at one of them."""
+    cameras = load("render-world_random")
+    e, rnd = g.sim.e, random.Random(seed)
+    view = 0x8F3600
+    flow = e.ru32(0x5917B4) + 0xB90
+    cars = g.sim.cars()
+    e.wu32(flow, 6)
+    for c in cars[1:]:
+        e.wu32(c[2] + 0x11C, 3)
+    width, height = e.ru32(0x5B34A4, 2)
+    texts = []
+    # the matrices with which the cars are drawn; a snapshot between ticks has other ones for their bodies
+    drawn, asked = {}, []
+
+    def ask(e):
+        asked[:] = [i for i, c in enumerate(cars) if i and c[2] == e.ru32(e.reg("eax") + 4)]
+
+    def place(e):
+        if asked:
+            at = e.reg("edx")
+            drawn[asked.pop()] = " ".join(repr(x) for r in range(4) for x in e.rf32(at + 16 * r, 3))
+
+    e.watch(0x4DD780, ask)
+    e.watch(0x42C5B0, place)
+    type(e).save(e)
+    for number in range(count):
+        e.restore()
+        g.t.state.update(g.first)
+        target = e.rf32(e.ru32(rnd.choice(cars[1:])[1] + 0x2C) + 0x580, 3)
+        away = rnd.choice([rnd.uniform(2, 8), rnd.uniform(4, 30), rnd.uniform(4, 60)])
+        turn = [rnd.uniform(-math.pi, math.pi), rnd.uniform(-0.4, 0.2), rnd.choice([0, rnd.uniform(-0.5, 0.5)])]
+        f = cameras.camera(turn, (0, 0, 0))[8:11]
+        m = cameras.camera(turn, [t - away * d + rnd.uniform(-0.2, 0.2) * away for t, d in zip(target, f, strict=True)])
+        m = [struct.unpack("<f", struct.pack("<f", x))[0] for x in m]
+        fov = math.radians(rnd.choice([70, rnd.uniform(30, 110)]))
+        for x in (view, view + 0x580):
+            e.wf32(x + 0x258, *m)
+        e.wf32(view + 0x2B4, fov)
+        names = [rnd.choice(["Shuffle", "BOB", "A. Driver", "Ann-Marie 07", "x"]) for _ in cars[1:]]
+        for c, name in zip(cars[1:], names, strict=True):
+            at = c[2] + 0x1B8
+            e.w(at, name.encode("utf-16le") + bytes(2))
+        e.call(0x516900)
+        calls = [c for c in g.frame() if c.place == "tags"]
+        lines = [f"size {width} {height}"]
+        lines.append(f"view {math.degrees(e.rf32(view + 0x2B4))!r} 0 " + " ".join(repr(x) for r in range(4) for x in m[4 * r : 4 * r + 3]))
+        lines += [f"name {i + 1} {name}" for i, name in enumerate(names)]
+        for c in calls:
+            if not c.corners:
+                continue
+            assert len(c.corners[0]) == 7 and not c.world
+            lines.append(f"draw {c.state} {len(c.corners)}")
+            for v in c.corners:
+                lines.append("v " + " ".join(f"{x:08x}" if isinstance(x, int) else f"{x:.8g}" for x in (v[0], v[1], v[4], v[5], v[6])))
+        print(number, (width, height), len(calls))
+        texts.append((str(number), lines))
+    assert len(drawn) == len(cars) - 1, drawn
+    matrices = [f"car {i} {m}" for i, m in sorted(drawn.items())]
+    save_texts(out, [(name, "\n".join([*matrices, *lines]).encode()) for name, lines in texts])
+
+
 def main():
     a = sys.argv[2:]
     seed, what = 1, WHAT
@@ -624,6 +700,9 @@ def main():
         g.t.any = True
         return flat_states(g, a[1], int(a[2]), seed)
     g.run(script, ticks)
+    if sys.argv[1] == "tags":
+        g.t.any = True
+        return tag_states(g, a[1], int(a[2]), seed)
     if sys.argv[1] == "random":
         return random_states(g, a[1], int(a[2]), seed, what.split(","))
     for c in g.frame():

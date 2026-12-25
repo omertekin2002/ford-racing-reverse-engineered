@@ -70,6 +70,7 @@ fn car(w: &World, car: CarId, views: &[View]) -> CarDraw {
         // above the ground under the first wheel (0x4df0f1)
         height: (r(body.state.position[0].y) - body.points[0].ground.y).s(),
         marker: marker(w, car, views),
+        name: None,
     }
 }
 

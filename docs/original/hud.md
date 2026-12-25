@@ -25,8 +25,11 @@ at .5 (wgpu, D3D11, OpenGL) that is the edge **X + 0.5**. At 640x480 every pictu
 | pictures, needles, digits | X | X + 0.5 |
 | boost cells (§8.2; drawn without the + 0.5) | X - 0.5 | X (crisp) |
 | map line and dots (§5; not through 0x420d90) | the computed point | point + 0.5 |
-| text | whole pixel n, texture coordinates already shifted by half a texel | n (crisp) |
+| text | whole pixel n, texture coordinates already shifted by half a texel (both axes by 0.5 / *width* of the font texture) | n (crisp) |
 | plain rectangles (0x418470) | whole pixels | n |
+
+**Text**: plain text of the race HUD in a window of exactly 640x480 (scale 1) is point sampled, all other text bilinear (0x41f961). In a font texture only the glyphs' own rectangles are white; everything between them is black and transparent, because
+the white fill of 0x41e7f0 goes through 0x418470, which does nothing outside a scene. So scaled glyphs have a dark, nearly invisible outermost column (live: 1280x720 menus equal pixel for pixel only so).
 
 Screens of 4:3 or narrower: x times W/640, y times H/480. Wider (plugin, `HUD=centered`, checked live at 1280x720): **uniform scale H/480 and the 640-wide layout centred**, `x = W/2 + (X - 320) H/480`, dials, map and the draft bar's clip
 included. Exceptions:

@@ -79,6 +79,8 @@ Frame table row: 13 (0.0166 s) at 60 Hz, which every trace uses; 1 (0.0083 s) at
 | sim | render | `draw::race_draw(world)` after each tick: a plain copy. Between ticks gameflow interpolates the matrices of cars and cameras (`fr3_sim::camera::between`), then lets `camera::free::FreeCamera` replace player 1's (`addons-plugin.md` 3, 11), and passes `new_step = false` |
 | sim | HUD | the HUD reads the world directly; the queue of banners and digits is `world.overlay`, its clock is `overlay::update` in the tick |
 | gameflow | render | `OriginalRenderer::load_race(track, humans, cars)` with CAR_TYPE and livery of each grid index before the first picture of a race, `unload_race` after it (menu models are then loaded when a page shows them); `draw(.., Some(&race_draw), new_step, &list)` |
+| files | render | `OriginalRenderer::movie(Some((size, rgba)))` for each new picture of a film that `Picture::Movie` shows, `movie(None)` at its end |
+| sim | render | `RaceDraw::paused` switches the boost blur off; `CarDraw::name` is the driver's name over a network car (`multiplayer.md` 8.4), `None` for all others |
 | ui | render | `api::ui2d::DrawList`: pictures, fills, text, lines, clips, `Model` views, and `Scene(n)` where race view n belongs. Coordinates before the wide-screen rule; the renderer applies it by `Layer` |
 | ui | audio | sound events appended in order |
 | ui | gameflow | `Outcome::Done(values)`, `Back` or `Quit`. Screens never choose the next screen; gameflow routes (`race-flow.md` 3, 4), first gives the values of settings pages to `screens::front::store::store`, and opens the next page one pass later (`ui-front.md` 12) |

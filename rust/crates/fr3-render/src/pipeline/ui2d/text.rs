@@ -17,6 +17,7 @@ const MISSING: u16 = 0x25a1;
 struct Glyph {
     size: [u8; 2],
     left: i32,
+    body: i32,
     advance: i32,
     /// u0, v0, u1, v1.
     uv: [f32; 4],
@@ -28,6 +29,7 @@ pub struct Font {
     pub texture: TexId,
     /// Height that was asked for when the font was made (+0x20), a little less than that of a line.
     height: i32,
+    line: i32,
     glyphs: HashMap<u16, Glyph>,
     kerning: HashMap<(u16, u16), i32>,
 }
@@ -58,6 +60,22 @@ fn texture_size([cell_w, cell_h]: [u32; 2], count: u32) -> [u32; 2] {
     [w, h]
 }
 
+/// 0x418c60: a layout width in pixels.
+fn across(v: i32, window: [u32; 2]) -> Real {
+    match window[0] {
+        640 => Real::int(v),
+        w => Real::int(w as i32) * (1.0f32 / 640.0) * v as f32,
+    }
+}
+
+/// 0x418cb0: a layout height in pixels.
+fn down(v: i32, window: [u32; 2]) -> Real {
+    match window[1] {
+        480 => Real::int(v),
+        h => Real::int(h as i32) * (1.0f32 / 480.0) * v as f32,
+    }
+}
+
 impl Font {
     /// The fonts of `FONTS/FONTBASE.DAT`, by slot.
     pub fn load_all(gpu: &mut Gpu, files: &Files) -> Vec<Self> {
@@ -71,7 +89,8 @@ impl Font {
     fn new(gpu: &mut Gpu, font: &ParsedFont<'_>) -> Self {
         let cell = [font.descriptor.cell_width.max(1), font.descriptor.cell_height.max(1)];
         let [w, h] = texture_size(cell, font.glyphs.len() as u32);
-        let mut pixels = [255, 255, 255, 0].repeat((w * h) as usize);
+        // The game means to fill it with transparent white, but 0x418470 does nothing outside a scene: a filtered glyph has dark edges.
+        let mut pixels = vec![0; (w * h * 4) as usize];
         let mut glyphs = HashMap::new();
         let (mut x, mut y) = (0, 0);
         // Half a texel to the left, and as much up, measured in the width of the texture.
@@ -80,9 +99,9 @@ impl Font {
             let rows = g.coverage.chunks_exact(g.width.max(1) as usize);
             for (row, line) in rows.enumerate() {
                 for (column, alpha) in line.iter().enumerate() {
-                    let at = ((y + row as u32) * w + x + column as u32) as usize * 4 + 3;
-                    if let Some(pixel) = pixels.get_mut(at) {
-                        *pixel = *alpha;
+                    let at = ((y + row as u32) * w + x + column as u32) as usize * 4;
+                    if let Some(pixel) = pixels.get_mut(at..at + 4) {
+                        pixel.copy_from_slice(&[255, 255, 255, *alpha]);
                     }
                 }
             }
@@ -90,6 +109,7 @@ impl Font {
             let glyph = Glyph {
                 size: [g.width as u8, g.height as u8],
                 left: g.left_bearing,
+                body: g.body_width,
                 advance: g.left_bearing + g.body_width + g.right_bearing,
                 uv: [
                     u,
@@ -109,6 +129,7 @@ impl Font {
         Self {
             texture: gpu.texture("font", [w, h], &Pixels::Rgba(vec![pixels])),
             height: font.descriptor.requested_height as i32,
+            line: font.descriptor.cell_height as i32,
             glyphs,
             kerning: kerning.map(|k| ((k.left, k.right), k.adjustment)).collect(),
         }
@@ -120,17 +141,36 @@ impl Font {
         self.glyphs.get(&c).or_else(|| self.glyphs.get(&MISSING))
     }
 
+    /// 0x40e5e0: width of a text in pixels, without the free space behind the last character.
+    pub fn width(&self, text: &str, window: [u32; 2]) -> f32 {
+        let characters: Vec<u16> = text.encode_utf16().collect();
+        let mut width = 0.0f32;
+        let mut rest = 0;
+        for (i, &c) in characters.iter().enumerate() {
+            let Some(g) = self.glyph(c).filter(|_| !matches!(c, 9 | 10)) else {
+                break;
+            };
+            width = (across(g.advance + self.kerning(&characters[i..]), window) + width).s();
+            rest = i32::from(g.size[0]) - g.body;
+        }
+        (across(rest, window) + width).s()
+    }
+
+    /// 0x420ca0: height of a line in pixels.
+    pub fn line_height(&self, window: [u32; 2]) -> f32 {
+        down(self.line, window).s()
+    }
+
+    /// Of the first of these characters with the one behind it.
+    fn kerning(&self, characters: &[u16]) -> i32 {
+        let next = characters.get(1).copied().unwrap_or(0);
+        self.kerning.get(&(characters[0], next)).copied().unwrap_or(0)
+    }
+
     /// The quads of a text up to a line feed or tab, from the top left corner on, with their colours.
     pub fn quads(&self, text: &str, at: [f32; 2], style: &Style, window: [u32; 2]) -> Vec<([Corner; 4], Argb)> {
-        // 0x418c60, 0x418cb0
-        let across = |v: i32| match window[0] {
-            640 => Real::int(v),
-            w => Real::int(w as i32) * (1.0f32 / 640.0) * v as f32,
-        };
-        let down = |v: i32| match window[1] {
-            480 => Real::int(v),
-            h => Real::int(h as i32) * (1.0f32 / 480.0) * v as f32,
-        };
+        let across = |v| across(v, window);
+        let down = |v| down(v, window);
         let place = |p: f32, axis: usize| {
             let about = style.about[axis];
             let moved = ((r(-about) * style.scale).s(), about);
@@ -173,9 +213,7 @@ impl Font {
                     colour,
                 ));
             }
-            let next = characters.get(i + 1).copied().unwrap_or(0);
-            let kerning = self.kerning.get(&(c, next)).copied().unwrap_or(0);
-            pen = (across(g.advance + kerning) + pen).s();
+            pen = (across(g.advance + self.kerning(&characters[i..])) + pen).s();
         }
         out
     }

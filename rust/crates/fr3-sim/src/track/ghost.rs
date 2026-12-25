@@ -269,6 +269,7 @@ impl Ghost {
             opacity: [self.opacity; 2],
             height: 0.0,
             marker: None,
+            name: None,
         }
     }
 }
