@@ -373,7 +373,7 @@ Live timelines (640x480, seconds after the key or the opening; frame quantisatio
 ## 20. The Rust build against the original
 
 - `ui-career_port.py` runs the original's own code of all pages under the emulator (files, sound and the drawing of models replaced) with random careers, keys and frame times at two window sizes and writes down sounds, values, everything drawn and every word of every object; `ui-career_screens.bin`.
-- `ui-career_live_pages.py` lets the running game show 20 of the pages (all but the intros and those that nothing opens), again with random careers and keys, and writes down every word of every object after each pass of its main loop; `ui-career_live.bin`.
+- `ui-career_live_pages.py` lets the running game show 20 of the pages (all but the intros and those that nothing opens), again with random careers and keys, and writes down every word of every object after each pass of its main loop; `ui-career_live.bin`. Fourteen of them were compared at 1280x720 too.
 
 `rust/crates/fr3-ui/src/screens/career/tests.rs` replays both and finds no difference. One thing is left out: how far the clocks of the closed message box are (+bc..+c8; their times are compared). The original brings them up to date once more when a page moves its bar
 while the box goes; nothing of it can be seen.
