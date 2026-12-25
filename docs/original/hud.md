@@ -267,7 +267,7 @@ States: 1 (ready): i <= n orange. 2 (burning): the running light as above. 3 (em
 | DRIVING_SKILLS 0x4f61f0 | place(0x304 "GATES", passed, passed + missed + hit); clock(REMAINING, t, 1); flying +1 |
 | SECONDS_OUT 0x4f57e0 | count(0x485 "TOKENS NEEDED", left); clock(REMAINING, t, 1); flying -1 / +1 |
 | TIMEATTACK 0x4f68a0 | target; attempt(lap, laps); clock(0x311 "TIME", current lap, no warning); times(-1, last, best): LAST and BEST only |
-| network | place(pos, connected); lap; times; nothing when finished |
+| network 0x4f71c0 | place(pos, members who race or have finished (0x8e1770)); lap; times; nothing at all when the own car has finished (+0x1f4 == 1) |
 
 DRAFTING's distance (0x4f0f10) is renewed once per second (timer 1.0): `AHEAD 476ft` / `BEHIND 12ft`: text 0x315 / 0x316, a space, trunc(value), "m" or "ft" (formula: modes-special §3).
 Flying sprites: modes-special §7.1; centre x 320, y 71.04 (0.148 of the height), half size 32 x scale. They do not wait for the text queue: they are drawn with the pictures.
@@ -291,6 +291,7 @@ On its first draw a step plays its sound (0x51ce20) and its speech (0x51d600). W
 - flash (if set): colour A when trunc(10 left) is odd, B when even. A fade during a flash uses the **alpha of the step's own colour**, not of A or B: a panel (own alpha 80) flashing at alpha ff jumps to 7f when the last 0.1 s begins and fades from there.
 
 In split screen a message uses the layout that was set last: ELIMINATION and RELAY banners select the player's half first (0x52d810), and so does the HUD pass for start messages and name lists.
+The views are drawn from the last player to the first, so between two pictures it is the layout of player 1.
 
 Queued messages do not wait for each other: two banners at once overlap.
 
@@ -318,6 +319,7 @@ Rows 17 units apart from y 108 (split p2: 312), `panclip` 256 wide mirrored (0..
   which never happens with the plugin: **do not port it**.
 - **Beaten** (DUEL) 0x5311b0: slides as above, but the text moves rigidly with its panel; speech 0x4e (one or two rows) or 0x4f. Row 0 (the player) stays grey; the others flash red / yellow 3 s, black text, then slide out left in 0.25 s. Then row 0 moves down by 17 k units in 0.25 s and
   its callback 0x4f2700 requests the list of new opponents at the end of the move; it stays 3.33333 s more and fades out.
+  In a split screen DUEL the list of new opponents stands in the half of the player whose view is drawn first after the request: player 2's, below; that of the beaten ones in player 1's.
 - **New opponents** 0x5314b0: slides in 0.33333 s, speech 0x4d, then all rows flash green (odd) / yellow (even) with black text for 3 s, panel fading out at the end, text gone at once.
 
 ### 9.4 Banner 0x531e70(text), two-line banner 0x532090(a, b)
@@ -362,7 +364,14 @@ After the finish the outro camera hides all panels at once; queued messages go o
 **`probes/hud_dump.py`** runs the original's HUD in the emulator and records what reaches Direct3D: the vertices of each quad behind 0x420d90 (Direct3D 9 coordinates, before the squeeze of wide screens), texts, lines, fills, clips, all as bits,
 with sounds, speech, callbacks and stored bests. The port equals all of it in every bit (`fr3-ui/tests/hud.rs`, `hud_races.rs`):
 
-COMPARED
+- **5760 random states** (360 in the crate, 5400 more by `HUD_SCENES`; about 130000 primitives): all 11 modes and the network HUD, camera groups 1, 2, 3, 7, a, b, c, f, both halves of a split screen, km/h and mph, demo, replay, eight screen sizes from 640x480 to 2560x1080;
+  also what the drawing changes in the race, start messages left over, bests for the profile.
+- **All messages tick by tick** (40 runs, 10582 primitives): every kind of §9 with one to six rows, in both halves, in DRAFTING and RELAY, at four other screen sizes, and five of them at once.
+- **13 whole races with their HUD in every tick**, made and run by the port, a pilot's controls repeated, by a digest of each list and all sounds of rules and HUD (65870 ticks): RACING_BOOST and ELIMINATION on a split screen, ELIMINATION, DUEL, TIMEATTACK, OVERTAKE, DRAFTING,
+  RACELINE, RELAY of two humans, DRIVING_SKILLS, SECONDS_OUT with one and with two humans, and the attract demo (9000 ticks). Four of them are in the crate, others can be named in `HUD_RACES`.
+- `hud_vectors.json`, 33 of its 34 scenes (not the exe's own wide layout).
+
+Not compared: the picture on the screen; drawing it is the renderer's work. Wide screens are compared before the plugin's squeeze (§1), except for the flying sprites, which the emulator squeezes too.
 
 `probes/hud_vectors.json` is older and rounded to 4 decimals: `scenes[name]` = list of primitives in draw order; `timelines[kind]` = `[t, events, primitives]` at dt 1/60 (every frame for the countdown, every 5th for the others; events are the sounds, speech and callbacks since the last entry).
 Regenerate with `hud_scenes.py --json`. Primitives:
@@ -390,7 +399,7 @@ In the vectors the word RANGE stands for a text without meaning (banner2 test). 
 ## 14. Not determined
 
 - The plugin sets a flag around the bonnet dials (`P:1950`), read by its HUD code for `HUD=edges`; at 1280x720 with the shipped ini they follow the normal rule (live).
-- Not seen live: a real split-screen HUD, the network HUD, the name lists and the bonus message (all read from code; all but the network HUD run in the emulator). UNVERIFIED on screen.
+- Seen live: the HUD of a real split screen race (ELIMINATION on OVAL1F, both halves with position, lap, lap time, dial, and GO! in the middle). Not seen live: the network HUD, the name lists and the bonus message; their code was run in the emulator, and the port equals what it draws.
 - Answered since: the counters kept inside the HUD's draw code (drift, air, spin, boost refill, drafting distance timer) add tick_dt per draw, and during a drawn frame the plugin sets tick_dt to the time of the steps made since the last drawn frame, 0 if none (`addons-plugin.md` §3).
   They run at the right speed: advance them by the step time, once per step.
 - Glyph bitmaps, kerning table and shades: the font files' document.

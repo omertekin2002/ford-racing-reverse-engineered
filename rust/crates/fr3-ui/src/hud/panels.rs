@@ -7,6 +7,7 @@ use fr3_base::{Real, r};
 use fr3_sim::modes::{self, drafting};
 use fr3_sim::overlay::colour::{DARK, GREY, ICON, ORANGE, PANEL, RED, YELLOW};
 use fr3_sim::overlay::stunts::{Kind, Shown};
+use fr3_sim::world::car::finish;
 use fr3_sim::world::modes::{Flying, mode};
 
 /// The two shades behind the light of a burning boost (0x595310, 0x59530c).
@@ -20,6 +21,9 @@ const THREE: i32 = 3;
 const BURN: f32 = 7.0;
 const CHARGE: f32 = 5.0;
 const DRAFT: f32 = 4.0;
+
+/// Flow type of a network race.
+const NETWORK: i32 = 6;
 
 /// Text ids.
 mod id {
@@ -153,6 +157,15 @@ impl View<'_> {
         let begun = |laps: i32| if lap < 1 { 1 } else { lap.min(laps) };
         let times = [c.lap_time, c.last_lap, c.best_lap];
         match w.mode() {
+            // 0x4f71c0: nothing for the one who has finished
+            mode::RACING if w.flow.flow == NETWORK => {
+                let laps = w.modes.racing.laps;
+                if c.finish != finish::FINISHED {
+                    self.place(p, id::POSITION, place, w.session.network_members, false);
+                    self.lap(p, begun(laps), laps);
+                    self.times(p, times);
+                }
+            }
             // 0x4f4260
             mode::RACING | mode::RACING_BOOST => {
                 let s = &w.modes.racing;

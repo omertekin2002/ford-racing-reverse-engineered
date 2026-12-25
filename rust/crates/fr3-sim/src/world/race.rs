@@ -190,6 +190,8 @@ original! {
         targets: Vec<f32> = Vec::new(),
         /// The host of a network race sets it when all are ready (0x493620): his countdown may start.
         network_ready: bool = false,
+        /// Members of a network race who are racing or have finished (0x8e1770), counted by the network code; the HUD shows it behind the place.
+        network_members: i32 = 0,
         /// The mode's result callback has run and has taken all callbacks away (0x4f04c0): laps and ticks do not count any more.
         rules_gone: bool = false,
         /// Vibration and wheel force of a player are switched off (0x498510 with 0): the hand-over of RELAY and a pause do it, and only CONTINUE

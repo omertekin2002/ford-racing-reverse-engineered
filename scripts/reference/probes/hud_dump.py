@@ -22,12 +22,14 @@ import struct
 import sys
 import zlib
 
-H = os.path.dirname(os.path.abspath(__file__))
-R = os.path.realpath(H + "/../../..")
-sys.path[:0] = [H, H + "/.."]
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hud_draw import pics
 from trace import Sim
 from world_dump import Dump
+
+H = os.path.dirname(os.path.abspath(__file__))
+R = os.path.realpath(H + "/../../..")
 
 SNAP = R + "/artifacts/reference/work/numeric-oracle/snapA"
 WORK = R + "/artifacts/reference/work/hud/"
@@ -52,6 +54,8 @@ CALLBACKS = {
     9: 0x4F61F0,
     10: 0x4F57E0,
     11: 0x4F68A0,
+    # RACING over a network
+    12: 0x4F71C0,
 }
 FAR = 1e9
 
@@ -83,7 +87,9 @@ def sizes(name):
     out = {}
     for i in range(n):
         off, s = struct.unpack_from("<I12s", d, 16 + 16 * i)
-        out[s.split(b"\0")[0].decode().lower()] = struct.unpack_from("<8I", d, base + off)
+        out[s.split(b"\0")[0].decode().lower()] = struct.unpack_from(
+            "<8I", d, base + off
+        )
     return out
 
 
@@ -143,7 +149,16 @@ class Hud:
             s.prims.append(p)
 
         # the switches of Direct3D return at once
-        for a in (0x4166A0, 0x4167F0, 0x415CA0, 0x415EA0, 0x415FC0, 0x415F60, 0x415F90, 0x416340):
+        for a in (
+            0x4166A0,
+            0x4167F0,
+            0x415CA0,
+            0x415EA0,
+            0x415FC0,
+            0x415F60,
+            0x415F90,
+            0x416340,
+        ):
             e.w(a, b"\xc2" + struct.pack("<H", pop(a)))
         # quads run through the original's own code up to the vertex buffer
         s.now = None
@@ -169,7 +184,9 @@ class Hud:
         e.hook(0x41F140, text, pop(0x41F140))
         e.hook(
             0x418470,
-            lambda e: put("r", *(e.reg(x) for x in ("eax", "edx", "ebx", "ecx")), args(1)[0]),
+            lambda e: put(
+                "r", *(e.reg(x) for x in ("eax", "edx", "ebx", "ecx")), args(1)[0]
+            ),
             pop(0x418470),
         )
         e.hook(0x4185D0, lambda e: put("f", *args(5)), pop(0x4185D0))
@@ -193,10 +210,13 @@ class Hud:
         e.hook(0x423A30, lambda e: 1, pop(0x423A30))
         e.hook(
             0x423DB0,
-            lambda e: s.textures[string(e.reg("ebx"), False).lower().removesuffix(".psd")],
+            lambda e: s.textures[
+                string(e.reg("ebx"), False).lower().removesuffix(".psd")
+            ],
             pop(0x423DB0),
         )
         e.hook(0x40B6E0, lambda e: e.alloc(e.reg("edx")), pop(0x40B6E0))
+
         # what is heard, and what else is called; a race needs what these do
         def note(a, call):
             e.watch(a, lambda e: s.calls.append(call()))
@@ -209,12 +229,16 @@ class Hud:
         silent(0x51D680, "load voice")
         if s.alone:
             e.hook(0x4ECB50, lambda e: s.calls.append(["go", 0]), pop(0x4ECB50))
-            e.hook(0x4F2700, lambda e: s.calls.append(["new opponents", 0]), pop(0x4F2700))
+            e.hook(
+                0x4F2700, lambda e: s.calls.append(["new opponents", 0]), pop(0x4F2700)
+            )
         for i, a in enumerate((0x4A13E0, 0x4A1440, 0x4A1410)):
             note(a, lambda i=i: ["best", i, args(1)[0]])
 
     def slot(s, table, entity, message):
-        return s.call(s.e.ru32(table + s.e.ru32(entity) * 0x68), eax=entity, edx=message).eax
+        return s.call(
+            s.e.ru32(table + s.e.ru32(entity) * 0x68), eax=entity, edx=message
+        ).eax
 
     def find(s):
         e = s.e
@@ -292,7 +316,9 @@ class Scenes:
 
     def time(s, most=200.0):
         g = s.g
-        return g.choice([0.0, 0.0, g.uniform(0, most), g.uniform(0, 12), 59.999, g.uniform(0, 9)])
+        return g.choice(
+            [0.0, 0.0, g.uniform(0, most), g.uniform(0, 12), 59.999, g.uniform(0, 9)]
+        )
 
     def mode_block(s, mode, split):
         g, e = s.g, s.e
@@ -302,7 +328,17 @@ class Scenes:
         i, t = g.randint, s.time
         humans = 2 if split else 1
         if mode in (1, 2):
-            e.wu32(0x8E12C0, int(mode == 2), i(0, 1), i(0, 1), i(0, 1), i(0, 1), i(1, 9), humans, cars)
+            e.wu32(
+                0x8E12C0,
+                int(mode == 2),
+                i(0, 1),
+                i(0, 1),
+                i(0, 1),
+                i(0, 1),
+                i(1, 9),
+                humans,
+                cars,
+            )
             e.wf32(0x8E12E0, *(g.choice([g.random(), 0, 0.99]) for _ in "ab"))
         elif mode == 3:
             out = i(0, cars - 1)
@@ -326,12 +362,39 @@ class Scenes:
             e.wf32(0x8E12A0, g.choice([0.0, 5.0, g.uniform(0, 5), g.uniform(0, 5)]))
             e.wu32(0x8E12B0, i(1, 4))
         elif mode == 8:
-            e.wu32(0x8E1300, i(0, 1), i(0, 1), i(0, 1), i(0, 1), 0, 0, i(1, 5), humans, cars)
-            e.wf32(0x8E1338, *(g.choice([0.0, 4.0, g.uniform(0, 4)]) for _ in "ab"), t(), t())
+            e.wu32(
+                0x8E1300,
+                i(0, 1),
+                i(0, 1),
+                i(0, 1),
+                i(0, 1),
+                0,
+                0,
+                i(1, 5),
+                humans,
+                cars,
+            )
+            e.wf32(
+                0x8E1338,
+                *(g.choice([0.0, 4.0, g.uniform(0, 4)]) for _ in "ab"),
+                t(),
+                t(),
+            )
             other = g.choice([c for c in any_car if c != car])
             e.wu32(0x8E1354, *g.choice([(car, other), (other, car), (other, other)]))
         elif mode == 9:
-            e.wu32(0x8E1584, g.getrandbits(32), 0, 0, 0, humans, 0, i(0, 20), i(0, 20), i(0, 20))
+            e.wu32(
+                0x8E1584,
+                g.getrandbits(32),
+                0,
+                0,
+                0,
+                humans,
+                0,
+                i(0, 20),
+                i(0, 20),
+                i(0, 20),
+            )
             e.wf32(0x8E15AC, t())
             s.flying(0x8E1500)
         elif mode == 10:
@@ -354,31 +417,60 @@ class Scenes:
     def one(s, n):
         g, e, h = s.g, s.e, s.h
         s.reset()
-        mode = n % 11 + 1
-        split = g.random() < 0.3
+        mode = n % 12 + 1
+        network = mode == 12
+        split = g.random() < 0.3 and not network
         kmh = g.random() < 0.4
         special = g.random()
         # the attract demo has another set of pictures
         e.wu32(0x8D9780, int(0.03 < special < 0.06))
-        h.load(g.choice(SCREENS), split, 1 if kmh else 2, int(g.random() < 0.9))
+        units, track_map = 1 if kmh else 2, int(g.random() < 0.9)
+        flow = 6 if network else None
+        h.load(g.choice(SCREENS), split, units, track_map, flow=flow)
         car, model, body = h.car, h.model, h.body
         player = g.randint(0, 1) if split else 0
         e.wu32(e.ru32(h.director + 4) + 0x104, player)
         e.wu32(h.gf + 0x20, 2 if split else 1)
-        e.wu32(h.gf + 0x30, mode)
+        e.wu32(h.gf + 0x30, 1 if network else mode)
         e.wu32(h.gf + 0xC10, g.choice([3, 3, 3, 6]))
-        e.wu32(h.camera + 0xAC, g.choice([1, 2, 3, 3, 3, 1, 3, 2, 3, 3, 7, 0xA, 0xB, 0xC, 0xF]))
+        e.wu32(
+            h.camera + 0xAC,
+            g.choice([1, 2, 3, 3, 3, 1, 3, 2, 3, 3, 7, 0xA, 0xB, 0xC, 0xF]),
+        )
         # the car
         e.wf32(car + 0xD4, g.choice([0.0, g.uniform(0, 90), g.uniform(0, 30)]))
         e.wf32(model + 0x8C, g.uniform(0, 11000))
         e.w(model + 0x11, struct.pack("b", g.randint(-1, 6)))
         e.wf32(car + 0x1E4, g.choice([0.0, 7.0, g.uniform(0, 7), g.uniform(0, 7)]))
         e.w(car + 0x1D8, bytes([g.randint(1, 6), g.randint(0, 2), g.randint(0, 9)]))
-        e.wf32(car + 0x1E8, s.time(), g.choice([-1.0 if mode != 11 else 0.0, s.time(), s.time()]), s.time())
+        e.wf32(
+            car + 0x1E8,
+            s.time(),
+            g.choice([-1.0 if mode != 11 else 0.0, s.time(), s.time()]),
+            s.time(),
+        )
         e.wu32(car + 0x11C, g.choice([5, 5, 5, 1]))
         record = e.ru32(car + 0x208)
-        e.wf32(record + 0x164, g.choice([80.0, 115.0, 134.0, 156.0, 170.0, 196.0, 230.0, 240.0, g.uniform(60, 250)]))
-        e.wf32(e.ru32(record + 0x1A8) + 0x30, g.choice([4000.0, 5500.0, 6500.0, 7500.0, 8500.0, 10000.0, 6000.0]))
+        e.wf32(
+            record + 0x164,
+            g.choice(
+                [
+                    80.0,
+                    115.0,
+                    134.0,
+                    156.0,
+                    170.0,
+                    196.0,
+                    230.0,
+                    240.0,
+                    g.uniform(60, 250),
+                ]
+            ),
+        )
+        e.wf32(
+            e.ru32(record + 0x1A8) + 0x30,
+            g.choice([4000.0, 5500.0, 6500.0, 7500.0, 8500.0, 10000.0, 6000.0]),
+        )
         if g.random() < 0.3:
             e.wf32(car + 0x34, *(-x for x in e.rf32(car + 0x34, 3)))
         # what the counters look at
@@ -392,8 +484,15 @@ class Scenes:
             e.w(points + 0x10C * w + 0xFC, bytes([int(grounded)]))
             e.w(points + 0x10C * w + 0x108, bytes([2 if spinning else 0]))
         for at, least, most in ((0x10C, 50, 999), (0x12C, 10, 999), (0x11C, 1, 99)):
-            v = [g.choice([0.0, least, g.uniform(0, 3 * least), g.uniform(0, most)]) for _ in "rbl"]
-            e.wf32(model + at, *v, g.choice([3.0, 0.0, 2.0, g.uniform(0, 3), g.uniform(2, 3)]))
+            v = [
+                g.choice([0.0, least, g.uniform(0, 3 * least), g.uniform(0, most)])
+                for _ in "rbl"
+            ]
+            e.wf32(
+                model + at,
+                *v,
+                g.choice([3.0, 0.0, 2.0, g.uniform(0, 3), g.uniform(2, 3)]),
+            )
         for c in h.others:
             e.wf32(c[2] + 0x44, e.rf32(c[2] + 0x44) + g.uniform(-300, 300))
             e.wf32(c[2] + 0x4C, e.rf32(c[2] + 0x4C) + g.uniform(-300, 300))
@@ -402,7 +501,12 @@ class Scenes:
             if g.random() < 0.1:
                 o = e.ru32(c[2] + 0xC4) + 0x70
                 e.wu32(o, e.ru32(o) & ~1)
-        s.mode_block(mode, split)
+        members = g.randint(1, 6)
+        if network:
+            e.wu32(car + 0x1F4, g.choice([0, 0, 0, 1]))
+        s.mode_block(1 if network else mode, split)
+        # the network code has the laps once more
+        e.wu32(0x8E176C, e.ru32(0x8E12D4), members)
         # after the end the mode has no callback
         e.wu32(0x8FA760, CALLBACKS[mode])
         message = g.choice([0, 0, 0, 0x32F, 0x330, 0x331, 0x332])
@@ -412,7 +516,13 @@ class Scenes:
         step = g.choice([0.0, u2f(0x3C882900), 1 / 60, 0.0332])
         s.dump.state(f"{n} before", e.r)
         h.draw(step)
-        row = h.row(f"{n}", step, message=[player, message], left=list(e.ru32(0x8FA7A0, 2)))
+        row = h.row(
+            f"{n}",
+            step,
+            message=[player, message],
+            members=members,
+            left=list(e.ru32(0x8FA7A0, 2)),
+        )
         s.dump.state(f"{n} after", e.r)
         return row
 
@@ -448,14 +558,28 @@ def queue(a):
         "banner2": lambda: h.call(0x532090, eax=text(0x314), edx=two),
         "overtake": lambda: h.call(0x531B70, eax=text(0x31C), edx=0x531D30),
         "clean": lambda: h.call(0x531B70, eax=text(0x31D), edx=0x531DD0),
-        **{f"eliminated {k}": lambda k=k: h.call(0x530CF0, eax=cars, edx=k) for k in (1, 2, 4, 6)},
-        **{f"beaten {k}": lambda k=k: h.call(0x5311B0, eax=cars, edx=k) for k in (2, 3, 4)},
-        **{f"new {k}": lambda k=k: h.call(0x5314B0, eax=cars, edx=k) for k in (1, 2, 3)},
+        **{
+            f"eliminated {k}": lambda k=k: h.call(0x530CF0, eax=cars, edx=k)
+            for k in (1, 2, 4, 6)
+        },
+        **{
+            f"beaten {k}": lambda k=k: h.call(0x5311B0, eax=cars, edx=k)
+            for k in (2, 3, 4)
+        },
+        **{
+            f"new {k}": lambda k=k: h.call(0x5314B0, eax=cars, edx=k) for k in (1, 2, 3)
+        },
     }
     cases = [(k, (640, 480), 0, 1) for k in kinds]
     cases += [(k, (640, 480), p, 3) for k in ("banner", "eliminated 4") for p in (1, 2)]
-    cases += [("banner", (640, 480), 0, m) for m in (6, 8)] + [("banner2", (640, 480), 0, m) for m in (6, 8)]
-    cases += [(k, z, 0, 1) for z in ((1280, 720), (1366, 768), (1024, 768)) for k in ("banner", "banner2", "beaten 3", "countdown", "overtake")]
+    cases += [("banner", (640, 480), 0, m) for m in (6, 8)] + [
+        ("banner2", (640, 480), 0, m) for m in (6, 8)
+    ]
+    cases += [
+        (k, z, 0, 1)
+        for z in ((1280, 720), (1366, 768), (1024, 768))
+        for k in ("banner", "banner2", "beaten 3", "countdown", "overtake")
+    ]
     cases += [("all", (640, 480), 0, 1), ("all", (1920, 1080), 0, 1)]
     for kind, screen, half, mode in cases:
         e.wu32(h.gf + 0x30, mode)
@@ -481,7 +605,9 @@ def queue(a):
             h.call(0x52D1D0)
             heard += [[i, *c] for c in h.calls]
             h.calls = []
-        rows.append(dict(name=kind, screen=screen, half=half, mode=mode, ticks=i, heard=heard))
+        rows.append(
+            dict(name=kind, screen=screen, half=half, mode=mode, ticks=i, heard=heard)
+        )
     for at, d in keep:
         e.w(at, d)
     save(a.out, rows)
@@ -499,7 +625,9 @@ def canonical(prims):
             x, y, scale = f2u(float(int(u2f(x)))), f2u(float(int(u2f(y)))), [f2u(1.0)]
         if scale[0] == f2u(1.0):
             scale = scale[:1]
-        out.append(" ".join(map(str, [f"t {text}|{font}", style, colour, x, y, *scale])))
+        out.append(
+            " ".join(map(str, [f"t {text}|{font}", style, colour, x, y, *scale]))
+        )
     return out
 
 
@@ -523,7 +651,16 @@ def module(name):
 
 # ovals, so that laps, ends and lists come soon; an ending _split is for two humans
 RACES = dict(
-    split=dict(track="OVAL1F", car="COBRA", p2="FORD_GT", mode="RACING_BOOST", laps=1, ai=2, flow=3, difficulty=1),
+    split=dict(
+        track="OVAL1F",
+        car="COBRA",
+        p2="FORD_GT",
+        mode="RACING_BOOST",
+        laps=1,
+        ai=2,
+        flow=3,
+        difficulty=1,
+    ),
     demo=None,
 )
 SPECIAL = "drafting_win overtake_win raceline relay_split skills_win seconds_win drafting_split seconds_split".split()
@@ -532,7 +669,11 @@ SPECIAL = "drafting_win overtake_win raceline relay_split skills_win seconds_win
 def live(a):
     from navigate import Game
 
-    standard, special, core = module("modes_whole").RACES, module("modes-special_whole"), module("core_races")
+    standard, special, core = (
+        module("modes_whole").RACES,
+        module("modes-special_whole"),
+        module("core_races"),
+    )
     with Game(int(a.out)) as g:
         g.unlock_all()
         for name in a.names or [*RACES, *(f"modes_{n}" for n in standard), *SPECIAL]:
@@ -574,7 +715,9 @@ def race(a):
         for i, c in enumerate(s.cars()):
             if e.ru32(c[2] + 0x11C) != 5:
                 continue
-            driver = s.call(e.ru32(0x8DE8D0 + 0x68 * e.ru32(s.grid[i])), eax=s.grid[i], edx=4).eax
+            driver = s.call(
+                e.ru32(0x8DE8D0 + 0x68 * e.ru32(s.grid[i])), eax=s.grid[i], edx=4
+            ).eax
             if s.n % 4 == 0 or i not in last:
                 now = pilots[e.ru32(e.ru32(driver + 4) + 0x28)].drive(i)
                 if last.get(i) != now:
@@ -599,7 +742,10 @@ def race(a):
         seen |= kinds
         rows.append(row)
         over += e.ru32(h.gf + 0xC10) == 1
-    rows.insert(0, dict(ticks=s.n, targets=targets, units=h.units, map=h.map, parts=sorted(seen)))
+    rows.insert(
+        0,
+        dict(ticks=s.n, targets=targets, units=h.units, map=h.map, parts=sorted(seen)),
+    )
     e.wu32(0x5B34A4, 640, 480)
     save(a.out, rows, d)
 
@@ -614,7 +760,7 @@ def vectors(a):
 
     snap = os.path.realpath(hud_draw.SNAP)
     d, draw = Dump(snap), hud_draw.Hud.draw
-    modes = {v: k for k, v in CALLBACKS.items() if k != 1}
+    modes = {v: k for k, v in CALLBACKS.items() if k not in (1, 12)}
     names = []
 
     def dump_and_draw(h, *args, **k):

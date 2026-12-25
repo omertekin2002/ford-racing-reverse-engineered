@@ -70,6 +70,7 @@ fn compare_scenes(content: &Content, bin: &[u8], rows: &[Value]) -> usize {
         let name = row["name"].as_str().unwrap();
         let mut w = state(format!("{name} before"));
         w.window = screen(row);
+        w.session.network_members = int(&row["members"]) as i32;
         // behind a pointer that an image does not follow: the probe has them in the order of the grid
         w.modes.elimination.by_place = (0..w.cars.len()).map(CarId::new).collect();
         let message = Some(int(&row["message"][1]) as u16).filter(|&m| m != 0);
