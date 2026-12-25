@@ -1,7 +1,8 @@
 //! Movable props and tokens. Keeper: sim-collision (tokens: sim-modes-special).
 
 use super::ids::{BodyId, BodyRecordId, BonusId, MaterialId, PropId};
-use fr3_base::mem::{Error, Loader, Raw};
+use crate::collision::props::PropShape;
+use fr3_base::mem::{Error, Loader};
 use fr3_base::{Mat, Vec3, Vec4, original};
 
 /// Bits of [`Prop::flags`].
@@ -50,8 +51,8 @@ original! {
         /// Scale x, y, z and radius scale.
         0x0bc scale: Vec4,
         0x0cc start: Mat = |m, at| pose(m, at + 0xdc, at + 0xcc),
-        /// Shape of the model; the port resolves it through the track or cone set.
-        0x11c model: Raw,
+        /// Box and radius of the model behind +0x11c; zero when an image does not hold the model table.
+        0x11c shape: PropShape = |m, at| Ok(PropShape::of_model(m, m.ptr(at + 0x11c)?)),
         /// Scene node; bit 0 of its flags = drawn.
         0x120 drawn: bool = |m, at| Ok(m.get::<u32>(m.ptr(at + 0x120)? + 0x70)? & 1 != 0),
         0x124 record: Option<BodyRecordId>,

@@ -1,0 +1,195 @@
+//! Contacts against the original: single calls of the wall and pair tests, and runs of the physics alone (no car model, AI or modes) on arranged
+//! scenes (`scripts/reference/probes/sim-collision_data.py`). Every bit of the world is compared, with the sounds, the vibration, the events
+//! and the state of the random generator.
+
+mod track;
+
+use fr3_api::input::Rumble;
+use fr3_api::sound::SoundEvent;
+use fr3_base::mem::{Image, differences};
+use fr3_base::r;
+use fr3_sim::world::{BodyId, BodyRecordId, World};
+use fr3_sim::{collision, core};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+struct Scenes {
+    data: Value,
+    states: HashMap<String, Image>,
+    geometry: std::sync::Arc<fr3_sim::track::ground::Geometry>,
+}
+
+impl Scenes {
+    fn new(json: &str, bin: &[u8]) -> Self {
+        let data: Value = serde_json::from_str(json).unwrap();
+        let geometry = track::geometry(data["track"].as_str().unwrap(), data["default"].as_u64().unwrap() as u8);
+        Self {
+            data,
+            states: Image::parse(bin).unwrap().into_iter().collect(),
+            geometry,
+        }
+    }
+
+    fn world(&self, state: &str) -> World {
+        let mut w = World::load(&self.states[state]).unwrap();
+        track::attach(&mut w, &self.geometry);
+        w
+    }
+
+    fn check(&self, w: &mut World, case: &Value, state: &str) -> Vec<String> {
+        let mut want = self.world(state);
+        // both worlds number the records in the order in which they met them
+        let same = |id: Option<BodyRecordId>| {
+            let name = &want.db.bodies[id?.i()].name;
+            w.db.bodies.iter().position(|b| b.name == *name).map(BodyRecordId::new)
+        };
+        let slots: Vec<_> = want.slots.iter().map(|s| same(s.body_record)).collect();
+        let props: Vec<_> = want.props.iter().map(|p| same(p.record)).collect();
+        want.slots.iter_mut().zip(slots).for_each(|(s, id)| s.body_record = id);
+        want.props.iter_mut().zip(props).for_each(|(p, id)| p.record = id);
+        let mut d = differences(w, &want);
+        let bits = |v: fr3_base::Vec3| [v.x, v.y, v.z].map(f32::to_bits);
+        let sounds = w.output.sounds.drain(..).map(|s| match s {
+            SoundEvent::Place {
+                id,
+                position,
+                velocity,
+                volume,
+            } => json!(["sound", id, bits(position), bits(velocity), volume.to_bits()]),
+            other => panic!("{other:?}"),
+        });
+        let rumble = w.output.rumble.drain(..).map(|r| match r {
+            Rumble::Start { player, id, .. } => json!(["rumble", player, id]),
+            other => panic!("{other:?}"),
+        });
+        let of = |kind: &str| {
+            let all = case["log"].as_array().unwrap().iter();
+            all.filter(|l| l[0] == kind).cloned().collect::<Vec<_>>()
+        };
+        for (got, kind) in [(sounds.collect::<Vec<_>>(), "sound"), (rumble.collect(), "rumble")] {
+            if got != of(kind) {
+                d.push(format!("{kind}: {got:?} {:?}", of(kind)));
+            }
+        }
+        let events: Vec<Value> = w
+            .events
+            .iter()
+            .map(|e| json!([e.kind, if e.kind == 11 { e.value.to_bits() } else { 0 }]))
+            .collect();
+        let want: Vec<Value> = case["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| json!([e[0], if e[0] == 11 { e[1].clone() } else { json!(0) }]))
+            .collect();
+        if events != want {
+            d.push(format!("events: {events:?} {want:?}"));
+        }
+        if json!(w.rng.game.0) != case["rng"] {
+            d.push("random generator".into());
+        }
+        d
+    }
+
+    /// The cases whose name begins with `scene`.
+    fn cases(&self, scene: &str) -> Vec<(&Value, &str)> {
+        let all = self.data["cases"].as_array().unwrap().iter();
+        all.map(|c| (c, c["name"].as_str().unwrap()))
+            .filter(|(_, n)| n.split(" ").next() == Some(scene))
+            .collect()
+    }
+}
+
+fn report(what: &str, bad: Vec<(String, Vec<String>)>, all: usize) {
+    if let Some((name, d)) = bad.first() {
+        panic!(
+            "{what}: {} of {all} differ; {name}: {} fields (port, original)\n{}",
+            bad.len(),
+            d.len(),
+            d[..d.len().min(25)].join("\n")
+        );
+    }
+}
+
+fn single_calls(s: &Scenes, scene: &str, call: impl Fn(&mut World, &Value)) {
+    let cases = s.cases(scene);
+    assert!(!cases.is_empty());
+    let mut bad = Vec::new();
+    for (case, name) in &cases {
+        let mut w = s.world(&format!("{name} a"));
+        call(&mut w, case);
+        let d = s.check(&mut w, case, &format!("{name} b"));
+        if !d.is_empty() {
+            bad.push(((*name).to_owned(), d));
+        }
+    }
+    report(scene, bad, cases.len());
+}
+
+fn body(v: &Value) -> BodyId {
+    BodyId::new(v.as_u64().unwrap() as usize)
+}
+
+fn run(s: &Scenes, scene: &str) {
+    let cases = s.cases(scene);
+    assert!(!cases.is_empty());
+    let mut w = s.world(&format!("{scene} 0"));
+    let mut done = 0;
+    for (case, name) in &cases {
+        let until: usize = name.rsplit(' ').next().unwrap().parse().unwrap();
+        while done < until {
+            core::prologue(&mut w, 0);
+            core::step(&mut w, 0);
+            collision::props::update(&mut w);
+            collision::props::first_contacts(&mut w);
+            let tick = w.clock.tick_dt;
+            w.clock.game_time = (r(w.clock.game_time) + tick).s();
+            for slot in &mut w.slots {
+                slot.impact_timer = (r(slot.impact_timer) - tick).s().max(0.0);
+            }
+            done += 1;
+        }
+        let d = s.check(&mut w, case, name);
+        report(
+            scene,
+            if d.is_empty() {
+                vec![]
+            } else {
+                vec![((*name).to_owned(), d)]
+            },
+            cases.len(),
+        );
+    }
+}
+
+macro_rules! scenes {
+    ($($track:ident $file:literal: $($test:ident $scene:literal),*;)*) => {$(
+        mod $track {
+            use super::*;
+            fn scenes() -> &'static Scenes {
+                static SCENES: OnceLock<Scenes> = OnceLock::new();
+                SCENES.get_or_init(|| {
+                    Scenes::new(
+                        include_str!(concat!("data/sim-collision_", $file, ".json")),
+                        include_bytes!(concat!("data/sim-collision_", $file, ".bin")),
+                    )
+                })
+            }
+            $(#[test]
+            fn $test() {
+                match $scene {
+                    "walls" => single_calls(scenes(), $scene, |w, c| collision::walls(w, body(&c["body"]))),
+                    "pairs" => single_calls(scenes(), $scene, |w, c| collision::pair(w, body(&c["a"]), body(&c["b"]))),
+                    scene => run(scenes(), scene),
+                }
+            })*
+        }
+    )*};
+}
+scenes! {
+    florb "florb": walls "walls", pairs "pairs", crash "crash", crash_ai "crash_ai", wall "wall", cones "cones", cones_ai "cones_ai", idle "idle";
+    pacaf "pacaf": walls "walls", pairs "pairs", crash "crash_ai", wall "wall_ai", cones "cones", cones_ai "cones_ai", idle "idle";
+    alasbf "alasbf": walls "walls", pairs "pairs", crash "crash", crash_ai "crash_ai", wall "wall_ai", idle "idle";
+    japbf "japbf": walls "walls", pairs "pairs", crash "crash", wall "wall", wall_ai "wall_ai", idle "idle";
+}

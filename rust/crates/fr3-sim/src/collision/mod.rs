@@ -1,38 +1,72 @@
 //! Walls, body points, bodies against bodies, contact flags, impact effects, overturned cars (`collision.md`). Owner:
 //! sim-collision.
+//!
+//! | file | what |
+//! |---|---|
+//! | [`probes`] | the ground under every contact point |
+//! | [`response`] | impulses; body points and corners of props on the ground |
+//! | [`walls`] | a car against the wall segments of its cell |
+//! | [`pairs`] | two bodies, sphere by sphere |
+//! | [`impact`] | sound, vibration, sparks and messages of a hit; contact flags for the AI |
+//! | [`props`] | movable props: creation, first contact, rest, reset, removal |
+//! | [`overturned`] | blinking and reset of a car on its side or roof |
 
+pub mod impact;
+mod overturned;
+mod pairs;
+mod probes;
 pub mod props;
+mod response;
+mod walls;
 
-use crate::world::{BodyId, CarId, World};
+pub use overturned::{overturned, put_back};
+pub use pairs::pair;
+pub use probes::ground_points;
+pub use response::ground_response;
+pub use walls::walls;
 
-/// Ground queries of all points of a body for this substep: 0x501e30 (cars), 0x501b50 (props), each through
-/// 0x5068a0.
-pub fn ground_points(w: &mut World, body: BodyId) {
-    let _ = (w, body);
-    todo!("sim-collision: 0x5068a0")
+use crate::world::{Body, BodyId, Slot};
+use fr3_base::Vec3;
+use fr3_base::vec::vec3;
+
+/// Two different elements of a list, both mutable.
+fn two<T>(list: &mut [T], a: usize, b: usize) -> (&mut T, &mut T) {
+    let [a, b] = list.get_disjoint_mut([a, b]).expect("two different bodies with slots");
+    (a, b)
 }
 
-/// 0x502760, first part, or 0x5023d0 for props: body points on the ground. Cars go on with
-/// `tyres::wheels_on_ground`.
-pub fn ground_response(w: &mut World, body: BodyId) {
-    let _ = (w, body);
-    todo!("sim-collision: 0x502760")
+/// The body in a slot.
+fn body(bodies: &mut [Option<Box<Body>>], id: BodyId) -> &mut Body {
+    bodies[id.i()].as_mut().expect("the slot has a body")
 }
 
-/// 0x504ff0: a car against the walls of its cell.
-pub fn walls(w: &mut World, body: BodyId) {
-    let _ = (w, body);
-    todo!("sim-collision: 0x504ff0")
+/// Centre and radius of a placed sphere.
+#[derive(Clone, Copy, Debug)]
+struct Sphere {
+    centre: Vec3,
+    radius: f32,
 }
 
-/// 0x503830: two bodies.
-pub fn pair(w: &mut World, a: BodyId, b: BodyId) {
-    let _ = (w, a, b);
-    todo!("sim-collision: 0x503830")
+/// 0x5078d0: puts the collision spheres of a body into the world.
+fn place_spheres(slot: &mut Slot, body: &Body) {
+    use fr3_base::r;
+    slot.spheres_placed = 1;
+    let (m, pos, scale) = (&body.state.attitude[0], *body.state.position[0], body.scale);
+    for (placed, s) in slot.placed_spheres.iter_mut().zip(&slot.spheres) {
+        let own = vec3((r(s.x) * scale.x).s(), (r(s.y) * scale.y).s(), (r(s.z) * scale.z).s());
+        let p = m.rotate(own).plus(pos);
+        (placed.x, placed.y, placed.z) = (p.x, p.y, p.z);
+        placed.w = (r(s.w) * scale.w).s();
+    }
 }
 
-/// 0x50cd90: blinking and reset of an overturned car, once per tick.
-pub fn overturned(w: &mut World, car: CarId) {
-    let _ = (w, car);
-    todo!("sim-collision: 0x50cd90")
+impl Slot {
+    /// Placed sphere `i`.
+    fn sphere(&self, i: usize) -> Sphere {
+        let s = self.placed_spheres[i];
+        Sphere {
+            centre: vec3(s.x, s.y, s.z),
+            radius: s.w,
+        }
+    }
 }

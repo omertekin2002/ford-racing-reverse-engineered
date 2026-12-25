@@ -122,6 +122,8 @@ original! {
         0x204 skill: f32,
         0x208 record: Option<CarRecordId>,
         0x210 brake_lights: u8,
+        /// The car model has flame parts (0x4ddf70).
+        0x213 has_flames: bool = |m, at| Ok(m.get::<u8>(at + 0x213)? != 0 || m.get::<u8>(at + 0x217)? != 0),
         0x21c exhausts: i32,
         /// Exhaust flame strength 0..=1.
         0x220 flame: f32,
@@ -144,6 +146,8 @@ original! {
         ;
         /// Turn of the drawn wheels, -pi..=pi; the original keeps it in the nodes of the car model (`render-cars.md` 3.2).
         wheel_spin: [f32; 4] = [0.0; 4],
+        /// Pose of the drawn object of a remote car (render object +0x10, +0x40), which body contacts are tested with. Only `multiplayer` sets it.
+        shown: Mat = Mat::IDENTITY,
         /// Angle of the moving spoiler, rad (0x4dc480).
         spoiler: f32 = 0.0,
     }

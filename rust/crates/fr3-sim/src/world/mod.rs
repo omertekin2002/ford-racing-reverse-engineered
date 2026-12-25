@@ -60,6 +60,17 @@ pub struct Output {
     pub rumble: Vec<Rumble>,
     /// Wheel force per player, -1..=1, already multiplied by the profile's strength (`input-controls.md` 7).
     pub wheel_force: [f32; 2],
+    /// Best laps that the end of the race offers to the track records.
+    pub records: Vec<RecordOffer>,
+}
+
+/// A best lap for the track records (0x4ec810): `Records::insert` of `fr3-career` with the name of the current profile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RecordOffer {
+    /// The car, whose class chooses the table.
+    pub car: CarRecordId,
+    /// Thousandths of a second; 0 when the player has no complete lap.
+    pub time_ms: i32,
 }
 
 /// A race.
