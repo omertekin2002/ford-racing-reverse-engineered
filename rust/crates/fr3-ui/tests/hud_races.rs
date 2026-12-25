@@ -14,43 +14,17 @@ use fr3_base::mem::Image;
 use fr3_sim::World;
 use fr3_sim::create::create_race;
 use fr3_sim::tick::game_tick;
+use fr3_sim::world::car::control;
 use fr3_sim::world::model::input;
+use fr3_sim::world::modes::mode::TIMEATTACK;
 use fr3_ui::hud::{Hud, HudSettings};
-use hud_lists::{call, digest, int, list, original_sounds, rows, same};
+use hud_lists::{call, digest, float, int, list, original_sounds, rows, same};
 
-/// Throttle, brake, handbrake, steering, boost.
-#[derive(Clone, Copy, Default)]
-struct Controls([f32; 5]);
+/// Throttle, brake, wheel, boost.
+type Controls = [f32; 4];
 
-/// The control script of `scripts/reference/trace.py`: a value holds until it is changed.
-fn script(text: &str) -> impl FnMut(i64) -> Controls {
-    let entry = |e: &str| {
-        let (tick, keys) = e.split_once(':').unwrap();
-        let key = |k: &str| {
-            let (name, value) = k.split_once('=').unwrap();
-            ("tbhsn".find(name).unwrap(), value.parse::<f32>().unwrap())
-        };
-        (
-            tick.parse::<i64>().unwrap(),
-            keys.split(';').map(key).collect::<Vec<_>>(),
-        )
-    };
-    let entries: Vec<_> = text.split(',').filter(|e| !e.is_empty()).map(entry).collect();
-    let mut now = Controls::default();
-    move |tick| {
-        for (key, value) in entries.iter().filter(|e| e.0 == tick).flat_map(|e| &e.1) {
-            now.0[*key] = *value;
-        }
-        now
-    }
-}
-
-/// What the input handlers leave in the car model of the first human who still drives (`numeric-oracle.md` 3).
-fn drive(w: &mut World, Controls([throttle, brake, handbrake, steer, boost]): Controls) {
-    use fr3_sim::world::car::control::PLAYER_ACTIVE;
-    let Some(car) = (0..w.cars.len()).find(|&i| w.cars[i].control == PLAYER_ACTIVE) else {
-        return;
-    };
+/// What the input handlers leave in the model of a human's car (`numeric-oracle.md` 3).
+fn drive(w: &mut World, car: usize, [throttle, brake, steer, boost]: Controls) {
     let m = &mut w.models[car];
     for (value, bit, target, ramp) in [
         (
@@ -69,27 +43,19 @@ fn drive(w: &mut World, Controls([throttle, brake, handbrake, steer, boost]): Co
             *ramp = 0.0;
         }
     }
-    let clutch = if m.hold == 0 { input::CLUTCH } else { 0 };
-    if handbrake != 0.0 {
-        m.input |= input::HANDBRAKE | clutch;
-    } else if m.input & input::HANDBRAKE != 0 && m.hold == 0 {
-        m.input &= !(input::HANDBRAKE | clutch);
-    }
     let sides = input::LEFT | input::RIGHT;
     if steer != 0.0 || m.input & sides != 0 {
-        let side = if steer < 0.0 {
-            input::LEFT
-        } else if steer > 0.0 {
-            input::RIGHT
-        } else {
-            0
+        let side = match steer {
+            s if s < 0.0 => input::LEFT,
+            s if s > 0.0 => input::RIGHT,
+            _ => 0,
         };
         m.input = m.input & !sides | side;
         m.steer = steer;
     }
     let held = m.input & (input::BOOST | input::BOOST_HELD) != 0;
     m.input &= !(input::BOOST | input::BOOST_HELD);
-    if boost != 0.0 {
+    if boost > 0.0 {
         m.input |= if held { input::BOOST_HELD } else { input::BOOST };
     }
 }
@@ -98,7 +64,12 @@ fn compare(name: &str, bin: &[u8], txt: &[u8]) {
     let rows = rows(txt);
     let (head, rows) = rows.split_first().unwrap();
     let start = World::load(&Image::state(bin, "loaded").unwrap()).unwrap();
-    let mut w = create_race(race::setup(&start));
+    let mut setup = race::setup(&start);
+    setup.targets = list(&head["targets"]).iter().map(float).collect();
+    if start.mode() == TIMEATTACK {
+        setup.targets.push(start.modes.time_attack.start_target);
+    }
+    let mut w = create_race(setup);
     w.clock.rate_index = 13;
     let before = (start.directors[0].subject_time / start.frame_rates[13].tick_dt).round() as i32;
     for _ in 0..before {
@@ -112,10 +83,19 @@ fn compare(name: &str, bin: &[u8], txt: &[u8]) {
         units: int(&head["units"]) as i32,
         track_map: int(&head["map"]) != 0,
     };
-    let mut controls = script(head["script"].as_str().unwrap());
+    let mut held: [Option<Controls>; 6] = [None; 6];
     for row in rows {
         let tick = int(&row["tick"]);
-        drive(&mut w, controls(tick - 1));
+        for d in list(&row["drives"]) {
+            held[int(&d[0]) as usize] = Some([1, 2, 3, 4].map(|i| float(&d[i])));
+        }
+        for (car, controls) in held.iter().enumerate() {
+            if let Some(c) = controls
+                && w.cars[car].control == control::PLAYER_ACTIVE
+            {
+                drive(&mut w, car, *c);
+            }
+        }
         w.clock.rate_index = 13;
         game_tick(&mut w);
         let mut out = DrawList::default();
@@ -131,6 +111,18 @@ fn compare(name: &str, bin: &[u8], txt: &[u8]) {
         w.output = Default::default();
     }
 }
+
+macro_rules! races {
+    ($($name:ident)*) => {$(
+        #[test]
+        fn $name() {
+            let file = include_bytes!(concat!("data/hud_race_", stringify!($name), ".bin"));
+            compare(stringify!($name), file, include_bytes!(concat!("data/hud_race_", stringify!($name), ".txt")));
+        }
+    )*};
+}
+// all of them on ovals, to a second and a half after the end; two of them with two humans
+races!(boost_split drafting duel relay_split);
 
 /// Pairs of files of the probe for a look: names without their ending in `HUD_RACES`, separated by colons.
 #[test]

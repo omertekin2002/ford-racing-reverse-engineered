@@ -5,9 +5,10 @@ it hands to Direct3D: the vertices of its quads (0x41ba50), texts, lines, fills,
   PY=~/.local/share/fr3-tools/venv/bin/python
   $PY hud_dump.py scenes OUT [--n 200] [--seed 1] [--snap DIR]     random states of all modes, cameras, split screen halves and screen sizes; world image OUT.bin, lists OUT.txt
   $PY hud_dump.py queue  OUT [--snap DIR]     countdown, banners, bonus and name lists tick by tick, in both layouts and at several screen sizes
-  $PY hud_dump.py live   N [NAME ..]       snapshots of races of sim-core_races.py as they are loaded, into artifacts/reference/work/hud/NAME (700 MB each: delete them)
-  $PY hud_dump.py race   OUT --race NAME [--ticks 2400] [--script S]     such a race with its HUD in every tick: image OUT.bin of the start, OUT.txt with a digest of
-                                           every tick's list, and the whole list of some
+  $PY hud_dump.py vectors OUT                the states of the race behind the scenes of hud_vectors.json: image OUT.bin
+  $PY hud_dump.py live   N [NAME ..]       snapshots of races as they are loaded, into artifacts/reference/work/hud/NAME (700 MB each: delete them)
+  $PY hud_dump.py race   OUT --race NAME [--ticks 9000]     such a race to a second after its end, with its HUD in every tick: image OUT.bin of the start, OUT.txt
+                                           with the controls of the pilot who drives the humans, a digest of every tick's list, and the whole list of some
 A list is a line of JSON: {"name":..,"screen":[w,h],"units":..,"map":..,"step":bits,"calls":[..],"prims":[..]}. Prims: p name colour x y x y x y x y (corners) |
 t text|font style colour x y scale [x y] (the
 fixed point only with a scale) | l width colour x y .. | f x0 y0 x1 y1 colour | r x0 y0 x1 y1 colour (whole pixels) | c x0 y0 x1 y1 | n (clip off).
@@ -25,7 +26,7 @@ H = os.path.dirname(os.path.abspath(__file__))
 R = os.path.realpath(H + "/../../..")
 sys.path[:0] = [H, H + "/.."]
 from hud_draw import pics
-from trace import Sim, script
+from trace import Sim
 from world_dump import Dump
 
 SNAP = R + "/artifacts/reference/work/numeric-oracle/snapA"
@@ -141,8 +142,9 @@ class Hud:
         def put(*p):
             s.prims.append(p)
 
+        # the switches of Direct3D return at once
         for a in (0x4166A0, 0x4167F0, 0x415CA0, 0x415EA0, 0x415FC0, 0x415F60, 0x415F90, 0x416340):
-            e.hook(a, lambda e: 0, pop(a))
+            e.w(a, b"\xc2" + struct.pack("<H", pop(a)))
         # quads run through the original's own code up to the vertex buffer
         s.now = None
         e.watch(0x420D90, lambda e: setattr(s, "now", s.names.get(args(13)[11], "?")))
@@ -509,64 +511,142 @@ def digest(lines):
     return f"{h:016x}"
 
 
-def races():
+def module(name):
     import importlib.util
 
-    spec = importlib.util.spec_from_file_location("races", H + "/sim-core_races.py")
+    spec = importlib.util.spec_from_file_location(name, f"{H}/sim-{name}.py")
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
+    m.WORK = WORK
     return m
 
 
+# ovals, so that laps, ends and lists come soon; an ending _split is for two humans
+RACES = dict(
+    split=dict(track="OVAL1F", car="COBRA", p2="FORD_GT", mode="RACING_BOOST", laps=1, ai=2, flow=3, difficulty=1),
+    demo=None,
+)
+SPECIAL = "drafting_win overtake_win raceline relay_split skills_win seconds_win drafting_split seconds_split".split()
+
+
 def live(a):
-    m = races()
-    m.WORK = WORK
-    m.live(int(a.out), a.names)
+    from navigate import Game
+
+    standard, special, core = module("modes_whole").RACES, module("modes-special_whole"), module("core_races")
+    with Game(int(a.out)) as g:
+        g.unlock_all()
+        for name in a.names or [*RACES, *(f"modes_{n}" for n in standard), *SPECIAL]:
+            if name == "demo":
+                core.start(g, dict(demo=True))
+            elif name in RACES:
+                g.race(**RACES[name])
+            elif name.startswith("modes_"):
+                g.race(**standard[name[6:]])
+            else:
+                special.load(g, name)
+            print(name, g.snapshot(WORK + name), flush=True)
 
 
 def race(a):
     snap = WORK + a.race
     h = Hud(snap, alone=False)
-    e = h.e
+    e, s = h.e, h.sim
+    # a limit of instructions slows the emulator down for good
+    whole = e.call
+    s.call = e.call = h.call = lambda *a, **k: whole(*a, **{"max_insn": 0, **k})
+    s.index = 13
     d = Dump(snap)
     d.state("loaded", e.r)
-    ctl = script(a.script or races().RACES[a.race][1])
-    callback = e.ru32(0x8FA760)
-    h.load((640, 480), e.ru32(h.gf + 0xB90) == 3, flow=e.ru32(h.gf + 0xB90))
+    special = module("modes-special_whole")
+    mode = e.ru32(h.gf + 0x30)
+    s.grid = h.entities
+    s.data = [e.ru32(c + 4) for c in s.grid]
+    s.tokens = special.tokens(s) if mode == special.SECONDS else []
+    demo = e.ru32(0x8D9780)
+    targets = [] if demo else special.targets(s, mode)
+    pilots = [special.Pilot(s, mode, seed, "win" in a.race) for seed in (1, 2)]
+    callback, flow = e.ru32(0x8FA760), e.ru32(h.gf + 0xB90)
+    h.load((640, 480), flow == 3, flow=flow)
     e.wu32(0x8FA760, callback)
-    rows, seen = [], set()
-    for i in range(a.ticks):
-        human = [c for c in h.sim.cars() if e.ru32(c[2] + 0x11C) == 5]
-        if human:
-            h.sim.controls(human[0], **ctl(i))
+    rows, seen, last, over = [], set(), {}, 0
+    while over < 90 and s.n < a.ticks:
+        drives = []
+        for i, c in enumerate(s.cars()):
+            if e.ru32(c[2] + 0x11C) != 5:
+                continue
+            driver = s.call(e.ru32(0x8DE8D0 + 0x68 * e.ru32(s.grid[i])), eax=s.grid[i], edx=4).eax
+            if s.n % 4 == 0 or i not in last:
+                now = pilots[e.ru32(e.ru32(driver + 4) + 0x28)].drive(i)
+                if last.get(i) != now:
+                    drives.append([i, *(f2u(v) for v in now)])
+                last[i] = now
+            t, b, w, n = last[i]
+            s.controls(c, throttle=t, brake=b, steer=w, boost=n)
         h.calls = []
-        h.sim.tick()
-        before, dt = h.calls, e.rf32(0x8E3550)
+        s.tick()
+        heard, dt = h.calls, e.rf32(0x8E3550)
         h.draw(dt)
         lines = canonical(h.prims)
-        row = dict(tick=i + 1, digest=digest(lines), calls=[c for c in before if c[0] != "load voice"] + h.calls)
+        row = dict(tick=s.n, digest=digest(lines))
+        if calls := [c for c in heard + h.calls if c[0] != "load voice"]:
+            row["calls"] = calls
+        if drives:
+            row["drives"] = drives
         # the whole list now and then, and when it has a new kind of part
         kinds = {" ".join(x.split(" ")[:2]) for x in lines if x[0] in "pt"}
-        if i % a.every == 0 or kinds - seen and len(kinds - seen) > 1:
+        if s.n % a.every == 0 or len(kinds - seen) > 1:
             row["lines"] = lines
         seen |= kinds
         rows.append(row)
+        over += e.ru32(h.gf + 0xC10) == 1
+    rows.insert(0, dict(ticks=s.n, targets=targets, units=h.units, map=h.map, parts=sorted(seen)))
     e.wu32(0x5B34A4, 640, 480)
-    rows.insert(0, dict(ticks=a.ticks, script=a.script or races().RACES[a.race][1], units=h.units, map=h.map))
     save(a.out, rows, d)
+
+
+def vectors(a):
+    """The states behind the scenes of hud_vectors.json: hud_scenes.py runs, and before each of its draws the race is dumped."""
+    import contextlib
+    import io
+    import runpy
+
+    import hud_draw
+
+    snap = os.path.realpath(hud_draw.SNAP)
+    d, draw = Dump(snap), hud_draw.Hud.draw
+    modes = {v: k for k, v in CALLBACKS.items() if k != 1}
+    names = []
+
+    def dump_and_draw(h, *args, **k):
+        caller = sys._getframe(1)
+        if caller.f_code.co_name == "show":
+            e = h.e
+            at = e.ru32(0x5917B4) + 0x30
+            was = e.ru32(at)
+            # the scenes change the callback of the HUD only
+            e.wu32(at, modes[e.ru32(0x8FA760)])
+            names.append(caller.f_locals["name"])
+            d.state(names[-1], e.r)
+            e.wu32(at, was)
+        return draw(h, *args, **k)
+
+    hud_draw.Hud.draw = dump_and_draw
+    sys.argv[1:] = []
+    with contextlib.redirect_stdout(io.StringIO()):
+        runpy.run_path(H + "/hud_scenes.py", run_name="__main__")
+    d.save(a.out + ".bin")
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    p.add_argument("what", choices=["scenes", "queue", "live", "race"])
+    p.add_argument("what", choices=["scenes", "queue", "vectors", "live", "race"])
     p.add_argument("out")
     p.add_argument("--snap", default=SNAP)
     p.add_argument("--n", type=int, default=200)
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("names", nargs="*")
     p.add_argument("--race")
-    p.add_argument("--ticks", type=int, default=2400)
+    p.add_argument("--ticks", type=int, default=9000)
     p.add_argument("--every", type=int, default=200)
-    p.add_argument("--script")
     a = p.parse_args()
-    dict(scenes=scenes, queue=queue, live=live, race=race)[a.what](a)
+    dict(scenes=scenes, queue=queue, vectors=vectors, live=live, race=race)[a.what](a)

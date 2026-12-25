@@ -5,7 +5,7 @@ mod common;
 mod hud_lists;
 
 use common::{content, files};
-use fr3_api::ui2d::DrawList;
+use fr3_api::ui2d::{DrawList, Picture, Prim};
 use fr3_base::mem::{Image, assert_same};
 use fr3_career::content::Content;
 use fr3_sim::overlay;
@@ -210,5 +210,159 @@ fn ask(w: &mut World, kind: &str, player: usize) {
         "beaten" => overlay::beaten(w, &names),
         "new" => overlay::new_opponents(w, player, &names),
         other => panic!("{other}"),
+    }
+}
+
+/// `scripts/reference/probes/hud_vectors.json`: what the HUD hands to its drawing functions, rounded to four decimals, points of the map to two. The states
+/// were made again from the same snapshot. Its timelines are those of [`queue_of_messages`] with fewer pictures.
+#[test]
+fn older_vectors() {
+    let text = include_str!("../../../../scripts/reference/probes/hud_vectors.json");
+    let all: Value = serde_json::from_str(text).unwrap();
+    let images = Image::parse(include_bytes!("data/hud_vectors.bin")).unwrap();
+    let content = content();
+    let (mut scenes, mut compared) = (0, 0);
+    for (name, theirs) in all["scenes"].as_object().unwrap() {
+        // the exe's own layout for wide screens, which the plugin never uses
+        if name.starts_with("exe wide") {
+            continue;
+        }
+        let image = images.iter().find(|i| i.0 == *name);
+        let mut w = World::load(&image.unwrap_or_else(|| panic!("no state {name}")).1).unwrap();
+        let split = name.starts_with("split");
+        let metric = name.contains("km/h");
+        // the scenes set the HUD's own switch only
+        w.flow.flow = if split { 3 } else { 1 };
+        w.overlay.start_message = [None; 2];
+        // the function that finds the runner of a car was replaced by one that says 0
+        w.modes.relay.runner[0] = w.directors[0].subject;
+        let mut out = DrawList::default();
+        let settings = HudSettings {
+            units: if metric { 1 } else { 2 },
+            track_map: true,
+        };
+        Hud::new(&cached(), &content, &w).draw(&mut w, settings, 1.0 / 60.0, &mut out);
+        // the scenes of the split screen did not tell the panel of the lap times about it, so it has the rows of a whole screen
+        let mut rows = 0;
+        let extra = |p: &&Value| {
+            let text = p[1].as_str().unwrap_or_default();
+            rows += i32::from(text == "pantimer");
+            split && (text == "pantimer" && rows > 1 || text.starts_with("LAST ") || text.starts_with("BEST "))
+        };
+        let (_, theirs): (Vec<_>, Vec<_>) = list(theirs).iter().partition(extra);
+        assert_eq!(out.prims.len(), theirs.len(), "{name}");
+        for (i, (ours, theirs)) in out.prims.iter().zip(&theirs).enumerate() {
+            older(&ours.1, theirs, metric).unwrap_or_else(|e| panic!("{name}, {i}: {e}\n{ours:?}\n{theirs}"));
+        }
+        scenes += 1;
+        compared += theirs.len();
+    }
+    assert_eq!(scenes, 33);
+    assert!(compared > 1100, "{compared}");
+}
+
+/// Compares a primitive with one of the older list.
+fn older(ours: &Prim, theirs: &Value, metric: bool) -> Result<(), String> {
+    let at = |i: usize| theirs[i].as_f64().unwrap_or(f64::NAN);
+    let near = |have: f32, i: usize, by: f64| {
+        let far = (f64::from(have) - at(i)).abs();
+        if far <= by {
+            Ok(())
+        } else {
+            Err(format!("{have} is not {}", at(i)))
+        }
+    };
+    let equal = |have: &str, want: &str| {
+        if have == want {
+            Ok(())
+        } else {
+            Err(format!("{have} is not {want}"))
+        }
+    };
+    let hex = |c: u32| format!("{c:08x}");
+    let text = |i: usize| theirs[i].as_str().unwrap_or_default();
+    match (ours, text(0)) {
+        (
+            Prim::Picture {
+                picture,
+                corners,
+                colour,
+                ..
+            },
+            "pic",
+        ) => {
+            let Picture::Pcg(_, name) = picture else {
+                return Err("another picture".into());
+            };
+            // the snapshot held the dials for miles only
+            if !(metric && name.ends_with('k')) {
+                equal(name, text(1))?;
+            }
+            equal(&hex(*colour), text(6))?;
+            if theirs.get(7).is_none() {
+                for (c, i, k) in [(0, 2, 3), (2, 4, 5)] {
+                    near(corners[c].x + 0.5, i, 1e-4)?;
+                    near(corners[c].y + 0.5, k, 1e-4)?;
+                }
+                return Ok(());
+            }
+            // a needle: the corners turned about the pivot, which the half pixel does not move
+            let (sin, cos) = at(9).sin_cos();
+            for (corner, (x, y)) in corners.iter().zip([(2, 3), (4, 3), (4, 5), (2, 5)]) {
+                let (x, y) = (at(x) - 0.5 - at(7), at(y) - 0.5 - at(8));
+                let turned = (at(7) + x * cos - y * sin, at(8) + x * sin + y * cos);
+                let far = (f64::from(corner.x) - turned.0).abs() + (f64::from(corner.y) - turned.1).abs();
+                if far > 2e-3 {
+                    return Err(format!("{corner:?} is not {turned:?}"));
+                }
+            }
+            Ok(())
+        }
+        (Prim::Picture { corners, colour, .. }, "fill") => {
+            equal(&hex(*colour), text(5))?;
+            near(corners[0].x, 1, 1e-4)?;
+            near(corners[0].y, 2, 1e-4)?;
+            near(corners[2].x, 3, 1e-4)?;
+            near(corners[2].y, 4, 1e-4)
+        }
+        (Prim::Line { points, colour, .. }, "line") => {
+            equal(&hex(*colour), text(3))?;
+            let theirs = list(&theirs[2]);
+            let far = |(a, b): (&[f32; 2], &Value)| {
+                let far = |i: usize| (f64::from(a[i]) - b[i].as_f64().unwrap()).abs() > 6e-3;
+                far(0) || far(1)
+            };
+            if points.len() != theirs.len() || points.iter().zip(theirs).any(far) {
+                return Err("another line".into());
+            }
+            Ok(())
+        }
+        (Prim::Clip(Some(c)), "clip") => {
+            near(c.x0, 1, 1e-4)?;
+            near(c.y0, 2, 1e-4)?;
+            near(c.x1, 3, 1e-4)?;
+            near(c.y1, 4, 1e-4)
+        }
+        (Prim::Clip(None), "clip") => near(640.0, 3, 0.01),
+        (
+            Prim::Text {
+                text: ours,
+                x,
+                y,
+                font,
+                colour,
+                ..
+            },
+            "text",
+        ) => {
+            equal(ours, text(1))?;
+            equal(&hex(*colour), text(6))?;
+            near(f32::from(*font), 5, 0.0)?;
+            if (f64::from(*x), f64::from(*y)) != (at(2).trunc(), at(3).trunc()) {
+                return Err("another place".into());
+            }
+            Ok(())
+        }
+        _ => Err("another kind".into()),
     }
 }
