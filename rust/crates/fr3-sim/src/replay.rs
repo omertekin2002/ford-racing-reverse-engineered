@@ -400,10 +400,7 @@ pub fn controls(w: &mut World, car: CarId) {
     let i = car.i();
     if due(&mut w.recording.inputs[i]) && w.clock.replay_mode != mode::PLAYING && !is_ai(w, car) {
         let m = &mut w.models[i];
-        m.quantised_throttle = (r((r(m.throttle) * 255.0).s()) + 0.5f32).to_i32() as u8;
-        m.quantised_brake = (r((r(m.brake) * 255.0).s()) + 0.5f32).to_i32() as u8;
-        let sign = if 0.0 > m.steer { -1.0 } else { 1.0f32 };
-        m.quantised_steer = (r(sign) * 0.5f32 + (r(m.steer) * 127.0).s()).to_i32() as i8;
+        quantise(m);
         let analog = [m.quantised_steer as u8, m.quantised_throttle, m.quantised_brake];
         if w.clock.replay_mode == mode::RECORDING {
             w.recording.write_inputs(i, analog);
@@ -415,8 +412,16 @@ pub fn controls(w: &mut World, car: CarId) {
     record.timer = (r(record.timer) - w.clock.substep).s();
 }
 
+/// Throttle, brake and steering rounded to 8 bits.
+pub fn quantise(m: &mut crate::world::Model) {
+    m.quantised_throttle = (r((r(m.throttle) * 255.0).s()) + 0.5f32).to_i32() as u8;
+    m.quantised_brake = (r((r(m.brake) * 255.0).s()) + 0.5f32).to_i32() as u8;
+    let sign = if 0.0 > m.steer { -1.0 } else { 1.0f32 };
+    m.quantised_steer = (r(sign) * 0.5f32 + (r(m.steer) * 127.0).s()).to_i32() as i8;
+}
+
 /// 0x514480: throttle and brake of the quantised values; the steering goes to the model at once.
-fn pedals(m: &mut crate::world::Model) -> [f32; 2] {
+pub fn pedals(m: &mut crate::world::Model) -> [f32; 2] {
     m.steer = (Real::int(m.quantised_steer.into()) / 127.0f32).s();
     [m.quantised_throttle, m.quantised_brake].map(|q| (Real::int(q.into()) * 0.003_921_569f32).s())
 }

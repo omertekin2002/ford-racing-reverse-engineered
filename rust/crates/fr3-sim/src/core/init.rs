@@ -44,6 +44,7 @@ pub fn create_body(w: &mut World, id: BodyId, model: Option<&CarModel>) {
     body.energy = 1000.0;
     body.may_collide = 1;
     let (shape, material) = if let Some(model) = model {
+        w.slots[id.i()].radius = model.radius;
         body.kind = kind::CAR;
         body.linear_damping = 0.02;
         body.angular_damping = CAR_ANGULAR_DAMPING;
@@ -337,9 +338,9 @@ fn ground_under(p: &mut ContactPoint, pose: &Mat, geometry: &Geometry) {
 }
 
 /// 0x466ed0: texture of the cached triangle.
-fn set_texture(p: &mut ContactPoint, geometry: &Geometry) {
+pub(super) fn set_texture(p: &mut ContactPoint, geometry: &Geometry) {
     let surface = p.cache.ground.triangle.and_then(|t| geometry.surface(t));
-    p.texture = surface.map_or(-1, |(texture, _)| ((texture << 16) | 0x4000) as i32);
+    p.texture = surface.map_or(-1, |(texture, _)| Geometry::surface_word(texture));
     if let Some((texture, _)) = surface {
         p.texture_index = texture as i32;
     }

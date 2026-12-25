@@ -11,6 +11,7 @@ Original: `game/fr3.exe`, `physics\physics.c` (0x004f9900..0x005018f0). Read fro
 | `physics-core_replay.py` | replays `docs/original/physics-core-vectors.json` with the port alone: the template for a Rust test (516 groups, 0 differ) |
 | `physics-core_numbers.py` | text-number parser against the values in the running game (280 numbers, 0 differ) |
 | `physics-core_fpu.py N` | live game: x87 control word of every thread, time-step globals |
+| `sim-core_cases.py` | makes the test data of `fr3-sim/tests/sim-core_*`: single substeps of cars and props, list upkeep, whole substeps with contacts, settling, masses of all 148 cars, databases, creation, placing, replay bits |
 | `physics-core_sym.py ADDR`, `_dis.py ADDR` | listings with the x87 stack resolved to one expression per store, constants inlined (useful for any numeric function) |
 
 Other specs own the forces: `car-tyres-suspension.md` (tyres, ground, aero), `collision.md` (walls, bodies, props), `car-drivetrain.md` (model step), `race-flow.md` (frame timing). This file says when they run and what is done with their result.
@@ -261,6 +262,10 @@ Kinds: 1 BALLAST, 2 BODYWORK, 3 DRIVER, 4 ENGINE, 5 FUEL, 6 TRANSMISSION, 7 WHEE
 ## 8. Creation
 0x4f9fe0(name, entity, type, slot, material, model id, ...) allocates body, state block and points; 0x4fb3d0 fills them (attitude and position of the entity copied to all stages, dM = 0) and calls 0x500b60.
 Car points: 0..3 wheels: position and anchor = translation of the car model's four wheel sub-objects (names 0x594af4..); **wheels 1 and 3 are then replaced by the mirror image (x * -1) of 0 and 2**; the setup's WHEEL_SPACING is not used. 4..13 body box: collision.md 3.3.
+When a car's model is loaded, 0x523a50 -> 0x51e760 writes the extents of its box over the DIMENSIONS of its body record (+0x4c); the AI and RACELINE read these, not the numbers of the file.
+Placing on the track 0x50b1f0(laps, lateral, direction, velocity): resets the model, origin 0.5 m above the ground under it, up axis = ground normal under the **first wheel**, wheels at y 0, all probes on the ground; the caller gives the direction.
+In both probe loops (0x50bdc1, 0x50b434) every query uses the cache and the normal of **point 0** (sic): each point gets its own height, but keeps the normals of its own old first probe.
+Point +0x106 (surface) starts with the track's DEFAULT_TRACK_SURFACE (track record +0x64 from its list node). Points not over ground keep it.
 Restitution / friction: wheels 0.3 / 0; points 4..9 0 / 0; 10..13 0 / 0.005. force_type tags of add_force (debug only): 1 gravity, 2 prop friction, 3..6 tyre FL..RR, 7 water, 8 spring, 0xc body-point friction.
 
 ## 9. Numbers in the text databases (0x42d430)
@@ -325,6 +330,6 @@ Whole-car trajectories (all subsystems together): car-tyres-suspension.md sectio
 ## 11. Not determined
 - What writes 1 to the slot bytes 0x314..0x319 of the cars (no reader was found, 3.5).
 - UNVERIFIED on a live prop: the prop step was compared with the original on synthetic bodies only.
-- UNVERIFIED: whether nearest f64 operations instead of chop ever change a bit in a whole race (0 in 2.9 million values).
-- The setup code (0x4f9fe0, 0x4fb3d0) was read and compared with the snapshot; only its type 2 path was re-run.
+- Nearest f64 operations instead of chop changed no bit in 2.9 million values; the Rust port chops every operation (`fr3_base::Real`), so the question does not arise there.
+- Settled: 0x4fd860, 0x4f9fe0 and 0x4fb3d0 re-run for the six cars of a race and for eight props on reused bodies; the Rust port gives the same bits (`fr3-sim/tests/sim-core_data.rs`).
 - Settled: the running averages 0x594904..0x594910 (counted by the ground queries 0x501e30, 0x506d60) are read only by 0x4fd070 itself and affect nothing. The same holds for the counter 0x5948a4 (+2 per substep).

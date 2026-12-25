@@ -1,13 +1,9 @@
-//! The vehicle databases as the simulation keeps them: made from the records of `fr3-formats`, and SURFACE.DAT (0x523440).
+//! The vehicle databases as the simulation keeps them: made from the records of `fr3-formats`, and SURFACE.DAT.
 
 use crate::world::records::*;
-use fr3_base::mem::Field;
-use fr3_formats::data::cars::Databases;
-use fr3_formats::data::names;
-use fr3_formats::data::scanner::{Error, Result, Scanner, Tag, Tags};
-
-/// Content of a file by its path.
-type Files<'a> = &'a dyn Fn(&str) -> Option<Vec<u8>>;
+use fr3_formats::data::cars::{self, Databases};
+use fr3_formats::data::scanner::Result;
+use fr3_formats::data::{Files, tracks::surfaces};
 
 /// Moves the named fields of a record into another struct.
 macro_rules! pick {
@@ -35,13 +31,13 @@ pub(super) fn records(text: Files) -> Result<Records> {
     })
 }
 
-fn car(from: fr3_formats::data::cars::Car) -> CarRecord {
+fn car(from: cars::Car) -> CarRecord {
     pick!(from => CarRecord {
         index, name, class, time_class, top_speed, ai_lateral_grip, camera_sphere, body, brakes, setup, control, engine, gearbox, tyres,
     })
 }
 
-fn setup(from: fr3_formats::data::cars::Setup) -> Setup {
+fn setup(from: cars::Setup) -> Setup {
     pick!(from => Setup {
         name, gear_rows, relaxation_length, ratios, brake_distribution, aerofoil_angles, ground_clearance, anti_roll, anti_dive, spring_moe, damping,
         natural_length, inverse_natural_length, min_extension, max_extension, upper_tie, lower_tie, inner_tie_spacing, outer_tie_spacing,
@@ -49,76 +45,33 @@ fn setup(from: fr3_formats::data::cars::Setup) -> Setup {
     })
 }
 
-fn control(from: fr3_formats::data::cars::Control) -> Control {
+fn control(from: cars::Control) -> Control {
     pick!(from => Control {
         name, angle_factor, rate_factor, dpad_input, joypad_input, wheel_input, wheel_angle, steering_angle, steering_angle_max_speed,
         steering_speed, steering_speed_max_speed, steering_return_speed,
     })
 }
 
-fn body(from: fr3_formats::data::cars::BodyRecord) -> BodyRecord {
+fn body(from: cars::BodyRecord) -> BodyRecord {
     pick!(from => BodyRecord {
         generic, name, parent, masses, aerofoils, spheres, drag_factor, downforce_factor, mass_factor, dimensions,
     })
 }
 
-fn engine(from: fr3_formats::data::cars::Engine) -> Engine {
+fn engine(from: cars::Engine) -> Engine {
     pick!(from => Engine {
         name, fuel_cutoff, engine_braking, torque_modifier, roughness, peak_rpm, max_rpm, capacity, tickover_rpm, torque, max_turbo_pressure,
         flywheel_mass, flywheel_radius, accelerator_speed, turbos, cylinders, aspiration, turbo_mass, inverse_turbo_mass, max_delta_fuelflow,
     })
 }
 
-fn material(from: fr3_formats::data::cars::Material) -> Material {
+fn material(from: cars::Material) -> Material {
     pick!(from => Material { name, sparkable, moveable, mass_scaling_factor })
 }
 
-fn tyre(from: fr3_formats::data::cars::Tyre) -> Tyre {
+fn tyre(from: cars::Tyre) -> Tyre {
     pick!(from => Tyre {
         name, parent, road_grip, offroad_grip, wet_grip_percentage, grip_depth, radius, patch_length, width, mass, inverse_mass, inverse_radius,
         rolling_resistance, longitudinal, lateral, vertical_load, camber_thrust,
     })
-}
-
-/// 0x523440: rows by surface id. The tags after the first two are not looked at, only their order counts.
-fn surfaces(text: Files) -> Result<Vec<SurfaceType>> {
-    let mut rows = vec![SurfaceType::zero(); names::SURFACES.len()];
-    let path = "DATA/ASCII/SURFACE.DAT";
-    let bytes = text(path).ok_or_else(|| Error {
-        file: path.to_string(),
-        line: 0,
-        message: "file not found".to_string(),
-    })?;
-    let mut s = Scanner::new(path, &bytes, Tags::Data);
-    loop {
-        match s.tag() {
-            Tag::End => return Ok(rows),
-            Tag::Name("TYPE") => {}
-            Tag::Name(_) => continue,
-            other => return s.unexpected(other),
-        }
-        let id = s.choice(&names::SURFACES)?;
-        let row = &mut rows[id as usize];
-        row.id = id;
-        s.skip_tag();
-        row.effect = s.choice(&names::SURFACE_EFFECTS)? as u8;
-        if s.peek_tag() == Tag::Name("RUMBLE") {
-            s.skip_tag();
-            row.rumble = s.choice(&names::VIBRATIONS)?;
-        }
-        let mut number = || {
-            s.skip_tag();
-            s.float()
-        };
-        row.friction = number()?;
-        row.drag = number()?;
-        row.bump_amplitude = number()?;
-        row.bump_frequency = number()?;
-        row.ai_grip = number()?.clamp(0.0, 1.0);
-        row.sink = number()?;
-        s.skip_tag();
-        row.scale_bumps = s.int()? as u8;
-        s.skip_tag();
-        row.racing = s.int()? as u8;
-    }
 }

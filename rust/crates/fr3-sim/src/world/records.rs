@@ -8,6 +8,7 @@ pub use fr3_formats::data::cars::{
     Aerofoil, BodyKind, BodyRecordId, BrakeKind, Brakes, BrakesId, ControlId, ControlKind, EngineId, EngineKind,
     Gearbox, GearboxId, GearboxKind, MassElement, SetupId, SetupKind, TyreId, TyreKind,
 };
+pub use fr3_formats::data::tracks::Surface as SurfaceType;
 
 macro_rules! kinds {
     ($($(#[$m:meta])* $name:ident $label:literal, $id:ident;)*) => {$(
@@ -217,26 +218,6 @@ original! {
         0x048 mass_factor: f32,
         /// DIMENSIONS.
         0x04c dimensions: Vec3,
-    }
-
-    /// SURFACE.DAT row, 0x24 bytes (table 0x8f9574, 45 types).
-    pub struct SurfaceType: 0x24 {
-        /// Vibration effect, 0 none.
-        0x00 rumble: i32,
-        0x04 id: i32,
-        /// EFFECT_TYPE (`effects.md` 4).
-        0x08 effect: u8,
-        /// SURFACE_SCALE_BUMPS.
-        0x09 scale_bumps: u8,
-        /// VALID_RACING_SURFACE.
-        0x0a racing: u8,
-        0x0c drag: f32,
-        0x10 friction: f32,
-        0x14 bump_amplitude: f32,
-        0x18 bump_frequency: f32,
-        /// SURFACE_AI_GRIP_MODIFIER.
-        0x1c ai_grip: f32,
-        0x20 sink: f32,
     }
 }
 

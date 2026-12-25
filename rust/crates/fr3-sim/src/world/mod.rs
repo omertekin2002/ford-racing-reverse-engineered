@@ -390,6 +390,7 @@ impl World {
             });
         }
         let gameplay = m.ptr(m.ptr(0x59_24dc)? + 4)?;
+        m.note(gameplay, 0x36c);
         let mut events = Vec::new();
         for i in 0..m.get::<u32>(gameplay + 0x18)? {
             let at = gameplay + 0x1c + 0x10 * i;

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Makes the test data of fr3-sim's body code (rust/crates/fr3-sim/tests/data/sim-core_*.bin) by calling the original's functions in the emulator.
 
-  ~/.local/share/fr3-tools/venv/bin/python sim-core_cases.py [bodies] [lists] [mass] [db] [create] [rates] [replay]        default: all
+  ~/.local/share/fr3-tools/venv/bin/python sim-core_cases.py [bodies] [lists] [mass] [db] [create] [rates] [replay] [reuse] [substeps] [place] [settle]        default: all
 SNAP = the clean snapshot artifacts/reference/work/numeric-oracle/snapA (JAPBF, COBRA, at GO)."""
 
 import json
+import math
 import os
 import random
 import struct
@@ -18,7 +19,10 @@ from world_dump import Dump  # noqa: E402
 SNAP = os.environ.get("SNAP", R + "/artifacts/reference/work/numeric-oracle/snapA")
 DATA = R + "/rust/crates/fr3-sim/tests/data/sim-core_"
 SLOT, SLOT_SIZE = 0x8ECF88, 0x31C
-f = lambda x: struct.unpack("<I", struct.pack("<f", x))[0]
+
+
+def f(x):
+    return struct.unpack("<I", struct.pack("<f", x))[0]
 
 
 def slot(i):
@@ -66,7 +70,9 @@ def shake(e, i, rng, dt):
     n = 5 if car else 1
     v = st + 0xC0 * n + 0x80
     attitude(e, st, rng)
-    q = lambda s: [rng.uniform(-s, s) for _ in range(3)]
+    def q(s):
+        return [rng.uniform(-s, s) for _ in range(3)]
+
     e.wf32(v, *q(4000.0))
     e.wf32(v + 0x10 * n, *q(9000.0))
     e.wf32(v + 0x20 * n, *q(5000.0 if car else 60.0))
@@ -161,7 +167,9 @@ def lists():
     s, d = Sim(SNAP), Dump(SNAP)
     e = s.e
     order = []
-    index = lambda b: e.r(b, 1)[0]
+    def index(b):
+        return e.r(b, 1)[0]
+
 
     def pair(e):
         root, node = e.reg("edx"), e.reg("ebx")
@@ -272,7 +280,6 @@ def create():
             s.call(0x501600, eax=body(e, i), edx=0)
         for i in range(6):  # their old bodies are gone
             b = body(e, i)
-            nx, pv = e.ru32(b - 0x10), e.ru32(b - 0x14)
             s.call(0x42F010, eax=b - 0x20)
         seen("before")
         for i, entity in enumerate(cars):
@@ -304,6 +311,136 @@ def create():
     d.save(DATA + "create.bin")
 
 
+def reuse():
+    """0x4fb3d0 for a pool body that already moves: eight props (entity type 10) with random poses and scales, far from the track, on one body after the
+    other, some twice. The box is that of a car's model. States "N SLOT RECORD before" and "N SLOT RECORD after"; the prop's data are extra memory at 0xe0000020."""
+    rng = random.Random(5)
+    s = Sim(SNAP)
+    e = s.e
+    model = e.ru32(slot(1) + 0x220)
+    entity = e.alloc(0x200)
+    data = entity + 0x20
+    e.wu32(entity, 10, data)
+    records = nodes(e, e.ru32(LISTS["bodies"]))
+    names = {e.r(a + 1, 20).split(b"\0")[0].decode(): a for a in records}
+    metal = e.ru32(slot(0) + 0x2AC)
+    chosen = ["CUBE", "TEST_TOWER_TOP", "CYLINDER", "FENCE_PANEL"]
+    extra = [(data, 0x130)]
+    for name in chosen:
+        a = names[name]
+        extra.append((a, 0x78))
+        for head, link, n in ((0x20, 0x18, 0x1C), (0x28, 0x14, 0x18)):
+            p = e.ru32(a + head)
+            while p:
+                extra.append((p, n))
+                p = e.ru32(p + link)
+    d = Dump(SNAP, extra=extra)
+    d.state("start", s.rd)
+    print("prop data at", hex(data))
+    for n in range(8):
+        i = 6 + n % 5
+        b, sl = body(e, i), slot(i)
+        shake(e, i, rng, 0.0166)
+        attitude(e, data + 0x14, rng)
+        e.wf32(data + 0x44, 90000.0 + n, rng.uniform(-5, 5), 90000.0, 1.0)
+        e.wf32(data + 0x64, rng.uniform(-1, 2), rng.random())
+        e.wu32(data + 0x10, rng.randrange(300) << 16)
+        e.wf32(data + 0xBC, *(rng.uniform(0.1, 2) for _ in range(4)))
+        record = names[chosen[n % 4]]
+        e.wu32(data + 0x124, record)
+        e.wu32(sl + 0x220, model)
+        e.wu32(sl + 0x2A0, record)
+        e.wu32(sl + 0x2AC, metal)
+        e.wu32(sl + 0x2C0, 0 if n == 3 else e.ru32(record + 0x20))
+        e.wu32(sl + 0x2C4, e.ru32(record + 0x28))
+        d.state(f"{n} {i} {chosen[n % 4]} before", s.rd)
+        s.call(0x4FB3D0, eax=b, edx=entity, ebx=model, ecx=2, stack=[0])
+        d.state(f"{n} {i} {chosen[n % 4]} after", s.rd)
+    d.save(DATA + "reuse.bin")
+
+
+def substeps():
+    """Whole substeps of all bodies, 0x4fd070(k) and 0x4fd5e0(k), in a race on JAPBF: "N K before" and "N K after". Cars are put beside, behind and into each other
+    and against the walls between the cases. "settle 0", "settle 10", "settle 150": the cars 0.3 m above the road in race state 2, so many substeps
+    of 1/50 s without the car model (0x4f9eb0)."""
+    rng = random.Random(6)
+    s, d = Sim(SNAP), Dump(SNAP)
+    e = s.e
+    control = script("0:t=1,40:s=0.4,80:s=-0.4,120:s=0")
+    human = [c for c in s.cars() if s._u(c[2] + 0x11C) == 5][0]
+    d.state("start", s.rd)
+    for n in range(8):
+        if n < 1:
+            for _ in range(20):
+                s.controls(human, **control(s.n))
+                s.tick()
+        else:  # crowd them, then only bodies and car models: the effects would fill the file
+            u, lateral = rng.uniform(0.05, 0.9), rng.choice([0, 4, 8, -9, -11, 10])
+            for i, c in enumerate(s.cars()):
+                s.place(c, u + 0.0009 * (i // 2) * rng.uniform(0.8, 1.1), lateral + (i % 2) * rng.uniform(1.0, 1.9), rng.uniform(10, 45))
+            for _ in range(rng.choice([0, 0, 1, 2, 6, 12])):
+                for call in (0x4FD070, 0x4FD5E0, 0x50C910):
+                    s.call(call, eax=0, edx=1)
+        for k in (0, 1)[: 1 + (n % 3 == 0)]:
+            d.state(f"{n} {k} before", s.rd)
+            s.call(0x4FD070, eax=k)
+            s.call(0x4FD5E0, eax=k, edx=2)
+            d.state(f"{n} {k} after", s.rd)
+            print(n, k, "wall, car, body on ground:", *((e.ru32(slot(i) + 0x2D0), e.ru32(slot(i) + 0x2D4), e.ru32(slot(i) + 0x2D8)) for i in range(6)))
+    for i in range(6):
+        y = e.ru32(body(e, i) + 0x2C) + 0x584
+        e.wf32(y, e.rf32(y) + 0.3)
+    e.wu32(e.ru32(0x5917B4) + 0xC10, 2)
+    s.call(0x4F9140, stack=[f(1 / 30)])
+    s.call(0x5016C0, stack=[f(0.02)])
+    d.state("settle 0", s.rd)
+    for n in range(1, 151):
+        s.call(0x4FD070, eax=0)
+        s.call(0x4FD5E0, eax=0, edx=1)
+        if n in (10, 150):
+            d.state(f"settle {n}", s.rd)
+    d.save(DATA + "substeps.bin")
+
+
+def place():
+    """0x50b1f0 without a velocity: cars in motion put elsewhere on the track, some without a direction. "N CAR before", "N CAR after"; the arguments are at
+    0xe0000020: laps, lateral, direction (x, y, z), 1 when there is one."""
+    rng = random.Random(7)
+    s = Sim(SNAP)
+    e = s.e
+    a = e.alloc(0x200) + 0x20
+    d = Dump(SNAP, extra=[(a, 0x20)])
+    d.state("start", s.rd)
+    for n in range(10):
+        i = n % 6
+        c = [c for c in s.cars() if e.r(e.ru32(c[0]), 1)[0] == i][0]
+        shake(e, i, rng, 0.0166)
+        laps, lateral = rng.uniform(-0.5, 2.5), rng.uniform(-6, 6)
+        look = rng.random() * 6.28
+        way = [math.sin(look), 0.0, math.cos(look), 0.0]
+        given = n % 3 != 2
+        e.wf32(a, laps, lateral, *way[:3], float(given))
+        e.wf32(a + 0x30, *way)
+        d.state(f"{n} {i} before", s.rd)
+        s.call(0x50B1F0, eax=c[0], stack=[f(laps), f(lateral), a + 0x30 if given else 0, 0])
+        d.state(f"{n} {i} after", s.rd)
+    d.save(DATA + "place.bin")
+
+
+def settle():
+    """0x4f9eb0 as a race start calls it: the six cars put on the grid (0x50b1f0), race state 2, then 150 substeps with the car model. "before", "after"."""
+    s = Sim(SNAP)
+    e = s.e
+    d = Dump(SNAP)
+    for i, c in enumerate(s.cars()):
+        s.place(c, -0.004 - 0.0023 * i, 2.5 if i % 2 else -2.5)
+    e.wu32(e.ru32(0x5917B4) + 0xC10, 2)
+    d.state("before", s.rd)
+    s.call(0x4F9EB0, max_insn=0)
+    d.state("after", s.rd)
+    d.save(DATA + "settle.bin")
+
+
 def rates():
     """0x4f8f90 for 300 frame times and the refresh rates 0 -1 59 60 75 85 100 120 144 165 240: bits of the time, rows."""
     rng = random.Random(3)
@@ -333,7 +470,9 @@ def replay():
     obj = e.ru32(0x595260)
     s.call(0x524150)
     s.call(0x524340)
-    state = lambda: [e.r(model + 0xD, 1)[0], e.r(model + 0xE, 1)[0], e.r(model + 0x13, 1)[0], *(f"{e.ru32(model + a):08x}" for a in (0x30, 0x34, 0x44))]
+    def state():
+        return [e.r(model + 0xD, 1)[0], e.r(model + 0xE, 1)[0], e.r(model + 0x13, 1)[0], *(f"{e.ru32(model + a):08x}" for a in (0x30, 0x34, 0x44))]
+
     ticks, v = [], [0.0, 0.0, 0.0]
     word, row = 1, e.ru32(0x592C10)
     start = row
@@ -372,7 +511,7 @@ def replay():
 
 
 def main():
-    todo = sys.argv[1:] or ["bodies", "lists", "mass", "db", "create", "rates", "replay"]
+    todo = sys.argv[1:] or ["bodies", "lists", "mass", "db", "create", "rates", "replay", "reuse", "substeps", "place", "settle"]
     for t in todo:
         globals()[t]()
 

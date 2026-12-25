@@ -4,10 +4,12 @@ mod init;
 mod integrator;
 mod lists;
 mod mass;
+mod place;
 
 pub use init::{Shape, create_body, init_body, init_slot, reset_slot};
 pub use lists::{refile, set_active};
 pub use mass::mass_properties;
+pub use place::{align_to_ground, reset_points, set_matrix, set_position};
 
 use crate::world::body::Physics;
 use crate::world::{Body, BodyId, CarId, World};

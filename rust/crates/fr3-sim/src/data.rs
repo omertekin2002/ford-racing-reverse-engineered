@@ -96,8 +96,12 @@ pub fn records(text: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<Records, String
     load::records(text).map_err(|e| e.to_string())
 }
 
-/// The line file `DATA/ASCII/TRACKS/<track>.DAT` (0x527c10): heights and camber come from the ground.
-pub fn track_line(file: &[u8], geometry: &crate::track::ground::Geometry, terrain: i32) -> Result<TrackLine, String> {
-    let _ = (file, geometry, terrain);
-    todo!("sim-track: 0x527c10")
+/// 0x5283c0: the line of a track, on its ground. `text` gives the content of a file by its upper-case path.
+pub fn track_line(
+    text: &dyn Fn(&str) -> Option<Vec<u8>>,
+    track: &str,
+    geometry: &crate::track::ground::Geometry,
+) -> Result<TrackLine, String> {
+    let file = fr3_formats::data::tracks::line(text, track).map_err(|e| e.to_string())?;
+    Ok(crate::track::load::on_ground(file, geometry))
 }

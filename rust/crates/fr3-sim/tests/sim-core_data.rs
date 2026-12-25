@@ -1,12 +1,12 @@
 //! The vehicle databases read from the game's files against the running game's memory, and what is made from them. The data comes from
 //! `scripts/reference/probes/sim-core_cases.py`.
 
-use fr3_base::mem::{Image, Kind, Loader, Original, assert_same, differences};
-use fr3_sim::core;
+use fr3_base::mem::{Field, Image, Kind, Loader, Original, assert_same, differences};
+use fr3_sim::core::{self, Shape};
 use fr3_sim::data::{CarModel, records};
 use fr3_sim::world::body::node_addresses;
 use fr3_sim::world::records::*;
-use fr3_sim::world::{BodyId, CarId, World};
+use fr3_sim::world::{BodyId, CarId, Prop, PropId, World};
 
 /// A file of the game by its path in capital letters.
 fn file(path: &str) -> Option<Vec<u8>> {
@@ -144,10 +144,46 @@ fn a_car_gets_its_slot_and_body() {
         };
         core::init_slot(&mut w, car, 0, want.slots[i].model_id);
         core::create_body(&mut w, BodyId::new(i), Some(&model));
-        w.slots[i].radius = model.radius;
     }
     assert_same(&w.slots, &want.slots);
     assert_same(&w.bodies, &want.bodies);
     assert_same(&w.physics, &want.physics);
     assert_same(&w.cars, &want.cars);
+}
+
+/// 0x4fb3d0 for a prop: pose, scale, box, mass and points are new, velocity, momentum and forces stay as the last prop left them.
+#[test]
+fn a_body_of_the_pool_is_used_again() {
+    let states = Image::parse(include_bytes!("data/sim-core_reuse.bin")).unwrap();
+    let mut cases = 0;
+    for pair in states[1..].chunks(2) {
+        let [(name, before), (_, after)] = pair else { panic!() };
+        let mut fields = name.split(' ').skip(1);
+        let id = BodyId::new(fields.next().unwrap().parse().unwrap());
+        let (mut w, want) = (World::load(before).unwrap(), World::load(after).unwrap());
+        let mut prop: Prop = Prop::zero();
+        let m = Loader::new(before);
+        const DATA: u32 = 0xe000_0020;
+        prop.matrix = m.get(DATA + 0x14).unwrap();
+        prop.matrix.pos = m.get(DATA + 0x44).unwrap();
+        prop.node = m.get(DATA + 0x12).unwrap();
+        prop.progress = m.get(DATA + 0x64).unwrap();
+        prop.u = m.get(DATA + 0x68).unwrap();
+        prop.scale = m.get(DATA + 0xbc).unwrap();
+        prop.record = w.slots[id.i()].body_record;
+        w.props.push(prop);
+        let want_body = want.bodies[id.i()].as_ref().unwrap();
+        let shape = Shape {
+            prop: Some(PropId::new(0)),
+            bounds: [want_body.box_min, want_body.box_max],
+        };
+        core::init_body(&mut w, id, shape, 2);
+        assert_eq!(w.props[0].body, Some(id));
+        w.bodies[id.i()].as_mut().unwrap().prop = None;
+        println!("{name}");
+        assert_same(&w.bodies, &want.bodies);
+        assert_same(&w.slots, &want.slots);
+        cases += 1;
+    }
+    assert_eq!(cases, 8);
 }
