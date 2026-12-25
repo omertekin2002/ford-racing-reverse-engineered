@@ -43,7 +43,7 @@ Forward = (S.z, S.y, -S.x), so S = (-forward.z, 0, forward.x). Positive lateral 
 ## 2. Sampling
 u is a lap fraction. `wrap01(x)` 0x42b070: while x >= 1 subtract 1; while x < 0 add 1. The result can be exactly 1.0: a negative x smaller than about 3e-8 rounds up (EMU -1e-9 -> 1, -3e-8 -> 0.99999994); node(1.0) = n - 1.
 
-- The functions below get the node as an argument and do not look it up. All callers pass node(u), but the camber takes max(k - 1, 0) and progress (section 3) the stored node, which for a prop need not be node(u).
+- The functions below get the node as an argument and do not look it up. All callers pass node(u), but the camber takes max(k - 1, 0) and progress (section 3) the stored node, which need not be node(u): the cones and tokens of the modes keep node 0 from their creation until they are hit (90 cones of the JAPBF gates).
 - `node(u)` 0x5284d0: i = n - 1 if u >= u[n-1], else the i with u[i] <= u < u[i+1] (binary search). The second argument (a hint) is ignored.
 - Four neighbours 0x42b0c0: i-1, i, i+1, i+2, all modulo n.
 - `t = wrap01((u - u[i]) * n)` (+0x44).
@@ -120,6 +120,7 @@ EMU (total a, b -> both): 1.0, 1.01 -> 44.074, 44.074; 1.01, 1.0 -> 44.074, 4363
 
 ## 4. Car update order around the line (0x4dfe50, once per physics substep, dt = 0x5948c8)
 0. If the car object is hidden (render object `*(car+4)+0xc4`, +0x70 bit 0 clear: a car taken out in modes with retired cars), only its emitters are switched off (0x4dcee0) and **everything below is skipped**: progress, clocks and laps stand still.
+   Before that test, for every car: camera opacity of both views := 1, the 7 bytes slot +0x30c are copied to +0x313 (nothing reads the copies), total, u and node go to the slot (+0x224, +0x228, +0x208).
 1. race clock +0x1e0 += dt while race state == 3 and +0x1f4 != 1. 2. mode callback +0xcc, flames, AI limits and boost. 3. progress (§3).
 4. `+0x1f4 == -1 and total > 0` -> +0x1f4 = 0 (lap 1 starts). 5. lateral (§2). 6. If +0x1f4 == 0 and race state == 3: current lap time +0x1ec += dt, then triggers (§5), then the ghost (§8).
 
@@ -170,7 +171,9 @@ Place +0x1d8 = index + 1. Before the line (state -1) the order is therefore by u
 The first sort also reorders car list 0x13, which AI and HUD walk.
 
 ## 8. TIMEATTACK ghost car (mode 11 only)
-Created with each human car (0x4de2f4 -> 0x4e1930): same model and livery, no collision. One ghost entity a player, data 0x8ee8 bytes. It shows the player's **best lap of this race**; nothing is loaded from or saved to disk.
+Created with each human car (0x4de2f4 -> 0x4e1930): same model, no collision.
+**Its livery is not that of the player's car but the letter that the car pages remember** (gameflow +0xc08 + 4 * player, `ui-race-setup.md` 3.5: the car that had the focus last; 10 DEFAULT for player 1 at program start, 0 for player 2). In FORD COLLECTION both are the same. In the three challenges with TIMEATTACK (TRACK_1, OLD_1, HATCH_4) the race file decides the car's livery and the ghost still wears the menu's letter: LIVE, TRACK_1 with the letter 4 (B): ghost with livery B, the player's FORD_GT without a variant. A letter that the car does not have leaves the ghost on DEFAULT.
+ One ghost entity a player, data 0x8ee8 bytes. It shows the player's **best lap of this race**; nothing is loaded from or saved to disk.
 LIVE (`track-progress_ghost_live.py`, JAPBF, player's Cobra): a see-through car of the player's model and livery, lights off, driving the recorded path; hidden at 0.02 s, up at 1.05 s, stopped (playing 0, index 5 = count - 1) and gone after 2.51 s of a 2.905 s lap with count 6. Kept samples at 0, 0.5146, 1.0126, 1.5106, 2.0086, 2.5066 and the closing 2.9050 s = best time.
 It goes on playing behind the results screen when the lap ended the race.
 
@@ -196,6 +199,7 @@ Each tick (0x4e26d0, after the car passes, dt = tick dt 0x8e3550):
    spin = |delta| * 0.454728395 * 6.28318548 (= distance / 0.35 m wheel radius), negative when f < 0; added to the wheel angle, wrapped to -pi .. pi. Camber 0. WHEEL_MOVING mesh when spin > 1.5707963268 in this tick (never backwards), else WHEEL_STATIC.
    EMU delta (right, up, forward) -> steer, spin, mesh: (0, 0, 0.3) -> 0, 0.857143, static; (0, 0, 0.551) -> 0, 1.574286, moving; (0.1, 0, 0.3) -> 0.321751, 0.903508; (1, 0, 0.3) -> 0.8, 2.982945; (0.1, 0, -1) -> -0.099669, -2.871393, static.
    Its lights are set once at creation (0x4e1a50): headlights by the track's setting, brake and reverse lights off, exhaust parts off.
+   Its hubs are never posed: x, y and z stay as in the model file (LIVE, FORD_GT: y 0.3287 front, 0.3536 rear, x +-0.8104, while those of the car move with the springs and stand at +-0.799 and +-0.82). The body of the car holds the same places 0.3 m higher (wheel +0x40, raised by 0x50c5e0).
 4. Opacity 0x4e2c30: index 0: hidden, 0. Else `a = clamp((dist^2 - 16) * 0.0025, 0, 1) * 200` with dist = 3D distance to the player's car (invisible within 4 m, full from 20.4 m);
    `b = 200 *` : index 1: (play - T1)/(T2 - T1); index == count - 2: 1 - (play - T[count-2]) * 2; otherwise 1; clamped 0..1. Opacity = min(a, b) / 255 (maximum 0.784), stored as the ghost's opacity in view 0 and in view 1 (0x515290: the two split-screen halves), so both players' views fade by the distance to its **own** player.
 
@@ -222,8 +226,9 @@ shown = dot(forward(U), car forward +0x34) < -0.2 (double)
 ```
 EMU at u 0.5 (w 9.97677): dot -0.19 no, -0.21 yes; dot -1 with lateral 0, 25, 29 yes, +-31 no. LIVE: photographed at dot -0.55 (sign up while the car was sliding round, no delay).
 
-## 10. Undetermined
-- A replay re-runs the race from the recorded inputs (`race-flow.md` §9). LIVE: in the replay of a TIMEATTACK the player's car has a ghost entity again (car +0x88), and its creation (0x4de2f4: mode only) and update do not test for a replay. That it is seen there was not photographed (UNVERIFIED).
+## 10. Settled later
+- **A replay shows the ghost.** It re-runs the race from the recorded inputs (`race-flow.md` 9), makes the ghost entity like a race and records and plays laps again. LIVE (`sim-track_ghost_live.py`, challenge TRACK_1, two laps by the stored progress, then VIEW REPLAY): replay mode 3, ghost playing, shown (bit 0 of its render flags) at the same places as in the race, its opacity byte written again by every drawn picture (120 to 157 at 13 to 20 m).
+- Slot bytes +0x313..+0x319 hold what +0x30c..+0x312 were in the substep before (0x4dfee9). Their reader 0x512390 has no caller.
 
 ## 11. What the port was compared with
 `fr3-sim/src/track/`, all bit for bit (`fr3-sim/tests/sim-track*.rs`, probes `sim-track_tracks.py`, `sim-track_vectors.py`):
@@ -233,3 +238,6 @@ EMU at u 0.5 (w 9.97677): dot -0.19 no, -0.21 yes; dot -1 with lateral 0, 25, 29
 - On every track the ten sampling functions at about 55 lap fractions, and 20 random moves through 0x4d2770 and 0x4e0350.
 - 250 states of the position sort, 150 distances, 300 crossings, 24 trigger lists with 600 tests, 250 wrong-way tests, 400 car updates (functions of other areas left out), the 90 cones of the JAPBF gates.
 - The ghost over 2650 whole ticks with five crossings and three best laps, samples included.
+- A second round with other inputs: 34375 calls on all 125 lines (sampling at random places and at the bits next to the nodes, offsets to 70 m, up to 8 steps of progress from cars whose stored node is not the one of u), all identical.
+- The whole car update 0x4dfe50 with everything that it calls, 188 updates of all cars in all eleven modes and in split screen: every bit of the world afterwards (`sim-track_update.py`; 19 of them in the crate). Not with network cars.
+- 240 single ticks and line crossings of the ghost from random states, samples at the end of the arrays included (`sim-track_vectors.py states`).

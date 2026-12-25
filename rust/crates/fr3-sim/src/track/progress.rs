@@ -124,10 +124,9 @@ pub fn touched(c: &Car, at: f32) -> bool {
 }
 
 /// 0x4d2770 for any entity (cars and awake props): projects `pos` on the segment of `node` and moves the total and the lap fraction by at most
-/// that segment.
+/// that segment. `node` need not be the node of `u`: the cones and tokens of the modes keep the 0 they are made with until they are hit.
 pub fn follow(line: &TrackLine, pos: Vec3, node: &mut i16, total: &mut f32, u: &mut f32) {
-    // a prop of a mode that never moved has node -1: the original reads the entry before the first one
-    let i = (*node).rem_euclid(line.u.len() as i16) as usize;
+    let i = *node as usize;
     let j = (i + 1) % line.u.len();
     let along = pos.minus(line.points[i].0).dot(line::forward_in(line, i, *u)).s();
     let (from, mut to) = (line.u[i], line.u[j]);

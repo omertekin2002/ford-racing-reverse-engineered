@@ -1,10 +1,14 @@
 //! The ghost of TIMEATTACK over 2650 whole ticks of the original with four line crossings (`scripts/reference/probes/sim-track_vectors.py ghost`): in every
 //! tick the car gets its recorded pose and progress, and every state field of the ghost must have the original's bits.
 
+use fr3_base::Vec4;
 use fr3_base::mem::{Image, differences};
 use fr3_base::{Mat, Vec3, vec3};
 use fr3_sim::track::{ghost, line, progress};
+use fr3_sim::world::camera::ghost::SAMPLES;
 use fr3_sim::world::{CarId, World};
+
+mod track;
 
 struct Reader<'a>(&'a [u8]);
 
@@ -131,4 +135,153 @@ fn a_new_ghost() {
     ghost::create(&mut w, CarId::new(0));
     let found = differences(&w.ghosts, &want.ghosts);
     assert!(found.is_empty(), "{found:#?}");
+}
+
+/// Single ticks and line crossings from random states: laps of one to seven samples, also at the end of the arrays, pauses and turns back between two ticks,
+/// rotations with the other sign, every order of progress and last crossing (`sim-track_vectors.py states`).
+#[test]
+fn ghosts_in_random_states() {
+    let mut w = World::load(&Image::state(include_bytes!("data/jap_timeattack.bin"), "start").unwrap()).unwrap();
+    let car = CarId::new(0);
+    let row = |v: &[u32]| vec3(f32::from_bits(v[0]), f32::from_bits(v[1]), f32::from_bits(v[2]));
+    let (mut calls, mut bad) = ([0, 0], Vec::new());
+    for l in include_str!("data/sim-track_states.txt").lines() {
+        let (before, after) = l.split_once(" = ").unwrap();
+        let v: Vec<u32> = before.split(' ').map(|x| u32::from_str_radix(x, 16).unwrap()).collect();
+        let float = |i: usize| f32::from_bits(v[i]);
+        w.ghosts.clear();
+        ghost::create(&mut w, car);
+        w.clock.tick_dt = float(1);
+        let g = &mut w.ghosts[0];
+        [g.playing, g.have_best, g.recorded, g.best_count, g.index] = std::array::from_fn(|i| v[2 + i] as i32);
+        [
+            g.best_time,
+            g.lap_time,
+            g.play_time,
+            g.record_time,
+            g.last_crossing,
+            g.next_sample,
+        ] = std::array::from_fn(|i| float(7 + i));
+        g.spline = std::array::from_fn(|i| row(&v[13 + 3 * i..]).into());
+        let pose = |at: usize| Mat {
+            right: row(&v[at..]),
+            up: row(&v[at + 3..]),
+            forward: row(&v[at + 6..]),
+            pos: row(&v[at + 9..]),
+        };
+        g.matrix = pose(25);
+        g.spin = float(37);
+        (g.steer, g.moving, g.opacity, g.visible) = (0.125, true, 0.25, false);
+        for i in 0..SAMPLES {
+            let x = i as f32;
+            g.positions[i] = vec3(x, -0.5 * x, 0.25 * x).into();
+            g.rotations[i] = Vec4 {
+                x: x / 512.0,
+                y: 0.0,
+                z: 0.0 - x / 1024.0,
+                w: 1.0,
+            };
+            g.times[i] = 0.5 * x;
+        }
+        g.best_positions.clone_from(&g.positions);
+        g.best_rotations.clone_from(&g.rotations);
+        g.best_times.clone_from(&g.times);
+        let first = v[51] as usize;
+        for (k, s) in v[52..].chunks(8).enumerate() {
+            let q = |i: usize| f32::from_bits(s[i]);
+            g.best_positions[first + k] = row(s).into();
+            g.best_rotations[first + k] = Vec4 {
+                x: q(3),
+                y: q(4),
+                z: q(5),
+                w: q(6),
+            };
+            g.best_times[first + k] = q(7);
+        }
+        w.cars[0].progress = float(38);
+        w.cars[0].matrix = pose(39);
+        match v[0] {
+            0 => ghost::update(&mut w),
+            _ => ghost::crossed_line(&mut w, car),
+        }
+        calls[v[0] as usize] += 1;
+
+        let g = &w.ghosts[0];
+        let mut got = [g.playing, g.have_best, g.recorded, g.best_count, g.index]
+            .map(|x| x as u32)
+            .to_vec();
+        let times = [
+            g.best_time,
+            g.lap_time,
+            g.play_time,
+            g.record_time,
+            g.last_crossing,
+            g.next_sample,
+        ];
+        got.extend(times.map(f32::to_bits));
+        got.extend(cells(g.spline.map(|c| c.0)));
+        got.extend(cells([g.matrix.right, g.matrix.up, g.matrix.forward, g.matrix.pos]));
+        got.extend([
+            g.visible.into(),
+            g.opacity.to_bits(),
+            g.opacity.to_bits(),
+            g.moving.into(),
+        ]);
+        // the original also writes the rear wheels, always 0, with every pose
+        let rear = if g.steer == 0.125 { 0.125 } else { 0.0 };
+        got.extend([g.steer, g.steer, rear, rear, g.spin, g.spin, g.spin, g.spin].map(f32::to_bits));
+        let mut samples = Vec::new();
+        for (positions, rotations, times) in [
+            (&g.positions, &g.rotations, &g.times),
+            (&g.best_positions, &g.best_rotations, &g.best_times),
+        ] {
+            samples.extend(cells(positions.iter().map(|c| c.0)));
+            samples.extend(rotations.iter().flat_map(|q| [q.x, q.y, q.z, q.w].map(f32::to_bits)));
+            samples.extend(times.iter().map(|t| t.to_bits()));
+        }
+        let hex: Vec<String> = got.iter().map(|x| format!("{x:x}")).collect();
+        let got = format!("{} {:016x}", hex.join(" "), digest(&samples));
+        if got != after {
+            bad.push(format!("{before}\n   port     {got}\n   original {after}"));
+        }
+    }
+    assert_eq!(calls, [160, 80]);
+    assert!(
+        bad.is_empty(),
+        "{} differ\n{}",
+        bad.len(),
+        bad[..bad.len().min(3)].join("\n")
+    );
+}
+
+/// What the renderer gets: the hubs stay at the heights that the model file gives them, and the ghost wears the letter that the car pages remember, which is not that
+/// of the player's car in a challenge (read from the running game, `sim-track_ghost_live.py`).
+#[test]
+fn the_drawn_ghost() {
+    let mut w = World::load(&Image::state(include_bytes!("data/jap_timeattack.bin"), "start").unwrap()).unwrap();
+    w.flow.menu_liveries = [4, 0];
+    w.ghosts[0].visible = true;
+    let drawn = ghost::draw(&w);
+    let [ghost] = &drawn[..] else { panic!("{drawn:?}") };
+    let model = |car: &str| track::with_files(car, |f| fr3_sim::effects::files::car_model(f).unwrap());
+    for ((wheel, hub), tyre) in ghost.wheels.iter().zip(model("CARS/COBRA").hubs).zip(w.slots[0].tyres) {
+        let radius = w.db.tyres[tyre.unwrap().i()].radius;
+        assert!((wheel.travel + radius - hub.y).abs() < 1e-7, "{wheel:?} {hub:?}");
+    }
+    assert_eq!((ghost.car, ghost.livery, ghost.cut, ghost.ghost), (0, 4, true, true));
+    assert_ne!(w.flow.race.participants[0].livery, 4);
+
+    // hub nodes of the ghost of a FORD_GT in the running game
+    let live = [
+        (-0.8104, 0.3287, 1.2247),
+        (0.8104, 0.3287, 1.2247),
+        (-0.8104, 0.353603, -1.503992),
+        (0.8104, 0.3536, -1.5039),
+    ];
+    for (hub, (x, y, z)) in model("CARS/FORDGT").hubs.iter().zip(live) {
+        assert!(
+            (hub.x - x).abs() < 1e-6 && (hub.y - y).abs() < 1e-6 && (hub.z - z).abs() < 1e-6,
+            "{hub:?}"
+        );
+    }
 }

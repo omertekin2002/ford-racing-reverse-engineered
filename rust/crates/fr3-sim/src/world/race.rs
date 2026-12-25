@@ -71,6 +71,17 @@ pub struct Event {
     pub value: f32,
 }
 
+/// Looped vibrations of a player that run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VibrationLoops {
+    /// Effect by the surface under each front wheel (0x8d8c48), 0 = none.
+    pub surface: [u8; 2],
+    /// The effect of the rev limiter (0x8d8c60).
+    pub limiter: bool,
+    /// The wheel that runs the effect of skidding (0x8d8c28).
+    pub skid: [bool; 4],
+}
+
 original! {
     /// Clock and program-wide switches, at absolute addresses.
     pub struct Clock: 0x8f_2064 {
@@ -93,6 +104,8 @@ original! {
         0x8f_2060 system_state: i32,
         /// Refresh rate of the display, Hz; 0 or -1 = unknown. The caller sets it. (0 when an image does not hold it.)
         0x5b_3488 refresh_rate: i32 = |m, at| Ok(m.get(at + 0x5b_3488).unwrap_or_default()),
+        /// Measured length of the last frame, s: 0x49f080 takes it for the tick when the race goes on. The caller sets it. (0 when an image does not hold it.)
+        0x58_79f4 frame_dt: f32 = |m, at| Ok(m.get(at + 0x58_79f4).unwrap_or_default()),
         /// The attract demo is running.
         0x8d_9780 attract_demo: i32,
         /// Replay: 0 none, 1 watch, 2 watched. The request behind [0x595260].
@@ -172,6 +185,8 @@ original! {
         /// Vibration and wheel force of a player are switched off (0x498510 with 0): the hand-over of RELAY does it, and only a pause that ends
         /// switches them on again (0x49f03a).
         feedback_off: [bool; 2] = [false; 2],
+        /// Looped vibrations that run for each player. They stay with him when he goes on in another car (RELAY).
+        vibration: [VibrationLoops; 2] = [VibrationLoops::default(); 2],
     }
 
     /// The race as chosen (gameflow +0, 0x48 bytes).
@@ -240,6 +255,9 @@ original! {
         /// Single player: 1 competition, 2 challenge, 3 collection.
         0xb98 single_type: i32,
         0xba0 stage: i32,
+        /// Livery letter of the car that each player had in front of him last on a car page (0x49c720), 10 and 0 at program start. The ghost of TIMEATTACK
+        /// wears it (0x4e1930); the cars of the race have [`Participant::livery`].
+        0xc08 menu_liveries: [i32; 2],
         /// Surface of the track for contact points that have not found their own yet (TRACKS record +0x64). 0 when the image does not hold the record.
         0xc30 default_surface: u8 = |m, at| Ok(m.ptr(at + 0xc30).and_then(|t| m.get(t + 0x64)).unwrap_or_default()),
         /// Location of the track: 1 ALASKA, 2 ARENA, 3 ENGLAND, 4 JAPAN, 5 OVAL, 6 PACIFIC (TRACKS record +0x6c). 0 when the image does not hold the record.

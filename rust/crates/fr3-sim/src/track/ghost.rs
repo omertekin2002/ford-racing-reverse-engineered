@@ -3,6 +3,7 @@
 //! It shows the player's best lap of this race. While a lap is driven the car's pose is sampled every half second; at the
 //! line a better recording takes the place of the best one, which is played along with the next lap.
 
+use crate::tyres::HUB_RAISE;
 use crate::world::camera::ghost::{Ghost, SAMPLES};
 use crate::world::{Car, CarId, World};
 use fr3_api::draw::{CarDraw, WheelDraw};
@@ -233,16 +234,17 @@ impl Ghost {
     }
 
     fn draw(&self, w: &World, car: CarId) -> CarDraw {
-        let entrants = &w.flow.race.participants;
-        let livery = entrants
-            .iter()
-            .find(|p| p.grid_index == car.i() as i32)
-            .map_or(0, |p| p.livery);
-        // the hubs are never posed: they stay where the model has them, and the car body keeps those places
+        // not the livery of the player's car: that of a challenge comes from its race file, and the ghost still wears the menu's letter
+        let owner = w.flow.race.participants.iter().find(|p| p.grid_index == car.i() as i32);
+        let livery = owner
+            .and_then(|p| w.flow.menu_liveries.get(p.player as usize))
+            .copied()
+            .unwrap_or_default();
+        // the hubs are never posed: they stay where the model file has them. The body of the car keeps those places, raised
         let travel = |i: usize| {
             let hub = w.body(car).points[i].wheel.as_ref().map_or(0.0, |wheel| wheel.anchor.y);
             let radius = w.slots[car.i()].tyres[i].map_or(0.0, |t| w.db.tyres[t.i()].radius);
-            (r(hub) - radius).s()
+            (r(hub) - HUB_RAISE - radius).s()
         };
         CarDraw {
             car: car.i() as u8,

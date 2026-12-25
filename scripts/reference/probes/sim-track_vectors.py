@@ -4,8 +4,10 @@
   $PY sim-track_vectors.py tracks DIR     DIR from sim-track_tracks.py: every line as loaded, its grid, and calls of the line and progress functions on it -> sim-track_tracks.txt
   $PY sim-track_vectors.py calls          triggers, positions, distances, wrong way on random states of the race snapA -> sim-track_calls.txt
   $PY sim-track_vectors.py ghost SNAP     a TIMEATTACK snapshot at GO: laps with real ticks, the ghost after every tick -> sim-track_ghost.bin
+  $PY sim-track_vectors.py states SNAP    single calls of the ghost's tick 0x4e26d0 and line crossing 0x4dcf40 on random states, any TIMEATTACK snapshot -> sim-track_states.txt
 Numbers are the bits of f32 in hex. A digest is FNV-1a, 64 bits, over 32-bit words."""
 
+import math
 import os
 import pickle
 import random
@@ -582,6 +584,197 @@ def ghost(snap, out=None):
     with open(R + "/artifacts/reference/work/sim-track/ghost_full.txt", "w") as f:
         f.write("\n".join(full))
     print(len(rows), "ticks", os.path.getsize(out or DATA + "ghost.bin"), "bytes")
+
+
+def states(snap, count=240):
+    """Rows: op, tick, ghost numbers, spline, pose, spin, car progress and pose, first index and rows of the best samples = what they became, digest of the samples."""
+    s = Sim(snap)
+    e, rng = s.e, random.Random(11)
+    v = s.cars()[0][2]
+    car = next(a for a in chain(s._u) if s._u(a + 4) == v)
+    ghost = s._u(v + 0x88)
+    g = s._u(ghost + 4)
+    wheels = [s._u(s._u(g + 0xB8 + 0x1C * w)) for w in range(4)]
+    hubs = [s._u(s._u(g + 0xB4 + 0x1C * w)) for w in range(4)]
+    moving = s._u(s._u(g + 0xC0))
+    drawn = s._u(g + 0xAC) + 0x70
+    view = next(
+        a for a in range(0x8F4688, 0x8F4688 + 7 * 0x13C, 0x13C) if s._u(a) == ghost
+    )
+    # every sample of both laps holds numbers of its own; the test makes the same
+    plain = [
+        [x for i in range(500) for x in (i, -0.5 * i, 0.25 * i, 0.0)],
+        [x for i in range(500) for x in (i / 512, 0.0, -i / 1024, 1.0)],
+        [0.5 * i for i in range(500)],
+    ]
+    vector = lambda size: [single(rng.uniform(-size, size)) for _ in range(3)]  # noqa: E731
+    lines = []
+
+    def cells(at, n):
+        return [x for k in range(n) for x in e.ru32(at + 16 * k, 3)]
+
+    def put(at, vectors):
+        for k, x in enumerate(vectors):
+            e.wf32(at + 16 * k, *x)
+
+    for row in range(count):
+        for lap in ((0x20C, 0x214C, 0x408C), (0x485C, 0x679C, 0x86DC)):
+            for at, x in zip(lap, plain, strict=True):
+                e.wf32(g + at, *x)
+        n = rng.choice([1, 2, 3, 4, 7, 7])
+        first = rng.choice([0, 0, 0, 200, 500 - n])
+        dt = single(rng.choice([0.0166, 0.0083, 0.1, 0.7]))
+        t = first * 0.5 + rng.random() * 0.1
+        best = []
+        for k in range(n):
+            p, q = (
+                [x + 12 * k for x in vector(3)],
+                [rng.uniform(-1, 1) for _ in range(4)],
+            )
+            size = sum(x * x for x in q) ** 0.5
+            if k and rng.random() < 0.3:
+                q, size = (
+                    best[-1][3:7],
+                    1.0,
+                )  # the same rotation, sometimes with the other sign
+                q = (
+                    [x * rng.choice([1, -1]) for x in q]
+                    if rng.random() < 0.2
+                    else [-x for x in q]
+                )
+            best.append([single(x) for x in (*p, *(x / size for x in q), t)])
+            t += rng.choice([0.5, 0.5146, rng.uniform(0.01, 0.6)])
+        for k, b in enumerate(best):
+            i = first + k
+            e.wf32(g + 0x485C + 16 * i, *b[:3], 0.0)
+            e.wf32(g + 0x679C + 16 * i, *b[3:7])
+            e.wf32(g + 0x86DC + 4 * i, b[7])
+        last = first + n - 1
+        index = rng.randrange(max(first, 1), max(last - 1, first + 1, 2))
+        if last < 2 or (not first and rng.random() < 0.3):
+            index = 0
+        index = min(index, max(last - 2, 0))  # the game stops at the last but one
+        have = rng.choice([0, 1, 1, 1])
+        lap_time = single(rng.uniform(0, 90))
+        record_time = single(rng.choice([lap_time, 0.0, rng.uniform(0, 3)]))
+        numbers = [
+            rng.choice([0, 1, 1, 1, 1]),
+            have,
+            rng.choice([0, 1, 5, 499, 500]),
+            last,
+            index,
+        ]
+        play = best[min(max(index - first, 0), n - 1)][7] + rng.choice(
+            [-dt, 0.0, rng.uniform(0, 0.5)]
+        )
+        crossed = rng.choice([-1.0, 0.0, 1.0])
+        times = [
+            single(x)
+            for x in (
+                rng.choice([lap_time, rng.uniform(0, 90)]),
+                lap_time,
+                play,
+                record_time,
+                crossed,
+                rng.choice([record_time, 0.0, record_time + 0.4]),
+            )
+        ]
+        e.wu32(g + 0x120, *numbers)
+        e.wf32(g + 0x134, *times)
+        near = best[min(max(index - first, 0), n - 1)][:3]
+        spline = [
+            [single(x + y) for x, y in zip(near, vector(4), strict=True)]
+            for _ in range(2)
+        ] + [vector(12), vector(12)]
+        put(g + 0x14C, spline)
+        turned = [
+            [single(math.cos(a := rng.uniform(-3.2, 3.2))), 0.0, single(math.sin(a))]
+        ]
+        turned += [[0.0, 1.0, 0.0], [-turned[0][2], 0.0, turned[0][0]]]
+        old = [
+            *turned,
+            rng.choice(
+                [
+                    spline[0],
+                    [single(x + y) for x, y in zip(near, vector(1), strict=True)],
+                    [0.0] * 3,
+                ]
+            ),
+        ]
+        put(g + 0x14, old)
+        spin = single(rng.uniform(-3.14159, 3.14159))
+        for x in wheels:
+            e.wf32(x + 0x24, spin)
+        a, b = rng.uniform(-3.2, 3.2), rng.uniform(-1.5, 1.5)
+        ca, sa, cb, sb = math.cos(a), math.sin(a), math.cos(b), math.sin(b)
+        pose = [[ca, sa * sb, -sa * cb], [0.0, cb, sb], [sa, -ca * sb, ca * cb]]
+        pose = [[single(x) for x in w] for w in pose]
+        pose.append(
+            [
+                single(x + y)
+                for x, y in zip(near, vector(rng.choice([3, 15, 40])), strict=True)
+            ]
+        )
+        put(v + 0x14, pose)
+        total = single(
+            rng.choice(
+                [
+                    crossed + 0.5,
+                    crossed + 1,
+                    crossed + 1.0001,
+                    -0.0001,
+                    0.0,
+                    0.5,
+                    0.50001,
+                ]
+            )
+        )
+        e.wf32(v + 0x64, total)
+        e.wf32(0x8E3550, dt)
+        e.wu32(drawn, s._u(drawn) & ~1)
+        e.wf32(view + 0x12C, 0.25, 0.25)
+        e.wu32(moving + 8, s._u(moving + 8) | 1)
+        for x in hubs:
+            e.wf32(x + 0x20, 0.125)
+        op = row % 3 == 2
+        s.call(0x4DCF40 if op else 0x4E26D0, eax=car if op else ghost)
+        before = [int(op), bits(dt), *numbers]
+        flat = lambda vs: [bits(x) for w in vs for x in w]  # noqa: E731
+        before += [
+            *map(bits, times),
+            *flat(spline),
+            *flat(old),
+            bits(spin),
+            bits(total),
+            *flat(pose),
+            first,
+            *flat(best),
+        ]
+        after = [
+            *e.ru32(g + 0x120, 11),
+            *cells(g + 0x14C, 4),
+            *cells(g + 0x14, 4),
+            s._u(drawn) & 1,
+        ]
+        after += [s._u(view + 0x12C), s._u(view + 0x130), s._u(moving + 8) & 1]
+        after += [s._u(x + 0x20) for x in hubs] + [s._u(x + 0x24) for x in wheels]
+        d = Digest()
+        for lap in ((0x20C, 0x214C, 0x408C), (0x485C, 0x679C, 0x86DC)):
+            d.add(
+                *cells(g + lap[0], 500),
+                *e.ru32(g + lap[1], 2000),
+                *e.ru32(g + lap[2], 500),
+            )
+        lines.append(f"{words(*before)} = {words(*after)} {d}")
+    write("states.txt", lines)
+
+
+def chain(u):
+    """The cars of update list 3."""
+    a = u(u(u(0x8DB740 + 12) + 4))
+    while a:
+        yield a
+        a = u(u(a + 4) + 4)
 
 
 def calls():

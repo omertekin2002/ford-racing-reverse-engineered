@@ -285,7 +285,7 @@ Per car and view v: o = clamp(min(car+0x74, car+0x23c[v], car+0x24c[v]), 0, 1); 
 - car+0x23c[v]: cars close to the camera (`4d80a0`, **every** car including your own, camera subtypes other than 3 and 0xc): D = eye to car position, R = CAR_CAMERA_COLLISION_SPHERE_RADIUS; if D <= R + 0.75: clamp(D - R + 0.25, 0.2, 1), at most car+0x74; else 1 (`camera.md` 3.9).
 - car+0x24c[v]: only for cars of control type 3 (network): clamp(d^2 / 16, 0.2, 1), d = distance to the local car in metres (`4de110`; the helper `42bac0` returns the **squared** distance), so opaque from 4 m on; only when session attribute 3 (collisions) is 0.
 - Ghost (`4e2c30`): o = min(200 * clamp((d^2 - 16) * 0.0025, 0, 1), 200 * clamp(tf, 0, 1)) / 255, d = distance from the player's car to the ghost (gone within 4 m, full from 20.4 m); tf = 1, except between the first two recorded samples (time fraction between them)
-and from the last-but-one recorded sample T on (1 - 2*(t - T)). Hidden while the replay index is < 1. The ghost is a full car object of the same livery with its own parts.
+and from the last-but-one recorded sample T on (1 - 2*(t - T)). Hidden while the replay index is < 1. The ghost is a full car object with its own parts; its livery is the letter that the car pages remember, not that of the player's car, and its hubs stay as in the model file (`track-progress.md` 8).
 
 ## 10. Specular bloom (`51b300`, `44cdb0`)
 

@@ -62,7 +62,9 @@ def modes(n, out):
         races = [(t, m, None, None) for t in ("JAPBF", "FLORB") for m in MODES.split()]
         races += [("JAPCF", "TIMEATTACK", None, 0)]
         races += [
-            (t, "RACING", "SHELBY_GT500", ai) for t in ("JAPBF", "FLORB") for ai in (0, 1, 2, 4)
+            (t, "RACING", "SHELBY_GT500", ai)
+            for t in ("JAPBF", "FLORB")
+            for ai in (0, 1, 2, 4)
         ]
         races += [
             ("JAPBF", "DUEL", "SHELBY_GT500", 0),
