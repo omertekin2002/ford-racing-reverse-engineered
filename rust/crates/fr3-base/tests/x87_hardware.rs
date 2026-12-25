@@ -1,0 +1,213 @@
+//! Compares the software number model with a real x87 set up as the game's thread is (control word 0x0e7f): the
+//! machine that runs the tests is the reference. Only on x86-64; the software is the same on every target.
+#![cfg(target_arch = "x86_64")]
+#![allow(unsafe_code)]
+
+use fr3_base::Real;
+use std::arch::asm;
+
+const GAME: u16 = 0x0e7f;
+
+/// Runs one x87 sequence with `a` in ST0 and `b` in ST1; returns ST0 stored as f64 and as f32.
+macro_rules! x87 {
+    ($a:expr, $b:expr, $($op:literal),+) => {{
+        let (a, b): (f64, f64) = ($a, $b);
+        let (mut d, mut s, mut old) = (0f64, 0f32, 0u16);
+        // SAFETY: loads two values, runs the instruction, stores and leaves the stack empty and the old control word.
+        unsafe {
+            asm!(
+                "fnstcw word ptr [{old}]", "fldcw word ptr [{cw}]",
+                "fld qword ptr [{b}]", "fld qword ptr [{a}]",
+                $($op,)+
+                "fst dword ptr [{s}]", "fstp qword ptr [{d}]", "ffree st(0)", "fldcw word ptr [{old}]", "fninit",
+                "fldcw word ptr [{old}]",
+                a = in(reg) &a, b = in(reg) &b, d = in(reg) &mut d, s = in(reg) &mut s, old = in(reg) &mut old,
+                cw = in(reg) &GAME,
+                out("st(0)") _, out("st(1)") _, out("st(2)") _, out("st(3)") _,
+                out("st(4)") _, out("st(5)") _, out("st(6)") _, out("st(7)") _,
+            );
+        }
+        (d, s)
+    }};
+}
+
+struct Rnd(u64);
+
+impl Rnd {
+    fn bits(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let z = (self.0 ^ (self.0 >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        let z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+    /// A number of up to 53 bits, exponents -e..e; a third have only 24 bits, as loaded variables do.
+    fn number(&mut self, e: u64) -> f64 {
+        let m = self.bits();
+        let k = 1023 - e + self.bits() % (2 * e);
+        let m = if m.is_multiple_of(3) {
+            m & 0x000f_ffff_e000_0000
+        } else {
+            m & 0x000f_ffff_ffff_ffff
+        };
+        f64::from_bits((self.bits() & (1 << 63)) | k << 52 | m)
+    }
+}
+
+fn same(name: &str, a: f64, b: f64, got: Real, want: (f64, f32)) {
+    assert_eq!(
+        got.get().to_bits(),
+        want.0.to_bits(),
+        "{name} {a:e} {b:e}: {:e} hardware {:e}",
+        got.get(),
+        want.0
+    );
+    assert_eq!(got.s().to_bits(), want.1.to_bits(), "{name} {a:e} {b:e}, stored");
+}
+
+#[test]
+fn basic_operations_equal_the_hardware() {
+    let mut q = Rnd(1);
+    for i in 0..1_500_000 {
+        let e = [4, 30, 120, 300][i % 4];
+        let (a, mut b) = (q.number(e), q.number(e));
+        if i % 7 == 0 {
+            b = -a * (1.0 + b * 1e-12); // cancellation
+        }
+        let (x, y) = (Real::new(a), Real::new(b));
+        same("add", a, b, x + y, x87!(a, b, "faddp st(1), st"));
+        same("sub", a, b, x - y, x87!(a, b, "fsubrp st(1), st"));
+        same("mul", a, b, x * y, x87!(a, b, "fmulp st(1), st"));
+        same("div", a, b, x / y, x87!(a, b, "fdivrp st(1), st"));
+        same(
+            "sqrt",
+            a.abs(),
+            0.0,
+            x.abs().sqrt(),
+            x87!(a.abs(), 0.0, "fsqrt", "fstp st(1)"),
+        );
+    }
+}
+
+#[test]
+fn stores_equal_the_hardware_down_to_denormals() {
+    let mut q = Rnd(2);
+    for i in 0..500_000 {
+        let e = [4, 126, 150, 1000][i % 4];
+        let a = q.number(e);
+        let (_, s) = x87!(a, 0.0, "fstp st(1)");
+        assert_eq!(Real::new(a).s().to_bits(), s.to_bits(), "{a:e}");
+    }
+}
+
+/// The transcendental instructions: the stored `f32` must be equal, the f64 at most one last bit away. The hardware's
+/// 64-bit results are not always exactly truncated, so a stored value may differ in very rare cases; none does here.
+fn near(name: &str, a: f64, b: f64, got: Real, want: (f64, f32), off: &mut u32) {
+    let d = got.get().to_bits().abs_diff(want.0.to_bits());
+    assert!(d <= 1, "{name} {a:e} {b:e}: {:e} hardware {:e}", got.get(), want.0);
+    *off += u32::from(d != 0);
+    assert_eq!(got.s().to_bits(), want.1.to_bits(), "{name} {a:e} {b:e}, stored");
+}
+
+#[test]
+fn transcendental_instructions_store_the_hardware_value() {
+    let mut q = Rnd(3);
+    let mut off = [0; 8];
+    let n = 60_000;
+    for i in 0..n {
+        let a = if i % 3 == 0 { q.number(3) } else { q.number(20) } as f32 as f64;
+        let b = q.number(8) as f32 as f64;
+        let (x, y) = (Real::new(a), Real::new(b));
+        near("sin", a, 0.0, x.sin(), x87!(a, 0.0, "fsin", "fstp st(1)"), &mut off[0]);
+        near("cos", a, 0.0, x.cos(), x87!(a, 0.0, "fcos", "fstp st(1)"), &mut off[1]);
+        near(
+            "tan",
+            a,
+            0.0,
+            x.tan(),
+            x87!(a, 0.0, "fptan", "fstp st(0)", "fstp st(1)"),
+            &mut off[2],
+        );
+        near("atan2", a, b, x.atan2(y), x87!(b, a, "fpatan"), &mut off[3]);
+        let u = (a % 1.0) as f32 as f64;
+        near(
+            "f2xm1",
+            u,
+            0.0,
+            Real::new(u).f2xm1(),
+            x87!(u, 0.0, "f2xm1", "fstp st(1)"),
+            &mut off[4],
+        );
+        near(
+            "fyl2x",
+            a.abs(),
+            b,
+            x.abs().y_log2(y),
+            x87!(a.abs(), b, "fyl2x"),
+            &mut off[5],
+        );
+        near(
+            "ln",
+            a.abs(),
+            0.0,
+            x.abs().ln(),
+            x87!(a.abs(), 0.0, "fldln2", "fxch st(1)", "fyl2x", "fstp st(1)"),
+            &mut off[6],
+        );
+        let c = b % 80.0;
+        let want = x87!(
+            c,
+            1.0,
+            "fldl2e",
+            "fmulp st(1), st",
+            "fst st(1)",
+            "frndint",
+            "fsub st(1), st",
+            "fxch st(1)",
+            "f2xm1",
+            "fld1",
+            "faddp st(1), st",
+            "fscale",
+            "fstp st(1)"
+        );
+        near("exp", c, 0.0, Real::new(c).exp(), want, &mut off[7]);
+    }
+    eprintln!("f64 results one last bit away, of {n}: sin cos tan atan2 f2xm1 fyl2x ln exp {off:?}");
+}
+
+#[test]
+fn power_equals_the_hardware() {
+    let mut q = Rnd(4);
+    let mut off = 0;
+    for _ in 0..60_000 {
+        let (x, y) = (q.number(12).abs() as f32 as f64, (q.number(6) % 9.0) as f32 as f64);
+        if y.fract() == 0.0 {
+            continue;
+        }
+        #[rustfmt::skip]
+        let want = x87!(x, y,
+            "fldln2", "fmul st, st(2)", "fxch st(1)", "fabs", "fyl2x", // the C library's pow
+            "fldl2e", "fmulp st(1), st", "fld st(0)", "frndint", "fxch st(1)", "fsub st, st(1)", "f2xm1", "fld1",
+            "faddp st(1), st", "fscale", "fstp st(1)", "fstp st(1)");
+        // a last bit of the logarithm can move the result by some last bits: rare, and never in a stored value here
+        let got = Real::new(x).powf(Real::new(y));
+        off += u32::from(got.get().to_bits() != want.0.to_bits());
+        assert_eq!(got.s().to_bits(), want.1.to_bits(), "pow {x:e} {y:e}, stored");
+    }
+    assert!(off < 6, "{off} f64 results differ");
+}
+
+#[test]
+fn arc_cosine_equals_the_hardware() {
+    let mut q = Rnd(5);
+    let mut off = 0;
+    for _ in 0..60_000 {
+        let x = (q.number(12) % 1.0) as f32 as f64;
+        #[rustfmt::skip]
+        let want = x87!(x, std::f64::consts::FRAC_PI_2,
+            "fld st(0)", "fmul st, st(0)", "fld1", "fsubrp st(1), st", "fsqrt", "fpatan", "fsubp st(1), st");
+        let got = Real::new(x).acos();
+        off += u32::from(got.get().to_bits() != want.0.to_bits());
+        assert_eq!(got.s().to_bits(), want.1.to_bits(), "acos {x:e}, stored");
+    }
+    assert!(off < 100, "{off} f64 results differ");
+}
