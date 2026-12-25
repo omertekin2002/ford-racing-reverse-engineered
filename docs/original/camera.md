@@ -333,4 +333,4 @@ view off (0x4eb970 after 0x4e5c10) reads address 4: the view that is switched of
 - Look Ahead, Hill Climb, Plan and the debug camera have no eye of their own in the port, because nothing can choose them (section 8); the mirror's camera is moved like the original's although it never shows.
 - **The running game** with its own keys and pictures (`sim-camera_live.py`, `fr3-sim/tests/sim-camera_live.rs`), 161 single ticks, every bit of directors, cameras and mountings: a race on a split screen on ENGAF (intro and its end, Enter, 1, Backspace, Tab, end of the race),
   a replay of such a race with F2 and F1, and the attract demo for 1500 ticks, in which it went on to another car.
-- Not taken from the running game: the ground clamp and a hand-over beyond 1000 m. The machine code that ran for them is the game's, with the plugin's patches.
+- Not taken from the running game: the ground clamp and the hand-over of RELAY (whole races with it: `modes-special.md`). The machine code that ran for them is the game's, with the plugin's patches.

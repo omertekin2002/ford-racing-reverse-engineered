@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Poses of the stored cameras of all tracks from the original's own code: the curves are prepared by the loader's loop (0x43a104 .. 0x43a2b9) and read by 0x4380e0.
-  FR3_CAMERA_RECORDS=IN cargo test --release -p fr3-sim --test sim-camera_tracks      writes the records of the model files
-  PY sim-camera_tracks.py SNAPSHOT IN OUT                                             a line per track: name, checksum of each camera (fr3-sim/tests/data/sim-camera_tracks.txt)"""
+FR3_CAMERA_RECORDS=IN cargo test --release -p fr3-sim --test sim-camera_tracks      writes the records of the model files
+PY sim-camera_tracks.py SNAPSHOT IN OUT                                             a line per track: name, checksum of each camera (fr3-sim/tests/data/sim-camera_tracks.txt)"""
 
 import os
 import struct
@@ -21,7 +21,9 @@ def main():
     e = Emu(snap)
     import_module("sim-camera_data").hardware_sines(e)
     m = e.alloc(64)
-    scene, curves, keys, record, group = (e.alloc(n) for n in (0x100, 12 * 16, 0x34 * 4000, 0x68, 8))
+    scene, curves, keys, record, group = (
+        e.alloc(n) for n in (0x100, 12 * 16, 0x34 * 4000, 0x68, 8)
+    )
     code = 0x8FDC00  # unused tail of .bss: a frame for the loader's loop, which ends at 0x43a2b9
     late = 0
     lines, result = open(src).read().splitlines(), []
@@ -39,7 +41,10 @@ def main():
                 channel, *v = t.split()
                 v = [int(x, 16) for x in v]
                 n = len(v) // 6
-                e.w(curves + 12 * i, struct.pack("<HHBBHI", n, 0, 0, 0, int(channel), keys + 0x34 * at))
+                e.w(
+                    curves + 12 * i,
+                    struct.pack("<HHBBHI", n, 0, 0, 0, int(channel), keys + 0x34 * at),
+                )
                 for k in range(n):
                     q = v[6 * k : 6 * k + 6]
                     e.w(keys + 0x34 * (at + k), bytes(0x34))
@@ -55,13 +60,21 @@ def main():
             s = 0x811C9DC5
             for t in TIMES:
                 fov = e.call(0x4380E0, eax=record, stack=[e.f(t), m]).st0
-                for x in [*(x for r in range(4) for x in e.ru32(m + 16 * r, 3)), e.f(fov)]:
+                for x in [
+                    *(x for r in range(4) for x in e.ru32(m + 16 * r, 3)),
+                    e.f(fov),
+                ]:
                     s = ((s ^ x) * 0x01000193) & 0xFFFFFFFF
             sums.append(f"{s:x}")
         result.append(" ".join([name, *sums]))
     with open(out, "w") as f:
         f.write("\n".join(result) + "\n")
-    print(sum(len(r.split()) - 1 for r in result), "cameras,", late, "curves that begin after 0")
+    print(
+        sum(len(r.split()) - 1 for r in result),
+        "cameras,",
+        late,
+        "curves that begin after 0",
+    )
 
 
 def prepare(e, code, count):

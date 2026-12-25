@@ -209,6 +209,6 @@
   "The full per-tick history of a live drive was not compared with the port; the comparison uses made-up car motion in the emulator."
  ],
  "still_unproven": [
-  "Not watched on the screen of the running game, only run as machine code in the emulator: split screen, the demo's change of followed car, the RELAY hand-over, the ground clamp, the FOV pulse."
+  "Run only as machine code in the emulator, on memory of real races, not taken from the running game: the ground clamp, the hand-over of RELAY (also in whole races, modes-special.md), the end of ELIMINATION for the player on a split screen. Everything else was compared with the running game too (camera.md 11)."
  ]
 }

@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """The cameras of the running game, with its own keys and pictures, for rust/crates/fr3-sim/tests/sim-camera_live.rs.
-  PY sim-camera_live.py N OUT.bin [split] [replay] [demo] [relay]
+  PY sim-camera_live.py N OUT.bin [split] [replay] [demo]
   PY sim-camera_live.py keep FILE OUT STEP[:LAST] ...
 The files of the crate: sim-camera_live_split 3:7 6:1 7:2 11:2 13:2 15:2 16:2 18:2 19:1 20:2, sim-camera_live_replay 1:1 2:2 3:2 4:2 5:2 7:2 9:2 13:2.
 Memory images of ticks that follow each other: "SCENE STEP i" for i = 0, 1, .. (keys that were read before a tick wait in the directors, so nothing else is needed).
 split: a race on a split screen from the first tick of the intro: views of both players, looking behind, the end of the race; replay: the replay of a short one with F2 and F1.
-demo: the attract demo until the car that it shows has changed.
-relay: the hand-over at the end of the first lap, near which the car is put."""
+demo: the attract demo until the car that it shows has changed."""
 
 import os
 import shutil
@@ -18,7 +17,7 @@ import zlib
 R = os.path.realpath(os.path.dirname(os.path.abspath(__file__)) + "/../../..")
 sys.path.insert(0, R + "/scripts/reference")
 sys.path.insert(0, R + "/scripts/reference/probes")
-from navigate import MODULES, SES, Game  # noqa: E402
+from navigate import MODULES, Game  # noqa: E402
 from world_dump import Dump  # noqa: E402
 
 WORK = R + "/artifacts/reference/work/sim-camera/live"
@@ -152,35 +151,6 @@ def demo(g, f):
         f.ticks("demo")
 
 
-def relay(g, f):
-    g.challenge("EURO_3")
-    f.begin()
-    f.skip(400)
-    g.keyboard(False)
-    player = g._u(g._u(SES) + 4) + 0x1B4
-    first = g._u(player)
-    human = next(c for c in g.cars() if g._u(c[2] + 0x11C) == 5)
-    g.place(human, 0.97, speed=30)
-    g.drawing(False)
-    for _tick in range(1500):
-        g.controls(human, throttle=1.0)
-        before = [g.rd(a, n) for a, n in f.dump.ranges]
-        g.step(1)
-        if g._u(player) != first:
-            break
-    else:
-        raise SystemExit("no hand-over")
-    g.drawing(True)
-    f.count += 1
-    f.dump.states.append((f"relay {f.count} 0", before))
-    f.dump.state(f"relay {f.count} 1", g.rd)
-    f.ticks("relay", 6)
-    f.skip(20)
-    f.ticks("relay", 2)
-    f.skip(27)
-    f.ticks("relay", 10)
-
-
 def keep(file, out, *wanted):
     """Copies the ticks "STEP" or "STEP:LAST" of a file: the test data of the crate."""
     raw = zlib.decompress(open(file, "rb").read()[4:])
@@ -230,7 +200,8 @@ def main():
             try:
                 globals()[scene](g, f)
             finally:
-                f.dump and f.dump.save(out.replace(".bin", f"_{scene}.bin"))
+                if f.dump and f.dump.states:
+                    f.dump.save(out.replace(".bin", f"_{scene}.bin"))
 
 
 if __name__ == "__main__":
