@@ -260,9 +260,10 @@ pub struct Sampler {
     /// Linear between texels, else the nearest one.
     pub linear: bool,
     /// Mip maps with linear steps between them, else the top level only.
+    ///
+    /// There is no anisotropy: the plugin turns every linear min filter into an anisotropic one and sets
+    /// MAXANISOTROPY to 16, but the game sets it back to 1 after it has created or reset the device (0x415a08).
     pub mips: bool,
-    /// MINFILTER ANISOTROPIC x16: the plugin sets it wherever the game asks for a linear one.
-    pub anisotropic: bool,
 }
 
 impl Sampler {
@@ -272,7 +273,6 @@ impl Sampler {
         clamp_v: true,
         linear: true,
         mips: false,
-        anisotropic: true,
     };
     /// Linear, wrapped, top level only.
     pub const WRAP: Self = Self {
@@ -281,14 +281,13 @@ impl Sampler {
         ..Self::CLAMP
     };
 
-    /// From the flag word of `textures.DXT` (0x44280a..0x4428d9). The plugin makes the linear min filter anisotropic.
+    /// From the flag word of `textures.DXT` (0x44280a..0x4428d9).
     pub const fn from_flags(flags: u32) -> Self {
         Self {
             clamp_u: flags & 0x20 != 0,
             clamp_v: flags & 0x40 != 0,
             linear: flags & 0x80 != 0,
             mips: flags & 0x100 != 0,
-            anisotropic: flags & 0x80 != 0,
         }
     }
 }
@@ -847,14 +846,12 @@ fn create_sampler(device: &wgpu::Device, s: Sampler) -> wgpu::Sampler {
         address_mode_w: wgpu::AddressMode::ClampToEdge,
         mag_filter: filter,
         min_filter: filter,
-        // Anisotropy needs three linear filters; without mip maps only level 0 may be used.
-        mipmap_filter: if s.mips || s.anisotropic {
+        mipmap_filter: if s.mips {
             wgpu::MipmapFilterMode::Linear
         } else {
             wgpu::MipmapFilterMode::Nearest
         },
         lod_max_clamp: if s.mips { 32.0 } else { 0.0 },
-        anisotropy_clamp: if s.anisotropic && s.linear { 16 } else { 1 },
         ..Default::default()
     })
 }
@@ -874,6 +871,7 @@ struct Custom {
 }
 
 struct Recorded {
+    pass: u8,
     shader: Shader,
     state: State,
     stages: StageKey,
@@ -908,6 +906,8 @@ pub struct Frame<'g> {
     indices: Vec<u32>,
     passes: Vec<Pass>,
     stats: Stats,
+    /// Number of the pass of 0x51a750 that draws at present; [`Frame::recorded`] repeats it.
+    pub pass: u8,
 }
 
 impl<'g> Frame<'g> {
@@ -921,7 +921,30 @@ impl<'g> Frame<'g> {
             indices: Vec::new(),
             passes: Vec::new(),
             stats: Stats::default(),
+            pass: 0,
         }
+    }
+
+    /// All draws so far with their pass and target, for tests against the call list of the original.
+    pub fn recorded(&self) -> impl Iterator<Item = (u8, Target, Draw)> + '_ {
+        let stride = self.gpu.constants_stride;
+        self.passes.iter().flat_map(move |pass| {
+            pass.commands.iter().filter_map(move |command| match command {
+                Command::Draw(d) => {
+                    let at = d.constants * stride;
+                    let bytes = &self.constants[at..at + size_of::<Constants>()];
+                    let draw = Draw {
+                        shader: d.shader,
+                        state: d.state,
+                        constants: bytemuck::pod_read_unaligned(bytes),
+                        textures: d.stages,
+                        geometry: d.geometry,
+                    };
+                    Some((d.pass, pass.target, draw))
+                }
+                _ => None,
+            })
+        })
     }
 
     /// SetRenderTarget: following draws go to this target. The whole target is the viewport until [`Frame::viewport`].
@@ -1039,6 +1062,7 @@ impl<'g> Frame<'g> {
         self.stats.draws += 1;
         self.stats.triangles += if draw.state.strip { count - 2 } else { count / 3 } as usize;
         self.command(Command::Draw(Box::new(Recorded {
+            pass: self.pass,
             shader: draw.shader,
             state: draw.state,
             stages: draw.textures,

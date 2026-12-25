@@ -1,5 +1,5 @@
 // Flares (0x445c10). 0: colour R, G, B, A 0..255. 1: centre in pixels, half size, dot(direction, forward) <= 0.
-// 2: directional and fading, depth, slot, number of slots. Stage 1: the counts of the last frame.
+// 2: 0 sun, 1 lamp (directional, fading), 2 reflection in the lens; depth; slot. Stage 1: the counts of the last frame.
 
 @vertex
 fn flare_vs(@location(0) p: vec4<f32>, @location(1) bgra: vec4<f32>, @location(2) uv: vec2<f32>) -> Textured {
@@ -14,6 +14,9 @@ fn flare_vs(@location(0) p: vec4<f32>, @location(1) bgra: vec4<f32>, @location(2
     var corner = (uv * 2.0 - 1.0) * half;
     if k.c[2].x == 0.0 {
         rgb = trunc(rgb * a / 255.0);
+    } else if k.c[2].x == 2.0 {
+        rgb = trunc(rgb * visible);
+        a = 255.0;
     } else {
         let d2 = k.c[1].w * k.c[1].w;
         let d4 = d2 * d2;

@@ -13,6 +13,7 @@
 //! frame ANIMATED1 ANIMATED1_2                texture and the picture that it shows
 //! mover N TIME SKELETON_TIME VISIBLE         object of T_ANIMATIONS
 //! skeleton N TIME                            placed object with a skeleton, in cell order
+//! centre X Y Z                               middle of the cells that are shown; without it the camera
 //! prop RECORD PART VISIBLE m00 .. m32        movable object of the track; PART -1 for one that is whole
 //! ```
 
@@ -40,6 +41,8 @@ pub struct SceneFile {
     pub movers: Vec<(usize, f32, f32, bool)>,
     /// Skeletons of placed objects: number and time.
     pub skeletons: Vec<(usize, f32)>,
+    /// Middle of the shown cells.
+    pub centre: Option<[f32; 3]>,
 }
 
 fn matrix(v: &[f32]) -> Option<Mat> {
@@ -107,6 +110,7 @@ impl SceneFile {
             }
             "frame" => self.frames.push((word(0)?.to_owned(), word(1)?.to_owned())),
             "mover" => self.movers.push((index(0)?, number(1)?, number(2)?, number(3)? != 0.0)),
+            "centre" => self.centre = Some([number(0)?, number(1)?, number(2)?]),
             "skeleton" => self.skeletons.push((index(0)?, number(1)?)),
             "prop" => self.draw.props.push(PropDraw {
                 model: match word(1)?.parse::<i32>().ok()? {
@@ -137,6 +141,8 @@ impl SceneFile {
                 skeleton.1 = *time;
             }
         }
+        world.centre = self.centre;
+        let state = &mut world.animations;
         for (name, shown) in &self.frames {
             let find = |name: &str| set.textures.iter().position(|t| t.name == name);
             if let (Some(texture), Some(shown)) = (find(name), find(shown))

@@ -54,6 +54,20 @@ pub struct Flare {
     pub slot: usize,
 }
 
+/// Reflections in the lens, on the line from the sun through the middle of the picture (0x582908, 0x4472c0): which
+/// of the two pictures, place (1 = sun, 0 = middle), half size as a part of the picture's width times the size of the sun, colour 0xBBGGRR.
+const RINGS: [(usize, f32, f32, u32); 9] = [
+    (1, 1.2, 0.21, 0x0028_5a7c),
+    (0, 0.5, 0.32, 0x005c_2828),
+    (0, 0.4, 0.17, 0x005a_5050),
+    (0, 0.185, 0.1, 0x0040_4070),
+    (0, 0.05, 0.01, 0x00c8_c8c8),
+    (0, -0.18, 0.025, 0x0064_6464),
+    (0, -0.48, 0.28, 0x000a_1928),
+    (0, -0.55, 0.185, 0x0019_3c50),
+    (1, -0.96, 0.6, 0x0018_281c),
+];
+
 /// Number of flares whose visibility can be remembered: two views with the sun and six cars of up to ten lamps.
 pub const SLOTS: usize = 256;
 
@@ -126,6 +140,7 @@ impl FlarePainter {
         view: &View,
         flares: &[Flare],
         texture: impl Fn(FlareKind) -> Option<(TexId, Sampler)>,
+        rings: [Option<(TexId, Sampler)>; 2],
     ) {
         let placed: Vec<_> = flares.iter().filter_map(|f| Self::place(view, f)).collect();
         let [w, h] = frame.size().map(|x| x as f32);
@@ -135,47 +150,76 @@ impl FlarePainter {
         for kind in [FlareKind::Sun, FlareKind::Headlight, FlareKind::Rearlight] {
             let Some((id, sampler)) = texture(kind) else { continue };
             for p in placed.iter().filter(|p| p.flare.kind == kind) {
-                let mut c = Constants::default();
-                c.lod_bias(-1.0);
-                c.0[20] = [w, h, 0.0, 0.0];
                 let [b, g, r, a] = p.flare.colour.to_le_bytes().map(f32::from);
-                c.0[0] = [r, g, b, a];
-                let facing = dot(
-                    p.flare.direction,
-                    [view.camera.0[2][0], view.camera.0[2][1], view.camera.0[2][2]],
-                )
-                .min(0.0);
+                let forward = view.camera.0[2];
+                let facing = dot(p.flare.direction, [forward[0], forward[1], forward[2]]).min(0.0);
                 let half = if kind == FlareKind::Sun {
                     p.flare.size * view_h
                 } else {
                     p.flare.size * focal / p.z
                 };
-                c.0[1] = [p.x, p.y, half, facing];
-                c.0[2] = [
-                    f32::from(u8::from(kind.directional())),
-                    p.depth,
-                    p.flare.slot as f32,
-                    SLOTS as f32,
-                ];
-                let geometry = quad(frame);
-                frame.draw(&Draw {
-                    shader: Shader {
-                        module: self.module,
-                        vs: "flare_vs",
-                        fs: "texture_fs",
-                    },
-                    state: State::SCREEN.add().write(Write::ALL),
-                    constants: c,
-                    textures: [
-                        (id, Sampler { mips: false, ..sampler }),
-                        (frame.gpu.target_texture(self.probe.counts), Sampler::CLAMP),
-                        (TexId::BLACK, Sampler::CLAMP),
-                    ],
-                    geometry,
-                });
+                let mode = if kind.directional() { Mode::Lamp } else { Mode::Sun };
+                let quad = Quad {
+                    colour: [r, g, b, a],
+                    place: [p.x, p.y, half, facing],
+                    mode,
+                };
+                self.quad(frame, &quad, p, (id, sampler), [w, h]);
+            }
+        }
+        // Reflections in the lens, by picture.
+        let middle = [view.rect[0] as f32 + view_w * 0.5, view.rect[1] as f32 + view_h * 0.5];
+        for p in placed.iter().filter(|p| p.flare.kind == FlareKind::Sun) {
+            for (picture, texture) in rings.iter().enumerate() {
+                let Some(texture) = texture else { continue };
+                for (_, along, size, colour) in RINGS.iter().filter(|r| r.0 == picture) {
+                    let [r, g, b, _] = colour.to_le_bytes().map(f32::from);
+                    let quad = Quad {
+                        colour: [r, g, b, 255.0],
+                        place: [
+                            middle[0] + (p.x - middle[0]) * along,
+                            middle[1] + (p.y - middle[1]) * along,
+                            size * view_w * p.flare.size,
+                            0.0,
+                        ],
+                        mode: Mode::Ring,
+                    };
+                    self.quad(frame, &quad, p, *texture, [w, h]);
+                }
             }
         }
         self.probe.record(frame, view, &placed);
+    }
+
+    fn quad(&self, frame: &mut Frame<'_>, quad: &Quad, flare: &Placed, texture: (TexId, Sampler), size: [f32; 2]) {
+        let mut c = Constants::default();
+        c.lod_bias(-1.0);
+        c.0[20] = [size[0], size[1], 0.0, 0.0];
+        c.0[0] = quad.colour;
+        c.0[1] = quad.place;
+        c.0[2] = [f32::from(quad.mode as u8), flare.depth, flare.flare.slot as f32, 0.0];
+        let geometry = numbered_quad(frame);
+        frame.draw(&Draw {
+            shader: Shader {
+                module: self.module,
+                vs: "flare_vs",
+                fs: "texture_fs",
+            },
+            state: State::SCREEN.add().write(Write::ALL),
+            constants: c,
+            textures: [
+                (
+                    texture.0,
+                    Sampler {
+                        mips: false,
+                        ..texture.1
+                    },
+                ),
+                (frame.gpu.target_texture(self.probe.counts), Sampler::CLAMP),
+                (TexId::BLACK, Sampler::CLAMP),
+            ],
+            geometry,
+        });
     }
 
     /// Street lamps: white, with the ordinary Z test (0x469750).
@@ -240,8 +284,25 @@ impl FlarePainter {
     }
 }
 
+/// How the vertex shader sizes and tints a quad.
+#[derive(Clone, Copy)]
+#[repr(u8)]
+enum Mode {
+    Sun = 0,
+    Lamp = 1,
+    Ring = 2,
+}
+
+/// Constants of a flare quad.
+struct Quad {
+    colour: [f32; 4],
+    /// Centre, half size, cosine between lamp and view.
+    place: [f32; 4],
+    mode: Mode,
+}
+
 /// A quad whose corners the vertex shader places: they are numbered by their texture coordinates.
-fn quad(frame: &mut Frame<'_>) -> Geometry {
+fn numbered_quad(frame: &mut Frame<'_>) -> Geometry {
     let corner = |u, v| ScreenVertex {
         uv: [u, v],
         ..Default::default()

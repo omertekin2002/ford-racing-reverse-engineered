@@ -17,6 +17,7 @@ glam = "0.30"
 fr3-vfs = { path = "../fr3-vfs" }
 png = "0.18"
 pollster = "0.4"
+wgpu = { version = "31", features = ["noop"] }
 
 [lints.cargo]
 unused_dependencies = "allow"

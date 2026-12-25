@@ -40,7 +40,7 @@ use std::sync::Arc;
 use fr3_api::draw::RaceDraw;
 use fr3_api::ui2d::{DrawList, Layer, Prim};
 
-use gpu::{Frame, Gpu, Sampler, Stats, Target, TexId};
+use gpu::{Draw, Frame, Gpu, Sampler, Stats, Target, TexId};
 use math::M4;
 use model::ModelSet;
 use object::{Look, Object, ObjectQueue, Translucents};
@@ -293,6 +293,24 @@ impl OriginalRenderer {
     }
 }
 
+impl OriginalRenderer {
+    /// The draws of the race views of one frame, in order, without submitting anything: pass, target, draw. For tests.
+    pub fn record(&mut self, size: [u32; 2], draw: &RaceDraw) -> Vec<(u8, Target, Draw)> {
+        let mut frame = Frame::new(&mut self.gpu, size);
+        if let (Some(loaded), Some(misc)) = (&mut self.race, &self.misc) {
+            let mut parts = SceneParts {
+                parts: &mut self.parts,
+                flares: &self.flares,
+                post: &mut self.post,
+                reflection: self.reflection,
+                look: self.look,
+            };
+            parts.draw(&mut frame, loaded, misc, draw, false);
+        }
+        frame.recorded().collect()
+    }
+}
+
 struct SceneParts<'a> {
     parts: &'a mut [Box<dyn Passes>],
     flares: &'a FlarePainter,
@@ -335,7 +353,9 @@ impl SceneParts<'_> {
             .enumerate()
             .map(|(index, view)| {
                 let mut main = View::main(view, draw.views.len(), window, fog);
-                if let Some(car) = draw.cars.iter().find(|c| c.car == view.car && !c.ghost) {
+                if let Some(centre) = world.centre {
+                    main.centre = centre;
+                } else if let Some(car) = draw.cars.iter().find(|c| c.car == view.car && !c.ghost) {
                     main.centre = M4::from(&car.matrix).position();
                 }
                 RaceView::new(index, main, self.reflection, window)
@@ -353,6 +373,7 @@ impl SceneParts<'_> {
         }
 
         // 2: sky
+        frame.pass = 2;
         for v in &views {
             for (view, look) in [(&v.main, &look), (&v.reflection, &plain)] {
                 view.begin(frame);
@@ -363,10 +384,12 @@ impl SceneParts<'_> {
             }
         }
         // 3: shadow pictures
+        frame.pass = 3;
         for part in self.parts.iter_mut() {
             part.shadow_pictures(frame, race, &views);
         }
         // 4: ground
+        frame.pass = 4;
         for v in &mut views {
             v.cells = world.visible_cells(&v.main);
             let mut queue = ObjectQueue::default();
@@ -395,6 +418,7 @@ impl SceneParts<'_> {
             }
         }
         // 5: objects
+        frame.pass = 5;
         for v in &mut views {
             let mut queue = ObjectQueue::default();
             for (view, cells, look, translucents) in [
@@ -408,12 +432,14 @@ impl SceneParts<'_> {
             }
         }
         // 6: cones and tokens; 8: cars
+        frame.pass = 6;
         for v in &mut views {
             let mut queue = ObjectQueue::default();
             v.main.begin(frame);
             props.queue(&v.main, world, &draw.props, &mut queue);
             queue.draw(frame, &v.main, &look, &mut v.translucents, &mut |_| {});
         }
+        frame.pass = 8;
         for v in &mut views {
             let mut queue = ObjectQueue::default();
             v.main.begin(frame);
@@ -423,6 +449,7 @@ impl SceneParts<'_> {
             queue.draw(frame, &v.main, &look, &mut v.translucents, &mut |_| {});
         }
         // 9: translucent surfaces, without fog from here on
+        frame.pass = 9;
         for v in &mut views {
             v.main.fog_on = false;
             v.reflection.fog_on = false;
@@ -432,16 +459,19 @@ impl SceneParts<'_> {
             v.reflected_translucents.draw(frame, &v.reflection, &plain);
         }
         // 10: bloom
+        frame.pass = 10;
         self.post.bloom(frame, world.lights.sun.diffuse);
         // 11: flares
+        frame.pass = 11;
         for v in &views {
             v.main.begin(frame);
             let mut flares: Vec<_> = world.sun(&v.main).into_iter().collect();
             for part in self.parts.iter_mut() {
                 part.flares(race, &v.main, v.index, &mut flares);
             }
+            let texture = |kind| world.flare_texture(kind);
             self.flares
-                .draw(frame, &v.main, &flares, |kind| world.flare_texture(kind));
+                .draw(frame, &v.main, &flares, texture, world.lens_textures());
             v.main.begin(frame);
             if let Some(texture) = world.lamp_texture() {
                 let lamps = v
@@ -452,12 +482,14 @@ impl SceneParts<'_> {
             }
         }
         // 12: particles; 13: markers
+        frame.pass = 12;
         for v in &views {
             v.main.begin(frame);
             for part in self.parts.iter_mut() {
                 part.particles(frame, race, &v.main, v.index);
             }
         }
+        frame.pass = 13;
         for v in &views {
             v.main.begin(frame);
             for part in self.parts.iter_mut() {
@@ -465,12 +497,14 @@ impl SceneParts<'_> {
             }
         }
         // 14: depth of field, only with one view
+        frame.pass = 14;
         if let [v] = views.as_slice()
             && draw.views[v.index].depth_of_field
         {
             self.post.depth_of_field(frame, &v.main);
         }
         // 15: streaks and blur
+        frame.pass = 15;
         for v in &views {
             v.main.begin(frame);
             for part in self.parts.iter_mut() {

@@ -72,7 +72,7 @@ pub struct View {
     pub fog_on: bool,
     /// World to view, rotation only: columns are the camera's axes.
     rotation: M4,
-    /// View to clip space of the original's viewport, and that to the clip space of the whole target.
+    /// View to clip space, and that to the clip space of the whole target.
     projection: M4,
     pixels: M4,
     /// cos, sin of the side planes, then of the top planes.
@@ -113,14 +113,13 @@ impl View {
                 ((horizontal * 0.5).tan() / f64::from(35.0f32).to_radians().tan()) as f32
             },
             fog,
-            fog_on: true,
+            fog_on: fog.colour >> 24 != 0,
             rotation: M4::IDENTITY,
             projection: M4::IDENTITY,
             pixels: M4::IDENTITY,
             planes: [0.0; 4],
         };
-        // The original asks for a viewport one pixel wider and higher than the picture (0x515f00).
-        v.finish(size, [rect[2] as f32 + 1.0, rect[3] as f32 + 1.0]);
+        v.finish(size);
         v
     }
 
@@ -138,11 +137,11 @@ impl View {
             distance_factor: (half.tan() / f64::from(35.0f32).to_radians().tan()) as f32 * near.clamp(0.1, 2.0),
             ..main.clone()
         };
-        v.finish([256, 256], [SIZE, SIZE]);
+        v.finish([256, 256]);
         v
     }
 
-    fn finish(&mut self, target: [u32; 2], viewport: [f32; 2]) {
+    fn finish(&mut self, target: [u32; 2]) {
         let axes = &self.camera.0;
         self.rotation = M4([
             [axes[0][0], axes[1][0], axes[2][0], 0.0],
@@ -162,7 +161,9 @@ impl View {
         // Direct3D 9 puts x = -1 at pixel position left, which is the centre of the first pixel.
         let [w, h] = target.map(f64::from);
         let [x, y] = [f64::from(self.rect[0]) + 0.5, f64::from(self.rect[1]) + 0.5];
-        let [vw, vh] = viewport.map(f64::from);
+        // The original asks for one pixel more in width and height (0x515f00). That is more than the target has, and the
+        // pictures show that it gets the size of the view.
+        let [vw, vh] = [f64::from(self.rect[2]), f64::from(self.rect[3])];
         self.pixels = M4([
             [(vw / w) as f32, 0.0, 0.0, 0.0],
             [0.0, (vh / h) as f32, 0.0, 0.0],

@@ -662,10 +662,12 @@ fn read_shape(root: &SceneRoot<'_>, meshes: &[Mesh]) -> Shape {
 
 /// 0x43bcd0: the box starts at the origin, unless the shape itself has a mesh.
 fn shape_bounds(mesh: usize, children: &Children, meshes: &[Mesh]) -> [f32; 6] {
-    let mut bounds = match meshes.get(mesh) {
+    // Number 0 is no mesh (0x438850): its slot has a box of 40 km.
+    let bounds_of = |mesh: usize| match meshes.get(mesh) {
         Some(m) if mesh != 0 => m.bounds,
         _ => [0.0; 6],
     };
+    let mut bounds = bounds_of(mesh);
     match children {
         Children::Nodes(nodes) => {
             for node in nodes {
@@ -674,7 +676,7 @@ fn shape_bounds(mesh: usize, children: &Children, meshes: &[Mesh]) -> [f32; 6] {
         }
         Children::Meshes(list) => {
             for m in list {
-                extend(&mut bounds, meshes.get(*m).map_or([0.0; 6], |m| m.bounds));
+                extend(&mut bounds, bounds_of(*m));
             }
         }
     }

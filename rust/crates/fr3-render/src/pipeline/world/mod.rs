@@ -152,12 +152,15 @@ pub struct World {
     small_sky: Option<usize>,
     /// Movements.
     pub animations: Animations,
+    /// Middle of the shown cells for tests, in place of the car's position.
+    pub centre: Option<[f32; 3]>,
     objects_shape: Option<usize>,
     glint_mask: Option<(TexId, Sampler)>,
     glint: Option<(TexId, Sampler)>,
     windows: Option<TexId>,
     flare_textures: [Option<(TexId, Sampler)>; 5],
     lamp_texture: Option<(TexId, Sampler)>,
+    lens_textures: [Option<(TexId, Sampler)>; 2],
 }
 
 impl World {
@@ -230,6 +233,7 @@ impl World {
             sky,
             small_sky: set.shape("MINI_SKYDOME"),
             animations,
+            centre: None,
             objects_shape,
             glint_mask: texture("SPECULAR_SPRITE"),
             glint: texture("TRACK_SPECULAR"),
@@ -242,6 +246,7 @@ impl World {
                 texture("CAMERA_FLARE"),
             ],
             lamp_texture: texture("TRACK_LIGHT_FLARE"),
+            lens_textures: [texture("LENSE_REFLECTION"), texture("LENSE_REFLECTION2")],
             name: track,
             scene,
         })
@@ -269,6 +274,11 @@ impl World {
         self.flare_textures[kind as usize]
     }
 
+    /// Textures of the reflections in the lens. Only some tracks have them.
+    pub fn lens_textures(&self) -> [Option<(TexId, Sampler)>; 2] {
+        self.lens_textures
+    }
+
     /// Texture of street lamps.
     pub fn lamp_texture(&self) -> Option<(TexId, Sampler)> {
         self.lamp_texture
@@ -291,8 +301,8 @@ impl World {
         self.animations.apply(&mut self.scene);
     }
 
-    /// The sky dome of a view: the camera turns in it but never moves (0x51a8c0, 0x437300). First its solid part, then
-    /// the clouds, all without Z.
+    /// The sky dome of a view: the camera turns in it but never moves (0x51a8c0, 0x437300). First its solid part
+    /// without Z, then the clouds, which test Z but do not write it.
     pub fn draw_sky(&self, frame: &mut Frame<'_>, view: &View, look: &Look) {
         let sky = match view.kind {
             ViewKind::Main => self.sky,
@@ -302,7 +312,7 @@ impl World {
         let (mut queue, mut clouds) = (ObjectQueue::default(), Translucents::default());
         queue.force(view, Object::new(&self.scene, shape, M4::IDENTITY.at(view.eye())));
         queue.draw(frame, view, &Look { z: false, ..*look }, &mut clouds, &mut |_| {});
-        clouds.draw(frame, view, &Look { z: false, ..*look });
+        clouds.draw(frame, view, look);
     }
 
     /// The cells that a view shows (0x465d10).

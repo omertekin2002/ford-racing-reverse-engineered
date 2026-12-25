@@ -244,6 +244,8 @@ So the fog never exceeds A: at 550 m and beyond every pixel keeps 1 - A of its c
 everywhere on the dome. Additive parts use black as the fog colour. Example constants (JAPBF, `FOG: 0.25 128 180 209`, A = 63/255): slope
 -0.000489225, offset 1.02202, floor 0.752941, colour (128, 180, 209)/255.
 
+With an alpha byte of 0 (`FOG: 0.00 ...`, e.g. WATAF) fog is off in all passes (`515bf3`).
+
 Fog is **off** for all translucent parts, flares and particles (fog mode 2 set by `51b230`), except the cloud layer of the sky.
 
 ### 4.7 Lights

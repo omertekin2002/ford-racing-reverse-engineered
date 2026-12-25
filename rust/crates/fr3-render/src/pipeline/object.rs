@@ -542,7 +542,8 @@ impl Lists {
                 clamp_v: false,
                 ..sampler
             };
-            for (instance, surface) in glint {
+            // A chain with the newest part at its head (0x894784).
+            for (instance, surface) in glint.into_iter().rev() {
                 let (instance, object, mesh, part) = self.part(instance, surface);
                 let mut c = mesh_constants(view, mesh, instance);
                 c.0[16] = colour;
