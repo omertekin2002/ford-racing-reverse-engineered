@@ -502,15 +502,6 @@ pub fn decode_dxt3(data: &[u8], width: u32, height: u32) -> Result<Vec<u8>, Erro
     decode_blocks(data, width, height, true)
 }
 
-/// Converts little-endian A8R8G8B8 words from BGRA byte order into RGBA, like `decodeA8R8G8B8`.
-/// [`decode_texture_mip`] doesn't use it: `Storage::A8R8G8B8` payloads are R8G8B8T8.
-pub fn decode_a8r8g8b8(data: &[u8]) -> Result<Vec<u8>, Error> {
-    let (pixels, []) = data.as_chunks::<4>() else {
-        return Err(Error::InvalidPayloadSize("A8R8G8B8"));
-    };
-    Ok(pixels.iter().flat_map(|&[b, g, r, a]| [r, g, b, a]).collect())
-}
-
 /// Expands 24-bit RGB payloads (`fr3.exe` 0x424640) into opaque RGBA, like `decodeR8G8B8`.
 pub fn decode_r8g8b8(data: &[u8]) -> Result<Vec<u8>, Error> {
     let (pixels, []) = data.as_chunks::<3>() else {

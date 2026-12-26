@@ -9,11 +9,11 @@ pub(crate) struct Dat<'a> {
     at: usize,
 }
 
-/// 0x42d040: ends a tag, a word and the digits of a number.
+/// 0x42d040: ends a tag, a word and the digits of a number. `)` does, `(` does not.
 fn is_separator(c: u8) -> bool {
     matches!(
         c,
-        b'.' | b',' | b'(' | b')' | b':' | b';' | b'[' | b']' | b' ' | b'\t' | b'\n' | b'\r'
+        b'.' | b',' | b')' | b':' | b';' | b'[' | b']' | b' ' | b'\t' | b'\n' | b'\r'
     )
 }
 

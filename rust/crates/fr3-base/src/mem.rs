@@ -13,6 +13,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::marker::PhantomData;
+use std::ops::Range;
 
 /// Why a value could not be read from an image.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,51 +91,25 @@ impl Image {
         Some((start, seg))
     }
 
-    /// Reads all states of an image file: the first in full, each later one as its changes against the first.
+    /// Reads all states of an image file. Hundreds of them do not fit into memory together: take [`States`] for these.
     pub fn parse(file: &[u8]) -> Result<Vec<(String, Self)>, Error> {
         let mut states = Vec::new();
         Self::each(file, |name, image| states.push((name.to_owned(), image)))?;
         Ok(states)
     }
 
-    /// Hands the states of an image file to `f` one after the other: for files with hundreds of them, which together do not fit into memory.
+    /// Hands the states of an image file to `f` one after the other.
     pub fn each(file: &[u8], mut f: impl FnMut(&str, Self)) -> Result<(), Error> {
-        let bad = |s: &str| Error::Format(format!("memory image: {s}"));
-        let data = fr3_vfs::unpack_fr3_resource(file).map_err(|e| bad(&e.to_string()))?;
-        let mut p = data.strip_prefix(MAGIC).ok_or(bad("wrong magic"))?;
-        let mut take = |n: usize| -> Result<&[u8], Error> {
-            let (a, b) = p
-                .split_at_checked(n)
-                .ok_or(Error::Format("memory image: cut short".into()))?;
-            p = b;
-            Ok(a)
-        };
-        let mut first: Option<Self> = None;
-        let count = u32_of(take(4)?);
-        for _ in 0..count {
-            let n = u32_of(take(4)?) as usize;
-            let name = String::from_utf8_lossy(take(n)?).into_owned();
-            let mut image = first.clone().unwrap_or_default();
-            for _ in 0..u32_of(take(4)?) {
-                let at = u32_of(take(4)?);
-                let n = u32_of(take(4)?) as usize;
-                image.write(at, take(n)?);
-            }
-            if first.is_none() {
-                first = Some(image.clone());
-            }
-            f(&name, image);
+        let states = States::parse(file)?;
+        for i in 0..states.changes.len() {
+            f(&states.changes[i].0, states.at(i));
         }
         Ok(())
     }
 
     /// One state of an image file by name.
     pub fn state(file: &[u8], name: &str) -> Result<Self, Error> {
-        let mut states = Self::parse(file)?;
-        match states.iter().position(|s| s.0 == name) {
-            Some(i) => Ok(states.swap_remove(i).1),
-            None => Err(Error::Format(format!("the image has no state {name:?}"))),
-        }
+        States::parse(file)?.get(name)
     }
 
     /// Reads a snapshot directory of the reference harness (`index.json` and one file per memory range).
@@ -153,6 +128,79 @@ impl Image {
             Err(Error::Format(format!("{}: no snapshot", dir.display())))
         } else {
             Ok(image)
+        }
+    }
+}
+
+/// The states of an image file, kept as they are in it: the first in full, each later one as its changes against the first.
+#[derive(Clone, Debug)]
+pub struct States {
+    data: Vec<u8>,
+    first: Image,
+    changes: Vec<(String, Changes)>,
+}
+
+/// Address and place in the data of [`States`].
+type Changes = Vec<(u32, Range<usize>)>;
+
+impl States {
+    /// Reads an image file.
+    pub fn parse(file: &[u8]) -> Result<Self, Error> {
+        let bad = |s: &str| Error::Format(format!("memory image: {s}"));
+        let data = fr3_vfs::unpack_fr3_resource(file)
+            .map_err(|e| bad(&e.to_string()))?
+            .into_owned();
+        if !data.starts_with(MAGIC) {
+            return Err(bad("wrong magic"));
+        }
+        let mut at = MAGIC.len();
+        let mut take = |n: usize| -> Result<Range<usize>, Error> {
+            let range = at..at.checked_add(n).filter(|&end| end <= data.len()).ok_or(bad("cut short"))?;
+            at = range.end;
+            Ok(range)
+        };
+        let number = |r: Range<usize>| u32_of(&data[r]);
+        let mut changes = Vec::new();
+        for _ in 0..number(take(4)?) {
+            let n = number(take(4)?) as usize;
+            let name = String::from_utf8_lossy(&data[take(n)?]).into_owned();
+            let mut parts = Vec::new();
+            for _ in 0..number(take(4)?) {
+                let address = number(take(4)?);
+                let n = number(take(4)?) as usize;
+                parts.push((address, take(n)?));
+            }
+            changes.push((name, parts));
+        }
+        let mut states = Self {
+            data,
+            first: Image::new(),
+            changes,
+        };
+        if !states.changes.is_empty() {
+            states.first = states.at(0);
+        }
+        Ok(states)
+    }
+
+    fn at(&self, i: usize) -> Image {
+        let mut image = self.first.clone();
+        for (at, place) in &self.changes[i].1 {
+            image.write(*at, &self.data[place.clone()]);
+        }
+        image
+    }
+
+    /// The names in the order of the file.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.changes.iter().map(|(name, _)| name.as_str())
+    }
+
+    /// A state by its name.
+    pub fn get(&self, name: &str) -> Result<Image, Error> {
+        match self.names().position(|n| n == name) {
+            Some(i) => Ok(self.at(i)),
+            None => Err(Error::Format(format!("the image has no state {name:?}"))),
         }
     }
 }

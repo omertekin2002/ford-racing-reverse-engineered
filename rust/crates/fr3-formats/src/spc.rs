@@ -426,30 +426,6 @@ pub fn parse_spc(bytes: &[u8]) -> Result<SpcBank<'_>, Error> {
     })
 }
 
-/// A bank holding only the entries at `keep` (table indexes, in the order given), copying each 76-byte table entry
-/// as it is (name field and metadata bytes included) with its offset and length rewritten, then the entries' WAVE
-/// files back to back. Indexes out of range are skipped. The result parses with [`parse_spc`] to the same names,
-/// metadata and WAVE files.
-pub fn write_spc_subset(bytes: &[u8], keep: &[usize]) -> Result<Vec<u8>, Error> {
-    let bank = parse_spc(bytes)?;
-    let kept: Vec<usize> = keep.iter().copied().filter(|&i| i < bank.entries.len()).collect();
-    let mut out = Vec::new();
-    out.extend_from_slice(&(kept.len() as u32).to_le_bytes());
-    let mut offset = 0u32;
-    for &index in &kept {
-        let at = 4 + index * SPC_ENTRY_BYTES as usize;
-        let riff = bank.entries[index].wave.riff;
-        out.extend_from_slice(&bytes[at..at + 68]);
-        out.extend_from_slice(&offset.to_le_bytes());
-        out.extend_from_slice(&(riff.len() as u32).to_le_bytes());
-        offset += riff.len() as u32;
-    }
-    for &index in &kept {
-        out.extend_from_slice(bank.entries[index].wave.riff);
-    }
-    Ok(out)
-}
-
 /// The byte ranges, within an SPC bank, of the `data` chunks of its 16-bit PCM entries, with their channel counts.
 fn pcm16_data_ranges(bytes: &[u8]) -> Result<Vec<(usize, usize, usize)>, Error> {
     let bank = parse_spc(bytes)?;

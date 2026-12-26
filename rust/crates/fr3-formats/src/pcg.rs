@@ -33,11 +33,6 @@ pub enum PcgEncoding {
 }
 
 impl PcgEncoding {
-    /// The name this encoding had while its red and blue were taken for each other.
-    #[allow(non_upper_case_globals)]
-    #[doc(hidden)]
-    pub const RawBgrInva: Self = Self::RawRgbInva;
-
     /// The name TypeScript's `PcgEncoding` uses.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -383,17 +378,82 @@ fn short_name(name: &str) -> impl Iterator<Item = u16> + '_ {
 /// Finds an entry like `findPcgEntry`: the first whose name matches case-insensitively, or else the first whose
 /// name's first 8 UTF-16 code units match the target's, both lowercased.
 pub fn find_pcg_entry<'c, 'a>(collection: &'c PcgCollection<'a>, name: &str) -> Option<&'c PcgEntry<'a>> {
-    let target = name.to_lowercase();
-    let names: Vec<String> = collection
-        .entries
-        .iter()
-        .map(|entry| entry.name.to_lowercase())
-        .collect();
-    let index = names
-        .iter()
-        .position(|name| *name == target)
-        .or_else(|| names.iter().position(|name| short_name(name).eq(short_name(&target))))?;
+    let index = find_name(collection.entries.iter().map(|entry| &*entry.name), name)?;
     collection.entries.get(index)
+}
+
+/// The rule of [`find_pcg_entry`]: the place of a name among those of a collection.
+pub fn find_name<'n>(names: impl Iterator<Item = &'n str>, name: &str) -> Option<usize> {
+    let target = name.to_lowercase();
+    let names: Vec<String> = names.map(str::to_lowercase).collect();
+    (names.iter().position(|name| *name == target))
+        .or_else(|| names.iter().position(|name| short_name(name).eq(short_name(&target))))
+}
+
+/// The head of a collection, that is what stands before its pictures: for a reader that does not want to have all of them in memory.
+#[derive(Clone, Debug)]
+pub struct Head {
+    bytes: Vec<u8>,
+}
+
+impl Head {
+    /// Bytes of the head of a collection with these first 16 bytes.
+    pub fn len_of(start: &[u8]) -> Option<usize> {
+        let count = u32_at(start, 0)? as usize;
+        Some((16 + 16 * count).next_multiple_of(128))
+    }
+
+    /// The head of a collection; what follows it in `bytes` is left out.
+    pub fn new(mut bytes: Vec<u8>) -> Option<Self> {
+        let len = Self::len_of(&bytes).filter(|&len| len <= bytes.len())?;
+        bytes.truncate(len);
+        Some(Self { bytes })
+    }
+
+    fn records(&self) -> impl Iterator<Item = &[u8; 16]> {
+        let count = u32_at(&self.bytes, 0).unwrap_or(0) as usize;
+        self.bytes[16..].as_chunks::<16>().0.iter().take(count)
+    }
+
+    /// Where the entries begin in the collection, in the order of the directory.
+    pub fn offsets(&self) -> impl Iterator<Item = usize> {
+        self.records()
+            .map(|r| self.bytes.len() + u32::from_le_bytes([r[0], r[1], r[2], r[3]]) as usize)
+    }
+
+    /// Their names.
+    pub fn names(&self) -> Vec<Cow<'_, str>> {
+        self.records()
+            .map(|r| decode_windows_1252(r[4..].split(|&byte| byte == 0).next().unwrap_or(&[])))
+            .collect()
+    }
+
+    /// A collection with one of the entries; `span` are its bytes up to the next one.
+    pub fn with_one(&self, index: usize, span: &[u8]) -> Option<Vec<u8>> {
+        let record = self.records().nth(index)?;
+        let mut out = 1u32.to_le_bytes().to_vec();
+        out.extend(&self.bytes[4..16]);
+        out.extend([0; 4]);
+        out.extend(&record[4..]);
+        out.resize(128, 0);
+        out.extend(span);
+        Some(out)
+    }
+
+    /// The collection without pixels: `headers` are the first [`Head::ENTRY`] bytes of each entry.
+    pub fn with_headers<'h>(&self, headers: impl Iterator<Item = &'h [u8]>) -> Vec<u8> {
+        let mut out = self.bytes.clone();
+        for (i, header) in headers.enumerate() {
+            let offset = (out.len() - self.bytes.len()) as u32;
+            out[16 + 16 * i..20 + 16 * i].copy_from_slice(&offset.to_le_bytes());
+            out.extend(header);
+            out.resize(self.bytes.len() + (i + 1) * Self::ENTRY, 0);
+        }
+        out
+    }
+
+    /// Bytes before the pixels of an entry.
+    pub const ENTRY: usize = ENTRY_HEADER_BYTES as usize;
 }
 
 /// What JavaScript's `String.prototype.trim` strips: `WhiteSpace` and `LineTerminator`, which differ from

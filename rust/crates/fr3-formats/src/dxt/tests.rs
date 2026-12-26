@@ -348,11 +348,6 @@ fn decodes_uncompressed_storages() {
         [0x97, 0xa8, 0xbd, 0, 0x10, 0x20, 0x30, 255]
     );
     assert_eq!(decode_r8g8b8t8(&[1, 2, 3]), Err(Error::InvalidPayloadSize("R8G8B8T8")));
-    assert_eq!(decode_a8r8g8b8(&[1, 2, 3, 4]).unwrap(), [3, 2, 1, 4]);
-    assert_eq!(
-        decode_a8r8g8b8(&[1, 2, 3, 4, 5]),
-        Err(Error::InvalidPayloadSize("A8R8G8B8"))
-    );
     assert_eq!(decode_r8g8b8(&[]).unwrap(), []);
     assert_eq!(
         Error::InvalidPayloadSize("R8G8B8").to_string(),

@@ -14,7 +14,7 @@ mod zlib;
 
 #[cfg(feature = "std-fs")]
 pub use dir::DirVfs;
-pub use zlib::{has_fr3_wrapper, unpack_fr3_resource};
+pub use zlib::{Unpacker, has_fr3_wrapper, unpack_fr3_resource};
 
 /// Lower-cases a game path, turns backslashes into slashes and drops leading slashes, like `normalizeGamePath`
 /// in `engine/src/vfs/types.ts`.

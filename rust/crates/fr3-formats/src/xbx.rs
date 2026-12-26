@@ -34,8 +34,7 @@ pub struct MeshPart<'a> {
     pub descriptor_extension: U32s<'a>,
     /// The triangle strips, each index below `vertex_count`.
     pub strips: Vec<U16s<'a>>,
-    /// Consecutive triangle triples with indices local to this part: the strips expanded by
-    /// [`expand_triangle_strip`].
+    /// Consecutive triangle triples with indices local to this part: the triangles of the strips.
     pub indices: Vec<u16>,
 }
 
@@ -191,13 +190,6 @@ fn append_strip_triangles(strip: &[u16], indices: &mut Vec<u16>) {
             indices.extend([a, c, b]);
         }
     }
-}
-
-/// A triangle strip's triangles as consecutive index triples. Like `expandTriangleStrip`.
-pub fn expand_triangle_strip(strip: &[u16]) -> Vec<u16> {
-    let mut indices = Vec::new();
-    append_strip_triangles(strip, &mut indices);
-    indices
 }
 
 /// How many extension words follow a part descriptor with flags `f` and `g`, like `readPart`: five for
