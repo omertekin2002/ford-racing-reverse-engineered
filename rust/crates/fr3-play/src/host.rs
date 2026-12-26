@@ -32,6 +32,8 @@ pub struct Picture {
     pub race: Option<RaceDraw>,
     /// The race has made a tick since the last picture.
     pub new_step: bool,
+    /// Drawn over the last picture: a page that does not cover the window shows it.
+    pub over_last: bool,
     /// The game does not wait until the display has taken it: with FR3AddOns no picture does that in a pass with a tick of its own but those between
     /// two ticks (P:a3b8).
     pub at_once: bool,
@@ -261,6 +263,7 @@ impl Host {
     pub fn draw(&self, picture: &Picture, target: &wgpu::TextureView) {
         let state = &mut *self.state_mut();
         let (race, list) = (picture.race.as_ref(), &picture.list);
+        state.renderer.keeps = picture.over_last;
         state.renderer.draw(target, state.window, race, picture.new_step, list);
     }
 }

@@ -405,11 +405,7 @@ impl Game {
             self.stand(row as usize);
         }
         self.race_sounds(ticked);
-        let replayed = self.live.as_ref().map_or(0, |l| match l.world.clock.replay_mode {
-            replay::mode::PLAYING => l.world.clock.replay_rate_index,
-            _ => 0,
-        });
-        self.pacing.end_tick(self.host.now(), replayed);
+        self.pacing.end_tick(self.host.now(), self.replayed_row());
         self.unseen_frames += self.pacing.frame_dt;
         if self.demo_is_over() {
             self.end_demo().await?;
@@ -452,11 +448,19 @@ impl Game {
         }
         self.show(picture).await;
         self.race_sounds(tick.is_some());
-        let length = self.pacing.end_of_pass(self.host.now(), 0);
+        let length = self.pacing.end_of_pass(self.host.now(), self.replayed_row());
         while let Some(until) = self.pacing.sleep(self.host.now(), length) {
             self.wait_until(until).await;
         }
         self.pacing.measure(self.host.now());
+    }
+
+    /// The recorded row of the tick of this pass (0x592c14), 0 without a replay: a pass lasts as long as that at least (0x4f926b, P:b91b).
+    fn replayed_row(&self) -> i32 {
+        self.live.as_ref().map_or(0, |l| match l.world.clock.replay_mode {
+            replay::mode::PLAYING => l.world.clock.replay_rate_index,
+            _ => 0,
+        })
     }
 
     /// 0x49a6a0 without a race.
@@ -500,6 +504,7 @@ impl Game {
         let mut picture = Picture::default();
         let list = &mut picture.list;
         let scenes = self.flow.show != Show::Page;
+        picture.over_last = !scenes;
         // the time of a race that stands still does not go on, whatever page is over it
         let seen_dt = if between.is_some() || self.new_step { dt } else { 0.0 };
         if let Some(live) = self.live.as_mut().filter(|_| scenes) {

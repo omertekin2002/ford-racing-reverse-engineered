@@ -196,6 +196,8 @@ pub struct OriginalRenderer {
     sun: [f32; 3],
     /// Flares of the last frame.
     drawn_flares: Vec<Flare>,
+    /// The next picture is drawn over the last one: without a race the original clears nothing (0x525960 with 8).
+    pub keeps: bool,
 }
 
 impl OriginalRenderer {
@@ -224,6 +226,7 @@ impl OriginalRenderer {
             race: None,
             sun: [0.0; 3],
             drawn_flares: Vec::new(),
+            keeps: false,
         }
     }
 
@@ -341,7 +344,7 @@ impl OriginalRenderer {
     ) -> Stats {
         let mut frame = Frame::new(&mut self.gpu, size);
         frame.target(Target::MAIN);
-        frame.clear(Some([0.0; 4]), true);
+        frame.clear((!self.keeps).then_some([0.0; 4]), true);
         self.parts.iter_mut().for_each(|part| part.begin_list());
         let mut scene_drawn = false;
         for (layer, prim) in &list.prims {

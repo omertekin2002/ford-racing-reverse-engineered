@@ -119,6 +119,7 @@ impl Game {
         }
         let mut picture = Picture {
             race: self.live.as_ref().map(|l| l.draw.clone()),
+            over_last: self.flow.show == Show::Page,
             ..Picture::default()
         };
         self.page_pass(self.pacing.frame_dt, &mut picture.list);
@@ -393,14 +394,10 @@ impl Game {
         self.flow.pending = race;
     }
 
-    /// 0x526990: a race of `DATA/ASCII/GAMEPLAY`.
+    /// 0x526990: a race of `DATA/ASCII/GAMEPLAY`. Its cars do not become the chosen ones: only a car page, a challenge and a cup's round call 0x49c780.
     pub(super) fn race_file(&mut self, path: &str) -> Result<fr3_career::race_setup::Race, String> {
         let text = (self.files.get)(&path.to_uppercase()).ok_or_else(|| format!("{path} is missing"))?;
-        let race = read_race_file(&self.career.content, &text)?;
-        for e in race.entrants.iter().filter(|e| e.player >= 0) {
-            self.flow.set_car(e.player as usize, e.car);
-        }
-        Ok(race)
+        read_race_file(&self.career.content, &text)
     }
 
     /// 0x49dbc0: a driver is chosen, with his records and volumes.

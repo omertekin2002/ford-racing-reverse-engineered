@@ -672,20 +672,17 @@ mod linux {
                     part.worst = (near, far, self.pass);
                 }
                 let bad = far * 4 + near;
-                if bad > self.bad * 2 + 8 || self.bad > 0 && bad == 0 {
+                let changed = bad > self.bad * 2 + 8;
+                if near >= 60 && (changed || have[0] == 2) && self.saved < most {
+                    self.saved += 1;
+                    let name = format!("{:05}_{}.png", self.pass, self.part);
+                    write_pictures(&out.join(name), size, port, &original)?;
+                }
+                if changed || self.bad > 0 && bad == 0 {
                     println!(
                         "pass {} {} module {}: {near} pixels differ, {far} by more than 16",
                         self.pass, self.part, have[1]
                     );
-                    if near >= 60 && self.saved < most {
-                        self.saved += 1;
-                        write_pictures(
-                            &out.join(format!("{:05}_{}.png", self.pass, self.part)),
-                            size,
-                            port,
-                            &original,
-                        )?;
-                    }
                     self.bad = bad;
                 } else if bad < self.bad / 2 {
                     self.bad = bad;
