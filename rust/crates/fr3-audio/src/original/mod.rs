@@ -417,7 +417,9 @@ impl Sound {
                     (ear.camera, ear.velocity) = (listener.camera, listener.velocity);
                 }
             }
-            sounds.ambience.update(&mut self.mixer, race);
+            for _ in 0..=u8::from(race.ticked) {
+                sounds.ambience.update(&mut self.mixer, race);
+            }
             sounds.cars.update(&mut self.mixer, race);
         }
         self.send();

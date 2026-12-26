@@ -187,6 +187,7 @@ fn replay(file: &[u8]) -> usize {
         }
         let (mode, race_state) = (w.i(), w.i());
         let race = RaceSound {
+            ticked: false,
             mode,
             race_state,
             cars: cars

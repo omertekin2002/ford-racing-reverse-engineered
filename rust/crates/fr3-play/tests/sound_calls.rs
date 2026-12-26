@@ -95,3 +95,13 @@ fn demo_race_after_the_title_was_left_alone() {
 fn pause_its_options_and_a_new_start() {
     compare("pause");
 }
+
+#[test]
+fn two_players_and_their_results() {
+    compare("split");
+}
+
+#[test]
+fn options_and_every_page_of_them() {
+    compare("options");
+}

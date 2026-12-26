@@ -210,6 +210,8 @@ pub struct Listener {
 /// Everything continuous that is heard in a race, once per pass.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RaceSound {
+    /// The pass had a tick, which has already updated the ambience once in the same state (0x49a7b6).
+    pub ticked: bool,
     /// All cars.
     pub cars: Vec<CarSound>,
     /// One per human, at least one.

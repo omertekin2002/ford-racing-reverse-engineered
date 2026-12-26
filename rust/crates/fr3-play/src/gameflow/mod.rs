@@ -388,10 +388,11 @@ impl Game {
 
     /// The rest of such a pass: the tick, or a picture without one when the race was stopped by the input just now.
     async fn race_pass(&mut self, row: i32) -> Result<(), String> {
+        let ticked = self.runs();
         if self.live.is_none() {
             // the race was taken down in this pass; the plugin leaves out the picture of the menu
             self.idle(self.pacing.tick_dt(row as usize));
-        } else if self.runs() {
+        } else if ticked {
             self.tick(row);
         } else {
             // the plugin leaves out the picture; the next pass makes one
@@ -403,7 +404,7 @@ impl Game {
             self.overlay(dt, &mut unseen);
             self.stand(row as usize);
         }
-        self.race_sounds();
+        self.race_sounds(ticked);
         let replayed = self.live.as_ref().map_or(0, |l| match l.world.clock.replay_mode {
             replay::mode::PLAYING => l.world.clock.replay_rate_index,
             _ => 0,
@@ -450,7 +451,7 @@ impl Game {
             self.stand(self.pacing.menu_tick().0);
         }
         self.show(picture).await;
-        self.race_sounds();
+        self.race_sounds(tick.is_some());
         let length = self.pacing.end_of_pass(self.host.now(), 0);
         while let Some(until) = self.pacing.sleep(self.host.now(), length) {
             self.wait_until(until).await;

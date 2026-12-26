@@ -7,9 +7,11 @@ use fr3_base::{Vec3, vec3};
 
 /// State of all cars and listeners after a tick, for the car sounds 0x4948d0 and the ambience.
 ///
-/// [`RaceSound::animated`] stays empty: the animated objects of the track belong to the renderer, and who has both fills it in.
+/// [`RaceSound::animated`] stays empty: the animated objects of the track belong to the renderer, and who has both fills it in. The caller knows whether a
+/// tick has just run.
 pub fn race_sound(w: &World) -> RaceSound {
     RaceSound {
+        ticked: false,
         cars: w.car_ids().map(|c| car(w, c)).collect(),
         listeners: listeners(w),
         mode: w.mode(),

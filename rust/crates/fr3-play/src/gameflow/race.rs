@@ -342,10 +342,11 @@ impl Game {
         self.take_output();
     }
 
-    /// Engines, tyres and ambience after the pass (0x4948d0).
-    pub(super) fn race_sounds(&mut self) {
+    /// Engines, tyres and ambience after the pass (0x4948d0). `ticked`: it had a tick.
+    pub(super) fn race_sounds(&mut self, ticked: bool) {
         let Some(live) = &self.live else { return };
         let mut race = race_sound(&live.world);
+        race.ticked = ticked;
         let objects = self.host.state().renderer.moving_objects();
         race.animated = objects.iter().map(|(_, [x, y, z])| vec3(*x, *y, *z)).collect();
         self.sound.race(&race);

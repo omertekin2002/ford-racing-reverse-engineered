@@ -121,7 +121,7 @@ impl Ambience {
         }
     }
 
-    /// The update of the sound entities (0x4dc100, 0x4dc050, 0x4dbee0), once per pass before the cars.
+    /// The update of the sound entities (0x4dc100, 0x4dc050, 0x4dbee0) before the cars, at the end of a tick and once more at the end of the pass.
     pub fn update(&mut self, mixer: &mut Mixer, race: &RaceSound) {
         // silent under trackside cameras (0x4dad70)
         let volume = |listener: usize, volume: f32| match race.listeners.get(listener) {
@@ -146,7 +146,8 @@ impl Ambience {
             if s.sound.looped == 0 {
                 // the second player's director comes first in the original's list
                 for (l, listener) in race.listeners.iter().enumerate().take(s.emitters.len()).rev() {
-                    let Some(car) = race.cars.iter().find(|c| c.car == listener.car) else {
+                    let car = race.cars.iter().find(|c| c.car == listener.car);
+                    let Some(car) = car.filter(|_| !listener.off) else {
                         continue;
                     };
                     if !near(s.sound.progress, car.u) {
