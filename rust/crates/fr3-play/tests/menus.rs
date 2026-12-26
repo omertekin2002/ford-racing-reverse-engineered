@@ -1,5 +1,6 @@
 //! Whole ways through the menus as the running original shows them: pages, moves of the focus, openings and closings, message boxes, cars, pages over a
-//! race. `examples/menu_walk.rs` compared every pass of them live, every pixel; what is kept of every tenth picture are the mean colours of 32 x 24 boxes.
+//! race. `examples/menu_walk.rs` compared every pass of them live, every pixel; what is kept of some
+//! (every so many, and the first ones of each page) are the mean colours of 32 x 24 boxes.
 #![cfg(not(target_arch = "wasm32"))]
 
 #[path = "menus/mod.rs"]
@@ -17,6 +18,8 @@ use menus::{Card, Recording};
 const MOST: f32 = 1.5;
 /// Pictures that are drawn before one that is compared: the light of sun and lamps goes by the picture before.
 const BEFORE: u32 = 2;
+/// Where the page changes: while the rewards begin, up to so many pictures lie over each other.
+const BEFORE_CHANGE: u32 = 10;
 
 fn repeat(name: &str, file: &[u8]) {
     let game = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../game");
@@ -61,11 +64,13 @@ fn repeat(name: &str, file: &[u8]) {
         pictures.peek().is_some()
     };
     let head = [hz, seed, language];
-    // while the rewards begin, pictures lie over each other: those before the one that is kept count too
     let kept: std::collections::BTreeSet<u32> = want
         .pictures
         .iter()
-        .flat_map(|p| p.0.saturating_sub(BEFORE)..=p.0)
+        .flat_map(|p| {
+            let regular = p.0.is_multiple_of(menus::EVERY);
+            p.0.saturating_sub(if regular { BEFORE } else { BEFORE_CHANGE })..=p.0
+        })
         .collect();
     // the picture of a pass is looked at in the next one
     let wanted = || kept.contains(&(pass.get() + 1));

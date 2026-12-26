@@ -411,3 +411,114 @@ Every place of a way is watched in every pass, so also each opening, each move o
 @out light 12 dark 45 light 12 dark 45 light 12 dark 45 light 12 dark 45 light 12 dark 45 light 12 dark 45 raceState=1 light
 @over module=58 60 dark 60 light 60 dark 60 light 40 dark 200 light 60
 @end 5
+
+== drivers_many   a driver in every place, long names, one is overwritten; save many
+@title 130 Return
+@drivers module=12 60 Down Down Down Down Down Down Down Down Down Down Up Up Up Up Up Up Up Up Up Up Up Down Down c 40 Left Right Return 30
+@name Down Down c 40 Left Return
+@name_entry module=9 30 BackSpace BackSpace BackSpace 'WWWWWWWWWWWWWWWWWW' 20 BackSpace 'x' Return
+@settings module=13 60 Down Right Return
+@main module=19 60 Return
+@single module=61 60 Down Down Down Return
+@details module=8 60 Return
+@summary module=14 90 Escape 40 Escape 40 Escape
+@main_2 module=19 40 Down Down Down Return
+@drivers_2 module=12 60 Escape 60
+
+== demo   the title waits until the demo comes: LOADING, the demo, a click ends it, LOADING; save all
+@title 130 dark 3440 light 20
+@loading 160
+@demo 40 dark 200 light 20 click=1 5
+@loading_back 20 module=62 60
+
+== split_race   a race for two with its LOADING, pause menu, controls of player 2, results and end; save all
+@title 130 dark Return
+@drivers module=12 60 Return
+@main module=19 60 Down Return
+@multi module=20 60 Return
+@help module=27 60 Return 40 Return
+@classes module=1 60 Down Return
+@cars_1 110 Right Right Return
+@cars_2 110 Right Return
+@locations module=63 60 Down Down Return 90
+@tracks Right 40 Return
+@race_options module=57 60 Return
+@loading light raceState=6 30 dark
+@race raceState=3 25 light 5 Escape
+@pause module=53 60 Down Down Return
+@options module=42 60 Up Return
+@controls module=46 60 Down Return
+@device module=48 60 Escape Escape
+@options_2 module=42 30 Escape
+@pause_2 module=53 30 Up Up Return
+@race_2 60 Escape 40 Up Return 30 Left Return
+@results module=58 won=1 finished=1 100 Return 90 Return
+@race_end module=56 60 Up Up Down Down Return 30 Left Return
+@back module=27 60
+
+== mouse   the pointer, the buttons and the wheel on the pages: nothing of it does anything but the wheel on the pages of cars and tracks; save all
+@title 60 point=3200240 20 click=1 20 click=3 60
+@title_2 Return
+@drivers module=12 60 point=1000200 20 click=1 30 point=3000260 click=1 30 click=3 30 c 40 point=3600300 click=1 40 Left Right click=1 20 Return 20 Return
+@main module=19 60 point=1500250 click=1 30 point=1500300 click=1 30 point=1500350 click=3 30 wheel=1 20 wheel=-1 20 Return
+@single module=61 60 Down Down Return
+@help module=3 60 click=1 20 Return 40 wheel=1 20 wheel=-1 20 click=1 20 Return
+@classes module=1 60 Down click=1 20 wheel=-1 20 Return
+@cars 110 point=2000250 click=1 30 wheel=-1 60 wheel=-1 60 wheel=1 60 click=3 30 Return
+@locations module=63 60 wheel=-1 20 Return
+@tracks 90 wheel=1 40 wheel=-1 60 click=1 30
+
+== language   the pages with names of cars and tracks for a new driver, a challenge, a race; for the other languages, whose texts have the names of his cars; without a save file
+@title 130 Return
+@driver_select module=12 40 Return
+@name_entry module=9 40 'Ann' Return
+@settings module=13 40 Return
+@main module=19 60 Return
+@single module=61 60 Return
+@cup_help module=7 60 Return 30 Right Right Return
+@cup_details module=6 60 c 30 Return
+@cup_car module=5 110 c 40 Right 40 Return
+@cup_intro module=66 80 Escape
+@cup_back 60 Escape 60 Escape 60 Escape
+@challenge module=61 40 Down Return
+@themes module=2 60 Return 30 Return 60 Right Right Return
+@instructions module=23 100 Right Escape
+@themes_2 module=2 60 Escape 40 Escape
+@collection module=61 40 Down Return
+@modes module=3 60 Return 40 Right Right Right Right Right Return
+@classes module=1 60 Down Return
+@cars 110 Right 30 c 40 Return
+@locations module=63 60 Return
+@tracks 110 Return
+@race_options module=57 60 Down Right Down Right Escape 40 Escape 40 Escape 40 Escape 40 Escape
+@details module=61 60 Down Return
+@driver module=8 60 Return
+@summary module=14 90 Escape
+@records_way module=8 30 Down Return
+@records module=74 60 Right Down Escape
+@trophies_way module=8 30 Down Return
+@trophies module=64 90 Down Return 40 Escape 30 Down Return 40 Escape 40 Escape 40 Escape
+@quick module=61 40 Escape
+@main_2 module=19 40 Up Return
+@race light 60 dark raceState=3 25 light 5 Escape
+@pause module=53 60 Down Down Down Return
+@rules module=52 60 Escape
+@pause_2 module=53 30 Up Up Return 30 Left Return
+@results module=58 won=0 finished=0 100 Return 90 Return
+@race_end module=56 60 Down Down Return 30 Left Return
+@main_3 module=19 60
+
+== damaged   a save file that is none: the box at the start; save a file of rubbish
+@title 130 Return 60 
+@page 100 Down Up Right Left Return 60
+@on 60 Return 90
+@on_2 60 Return 90
+
+== loading   LOADING and the start of a quick race, RESTART; save all
+@title 130 dark Return
+@drivers module=12 60 Return
+@main module=19 60 Up 40 light Return
+@loading raceState=6 90 Return raceState=3 25
+@race dark 100 light 5 Escape
+@pause module=53 60 Down Return 30 Left Return
+@again raceState=6 40

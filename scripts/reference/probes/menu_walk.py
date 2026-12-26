@@ -2,12 +2,12 @@
 """The finished pictures of the running original beside those of the port, after every pass of the main loop, on a way through the menus:
 rust/crates/fr3-play/examples/menu_walk.rs plays the script (its words are described there) in the port and hands the original the same keys and the same time.
 
-  menu_walk.py N SCRIPT OUT [--save FILE|none|new|half|last|all] [--size 640x480] [--hz 60] [--language 0] [--player NAME] [-- arguments of menu_walk.rs]
+  menu_walk.py N SCRIPT OUT [--save FILE|none|new|half|half7|last|many|all] [--size 640x480] [--hz 60] [--language 0] [--player NAME] [-- arguments of menu_walk.rs]
 
   menu_walk.py N serve FILE OUT        several ways one after the other: FILE has the arguments of one in each line, WAY [--save ..]; lines that are added while
                                        it runs count too. Ends when nothing has come for a minute.
 
-SCRIPT: a file, or a name in menu_walk.txt. OUT gets a picture for each place that differs: original, port, difference times 8. new, half, last, all: save files
+SCRIPT: a file, or a name in menu_walk.txt. OUT gets a picture for each place that differs: original, port, difference times 8. new, half, half7, last, many, all: save files
 that the port writes; they are the same start for both."""
 
 import os
@@ -197,7 +197,7 @@ def walk(n, name, out, opt, more, place, log=None):
             os.remove(f"{out}/{old}")
     program = os.environ.get("CARGO_TARGET_DIR", R + "/rust/target") + "/release/examples/menu_walk"
     save, size, hz, language = opt("--save", "none"), opt("--size", "640x480"), int(opt("--hz", 60)), int(opt("--language", 0))
-    if save in ("new", "half", "last", "all"):
+    if re.fullmatch(r"new|half\d*|last|many|all", save):
         subprocess.run([program, "--make", save, "--out", out + "/save", "--language", str(language)], cwd=R + "/rust", check=True)
         save = out + "/save"
     code = 1

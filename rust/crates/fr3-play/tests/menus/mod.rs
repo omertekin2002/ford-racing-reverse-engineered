@@ -22,7 +22,7 @@ use fr3_vfs::DirVfs;
 const WORK: i64 = COUNTS / 10_000;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
-/// Every so many passes a picture is kept.
+/// Every so many passes a picture is kept, and that of each pass in which the page changes.
 pub const EVERY: u32 = 10;
 /// A picture is kept as the mean colours of so many boxes, across and down.
 pub const BOXES: [usize; 2] = [32, 24];

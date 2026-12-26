@@ -310,6 +310,8 @@ mod linux {
         /// How the clocks were in the last pass.
         times: String,
         way: Vec<i32>,
+        /// The page or the kind of picture is another one since this pass.
+        changed: bool,
         failed: Option<String>,
         done: bool,
         recording: Recording,
@@ -515,6 +517,7 @@ mod linux {
             pictures: 0,
             times: String::new(),
             way: Vec::new(),
+            changed: false,
             failed: None,
             done: false,
             recording: Recording {
@@ -586,7 +589,8 @@ mod linux {
             // the race may have ended behind the status
             let stage = game.flow().stage as i32;
             let have = [stage, status.module, status.depth as i32, race_state];
-            if have[..] != self.way[..] {
+            self.changed = have[..] != self.way[..];
+            if self.changed {
                 println!(
                     "pass {} {}: stage, module, depth, race state {have:?}",
                     self.pass, self.part
@@ -721,9 +725,13 @@ mod linux {
             }
             let keys = host.state().keys();
             if let Some(m) = m {
-                // in every pass: the game takes Shift, Ctrl and Alt out of them
-                let bytes: Vec<u8> = keys.iter().map(|&k| if k { 0x80 } else { 0 }).collect();
-                m.0.write_at(&bytes, 0x8b_3000).expect("the original is gone");
+                // it gets them when it asks for them (`lockstep.py`): FR3AddOns looks into the buffer before that
+                let mut bits = [0u32; 8];
+                for k in (0..256).filter(|&k| keys[k]) {
+                    bits[k / 32] |= 1 << (k % 32);
+                }
+                m.write(CAVE + 0x2c, &[1]);
+                m.write(CAVE + 0x80, &bits);
             }
             Ok(())
         }
@@ -795,7 +803,7 @@ mod linux {
             let shown = std::mem::replace(&mut self.pictures, b) != b;
             if shown && self.pass > 1 && self.pass.is_multiple_of(every) && !port.is_empty() && !self.is_dark {
                 let original = m.picture(size)?;
-                if self.pass.is_multiple_of(EVERY) {
+                if self.pass.is_multiple_of(EVERY) || self.changed {
                     let boxes = menus::boxes(&original, size, [2, 1, 0]);
                     let boxes = boxes.iter().map(|m| m.round() as u8).collect();
                     (self.recording.pictures).push((self.pass, have[1] as u32, boxes));

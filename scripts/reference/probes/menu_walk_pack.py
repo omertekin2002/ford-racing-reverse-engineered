@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Packs what menu_walk.py has recorded as test data of rust/crates/fr3-play/tests/menus.rs.
 
-  menu_walk_pack.py OUT NAME [EVERY [WITHOUT,WITHOUT..]]     OUT: a folder of menu_walk.py; keeps the pictures of every EVERYth pass (a multiple of 10) but those
+  menu_walk_pack.py OUT NAME [EVERY [WITHOUT,WITHOUT..]]     OUT: a folder of menu_walk.py; keeps the pictures of every EVERYth pass (a multiple of 10) and of those in which the page changes, but not those
                                                               of the passes WITHOUT (pictures over pictures, which the test does not draw one by one)"""
 
 import os
@@ -24,7 +24,7 @@ def main(out, name, every="10", without=""):
     while at < len(data):
         number = struct.unpack_from("<I", data, at)[0]
         now = bytes((a + b) & 255 for a, b in zip(last, data[at + 8 : at + 8 + SIZE], strict=True))
-        if number % int(every) == 0 and number not in leave:
+        if (number % int(every) == 0 or number % 10) and number not in leave:
             packed += data[at : at + 8] + bytes((a - b) & 255 for a, b in zip(now, before, strict=True))
             before, count = now, count + 1
         last = now
