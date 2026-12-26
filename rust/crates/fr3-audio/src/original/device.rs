@@ -453,6 +453,18 @@ impl Device {
         }
     }
 
+    /// Goes on with `rate` frames per second, on another device of the system.
+    pub fn set_rate(&mut self, rate: u32) {
+        if rate == self.rate {
+            return;
+        }
+        let block = (rate / 100) as usize;
+        self.rate = rate;
+        self.block = vec![[0.0; 2]; block];
+        self.given = block;
+        self.scratch.converted = std::array::from_fn(|_| vec![0.0; block]);
+    }
+
     /// Frames per second.
     pub fn rate(&self) -> u32 {
         self.rate
