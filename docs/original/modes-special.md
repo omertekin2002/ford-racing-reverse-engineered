@@ -428,10 +428,13 @@ State 0x8e1760. Lap 0x4f6af0: lap++, last = current, best; when lap > laps: +0x1
   with two, intro and countdown of DRAFTING. In the pictures: target marker, marker of the other human, speed streaks, faded partners and rivals, change of cars, racing line, boost flame and blur, gates, tokens, flying +1 / -1, every banner and bonus.
   At least 99.99 % of the pixels are within 2 of 255, 99.7 % and more are equal. SANTA1F is the exception: up to 0.3 % differ where leaves of trees lie in one plane, and there the rounding of the depth decides (two parts of 2^24 more depth in the port change as many).
 
+- **Whole races with their pictures** (`fr3-play/tests/race_pictures.rs`, `probes/pictures-special_live.py`): here the port makes the race from the files, drives it with the same controls and draws every step the way the program does, messages, animations of the track and
+  effects included; at each picture every number of the world is compared with the original's memory, then the pixels. Other tracks and cars than above: results in `render-world.md` 11. Among them OVERTAKE won with 20 clean passes (GOOD!, AWESOME! .. with their +5 SECONDS), DRAFTING with several catches,
+  changes of car in RELAY with one and two humans, the last line in DRIVING_SKILLS and SECONDS_OUT, and all six modes with cars and cameras halfway between two ticks.
+
 RELAY, seen in the code, not reachable in the shipped races: 0x4f4710 does not test whether 0x4f5010 found the car among the runners. A waiting partner that drove a lap less 90 m before the change (30 s; the shortest such track has 1607 m) would send the event
 with slot -1 and write over the runner of team 1. The port ignores it.
 
 ## 9. Not determined
-- Not seen on the screen of the running game (the original's code in the emulator only): the OVERTAKE streak bonuses and a won OVERTAKE race.
 - The network race of section 8 was read from code only; it was not re-checked against the message layer (`multiplayer.md`).
 - The order of opponents (1.3) for fields the menus generate.

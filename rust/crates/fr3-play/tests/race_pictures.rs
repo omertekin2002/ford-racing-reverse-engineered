@@ -317,6 +317,10 @@ fn play(device: &wgpu::Device, queue: &wgpu::Queue, dir: &Path, name: &str, writ
         player.new_step |= player.exe;
         let after = drawn && !player.exe;
         let mut numbers = (!after).then(|| player.compare(tick)).flatten();
+        if player.exe {
+            let w = &mut player.live.world;
+            w.clock.set_tick(replay::coming_tick(w, player.row));
+        }
         // flares and blur look back at the pictures before
         const WARM: i64 = 10;
         let soon = |t: i64| player.states.iter().any(|s| s.0 == t.to_string());

@@ -139,11 +139,16 @@ def between(g, part):
     at, one = plugin(g) + 0x85A9, struct.pack("<I", plugin(g) + 0x38BF8)
     code = b"\x90" * 6 + b"\xf3\x0f\x10\x15" + one + b"\xc7\x04\x24" + struct.pack("<f", part or 0.0) + b"\xf3\x0f\x10\x1c\x24"
     code += b"\xe9" + struct.pack("<i", 0xBF - len(code) - 5)
+    # the way that a thing can go in a step (P:2d20) follows the pace of the machine (P:b9a0), up to 150 m: here that of the row 13
+    wait = plugin(g) + 0xB9A0
     if part is not None:
-        g.kept = g.rd(at, len(code))
+        g.kept, g.kept_wait = g.rd(at, len(code)), g.rd(wait, 5)
         g.wr(at, code)
+        g.wr(wait, b"\x90" * 5)
+        g.wr(plugin(g) + 0xC7F90, struct.pack("<q", 165000))
     else:
         g.wr(at, g.kept)
+        g.wr(wait, g.kept_wait)
     g.patch(plugin(g) + 0xBB95, *(b"\xeb\x10", b"\x3b\x1d")[:: 1 if part is not None else -1])
     g.patch(plugin(g) + 0xBC00, *(b"\xeb\x03", b"\xe9\x3e")[:: 1 if part is not None else -1])
 
@@ -199,6 +204,7 @@ def phases(g):
 
 def capture(g, name, spec, out, size):
     s = Live(g)
+    g.leave_race()  # a race that still runs writes its camera into the profile
     for o, v in ((CAMERA, spec["camera"]), (UNITS, spec["units"]), (MAP, 1)):
         g.setting(o, v)
     if "demo" in spec["race"]:
@@ -238,6 +244,8 @@ def film(s, name, spec, out, size):
     g.scripted()
     part = "part" in spec
     if part:
+        # 0: menus came before, and the exe's own loop makes the first picture and the first tick
+        head["paced"] = g.rd(plugin(g) + 0x46DF6, 1)[0]
         between(g, spec["part"])
         g.drawing(True)
     else:
@@ -281,6 +289,9 @@ def film(s, name, spec, out, size):
             g.controls(c, throttle=a, brake=b, steer=w, boost=m, handbrake=h)
         if shot:
             dump.state(str(n), g.rd)
+        if n == 1 and not part:  # time for this picture, which the plugin does not have when it took over with the step
+            time.sleep(0.03)
+            head["counted"] = head["age"] > 0 or g._f(plugin(g) + 0xC7F74) > 0
         if not part:
             drawing(g, spec["whole"] or any(is_shot(n + k) for k in range(WARM + 1)))
             picture(g, draw)
@@ -296,8 +307,6 @@ def film(s, name, spec, out, size):
             drawing(g, any(is_shot(n + 1 + k) for k in range(WARM + 1)))
         g.step(1)
         g.stepped = time.time()
-        if n == 0:  # time for the next picture, which the plugin does not have when it takes over with this step
-            head["counted"] = head["age"] > 0 or g._f(plugin(g) + 0xC7F74) > 0
         n += 1
     head.update(go=go, last=n, drives=drives, pictures=[t for t, new in seen])
     same = [t for t, new in seen if not new]
