@@ -534,8 +534,8 @@ driving on the first 44): every number equal, 99.994 % of the pixels within 2 on
 
 What still differs are single pixels where two surfaces lie in one plane (crossed leaves of trees, lamp glasses, the pin stripes of SUPERCHIEF, at most 0.15 % of a picture; which of them wins changes from step to step in the original too) and 1 or 2 of 255 on near
 ground: roundings of the two rasterisers. A track without a sun of its own shows the glint of the race before (4.7), so the probe hands its place over.
-**The special modes and split screen** (`probes/pictures-special_live.py`, the same test): OVERTAKE, DRAFTING, RACELINE, RELAY, DRIVING_SKILLS and SECONDS_OUT with one and two humans, RACING and RACING_BOOST with two; 680 pictures at 640x480, 136 at 1280x720, on 21 tracks.
-All numbers of the world are equal in every picture, particles included; 99.99 % of the pixels are within 2 of 255 on average, 99.71 % in the worst picture (leaves on SANTA1F), 99.92 % in the worst one elsewhere.
+**The special modes and split screen** (`probes/pictures-special_live.py`, the same test): OVERTAKE, DRAFTING, RACELINE, RELAY, DRIVING_SKILLS and SECONDS_OUT with one and two humans, RACING and RACING_BOOST with two; 680 pictures at 640x480, 136 at 1280x720, on 24 tracks.
+All numbers of the world are equal in every picture, particles included (but for a leftover of a light in two pictures that were recorded before the probe held the way per step, below); 99.99 % of the pixels are within 2 of 255 on average, 99.71 % in the worst picture (leaves on SANTA1F), 99.92 % in the worst one elsewhere.
 RACING_BOOST in split screen has 98.4 to 99.3 % while the blur runs (99.96 % within 8): it feeds on more pictures than the probe draws before one that it keeps. RACELINE, drawn whole, has 99.98 % there.
 
 A third of these scenes, and `halfway`, show **cars and cameras halfway between two steps**. There, too, everything is equal, the smoke of the exhausts included, which begins where the car was drawn last. For that the probe has to hold what the plugin takes from the pace of the machine: the part of the way, and how far a
