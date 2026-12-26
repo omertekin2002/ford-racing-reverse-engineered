@@ -82,7 +82,7 @@ impl Records {
             }
         }
         let rows = h.records(self.track, self.class as usize);
-        for (i, row) in rows.into_iter().enumerate().take_while(|(_, row)| row.used) {
+        for (i, row) in rows.into_iter().enumerate().take_while(|(_, row)| row.used != 0) {
             let texts = [(i + 1).to_string(), row.driver, row.car, row.time];
             for (id, text) in COLUMNS.into_iter().zip(texts) {
                 let o = Self::part(h, Self::place(h, i), id);

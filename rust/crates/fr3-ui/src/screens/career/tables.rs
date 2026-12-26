@@ -205,9 +205,10 @@ impl TrackRecords {
             h.tree.set_text(o, line);
         }
         for (i, row) in h.records(track, class as usize).into_iter().enumerate() {
-            let colour = if row.new { OWN_ROW } else { TABLE };
+            // exactly 1 for both; the page of all records asks for any mark
+            let colour = if row.new == 1 { OWN_ROW } else { TABLE };
             Self::add(h, PLACES, &(i + 1).to_string(), colour);
-            if row.used {
+            if row.used == 1 {
                 Self::add(h, DRIVERS, &row.driver, colour);
                 Self::add(h, CARS, &row.car, colour);
                 Self::add(h, TIMES, &row.time, colour);
@@ -231,8 +232,8 @@ impl TrackRecords {
 
 /// A row of the record tables as the pages write it.
 pub(super) struct RecordRow {
-    pub used: bool,
-    pub new: bool,
+    pub used: u8,
+    pub new: u8,
     pub driver: String,
     pub car: String,
     pub time: String,
@@ -247,8 +248,8 @@ impl Handle<'_, '_> {
             let record = &table[i];
             let (driver, _) = career.record_texts(record);
             RecordRow {
-                used: record.used != 0,
-                new: record.new != 0,
+                used: record.used,
+                new: record.new,
                 driver,
                 car: self.tree.texts.get(record.car).to_owned(),
                 time: lap_text(record.time),
