@@ -413,7 +413,7 @@ mod linux {
                 for result in career.profiles[0].cup_results[1..].iter_mut() {
                     *result = of(7) as i32;
                 }
-                career.cups[0].active = true;
+                career.cups[0].active = 1;
                 career.cups[0].cup = 2;
                 career.cups[0].car = career.content.car_by_name("MUSTANG_GT").map_or(0, |c| c as i32);
                 career.cups[0].rounds_raced = 1;
@@ -443,7 +443,7 @@ mod linux {
                 }
                 career.profiles[0].cup_results[2..].fill(1);
                 let first = career.content.cups[0].clone();
-                career.cups[0].active = true;
+                career.cups[0].active = 1;
                 career.cups[0].cup = 1;
                 career.cups[0].car = career.content.car_by_name("COBRA").map_or(0, |c| c as i32);
                 career.cups[0].rounds_raced = first.rounds.len() as i32 - 1;
