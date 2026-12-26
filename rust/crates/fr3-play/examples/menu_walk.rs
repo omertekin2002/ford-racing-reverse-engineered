@@ -638,7 +638,7 @@ mod linux {
                         self.note([kind::WAY, laps.to_bits()]);
                         host.state_mut().forced.push(Force::Way(laps, SPEED));
                         if let Some(m) = m {
-                            m.place(&world, laps, SPEED)?;
+                            m.place(world, laps, SPEED)?;
                         }
                     }
                     Step::Focus(focused) => {
@@ -717,7 +717,7 @@ mod linux {
                 self.forced.iter().for_each(|&f| m.force(f));
             }
             if self.pilot {
-                self.keys(host, drive(game.world().as_deref()));
+                self.keys(host, drive(game.world()));
             }
             let keys = host.state().keys();
             if let Some(m) = m {

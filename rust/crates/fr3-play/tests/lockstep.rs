@@ -3,7 +3,6 @@
 //! of the race; what it saw of the original is here as one number for each pass and one for the race in each pass.
 #![cfg(not(target_arch = "wasm32"))]
 
-mod common;
 #[path = "lockstep/mod.rs"]
 mod lockstep;
 #[path = "sounds/mod.rs"]
@@ -26,7 +25,7 @@ const START: &[u8] = include_bytes!("data/lockstep_start.bin");
 
 /// Repeats a recording and compares. Only the first difference is told: the others follow from it.
 fn repeat(name: &str, file: &[u8]) {
-    let Some(game) = common::game() else { return };
+    let Some(game) = sounds::game() else { return };
     let want = Recording::read(file);
     let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("lockstep_{name}_{}", std::process::id()));
     std::fs::create_dir_all(&out).unwrap();
@@ -105,7 +104,7 @@ fn repeat(name: &str, file: &[u8]) {
             game.host().state_mut().forced.push(Force::Way(laps, speed));
         }
     });
-    let result = capture::run_watched(common::card(size), script, seed, Some(Off::Everything), Some(watch));
+    let result = capture::run_watched(sounds::card(size), script, seed, Some(Off::Everything), Some(watch));
     let difference = difference.borrow_mut().take();
     assert!(difference.is_none(), "{name}: {}", difference.unwrap());
     result.unwrap();
