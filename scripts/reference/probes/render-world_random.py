@@ -49,6 +49,31 @@ CONSTANTS = {
 }
 
 
+def exact():
+    """Numbers with nine digits, which give every bit of an f32."""
+    trace.Tracer.fl = lambda t, p, n: " ".join(f"{x:.9g}" for x in (t.e.rf32(p, n) if n > 1 else [t.e.rf32(p)]))
+
+
+def cut(x):
+    """The f32 next to a number on the side of zero."""
+    (word,) = struct.unpack("<I", struct.pack("<f", x))
+    return struct.unpack("<f", struct.pack("<I", word - (abs(struct.unpack("<f", struct.pack("<f", x))[0]) > abs(x))))[0]
+
+
+def processor_angles(e):
+    """Sine and cosine (0x42cf90) as a processor has them: the emulator's FCOS gives 1 for angles below 1e-8 or so, where the 64 bits of the x87 are a little less."""
+
+    def both(e):
+        (angle, sine, cosine) = struct.unpack("<f2I", e.r(e.reg("esp") + 4, 12))
+        s, c = math.sin(angle), math.cos(angle)
+        if 6e-10 < abs(angle) < 1e-4:
+            c, s = min(c, math.nextafter(1, 0)), math.nextafter(s, 0) if abs(s) == abs(angle) else s
+        e.wf32(sine, cut(s))
+        e.wf32(cosine, cut(c))
+
+    e.hook(0x42CF90, both, pop=12)
+
+
 def camera(angles, position):
     yaw, pitch, roll = angles
     sy, cy, sp, cp = math.sin(yaw), math.cos(yaw), math.sin(pitch), math.cos(pitch)
@@ -156,7 +181,7 @@ def main():
     fade = "--fade" in a
     props = "--props" in a
     if "--exact" in a:
-        trace.Tracer.fl = lambda t, p, n: " ".join(f"{x:.9g}" for x in (t.e.rf32(p, n) if n > 1 else [t.e.rf32(p)]))
+        exact()
     a = [x for x in a if x not in ("--plain", "--fade", "--exact", "--props")]
     snap, out, count = a[0], a[1], int(a[2])
     if "--plain" in sys.argv:
@@ -164,6 +189,8 @@ def main():
     rnd = random.Random(seed)
     t = trace.Tracer(snap, None)
     e = t.e
+    if "--exact" in sys.argv:
+        processor_angles(e)
     track = e.r(0x894BEC, 32).split(b"\0")[0].decode().upper()
     state = dict(t.state)
     for a, n in ((0x63A034, "BLACK"), (0x7BA4F0, "PLAYER0"), (0x7BA4F4, "PLAYER1")):

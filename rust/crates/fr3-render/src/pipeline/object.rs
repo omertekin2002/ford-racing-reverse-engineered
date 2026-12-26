@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use super::gpu::{Constants, Cull, Draw, Factor, Frame, Gpu, MeshVertex, Module, Sampler, Shader, State, TexId, Write};
-use super::math::M4;
+use super::math::{M4, vec3};
 use super::model::{Children, Mesh, ModelSet, Node, Part, Shape, Skin, surface};
 use super::view::View;
 use fr3_base::{Real, r};
@@ -213,11 +213,14 @@ impl ObjectQueue {
         }
         let shape = &object.scene.set.shapes[object.shape];
         let centre = view.to_view(object.matrix.position());
-        let distance = super::math::length(centre);
+        let distance = vec3(centre).length();
         if distance * view.distance_factor > shape.far || !view.sees(centre, shape.radius) {
             return false;
         }
-        self.objects.push(Queued { object, distance });
+        self.objects.push(Queued {
+            object,
+            distance: distance.s(),
+        });
         true
     }
 
@@ -272,8 +275,8 @@ impl ObjectQueue {
 /// The rotation of a billboard: the camera's own axes with the roll taken out; the position stays (0x4401d0).
 fn face_camera(view: &View, matrix: &M4) -> M4 {
     let axes = &view.camera.0;
-    let roll = (-axes[0][1]).atan2(axes[1][1]);
-    M4::from_angles(0.0, 0.0, -roll, [0.0; 3])
+    let roll = (-r(axes[0][1])).atan2(axes[1][1]);
+    M4::from_angles(0.0, 0.0, (-roll).s(), [0.0; 3])
         .then(&view.camera.at([0.0; 3]))
         .at(matrix.position())
 }
@@ -380,8 +383,8 @@ struct Lists {
 /// Detail objects leave the solid pass at half their distance. From there on they fade: the opacity (0x440369, 0x440da0).
 fn detail_fade(view: &View, object: &Object, distance: f32) -> Option<f32> {
     let far = object.scene.set.shapes[object.shape].far;
-    let t = view.distance_factor.abs() * distance / far;
-    (object.detail && t >= 0.5).then(|| (1.0 - t.min(1.0)) * 2.0)
+    let t = (r(view.distance_factor.abs()) * distance / far).s();
+    (object.detail && t >= 0.5).then(|| ((Real::ONE - t.min(1.0)) * 2.0).s())
 }
 
 /// A translucent object: its meshes in drawing order.

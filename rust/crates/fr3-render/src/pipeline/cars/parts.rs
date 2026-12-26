@@ -2,6 +2,7 @@
 //! `render-cars.md` 3).
 
 use fr3_api::draw::CarDraw;
+use fr3_base::r;
 
 use crate::pipeline::math::M4;
 use crate::pipeline::model::{Children, ModelSet, Node, Shape};
@@ -11,7 +12,7 @@ use crate::pipeline::object::{NodeState, node_states};
 const PLACES: [&str; 4] = ["FRONT_LEFT", "FRONT_RIGHT", "BACK_LEFT", "BACK_RIGHT"];
 
 /// Direction and length of the suspension arms (0x4dc570).
-const ARMS: [f64; 4] = [-0.5, 0.5, -1.0, 1.0];
+const ARMS: [f32; 4] = [-0.5, 0.5, -1.0, 1.0];
 
 /// A pair of nodes of which one is shown.
 #[derive(Clone, Debug, Default)]
@@ -160,6 +161,8 @@ impl Parts {
         );
         for (i, draw) in car.wheels.iter().enumerate() {
             let axle = i / 2;
+            let radius = axles.radius[axle];
+            let height = (r(draw.travel) + radius).s();
             // 0x4dc6e0
             for &hub in &self.hubs[i] {
                 let hub = &mut states[hub];
@@ -168,7 +171,7 @@ impl Parts {
                     continue;
                 }
                 hub.angles[2] = draw.camber;
-                hub.position[1] = draw.travel + axles.radius[axle];
+                hub.position[1] = height;
                 let spacing = axles.spacing[axle];
                 if spacing != 0.0 {
                     hub.position[0] = if i % 2 == 0 { -spacing } else { spacing };
@@ -187,7 +190,7 @@ impl Parts {
                 wheel.show(&mut states, draw.moving);
             }
             if !car.ghost {
-                self.pose_arms(&mut states, i, draw.travel);
+                self.pose_arms(&mut states, i, height, radius);
             }
         }
         for &spoiler in &self.spoilers {
@@ -197,19 +200,19 @@ impl Parts {
     }
 
     /// 0x4dc570: the arms follow the hub; what holds the front ones does not turn with it.
-    fn pose_arms(&self, states: &mut [NodeState], wheel: usize, travel: f32) {
-        let roll = (f64::from(travel) / ARMS[wheel]).atan() as f32;
+    fn pose_arms(&self, states: &mut [NodeState], wheel: usize, height: f32, radius: f32) {
+        let roll = ((r(height) - radius) / ARMS[wheel]).atan().s();
         for (i, &arm) in self.arms[wheel].iter().enumerate() {
             states[arm].angles[2] = roll;
             let support = self.supports.get(wheel).and_then(|s| s.get(i));
             if let (Some(&support), Some(&hub)) = (support, self.hubs[wheel].get(i)) {
                 let [yaw, _, hub_roll] = states[hub].angles;
                 let t = M4::from_angles(yaw, 0.0, -hub_roll, [0.0; 3]).transpose();
-                let t = t.map(|row| row.map(f64::from));
+                let t = t.map(|row| row.map(r));
                 states[support].angles = [
-                    t[2][0].atan2(t[2][2]) as f32,
-                    -t[2][1].asin() as f32,
-                    -(-t[0][1]).atan2(t[1][1]) as f32,
+                    t[2][0].atan2(t[2][2]).s(),
+                    (-t[2][1].asin()).s(),
+                    (-(-t[0][1]).atan2(t[1][1])).s(),
                 ];
             }
         }

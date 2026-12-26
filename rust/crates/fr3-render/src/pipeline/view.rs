@@ -5,6 +5,7 @@ use fr3_base::{Real, r};
 
 use super::gpu::{Constants, Frame, Target};
 use super::math::{M4, dot, sub};
+use fr3_base::num::sin_cos;
 
 /// Fog of a track (`render-world.md` 4.6).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -79,14 +80,11 @@ pub struct View {
     pub lod_bias: f32,
     /// Fog is on: off for translucent surfaces and everything after them (fog mode 2).
     pub fog_on: bool,
-    /// World to view, rotation only: columns are the camera's axes (0x79d340).
-    rotation: M4,
     /// View to clip space (0x42a560).
     projection: M4,
     /// Scale and shift from there to the clip space of the whole target.
     pixels: [f32; 4],
-    /// cos, sin of the side planes, then of the top planes.
-    planes: [f32; 4],
+    borders: Borders,
 }
 
 /// Radians of a degree (0x55c81c).
@@ -142,10 +140,99 @@ fn size_factor(window: [u32; 2], rect: [u32; 4]) -> f32 {
     ((part(1) + part(0).s()) * 0.5).s().clamp(0.1, 2.0)
 }
 
+/// 0x57e21c
+const SHORT: f32 = -0.001;
+
 /// 0x515f00, 0x441570: left, top, width, height of the pixels of an area; every number is cut, not rounded.
 fn pixels([left, top, right, bottom]: [f32; 4]) -> [u32; 4] {
     let size = |from: f32, to: f32| (f64::from(to) - 0.001 - f64::from(from) + 0.99).max(1.0) as u32;
     [left as u32, top as u32, size(left, right), size(top, bottom)]
+}
+
+/// What decides whether something lies in the picture.
+#[derive(Clone, Copy, Debug)]
+pub struct Borders {
+    /// Cosine and sine of the side planes, then of top and bottom.
+    pub planes: [f32; 4],
+    /// Near plane, m.
+    pub near: f32,
+    /// World to view, rotation only: columns are the camera's axes (0x753640).
+    pub rotation: M4,
+}
+
+impl Borders {
+    const NONE: Self = Self {
+        planes: [0.0; 4],
+        near: 0.0,
+        rotation: M4::IDENTITY,
+    };
+
+    /// 0x43f300: the planes are those of a view two pixels larger. `area` is left, top, right, bottom in pixels; 0x515f00 takes a thousandth off its far ends.
+    pub fn new([left, top, right, bottom]: [f32; 4], [horizontal, vertical]: [f32; 2], near: f32, camera: &M4) -> Self {
+        let wide = |from: f32, to: f32, angle: f32| {
+            let size = r((r(to) + SHORT).s()) - from;
+            r(angle) / size * 2.0 + angle
+        };
+        let (side_sin, side_cos) = sin_cos((wide(left, right, horizontal) * 0.5).s());
+        // unlike the other one this sum was stored
+        let (top_sin, top_cos) = sin_cos((r(wide(top, bottom, vertical).s()) * 0.5).s());
+        let axes = &camera.0;
+        Self {
+            planes: [side_cos, side_sin, top_cos, top_sin],
+            near,
+            rotation: M4([
+                [axes[0][0], axes[1][0], axes[2][0], 0.0],
+                [axes[0][1], axes[1][1], axes[2][1], 0.0],
+                [axes[0][2], axes[1][2], axes[2][2], 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ]),
+        }
+    }
+
+    /// Whether a sphere in view space touches the picture (0x43f470; 0x43f4e0, which the cells use, comes to the same).
+    pub fn sees(&self, [x, y, z]: [f32; 3], radius: f32) -> bool {
+        let [side_cos, side_sin, top_cos, top_sin] = self.planes;
+        -radius <= z
+            && r(x.abs()) * side_cos - r(z) * side_sin <= radius
+            && r(y.abs()) * top_cos - r(z) * top_sin <= radius
+    }
+
+    /// Whether a mesh with this box and radius can be seen (0x43eed0). `centre` is its place in the axes of the camera; that of the matrix does not matter.
+    pub fn sees_box(&self, matrix: &M4, centre: [f32; 3], bounds: [f32; 6], radius: f32) -> bool {
+        let ([side_cos, side_sin, top_cos, top_sin], near) = (self.planes, self.near);
+        let crosses = |across: f32, cos: f32, sin: f32| {
+            let (across, inside) = ((r(across) * cos).s(), (r(-centre[2]) * sin + radius).s());
+            across < inside || -across < inside
+        };
+        let (side, top) = (
+            crosses(centre[0], side_cos, side_sin),
+            crosses(centre[1], top_cos, top_sin),
+        );
+        if r(near) + radius <= centre[2] && !side && !top {
+            return true;
+        }
+        let to_view = matrix.at([0.0; 3]).then(&self.rotation).at(centre);
+        let mut outside = 0x3fu32;
+        for corner in 0..8 {
+            let [x, y, z] = to_view.transform([
+                bounds[corner >> 2],
+                bounds[2 + (corner >> 1 & 1)],
+                bounds[4 + (corner & 1)],
+            ]);
+            let (side, across) = (r(z) * side_sin, r(x) * side_cos);
+            let (top, up) = (r(z) * top_sin, r(y) * top_cos);
+            let mut code = u32::from(side + across < 0.0);
+            code |= u32::from(side - across < 0.0) << 2;
+            code |= u32::from(top - up < 0.0) << 1;
+            code |= u32::from(top + up < 0.0) << 3;
+            code |= u32::from(z < near) << 5;
+            outside &= code;
+            if outside == 0 {
+                return true;
+            }
+        }
+        false
+    }
 }
 
 impl View {
@@ -179,10 +266,9 @@ impl View {
             fog,
             lod_bias: -1.0,
             fog_on: fog.colour >> 24 != 0,
-            rotation: M4::IDENTITY,
             projection: M4::IDENTITY,
             pixels: [0.0; 4],
-            planes: [0.0; 4],
+            borders: Borders::NONE,
         };
         // 0x4359b0, methods 3 and 4: an angle wider than that of the race camera brings nothing nearer for ground and
         // scenery.
@@ -193,7 +279,7 @@ impl View {
             factor
         };
         v.other_factor = (r(factor) * size_factor(size, rect)).s();
-        v.finish(size);
+        v.finish(size, [left, top, right, bottom]);
         v
     }
 
@@ -220,12 +306,11 @@ impl View {
             fog: Fog::default(),
             lod_bias,
             fog_on: false,
-            rotation: M4::IDENTITY,
             projection: M4::IDENTITY,
             pixels: [0.0; 4],
-            planes: [0.0; 4],
+            borders: Borders::NONE,
         };
-        v.finish(size);
+        v.finish(size, area);
         v
     }
 
@@ -244,19 +329,11 @@ impl View {
             other_factor: factor,
             ..main.clone()
         };
-        v.finish([256, 256]);
+        v.finish([256, 256], [0.0, 0.0, 256.0, 256.0]);
         v
     }
 
-    fn finish(&mut self, target: [u32; 2]) {
-        let axes = &self.camera.0;
-        self.rotation = M4([
-            [axes[0][0], axes[1][0], axes[2][0], 0.0],
-            [axes[0][1], axes[1][1], axes[2][1], 0.0],
-            [axes[0][2], axes[1][2], axes[2][2], 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ]);
-        let [horizontal, vertical] = self.angles.map(|a| f64::from(a) * 0.5);
+    fn finish(&mut self, target: [u32; 2], area: [f32; 4]) {
         self.projection = projection(self.range, self.angles);
         // Direct3D 9 puts x = -1 at pixel position left, which is the centre of the first pixel.
         let [w, h] = target.map(f64::from);
@@ -270,11 +347,7 @@ impl View {
             ((2.0 * x + vw) / w - 1.0) as f32,
             (1.0 - (2.0 * y + vh) / h) as f32,
         ];
-        // 0x43f300: the planes for visibility are those of a view two pixels larger.
-        let wide = |angle: f64, pixels: u32| (angle * (1.0 + 2.0 / f64::from(pixels))).sin_cos();
-        let (side_sin, side_cos) = wide(horizontal, self.rect[2]);
-        let (top_sin, top_cos) = wide(vertical, self.rect[3]);
-        self.planes = [side_cos, side_sin, top_cos, top_sin].map(|x| x as f32);
+        self.borders = Borders::new(area, self.angles, self.range[0], &self.camera);
     }
 
     /// To be called when ground and scenery are queued: props, cars and faded surfaces use the general factor.
@@ -342,49 +415,24 @@ impl View {
 
     /// The planes of the picture's borders (0x7535b0): cosine and sine for the sides, then for top and bottom.
     pub fn planes(&self) -> [f32; 4] {
-        self.planes
+        self.borders.planes
     }
 
-    /// Whether a sphere in view space touches the picture (0x43f470).
-    pub fn sees(&self, [x, y, z]: [f32; 3], radius: f32) -> bool {
-        let [side_cos, side_sin, top_cos, top_sin] = self.planes;
-        -radius <= z && x.abs() * side_cos - z * side_sin <= radius && y.abs() * top_cos - z * top_sin <= radius
+    /// Whether a sphere in view space touches the picture.
+    pub fn sees(&self, centre: [f32; 3], radius: f32) -> bool {
+        self.borders.sees(centre, radius)
     }
 
-    /// Whether a mesh with this box and radius can be seen (0x43eed0). `centre` is its place in the axes of the camera; that of the matrix does not matter.
+    /// Whether a mesh with this box and radius can be seen. `centre` is its place in the axes of the camera; that of the matrix does not matter.
     pub fn sees_box(&self, matrix: &M4, centre: [f32; 3], bounds: [f32; 6], radius: f32) -> bool {
-        let [side_cos, side_sin, top_cos, top_sin] = self.planes;
-        let near = self.range[0];
-        let crosses = |across: f32, inside: f32| across < inside || -across < inside;
-        let side = crosses(centre[0] * side_cos, -centre[2] * side_sin + radius);
-        let top = crosses(centre[1] * top_cos, -centre[2] * top_sin + radius);
-        if near + radius <= centre[2] && !side && !top {
-            return true;
-        }
-        let mut outside = 0x3fu32;
-        for corner in 0..8 {
-            let p = matrix.rotate([
-                bounds[corner >> 2],
-                bounds[2 + (corner >> 1 & 1)],
-                bounds[4 + (corner & 1)],
-            ]);
-            let p = self.camera.rotate_back(p);
-            let [x, y, z] = [p[0] + centre[0], p[1] + centre[1], p[2] + centre[2]];
-            let mut code = u32::from(x * side_cos + z * side_sin < 0.0);
-            code |= u32::from(-x * side_cos + z * side_sin < 0.0) << 2;
-            code |= u32::from(z * top_sin - y * top_cos < 0.0) << 1;
-            code |= u32::from(z * top_sin + y * top_cos < 0.0) << 3;
-            code |= u32::from(z < near) << 5;
-            outside &= code;
-        }
-        outside == 0
+        self.borders.sees_box(matrix, centre, bounds, radius)
     }
 
     /// Constant registers of a mesh whose matrix is relative to the eye: 2 fog, 3..6 to clip space, 7..10 to view space, 22 from there to the pixels of the view
     /// (0x45aef0 and its sisters).
     pub fn constants(&self, matrix: &M4) -> Constants {
         let mut c = Constants::default();
-        let view = M4(matrix.then(&self.rotation).transpose());
+        let view = M4(matrix.then(&self.borders.rotation).transpose());
         c.set(7, &view.0);
         c.set(3, &M4(self.projection.transpose()).then(&view).0);
         c.0[22] = self.pixels;

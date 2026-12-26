@@ -1,6 +1,7 @@
 //! The draw calls for cars against those that the original gave to Direct3D 9: shadow pictures, shadows on the ground,
 //! cars, glass, and the lamps that it handed to its flare list. The data come from
 //! `scripts/reference/probes/render-cars_draws.py`: cars in random poses, lights and opacities with random cameras.
+//! Those with `_exact-` in their name (`--exact`) are compared bit for bit.
 //! The files `render-cars_race-*` are pictures in the course of a race; there the port's own simulation says what is drawn, from the state of the original's.
 //! No graphics hardware is needed.
 
@@ -23,6 +24,8 @@ use fr3_sim::draw::race_draw;
 #[derive(Clone, Debug)]
 struct Call {
     text: String,
+    /// The original's numbers have all their digits (`--exact`): they are compared bit for bit.
+    exact: bool,
     /// Registers 3 to 6, then those of the shader. NaN where the original's are not known or not used.
     numbers: Vec<f32>,
 }
@@ -126,6 +129,7 @@ fn call(renderer: &OriginalRenderer, pass: u8, d: &Draw, scene: &SceneFile, pict
     numbers.extend(c[5].iter().chain(&c[6]));
     numbers.extend(c.iter().flatten());
     Call {
+        exact: false,
         text: if depth_only {
             format!("{pass} * {} {}", count / 3, state(d))
         } else {
@@ -185,7 +189,7 @@ fn port(renderer: &mut OriginalRenderer, scene: &SceneFile, draw: &RaceDraw) -> 
 }
 
 /// A draw of the original.
-fn original(line: &str) -> Option<Call> {
+fn original(line: &str, exact: bool) -> Option<Call> {
     let mut parts = line.split(" | ");
     let words: Vec<&str> = parts.next()?.split(' ').collect();
     let (samplers, registers) = (parts.next()?, parts.next()?);
@@ -234,6 +238,7 @@ fn original(line: &str) -> Option<Call> {
             format!("{pass} {family} {texture} {count} {state} {sampler}{environment}")
         },
         numbers: all,
+        exact,
     })
 }
 
@@ -264,7 +269,13 @@ fn difference(a: &Call, b: &Call) -> Option<String> {
         } else {
             size
         };
-        if !x.is_nan() && (x - y).abs() > 3e-5 * size.max(1.0) + 1e-5 {
+        // 0 and -0 are the same
+        let wrong = if a.exact {
+            x != y
+        } else {
+            (x - y).abs() > 3e-5 * size.max(1.0) + 1e-5
+        };
+        if !x.is_nan() && wrong {
             let place = if i < 16 {
                 format!("m{}.{}", i / 4, i % 4)
             } else {
@@ -310,7 +321,8 @@ fn compare(renderer: &mut OriginalRenderer, path: &Path) -> (usize, Vec<String>)
             }
         }
     }
-    let theirs: Vec<Call> = is("draw ").lines().filter_map(original).collect();
+    let exact = path.to_str().unwrap().contains("_exact-");
+    let theirs: Vec<Call> = is("draw ").lines().filter_map(|l| original(l, exact)).collect();
     let mut out = Vec::new();
     for pass in ["1", "3", "4", "8", "9"] {
         let of = |all: &[Call]| -> Vec<Call> {
@@ -344,6 +356,7 @@ fn compare(renderer: &mut OriginalRenderer, path: &Path) -> (usize, Vec<String>)
         let (a, b): (Vec<&str>, Vec<&str>) = (a.split(' ').collect(), b.split(' ').collect());
         let close = a.iter().zip(&b).enumerate().all(|(i, (x, y))| match i {
             0 | 7 => x == y,
+            _ if exact => x.parse::<f32>().unwrap() == y.parse::<f32>().unwrap(),
             1..=3 => (x.parse::<f32>().unwrap() - y.parse::<f32>().unwrap()).abs() < 4e-4,
             _ => (x.parse::<f32>().unwrap() - y.parse::<f32>().unwrap()).abs() < 1e-6,
         });

@@ -2,7 +2,7 @@
 //! for bit: on the ground near the camera a corner that is off by the last bit moves the texture by a visible step.
 
 use fr3_base::num::{mul_add_s, product};
-use fr3_base::{Mat, Vec3, Vec4, r};
+use fr3_base::{Mat, Real, Vec3, Vec4, r};
 
 /// A 4x4 matrix in the original's layout.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -85,28 +85,45 @@ impl M4 {
         array(self.narrow().unrotate(vec3(v)))
     }
 
-    /// Inverse of a matrix of any scale (0x435470).
+    /// Inverse of any matrix, by its cofactors (0x435470).
     #[must_use]
     pub fn inverse(&self) -> Self {
-        let m = self.0.map(|row| row.map(f64::from));
-        let cofactor = |r: usize, c: usize| {
-            let (r1, r2) = ((r + 1) % 3, (r + 2) % 3);
-            let (c1, c2) = ((c + 1) % 3, (c + 2) % 3);
-            m[r1][c1] * m[r2][c2] - m[r1][c2] * m[r2][c1]
+        let m = &self.0;
+        // 0x435880, without row r and column c
+        let minor = |r_out: usize, c_out: usize| {
+            let [i, j, k] = others(r_out);
+            let [a, b, c] = others(c_out).map(|c| [m[i][c], m[j][c], m[k][c]]);
+            determinant([a, b, c])
         };
-        let det: f64 = (0..3).map(|c| m[0][c] * cofactor(0, c)).sum();
-        let mut out = [[0.0f64; 4]; 4];
-        for (r, row) in out.iter_mut().enumerate().take(3) {
-            for (c, cell) in row.iter_mut().enumerate().take(3) {
-                *cell = cofactor(c, r) / det;
-            }
-        }
-        for c in 0..3 {
-            out[3][c] = -(0..3).map(|i| m[3][i] * out[i][c]).sum::<f64>();
-        }
-        out[3][3] = 1.0;
-        Self(out.map(|row| row.map(|x| x as f32)))
+        // 0x4354d0
+        let adjoint: [[f32; 4]; 4] = std::array::from_fn(|row| {
+            std::array::from_fn(|column| {
+                let x = minor(column, row);
+                if (row + column) % 2 == 0 { x } else { -x }.s()
+            })
+        });
+        // 0x435780
+        let mut sum = (minor(0, 0) * m[0][0]).s();
+        sum = (-(minor(0, 1) * m[0][1]) + sum).s();
+        sum = (minor(0, 2) * m[0][2] + sum).s();
+        let sum = (-(minor(0, 3) * m[0][3]) + sum).s();
+        let each = Real::ONE / sum;
+        Self(adjoint.map(|row| row.map(|x| (r(x) * each).s())))
     }
+}
+
+/// 0..4 without one of them.
+fn others(out: usize) -> [usize; 3] {
+    std::array::from_fn(|i| i + usize::from(i >= out))
+}
+
+/// 0x435880: every partial sum is stored.
+fn determinant([a, b, c]: [[f32; 3]; 3]) -> Real {
+    // 0x4358e0
+    let two = |p: f32, q: f32, s: f32, t: f32| product(p, t) - product(q, s);
+    let sum = (two(b[1], b[2], c[1], c[2]) * a[0]).s();
+    let sum = (-(two(a[1], a[2], c[1], c[2]) * b[0]) + sum).s();
+    two(a[1], a[2], b[1], b[2]) * c[0] + sum
 }
 
 impl From<&Mat> for M4 {
@@ -116,7 +133,8 @@ impl From<&Mat> for M4 {
     }
 }
 
-fn vec3([x, y, z]: [f32; 3]) -> Vec3 {
+/// As a vector of `fr3_base`.
+pub fn vec3([x, y, z]: [f32; 3]) -> Vec3 {
     Vec3::new(x, y, z)
 }
 
@@ -147,4 +165,9 @@ pub fn length(v: [f32; 3]) -> f32 {
 /// Unit vector; zero stays zero (0x42b6d0).
 pub fn normalise(v: [f32; 3]) -> [f32; 3] {
     array(vec3(v).unit())
+}
+
+/// Unit vector by the length on the stack, without a test for zero (0x42b690).
+pub fn unit_fast(v: [f32; 3]) -> [f32; 3] {
+    array(vec3(v).unit_fast())
 }

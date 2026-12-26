@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Draw calls of the ORIGINAL for cars in random poses, lights, opacities and cameras: test data for fr3-render.
 
-  venv/bin/python render-cars_draws.py SNAPSHOT OUTPREFIX COUNT [--seed S] [--plain]
+  venv/bin/python render-cars_draws.py SNAPSHOT OUTPREFIX COUNT [--seed S] [--plain] [--exact]
 Runs the drawing code of a race snapshot in the emulator. OUTPREFIX_<i>.txt has the scene file (render-world_pictures.py, car lines: car_lines) and then
   draw PASS TARGET VS TEXTURES TRIANGLES STATE c3..c6 | SAMPLERS | REGISTERS      as render-world_random.py, passes 3 shadow pictures, 4 shadows on the ground, 8 cars, 9 glass
   flare KIND x y z  dx dy dz  ARGB SIZE                                           what is given to 0x46edd0
-Textures of cars are SET#NUMBER, since the pictures of all liveries have the same name. Case 0 is the state of the snapshot, --plain makes only that.
+Textures of cars are SET#NUMBER, since the pictures of all liveries have the same name. Case 0 is the state of the snapshot, --plain makes only that. --exact: numbers with nine digits, which give every bit of an f32.
 Random: liveries, poses of hubs and wheels, lamps, flames, spoiler (inputs of 0x4dc1e0, which then poses the parts), opacity per view, light, height, place, hidden own car, cameras near a car."""
 
 import importlib.util
@@ -283,7 +283,9 @@ def main():
         seed = int(a[i + 1])
         del a[i : i + 2]
     plain = "--plain" in a
-    a = [x for x in a if x != "--plain"]
+    if "--exact" in a:
+        world.exact()
+    a = [x for x in a if x not in ("--plain", "--exact")]
     snap, out, count = a[0], a[1], 1 if plain else int(a[2])
     rnd = random.Random(seed)
     t = trace.Tracer(snap, None)
@@ -291,6 +293,8 @@ def main():
     m = Memory(e.r)
     e.wu32(0x81F608, 0)
     name_textures(t)
+    if "--exact" in sys.argv:
+        world.processor_angles(e)
     # the smoke of the exhaust needs the particle system and does not concern the car
     e.hook(0x4DCA60, lambda e: 0)
     e.save()

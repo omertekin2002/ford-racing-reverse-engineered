@@ -43,7 +43,8 @@ impl Projector {
         // The game takes a thousandth of a pixel off at the right and at the bottom.
         let end = |from: f32, size: f32| (r(from) + size - 0.001f32).s();
         let row = |i: usize| Vec3::new(view.camera.0[i][0], view.camera.0[i][1], view.camera.0[i][2]);
-        let focal = |size: f32, angle: f32| ((f64::from(size) * 0.5) / (f64::from(angle) * 0.5).tan()) as f32;
+        // 0x4359ee
+        let focal = |size: f32, angle: f32| (r(size) / ((r(angle) * 0.5).tan() * 2.0)).s();
         Self {
             camera: fr3_base::Mat {
                 right: row(0),

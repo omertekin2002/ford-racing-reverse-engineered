@@ -127,6 +127,8 @@ class Tracer:
             if not ex:
                 continue  # the plugin (and the ntdll thunks) have no export name table: run them for real
             nn, fa, na, oa = e.ru32(b + ex + 24, 4)
+            if nn > 0x10000:
+                continue  # not a table that is in memory
             try:
                 if nn:
                     nd = struct.unpack(f"<{nn}H", e.r(b + oa, 2 * nn))

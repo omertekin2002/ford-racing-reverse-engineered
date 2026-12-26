@@ -2,7 +2,7 @@
 
 use fr3_formats::scene::{SceneCamera, SceneNamedRecord, SceneRangeBand};
 
-use fr3_base::num::Real;
+use fr3_base::num::{Real, product, r, sin_cos};
 
 use super::math::M4;
 
@@ -161,49 +161,67 @@ impl Animation {
 /// Rotation about three axes in the order that the exporter wrote down, angles in degrees; the position has its x
 /// mirrored (0x4350c0).
 pub fn joint_matrix(order: u8, angles: [f32; 3], position: [f32; 3]) -> M4 {
-    let radians = angles.map(|a| f64::from(a * 0.017_453_293));
-    let (s1, c1) = (-radians[0]).sin_cos();
-    let (s2, c2) = (-radians[1]).sin_cos();
-    let (s3, c3) = radians[2].sin_cos();
+    let radians = angles.map(|a| r(a) * 0.017_453_292f32);
+    let (s1, c1) = sin_cos((-radians[0]).s());
+    let (s2, c2) = sin_cos((-radians[1]).s());
+    let (s3, c3) = sin_cos(radians[2].s());
+    let of = |a: f32, b: f32| product(a, b).s();
+    let (ss12, sc12, cs12, cc12) = (of(s1, s2), of(s1, c2), of(c1, s2), of(c1, c2));
+    let (ss13, sc13, cs13, cc13) = (of(s1, s3), of(s1, c3), of(c1, s3), of(c1, c3));
+    let (ss23, sc23, cs23, cc23) = (of(s2, s3), of(s2, c3), of(c2, s3), of(c2, c3));
+    // a + b * c, a - b * c
+    let plus = |a: f32, b: f32, c: f32| (product(b, c) + a).s();
+    let minus = |a: f32, b: f32, c: f32| (r(a) - product(b, c)).s();
     let rows = match order {
         1 => [
-            [c2 * c3, -s3 * c1 * c2 - s1 * s2, s1 * c2 * s3 - c1 * s2],
-            [s3, c1 * c3, -s1 * c3],
-            [s2 * c3, s1 * c2 - c1 * s2 * s3, s1 * s2 * s3 + c1 * c2],
+            [cc23, minus(-ss12, s3, cc12), minus(-cs12, sc12, -s3)],
+            [s3, cc13, -sc13],
+            [sc23, minus(sc12, cs12, s3), plus(cc12, ss12, s3)],
         ],
         2 => [
-            [s1 * s2 * s3 + c2 * c3, -c1 * s3, s1 * c2 * s3 - s2 * c3],
-            [c2 * s3 - s1 * s2 * c3, c1 * c3, -s2 * s3 - s1 * c2 * c3],
-            [c1 * s2, s1, c1 * c2],
+            [plus(cc23, ss12, s3), -cs13, minus(-sc23, sc12, -s3)],
+            [minus(cs23, ss12, c3), cc13, minus(-ss23, sc12, c3)],
+            [cs12, s1, cc12],
         ],
         3 => [
-            [c2 * c3, -s3, -s2 * c3],
-            [c1 * c2 * s3 - s1 * s2, c1 * c3, -c1 * s2 * s3 - s1 * c2],
-            [s1 * c2 * s3 + c1 * s2, s1 * c3, c1 * c2 - s1 * s2 * s3],
+            [cc23, -s3, -sc23],
+            [minus(-ss12, cc12, -s3), cc13, minus(-sc12, cs12, s3)],
+            [plus(cs12, sc12, s3), sc13, minus(cc12, ss12, s3)],
         ],
         4 => [
-            [c2 * c3 - s1 * s2 * s3, -c2 * s3 - s1 * s2 * c3, -c1 * s2],
-            [c1 * s3, c1 * c3, -s1],
-            [s1 * c2 * s3 + s2 * c3, s1 * c2 * c3 - s2 * s3, c1 * c2],
+            [minus(cc23, ss12, s3), minus(-cs23, ss12, c3), -cs12],
+            [cs13, cc13, -s1],
+            [plus(sc23, sc12, s3), minus(-ss23, sc12, -c3), cc12],
         ],
         5 => [
-            [c2 * c3, -c1 * s3 - s1 * s2 * c3, s1 * s3 - c1 * s2 * c3],
-            [c2 * s3, c1 * c3 - s1 * s2 * s3, -s1 * c3 - c1 * s2 * s3],
-            [s2, s1 * c2, c1 * c2],
+            [cc23, minus(-cs13, ss12, c3), minus(ss13, cs12, c3)],
+            [cs23, minus(cc13, ss12, s3), minus(-sc13, cs12, s3)],
+            [s2, sc12, cc12],
         ],
         _ => [
-            [c2 * c3, -c2 * s3, -s2],
-            [c1 * s3 - s1 * s2 * c3, s1 * s2 * s3 + c1 * c3, -s1 * c2],
-            [c1 * s2 * c3 + s1 * s3, s1 * c3 - c1 * s2 * s3, c1 * c2],
+            [cc23, -cs23, -s2],
+            [minus(cs13, ss12, c3), plus(cc13, ss12, s3), -sc12],
+            [plus(ss13, cs12, c3), minus(sc13, cs12, s3), cc12],
         ],
     };
     let mut m = M4::IDENTITY;
-    for (r, row) in rows.iter().enumerate() {
-        for (c, x) in row.iter().enumerate() {
-            m.0[r][c] = *x as f32;
-        }
+    for (to, row) in m.0.iter_mut().zip(rows) {
+        to[..3].copy_from_slice(&row);
     }
     m.at([-position[0], position[1], position[2]])
+}
+
+/// 0x434750: the matrix of a joint at rest is mirrored in x: taken apart into angles, built again and turned round.
+pub fn rest_inverse(rest: &M4) -> M4 {
+    let m = |row: usize, column: usize| r(rest.0[row][column]);
+    let [x, y, z] = rest.position();
+    M4::from_angles(
+        (-m(2, 0).atan2(m(2, 2))).s(),
+        m(2, 1).asin().s(),
+        (-(-m(0, 1)).atan2(m(1, 1))).s(),
+        [-x, y, z],
+    )
+    .inverse()
 }
 
 /// A named path of a shape (0x68-byte records of the original): a camera or the movement of an object.
@@ -287,19 +305,13 @@ impl Joint {
             |i: usize| u32::from_le_bytes(record.raw[i * 4..i * 4 + 4].try_into().expect("four bytes of the 108"));
         let float = |i| f32::from_bits(word(i));
         let order = (word(0) >> 1 & 0xf) as u8;
-        // The matrix at rest is mirrored in x: taken apart into angles and built again (0x434750).
-        let m = |i: usize| f64::from(float(5 + i));
-        let rest = M4::from_angles(
-            -m(8).atan2(m(10)) as f32,
-            m(9).asin() as f32,
-            -(-m(1)).atan2(m(5)) as f32,
-            [-float(17), float(18), float(19)],
-        );
+        let row = |i: usize| [float(i), float(i + 1), float(i + 2), 0.0];
+        let rest = M4([row(5), row(9), row(13), [float(17), float(18), float(19), 1.0]]);
         Self {
             index: word(1) as usize,
             order,
             animation: (word(4) != u32::MAX).then_some(word(4) as usize),
-            unbind: rest.inverse(),
+            unbind: rest_inverse(&rest),
             base: joint_matrix(order, [float(24), float(25), float(26)], [0.0; 3]),
             position: [float(21), float(22), float(23)],
             children: record.children.iter().map(Self::new).collect(),

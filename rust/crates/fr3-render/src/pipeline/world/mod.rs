@@ -16,11 +16,11 @@ pub mod post;
 use std::sync::Arc;
 
 use fr3_api::draw::{PropDraw, PropModel};
-use fr3_base::r;
+use fr3_base::{Real, r};
 
 use super::Files;
 use super::gpu::{Frame, Gpu, Sampler, TexId};
-use super::math::M4;
+use super::math::{M4, vec3};
 use super::model::{ModelSet, Placed};
 use super::object::{Lighting, Look, Object, ObjectQueue, Scene, Translucents};
 use super::view::{Fog, View, ViewKind};
@@ -331,7 +331,7 @@ impl World {
         // Only cells with ground know the areas.
         let cell = self.grid.cell_at(position)?;
         self.grid.cell(cell).sector.as_ref()?;
-        let low = [0, 1].map(|i| cell[i] as f32 * self.grid.size + self.grid.origin[i]);
+        let low = [0, 1].map(|i| (r(cell[i] as f32) * self.grid.size + self.grid.origin[i]).s());
         let high = low.map(|x| x + self.grid.size);
         let [px, _, pz] = position.map(f64::from);
         let inside = |t: &[[f32; 2]; 3]| {
@@ -550,14 +550,18 @@ impl ModeProps {
                 continue;
             };
             let matrix = M4::from(&prop.matrix);
-            let distance = super::math::length(super::math::sub(matrix.position(), eye));
-            if distance * distance >= 22500.0 {
+            let square = vec3(eye).distance_squared(vec3(matrix.position()));
+            if square >= 22500.0 {
                 continue;
             }
+            let distance = square.sqrt().s();
             let mut object = Object::new(&self.scene, shape, matrix);
             object.light = light;
             if distance >= 100.0 {
-                object.opacity = Some(255 - ((distance - 100.0) * 0.02 * 255.0) as i32 as u8);
+                object.opacity = {
+                    let share = ((r(distance) - 100.0) * Real::new(0.02)).s();
+                    Some(255 - (r(share) * 255.0).to_i32() as u8)
+                };
             }
             queue.add(view, object);
         }

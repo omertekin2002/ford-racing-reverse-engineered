@@ -5,7 +5,7 @@ use crate::pipeline::gpu::{
     Constants, Cull, Draw, Factor, Frame, Geometry, Gpu, Module, Sampler, ScreenVertex, Shader, State, Target, TexId,
     Write,
 };
-use crate::pipeline::math::{M4, dot, normalise, sub};
+use crate::pipeline::math::{M4, sub};
 use crate::pipeline::model::{Children, Mesh};
 use crate::pipeline::object::{Lighting, Object, mesh_constants_of};
 use crate::pipeline::view::{View, projection};
@@ -210,51 +210,40 @@ impl Shadows {
         let [x, y, z, _] = car.light.direction;
         let extent = extent(mesh.bounds, m.rotate_back([x, y, z]));
         // Only the heading of the car counts.
-        let [fx, _, fz] = normalise([m.0[2][0], 0.0, m.0[2][2]]);
-        let (right, forward) = ([fz, 0.0, -fx], [fx, 0.0, fz]);
+        let yaw = r(m.0[2][0]).atan2(m.0[2][2]).s();
+        let turned = M4::from_angles(yaw, 0.0, 0.0, [0.0; 3]);
         let place = m.position();
+        // Where the middle of an area lies, but for its height.
+        let middle = |of: &Extent| {
+            let [x, _, z] = turned.rotate([-of.centre[0], 0.0, -of.centre[1]]);
+            [(r(place[0]) - x).s(), (r(place[2]) - z).s()]
+        };
         let (texture, alpha, shape) = match car.picture {
             Some(i) => ((gpu.target_texture(self.pictures[i]), Sampler::CLAMP), 1.0, extent),
             None => {
                 let texture = blob?;
                 let [x0, x1, _, _, z0, z1] = mesh.bounds;
                 let half = [x0.abs().max(x1.abs()), z0.abs().max(z1.abs())];
-                let alpha = (255.0 * f64::from(car.light.diffuse[3] * car.fade)) as u8;
+                let alpha = (r(car.light.diffuse[3]) * car.fade * 255.0).to_i32() as u8;
                 let about = Extent { half, centre: [0.0; 2] };
-                ((texture, Sampler::CLAMP), f32::from(alpha) * 0.003_921_569, about)
+                (
+                    (texture, Sampler::CLAMP),
+                    (r(f32::from(alpha)) * 0.003_921_569f32).s(),
+                    about,
+                )
             }
         };
-        // A point p of the ground lies at u = 0.5 + 500 (p - place).right / half / w with the depth w below the camera.
-        let relative = sub(view.eye(), place);
-        let row = |axis: [f32; 3], centre: f32, half: f32, sign: f32| -> [f64; 4] {
-            let scale = f64::from(sign * ABOVE * 0.5 / half);
-            let along = axis.map(|a| f64::from(a) * scale);
-            let at = (f64::from(dot(relative, axis)) - f64::from(centre)) * scale;
-            // 0.5 w
-            [
-                along[0],
-                along[1] - 0.5,
-                along[2],
-                at + 0.5 * f64::from(ABOVE - relative[1]),
-            ]
-        };
-        let in_view = |r: [f64; 4]| -> [f32; 4] {
-            let [a, b, c] = view.camera.rotate_back([r[0] as f32, r[1] as f32, r[2] as f32]);
-            [a, b, c, r[3] as f32]
-        };
-        let rows = [
-            in_view(row(right, shape.centre[0], shape.half[0], 1.0)),
-            in_view(row(forward, shape.centre[1], shape.half[1], -1.0)),
-            in_view([0.0, -1.0, 0.0, f64::from(ABOVE - relative[1])]),
-        ];
+        // It is thrown by a camera high above that looks down.
+        let [x, z] = middle(&shape);
+        let above = [x, (r(place[1]) + ABOVE).s(), z];
+        let rows = projection_on_ground(&view.camera, yaw, above, shape.half);
         // 0x465930: always the area of the car's own shadow, also for the common picture.
-        let corners = [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)].map(|(x, z)| {
-            let across = extent.centre[0] + x * extent.half[0];
-            let along = extent.centre[1] + z * extent.half[1];
-            [
-                place[0] + across * right[0] + along * forward[0],
-                place[2] + across * right[2] + along * forward[2],
-            ]
+        let [x, z] = middle(&extent);
+        let area = turned.at([x, place[1], z]);
+        let [w, l] = extent.half;
+        let corners = [(-w, -l), (-w, l), (w, -l), (w, l)].map(|(x, z)| {
+            let [x, _, z] = area.transform([x, 0.0, z]);
+            [x, z]
         });
         Some(Thrown {
             texture,
@@ -300,7 +289,7 @@ impl Shadows {
             }
             let at = sector.matrix.position();
             let [x0, x1, _, _, z0, z1] = shape.first_box;
-            let bounds = [x0 + at[0], x1 + at[0], z0 + at[2], z1 + at[2]];
+            let bounds = [(x0, at[0]), (x1, at[0]), (z0, at[2]), (z1, at[2])].map(|(side, at)| (r(side) + at).s());
             // The car that came last is at the head of a sector's chain.
             for shadow in thrown
                 .iter()
@@ -336,9 +325,38 @@ impl Shadows {
 
 const BLACK: (TexId, Sampler) = (TexId::BLACK, Sampler::WRAP);
 
+/// 0x466420, 0x45a8e0: registers 24 to 26, from a place in the axes of the camera to that in the picture of a shadow with half this width and length, which a camera
+/// at `above` throws down.
+pub fn projection_on_ground(camera: &M4, yaw: f32, above: [f32; 3], half: [f32; 2]) -> [[f32; 4]; 3] {
+    let from = M4::from_angles(yaw, -std::f32::consts::FRAC_PI_2, 0.0, above);
+    let mut turn = M4(from.transpose());
+    for row in &mut turn.0 {
+        row[3] = 0.0;
+    }
+    turn.0[3] = [0.0; 4];
+    let mut to_shadow = camera.at([0.0; 3]).then(&turn);
+    let [x, y, z] = from.rotate_back(sub(camera.position(), above));
+    to_shadow.0[3] = [x, y, z, 0.0];
+    let [across, along] = half.map(|x| (r(ABOVE) / x).s());
+    let size = M4([
+        [across, 0.0, 0.0, 0.0],
+        [0.0, along, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]);
+    const TO_PICTURE: M4 = M4([
+        [0.5, 0.0, 0.0, 0.0],
+        [0.0, -0.5, 0.0, 0.0],
+        [0.5, 0.5, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]);
+    let [u, v, w, _] = to_shadow.then(&size).then(&TO_PICTURE).transpose();
+    [u, v, w]
+}
+
 /// Whether a sector lies in the cells of an area on the ground or right beside them.
 fn near(grid: &Grid, corners: &[[f32; 2]; 4], sector: [f32; 3]) -> bool {
-    let cell = |p: [f32; 2]| [0, 1].map(|i| ((p[i] - grid.origin[i]) / grid.size) as i32);
+    let cell = |p: [f32; 2]| grid.place(p);
     let own = cell([sector[0], sector[2]]);
     let cells = corners.map(cell);
     (0..2).all(|i| {
