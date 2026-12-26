@@ -570,6 +570,7 @@ def start(g, spec):
     args = dict(spec["race"])
     g.w32(0x8FDC34, 13)
     if "cup" in args:
+        g.setting(0xE0, 0 if args.get("manual") else 1)  # what the race before has set stays
         return g.cup_race(args["cup"], args["round"])
     g.race(args.pop("track"), **dict(dict(manual=False), **args))
 

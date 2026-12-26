@@ -12,7 +12,9 @@ leaves snapshots, native.py drives them meanwhile (EMULATOR=1: the emulator).
 
 Names: car_K        car K of CARDATA.DAT, 1300 ticks after GO, driven in turn cleanly, wildly, against others, into props and backwards, thrown and put beside the road
        cupend_C_R   round R of cup C to its end;  chend_FILE_L  challenge FILE at level L to its end
-       trackend_T   a whole lap of track T in RACING"""
+       fileend_FILE the line-ups of quick races in GAMEPLAY/FILE to their end
+       trackend_T   a whole lap of track T in RACING or RACING_BOOST
+       wild_NAME    2500 ticks from the snapshot of one of these three (made with it), driven badly, with cars thrown and put beside the road"""
 
 import importlib
 import multiprocessing
@@ -23,6 +25,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import traceback
 import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -72,7 +75,7 @@ def car_race(k):
         else:
             i = rng.randrange(ai + 1)
             events.append([t, "throw", i, *(rng.randrange(-14, 15) * 1.0 for _ in "x"), rng.randrange(0, 11) * 1.0, *(rng.randrange(-10, 11) * 1000.0 for _ in "xyzw")])
-    return dict(out, events=events, every=25)
+    return dict(out, events=events, every=50)
 
 
 def cups():
@@ -87,18 +90,43 @@ def challenges():
     return [f for f in dict.fromkeys(f.upper() for f in found) if f != "WORK_4"]  # its rival does not exist: the original crashes
 
 
+def wild(name):
+    """The same race driven otherwise, and with cars thrown about and put beside the road."""
+    rng = random.Random(zlib.crc32(name.encode()))
+    spec = lookup(name)
+    parts = [f"{p}:{rng.randrange(100, 500)}" for p in rng.sample(["wild", "boost_wild", "ram", "props", "spin", "back", "block", "clean"], 7)]
+    file = spec["race"].get("file")
+    cars = open(f"{ASCII}GAMEPLAY/{file}.DAT").read().count(":PARTICIPANT") if file else 2 if "cup" in name else 6
+    events, t = [], rng.randrange(60, 300)
+    while t < 2400:
+        i = rng.randrange(cars)
+        if rng.random() < 0.5:
+            side = rng.choice([-1, 1]) * rng.randrange(0, 45)
+            events.append([t, "place", i, rng.choice([-0.5, 0.0, 0.015625, 0.125, 0.40625, 0.9375]), side * 1.0, rng.randrange(0, 60) * 1.0])
+        else:
+            events.append([t, "throw", i, *(rng.randrange(-20, 21) * 1.0 for _ in "x"), rng.randrange(0, 13) * 1.0, *(rng.randrange(-14, 15) * 1000.0 for _ in "xyzw")])
+        t += rng.randrange(60, 500)
+    return dict(spec, style=",".join([*parts, "boost"]), most=2500, events=events)
+
+
 def lookup(name):
     kind, _, rest = name.partition("_")
+    if kind == "wild":
+        return wild(rest)
     if kind == "car":
         return car_race(int(rest))
     if kind == "cupend":
         c, r = map(int, rest.split("_"))
-        return dict(base.cup(c, r), style="boost" if (c + r) % 3 else "boost:600,boost_wild:300,boost", most=26000)
+        out = dict(base.cup(c, r), style="boost" if (c + r) % 3 else "boost:600,boost_wild:300,boost", most=26000)
+        return dict(out, race=dict(out["race"], manual=(c + r) % 4 == 1))
     if kind == "chend":
         file, _, level = rest.rpartition("_")
         car = challenge_car(file)
         out = base.race("JAPBF", car, most=26000, style="boost", file=file, flow=2, fr_type=2, level=int(level), manual=int(level) == 2)
         return out
+    if kind == "fileend":
+        car = re.search(r"(?m)^\s*:CAR\s+(\S+)", open(f"{ASCII}GAMEPLAY/{rest}.DAT", encoding="latin1").read())[1]
+        return base.race("JAPBF", car, most=26000, style="boost", file=rest, level=int(rest[-1]) % 3 + 1)
     if kind == "trackend":
         k = tracks().index(rest)
         cars = base_names("cars")
@@ -120,6 +148,7 @@ def every():
     out = [f"car_{k}" for k in range(len(base_names("cars")))]
     out += [f"cupend_{c + 1}_{r + 1}" for c, n in enumerate(cups()) for r in range(n)]
     out += [f"chend_{f}_{k % 3 + 1}" for k, f in enumerate(challenges())]
+    out += [f"fileend_AM_{k}" for k in range(1, 8)] + [f"fileend_QRACE_{k}" for k in range(1, 7)]
     return out + [f"trackend_{t}" for t in tracks()]
 
 
@@ -190,6 +219,14 @@ def job(name):
         importlib.import_module("sim-camera_data").hardware_sines = lambda e: None
         base.listen = lambda s: s.heard
     quick_images()
+    if "end_" in name:  # a second drive from the same snapshot
+        try:
+            os.symlink(base.WORK + name, base.WORK + "wild_" + name)
+            base.record("wild_" + name, lookup("wild_" + name))
+        except Exception:
+            traceback.print_exc()
+        finally:
+            os.unlink(base.WORK + "wild_" + name)
     base.job(name, lookup(name))
 
 
