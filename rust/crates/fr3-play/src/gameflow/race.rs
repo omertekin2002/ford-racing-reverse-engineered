@@ -372,12 +372,6 @@ impl Game {
     /// Carries out [`Force`].
     pub(super) fn force_results(&mut self) {
         let mut state = self.host.state_mut();
-        if let Some(live) = &mut self.live
-            && let (Some(&Force::Way(laps, speed)), Some(own)) = (state.forced.first(), live.world.session.players[0])
-        {
-            create::place_car(&mut live.world, own, laps, 0.0, speed);
-            state.forced.clear();
-        }
         if let (Some(live), Some(&Force::Left(left))) = (&mut self.live, state.forced.first()) {
             live.world.network.time_left = left;
             state.forced.clear();

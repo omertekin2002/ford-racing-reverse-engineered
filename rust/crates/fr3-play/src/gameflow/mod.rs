@@ -311,9 +311,10 @@ impl Game {
             watch(self);
             self.host.state_mut().watch = Some(watch);
         }
-        // whoever watches gives the original the keys of this moment
+        // whoever watches gives the original the keys and forces of this moment
         let taken = watched.then(|| self.host.take_input());
         self.put_cars();
+        let forced = watched.then(|| std::mem::take(&mut self.host.state_mut().forced));
         let row = self.race_pictures().await;
         self.skip = false;
         self.passes += 1;
@@ -321,8 +322,10 @@ impl Game {
         self.update_network(self.pacing.frame_dt);
         // 0x49a565
         self.ui.load_files();
-        self.read_input(taken).await?;
+        let later = forced.map(|now| std::mem::replace(&mut self.host.state_mut().forced, now));
         self.force_results();
+        self.host.state_mut().forced.extend(later.into_iter().flatten());
+        self.read_input(taken).await?;
         self.rumble();
         let elapsed = self.since_mix();
         self.sound.mix(elapsed);
