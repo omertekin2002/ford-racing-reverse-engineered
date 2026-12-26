@@ -273,7 +273,9 @@ impl Career {
         };
         self.unlocks.reset(slot, &self.content);
         self.goals_done.reset(slot, &self.content);
-        self.records[slot] = RecordTable::defaults(&self.content, &mut self.rng);
+        let mut records = RecordTable::defaults(&self.content, &mut self.rng);
+        records.keep_unwritten(&self.records[slot]);
+        self.records[slot] = records;
     }
 
     /// 0x49db40: the name screen is confirmed: the slot in use is reset **once more**, then gets the name.

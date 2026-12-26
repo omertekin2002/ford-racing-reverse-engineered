@@ -4,7 +4,7 @@
 use crate::Career;
 use crate::cup::CupProgress;
 use crate::profile::{Profile, Wide};
-use crate::records::{Record, RecordTable};
+use crate::records::{Record, RecordTable, UNWRITTEN};
 use crate::unlock::Unlocks;
 
 /// Why a save file was refused. The game shows "UNABLE TO LOAD GAME" for each and goes on with empty slots. A file that
@@ -19,8 +19,6 @@ pub enum LoadError {
 
 /// Size of the header.
 const HEADER: usize = 28;
-/// What the original's heap puts into memory that nothing writes; it is in the unused bytes of the file.
-const UNWRITTEN: u8 = 0xdd;
 /// Name of a profile's fields in the exe.
 const PROFILE: &str = "driver_profiles [profile_index].";
 
@@ -147,13 +145,14 @@ fields!(crate::profile::UserSet {
 impl Stored for Record {
     fn write(&self, out: &mut Vec<u8>) {
         [self.used, self.player, self.new].write(out);
-        out.push(UNWRITTEN);
+        out.push(self.unwritten);
         self.time.write(out);
         self.car.write(out);
         self.name.write(out);
     }
     fn read(&mut self, b: &[u8]) {
         (self.used, self.player, self.new) = (b[0] != 0, b[1] != 0, b[2] != 0);
+        self.unwritten = b[3];
         self.time.read(&b[4..8]);
         self.car.read(&b[8..12]);
         self.name.read(&b[12..20]);

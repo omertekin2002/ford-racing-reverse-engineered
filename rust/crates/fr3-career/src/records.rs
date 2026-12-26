@@ -6,7 +6,7 @@ use fr3_base::num::r;
 use fr3_base::rng::Lcg;
 
 /// One place of a table, 20 bytes in the original.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Record {
     /// +0. The row holds a time.
     pub used: bool,
@@ -14,12 +14,31 @@ pub struct Record {
     pub player: bool,
     /// +2. Set in the last race.
     pub new: bool,
+    /// +3. Nothing writes it: what the original's heap puts into fresh memory, or what a save file had there.
+    pub unwritten: u8,
     /// +4. Milliseconds.
     pub time: i32,
     /// +8. Text id of the car's name ([`Content::car_by_text`]).
     pub car: i32,
     /// +c. Three letters.
     pub name: Wide<4>,
+}
+
+/// The byte with which the original's heap fills fresh memory.
+pub(crate) const UNWRITTEN: u8 = 0xdd;
+
+impl Default for Record {
+    fn default() -> Self {
+        Self {
+            used: false,
+            player: false,
+            new: false,
+            unwritten: UNWRITTEN,
+            time: 0,
+            car: 0,
+            name: Wide::default(),
+        }
+    }
 }
 
 /// Five places for 8 classes on every track.
@@ -70,6 +89,13 @@ impl RecordTable {
             }
         }
         t
+    }
+
+    /// Takes over the bytes of an older table that nothing writes.
+    pub(crate) fn keep_unwritten(&mut self, old: &Self) {
+        for (row, old) in (self.places.as_flattened_mut().iter_mut()).zip(old.places.as_flattened()) {
+            row.unwritten = old.unwritten;
+        }
     }
 
     /// Offers a time (0x5327d0). Returns whether it entered the table. A tie goes below the older time.
