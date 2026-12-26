@@ -203,6 +203,8 @@ pub struct Listener {
     pub velocity: Vec3,
     /// Trackside camera: ambience is silent.
     pub trackside: bool,
+    /// The view is off, as behind the results of a race for two: the ears stay where they were (0x4e57a0), and only echo zones go by the camera.
+    pub off: bool,
 }
 
 /// Everything continuous that is heard in a race, once per pass.

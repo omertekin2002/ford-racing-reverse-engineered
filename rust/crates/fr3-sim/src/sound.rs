@@ -74,7 +74,8 @@ fn far_hub(w: &World, car: CarId, wheel: usize) -> Vec3 {
     vec3(if set { posed.x } else { own.x }, posed.y, own.z)
 }
 
-/// The ears of a player (0x4e4ba0, 0x4dad70). A view that is off keeps its last camera, whose place does not change any more, and films no car.
+/// The ears of a player (0x4e4ba0, 0x4dad70). At the end of a race for two the views go off when a camera
+/// of the track has just been chosen, which never takes its place: the ears stay at the camera before it.
 fn listener(w: &World, director: usize) -> Listener {
     let d = &w.directors[director];
     let Some(camera) = d.active else {
@@ -86,5 +87,6 @@ fn listener(w: &World, director: usize) -> Listener {
         camera: c.matrix,
         velocity: w.mountings[camera.i()].velocity,
         trackside: matches!(c.subtype, subtype::ARTIST_TRACK | subtype::TRACK),
+        off: d.enabled != 1,
     }
 }

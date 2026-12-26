@@ -413,7 +413,9 @@ impl Sound {
     pub fn race(&mut self, race: &RaceSound) {
         if let Some(sounds) = &mut self.race {
             for (ear, listener) in self.mixer.ears.iter_mut().zip(&race.listeners) {
-                (ear.camera, ear.velocity) = (listener.camera, listener.velocity);
+                if !listener.off {
+                    (ear.camera, ear.velocity) = (listener.camera, listener.velocity);
+                }
             }
             sounds.ambience.update(&mut self.mixer, race);
             sounds.cars.update(&mut self.mixer, race);
