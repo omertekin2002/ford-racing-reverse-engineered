@@ -72,7 +72,7 @@ fn compare(name: &str) {
             assert_eq!(
                 sounds::hash(&lines),
                 want,
-                "{of}: pass {n}, tick {tick}, {:?}",
+                "{of}: pass {n}, tick {tick}, {:?}, the port calls {lines:#?}",
                 game.host().state().status.way()
             );
         }
@@ -109,4 +109,9 @@ fn options_and_every_page_of_them() {
 #[test]
 fn a_challenge_and_its_rewards() {
     compare("chall");
+}
+
+#[test]
+fn two_players_who_drive() {
+    compare("two");
 }
