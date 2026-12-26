@@ -3,7 +3,7 @@
 there mostly several times. The intro's cameras show the grid, then come the countdown and a second and a half of the race. The pictures and states are those of
 pictures-standard_live.py, and rust/crates/fr3-play/tests/race_pictures.rs compares them the same way (FR3_RACE_PICTURES=OUTDIR, test `by_hand`).
 
-  ~/.local/share/fr3-tools/venv/bin/python pictures-sweep.py N OUTDIR [FIRST LAST]     races by number, 0 to 121"""
+  ~/.local/share/fr3-tools/venv/bin/python pictures-sweep.py N OUTDIR [FIRST LAST [intro]]     races by number, 0 to 121; intro: only the cameras of the intro"""
 
 import importlib.util
 import os
@@ -26,25 +26,31 @@ live = load("pictures-standard_live")
 sweep = load("race-sweep_races")
 
 
+INTRO = "intro" in sys.argv
+if INTRO:  # the film ends 170 ticks behind the state that it takes for the start of the race: that of the intro; nobody drives
+    live.GO = 6
+    live.races.humans = lambda x: ()
+
+
 def spec(k):
     cars, roads = sweep.base_names("cars"), sweep.tracks()
     six = [cars[(6 * k + i * (1 + k // 25)) % len(cars)] for i in range(6)]
     return live.scene(
         roads[k],
         six[0],
-        ticks=90,
+        ticks=170 if INTRO else 90,
         laps=1,
         ai=six[1:],
         intro=True,
         camera=1 + k % 3,
-        shots=(2, 90),
+        shots=(20, 70, 120, 170) if INTRO else (2, 90),
     )
 
 
 def main():
     from navigate import Game
 
-    n, out, *ends = sys.argv[1:]
+    n, out, *ends = [a for a in sys.argv[1:] if a != "intro"]
     first, last = map(int, ends or (0, len(sweep.tracks()) - 1))
     os.makedirs(out, exist_ok=True)
     left = [

@@ -109,3 +109,20 @@ impl Network for Udp {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// LAN SEARCH of the original: the system refuses its question to all, so nobody hears it. The search goes on as if it had been sent.
+    #[test]
+    fn nobody_may_ask_all_unasked() {
+        let mut network = Udp {
+            address: Ipv4Addr::UNSPECIFIED,
+            broadcast: None,
+        };
+        let mut socket = network.open(0).unwrap();
+        let everybody = SocketAddrV4::new(network.broadcast(), SEARCH_PORT);
+        assert!(!socket.send(&[0; 16], everybody));
+    }
+}

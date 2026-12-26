@@ -65,8 +65,11 @@ pub fn adopt(w: &mut World, want: &World) {
         assert_eq!(light.len(), own.len(), "lights of the image and of the port");
         let image = std::mem::replace(light, own);
         for (own, image) in light.iter_mut().zip(image) {
-            // a car that starts outside of the areas keeps numbers of the race before that nobody reads
-            own.from = image.from;
+            // a car that starts outside of the areas keeps numbers of the race before that nobody reads; in the picture that the image does not know yet it may
+            // have come into one
+            if own.area.is_none() || image.area_light.is_some() {
+                own.from = image.from;
+            }
             if own.area.is_none() {
                 (own.to, own.mix) = (image.to, image.mix);
             }
