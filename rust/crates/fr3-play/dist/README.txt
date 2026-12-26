@@ -14,6 +14,7 @@ Run
 Keys
   Menus: arrows, Return, Escape. In a race: the keys of the original, which the page OPTIONS > CONTROLS shows and changes. Escape: pause.
   Pads and wheels work as in the original.
+  EXIT TO OS of the main menu ends the game. Over the whole monitor Alt+F4 does nothing, as in the original.
 
 Options
   --window 1280x720   a window; without it the game covers the monitor
@@ -21,6 +22,7 @@ Options
   --language N        0 English, 2 French, 3 German, 4 Italian, 5 Spanish
   --save FILE         another save file; without it SAVEDATA/AUTOSAVE/AUTOSAVE beside the packs, in the format of the original
   --game DIR          the directory of a full game instead of the packs
-  nomusic, nosound    as in the original
+  --another           starts although a copy of the game runs already
+  nomusic, nosound, no_particles    as in the original
   capture --out DIR --steps "wait module=62; sleep 1; shot title"
                       plays key presses without a window and writes pictures and states

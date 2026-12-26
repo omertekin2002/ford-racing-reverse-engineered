@@ -14,9 +14,8 @@ pub fn choose(wanted: Option<&str>, own: &[Ipv4Addr], resolve: impl FnOnce(&str)
 #[cfg(windows)]
 pub fn own() -> Vec<Ipv4Addr> {
     use std::os::windows::io::AsRawSocket;
-    use windows_sys::Win32::Networking::WinSock::{
-        IFF_LOOPBACK, INTERFACE_INFO, SIO_GET_INTERFACE_LIST, SOCKET, WSAIoctl,
-    };
+    use windows_sys::Win32::Networking::WinSock::{IFF_LOOPBACK, INTERFACE_INFO, SOCKET, WSAIoctl};
+    const SIO_GET_INTERFACE_LIST: u32 = 0x4004_747f;
     // SAFETY: a structure of numbers
     let mut list: [INTERFACE_INFO; 64] = unsafe { std::mem::zeroed() };
     let mut bytes = 0;

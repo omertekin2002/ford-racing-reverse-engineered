@@ -466,7 +466,7 @@ impl ApplicationHandler<Event> for App {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let Some(running) = &mut self.running else { return };
         match event {
-            // 0x4096c0: Alt+F4 only counts while the graphics card is lost (0x413280); a game that covers the monitor ends with QUIT
+            // 0x4096c0: Alt+F4 only counts while the graphics card is lost (0x413280); a game that covers the monitor ends with EXIT TO OS
             WindowEvent::CloseRequested if running.window.fullscreen().is_some() && running.screen.is_some() => {}
             WindowEvent::CloseRequested => {
                 self.running = None;
