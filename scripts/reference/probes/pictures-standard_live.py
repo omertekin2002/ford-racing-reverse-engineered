@@ -35,6 +35,7 @@ def load(name):
 races = load("sim-tick_races")
 GO, OVER = 3, 1
 WARM = 8  # pictures before one that is kept: flares and blur look back
+KEYS = ("view", "behind")
 CAMERA, UNITS, MAP = 0xEC, 0xF4, 0xE8
 STEPS = tuple(range(-200, 0, 50)) + (2, 30, 60) + tuple(range(120, 3000, 60))
 
@@ -229,7 +230,7 @@ def film(s, name, spec, out, size):
     g.snapshot(tmp)
     dump = Dump(tmp)
     shutil.rmtree(tmp)
-    head = dict(spec, size=list(map(int, size.split("x"))), phases=dict(start=phases(g)), sun=g._f(0x894DEC, 3), **races.clocks(g, numbers))
+    head = dict(spec, size=list(map(int, size.split("x"))), phases=dict(start=phases(g)), kinds=[g._u(0x896C04 + 0x4C * i) for i in range(g._u(0x896C00))], sun=g._f(0x894DEC, 3), **races.clocks(g, numbers))
     dump.state("start", g.rd)
     g.scripted()
     part = "part" in spec
@@ -260,8 +261,10 @@ def film(s, name, spec, out, size):
             break
         t = None if go is None else n - go
         shot = is_shot(n)
-        while events and events[0][0] == t:
-            happen(s, events.pop(0))
+        now, events = [e for e in events if e[0] == t], [e for e in events if e[0] != t]
+        for e in now:
+            if e[1] in KEYS:
+                happen(s, e)
         for i, c in races.humans(g) if pilots else ():
             if t % 4 == 0 or i not in last:
                 a, b, w, m, h = pilots[i].drive(t)
@@ -277,10 +280,13 @@ def film(s, name, spec, out, size):
             drawing(g, spec["whole"] or any(is_shot(n + k) for k in range(WARM + 1)))
             picture(g, draw)
         if shot:
-            now = g.presented(f"{out}/{name}_{n}.png")[2]
-            seen.append([n, now != before])
-            before = now
+            rgb = g.presented(f"{out}/{name}_{n}.png")[2]
+            seen.append([n, rgb != before])
+            before = rgb
             head["phases"][n] = phases(g)
+        for e in now:  # a car that is put somewhere else belongs to the next picture
+            if e[1] not in KEYS:
+                happen(s, e)
         if part:
             drawing(g, any(is_shot(n + 1 + k) for k in range(WARM + 1)))
         g.step(1)

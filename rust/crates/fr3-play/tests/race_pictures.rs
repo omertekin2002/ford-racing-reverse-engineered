@@ -108,6 +108,7 @@ impl Player {
             for tick in 0..player.int("last") {
                 player.act(tick);
                 player.draw(false);
+                player.happen(tick);
                 player.tick();
             }
             replay::stop_recording(&mut player.world);
@@ -169,6 +170,20 @@ impl Player {
             // on a track without a sun it is that of the race before
             renderer.set_sun([0, 1, 2].map(|i| sun[i].as_f64().unwrap() as f32));
         }
+        if let (Some(renderer), Some(kinds), Some(_)) = (
+            &mut player.renderer,
+            player.spec["kinds"].as_array(),
+            player.spec["replay_of"].as_str(),
+        ) {
+            // what moves on the track has gone on since the race that is shown (`OriginalRenderer::restart_race`)
+            for (kind, phase) in kinds.iter().zip(player.spec["phases"]["start"].as_array().unwrap()) {
+                for (motion, now) in renderer.world_mut().unwrap().animations.motions.iter_mut().flatten() {
+                    if *motion as u64 + 1 == kind.as_u64().unwrap() {
+                        *now = phase.as_f64().unwrap() as f32;
+                    }
+                }
+            }
+        }
         if player.spec["intro"] == false && player.spec["replay_of"].is_null() && !demo {
             session::skip_intro(&mut player.world);
         }
@@ -192,7 +207,7 @@ impl Player {
             match e[1].as_str().unwrap() {
                 "view" => camera::request_next_view(w, player(2)),
                 "behind" => camera::request_look_behind(w, player(3), e[2] == 1),
-                _ => happen(w, e, &mut self.row),
+                _ => {}
             }
         }
         for d in list("drives").iter().filter(|d| d[0] == tick) {
@@ -209,6 +224,17 @@ impl Player {
         for (car, controls) in self.held.iter().enumerate() {
             if let (Some(c), control::PLAYER_ACTIVE) = (controls, w.cars[car].control) {
                 c.apply(w, CarId::new(car), &mut self.keys[car]);
+            }
+        }
+    }
+
+    /// What no player can do, behind the picture of a tick.
+    fn happen(&mut self, tick: i64) {
+        let events = self.spec["events"].as_array().cloned().unwrap_or_default();
+        let now = tick - self.int("go");
+        for e in events.iter().filter(|e| e[0] == now) {
+            if e[1] != "view" && e[1] != "behind" {
+                happen(&mut self.world, e, &mut self.row);
             }
         }
     }
@@ -319,6 +345,7 @@ fn play(device: &wgpu::Device, queue: &wgpu::Queue, dir: &Path, name: &str, writ
         let filled = whole || (tick..tick + WARM).any(soon);
         player.draw(filled);
         let phases = player.phases();
+        player.happen(tick);
         player.tick();
         let Some(mut numbers) = numbers else { continue };
         // where water and signs are goes on with the pictures; the original has another order
