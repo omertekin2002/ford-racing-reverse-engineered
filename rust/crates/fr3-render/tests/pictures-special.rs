@@ -140,6 +140,7 @@ fn compare(device: &wgpu::Device, queue: &wgpu::Queue, dir: &Path, name: &str, w
         let own_text = text(*tick);
         let scene = SceneFile::parse(&own_text).unwrap();
         let mut world = world.clone();
+        world.window = scene.size;
         let (hud, geometry, ribbon) = loaded.get_or_insert_with(|| {
             let entrants = &world.flow.race.participants;
             let livery = |i| {
