@@ -1,6 +1,6 @@
 //! The announcer: names, files, rules (`music-speech-movies.md` 3), and what DirectMusic makes of a line (3.5).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use fr3_base::Real;
@@ -24,6 +24,8 @@ const RATE: u32 = 22_050;
 const LATENCY: f64 = 0.055 + 0.014;
 /// After each `Stop` nothing starts for so many more seconds (`CPerformance::ResetAllControllers`).
 const RESET: f64 = 0.060;
+/// DirectMusic's thread looks every so many seconds for messages whose time has come (`CPerformance` +0x354, `Realtime`).
+const THREAD: f64 = 0.010;
 
 /// The line of the START screen, with a rule of its own (0x51dbb0).
 const WELCOME: u16 = 0x56;
@@ -51,6 +53,8 @@ pub struct Speech {
     clock: f64,
     /// Time at which the current line starts and ends.
     current: Option<(f64, f64)>,
+    /// Times at which DirectMusic says that a line has ended (`DMUS_NOTIFICATION_SEGEND`), also of one that was cut off just before its end.
+    ends: VecDeque<f64>,
     /// Time before which DirectMusic starts or stops nothing (`CPerformance::GetLatency`). `None` before the first line.
     earliest: Option<f64>,
     /// He never says anything.
@@ -68,6 +72,7 @@ impl Default for Speech {
             volume: 1.0,
             clock: 0.0,
             current: None,
+            ends: VecDeque::new(),
             earliest: None,
             off: false,
             stream: 0,
@@ -97,11 +102,13 @@ impl Speech {
         Some(format!("{}/{}.WAV", self.folder, stem.to_uppercase()))
     }
 
+    /// The volume that a line wants before it is said (0x51dbb0): the welcome of the START screen comes with 0.5 instead of more than 0.7.
+    pub fn own_volume(&self, line: u16) -> Option<f32> {
+        (line == WELCOME && self.volume > 0.7).then_some(0.5)
+    }
+
     /// 0x51d5d0: says a line at once; it cuts off the one before.
     pub fn say(&mut self, files: &Files, line: u16) {
-        if line == WELCOME && self.volume > 0.7 {
-            self.set_volume(0.5);
-        }
         if self.off || self.stems.is_empty() {
             return;
         }
@@ -133,6 +140,7 @@ impl Speech {
         self.out
             .extend([open, data, Order::Run { wait }].map(|order| Command::Stream(STREAM + self.stream, order)));
         self.current = Some((start, start + length));
+        self.ends.push_back(start + length);
     }
 
     /// 0x51d600: a line of the race. `split` is a race of two players on one screen; only the countdown forces its lines there.
@@ -151,8 +159,11 @@ impl Speech {
         let Some(earliest) = self.earliest else { return };
         let end = earliest.max(self.clock + LATENCY);
         self.earliest = Some(end + RESET);
-        if self.current.take().is_some() {
-            let wait = self.milliseconds_until(end);
+        // `FlushMainEventQueues`: what was to be said from then on is not said any more
+        self.ends.retain(|&time| time < end);
+        if let Some((start, _)) = self.current.take() {
+            // a line that ends before it starts is not heard at all
+            let wait = if end <= start { 0 } else { self.milliseconds_until(end) };
             self.out
                 .push(Command::Stream(STREAM + self.stream, Order::Stop { wait }));
         }
@@ -167,6 +178,19 @@ impl Speech {
     /// 0x475d60: whether a line is heard at this moment. Not yet right after the call.
     pub fn is_speaking(&self) -> bool {
         self.current.is_some_and(|(start, _)| start <= self.clock)
+    }
+
+    /// 0x476270, in every step of the mixer: when DirectMusic has said that a line is over, the game stops everything, also the line that has been called
+    /// since then and has not started yet: nobody hears that one. One message in a step.
+    ///
+    /// The thread that delivers the message comes up to 10 ms after the end, but [`Speech::is_speaking`] is false from the end on. So a line that waits for
+    /// the one before is swallowed when the thread comes after the mixer.
+    pub fn hear_ends(&mut self) {
+        let delivered = |end: f64| (end / THREAD).ceil() * THREAD <= self.clock;
+        if self.ends.front().is_some_and(|&end| delivered(end)) {
+            self.ends.pop_front();
+            self.stop();
+        }
     }
 
     /// Time goes on. It counts by itself and not by what the device says, so that nobody waits for a device that does not play.

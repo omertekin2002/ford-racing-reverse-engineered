@@ -7,6 +7,7 @@
 //! | [`cars`], [`places`], [`ambience`], [`interface`] | who sounds how | audio-effects |
 //! | [`bank`] | SPC files | audio-effects |
 //! | [`device`], [`reverb`] | the sound buffers: Windows' side of DirectSound | audio-effects |
+//! | [`record`] | a list of the calls, for comparisons | |
 //! | [`output`], [`remote`] | the device behind cpal, or in the browser's audio worklet | audio-effects |
 //! | [`music`], [`speech`] | track lists, player, fade, sound of movies; the announcer | audio-music |
 //! | [`stream`] | the device's side of these three | audio-music |
@@ -25,6 +26,7 @@ pub mod music;
 #[cfg(feature = "output")]
 pub mod output;
 pub mod places;
+pub mod record;
 pub mod remote;
 pub mod reverb;
 pub mod speech;
@@ -43,6 +45,7 @@ use fr3_formats::data::{sounds, tracks};
 use bank::Bank;
 use device::{Device, SharedDevice};
 use mixer::Mixer;
+use record::Call;
 
 /// Gives any file of the game directory, unpacked, by its upper-case path with `/`.
 pub type Files = Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
@@ -118,6 +121,8 @@ pub struct Sound {
     split: bool,
     /// 0x5906e4 is 0: the mixer does nothing.
     off: bool,
+    /// See [`Sound::record`].
+    record: record::Record,
 }
 
 /// Rows and columns of VOLUMES.DAT that the music uses whatever the balance in force is, and the column of the announcer.
@@ -159,6 +164,7 @@ impl Sound {
             volumes: None,
             split: false,
             off: false,
+            record: record::Record::default(),
         };
         sound.balance(Balance::Ui);
         sound.send();
@@ -211,12 +217,15 @@ impl Sound {
         }
         self.set_effects_volume(volumes.effects);
         let balance = self.mixer.balance[self.mixer.mode][SPEECH];
-        self.speech.set_volume((r(volumes.speech) * balance).s());
+        let volume = (r(volumes.speech) * balance).s();
+        self.record.note(Call::SpeechVolume(volume));
+        self.speech.set_volume(volume);
         self.send();
     }
 
     /// 0x51cf40: also while the bar ENGINE / EFFECTS of the AUDIO page moves. Heard from the next pass on.
     pub fn set_effects_volume(&mut self, volume: f32) {
+        self.record.note(Call::EffectsVolume(volume));
         self.mixer.master = volume;
     }
 
@@ -226,23 +235,40 @@ impl Sound {
     }
 
     fn set_music_volume(&mut self, volume: f32, (mode, kind): (usize, usize)) {
-        self.music.set_volume((r(volume) * self.mixer.balance[mode][kind]).s());
+        let volume = (r(volume) * self.mixer.balance[mode][kind]).s();
+        self.record.note(Call::MusicVolume(volume));
+        self.music.set_volume(volume);
         self.send();
     }
 
     /// The loop of 0x474330 and 0x51cbd0, which blocks the original before it loads a race or the demo: the last picture stays, input has no
-    /// effect, the music fades out and the current line is waited for. Call it every 5 ms or once per pass with the time of the pass before
-    /// until it returns true.
-    pub fn fade_out(&mut self, dt: f32) -> bool {
+    /// effect, the music fades out and the current line is waited for. Call it every 5 ms or once per pass until it returns true. `dt` is the
+    /// time of the pass before, by which the volume falls, `elapsed` that of [`Sound::mix`].
+    pub fn fade_out(&mut self, dt: f32, elapsed: f32) -> bool {
         if self.music.fade_step(dt, self.speech.is_speaking()).is_some() {
-            self.mix(dt);
+            self.record.note(Call::MusicVolume(self.music.volume()));
+            self.mix(elapsed);
             return false;
         }
+        self.record.note(Call::Event(SoundEvent::Music(sound::Music::None)));
         self.music.stop();
-        self.mix(0.0);
+        self.mix(elapsed);
         self.music.end_fade();
+        self.record.note(Call::MusicVolume(self.music.volume()));
         self.send();
         true
+    }
+
+    /// 0x51cbd0 after the fade, 0x51cc50: the sounds of the menus or of a race are released before the next ones are loaded. All is cut off, the
+    /// music too, but not the announcer. `elapsed` is that of [`Sound::mix`].
+    pub fn release(&mut self, elapsed: f32) {
+        self.record.note(Call::Event(SoundEvent::Music(sound::Music::None)));
+        self.music.stop();
+        self.race = None;
+        self.interface = interface::Interface::default();
+        self.mixer.clear();
+        self.send();
+        self.mix(elapsed);
     }
 
     /// Starts the sound of a movie with a volume of its own: that of the effects for the two of a cup, 1 for those at the start of the
@@ -326,7 +352,15 @@ impl Sound {
         Ok(())
     }
 
-    /// Releases the sounds of the race (0x51cc50), stops the music and makes the sounds of the menus. The announcer is not cut off.
+    /// Where the players listen from until the first [`Sound::race`]: the cameras with which the race is made (0x4eb5fb). The loops of the track are
+    /// already heard there.
+    pub fn first_listeners(&mut self, listeners: &[sound::Listener]) {
+        for (ear, listener) in self.mixer.ears.iter_mut().zip(listeners) {
+            (ear.camera, ear.velocity) = (listener.camera, listener.velocity);
+        }
+    }
+
+    /// After [`Sound::release`]: makes the sounds of the menus (0x51cba0).
     pub fn unload_race(&mut self) -> Result<(), String> {
         self.music.stop();
         self.split = false;
@@ -342,7 +376,9 @@ impl Sound {
     /// input (whose sounds are heard in the same pass) and before the menus and the simulation (theirs are heard in the next one).
     /// `dt` is the time since the last call; only the announcer needs it.
     pub fn mix(&mut self, dt: f32) {
+        self.record.note(Call::Mix);
         self.speech.advance(dt);
+        self.speech.hear_ends();
         self.fetch_ended();
         if self.off {
             return;
@@ -358,8 +394,8 @@ impl Sound {
     pub fn events(&mut self, events: &[SoundEvent], replay: bool) {
         for event in events {
             self.event(event, replay);
+            self.send();
         }
-        self.send();
     }
 
     /// The end of a pass: ambience (`update_entities` 0xb) and the cars (0x4948d0) in the state after the tick. In every pass while a race
@@ -385,6 +421,13 @@ impl Sound {
     }
 
     fn event(&mut self, event: &SoundEvent, replay: bool) {
+        if let SoundEvent::Speech { line, .. } = event
+            && let Some(volume) = self.speech.own_volume(line.0)
+        {
+            self.record.note(Call::SpeechVolume(volume));
+            self.speech.set_volume(volume);
+        }
+        self.record.note(Call::Event(*event));
         let mixer = &mut self.mixer;
         match *event {
             SoundEvent::Ui(sound) => self.interface.play(mixer, sound),
@@ -450,12 +493,14 @@ impl Sound {
             sound::Music::Menu => {
                 self.set_menu_music_volume(self.volumes.map_or(0.5, |v| v.menu_music));
                 if self.volumes.is_some() {
+                    self.record.note(Call::Track);
                     self.music.play_next(&self.files);
                 }
             }
             // 0x51d410
             sound::Music::Race => {
                 self.set_music_volume(self.volumes.map_or(1.0, |v| v.race_music), RACE_MUSIC);
+                self.record.note(Call::Track);
                 self.music.play_next(&self.files);
             }
         }
@@ -486,6 +531,7 @@ impl Sound {
         if self.off {
             commands.clear();
         }
+        self.record.buffers(&commands);
         commands.extend(self.music.take_commands());
         commands.extend(self.movie.take_commands());
         commands.extend(self.speech.take_commands());
@@ -512,6 +558,16 @@ impl Sound {
     /// What has ended in a remote device (bytes of `fr3_device_ended` of the worklet). To be given before the next pass.
     pub fn receive_ended(&mut self, bytes: &[u8]) {
         self.ended.extend(remote::read_ended(bytes));
+    }
+
+    /// Begins or ends to note every call, to be laid beside those of the original (`scripts/reference/probes/sound_calls.py`).
+    pub fn record(&self, on: bool) {
+        self.record.start(on);
+    }
+
+    /// The calls that were noted since the last time.
+    pub fn take_record(&self) -> Vec<Call> {
+        self.record.take()
     }
 
     /// The announcer speaks (0x475d60). Before the race has started, `World::speaking` in each tick.

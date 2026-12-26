@@ -33,6 +33,9 @@ impl Game {
             Stage::WatchReplay => {
                 self.flow.go(Stage::Restart);
                 self.watch = true;
+                if let Some(live) = &mut self.live {
+                    live.world.clock.replay_request = request::WATCH;
+                }
             }
             Stage::Restart => {
                 self.again = true;
@@ -96,11 +99,15 @@ impl Game {
         self.again = false;
     }
 
-    /// 0x474330: the last picture stays while the music fades out and the announcer ends his line.
+    /// 0x51cbd0: the last picture stays while the music fades out and the announcer ends his line (0x474330), then the menus are silent.
     pub(super) async fn fade_out(&mut self) {
-        while !self.sound.fade_out(self.pacing.frame_dt) {
-            self.wait_until(self.host.now() + 0.005).await;
+        loop {
+            let elapsed = self.since_mix();
+            if self.sound.fade_out(self.pacing.frame_dt, elapsed) {
+                return self.sound.release(0.0);
+            }
             self.pacing.measure(self.host.now());
+            self.wait_until(self.host.now() + 0.005).await;
         }
     }
 

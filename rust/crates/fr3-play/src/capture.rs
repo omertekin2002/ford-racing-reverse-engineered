@@ -1,6 +1,6 @@
 //! `fr3-play capture`: plays a script through the whole game without a window, as `fr3ref.py` and `gameflow_script.py` do with the original.
 //!
-//! The clock stands still while the game computes: a picture takes one period of the display, so a script gives the same on every machine
+//! The clock stands still while the game computes: a picture takes a tenth of a millisecond and lasts until the next beat of the display, so a script gives the same on every machine
 //! (`--live`: it follows the real one).
 //! In the folder of the output are the pictures, the states, every change of the way through the game in `way.jsonl`, and all that was heard in
 //! `sound.wav`.
@@ -30,6 +30,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use fr3_audio::original::Off;
 use fr3_audio::original::device::{Device, SharedDevice};
 use fr3_input::DeviceInfo;
 use fr3_render::pipeline::OriginalRenderer;
@@ -38,10 +39,11 @@ use serde_json::{Value, json};
 
 use crate::files::GameFiles;
 use crate::gameflow::network::Settings;
+use crate::gameflow::pacing::COUNTS;
 use crate::gameflow::saves::Saves;
 use crate::gameflow::status::Status;
 use crate::gameflow::{Exit, Options, Speakers};
-use crate::host::{Force, Host, Picture, Program, Time};
+use crate::host::{Force, Host, Picture, Program, Time, Watch};
 use crate::keyboard::by_name;
 
 /// Format of the pictures: the bytes of the game as they are.
@@ -49,6 +51,8 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Seconds that a key is held, and from one key to the next (`fr3ref.py`).
 const PRESS: f64 = 0.08;
 const GAP: f64 = 0.35;
+/// How long the game takes for a picture, in counts of the processor's clock: a tenth of a millisecond.
+const WORK: i64 = COUNTS / 10_000;
 /// Seconds after which a condition that does not come true ends the script.
 const TIMEOUT: f64 = 120.0;
 
@@ -472,12 +476,25 @@ pub fn run(script: Script) -> Result<Value, String> {
 }
 
 /// The same with a card of the caller.
-pub fn run_on(mut card: Card, script: Script) -> Result<Value, String> {
+pub fn run_on(card: Card, script: Script) -> Result<Value, String> {
+    run_watched(card, script, 1, None, None)
+}
+
+/// The same; `seed` and `off` are those of [`Options`], `watch` looks at the game at the start of each pass.
+pub fn run_watched(
+    mut card: Card,
+    script: Script,
+    seed: u32,
+    off: Option<Off>,
+    watch: Option<Watch>,
+) -> Result<Value, String> {
     let steps = parse(&script.text)?;
     std::fs::create_dir_all(&script.out).map_err(|e| format!("{}: {e}", script.out.display()))?;
     let renderer = OriginalRenderer::new(&card.device, &card.queue, FORMAT, script.files.get.clone());
-    let period = 1.0 / f64::from(script.refresh_rate);
+    // the beats of the display, in counts of the processor's clock
+    let beat = |n: i64| n * COUNTS / i64::from(script.refresh_rate);
     let host = Host::new(renderer, script.size, Time::Virtual(0.0), script.refresh_rate as i32);
+    host.state_mut().watch = watch;
     let rate = if script.sound_rate == 0 {
         48_000
     } else {
@@ -489,9 +506,9 @@ pub fn run_on(mut card: Card, script: Script) -> Result<Value, String> {
         saves: script.saves,
         speakers: Speakers::Here(speakers.clone()),
         language: script.language,
-        off: None,
+        off,
         skip_intro: !script.intro,
-        seed: 1,
+        seed,
         devices: vec![DeviceInfo::xinput(0)],
         online: script.online,
     };
@@ -541,10 +558,19 @@ pub fn run_on(mut card: Card, script: Script) -> Result<Value, String> {
                     Draw::None => player.shots.clear(),
                     _ => show(&host, &mut card, &mut player, &picture)?,
                 }
+                let counts = (now * COUNTS as f64).round() as i64 + WORK;
+                if picture.at_once {
+                    host.state_mut().time = Time::Virtual(counts as f64 / COUNTS as f64);
+                    continue;
+                }
                 // the display takes the next picture at its next beat
-                ((now / period + 1e-6).floor() + 1.0) * period
+                let mut n = counts * i64::from(script.refresh_rate) / COUNTS;
+                while beat(n) <= counts {
+                    n += 1;
+                }
+                beat(n) as f64 / COUNTS as f64
             }
-            None => host.wake().max(now + 1e-4),
+            None => host.wake().max(now),
         };
         let next = if script.live {
             let real = start.elapsed().as_secs_f64();

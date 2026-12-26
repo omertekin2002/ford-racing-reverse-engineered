@@ -357,6 +357,13 @@ impl Ui {
         self.ctl.message.is_open()
     }
 
+    /// The name of the object with the focus on the open page.
+    pub fn focus(&self) -> Option<&str> {
+        let focus = self.ctl.focus.filter(|f| self.stack.last() == Some(&f.screen))?;
+        let tree = &self.loaded[focus.screen].tree;
+        tree.exists(focus.object).then(|| tree[focus.object].id.as_deref())?
+    }
+
     /// 0x408bd0: the background loader's share of a pass, before all else (0x49a565).
     pub fn load_files(&mut self) {
         self.ctl.loader.step(true);

@@ -12,13 +12,14 @@ use fr3_base::{Real, r};
 /// Number of rows of the frame table 0x592c18; row 0 is not used.
 const LAST_RATE: usize = 34;
 
-/// One tick: 0x49a6a0 with step = 1. Drawing happens between ticks, from [`crate::draw::race_draw`].
+/// One tick: 0x49a6a0 with step = 1. Drawing happens between ticks, from [`crate::draw::race_draw`] or, when [`World::draws`] is false, by
+/// [`crate::draw::picture`].
 ///
 /// Controls that were applied before the tick ([`crate::controls`]) act in it. The caller empties `world.output`.
 pub fn game_tick(w: &mut World) {
     replay::select_rate(w);
     // [`crate::create::create_race`] has done it for the first picture
-    if w.ticks > 0 {
+    if w.draws && w.ticks > 0 {
         draw::mark_visible_cars(w);
     }
     if w.clock.frozen == 0 {
@@ -50,10 +51,20 @@ pub fn game_tick(w: &mut World) {
         multiplayer::catch_up(w);
         multiplayer::network_opacity(w);
     }
-    pose_picture(w);
+    if w.draws {
+        pose_picture(w);
+    }
     camera::update_directors(w);
     camera::fade_near_cars(w);
     w.ticks += 1;
+}
+
+/// 0x49a6a0 with step = 0, the pass of a race that stands still, after its picture: the cameras are updated without time, `rate_index` is what the menus
+/// would take.
+pub fn standing_pass(w: &mut World, rate_index: usize) {
+    w.clock.rate_index = rate_index as i32;
+    camera::update_directors(w);
+    camera::fade_near_cars(w);
 }
 
 /// What the original changes in the state while it draws, for the picture of this tick: markers, moving parts of the cars, exhaust smoke, light. The original does it at

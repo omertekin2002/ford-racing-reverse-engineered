@@ -29,7 +29,7 @@ use crate::world::car::Exhaust;
 use crate::world::effects::{Effects, Particles};
 use crate::world::{CarId, World};
 use fr3_base::mem::Field;
-use fr3_base::rng::Lcg;
+use fr3_base::rng::{Lcg, Lcg16};
 use fr3_base::{Vec3, r};
 
 pub use draw::draw;
@@ -124,6 +124,52 @@ fn at_program_start(e: &mut Effects, rng: &mut Lcg) {
     e.streaks = streaks::start(rng);
 }
 
+/// The effects of a program that has just started, without a track. They go on by [`idle`] and into the first race by [`Before`].
+pub fn first(rng: &mut Lcg) -> Effects {
+    let mut e = Effects::zero();
+    at_program_start(&mut e, rng);
+    e
+}
+
+/// The race is taken down, and with it the emitters of its cars; those of the track too, but when the race is made again (`track_stays`).
+pub fn taken_down(w: &World, track_stays: bool) -> Effects {
+    let mut e = w.effects.clone();
+    if !track_stays {
+        e.particles = Particles::new();
+        return e;
+    }
+    // the cars' groups were made after those of the track
+    let of_cars = w.cars.iter().filter_map(|c| c.wheel_effects.as_ref());
+    let first = of_cars
+        .flat_map(|c| c.iter())
+        .filter_map(|w| w.group)
+        .map(|g| g.i())
+        .min();
+    let p = &mut e.particles;
+    p.groups.truncate(first.unwrap_or(p.groups.len()));
+    let emitters = p.groups.iter().map(|g| g.emitters.len()).sum();
+    p.emitters.truncate(emitters);
+    p.order.retain(|g| g.i() < p.groups.len());
+    e
+}
+
+/// 0x514f60 in a pass without a race: sparks and leaves of the last race end behind the menus, streaks and blur go on, and the sparks that
+/// a race may use up are saved.
+pub fn idle(e: &mut Effects, rng: &mut Lcg16, dt: f32) {
+    e.particles.update(&mut particles::Births {
+        defs: &e.defs,
+        rng,
+        share: e.share,
+        counter: &mut e.share_counter,
+        camera: None,
+        dt,
+    });
+    sparks::update(&mut e.sparks, dt);
+    leaves::update_thrown(&mut e.thrown, dt);
+    streaks::update(&mut e.streaks, dt);
+    e.blur_phase = (r(e.blur_phase) + dt).s();
+}
+
 /// What the race before has left behind.
 #[derive(Clone, Debug)]
 pub struct Before {
@@ -139,16 +185,20 @@ pub fn create(w: &mut World, set: &EffectSet) {
 }
 
 /// [`create`] for any race. Only the start of the program makes the flakes, the ring of sparks, the leaves that wheels threw up and the wedges of the speed streaks (0x514f20,
-/// 0x436280): they, the phase of the blur and the count of the particles left out in split screen go on from race to race. The leaves that fall in boxes go on when
-/// the race is made again, since they come with the track.
+/// 0x436280): they, the phase of the blur and the count of the particles left out in split screen go on from race to race. The leaves that fall in boxes and the
+/// clocks of the track's own emitters go on when the race is made again, since they come with the track.
 pub fn create_after(w: &mut World, set: &EffectSet, before: Option<Before>) {
     let e = &mut w.effects;
     *e = Effects::zero();
     let mut leaf_boxes = None;
+    let mut emitters = Particles::new();
     if let Some(Before { effects: old, again }) = before {
         (e.snow, e.sparks, e.thrown, e.streaks) = (old.snow, old.sparks, old.thrown, old.streaks);
         (e.blur_phase, e.share_counter) = (old.blur_phase, old.share_counter);
-        leaf_boxes = again.then_some(old.leaf_boxes);
+        if again {
+            leaf_boxes = Some(old.leaf_boxes);
+            emitters = old.particles;
+        }
     } else {
         at_program_start(e, &mut w.rng.engine);
     }
@@ -161,6 +211,12 @@ pub fn create_after(w: &mut World, set: &EffectSet, before: Option<Before>) {
             emitter.position = position;
             (emitter.direction, emitter.speed) = (direction, speed);
             emitter.on = 1;
+        }
+        // those of a track that stays go on as they are, but without their particles
+        let (own, i) = (&mut e.particles, group.i());
+        if let (Some(id), Some(old), Some(place)) = (id, emitters.emitters.get(i), emitters.groups.get(i)) {
+            own.emitters[id.i()] = old.clone();
+            (own.groups[i].centre, own.groups[i].radius) = (place.centre, place.radius);
         }
     }
     for snow in &mut e.snow {

@@ -207,6 +207,10 @@ old. For each car, driven or AI (up to 32 matrices, captured in `512ad0`), and e
 interpolated (it jumps to the newest) if it moved more than `150 m/s * wait`, or if the sum of the three axis dot
 products between the two steps is below 2.5. Only positions of cars and cameras are interpolated: particles, skid
 marks, wheel spin, HUD values and the free camera change once per step. Input is read once per step.
+These pictures come **at the start of a pass** (hook at 0x49a559, P:91d0 -> P:bad0), before the input is read: input, mixer, gameflow and the tick follow without another
+picture, so a key acts in the tick right after it was read, and what the HUD says while it is drawn (countdown, announcer) is heard in the same pass (`probes/sound_calls.py`).
+Whether the plugin has a pass is decided there: a race that is stopped by the input of a pass still ends that pass by P:b890, and one that goes on from the pause menu makes its first tick in the exe's own loop.
+A tick at 60 Hz comes every 16.5 ms and a picture every 16.67 ms: about every hundredth tick has no picture before the next one.
 Code that adds up time while drawing (HUD counters, caret, fades) also runs at the right speed: during a drawn frame `[8e3550]` and `[5879f4]` hold the time of the
 steps made since the last drawn frame, so **0 on every frame that shows no new step**, and `[8e354c]` = 1 / that (3.4e38 for 0). The snapshot, taken at a
 low frame rate, shows 0.0664 = 4 x 0.0166.

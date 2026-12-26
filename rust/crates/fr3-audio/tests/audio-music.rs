@@ -314,7 +314,7 @@ fn a_fade_waits_for_the_line_and_restores_the_volume() {
         passes += 1;
     }
     let before = sound.music().volume();
-    while !sound.fade_out(0.0166) {
+    while !sound.fade_out(0.0166, 0.0166) {
         passes += 1;
     }
     assert_eq!(sound.music().volume(), before);
@@ -352,10 +352,10 @@ fn a_line_that_cuts_off_another_one_starts_later() {
     sound.mix(0.1);
     say(&mut sound);
     assert_eq!(waits(&mut sound), (Some(129), Some(69)));
-    // it would start in 79 ms, which is later than what DirectMusic can still change
+    // it would start in 79 ms, which is later than what DirectMusic can still change: it ends when it starts, so nothing of it is heard
     sound.mix(0.05);
     say(&mut sound);
-    assert_eq!(waits(&mut sound), (Some(139), Some(79)));
+    assert_eq!(waits(&mut sound), (Some(139), Some(0)));
     sound.mix(0.5);
     assert!(sound.is_speaking());
     say(&mut sound);
@@ -363,9 +363,10 @@ fn a_line_that_cuts_off_another_one_starts_later() {
     assert!(!sound.is_speaking());
     // right after it another one: everything waits for the last stop
     say(&mut sound);
-    assert_eq!(waits(&mut sound), (Some(249), Some(189)));
-    // two seconds later nothing is left of that; a stop of its own counts like the others
+    assert_eq!(waits(&mut sound), (Some(249), Some(0)));
+    // later nothing is left of that, not even of the stop at the end of the line; a stop of its own counts like the others
     sound.mix(2.0);
+    sound.mix(1.0);
     quiet(&mut sound);
     say(&mut sound);
     assert_eq!(waits(&mut sound), (Some(189), None));

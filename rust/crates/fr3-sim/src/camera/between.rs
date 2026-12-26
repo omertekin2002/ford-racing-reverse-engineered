@@ -20,10 +20,11 @@ pub struct Between {
 }
 
 impl Between {
-    /// To be called before each tick with the picture of the last one (P:cd10, P:ac90).
-    pub fn before_tick(&mut self, last: &RaceDraw) {
+    /// To be called before each tick with the picture of the last one (P:cd10, P:ac90). `moving`: the tick has physics. In an intro it has none; then
+    /// the plugin, which asks where the cars publish their places (0x512ad0), knows of no car and leaves all as they are.
+    pub fn before_tick(&mut self, last: &RaceDraw, moving: bool) {
         self.cars.clear();
-        for car in last.cars.iter().filter(|c| !c.ghost) {
+        for car in last.cars.iter().filter(|c| moving && !c.ghost) {
             let i = usize::from(car.car);
             if self.cars.len() <= i {
                 self.cars.resize(i + 1, None);

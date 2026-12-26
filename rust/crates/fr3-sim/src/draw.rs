@@ -48,6 +48,32 @@ pub fn race_draw(w: &World) -> RaceDraw {
     }
 }
 
+/// A picture of a race whose ticks do not draw ([`World::draws`]), as FR3AddOns makes them between two ticks (P:8590): what the original
+/// changes in the state while it draws goes by the cars and views that the picture shows, and by the time `dt` of the ticks since the picture before.
+///
+/// `seen`: the state of the last tick with cars and views where the picture has them.
+pub fn picture(w: &mut World, seen: &RaceDraw, dt: f32) -> RaceDraw {
+    let clock = (w.clock.tick_dt, w.clock.inverse_tick_dt);
+    w.clock.set_tick(dt);
+    // the plugin writes the places over those of the cars while it draws
+    let mut real = Vec::new();
+    for shown in seen.cars.iter().filter(|c| !c.ghost) {
+        let car = &mut w.cars[usize::from(shown.car)];
+        real.push((usize::from(shown.car), car.matrix, car.shown));
+        (car.matrix, car.shown) = (shown.matrix, shown.matrix);
+    }
+    crate::tick::pose_picture(w);
+    mark_cars(w, &seen.views);
+    let mut draw = race_draw(w);
+    draw.views.clone_from(&seen.views);
+    draw.paused = seen.paused;
+    for (car, matrix, shown) in real {
+        (w.cars[car].matrix, w.cars[car].shown) = (matrix, shown);
+    }
+    (w.clock.tick_dt, w.clock.inverse_tick_dt) = clock;
+    draw
+}
+
 fn car(w: &World, car: CarId, views: &[View]) -> CarDraw {
     let c = &w.cars[car.i()];
     let entrants = &w.flow.race.participants;
@@ -140,11 +166,10 @@ pub(crate) fn mark_visible_cars(w: &mut World) {
 
 /// The same for these views.
 pub(crate) fn mark_cars(w: &mut World, views: &[View]) {
-    let players = w.directors.len();
     for v in views {
         // a bit for each kind of view of a player; only the main ones look for cars
         let bit = 1 << (2 * v.player);
-        let picture = Picture::new(v, players, w.window);
+        let picture = Picture::new(v, views.len(), w.window);
         for (c, slot) in w.cars.iter_mut().zip(&w.slots) {
             c.visible &= !bit;
             if !c.hidden && picture.shows(&v.camera, c.picture_matrix().pos, slot.radius) {
@@ -162,13 +187,22 @@ struct Picture {
 
 impl Picture {
     /// 0x5167a0 with the plugin's rule for the shape of the window: the vertical angle is that of a 4:3 picture.
-    fn new(view: &View, players: usize, window: [u32; 2]) -> Self {
+    fn new(view: &View, views: usize, window: [u32; 2]) -> Self {
         let [left, top, right, bottom] = view.rect;
         let pixels = |size: u32, from: f32, to: f32| (Real::int(size as i32) * (r(to) - from) + 0.5).to_i32().max(1);
         let (width, height) = (pixels(window[0], left, right), pixels(window[1], top, bottom));
-        let shape = if players > 1 { 0.375 } else { 0.75 };
-        let up = (r(view.fov) * HALF_DEGREE).tan() * shape;
-        let across = up * Real::int(width) / Real::int(height);
+        let shape = if views > 1 { 0.375 } else { 0.75 };
+        let (up, across) = match view.free {
+            None => {
+                let up = (r(view.fov) * HALF_DEGREE).tan() * shape;
+                (up, up * Real::int(width) / Real::int(height))
+            }
+            // the free camera has an angle from side to side
+            Some(angle) => {
+                let across = (r(angle) * HALF_DEGREE).tan();
+                (across * Real::int(height) / Real::int(width), across)
+            }
+        };
         let plane = |tan: Real, pixels: i32| {
             let angle = tan.atan() * (2.0 / Real::int(pixels) + 1.0);
             [angle.cos().s(), angle.sin().s()]

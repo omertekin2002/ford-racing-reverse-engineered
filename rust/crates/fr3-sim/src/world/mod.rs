@@ -41,8 +41,9 @@ pub use track::TrackLine;
 
 use crate::track::ground::{Geometry, GroundCache};
 use body::node_addresses;
+use fr3_api::draw::View;
 use fr3_api::input::Rumble;
-use fr3_api::sound::SoundEvent;
+use fr3_api::sound::{Listener, SoundEvent};
 use fr3_base::Vec3;
 use fr3_base::mem::{Error, Field, Id, Image, Kind, Loader, Original};
 use std::sync::Arc;
@@ -66,6 +67,10 @@ pub struct Output {
     pub wheel_forces: Vec<(u8, f32)>,
     /// Best laps that the end of the race offers to the track records.
     pub records: Vec<RecordOffer>,
+    /// Where the players listen from when the race is made, before the cameras of the intro (0x4eb5fb).
+    pub first_listeners: Vec<Listener>,
+    /// The views at that moment: the first picture still has them.
+    pub first_views: Vec<View>,
 }
 
 /// A best lap for the track records (0x4ec810): `Records::insert` of `fr3-career` with the name of the current profile.
@@ -166,6 +171,9 @@ pub struct World {
     pub recording: crate::replay::Recording,
     /// The announcer still speaks: set by the caller before each tick, as 0x475d60 asks the sound system.
     pub speaking: bool,
+    /// The exe's own loop draws a picture in each tick, and draws change the state: smoke comes only from cars that are in the picture. With FR3AddOns
+    /// the ticks of a running race draw nothing; pictures are made between them, by [`crate::draw::picture`]. Then this is false.
+    pub draws: bool,
     /// Size of the window in pixels, set by the caller: which cars are in the picture depends on its shape.
     pub window: [u32; 2],
     /// Ticks since the race was made.
@@ -510,6 +518,7 @@ impl World {
             effects: Effects::load(m, &groups)?,
             recording: crate::replay::Recording::load(m),
             speaking: false,
+            draws: true,
             window: DEFAULT_WINDOW,
             ticks: 0,
             output: Output::default(),

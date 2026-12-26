@@ -151,7 +151,12 @@ fn replay(file: &[u8]) -> usize {
     let mut buffers = Buffers::default();
     let mut states: Vec<[u32; 3]> = vec![[u32::MAX; 3]; channels];
     let mut compared = 0;
+    let mut most = 0;
     // the vectors begin with the balance of the race and volume 0.7
+    // the probe begins with silent loops: nobody is near them before the first update
+    let mut away = Listener::default();
+    away.camera.pos.x = 1e6;
+    sound.first_listeners(&[away, away]);
     sound.events(&[SoundEvent::Balance(Balance::InGame)], false);
     let silent = Volumes {
         race_music: 0.0,
@@ -224,6 +229,7 @@ fn replay(file: &[u8]) -> usize {
             (&calls[calls.len() - 6..], &want[want.len() - 6..], number.len())
         );
         compared += want.len();
+        most = most.max(buffers.playing.values().filter(|p| **p).count());
         for _ in 0..w.u() {
             let channel = w.n();
             states[channel] = [w.u(), w.u(), w.u()];
@@ -237,7 +243,7 @@ fn replay(file: &[u8]) -> usize {
         }
     }
     assert!(w.0.is_empty());
-    println!("{name}: {channels} channels, {compared} calls equal");
+    println!("{name}: {channels} channels, {compared} calls equal, at most {most} buffers play at once");
     compared
 }
 

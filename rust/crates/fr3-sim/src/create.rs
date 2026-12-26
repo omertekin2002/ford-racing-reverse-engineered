@@ -15,7 +15,7 @@ use crate::world::{
     Body, BodyId, Car, CarId, Clock, Driver, Fader, Flow, Generators, ModeStates, Model, Physics, PlayerSettings,
     Records, SLOTS, Session, Slot, TrackLine, Wheel, World,
 };
-use crate::{ai, camera, core, draw, drivetrain, effects, modes, session, tick, tyres};
+use crate::{ai, camera, core, draw, drivetrain, effects, modes, session, sound, tick, tyres};
 use fr3_base::mem::Field;
 use fr3_base::num::wrap01;
 use fr3_base::rng::{Lcg, Lcg16};
@@ -151,8 +151,18 @@ pub fn segment_limits(w: &World) -> [f32; 10] {
 /// # Panics
 /// When the setup has no cars, or a car without its records.
 pub fn create_race(setup: Setup) -> World {
+    create(setup, true)
+}
+
+/// The same for [`World::draws`] = false.
+pub fn create_undrawn(setup: Setup) -> World {
+    create(setup, false)
+}
+
+fn create(setup: Setup, draws: bool) -> World {
     let demo = setup.demo;
     let (mut w, made) = empty_world(setup);
+    w.draws = draws;
     // 0x525eb0: triggers, tokens, cars. The record's list of triggers begins with the last gate of the file and ends with the finish line (0x49f590, 0x525e50)
     let mut cones = Cones {
         shape: made.shapes.marker_cone,
@@ -174,6 +184,7 @@ pub fn create_race(setup: Setup) -> World {
     camera::first_update(&mut w);
     // the first picture still has these cameras: the next update is that of the first tick, after it
     let first_views = camera::views(&w);
+    w.output.first_listeners = sound::listeners(&w);
 
     create_pool(&mut w);
     let mut limits = made.segment_limits;
@@ -191,15 +202,30 @@ pub fn create_race(setup: Setup) -> World {
     if !demo {
         session::enter_pre_race(&mut w);
     }
-    // the first picture, which the original draws in the first tick
-    let settling = w.clock.tick_dt;
-    w.clock.set_tick(made.tick_dt);
-    tick::pose_picture(&mut w);
-    draw::mark_cars(&mut w, &first_views);
-    w.clock.set_tick(settling);
+    if draws {
+        first_picture(&mut w, &first_views, made.tick_dt);
+    }
+    // a replay has one view, also of a race of two players
+    let first = |player: u8| first_views.iter().find(|v| v.player == player);
+    let views = camera::views(&w).into_iter();
+    w.output.first_views = views
+        .map(|v| match first(v.player) {
+            Some(old) => fr3_api::draw::View { rect: v.rect, ..*old },
+            None => v,
+        })
+        .collect();
     // the demo keeps the stage of the menu; here it says that the race runs ([`session::end_race`])
     w.flow.stage = session::stage::RACE;
     w
+}
+
+/// The first picture, which the original draws in the first tick.
+fn first_picture(w: &mut World, views: &[fr3_api::draw::View], tick_dt: f32) {
+    let settling = w.clock.tick_dt;
+    w.clock.set_tick(tick_dt);
+    tick::pose_picture(w);
+    draw::mark_cars(w, views);
+    w.clock.set_tick(settling);
 }
 
 /// The end of 0x49a110: TV cameras, which begin with the first car of the lap and choose others by themselves.
@@ -317,6 +343,7 @@ fn empty_world(setup: Setup) -> (World, Rest) {
         effects: Field::zero(),
         recording,
         speaking: false,
+        draws: true,
         window: setup.window,
         ticks: 0,
         output: Default::default(),

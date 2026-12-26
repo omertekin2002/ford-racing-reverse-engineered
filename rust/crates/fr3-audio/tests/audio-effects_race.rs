@@ -116,6 +116,10 @@ fn replay(name: &str, image: &[u8], text: &str) -> usize {
     sound.take_message();
     let buffer: Vec<u32> = sound.mixer().states().map(|s| s.0).collect();
     let place: HashMap<u32, u32> = buffer.iter().copied().zip(0..).collect();
+    // the probe begins with silent loops: nobody is near them before the first update
+    let mut away = Listener::default();
+    away.camera.pos.x = 1e6;
+    sound.first_listeners(&[away, away]);
     sound.events(&[SoundEvent::Balance(Balance::InGame)], false);
     sound.set_volumes(Volumes {
         race_music: 0.0,

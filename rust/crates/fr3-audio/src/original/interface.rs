@@ -12,10 +12,10 @@ const SAMPLES: [&str; 17] = [
     "RACE_ICON_ON", "RECHARGE", "SLIDE", "TIMER_SLIDE", "VERTICAL", "WARNING",
 ];
 
-/// One voice for each sound, in the middle and at its own rate.
-#[derive(Debug)]
+/// One voice for each sound, in the middle and at its own rate. None while a race is made or taken down (0x51cdc0).
+#[derive(Debug, Default)]
 pub struct Interface {
-    voices: [EmitterId; 17],
+    voices: Vec<EmitterId>,
 }
 
 impl Interface {
@@ -30,24 +30,26 @@ impl Interface {
             }
             emitter
         });
-        Self { voices }
+        Self { voices: voices.into() }
     }
 
-    fn voice(&self, sound: UiSound) -> EmitterId {
-        self.voices[sound as usize - 1]
+    fn voice(&self, sound: UiSound) -> Option<EmitterId> {
+        self.voices.get(sound as usize - 1).copied()
     }
 
     /// 0x51ce00.
     pub fn play(&self, mixer: &mut Mixer, sound: UiSound) {
-        mixer.play(self.voice(sound), false, true);
+        if let Some(voice) = self.voice(sound) {
+            mixer.play(voice, false, true);
+        }
     }
 
     /// 0x51ce50 and 0x51ce70.
     pub fn set_loop(&self, mixer: &mut Mixer, sound: UiSound, on: bool) {
-        if on {
-            mixer.play(self.voice(sound), true, false);
-        } else {
-            mixer.stop(self.voice(sound));
+        match self.voice(sound) {
+            Some(voice) if on => mixer.play(voice, true, false),
+            Some(voice) => mixer.stop(voice),
+            None => {}
         }
     }
 

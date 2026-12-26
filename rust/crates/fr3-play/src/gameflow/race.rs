@@ -1,5 +1,7 @@
 //! The loaded race: how it is made, goes on, stops, is drawn and heard, and taken down.
 
+use std::collections::BTreeSet;
+
 use fr3_api::draw::RaceDraw;
 use fr3_api::ui2d::DrawList;
 use fr3_audio::original::RaceSetup;
@@ -11,12 +13,12 @@ use fr3_input::Context as Keys;
 use fr3_sim::camera::between::Between;
 use fr3_sim::camera::free;
 use fr3_sim::collision::props;
-use fr3_sim::draw::race_draw;
-use fr3_sim::effects::Before;
+use fr3_sim::draw::{picture, race_draw};
+use fr3_sim::effects::{self, Before};
 use fr3_sim::replay::mode;
 use fr3_sim::sound::race_sound;
-use fr3_sim::world::World;
 use fr3_sim::world::race::{PlayerSettings, race_state};
+use fr3_sim::world::{CarId, World};
 use fr3_sim::{create, session, tick};
 use fr3_ui::Module;
 use fr3_ui::hud::{Hud, HudSettings};
@@ -42,6 +44,9 @@ mod key {
     pub const SLOW: [usize; 2] = [0x38, 0xb8];
 }
 
+/// Seconds that the original sleeps while it loads the models of a car or a track.
+const SET_WAIT: f64 = 0.045;
+
 /// A race and its pictures.
 pub struct Live {
     /// The simulation.
@@ -54,15 +59,16 @@ pub struct Live {
 }
 
 impl Live {
-    /// The race as a picture shows it: at a part of the way between the last two ticks, or as it stands.
-    pub fn seen(&self, between: Option<(f32, u32)>, camera: &mut free::FreeCamera) -> RaceDraw {
-        let mut draw = self.draw.clone();
+    /// The race as a picture shows it: at a part of the way between the last two ticks, or as it stands. `dt`: the time of the ticks since the
+    /// picture before.
+    pub fn picture(&mut self, between: Option<(f32, u32)>, camera: &mut free::FreeCamera, dt: f32) -> RaceDraw {
+        let mut seen = self.draw.clone();
         if let Some((part, wait)) = between {
-            self.before.place(&mut draw, part, wait);
+            self.before.place(&mut seen, part, wait);
         }
-        draw.paused = self.world.session.paused != 0;
-        draw.views.iter_mut().for_each(|view| camera.place(view));
-        draw
+        seen.paused = self.world.session.paused != 0;
+        seen.views.iter_mut().for_each(|view| camera.place(view));
+        picture(&mut self.world, &seen, dt)
     }
 }
 
@@ -92,7 +98,11 @@ impl Game {
         }
         let race = self.flow.race.clone();
         self.flow.choose(&race);
-        self.files.prepare(&Loader::wanted(&self.career, &race)).await;
+        let files = Loader::wanted(&self.career, &race);
+        // 0x4388a0 looks nine times, with 5 ms between, until a set of models is there; a race made again has them
+        let sets = files.iter().collect::<BTreeSet<_>>().len();
+        let loaded = self.host.now() + if self.again { 0.0 } else { sets as f64 * SET_WAIT };
+        self.files.prepare(&files).await;
         self.sound.load_music(List::Race, &mut self.generators.engine)?;
 
         let state = self.host.state();
@@ -112,8 +122,8 @@ impl Game {
             window,
             tick_dt: self.tick_dt,
             demo,
-            before: last.as_ref().map(|w| Before {
-                effects: w.effects.clone(),
+            before: Some(Before {
+                effects: self.effects.clone(),
                 again: self.again,
             }),
             replay: if std::mem::take(&mut self.watch) {
@@ -123,7 +133,7 @@ impl Game {
             },
         };
         let setup = self.loader.setup(&self.career, &race, flow, around)?;
-        let mut world = create::create_race(setup);
+        let mut world = create::create_undrawn(setup);
         if let Some(last) = &last {
             create::carry_on(&mut world, last);
         }
@@ -154,18 +164,25 @@ impl Game {
             mode: race.mode,
             animated: &kinds,
         })?;
+        self.sound
+            .first_listeners(&std::mem::take(&mut world.output.first_listeners));
         let hud = match self.hud.take().filter(|_| self.again) {
             Some(hud) => hud,
             None => Hud::new(&self.files.get, &self.career.content, &world),
         };
+        let first = RaceDraw {
+            views: std::mem::take(&mut world.output.first_views),
+            ..race_draw(&world)
+        };
         self.live = Some(Live {
-            draw: race_draw(&world),
+            draw: first,
             world,
             hud,
             before: Between::default(),
         });
         self.enter_network_race();
         (self.unseen, self.new_step) = (0.0, true);
+        self.wait_until(loaded).await;
         Ok(())
     }
 
@@ -179,10 +196,13 @@ impl Game {
     /// 0x49f8f0. Some of the race goes on in the next one.
     pub(super) fn destroy_race(&mut self) {
         let Some(live) = self.live.take() else { return };
+        let elapsed = self.since_mix();
+        self.sound.release(elapsed);
         let Live { world, hud, .. } = live;
         self.career.rng = world.rng.game;
         self.generators = world.rng.clone();
         self.game_time = world.clock.game_time;
+        self.effects = effects::taken_down(&world, self.again);
         self.last = Some(Box::new(world));
         self.hud = Some(hud);
         self.input.race_destroyed();
@@ -204,7 +224,7 @@ impl Game {
         w.speaking = self.sound.is_speaking();
         let counting = w.session.flags & 1 != 0;
         let raced = w.flow.stage != session::stage::RACE_OVER;
-        live.before.before_tick(&live.draw);
+        live.before.before_tick(&live.draw, w.clock.frozen == 0);
         tick::game_tick(w);
         self.online.game.after_ticks(w);
         live.draw = race_draw(w);
@@ -333,6 +353,14 @@ impl Game {
             create::place_car(&mut live.world, own, laps, 0.0, speed);
             state.forced.clear();
         }
+        if let Some(live) = &mut self.live {
+            state.forced.retain(|&force| {
+                if let Force::Put(car, laps, speed) = force {
+                    create::place_car(&mut live.world, CarId::new(car), laps, 0.0, speed);
+                }
+                !matches!(force, Force::Put(..))
+            });
+        }
         if let (Some(live), Some(&Force::Left(left))) = (&mut self.live, state.forced.first()) {
             live.world.network.time_left = left;
             state.forced.clear();
@@ -350,7 +378,7 @@ impl Game {
             match force {
                 Force::Won(won) => w.flow.results.won = won,
                 Force::Finished(finished) => w.flow.results.finished[0] = finished,
-                Force::Way(..) | Force::Left(_) => {}
+                Force::Way(..) | Force::Put(..) | Force::Left(_) => {}
                 Force::Place(place) => {
                     let Some(own) = w.session.players[0].map(|c| c.i()) else {
                         continue;

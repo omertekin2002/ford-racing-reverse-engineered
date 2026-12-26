@@ -35,6 +35,12 @@ pub struct Ambience {
     zones: Vec<ReverbZone>,
 }
 
+/// 0x4da9e0: a sound gets its distances and its place when it is played.
+fn place(mixer: &mut Mixer, emitter: EmitterId, sound: &StaticSound) {
+    let e = mixer.emitter_mut(emitter);
+    (e.min, e.max, e.position) = (sound.min_distance, sound.max_distance, sound.position);
+}
+
 /// 0x4daaf0: the lap fraction `u` is less than [`NEAR`] before `point`. Not wrapped at the line.
 fn near(point: f32, u: f32) -> bool {
     let before = (r(point) - u).s();
@@ -65,6 +71,8 @@ impl Ambience {
                     if let Some(sample) = animated_bank.find(&sound.sample) {
                         let channel = mixer.channel(emitter, sample, Kind::AmbientAnimated);
                         mixer.set_frequency(channel, sample.rate as i32); // 0x4db1a2
+                        // 0x4da9e0: the volume of the file without the balance, until the first update
+                        mixer.set_volume(channel, sound.volume);
                     }
                     mixer.play(emitter, true, false);
                 }
@@ -79,11 +87,15 @@ impl Ambience {
         for sound in files.sounds {
             let emitters: Vec<_> = (0..listeners).map(|l| mixer.emitter(Some(l))).collect();
             for &emitter in &emitters {
-                let e = mixer.emitter_mut(emitter);
-                (e.min, e.max, e.position) = (sound.min_distance, sound.max_distance, sound.position);
+                if sound.looped == 1 {
+                    place(mixer, emitter, &sound);
+                }
                 if let Some(sample) = static_bank.find(&sound.sample) {
                     let channel = mixer.channel(emitter, sample, Kind::Ambient);
                     mixer.set_frequency(channel, sample.rate as i32);
+                    if sound.looped == 1 {
+                        mixer.set_volume(channel, sound.volume);
+                    }
                 }
                 if sound.looped == 1 {
                     mixer.play(emitter, true, false);
@@ -133,6 +145,7 @@ impl Ambience {
                     if !near(s.sound.progress, car.u) {
                         s.played = false;
                     } else if !s.played {
+                        place(mixer, s.emitters[l], &s.sound);
                         // PLAY_TYPE is worked out and then not used (0x4dc00b)
                         if !listener.trackside {
                             mixer.play(s.emitters[l], false, true); // 0x4daa60

@@ -32,6 +32,9 @@ pub struct Picture {
     pub race: Option<RaceDraw>,
     /// The race has made a tick since the last picture.
     pub new_step: bool,
+    /// The game does not wait until the display has taken it: with FR3AddOns no picture does that in a pass with a tick of its own but those between
+    /// two ticks (P:a3b8).
+    pub at_once: bool,
 }
 
 /// The clock of the game.
@@ -54,9 +57,14 @@ pub enum Force {
     Place(i32),
     /// The race runs: player 1 is put on the track, laps since the start and m/s.
     Way(f32, f32),
+    /// The same for the car with this place in the grid; it holds for one pass.
+    Put(usize, f32, f32),
     /// Seconds that a network race still has behind its first finisher, at the host.
     Left(f32),
 }
+
+/// Looks at the game at the start of each pass of its main loop.
+pub type Watch = Box<dyn FnMut(&Game)>;
 
 /// The state behind [`Host`].
 pub struct State {
@@ -85,6 +93,10 @@ pub struct State {
     pub status: Status,
     /// See [`Force`].
     pub forced: Vec<Force>,
+    /// See [`Watch`].
+    pub watch: Option<Watch>,
+    /// Pictures so far that the game has waited for.
+    pub pictures: u64,
     picture: Option<Picture>,
     wake: f64,
 }
@@ -95,6 +107,11 @@ impl State {
         let key = usize::from(key);
         self.devices.keys[key] = down;
         self.pressed[key] |= down;
+    }
+
+    /// The keys as the next pass takes them.
+    pub fn keys(&self) -> [bool; 256] {
+        std::array::from_fn(|k| self.devices.keys[k] || self.pressed[k])
     }
 
     /// A character as Windows reports it; Backspace is U+0008.
@@ -166,6 +183,8 @@ impl Host {
             mouse_held: false,
             status: Status::default(),
             forced: Vec::new(),
+            watch: None,
+            pictures: 0,
             picture: None,
             wake: 0.0,
         })))
@@ -212,7 +231,11 @@ impl Host {
 
     /// Shows a picture and waits for the display.
     pub async fn present(&self, picture: Picture) {
-        self.state_mut().picture = Some(picture);
+        {
+            let mut state = self.state_mut();
+            state.pictures += u64::from(!picture.at_once);
+            state.picture = Some(picture);
+        }
         Pause(false).await;
     }
 

@@ -1,5 +1,8 @@
 # Sound effects, engine sound, volumes, announcer
 
+**Whole application:** `probes/sound_calls.py` plays scripts of keys in the running original and in the port with the same clock and compares every call that has to do with sound in every
+pass of the main loop: buffers (play, stop, rewind, volume, pan, frequency, reverb), places, interface sounds, announcer, music, volumes, balances, pauses, and their order (`fr3-play/tests/sound_calls.rs`).
+
 Evidence marks: ASM = read from the machine code at the address given; EMU = the exe's own code run in `emu.py`; LIVE = memory of the running game **with a sound device**
 (`probes/audio-effects_live.py`: a private PulseAudio null sink; without a device every sound object stays empty). Probes:
 `probes/audio-effects_passes.py` runs whole passes of the exe with the plugin's hooks (mixer, events, ambience, cars, tyres) on random races and notes every call to a sound buffer. **The port `fr3-audio/src/original` makes the
@@ -265,6 +268,10 @@ Under Wine this effect is an empty function.
 ## 9. Order and life cycle
 - Frame (0x49a530): input -> mixer 0x472a90 (also music and speech) -> gameplay and ticks -> ambience update (entity list 0xb) -> engine and tyres 0x4948d0.
 - Loading a race (0x49f610 -> 0x51cc00): menu sounds and menu music are released, the race's banks are read, mode 2 after loading. All loops run from creation, so engines are heard during the intro cameras and the countdown (rpm from the start procedure).
+- The loops of the track are heard one pass before the cars: they start with the volume of the file, without the balance (0x4da9e0), for the cameras with which the race
+  is made (0x4eb5fb: those of the drivers, not yet those of the intro). A moving object still stands at the origin then. LIVE.
+- The sounds of the menus are released right after that fade (0x51cbd6), those of a race when it is taken down (0x51cc50, also for RESTART and VIEW REPLAY): all channels are cut off, and there is silence
+  while the next ones load. Only the announcer goes on.
 - Leaving the front end (0x51cbd0 -> 0x474330): waits for a running announcement to end while the menu music volume falls from v to 0 at 1.0 per second; the game stands still meanwhile.
 - Pause, questions, file and reward screens: 2.1. End of the race: mode 3 at once, sounds go on.
 - Losing the window focus outside state 3 (behind the results) only stops the time (`race-flow.md` 7), it pauses no sound.
@@ -316,6 +323,5 @@ LIVE, JAPAF, 1 s after GO, camera at (55.9, 10.1, 358.0) facing +x, right row (-
 
 ## 12. Not determined
 - UNVERIFIED: DirectSound of Windows XP (kernel mixer) and the limiter of Windows' audio engine after the sum. It would act only above full scale: at profile volume 0.7 five races of one player stayed below 0.94, split screen on FLORB passed it in 0.1 % of the values, which the port cuts off. That a one-shot is cut at its end with the reverb on is read from dsound.dll, not heard.
-- Read from the code and run in the emulator, not observed live: ambience one-shots, boost loop, waste gate and pops, reverb switching, pauses other than the pause menu and the EXIT question.
 - `SPEECHXX.VPC` and `SND\speech.vpc` are not read by the code found.
 - 0x474d20 / 0x474c60 (distortion, echo of the exe) are never switched on; not specified. 0x474e00 (the exe's reverb) is what FR3AddOns replaces by WavesReverb (listener bit 4).

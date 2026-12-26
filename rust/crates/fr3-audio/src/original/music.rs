@@ -177,6 +177,11 @@ pub fn shuffle<T>(list: &mut [T], engine: &mut Lcg) {
 impl Music {
     /// 0x51d370, 0x51d330: a list in a new random order, from its first entry on. What plays goes on.
     pub fn load(&mut self, files: &Files, list: List, engine: &mut Lcg) -> Result<(), String> {
+        if self.off {
+            // no bank, no list, and nothing is drawn
+            self.list.clear();
+            return Ok(());
+        }
         let path = match list {
             List::Menu => "SND/MUSIC/FRONTEND/FRONTEND.MPC",
             List::Race => "SND/MUSIC/INGAME/INGAME.MPC",

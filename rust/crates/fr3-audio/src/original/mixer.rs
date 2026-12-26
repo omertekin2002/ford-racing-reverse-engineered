@@ -426,6 +426,13 @@ impl Mixer {
         std::mem::take(&mut self.commands)
     }
 
+    /// The emitter of each channel, in the order of [`Mixer::states`], for tests.
+    pub fn sources(&self) -> impl Iterator<Item = &Emitter> + '_ {
+        self.emitters
+            .iter()
+            .flat_map(|e| std::iter::repeat_n(e, e.channels.len()))
+    }
+
     /// Buffer, state, wanted volume and wanted frequency of each channel, for tests: the original's lists from their end, that is by
     /// the age of the emitter and then of the channel.
     pub fn states(&self) -> impl Iterator<Item = (u32, State, f32, i32)> + '_ {

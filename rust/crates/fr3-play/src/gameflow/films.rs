@@ -149,7 +149,8 @@ impl Game {
                 let window = self.host.state().window;
                 (picture.list).push(Layer::Raw, full(window, Name::Movie, WHITE, Blend::Opaque, 0.0));
             }
-            self.sound.movie_pass(None, dt);
+            let elapsed = self.since_mix();
+            self.sound.movie_pass(None, elapsed);
             self.show(picture).await;
         }
         if skipped {
@@ -171,8 +172,8 @@ impl Game {
             let mut picture = Picture::default();
             let colour = BLACK | grey << 16 | grey << 8 | grey;
             (picture.list).push(Layer::Raw, full(window, Name::Movie, colour, Blend::Opaque, 0.0));
-            self.sound
-                .movie_pass(Some((r(volume) * left).s()), self.pacing.frame_dt);
+            let elapsed = self.since_mix();
+            self.sound.movie_pass(Some((r(volume) * left).s()), elapsed);
             self.show(picture).await;
             time = (r(time) + self.pacing.frame_dt).s();
             self.pacing.measure(self.host.now());
@@ -182,11 +183,13 @@ impl Game {
         self.show(picture).await;
     }
 
-    /// 0x4b7660: the loading picture, which stands until the next picture is made.
+    /// 0x4b7660: the loading picture, shown twice, which stands until the next picture is made.
     pub(super) async fn loading_picture(&mut self, module: Module) {
         self.with_page(0.0, |ui, cx| ui.open(module, cx, false));
         let mut picture = Picture::default();
         self.page_pass(0.0, &mut picture.list);
+        // 0x40f4c0: one for each buffer of the display
+        self.show(picture.clone()).await;
         self.show(picture).await;
     }
 }

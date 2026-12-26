@@ -11,12 +11,17 @@ use fr3_base::{Vec3, vec3};
 pub fn race_sound(w: &World) -> RaceSound {
     RaceSound {
         cars: w.car_ids().map(|c| car(w, c)).collect(),
-        listeners: (0..w.directors.len()).map(|d| listener(w, d)).collect(),
+        listeners: listeners(w),
         mode: w.mode(),
         race_state: w.flow.race_state,
         animated: Vec::new(),
         tick_dt: w.clock.tick_dt,
     }
+}
+
+/// Where the players listen from.
+pub fn listeners(w: &World) -> Vec<Listener> {
+    (0..w.directors.len()).map(|d| listener(w, d)).collect()
 }
 
 fn car(w: &World, car: CarId) -> CarSound {
