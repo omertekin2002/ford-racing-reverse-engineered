@@ -310,8 +310,10 @@ mod linux {
         /// How the clocks were in the last pass.
         times: String,
         way: Vec<i32>,
-        /// The page or the kind of picture is another one since this pass.
-        changed: bool,
+        /// Whose views are shown.
+        shown: Option<Vec<i32>>,
+        /// Above 0 in the first three passes of another page, another state of the race or other views.
+        changed: u32,
         failed: Option<String>,
         done: bool,
         recording: Recording,
@@ -517,7 +519,8 @@ mod linux {
             pictures: 0,
             times: String::new(),
             way: Vec::new(),
-            changed: false,
+            shown: None,
+            changed: 0,
             failed: None,
             done: false,
             recording: Recording {
@@ -589,8 +592,12 @@ mod linux {
             // the race may have ended behind the status
             let stage = game.flow().stage as i32;
             let have = [stage, status.module, status.depth as i32, race_state];
-            self.changed = have[..] != self.way[..];
-            if self.changed {
+            let shown = game.world().map(|w| w.directors.iter().map(|d| d.enabled).collect());
+            if have[..] != self.way[..] || shown != self.shown {
+                self.changed = 3;
+                self.shown = shown;
+            }
+            if have[..] != self.way[..] {
                 println!(
                     "pass {} {}: stage, module, depth, race state {have:?}",
                     self.pass, self.part
@@ -600,6 +607,7 @@ mod linux {
             if let Some(m) = m {
                 self.compare(host, m, have, game.pacing().frame_dt, port, out, size, every, most)?;
             }
+            self.changed = self.changed.saturating_sub(1);
             if self.left > 0 {
                 self.left -= 1;
             }
@@ -803,7 +811,7 @@ mod linux {
             let shown = std::mem::replace(&mut self.pictures, b) != b;
             if shown && self.pass > 1 && self.pass.is_multiple_of(every) && !port.is_empty() && !self.is_dark {
                 let original = m.picture(size)?;
-                if self.pass.is_multiple_of(EVERY) || self.changed {
+                if self.pass.is_multiple_of(EVERY) || self.changed > 0 {
                     let boxes = menus::boxes(&original, size, [2, 1, 0]);
                     let boxes = boxes.iter().map(|m| m.round() as u8).collect();
                     (self.recording.pictures).push((self.pass, have[1] as u32, boxes));

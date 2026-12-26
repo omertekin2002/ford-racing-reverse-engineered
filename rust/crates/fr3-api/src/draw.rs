@@ -274,6 +274,8 @@ pub struct RaceDraw {
     pub paused: bool,
     /// One or two.
     pub views: Vec<View>,
+    /// Where the camera of player 1 is while only the view of player 2 is on.
+    pub first_eye: Option<Vec3>,
     /// Cars in list order, then the ghost.
     pub cars: Vec<CarDraw>,
     /// Props of the track and of the mode.

@@ -12,6 +12,7 @@ that the port writes; they are the same start for both."""
 
 import os
 import re
+import struct
 import subprocess
 import sys
 import time
@@ -96,6 +97,18 @@ def grab(folder):
         return f.read()
 
 
+def apart(command):
+    """Runs the port where it has a network of its own, only with loopback: both open the ports 2300 and 4097, and the second one to come would end with a box."""
+    import fcntl
+    import socket
+
+    os.unshare(os.CLONE_NEWNET)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        # SIOCSIFFLAGS: IFF_UP
+        fcntl.ioctl(s, 0x8914, struct.pack("16sh14x", b"lo", 1))
+    os.execv(command[0], command)
+
+
 def settings(folder, language, player):
     """What the game reads from the registry at its start: both are only written into the copy of this instance."""
     values = []
@@ -129,6 +142,8 @@ def script(name, folder):
 
 def main():
     a = sys.argv[1:]
+    if a[:1] == ["apart"]:
+        apart(a[1:])
     more = a[a.index("--") + 1 :] if "--" in a else []
     a = a[: a.index("--")] if "--" in a else a
     if len(a) < 3:
@@ -213,7 +228,7 @@ def walk(n, name, out, opt, more, place, log=None):
         o.wr(GRAB, blob)
         o.w32(B + 0x7C, GRAB)
         own = ["--save", save] if save != "none" else []
-        command = [program, "--pid", o.pid, "--script", script(name, out), "--out", out, "--hz", hz, "--size", size]
+        command = [sys.executable, os.path.abspath(__file__), "apart", program, "--pid", o.pid, "--script", script(name, out), "--out", out, "--hz", hz, "--size", size]
         command += ["--language", language, "--display", place.disp, *own, *more]
         code = subprocess.run([str(x) for x in command], cwd=R + "/rust", stdout=log, stderr=log).returncode
         if os.path.exists(o.file):

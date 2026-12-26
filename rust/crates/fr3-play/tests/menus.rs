@@ -139,3 +139,36 @@ fn ghost() {
 fn race() {
     repeat("race", include_bytes!("data/menus_race.bin"));
 }
+
+/// A race for two: LOADING, the pause menu over both views (no sign over the other car while the options are open), RACE RESULTS over the view of
+/// player 2 alone, which has no bloom.
+#[test]
+fn split_race() {
+    repeat("split_race", include_bytes!("data/menus_split_race.bin"));
+}
+
+/// The replay of a race for two: its first picture stands in the upper half, F1 shows the view of either player, F2 another camera.
+#[test]
+fn split_replay() {
+    repeat("split_replay", include_bytes!("data/menus_split_replay.bin"));
+}
+
+/// RESTART: when the race is taken down the menu comes once more over its last picture, then LOADING.
+#[test]
+fn restart() {
+    repeat("restart", include_bytes!("data/menus_restart.bin"));
+}
+
+/// The network game: an address where nobody is, until it is given up.
+#[test]
+#[cfg(target_os = "linux")]
+fn connect() {
+    repeat("connect", include_bytes!("data/menus_connect.bin"));
+}
+
+/// The network game: a session with its lobby, car page and settings.
+#[test]
+#[cfg(target_os = "linux")]
+fn lobby() {
+    repeat("lobby", include_bytes!("data/menus_lobby.bin"));
+}

@@ -90,7 +90,7 @@ fn sun_in_large_windows() {
         let texture = common::picture_of(&device, size);
         let target = texture.create_view(&Default::default());
         let scene = SceneFile::parse("players 1\nsize 640 480\nview 70 0 1 0 0 0 1 0 0 0 1 0 0 0").unwrap();
-        let view = View::main(&scene.draw.views[0], 1, size, Fog::default(), false);
+        let view = View::main(&scene.draw.views[0], size, Fog::default(), false);
         let flare = Flare {
             kind: FlareKind::Sun,
             position: [0.0, 0.0, 3000.0],
@@ -122,7 +122,7 @@ fn lamp_flares() {
     let texture = common::picture(&device);
     let target = texture.create_view(&Default::default());
     let scene = SceneFile::parse("players 1\nsize 640 480\nview 70 0 1 0 0 0 1 0 0 0 1 0 0 0").unwrap();
-    let view = View::main(&scene.draw.views[0], 1, SIZE, Fog::default(), false);
+    let view = View::main(&scene.draw.views[0], SIZE, Fog::default(), false);
     // The vectors have z_ndc 0.99 at z 10; here the depth follows from z, so size and z grow by the same factor.
     let mut z = 10.0;
     while view.depth(z - 1.5) < 0.99 {

@@ -41,6 +41,9 @@ pub fn race_draw(w: &World) -> RaceDraw {
         animation_dt: (Real::int(session::passes(w.clock.time_scale)) * w.clock.tick_dt).s(),
         paused: w.session.paused != 0,
         views,
+        first_eye: (w.directors.iter())
+            .find(|d| d.player == 0 && d.enabled != 1)
+            .and_then(|d| Some(w.cameras[d.active?.i()].matrix.pos)),
         cars,
         props: props(w),
         effects: effects::draw(w),
@@ -170,7 +173,7 @@ pub(crate) fn mark_cars(w: &mut World, views: &[View]) {
     for v in views {
         // a bit for each kind of view of a player; only the main ones look for cars
         let bit = 1 << (2 * v.player);
-        let picture = Picture::new(v, views.len(), w.window);
+        let picture = Picture::new(v, w.window);
         for (c, slot) in w.cars.iter_mut().zip(&w.slots) {
             c.visible &= !bit;
             if !c.hidden && picture.shows(&v.camera, c.picture_matrix().pos, slot.radius) {
@@ -188,11 +191,11 @@ struct Picture {
 
 impl Picture {
     /// 0x5167a0 with the plugin's rule for the shape of the window: the vertical angle is that of a 4:3 picture.
-    fn new(view: &View, views: usize, window: [u32; 2]) -> Self {
+    fn new(view: &View, window: [u32; 2]) -> Self {
         let [left, top, right, bottom] = view.rect;
         let pixels = |size: u32, from: f32, to: f32| (Real::int(size as i32) * (r(to) - from) + 0.5).to_i32().max(1);
         let (width, height) = (pixels(window[0], left, right), pixels(window[1], top, bottom));
-        let shape = if views > 1 { 0.375 } else { 0.75 };
+        let shape = if r(bottom) - top > 0.5 { 0.75 } else { 0.375 };
         let (up, across) = match view.free {
             None => {
                 let up = (r(view.fov) * HALF_DEGREE).tan() * shape;

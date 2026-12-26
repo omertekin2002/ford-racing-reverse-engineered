@@ -119,7 +119,8 @@ impl Game {
         }
         let mut picture = Picture {
             race: self.live.as_ref().map(|l| l.draw.clone()),
-            over_last: self.flow.show == Show::Page,
+            // 0x4b3a01: only the menus draw, so nothing clears the window: the page comes over the last picture, also behind a race
+            over_last: true,
             ..Picture::default()
         };
         self.page_pass(self.pacing.frame_dt, &mut picture.list);

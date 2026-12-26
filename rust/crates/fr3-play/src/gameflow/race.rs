@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use fr3_api::draw::RaceDraw;
+use fr3_api::draw::{RaceDraw, View};
 use fr3_api::ui2d::DrawList;
 use fr3_audio::original::RaceSetup;
 use fr3_audio::original::music::List;
@@ -82,6 +82,13 @@ impl Live {
     /// A tick. `then` comes before the race is taken for the next pictures.
     pub fn tick(&mut self, then: impl FnOnce(&mut World)) {
         let w = &mut self.world;
+        // a view that the input of this pass has switched off (F1) is off already, one that it has switched on is not yet on
+        let on = |v: &View| {
+            w.directors
+                .iter()
+                .any(|d| d.player == i32::from(v.player) && d.enabled == 1)
+        };
+        self.draw.views.retain(on);
         self.before.before_tick(&self.draw, w.clock.frozen == 0);
         tick::game_tick(w);
         if w.clock.rate_index == 0 {

@@ -240,7 +240,7 @@ impl Borders {
 impl View {
     /// The main view of a player in a window (0x5167a0 with the plugin's rule for the window's shape). While the free
     /// camera films in any view, all views see farther (`addons-plugin.md` 11).
-    pub fn main(view: &draw::View, players: usize, size: [u32; 2], fog: Fog, free_camera: bool) -> Self {
+    pub fn main(view: &draw::View, size: [u32; 2], fog: Fog, free_camera: bool) -> Self {
         let [left, top, right, bottom] = [
             view.rect[0] * size[0] as f32,
             view.rect[1] * size[1] as f32,
@@ -251,7 +251,9 @@ impl View {
         // 0x4d6169, 0x5167cd
         let angle = (r(view.fov) * RADIANS).s();
         let half = (r(angle) * 0.5).tan().s();
-        let vertical = ((r(half) * if players > 1 { 0.375 } else { 0.75 }).atan() * 2.0).s();
+        // 4 to 3, 4 to 1.5 in one half of the window (0x516d80)
+        let shape = if view.rect[3] - view.rect[1] > 0.5 { 0.75 } else { 0.375 };
+        let vertical = ((r(half) * shape).atan() * 2.0).s();
         let angles = plugin_angles(view.free, vertical, [right - left, bottom - top]);
         let mut v = Self {
             kind: ViewKind::Main,

@@ -2,14 +2,18 @@
 #![allow(dead_code)]
 
 use std::cell::{Cell, RefCell};
+use std::net::Ipv4Addr;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
 use fr3_audio::original::Off;
 use fr3_audio::original::device::Device;
 use fr3_input::DeviceInfo;
+use fr3_net::Udp;
 use fr3_play::files::GameFiles;
+use fr3_play::gameflow::network::Settings;
 use fr3_play::gameflow::pacing::COUNTS;
 use fr3_play::gameflow::saves::SaveFile;
 use fr3_play::gameflow::{Game, Options, Speakers};
@@ -22,7 +26,10 @@ use fr3_vfs::DirVfs;
 const WORK: i64 = COUNTS / 10_000;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
-/// Every so many passes a picture is kept, and that of each pass in which the page changes.
+/// The games of this process, so that each has an address of its own.
+static PLAYED: AtomicU8 = AtomicU8::new(0);
+
+/// Every so many passes a picture is kept, and the first three of each page and of each view.
 pub const EVERY: u32 = 10;
 /// A picture is kept as the mean colours of so many boxes, across and down.
 pub const BOXES: [usize; 2] = [32, 24];
@@ -147,7 +154,13 @@ pub fn play(
         skip_intro: true,
         seed,
         devices: vec![DeviceInfo::xinput(0)],
-        online: Default::default(),
+        online: Settings {
+            network: Udp {
+                address: Ipv4Addr::new(127, 78, 0, PLAYED.fetch_add(1, Relaxed) + 1),
+                broadcast: None,
+            },
+            ..Settings::default()
+        },
         particles: true,
     };
     let mut program = Program::new(host.clone(), options);
@@ -166,7 +179,7 @@ pub fn play(
                     *shown.borrow_mut() = card.pixels()?;
                 } else if let Some(race) = picture.race.as_ref().filter(|_| picture.new_step) {
                     // water and signs go on with the pictures, also when nobody looks
-                    let eye = race.views[0].camera.pos;
+                    let eye = race.first_eye.unwrap_or(race.views[0].camera.pos);
                     let mut state = host.state_mut();
                     if let Some(world) = state.renderer.world_mut() {
                         world.animate(race.animation_dt, [eye.x, eye.y, eye.z]);

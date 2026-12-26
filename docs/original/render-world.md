@@ -436,6 +436,9 @@ way. Skid marks (`46f400`) come next: alpha blended, Z tested, no Z write.
 
 ### 9.1 Specular bloom: on in every race
 
+Only while the view of player 1 is on (0x51b303 asks for `[8f3600]` and `[8f389c]`): when a race for two is over and its pages stand over the view of player 2 alone, or in a replay
+that shows his view (F1), there is none (`menu_walk.py` split_race). The start of animated objects goes by the camera of player 1 in any case (0x51a798).
+
 Source: the alpha channel of the frame after pass 9. Alpha was cleared before pass 5; only lit parts with f & 8 or f & 0x10 (car paint,
 glass) write it: `2 pow(...) * highlight.g` (`render-cars.md` §4). Four
 pictures 256, 128, 64, 32 square; linear, clamp.

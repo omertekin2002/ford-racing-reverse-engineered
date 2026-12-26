@@ -48,8 +48,16 @@ enum Looking {
     Lan,
     /// It runs or is over.
     Asked(Search),
-    /// A typed address, which needs no search; whether the page waits for it.
-    Address(String, bool),
+    /// A typed address. It is found in the pass after the one whose page asks for it (0x434323).
+    Address(String, Typed),
+}
+
+/// How far the search for a typed address is.
+#[derive(Clone, Copy, PartialEq)]
+enum Typed {
+    Known,
+    Asked,
+    Found,
 }
 
 /// The network game and what the program around it has to remember.
@@ -92,8 +100,8 @@ impl Online {
                 done: s.is_done(),
                 found: s.found().iter().map(found).collect(),
             },
-            Looking::Address(_, waited) => NetSearch {
-                done: *waited,
+            Looking::Address(_, typed) => NetSearch {
+                done: *typed == Typed::Found,
                 found: vec![NetFound::default()],
             },
         });
@@ -205,8 +213,10 @@ impl Game {
     /// 0x4302a0 and the search, first of all in each pass.
     pub(super) fn update_network(&mut self, dt: f32) {
         self.online.game.network_update(dt);
-        if let Some(Looking::Asked(search)) = &mut self.online.looking {
-            search.update(dt);
+        match &mut self.online.looking {
+            Some(Looking::Asked(search)) => search.update(dt),
+            Some(Looking::Address(_, typed @ Typed::Asked)) => *typed = Typed::Found,
+            _ => {}
         }
     }
 
@@ -353,11 +363,11 @@ impl Game {
             NetAction::Leave => self.online.game.leave(),
             NetAction::Search => match &mut self.online.looking {
                 Some(looking @ Looking::Lan) => *looking = Looking::Asked(Search::start(&mut network)?),
-                Some(Looking::Address(_, waited)) => *waited = true,
+                Some(Looking::Address(_, typed)) => *typed = Typed::Asked,
                 _ => {}
             },
             NetAction::Forget => self.online.looking = None,
-            NetAction::Address(address) => self.online.looking = Some(Looking::Address(address, false)),
+            NetAction::Address(address) => self.online.looking = Some(Looking::Address(address, Typed::Known)),
             NetAction::Join(number) => self.join(number),
         }
         Ok(())

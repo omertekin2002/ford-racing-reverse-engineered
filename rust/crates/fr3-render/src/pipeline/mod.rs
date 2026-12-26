@@ -477,7 +477,8 @@ impl SceneParts<'_> {
         }
         let window = frame.gpu.target_size(Target::MAIN);
         let fog = loaded.world.config.fog;
-        let eye = draw.views[0].camera.pos;
+        // 0x51a798: that of player 1, also when his view is off
+        let eye = draw.first_eye.unwrap_or(draw.views[0].camera.pos);
         let dt = if new_step { draw.animation_dt } else { 0.0 };
         loaded.world.animate(dt, [eye.x, eye.y, eye.z]);
         loaded.props.place(&loaded.world, &draw.props);
@@ -493,7 +494,7 @@ impl SceneParts<'_> {
             .iter()
             .enumerate()
             .map(|(index, view)| {
-                let mut main = View::main(view, draw.views.len(), window, fog, free_camera);
+                let mut main = View::main(view, window, fog, free_camera);
                 if let Some(centre) = world.centres.get(index) {
                     main.centre = *centre;
                 } else if let Some(car) = draw.cars.iter().find(|c| c.car == view.car && !c.ghost) {
@@ -613,9 +614,11 @@ impl SceneParts<'_> {
             v.reflection.begin(frame);
             v.reflected_translucents.draw(frame, &v.reflection, &plain);
         }
-        // 10: bloom
+        // 10: bloom. 0x51b303: none while the view of player 1 is off (behind the pages after a race for two, or in its replay)
         frame.pass = 10;
-        self.post.bloom(frame, world.lights.sun.diffuse);
+        if draw.views[0].player == 0 {
+            self.post.bloom(frame, world.lights.sun.diffuse);
+        }
         // 11: flares
         frame.pass = 11;
         self.drawn_flares.clear();

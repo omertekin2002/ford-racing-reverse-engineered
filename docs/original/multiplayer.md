@@ -95,7 +95,8 @@ Views `8f3600 + player*0x840 + type*0x2c0` (type 0 main, 2 reflection; 1 mirror 
 - Depth of field and heat haze belong to TV mode with one view: they do not appear while driving; see section 6 for the end of the race. Speed streaks (`51b630`) work per view, centred in the view's rectangle.
 - 2D per view: `hud.md` 3 and 4.3 (upper / lower layout, small tachometer for every camera, only the LAP time row, no track map). Drawn once over both: countdown lights and GO! centred on the **whole** screen (320, 240), message queue, menus.
 - **Other player's marker** (`51bfd0`, `4dd860`): in each view the other human's car, if its control type is 5 (stops when it has finished or is out), carries the sprite `CAR_PLAYER_ICON` (white person on a yellow winged triangle, point down):
-  camera-facing 1 m x 1 m, x -+ 0.5 m, bottom at car centre + 1.05 * body height along the car's up axis, no bounce, alpha = 255 * (1 - clamp((d - 50) * 0.0066666668, 0, 1)). Tested against depth like the other markers. From the intro on; not in replays.
+  camera-facing 1 m x 1 m, x -+ 0.5 m, bottom at car centre + 1.05 * body height along the car's up axis, no bounce, alpha = 255 * (1 - clamp((d - 50) * 0.0066666668, 0, 1)). Tested against depth like the other markers. From the intro on; not in replays. Nor while the options are open from the pause menu: `4dd860` asks for the kind of
+  game, which is OPTIONS then (seen beside the port, `menu_walk.py` split_race).
 
 ## 4. Controls and cameras
 
@@ -265,7 +266,7 @@ LAN SEARCH: background, stop-sign picture and `SEARCHING FOR SESSIONS` (0x3dd) f
 
 INTERNET, module 0x4b, SERVR.UI (`4d13c0`, `4d1440`; live, not tried with an address): TITLE 0x477 `ENTER IP ADDRESS AND PORT` -225.9 255 640x18 band, right-aligned; label 0x478 `IP ADDRESS` right-aligned to x 180, y 290; text box 187.0 295.0 408.9x18 (95,95,90,255),
 text (206,206,206); CONNECT 0x479 right-aligned to x 395, y 369. UP/DOWN between the two rows; the bar on the address row spans the whole screen with an Enter icon at both ends. **Typing does nothing until Enter is pressed on the address row** (live); then keys go to the box, Backspace deletes, Enter ends the entry (code).
-CONNECT with an empty box does nothing. With an address it works (live: digits and full stops typed, Enter, DOWN, Enter -> lobby). The text goes to inet_addr, then gethostbyname, port 2300 (no port is parsed, whatever the title says); module 0x25 shows `CONNECTING TO GAME SESSION`. ESC -> NETWORK menu, focus on INTERNET.
+CONNECT with an empty box does nothing. With an address it works (live: digits and full stops typed, Enter, DOWN, Enter -> lobby). The text goes to inet_addr, then gethostbyname, port 2300 (no port is parsed, whatever the title says); module 0x25 shows `CONNECTING TO GAME SESSION`; the address counts as found in the pass after the one that opens it (0x434323), then 0x29 opens. ESC -> NETWORK menu, focus on INTERNET.
 
 ### 8.2 Transport (`modules5\network`, 0x4301c0..0x434660; WS2_32; code, and checked against 1700 recorded datagrams of two copies: header, sequence numbers, splitting, types 1, 2, 3, 5, 8, 9, 14, 15. Types 4, 6, 7 and the time-outs: code only)
 

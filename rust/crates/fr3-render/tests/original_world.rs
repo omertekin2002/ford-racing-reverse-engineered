@@ -12,7 +12,7 @@ fn main_view(size: [u32; 2], fov: f32) -> View {
         size[0], size[1]
     );
     let view = SceneFile::parse(&text).unwrap().draw.views[0];
-    View::main(&view, 1, size, japbf_fog(), false)
+    View::main(&view, size, japbf_fog(), false)
 }
 
 fn japbf_fog() -> Fog {
@@ -70,9 +70,9 @@ fn draw_distance_factor() {
 fn free_camera() {
     let text = "players 1\nsize 1280 720\nview 70 0 1 0 0 0 1 0 0 0 1 0 0 0";
     let mut view = SceneFile::parse(text).unwrap().draw.views[0];
-    let race = View::main(&view, 1, [1280, 720], japbf_fog(), false);
+    let race = View::main(&view, [1280, 720], japbf_fog(), false);
     view.free = Some(100.0);
-    let mut main = View::main(&view, 1, [1280, 720], japbf_fog(), true);
+    let mut main = View::main(&view, [1280, 720], japbf_fog(), true);
     assert!((main.angles[0] - 1.745_33).abs() < 1e-6 && (main.angles[1] - 1.181_112_9).abs() < 1e-6);
     assert_eq!(
         (main.range, main.distance_factor),
@@ -83,7 +83,7 @@ fn free_camera() {
     assert!((main.distance_factor - 1.7020).abs() < 1e-4);
     for (degrees, factor) in [(90.0, 1.4281), (80.0, 1.1984)] {
         view.free = Some(degrees);
-        let mut main = View::main(&view, 1, [640, 480], japbf_fog(), true);
+        let mut main = View::main(&view, [640, 480], japbf_fog(), true);
         main.after_scenery();
         assert!(
             (main.distance_factor - factor).abs() < 1e-4,
@@ -96,7 +96,7 @@ fn free_camera() {
     // what is reflected is seen from the game's camera
     view.mirrored = Some(view.camera);
     view.camera.pos.x += 5.0;
-    let main = View::main(&view, 1, [1280, 720], japbf_fog(), true);
+    let main = View::main(&view, [1280, 720], japbf_fog(), true);
     let reflection = View::reflection(&main, 1, Target::MAIN, [1280, 720]);
     assert_eq!((main.eye()[0], reflection.eye()[0]), (5.0, 0.0));
 }

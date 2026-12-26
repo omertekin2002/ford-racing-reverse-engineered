@@ -209,13 +209,13 @@ fn create(setup: Setup, draws: bool) -> World {
     if draws {
         first_picture(&mut w, &first_views, made.tick_dt);
     }
-    // a replay has one view, also of a race of two players; depth of field goes by its director (+0x44), who already films it
+    // a replay has one view, also of a race of two players: that of player 1, in his half of the window as long as the first picture stands. Depth of
+    // field goes by its director (+0x44), who already films it
     let first = |player: u8| first_views.iter().find(|v| v.player == player);
     let views = camera::views(&w).into_iter();
     w.output.first_views = views
         .map(|v| match first(v.player) {
             Some(old) => fr3_api::draw::View {
-                rect: v.rect,
                 depth_of_field: v.depth_of_field,
                 ..*old
             },

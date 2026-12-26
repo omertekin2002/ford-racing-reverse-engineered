@@ -158,7 +158,7 @@ Every place of a way is watched in every pass, so also each opening, each move o
 @back Escape 60 Escape 60 Escape 60 Escape 60 Escape 60 Escape 60 Escape 60 Escape 60
 @end 30
 
-== network   the pages of the network game that ask nobody (the search and the lobby wait for the network while the clock stands: the original does not come back); save all
+== network   the pages of the network game that ask nobody; save all
 @title 130 Return
 @drivers module=12 60 Return
 @main module=19 60 Down Return
@@ -169,6 +169,40 @@ Every place of a way is watched in every pass, so also each opening, each move o
 @address module=75 120 '12' Down '7' Down Down Up Right Left Escape
 @net_3 module=33 60 Up Return
 @create_2 module=30 90 Escape 40 Escape 40 Escape 60
+
+== net_lan   LAN SEARCH, which finds nobody; save all
+@title 130 Return
+@drivers module=12 60 Return
+@main module=19 60 Down Return
+@multi module=20 60 Down Return
+@net module=33 60 Up Return
+@search 200
+@none 40 Return 60
+@net_back 60 Escape 60
+
+== net_create   a session with its lobby, car page and settings, and its end; save all
+@title 130 Return
+@drivers module=12 60 Return
+@main module=19 60 Down Return
+@multi module=20 60 Down Return
+@net module=33 60 Return
+@create module=30 90 Return 10
+@lobby 200
+@car Up Up Up 60 Return 90
+@car_page 60 Right 40 Return 60
+@settings 60 Down Return 60
+@settings_page 60 Down Right 40 Escape 60
+@leave 60 Escape 60 Return 90
+
+== net_connect   an address where nobody is; save all
+@title 130 Return
+@drivers module=12 60 Return
+@main module=19 60 Down Return
+@multi module=20 60 Down Return
+@net module=33 60 Down Return
+@address module=75 90 Return 10 '127.0.0.1' Return 20 Down Return
+@connecting 1500 Escape 60 Return 60
+@back 60
 
 == race   a quick race with its pause menu, all pages over the race, results and the end; save all
 @title 130 Return
@@ -431,7 +465,7 @@ Every place of a way is watched in every pass, so also each opening, each move o
 @demo 40 dark 200 light 20 click=1 5
 @loading_back 20 module=62 60
 
-== split_race   a race for two with its LOADING, pause menu, controls of player 2, results and end; save all
+== split_race   a race for two with its LOADING, pause menu, options over both views, results and end; save all
 @title 130 dark Return
 @drivers module=12 60 Return
 @main module=19 60 Down Return
@@ -445,16 +479,34 @@ Every place of a way is watched in every pass, so also each opening, each move o
 @race_options module=57 60 Return
 @loading light raceState=6 30 dark
 @race raceState=3 25 light 5 Escape
-@pause module=53 60 Down Down Return
-@options module=42 60 Up Return
-@controls module=46 60 Down Return
-@device module=48 60 Escape Escape
+@pause module=53 60 Down Down Down Return
+@options module=42 60 Return
+@audio module=43 60 Right Escape
 @options_2 module=42 30 Escape
-@pause_2 module=53 30 Up Up Return
+@pause_2 module=53 30 Up Up Up Return
 @race_2 60 Escape 40 Up Return 30 Left Return
 @results module=58 won=1 finished=1 100 Return 90 Return
 @race_end module=56 60 Up Up Down Down Return 30 Left Return
 @back module=27 60
+
+== split_replay   a race for two, its end and its replay with the view of either player (F1); save all
+@title 130 dark Return
+@drivers module=12 60 Return
+@main module=19 60 Down Return
+@multi module=20 60 Return
+@help module=27 60 Return 40 Return
+@classes module=1 60 Down Return
+@cars_1 110 Down Return
+@cars_2 110 Right Right Right Return
+@locations module=63 60 Down Down Return 90
+@tracks Down 40 Return
+@race_options module=57 60 Return
+@start raceState=6 30 Return raceState=3 pilot=1 light 40 dark 400 light 30 pilot=0 Escape
+@pause module=53 40 Up Return 30 Left Return
+@results module=58 60 Return 60 Return
+@race_end module=56 60 Up Up Return
+@replay dark raceState=6 light 60 F1 30 F1 30 F1 30 F2 30 dark 150 light 60 Escape
+@over 60
 
 == mouse   the pointer, the buttons and the wheel on the pages: nothing of it does anything but the wheel on the pages of cars and tracks; save all
 @title 60 point=3200240 20 click=1 20 click=3 60
@@ -468,45 +520,33 @@ Every place of a way is watched in every pass, so also each opening, each move o
 @locations module=63 60 wheel=-1 20 Return
 @tracks 90 wheel=1 40 wheel=-1 60 click=1 30
 
-== language   the pages with names of cars and tracks for a new driver, a challenge, a race; for the other languages, whose texts have the names of his cars; without a save file
+== language   pages for a new driver that need no text for add-on tracks and cars, and a race; for the other languages (what has no text there crashes the original); without a save file
 @title 130 Return
 @driver_select module=12 40 Return
 @name_entry module=9 40 'Ann' Return
 @settings module=13 40 Return
 @main module=19 60 Return
 @single module=61 60 Return
-@cup_help module=7 60 Return 30 Right Right Return
-@cup_details module=6 60 c 30 Return
-@cup_car module=5 110 c 40 Right 40 Return
-@cup_intro module=66 80 Escape
-@cup_back 60 Escape 60 Escape 60 Escape
-@challenge module=61 40 Down Return
-@themes module=2 60 Return 30 Return 60 Right Right Return
-@instructions module=23 100 Right Escape
-@themes_2 module=2 60 Escape 40 Escape
-@collection module=61 40 Down Return
-@modes module=3 60 Return 40 Right Right Right Right Right Return
-@classes module=1 60 Down Return
-@cars 110 Right 30 c 40 Return
-@locations module=63 60 Return
-@tracks 110 Return
-@race_options module=57 60 Down Right Down Right Escape 40 Escape 40 Escape 40 Escape 40 Escape
-@details module=61 60 Down Return
+@cup_help module=7 60 Return 30 Escape
+@details module=61 60 Down Down Down Return
 @driver module=8 60 Return
 @summary module=14 90 Escape
-@records_way module=8 30 Down Return
-@records module=74 60 Right Down Escape
-@trophies_way module=8 30 Down Return
-@trophies module=64 90 Down Return 40 Escape 30 Down Return 40 Escape 40 Escape 40 Escape
+@trophies_way module=8 30 Down Down Return
+@trophies module=64 90 Down Return 40 Escape 30 Down Return 40 Escape 40 Down Return 40 Escape 40 Escape 40 Escape
 @quick module=61 40 Escape
 @main_2 module=19 40 Up Return
-@race light 60 dark raceState=3 25 light 5 Escape
-@pause module=53 60 Down Down Down Return
+@race dark raceState=6 30 light 60 dark Return raceState=3 25 light 60 Escape
+@pause module=53 60 Down Down Return
 @rules module=52 60 Escape
-@pause_2 module=53 30 Up Up Return 30 Left Return
+@pause_2 module=53 30 Down Return
+@options module=42 60 Escape
+@pause_3 module=53 30 Down Return 30 Left Return
 @results module=58 won=0 finished=0 100 Return 90 Return
-@race_end module=56 60 Down Down Return 30 Left Return
-@main_3 module=19 60
+@race_end module=56 60 Up Up Down Down Return 30 Left Return
+@main_3 module=19 60 Down Return
+@challenge module=61 40 Up Up Return
+@themes module=2 60 Return 30 Return 60 Right Return
+@instructions module=23 100 Right Escape 60
 
 == damaged   a save file that is none: the box at the start; save a file of rubbish
 @title 130 Return 60 

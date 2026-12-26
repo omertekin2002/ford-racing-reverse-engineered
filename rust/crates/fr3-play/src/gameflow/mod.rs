@@ -515,14 +515,19 @@ impl Game {
         let mut picture = Picture::default();
         let list = &mut picture.list;
         let scenes = self.flow.show != Show::Page;
-        picture.over_last = !scenes;
+        // only a race clears the window (0x5257e0): in the pass in which RESTART has taken it down the menu comes over its last picture
+        picture.over_last = !scenes || self.live.is_none();
         // the time of a race that stands still does not go on, whatever page is over it
         let seen_dt = if between.is_some() || self.new_step { dt } else { 0.0 };
         if let Some(live) = self.live.as_mut().filter(|_| scenes) {
             let mut race = live.picture(between, &mut self.camera, seen_dt);
             if self.flow.kind == flow::kind::OPTIONS {
-                // 0x4dd740 asks for the kind of game, and that of the options is another one: no names over the cars of a network race behind them
-                race.cars.iter_mut().for_each(|c| c.name = None);
+                // 0x4dd740 and 0x4dd860 ask for the kind of game, and that of the options is another one: no names over the cars of a network race
+                // behind them, and in split screen no sign over the car of the other player
+                for car in &mut race.cars {
+                    car.name = None;
+                    car.marker.take_if(|m| m.player_icon);
+                }
             }
             picture.race = Some(race);
             picture.new_step = self.new_step;

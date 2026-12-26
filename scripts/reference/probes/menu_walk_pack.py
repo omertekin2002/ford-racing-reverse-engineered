@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Packs what menu_walk.py has recorded as test data of rust/crates/fr3-play/tests/menus.rs.
 
-  menu_walk_pack.py OUT NAME [EVERY [WITHOUT,WITHOUT..]]     OUT: a folder of menu_walk.py; keeps the pictures of every EVERYth pass (a multiple of 10) and of those in which the page changes, but not those
+  menu_walk_pack.py OUT NAME [EVERY [WITHOUT,WITHOUT..]]     OUT: a folder of menu_walk.py; keeps the pictures of every EVERYth pass (a multiple of 10) and the first ones of each page, but not those
                                                               of the passes WITHOUT (pictures over pictures, which the test does not draw one by one)"""
 
 import os

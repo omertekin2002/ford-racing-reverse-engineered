@@ -207,7 +207,8 @@ old. For each car, driven or AI (up to 32 matrices, captured in `512ad0`), and e
 interpolated (it jumps to the newest) if it moved more than `150 m/s * wait`, or if the sum of the three axis dot
 products between the two steps is below 2.5. Only positions of cars and cameras are interpolated: particles, skid
 marks, wheel spin, HUD values and the free camera change once per step. The matrices are written into the cars (+0x14) and taken back behind the HUD, so what the HUD
-reads there is interpolated too: the dots of the map and the turn-round sign (`probes/menu_walk.py`, races at 60 and 144 Hz). Input is read once per step.
+reads there is interpolated too: the dots of the map and the turn-round sign (`probes/menu_walk.py`, races at 60 and 144 Hz). Only views that are on at the start of the tick are kept (P:cd10): one that F1 has
+switched off in this pass keeps the place of the tick before, and its first picture later goes on from there. Input is read once per step.
 These pictures come **at the start of a pass** (hook at 0x49a559, P:91d0 -> P:bad0), before the input is read: input, mixer, gameflow and the tick follow without another
 picture, so a key acts in the tick right after it was read, and what the HUD says while it is drawn (countdown, announcer) is heard in the same pass (`probes/sound_calls.py`).
 Whether the plugin has a pass is decided there: a race that is stopped by the input of a pass still ends that pass by P:b890, and one that goes on from the pause menu makes its first tick in the exe's own loop.
