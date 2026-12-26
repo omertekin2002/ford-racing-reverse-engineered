@@ -4,8 +4,10 @@
 //! race ([`World`]).
 //!
 //! ```sh
-//! lockstep --pid PID --script FILE --out DIR [--save FILE] [--hz 60] [--pilot] [--every 1] [--from PASS] [--stop DIFFERENCES] [--record FILE]
+//! lockstep [--pid PID] --script FILE --out DIR [--save FILE] [--hz 60] [--pilot] [--every 1] [--from PASS] [--stop DIFFERENCES] [--record FILE]
 //! ```
+//!
+//! Without PID the port plays alone.
 
 #[cfg(target_os = "linux")]
 #[path = "../../fr3-sim/tests/race/mod.rs"]
@@ -195,8 +197,23 @@ mod linux {
             side.atan2(way[0] * forward.x + way[1] * forward.z)
         };
         let (near, far) = (angle(8.0 + car.speed * 0.5), angle(20.0 + car.speed * 1.6));
-        let fast = car.speed > 18.0 && far.abs() * car.speed > 11.0;
+        let fast = car.speed > 18.0 && far.abs() * car.speed > 22.0;
         [(UP, !fast), (DOWN, fast), (LEFT, near < -0.03), (RIGHT, near > 0.03)]
+    }
+
+    /// Presses the keys of the pilot, and tells every 2000 passes how far he is.
+    fn steer(game: &Game, pass: u64) {
+        let Some(world) = game.world() else { return };
+        for (key, down) in drive(world) {
+            game.host().state_mut().key(key, down);
+        }
+        if let Some(own) = world.session.players[0].filter(|_| pass.is_multiple_of(2000)) {
+            let car = &world.cars[own.i()];
+            println!(
+                "pass {pass}: {:.3} laps, place {}, {:.0} m/s",
+                car.progress, car.place, car.speed
+            );
+        }
     }
 
     /// See [`lockstep::numbers`].
@@ -301,7 +318,12 @@ mod linux {
         // the place of an area light in the light that changes is not used, and stays from an earlier race
         let place = line.starts_with("effects.car_lights") && line.contains(".position[");
         // stage and kind are those of the gameflow, which are compared by themselves
-        fresh || off || place || line.starts_with("rng.blur") || line.starts_with("flow.stage") || line.starts_with("flow.flow:")
+        fresh
+            || off
+            || place
+            || line.starts_with("rng.blur")
+            || line.starts_with("flow.stage")
+            || line.starts_with("flow.flow:")
     }
 
     /// `a[3].b[2]: 1 2` becomes `a[].b[]`.
@@ -380,6 +402,25 @@ mod linux {
         let (every, from, stop) = (number("--every", 1), number("--from", 0), number("--stop", 400));
         let pilot = arguments.iter().any(|a| a == "--pilot");
         let game = text("--game").unwrap_or("../game".to_owned());
+        if pid == 0 {
+            // to try a script and the pilot
+            let (mut pass, mut raced) = (0, false);
+            let watch = Box::new(move |game: &Game| {
+                pass += 1;
+                if let Some(world) = game.world().filter(|_| !raced) {
+                    println!("pass {pass}: race: {}", lockstep::race_line(world));
+                }
+                raced = game.world().is_some();
+                if pilot {
+                    steer(game, pass);
+                }
+            });
+            let script = script(&game, &save, steps, &out, hz);
+            let card = pollster::block_on(Card::open(script.size))?;
+            let result = capture::run_watched(card, script, 1, Some(Off::Everything), Some(watch))?;
+            println!("{} {}", result["end"], result["state"]["module"]);
+            return Ok(());
+        }
         let memory = File::options()
             .read(true)
             .write(true)
@@ -522,10 +563,8 @@ mod linux {
             if report.differences.len() as u64 > stop {
                 report.failed = Some("too many kinds of differences".to_owned());
             }
-            if let Some(world) = game.world().filter(|_| pilot) {
-                for (key, down) in drive(world) {
-                    game.host().state_mut().key(key, down);
-                }
+            if pilot {
+                steer(game, report.passes);
             }
             // the original gets the keys that the port is about to take
             let keys = game.host().state().keys();
@@ -541,26 +580,8 @@ mod linux {
                 .write_at(&bytes, 0x8b_3000)
                 .expect("the original is gone");
         });
-        let size = [640, 480];
-        let script = Script {
-            files: lockstep::files(game.as_ref()),
-            saves: Box::new(SaveFile::at(&save)),
-            text: steps,
-            out: out.clone(),
-            size,
-            refresh_rate: hz,
-            intro: false,
-            draw: if arguments.iter().any(|a| a == "--shots") {
-                Draw::BeforeShots
-            } else {
-                Draw::None
-            },
-            sound_rate: 0,
-            language: 0,
-            online: Default::default(),
-            live: false,
-        };
-        let card = pollster::block_on(Card::open(size))?;
+        let script = script(&game, &save, steps, &out, hz);
+        let card = pollster::block_on(Card::open(script.size))?;
         // the original has no device for its announcer here: he never speaks
         let result = capture::run_watched(card, script, seed, Some(Off::Everything), Some(watch));
         let report = report.borrow();
@@ -597,6 +618,23 @@ mod linux {
         m.write(CAVE + 0x48, &[0]);
         m.write(0x58_7a00, &[(long(0x5a_d1f8) / 10_000) as u32]);
         m.write(0x5a_d208, &[(long(0x5a_d20c) / 10_000) as u32]);
+    }
+
+    fn script(game: &str, save: &std::path::Path, text: String, out: &std::path::Path, hz: u32) -> Script {
+        Script {
+            files: lockstep::files(game.as_ref()),
+            saves: Box::new(SaveFile::at(save)),
+            text,
+            out: out.to_owned(),
+            size: [640, 480],
+            refresh_rate: hz,
+            intro: false,
+            draw: Draw::None,
+            sound_rate: 0,
+            language: 0,
+            online: Default::default(),
+            live: false,
+        }
     }
 
     /// Both begin with the same clock and the same generators.
