@@ -137,3 +137,7 @@ quick 1
 look 6
 cup 6 1 2l
 details
+
+== record   TIMEATTACK of the collection against the driver's own time, and RACING
+collection Right,Right,Right,Right,Right,Right,Right,Right,Right,Right,Return,Return,Return,Return,Return,Return 1 1 q
+collection Right,Return,Return,Return,Return,Return,Return 1

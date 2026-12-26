@@ -55,6 +55,7 @@ mod linux {
     use fr3_render::wgpu;
     use fr3_sim::World;
     use fr3_sim::track::line;
+    use fr3_sim::world::effects::ParticleId;
 
     const CAVE: u32 = 0x8f_dc00;
     /// Behind the end of the program's code: free, and may be executed.
@@ -447,6 +448,19 @@ mod linux {
                 .any(|p| line.starts_with(p))
     }
 
+    /// Particles have other places in the pool, which goes on from race to race in the original.
+    fn tidy(w: &mut World) {
+        let p = &mut w.effects.particles;
+        let dead = std::mem::take(&mut p.pool);
+        for id in p.groups.iter_mut().flat_map(|g| g.particles.iter_mut().flatten()) {
+            p.pool.push(dead[id.i()].clone());
+            *id = ParticleId::new(p.pool.len() - 1);
+        }
+        for (i, id) in p.free.iter_mut().enumerate() {
+            *id = ParticleId::new(p.pool.len() + i);
+        }
+    }
+
     struct Watcher {
         walker: Walker,
         original: Option<Original>,
@@ -554,9 +568,14 @@ mod linux {
                         match original.world() {
                             Ok(mut want) => {
                                 race::renumber(&mut want, &world.db);
-                                let lines = race::compare(world, &want, &[]);
+                                let mut own = world.clone();
+                                [&mut own, &mut want].into_iter().for_each(tidy);
+                                let lines = race::compare(&own, &want, &[]);
                                 if kinds.contains("rng.particles") {
-                                    (lines.iter().take(40)).for_each(|l| println!("   effects: {l}"));
+                                    let effects = lines
+                                        .iter()
+                                        .filter(|l| l.starts_with("effects.") && !l.contains("Some(particle"));
+                                    effects.take(40).for_each(|l| println!("   {l}"));
                                 }
                                 for line in lines
                                     .iter()
