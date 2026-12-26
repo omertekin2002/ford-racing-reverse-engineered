@@ -434,8 +434,9 @@ impl Game {
             self.new_step = false;
         } else {
             // 0x49a6a0 draws before it ticks; the picture has the time of the tick already
-            tick = self.runs().then(|| self.pacing.menu_tick());
-            let dt = tick.map_or(0.0, |t| t.1);
+            tick = self.runs().then(|| self.pacing.menu_tick().0 as i32);
+            let world = self.live.as_ref().map(|l| &l.world);
+            let dt = tick.zip(world).map_or(0.0, |(row, w)| replay::coming_tick(w, row));
             self.set_tick(dt);
             (self.unseen, self.new_step) = (dt, tick.is_some());
             if let Some(live) = &mut self.live {
@@ -446,9 +447,9 @@ impl Game {
         let page = matches!(self.flow.show, Show::Page | Show::RaceAndPage);
         let dt = if page { self.pacing.frame_dt } else { self.unseen };
         let mut picture = self.scenes(self.unseen, None);
-        if let Some((row, _)) = tick {
+        if let Some(row) = tick {
             // the HUD comes after the tick, over the race of before
-            self.tick(row as i32);
+            self.tick(row);
         }
         self.overlay(dt, &mut picture);
         if tick.is_none() {

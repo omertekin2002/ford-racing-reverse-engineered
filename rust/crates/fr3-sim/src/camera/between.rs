@@ -38,6 +38,12 @@ impl Between {
         }
     }
 
+    /// The tick had no physics after all: no car has published its place. So it is with the tick that finds the replay at its end, which has row 0 of the
+    /// frame table.
+    pub fn stood(&mut self) {
+        self.cars.clear();
+    }
+
     /// Forgets all places, for a new race.
     pub fn clear(&mut self) {
         *self = Self::default();

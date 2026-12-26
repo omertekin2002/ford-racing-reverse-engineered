@@ -79,6 +79,9 @@ impl Live {
         let w = &mut self.world;
         self.before.before_tick(&self.draw, w.clock.frozen == 0);
         tick::game_tick(w);
+        if w.clock.rate_index == 0 {
+            self.before.stood();
+        }
         then(w);
         self.draw = race_draw(w);
     }

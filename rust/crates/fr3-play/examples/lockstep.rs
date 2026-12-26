@@ -5,11 +5,11 @@
 //!
 //! ```sh
 //! lockstep [--pid PID] --script FILE --out DIR [--save FILE] [--hz 60] [--pilot] [--every 1] [--from PASS] [--stop DIFFERENCES] [--record FILE]
-//!          [--monkey SEED] [--jitter SEED] [--sound]
+//!          [--monkey SEED] [--jitter SEED] [--sound] [--show PASS]
 //! ```
 //!
 //! `--monkey`: keys at random besides those of the script, and in most races the car is put before the finishing line again and again. `--jitter`: passes that begin late, by up to
-//! half a second. `--sound`: with music and announcer, whose place in the original `sound_calls.py` has taken.
+//! half a second. `--show`: all differences of the race in this pass. `--sound`: with music and announcer, whose place in the original `sound_calls.py` has taken.
 //! `# race TRACK CAR MODE LAPS CAR,CAR,..` in a script: the races that QUICK RACE starts one after the other.
 //!
 //! Without PID the port plays alone.
@@ -529,6 +529,7 @@ mod linux {
         }
         let hz = number("--hz", 60) as u32;
         let (every, from, stop) = (number("--every", 1), number("--from", 0), number("--stop", 400));
+        let shown = number("--show", 0);
         let pilot = arguments.iter().any(|a| a == "--pilot");
         let sound = arguments.iter().any(|a| a == "--sound");
         let off = (!sound).then_some(Off::Everything);
@@ -693,6 +694,9 @@ mod linux {
                                 report.note("digest: of worlds without a difference", &mut kinds);
                             }
                             for line in lines.iter().filter(|l| !is_nothing(l)) {
+                                if report.passes == shown {
+                                    println!("   {line}");
+                                }
                                 report.note(line, &mut kinds);
                             }
                         }

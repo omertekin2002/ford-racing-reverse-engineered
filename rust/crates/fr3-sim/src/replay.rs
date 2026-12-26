@@ -270,6 +270,18 @@ impl Clock {
     }
 }
 
+/// Length of the tick that comes next, when it is given this row. In a race that draws in its passes (0x49a6b3) the picture comes behind [`select_rate`], so in a
+/// replay it has the time of the recorded row already.
+pub fn coming_tick(w: &World, row: i32) -> f32 {
+    if w.clock.replay_mode != mode::PLAYING {
+        return w.frame_rates[row as usize].tick_dt;
+    }
+    let mut next = w.clone();
+    next.clock.rate_index = row;
+    select_rate(&mut next);
+    next.clock.tick_dt
+}
+
 /// 0x4f92a0: sets tick and substep length from the frame table; writes the row when recording, reads it when
 /// playing.
 pub fn select_rate(w: &mut World) {
