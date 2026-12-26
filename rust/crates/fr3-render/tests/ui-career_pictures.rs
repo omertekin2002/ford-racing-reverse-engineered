@@ -41,6 +41,8 @@ fn module(number: &str) -> Module {
         RaceEnd,
         RaceResults,
         RoundResults,
+        CompetitionIntro,
+        RoundIntro,
     ];
     let number = number.parse().unwrap();
     pages.into_iter().find(|m| *m as i32 == number).unwrap()
@@ -109,8 +111,11 @@ fn read_png(path: &Path) -> Vec<[u8; 3]> {
     let mut reader = decoder.read_info().unwrap();
     let mut out = vec![0; reader.output_buffer_size().unwrap()];
     let info = reader.next_frame(&mut out).unwrap();
-    assert_eq!(info.color_type, png::ColorType::Rgb);
-    out.as_chunks::<3>().0.to_vec()
+    match info.color_type {
+        png::ColorType::Rgb => out.as_chunks::<3>().0.to_vec(),
+        png::ColorType::Grayscale => out.iter().map(|&v| [v; 3]).collect(),
+        other => panic!("{other:?}"),
+    }
 }
 
 fn write_png(path: &Path, size: [u32; 2], pixels: &[[u8; 4]]) {

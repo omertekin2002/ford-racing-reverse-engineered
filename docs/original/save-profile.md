@@ -194,7 +194,8 @@ Module numbers as in `race-flow.md` §4. "Changed" flag = bit 1 of gameflow +0xc
 Live timing of an autosave after ESC in OPTIONS: module 0xf 0.01 s after the key, file written at once, state DONE at 0.23 s (200 ms `Sleep`), next
 module at 0.47 s. Manual save: 1.2 s from Enter to SINGLE PLAYER again, including the button's 0.34 s.
 
-The load at the start (module 0x11) first asks whether the file is there (`4b37ea`). Without one the page is DONE at once: no picture LOADING, no 200 ms (`4b37c0`, `gameflow_file_page.py`).
+The load at the start (module 0x11) first asks whether the file is there (`4b37ea`). Without one the page is DONE at once: no picture LOADING, no 200 ms (`4b37c0`, `gameflow_file_page.py`): module 0x11 stands
+two passes, live (`ui_intro_live.py`).
 A file that cannot be opened counts as none (`40c430` only tries `fopen`). Without a file it also asks for room for one, but the message about too little space (0x2d6, `4b394d`) can
 never come: `40c3e0` always answers 8192 KB, whatever the disk has, and `4f8850` wants 343.
 
