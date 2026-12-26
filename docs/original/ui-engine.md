@@ -873,7 +873,11 @@ after 1 pass, each further one after 2 more. A model set is five files (`438900`
   Dropping it does not take it out of the queue (`423d00`). `408bd0` with EAX = 0 (REWRD, `4c114d`, `4c185f`) only reads.
 - `408af0`: the queue is empty. The contents of REWRD wait for it.
 
-Measured with the original's code (`ui_loader_vectors.py`) and in the running game (`ui_loader_live.py`).
+- `408960` stops the game with `Trying to asynchronously load the same file more than once!` when a file is asked for that still waits. No page does it: between two pages there are passes.
+- COMPETITION INTRO, ROUND INTRO and NTSER ask `408af0` too (`4cba5e`, `4cbe1e`, `4cd131`), and do nothing with the answer.
+
+Measured with the original's code (`ui_loader_vectors.py`) and in the running game: the car page (`ui_loader_live.py`), and INSTRUCTIONS, TROPHY COLLECTION and REWARDS one after the
+other, also left while their files still waited (`ui_loader_live_pages.py`: 6084 passes of two runs, queue, models, places and angles equal to the port).
 
 ## 13. Test vectors
 

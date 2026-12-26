@@ -535,6 +535,51 @@ fn screens_like_the_running_game() {
     like_the_original("ui-career_live.bin", 1, [600, 14_000]);
 }
 
+/// INSTRUCTIONS, TROPHY COLLECTION and REWARDS one after the other in the running game with its own files (`ui_loader_live_pages.py`): after each pass
+/// the models that are there, where they stand, how far they are turned, and the files that are still waiting. `FR3_UI_MODELS` names another file.
+#[test]
+fn models_like_the_running_game() {
+    let golden = std::env::var("FR3_UI_MODELS").map_or_else(
+        |_| common::data("ui_loader_live_pages.bin"),
+        |f| std::fs::read_to_string(f).unwrap(),
+    );
+    let input = fr3_input::Input::new(&*common::files()).unwrap();
+    let mut p = Player::new([640, 480], input, State::new(&common::game, 0));
+    let (mut title, mut op, mut passes, mut models, mut waits) = ("", "", 0, 0, 0);
+    let mut bad: Vec<&str> = Vec::new();
+    for line in golden.lines() {
+        if let Some(head) = line.strip_prefix("= ") {
+            title = head;
+        } else if let Some(step) = line.strip_prefix("> ") {
+            op = step;
+            p.step(step);
+        } else if let Some(original) = line.strip_prefix("models ") {
+            let mut ours = vec![p.ui.ctl.loader.waiting().to_string()];
+            let views = p.ui.ctl.views.iter().filter_map(|v| {
+                let name = v.model()?.to_uppercase();
+                Some(format!("{name}:{}:{}", bits([v.translation[0]]), bits([v.rotation[0]])))
+            });
+            ours.extend(views);
+            let mut original: Vec<_> = original.split(' ').collect();
+            original[1..].sort_unstable();
+            ours[1..].sort_unstable();
+            passes += 1;
+            models += original.len() - 1;
+            waits += usize::from(original[0] != "0");
+            if ours != original && !bad.contains(&title) {
+                println!("{title}, line {passes}, {op}: port {ours:?}, original {original:?}");
+                bad.push(title);
+            }
+        }
+    }
+    println!("{passes} passes, {models} models, {waits} passes with files that wait");
+    assert!(bad.is_empty(), "differences in {bad:?}");
+    assert!(
+        passes > 1000 && models > 1000 && waits > 300,
+        "{passes} {models} {waits}"
+    );
+}
+
 /// 0x4bcbcf: module 0x36 pushes 0x4a53b0, which asks for the menu set of player 2 ([0x5918e8] = 1); 0x4a53d0 makes it player 1's again with the
 /// next page.
 #[test]

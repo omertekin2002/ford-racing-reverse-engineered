@@ -76,6 +76,12 @@ impl View3d {
             notify: false,
         }
     }
+
+    /// The name of the model that is there, for the tests.
+    #[cfg(test)]
+    pub(crate) fn model(&self) -> Option<&str> {
+        self.made.then_some(&self.shape)
+    }
 }
 
 impl Handle<'_, '_> {

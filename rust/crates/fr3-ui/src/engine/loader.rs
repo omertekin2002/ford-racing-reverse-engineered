@@ -70,6 +70,12 @@ impl Loader {
         !self.queue.iter().any(|f| request.has(f.number))
     }
 
+    /// Files in the queue, for the tests.
+    #[cfg(test)]
+    pub(crate) fn waiting(&self) -> usize {
+        self.queue.len()
+    }
+
     /// 0x408af0.
     pub fn is_idle(&self) -> bool {
         self.queue.is_empty()
