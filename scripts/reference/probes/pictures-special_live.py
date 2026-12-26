@@ -26,7 +26,7 @@ SPLIT = dict(flow=3)
 
 def scene(track, car, mode, style="special", half=False, **more):
     out = live.scene(track, car, mode, style, **more)
-    return dict(out, part=0.5) if half else out
+    return dict(out, part=0.5, early=list(range(6))) if half else out
 
 
 def relay(file, shots, half=False, **more):
@@ -68,6 +68,7 @@ SCENES = dict(
     se=scene("PACBF", "RANGER", "SECONDS_OUT", ai=0, laps=1, ticks=900, units=1),
     se_half=scene("HWOOD1F", "MUSTANG_2005", "SECONDS_OUT", half=True, ai=0, laps=1, ticks=500),
     ot_split=scene("TMONZA", "FORD_GT", "OVERTAKE", ticks=600, ai=4, p2="COBRA", **SPLIT),
+    ot_split_near=scene("TMONZA", "FORD_GT", "OVERTAKE", ticks=125, ai=4, p2="COBRA", shots=range(56, 125), **SPLIT),
     dr_split=scene("OVAL3", "GT90", "DRAFTING", "special_win", level=1, ticks=900, ai=4, p2="INDIGO", **SPLIT),
     rl_split=scene("SUN1F", "FALCON_XR8", "RACELINE", level=1, ticks=500, ai=4, p2="LIGHTNING_SVT", whole=True, **SPLIT),
     re_split=scene("OVAL2F", "COBRA_1999", "RELAY", shots=LATE, ticks=2700, laps=3, ai=0, p2="RS200", events=change(0, 1), text=["COBRA_1999", "RS200"], **SPLIT),

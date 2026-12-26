@@ -247,7 +247,7 @@ def film(s, name, spec, out, size):
         g.skip_intro()
 
     def is_shot(n):
-        return n % 50 == 20 if go is None or replay else n - go in spec["shots"]
+        return n % 50 == 20 or n in spec.get("early", ()) if go is None or replay else n - go in spec["shots"]
 
     g.drawn = None
     n, go, before = 0, 0 if replay else None, None

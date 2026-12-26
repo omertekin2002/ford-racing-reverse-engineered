@@ -275,7 +275,7 @@ fn pictures_of_the_special_modes_equal_those_of_the_original() {
             for (tick, [equal, close, near], shown) in compare(&device, &queue, &dir, &name, write) {
                 println!("{name} {tick}: {equal:.4} equal, {close:.4} within 2, {near:.5} within 16{shown}");
                 shots += 1;
-                if equal < 0.99 || close < 0.999 {
+                if equal < 0.997 || close < 0.9998 {
                     failed.push(format!("{name} {tick}"));
                 }
             }

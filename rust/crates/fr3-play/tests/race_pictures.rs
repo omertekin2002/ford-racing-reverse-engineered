@@ -100,6 +100,9 @@ impl Player {
             let ends = ends.iter().map(|v| f32::from_bits(v.as_u64().unwrap() as u32));
             setup.segment_limits = ends.collect::<Vec<_>>().try_into().unwrap();
         }
+        if let Some(letters) = spec["menu_liveries"].as_array() {
+            setup.menu_liveries = [0, 1].map(|i| letters[i].as_i64().unwrap() as i32);
+        }
         // a replay begins with the race that it shows, driven once more
         setup.replay = spec["replay_of"].as_str().map(|race| {
             let mut player = Self::new(device, queue, dir, race, false);
@@ -162,7 +165,7 @@ impl Player {
         let dt = std::mem::replace(&mut player.live.world.clock.tick_dt, 0.0);
         whole::adopt(&mut player.live.world, &original);
         player.live.world.clock.tick_dt = dt;
-        if !matches!(original.mode(), mode::RACELINE | mode::RACING_BOOST) {
+        if original.mode() != mode::RACELINE {
             // what a race with boost has left behind (`fr3_sim::create::carry_on`)
             player.live.world.boost_keys = original.boost_keys.clone();
             player.live.world.modes.raceline = original.modes.raceline.clone();
@@ -304,13 +307,21 @@ fn play(device: &wgpu::Device, queue: &wgpu::Queue, dir: &Path, name: &str, writ
     let mut out = Vec::new();
     for tick in 0..player.int("last") {
         player.act(tick);
-        let numbers = player.compare(tick);
+        // the pictures between two ticks come from the plugin itself, before the place where the probe stops the game
+        let drawn = !player.spec["part"].is_null();
+        let mut numbers = (!drawn).then(|| player.compare(tick)).flatten();
         // flares and blur look back at the pictures before
         const WARM: i64 = 10;
         let soon = |t: i64| player.states.iter().any(|s| s.0 == t.to_string());
         let whole = tick == 0 || player.spec["whole"] == true;
         let filled = whole || (tick..tick + WARM).any(soon);
-        player.draw(filled);
+        // the plugin has made the one of the first place before the probe came
+        if !drawn || tick > 0 {
+            player.draw(filled);
+        }
+        if drawn {
+            numbers = player.compare(tick);
+        }
         let phases = player.phases();
         player.happen(tick);
         player.tick();
@@ -368,7 +379,8 @@ fn play(device: &wgpu::Device, queue: &wgpu::Queue, dir: &Path, name: &str, writ
     out
 }
 
-/// A race on snow and the attract demo from their first pictures on; more scenes, and what they gave, are in `docs/original/render-world.md` 11.
+/// A race on snow, the attract demo, OVERTAKE of two players and RACELINE between the ticks, from their first pictures on; more scenes, and what they gave, are in
+/// `docs/original/render-world.md` 11.
 #[test]
 fn races_look_like_those_of_the_original() {
     let Some(_) = common::files() else { return };
@@ -376,9 +388,9 @@ fn races_look_like_those_of_the_original() {
         return;
     };
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/race_pictures");
-    for name in ["snow", "demo"] {
+    for (name, pictures) in [("snow", 2), ("demo", 2), ("ot_split", 1), ("rl_half", 1)] {
         let compared = play(&device, &queue, &dir, name, false);
-        assert_eq!(compared.len(), 2, "{name}");
+        assert_eq!(compared.len(), pictures, "{name}");
         for c in compared {
             assert!(c.numbers.is_empty(), "{name}, tick {}: {:?}", c.tick, c.numbers);
             assert!(
