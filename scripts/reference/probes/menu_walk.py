@@ -21,8 +21,8 @@ import lockstep
 
 R = lockstep.R
 B = lockstep.B
-# the place behind the code of lockstep.py
-GRAB = 0x350
+# the unused end of the last page of the program's code
+GRAB = 0x541800
 SOURCE = """
 .intel_syntax noprefix
 .set B, 0x8fdc00
@@ -209,9 +209,9 @@ def walk(n, name, out, opt, more, place, log=None):
         settings(place.dir, language, opt("--player"))
         o = lockstep.Original(n, out, save, hz, True, size=size)
         blob = grab(out)
-        assert len(blob) <= 0x400 - GRAB, len(blob)
-        o.wr(B + GRAB, blob)
-        o.w32(B + 0x7C, B + GRAB)
+        assert not any(o.rd(GRAB, len(blob))), "the end of the code is used"
+        o.wr(GRAB, blob)
+        o.w32(B + 0x7C, GRAB)
         own = ["--save", save] if save != "none" else []
         command = [program, "--pid", o.pid, "--script", script(name, out), "--out", out, "--hz", hz, "--size", size]
         command += ["--language", language, "--display", place.disp, *own, *more]

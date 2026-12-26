@@ -18,6 +18,8 @@ use fr3_render::pipeline::OriginalRenderer;
 use fr3_render::wgpu;
 use fr3_vfs::DirVfs;
 
+/// What a picture takes to be made, as in `fr3_play::capture` and `lockstep.py`.
+const WORK: i64 = COUNTS / 10_000;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 /// Every so many passes a picture is kept.
@@ -163,8 +165,12 @@ pub fn play(
                     host.draw(&picture, &card.target.create_view(&Default::default()));
                     *shown.borrow_mut() = card.pixels()?;
                 }
+                let counts = (now * COUNTS as f64).round() as i64 + WORK;
+                if picture.at_once {
+                    host.state_mut().time = Time::Virtual(counts as f64 / COUNTS as f64);
+                    continue;
+                }
                 // the display takes the next picture at its next beat
-                let counts = (now * COUNTS as f64).round() as i64;
                 let mut n = counts * i64::from(hz) / COUNTS;
                 while beat(n) <= counts {
                     n += 1;

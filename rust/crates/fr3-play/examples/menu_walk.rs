@@ -234,6 +234,10 @@ mod linux {
         bad: usize,
         saved: usize,
         first_picture: [u32; 2],
+        /// Pictures of the original so far.
+        pictures: u32,
+        /// How the clocks were in the last pass.
+        times: String,
         way: Vec<i32>,
         failed: Option<String>,
         done: bool,
@@ -414,6 +418,8 @@ mod linux {
             bad: 0,
             saved: 0,
             first_picture: [0; 2],
+            pictures: 0,
+            times: String::new(),
             way: Vec::new(),
             failed: None,
             done: false,
@@ -494,7 +500,7 @@ mod linux {
                 self.way = have.to_vec();
             }
             if let Some(m) = m {
-                self.compare(host, m, have, port, out, size, every, most)?;
+                self.compare(host, m, have, game.pacing().frame_dt, port, out, size, every, most)?;
             }
             if self.left > 0 {
                 self.left -= 1;
@@ -605,6 +611,7 @@ mod linux {
             host: &Host,
             m: &Memory,
             got: [i32; 4],
+            frame_dt: f32,
             port: &[u8],
             out: &Path,
             size: [u32; 2],
@@ -630,16 +637,25 @@ mod linux {
                 return Err(format!("the port is at {got:?}, the original at {have:?}"));
             }
             let [a, b] = pictures(host);
+            let clock = u64::from(m.u32(CAVE + 0x30)) | u64::from(m.u32(CAVE + 0x34)) << 32;
+            let times = format!(
+                "pass {}: pictures {} {}, clocks {:.4} {:.4}, length of the pass {:.4} {:.4}",
+                self.pass,
+                a - self.first_picture[0],
+                b - self.first_picture[1],
+                host.now(),
+                clock as f64 / 1e7,
+                frame_dt,
+                f32::from_bits(m.u32(0x58_79f4)),
+            );
             if a - self.first_picture[0] != b - self.first_picture[1] {
-                println!(
-                    "pass {}: pictures {} {}",
-                    self.pass,
-                    a - self.first_picture[0],
-                    b - self.first_picture[1]
-                );
+                println!("{}\n{times}", self.times);
                 self.first_picture = [a, b];
             }
-            if self.pass > 1 && self.pass.is_multiple_of(every) && !port.is_empty() && !self.is_dark {
+            self.times = times;
+            // what is in Direct3D's buffer in a pass without a picture nobody sees
+            let shown = std::mem::replace(&mut self.pictures, b) != b;
+            if shown && self.pass > 1 && self.pass.is_multiple_of(every) && !port.is_empty() && !self.is_dark {
                 let original = m.picture(size)?;
                 if self.pass.is_multiple_of(EVERY) {
                     let boxes = menus::boxes(&original, size, [2, 1, 0]);

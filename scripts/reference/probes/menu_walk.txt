@@ -192,7 +192,7 @@ Every place of a way is watched in every pass, so also each opening, each move o
 @pause_3 module=53 30 Up Up Return 30 Escape Return
 @pause_4 60 Up Up Return 40 Left Return
 @results module=58 won=1 finished=1 100 Return 90 Return
-@race_end module=56 90 Down Down Down Down Up Up Up Up Up Return
+@race_end module=56 90 Up Up Down Down Return 30 Left Return
 @main_again module=19 60
 
 == round   the next round of a cup, left with a place; save half
@@ -285,7 +285,7 @@ Every place of a way is watched in every pass, so also each opening, each move o
 @race dark raceState=3 25 light 5 Escape
 @pause module=53 30 Up Return 30 Left Return
 @results module=58 won=1 finished=1 70 Return 60 Return
-@race_end module=56 60 Down Down Up Up Up Return
+@race_end module=56 60 Up Up Down Down Return 30 Left Return
 @main_again module=19 40
 
 == tour   every page that needs no race once, looked at while it opens; for large windows; save half
