@@ -402,3 +402,26 @@ key Escape; wait stage=24; sleep 1; key Up; sleep .4; key Return; sleep 1; key L
 wait raceState=1; sleep 1; focus off; sleep .5; focus on; sleep 1; press Return 2 until module=56
 wait module=56; sleep 1; key Up; sleep .3; key Return; sleep .6; key Left; key Return
 wait raceState=6; sleep .5; key Return; wait raceState=3; sleep 1
+== won
+# a challenge and the first round of a cup, won, with their rewards, records and the save file (--pilot)
+wait module=62; sleep .5; key Return
+wait module=12; sleep 1; key Return
+wait module=19; sleep 1.5
+key Return
+wait module=61; sleep 1; key Down; sleep .4; key Return
+wait module=2; sleep 1.5; press Return 2.5 until module=23
+wait module=23; sleep 1; press Return 1 until raceState=6
+wait raceState=6; sleep .5; press Return 1 until raceState=3
+wait raceState=3; sleep 3; force way 0.98 50
+wait raceState=1; sleep 2; press Return 3 until module=56
+wait module=56; sleep 1; press Return,Left,Return 1 until module=2
+sleep 2; press Escape 2 until module=61
+wait module=61; sleep 1; key Up; sleep .4; key Return
+wait module=7; sleep 1.5; press Return 3 until module=6
+wait module=6; sleep 1; key Return
+wait module=5; sleep 1.5; key Right; sleep .5; key Return
+wait raceState=6; sleep .5; press Return 1 until raceState=3
+wait raceState=3; sleep 3; force way 0.98 50; sleep 5; force way 1.98 50; sleep 5; force way 2.98 50
+wait raceState=1; sleep 2; press Return 3 until module=71
+wait module=71; sleep 2; key Return
+wait raceState=6; sleep 2

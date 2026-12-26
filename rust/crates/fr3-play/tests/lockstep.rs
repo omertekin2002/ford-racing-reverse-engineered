@@ -138,3 +138,9 @@ fn free_camera_and_replays_at_75_hz() {
 fn a_duel_at_60_hz() {
     repeat("duel60", include_bytes!("data/lockstep_duel60.bin"));
 }
+
+/// A challenge and a round of a cup, both won: rewards, trophies, records, the round after that, and the save file with all of it.
+#[test]
+fn a_won_challenge_and_a_cup_at_60_hz() {
+    repeat("won60", include_bytes!("data/lockstep_won60.bin"));
+}
