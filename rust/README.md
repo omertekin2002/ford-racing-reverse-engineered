@@ -65,7 +65,9 @@ FR3_SOAK="seconds=3600 seed=2 playful=30" cargo test --release -p fr3-play --tes
 ```
 
 After each race it prints the memory of the process and the time of a tick, of the preparation of a picture (the graphics card does nothing, unless
-`draw=1`) and of loading. A panic names the race; the same `seed` gives the same way again.
+`draw=1`) and of loading. A panic names the race; the same `seed` gives the same way again. On 26 December 2026 (`valgrind --tool=callgrind`, one race
+at mixed sizes) a picture took about 8 million instructions of the processor, a tick below 1 million; the process stayed at 200 to 300 MB over 400,000
+passes and hundreds of races.
 
 ## Play a script
 
