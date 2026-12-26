@@ -172,9 +172,11 @@ pub fn remote_car(w: &mut World, car: CarId) {
         let (now, before) = (c.remote_pedals[i], c.remote_pedals_before[i]);
         ((r(now) - before) * ahead(now) + now).s()
     };
-    let least = if c.remote_pedals_before[1] > 0.0 { 0.0 } else { -1.0 };
+    // the steering does not go beyond the middle while the report before was on the other side of it
+    let before = c.remote_pedals_before[1];
+    let [least, most] = [before > 0.0, before < 0.0];
     let m = &mut w.models[car.i()];
-    m.steer = clamp(pedal(1), least, 1.0);
+    m.steer = clamp(pedal(1), if least { 0.0 } else { -1.0 }, if most { 0.0 } else { 1.0 });
     m.throttle = clamp(pedal(2), 0.0, 1.0);
     m.brake = clamp(pedal(0), 0.0, 1.0);
 }

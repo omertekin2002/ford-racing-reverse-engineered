@@ -55,16 +55,18 @@ pub fn exhaust_flame(w: &World, car: CarId) -> u8 {
     FLAMES.iter().position(|&end| gone < end).map_or(0, |i| i as u8 + 1)
 }
 
-/// Pose of a wheel and its hub for the renderer.
+/// Pose of a wheel and its hub for the renderer (0x4dc760). Behind the pause menu every wheel is the sharp one, however fast the car was (0x4dc84d); the pause of a
+/// network race (0x49f1c0), which stops nothing, leaves them alone.
 pub fn wheel(w: &World, car: CarId, i: usize) -> WheelDraw {
     let (c, s) = (&w.cars[car.i()], &w.slots[car.i()]);
     let own = w.body(car).points[i].wheel.as_ref();
+    let stopped = w.session.paused != 0 && !w.network.paused;
     WheelDraw {
         travel: s.wheel_travel[i],
         steer: s.wheel_steer[i],
         camber: s.wheel_camber[i],
         spin: c.wheel_spin[i],
-        moving: own.is_some_and(|w| w.rpm.abs() > BLURRED),
+        moving: !stopped && own.is_some_and(|w| w.rpm.abs() > BLURRED),
     }
 }
 

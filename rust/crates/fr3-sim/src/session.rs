@@ -215,6 +215,11 @@ pub fn set_time_scale(w: &mut World, scale: f32) {
     };
     w.clock.set_tick(tick);
     w.clock.set_substep(substep);
+    if scale == 0.0 {
+        // 0x4f8d50: no force for each human. It counts for the mean that the device gets
+        let humans = w.flow.race.humans.clamp(0, 2) as u8;
+        w.output.wheel_forces.extend((0..humans).map(|player| (player, 0.0)));
+    }
 }
 
 /// 0x4f90f0: ticks in a pass of the main loop. None while the race stands still.

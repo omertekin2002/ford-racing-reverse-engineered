@@ -97,7 +97,7 @@ pub fn engine_rumble(w: &mut World, car: CarId) {
     }
 
     // the four wheels share one effect: another one takes over when the wheel that runs it stops
-    let moves = w.cars[i].speed.abs() > 5.0 || m.throttle >= 0.25 || m.brake >= 0.25;
+    let moves = w.cars[i].speed.abs() >= 5.0 || m.throttle >= 0.25 || m.brake >= 0.25;
     let body = w.bodies[i].as_ref().expect("a car has a body");
     for (n, point) in body.points[..4].iter().enumerate() {
         if m.gear <= 2 && matches!(point.spin_state, 1..=3) {

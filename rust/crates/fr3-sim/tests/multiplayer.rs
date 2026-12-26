@@ -263,3 +263,22 @@ fn a_race_ends_behind_the_pause_menu() {
     assert_ne!(w.body(own).active, 0);
     assert_eq!(w.network.messages, [Message::Pause, Message::Pause]);
 }
+
+/// 0x4e0950, 0x4e0aa0, 0x4e0b50 (`multiplayer_pedals.py`). A steering that has changed its side since the report before is 0 until the next one.
+#[test]
+fn a_report_steers_only_to_the_side_of_the_one_before() {
+    let rows: Vec<[u32; 5]> = serde_json::from_str(include_str!("data/multiplayer_pedals.json")).unwrap();
+    let mut w = network_race();
+    let car = CarId::new(0);
+    for row in &rows {
+        let [now, before, want @ ..] = row.map(f32::from_bits);
+        let c = &mut w.cars[0];
+        (c.remote_pedals, c.remote_pedals_before) = ([now; 3], [before; 3]);
+        c.remote_silence = 0.0;
+        multiplayer::remote_car(&mut w, car);
+        let m = &w.models[0];
+        let got = [m.steer, m.throttle, m.brake];
+        assert_eq!(got.map(f32::to_bits), want.map(f32::to_bits), "{now} after {before}: {got:?}");
+    }
+    assert_eq!(rows.len(), 64);
+}
