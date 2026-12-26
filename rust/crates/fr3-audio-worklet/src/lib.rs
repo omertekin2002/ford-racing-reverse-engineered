@@ -131,7 +131,8 @@ mod tests {
             rate: 48_000,
             channels: 1,
             effects: false,
-            pcm: vec![8192; 200],
+            // more than the first block of 10 ms
+            pcm: vec![8192; 600],
         };
         let commands = [
             Command::Sample(0, Arc::new(sample)),
@@ -156,9 +157,10 @@ mod tests {
         // SAFETY: the pointers and lengths are those of the module's own buffers
         let render = || unsafe { std::slice::from_raw_parts(fr3_device_render(128), MAX_FRAMES * 2) }.to_vec();
         let first = render();
-        assert_eq!((first[64], first[MAX_FRAMES + 64]), (0.25, 0.0));
+        assert!((first[64] - 0.25).abs() < 1e-6);
+        assert_eq!(first[MAX_FRAMES + 64], 0.0);
         assert_eq!(fr3_device_ended(), 0);
-        render();
+        (0..3).for_each(|_| drop(render()));
         assert_eq!(fr3_device_ended(), 8);
         let ended = unsafe { std::slice::from_raw_parts(fr3_device_ended_bytes(), 8) };
         assert_eq!(remote::read_ended(ended).collect::<Vec<_>>(), [(0, 7)]);

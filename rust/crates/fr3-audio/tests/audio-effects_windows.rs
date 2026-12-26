@@ -98,17 +98,13 @@ fn converted(v: &HashMap<String, Vec<i32>>, name: &str, want: &[i32], again: Opt
     worst
 }
 
-// The DLL adds up the place between two frames in single precision, times 0.55 and 0.79, and begins anew every 10 ms:
-// it drifts by some 1e-6 of a frame, here it does not. That is about one step of 16 bits on this loud noise.
-const DRIFT: f32 = 5e-5;
-
 #[test]
 fn rate_conversion_follows_the_mixer_of_windows() {
     let v = vectors();
     let cases: Vec<_> = v.iter().filter(|(name, _)| name.starts_with("src")).collect();
     assert_eq!(cases.len(), 7);
     for (name, want) in cases {
-        assert!(converted(&v, name, want, None) < DRIFT, "{name}");
+        assert_eq!(converted(&v, name, want, None), 0.0, "{name}");
     }
 }
 
@@ -118,6 +114,42 @@ fn a_sound_that_starts_again_follows_on_its_last_frames() {
     let cases: Vec<_> = v.iter().filter(|(name, _)| name.starts_with("again")).collect();
     assert_eq!(cases.len(), 3);
     for (name, want) in cases {
-        assert!(converted(&v, name, want, Some(960)) < DRIFT, "{name}");
+        assert_eq!(converted(&v, name, want, Some(960)), 0.0, "{name}");
     }
+}
+
+/// 0x3924e, 0x59990: without the focus of the window a buffer goes on in silence, and is heard again where it is then.
+#[test]
+fn a_window_without_the_focus_is_silent() {
+    let sample = Sample {
+        rate: 48_000,
+        channels: 1,
+        effects: false,
+        pcm: pcm(&vectors()["pcm"]),
+    };
+    let render = |focus: &[(usize, bool)]| {
+        let mut device = Device::new(48_000);
+        device.run(Command::Sample(0, Arc::new(sample.clone())));
+        device.run(Command::Buffer(0, 0));
+        device.run(Command::Play {
+            buffer: 0,
+            looped: true,
+            rewind: true,
+            start: 1,
+        });
+        let mut out = vec![0.0; 2 * 480 * 200];
+        for (n, block) in out.chunks_mut(2 * 480).enumerate() {
+            for &(_, on) in focus.iter().filter(|f| f.0 == n) {
+                device.run(Command::Focus(on));
+            }
+            device.render(block);
+        }
+        out
+    };
+    let (with, without) = (render(&[]), render(&[(20, false), (120, true)]));
+    // Windows looks every 500 ms, and a change takes 4 ms
+    let [silent, heard] = [2 * (50 * 480 + 192), 2 * (150 * 480 + 192)];
+    assert_eq!(with[..2 * 50 * 480], without[..2 * 50 * 480]);
+    assert!(without[silent..2 * 150 * 480].iter().all(|&x| x == 0.0));
+    assert_eq!(with[heard..], without[heard..]);
 }

@@ -142,12 +142,13 @@ def amplitudes(d):
     return [d.call(0x3372E, x) for x in range(-10000, 1)]
 
 
-def resample(d, pcm, channels, frequency, rate, frames, block=480, restart=None):
-    """The voice's rate converter in blocks, as CSWVoice calls it: ratio = device rate / frequency. `pcm` is long enough.
+def resample(d, pcm, channels, frequency, rate, frames, restart=None):
+    """The voice's rate converter in blocks of 10 ms, as CSWVoice calls it: ratio = device rate / frequency. `pcm` is long enough.
     restart: after so many output frames the buffer is stopped, put to its first frame and played again. That moves only the place where frames are
     read (CSWVoice::Stop 0x63bd0, SetPosition 0x63b89, Start 0x2ec80; CAudioSRC::Reset is the empty 0x2e5c0): the converter keeps its last frames."""
     ratio = struct.unpack("<f", struct.pack("<f", rate / frequency))[0]
     step = struct.unpack("<f", struct.pack("<f", 1.0 / ratio))[0]
+    block = rate // 100
     src = d.alloc(2 * len(pcm) + 64)
     d.u.mem_write(src, struct.pack(f"<{len(pcm)}h", *pcm))
     history, out, p = d.alloc(256), d.alloc(4 * channels * block), d.alloc(64)
@@ -156,7 +157,8 @@ def resample(d, pcm, channels, frequency, rate, frames, block=480, restart=None)
     for done in range(0, frames, block):
         if done == restart:
             at = 0
-        need = int(step * block + phase + index) + 1  # CalcInputFrames 0x65190
+        way = struct.unpack("<f", struct.pack("<f", step * block))[0]
+        need = int(way + phase + index) + 1  # CalcInputFrames 0x65190
         d.u.mem_write(
             p,
             struct.pack(

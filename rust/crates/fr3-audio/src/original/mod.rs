@@ -121,6 +121,8 @@ pub struct Sound {
     split: bool,
     /// 0x5906e4 is 0: the mixer does nothing.
     off: bool,
+    /// The window has the focus.
+    focused: bool,
     /// See [`Sound::record`].
     record: record::Record,
 }
@@ -164,6 +166,7 @@ impl Sound {
             volumes: None,
             split: false,
             off: false,
+            focused: true,
             record: record::Record::default(),
         };
         sound.balance(Balance::Ui);
@@ -180,6 +183,14 @@ impl Sound {
             self.off = true;
         }
         self.send();
+    }
+
+    /// Whether the window has the focus. The buffers of the game are made without DSBCAPS_GLOBALFOCUS (0x473989: flags 0x400e0, window and level 2 at 0x472731),
+    /// so Windows keeps them silent while another window has it. The announcer is heard on (dmime.dll makes its buffers with 0x8000), and the music.
+    pub fn set_focus(&mut self, focused: bool) {
+        if std::mem::replace(&mut self.focused, focused) != focused {
+            self.pass_on(vec![device::Command::Focus(focused)]);
+        }
     }
 
     /// 0x51d470: the announcer's language, by the original's number of it (3 is German). Until the first call he is silent.
@@ -541,6 +552,11 @@ impl Sound {
     }
 
     fn send(&mut self) {
+        self.pass_on(Vec::new());
+    }
+
+    /// What waits goes to the device, and then `more`.
+    fn pass_on(&mut self, more: Vec<device::Command>) {
         let mut commands = self.mixer.take_commands();
         if self.off {
             commands.clear();
@@ -549,6 +565,7 @@ impl Sound {
         commands.extend(self.music.take_commands());
         commands.extend(self.movie.take_commands());
         commands.extend(self.speech.take_commands());
+        commands.extend(more);
         if commands.is_empty() {
             return;
         }

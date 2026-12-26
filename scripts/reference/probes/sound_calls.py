@@ -2,7 +2,7 @@
 """Every call that has to do with sound, in the running original and in the port, pass by pass of the main loop: rust/crates/fr3-play/examples/sound_calls.rs plays a script
 of keys in both (as lockstep.rs, whose clock and keys the original gets) and compares what they call.
 
-  ~/.local/share/fr3-tools/venv/bin/python sound_calls.py N OUT SCRIPT[:SAVE] ... [--hz 60] [-- arguments of sound_calls.rs]
+  ~/.local/share/fr3-tools/venv/bin/python sound_calls.py N OUT SCRIPT[:SAVE] ... [--hz 60] [--language 3] [-- arguments of sound_calls.rs]
 
 Compared are the buffers of the effects (play, stop, rewind, volume, pan, frequency, reverb, of which channel), one-shots and their places, interface sounds, the
 announcer's lines, music, volumes, balances, pauses, and in which order all of it is called. OUT/SCRIPT.txt has the calls of the original, OUT/SCRIPT.port.txt those of the port.
@@ -21,7 +21,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import capstone
 from fr3ref import Ref
-from lockstep import B, Original, R
+from lockstep import B, Original, R, make_copy
+from menu_walk import settings
 
 L = importlib.import_module("audio-effects_live")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -101,7 +102,7 @@ def moved(code, old, new):
     raise ValueError(hex(old))
 
 
-def install(o, work):
+def install(o, work, language=0):
     """Before the first pass of the main loop."""
     b = Blob(work)
     # memory; the function that starts a track is not needed any more
@@ -138,18 +139,19 @@ def install(o, work):
         to = o.u32(table + offset)
         o.w32(table + offset, b.logged(number, lambda at, to=to, number=number: silent if number == 40 else rel(b"\xe9", at, to)))
     o.w32(table + 0x24, b.at["get_status_c"])
-    shared = struct.pack("<4I", 0, o.u32(B + 0x54), caps, form) + struct.pack("<256I", *lines(o))
+    shared = struct.pack("<4I", 0, o.u32(B + 0x54), caps, form) + struct.pack("<256I", *lines(o, language))
     o.wr(BASE, shared + b.code[len(shared) :])
     o.wr(b.free, b.stubs)
     for a in (0x8B2CC0, 0x8B2CD0, 0x594C74, 0x590728):  # music and announcer are on
         o.w32(a, 1)
 
 
-def lines(o):
-    """How long each line of the announcer lasts, us, by its number (0x4767f0)."""
-    folder = next(d for d, _, f in os.walk(o.ref.game + "/SND") if any(x.lower() == "english.vpc" for x in f))
+def lines(o, language=0):
+    """How long each line of the announcer lasts, us, by its number (0x4767f0). He speaks German (3) or English."""
+    name = "german.vpc" if language == 3 else "english.vpc"
+    folder = next(d for d, _, f in os.walk(o.ref.game + "/SND") if any(x.lower() == name for x in f))
     files = {f.lower(): f"{folder}/{f}" for f in os.listdir(folder)}
-    with open(files["english.vpc"], "rb") as f:
+    with open(files[name], "rb") as f:
         table = f.read()
 
     def text(b):
@@ -193,11 +195,15 @@ def main():
     a = sys.argv[1:]
     more = a[a.index("--") + 1 :] if "--" in a else []
     a = a[: a.index("--")] if "--" in a else a
-    hz = 60
-    if "--hz" in a:
-        i = a.index("--hz")
-        hz = int(a[i + 1])
-        del a[i : i + 2]
+
+    def number(name, value):
+        if name in a:
+            i = a.index(name)
+            value = int(a[i + 1])
+            del a[i : i + 2]
+        return value
+
+    hz, language = number("--hz", 60), number("--language", 0)
     if len(a) < 3:
         sys.exit(__doc__)
     n, out = a[:2]
@@ -211,15 +217,17 @@ def main():
             o = None
             with open(script) as f:
                 races = [line[7:] for line in f if line.startswith("# race ")]
+            make_copy(Ref(n))
+            settings(Ref(n).dir, language, None)
             own = Ref(n).game
             print(f"== {name}", flush=True)
             for i, line in enumerate(races):
                 quick_race(own, i + 1, line)
             try:
                 o = Original(int(n), out, save or "none", hz, args="nostream")
-                install(o, out)
-                program = R + "/rust/target/release/examples/sound_calls"
-                args = ["--pid", str(o.pid), "--script", os.path.abspath(script), "--out", os.path.abspath(f"{out}/{name}"), "--hz", str(hz)]
+                install(o, out, language)
+                program = os.environ.get("CARGO_TARGET_DIR", R + "/rust/target") + "/release/examples/sound_calls"
+                args = ["--pid", str(o.pid), "--script", os.path.abspath(script), "--out", os.path.abspath(f"{out}/{name}"), "--hz", str(hz), "--language", str(language)]
                 args += ["--save", os.path.abspath(save)] if save else []
                 bad |= subprocess.run([program, *args, *more], cwd=R + "/rust").returncode
             except (RuntimeError, OSError, AssertionError) as error:

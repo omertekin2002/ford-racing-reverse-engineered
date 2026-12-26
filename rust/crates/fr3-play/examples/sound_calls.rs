@@ -4,7 +4,7 @@
 //! one-shots and their places, interface sounds, lines of the announcer, music, volumes, balances and pauses, all in their order.
 //!
 //! ```sh
-//! sound_calls --pid PID --script FILE --out PATH [--save FILE] [--hz 60] [--most 40] [--each 1]
+//! sound_calls --pid PID --script FILE --out PATH [--save FILE] [--hz 60] [--language 0] [--most 40] [--each 1]
 //! ```
 //!
 //! Writes PATH.txt and PATH.port.txt with all calls, and prints what differs: how often, where first. PATH.json is test data for
@@ -569,7 +569,7 @@ mod linux {
             // the animated objects of a track move when they are drawn
             draw: Draw::All,
             sound_rate: 48_000,
-            language: 0,
+            language: number("--language", 0) as i32,
             online: Default::default(),
             live: false,
         };

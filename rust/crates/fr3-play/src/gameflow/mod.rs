@@ -604,6 +604,7 @@ impl Game {
         taken.devices.race = self.live.is_some();
         taken.devices.now_ms = (self.host.now() * 1000.0) as u64 as u32;
         // the plugin asks for the focus once per pass (P:c880)
+        self.sound.set_focus(taken.devices.focused);
         self.follow_focus(taken.devices.focused).await?;
         let profile = self.career.profile().filter(|_| !self.demo.runs());
         let events = self.input.poll(&taken.devices, profile, self.pacing.frame_dt);

@@ -119,7 +119,14 @@ WIN = the code of dsound.dll and dsdmo.dll 10.0.19041.1 (x86, from Microsoft's s
 - **Levels** (0x3372e): a table in steps of 0.1 dB: n = clamp(trunc((level + 5) / 10), -964, -1), factor = floor(65536 * 10^(n / 200)) / 65535, 1 at level 0. Left = level - max(pan, 0), right = level + min(pan, 0) (0x34a5a); a mono sample goes to both sides at full level (0x71613).
 - **A new level is reached in 4 ms**, in a straight line (0x64690); the first one of a buffer at once. A new frequency counts at once.
 - Effects run on the sample's own frames, **before** rate conversion, level and pan (CEffectChain 0x4c8ac). Each start clears them and feeds them the 32 frames before the first one (0x4c93a); when a one-shot ends or the effect goes off, the tail is cut.
+- **Blocks of 10 ms** (CSWVoice::Process 0x63700): a call counts from the next block on. In each block the converter works out how many frames it needs, `trunc(f32(step * frames) + phase + index) + 1` (0x65190), with index 0 in the first block of a buffer and
+  -1 later, and adds up its phase in single precision. If the product is rounded up over a whole number, one frame of the sample is read and lost (44100 Hz at 48000 Hz: at the end of the first block). The weights of the four frames are products of three
+  straight lines that go on from frame to frame (0x32c0f, mono), so the last bits depend on the place in the block. `original/device.rs` does the same.
+- **A one-shot has ended** for the game (`GetStatus`, 0x585e0, 0x58480) as soon as the block is mixed in which its last frame is read (0x639a3 -> 0x58f60); the rest of the block is silence. The place of the blocks against the game's clock is chance.
 - The sum is a float; Windows' audio engine limits it. The port cuts at full scale.
+
+**Whole races, mixed by dsound.dll itself** (`probes/audio-effects_mix.py`): its own voices (CSWVoice, CAudioSRC, CSWFilter, CAudioSuperMix) run in the emulator and get the calls of moving races: DESC with six cars, bumps and countdown (46 s), JUNGC through
+the tunnels with reverb going on and off (26 s), split screen on the first class' track (25 s). **The port's sum is equal in every bit** (`tests/audio-effects_mix.rs` keeps 8 s of JUNGC). When reverb is processed, ahead of the block, was read (0x4c8ac), the effect itself is dsdmo.dll's.
 
 **Recorded** (`audio-effects_recording.py`): the original under Wine with the game standing still, FLORB, 13 to 16 loops, three times: the sum of the predicted voices leaves a rest of **-34 dB**; every voice above RMS 0.004 has the predicted level on both sides within 0.2 dB.
 (Wine has its own converter and rounds levels a little differently; it has no reverb.)
@@ -278,7 +285,9 @@ Under Wine this effect is an empty function.
   while the next ones load. Only the announcer goes on.
 - Leaving the front end (0x51cbd0 -> 0x474330): waits for a running announcement to end while the menu music volume falls from v to 0 at 1.0 per second; the game stands still meanwhile.
 - Pause, questions, file and reward screens: 2.1. End of the race: mode 3 at once, sounds go on.
-- Losing the window focus outside state 3 (behind the results) only stops the time (`race-flow.md` 7), it pauses no sound.
+- Losing the window focus outside state 3 (behind the results) only stops the time (`race-flow.md` 7), it pauses no sound. **But Windows makes the effects silent as long as another window has the focus**: the buffers are made with the flags 0x400e0 or 0x402e0
+  (0x473989, 0x4739a1, 0x473a3d; FR3AddOns leaves them), without DSBCAPS_GLOBALFOCUS (0x8000) and STICKYFOCUS (0x4000), and the window belongs to the device (SetCooperativeLevel, 0x472731). dsound.dll looks every 500 ms (0x39770, 0x2ccc1) which thread the window in front
+  belongs to (0x398c8, 0x3924e) and sets the levels to 0 in the usual 4 ms (0x59990); the buffers go on. The announcer is heard on: dmime.dll makes its buffers with 0x480c0 / 0x480e0. Music and films too (UNVERIFIED: the default of DirectShow's renderer, not read).
 
 ## 10. Announcer
 One announcement at a time: a new one cuts the old one off (0x51d5d0, 0x51d600). 0x51d600(id, force) is the in-race call: nothing during a replay (0x524680 == 3), and nothing in split screen (flow 3) unless force is set. 0x475d60 "still speaking" holds the countdown (`race-flow.md`). Volume: 2.4. No position, no reverb.

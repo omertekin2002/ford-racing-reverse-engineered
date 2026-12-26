@@ -42,6 +42,7 @@ pub fn write(command: &Command, out: &mut Vec<u8>) {
         Command::Pan(id, level) => put(7, &[*id, *level as u32]),
         Command::Frequency(id, frequency) => put(8, &[*id, *frequency]),
         Command::Reverb(id, on) => put(9, &[*id, u32::from(*on)]),
+        Command::Focus(focused) => put(16, &[u32::from(*focused)]),
         Command::Stream(id, order) => match order {
             Order::Open { rate, loudness } => {
                 let [kind, left, right] = loudness_words(loudness);
@@ -132,6 +133,7 @@ pub fn read(bytes: &mut &[u8]) -> Option<Command> {
         13 => Command::Stream(word()?, Order::Pause),
         14 => Command::Stream(word()?, Order::Stop { wait: word()? }),
         15 => Command::Stream(word()?, Order::Loudness(loudness(word()?, word()?, word()?))),
+        16 => Command::Focus(word()? != 0),
         _ => return None,
     })
 }

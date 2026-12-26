@@ -58,6 +58,7 @@ impl Buffers {
                 calls.extend([[3, b, 0], [6, b, u32::from(on)], [2, b, u32::from(self.looped[&b])]]);
             }
             Command::Reverb(b, on) => calls.push([6, b, u32::from(on)]),
+            Command::Focus(_) => {}
             Command::Sample(..) | Command::Buffer(..) | Command::Clear | Command::Stream(..) => {}
         }
         calls
