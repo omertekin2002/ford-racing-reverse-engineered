@@ -323,6 +323,28 @@ fn a_fade_waits_for_the_line_and_restores_the_volume() {
     assert!((1.25..1.29).contains(&seconds), "{seconds}");
 }
 
+/// 0x474330 compares the volume with 1 by its bits: one that is no number, out of a damaged save file, falls from 1.
+#[test]
+fn a_volume_that_is_no_number_fades_too() {
+    for nan in [f32::from_bits(0x7fff_ffff), f32::from_bits(0xffff_ffff)] {
+        let (mut sound, _) = silent_sound();
+        sound.set_volumes(fr3_audio::original::Volumes {
+            menu_music: nan,
+            race_music: 0.7,
+            effects: 0.7,
+            speech: 0.7,
+        });
+        assert!(sound.music().volume().is_nan());
+        let mut passes = 0;
+        while !sound.fade_out(0.0166, 0.0166) {
+            passes += 1;
+            assert!(passes < 100);
+        }
+        // one that makes it 1, then 1 / 0.0166
+        assert_eq!(passes, 62);
+    }
+}
+
 /// Milliseconds from the call to the start of the line and to the end of the one before.
 fn waits(sound: &mut Sound) -> (Option<u32>, Option<u32>) {
     let (mut start, mut stop) = (None, None);

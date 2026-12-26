@@ -286,7 +286,11 @@ impl Music {
         if fade.now <= 0.0 && !speaking {
             return None;
         }
-        fade.now = (r(fade.now) - dt).s().clamp(0.0, 1.0);
+        let now = (r(fade.now) - dt).s();
+        // The original compares with 1 by the bits: a volume that is no number, out of a damaged save file, becomes 1. With the sign bit it would stay
+        // what it is, and the loop would never end; not here.
+        let above = now.is_nan() || now > 1.0;
+        fade.now = if above { 1.0 } else { now.max(0.0) };
         let now = fade.now;
         self.set_volume(now);
         Some(())
