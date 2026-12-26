@@ -238,6 +238,8 @@ impl Game {
         }
         // 0x51c760: the loading picture stands while the tables are read
         game.loading_picture(Module::LoadingRace).await;
+        // it has no page here
+        game.with_page(0.0, |ui, cx| ui.close(cx));
         game.loader.read_tables()?;
         game.sound.load_music(List::Menu, &mut game.generators.engine)?;
         game.pacing.restart(game.host.now());
@@ -546,6 +548,9 @@ impl Game {
 
     /// The open page: animations, handlers, picture.
     fn page_pass(&mut self, dt: f32, list: &mut DrawList) {
+        if matches!(self.ui.module(), Some(Module::LoadingRace | Module::LoadingAttractMode)) {
+            return list.push(Layer::Raw, films::empty_page(self.host.state().window));
+        }
         let mut sounds = Vec::new();
         let outcome = self.with_page(dt, |ui, cx| {
             let outcome = ui.frame(cx, &mut sounds);

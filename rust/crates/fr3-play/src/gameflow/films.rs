@@ -40,6 +40,11 @@ fn full(window: [u32; 2], picture: Name, colour: Argb, blend: Blend, shift: f32)
 }
 
 fn black(window: [u32; 2]) -> Prim {
+    plain(window, BLACK)
+}
+
+/// The whole window in one colour.
+fn plain(window: [u32; 2], colour: Argb) -> Prim {
     let [x1, y1] = window.map(|v| v as f32);
     let rect = Rect {
         x0: 0.0,
@@ -47,7 +52,13 @@ fn black(window: [u32; 2]) -> Prim {
         x1,
         y1,
     };
-    Prim::Fill { rect, colour: BLACK }
+    Prim::Fill { rect, colour }
+}
+
+/// 0x4b72f0: what the page of the loading picture is when the menus draw it, in the pass between the end of a race and the next page: a screen without
+/// anything on it, and without a colour of its own such a box is white.
+pub(super) fn empty_page(window: [u32; 2]) -> Prim {
+    plain(window, WHITE)
 }
 
 impl Game {
@@ -187,7 +198,11 @@ impl Game {
     pub(super) async fn loading_picture(&mut self, module: Module) {
         self.with_page(0.0, |ui, cx| ui.open(module, cx, false));
         let mut picture = Picture::default();
-        self.page_pass(0.0, &mut picture.list);
+        let list = &mut picture.list;
+        self.with_page(0.0, |ui, cx| {
+            ui.frame(cx, &mut Vec::new());
+            ui.draw(cx, list);
+        });
         // 0x40f4c0: one for each buffer of the display
         self.show(picture.clone()).await;
         self.show(picture).await;

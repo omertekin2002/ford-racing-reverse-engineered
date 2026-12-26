@@ -232,6 +232,8 @@ Menus, loading and pause use the exe's own pacing. In the harness (Xvfb 60 Hz) r
 
 When the plugin does not have the pass (**the first after loading, CONTINUE, END RACE, the results page**), the exe's loop makes it: 3D picture of the state before, tick, HUD of the state after, present, limiter. So the first picture of a race shows the cameras of its creation, and the
 first tick after a load is 0.0333 s long, the next one measured. The units of the limiter begin at 0 at each break (0x40b010 -> 0x40b080). In a pass that stands still row and cameras are still updated.
+The exe's loop takes the row of a replay (0x49a70d -> 0x4f92a0) before it draws: the picture has the time of the recorded row, and the pass lasts as long as that row at least (0x4f926b). The tick that finds a replay at its end has row 0: no physics, no car
+publishes its place, and the pictures until the next tick do not interpolate cars. The time that a picture shows is the sum of its ticks by SSE, rounded to nearest (P:ba99): at 75 Hz some pictures have two.
 In the limiter (0x4f91a0) the time to sleep comes from the time that has passed: `Sleep(passed / 10 ms - 1)`; below 20 ms it is Sleep(0) until the end.
 While a race loads, 0x4388a0 waits for each set of models (the track and each different car) in nine steps of 5 ms: 315 ms for six different cars, 180 ms for three; a race made again does not.
 
@@ -373,6 +375,8 @@ after 3.2 s, not 5: the start value is already `to`, so the first of the 5 turns
 ## 13. Loading screen (0x4b7660 open, 0x4b7400 draw, 0x4b76c0 close)
 
 Modules 0x19 (before a demo) and 0x1a (every race load, every restart, every unload back to the menus, the end of a demo). **A still picture**: opening the module calls the draw function exactly twice (0x40f4c0: draw, present, draw, present, one per back buffer), then the load runs to its end with nothing drawn.
+The page of these modules is a SCREEN made in code, without objects, picture or colour (0x4b72f0), so when the menus draw it, it is a **white window**. That happens in the one picture between the end of a race and the next page: EXIT on RACE END ends with a white flash
+of 1/60 s (`probes/menu_walk.py`). At the program's start the picture is drawn without the module (0x51c7a8): no flash. After a cup the autosave page takes its place at once: none either.
 Live: the phase below stood at 2/60 from the opening to the end of the load, each time. Minimum display time = argument * 1000 ms = 0.
 
 `graphics\loading\graphics`: picture LOAD (1920x1080, opaque) over the whole screen. Text 0x2b3 "LOADING", font 2, colour RGB(0x62, 0x60, 0x56), right-aligned at 0.9484 of the width, y = 0.856 (only if the text is asked for, as both modules do, and font and language are loaded). No bar, no progress, no tips.
@@ -385,6 +389,8 @@ phase += 1/60 per drawn frame, > 1.35 -> -0.05.
 
 - `lockstep.py`, the whole program beside the port with one clock, every pass (gameflow, clocks, generators, messages) and every bit of the race in each tick: a race driven to its finish with its results, records and the race after it; pause menu with all its pages, RESTART, END RACE;
   replay and RETRY; a cup with three rounds, one left and taken up again; a challenge; two players with their replay; the demo; all eleven modes; manual gears, views, free camera; at 60 Hz, a race, keys and split screen at 144 Hz, a start at 75 Hz. The save files at the end are equal.
+  Later also: thirty quick races on other tracks, with other cars, in all modes, brought over their finishing lines; keys at random in menus and races; passes that begin late by up to half a second at random (ticks made up for, ticks lost, other rows
+  in the menus); 50, 75 and 100 Hz; the matrix of the free camera; opacity and marker phase of each car.
   The original had no device for its announcer there, films could not be shown, and the results were those of the pilot.
 
 - The routes of sections 3 and 4 for the cup, the challenge, the Ford collection in its modes, the split screen, the options, the driver's details, the demo and the replay were run live and are as written
