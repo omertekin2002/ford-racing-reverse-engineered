@@ -102,7 +102,13 @@ fn distances_of_whole_laps() {
         w.cars[0].progress = float(row[0]);
         w.cars[1].progress = float(row[1]);
         let got = [distance_ahead(&w, a, b), distance_between(&w, a, b)];
-        assert_eq!(got.map(f32::to_bits), row[2..], "{} {}", w.cars[0].progress, w.cars[1].progress);
+        assert_eq!(
+            got.map(f32::to_bits),
+            row[2..],
+            "{} {}",
+            w.cars[0].progress,
+            w.cars[1].progress
+        );
     }
     assert_eq!(rows.len(), 204);
 
