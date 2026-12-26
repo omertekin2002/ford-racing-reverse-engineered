@@ -1,0 +1,32 @@
+{
+  "chapters": [
+    [
+      "quick q",
+      1145,
+      1103649839,
+      271034780,
+      1
+    ],
+    [
+      "collection Return,Down,Return,Right,Return,Return,Return,Return q",
+      2594,
+      3395712405,
+      3593340011,
+      2
+    ],
+    [
+      "collection Right,Return q",
+      3753,
+      117430807,
+      3593340011,
+      3
+    ]
+  ],
+  "plan": "quick q\ncollection Return,Down,Return,Right,Return,Return,Return,Return q\ncollection Right,Return q\n\n",
+  "races": [
+    "JAPBF mode 1 laps 2 5:COBRAB 4:EX_PERFORMANCEK 3:SHELBY_GT500D 2:TICKFORD_TS50E 1:VISOSK 0:CAPRI_RS2600_EVK",
+    "BAYAF mode 1 laps 3 5:FORTYNINEB 4:MUSTANG_2005_V6_CLONEK 3:THUNDERBIRD_2002H 2:MONDEO_ST220E 1:TAURUS_SHOB 0:CAPRI_85K",
+    "BAYAF mode 2 laps 3 5:TAURUS_SHOC 4:EXPEDITION_98K 3:CAPRI_87K 2:MONDEO_ST220H 1:PUMAE 0:CAPRI_85K"
+  ],
+  "seed": 85874461
+}

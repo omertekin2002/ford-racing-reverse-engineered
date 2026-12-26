@@ -295,5 +295,18 @@ when the main menu is left). HARD goes to **all 148 cars**, not only the 28 with
 ## 8. Not determined
 
 - The movies are not visible in the harness (stubbed), so the look of the intro overlays is from code only (UNVERIFIED live).
-- A DRAFTING cup round was not played; "0TH" and the clock rule there follow from the code (0x4f2160), OVERTAKE was seen live.
 - Poses, scales and lights of the 3D models on INSTRUCTIONS, REWARDS and TROPHIES: see `ui-career.md` 6, 13, 16, 17.
+
+## 9. A whole career beside the port
+
+`career_walk.py` plays the plans in `career_walk.txt` in the running original and in the port, with the same keys, the same clock and the same changes of the races, and compares after every pass of
+the main loop: gameflow, clocks, generators; at every page and event the 223 pieces of memory that the save file holds (section 2 of `save-profile.md`); the race bit by bit when it is loaded and every
+half second; the finished pictures of the pages; the save files. Cars are put before the finish of each lap (0x50b1f0), so most races end by their own rules in the wanted place; DRIVING_SKILLS, SECONDS_OUT, DRAFTING and some OVERTAKE races
+are ended with END RACE and get their result by writing the results record.
+
+| plans | what | passes | races | found |
+|---|---|---|---|---|
+| `one` .. `five`, `end` | from no save file to 280 points, 14 cups, 28 tokens, 7 shields, 3 trophies: every cup won, cups 1, 2, 3, 6, 10 and 14 also in lower places, with rounds in place 1 to 6 and unfinished, resumed, retired and replaced; all 28 challenges won, some lost, repeated or won on easier levels before | 166157 | 135 | nothing in the career; save files equal byte for byte |
+| `new` | the same kinds of events in short (test `fr3-play/tests/career.rs`, with `end`) | 17851 | 13 | nothing |
+| `free`, `rest`, `split`, `choice` | quick races 1 to 6, FORD COLLECTION in all modes, split screen | 38000 | 26 | the port took the car of a quick race for the chosen one: the car page of the collection opened with its class. In the original only the car page, a challenge and a cup's round choose a car (0x49c780) |
+| `damaged ..` | save files with a wrong hash, empty, cut in the header or in the records, with a missing piece, without a driver, with a free slot chosen, with results, options and places that do not exist | 30000 | 3 | byte +3 of a record, which nothing writes, stays 0 after a cut file |

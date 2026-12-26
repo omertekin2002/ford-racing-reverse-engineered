@@ -11,7 +11,7 @@ cup 3 1x 1l
 cup 2 2s 1 1
 details
 
-== one   from a new profile; one, two, three and end together are a career to 100 percent
+== one   from a new profile; one to five and end together are a career to 100 percent
 # a new profile: help boxes, a cup with one of each result, left, resumed, retired, another cup in its place
 details
 themes
@@ -54,11 +54,12 @@ challenge SHELBY_GR1 hard f1
 details
 
 == three   from the save file of two
-# all but the last cup and the last challenge
 cup 11 1 1 2 1 2 1
 cup 12 1 1 3 1 1 1
 cup 13 1 1 1
 cup 14 6 5 4 2 6 q
+
+== four   from the save file of three
 cup 14 1 1 1 1 1 1
 challenge GALAXY_64 hard f1
 challenge TBIRD_62 hard 1
@@ -68,6 +69,8 @@ challenge F1_1948 hard f1
 challenge ESCORT_DX hard f1
 challenge CAPRI_78 hard f1
 challenge MUSTANG_2005_V6 hard f1
+
+== five   from the save file of four: all but the last cup and the last challenge
 challenge F150 hard f1
 challenge POWERSTROKE hard f1
 challenge F100_1956 hard f1
@@ -79,7 +82,7 @@ challenge RS500_RALLY hard 1
 cup 3 1 1 1
 cup 2 1 1 1
 
-== end   from the save file of three, golden
+== end   from the save file of five, golden
 # the last cup and the last challenge: cup, token, shield and the three trophies, 100 percent
 cup 6 1 1 1 1
 challenge F350 easy 1
@@ -87,7 +90,7 @@ challenge F350 hard 1
 details
 look 1
 
-== free   quick races, FORD COLLECTION in all modes, split screen
+== free   quick races, FORD COLLECTION in all modes
 quick 1
 quick q
 quick 2
@@ -97,6 +100,8 @@ quick 5
 quick 6
 collection Right,Return,Down,Return,Right,Return,Return,Down,Return,Up,Right,Right,Return 1
 collection Right,Right,Return,Down,Down,Return,Down,Return,Down,Return,Right,Return,Down,Right,Return 2
+
+== rest   the other modes of the collection
 collection Right,Return,Down,Down,Down,Return,Return,Return,Return,Return 3
 collection Right,Return,Return,Right,Right,Return,Return,Return,Right,Right,Return 1
 collection Right,Return,Return,Return,Return,Return,Down,Left,Return 1
@@ -106,6 +111,13 @@ collection Right,Return,Return,Return,Return,Return,Return 1
 collection Right,Return,Return,Return,Return,Return,Return 1
 collection Right,Return,Return,Return,Return,Return,Return 1
 collection Right,Return,Return,Return,Return,Return,Return 1
+
+== choice   none, golden: the cars of a quick race do not become the chosen ones, the car page opens with the first class; then with that of the last car
+quick q
+collection Return,Down,Return,Right,Return,Return,Return,Return q
+collection Right,Return q
+
+== split   split screen
 split Return,Return,Return,Return,Return,Return,Return,Return,Return 1
 split Right,Return,Return,Right,Return,Return,Right,Return,Return 2
 save

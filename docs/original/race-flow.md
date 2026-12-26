@@ -36,7 +36,7 @@ running game is 0x1e7f in every sample (300 of 300, during a demo race). Every f
 | +0xbac | module history, 20 entries; +0xbfc its length |
 | +0xc00 / +0xc04 | wanted / active render set: 2 race + menu over it, 3 network pause, 4 demo, 6 race + HUD, 7 boot, 8 menus only. Only the race clears the window: with 8 a page is drawn over the picture before (seen when a page without a background is still open while the rewards begin: about ten pictures of DRIVER RATING over each other, `probes/menu_walk.py`) |
 | +0xc10 | **race state**: 1 after the race, 2 loading (also the whole demo), 3 racing, 4 front end, 6 pre-race (intro + countdown). 5 exists in 0x4ec900 but nothing sets it |
-| +0xc24 | selected cars, +0xc2c mode record, +0xc30 track record, +0xc34 competition |
+| +0xc24 | selected cars, null until the first choice (set by 0x49c780: car page, challenge, cup round; not by a quick race), +0xc2c mode record, +0xc30 track record, +0xc34 competition |
 | +0xc38 | quick-race counter (1..6) |
 | +0xc44 | results record, 0x4c bytes, zeroed when the race ends, +0x48 = -1 |
 | +0xc98 | bit 0 "save progress asked", bit 1 "a setting changed: autosave" |

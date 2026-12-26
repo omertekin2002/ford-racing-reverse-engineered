@@ -1,0 +1,49 @@
+{
+  "chapters": [
+    [
+      "cup 6 1 1 1 1",
+      4269,
+      1008820023,
+      228754524,
+      4
+    ],
+    [
+      "challenge F350 easy 1",
+      6486,
+      2016150241,
+      3297369699,
+      5
+    ],
+    [
+      "challenge F350 hard 1",
+      8525,
+      3118576619,
+      3079690278,
+      6
+    ],
+    [
+      "details",
+      10223,
+      1541377256,
+      3079690278,
+      6
+    ],
+    [
+      "look 1",
+      10581,
+      3199884102,
+      1702781724,
+      6
+    ]
+  ],
+  "plan": "# the last cup and the last challenge: cup, token, shield and the three trophies, 100 percent\ncup 6 1 1 1 1\nchallenge F350 easy 1\nchallenge F350 hard 1\ndetails\nlook 1\n\n",
+  "races": [
+    "PACBR mode 2 laps 3 5:F150_2004B 4:F150H 3:F100_1965E 2:F100_1956B 1:F350K 0:F150_2004K",
+    "ALASCF mode 1 laps 3 5:F150_2004E 4:F150K 3:F100_1965H 2:F100_1956E 1:F350B 0:F150_2004K",
+    "PACCF mode 3 laps 3 5:F150_2004E 4:F150B 3:F100_1965K 2:F100_1956H 1:F350E 0:F150_2004K",
+    "ALASAF mode 1 laps 2 5:F150_2004E 4:F150B 3:F100_1965K 2:F100_1956H 1:F350E 0:F150_2004K",
+    "DESAR mode 5 laps 3 5:RANCH_1975_OFFROADB 4:EXPLORERK 3:F150H 2:POWERSTROKEE 1:F150_2004B 0:F350K",
+    "DESAR mode 5 laps 3 5:RANCH_1975_OFFROADB 4:EXPLORERK 3:F150H 2:POWERSTROKEE 1:F150_2004B 0:F350K"
+  ],
+  "seed": 82845084
+}

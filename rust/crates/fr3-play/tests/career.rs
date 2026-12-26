@@ -94,3 +94,16 @@ fn again(name: &str, text: &str, start: Option<&[u8]>) {
 fn a_new_driver() {
     again("new", include_str!("data/career_new.json"), None);
 }
+
+/// The last cup and the last challenge of a whole career: cup, token, shield, three trophies, 100 percent.
+#[test]
+fn the_last_trophies() {
+    let start = include_bytes!("data/career_end_start.bin");
+    again("end", include_str!("data/career_end.json"), Some(start));
+}
+
+/// The car page after a quick race and after a race of the collection: only a car that was chosen counts.
+#[test]
+fn the_chosen_car() {
+    again("choice", include_str!("data/career_choice.json"), None);
+}

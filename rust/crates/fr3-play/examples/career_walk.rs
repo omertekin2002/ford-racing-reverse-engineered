@@ -548,12 +548,17 @@ mod linux {
                     }
                 }
                 if let Some(world) = game.world() {
-                    if !self.raced || world.ticks.is_multiple_of(u64::from(self.every)) {
+                    // at once when something is wrong: the race tells more
+                    if !self.raced || !kinds.is_empty() || world.ticks.is_multiple_of(u64::from(self.every)) {
                         self.worlds += 1;
                         match original.world() {
                             Ok(mut want) => {
                                 race::renumber(&mut want, &world.db);
-                                for line in race::compare(world, &want, &[])
+                                let lines = race::compare(world, &want, &[]);
+                                if kinds.contains("rng.particles") {
+                                    (lines.iter().take(40)).for_each(|l| println!("   effects: {l}"));
+                                }
+                                for line in lines
                                     .iter()
                                     .filter(|l| !is_nothing(l) && !(put && l.contains(".visible")))
                                 {

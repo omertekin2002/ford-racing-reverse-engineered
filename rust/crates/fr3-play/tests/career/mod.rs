@@ -676,7 +676,9 @@ impl Walker {
                         if module == Module::RaceOptions {
                             self.next_result();
                         }
-                        Act::Key(key::RETURN)
+                        // a class that the mode does not allow
+                        let refused = module == Module::CarSelect && step > 8 && step.is_multiple_of(4);
+                        Act::Key(if refused { key::DOWN } else { key::RETURN })
                     }
                 }
             }
