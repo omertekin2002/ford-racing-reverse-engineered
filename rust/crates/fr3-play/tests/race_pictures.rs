@@ -116,8 +116,8 @@ impl Player {
         });
         // drawn from the generator that chose for the races before
         for p in &mut setup.race.participants {
-            let theirs = original.flow.race.participants.iter();
-            let theirs = theirs.filter(|o| o.grid_index == p.grid_index).next_back().unwrap();
+            let mut theirs = original.flow.race.participants.iter();
+            let theirs = theirs.find(|o| o.grid_index == p.grid_index).unwrap();
             assert_eq!(theirs.car_name, p.car_name, "grid");
             p.livery = theirs.livery;
         }
