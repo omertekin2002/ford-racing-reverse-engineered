@@ -11,6 +11,7 @@ Importable: g = Drawn(SNAPSHOT); g.sim (trace.Sim), g.frame() -> [Call]: draws o
   $PY render-effects-2d_draws.py flat SNAPSHOT OUT.bin COUNT [--seed S]
       the 2D layer: random calls of the functions that draw pictures, text, fills and lines, one to twelve after each other, at window sizes of all shapes, in a
       menu, in the HUD and outside the 2D mode; a line for each primitive of fr3-api, then the triangles that Direct3D 9 got of all of them.
+      With --kinds picture,tested,.. only of these. `tested` are the pictures with an alpha test (0x421600), which are in no other data.
   $PY render-effects-2d_draws.py tags SNAPSHOT OUT.bin COUNT [--seed S]
       the names over the cars of a network race, made of any race: COUNT cameras with the names and the triangles."""
 
@@ -416,7 +417,7 @@ WORDS = ["POSITION", "LAST 01:35.12", "To Wave AVA. ~|", "\u00c0 la carte \u4e00
 SIZES = [(640, 480), (640, 480), (1280, 720), (1920, 1080), (1024, 768), (2560, 1080), (1280, 1024), (800, 600)]
 
 
-def flat_states(g, out, count, seed):
+def flat_states(g, out, count, seed, kinds=None):
     hud = load("hud_draw")
     e, rnd = g.sim.e, random.Random(seed)
     u = e.ru32
@@ -485,6 +486,13 @@ def flat_states(g, out, count, seed):
             e.call(0x420D90, stack=[*(f(x) for x in box), int(turned), *(f(x) for x in pivot), 8, 0, pictures[name], colour])
             points = " ".join(number(x) for c in corners[:4] for x in c)
             return f"picture GRAPHICS/HUD/{FLAT[name]} {name} {colour:08x} {points}"
+        if what == "tested":
+            name, above, box = rnd.choice(list(pictures)), rnd.randrange(256), place(w, h)
+            corners.clear()
+            parts = [x / size for x, size in zip(box, (w, h, w, h), strict=True)]
+            e.call(0x421600, stack=[*(f(x) for x in parts), 5, above, pictures[name], colour])
+            points = " ".join(number(x) for c in corners[:4] for x in c)
+            return f"tested {above} GRAPHICS/HUD/{FLAT[name]} {name} {colour:08x} {points}"
         if what == "text":
             word, font, style = rnd.choice(WORDS), rnd.randrange(6), rnd.choice([0, 0, 0, 1, 2, 5])
             scaled = layer != "hud" or rnd.random() < 0.4
@@ -538,14 +546,15 @@ def flat_states(g, out, count, seed):
         return f"line {colour:08x} {number(2 * half)} " + " ".join(number(x) for x in (*a, *b))
 
     # calls that follow each other gather in buffers, so what one of them sets can change what another one draws
-    kinds = ["picture", "picture", "text", "text", "fill", "dot", "strip", "strip", "line", "clip"]
+    films = [] if kinds else films
+    kinds = kinds or ["picture", "picture", "text", "text", "fill", "dot", "strip", "strip", "line", "clip"]
     # a picture sets all states: the first call of a frame is never a line of the map
     flat_group(g, one, race, [], ["clip", "picture"], rnd)
     done = 0
     while done < count:
         n = rnd.choice([1, 1, 2, 5, 12])
         groups = [rnd.choice(kinds) for _ in range(n)]
-        if rnd.random() < 0.3:
+        if "strip" in kinds and rnd.random() < 0.3:
             groups[n // 2 :] = ["strip"] * (n - n // 2)
         done += n
         flat_group(g, one, race, lines, ["clip", *groups], rnd)
@@ -731,10 +740,15 @@ def main():
         i = a.index("--script")
         script, ticks = a[i + 1], int(a[a.index("--ticks") + 1])
         del a[i : i + 4]
+    kinds = None
+    if "--kinds" in a:
+        i = a.index("--kinds")
+        kinds = a[i + 1].split(",")
+        del a[i : i + 2]
     g = Drawn(a[0])
     if sys.argv[1] == "flat":
         g.t.any = True
-        return flat_states(g, a[1], int(a[2]), seed)
+        return flat_states(g, a[1], int(a[2]), seed, kinds)
     g.run(script, ticks)
     if sys.argv[1] == "tags":
         g.t.any = True

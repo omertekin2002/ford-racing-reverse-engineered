@@ -35,11 +35,16 @@ fn state(draw: &gpu::Draw, film: bool) -> String {
         "colour_fs" => "-".to_owned(),
         _ => format!("{}{}{filter}", address(s.clamp_u), address(s.clamp_v)),
     };
-    assert!(!draw.state.z && draw.constants.0[18][0] < 0.0 && !s.mips);
+    assert!(!draw.state.z && !s.mips);
+    // The port lets pass what has at least half a step more than the reference.
+    let tested = match draw.constants.0[18][0] * 255.0 {
+        below if below < 0.0 => "n".to_owned(),
+        least => format!("{:x}:5", (least - 0.5) as u32),
+    };
     if film {
         format!("film {sampler}")
     } else {
-        format!("{cull}-{blend} {sampler}")
+        format!("{cull}-{blend}-{tested} {sampler}")
     }
 }
 
@@ -83,11 +88,11 @@ fn wanted<'a>(lines: &mut std::iter::Peekable<impl Iterator<Item = &'a str>>, fi
         let (head, count) = line.rsplit_once(' ').unwrap();
         let (state, sampler) = head[5..].split_once(' ').unwrap();
         let s: Vec<&str> = state.split('-').collect();
-        assert_eq!((&s[0][..1], s[3], s[4]), (".", "n", "n"), "{line}");
+        assert_eq!((&s[0][..1], s[4]), (".", "n"), "{line}");
         let state = if film {
             format!("film {sampler}")
         } else {
-            format!("{}-{} {sampler}", s[1], s[2])
+            format!("{}-{}-{} {sampler}", s[1], s[2], s[3])
         };
         let corners: Vec<([f32; 4], u32)> = (lines.by_ref().take(count.parse().unwrap()))
             .map(|corner| {
@@ -105,12 +110,20 @@ fn wanted<'a>(lines: &mut std::iter::Peekable<impl Iterator<Item = &'a str>>, fi
 
 #[test]
 fn random_calls() {
+    let given = std::env::var_os("FR3_FLAT").map(|path| std::fs::read(path).unwrap());
+    compare(&given.unwrap_or_else(|| include_bytes!("data/render-effects-2d_flat.bin").to_vec()));
+}
+
+/// Pictures with an alpha test (0x421600), as the bar of the network pages has them, between ordinary ones and texts (`.. flat .. --seed 2 --kinds
+/// picture,tested,tested,text`): they are not blended.
+#[test]
+fn pictures_with_an_alpha_test() {
+    compare(include_bytes!("data/render-effects-2d_tested.bin"));
+}
+
+fn compare(file: &[u8]) {
     let Some(mut renderer) = common::renderer() else { return };
-    let file = match std::env::var_os("FR3_FLAT") {
-        Some(path) => std::fs::read(path).unwrap(),
-        None => include_bytes!("data/render-effects-2d_flat.bin").to_vec(),
-    };
-    let image = Image::state(&file, "calls").unwrap();
+    let image = Image::state(file, "calls").unwrap();
     let len = u32::from_le_bytes(image.bytes(0, 4).unwrap().try_into().unwrap());
     let text = std::str::from_utf8(image.bytes(4, len).unwrap()).unwrap();
     let mut lines = text.lines().peekable();

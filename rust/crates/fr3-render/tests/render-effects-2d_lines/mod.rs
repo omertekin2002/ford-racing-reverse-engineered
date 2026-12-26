@@ -30,6 +30,15 @@ pub fn primitive(line: &str) -> Prim {
             blend: Blend::Opaque,
         };
     }
+    // `tested ALPHA FILE NAME COLOUR corners`
+    if w[0] == "tested" {
+        let mut prim = primitive(&format!("picture {}", w[2..].join(" ")));
+        let Prim::Picture { blend, .. } = &mut prim else {
+            unreachable!()
+        };
+        *blend = Blend::Above(w[1].parse().unwrap());
+        return prim;
+    }
     let quad = |picture, colour, n: Vec<f32>| {
         const UV: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
         Prim::Picture {

@@ -365,9 +365,9 @@ impl Passes for Ui2d {
                 // Films (0x4274a0) and those of model sets, the dots of the map (0x4185d0), are drawn by functions that do not cut.
                 let clipped = matches!(picture, Picture::Pcg(..));
                 let state = match blend {
-                    Blend::Alpha | Blend::Above(_) => blended(shown.alpha || colour >> 24 != 0xff),
+                    Blend::Alpha => blended(shown.alpha || colour >> 24 != 0xff),
                     Blend::Add => blended(false).add(),
-                    Blend::Opaque => blended(false),
+                    Blend::Opaque | Blend::Above(_) => blended(false),
                 };
                 let fill = Fill {
                     texture: Some((shown.texture, Sampler::CLAMP)),

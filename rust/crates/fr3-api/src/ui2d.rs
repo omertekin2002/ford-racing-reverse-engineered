@@ -43,7 +43,7 @@ pub enum Blend {
     Add,
     /// Copied.
     Opaque,
-    /// As [`Blend::Alpha`], only where the alpha is above this value: ALPHATESTENABLE, ALPHAFUNC GREATER (0x421600).
+    /// Copied, only where the alpha is above this value: ALPHATESTENABLE, ALPHAFUNC GREATER, no blending (0x421600, 0x420ed1).
     Above(u8),
 }
 
