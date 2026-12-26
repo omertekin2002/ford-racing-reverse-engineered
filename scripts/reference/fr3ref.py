@@ -138,6 +138,8 @@ class Ref:
                     return True
                 if os.path.exists("/proc/" + t.rpartition("-")[2]):
                     return False
+                if os.path.exists(t):  # its script was killed
+                    os.remove(t)
             return True
 
         while True:

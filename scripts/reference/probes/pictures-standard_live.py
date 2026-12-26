@@ -7,7 +7,7 @@ files, drives it with the same controls, draws every step as the game does and c
   $PY pictures-standard_live.py list
 For each scene: OUTDIR/NAME.json (race, controls, events, ticks of the pictures), NAME.bin (world_dump images of the start and of each tick with a picture: the state
 that it shows), NAME_TICK.png. Ticks count from the loaded race on; those of a scene count from GO.
-Every step is drawn, as effects, lens flares and boost blur go on from picture to picture. The plugin's own function draws them (P:8590, `addons-plugin.md` 3): 3D and HUD of
+Every step makes a picture, as effects, lens flares and boost blur go on from picture to picture. The plugin's own function draws them (P:8590, `addons-plugin.md` 3): 3D and HUD of
 the newest step. (The exe's loop, `every_step_draws`, draws the HUD behind the tick and the 3D before it.) The pilot of sim-tick_races.py drives."""
 
 import json
@@ -32,14 +32,15 @@ def load(name):
 
 races = load("sim-tick_races")
 GO, OVER = 3, 1
+WARM = 8  # pictures before one that is kept: flares and blur look back
 CAMERA, UNITS, MAP = 0xEC, 0xF4, 0xE8
 STEPS = tuple(range(-200, 0, 50)) + (2, 30, 60) + tuple(range(120, 3000, 60))
 
 
-def scene(track, car, mode="RACING", style="clean", ticks=600, events=(), replay=None, intro=False, camera=3, units=2, shots=STEPS, level=2, laps=2, ai=5, **more):
+def scene(track, car, mode="RACING", style="clean", ticks=600, events=(), replay=None, intro=False, camera=3, units=2, whole=False, shots=STEPS, level=2, laps=2, ai=5, **more):
     race = dict(track=track, car=car, mode=mode, laps=laps, ai=ai, difficulty=level, **more)
     out = dict(replay=replay) if replay is not None else {}
-    return dict(out, race=race, style=style, row=13, ticks=ticks, events=list(events), intro=intro, camera=camera, units=units, shots=[s for s in shots if s <= ticks])
+    return dict(out, race=race, style=style, row=13, ticks=ticks, events=list(events), intro=intro, camera=camera, units=units, whole=whole, shots=[s for s in shots if s <= ticks])
 
 
 # events, by tick after GO: view (key CHANGE_VIEW), behind 1 / 0 (key LOOK_BEHIND down, up), and those of sim-tick_races.py
@@ -84,6 +85,7 @@ SCENES = dict(
     replay=scene("JAPCF", "COBRA_1999", ticks=420, laps=1, replay=[[60, "view"], [130, "view"], [200, "view"], [300, "view"], [360, "view"], [420, "view"]]),
     replay_snow=scene("ALASAF", "F250SD", style="wild", ticks=420, replay=[]),
     replay_town=scene("NTOWN2R", "INDIGO", style="ram", ticks=420, replay=[]),
+    halfway=dict(scene("PACCR", "COBRA", style="wild", ticks=480, events=VIEWS), part=0.5),
     # the attract demo: the first one of the program is AM_1
     demo=dict(scene("ALASCF", "", ticks=700), race=dict(demo=True, difficulty=1)),
 )
@@ -109,6 +111,38 @@ def plugin(g):
             if line.strip().lower().endswith("fr3addons.asi"):
                 return int(line.split("-")[0], 16)
     raise RuntimeError("no plugin")
+
+
+def own_pictures(g, on):
+    """off: the plugin waits for the next step without drawing (P:bbfb). Its pictures would take the time that wheels, water and HUD go on by in the next one."""
+    call = b"\xe8" + struct.pack("<i", 0x8590 - 0xBC00)
+    g.patch(plugin(g) + 0xBBFB, call if on else b"\x90" * 5, b"\x90" * 5 if on else call)
+
+
+def between(g, part):
+    """Every picture shows cars and cameras at this part of the way from step to step, whatever the clock says; None: as it was. In the place of the arithmetic at P:85a9."""
+    at, one = plugin(g) + 0x85A9, struct.pack("<I", plugin(g) + 0x38BF8)
+    code = b"\x90" * 6 + b"\xf3\x0f\x10\x15" + one + b"\xc7\x04\x24" + struct.pack("<f", part or 0.0) + b"\xf3\x0f\x10\x1c\x24"
+    code += b"\xe9" + struct.pack("<i", 0xBF - len(code) - 5)
+    if part is not None:
+        g.kept = g.rd(at, len(code))
+        g.wr(at, code)
+    else:
+        g.wr(at, g.kept)
+
+
+def drawing(g, on):
+    """off: Direct3D draws no triangles, which takes nearly all the time of a picture. Everything that the game itself does for a picture still happens."""
+    asi, methods = plugin(g), g._u(g._u(0x5B36F4)) + 4 * 81  # DrawPrimitive, DrawIndexedPrimitive and both for memory
+    if on == g.drawn:
+        return
+    g.drawn = on
+    if not hasattr(g, "methods"):
+        g.methods = g.rd(methods, 16)
+        stub = [b"\x31\xc0\xc2" + bytes([4 * n, 0]) for n in (7, 5, 9)]  # returns 0, takes the arguments
+        g.wr(asi + 0x1A05, stub[0] + stub[1])  # between functions; P:1a00 is one for four arguments
+        g.wr(asi + 0x1A18, stub[2])
+    g.wr(methods, g.methods if on else struct.pack("<4I", *(asi + a for a in (0x1A00, 0x1A05, 0x1A0A, 0x1A18))))
 
 
 def picture(g, draw):
@@ -139,6 +173,11 @@ def happen(s, event):
         g.call(0x4EB970, eax=q)
     else:
         races.happen(s, s.numbers, event)
+
+
+def phases(g):
+    """Phases of the texture transforms (0x464260), which go on with every picture."""
+    return [g._f(0x896C08 + 0x4C * i) for i in range(g._u(0x896C00))]
 
 
 def capture(g, name, spec, out, size):
@@ -174,12 +213,20 @@ def film(s, name, spec, out, size):
     g.snapshot(tmp)
     dump = Dump(tmp)
     shutil.rmtree(tmp)
-    head = dict(spec, size=list(map(int, size.split("x"))), **races.clocks(g, numbers))
+    head = dict(spec, size=list(map(int, size.split("x"))), phases=dict(start=phases(g)), **races.clocks(g, numbers))
     dump.state("start", g.rd)
     g.scripted()
+    own_pictures(g, False)
+    if "part" in spec:
+        between(g, spec["part"])
     g.stepped = 0.0
     if not spec["intro"] and not replay:
         g.skip_intro()
+
+    def is_shot(n):
+        return n % 50 == 20 if go is None or replay else n - go in spec["shots"]
+
+    g.drawn = None
     n, go, before = 0, 0 if replay else None, None
     pilots, drives, last, seen = {}, [], {}, []
     events = list(spec["events"])
@@ -193,7 +240,7 @@ def film(s, name, spec, out, size):
         if state == OVER or go is not None and n - go > spec["ticks"]:
             break
         t = None if go is None else n - go
-        shot = n % 50 == 20 if go is None or replay else t in spec["shots"]
+        shot = is_shot(n)
         while events and events[0][0] == t:
             happen(s, events.pop(0))
         for i, c in races.humans(g) if pilots else ():
@@ -207,11 +254,13 @@ def film(s, name, spec, out, size):
             g.controls(c, throttle=a, brake=b, steer=w, boost=m, handbrake=h)
         if shot:
             dump.state(str(n), g.rd)
+        drawing(g, spec["whole"] or any(is_shot(n + k) for k in range(WARM + 1)))
         picture(g, draw)
         if shot:
             now = g.presented(f"{out}/{name}_{n}.png")[2]
             seen.append([n, now != before])
             before = now
+            head["phases"][n] = phases(g)
         g.step(1)
         g.stepped = time.time()
         n += 1
@@ -220,6 +269,10 @@ def film(s, name, spec, out, size):
     dump.save(f"{out}/{name}.bin")
     with open(f"{out}/{name}.json", "w") as f:
         json.dump(head, f, separators=(",", ":"))
+    drawing(g, True)
+    own_pictures(g, True)
+    if "part" in spec:
+        between(g, None)
     g.scripted(False)
     print(name, f"GO {go}, {n} ticks, {len(seen)} pictures, unchanged {same}, state {g.race_state}", flush=True)
 
