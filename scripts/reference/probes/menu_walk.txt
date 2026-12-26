@@ -508,6 +508,75 @@ Every place of a way is watched in every pass, so also each opening, each move o
 @replay dark raceState=6 light 60 F1 30 F1 30 F1 30 F2 30 dark 150 light 60 Escape
 @over 60
 
+== split_target   a race for two in another mode: rules, options, RESTART; save all
+@title 130 dark Return
+@drivers module=12 60 Return
+@main module=19 60 Down Return
+@multi module=20 60 Return
+@help module=27 60 Return 40 Right Right Right Right Return
+@classes module=1 60 Down Down Return
+@cars_1 110 Right Return
+@cars_2 110 Down Return
+@locations module=63 60 Down Down Return 90
+@tracks Right 40 Return
+@race_options module=57 60 Return
+@race raceState=6 light 40 Return raceState=3 100 Escape
+@pause module=53 60 Down Down Down Return
+@options module=42 60 Escape
+@pause_2 module=53 40 Up Return
+@rules module=52 60 Escape
+@pause_3 module=53 40 Up Return 30 Left Return
+@again raceState=6 60
+
+== net_start   a host starts the match alone; save all
+@title 130 dark Return
+@drivers module=12 60 Return
+@main module=19 60 Down Return
+@multi module=20 60 Down Return
+@net module=33 60 Return
+@create module=30 90 Return 10
+@lobby module=32 100 light 10 Return 100
+@after 200 Escape 60
+@after_2 100
+
+== lost   a challenge that is lost: rules, results, records, replay, RETRY; save half
+@title 130 dark Return
+@drivers module=12 60 Return
+@main module=19 60 Return
+@single module=61 60 Down Return
+@themes module=2 60 Return 30 Return 30 Down Down Return
+@cars 80 Right Return
+@instructions module=23 100 Return Return
+@race raceState=3 100 light 5 Escape
+@pause module=53 60 Down Down Return
+@rules module=52 60 Escape
+@pause_2 module=53 40 Down Down Return 40 Left Return
+@results module=58 100 Return 90
+@after 60 Return 90 Return 60
+@race_end module=56 60 Up Up Return
+@one raceState=6 60 Return raceState=3 20 Escape
+@pause_3 module=53 60 Up Return 40 Left Return
+@race_end_2 module=56 60 Up Up 20 Down 20 Return 100
+
+== cup_again   a round of a cup in progress: its records, its replay, the way back to END OF ROUND, saving, the next round; save half
+@title 130 Return
+@drivers module=12 60 Return
+@main module=19 60 Return
+@single module=61 60 Return
+@cups module=7 60 Right Return
+@details module=6 80 Return
+@race dark raceState=3 200 light 5 Escape
+@pause module=53 60 Up Return 40 Left Return
+@results module=58 finished=1 place=1 100 Return 90 Return
+@round module=68 90 Return
+@standings module=69 90 Return
+@records module=22 90 Return
+@end_of_round module=71 90 Down Return
+@replay raceState=6 60 F2 30 Escape
+@replay_pause module=53 60 Down Return 40
+@end_again module=71 90 Down Down Return 40 Up Up Up Return
+@next raceState=3 30
+
 == mouse   the pointer, the buttons and the wheel on the pages: nothing of it does anything but the wheel on the pages of cars and tracks; save all
 @title 60 point=3200240 20 click=1 20 click=3 60
 @title_2 Return
