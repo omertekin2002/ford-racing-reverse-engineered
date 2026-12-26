@@ -342,6 +342,7 @@ fn hud_of_a_countdown_without_the_focus() {
             speakers: Speakers::Here(Arc::new(Mutex::new(Device::new(48_000)))),
             language: 0,
             off: None,
+            particles: true,
             skip_intro: true,
             seed: 1,
             devices: Vec::new(),
@@ -364,7 +365,13 @@ fn hud_of_a_countdown_without_the_focus() {
     };
     // Return on the title, the drivers and the main menu, there after Up, and to skip the intro
     let (up, enter) = (0xc8, 0x1c);
-    for (module, race, key) in [(62, 0, enter), (12, 0, enter), (19, 0, up), (19, 0, enter), (0, 6, enter)] {
+    for (module, race, key) in [
+        (62, 0, enter),
+        (12, 0, enter),
+        (19, 0, up),
+        (19, 0, enter),
+        (0, 6, enter),
+    ] {
         let mut passes = 0;
         while !(host.state().status.module == module || race != 0 && host.state().status.race_state == race) {
             picture();
@@ -386,7 +393,10 @@ fn hud_of_a_countdown_without_the_focus() {
         let still = picture();
         assert!(!still.is_empty(), "the HUD is there");
         for n in 0..50 {
-            assert!(picture() == still, "the HUD moves in picture {n} without the focus, {time} s");
+            assert!(
+                picture() == still,
+                "the HUD moves in picture {n} without the focus, {time} s"
+            );
         }
         assert_eq!(host.state().status.game_time, time);
         host.state_mut().focus(true);

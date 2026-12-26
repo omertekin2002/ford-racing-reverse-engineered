@@ -115,8 +115,22 @@ fn angles_close_to_nothing() {
     for e in -200..-10 {
         for m in [1.0, 1.3, 1.999] {
             let a = f64::from(m * 2f32.powi(e.max(-126))) * 2f64.powi((e + 126).min(0));
-            near("sin", a, 0.0, Real::new(a).sin(), x87!(a, 0.0, "fsin", "fstp st(1)"), &mut off);
-            near("cos", a, 0.0, Real::new(a).cos(), x87!(a, 0.0, "fcos", "fstp st(1)"), &mut off);
+            near(
+                "sin",
+                a,
+                0.0,
+                Real::new(a).sin(),
+                x87!(a, 0.0, "fsin", "fstp st(1)"),
+                &mut off,
+            );
+            near(
+                "cos",
+                a,
+                0.0,
+                Real::new(a).cos(),
+                x87!(a, 0.0, "fcos", "fstp st(1)"),
+                &mut off,
+            );
         }
     }
 }
