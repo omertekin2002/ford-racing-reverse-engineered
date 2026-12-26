@@ -397,7 +397,9 @@ phase += 1/60 per drawn frame, > 1.35 -> -0.05.
   replay and RETRY; a cup with three rounds, one left and taken up again; a challenge; two players with their replay; the demo; all eleven modes; manual gears, views, free camera; at 60 Hz, a race, keys and split screen at 144 Hz, a start at 75 Hz. The save files at the end are equal.
   Later also: thirty quick races on other tracks, with other cars, in all modes, brought over their finishing lines; keys at random in menus and races; passes that begin late by up to half a second at random (ticks made up for, ticks lost, other rows
   in the menus); 50, 75 and 100 Hz; the matrix of the free camera; opacity and marker phase of each car.
-  The original had no device for its announcer there, films could not be shown, and the results were those of the pilot.
+  The window that loses the focus in the menus, the intro, the countdown, the race, the pause menu and behind the results; a challenge and a round of a cup that are won (the car put before the line), with their rewards; the four intros that wait for a line of the
+  announcer, with the stand-in of `sound_calls.c` for DirectMusic (his line begins a tick earlier or later when its time falls on a pass exactly; the race does not notice).
+  Films could not be shown; the work of a tick took no time, so the row that a slow machine gets by it (P:b890) is only read.
 
 - The routes of sections 3 and 4 for the cup, the challenge, the Ford collection in its modes, the split screen, the options, the driver's details, the demo and the replay were run live and are as written
   (`gameflow_script.py`: the same keys in the original and in `fr3-play`). Only read, not run by that probe: the network stages, whose names are interpretations.
