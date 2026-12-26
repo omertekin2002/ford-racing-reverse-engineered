@@ -2,9 +2,12 @@
 """The running original in step with the port, pass by pass of the main loop: rust/crates/fr3-play/examples/lockstep.rs plays a script of keys in the port and gives the
 original, pass by pass, the same keys and the same time, and compares what both have after each pass. SCRIPT: a file, or a name in lockstep_scripts.txt.
 
-  lockstep.py N SCRIPT OUT [--golden NAME] [--save FILE|none] [--hz 60] [--draw] [--keep] [--args "..."] [-- arguments of lockstep.rs]
+  lockstep.py N SCRIPT OUT [--golden NAME] [--save FILE|none] [--hz 60] [--draw] [--keep] [--sound] [--args "..."] [-- arguments of lockstep.rs]
 
 --golden: what the original did becomes test data of fr3-play/tests/lockstep.rs, if nothing differed.
+
+--sound: with music and announcer, played by the stand-ins of sound_calls.py; needs its sound device and python
+(~/.local/share/fr3-tools/venv/bin/python). So do scripts with `# race` lines (the races of QUICK RACE, see there).
 
 The recordings began with artifacts/reference/fr3run/SAVEDATA/AUTOSAVE/autosave as --save.
 
@@ -15,6 +18,7 @@ of FR3AddOns (P:3a60), the state of the keyboard, and, without --draw, the trian
 
 import json
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -235,6 +239,14 @@ class Kept(Ref):
         self.has_place = True
 
 
+def make_copy(ref):
+    """The copy of the game that an instance runs, if there is none yet."""
+    if not os.path.exists(ref.game):
+        os.makedirs(ref.dir, exist_ok=True)
+        ref.start(size="640x480", wait=0, args="nomusic nostream")
+        ref.stop()
+
+
 class Original:
     """The original, stopped at the first pass of its main loop, with a clock of its own."""
 
@@ -242,9 +254,7 @@ class Original:
         self.ref = Kept(n)
         os.makedirs(self.ref.dir, exist_ok=True)
         code, stub = assemble(folder)
-        if not os.path.exists(self.ref.game):  # the save file must be there before the start: make the copy of the game first
-            self.ref.start(size=size, wait=0, args=args)
-            self.ref.stop()
+        make_copy(self.ref)  # the save file must be there before the start
         self.file = f"{self.ref.game}/SAVEDATA/AUTOSAVE/autosave"
         if save == "none":
             if os.path.exists(self.file):
@@ -374,9 +384,24 @@ def main():
             f.write(own[script])
         script = out + "/script.txt"
     save, hz = opt("--save"), int(opt("--hz", 60))
-    o = None
+    with open(script) as f:
+        races = [line[7:] for line in f if line.startswith("# race ")]
+    sound = "--sound" in a
+    if races or sound:
+        import sound_calls
+    o, pulse = None, None
+    if sound:
+        pulse = sound_calls.L.Pulse().__enter__()
+        os.environ["PULSE_SERVER"] = "unix:" + pulse.sock
+        more.append("--sound")
     try:
-        o = Original(int(n), out, save, hz, "--draw" in a, opt("--args", "nomusic nostream"))
+        if races:
+            make_copy(Ref(int(n)))
+        for i, line in enumerate(races):
+            sound_calls.quick_race(Ref(int(n)).game, i + 1, line)
+        o = Original(int(n), out, save, hz, "--draw" in a, opt("--args", "nostream" if sound else "nomusic nostream"))
+        if sound:
+            sound_calls.install(o, out)
         own = ["--save", save] if save and save != "none" else []
         name = opt("--golden")
         if name:
@@ -392,6 +417,13 @@ def main():
     finally:
         if "--keep" not in a or not o:
             (o.ref if o else Ref(n)).stop()
+        if races:  # the copy of the game gets its own files back
+            for i in range(1, len(races) + 1):
+                own = f"DATA/ASCII/GAMEPLAY/QRACE_{i}.DAT"
+                if not os.path.islink(f"{Ref(n).game}/{own}"):
+                    shutil.copy(f"{R}/game/{own}", f"{Ref(n).game}/{own}")
+        if pulse:
+            pulse.__exit__(None, None, None)
     sys.exit(done.returncode)
 
 

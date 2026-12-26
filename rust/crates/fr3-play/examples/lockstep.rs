@@ -5,7 +5,12 @@
 //!
 //! ```sh
 //! lockstep [--pid PID] --script FILE --out DIR [--save FILE] [--hz 60] [--pilot] [--every 1] [--from PASS] [--stop DIFFERENCES] [--record FILE]
+//!          [--monkey SEED] [--jitter SEED] [--sound]
 //! ```
+//!
+//! `--monkey`: keys at random besides those of the script, and in most races the car is put before the finishing line again and again. `--jitter`: passes that begin late, by up to
+//! half a second. `--sound`: with music and announcer, whose place in the original `sound_calls.py` has taken.
+//! `# race TRACK CAR MODE LAPS CAR,CAR,..` in a script: the races that QUICK RACE starts one after the other.
 //!
 //! Without PID the port plays alone.
 
@@ -19,6 +24,9 @@ mod track;
 #[cfg(target_os = "linux")]
 #[path = "../tests/lockstep/mod.rs"]
 mod lockstep;
+#[cfg(target_os = "linux")]
+#[path = "../tests/sounds/mod.rs"]
+mod sounds;
 
 #[cfg(not(target_os = "linux"))]
 fn main() {}
@@ -41,12 +49,15 @@ mod linux {
     use std::rc::Rc;
 
     use crate::lockstep::{self, Numbers, Recording};
-    use crate::race;
+    use crate::{race, sounds};
     use fr3_audio::original::Off;
     use fr3_base::mem::{Error, Field, Image, Loader};
+    use fr3_base::num::wrap01;
+    use fr3_base::r;
     use fr3_play::capture::{self, Card, Draw, Script};
     use fr3_play::gameflow::Game;
     use fr3_play::gameflow::saves::SaveFile;
+    use fr3_play::host::{Force, Time};
     use fr3_sim::World;
     use fr3_sim::track::line;
     use fr3_sim::world::car::control;
@@ -109,6 +120,34 @@ mod linux {
                 }
             }
             Ok(())
+        }
+
+        /// 0x50b1f0 for the car of player 1: laps, distance from the middle, direction, velocity.
+        fn place(&self, world: &World, laps: f32, speed: f32) {
+            const CODE: u32 = CAVE + 0x380;
+            let m = &self.memory;
+            let along = line::forward(&world.line, wrap01(laps));
+            let velocity = along.times(r(speed));
+            let numbers = CODE + 0x28;
+            let mut code: Vec<u8> = (0..4u32)
+                .rev()
+                .flat_map(|word| [vec![0xff, 0x35], (numbers + 4 * word).to_le_bytes().to_vec()].concat())
+                .collect();
+            code.extend([0xba, 0xf0, 0xb1, 0x50, 0x00, 0xff, 0xd2, 0xc3]);
+            m.0.write_all_at(&code, u64::from(CODE)).expect("the original is gone");
+            m.write(numbers, &[laps.to_bits(), 0, numbers + 0x10, numbers + 0x20]);
+            m.write(numbers + 0x10, &[along.x, along.y, along.z].map(f32::to_bits));
+            m.write(numbers + 0x20, &[velocity.x, velocity.y, velocity.z].map(f32::to_bits));
+            let own = m.u32(m.u32(m.u32(m.u32(SESSION) + 4) + 0x1b4) + 4);
+            let mut model = m.u32(m.u32(0x59_4af0) + 0x10);
+            while model != 0 {
+                if m.u32(m.u32(m.u32(model + 0x20) + 0xc) + 4) == own {
+                    m.write(CAVE + 0xc, &[CODE, model + 0x20, 0, 0, 0]);
+                    m.write(CAVE + 8, &[1]);
+                    while m.u32(CAVE + 8) != 0 {}
+                }
+                model = m.u32(model + 0x10);
+            }
         }
 
         /// The race.
@@ -213,6 +252,99 @@ mod linux {
                 "pass {pass}: {:.3} laps, place {}, {:.0} m/s",
                 car.progress, car.place, car.speed
             );
+        }
+    }
+
+    /// Numbers at random.
+    struct Dice(u64);
+
+    impl Dice {
+        fn below(&mut self, n: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 >> 11) % n
+        }
+
+        fn one<T: Copy>(&mut self, of: &[T]) -> T {
+            of[self.below(of.len() as u64) as usize]
+        }
+    }
+
+    /// Presses keys at random.
+    struct Monkey {
+        dice: Dice,
+        /// Keys that are down, and until which pass.
+        held: Vec<(u8, u64)>,
+        next: u64,
+        /// Whether the car is put before the line again and again until it finishes, decided for each race.
+        hurry: Option<bool>,
+    }
+
+    impl Monkey {
+        fn new(seed: u64) -> Self {
+            Self {
+                dice: Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1),
+                held: Vec::new(),
+                next: 60,
+                hurry: None,
+            }
+        }
+
+        fn play(&mut self, game: &Game, pass: u64) {
+            const ESCAPE: u8 = 0x01;
+            const RETURN: u8 = 0x1c;
+            // Return, space, Backspace, comma, full stop, b, c, v, Shift, Control, Tab, F1, F2, F7, F9, F10, F11, Page Up and Down, w, a, z
+            const DRIVING: [u8; 22] = [
+                0x1c, 0x39, 0x0e, 0x33, 0x34, 0x30, 0x2e, 0x2f, 0x2a, 0x1d, 0x0f, 0x3b, 0x3c, 0x41, 0x43, 0x44, 0x57,
+                0xc9, 0xd1, 0x11, 0x1e, 0x2c,
+            ];
+            let mut state = game.host().state_mut();
+            self.held.retain(|&(key, until)| {
+                if until <= pass {
+                    state.key(key, false);
+                }
+                until > pass
+            });
+            let module = state.status.module;
+            let racing = game
+                .world()
+                .filter(|w| w.flow.race_state == race_state::RACING && w.session.paused == 0);
+            if game.world().is_none() {
+                self.hurry = None;
+            }
+            if let Some(world) = racing {
+                let hurry = *self.hurry.get_or_insert_with(|| self.dice.below(10) < 7);
+                if let Some(own) = world.session.players[0].filter(|_| hurry && self.dice.below(500) == 0) {
+                    let way = Force::Way(
+                        f32::from(world.cars[own.i()].lap) - 0.02,
+                        25.0 + self.dice.below(30) as f32,
+                    );
+                    println!("pass {pass}: {way:?}");
+                    state.forced.push(way);
+                }
+                if self.dice.below(45) == 0 {
+                    let key = if self.dice.below(25) == 0 {
+                        ESCAPE
+                    } else {
+                        self.dice.one(&DRIVING)
+                    };
+                    state.key(key, true);
+                    self.held.push((key, pass + 1 + self.dice.below(50)));
+                }
+            } else if pass >= self.next {
+                let menu = [RETURN, RETURN, RETURN, RETURN, 0xcd, 0xcb, 0xd0, 0xc8, 0xcd, 0xd0];
+                let key = match self.dice.below(20) {
+                    // no way out of the game
+                    0 if module != 62 => ESCAPE,
+                    1 if module != 62 => self.dice.one(&DRIVING),
+                    _ if module == 62 => RETURN,
+                    _ => self.dice.one(&menu),
+                };
+                state.key(key, true);
+                self.held.push((key, pass + 1 + self.dice.below(12)));
+                self.next = pass + 3 + self.dice.below(60);
+            }
         }
     }
 
@@ -398,6 +530,10 @@ mod linux {
         let hz = number("--hz", 60) as u32;
         let (every, from, stop) = (number("--every", 1), number("--from", 0), number("--stop", 400));
         let pilot = arguments.iter().any(|a| a == "--pilot");
+        let sound = arguments.iter().any(|a| a == "--sound");
+        let off = (!sound).then_some(Off::Everything);
+        let mut monkey = text("--monkey").map(|s| Monkey::new(s.parse().expect("a number")));
+        let mut jitter = text("--jitter").map(|s| Monkey::new(s.parse().expect("a number")).dice);
         let game = text("--game").unwrap_or("../game".to_owned());
         if pid == 0 {
             // to try a script and the pilot
@@ -411,10 +547,13 @@ mod linux {
                 if pilot {
                     steer(game, pass);
                 }
+                if let Some(monkey) = &mut monkey {
+                    monkey.play(game, pass);
+                }
             });
             let script = script(&game, &save, steps, &out, hz);
             let card = pollster::block_on(Card::open(script.size))?;
-            let result = capture::run_watched(card, script, 1, Some(Off::Everything), Some(watch))?;
+            let result = capture::run_watched(card, script, 1, off, Some(watch))?;
             println!("{} {}", result["end"], result["state"]["module"]);
             return Ok(());
         }
@@ -455,6 +594,12 @@ mod linux {
                 }
             } else {
                 begin(m, game);
+                if sound {
+                    // the original has not drawn its playlist
+                    let rng = game.generators();
+                    m.write(0x59_261c, &[rng.app.0]);
+                    m.write(0x58_f3d4, &[rng.engine.0]);
+                }
                 first_picture = (game.host().state().pictures, u64::from(m.u32(CAVE + 0x68)));
                 original.started = true;
             }
@@ -560,8 +705,32 @@ mod linux {
             if report.differences.len() as u64 > stop {
                 report.failed = Some("too many kinds of differences".to_owned());
             }
-            if pilot {
+            let racing = |w: &World| w.flow.race_state == race_state::RACING && w.session.paused == 0;
+            // his keys are up in the menus, where the monkey may hold them
+            if pilot && (monkey.is_none() || game.world().is_some_and(racing)) {
                 steer(game, report.passes);
+            }
+            if let Some(monkey) = &mut monkey {
+                monkey.play(game, report.passes);
+            }
+            for force in &game.host().state().forced {
+                if let (Force::Way(laps, speed), Some(world)) = (*force, game.world()) {
+                    original.place(world, laps, speed);
+                }
+            }
+            if let Some(dice) = &mut jitter {
+                let late = match dice.below(400) {
+                    0 => dice.below(5_000_000),
+                    1..=12 => dice.below(600_000),
+                    13..=60 => dice.below(100_000),
+                    _ => 0,
+                } as i64;
+                let m = &original.memory;
+                let words = [m.u32(CAVE + 0x30), m.u32(CAVE + 0x34)];
+                let now = (i64::from(words[0]) | i64::from(words[1]) << 32) + late;
+                m.write(CAVE + 0x30, &[now as u32, (now >> 32) as u32]);
+                let mut state = game.host().state_mut();
+                state.time = Time::Virtual(((state.now() * 1e7).round() as i64 + late) as f64 / 1e7);
             }
             // the original gets the keys that the port is about to take
             let keys = game.host().state().keys();
@@ -579,8 +748,8 @@ mod linux {
         });
         let script = script(&game, &save, steps, &out, hz);
         let card = pollster::block_on(Card::open(script.size))?;
-        // the original has no device for its announcer here: he never speaks
-        let result = capture::run_watched(card, script, seed, Some(Off::Everything), Some(watch));
+        // the original has no device for its announcer without --sound: he never speaks
+        let result = capture::run_watched(card, script, seed, off, Some(watch));
         let report = report.borrow();
         println!(
             "{} passes, {} races, {} worlds compared; {:.0?} s for the original and the worlds",
@@ -618,8 +787,10 @@ mod linux {
     }
 
     fn script(game: &str, save: &std::path::Path, text: String, out: &std::path::Path, hz: u32) -> Script {
+        let mut files = lockstep::files(game.as_ref());
+        sounds::quick_race(&mut files, &text);
         Script {
-            files: lockstep::files(game.as_ref()),
+            files,
             saves: Box::new(SaveFile::at(save)),
             text,
             out: out.to_owned(),
