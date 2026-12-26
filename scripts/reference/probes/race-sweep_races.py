@@ -17,6 +17,7 @@ Names: car_K        car K of CARDATA.DAT, 1300 ticks after GO, driven in turn cl
        trackend_T   a whole lap of track T in RACING or RACING_BOOST
        wild_NAME    2500 ticks from the snapshot of one of these three (made with it), driven badly, with cars thrown and put beside the road
        solo_T       TIMEATTACK on track T, two or three laps; win_solo_T beats the record and drives against the ghost
+       parts_T_K    track T: into the objects that consist of several parts, with a car chosen by K
        fin_NAME     the same race as NAME, but the player's car is put a fifth of a lap on from time to time, so that the race ends (for those whose pilot got stuck)
        win_NAME     the same race as NAME, with help from above, so that the player catches, overtakes, passes gates, takes tokens and wins
        mix_S        drawn by lot with seed S: what the others leave out. The intro runs on or is ended late; camera keys; revving on the
@@ -177,6 +178,11 @@ def lookup(name):
         k = tracks().index(rest)
         cars = base_names("cars")
         return base.race(rest, cars[(k * 31 + 5) % len(cars)], "TIMEATTACK", k % 3 + 1, "boost", 2 + k % 2, 0, manual=k % 4 == 2)
+    if kind == "parts":
+        track, k = rest.split("_")
+        cars = base_names("cars")
+        ai = [cars[(int(k) * 11 + 3 * j) % len(cars)] for j in range(2)]
+        return dict(base.race(track, cars[(int(k) * 29 + 4) % len(cars)], "RACING", 2, "clean", 3, ai, 2000), help=name, every=100, dense=12)
     if kind == "win":
         return dict(lookup(rest), help=name, most=20000, every=300, after=200)
     if kind == "fin":

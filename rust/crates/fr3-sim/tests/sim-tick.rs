@@ -460,9 +460,13 @@ fn recorded(name: &str, file: &str) {
             if tick == 0 {
                 but.push("clock.rate_index");
             }
+            if original.directors.iter().all(|d| d.pulse_running == 0) {
+                // left by a super start of the race before; begins at 0 with the next one
+                but.push(".pulse_time");
+            }
             if w.flow.race_state == race_state::OVER {
                 // the running game has gone on to the results
-                but.extend(["clock.replay_mode", "session.overlay_ready"]);
+                but.extend(["clock.replay_mode", "session.overlay_ready", "flow.stage"]);
             }
             let d = compare(w, &original, &but);
             assert!(
@@ -487,6 +491,8 @@ fn recorded(name: &str, file: &str) {
     w.output = Default::default();
     let mut row = number("row") as i32;
     let go = number("go");
+    // in a race of the running game that was a tick older or younger than the one with whose controls it was driven
+    let started = spec["started"].as_i64().unwrap_or(go);
     for tick in 0..number("ticks") {
         if tick == intro {
             session::skip_intro(&mut w);
@@ -521,7 +527,11 @@ fn recorded(name: &str, file: &str) {
         }
         w.clock.rate_index = row;
         game_tick(&mut w);
-        assert_eq!(w.flow.race_state != race_state::PRE_RACE, tick + 1 >= go, "{name}: GO");
+        assert_eq!(
+            w.flow.race_state != race_state::PRE_RACE,
+            tick + 1 >= started,
+            "{name}: GO"
+        );
         check(&w, tick as usize + 1);
         let sounds = heard(&mut w);
         let original: Vec<_> = std::iter::from_fn(|| noise.next_if(|n| n[0] == tick + 1))
@@ -643,6 +653,7 @@ macro_rules! recorded {
 recorded! { out duel slow_machine draft_ram snow props_florida pile_up boost_wall line_wild overtake_wild rammer_split split_out split_relay split_draft split_skills split_tokens_two slow_walls big_field after_line after_line_elimination line_ended r4 r5 r10 r12 r19 r20 ch_HATCH_2 cup_8_2
     // race-sweep_races.py
     car_14 car_57 car_85 wild_cupend_2_2 wild_cupend_14_3 wild_chend_OPEN_1_1 wild_chend_TRACK_1_2 chend_BASE_2_2 cupend_10_2 r134
+    mix_63 mix_68 mix_129 mix_130 win_chend_HATCH_2_2 win_chend_BASE_2_3 win_chend_OPEN_2_3 win_chend_EURO_1_3 win_chend_OLD_3_2 win_chend_OLD_4_1 win_solo_OVAL1F parts_PACAR_1
 }
 
 /// Two players in TIMEATTACK: each has a ghost, that of the car at index 0 first in the list (images of `split_attack`).

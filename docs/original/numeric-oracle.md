@@ -334,6 +334,24 @@ every tick: all numbers of section 2 of all cars, poses of all props, race state
 
 `trackend_` stops after 16,000 ticks, cups, challenges and line-ups after 26,000 (7 minutes): the slow cars had not finished by then. Not in the table: DTOWN3F, DTOWN3R (crash while loading), WORK_4 (crash), and FR3TPF, which is no race track.
 
+**What that sweep left out**, compared by a second hand with the same probe. In the races above the player hardly ever won (5 of 142 cup and challenge races), never caught a DRAFTING target, never took all tokens, never revved on the grid, nobody touched the
+camera keys, the intro was always cut off, and all options were those of a new profile. All of the 887 races were also run again on the code of 26 December, 11:43 UTC (without images): the same bits.
+
+| races | what | ticks | whole worlds |
+|---|---|---|---|
+| 179 `mix_S` | drawn by lot, 43 with two players: the intro runs to its end or is ended late; controls during 3, 2, 1, so that super, good and bad starts happen; views, look behind and the other player's view through the key handlers, also behind the results; view, controller type, wheel linearity and catch-up of the profile; the **force of a steering wheel** at every substep; the cars drive on for 10 s after the end | 349,500 | 62,780: every tick for 25 ticks after GO, after each event and after the end |
+| 119 `win_chend_..`, `win_cupend_..`, `win_solo_T`, `win_trackend_T` | a helper puts the player into slipstreams, before gates and tokens, past his rivals: all 61 cup rounds and 40 challenge races, 12 record races, 6 track races; 113 are **won**, with the changes of runners in RELAY, stages of DUEL, last cars of ELIMINATION, combos, records and ghosts | 432,049 | 1,623 |
+| 62 `fin_..` | the 62 races that the sweep had cut off: the player is put on by a fifth of a lap now and then. 52 end that way, the other 10 as `win_..` | 1,452,593 | 2,517 |
+| 169 `wild_fin_..`, `wild_win_..` | 2500 ticks from the same loaded races, driven badly | 434,896 | 3,079 |
+| 7 `parts_PACAF_K`, `parts_PACAR_K` | into the objects that consist of several parts (none of the 75 races of the sweep that were looked at had hit one) | 15,365 | 2,051 |
+
+No difference was found in these 536 races (2,684,403 ticks, 72,050 whole worlds). Nine were driven again in the **running game** (`mix_15 24 63 100 129`, `win_chend_HATCH_2_2 BASE_2_3 OPEN_2_3 EURO_1_3`, 24,502 ticks): the port is the same as all nine recordings;
+`native.py` is the same as seven. In `OPEN_2_3` the clock decides which cone loses its body (see below), and `mix_24` was loaded one tick later, so GO came one tick earlier.
+
+- The compiler's coverage of the port (`-C instrument-coverage`) named what no race had reached. What is left of `fr3-sim` without a whole race behind it: drawing, pause, network, replay, the demo, and guards against data that the game does not have. Other tests are there for them.
+- `mix_245` ends with a crash of the original at 0x4e504e: the key to look behind for the second player behind the results. No player can do that; the results have the keys of the menu (0x49c190).
+- The forces of a steering wheel are those that go into 0x479210; the mean over 100 ms behind it needs a clock of Windows, which `native.py` leaves out.
+
 - **Same machine code, three ways.** Six races were made in the emulator and with `native.py`: every number of all cars and props on every tick the same. Eleven more were driven again in the running game with the same controls (`both`): cars and props the same as from
   `native.py` on all 17,290 ticks, and the port the same as that recording.
 - **One difference in all of this**, one last-bit error of a throttle in one tick before GO (`r134`): 1 + sin x on the grid (0x4e83d6), where the sine is nearly -1. FSIN leaves 64 bits on the stack, the port had cut it to 53 before the

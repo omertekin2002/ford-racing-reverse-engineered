@@ -356,6 +356,7 @@ class Helper:
     def __init__(p, s, numbers, seed):
         p.s, p.numbers, p.rng = s, numbers, random.Random(seed)
         p.length = s._f(s._u(TRACK) + 0x48)
+        p.parts = seed.startswith("parts")  # against objects of several parts, one after the other
 
     def tokens(p):
         s, e = p.s, p.s._u(p.s._u(p.s._u(0x8DB740 + 4) + 4))
@@ -364,11 +365,23 @@ class Helper:
             yield s._u(d + 0x18), s._u(d + 0x1C), s._f(d + 0x20), s._f(d + 0x24)
             e = s._u(d + 0x10)
 
+    def aside(p, q):
+        """Metres from the centre of the road to a prop. (Its own number is 0 until it is hit.)"""
+        s, u = p.s, p.s._u(q + 0x68)
+        node = s.call(0x5284D0, stack=[u, 0], max_insn=0)[0]
+        o = s.scratch(64)
+        x = []
+        for metres in (0.0, 1.0):
+            s.call(0x529440, stack=[u, node, f32(metres), o], max_insn=0)
+            x.append(s._f(o, 3))
+        return sum((s._f(q + 0x44 + 4 * i) - x[0][i]) * (x[1][i] - x[0][i]) for i in (0, 2))
+
     def events(p, t):
         s, rng = p.s, p.rng
         mode = s._u(s._u(FLOW) + 0x30)
         me = next((i for i, _ in humans(s)), None)
         every = {4: 90, 5: 90, 6: 45, 8: 50, 9: 40, 10: 40}.get(mode, 200)
+        every = 80 if p.parts else every
         if me is None or t % every or t < 60:
             return []
         car = p.numbers.cars[me][3]
@@ -381,6 +394,13 @@ class Helper:
             return s._f(c + 0x100) + s._f(c + 0x104)
 
         others = [c for i, (_, _, _, c) in enumerate(p.numbers.cars) if i != me and s._u(s._u(c + 0xC4) + 0x70) & 1]
+        if p.parts:
+            whole = [q for q in p.numbers.props if (s._u(q + 0x7C) or s._u(q + 0x84)) and not s.rd(q + 0xA8, 1)[0] & 4]
+            if not whole:
+                return []
+            q = rng.choice(whole)
+            way = (s._f(q + 0x68) - u) % 1.0
+            return at(total + way - 15 / p.length, p.aside(q) + rng.uniform(-1, 1), rng.choice([15.0, 30.0, 50.0]))
         if mode == 6:
             target = s._u(0x8E1080 + 0x80)
             c = next((c for _, phys, _, c in p.numbers.cars if s._u(phys + 0xC) == target), None)
@@ -818,6 +838,7 @@ def live(Game, n, names):
                 spec = json.load(f)
             start(g, spec)
             g.w32(0x8FDC34, spec["row"])
+            g.w32(0x592C10, spec["row"])  # the gate has it for the first tick already
             g.snapshot(WORK + name + "_live")
             d = Dump(WORK + name + "_live", fresh=True)
             shutil.rmtree(WORK + name + "_live")
@@ -836,7 +857,7 @@ def live(Game, n, names):
             with open(WORK + name + ".raw", "rb") as raw:
                 for tick in range(spec["ticks"] + 1):
                     t = tick - 1 - spec["go"]
-                    if tick - 1 == intro:
+                    if tick and tick - 1 == intro:
                         g.skip_intro()
                     while events and events[0][0] == t:
                         happen(g, numbers, events.pop(0))
@@ -855,6 +876,8 @@ def live(Game, n, names):
                         crc = zlib.crc32(row, crc)
                         out.write(row)
                     low.append(crc & 0xFFFF)
+                    if got[0][:1] != b"\x06":
+                        head.setdefault("started", tick)
                     # generator and clock go on from race to race
                     diff = [i for i in range(1, len(size)) if got[i] != want[i]]
                     if got[0][:4] != want[0][:4]:
