@@ -381,9 +381,10 @@ impl ApplicationHandler<Event> for App {
         let Some(start) = self.start.as_ref().filter(|_| self.window.is_none()) else {
             return;
         };
-        let mut attributes = Window::default_attributes().with_title("Ford Racing 3");
+        let mut attributes = Window::default_attributes();
         #[cfg(not(target_arch = "wasm32"))]
         {
+            attributes = attributes.with_title(crate::copy::TITLE);
             attributes = match start.size {
                 Some([w, h]) => attributes
                     .with_inner_size(winit::dpi::PhysicalSize::new(w, h))
@@ -465,6 +466,8 @@ impl ApplicationHandler<Event> for App {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let Some(running) = &mut self.running else { return };
         match event {
+            // 0x4096c0: Alt+F4 only counts while the graphics card is lost (0x413280); a game that covers the monitor ends with QUIT
+            WindowEvent::CloseRequested if running.window.fullscreen().is_some() && running.screen.is_some() => {}
             WindowEvent::CloseRequested => {
                 self.running = None;
                 event_loop.exit();
@@ -474,7 +477,11 @@ impl ApplicationHandler<Event> for App {
                 let rate = refresh_rate(&running.window);
                 running.program.host.state_mut().refresh_rate = rate;
             }
-            WindowEvent::Focused(focused) => running.program.host.state_mut().focus(focused),
+            WindowEvent::Focused(focused) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                crate::copy::keep_screen_on(focused);
+                running.program.host.state_mut().focus(focused);
+            }
             WindowEvent::KeyboardInput { event, .. } => {
                 #[cfg(target_arch = "wasm32")]
                 crate::web::resume_sound();

@@ -53,8 +53,9 @@ cargo run --release -p fr3-play -- --window 1280x720 --no-intro
 
 `--game DIR`, `--save FILE`, `--language N` (0 English, 2 French, 3 German, 4 Italian, 5 Spanish), and the original's own `nomusic`, `nosound` and
 `no_particles`. On Windows language, sound, name of the driver and network interface come from the registry key of an installed Ford Racing 3, as in the original;
-elsewhere `--language`, `--name NAME` and `--address ADDRESS` stand for them. LAN SEARCH finds nobody, as in the original (its question to all is refused by the
-system); with `--broadcast 255.255.255.255` it works. The keys
+elsewhere `--language`, `--name NAME` and `--address ADDRESS` stand for them. Without an address network games go by the last interface that is not loopback, as in the original. LAN SEARCH finds nobody, as in the original (its question to all is refused by the
+system); with `--broadcast 255.255.255.255` it works. With the whole monitor Alt+F4 does nothing, as in the original: QUIT of the main menu ends the game. A second copy says that
+the game runs already and ends (`--another` starts it all the same). The keys
 are those of the original: arrows and Return in the menus, Escape back; the race keys are on the controls page of the options. Drivers are kept where
 the original keeps them, `SAVEDATA/AUTOSAVE/AUTOSAVE` in the directory of the game, in its format.
 
@@ -67,7 +68,8 @@ the original keeps them, `SAVEDATA/AUTOSAVE/AUTOSAVE` in the directory of the ga
 FR3_SOAK="seconds=3600 seed=2 playful=30" cargo test --release -p fr3-play --test soak many -- --nocapture
 ```
 
-After each race it prints the memory of the process and the time of a tick, of the preparation of a picture (the graphics card does nothing, unless
+`calm=1` only drives, so that the 1375 pairs of track and mode follow each other quickly (`from=N` begins at one of them); `long=1200` makes every race
+that many seconds long. After each race it prints the memory of the process and the time of a tick, of the preparation of a picture (the graphics card does nothing, unless
 `draw=1`) and of loading. A panic names the race; the same `seed` gives the same way again. On 26 December 2026 (`valgrind --tool=callgrind`, one race
 at mixed sizes) a picture took about 8 million instructions of the processor, a tick below 1 million; the process stayed at 200 to 300 MB over 400,000
 passes and hundreds of races.

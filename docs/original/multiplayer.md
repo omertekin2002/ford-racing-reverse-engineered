@@ -269,7 +269,7 @@ CONNECT with an empty box does nothing. With an address it works (live: digits a
 
 ### 8.2 Transport (`modules5\network`, 0x4301c0..0x434660; WS2_32; code, and checked against 1700 recorded datagrams of two copies: header, sequence numbers, splitting, types 1, 2, 3, 5, 8, 9, 14, 15. Types 4, 6, 7 and the time-outs: code only)
 
-- **UDP, IPv4, no server service.** Game port 2300 (0x8fc, set by constant `433100`; the registry's `Port Number` is read but not used here); LAN discovery port 4097 (0x1001). Interface (`433120`): the registry's `Interface` if it is found, else the **last** one of the list that is not loopback (every hit overwrites the one before; "up" is not tested).
+- **UDP, IPv4, no server service.** Game port 2300 (0x8fc, set by constant `433100`; the registry's `Port Number` is read but not used here); LAN discovery port 4097 (0x1001). Interface (`433120`): the registry's `Interface` if it is found, else the **last** one of the list that is not loopback (every hit overwrites the one before; "up" is not tested; the registry's value may be the name of a computer, 0x4330c0). The port does the same (`fr3-play/src/interfaces.rs`).
   The client's race socket is connected (`connect`) to host:2300 from a free port. The LAN question also leaves from a free port; the answer goes to the asker's address, always port 4097.
 - Datagram = 24-byte header + payload (at most 0x300 bytes; longer messages are split into parts):
 

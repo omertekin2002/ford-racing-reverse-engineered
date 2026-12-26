@@ -2,7 +2,7 @@
 //!
 //! ```sh
 //! fr3-play [--game DIR] [--save FILE] [--window WIDTHxHEIGHT] [--language N] [--no-intro] [nomusic] [nosound] [no_particles]
-//!          [--name NAME] [--address A] [--broadcast A]
+//!          [--name NAME] [--address A] [--broadcast A] [--another]
 //! fr3-play capture --out DIR (--script FILE | --steps "key Return; ...") [--size 640x480] [--hz 60] [--fast] [--intro] [--sound]
 //! fr3-play packs --game DIR --out DIR [--level 19] [--only JAPBF,COBRA,...]
 //! ```
@@ -13,14 +13,19 @@
 //!
 //! `--window`: a window of this size; without it the game covers the monitor (`WindowMode=borderless`). `--language`: 0 English, 2 French,
 //! 3 German, 4 Italian, 5 Spanish. `nomusic`, `nosound` and `no_particles` are the original's own arguments. On Windows language, sound, name of the driver and
-//! network interface come from the registry key of the original (`settings`), if it is there. `--broadcast`: LAN SEARCH asks this address (255.255.255.255 for
-//! all) and can find sessions; without it, it finds none, as in the original.
+//! network interface come from the registry key of the original (`settings`), if it is there. Without `--address` network games go by
+//! the last interface that is not loopback, as in the original (`interfaces`). `--broadcast`: LAN SEARCH asks this address (255.255.255.255 for
+//! all) and can find sessions; without it, it finds none, as in the original. `--another`: begins although another copy runs, which the original does not (`copy`).
+
+// no window of a console beside the game, as the original
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
+    fr3_play::copy::use_console();
     if let Err(error) = native::main() {
         eprintln!("fr3-play: {error}");
         std::process::exit(1);
@@ -29,12 +34,13 @@ fn main() {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    use std::net::{Ipv4Addr, UdpSocket};
+    use std::net::Ipv4Addr;
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
 
     use fr3_audio::original::device::Device;
     use fr3_audio::original::output::Output;
+    use fr3_net::Network;
     use fr3_play::capture::{self, Draw};
     use fr3_play::files::packs::{self, BASE};
     use fr3_play::files::{GameFiles, PackSet};
@@ -42,8 +48,8 @@ mod native {
     use fr3_play::gameflow::saves::SaveFile;
     use fr3_play::gameflow::{Options, Speakers};
     use fr3_play::settings::{Registry, Settings as Original};
-    use fr3_play::window;
     use fr3_play::window::{App, Start};
+    use fr3_play::{copy, interfaces, window};
     use fr3_vfs::DirVfs;
     use winit::event_loop::EventLoop;
 
@@ -119,7 +125,12 @@ mod native {
         match arguments.0.first().map(String::as_str) {
             Some("capture") => run_capture(&arguments),
             Some("packs") => write_packs(&arguments),
-            _ => play(&arguments),
+            // whoever starts the game from the desktop has no console
+            _ => play(&arguments).inspect_err(|error| {
+                if cfg!(windows) {
+                    copy::say(error);
+                }
+            }),
         }
     }
 
@@ -128,9 +139,9 @@ mod native {
         let mut online = Settings::default();
         if let Some(original) = original {
             online.name.clone_from(&original.name);
-            // the interface of the registry counts only if this computer has it
-            let own = |a: &Ipv4Addr| UdpSocket::bind((*a, 0)).is_ok();
-            online.network.address = original.interface.filter(own).unwrap_or(online.network.address);
+            let mut udp = online.network;
+            let wanted = original.interface.as_deref();
+            online.network.address = interfaces::choose(wanted, &interfaces::own(), |name| udp.resolve(name));
         }
         if let Some(name) = arguments.text("--name") {
             online.name = name.to_owned();
@@ -149,6 +160,13 @@ mod native {
     }
 
     fn play(arguments: &Arguments) -> Result<(), String> {
+        let original = Original::new(&Registry::read(), arguments.0.iter().map(String::as_str));
+        let language = arguments.number("--language", original.language)?;
+        let only = copy::Only::claim("fr3-play.lock");
+        if only.is_none() && !arguments.has("--another") {
+            copy::say(&copy::already_running(language));
+            return Ok(());
+        }
         let (files, dir) = open_files(arguments)?;
         let saves = Box::new(save_file(arguments, &dir));
         let output = Output::open()
@@ -157,8 +175,6 @@ mod native {
         let device = output
             .as_ref()
             .map_or_else(|| Arc::new(Mutex::new(Device::new(48_000))), Output::device);
-        let original = Original::new(&Registry::read(), arguments.0.iter().map(String::as_str));
-        let language = arguments.number("--language", original.language)?;
         let skip_intro = arguments.has("--no-intro");
         let online = network(arguments, Some(&original))?;
         let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);

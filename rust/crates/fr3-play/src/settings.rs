@@ -3,7 +3,6 @@
 use crate::gameflow::network::UNNAMED;
 use fr3_audio::original::Off;
 use fr3_career::text::language_of_installation;
-use std::net::Ipv4Addr;
 
 /// The key under `HKEY_LOCAL_MACHINE`, as a program of 32 bits sees it on Windows of 64 and of 32 bits.
 #[cfg(windows)]
@@ -55,8 +54,8 @@ pub struct Settings {
     pub particles: bool,
     /// Name of the driver in network games (0x5b36b0).
     pub name: String,
-    /// Address of the interface for network games (0x58f6a8), when it is given.
-    pub interface: Option<Ipv4Addr>,
+    /// `Interface` of the registry: number or name of the address for network games (0x5b36c0, `interfaces`).
+    pub interface: Option<String>,
 }
 
 impl Settings {
@@ -88,7 +87,7 @@ impl Settings {
             },
             particles,
             name: registry.name.clone().unwrap_or_else(|| UNNAMED.into()),
-            interface: registry.interface.as_ref().and_then(|i| i.parse().ok()),
+            interface: registry.interface.clone(),
         }
     }
 }
@@ -132,6 +131,6 @@ mod tests {
             (s.language, s.off, s.name.as_str()),
             (3, Some(Off::Everything), "ALICE")
         );
-        assert_eq!(s.interface, Some(Ipv4Addr::new(192, 168, 1, 5)));
+        assert_eq!(s.interface.as_deref(), Some("192.168.1.5"));
     }
 }

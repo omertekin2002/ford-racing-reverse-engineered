@@ -241,7 +241,7 @@ ESC: box 0x475 `Are you sure you wish to use this calibration?` YES / NO; YES st
 
 ### 7.9 LANGUAGE (0x18, LANG.UI), SCREEN FREQUENCY (0x3c, FREQ.UI)
 
-Built but never opened on PC (no route from START; `race-flow.md` 4). LANG: title 0x2d8, five buttons, value [0x22]. DRIVR.UI (`4b2830`) is unused as well.
+Built but never opened on PC: all pages are opened by 0x49c190, 0x49fd80, 0x49fe50 and 0x49fe20, and none of their callers, with a fixed number or a computed one (0x13, 0x2a, 0x37, 0x3e, 2, 3 or the page that is open), gives 0x18 or 0x3c. LANG: title 0x2d8, five buttons, value [0x22]. DRIVR.UI (`4b2830`) is unused as well.
 
 ## 8. FILE screens, 0xf..0x12
 
