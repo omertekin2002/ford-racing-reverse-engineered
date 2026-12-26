@@ -153,6 +153,8 @@ pub struct Game {
     skip: bool,
     /// Time of the ticks since the last picture, which the page over a race and the HUD count with.
     unseen: f32,
+    /// The same by the clock of the pages ([`Pacing::frame_dt`] after each tick): 0.0165 s where a tick is 0.0166 s long.
+    unseen_frames: f32,
     /// When the mixer made its last step, s.
     mixed: f64,
     /// The race has made a tick since the last picture.
@@ -213,6 +215,7 @@ impl Game {
             camera: FreeCamera::default(),
             skip: false,
             unseen: 0.0,
+            unseen_frames: 0.0,
             mixed: 0.0,
             new_step: false,
             focused: true,
@@ -368,10 +371,10 @@ impl Game {
         if self.pacing.begin_ticks(self.host.now()) {
             while !self.pacing.is_due(self.host.now()) {
                 let (part, wait) = self.pacing.between(self.host.now());
-                self.draw(self.unseen, Some((part, wait))).await;
+                self.draw((part, wait)).await;
             }
         } else {
-            (self.unseen, self.new_step) = (0.0, false);
+            (self.unseen, self.unseen_frames, self.new_step) = (0.0, 0.0, false);
         }
         Some(self.pacing.begin_tick(self.host.now()))
     }
@@ -399,6 +402,7 @@ impl Game {
             _ => 0,
         });
         self.pacing.end_tick(self.host.now(), replayed);
+        self.unseen_frames += self.pacing.frame_dt;
         if self.demo_is_over() {
             self.end_demo().await?;
         }
@@ -469,11 +473,15 @@ impl Game {
         }
     }
 
-    /// 0x5257e0: makes the picture, with the menus' own pass in it (0x47c5c0), and shows it. `dt`: the time that page and HUD go on by.
-    /// `between`: the part of the way from tick to tick at which the race is seen.
-    async fn draw(&mut self, dt: f32, between: Option<(f32, u32)>) {
-        let mut picture = self.scenes(dt, between);
+    /// P:8590 and 0x5257e0: a picture between two ticks, with the menus' own pass in it (0x47c5c0). The race and its HUD go on by the ticks since the last
+    /// picture, a page over it by the time that was planned for them. `between`: the part of the way from tick to tick at which the race is seen.
+    async fn draw(&mut self, between: (f32, u32)) {
+        let page = matches!(self.flow.show, Show::Page | Show::RaceAndPage);
+        let dt = if page { self.unseen_frames } else { self.unseen };
+        let mut picture = self.scenes(self.unseen, Some(between));
+        let tick_dt = std::mem::replace(&mut self.tick_dt, self.unseen);
         self.overlay(dt, &mut picture);
+        self.tick_dt = tick_dt;
         self.show_between(picture).await;
     }
 
@@ -509,7 +517,7 @@ impl Game {
             let window = self.host.state().window;
             self.ui.draw_safe_area(window, list);
         }
-        (self.unseen, self.new_step) = (0.0, false);
+        (self.unseen, self.unseen_frames, self.new_step) = (0.0, 0.0, false);
     }
 
     /// The open page: animations, handlers, picture.
@@ -528,7 +536,7 @@ impl Game {
 
     /// Gives a page what it can see and change.
     fn with_page<T>(&mut self, dt: f32, f: impl FnOnce(&mut Ui, &mut Context) -> T) -> T {
-        let view = self.view(dt);
+        let view = self.view();
         let window = self.host.state().window;
         let mut cx = Context {
             career: &mut self.career,
@@ -543,7 +551,7 @@ impl Game {
         result
     }
 
-    fn view(&self, dt: f32) -> FlowView {
+    fn view(&self) -> FlowView {
         let f = &self.flow;
         FlowView {
             flow: f.kind,
@@ -562,8 +570,7 @@ impl Game {
                 single_type: f.single,
                 ..f.choice
             },
-            // while a race runs, a picture shows the time of all ticks since the last one
-            tick_dt: Some(if self.runs() { dt } else { self.tick_dt }),
+            tick_dt: Some(self.tick_dt),
         }
     }
 

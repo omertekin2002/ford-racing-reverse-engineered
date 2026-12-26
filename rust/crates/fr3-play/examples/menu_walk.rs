@@ -624,7 +624,7 @@ mod linux {
                         "pass {} {} module {}: {near} pixels differ, {far} by more than 16",
                         self.pass, self.part, have[1]
                     );
-                    if bad > 0 && self.saved < most {
+                    if near >= 60 && self.saved < most {
                         self.saved += 1;
                         write_pictures(
                             &out.join(format!("{:05}_{}.png", self.pass, self.part)),
