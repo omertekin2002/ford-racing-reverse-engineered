@@ -116,3 +116,9 @@ fn options() {
 fn italian() {
     repeat("italian", include_bytes!("data/menus_italian.bin"));
 }
+
+/// A race whose window loses the focus: five times in the countdown, whose HUD then stands still, on the way, and over the pause menu.
+#[test]
+fn focus() {
+    repeat("focus", include_bytes!("data/menus_focus.bin"));
+}

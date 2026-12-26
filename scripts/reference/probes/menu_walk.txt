@@ -345,3 +345,69 @@ Every place of a way is watched in every pass, so also each opening, each move o
 @name module=9 40 'bob' Return
 @settings module=13 60 Return
 @main_3 module=19 60
+
+== focus   the window loses the focus: in the countdown of a race, where its HUD stands still, on the way, and over the pause menu; save all
+@title 130 Return
+@drivers module=12 60 Return
+@main module=19 60 Up Return
+@intro dark raceState=6 90 light Return 40
+@countdown 5 focus=0 30 focus=1 25 focus=0 25 focus=1 31 focus=0 25 focus=1 37 focus=0 20 focus=1 28 focus=0 20 focus=1
+@race raceState=3 5 focus=0 40 focus=1 30 Return 40
+@pause Escape focus=0 30 focus=1 30 Return 40
+
+== race_whole   a race of the collection (snow, 60 Hz) from its intro to its replay: the cameras of the car, looks behind, three finishes in a row, pages over the race that goes on, TV cameras; save all
+@title 130 dark Return
+@drivers module=12 60 Return
+@main module=19 60 Return
+@single module=61 60 Down Down Return
+@help module=3 60 Return 70 Return
+@classes module=1 60 Down Down Down Down Return
+@cars 120 Down Down Return
+@locations module=63 60 Down Down Down Return
+@tracks 90 Right Return
+@options module=57 60 Return
+@intro raceState=6 40 light 40 Return
+@count raceState=3 pilot=1 light 200
+@drive dark 400 light 40 +BackSpace 25 -BackSpace 15 Return Return Return Return +BackSpace 25 -BackSpace 15
+@late dark way=0.97 250 way=1.97 250 way=2.97 light 120 dark raceState=1
+@finish light 150 dark module=58
+@results light 120 Return 60 Return
+@times module=22 light 40 Return
+@race_end module=56 light 60 Up Up Return
+@replay dark raceState=6 light 200 dark 300 light 80
+@end 5
+
+== ghost   TIMEATTACK of the collection: the second attempt with the ghost of the first; save all
+@title 130 dark Return
+@drivers module=12 60 Return
+@main module=19 60 Return
+@single module=61 60 Down Down Return
+@help module=3 60 Return 70 Right Right Right Right Right Right Right Right Right Right Return
+@classes module=1 60 Down Return
+@cars 120 Right Right Return
+@locations module=63 60 Down Down Return
+@tracks 90 Right Return
+@options module=57 60 Return
+@intro raceState=6 40 Return raceState=3
+@first pilot=1 200 way=-0.02 900 way=0.97 140
+@line light 40 pilot=0
+@brake +Down 60 -Down
+@ghost 140
+@end 5
+
+== out   ELIMINATION: a player who does not drive is out when the fourth car ends its lap; the view goes to another car behind the results; save all
+@title 130 dark Return
+@drivers module=12 60 Return
+@main module=19 60 Return
+@single module=61 60 Down Down Return
+@help module=3 60 Return 70 Right Right Return
+@classes module=1 60 Down Return
+@cars 120 Down Return
+@locations module=63 60 Down Down Down Return
+@tracks 90 Return
+@options module=57 60 Return
+@intro raceState=6 40 Return
+@stand raceState=3 light 30 dark 5650
+@out light 12 dark 45 light 12 dark 45 light 12 dark 45 light 12 dark 45 light 12 dark 45 light 12 dark 45 raceState=1 light
+@over module=58 60 dark 60 light 60 dark 60 light 40 dark 200 light 60
+@end 5

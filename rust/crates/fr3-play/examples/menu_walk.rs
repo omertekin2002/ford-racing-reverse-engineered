@@ -5,12 +5,13 @@
 //! ```sh
 //! menu_walk --pid PID --script FILE --out DIR [--save FILE] [--size 640x480] [--hz 60] [--language 0] [--display :1] [--every 1]
 //! menu_walk --script FILE --out DIR ..               the port alone; writes a picture for each @NAME, as it is at the end of that part
-//! menu_walk --make new|half|last|all --out FILE           a save file
+//! menu_walk --make new|half|half7|last|many|all --out FILE           a save file
 //! ```
 //!
 //! A script is words; `#` begins a remark. `Down` presses a key for 3 passes and waits 24 more; `Down:3+5` says both numbers. `x1c` is a key by its number. `30` waits 30 passes.
 //! `@NAME` names what follows in the report. `module=19` waits until this page is open. `'text'` types into a name box. `wheel=1` turns the mouse wheel up.
 //! `+c`, `-c`: the key stays down, goes up. `race=0`: waits until no race is loaded; also `stage` and `raceState`.
+//! `focus=0`, `focus=1`: the window loses the focus, gets it. `click=1`, `click=3`: a mouse button, `point=NUMBER`: the pointer goes to pixel NUMBER / 10000, NUMBER % 10000.
 //! `dark` .. `light`: neither draws in between, which saves the time of a race that is not looked at.
 //! `pilot=1`, `pilot=0`: the arrow keys follow the racing line, or not; `way=1.98`: the car of player 1 is put there, laps from the start, with 40 m/s.
 //! `won=1`, `finished=1`, `place=1`: the result of the race while RACE RESULTS is open, as `force` of `fr3-play capture`.
@@ -40,7 +41,7 @@ mod linux {
     use std::rc::Rc;
     use std::time::Duration;
 
-    use crate::menus::{self, Card, EVERY, Recording, kind};
+    use crate::menus::{self, Card, EVERY, Recording, SPEED, kind};
     use fr3_base::num::wrap01;
     use fr3_base::r;
     use fr3_career::Career;
@@ -191,6 +192,9 @@ mod linux {
         Light(bool),
         Pilot(bool),
         Way(f32),
+        Focus(bool),
+        Click(u8),
+        Point(i32),
     }
 
     fn read_script(text: &str) -> Result<VecDeque<Step>, String> {
@@ -220,6 +224,9 @@ mod linux {
                     "finished" => Step::Force(Force::Finished(number)),
                     "place" => Step::Force(Force::Place(number)),
                     "pilot" => Step::Pilot(number != 0),
+                    "focus" => Step::Focus(number != 0),
+                    "click" => Step::Click(number as u8),
+                    "point" => Step::Point(number),
                     _ => Step::Until(name.to_owned(), number),
                 });
             } else {
@@ -290,7 +297,6 @@ mod linux {
         order: u32,
         pass: u32,
         started: bool,
-        held: [bool; 256],
         forced: Vec<Force>,
         /// Without light: what the original draws with.
         dark: Option<[u32; 4]>,
@@ -344,14 +350,17 @@ mod linux {
         counts
     }
 
-    /// A save file with a driver: `half` has a part of everything, `all` is unlocked by the cheat.
+    /// A save file with a driver: `half` has a part of everything (with a number another one), `all` is unlocked by the cheat, `many` has a driver in each place.
     fn make(kind: &str, game: &str, language: i32) -> Result<Vec<u8>, String> {
         let files = GameFiles::from_vfs(DirVfs::open(game).map_err(|e| e.to_string())?);
         let get = files.get.clone();
         let mut career = Career::new(&*get, language)?;
         career.current = Some(0);
         career.name_profile("ANNA");
-        let mut number = 1u32;
+        let (kind, mut number) = match kind.strip_prefix("half") {
+            Some(n) if !n.is_empty() => ("half", n.parse().map_err(|_| format!("half{n}: no number"))?),
+            _ => (kind, 1u32),
+        };
         let mut of = |n: u32| {
             number = number.wrapping_mul(1_103_515_245).wrapping_add(12_345);
             (number >> 16) % n
@@ -359,6 +368,19 @@ mod linux {
         match kind {
             "new" => {}
             "all" => career.unlock_everything(),
+            "many" => {
+                let names = ["WWWWWWWWWWWW", "i", "Jean-Pierre", "M. O'Hara", "0123456789", "aaaaaaaaaaaa"];
+                for slot in 0..career.profiles.len() {
+                    career.reset_profile(slot);
+                    career.current = Some(slot);
+                    career.name_profile(names[slot % names.len()]);
+                    for car in career.content.challenges().into_iter().take(slot * 4) {
+                        career.store_challenge_result(car, 3);
+                    }
+                    career.update_rating();
+                }
+                career.current = Some(0);
+            }
             "half" => {
                 for car in career.content.challenges() {
                     if of(2) == 0 {
@@ -476,7 +498,6 @@ mod linux {
             order: 0,
             pass: 0,
             started: false,
-            held: [false; 256],
             forced: Vec::new(),
             dark: None,
             is_dark: false,
@@ -603,15 +624,35 @@ mod linux {
                     }
                     Step::Pilot(on) => {
                         self.pilot = on;
-                        for (key, _) in drive(None) {
-                            host.state_mut().key(key, false);
-                        }
+                        self.keys(host, drive(None));
                     }
                     Step::Way(laps) => {
                         let world = game.world().ok_or("no race")?;
-                        host.state_mut().forced.push(Force::Way(laps, 40.0));
+                        self.note([kind::WAY, laps.to_bits()]);
+                        host.state_mut().forced.push(Force::Way(laps, SPEED));
                         if let Some(m) = m {
-                            m.place(&world, laps, 40.0)?;
+                            m.place(&world, laps, SPEED)?;
+                        }
+                    }
+                    Step::Focus(focused) => {
+                        self.note([kind::FOCUS, u32::from(focused)]);
+                        host.state_mut().focus(focused);
+                        if let Some(m) = m {
+                            m.write(0x58_78ac, &[u32::from(focused)]);
+                        }
+                    }
+                    Step::Click(button) => {
+                        self.note([kind::CLICK, u32::from(button)]);
+                        host.state_mut().devices.clicks[usize::from(button != 1)] = true;
+                        if m.is_some() {
+                            x_event(display, &["click", &button.to_string()]);
+                        }
+                    }
+                    // the port has nothing that asks for it
+                    Step::Point(to) => {
+                        if m.is_some() {
+                            let (x, y) = (to / 10_000, to % 10_000);
+                            x_event(display, &["mousemove", &x.to_string(), &y.to_string()]);
                         }
                     }
                     Step::Force(force) => {
@@ -669,18 +710,25 @@ mod linux {
                 self.forced.iter().for_each(|&f| m.force(f));
             }
             if self.pilot {
-                let keys = drive(game.world().as_deref());
-                keys.iter().for_each(|&(key, down)| host.state_mut().key(key, down));
+                self.keys(host, drive(game.world().as_deref()));
             }
             let keys = host.state().keys();
-            if keys != self.held {
+            if let Some(m) = m {
+                // in every pass: the game takes Shift, Ctrl and Alt out of them
                 let bytes: Vec<u8> = keys.iter().map(|&k| if k { 0x80 } else { 0 }).collect();
-                if let Some(m) = m {
-                    m.0.write_at(&bytes, 0x8b_3000).expect("the original is gone");
-                }
-                self.held = keys;
+                m.0.write_at(&bytes, 0x8b_3000).expect("the original is gone");
             }
             Ok(())
+        }
+
+        /// The keys of the pilot.
+        fn keys(&mut self, host: &Host, keys: [(u8, bool); 4]) {
+            for (key, down) in keys {
+                if host.state().devices.keys[usize::from(key)] != down {
+                    self.note([if down { kind::DOWN } else { kind::UP }, u32::from(key)]);
+                    host.state_mut().key(key, down);
+                }
+            }
         }
 
         fn note(&mut self, [kind, value]: [u32; 2]) {

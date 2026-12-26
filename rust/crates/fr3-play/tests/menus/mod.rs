@@ -191,6 +191,9 @@ pub fn play(
     Ok(())
 }
 
+/// How fast a car is that is put on the track, m/s.
+pub const SPEED: f32 = 40.0;
+
 /// Kinds of [`Recording::events`].
 #[allow(missing_docs)]
 pub mod kind {
@@ -201,6 +204,9 @@ pub mod kind {
     pub const WON: u32 = 4;
     pub const FINISHED: u32 = 5;
     pub const PLACE: u32 = 6;
+    pub const FOCUS: u32 = 7;
+    pub const WAY: u32 = 8;
+    pub const CLICK: u32 = 9;
 }
 
 /// Lets an event of a recording happen.
@@ -208,7 +214,10 @@ pub fn event(state: &mut State, kind: u32, value: u32) {
     match kind {
         kind::UP | kind::DOWN => state.key(value as u8, kind == kind::DOWN),
         kind::CHARACTER => state.character(char::from_u32(value).unwrap()),
+        kind::FOCUS => state.focus(value != 0),
+        kind::CLICK => state.devices.clicks[usize::from(value != 1)] = true,
         kind::WHEEL => state.wheel += f32::from_bits(value),
+        kind::WAY => state.forced.push(Force::Way(f32::from_bits(value), SPEED)),
         kind::WON => state.forced.push(Force::Won(value as i32)),
         kind::FINISHED => state.forced.push(Force::Finished(value as i32)),
         _ => state.forced.push(Force::Place(value as i32)),
