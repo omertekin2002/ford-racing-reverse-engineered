@@ -54,7 +54,7 @@ cargo run --release -p fr3-play -- --window 1280x720 --no-intro
 `--game DIR`, `--save FILE`, `--language N` (0 English, 2 French, 3 German, 4 Italian, 5 Spanish), and the original's own `nomusic`, `nosound` and
 `no_particles`. On Windows language, sound, name of the driver and network interface come from the registry key of an installed Ford Racing 3, as in the original;
 elsewhere `--language`, `--name NAME` and `--address ADDRESS` stand for them. Without an address network games go by the last interface that is not loopback, as in the original. LAN SEARCH finds nobody, as in the original (its question to all is refused by the
-system); with `--broadcast 255.255.255.255` it works. With the whole monitor Alt+F4 does nothing, as in the original: QUIT of the main menu ends the game. A second copy says that
+system); with `--broadcast 255.255.255.255` it works. With the whole monitor Alt+F4 does nothing, as in the original: EXIT TO OS in the main menu ends the game. A second copy says that
 the game runs already and ends (`--another` starts it all the same). The keys
 are those of the original: arrows and Return in the menus, Escape back; the race keys are on the controls page of the options. Drivers are kept where
 the original keeps them, `SAVEDATA/AUTOSAVE/AUTOSAVE` in the directory of the game, in its format.

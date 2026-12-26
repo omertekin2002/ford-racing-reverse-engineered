@@ -6,7 +6,7 @@
 //! `FR3_SOAK="seconds=600 seed=7 draw=1"` plays longer than the test does by itself, and with `draw=1` on the real graphics card;
 //! `from=100` begins with that race of the plan, and after one of `playful=3` races the player stays in the menus for a while,
 //! of `sparse=4` pictures of a race one is drawn, with `long=900` each race goes on for so many seconds, and
-//! with `calm=1` the player only drives, so that the races of the plan follow each other quickly. After each race a line
+//! with `damaged=1` every session has a save file with wrong numbers, and with `calm=1` the player only drives, so that the races of the plan follow each other quickly. After each race a line
 //! tells its place in the plan, the memory, and the processor time per tick and picture.
 #![cfg(target_os = "linux")]
 
@@ -100,6 +100,44 @@ impl Saves for Memory {
     fn write(&self, bytes: &[u8]) -> Result<(), String> {
         *self.0.lock().unwrap() = Some(bytes.to_vec());
         Ok(())
+    }
+}
+
+/// Puts numbers that do not exist into some parts of a save file. Its layout stays right, so the game reads it.
+fn damage(file: &mut [u8], dice: &mut Dice) {
+    const VALUES: [u32; 14] = [
+        0,
+        1,
+        2,
+        3,
+        7,
+        15,
+        99,
+        255,
+        0x3f80_0000,
+        0x7fff_ffff,
+        0x8000_0000,
+        0xffff_ffff,
+        0x7fc0_0000,
+        0x7f80_0000,
+    ];
+    let mut chunks = Vec::new();
+    let mut at = 28;
+    while let Some(size) = file.get(at + 4..at + 8) {
+        let size = u32::from_le_bytes(size.try_into().unwrap()) as usize;
+        chunks.push(at + 8..(at + 8 + size).min(file.len()));
+        at += 8 + size;
+    }
+    for _ in 0..=dice.below(30) {
+        let chunk = chunks[dice.below(chunks.len())].clone();
+        let all = dice.one_in(2);
+        let value = dice.pick(&VALUES);
+        for word in file[chunk].chunks_mut(4).take(400) {
+            if all || dice.one_in(8) {
+                let value = if all { value } else { dice.pick(&VALUES) };
+                word.copy_from_slice(&value.to_le_bytes()[..word.len()]);
+            }
+        }
     }
 }
 
@@ -212,6 +250,7 @@ struct Task {
     sparse: usize,
     long: f64,
     calm: bool,
+    damaged: bool,
 }
 
 /// Memory of this process now and at its peak, MB.
@@ -544,7 +583,11 @@ fn session(task: Task, plan: &Arc<Mutex<Plan>>, beat: &AtomicU64) -> usize {
     let files_of_renderer = files.get.clone();
     let host = Host::new(renderer, size, Time::Virtual(0.0), 60);
     let speakers = Arc::new(Mutex::new(Device::new(48_000)));
-    let save = common::saved(&common::data("quick"));
+    let mut save = common::saved(&common::data("quick"));
+    let damaged = task.damaged || dice.one_in(8);
+    if damaged {
+        damage(&mut save, &mut dice);
+    }
     let mut devices: Vec<_> = (0..1 + dice.below(4) as u8).map(DeviceInfo::xinput).collect();
     devices.extend((0..dice.below(3) as u8).map(|n| DeviceInfo {
         port: Port::Joystick(n),
@@ -573,7 +616,8 @@ fn session(task: Task, plan: &Arc<Mutex<Plan>>, beat: &AtomicU64) -> usize {
         long: task.long,
         calm: task.calm,
         held: BTreeMap::new(),
-        play_until: 0.0,
+        // a damaged driver goes through the menus first
+        play_until: if damaged { 100.0 } else { 0.0 },
         end_race: 0.0,
         next: 0.0,
         raced: false,
@@ -649,6 +693,10 @@ fn session(task: Task, plan: &Arc<Mutex<Plan>>, beat: &AtomicU64) -> usize {
             eprintln!("  {now:.0} s, {:?}", host.state().status);
         }
         // far more than any way takes: the menus are locked, or the player finds no way out
+        if damaged && (now - since > 200.0 || races > 1) {
+            // the save file may leave the player without a key; and there are more of them
+            break;
+        }
         if now - since > 900.0 {
             let recent: Vec<_> = trail.iter().rev().take(30).collect();
             panic!("no race for {:.0} s: {status:?}; pages before {recent:?}", now - since);
@@ -762,6 +810,7 @@ fn many_races_and_pages() {
             sparse: number("sparse", 1) as usize,
             long: number("long", 0) as f64,
             calm: number("calm", 0) == 1,
+            damaged: number("damaged", 0) == 1,
         };
         eprintln!("session {turn}");
         races += session(task, &plan, &beat);

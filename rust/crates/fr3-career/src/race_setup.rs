@@ -401,7 +401,8 @@ pub fn level(career: &Career, flow: Flow, race: &Race) -> i32 {
 /// What is decided while a race loads: liveries (0x49f590), tuning value, grid, targets (0x49f610). Draws from
 /// `career.rng` when a participant has no livery.
 pub fn prepare(career: &mut Career, race: &mut Race, flow: Flow) {
-    race.level = level(career, flow, race);
+    // a damaged save file may hold a level that does not exist
+    race.level = level(career, flow, race).clamp(1, 3);
     let content = &career.content;
     race.assign_liveries(content, &mut career.rng);
     race.read_tuning(content);
