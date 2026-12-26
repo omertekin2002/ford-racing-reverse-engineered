@@ -6,7 +6,7 @@
 //! The original keeps most points and vectors in 16-byte cells whose fourth number has no meaning; they are [`Vec3`]
 //! here. [`Vec4`] is for the few real 4-vectors (spheres, quaternions).
 
-use crate::num::{Real, r, sin_cos};
+use crate::num::{Real, mul_add_s, product, r, sin_cos};
 
 /// Three stored numbers.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -110,22 +110,22 @@ impl Vec3 {
     /// 0x42b8f0. The result stays on the stack; y is summed first.
     #[inline]
     pub fn dot(self, o: Self) -> Real {
-        r(self.y) * o.y + r(self.x) * o.x + r(self.z) * o.z
+        product(self.y, o.y) + product(self.x, o.x) + product(self.z, o.z)
     }
 
     /// Dot product of x and z only (0x42b910).
     #[inline]
     pub fn dot_xz(self, o: Self) -> Real {
-        r(self.z) * o.z + r(self.x) * o.x
+        product(self.z, o.z) + product(self.x, o.x)
     }
 
     /// 0x42b950: the ordinary formula, `cross(a, b)`.
     #[inline]
     pub fn cross(self, o: Self) -> Self {
         vec3(
-            (r(self.y) * o.z - r(o.y) * self.z).s(),
-            (r(self.z) * o.x - r(o.z) * self.x).s(),
-            (r(self.x) * o.y - r(o.x) * self.y).s(),
+            (product(self.y, o.z) - product(o.y, self.z)).s(),
+            (product(self.z, o.x) - product(o.z, self.x)).s(),
+            (product(self.x, o.y) - product(o.x, self.y)).s(),
         )
     }
 
@@ -284,9 +284,10 @@ impl Mat {
     /// Body to world: `v * M`, the position is not added (0x42c510).
     pub fn rotate(&self, v: Vec3) -> Vec3 {
         let f = |a: f32, b: f32, c: f32| {
-            let o = (r(v.x) * a).s();
-            let o = (r(v.y) * b + o).s();
-            (r(v.z) * c + o).s()
+            // (r(x) * a).s(), (r(y) * b + o).s(), (r(z) * c + o).s()
+            let o = product(v.x, a).s();
+            let o = mul_add_s(v.y, b, o);
+            mul_add_s(v.z, c, o)
         };
         let (a, b, c) = (self.right, self.up, self.forward);
         vec3(f(a.x, b.x, c.x), f(a.y, b.y, c.y), f(a.z, b.z, c.z))
@@ -300,7 +301,7 @@ impl Mat {
     /// `v * M` with all four rows (0x42c5b0): with `w` = 1 a point from body to world.
     pub fn combine(&self, v: Vec4) -> Vec3 {
         self.rotate(vec3(v.x, v.y, v.z))
-            .zip(self.pos, |o, p| (r(v.w) * p + o).s())
+            .zip(self.pos, |o, p| mul_add_s(v.w, p, o))
     }
 
     /// A point from body to world, position included.

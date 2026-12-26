@@ -131,6 +131,13 @@ impl Plan {
         for i in (1..races.len()).rev() {
             races.swap(i, dice.below(i + 1));
         }
+        // every track once, then every track once more with another mode, and so on
+        let mut turns = BTreeMap::new();
+        races.sort_by_cached_key(|(track, _)| {
+            let turn = turns.entry(track.clone()).or_insert(0);
+            *turn += 1;
+            *turn
+        });
         Self {
             races,
             next: 0,

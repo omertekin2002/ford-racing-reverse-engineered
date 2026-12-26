@@ -34,6 +34,9 @@ pub(crate) fn two_prod(a: f64, b: f64) -> (f64, f64) {
     let p = a * b;
     if p.abs() > 1e-280 && a.abs() < 1e280 && b.abs() < 1e280 && p.abs() < 1e290 {
         dekker(a, b)
+    } else if a == 0.0 || b == 0.0 {
+        // most zeros come here; `mul_add` is a slow function where the processor has no instruction for it
+        (p, 0.0)
     } else if p.is_finite() {
         (p, a.mul_add(b, -p))
     } else {

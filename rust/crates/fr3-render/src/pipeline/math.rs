@@ -1,6 +1,7 @@
 //! Matrices of the renderer: rows right, up, forward, translation; a vector is multiplied from the left. The arithmetic is that of the original (`fr3_base::num`), bit
 //! for bit: on the ground near the camera a corner that is off by the last bit moves the texture by a visible step.
 
+use fr3_base::num::{mul_add_s, product};
 use fr3_base::{Mat, Vec3, Vec4, r};
 
 /// A 4x4 matrix in the original's layout.
@@ -19,13 +20,17 @@ impl M4 {
     /// `self * other`: first `self`, then `other` (0x42c880).
     #[must_use]
     pub fn then(&self, other: &Self) -> Self {
-        Self(self.0.map(|row| {
-            std::array::from_fn(|c| {
+        let mut out = [[0.0; 4]; 4];
+        for (row, out) in self.0.iter().zip(&mut out) {
+            for (c, out) in out.iter_mut().enumerate() {
                 // 0x42c5b0 stores every partial sum
-                let sum = (r(row[0]) * other.0[0][c]).s();
-                (1..4).fold(sum, |sum, i| (r(row[i]) * other.0[i][c] + sum).s())
-            })
-        }))
+                let sum = product(row[0], other.0[0][c]).s();
+                let sum = mul_add_s(row[1], other.0[1][c], sum);
+                let sum = mul_add_s(row[2], other.0[2][c], sum);
+                *out = mul_add_s(row[3], other.0[3][c], sum);
+            }
+        }
+        Self(out)
     }
 
     /// Rows become columns (0x42c4a0): the form in which matrices go into constant registers.

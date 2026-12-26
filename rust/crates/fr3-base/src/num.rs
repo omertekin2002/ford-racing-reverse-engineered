@@ -46,6 +46,23 @@ fn chop(v: f64, e: f64) -> Real {
     Real(f64::from_bits(v.to_bits() - u64::from(up)))
 }
 
+/// `r(a) * b`: the product of two variables needs no rounding.
+#[inline]
+pub fn product(a: f32, b: f32) -> Real {
+    Real(f64::from(a) * f64::from(b))
+}
+
+/// `(r(a) * b + c).s()`, the step of all products of matrices, in fewer instructions.
+#[inline]
+pub fn mul_add_s(a: f32, b: f32, c: f32) -> f32 {
+    let (sum, error) = two_sum(f64::from(a) * f64::from(b), f64::from(c));
+    let stored = sum as f32;
+    // how far the nearest f32 is from the exact sum: it is one step too far from zero when both have the same sign
+    let off = (f64::from(stored) - sum) - error;
+    let up = ((off > 0.0) & (stored > 0.0)) | ((off < 0.0) & (stored < 0.0));
+    f32::from_bits(stored.to_bits() - u32::from(up))
+}
+
 /// The exponential of a stack value of up to 64 bits.
 fn exp_x87(x: Dd) -> f64 {
     // log2(e) truncated to the 64 bits of the stack

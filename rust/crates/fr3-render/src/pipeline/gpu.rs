@@ -424,6 +424,47 @@ pub enum Pixels<'a> {
     Dxt3(Vec<&'a [u8]>),
 }
 
+/// A quick hash for the keys that are looked up with every draw.
+#[derive(Clone, Copy, Default)]
+struct Quick(u64);
+
+impl std::hash::Hasher for Quick {
+    fn finish(&self) -> u64 {
+        // the table takes its place from the low bits
+        self.0 ^ self.0 >> 32
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for part in bytes.chunks(8) {
+            let mut word = [0; 8];
+            word[..part.len()].copy_from_slice(part);
+            self.write_u64(u64::from_le_bytes(word));
+        }
+    }
+
+    fn write_u8(&mut self, x: u8) {
+        self.write_u64(x.into());
+    }
+
+    fn write_u32(&mut self, x: u32) {
+        self.write_u64(x.into());
+    }
+
+    fn write_u64(&mut self, x: u64) {
+        self.0 = (self.0.rotate_left(5) ^ x).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+
+    fn write_usize(&mut self, x: usize) {
+        self.write_u64(x as u64);
+    }
+
+    fn write_isize(&mut self, x: isize) {
+        self.write_u64(x as u64);
+    }
+}
+
+type QuickMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<Quick>>;
+
 /// The device with all textures, meshes, targets and pipelines.
 pub struct Gpu {
     /// Device.
@@ -436,10 +477,10 @@ pub struct Gpu {
     modules: Vec<wgpu::ShaderModule>,
     /// Sources of the modules, without the common part.
     sources: Vec<&'static str>,
-    pipelines: HashMap<PipelineKey, wgpu::RenderPipeline>,
+    pipelines: QuickMap<PipelineKey, wgpu::RenderPipeline>,
     textures: Vec<Option<TextureEntry>>,
     samplers: HashMap<Sampler, wgpu::Sampler>,
-    stages: HashMap<StageKey, wgpu::BindGroup>,
+    stages: QuickMap<StageKey, wgpu::BindGroup>,
     meshes: Vec<Option<MeshEntry>>,
     targets: Vec<TargetEntry>,
     constants: wgpu::Buffer,
@@ -447,6 +488,8 @@ pub struct Gpu {
     constants_stride: usize,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
+    /// Constants, vertices and indices of the frame before: the next one takes their memory.
+    spare: (Vec<u8>, Vec<u8>, Vec<u32>),
 }
 
 impl Gpu {
@@ -507,10 +550,10 @@ impl Gpu {
             pipeline_layout,
             modules: Vec::new(),
             sources: Vec::new(),
-            pipelines: HashMap::new(),
+            pipelines: QuickMap::default(),
             textures: Vec::new(),
             samplers: HashMap::new(),
-            stages: HashMap::new(),
+            stages: QuickMap::default(),
             meshes: Vec::new(),
             targets: Vec::new(),
             constants,
@@ -518,6 +561,7 @@ impl Gpu {
             constants_stride,
             vertices: frame_buffer(device, wgpu::BufferUsages::VERTEX, 1 << 16),
             indices: frame_buffer(device, wgpu::BufferUsages::INDEX, 1 << 12),
+            spare: Default::default(),
         };
         gpu.module("");
         gpu.texture("white", [8, 8], &Pixels::Rgba(vec![vec![255; 256]]));
@@ -970,11 +1014,12 @@ impl<'g> Frame<'g> {
     /// Starts a frame whose main target has this size.
     pub fn new(gpu: &'g mut Gpu, size: [u32; 2]) -> Self {
         gpu.resize(Target::MAIN, [size[0].max(1), size[1].max(1)]);
+        let (constants, vertices, indices) = std::mem::take(&mut gpu.spare);
         Self {
             gpu,
-            constants: Vec::new(),
-            vertices: Vec::new(),
-            indices: Vec::new(),
+            constants,
+            vertices,
+            indices,
             passes: Vec::new(),
             stats: Stats::default(),
             pass: 0,
@@ -1246,7 +1291,7 @@ impl<'g> Frame<'g> {
     }
 
     /// Submits everything. `present` gets the main target as a picture of `format`, if given.
-    pub fn finish(self, present: Option<(&wgpu::TextureView, wgpu::TextureFormat)>) -> Stats {
+    pub fn finish(mut self, present: Option<(&wgpu::TextureView, wgpu::TextureFormat)>) -> Stats {
         let gpu = self.gpu;
         let mut stats = self.stats;
         stats.passes = self.passes.len();
@@ -1285,6 +1330,10 @@ impl<'g> Frame<'g> {
             encode_present(gpu, &mut encoder, view, format);
         }
         gpu.queue.submit([encoder.finish()]);
+        self.constants.clear();
+        self.vertices.clear();
+        self.indices.clear();
+        gpu.spare = (self.constants, self.vertices, self.indices);
         stats
     }
 }
