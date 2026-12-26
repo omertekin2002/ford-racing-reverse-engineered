@@ -535,7 +535,7 @@ mod linux {
                         Ok((lines, digest)) => {
                             report.worlds += 1;
                             recording.worlds.push((report.passes as u32, digest));
-                            if lines.is_empty() && digest != lockstep::digest_of_world(&own) {
+                            if lines.iter().all(|l| is_nothing(l)) && digest != lockstep::digest_of_world(&own) {
                                 report.note("digest: of worlds without a difference", &mut kinds);
                             }
                             for line in lines.iter().filter(|l| !is_nothing(l)) {

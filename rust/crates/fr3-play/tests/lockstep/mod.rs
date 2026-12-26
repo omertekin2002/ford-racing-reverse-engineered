@@ -104,7 +104,7 @@ pub fn digest_of_world(w: &World) -> u32 {
             }
             h.floats(&[c.progress, c.speed, c.rpm, c.steer_angle, c.race_time, c.brake_flare]);
             h.floats(&c.wheel_spin);
-            h.floats(&c.view_opacity);
+            h.floats(&c.camera_opacity);
             for v in [c.visible, c.control, c.place.into(), c.lap.into(), c.boosts.into()] {
                 h.int(v);
             }
