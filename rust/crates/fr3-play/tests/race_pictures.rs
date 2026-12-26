@@ -160,7 +160,10 @@ impl Player {
             player.tick();
             player.draw(true);
         }
+        // the plugin counts the time from its last picture, or its first one, on
+        let dt = std::mem::replace(&mut player.world.clock.tick_dt, 0.0);
         whole::adopt(&mut player.world, &original);
+        player.world.clock.tick_dt = dt;
         player.row = player.int("row") as i32;
         if let (Some(renderer), Some(sun)) = (&mut player.renderer, player.spec["sun"].as_array()) {
             // on a track without a sun it is that of the race before
@@ -283,17 +286,26 @@ impl Player {
     }
 
     fn tick(&mut self) {
+        let from_the_start = self.int("age") == 0;
         let w = &mut self.world;
         w.clock.rate_index = self.row;
         self.between.before_tick(&race_draw(w), w.clock.frozen == 0);
         self.before.clone_from(w);
         game_tick(w);
+        if w.ticks == 1 && from_the_start {
+            // a race that was stopped before its first tick: its second picture had no time for the wheels, which turn in the demo already
+            for (car, before) in w.cars.iter_mut().zip(&self.before.cars) {
+                car.wheel_spin = before.wheel_spin;
+            }
+        }
         self.new_step = true;
         w.output = fr3_sim::world::Output::default();
     }
 }
 
 /// Drives a scene.
+///
+/// Without `write` the original's pictures are the kept ones, with the upper 5 bits of each colour.
 fn play(device: &wgpu::Device, queue: &wgpu::Queue, dir: &Path, name: &str, write: bool) -> Vec<Compared> {
     let mut player = Player::new(device, queue, dir, name, std::env::var_os("FR3_RACE_BLIND").is_none());
     let mut out = Vec::new();
@@ -309,11 +321,14 @@ fn play(device: &wgpu::Device, queue: &wgpu::Queue, dir: &Path, name: &str, writ
         let phases = player.phases();
         player.tick();
         let Some(mut numbers) = numbers else { continue };
-        // where water and signs are goes on with the pictures
-        let theirs = player.spec["phases"][tick.to_string()].as_array().into_iter().flatten();
-        for (i, (ours, theirs)) in phases.iter().zip(theirs).enumerate() {
-            if ours.is_some_and(|p| p != theirs.as_f64().unwrap() as f32) {
-                numbers.push(format!("phase {i}: {ours:?} {theirs}"));
+        // where water and signs are goes on with the pictures; the original has another order
+        if let Some(theirs) = player.spec["phases"][tick.to_string()].as_array() {
+            let mut theirs: Vec<_> = theirs.iter().map(|v| v.as_f64().unwrap() as f32).collect();
+            let mut ours: Vec<_> = phases.iter().flatten().copied().collect();
+            theirs.sort_by(f32::total_cmp);
+            ours.sort_by(f32::total_cmp);
+            if player.renderer.is_some() && ours != theirs {
+                numbers.push(format!("phases: {ours:?} {theirs:?}"));
             }
         }
         if player.renderer.is_none() {
@@ -332,7 +347,12 @@ fn play(device: &wgpu::Device, queue: &wgpu::Queue, dir: &Path, name: &str, writ
         }
         let mut counts = [0u32; 3];
         for (a, b) in port.iter().zip(read_png(&path)) {
-            let difference = (0..3).map(|c| a[c].abs_diff(b[c])).max().unwrap();
+            let of = |c: usize| match write {
+                true => a[c].abs_diff(b[c]),
+                // from the nearest colour with these bits
+                false => a[c].abs_diff(a[c].clamp(b[c] << 3, b[c] << 3 | 7)),
+            };
+            let difference = (0..3).map(of).max().unwrap();
             for (count, limit) in counts.iter_mut().zip([0, 2, 8]) {
                 *count += u32::from(difference <= limit);
             }
@@ -352,6 +372,29 @@ fn play(device: &wgpu::Device, queue: &wgpu::Queue, dir: &Path, name: &str, writ
         out.push(c);
     }
     out
+}
+
+/// A race on snow and the attract demo from their first pictures on; more scenes, and what they gave, are in `docs/original/render-world.md` 11.
+#[test]
+fn races_look_like_those_of_the_original() {
+    let Some(_) = common::files() else { return };
+    let Some((device, queue, true)) = common::device() else {
+        return;
+    };
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/race_pictures");
+    for name in ["snow", "demo"] {
+        let compared = play(&device, &queue, &dir, name, false);
+        assert_eq!(compared.len(), 2, "{name}");
+        for c in compared {
+            assert!(c.numbers.is_empty(), "{name}, tick {}: {:?}", c.tick, c.numbers);
+            assert!(
+                c.pixels[1] > 0.9995 && c.pixels[2] > 0.9999,
+                "{name}, tick {}: {:?}",
+                c.tick,
+                c.pixels
+            );
+        }
+    }
 }
 
 /// The scenes of the folder that `FR3_RACE_PICTURES` names.

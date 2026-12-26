@@ -5,6 +5,7 @@ files, drives it with the same controls, draws every step as the game does and c
   PY=~/.local/share/fr3-tools/venv/bin/python
   $PY pictures-standard_live.py N OUTDIR [--size 640x480] [NAME ...]      NAME of SCENES, all without one
   $PY pictures-standard_live.py list
+  $PY pictures-standard_live.py keep OUTDIR NAME TICK ...    test data: tests/data/race_pictures/ of fr3-play, up to the last TICK, pictures with 5 bits a colour
 For each scene: OUTDIR/NAME.json (race, controls, events, ticks of the pictures), NAME.bin (world_dump images of the start and of each tick with a picture: the state
 that it shows), NAME_TICK.png. Ticks count from the loaded race on; those of a scene count from GO.
 Every step makes a picture, as effects, lens flares and boost blur go on from picture to picture. The plugin's own function draws them (P:8590, `addons-plugin.md` 3): 3D and HUD of
@@ -17,6 +18,7 @@ import struct
 import sys
 import importlib.util
 import time
+import zlib
 
 H = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, H + "/..")
@@ -298,10 +300,61 @@ def film(s, name, spec, out, size):
     print(name, f"GO {go}, {n} ticks, {len(seen)} pictures, unchanged {same}, state {g.race_state}", flush=True)
 
 
+def keep(folder, name, *ticks):
+    from PIL import Image
+    from world_dump import Dump
+
+    out = H + "/../../../rust/crates/fr3-play/tests/data/race_pictures/"
+    os.makedirs(out, exist_ok=True)
+    with open(f"{folder}/{name}.json") as f:
+        head = json.load(f)
+    head["last"], head["pictures"] = int(ticks[-1]) + 1, list(map(int, ticks))
+    head["drives"] = [d for d in head["drives"] if d[0] + head["go"] < head["last"]]
+    head["phases"] = {k: v for k, v in head.get("phases", {}).items() if k in ticks}
+    with open(f"{out}/{name}.json", "w") as f:
+        json.dump(head, f, separators=(",", ":"))
+        f.write("\n")
+    with open(f"{folder}/{name}.bin", "rb") as f:
+        raw = zlib.decompress(f.read()[4:])
+    at = 8
+
+    def take(n):
+        nonlocal at
+        at += n
+        return raw[at - n : at]
+
+    def word():
+        return struct.unpack("<I", take(4))[0]
+
+    # runs that differ from the first state, over a copy of it
+    d, first = Dump.__new__(Dump), None
+    d.states = []
+    for _ in range(word()):
+        state, runs = take(word()).decode(), []
+        for _ in range(word()):
+            place, n = word(), word()
+            runs.append((place, take(n)))
+        if first is None:
+            first = runs
+            d.ranges = [(a, len(x)) for a, x in runs]
+        data = [bytearray(x) for _, x in first]
+        for place, x in runs:
+            i = next(i for i, (a, n) in enumerate(d.ranges) if a <= place < a + n)
+            b = place - d.ranges[i][0]
+            data[i][b : b + len(x)] = x
+        if state == "start" or state in ticks:
+            d.states.append((state, [bytes(x) for x in data]))
+    d.save(f"{out}/{name}.bin")
+    for t in ticks:
+        Image.open(f"{folder}/{name}_{t}.png").convert("RGB").point(lambda v: v >> 3).save(f"{out}/{name}_{t}.png", optimize=True)
+
+
 def main():
     from navigate import Game
 
     a = sys.argv[1:]
+    if a[:1] == ["keep"]:
+        return keep(*a[1:])
     if a[:1] == ["list"]:
         return print(*SCENES)
     size = "640x480"
