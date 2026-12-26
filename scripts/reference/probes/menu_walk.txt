@@ -1,0 +1,272 @@
+Ways through the menus for menu_walk.py. The words are explained in rust/crates/fr3-play/examples/menu_walk.rs.
+Every place of a way is watched in every pass, so also each opening, each move of the focus and each closing.
+
+== new   from the title without a save file to a new driver and once through all pages that he finds
+@title 130 Return
+@driver_select module=12 40 Down Down Down Up Up Up Escape c Return
+@name_entry module=9 40 Left Down 'Ann' BackSpace 10 Return
+@settings module=13 40 Down Right Left Up Left Right Escape
+@name_again module=9 40 'Bea' Return
+@settings_again module=13 40 Return
+@main module=19 60 Down Down Down Down Down Down Up Up Up Up Up Up
+@exit_question Up Up Return 30 Right Left Escape Return 30
+@to_single Down Down Return
+@single module=61 60 Down Down Down Down Down Up
+@save_game Return module=61
+@single_again 60 Up Up Up Up
+@competition Return
+@competition_help module=7 60 Return 30
+@competition_cups Right Down Right Right Up Right Right Right Down Left Left Up Left Left Left Return
+@competition_details module=6 60 c 30 Down Escape
+@competition_again module=7 30 Escape
+@to_challenge module=61 30 Down Return
+@challenge_help module=2 60 Return 30
+@challenge_themes Down Down Down Down Down Down Down Up Up Up Up Return
+@challenge_cars 60 Right Right Right Right Left Left Left Return 40
+@instructions 60
+@instructions 60 Right Right Right Left Left Left Down Up Return 24 Up Down Escape
+@challenge_back module=2 60 Escape
+@theme_back 60 Escape
+@collection module=61 30 Down Return
+@mode_help module=3 60 Return 40
+@modes Right Right Right Right Right Right Right Right Right Right Right Left Left Return
+@classes module=1 60 Up Up Down Return Down Down Return
+@cars 90 Right Right Down Right Up c 40 Escape 60 Escape
+@modes_back module=3 40 Escape
+@details module=61 30 Down Return
+@details_open module=8 60 Down Down Down Return
+@summary module=14 90 Escape
+@details_2 module=8 30 Down Return
+@records module=74 60 Right Right Down Down Left Up c Escape
+@details_3 module=8 30 Down Return
+@trophies module=64 90 Down Down Return 30 Right Left Down Escape 30 Escape
+@details_end module=8 30 Escape
+@single_end module=61 30 Escape
+@change_profile module=19 40 Down Down Down Return
+@drivers module=12 60 Down Up c 40 Right Left Return
+@drivers_end 40 Return
+@end module=19 60
+
+== options   every page of the options; save half
+@title 130 Return
+@drivers module=12 60 Down c 40 Left Right Return 20
+@driver_1 Up Return
+@main module=19 60 Down Down Return
+@options module=42 60 Down Down Down Down Down Up Up Up Up Up Return
+@game module=51 60 Down Right Left Up Right Right Return Escape
+@to_audio module=42 40 Down Return
+@audio module=43 60 Left Left Left Down Right Right Right Right Right Down Left Down Right Up Return Escape
+@to_display module=42 40 Down Return
+@display module=50 60 Right Right Down Right Left Up Escape
+@to_credits module=42 40 Down Down Return
+@credits module=49 400 Escape
+@to_controls module=42 40 Up Return
+@player module=46 60 Down Up Return
+@device module=48 60 Down Down Up Return
+@mapping module=44 60 Down Down Down Down Down Down Down Down Down Down Up Up
+@assign Return 30 k:3+40 Down Return 30 k:3+40 Up Return 30 Right:3+40 Escape
+@player_again module=46 40 Return
+@device_pad module=48 60 Up Right 40 Down Right Right Down Down Up Return
+@pad_mapping module=44 60 Down Return 40 Escape:3+30 Escape
+@player_pad module=46 40 Return
+@device_pad_2 module=48 60 Down Return
+@settings module=47 60 Down Right Right Left Down Right Down Right Up Up Up
+@settings_calibrate 20 Escape
+@device_end module=48 40 Escape
+@player_2 module=46 40 Down Return
+@device_2 module=48 60 Up Right Right Down Down Escape
+@player_end module=46 40 Escape
+@options_end module=42 40 Escape
+@end 80
+
+== details   summary, records, trophies; save half or all
+@title 130 Return
+@drivers module=12 60 Return
+@main module=19 60 Return
+@single module=61 60 Down Down Down Return
+@details module=8 60 Return
+@summary module=14 90 Escape
+@to_records module=8 30 Down Return
+@records module=74 60 Right Right Right Left Left Left Left Down Down Down Up Up Next Prior c 30 Escape
+@to_trophies module=8 30 Down Return
+@trophies module=64 90 Return 40 Right 40 Right 40 Right:120+40 Down 40 Left 40 Up 40 Escape 40
+@shields Down Return 40 Right Right 40 Right Right Right Right Escape 40
+@cups Down Return 40 Right Right 40 Right Right Down 40 Right:90+40 Escape 40
+@big Down Return 40 Right 40 Right 60 Right 40 Escape 40 Down Escape
+@end module=8 30 Escape
+
+== competition   the pages of the competitions with one in progress; save half or all
+@title 130 Return
+@drivers module=12 60 Return
+@main module=19 60 Return
+@single module=61 60 Return
+@cups module=7 60 Right Return 30
+@details module=6 60 c 40 c 40 Escape
+@others module=7 60 Right Right Right Right Up Right Down Return 40
+@box Right Left Escape 20 Right Return
+@after 60 Escape 60 Escape 60
+
+== start_cup   details, car and intros of a cup; save all
+@title 130 Return
+@drivers module=12 60 Return
+@main module=19 60 Return
+@single module=61 60 Return
+@cup_help 60 Return 40
+@cup Right Right Return
+@details module=6 80 Return
+@car module=5 110 Right 40 Left c 40 Down 40 Next 40 Return
+@intro 60
+
+== challenge   themes and cars; save half or all
+@title 130 Return
+@drivers module=12 60 Return
+@main module=19 60 Return
+@single module=61 60 Down Return
+@themes module=2 60 Return:3+40 Down Down Down Down Down Down Down Return
+@cars 80 Right Right Right Right Return 60 Escape 60
+@theme_2 Down Down Return 80 Right Right Return 60 Escape 60
+@theme_3 Down Down Return 80 Left Return 60
+@instructions 100 Right Right Left Return Return 30
+
+== setup   a race of the collection chosen page by page; save all
+@title 130 Return
+@drivers module=12 60 Return
+@main module=19 60 Return
+@single module=61 60 Down Down Return
+@help module=3 60 Return 40
+@modes Right Right Left Left Return
+@classes module=1 60 Down Down Down Down Down Down Down Up Up Return
+@cars 120 Right 60 Right 60 Right:60+60 Down 60 c 40 c 60 Next 60 Prior 60 Up 40 Return
+@locations module=63 60 Down Down Down Up Return
+@tracks 90 Right Right Right Down 40 Right Up Next 40 Escape 60 Down Return 90 Return
+@race_options module=57 60 Right Right Down Right Down Left Left Down Right Down Right Up Up Escape
+@back 100 Escape 80 Escape 80 Escape 60
+
+== split   setup of a race for two and the pages of the network; save all
+@title 130 Return
+@drivers module=12 60 Return
+@main module=19 60 Down Return
+@multi module=20 60 Down Up Return
+@help module=27 60 Return 40
+@modes Right Right Right Right Right Right Right Right Right Return
+@classes module=1 60 Down Return
+@cars_1 110 Right 40 c 40 Return
+@cars_2 110 Right Right 60 Return
+@locations module=63 60 Return 90
+@tracks Right 40 Return
+@race_options module=57 60 Down Right Down Right Down Right Down Right Down
+@back Escape 60 Escape 60 Escape 60 Escape 60 Escape 60 Escape 60 Escape 60 Escape 60
+@end 30
+
+== network   the pages of the network game; save all
+@title 130 Return
+@drivers module=12 60 Return
+@main module=19 60 Down Return
+@multi module=20 60 Down Return
+@net 90 Down Down Up Return
+@create 120 Down Right Down Right Down Right Down Right Down Right Down Escape
+@net_2 60 Down Return
+@search 200 Down Return 60 Escape 60 Escape 60
+@end 30
+
+== race   a quick race with its pause menu, all pages over the race, results and the end; save all
+@title 130 Return
+@drivers module=12 60 Return
+@main module=19 60 Up Return
+@race raceState=3 30 Escape
+@pause module=53 60 Down Down Down Down Down Up Up Up Return
+@rules module=52 60 Escape
+@pause_2 module=53 30 Down Return
+@options module=42 60 Down Return
+@display module=50 60 Right Left Down Escape
+@options_2 module=42 30 Up Return
+@audio module=43 60 Left Right Down Left Right Down Left Right Down Left Right Escape
+@options_3 module=42 30 Escape
+@pause_3 module=53 30 Up Up Return 30 Escape Return
+@pause_4 60 Up Up Return 40 Left Return
+@results module=58 won=1 finished=1 100 Return 90 Return
+@race_end module=56 90 Down Down Down Down Up Up Up Up Up Return
+@main_again module=19 60
+
+== round   the next round of a cup, left with a place; save half
+@title 130 Return
+@drivers module=12 60 Return
+@main module=19 60 Return
+@single module=61 60 Return
+@cups module=7 60 Right Return
+@details module=6 80 Return
+@race raceState=3 30 Escape
+@pause module=53 60 Down Down Down Up Up Up Up Return 40 Left Return
+@results module=58 finished=1 place=1 100 Return 90 Return
+@round module=68 90 Return
+@after 200 Return 200 Return 200
+
+== won   a challenge that is won for the first time: rating and rewards; save half
+@title 130 Return
+@drivers module=12 60 Return
+@main module=19 60 Return
+@single module=61 60 Down Return
+@themes module=2 60 Return 30 Return 30 Down Down Down Down Return
+@cars 80 Return
+@instructions module=23 100 Return Return
+@race raceState=3 30 Escape
+@pause module=53 60 Up Return 40 Left Return
+@results module=58 finished=1 won=1 100 Return 90 Return
+@after 300 Return 300 Return 300 Return 300
+
+== last_challenge   the last challenge is won: rating, token, shield, trophies; save last
+@title 130 Return
+@drivers module=12 60 Return
+@main module=19 60 Return
+@single module=61 60 Down Return
+@themes module=2 60 Return
+@cars 80 Return
+@instructions module=23 100 Right Right Return Return
+@race raceState=3 30 Escape
+@pause module=53 60 Up Return 40 Left Return
+@results module=58 finished=1 won=1 100 Return 90 Return
+@after 300 Return 300 Return 300 Return 300 Return 300 Return 300 Return 300
+
+== last_round   the last cup is won: standings, end of the cup, rating, cup, trophies; save last
+@title 130 Return
+@drivers module=12 60 Return
+@main module=19 60 Return
+@single module=61 60 Return
+@cups module=7 60 Return
+@details module=6 80 Return
+@race raceState=3 30 Escape
+@pause module=53 60 Up Return 40 Left Return
+@results module=58 finished=1 place=1 100 Return 90 Return
+@round module=68 90 Return
+@after 200 Return 200 Return 200 Return 200 Return 300 Return 300 Return 300 Return 300 Return 300 Return 300
+
+== words   pages with much text but without names of cars, for the other languages (names without a text crash the original); save half
+@title 130 Return
+@drivers module=12 60 Down c 40 Left Right Return 20 Up Return
+@main module=19 60 Up Up Return 40 Return
+@to_multi 30 Down Down Down Return
+@multi module=20 60 Return
+@split_help module=27 60 Return 40
+@split_modes Right Right Right Right Right Right Right Right Right Right Escape
+@multi_2 module=20 60 Escape
+@options_way module=19 60 Down Return
+@options module=42 60 Return
+@game module=51 60 Down Right Left Up Right Right Escape
+@to_audio module=42 40 Down Return
+@audio module=43 60 Down Down Down Escape
+@to_display module=42 40 Down Return
+@display module=50 60 Right Right Down Right Escape
+@to_controls module=42 40 Down Return
+@player module=46 60 Return
+@device module=48 60 Down Return
+@mapping module=44 60 Return 30 space:3+40 Escape 40 Return 40
+@conflict 20 Escape 30
+
+== keys   the names of all keys on BUTTON MAPPING; save half
+@title 130 Return
+@drivers module=12 60 Return
+@main module=19 60 Down Down Return
+@options module=42 60 Up Up Return
+@player module=46 60 Return
+@device module=48 60 Down Return
+@mapping module=44 60 EVERY_KEY Down EVERY_KEY
