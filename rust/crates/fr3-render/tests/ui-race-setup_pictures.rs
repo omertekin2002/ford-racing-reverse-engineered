@@ -64,7 +64,7 @@ impl Player {
             Profile::new(&self.career.content)
         };
         profile.level = number(state, "level");
-        profile.catch_up = number(state, "catch") != 0;
+        profile.catch_up = u8::from(number(state, "catch") != 0);
         profile.help_seen = [number(state, "help"); 5];
         for line in &self.records {
             if let Some(name) = line.strip_prefix("name ") {
@@ -74,7 +74,7 @@ impl Player {
             let f: Vec<&str> = line.split(' ').collect();
             let int = |i: usize| f[i].parse::<i32>().unwrap();
             let row = &mut self.career.records[0].places[(int(1) * 8 + int(2)) as usize][int(3) as usize];
-            (row.used, row.time, row.car) = (true, int(4), int(5));
+            (row.used, row.time, row.car) = (1, int(4), int(5));
             row.name.set(f[6]);
         }
         self.career.profiles[0] = profile;
