@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use common::FORMAT;
+use fr3_api::draw::{PropDraw, PropModel, RaceDraw};
 use fr3_api::ui2d::{DrawList, Layer, Prim};
 use fr3_base::mem::Image;
 use fr3_career::content::Content;
@@ -92,8 +93,28 @@ fn messages(text: &str) -> Overlay {
     out
 }
 
-/// A picture: tick, parts of the pixels that are equal, that differ by at most 2, and by at most 16.
-type Row = (u32, [f64; 3]);
+/// A picture: tick, parts of the pixels that are equal, that differ by at most 2, and by at most 16, and what it shows.
+type Row = (u32, [f64; 3], String);
+
+/// What there is to see besides track, cars and HUD.
+fn shown(draw: &RaceDraw, world: &World) -> String {
+    let mut out = String::new();
+    let mut add = |what: &str, number: usize| {
+        if number > 0 {
+            out += &format!(", {what} {number}");
+        }
+    };
+    add("blur", draw.views.iter().filter(|v| v.boost_blur > 0.0).count());
+    add("streaks", draw.views.iter().filter(|v| v.streaks > 0.0).count());
+    add("line", draw.racing_line.iter().filter(|l| !l.is_empty()).count());
+    add("markers", draw.cars.iter().filter(|c| c.marker.is_some()).count());
+    add("faded cars", draw.cars.iter().filter(|c| c.opacity[0] < 1.0).count());
+    let flames = draw.cars.iter().filter(|c| c.exhaust_flame > 0).count();
+    add("flames", flames);
+    add("movable objects", draw.props.iter().filter(|p| p.visible).count());
+    add("messages", world.overlay.pictures.len());
+    out
+}
 
 /// Draws the states of a race.
 fn compare(device: &wgpu::Device, queue: &wgpu::Queue, dir: &Path, name: &str, write: bool) -> Vec<Row> {
@@ -160,7 +181,12 @@ fn compare(device: &wgpu::Device, queue: &wgpu::Queue, dir: &Path, name: &str, w
         }
         // the distance line of DRAFTING, which is written once in a second
         world.modes.drafting.shown = distance.take();
-        let draw = race_draw(&world);
+        let mut draw = race_draw(&world);
+        // an image does not say which shape a movable object of the track has
+        let of_track = |p: &PropDraw| matches!(p.model, PropModel::Track(_) | PropModel::TrackPart(..));
+        draw.props.retain(|p| !of_track(p));
+        draw.props
+            .extend(scene.draw.props.iter().filter(|p| of_track(p)).cloned());
         if let Some(sun) = own_text.lines().find_map(|l| l.strip_prefix("#sun ")) {
             let sun: Vec<f32> = sun.split(' ').map(|w| w.parse().unwrap()).collect();
             renderer.set_sun([sun[0], sun[1], sun[2]]);
@@ -209,7 +235,11 @@ fn compare(device: &wgpu::Device, queue: &wgpu::Queue, dir: &Path, name: &str, w
                 *count += u32::from(difference <= most);
             }
         }
-        out.push((*tick, counts.map(|n| f64::from(n) / original.len() as f64)));
+        out.push((
+            *tick,
+            counts.map(|n| f64::from(n) / original.len() as f64),
+            shown(&draw, &world),
+        ));
     }
     out
 }
@@ -241,8 +271,8 @@ fn pictures_of_the_special_modes_equal_those_of_the_original() {
             .collect();
         names.sort();
         for name in names {
-            for (tick, [equal, close, near]) in compare(&device, &queue, &dir, &name, write) {
-                println!("{name} {tick}: {equal:.4} equal, {close:.4} within 2, {near:.5} within 16");
+            for (tick, [equal, close, near], shown) in compare(&device, &queue, &dir, &name, write) {
+                println!("{name} {tick}: {equal:.4} equal, {close:.4} within 2, {near:.5} within 16{shown}");
                 shots += 1;
                 if equal < 0.99 || close < 0.999 {
                     failed.push(format!("{name} {tick}"));
