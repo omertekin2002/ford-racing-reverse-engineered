@@ -135,9 +135,13 @@ impl Setup {
     }
 }
 
-/// What goes on from race to race and is not part of a [`Setup`]: the functions of the boost buttons. Call it for a new race when there was one before.
+/// What goes on from race to race and is not part of a [`Setup`]: the functions of the boost buttons, and the note that a replay was watched, until the next
+/// recording begins. Call it for a new race when there was one before.
 pub fn carry_on(w: &mut World, old: &World) {
     modes::carry_on(w, old);
+    if w.clock.replay_request == replay::request::NONE && old.clock.replay_request == replay::request::WATCHED {
+        w.clock.replay_request = old.clock.replay_request;
+    }
 }
 
 /// Ends of the ten lap segments, for the [`Setup`] of the next race (0x592250).

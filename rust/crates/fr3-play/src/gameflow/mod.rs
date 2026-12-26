@@ -313,6 +313,7 @@ impl Game {
         }
         // whoever watches gives the original the keys of this moment
         let taken = watched.then(|| self.host.take_input());
+        self.put_cars();
         let row = self.race_pictures().await;
         self.skip = false;
         self.passes += 1;
@@ -461,6 +462,8 @@ impl Game {
     /// The end of a pass in which the loaded race stands still.
     fn stand(&mut self, row: usize) {
         if let Some(live) = &mut self.live {
+            // 0x4f9210
+            live.world.clock.replay_rate_index = 0;
             fr3_sim::tick::standing_pass(&mut live.world, row);
             live.draw.views = fr3_sim::camera::views(&live.world);
         }

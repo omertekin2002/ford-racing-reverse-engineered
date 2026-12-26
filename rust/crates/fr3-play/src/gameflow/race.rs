@@ -351,6 +351,24 @@ impl Game {
         self.sound.race(&race);
     }
 
+    /// Carries out [`Force::Put`] and [`Force::Way`], before the pictures of the pass: they turn the wheels.
+    pub(super) fn put_cars(&mut self) {
+        let mut state = self.host.state_mut();
+        let Some(live) = &mut self.live else { return };
+        let own = live.world.session.players[0];
+        state.forced.retain(|&force| {
+            let (car, laps, speed) = match force {
+                Force::Put(car, laps, speed) => (Some(CarId::new(car)), laps, speed),
+                Force::Way(laps, speed) => (own, laps, speed),
+                _ => return true,
+            };
+            if let Some(car) = car {
+                create::place_car(&mut live.world, car, laps, 0.0, speed);
+            }
+            false
+        });
+    }
+
     /// Carries out [`Force`].
     pub(super) fn force_results(&mut self) {
         let mut state = self.host.state_mut();
@@ -359,14 +377,6 @@ impl Game {
         {
             create::place_car(&mut live.world, own, laps, 0.0, speed);
             state.forced.clear();
-        }
-        if let Some(live) = &mut self.live {
-            state.forced.retain(|&force| {
-                if let Force::Put(car, laps, speed) = force {
-                    create::place_car(&mut live.world, CarId::new(car), laps, 0.0, speed);
-                }
-                !matches!(force, Force::Put(..))
-            });
         }
         if let (Some(live), Some(&Force::Left(left))) = (&mut self.live, state.forced.first()) {
             live.world.network.time_left = left;
