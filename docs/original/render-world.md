@@ -504,7 +504,23 @@ Track light L, colour, ambient: DESA (-0.81954, -0.41672, 0.39332) 65b2b2b2 604c
 
 **Frame size** (draw calls in one frame of the race view): JAPBF about 330 mesh draws; the full call logs can be made again with the trace script.
 
-## 11. Not determined
+## 11. Whole races compared
+
+`scripts/reference/probes/pictures-standard_live.py` lets the plugin's own function (P:8590) draw every step of a race of the running original and keeps some of the pictures with the state that they
+show; `fr3-play/tests/race_pictures.rs` makes the same race from the files, drives it with the same controls and draws every step with HUD, shadows, reflections, effects and lens flares, nothing left out.
+
+| 640x480, 34 scenes on 30 tracks, 470 pictures | 1280x720, 5 scenes on 5 more tracks, 60 pictures |
+|---|---|
+| intro, countdown, GO, driving, ramming, cars thrown about, the finish; every camera and both looks behind; RACING, ELIMINATION with the player out, DUEL, TIMEATTACK, a race of the COLLECTION; four replays with F2, the attract demo; snow, dust, spray, sun and lamp flares, water, skid marks, props | the same with snow, bonnet view, ELIMINATION, dust and looks behind |
+| 99.993 % of the pixels within 2 of 255 on average, 99.85 % in the worst picture | 99.982 %, 99.81 % |
+
+The numbers of the world are equal bit for bit in every picture.
+
+What still differs are single pixels where two surfaces lie in one plane (crossed leaves of trees, lamp glasses, the pin stripes of SUPERCHIEF, at most 0.15 % of a picture; which of them wins changes from step to step in the original too) and 1 or 2 of 255 on near
+ground: roundings of the two rasterisers. A track without a sun of its own shows the glint of the race before (4.7), so the probe hands its place over.
+In the pictures between two steps the smoke of the exhausts begins where the car was drawn last, which depends on the display; so the particles of two runs of the original are never the same there.
+
+## 12. Not determined
 
 * What the unused part bits (f & 0x20, g bits 0x02, 0x04, 0x10..0x80) meant to the exporter: UNVERIFIED. No drawing code reads them.
 * Particles, smoke, skid marks, snow, sparks, leaves, speed streaks and boost blur are in `effects.md`; two-player views in `multiplayer.md` (§3).

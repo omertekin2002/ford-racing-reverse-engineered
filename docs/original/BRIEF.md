@@ -21,6 +21,7 @@
   Take a number nobody has (`ls artifacts/reference/inst`): `start` stops what runs under it, and refuses if another live script owns it.
 - Pictures of single steps of a race: call `g.every_step_draws()` first and save with `g.presented(PATH)`. Otherwise the plugin leaves the drawing out while the game is behind real
   time, and after any pause `step(1)` + `shot()` gives an OLD frame. A scene that stands still for 9 or more steps is not affected. Never compare a picture without checking that it changed.
+  With `every_step_draws` the exe draws the 3D before the tick and the HUD behind it: the HUD is one step ahead. What the player sees, both of the same step, is drawn by the plugin's own function P:8590: `probes/pictures-standard_live.py` calls it after each step.
 - `emu.py` (run with `~/.local/share/fr3-tools/venv/bin/python`) call any original function on a snapshot or on the
   static image: the way to get exact numbers and test vectors. A race snapshot: `artifacts/reference/snap_race0`
   (quick race, about 3 s in, 640x480, no-one paused). Snapshots are ~700 MB: delete yours when done.

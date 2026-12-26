@@ -88,7 +88,9 @@ SCENES = dict(
     replay=scene("JAPCF", "COBRA_1999", ticks=420, laps=1, replay=[[60, "view"], [130, "view"], [200, "view"], [300, "view"], [360, "view"], [420, "view"]]),
     replay_snow=scene("ALASAF", "F250SD", style="wild", ticks=420, replay=[]),
     replay_town=scene("NTOWN2R", "INDIGO", style="ram", ticks=420, replay=[]),
-    halfway=dict(scene("PACCR", "COBRA", style="wild", ticks=480, events=VIEWS), part=0.5),
+    # (the smoke of the exhausts begins where a car was drawn: the generator of the particles goes another way, so a track without dust)
+    halfway=dict(scene("FUKUOKA", "PANOZ_GTR1", ticks=600, events=VIEWS), part=0.5),
+    ghost=scene("OVAL1F", "FORD_GT", "TIMEATTACK", laps=3, ai=0, ticks=720, events=[[60, "place", 0, 1.0, 0.0, 40.0], [240, "place", 0, 0.96875, 0.0, 40.0], [420, "place", 0, -0.03125, 0.0, 30.0]]),
     # wide pictures
     wide_snow=scene("ALASCR", "ESCORT_RS_RALLY", style="boost", ticks=360),
     wide_bayou=scene("BAYC", "GALAXY_64", ticks=360, camera=1),
