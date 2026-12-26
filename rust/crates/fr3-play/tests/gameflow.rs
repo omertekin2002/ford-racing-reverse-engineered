@@ -218,8 +218,8 @@ fn focus() {
     std::fs::remove_dir_all(&out).unwrap();
 }
 
-/// Loading, intro, countdown: 6.2748 s of game time from the loaded race to GO, for a race and for its RESTART. The original (`gameflow_focus.py`,
-/// ticks before GO): one tick of 0.0333 s, as the pass before counts as 1/30 s, then 376 of 0.0166 s with a watch that can miss one.
+/// Intro and countdown: 6.2583 s of game time from the loaded race to GO, for a race and for its RESTART: one tick of 0.0333 s, as the pass before counts
+/// as 1/30 s, then 375 of 0.0166 s (`lockstep.py`).
 #[test]
 fn start_of_a_race() {
     let script = "wait module=62; sleep 1; key Return; wait module=12; sleep 1.5; key Return; wait module=19; sleep 2
@@ -235,10 +235,9 @@ fn start_of_a_race() {
         let go = dumped(&out, name);
         let loaded = log.iter().rfind(|s| s["stage"] == 10 && time(s) < time(&go)).unwrap();
         let seconds = time(&go) - time(loaded);
-        assert!(
-            (seconds - (0.0333 + 376.0 * 0.0166)).abs() < 0.0166,
-            "{name}: {seconds}"
-        );
+        // the pass that loads the race has a tick of the menus, but not after a pause
+        let seconds = if name == "go" { seconds - 0.0166 } else { seconds };
+        assert!((seconds - (0.0333 + 375.0 * 0.0166)).abs() < 0.001, "{name}: {seconds}");
         assert_eq!(go["ticks"], 376, "{name}");
     }
     std::fs::remove_dir_all(&out).unwrap();

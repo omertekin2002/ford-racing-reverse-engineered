@@ -122,6 +122,7 @@ fn at_program_start(e: &mut Effects, rng: &mut Lcg) {
     e.sparks = sparks::start(rng);
     e.thrown = leaves::ring(rng);
     e.streaks = streaks::start(rng);
+    e.streak_views.iter_mut().for_each(|v| v.colour = 0xff00_0000);
 }
 
 /// The effects of a program that has just started, without a track. They go on by [`idle`] and into the first race by [`Before`].
@@ -195,6 +196,9 @@ pub fn create_after(w: &mut World, set: &EffectSet, before: Option<Before>) {
     if let Some(Before { effects: old, again }) = before {
         (e.snow, e.sparks, e.thrown, e.streaks) = (old.snow, old.sparks, old.thrown, old.streaks);
         (e.blur_phase, e.share_counter) = (old.blur_phase, old.share_counter);
+        for (new, old) in e.streak_views.iter_mut().zip(&old.streak_views) {
+            new.colour = old.colour;
+        }
         if again {
             leaf_boxes = Some(old.leaf_boxes);
             emitters = old.particles;

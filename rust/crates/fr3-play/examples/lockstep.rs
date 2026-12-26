@@ -313,13 +313,10 @@ mod linux {
     fn is_nothing(line: &str) -> bool {
         // fresh memory is filled with 0xdd
         let fresh = line.ends_with(" -1998397200000000000") || line.ends_with(" 3722304989");
-        // the colour of streaks that are off
-        let off = line.starts_with("effects.streak_views") && line.ends_with(".colour: 0 4278190080");
         // the place of an area light in the light that changes is not used, and stays from an earlier race
         let place = line.starts_with("effects.car_lights") && line.contains(".position[");
         // stage and kind are those of the gameflow, which are compared by themselves
         fresh
-            || off
             || place
             || line.starts_with("rng.blur")
             || line.starts_with("flow.stage")
