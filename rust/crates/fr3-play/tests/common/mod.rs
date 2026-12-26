@@ -1,4 +1,5 @@
 //! What the tests of the whole game share.
+#![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
 
@@ -46,6 +47,12 @@ pub fn saved(data: &Value) -> Vec<u8> {
 
 /// A graphics card that accepts everything and draws nothing.
 pub fn card(size: [u32; 2]) -> Card {
+    let (device, queue) = no_device();
+    Card::new(device, queue, "none".to_owned(), size)
+}
+
+/// The same without a picture.
+pub fn no_device() -> (wgpu::Device, wgpu::Queue) {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::NOOP,
         backend_options: wgpu::BackendOptions {
@@ -58,6 +65,5 @@ pub fn card(size: [u32; 2]) -> Card {
         ..wgpu::InstanceDescriptor::new_without_display_handle()
     });
     let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
-    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
-    Card::new(device, queue, "none".to_owned(), size)
+    pollster::block_on(adapter.request_device(&Default::default())).unwrap()
 }
