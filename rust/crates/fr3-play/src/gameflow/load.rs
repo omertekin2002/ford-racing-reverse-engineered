@@ -11,6 +11,7 @@ use fr3_formats::{dxt, scene, xbx};
 use fr3_sim::collision::props;
 use fr3_sim::create::{Gate, ModeShapes, Setup};
 use fr3_sim::data::{CameraRecord, CameraSet, CarModel, EffectSet, PropModel, records, track_line};
+use fr3_sim::effects::Before;
 use fr3_sim::effects::files::{car_model, effect_set};
 use fr3_sim::modes::tokens;
 use fr3_sim::replay::Recording;
@@ -85,6 +86,8 @@ pub struct Around {
     pub tick_dt: f32,
     /// See [`Setup::demo`].
     pub demo: bool,
+    /// See [`Setup::before`].
+    pub before: Option<Before>,
     /// See [`Setup::replay`].
     pub replay: Option<Recording>,
 }
@@ -313,6 +316,7 @@ impl Loader {
             window: around.window,
             tick_dt: around.tick_dt,
             demo: around.demo,
+            before: around.before,
             replay: around.replay,
         })
     }

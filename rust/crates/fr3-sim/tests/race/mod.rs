@@ -421,6 +421,7 @@ pub fn setup_of(mut race: RaceRecord, start: Start) -> Setup {
         window: [640, 480],
         tick_dt: fr3_sim::tick::frame_table()[13].tick_dt,
         demo: start.demo,
+        before: None,
         replay: None,
         race,
         db,

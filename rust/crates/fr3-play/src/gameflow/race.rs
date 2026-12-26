@@ -12,6 +12,7 @@ use fr3_sim::camera::between::Between;
 use fr3_sim::camera::free;
 use fr3_sim::collision::props;
 use fr3_sim::draw::race_draw;
+use fr3_sim::effects::Before;
 use fr3_sim::replay::mode;
 use fr3_sim::sound::race_sound;
 use fr3_sim::world::World;
@@ -111,6 +112,10 @@ impl Game {
             window,
             tick_dt: self.tick_dt,
             demo,
+            before: last.as_ref().map(|w| Before {
+                effects: w.effects.clone(),
+                again: self.again,
+            }),
             replay: if std::mem::take(&mut self.watch) {
                 self.recording.clone()
             } else {
@@ -129,7 +134,12 @@ impl Game {
         let cars = load::drawn_cars(&self.career, &race);
         let kinds: Vec<i32> = {
             let renderer = &mut self.host.state_mut().renderer;
-            renderer.load_race(&track, humans.max(1), &cars)?;
+            // 0x49f672: the track stays when the race is made again
+            if self.again {
+                renderer.restart_race(&cars)?;
+            } else {
+                renderer.load_race(&track, humans.max(1), &cars)?;
+            }
             renderer.moving_objects().iter().map(|m| m.0).collect()
         };
         let heard = load::by_grid(&race, |e| {

@@ -106,6 +106,8 @@ pub struct Setup {
     pub tick_dt: f32,
     /// The attract demo.
     pub demo: bool,
+    /// Effects that go on from the race before; `None` for the first race of the program.
+    pub before: Option<effects::Before>,
     /// The recording of the race before, to be watched.
     pub replay: Option<Recording>,
 }
@@ -133,9 +135,8 @@ impl Setup {
     }
 }
 
-/// What goes on from race to race and is not part of a [`Setup`]: effects and the functions of the boost buttons. Call it for a new race when there was one before.
+/// What goes on from race to race and is not part of a [`Setup`]: the functions of the boost buttons. Call it for a new race when there was one before.
 pub fn carry_on(w: &mut World, old: &World) {
-    effects::carry_on(w, old);
     modes::carry_on(w, old);
 }
 
@@ -323,7 +324,7 @@ fn empty_world(setup: Setup) -> (World, Rest) {
     };
     // 0x4eeef0
     props::create_segments(&mut w, &setup.segment_limits);
-    effects::create(&mut w, &setup.effects);
+    effects::create_after(&mut w, &setup.effects, setup.before);
     let rest = Rest {
         models: setup.models,
         gates: setup.gates,

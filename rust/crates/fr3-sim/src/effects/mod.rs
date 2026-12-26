@@ -124,13 +124,34 @@ fn at_program_start(e: &mut Effects, rng: &mut Lcg) {
     e.streaks = streaks::start(rng);
 }
 
-/// 0x469110, 0x46b450, 0x463120, 0x46f050: pools and emitters of a new race. [`create_car`] follows for each car.
-///
-/// What the original keeps from race to race starts anew here: [`carry_on`].
+/// What the race before has left behind.
+#[derive(Clone, Debug)]
+pub struct Before {
+    /// Its effects.
+    pub effects: Effects,
+    /// The new race is the same made again (RESTART, RETRY, VIEW REPLAY; 0x461920): the track was not loaded anew.
+    pub again: bool,
+}
+
+/// 0x469110, 0x46b450, 0x463120, 0x46f050: pools and emitters of the first race of the program. [`create_car`] follows for each car.
 pub fn create(w: &mut World, set: &EffectSet) {
+    create_after(w, set, None);
+}
+
+/// [`create`] for any race. Only the start of the program makes the flakes, the ring of sparks, the leaves that wheels threw up and the wedges of the speed streaks (0x514f20,
+/// 0x436280): they, the phase of the blur and the count of the particles left out in split screen go on from race to race. The leaves that fall in boxes go on when
+/// the race is made again, since they come with the track.
+pub fn create_after(w: &mut World, set: &EffectSet, before: Option<Before>) {
     let e = &mut w.effects;
     *e = Effects::zero();
-    at_program_start(e, &mut w.rng.engine);
+    let mut leaf_boxes = None;
+    if let Some(Before { effects: old, again }) = before {
+        (e.snow, e.sparks, e.thrown, e.streaks) = (old.snow, old.sparks, old.thrown, old.streaks);
+        (e.blur_phase, e.share_counter) = (old.blur_phase, old.share_counter);
+        leaf_boxes = again.then_some(old.leaf_boxes);
+    } else {
+        at_program_start(e, &mut w.rng.engine);
+    }
     e.defs = set.defs.clone();
     e.particles = Particles::new();
     for &(effect, position, direction, speed) in &set.emitters {
@@ -145,7 +166,7 @@ pub fn create(w: &mut World, set: &EffectSet) {
     for snow in &mut e.snow {
         snow::set_density(snow, set.snow);
     }
-    e.leaf_boxes = leaves::boxes(&set.leaf_boxes, &mut w.rng.engine);
+    e.leaf_boxes = leaf_boxes.unwrap_or_else(|| leaves::boxes(&set.leaf_boxes, &mut w.rng.engine));
     e.strips = skids::empty();
     e.car_lights = vec![Field::zero(); w.cars.len()];
     e.sun = set.sun.clone().unwrap_or_else(files::no_sun);
@@ -153,23 +174,6 @@ pub fn create(w: &mut World, set: &EffectSet) {
     e.texture_colours = set.texture_colours.clone();
     // 0x49f847: with two humans every second particle is left out
     e.share = if w.flow.race.humans == 2 { 0.5 } else { 1.0 };
-}
-
-/// What goes on from race to race in the original, because only the start of the program makes it (0x514f20, 0x436280): flakes, the ring of sparks, leaves that wheels
-/// threw up, wedges of the speed streaks, phase of the blur, count of the particles left out in split screen. For the world of a new race, `old` being that of the race
-/// before.
-pub fn carry_on(w: &mut World, old: &World) {
-    let (new, old) = (&mut w.effects, &old.effects);
-    for (new, old) in new.snow.iter_mut().zip(&old.snow) {
-        let count = new.count;
-        *new = old.clone();
-        new.count = count;
-    }
-    new.sparks.clone_from(&old.sparks);
-    new.thrown.clone_from(&old.thrown);
-    new.streaks = old.streaks;
-    new.blur_phase = old.blur_phase;
-    new.share_counter = old.share_counter;
 }
 
 /// 0x518440 and 0x4de410: the emitters of a car and the parts of its model that move. The cars follow in the order in which they are made; then

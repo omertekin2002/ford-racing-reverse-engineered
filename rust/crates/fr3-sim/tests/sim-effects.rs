@@ -376,11 +376,17 @@ fn what_goes_on_from_race_to_race() {
     let t = load_track("ALASBF", file);
     let old = world(&Image::state(file, "marks").unwrap(), &t);
     let mut w = old.clone();
-    effects::create(&mut w, &t.set);
-    w.effects.snow[0].count = 0;
-    effects::carry_on(&mut w, &old);
+    let before = |again| {
+        Some(effects::Before {
+            effects: old.effects.clone(),
+            again,
+        })
+    };
+    effects::create_after(&mut w, &t.set, before(false));
+    // nothing of it needs the random generator again
+    assert_eq!((w.rng.engine, t.set.leaf_boxes.len()), (old.rng.engine, 0));
     let (new, old) = (&w.effects, &old.effects);
-    assert_eq!((new.snow[0].count, new.snow[1].count), (0, old.snow[1].count));
+    assert_eq!(new.snow[0].count, old.snow[0].count);
     for (new, old) in new.snow.iter().zip(&old.snow) {
         assert_same(&new.flakes, &old.flakes);
         assert_same(&new.previous_camera, &old.previous_camera);
@@ -389,6 +395,29 @@ fn what_goes_on_from_race_to_race() {
     assert_same(&new.thrown, &old.thrown);
     assert_eq!(new.streaks, old.streaks);
     assert_eq!((new.blur_phase, new.share_counter), (old.blur_phase, old.share_counter));
+}
+
+/// The leaves in the boxes of a track come with the track: they go on where they were when a race is made again, and need no random numbers (0x49f672; seen in the
+/// running game, `render-world_again.py`). A race that loads its track fills the boxes.
+#[test]
+fn leaves_go_on_when_a_race_is_made_again() {
+    let file = include_bytes!("data/sim-effects_engcf.bin");
+    let t = load_track("ENGCF", file);
+    let old = world(&Image::state(file, "marks").unwrap(), &t);
+    assert!(!old.effects.leaf_boxes.is_empty());
+    for again in [true, false] {
+        let mut w = old.clone();
+        let effects = old.effects.clone();
+        effects::create_after(&mut w, &t.set, Some(effects::Before { effects, again }));
+        assert_eq!(w.rng.engine == old.rng.engine, again);
+        for (new, old) in w.effects.leaf_boxes.iter().zip(&old.effects.leaf_boxes) {
+            if again {
+                assert_same(new, old);
+            } else {
+                assert!(new.time == 0.0 && new.leaves.iter().all(|l| l.alive == 0 && l.age == 0.0));
+            }
+        }
+    }
 }
 
 /// What the renderer gets holds everything that is alive, and the files of these tests have all of it.
