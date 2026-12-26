@@ -85,9 +85,7 @@ fn table(state: &Value) -> Vec<(i64, i64, f64)> {
 
 #[test]
 fn two_games() {
-    let game = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../game");
-    if !game.is_dir() {
-        assert!(std::env::var_os("CI").is_none(), "this test needs game/ in CI");
+    if common::game().is_none() {
         return;
     }
     // the ports are fixed: other runs on this machine get other addresses
