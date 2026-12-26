@@ -4,7 +4,7 @@
 pass of the main loop: buffers (play, stop, rewind, volume, pan, frequency, reverb), places, interface sounds, announcer, music, volumes, balances, pauses, and their order (`fr3-play/tests/sound_calls.rs`).
 Compared so: menus and options, pause menu, results, replay, demo, a cup, a challenge, split screen and races of all eleven modes: about 106000 passes with 2.5 million calls, all equal
 but 5 passes in which a one-shot ended at another moment. Since then both sides end one-shots by the rule of dsound.dll (2.5), and it was done again with other
-tracks and cars: DESC, ENGBR, BAYB, ALASBR, JAPBR and WATCR (the last three at 144 Hz), two players who drive, bump and boost, and German with its announcer (OVAL3, JUNGA): 56000 passes with 1.5 million calls, not one different.
+tracks and cars: DESC, ENGBR, BAYB, ALASBR, JAPBR and WATCR (the last three at 144 Hz), two players who drive, bump and boost, German with its announcer (OVAL3, JUNGA), and the demo, the cup and five of the modes once more: 83000 passes with 2.1 million calls, not one different.
 
 Evidence marks: ASM = read from the machine code at the address given; EMU = the exe's own code run in `emu.py`; LIVE = memory of the running game **with a sound device**
 (`probes/audio-effects_live.py`: a private PulseAudio null sink; without a device every sound object stays empty). Probes:
