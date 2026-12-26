@@ -11,6 +11,108 @@ use fr3_render::pipeline::scene_file::SceneFile;
 use fr3_render::pipeline::view::{Fog, View};
 use fr3_render::pipeline::world::flares::{Flare, FlareKind, FlarePainter};
 
+/// Draws a flare in a picture of its own, twice, since how visible it is shows in the next frame, with the left half of the picture hidden or not.
+fn draw(
+    gpu: &mut Gpu,
+    painter: &FlarePainter,
+    target: &wgpu::TextureView,
+    view: &View,
+    size: [u32; 2],
+    flare: Flare,
+    half_hidden: bool,
+) {
+    let [w, h] = size.map(|x| x as f32);
+    for _ in 0..2 {
+        let mut frame = Frame::new(gpu, size);
+        view.begin(&mut frame);
+        frame.clear(Some([0.0; 4]), true);
+        if half_hidden {
+            let vertex = |x: f32, y: f32| ScreenVertex {
+                position: [x, y, 0.5, 1.0],
+                colour: 0xffff_ffff,
+                uv: [0.0; 2],
+            };
+            let geometry = frame.quads(&[
+                vertex(0.0, 0.0),
+                vertex(w * 0.5, 0.0),
+                vertex(w * 0.5, h),
+                vertex(0.0, h),
+            ]);
+            let mut constants = Constants::default();
+            constants.0[20] = [w, h, 0.0, 0.0];
+            constants.no_alpha_test();
+            frame.draw(&Draw {
+                shader: Shader {
+                    module: Module::COMMON,
+                    vs: "screen_vs",
+                    fs: "texture_fs",
+                },
+                state: State {
+                    z: true,
+                    z_write: true,
+                    ..State::SCREEN.write(Write::empty())
+                },
+                constants,
+                textures: [(TexId::WHITE, Sampler::CLAMP); 3],
+                geometry,
+            });
+        }
+        painter.draw(
+            &mut frame,
+            view,
+            &[flare],
+            |_| Some((TexId::WHITE, Sampler::CLAMP)),
+            [None; 2],
+        );
+        frame.finish(Some((target, FORMAT)));
+    }
+}
+
+/// How bright the sun is in windows of many sizes, wholly visible and half hidden: the original counts the pixels of a quad that grows with the window
+/// (`scripts/reference/probes/render-world_flares.py`).
+#[test]
+fn sun_in_large_windows() {
+    let Some((device, queue, _)) = common::device() else {
+        return;
+    };
+    let mut gpu = Gpu::new(&device, &queue);
+    let painter = FlarePainter::new(&mut gpu);
+    let mut compared = 0;
+    for line in include_str!("data/flare-quads.txt").lines() {
+        let n: Vec<f32> = line.split(' ').map(|w| w.parse().unwrap()).collect();
+        let [w, h, kind, x, _, left, top, right, bottom, total] = n[..] else {
+            panic!("{line}")
+        };
+        let size = [w as u32, h as u32];
+        // the lamps have a brightness of their own, and the picture is read back in rows of 256 bytes
+        if kind != 8.0 || h < 480.0 || size[0].max(size[1]) > device.limits().max_texture_dimension_2d || w * h > 2e7 {
+            continue;
+        }
+        let texture = common::picture_of(&device, size);
+        let target = texture.create_view(&Default::default());
+        let scene = SceneFile::parse("players 1\nsize 640 480\nview 70 0 1 0 0 0 1 0 0 0 1 0 0 0").unwrap();
+        let view = View::main(&scene.draw.views[0], 1, size, Fog::default(), false);
+        let flare = Flare {
+            kind: FlareKind::Sun,
+            position: [0.0, 0.0, 3000.0],
+            direction: [0.0; 3],
+            colour: 0xffff_ffff,
+            size: 0.05,
+            slot: 0,
+        };
+        for half_hidden in [false, true] {
+            draw(&mut gpu, &painter, &target, &view, size, flare, half_hidden);
+            let from = if half_hidden { x } else { left };
+            let counted = (right.ceil() - from.ceil()) * (bottom.ceil() - top.ceil());
+            let expected = (255.0 * (counted / total).min(1.0)) as u8;
+            let pixel = common::pixels(&device, &queue, &texture)[(size[1] / 2 * size[0] + size[0] / 2) as usize];
+            assert_eq!(pixel[..3], [expected; 3], "{w}x{h}, half hidden {half_hidden}");
+            compared += 1;
+        }
+    }
+    assert!(compared >= 8, "{compared}");
+}
+
 #[test]
 fn lamp_flares() {
     let Some((device, queue, _)) = common::device() else {
@@ -40,51 +142,7 @@ fn lamp_flares() {
             size: 1.2 * z / 10.0,
             slot: 2,
         };
-        // How visible a flare is shows in the next frame.
-        for _ in 0..2 {
-            let mut frame = Frame::new(&mut gpu, SIZE);
-            view.begin(&mut frame);
-            frame.clear(Some([0.0; 4]), true);
-            if half_hidden {
-                let vertex = |x: f32, y: f32| ScreenVertex {
-                    position: [x, y, 0.5, 1.0],
-                    colour: 0xffff_ffff,
-                    uv: [0.0; 2],
-                };
-                let geometry = frame.quads(&[
-                    vertex(0.0, 0.0),
-                    vertex(320.0, 0.0),
-                    vertex(320.0, 480.0),
-                    vertex(0.0, 480.0),
-                ]);
-                let mut constants = Constants::default();
-                constants.0[20] = [640.0, 480.0, 0.0, 0.0];
-                constants.no_alpha_test();
-                frame.draw(&Draw {
-                    shader: Shader {
-                        module: Module::COMMON,
-                        vs: "screen_vs",
-                        fs: "texture_fs",
-                    },
-                    state: State {
-                        z: true,
-                        z_write: true,
-                        ..State::SCREEN.write(Write::empty())
-                    },
-                    constants,
-                    textures: [(TexId::WHITE, Sampler::CLAMP); 3],
-                    geometry,
-                });
-            }
-            painter.draw(
-                &mut frame,
-                &view,
-                &[flare],
-                |_| Some((TexId::WHITE, Sampler::CLAMP)),
-                [None; 2],
-            );
-            frame.finish(Some((&target, FORMAT)));
-        }
+        draw(&mut gpu, &painter, &target, &view, SIZE, flare, half_hidden);
         let picture = common::pixels(&device, &queue, &texture);
         // The two other corners lie opposite.
         let [a, b] = corners.map(|[x, y]| [x - 320.0, y - 240.0]);

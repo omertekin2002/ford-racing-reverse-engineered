@@ -26,8 +26,8 @@ fn probe_fs(in: Probe) -> @location(0) vec4<f32> {
     var visible = 0.0;
     // A lamp less than 1.5 m behind the near plane: its quad lies outside the depth range and is clipped away.
     let clipped = in.first.z < 0.0 || in.first.z > 1.0;
-    for (var y = 0; y < min(count.y, 96) && !clipped; y++) {
-        for (var x = 0; x < min(count.x, 96); x++) {
+    for (var y = 0; y < count.y && !clipped; y++) {
+        for (var x = 0; x < count.x; x++) {
             let at = in.first.xy + vec2<f32>(f32(x), f32(y));
             visible += textureSampleCompareLevel(depth, passes, (at + 0.5) / target_size, in.first.z);
         }
