@@ -1,0 +1,77 @@
+{
+  "chapters": [
+    [
+      "look 14",
+      737,
+      677768853,
+      3498249469,
+      0
+    ],
+    [
+      "cup 1 car=Right,Down 2v 3m q",
+      4528,
+      2727821989,
+      2024959674,
+      4
+    ],
+    [
+      "challenge 46_CONVERTIBLE easy q 1",
+      6654,
+      3517051034,
+      1733953802,
+      6
+    ],
+    [
+      "challenge 46_CONVERTIBLE hard 1",
+      8234,
+      2841975985,
+      3016688856,
+      7
+    ],
+    [
+      "quick 3",
+      9249,
+      1607589507,
+      3389164559,
+      8
+    ],
+    [
+      "cup 3 1x 1l",
+      12188,
+      3708698836,
+      605436003,
+      10
+    ],
+    [
+      "cup 2 2s 1 1",
+      16127,
+      2061740950,
+      1377119303,
+      13
+    ],
+    [
+      "details",
+      17851,
+      4107325317,
+      1377119303,
+      13
+    ]
+  ],
+  "plan": "# a new driver: a cup with a replay, an unfinished round, saved, left and resumed; challenges lost, repeated, won again on a harder level; a cup retired, one in its place\nlook 14\ncup 1 car=Right,Down 2v 3m q\nchallenge 46_CONVERTIBLE easy q 1\nchallenge 46_CONVERTIBLE hard 1\nquick 3\ncup 3 1x 1l\ncup 2 2s 1 1\ndetails\n\n",
+  "races": [
+    "JAPBF mode 1 laps 2 5:MUSTANG_68E 4:ESCORT_RS2000_73E 3:GT70K 2:49_COUPE_CLASSICK 1:GALAXY_64H 0:MUSTANG_68K",
+    "JAPBF mode 1 laps 2 5:MUSTANG_68E 4:ESCORT_RS2000_73E 3:GT70K 2:49_COUPE_CLASSICK 1:GALAXY_64H 0:MUSTANG_68K",
+    "ENGAF mode 1 laps 2 5:MUSTANG_68E 4:ESCORT_RS2000_73E 3:GT70K 2:49_COUPE_CLASSICE 1:GALAXY_64B 0:MUSTANG_68K",
+    "OVAL1F mode 1 laps 3 5:MUSTANG_68E 4:ESCORT_RS2000_73E 3:GT70K 2:49_COUPE_CLASSICH 1:GALAXY_64E 0:MUSTANG_68K",
+    "JAPAF mode 1 laps 1 5:46_CONVERTIBLEH 4:49_COUPEE 3:49_COUPE_MOVIEK 2:49_COUPEE 1:49_COUPE_MOVIEK 0:46_CONVERTIBLEK",
+    "JAPAF mode 1 laps 1 5:46_CONVERTIBLEH 4:49_COUPEE 3:49_COUPE_MOVIEK 2:49_COUPEE 1:49_COUPE_MOVIEK 0:46_CONVERTIBLEK",
+    "JAPAF mode 1 laps 1 5:46_CONVERTIBLEH 4:49_COUPEE 3:49_COUPE_MOVIEK 2:49_COUPEE 1:49_COUPE_MOVIEK 0:46_CONVERTIBLEK",
+    "JAPBF mode 1 laps 2 5:COBRAB 4:EX_PERFORMANCEK 3:SHELBY_GT500D 2:TICKFORD_TS50E 1:VISOSK 0:CAPRI_RS2600_EVK",
+    "PACAF mode 1 laps 3 5:F150_2004K 4:BRONCO_66H 3:2001_ESCAPEK 2:EXPEDITION_98K 1:EXPLORERE 0:F150K",
+    "PACAF mode 1 laps 3 5:F150_2004K 4:BRONCO_66H 3:2001_ESCAPEK 2:EXPEDITION_98K 1:EXPLORERH 0:F150K",
+    "JAPCF mode 2 laps 3 5:RANCH_1975H 4:46_CONVERTIBLE_CLASSICE 3:49_COUPE_MOVIE_CLASSICK 2:FAIRLANE_66H 1:THUNDERBIRDE 0:THUNDERBIRD_66K",
+    "JAPAF mode 1 laps 2 5:RANCH_1975H 4:46_CONVERTIBLE_CLASSICE 3:49_COUPE_MOVIE_CLASSICK 2:FAIRLANE_66K 1:THUNDERBIRDH 0:THUNDERBIRD_66K",
+    "ENGCR mode 3 laps 3 5:RANCH_1975H 4:46_CONVERTIBLE_CLASSICE 3:49_COUPE_MOVIE_CLASSICK 2:FAIRLANE_66B 1:THUNDERBIRDK 0:THUNDERBIRD_66K"
+  ],
+  "seed": 70556733
+}
