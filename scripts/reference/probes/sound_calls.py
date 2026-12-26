@@ -2,11 +2,12 @@
 """Every call that has to do with sound, in the running original and in the port, pass by pass of the main loop: rust/crates/fr3-play/examples/sound_calls.rs plays a script
 of keys in both (as lockstep.rs, whose clock and keys the original gets) and compares what they call.
 
-  ~/.local/share/fr3-tools/venv/bin/python sound_calls.py N OUT SCRIPT[:SAVE] ... [--hz 60] [--language 3] [-- arguments of sound_calls.rs]
+  ~/.local/share/fr3-tools/venv/bin/python sound_calls.py N OUT SCRIPT[:SAVE] ... [-- arguments of sound_calls.rs]
 
 Compared are the buffers of the effects (play, stop, rewind, volume, pan, frequency, reverb, of which channel), one-shots and their places, interface sounds, the
 announcer's lines, music, volumes, balances, pauses, and in which order all of it is called. OUT/SCRIPT.txt has the calls of the original, OUT/SCRIPT.port.txt those of the port.
 Lines `# race TRACK CAR MODE LAPS CAR,CAR,..` in a script (up to six) are the races that QUICK RACE starts one after the other, in both.
+`# hz 144`: the refresh rate instead of 60. `# language 3`: the language, by the game's number.
 Needs the sound device of audio-effects_live.py (run its `setup` once). Wine cannot play WMA files or DirectMusic: tracks are not opened, and the announcer is the
 model of DirectMusic in sound_calls.c (`music-speech-movies.md` 3.5)."""
 
@@ -139,14 +140,14 @@ def install(o, work, language=0):
         to = o.u32(table + offset)
         o.w32(table + offset, b.logged(number, lambda at, to=to, number=number: silent if number == 40 else rel(b"\xe9", at, to)))
     o.w32(table + 0x24, b.at["get_status_c"])
-    shared = struct.pack("<4I", 0, o.u32(B + 0x54), caps, form) + struct.pack("<256I", *lines(o, language))
+    shared = struct.pack("<4I", 0, o.u32(B + 0x54), caps, form) + struct.pack("<256I", *lengths(o, language))
     o.wr(BASE, shared + b.code[len(shared) :])
     o.wr(b.free, b.stubs)
     for a in (0x8B2CC0, 0x8B2CD0, 0x594C74, 0x590728):  # music and announcer are on
         o.w32(a, 1)
 
 
-def lines(o, language=0):
+def lengths(o, language=0):
     """How long each line of the announcer lasts, us, by its number (0x4767f0). He speaks German (3) or English."""
     name = "german.vpc" if language == 3 else "english.vpc"
     folder = next(d for d, _, f in os.walk(o.ref.game + "/SND") if any(x.lower() == name for x in f))
@@ -196,14 +197,6 @@ def main():
     more = a[a.index("--") + 1 :] if "--" in a else []
     a = a[: a.index("--")] if "--" in a else a
 
-    def number(name, value):
-        if name in a:
-            i = a.index(name)
-            value = int(a[i + 1])
-            del a[i : i + 2]
-        return value
-
-    hz, language = number("--hz", 60), number("--language", 0)
     if len(a) < 3:
         sys.exit(__doc__)
     n, out = a[:2]
@@ -216,8 +209,17 @@ def main():
             name = os.path.splitext(os.path.basename(script))[0]
             o = None
             with open(script) as f:
-                races = [line[7:] for line in f if line.startswith("# race ")]
-            make_copy(Ref(n))
+                lines = f.readlines()
+
+            def number(name, value, lines=lines):
+                return next((int(line.split()[2]) for line in lines if line.startswith(f"# {name} ")), value)
+
+            races = [line[7:] for line in lines if line.startswith("# race ")]
+            hz, language = number("hz", 60), number("language", 0)
+            if not os.path.exists(Ref(n).game):
+                make_copy(Ref(n))
+                Ref.slot = keep_place  # the place that this has waited for
+                keep_place(Ref(n))
             settings(Ref(n).dir, language, None)
             own = Ref(n).game
             print(f"== {name}", flush=True)
