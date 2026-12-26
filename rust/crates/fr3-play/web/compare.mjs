@@ -19,6 +19,8 @@ const KEYS = { Return: "Enter", Up: "ArrowUp", Down: "ArrowDown", Left: "ArrowLe
 const PRESS = 0.2, GAP = 0.35, TIMEOUT = 180;
 /** Seconds that a state of a race must last to be compared, as in `tests/gameflow.rs`. */
 const SHORT = 0.075;
+/** On a slow machine a state of one pass of the main loop lasts longer than that. */
+const FEW = 2;
 /** The first bytes of a save file hold an address and rubbish in the original. */
 const RUBBISH = [4, 24];
 const WAY = ["stage", "module", "raceState", "kind", "single", "paused", "demo"];
@@ -100,7 +102,8 @@ async function play(browser, name) {
 
   const log = await page.evaluate(() => window.way), way = [];
   log.forEach((s, i) => {
-    const short = log[i + 1] && log[i + 1].time - s.time < SHORT;
+    const next = log[i + 1];
+    const short = next && (next.time - s.time < SHORT || next.passes - s.passes <= FEW);
     const state = WAY.map(k => Number(s[k]));
     if ((s.stage === 24 || s.stage === 15 && [3, 6].includes(s.raceState) && !short) && !same(way.at(-1), state)) way.push(state);
   });
