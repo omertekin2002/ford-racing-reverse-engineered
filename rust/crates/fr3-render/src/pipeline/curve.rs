@@ -77,15 +77,12 @@ impl Curve {
         Some(Self { channel, keys })
     }
 
-    /// The value at a time: the first key's before it, the last key's after the end (0x438030).
+    /// The value at a time (0x438030): the last key's after the end; before the first key (0x437fa0 finds it there too) its piece goes on backwards.
     pub fn at(&self, t: f32) -> f32 {
         let next = self.keys.partition_point(|k| k.0 <= t);
         let Some(&(start, value, segment)) = self.keys.get(next.saturating_sub(1)) else {
             return 0.0;
         };
-        if next == 0 {
-            return value;
-        }
         match segment {
             Segment::Step => value,
             Segment::Hermite(c) => cubic(c, Real::from(t) - start).s(),
