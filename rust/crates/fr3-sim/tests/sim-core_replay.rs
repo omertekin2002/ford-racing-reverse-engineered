@@ -73,3 +73,88 @@ fn a_recording_has_the_same_bits_and_plays_the_same_controls() {
     // the last byte is not filled, so the reader finds zeros (nothing changed) for one more tick before the end
     assert_eq!(played, case["ticks"].as_array().unwrap().len() + 1);
 }
+
+fn crc32(mut crc: u32, bytes: &[u8]) -> u32 {
+    crc = !crc;
+    for &b in bytes {
+        crc ^= u32::from(b);
+        (0..8).for_each(|_| crc = crc >> 1 ^ (0xedb8_8320 & 0u32.wrapping_sub(crc & 1)));
+    }
+    !crc
+}
+
+/// `sim-core_cases.py replay_long`: 30000 ticks, and 80000, of which the last do not fit into the recording. Its replay ends there.
+#[test]
+fn a_recording_that_is_too_long_ends_where_the_original_ends() {
+    let cases: Value = serde_json::from_str(include_str!("data/sim-core_replay_long.json")).unwrap();
+    let file = include_bytes!("data/japbf_racing.bin");
+    let mut w = World::load(&Image::state(file, "start").unwrap()).unwrap();
+    let car = CarId::new(0);
+    let mut x = 1u32;
+    let mut dice = |n: u32| {
+        x = x.wrapping_mul(1_103_515_245).wrapping_add(12_345) & 0x7fff_ffff;
+        (x >> 12) % n
+    };
+    for case in cases.as_array().unwrap() {
+        w.recording.new_race();
+        replay::start_recording(&mut w);
+        let (mut word, mut v) = (1, [0; 3]);
+        for _ in 0..case["ticks"].as_u64().unwrap() {
+            if dice(8) == 0 {
+                let words = [0, 8, 0x10, 0x28, 0x48, 0x80, 0x102, 0x4, 0x408, 0x808, 0x200];
+                word = 1 | words[dice(11) as usize];
+            }
+            v[dice(3) as usize] = dice(256);
+            if dice(20) == 0 {
+                w.clock.rate_index = [1, 13, 14, 23, 34][dice(5) as usize];
+            }
+            replay::select_rate(&mut w);
+            w.models[0].input = word;
+            replay::read_controls(&mut w, car);
+            let m = &mut w.models[0];
+            [m.throttle, m.brake] = [v[0] as f32 / 256.0, v[1] as f32 / 256.0];
+            m.steer = v[2] as f32 / 128.0 - 1.0;
+            replay::controls(&mut w, car);
+        }
+        replay::stop_recording(&mut w);
+        let got = [
+            w.recording.entries as u32,
+            w.recording.data.len() as u32,
+            crc32(0, &w.recording.data),
+        ];
+        assert_eq!(
+            got.map(u64::from),
+            ["entries", "size", "data"].map(|k| case[k].as_u64().unwrap())
+        );
+
+        w.recording.new_race();
+        replay::start_playing(&mut w);
+        let m = &mut w.models[0];
+        (m.quantised_throttle, m.quantised_brake, m.quantised_steer) = (0, 0, 0);
+        let (mut played, mut crc, mut row) = (0u64, 0, [0; 7]);
+        while w.clock.replay_request == request::WATCH {
+            replay::select_rate(&mut w);
+            replay::read_controls(&mut w, car);
+            let m = &w.models[0];
+            row = [
+                w.clock.rate_index as u32,
+                w.recording.inputs[0].input,
+                m.quantised_throttle.into(),
+                m.quantised_brake.into(),
+                (m.quantised_steer as u8).into(),
+                w.clock.replay_request as u32,
+                w.clock.replay_mode as u32,
+            ];
+            crc = row.iter().fold(crc, |crc, v| crc32(crc, &v.to_le_bytes()));
+            played += 1;
+        }
+        let last: Vec<u32> = case["last"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_u64().unwrap() as u32)
+            .collect();
+        assert_eq!((played, &row[..]), (case["played"].as_u64().unwrap(), &last[..]));
+        assert_eq!(u64::from(crc), case["crc"].as_u64().unwrap());
+    }
+}

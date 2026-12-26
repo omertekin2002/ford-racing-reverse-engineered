@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Makes the test data of fr3-sim's body code (rust/crates/fr3-sim/tests/data/sim-core_*.bin) by calling the original's functions in the emulator.
 
-  ~/.local/share/fr3-tools/venv/bin/python sim-core_cases.py [bodies] [lists] [mass] [db] [create] [rates] [replay] [reuse] [substeps] [place] [settle]        default: all
+  ~/.local/share/fr3-tools/venv/bin/python sim-core_cases.py [bodies] [lists] [mass] [db] [create] [rates] [replay] [replay_long] [reuse] [substeps] [place] [settle]        default: all
 SNAP = the clean snapshot artifacts/reference/work/numeric-oracle/snapA (JAPBF, COBRA, at GO)."""
 
 import json
@@ -10,6 +10,7 @@ import os
 import random
 import struct
 import sys
+import zlib
 
 R = os.path.realpath(os.path.dirname(os.path.abspath(__file__)) + "/../../..")
 sys.path.insert(0, R + "/scripts/reference")
@@ -510,8 +511,63 @@ def replay():
     print(out["entries"], "entries,", n, "bytes", out["played"][-3:])
 
 
+def replay_long():
+    """A recording that does not fit into its 0x20000 bytes, and its replay, as numbers: the controls come from a generator that the test has too."""
+    from native import Native
+
+    s = Native(SNAP)
+    e = s.e
+    model = e.ru32(e.ru32(0x594AF0) + 0x10) + 0x20
+    while e.r(e.ru32(model), 1)[0] != 0:
+        model = e.ru32(model - 0x10) + 0x20
+    obj = e.ru32(0x595260)
+    x = 1
+
+    def dice(n):
+        nonlocal x
+        x = (x * 1103515245 + 12345) & 0x7FFFFFFF
+        return (x >> 12) % n
+
+    out = []
+    for ticks in (30000, 80000):  # one that fits and one that does not
+        s.call(0x524150)
+        s.call(0x524340)
+        word, v = 1, [0, 0, 0]
+        for _ in range(ticks):
+            if dice(8) == 0:
+                word = 1 | [0, 8, 0x10, 0x28, 0x48, 0x80, 0x102, 0x4, 0x408, 0x808, 0x200][dice(11)]
+            v[dice(3)] = dice(256)
+            if dice(20) == 0:
+                e.wu32(0x592C10, [1, 13, 14, 23, 34][dice(5)])
+            s.call(0x4F92A0)
+            e.wu32(model + 4, word)
+            s.call(0x5143B0, eax=model)
+            e.wu32(model + 0x30, f(v[0] / 256))
+            e.wu32(model + 0x34, f(v[1] / 256))
+            e.wu32(model + 0x44, f(v[2] / 128 - 1))
+            s.call(0x514260, eax=model)
+        s.call(0x524450)
+        n = min(e.ru32(obj + 0x480) - (obj + 0x484) + 1, 0x20000)
+        case = dict(ticks=ticks, entries=e.ru32(obj + 0x468), size=n, data=zlib.crc32(e.r(obj + 0x484, n)))
+        s.call(0x524150)
+        s.call(0x5245A0)
+        e.w(model + 0xD, bytes(2))
+        e.w(model + 0x13, bytes(1))
+        e.wu32(obj + 0x10, 1)
+        played, crc = 0, 0
+        while e.ru32(obj + 8) == 1:
+            s.call(0x4F92A0)
+            s.call(0x5143B0, eax=model)
+            row = e.ru32(0x592C10), e.ru32(obj + 0x10), *(e.r(model + a, 1)[0] for a in (0xD, 0xE, 0x13)), e.ru32(obj + 8), e.ru32(obj + 0xC)
+            crc = zlib.crc32(struct.pack("<7I", *row), crc)
+            played += 1
+        out.append(dict(case, played=played, crc=crc, last=row))
+        print(out[-1])
+    json.dump(out, open(DATA + "replay_long.json", "w"))
+
+
 def main():
-    todo = sys.argv[1:] or ["bodies", "lists", "mass", "db", "create", "rates", "replay", "reuse", "substeps", "place", "settle"]
+    todo = sys.argv[1:] or ["bodies", "lists", "mass", "db", "create", "rates", "replay", "replay_long", "reuse", "substeps", "place", "settle"]
     for t in todo:
         globals()[t]()
 

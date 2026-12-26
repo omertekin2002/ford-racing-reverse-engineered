@@ -250,6 +250,8 @@ impl Running {
             }
             wgpu::CurrentSurfaceTexture::Outdated => {
                 screen.surface.configure(&screen.device, &screen.config);
+                // a window that stays like this makes no display wait
+                return Ok(Some(blind()));
             }
             wgpu::CurrentSurfaceTexture::Lost => self.screen = None,
             // nothing of the window is seen: no display makes the game wait
