@@ -128,3 +128,9 @@ fn focus() {
 fn ghost() {
     repeat("ghost", include_bytes!("data/menus_ghost.bin"));
 }
+
+/// A race on snow from its intro to its replay: looks behind, all views, three finishes, the pages over the race that goes on, TV cameras.
+#[test]
+fn race() {
+    repeat("race", include_bytes!("data/menus_race.bin"));
+}
