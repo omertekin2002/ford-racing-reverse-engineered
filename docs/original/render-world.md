@@ -382,9 +382,7 @@ centre lies in the picture of player 1 (y -m .. 240 + m), which are cut off at t
 
 **Visibility**: a small quad (table size, in 640x480 units) is drawn against the Z buffer with an occlusion query; its depth is that of a point **1.5 m nearer** to the camera than the flare (`z_ndc` below is this depth too);
 visible = drawn pixels / quad pixels, .sat. The result of the **previous finished** query is used, so it lags a frame or more.
-The quad's depth lies below 0 for a lamp less than 2.2 m away (1.5 m behind the near plane). Whether Direct3D cuts it away then is a matter of D3DRS_CLIPPING, which nobody sets for the test: bloom has left it
-off (`44cdb0`), so in the first view such a quad covers everything and **the haze of a lamp right before the camera lies over the whole picture**; the flares of the first view switch it on (`446520`), so in the
-second it is cut away and counts nothing. (Picture of FLORC with the camera 2 m before a headlight, `render-cars_live.py`.)
+The quad's depth lies below 0 for a lamp less than 2.2 m away (1.5 m behind the near plane): it is clipped away and counts nothing, so such a lamp has no flare (the attract demo of `race_pictures.rs`: six lamps right before the camera, no haze).
 Original bug: while a query is unfinished `41e6e0` stores an unset word of the stack as its pixel count (seen: 1034918667), which counts as fully visible: a hidden sun can shine through a building for a frame. Pictures taken in such a frame differ (`deviations.md`). In split screen both suns use the same query (slot 0, last argument of `46edd0`), and so do the lamps of a car.
 When a test is over before the next flare asks (always so in the running reference after a few pictures; counts recorded at `44767c`), **each view shows the answer of the test before, that of the other view**: with the sun in the picture of player 1 and over that of player 2, whose test has no pixels because the quad lies
 outside his view, the sun of player 1 is gone and its lens reflections shine in the view of player 2.

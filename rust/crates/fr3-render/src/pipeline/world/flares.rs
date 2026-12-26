@@ -450,13 +450,10 @@ impl Probe {
             let (x, columns) = covered(p.x, half[0], left, w);
             let (y, rows) = covered(p.y, half[1], top, h);
             let [low, high] = ((4.0 * half[0] * half[1]) as u16).to_le_bytes();
-            // Bloom leaves D3DRS_CLIPPING off (0x44cdb0), and nothing in the view that comes first switches it on again before its flares are tested: a quad in front of the
-            // depth range is not cut away there, it covers everything. The flares of the first view switch it on.
-            let depth = if view.player == 0 { p.depth.max(0.0) } else { p.depth };
             let slot = p.flare.slot as f32;
             for (dx, dy) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
                 corners.push(ScreenVertex {
-                    position: [x, y, depth, (slot + dx) / SLOTS as f32],
+                    position: [x, y, p.depth, (slot + dx) / SLOTS as f32],
                     colour: u32::from_le_bytes([(dy * 255.0) as u8, low, high, 0]),
                     uv: [columns, rows],
                 });
