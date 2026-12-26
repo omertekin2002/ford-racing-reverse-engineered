@@ -389,3 +389,16 @@ wait module=58; sleep 2; press Return 2 until module=56; wait module=56; sleep .
 == monkey
 # keys at random (--pilot --monkey SEED, also with --jitter SEED)
 sleep 400
+== focus
+# the window loses the focus in the menus, the intro, the countdown, the race, the pause menu, behind the results and with the free camera (--pilot)
+wait module=62; sleep .5; focus off; sleep .7; focus on; sleep .3; key Return
+wait module=12; sleep 1; key Return
+wait module=19; sleep 1.5; key Up; sleep .4; key Return
+wait raceState=6; sleep .8; focus off; sleep .6; focus on; sleep .7; key Return; sleep 1; focus off; sleep .8; focus on
+wait raceState=3; sleep 4; focus off; sleep 1; focus on; sleep 1; key Return
+wait stage=15; sleep 2; key Escape; wait stage=24; sleep .5; focus off; sleep .5; focus on; sleep .5; key Return
+wait stage=15; sleep 2; key F7; sleep .4; focus off; sleep .5; focus on; sleep .4; key Return; sleep .8; key F7; sleep .5; key F7; sleep .5; key F10; sleep .5
+key Escape; wait stage=24; sleep 1; key Up; sleep .4; key Return; sleep 1; key Left; key Return
+wait raceState=1; sleep 1; focus off; sleep .5; focus on; sleep 1; press Return 2 until module=56
+wait module=56; sleep 1; key Up; sleep .3; key Return; sleep .6; key Left; key Return
+wait raceState=6; sleep .5; key Return; wait raceState=3; sleep 1

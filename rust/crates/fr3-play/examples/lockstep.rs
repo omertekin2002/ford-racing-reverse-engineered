@@ -300,6 +300,18 @@ mod linux {
                 0xc9, 0xd1, 0x11, 0x1e, 0x2c,
             ];
             let mut state = game.host().state_mut();
+            if !state.devices.focused {
+                if self.dice.below(60) == 0 {
+                    state.focus(true);
+                }
+                return;
+            }
+            if self.dice.below(1500) == 0 {
+                println!("pass {pass}: the window loses the focus");
+                state.focus(false);
+                self.held.clear();
+                return;
+            }
             self.held.retain(|&(key, until)| {
                 if until <= pass {
                     state.key(key, false);
@@ -735,7 +747,8 @@ mod linux {
             if report.differences.len() as u64 > stop {
                 report.failed = Some("too many kinds of differences".to_owned());
             }
-            let racing = |w: &World| w.flow.race_state == race_state::RACING && w.session.paused == 0;
+            let focused = game.host().state().devices.focused;
+            let racing = |w: &World| focused && w.flow.race_state == race_state::RACING && w.session.paused == 0;
             // his keys are up in the menus, where the monkey may hold them
             if pilot && (monkey.is_none() || game.world().is_some_and(racing)) {
                 steer(game, report.passes);
@@ -749,6 +762,8 @@ mod linux {
                     recording.ways.push((report.passes as u32, laps, speed));
                 }
             }
+            // Windows tells the game of it by this word (0x5878ac)
+            give_focus(&original.memory, game.host().state().devices.focused);
             if let Some(dice) = &mut jitter {
                 let late = match dice.below(400) {
                     0 => dice.below(5_000_000),
@@ -800,6 +815,12 @@ mod linux {
             std::fs::write(&to, recorded.borrow().bytes()).map_err(|e| format!("{to}: {e}"))?;
         }
         result.map(|r| println!("{}", r["end"]))
+    }
+
+    fn give_focus(m: &Memory, focused: bool) {
+        if m.u32(0x58_78ac) != u32::from(focused) {
+            m.write(0x58_78ac, &[u32::from(focused)]);
+        }
     }
 
     /// Sets the clock of the original back, and all times that it remembers from the start of a pass.
