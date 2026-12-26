@@ -164,6 +164,13 @@ pub fn play(
                 if wanted() {
                     host.draw(&picture, &card.target.create_view(&Default::default()));
                     *shown.borrow_mut() = card.pixels()?;
+                } else if let Some(race) = picture.race.as_ref().filter(|_| picture.new_step) {
+                    // water and signs go on with the pictures, also when nobody looks
+                    let eye = race.views[0].camera.pos;
+                    let mut state = host.state_mut();
+                    if let Some(world) = state.renderer.world_mut() {
+                        world.animate(race.animation_dt, [eye.x, eye.y, eye.z]);
+                    }
                 }
                 let counts = (now * COUNTS as f64).round() as i64 + WORK;
                 if picture.at_once {

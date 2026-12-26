@@ -12,6 +12,7 @@
 //! `@NAME` names what follows in the report. `module=19` waits until this page is open. `'text'` types into a name box. `wheel=1` turns the mouse wheel up.
 //! `+c`, `-c`: the key stays down, goes up. `race=0`: waits until no race is loaded; also `stage` and `raceState`.
 //! `dark` .. `light`: neither draws in between, which saves the time of a race that is not looked at.
+//! `pilot=1`, `pilot=0`: the arrow keys follow the racing line, or not; `way=1.98`: the car of player 1 is put there, laps from the start, with 40 m/s.
 //! `won=1`, `finished=1`, `place=1`: the result of the race while RACE RESULTS is open, as `force` of `fr3-play capture`.
 
 #[cfg(not(target_os = "linux"))]
@@ -40,12 +41,18 @@ mod linux {
     use std::time::Duration;
 
     use crate::menus::{self, Card, EVERY, Recording, kind};
+    use fr3_base::num::wrap01;
+    use fr3_base::r;
     use fr3_career::Career;
     use fr3_career::unlock::Item;
     use fr3_play::files::GameFiles;
     use fr3_play::gameflow::Game;
     use fr3_play::host::{Force, Host};
     use fr3_play::keyboard::by_name;
+    use fr3_sim::World;
+    use fr3_sim::track::line;
+    use fr3_sim::world::car::control;
+    use fr3_sim::world::race::race_state;
     use fr3_vfs::DirVfs;
 
     const CAVE: u32 = 0x8f_dc00;
@@ -124,6 +131,34 @@ mod linux {
             self.0.write_at(&[place], u64::from(own)).expect("the original is gone");
         }
 
+        /// Puts player 1 on the track (0x50b1f0), as [`Force::Way`] does in the port.
+        fn place(&self, world: &World, laps: f32, speed: f32) -> Result<(), String> {
+            const CODE: u32 = CAVE + 0x380;
+            let along = line::forward(&world.line, wrap01(laps));
+            let velocity = along.times(r(speed));
+            let numbers = CODE + 0x28;
+            let mut code: Vec<u8> = (0..4u32)
+                .rev()
+                .flat_map(|word| [vec![0xff, 0x35], (numbers + 4 * word).to_le_bytes().to_vec()].concat())
+                .collect();
+            code.extend([0xba, 0xf0, 0xb1, 0x50, 0x00, 0xff, 0xd2, 0xc3]);
+            self.0.write_all_at(&code, u64::from(CODE)).map_err(|e| e.to_string())?;
+            self.write(numbers, &[laps.to_bits(), 0, numbers + 0x10, numbers + 0x20]);
+            self.write(numbers + 0x10, &[along.x, along.y, along.z].map(f32::to_bits));
+            self.write(numbers + 0x20, &[velocity.x, velocity.y, velocity.z].map(f32::to_bits));
+            let own = self.u32(self.u32(self.u32(self.u32(0x59_2278) + 4) + 0x1b4) + 4);
+            let mut model = self.u32(self.u32(0x59_4af0) + 0x10);
+            while model != 0 {
+                if self.u32(self.u32(self.u32(model + 0x20) + 0xc) + 4) == own {
+                    self.write(CAVE + 0xc, &[CODE, model + 0x20, 0, 0, 0]);
+                    self.write(CAVE + 8, &[1]);
+                    self.wait("call", || self.u32(CAVE + 8) == 0)?;
+                }
+                model = self.u32(model + 0x10);
+            }
+            Ok(())
+        }
+
         /// Takes the four calls that draw triangles out of Direct3D (as `lockstep.py`), or puts them back.
         fn draw(&self, dark: &mut Option<[u32; 4]>, light: bool) {
             let methods = self.u32(self.u32(0x5b_36f4)) + 4 * 81;
@@ -154,6 +189,8 @@ mod linux {
         Wheel(f32),
         Force(Force),
         Light(bool),
+        Pilot(bool),
+        Way(f32),
     }
 
     fn read_script(text: &str) -> Result<VecDeque<Step>, String> {
@@ -173,6 +210,8 @@ mod linux {
                 for c in text.trim_end_matches('\'').chars() {
                     out.extend([Step::Type(c), Step::Passes(3)]);
                 }
+            } else if let Some(laps) = word.strip_prefix("way=") {
+                out.push_back(Step::Way(laps.parse().map_err(|_| format!("{word}: no number"))?));
             } else if let Some((name, value)) = word.split_once('=') {
                 let number = value.parse::<i32>().map_err(|_| format!("{word}: no number"))?;
                 out.push_back(match name {
@@ -180,6 +219,7 @@ mod linux {
                     "won" => Step::Force(Force::Won(number)),
                     "finished" => Step::Force(Force::Finished(number)),
                     "place" => Step::Force(Force::Place(number)),
+                    "pilot" => Step::Pilot(number != 0),
                     _ => Step::Until(name.to_owned(), number),
                 });
             } else {
@@ -204,6 +244,30 @@ mod linux {
             }
         }
         Ok(out)
+    }
+
+    /// Arrow keys by which a simple pilot drives the car of player 1 along the racing line (as in `lockstep.rs`).
+    fn drive(world: Option<&World>) -> [(u8, bool); 4] {
+        const KEYS: [u8; 4] = [0xc8, 0xd0, 0xcb, 0xcd];
+        let racing = |w: &&World| w.flow.race_state == race_state::RACING && w.session.paused == 0;
+        let car = world.filter(racing).and_then(|w| {
+            let car = &w.cars[w.session.players[0]?.i()];
+            (car.control == control::PLAYER_ACTIVE).then_some((w, car))
+        });
+        let Some((w, car)) = car else {
+            return KEYS.map(|k| (k, false));
+        };
+        let angle = |metres: f32| {
+            let u = (car.progress + metres / w.line.length).rem_euclid(1.0);
+            let to = line::racing_line(&w.line, u);
+            let way = [to.x - car.matrix.pos.x, to.z - car.matrix.pos.z];
+            let (right, forward) = (car.matrix.right, car.matrix.forward);
+            (way[0] * right.x + way[1] * right.z).atan2(way[0] * forward.x + way[1] * forward.z)
+        };
+        let (near, far) = (angle(8.0 + car.speed * 0.5), angle(20.0 + car.speed * 1.6));
+        let fast = car.speed > 18.0 && far.abs() * car.speed > 22.0;
+        let down = [!fast, fast, near < -0.03, near > 0.03];
+        std::array::from_fn(|i| (KEYS[i], down[i]))
     }
 
     /// What was seen of one named part of the way.
@@ -231,6 +295,7 @@ mod linux {
         /// Without light: what the original draws with.
         dark: Option<[u32; 4]>,
         is_dark: bool,
+        pilot: bool,
         bad: usize,
         saved: usize,
         first_picture: [u32; 2],
@@ -415,6 +480,7 @@ mod linux {
             forced: Vec::new(),
             dark: None,
             is_dark: false,
+            pilot: false,
             bad: 0,
             saved: 0,
             first_picture: [0; 2],
@@ -535,6 +601,19 @@ mod linux {
                             m.draw(&mut self.dark, light);
                         }
                     }
+                    Step::Pilot(on) => {
+                        self.pilot = on;
+                        for (key, _) in drive(None) {
+                            host.state_mut().key(key, false);
+                        }
+                    }
+                    Step::Way(laps) => {
+                        let world = game.world().ok_or("no race")?;
+                        host.state_mut().forced.push(Force::Way(laps, 40.0));
+                        if let Some(m) = m {
+                            m.place(&world, laps, 40.0)?;
+                        }
+                    }
                     Step::Force(force) => {
                         self.note(match force {
                             Force::Won(v) => [kind::WON, v as u32],
@@ -588,6 +667,10 @@ mod linux {
             }
             if let Some(m) = m {
                 self.forced.iter().for_each(|&f| m.force(f));
+            }
+            if self.pilot {
+                let keys = drive(game.world().as_deref());
+                keys.iter().for_each(|&(key, down)| host.state_mut().key(key, down));
             }
             let keys = host.state().keys();
             if keys != self.held {
