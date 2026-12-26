@@ -105,3 +105,8 @@ fn two_players_and_their_results() {
 fn options_and_every_page_of_them() {
     compare("options");
 }
+
+#[test]
+fn a_challenge_and_its_rewards() {
+    compare("chall");
+}
