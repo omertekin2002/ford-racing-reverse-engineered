@@ -2,6 +2,8 @@
 
 **Whole application:** `probes/sound_calls.py` plays scripts of keys in the running original and in the port with the same clock and compares every call that has to do with sound in every
 pass of the main loop: buffers (play, stop, rewind, volume, pan, frequency, reverb), places, interface sounds, announcer, music, volumes, balances, pauses, and their order (`fr3-play/tests/sound_calls.rs`).
+Compared so: menus and options, pause menu, results, replay, demo, a cup, a challenge, split screen and races of modes 1, 2, 3, 7, 9 and 10: 85049 passes with 1912258 calls, all equal
+but 5 passes in which a one-shot ends (when a buffer reports its end is a model on both sides: the virtual clock has no DirectSound behind it).
 
 Evidence marks: ASM = read from the machine code at the address given; EMU = the exe's own code run in `emu.py`; LIVE = memory of the running game **with a sound device**
 (`probes/audio-effects_live.py`: a private PulseAudio null sink; without a device every sound object stays empty). Probes:
