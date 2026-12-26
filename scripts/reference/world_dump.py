@@ -11,7 +11,7 @@ In a probe:   from world_dump import Dump;  from trace import Sim
   d.state('before', s.rd); s.call(0x4fdbf0, eax=body); d.state('after', s.rd); d.save('rust/crates/fr3-sim/tests/data/x.bin')
   Dump(SNAP, extra=[(addr, len)])    adds memory that World::load does not read (arguments, results); in Rust: Loader::get
 SNAPSHOT is a directory of navigate.py, taken between two ticks. Which memory a world needs is asked from the Rust loader itself (example world_ranges), so the
-crate must compile; the answer is kept in SNAPSHOT/world_ranges.txt (delete it after a change of the structs, or pass --fresh).
+crate must compile (or FR3_WORLD_RANGES names the finished program); the answer is kept in SNAPSHOT/world_ranges.txt (delete it after a change of the structs, or pass --fresh).
 An image is about 100 to 200 KB. File: u32 size + zlib of: "FR3MEM1\\0", u32 states; each: u32 n, name, u32 segments, each u32 address, u32 length, bytes. States after
 the first hold only what differs from the first."""
 
@@ -32,18 +32,10 @@ def ranges(snapshot, fresh=False):
         env = dict(
             os.environ, CARGO_TARGET_DIR=R + "/rust/target", CARGO_BUILD_JOBS="2"
         )
+        cargo = "cargo run -q --release -p fr3-sim --example world_ranges"
+        program = os.environ.get("FR3_WORLD_RANGES")
         t = subprocess.run(
-            [
-                "cargo",
-                "run",
-                "-q",
-                "--release",
-                "-p",
-                "fr3-sim",
-                "--example",
-                "world_ranges",
-                os.path.abspath(snapshot),
-            ],
+            [*([program] if program else cargo.split()), os.path.abspath(snapshot)],
             cwd=R + "/rust",
             env=env,
             stdout=subprocess.PIPE,
