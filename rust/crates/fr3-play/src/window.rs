@@ -136,6 +136,13 @@ async fn open_screen(window: Arc<Window>, files: Files) -> Result<Ready, String>
         log::warn!("the graphics card is lost: {reason:?} {text}");
         note.store(true, Ordering::Relaxed);
     });
+    // a lost card can be noticed in the middle of a race that is being loaded: what is made with it then is not valid, and that is no reason to stop
+    let gone = lost.clone();
+    device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
+        if !gone.load(Ordering::Relaxed) {
+            log::error!("graphics: {error}");
+        }
+    }));
     let size = window.inner_size();
     let most = device.limits().max_texture_dimension_2d;
     let config = wgpu::SurfaceConfiguration {

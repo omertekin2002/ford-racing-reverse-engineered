@@ -12,7 +12,7 @@
 mod common;
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -283,8 +283,8 @@ impl Hands {
         }
         if dice.one_in(25) {
             let stick = |dice: &mut Dice| dice.pick(&[0, 0, 32767, -32768, -32767, 12000, -9000]);
-            for i in 0..4 {
-                state.devices.xinput[i] = (!dice.one_in(3)).then(|| XInputState {
+            for pad in &mut state.devices.xinput {
+                *pad = (!dice.one_in(3)).then(|| XInputState {
                     buttons: if dice.one_in(3) { dice.next() as u16 } else { 0 },
                     triggers: [dice.next() as u8, 0],
                     sticks: std::array::from_fn(|_| stick(dice)),
@@ -474,11 +474,23 @@ fn session(task: Task, plan: &Arc<Mutex<Plan>>, beat: &AtomicU64) -> usize {
             None => shipped(path),
         }
     });
-    let open = || match task.draw {
-        true => real_device().expect("a graphics card"),
-        false => common::no_device(),
+    let open = || {
+        let (device, queue) = match task.draw {
+            true => real_device().expect("a graphics card"),
+            false => common::no_device(),
+        };
+        // as in the window: after a loss nothing is valid
+        let known = device.clone();
+        let gone = Arc::new(AtomicBool::new(false));
+        let note = gone.clone();
+        known.set_device_lost_callback(move |_, _| note.store(true, Ordering::Relaxed));
+        known.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
+            assert!(gone.load(Ordering::Relaxed), "{error}");
+        }));
+        (device, queue)
     };
     let (mut device, queue) = open();
+    let mut lost = false;
     let mut size = dice.pick(&SIZES);
     let mut target = target_of(&device, size);
     let renderer = OriginalRenderer::new(&device, &queue, FORMAT, files.get.clone());
@@ -531,6 +543,11 @@ fn session(task: Task, plan: &Arc<Mutex<Plan>>, beat: &AtomicU64) -> usize {
     while Instant::now() < task.until && races < task.races {
         beat.fetch_add(1, Ordering::Relaxed);
         hands.go(&host, &mut dice);
+        if !lost && dice.one_in(10_000) {
+            // the graphics card is lost, perhaps right before a race is loaded
+            device.destroy();
+            lost = true;
+        }
         let start = Instant::now();
         let before = host.state().status.clone();
         let end = program.poll();
@@ -588,9 +605,8 @@ fn session(task: Task, plan: &Arc<Mutex<Plan>>, beat: &AtomicU64) -> usize {
                     target = target_of(&device, size);
                 }
                 let start = Instant::now();
-                if dice.one_in(20_000) {
-                    // the graphics card is lost, and the window goes on with another one
-                    device.destroy();
+                if std::mem::take(&mut lost) {
+                    // the window goes on with another graphics card
                     let (new, queue) = open();
                     let mut renderer = OriginalRenderer::new(&new, &queue, FORMAT, files_of_renderer.clone());
                     renderer.take_over(&host.state().renderer).unwrap();

@@ -651,14 +651,18 @@ impl Gpu {
 
     /// Creates the buffers of a model set.
     pub fn mesh(&mut self, vertices: &[MeshVertex], indices: &[u32]) -> MeshId {
+        // not a buffer that is mapped when it is made: that one ends the program when the graphics card has just been lost
         let buffer = |label, contents: &[u8], usage| {
             // An empty buffer cannot be bound.
             let contents = if contents.is_empty() { &[0; 64][..] } else { contents };
-            self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
-                contents,
-                usage,
-            })
+                size: contents.len() as u64,
+                usage: usage | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.queue.write_buffer(&buffer, 0, contents);
+            buffer
         };
         let entry = MeshEntry {
             vertices: buffer(
