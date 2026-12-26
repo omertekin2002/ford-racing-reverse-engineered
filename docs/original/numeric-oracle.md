@@ -8,6 +8,7 @@ structures they read. Use them to generate the expected values for any test of t
 |---|---|
 | `scripts/reference/navigate.py` | live game: open any screen, start any race / challenge / cup round, unlock everything, freeze between two ticks, step, call any function of the exe, take a **clean** snapshot |
 | `scripts/reference/trace.py` | run N ticks with scripted controls in the emulator (`emu`) or the live game (`live`), print TSV or JSON, compare traces (`check`, `diff`) |
+| `scripts/reference/native.py` | `trace.py`'s `Sim` without the emulator: the functions of a snapshot run as machine code of this processor in a small 32-bit process (`native.c`). 0.3 ms a tick instead of 16, with the x87 of a real processor. The emulator is only needed for hooks that change registers |
 | `scripts/reference/probes/numeric-oracle_selftest.py` | the proof: live and emulator compared tick by tick, bit by bit (section 6) |
 | `scripts/reference/probes/numeric-oracle_check.py` | second proof: scripted controls against the exe's own input handlers, real gear keys, replay, random generators (sections 3, 6) |
 
@@ -314,8 +315,31 @@ Compared later, by a second hand (names `rN`, `t_TRACK`, `ch_FILE`, `cup_C_R` of
 | 11 challenges, 5 cup rounds | the same |
 | 15 of them in the running game | every tick; the port directly with whole worlds |
 
-They showed two errors of the port, both mended: the boost buttons stayed set after RACELINE and RACING_BOOST (`modes-special.md` 4), and cones and tokens over a hole of the road stood at height 0 (`modes-special.md` 7). So every track that the original
+The first two rows showed two errors of the port, both mended: the boost buttons stayed set after RACELINE and RACING_BOOST (`modes-special.md` 4), and cones and tokens over a hole of the road stood at height 0 (`modes-special.md` 7). So every track that the original
 can load has been driven on, in all 11 modes together, and cars lay on roof and side and were put back in most of these races.
+
+**Sweep over everything that can be raced** (`probes/race-sweep_races.py`; `table` prints each race with track, car, mode, level and gearbox). The running game loads the races and leaves snapshots, `native.py` drives them. Compared on
+every tick: all numbers of section 2 of all cars, poses of all props, race state, clock, generator, everything said and played; the whole world every 50 (`car_`), 150 (`wild_`, drawn by lot) or 600 ticks; the results at the end.
+
+| races | what | varied | ticks | whole worlds | race over |
+|---|---|---|---|---|---|
+| 148 `car_K` | **every car** as the player's, on **every track** that the original can load (122), 1300 ticks (21.6 s) after GO | all 11 modes; levels 1, 2, 3 (50, 49, 49); automatic 75, manual 73; styles in turn: clean, wild, ramming, props, spinning, backwards; thrown and put beside the road | 220,910 | 6,802 | 2 |
+| 61 `cupend_C_R` | **every round of the 14 cups**, with the car that the cup proposes, to its end | level of the cup; 14 with manual gears | 1,048,322 | 2,883 | 47 |
+| 81 `chend_FILE_L` | **27 challenges at each of the 3 levels**, to the end | level 2 with manual gears | 923,781 | 1,662 | 67 |
+| 6 `fileend_QRACE_n` | the line-ups of the quick races | 2 of each level | 87,824 | 155 | 5 |
+| 122 `trackend_T` | **a race of one lap on every track**, RACING (92) and RACING_BOOST (30) | levels in turn; 24 manual | 1,366,076 | 2,442 | 89 |
+| 270 `wild_NAME` | 2500 ticks from each loaded race of the four rows above, driven badly, cars of all kinds thrown and put elsewhere | 65 manual | 708,952 | 5,016 | 18 |
+| 199 `r101` .. `r300` | drawn by lot, 1600 ticks: changing rows of the frame table, races ended early | 41 with two players, 54 manual | 344,169 | 792 | 41 |
+| **887** | 2.37 thousand million numbers; 1,813 times a car was put back, 551 props knocked over | | **4,700,034** | **19,752** | 269 |
+
+`trackend_` stops after 16,000 ticks, cups, challenges and line-ups after 26,000 (7 minutes): the slow cars had not finished by then. Not in the table: DTOWN3F, DTOWN3R (crash while loading), WORK_4 (crash), and FR3TPF, which is no race track.
+
+- **Same machine code, three ways.** Six races were made in the emulator and with `native.py`: every number of all cars and props on every tick the same. Eleven more were driven again in the running game with the same controls (`both`): cars and props the same as from
+  `native.py` on all 17,290 ticks, and the port the same as that recording.
+- **One difference in all of this**, one last-bit error of a throttle in one tick before GO (`r134`): 1 + sin x on the grid (0x4e83d6), where the sine is nearly -1. FSIN leaves 64 bits on the stack, the port had cut it to 53 before the
+  addition. Mended with `Real::sin_plus_one`, `cos_plus_one` (also the pulse of an opacity, 0x4f749e). Everywhere else in the simulation a sine is stored or multiplied first, where the 11 bits cannot show but by a chance of 2^-29.
+- What the menus keep goes on from race to race and must be set by whoever compares: the gearbox (profile +0xe0) and the letter of player 2's car page (gameflow +0xc0c, 10 after the first split-screen race).
+- `r129` crashes the original at 0x4f46d8: RELAY with two players and four opponents, more runners than partners. Only a race file of one's own can ask for it (`deviations.md`).
 
 Seen on the way:
 - **Clock.** The game time of the program is part of the state: it decides through rounding which prop loses its body when all 20 are in use (`collision.md` 8.2). The race `props_florida` started at 6.4 s and at 75.7 s
@@ -327,7 +351,7 @@ Seen on the way:
 ## 10. Not determined
 
 - Network races were not run through the rig (UNVERIFIED).
-- Whether every surface effect and prop collision path agrees between Unicorn and hardware x87: only what the cases above and the 13 races of section 9 execute is proven; the rest is UNVERIFIED.
+- Whether Unicorn and a real x87 agree on every path: no longer needed, the races of the sweep (section 9) ran on a real x87.
 - The gameflow after the end of a race (results, rewards, next round) is not part of `game_tick` and is not emulated: check it live.
 - The controls pages for a pad (0x2f, 0x2d) were not opened with the rig.
 - A second human (split screen) can be driven with `controls(cars()[1], ..)` only from Python; scripts drive the first human. Races with both driving: section 9 (`split`, `split_boost`, `rammer_split`).

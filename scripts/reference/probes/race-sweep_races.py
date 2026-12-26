@@ -256,6 +256,7 @@ def record(n, jobs, names, again=False):
         for w in waiting:
             w.wait()
         if again:
+            quick_images()
             g.leave_race()
             base.live(lambda *a, **k: contextlib.nullcontext(g), n, names)
 
