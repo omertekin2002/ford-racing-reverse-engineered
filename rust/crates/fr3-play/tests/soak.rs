@@ -5,7 +5,8 @@
 //!
 //! `FR3_SOAK="seconds=600 seed=7 draw=1"` plays longer than the test does by itself, and with `draw=1` on the real graphics card;
 //! `from=100` begins with that race of the plan, and after one of `playful=3` races the player stays in the menus for a while,
-//! and of `sparse=4` pictures of a race one is drawn. After each race a line
+//! of `sparse=4` pictures of a race one is drawn, with `long=900` each race goes on for so many seconds, and
+//! with `calm=1` the player only drives, so that the races of the plan follow each other quickly. After each race a line
 //! tells its place in the plan, the memory, and the processor time per tick and picture.
 #![cfg(target_os = "linux")]
 
@@ -163,10 +164,13 @@ impl Plan {
             ":TRACK {track}\n:GAMEPLAY {}\n:NUMBER_OF_LAPS {laps}\n:DIFFICULTY_LEVEL {level}\n",
             MODES[mode]
         );
-        let mut entrant = |player: bool, team: usize, control: &str| {
+        // the modes that the menus offer two players
+        let two = !matches!(mode, 4 | 10) && self.dice.one_in(4);
+        let others = if two { others.min(4) } else { others };
+        let mut entrant = |player: usize, team: usize, control: &str| {
             text += ":PARTICIPANT\n";
-            if player {
-                text += ":PLAYER_INDEX PLAYER_ONE\n";
+            if player > 0 {
+                text += &format!(":PLAYER_INDEX PLAYER_{}\n", ["ONE", "TWO"][player - 1]);
             }
             let car = self.dice.below(self.cars.len());
             text += &format!(":TEAM {team}\n:CAR {}\n:CONTROL {control}\n", self.cars[car]);
@@ -174,13 +178,21 @@ impl Plan {
         if mode == 7 {
             for (control, waits) in [("PLAYER_ACTIVE", "PLAYER_INACTIVE"), ("AI_ACTIVE", "AI_INACTIVE")] {
                 let own = control == "PLAYER_ACTIVE";
-                entrant(own, usize::from(own), control);
-                entrant(false, usize::from(own), waits);
-                entrant(false, usize::from(own), waits);
+                let (player, control, waits) = match (own, two) {
+                    (true, _) => (1, control, waits),
+                    (false, true) => (2, "PLAYER_ACTIVE", "PLAYER_INACTIVE"),
+                    (false, false) => (0, control, waits),
+                };
+                entrant(player, usize::from(own), control);
+                entrant(0, usize::from(own), waits);
+                entrant(0, usize::from(own), waits);
             }
         } else {
-            entrant(true, 0, "PLAYER_ACTIVE");
-            (0..others).for_each(|_| entrant(false, 0, "AI_ACTIVE"));
+            entrant(1, 0, "PLAYER_ACTIVE");
+            if two {
+                entrant(2, 0, "PLAYER_ACTIVE");
+            }
+            (0..others).for_each(|_| entrant(0, 0, "AI_ACTIVE"));
         }
         self.last = text.replace(['\n', ':'], " ");
         (text + ":END\n").into_bytes()
@@ -198,6 +210,8 @@ struct Task {
     races: usize,
     playful: usize,
     sparse: usize,
+    long: f64,
+    calm: bool,
 }
 
 /// Memory of this process now and at its peak, MB.
@@ -213,6 +227,10 @@ fn memory() -> [u64; 2] {
 struct Hands {
     /// The player plays about in the menus after one of so many races.
     playful: usize,
+    /// Least length of a race, s.
+    long: f64,
+    /// Nothing that opens the pause menu: only the car is driven.
+    calm: bool,
     held: BTreeMap<u8, f64>,
     /// What the player wants now: until when to play about in the menus, and when to end the race.
     play_until: f64,
@@ -221,6 +239,8 @@ struct Hands {
     raced: bool,
     gone: bool,
     step: usize,
+    /// The module before the present one.
+    before: i32,
     /// The main menu remembers its row.
     home: bool,
     /// How often it has led somewhere else.
@@ -248,10 +268,16 @@ impl Hands {
         }
         let status = host.state().status.clone();
         let racing = status.race && status.stage == 15;
+        if !status.race {
+            self.end_race = 0.0;
+        }
         if racing != self.raced {
             self.raced = racing;
             self.visits = 0;
-            self.end_race = now + 7.0 + dice.unit() * if dice.one_in(5) { 60.0 } else { 10.0 };
+            // a pause does not make a race longer
+            if racing && self.end_race == 0.0 {
+                self.end_race = now + self.long + 7.0 + dice.unit() * if dice.one_in(5) { 60.0 } else { 10.0 };
+            }
             self.play_until = now + if dice.one_in(self.playful) { 40.0 } else { 0.0 };
         }
         self.surroundings(host, dice);
@@ -270,7 +296,7 @@ impl Hands {
         if dice.one_in(40) {
             state.window = dice.pick(&SIZES);
         }
-        if dice.one_in(60) || self.gone && dice.one_in(3) {
+        if !self.calm && dice.one_in(60) || self.gone && dice.one_in(3) {
             self.gone = !self.gone;
             let focused = !self.gone;
             state.focus(focused);
@@ -283,7 +309,7 @@ impl Hands {
             state.wheel = dice.unit() as f32 * 6.0 - 3.0;
             state.devices.clicks = [dice.one_in(2), dice.one_in(2)];
         }
-        if dice.one_in(25) {
+        if !self.calm && dice.one_in(25) {
             let stick = |dice: &mut Dice| dice.pick(&[0, 0, 32767, -32768, -32767, 12000, -9000]);
             for pad in &mut state.devices.xinput {
                 *pad = (!dice.one_in(3)).then(|| XInputState {
@@ -315,14 +341,27 @@ impl Hands {
             // to the finish, or out through the pause menu
             if dice.one_in(3) {
                 self.press(host, "Escape", now + 0.1);
+                self.end_race = now;
             } else {
                 let laps = host.state().status.laps as f32;
-                let way = dice.pick(&[laps - 0.02, laps - 0.02, laps - 0.02, 0.98, 0.5]);
+                // in RELAY each car has one lap
+                let way = match host.state().status.mode {
+                    8 => 0.98,
+                    _ => dice.pick(&[laps - 0.02, laps - 0.02, laps - 0.02, 0.98, 0.5]),
+                };
                 let speed = 60.0 * dice.unit() as f32;
-                host.state_mut().forced.push(Force::Way(way, speed));
+                let mut state = host.state_mut();
+                state.forced.push(Force::Way(way, speed));
+                // a race for two ends when both have finished
+                let second = state.status.cars.iter().position(|c| c.player == 1);
+                // nobody accelerates that car
+                state
+                    .forced
+                    .extend(second.map(|car| Force::Put(car, way + 0.015, 20.0 + speed)));
+                drop(state);
                 self.press(host, "Up", now + 4.0);
+                self.end_race = now + 4.0;
             }
-            self.end_race = now + 4.0;
             return;
         }
         match dice.below(16) {
@@ -330,6 +369,7 @@ impl Hands {
             5..8 => self.press(host, "Left", now + 1.5 * dice.unit()),
             8..11 => self.press(host, "Right", now + 1.5 * dice.unit()),
             11 => self.press(host, "Down", now + 2.0 * dice.unit()),
+            12.. if self.calm => {}
             12 => self.press(host, "Return", now + 0.1),
             13 if dice.one_in(3) => self.press(host, "Escape", now + 0.1),
             14 if dice.one_in(2) => {
@@ -353,11 +393,19 @@ impl Hands {
         if now > self.play_until {
             // the main menu: QUICK RACE is the first row; menus over a race: END RACE, EXIT and YES; now and then a key by chance
             let keys: &[&str] = match module {
-                _ if dice.one_in(6) => &["Up", "Return", "Escape", "Left"],
+                _ if dice.one_in(if self.calm { 100 } else { 6 }) => &["Up", "Return", "Escape", "Left"],
                 19 if self.visits > 1 => &[dice.pick(&["Up", "Return"])],
                 19 if self.home => &["Return", "Up"],
                 19 => &["Up", "Return"],
-                53 | 54 => &["Up", "Return", "Left", "Return"],
+                // RESUME, RESTART, RULES, OPTIONS, END RACE; the first has the focus, or the row whose page was open
+                53 | 54 => match (self.before, now < self.end_race) {
+                    (52, true) => &["Up", "Up", "Return"],
+                    (42, true) => &["Up", "Up", "Up", "Return"],
+                    (_, true) => &["Return"],
+                    (52, false) => &["Down", "Down", "Return", "Left", "Return"],
+                    (42, false) => &["Down", "Return", "Left", "Return"],
+                    (_, false) => &["Up", "Return", "Left", "Return"],
+                },
                 56 => &["Return", "Left", "Return", "Up"],
                 12 | 57..=59 | 62 | 66..=73 => &["Return"],
                 _ => &["Escape", "Return", "Escape", "Left"],
@@ -522,6 +570,8 @@ fn session(task: Task, plan: &Arc<Mutex<Plan>>, beat: &AtomicU64) -> usize {
     let mut program = Program::new(host.clone(), options);
     let mut hands = Hands {
         playful: task.playful,
+        long: task.long,
+        calm: task.calm,
         held: BTreeMap::new(),
         play_until: 0.0,
         end_race: 0.0,
@@ -529,11 +579,13 @@ fn session(task: Task, plan: &Arc<Mutex<Plan>>, beat: &AtomicU64) -> usize {
         raced: false,
         gone: false,
         step: 0,
+        before: 0,
         home: false,
         visits: 0,
     };
     let (mut ticks, mut drawn, mut loads) = (Cost::default(), Cost::default(), Cost::default());
     let (mut races, mut loaded) = (0, false);
+    let mut told = Instant::now();
     // a machine without a sound device: nobody plays what the game hands over
     let silent = dice.one_in(4);
     let mut heard = 0;
@@ -559,6 +611,12 @@ fn session(task: Task, plan: &Arc<Mutex<Plan>>, beat: &AtomicU64) -> usize {
         }
         if status.module != before.module {
             hands.step = 0;
+            hands.before = before.module;
+            if host.now() > hands.play_until {
+                // a page takes no keys while it opens, and one that is still held from the race would move the focus
+                hands.held.values_mut().for_each(|until| *until = 0.0);
+                hands.next = hands.next.max(host.now() + 1.5);
+            }
         }
         if status.race && !loaded {
             loads.add(time);
@@ -586,6 +644,10 @@ fn session(task: Task, plan: &Arc<Mutex<Plan>>, beat: &AtomicU64) -> usize {
         }
         loaded = status.race;
         let now = host.now();
+        if told.elapsed() > Duration::from_secs(60) {
+            told = Instant::now();
+            eprintln!("  {now:.0} s, {:?}", host.state().status);
+        }
         // far more than any way takes: the menus are locked, or the player finds no way out
         if now - since > 900.0 {
             let recent: Vec<_> = trail.iter().rev().take(30).collect();
@@ -698,6 +760,8 @@ fn many_races_and_pages() {
             races: wanted - races,
             playful: number("playful", 3) as usize,
             sparse: number("sparse", 1) as usize,
+            long: number("long", 0) as f64,
+            calm: number("calm", 0) == 1,
         };
         eprintln!("session {turn}");
         races += session(task, &plan, &beat);
