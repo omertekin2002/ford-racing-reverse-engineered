@@ -549,6 +549,7 @@ impl Game {
             single: f.single,
             show: f.show as i32,
             race: self.live.is_some(),
+            scale: 1.0,
             demo: self.demo.runs(),
             game_time: self.game_time,
             frame_dt: self.pacing.frame_dt,
@@ -563,6 +564,7 @@ impl Game {
             let w = &live.world;
             status.race_state = w.flow.race_state;
             status.paused = w.session.paused != 0;
+            status.scale = w.clock.time_scale;
             status.replay = w.clock.replay_mode;
             status.track.clone_from(&w.flow.race.track);
             (status.mode, status.laps, status.level) = (w.flow.race.mode, w.flow.race.laps, w.session.level);

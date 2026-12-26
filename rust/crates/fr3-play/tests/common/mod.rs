@@ -1,9 +1,19 @@
 //! What the tests of the whole game share.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use fr3_play::capture::Card;
 use serde_json::Value;
+
+/// The directory of the game. Without it a test has nothing to do, but in CI it must be there.
+pub fn game() -> Option<PathBuf> {
+    let game = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../game");
+    if game.is_dir() {
+        return Some(game);
+    }
+    assert!(std::env::var_os("CI").is_none(), "this test needs game/ in CI");
+    None
+}
 
 /// What `gameflow_script.py` wrote down of the original.
 pub fn data(name: &str) -> Value {

@@ -250,7 +250,7 @@ pub struct Card {
 }
 
 impl Card {
-    async fn open(size: [u32; 2]) -> Result<Self, String> {
+    pub async fn open(size: [u32; 2]) -> Result<Self, String> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions::default())

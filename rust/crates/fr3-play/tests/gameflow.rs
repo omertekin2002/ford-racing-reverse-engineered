@@ -61,15 +61,9 @@ fn cars(state: &Value) -> Vec<(i64, String, i64, i64)> {
     cars
 }
 
-/// Plays a script of the original, beginning with a save file. `cars_until`: the number of dumps whose cars are compared; behind that the
-/// liveries are drawn from the generator that a race has used.
-fn compare(name: &str, start: Option<&[u8]>, cars_until: usize) {
-    let game = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../game");
-    if !game.is_dir() {
-        assert!(std::env::var_os("CI").is_none(), "this test needs game/ in CI");
-        return;
-    }
-    let wanted = data(name);
+/// Plays a script in a folder of its own, beginning with a save file. `None` without the files of the game.
+fn play(name: &str, script: &str, start: Option<&[u8]>) -> Option<PathBuf> {
+    let game = common::game()?;
     // several runs of the tests may share the directory
     let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("gameflow_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&out);
@@ -82,7 +76,7 @@ fn compare(name: &str, start: Option<&[u8]>, cars_until: usize) {
     let script = Script {
         files: GameFiles::from_vfs(DirVfs::open(&game).unwrap()),
         saves: Box::new(SaveFile::at(&save)),
-        text: wanted["script"].as_str().unwrap().to_owned(),
+        text: script.to_owned(),
         out: out.clone(),
         size,
         refresh_rate: 60,
@@ -94,6 +88,21 @@ fn compare(name: &str, start: Option<&[u8]>, cars_until: usize) {
         live: false,
     };
     capture::run_on(card(size), script).unwrap();
+    Some(out)
+}
+
+/// The state that the step `dump` wrote.
+fn dumped(out: &Path, name: &str) -> Value {
+    serde_json::from_slice(&std::fs::read(out.join(format!("{name}.json"))).unwrap()).unwrap()
+}
+
+/// Plays a script of the original, beginning with a save file. `cars_until`: the number of dumps whose cars are compared; behind that the
+/// liveries are drawn from the generator that a race has used.
+fn compare(name: &str, start: Option<&[u8]>, cars_until: usize) {
+    let wanted = data(name);
+    let Some(out) = play(name, wanted["script"].as_str().unwrap(), start) else {
+        return;
+    };
 
     // each state of the port is one of the original, in this order; the original also shows some for the moment in which it loads
     let original: Vec<Vec<i64>> = serde_json::from_value(wanted["way"].clone()).unwrap();
@@ -106,7 +115,7 @@ fn compare(name: &str, start: Option<&[u8]>, cars_until: usize) {
     }
     for (i, dump) in wanted["dumps"].as_array().unwrap().iter().enumerate() {
         let moment = dump["name"].as_str().unwrap();
-        let state: Value = serde_json::from_slice(&std::fs::read(out.join(format!("{moment}.json"))).unwrap()).unwrap();
+        let state = dumped(&out, moment);
         for (key, value) in dump.as_object().unwrap() {
             match key.as_str() {
                 "name" => {}
@@ -118,7 +127,7 @@ fn compare(name: &str, start: Option<&[u8]>, cars_until: usize) {
             }
         }
     }
-    let (ours, theirs) = (std::fs::read(&save).unwrap(), saved(&wanted));
+    let (ours, theirs) = (std::fs::read(out.join("autosave")).unwrap(), saved(&wanted));
     assert_eq!(ours.len(), theirs.len(), "{name}: length of the save file");
     let differs = |i: &usize| !RUBBISH.contains(i) && ours[*i] != theirs[*i];
     assert_eq!((0..ours.len()).find(differs), None, "{name}: a byte of the save file");
@@ -153,4 +162,123 @@ fn split_screen() {
 #[test]
 fn options() {
     compare("options", Some(&saved(&data("quick"))), usize::MAX);
+}
+
+/// The pause menu: rules, options with changes, RESTART refused and wanted, END RACE; then the next quick race.
+#[test]
+fn pause_menu() {
+    compare("pause", Some(&saved(&data("quick"))), 8);
+}
+
+/// A cup with a car of one's own choice: a round as a replay, SAVE GAME, MAIN MENU, taken up again, given up.
+#[test]
+fn cup_left() {
+    compare("cup_left", Some(&saved(&data("quick"))), 6);
+}
+
+/// A second driver, the way back to the title, pages that refuse Escape.
+#[test]
+fn drivers() {
+    compare("drivers", Some(&saved(&data("quick"))), usize::MAX);
+}
+
+/// The window loses and gets the focus in every state: what the running original was after each step of `gameflow_focus.py`.
+#[test]
+fn focus() {
+    let wanted: Vec<Value> = serde_json::from_str(include_str!("data/gameflow_focus.json")).unwrap();
+    const LOSE: &str = "focus off; sleep .3; dump N; sleep 1; dump N; focus on; sleep .5; dump N;";
+    let script = format!(
+        "wait module=62; sleep 1; key Return; wait module=12; sleep 1.5; key Return; wait module=19; sleep 2; dump N; {LOSE}
+        key Up; sleep .6; key Return; wait raceState=6; sleep 1; dump N; {LOSE}
+        wait raceState=3; sleep 1; dump N; {LOSE} key Return; sleep .8; dump N
+        key Escape; sleep .8; dump N; {LOSE} key Down; sleep .5; key Return; sleep 1; key Left; sleep .5; key Return
+        sleep 1; wait raceState=6; sleep .4; key Return; sleep 1; dump N; {LOSE}
+        wait raceState=3; key Escape; sleep .8; key Up; sleep .5; key Return; sleep 1; key Left; sleep .5; key Return
+        wait module=58; sleep 1; dump N; {LOSE}"
+    );
+    // the dumps are numbered
+    let mut parts = script.split("dump N").enumerate();
+    let mut text = parts.next().unwrap().1.to_owned();
+    parts.for_each(|(i, part)| text += &format!("dump {i}{part}"));
+    let Some(out) = play("focus", &text, Some(&saved(&data("quick")))) else {
+        return;
+    };
+    let mut times = Vec::new();
+    for (i, state) in wanted.iter().enumerate() {
+        let ours = dumped(&out, &(i + 1).to_string());
+        for (key, value) in state.as_object().unwrap().iter().filter(|(key, _)| *key != "what") {
+            assert_eq!(ours[key], *value, "step {}, {}: {key}", i + 1, state["what"]);
+        }
+        times.push((&state["what"], ours["gameTime"].as_f64().unwrap(), ours["race"] == true));
+    }
+    // a race stands still without the focus
+    for pair in times.windows(2).filter(|p| p[0].0 == "off" && p[0].2) {
+        assert_eq!(pair[0].1, pair[1].1);
+    }
+    std::fs::remove_dir_all(&out).unwrap();
+}
+
+/// Loading, intro, countdown: 6.2748 s of game time from the loaded race to GO, for a race and for its RESTART. The original (`gameflow_focus.py`,
+/// ticks before GO): one tick of 0.0333 s, as the pass before counts as 1/30 s, then 376 of 0.0166 s with a watch that can miss one.
+#[test]
+fn start_of_a_race() {
+    let script = "wait module=62; sleep 1; key Return; wait module=12; sleep 1.5; key Return; wait module=19; sleep 2
+        key Up; sleep .6; key Return; wait raceState=3; dump go; key Escape; sleep .8; key Down; sleep .5; key Return; sleep 1; key Left; sleep .5
+        key Return; sleep 1; wait raceState=6; wait raceState=3; dump again";
+    let Some(out) = play("start", script, Some(&saved(&data("quick")))) else {
+        return;
+    };
+    let text = std::fs::read_to_string(out.join("way.jsonl")).unwrap();
+    let log: Vec<Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let time = |s: &Value| s["gameTime"].as_f64().unwrap();
+    for name in ["go", "again"] {
+        let go = dumped(&out, name);
+        let loaded = log.iter().rfind(|s| s["stage"] == 10 && time(s) < time(&go)).unwrap();
+        let seconds = time(&go) - time(loaded);
+        assert!(
+            (seconds - (0.0333 + 376.0 * 0.0166)).abs() < 0.0166,
+            "{name}: {seconds}"
+        );
+        assert_eq!(go["ticks"], 376, "{name}");
+    }
+    std::fs::remove_dir_all(&out).unwrap();
+}
+
+/// The replay of a race on the split screen, with both players steering and a pause, gives the same race to the last bit, 862 ticks behind GO.
+/// `race-flow.md` 9 shows it for the original with one player.
+#[test]
+fn split_screen_replay() {
+    let script = "wait module=62; sleep 1.5; key Return
+        wait module=12; sleep 1.5; key Return
+        wait module=19; sleep 2
+        key Down; sleep .4; key Return
+        wait module=20; sleep 1.5; key Return
+        wait module=27; sleep 2.5; press Return 2.5 until module=1
+        wait module=1; sleep 2; press Return 3 until module=63
+        wait module=63; sleep 2; press Return 3 until module=57
+        wait module=57; sleep 2; press Return 1.5 until raceState=6
+        wait raceState=6; sleep .5; key Return
+        wait raceState=3; dump go1; down Up; down q; sleep 2; key Left:.4; key z:.5 x:.3; sleep 1; key Right:.6; sleep 1; sleep .2; up Up; sleep .1; key Escape; sleep 1; key Return; sleep .1; down Up; sleep 2; key Left:.3 Right:.5 z:.6
+        wait ticks>=1100; dump race; up Up; up q; sleep .2
+        key Escape; wait module=53; sleep 1; key Up; sleep .4; key Return; sleep 1; key Left; key Return
+        wait module=58; sleep 1.5; press Return 3 until module=56
+        wait module=56; sleep 1.5; key Up; sleep .3; key Up; sleep .4; key Return
+        wait raceState=3; dump go2; wait ticks>=1057; dump replay; wait module=56; dump end";
+    let Some(out) = play("replay", script, Some(&saved(&data("quick")))) else {
+        return;
+    };
+    let [race, replay, go, go_again] = ["race", "replay", "go1", "go2"].map(|name| dumped(&out, name));
+    let after = |s: &Value, go: &Value| s["ticks"].as_i64().unwrap() - go["ticks"].as_i64().unwrap();
+    assert_eq!(after(&race, &go), after(&replay, &go_again));
+    assert_eq!((&race["replay"], &replay["replay"]), (&2.into(), &3.into()));
+    for (a, b) in std::iter::zip(race["cars"].as_array().unwrap(), replay["cars"].as_array().unwrap()) {
+        for key in ["name", "place", "speed", "rpm", "progress", "position"] {
+            assert_eq!(a[key], b[key], "{}: {key}", a["name"]);
+        }
+    }
+    let own = |s: &Value, i: usize| s["cars"][i]["progress"].as_f64().unwrap();
+    for player in [4, 5] {
+        assert!(own(&race, player) > own(&go, player) + 0.01, "nobody drove");
+    }
+    std::fs::remove_dir_all(&out).unwrap();
 }

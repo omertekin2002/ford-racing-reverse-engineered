@@ -71,6 +71,8 @@ pub struct Status {
     pub race: bool,
     /// It stands still behind the pause menu.
     pub paused: bool,
+    /// Speed of its time: 0 when it is paused or the window has no focus (0x8e3544).
+    pub scale: f32,
     /// The attract demo runs.
     pub demo: bool,
     /// 1 idle, 2 recording, 3 playing.
@@ -126,7 +128,7 @@ impl Status {
             "netFinished": finished, "session": self.session, "netMembers": self.members.len(), "netRacing": of_status(2), "netReady": of_status(3),
             "members": members.collect::<Vec<_>>(),
             "stage": self.stage, "module": self.module, "depth": self.depth, "raceState": self.race_state, "kind": self.kind,
-            "single": self.single, "show": self.show, "race": self.race, "paused": self.paused, "demo": self.demo,
+            "single": self.single, "show": self.show, "race": self.race, "paused": self.paused, "scale": self.scale, "demo": self.demo,
             "replay": self.replay, "track": self.track, "mode": self.mode, "laps": self.laps, "gameTime": self.game_time,
             "ticks": self.ticks, "row": self.row, "frameDt": self.frame_dt, "rng": self.rng, "profile": self.profile,
             "level": self.level, "passes": self.passes, "cars": cars.collect::<Vec<_>>(),

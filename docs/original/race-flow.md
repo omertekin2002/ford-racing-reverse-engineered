@@ -371,8 +371,10 @@ phase += 1/60 per drawn frame, > 1.35 -> -0.05.
 - The routes of sections 3 and 4 for the cup, the challenge, the Ford collection in its modes, the split screen, the options, the driver's details, the demo and the replay were run live and are as written
   (`gameflow_script.py`: the same keys in the original and in `fr3-play`). Only read, not run by that probe: the network stages, whose names are interpretations.
 - Live: a race that is ended during the countdown goes to race state 1 like any other; the countdown runs on behind the results, and at GO the race state becomes **3** and stays so until the race is taken down.
-- Live: from the start of state 6 to GO, with the intro skipped, one run at about 4 pictures per second took 4.6 s of game time, `fr3-play` at 60 Hz 3.55 s. The table of section 6 explains it (each key frame of the countdown takes at least one tick); it was not checked tick by tick.
-- Focus loss could not be produced in the harness for this document (code reading; addons-plugin.md saw the race case live).
+- Live, every tick read (`gameflow_focus.py`, race without drawing): the first tick after a load is 0.0333 s long, because the pass before it counts as 1/30 s (row 23), all others have the row of the display (0.0166 s);
+  loading -> countdown 182 or 183 ticks, countdown -> GO 194 more. Under software rendering the first ticks take longer rows, and each key frame of the countdown takes at least one tick; that explains start times up to 1 s longer.
+- Focus loss, live (`gameflow_focus.py` calls 0x499eb0 and the routine that it leaves in [0x58c878] as the plugin does): menus: nothing. Intro, countdown and the race behind the results: time scale 0, no pause menu, back to 1. Race: pause menu, which stays.
+  Paused already: nothing.
 - The splash and the movies were not watched (stubbed).
-- 120 Hz pacing (index 1) comes from emulation; the harness screen is 60 Hz.
+- 75 and 120 Hz, live (the refresh rate at 0x5b3488 changed in the running game): ticks of 0.0133 s and 0.0083 s, as in the table of 5.3.
 - A replay longer than its buffer was not run (UNVERIFIED), nor one of a split-screen race.

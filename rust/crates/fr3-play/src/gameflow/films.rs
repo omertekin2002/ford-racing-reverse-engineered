@@ -19,12 +19,15 @@ const SPLASH_PICTURE: (&str, &str) = ("graphics\\boot", "pclegleu");
 const WHITE: Argb = 0xffff_ffff;
 const BLACK: Argb = 0xff00_0000;
 
-/// A picture over the whole window.
-fn full(window: [u32; 2], picture: Name, colour: Argb, blend: Blend) -> Prim {
+/// Taken off the edges of a picture, so that its texels lie on the pixels (0x420d90). A film goes from corner to corner without it (0x4274a0).
+const HALF_PIXEL: f32 = 0.5;
+
+/// A picture over the whole window. `shift`: 0 or [`HALF_PIXEL`].
+fn full(window: [u32; 2], picture: Name, colour: Argb, blend: Blend, shift: f32) -> Prim {
     let [w, h] = window.map(|v| v as f32);
     let corner = |x: f32, y: f32| Corner {
-        x: x * w,
-        y: y * h,
+        x: (r(x * w) - shift).s(),
+        y: (r(y * h) - shift).s(),
         u: x,
         v: y,
     };
@@ -74,7 +77,8 @@ impl Game {
             let window = self.host.state().window;
             let mut list = DrawList::default();
             list.push(Layer::Menu, black(window));
-            list.push(Layer::Menu, full(window, name(), alpha << 24 | 0xff_ffff, Blend::Alpha));
+            let colour = alpha << 24 | 0xff_ffff;
+            list.push(Layer::Menu, full(window, name(), colour, Blend::Alpha, HALF_PIXEL));
             self.show(Picture {
                 list,
                 ..Picture::default()
@@ -143,7 +147,7 @@ impl Game {
                 self.page_pass(dt, &mut picture.list);
             } else {
                 let window = self.host.state().window;
-                (picture.list).push(Layer::Raw, full(window, Name::Movie, WHITE, Blend::Opaque));
+                (picture.list).push(Layer::Raw, full(window, Name::Movie, WHITE, Blend::Opaque, 0.0));
             }
             self.sound.movie_pass(None, dt);
             self.show(picture).await;
@@ -166,7 +170,7 @@ impl Game {
             let grey = (r(left) * 255.0f32).to_i32() as u32;
             let mut picture = Picture::default();
             let colour = BLACK | grey << 16 | grey << 8 | grey;
-            (picture.list).push(Layer::Raw, full(window, Name::Movie, colour, Blend::Opaque));
+            (picture.list).push(Layer::Raw, full(window, Name::Movie, colour, Blend::Opaque, 0.0));
             self.sound
                 .movie_pass(Some((r(volume) * left).s()), self.pacing.frame_dt);
             self.show(picture).await;
