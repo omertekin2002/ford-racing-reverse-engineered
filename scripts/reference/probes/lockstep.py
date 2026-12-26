@@ -264,15 +264,20 @@ class Original:
                 raise RuntimeError("no plugin")
             time.sleep(0.05)
         self.mem = open(f"/proc/{self.pid}/mem", "r+b", 0)
+        while True:  # until the plugin has put a call of its own there, in the place of the game's
+            old = self.rd(LOOP, 5)
+            if old[0] == 0xE8 and 0 < LOOP + 5 + struct.unpack("<i", old[1:])[0] - plugin < 0x200000:
+                break
+            if time.time() > end:
+                raise RuntimeError(f"the plugin does not change the main loop: {old.hex()}")
+            time.sleep(0.02)
         time.sleep(0.5)
-        old = self.rd(LOOP, 5)  # the plugin has a call of its own there
-        assert old[0] == 0xE8, f"the main loop is changed: {old.hex()}"
         self.wr(B, bytes(0x400))
         self.wr(B + 0x100, code)
         self.w32(B + 0x60, self.u32(0x5426F4))
         self.w32(B + 0x28, LOOP + 5 + struct.unpack("<i", old[1:])[0] & 0xFFFFFFFF)
         self.wr(LOOP, b"\xe8" + struct.pack("<i", stub["gate"] - LOOP - 5))
-        end = time.time() + 90
+        end = time.time() + 240
         while not self.u32(B + 4):
             if time.time() > end or not os.path.exists(f"/proc/{self.pid}"):
                 raise RuntimeError("the main loop does not begin")
