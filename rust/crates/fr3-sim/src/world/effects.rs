@@ -470,7 +470,8 @@ impl Effects {
         let mut ghost_lights = Vec::new();
         // the number of the drawn cars, ghosts included; an image may do without it
         let drawn = m.get::<u32>(0x8f_6e5c).unwrap_or_default();
-        for i in 0..6 {
+        // places behind the last one can still name the cars of the race before
+        for i in 0..if drawn == 0 { 6 } else { drawn.min(6) } {
             let slot = 0x8f_4680 + 0x13c * i;
             let car: Option<CarId> = m.id_of(m.ptr(slot + 8)?);
             if let Some(car) = car {
