@@ -190,6 +190,9 @@ jobs:
             echo "- web: wasm $(stat -c%s "$OUT/fr3_play_bg.wasm") bytes, base.pak $(stat -c%s "$OUT/base.pak") bytes"
             echo "- web: $(python3 -c 'import json,sys;r=json.load(open(sys.argv[1]))["report"];print("title after %d ms, %s at %.1f m/s, %.1f s of sound while the page was blocked for 1.5 s" % (r["titleMs"],r["car"],r["speed"],r["heardSeconds"]))' "$RUNNER_TEMP/web-smoke/stats.json")"
           } >> "$GITHUB_STEP_SUMMARY"
+      # Scripts of keys that were played in the running original: the WebAssembly must take the same way and write the same save file.
+      - name: Compare with the original in headless Chromium
+        run: NODE_PATH="$PWD/engine/node_modules" node rust/crates/fr3-play/web/compare.mjs http://localhost:8765/index.html "$RUNNER_TEMP/web-smoke" drivers pause cup_start
       - name: Upload the race screenshot
         if: always()
         uses: actions/upload-artifact@v4

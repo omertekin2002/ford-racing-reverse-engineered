@@ -13,7 +13,7 @@ at the original. Code and tests went together. The new tests compare with data f
 | `tests/track_oracle.rs` | ground, walls, progress | `sim-track*.rs`, `sim-collision_ground.rs`, `sim-collision_tracks.rs` |
 | `tests/race_oracle.rs` | rules of 6 modes | `sim-modes*.rs`, `sim-modes-special*.rs` (all 11 modes) |
 | `tests/ai_oracle.rs` | AI, contacts, whole races | `sim-ai.rs`, `sim-ai_races.rs`, `sim-collision*.rs` |
-| `tests/common/`, `examples/` (`*_parity.rs` in WebAssembly, `drive`, `race`, `ai_race`, `car_setup`, `track_lap`) | help for these | `fr3-sim/tests/race/`, `tests/track/`. The number model is tested in `fr3-base/tests`. **Not replaced: CI no longer runs a race in WebAssembly against the native result** |
+| `tests/common/`, `examples/` (`*_parity.rs` in WebAssembly, `drive`, `race`, `ai_race`, `car_setup`, `track_lap`) | help for these | `fr3-sim/tests/race/`, `tests/track/`. The number model is tested in `fr3-base/tests`. In WebAssembly `fr3-play/web/compare.mjs` plays scripts of the original: way, grid, generator and save file; the ticks of a race are only compared natively |
 | unit tests in `src/` | JavaScript's arithmetic, sweeps | nothing |
 
 ## fr3-play
@@ -26,7 +26,7 @@ at the original. Code and tests went together. The new tests compare with data f
 | `tests/race.rs` | a race without graphics card | `fr3-play/tests/gameflow.rs` |
 | `tests/sound_packs.rs` | sound banks cut down for packs | unit tests of `fr3-play/src/files/packs.rs`; packs now hold the files unchanged |
 | `tests/warm_up.rs` | warming up the old renderer | nothing |
-| `web/play.mjs`, `cup.mjs`, `cup-save.mjs`, `audio-jank.mjs`, `audio-tap.mjs` | the browser build | `web/smoke.mjs` (one way through menus, race, pause, reload with the saved driver, and the sound while the page is blocked). **Cups and the other modes are no longer played in a browser by a script** |
+| `web/play.mjs`, `cup.mjs`, `cup-save.mjs`, `audio-jank.mjs`, `audio-tap.mjs` | the browser build | `web/smoke.mjs` (one way through menus, race, pause, reload with the saved driver, and the sound while the page is blocked) and `web/compare.mjs` (scripts of the original: drivers, pause menu, split screen, options, a cup with its films). **The modes other than RACING are not played in a browser by a script** |
 | `web/bench.mjs`, `load-profile.mjs`, `menu-profile.mjs` | speed | nothing; no bench of the new browser build exists yet |
 
 ## fr3-render

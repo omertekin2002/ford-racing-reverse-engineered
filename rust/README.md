@@ -74,6 +74,7 @@ original and compares: the way, the states, the save file, the pictures. `crates
 cargo run --release -p fr3-play -- packs --game ../game --out DIR     # base.pak, and one pack for each track and each car
 crates/fr3-play/web/build.sh ../game OUT                              # needs wasm-bindgen-cli 0.2.130; uses wasm-opt if it is there
 node crates/fr3-play/web/smoke.mjs http://localhost:8000/index.html OUT_DIR   # needs playwright
+node crates/fr3-play/web/compare.mjs http://localhost:8000/index.html OUT_DIR drivers pause cup_start   # scripts of the original
 ```
 
 With a `base.pak` beside it the program plays from the packs. Serve `OUT` over HTTP and open `index.html` (`?nointro`, `?language=N`, `?nomusic`,

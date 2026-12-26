@@ -375,6 +375,6 @@ phase += 1/60 per drawn frame, > 1.35 -> -0.05.
   loading -> countdown 182 or 183 ticks, countdown -> GO 194 more. Under software rendering the first ticks take longer rows, and each key frame of the countdown takes at least one tick; that explains start times up to 1 s longer.
 - Focus loss, live (`gameflow_focus.py` calls 0x499eb0 and the routine that it leaves in [0x58c878] as the plugin does): menus: nothing. Intro, countdown and the race behind the results: time scale 0, no pause menu, back to 1. Race: pause menu, which stays.
   Paused already: nothing.
-- The splash and the movies were not watched (stubbed).
+- The splash was watched: `fr3-play` shows it pixel for pixel at 640x480 and 1280x720; Enter ends it. The movies cannot run under Wine (`getkey.dll: Failed to connect pins (asf_reader -> dmo_wrapper)`), so their pictures were not compared.
 - 75 and 120 Hz, live (the refresh rate at 0x5b3488 changed in the running game): ticks of 0.0133 s and 0.0083 s, as in the table of 5.3.
-- A replay longer than its buffer was not run (UNVERIFIED), nor one of a split-screen race.
+- A split-screen race and its replay run in the original by the same states as in `fr3-play`, where all six cars are bit-equal 862 ticks behind GO. A replay longer than its buffer was not run (UNVERIFIED; the port follows the code: what does not fit is lost).
