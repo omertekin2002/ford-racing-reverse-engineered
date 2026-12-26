@@ -721,6 +721,10 @@ class Career(port.Frames):
             s.input_off = False
 
     def visit(s, module):
+        # the game makes some passes between two pages; a file that is asked for twice at one time would stop it (0x4089a4)
+        while s.u(ui_loader.QUEUE):
+            s.out.append("> load")
+            ui_loader.passed(s)
         s.log = []
         s.values = {}
         s.over = s.ended = s.input_off = s.bound = False
