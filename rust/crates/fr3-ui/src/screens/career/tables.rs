@@ -247,8 +247,8 @@ impl Handle<'_, '_> {
             let record = &table[i];
             let (driver, _) = career.record_texts(record);
             RecordRow {
-                used: record.used,
-                new: record.new,
+                used: record.used != 0,
+                new: record.new != 0,
                 driver,
                 car: self.tree.texts.get(record.car).to_owned(),
                 time: lap_text(record.time),

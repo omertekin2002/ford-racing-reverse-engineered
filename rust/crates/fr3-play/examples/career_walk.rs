@@ -5,9 +5,10 @@
 //! of the pages the finished picture that the driver looks at.
 //!
 //! ```sh
-//! career_walk --plan FILE --out DIR [--save FILE] [--pid PID --draws A:OLD:NEW,.. ] [--every 30] [--record FILE] [--blind]
+//! career_walk --plan FILE --out DIR [--save FILE] [--pid PID --draws A:OLD:NEW,.. ] [--every 30] [--record FILE] [--blind] [--drawn]
 //! ```
-//! Without --pid the port alone, with its pictures.
+//! Without --pid the port alone, with its pictures. --drawn: the port draws every picture, not only those that are looked at, so that water, fans and moving textures
+//! behind the pages stand as in the original.
 
 #[cfg(target_os = "linux")]
 #[path = "../tests/career/mod.rs"]
@@ -719,6 +720,7 @@ mod linux {
             std::fs::copy(from, &save).map_err(|e| format!("{from}: {e}"))?;
         }
         let blind = arguments.iter().any(|a| a == "--blind");
+        let drawn = arguments.iter().any(|a| a == "--drawn");
         let hex = |t: &str| u32::from_str_radix(t, 16).map_err(|e| format!("{t}: {e}"));
         let original = match text("--pid") {
             None => None,
@@ -788,8 +790,11 @@ mod linux {
             options(files, &save, seed),
             &|| !watcher.borrow().walker.ended() && watcher.borrow().failed.is_none(),
             &mut |picture| {
-                if watcher.borrow().look.is_some() {
+                let look = watcher.borrow().look.is_some();
+                if look || drawn {
                     host.draw(picture, &card.target.create_view(&Default::default()));
+                }
+                if look {
                     *shown.borrow_mut() = card.pixels()?;
                 }
                 Ok(())

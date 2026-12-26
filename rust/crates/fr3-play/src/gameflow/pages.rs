@@ -147,7 +147,7 @@ impl Game {
     /// 0x49c3f0: writes the save file when the driver has AUTOSAVE on. Then the game goes on from where it is now.
     pub(super) fn autosave(&mut self) {
         self.flow.after_file = (self.flow.stage, self.flow.module);
-        if self.career.profile().is_some_and(|p| p.autosave) {
+        if self.career.profile().is_some_and(|p| p.autosave != 0) {
             self.flow.open(Module::FileAutosave);
         }
     }

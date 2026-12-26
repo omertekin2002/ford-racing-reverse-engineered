@@ -90,7 +90,7 @@ impl Screen for GameOptions {
                 let prompt = h.tree.get("VERTICAL_BOTTOM_BAR");
                 h.set_up_ring_of(prompt);
                 let p = settings(h);
-                (self.autosave, self.automatic) = (p.autosave, p.automatic != 0);
+                (self.autosave, self.automatic) = (p.autosave != 0, p.automatic != 0);
                 move_y(h.tree, "MOVINGWINDOW", -0.2);
                 h.show_standard(if new_driver { 0x1a9 } else { 0x1b8 }, new_driver, true);
                 let t = &mut *h.tree;

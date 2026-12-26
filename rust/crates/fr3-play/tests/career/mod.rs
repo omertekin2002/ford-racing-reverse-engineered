@@ -19,7 +19,7 @@
 //! | `save` | SAVE GAME |
 //!
 //! Results: `1` .. `6`: that many cars minus one are put near the finish before the player's and the race runs to its end; `q`: END RACE of the
-//! pause menu; `f0`: END RACE, then lost; `f1` .. `f6`: END RACE, then finished in this place, 1 counts as won. Letters behind it: `v` VIEW REPLAY,
+//! pause menu; `d`: he drives the whole race himself, with the arrow keys along the racing line, whatever place that gives; `f0`: END RACE, then lost; `f1` .. `f6`: END RACE, then finished in this place, 1 counts as won. Letters behind it: `v` VIEW REPLAY,
 //! `s` SAVE GAME, `m` MAIN MENU and back into the cup, `l` MAIN MENU and the cup is left as it is, `x` RETIRE, `r` RESTART out of the pause menu first.
 #![allow(dead_code)]
 
@@ -29,6 +29,7 @@ use std::sync::{Arc, Mutex};
 
 use fr3_audio::original::Off;
 use fr3_audio::original::device::Device;
+use fr3_base::num::wrap01;
 use fr3_career::challenge::{THEMES_ON_SCREEN, cars_of_theme};
 use fr3_input::DeviceInfo;
 use fr3_play::files::GameFiles;
@@ -37,6 +38,8 @@ use fr3_play::gameflow::saves::SaveFile;
 use fr3_play::gameflow::{Game, Options, Speakers};
 use fr3_play::host::{Force, Host, Picture, Program, Time};
 use fr3_play::keyboard::by_name;
+use fr3_sim::World;
+use fr3_sim::track::line;
 use fr3_sim::world::race::race_state;
 use fr3_ui::Module;
 
@@ -45,6 +48,8 @@ use fr3_ui::Module;
 pub struct Finish {
     /// 1..=6: driven to the end; 0: END RACE.
     place: usize,
+    /// Driven with the arrow keys from the start to the end.
+    drive: bool,
     /// What the results become after END RACE: place, 0 lost.
     forced: Option<i32>,
     replay: bool,
@@ -63,6 +68,7 @@ impl Finish {
         let digit = |c: Option<char>| c.and_then(|c| c.to_digit(10)).ok_or_else(bad);
         match letters.next() {
             Some('q') => {}
+            Some('d') => out.drive = true,
             Some('f') => out.forced = Some(digit(letters.next())? as i32),
             c => out.place = digit(c)? as usize,
         }
@@ -260,6 +266,10 @@ pub struct Walker {
     cool: u32,
     look: Option<(String, u32)>,
     held: Vec<(u8, u32)>,
+    /// Up, down, left, right while he drives.
+    wheel: [bool; 4],
+    /// Passes without a move; from 90 to 200 he goes back.
+    stuck: u32,
     /// The cup that has the focus on the map.
     cup: i32,
     /// The theme whose cars are shown.
@@ -294,6 +304,8 @@ impl Walker {
             cool: 0,
             look: None,
             held: Vec::new(),
+            wheel: [false; 4],
+            stuck: 0,
             cup: 1,
             theme: 0,
             finish: Finish::default(),
@@ -357,7 +369,8 @@ impl Walker {
         if racing {
             self.race(game, &mut acts);
         } else {
-            (self.put, self.racing) = (0, 0);
+            self.turn([false; 4], &mut acts);
+            (self.put, self.racing, self.stuck) = (0, 0, 0);
             self.held
                 .iter_mut()
                 .filter(|h| h.0 == key::UP && h.1 > 30)
@@ -408,6 +421,10 @@ impl Walker {
         }
         self.racing += 1;
         self.armed = false;
+        if self.finish.drive && !self.finish.restart {
+            self.drive(w, acts);
+            return;
+        }
         let own = w.session.players[0].map_or(0, |c| c.i());
         // the end of one lap after the other
         let lap = self.put as f32;
@@ -432,10 +449,46 @@ impl Walker {
         self.put += 1;
     }
 
+    /// Presses and lets go the arrow keys.
+    fn turn(&mut self, wheel: [bool; 4], acts: &mut Acts) {
+        for (i, k) in [key::UP, key::DOWN, key::LEFT, key::RIGHT].into_iter().enumerate() {
+            if self.wheel[i] != wheel[i] {
+                acts.keys.push((k, wheel[i]));
+            }
+        }
+        self.wheel = wheel;
+    }
+
+    /// Along the racing line: towards a point that lies the farther ahead the faster he is; slower when it lies aside, backwards when he is stuck.
+    fn drive(&mut self, w: &World, acts: &mut Acts) {
+        let Some(own) = w.session.players[0] else { return };
+        let car = &w.cars[own.i()];
+        let speed = car.speed.abs();
+        let ahead = car.progress + (12.0 + 0.7 * speed) / w.line.length;
+        let to = line::racing_line(&w.line, wrap01(ahead)).minus(car.matrix.pos);
+        let (side, along) = (to.dot(car.matrix.right).s(), to.dot(car.matrix.forward).s());
+        let aside = side.abs() / along.max(1.0);
+        self.stuck = match self.stuck {
+            n if n >= 90 => (n + 1) % 200,
+            n if speed < 3.0 => n + 1,
+            _ => 0,
+        };
+        let back = self.stuck >= 90;
+        let slow = aside > 0.5 && speed > 20.0;
+        let turn = aside > 0.03;
+        let (left, right) = (turn && (side < 0.0) != back, turn && (side > 0.0) != back);
+        self.turn([!slow && !back, slow || back, left, right], acts);
+    }
+
     fn in_race(&mut self, game: &Game) -> Act {
         let replay = game.world().is_some_and(|w| w.clock.replay_mode == 3);
         // a race that does not come to its end by itself is ended
-        if self.finish.place != 0 && !self.finish.restart && !replay && self.racing < 2400 {
+        let long = match self.finish {
+            f if f.drive => 40_000,
+            f if f.place != 0 => 2400,
+            _ => 0,
+        };
+        if !self.finish.restart && !replay && self.racing < long {
             return Act::Wait(10);
         }
         if self.racing < if replay { 0 } else { 60 } {

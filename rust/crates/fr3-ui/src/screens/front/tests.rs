@@ -65,9 +65,9 @@ fn field(p: &mut Profile, at: usize) -> Box<dyn FnMut(Option<u32>) -> u32 + '_> 
     match at {
         0x000 => Box::new(move |new| {
             if let Some(new) = new {
-                p.autosave = new != 0;
+                p.autosave = new as i32;
             }
-            u32::from(p.autosave)
+            p.autosave as u32
         }),
         0x088 => int(&mut p.level),
         0x08c..0x0a0 => int(&mut p.help_seen[(at - 0x8c) / 4]),

@@ -26,7 +26,7 @@ fn rich(c: &mut Career) {
         let content = &c.content;
         let p = &mut c.profiles[slot];
         p.high_score_name.set(["RST", "2nd", "3"][slot]);
-        p.catch_up = slot == 1;
+        p.catch_up = u8::from(slot == 1);
         p.level = k;
         p.help_seen = [0, 1, i32::from(slot > 0), 1, 0];
         (p.best_drift, p.best_wheelspin, p.best_air) = (f(123.0), f(7.0), f(45.0));
@@ -75,7 +75,7 @@ fn rich(c: &mut Career) {
         }
         let cup = 4 + slot;
         c.cups[slot] = CupProgress {
-            active: true,
+            active: 1,
             car: content.cups[cup].car as i32,
             cup: cup as i32 + 1,
             rounds_raced: 2,

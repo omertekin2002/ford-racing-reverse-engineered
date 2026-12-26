@@ -194,7 +194,7 @@ fn lap_records(c: &mut Career, f: &[&str]) {
     let rows = |c: &Career| {
         let places = &c.records[0].places[track * 8..track * 8 + 8];
         let row = |r: &fr3_career::records::Record| {
-            let mut b = vec![u8::from(r.used), u8::from(r.player), u8::from(r.new), 0xdd];
+            let mut b = vec![r.used, r.player, r.new, 0xdd];
             b.extend(r.time.to_le_bytes());
             b.extend(r.car.to_le_bytes());
             b.extend(r.name.0.iter().flat_map(|u| u.to_le_bytes()));
@@ -207,7 +207,7 @@ fn lap_records(c: &mut Career, f: &[&str]) {
         .iter_mut()
         .zip(bytes(f[5]).chunks(20))
     {
-        (place.used, place.player, place.new) = (b[0] == 1, b[1] == 1, b[2] == 1);
+        (place.used, place.player, place.new) = (b[0], b[1], b[2]);
         place.time = i32::from_le_bytes(b[4..8].try_into().unwrap());
         place.car = i32::from_le_bytes(b[8..12].try_into().unwrap());
         place.name.0 = std::array::from_fn(|i| u16::from_le_bytes([b[12 + 2 * i], b[13 + 2 * i]]));

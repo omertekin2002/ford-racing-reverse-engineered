@@ -52,11 +52,11 @@ impl<const N: usize> fmt::Debug for Wide<N> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Profile {
     /// +000. An option of all three slots at once ([`Career::set_autosave`]).
-    pub autosave: bool,
+    pub autosave: i32,
     /// +004. Never set.
-    pub cheat: bool,
+    pub cheat: u8,
     /// +005. Two-player catch-up, the CATCH UP row of split screen.
-    pub catch_up: bool,
+    pub catch_up: u8,
     /// +006. Empty = the slot is free.
     pub name: Wide<32>,
     /// +046. Name in the record tables.
@@ -76,6 +76,8 @@ pub struct Profile {
     pub cup_results: Vec<i32>,
     /// +0b0. By car index: the hardest level won.
     pub challenge_results: Vec<i32>,
+    /// +0b4. How many challenges and cups count, 148 and 15; only a damaged save file has others.
+    pub counts: [i32; 2],
     /// +0bc.
     pub rating_points: i32,
     /// +0c0.
@@ -183,9 +185,9 @@ impl Profile {
         let mut soundtrack = Wide::default();
         soundtrack.set("DEFAULT");
         Self {
-            autosave: true,
-            cheat: false,
-            catch_up: true,
+            autosave: 1,
+            cheat: 0,
+            catch_up: 1,
             name: Wide::default(),
             high_score_name: Wide::default(),
             level: 1,
@@ -195,6 +197,7 @@ impl Profile {
             best_air: 0.0,
             cup_results: vec![0; content.cups.len() + 1],
             challenge_results: vec![0; content.cars.len()],
+            counts: [content.cars.len() as i32, content.cups.len() as i32 + 1],
             rating_points: 0,
             rating: 0,
             online_points: 0,
@@ -261,10 +264,22 @@ impl Career {
         let (mut name, mut high_score_name) = (old.name, old.high_score_name);
         name.set("");
         high_score_name.set("");
+        // 0x4a21c0: the counts stay, and only so many results are cleared.
+        let counts = old.counts;
+        let left = |old: &[i32], count: i32| -> Vec<i32> {
+            let gone = usize::try_from(count).unwrap_or(0);
+            old.iter()
+                .enumerate()
+                .map(|(i, &r)| if i < gone { 0 } else { r })
+                .collect()
+        };
         self.profiles[slot] = Profile {
             name,
             high_score_name,
             volumes: [old.volumes[0], 0.7, 0.7, 0.7, 0.7, 0.7],
+            counts,
+            challenge_results: left(&old.challenge_results, counts[0]),
+            cup_results: left(&old.cup_results, counts[1]),
             ..Profile::new(&self.content)
         };
         self.cups[slot] = CupProgress {
@@ -289,7 +304,7 @@ impl Career {
     /// 0x4a0ed0: AUTOSAVE is one option for all slots.
     pub fn set_autosave(&mut self, on: bool) {
         for p in &mut self.profiles {
-            p.autosave = on;
+            p.autosave = i32::from(on);
         }
     }
 

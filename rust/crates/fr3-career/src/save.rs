@@ -55,28 +55,6 @@ macro_rules! numbers {
 }
 numbers!(u8, u16, i32, u32, f32);
 
-/// One byte.
-impl Stored for bool {
-    fn write(&self, out: &mut Vec<u8>) {
-        out.push(u8::from(*self));
-    }
-    fn read(&mut self, bytes: &[u8]) {
-        *self = bytes[0] != 0;
-    }
-}
-
-/// A flag in four bytes.
-struct Flag<'a>(&'a mut bool);
-
-impl Stored for Flag<'_> {
-    fn write(&self, out: &mut Vec<u8>) {
-        i32::from(*self.0).write(out);
-    }
-    fn read(&mut self, bytes: &[u8]) {
-        *self.0 = bytes.iter().any(|&b| b != 0);
-    }
-}
-
 impl<T: Stored> Stored for [T] {
     fn write(&self, out: &mut Vec<u8>) {
         self.iter().for_each(|v| v.write(out));
@@ -144,15 +122,13 @@ fields!(crate::profile::UserSet {
 
 impl Stored for Record {
     fn write(&self, out: &mut Vec<u8>) {
-        [self.used, self.player, self.new].write(out);
-        out.push(self.unwritten);
+        out.extend([self.used, self.player, self.new, self.unwritten]);
         self.time.write(out);
         self.car.write(out);
         self.name.write(out);
     }
     fn read(&mut self, b: &[u8]) {
-        (self.used, self.player, self.new) = (b[0] != 0, b[1] != 0, b[2] != 0);
-        self.unwritten = b[3];
+        [self.used, self.player, self.new, self.unwritten] = [b[0], b[1], b[2], b[3]];
         self.time.read(&b[4..8]);
         self.car.read(&b[8..12]);
         self.name.read(&b[12..20]);
@@ -198,7 +174,7 @@ impl Saved {
                     value,
                 );
             };
-            add("setup_valid", &mut &mut Flag(&mut cup.active));
+            add("setup_valid", &mut &mut cup.active);
             add("current_stage", &mut &mut cup.rounds_raced);
             add("player_car_id", &mut &mut cup.car);
             add("player_car_livery", &mut &mut cup.livery);
@@ -257,7 +233,7 @@ fn profile_chunks(p: &mut Profile, records: &mut [[Record; 5]], slot: i32, visit
     add("cheat_flag", &mut &mut p.cheat);
     add("multiplayer_catchup_flag", &mut &mut p.catch_up);
     add("mirror_enabled", &mut &mut p.mirror);
-    add("autosave_enabled", &mut &mut Flag(&mut p.autosave));
+    add("autosave_enabled", &mut &mut p.autosave);
     add("track_map_enabled", &mut &mut p.track_map);
     add("name", &mut &mut p.name);
     add("high_score_name", &mut &mut p.high_score_name);
@@ -267,7 +243,6 @@ fn profile_chunks(p: &mut Profile, records: &mut [[Record; 5]], slot: i32, visit
     add("best_drifting_distance", &mut &mut p.best_drift);
     add("best_wheel_spin_time", &mut &mut p.best_wheelspin);
     add("best_air_distance", &mut &mut p.best_air);
-    let mut counts = [p.challenge_results.len() as i32, p.cup_results.len() as i32];
     let rating = |name: &str| format!("{PROFILE}driver_rating_data.{name}");
     visit(
         &rating("competition_results"),
@@ -280,8 +255,7 @@ fn profile_chunks(p: &mut Profile, records: &mut [[Record; 5]], slot: i32, visit
         &mut &mut p.challenge_results.as_mut_slice(),
     );
     let mut add = |name: &str, value: &mut dyn Object| visit(&format!("&{}", rating(name)), slot, value);
-    // The numbers of results. A save with others has another hash.
-    let [challenges, cups] = &mut counts;
+    let [challenges, cups] = &mut p.counts;
     add("num_challenges", &mut &mut *challenges);
     add("num_competitions", &mut &mut *cups);
     add("points", &mut &mut p.rating_points);

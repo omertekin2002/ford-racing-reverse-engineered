@@ -18,8 +18,8 @@ pub fn points_for(place: i32) -> i32 {
 /// Cup in progress (0x8f9c20 + slot * 0xac).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CupProgress {
-    /// +00. A cup was chosen. Stays set after the last round.
-    pub active: bool,
+    /// +00. Not 0: a cup was chosen. Stays set after the last round.
+    pub active: i32,
     /// +04. Car index, -1 none.
     pub car: i32,
     /// +08. 1..=14.
@@ -37,13 +37,13 @@ impl CupProgress {
     pub fn record<'a>(&self, content: &'a Content) -> Option<&'a Cup> {
         let index = usize::try_from(self.cup - 1).ok()?;
         let sound = self.rounds_raced >= 0 && usize::try_from(self.car).is_ok_and(|car| car < content.cars.len());
-        content.cups.get(index).filter(|_| self.active && sound)
+        content.cups.get(index).filter(|_| self.active != 0 && sound)
     }
 
     /// 0x527450: points of an entrant in the rounds raced.
     pub fn points(&self, entrant: usize) -> i32 {
         let rounds = self.rounds_raced.clamp(0, 6) as usize;
-        let rounds = if self.active { rounds } else { 0 };
+        let rounds = if self.active != 0 { rounds } else { 0 };
         self.places[entrant][..rounds].iter().map(|&p| points_for(p)).sum()
     }
 
@@ -165,7 +165,7 @@ impl Career {
         let livery = i32::from(self.content.cars[car].first_livery());
         if let Some(now) = self.cup_mut() {
             *now = CupProgress {
-                active: true,
+                active: 1,
                 car: car as i32,
                 cup,
                 livery,

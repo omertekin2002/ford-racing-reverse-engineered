@@ -11,26 +11,24 @@ pub const CHALLENGE_POINTS: [i32; 4] = [0, 1, 2, 5];
 /// Points of a cup by its best place 0..=6 (0x591844).
 pub const CUP_POINTS: [i32; 7] = [0, 10, 6, 4, 0, 0, 0];
 
-/// Points of a result. The three tables lie one behind the other in the program, and a result that does not exist, out of a damaged save file, gets what
-/// stands behind its own; far away the original reads anything or crashes, and here it is nothing.
-fn points(first: usize, result: i32) -> i32 {
-    let words = CUP_POINTS
-        .iter()
-        .chain(&CHALLENGE_POINTS)
-        .chain(&[0])
-        .chain(&THRESHOLDS);
-    let at = usize::try_from(result).map_or(usize::MAX, |r| first.saturating_add(r));
-    words.copied().nth(at).unwrap_or(0)
+/// Points of a result. A result that does not exist, out of a damaged save file, gets what lies before or behind its table: the two tables and the
+/// thresholds lie one behind the other. Farther away the original reads anything or crashes, and here it is nothing.
+fn points(first: i32, result: i32) -> i32 {
+    // 0x591840, 1 since the start of the program, and the word behind the thresholds
+    let words = [1].iter().chain(&CUP_POINTS).chain(&CHALLENGE_POINTS);
+    let words = words.chain(&[0]).chain(&THRESHOLDS).chain(&[i32::MIN]);
+    let at = first.checked_add(result).and_then(|i| usize::try_from(i).ok());
+    at.and_then(|i| words.copied().nth(i)).unwrap_or(0)
 }
 
 /// Points of a cup by its best place.
 pub(crate) fn cup_points(result: i32) -> i32 {
-    points(0, result)
+    points(1, result)
 }
 
 /// Points of a challenge by its result.
 pub(crate) fn challenge_points(result: i32) -> i32 {
-    points(CUP_POINTS.len(), result)
+    points(1 + CUP_POINTS.len() as i32, result)
 }
 
 /// 0x4a2670: the rating 1..=6 for a number of points.
@@ -124,16 +122,21 @@ pub fn row_shares(kind: Kind, rating: i32) -> Option<[f32; 3]> {
 impl Profile {
     /// 0x4a22a0: counts the points and the rating again.
     pub fn update_rating(&mut self) {
-        let challenges = self.challenge_results.iter().map(|&r| challenge_points(r));
-        let cups = self.cup_results.iter().skip(1).map(|&r| cup_points(r));
-        self.rating_points = challenges.chain(cups).sum();
+        let [challenges, cups] = self.counts.map(|n| usize::try_from(n).unwrap_or(0));
+        let challenges = self
+            .challenge_results
+            .iter()
+            .take(challenges)
+            .map(|&r| challenge_points(r));
+        let cups = self.cup_results.iter().take(cups).skip(1).map(|&r| cup_points(r));
+        self.rating_points = challenges.chain(cups).fold(0, i32::wrapping_add);
         self.rating = rating_of(self.rating_points);
     }
 
     /// 0x4a10c0: how full the bar of the rating is, percent, rounded up.
     pub fn rating_bar(&self) -> i32 {
         let begin = threshold(self.rating);
-        let points = self.rating_points - begin;
+        let points = self.rating_points.wrapping_sub(begin);
         if points == 0 {
             return 0;
         }

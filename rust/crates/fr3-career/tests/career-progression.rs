@@ -48,7 +48,7 @@ fn state(c: &Career, slot: usize) -> BTreeMap<String, String> {
     };
     put(
         "cup",
-        if cup.active {
+        if cup.active != 0 {
             let head = [1, cup.car, cup.cup, cup.rounds_raced, cup.livery];
             join(head.iter().chain(cup.places.iter().flatten()), ",")
         } else {
@@ -476,7 +476,7 @@ fn random_state(c: &mut Career, seed: u64) -> usize {
                 }
             }
             c.cups[slot] = CupProgress {
-                active: true,
+                active: 1,
                 car: car as i32,
                 cup: cup as i32 + 1,
                 rounds_raced: raced as i32,

@@ -61,7 +61,7 @@ fn game(career: &mut Career, v: &Value) -> bool {
         0x21 => {
             let on = v.number != 0;
             // the other drivers get it only when it is new to this one
-            let changed = career.profile().is_some_and(|p| p.autosave != on);
+            let changed = career.profile().is_some_and(|p| p.autosave != i32::from(on));
             if changed {
                 career.set_autosave(on);
             }

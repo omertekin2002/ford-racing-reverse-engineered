@@ -60,7 +60,7 @@ fn records() {
         }
         let mut mine = String::new();
         for r in t.places[1..].as_flattened() {
-            let mut b = vec![u8::from(r.used), u8::from(r.player), u8::from(r.new), 0xdd];
+            let mut b = vec![r.used, r.player, r.new, 0xdd];
             b.extend(r.time.to_le_bytes());
             b.extend(r.car.to_le_bytes());
             b.extend(r.name.0.iter().flat_map(|u| u.to_le_bytes()));
@@ -94,8 +94,6 @@ fn damaged_files() {
     for k in 0..list.len() {
         b[mark(k)] ^= 1;
     }
-    // Two chunks of each profile hold the numbers of cars and cups; the port has no field for them.
-    let fixed = |k: usize| (4..211).contains(&k) && matches!((k - 4) % 69, 16 | 17);
     let mut base = Career::new(&common::game, 0).unwrap();
     load(&mut base, &b).unwrap();
     let golden = String::from_utf8(common::data("damaged.txt")).unwrap();
@@ -121,8 +119,7 @@ fn damaged_files() {
         assert_eq!(load(&mut c, &file).is_ok(), f[2] != "0", "{line}");
         let saved = save(&c);
         let missing: Vec<usize> = (0..list.len()).filter(|&k| saved[mark(k)] != a[mark(k)]).collect();
-        let golden = f[3].split(' ').filter_map(|k| k.parse().ok());
-        let golden: Vec<usize> = golden.filter(|&k| !fixed(k)).collect();
+        let golden: Vec<usize> = f[3].split(' ').filter_map(|k| k.parse().ok()).collect();
         assert_eq!(missing, golden, "{line}");
         n += 1;
     }

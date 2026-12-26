@@ -73,7 +73,7 @@ impl RaceOptions {
         let start = h.tree.get("RACE");
         self.set_focus(start, h);
         h.show_standard(0x1ba, true, true);
-        self.catch_up = h.cx.career.profile().is_some_and(|p| p.catch_up);
+        self.catch_up = h.cx.career.profile().is_some_and(|p| p.catch_up != 0);
         for o in Self::row(h, 4) {
             h.tree.set_drawable(o, split_screen);
         }
@@ -197,7 +197,7 @@ impl RaceOptions {
         if Self::split_screen(h) {
             let on = self.catch_up;
             if let Some(p) = h.cx.career.profile_mut() {
-                p.catch_up = on;
+                p.catch_up = u8::from(on);
             }
         }
         h.put_number(LAPS, self.laps);

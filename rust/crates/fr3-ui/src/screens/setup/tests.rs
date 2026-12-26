@@ -228,7 +228,7 @@ impl Player {
         career.current = Some(0);
         let mut profile = fr3_career::profile::Profile::new(&career.content);
         profile.level = number(head, "level") as i32;
-        profile.catch_up = number(head, "catch") != 0;
+        profile.catch_up = number(head, "catch") as u8;
         profile.help_seen = [number(head, "help") as i32; 5];
         for line in records {
             if let Some(name) = line.strip_prefix("name ") {
@@ -238,7 +238,7 @@ impl Player {
             let f: Vec<&str> = line.split(' ').collect();
             let int = |i: usize| f[i].parse::<i32>().unwrap();
             let row = &mut career.records[0].places[(int(1) * 8 + int(2)) as usize][int(3) as usize];
-            (row.used, row.time, row.car) = (true, int(4), int(5));
+            (row.used, row.time, row.car) = (1, int(4), int(5));
             row.name.set(f[6]);
         }
         career.profiles[0] = profile;

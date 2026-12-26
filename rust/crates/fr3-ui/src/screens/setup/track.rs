@@ -392,7 +392,7 @@ impl TrackSelect {
             return;
         };
         let rows = career.records[slot].table(track, self.class.max(0) as usize);
-        for row in rows.iter().filter(|r| r.used) {
+        for row in rows.iter().filter(|r| r.used != 0) {
             let (name, car) = career.record_texts(row);
             let seconds = (r(row.time as f32) * 0.001f32).s();
             for (list, text) in lists.into_iter().zip([name, car.to_owned(), time(seconds)]) {

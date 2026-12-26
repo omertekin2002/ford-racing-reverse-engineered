@@ -128,7 +128,7 @@ impl Game {
         std::array::from_fn(|i| PlayerSettings {
             automatic: p.automatic != 0,
             camera: p.camera[i],
-            catch_up: p.catch_up,
+            catch_up: p.catch_up != 0,
             wheel_strength: p.feedback_strength[i],
             wheel_linearity: p.wheel_linearity[i],
             controller: p.controller[i],

@@ -94,7 +94,7 @@ impl State {
         p.update_rating();
         let n = numbers(v["progress"]);
         let cup = &mut c.cups[SLOT];
-        cup.active = n[0] != 0;
+        cup.active = n[0];
         [cup.car, cup.cup, cup.rounds_raced, cup.livery] = [n[1], n[2], n[3], n[4]];
         for (row, places) in cup.places.iter_mut().zip(n[5..].chunks(6)) {
             row.copy_from_slice(places);
@@ -116,7 +116,7 @@ impl State {
             let f: Vec<&str> = w.split(':').collect();
             let place = number(f[0]) as usize * 8 + number(f[1]) as usize;
             let row = &mut c.records[SLOT].places[place][number(f[2]) as usize];
-            (row.used, row.player, row.new) = (f[3] == "1", f[4] == "1", f[5] == "1");
+            (row.used, row.player, row.new) = (u8::from(f[3] == "1"), u8::from(f[4] == "1"), u8::from(f[5] == "1"));
             row.time = number(f[6]);
             row.car = c.content.cars[number(f[7]) as usize].text;
             row.name.set(&f[8].replace('_', " "));
