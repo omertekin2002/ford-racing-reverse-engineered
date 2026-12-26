@@ -763,6 +763,9 @@ class Game(Ref, View):
         g.freeze()
         g.w32(gp + 0xC38, 1)
         g.w32(gp + 0xB98, fr_type)
+        if p2 and not g._u(gp + 0xC0C):
+            # the livery letter that player 2's car page leaves (0 before it was ever open: his ghost of TIMEATTACK would end the program)
+            g.w32(gp + 0xC0C, 10)
         if car:
             g.w32(gp + 0xC24, g.call(0x51F620, g.cstr(car), 2)[0] - 0x20)
         g.call(0x4A5FF0)

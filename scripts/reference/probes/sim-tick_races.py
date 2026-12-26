@@ -102,6 +102,9 @@ RACES = dict(
     split_skills=race("BAYAF", "FORD_GT", "DRIVING_SKILLS", 1, p2="GT90", ai=0, flow=3),
     split_tokens=race("JAPBF", "COBRA", "SECONDS_OUT", 1, p2="COBRA", ai=0, flow=3),
     split_attack=race("OVAL1F", "FORD_GT", "TIMEATTACK", 1, laps=3, p2="GT90", ai=0, flow=3),
+    # player 2 (index 0) is put before the line and ends the race
+    split_skills_two=dict(race("BAYAF", "FORD_GT", "DRIVING_SKILLS", 1, p2="GT90", ai=0, flow=3, most=1500), events=[[300, "place", 0, 0.984375, 0.0, 40.0]]),
+    split_tokens_two=dict(race("JAPBF", "COBRA", "SECONDS_OUT", 1, p2="COBRA", ai=0, flow=3, most=1500), events=[[300, "place", 0, 0.984375, 0.0, 40.0]]),
 )
 
 

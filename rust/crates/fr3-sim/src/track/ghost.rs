@@ -42,9 +42,9 @@ pub fn update(w: &mut World) {
     }
 }
 
-/// 0x4e1930: the ghost of a human car.
+/// 0x4e1930: the ghost of a human car. The one made last comes first in the list of entities.
 pub fn create(w: &mut World, car: CarId) {
-    w.ghosts.push(Ghost {
+    let ghost = Ghost {
         car: Some(car),
         matrix: Mat::IDENTITY,
         last_crossing: -1.0,
@@ -52,7 +52,8 @@ pub fn create(w: &mut World, car: CarId) {
         opacity: 1.0,
         moving: true,
         ..Ghost::zero()
-    });
+    };
+    w.ghosts.insert(0, ghost);
 }
 
 /// 0x4dcf40: the car crosses the line, in either direction.

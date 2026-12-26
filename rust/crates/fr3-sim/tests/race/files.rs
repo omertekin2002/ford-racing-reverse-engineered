@@ -120,7 +120,8 @@ pub fn setup(args: &Value, level: i32) -> Setup {
         settings: [settings; 2],
         // `navigate.py` leaves the kind of a single player game set in every flow
         flow: (flow.numbers().0, args["fr_type"].as_i64().unwrap_or(3) as i32),
-        menu_liveries: [10, 0],
+        // and gives player 2 the letter that his car page leaves
+        menu_liveries: [10, if args["p2"].is_null() { 0 } else { 10 }],
         rng: Setup::first_generators(1),
         game_time: 0.0,
         refresh_rate: 60,

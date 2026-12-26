@@ -712,7 +712,16 @@ macro_rules! recorded {
         }
     };
 }
-recorded! { out duel slow_machine draft_ram snow props_florida pile_up boost_wall line_wild overtake_wild rammer_split slow_walls big_field after_line after_line_elimination line_ended r4 r5 r10 r12 r19 r20 ch_HATCH_2 cup_8_2 }
+recorded! { out duel slow_machine draft_ram snow props_florida pile_up boost_wall line_wild overtake_wild rammer_split split_out split_relay split_draft split_skills slow_walls big_field after_line after_line_elimination line_ended r4 r5 r10 r12 r19 r20 ch_HATCH_2 cup_8_2 }
+
+/// Two players in TIMEATTACK: each has a ghost, that of the car at index 0 first in the list (images of `split_attack`).
+#[test]
+fn ghosts_of_two_players() {
+    let args = serde_json::json!({"track": "OVAL1F", "car": "FORD_GT", "p2": "GT90", "ai": [], "mode": "TIMEATTACK", "laps": 3, "flow": 3});
+    let w = create_race(files::setup(&args, 1));
+    let cars: Vec<_> = w.ghosts.iter().map(|g| g.car).collect();
+    assert_eq!(cars, [Some(CarId::new(0)), Some(CarId::new(1))]);
+}
 
 /// Six cars on a track with props. The time counts of the fastest 4 ticks of a race, so that other work of the machine does not matter.
 #[test]

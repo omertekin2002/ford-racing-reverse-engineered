@@ -155,7 +155,12 @@ impl Computer {
         let list = |v: &[i32]| v.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
         let members = self.game.members().iter().map(|m| {
             let numbers = [m.id, m.host.into(), m.status, m.start_place, m.car, m.livery];
-            format!(" {},{}", list(&numbers), m.name.replace(' ', "_"))
+            // the original's member has no name of his own; that of a computer that has just left is gone before he is
+            let name = s
+                .machine(m.machine)
+                .and_then(|c| c.players.first())
+                .map_or("", |p| &p.name);
+            format!(" {},{}", list(&numbers), name.replace(' ', "_"))
         });
         let table = self.game.results.table.iter();
         let table = table.map(|p| format!(" {},{},{:08x}", p.id, p.place, p.time.to_bits()));
