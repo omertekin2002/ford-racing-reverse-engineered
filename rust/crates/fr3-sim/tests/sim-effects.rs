@@ -397,6 +397,36 @@ fn what_goes_on_from_race_to_race() {
     assert_eq!((new.blur_phase, new.share_counter), (old.blur_phase, old.share_counter));
 }
 
+/// The argument `no_particles`: 0x4697f0 returns at once, so particles, their count and their generator stand still, and everything else goes on as with them. The
+/// next race keeps it so.
+#[test]
+fn a_program_without_particles() {
+    let file = include_bytes!("data/sim-effects_alasbf.bin");
+    let t = load_track("ALASBF", file);
+    let start = world(&Image::state(file, "marks").unwrap(), &t);
+    let (mut with, mut without) = (start.clone(), start.clone());
+    without.effects.no_particles = true;
+    for _ in 0..20 {
+        effects::update(&mut with);
+        effects::update(&mut without);
+    }
+    assert_same(&without.effects.particles, &start.effects.particles);
+    assert_eq!(without.effects.share_counter, start.effects.share_counter);
+    assert_eq!(without.rng.particles, start.rng.particles);
+    assert_ne!(with.rng.particles, start.rng.particles);
+    without.effects.particles = with.effects.particles.clone();
+    without.effects.share_counter = with.effects.share_counter;
+    without.rng.particles = with.rng.particles.clone();
+    assert_same(&without.effects, &with.effects);
+    assert_eq!(without.rng.engine, with.rng.engine);
+    let before = effects::Before {
+        effects: without.effects.clone(),
+        again: false,
+    };
+    effects::create_after(&mut without, &t.set, Some(before));
+    assert!(without.effects.no_particles);
+}
+
 /// The leaves in the boxes of a track come with the track: they go on where they were when a race is made again, and need no random numbers (0x49f672; seen in the
 /// running game, `render-world_again.py`). A race that loads its track fills the boxes.
 #[test]
