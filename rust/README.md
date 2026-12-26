@@ -55,6 +55,18 @@ cargo run --release -p fr3-play -- --window 1280x720 --no-intro
 are those of the original: arrows and Return in the menus, Escape back; the race keys are on the controls page of the options. Drivers are kept where
 the original keeps them, `SAVEDATA/AUTOSAVE/AUTOSAVE` in the directory of the game, in its format.
 
+## Long runs
+
+`crates/fr3-play/tests/soak.rs` plays races and pages one after the other with random input: every track with every mode, any cars, windows from 1x1 to
+5120x1440, lost focus, pads that come and go, a lost graphics card, no sound device. As a test it does so for four races or 45 s. For longer:
+
+```sh
+FR3_SOAK="seconds=3600 seed=2 playful=30" cargo test --release -p fr3-play --test soak many -- --nocapture
+```
+
+After each race it prints the memory of the process and the time of a tick, of the preparation of a picture (the graphics card does nothing, unless
+`draw=1`) and of loading. A panic names the race; the same `seed` gives the same way again.
+
 ## Play a script
 
 `capture` plays key presses with times through the whole application without a window, and writes pictures, states, the way through the game and the

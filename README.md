@@ -35,7 +35,7 @@ original game files.
 | Rebuild | Source | State | Build output (ignored) |
 |---|---|---|---|
 | TypeScript + WebGL2 engine | `engine/src/`, tests in `engine/tests/`, tools in `engine/scripts/` | Playable in the browser; plays 5 of the 11 race modes ([game modes](docs/game-modes.md)) | `engine/dist/fr3-engine.js` |
-| Rust rebuild | `rust/crates/` ([rust/README.md](rust/README.md), specifications in [docs/original/](docs/original/)) | A port of `game/fr3.exe` and its plugin from the machine code: menus, career, cups, challenges, all 11 modes, split screen; in a window or a browser page. Downloads for Linux, Windows and macOS and the browser bundle are built by `.github/workflows/rust-downloads.yml` | `rust/target/` |
+| Rust rebuild | `rust/crates/` ([rust/README.md](rust/README.md), specifications in [docs/original/](docs/original/)) | A port of `game/fr3.exe` and its plugin from the machine code: menus, career, cups, challenges, all 11 modes, split screen, the network game; in a window or a browser page (there without the network game). Downloads for Linux, Windows and macOS and the browser bundle are built by `.github/workflows/rust-downloads.yml` | `rust/target/` |
 
 Inside `engine/src/`, `main.ts` and `app.ts` tie the engine together;
 `vfs/` reads game files (over HTTP, from a ZIP or from disk), `formats/` parses

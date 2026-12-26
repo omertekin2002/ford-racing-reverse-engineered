@@ -2,7 +2,7 @@
 
 The rebuild is a **port of `fr3.exe` + `FR3AddOns.asi`**, function by function, from the specs in this folder and the machine
 code itself. The earlier Rust code (a port of the TypeScript guess) is gone; `replaced-tests.md` lists its tests and what replaced them. `BRIEF.md` has the authority order and
-the tools; `gaps/<area>.json` lists what was wrong; specs win over gap texts, machine code wins over specs.
+the tools; machine code wins over specs.
 
 ## 1. Crates
 
