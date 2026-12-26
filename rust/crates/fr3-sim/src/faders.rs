@@ -79,7 +79,7 @@ fn step(w: &mut World, slot: usize) {
 fn show(w: &mut World, slot: usize) {
     let f = &w.faders[slot];
     let opacity = if f.kind == kind::PULSE {
-        (((r(f.value) - 1.0) * PI).cos() + 1.0) * 0.5f32
+        ((r(f.value) - 1.0) * PI).cos_plus_one() * 0.5f32
     } else {
         r(f.value)
     };

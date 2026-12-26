@@ -6,6 +6,7 @@ leaves snapshots, native.py drives them meanwhile (EMULATOR=1: the emulator).
   PY=~/.local/share/fr3-tools/venv/bin/python
   $PY race-sweep_races.py record N [-j JOBS] NAME ...    numbers, whole worlds and sounds of the original in WORK (default artifacts/reference/work/parity-race-sweep)
   $PY race-sweep_races.py live N NAME ...                the same controls in the running game (sim-tick_races.py live)
+  $PY race-sweep_races.py both N [-j JOBS] NAME ...      record, then live at once
   $PY race-sweep_races.py keep NAME ...                  copies NAME.json into the crate: tests/data/sim-tick_NAME.json
   $PY race-sweep_races.py list | table                   all names | what each one is, as rows for numeric-oracle.md 9
   FR3_RACES=WORK [FR3_RACE=NAME,..] cargo test --release -p fr3-sim --test sim-tick by_hand -- --nocapture
@@ -16,6 +17,7 @@ Names: car_K        car K of CARDATA.DAT, 1300 ticks after GO, driven in turn cl
        trackend_T   a whole lap of track T in RACING or RACING_BOOST
        wild_NAME    2500 ticks from the snapshot of one of these three (made with it), driven badly, with cars thrown and put beside the road"""
 
+import contextlib
 import importlib
 import multiprocessing
 import os
@@ -234,7 +236,7 @@ def job(name):
     base.job(name, spec_of(name))
 
 
-def record(n, jobs, names):
+def record(n, jobs, names, again=False):
     from navigate import Game
 
     os.makedirs(base.WORK, exist_ok=True)
@@ -249,9 +251,13 @@ def record(n, jobs, names):
                 waiting.append(pool.apply_async(job, (name,), callback=lambda _: ready.release(), error_callback=lambda x: (print(x), ready.release())))
             else:
                 ready.release()
-        g.stop()
+        if not again:
+            g.stop()
         for w in waiting:
             w.wait()
+        if again:
+            g.leave_race()
+            base.live(lambda *a, **k: contextlib.nullcontext(g), n, names)
 
 
 def table():
@@ -281,7 +287,7 @@ def main():
         from navigate import Game
 
         return base.live(Game, int(a[1]), a[2:])
-    return record(int(a[1]), jobs, a[2:])
+    return record(int(a[1]), jobs, a[2:], a[0] == "both")
 
 
 if __name__ == "__main__":

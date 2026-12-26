@@ -174,6 +174,50 @@ fn transcendental_instructions_store_the_hardware_value() {
     eprintln!("f64 results one last bit away, of {n}: sin cos tan atan2 f2xm1 fyl2x ln exp {off:?}");
 }
 
+/// 1 + sine and 1 + cosine, also where they are nearly 0: the revving engines of the grid (0x4e83d6), the pulse of an opacity (0x4f749e).
+#[test]
+fn one_and_a_sine_equal_the_hardware() {
+    let mut q = Rnd(6);
+    let mut off = [0; 2];
+    for i in 0..60_000 {
+        let a = q.number(12);
+        // near the places where the sine and the cosine are -1
+        let turn = (a / std::f64::consts::TAU).trunc() * std::f64::consts::TAU;
+        let some = q.number(30) % 1e-3;
+        let [s, c] = if i % 3 == 0 {
+            [a; 2]
+        } else {
+            [1.5, 1.0].map(|h| turn + h * std::f64::consts::PI + some)
+        };
+        let c = if i == 1 { f64::from(-std::f32::consts::PI) } else { c };
+        let pairs = [
+            (
+                s,
+                Real::new(s).sin_plus_one(),
+                x87!(s, 0.0, "fsin", "fld1", "faddp st(1), st", "fstp st(1)"),
+            ),
+            (
+                c,
+                Real::new(c).cos_plus_one(),
+                x87!(c, 0.0, "fcos", "fld1", "faddp st(1), st", "fstp st(1)"),
+            ),
+        ];
+        for (k, (x, got, want)) in pairs.into_iter().enumerate() {
+            // the processor's last bit of the 64, which may also lead over a border of the 53
+            let bits = got.get().to_bits().abs_diff(want.0.to_bits());
+            assert!(
+                bits <= 1 || (got.get() - want.0).abs() <= 2f64.powi(-63),
+                "{x:e}: {:e} hardware {:e}",
+                got.get(),
+                want.0
+            );
+            off[k] += u32::from(got.s().to_bits() != want.1.to_bits());
+        }
+    }
+    eprintln!("stored values that differ, of 60000: {off:?}");
+    assert!(off.iter().all(|&n| n < 30), "{off:?}");
+}
+
 #[test]
 fn power_equals_the_hardware() {
     let mut q = Rnd(4);

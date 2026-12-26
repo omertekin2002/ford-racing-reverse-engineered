@@ -32,7 +32,7 @@ fn waits(w: &World) -> bool {
 /// 0x4e8360: the engine revs up and down with the phase of its crank.
 fn rev(w: &World, car: CarId, plan: &mut Plan) {
     let c = &w.cars[car.i()];
-    let wave = (r(w.models[car.i()].crank) * 0.01f32).sin() + 1.0f32;
+    let wave = (r(w.models[car.i()].crank) * 0.01f32).sin_plus_one();
     plan.direction = c.matrix.forward;
     plan.steer = Some(Steer::Direction);
     plan.brake = 0.0;

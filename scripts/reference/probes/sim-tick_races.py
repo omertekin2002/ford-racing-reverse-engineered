@@ -294,6 +294,8 @@ def clocks(x, numbers):
     out = dict(age=round(x._f(director + 0x88) / 0.0166), rng=x._u(0x592620), game_time=x._u(0x5917C4))
     # functions of the boost buttons and what RACELINE has left for them
     out["boost"] = [x._u(a) for a in (0x8D8C0C, 0x8D8C14, 0x8D8C10, 0x8E1280, 0x8E12A0, 0x8E12B0)]
+    # the letters of the car pages: player 2's stays after a race of two players
+    out["menu_liveries"] = [x._u(x._u(FLOW) + a) for a in (0xC08, 0xC0C)]
     if len(numbers.props) <= 10:
         out["segments"] = [x._u(x._u(x._u(0x8DB7A0 + 4 * i) + 4) + 0x10) for i in range(10)]
     return out

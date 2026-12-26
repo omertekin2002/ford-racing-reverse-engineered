@@ -21,7 +21,8 @@
 //! Exactness: the basic operations, the square root, stores and conversions equal the hardware bit for bit
 //! (`tests/x87_hardware.rs`). The transcendental instructions leave 64 bits on the real stack; here their result is the
 //! exact value truncated to 53 bits. A direct store therefore gives the same `f32`; the exceptions are arguments for
-//! which the hardware's own last bit decides (about one in 2^29).
+//! which the hardware's own last bit decides (about one in 2^29). Where the code adds 1 to a sine or cosine the other
+//! 11 bits show: [`Real::sin_plus_one`], [`Real::cos_plus_one`].
 
 use crate::dd::{self, Dd, exp2m1, sin_cos_x87, two_prod, two_sum, y_log2};
 use std::cmp::Ordering;
@@ -193,6 +194,16 @@ impl Real {
     /// FCOS.
     pub fn cos(self) -> Self {
         Self(sin_cos_x87(self.0).1.chop53())
+    }
+
+    /// FSIN, FLD1, FADDP. Close to 0 the bits show that the 64-bit sine has beyond 53.
+    pub fn sin_plus_one(self) -> Self {
+        Self(sin_cos_x87(self.0).0.chop64().add(Dd::new(1.0, 0.0)).chop53())
+    }
+
+    /// FCOS, FLD1, FADDP.
+    pub fn cos_plus_one(self) -> Self {
+        Self(sin_cos_x87(self.0).1.chop64().add(Dd::new(1.0, 0.0)).chop53())
     }
 
     /// FPTAN.

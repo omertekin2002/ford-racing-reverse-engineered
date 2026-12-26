@@ -43,8 +43,7 @@ static void fault(int signal, u32 *info, u32 *uc) {
     u32 *m = uc + 5;
     struct answer a = {signal, m[11], m[9], m[8], m[10], m[14], signal == 5 ? 0 : info[3], m[7], {0}};
     put(&a, sizeof a);
-    sys(37, sys(20, 0, 0, 0, 0, 0, 0), 9, 0, 0, 0, 0);
-    /* stays stopped so that the memory can be read */
+    /* waits to be killed: the memory can still be read */
     for (;;) sys(29, 0, 0, 0, 0, 0, 0);
 }
 
