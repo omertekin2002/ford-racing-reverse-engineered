@@ -5,14 +5,16 @@
 //! beforehand, behind the loading picture, so that this stays the exception.
 
 pub mod packs;
+pub mod pictures;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use fr3_vfs::Vfs;
 use packs::{INDEX, Pack, pack_of};
+use pictures::Collection;
 
-/// Gives any file, unpacked, by its upper-case path with `/`.
+/// Gives any file, unpacked, by its upper-case path with `/`. [`pictures`] tells how a collection of pictures is read in pieces.
 pub type Files = Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
 
 /// Reads a whole pack by its name.
@@ -36,7 +38,7 @@ impl PackSet {
         let base = Pack::read(base)?;
         let index = base.get(INDEX).unwrap_or_default();
         Ok(Self {
-            names: String::from_utf8_lossy(index).lines().map(str::to_owned).collect(),
+            names: String::from_utf8_lossy(&index).lines().map(str::to_owned).collect(),
             base,
             read,
             loaded: Mutex::default(),
@@ -45,11 +47,11 @@ impl PackSet {
 
     fn get(&self, path: &str) -> Option<Vec<u8>> {
         if let Some(bytes) = self.base.get(path) {
-            return Some(bytes.to_vec());
+            return Some(bytes);
         }
         let name = pack_of(path).filter(|name| self.names.contains(name))?;
         let pack = self.pack(&name)?;
-        pack.get(path).map(<[u8]>::to_vec)
+        pack.get(path)
     }
 
     fn pack(&self, name: &str) -> Option<Arc<Pack>> {
@@ -102,8 +104,19 @@ pub struct GameFiles {
 impl GameFiles {
     /// Any other file system, such as the directory of the game.
     pub fn from_vfs(vfs: impl Vfs + Send + Sync + 'static) -> Self {
+        let collections: Mutex<HashMap<String, Option<Arc<Collection>>>> = Mutex::default();
+        let get = move |path: &str| {
+            let Some((file, entry)) = pictures::piece(path) else {
+                return vfs.read_unpacked(path).ok();
+            };
+            let mut collections = collections.lock().unwrap_or_else(PoisonError::into_inner);
+            let read = || vfs.read(file).ok().and_then(Collection::new).map(Arc::new);
+            let collection = collections.entry(file.to_owned()).or_insert_with(read).clone();
+            drop(collections);
+            collection?.get(entry)
+        };
         Self {
-            get: Arc::new(move |path: &str| vfs.read_unpacked(path).ok()),
+            get: Arc::new(get),
             packs: None,
         }
     }

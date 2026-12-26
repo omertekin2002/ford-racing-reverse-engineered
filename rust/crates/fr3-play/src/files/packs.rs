@@ -1,9 +1,12 @@
 //! Packs of game files for the browser and the downloads (`fr3-play packs`).
 //!
-//! A pack is `FR3PAK2\0` and one Zstandard frame. In it: the number of files (`u32`, little endian), for each the length of its path (`u16`), the
-//! path and the length of its bytes (`u32`), then the bytes of all files in this order. The files are unpacked: the game's own zlib streams are
-//! undone before Zstandard sees them. The samples of a sound bank are stored as differences with their bytes apart
+//! A pack is `FR3PAK3\0` and Zstandard frames, each with its length (`u32`, little endian) before it. In the first: the number of files (`u32`), for each the
+//! length of its path (`u16`), the path and the length of its bytes (`u32`), then the bytes of all files in this order. The files are unpacked: the
+//! game's own zlib streams are undone before Zstandard sees them. The samples of a sound bank are stored as differences with their bytes apart
 //! ([`fr3_formats::spc::filter_spc_pcm`]), which makes them smaller, and come out exactly as they were.
+//!
+//! Collections of pictures are stored in pieces ([`super::pictures`]): a file with the length 0xffffffff is the next of the other frames, which stays packed in
+//! memory until somebody wants that picture.
 //!
 //! [`pack_of`] says which pack a file is in, so nobody needs a list of all files; the base pack has a list of the packs ([`INDEX`]).
 
@@ -11,7 +14,10 @@ use std::collections::BTreeMap;
 
 use fr3_formats::spc::unfilter_spc_pcm;
 
-const MAGIC: &[u8; 8] = b"FR3PAK2\0";
+#[cfg(not(target_arch = "wasm32"))]
+use super::pictures::Collection;
+
+const MAGIC: &[u8; 8] = b"FR3PAK3\0";
 /// The base pack, which is read at the start.
 pub const BASE: &str = "base.pak";
 /// The names of the other packs, one a line, as a file of the base pack.
@@ -25,7 +31,8 @@ fn is_bank(path: &str) -> bool {
 
 /// The pack of a file, by its path in any case; `None` for the base pack.
 pub fn pack_of(path: &str) -> Option<String> {
-    let path = path.to_lowercase();
+    let whole = super::pictures::piece(path).map_or(path, |(file, _)| file);
+    let path = whole.to_lowercase();
     let parts: Vec<&str> = path.split('/').collect();
     let name = match *parts.as_slice() {
         ["3ddata", "tracks", "configs", ..] => return None,
@@ -49,22 +56,41 @@ pub fn is_data(path: &str) -> bool {
     path.contains('/') && !NOT_DATA.contains(&first.as_str())
 }
 
+/// Length of a file with a frame of its own.
+const APART: u32 = u32::MAX;
+
+#[derive(Debug)]
+enum Stored {
+    Plain(Vec<u8>),
+    /// A frame that is unpacked when it is wanted.
+    Frame(Vec<u8>),
+}
+
 /// An open pack.
 #[derive(Debug, Default)]
 pub struct Pack {
-    files: BTreeMap<String, Vec<u8>>,
+    files: BTreeMap<String, Stored>,
+}
+
+fn unpack(frame: &[u8]) -> Result<Vec<u8>, String> {
+    let mut all = Vec::new();
+    let mut decoder = ruzstd::decoding::StreamingDecoder::new(frame).map_err(|e| e.to_string())?;
+    std::io::Read::read_to_end(&mut decoder, &mut all).map_err(|e| e.to_string())?;
+    Ok(all)
 }
 
 impl Pack {
     /// Reads a pack.
     pub fn read(bytes: &[u8]) -> Result<Self, String> {
-        let frame = bytes.strip_prefix(MAGIC.as_slice()).ok_or("not a pack of this build")?;
-        let mut all = Vec::new();
-        let mut decoder = ruzstd::decoding::StreamingDecoder::new(frame).map_err(|e| e.to_string())?;
-        std::io::Read::read_to_end(&mut decoder, &mut all).map_err(|e| e.to_string())?;
+        let mut frames = bytes.strip_prefix(MAGIC.as_slice()).ok_or("not a pack of this build")?;
+        let number = |b: &[u8]| b.iter().rev().fold(0, |n, &b| n << 8 | usize::from(b));
+        let mut frame = || {
+            let length = number(frames.split_off(..4)?);
+            frames.split_off(..length)
+        };
+        let all = unpack(frame().ok_or("the pack is cut off")?)?;
         let mut rest = all.as_slice();
         let mut take = |n: usize| rest.split_off(..n).ok_or("the pack is cut off");
-        let number = |b: &[u8]| b.iter().rev().fold(0, |n, &b| n << 8 | usize::from(b));
         let count = number(take(4)?);
         let mut entries = Vec::new();
         for _ in 0..count {
@@ -74,6 +100,11 @@ impl Pack {
         }
         let mut pack = Self::default();
         for (path, size) in entries {
+            if size == APART as usize {
+                let frame = frame().ok_or("the pack is cut off")?;
+                pack.files.insert(path, Stored::Frame(frame.to_vec()));
+                continue;
+            }
             let mut bytes = take(size)?.to_vec();
             // a bank that cannot be read was stored as it is
             if is_bank(&path)
@@ -81,39 +112,58 @@ impl Pack {
             {
                 bytes = bank;
             }
-            pack.files.insert(path, bytes);
+            pack.files.insert(path, Stored::Plain(bytes));
         }
         Ok(pack)
     }
 
     /// Adds a file.
     pub fn insert(&mut self, path: &str, bytes: Vec<u8>) {
-        self.files.insert(path.to_lowercase(), bytes);
+        self.files.insert(path.to_lowercase(), Stored::Plain(bytes));
     }
 
     /// A file by its path in any case.
-    pub fn get(&self, path: &str) -> Option<&[u8]> {
-        self.files.get(&path.to_lowercase()).map(Vec::as_slice)
+    pub fn get(&self, path: &str) -> Option<Vec<u8>> {
+        match self.files.get(&path.to_lowercase())? {
+            Stored::Plain(bytes) => Some(bytes.clone()),
+            Stored::Frame(frame) => unpack(frame).inspect_err(|error| log::error!("{path}: {error}")).ok(),
+        }
     }
 
     /// The bytes of the pack, `level` 1..=22.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn write(&self, level: i32) -> Result<Vec<u8>, String> {
-        let stored: Vec<_> = (self.files.iter())
-            .map(|(path, bytes)| {
-                let filtered = is_bank(path).then(|| fr3_formats::spc::filter_spc_pcm(bytes).ok());
-                (path, filtered.flatten().unwrap_or_else(|| bytes.clone()))
-            })
-            .collect();
-        let mut all = (stored.len() as u32).to_le_bytes().to_vec();
-        for (path, bytes) in &stored {
-            all.extend((path.len() as u16).to_le_bytes());
-            all.extend(path.as_bytes());
-            all.extend((bytes.len() as u32).to_le_bytes());
+        let pack = |bytes: &[u8]| zstd::encode_all(bytes, level).map_err(|e| e.to_string());
+        let mut head = (self.files.len() as u32).to_le_bytes().to_vec();
+        let (mut plain, mut frames) = (Vec::<u8>::new(), Vec::new());
+        for (path, stored) in &self.files {
+            head.extend((path.len() as u16).to_le_bytes());
+            head.extend(path.as_bytes());
+            let length = match stored {
+                Stored::Plain(bytes) if super::pictures::piece(path).is_some() => {
+                    frames.push(pack(bytes)?);
+                    APART
+                }
+                Stored::Plain(bytes) => {
+                    let filtered = is_bank(path).then(|| fr3_formats::spc::filter_spc_pcm(bytes).ok());
+                    let bytes = filtered.flatten().unwrap_or_else(|| bytes.clone());
+                    plain.extend(&bytes);
+                    bytes.len() as u32
+                }
+                Stored::Frame(frame) => {
+                    frames.push(frame.clone());
+                    APART
+                }
+            };
+            head.extend(length.to_le_bytes());
         }
-        stored.iter().for_each(|(_, bytes)| all.extend(bytes));
+        head.extend(plain);
+        frames.insert(0, pack(&head)?);
         let mut out = MAGIC.to_vec();
-        out.extend(zstd::encode_all(all.as_slice(), level).map_err(|e| e.to_string())?);
+        for frame in frames {
+            out.extend((frame.len() as u32).to_le_bytes());
+            out.extend(frame);
+        }
         Ok(out)
     }
 }
@@ -140,6 +190,17 @@ pub fn write_all(
     for (name, paths) in &packs {
         let mut pack = Pack::default();
         for path in paths {
+            let collection = path
+                .ends_with(".pcg")
+                .then(|| game.read(path).ok().and_then(Collection::new));
+            if let Some(collection) = collection.flatten() {
+                let pieces = (0..collection.len()).map(Some).chain([None]);
+                for piece in pieces {
+                    let name = piece.map_or(String::new(), |i| i.to_string());
+                    pack.insert(&format!("{path}/{name}"), collection.get(piece).unwrap_or_default());
+                }
+                continue;
+            }
             pack.insert(path, game.read_unpacked(path).map_err(|e| format!("{path}: {e}"))?);
         }
         if name.is_none() {
@@ -168,10 +229,14 @@ mod tests {
         let mut pack = Pack::default();
         pack.insert("DATA/ASCII/TRACKS.DAT", b"tracks".to_vec());
         pack.insert("snd/broken.spc", vec![1, 2, 3]);
+        pack.insert("graphics/a.pcg/7", vec![7; 700]);
+        pack.insert("graphics/a.pcg/", vec![8; 8]);
         let bytes = pack.write(3).unwrap();
         let back = Pack::read(&bytes).unwrap();
         assert_eq!(back.get("data/ascii/tracks.dat").unwrap(), b"tracks");
         assert_eq!(back.get("SND/BROKEN.SPC").unwrap(), [1, 2, 3]);
+        assert_eq!(back.get("GRAPHICS/A.PCG/7").unwrap(), [7; 700]);
+        assert_eq!(back.get("GRAPHICS/A.PCG/").unwrap(), [8; 8]);
         assert!(back.get("other").is_none());
         assert!(Pack::read(&bytes[..bytes.len() - 3]).is_err());
         assert!(Pack::read(b"nope").is_err());
@@ -189,5 +254,8 @@ mod tests {
         assert_eq!(of("SND/UI.SPC"), "base");
         assert_eq!(of("SND/ENGINE1.SPC"), "engine-engine1.pak");
         assert_eq!(of("UI/CAR.UI"), "base");
+        assert_eq!(of("GRAPHICS/GAME/GRAPHICS.PCG"), "base");
+        assert_eq!(of("GRAPHICS/GAME/GRAPHICS.PCG/3"), "base");
+        assert_eq!(of("GRAPHICS/GAME/BKGNDS/GRAPHICS.PCG/"), "graphics-bkgnds.pak");
     }
 }

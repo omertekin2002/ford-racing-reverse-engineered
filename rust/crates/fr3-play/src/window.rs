@@ -1,6 +1,7 @@
 //! The window: one that covers the monitor, as FR3AddOns makes it (`addons-plugin.md` 1), or one of a given size; in the browser a canvas.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use fr3_render::pipeline::OriginalRenderer;
 use fr3_render::wgpu;
@@ -16,6 +17,9 @@ use crate::gameflow::Options;
 use crate::host::{Host, Program, Time};
 use crate::keyboard;
 use crate::pads::Pads;
+
+/// How often a lost graphics card is opened again before the game gives up, twice a second.
+const TRIES: u32 = 20;
 
 /// Makes the options of the game when the devices are known.
 pub type MakeOptions = Box<dyn FnOnce(&Pads) -> Result<Options, String>>;
@@ -58,6 +62,8 @@ struct Screen {
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
+    /// The system has taken the graphics card away: a reset, another driver, an outer card unplugged.
+    lost: Arc<AtomicBool>,
 }
 
 /// What starts later than the window.
@@ -79,14 +85,19 @@ pub struct Ready {
 pub struct App {
     proxy: EventLoopProxy<Event>,
     start: Option<Start>,
+    files: Files,
     window: Option<Arc<Window>>,
+    /// How often in a row a lost graphics card could not be opened again; `None` while nobody tries.
+    tries: Option<u32>,
     running: Option<Running>,
     /// Why it ended.
     pub error: Option<String>,
 }
 
 struct Running {
-    screen: Screen,
+    /// `None` while the graphics card is lost and another one is not open yet.
+    screen: Option<Screen>,
+    window: Arc<Window>,
     program: Program,
     pads: Pads,
     mouse_held: bool,
@@ -119,12 +130,19 @@ async fn open_screen(window: Arc<Window>, files: Files) -> Result<Ready, String>
     // the colours of the game are written as they are, without a conversion
     let plain = caps.formats.iter().copied().find(|f| f.remove_srgb_suffix() == *f);
     let format = plain.unwrap_or(caps.formats[0]);
+    let lost = Arc::new(AtomicBool::new(false));
+    let note = lost.clone();
+    device.set_device_lost_callback(move |reason, text| {
+        log::warn!("the graphics card is lost: {reason:?} {text}");
+        note.store(true, Ordering::Relaxed);
+    });
     let size = window.inner_size();
+    let most = device.limits().max_texture_dimension_2d;
     let config = wgpu::SurfaceConfiguration {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         format,
-        width: size.width.max(1),
-        height: size.height.max(1),
+        width: size.width.clamp(1, most),
+        height: size.height.clamp(1, most),
         present_mode: wgpu::PresentMode::AutoVsync,
         desired_maximum_frame_latency: 1,
         alpha_mode: caps.alpha_modes[0],
@@ -140,6 +158,7 @@ async fn open_screen(window: Arc<Window>, files: Files) -> Result<Ready, String>
             device,
             queue,
             config,
+            lost,
         },
         adapter: format!("{} ({:?})", info.name, info.backend),
     })
@@ -165,10 +184,24 @@ impl Running {
         let host = Host::new(renderer, size, clock, refresh_rate(&screen.window));
         Ok(Self {
             program: Program::new(host, options(&pads)?),
-            screen,
+            window: screen.window.clone(),
+            screen: Some(screen),
             pads,
             mouse_held: false,
         })
+    }
+
+    /// Goes on with another graphics card, or with the same one after its reset.
+    fn renew(&mut self, ready: Ready) -> Result<(), String> {
+        let Ready {
+            screen, mut renderer, ..
+        } = ready;
+        let state = &mut *self.program.host.state_mut();
+        renderer.take_over(&state.renderer)?;
+        state.renderer = renderer;
+        state.window = [screen.config.width, screen.config.height];
+        self.screen = Some(screen);
+        Ok(())
     }
 
     /// Lets the game go on until it has made a picture, and shows it. The result says when to go on; `None` when the game is over.
@@ -189,7 +222,15 @@ impl Running {
                 ControlFlow::Poll
             }));
         };
-        let screen = &self.screen;
+        // the game goes on without pictures
+        let blind = || ControlFlow::WaitUntil(Instant::now() + web_time::Duration::from_millis(16));
+        let Some(screen) = &self.screen else {
+            return Ok(Some(blind()));
+        };
+        if screen.lost.load(Ordering::Relaxed) {
+            self.screen = None;
+            return Ok(Some(blind()));
+        }
         match screen.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(texture) | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => {
                 let size = texture.texture.size();
@@ -200,14 +241,12 @@ impl Running {
                 screen.window.pre_present_notify();
                 screen.queue.present(texture);
             }
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+            wgpu::CurrentSurfaceTexture::Outdated => {
                 screen.surface.configure(&screen.device, &screen.config);
             }
+            wgpu::CurrentSurfaceTexture::Lost => self.screen = None,
             // nothing of the window is seen: no display makes the game wait
-            _ => {
-                let next = Instant::now() + web_time::Duration::from_millis(16);
-                return Ok(Some(ControlFlow::WaitUntil(next)));
-            }
+            _ => return Ok(Some(blind())),
         }
         Ok(Some(ControlFlow::Poll))
     }
@@ -217,7 +256,7 @@ impl Running {
         if std::mem::replace(&mut self.mouse_held, held) == held {
             return;
         }
-        let window = &self.screen.window;
+        let window = &self.window;
         let mode = if held {
             CursorGrabMode::Locked
         } else {
@@ -232,9 +271,12 @@ impl Running {
         if width == 0 || height == 0 {
             return;
         }
-        (self.screen.config.width, self.screen.config.height) = (width, height);
-        self.screen.surface.configure(&self.screen.device, &self.screen.config);
-        self.program.host.state_mut().window = [width, height];
+        let Some(screen) = &mut self.screen else { return };
+        let most = screen.device.limits().max_texture_dimension_2d;
+        let size = [width.min(most), height.min(most)];
+        [screen.config.width, screen.config.height] = size;
+        screen.surface.configure(&screen.device, &screen.config);
+        self.program.host.state_mut().window = size;
     }
 
     fn key(&mut self, event: &KeyEvent) {
@@ -260,8 +302,10 @@ impl App {
     pub fn new(start: Start, proxy: EventLoopProxy<Event>) -> Self {
         Self {
             proxy,
+            files: start.files.clone(),
             start: Some(start),
             window: None,
+            tries: None,
             running: None,
             error: None,
         }
@@ -276,16 +320,38 @@ impl App {
         event_loop.exit();
     }
 
+    /// Opens the graphics card and tells it with an [`Event`].
+    fn open_screen(&self) {
+        let Some(window) = self.window.clone() else { return };
+        let (files, proxy) = (self.files.clone(), self.proxy.clone());
+        let task = async move {
+            let event = match open_screen(window, files).await {
+                Ok(ready) => Event::Ready(Box::new(ready)),
+                Err(error) => Event::Failed(error),
+            };
+            let _ = proxy.send_event(event);
+        };
+        #[cfg(target_arch = "wasm32")]
+        wasm_bindgen_futures::spawn_local(task);
+        #[cfg(not(target_arch = "wasm32"))]
+        pollster::block_on(task);
+    }
+
     fn turn(&mut self, event_loop: &ActiveEventLoop) {
         let Some(running) = &mut self.running else { return };
-        match running.turn() {
+        let turned = running.turn();
+        if running.screen.is_none() && self.tries.is_none() {
+            self.tries = Some(0);
+            self.open_screen();
+        }
+        match turned {
             Ok(Some(flow)) => {
                 #[cfg(target_arch = "wasm32")]
-                {
+                if let Some(running) = &self.running {
                     // the browser calls once per picture of the display, whatever the game waits for
                     let _ = flow;
                     crate::web::note(&running.program.host);
-                    running.screen.window.request_redraw();
+                    running.window.request_redraw();
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 event_loop.set_control_flow(flow);
@@ -339,21 +405,29 @@ impl ApplicationHandler<Event> for App {
         // the arrow of the system is never drawn over the game (`addons-plugin.md` 2.4)
         window.set_cursor_visible(false);
         self.window = Some(window.clone());
-        let (files, proxy) = (start.files.clone(), self.proxy.clone());
-        let task = async move {
-            let event = match open_screen(window, files).await {
-                Ok(ready) => Event::Ready(Box::new(ready)),
-                Err(error) => Event::Failed(error),
-            };
-            let _ = proxy.send_event(event);
-        };
-        #[cfg(target_arch = "wasm32")]
-        wasm_bindgen_futures::spawn_local(task);
-        #[cfg(not(target_arch = "wasm32"))]
-        pollster::block_on(task);
+        self.open_screen();
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
+        if let Some(running) = &mut self.running {
+            // a card that was lost
+            let renewed = match event {
+                Event::Ready(ready) => running.renew(*ready),
+                Event::Failed(error) => Err(error),
+            };
+            match (renewed, self.tries) {
+                (Ok(()), _) => self.tries = None,
+                (Err(_), Some(tries)) if tries < TRIES => {
+                    // it may still be busy with its reset
+                    self.tries = Some(tries + 1);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    self.open_screen();
+                }
+                (Err(error), _) => self.stop(event_loop, error),
+            }
+            return;
+        }
         let started = match event {
             Event::Failed(error) => Err(error),
             Event::Ready(ready) => match self.start.take() {
@@ -388,7 +462,7 @@ impl ApplicationHandler<Event> for App {
             }
             WindowEvent::Resized(size) => running.resize(size.width, size.height),
             WindowEvent::Moved(_) => {
-                let rate = refresh_rate(&running.screen.window);
+                let rate = refresh_rate(&running.window);
                 running.program.host.state_mut().refresh_rate = rate;
             }
             WindowEvent::Focused(focused) => running.program.host.state_mut().focus(focused),

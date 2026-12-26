@@ -247,11 +247,6 @@ impl Host {
         }
     }
 
-    /// Gives the program around the game a turn.
-    pub async fn breathe(&self) {
-        Pause(false).await;
-    }
-
     /// The picture that the game has made since the last call.
     pub fn take_picture(&self) -> Option<Picture> {
         self.state_mut().picture.take()
