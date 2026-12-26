@@ -511,10 +511,10 @@ show; `fr3-play/tests/race_pictures.rs` makes the same race from the files, driv
 
 | 640x480, 35 scenes on 30 tracks, 488 pictures | 1280x720, 8 scenes on 7 more tracks, 89 pictures |
 |---|---|
-| intro, countdown, GO, driving, ramming, cars thrown about, the finish; every camera and both looks behind; RACING, ELIMINATION with the player out, DUEL, TIMEATTACK, a race of the COLLECTION; three replays, one with F2, the attract demo; snow, dust, spray, sun and lamp flares, water, skid marks, props | the same with snow, bonnet view, ELIMINATION, DUEL, dust, looks behind and a replay |
-| 99.993 % of the pixels within 2 of 255 on average, 99.85 % in the worst picture | 99.987 %, 99.81 % |
+| intro, countdown, GO, driving, ramming, cars thrown about, the finish; every camera and both looks behind; RACING, ELIMINATION, DUEL, TIMEATTACK, a race of the COLLECTION; three replays, one with F2, the attract demo; snow, dust, spray, sun and lamp flares, water, skid marks, props | the same with snow, bonnet view, ELIMINATION, DUEL, dust, looks behind and a replay |
+| 99.993 % of the pixels within 2 of 255 on average, 99.85 % in the worst picture | 99.985 %, 99.81 % |
 
-The numbers of the world are equal bit for bit in every picture.
+The numbers of the world are equal bit for bit in every picture (PACBF: but for 12 of the light of a car from the race before, which nothing reads).
 
 What still differs are single pixels where two surfaces lie in one plane (crossed leaves of trees, lamp glasses, the pin stripes of SUPERCHIEF, at most 0.15 % of a picture; which of them wins changes from step to step in the original too) and 1 or 2 of 255 on near
 ground: roundings of the two rasterisers. A track without a sun of its own shows the glint of the race before (4.7), so the probe hands its place over.
