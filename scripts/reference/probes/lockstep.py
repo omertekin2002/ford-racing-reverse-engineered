@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """The running original in step with the port, pass by pass of the main loop: rust/crates/fr3-play/examples/lockstep.rs plays a script of keys in the port and gives the
-original, pass by pass, the same keys and the same time, and compares what both have after each pass.
+original, pass by pass, the same keys and the same time, and compares what both have after each pass. SCRIPT: a file, or a name in lockstep_scripts.txt.
 
   lockstep.py N SCRIPT OUT [--golden NAME] [--save FILE|none] [--hz 60] [--draw] [--keep] [--args "..."] [-- arguments of lockstep.rs]
 
 --golden: what the original did becomes test data of fr3-play/tests/lockstep.rs, if nothing differed.
+
+The recordings began with artifacts/reference/fr3run/SAVEDATA/AUTOSAVE/autosave as --save.
 
 The original gets a clock that stands still while it computes (as that of `fr3-play capture`): each picture takes a tenth of a millisecond and lasts
 until the next beat of a display of --hz, Sleep takes exactly its time. All that is replaced is outside of the game: QueryPerformanceCounter, timeGetTime, GetTickCount and Sleep of the main thread, the wait for the display
@@ -360,6 +362,12 @@ def main():
 
     n, script, out = a[:3]
     os.makedirs(out, exist_ok=True)
+    if not os.path.exists(script):
+        with open(os.path.splitext(os.path.abspath(__file__))[0] + "_scripts.txt") as f:
+            own = dict(part.split("\n", 1) for part in f.read().split("== ")[1:])
+        with open(out + "/script.txt", "w") as f:
+            f.write(own[script])
+        script = out + "/script.txt"
     save, hz = opt("--save"), int(opt("--hz", 60))
     o = None
     try:

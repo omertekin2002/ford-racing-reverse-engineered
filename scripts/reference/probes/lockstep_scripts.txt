@@ -1,0 +1,341 @@
+# Scripts of keys for lockstep.py (steps: rust/crates/fr3-play/src/capture.rs)
+== race
+# quick race, pause, END RACE, results, EXIT, the next race (test data race60, race144; --pilot)
+wait module=62; sleep 1.5; key Return
+wait module=12; sleep 1.5; key Return
+wait module=19; sleep 2; key Up; sleep .5; key Return
+wait race=1 raceState=6; sleep .7; key Return
+wait raceState=3; sleep 10; key Escape; wait module=53; sleep 1; key Return
+wait stage=15; sleep 2; key Escape; wait module=53; sleep 1; key Up; sleep .4; key Return; sleep 1; key Left; key Return
+wait raceState=1; sleep 3; key Return; sleep 2.5; key Return
+wait module=56; sleep 1.5; key Return; sleep 1; key Left; key Return
+wait module=19; sleep 2; key Return
+wait race=1 raceState=6; sleep 2
+== whole
+# a whole race with the pilot, results, next race, pause, RESTART, END RACE, next race (--pilot, 28600 passes)
+wait module=62; sleep 1.5; key Return
+wait module=12; sleep 1.5; key Return
+wait module=19; sleep 2; key Up; sleep .5; key Return
+wait race=1 raceState=6; sleep .7; key Return
+wait raceState=1 timeout=400; sleep 3; key Return; sleep 2.5; key Return
+wait module=56; sleep 1.5; key Return; sleep 1; key Left; key Return
+wait module=19; sleep 2; key Return
+wait race=1 raceState=6; sleep .7; key Return
+wait raceState=3; sleep 8; key Escape; wait module=53; sleep 1; key Return
+wait stage=15; sleep 4; key Escape; wait module=53; sleep 1; key Down; sleep .4; key Return; sleep 1; key Left; key Return
+wait raceState=6; sleep .7; key Return
+wait raceState=3; sleep 5; key Escape; wait module=53; sleep 1; key Up; sleep .4; key Return; sleep 1; key Left; key Return
+wait raceState=1; sleep 3; key Return; sleep 2.5; key Return
+wait module=56; sleep 1.5; key Return; sleep 1; key Left; key Return
+wait module=19; sleep 2; key Return
+wait race=1 raceState=6; sleep 5
+== pause
+# everything of the pause menu (--pilot)
+wait module=62; sleep 1.5; key Return
+wait module=12; sleep 1.5; key Return
+wait module=19; sleep 2; key Up; sleep .5; key Return
+wait raceState=6; sleep .7; key Return
+wait raceState=3; sleep 2; key p
+wait module=53; sleep 1.2; key Down; sleep .3; key Down; sleep .4; key Return
+wait module=52; sleep 1.5; key Escape
+wait module=53; sleep 1; key Down; sleep .4; key Return
+wait module=42; sleep 1.5; key Return
+wait module=43; sleep 1.5; key Left; sleep .3; key Down; sleep .3; key Left; sleep .5; key Escape
+wait module=42; sleep 1.5; key Down; sleep .3; key Return
+wait module=50; sleep 1.5; key Right; sleep .4; key Down; sleep .3; key Right; sleep .4; key Escape
+wait module=42; sleep 1.5; key Escape
+wait module=53; sleep 1.5; key Down; sleep .3; key Down; sleep .4; key Return
+wait stage=15; sleep 1; key Escape
+wait module=53; sleep 1; key Down; sleep .4; key Return; sleep 1; key Return
+sleep 1; key Return; sleep 1; key Left; sleep .3; key Return
+wait raceState=6; sleep .5; key Return
+wait raceState=3; sleep 1; key Escape
+wait module=53; sleep 1; key Up; sleep .4; key Return; sleep 1; key Left; key Return
+wait module=58; sleep 1.5; press Return 3 until module=56
+wait module=56; sleep 1.5; key Return; sleep 1; key Left; key Return
+wait module=19; sleep 2; key Return
+wait raceState=6; sleep .7; key Return
+wait raceState=3; sleep 1; key Escape
+wait module=53; sleep 1; key Up; sleep .4; key Return; sleep 1; key Left; key Return
+wait module=58; sleep 1.5; press Return 3 until module=56
+wait module=56; sleep 1.5; key Return; sleep 1; key Left; key Return
+wait module=19; sleep 2;
+== replay
+# a race, its replay, RETRY (--pilot)
+wait module=62; sleep .5; key Return
+wait module=12; sleep 1; key Return
+wait module=19; sleep 1.5
+key Up; sleep .4; key Return
+wait raceState=6; sleep .5; press Return 1 until raceState=3
+wait raceState=3; sleep 15; press Escape 3 until module=53
+wait module=53; sleep .6; key Up; sleep .3; key Return; sleep .6; key Left; key Return
+wait module=58; sleep 1; press Return 2 until module=56
+wait module=56; sleep 1
+key Up Up; sleep .3; key Return
+wait raceState=6; sleep 1
+wait module=56 raceState=1 timeout=60; sleep 1; key Up; sleep .3; key Return; sleep .6; key Left; key Return
+wait raceState=6; sleep .5; key Return
+wait raceState=3; sleep 4
+== cup
+# three rounds of a cup (--pilot)
+wait module=62; sleep .5; key Return
+wait module=12; sleep 1; key Return
+wait module=19; sleep 1.5
+key Return
+wait module=61; sleep 1; key Return
+wait module=7; sleep 1.5; press Return 3 until module=6
+wait module=6; sleep 1; key Return
+wait module=5; sleep 1.5; key Right; sleep .5; key Return
+wait raceState=6; sleep .5; press Return 1 until raceState=3
+wait raceState=3; sleep 10; press Escape 3 until module=53
+wait module=53; sleep .6; key Up; sleep .3; key Return; sleep .6; key Left; key Return
+wait module=58; sleep 1; press Return 2 until module=71
+wait module=71; sleep 1
+key Return
+wait raceState=6; sleep .5; press Return 1 until raceState=3
+wait raceState=3; sleep 10; press Escape 3 until module=53
+wait module=53; sleep .6; key Up; sleep .3; key Return; sleep .6; key Left; key Return
+wait module=58; sleep 1; press Return 2 until module=71
+wait module=71; sleep 1
+key Return
+wait raceState=6; sleep .5; press Return 1 until raceState=3
+wait raceState=3; sleep 10; press Escape 3 until module=53
+wait module=53; sleep .6; key Up; sleep .3; key Return; sleep .6; key Left; key Return
+wait module=58; sleep 1; press Return 2 until module=71
+wait module=71; sleep 1
+key Return
+sleep 12; press Return 3 until module=7
+wait module=7; sleep 1
+== cup_left
+# a cup left, seen as a replay, taken up again, given up (--pilot)
+wait module=62; sleep 1.5; key Return
+wait module=12; sleep 1.5; key Return
+wait module=19; sleep 2; key Return
+wait module=61; sleep 1.5; key Return
+wait module=7; sleep 2.5; press Return 3 until module=6
+wait module=6; sleep 2; key Return
+wait module=5; sleep 2; key Right; sleep .5; key Return
+wait raceState=6; sleep .5; key Return
+wait raceState=3; sleep 2; key Escape
+wait module=53; sleep 1; key Up; sleep .4; key Return; sleep 1; key Left; key Return
+wait module=58; sleep 1 key Return; sleep 2.5; key Return
+wait module=68; sleep 2; press Return 3 until module=71
+wait module=71; sleep 2; key Down; sleep .4; key Return
+wait raceState=6; sleep .5;
+wait module=71 raceState=1; sleep 2; key Down; sleep .3; key Down; sleep .4; key Return
+wait module=71; sleep 3; press Down 1 until module=71
+key Down; sleep .3; key Down; sleep .3; key Down; sleep .4; key Return; sleep 1.5; key Left; sleep .3; key Return
+wait module=7; sleep 3; press Return 3 until module=6
+wait module=6; sleep 2; key Return
+wait raceState=6; sleep .5; key Return
+wait raceState=3; sleep 1; key Escape
+wait module=53; sleep 1; key Up; sleep .4; key Return; sleep 1; key Left; key Return
+wait module=58; sleep 1 key Return; sleep 2.5; key Return
+wait module=68; sleep 2; press Return 3 until module=71
+wait module=71; sleep 2; key Up; sleep .4; key Return; sleep 1.5; key Left; sleep .3; key Return
+wait module=7; sleep 3; press Return 3 until module=6
+wait module=6; sleep 2; key Escape
+wait module=7; sleep 2; key Escape
+wait module=61; sleep 1.5; key Escape
+wait module=19; sleep 1;
+== challenge
+# a challenge, RETRY (--pilot)
+wait module=62; sleep .5; key Return
+wait module=12; sleep 1; key Return
+wait module=19; sleep 1.5
+key Return
+wait module=61; sleep 1; key Down; sleep .4; key Return
+wait module=2; sleep 1.5; press Return 2.5 until module=23
+wait module=23; sleep 1; press Return 1 until raceState=6
+wait raceState=6; sleep .5; press Return 1 until raceState=3
+wait raceState=3; sleep 10; press Escape 3 until module=53
+wait module=53; sleep .6; key Up; sleep .3; key Return; sleep .6; key Left; key Return
+wait module=58; sleep 1; press Return 2 until module=56
+wait module=56; sleep 1
+key Up; sleep .3; key Return; sleep .6; key Left; key Return
+wait raceState=6; sleep .5; key Return
+wait raceState=3; sleep 6; press Escape 3 until module=53
+wait module=53; sleep .6; key Up; sleep .3; key Return; sleep .6; key Left; key Return
+wait module=58; sleep 1; press Return 2 until module=56
+wait module=56; sleep 1; press Return,Left,Return 1 until module=2
+wait module=2; sleep 1.5
+== split
+# split screen, its replay, another race (--pilot)
+wait module=62; sleep .5; key Return
+wait module=12; sleep 1; key Return
+wait module=19; sleep 1.5
+key Down; sleep .4; key Return
+wait module=20; sleep 1; key Return
+wait module=27; sleep 1.5; press Return 2 until module=1
+wait module=1; sleep 1.5; press Return 2 until module=63
+wait module=63; sleep 1.5; press Return 2 until module=57
+wait module=57; sleep 1; press Return 1.5 until raceState=6
+wait raceState=6; sleep .5; press Return 1 until raceState=3
+wait raceState=3; sleep 12; press Escape 3 until module=53
+wait module=53; sleep .6; key Up; sleep .3; key Return; sleep .6; key Left; key Return
+wait module=58; sleep 1; press Return 2 until module=56
+wait module=56; sleep 1
+key Up Up; sleep .3; key Return
+wait raceState=6; sleep 1
+wait module=56 raceState=1; sleep 1; press Return,Left,Return 1 until module=27
+wait module=27; sleep 1.5; press Return 2 until module=1
+wait module=1; sleep 1.5; press Return 2 until module=63
+wait module=63; sleep 1.5; key Right; press Return 2 until module=57
+wait module=57; sleep 1; press Return 1.5 until raceState=6
+wait raceState=3; sleep 3
+== demo
+# the attract demo, then a race
+wait module=62; sleep 62; wait demo=1; sleep 25; key Return
+wait demo=0 module=62; sleep 1; key Return
+wait module=12; sleep 1; key Return
+wait module=19; sleep 1; key Up; sleep .4; key Return
+wait raceState=6; sleep .5; key Return
+wait raceState=3; sleep 3
+== keys
+# manual gears, views, handbrake, looking back, free camera
+wait module=62; sleep .5; key Return
+wait module=12; sleep 1; key Return
+wait module=19; sleep 1.5; key Down Down; sleep .4; key Return
+wait module=42; sleep 1; key Return
+wait module=51; sleep 1; key Right; sleep .3; key Down; sleep .3; key Right; sleep .4; key Down; sleep .3; key Right; sleep .4; key Escape
+wait module=42; sleep 1; key Escape
+wait module=19; sleep 1.5; key Up Up; sleep .3; key Up; sleep .3; key Return
+wait race=1 raceState=6; sleep .7; key Return
+wait raceState=3; down Up; sleep 1.5; key period; sleep 1; key period; sleep 1; key Return; sleep .5; key Return; sleep .5; key Return; sleep .5; key Return
+sleep 1; down BackSpace; sleep .7; up BackSpace; down Left; sleep .5; up Left; down space; sleep .6; up space; key period; sleep .5; key comma; key b
+down Right; sleep .7; up Right; up Up; down Down; sleep 2.5; up Down; sleep .5; down Down; sleep 2; up Down
+key F10; down w; sleep .6; up w; down Shift_L; down s; sleep .3; up s; up Shift_L; down a; sleep .3; up a; key z:.4 Prior Prior; sleep .4; key F11; sleep .3; key F9; sleep .5; key F9; key F7; sleep .7; down w; sleep .4; up w; key F7; sleep .4; key F10; sleep .5
+down Up; sleep 3; up Up; press Escape 3 until module=53
+wait module=53; sleep .6; key Up; sleep .3; key Return; sleep .6; key Left; key Return
+wait module=58; sleep 1; press Return 2 until module=56
+wait module=56; sleep 1; key Return; sleep .6; key Left; key Return
+wait module=19; sleep 1
+== modes
+# all eleven modes of the collection (--pilot)
+wait module=62; sleep .5; key Return
+wait module=12; sleep .6; key Return
+wait module=19; sleep 1
+down c; sleep .3; key Up Down Left Right Left Down Up Right Down Up; up c; sleep .5
+key Return
+wait module=61; sleep .6; key Down Down; sleep .4; key Return
+wait module=3; sleep 1
+key Right; sleep .7; key Right; sleep .7; key Right; sleep .7
+press Return 2 until module=1
+wait module=1; sleep 1; press Return 2 until module=63
+wait module=63; sleep 1; key Right; sleep .4; press Return 2 until module=57
+wait module=57; sleep 1; press Return 1.5 until raceState=6
+wait raceState=6; sleep .3; press Return 1 until raceState=3
+wait raceState=3; sleep 4; press Escape 3 until module=53
+wait module=53; sleep .6; key Up; sleep .3; key Return; sleep .6; key Left; key Return
+wait module=58; sleep .6; press Return 1.5 until module=56
+wait module=56; sleep .6; press Return,Left,Return 1 until module=3
+wait module=3; sleep 1
+key Right; sleep .5
+press Return 2 until module=1
+wait module=1; sleep 1; press Return 2 until module=63
+wait module=63; sleep 1; key Right; sleep .4; press Return 2 until module=57
+wait module=57; sleep 1; press Return 1.5 until raceState=6
+wait raceState=6; sleep .3; press Return 1 until raceState=3
+wait raceState=3; sleep 4; press Escape 3 until module=53
+wait module=53; sleep .6; key Up; sleep .3; key Return; sleep .6; key Left; key Return
+wait module=58; sleep .6; press Return 1.5 until module=56
+wait module=56; sleep .6; press Return,Left,Return 1 until module=3
+wait module=3; sleep 1
+key Right; sleep .5
+press Return 2 until module=1
+wait module=1; sleep 1; press Return 2 until module=63
+wait module=63; sleep 1; key Right; sleep .4; press Return 2 until module=57
+wait module=57; sleep 1; press Return 1.5 until raceState=6
+wait raceState=6; sleep .3; press Return 1 until raceState=3
+wait raceState=3; sleep 4; press Escape 3 until module=53
+wait module=53; sleep .6; key Up; sleep .3; key Return; sleep .6; key Left; key Return
+wait module=58; sleep .6; press Return 1.5 until module=56
+wait module=56; sleep .6; press Return,Left,Return 1 until module=3
+wait module=3; sleep 1
+key Right; sleep .5
+press Return 2 until module=1
+wait module=1; sleep 1; press Return 2 until module=63
+wait module=63; sleep 1; key Right; sleep .4; press Return 2 until module=57
+wait module=57; sleep 1; press Return 1.5 until raceState=6
+wait raceState=6; sleep .3; press Return 1 until raceState=3
+wait raceState=3; sleep 4; press Escape 3 until module=53
+wait module=53; sleep .6; key Up; sleep .3; key Return; sleep .6; key Left; key Return
+wait module=58; sleep .6; press Return 1.5 until module=56
+wait module=56; sleep .6; press Return,Left,Return 1 until module=3
+wait module=3; sleep 1
+key Right; sleep .5
+press Return 2 until module=1
+wait module=1; sleep 1; press Return 2 until module=63
+wait module=63; sleep 1; key Right; sleep .4; press Return 2 until module=57
+wait module=57; sleep 1; press Return 1.5 until raceState=6
+wait raceState=6; sleep .3; press Return 1 until raceState=3
+wait raceState=3; sleep 4; press Escape 3 until module=53
+wait module=53; sleep .6; key Up; sleep .3; key Return; sleep .6; key Left; key Return
+wait module=58; sleep .6; press Return 1.5 until module=56
+wait module=56; sleep .6; press Return,Left,Return 1 until module=3
+wait module=3; sleep 1
+key Right; sleep .5
+press Return 2 until module=1
+wait module=1; sleep 1; press Return 2 until module=63
+wait module=63; sleep 1; key Right; sleep .4; press Return 2 until module=57
+wait module=57; sleep 1; press Return 1.5 until raceState=6
+wait raceState=6; sleep .3; press Return 1 until raceState=3
+wait raceState=3; sleep 4; press Escape 3 until module=53
+wait module=53; sleep .6; key Up; sleep .3; key Return; sleep .6; key Left; key Return
+wait module=58; sleep .6; press Return 1.5 until module=56
+wait module=56; sleep .6; press Return,Left,Return 1 until module=3
+wait module=3; sleep 1
+key Right; sleep .5
+press Return 2 until module=1
+wait module=1; sleep 1; press Return 2 until module=63
+wait module=63; sleep 1; key Right; sleep .4; press Return 2 until module=57
+wait module=57; sleep 1; press Return 1.5 until raceState=6
+wait raceState=6; sleep .3; press Return 1 until raceState=3
+wait raceState=3; sleep 4; press Escape 3 until module=53
+wait module=53; sleep .6; key Up; sleep .3; key Return; sleep .6; key Left; key Return
+wait module=58; sleep .6; press Return 1.5 until module=56
+wait module=56; sleep .6; press Return,Left,Return 1 until module=3
+wait module=3; sleep 1
+key Right; sleep .5
+press Return 2 until module=1
+wait module=1; sleep 1; press Return 2 until module=63
+wait module=63; sleep 1; key Right; sleep .4; press Return 2 until module=57
+wait module=57; sleep 1; press Return 1.5 until raceState=6
+wait raceState=6; sleep .3; press Return 1 until raceState=3
+wait raceState=3; sleep 4; press Escape 3 until module=53
+wait module=53; sleep .6; key Up; sleep .3; key Return; sleep .6; key Left; key Return
+wait module=58; sleep .6; press Return 1.5 until module=56
+wait module=56; sleep .6; press Return,Left,Return 1 until module=3
+wait module=3; sleep 1
+key Right; sleep .5
+press Return 2 until module=1
+wait module=1; sleep 1; press Return 2 until module=63
+wait module=63; sleep 1; key Right; sleep .4; press Return 2 until module=57
+wait module=57; sleep 1; press Return 1.5 until raceState=6
+wait raceState=6; sleep .3; press Return 1 until raceState=3
+wait raceState=3; sleep 4; press Escape 3 until module=53
+wait module=53; sleep .6; key Up; sleep .3; key Return; sleep .6; key Left; key Return
+wait module=58; sleep .6; press Return 1.5 until module=56
+wait module=56; sleep .6; press Return,Left,Return 1 until module=3
+wait module=3; sleep 1
+key Right; sleep .5
+press Return 2 until module=1
+wait module=1; sleep 1; press Return 2 until module=63
+wait module=63; sleep 1; key Right; sleep .4; press Return 2 until module=57
+wait module=57; sleep 1; press Return 1.5 until raceState=6
+wait raceState=6; sleep .3; press Return 1 until raceState=3
+wait raceState=3; sleep 4; press Escape 3 until module=53
+wait module=53; sleep .6; key Up; sleep .3; key Return; sleep .6; key Left; key Return
+wait module=58; sleep .6; press Return 1.5 until module=56
+wait module=56; sleep .6; press Return,Left,Return 1 until module=3
+wait module=3; sleep 1
+key Right; sleep .5
+press Return 2 until module=1
+wait module=1; sleep 1; press Return 2 until module=63
+wait module=63; sleep 1; key Right; sleep .4; press Return 2 until module=57
+wait module=57; sleep 1; press Return 1.5 until raceState=6
+wait raceState=6; sleep .3; press Return 1 until raceState=3
+wait raceState=3; sleep 4; press Escape 3 until module=53
+wait module=53; sleep .6; key Up; sleep .3; key Return; sleep .6; key Left; key Return
+wait module=58; sleep .6; press Return 1.5 until module=56
+wait module=56; sleep .6; press Return,Left,Return 1 until module=3

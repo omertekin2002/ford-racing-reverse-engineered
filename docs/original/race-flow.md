@@ -381,7 +381,11 @@ The code also animates nine bars; **they never appear**, because the phase start
 t = clamp(max(phase - 0.05 k, 0) * 1.1111111, 0, 1), a = 255 - trunc(255 t); a <= 179: _LOADBR2 with alpha a * 255 / 179; a > 179: _LOADBAR through 0x421600, whose arguments 5 and a are the Direct3D **alpha test** (ALPHAFUNC GREATER, ALPHAREF a; no blending): the picture's alpha rows 180, 204, 230 make the bar open from its middle.
 phase += 1/60 per drawn frame, > 1.35 -> -0.05.
 
-## 14. What was not determined
+## 14. What was compared, and what was not determined
+
+- `lockstep.py`, the whole program beside the port with one clock, every pass (gameflow, clocks, generators, messages) and every bit of the race in each tick: a race driven to its finish with its results, records and the race after it; pause menu with all its pages, RESTART, END RACE;
+  replay and RETRY; a cup with three rounds, one left and taken up again; a challenge; two players with their replay; the demo; all eleven modes; manual gears, views, free camera; at 60 Hz, a race, keys and split screen at 144 Hz, a start at 75 Hz. The save files at the end are equal.
+  The original had no device for its announcer there, films could not be shown, and the results were those of the pilot.
 
 - The routes of sections 3 and 4 for the cup, the challenge, the Ford collection in its modes, the split screen, the options, the driver's details, the demo and the replay were run live and are as written
   (`gameflow_script.py`: the same keys in the original and in `fr3-play`). Only read, not run by that probe: the network stages, whose names are interpretations.
