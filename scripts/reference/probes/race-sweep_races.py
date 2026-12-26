@@ -15,7 +15,12 @@ Names: car_K        car K of CARDATA.DAT, 1300 ticks after GO, driven in turn cl
        cupend_C_R   round R of cup C to its end;  chend_FILE_L  challenge FILE at level L to its end
        fileend_FILE the line-ups of quick races in GAMEPLAY/FILE to their end
        trackend_T   a whole lap of track T in RACING or RACING_BOOST
-       wild_NAME    2500 ticks from the snapshot of one of these three (made with it), driven badly, with cars thrown and put beside the road"""
+       wild_NAME    2500 ticks from the snapshot of one of these three (made with it), driven badly, with cars thrown and put beside the road
+       fin_NAME     the same race as NAME, but the player's car is put a fifth of a lap on from time to time, so that the race ends (for those whose pilot got stuck)
+       win_NAME     the same race as NAME, with help from above, so that the player catches, overtakes, passes gates, takes tokens and wins
+       mix_S        drawn by lot with seed S: what the others leave out. The intro runs on or is ended late; camera keys; revving on the
+                    grid (super starts); options of the profile (view, controller, wheel,
+                    catch-up); the whole world on each of the 25 ticks after GO, after every event and after the end; the cars drive on for 10 s after the end"""
 
 import contextlib
 import importlib
@@ -111,10 +116,65 @@ def wild(name):
     return dict(spec, style=",".join([*parts, "boost"]), most=2500, every=150, events=events)
 
 
+def mix(seed):
+    rng = random.Random(f"mix {seed}")
+    cars, roads = base_names("cars"), tracks()
+    mode = rng.choice("RACING RACING RACING_BOOST RACELINE ELIMINATION DRAFTING OVERTAKE DUEL RELAY TIMEATTACK DRIVING_SKILLS SECONDS_OUT".split())
+    if mode in OWN:
+        roads = [t for t in roads if os.path.exists(f"{ASCII}{OWN[mode]}{t}.DAT")]
+    alone = mode in ("DRIVING_SKILLS", "SECONDS_OUT", "TIMEATTACK")
+    # OVERTAKE for two crashes while it loads, RELAY for two with four opponents at the first change
+    two = mode not in ("OVERTAKE", "RELAY") and rng.random() < 0.3
+    ai = 0 if alone else 1 if mode == "DUEL" and not two else 4 if two else 5
+    if mode in ("RACING", "RACING_BOOST"):
+        ai = rng.randint(1, ai)
+    more = dict(p2=rng.choice(cars), flow=3) if two else {}
+    names = "wild boost_wild ram props spin back block clean boost slow".split()
+    style = ",".join([*(f"{p}:{rng.randrange(80, 400)}" for p in rng.sample(names, 6)), rng.choice(["clean", "boost"])])
+    ticks = rng.choice([1300, 1300, 2600])
+    row = rng.choice([13, 13, 13, 13, 1, 16, 21, 25, 30])
+    out = base.race(rng.choice(roads), rng.choice(cars), mode, rng.randint(1, 3), style, rng.randint(1, 3), [rng.choice(cars) for _ in range(ai)], ticks, row, manual=rng.random() < 0.4, **more)
+    events, t, humans = [], rng.randrange(0, 60), 1 + two
+    while t < ticks:
+        i, k = rng.randrange(humans + ai), rng.random()
+        if k < 0.3:
+            events.append([t, "view", rng.randrange(humans)])
+        elif k < 0.55:
+            p = rng.randrange(humans)
+            events.append([t, "behind", p, 1])
+            t += rng.choice([1, 2, 9, 60])
+            events.append([t, "behind", p, 0])
+        elif k < 0.6:
+            events.append([t, "other"])
+        elif k < 0.75:
+            side = rng.choice([-1, 1]) * rng.randrange(0, 60)
+            events.append([t, "place", i, rng.choice([-0.75, 0.0, 0.0625, 0.3125, 0.96875]), side * 1.0, rng.randrange(0, 70) * 1.0])
+        elif k < 0.95:
+            events.append([t, "throw", i, *(rng.randrange(-24, 25) * 1.0 for _ in "x"), rng.randrange(0, 16) * 1.0, *(rng.randrange(-16, 17) * 1000.0 for _ in "xyzw")])
+        elif t > ticks // 2:
+            events.append([t, "end"])
+            ticks = 0  # only one
+        t += rng.randrange(15, 260)
+    options = dict(
+        camera=[rng.randint(1, 3) for _ in "12"],
+        controller=[rng.randint(1, 3) for _ in "12"],
+        wheel_linearity=[rng.choice([0.0, 0.25, 0.5, 0.8, 1.0]) for _ in "12"],
+        catch_up=int(rng.random() < 0.6),
+    )
+    return dict(out, events=events, every=100, dense=25, after=600, grid=f"grid {seed}", intro=rng.choice([-1, -1, 0, rng.randrange(1, 500)]), settings=options)
+
+
 def lookup(name):
     kind, _, rest = name.partition("_")
     if kind == "wild":
         return wild(rest)
+    if kind == "win":
+        return dict(lookup(rest), help=name, most=20000, every=300, after=200)
+    if kind == "fin":
+        spec = lookup(rest)
+        return dict(spec, most=60000, events=[[t, "place", -1, 0.2, 0.0, 30.0] for t in range(1200, 60000, 700)])
+    if kind == "mix":
+        return mix(int(rest))
     if kind == "car":
         return car_race(int(rest))
     if kind == "cupend":
@@ -163,18 +223,25 @@ def sim(snapshot, index=None):
     for i, a in enumerate(SOUNDS):
         s.watch(a, i, places=i == 2)
 
+    # the force goes to DirectInput, which is not there
+    s.wr(0x4792E0, b"\x31\xc0\xc2\x04\x00")
+
     def listening(*a, **k):
         out = call(*a, **k)
+        new = []
         for kind, eax, edx, _, arg, there, moving in s.seen():
-            what = [edx, 0, zlib.crc32(there + moving + arg.to_bytes(4, "little"))][kind]
-            s.heard.append([s.n + 1, ["say", "play", "place"][kind], eax, what])
+            what = [edx, 0, zlib.crc32(there + moving + arg.to_bytes(4, "little")), arg][kind]
+            new.append([s.n + 1, KINDS[kind], eax, what])
+        # the port keeps the forces in a list of their own
+        s.heard += sorted(new, key=lambda e: e[1] == "wheel")
         return out
 
     s.call = listening
     return s
 
 
-SOUNDS = 0x51D600, 0x51CE20, 0x493F80
+SOUNDS = 0x51D600, 0x51CE20, 0x493F80, 0x479210
+KINDS = "say", "play", "place", "wheel"
 
 
 def quick_images():

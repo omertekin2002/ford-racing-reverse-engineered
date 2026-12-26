@@ -343,7 +343,7 @@ fn name(w: &World, mut at: usize) -> String {
     format!("prop {} [{}]", w.props.len() - 1 - at / 13, at % 13)
 }
 
-/// What the race has said and played since the last call, as `listen` of the probe writes it down.
+/// What the race has said and played and the forces for steering wheels since the last call, as `listen` of the probe writes it down.
 fn heard(w: &mut World) -> Vec<[i64; 3]> {
     let word = |v: f32| v.to_bits();
     let sound = |s: SoundEvent| match s {
@@ -362,7 +362,9 @@ fn heard(w: &mut World) -> Vec<[i64; 3]> {
         _ => None,
     };
     let sounds = std::mem::take(&mut w.output.sounds);
-    sounds.into_iter().filter_map(sound).collect()
+    let forces = std::mem::take(&mut w.output.wheel_forces);
+    let forces = forces.iter().map(|&(player, f)| [3, player.into(), word(f).into()]);
+    sounds.into_iter().filter_map(sound).chain(forces).collect()
 }
 
 /// A race of `sim-tick_races.py` in all its ticks.
@@ -384,6 +386,14 @@ fn recorded(name: &str, file: &str) {
     }
     if let Some(letters) = spec["menu_liveries"].as_array() {
         setup.menu_liveries = [0, 1].map(|i| letters[i].as_i64().unwrap() as i32);
+    }
+    if let Some(options) = spec["settings"].as_object() {
+        for (i, s) in setup.settings.iter_mut().enumerate() {
+            s.camera = options["camera"][i].as_i64().unwrap() as i32;
+            s.controller = options["controller"][i].as_i64().unwrap() as i32;
+            s.wheel_linearity = options["wheel_linearity"][i].as_f64().unwrap() as f32;
+            s.catch_up = options["catch_up"] == 1;
+        }
     }
     let db = setup.db.clone();
     let mut w = create_race(setup);
@@ -465,7 +475,8 @@ fn recorded(name: &str, file: &str) {
         }
     };
     check(&w, 0);
-    session::skip_intro(&mut w);
+    // -1: the intro runs to its end
+    let intro = spec["intro"].as_i64().unwrap_or(0);
     let script = spec["script"].as_str();
     let mut script = script.map(Script::new);
     let mut drives = spec["drives"].as_array().unwrap().iter().peekable();
@@ -473,10 +484,13 @@ fn recorded(name: &str, file: &str) {
     let mut keys = vec![[false; 2]; w.cars.len()];
     let mut events = spec["events"].as_array().into_iter().flatten().peekable();
     let mut noise = spec["heard"].as_array().into_iter().flatten().peekable();
-    w.output.sounds.clear();
+    w.output = Default::default();
     let mut row = number("row") as i32;
     let go = number("go");
     for tick in 0..number("ticks") {
+        if tick == intro {
+            session::skip_intro(&mut w);
+        }
         if tick == go && spec["hand"] == true {
             ai::hand_over(&mut w, CarId::new(0));
         }
@@ -487,21 +501,22 @@ fn recorded(name: &str, file: &str) {
             if let Some(script) = &mut script {
                 script.drive(&mut w, tick - go);
             }
-            while let Some(d) = drives.next_if(|d| d[0].as_i64().unwrap() == tick - go) {
-                let v = |i: usize| d[i].as_f64().unwrap() as f32;
-                held[d[1].as_u64().unwrap() as usize] = Some(Controls {
-                    throttle: v(2),
-                    brake: v(3),
-                    steer: v(4),
-                    boost: v(5) != 0.0,
-                    handbrake: v(6) != 0.0,
-                    gears: [7, 8].map(|i| d[i].as_i64().is_some_and(|v| v != 0)),
-                });
-            }
-            for (car, controls) in held.iter().enumerate() {
-                if let (Some(c), control::PLAYER_ACTIVE) = (controls, w.cars[car].control) {
-                    c.apply(&mut w, CarId::new(car), &mut keys[car]);
-                }
+        }
+        // on the grid too
+        while let Some(d) = drives.next_if(|d| d[0].as_i64().unwrap() == tick - go) {
+            let v = |i: usize| d[i].as_f64().unwrap() as f32;
+            held[d[1].as_u64().unwrap() as usize] = Some(Controls {
+                throttle: v(2),
+                brake: v(3),
+                steer: v(4),
+                boost: v(5) != 0.0,
+                handbrake: v(6) != 0.0,
+                gears: [7, 8].map(|i| d[i].as_i64().is_some_and(|v| v != 0)),
+            });
+        }
+        for (car, controls) in held.iter().enumerate() {
+            if let (Some(c), control::PLAYER_ACTIVE) = (controls, w.cars[car].control) {
+                c.apply(&mut w, CarId::new(car), &mut keys[car]);
             }
         }
         w.clock.rate_index = row;
@@ -511,7 +526,10 @@ fn recorded(name: &str, file: &str) {
         let sounds = heard(&mut w);
         let original: Vec<_> = std::iter::from_fn(|| noise.next_if(|n| n[0] == tick + 1))
             .map(|n| {
-                let kind = ["say", "play", "place"].iter().position(|k| n[1] == *k).unwrap();
+                let kind = ["say", "play", "place", "wheel"]
+                    .iter()
+                    .position(|k| n[1] == *k)
+                    .unwrap();
                 [kind as i64, n[2].as_i64().unwrap(), n[3].as_i64().unwrap()]
             })
             .collect();

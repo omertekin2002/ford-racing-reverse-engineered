@@ -38,6 +38,7 @@ WORK = R + "/artifacts/reference/work/sim-tick/"
 DATA = R + "/rust/crates/fr3-sim/tests/data/sim-tick_"
 FLOW, SESSION, TRACK, PROPS = 0x5917B4, 0x592278, 0x8F9E30, 0x8DB740 + 36
 SKIP_INTRO, GO, OVER = 0x49EE70, 3, 1
+COUNTDOWN = 1  # flag of the session
 BATCH = 8
 
 
@@ -204,8 +205,13 @@ def down(x):
     return struct.unpack("<f", struct.pack("<I", f32(v) - 1))[0] if abs(v) > abs(x) else v
 
 
+CAMERA_KEYS = dict(view=0x4EBA00, behind=0x4EB970, other=0x4EBB00)
+
+
 def happen(x, numbers, event):
-    """Something that no player can do, before a tick. kinds: row R; throw CAR vx vy lx ly lz vz; place CAR laps lateral speed; end."""
+    """Something that no player can do, before a tick. kinds: row R; throw CAR vx vy lx ly lz vz; place CAR laps lateral speed (CAR -1: the one that a
+    human drives now, if any), at CAR .. the same with the progress itself; end. And the camera keys, through their
+    handlers: view PLAYER; behind PLAYER 0|1; other."""
     _, kind, *a = event
     offline = hasattr(x, "e")
     more = dict(max_insn=0) if offline else {}
@@ -218,15 +224,25 @@ def happen(x, numbers, event):
             x.w32(0x592C10, a[0])
     elif kind == "end":
         x.call(0x4F0530, **more)
+    elif kind in CAMERA_KEYS:
+        # the event of the key: player at +0, value at +0x14
+        q = x.scratch(64)
+        player, value = (*a, 1)[:2] if a else (0, 1)
+        x.wr(q, struct.pack("<5If", player, 0, 0, 0, 0, value))
+        x.call(CAMERA_KEYS[kind], eax=q, **more)
     elif kind == "throw":
         i, vx, vy, lx, ly, lz, vz = a
         body = numbers.cars[i][2]
         x.wr(body + 0x5D0, struct.pack("<3f", vx, vy, vz / 1000))
         x.wr(body + 0x4E0, struct.pack("<3f", lx, ly, lz))
-    elif kind == "place":
+    elif kind in ("place", "at"):
         i, laps, lateral, speed = a
+        if i < 0:
+            i = next((i for i, _ in humans(x)), None)
+            if i is None:
+                return
         m, _, _, c = numbers.cars[i]
-        laps = down(x._f(c + 0x64) + laps)
+        laps = laps if kind == "at" else down(x._f(c + 0x64) + laps)
         q = x.scratch(64)
         u = laps
         while not 0 <= u < 1:
@@ -316,6 +332,90 @@ def listen(s):
 
 
 # ---- pilot
+class Grid:
+    """What a human does during 3, 2, 1: the engine speed at GO decides about a super start, a good one, too few or too many revolutions."""
+
+    def __init__(p, seed):
+        rng = random.Random(seed)
+        # seconds before GO at which he steps on the pedal, lets go and steps on it again
+        p.plans = [(rng.uniform(0.0, 3.0) if rng.random() < 0.3 else rng.uniform(0.0, 0.9), rng.uniform(0.0, 1.0), rng.uniform(0.0, 0.6), rng.choice([1.0, 1.0, 0.75, 0.5])) for _ in "12"]
+        p.other = [(rng.randrange(-32, 33) / 32, rng.random() < 0.2, rng.random() < 0.2, rng.random() < 0.3, rng.uniform(0.0, 3.0)) for _ in "12"]
+
+    def at(p, i, left):
+        on, off, again, pedal = p.plans[i % 2]
+        steer, brake, hand, boost, when = p.other[i % 2]
+        down = left < on and not off * on > left > off * on * again
+        near = left < when
+        return [pedal * down, 1.0 * (brake and near), steer * near, int(boost and near), int(hand and near), int(near and left > when - 0.1), 0]
+
+
+class Helper:
+    """Lets the human win, whom a pilot alone never takes far: puts him in front of the others, into the slipstream of his target, before gates and tokens. The events
+    go into the recording."""
+
+    def __init__(p, s, numbers, seed):
+        p.s, p.numbers, p.rng = s, numbers, random.Random(seed)
+        p.length = s._f(s._u(TRACK) + 0x48)
+
+    def tokens(p):
+        s, e = p.s, p.s._u(p.s._u(p.s._u(0x8DB740 + 4) + 4))
+        while e:
+            d = s._u(e + 4)
+            yield s._u(d + 0x18), s._u(d + 0x1C), s._f(d + 0x20), s._f(d + 0x24)
+            e = s._u(d + 0x10)
+
+    def events(p, t):
+        s, rng = p.s, p.rng
+        mode = s._u(s._u(FLOW) + 0x30)
+        me = next((i for i, _ in humans(s)), None)
+        every = {4: 90, 5: 90, 6: 45, 9: 40, 10: 40}.get(mode, 200)
+        if me is None or t % every or t < 60:
+            return []
+        car = p.numbers.cars[me][3]
+        total, u, speed = s._f(car + 0x64), s._f(car + 0x68), s._f(car + 0xD4)
+
+        def at(progress, lateral, speed):
+            return [[t, "at", me, down(progress), round(lateral * 8) / 8, round(max(speed, 5.0) * 4) / 4]]
+
+        def lateral(c):
+            return s._f(c + 0x100) + s._f(c + 0x104)
+
+        others = [c for i, (_, _, _, c) in enumerate(p.numbers.cars) if i != me and s._u(s._u(c + 0xC4) + 0x70) & 1]
+        if mode == 6:
+            target = s._u(0x8E1080 + 0x80)
+            c = next((q[3] for q in p.numbers.cars if target in q), None) or next((c[2] for c in s.cars() if target in c), None)
+            if not c:
+                return []
+            back = rng.choice([3.5, 6.0, 7.0, 8.0, 10.0])
+            return at(s._f(c + 0x64) - back / p.length, lateral(c), s._f(c + 0xD4))
+        if mode in (4, 5):
+            before = sorted((s._f(c + 0x64), c) for c in others if s._f(c + 0x64) > total)
+            if before:
+                return at(before[0][0] + 8 / p.length, rng.choice([-4.0, 4.0]), s._f(before[0][1] + 0xD4) + 3)
+        if mode == 10:
+            ahead = [((v - u) % 1.0, w) for kind, flags, w, v in p.tokens() if not flags & 2 and (kind != 4 or rng.random() < 0.1)]
+            ahead = [a for a in ahead if a[0] * p.length > 25]
+            if ahead:
+                way, w = min(ahead)
+                return at(total + way - 12 / p.length, w, 25.0)
+        gate, way = s._u(car + 0x1FC), 1.0
+        if gate:
+            d = s._u(gate + 4)
+            way = (s._f(d + 0x28) - u) % 1.0
+            if mode == 9 and s._u(d + 0x3C) == 2:
+                if way * p.length < 25:
+                    return []
+                aside = rng.choice([0.0] * 8 + [1.0, 1.5]) * s._f(d + 0x20)
+                return at(total + way - 12 / p.length, s._f(d + 0x1C) + aside, 25.0)
+        best = max((s._f(c + 0x64) for c in others), default=0.0)
+        if mode not in (9, 10, 11) and best > total and best < total + 0.9:
+            step = best - total + 0.01
+        else:
+            step = 0.15
+        step = min(step, way - 25 / p.length)
+        return at(total + step, 0.0, max(speed, 40.0)) if step > 0 else []
+
+
 class Pilot:
     """Drives the car of a human in a style. Wheel in steps of 1/32."""
 
@@ -475,13 +575,28 @@ def record(name, spec):
             crc = zlib.crc32(row, crc)
             raw.write(row)
         low.append(crc & 0xFFFF)
-        if s.n % every == 0:
+        if s.n % every == 0 or s.n < dense:
             d.state(str(s.n), s.rd)
 
+    dense = 0  # the whole world on every tick up to this one
     every = spec.get("every") or (50 if spec["most"] < 1500 else 150)
     note()
-    s.call(SKIP_INTRO, eax=s._u(SESSION), max_insn=0)
+    grid, before = Grid(spec["grid"]) if "grid" in spec else None, []
+    intro = spec.get("intro", 0)  # the tick before which Enter ends it; -1: it runs to its end
     while s._u(flow + 0xC10) != GO:
+        if s.n == intro:
+            if s._u(s._u(s._u(SESSION) + 4) + 0x60) & COUNTDOWN:
+                head["intro"] = -1  # over by itself: the key is not bound any more
+            else:
+                s.call(SKIP_INTRO, eax=s._u(SESSION), max_insn=0)
+        session = s._u(s._u(SESSION) + 4)
+        if grid and s._u(session + 0x60) & COUNTDOWN:
+            for i, c in humans(s):
+                now = grid.at(i, s._f(session + 0x78))
+                if now != next((b[2:] for b in reversed(before) if b[1] == i), None):
+                    before.append([s.n, i, *now])
+                a, b, w, n, h, up, down_ = now
+                s.controls(c, throttle=a, brake=b, steer=w, boost=n, handbrake=h, gear_up=up, gear_down=down_)
         s.tick()
         note()
     go = s.n
@@ -489,15 +604,23 @@ def record(name, spec):
         s.handover()
     control = script(spec.get("script")) if spec["style"] == "script" else None
     pilots = {i: Pilot(s, i, spec["style"], i + 1) for i, _ in humans(s)}
-    drives, last, over, seen = [], {}, 0, {}
+    drives, last, over, seen = [[n - go, *more] for n, *more in before], {}, 0, {}
     events = list(spec.get("events", ()))
     resets = 0
-    while s.n - go < spec["most"] and over < 120:
+    helper, helped = Helper(s, numbers, spec["help"]) if "help" in spec else None, []
+    dense = s.n + spec.get("dense", 0)
+    while s.n - go < spec["most"] and over < spec.get("after", 120):
         t = s.n - go
         if s._u(flow + 0xC10) == OVER:
             over += 1
+            if over == 1:
+                dense = max(dense, s.n + spec.get("dense", 0))
+        if helper:
+            events = helper.events(t)
+            helped += events
         while events and events[0][0] == t:
             happen(s, numbers, events.pop(0))
+            dense = max(dense, s.n + spec.get("dense", 0))
         for i, c in humans(s)[: 1 if control else 2]:
             if control:
                 s.controls(c, **control(t))
@@ -529,11 +652,14 @@ def record(name, spec):
             head["stopped"] = str(x)[:80]
             break
         note()
-    d.state(str(s.n), s.rd) if s.n % every else None
+    if d.states[-1][0] != str(s.n):
+        d.state(str(s.n), s.rd)
     d.save(WORK + name + ".bin")
     raw.close()
     cars = [c[2] for c in s.cars()]
     moved = sum(1 for q in numbers.props if s.rd(q + 0xA8, 1)[0] & 4)
+    if helper:
+        head["events"] = helped
     head.update(
         go=go,
         ticks=s.n,
@@ -556,8 +682,19 @@ def job(name, spec):
         record(name, spec)
     except Exception:
         traceback.print_exc()
+        if (os.environ.get("KEEP") or "mix_" in name) and not os.path.exists(WORK + "failed"):
+            os.rename(WORK + name, WORK + "failed")
     finally:
         shutil.rmtree(WORK + name, ignore_errors=True)
+
+
+def settings(g, camera=(3, 3), controller=(1, 1), wheel_linearity=(0.8, 0.8), catch_up=1):
+    """The options of the profile that a race reads, by default those of a new profile."""
+    for i in range(2):
+        g.setting(0xEC + 4 * i, camera[i])
+        g.setting(0x1AC + 4 * i, controller[i])
+        g.setting(0x1A0 + 4 * i, f32(wheel_linearity[i]))
+    g.wr(0x8D9960 + g.profile * 0x1DC + 5, bytes([catch_up]))
 
 
 def start(g, spec):
@@ -573,6 +710,7 @@ def start(g, spec):
         g.scripted(False)
     args = dict(spec["race"])
     g.w32(0x8FDC34, 13)
+    settings(g, **spec.get("settings", {}))
     if "cup" in args:
         g.setting(0xE0, 0 if args.get("manual") else 1)  # what the race before has set stays
         return g.cup_race(args["cup"], args["round"])
@@ -693,7 +831,7 @@ def live(Game, n, names):
                     while k < len(spec["drives"]) and spec["drives"][k][0] == t:
                         held[spec["drives"][k][1]] = spec["drives"][k][2:]
                         k += 1
-                    if t >= 0:
+                    if tick and held:
                         for i, c in humans(g):
                             a, b, w, m, h, *q = held[i]
                             g.controls(c, throttle=a, brake=b, steer=w, boost=m, handbrake=h, **(dict(gear_up=q[0], gear_down=q[1]) if q else {}))

@@ -2,8 +2,9 @@
 
 use fr3_base::{r, vec3};
 use fr3_sim::world::CarId;
+use fr3_sim::world::car::control;
 use fr3_sim::world::model::input;
-use fr3_sim::{World, create, drivetrain, modes};
+use fr3_sim::{World, camera, create, drivetrain, modes};
 use serde_json::Value;
 
 /// Controls of a script of `trace.py`: `TICK:key=value;key=value,...`.
@@ -87,14 +88,26 @@ pub fn happen(w: &mut World, event: &Value, row: &mut i32) {
     match event[1].as_str().unwrap() {
         "row" => *row = event[2].as_i64().unwrap() as i32,
         "end" => modes::end(w),
+        "view" => camera::request_next_view(w, event[2].as_u64().unwrap() as usize),
+        "behind" => camera::request_look_behind(w, event[2].as_u64().unwrap() as usize, event[3] == 1),
+        "other" => camera::show_other_player(w),
         "throw" => {
             let state = &mut w.body_mut(car()).state;
             *state.velocity[0] = vec3(v(3), v(4), v(8) / 1000.0);
             *state.angular_momentum[0] = vec3(v(5), v(6), v(7));
         }
-        "place" => {
-            let laps = (r(w.cars[car().i()].progress) + v(3)).s();
-            create::place_car(w, car(), laps, v(4), v(5));
+        kind @ ("place" | "at") => {
+            let driven = || w.cars.iter().position(|c| c.control == control::PLAYER_ACTIVE);
+            let car = if event[2] == -1 {
+                driven().map(CarId::new)
+            } else {
+                Some(car())
+            };
+            if let Some(car) = car {
+                let from = if kind == "at" { 0.0 } else { w.cars[car.i()].progress };
+                let laps = (r(from) + v(3)).s();
+                create::place_car(w, car, laps, v(4), v(5));
+            }
         }
         other => panic!("{other}"),
     }

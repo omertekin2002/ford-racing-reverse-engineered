@@ -175,7 +175,10 @@ class Native(View):
             if error == 5 and eip == 0x40A641:
                 t = s.rd(s._u(esp + 4), 200).split(b"\0")[0].decode("latin1")
                 raise RuntimeError(f"the exe asserts: {t!r}")
-            words = struct.unpack("<400I", s.rd(esp, 1600)) if esp < STACK - 1600 else ()
+            try:
+                words = struct.unpack("<400I", s.rd(esp, 1600))
+            except OSError:
+                words = ()  # the stack pointer is lost
             trail = " ".join(f"{v:x}" for v in words if 0x401000 <= v < 0x542000 and s.rd(v - 5, 1) == b"\xe8")
             raise RuntimeError(f"signal {error} at {eip:#x}, address {address:#x}; exe addresses on the stack: {trail}")
         e = (x & 0x7FFF) - 16383 - 63
