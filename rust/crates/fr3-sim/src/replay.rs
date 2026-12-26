@@ -288,7 +288,8 @@ pub fn select_rate(w: &mut World) {
     match w.clock.replay_mode {
         mode::RECORDING => w.recording.write_row(w.clock.rate_index),
         mode::PLAYING if w.clock.replay_request != request::WATCHED => match play_row(w) {
-            Some(row) if row != 0 => {
+            // a row that the table does not have: the race of the replay has got out of step with its recording
+            Some(row) if row != 0 && (row as usize) < w.frame_rates.len() => {
                 w.clock.rate_index = row;
                 w.clock.replay_rate_index = row;
             }
@@ -349,7 +350,9 @@ pub fn start_playing(w: &mut World) {
     w.clock.replay_mode = mode::PLAYING;
     w.clock.replay_request = request::WATCH;
     w.recording.rewind();
-    let row = play_row(w).unwrap_or(0).max(0);
+    let row = play_row(w)
+        .filter(|&row| (row as usize) < w.frame_rates.len())
+        .unwrap_or(0);
     w.clock.use_row(&w.frame_rates, row);
 }
 

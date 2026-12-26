@@ -158,3 +158,25 @@ fn a_recording_that_is_too_long_ends_where_the_original_ends() {
         assert_eq!(u64::from(crc), case["crc"].as_u64().unwrap());
     }
 }
+
+/// A replay whose race goes another way than the recorded one reads its bits at the wrong places, and with them numbers that the frame table does not have.
+/// The original stands still then (`deviations.md`); here the replay ends.
+#[test]
+fn a_row_that_does_not_exist_ends_the_replay() {
+    let file = include_bytes!("data/japbf_racing.bin");
+    let mut w = World::load(&Image::state(file, "start").unwrap()).unwrap();
+    w.recording.new_race();
+    replay::start_recording(&mut w);
+    let start = w.clock.rate_index;
+    replay::select_rate(&mut w);
+    replay::stop_recording(&mut w);
+    // the first row as it was, "the same" once, then ones: a change to row 63
+    w.recording.data = vec![w.recording.data[0], 0xff, 0xff];
+    w.recording.entries = 9;
+    replay::start_playing(&mut w);
+    assert_eq!(w.clock.rate_index, start);
+    replay::select_rate(&mut w);
+    assert_eq!((w.clock.rate_index, w.clock.replay_request), (start, request::WATCH));
+    replay::select_rate(&mut w);
+    assert_eq!((w.clock.rate_index, w.clock.replay_request), (0, request::WATCHED));
+}
