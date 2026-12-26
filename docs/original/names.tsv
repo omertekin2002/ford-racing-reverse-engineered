@@ -1623,3 +1623,9 @@
 004dee80	car_unpack_state	a report arrives for the car of another machine
 004e0c00	car_network_fade_out	his driver pauses
 004e0c50	car_network_fade_in	he goes on
+004f8d50	wheel_force_zero_all	force 0 for each human when the time stops
+004dc880	wheels_static_set	EAX 1 = every wheel shows WHEEL_STATIC (pause menu)
+00476270	speech_notifications	SEGEND -> 0x476700 Stop for everything, once per mixer step
+004e0950	net_car_steer	clamped to the side of the report before
+004e0aa0	net_car_throttle	
+004e0b50	net_car_brake	
