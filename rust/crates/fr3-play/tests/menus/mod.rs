@@ -146,6 +146,7 @@ pub fn play(
         seed,
         devices: vec![DeviceInfo::xinput(0)],
         online: Default::default(),
+        particles: true,
     };
     let mut program = Program::new(host.clone(), options);
     let beat = |n: i64| n * COUNTS / i64::from(hz);

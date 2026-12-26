@@ -180,7 +180,7 @@ Every place of a way is watched in every pass, so also each opening, each move o
 @title 130 Return
 @drivers module=12 60 Return
 @main module=19 60 Up Return
-@race raceState=3 30 Escape
+@race dark raceState=3 25 light 5 Escape
 @pause module=53 60 Down Down Down Down Down Up Up Up Return
 @rules module=52 60 Escape
 @pause_2 module=53 30 Down Return
@@ -202,7 +202,7 @@ Every place of a way is watched in every pass, so also each opening, each move o
 @single module=61 60 Return
 @cups module=7 60 Right Return
 @details module=6 80 Return
-@race raceState=3 30 Escape
+@race dark raceState=3 25 light 5 Escape
 @pause module=53 60 Down Down Down Up Up Up Up Return 40 Left Return
 @results module=58 finished=1 place=1 100 Return 90 Return
 @round module=68 90 Return
@@ -216,7 +216,7 @@ Every place of a way is watched in every pass, so also each opening, each move o
 @themes module=2 60 Return 30 Return 30 Down Down Down Down Return
 @cars 80 Return
 @instructions module=23 100 Return Return
-@race raceState=3 30 Escape
+@race dark raceState=3 25 light 5 Escape
 @pause module=53 60 Up Return 40 Left Return
 @results module=58 finished=1 won=1 100 Return 90 Return
 @after 300 Return 300 Return 300 Return 300
@@ -229,7 +229,7 @@ Every place of a way is watched in every pass, so also each opening, each move o
 @themes module=2 60 Return
 @cars 80 Return
 @instructions module=23 100 Right Right Return Return
-@race raceState=3 30 Escape
+@race dark raceState=3 25 light 5 Escape
 @pause module=53 60 Up Return 40 Left Return
 @results module=58 finished=1 won=1 100 Return 90 Return
 @after 300 Return 300 Return 300 Return 300 Return 300 Return 300 Return 300
@@ -241,11 +241,11 @@ Every place of a way is watched in every pass, so also each opening, each move o
 @single module=61 60 Return
 @cups module=7 60 Return
 @details module=6 80 Return
-@race raceState=3 30 Escape
+@race dark raceState=3 25 light 5 Escape
 @pause module=53 60 Up Return 40 Left Return
 @results module=58 finished=1 place=1 100 Return 90 Return
 @round module=68 90 Return
-@after 200 Return 200 Return 200 Return 200 Return 300 Return 300 Return 300 Return 300 Return 300 Return 300
+@after 200 Return 200 Return 200 Return 200 Return 300 Return 300 Return module=7 60
 
 == words   pages with much text but without names of cars, for the other languages (names without a text crash the original); save half
 @title 130 Return
@@ -277,3 +277,60 @@ Every place of a way is watched in every pass, so also each opening, each move o
 @player module=46 60 Return
 @device module=48 60 Down Return
 @mapping module=44 60 EVERY_KEY Down EVERY_KEY
+
+== results   a quick race that is given up: its results and the end; save all
+@title 130 Return
+@drivers module=12 60 Return
+@main module=19 60 Up Return
+@race dark raceState=3 25 light 5 Escape
+@pause module=53 30 Up Return 30 Left Return
+@results module=58 won=1 finished=1 70 Return 60 Return
+@race_end module=56 60 Down Down Up Up Up Return
+@main_again module=19 40
+
+== tour   every page that needs no race once, looked at while it opens; for large windows; save half
+@title 5 dark 130 Return
+@drivers module=12 light 25 dark Return
+@main module=19 light 35 Down 4 dark 20 Down Return
+@options module=42 light 25 dark Return
+@game module=51 light 25 dark Escape
+@audio_way module=42 20 Down Return
+@audio module=43 light 25 dark Escape
+@display_way module=42 20 Down Return
+@display module=50 light 25 dark Escape
+@credits_way module=42 20 Down Down Return
+@credits module=49 light 15 dark 300 light 5 dark Escape
+@controls_way module=42 20 Up Return
+@player module=46 light 25 dark Return
+@device module=48 light 25 Right 10 dark 40 Down Down Return
+@mapping module=44 light 25 dark Escape
+@player_2 module=46 20 Return
+@settings_way module=48 40 Down Return
+@settings module=47 light 25 dark Escape 40 Escape 40 Escape 40 Escape
+@multi_way module=19 40 Up Return
+@multi module=20 light 25 dark Escape
+@single_way module=19 40 Up Return
+@single module=61 light 30 dark 20 Return
+@cups module=7 light 20 dark 20 Return 40 light 5 Right dark 40 Return
+@details module=6 light 30 c 10 dark 20 Escape
+@cups_2 module=7 20 Escape
+@challenge_way module=61 20 Down Return
+@themes module=2 light 15 dark 20 light Down 5 dark Return
+@cars 30 light 5 Right dark 40 Left Return
+@instructions module=23 light 60 dark Escape
+@themes_2 module=2 40 Escape 40 Escape
+@collection_way module=61 40 Down Return
+@modes module=3 20 light 5 dark Return 20 light 10 Right 5 dark Return
+@classes module=1 light 25 dark Return
+@cars_2 light 90 Right 40 dark 20 Return
+@locations module=63 light 25 dark Return
+@tracks light 60 Right dark 60 Return
+@race_options module=57 light 25 dark Escape 40 Escape 40 Escape 40 Escape 40 Escape 40 Escape
+@details_way module=61 40 Down Return
+@driver module=8 light 25 dark Return
+@summary module=14 light 60 dark Escape
+@records_way module=8 40 Down Return
+@records module=74 light 30 dark Escape
+@trophies_way module=8 40 Down Return
+@trophies module=64 light 30 Return 20 dark Escape 40 Escape
+@end module=8 light 20

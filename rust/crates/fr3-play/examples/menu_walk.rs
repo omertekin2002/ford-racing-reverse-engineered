@@ -11,6 +11,7 @@
 //! A script is words; `#` begins a remark. `Down` presses a key for 3 passes and waits 24 more; `Down:3+5` says both numbers. `x1c` is a key by its number. `30` waits 30 passes.
 //! `@NAME` names what follows in the report. `module=19` waits until this page is open. `'text'` types into a name box. `wheel=1` turns the mouse wheel up.
 //! `+c`, `-c`: the key stays down, goes up. `race=0`: waits until no race is loaded; also `stage` and `raceState`.
+//! `dark` .. `light`: neither draws in between, which saves the time of a race that is not looked at.
 //! `won=1`, `finished=1`, `place=1`: the result of the race while RACE RESULTS is open, as `force` of `fr3-play capture`.
 
 #[cfg(not(target_os = "linux"))]
@@ -123,6 +124,21 @@ mod linux {
             self.0.write_at(&[place], u64::from(own)).expect("the original is gone");
         }
 
+        /// Takes the four calls that draw triangles out of Direct3D (as `lockstep.py`), or puts them back.
+        fn draw(&self, dark: &mut Option<[u32; 4]>, light: bool) {
+            let methods = self.u32(self.u32(0x5b_36f4)) + 4 * 81;
+            match dark.take() {
+                None if !light => {
+                    *dark = Some(std::array::from_fn(|i| self.u32(methods + 4 * i as u32)));
+                    // `nothing4`, `nothing7`, `nothing5`, `nothing9` in its table
+                    let nothing = [5, 7, 6, 8].map(|i| self.u32(CAVE + 0x100 + 4 * i));
+                    self.write(methods, &nothing);
+                }
+                Some(old) if light => self.write(methods, &old),
+                same => *dark = same,
+            }
+        }
+
         fn flow(&self, at: u32) -> i32 {
             self.u32(self.u32(FLOW) + at) as i32
         }
@@ -137,6 +153,7 @@ mod linux {
         Type(char),
         Wheel(f32),
         Force(Force),
+        Light(bool),
     }
 
     fn read_script(text: &str) -> Result<VecDeque<Step>, String> {
@@ -146,7 +163,9 @@ mod linux {
             .map(|l| l.split('#').next().unwrap_or_default())
             .flat_map(str::split_whitespace);
         for word in words {
-            if let Ok(n) = word.parse() {
+            if word == "dark" || word == "light" {
+                out.push_back(Step::Light(word == "light"));
+            } else if let Ok(n) = word.parse() {
                 out.push_back(Step::Passes(n));
             } else if let Some(name) = word.strip_prefix('@') {
                 out.push_back(Step::Name(name.to_owned()));
@@ -209,6 +228,9 @@ mod linux {
         started: bool,
         held: [bool; 256],
         forced: Vec<Force>,
+        /// Without light: what the original draws with.
+        dark: Option<[u32; 4]>,
+        is_dark: bool,
         bad: usize,
         saved: usize,
         first_picture: [u32; 2],
@@ -387,6 +409,8 @@ mod linux {
             started: false,
             held: [false; 256],
             forced: Vec::new(),
+            dark: None,
+            is_dark: false,
             bad: 0,
             saved: 0,
             first_picture: [0; 2],
@@ -409,7 +433,10 @@ mod linux {
             !w.done && w.failed.is_none()
         };
         // alone only the pictures that are written
-        let wanted = || pid != 0 || walk.borrow().left <= 1;
+        let wanted = || {
+            let w = walk.borrow();
+            !w.is_dark && (pid != 0 || w.left <= 1)
+        };
         menus::play(
             &Card::open(size)?,
             Path::new(&game),
@@ -496,6 +523,12 @@ mod linux {
                         self.waited = 0;
                     }
                     Step::Passes(n) => self.left = n,
+                    Step::Light(light) => {
+                        self.is_dark = !light;
+                        if let Some(m) = m {
+                            m.draw(&mut self.dark, light);
+                        }
+                    }
                     Step::Force(force) => {
                         self.note(match force {
                             Force::Won(v) => [kind::WON, v as u32],
@@ -586,7 +619,11 @@ mod linux {
                 self.first_picture = pictures(host);
                 self.started = true;
             }
-            let have = [0xba0, 0xba8, 0xbfc, 0xc10].map(|at| m.flow(at));
+            let mut have = [0xba0, 0xba8, 0xbfc, 0xc10].map(|at| m.flow(at));
+            if matches!(have[0], 2 | 3 | 4 | 0x15 | 0x17) {
+                // the steps of the rewards are one stage in the port
+                have[0] = 2;
+            }
             if self.pass > 1 && have != got {
                 let path = out.join(format!("lost_{}.png", self.pass));
                 write_pictures(&path, size, port, &m.picture(size)?)?;
@@ -602,7 +639,7 @@ mod linux {
                 );
                 self.first_picture = [a, b];
             }
-            if self.pass > 1 && self.pass.is_multiple_of(every) && !port.is_empty() {
+            if self.pass > 1 && self.pass.is_multiple_of(every) && !port.is_empty() && !self.is_dark {
                 let original = m.picture(size)?;
                 if self.pass.is_multiple_of(EVERY) {
                     let boxes = menus::boxes(&original, size, [2, 1, 0]);

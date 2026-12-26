@@ -145,7 +145,8 @@ def main():
         while time.time() - last < 60:
             with open(a[2]) as f:
                 lines = [line.split() for line in f if line.strip()]
-            for words in lines[done:]:
+            if done < len(lines):
+                words = lines[done]
                 done += 1
                 name = "_".join(w.strip("-") for w in words if w not in ("--save", "--size", "--language"))
                 out = f"{os.path.realpath(a[3])}/{name}"
@@ -158,6 +159,7 @@ def main():
                 with open(out + "/log.txt", "w") as log:
                     walk(n, words[0], out, of, more, place, log)
                 last = time.time()
+                continue
             if done:
                 place.hold()
             time.sleep(1)
@@ -167,6 +169,10 @@ def main():
 
 class Place(lockstep.Kept):
     """The place of this instance among those that may run, kept from one way to the next."""
+
+    def start(self, *a, **kw):
+        # a whole way takes long on a busy machine
+        return super().start(*a, **(kw | {"ttl": 9000}))
 
     def stop(self):
         super().stop()
