@@ -488,8 +488,7 @@ mod linux {
                 ("frame", game.pacing().frame_dt, 0x58_79f4),
             ] {
                 let want = f32::from_bits(m.u32(at));
-                // the clocks may differ by a count
-                if (own - want).abs() > 1e-6 {
+                if own != want {
                     report.note("clock", &format!("{name} {own} instead of {want}"), tick);
                 }
             }
@@ -549,11 +548,17 @@ mod linux {
             }
             follow(&original.memory, game);
             original.force(game);
-            // the original gets the keys that the port is about to take
+            // the original gets the focus and the keys that the port is about to take (as in `lockstep.rs`)
+            original
+                .memory
+                .write(0x58_78ac, &[game.host().state().devices.focused.into()]);
             let keys = game.host().state().keys();
-            let bytes: Vec<u8> = keys.iter().map(|&k| if k { 0x80 } else { 0 }).collect();
-            let done = original.memory.0.write_all_at(&bytes, 0x8b_3000);
-            done.expect("the original is gone");
+            let mut bits = [0u32; 8];
+            for k in (0..256).filter(|&k| keys[k]) {
+                bits[k / 32] |= 1 << (k % 32);
+            }
+            original.memory.write(CAVE + 0x2c, &[1]);
+            original.memory.write(CAVE + 0x80, &bits);
         });
         let size = [640, 480];
         let mut files = GameFiles::from_vfs(DirVfs::open(&game).map_err(|e| format!("{game}: {e}"))?);
@@ -614,7 +619,11 @@ mod linux {
         m.write(CAVE + 0x38, &words(0));
         m.write(0x5a_d1f8, &words(counts));
         m.write(0x58_7a00, &[(counts / 10_000) as u32]);
-        m.write(0x5a_d208, &[0, 0, 0]);
+        // the limiter counts its units from here
+        m.write(
+            0x5a_d208,
+            &[(counts / 10_000) as u32, counts as u32, (counts >> 32) as u32],
+        );
         m.write(0x5a_d200, &[10_000_000, 0]);
         m.write(0x8e_3548, &[game.pacing().start() as u32]);
         let rng = game.generators();
