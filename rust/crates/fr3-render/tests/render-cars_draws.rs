@@ -306,7 +306,10 @@ fn compare(renderer: &mut OriginalRenderer, path: &Path) -> (usize, Vec<String>)
             panic!("{area}")
         };
         // a draw that leaves only depth behind has no registers here
-        for viewport in mine.iter().filter_map(|call| call.numbers.get(16 + 4 * 20..16 + 4 * 21)) {
+        for viewport in mine
+            .iter()
+            .filter_map(|call| call.numbers.get(16 + 4 * 20..16 + 4 * 21))
+        {
             assert_eq!(viewport, [w, h, x, y], "{}", path.display());
         }
     }

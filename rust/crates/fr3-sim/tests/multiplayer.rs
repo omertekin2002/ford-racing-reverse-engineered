@@ -278,7 +278,11 @@ fn a_report_steers_only_to_the_side_of_the_one_before() {
         multiplayer::remote_car(&mut w, car);
         let m = &w.models[0];
         let got = [m.steer, m.throttle, m.brake];
-        assert_eq!(got.map(f32::to_bits), want.map(f32::to_bits), "{now} after {before}: {got:?}");
+        assert_eq!(
+            got.map(f32::to_bits),
+            want.map(f32::to_bits),
+            "{now} after {before}: {got:?}"
+        );
     }
     assert_eq!(rows.len(), 64);
 }
