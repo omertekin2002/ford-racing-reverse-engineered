@@ -52,14 +52,16 @@ pub fn update(w: &mut World) {
     let eyes = eyes(w);
     let dt = w.clock.tick_dt;
     let (e, engine) = (&mut w.effects, &mut w.rng.engine);
-    e.particles.update(&mut particles::Births {
-        defs: &e.defs,
-        rng: &mut w.rng.particles,
-        share: e.share,
-        counter: &mut e.share_counter,
-        camera: eyes[0],
-        dt,
-    });
+    if !e.no_particles {
+        e.particles.update(&mut particles::Births {
+            defs: &e.defs,
+            rng: &mut w.rng.particles,
+            share: e.share,
+            counter: &mut e.share_counter,
+            camera: eyes[0],
+            dt,
+        });
+    }
     for (snow, eye) in e.snow.iter_mut().zip(eyes) {
         if let Some(eye) = eye {
             snow::update(snow, engine, eye, dt);
@@ -157,14 +159,16 @@ pub fn taken_down(w: &World, track_stays: bool) -> Effects {
 /// 0x514f60 in a pass without a race: sparks and leaves of the last race end behind the menus, streaks and blur go on, and the sparks that
 /// a race may use up are saved.
 pub fn idle(e: &mut Effects, rng: &mut Lcg16, dt: f32) {
-    e.particles.update(&mut particles::Births {
-        defs: &e.defs,
-        rng,
-        share: e.share,
-        counter: &mut e.share_counter,
-        camera: None,
-        dt,
-    });
+    if !e.no_particles {
+        e.particles.update(&mut particles::Births {
+            defs: &e.defs,
+            rng,
+            share: e.share,
+            counter: &mut e.share_counter,
+            camera: None,
+            dt,
+        });
+    }
     sparks::update(&mut e.sparks, dt);
     leaves::update_thrown(&mut e.thrown, dt);
     streaks::update(&mut e.streaks, dt);
@@ -196,6 +200,7 @@ pub fn create_after(w: &mut World, set: &EffectSet, before: Option<Before>) {
     if let Some(Before { effects: old, again }) = before {
         (e.snow, e.sparks, e.thrown, e.streaks) = (old.snow, old.sparks, old.thrown, old.streaks);
         (e.blur_phase, e.share_counter) = (old.blur_phase, old.share_counter);
+        e.no_particles = old.no_particles;
         for (new, old) in e.streak_views.iter_mut().zip(&old.streak_views) {
             new.colour = old.colour;
         }

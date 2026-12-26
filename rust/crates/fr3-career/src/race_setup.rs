@@ -141,19 +141,6 @@ pub fn opponent_range(mode: &Mode, humans: i32, split_screen: bool) -> [i32; 2] 
     [mode.cars[0] - n, (mode.cars[1] - n).min(6 - humans)]
 }
 
-/// Launch ratings of the AI cars from pole backwards (0x527010): so many cars get type 4 (super start), the next so many
-/// type 1, the rest 0.
-pub fn super_starts(mode: i32, level: i32) -> [i32; 2] {
-    match (mode, level) {
-        (1 | 2 | 3 | 7 | 8, 1) => [0, 2],
-        (1 | 2 | 3 | 7 | 8, 2) => [1, 2],
-        (1 | 2 | 3 | 7 | 8, _) => [3, 2],
-        (5, 1) => [0, 5],
-        (5, _) => [5, 0],
-        _ => [0, 0],
-    }
-}
-
 /// How the next free livery is found (0x4dd120, ECX and 0x8db790).
 #[derive(Default)]
 struct Liveries {

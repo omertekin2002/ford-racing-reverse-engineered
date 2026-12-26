@@ -1,7 +1,8 @@
 //! `fr3-play`: Ford Racing 3.
 //!
 //! ```sh
-//! fr3-play [--game DIR] [--save FILE] [--window WIDTHxHEIGHT] [--language N] [--no-intro] [nomusic] [nosound]
+//! fr3-play [--game DIR] [--save FILE] [--window WIDTHxHEIGHT] [--language N] [--no-intro] [nomusic] [nosound] [no_particles]
+//!          [--name NAME] [--address A] [--broadcast A]
 //! fr3-play capture --out DIR (--script FILE | --steps "key Return; ...") [--size 640x480] [--hz 60] [--fast] [--intro] [--sound]
 //! fr3-play packs --game DIR --out DIR [--level 19] [--only JAPBF,COBRA,...]
 //! ```
@@ -11,7 +12,9 @@
 //! without a driver, or with a copy of `--save FILE`, and writes `autosave` in the folder of its output.
 //!
 //! `--window`: a window of this size; without it the game covers the monitor (`WindowMode=borderless`). `--language`: 0 English, 2 French,
-//! 3 German, 4 Italian, 5 Spanish. `nomusic` and `nosound` are the original's own arguments.
+//! 3 German, 4 Italian, 5 Spanish. `nomusic`, `nosound` and `no_particles` are the original's own arguments. On Windows language, sound, name of the driver and
+//! network interface come from the registry key of the original (`settings`), if it is there. `--broadcast`: LAN SEARCH asks this address (255.255.255.255 for
+//! all) and can find sessions; without it, it finds none, as in the original.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -26,10 +29,10 @@ fn main() {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
+    use std::net::{Ipv4Addr, UdpSocket};
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
 
-    use fr3_audio::original::Off;
     use fr3_audio::original::device::Device;
     use fr3_audio::original::output::Output;
     use fr3_play::capture::{self, Draw};
@@ -38,6 +41,7 @@ mod native {
     use fr3_play::gameflow::network::Settings;
     use fr3_play::gameflow::saves::SaveFile;
     use fr3_play::gameflow::{Options, Speakers};
+    use fr3_play::settings::{Registry, Settings as Original};
     use fr3_play::window;
     use fr3_play::window::{App, Start};
     use fr3_vfs::DirVfs;
@@ -120,13 +124,21 @@ mod native {
     }
 
     /// Network games: `--name` of the driver, `--address` of the interface, `--broadcast` address of its network.
-    fn network(arguments: &Arguments) -> Result<Settings, String> {
+    fn network(arguments: &Arguments, original: Option<&Original>) -> Result<Settings, String> {
         let mut online = Settings::default();
+        if let Some(original) = original {
+            online.name.clone_from(&original.name);
+            // the interface of the registry counts only if this computer has it
+            let own = |a: &Ipv4Addr| UdpSocket::bind((*a, 0)).is_ok();
+            online.network.address = original.interface.filter(own).unwrap_or(online.network.address);
+        }
         if let Some(name) = arguments.text("--name") {
             online.name = name.to_owned();
         }
         online.network.address = arguments.number("--address", online.network.address)?;
-        online.network.broadcast = arguments.number("--broadcast", online.network.broadcast)?;
+        if arguments.has("--broadcast") {
+            online.network.broadcast = Some(arguments.number("--broadcast", Ipv4Addr::BROADCAST)?);
+        }
         Ok(online)
     }
 
@@ -145,14 +157,10 @@ mod native {
         let device = output
             .as_ref()
             .map_or_else(|| Arc::new(Mutex::new(Device::new(48_000))), Output::device);
-        let off = match (arguments.has("nosound"), arguments.has("nomusic")) {
-            (true, _) => Some(Off::Everything),
-            (_, true) => Some(Off::Music),
-            _ => None,
-        };
-        let language = arguments.number("--language", 0)?;
+        let original = Original::new(&Registry::read(), arguments.0.iter().map(String::as_str));
+        let language = arguments.number("--language", original.language)?;
         let skip_intro = arguments.has("--no-intro");
-        let online = network(arguments)?;
+        let online = network(arguments, Some(&original))?;
         let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
         let seed = since.map_or(1, |t| t.as_millis() as u32);
         let size = arguments.size("--window")?;
@@ -165,7 +173,8 @@ mod native {
                     saves,
                     speakers: Speakers::Here(device),
                     language,
-                    off,
+                    off: original.off,
+                    particles: original.particles,
                     skip_intro,
                     seed,
                     devices: pads.list(),
@@ -211,7 +220,7 @@ mod native {
             },
             sound_rate: if arguments.has("--sound") { 48_000 } else { 0 },
             language: arguments.number("--language", 0)?,
-            online: network(arguments)?,
+            online: network(arguments, None)?,
             live: arguments.has("--live"),
             out,
         })?;

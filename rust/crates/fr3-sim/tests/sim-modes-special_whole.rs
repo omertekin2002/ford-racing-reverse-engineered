@@ -20,10 +20,9 @@ mod race;
 mod track;
 
 /// What the renderer of the original writes, and what only it draws from (`sim-core_race.rs`). Its ticks ran in an emulator, which draws nothing.
-const DRAWN: [&str; 16] = [
+const DRAWN: [&str; 15] = [
     ".visible",
     "clock.frame_dt",
-    "flow.stage",
     ".hubs[",
     ".wheel_spin[",
     ".spoiler",

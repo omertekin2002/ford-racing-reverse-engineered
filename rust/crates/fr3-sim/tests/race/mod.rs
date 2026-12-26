@@ -23,10 +23,9 @@ use std::sync::Arc;
 
 /// What the renderer of the original writes. Its ticks ran in an emulator, which draws nothing; in the live game the parts of the cars are one or two ticks behind, as it
 /// happens to draw. Tested in `sim-effects.rs`. The first one is compared with the live game.
-pub const DRAWN: [&str; 13] = [
+pub const DRAWN: [&str; 12] = [
     ".visible",
     "clock.frame_dt",
-    "flow.stage",
     ".hubs[",
     ".wheel_spin[",
     ".spoiler",

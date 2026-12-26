@@ -1,6 +1,6 @@
 //! The game in a web page (`web/index.html`): packs over HTTP, the save file in the page's storage, sound through an audio worklet.
 //!
-//! The address may have `?nointro`, `?language=N` (0 English, 2 French, 3 German, 4 Italian, 5 Spanish), `?nomusic` and `?nosound`.
+//! The address may have `?nointro`, `?language=N` (0 English, 2 French, 3 German, 4 Italian, 5 Spanish), `?nomusic`, `?nosound` and `?no_particles`.
 
 use std::cell::{Cell, RefCell};
 
@@ -251,6 +251,7 @@ async fn run() -> Result<(), String> {
         _ => None,
     };
     let skip_intro = search.has("nointro");
+    let search_particles = search.has("no_particles");
     let output = output().ok_or("the page has no sound output")?;
     let start = Start {
         files: get,
@@ -263,6 +264,7 @@ async fn run() -> Result<(), String> {
                 speakers: Speakers::Elsewhere(Box::new(Worklet(output))),
                 language,
                 off,
+                particles: !search_particles,
                 skip_intro,
                 seed: js_sys::Date::now() as u64 as u32,
                 devices: pads.list(),

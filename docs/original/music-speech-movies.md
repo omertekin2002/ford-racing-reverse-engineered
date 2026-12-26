@@ -335,6 +335,8 @@ Module 0x43 (`anims\ui\comp`) when a cup is started, then 0x42 (`anims\ui\round`
 Arguments (0x491280): `nomusic` (0x4918d4: 0x8b2cc0 = 0; nothing is loaded or played, volumes and the fade work on) and `nosound` (0x491950, 0x491a1f: effects, music, speech and the sound of the movies off; the mixer step 0x472a90
 returns at once). **`nospeech` does nothing**: it clears 0x8b2cd0 (0x49195f), and 0x49146f sets it again after all arguments have been read. The registry value "Enable Sound" = 0 works like `nosound`. `nostream` only blocks 0x42fd80, a background film
 nothing calls: **it does not switch off the boot and intro movies** (0x42ffb0 does not test it).
+`no_particles` (0x469830): 0x58feec = 0, the particle groups are neither moved (0x4697f0) nor drawn (0x469820); sparks, snow, leaves and skid marks stay. An argument counts by its beginning,
+in capitals or not (0x534310: `NoMusical` is `nomusic`); the first name of the list that fits is taken; `ff_scale` takes the next argument with it. `gameflow_settings.py` starts the original with registry values and arguments.
 
 ## 6. Not determined
 

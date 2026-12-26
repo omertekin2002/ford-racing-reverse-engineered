@@ -51,7 +51,9 @@ def hardware_sines(e):
         sp = e.reg("esp")
         a = e.rf32(sp + 4)
         s, c = Fraction(math.sin(a)), Fraction(math.cos(a))
-        if 0 < abs(a) < 1e-3:
+        if abs(a) < 2.0**-68:  # below that the processor gives the angle and exactly 1
+            s, c = Fraction(a), Fraction(1)
+        elif abs(a) < 1e-3:
             x = Fraction(a)
             s, c = x - x**3 / 6 + x**5 / 120, 1 - x**2 / 2 + x**4 / 24
         e.wf32(e.ru32(sp + 8), chop(s) if a else a)  # a fraction has no -0

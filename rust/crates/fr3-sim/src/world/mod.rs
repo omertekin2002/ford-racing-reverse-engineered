@@ -71,6 +71,8 @@ pub struct Output {
     pub first_listeners: Vec<Listener>,
     /// The views at that moment: the first picture still has them.
     pub first_views: Vec<View>,
+    /// The attract demo is to end.
+    pub demo_over: bool,
 }
 
 /// A best lap for the track records (0x4ec810): `Records::insert` of `fr3-career` with the name of the current profile.

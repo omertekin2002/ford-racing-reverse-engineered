@@ -218,8 +218,8 @@ fn create(setup: Setup, draws: bool) -> World {
             None => v,
         })
         .collect();
-    // the demo keeps the stage of the menu; here it says that the race runs ([`session::end_race`])
-    w.flow.stage = session::stage::RACE;
+    // the demo keeps the stage of the menu that it covers
+    w.flow.stage = if demo { session::stage::UI } else { session::stage::RACE };
     w
 }
 

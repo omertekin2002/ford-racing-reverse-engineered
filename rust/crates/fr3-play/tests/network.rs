@@ -49,7 +49,7 @@ fn play(who: &str, text: String, address: Ipv4Addr) -> PathBuf {
             name: who.to_owned(),
             network: Udp {
                 address,
-                broadcast: address,
+                broadcast: Some(address),
             },
         },
         live: true,

@@ -121,7 +121,7 @@ pub fn skip_intro(w: &mut World) {
 
 /// 0x49f120: after the mode's result callback: cars to the AI, TV cameras, race state 1.
 ///
-/// The end of the attract demo (0x49a2c0) is the caller's: `flow.stage` becomes [`stage::UI`] and nothing else happens.
+/// The end of the attract demo (0x49a2c0) is the caller's: `output.demo_over` is set, and nothing else happens here.
 pub fn end_race(w: &mut World) {
     if w.network.paused {
         // The host's 90 s are over, or his message comes, behind the pause menu. The original leaves the menu open without its keys, for good (`deviations.md`).
@@ -135,6 +135,8 @@ pub fn end_race(w: &mut World) {
         w.session.pre_race_timer = 0.0;
     }
     if w.clock.attract_demo != 0 {
+        w.output.demo_over = true;
+        // 0x49a384: the page START again
         w.flow.stage = stage::UI;
         return;
     }

@@ -81,6 +81,8 @@ pub struct Options {
     pub language: i32,
     /// `nomusic` or `nosound` of the command line.
     pub off: Option<Off>,
+    /// Particles are made and drawn: not with `no_particles` on the command line.
+    pub particles: bool,
     /// Without the splash picture and the films at the start, as in the reference harness.
     pub skip_intro: bool,
     /// The clock in milliseconds that seeds the generator of effects and music (0x42adc0).
@@ -185,7 +187,8 @@ impl Game {
         sound.set_language(options.language)?;
         let refresh_rate = host.state().refresh_rate;
         let mut generators = Setup::first_generators(options.seed);
-        let effects = effects::first(&mut generators.engine);
+        let mut effects = effects::first(&mut generators.engine);
+        effects.no_particles = !options.particles;
         let mut game = Self {
             files,
             saves: options.saves,

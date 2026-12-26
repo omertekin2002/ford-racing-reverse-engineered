@@ -22,6 +22,7 @@
 //! | `click` | the left mouse button |
 //! | `wheel 1` | the mouse wheel, above 0 is up |
 //! | `size 1280x720` | another size of the window |
+//! | `no_particles` | the game is started with this argument |
 //! | `force won 1` | changes the result of the race that is over: `won`, `finished`, or `place` of player 1, who changes places with that car. For the ways behind a race that a script cannot win |
 //! | `force way 0.99 30` | puts the car of player 1 on the track: laps since the start, m/s |
 //! | `force left 0.5` | the time that the host of a network race still gives the others, s |
@@ -107,6 +108,7 @@ enum Step {
     Dump(String),
     Focus(bool),
     Click,
+    NoParticles,
     Wheel(f32),
     Size([u32; 2]),
     Force(Force),
@@ -203,6 +205,7 @@ fn parse(text: &str) -> Result<Vec<Step>, String> {
             "dump" => steps.push(Step::Dump(rest.to_owned())),
             "focus" => steps.push(Step::Focus(rest != "off")),
             "click" => steps.push(Step::Click),
+            "no_particles" => steps.push(Step::NoParticles),
             "wheel" => steps.push(Step::Wheel(number()? as f32)),
             "press" => {
                 let mut words = rest.split_whitespace();
@@ -416,6 +419,8 @@ impl Player {
                 Step::Type(c) => host.state_mut().character(c),
                 Step::Focus(focused) => host.state_mut().focus(focused),
                 Step::Click => host.state_mut().devices.clicks[0] = true,
+                // the program has been started so
+                Step::NoParticles => {}
                 Step::Wheel(steps) => host.state_mut().wheel += steps,
                 Step::Size(size) => host.state_mut().window = size,
                 Step::Force(force) => host.state_mut().forced.push(force),
@@ -507,6 +512,7 @@ pub fn run_watched(
         speakers: Speakers::Here(speakers.clone()),
         language: script.language,
         off,
+        particles: !steps.contains(&Step::NoParticles),
         skip_intro: !script.intro,
         seed,
         devices: vec![DeviceInfo::xinput(0)],

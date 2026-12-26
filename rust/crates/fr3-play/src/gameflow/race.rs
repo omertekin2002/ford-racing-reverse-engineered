@@ -265,7 +265,7 @@ impl Game {
 
     /// The demo has come to the end of its race.
     pub(super) fn demo_is_over(&self) -> bool {
-        self.demo.runs() && (self.live.as_ref()).is_some_and(|l| l.world.flow.stage == session::stage::UI)
+        self.demo.runs() && (self.live.as_ref()).is_some_and(|l| l.world.output.demo_over)
     }
 
     /// The countdown of the race has begun.

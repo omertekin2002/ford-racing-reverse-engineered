@@ -309,6 +309,8 @@ pub struct Effects {
     pub share: f32,
     /// Births since the last kept one (0x89c470).
     pub share_counter: f32,
+    /// The program was started with `no_particles`: none are made (0x58feec is 0).
+    pub no_particles: bool,
 }
 
 original! {
@@ -507,6 +509,7 @@ impl Effects {
             streak_views: m.get(0x8f_7070)?,
             share: m.get(0x58_fef0)?,
             share_counter: m.get(0x89_c470)?,
+            no_particles: false,
         })
     }
 }
@@ -539,6 +542,7 @@ impl Field for Effects {
             streak_views: Field::zero(),
             share: 1.0,
             share_counter: 0.0,
+            no_particles: false,
         }
     }
     fn diff(&self, o: &Self, d: &mut Diff) {

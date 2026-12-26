@@ -35,8 +35,9 @@ pub trait Network {
 pub struct Udp {
     /// Address of the interface to use; unspecified = all.
     pub address: Ipv4Addr,
-    /// Broadcast address of its network.
-    pub broadcast: Ipv4Addr,
+    /// Where LAN SEARCH may ask. `None`: what the original does. It asks x.x.x.255 without having asked the system for the right to do so
+    /// (SO_BROADCAST; setsockopt is not among the exe's imports), the system refuses, and nobody is found.
+    pub broadcast: Option<Ipv4Addr>,
 }
 
 impl Default for Udp {
@@ -44,7 +45,7 @@ impl Default for Udp {
     fn default() -> Self {
         Self {
             address: Ipv4Addr::UNSPECIFIED,
-            broadcast: Ipv4Addr::BROADCAST,
+            broadcast: None,
         }
     }
 }
@@ -87,8 +88,7 @@ impl Network for Udp {
     fn open(&mut self, port: u16) -> io::Result<Box<dyn Socket>> {
         let socket = UdpSocket::bind((self.address, port))?;
         socket.set_nonblocking(true)?;
-        // The original does not ask for this, and then the system refuses to send to all: its LAN SEARCH finds nobody (`deviations.md`).
-        socket.set_broadcast(true)?;
+        socket.set_broadcast(self.broadcast.is_some())?;
         Ok(Box::new(Port(socket)))
     }
     fn connect(&mut self, to: SocketAddrV4) -> io::Result<Box<dyn Socket>> {
@@ -98,7 +98,7 @@ impl Network for Udp {
         Ok(Box::new(Connected(socket, to)))
     }
     fn broadcast(&self) -> Ipv4Addr {
-        self.broadcast
+        self.broadcast.unwrap_or(Ipv4Addr::BROADCAST)
     }
     fn resolve(&mut self, name: &str) -> Option<Ipv4Addr> {
         use std::net::{SocketAddr, ToSocketAddrs};

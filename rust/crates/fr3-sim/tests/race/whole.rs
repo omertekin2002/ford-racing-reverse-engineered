@@ -19,8 +19,8 @@ pub fn compare(w: &World, want: &World) -> Vec<String> {
         (s.rpm, s.value_230, s.value_238, s.value_23c) = (0.0, 0.0, 0.0, 0.0);
     }
     let mut d = differences(&w, want);
-    // length of a frame of the machine; the stage of the demo (deviations.md); clocks of the HUD's stunt lines, which are not of the simulation
-    const OTHERS: [&str; 5] = ["clock.frame_dt", "flow.stage", ".drift[", ".wheelspin[", ".air_time["];
+    // length of a frame of the machine; clocks of the HUD's stunt lines, which are not of the simulation
+    const OTHERS: [&str; 4] = ["clock.frame_dt", ".drift[", ".wheelspin[", ".air_time["];
     // nor what the last race with props has left in a body and a slot that nothing uses
     let unused = |w: &World, line: &str| {
         let slot = ["bodies[", "slots["].iter().find_map(|p| line.strip_prefix(p));

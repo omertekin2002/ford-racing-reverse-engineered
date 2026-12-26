@@ -147,7 +147,6 @@ fn run(name: &str, file: &[u8], script: fn(i32) -> Controls, row: i32) {
         ".visible",
         "clock.frame_dt",
         "clock.rate_index",
-        "flow.stage",
         ".hubs[",
         ".wheel_spin[",
     ]
