@@ -170,3 +170,46 @@ fn lamp_flares() {
         assert!(inside > 1000);
     }
 }
+
+/// Every corner of the lamps of cars, the sun and its rings, bit for bit (`scripts/reference/probes/render-world_flare_corners.py`). With `FLARE_CORNERS=DIR` the files
+/// of a directory.
+#[test]
+fn corners_of_flares() {
+    let Some(mut renderer) = common::renderer() else { return };
+    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+    let dir = std::env::var_os("FLARE_CORNERS").map_or(data, std::path::PathBuf::from);
+    let (mut compared, mut wrong) = (0, 0);
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+        if !name.starts_with("flare-corners_") || !name.ends_with(".txt") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let (theirs, scene): (Vec<&str>, Vec<&str>) = text.lines().partition(|l| l.starts_with("corner "));
+        let scene = SceneFile::parse(&scene.join("\n")).unwrap();
+        renderer.load_race(&scene.track, scene.players, &scene.cars).unwrap();
+        scene.apply(renderer.world_mut().unwrap());
+        let drawn = renderer.record_corners(scene.size, &scene.draw);
+        let mine: Vec<[f32; 4]> = (drawn.iter().filter(|(_, _, draw, _)| draw.shader.vs == "flare_vs"))
+            .flat_map(|(.., corners)| corners.iter().map(|c| c.position))
+            .collect();
+        let theirs: Vec<[f32; 4]> = (theirs.iter())
+            .map(|line| {
+                let mut numbers = line.split(' ').skip(1).map(|x| x.parse().unwrap());
+                std::array::from_fn(|_| numbers.next().unwrap())
+            })
+            .collect();
+        let differ: Vec<_> = theirs.iter().zip(&mine).filter(|(a, b)| a != b).collect();
+        println!(
+            "{name}: {} corners, {} of the port, {} differ",
+            theirs.len(),
+            mine.len(),
+            differ.len()
+        );
+        differ.iter().take(4).for_each(|(a, b)| println!("  {a:?} {b:?}"));
+        compared += theirs.len();
+        wrong += usize::from(theirs.len() != mine.len() || !differ.is_empty());
+    }
+    assert!(compared > 100 && wrong == 0);
+}

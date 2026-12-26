@@ -1,9 +1,10 @@
-//! What lies in the picture (0x43f300, 0x43f470, 0x43eed0) and the matrices of joints (0x4350c0, 0x434750, 0x435470), bit for bit as the original's code gives them. The
+//! What lies in the picture (0x43f300, 0x43f470, 0x43eed0), the matrices of joints (0x4350c0, 0x434750, 0x435470) and of moving textures (0x464260), bit for bit as the original's code gives them. The
 //! lines come from `scripts/reference/probes/render-world_borders.py`. With `RENDER_WORLD_BORDERS=FILE` another file of it is compared.
 
 use fr3_render::pipeline::curve::{joint_matrix, rest_inverse};
 use fr3_render::pipeline::math::M4;
 use fr3_render::pipeline::view::Borders;
+use fr3_render::pipeline::world::animate::Motion;
 
 fn matrix(axes: &[f32], place: &[f32]) -> M4 {
     let mut m = M4::IDENTITY;
@@ -26,7 +27,7 @@ fn borders_and_joints() {
         let (given, expected) = line.split_once(" = ").unwrap();
         let (kind, given) = given.split_once(' ').unwrap();
         let (order, given) = match kind {
-            "joint" => given.split_once(' ').unwrap(),
+            "joint" | "motion" => given.split_once(' ').unwrap(),
             _ => ("", given),
         };
         let n: Vec<f32> = given
@@ -43,6 +44,11 @@ fn borders_and_joints() {
                 new.planes.to_vec()
             }
             "joint" => three(joint_matrix(order.parse().unwrap(), n[..].try_into().unwrap(), NOWHERE)),
+            "motion" => {
+                let motion = Motion::of(order).unwrap();
+                let [u, v] = motion.rows(n[0]);
+                [&u[..3], &v[..3], &[motion.step(n[0], n[1])]].concat()
+            }
             "rest" => four(rest_inverse(&matrix(&n[..9], &n[9..]))),
             "inverse" => four(M4(std::array::from_fn(|r| n[4 * r..4 * r + 4].try_into().unwrap())).inverse()),
             _ => Vec::new(),

@@ -51,9 +51,9 @@ impl Constants {
         self.0[18][0] = f32::from(reference) / 255.0;
     }
 
-    /// The same with GREATER: the alpha of a pixel has eight bits.
+    /// The same with GREATER. The alpha of a pixel between two texels has more than eight bits.
     pub fn alpha_test_above(&mut self, reference: u8) {
-        self.0[18][0] = (f32::from(reference) + 1.0) / 255.0;
+        self.0[18][0] = (f32::from(reference) / 255.0).next_up();
     }
 
     /// Switches the alpha test off.

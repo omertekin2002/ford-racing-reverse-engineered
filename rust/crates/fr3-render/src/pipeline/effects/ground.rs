@@ -4,7 +4,7 @@ use fr3_api::draw::{EffectVertex, StripDraw};
 use fr3_base::{Mat, Vec3, r};
 
 use super::particles::Projector;
-use super::{Material, relative_constants, textured};
+use super::{Material, textured, world_constants};
 use crate::pipeline::gpu::{Cull, Draw, Frame, Sampler, State, WorldVertex, Write};
 use crate::pipeline::view::View;
 use crate::pipeline::world::World;
@@ -12,10 +12,9 @@ use crate::pipeline::world::World;
 /// Marks fade from this distance on and end after another 25 m.
 const FADE: f32 = 50.0;
 
-fn corner(v: &EffectVertex, eye: Vec3, colour: u32) -> WorldVertex {
-    let p = v.position.minus(eye);
+fn corner(v: &EffectVertex, colour: u32) -> WorldVertex {
     WorldVertex {
-        position: [p.x, p.y, p.z],
+        position: [v.position.x, v.position.y, v.position.z],
         colour,
         uv: v.uv,
     }
@@ -68,8 +67,8 @@ pub fn skids(
     for (strips, material) in found.iter().zip(materials) {
         let Some(material) = material else { continue };
         for strip in strips.iter().rev() {
-            let corners: Vec<_> = (strip.vertices.iter()).map(|v| corner(v, eye, faded(v, eye))).collect();
-            let mut constants = relative_constants(view);
+            let corners: Vec<_> = (strip.vertices.iter()).map(|v| corner(v, faded(v, eye))).collect();
+            let mut constants = world_constants(view, view.eye().map(|x| -x));
             constants.alpha_test(1);
             let geometry = frame.vertices(&corners);
             frame.draw(&Draw {
@@ -120,16 +119,14 @@ pub fn racing_line(frame: &mut Frame<'_>, view: &View, line: &[[EffectVertex; 2]
     if line.len() < 2 {
         return;
     }
-    let [x, y, z] = view.eye();
-    let eye = Vec3::new(x, y, z);
-    let corners: Vec<_> = line.iter().flatten().map(|v| corner(v, eye, v.colour)).collect();
+    let corners: Vec<_> = line.iter().flatten().map(|v| corner(v, v.colour)).collect();
     let geometry = frame.vertices(&corners);
     frame.draw(&Draw {
         state: State {
             strip: true,
             ..State::OPAQUE.z_write(false).cull(Cull::None).add().write(Write::COLOR)
         },
-        constants: relative_constants(view),
+        constants: world_constants(view, view.eye().map(|x| -x)),
         geometry,
         ..textured(material)
     });

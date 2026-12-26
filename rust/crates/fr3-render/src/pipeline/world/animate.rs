@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use fr3_base::num::r;
+use fr3_base::num::{Real, r, sin_cos};
 
 use super::Scenery;
 use super::grid::Grid;
@@ -31,7 +31,8 @@ pub enum Motion {
 }
 
 impl Motion {
-    fn of(name: &str) -> Option<Self> {
+    /// By its name in the file of a track.
+    pub fn of(name: &str) -> Option<Self> {
         Some(match name {
             "WATERFALL" => Self::Waterfall,
             "WATER" => Self::Water,
@@ -51,13 +52,12 @@ impl Motion {
         match self {
             Self::Waterfall | Self::Water | Self::Waves | Self::Waves2 => shift(0.0, phase),
             Self::ArrowsLeft => shift(((r(phase) * 4.0).to_i32() as f32) * 0.25, 0.0),
-            Self::Surf => shift(0.0, -(turn.sin() * 0.075 + 0.075).s()),
+            Self::Surf => shift(0.0, -(turn.sin() * Real::new(0.075) + Real::new(0.075)).s()),
             Self::Rotor => {
-                let (s, c) = (turn.sin().s(), turn.cos().s());
-                [
-                    [c, s, 0.5 - 0.5 * c - 0.5 * s, 0.0],
-                    [-s, c, 0.5 + 0.5 * s - 0.5 * c, 0.0],
-                ]
+                let (s, c) = sin_cos(turn.s());
+                // moved by half a picture, turned and moved back
+                let about = |a: f32, b: f32| (r((r(b) * -0.5 + (r(a) * -0.5).s()).s()) + 0.5).s();
+                [[c, s, about(c, s), 0.0], [-s, c, about(-s, c), 0.0]]
             }
         }
     }

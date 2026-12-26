@@ -25,5 +25,7 @@ fn flare_vs(@location(0) p: vec4<f32>, @location(1) bgra: vec4<f32>, @location(2
     if visible <= 0.0 {
         position = vec4<f32>(-10.0, -10.0, 0.0, 1.0);
     }
+    // Without a Z test nothing is cut at the near plane: a lamp close by has a depth below 0.
+    position.z = 0.0;
     return Textured(screen_position(position), vec4<f32>(rgb, a) / 255.0, uv);
 }

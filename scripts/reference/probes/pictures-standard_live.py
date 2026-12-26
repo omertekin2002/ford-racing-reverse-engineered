@@ -269,6 +269,8 @@ def film(s, name, spec, out, size):
             if e[1] in KEYS:
                 happen(s, e)
         for i, c in races.humans(g) if pilots else ():
+            if i not in pilots:  # the partner of a RELAY has taken over
+                pilots[i] = races.Pilot(s, i, spec["style"], i + 1)
             if t % 4 == 0 or i not in last:
                 a, b, w, m, h = pilots[i].drive(t)
                 held = [a, b, round(w * 32) / 32, m, h]

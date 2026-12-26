@@ -36,10 +36,10 @@ fn state(draw: &gpu::Draw, film: bool) -> String {
         _ => format!("{}{}{filter}", address(s.clamp_u), address(s.clamp_v)),
     };
     assert!(!draw.state.z && !s.mips);
-    // The port lets pass what has at least half a step more than the reference.
+    // The port lets pass what has at least the next number above the reference.
     let tested = match draw.constants.0[18][0] * 255.0 {
         below if below < 0.0 => "n".to_owned(),
-        least => format!("{:x}:5", (least - 0.5) as u32),
+        least => format!("{:x}:5", least as u32),
     };
     if film {
         format!("film {sampler}")

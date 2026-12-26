@@ -421,6 +421,22 @@ impl View {
         self.borders.sees_box(matrix, centre, bounds, radius)
     }
 
+    /// SetTransform: registers 3..6 the projection, 7..10 world times view, for a world that is moved by `offset`. Direct3D multiplies them, not the game: so not in the
+    /// game's way of rounding.
+    pub fn transforms(&self, offset: [f32; 3]) -> Constants {
+        let mut c = self.constants(&M4::IDENTITY);
+        c.set(3, &self.projection.transpose());
+        let mut world = self.borders.rotation;
+        world.0[3] = std::array::from_fn(|column| {
+            let sum: f64 = (0..3)
+                .map(|row| f64::from(offset[row]) * f64::from(world.0[row][column]))
+                .sum();
+            if column == 3 { 1.0 } else { sum as f32 }
+        });
+        c.set(7, &world.transpose());
+        c
+    }
+
     /// Constant registers of a mesh whose matrix is relative to the eye: 2 fog, 3..6 to clip space, 7..10 to view space, 22 half a pixel
     /// (0x45aef0 and its sisters).
     pub fn constants(&self, matrix: &M4) -> Constants {

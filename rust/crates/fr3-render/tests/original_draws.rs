@@ -180,7 +180,9 @@ fn compare(renderer: &mut OriginalRenderer, path: &Path) -> Vec<String> {
                             d.shader.vs.trim_end_matches("_alpha_vs").trim_end_matches("_vs"),
                             samplers(d, |id| texture(id) != "-"),
                             environment(d)
-                        ),
+                        )
+                        // a surface without a picture
+                        .replace("  ", " "),
                         c.iter().flatten().copied().collect(),
                     )
                 }),
@@ -238,7 +240,7 @@ fn compare(renderer: &mut OriginalRenderer, path: &Path) -> Vec<String> {
     let glass = |c: &Call| c.text.starts_with("9 main - ") && c.matrix.len() == 16;
     let original: Vec<Call> = original
         .into_iter()
-        .filter(|c| !glass(c) || mine.iter().any(|m| same(c, m)))
+        .filter(|c| !glass(c) || mine.iter().any(|m| near(c, m)))
         .collect();
     differences(&original, &mine)
 }
@@ -255,6 +257,12 @@ fn same(a: &Call, b: &Call) -> bool {
             (x - y).abs() <= 2e-5 * size.max(1.0) + 1e-5
         })
         && more_differences(a, b).is_empty()
+}
+
+/// The same surface at the same place, whatever its other registers say.
+fn near(a: &Call, b: &Call) -> bool {
+    let close = |(x, y): (&f32, &f32)| (x - y).abs() < 1e-3 * x.abs().max(1.0);
+    a.text == b.text && a.matrix.iter().zip(&b.matrix).all(close)
 }
 
 /// What the additional parts of two draws disagree about.
@@ -307,13 +315,7 @@ fn differences(original: &[Call], mine: &[Call]) -> Vec<String> {
     let extra = missing(mine, original);
     out.extend(lost.iter().map(|c| {
         // Is there one that differs only in the additional parts?
-        let near = mine.iter().find(|m| {
-            m.text == c.text
-                && m.matrix
-                    .iter()
-                    .zip(&c.matrix)
-                    .all(|(x, y)| (x - y).abs() < 1e-3 * x.abs().max(1.0))
-        });
+        let near = mine.iter().find(|m| near(m, c));
         let detail = near.map(|m| more_differences(c, m)).unwrap_or_default();
         format!(
             "missing: {} {:?} {detail} {}",

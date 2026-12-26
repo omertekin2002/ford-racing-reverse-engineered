@@ -61,12 +61,12 @@ def cut(x):
 
 
 def processor_angles(e):
-    """Sine and cosine (0x42cf90) as a processor has them: the emulator's FCOS gives 1 for angles below 1e-8 or so, where the 64 bits of the x87 are a little less."""
+    """Sine and cosine (0x42cf90) as a processor has them: the emulator's FCOS gives 1 for angles below 1e-8 or so, a processor only below 2^-68."""
 
     def both(e):
         (angle, sine, cosine) = struct.unpack("<f2I", e.r(e.reg("esp") + 4, 12))
         s, c = math.sin(angle), math.cos(angle)
-        if 6e-10 < abs(angle) < 1e-4:
+        if 2.0**-68 <= abs(angle) < 1e-4:
             c, s = min(c, math.nextafter(1, 0)), math.nextafter(s, 0) if abs(s) == abs(angle) else s
         e.wf32(sine, cut(s))
         e.wf32(cosine, cut(c))

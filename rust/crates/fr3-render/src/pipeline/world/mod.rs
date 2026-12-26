@@ -99,9 +99,9 @@ impl Lights {
             };
         }
         let flare = sky.and_then(|s| set.light(s, "SUNLIGHT")).map(|light| {
-            let direction = super::math::normalise(light.position.map(|x| -x));
-            let [r, g, b, _] = light.colour.map(|x| (x * 255.0) as i32 as u8);
-            (direction, u32::from_be_bytes([255, r, g, b]))
+            let direction = super::math::unit_fast(light.position.map(|x| -x));
+            let [red, green, blue, _] = light.colour.map(|x| (r(x) * 255.0).to_i32() as u8);
+            (direction, u32::from_be_bytes([255, red, green, blue]))
         });
         let glint = sky
             .and_then(|s| set.light(s, "SPECULAR_REFLECTION"))

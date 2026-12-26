@@ -1,7 +1,7 @@
 //! Particles (0x46faa0, 0x470180): quads in pixels, far ones first, normal ones after the additive ones.
 
 use fr3_api::draw::EffectsDraw;
-use fr3_base::{Vec3, r};
+use fr3_base::{Real, Vec3, r};
 
 use super::{Material, screen_quads};
 use crate::pipeline::gpu::{Frame, ScreenVertex, State};
@@ -22,7 +22,9 @@ pub struct Projector {
     /// Left, top, right, bottom (0x73a470).
     pub rect: [f32; 4],
     near: f32,
-    depth: [f32; 2],
+    depth: [Real; 2],
+    /// Pixel in the middle of the picture.
+    middle: [f32; 2],
 }
 
 /// A square that faces the camera.
@@ -39,9 +41,12 @@ pub struct Square {
 impl Projector {
     /// Of a view.
     pub fn new(view: &View) -> Self {
-        let [x, y, w, h] = view.rect.map(|v| v as f32);
-        // The game takes a thousandth of a pixel off at the right and at the bottom.
-        let end = |from: f32, size: f32| (r(from) + size - 0.001f32).s();
+        let [_, _, w, h] = view.rect.map(|v| v as f32);
+        let [left, top, right, bottom] = view.area;
+        let middle = |from: f32, to: f32| ((r(to) - from) * 0.5 + from).s();
+        // 0x425ab0
+        let [near, far] = view.range;
+        let each = Real::ONE / (r(far) - near);
         let row = |i: usize| Vec3::new(view.camera.0[i][0], view.camera.0[i][1], view.camera.0[i][2]);
         // 0x4359ee
         let focal = |size: f32, angle: f32| (r(size) / ((r(angle) * 0.5).tan() * 2.0)).s();
@@ -53,9 +58,10 @@ impl Projector {
                 pos: row(3),
             },
             focal: [focal(w, view.angles[0]), focal(h, view.angles[1])],
-            rect: [x, y, end(x, w), end(y, h)],
-            near: view.range[0],
-            depth: [view.depth(1.0) - view.depth(f32::INFINITY), view.depth(f32::INFINITY)],
+            middle: [middle(left, right), middle(top, bottom)],
+            rect: view.area,
+            near,
+            depth: [-(each * (r(far) * near)), r(far) * each],
         }
     }
 
@@ -66,10 +72,9 @@ impl Projector {
 
     /// Pixels, depth and 1 / distance of a point in the axes of the camera.
     pub fn point(&self, at: Vec3) -> [f32; 4] {
-        let rhw = 1.0 / r(at.z);
-        let [left, top, right, bottom] = self.rect;
-        let x = r(self.focal[0]) * at.x * rhw + ((r(right) - left) * 0.5 + left);
-        let y = ((r(bottom) - top) * 0.5 + top) - r(self.focal[1]) * at.y * rhw;
+        let rhw = r((Real::ONE / at.z).s());
+        let x = r(self.focal[0]) * at.x * rhw + self.middle[0];
+        let y = r(self.middle[1]) - r(self.focal[1]) * at.y * rhw;
         [x.s(), y.s(), (rhw * self.depth[0] + self.depth[1]).s(), rhw.s()]
     }
 
@@ -86,7 +91,8 @@ impl Projector {
             (r(x) + half).s(),
             (r(y) + half).s(),
         ];
-        let outside = z < self.near || edges[2] < left || edges[0] > right || edges[3] < top || edges[1] > bottom;
+        let across = r(x) + half < left || r(x) - half > right;
+        let outside = z < self.near || across || r(y) + half < top || r(y) - half > bottom;
         (!outside).then_some(Square { edges, depth, rhw })
     }
 }

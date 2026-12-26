@@ -9,6 +9,7 @@ All numbers but words and yes or no (1, 0) are the bits of an f32 in hexadecimal
   joint ORDER angles(3) = matrix(9)                                                0x4350c0
   rest matrix(9) position(3) = inverse(16)                                         0x434750
   inverse matrix(16) = matrix(16)                                                  0x435470
+  motion KIND PHASE STEP = u'(3) v'(3) PHASE                                       0x464260
 Half of the spheres and boxes are moved until they touch a border within a few steps of an f32."""
 
 import math
@@ -139,6 +140,25 @@ def main():
         e.wf32(matrix, *any_matrix)
         e.call(0x435470, eax=result, edx=matrix)
         lines.append(f"inverse {bits(*any_matrix)} = {bits(*e.rf32(result, 16))}")
+    # the transforms of texture coordinates alone: no moving objects, frame textures, flashes and skeletons
+    e.wu32(0x58FD18, 1)
+    for a in (0x894D34, 0x894D80, 0x894D14):
+        e.wu32(a, 0)
+    for i in range(16):
+        e.wu32(0x894E40 + 0x98 * i, 0xFFFFFFFF)
+    kinds = "WATERFALL WATER ARROWSLEFT ROTOR SURF WAVES WAVES2".split()
+    e.wu32(0x896C00, len(kinds))
+    for _ in range(count):
+        phases = [f32(rnd.uniform(0, 1) if k in ("ARROWSLEFT", "ROTOR") else rnd.uniform(0, 40) if k == "SURF" else -rnd.uniform(0, 1)) for k in kinds]
+        step = f32(rnd.choice([0.0, 0.0166, 0.0083, rnd.uniform(0, 0.1)]))
+        for i, phase in enumerate(phases):
+            e.wu32(0x896C04 + 0x4C * i, i + 1)
+            e.wf32(0x896C08 + 0x4C * i, phase)
+        e.call(0x464260, stack=[e.f(step)])
+        for i, (kind, phase) in enumerate(zip(kinds, phases, strict=True)):
+            m = e.rf32(0x896C10 + 0x4C * i, 16)
+            after = e.rf32(0x896C08 + 0x4C * i)
+            lines.append(f"motion {kind} {bits(phase, step)} = {bits(m[0], m[4], m[8], m[1], m[5], m[9], after)}")
     open(out, "w").write("\n".join(lines) + "\n")
     seen = [x for x in lines if x.startswith(("sphere", "box"))]
     print(len(lines), "lines,", sum(x.endswith("1") for x in seen), "of", len(seen), "seen")

@@ -54,10 +54,13 @@ fn screen_vs(@location(0) p: vec4<f32>, @location(1) bgra: vec4<f32>, @location(
     return Textured(screen_position(p), bgra.zyxw, uv);
 }
 
-// World vertices through the matrix in registers 3..6 (columns of world * view * projection).
+// World vertices through the transforms of Direct3D: registers 7..10 world and view, 3..6 projection (columns). One after the other, as the original's picture has them.
 @vertex
 fn world_vs(@location(0) p: vec3<f32>, @location(1) bgra: vec4<f32>, @location(2) uv: vec2<f32>) -> Textured {
-    return Textured(project(p), bgra.zyxw, uv);
+    let v = vec4<f32>(p, 1.0);
+    let e = vec4<f32>(dot(v, k.c[7]), dot(v, k.c[8]), dot(v, k.c[9]), dot(v, k.c[10]));
+    let o = vec4<f32>(dot(e, k.c[3]), dot(e, k.c[4]), dot(e, k.c[5]), dot(e, k.c[6]));
+    return Textured(placed(o), bgra.zyxw, uv);
 }
 
 // Half a pixel to the right and down (register 22). Direct3D does that behind the shader; in one step with the matrix the position would be rounded in another way.

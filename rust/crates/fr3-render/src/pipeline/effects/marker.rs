@@ -87,7 +87,7 @@ pub fn markers(
         .collect();
     cars.sort_by(|a, b| b.0.total_cmp(&a.0));
     for (_, at, marker) in cars {
-        let Some(corners) = square(&projector, projector.to_view(at), &marker) else {
+        let Some(corners) = square(view, projector.to_view(at), &marker) else {
             continue;
         };
         if let Some(icon) = icons[usize::from(marker.player_icon)] {
@@ -107,7 +107,7 @@ pub fn over(car: &CarDraw, height: f32) -> Vec3 {
 }
 
 /// A square of 1 m about the point `at` in the axes of the camera (0x4187d0).
-fn square(projector: &Projector, at: Vec3, marker: &Marker) -> Option<[ScreenVertex; 4]> {
+fn square(view: &View, at: Vec3, marker: &Marker) -> Option<[ScreenVertex; 4]> {
     if at.z <= 1.0 {
         return None;
     }
@@ -120,7 +120,7 @@ fn square(projector: &Projector, at: Vec3, marker: &Marker) -> Option<[ScreenVer
     };
     let bottom = (r(at.y) + bounce).s();
     let top = (r((r(at.y) + 1.0).s()) + bounce).s();
-    let project = |x: f32, y: f32| projector.point(Vec3::new(x, y, at.z));
+    let project = |x: f32, y: f32| view.project([x, y, at.z]);
     let [x0, y0, ..] = project((r(at.x) - 0.5).s(), top);
     let [x1, y1, depth, rhw] = project((r(at.x) + 0.5).s(), bottom);
     let colour = alpha << 24 | 0x00ff_ffff;

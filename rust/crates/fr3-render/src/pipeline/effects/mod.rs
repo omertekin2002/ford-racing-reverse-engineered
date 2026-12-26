@@ -20,7 +20,6 @@ use std::sync::Arc;
 use super::gpu::{
     Constants, Cull, Draw, Frame, Geometry, Gpu, Sampler, ScreenVertex, Shader, State, TexId, WorldVertex, Write,
 };
-use super::math::M4;
 use super::model::ModelSet;
 use super::view::{View, ViewKind};
 use super::world::World;
@@ -123,9 +122,9 @@ fn textured(material: Material) -> Draw {
     }
 }
 
-/// Constants for vertices whose positions are relative to the eye.
-fn relative_constants(view: &View) -> Constants {
-    let mut c = view.constants(&M4::IDENTITY);
+/// Constants for vertices of a world that is moved by `offset`: against the eye, or not at all when the positions are relative to it.
+fn world_constants(view: &View, offset: [f32; 3]) -> Constants {
+    let mut c = view.transforms(offset);
     // Fog is off for all effects.
     c.0[18][1] = 0.0;
     c.lod_bias(LOD_BIAS);
@@ -145,7 +144,7 @@ fn world_quads(frame: &mut Frame<'_>, view: &View, corners: &[WorldVertex], stat
     let geometry = frame.quads(corners);
     frame.draw(&Draw {
         state: effect_state(state),
-        constants: relative_constants(view),
+        constants: world_constants(view, [0.0; 3]),
         geometry,
         ..textured(material)
     });

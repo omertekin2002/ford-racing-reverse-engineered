@@ -24,7 +24,7 @@ fn probe_fs(in: Probe) -> @location(0) vec4<f32> {
     let target_size = vec2<f32>(textureDimensions(depth));
     let count = vec2<i32>(in.size);
     var visible = 0.0;
-    // A lamp less than 1.5 m behind the near plane: its quad lies outside the depth range and is clipped away.
+    // A lamp less than 1.5 m behind the near plane: its quad lies outside the depth range and is clipped away, but see `Probe::record`.
     let clipped = in.first.z < 0.0 || in.first.z > 1.0;
     for (var y = 0; y < count.y && !clipped; y++) {
         for (var x = 0; x < count.x; x++) {

@@ -5,6 +5,7 @@ mod common;
 #[path = "../../fr3-sim/tests/track/mod.rs"]
 mod track;
 
+use fr3_api::draw::View;
 use fr3_base::mem::Image;
 use fr3_render::pipeline::gpu::{Corner, Cull, Draw, Factor, State, Target, TexId, Write};
 use fr3_render::pipeline::scene_file::SceneFile;
@@ -67,6 +68,26 @@ fn sampler(draw: &Draw) -> String {
         if s.mips { 2 } else { 0 },
         draw.constants.0[18][2]
     )
+}
+
+/// Adds the world matrix of a draw to its corners, as the probe does. It is that of the eye of a view, or none.
+fn relative(corners: &mut [Corner], draw: &Draw, views: &[View]) {
+    let c = &draw.constants.0;
+    let offset: [f32; 3] = std::array::from_fn(|i| (7..10).map(|column| c[column][3] * c[column][i]).sum());
+    let eye = views.iter().map(|v| v.camera.pos).find(|p| {
+        let away = [p.x + offset[0], p.y + offset[1], p.z + offset[2]];
+        away.iter().all(|x| x.abs() < 0.01)
+    });
+    match eye {
+        Some(eye) => {
+            for corner in corners {
+                for (x, eye) in corner.position.iter_mut().zip([eye.x, eye.y, eye.z]) {
+                    *x -= eye;
+                }
+            }
+        }
+        None => assert_eq!(offset, [0.0; 3]),
+    }
 }
 
 /// Draws of the original: `draw PLACE TARGET STATE TEXTURE SAMPLER KIND N`, then N corners.
@@ -185,7 +206,10 @@ fn compare(name: &str, image: &[u8], draws: &[u8], drawn_cars: bool) {
             of(&misc.textures, "0:").or_else(|| of(&set.textures, ""))
         };
         let mut got = Vec::new();
-        for (pass, target, d, corners) in renderer.record_corners(scene.size, &draw) {
+        for (pass, target, d, mut corners) in renderer.record_corners(scene.size, &draw) {
+            if d.shader.vs == "world_vs" {
+                relative(&mut corners, &d, &draw.views);
+            }
             if corners.is_empty() {
                 continue;
             }
@@ -265,7 +289,7 @@ fn compare(name: &str, image: &[u8], draws: &[u8], drawn_cars: bool) {
                     let depth = far(&g.position[2..], &w.position[2..]) / size;
                     let uv = far(&g.uv, &w.uv);
                     assert!(
-                        place <= 1e-5 && depth <= 1e-5 && uv <= 1e-5 && g.colour == w.colour,
+                        place <= 2e-6 && depth <= 2e-6 && uv <= 2e-6 && g.colour == w.colour,
                         "{at}"
                     );
                     worst.place = worst.place.max(place);
