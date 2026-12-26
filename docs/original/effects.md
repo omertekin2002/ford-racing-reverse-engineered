@@ -35,6 +35,7 @@ Random generators: `r16` = engine 16-bit LCG at 0x899220: `s = (s*0x196611 + 0x3
 Simulation, per tick:
 0. For every car, after its boost flame strength (0x4e05c0): boost flame emitters 0x4e06b0 (section 4.4). The exhaust smoke (4.5) is set later, while the picture is drawn (0x4df0d0 -> 0x4dc1e0), so its emitters stand where the car was one tick before.
    In a picture: light of the cars 0x514ac0 (by the places of the picture before), cars and exhaust smoke 0x4df0d0, opacity bytes 0x5152f0, cars in the view 0x5154c0. The smoke therefore goes by the opacity and the view of the picture before.
+   With FR3AddOns the ticks draw nothing: this happens in the pictures between them, with cars and cameras where the picture has them and with the time of the ticks since the picture before (`race-flow.md` 5.4).
    The first picture of a race still has the cameras of the race's creation (0x4eb5c0: camera 0, looking back at the player's car), so only that car is in it; from the second one on it is the intro.
 1. For every car, at the end of its update (0x4e0059, only for cars that are updated): **wheel effects** 0x517930 (section 4): switches the wheel emitters on or off and writes the skid strips.
    A car that is taken out of play has all its emitters switched off (0x4dcee0).
@@ -387,6 +388,8 @@ Texture `SPEED_STREAK`, u = scroll at the border and scroll + 1 at the inner end
 
 Only the program start makes the flakes, the ring of sparks, the ring of thrown leaves, the wedges of the speed streaks and the phase of the blur (0x514f20, 0x436280); loading a race only sets the number of flakes. So a leaf in the air at the end of a race still
 falls in the next. The count of the particles left out in split screen (0x89c470) goes on too. Particles, emitters, leaf boxes and skid strips begin anew.
+Behind the menus the update (0x514f60) goes on: sparks and leaves of the last race end, streaks and blur phase run, and the stock of sparks fills (55 a second, `lockstep.py`).
+When a race is made again (RESTART, RETRY, VIEW REPLAY) the track's own emitters keep timer, last place, list positions and bounding sphere; their particles are gone.
 
 ## 12. Not determined
 - What a texture `ANIMATED<n>` does to the colour of dirt: the original takes the average of the picture that is shown. No shipped track has one on its ground.

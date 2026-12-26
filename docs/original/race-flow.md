@@ -221,6 +221,20 @@ While a session exists, the time scale is 1 and the pass is not a "skip" pass, t
 
 Menus, loading and pause use the exe's own pacing. In the harness (Xvfb 60 Hz) races run at index 13.
 
+**One pass, exactly** (`probes/lockstep.py`: the running original with a clock that stands still, pass by pass beside `fr3-play`; every number below is compared in each of them, at 60 and 144 Hz):
+
+1. Loop head (0x49a559 -> P:91d0 -> P:bad0). Race loaded, time scale 1, skip flag `[0x5917bc]` 0 (that of the pass before): the plugin has this pass. If it had the pass before too, pictures until `now >= next`; if not, `next = now` and the row is that of the
+   last measured dt, no picture. `now` is the time at which the display took the last picture, if that is less than 50 ms ago (P:8eb0), also for the start of the plan and for f.
+   A picture (P:8590) has tick_dt = the ticks since the last one: 0 for a second picture of the same tick. Lamps, wheels, exhaust smoke, light, visible cars, HUD clocks go by it, and by the interpolated cars and cameras.
+   In an intro (physics frozen) no car publishes its place (0x512ad0), so cars are not interpolated, not even normalised.
+2. Input, sound, gameflow. 3. The tick without a picture. If the input or the gameflow has stopped the race: no tick, no picture, but cameras (list 4) are updated with dt 0. If the gameflow has taken the race down: a tick of the menus (game time, effects), no picture.
+4. P:b890. The picture of a file page and of LOADING in such a pass does not wait for the display (P:a3b8); 200 ms of an autosave count as work, so the next tick is one of row 32 (0.1999 s).
+
+When the plugin does not have the pass (**the first after loading, CONTINUE, END RACE, the results page**), the exe's loop makes it: 3D picture of the state before, tick, HUD of the state after, present, limiter. So the first picture of a race shows the cameras of its creation, and the
+first tick after a load is 0.0333 s long, the next one measured. The units of the limiter begin at 0 at each break (0x40b010 -> 0x40b080). In a pass that stands still row and cameras are still updated.
+In the limiter (0x4f91a0) the time to sleep comes from the time that has passed: `Sleep(passed / 10 ms - 1)`; below 20 ms it is Sleep(0) until the end.
+While tracks load, the exe sleeps: 315 ms (JAPBF, FUKUOKA), 180 ms (JAPAF); a race made again does not.
+
 ### 5.5 Time scale `[0x8e3544]` (0x4f8ee0)
 
 Clamped to 0..100. 0 = pause (tick_dt 0, physics dt 0, vibration off), 1 = normal. No key changes it ("Time acceleration Events" is an empty handler).
@@ -340,7 +354,8 @@ Seed 1 gives 16838, 5758, 10113, 17515, 31051, 5627, 23010, 7419, 16212, 4086. A
 | 0x4dabf0 | ambient sounds | play with probability 1/3 |
 
 The start-up is reproducible: with the harness profile the state was 1700155430 in the menu in every one of eight starts (9345 draws, all by the default records) and 361751655 after stage 0xd of QRACE_1 (one more: one livery). The number of draws depends on how many records are empty.
-After that contacts, sounds and TV cameras consume it, so later choices of liveries and opponents depend on what happened before.
+After that contacts, sounds and TV cameras consume it, so later choices of liveries and opponents depend on what happened before: at equal frame times and keys they are equal in the port, race after race (`lockstep.py`; earlier runs differed because their frame times did).
+The engine generator starts with the clock; what the program start draws from it (snow, sparks, leaves, streaks, then the playlist of the menus, with `nomusic` none) and all later draws are equal too when the port gets the same start value.
 Random opponents (0x526350, type 1): for each AI car, m = the smallest use count over the candidate cars of the player's class; draw `value % n` until a candidate with count m comes up; count it.
 
 ## 12. Faders (0x4f7310 .. 0x4f7520)
