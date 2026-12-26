@@ -269,6 +269,12 @@ Under Wine FR3AddOns.asi plays the lines itself through DirectSound (it replaces
   `GetQueueTime` = E. 0x476340 stops once before each line, and 0x51d5d0 / 0x51d600 stop once more if a line is being heard. So **a line starts 129 ms after the call, one that cuts off another 189 ms**, and the old line ends
   69 ms after the call. A line called before the last one has started takes its place and starts 60 ms later than that one would have (or after 129 ms). 0x51d650 and 0x49eea3 (help box, skipped intro) count as stops too. Before the
   first line of all nothing is stopped (0x476700 tests +0x10).
+- **The end of a line stops everything once more.** The game asks for notifications of the kind segment (0x4760cf), and every step of the mixer (0x472d20 -> 0x475da0 -> 0x476270) takes them out: for SEGEND, a line that
+  has ended by itself, it calls `Stop` for everything (0x476327), at most once in a step. So a line called less than 60 ms after the end of the one before starts up to 60 ms later, one called right behind that `Stop` 189 ms after the call. And
+  DirectMusic's thread delivers the message only in its next pass, up to 10 ms after the end (0x77306748; the wait 0x77305d3b), while `IsPlaying` is false from the end on: a line called in between, or in the last 69 ms of the one before (`FlushMainEventQueues`
+  0x773083b6 only drops what lies at the time of the stop or later), is stopped at the time at which it starts and is **never heard**. That can hit THREE after the intro line of SECONDS_OUT, DRAFTING and, in German, RACELINE and
+  DRIVING_SKILLS, whose countdown waits for the end of the line. The port has the thread look at every multiple of 10 ms of the announcer's clock. The game's code and the queue of dmime.dll together: `probes/audio-music_ends.py`;
+  not observed on a running Windows.
 - `IsPlaying` (0x475d60, dmime 0x7730ba90) compares with the time that is heard: it is **false until the line starts**, then true for `trunc(frames / 44100 / 60 * 120 * 768)` ticks of 1/1536 s (0x4767f0).
 
 ## 4. Movies

@@ -326,7 +326,8 @@ Types 9 and 11 are forwarded by the host to all others, 3 and 10 to all others w
 
 Car state (car data +0x12c, written `4ded30`, used `4dee80`): +0 u32 packed rotation; +4, +8, +0xc u32 packed directions and +0x10, +0x12, +0x14 u16 lengths (0..112, 0..80, 0..20000) of the velocity (car +0x54), acceleration (body +0x620) and angular momentum (body +0x4e0);
 +0x16 u16 rpm; +0x18 f32[3] position; +0x24 f32 progress in laps; +0x28 u8 brake, +0x29 u8 throttle, +0x2a i8 gear, +0x2b i8 steering.
-The receiver sets speed, rpm, gear and pedals at once, keeps the difference between the drawn and the new pose (+0x198) and fades it out while the car is simulated on with the last pedals (control type 3). 
+The receiver sets speed, rpm, gear and pedals at once, keeps the difference between the drawn and the new pose (+0x198) and fades it out while the car is simulated on with the last pedals (control type 3).
+Its steering (0x4e0950) stays 0 as long as the last report steers to the other side than the one before: limits 0..1 after a positive one, -1..0 after a negative one, -1..1 after 0 (`multiplayer_pedals.py`).
 Packing (`multiplayer_pack.py`, all conversions truncate): direction = unit vector, `q = trunc((c + 1) * 0.5 * N)`, x in bits 31..21 (N = 2047), y in bits 20..11 (N = 1023), z in bits 10..0 (N = 2047); back `c = q / N * 2 - 1`, then normalised. Length `trunc((|v| - lo) / (hi - lo) * 65535)`.
 Rotation: three Euler angles, yaw `(a + pi) / 2pi * 2047` in bits 31..21, pitch `(a + pi/2) / pi * 1023` in bits 20..11, roll as yaw in bits 10..0.
 

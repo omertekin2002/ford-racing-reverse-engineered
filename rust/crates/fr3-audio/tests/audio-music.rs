@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 
 const CALLS: &str = include_str!("data/audio-music_calls.json");
 const WINDOWS: &str = include_str!("data/audio-music_windows.json");
+const ENDS: &str = include_str!("data/audio-music_ends.json");
 
 /// The menus' sound with a device elsewhere, and the tracks that it has opened since the last look. All tracks are the first second of one,
 /// so that their end comes soon.
@@ -348,7 +349,7 @@ fn a_line_that_cuts_off_another_one_starts_later() {
     quiet(&mut sound);
     say(&mut sound);
     assert_eq!(waits(&mut sound), (Some(129), None));
-    // 0.1 s later it is not heard yet, so it is stopped only once: at its start
+    // 0.1 s later it is not heard yet, so it is stopped only once
     sound.mix(0.1);
     say(&mut sound);
     assert_eq!(waits(&mut sound), (Some(129), Some(69)));
@@ -361,7 +362,7 @@ fn a_line_that_cuts_off_another_one_starts_later() {
     say(&mut sound);
     assert_eq!(waits(&mut sound), (Some(189), Some(69)));
     assert!(!sound.is_speaking());
-    // right after it another one: everything waits for the last stop
+    // right after it another one: everything waits for the last stop, and the first one is not heard
     say(&mut sound);
     assert_eq!(waits(&mut sound), (Some(249), Some(0)));
     // later nothing is left of that, not even of the stop at the end of the line; a stop of its own counts like the others
@@ -370,6 +371,41 @@ fn a_line_that_cuts_off_another_one_starts_later() {
     quiet(&mut sound);
     say(&mut sound);
     assert_eq!(waits(&mut sound), (Some(189), None));
+}
+
+/// A line that ends by itself lets the game stop everything once more, a moment later: the next one starts 60 ms later, or is not heard at all. The game's code
+/// and the message queue of dmime.dll, run by `scripts/reference/probes/audio-music_ends.py`.
+#[test]
+fn the_end_of_a_line_stops_the_next_one() {
+    let (mut swallowed, mut late) = (0, 0);
+    for sequence in vectors(ENDS, "AUDIO_MUSIC_ENDS")
+        .iter()
+        .flat_map(|v| v.as_array().unwrap())
+    {
+        let (mut sound, _) = silent_sound();
+        sound.set_language(0).unwrap();
+        commands(&mut sound);
+        for (i, step) in sequence.as_array().unwrap().iter().enumerate() {
+            match step[0].as_str().unwrap() {
+                "wait" => sound.mix((step[1].as_f64().unwrap() / 1000.0) as f32),
+                "say" => sound.events(&[speech(&step[1], false, false)], false),
+                _ => sound.events(&[SoundEvent::SpeechStop], false),
+            }
+            let (mut start, mut stop) = (None, None);
+            for call in step[2].as_array().unwrap() {
+                match call[0].as_str().unwrap() {
+                    // stopped where it starts: not heard
+                    "stop" => stop = Some(call[1].as_f64().map_or(0, |ms| ms as u32)),
+                    _ => start = Some(call[1].as_f64().unwrap() as u32),
+                }
+            }
+            assert_eq!(waits(&mut sound), (start, stop), "step {i}: {step}");
+            assert_eq!(sound.is_speaking(), step[3] == 1, "step {i}: {step}");
+            swallowed += usize::from(step[0] == "wait" && stop == Some(0));
+            late += usize::from(start.is_some_and(|ms| ms > 129));
+        }
+    }
+    assert!(swallowed >= 10 && late > 100, "{swallowed}, {late}");
 }
 
 #[test]

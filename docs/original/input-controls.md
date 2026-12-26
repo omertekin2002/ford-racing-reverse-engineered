@@ -314,7 +314,7 @@ Per tick for each human car in race state "running" (0x50c96c): 0x498280, 0x512d
 5. Bumps: a_i = g_i ? |W_i.ec| : 0 for the front wheels; if |wheel travel speed (phys wheel +0xf0)| < 0.0001: a_i = 0 when a_i < T*0.5, then a_0 *= -20, a_1 *= 20; otherwise a_0 *= -15, a_1 *= 15.
    If the smaller SCALE_BUMPS of the two surfaces is not 0: both *= clamp01(|car+0x100 / half track width| * 3). add(a_0, a_1).
 
-Send 0x5133e0: other types or control: F = 0. Else F = clamp(F, -1, 1) * strength (profile +198, default 0.666666) and 0x479210: sum += F, n += 1 (n is shared by all players); when 100 ms have passed since the last update: device force = -sum / n (magnitude * 10000), sum = n = 0. F = 0 after each tick.
+Send 0x5133e0: other types or control: F = 0. Else F = clamp(F, -1, 1) * strength (profile +198, default 0.666666) and 0x479210: sum += F, n += 1 (n is shared by all players); when 100 ms have passed since the last update: device force = -sum / n (magnitude * 10000), sum = n = 0. F = 0 after each tick. When the time stops (0x4f8ee0 with 0: pause, F7, focus) 0x4f8d50 adds a force of 0 for each human.
 
 Vectors [emu] (the calls of add; |ve4| 20, speed 20, second gear, all wheels grounded): W.e4 = 0.4 both -> (0.4, 0.4); with W.dc = -1 -> (-0.4, -0.4); W.d8 = 80, W.c8 = 0.1 -> (16, -16); neutral, crank 1 rad, 3000 of 10000 rpm -> (0.25244, 0.25244);
 W.ec = 0.02, travel speed 0 -> (-0.4, 0.4); travel speed 0.01 -> (-0.3, 0.3); W.ec = 0.004, travel 0 -> 0 (T = 0.0166); wheel 0 on surface 3, wheel 1 on 0 -> (-0.2, -0.2).
