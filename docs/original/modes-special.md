@@ -423,10 +423,15 @@ State 0x8e1760. Lap 0x4f6af0: lap++, last = current, best; when lap > laps: +0x1
 - **The drawn line**: JAPBF point by point, 17 more tracks by digest (`ribbons.json`), and 8 or 12 pictures of each.
 - **Camera at a RELAY change**: compared in the whole races, with the change by drafting and by the time limit.
 
+- **Whole pictures** (`fr3-render/tests/pictures-special.rs`, `probes/pictures-special.py`): a pilot drives the running original, and at a few moments of a race and after everything that the rules count the state and the finished picture are taken,
+  drawn as FR3AddOns draws it (3D scene and HUD of the same tick; the loop of the exe itself shows the scene of the tick before under the HUD of the new one). Port: simulation border, HUD and renderer on that state. All six modes with one and with two humans, RACING_BOOST
+  with two, intro and countdown of DRAFTING. In the pictures: target marker, marker of the other human, speed streaks, faded partners and rivals, change of cars, racing line, boost flame and blur, gates, tokens, flying +1 / -1, every banner and bonus.
+  At least 99.99 % of the pixels are within 2 of 255, 99.7 % and more are equal. SANTA1F is the exception: up to 0.3 % differ where leaves of trees lie in one plane, and there the rounding of the depth decides (two parts of 2^24 more depth in the port change as many).
+
 RELAY, seen in the code, not reachable in the shipped races: 0x4f4710 does not test whether 0x4f5010 found the car among the runners. A waiting partner that drove a lap less 90 m before the change (30 s; the shortest such track has 1607 m) would send the event
 with slot -1 and write over the runner of team 1. The port ignores it.
 
 ## 9. Not determined
-- Not seen on the screen of the running game (the original's code in the emulator only): the OVERTAKE streak bonuses and a won OVERTAKE race, a RACELINE burn.
+- Not seen on the screen of the running game (the original's code in the emulator only): the OVERTAKE streak bonuses and a won OVERTAKE race.
 - The network race of section 8 was read from code only; it was not re-checked against the message layer (`multiplayer.md`).
 - The order of opponents (1.3) for fields the menus generate.

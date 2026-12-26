@@ -3,11 +3,11 @@
 A pilot drives the humans (sim-modes-special_whole.py). Every now and then, and whenever the rules have counted something, a few pictures one after the other.
 
   PY=~/.local/share/fr3-tools/venv/bin/python
-  $PY pictures-special.py N OUTDIR [--size 640x480] [--every 400] [--most 12] [--ticks 6000] [--gap 25] RACE[:every=N][:most=N][:ticks=N][:gap=N][:intro=1] ...
+  $PY pictures-special.py N OUTDIR [--size 640x480] [--every 400] [--most 12] [--ticks 6000] [--gap 25] RACE[:every=N][:most=N][:ticks=N][:gap=N][:warm=N][:intro=1] ...
 RACE of RACES here or there; the options behind a name are for this race.
   $PY pictures-special.py thin DIR OUT RACE:TICK[,TICK..] ...     what the crate keeps of a DIR: the warm-up of these pictures, and every 16th pixel of them
 For each race OUTDIR/RACE.bin (world_dump image: state "TICK" after each of these ticks), RACE_TICK.png the picture made of
-it, RACE_TICK.txt the scene file (render-world_pictures.py) and what the HUD takes from the profile. The first WARM pictures of each group have no .png: blur,
+it, RACE_TICK.txt the scene file (render-world_pictures.py) and what the HUD takes from the profile. The first --warm pictures of each group have no .png: blur,
 flares and wheels need them. The test pictures-special.rs of fr3-render draws the same states (FR3_SPECIAL=OUTDIR)."""
 
 import argparse
@@ -172,7 +172,7 @@ def capture(g, name, out, a):
         if t >= due:
             if mode == whole.DRAFTING:
                 g.wf(0x8E10A4, 0.0)  # the distance line is written anew: an image does not have the text
-            for k in range(WARM + SHOTS):
+            for k in range(a.warm + SHOTS):
                 if dump is None:
                     tmp = f"{out}/{name}.snap"
                     g.snapshot(tmp)
@@ -188,7 +188,7 @@ def capture(g, name, out, a):
                 profile = 0x8D9960 + g._u(0x8D9830) * 0x1DC
                 text += f"#hud {g._u(profile + 0xF4)} {g._u(profile + 0xE8)}\n" + messages + slots(g)
                 open(f"{out}/{name}_{t}.txt", "w").write(text)
-                if k >= WARM:
+                if k >= a.warm:
                     seen = g.presented(f"{out}/{name}_{t}.png")[2]
                     assert seen != before, f"tick {t} was not drawn"
                     before = seen
@@ -244,7 +244,7 @@ def thin(folder, out, wanted):
                     continue
                 home = next(k for k, v in memory.items() if k <= start < k + len(v))
                 now[home][start - home : start - home + size] = piece
-            if any(t - WARM - SHOTS < tick <= t for t in ticks):
+            if any(t - 5 < tick <= t for t in ticks):
                 states.append((tick, now))
         kept = Dump.__new__(Dump)
         kept.ranges = [(k, len(v)) for k, v in memory.items()]
@@ -273,6 +273,7 @@ def main():
     p.add_argument("--most", type=int, default=12)
     p.add_argument("--ticks", type=int, default=6000)
     p.add_argument("--gap", type=int, default=25)
+    p.add_argument("--warm", type=int, default=WARM, help="the boost blur feeds on so many pictures before that 3 are not enough: 45")
     p.add_argument("--intro", action="store_true", help="from the loaded race over intro (cut off after 260 ticks) and countdown to GO instead; take --every 40 --most 14")
     options = a = p.parse_args()
     out = os.path.abspath(a.out)
