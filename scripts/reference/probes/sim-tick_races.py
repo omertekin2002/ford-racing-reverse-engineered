@@ -368,7 +368,7 @@ class Helper:
         s, rng = p.s, p.rng
         mode = s._u(s._u(FLOW) + 0x30)
         me = next((i for i, _ in humans(s)), None)
-        every = {4: 90, 5: 90, 6: 45, 9: 40, 10: 40}.get(mode, 200)
+        every = {4: 90, 5: 90, 6: 45, 8: 50, 9: 40, 10: 40}.get(mode, 200)
         if me is None or t % every or t < 60:
             return []
         car = p.numbers.cars[me][3]
@@ -383,18 +383,26 @@ class Helper:
         others = [c for i, (_, _, _, c) in enumerate(p.numbers.cars) if i != me and s._u(s._u(c + 0xC4) + 0x70) & 1]
         if mode == 6:
             target = s._u(0x8E1080 + 0x80)
-            c = next((q[3] for q in p.numbers.cars if target in q), None) or next((c[2] for c in s.cars() if target in c), None)
+            c = next((c for _, phys, _, c in p.numbers.cars if s._u(phys + 0xC) == target), None)
             if not c:
                 return []
             back = rng.choice([3.5, 6.0, 7.0, 8.0, 10.0])
             return at(s._f(c + 0x64) - back / p.length, lateral(c), s._f(c + 0xD4))
+        if mode == 8:
+            entity = s._u(p.numbers.cars[me][1] + 0xC)
+            slot = next((k for k in range(2) if s._u(0x8E1300 + 0x54 + 4 * k) == entity), 0)
+            partner = s._u(0x8E1300 + 0x5C + 4 * slot) if s._u(0x8E1300 + 8 + 4 * slot) else 0
+            c = next((c for _, phys, _, c in p.numbers.cars if partner and s._u(phys + 0xC) == partner), None)
+            if c:  # the partner waits for him: into his slipstream, or he lets the time run out
+                back = rng.choice([4.0, 7.0, 9.0, 400.0])
+                return at(s._f(c + 0x64) - back / p.length, lateral(c), s._f(c + 0xD4)) if back < 100 else []
         if mode in (4, 5):
             before = sorted((s._f(c + 0x64), c) for c in others if s._f(c + 0x64) > total)
             if before:
                 return at(before[0][0] + 8 / p.length, rng.choice([-4.0, 4.0]), s._f(before[0][1] + 0xD4) + 3)
         if mode == 10:
             ahead = [((v - u) % 1.0, w) for kind, flags, w, v in p.tokens() if not flags & 2 and (kind != 4 or rng.random() < 0.1)]
-            ahead = [a for a in ahead if a[0] * p.length > 25]
+            ahead = [a for a in ahead if a[0] * p.length > 25 and u + a[0] < 1]  # not over the line, where the race ends
             if ahead:
                 way, w = min(ahead)
                 return at(total + way - 12 / p.length, w, 25.0)
@@ -413,6 +421,8 @@ class Helper:
         else:
             step = 0.15
         step = min(step, way - 25 / p.length)
+        if mode == 8 and t % 200:
+            return []
         return at(total + step, 0.0, max(speed, 40.0)) if step > 0 else []
 
 
@@ -816,8 +826,8 @@ def live(Game, n, names):
             head = dict(spec, heard=None, **clocks(g, numbers))
             first = numbers.tick()
             d.state("0", g.rd)
-            g.skip_intro()
             g.scripted()
+            intro = spec.get("intro", 0)
             size = [len(r) for r in first]
             crc, low = 0, []
             k, held, bad = 0, {}, None
@@ -826,6 +836,8 @@ def live(Game, n, names):
             with open(WORK + name + ".raw", "rb") as raw:
                 for tick in range(spec["ticks"] + 1):
                     t = tick - 1 - spec["go"]
+                    if tick - 1 == intro:
+                        g.skip_intro()
                     while events and events[0][0] == t:
                         happen(g, numbers, events.pop(0))
                     while k < len(spec["drives"]) and spec["drives"][k][0] == t:

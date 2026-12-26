@@ -16,6 +16,7 @@ Names: car_K        car K of CARDATA.DAT, 1300 ticks after GO, driven in turn cl
        fileend_FILE the line-ups of quick races in GAMEPLAY/FILE to their end
        trackend_T   a whole lap of track T in RACING or RACING_BOOST
        wild_NAME    2500 ticks from the snapshot of one of these three (made with it), driven badly, with cars thrown and put beside the road
+       solo_T       TIMEATTACK on track T, two or three laps; win_solo_T beats the record and drives against the ghost
        fin_NAME     the same race as NAME, but the player's car is put a fifth of a lap on from time to time, so that the race ends (for those whose pilot got stuck)
        win_NAME     the same race as NAME, with help from above, so that the player catches, overtakes, passes gates, takes tokens and wins
        mix_S        drawn by lot with seed S: what the others leave out. The intro runs on or is ended late; camera keys; revving on the
@@ -153,6 +154,10 @@ def mix(seed):
             events.append([t, "throw", i, *(rng.randrange(-24, 25) * 1.0 for _ in "x"), rng.randrange(0, 16) * 1.0, *(rng.randrange(-16, 17) * 1000.0 for _ in "xyzw")])
         elif t > ticks // 2:
             events.append([t, "end"])
+            if seed > 200:  # the camera keys of the results
+                for _ in range(12):
+                    t += rng.randrange(5, 60)
+                    events.append([t, "other"] if rng.random() < 0.4 else [t, rng.choice(["view", "view", "behind"]), rng.randrange(humans), 1])
             ticks = 0  # only one
         t += rng.randrange(15, 260)
     options = dict(
@@ -168,6 +173,10 @@ def lookup(name):
     kind, _, rest = name.partition("_")
     if kind == "wild":
         return wild(rest)
+    if kind == "solo":
+        k = tracks().index(rest)
+        cars = base_names("cars")
+        return base.race(rest, cars[(k * 31 + 5) % len(cars)], "TIMEATTACK", k % 3 + 1, "boost", 2 + k % 2, 0, manual=k % 4 == 2)
     if kind == "win":
         return dict(lookup(rest), help=name, most=20000, every=300, after=200)
     if kind == "fin":
@@ -223,7 +232,8 @@ def sim(snapshot, index=None):
     for i, a in enumerate(SOUNDS):
         s.watch(a, i, places=i == 2)
 
-    # the force goes to DirectInput, which is not there
+    # the force waits for a clock of Windows and goes to DirectInput: they are not there
+    s.ret(0x40B1B0, 0)
     s.wr(0x4792E0, b"\x31\xc0\xc2\x04\x00")
 
     def listening(*a, **k):

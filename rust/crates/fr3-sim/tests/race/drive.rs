@@ -1,6 +1,6 @@
 //! What a player and a probe do to a race before a tick.
 
-use fr3_base::{r, vec3};
+use fr3_base::{Real, r, vec3};
 use fr3_sim::world::CarId;
 use fr3_sim::world::car::control;
 use fr3_sim::world::model::input;
@@ -104,8 +104,12 @@ pub fn happen(w: &mut World, event: &Value, row: &mut i32) {
                 Some(car())
             };
             if let Some(car) = car {
-                let from = if kind == "at" { 0.0 } else { w.cars[car.i()].progress };
-                let laps = (r(from) + v(3)).s();
+                // Python adds the number of the file as it is; a number that is an f32 already must be read as one, as serde_json is not exact to the last bit
+                let laps = if kind == "at" {
+                    v(3)
+                } else {
+                    (r(w.cars[car.i()].progress) + Real::new(event[3].as_f64().unwrap())).s()
+                };
                 create::place_car(w, car, laps, v(4), v(5));
             }
         }
