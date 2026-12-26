@@ -244,7 +244,10 @@ impl Game {
         self.rumble();
         self.sound.mix(self.pacing.frame_dt);
         self.update_flow().await?;
-        self.update_online();
+        if !self.quit && !self.skip {
+            // 0x49a5ba
+            self.update_online();
+        }
         self.note_status();
         if self.quit {
             return Ok(());
@@ -302,7 +305,9 @@ impl Game {
             self.set_tick(0.0);
         }
         self.new_step = false;
-        self.draw(self.pacing.frame_dt, None).await;
+        // pages go on by the real time, the HUD of a race that stands still (a countdown without the focus) by that of the race: not at all
+        let page = matches!(self.flow.show, Show::Page | Show::RaceAndPage);
+        self.draw(if page { self.pacing.frame_dt } else { 0.0 }, None).await;
         let end = self.pacing.end_of_pass(self.host.now(), 0);
         self.wait_until(end).await;
         self.pacing.measure(self.host.now());
@@ -325,7 +330,12 @@ impl Game {
             matches!(self.flow.show, Show::Page | Show::RaceAndPage),
         );
         if let Some(live) = self.live.as_ref().filter(|_| scenes) {
-            picture.race = Some(live.seen(between, &mut self.camera));
+            let mut race = live.seen(between, &mut self.camera);
+            if self.flow.kind == flow::kind::OPTIONS {
+                // 0x4dd740 asks for the kind of game, and that of the options is another one: no names over the cars of a network race behind them
+                race.cars.iter_mut().for_each(|c| c.name = None);
+            }
+            picture.race = Some(race);
             picture.new_step = self.new_step;
             for view in 0..live.draw.views.len() as u8 {
                 list.push(Layer::Raw, Prim::Scene(view));
@@ -432,7 +442,7 @@ impl Game {
         for e in events {
             let pressed = e.phase == Phase::Pressed;
             match e.action {
-                Action::Pause if pressed => self.pause(usize::from(e.player)),
+                Action::Pause if pressed => self.pause(usize::from(e.player), session::pause),
                 Action::SkipIntro if pressed => {
                     if let Some(live) = &mut self.live {
                         session::skip_intro(&mut live.world);

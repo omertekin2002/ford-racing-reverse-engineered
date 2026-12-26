@@ -83,7 +83,7 @@ pub fn update_timer(w: &mut World) {
 }
 
 /// 0x4eb890: a director still plays a sequence.
-fn intro_runs(w: &World) -> bool {
+pub fn intro_runs(w: &World) -> bool {
     w.directors.iter().any(|d| d.sequence_running == 1)
 }
 
@@ -123,6 +123,10 @@ pub fn skip_intro(w: &mut World) {
 ///
 /// The end of the attract demo (0x49a2c0) is the caller's: `flow.stage` becomes [`stage::UI`] and nothing else happens.
 pub fn end_race(w: &mut World) {
+    if w.network.paused {
+        // The host's 90 s are over, or his message comes, behind the pause menu. The original leaves the menu open without its keys, for good (`deviations.md`).
+        multiplayer::resume(w);
+    }
     if w.flow.race_state == race_state::PRE_RACE {
         if w.session.pre_race_timer >= PRE_RACE_TIME {
             skip_intro(w);
@@ -148,12 +152,17 @@ pub fn end_race(w: &mut World) {
     w.output.sounds.push(SoundEvent::Music(Music::Menu));
 }
 
-/// 0x49ef30: the race stands still behind the pause menu: time scale 0, sounds paused, vibration off. False when it does already. A network race goes on
-/// ([`crate::multiplayer`], 0x49f1c0).
+/// 0x49ef00: the key PAUSE. A network race goes on behind the menu ([`crate::multiplayer`], 0x49f1c0), any other one stands still.
 pub fn pause(w: &mut World) -> bool {
     if w.flow.flow == NETWORK {
         return multiplayer::pause(w);
     }
+    stop(w)
+}
+
+/// 0x49ef30: the race stands still behind the pause menu: time scale 0, sounds paused, vibration off. False when it does already. This is also what the
+/// loss of the window's focus does (0x499eee), even in a network race: the others see the car stand where it was.
+pub fn stop(w: &mut World) -> bool {
     if w.session.paused != 0 {
         return false;
     }
@@ -179,8 +188,11 @@ pub fn resume(w: &mut World) {
 }
 
 /// 0x49f080: the race runs again; without vibration, which only CONTINUE switches on.
+///
+/// The original asks for the kind of game: in a network race that was stopped by the focus it then takes the pause back that it never told, and leaves the time
+/// standing for good (seen live; `deviations.md`).
 fn go_on(w: &mut World) {
-    if w.flow.flow == NETWORK {
+    if w.network.paused {
         return multiplayer::resume(w);
     }
     w.session.paused = 0;

@@ -20,9 +20,9 @@ use fr3_sim::{create, session, tick};
 use fr3_ui::Module;
 use fr3_ui::hud::{Hud, HudSettings};
 
-use super::Game;
-use super::flow::{Show, Stage};
+use super::flow::{Show, Stage, kind};
 use super::load::{self, Around, Loader};
+use super::{Game, Page};
 use crate::host::Force;
 
 /// Keys of the free camera (the shipped ini), by DirectInput number.
@@ -193,6 +193,7 @@ impl Game {
         (w.window, w.settings) = (window, settings);
         w.speaking = self.sound.is_speaking();
         let counting = w.session.flags & 1 != 0;
+        let raced = w.flow.stage != session::stage::RACE_OVER;
         live.before.before_tick(&live.draw);
         tick::game_tick(w);
         self.online.game.after_ticks(w);
@@ -205,15 +206,24 @@ impl Game {
             p.camera = w.settings.each_ref().map(|s| s.camera);
         }
         let started = !counting && w.session.flags & 1 != 0;
-        let over = w.flow.stage == session::stage::RACE_OVER;
+        let over = raced && w.flow.stage == session::stage::RACE_OVER;
         self.take_output();
         if started {
             self.set_race_keys();
         }
-        if over && self.flow.stage == Stage::Race {
+        if over {
+            self.close_pause_menu();
             self.flow.go(Stage::RaceOver);
             self.set_keys(Keys::None);
         }
+    }
+
+    /// A network race has ended behind the pause menu or the options that were opened from it: the results take its place.
+    fn close_pause_menu(&mut self) {
+        if self.flow.kind == kind::OPTIONS {
+            self.flow.restore_kind();
+        }
+        self.page = Page::Wanted;
     }
 
     /// The demo has come to the end of its race.
@@ -221,8 +231,13 @@ impl Game {
         self.demo.runs() && (self.live.as_ref()).is_some_and(|l| l.world.flow.stage == session::stage::UI)
     }
 
+    /// The countdown of the race has begun.
+    pub(super) fn is_counting(&self) -> bool {
+        self.live.as_ref().is_some_and(|l| l.world.session.flags & 1 != 0)
+    }
+
     /// The driving keys, or those of a replay (0x4ecc80).
-    fn set_race_keys(&mut self) {
+    pub(super) fn set_race_keys(&mut self) {
         let Some(live) = &self.live else { return };
         let w = &live.world;
         let keys = if w.clock.replay_mode == mode::PLAYING {
@@ -308,6 +323,10 @@ impl Game {
             create::place_car(&mut live.world, own, laps, 0.0, speed);
             state.forced.clear();
         }
+        if let (Some(live), Some(&Force::Left(left))) = (&mut self.live, state.forced.first()) {
+            live.world.network.time_left = left;
+            state.forced.clear();
+        }
         // the cars race on behind the results and change places: the result holds as long as that page is open
         let Some(live) = self
             .live
@@ -321,7 +340,7 @@ impl Game {
             match force {
                 Force::Won(won) => w.flow.results.won = won,
                 Force::Finished(finished) => w.flow.results.finished[0] = finished,
-                Force::Way(..) => {}
+                Force::Way(..) | Force::Left(_) => {}
                 Force::Place(place) => {
                     let Some(own) = w.session.players[0].map(|c| c.i()) else {
                         continue;
@@ -340,10 +359,10 @@ impl Game {
         }
     }
 
-    /// 0x49ef30: the pause menu of a player.
-    pub(super) fn pause(&mut self, player: usize) {
+    /// The pause menu of a player. `stop` is [`session::pause`] or [`session::stop`].
+    pub(super) fn pause(&mut self, player: usize, stop: fn(&mut World) -> bool) {
         let Some(live) = &mut self.live else { return };
-        if !session::pause(&mut live.world) {
+        if !stop(&mut live.world) {
             return;
         }
         self.flow.show = Show::RaceAndPage;
@@ -352,7 +371,7 @@ impl Game {
         } else {
             Module::PauseOptionsPlayer1
         });
-        self.page = super::Page::Wanted;
+        self.page = Page::Wanted;
         self.tell_network();
         self.take_output();
     }
@@ -412,7 +431,7 @@ impl Game {
             return Ok(());
         }
         if live.world.flow.race_state == race_state::RACING {
-            self.pause(0);
+            self.pause(0, session::stop);
         } else {
             session::set_time_scale(&mut live.world, 0.0);
             self.stopped_by_focus = true;

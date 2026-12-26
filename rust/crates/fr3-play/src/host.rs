@@ -43,7 +43,7 @@ pub enum Time {
     Virtual(f64),
 }
 
-/// Changes of the result of a race that is over, for tests of the ways behind a race.
+/// Changes of a race and of its result, for tests of the ways behind a race.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Force {
     /// Results +0: won.
@@ -54,6 +54,8 @@ pub enum Force {
     Place(i32),
     /// The race runs: player 1 is put on the track, laps since the start and m/s.
     Way(f32, f32),
+    /// Seconds that a network race still has behind its first finisher, at the host.
+    Left(f32),
 }
 
 /// The state behind [`Host`].

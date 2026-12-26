@@ -237,6 +237,7 @@ pub(crate) fn pause(w: &mut World) -> bool {
     };
     fade_out(w, own);
     w.network.messages.push(race::Message::Pause);
+    w.network.paused = true;
     w.flow.stage = session::stage::UI;
     let sounds = [SoundEvent::MusicPause, SoundEvent::PauseAll, SoundEvent::Mix];
     w.output.sounds.extend(sounds);
@@ -249,6 +250,7 @@ pub(crate) fn pause(w: &mut World) -> bool {
 pub(crate) fn resume(w: &mut World) {
     let Some(own) = w.session.players[0] else { return };
     w.session.paused = 0;
+    w.network.paused = false;
     w.session.feedback_off[0] = false;
     w.output.sounds.extend([SoundEvent::MusicResume, SoundEvent::ResumeAll]);
     w.flow.stage = session::stage::RACE;

@@ -11,10 +11,11 @@ use fr3_sim::modes::Mode;
 use fr3_sim::multiplayer::packet::{self, CarReport};
 use fr3_sim::multiplayer::race::{Lap, Message, Network, NetworkRace, Place, Role};
 use fr3_sim::multiplayer::{self, NETWORK};
+use fr3_sim::session;
 use fr3_sim::track::ground::Geometry;
 use fr3_sim::track::progress;
 use fr3_sim::world::CarId;
-use fr3_sim::world::race::event;
+use fr3_sim::world::race::{event, race_state};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -78,7 +79,7 @@ fn rules(m: &Loader) -> NetworkRace {
                 time: m.get(at + 0x2c).unwrap(),
             })
             .collect(),
-        messages: Vec::new(),
+        ..NetworkRace::default()
     }
 }
 
@@ -223,4 +224,42 @@ fn files_given_by_hand() {
         println!("{path}");
         check(&std::fs::read(path).unwrap());
     }
+}
+
+fn network_race() -> World {
+    let image = Image::state(include_bytes!("data/japbf_racing.bin"), "60").unwrap();
+    let mut w = World::load(&image).unwrap();
+    w.flow.flow = NETWORK;
+    w.output.sounds.clear();
+    w
+}
+
+/// 0x499eee calls the pause of a race of one computer, also in a network race (seen live, `multiplayer_ends.py focus`): the time stands still, and nobody is told. The
+/// original never lets it go on; the port does.
+#[test]
+fn without_the_focus_the_race_stops() {
+    let mut w = network_race();
+    let own = w.session.players[0].unwrap();
+    assert!(session::stop(&mut w));
+    assert!(!session::stop(&mut w));
+    assert_eq!((w.session.paused, w.clock.time_scale), (1, 0.0));
+    assert_ne!(w.body(own).active, 0);
+    session::resume(&mut w);
+    assert_eq!((w.session.paused, w.clock.time_scale), (0, 1.0));
+    assert_eq!((w.flow.stage, w.network.messages.len()), (session::stage::RACE, 0));
+}
+
+/// The end of the race behind the pause menu of the network game: the original leaves the menu open for good (`multiplayer_ends.py time`), the port takes the pause back.
+#[test]
+fn a_race_ends_behind_the_pause_menu() {
+    let mut w = network_race();
+    let own = w.session.players[0].unwrap();
+    assert!(session::pause(&mut w));
+    assert_eq!((w.session.paused, w.clock.time_scale), (1, 1.0));
+    assert_eq!(w.body(own).active, 0);
+    session::end_race(&mut w);
+    assert_eq!((w.session.paused, w.flow.race_state), (0, race_state::OVER));
+    assert_eq!(w.flow.stage, session::stage::RACE_OVER);
+    assert_ne!(w.body(own).active, 0);
+    assert_eq!(w.network.messages, [Message::Pause, Message::Pause]);
 }

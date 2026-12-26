@@ -14,8 +14,8 @@
 //!
 //! # Use
 //! One [`Game`] for the whole program. In each pass of the main loop, in the order of 0x49a530: [`Game::network_update`] first of all, then input and menus, then
-//! [`Game::update`] with the race if one is loaded, then the ticks, then [`Game::after_ticks`]. While something is loaded [`Game::network_update`] must go on, at least
-//! every few seconds: after 20 s without a sign the others give this computer up.
+//! [`Game::update`] with the race if one is loaded, then the ticks, then [`Game::after_ticks`]. A pass that only follows a load (0x5917bc) leaves out all but
+//! [`Game::network_update`]. While something is loaded nothing runs, as in the original; after 20 s without a sign the others give this computer up.
 //! [`Command`]s are for the gameflow.
 
 pub mod game;

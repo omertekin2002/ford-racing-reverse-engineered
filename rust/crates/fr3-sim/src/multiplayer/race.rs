@@ -89,6 +89,8 @@ pub struct NetworkRace {
     pub time_left: f32,
     /// 0x8e1640.
     pub table: Vec<Place>,
+    /// The pause menu of this computer is open, and the others know it. Not so when the window has lost the focus.
+    pub paused: bool,
     /// To be sent.
     pub messages: Vec<Message>,
 }
@@ -203,6 +205,7 @@ pub fn begin(w: &mut World, network: NetworkRace, collisions: bool) {
     w.network = NetworkRace {
         winner: None,
         time_left: 0.0,
+        paused: false,
         messages: Vec::new(),
         ..network
     };

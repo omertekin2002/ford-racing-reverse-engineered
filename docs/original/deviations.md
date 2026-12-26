@@ -32,5 +32,7 @@ Only crashes, memory corruption and things a rebuild cannot have. One row each: 
 | 0x493586, 0x4922df, 0x4923a2, messages for a member who is not there yet or no longer | a null pointer is read: a computer that joins while the others change car or status crashes | the message is left out |
 | 0x4324aa, 0x4340a0, 0x4927f3, 0x4f7440 | the eleventh computer, the seventeenth session of a search, a message after the host has gone, a fader when none is free: crash | they are left out |
 | 0x430390, a message of the network game of exactly 768, 1536 .. bytes (not seen) | announces one part too many; the stream stands still | the right number |
+| 0x49f120, a network race ends behind the pause menu (the host's 90 s, or his message) | the menu stays without its keys, for good (live) | the pause is taken back and RACE RESULTS opens |
+| 0x49eee8, 0x49f2b0, the window loses the focus in a network race | the race stops on this computer; CONTINUE tells the others of a pause that they never heard of, and the time stands for good (live) | it stops as well; with CONTINUE it goes on, and nobody is told anything |
 | 0x4b3430, a race of the network game begins while the page of the save file opens | the lobby waits one more round | the port's file work takes no time |
 | 0x493060, name of the driver in network games | `Player Name` of the registry key of the game | `--name`; without it `Unnamed Player`, as in the original without the key |

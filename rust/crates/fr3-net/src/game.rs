@@ -342,6 +342,8 @@ impl Game {
         (self.since_report, self.time) = (0.0, 0.0);
         for m in &mut self.members {
             (m.loading, m.reported) = (false, false);
+            // 0x4937c0: the first report of the next race follows none
+            (m.reports, m.times) = Default::default();
         }
     }
 
@@ -742,11 +744,15 @@ impl Game {
         if self.own_status() == status::RACING {
             self.commands.push(Command::LeaveRace);
         }
-        while let Some(id) = self.members.first().map(|m| m.id) {
-            self.remove_member(id, None);
-        }
-        let _ = world;
+        self.remove_members(world);
         self.close();
+    }
+
+    /// 0x4933a0.
+    fn remove_members(&mut self, mut world: Option<&mut World>) {
+        while let Some(id) = self.members.first().map(|m| m.id) {
+            self.remove_member(id, world.as_deref_mut());
+        }
     }
 
     /// 0x493180.
@@ -773,6 +779,7 @@ impl Game {
                     if self.own_status() == status::RACING {
                         self.commands.push(Command::LeaveRace);
                     }
+                    self.remove_members(world);
                     if let Some(s) = &mut self.session {
                         s.leave(false, &mut self.buffers);
                     }
@@ -897,7 +904,9 @@ impl Game {
             }
             kind::COUNTDOWN => {
                 if let Some(w) = world {
-                    race_session::skip_intro(w);
+                    if race_session::intro_runs(w) {
+                        race_session::skip_intro(w);
+                    }
                     race_session::start_countdown(w);
                 }
             }

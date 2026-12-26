@@ -24,6 +24,7 @@
 //! | `size 1280x720` | another size of the window |
 //! | `force won 1` | changes the result of the race that is over: `won`, `finished`, or `place` of player 1, who changes places with that car. For the ways behind a race that a script cannot win |
 //! | `force way 0.99 30` | puts the car of player 1 on the track: laps since the start, m/s |
+//! | `force left 0.5` | the time that the host of a network race still gives the others, s |
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -215,12 +216,17 @@ fn parse(text: &str) -> Result<Vec<Step>, String> {
                     steps.push(Step::Force(Force::Way(number(laps)?, number(speed)?)));
                     continue;
                 }
+                if what == "left" {
+                    let left = value.trim().parse().map_err(|_| format!("{line}: no number"))?;
+                    steps.push(Step::Force(Force::Left(left)));
+                    continue;
+                }
                 let value = value.trim().parse().map_err(|_| format!("{line}: no number"))?;
                 steps.push(Step::Force(match what {
                     "won" => Force::Won(value),
                     "finished" => Force::Finished(value),
                     "place" => Force::Place(value),
-                    _ => return Err(format!("{line}: won, finished or place")),
+                    _ => return Err(format!("{line}: won, finished, place, way or left")),
                 }));
             }
             "size" => {

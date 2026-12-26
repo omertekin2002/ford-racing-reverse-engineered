@@ -121,8 +121,9 @@ impl Status {
             })
         });
         let of_status = |status: i32| self.members.iter().filter(|m| m.status == status).count();
+        let finished = self.members.iter().filter(|m| m.result.1 > 0.0).count();
         json!({
-            "session": self.session, "netMembers": self.members.len(), "netRacing": of_status(2), "netReady": of_status(3),
+            "netFinished": finished, "session": self.session, "netMembers": self.members.len(), "netRacing": of_status(2), "netReady": of_status(3),
             "members": members.collect::<Vec<_>>(),
             "stage": self.stage, "module": self.module, "depth": self.depth, "raceState": self.race_state, "kind": self.kind,
             "single": self.single, "show": self.show, "race": self.race, "paused": self.paused, "demo": self.demo,

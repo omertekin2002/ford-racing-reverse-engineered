@@ -274,3 +274,21 @@ fn sessions_of_the_original() {
     println!("{passes} passes, {datagrams} datagrams, {states} states");
     assert!(passes > 100);
 }
+
+/// 0x4937c0, called by 0x491a90 when a race is taken down: the first report of the next race goes on from nothing, not from the last one of the race before.
+#[test]
+fn reports_are_forgotten_with_the_race() {
+    let mut game = Game::default();
+    let none = Database {
+        cars: Vec::new(),
+        tracks: HashMap::new(),
+        random: Lcg(0),
+        busy: false,
+    };
+    game.create(&mut Lan::default(), Offer::default(), "x", &none).unwrap();
+    let m = &mut game.members[0];
+    (m.reported, m.times, m.reports[1].rpm) = (true, [61.0, 62.0], 900);
+    game.forget_race();
+    let m = &game.members[0];
+    assert_eq!((m.reported, m.times, m.reports), (false, [0.0; 2], Default::default()));
+}

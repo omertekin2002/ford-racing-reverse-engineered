@@ -93,6 +93,15 @@ RACES = dict(
     after_boost=race("JAPBF", "COBRA", "RACING", 2, "boost", laps=2, most=600, before=race("JAPBF", "FORD_GT", "RACING_BOOST", ai=1)),
     line_wild=race("DESAR", "STORMER", "RACELINE", 3, "boost_wild", most=3500),
     draft_ram=race("OVAL2", "FR500", "DRAFTING", 2, "ram", laps=3, most=3000),
+    # two players in the modes that are made for one, to the end (OVERTAKE crashes)
+    split_out=race("OVAL1F", "FORD_GT", "ELIMINATION", 2, laps=3, p2="GT90", ai=4, flow=3),
+    split_duel=race("BEACH2F", "COBRA", "DUEL", 1, p2="SHELBY_GT500", ai=4, flow=3),
+    split_draft=race("OVAL1F", "FORD_GT", "DRAFTING", 1, laps=3, p2="FORD_GT", ai=4, flow=3),
+    split_line=race("BEACH3F", "2006_FORD_GT", "RACELINE", 1, "boost", p2="GT90", ai=4, flow=3),
+    split_relay=race("OVAL1F", "FORD_GT", "RELAY", 2, laps=3, p2="GT90", ai=0, flow=3),
+    split_skills=race("BAYAF", "FORD_GT", "DRIVING_SKILLS", 1, p2="GT90", ai=0, flow=3),
+    split_tokens=race("JAPBF", "COBRA", "SECONDS_OUT", 1, p2="COBRA", ai=0, flow=3),
+    split_attack=race("OVAL1F", "FORD_GT", "TIMEATTACK", 1, laps=3, p2="GT90", ai=0, flow=3),
 )
 
 

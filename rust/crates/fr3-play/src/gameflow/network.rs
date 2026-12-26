@@ -213,7 +213,12 @@ impl Game {
     /// 0x491b40, behind the gameflow.
     pub(super) fn update_online(&mut self) {
         let dt = self.pacing.frame_dt;
+        let counting = self.is_counting();
         let commands = self.with_online(|game, world, garage| game.update(dt, world, garage));
+        if !counting && self.is_counting() {
+            // 0x4ecc3d: the host's message has started the countdown of a guest
+            self.set_race_keys();
+        }
         for command in commands {
             match command {
                 Command::CloseMenu => {
@@ -224,7 +229,6 @@ impl Game {
                 Command::LoadRace => {
                     self.flow.pending = self.network_race();
                     self.flow.go(Stage::Prepare);
-                    self.skip = true;
                 }
                 Command::LeaveRace => self.flow.go(Stage::Abandoned),
             }
