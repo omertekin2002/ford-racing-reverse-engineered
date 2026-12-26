@@ -216,5 +216,5 @@ challenge EX easy d
 challenge FR100 easy d
 challenge PUMA easy d
 
-== drive4   a cup that is raced to its end
-cup 1 d d d
+== drive4   a cup whose last round he drives himself
+cup 1 3 2 d

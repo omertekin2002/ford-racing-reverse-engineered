@@ -312,7 +312,7 @@ are ended with END RACE and get their result by writing the results record.
 | `damaged ..` | save files with a wrong hash, empty, cut in the header or in the records, with a missing piece, without a driver, with a free slot chosen, with results, options and places that do not exist | 30000 | 3 | byte +3 of a record, which nothing writes, stays 0 after a cut file |
 | `others`, `cheated`, `manual` | two and three drivers in one save file, each with his own cup and results, one replaced by a new one; the cheat, then a challenge (880 points) and a cup; cups 4, 5, 7, 8, 9, 11 and 13 also in the places 2 to 6; results that are no better; AUTOSAVE off with SAVE GAME by hand | 76841 | 60 | nothing; save files equal byte for byte |
 | `flags` | a save file whose flags are neither 0 nor 1, with 100 challenges and 9 cups that count and results that do not exist | 8744 | 4 | flags came back as 1; the dots of a result above 3 were lit; TRACK RECORDS shows only rows marked exactly 1 |
-| `drive1` .. `drive3` | races driven with the arrow keys from the start to their own end: DUEL, DRIVING_SKILLS, RACELINE, OVERTAKE, SECONDS_OUT, DRAFTING, RELAY; none was won | 73463 | 7 | nothing |
+| `drive1` .. `drive4` | races driven with the arrow keys from the start to their own end: DUEL, DRIVING_SKILLS, RACELINE, OVERTAKE, SECONDS_OUT, DRAFTING, RELAY and a round of cup 1; none was won | 84364 | 8 (and 2) | nothing |
 
 With `-- --drawn` the port draws every picture, not only the compared ones. Then moving textures, water and fans behind the pages stand as in the original too: FWAY1F behind DRIVER RATING
 differs in 8 pixels instead of 15228. The large differences of walks without it come from there.
