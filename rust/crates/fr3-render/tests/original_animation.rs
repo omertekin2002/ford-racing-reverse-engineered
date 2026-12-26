@@ -1,6 +1,6 @@
 //! Everything that moves on a track, step by step beside the original's 0x464260 and 0x464910, which ran in the emulator
 //! (`scripts/reference/probes/render-world_animation.py`): steps of different length, steps of none, a camera that goes in and out of
-//! the boxes that start objects.
+//! the boxes that start objects, and the race made again in between (`again`, 0x461920).
 
 mod common;
 
@@ -58,6 +58,10 @@ fn get(world: &World, words: &[&str]) -> Vec<f32> {
             let mover = &state.movers[index];
             vec![mover.time, mover.skeleton[0], f32::from(u8::from(mover.visible()))]
         }
+        "pose" => {
+            let rows = state.movers[index].object.matrix.0;
+            rows.iter().flat_map(|row| row[..3].to_vec()).collect()
+        }
         "skeleton" => vec![state.skeletons[index].1],
         other => panic!("{other}"),
     }
@@ -77,6 +81,7 @@ fn compare(renderer: &mut OriginalRenderer, path: &Path) -> Vec<String> {
                 renderer.world_mut().unwrap().animate(n[0], [n[1], n[2], n[3]]);
                 step += 1;
             }
+            "again" => renderer.restart_race(&[]).unwrap(),
             kind => {
                 let mine = get(renderer.world_mut().unwrap(), &words);
                 let original = if kind == "texture" {
@@ -84,10 +89,7 @@ fn compare(renderer: &mut OriginalRenderer, path: &Path) -> Vec<String> {
                 } else {
                     numbers(&words[2..])
                 };
-                // Only the matrix of ROTOR is a product that the port forms in another way.
-                let turned = kind == "motion" && original[1] != 0.0;
-                let limit = if turned { 1e-6 } else { 0.0 };
-                if mine.iter().zip(&original).any(|(a, b)| (a - b).abs() > limit) {
+                if mine != original {
                     differences.push(format!("step {step}: {line}: {mine:?}"));
                 }
             }

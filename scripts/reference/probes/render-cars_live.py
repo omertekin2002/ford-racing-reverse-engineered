@@ -198,9 +198,11 @@ def main():
                     for _ in range(3):
                         g.step(3)
                         time.sleep(0.5)
-                    # a flare whose occlusion query is not finished gets a random word for its count and shines through everything
-                    for _ in range(40):
-                        if not unfinished(g):
+                    # a flare whose occlusion query is not finished gets a random word for its count and shines through everything; the window may show an older picture
+                    clean = 0
+                    for _ in range(120):
+                        clean = 0 if unfinished(g) else clean + 1
+                        if clean == 8:
                             break
                         g.step(1)
                         time.sleep(0.2)
