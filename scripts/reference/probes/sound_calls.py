@@ -184,6 +184,11 @@ def quick_race(game, number, line):
         f.write("\n".join([*text, ":END", ""]))
 
 
+def keep_place(ref):
+    with open(ref.dir + "/pids", "w") as f:
+        f.write(f"0 {os.getpid()}")
+
+
 def main():
     a = sys.argv[1:]
     more = a[a.index("--") + 1 :] if "--" in a else []
@@ -207,6 +212,7 @@ def main():
             with open(script) as f:
                 races = [line[7:] for line in f if line.startswith("# race ")]
             own = Ref(n).game
+            print(f"== {name}", flush=True)
             for i, line in enumerate(races):
                 quick_race(own, i + 1, line)
             try:
@@ -216,11 +222,18 @@ def main():
                 args = ["--pid", str(o.pid), "--script", os.path.abspath(script), "--out", os.path.abspath(f"{out}/{name}"), "--hz", str(hz)]
                 args += ["--save", os.path.abspath(save)] if save else []
                 bad |= subprocess.run([program, *args, *more], cwd=R + "/rust").returncode
+            except (RuntimeError, OSError, AssertionError) as error:
+                print(f"{name}: {error}", flush=True)
+                bad = 1
             finally:
                 Ref(n).stop()
+                # one instance for all scripts: its place stays taken until the last one is done
+                Ref.slot = keep_place
+                keep_place(Ref(n))
                 if races:
                     for i in range(1, 7):
                         shutil.copy(f"{R}/game/DATA/ASCII/GAMEPLAY/QRACE_{i}.DAT", own + "/DATA/ASCII/GAMEPLAY/")
+        os.remove(Ref(n).dir + "/pids")
     sys.exit(bad)
 
 

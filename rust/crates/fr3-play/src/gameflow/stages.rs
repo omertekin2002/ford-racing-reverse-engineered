@@ -115,6 +115,14 @@ impl Game {
         self.loading_picture(Module::LoadingRace).await;
         self.page = Page::Wanted;
         self.make_race().await?;
+        // cars that touch something while they are set down still have the balance of the menus: they are silent
+        if let Some(live) = &mut self.live {
+            let sounds = &mut live.world.output.sounds;
+            let bumps: Vec<_> = sounds
+                .extract_if(.., |s| matches!(s, SoundEvent::Place { .. }))
+                .collect();
+            self.hear(&bumps);
+        }
         self.hear(&[SoundEvent::Balance(Balance::InGame), SoundEvent::Music(Music::Race)]);
         self.take_output();
         let watched = self

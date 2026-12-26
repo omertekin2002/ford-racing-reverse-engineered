@@ -10,6 +10,7 @@ use fr3_audio::original::device::Command;
 use fr3_audio::original::record::Call;
 use fr3_base::Vec3;
 use fr3_play::files::GameFiles;
+use fr3_play::gameflow::Game;
 
 #[path = "../common/mod.rs"]
 mod common;
@@ -67,6 +68,16 @@ pub fn hash(lines: &[String]) -> u16 {
     bytes.fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193)) as u16
 }
 
+/// The names of the port's buffers by their number. The original's are counted emitter by emitter: with two players that is not the order in which they were
+/// made. `name` gives that of a place in this order.
+pub fn names(game: &Game, name: impl Fn(u32) -> Option<String>) -> HashMap<u32, String> {
+    let states = game.sound().mixer().states();
+    (0..)
+        .zip(states)
+        .map(|(i, (id, ..))| (id, name(i).unwrap_or(format!("{i}:"))))
+        .collect()
+}
+
 /// Turns records into lines.
 #[derive(Default)]
 pub struct Port {
@@ -119,10 +130,11 @@ impl Port {
     }
 }
 
-/// Leaves out what makes no difference: music that is stopped when none plays.
+/// Leaves out what makes no difference: music that is stopped when none plays, the end of a boost when none burns.
 #[derive(Default)]
 pub struct Quiet {
     plays: bool,
+    burns: bool,
 }
 
 impl Quiet {
@@ -131,7 +143,11 @@ impl Quiet {
             let stop = line == "music: stop";
             let kept = !stop || self.plays;
             self.plays = !stop && (self.plays || line == "music: next track");
-            kept
+            let burnt = self.burns;
+            if line.starts_with("boost ") {
+                self.burns = line != "boost off";
+            }
+            kept && (burnt || line != "boost off")
         });
     }
 }

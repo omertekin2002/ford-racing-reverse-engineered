@@ -102,6 +102,8 @@ mod linux {
         buffers: HashMap<u32, String>,
         /// The channels in the same order.
         list: Vec<u32>,
+        /// The list of FR3AddOns of buffers that go on after a pause (P:100a7710, 256).
+        resumed: u32,
         forced: Vec<Force>,
     }
 
@@ -181,6 +183,7 @@ mod linux {
                 self.read += count;
             }
             const CREATE: u32 = 2;
+            const DESTROY: u32 = 7;
             let mut out = Vec::new();
             for (i, r) in records.iter().enumerate() {
                 let [number, _, _, _, _, eax, edx, _, _, a @ ..] = *r;
@@ -194,6 +197,9 @@ mod linux {
                     CREATE => {
                         if i == 0 || records[..i].iter().all(|r| r[0] != CREATE) {
                             self.buffers = self.channels();
+                            // Buffers of races before stay in this list when nobody heard them since a pause, until it is full: then all loops begin anew
+                            // after a pause. How soon depends on the addresses that Windows gives to buffers, so it is emptied here.
+                            self.memory.write(self.resumed, &[0; 256]);
                         }
                         continue;
                     }
@@ -237,6 +243,11 @@ mod linux {
                 };
                 out.push(line);
             }
+            let last = records.iter().rev().find(|r| matches!(r[0], CREATE | DESTROY));
+            if last.is_some_and(|r| r[0] == DESTROY) {
+                self.buffers.clear();
+                self.list.clear();
+            }
             out
         }
     }
@@ -274,11 +285,11 @@ mod linux {
         fn force(&mut self, game: &Game) {
             let state = game.host().state();
             for force in &state.forced {
-                match (*force, game.world()) {
-                    (Force::Way(laps, speed), Some(world)) => self.place(world, laps, speed),
-                    (force, _) => self.forced.push(force),
+                if let (Force::Way(laps, speed), Some(world)) = (*force, game.world()) {
+                    self.place(world, laps, speed);
                 }
             }
+            self.forced.clone_from(&state.forced);
             if state.status.module != 58 {
                 return self.forced.clear();
             }
@@ -370,6 +381,14 @@ mod linux {
         }
     }
 
+    /// Where FR3AddOns is.
+    fn plugin(pid: u32) -> Result<u32, String> {
+        let maps = std::fs::read_to_string(format!("/proc/{pid}/maps")).map_err(|e| e.to_string())?;
+        let line = maps.lines().find(|l| l.ends_with("FR3AddOns.asi")).ok_or("no plugin")?;
+        let from = line.split('-').next().unwrap_or_default();
+        u32::from_str_radix(from, 16).map_err(|e| e.to_string())
+    }
+
     fn create_file(name: String) -> Result<std::io::BufWriter<File>, String> {
         File::create(&name)
             .map(std::io::BufWriter::new)
@@ -406,6 +425,7 @@ mod linux {
             read: 0,
             buffers: HashMap::new(),
             list: Vec::new(),
+            resumed: plugin(pid)? + 0xa_7710,
             forced: Vec::new(),
         };
         original.buffers = original.channels();
@@ -447,12 +467,10 @@ mod linux {
             let tick = world.map_or(0, |w| w.ticks);
             let mut theirs = original.calls();
             quiet.filter(&mut theirs);
-            let old = std::mem::replace(
-                &mut names,
-                (original.buffers.values())
-                    .filter_map(|n| Some((n.split(':').next()?.parse().ok()?, n.clone())))
-                    .collect(),
-            );
+            let known: HashMap<u32, String> = (original.buffers.values())
+                .filter_map(|n| Some((n.split(':').next()?.parse().ok()?, n.clone())))
+                .collect();
+            let old = std::mem::replace(&mut names, sounds::names(game, |i| known.get(&i).cloned()));
             let ours = port.calls(&game.sound().take_record(), &old, &names);
             let bits = |v: &[fr3_base::Vec3]| -> Vec<u32> {
                 v.iter().flat_map(|v| [v.x, v.y, v.z]).map(f32::to_bits).collect()
@@ -479,7 +497,7 @@ mod linux {
             for (i, (e, (want, listener))) in game.sound().mixer().sources().zip(original.places()).enumerate() {
                 let own = bits(&[e.position, e.velocity]);
                 if own != want {
-                    let name = names.get(&(i as u32)).cloned().unwrap_or_default();
+                    let name = known.get(&(i as u32)).cloned().unwrap_or_default();
                     report.note(
                         "source",
                         &format!("{name} at {} instead of {}", text(&own), text(&want)),
