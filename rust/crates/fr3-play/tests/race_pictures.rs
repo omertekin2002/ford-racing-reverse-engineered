@@ -3,7 +3,8 @@
 //! game does it, HUD included. At the pictures of the original the whole world and the pixels are compared. The original's pictures come from Mesa's software
 //! rasteriser; the test runs only on one.
 //!
-//! With `FR3_RACE_PICTURES=DIR` it takes the scenes of that folder (`FR3_RACE=a,b` only some), and writes what it has drawn as `NAME_TICK.port.png`.
+//! With `FR3_RACE_PICTURES=DIR` it takes the scenes of that folder (`FR3_RACE=a,b` only some), and writes what it has drawn as `NAME_TICK.port.png`;
+//! with `FR3_RACE_BLIND` it only compares the numbers.
 #![cfg(not(target_arch = "wasm32"))]
 
 #[path = "../../fr3-render/tests/common/mod.rs"]
@@ -26,6 +27,7 @@ use fr3_api::ui2d::{DrawList, Layer, Prim};
 use fr3_base::mem::Image;
 use fr3_career::Career;
 use fr3_render::pipeline::OriginalRenderer;
+use fr3_sim::camera::between::Between;
 use fr3_sim::create::create_race;
 use fr3_sim::draw::race_draw;
 use fr3_sim::tick::game_tick;
@@ -66,6 +68,9 @@ struct Player {
     spec: Value,
     states: Vec<(String, Image)>,
     world: World,
+    /// The world of the picture before.
+    before: World,
+    between: Between,
     hud: Hud,
     settings: HudSettings,
     renderer: Option<OriginalRenderer>,
@@ -74,6 +79,8 @@ struct Player {
     held: Vec<Option<Controls>>,
     keys: Vec<[bool; 2]>,
     row: i32,
+    /// A tick has been made since the last picture.
+    new_step: bool,
 }
 
 impl Player {
@@ -100,7 +107,8 @@ impl Player {
             let mut player = Self::new(device, queue, dir, race, false);
             for tick in 0..player.int("last") {
                 player.act(tick);
-                player.step();
+                player.draw(false);
+                player.tick();
             }
             replay::stop_recording(&mut player.world);
             player.world.recording
@@ -140,16 +148,24 @@ impl Player {
             held: vec![None; world.cars.len()],
             keys: vec![[false; 2]; world.cars.len()],
             row: 13,
+            new_step: false,
+            before: world.clone(),
+            between: Between::default(),
             world,
             states,
             spec,
         };
-        // the live game had already run a few ticks when it was stopped
+        // the live game had already run a few ticks when it was stopped, each with a picture behind it
         for _ in 0..player.int("age") {
-            player.step();
+            player.tick();
+            player.draw(true);
         }
         whole::adopt(&mut player.world, &original);
         player.row = player.int("row") as i32;
+        if let (Some(renderer), Some(sun)) = (&mut player.renderer, player.spec["sun"].as_array()) {
+            // on a track without a sun it is that of the race before
+            renderer.set_sun([0, 1, 2].map(|i| sun[i].as_f64().unwrap() as f32));
+        }
         if player.spec["intro"] == false && player.spec["replay_of"].is_null() && !demo {
             session::skip_intro(&mut player.world);
         }
@@ -199,49 +215,116 @@ impl Player {
         let (_, image) = self.states.iter().find(|s| s.0 == tick.to_string())?;
         let mut want = World::load(image).unwrap();
         race::renumber(&mut want, &self.world.db);
-        let mut d = whole::compare(&self.world, &want);
-        // the image was taken before the picture, which moves the parts of the cars
-        const DRAWN: [&str; 7] = [
+        // the image was taken before the picture, which moves these: there they are those of the picture before
+        const DRAWN: [&str; 6] = [
             ".hubs[",
             ".wheel_spin[",
             ".spoiler",
             ".brake_flare",
             ".visible",
             "car_lights",
-            "clock.rate_index",
         ];
-        d.retain(|d| !DRAWN.iter().any(|b| d.contains(b)));
+        let drawn = |d: &String| DRAWN.iter().any(|b| d.contains(b));
+        let mut d = whole::compare(&self.world, &want);
+        // so are the exhausts' emitters
+        let smoke = |d: &str| {
+            let emitter = d
+                .strip_prefix("effects.particles.emitters[")
+                .and_then(|d| d.split_once(']'));
+            emitter.is_some_and(|(n, _)| {
+                let n: usize = n.parse().unwrap();
+                let own = |c: &fr3_sim::world::Car| c.exhaust_emitters.iter().flatten().any(|e| e.i() == n);
+                self.world.cars.iter().any(own)
+            })
+        };
+        d.retain(|d| {
+            !drawn(d) && !smoke(d) && !d.starts_with("clock.rate_index") && !d.starts_with("clock.replay_rate_index")
+        });
+        d.extend(whole::compare(&self.before, &want).into_iter().filter(drawn));
         Some(d)
     }
 
-    /// The picture of the present state, then a tick.
-    fn step(&mut self) {
+    /// The picture of the present state. Without `filled` nothing is drawn, for speed.
+    fn draw(&mut self, filled: bool) {
         let w = &mut self.world;
         let mut list = DrawList::default();
-        let draw = race_draw(w);
+        let mut draw = race_draw(w);
         for view in 0..draw.views.len() as u8 {
             list.push(Layer::Raw, Prim::Scene(view));
         }
-        self.hud.draw(w, self.settings, w.clock.tick_dt, &mut list);
-        if let Some(renderer) = &mut self.renderer {
-            let view = self.target.create_view(&Default::default());
-            renderer.draw(&view, self.size, Some(&draw), true, &list);
+        if let Some(part) = self.spec["part"].as_f64() {
+            // units of 0.1 ms in a tick of this row
+            self.between.place(&mut draw, part as f32, 165);
         }
+        // the plugin counts the time from its first tick or picture on
+        let dt = if std::mem::take(&mut self.new_step) {
+            w.clock.tick_dt
+        } else {
+            draw.animation_dt = 0.0;
+            0.0
+        };
+        self.hud.draw(w, self.settings, dt, &mut list);
+        if let Some(renderer) = self.renderer.as_mut().filter(|_| !filled) {
+            // only what goes on from picture to picture
+            let eye = draw.views[0].camera.pos;
+            let dt = if dt > 0.0 { draw.animation_dt } else { 0.0 };
+            renderer.world_mut().unwrap().animate(dt, [eye.x, eye.y, eye.z]);
+        } else if let Some(renderer) = &mut self.renderer {
+            let view = self.target.create_view(&Default::default());
+            renderer.draw(&view, self.size, Some(&draw), dt > 0.0, &list);
+        }
+    }
+
+    /// Phases of the texture transforms.
+    fn phases(&mut self) -> Vec<Option<f32>> {
+        let world = self.renderer.as_mut().and_then(|r| r.world_mut());
+        let motions = world.map(|w| w.animations.motions.iter().map(|m| m.map(|m| m.1)).collect());
+        motions.unwrap_or_default()
+    }
+
+    fn tick(&mut self) {
+        let w = &mut self.world;
         w.clock.rate_index = self.row;
+        self.between.before_tick(&race_draw(w), w.clock.frozen == 0);
+        self.before.clone_from(w);
         game_tick(w);
+        self.new_step = true;
         w.output = fr3_sim::world::Output::default();
     }
 }
 
 /// Drives a scene.
 fn play(device: &wgpu::Device, queue: &wgpu::Queue, dir: &Path, name: &str, write: bool) -> Vec<Compared> {
-    let mut player = Player::new(device, queue, dir, name, true);
+    let mut player = Player::new(device, queue, dir, name, std::env::var_os("FR3_RACE_BLIND").is_none());
     let mut out = Vec::new();
     for tick in 0..player.int("last") {
         player.act(tick);
         let numbers = player.compare(tick);
-        player.step();
-        let Some(numbers) = numbers else { continue };
+        // flares and blur look back at the pictures before
+        const WARM: i64 = 10;
+        let soon = |t: i64| player.states.iter().any(|s| s.0 == t.to_string());
+        let whole = tick == 0 || player.spec["whole"] == true;
+        let filled = whole || (tick..tick + WARM).any(soon);
+        player.draw(filled);
+        let phases = player.phases();
+        player.tick();
+        let Some(mut numbers) = numbers else { continue };
+        // where water and signs are goes on with the pictures
+        let theirs = player.spec["phases"][tick.to_string()].as_array().into_iter().flatten();
+        for (i, (ours, theirs)) in phases.iter().zip(theirs).enumerate() {
+            if ours.is_some_and(|p| p != theirs.as_f64().unwrap() as f32) {
+                numbers.push(format!("phase {i}: {ours:?} {theirs}"));
+            }
+        }
+        if player.renderer.is_none() {
+            println!(
+                "{name} {tick} (GO {:+}): {} numbers differ",
+                tick - player.int("go"),
+                numbers.len()
+            );
+            numbers.iter().take(40).for_each(|l| println!("   {l}"));
+            continue;
+        }
         let path = dir.join(format!("{name}_{tick}.png"));
         let port = common::pixels(device, queue, &player.target);
         if write {

@@ -43,7 +43,7 @@ def scene(track, car, mode="RACING", style="clean", ticks=600, events=(), replay
     return dict(out, race=race, style=style, row=13, ticks=ticks, events=list(events), intro=intro, camera=camera, units=units, whole=whole, shots=[s for s in shots if s <= ticks])
 
 
-# events, by tick after GO: view (key CHANGE_VIEW), behind 1 / 0 (key LOOK_BEHIND down, up), and those of sim-tick_races.py
+# events, by tick after GO (numbers that single precision has exactly): view (key CHANGE_VIEW), behind 1 / 0 (key LOOK_BEHIND down, up), and those of sim-tick_races.py
 VIEWS = [[t, "view"] for t in (121, 241, 361, 481, 540)]
 BACK = [[90, "behind", 1], [130, "behind", 0], [210, "view"], [270, "view"], [330, "view"], [390, "view"], [450, "behind", 1], [500, "behind", 0]]
 CRASH = [[120, "throw", 0, 9.0, 3.0, 0.0, 6000.0, 4000.0, 0.0], [260, "throw", 0, -6.0, 6.0, 9000.0, 0.0, 9000.0, 14.0]]
@@ -51,16 +51,16 @@ CRASH = [[120, "throw", 0, 9.0, 3.0, 0.0, 6000.0, 4000.0, 0.0], [260, "throw", 0
 
 def finish(laps, at=150):
     """Player 1 just before the last line."""
-    return [[at, "place", 0, laps - 0.02, 0.0, 40.0]]
+    return [[at, "place", 0, laps - 0.015625, 0.0, 40.0]]
 
 
 SCENES = dict(
     japan=scene("JAPBF", "COBRA", intro=True, events=VIEWS),
     snow=scene("ALASBF", "F150", style="wild", events=BACK),
-    oval_out=scene("OVAL1F", "FORD_GT", "ELIMINATION", "slow", laps=4, ticks=1500, units=1, events=[[60, "place", 0, 0.7, 0.0, 30.0]], shots=(10, 100, 250, *range(400, 1501, 100))),
+    oval_out=scene("OVAL1F", "FORD_GT", "ELIMINATION", "slow", laps=4, ticks=1500, units=1, events=[[60, "place", 0, 0.6875, 0.0, 30.0]], shots=(10, 100, 250, *range(400, 1501, 100))),
     duel=scene("DTOWN1F", "SHELBY_GT500", "DUEL", "ram", ticks=480, ai=["GT90"], laps=1),
     night=scene("NTOWN1F", "MUSTANG_GTR", style="boost", camera=1, ticks=480),
-    attack=scene("TMONZA", "FORD_GT", "TIMEATTACK", laps=3, ai=0, ticks=780, events=[[60, "place", 0, 0.99, 0.0, 40.0], [300, "place", 0, 0.99, 0.0, 40.0]]),
+    attack=scene("TMONZA", "FORD_GT", "TIMEATTACK", laps=3, ai=0, ticks=780, events=[[60, "place", 0, 0.984375, 0.0, 40.0], [300, "place", 0, 0.984375, 0.0, 40.0]]),
     desert=scene("DESB", "BRONCO_66", style="props", ticks=600, units=1),
     jungle=scene("JUNGC", "EXPLORER", flow=2, fr_type=3, ticks=600),
     bayou=scene("BAYAF", "46_CONVERTIBLE", camera=2, ticks=480),
@@ -86,6 +86,14 @@ SCENES = dict(
     replay_snow=scene("ALASAF", "F250SD", style="wild", ticks=420, replay=[]),
     replay_town=scene("NTOWN2R", "INDIGO", style="ram", ticks=420, replay=[]),
     halfway=dict(scene("PACCR", "COBRA", style="wild", ticks=480, events=VIEWS), part=0.5),
+    # wide pictures
+    wide_snow=scene("ALASCR", "ESCORT_RS_RALLY", style="boost", ticks=360),
+    wide_bayou=scene("BAYC", "GALAXY_64", ticks=360, camera=1),
+    wide_night=scene("NTOWN3F", "FOCUS_FR200", style="wild", ticks=360),
+    wide_oval=scene("OVAL2", "TAURUS_STOCK_A", "ELIMINATION", laps=4, ticks=360, units=1),
+    wide_desert=scene("DESCF", "PUMA_RALLY", style="wild", ticks=360, events=BACK),
+    wide_duel=scene("SPRING", "GT90", "DUEL", "ram", ticks=360, ai=["INDIGO"], laps=1),
+    wide_replay=scene("ICEAF", "BRONCO", style="wild", ticks=300, replay=[]),
     # the attract demo: the first one of the program is AM_1
     demo=dict(scene("ALASCF", "", ticks=700), race=dict(demo=True, difficulty=1)),
 )
@@ -120,7 +128,8 @@ def own_pictures(g, on):
 
 
 def between(g, part):
-    """Every picture shows cars and cameras at this part of the way from step to step, whatever the clock says; None: as it was. In the place of the arithmetic at P:85a9."""
+    """The plugin makes one picture behind every step, whatever the clock says, with cars and cameras at this part of the way from the step before; None: as it was.
+    (Later, at the gate, the places before the step are gone.) In the place of the arithmetic at P:85a9 and of the questions for the time at P:bb95 and P:bc00."""
     at, one = plugin(g) + 0x85A9, struct.pack("<I", plugin(g) + 0x38BF8)
     code = b"\x90" * 6 + b"\xf3\x0f\x10\x15" + one + b"\xc7\x04\x24" + struct.pack("<f", part or 0.0) + b"\xf3\x0f\x10\x1c\x24"
     code += b"\xe9" + struct.pack("<i", 0xBF - len(code) - 5)
@@ -129,6 +138,8 @@ def between(g, part):
         g.wr(at, code)
     else:
         g.wr(at, g.kept)
+    g.patch(plugin(g) + 0xBB95, *(b"\xeb\x10", b"\x3b\x1d")[:: 1 if part is not None else -1])
+    g.patch(plugin(g) + 0xBC00, *(b"\xeb\x03", b"\xe9\x3e")[:: 1 if part is not None else -1])
 
 
 def drawing(g, on):
@@ -200,6 +211,9 @@ def demo(s, name, spec, out, size):
     s.wait(lambda: s._u(0x8D9780) == 1 and s.race_state == 2 and s.ui == 3, 90, "demo")
     s.freeze()
     film(s, name, dict(spec, go=0), out, size)
+    s.call(0x49A2C0)
+    s.run()
+    s.wait(lambda: s._u(0x8D9780) == 0 and s.ui == 4, 60, "end of the demo")
 
 
 def film(s, name, spec, out, size):
@@ -213,12 +227,15 @@ def film(s, name, spec, out, size):
     g.snapshot(tmp)
     dump = Dump(tmp)
     shutil.rmtree(tmp)
-    head = dict(spec, size=list(map(int, size.split("x"))), phases=dict(start=phases(g)), **races.clocks(g, numbers))
+    head = dict(spec, size=list(map(int, size.split("x"))), phases=dict(start=phases(g)), sun=g._f(0x894DEC, 3), **races.clocks(g, numbers))
     dump.state("start", g.rd)
     g.scripted()
-    own_pictures(g, False)
-    if "part" in spec:
+    part = "part" in spec
+    if part:
         between(g, spec["part"])
+        g.drawing(True)
+    else:
+        own_pictures(g, False)
     g.stepped = 0.0
     if not spec["intro"] and not replay:
         g.skip_intro()
@@ -254,13 +271,16 @@ def film(s, name, spec, out, size):
             g.controls(c, throttle=a, brake=b, steer=w, boost=m, handbrake=h)
         if shot:
             dump.state(str(n), g.rd)
-        drawing(g, spec["whole"] or any(is_shot(n + k) for k in range(WARM + 1)))
-        picture(g, draw)
+        if not part:
+            drawing(g, spec["whole"] or any(is_shot(n + k) for k in range(WARM + 1)))
+            picture(g, draw)
         if shot:
             now = g.presented(f"{out}/{name}_{n}.png")[2]
             seen.append([n, now != before])
             before = now
             head["phases"][n] = phases(g)
+        if part:
+            drawing(g, any(is_shot(n + 1 + k) for k in range(WARM + 1)))
         g.step(1)
         g.stepped = time.time()
         n += 1
@@ -270,9 +290,10 @@ def film(s, name, spec, out, size):
     with open(f"{out}/{name}.json", "w") as f:
         json.dump(head, f, separators=(",", ":"))
     drawing(g, True)
-    own_pictures(g, True)
-    if "part" in spec:
+    if part:
         between(g, None)
+    else:
+        own_pictures(g, True)
     g.scripted(False)
     print(name, f"GO {go}, {n} ticks, {len(seen)} pictures, unchanged {same}, state {g.race_state}", flush=True)
 
