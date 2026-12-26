@@ -74,7 +74,7 @@ that name (all LODs). Wheel order: 0 front left, 1 front right, 2 back left, 3 b
     wheel.x = 0;  wheel.roll = 0;  wheel.brightness = sat(st[0x280 + 4w])
     child WHEEL_MOVING visible when |wheel rpm (W+0xc4)| > 200.0 (0x55d1d4), else child WHEEL_STATIC visible   (per wheel)
 
-(200 and the 25 m/s of 3.6 are read from the exe and from the running game.) There is no other blur. `[5921d8]` != 0 forces the **static** mesh on every wheel of every car but the ghost's (0x4dc84d..0x4dc866, `probes/sim-modes_pause.py`): it is 1 while a race stands behind the pause menu (0x49ef30, not the pause of a network race, 0x49f1c0). Brightness scales only surfaces with flag 0x01 (glowing brake discs, additive). `st+0x280` is only ever
+(200 and the 25 m/s of 3.6 are read from the exe and from the running game.) There is no other blur. `[5921d8]` != 0 forces the **static** mesh on every wheel of every car but the ghost's (0x4dc84d..0x4dc866, `probes/sim-modes_pause.py`; live, `sim-modes_pause_live.py`: ENGAF, 24 wheels of 426 to 1298 rpm all show WHEEL_STATIC behind the menu and WHEEL_MOVING again after CONTINUE): it is 1 while a race stands behind the pause menu (0x49ef30, not the pause of a network race, 0x49f1c0). Brightness scales only surfaces with flag 0x01 (glowing brake discs, additive). `st+0x280` is only ever
 written as 0 (record reset `4fda80`); live, it stayed exactly 0 through 40 ticks of full braking from 126 km/h. So those surfaces always add black: **the glow never shows; skip them**.
 
 ### 3.3 Suspension arms (`4dc570`; only 3 car folders have them)
