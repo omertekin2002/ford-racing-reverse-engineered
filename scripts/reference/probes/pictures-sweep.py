@@ -36,7 +36,7 @@ def spec(k):
         laps=1,
         ai=six[1:],
         intro=True,
-        camera=k % 4,
+        camera=1 + k % 3,
         shots=(2, 90),
     )
 

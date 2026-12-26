@@ -54,6 +54,7 @@ def main():
                 g.shot(f"{sys.argv[2]}{i}.png")
         finally:
             g.stop()
+            reg("delete", KEY)  # the copy of the registry stays for the next one with this number
 
 
 WORDS = {
