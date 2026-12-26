@@ -5,7 +5,8 @@
 //!
 //! `FR3_SOAK="seconds=600 seed=7 draw=1"` plays longer than the test does by itself, and with `draw=1` on the real graphics card;
 //! `from=100` begins with that race of the plan, and after one of `playful=3` races the player stays in the menus for a while,
-//! of `sparse=4` pictures of a race one is drawn, with `long=900` each race goes on for so many seconds, and
+//! of `sparse=4` pictures of a race one is drawn, with `long=900` each race goes on for so many seconds, with `fixed=1`
+//! the window stays 640x480, and
 //! with `damaged=1` every session has a save file with wrong numbers, and with `calm=1` the player only drives, so that the races of the plan follow each other quickly. After each race a line
 //! tells its place in the plan, the memory, and the processor time per tick and picture.
 #![cfg(target_os = "linux")]
@@ -250,6 +251,7 @@ struct Task {
     sparse: usize,
     long: f64,
     calm: bool,
+    fixed: bool,
     damaged: bool,
 }
 
@@ -270,6 +272,8 @@ struct Hands {
     long: f64,
     /// Nothing that opens the pause menu: only the car is driven.
     calm: bool,
+    /// The window stays 640x480.
+    fixed: bool,
     held: BTreeMap<u8, f64>,
     /// What the player wants now: until when to play about in the menus, and when to end the race.
     play_until: f64,
@@ -332,7 +336,7 @@ impl Hands {
     /// Devices, window, clock.
     fn surroundings(&mut self, host: &Host, dice: &mut Dice) {
         let mut state = host.state_mut();
-        if dice.one_in(40) {
+        if !self.fixed && dice.one_in(40) {
             state.window = dice.pick(&SIZES);
         }
         if !self.calm && dice.one_in(60) || self.gone && dice.one_in(3) {
@@ -577,7 +581,7 @@ fn session(task: Task, plan: &Arc<Mutex<Plan>>, beat: &AtomicU64) -> usize {
         (device, queue)
     };
     let (mut device, queue) = open();
-    let mut size = dice.pick(&SIZES);
+    let mut size = if task.fixed { SIZES[0] } else { dice.pick(&SIZES) };
     let mut target = target_of(&device, size);
     let renderer = OriginalRenderer::new(&device, &queue, FORMAT, files.get.clone());
     let files_of_renderer = files.get.clone();
@@ -615,6 +619,7 @@ fn session(task: Task, plan: &Arc<Mutex<Plan>>, beat: &AtomicU64) -> usize {
         playful: task.playful,
         long: task.long,
         calm: task.calm,
+        fixed: task.fixed,
         held: BTreeMap::new(),
         // a damaged driver goes through the menus first
         play_until: if damaged { 100.0 } else { 0.0 },
@@ -810,6 +815,7 @@ fn many_races_and_pages() {
             sparse: number("sparse", 1) as usize,
             long: number("long", 0) as f64,
             calm: number("calm", 0) == 1,
+            fixed: number("fixed", 0) == 1,
             damaged: number("damaged", 0) == 1,
         };
         eprintln!("session {turn}");
