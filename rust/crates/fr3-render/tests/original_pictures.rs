@@ -89,7 +89,7 @@ fn pictures_equal_screenshots_of_the_original() {
         }
         let [equal, close] = compare(&mut renderer, &device, &queue, name);
         println!("{name}: {equal:.4} equal, {close:.4} within 2");
-        failed |= equal < 0.96 || close < 0.9995;
+        failed |= equal < 0.995 || close < 0.9998;
     }
     assert!(!failed);
 }

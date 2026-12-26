@@ -207,6 +207,14 @@ impl Animations {
         state
     }
 
+    /// The same race is made again (0x461920). Only the frame textures count their time anew (0x462cc0), and they keep the picture that they show; everything else
+    /// goes on.
+    pub fn restart(&mut self) {
+        for frame in &mut self.frames {
+            (frame.timer, frame.index) = (0.0, 0);
+        }
+    }
+
     fn pose_skeletons(&mut self, set: &ModelSet) {
         for ((shape, time, _), palette) in self.skeletons.iter().zip(&mut self.palettes) {
             *palette = Object::skeleton(set, *shape, *time);

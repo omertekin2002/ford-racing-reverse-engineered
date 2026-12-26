@@ -1,7 +1,7 @@
-//! Matrices of the renderer: rows right, up, forward, translation; a vector is multiplied from the left. Products are
-//! formed in double precision and stored as `f32`, which is as close to the original's x87 as a picture can show.
+//! Matrices of the renderer: rows right, up, forward, translation; a vector is multiplied from the left. The arithmetic is that of the original (`fr3_base::num`), bit
+//! for bit: on the ground near the camera a corner that is off by the last bit moves the texture by a visible step.
 
-use fr3_base::Mat;
+use fr3_base::{Mat, Vec3, Vec4, r};
 
 /// A 4x4 matrix in the original's layout.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -21,9 +21,9 @@ impl M4 {
     pub fn then(&self, other: &Self) -> Self {
         Self(self.0.map(|row| {
             std::array::from_fn(|c| {
-                (0..4)
-                    .map(|i| f64::from(row[i]) * f64::from(other.0[i][c]))
-                    .sum::<f64>() as f32
+                // 0x42c5b0 stores every partial sum
+                let sum = (r(row[0]) * other.0[0][c]).s();
+                (1..4).fold(sum, |sum, i| (r(row[i]) * other.0[i][c] + sum).s())
             })
         }))
     }
@@ -34,26 +34,20 @@ impl M4 {
         std::array::from_fn(|r| std::array::from_fn(|c| self.0[c][r]))
     }
 
-    /// From three angles in radians and a position (0x42a410). An angle of 0 is exact.
+    /// From three angles in radians and a position (0x42a410).
     pub fn from_angles(a: f32, b: f32, c: f32, position: [f32; 3]) -> Self {
-        let ((s1, c1), (s2, c2), (s3, c3)) = (f64::from(a).sin_cos(), f64::from(b).sin_cos(), f64::from(c).sin_cos());
-        let [x, y, z] = position;
-        Self([
-            [
-                (s3 * s1 * s2 + c3 * c1) as f32,
-                (-s3 * c2) as f32,
-                (s3 * c1 * s2 - c3 * s1) as f32,
-                0.0,
-            ],
-            [
-                (s3 * c1 - c3 * s1 * s2) as f32,
-                (c3 * c2) as f32,
-                (-(s3 * s1) - c3 * c1 * s2) as f32,
-                0.0,
-            ],
-            [(c2 * s1) as f32, s2 as f32, (c2 * c1) as f32, 0.0],
-            [x, y, z, 1.0],
-        ])
+        Self::from(&Mat::from_angles(a, b, c, vec3(position)))
+    }
+
+    /// The upper left 3x3 part and the position, without the last column.
+    fn narrow(&self) -> Mat {
+        let [right, up, forward, pos] = self.0.map(|[x, y, z, _]| Vec3::new(x, y, z));
+        Mat {
+            right,
+            up,
+            forward,
+            pos,
+        }
     }
 
     /// Position.
@@ -70,20 +64,20 @@ impl M4 {
         m
     }
 
-    /// `p * self` with translation.
+    /// `p * self` with translation (0x42c5b0).
     pub fn transform(&self, p: [f32; 3]) -> [f32; 3] {
-        let r = self.rotate(p);
-        std::array::from_fn(|c| r[c] + self.0[3][c])
+        let [x, y, z] = p;
+        array(self.narrow().combine(Vec4 { x, y, z, w: 1.0 }))
     }
 
     /// `v * self` without translation (0x42c510).
     pub fn rotate(&self, v: [f32; 3]) -> [f32; 3] {
-        std::array::from_fn(|c| (0..3).map(|i| f64::from(v[i]) * f64::from(self.0[i][c])).sum::<f64>() as f32)
+        array(self.narrow().rotate(vec3(v)))
     }
 
     /// `v` in the axes of this matrix: the dot products with its rows (0x42c6d0).
     pub fn rotate_back(&self, v: [f32; 3]) -> [f32; 3] {
-        std::array::from_fn(|r| dot(v, [self.0[r][0], self.0[r][1], self.0[r][2]]))
+        array(self.narrow().unrotate(vec3(v)))
     }
 
     /// Inverse of a matrix of any scale (0x435470).
@@ -112,39 +106,40 @@ impl M4 {
 
 impl From<&Mat> for M4 {
     fn from(m: &Mat) -> Self {
-        let row = |v: fr3_base::Vec3, w| [v.x, v.y, v.z, w];
+        let row = |v: Vec3, w| [v.x, v.y, v.z, w];
         Self([row(m.right, 0.0), row(m.up, 0.0), row(m.forward, 0.0), row(m.pos, 1.0)])
     }
 }
 
-/// Dot product.
+fn vec3([x, y, z]: [f32; 3]) -> Vec3 {
+    Vec3::new(x, y, z)
+}
+
+fn array(v: Vec3) -> [f32; 3] {
+    [v.x, v.y, v.z]
+}
+
+/// Dot product (0x42b8f0).
 pub fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
-    (0..3).map(|i| f64::from(a[i]) * f64::from(b[i])).sum::<f64>() as f32
+    vec3(a).dot(vec3(b)).s()
 }
 
 /// Cross product (0x42b950).
 pub fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    let [ax, ay, az] = a.map(f64::from);
-    let [bx, by, bz] = b.map(f64::from);
-    [
-        (ay * bz - az * by) as f32,
-        (az * bx - ax * bz) as f32,
-        (ax * by - ay * bx) as f32,
-    ]
+    array(vec3(a).cross(vec3(b)))
 }
 
 /// Difference.
 pub fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    std::array::from_fn(|i| a[i] - b[i])
+    std::array::from_fn(|i| (r(a[i]) - b[i]).s())
 }
 
-/// Length.
+/// Length (0x42b830).
 pub fn length(v: [f32; 3]) -> f32 {
-    v.iter().map(|x| f64::from(*x) * f64::from(*x)).sum::<f64>().sqrt() as f32
+    vec3(v).length().s()
 }
 
-/// Unit vector; zero stays zero.
+/// Unit vector; zero stays zero (0x42b6d0).
 pub fn normalise(v: [f32; 3]) -> [f32; 3] {
-    let l = length(v);
-    if l == 0.0 { v } else { v.map(|x| x / l) }
+    array(vec3(v).unit())
 }

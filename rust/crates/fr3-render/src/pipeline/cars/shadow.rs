@@ -299,8 +299,12 @@ impl Shadows {
                 continue;
             };
             // Only ground that was drawn (0x449190).
-            let from_eye = sector.matrix.at(sub(sector.matrix.position(), view.eye()));
-            if !view.sees_box(&from_eye, mesh.bounds, mesh.radius) {
+            if !view.sees_box(
+                &sector.matrix,
+                view.to_view(sector.matrix.position()),
+                mesh.bounds,
+                mesh.radius,
+            ) {
                 continue;
             }
             let at = sector.matrix.position();

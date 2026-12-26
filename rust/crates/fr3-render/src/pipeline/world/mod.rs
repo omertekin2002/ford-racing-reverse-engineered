@@ -16,11 +16,12 @@ pub mod post;
 use std::sync::Arc;
 
 use fr3_api::draw::{PropDraw, PropModel};
+use fr3_base::r;
 
 use super::Files;
 use super::gpu::{Frame, Gpu, Sampler, TexId};
 use super::math::M4;
-use super::model::ModelSet;
+use super::model::{ModelSet, Placed};
 use super::object::{Lighting, Look, Object, ObjectQueue, Scene, Translucents};
 use super::view::{Fog, View, ViewKind};
 use animate::Animations;
@@ -79,7 +80,7 @@ pub struct Lights {
 
 /// Colour as bytes, cut, and back.
 fn bytes(c: [f32; 4]) -> [f32; 4] {
-    c.map(|x| f32::from((x * 255.0) as i32 as u8) * (1.0 / 255.0))
+    c.map(|x| (r(f32::from((r(x) * 255.0).to_i32() as u8)) * (1.0f32 / 255.0)).s())
 }
 
 impl Lights {
@@ -381,6 +382,10 @@ impl World {
         let set = &self.scene.set;
         let main = view.kind == ViewKind::Main;
         let walls = self.grid.walls(view);
+        // The list of a cell has the object that came last at its head.
+        let props: Vec<_> = (props.iter().rev().filter(|p| p.visible))
+            .filter_map(|p| Some((p, self.prop_home(&p.model)?)))
+            .collect();
         let detail_range = (self.grid.detail_far + self.grid.size) / view.distance_factor.abs();
         for visible in cells {
             let cell = self.grid.cell(visible.index);
@@ -396,14 +401,12 @@ impl World {
                     queue.add(view, self.present(scenery));
                 }
             }
-            // The list of a cell has the object that came last at its head.
-            for prop in props.iter().rev().filter(|p| p.visible) {
-                let place = [prop.matrix.pos.x, prop.matrix.pos.y, prop.matrix.pos.z];
-                if self.grid.cell_at(place) == Some(visible.index)
+            for (prop, home) in &props {
+                if self.grid.cell_at(*home) == Some(visible.index)
                     && let Some(shape) = self.prop_shape(&prop.model)
                 {
                     let mut object = Object::new(&self.scene, shape, M4::from(&prop.matrix));
-                    object.light = self.light_at(place);
+                    object.light = self.light_at(*home);
                     queue.add(view, object);
                 }
             }
@@ -427,21 +430,37 @@ impl World {
         }
     }
 
-    /// Shape of a movable object that belongs to the track file. An object of several parts lists them as placed
-    /// objects of the kind `FRAGMENT` (0x465140, 0x465240).
+    /// Shape of a movable object that belongs to the track file.
     fn prop_shape(&self, model: &PropModel) -> Option<usize> {
         let set = &self.scene.set;
         let record = |n: &u32| set.shapes[self.objects_shape?].placed.get(*n as usize);
         match model {
             PropModel::Track(n) => Some(record(n)?.shape),
+            PropModel::TrackPart(n, part) => Some(self.fragment(record(n)?.shape, *part)?.shape),
+            _ => None,
+        }
+    }
+
+    /// Where a movable object of the track file stands when the race begins (0x464040). Its cell (0x4641b0) and its light (0x464a00) are those of this place, wherever
+    /// a car has thrown it.
+    fn prop_home(&self, model: &PropModel) -> Option<[f32; 3]> {
+        let placed = |n: &u32| self.scene.set.shapes[self.objects_shape?].placed.get(*n as usize);
+        match model {
+            PropModel::Track(n) => Some(placed(n)?.position),
             PropModel::TrackPart(n, part) => {
-                let fragment = set.links.iter().position(|l| l == "FRAGMENT")?;
-                let parts = &set.shapes[record(n)?.shape].placed;
-                let mut parts = parts.iter().filter(|p| usize::from(p.link) == fragment);
-                Some(parts.nth(usize::from(*part))?.shape)
+                let whole = placed(n)?;
+                Some(whole.matrix().transform(self.fragment(whole.shape, *part)?.position))
             }
             _ => None,
         }
+    }
+
+    /// A part of an object of several parts, which are placed objects of the kind `FRAGMENT` in its shape (0x465140, 0x465240).
+    fn fragment(&self, shape: usize, part: u8) -> Option<&Placed> {
+        let set = &self.scene.set;
+        let kind = set.links.iter().position(|l| l == "FRAGMENT")?;
+        let mut parts = set.shapes[shape].placed.iter().filter(|p| usize::from(p.link) == kind);
+        parts.nth(usize::from(part))
     }
 
     /// Where the sun stands for the camera of a view, if the sky has one (0x465440).
@@ -476,8 +495,8 @@ impl World {
 /// Models that modes put on the track: cones and tokens (0x516170). They come from `3DDATA/MISC`.
 pub struct ModeProps {
     scene: Arc<Scene>,
-    /// The cell in which each prop stood when the race began. It stays there when a car knocks it away (0x515fa0).
-    cells: Vec<Option<grid::CellIndex>>,
+    /// The cell in which each prop stood when the race began (0x515fa0), and the light there (0x464a00). It keeps them when a car knocks it away.
+    homes: Vec<(Option<grid::CellIndex>, Option<Lighting>)>,
 }
 
 impl ModeProps {
@@ -488,15 +507,18 @@ impl ModeProps {
         scene.first_slot = 2;
         Self {
             scene: Arc::new(scene),
-            cells: Vec::new(),
+            homes: Vec::new(),
         }
     }
 
-    /// 0x515fa0: puts the props into cells when they are seen for the first time.
+    /// 0x515fa0, 0x4d9670: gives the props their cells and lights when they are seen for the first time.
     pub fn place(&mut self, world: &World, props: &[PropDraw]) {
-        if self.cells.len() != props.len() {
-            let cell = |p: &PropDraw| world.grid.cell_at(M4::from(&p.matrix).position());
-            self.cells = props.iter().map(cell).collect();
+        if self.homes.len() != props.len() {
+            let home = |p: &PropDraw| {
+                let place = M4::from(&p.matrix).position();
+                (world.grid.cell_at(place), world.light_at(place))
+            };
+            self.homes = props.iter().map(home).collect();
         }
     }
 
@@ -510,14 +532,14 @@ impl ModeProps {
         let ring = view.ring as usize / 4;
         let mut near: Vec<_> = props
             .iter()
-            .zip(&self.cells)
-            .filter_map(|(prop, cell)| Some((prop, (*cell)?)))
-            .filter(|(prop, cell)| prop.visible && (0..2).all(|i| cell[i].abs_diff(here[i]) <= ring))
+            .zip(&self.homes)
+            .filter_map(|(prop, (cell, light))| Some((prop, (*cell)?, *light)))
+            .filter(|(prop, cell, _)| prop.visible && (0..2).all(|i| cell[i].abs_diff(here[i]) <= ring))
             .collect();
-        near.sort_by_key(|(_, [column, row])| (*row, *column));
-        for (prop, _) in near {
+        near.sort_by_key(|(_, [column, row], _)| (*row, *column));
+        for (prop, _, light) in near {
             let (name, light) = match &prop.model {
-                PropModel::Cone(name) => (name.as_str(), None),
+                PropModel::Cone(name) => (name.as_str(), light),
                 PropModel::Token => ("TIMER5", Some(token_light([0.0, 1.0, 0.0]))),
                 PropModel::BadToken => ("TIMER5", Some(token_light([1.0, 0.0, 0.0]))),
                 PropModel::Track(_) | PropModel::TrackPart(..) => continue,
@@ -531,7 +553,7 @@ impl ModeProps {
                 continue;
             }
             let mut object = Object::new(&self.scene, shape, matrix);
-            object.light = light.or_else(|| world.light_at(object.matrix.position()));
+            object.light = light;
             if distance >= 100.0 {
                 object.opacity = Some(255 - ((distance - 100.0) * 0.02 * 255.0) as i32 as u8);
             }

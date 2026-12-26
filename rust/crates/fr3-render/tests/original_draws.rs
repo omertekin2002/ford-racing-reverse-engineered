@@ -18,6 +18,8 @@ struct Call {
     matrix: Vec<f32>,
     /// Shader, samplers and the other registers of the surface; only the files of `render-world_random.py` have them.
     more: Option<(String, Vec<f32>)>,
+    /// The original's numbers have all their digits (`--exact`).
+    exact: bool,
 }
 
 /// The samplers of the textures in use, as the probe writes them: addresses, mag and mip filter, LOD bias.
@@ -118,7 +120,6 @@ fn compare(renderer: &mut OriginalRenderer, path: &Path) -> Vec<String> {
             .next()
             .unwrap_or("-")
     };
-    let [w, h] = scene.size.map(|x| x as f32);
     // The pictures that surfaces can reflect, by the order of the players.
     let mut pictures: Vec<TexId> = Vec::new();
     for (_, target, _) in recorded.iter().filter(|(_, target, _)| *target != Target::MAIN) {
@@ -149,34 +150,8 @@ fn compare(renderer: &mut OriginalRenderer, path: &Path) -> Vec<String> {
             } else {
                 names(d.textures.iter().map(|t| texture(t.0)))
             };
-            // The original keeps the pixel centres at whole numbers; take the half pixel out again.
             let c = &d.constants.0;
-            let [w, h] = if main { [w, h] } else { [256.0, 256.0] };
-            // In split screen the port has the place of the half in its matrix, the original in the viewport.
-            let halves: &[[f32; 2]] = if main && scene.players > 1 {
-                &[[2.0, -1.0], [2.0, 1.0]]
-            } else {
-                &[[1.0, 0.0]]
-            };
-            let across =
-                |[scale, shift]: [f32; 2]| [0, 1, 2, 3].map(|i| (c[4][i] + c[6][i] / h) * scale + c[6][i] * shift);
-            // The right half is the one that leaves the direction of the view's vertical axis.
-            let off_axis = |row: [f32; 4]| {
-                let length = (0..3).map(|i| row[i] * row[i]).sum::<f32>().sqrt();
-                let up = (0..3).map(|i| c[8][i] * c[8][i]).sum::<f32>().sqrt();
-                (0..3).map(|i| (row[i] / length - c[8][i] / up).abs()).sum::<f32>()
-            };
-            let row = halves
-                .iter()
-                .map(|h| across(*h))
-                .min_by(|a, b| off_axis(*a).total_cmp(&off_axis(*b)))
-                .unwrap();
-            let matrix = (0..4)
-                .map(|i| c[3][i] - c[6][i] / w)
-                .chain(row)
-                .chain(c[5])
-                .chain(c[6])
-                .collect();
+            let matrix = c[3..7].as_flattened().to_vec();
             Call {
                 text: format!(
                     "{pass} {} {} {count} {}",
@@ -196,9 +171,11 @@ fn compare(renderer: &mut OriginalRenderer, path: &Path) -> Vec<String> {
                         c.iter().flatten().copied().collect(),
                     )
                 }),
+                exact: false,
             }
         })
         .collect();
+    let exact = path.to_str().unwrap().contains("_exact-");
     let original: Vec<Call> = draws
         .iter()
         .map(|line| {
@@ -240,6 +217,7 @@ fn compare(renderer: &mut OriginalRenderer, path: &Path) -> Vec<String> {
                 ),
                 matrix: w[9..].iter().map(|x| x.parse().unwrap()).collect(),
                 more,
+                exact,
             }
         })
         .collect();
@@ -253,6 +231,9 @@ fn compare(renderer: &mut OriginalRenderer, path: &Path) -> Vec<String> {
 }
 
 fn same(a: &Call, b: &Call) -> bool {
+    if a.exact || b.exact {
+        return a.text == b.text && a.matrix == b.matrix && more_differences(a, b).is_empty();
+    }
     // Constants of the probe have six digits; positions reach 4000 m, and what remains of them has their rounding.
     let far = a.matrix[15].abs();
     a.text == b.text
@@ -279,7 +260,12 @@ fn more_differences(a: &Call, b: &Call) -> String {
         let fog_off = a.text.rsplit('-').nth(1) == Some("n");
         let unused = i == 10 || matches!(i, 99 | 103) || (fog_off && (8..12).contains(&i));
         let free = x.is_nan() || y.is_nan() || unused;
-        if !free && (x - y).abs() > 2e-5 * x.abs().max(1.0) + 1e-5 {
+        let limit = if a.exact || b.exact {
+            0.0
+        } else {
+            2e-5 * x.abs().max(1.0) + 1e-5
+        };
+        if !free && (x - y).abs() > limit {
             out += &format!(" c{}.{} {x} {y}", i / 4, i % 4);
         }
     }

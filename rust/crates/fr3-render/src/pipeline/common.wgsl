@@ -59,10 +59,12 @@ fn world_vs(@location(0) p: vec3<f32>, @location(1) bgra: vec4<f32>, @location(2
     return Textured(project(p), bgra.zyxw, uv);
 }
 
-// m4x4 oPos, v0, c3
+// m4x4 oPos, v0, c3. Then to the view's part of the target, half a pixel to the right and down (register 22): Direct3D does that behind the shader, and in one step with
+// the matrix the position would be rounded in another way.
 fn project(p: vec3<f32>) -> vec4<f32> {
     let v = vec4<f32>(p, 1.0);
-    return vec4<f32>(dot(v, k.c[3]), dot(v, k.c[4]), dot(v, k.c[5]), dot(v, k.c[6]));
+    let o = vec4<f32>(dot(v, k.c[3]), dot(v, k.c[4]), dot(v, k.c[5]), dot(v, k.c[6]));
+    return vec4<f32>(o.xy * k.c[22].xy + k.c[22].zw * o.w, o.zw);
 }
 
 // Texture times colour.

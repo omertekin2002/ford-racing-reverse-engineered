@@ -188,10 +188,10 @@ def main():
                 last = None
                 for i in range(count):
                     shake(g, m, rnd)
-                    fovs = [math.radians(rnd.choice([70, 50, 35])) for _ in range(players)]
+                    fovs = [pictures.radians(rnd.choice([70, 50, 35])) for _ in range(players)]
                     over = [None, None]
                     if name == "split-sun":
-                        fovs = [math.radians(70)] * 2
+                        fovs = [pictures.radians(70)] * 2
                         over = [rnd.uniform(-1, 1) if i % 3 else 5.0, rnd.uniform(-0.9, 3.1)]
                     for p in range(players):
                         pictures.aim(g, p, near_car(m, rnd, over[p]), fovs[p])

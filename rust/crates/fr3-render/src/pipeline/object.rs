@@ -191,6 +191,8 @@ struct Instance {
     mesh: usize,
     /// World pose with the position relative to the eye.
     matrix: M4,
+    /// That place in the axes of the camera.
+    centre: [f32; 3],
     brightness: f32,
 }
 
@@ -431,7 +433,12 @@ impl Lists {
             }
             if (!mesh.translucent.is_empty() || faded_detail) && translucents.count < LIST {
                 translucents.count += 1;
-                pieces.push(instance);
+                // 0x440bf0 keeps only the place that the camera sees.
+                let place = view.camera.rotate(instance.centre);
+                pieces.push(Instance {
+                    matrix: instance.matrix.at(place),
+                    ..instance
+                });
             }
         }
         if !pieces.is_empty() {
@@ -851,16 +858,18 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
-    fn mesh(&mut self, mesh: usize, matrix: &M4, brightness: f32) {
+    /// A mesh, by its rotation and its places relative to the eye, in the axes of the world and in those of the camera.
+    fn mesh(&mut self, mesh: usize, axes: &M4, [place, centre]: [[f32; 3]; 2], brightness: f32) {
         let Some(data) = self.set.meshes.get(mesh).filter(|_| mesh != 0) else {
             return;
         };
-        let matrix = matrix.at(super::math::sub(matrix.position(), self.view.eye()));
-        if self.view.sees_box(&matrix, data.bounds, data.radius) {
+        let matrix = axes.at(place);
+        if self.view.sees_box(&matrix, centre, data.bounds, data.radius) {
             self.out.push(Instance {
                 object: self.number,
                 mesh,
                 matrix,
+                centre,
                 brightness,
             });
         }
@@ -868,33 +877,36 @@ impl Walk<'_> {
 
     fn shape(&mut self, shape: &Shape) {
         let object = self.object;
+        let place = super::math::sub(object.matrix.position(), self.view.eye());
+        let centre = self.view.to_view(object.matrix.position());
+        let at = [place, centre];
         match &shape.children {
             Children::Meshes(levels) => {
                 let level = if object.level < levels.len() { object.level } else { 0 };
                 if let Some(mesh) = levels.get(level) {
-                    self.mesh(*mesh, &object.matrix, 1.0);
+                    self.mesh(*mesh, &object.matrix, at, 1.0);
                 }
             }
             Children::Nodes(nodes) => {
-                self.mesh(shape.mesh, &object.matrix, 1.0);
+                self.mesh(shape.mesh, &object.matrix, at, 1.0);
                 if shape.distances.is_empty() {
                     // Shapes with nodes have poses at run time and are walked from first to last.
-                    self.children(nodes, &object.matrix, false);
+                    self.children(nodes, &object.matrix, centre, false);
                 } else if let Some(node) = nodes.get(object.level).or(nodes.first()) {
-                    self.node(node, &object.matrix);
+                    self.node(node, &object.matrix, centre);
                 }
             }
         }
     }
 
-    fn children(&mut self, nodes: &[Node], parent: &M4, backwards: bool) {
+    fn children(&mut self, nodes: &[Node], parent: &M4, centre: [f32; 3], backwards: bool) {
         let mut visit = |node: &Node| {
             let visible = match &self.object.nodes {
                 Some(states) => states.get(node.index).is_none_or(|s| s.visible),
                 None => node.has_mesh(),
             };
             if visible {
-                self.node(node, parent);
+                self.node(node, parent, centre);
             }
         };
         if backwards {
@@ -904,8 +916,8 @@ impl Walk<'_> {
         }
     }
 
-    /// 0x4407b0
-    fn node(&mut self, node: &Node, parent: &M4) {
+    /// 0x4407b0. The place of a node is reckoned in the axes of the camera, from that of its parent, `centre`.
+    fn node(&mut self, node: &Node, parent: &M4, centre: [f32; 3]) {
         let state = self.object.nodes.as_ref().and_then(|s| s.get(node.index)).copied();
         let state = state.unwrap_or(NodeState {
             visible: true,
@@ -915,12 +927,22 @@ impl Walk<'_> {
             billboard: node.billboard,
         });
         let [yaw, spin, roll] = state.angles;
-        let mut matrix = M4::from_angles(yaw, -spin, -roll, state.position).then(parent);
+        // 0x4413f0
+        let camera = &self.view.camera;
+        let to_view = M4(std::array::from_fn(|row| match parent.0[row] {
+            _ if row == 3 => [centre[0], centre[1], centre[2], 1.0],
+            [x, y, z, _] => {
+                let [x, y, z] = camera.rotate_back([x, y, z]);
+                [x, y, z, 0.0]
+            }
+        }));
+        let centre = to_view.transform(state.position);
+        let mut matrix = M4::from_angles(yaw, -spin, -roll, [0.0; 3]).then(&parent.at([0.0; 3]));
         if state.billboard || self.object.billboard {
             matrix = face_camera(self.view, &matrix);
         }
-        self.mesh(node.mesh, &matrix, state.brightness);
-        self.children(&node.children, &matrix, false);
+        self.mesh(node.mesh, &matrix, [camera.rotate(centre), centre], state.brightness);
+        self.children(&node.children, &matrix, centre, false);
     }
 }
 

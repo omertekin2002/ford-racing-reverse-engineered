@@ -246,6 +246,23 @@ impl OriginalRenderer {
         Ok(())
     }
 
+    /// Makes the loaded race again (RESTART, RETRY, VIEW REPLAY; 0x461920): the track is not loaded anew, and what moves on it goes on from where it is. The cars
+    /// are as in [`OriginalRenderer::load_race`].
+    ///
+    /// # Panics
+    /// When no race is loaded.
+    pub fn restart_race(&mut self, cars: &[(String, u8)]) -> Result<(), String> {
+        let race = self.race.as_mut().expect("a race that was loaded");
+        let misc = self.misc.as_ref().expect("loaded with the race");
+        race.world.animations.restart();
+        race.props = ModeProps::new(misc.clone(), &race.world);
+        for part in &mut self.parts {
+            part.unload_race(&mut self.gpu);
+            part.load_race(&mut self.gpu, &self.files, &race.world, misc, cars)?;
+        }
+        Ok(())
+    }
+
     /// Releases the race.
     pub fn unload_race(&mut self) {
         if let Some(race) = self.race.take() {
@@ -266,6 +283,11 @@ impl OriginalRenderer {
     pub fn moving_objects(&self) -> Vec<(i32, [f32; 3])> {
         let movers = self.race.iter().flat_map(|r| &r.world.animations.movers);
         movers.map(|m| (m.kind, m.object.matrix.position())).collect()
+    }
+
+    /// Where the sun of the race before stood: see the field. For tests that begin with a later race.
+    pub fn set_sun(&mut self, sun: [f32; 3]) {
+        self.sun = sun;
     }
 
     /// `3DDATA/MISC`, once a race was loaded.

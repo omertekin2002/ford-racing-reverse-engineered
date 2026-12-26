@@ -113,25 +113,17 @@ fn call(renderer: &OriginalRenderer, pass: u8, d: &Draw, scene: &SceneFile, pict
         if s.mips { c[18][2] } else { 0.0 },
     );
     let family = d.shader.vs.trim_end_matches("_vs").trim_end_matches("_alpha");
-    // The original keeps the pixel centres at whole numbers and the place of a half or an area in the viewport.
+    // Scale and shift of clip space, x and y. The pictures of the shadows have a shader of their own, whose matrix brings the half pixel of Direct3D 9. The probe has
+    // reckoned the area of a menu page into its matrices, which the port has beside them, with the half pixel.
     let [w, h] = scene.size.map(|x| x as f32);
-    let size = if pass == 3 { [256.0; 2] } else { [w, h] };
-    let mut numbers: Vec<f32> = (0..4).map(|i| c[3][i] - c[6][i] / size[0]).collect();
-    numbers.extend((0..4).map(|i| {
-        let whole = c[4][i] + c[6][i] / size[1];
-        let half = |shift: f32| whole * scene.players as f32 + c[6][i] * shift;
-        if pass == 3 || scene.players == 1 {
-            whole
-        } else {
-            // The upper half if that gives the direction of the view's vertical axis.
-            let up = |shift: f32| (0..3).map(|k| (c[4][k] * 2.0 + c[6][k] * shift) * c[9][k]).sum::<f32>();
-            if up(-1.0).abs() < up(1.0).abs() {
-                half(-1.0)
-            } else {
-                half(1.0)
-            }
-        }
-    }));
+    let (scale, shift) = match (pass, c[22]) {
+        (3, _) => ([1.0; 2], [-1.0 / 256.0, 1.0 / 256.0]),
+        (1, [sx, sy, tx, ty]) => ([sx, sy], [tx - 1.0 / w, ty + 1.0 / h]),
+        _ => ([1.0; 2], [0.0; 2]),
+    };
+    let mut numbers: Vec<f32> = (0..8)
+        .map(|n| c[3 + n / 4][n % 4] * scale[n / 4] + c[6][n % 4] * shift[n / 4])
+        .collect();
     numbers.extend(c[5].iter().chain(&c[6]));
     numbers.extend(c.iter().flatten());
     Call {

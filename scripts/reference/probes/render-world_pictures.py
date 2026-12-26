@@ -36,6 +36,23 @@ OFF = dict(
 ANIMATE = (0x464260, 0x464910)
 
 
+def radians(degrees):
+    """The angle that the game makes from single precision degrees (0x4d6169: times 0x55c81c, cut to 24 bits)."""
+    product = struct.unpack("<f", struct.pack("<f", degrees))[0] * struct.unpack("<f", bytes.fromhex("35fa8e3c"))[0]
+    _, e = math.frexp(product)
+    return math.ldexp(math.trunc(math.ldexp(product, 24 - e)), e - 24)
+
+
+def degrees(angle):
+    """The single precision degrees from which the game makes these radians, if there are any."""
+    x = struct.unpack("<I", struct.pack("<f", math.degrees(angle)))[0]
+    for bits in (x, x + 1, x - 1, x + 2):
+        d = struct.unpack("<f", struct.pack("<I", bits))[0]
+        if radians(d) == angle:
+            return d
+    return math.degrees(angle)
+
+
 def scene_text(rd, track, size, dof=0, camera=VIEW + 0x258, players=1, fovs=None):
     def u(a, n=1):
         return (lambda v: v[0] if n == 1 else v)(
@@ -56,7 +73,7 @@ def scene_text(rd, track, size, dof=0, camera=VIEW + 0x258, players=1, fovs=None
     # `camera` is the matrix of player 1; that of player 2 is one view struct farther
     for p in range(players):
         v = VIEW + p * 0x840
-        fov = math.degrees(fovs[p] if fovs else f(v + 0x2B4))
+        fov = degrees(fovs[p] if fovs else f(v + 0x2B4))
         out.append(f"view {fov!r} {dof} " + nums(rows(camera + p * 0x840)))
     db = 0x751B40 + (u(0x894DA0) >> 8 & 15) * 0x118
     names = u(db + 0x98)
@@ -244,7 +261,7 @@ def main():
                     fovs = [g._f(VIEW + p * 0x840 + 0x2B4) for p in range(players)]
                     for p in range(players):
                         if u < 0:
-                            fovs[p] = math.radians(rnd.choice([70, rnd.uniform(15, 70), rnd.uniform(70, 110)]))
+                            fovs[p] = radians(rnd.choice([70, rnd.uniform(15, 70), rnd.uniform(70, 110)]))
                             aim(g, p, random_camera(g, rnd), fovs[p])
                         else:
                             g.wr(data + p * 0x840, own if u == 0 else camera_at(g, u))

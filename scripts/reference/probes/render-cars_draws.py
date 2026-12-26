@@ -310,7 +310,7 @@ def main():
                 up = rnd.uniform(0.5, 0.4 * far)
                 place = [car[0] - far * math.sin(angle), car[1] + up, car[2] - far * math.cos(angle)]
                 angles = [angle + rnd.uniform(-0.3, 0.3), -math.atan2(up, far) + rnd.uniform(-0.1, 0.1), rnd.choice([0, 0, rnd.uniform(-1, 1)])]
-                fov = math.radians(rnd.choice([70, 70, rnd.uniform(15, 70), rnd.uniform(70, 110)]))
+                fov = pictures.radians(rnd.choice([70, 70, rnd.uniform(15, 70), rnd.uniform(70, 110)]))
                 for x in (v, v + world.REFLECTION):
                     e.wf32(x + 0x258, *world.camera(angles, place))
                 e.wf32(v + 0x2B4, fov)

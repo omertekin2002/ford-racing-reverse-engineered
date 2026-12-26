@@ -1,9 +1,10 @@
 //! A view of the race: camera, projection, clipping, visibility tests, fog (0x515f00, 0x5167a0, 0x4359b0, 0x43f300).
 
 use fr3_api::draw;
+use fr3_base::{Real, r};
 
 use super::gpu::{Constants, Frame, Target};
-use super::math::{M4, sub};
+use super::math::{M4, dot, sub};
 
 /// Fog of a track (`render-world.md` 4.6).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -17,15 +18,16 @@ pub struct Fog {
 }
 
 impl Fog {
-    /// Constant register 2: slope, offset, 0, floor.
+    /// Constant register 2: slope, offset, 0, floor (0x459e6d).
     pub fn constants(&self) -> [f32; 4] {
-        let amount = f32::from((self.colour >> 24) as u8) * (1.0 / 255.0);
-        let per_metre = 1.0 / (self.end - self.start);
+        let amount = r(f32::from((self.colour >> 24) as u8)) * (1.0f32 / 255.0);
+        let stored = amount.s();
+        let per_metre = Real::ONE / (r(self.end) - self.start);
         [
-            -amount * per_metre,
-            self.start * amount * per_metre + 1.0,
+            (-amount * per_metre).s(),
+            (r(self.start) * stored * per_metre + 1.0).s(),
             0.0,
-            1.0 - amount,
+            (Real::ONE - stored).s(),
         ]
     }
 
@@ -77,28 +79,55 @@ pub struct View {
     pub lod_bias: f32,
     /// Fog is on: off for translucent surfaces and everything after them (fog mode 2).
     pub fog_on: bool,
-    /// World to view, rotation only: columns are the camera's axes.
+    /// World to view, rotation only: columns are the camera's axes (0x79d340).
     rotation: M4,
-    /// View to clip space, and that to the clip space of the whole target.
+    /// View to clip space (0x42a560).
     projection: M4,
-    pixels: M4,
+    /// Scale and shift from there to the clip space of the whole target.
+    pixels: [f32; 4],
     /// cos, sin of the side planes, then of the top planes.
     planes: [f32; 4],
 }
 
-/// tan(35 degrees): half the horizontal angle of the race camera.
-const RACE_ANGLE: f32 = 1.221_730_5;
+/// Radians of a degree (0x55c81c).
+const RADIANS: f32 = 0.017_453_292;
+/// Twice 35 degrees: the horizontal angle of the race camera (0x54a790), and its half (0x54a798).
+const RACE_ANGLE: f64 = 1.221_730_476_396_111;
+const HALF_RACE_ANGLE: f64 = 0.610_865_238_198_055_6;
 /// 0x57e2a4: near plane times tan(hfov / 2).
 const NEAR_ANGLE: f64 = 0.474_991_355_930_288_1;
 
-/// How much smaller things look than through the race camera's horizontal angle.
-fn angle_factor(horizontal: f64) -> f32 {
-    ((horizontal * 0.5).tan() / f64::from(35.0f32).to_radians().tan()) as f32
+/// Near plane for the tangent of half the horizontal angle at 4:3 (0x51680d).
+fn near(half: f32) -> f32 {
+    (Real::new(NEAR_ANGLE).tan() / half).s()
+}
+
+/// The plugin's horizontal and vertical angle of a view (P:bea0). Its numbers are ordinary single precision ones, but for sine and cosine, and they are rounded to the
+/// nearest. The free camera brings its own horizontal angle, in degrees.
+fn plugin_angles(free: Option<f32>, vertical: f32, [width, height]: [f32; 2]) -> [f32; 2] {
+    let tan = |half: f32| f64::from(half).tan() as f32;
+    let twice_atan = |x: f32| 2.0 * f64::from(x).atan() as f32;
+    match free {
+        None => {
+            let half = tan(vertical * 0.5);
+            [twice_atan(half * width / height), twice_atan(half)]
+        }
+        Some(degrees) => {
+            let half = tan(degrees * 0.5 * RADIANS);
+            [degrees * RADIANS, twice_atan(half * height / width)]
+        }
+    }
+}
+
+/// How much smaller things look than through the race camera's horizontal angle (0x435a4c).
+fn angle_factor(horizontal: f32) -> f32 {
+    ((r(horizontal) * 0.5).tan().s() / Real::new(HALF_RACE_ANGLE).tan()).s()
 }
 
 /// 0x4359b0, method 4: how much smaller the view is than the window, the mean of width and height.
 fn size_factor(window: [u32; 2], rect: [u32; 4]) -> f32 {
-    ((window[0] as f32 / rect[2] as f32 + window[1] as f32 / rect[3] as f32) * 0.5).clamp(0.1, 2.0)
+    let part = |i: usize| r(window[i] as f32) / rect[2 + i] as f32;
+    ((part(1) + part(0).s()) * 0.5).s().clamp(0.1, 2.0)
 }
 
 /// 0x515f00, 0x441570: left, top, width, height of the pixels of an area; every number is cut, not rounded.
@@ -118,9 +147,11 @@ impl View {
             view.rect[3] * size[1] as f32,
         ];
         let rect = pixels([left, top, right, bottom]);
-        let half = (f64::from(view.fov).to_radians() * 0.5).tan();
-        let vertical = (half * if players > 1 { 0.375 } else { 0.75 }).atan() * 2.0;
-        let horizontal = ((vertical * 0.5).tan() * f64::from(rect[2]) / f64::from(rect[3])).atan() * 2.0;
+        // 0x4d6169, 0x5167cd
+        let angle = (r(view.fov) * RADIANS).s();
+        let half = (r(angle) * 0.5).tan().s();
+        let vertical = ((r(half) * if players > 1 { 0.375 } else { 0.75 }).atan() * 2.0).s();
+        let angles = plugin_angles(view.free, vertical, [right - left, bottom - top]);
         let mut v = Self {
             kind: ViewKind::Main,
             player: usize::from(view.player),
@@ -129,11 +160,8 @@ impl View {
             camera: M4::from(&view.camera),
             centre: M4::from(&view.camera).position(),
             ring: if free_camera { 48 } else { 12 },
-            angles: [horizontal as f32, vertical as f32],
-            range: [
-                (NEAR_ANGLE.tan() / half) as f32,
-                if free_camera { 30_000.0 } else { 4000.0 },
-            ],
+            angles,
+            range: [near(half), if free_camera { 30_000.0 } else { 4000.0 }],
             distance_factor: 1.0,
             other_factor: 1.0,
             fog,
@@ -141,20 +169,18 @@ impl View {
             fog_on: fog.colour >> 24 != 0,
             rotation: M4::IDENTITY,
             projection: M4::IDENTITY,
-            pixels: M4::IDENTITY,
+            pixels: [0.0; 4],
             planes: [0.0; 4],
         };
-        // The plugin changes the angles after the near plane was made.
-        if let Some(degrees) = view.free {
-            let half = (f64::from(degrees).to_radians() * 0.5).tan();
-            let vertical = (half * f64::from(rect[3]) / f64::from(rect[2])).atan() * 2.0;
-            v.angles = [degrees.to_radians(), vertical as f32];
-        }
         // 0x4359b0, methods 3 and 4: an angle wider than that of the race camera brings nothing nearer for ground and
         // scenery.
-        let factor = angle_factor(f64::from(v.angles[0]));
-        v.distance_factor = if v.angles[0] > RACE_ANGLE { 1.0 } else { factor };
-        v.other_factor = factor * size_factor(size, rect);
+        let factor = angle_factor(v.angles[0]);
+        v.distance_factor = if f64::from(v.angles[0]) > RACE_ANGLE {
+            1.0
+        } else {
+            factor
+        };
+        v.other_factor = (r(factor) * size_factor(size, rect)).s();
         v.finish(size);
         v
     }
@@ -162,12 +188,11 @@ impl View {
     /// The view of a model in a menu page (0x4a6830): an area of the window (left, top, right, bottom in pixels), and the
     /// horizontal angle that it had with a shape of 4:3. No fog. `lod_bias` is 0 until there was a race.
     pub fn menu(area: [f32; 4], camera: M4, horizontal: f32, lod_bias: f32, size: [u32; 2]) -> Self {
-        let half = (f64::from(horizontal) * 0.5).tan();
-        let vertical = (half * 0.75).atan() * 2.0;
-        let [width, height] = [area[2] - area[0], area[3] - area[1]].map(f64::from);
-        let horizontal = ((vertical * 0.5).tan() * width / height).atan() * 2.0;
+        let half = (r(horizontal) * 0.5).tan().s();
+        let vertical = ((r(half) * 0.75).atan() * 2.0).s();
+        let angles = plugin_angles(None, vertical, [area[2] - area[0], area[3] - area[1]]);
         let rect = pixels(area);
-        let factor = angle_factor(horizontal) * size_factor(size, rect);
+        let factor = (r(angle_factor(angles[0])) * size_factor(size, rect)).s();
         let mut v = Self {
             kind: ViewKind::Main,
             player: 0,
@@ -176,8 +201,8 @@ impl View {
             camera,
             centre: camera.position(),
             ring: 12,
-            angles: [horizontal as f32, vertical as f32],
-            range: [(NEAR_ANGLE.tan() / half) as f32, 4000.0],
+            angles,
+            range: [near(half), 4000.0],
             distance_factor: factor,
             other_factor: factor,
             fog: Fog::default(),
@@ -185,7 +210,7 @@ impl View {
             fog_on: false,
             rotation: M4::IDENTITY,
             projection: M4::IDENTITY,
-            pixels: M4::IDENTITY,
+            pixels: [0.0; 4],
             planes: [0.0; 4],
         };
         v.finish(size);
@@ -195,7 +220,7 @@ impl View {
     /// The reflection picture of one of `players` players, seen from the same place (`render-world.md` 1).
     pub fn reflection(main: &Self, players: usize, target: Target, window: [u32; 2]) -> Self {
         let rect = [0, 0, 256, 256];
-        let factor = angle_factor(f64::from(1.745_329_3f32)) * size_factor(window, rect);
+        let factor = (r(angle_factor(1.745_329_3)) * size_factor(window, rect)).s();
         let mut v = Self {
             kind: ViewKind::Reflection,
             target,
@@ -220,13 +245,14 @@ impl View {
             [0.0, 0.0, 0.0, 1.0],
         ]);
         let [horizontal, vertical] = self.angles.map(|a| f64::from(a) * 0.5);
-        let [near, far] = self.range.map(f64::from);
-        let depth = far / (far - near);
+        let [near, far] = self.range;
+        let scale = |angle: f32| (Real::ONE / (r(angle) * 0.5).tan()).s();
+        let depth = (r(far) / (r(far) - near)).s();
         self.projection = M4([
-            [(1.0 / horizontal.tan()) as f32, 0.0, 0.0, 0.0],
-            [0.0, (1.0 / vertical.tan()) as f32, 0.0, 0.0],
-            [0.0, 0.0, depth as f32, 1.0],
-            [0.0, 0.0, (-near * depth) as f32, 0.0],
+            [scale(self.angles[0]), 0.0, 0.0, 0.0],
+            [0.0, scale(self.angles[1]), 0.0, 0.0],
+            [0.0, 0.0, depth, 1.0],
+            [0.0, 0.0, (-r(depth) * near).s(), 0.0],
         ]);
         // Direct3D 9 puts x = -1 at pixel position left, which is the centre of the first pixel.
         let [w, h] = target.map(f64::from);
@@ -234,17 +260,12 @@ impl View {
         // The original asks for one pixel more in width and height (0x515f00). That is more than the target has, and the
         // pictures show that it gets the size of the view.
         let [vw, vh] = [f64::from(self.rect[2]), f64::from(self.rect[3])];
-        self.pixels = M4([
-            [(vw / w) as f32, 0.0, 0.0, 0.0],
-            [0.0, (vh / h) as f32, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [
-                ((2.0 * x + vw) / w - 1.0) as f32,
-                (1.0 - (2.0 * y + vh) / h) as f32,
-                0.0,
-                1.0,
-            ],
-        ]);
+        self.pixels = [
+            (vw / w) as f32,
+            (vh / h) as f32,
+            ((2.0 * x + vw) / w - 1.0) as f32,
+            (1.0 - (2.0 * y + vh) / h) as f32,
+        ];
         // 0x43f300: the planes for visibility are those of a view two pixels larger.
         let wide = |angle: f64, pixels: u32| (angle * (1.0 + 2.0 / f64::from(pixels))).sin_cos();
         let (side_sin, side_cos) = wide(horizontal, self.rect[2]);
@@ -270,7 +291,8 @@ impl View {
 
     /// A world position in the axes of the camera (0x43ed20).
     pub fn to_view(&self, p: [f32; 3]) -> [f32; 3] {
-        self.camera.rotate_back(sub(p, self.eye()))
+        let p = sub(p, self.eye());
+        std::array::from_fn(|i| dot(p, [0, 1, 2].map(|c| self.camera.0[i][c])))
     }
 
     /// Projection of a point in view space: pixels in the Direct3D 9 sense, and the depth 0..1.
@@ -300,10 +322,8 @@ impl View {
         -radius <= z && x.abs() * side_cos - z * side_sin <= radius && y.abs() * top_cos - z * top_sin <= radius
     }
 
-    /// Whether a mesh with this box and radius can be seen; `matrix` has its position relative to the eye
-    /// (0x43eed0).
-    pub fn sees_box(&self, matrix: &M4, bounds: [f32; 6], radius: f32) -> bool {
-        let centre = self.camera.rotate_back(matrix.position());
+    /// Whether a mesh with this box and radius can be seen (0x43eed0). `centre` is its place in the axes of the camera; that of the matrix does not matter.
+    pub fn sees_box(&self, matrix: &M4, centre: [f32; 3], bounds: [f32; 6], radius: f32) -> bool {
         let [side_cos, side_sin, top_cos, top_sin] = self.planes;
         let near = self.range[0];
         let crosses = |across: f32, inside: f32| across < inside || -across < inside;
@@ -331,13 +351,14 @@ impl View {
         outside == 0
     }
 
-    /// Constant registers of a mesh whose matrix is relative to the eye: 2 fog, 3..6 to clip space, 7..10 to view space
+    /// Constant registers of a mesh whose matrix is relative to the eye: 2 fog, 3..6 to clip space, 7..10 to view space, 22 from there to the pixels of the view
     /// (0x45aef0 and its sisters).
     pub fn constants(&self, matrix: &M4) -> Constants {
         let mut c = Constants::default();
-        let view = matrix.then(&self.rotation);
-        c.set(7, &view.transpose());
-        c.set(3, &view.then(&self.projection).then(&self.pixels).transpose());
+        let view = M4(matrix.then(&self.rotation).transpose());
+        c.set(7, &view.0);
+        c.set(3, &M4(self.projection.transpose()).then(&view).0);
+        c.0[22] = self.pixels;
         c.0[2] = self.fog.constants();
         if self.fog_on {
             c.fog(self.fog.rgb());

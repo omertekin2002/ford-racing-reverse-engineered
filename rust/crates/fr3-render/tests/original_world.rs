@@ -52,16 +52,15 @@ fn fog_of_the_configuration_files() {
     }
 }
 
+/// 0x4359b0 in the emulator with the angles of the race camera, methods 3 and 4.
 #[test]
 fn draw_distance_factor() {
     let main = main_view([640, 480], 70.0);
-    assert_eq!(main.distance_factor, 1.0);
+    assert_eq!(main.angles, [1.221_730_4, 0.967_137_9]);
+    assert_eq!(main.range[0], 0.734_441_16);
+    assert_eq!(main.distance_factor, 0.999_999_76);
     let reflection = View::reflection(&main, 1, Target::MAIN, [640, 480]);
-    assert!(
-        (reflection.distance_factor - 3.404).abs() < 5e-4,
-        "{}",
-        reflection.distance_factor
-    );
+    assert_eq!(reflection.distance_factor, 3.404_000_8);
     assert_eq!((main.ring, reflection.ring), (12, 4));
     assert_eq!(View::reflection(&main, 2, Target::MAIN, [640, 480]).ring, 3);
 }

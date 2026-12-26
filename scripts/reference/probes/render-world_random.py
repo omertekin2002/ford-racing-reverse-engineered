@@ -7,6 +7,7 @@ OUTPREFIX_<i>.txt has the form of render-world_draws.py, and after each matrix t
 Behind the samplers of surfaces that reflect: env:BLACK, env:PLAYER0, env:PLAYER1 or env:? (unknown).
 SAMPLER like ww2210:-1 = address u and v (w wrap, c clamp), mag, mip filter and LOD bias; registers: c2, then for lit surfaces c11..c17 and
 for moving texture coordinates c24, c25, for windows and glint c16.
+--exact: numbers with nine digits, which give every bit of an f32.
 Picture 0 is the state of the snapshot. Works with one and with two players. --plain: only picture 0. --fade: every camera is set 90 to 150 m from a prop of the mode."""
 
 import importlib.util
@@ -151,7 +152,9 @@ def main():
         seed = int(a[i + 1])
         del a[i : i + 2]
     fade = "--fade" in a
-    a = [x for x in a if x not in ("--plain", "--fade")]
+    if "--exact" in a:
+        trace.Tracer.fl = lambda t, p, n: " ".join(f"{x:.9g}" for x in (t.e.rf32(p, n) if n > 1 else [t.e.rf32(p)]))
+    a = [x for x in a if x not in ("--plain", "--fade", "--exact")]
     snap, out, count = a[0], a[1], int(a[2])
     if "--plain" in sys.argv:
         count = 1
@@ -210,7 +213,7 @@ def main():
                         rnd.uniform(-3, 3),
                     ]
                     centre = 0
-                fov = math.radians(
+                fov = pictures.radians(
                     rnd.choice([70, 70, rnd.uniform(15, 70), rnd.uniform(70, 120)])
                 )
                 m = camera(angles, pos)

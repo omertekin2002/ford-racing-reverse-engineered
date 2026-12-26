@@ -2,8 +2,8 @@
 //! the other, since the boost blur feeds on the picture before. The HUD is off, and so are cars where the scene is not called `.._cars`. The original's pictures come from Mesa's software rasteriser; the test
 //! runs only on one.
 //!
-//! With `FR3_PICTURES=DIR` it takes every scene of that directory instead, and writes what it has drawn as `DIR/NAME_N.port.png`. Two kinds of pixels differ in
-//! all scenes: near ground by 1 or 2 of 255 (probably rounding of its corners, not traced), and single ones at the edge of leaves and posts.
+//! With `FR3_PICTURES=DIR` it takes every scene of that directory instead, and writes what it has drawn as `DIR/NAME_N.port.png`. What
+//! still differs are a few dozen pixels, most of them at the edge of leaves, posts and names.
 
 mod common;
 #[path = "../../fr3-sim/tests/track/mod.rs"]
@@ -149,7 +149,7 @@ fn pictures_with_effects_equal_those_of_the_original() {
     for name in names {
         for (step, [equal, close]) in compare(&device, &queue, &dir, &name, write) {
             println!("{name} {step}: {equal:.4} equal, {close:.4} within 2");
-            failed |= equal < 0.95 || close < 0.999;
+            failed |= equal < 0.998 || close < 0.9995;
         }
     }
     assert!(!failed);
