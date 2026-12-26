@@ -18,7 +18,7 @@ Music is only touched where it shares the volume mathematics. Which screen plays
 
 **.SPC bank** (0x472f50, `SND\<name>.spc`): u32 count; count records of 0x4c bytes: +0 name[0x40], +0x40 flags, +0x44 offset, +0x48 size; then the data, offsets from its start. Each sample is a whole RIFF WAVE file (`fmt `, `data`), always used
 from first to last frame; there are no loop points. Flags: 1 loop, 2 "3D" (unused, no hardware voices), 4 may carry effects (reverb). **The loop flag of a playing channel is set by the play call, not by the file** (2.1).
-Names are compared whole and exactly (0x4730b0). A name that is not in the bank gives no channel and no error.
+Names are compared whole and exactly (0x4730b0). A name that is not in the bank gives no channel and no error, but for the ambience (6).
 
 | bank | contents (all 16 bit) |
 |---|---|
@@ -225,7 +225,9 @@ Only for tracks listed in SND_TRKS.DAT (46). Files `DATA\ASCII\SOUND\<group>\<tr
   Split screen: the "armed" flag is shared by both players (0x4dbf60), the second player is looked at first (EMU), and the player outside the window clears it, so while exactly one player is inside, the sound is restarted every frame and is heard from the moment that player leaves the window.
 - play_type 1 always (242 of the 256), 2 every n-th lap (14 records, n = 2 or 3), 3 at random (none shipped; would draw from the game's generator): evaluated (0x4dab60) but **the result is ignored** (0x4dc00b compares a register with itself), so every pass plays. The lines are looked at from the last one of the file to the first.
 
-**ANIMATED.DAT**: `:SOUND_EFFECT <TRACK_ANIMATING_OBJECT type>, "sample", volume, min, max`: a loop (whatever the file flag says) on **each** animated track object of that type; each frame the position is the object's matrix translation (+0x40), velocity 0 (never set). Volume type 6, frequency = sample rate (0x4db1a2; EMU), so the listener's own speed gives them Doppler. A sample name that is missing from the bank is silent.
+**ANIMATED.DAT**: `:SOUND_EFFECT <TRACK_ANIMATING_OBJECT type>, "sample", volume, min, max`: a loop (whatever the file flag says) on **each** animated track object of that type; each frame the position is the object's matrix translation (+0x40), velocity 0 (never set). Volume type 6, frequency = sample rate (0x4db1a2; EMU), so the listener's own speed gives them Doppler. **A sample name that is missing from the bank does not stay silent**: the handle for "not found" (`[59070c]` = 15) is used without a check
+(0x4db169 ignores the answer of 0x474880) and leads to sample 0 of bank 0, TYRE_SQUEAK of TYRES.SPC, the first bank that is loaded. LIVE on DESA: a tyre squeak at 22050 Hz flies in a loop with each C130, beside the real sound of the plane, which has
+a line of its own. The same with the F15 of DESC and the trains of BAYAF and BAYB; the HELICOPTER of DESA has no object. No other shipped name is missing (but in the two tracks that are not in TRACKS.DAT).
 
 ## 7. Interface sounds (0x51ce00 play; 0x51ce20 the same but silent while a replay plays (0x524680 == 3); 0x51ce50 loop; 0x51ce70 stop)
 

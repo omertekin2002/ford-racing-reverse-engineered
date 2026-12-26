@@ -1,10 +1,13 @@
 //! Static and animated track ambience (`audio-effects.md` 6).
 
+use std::sync::Arc;
+
 use fr3_api::sound::RaceSound;
 use fr3_base::{Real, r};
 use fr3_formats::data::sounds::{Ambience as Files, ReverbZone, StaticSound};
 
 use super::bank::Bank;
+use super::device::Sample;
 use super::mixer::{EmitterId, Kind, Mixer};
 use super::reverb;
 
@@ -53,11 +56,15 @@ fn near(point: f32, u: f32) -> bool {
 
 impl Ambience {
     /// 0x4db7b0 and the entities it makes: `objects` holds the kind of each animated object of the track, in track order.
+    ///
+    /// A name that is not in the bank stands for `first`, the first sample that was loaded for the race: the number that means "not found" (0x59070c, 15)
+    /// is used without a look (0x4db169), and it leads to sample 0 of bank 0. So a TYRE_SQUEAK flies with the C130 of DESA.
     pub fn new(
         mixer: &mut Mixer,
         files: Files,
         static_bank: &Bank,
         animated_bank: &Bank,
+        first: Option<&Arc<Sample>>,
         objects: &[i32],
         listeners: usize,
     ) -> Self {
@@ -68,7 +75,7 @@ impl Ambience {
                 for &emitter in &emitters {
                     let e = mixer.emitter_mut(emitter);
                     (e.min, e.max) = (sound.min_distance, sound.max_distance);
-                    if let Some(sample) = animated_bank.find(&sound.sample) {
+                    if let Some(sample) = animated_bank.find(&sound.sample).or(first) {
                         let channel = mixer.channel(emitter, sample, Kind::AmbientAnimated);
                         mixer.set_frequency(channel, sample.rate as i32); // 0x4db1a2
                         // 0x4da9e0: the volume of the file without the balance, until the first update
@@ -90,7 +97,7 @@ impl Ambience {
                 if sound.looped == 1 {
                     place(mixer, emitter, &sound);
                 }
-                if let Some(sample) = static_bank.find(&sound.sample) {
+                if let Some(sample) = static_bank.find(&sound.sample).or(first) {
                     let channel = mixer.channel(emitter, sample, Kind::Ambient);
                     mixer.set_frequency(channel, sample.rate as i32);
                     if sound.looped == 1 {

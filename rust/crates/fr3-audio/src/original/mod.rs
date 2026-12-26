@@ -344,7 +344,17 @@ impl Sound {
         };
         let db = self.databases.as_ref().expect("loaded above");
         let cars = cars::Cars::new(mixer, db, &shared, race.cars, listeners, engine_bank)?;
-        let ambience = ambience::Ambience::new(mixer, ambience, &static_bank, &animated_bank, race.animated, listeners);
+        // TYRES.SPC is the first bank that 0x51cc00 loads
+        let first = shared.tyres.entries().first().map(|e| &e.sample);
+        let ambience = ambience::Ambience::new(
+            mixer,
+            ambience,
+            &static_bank,
+            &animated_bank,
+            first,
+            race.animated,
+            listeners,
+        );
         let places = places::Places::new(mixer, &misc, race.cars.len(), listeners, race.mode);
         self.race = Some(Race { cars, places, ambience });
         self.split = race.humans == 2;
