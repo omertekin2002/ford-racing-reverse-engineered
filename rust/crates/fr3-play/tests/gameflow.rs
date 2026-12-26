@@ -10,11 +10,18 @@
 mod common;
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use common::{card, data, saved};
+use fr3_api::ui2d::Prim;
+use fr3_audio::original::device::Device;
 use fr3_play::capture::{self, Draw, Script};
 use fr3_play::files::GameFiles;
 use fr3_play::gameflow::saves::SaveFile;
+use fr3_play::gameflow::{Options, Speakers};
+use fr3_play::host::{Host, Program, Time};
+use fr3_render::pipeline::OriginalRenderer;
+use fr3_render::wgpu;
 use fr3_vfs::DirVfs;
 use serde_json::Value;
 
@@ -314,4 +321,79 @@ fn the_page_of_the_save_file() {
         }
         std::fs::remove_dir_all(&out).unwrap();
     }
+}
+
+/// Without the focus of the window a countdown stands still, and so does the HUD over it: its lines, digits and faders read the length of the tick, which
+/// is 0 there (0x499eb0). With the focus both go on from where they were.
+#[test]
+fn hud_of_a_countdown_without_the_focus() {
+    let Some(game) = common::game() else { return };
+    let (device, queue) = common::no_device();
+    let files = GameFiles::from_vfs(DirVfs::open(&game).unwrap());
+    let save = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("countdown_{}", std::process::id()));
+    std::fs::write(&save, saved(&data("quick"))).unwrap();
+    let renderer = OriginalRenderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm, files.get.clone());
+    let host = Host::new(renderer, [640, 480], Time::Virtual(0.0), 60);
+    let mut program = Program::new(
+        host.clone(),
+        Options {
+            files,
+            saves: Box::new(SaveFile::at(&save)),
+            speakers: Speakers::Here(Arc::new(Mutex::new(Device::new(48_000)))),
+            language: 0,
+            off: None,
+            skip_intro: true,
+            seed: 1,
+            devices: Vec::new(),
+            online: Default::default(),
+        },
+    );
+    // the HUD of the next picture
+    let mut picture = || loop {
+        assert!(program.poll().is_none());
+        let next = match host.take_picture() {
+            Some(picture) => {
+                let next = host.now() + if picture.at_once { 0.0001 } else { 1.0 / 60.0 };
+                host.state_mut().time = Time::Virtual(next);
+                let prims = picture.list.prims.into_iter();
+                return prims.filter(|(_, p)| !matches!(p, Prim::Scene(_))).collect::<Vec<_>>();
+            }
+            None => host.wake().max(host.now()),
+        };
+        host.state_mut().time = Time::Virtual(next);
+    };
+    // Return on the title, the drivers and the main menu, there after Up, and to skip the intro
+    let (up, enter) = (0xc8, 0x1c);
+    for (module, race, key) in [(62, 0, enter), (12, 0, enter), (19, 0, up), (19, 0, enter), (0, 6, enter)] {
+        let mut passes = 0;
+        while !(host.state().status.module == module || race != 0 && host.state().status.race_state == race) {
+            picture();
+            passes += 1;
+            assert!(passes < 5000, "page {module} does not come");
+        }
+        (0..90).for_each(|_| _ = picture());
+        host.state_mut().key(key, true);
+        (0..5).for_each(|_| _ = picture());
+        host.state_mut().key(key, false);
+    }
+    // the three numbers of the countdown and GO are pictures of their own; look at several moments on the way
+    let mut moments = 0;
+    while host.state().status.race_state == 6 {
+        let moving = [picture(), picture()];
+        host.state_mut().focus(false);
+        picture();
+        let time = host.state().status.game_time;
+        let still = picture();
+        assert!(!still.is_empty(), "the HUD is there");
+        for n in 0..50 {
+            assert!(picture() == still, "the HUD moves in picture {n} without the focus, {time} s");
+        }
+        assert_eq!(host.state().status.game_time, time);
+        host.state_mut().focus(true);
+        let after: Vec<_> = (0..30).map(|_| picture()).collect();
+        assert!(host.state().status.game_time > time);
+        moments += usize::from(moving[0] != moving[1] && after[28] != after[29]);
+    }
+    assert!(moments >= 3, "the HUD moved with the focus at {moments} moments only");
+    std::fs::remove_file(&save).unwrap();
 }
