@@ -500,6 +500,8 @@ def record(name, spec):
             if control:
                 s.controls(c, **control(t))
                 continue
+            if i not in pilots:  # the partner of a RELAY has taken over
+                pilots[i] = Pilot(s, i, spec["style"], i + 1)
             if t % 4 == 0 or i not in last:
                 a, b, w, n, h = pilots[i].drive(t)
                 now = [a, b, round(w * 32) / 32, n, h]

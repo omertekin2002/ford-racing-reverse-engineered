@@ -106,7 +106,7 @@ def wild(name):
         else:
             events.append([t, "throw", i, *(rng.randrange(-20, 21) * 1.0 for _ in "x"), rng.randrange(0, 13) * 1.0, *(rng.randrange(-14, 15) * 1000.0 for _ in "xyzw")])
         t += rng.randrange(60, 500)
-    return dict(spec, style=",".join([*parts, "boost"]), most=2500, events=events)
+    return dict(spec, style=",".join([*parts, "boost"]), most=2500, every=150, events=events)
 
 
 def lookup(name):
@@ -148,7 +148,7 @@ def every():
     out = [f"car_{k}" for k in range(len(base_names("cars")))]
     out += [f"cupend_{c + 1}_{r + 1}" for c, n in enumerate(cups()) for r in range(n)]
     out += [f"chend_{f}_{k % 3 + 1}" for k, f in enumerate(challenges())]
-    out += [f"fileend_AM_{k}" for k in range(1, 8)] + [f"fileend_QRACE_{k}" for k in range(1, 7)]
+    out += [f"fileend_QRACE_{k}" for k in range(1, 7)]
     return out + [f"trackend_{t}" for t in tracks()]
 
 
@@ -212,8 +212,12 @@ def quick_images():
     world_dump.Dump.save = save
 
 
+def spec_of(name):
+    spec = lookup(name)
+    return dict(spec, every=spec.get("every", 600))
+
+
 def job(name):
-    os.nice(5)
     if not os.environ.get("EMULATOR"):
         importlib.import_module("trace").Sim = sim
         importlib.import_module("sim-camera_data").hardware_sines = lambda e: None
@@ -222,12 +226,12 @@ def job(name):
     if "end_" in name:  # a second drive from the same snapshot
         try:
             os.symlink(base.WORK + name, base.WORK + "wild_" + name)
-            base.record("wild_" + name, lookup("wild_" + name))
+            base.record("wild_" + name, spec_of("wild_" + name))
         except Exception:
             traceback.print_exc()
         finally:
             os.unlink(base.WORK + "wild_" + name)
-    base.job(name, lookup(name))
+    base.job(name, spec_of(name))
 
 
 def record(n, jobs, names):
