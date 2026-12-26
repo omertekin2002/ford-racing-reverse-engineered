@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """What the page of the save file does when it loads (0x4b37c0), with a file and without one: the calls of the original in their order, under emu.py.
+The question for room on the disk is the original's own: 0x40c3e0 always answers 8192 KB, and the file needs 343 (0x4f8850).
 Run: ~/.local/share/fr3-tools/venv/bin/python scripts/reference/probes/gameflow_file_page.py
 writes rust/crates/fr3-play/tests/data/gameflow_file_page.txt: module, whether the file is there, calls."""
 
@@ -17,7 +18,7 @@ NO_FILE = -110
 
 
 def calls(module, there):
-    e, out = Emu(HERE + "/../../../artifacts/reference/snap_race0"), []
+    e, out = Emu(HERE + "/../../../artifacts/reference/snap_race0", fpcw=0x1E7F), []
 
     def note(name, result=0):
         return lambda e: (out.append(name), result)[1]
@@ -38,14 +39,11 @@ def calls(module, there):
     e.hook(0x412A00, note("present"))
     e.hook(0x5414E8, sleep, 4)
     e.hook(0x4A6040, lambda e: out.append(f"state {e.reg('eax')}"))
-    # room on the disk, and what the file needs
-    e.hook(0x4F88D0, lambda e: 1 << 30)
-    e.hook(0x4F8850, lambda e: 1 << 16)
     e.hook(0x40A580, lambda e: None)
     e.hook(0x40A4E0, lambda e: None)
     e.hook(0x40A640, note("complaint"))
     e.hook(0x4F8920, lambda e: None)
-    e.call(0x4B37C0, eax=module, edx=0, ebx=0, ecx=0)
+    e.call(0x4B37C0, eax=module, edx=0, ebx=1, ecx=0)
     return out
 
 

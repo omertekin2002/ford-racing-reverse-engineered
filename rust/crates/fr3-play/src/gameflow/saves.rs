@@ -43,11 +43,22 @@ impl SaveFile {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Saves for SaveFile {
+    /// 0x40c430: a file that cannot be opened is none, whatever the reason. Windows does not open a directory.
     fn read(&self) -> Result<Option<Vec<u8>>, String> {
-        match std::fs::read(&self.0) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(format!("{}: {e}", self.0.display())),
+        let error = |e: std::io::Error| format!("{}: {e}", self.0.display());
+        match std::fs::File::open(&self.0) {
+            Ok(_) if self.0.is_dir() => Ok(None),
+            Ok(mut file) => {
+                let mut bytes = Vec::new();
+                std::io::Read::read_to_end(&mut file, &mut bytes).map_err(error)?;
+                Ok(Some(bytes))
+            }
+            Err(e) => {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    log::warn!("{}", error(e));
+                }
+                Ok(None)
+            }
         }
     }
 
@@ -58,6 +69,19 @@ impl Saves for SaveFile {
         }
         std::fs::write(&self.0, bytes).map_err(error)
     }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn a_place_that_cannot_be_opened_is_no_file() {
+    let place = std::env::temp_dir().join(format!("fr3-saves-{}", std::process::id()));
+    std::fs::create_dir_all(&place).unwrap();
+    assert_eq!(SaveFile::at(&place).read(), Ok(None));
+    let file = SaveFile::at(place.join("AUTOSAVE"));
+    assert_eq!(file.read(), Ok(None));
+    file.write(b"FR3").unwrap();
+    assert_eq!(file.read(), Ok(Some(b"FR3".to_vec())));
+    std::fs::remove_dir_all(&place).unwrap();
 }
 
 /// Reads or writes the file for the page that asked.

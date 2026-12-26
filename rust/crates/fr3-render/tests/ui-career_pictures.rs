@@ -87,15 +87,15 @@ impl Player {
         self.with(0.0, |ui, cx| ui.input(&[event], &[], cx));
     }
 
-    /// The last picture; each model stands at the place and the angle that the original's had, because how long it loads its files depends on the machine.
+    /// The last picture. Each model must stand at the place and the angle that the original's had, after the passes that its files took.
     fn picture(&mut self, models: &[&str]) -> DrawList {
         let mut list = DrawList::default();
         self.with(0.0, |ui, cx| ui.draw(cx, &mut list));
         let mut at = models.iter();
-        for (_, prim) in &mut list.prims {
+        for (_, prim) in &list.prims {
             if let Prim::Model(m) = prim {
                 let (x, yaw) = at.next().unwrap().split_once(',').unwrap();
-                (m.translation[0], m.rotation[0]) = (float(x), float(yaw));
+                assert_eq!([m.translation[0], m.rotation[0]], [float(x), float(yaw)], "{}", m.shape);
             }
         }
         list
@@ -153,9 +153,10 @@ fn pages_look_like_the_original() {
             (">", "pass") => {
                 player.state.flow.tick_dt = Some(float(f[3]));
                 player.with(float(f[2]), |ui, cx| {
-                    ui.load_files();
                     ui.input(&[], &[], cx);
                     ui.frame(cx, &mut Vec::new());
+                    // of the next pass: the probe stops the game behind it
+                    ui.load_files();
                 });
             }
             ("shot", name) => {

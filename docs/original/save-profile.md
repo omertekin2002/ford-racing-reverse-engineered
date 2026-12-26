@@ -195,6 +195,8 @@ Live timing of an autosave after ESC in OPTIONS: module 0xf 0.01 s after the key
 module at 0.47 s. Manual save: 1.2 s from Enter to SINGLE PLAYER again, including the button's 0.34 s.
 
 The load at the start (module 0x11) first asks whether the file is there (`4b37ea`). Without one the page is DONE at once: no picture LOADING, no 200 ms (`4b37c0`, `gameflow_file_page.py`).
+A file that cannot be opened counts as none (`40c430` only tries `fopen`). Without a file it also asks for room for one, but the message about too little space (0x2d6, `4b394d`) can
+never come: `40c3e0` always answers 8192 KB, whatever the disk has, and `4f8850` wants 343.
 
 **FILE.UI**: GRADY background, icon PLAYER.PSD in (255,249,135) at (0.434, 0.21), size 0.131 x 0.175. The first line is TITLE "SAVING" (0x2d7) or "LOADING"
 (0x2d3) at y 0.4, "PLEASE WAIT" (0x2c0) in BUTTON1; font 2, colour (50,50,50). Live only PLEASE WAIT was visible in a shot 10 ms into the module.

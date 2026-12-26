@@ -167,11 +167,12 @@ impl Player {
         }
         self.input.poll(&devices, None, dt);
         self.with(dt, |ui, cx| {
-            ui.load_files();
             ui.input(&events, &raw, cx);
             if ui.outcome() == Outcome::Open {
                 ui.frame(cx, &mut Vec::new());
             }
+            // of the next pass: the probe stops the game behind it
+            ui.load_files();
         });
     }
 
