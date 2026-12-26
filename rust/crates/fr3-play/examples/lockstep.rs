@@ -667,16 +667,17 @@ mod linux {
                     }
                 }
             }
-            if let Some(camera) = game.free_camera_state().matrix() {
+            if let Some(got) = lockstep::free_camera(game) {
                 // P:100c9690, its rows with four numbers each; the plugin's P:100c7fb0 is in the cave
                 let words = m.bytes(m.u32(CAVE + 0x6c) - 0xc_7fb0 + 0xc_9690, 64);
-                let rows = [camera.right, camera.up, camera.forward, camera.pos];
-                for (i, got) in rows.iter().flat_map(|v| [v.x, v.y, v.z]).enumerate() {
+                let have: [f32; 12] = std::array::from_fn(|i| {
                     let at = i / 3 * 16 + i % 3 * 4;
-                    let have = f32::from_le_bytes(words[at..at + 4].try_into().unwrap());
-                    if have != got {
-                        report.note(&format!("free camera[{i}]: {got} {have}"), &mut kinds);
-                    }
+                    f32::from_le_bytes(words[at..at + 4].try_into().unwrap())
+                });
+                let pass = report.passes as u32;
+                recording.cameras.push((pass, lockstep::digest_of_camera(&have)));
+                for (i, (got, have)) in got.iter().zip(&have).enumerate().filter(|(_, (a, b))| a != b) {
+                    report.note(&format!("free camera[{i}]: {got} {have}"), &mut kinds);
                 }
             }
             if let Some(world) = game.world() {
@@ -778,19 +779,19 @@ mod linux {
                 let mut state = game.host().state_mut();
                 state.time = Time::Virtual(((state.now() * 1e7).round() as i64 + late) as f64 / 1e7);
             }
-            // the original gets the keys that the port is about to take
+            // the original gets the keys that the port is about to take, when it asks for them: FR3AddOns looks into the buffer before that
             let keys = game.host().state().keys();
-            let bytes: Vec<u8> = keys.iter().map(|&k| if k { 0x80 } else { 0 }).collect();
+            let mut bits = [0u32; 8];
+            for k in (0..256).filter(|&k| keys[k]) {
+                bits[k / 32] |= 1 << (k % 32);
+            }
             for (k, (&now, before)) in keys.iter().zip(&mut held).enumerate() {
                 if now != std::mem::replace(before, now) {
                     recording.keys.push((report.passes as u32, k as u8, now));
                 }
             }
-            original
-                .memory
-                .0
-                .write_at(&bytes, 0x8b_3000)
-                .expect("the original is gone");
+            original.memory.write(CAVE + 0x2c, &[1]);
+            original.memory.write(CAVE + 0x80, &bits);
         });
         let script = script(&game, &save, steps, &out, hz);
         let card = pollster::block_on(Card::open(script.size))?;

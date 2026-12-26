@@ -19,7 +19,7 @@ use fr3_play::gameflow::Game;
 use fr3_play::gameflow::saves::SaveFile;
 use fr3_play::host::Force;
 use fr3_vfs::unpack_fr3_resource;
-use lockstep::{Recording, digest_of_numbers, digest_of_world, numbers, race_line};
+use lockstep::{Recording, digest_of_camera, digest_of_numbers, digest_of_world, numbers, race_line};
 
 /// The save file with which the recordings begin.
 const START: &[u8] = include_bytes!("data/lockstep_start.bin");
@@ -56,6 +56,7 @@ fn repeat(name: &str, file: &[u8]) {
     let found = difference.clone();
     let (seed, wanted_save) = (want.seed, want.save.clone());
     let (mut pass, mut races, mut raced, mut first_picture) = (0, 0, false, 0);
+    let mut cameras = want.cameras.clone().into_iter().peekable();
     let (mut keys, mut ways, mut worlds) = (
         want.keys.clone().into_iter().peekable(),
         want.ways.clone().into_iter().peekable(),
@@ -76,6 +77,11 @@ fn repeat(name: &str, file: &[u8]) {
         let numbers = numbers(game, game.host().state().pictures - first_picture);
         if pass > 1 && digest_of_numbers(&numbers) != want.passes[pass - 1] {
             differs(format!("the program: {numbers:?}"));
+        }
+        if let Some((_, digest)) = cameras.next_if(|c| c.0 as usize == pass)
+            && lockstep::free_camera(game).map(|c| digest_of_camera(&c)) != Some(digest)
+        {
+            differs("the free camera".to_owned());
         }
         if let Some(world) = game.world() {
             if !raced {

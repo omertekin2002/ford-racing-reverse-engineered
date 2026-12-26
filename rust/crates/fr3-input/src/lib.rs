@@ -363,6 +363,11 @@ impl Input {
         self.keys[usize::from(key)]
     }
 
+    /// All keys as the last [`Input::poll`] left them (0x8b3000): left Alt, Shift and Ctrl are up in it, whatever the player does.
+    pub fn keys(&self) -> &[bool; 256] {
+        &self.keys
+    }
+
     /// 0x477f80.
     pub fn reset_idle(&mut self) {
         self.idle = 0.0;

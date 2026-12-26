@@ -53,8 +53,33 @@ SOURCE = """
 .set real_ticks, B+0x64
 .set pictures, B+0x68
 .set vsync, B+0x6c
-.set times, B+0x80
+.set own, B+0x2c
+.set bits, B+0x80
 base:
+.org 0xa0
+keys:                 # GetDeviceState: a bit for each key at `bits`, if [own] is set, else what lies in the buffer already
+  cmp dword ptr [own], 0
+  je 3f
+  cmp dword ptr [0x5878ac], 0
+  jne 1f
+  mov eax, 0x8007001e # without the focus: DIERR_INPUTLOST
+  jmp 4f
+1: push ecx
+  push edx
+  mov edx, [esp+20]
+  xor ecx, ecx
+2: bt dword ptr [bits], ecx
+  sbb eax, eax
+  and eax, 0x80
+  mov [edx+ecx], al
+  inc ecx
+  cmp ecx, 256
+  jb 2b
+  pop edx
+  pop ecx
+3: xor eax, eax
+4: test eax, eax
+  ret 12
 .org 0x100
   .long B + gate - base
   .long B + counter - base
@@ -189,10 +214,7 @@ display:
   mov [ebx], eax
   mov [ebx+4], edx
   mov dword ptr [reads], 0
-  mov ecx, [pictures]
   inc dword ptr [pictures]
-  and ecx, 31
-  mov [times+ecx*4], eax
   popad
   ret
 nothing4: xor eax, eax
@@ -203,8 +225,6 @@ nothing7: xor eax, eax
   ret 28
 nothing9: xor eax, eax
   ret 36
-keys: xor eax, eax
-  ret 12
 """
 
 
@@ -217,7 +237,7 @@ def assemble(folder):
         code = f.read()
     assert len(code) <= 0x400
     names = "gate counter milliseconds sleep display nothing4 nothing5 nothing7 nothing9 keys".split()
-    return code[0x100:], dict(zip(names, struct.unpack_from(f"<{len(names)}I", code, 0x100), strict=True))
+    return code[0xA0:], dict(zip(names, struct.unpack_from(f"<{len(names)}I", code, 0x100), strict=True))
 
 
 class Kept(Ref):
@@ -283,7 +303,7 @@ class Original:
             time.sleep(0.02)
         time.sleep(0.5)
         self.wr(B, bytes(0x400))
-        self.wr(B + 0x100, code)
+        self.wr(B + 0xA0, code)
         self.w32(B + 0x60, self.u32(0x5426F4))
         self.w32(B + 0x28, LOOP + 5 + struct.unpack("<i", old[1:])[0] & 0xFFFFFFFF)
         self.wr(LOOP, b"\xe8" + struct.pack("<i", stub["gate"] - LOOP - 5))
@@ -307,7 +327,7 @@ class Original:
         ):
             self.w32(at, stub[name])
         self.wr(plugin + 0x3A60, b"\xe9" + struct.pack("<i", stub["display"] - (plugin + 0x3A60) - 5))
-        # GetDeviceState of the keyboard: the caller finds what is in the buffer
+        # GetDeviceState of the keyboard
         assert self.rd(0x47820D, 3) == bytes.fromhex("ff5624"), "the keyboard is changed"
         self.wr(0x47820D, bytes.fromhex("e8") + struct.pack("<i", stub["keys"] - 0x478212))
         # the call is longer than what it replaces: the flags that the jump behind it reads come from `keys`

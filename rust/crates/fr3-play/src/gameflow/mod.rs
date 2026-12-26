@@ -608,12 +608,13 @@ impl Game {
         let mut taken = taken.unwrap_or_else(|| self.host.take_input());
         taken.devices.race = self.live.is_some();
         taken.devices.now_ms = (self.host.now() * 1000.0) as u64 as u32;
-        // the plugin asks for the focus once per pass (P:c880)
+        // FR3AddOns comes at the start of the exe's function (P:c880): the free camera, with the keys that the last pass has left, then the focus
+        let keys = *self.input.keys();
+        self.free_camera(&keys, taken.mouse);
         self.sound.set_focus(taken.devices.focused);
         self.follow_focus(taken.devices.focused).await?;
         let profile = self.career.profile().filter(|_| !self.demo.runs());
         let events = self.input.poll(&taken.devices, profile, self.pacing.frame_dt);
-        self.free_camera(&taken.devices.keys, taken.mouse);
         self.give(&events, &taken.raw);
         if events.iter().any(|e| e.action == Action::EndDemo) && self.demo.runs() {
             self.end_demo().await?;

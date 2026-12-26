@@ -399,13 +399,16 @@ change view, LB/RB gear down/up, Start pause.
 | F9 | hide / show the HUD |
 | F7 | freeze / continue the race (`4f8d90` / `4f8da0`); freezing also turns the camera on |
 | W S A D | forward, back, left, right; W and S follow the look direction, height included |
-| Q / E or Ctrl | up / down (world) |
-| Shift / Alt | 95 m/s / 7 m/s instead of 28 m/s |
+| Q / E | up / down (world) |
+| Ctrl; Shift / Alt | meant for down; 95 m/s / 7 m/s instead of 28 m/s. **They do nothing**, see below |
 | mouse | yaw and pitch, 0.002 rad per pixel; pitch limited to +-88 degrees; cursor hidden, held in the middle |
 | Z / C / X | roll left / right at 90 degrees a second / roll 0 |
 | PageUp / PageDown | horizontal angle +10 / -10 degrees, 10..150, starts at 90; vertical `2 atan(tan(h/2) H/W)` |
 
 Exact form: `fr3-sim/src/camera/free.rs`, compared bit for bit with the plugin's own code over 540 passes (`sim-camera_addons.py`; `between.rs`, the rule of section 3, over 400 pairs of matrices).
+The plugin comes at the start of the exe's input function (the instruction at 0x477ec0 -> P:9190 -> P:c880: free camera, then the focus), before the exe asks DirectInput. So it sees the list of keys 0x8b3000 as the pass before has left it:
+a key acts one pass later than in the game, and left Ctrl, Shift and Alt, which `MapVirtualKey` gives for the three names (0x1d, 0x2a, 0x38), are always up, because the exe clears those three bytes after each look (0x47824c). Seen in the running plugin with
+the keys going in through GetDeviceState (`lockstep.py exit_replay`, `keys`): the matrix of the camera is that of 28 m/s with Shift held, and stands still with Ctrl.
 A press is a key that was up when it was asked for last, and all keys but F10, F9 and F7 are asked for only while the camera films: PageUp held while it is switched on widens the angle at once. The camera takes its place at the first picture
 after it was switched on or reset; keys and mouse of that pass are ignored. It keeps the handedness of the game's camera axes (an axis that points the other way changes its sign for good). 0.002 is 0.0019999999 (0x3b03126e).
 Only the first view (player 1) is replaced; the picture that cars reflect is a view of its own (type 2) and is still seen from the game's camera (live). The near plane stays that of the game's camera; the distance factor k (`render-world.md` 3) follows the free camera's angle (live: 1.4281 at 90 degrees, 1.1984 at 80; for ground and scenery 1 above 70 degrees).

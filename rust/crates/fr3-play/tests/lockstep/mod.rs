@@ -91,6 +91,18 @@ fn hash(f: impl FnOnce(&mut Hash)) -> u32 {
     h.0
 }
 
+/// Axes and place of the free camera.
+pub fn digest_of_camera(rows: &[f32; 12]) -> u32 {
+    hash(|h| h.floats(rows))
+}
+
+/// The free camera of the port, when it films.
+pub fn free_camera(game: &Game) -> Option<[f32; 12]> {
+    let m = game.free_camera_state().matrix()?;
+    let [r, u, f, p] = [m.right, m.up, m.forward, m.pos];
+    Some([r.x, r.y, r.z, u.x, u.y, u.z, f.x, f.y, f.z, p.x, p.y, p.z])
+}
+
 pub fn digest_of_numbers(numbers: &Numbers) -> u32 {
     hash(|h| numbers.iter().for_each(|n| h.word(n.1 as u32)))
 }
@@ -161,6 +173,8 @@ pub struct Recording {
     pub races: Vec<String>,
     /// Before which pass the car of player 1 was put at a place of the track: laps since the start, m/s.
     pub ways: Vec<(u32, f32, f32)>,
+    /// Pass and [`digest_of_camera`] while the free camera films.
+    pub cameras: Vec<(u32, u32)>,
     /// Lines `# race ..` of the script: the races of QUICK RACE, when they are not those of the game (`tests/sounds/mod.rs`).
     pub quick: String,
     /// The save file at the end, zeros where the original has rubbish.
@@ -190,7 +204,7 @@ impl Recording {
     /// The bytes of a file: length of the text, its JSON, then all numbers and the save file.
     pub fn bytes(&self) -> Vec<u8> {
         let head = json!({
-            "hz": self.hz, "seed": self.seed, "ways": self.ways, "quick": self.quick, "races": self.races, "passes": self.passes.len(), "worlds": self.worlds.len(),
+            "hz": self.hz, "seed": self.seed, "ways": self.ways, "cameras": self.cameras, "quick": self.quick, "races": self.races, "passes": self.passes.len(), "worlds": self.worlds.len(),
             "keys": self.keys.iter().map(|k| json!([k.0, k.1, k.2])).collect::<Vec<_>>(),
         })
         .to_string();
@@ -231,6 +245,7 @@ impl Recording {
                 .map(|w| (w[0], w[1]))
                 .collect(),
             ways: serde_json::from_value(head["ways"].clone()).unwrap_or_default(),
+            cameras: serde_json::from_value(head["cameras"].clone()).unwrap_or_default(),
             quick: head["quick"].as_str().unwrap_or_default().to_owned(),
             races: serde_json::from_value(head["races"].clone()).unwrap(),
             save: save.to_vec(),

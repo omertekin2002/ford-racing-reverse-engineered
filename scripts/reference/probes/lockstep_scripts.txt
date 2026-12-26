@@ -345,7 +345,7 @@ wait module=62; sleep .3; key Return
 wait module=12; sleep .8; key Return
 wait module=19; sleep 1.2; key Up; sleep .4; key Return
 wait raceState=6; sleep .5; press Return 1 until raceState=3
-down Up; sleep 1; key F10; down s; sleep .7; up s; down a; sleep .4; up a; key Next Next; down d; sleep .6; up d; sleep .5; key F11; sleep .3; down w; sleep .5; up w; key F10; sleep .5; up Up
+down Up; sleep 1; key F10; down s; sleep .7; up s; down a; sleep .4; up a; key Next Next; down d; sleep .6; up d; sleep .5; key F11; sleep .3; down w; sleep .5; down Shift_L; sleep .4; up Shift_L; up w; down Control_L; sleep .3; up Control_L; key F10; sleep .5; up Up
 key Escape; wait stage=24; sleep .5; key Up; sleep .3; key Return; sleep .6; key Left; key Return
 wait module=58; sleep .8; press Return 1.5 until module=56
 wait module=56; sleep .8; key Up Up; sleep .3; key Return
