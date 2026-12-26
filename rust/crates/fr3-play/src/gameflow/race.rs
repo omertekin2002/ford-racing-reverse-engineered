@@ -105,9 +105,10 @@ impl Game {
         self.files.prepare(&files).await;
         self.sound.load_music(List::Race, &mut self.generators.engine)?;
 
-        let state = self.host.state();
-        let (window, refresh_rate) = (state.window, state.refresh_rate);
-        drop(state);
+        let (window, refresh_rate) = {
+            let state = self.host.state();
+            (state.window, state.refresh_rate)
+        };
         let mut rng = self.generators.clone();
         rng.game = self.career.rng;
         let last = self.last.take();
