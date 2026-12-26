@@ -176,6 +176,9 @@ What the two halves show (live, 6 or 2 cars, BAYAF):
 | TIMEATTACK | `TARGET`, `ATTEMPT n/3`, `TIME` | **nothing but the tachometer**: all these positions are the upper ones for both players, player 2's own values are drawn over player 1's |
 | OVERTAKE (live, with the crashing banner call removed) | `CAUGHT 0/23`, below it `CLEAN OVERTAKE 0`, `REMAINING` clock | `CAUGHT` and `CLEAN OVERTAKE`, same numbers, at + 204; no clock |
 
+**Whole races of two players** (`sim-tick_races.py`, both cars driven, original code in the emulator from the loaded race on): `split_out` ELIMINATION, `split_duel`, `split_draft`, `split_line`, `split_relay`, `split_skills`, `split_tokens`, `split_attack` to their end, `split`, `split_boost`,
+`rammer_split`, and ten drawn by lot (`r3001` .. `r3035`). The port has every number of every tick and all images of the world the same. In TIMEATTACK each player has a ghost; the ghost of the car at index 0 comes first in the list. (Player 2's ghost wears the letter that his car page leaves, gameflow +0xc0c; if that page was never open, as in a race started by hand, it is 0 and the program ends with "object_3d_id invalid".)
+
 ## 6. End, results
 
 `49f120`: outro for every director, then only the view of the **first director in the session's list** stays on (`4ebc60`): from the results on one full-screen view (0,0..640,480) in TV mode instead of two halves (live). It is always **player 2's** view (director 1; the later one is at the front of the list; live: main view of player 1 switched off, player 2's 0,0..640,480 with the TV camera on his car), whoever won.
@@ -207,7 +210,7 @@ RACE_END: VIEW REPLAY, RETRY, EXIT (focus EXIT). A replay shows one view; F1 cha
 
 ## 7. What is reused unchanged
 
-Physics step, collisions, AI, ghosts (none here: only TIMEATTACK in FORD COLLECTION), pause, options. The two humans are ordinary cars of control type 5 with player index 0 / 1 (driver +0x28).
+Physics step, collisions, AI, ghosts (TIMEATTACK, one a player), pause, options. The two humans are ordinary cars of control type 5 with player index 0 / 1 (driver +0x28).
 
 ## 8. Network
 
@@ -369,7 +372,7 @@ Client (`591350`): 1 -> 3 lobby, until LOAD_RACE -> 4 load -> 5 -> 6 send first 
 ## 10. Not determined
 
 - More than two network members, refusal when full, settings changed by the host while others are in the lobby, packet loss and resending, a member lost: only the code of two to six computers in the emulator (`multiplayer_sessions.py`, 120 sessions by lot); at most three running games (`multiplayer_live.py three`), one of them the port. The time-out of 20 s was seen live, the 90 s only in the emulator.
-- UNVERIFIED: DRIVING_SKILLS ended by player 2 crossing the line (only its end by the clock was seen); contact of player 2 costing OVERTAKE time (code; the crash shows that contacts of two humans arrive there).
+- UNVERIFIED: DRIVING_SKILLS ended by player 2 crossing the line (only its end by the clock was seen; SECONDS_OUT is ended by him, `sim-tick_races.py split_tokens_two`); contact of player 2 costing OVERTAKE time (code; the crash shows that contacts of two humans arrive there).
 - Whether a message box flashes on a client when the host closes (nothing after 1 s).
 - Player 2 on a pad (PAUSE, module 0x36) was not tried; no pad in the harness.
 - What the retail RULES.DAT had for `:MULTIPLAYER` (the shipped mod has 1 for all; the help text speaks of "probably four different race types": the four modes with working results in section 6 would fit, but that is a guess).
