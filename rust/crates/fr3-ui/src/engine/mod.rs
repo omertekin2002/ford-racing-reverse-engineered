@@ -10,6 +10,7 @@
 //! | [`message`] | the message box |
 //! | [`mod@file`] | the FILE screens |
 //! | [`view3d`] | models in a page |
+//! | [`loader`] | the passes that files of models and pictures take |
 //! | [`text`], [`textures`] | widths of texts, names and sizes of pictures |
 //!
 //! Screens (`crate::screens`) are built on [`Screen`], [`Handle`] and [`Tree`]. [`file::FileScreen`] is a small example.
@@ -31,6 +32,7 @@ mod draw;
 pub mod file;
 pub mod handle;
 pub mod list;
+pub mod loader;
 pub mod message;
 pub mod script;
 #[cfg(test)]

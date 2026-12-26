@@ -102,6 +102,8 @@ pub struct Control {
     pub(crate) message: super::message::MessageBox,
     /// Views by [`super::tree::Node::user`] - 1.
     pub(crate) views: Vec<View3d>,
+    /// 0x5a8f24.
+    pub loader: super::loader::Loader,
     pub(crate) file_action: Option<FileAction>,
     /// 0x5917d8: the module that comes next whatever the values say.
     pub(crate) forced: Option<Module>,
@@ -134,6 +136,7 @@ impl Control {
             line: LineBuffer::default(),
             message: super::message::MessageBox::default(),
             views: Vec::new(),
+            loader: Default::default(),
             file_action: None,
             forced: None,
             network: Vec::new(),

@@ -1,6 +1,7 @@
 //! END OF COMPETITION (`ENDC.UI`, module 0x48, 0x4cc790 .. 0x4cd0b0).
 
 use super::{OWN_ROW, cup_picture, ordinal};
+use crate::engine::loader::Request;
 use crate::engine::tree::{Callback, Look, Object};
 use crate::engine::{Event, Handle, Screen};
 
@@ -9,6 +10,8 @@ use crate::engine::{Event, Handle, Screen};
 pub struct CupEnd {
     /// 0x8db514: all has arrived, and the Enter prompt is there.
     ready: bool,
+    /// 0x5920f4: the file of the crest.
+    crest: Option<Request>,
 }
 
 const FLASHING: &str = "FINAL_POSITION_TEXT_AREA_FLASHING";
@@ -51,7 +54,8 @@ impl CupEnd {
         self.prompt(h, false);
         let root = h.tree.root();
         h.tree.restart(root);
-        // 0x4ccd20: the picture comes with the first drawing
+        // 0x4ccd20: the picture comes with the first drawing after its file
+        self.crest = Some(h.ctl.loader.request(1));
         for stage in 1..=3 {
             let o = Self::picture(h, stage);
             h.tree.set_texture(o, None);
@@ -125,6 +129,9 @@ impl Screen for CupEnd {
             Event::Activate(_) => Self::enter(h),
             // 0x4cce20
             Event::Draw(o) => {
+                if self.crest.is_some_and(|f| !h.ctl.loader.is_loaded(f)) {
+                    return;
+                }
                 h.tree[o].on_draw = Callback::None;
                 let icon = &h.cx.career.content.cups[h.cx.flow.current.cup as usize - 1].icon;
                 let picture = h.texture(&cup_picture(icon));

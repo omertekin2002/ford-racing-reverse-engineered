@@ -235,6 +235,13 @@ class Career(P.Career):
             )
         )
 
+    def visit(s, module):
+        # the gameflow opens a page two passes after the end of the one before, and a file must not be asked for twice (0x4089af)
+        for _ in range(2):
+            P.ui_loader.passed(s)
+            s.out.append("> load")
+        super().visit(module)
+
     def play(s, module, keys, steady=False):
         if module in P.INTROS:
             return super().play(module, keys, steady)

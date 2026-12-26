@@ -4,8 +4,9 @@
 
 use super::model::set_of;
 use super::{EMBLEM, WHITE, cup_picture, mode_picture, text};
+use crate::engine::loader::Request;
 use crate::engine::tree::{Animation, Callback, Channel, Look, Object, rgba};
-use crate::engine::{Event, Handle, Screen, Side, Texture, colours};
+use crate::engine::{Event, Handle, Screen, Side, Texture, View3d, colours};
 use fr3_base::r;
 use fr3_career::challenge::{shield_model, theme_info};
 use fr3_career::details::trophy_info;
@@ -24,6 +25,8 @@ pub struct Rewards {
     blinks: u8,
     /// Pictures that come with the first drawing of GRAPHIC_1.
     waiting: Option<Waiting>,
+    /// 0x591f08, 0x591f0c: their files.
+    files: Option<Request>,
     /// 0x591ef8: ribbon of a track.
     ribbon: Option<Texture>,
 }
@@ -150,9 +153,7 @@ impl Rewards {
                 let (name, model) = (content.cars[i].text, content.cars[i].model.clone());
                 let livery = h.livery(0, i);
                 Self::titles(h, 0x4b7, name);
-                let v = Self::scene(h);
-                v.set = format!("3DDATA/CARS/{}", model.to_ascii_uppercase());
-                v.shape = model;
+                let v = Self::scene(h, format!("3DDATA/CARS/{}", model.to_ascii_uppercase()), &model);
                 v.livery = Some(livery);
                 v.camera = [0.0, 1.9, -7.3];
                 v.camera_rotation[1] = -4.5;
@@ -198,9 +199,9 @@ impl Rewards {
             Item::Liveries => {
                 let name = content.cars[i].text;
                 Self::titles(h, 0x4ba, name);
-                let v = Self::scene(h);
-                v.set = "3DDATA/MISC".into();
-                v.shape = "paint_can".into();
+                let scene = h.tree.get(SCENE);
+                h.show_view(scene, "3DDATA/MISC", "paint_can");
+                let v = Self::turning(h);
                 v.camera[2] = -4.780_015;
                 v.camera_rotation = [0.4, 14.8, 0.0];
                 (v.ambient, v.light) = (PALE, PALE);
@@ -216,9 +217,7 @@ impl Rewards {
             Item::Token => {
                 let (name, model) = (content.cars[i].token_text, content.cars[i].token.clone());
                 Self::titles(h, 0x4bc, name);
-                let v = Self::scene(h);
-                v.set = set_of(&model);
-                v.shape = model;
+                let v = Self::scene(h, set_of(&model), &model);
                 v.camera = [0.0, 0.437, -12.17];
                 v.camera_rotation[1] = 3.6;
                 v.rotation = [40.5, 0.0, 180.0];
@@ -245,8 +244,15 @@ impl Rewards {
         Self::write(h, NAME, name);
     }
 
+    /// The model area with a model of its own.
+    fn scene<'h>(h: &'h mut Handle, set: String, shape: &str) -> &'h mut View3d {
+        let scene = h.tree.get(SCENE);
+        h.load_view(scene, set, shape);
+        Self::turning(h)
+    }
+
     /// The model area, whose model turns (0x4c1ed0).
-    fn scene<'h>(h: &'h mut Handle) -> &'h mut crate::engine::View3d {
+    fn turning<'h>(h: &'h mut Handle) -> &'h mut View3d {
         let o = h.tree.get(SCENE);
         h.tree.set_drawable(o, true);
         let v = h.view(o);
@@ -257,9 +263,7 @@ impl Rewards {
     /// 0x4c1de0: a shield, cup or trophy, as far away as it is large.
     fn trophy(h: &mut Handle, model: &str) {
         let extent = h.extent(model);
-        let v = Self::scene(h);
-        v.set = set_of(model);
-        v.shape = model.to_owned();
+        let v = Self::scene(h, set_of(model), model);
         (v.ambient, v.light) = (TROPHY_SHADE, TROPHY_SHADE);
         v.light_direction[0] = 30.0;
         v.rotation[0] = 133.0;
@@ -273,6 +277,14 @@ impl Rewards {
     }
 
     fn wait(&mut self, h: &mut Handle, what: Waiting) {
+        let files = if matches!(what, Waiting::Cup(_)) {
+            1
+        } else {
+            // 0x4c114d, 0x4c185f
+            h.ctl.loader.step(false);
+            2
+        };
+        self.files = Some(h.ctl.loader.request(files));
         self.waiting = Some(what);
         let o = h.tree.get("GRAPHIC_1");
         h.tree[o].on_draw = Callback::Screen;
@@ -359,6 +371,9 @@ impl Rewards {
 
     /// The pictures are loaded.
     fn loaded(&mut self, h: &mut Handle, o: Object) {
+        if self.files.is_some_and(|f| !h.ctl.loader.is_loaded(f)) {
+            return;
+        }
         match self.waiting.clone() {
             Some(Waiting::Cup(cup)) => {
                 h.tree[o].on_draw = Callback::None;
@@ -495,6 +510,9 @@ impl Screen for Rewards {
             Event::AnimationEnd(o, _) => match h.tree[o].id.as_deref() {
                 // 0x4c06e0
                 Some(BAR) => {
+                    if !h.ctl.loader.is_idle() {
+                        return;
+                    }
                     h.on_arrival(o, false);
                     self.contents(h);
                 }

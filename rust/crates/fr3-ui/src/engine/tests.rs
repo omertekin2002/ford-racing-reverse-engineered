@@ -715,8 +715,11 @@ fn numbers_like_the_original() {
                 };
                 ui.list.prims.clear();
                 ui.run(0, &mut cx, |r| {
-                    r.h.attach_view(area).set = "3DDATA/CARS/COBRA".into();
-                    r.h.draw_view(area);
+                    r.h.attach_view(area);
+                    r.h.show_view(area, "3DDATA/CARS/COBRA", "COBRA");
+                    // the first pass makes the object
+                    r.h.view_pass(area);
+                    r.h.view_pass(area);
                 });
                 let [(_, Prim::Model(m))] = &ui.list.prims[..] else {
                     panic!("{:?}", ui.list)

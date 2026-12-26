@@ -11,6 +11,7 @@
 //!
 //! [`Ui`] is what `fr3-play` drives, once per main-loop pass and in this order:
 //!
+//! 0. [`Ui::load_files`], in every pass, also when no page is open;
 //! 1. [`Ui::input`] with the events of the pass;
 //! 2. [`Ui::outcome`]: Enter or ESC may have ended the module. It counts more than one that [`Ui::frame`] returned in the
 //!    pass before. The gameflow then takes the values; it opens the next module at the same point of the **next** pass, so the old
@@ -354,6 +355,11 @@ impl Ui {
     /// Whether the message box is open (0x4b8770): ESC and the demo's idle clock ask for it.
     pub fn message_open(&self) -> bool {
         self.ctl.message.is_open()
+    }
+
+    /// 0x408bd0: the background loader's share of a pass, before all else (0x49a565).
+    pub fn load_files(&mut self) {
+        self.ctl.loader.step(true);
     }
 
     /// Input of this pass (0x495ad0, `ui-engine.md` 7). Call it in every pass, also without events, and behind [`fr3_input::Input::poll`].

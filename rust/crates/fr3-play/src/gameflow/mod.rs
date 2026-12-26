@@ -239,6 +239,8 @@ impl Game {
         self.passes += 1;
         self.pacing.refresh_rate = self.host.state().refresh_rate;
         self.update_network(self.pacing.frame_dt);
+        // 0x49a565
+        self.ui.load_files();
         self.read_input().await?;
         self.force_results();
         self.rumble();

@@ -263,6 +263,10 @@ impl Player {
             self.state.flow.network = drivers(rest);
             return Vec::new();
         }
+        if name == "load" {
+            self.ui.load_files();
+            return Vec::new();
+        }
         // `pass DT`, or `pass DT TICK`
         let (rest, tick) = rest.split_once(' ').filter(|_| name == "pass").unwrap_or((rest, ""));
         self.state.flow.tick_dt = (!tick.is_empty()).then(|| float(tick));
@@ -287,7 +291,11 @@ impl Player {
                 self.module = module(number(rest));
                 ui.open(self.module, cx, false);
             }
-            "pass" => outcome = ui.frame(cx, &mut sounds),
+            "pass" => {
+                outcome = ui.frame(cx, &mut sounds);
+                // of the next pass, whose keys come before its `pass`
+                ui.load_files();
+            }
             "film" => ui.film_ended(cx),
             "key" => {
                 assert_eq!(ui.ctl.input, InputMode::Menu, "the input is off");

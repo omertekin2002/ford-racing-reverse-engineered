@@ -539,7 +539,7 @@ impl TrackSelect {
 }
 
 /// 0x4f7950: `m:ss.cc`, with hours from one hour on.
-pub(super) fn time(seconds: f32) -> String {
+pub(crate) fn time(seconds: f32) -> String {
     let whole = r(seconds).to_i32();
     let c = (r(r(seconds).frac()) * 100.0).to_i32().clamp(0, 99);
     let (h, m, s) = (whole / 3600, whole / 60 % 60, whole % 60);

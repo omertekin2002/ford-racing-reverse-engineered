@@ -1,6 +1,7 @@
 //! 3D models in an AREA (`ui_3d.c`, `ui-engine.md` 12). The engine only describes the view; the renderer loads and draws.
 
 use super::handle::Handle;
+use super::loader::{MODEL_SET, Request};
 use super::tree::{Callback, Object, rgba};
 use fr3_api::ui2d::{Argb, Layer, ModelView, Prim, Rect};
 use fr3_base::{Real, r};
@@ -15,10 +16,14 @@ const AMBIENT: f32 = 0.7;
 pub struct View3d {
     /// +0.
     pub area: Object,
-    /// Directory of the model set, +c8. Empty: nothing is drawn.
-    pub set: String,
-    /// Shape name, +48.
-    pub shape: String,
+    /// Directory of the model set, +c8.
+    set: String,
+    /// Shape name, +48. Empty: nothing is drawn.
+    shape: String,
+    /// The files of the set, +4; `None` for one that is always there (+15c).
+    files: Option<Request>,
+    /// +10: the object of the model.
+    made: bool,
     /// Livery of a car, +148, +154.
     pub livery: Option<u8>,
     /// +18.
@@ -54,6 +59,8 @@ impl View3d {
             area,
             set: String::new(),
             shape: String::new(),
+            files: None,
+            made: false,
             livery: None,
             translation: [0.0; 3],
             rotation: [0.0; 3],
@@ -82,6 +89,9 @@ impl Handle<'_, '_> {
         if i == views.len() {
             views.push(View3d::new(area));
         } else {
+            if let Some(files) = views[i].files {
+                self.ctl.loader.cancel(files);
+            }
             views[i] = View3d::new(area);
         }
         self.tree[area].user = i as i32 + 1;
@@ -97,13 +107,42 @@ impl Handle<'_, '_> {
         &mut self.ctl.views[self.tree[area].user as usize - 1]
     }
 
-    /// 0x4a6830, 0x4a4190: asks the renderer for the picture of an area. x and y are limited to the window, the size is
-    /// not. Returns whether the screen wants to hear of it (0x4a6bbf).
-    pub(super) fn draw_view(&mut self, area: Object) -> bool {
-        let v = self.view(area).clone();
-        if v.set.is_empty() {
+    /// 0x4a6d70, 0x4a65a0: gives a view another model, whose files are read in the background. Returns whether it is another one.
+    pub fn load_view(&mut self, area: Object, set: String, shape: &str) -> bool {
+        if self.view(area).shape == shape {
             return false;
         }
+        if let Some(files) = self.view(area).files {
+            self.ctl.loader.cancel(files);
+        }
+        let files = Some(self.ctl.loader.request(MODEL_SET));
+        let v = self.view(area);
+        (v.set, v.shape, v.files, v.made) = (set, shape.into(), files, false);
+        true
+    }
+
+    /// 0x4a6db8: a model of the set that is always there.
+    pub fn show_view(&mut self, area: Object, set: &str, shape: &str) {
+        let v = self.view(area);
+        (v.set, v.shape, v.files) = (set.into(), shape.into(), None);
+    }
+
+    /// 0x4a6be0. The pass that finds the files makes the object; the next one draws it. Returns whether the screen wants to hear of the drawing
+    /// (0x4a6bbf).
+    pub(super) fn view_pass(&mut self, area: Object) -> bool {
+        let v = self.view(area);
+        if v.made {
+            return self.draw_view(area);
+        }
+        let (named, files) = (!v.shape.is_empty(), v.files);
+        self.view(area).made = named && files.is_none_or(|f| self.ctl.loader.is_loaded(f));
+        false
+    }
+
+    /// 0x4a6830, 0x4a4190: asks the renderer for the picture of an area. x and y are limited to the window, the size is
+    /// not.
+    fn draw_view(&mut self, area: Object) -> bool {
+        let v = self.view(area).clone();
         let at = [0, 1].map(|a| self.tree.start_fraction(area, a));
         let size = [0, 1].map(|a| self.tree.size_fraction(area, a));
         let far = [0, 1].map(|a| (r(at[a]) + size[a]).s());

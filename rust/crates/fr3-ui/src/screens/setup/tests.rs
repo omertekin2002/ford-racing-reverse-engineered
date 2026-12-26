@@ -378,6 +378,8 @@ impl Player {
                         end => (end, std::mem::take(&mut ui.sounds), false),
                     }
                 });
+                // of the next pass
+                self.ui.load_files();
             }
             other => panic!("{other}"),
         }
@@ -664,4 +666,37 @@ fn times_of_records_like_the_original() {
         let seconds = f32::from_bits(u32::from_str_radix(seconds, 16).unwrap());
         assert_eq!(super::track::time(seconds), text, "{line}");
     }
+}
+
+/// The running game with its own files: in which pass a car stands on the table, and where, with keys that come while it still loads
+/// (`ui_loader_live.py`).
+#[test]
+fn cars_come_in_the_pass_of_the_running_original() {
+    let text = include_str!("../../../tests/data/ui_loader_live.txt");
+    let mut lines = text.lines();
+    let input = fr3_input::Input::new(&*common::files()).unwrap();
+    let career = Career::new(&common::game, 0).unwrap();
+    let mut player = Player::new(lines.next().unwrap(), &[], &input, &career, &mut Known::new());
+    let (mut passes, mut empty, mut before) = (0, 0, "-");
+    for line in lines {
+        if let Some(op) = line.strip_prefix("> ") {
+            player.step(op);
+        } else if let Some(original) = line.strip_prefix("table ") {
+            passes += 1;
+            let mut models = player.ui.list.prims.iter().filter_map(|(_, p)| match p {
+                Prim::Model(m) => Some(bits([m.translation[0]])),
+                _ => None,
+            });
+            // the picture shows the place of the pass before; the pass that makes the model does not draw it
+            let ours = models.next_back().unwrap_or("-".into());
+            let wanted = if original == "-" { "-" } else { before };
+            assert_eq!(ours, wanted, "pass {passes}");
+            before = original;
+            empty += u32::from(original == "-");
+        } else if let Some(n) = line.strip_prefix("trophy ") {
+            // the pass that reads the last file finds the model in its drawing
+            assert_eq!(n, "10");
+        }
+    }
+    assert!(passes == 279 && empty > 100, "{passes} {empty}");
 }

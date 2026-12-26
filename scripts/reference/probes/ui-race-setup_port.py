@@ -2,6 +2,7 @@
 """Test data of the race setup screens of the Rust port (rust/crates/fr3-ui/src/screens/setup): the original's code of CMODE, CAR, TRACK and ROPT runs in
 the emulator from its init function on, with the plugin, and gets keys pass by pass. Written down after every pass: what it drew, sounds, speech, where it told
 the gameflow to go, and every word of every object that changed. The 3D side is replaced: the pose of the car is written down in place of its picture.
+The files of the cars take the passes that the original's loader needs for them (`ui_loader.py`).
 usage: ~/.local/share/fr3-tools/venv/bin/python ui-race-setup_port.py [OUT.bin [walks SEED COUNT | more SEED COUNT]]  |  times      default ui-race-setup_pages.bin; OUT with a leading / gets the text
 itself, for `FR3_SETUP_TRACE=OUT cargo test -p fr3-ui setup`"""
 
@@ -16,12 +17,13 @@ import sys
 import traceback
 
 from unicorn import UC_HOOK_CODE
-from unicorn.x86_const import UC_X86_REG_EIP
 
 H = os.path.dirname(os.path.abspath(__file__))
 sp = importlib.util.spec_from_file_location("ui_engine_port", H + "/ui-engine_port.py")
 P = importlib.util.module_from_spec(sp)
 sp.loader.exec_module(P)
+sys.path.insert(0, H)
+import ui_loader  # noqa: E402
 
 GF, UISTATE = 0x5917B4, 0x591A80
 CONSUME, CAR_KEYS, TRACK_KEYS = 0x4A3940, 0x4AB170, 0x4C5620
@@ -78,7 +80,7 @@ class Pages(P.Frames):
         e.hook(0x7978E230, s.sprintf)
         e.hook(0x79791FED, lambda e: ord(chr(s.u(e.reg("esp") + 4) & 0xFFFF).lower()))
         e.hook(0x421520, s.stretched, 24)
-        for f in (0x43AC00, 0x4F7750, 0x4F77E0, 0x43E450, 0x4ABAD0, 0x516570, 0x516B50, 0x516B90, 0x516C10, 0x515C40, 0x516740, 0x429110, 0x51A830):
+        for f in (0x4F7750, 0x4F77E0, 0x43E450, 0x4ABAD0, 0x516570, 0x516B50, 0x516B90, 0x516C10, 0x515C40, 0x516740, 0x429110, 0x51A830):
             e.hook(f, lambda e: 0)
         for f, pop in ((0x436070, 4), (0x436180, 12), (0x516C90, 16), (0x516D30, 8), (0x516D80, 8)):
             e.hook(f, lambda e: 0, pop)
@@ -86,9 +88,7 @@ class Pages(P.Frames):
         e.hook(0x4929B0, lambda e: int(s.net != 0))
         e.hook(0x431E80, lambda e: s.net)
         e.hook(0x429030, lambda e: 1)
-        e.hook(0x438900, lambda e: 1)
-        e.hook(0x438AB0, lambda e: s.loaded)
-        s.loaded = 1
+        ui_loader.install(s)
         s.object = e.alloc(0x200)
         s.box_of_car = e.alloc(0x40)
         e.hook(0x43D660, lambda e: 1 if not s.astr(e.reg("edx")).endswith("_SHADOW") else 0xFFFFFFFF)
@@ -304,6 +304,7 @@ class Pages(P.Frames):
             s.word(a, 0)
         s.word(0x591FE8, 1)
         s.word(0x591B10, 0xFFFFFFFF)
+        ui_loader.reset(s)
         s.e.u.mem_write(0x591B04, b"\0\0\0\0")
         if state["track"]:
             s.word(0x591FE0, s.tracks[state["track"] - 1])
@@ -456,6 +457,7 @@ class Pages(P.Frames):
             e.call(0x48B6F0)
 
         s.step("pass", f"{s.e.f(dt):08x} {' '.join(keys)}", run)
+        ui_loader.passed(s)
 
     def loading(s):
         """0x4b7400 with the first of its two phases. The parts of the bar are written down apart: they do not show."""
@@ -472,22 +474,7 @@ class Pages(P.Frames):
         bars = []
         e.hook(0x423680, lambda e: (e.u.mem_write(e.reg("edx"), bytes(4)), e.u.mem_write(e.reg("ebx"), bytes(4)))[0])
         e.hook(0x421600, lambda e: bars.append(struct.unpack("<8I", e.r(e.reg("esp") + 4, 32))), 32)
-        stub = e.alloc(16)
-        e.u.mem_write(stub, b"\xd9\xee\xc2\x2c\x00")
-
-        def text(uc, ad, n, _):
-            if ad == 0x41F140:
-                sp = e.reg("esp")
-                x, y, _, _, _, _, _, scaled = struct.unpack("<2f6I", e.r(sp + 4, 32))
-                assert not scaled
-                # 0x41f1b8 cuts the place to whole pixels
-                at = f"{s.truncated(int(x))} {s.truncated(int(y))}"
-                s.log.append(
-                    f"text {s.ws(e.reg('eax'))!r} {at} font {s.u(0x58C7E4)} {s.u(sp + 12)} {s.u(0x5B1490):08x} about {at} scale 3f800000 clip {s.hexes(0x73A470, 4)}"
-                )
-                uc.reg_write(UC_X86_REG_EIP, stub)
-
-        hook = e.u.hook_add(UC_HOOK_CODE, text, begin=0x41F140, end=0x41F141)
+        ui_loader.write_down_text(s)
         w, h = map(float, s.size)
         e.u.mem_write(0x73A470, struct.pack("<4f", 0, 0, w, h))
         s.names = {}
@@ -496,7 +483,6 @@ class Pages(P.Frames):
         s.out.append("> open 0")
         s.out.append("> pass 3c888889")
         e.call(0x4B7400)
-        e.u.hook_del(hook)
         s.out += [s.shifted(x) for x in s.log]
         print("parts of the loading bar (x0 y0 x1 y1 test reference picture colour):", [[hex(v) for v in b] for b in bars[:2]], len(bars), file=sys.stderr)
 

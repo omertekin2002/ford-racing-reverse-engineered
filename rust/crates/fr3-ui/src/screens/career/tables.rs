@@ -4,7 +4,7 @@ use super::{GREY, OWN_ROW, TABLE, text};
 use crate::Module;
 use crate::engine::tree::{Callback, Look, Object};
 use crate::engine::{Event, Handle, Screen};
-use fr3_base::r;
+use crate::screens::setup::track::time;
 
 /// Modules 0x44 FINISHING POSITIONS, 0x45 COMPETITION STATUS, and two that nothing opens (0x4cb2f0 .. 0x4cba00): 0x46, and 0x24 for a network
 /// game, which writes nothing (0x4cb880) and shows the empty table with six numbers.
@@ -257,11 +257,9 @@ impl Handle<'_, '_> {
     }
 }
 
-/// 0x4b56e0, 0x4f7950: `m:ss.cc` of a time in milliseconds.
+/// 0x4b56e0, 0x4f7a10: a time in milliseconds.
 fn lap_text(milliseconds: i32) -> String {
-    let time = (fr3_base::Real::int(milliseconds) * 0.001f32).s();
-    let n = (r(time) * 100.0f32).to_i32();
-    format!("{}:{:02}.{:02}", n / 6000, n % 6000 / 100, n % 100)
+    time((fr3_base::Real::int(milliseconds) * 0.001f32).s())
 }
 
 impl Screen for TrackRecords {

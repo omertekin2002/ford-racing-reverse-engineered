@@ -153,6 +153,7 @@ fn pages_look_like_the_original() {
             (">", "pass") => {
                 player.state.flow.tick_dt = Some(float(f[3]));
                 player.with(float(f[2]), |ui, cx| {
+                    ui.load_files();
                     ui.input(&[], &[], cx);
                     ui.frame(cx, &mut Vec::new());
                 });

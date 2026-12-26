@@ -282,3 +282,37 @@ fn split_screen_replay() {
     }
     std::fs::remove_dir_all(&out).unwrap();
 }
+
+/// The page that loads at the start: without a save file it shows no picture of its own and does not wait (`gameflow_file_page.py`).
+#[test]
+fn the_page_of_the_save_file() {
+    let calls = include_str!("data/gameflow_file_page.txt");
+    let save = saved(&data("quick"));
+    for (name, there) in [("no_file", None), ("file", Some(&save[..]))] {
+        let head = format!("17 {} ", u8::from(there.is_some()));
+        let calls = calls.lines().find_map(|l| l.strip_prefix(&head)).unwrap();
+        let script = "wait module=62; sleep 0.5; key Return; wait module=12; sleep 0.1";
+        let Some(out) = play(name, script, there) else { return };
+        let text = std::fs::read_to_string(out.join("way.jsonl")).unwrap();
+        let log: Vec<Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let at = |module: i64| {
+            let state = log.iter().find(|s| s["stage"] == 24 && s["module"] == module);
+            state.unwrap()["time"].as_f64().unwrap()
+        };
+        let own = calls.split(", ").filter(|&c| c == "present").count();
+        let sleeps = calls.split(", ").filter_map(|c| c.strip_prefix("sleep "));
+        let sleep: u32 = sleeps.map(|t| t.parse::<u32>().unwrap()).sum();
+        let shown = at(12) - at(17);
+        println!("{name}: {shown:.4} s");
+        // two passes of 1/60 s, one between the choice of the page and its opening and one in which it stands (`ui-front.md` 12)
+        let passes = |n: usize| n as f64 / 60.0;
+        if calls == "state 2" {
+            assert!((shown - passes(2)).abs() < 0.002, "{name}: {shown}");
+        } else {
+            // and the pacing makes a long pass longer still (`save-profile.md`: 0.47 s for a file that is written)
+            let least = f64::from(sleep) / 1000.0 + passes(own + 2);
+            assert!(own == 1 && sleep == 200 && shown > least - 0.002, "{name}: {shown}");
+        }
+        std::fs::remove_dir_all(&out).unwrap();
+    }
+}

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test data of the career screens of fr3-ui (rust/crates/fr3-ui/src/screens/career/tests.rs): the original's own code of these screens under
-emu.py on artifacts/reference/snap_race0, with random careers, random keys and random frame times. Files, sound, speech and the loader of models
-are replaced, and the drawing functions write down what they get; everything between them is the original.
+emu.py on artifacts/reference/snap_race0, with random careers, random keys and random frame times. Files, sound and speech
+are replaced (the passes that files take are the original's: `ui_loader.py`), and the drawing functions write down what they get; everything between them is the original.
 Run: ~/.local/share/fr3-tools/venv/bin/python scripts/reference/probes/ui-career_port.py [OUT [SEED [RUNS [FILTER]]]]
 Without arguments it writes rust/crates/fr3-ui/tests/data/ui-career_screens.bin.
 
@@ -21,6 +21,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("port", HERE + "/ui-engine_port.py")
 port = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(port)
+sys.path.insert(0, HERE)
+import ui_loader  # noqa: E402
 
 # module: name, init function
 SCREENS = {
@@ -168,20 +170,14 @@ class Career(port.Frames):
         e.hook(0x419700, s.line, 24)
         e.hook(0x421520, s.scaled, 24)
         e.hook(0x4929B0, lambda e: 0)
-        for a in (0x408AF0, 0x525540):
-            e.hook(a, lambda e: 1)
+        e.hook(0x525540, lambda e: 1)
         e.hook(0x5255B0, lambda e: s.no_replay)
-        for a in (0x408BD0, 0x51D440, 0x4751D0):
+        for a in (0x51D440, 0x4751D0):
             e.hook(a, lambda e: 0)
-        # archives of pictures: open at once
-        e.hook(0x423A30, s.archive)
         e.hook(0x423DB0, s.from_archive)
         for a in (0x423D00, 0x423580):
             e.hook(a, lambda e: 0)
-        # models: loaded at once, and drawn in the same pass
-        e.hook(0x438900, lambda e: 1)
-        e.hook(0x438AB0, lambda e: 1)
-        e.hook(0x43AC00, lambda e: 0)
+        ui_loader.install(s)
         e.hook(0x4F77D0, lambda e: s.malloc(0x100))
         e.hook(0x4F77E0, lambda e: 0)
         e.hook(0x43D660, s.shape)
@@ -201,20 +197,9 @@ class Career(port.Frames):
             0x4A6830,
             code[:5] + struct.pack("<I", (stub - 0x4A6839) & 0xFFFFFFFF) + code[9:],
         )
-        assert e.r(0x4A6C19, 3) == b"\x5a\x59\xc3"
-        e.u.mem_write(0x4A6C19, b"\xeb\xed")
         s.last_box = 0
         s.box_at = s.malloc(24)
         s.no_replay = 0
-        # text drawn outside the menus (0x40e720): written down; the width that comes back is not used
-        note = s.malloc(16)
-        e.w(note, b"\xc3")
-        e.hook(note, s.film_text)
-        s.film_code = (
-            b"\xe8"
-            + struct.pack("<I", (note - 0x41F145) & 0xFFFFFFFF)
-            + b"\xd9\xee\xc2\x2c\x00"
-        )
         e.hook(0x534E40, s.find_text)
         e.hook(0x429030, lambda e: 1)
         e.hook(0x429110, lambda e: 0)
@@ -329,14 +314,6 @@ class Career(port.Frames):
             s.log.append(f"module {n}")
             s.ended = True
 
-    def film_text(s, e):
-        sp = e.reg("esp") + 8
-        x, y, style = s.hexes(sp, 1), s.hexes(sp + 4, 1), s.u(sp + 8)
-        w, h = map(float, s.size)
-        s.log.append(
-            f"text {s.ws(e.reg('eax'))!r} {x} {y} font {s.u(0x58C7E4)} {style} {s.u(0x5B1490):08x} about {bits(0, 0)} scale {bits(1)} clip {bits(0, 0, w, h)}"
-        )
-
     def find_text(s, e):
         """wcsstr."""
         at = s.ws(e.reg("eax")).find(s.ws(e.reg("edx")))
@@ -408,14 +385,9 @@ class Career(port.Frames):
             return s.fakes[p]
         return super().texture(p)
 
-    def archive(s, e):
-        a = s.malloc(0x20)
-        s.word(a + 0xC, 4)
-        s.fakes[a] = s.astr(e.reg("edx")).rsplit("\\", 1)[0]
-        return a
-
     def from_archive(s, e):
-        return s.picture_named(f"{s.fakes[e.reg('edx')]}\\{s.astr(e.reg('ebx'))}.PSD")
+        folder = s.astr(s.u(e.reg("edx"))).rsplit("\\", 1)[0]
+        return s.picture_named(f"{folder}\\{s.astr(e.reg('ebx'))}.PSD")
 
     def picture_named(s, name):
         e = s.e
@@ -624,7 +596,13 @@ class Career(port.Frames):
                         used,
                         rng.randrange(2),
                         rng.randrange(2),
-                        rng.randrange(500000),
+                        rng.choice(
+                            [
+                                rng.randrange(500000),
+                                rng.randrange(500000),
+                                rng.randrange(3_500_000, 40_000_000),
+                            ]
+                        ),
                         rng.randrange(148),
                         rng.choice(["ADA", "LOU", "FR3", "a v"]),
                     )
@@ -771,6 +749,7 @@ class Career(port.Frames):
         e.call(0x48E690, stack=[e.f(0.0), e.f(0.0), e.f(w), e.f(h)])
         e.call(0x48B6F0)
         s.flush(f"pass {bits(dt)}")
+        ui_loader.passed(s)
 
     def key(s, name):
         e = s.e
@@ -794,6 +773,7 @@ class Career(port.Frames):
     def scenario(s, title):
         s.e.restore()
         s.e.heap = s.base_heap
+        ui_loader.reset(s)
         s.fakes = {}
         s.seen = {}
         s.over = s.ended = s.input_off = s.bound = False
@@ -804,7 +784,7 @@ class Career(port.Frames):
         rng = s.rng
         s.visit(module)
         if module in INTROS:
-            s.e.w(0x41F140, s.film_code)
+            ui_loader.write_down_text(s)
             for _ in range(3 + 5 * keys):
                 s.go(rng.choice([1 / 60, 1 / 30, 0.0166, 0.0083, 0.1, 0.17, 0.3]))
             s.log.append("module 2")

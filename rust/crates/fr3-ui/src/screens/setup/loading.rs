@@ -2,7 +2,7 @@
 
 use crate::engine::tree::Callback;
 use crate::engine::{Event, Handle, Screen, rgba};
-use fr3_api::ui2d::{Layer, Prim};
+use fr3_api::ui2d::{Layer, Prim, UNSCALED};
 use fr3_base::{Real, r};
 
 /// Edges of the text, fractions of the window.
@@ -39,7 +39,7 @@ impl Loading {
                 style: 0,
                 colour: rgba(98, 96, 86, 255),
                 scale: 1.0,
-                about: [x, y],
+                about: UNSCALED,
             },
         );
     }

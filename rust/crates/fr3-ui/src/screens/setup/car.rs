@@ -4,6 +4,7 @@ use super::grid::{Grid, Shape, Start};
 use super::turntable::Turntable;
 use super::{AfterExit, CAR, SPLIT_SCREEN, unlocked};
 use crate::Module;
+use crate::engine::loader::{MODEL_SET, Request};
 use crate::engine::tree::{Channel, MODE_SHOW_AND_HIDE};
 use crate::engine::{Animation, Callback, Event, Handle, InputMode, Object, Screen, rgba};
 use fr3_api::input::RawInput;
@@ -77,8 +78,8 @@ pub struct CarSelect {
     buttons: [Option<(Object, bool)>; 8],
     /// Page of the grid (P:a5490).
     page: usize,
-    /// 0x591b14: the car whose files are wanted.
-    wanted: Option<usize>,
+    /// 0x591b14, 0x591b10: the car whose files are wanted.
+    wanted: Option<(usize, Request)>,
     /// 0x591ae8: livery by its place in the car's list.
     livery: usize,
     /// 0x591af4 .. 0x591b00, in the order of [`BARS`].
@@ -173,13 +174,15 @@ impl CarSelect {
     /// 0x4a9e07
     fn hide(&mut self, h: &mut Handle) {
         self.set_page_keys(false, h);
-        self.unload();
+        self.unload(h);
     }
 
     /// 0x4abd80
-    fn unload(&mut self) {
+    fn unload(&mut self, h: &mut Handle) {
         self.turntable.clear();
-        self.wanted = None;
+        if let Some((_, files)) = self.wanted.take() {
+            h.ctl.loader.cancel(files);
+        }
     }
 
     /// 0x4aa4a3, 0x477b80. The pages of a cup and of a network game leave BACK to the menu.
@@ -196,7 +199,7 @@ impl CarSelect {
     /// 0x4a9e70
     fn class_page(&mut self, h: &mut Handle) {
         if self.turntable.has_model() {
-            self.unload();
+            self.unload(h);
         }
         let p = self.parts().clone();
         h.tree.set_drawable(p.classes, true);
@@ -403,8 +406,8 @@ impl CarSelect {
                 self.set_picture(slot, car, h);
             }
         }
-        self.turntable.clear();
-        self.wanted = Some(car);
+        self.unload(h);
+        self.wanted = Some((car, h.ctl.loader.request(MODEL_SET)));
         let record = &h.cx.career.content.cars[car];
         let (name, liveries, theme) = (record.text, record.liveries.len(), record.theme);
         let ratings = BARS.map(|b| record.performance[b.1]);
@@ -467,7 +470,7 @@ impl CarSelect {
         h.speech(speech as u16);
         self.set_page_keys(false, h);
         if self.wanted.is_some() && !self.turntable.has_model() {
-            self.unload();
+            self.unload(h);
         }
         self.player += 1;
         let players = 1 + usize::from(h.cx.flow.flow == SPLIT_SCREEN);
@@ -513,7 +516,7 @@ impl CarSelect {
         match &mut self.after_exit {
             AfterExit::Open => self.open(h),
             AfterExit::Leave { pictures: true, .. } => {
-                self.unload();
+                self.unload(h);
                 h.done();
             }
             AfterExit::Leave { page, .. } => *page = true,
@@ -597,7 +600,10 @@ impl CarSelect {
         }
         if self.turntable.has_model() {
             self.turntable.draw(h);
-        } else if let Some(car) = self.wanted.filter(|&c| self.allowed(c, h)) {
+        } else if let Some((car, files)) = self.wanted.filter(|w| self.allowed(w.0, h))
+            && h.ctl.loader.is_loaded(files)
+        {
+            // 0x4ab86f
             self.put_model(car, h);
         }
     }

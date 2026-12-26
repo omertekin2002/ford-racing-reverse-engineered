@@ -169,7 +169,7 @@ FR3_PAGE_HELPER_TEXT `PGUP/PGDN PAGE`, empty with one page.
 
 1. Allowed: read its stored livery letter; livery index i = first line with that letter. Remember the letter for the race. All thumbnails of the page get
    the picture of the present player's letters again (`4aa2b0` through the plugin's P:c180): on player 2's page the colours that player 1 picked are gone.
-2. The old model is removed **at once** and the new car's files (`3ddata\cars\<folder>`) load in the background; the turntable is empty until they are in (0.15 s live).
+2. The old model is removed **at once** and the new car's files (`3ddata\cars\<folder>`) load in the background; the turntable is empty until they are in (9 passes, 0.15 s live; `ui-engine.md` 12.1).
 3. CARNAME := the car's name, animation restarted: it slides in from x 677 to 37.03 in 0.1667 s at y 81 while the bar stays (the bar is at CARNAME's end place).
 4. LOCKEDTEXT empty if allowed; locked: 0x4c6 (cup car) or 0x4c7 (challenge car, `r+0x15c` != 0), glow colour (255,0,0,255), and the four bars hidden.
 5. COLOUR_ICON (PCKEYC) and COLOUR_TEXT `CHANGE LIVERY` are shown when the car is allowed, the liveries are unlocked (list 6) and it has more than one livery line.

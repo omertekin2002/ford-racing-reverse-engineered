@@ -370,12 +370,17 @@ impl Trophies {
         let token = KINDS[icon.kind].item == Item::Token;
         let extent = h.extent(&icon.model);
         let scene = h.tree.get(SCENE);
+        let new = h.load_view(scene, set_of(&icon.model), &icon.model);
         let v = h.view(scene);
-        v.set = set_of(&icon.model);
-        v.shape.clone_from(&icon.model);
-        v.light_direction = [15.0, 130.0];
+        v.light_direction[0] = 15.0;
         (v.ambient, v.light) = (SHADE, SHADE);
         v.translation[0] = 10.0;
+        if !new {
+            // a key that led nowhere: the model that is there slides in again
+            return;
+        }
+        // 0x4c77f0, when the model is made
+        v.light_direction[1] = 130.0;
         let Some(e) = extent else { return };
         let height = e.h.s();
         let sides = [(e.w * 2.5f32).s(), (e.h * 2.75f32).s(), (e.depth * 2.5f32).s()];

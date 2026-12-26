@@ -90,9 +90,12 @@ impl Instructions {
 
         let area = h.tree.get(CAR);
         h.tree.set_drawable(area, true);
+        h.load_view(
+            area,
+            format!("3DDATA/CARS/{}", car.model.to_ascii_uppercase()),
+            &car.model,
+        );
         let v = h.view(area);
-        v.set = format!("3DDATA/CARS/{}", car.model.to_ascii_uppercase());
-        v.shape = car.model;
         v.livery = Some(livery);
         v.notify = true;
         v.rotation[0] = 128.498_64;
@@ -102,10 +105,9 @@ impl Instructions {
         if liveries {
             let area = h.tree.get(CAN);
             h.tree.set_drawable(area, true);
-            let v = h.view(area);
             // not one of the models of the menus: the shape is in the set that is always loaded (0x517340)
-            v.set = "3DDATA/MISC".into();
-            v.shape = "paint_can".into();
+            h.show_view(area, "3DDATA/MISC", "paint_can");
+            let v = h.view(area);
             v.rotation[0] = 182.501_94;
             v.camera = [3.499_997, 0.0, -9.910_131];
             v.camera_rotation[1] = 9.4;
@@ -115,9 +117,8 @@ impl Instructions {
 
         let area = h.tree.get(TOKEN);
         h.tree.set_drawable(area, true);
+        h.load_view(area, set_of(&car.token), &car.token);
         let v = h.view(area);
-        v.set = set_of(&car.token);
-        v.shape = car.token;
         v.rotation = [155.900_31, 0.0, 180.0];
         v.camera = [if liveries { -9.700_127 } else { -7.610_079 }, 0.0, -27.250_528];
         v.camera_rotation[1] = 6.099_997;

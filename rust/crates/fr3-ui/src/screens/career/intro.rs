@@ -9,7 +9,7 @@ use super::{level_text, text};
 use crate::engine::text::Fonts;
 use crate::engine::tree::rgba;
 use crate::engine::{Callback, Event, Handle, Screen, colours};
-use fr3_api::ui2d::{Blend, Corner, Layer, Picture, Prim, Rect};
+use fr3_api::ui2d::{Blend, Corner, Layer, Picture, Prim, Rect, UNSCALED};
 use fr3_base::{Real, r};
 
 /// The page of one of the two films.
@@ -141,13 +141,14 @@ impl Intro {
                 Layer::Menu,
                 Prim::Text {
                     text: line.text.clone(),
-                    x: (w * line.x).s(),
-                    y: (height * y).s(),
+                    // 0x40e720, 0x41f1b8: the text starts at a whole pixel
+                    x: r((w * line.x).s()).to_i32() as f32,
+                    y: r((height * y).s()).to_i32() as f32,
                     font: slot(i) as u8,
                     style: 0,
                     colour: colours::LIGHT_FOCUS,
                     scale: 1.0,
-                    about: [0.0; 2],
+                    about: UNSCALED,
                 },
             );
         }

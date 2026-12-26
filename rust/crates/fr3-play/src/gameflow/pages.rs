@@ -106,11 +106,17 @@ impl Game {
         }
     }
 
-    /// A page that wants the save file read or written: its picture is shown, the file is done, 0.2 s pass.
+    /// A page that wants the save file read or written: its picture is shown, the file is done, 0.2 s pass. 0x4b37ea: when there is no file to
+    /// read, all this is left out.
     async fn file_page(&mut self) {
         let Some(action) = self.ui.take_file_action() else {
             return;
         };
+        if action == fr3_ui::FileAction::Load && matches!(self.saves.read(), Ok(None)) {
+            self.with_page(0.0, |ui, cx| ui.file_done(FileResult::NoFile, cx));
+            self.ask_page();
+            return;
+        }
         let mut picture = Picture {
             race: self.live.as_ref().map(|l| l.draw.clone()),
             ..Picture::default()

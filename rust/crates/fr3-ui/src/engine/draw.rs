@@ -273,7 +273,7 @@ impl Runner<'_, '_, '_> {
             Callback::None => {}
             Callback::Caret => self.h.blink_caret(o),
             Callback::View3d => {
-                if self.h.draw_view(o) {
+                if self.h.view_pass(o) {
                     self.screen.event(Event::ViewDrawn(o), &mut self.h);
                 }
             }

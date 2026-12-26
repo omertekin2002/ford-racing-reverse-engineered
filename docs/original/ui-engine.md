@@ -860,6 +860,21 @@ angle 2 atan(0.75 tan(fov / 2)) whatever the shape of the area (`addons-plugin.m
 is set (the default) (car standing on a mirror floor: the reflection's alpha byte +72 is 0 with flag 0x20), then the shadow and the
 model. Used by CAR.UI, INSTR.UI, REWRD.UI and TROPH.UI.
 
+### 12.1 The files come in passes
+
+The background loader has no thread. The main loop calls it once at the start of each pass (`49a565` → `408bd0`), and it does one thing: it **opens** the first
+file of the queue, or it **reads** the open one, whole. A file that is asked for while the queue is empty is opened at once (`408ac0`). So the first file is there
+after 1 pass, each further one after 2 more. A model set is five files (`438900`): **9 passes**, 0.15 s at 60 Hz, and 10 more for a set behind it in the queue.
+
+- `4a65a0` drops the set that the view had (`43ac00`): its files leave the queue, but one that is open already still costs a pass (`408b60`, `408c62`).
+- The first pass of the draw callback that finds the set makes the object and calls +14c (`4a6be0`, `4a6610`); it is drawn from the next pass on. Until then the area is empty.
+- `4a6d70` with the name of the model that is there already does nothing: the model and its pose stay. With ECX = 1 the shape comes from a set that is always there.
+- An archive of pictures with load type 2 (`423a30`; the crest of ENDC, the pictures of REWRD) is one file in the same queue; it is unpacked in the pass that has read it (`423880`).
+  Dropping it does not take it out of the queue (`423d00`). `408bd0` with EAX = 0 (REWRD, `4c114d`, `4c185f`) only reads.
+- `408af0`: the queue is empty. The contents of REWRD wait for it.
+
+Measured with the original's code (`ui_loader_vectors.py`) and in the running game (`ui_loader_live.py`).
+
 ## 13. Test vectors
 
 From `ui-engine_vectors.py` and `ui-engine_draw.py`, the original code with control word 0x1e7f.

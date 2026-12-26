@@ -114,7 +114,7 @@ Movies `anims\ui\comp`, `anims\ui\round` with sound volume = the profile's effec
     y_1 = 0.75416702 (font 1); y_2 = lineheight(font 1)/H + 0.7541670203 + (8 / H as INTEGER division = 0); next: + lineheight(font 2)/H, again + 0
     then each frame: if x < target (and clock > 0, 0.5, 1.0, 1.5 for line 1..4): x += target * dt * 2, not beyond target;  clock += dt
 
-Text colour (206,206,206,255). Module DONE when the movie ends or is skipped.
+Each line is drawn with x W and y H **cut to whole pixels** (`40e720`, `41f1b8`), at 640x480 without a filter. Text colour (206,206,206,255). Module DONE when the movie ends or is skipped.
 
 ## 5. Challenge select, CHALL.UI (`4abf50` init, `4abfb0` show, keys `4ac050`, accept `4ac1d0`, layout `4ac430`, `4aca30`)
 
@@ -247,7 +247,7 @@ Enter: `4a3860(screen, 1)`: input off, everything runs back to its start: SCREEN
 
 ## 10. Track records, HIGH.UI (`4b52d0` show, Enter `4b5540`)
 
-Show B, CLEAR 1 (over the race, no darkening but the file's panel). TRACK_RECORDS title and table areas are hidden until the object at `8da50c` (SCREEN_BG_PANEL, 0.2 s) has arrived; `TRACK : <track>`, `VEHICLE CLASS : <class>`, header and rows until TABLE_BACKGROUND (`8da4fc`, 0.1667 s) has. Title texts from the file (`TRACK RECORDS`). Header DRIVER / VEHICLE / LAP TIME, 5 rows: `"%d"`, 3-letter name, car **long** text, `m:ss.cc`. Row colour (200,200,200,255); a row made in this race (255,255,153,255).
+Show B, CLEAR 1 (over the race, no darkening but the file's panel). TRACK_RECORDS title and table areas are hidden until the object at `8da50c` (SCREEN_BG_PANEL, 0.2 s) has arrived; `TRACK : <track>`, `VEHICLE CLASS : <class>`, header and rows until TABLE_BACKGROUND (`8da4fc`, 0.1667 s) has. Title texts from the file (`TRACK RECORDS`). Header DRIVER / VEHICLE / LAP TIME, 5 rows: `"%d"`, 3-letter name, car **long** text, `m:ss.cc`, from one hour on `h:mm:ss.cc` (`4b56e0` -> `4f7a10`). Row colour (200,200,200,255); a row made in this race (255,255,153,255).
 Spacing 4.3: rows at y 265.4 + 21.3 k (live). Lines between the rows: `4b58a0` asks for 4 horizontal lines at y + k * 0.2 h of TABLE_RECORDS_BACKGROUND, half thickness 0.5 px, colour `5b1ccc` = **black**, alpha = elapsed / length of the panel's colour channel. **Draw none**: the loop leaves out lines without length, but its test (`4b5987`..`4b5991`) compares y with itself, so it leaves out all four.
 Class = the player's car class, track = the race's. (The hidden buttons of module 0xb are filled too, `4b5800` before `4b5730`: the class button names the class of the visit before.) Enter: texts and table hidden, then as CMPR (panel closes, DONE). (The same file as module 0xb has selectable class and track; module 0xb is never opened.)
 
@@ -341,7 +341,7 @@ Highlight box = icon box grown by 2 px. LEFT / RIGHT wrap **within the row**, UP
 - object matrix = rotation(yaw, pitch, roll from +0x24, +0x28, +0x2c) with translation (+0x18..), after the centring translation `-(minx + maxx)/2, 0, -(minz + maxz)/2` if +0x17c = 1. Camera matrix the same function on +0x3c.. and +0x30.. (`42a410`; vectors in `ui-race-setup_vectors.py`).
 - light: ambient colour +0x160 at factor **0.7**, one directional light colour +0x164 at 1.0, yaw = -(+0x178), pitch = -(+0x174) in degrees.
 - passes: reflection (y axis negated, alpha 0x20) if +0x170; the `<name>_SHADOW` model with ambient 0; the model with alpha +0x16c, blended when +0x168 = 1. Livery: only when asked for (cars): the profile's livery of that car; lamps OFF, wheels static.
-- Files load in the background; until they are in the area is empty.
+- Files load in the background, 9 passes for a model (`ui-engine.md` 12.1); until they are in the area is empty.
 
 ## 18. Test vectors
 
