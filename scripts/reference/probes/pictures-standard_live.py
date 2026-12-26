@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""Whole races of the running ORIGINAL with everything on, drawn step by step, for rust/crates/fr3-play/tests/race_pictures.rs: the test makes the same race from the
+files, drives it with the same controls, draws every step as the game does and compares the pictures.
+
+  PY=~/.local/share/fr3-tools/venv/bin/python
+  $PY pictures-standard_live.py N OUTDIR [--size 640x480] [NAME ...]      NAME of SCENES, all without one
+  $PY pictures-standard_live.py list
+For each scene: OUTDIR/NAME.json (race, controls, events, ticks of the pictures), NAME.bin (world_dump images of the start and of each tick with a picture: the state
+that it shows), NAME_TICK.png. Ticks count from the loaded race on; those of a scene count from GO.
+Every step is drawn, as effects, lens flares and boost blur go on from picture to picture. The plugin's own function draws them (P:8590, `addons-plugin.md` 3): 3D and HUD of
+the newest step. (The exe's loop, `every_step_draws`, draws the HUD behind the tick and the 3D before it.) The pilot of sim-tick_races.py drives."""
+
+import json
+import os
+import shutil
+import struct
+import sys
+import importlib.util
+import time
+
+H = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, H + "/..")
+sys.path.insert(0, H)
+
+
+def load(name):
+    s = importlib.util.spec_from_file_location(name.replace("-", "_"), f"{H}/{name}.py")
+    m = importlib.util.module_from_spec(s)
+    s.loader.exec_module(m)
+    return m
+
+
+races = load("sim-tick_races")
+GO, OVER = 3, 1
+CAMERA, UNITS, MAP = 0xEC, 0xF4, 0xE8
+STEPS = tuple(range(-200, 0, 50)) + (2, 30, 60) + tuple(range(120, 3000, 60))
+
+
+def scene(track, car, mode="RACING", style="clean", ticks=600, events=(), replay=None, intro=False, camera=3, units=2, shots=STEPS, level=2, laps=2, ai=5, **more):
+    race = dict(track=track, car=car, mode=mode, laps=laps, ai=ai, difficulty=level, **more)
+    out = dict(replay=replay) if replay is not None else {}
+    return dict(out, race=race, style=style, row=13, ticks=ticks, events=list(events), intro=intro, camera=camera, units=units, shots=[s for s in shots if s <= ticks])
+
+
+# events, by tick after GO: view (key CHANGE_VIEW), behind 1 / 0 (key LOOK_BEHIND down, up), and those of sim-tick_races.py
+VIEWS = [[t, "view"] for t in (121, 241, 361, 481, 540)]
+BACK = [[90, "behind", 1], [130, "behind", 0], [210, "view"], [270, "view"], [330, "view"], [390, "view"], [450, "behind", 1], [500, "behind", 0]]
+CRASH = [[120, "throw", 0, 9.0, 3.0, 0.0, 6000.0, 4000.0, 0.0], [260, "throw", 0, -6.0, 6.0, 9000.0, 0.0, 9000.0, 14.0]]
+
+
+def finish(laps, at=150):
+    """Player 1 just before the last line."""
+    return [[at, "place", 0, laps - 0.02, 0.0, 40.0]]
+
+
+SCENES = dict(
+    japan=scene("JAPBF", "COBRA", intro=True, events=VIEWS),
+    snow=scene("ALASBF", "F150", style="wild", events=BACK),
+    oval_out=scene("OVAL1F", "FORD_GT", "ELIMINATION", "slow", laps=4, ticks=1500, units=1, events=[[60, "place", 0, 0.7, 0.0, 30.0]], shots=(10, 100, 250, *range(400, 1501, 100))),
+    duel=scene("DTOWN1F", "SHELBY_GT500", "DUEL", "ram", ticks=480, ai=["GT90"], laps=1),
+    night=scene("NTOWN1F", "MUSTANG_GTR", style="boost", camera=1, ticks=480),
+    attack=scene("TMONZA", "FORD_GT", "TIMEATTACK", laps=3, ai=0, ticks=780, events=[[60, "place", 0, 0.99, 0.0, 40.0], [300, "place", 0, 0.99, 0.0, 40.0]]),
+    desert=scene("DESB", "BRONCO_66", style="props", ticks=600, units=1),
+    jungle=scene("JUNGC", "EXPLORER", flow=2, fr_type=3, ticks=600),
+    bayou=scene("BAYAF", "46_CONVERTIBLE", camera=2, ticks=480),
+    florida=scene("FLORB", "SUPERCHIEF", style="props", ticks=480),
+    england=scene("ENGAF", "GT70", style="wild", ticks=600),
+    pacific=scene("PACBF", "RANGER", style="wild", ticks=600, events=BACK),
+    ice=scene("ICECR", "FOCUS_WRC", style="wild", ticks=480),
+    river=scene("WATCF", "EQUATOR", ticks=480),
+    beach=scene("BEACH3F", "2006_FORD_GT", ticks=420, events=CRASH),
+    hollywood=scene("HWOOD1F", "MUSTANG_2005", ticks=360, camera=1),
+    santa=scene("SANTA1R", "RS200", ticks=360, camera=2),
+    topan=scene("TOPAN1F", "FPV_BOSS_290", ticks=360),
+    hocken=scene("THOCKEN", "MCLAREN_F1_GTR", style="ram", ticks=600),
+    springfield=scene("TSPRING", "CHAMP_CAR", ticks=360),
+    freeway=scene("FWAY1F", "FOCUS_SVT", ticks=360, units=1),
+    lamps=scene("ALASCF", "PUMA_RALLY", ticks=480, events=VIEWS),
+    skid=scene("SKID2F", "THUNDERBIRD", style="spin", ticks=600),
+    rock=scene("TROCK", "SHELBY_GR1", style="ram", ticks=480),
+    fukuoka=scene("FUKUOKA", "GT90", ticks=420),
+    sunrise=scene("SUN1F", "FALCON_XR8", ticks=360, events=CRASH),
+    goal=scene("RIVER1F", "FR100", laps=1, ticks=600, events=finish(1)),
+    replay=scene("JAPCF", "COBRA_1999", ticks=420, laps=1, replay=[[60, "view"], [130, "view"], [200, "view"], [300, "view"], [360, "view"], [420, "view"]]),
+    replay_snow=scene("ALASAF", "F250SD", style="wild", ticks=420, replay=[]),
+    replay_town=scene("NTOWN2R", "INDIGO", style="ram", ticks=420, replay=[]),
+    # the attract demo: the first one of the program is AM_1
+    demo=dict(scene("ALASCF", "", ticks=700), race=dict(demo=True, difficulty=1)),
+)
+
+
+class Live:
+    """The running game as the pilot wants it."""
+
+    def __init__(s, g):
+        s.g, s.numbers = g, None
+
+    def __getattr__(s, name):
+        return getattr(s.g, name)
+
+    def call(s, *a, max_insn=0, **k):
+        return s.g.call(*a, **k)
+
+
+def plugin(g):
+    """Address of FR3AddOns.asi."""
+    with open(f"/proc/{g.pid()}/maps") as f:
+        for line in f:
+            if line.strip().lower().endswith("fr3addons.asi"):
+                return int(line.split("-")[0], 16)
+    raise RuntimeError("no plugin")
+
+
+def picture(g, draw):
+    """Draws the race as it is after the newest step: more than a step of real time has passed since then."""
+    from navigate import B
+
+    g.drawing(True)
+    time.sleep(max(0.0, g.stepped + 0.03 - time.time()))
+    # Game.call looks for the end of a call only 50 times a second
+    g.w32(B + 0xC, draw, 0, 0, 0, 0, 0)
+    g.w32(B + 8, 1)
+    end = time.time() + 60
+    while g._u(B + 8):
+        if time.time() > end:
+            raise TimeoutError("picture")
+        time.sleep(0.0005)
+    g.drawing(False)
+
+
+def happen(s, event):
+    g, (_, kind, *a) = s.g, event
+    q = g.scratch(32)
+    if kind == "view":
+        g.w32(q, a[0] if a else 0)
+        g.call(0x4EBA00, eax=q)
+    elif kind == "behind":
+        g.wr(q, struct.pack("<5If", a[1] if len(a) > 1 else 0, 0, 0, 0, 0, float(a[0])))
+        g.call(0x4EB970, eax=q)
+    else:
+        races.happen(s, s.numbers, event)
+
+
+def capture(g, name, spec, out, size):
+    s = Live(g)
+    for o, v in ((CAMERA, spec["camera"]), (UNITS, spec["units"]), (MAP, 1)):
+        g.setting(o, v)
+    if "demo" in spec["race"]:
+        return demo(s, name, spec, out, size)
+    races.start(g, spec)
+    film(s, name, spec, out, size)
+    if "replay" in spec:
+        g.replay()
+        film(s, name + "_replay", dict(spec, replay_of=name, events=spec["replay"], go=0), out, size)
+
+
+def demo(s, name, spec, out, size):
+    s.screen("START")
+    s.run()
+    s.wf(0x590784, 60.5)  # seconds without a key
+    s.wait(lambda: s._u(0x8D9780) == 1 and s.race_state == 2 and s.ui == 3, 90, "demo")
+    s.freeze()
+    film(s, name, dict(spec, go=0), out, size)
+
+
+def film(s, name, spec, out, size):
+    """From the loaded race on."""
+    from world_dump import Dump
+
+    g, replay = s.g, "go" in spec
+    draw = plugin(g) + 0x8590
+    s.numbers = numbers = races.Numbers(g)
+    tmp = f"{out}/{name}.snap"
+    g.snapshot(tmp)
+    dump = Dump(tmp)
+    shutil.rmtree(tmp)
+    head = dict(spec, size=list(map(int, size.split("x"))), **races.clocks(g, numbers))
+    dump.state("start", g.rd)
+    g.scripted()
+    g.stepped = 0.0
+    if not spec["intro"] and not replay:
+        g.skip_intro()
+    n, go, before = 0, 0 if replay else None, None
+    pilots, drives, last, seen = {}, [], {}, []
+    events = list(spec["events"])
+    while n < 5000:
+        state = g.race_state
+        if go is None and state == GO:
+            go = n
+            pilots = {i: races.Pilot(s, i, spec["style"], i + 1) for i, _ in races.humans(g)}
+        if "demo" in spec["race"]:
+            g.wf(0x8D977C, 100.0)  # seconds of real time that are left
+        if state == OVER or go is not None and n - go > spec["ticks"]:
+            break
+        t = None if go is None else n - go
+        shot = n % 50 == 20 if go is None or replay else t in spec["shots"]
+        while events and events[0][0] == t:
+            happen(s, events.pop(0))
+        for i, c in races.humans(g) if pilots else ():
+            if t % 4 == 0 or i not in last:
+                a, b, w, m, h = pilots[i].drive(t)
+                held = [a, b, round(w * 32) / 32, m, h]
+                if last.get(i) != held:
+                    drives.append([t, i, *held])
+                last[i] = held
+            a, b, w, m, h = last[i]
+            g.controls(c, throttle=a, brake=b, steer=w, boost=m, handbrake=h)
+        if shot:
+            dump.state(str(n), g.rd)
+        picture(g, draw)
+        if shot:
+            now = g.presented(f"{out}/{name}_{n}.png")[2]
+            seen.append([n, now != before])
+            before = now
+        g.step(1)
+        g.stepped = time.time()
+        n += 1
+    head.update(go=go, last=n, drives=drives, pictures=[t for t, new in seen])
+    same = [t for t, new in seen if not new]
+    dump.save(f"{out}/{name}.bin")
+    with open(f"{out}/{name}.json", "w") as f:
+        json.dump(head, f, separators=(",", ":"))
+    g.scripted(False)
+    print(name, f"GO {go}, {n} ticks, {len(seen)} pictures, unchanged {same}, state {g.race_state}", flush=True)
+
+
+def main():
+    from navigate import Game
+
+    a = sys.argv[1:]
+    if a[:1] == ["list"]:
+        return print(*SCENES)
+    size = "640x480"
+    if "--size" in a:
+        i = a.index("--size")
+        size = a[i + 1]
+        del a[i : i + 2]
+    out = os.path.abspath(a[1])
+    os.makedirs(out, exist_ok=True)
+    left = a[2:] or list(SCENES)
+    while left:
+        with Game(int(a[0]), size=size, ttl=6500) as g:
+            g.unlock_all()
+            while left:
+                name = left.pop(0)
+                begin = time.time()
+                try:
+                    capture(g, name, SCENES[name], out, size)
+                    print(f"  {time.time() - begin:.0f} s", flush=True)
+                except (RuntimeError, OSError, AssertionError) as x:
+                    print("FAILED", name, repr(x)[:300], flush=True)
+                    break
+    return None
+
+
+if __name__ == "__main__":
+    main()

@@ -1,13 +1,11 @@
 //! Whole races of the original with their pictures against races that the port runs alone: effects, moving parts of the cars, light, which cars are in the picture, and
 //! everything else in the world, bit for bit. The files are made by `scripts/reference/probes/sim-effects_whole.py`; others can be given in `SIM_EFFECTS_WHOLE` (a folder).
 
-use fr3_base::mem::{Field, Image, differences};
+use fr3_base::mem::Image;
 use fr3_sim::World;
 use fr3_sim::ai;
 use fr3_sim::create::create_race;
-use fr3_sim::effects;
 use fr3_sim::tick::game_tick;
-use fr3_sim::world::Fader;
 use fr3_sim::world::car::control;
 use fr3_sim::world::model::input;
 use fr3_sim::world::modes::mode;
@@ -15,6 +13,9 @@ use fr3_sim::{modes, overlay};
 
 mod race;
 mod track;
+#[path = "race/whole.rs"]
+mod whole;
+use whole::{adopt, compare};
 
 /// Controls of the first player's car: the script of the probe.
 #[derive(Clone, Copy, Default)]
@@ -137,85 +138,6 @@ fn drive(w: &mut World, c: Controls) {
     m.input &= !(input::BOOST | input::BOOST_HELD);
     if c.boost {
         m.input |= if held { input::BOOST_HELD } else { input::BOOST };
-    }
-}
-
-/// Differences of two worlds, without what is not state.
-fn compare(w: &World, want: &World) -> Vec<String> {
-    let mut w = w.clone();
-    // an image does not tell what is left in a free fader
-    w.faders
-        .iter_mut()
-        .filter(|f| f.active == 0)
-        .for_each(|f| *f = Fader::zero());
-    // nor what a prop has left in its slot (`race::renumber` clears it in the image)
-    for s in w.slots.iter_mut().filter(|s| s.in_use == 0) {
-        (s.radius, s.flag_1f8, s.control_type, s.gear) = (0.0, 0, 0, 0);
-        (s.rpm, s.value_230, s.value_238, s.value_23c) = (0.0, 0.0, 0.0, 0.0);
-    }
-    let mut d = differences(&w, want);
-    // length of a frame of the machine; the stage of the demo (deviations.md); clocks of the HUD's stunt lines, which are not of the simulation
-    const OTHERS: [&str; 5] = ["clock.frame_dt", "flow.stage", ".drift[", ".wheelspin[", ".air_time["];
-    d.retain(|d| {
-        !d.contains("area_light: present absent") && !OTHERS.iter().any(|b| d.contains(b)) && !is_tiny_sine(d)
-    });
-    d
-}
-
-/// Sine and cosine of a tiny angle are the next numbers below the angle and 1 on a real x87 that rounds toward zero (checked on the hardware); the emulator gives the
-/// angle itself, and 1.
-fn is_tiny_sine(line: &str) -> bool {
-    let Some((path, values)) = line.split_once(": ") else {
-        return false;
-    };
-    let mut values = values.split(' ').filter_map(|v| v.parse::<f32>().ok());
-    let (Some(got), Some(want)) = (values.next(), values.next()) else {
-        return false;
-    };
-    let one_less = got.to_bits() + 1 == want.to_bits();
-    let tiny = path.ends_with("wheel.direction[0]") && want.abs() < 1e-4;
-    one_less && (tiny || path.ends_with("wheel.direction[2]") && want == 1.0)
-}
-
-/// What goes on from race to race in the original, or was never set there: clock, generators, pools of the effects. The image was taken before a picture, the port has
-/// the state of the picture at the end of its ticks.
-fn adopt(w: &mut World, want: &World) {
-    (w.clock.game_time, w.rng) = (want.clock.game_time, want.rng.clone());
-    let own = std::mem::replace(&mut w.effects, want.effects.clone());
-    w.effects.sun = own.sun;
-    w.effects.light_areas = own.light_areas;
-    w.effects.texture_colours = own.texture_colours;
-    for (light, own) in [
-        (&mut w.effects.car_lights, own.car_lights),
-        (&mut w.effects.ghost_lights, own.ghost_lights),
-    ] {
-        assert_eq!(light.len(), own.len(), "lights of the image and of the port");
-        let image = std::mem::replace(light, own);
-        for (own, image) in light.iter_mut().zip(image) {
-            // a car that starts outside of the areas keeps numbers of the race before that nobody reads
-            own.from = image.from;
-            if own.area.is_none() {
-                (own.to, own.mix) = (image.to, image.mix);
-            }
-        }
-    }
-    let seen: Vec<_> = w.cars.iter().map(|c| c.visible).collect();
-    for (own, want) in w.cars.iter_mut().zip(&want.cars) {
-        (own.hubs, own.wheel_spin) = (want.hubs, want.wheel_spin);
-        (own.spoiler, own.brake_flare, own.visible) = (want.spoiler, want.brake_flare, want.visible);
-        for (own, want) in own.wheel_effects.iter_mut().zip(&want.wheel_effects) {
-            for (own, want) in own.iter_mut().zip(want.iter()) {
-                let ground = own.ground;
-                *own = want.clone();
-                own.ground = ground;
-            }
-        }
-    }
-    effects::after_tick(w);
-    if w.ticks == 0 {
-        // the image is older than the first picture, which looks for the cars after that
-        let cars = w.cars.iter_mut().zip(seen);
-        cars.for_each(|(car, seen)| car.visible = seen);
     }
 }
 
