@@ -509,7 +509,7 @@ Track light L, colour, ambient: DESA (-0.81954, -0.41672, 0.39332) 65b2b2b2 604c
 `scripts/reference/probes/pictures-standard_live.py` lets the plugin's own function (P:8590) draw every step of a race of the running original and keeps some of the pictures with the state that they
 show; `fr3-play/tests/race_pictures.rs` makes the same race from the files, drives it with the same controls and draws every step with HUD, shadows, reflections, effects and lens flares, nothing left out.
 
-| 640x480, 35 scenes on 30 tracks, 488 pictures | 1280x720, 8 scenes on 7 more tracks, 89 pictures |
+| 640x480, 36 scenes on 30 tracks, 512 pictures | 1280x720, 8 scenes on 7 more tracks, 89 pictures |
 |---|---|
 | intro, countdown, GO, driving, ramming, cars thrown about, the finish; every camera and both looks behind; RACING, ELIMINATION, DUEL, TIMEATTACK, a race of the COLLECTION; three replays, one with F2, the attract demo; snow, dust, spray, sun and lamp flares, water, skid marks, props | the same with snow, bonnet view, ELIMINATION, DUEL, dust, looks behind and a replay |
 | 99.993 % of the pixels within 2 of 255 on average, 99.85 % in the worst picture | 99.985 %, 99.81 % |
@@ -520,6 +520,7 @@ What still differs are single pixels where two surfaces lie in one plane (crosse
 ground: roundings of the two rasterisers. A track without a sun of its own shows the glint of the race before (4.7), so the probe hands its place over.
 In the pictures between two steps the smoke of the exhausts begins where the car was drawn last, which depends on the display; so the particles of two runs of the original are never the same there.
 Apart from them such pictures, halfway between two steps (scene `halfway`, FUKUOKA), are equal too: 99.99 % within 2 once the smoke of the start has gone.
+Not among these scenes: the ghost of TIMEATTACK (`render-cars` pictures have it), the view of a player who is out in ELIMINATION, and the race behind the pages of the results.
 
 ## 12. Not determined
 
