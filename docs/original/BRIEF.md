@@ -26,6 +26,8 @@
   static image: the way to get exact numbers and test vectors. A race snapshot: `artifacts/reference/snap_race0`
   (quick race, about 3 s in, 640x480, no-one paused). Snapshots are ~700 MB: delete yours when done.
 - `native.py`: the same functions on the same snapshots as machine code of this processor: 50 times faster than `emu.py`, a real x87, no hooks in Python. Whole races in seconds (`probes/race-sweep_races.py`).
+- `probes/menu_walk.py` (pictures) and `probes/lockstep.py` (all numbers): the whole port beside the running original, pass by pass, with the same keys and one clock: menus, races, replays. The first thing to run when
+  something looks different.
 - The current Rust build: `rust/target/release/fr3-play capture --help` renders screens and races offscreen to PNG.
 
 **Rules**

@@ -541,7 +541,17 @@ RACING_BOOST in split screen has 98.4 to 99.3 % while the blur runs (99.96 % wit
 A third of these scenes, and `halfway`, show **cars and cameras halfway between two steps**. There, too, everything is equal, the smoke of the exhausts included, which begins where the car was drawn last. For that the probe has to hold what the plugin takes from the pace of the machine: the part of the way, and how far a
 thing can move in a step (P:b9a0, 2.5 m at 60 Hz, but 150 m on a machine that needs a second for one: then a car that is put somewhere is drawn on its way).
 After menus the first pass of a race is the exe's own: the picture of the first place, the first tick, and the next tick without a picture before it, whose time no picture gets.
-Not among these scenes: the ghost of TIMEATTACK (`render-cars` pictures have it), the view of a player who is out in ELIMINATION, and the race behind the pages of the results.
+Not among these scenes: the ghost of TIMEATTACK, the view of a player who is out in ELIMINATION, and the race behind the pages of the results.
+
+**The program itself** (`probes/menu_walk.py`, ways `race_whole`, `ghost`, `out`): port and original go through the menus to a race of the collection and through it with the same keys and one clock that stands still while they compute; every picture that both hand to the
+display is compared, whatever part of the way between two ticks it shows. Eight races at 640x480 and one at 1280x720, at 60, 75 and 144 Hz: RACING on snow, in towns and in the country, RACING_BOOST, GAUNTLET, TIMEATTACK with its ghost, ELIMINATION with the player out, all views and looks
+behind, boost, the free camera and the other keys of FR3AddOns, three finishes in a row, the pages over the race that goes on, four replays: some 13 000 pictures one after the other.
+A picture has 0 to some 50 pixels that differ by more than 2 of 255, a few hundred where smoke of many layers lies over the road (none of them by more than 16). What this found: the HUD goes by the places of the cars that the picture shows (dots of the map, turn-round sign);
+the first picture of a replay has the depth of field of its cameras; the key B in a race; the reflections of cars while the free camera films.
+The first picture after a part that the original did not draw (`dark`) has no flares there: its occlusion queries counted nothing.
+
+**The leaves.** 700 pixels of a tree in DTOWN2F and 400 in SANTA1F that differ were followed. Drawn upside down and turned again, as OpenGL's targets lie in memory, the port chooses another leaf at 460 and 250 places of the same trees, and 290 and 200 of those that differed are then as in the original;
+with the depth reckoned as Wine does it for OpenGL (`2 z - w`) another 315 of the picture change. So these surfaces lie within the last bits of the depth, and the way in which a rasteriser adds up its planes decides. Direct3D on a graphics card decides in a third way.
 
 ## 12. Not determined
 
