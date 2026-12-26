@@ -466,7 +466,7 @@ impl Ui {
                 let down = e.phase == Phase::Pressed;
                 self.run(top, cx, |r| r.screen.event(Event::Cheat(down), &mut r.h));
             }
-            (Action::DebugBorder, Phase::Pressed) => self.safe_area = !self.safe_area,
+            (Action::DebugBorder, Phase::Pressed) => self.toggle_safe_area(),
             _ => {}
         }
     }
@@ -518,6 +518,11 @@ impl Ui {
     pub fn draw(&self, cx: &Context, out: &mut DrawList) {
         out.prims.extend(self.list.prims.iter().cloned());
         self.draw_safe_area(cx.window, out);
+    }
+
+    /// 0x4978c0: the B key. In a race no page has to be there for it.
+    pub fn toggle_safe_area(&mut self) {
+        self.safe_area = !self.safe_area;
     }
 
     /// 0x412a20: the border of the B key, over menus and races alike.

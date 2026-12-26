@@ -639,7 +639,7 @@ impl Game {
                         session::skip_intro(&mut live.world);
                     }
                 }
-                Action::DebugBorder => self.with_page(0.0, |ui, cx| ui.input(&[*e], &[], cx)),
+                Action::DebugBorder if pressed => self.ui.toggle_safe_area(),
                 _ => {
                     if let Some(live) = &mut self.live {
                         controls::apply(&mut live.world, e);

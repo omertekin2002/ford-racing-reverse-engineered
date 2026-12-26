@@ -405,5 +405,19 @@ fn hud_of_a_countdown_without_the_focus() {
         moments += usize::from(moving[0] != moving[1] && after[28] != after[29]);
     }
     assert!(moments >= 3, "the HUD moved with the focus at {moments} moments only");
+    // B shows the frame of the safe area over the race and takes it away again (0x4978c0), once for each press
+    let mut border = |frames: usize| {
+        let list = picture();
+        let frame = list
+            .iter()
+            .filter(|(_, p)| matches!(p, Prim::Fill { colour, .. } if *colour == 0x80ff_00ff));
+        assert_eq!(frame.count(), frames);
+    };
+    for frames in [4, 0] {
+        host.state_mut().key(0x30, true);
+        (0..10).for_each(|_| border(frames));
+        host.state_mut().key(0x30, false);
+        (0..10).for_each(|_| border(frames));
+    }
     std::fs::remove_file(&save).unwrap();
 }
