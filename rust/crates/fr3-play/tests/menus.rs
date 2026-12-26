@@ -104,3 +104,15 @@ fn results() {
 fn cup() {
     repeat("cup", include_bytes!("data/menus_cup.bin"));
 }
+
+/// All pages of the options with every setting changed, controls assigned for keyboard and pad.
+#[test]
+fn options() {
+    repeat("options", include_bytes!("data/menus_options.bin"));
+}
+
+/// Drivers, message boxes, modes, options and controls in Italian.
+#[test]
+fn italian() {
+    repeat("italian", include_bytes!("data/menus_italian.bin"));
+}

@@ -328,3 +328,20 @@ Every place of a way is watched in every pass, so also each opening, each move o
 @trophies_way module=8 40 Down Return
 @trophies module=64 light 30 Return 20 dark Escape 40 Escape
 @end module=8 light 20
+
+== extras   the frame of a television (B), the cheat on the main menu, a driver overwritten, a refused exit; save new
+@title 130 b 10 Return
+@drivers module=12 60 b 10 b 10 Return
+@main module=19 60 b 20 b +c 5 Up:3+6 Down:3+6 Left:3+6 Right:3+6 Left:3+6 Down:3+6 Up:3+6 Right:3+6 Down:3+6 Up:3+6 -c 40
+@single_way Return
+@single module=61 60 Down Down Down Return
+@details module=8 60 Return
+@summary module=14 90 b 10 Escape
+@trophies_way module=8 30 Down Down Return
+@trophies module=64 90 Return 40 Right 40 Right Right 60 Escape 40 Down Down Down Return 40 Right 60 Escape 40 b Escape
+@back module=8 30 Escape 40 Escape
+@main_2 module=19 60 Down Down Down Return
+@drivers_2 module=12 60 c 40 Left Return
+@name module=9 40 'bob' Return
+@settings module=13 60 Return
+@main_3 module=19 60
