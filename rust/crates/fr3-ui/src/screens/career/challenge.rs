@@ -180,7 +180,9 @@ impl Select {
             h.tree.set_colour_end(o, tint);
             h.tree.set_highlighted_colour(o, tint);
             if slot.unlocked {
-                for (level, (_, lit)) in LEVELS.into_iter().enumerate().take(slot.result.clamp(0, 3) as usize) {
+                // a result out of a damaged save file that no level has lights none
+                let lights = usize::try_from(slot.result).ok().filter(|r| *r <= 3).unwrap_or(0);
+                for (level, (_, lit)) in LEVELS.into_iter().enumerate().take(lights) {
                     let d = dot(h, level);
                     h.tree.set_colour(d, lit);
                 }

@@ -88,6 +88,8 @@ impl Award {
     fn new(kind: Kind, before: &Profile, old: i32, new: i32) -> Self {
         // Rows reached by a result.
         let rows = |result: i32| match kind {
+            // one before the table, out of a damaged save file: only the row of the new result is lit
+            Kind::Challenge if result < 0 => new - 1,
             Kind::Challenge => result,
             Kind::Cup if (1..=3).contains(&result) => 4 - result,
             Kind::Cup => 0,

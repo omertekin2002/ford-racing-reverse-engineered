@@ -86,8 +86,9 @@ def damaged(kind):
             for k in range(0, 100000, 20):
                 if bad[at + k]:
                     bad[at + k : at + k + 4] = bytes((1 + k % 250, k // 20 % 3 * 9, k // 20 % 7 * 2, k % 256))
-        put(1, 14, *[(k * 5) % 9 - 1 for k in range(15)])
-        put(1, 15, *[(k * 7) % 13 - 6 for k in range(148)])
+        put(1, 14, *[(k * 5) % 9 - 1 if k != 11 else 8 for k in range(15)])
+        # not below 0 for the cars that a plan races: DRIVER RATING would never end
+        put(1, 15, *[{2: -1, 16: -1, 69: 1}.get(k, (k * 7) % 13 - 6) for k in range(148)])
     elif kind == "cup":  # places that do not exist in the cup in progress, more rounds than there are
         put(1, 68, *[(k * 5) % 11 - 2 for k in range(36)])
         put(1, 64, 9)

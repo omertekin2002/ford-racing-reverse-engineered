@@ -196,7 +196,9 @@ details
 == flags   for the save file with odd flags
 details
 look 5
-challenge INDIGO easy f1
+themes
+challenge INDIGO medium f1
+challenge 46_CONVERTIBLE hard f1
 cup 11 f1l
 quick f1
 save
