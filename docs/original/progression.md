@@ -311,6 +311,10 @@ are ended with END RACE and get their result by writing the results record.
 | `free`, `rest`, `record`, `split`, `choice` | quick races 1 to 6, FORD COLLECTION in all modes, TIMEATTACK against the driver's own time, split screen | 46000 | 28 | the port took the car of a quick race for the chosen one: the car page of the collection opened with its class. In the original only the car page, a challenge and a cup's round choose a car (0x49c780) |
 | `damaged ..` | save files with a wrong hash, empty, cut in the header or in the records, with a missing piece, without a driver, with a free slot chosen, with results, options and places that do not exist | 30000 | 3 | byte +3 of a record, which nothing writes, stays 0 after a cut file |
 | `others`, `cheated`, `manual` | two and three drivers in one save file, each with his own cup and results, one replaced by a new one; the cheat, then a challenge (880 points) and a cup; cups 4, 5, 7, 8, 9, 11 and 13 also in the places 2 to 6; results that are no better; AUTOSAVE off with SAVE GAME by hand | 76841 | 60 | nothing; save files equal byte for byte |
+| `flags` | a save file whose flags are neither 0 nor 1, with 100 challenges and 9 cups that count and results that do not exist | 8744 | 4 | flags came back as 1; the dots of a result above 3 were lit; TRACK RECORDS shows only rows marked exactly 1 |
 | `drive1` .. `drive3` | races driven with the arrow keys from the start to their own end: DUEL, DRIVING_SKILLS, RACELINE, OVERTAKE, SECONDS_OUT, DRAFTING, RELAY; none was won | 73463 | 7 | nothing |
+
+With `-- --drawn` the port draws every picture, not only the compared ones. Then moving textures, water and fans behind the pages stand as in the original too: FWAY1F behind DRIVER RATING
+differs in 8 pixels instead of 15228. The large differences of walks without it come from there.
 
 In the RELAY races (FLORA, TSCHILT) the exhausts of a car that fades in smoked a tick too early in the port (`effects.md` 4.5); with that mended the same race is equal in every pass.
