@@ -476,7 +476,7 @@ def record(name, spec):
         if s.n % every == 0:
             d.state(str(s.n), s.rd)
 
-    every = 50 if spec["most"] < 1500 else 150
+    every = spec.get("every") or (50 if spec["most"] < 1500 else 150)
     note()
     s.call(SKIP_INTRO, eax=s._u(SESSION), max_insn=0)
     while s._u(flow + 0xC10) != GO:
