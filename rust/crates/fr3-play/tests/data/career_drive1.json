@@ -1,0 +1,24 @@
+{
+  "chapters": [
+    [
+      "challenge VISOS medium d",
+      15281,
+      399119506,
+      100844129,
+      1
+    ],
+    [
+      "challenge SHELBY_GR1 easy d",
+      17826,
+      1321994584,
+      2215823436,
+      2
+    ]
+  ],
+  "plan": "challenge VISOS medium d\nchallenge SHELBY_GR1 easy d\n",
+  "races": [
+    "FWAY1F mode 5 laps 3 5:TICKFORD_TS50K 4:EX_PERFORMANCEH 3:MACH3E 2:GT70_PERFORMANCEK 1:LIGHTNING_SVT_2004H 0:VISOSK",
+    "OVAL1F mode 9 laps 2 0:SHELBY_GR1K"
+  ],
+  "seed": 105228453
+}

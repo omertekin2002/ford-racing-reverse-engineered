@@ -107,3 +107,16 @@ fn the_last_trophies() {
 fn the_chosen_car() {
     again("choice", include_str!("data/career_choice.json"), None);
 }
+
+/// Three drivers in one save file: the cheat, a challenge and a cup that count after it, another driver, one replaced by a new one, who types the cheat too.
+#[test]
+fn other_drivers_and_the_cheat() {
+    let start = include_bytes!("data/career_cheated_start.bin");
+    again("cheated", include_str!("data/career_cheated.json"), Some(start));
+}
+
+/// Races that are driven with the arrow keys from the start to the end: a duel lost in place 3, and DRIVING SKILLS until the clock has run out.
+#[test]
+fn driven_races() {
+    again("drive", include_str!("data/career_drive1.json"), None);
+}

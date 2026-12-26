@@ -74,6 +74,20 @@ def damaged(kind):
         put(1, 22, 3)
         for k in range(6):
             put(1, 55 + k, 1.7 - 0.4 * k, form="f")
+    elif kind == "flags":  # flags that are neither 0 nor 1, fewer challenges and cups that count, results before their tables
+        for slot in range(3):
+            bad[chunks[4 + 69 * slot + 1] + 8] = 3
+            bad[chunks[4 + 69 * slot + 2] + 8] = 5 + slot
+            put(slot, 4, 2 + slot)
+            put(slot, 16, 100)
+            put(slot, 17, 9)
+            put(slot, 63, 4)
+            at = chunks[4 + 69 * slot + 28] + 8
+            for k in range(0, 100000, 20):
+                if bad[at + k]:
+                    bad[at + k : at + k + 4] = bytes((1 + k % 250, k // 20 % 3 * 9, k // 20 % 7 * 2, k % 256))
+        put(1, 14, *[(k * 5) % 9 - 1 for k in range(15)])
+        put(1, 15, *[(k * 7) % 13 - 6 for k in range(148)])
     elif kind == "cup":  # places that do not exist in the cup in progress, more rounds than there are
         put(1, 68, *[(k * 5) % 11 - 2 for k in range(36)])
         put(1, 64, 9)

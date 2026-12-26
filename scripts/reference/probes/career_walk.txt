@@ -141,3 +141,78 @@ details
 == record   TIMEATTACK of the collection against the driver's own time, and RACING
 collection Right,Right,Right,Right,Right,Right,Right,Right,Right,Right,Return,Return,Return,Return,Return,Return 1 1 q
 collection Right,Return,Return,Return,Return,Return,Return 1
+
+== others   none: a second and a third driver, each with his own cup and results, one replaced; results that are no better; every cup lost in its own way
+challenge VISOS medium 3 1
+challenge VISOS easy f1
+challenge VISOS hard f1
+challenge CAPRI_RS2600_70 medium f1
+challenge CAPRI_RS2600_70 easy q
+cup 4 car=Right f3 f3 f3 f3
+cup 5 f6 f1 f6 f1
+cup 5 2 f2 f2 f3
+cup 7 f4 f4 f4 f4 f4
+cup 8 f5 f5 f5 f5
+cup 9 f6 f6 f6 f6 f6
+drivers Down,Return,A,Return,Return
+look 9
+challenge VISOS easy f1
+cup 9 f1 f2l
+details
+drivers Up,Return
+cup 9 f1l
+drivers Down,Return
+cup 9 f3 f3 f3
+save
+
+== cheated   from the save file of others: the cheat, and what counts after it; a driver replaced by a new one
+cheat
+details
+look 9
+themes
+challenge FR100 hard f1
+cup 13 f2 f1 f2
+details
+drivers Up,Return
+details
+drivers c,Left,Return,B,Return,Return
+details
+look 3
+cup 3 f1 f2 f1
+cheat
+cup 1 f4 f4 f4
+challenge INDIGO easy f1
+save
+
+== manual   from the save file of cheated: AUTOSAVE off, SAVE GAME by hand in the middle of a cup
+options Return,Right,Return,Escape
+challenge INDIGO medium f1
+cup 2 f1 f1l
+save
+cup 2 f2
+cup 11 f6 f6 f6 f1 f1 f1
+details
+
+== flags   for the save file with odd flags
+details
+look 5
+challenge INDIGO easy f1
+cup 11 f1l
+quick f1
+save
+
+== drive1   none: he drives the races himself
+challenge VISOS medium d
+challenge SHELBY_GR1 easy d
+
+== drive2
+challenge INDIGO easy d
+challenge FOCUS_FR200 easy d
+
+== drive3
+challenge EX easy d
+challenge FR100 easy d
+challenge PUMA easy d
+
+== drive4   a cup that is raced to its end
+cup 1 d d d
