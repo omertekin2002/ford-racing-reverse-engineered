@@ -526,7 +526,10 @@ show; `fr3-play/tests/race_pictures.rs` makes the same race from the files, driv
 | intro, countdown, GO, driving, ramming, cars thrown about, the finish; every camera and both looks behind; RACING, ELIMINATION, DUEL, TIMEATTACK, a race of the COLLECTION; three replays, one with F2, the attract demo; snow, dust, spray, sun and lamp flares, water, skid marks, props | the same with snow, bonnet view, ELIMINATION, DUEL, dust, looks behind and a replay |
 | 99.993 % of the pixels within 2 of 255 on average, 99.85 % in the worst picture | 99.985 %, 99.81 % |
 
-The numbers of the world are equal bit for bit in every picture (PACBF: but for 12 of the light of a car from the race before, which nothing reads).
+The numbers of the world are equal bit for bit in every picture.
+
+`pictures-sweep.py` then went once over **all 122 tracks that the original can load and all 148 cars** (640x480, six cars to a race, 752 pictures: the cameras of the intro everywhere, countdown, start and a second and a half of
+driving on the first 44): every number equal, 99.994 % of the pixels within 2 on average, 90 pictures of a hundred above 99.99 %. The worst are towns with many trees (SANTA1F 99.69 %, DTOWN2F 99.72 %, NTOWN3F/R 99.83 %): leaves in one plane.
 
 What still differs are single pixels where two surfaces lie in one plane (crossed leaves of trees, lamp glasses, the pin stripes of SUPERCHIEF, at most 0.15 % of a picture; which of them wins changes from step to step in the original too) and 1 or 2 of 255 on near
 ground: roundings of the two rasterisers. A track without a sun of its own shows the glint of the race before (4.7), so the probe hands its place over.
