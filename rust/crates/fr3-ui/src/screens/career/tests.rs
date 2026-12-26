@@ -517,6 +517,12 @@ fn more_states_like_the_original() {
     like_the_original("ui-career_more.bin", 4, [2000, 50_000]);
 }
 
+/// DRIVER RATING until its bars have drained and grown, a new rating too, and REWARDS until the pictures of tracks and challenges have come (`ui-career_long.py`).
+#[test]
+fn pages_that_stand_for_a_while() {
+    like_the_original("ui-career_long.bin", 4, [1000, 40_000]);
+}
+
 /// `FR3_UI_CAREER` names further files of the probes.
 #[test]
 fn screens_like_the_original() {

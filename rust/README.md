@@ -51,7 +51,10 @@ cargo run --release -p fr3-play                         # reads ../game; the who
 cargo run --release -p fr3-play -- --window 1280x720 --no-intro
 ```
 
-`--game DIR`, `--save FILE`, `--language N` (0 English, 2 French, 3 German, 4 Italian, 5 Spanish), and the original's own `nomusic` and `nosound`. The keys
+`--game DIR`, `--save FILE`, `--language N` (0 English, 2 French, 3 German, 4 Italian, 5 Spanish), and the original's own `nomusic`, `nosound` and
+`no_particles`. On Windows language, sound, name of the driver and network interface come from the registry key of an installed Ford Racing 3, as in the original;
+elsewhere `--language`, `--name NAME` and `--address ADDRESS` stand for them. LAN SEARCH finds nobody, as in the original (its question to all is refused by the
+system); with `--broadcast 255.255.255.255` it works. The keys
 are those of the original: arrows and Return in the menus, Escape back; the race keys are on the controls page of the options. Drivers are kept where
 the original keeps them, `SAVEDATA/AUTOSAVE/AUTOSAVE` in the directory of the game, in its format.
 
@@ -92,4 +95,4 @@ node crates/fr3-play/web/compare.mjs http://localhost:8000/index.html OUT_DIR dr
 ```
 
 With a `base.pak` beside it the program plays from the packs. Serve `OUT` over HTTP and open `index.html` (`?nointro`, `?language=N`, `?nomusic`,
-`?nosound`); it draws with WebGPU or WebGL2, mixes the sound in an audio worklet, and keeps the drivers in the storage of the page.
+`?nosound`, `?no_particles`); it draws with WebGPU or WebGL2, mixes the sound in an audio worklet, and keeps the drivers in the storage of the page.
