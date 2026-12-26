@@ -111,3 +111,15 @@ pub fn picture_of(device: &wgpu::Device, [width, height]: [u32; 2]) -> wgpu::Tex
         texture_binding_view_dimension: None,
     })
 }
+
+/// Writes a picture as `DIR/NAME.port.png` if the environment has `FR3_PICTURES=DIR`.
+pub fn keep(name: &str, width: u32, pixels: &[[u8; 4]]) {
+    let Some(dir) = std::env::var_os("FR3_PICTURES") else {
+        return;
+    };
+    let file = std::fs::File::create(Path::new(&dir).join(format!("{name}.port.png"))).unwrap();
+    let mut encoder = png::Encoder::new(file, width, pixels.len() as u32 / width);
+    encoder.set_color(png::ColorType::Rgba);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(pixels.as_flattened()).unwrap();
+}

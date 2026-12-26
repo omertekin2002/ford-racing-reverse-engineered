@@ -6,10 +6,11 @@
 //! picture, and the vertex shader of the next frame reads it there.
 
 use crate::pipeline::gpu::{
-    Constants, Cull, Draw, Frame, Geometry, Gpu, Module, Sampler, ScreenVertex, Shader, State, Target, TexId, Write,
+    Constants, Cull, Draw, Frame, Gpu, Module, Sampler, ScreenVertex, Shader, State, Target, TexId, Write,
 };
 use crate::pipeline::math::dot;
 use crate::pipeline::view::View;
+use fr3_base::{Real, r};
 
 /// Kinds with a texture and behaviour of their own (0x58299c).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -102,8 +103,8 @@ struct Placed {
     y: f32,
     /// Depth of the point 1.5 m nearer.
     depth: f32,
-    /// Distance along the view axis.
-    z: f32,
+    /// 1 / distance along the view axis.
+    rhw: f32,
 }
 
 impl FlarePainter {
@@ -124,17 +125,17 @@ impl FlarePainter {
         if p[2] < 0.0001 {
             return None;
         }
-        let [x, y, _] = view.project(p);
+        let [x, y, _, rhw] = view.project(p);
         let [_, _, w, h] = view.rect.map(|x| x as f32);
-        let (u, v) = (x / w, y / h);
+        let (u, v) = ((r(x) / w).s(), (r(y) / h).s());
         let m = [flare.kind.probe() / 640.0, flare.kind.probe() / 480.0];
         let inside = (-m[0]..=1.0 + m[0]).contains(&u) && (-m[1]..=1.0 + m[1]).contains(&v);
         inside.then(|| Placed {
             flare: *flare,
             x,
             y,
-            depth: view.depth(p[2] - NEARER),
-            z: p[2],
+            depth: view.depth_before(p[2], NEARER),
+            rhw,
         })
     }
 
@@ -150,44 +151,41 @@ impl FlarePainter {
         let placed: Vec<_> = flares.iter().filter_map(|f| Self::place(view, f)).collect();
         let [w, h] = frame.size().map(|x| x as f32);
         let [_, _, view_w, view_h] = view.rect.map(|x| x as f32);
-        let focal = view_w * 0.5 / (view.angles[0] * 0.5).tan();
         // By kind, as the original's lists.
         for kind in [FlareKind::Sun, FlareKind::Headlight, FlareKind::Rearlight] {
             let Some((id, sampler)) = texture(kind) else { continue };
             for p in placed.iter().filter(|p| p.flare.kind == kind) {
-                let [b, g, r, a] = p.flare.colour.to_le_bytes().map(f32::from);
-                let forward = view.camera.0[2];
-                let facing = dot(p.flare.direction, [forward[0], forward[1], forward[2]]).min(0.0);
-                let half = if kind == FlareKind::Sun {
-                    p.flare.size * view_h
+                let [b, g, red, a] = p.flare.colour.to_le_bytes().map(f32::from);
+                let quad = if kind.directional() {
+                    lamp(view, p, [red, g, b, a])
                 } else {
-                    p.flare.size * focal / p.z
-                };
-                let mode = if kind.directional() { Mode::Lamp } else { Mode::Sun };
-                let quad = Quad {
-                    colour: [r, g, b, a],
-                    place: [p.x, p.y, half, facing],
-                    mode,
+                    let half = (r(view_h) * p.flare.size).s();
+                    Quad {
+                        colour: [red, g, b, a],
+                        corners: upright(r(p.x), r(p.y), r(half)),
+                        share: [1.0; 2],
+                        mode: Mode::Sun,
+                    }
                 };
                 let sampler = Sampler { mips: false, ..sampler };
                 self.quad(frame, &quad, p, (id, sampler), [w, h]);
             }
         }
         // Reflections in the lens, by picture. 0x4472c0 forgets where the view begins, too.
-        let middle = [view_w * 0.5, view_h * 0.5];
+        let middle = [r(view_w) * 0.5, r((r(view_h) * 0.5).s())];
         for p in placed.iter().filter(|p| p.flare.kind == FlareKind::Sun) {
             for (picture, texture) in rings.iter().enumerate() {
                 let Some(texture) = texture else { continue };
                 for (_, along, size, colour) in RINGS.iter().filter(|r| r.0 == picture) {
-                    let [r, g, b, _] = colour.to_le_bytes().map(f32::from);
+                    let [red, g, b, _] = colour.to_le_bytes().map(f32::from);
                     let quad = Quad {
-                        colour: [r, g, b, 255.0],
-                        place: [
-                            middle[0] + (p.x - middle[0]) * along,
-                            middle[1] + (p.y - middle[1]) * along,
-                            size * view_w * p.flare.size,
-                            0.0,
-                        ],
+                        colour: [red, g, b, 255.0],
+                        corners: upright(
+                            (r(p.x) - middle[0]) * *along + middle[0],
+                            (r(p.y) - middle[1]) * *along + middle[1],
+                            r(*size) * p.flare.size * view_w,
+                        ),
+                        share: [1.0; 2],
                         mode: Mode::Ring,
                     };
                     self.quad(frame, &quad, p, *texture, [w, h]);
@@ -202,9 +200,19 @@ impl FlarePainter {
         c.lod_bias(-1.0);
         c.0[20] = [size[0], size[1], 0.0, 0.0];
         c.0[0] = quad.colour;
-        c.0[1] = quad.place;
-        c.0[2] = [f32::from(quad.mode as u8), flare.depth, flare.flare.slot as f32, 0.0];
-        let geometry = numbered_quad(frame);
+        c.0[1] = [quad.share[0], quad.share[1], 0.0, 0.0];
+        c.0[2] = [f32::from(quad.mode as u8), 0.0, flare.flare.slot as f32, 0.0];
+        let corner = |i: usize, u, v| ScreenVertex {
+            position: [quad.corners[i][0], quad.corners[i][1], 0.0, 1.0],
+            uv: [u, v],
+            ..Default::default()
+        };
+        let geometry = frame.quads(&[
+            corner(0, 0.0, 0.0),
+            corner(1, 1.0, 0.0),
+            corner(2, 1.0, 1.0),
+            corner(3, 0.0, 1.0),
+        ]);
         frame.draw(&Draw {
             shader: Shader {
                 module: self.module,
@@ -231,24 +239,27 @@ impl FlarePainter {
         texture: (TexId, Sampler),
     ) {
         let [_, _, view_w, view_h] = view.rect.map(|x| x as f32);
-        let focal = view_w * 0.5 / (view.angles[0] * 0.5).tan();
+        let focal = view.focal();
         let mut corners = Vec::new();
         for (position, radius) in lamps {
             let p = view.to_view(position);
             if p[2] <= 0.0001 {
                 continue;
             }
-            let [x, y, depth] = view.project(p);
-            let half = radius * focal / p[2];
+            let [x, y, depth, rhw] = view.project(p);
+            let half = (r(radius) * focal * rhw).s();
             let [left, top] = [view.rect[0] as f32, view.rect[1] as f32];
             if x < left - half || x > left + view_w + half || y < top - half || y > top + view_h + half {
                 continue;
             }
-            for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            // 0x446050
+            for ([x, y], uv) in
+                (upright(r(x), r(y), r(half)).into_iter()).zip([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]])
+            {
                 corners.push(ScreenVertex {
-                    position: [x + half * sx, y + half * sy, depth, 1.0 / p[2]],
+                    position: [x, y, depth, rhw],
                     colour: u32::MAX,
-                    uv: [(sx + 1.0) * 0.5, (sy + 1.0) * 0.5],
+                    uv,
                 });
             }
         }
@@ -284,7 +295,7 @@ impl FlarePainter {
     }
 }
 
-/// How the vertex shader sizes and tints a quad.
+/// How the vertex shader tints a quad.
 #[derive(Clone, Copy)]
 #[repr(u8)]
 enum Mode {
@@ -293,21 +304,47 @@ enum Mode {
     Ring = 2,
 }
 
-/// Constants of a flare quad.
+/// What a flare quad needs besides its visibility.
 struct Quad {
     colour: [f32; 4],
-    /// Centre, half size, cosine between lamp and view.
-    place: [f32; 4],
+    /// From the upper left one clockwise, if it is not turned.
+    corners: [[f32; 2]; 4],
+    /// Factors of lamps: of the angle at which they are seen, and of their distance.
+    share: [f32; 2],
     mode: Mode,
 }
 
-/// A quad whose corners the vertex shader places: they are numbered by their texture coordinates.
-fn numbered_quad(frame: &mut Frame<'_>) -> Geometry {
-    let corner = |u, v| ScreenVertex {
-        uv: [u, v],
-        ..Default::default()
-    };
-    frame.quads(&[corner(0.0, 0.0), corner(1.0, 0.0), corner(1.0, 1.0), corner(0.0, 1.0)])
+/// Corners about a centre at this distance to all sides.
+fn upright(x: Real, y: Real, half: Real) -> [[f32; 2]; 4] {
+    let [left, right] = [(x - half).s(), (x + half).s()];
+    let [top, bottom] = [(y - half).s(), (y + half).s()];
+    [[left, top], [right, top], [right, bottom], [left, bottom]]
+}
+
+/// 0x445c81, 0x445d27, 0x445e1b: a lamp is seen from the front only, turns with the angle and fades with the distance.
+fn lamp(view: &View, p: &Placed, colour: [f32; 4]) -> Quad {
+    let forward = view.camera.0[2];
+    let facing = dot(p.flare.direction, [forward[0], forward[1], forward[2]]).min(0.0);
+    let square = r(facing) * facing;
+    let fourth = square * square.s();
+    let share = fourth.s();
+    let (sin, cos) = ((fourth * 3.0).sin(), (fourth * 3.0).cos());
+    let half = (r(view.focal()) * p.rhw * share * p.flare.size).s();
+    let wide = (cos * half + sin * half).s();
+    let slim = (cos * half - sin * half).s();
+    let corner = |x: f32, y: f32| [(r(p.x) + x).s(), (r(p.y) + y).s()];
+    let near = ((Real::new(f64::from(0.997f32)) - p.depth) * 50.0).s().clamp(0.0, 1.0);
+    Quad {
+        colour,
+        corners: [
+            corner(-slim, -wide),
+            corner(wide, -slim),
+            corner(slim, wide),
+            corner(-wide, slim),
+        ],
+        share: [share, near],
+        mode: Mode::Lamp,
+    }
 }
 
 impl Probe {

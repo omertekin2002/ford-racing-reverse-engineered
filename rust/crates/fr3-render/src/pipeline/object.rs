@@ -10,6 +10,7 @@ use super::gpu::{Constants, Cull, Draw, Factor, Frame, Gpu, MeshVertex, Module, 
 use super::math::M4;
 use super::model::{Children, Mesh, ModelSet, Node, Part, Shape, Skin, surface};
 use super::view::View;
+use fr3_base::{Real, r};
 
 /// Mesh instances and translucent pieces that fit into the lists of the original; the rest is not drawn.
 const LIST: usize = 0x400;
@@ -180,7 +181,7 @@ impl Object {
     }
 
     fn fade(&self) -> f32 {
-        self.opacity.map_or(1.0, |o| f32::from(o) * (1.0 / 255.0))
+        self.opacity.map_or(1.0, |o| (r(f32::from(o)) * (1.0f32 / 255.0)).s())
     }
 }
 
@@ -739,6 +740,9 @@ fn draw_prelit_part(
     );
 }
 
+/// 1 / 255 as 0x441be0 has it (0x54b198), the most that a highlight has for each step of its colour.
+const HIGHLIGHT: f64 = 0.003_921_568_627_450_98;
+
 /// Constants of a lit surface (`render-cars.md` 4.1, 4.2; 0x4419d0, 0x441a50, 0x441be0).
 fn lit_constants(
     view: &View,
@@ -756,16 +760,20 @@ fn lit_constants(
         instance.matrix
     };
     let opacity = object.fade();
-    let colour = part.colour.to_be_bytes();
-    let cut = |x: f32| x as u8 as f32;
-    let mut diffuse = colour.map(f32::from);
+    let colour = part.colour.to_be_bytes().map(|byte| r(f32::from(byte)));
+    let cut = |x: Real| r(f32::from(x.to_i32() as u8));
+    const BYTE: f32 = 1.0 / 255.0;
+    let mut diffuse = colour;
     if part.f & surface::ADDITIVE != 0 {
+        // 0x4411cc: without a colour of its own the surface does not fade with distance
+        let own = part.texture.is_none() || part.f & (surface::LUMINOUS | surface::COLOUR) != 0;
+        let detail = if own { detail } else { 1.0 };
         for x in &mut diffuse[1..] {
             *x = cut(*x * instance.brightness * detail * opacity);
         }
     }
-    let [a, r, g, b] = diffuse.map(|x| x * (1.0 / 255.0));
-    c.0[14] = [r, g, b, a * opacity * detail];
+    let [a, red, green, blue] = diffuse.map(|x| x * BYTE);
+    c.0[14] = [red.s(), green.s(), blue.s(), (a * opacity * detail).s()];
     let [kind, strength, ..] = part.reflection.to_be_bytes();
     // The table at 0x58f6b8 has two numbers; for the many other kinds in the files the original reads the zeros behind it.
     let at_right_angle = match kind {
@@ -773,18 +781,20 @@ fn lit_constants(
         1 => 1.0,
         _ => 0.0,
     };
-    let k = opacity * detail * f32::from(strength) * (1.0 / 255.0) * light.ambient[3];
+    let k = r(f32::from(strength)) * BYTE * (r(opacity) * detail) * light.ambient[3];
     let specular = part.specular.to_be_bytes();
     c.0[15] = [
         f32::from(specular[0]) * 1.5,
         0.0,
-        k * at_right_angle,
-        k * (1.0 - at_right_angle),
+        (k * at_right_angle).s(),
+        (k * (Real::ONE - at_right_angle)).s(),
     ];
     if part.f & surface::SPECULAR != 0 {
-        let q = light.direction[3] * 1.428_571_5 * opacity * detail * 0.003_921_569;
-        let channel =
-            |i: usize| cut(f32::from(specular[i + 1]) * opacity) * (light.diffuse[i] * q).clamp(0.0, 0.003_921_569);
+        let q = r(light.direction[3]) * 1.428_571_5f32 * opacity * detail * Real::new(HIGHLIGHT);
+        let channel = |i: usize| {
+            let most = (r(light.diffuse[i]) * q).s().clamp(0.0, HIGHLIGHT as f32);
+            (cut(r(f32::from(specular[i + 1])) * opacity) * most).s()
+        };
         c.0[17] = [channel(0), channel(1), channel(2), channel(1)];
     }
     let [dr, dg, db, _] = light.diffuse;

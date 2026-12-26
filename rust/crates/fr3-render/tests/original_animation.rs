@@ -114,3 +114,65 @@ fn everything_moves_as_in_the_original() {
     }
     assert!(!failed);
 }
+
+/// What is remembered of an item from frame to frame, in the numbers of [`set`].
+fn remembered(world: &World, words: &[&str]) -> Vec<String> {
+    let set = &world.scene().set;
+    let index = words[1].parse::<usize>().unwrap_or(0);
+    let state = &world.animations;
+    let numbers = match words[0] {
+        "motion" => vec![state.motions[index].unwrap().1],
+        "texture" => {
+            let frame = state
+                .frames
+                .iter()
+                .find(|f| set.textures[f.texture].name == words[1])
+                .unwrap();
+            let shown = set.textures[frame.shown].name.clone();
+            return vec![format!("{:?}", frame.timer), format!("{:?}", frame.index as f32), shown];
+        }
+        "mover" => {
+            let m = &state.movers[index];
+            let flags = [m.playing, m.inside].map(|x| f32::from(u8::from(x)));
+            vec![m.time, m.skeleton[0], flags[0], flags[1]]
+        }
+        "skeleton" => vec![state.skeletons[index].1],
+        other => panic!("{other}"),
+    };
+    numbers.iter().map(|n| format!("{n:?}")).collect()
+}
+
+/// RESTART in the running game (`scripts/reference/probes/render-world_again.py`): the trains and boats of a track, its water and its skeletons go on in the new race
+/// from where they were in the old one. Only the frame textures count their time anew. The data have a step on either side of the restart.
+#[test]
+fn a_race_made_again_goes_on_where_the_track_was() {
+    let Some(mut renderer) = common::renderer() else { return };
+    let text = include_str!("data/render-world-again.txt");
+    let mut items = 0;
+    for part in text.split("track ").skip(1) {
+        let mut lines = part.lines();
+        let track = lines.next().unwrap();
+        let (before, after): (Vec<&str>, Vec<&str>) = lines.partition(|l| l.starts_with("before "));
+        renderer.load_race(track, 1, &[]).unwrap();
+        for line in &before {
+            let words: Vec<&str> = line.split(' ').skip(1).collect();
+            set(renderer.world_mut().unwrap(), &words);
+        }
+        let step = |renderer: &mut OriginalRenderer| renderer.world_mut().unwrap().animate(0.016_599_998, [0.0; 3]);
+        step(&mut renderer);
+        renderer.restart_race(&[]).unwrap();
+        step(&mut renderer);
+        for line in after {
+            let words: Vec<&str> = line.split(' ').skip(1).collect();
+            let number = |w: &&str| w.parse::<f32>().map_or((*w).to_owned(), |n| format!("{n:?}"));
+            let want: Vec<String> = words[2..].iter().map(number).collect();
+            assert_eq!(
+                remembered(renderer.world_mut().unwrap(), &words),
+                want,
+                "{track}: {line}"
+            );
+            items += 1;
+        }
+    }
+    assert!(items > 5);
+}

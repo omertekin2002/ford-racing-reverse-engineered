@@ -113,11 +113,10 @@ fn call(renderer: &OriginalRenderer, pass: u8, d: &Draw, scene: &SceneFile, pict
         if s.mips { c[18][2] } else { 0.0 },
     );
     let family = d.shader.vs.trim_end_matches("_vs").trim_end_matches("_alpha");
-    // Scale and shift of clip space, x and y. The pictures of the shadows have a shader of their own, whose matrix brings the half pixel of Direct3D 9. The probe has
-    // reckoned the area of a menu page into its matrices, which the port has beside them, with the half pixel.
+    // Scale and shift of clip space, x and y. The probe has reckoned the area of a menu page into its matrices, which the port has beside them, with the half pixel of
+    // Direct3D 9.
     let [w, h] = scene.size.map(|x| x as f32);
     let (scale, shift) = match (pass, c[22]) {
-        (3, _) => ([1.0; 2], [-1.0 / 256.0, 1.0 / 256.0]),
         (1, [sx, sy, tx, ty]) => ([sx, sy], [tx - 1.0 / w, ty + 1.0 / h]),
         _ => ([1.0; 2], [0.0; 2]),
     };
@@ -177,6 +176,7 @@ fn port(renderer: &mut OriginalRenderer, scene: &SceneFile, draw: &RaceDraw) -> 
         .filter(|(pass, target, d)| {
             matches!(pass, 3 | 4 | 8 | 9)
                 && !d.shader.vs.starts_with("screen")
+                && d.shader.vs != "blur_vs"
                 && (*pass != 4 || d.shader.vs == "ground_vs")
                 && (*pass == 3 || *target == Target::MAIN)
         })

@@ -142,8 +142,9 @@ fn pictures_with_cars_equal_screenshots_of_the_original() {
         } else {
             race(&mut renderer, &device, &queue, &path)
         };
+        common::keep(name, width as u32, &port);
         let [equal, close] = compare(name, width, &port, &original);
-        failed |= equal < 0.95 || close < 0.9995;
+        failed |= equal < 0.98 || close < 0.9998;
     }
     assert!(!failed);
 }

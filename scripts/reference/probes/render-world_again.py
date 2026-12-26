@@ -7,7 +7,8 @@ Races PICTURES (120) drawn steps after GO, then takes the way of RESTART (stage 
   track NAME
   before KIND ..   state at the end of the first race: motion N PHASE | texture NAME TIMER INDEX SHOWN | mover N TIME SKELETON PLAYING INSIDE | skeleton N TIME
   after KIND ..    the same in the new race
-and it prints whether the leaves in the boxes (0x89b2f0) went on."""
+Between the two lie the last step of the old race and the first of the new one. It also prints both states and that at the start of the first race, with the leaves in the
+boxes (0x89b2f0)."""
 
 import os
 import sys
@@ -49,9 +50,12 @@ def main():
             times.append(f(a + 8))
             a = u(a + 16)
         out += [f"skeleton {i} {t!r}" for i, t in enumerate(reversed(times))]
-        leaves = [g.rd(u(0x89B340 + 128 * i), 128 * 64) for i in range(u(0x590680))]
-        boxes = g.rd(0x89B2F0, 128 * u(0x590680))
-        return now, out, (leaves, boxes)
+        # leaves of each box that have moved, and the age of the oldest
+        leaves = []
+        for i in range(u(0x590680)):
+            at = u(0x89B340 + 128 * i)
+            leaves.append((sum(u(at + 64 * k + 0x30) for k in range(128)), max(f(at + 64 * k + 0x38) for k in range(128))))
+        return now, out, leaves
 
     n, track, path = int(sys.argv[1]), sys.argv[2], sys.argv[3]
     pictures = int(sys.argv[4]) if len(sys.argv) > 4 else 120
@@ -77,7 +81,8 @@ def main():
     open(path, "w").write("\n".join(lines) + "\n")
     for a, b, c in zip(fresh[1], before[1], after[1], strict=True):
         print(a, "|", b, "|", c)
-    print("leaf boxes", len(after[2][0]), "leaves unchanged by the restart:", before[2] == after[2], "by the race:", fresh[2] == before[2])
+    for i, x in enumerate(zip(fresh[2], before[2], after[2], strict=True)):
+        print("leaf box", i, "moving, oldest:", *x)
 
 
 if __name__ == "__main__":

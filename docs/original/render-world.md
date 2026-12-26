@@ -120,11 +120,15 @@ So the ground is drawn to about 800 m, in cells, not by distance from the eye.
     draw if d * k <= model+0x4c (the LOD far distance)
         and -c.z <= r and |c.x|*nx - c.z*nz <= r and |c.y|*ny - c.z*nz' <= r     (sphere against near-at-eye, side, top planes)
 
-`r` = model+0x48, from the box over the meshes (`43bcd0`; mesh number 0 means none and counts as an empty box, although slot 0 has a box of 40 km); the side and top planes are those of a view 2 pixels wider and higher than the real one. k (view+0x20, `4359b0`) in the main view is `tan(hfov/2) / tan(35 degrees)`, but 1 when hfov > 70 degrees; with the race camera k = 1 on every
+`r` = model+0x48, from the box over the meshes (`43bcd0`; mesh number 0 means none and counts as an empty box, although slot 0 has a box of 40 km); the side and top planes are those of a view 2 pixels wider and higher than the real one. k (view+0x20, `4359b0`) in the main view is `tan(hfov/2) / tan(35 degrees)` (0.99999976 for the race camera), but 1 when hfov > 70 degrees; with the race camera k = 1 on every
 screen shape. Zoomed TV cameras (k < 1) see farther. **This holds for passes 4 and 5 only** (method 3). All other passes of the main view use method 4: k = tan(hfov/2) / tan(35 degrees) * c with no limit at 70 degrees, c = (window width / view width
 + window height / view height) / 2, 0.1 to 2; so 1.5 for the race camera in split screen. It decides for mode props, cars and the opacity of detail objects (below), which therefore can jump at wide angles (JAPAR). In the reflection view (method 4) k = tan(50 degrees) / tan(35 degrees) * c, c = (W/256 + H/256) / 2, at least 0.1 and at most 2, hence k = **3.404** at
 640x480 and above (emulated). **There is no fade: objects pop at the far distance.** A cell with
 "touches an occluder" also tests each object's sphere against the occluders.
+
+**Movable objects of the track file** are drawn with the cell in which they stood when the track was loaded, wherever they lie now: only `464040` (loading, and `4da670` when a race is
+taken down) puts them into the list of a cell (`4641b0`), at the place of the file. The light of an area is looked up there too (`464a00`), and once at creation for the props of modes (`4d9744`); it stays
+when they are knocked away. (`render-world_random.py --props`: 18 pictures with all props thrown about, every draw equal bit for bit.)
 
 **Mode props** (pass 6, `516170`): objects that modes put on the track are registered (`515260`) in the grid, in the cell where they stand when the race begins (`515fa0`); they stay there when they are knocked away. For grid cells within trunc(q/4) = 3 of the camera's cell and
 distance D (camera to object origin) with D^2 < 22500 (150 m):
@@ -296,6 +300,20 @@ order): 5 5 5 -> 0 1 2; 5 9 5 -> 1 2 0; 5 1 5 -> 0 2 1; 5 5 9 5 1 5 -> 2 3 0 1 5
     f & 1 = 0:  screen = src.rgb * src.a + screen * (1 - src.a)
     f & 1 = 1:  screen = src.rgb + screen                         (alpha ignored)
 
+### 4.10 Numbers
+
+What reaches the shaders decides about single steps of the colours on the ground near the camera, where a texel covers many pixels: matrices that are off by the last bit changed 3 to 7 % of the pixels by 1.
+The port has them bit for bit (`fr3-render/tests/original_draws.rs`, files `_exact-`, made with `render-world_random.py --exact`):
+
+* `42c5b0`, `42c880` store every partial sum. c3..c6 = transpose(P) * transpose(M V), in this order; V is the rotation of the camera alone, M has the place relative to the eye, `sub` first.
+* The place in the axes of the camera (`43ed20`) is made of dot products (`42b8f0`, y first). Nodes of an object add up in these axes (`4407b0`, `4413f0`) and are turned back into those of the world. Translucent
+  pieces (`440bf0`) keep only that place and turn it back too.
+* The horizontal angle is `degrees * 0.017453292` cut to single precision (`4d616c`). The plugin's angles (P:bea0) are rounded to the nearest, and sine and arc tangent are those of its C library in double precision.
+* Direct3D shifts by half a pixel after the shader: `x += w / width`, `y -= w / height`. As a part of the matrix it is rounded in another way. (A shift of 63/128, which Wine is said to have, gives 68 to 92 % equal pixels.)
+* Bloom and the blur of the car shadows read four places between texels (`44d740`, `448c90`): the coordinates are made at the corners of a strip of two triangles.
+
+With that the pictures of the track are equal to the original's in 99.8 to 100 % of the pixels, those with cars in 99.8 to 100 % (Mesa's rasteriser on both sides, through OpenGL there and Vulkan here).
+
 ## 5. Sky
 
 `SKYDOME` is an ordinary model drawn with the camera's rotation but no translation (`437300`), first in the frame, its opaque part with Z off, the clouds with Z test but without Z write, so everything
@@ -333,6 +351,9 @@ target shape (0x68-byte records, `4380e0`, `438280`). An animation whose record 
 with a trigger box (index at +0x54) is hidden, starts when the main camera enters the box (`464910`), plays once and hides again; it can
 start again only after the camera has left the box. The box test ignores height. A looping animation shorter than 0.01 s stays at time 0. Skeleton animation inside the object advances by the same dt and loops; so do the skeletons of ordinary
 placed objects (list `894d14`), all from time 0 at the start.
+
+**A race made again** (RESTART, RETRY, VIEW REPLAY): `49f610` calls `461920` in place of the track load. Paths, phases, skeletons and the leaves in the boxes go on from where they were; only the frame
+textures get index and timer 0 (`462cc0`), while the texture that is shown stays the one of the old race. (Live: `render-world_again.py`, ENGBF.)
 
 ## 7. Flares
 

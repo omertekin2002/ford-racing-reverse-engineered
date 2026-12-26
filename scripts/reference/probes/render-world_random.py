@@ -7,6 +7,8 @@ OUTPREFIX_<i>.txt has the form of render-world_draws.py, and after each matrix t
 Behind the samplers of surfaces that reflect: env:BLACK, env:PLAYER0, env:PLAYER1 or env:? (unknown).
 SAMPLER like ww2210:-1 = address u and v (w wrap, c clamp), mag, mip filter and LOD bias; registers: c2, then for lit surfaces c11..c17 and
 for moving texture coordinates c24, c25, for windows and glint c16.
+--props: the movable objects of the track and those of the mode are thrown anywhere about the camera, as if cars had hit them. Lines `home X Y Z` give the places
+where those of the mode stood before, in their order.
 --exact: numbers with nine digits, which give every bit of an f32.
 Picture 0 is the state of the snapshot. Works with one and with two players. --plain: only picture 0. --fade: every camera is set 90 to 150 m from a prop of the mode."""
 
@@ -152,9 +154,10 @@ def main():
         seed = int(a[i + 1])
         del a[i : i + 2]
     fade = "--fade" in a
+    props = "--props" in a
     if "--exact" in a:
         trace.Tracer.fl = lambda t, p, n: " ".join(f"{x:.9g}" for x in (t.e.rf32(p, n) if n > 1 else [t.e.rf32(p)]))
-    a = [x for x in a if x not in ("--plain", "--fade", "--exact")]
+    a = [x for x in a if x not in ("--plain", "--fade", "--exact", "--props")]
     snap, out, count = a[0], a[1], int(a[2])
     if "--plain" in sys.argv:
         count = 1
@@ -170,9 +173,15 @@ def main():
     size = tuple(e.ru32(0x5B34A4, 2))
     players = [p for p in range(2) if e.ru32(VIEW + p * NEXT)]
     grid = [*e.rf32(0x894D38, 3), e.ru32(0x894D20), e.ru32(0x894D24)]
+    modes = [e.ru32(0x8F2600 + 4 * i) for i in range(e.ru32(0x8F6E60))]
+    movable = modes + [e.ru32(e.ru32(0x894D0C) + 0x1C * i) for i in range(e.ru32(0x894D30))] if props else []
+    if props:
+        # which makes the poses of the objects from those of the bodies in every picture
+        e.hook(0x4D98D0, lambda e: 0)
     for number in range(count):
         e.restore()
         t.log.clear()
+        homes = [e.rf32(o + 0x40, 3) for o in modes]
         if number:
             for p in players:
                 v = VIEW + p * NEXT
@@ -222,6 +231,13 @@ def main():
                     if centre == 0:
                         e.wu32(x + 0x298, 0)
                 e.wf32(v + 0x2B4, fov)
+                for o in movable:
+                    # up to 70 m before the camera of one of the players
+                    if rnd.random() < 1 / len(players):
+                        side, up, ahead = rnd.uniform(-20, 20), rnd.uniform(-3, 1), rnd.uniform(4, 70)
+                        place = [m[12 + k] + side * m[k] + up * m[4 + k] + ahead * m[8 + k] for k in range(3)]
+                        pose = camera([rnd.uniform(-math.pi, math.pi), rnd.uniform(-1, 1), 0.0], place)
+                        e.wf32(o + 0x10, *pose)
             e.call(0x516900)
             t.log.clear()
         e.call(0x5257E0, eax=1, max_insn=900_000_000)
@@ -233,6 +249,8 @@ def main():
                 "centre "
                 + " ".join(repr(x) for x in e.rf32(q + 0x30 if q else v + 0x288, 3))
             )
+        if props and number:
+            lines += ["home " + " ".join(map(repr, h)) for h in homes]
         drawn = rows(t.log, state)
         open(f"{out}_{number}.txt", "w").write("\n".join(lines + drawn) + "\n")
         print(f"{out}_{number}", len(drawn), "draws", flush=True)

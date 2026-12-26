@@ -119,6 +119,18 @@ fn plugin_angles(free: Option<f32>, vertical: f32, [width, height]: [f32; 2]) ->
     }
 }
 
+/// 0x42a560: view to clip space, for the near and far plane and the horizontal and vertical angle.
+pub fn projection([near, far]: [f32; 2], angles: [f32; 2]) -> M4 {
+    let [across, down] = angles.map(|angle| (Real::ONE / (r(angle) * 0.5).tan()).s());
+    let depth = (r(far) / (r(far) - near)).s();
+    M4([
+        [across, 0.0, 0.0, 0.0],
+        [0.0, down, 0.0, 0.0],
+        [0.0, 0.0, depth, 1.0],
+        [0.0, 0.0, (-r(depth) * near).s(), 0.0],
+    ])
+}
+
 /// How much smaller things look than through the race camera's horizontal angle (0x435a4c).
 fn angle_factor(horizontal: f32) -> f32 {
     ((r(horizontal) * 0.5).tan().s() / Real::new(HALF_RACE_ANGLE).tan()).s()
@@ -245,15 +257,7 @@ impl View {
             [0.0, 0.0, 0.0, 1.0],
         ]);
         let [horizontal, vertical] = self.angles.map(|a| f64::from(a) * 0.5);
-        let [near, far] = self.range;
-        let scale = |angle: f32| (Real::ONE / (r(angle) * 0.5).tan()).s();
-        let depth = (r(far) / (r(far) - near)).s();
-        self.projection = M4([
-            [scale(self.angles[0]), 0.0, 0.0, 0.0],
-            [0.0, scale(self.angles[1]), 0.0, 0.0],
-            [0.0, 0.0, depth, 1.0],
-            [0.0, 0.0, (-r(depth) * near).s(), 0.0],
-        ]);
+        self.projection = projection(self.range, self.angles);
         // Direct3D 9 puts x = -1 at pixel position left, which is the centre of the first pixel.
         let [w, h] = target.map(f64::from);
         let [x, y] = [f64::from(self.rect[0]) + 0.5, f64::from(self.rect[1]) + 0.5];
@@ -295,15 +299,40 @@ impl View {
         std::array::from_fn(|i| dot(p, [0, 1, 2].map(|c| self.camera.0[i][c])))
     }
 
-    /// Projection of a point in view space: pixels in the Direct3D 9 sense, and the depth 0..1.
-    pub fn project(&self, [x, y, z]: [f32; 3]) -> [f32; 3] {
-        let (sx, sy) = (self.projection.0[0][0], self.projection.0[1][1]);
+    /// Projection of a point in view space: pixels in the Direct3D 9 sense, the depth 0..1, and 1 / z (0x446200).
+    pub fn project(&self, [x, y, z]: [f32; 3]) -> [f32; 4] {
         let [left, top, w, h] = self.rect.map(|x| x as f32);
+        let [half_w, half_h] = [w, h].map(|size| (r(size) * 0.5).s());
+        let clip = [
+            (r(x) * self.projection.0[0][0]).s(),
+            (r(y) * self.projection.0[1][1]).s(),
+        ];
+        let rhw = (Real::ONE / z).s();
+        let across = (r(clip[0]) * (r(rhw) * half_w).s() + left).s();
+        let down = (r(clip[1]) * (r(-half_h) * rhw).s() + top).s();
         [
-            left + (x * sx / z + 1.0) * 0.5 * w,
-            top + (1.0 - y * sy / z) * 0.5 * h,
-            self.depth(z),
+            (r(half_w) + across).s(),
+            (r(half_h) + down).s(),
+            (r(self.clip_depth(z)) * rhw).s(),
+            rhw,
         ]
+    }
+
+    /// z in clip space at a distance along the view axis.
+    fn clip_depth(&self, z: f32) -> f32 {
+        let p = (r(z) * self.projection.0[2][2]).s();
+        (r(p) + self.projection.0[3][2]).s()
+    }
+
+    /// Depth of a point that lies `nearer` than the distance `z` along the view axis (0x446387).
+    pub fn depth_before(&self, z: f32, nearer: f32) -> f32 {
+        let z = (r(z) - nearer).s();
+        (r(self.clip_depth(z)) / z).s()
+    }
+
+    /// Size in pixels of what is a metre high at a distance of 1 m (+0x04 of the view, 0x4359ee).
+    pub fn focal(&self) -> f32 {
+        (r(self.rect[3] as f32) / ((r(self.angles[1]) * 0.5).tan() * 2.0)).s()
     }
 
     /// Value of the depth buffer at a distance along the view axis.

@@ -5,18 +5,19 @@ use crate::pipeline::gpu::{
     Constants, Cull, Draw, Factor, Frame, Geometry, Gpu, Module, Sampler, ScreenVertex, Shader, State, Target, TexId,
     Write,
 };
-use crate::pipeline::math::{dot, normalise, sub};
+use crate::pipeline::math::{M4, dot, normalise, sub};
 use crate::pipeline::model::{Children, Mesh};
 use crate::pipeline::object::{Lighting, Object, mesh_constants_of};
-use crate::pipeline::view::View;
+use crate::pipeline::view::{View, projection};
 use crate::pipeline::world::grid::Grid;
+use fr3_base::{Real, r};
 
 /// Pictures for cars, whether for four of one view or for two of each of two.
 pub const PICTURES: usize = 4;
 /// Half the angle of the camera that looks down on the car (0x57e210).
 const HALF_ANGLE: f64 = 0.392_699_081_698_75;
 /// Room about the car in its picture (0x54cb8c).
-const MARGIN: f64 = 1.007_812_5;
+const MARGIN: f32 = 1.007_812_5;
 /// Height of the camera over the car from which its picture is thrown on the ground (0x54cb70).
 const ABOVE: f32 = 1000.0;
 /// Bit of a surface that receives shadows.
@@ -49,16 +50,16 @@ fn shadow_mesh(object: &Object) -> Option<&Mesh> {
 
 /// 0x4667d0: the box of the shadow mesh, pressed on the ground along the light.
 fn extent(bounds: [f32; 6], light: [f32; 3]) -> Extent {
-    let b = bounds.map(f64::from);
-    let along = |low: f64, high: f64, slope: f32| {
-        let shear = [b[2], b[3]].map(|y| y * f64::from(slope));
-        let from = low + shear[0].min(shear[1]);
-        let to = high + shear[0].max(shear[1]);
-        let half = ((to - from) * 0.5 * MARGIN) as f32;
-        (half, ((to + from) * 0.5 - (low + high) * 0.5) as f32)
+    let along = |axis: usize| {
+        let sides = [bounds[2 * axis], bounds[2 * axis + 1]];
+        let corners = sides
+            .into_iter()
+            .flat_map(|side| [bounds[2], bounds[3]].map(|y| (r(y) * light[axis] + side).s()));
+        let (low, high) = corners.fold((f32::MAX, f32::MIN), |(low, high), x| (low.min(x), high.max(x)));
+        let half = ((r(high) - low) * 0.5 * MARGIN).s();
+        (half, ((r(high) + low) * 0.5 - (r(sides[1]) + sides[0]) * 0.5).s())
     };
-    let (x, cx) = along(b[0], b[1], light[0]);
-    let (z, cz) = along(b[4], b[5], light[2]);
+    let ((x, cx), (z, cz)) = (along(0), along(2));
     Extent {
         half: [x, z],
         centre: [cx, cz],
@@ -90,8 +91,8 @@ pub struct Caster<'a> {
 
 /// 0x466730: the shadow of a car that flies fades between 1 and 3 m, and with the car itself.
 pub fn fade(height: f32, opacity: Option<u8>) -> f32 {
-    let near = ((3.0 - f64::from(height)) * 0.5).clamp(0.0, 1.0) as f32;
-    opacity.map_or(near, |o| f32::from(o) * 0.003_921_569 * near)
+    let near = ((r(3.0) - height) * 0.5).s().clamp(0.0, 1.0);
+    opacity.map_or(near, |o| (r(f32::from(o)) * 0.003_921_569f32 * near).s())
 }
 
 impl Shadows {
@@ -122,31 +123,19 @@ impl Shadows {
         let [x, y, z, _] = car.light.direction;
         let light = car.object.matrix.rotate_back([x, y, z]);
         let extent = extent(mesh.bounds, light);
-        let distance = (f64::from(extent.half[0]) / HALF_ANGLE.tan()) as f32;
+        // 0x515d59: the camera looks straight down from `distance` above the middle of the shadow.
+        let distance = (r(extent.half[0]) / Real::new(HALF_ANGLE).tan()).s();
+        let vertical = ((r(extent.half[1]) / distance).atan() * 2.0).s();
+        let [across, down] = extent.centre.map(|x| -x);
+        let camera = M4::from_angles(0.0, std::f32::consts::FRAC_PI_2, 0.0, [across, down, distance]);
 
         let mut c = Constants::default();
-        // The camera looks straight down from `distance` above the middle of the shadow.
-        let (near, far) = (0.01, 100.0);
-        let depth = far / (far - near);
-        let half_pixel = 1.0 / 256.0;
         c.set(
             3,
-            &[
-                [(1.0 / HALF_ANGLE.tan()) as f32, 0.0, half_pixel, 0.0],
-                [0.0, distance / extent.half[1], -half_pixel, 0.0],
-                [0.0, 0.0, depth as f32, (-near * depth) as f32],
-                [0.0, 0.0, 1.0, 0.0],
-            ],
+            &projection([0.01, 100.0], [std::f32::consts::FRAC_PI_4, vertical]).transpose(),
         );
-        c.set(
-            7,
-            &[
-                [1.0, 0.0, 0.0, -extent.centre[0]],
-                [0.0, 0.0, 1.0, -extent.centre[1]],
-                [0.0, -1.0, 0.0, distance],
-                [0.0, 0.0, 0.0, 1.0],
-            ],
-        );
+        c.set(7, &camera.transpose());
+        c.0[22] = [1.0, 1.0, 1.0 / 256.0, -1.0 / 256.0];
         let [x, y, z] = car.object.matrix.rotate_back(sun);
         c.0[12] = [x, y, z, 1.0];
         c.lod_bias(-1.0);
@@ -163,7 +152,7 @@ impl Shadows {
         };
         // The solid surfaces lie together in the buffer and are drawn in one go.
         if let Some(part) = mesh.opaque.first() {
-            c.0[14] = [1.0, 0.0, 0.0, strength * car.fade];
+            c.0[14] = [1.0, 0.0, 0.0, (r(strength) * car.fade).s()];
             frame.draw(&Draw {
                 shader: self.shader("caster_vs", "solid_fs"),
                 state: flat,
@@ -190,21 +179,23 @@ impl Shadows {
         frame.target(self.pictures[picture]);
         let (from, to) = (0.5, 126.5);
         let corner = |x, y, u, v| ScreenVertex {
-            position: [x, y, 0.1, 10.0],
+            position: [x, y, 0.1, 0.1],
             colour: 0,
             uv: [u, v],
         };
-        let geometry = frame.quads(&[
+        // a strip of two triangles
+        let corners = [
             corner(from, from, 0.0, 0.0),
             corner(to, from, 1.0, 0.0),
-            corner(to, to, 1.0, 1.0),
             corner(from, to, 0.0, 1.0),
-        ]);
+            corner(to, to, 1.0, 1.0),
+        ];
+        let geometry = frame.indexed(&corners, &[0, 1, 2, 2, 1, 3]);
         let mut c = Constants::default();
         c.0[20] = [128.0, 128.0, 0.0, 0.0];
         c.0[0] = [1.0 / 256.0, 1.0 / 256.0, 64.0 / 255.0, 0.0];
         frame.draw(&Draw {
-            shader: self.shader("screen_vs", "blur_fs"),
+            shader: self.shader("blur_vs", "blur_fs"),
             state: flat,
             constants: c,
             textures: [(frame.gpu.target_texture(self.caster), Sampler::CLAMP), BLACK, BLACK],

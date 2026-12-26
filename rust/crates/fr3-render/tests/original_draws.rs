@@ -6,6 +6,8 @@ mod common;
 
 use std::path::Path;
 
+use fr3_api::draw::{PropDraw, PropModel};
+use fr3_base::Vec3;
 use fr3_render::pipeline::OriginalRenderer;
 use fr3_render::pipeline::gpu::{Cull, Draw, Factor, Geometry, Target, TexId, Write};
 use fr3_render::pipeline::scene_file::SceneFile;
@@ -107,9 +109,20 @@ fn depth_only(state: &str) -> bool {
 fn compare(renderer: &mut OriginalRenderer, path: &Path) -> Vec<String> {
     let text = std::fs::read_to_string(path).unwrap();
     let (draws, scene): (Vec<&str>, Vec<&str>) = text.lines().partition(|l| l.starts_with("draw "));
+    let (homes, scene): (Vec<&str>, Vec<&str>) = scene.into_iter().partition(|l| l.starts_with("home "));
     let scene = SceneFile::parse(&scene.join("\n")).unwrap();
     renderer.load_race(&scene.track, scene.players, &[]).unwrap();
     scene.apply(renderer.world_mut().unwrap());
+    if !homes.is_empty() {
+        // A race begins with the objects of the mode in their places; only then cars throw them about.
+        let mut start = scene.draw.clone();
+        let own = |p: &&mut PropDraw| !matches!(p.model, PropModel::Track(_) | PropModel::TrackPart(..));
+        for (prop, home) in start.props.iter_mut().filter(own).zip(homes) {
+            let n: Vec<f32> = home.split(' ').skip(1).map(|x| x.parse().unwrap()).collect();
+            prop.matrix.pos = Vec3::new(n[0], n[1], n[2]);
+        }
+        renderer.record(scene.size, &start);
+    }
     let recorded = renderer.record(scene.size, &scene.draw);
     let set = renderer.world_mut().unwrap().scene().set.clone();
     let misc = renderer.misc().unwrap().clone();
@@ -326,6 +339,9 @@ fn differences(original: &[Call], mine: &[Call]) -> Vec<String> {
     out
 }
 
+/// Files with `_exact-` in their name (`render-world_random.py --exact`) are compared bit for bit. In those with `props` the movable objects lie about as if cars had
+/// hit them (`--props`): they keep the cell and the light of their first place (0x4641b0, 0x464a00, 0x515fa0).
+///
 /// All files of `tests/data`, or those of the directory in `RENDER_WORLD_DRAWS` for longer comparisons.
 #[test]
 fn track_passes_give_the_same_draws_as_the_original() {

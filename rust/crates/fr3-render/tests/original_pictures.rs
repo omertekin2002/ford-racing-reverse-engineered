@@ -40,16 +40,7 @@ fn draw(renderer: &mut OriginalRenderer, device: &wgpu::Device, queue: &wgpu::Qu
 fn compare(renderer: &mut OriginalRenderer, device: &wgpu::Device, queue: &wgpu::Queue, name: &str) -> [f64; 2] {
     let base = data(&format!("render-world-picture_{name}"));
     let port = draw(renderer, device, queue, &base.with_extension("txt"));
-    if let Some(dir) = std::env::var_os("FR3_PICTURES") {
-        let file = std::fs::File::create(Path::new(&dir).join(format!("{name}.port.png"))).unwrap();
-        let mut encoder = png::Encoder::new(file, SIZE[0], SIZE[1]);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder
-            .write_header()
-            .unwrap()
-            .write_image_data(port.as_flattened())
-            .unwrap();
-    }
+    common::keep(name, SIZE[0], &port);
     let file = std::io::BufReader::new(std::fs::File::open(base.with_extension("png")).unwrap());
     let mut reader = png::Decoder::new(file).read_info().unwrap();
     let mut original = vec![0; reader.output_buffer_size().unwrap()];

@@ -22,7 +22,7 @@ fn caster_vs(in: Vertex) -> Caster {
     let v = vec4<f32>(flat.x * k.c[14].x, 0.0, flat.z * k.c[14].x, 1.0);
     let r = vec4<f32>(dot(k.c[7], v), dot(k.c[8], v), dot(k.c[9], v), dot(k.c[10], v));
     let p = vec4<f32>(dot(k.c[3], r), dot(k.c[4], r), dot(k.c[5], r), dot(k.c[6], r));
-    return Caster(p, saturate(k.c[14].w), in.uv);
+    return Caster(placed(p), saturate(k.c[14].w), in.uv);
 }
 
 @fragment
@@ -35,17 +35,31 @@ fn textured_fs(in: Caster) -> @location(0) vec4<f32> {
     return sample0(in.uv) * in.alpha;
 }
 
-fn tap(uv: vec2<f32>, x: f32, y: f32) -> f32 {
-    return textureSampleLevel(t0, s0, uv + vec2<f32>(x, y) * k.c[0].xy, 0.0).a * k.c[0].z;
+struct Taps {
+    @builtin(position) position: vec4<f32>,
+    @location(0) upper: vec4<f32>,
+    @location(1) lower: vec4<f32>,
+}
+
+// Each corner has the places of its four taps: they lie between two texels, where the way of rounding shows.
+@vertex
+fn blur_vs(@location(0) p: vec4<f32>, @location(1) bgra: vec4<f32>, @location(2) uv: vec2<f32>) -> Taps {
+    let near = uv - k.c[0].xy;
+    let far = uv + k.c[0].xy;
+    return Taps(screen_position(p), vec4<f32>(near.x, near.y, far.x, near.y), vec4<f32>(near.x, far.y, far.x, far.y));
+}
+
+fn tap(uv: vec2<f32>) -> f32 {
+    return textureSampleLevel(t0, s0, uv, 0.0).a * k.c[0].z;
 }
 
 // Four taps, added up; the sum stays at 1 after every one.
 @fragment
-fn blur_fs(in: Textured) -> @location(0) vec4<f32> {
-    var a = tap(in.uv, -1.0, -1.0);
-    a = min(a + tap(in.uv, 1.0, -1.0), 1.0);
-    a = min(a + tap(in.uv, -1.0, 1.0), 1.0);
-    a = min(a + tap(in.uv, 1.0, 1.0), 1.0);
+fn blur_fs(in: Taps) -> @location(0) vec4<f32> {
+    var a = tap(in.upper.xy);
+    a = min(a + tap(in.upper.zw), 1.0);
+    a = min(a + tap(in.lower.xy), 1.0);
+    a = min(a + tap(in.lower.zw), 1.0);
     return vec4<f32>(0.0, 0.0, 0.0, a);
 }
 

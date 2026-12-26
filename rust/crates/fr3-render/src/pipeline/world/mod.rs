@@ -467,7 +467,9 @@ impl World {
     pub fn sun_position(&self, view: &View) -> Option<[f32; 3]> {
         let (direction, _) = self.lights.flare?;
         let eye = view.eye();
-        Some(std::array::from_fn(|i| eye[i] - direction[i] * SUN_DISTANCE))
+        Some(std::array::from_fn(|i| {
+            (r(eye[i]) - (r(direction[i]) * SUN_DISTANCE).s()).s()
+        }))
     }
 
     /// The sun's flare for a main view (0x465440).

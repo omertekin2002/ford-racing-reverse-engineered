@@ -29,7 +29,7 @@ pub fn glint_mask(frame: &mut Frame<'_>, view: &View, texture: (TexId, Sampler),
     if p[2] < 0.0001 {
         return;
     }
-    let [x, y, _] = view.project(p);
+    let [x, y, ..] = view.project(p);
     let half = view.rect[2] as f32 * 0.5;
     frame.screen_quad(
         [x - half, y - half, x + half, y + half],
@@ -72,14 +72,14 @@ impl Post {
     fn taps(&self, frame: &mut Frame<'_>, taps: &Taps) {
         frame.target(taps.target);
         let [w, h] = frame.size().map(|x| x as f32);
-        let geometry = full_quad(frame, [w, h], 0.0, 1.0);
+        let geometry = strip(frame, [w, h], u32::MAX);
         let mut c = Constants::default();
         c.0[20] = [w, h, 0.0, 0.0];
         c.0[0] = [taps.offset[0], taps.offset[1], taps.factor, 48.0 / 255.0];
         frame.draw(&Draw {
             shader: Shader {
                 module: self.module,
-                vs: "screen_vs",
+                vs: "gather_vs",
                 fs: taps.fs,
             },
             state: taps.state,
@@ -128,13 +128,16 @@ impl Post {
         let source = texture(frame, 0);
         frame.target(Target::MAIN);
         let [r, g, b, _] = colour.map(|x| (x * 255.0).round() as u32);
-        frame.screen_quad(
-            [-0.5, -0.5, w - 0.5, h - 0.5],
-            [0.0, 0.0, 1.0, 1.0],
-            0xff00_0000 | r << 16 | g << 8 | b,
-            State::SCREEN.add(),
-            (source, Sampler::CLAMP),
-        );
+        let geometry = strip(frame, [w, h], 0xff00_0000 | r << 16 | g << 8 | b);
+        let mut c = Constants::default();
+        c.0[20] = [w, h, 0.0, 0.0];
+        frame.draw(&Draw {
+            shader: Shader::TEXTURE,
+            state: State::SCREEN.add(),
+            constants: c,
+            textures: [(source, Sampler::CLAMP); 3],
+            geometry,
+        });
     }
 
     /// 0x44bfe0: everything farther than 30 m is taken from a copy of half the size.
@@ -170,6 +173,17 @@ impl Post {
             geometry,
         });
     }
+}
+
+/// 0x44d740: a strip of two triangles over the whole target, all of it at a distance of 10.
+fn strip(frame: &mut Frame<'_>, [w, h]: [f32; 2], colour: u32) -> crate::pipeline::gpu::Geometry {
+    let corner = |u: f32, v: f32| ScreenVertex {
+        position: [u * w - 0.5, v * h - 0.5, 0.0, 0.1],
+        colour,
+        uv: [u, v],
+    };
+    let corners = [corner(0.0, 0.0), corner(1.0, 0.0), corner(0.0, 1.0), corner(1.0, 1.0)];
+    frame.indexed(&corners, &[0, 1, 2, 2, 1, 3])
 }
 
 fn full_quad(frame: &mut Frame<'_>, [w, h]: [f32; 2], z: f32, rhw: f32) -> crate::pipeline::gpu::Geometry {
