@@ -696,8 +696,10 @@ impl Geometry {
         let (dx, dz) = (offset(x, self.x0, ix), offset(z, self.z0, iz));
         let side = |d: f32| if d < 0.0 { -1 } else { 1 };
         let (sx, sz) = (side(dx), side(dz));
-        let (own, corner) = ((ix, iz), (ix + sx, iz + sz));
-        let (across_x, across_z) = ((ix + sx, iz), (ix, iz + sz));
+        // A point far outside or invalid has the column i32::MIN; the original's additions wrap.
+        let (next_x, next_z) = (ix.wrapping_add(sx), iz.wrapping_add(sz));
+        let (own, corner) = ((ix, iz), (next_x, next_z));
+        let (across_x, across_z) = ((next_x, iz), (ix, next_z));
         let order = if dx.abs() <= dz.abs() {
             [own, across_z, corner, across_x]
         } else {
