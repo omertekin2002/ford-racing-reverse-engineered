@@ -57,7 +57,10 @@ fn short_forms_have_the_same_bits() {
         let want = r(a) * b;
         let same = product(a, b).get().to_bits() == want.get().to_bits();
         // which of two NaN comes out is the compiler's choice
-        assert!(same || want.get().is_nan() && product(a, b).get().is_nan(), "{a:e} * {b:e}");
+        assert!(
+            same || want.get().is_nan() && product(a, b).get().is_nan(),
+            "{a:e} * {b:e}"
+        );
         let (got, want) = (mul_add_s(a, b, c), (want + c).s());
         let same = got.to_bits() == want.to_bits() || got.is_nan() && want.is_nan();
         assert!(same, "{a:e} * {b:e} + {c:e}: {got:e}, {want:e}");
