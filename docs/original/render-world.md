@@ -316,7 +316,7 @@ The port has them bit for bit (`fr3-render/tests/original_draws.rs`, files `_exa
 * Vertices in pixels go through the matrix of the reference's Direct3D: `x * (2 / w) + (1 - 2 left - w) / w`, then `/ rhw`. Skid marks and the racing line are given in world places with SetTransform (WORLD minus the eye,
   VIEW, PROJECTION): first to the eye, then the projection.
 
-With that the pictures of the track differ from the original's in 0 to 20 of 307200 pixels (nine scenes of `original_pictures.rs`; the lower half of `jungc-split2` was taken with an angle that the game does not make: 600), those with
+With that the pictures of the track differ from the original's in 0 to 20 of 307200 pixels (nine scenes of `original_pictures.rs`), those with
 cars and effects in 1 to some hundred, nearly all by 1 of 255 (Mesa's rasteriser on both sides, through OpenGL there and Vulkan here). All constants of cars, their shadows on the ground, track, props and objects on paths are equal bit
 for bit on JAPBF, NTOWN1R, FLORB, SANTA1F and DESB (`render-cars_draws.py`, `render-world_random.py` with `--exact`; what is in view and the walls and cells too: `render-world_borders.py`, `render-world_grid.py`). The emulator's
 sine and cosine of angles below 1e-8 are not those of a processor; the probes correct that.

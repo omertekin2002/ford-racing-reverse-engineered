@@ -144,7 +144,13 @@ fn pictures_with_cars_equal_screenshots_of_the_original() {
         };
         common::keep(name, width as u32, &port);
         let [equal, close] = compare(name, width, &port, &original);
-        failed |= equal < 0.98 || close < 0.9998;
+        // The cameras of these three have an angle that the game does not make.
+        let least = match name {
+            "render-cars-ghost-3" | "render-cars-split-sun" => 0.99,
+            "render-cars-wide-florc" => 0.998,
+            _ => 0.9994,
+        };
+        failed |= equal < least || close < 0.9998;
     }
     assert!(!failed);
 }

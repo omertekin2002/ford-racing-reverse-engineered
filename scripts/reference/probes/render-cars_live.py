@@ -206,6 +206,8 @@ def main():
                             break
                         g.step(1)
                         time.sleep(0.2)
+                    else:
+                        print(name, i, "has flares with a count that is none", flush=True)
                     # under load the window can lag behind the game
                     for _ in range(30):
                         g.shot(f"{out}/{name}_{i}.png")
