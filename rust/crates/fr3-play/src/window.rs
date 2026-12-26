@@ -385,6 +385,11 @@ impl ApplicationHandler<Event> for App {
         #[cfg(not(target_arch = "wasm32"))]
         {
             attributes = attributes.with_title(crate::copy::TITLE);
+            #[cfg(windows)]
+            {
+                use winit::platform::windows::WindowAttributesExtWindows;
+                attributes = attributes.with_class_name(crate::copy::TITLE);
+            }
             attributes = match start.size {
                 Some([w, h]) => attributes
                     .with_inner_size(winit::dpi::PhysicalSize::new(w, h))

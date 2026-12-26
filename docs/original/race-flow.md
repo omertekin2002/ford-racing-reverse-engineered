@@ -22,7 +22,8 @@ running game is 0x1e7f in every sample (300 of 300, during a demo race). Every f
 **Beside the game** (WinMain 0x408ec0, window 0x409250, messages 0x409170 with the table 0x5a9730; port: `fr3-play/src/copy.rs`, `window.rs`): before all else the mutex `RAZORWORKS-FR3`; a second copy
 shows a box without title, exclamation mark, `FR3 is already running.` in the language of the registry (table 0x583cac), and ends. Title and class of the window: `FR3`; its icon is resource 0x7f00,
 which does not exist (none); the file has icon 101. WM_CLOSE (Alt+F4) only sets 0x5878e0 (0x4096c0), which nothing reads but the loop that waits for a lost Direct3D device (0x413280): in normal play it does
-**nothing**. WM_SYSCOMMAND with SC_SCREENSAVE or SC_MONITORPOWER is swallowed (0x409700): the screen stays on. The plugin answers WM_SETCURSOR only (P:ca80).
+**nothing**. WM_SYSCOMMAND with SC_SCREENSAVE or SC_MONITORPOWER is swallowed (0x409700): the screen stays on. The plugin answers WM_SETCURSOR only (P:ca80). All of this but the box
+was seen live (`gameflow_window.py`), and the port built for Windows gave the same answers under Wine, with its own box.
 
 ## 2. Gameflow object: `[0x5917b4]`, 0xca0 bytes
 
