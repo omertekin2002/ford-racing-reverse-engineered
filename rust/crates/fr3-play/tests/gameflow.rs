@@ -13,13 +13,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use common::{card, data, saved};
-use fr3_api::ui2d::Prim;
+use fr3_api::ui2d::{Layer, Prim};
 use fr3_audio::original::device::Device;
 use fr3_play::capture::{self, Draw, Script};
 use fr3_play::files::GameFiles;
 use fr3_play::gameflow::saves::SaveFile;
 use fr3_play::gameflow::{Options, Speakers};
-use fr3_play::host::{Host, Program, Time};
+use fr3_play::host::{Host, Picture, Program, State, Time};
 use fr3_render::pipeline::OriginalRenderer;
 use fr3_render::wgpu;
 use fr3_vfs::DirVfs;
@@ -323,20 +323,24 @@ fn the_page_of_the_save_file() {
     }
 }
 
-/// Without the focus of the window a countdown stands still, and so does the HUD over it: its lines, digits and faders read the length of the tick, which
-/// is 0 there (0x499eb0). With the focus both go on from where they were.
-#[test]
-fn hud_of_a_countdown_without_the_focus() {
-    let Some(game) = common::game() else { return };
-    let (device, queue) = common::no_device();
-    let files = GameFiles::from_vfs(DirVfs::open(&game).unwrap());
-    let save = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("countdown_{}", std::process::id()));
-    std::fs::write(&save, saved(&data("quick"))).unwrap();
-    let renderer = OriginalRenderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm, files.get.clone());
-    let host = Host::new(renderer, [640, 480], Time::Virtual(0.0), 60);
-    let mut program = Program::new(
-        host.clone(),
-        Options {
+/// The whole program without a graphics card, picture by picture, with a clock that stands still in between.
+struct Player {
+    host: Host,
+    program: Program,
+    save: PathBuf,
+}
+
+impl Player {
+    /// `None` without the files of the game.
+    fn new(name: &str) -> Option<Self> {
+        let game = common::game()?;
+        let (device, queue) = common::no_device();
+        let files = GameFiles::from_vfs(DirVfs::open(&game).unwrap());
+        let save = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}_{}", std::process::id()));
+        std::fs::write(&save, saved(&data("quick"))).unwrap();
+        let renderer = OriginalRenderer::new(&device, &queue, wgpu::TextureFormat::Rgba8Unorm, files.get.clone());
+        let host = Host::new(renderer, [640, 480], Time::Virtual(0.0), 60);
+        let options = Options {
             files,
             saves: Box::new(SaveFile::at(&save)),
             speakers: Speakers::Here(Arc::new(Mutex::new(Device::new(48_000)))),
@@ -347,42 +351,105 @@ fn hud_of_a_countdown_without_the_focus() {
             seed: 1,
             devices: Vec::new(),
             online: Default::default(),
-        },
-    );
-    // the HUD of the next picture
-    let mut picture = || loop {
-        assert!(program.poll().is_none());
-        let next = match host.take_picture() {
-            Some(picture) => {
-                let next = host.now() + if picture.at_once { 0.0001 } else { 1.0 / 60.0 };
-                host.state_mut().time = Time::Virtual(next);
-                let prims = picture.list.prims.into_iter();
-                return prims.filter(|(_, p)| !matches!(p, Prim::Scene(_))).collect::<Vec<_>>();
-            }
-            None => host.wake().max(host.now()),
         };
-        host.state_mut().time = Time::Virtual(next);
-    };
-    // Return on the title, the drivers and the main menu, there after Up, and to skip the intro
-    let (up, enter) = (0xc8, 0x1c);
-    for (module, race, key) in [
-        (62, 0, enter),
-        (12, 0, enter),
-        (19, 0, up),
-        (19, 0, enter),
-        (0, 6, enter),
-    ] {
-        let mut passes = 0;
-        while !(host.state().status.module == module || race != 0 && host.state().status.race_state == race) {
-            picture();
-            passes += 1;
-            assert!(passes < 5000, "page {module} does not come");
-        }
-        (0..90).for_each(|_| _ = picture());
-        host.state_mut().key(key, true);
-        (0..5).for_each(|_| _ = picture());
-        host.state_mut().key(key, false);
+        let program = Program::new(host.clone(), options);
+        Some(Self { host, program, save })
     }
+
+    /// The next picture.
+    fn show(&mut self) -> Picture {
+        loop {
+            assert!(self.program.poll().is_none());
+            let next = match self.host.take_picture() {
+                Some(picture) => {
+                    let next = self.host.now() + if picture.at_once { 0.0001 } else { 1.0 / 60.0 };
+                    self.host.state_mut().time = Time::Virtual(next);
+                    return picture;
+                }
+                None => self.host.wake().max(self.host.now()),
+            };
+            self.host.state_mut().time = Time::Virtual(next);
+        }
+    }
+
+    /// What lies over the race in the next picture.
+    fn picture(&mut self) -> Vec<(Layer, Prim)> {
+        let prims = self.show().list.prims.into_iter();
+        prims.filter(|(_, p)| !matches!(p, Prim::Scene(_))).collect()
+    }
+
+    /// Waits for each page, or state of the race, and presses the key a while later.
+    fn go(&mut self, way: &[(i32, i32, u8)]) {
+        for &(module, race, key) in way {
+            let mut passes = 0;
+            let there = |s: &State| s.status.module == module || race != 0 && s.status.race_state == race;
+            while !there(&self.host.state()) {
+                self.show();
+                passes += 1;
+                assert!(passes < 5000, "page {module} does not come");
+            }
+            (0..90).for_each(|_| _ = self.show());
+            self.host.state_mut().key(key, true);
+            (0..5).for_each(|_| _ = self.show());
+            self.host.state_mut().key(key, false);
+        }
+    }
+}
+
+const ESCAPE: u8 = 0x01;
+const ENTER: u8 = 0x1c;
+const UP: u8 = 0xc8;
+const LEFT: u8 = 0xcb;
+/// Return on the title, the drivers and the main menu, there after Up, and to skip the intro of a quick race.
+const TO_A_RACE: [(i32, i32, u8); 5] = [
+    (62, 0, ENTER),
+    (12, 0, ENTER),
+    (19, 0, UP),
+    (19, 0, ENTER),
+    (0, 6, ENTER),
+];
+
+/// The TV cameras of a replay blur what is far away in its first picture already, which still has the camera of the race (0x4e3a00 asks the director).
+#[test]
+fn first_picture_of_a_replay() {
+    let Some(mut game) = Player::new("replay_view") else {
+        return;
+    };
+    game.go(&TO_A_RACE);
+    game.go(&[
+        (0, 3, ESCAPE),
+        (53, 0, UP),
+        (53, 0, ENTER),
+        (53, 0, LEFT),
+        (53, 0, ENTER),
+    ]);
+    game.go(&[(58, 0, ENTER), (58, 0, ENTER), (56, 0, UP), (56, 0, UP)]);
+    game.host.state_mut().key(ENTER, true);
+    let first = loop {
+        let picture = game.show();
+        if game.host.state().status.race_state == 6 && picture.race.is_some() {
+            break picture;
+        }
+    };
+    let views = first.race.unwrap().views;
+    // 0xf: the cameras beside the track, which come with the first tick
+    assert!(views[0].group < 0xf && views[0].depth_of_field);
+    let views = [game.show(), game.show()].map(|p| p.race.unwrap().views);
+    assert!(views[1][0].group == 0xf && views[1][0].depth_of_field);
+    std::fs::remove_file(&game.save).unwrap();
+}
+
+/// Without the focus of the window a countdown stands still, and so does the HUD over it: its lines, digits and faders read the length of the tick, which
+/// is 0 there (0x499eb0). With the focus both go on from where they were.
+#[test]
+fn hud_of_a_countdown_without_the_focus() {
+    let Some(mut game) = Player::new("countdown") else {
+        return;
+    };
+    game.go(&TO_A_RACE);
+    let host = game.host.clone();
+    let save = game.save.clone();
+    let mut picture = || game.picture();
     // the three numbers of the countdown and GO are pictures of their own; look at several moments on the way
     let mut moments = 0;
     while host.state().status.race_state == 6 {

@@ -196,7 +196,7 @@ The strips are **one** strip for Direct3D: 0x415560 appends corners and indices 
 to the first pair of the next and are drawn over their ends: a slightly brighter joint, at the 47th and 93rd point (live, and `render-effects-2d_draws.py flat`).
 0x41a300 sets blending, filters and texture stages without emptying the buffer of what was drawn before; in the game that is always a blended picture, to which it makes no difference.
 2. `MAP_DOT` 12x12, colour b4dcdcdc, centred on Q[0] (start line). 3. every other car in list order: `MAP_DOT` 10x10, b4468ee7; not when it is out (+0x1f4 == -2) or hidden.
-4. the viewer's car: 12x12, b49b1734 (red). Cars use their real position (car +0x44 x, +0x4c z), not their lap position.
+4. the viewer's car: 12x12, b49b1734 (red). Cars use their real position (car +0x44 x, +0x4c z), not their lap position; with FR3AddOns the one that the picture shows (`addons-plugin.md` 3).
 
 Vector (JAPBF: n 327, step 3, 110 points): s 0.9065079, c (-42.876175, -32.491268); Q[0..2] -> (63.489, 394.317), (64.817, 396.750), (65.764, 399.347); car at (-896.45593, 263.30023) -> (66.928, 404.590).
 
@@ -204,7 +204,7 @@ Vector (JAPBF: n 327, step 3, 110 points): s 0.9065079, c (-42.876175, -32.49126
 
 Shown when both hold: `|lateral offset| - 0.5 * track width[segment] < 25` and `dot(line direction, car forward) < -0.2` (double -0.2). The line direction is taken at
 `u = a + b` (a, b = lap position now and before), halved when |a - b| < 0.1, then `-1` while > 1.
-Picture `turnrnd`, centred at L+e8 = (320, 160), colour 80dcdcdc. No text, no sound, no speed condition.
+Picture `turnrnd`, centred at L+e8 = (320, 160), colour 80dcdcdc. No text, no sound, no speed condition. The car's forward (+0x34) is that of the picture (`addons-plugin.md` 3).
 
 ## 7. Drift, jump and wheelspin counters (0x52e950)
 

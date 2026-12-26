@@ -454,6 +454,7 @@ On when there is one player and the director is in TV mode (director +0x44 = 1, 
 width and half height, and that picture is drawn back over the whole screen, opaque, linear, clamp, at the depth of 30 m with the Z test on: every pixel **farther than 30
 m** is replaced by the half-resolution picture; nearer pixels stay sharp. There is no gradual blur (the blur and distance arguments the caller computes
 are ignored: `44bfa0` stores 1.0 and `44bfc0` stores 30.0). It is drawn twice, which changes nothing. It writes Z (0.9757).
+The first picture of a replay has it too, though its camera still is the one from before the TV mode (`menu_walk.py`).
 
 ### 9.3 Heat haze: never visible
 

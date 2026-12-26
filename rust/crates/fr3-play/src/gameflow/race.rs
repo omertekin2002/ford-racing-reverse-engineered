@@ -6,7 +6,7 @@ use fr3_api::draw::RaceDraw;
 use fr3_api::ui2d::DrawList;
 use fr3_audio::original::RaceSetup;
 use fr3_audio::original::music::List;
-use fr3_base::vec3;
+use fr3_base::{Mat, vec3};
 use fr3_career::race_setup;
 use fr3_career::race_setup::Flow;
 use fr3_input::Context as Keys;
@@ -18,7 +18,7 @@ use fr3_sim::effects::{self, Before};
 use fr3_sim::replay::mode;
 use fr3_sim::sound::race_sound;
 use fr3_sim::world::race::{PlayerSettings, race_state};
-use fr3_sim::world::{CarId, World};
+use fr3_sim::world::{Car, CarId, World};
 use fr3_sim::{create, session, tick};
 use fr3_ui::Module;
 use fr3_ui::hud::{Hud, HudSettings};
@@ -40,9 +40,11 @@ mod key {
     pub const ROLL: [usize; 3] = [0x2c, 0x2e, 0x2d];
     pub const MOVE: [usize; 4] = [0x11, 0x1f, 0x1e, 0x20];
     pub const UP: usize = 0x10;
-    pub const DOWN: [usize; 3] = [0x12, 0x1d, 0x9d];
-    pub const FAST: [usize; 2] = [0x2a, 0x36];
-    pub const SLOW: [usize; 2] = [0x38, 0xb8];
+    pub const DOWN: usize = 0x12;
+    /// MapVirtualKey gives the left ones of Ctrl, Shift and Alt, and those are up in the exe's list of keys (0x47824c): these three do nothing.
+    pub const ALSO_DOWN: usize = 0x1d;
+    pub const FAST: usize = 0x2a;
+    pub const SLOW: usize = 0x38;
 }
 
 /// Seconds that the original sleeps while it loads the models of a car or a track.
@@ -57,6 +59,8 @@ pub struct Live {
     /// The race after the last tick.
     pub draw: RaceDraw,
     before: Between,
+    /// Where the last picture shows the cars.
+    shown: Vec<(usize, Mat)>,
 }
 
 impl Live {
@@ -71,6 +75,7 @@ impl Live {
             world,
             hud,
             before: Between::default(),
+            shown: Vec::new(),
         }
     }
 
@@ -95,7 +100,22 @@ impl Live {
         }
         seen.paused = self.world.session.paused != 0;
         seen.views.iter_mut().for_each(|view| camera.place(view));
+        let cars = seen.cars.iter().filter(|c| !c.ghost);
+        self.shown = cars.map(|c| (usize::from(c.car), c.matrix)).collect();
         picture(&mut self.world, &seen, dt)
+    }
+
+    /// The HUD of that picture. The plugin puts the cars back behind it (P:8590): the dots of the map and the turn-round sign go by the places
+    /// that the picture shows.
+    pub fn draw_hud(&mut self, settings: HudSettings, dt: f32, list: &mut DrawList) {
+        let mut swap = |cars: &mut [Car]| {
+            for (car, matrix) in &mut self.shown {
+                std::mem::swap(&mut cars[*car].matrix, matrix);
+            }
+        };
+        swap(&mut self.world.cars);
+        self.hud.draw(&mut self.world, settings, dt, list);
+        swap(&mut self.world.cars);
     }
 }
 
@@ -346,7 +366,7 @@ impl Game {
         let Some(live) = self.live.as_mut().filter(|_| !self.camera.hud_hidden) else {
             return;
         };
-        live.hud.draw(&mut live.world, settings, dt, list);
+        live.draw_hud(settings, dt, list);
         let bests = live.hud.take_bests();
         if let Some(p) = self.career.profile_mut() {
             for (best, new) in [&mut p.best_drift, &mut p.best_air, &mut p.best_wheelspin]
@@ -510,9 +530,8 @@ impl Game {
         Ok(())
     }
 
-    /// The free camera reads its keys itself (P:1ee0).
+    /// The free camera asks for its keys itself (P:1ee0).
     pub(super) fn free_camera(&mut self, keys: &[bool; 256], mouse: [f32; 2]) {
-        let any = |list: &[usize]| list.iter().any(|&k| keys[k]);
         let held = free::Keys {
             toggle: keys[key::TOGGLE],
             reset: keys[key::RESET],
@@ -528,9 +547,9 @@ impl Game {
             left: keys[key::MOVE[2]],
             right: keys[key::MOVE[3]],
             up: keys[key::UP],
-            down: any(&key::DOWN),
-            fast: any(&key::FAST),
-            slow: any(&key::SLOW),
+            down: keys[key::DOWN] || keys[key::ALSO_DOWN],
+            fast: keys[key::FAST],
+            slow: keys[key::SLOW],
         };
         // P:1f37 by the clock itself, not by the length of a pass or tick: at 60 Hz mostly 1/60 s, and now and then two passes at the same time
         let now = counts(self.host.now());

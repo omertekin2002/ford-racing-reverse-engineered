@@ -79,6 +79,8 @@ struct Player {
     row: i32,
     /// A tick has been made since the last picture.
     new_step: bool,
+    /// The pass is that of the exe's own loop.
+    exe: bool,
 }
 
 impl Player {
@@ -151,6 +153,7 @@ impl Player {
             keys: vec![[false; 2]; world.cars.len()],
             row: 13,
             new_step: false,
+            exe: false,
             live: Live::new(world, hud),
             camera: FreeCamera::default(),
             states,
@@ -167,7 +170,7 @@ impl Player {
         player.live.world.clock.tick_dt = dt;
         if original.mode() != mode::RACELINE {
             // what a race with boost has left behind (`fr3_sim::create::carry_on`)
-            player.live.world.boost_keys = original.boost_keys.clone();
+            player.live.world.boost_keys = original.boost_keys;
             player.live.world.modes.raceline = original.modes.raceline.clone();
         }
         player.row = player.int("row") as i32;
@@ -269,8 +272,7 @@ impl Player {
         for view in 0..draw.views.len() as u8 {
             list.push(Layer::Raw, Prim::Scene(view));
         }
-        let Live { world, hud, .. } = &mut self.live;
-        hud.draw(world, self.settings, dt, &mut list);
+        self.live.draw_hud(self.settings, dt, &mut list);
         if let Some(renderer) = self.renderer.as_mut().filter(|_| !filled) {
             // only what goes on from picture to picture
             let eye = draw.views[0].camera.pos;
@@ -294,7 +296,7 @@ impl Player {
         self.live.tick(|_| ());
         // when the plugin takes over with the first tick of a race that the probe stopped before it, the second picture gets no time
         let counted = self.spec["counted"].as_bool().unwrap_or(self.int("age") > 0);
-        self.new_step = self.live.world.ticks > 1 || counted;
+        self.new_step = (self.live.world.ticks > 1 || counted) && !self.exe;
         self.live.world.output = fr3_sim::world::Output::default();
     }
 }
@@ -307,19 +309,23 @@ fn play(device: &wgpu::Device, queue: &wgpu::Queue, dir: &Path, name: &str, writ
     let mut out = Vec::new();
     for tick in 0..player.int("last") {
         player.act(tick);
-        // the pictures between two ticks come from the plugin itself, before the place where the probe stops the game
+        // the pictures between two ticks come from the plugin itself, before the place where the probe stops the game; it has made the one of the first place before the
+        // probe came. When it takes over only now, the first pass is the exe's own, with a picture and a tick, and the next has only a tick
         let drawn = !player.spec["part"].is_null();
-        let mut numbers = (!drawn).then(|| player.compare(tick)).flatten();
+        let takes_over = drawn && player.spec["paced"] == 0;
+        player.exe = takes_over && tick == 0;
+        player.new_step |= player.exe;
+        let after = drawn && !player.exe;
+        let mut numbers = (!after).then(|| player.compare(tick)).flatten();
         // flares and blur look back at the pictures before
         const WARM: i64 = 10;
         let soon = |t: i64| player.states.iter().any(|s| s.0 == t.to_string());
         let whole = tick == 0 || player.spec["whole"] == true;
         let filled = whole || (tick..tick + WARM).any(soon);
-        // the plugin has made the one of the first place before the probe came
-        if !drawn || tick > 0 {
+        if !after || tick > i64::from(takes_over) {
             player.draw(filled);
         }
-        if drawn {
+        if after {
             numbers = player.compare(tick);
         }
         let phases = player.phases();
@@ -394,7 +400,7 @@ fn races_look_like_those_of_the_original() {
         for c in compared {
             assert!(c.numbers.is_empty(), "{name}, tick {}: {:?}", c.tick, c.numbers);
             assert!(
-                c.pixels[1] > 0.9995 && c.pixels[2] > 0.9999,
+                c.pixels[1] > 0.9998 && c.pixels[2] > 0.9999,
                 "{name}, tick {}: {:?}",
                 c.tick,
                 c.pixels
