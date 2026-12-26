@@ -106,7 +106,9 @@ impl Textures {
         let dir = dir.to_ascii_uppercase();
         let mut known = self.known.write().unwrap_or_else(PoisonError::into_inner);
         let collection = known.collections.entry(dir.clone()).or_insert_with(|| {
-            let file = self.files.as_ref().and_then(|f| f(&format!("{dir}/GRAPHICS.PCG")));
+            // without its pixels, where the files can be read in pieces
+            let path = format!("{dir}/GRAPHICS.PCG");
+            let file = (self.files.as_ref()).and_then(|f| f(&format!("{path}/")).or_else(|| f(&path)));
             sizes(&file.unwrap_or_default())
         });
         let sizes = collection.get(&entry.to_ascii_uppercase()).copied();

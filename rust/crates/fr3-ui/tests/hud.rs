@@ -6,7 +6,7 @@ mod hud_lists;
 
 use common::{content, files};
 use fr3_api::ui2d::{DrawList, Picture, Prim};
-use fr3_base::mem::{Image, assert_same};
+use fr3_base::mem::{States, assert_same};
 use fr3_career::content::Content;
 use fr3_sim::overlay;
 use fr3_sim::world::World;
@@ -56,11 +56,8 @@ fn squeezed(want: &str, have: &str, [w, h]: [u32; 2]) -> bool {
 /// Draws the scenes of a pair of files and returns how many primitives were compared.
 fn compare_scenes(content: &Content, bin: &[u8], rows: &[Value]) -> usize {
     let mut compared = 0;
-    let images = Image::parse(bin).unwrap();
-    let state = |name: String| {
-        let image = images.iter().find(|i| i.0 == name);
-        World::load(&image.unwrap_or_else(|| panic!("no state {name}")).1).unwrap()
-    };
+    let states = States::parse(bin).unwrap();
+    let state = |name: String| World::load(&states.get(&name).unwrap()).unwrap();
     for row in rows {
         let name = row["name"].as_str().unwrap();
         let mut w = state(format!("{name} before"));
@@ -116,12 +113,12 @@ fn scenes_of_all_modes() {
 #[test]
 fn distance_keeps_its_unit() {
     const DRAFTING: i32 = 6;
-    let images = Image::parse(SCENES).unwrap();
+    let states = States::parse(SCENES).unwrap();
     let rows = rows(include_bytes!("data/hud_scenes.txt"));
-    let mut worlds = images.iter().filter(|i| i.0.ends_with(" before")).zip(&rows);
+    let mut worlds = states.names().filter(|n| n.ends_with(" before")).zip(&rows);
     let (mut w, row) = worlds
-        .find_map(|(image, row)| {
-            let w = World::load(&image.1).unwrap();
+        .find_map(|(name, row)| {
+            let w = World::load(&states.get(name).unwrap()).unwrap();
             let seen = list(&row["prims"])
                 .iter()
                 .any(|p| p.as_str().unwrap().starts_with("t AHEAD"));
@@ -170,7 +167,8 @@ fn other_random_scenes() {
 #[test]
 fn queue_of_messages() {
     let content = content();
-    let start = World::load(&Image::parse(SCENES).unwrap()[0].1).unwrap();
+    let states = States::parse(SCENES).unwrap();
+    let start = World::load(&states.get(states.names().next().unwrap()).unwrap()).unwrap();
     let rows = rows(include_bytes!("data/hud_queue.txt"));
     // a row without a list ends each message
     let runs = rows.split_inclusive(|r| r.get("ticks").is_some());
@@ -239,7 +237,7 @@ fn compare_queue(content: &Content, start: &World, run: &[Value]) -> usize {
 fn older_vectors() {
     let text = include_str!("../../../../scripts/reference/probes/hud_vectors.json");
     let all: Value = serde_json::from_str(text).unwrap();
-    let images = Image::parse(include_bytes!("data/hud_vectors.bin")).unwrap();
+    let states = States::parse(include_bytes!("data/hud_vectors.bin")).unwrap();
     let content = content();
     let (mut scenes, mut compared) = (0, 0);
     for (name, theirs) in all["scenes"].as_object().unwrap() {
@@ -247,8 +245,7 @@ fn older_vectors() {
         if name.starts_with("exe wide") {
             continue;
         }
-        let image = images.iter().find(|i| i.0 == *name);
-        let mut w = World::load(&image.unwrap_or_else(|| panic!("no state {name}")).1).unwrap();
+        let mut w = World::load(&states.get(name).unwrap()).unwrap();
         let split = name.starts_with("split");
         let metric = name.contains("km/h");
         // the scenes set the HUD's own switch only

@@ -348,14 +348,6 @@ impl Handle<'_, '_> {
         }
     }
 
-    /// 0x4a2ce0: XBOX_LIVE_ICON and its text, when both exist.
-    pub fn show_live_icon(&mut self, on: bool) {
-        if let (Some(a), Some(b)) = (self.tree.find("XBOX_LIVE_ICON"), self.tree.find("XBOX_LIVE_TEXT")) {
-            self.tree.set_drawable(a, on);
-            self.tree.set_drawable(b, on);
-        }
-    }
-
     /// Lets a selection ring blink.
     fn blink(&mut self, ring: Object) {
         let c = self.tree.clock_mut(ring, Channel::Colour);

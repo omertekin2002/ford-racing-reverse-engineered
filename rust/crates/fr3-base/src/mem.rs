@@ -155,7 +155,10 @@ impl States {
         }
         let mut at = MAGIC.len();
         let mut take = |n: usize| -> Result<Range<usize>, Error> {
-            let range = at..at.checked_add(n).filter(|&end| end <= data.len()).ok_or(bad("cut short"))?;
+            let range = at..at
+                .checked_add(n)
+                .filter(|&end| end <= data.len())
+                .ok_or(bad("cut short"))?;
             at = range.end;
             Ok(range)
         };

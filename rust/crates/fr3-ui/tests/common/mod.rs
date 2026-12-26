@@ -3,10 +3,12 @@
 
 use fr3_career::content::Content;
 use fr3_career::text::Texts;
+use fr3_formats::pcg::Head;
 use fr3_ui::Files;
 use fr3_ui::engine::{Assets, Callback, Kind, Node, Object, State, Texture, Tree};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Reads a file of `game/`. The names on disk have the same letters, mostly in upper case.
 pub fn game(path: &str) -> Option<Vec<u8>> {
@@ -23,8 +25,26 @@ pub fn game(path: &str) -> Option<Vec<u8>> {
     std::fs::read(at).ok()
 }
 
+fn unpacked(path: &str) -> Option<Vec<u8>> {
+    Some(fr3_vfs::unpack_fr3_resource(&game(path)?).ok()?.into_owned())
+}
+
+/// Like the files of the application a collection of pictures can be had without its pixels, as `X/GRAPHICS.PCG/`. It is read once for all tests: one of
+/// them has 300 MB.
 pub fn files() -> Files {
-    Arc::new(|path| Some(fr3_vfs::unpack_fr3_resource(&game(path)?).ok()?.into_owned()))
+    static HEADERS: Mutex<BTreeMap<String, Option<Vec<u8>>>> = Mutex::new(BTreeMap::new());
+    Arc::new(|path| {
+        let Some(collection) = path.strip_suffix(".PCG/") else {
+            return unpacked(path);
+        };
+        let mut headers = HEADERS.lock().unwrap_or_else(PoisonError::into_inner);
+        let read = || {
+            let whole = unpacked(&format!("{collection}.PCG"))?;
+            let head = Head::new(whole[..Head::len_of(&whole)?].to_vec())?;
+            Some(head.with_headers(head.offsets().map(|at| &whole[at..at + Head::ENTRY])))
+        };
+        headers.entry(collection.to_owned()).or_insert_with(read).clone()
+    })
 }
 
 pub fn content() -> Content {

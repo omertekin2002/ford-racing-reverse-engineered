@@ -13,11 +13,6 @@ impl Tree {
         }
     }
 
-    /// 0x48d540: number of rows.
-    pub fn list_len(&self, list: Object) -> usize {
-        self[list].children.len()
-    }
-
     /// 0x48d2e0: appends a row, an AREA without background. `font` below 0 is the list's (the original then measures the
     /// row with a font that does not exist; no caller does that).
     pub fn list_add(&mut self, list: Object, text: &str, item: i32, font: i32, colour: Argb) -> Object {
