@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test data for the effects of fr3-sim (tests/sim-effects.rs): the effect code of the original on six cars that are thrown around on a track.
 
-venv python sim-effects_vectors.py SNAPSHOT OUT.bin [EPISODES] [SEED] [FIRST]          episodes
+venv python sim-effects_vectors.py SNAPSHOT OUT.bin [EPISODES] [SEED] [FIRST] [no_particles]    episodes; as after a start with that argument
 venv python sim-effects_vectors.py race SNAPSHOT OUT.bin TICKS EVERY SCRIPT [N]        calls that the game makes itself while it races (trace.py's scripts)
 venv python sim-effects_vectors.py colours SNAPSHOT OUT.json                           colours of particles as 0x46faa0 draws them
 venv python sim-effects_vectors.py areas OUT.bin TRACK=SNAPSHOT ...                    which light area holds a place (0x465550), 2000 places a track
@@ -31,6 +31,7 @@ ARGS = 0x7FF10000
 CONTACTS = 24
 ARGS_SIZE = 4 * (8 + 11 * CONTACTS)
 COLOURS = 0x7FF20000
+PARTICLES = 0x58FEEC  # 0 after a start with no_particles
 COLOURS_SIZE = 4 * 1024
 PARTS = 0x7FF30000
 PARTS_SIZE = 6 * 32
@@ -54,7 +55,7 @@ class Scene:
             0x438810, eax=s.e.ru32(0x894DB4)
         ).eax  # its lights: a car points to that of its area
         lights = (s.e.ru32(shape + 0x38), (s.e.r(shape + 0x17, 1)[0] & 0x3F) * 0x5C)
-        s.d = Dump(snapshot, extra=[(0x8B0990, 4), lights])
+        s.d = Dump(snapshot, extra=[(0x8B0990, 4), (PARTICLES, 4), lights])
         # nobody in these races has a moving spoiler: all get one
         s.spoilers = [(s.e.alloc(4), s.e.alloc(0x30)) for _ in range(6)]
         for a, b in s.spoilers:
@@ -465,10 +466,13 @@ def main():
         )
     if sys.argv[1] == "colours":
         return colours(*sys.argv[2:4])
-    snapshot, out = sys.argv[1:3]
-    given = [int(x) for x in sys.argv[3:]]
+    without = "no_particles" in sys.argv
+    snapshot, out, *given = [x for x in sys.argv[1:] if x != "no_particles"]
+    given = [int(x) for x in given]
     episodes, seed, first = given + [6, 1, 0][len(given) :]
     s = Scene(snapshot, seed)
+    if without:
+        s.e.w(PARTICLES, bytes(4))
     s.d.state("marks", s.rd)
     for i in range(first, first + episodes):
         s.episode(str(i), s.rnd.choice([1, 2, 10, 30]))

@@ -16,6 +16,8 @@ use std::sync::Arc;
 
 const ARGS: u32 = 0x7ff1_0000;
 const COLOURS: u32 = 0x7ff2_0000;
+/// 0 when the program was started with `no_particles`.
+const PARTICLES: u32 = 0x58_feec;
 const PARTS: u32 = 0x7ff3_0000;
 
 /// A contact: tick, place, up axis, velocity, height of the ground.
@@ -41,6 +43,7 @@ fn load_track(name: &str, file: &[u8]) -> Track {
 /// The world of an image with what comes from files.
 fn world(image: &Image, t: &Track) -> World {
     let mut w = World::load(image).unwrap();
+    w.effects.no_particles = Loader::new(image).get::<i32>(PARTICLES).is_ok_and(|on| on == 0);
     track::attach(&mut w, &t.geometry);
     for wheel in w
         .cars
@@ -247,6 +250,7 @@ files! {
     fire_mud_and_water "PACBF" "pacbf"
     snow "ALASBF" "alasbf"
     two_players "JAPBF" "two"
+    without_particles "JAPBF" "without"
     a_race_as_the_game_plays_it "PACBF" "race"
 }
 
@@ -397,34 +401,19 @@ fn what_goes_on_from_race_to_race() {
     assert_eq!((new.blur_phase, new.share_counter), (old.blur_phase, old.share_counter));
 }
 
-/// The argument `no_particles`: 0x4697f0 returns at once, so particles, their count and their generator stand still, and everything else goes on as with them. The
-/// next race keeps it so.
+/// The argument `no_particles` (0x4697f0 returns at once; compared with the original in `without_particles`) holds for the next race too.
 #[test]
 fn a_program_without_particles() {
-    let file = include_bytes!("data/sim-effects_alasbf.bin");
-    let t = load_track("ALASBF", file);
-    let start = world(&Image::state(file, "marks").unwrap(), &t);
-    let (mut with, mut without) = (start.clone(), start.clone());
-    without.effects.no_particles = true;
-    for _ in 0..20 {
-        effects::update(&mut with);
-        effects::update(&mut without);
-    }
-    assert_same(&without.effects.particles, &start.effects.particles);
-    assert_eq!(without.effects.share_counter, start.effects.share_counter);
-    assert_eq!(without.rng.particles, start.rng.particles);
-    assert_ne!(with.rng.particles, start.rng.particles);
-    without.effects.particles = with.effects.particles.clone();
-    without.effects.share_counter = with.effects.share_counter;
-    without.rng.particles = with.rng.particles;
-    assert_same(&without.effects, &with.effects);
-    assert_eq!(without.rng.engine, with.rng.engine);
+    let file = include_bytes!("data/sim-effects_without.bin");
+    let t = load_track("JAPBF", file);
+    let mut w = world(&Image::state(file, "0 before").unwrap(), &t);
+    assert!(w.effects.no_particles);
     let before = effects::Before {
-        effects: without.effects.clone(),
+        effects: w.effects.clone(),
         again: false,
     };
-    effects::create_after(&mut without, &t.set, Some(before));
-    assert!(without.effects.no_particles);
+    effects::create_after(&mut w, &t.set, Some(before));
+    assert!(w.effects.no_particles);
 }
 
 /// The leaves in the boxes of a track come with the track: they go on where they were when a race is made again, and need no random numbers (0x49f672; seen in the
