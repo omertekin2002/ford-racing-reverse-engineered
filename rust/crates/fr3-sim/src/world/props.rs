@@ -1,6 +1,6 @@
 //! Movable props and tokens. Keeper: sim-collision (tokens: sim-modes-special).
 
-use super::ids::{BodyId, BodyRecordId, BonusId, MaterialId, PropId};
+use super::ids::{BodyId, BodyRecordId, MaterialId, PropId};
 use crate::collision::props::PropShape;
 use fr3_api::draw::PropModel;
 use fr3_base::mem::{Error, Loader};
@@ -102,6 +102,3 @@ impl fr3_base::mem::Field for Segment {
         d.field("props", &all(self), &all(o));
     }
 }
-
-/// The token entities in list order.
-pub type BonusList = Vec<BonusId>;

@@ -5,7 +5,6 @@
 
 use std::sync::Arc;
 
-use super::curve::Animation;
 use super::gpu::{Constants, Cull, Draw, Factor, Frame, Gpu, MeshVertex, Module, Sampler, Shader, State, TexId, Write};
 use super::math::M4;
 use super::model::{Children, Mesh, ModelSet, Node, Part, Shape, Skin, surface};
@@ -173,11 +172,6 @@ impl Object {
             joint.pose(&set.animations, time, None, &mut palette);
         }
         Some(palette.into())
-    }
-
-    /// Length of that skeleton's animation.
-    pub fn skeleton_length(set: &ModelSet, shape: usize, animations: &[Animation]) -> f32 {
-        set.shapes[shape].joint_length(animations)
     }
 
     fn fade(&self) -> f32 {

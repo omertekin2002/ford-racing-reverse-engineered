@@ -174,6 +174,9 @@ pub trait Passes: Send {
 struct Loaded {
     world: World,
     props: ModeProps,
+    /// What it was loaded with.
+    players: usize,
+    cars: Vec<(String, u8)>,
 }
 
 /// The renderer: one per window.
@@ -242,7 +245,21 @@ impl OriginalRenderer {
         self.race = Some(Loaded {
             props: ModeProps::new(misc, &world),
             world,
+            players,
+            cars: cars.to_vec(),
         });
+        Ok(())
+    }
+
+    /// The graphics card was lost and `self` is a renderer on the new one: loads what the old one had. Where the things that move on the track were goes on.
+    pub fn take_over(&mut self, old: &Self) -> Result<(), String> {
+        self.sun = old.sun;
+        if let Some(race) = &old.race {
+            self.load_race(&race.world.name, race.players, &race.cars)?;
+            if let Some(new) = &mut self.race {
+                new.world.animations.go_on_from(&race.world.animations);
+            }
+        }
         Ok(())
     }
 
@@ -254,6 +271,7 @@ impl OriginalRenderer {
     pub fn restart_race(&mut self, cars: &[(String, u8)]) -> Result<(), String> {
         let race = self.race.as_mut().expect("a race that was loaded");
         let misc = self.misc.as_ref().expect("loaded with the race");
+        race.cars = cars.to_vec();
         race.world.animations.restart();
         race.props = ModeProps::new(misc.clone(), &race.world);
         for part in &mut self.parts {
@@ -270,6 +288,9 @@ impl OriginalRenderer {
                 part.unload_race(&mut self.gpu);
             }
             race.world.free(&mut self.gpu);
+            // what has not been drawn yet waits in the queue with its pictures: races in a row that nobody looks at would pile up
+            self.gpu.queue.submit([]);
+            let _ = self.gpu.device.poll(wgpu::PollType::Poll);
         }
     }
 
@@ -457,7 +478,7 @@ impl SceneParts<'_> {
         let dt = if new_step { draw.animation_dt } else { 0.0 };
         loaded.world.animate(dt, [eye.x, eye.y, eye.z]);
         loaded.props.place(&loaded.world, &draw.props);
-        let Loaded { world, props } = &*loaded;
+        let Loaded { world, props, .. } = &*loaded;
         world.look(&mut self.look);
         // Ground and scenery reflect nothing: the picture is switched off for passes 2, 4 and 5 (0x442e90).
         let look = self.look;

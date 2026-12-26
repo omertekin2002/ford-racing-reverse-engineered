@@ -244,17 +244,6 @@ fn light_area(track: &TrackFiles, l: &SceneTransform) -> Option<LightArea> {
     })
 }
 
-/// A set without a track: for scenes of one's own.
-impl EffectSet {
-    /// The effects of the files alone.
-    pub fn without_track(files: Files) -> Result<Self, String> {
-        Ok(Self {
-            defs: effects::effects(files).map_err(|e| e.to_string())?,
-            ..Self::default()
-        })
-    }
-}
-
 /// Zero for the comparison of lights that a car does not have yet.
 impl Default for Light {
     fn default() -> Self {

@@ -215,6 +215,15 @@ impl Animations {
         }
     }
 
+    /// Takes the state of `old`, which moves the same track with models on another device.
+    pub fn go_on_from(&mut self, old: &Self) {
+        let mut state = old.clone();
+        for (mover, new) in state.movers.iter_mut().zip(&self.movers) {
+            mover.object.scene = new.object.scene.clone();
+        }
+        *self = state;
+    }
+
     fn pose_skeletons(&mut self, set: &ModelSet) {
         for ((shape, time, _), palette) in self.skeletons.iter().zip(&mut self.palettes) {
             *palette = Object::skeleton(set, *shape, *time);

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use fr3_api::ui2d::Picture;
-use fr3_formats::pcg::{PcgEncoding, PcgEntry, decode_pcg_entry_rgba, find_pcg_entry, parse_pcg};
+use fr3_formats::pcg::{Head, PcgEncoding, PcgEntry, decode_pcg_entry_rgba, find_name, find_pcg_entry, parse_pcg};
 
 use crate::pipeline::Files;
 use crate::pipeline::gpu::{Gpu, Pixels, TexId};
@@ -40,6 +40,8 @@ const MOST_BYTES: usize = 96 << 20;
 pub struct Pictures {
     known: HashMap<Picture, Kept<Option<Shown>>>,
     files: HashMap<String, Kept<Option<Arc<Vec<u8>>>>>,
+    /// Heads of the collections whose entries can be read one by one.
+    heads: HashMap<String, Option<Head>>,
     sets: HashMap<String, Option<Arc<ModelSet>>>,
     movie: Option<Shown>,
     list: u64,
@@ -97,6 +99,19 @@ impl Pictures {
 
     fn load(&mut self, gpu: &mut Gpu, files: &Files, directory: &str, name: &str) -> (Option<Shown>, usize) {
         let path = format!("{}/GRAPHICS.PCG", directory.to_ascii_uppercase().replace('\\', "/"));
+        let bytes = |gpu: &Gpu, shown: Option<Shown>| {
+            let size = shown.map(|s| gpu.texture_size(s.texture));
+            size.map_or(0, |[w, h]| (w * h) as usize)
+        };
+        let head = (self.heads.entry(path.clone())).or_insert_with(|| files(&format!("{path}/")).and_then(Head::new));
+        if let Some(head) = head {
+            let index = find_name(head.names().iter().map(|n| &**n), name);
+            let file = index.and_then(|i| files(&format!("{path}/{i}"))).unwrap_or_default();
+            let collection = parse_pcg(&file).ok();
+            let entry = collection.as_ref().and_then(|c| c.entries.first());
+            let shown = entry.and_then(|entry| upload(gpu, name, entry));
+            return (shown, bytes(gpu, shown));
+        }
         let list = self.list;
         let file = self.files.entry(path).or_insert_with_key(|path| Kept {
             what: files(path).map(Arc::new),
@@ -111,11 +126,7 @@ impl Pictures {
             return (None, 0);
         };
         let shown = find_pcg_entry(&collection, name).and_then(|entry| upload(gpu, name, entry));
-        let bytes = shown.map_or(0, |s| {
-            let [w, h] = gpu.texture_size(s.texture);
-            (w * h) as usize
-        });
-        (shown, bytes)
+        (shown, bytes(gpu, shown))
     }
 
     fn of_set(&mut self, gpu: &mut Gpu, files: &Files, directory: &str, name: &str) -> Option<Shown> {

@@ -236,11 +236,6 @@ impl Movie {
         Ok(start + (sound.position * 1000).div_ceil(u64::from(sound.rate)) as u32)
     }
 
-    /// Presentation time of the next picture, ms; `None` after the last one.
-    pub fn next_time_ms(&self) -> Option<u32> {
-        self.pictures().get(self.video.next).map(|object| object.time_ms)
-    }
-
     /// Decodes the next picture; `None` after the last one.
     pub fn next_frame(&mut self) -> Result<Option<Frame>, Error> {
         let Some(object) = self.file.streams[self.video.stream].objects.get(self.video.next) else {

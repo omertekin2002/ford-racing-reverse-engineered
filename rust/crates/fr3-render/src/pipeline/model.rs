@@ -238,11 +238,6 @@ pub struct Shape {
 }
 
 impl Shape {
-    /// Nodes have poses of their own at run time: then children are drawn from first to last, else from last to first.
-    pub fn instanced(&self) -> bool {
-        matches!(&self.children, Children::Nodes(nodes) if !nodes.is_empty())
-    }
-
     /// Last distance of the detail levels, 0 without any (0x436e00).
     pub fn last_distance(&self) -> f32 {
         self.distances.last().copied().unwrap_or(0.0)
