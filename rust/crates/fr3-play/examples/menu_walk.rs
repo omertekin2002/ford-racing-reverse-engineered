@@ -369,7 +369,14 @@ mod linux {
             "new" => {}
             "all" => career.unlock_everything(),
             "many" => {
-                let names = ["WWWWWWWWWWWW", "i", "Jean-Pierre", "M. O'Hara", "0123456789", "aaaaaaaaaaaa"];
+                let names = [
+                    "WWWWWWWWWWWW",
+                    "i",
+                    "Jean-Pierre",
+                    "M. O'Hara",
+                    "0123456789",
+                    "aaaaaaaaaaaa",
+                ];
                 for slot in 0..career.profiles.len() {
                     career.reset_profile(slot);
                     career.current = Some(slot);
