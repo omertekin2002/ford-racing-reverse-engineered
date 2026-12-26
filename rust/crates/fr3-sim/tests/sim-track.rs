@@ -89,6 +89,32 @@ fn distances_between_cars() {
     });
 }
 
+/// 0x4e8b10 and 0x4e8a70 with a whole number of laps between the cars, and a hair more or less (`sim-track_distances.py`). A car that is a hair more than a
+/// lap ahead is 0 m away, and in the slipstream.
+#[test]
+fn distances_of_whole_laps() {
+    let data: serde_json::Value = serde_json::from_str(include_str!("data/sim-track_distances.json")).unwrap();
+    let mut w = race();
+    w.line.length = float(data["length"].as_u64().unwrap() as u32);
+    let (a, b) = (CarId::new(0), CarId::new(1));
+    let rows: Vec<[u32; 4]> = serde_json::from_value(data["rows"].clone()).unwrap();
+    for row in &rows {
+        w.cars[0].progress = float(row[0]);
+        w.cars[1].progress = float(row[1]);
+        let got = [distance_ahead(&w, a, b), distance_between(&w, a, b)];
+        assert_eq!(got.map(f32::to_bits), row[2..], "{} {}", w.cars[0].progress, w.cars[1].progress);
+    }
+    assert_eq!(rows.len(), 204);
+
+    (w.cars[0].progress, w.cars[1].progress) = (-(2.0f32.powi(-30)), 1.0);
+    w.car_order = vec![b, a];
+    for c in &mut w.cars[..2] {
+        (c.line_offset, c.line_distance) = (0.0, 0.0);
+    }
+    fr3_sim::tyres::slipstream_and_aero(&mut w, a);
+    assert_eq!(w.models[0].slipstream, 1.0);
+}
+
 #[test]
 fn crossing_a_lap_fraction() {
     let mut w = race();

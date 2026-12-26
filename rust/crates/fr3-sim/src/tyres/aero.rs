@@ -3,6 +3,7 @@
 
 use super::parts;
 use crate::modes;
+use crate::track::progress::distance_ahead;
 use crate::world::car::control;
 use crate::world::race::event;
 use crate::world::{CarId, Subject, World};
@@ -15,24 +16,6 @@ const SETTLING: i32 = 5;
 fn lateral(w: &World, car: CarId) -> Real {
     let c = &w.cars[car.i()];
     r(c.line_distance) + c.line_offset
-}
-
-/// 0x4e8b10: how far `other` is ahead of `car` along the lap, 0..length, m.
-fn distance_ahead(w: &World, car: CarId, other: CarId) -> f32 {
-    let length = w.line.length;
-    let mut d = (r(w.cars[other.i()].progress) - w.cars[car.i()].progress) * length;
-    let mut v = d.s();
-    if d > length {
-        d = r(v);
-        while d > length {
-            d = d - length;
-        }
-        v = d.s();
-    }
-    if v < 0.0 {
-        v = (r(v) + length).s();
-    }
-    v
 }
 
 /// The slipstream of the nearest car ahead that is close and in line: 1 up to 22.5 m, 0 at 45 m; 0 at 2 m to the side.
