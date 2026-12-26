@@ -108,6 +108,19 @@ fn near(name: &str, a: f64, b: f64, got: Real, want: (f64, f32), off: &mut u32) 
     assert_eq!(got.s().to_bits(), want.1.to_bits(), "{name} {a:e} {b:e}, stored");
 }
 
+/// Below 2^-68 the cosine is exactly 1, above it is chopped to the number before: seen in the volume of an engine whose load died away.
+#[test]
+fn angles_close_to_nothing() {
+    let mut off = 0;
+    for e in -200..-10 {
+        for m in [1.0, 1.3, 1.999] {
+            let a = f64::from(m * 2f32.powi(e.max(-126))) * 2f64.powi((e + 126).min(0));
+            near("sin", a, 0.0, Real::new(a).sin(), x87!(a, 0.0, "fsin", "fstp st(1)"), &mut off);
+            near("cos", a, 0.0, Real::new(a).cos(), x87!(a, 0.0, "fcos", "fstp st(1)"), &mut off);
+        }
+    }
+}
+
 #[test]
 fn transcendental_instructions_store_the_hardware_value() {
     let mut q = Rnd(3);

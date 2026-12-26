@@ -164,7 +164,12 @@ fn quadrant(k: f64, x: Dd) -> (Dd, Dd) {
 }
 
 /// Sine and cosine as the x87 forms them: the argument is reduced with its 66-bit pi.
+/// Below 2^-68 the processor gives the argument and exactly 1.
 pub(crate) fn sin_cos_x87(x: f64) -> (Dd, Dd) {
+    const TINY: f64 = f64::from_bits((1023 - 68) << 52);
+    if x.abs() < TINY {
+        return (Dd::new(x, 0.0), Dd::new(1.0, 0.0));
+    }
     let k = (x * std::f64::consts::FRAC_2_PI).round();
     let mut r = Dd::new(x, 0.0);
     if k != 0.0 {
