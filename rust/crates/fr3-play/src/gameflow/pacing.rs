@@ -20,7 +20,7 @@ const RECENT: i64 = COUNTS / 20;
 const MOST_LATE: i64 = 8;
 
 /// A time in seconds in counts.
-fn counts(seconds: f64) -> i64 {
+pub fn counts(seconds: f64) -> i64 {
     (seconds * COUNTS as f64).round() as i64
 }
 

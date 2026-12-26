@@ -25,6 +25,7 @@ use fr3_ui::hud::{Hud, HudSettings};
 
 use super::flow::{Show, Stage, kind};
 use super::load::{self, Around, Loader};
+use super::pacing::{COUNTS, counts};
 use super::{Game, Page};
 use crate::host::Force;
 
@@ -527,10 +528,16 @@ impl Game {
             fast: any(&key::FAST),
             slow: any(&key::SLOW),
         };
+        // P:1f37 by the clock itself, not by the length of a pass or tick: at 60 Hz mostly 1/60 s, and now and then two passes at the same time
+        let now = counts(self.host.now());
+        let seconds = self
+            .camera_moved
+            .map_or(0.0, |last| (now - last) as f32 / COUNTS as f32);
+        self.camera_moved = Some(now);
         let outcome = self.camera.update(&free::Input {
             keys: held,
             mouse,
-            seconds: self.pacing.frame_dt,
+            seconds,
             in_race: self.live.is_some(),
         });
         self.host.state_mut().mouse_held = self.camera.on;

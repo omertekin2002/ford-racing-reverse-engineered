@@ -265,6 +265,11 @@ impl FreeCamera {
         self.placed = true;
     }
 
+    /// Where it stands, once it has taken the place of the game's camera.
+    pub fn matrix(&self) -> Option<&Mat> {
+        (self.on && self.placed).then_some(&self.matrix)
+    }
+
     /// Replaces the camera of player 1's view while it is on.
     pub fn place(&mut self, view: &mut View) {
         if !self.on || view.player != 0 {

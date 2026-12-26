@@ -649,6 +649,18 @@ mod linux {
                     }
                 }
             }
+            if let Some(camera) = game.free_camera_state().matrix() {
+                // P:100c9690, its rows with four numbers each; the plugin's P:100c7fb0 is in the cave
+                let words = m.bytes(m.u32(CAVE + 0x6c) - 0xc_7fb0 + 0xc_9690, 64);
+                let rows = [camera.right, camera.up, camera.forward, camera.pos];
+                for (i, got) in rows.iter().flat_map(|v| [v.x, v.y, v.z]).enumerate() {
+                    let at = i / 3 * 16 + i % 3 * 4;
+                    let have = f32::from_le_bytes(words[at..at + 4].try_into().unwrap());
+                    if have != got {
+                        report.note(&format!("free camera[{i}]: {got} {have}"), &mut kinds);
+                    }
+                }
+            }
             if let Some(world) = game.world() {
                 report.races += u32::from(!raced);
                 if !raced {

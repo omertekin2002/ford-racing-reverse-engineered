@@ -151,6 +151,8 @@ pub struct Game {
     demo: demo::Demo,
     online: network::Online,
     camera: FreeCamera,
+    /// When it was asked to move last, counts (P:100c9640).
+    camera_moved: Option<i64>,
     /// This pass neither steps nor draws (0x5917bc).
     skip: bool,
     /// Time of the ticks since the last picture, which the page over a race and the HUD count with.
@@ -216,6 +218,7 @@ impl Game {
             demo: demo::Demo::default(),
             online: network::Online::new(options.online),
             camera: FreeCamera::default(),
+            camera_moved: None,
             skip: false,
             unseen: 0.0,
             unseen_frames: 0.0,
@@ -295,6 +298,11 @@ impl Game {
     /// The menus.
     pub fn ui(&self) -> &Ui {
         &self.ui
+    }
+
+    /// The free camera of FR3AddOns.
+    pub fn free_camera_state(&self) -> &FreeCamera {
+        &self.camera
     }
 
     /// The clock of the main loop.
