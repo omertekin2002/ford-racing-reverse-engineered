@@ -244,7 +244,7 @@ fn start_of_a_race() {
     std::fs::remove_dir_all(&out).unwrap();
 }
 
-/// The replay of a race on the split screen, with both players steering and a pause, gives the same race to the last bit, 863 ticks behind GO.
+/// The replay of a race on the split screen, with both players steering and a pause, gives the same race to the last bit, 904 ticks behind GO.
 /// `race-flow.md` 9 shows it for the original with one player.
 #[test]
 fn split_screen_replay() {
@@ -259,11 +259,11 @@ fn split_screen_replay() {
         wait module=57; sleep 2; press Return 1.5 until raceState=6
         wait raceState=6; sleep .5; key Return
         wait raceState=3; dump go1; down Up; down q; sleep 2; key Left:.4; key z:.5 x:.3; sleep 1; key Right:.6; sleep 1; sleep .2; up Up; sleep .1; key Escape; sleep 1; key Return; sleep .1; down Up; sleep 2; key Left:.3 Right:.5 z:.6
-        wait ticks>=1100; dump race; up Up; up q; sleep .2
+        wait ticks>=1098; dump race; up Up; up q; sleep .2
         key Escape; wait module=53; sleep 1; key Up; sleep .4; key Return; sleep 1; key Left; key Return
         wait module=58; sleep 1.5; press Return 3 until module=56
         wait module=56; sleep 1.5; key Up; sleep .3; key Up; sleep .4; key Return
-        wait raceState=3; dump go2; wait ticks>=1058; dump replay; wait module=56; dump end";
+        wait raceState=3; dump go2; wait ticks>=1098; dump replay; wait module=56; dump end";
     let Some(out) = play("replay", script, Some(&saved(&data("quick")))) else {
         return;
     };

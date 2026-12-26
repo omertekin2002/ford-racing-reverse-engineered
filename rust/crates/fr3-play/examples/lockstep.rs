@@ -300,8 +300,8 @@ mod linux {
         let off = line.starts_with("effects.streak_views") && line.ends_with(".colour: 0 4278190080");
         // the place of an area light in the light that changes is not used, and stays from an earlier race
         let place = line.starts_with("effects.car_lights") && line.contains(".position[");
-        // the stage is that of the gameflow, which is compared by itself
-        fresh || off || place || line.starts_with("rng.blur") || line.starts_with("flow.stage")
+        // stage and kind are those of the gameflow, which are compared by themselves
+        fresh || off || place || line.starts_with("rng.blur") || line.starts_with("flow.stage") || line.starts_with("flow.flow:")
     }
 
     /// `a[3].b[2]: 1 2` becomes `a[].b[]`.

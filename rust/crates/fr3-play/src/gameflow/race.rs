@@ -134,8 +134,13 @@ impl Game {
         };
         let setup = self.loader.setup(&self.career, &race, flow, around)?;
         let mut world = create::create_undrawn(setup);
+        self.standing = false;
         if let Some(last) = &last {
             create::carry_on(&mut world, last);
+            if self.again && last.clock.replay_mode == mode::RECORDING {
+                // the recording of a race that RESTART has cut off ends when the next one begins, with the countdown
+                world.clock.replay_mode = mode::RECORDING;
+            }
         }
         self.clear_new_records();
 
@@ -202,6 +207,7 @@ impl Game {
         self.career.rng = world.rng.game;
         self.generators = world.rng.clone();
         self.game_time = world.clock.game_time;
+        self.standing = world.clock.time_scale == 0.0;
         self.effects = effects::taken_down(&world, self.again);
         self.last = Some(Box::new(world));
         self.hud = Some(hud);

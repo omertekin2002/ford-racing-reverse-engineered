@@ -135,6 +135,8 @@ pub struct Game {
     hud: Option<fr3_ui::hud::Hud>,
     /// The race before, from which some things go on.
     last: Option<Box<World>>,
+    /// The time stands still: a paused race was taken down for RESTART (0x8e3544 is 0 until the next one is made).
+    standing: bool,
     /// The effects behind the menus: what goes on from race to race.
     effects: Effects,
     /// The race that can be watched.
@@ -201,6 +203,7 @@ impl Game {
             hud: None,
             last: None,
             effects,
+            standing: false,
             recording: None,
             watch: false,
             again: false,
@@ -384,7 +387,10 @@ impl Game {
             // the plugin leaves out the picture; the next pass makes one
             self.set_tick(0.0);
             let mut unseen = self.scenes(0.0, None);
-            self.overlay(0.0, &mut unseen);
+            // the page that has opened goes on by the time of the tick before
+            let page = matches!(self.flow.show, Show::Page | Show::RaceAndPage);
+            let dt = if page { self.pacing.frame_dt } else { 0.0 };
+            self.overlay(dt, &mut unseen);
             self.stand(row as usize);
         }
         self.race_sounds();
@@ -404,7 +410,11 @@ impl Game {
         let mut tick = None;
         if self.live.is_none() {
             let (_, dt) = self.pacing.menu_tick();
-            self.idle(dt);
+            if self.standing {
+                self.set_tick(0.0);
+            } else {
+                self.idle(dt);
+            }
             self.new_step = false;
         } else {
             // 0x49a6a0 draws before it ticks; the picture has the time of the tick already
