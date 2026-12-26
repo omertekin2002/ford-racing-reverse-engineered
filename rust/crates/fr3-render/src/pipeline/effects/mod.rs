@@ -162,10 +162,8 @@ fn screen_draw(frame: &mut Frame<'_>, corners: &[ScreenVertex], state: State, sh
         return;
     }
     let geometry = frame.quads(corners);
-    let [w, h] = frame.size().map(|x| x as f32);
     let mut constants = Constants::default();
     constants.lod_bias(LOD_BIAS);
-    constants.0[20] = [w, h, 0.0, 0.0];
     frame.draw(&Draw {
         shader,
         state,

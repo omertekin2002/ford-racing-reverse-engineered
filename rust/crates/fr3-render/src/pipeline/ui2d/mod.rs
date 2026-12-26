@@ -283,9 +283,7 @@ fn vertex(c: &Corner, colour: Argb) -> ScreenVertex {
 
 /// A draw call with a texture or without.
 fn submit(frame: &mut Frame<'_>, geometry: Geometry, fill: Fill) {
-    let [w, h] = frame.size().map(|x| x as f32);
     let mut constants = Constants::default();
-    constants.0[20] = [w, h, 0.0, 0.0];
     if let Some(above) = fill.above {
         constants.alpha_test_above(above);
     }

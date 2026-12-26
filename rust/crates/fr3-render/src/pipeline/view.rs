@@ -59,6 +59,8 @@ pub struct View {
     pub target: Target,
     /// Left, top, width, height in pixels of the target.
     pub rect: [u32; 4],
+    /// Left, top, right, bottom as the original reckons with them (0x73a470): the far ends are a thousandth of a pixel nearer.
+    pub area: [f32; 4],
     /// Eye and axes.
     pub camera: M4,
     /// Middle of the cells that are shown: the car that the camera follows, not the camera (+0x298, 0x4d6040).
@@ -82,8 +84,6 @@ pub struct View {
     pub fog_on: bool,
     /// View to clip space (0x42a560).
     projection: M4,
-    /// Scale and shift from there to the clip space of the whole target.
-    pixels: [f32; 4],
     borders: Borders,
 }
 
@@ -256,6 +256,7 @@ impl View {
             player: usize::from(view.player),
             target: Target::MAIN,
             rect,
+            area: [0.0; 4],
             camera: M4::from(&view.camera),
             centre: M4::from(&view.camera).position(),
             ring: if free_camera { 48 } else { 12 },
@@ -267,7 +268,6 @@ impl View {
             lod_bias: -1.0,
             fog_on: fog.colour >> 24 != 0,
             projection: M4::IDENTITY,
-            pixels: [0.0; 4],
             borders: Borders::NONE,
         };
         // 0x4359b0, methods 3 and 4: an angle wider than that of the race camera brings nothing nearer for ground and
@@ -279,7 +279,7 @@ impl View {
             factor
         };
         v.other_factor = (r(factor) * size_factor(size, rect)).s();
-        v.finish(size, [left, top, right, bottom]);
+        v.finish([left, top, right, bottom]);
         v
     }
 
@@ -296,6 +296,7 @@ impl View {
             player: 0,
             target: Target::MAIN,
             rect,
+            area: [0.0; 4],
             camera,
             centre: camera.position(),
             ring: 12,
@@ -307,10 +308,9 @@ impl View {
             lod_bias,
             fog_on: false,
             projection: M4::IDENTITY,
-            pixels: [0.0; 4],
             borders: Borders::NONE,
         };
-        v.finish(size, area);
+        v.finish(area);
         v
     }
 
@@ -329,24 +329,16 @@ impl View {
             other_factor: factor,
             ..main.clone()
         };
-        v.finish([256, 256], [0.0, 0.0, 256.0, 256.0]);
+        v.finish([0.0, 0.0, 256.0, 256.0]);
         v
     }
 
-    fn finish(&mut self, target: [u32; 2], area: [f32; 4]) {
+    fn finish(&mut self, area: [f32; 4]) {
         self.projection = projection(self.range, self.angles);
-        // Direct3D 9 puts x = -1 at pixel position left, which is the centre of the first pixel.
-        let [w, h] = target.map(f64::from);
-        let [x, y] = [f64::from(self.rect[0]) + 0.5, f64::from(self.rect[1]) + 0.5];
+        let [left, top, right, bottom] = area;
+        self.area = [left, top, (r(right) + SHORT).s(), (r(bottom) + SHORT).s()];
         // The original asks for one pixel more in width and height (0x515f00). That is more than the target has, and the
         // pictures show that it gets the size of the view.
-        let [vw, vh] = [f64::from(self.rect[2]), f64::from(self.rect[3])];
-        self.pixels = [
-            (vw / w) as f32,
-            (vh / h) as f32,
-            ((2.0 * x + vw) / w - 1.0) as f32,
-            (1.0 - (2.0 * y + vh) / h) as f32,
-        ];
         self.borders = Borders::new(area, self.angles, self.range[0], &self.camera);
     }
 
@@ -358,7 +350,7 @@ impl View {
     /// Makes the target and the rectangle of the view current.
     pub fn begin(&self, frame: &mut Frame<'_>) {
         frame.target(self.target);
-        frame.clip(self.rect);
+        frame.viewport(self.rect);
     }
 
     /// Eye position.
@@ -374,18 +366,19 @@ impl View {
 
     /// Projection of a point in view space: pixels in the Direct3D 9 sense, the depth 0..1, and 1 / z (0x446200).
     pub fn project(&self, [x, y, z]: [f32; 3]) -> [f32; 4] {
-        let [left, top, w, h] = self.rect.map(|x| x as f32);
-        let [half_w, half_h] = [w, h].map(|size| (r(size) * 0.5).s());
+        let [left, top, right, bottom] = self.area;
+        let half_w = ((r(right) - left) * 0.5).s();
+        let half_h = ((r(bottom) - top) * 0.5).s();
         let clip = [
             (r(x) * self.projection.0[0][0]).s(),
             (r(y) * self.projection.0[1][1]).s(),
         ];
         let rhw = (Real::ONE / z).s();
-        let across = (r(clip[0]) * (r(rhw) * half_w).s() + left).s();
-        let down = (r(clip[1]) * (r(-half_h) * rhw).s() + top).s();
+        let across = (r(clip[0]) * (r(rhw) * half_w).s()).s();
+        let down = (r(clip[1]) * (r(-half_h) * rhw).s()).s();
         [
-            (r(half_w) + across).s(),
-            (r(half_h) + down).s(),
+            (r(half_w) + left + across).s(),
+            (r(half_h) + top + down).s(),
             (r(self.clip_depth(z)) * rhw).s(),
             rhw,
         ]
@@ -428,14 +421,16 @@ impl View {
         self.borders.sees_box(matrix, centre, bounds, radius)
     }
 
-    /// Constant registers of a mesh whose matrix is relative to the eye: 2 fog, 3..6 to clip space, 7..10 to view space, 22 from there to the pixels of the view
+    /// Constant registers of a mesh whose matrix is relative to the eye: 2 fog, 3..6 to clip space, 7..10 to view space, 22 half a pixel
     /// (0x45aef0 and its sisters).
     pub fn constants(&self, matrix: &M4) -> Constants {
         let mut c = Constants::default();
         let view = M4(matrix.then(&self.borders.rotation).transpose());
         c.set(7, &view.0);
         c.set(3, &M4(self.projection.transpose()).then(&view).0);
-        c.0[22] = self.pixels;
+        // Direct3D 9 puts x = -1 at the pixel position `left`, which is the centre of the first pixel.
+        let [_, _, w, h] = self.rect.map(|x| x as f32);
+        c.0[22] = [1.0 / w, -1.0 / h, 0.0, 0.0];
         c.0[2] = self.fog.constants();
         if self.fog_on {
             c.fog(self.fog.rgb());

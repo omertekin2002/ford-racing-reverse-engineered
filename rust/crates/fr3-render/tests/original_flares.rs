@@ -39,7 +39,6 @@ fn draw(
                 vertex(0.0, h),
             ]);
             let mut constants = Constants::default();
-            constants.0[20] = [w, h, 0.0, 0.0];
             constants.no_alpha_test();
             frame.draw(&Draw {
                 shader: Shader {

@@ -149,7 +149,7 @@ fn pictures_with_effects_equal_those_of_the_original() {
     for name in names {
         for (step, [equal, close]) in compare(&device, &queue, &dir, &name, write) {
             println!("{name} {step}: {equal:.4} equal, {close:.4} within 2");
-            failed |= equal < 0.998 || close < 0.9995;
+            failed |= equal < 0.999 || close < 0.9995;
         }
     }
     assert!(!failed);

@@ -78,7 +78,7 @@ fn state(draw: &Draw) -> String {
 }
 
 /// A draw of the port in comparable form.
-fn call(renderer: &OriginalRenderer, pass: u8, d: &Draw, scene: &SceneFile, pictures: &[TexId]) -> Call {
+fn call(renderer: &OriginalRenderer, pass: u8, d: &Draw, pictures: &[TexId]) -> Call {
     // Pictures of cars by directory and number, others by name.
     let name = |id: TexId| match renderer.gpu().texture_label(id).split_once(' ') {
         Some((place, name)) => match place.strip_prefix("3DDATA/CARS/").or(place.strip_prefix("3DDATA/UI/")) {
@@ -116,17 +116,7 @@ fn call(renderer: &OriginalRenderer, pass: u8, d: &Draw, scene: &SceneFile, pict
         if s.mips { c[18][2] } else { 0.0 },
     );
     let family = d.shader.vs.trim_end_matches("_vs").trim_end_matches("_alpha");
-    // Scale and shift of clip space, x and y. The probe has reckoned the area of a menu page into its matrices, which the port has beside them, with the half pixel of
-    // Direct3D 9.
-    let [w, h] = scene.size.map(|x| x as f32);
-    let (scale, shift) = match (pass, c[22]) {
-        (1, [sx, sy, tx, ty]) => ([sx, sy], [tx - 1.0 / w, ty + 1.0 / h]),
-        _ => ([1.0; 2], [0.0; 2]),
-    };
-    let mut numbers: Vec<f32> = (0..8)
-        .map(|n| c[3 + n / 4][n % 4] * scale[n / 4] + c[6][n % 4] * shift[n / 4])
-        .collect();
-    numbers.extend(c[5].iter().chain(&c[6]));
+    let mut numbers = c[3..7].as_flattened().to_vec();
     numbers.extend(c.iter().flatten());
     Call {
         exact: false,
@@ -165,7 +155,7 @@ fn port(renderer: &mut OriginalRenderer, scene: &SceneFile, draw: &RaceDraw) -> 
             list.push(*layer, Prim::Model(Box::new(model.clone())));
         }
         let recorded = renderer.record_list(scene.size, &list);
-        return recorded.iter().map(|(d, _)| call(renderer, 1, d, scene, &[])).collect();
+        return recorded.iter().map(|(d, _)| call(renderer, 1, d, &[])).collect();
     }
     let recorded = renderer.record(scene.size, draw);
     let mut pictures: Vec<TexId> = Vec::new();
@@ -184,7 +174,7 @@ fn port(renderer: &mut OriginalRenderer, scene: &SceneFile, draw: &RaceDraw) -> 
                 && (*pass != 4 || d.shader.vs == "ground_vs")
                 && (*pass == 3 || *target == Target::MAIN)
         })
-        .map(|(pass, _, d)| call(renderer, *pass, d, scene, &pictures))
+        .map(|(pass, _, d)| call(renderer, *pass, d, &pictures))
         .collect()
 }
 
@@ -305,20 +295,19 @@ fn compare(renderer: &mut OriginalRenderer, path: &Path) -> (usize, Vec<String>)
         scene.apply(renderer.world_mut().unwrap());
     }
     let draw = simulated(path, &scene).unwrap_or_else(|| scene.draw.clone());
-    let mut mine = port(renderer, &scene, &draw);
+    let mine = port(renderer, &scene, &draw);
     if let Some(area) = is("viewport ").lines().next() {
-        // The port has the place of an area in its matrix.
-        let area: Vec<f32> = area.split(' ').skip(1).map(|x| x.parse().unwrap()).collect();
-        for call in &mut mine {
-            for (row, sign) in [(0, 1.0), (1, -1.0)] {
-                let whole = scene.size[row] as f32;
-                let (from, size) = (area[row], area[row + 2]);
-                for i in 0..4 {
-                    let shift = sign * ((2.0 * from + size) / whole - 1.0);
-                    let last = call.numbers[12 + i];
-                    call.numbers[row * 4 + i] = (call.numbers[row * 4 + i] - last * shift) * whole / size;
-                }
-            }
+        let [x, y, w, h] = area
+            .split(' ')
+            .skip(1)
+            .map(|x| x.parse().unwrap())
+            .collect::<Vec<f32>>()[..]
+        else {
+            panic!("{area}")
+        };
+        // a draw that leaves only depth behind has no registers here
+        for viewport in mine.iter().filter_map(|call| call.numbers.get(16 + 4 * 20..16 + 4 * 21)) {
+            assert_eq!(viewport, [w, h, x, y], "{}", path.display());
         }
     }
     let exact = path.to_str().unwrap().contains("_exact-");

@@ -388,6 +388,10 @@ outside his view, the sun of player 1 is gone and its lens reflections shine in 
                   (**visible counts twice**, squared) ; the quad is turned by the angle 3 p (corner offsets h (cos 3p +- sin 3p))
     fade:         rgb and a *= min(1, (0.997 - z_ndc) * 50), at least 0      (race camera: full to about 33 m, 0 from about 232 m)
 
+The size of the view in all of this is that of `73a470`: right and bottom are 0.001 smaller (639.999 x 479.999), also in the middle of the picture to which every flare is projected; only the
+rings take the whole width of the window. A flare or a lamp is two triangles `0 1 2, 2 3 0`; a ring begins at its upper right corner, goes `0 1 2, 0 2 3` round to the left and has rhw 0.1. (With the port's flares
+so, the pictures with lamps and sun are the original's but for one pixel.)
+
 Sun: position = camera - 4000 D, colour = flare light colour, alpha 255, size `SUN_FLARE_SIZE`.
 
 **Reflections in the lens** (`4472c0`, table `582908`), main views only: textures `LENSE_REFLECTION` (0) and `LENSE_REFLECTION2` (1), which only some tracks have (BAYAF). For each sun flare with visible > 0, nine squares on the line through

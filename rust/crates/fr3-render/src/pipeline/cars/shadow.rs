@@ -135,7 +135,7 @@ impl Shadows {
             &projection([0.01, 100.0], [std::f32::consts::FRAC_PI_4, vertical]).transpose(),
         );
         c.set(7, &camera.transpose());
-        c.0[22] = [1.0, 1.0, 1.0 / 256.0, -1.0 / 256.0];
+        c.0[22] = [1.0 / 256.0, -1.0 / 256.0, 0.0, 0.0];
         let [x, y, z] = car.object.matrix.rotate_back(sun);
         c.0[12] = [x, y, z, 1.0];
         c.lod_bias(-1.0);
@@ -192,7 +192,6 @@ impl Shadows {
         ];
         let geometry = frame.indexed(&corners, &[0, 1, 2, 2, 1, 3]);
         let mut c = Constants::default();
-        c.0[20] = [128.0, 128.0, 0.0, 0.0];
         c.0[0] = [1.0 / 256.0, 1.0 / 256.0, 64.0 / 255.0, 0.0];
         frame.draw(&Draw {
             shader: self.shader("blur_vs", "blur_fs"),

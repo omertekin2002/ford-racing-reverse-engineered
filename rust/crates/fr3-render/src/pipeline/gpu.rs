@@ -1012,6 +1012,8 @@ pub struct Frame<'g> {
     stats: Stats,
     /// Number of the pass of 0x51a750 that draws at present; [`Frame::recorded`] repeats it.
     pub pass: u8,
+    /// Width, height, left and top of the viewport, for register 20.
+    viewport: [f32; 4],
 }
 
 impl<'g> Frame<'g> {
@@ -1027,6 +1029,7 @@ impl<'g> Frame<'g> {
             passes: Vec::new(),
             stats: Stats::default(),
             pass: 0,
+            viewport: [1.0, 1.0, 0.0, 0.0],
         }
     }
 
@@ -1124,7 +1127,7 @@ impl<'g> Frame<'g> {
             });
         }
         let [w, h] = self.gpu.target_size(target);
-        self.clip([0, 0, w, h]);
+        self.viewport([0, 0, w, h]);
     }
 
     /// The present target.
@@ -1137,13 +1140,13 @@ impl<'g> Frame<'g> {
         self.current().map_or([1, 1], |t| self.gpu.target_size(t))
     }
 
-    /// Restricts following draws to a rectangle of pixels: left, top, width, height. Positions keep referring to the
-    /// whole target: a view maps its own clip space ([`super::view::View`]), screen vertices are in pixels anyway.
-    pub fn clip(&mut self, [x, y, w, h]: [u32; 4]) {
+    /// SetViewport: left, top, width, height in pixels. Following draws fill it and end at its borders; vertices in pixels stay those of the target.
+    pub fn viewport(&mut self, [x, y, w, h]: [u32; 4]) {
         let [tw, th] = self.size();
+        self.viewport = [w, h, x, y].map(|n| n as f32);
+        self.command(Command::Viewport([x, y, w, h].map(|n| n as f32)));
         let (x, y) = (x.min(tw), y.min(th));
         let rect = [x, y, w.min(tw - x), h.min(th - y)];
-        self.command(Command::Viewport([0.0, 0.0, tw as f32, th as f32]));
         self.command(Command::Scissor(rect));
     }
 
@@ -1214,6 +1217,14 @@ impl<'g> Frame<'g> {
         self.indexed(corners, &indices)
     }
 
+    /// Quads that the original draws as a list of six corners, `0 1 2, 2 3 0`: which corner of a triangle comes first shows in the last bit of what lies between them.
+    pub fn quads_as_list<V: Vertex>(&mut self, corners: &[V]) -> Geometry {
+        let indices: Vec<u32> = (0..corners.len() as u32 / 4)
+            .flat_map(|q| [0, 1, 2, 2, 3, 0].map(|i| q * 4 + i))
+            .collect();
+        self.indexed(corners, &indices)
+    }
+
     /// DrawIndexedPrimitive with all its states.
     pub fn draw(&mut self, draw: &Draw) {
         let count = match draw.geometry {
@@ -1222,9 +1233,11 @@ impl<'g> Frame<'g> {
         if count < 3 {
             return;
         }
-        let constants = self.constants.len() / self.gpu.constants_stride;
-        self.constants.extend_from_slice(bytemuck::bytes_of(&draw.constants));
-        self.constants.resize((constants + 1) * self.gpu.constants_stride, 0);
+        let index = self.constants.len() / self.gpu.constants_stride;
+        let mut constants = draw.constants;
+        constants.0[20] = self.viewport;
+        self.constants.extend_from_slice(bytemuck::bytes_of(&constants));
+        self.constants.resize((index + 1) * self.gpu.constants_stride, 0);
         self.stats.draws += 1;
         self.stats.triangles += if draw.state.strip { count - 2 } else { count / 3 } as usize;
         self.command(Command::Draw(Box::new(Recorded {
@@ -1233,7 +1246,7 @@ impl<'g> Frame<'g> {
             state: draw.state,
             stages: draw.textures,
             geometry: draw.geometry,
-            constants,
+            constants: index,
         })));
     }
 
@@ -1278,9 +1291,6 @@ impl<'g> Frame<'g> {
             corner(x1, y1, uv[2], uv[3]),
             corner(x0, y1, uv[0], uv[3]),
         ]);
-        let [w, h] = self.size();
-        let mut constants = Constants::default();
-        constants.0[20] = [w as f32, h as f32, 0.0, 0.0];
         self.draw(&Draw {
             shader: Shader {
                 module: Module::COMMON,
@@ -1288,7 +1298,7 @@ impl<'g> Frame<'g> {
                 fs: "texture_fs",
             },
             state,
-            constants,
+            constants: Constants::default(),
             textures: [texture, (TexId::BLACK, Sampler::CLAMP), (TexId::BLACK, Sampler::CLAMP)],
             geometry,
         });

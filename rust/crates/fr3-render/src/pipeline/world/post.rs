@@ -4,6 +4,7 @@ use crate::pipeline::gpu::{
     Constants, Cull, Draw, Factor, Frame, Gpu, Module, Sampler, ScreenVertex, Shader, State, Target, TexId, Write,
 };
 use crate::pipeline::view::View;
+use fr3_base::r;
 
 /// COLORWRITEENABLE 8: every pass that follows starts with an empty alpha channel (0x51a6a0).
 pub fn clear_alpha(frame: &mut Frame<'_>, view: &View) {
@@ -24,15 +25,20 @@ pub fn glint_mask(frame: &mut Frame<'_>, view: &View, texture: (TexId, Sampler),
     if crate::pipeline::math::length(sun).powi(2) <= 0.0001 || crate::pipeline::math::length(flat) == 0.0 {
         return;
     }
-    let point = crate::pipeline::math::normalise(flat).map(|x| x * 4000.0);
+    let point = crate::pipeline::math::unit_fast(flat).map(|x| (r(x) * 4000.0).s());
     let p = view.to_view(point);
     if p[2] < 0.0001 {
         return;
     }
     let [x, y, ..] = view.project(p);
-    let half = view.rect[2] as f32 * 0.5;
+    let half = ((r(view.area[2]) - view.area[0]) * 0.5).s();
     frame.screen_quad(
-        [x - half, y - half, x + half, y + half],
+        [
+            (r(x) - half).s(),
+            (r(y) - half).s(),
+            (r(x) + half).s(),
+            (r(y) + half).s(),
+        ],
         [0.0, 0.0, 1.0, 1.0],
         u32::MAX,
         State::SCREEN.write(Write::ALPHA),
@@ -74,7 +80,6 @@ impl Post {
         let [w, h] = frame.size().map(|x| x as f32);
         let geometry = strip(frame, [w, h], u32::MAX);
         let mut c = Constants::default();
-        c.0[20] = [w, h, 0.0, 0.0];
         c.0[0] = [taps.offset[0], taps.offset[1], taps.factor, 48.0 / 255.0];
         frame.draw(&Draw {
             shader: Shader {
@@ -129,12 +134,10 @@ impl Post {
         frame.target(Target::MAIN);
         let [r, g, b, _] = colour.map(|x| (x * 255.0).round() as u32);
         let geometry = strip(frame, [w, h], 0xff00_0000 | r << 16 | g << 8 | b);
-        let mut c = Constants::default();
-        c.0[20] = [w, h, 0.0, 0.0];
         frame.draw(&Draw {
             shader: Shader::TEXTURE,
             state: State::SCREEN.add(),
-            constants: c,
+            constants: Constants::default(),
             textures: [(source, Sampler::CLAMP); 3],
             geometry,
         });
@@ -158,8 +161,6 @@ impl Post {
         let [w, h] = [w as f32, h as f32];
         // Drawn twice in the original, which changes nothing.
         let geometry = full_quad(frame, [w, h], view.depth(30.0), 1.0 / 30.0);
-        let mut c = Constants::default();
-        c.0[20] = [w, h, 0.0, 0.0];
         let source = (frame.gpu.target_texture(self.half), Sampler::CLAMP);
         frame.draw(&Draw {
             shader: Shader {
@@ -168,7 +169,7 @@ impl Post {
                 fs: "texture_fs",
             },
             state: State::OPAQUE.cull(Cull::None),
-            constants: c,
+            constants: Constants::default(),
             textures: [source; 3],
             geometry,
         });

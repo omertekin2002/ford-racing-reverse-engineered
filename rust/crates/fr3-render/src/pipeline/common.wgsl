@@ -33,12 +33,13 @@ fn fogged(colour: vec4<f32>, fog: f32) -> vec4<f32> {
     return vec4<f32>(mix(k.c[19].rgb, clear.rgb, saturate(fog)), clear.a);
 }
 
-// Position in Direct3D 9 pixels (centres at whole numbers) to clip space; register 20 holds the size of the target.
+// Position in Direct3D 9 pixels (centres at whole numbers) to clip space; register 20 holds width, height, left and top of the viewport. In these steps, which leave
+// a corner that is off by the least bit where the original's picture has it.
 fn screen_position(p: vec4<f32>) -> vec4<f32> {
     let size = k.c[20].xy;
-    let x = (p.x + 0.5) / size.x * 2.0 - 1.0;
-    let y = 1.0 - (p.y + 0.5) / size.y * 2.0;
-    return vec4<f32>(x, y, p.z, 1.0) / p.w;
+    let shift = (1.0 - 2.0 * k.c[20].zw - size) / size;
+    let scale = 2.0 / size;
+    return vec4<f32>(p.x * scale.x + shift.x, -(p.y * scale.y + shift.y), p.z, 1.0) / p.w;
 }
 
 struct Textured {
@@ -59,10 +60,9 @@ fn world_vs(@location(0) p: vec3<f32>, @location(1) bgra: vec4<f32>, @location(2
     return Textured(project(p), bgra.zyxw, uv);
 }
 
-// From the clip space of a view to its part of the target, half a pixel to the right and down (register 22). Direct3D does that behind the shader; in one step with
-// the matrix the position would be rounded in another way.
+// Half a pixel to the right and down (register 22). Direct3D does that behind the shader; in one step with the matrix the position would be rounded in another way.
 fn placed(o: vec4<f32>) -> vec4<f32> {
-    return vec4<f32>(o.xy * k.c[22].xy + k.c[22].zw * o.w, o.zw);
+    return vec4<f32>(o.xy + k.c[22].xy * o.w, o.zw);
 }
 
 // m4x4 oPos, v0, c3

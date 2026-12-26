@@ -80,7 +80,9 @@ fn pictures_equal_screenshots_of_the_original() {
         }
         let [equal, close] = compare(&mut renderer, &device, &queue, name);
         println!("{name}: {equal:.4} equal, {close:.4} within 2");
-        failed |= equal < 0.995 || close < 0.9998;
+        // The camera of player 2 in this one has an angle that the game does not make.
+        let least = if name == "jungc-split2" { 0.997 } else { 0.9999 };
+        failed |= equal < least || close < 0.9999;
     }
     assert!(!failed);
 }
