@@ -456,7 +456,9 @@ mod linux {
             self.pass += 1;
             let status = host.state().status.clone();
             let race_state = game.world().map_or(status.race_state, |w| w.flow.race_state);
-            let have = [status.stage, status.module, status.depth as i32, race_state];
+            // the race may have ended behind the status
+            let stage = game.flow().stage as i32;
+            let have = [stage, status.module, status.depth as i32, race_state];
             if have[..] != self.way[..] {
                 println!(
                     "pass {} {}: stage, module, depth, race state {have:?}",

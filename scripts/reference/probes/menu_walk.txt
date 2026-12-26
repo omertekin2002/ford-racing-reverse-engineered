@@ -158,15 +158,22 @@ Every place of a way is watched in every pass, so also each opening, each move o
 @back Escape 60 Escape 60 Escape 60 Escape 60 Escape 60 Escape 60 Escape 60 Escape 60
 @end 30
 
-== network   the pages of the network game; save all
+== network   the pages of the network game that ask nobody (the search needs the time of the network); save all
 @title 130 Return
 @drivers module=12 60 Return
 @main module=19 60 Down Return
 @multi module=20 60 Down Return
-@net 90 Down Down Up Return
-@create 120 Down Right Down Right Down Right Down Right Down Right Down Escape
-@net_2 60 Down Return
-@search 200 Down Return 60 Escape 60 Escape 60
+@net 90 Down Down Up Up Return
+@create module=30 120 Right Down Right Down Right Down Right Down Right Down Right Up Escape
+@net_2 module=33 60 Down Return
+@address module=75 120 '12' Down '7' Down Down Up Right Left Escape
+@net_3 module=33 60 Up Return
+@create_2 module=30 90 Return
+@lobby module=32 120 Down Down Up Up Up Right Left c 40 Up Return
+@net_car module=29 110 Right 40 Down 40 Escape
+@lobby_2 module=32 60 Up Return
+@net_settings 90 Right Down Right Down Right Down Right Down Escape
+@lobby_3 module=32 60 Escape 60 Right Left Return 60 Escape 60 Escape 60
 @end 30
 
 == race   a quick race with its pause menu, all pages over the race, results and the end; save all
