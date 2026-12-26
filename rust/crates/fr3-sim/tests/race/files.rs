@@ -101,9 +101,10 @@ pub fn setup(args: &Value, level: i32) -> Setup {
         let own = first.entrants.iter().find(|e| e.player == 0).unwrap();
         Race::cup_round(&career.content, cup as usize - 1, round, own.car, own.livery)
     } else {
-        let text = match args["file"].as_str() {
-            Some(name) => track::file(&format!("DATA/ASCII/GAMEPLAY/{name}.DAT")).unwrap(),
-            None => race_file(&career, args),
+        let text = match (args["file"].as_str(), args["text"].as_str()) {
+            (Some(name), _) => track::file(&format!("DATA/ASCII/GAMEPLAY/{name}.DAT")).unwrap(),
+            (_, Some(text)) => text.as_bytes().to_vec(),
+            _ => race_file(&career, args),
         };
         read_race_file(&career.content, &text).unwrap()
     };

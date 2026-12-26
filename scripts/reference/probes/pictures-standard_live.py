@@ -296,6 +296,8 @@ def film(s, name, spec, out, size):
             drawing(g, any(is_shot(n + 1 + k) for k in range(WARM + 1)))
         g.step(1)
         g.stepped = time.time()
+        if n == 0:  # time for the next picture, which the plugin does not have when it takes over with this step
+            head["counted"] = head["age"] > 0 or g._f(plugin(g) + 0xC7F74) > 0
         n += 1
     head.update(go=go, last=n, drives=drives, pictures=[t for t, new in seen])
     same = [t for t, new in seen if not new]

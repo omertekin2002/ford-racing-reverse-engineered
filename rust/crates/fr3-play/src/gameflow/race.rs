@@ -59,6 +59,29 @@ pub struct Live {
 }
 
 impl Live {
+    /// A race that [`create::create_undrawn`] has made, before its first tick.
+    pub fn new(mut world: World, hud: Hud) -> Self {
+        let first = RaceDraw {
+            views: std::mem::take(&mut world.output.first_views),
+            ..race_draw(&world)
+        };
+        Self {
+            draw: first,
+            world,
+            hud,
+            before: Between::default(),
+        }
+    }
+
+    /// A tick. `then` comes before the race is taken for the next pictures.
+    pub fn tick(&mut self, then: impl FnOnce(&mut World)) {
+        let w = &mut self.world;
+        self.before.before_tick(&self.draw, w.clock.frozen == 0);
+        tick::game_tick(w);
+        then(w);
+        self.draw = race_draw(w);
+    }
+
     /// The race as a picture shows it: at a part of the way between the last two ticks, or as it stands. `dt`: the time of the ticks since the
     /// picture before.
     pub fn picture(&mut self, between: Option<(f32, u32)>, camera: &mut free::FreeCamera, dt: f32) -> RaceDraw {
@@ -176,16 +199,7 @@ impl Game {
             Some(hud) => hud,
             None => Hud::new(&self.files.get, &self.career.content, &world),
         };
-        let first = RaceDraw {
-            views: std::mem::take(&mut world.output.first_views),
-            ..race_draw(&world)
-        };
-        self.live = Some(Live {
-            draw: first,
-            world,
-            hud,
-            before: Between::default(),
-        });
+        self.live = Some(Live::new(world, hud));
         self.enter_network_race();
         (self.unseen, self.new_step) = (0.0, true);
         self.wait_until(loaded).await;
@@ -231,10 +245,8 @@ impl Game {
         w.speaking = self.sound.is_speaking();
         let counting = w.session.flags & 1 != 0;
         let raced = w.flow.stage != session::stage::RACE_OVER;
-        live.before.before_tick(&live.draw, w.clock.frozen == 0);
-        tick::game_tick(w);
-        self.online.game.after_ticks(w);
-        live.draw = race_draw(w);
+        live.tick(|w| self.online.game.after_ticks(w));
+        let w = &mut live.world;
         self.tick_dt = w.clock.tick_dt;
         self.unseen = (r(self.unseen) + w.clock.tick_dt).s();
         self.new_step = true;
@@ -365,6 +377,8 @@ impl Game {
             };
             if let Some(car) = car {
                 create::place_car(&mut live.world, car, laps, 0.0, speed);
+                // the pictures until the next tick show it there
+                live.draw = race_draw(&live.world);
             }
             false
         });

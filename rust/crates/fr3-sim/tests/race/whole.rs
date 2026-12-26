@@ -87,6 +87,9 @@ pub fn adopt(w: &mut World, want: &World) {
             }
         }
     }
+    if !w.draws {
+        return;
+    }
     effects::after_tick(w);
     if w.ticks == 0 {
         // the image is older than the first picture, which looks for the cars after that

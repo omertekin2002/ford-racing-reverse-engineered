@@ -39,7 +39,17 @@ def jumps(first, every, last, laps):
     return [[t, "place", 0, laps, 9.0, 40.0] for t in range(first, last, every)]
 
 
-LATE = (*range(30, 1500, 300), 1700, 1790, *range(1800, 3400, 100))
+def change(*cars):
+    """A change of cars opens 30 s after the last, before the line; the pilot needs too long to come there and to stay behind his partner."""
+    return [[1840, "to", i, 0.9] for i in cars] + [[4000, "to", i, 1.9] for i in cars]
+
+
+def ends(t):
+    """Over the last line."""
+    return [[t, "to", 0, 0.984375]]
+
+
+LATE = (*range(30, 1500, 400), 1790, *range(1850, 2700, 45), *range(3900, 4700, 80))
 SCENES = dict(
     # praise and time for 4, 8, .. clean overtakes, and the race is won
     ot_win=scene("BEACH3F", "FORD_GT", "OVERTAKE", level=1, ticks=2600, units=1, events=jumps(61, 130, 2600, 0.0625), shots=range(20, 2601, 45)),
@@ -49,17 +59,19 @@ SCENES = dict(
     dr_half=scene("WATCF", "EQUATOR", "DRAFTING", half=True, units=1, ticks=500, camera=2),
     rl=scene("NTOWN1F", "MUSTANG_GTR", "RACELINE", level=1, ticks=700, whole=True),
     rl_half=scene("DESB", "BRONCO_66", "RACELINE", half=True, level=3, camera=1, ticks=500),
-    re=relay("HATCH_2", LATE, ticks=3400),
-    re_half=relay("OLD_2", LATE, ticks=3400, half=True, units=1),
+    re=relay("HATCH_2", LATE, ticks=4700, events=change(0)),
+    re_half=relay("OLD_2", LATE, ticks=2700, half=True, units=1, events=change(0)),
     sk=scene("BAYAF", "F150", "DRIVING_SKILLS", ai=0, laps=1, ticks=900),
+    sk_end=scene("WATBF", "GT90", "DRIVING_SKILLS", "special_win", ai=0, laps=1, ticks=700, events=ends(420)),
+    se_end=scene("THOCKEN2", "GT70", "SECONDS_OUT", "special_win", ai=0, laps=1, ticks=700, events=ends(420)),
     sk_half=scene("ICECR", "FOCUS_WRC", "DRIVING_SKILLS", half=True, ai=0, laps=1, camera=1, ticks=500),
     se=scene("PACBF", "RANGER", "SECONDS_OUT", ai=0, laps=1, ticks=900, units=1),
     se_half=scene("HWOOD1F", "MUSTANG_2005", "SECONDS_OUT", half=True, ai=0, laps=1, ticks=500),
     ot_split=scene("TMONZA", "FORD_GT", "OVERTAKE", ticks=600, ai=4, p2="COBRA", **SPLIT),
     dr_split=scene("OVAL3", "GT90", "DRAFTING", "special_win", level=1, ticks=900, ai=4, p2="INDIGO", **SPLIT),
     rl_split=scene("SUN1F", "FALCON_XR8", "RACELINE", level=1, ticks=500, ai=4, p2="LIGHTNING_SVT", whole=True, **SPLIT),
-    re_split=scene("OVAL2F", "COBRA_1999", "RELAY", shots=LATE, ticks=3000, laps=3, ai=0, p2="RS200", text=["COBRA_1999", "RS200"], **SPLIT),
-    re_split_half=scene("BEACH1F", "GT70", "RELAY", half=True, shots=LATE, ticks=3000, laps=3, ai=0, p2="F150", text=["GT70", "F150"], **SPLIT),
+    re_split=scene("OVAL2F", "COBRA_1999", "RELAY", shots=LATE, ticks=2700, laps=3, ai=0, p2="RS200", events=change(0, 1), text=["COBRA_1999", "RS200"], **SPLIT),
+    re_split_half=scene("BEACH1F", "GT70", "RELAY", half=True, shots=LATE, ticks=2700, laps=3, ai=0, p2="F150", events=change(0, 1), text=["GT70", "F150"], **SPLIT),
     sk_split=scene("DTOWN2F", "FOCUS_SVT", "DRIVING_SKILLS", ai=0, laps=1, ticks=700, p2="F150", **SPLIT),
     se_split=scene("RIVER1F", "FR100", "SECONDS_OUT", ai=0, laps=1, ticks=700, p2="RANGER", units=1, **SPLIT),
     race_split=scene("ALASCF", "PUMA_RALLY", "RACING", "wild", ticks=500, ai=4, p2="F250SD", camera=2, **SPLIT),
@@ -112,7 +124,16 @@ def begin(g, spec):
         os.remove(path + ".DAT")
 
 
-races.Pilot, races.start = pilot, begin
+def happen(x, numbers, event):
+    if event[1] == "to":  # by so many 64ths of a lap that player INDEX has gone this many laps
+        i = races.humans(x)[event[2]][0]
+        laps = round((event[3] - x._f(numbers.cars[i][3] + 0x64)) * 64) / 64
+        event[1:] = ["place", i, laps, 0.0, 40.0]
+    happened(x, numbers, event)
+
+
+happened = races.happen
+races.Pilot, races.start, races.happen = pilot, begin, happen
 live.SCENES = SCENES
 
 if __name__ == "__main__":

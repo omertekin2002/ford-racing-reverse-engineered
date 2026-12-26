@@ -26,13 +26,13 @@ use drive::{Controls, happen};
 use fr3_api::ui2d::{DrawList, Layer, Prim};
 use fr3_base::mem::Image;
 use fr3_career::Career;
+use fr3_play::gameflow::race::Live;
 use fr3_render::pipeline::OriginalRenderer;
-use fr3_sim::camera::between::Between;
-use fr3_sim::create::create_race;
-use fr3_sim::draw::race_draw;
-use fr3_sim::tick::game_tick;
+use fr3_sim::camera::free::FreeCamera;
+use fr3_sim::create::create_undrawn;
 use fr3_sim::world::CarId;
 use fr3_sim::world::car::control;
+use fr3_sim::world::modes::mode;
 use fr3_sim::{World, camera, replay, session};
 use fr3_ui::hud::{Hud, HudSettings};
 use serde_json::Value;
@@ -67,11 +67,9 @@ struct Compared {
 struct Player {
     spec: Value,
     states: Vec<(String, Image)>,
-    world: World,
-    /// The world of the picture before.
-    before: World,
-    between: Between,
-    hud: Hud,
+    /// The race and its pictures as the program has them.
+    live: Live,
+    camera: FreeCamera,
     settings: HudSettings,
     renderer: Option<OriginalRenderer>,
     size: [u32; 2],
@@ -111,8 +109,8 @@ impl Player {
                 player.happen(tick);
                 player.tick();
             }
-            replay::stop_recording(&mut player.world);
-            player.world.recording
+            replay::stop_recording(&mut player.live.world);
+            player.live.world.recording
         });
         // drawn from the generator that chose for the races before
         for p in &mut setup.race.participants {
@@ -122,7 +120,7 @@ impl Player {
             p.livery = theirs.livery;
         }
         race::renumber(&mut original, &setup.db);
-        let world = create_race(setup);
+        let world = create_undrawn(setup);
 
         let get = common::files().unwrap();
         let renderer = seen.then(|| {
@@ -137,8 +135,8 @@ impl Player {
             renderer
         });
         let career = Career::new(&*get, 0).unwrap();
+        let hud = Hud::new(&get, &career.content, &world);
         let mut player = Self {
-            hud: Hud::new(&get, &career.content, &world),
             settings: HudSettings {
                 units: int("units") as i32,
                 track_map: true,
@@ -150,9 +148,8 @@ impl Player {
             keys: vec![[false; 2]; world.cars.len()],
             row: 13,
             new_step: false,
-            before: world.clone(),
-            between: Between::default(),
-            world,
+            live: Live::new(world, hud),
+            camera: FreeCamera::default(),
             states,
             spec,
         };
@@ -162,9 +159,14 @@ impl Player {
             player.draw(true);
         }
         // the plugin counts the time from its last picture, or its first one, on
-        let dt = std::mem::replace(&mut player.world.clock.tick_dt, 0.0);
-        whole::adopt(&mut player.world, &original);
-        player.world.clock.tick_dt = dt;
+        let dt = std::mem::replace(&mut player.live.world.clock.tick_dt, 0.0);
+        whole::adopt(&mut player.live.world, &original);
+        player.live.world.clock.tick_dt = dt;
+        if !matches!(original.mode(), mode::RACELINE | mode::RACING_BOOST) {
+            // what a race with boost has left behind (`fr3_sim::create::carry_on`)
+            player.live.world.boost_keys = original.boost_keys.clone();
+            player.live.world.modes.raceline = original.modes.raceline.clone();
+        }
         player.row = player.int("row") as i32;
         if let (Some(renderer), Some(sun)) = (&mut player.renderer, player.spec["sun"].as_array()) {
             // on a track without a sun it is that of the race before
@@ -185,7 +187,7 @@ impl Player {
             }
         }
         if player.spec["intro"] == false && player.spec["replay_of"].is_null() && !demo {
-            session::skip_intro(&mut player.world);
+            session::skip_intro(&mut player.live.world);
         }
         player
     }
@@ -201,7 +203,7 @@ impl Player {
             return;
         }
         let list = |name: &str| self.spec[name].as_array().cloned().unwrap_or_default();
-        let w = &mut self.world;
+        let w = &mut self.live.world;
         for e in list("events").iter().filter(|e| e[0] == tick) {
             let player = |i: usize| e[i].as_u64().unwrap_or(0) as usize;
             match e[1].as_str().unwrap() {
@@ -234,7 +236,7 @@ impl Player {
         let now = tick - self.int("go");
         for e in events.iter().filter(|e| e[0] == now) {
             if e[1] != "view" && e[1] != "behind" {
-                happen(&mut self.world, e, &mut self.row);
+                happen(&mut self.live.world, e, &mut self.row);
             }
         }
     }
@@ -243,56 +245,29 @@ impl Player {
     fn compare(&self, tick: i64) -> Option<Vec<String>> {
         let (_, image) = self.states.iter().find(|s| s.0 == tick.to_string())?;
         let mut want = World::load(image).unwrap();
-        race::renumber(&mut want, &self.world.db);
-        // the image was taken before the picture, which moves these: there they are those of the picture before
-        const DRAWN: [&str; 6] = [
-            ".hubs[",
-            ".wheel_spin[",
-            ".spoiler",
-            ".brake_flare",
-            ".visible",
-            "car_lights",
-        ];
-        let drawn = |d: &String| DRAWN.iter().any(|b| d.contains(b));
-        let mut d = whole::compare(&self.world, &want);
-        // so are the exhausts' emitters
-        let smoke = |d: &str| {
-            let emitter = d
-                .strip_prefix("effects.particles.emitters[")
-                .and_then(|d| d.split_once(']'));
-            emitter.is_some_and(|(n, _)| {
-                let n: usize = n.parse().unwrap();
-                let own = |c: &fr3_sim::world::Car| c.exhaust_emitters.iter().flatten().any(|e| e.i() == n);
-                self.world.cars.iter().any(own)
-            })
-        };
-        d.retain(|d| {
-            !drawn(d) && !smoke(d) && !d.starts_with("clock.rate_index") && !d.starts_with("clock.replay_rate_index")
-        });
-        d.extend(whole::compare(&self.before, &want).into_iter().filter(drawn));
+        race::renumber(&mut want, &self.live.world.db);
+        let mut d = whole::compare(&self.live.world, &want);
+        d.retain(|d| !d.starts_with("clock.rate_index") && !d.starts_with("clock.replay_rate_index"));
         Some(d)
     }
 
     /// The picture of the present state. Without `filled` nothing is drawn, for speed.
     fn draw(&mut self, filled: bool) {
-        let w = &mut self.world;
+        // the plugin counts the time from its first tick or picture on
+        let dt = if std::mem::take(&mut self.new_step) {
+            self.live.world.clock.tick_dt
+        } else {
+            0.0
+        };
+        // units of 0.1 ms in a tick of this row
+        let between = self.spec["part"].as_f64().map(|part| (part as f32, 165));
+        let draw = self.live.picture(between, &mut self.camera, dt);
         let mut list = DrawList::default();
-        let mut draw = race_draw(w);
         for view in 0..draw.views.len() as u8 {
             list.push(Layer::Raw, Prim::Scene(view));
         }
-        if let Some(part) = self.spec["part"].as_f64() {
-            // units of 0.1 ms in a tick of this row
-            self.between.place(&mut draw, part as f32, 165);
-        }
-        // the plugin counts the time from its first tick or picture on
-        let dt = if std::mem::take(&mut self.new_step) {
-            w.clock.tick_dt
-        } else {
-            draw.animation_dt = 0.0;
-            0.0
-        };
-        self.hud.draw(w, self.settings, dt, &mut list);
+        let Live { world, hud, .. } = &mut self.live;
+        hud.draw(world, self.settings, dt, &mut list);
         if let Some(renderer) = self.renderer.as_mut().filter(|_| !filled) {
             // only what goes on from picture to picture
             let eye = draw.views[0].camera.pos;
@@ -312,20 +287,12 @@ impl Player {
     }
 
     fn tick(&mut self) {
-        let from_the_start = self.int("age") == 0;
-        let w = &mut self.world;
-        w.clock.rate_index = self.row;
-        self.between.before_tick(&race_draw(w), w.clock.frozen == 0);
-        self.before.clone_from(w);
-        game_tick(w);
-        if w.ticks == 1 && from_the_start {
-            // a race that was stopped before its first tick: its second picture had no time for the wheels, which turn in the demo already
-            for (car, before) in w.cars.iter_mut().zip(&self.before.cars) {
-                car.wheel_spin = before.wheel_spin;
-            }
-        }
-        self.new_step = true;
-        w.output = fr3_sim::world::Output::default();
+        self.live.world.clock.rate_index = self.row;
+        self.live.tick(|_| ());
+        // when the plugin takes over with the first tick of a race that the probe stopped before it, the second picture gets no time
+        let counted = self.spec["counted"].as_bool().unwrap_or(self.int("age") > 0);
+        self.new_step = self.live.world.ticks > 1 || counted;
+        self.live.world.output = fr3_sim::world::Output::default();
     }
 }
 

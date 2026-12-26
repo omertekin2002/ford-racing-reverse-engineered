@@ -515,4 +515,10 @@ pub fn put_on_track(
     }
     core::reset_points(w, id);
     drivetrain::publish(w, car);
+    // 0x50b688: the drawn car goes there at once, so the light of the next picture is already that of the new place
+    let c = &mut w.cars[car.i()];
+    c.shown = c.matrix;
+    if let Some(light) = w.effects.car_lights.get_mut(car.i()) {
+        light.place = c.picture_matrix().pos;
+    }
 }
