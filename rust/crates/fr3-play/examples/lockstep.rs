@@ -1,0 +1,622 @@
+//! The port and the running original pass by pass. `scripts/reference/probes/lockstep.py` starts the original, gives it a clock that
+//! stands still and stops it at each pass of its main loop; this program plays a script of `fr3-play capture` in the port, hands the
+//! original the same keys and compares the state of both before each pass: gameflow, clock, generators, pictures, and every bit of the
+//! race ([`World`]).
+//!
+//! ```sh
+//! lockstep --pid PID --script FILE --out DIR [--save FILE] [--hz 60] [--pilot] [--every 1] [--from PASS] [--stop DIFFERENCES] [--record FILE]
+//! ```
+
+#[cfg(target_os = "linux")]
+#[path = "../../fr3-sim/tests/race/mod.rs"]
+mod race;
+#[cfg(target_os = "linux")]
+#[path = "../../fr3-sim/tests/track/mod.rs"]
+mod track;
+
+#[cfg(target_os = "linux")]
+#[path = "../tests/lockstep/mod.rs"]
+mod lockstep;
+
+#[cfg(not(target_os = "linux"))]
+fn main() {}
+
+#[cfg(target_os = "linux")]
+fn main() {
+    if let Err(error) = linux::main() {
+        eprintln!("lockstep: {error}");
+        std::process::exit(1);
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+    use std::fs::File;
+    use std::os::unix::fs::FileExt;
+    use std::path::PathBuf;
+    use std::rc::Rc;
+
+    use crate::lockstep::{self, Numbers, Recording};
+    use crate::race;
+    use fr3_audio::original::Off;
+    use fr3_base::mem::{Error, Field, Image, Loader};
+    use fr3_play::capture::{self, Card, Draw, Script};
+    use fr3_play::gameflow::Game;
+    use fr3_play::gameflow::saves::SaveFile;
+    use fr3_sim::World;
+    use fr3_sim::track::line;
+    use fr3_sim::world::car::control;
+    use fr3_sim::world::effects::{ParticleId, SkidStrip};
+    use fr3_sim::world::race::race_state;
+    use serde_json::json;
+
+    /// Where `lockstep.py` put its numbers.
+    const CAVE: u32 = 0x8f_dc00;
+    const FLOW: u32 = 0x59_17b4;
+    const SESSION: u32 = 0x59_2278;
+
+    /// Memory of the original.
+    struct Memory(File);
+
+    impl Memory {
+        fn bytes(&self, at: u32, len: usize) -> Vec<u8> {
+            let mut out = vec![0; len];
+            let done = self.0.read_at(&mut out, u64::from(at)).unwrap_or(0);
+            out.truncate(done);
+            out
+        }
+
+        fn u32(&self, at: u32) -> u32 {
+            self.bytes(at, 4)
+                .try_into()
+                .map(u32::from_le_bytes)
+                .unwrap_or_else(|_| panic!("the original has no memory at {at:#x}"))
+        }
+
+        fn i32(&self, at: u32) -> i32 {
+            self.u32(at) as i32
+        }
+
+        fn write(&self, at: u32, words: &[u32]) {
+            let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+            self.0.write_at(&bytes, u64::from(at)).expect("the original is gone");
+        }
+    }
+
+    /// The original, stopped before a pass.
+    struct Original {
+        memory: Memory,
+        pid: u32,
+        /// What a world was read from last.
+        ranges: Vec<(u32, u32)>,
+        started: bool,
+    }
+
+    impl Original {
+        /// Lets it make a pass and waits until it stands again.
+        fn pass(&self) -> Result<(), String> {
+            let before = self.memory.u32(CAVE + 4);
+            self.memory.write(CAVE, &[1]);
+            let since = std::time::Instant::now();
+            while self.memory.u32(CAVE + 4) == before {
+                std::thread::sleep(std::time::Duration::from_micros(60));
+                if since.elapsed().as_secs() > 60 || !std::path::Path::new(&format!("/proc/{}", self.pid)).exists() {
+                    return Err("the original does not finish its pass".to_owned());
+                }
+            }
+            Ok(())
+        }
+
+        /// The race.
+        fn world(&mut self) -> Result<World, String> {
+            if !self.ranges.is_empty() {
+                match World::load(&self.image(&self.ranges)) {
+                    Err(Error::Missing { .. }) => {}
+                    other => return other.map_err(|e| e.to_string()),
+                }
+            }
+            self.whole_world()
+        }
+
+        /// The race out of the whole memory. The loader tells what it reads: that is enough for the next time.
+        fn whole_world(&mut self) -> Result<World, String> {
+            let image = self.image(&self.whole()?);
+            let mut loader = Loader::remembering(&image);
+            let world = World::load_from(&mut loader).map_err(|e| e.to_string())?;
+            let mut all = std::mem::take(&mut self.ranges);
+            all.extend(loader.touched());
+            all.sort_unstable();
+            for (at, len) in all {
+                match self.ranges.last_mut() {
+                    Some((from, n)) if at <= *from + *n => *n = (*n).max(at + len - *from),
+                    _ => self.ranges.push((at, len)),
+                }
+            }
+            Ok(world)
+        }
+
+        fn image(&self, ranges: &[(u32, u32)]) -> Image {
+            let mut image = Image::new();
+            for &(at, len) in ranges {
+                let bytes = self.memory.bytes(at, len as usize);
+                if bytes.len() == len as usize {
+                    image.write(at, &bytes);
+                }
+            }
+            image
+        }
+
+        /// All that the program can write, but for what is too large for its own data. Parts that touch are one.
+        fn whole(&self) -> Result<Vec<(u32, u32)>, String> {
+            let maps = std::fs::read_to_string(format!("/proc/{}/maps", self.pid)).map_err(|e| e.to_string())?;
+            let mut out: Vec<(u32, u32)> = Vec::new();
+            for line in maps.lines() {
+                let mut words = line.split_whitespace();
+                let (Some(range), Some(how)) = (words.next(), words.next()) else {
+                    continue;
+                };
+                let ends: Vec<u64> = (range.split('-'))
+                    .filter_map(|x| u64::from_str_radix(x, 16).ok())
+                    .collect();
+                let [from, to] = ends[..] else { continue };
+                if !how.starts_with("rw") || to >= 0x8000_0000 || to - from > 0x500_0000 {
+                    continue;
+                }
+                let (from, len) = (from as u32, (to - from) as u32);
+                match out.last_mut() {
+                    Some((at, n)) if *at + *n == from => *n += len,
+                    _ => out.push((from, len)),
+                }
+            }
+            Ok(out)
+        }
+    }
+
+    /// Arrow keys by which a simple pilot drives the car of player 1 along the racing line.
+    fn drive(w: &World) -> [(u8, bool); 4] {
+        const UP: u8 = 0xc8;
+        const DOWN: u8 = 0xd0;
+        const LEFT: u8 = 0xcb;
+        const RIGHT: u8 = 0xcd;
+        let own = w.session.players[0].map(|c| &w.cars[c.i()]).filter(|c| {
+            c.control == control::PLAYER_ACTIVE && w.flow.race_state == race_state::RACING && w.session.paused == 0
+        });
+        let Some(car) = own else {
+            return [UP, DOWN, LEFT, RIGHT].map(|k| (k, false));
+        };
+        let angle = |metres: f32| {
+            let u = (car.progress + metres / w.line.length).rem_euclid(1.0);
+            let to = line::racing_line(&w.line, u);
+            let way = [to.x - car.matrix.pos.x, to.z - car.matrix.pos.z];
+            let (right, forward) = (car.matrix.right, car.matrix.forward);
+            let side = way[0] * right.x + way[1] * right.z;
+            side.atan2(way[0] * forward.x + way[1] * forward.z)
+        };
+        let (near, far) = (angle(8.0 + car.speed * 0.5), angle(20.0 + car.speed * 1.6));
+        let fast = car.speed > 18.0 && far.abs() * car.speed > 11.0;
+        [(UP, !fast), (DOWN, fast), (LEFT, near < -0.03), (RIGHT, near > 0.03)]
+    }
+
+    /// See [`lockstep::numbers`].
+    fn of_original(m: &Memory) -> Numbers {
+        let g = m.u32(FLOW);
+        let session = m.u32(SESSION);
+        let race = if session == 0 { 0 } else { m.u32(session + 4) };
+        let bits = |at: u32| i64::from(m.u32(at));
+        // the rewards are one stage in the port
+        let stage = match m.i32(g + 0xba0) {
+            3 | 4 | 0x15 | 0x17 => 2,
+            stage => stage,
+        };
+        vec![
+            ("stage", i64::from(stage)),
+            ("module", i64::from(m.i32(g + 0xba8))),
+            ("depth", i64::from(m.i32(g + 0xbfc))),
+            ("raceState", i64::from(m.i32(g + 0xc10))),
+            ("kind", i64::from(m.i32(g + 0xb90))),
+            ("single", i64::from(m.i32(g + 0xb98))),
+            ("race", i64::from(race != 0)),
+            ("demo", i64::from(m.u32(0x8d_9780) != 0)),
+            ("profile", i64::from(m.i32(0x8d_9830))),
+            ("counts", bits(CAVE + 0x30) | bits(CAVE + 0x34) << 32),
+            ("pictures", bits(CAVE + 0x68)),
+            ("gameTime", bits(0x59_17c4)),
+            ("tickDt", bits(0x8e_3550)),
+            ("frameDt", bits(0x58_79f4)),
+            ("start", bits(0x8e_3548)),
+            ("rng.game", bits(0x59_2620)),
+            ("rng.app", bits(0x59_261c)),
+            ("rng.engine", bits(0x58_f3d4)),
+            ("rng.particles", bits(0x89_9220) & 0xffff),
+            (
+                "messages",
+                i64::from(lockstep::digest_of_messages(&messages(m, race != 0))),
+            ),
+        ]
+    }
+
+    /// See [`lockstep::messages`]: the lists 0x8fbb2c and 0x8fbb28.
+    fn messages(m: &Memory, race: bool) -> Vec<[f32; 6]> {
+        let mut out = Vec::new();
+        for head in [0x8f_bb2c, 0x8f_bb28] {
+            let mut item = if race { m.u32(head) } else { 0 };
+            while item != 0 {
+                let words = m.bytes(item + 0x10, 24);
+                // the offset counts with its flag; else it is that of an older message
+                let slides = m.bytes(item + 0xa, 1) != [0];
+                out.push(std::array::from_fn(|i| {
+                    let value = f32::from_le_bytes(words[4 * i..4 * i + 4].try_into().unwrap());
+                    if i < 4 || slides { value } else { 0.0 }
+                }));
+                item = m.u32(item + 0x54);
+            }
+        }
+        out
+    }
+
+    /// Leaves out what is over but still in the memory: pools go on from race to race in the original, so dead particles and strips of the race
+    /// before lie there, and the live ones have other places.
+    fn tidy(w: &mut World) {
+        let e = &mut w.effects;
+        let p = &mut e.particles;
+        let dead = std::mem::take(&mut p.pool);
+        for id in p.groups.iter_mut().flat_map(|g| g.particles.iter_mut().flatten()) {
+            p.pool.push(dead[id.i()].clone());
+            *id = ParticleId::new(p.pool.len() - 1);
+        }
+        for (i, id) in p.free.iter_mut().enumerate() {
+            *id = ParticleId::new(p.pool.len() + i);
+        }
+        for s in &mut e.strips {
+            let first = s.first_vertex as usize;
+            for v in &mut e.strip_vertices[first + s.points as usize..first + 16] {
+                *v = Field::zero();
+            }
+            if s.points == 0 {
+                *s = SkidStrip {
+                    first_vertex: s.first_vertex,
+                    ..Field::zero()
+                };
+            }
+        }
+        // no change of light goes on: what the last one went from and to is not read again
+        for l in e
+            .car_lights
+            .iter_mut()
+            .chain(&mut e.ghost_lights)
+            .filter(|l| l.left == 0.0)
+        {
+            (l.from, l.to, l.mix) = (Field::zero(), Field::zero(), Field::zero());
+        }
+    }
+
+    /// What the original has never written, or only its renderer.
+    fn is_nothing(line: &str) -> bool {
+        // fresh memory is filled with 0xdd
+        let fresh = line.ends_with(" -1998397200000000000") || line.ends_with(" 3722304989");
+        // the colour of streaks that are off
+        let off = line.starts_with("effects.streak_views") && line.ends_with(".colour: 0 4278190080");
+        // the place of an area light in the light that changes is not used, and stays from an earlier race
+        let place = line.starts_with("effects.car_lights") && line.contains(".position[");
+        // the stage is that of the gameflow, which is compared by itself
+        fresh || off || place || line.starts_with("rng.blur") || line.starts_with("flow.stage")
+    }
+
+    /// `a[3].b[2]: 1 2` becomes `a[].b[]`.
+    fn kind(line: &str) -> String {
+        let path = line.split(": ").next().unwrap_or(line);
+        let mut out = String::new();
+        let mut inside = false;
+        for c in path.chars() {
+            match c {
+                '[' => {
+                    inside = true;
+                    out.push('[');
+                }
+                ']' => {
+                    inside = false;
+                    out.push(']');
+                }
+                _ if !inside => out.push(c),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// Everything that was seen.
+    #[derive(Default)]
+    struct Report {
+        passes: u64,
+        ticks: u64,
+        worlds: u64,
+        races: u32,
+        /// How often each kind of difference was seen, in which pass first, and how it looked then.
+        differences: BTreeMap<String, (u64, u64, String)>,
+        /// Which kinds are different now.
+        now: std::collections::BTreeSet<String>,
+        failed: Option<String>,
+        /// The first numbers of the original in the last pass.
+        way: Vec<i64>,
+        /// Seconds that went into passes of the original, and into comparing worlds.
+        spent: [f64; 2],
+    }
+
+    impl Report {
+        fn note(&mut self, line: &str, seen: &mut std::collections::BTreeSet<String>) {
+            let kind = kind(line);
+            let e = self
+                .differences
+                .entry(kind.clone())
+                .or_insert_with(|| (0, self.passes, line.to_owned()));
+            e.0 += 1;
+            if !self.now.contains(&kind) && !seen.contains(&kind) {
+                println!("pass {} tick {}: {line}", self.passes, self.ticks);
+            }
+            seen.insert(kind);
+        }
+    }
+
+    pub fn main() -> Result<(), String> {
+        let arguments: Vec<String> = std::env::args().skip(1).collect();
+        let text = |name: &str| {
+            let at = arguments.iter().position(|a| a == name)?;
+            arguments.get(at + 1).cloned()
+        };
+        let number = |name: &str, otherwise: u64| text(name).map_or(otherwise, |t| t.parse().expect("a number"));
+        let pid = number("--pid", 0) as u32;
+        let out = PathBuf::from(text("--out").ok_or("--out DIR")?);
+        let path = text("--script").ok_or("--script FILE")?;
+        let steps = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
+        std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+        let save = out.join("autosave.port");
+        let _ = std::fs::remove_file(&save);
+        if let Some(from) = text("--save") {
+            std::fs::copy(&from, &save).map_err(|e| format!("{from}: {e}"))?;
+        }
+        let hz = number("--hz", 60) as u32;
+        let (every, from, stop) = (number("--every", 1), number("--from", 0), number("--stop", 400));
+        let pilot = arguments.iter().any(|a| a == "--pilot");
+        let game = text("--game").unwrap_or("../game".to_owned());
+        let memory = File::options()
+            .read(true)
+            .write(true)
+            .open(format!("/proc/{pid}/mem"))
+            .map_err(|e| format!("process {pid}: {e}"))?;
+        let mut original = Original {
+            memory: Memory(memory),
+            pid,
+            ranges: Vec::new(),
+            started: false,
+        };
+        // the original has seeded this generator with its clock and not used it yet
+        let seed = original.memory.u32(0x59_261c);
+        let report = Rc::new(RefCell::new(Report::default()));
+        let seen = report.clone();
+        let (mut first_picture, mut raced, mut held) = ((0, 0), false, [false; 256]);
+        let recorded = Rc::new(RefCell::new(Recording {
+            hz,
+            seed,
+            ..Recording::default()
+        }));
+        let recording = recorded.clone();
+        let watch = Box::new(move |game: &Game| {
+            let (mut report, mut recording) = (seen.borrow_mut(), recording.borrow_mut());
+            if report.failed.is_some() {
+                return;
+            }
+            let m = &original.memory;
+            let since = std::time::Instant::now();
+            if original.started {
+                if let Err(error) = original.pass() {
+                    println!("{error}");
+                    report.failed = Some(error);
+                    return;
+                }
+            } else {
+                begin(m, game);
+                first_picture = (game.host().state().pictures, u64::from(m.u32(CAVE + 0x68)));
+                original.started = true;
+            }
+            report.spent[0] += since.elapsed().as_secs_f64();
+            report.passes += 1;
+            report.ticks = game.world().map_or(0, |w| w.ticks);
+            let mut kinds = Default::default();
+            let mut have = of_original(m);
+            have.iter_mut()
+                .filter(|n| n.0 == "pictures")
+                .for_each(|n| n.1 -= first_picture.1 as i64);
+            let got = lockstep::numbers(game, game.host().state().pictures - first_picture.0);
+            let way: Vec<i64> = have[..9].iter().map(|n| n.1).collect();
+            if way != report.way {
+                let now = have[9].1 as f64 / 1e7;
+                println!(
+                    "pass {} at {now:.4} s: stage, module, depth, race state, kind, single, race, demo, profile {way:?}",
+                    report.passes
+                );
+                report.way = way;
+            }
+            // loading takes its time: both go on from the same moment
+            let of = |numbers: &Numbers, name: &str| numbers.iter().find(|n| n.0 == name).map_or(0, |n| n.1);
+            let late = of(&have, "counts") - of(&got, "counts");
+            if late != 0 && of(&have, "start") == 0 && of(&got, "start") == 0 {
+                println!(
+                    "pass {}: the original took {} ms more",
+                    report.passes,
+                    late as f64 / 1e4
+                );
+                set_back(m, late);
+                have.iter_mut().filter(|n| n.0 == "counts").for_each(|n| n.1 -= late);
+            }
+            recording.passes.push(lockstep::digest_of_numbers(&have));
+            for ((name, have), (_, got)) in have.iter().zip(&got) {
+                if have != got && report.passes > 1 {
+                    let float = |v: i64| f32::from_bits(v as u32);
+                    let line = if name.ends_with("Dt") || name.ends_with("Time") {
+                        format!("{name}: {} {}", float(*got), float(*have))
+                    } else {
+                        format!("{name}: {got} {have}")
+                    };
+                    report.note(&line, &mut kinds);
+                    if *name == "messages" && report.differences["messages"].0 < 4 {
+                        println!("   port     {:?}", lockstep::messages(game));
+                        println!("   original {:?}", messages(m, true));
+                    }
+                }
+            }
+            if let Some(world) = game.world() {
+                report.races += u32::from(!raced);
+                if !raced {
+                    let line = lockstep::race_line(world);
+                    println!("race: {line}");
+                    recording.races.push(line);
+                }
+                raced = true;
+                let since = std::time::Instant::now();
+                if report.passes >= from && world.ticks % every == 0 {
+                    let mut own = world.clone();
+                    tidy(&mut own);
+                    let differences = |want: Result<World, String>| {
+                        want.map(|mut want| {
+                            race::renumber(&mut want, &world.db);
+                            tidy(&mut want);
+                            (race::compare(&own, &want, &[]), lockstep::digest_of_world(&want))
+                        })
+                    };
+                    let mut result = differences(original.world());
+                    // light that was not there before lies where nobody has looked yet; the loader takes it for none
+                    if (result.iter().flat_map(|r| &r.0)).any(|l| l.ends_with("area_light: present absent")) {
+                        result = differences(original.whole_world());
+                    }
+                    match result {
+                        Ok((lines, digest)) => {
+                            report.worlds += 1;
+                            recording.worlds.push((report.passes as u32, digest));
+                            if lines.is_empty() && digest != lockstep::digest_of_world(&own) {
+                                report.note("digest: of worlds without a difference", &mut kinds);
+                            }
+                            for line in lines.iter().filter(|l| !is_nothing(l)) {
+                                report.note(line, &mut kinds);
+                            }
+                        }
+                        Err(error) => report.note(&format!("no world: {error}"), &mut kinds),
+                    }
+                }
+                report.spent[1] += since.elapsed().as_secs_f64();
+            } else {
+                raced = false;
+                original.ranges.clear();
+            }
+            let over = report.now.difference(&kinds).cloned().collect::<Vec<_>>();
+            if !over.is_empty() {
+                println!(
+                    "pass {} tick {}: equal again: {}",
+                    report.passes,
+                    report.ticks,
+                    over.join(", ")
+                );
+            }
+            report.now = kinds;
+            if report.differences.len() as u64 > stop {
+                report.failed = Some("too many kinds of differences".to_owned());
+            }
+            if let Some(world) = game.world().filter(|_| pilot) {
+                for (key, down) in drive(world) {
+                    game.host().state_mut().key(key, down);
+                }
+            }
+            // the original gets the keys that the port is about to take
+            let keys = game.host().state().keys();
+            let bytes: Vec<u8> = keys.iter().map(|&k| if k { 0x80 } else { 0 }).collect();
+            for (k, (&now, before)) in keys.iter().zip(&mut held).enumerate() {
+                if now != std::mem::replace(before, now) {
+                    recording.keys.push((report.passes as u32, k as u8, now));
+                }
+            }
+            original
+                .memory
+                .0
+                .write_at(&bytes, 0x8b_3000)
+                .expect("the original is gone");
+        });
+        let size = [640, 480];
+        let script = Script {
+            files: lockstep::files(game.as_ref()),
+            saves: Box::new(SaveFile::at(&save)),
+            text: steps,
+            out: out.clone(),
+            size,
+            refresh_rate: hz,
+            intro: false,
+            draw: if arguments.iter().any(|a| a == "--shots") {
+                Draw::BeforeShots
+            } else {
+                Draw::None
+            },
+            sound_rate: 0,
+            language: 0,
+            online: Default::default(),
+            live: false,
+        };
+        let card = pollster::block_on(Card::open(size))?;
+        // the original has no device for its announcer here: he never speaks
+        let result = capture::run_watched(card, script, seed, Some(Off::Everything), Some(watch));
+        let report = report.borrow();
+        println!(
+            "{} passes, {} races, {} worlds compared; {:.0?} s for the original and the worlds",
+            report.passes, report.races, report.worlds, report.spent
+        );
+        let mut kinds: Vec<_> = report.differences.iter().collect();
+        kinds.sort_by_key(|(_, d)| d.1);
+        for (kind, (count, pass, line)) in &kinds {
+            println!("{count:8} x {kind}  first in pass {pass}: {line}");
+        }
+        let summary = json!({
+            "passes": report.passes, "races": report.races, "worlds": report.worlds, "kinds": kinds.len(), "failed": report.failed,
+        });
+        std::fs::write(out.join("report.json"), summary.to_string()).map_err(|e| e.to_string())?;
+        if let (Some(to), None) = (text("--record"), &report.failed) {
+            // lockstep.py adds the save file of the original and packs it
+            std::fs::write(&to, recorded.borrow().bytes()).map_err(|e| format!("{to}: {e}"))?;
+        }
+        result.map(|r| println!("{}", r["end"]))
+    }
+
+    /// Sets the clock of the original back, and all times that it remembers from the start of a pass.
+    fn set_back(m: &Memory, late: i64) {
+        let long = |at: u32| i64::from(m.u32(at)) | i64::from(m.u32(at + 4)) << 32;
+        let words = |v: i64| [v as u32, (v >> 32) as u32];
+        let vsync = m.u32(CAVE + 0x6c);
+        for at in [CAVE + 0x30, 0x5a_d1f8, 0x5a_d20c, vsync] {
+            m.write(at, &words(long(at) - late));
+        }
+        // the beats are counted again from the first one
+        m.write(CAVE + 0x38, &[0, 0]);
+        m.write(CAVE + 0x48, &[0]);
+        m.write(0x58_7a00, &[(long(0x5a_d1f8) / 10_000) as u32]);
+        m.write(0x5a_d208, &[(long(0x5a_d20c) / 10_000) as u32]);
+    }
+
+    /// Both begin with the same clock and the same generators.
+    fn begin(m: &Memory, game: &Game) {
+        let counts = (game.host().now() * 1e7).round() as u64;
+        let words = |v: u64| [v as u32, (v >> 32) as u32];
+        m.write(CAVE + 0x30, &words(counts));
+        m.write(CAVE + 0x38, &words(0));
+        m.write(0x5a_d1f8, &words(counts));
+        m.write(0x58_7a00, &[(counts / 10_000) as u32]);
+        m.write(
+            0x5a_d208,
+            &[(counts / 10_000) as u32, counts as u32, (counts >> 32) as u32],
+        );
+        m.write(0x5a_d200, &[10_000_000, 0]);
+        println!(
+            "music {:#x}, announcer {:#x}, sound {:#x}",
+            m.u32(0x8b_2cc0),
+            m.u32(0x8b_2cd0),
+            m.u32(0x59_06e4)
+        );
+    }
+}

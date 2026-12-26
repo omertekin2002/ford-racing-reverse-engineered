@@ -233,7 +233,7 @@ Menus, loading and pause use the exe's own pacing. In the harness (Xvfb 60 Hz) r
 When the plugin does not have the pass (**the first after loading, CONTINUE, END RACE, the results page**), the exe's loop makes it: 3D picture of the state before, tick, HUD of the state after, present, limiter. So the first picture of a race shows the cameras of its creation, and the
 first tick after a load is 0.0333 s long, the next one measured. The units of the limiter begin at 0 at each break (0x40b010 -> 0x40b080). In a pass that stands still row and cameras are still updated.
 In the limiter (0x4f91a0) the time to sleep comes from the time that has passed: `Sleep(passed / 10 ms - 1)`; below 20 ms it is Sleep(0) until the end.
-While tracks load, the exe sleeps: 315 ms (JAPBF, FUKUOKA), 180 ms (JAPAF); a race made again does not.
+While a race loads, 0x4388a0 waits for each set of models (the track and each different car) in nine steps of 5 ms: 315 ms for six different cars, 180 ms for three; a race made again does not.
 
 ### 5.5 Time scale `[0x8e3544]` (0x4f8ee0)
 
