@@ -108,6 +108,7 @@ fn free_camera() {
             camera: game,
             fov: 70.0,
             free: None,
+            mirrored: None,
             group: 3,
             cut: false,
             car: 0,
@@ -127,6 +128,7 @@ fn free_camera() {
         let want = l.m();
         assert_eq!(bits(&view.camera), bits(&want), "{n}: {:?} {want:?}", view.camera);
         assert_eq!(view.free, on.then_some(camera.fov));
+        assert_eq!(view.mirrored, on.then_some(game));
         filmed += usize::from(on);
     }
     assert!(filmed > 200, "{filmed}");

@@ -93,6 +93,12 @@ fn free_camera() {
     }
     let reflection = View::reflection(&main, 1, Target::MAIN, [1280, 720]);
     assert_eq!((main.ring, reflection.ring, reflection.range[1]), (48, 16, 30_000.0));
+    // what is reflected is seen from the game's camera
+    view.mirrored = Some(view.camera);
+    view.camera.pos.x += 5.0;
+    let main = View::main(&view, 1, [1280, 720], japbf_fog(), true);
+    let reflection = View::reflection(&main, 1, Target::MAIN, [1280, 720]);
+    assert_eq!((main.eye()[0], reflection.eye()[0]), (5.0, 0.0));
 }
 
 #[test]

@@ -486,6 +486,7 @@ pub fn views(w: &World) -> Vec<View> {
                 camera: camera.matrix,
                 fov: camera.fov,
                 free: None,
+                mirrored: None,
                 group: camera.group,
                 cut: false,
                 car: car.i() as u8,

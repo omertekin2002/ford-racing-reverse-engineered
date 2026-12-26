@@ -63,6 +63,8 @@ pub struct View {
     pub area: [f32; 4],
     /// Eye and axes.
     pub camera: M4,
+    /// Those of the picture for reflections: the game's own camera, also while the free one films.
+    pub mirrored: M4,
     /// Middle of the cells that are shown: the car that the camera follows, not the camera (+0x298, 0x4d6040).
     pub centre: [f32; 3],
     /// Cells are shown up to this many cells away (+0x23c, table 0x8f6e70).
@@ -258,6 +260,7 @@ impl View {
             rect,
             area: [0.0; 4],
             camera: M4::from(&view.camera),
+            mirrored: M4::from(view.mirrored.as_ref().unwrap_or(&view.camera)),
             centre: M4::from(&view.camera).position(),
             ring: if free_camera { 48 } else { 12 },
             angles,
@@ -298,6 +301,7 @@ impl View {
             rect,
             area: [0.0; 4],
             camera,
+            mirrored: camera,
             centre: camera.position(),
             ring: 12,
             angles,
@@ -314,7 +318,7 @@ impl View {
         v
     }
 
-    /// The reflection picture of one of `players` players, seen from the same place (`render-world.md` 1).
+    /// The reflection picture of one of `players` players, seen from the place of the game's camera (`render-world.md` 1).
     pub fn reflection(main: &Self, players: usize, target: Target, window: [u32; 2]) -> Self {
         let rect = [0, 0, 256, 256];
         let factor = (r(angle_factor(1.745_329_3)) * size_factor(window, rect)).s();
@@ -327,6 +331,7 @@ impl View {
             range: [0.25, main.range[1]],
             distance_factor: factor,
             other_factor: factor,
+            camera: main.mirrored,
             ..main.clone()
         };
         v.finish([0.0, 0.0, 256.0, 256.0]);

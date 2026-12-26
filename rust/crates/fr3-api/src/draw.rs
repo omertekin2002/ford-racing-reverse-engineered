@@ -19,6 +19,8 @@ pub struct View {
     /// The free camera films (`addons-plugin.md` 11): its horizontal angle in this view, degrees; the vertical one is `2 atan(tan(h / 2) height / width)`.
     /// The near plane remains that of `fov`, the far plane is 30000 m and the scenery radii are four times as large, at most 255.
     pub free: Option<f32>,
+    /// The game's own camera while the free one films: the picture for reflections is still seen from there (P:b6d0 leaves its view alone).
+    pub mirrored: Option<Mat>,
     /// Camera group (1 bonnet ... 0xf track).
     pub group: i32,
     /// Never set by the simulation: the plugin finds out from the matrices whether a view jumps (`fr3_sim::camera::between`).

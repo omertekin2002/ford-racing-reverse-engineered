@@ -278,6 +278,7 @@ impl FreeCamera {
         if !self.placed {
             self.take_place(&view.camera);
         }
+        view.mirrored = Some(view.camera);
         view.camera = self.matrix;
         view.free = Some(self.fov);
     }
