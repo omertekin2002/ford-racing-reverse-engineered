@@ -416,7 +416,7 @@ fn a_program_without_particles() {
     assert_ne!(with.rng.particles, start.rng.particles);
     without.effects.particles = with.effects.particles.clone();
     without.effects.share_counter = with.effects.share_counter;
-    without.rng.particles = with.rng.particles.clone();
+    without.rng.particles = with.rng.particles;
     assert_same(&without.effects, &with.effects);
     assert_eq!(without.rng.engine, with.rng.engine);
     let before = effects::Before {
