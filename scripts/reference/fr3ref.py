@@ -123,7 +123,23 @@ class Ref:
             )
 
     def slot(self, limit=3):
-        # the machine has 4 cores: at most `limit` originals run at once; wait for a free slot
+        # the machine has 4 cores: at most `limit` originals run at once; wait for a free slot, first come first served
+        ticket = f"{S}/inst/.wait-{time.time_ns()}-{os.getpid()}"
+        open(ticket, "w").close()
+        try:
+            self._wait(limit, ticket)
+        finally:
+            os.remove(ticket)
+
+    def _wait(self, limit, ticket):
+        def first():
+            for t in sorted(glob.glob(f"{S}/inst/.wait-*")):
+                if t == ticket:
+                    return True
+                if os.path.exists("/proc/" + t.rpartition("-")[2]):
+                    return False
+            return True
+
         while True:
             with open(f"{S}/inst/.lock", "w") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
@@ -137,10 +153,10 @@ class Ref:
                         )
                     except (OSError, IndexError):
                         live += 1
-                if live < limit:
+                if live < limit and first():
                     open(self.dir + "/pids", "w").write("0 0")
                     return
-            time.sleep(3)
+            time.sleep(1)
 
     def snapshot(self, out):
         """Dump all writable+code memory of the running game to out (npz-free: a directory of regions + index.json) for emu.py"""
