@@ -11,6 +11,28 @@ pub const CHALLENGE_POINTS: [i32; 4] = [0, 1, 2, 5];
 /// Points of a cup by its best place 0..=6 (0x591844).
 pub const CUP_POINTS: [i32; 7] = [0, 10, 6, 4, 0, 0, 0];
 
+/// Points of a result. The three tables lie one behind the other in the program, and a result that does not exist, out of a damaged save file, gets what
+/// stands behind its own; far away the original reads anything or crashes, and here it is nothing.
+fn points(first: usize, result: i32) -> i32 {
+    let words = CUP_POINTS
+        .iter()
+        .chain(&CHALLENGE_POINTS)
+        .chain(&[0])
+        .chain(&THRESHOLDS);
+    let at = usize::try_from(result).map_or(usize::MAX, |r| first.saturating_add(r));
+    words.copied().nth(at).unwrap_or(0)
+}
+
+/// Points of a cup by its best place.
+pub(crate) fn cup_points(result: i32) -> i32 {
+    points(0, result)
+}
+
+/// Points of a challenge by its result.
+pub(crate) fn challenge_points(result: i32) -> i32 {
+    points(CUP_POINTS.len(), result)
+}
+
 /// 0x4a2670: the rating 1..=6 for a number of points.
 pub fn rating_of(points: i32) -> i32 {
     THRESHOLDS.iter().filter(|&&t| points >= t).count().max(1) as i32
@@ -102,8 +124,8 @@ pub fn row_shares(kind: Kind, rating: i32) -> Option<[f32; 3]> {
 impl Profile {
     /// 0x4a22a0: counts the points and the rating again.
     pub fn update_rating(&mut self) {
-        let challenges = self.challenge_results.iter().map(|&r| CHALLENGE_POINTS[r as usize]);
-        let cups = self.cup_results.iter().skip(1).map(|&r| CUP_POINTS[r as usize]);
+        let challenges = self.challenge_results.iter().map(|&r| challenge_points(r));
+        let cups = self.cup_results.iter().skip(1).map(|&r| cup_points(r));
         self.rating_points = challenges.chain(cups).sum();
         self.rating = rating_of(self.rating_points);
     }

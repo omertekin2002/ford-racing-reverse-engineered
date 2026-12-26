@@ -33,10 +33,11 @@ pub struct CupProgress {
 }
 
 impl CupProgress {
-    /// The cup's record; `None` while no cup was chosen.
+    /// The cup's record; `None` while no cup was chosen, and for numbers out of a damaged save file, with which the original crashes.
     pub fn record<'a>(&self, content: &'a Content) -> Option<&'a Cup> {
         let index = usize::try_from(self.cup - 1).ok()?;
-        content.cups.get(index).filter(|_| self.active)
+        let sound = self.rounds_raced >= 0 && usize::try_from(self.car).is_ok_and(|car| car < content.cars.len());
+        content.cups.get(index).filter(|_| self.active && sound)
     }
 
     /// 0x527450: points of an entrant in the rounds raced.
@@ -62,7 +63,7 @@ impl CupProgress {
     /// 0x527970: car index of an entrant; the tables of a cup name the cars, never drivers.
     pub fn entrant_car(&self, content: &Content, entrant: usize) -> Option<usize> {
         match entrant {
-            0 => usize::try_from(self.car).ok(),
+            0 => usize::try_from(self.car).ok().filter(|&car| car < content.cars.len()),
             _ => self.record(content)?.rivals.get(entrant - 1).copied(),
         }
     }

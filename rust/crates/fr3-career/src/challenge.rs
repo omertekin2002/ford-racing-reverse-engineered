@@ -3,7 +3,7 @@
 
 use crate::Career;
 use crate::content::Content;
-use crate::rating::CHALLENGE_POINTS;
+use crate::rating::challenge_points;
 
 /// The themes 1..=7 in the order of the challenge page (0x4ace70) and of the token cabinet (0x4c5b28).
 pub const THEMES_ON_SCREEN: [i32; 7] = [6, 4, 2, 1, 3, 7, 5];
@@ -52,7 +52,7 @@ impl Career {
     pub fn store_challenge_result(&mut self, car: usize, level: i32) {
         let Some(p) = self.profile_mut() else { return };
         let old = &mut p.challenge_results[car];
-        if CHALLENGE_POINTS[level as usize] > CHALLENGE_POINTS[*old as usize] {
+        if challenge_points(level) > challenge_points(*old) {
             *old = level;
         }
     }
