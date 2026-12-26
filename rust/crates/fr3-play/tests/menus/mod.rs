@@ -33,7 +33,7 @@ pub fn boxes(pixels: &[u8], [width, height]: [u32; 2], at: [usize; 3]) -> Vec<f3
     let mut sums = vec![0u32; BOXES[0] * BOXES[1] * 3];
     let mut counts = vec![0u32; BOXES[0] * BOXES[1]];
     for (y, row) in pixels.chunks_exact(width * 4).enumerate() {
-        for (x, pixel) in row.chunks_exact(4).enumerate() {
+        for (x, pixel) in row.as_chunks::<4>().0.iter().enumerate() {
             let k = y * BOXES[1] / height * BOXES[0] + x * BOXES[0] / width;
             counts[k] += 1;
             for c in 0..3 {

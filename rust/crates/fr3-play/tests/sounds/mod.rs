@@ -17,6 +17,7 @@ mod common;
 #[path = "../../../fr3-audio/tests/common/mod.rs"]
 mod device;
 
+#[allow(unused_imports)] // the same
 pub use common::*;
 
 /// Lines `# race TRACK CAR MODE LAPS CAR,CAR,..` in a script (up to six) are the races that QUICK RACE starts one after the other.

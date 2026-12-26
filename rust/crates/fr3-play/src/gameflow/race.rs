@@ -383,7 +383,9 @@ impl Game {
             .as_mut()
             .filter(|_| self.flow.module == Some(Module::RaceResults))
         else {
-            return state.forced.clear();
+            // a car that was asked for while this pass waited for the display is put there in the next one
+            let raced = self.live.is_some();
+            return (state.forced).retain(|f| raced && matches!(f, Force::Way(..) | Force::Put(..)));
         };
         let w = &mut live.world;
         for force in state.forced.iter().copied() {

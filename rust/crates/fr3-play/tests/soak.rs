@@ -192,6 +192,8 @@ impl Plan {
 struct Task {
     seed: u64,
     until: Instant,
+    /// No race has been driven yet.
+    first: bool,
     draw: bool,
     races: usize,
     playful: usize,
@@ -474,23 +476,20 @@ fn session(task: Task, plan: &Arc<Mutex<Plan>>, beat: &AtomicU64) -> usize {
             None => shipped(path),
         }
     });
+    let lost = Arc::new(AtomicBool::new(false));
     let open = || {
         let (device, queue) = match task.draw {
             true => real_device().expect("a graphics card"),
             false => common::no_device(),
         };
         // as in the window: after a loss nothing is valid
-        let known = device.clone();
-        let gone = Arc::new(AtomicBool::new(false));
-        let note = gone.clone();
-        known.set_device_lost_callback(move |_, _| note.store(true, Ordering::Relaxed));
-        known.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
+        let gone = lost.clone();
+        device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
             assert!(gone.load(Ordering::Relaxed), "{error}");
         }));
         (device, queue)
     };
     let (mut device, queue) = open();
-    let mut lost = false;
     let mut size = dice.pick(&SIZES);
     let mut target = target_of(&device, size);
     let renderer = OriginalRenderer::new(&device, &queue, FORMAT, files.get.clone());
@@ -540,13 +539,14 @@ fn session(task: Task, plan: &Arc<Mutex<Plan>>, beat: &AtomicU64) -> usize {
     let mut heard = 0;
     let (mut since, mut trail) = (0.0, Vec::new());
     let mut samples = Vec::new();
-    while Instant::now() < task.until && races < task.races {
+    // one race at least, however slow the machine is
+    while (Instant::now() < task.until || task.first && races == 0) && races < task.races {
         beat.fetch_add(1, Ordering::Relaxed);
         hands.go(&host, &mut dice);
-        if !lost && dice.one_in(10_000) {
+        if !lost.load(Ordering::Relaxed) && dice.one_in(10_000) {
             // the graphics card is lost, perhaps right before a race is loaded
+            lost.store(true, Ordering::Relaxed);
             device.destroy();
-            lost = true;
         }
         let start = Instant::now();
         let before = host.state().status.clone();
@@ -605,7 +605,7 @@ fn session(task: Task, plan: &Arc<Mutex<Plan>>, beat: &AtomicU64) -> usize {
                     target = target_of(&device, size);
                 }
                 let start = Instant::now();
-                if std::mem::take(&mut lost) {
+                if lost.load(Ordering::Relaxed) {
                     // the window goes on with another graphics card
                     let (new, queue) = open();
                     let mut renderer = OriginalRenderer::new(&new, &queue, FORMAT, files_of_renderer.clone());
@@ -613,6 +613,7 @@ fn session(task: Task, plan: &Arc<Mutex<Plan>>, beat: &AtomicU64) -> usize {
                     host.state_mut().renderer = renderer;
                     target = target_of(&new, size);
                     device = new;
+                    lost.store(false, Ordering::Relaxed);
                 }
                 let draws = picture.race.is_none() || dice.one_in(task.sparse);
                 if draws {
@@ -687,11 +688,12 @@ fn many_races_and_pages() {
     let mut races = 0;
     let wanted = number("races", if long { u64::MAX } else { 4 }) as usize;
     let mut turn = 0u64;
-    while races < wanted && Instant::now() < until {
+    while races == 0 || races < wanted && Instant::now() < until {
         turn += 1;
         let task = Task {
             seed: (seed << 20) + turn * 7919,
             until,
+            first: races == 0,
             draw: number("draw", 0) == 1,
             races: wanted - races,
             playful: number("playful", 3) as usize,

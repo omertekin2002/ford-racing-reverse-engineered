@@ -3,7 +3,6 @@
 //! of the race; what it saw of the original is here as one number for each pass and one for the race in each pass.
 #![cfg(not(target_arch = "wasm32"))]
 
-#[allow(dead_code)]
 mod common;
 #[path = "lockstep/mod.rs"]
 mod lockstep;
