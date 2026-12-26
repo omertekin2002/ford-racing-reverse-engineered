@@ -369,7 +369,7 @@ Every place of a way is watched in every pass, so also each opening, each move o
 @intro raceState=6 40 light 40 Return
 @count raceState=3 pilot=1 light 200
 @drive dark 400 light 40 +BackSpace 25 -BackSpace 15 Return Return Return Return +BackSpace 25 -BackSpace 15
-@late dark way=0.97 250 way=1.97 250 way=2.97 light 120 dark raceState=1
+@late dark way=0.97 400 way=1.97 400 way=2.97 light 120 dark raceState=1
 @finish light 150 dark module=58
 @results light 120 Return 60 Return
 @times module=22 light 40 Return

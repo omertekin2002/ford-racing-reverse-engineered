@@ -122,3 +122,9 @@ fn italian() {
 fn focus() {
     repeat("focus", include_bytes!("data/menus_focus.bin"));
 }
+
+/// TIMEATTACK of the collection, driven along the racing line: the car brakes behind the line, and the ghost of the attempt before drives on.
+#[test]
+fn ghost() {
+    repeat("ghost", include_bytes!("data/menus_ghost.bin"));
+}
