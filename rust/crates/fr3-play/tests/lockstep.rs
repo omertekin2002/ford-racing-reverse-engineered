@@ -6,6 +6,8 @@
 mod common;
 #[path = "lockstep/mod.rs"]
 mod lockstep;
+#[path = "sounds/mod.rs"]
+mod sounds;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -15,6 +17,7 @@ use fr3_audio::original::Off;
 use fr3_play::capture::{self, Draw, Script};
 use fr3_play::gameflow::Game;
 use fr3_play::gameflow::saves::SaveFile;
+use fr3_play::host::Force;
 use fr3_vfs::unpack_fr3_resource;
 use lockstep::{Recording, digest_of_numbers, digest_of_world, numbers, race_line};
 
@@ -31,8 +34,12 @@ fn repeat(name: &str, file: &[u8]) {
     std::fs::write(&save, unpack_fr3_resource(START).unwrap()).unwrap();
     let last = want.passes.len();
     let size = [640, 480];
+    let mut files = lockstep::files(&game);
+    if !want.quick.is_empty() {
+        sounds::quick_race(&mut files, &want.quick);
+    }
     let script = Script {
-        files: lockstep::files(&game),
+        files,
         saves: Box::new(SaveFile::at(&save)),
         text: format!("wait passes>={last} timeout=10000"),
         out: out.clone(),
@@ -49,8 +56,9 @@ fn repeat(name: &str, file: &[u8]) {
     let found = difference.clone();
     let (seed, wanted_save) = (want.seed, want.save.clone());
     let (mut pass, mut races, mut raced, mut first_picture) = (0, 0, false, 0);
-    let (mut keys, mut worlds) = (
+    let (mut keys, mut ways, mut worlds) = (
         want.keys.clone().into_iter().peekable(),
+        want.ways.clone().into_iter().peekable(),
         want.worlds.clone().into_iter().peekable(),
     );
     let watch = Box::new(move |game: &Game| {
@@ -87,6 +95,9 @@ fn repeat(name: &str, file: &[u8]) {
         while let Some((_, key, down)) = keys.next_if(|k| k.0 as usize == pass) {
             game.host().state_mut().key(key, down);
         }
+        while let Some((_, laps, speed)) = ways.next_if(|w| w.0 as usize == pass) {
+            game.host().state_mut().forced.push(Force::Way(laps, speed));
+        }
     });
     let result = capture::run_watched(common::card(size), script, seed, Some(Off::Everything), Some(watch));
     let difference = difference.borrow_mut().take();
@@ -109,4 +120,16 @@ fn quick_races_at_60_hz() {
 #[test]
 fn quick_races_at_144_hz() {
     repeat("race144", include_bytes!("data/lockstep_race144.bin"));
+}
+
+/// The free camera, a replay that is left from its pause menu, one that ends by itself, RETRY, at 75 Hz: ticks of 0.0133 s, now and then two in a picture.
+#[test]
+fn free_camera_and_replays_at_75_hz() {
+    repeat("replay75", include_bytes!("data/lockstep_replay75.bin"));
+}
+
+/// DUEL over two finishing lines: cars leave and others come, and none of them smokes before the picture has shown it.
+#[test]
+fn a_duel_at_60_hz() {
+    repeat("duel60", include_bytes!("data/lockstep_duel60.bin"));
 }

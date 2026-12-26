@@ -64,6 +64,7 @@ pub fn picture(w: &mut World, seen: &RaceDraw, dt: f32) -> RaceDraw {
     }
     crate::tick::pose_picture(w);
     mark_cars(w, &seen.views);
+    w.cars.iter_mut().for_each(|c| c.opacity_drawn = c.view_opacity[1]);
     let mut draw = race_draw(w);
     draw.views.clone_from(&seen.views);
     draw.paused = seen.paused;

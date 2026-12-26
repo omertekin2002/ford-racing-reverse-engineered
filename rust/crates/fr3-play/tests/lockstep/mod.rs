@@ -159,6 +159,10 @@ pub struct Recording {
     pub worlds: Vec<(u32, u32)>,
     /// Track, mode and cars with their liveries, for each race.
     pub races: Vec<String>,
+    /// Before which pass the car of player 1 was put at a place of the track: laps since the start, m/s.
+    pub ways: Vec<(u32, f32, f32)>,
+    /// Lines `# race ..` of the script: the races of QUICK RACE, when they are not those of the game (`tests/sounds/mod.rs`).
+    pub quick: String,
     /// The save file at the end, zeros where the original has rubbish.
     pub save: Vec<u8>,
 }
@@ -186,7 +190,7 @@ impl Recording {
     /// The bytes of a file: length of the text, its JSON, then all numbers and the save file.
     pub fn bytes(&self) -> Vec<u8> {
         let head = json!({
-            "hz": self.hz, "seed": self.seed, "races": self.races, "passes": self.passes.len(), "worlds": self.worlds.len(),
+            "hz": self.hz, "seed": self.seed, "ways": self.ways, "quick": self.quick, "races": self.races, "passes": self.passes.len(), "worlds": self.worlds.len(),
             "keys": self.keys.iter().map(|k| json!([k.0, k.1, k.2])).collect::<Vec<_>>(),
         })
         .to_string();
@@ -226,6 +230,8 @@ impl Recording {
                 .iter()
                 .map(|w| (w[0], w[1]))
                 .collect(),
+            ways: serde_json::from_value(head["ways"].clone()).unwrap_or_default(),
+            quick: head["quick"].as_str().unwrap_or_default().to_owned(),
             races: serde_json::from_value(head["races"].clone()).unwrap(),
             save: save.to_vec(),
         }

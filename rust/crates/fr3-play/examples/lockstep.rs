@@ -577,6 +577,11 @@ mod linux {
         let recorded = Rc::new(RefCell::new(Recording {
             hz,
             seed,
+            quick: steps
+                .lines()
+                .filter(|l| l.starts_with("# race "))
+                .collect::<Vec<_>>()
+                .join("\n"),
             ..Recording::default()
         }));
         let recording = recorded.clone();
@@ -663,6 +668,15 @@ mod linux {
                 }
             }
             if let Some(world) = game.world() {
+                // of each car in the views (0x8f4680): phase of the marker, opacity in both; an image does not hold them
+                for (i, car) in world.cars.iter().enumerate() {
+                    let words = m.bytes(0x8f_4680 + 0x13c * i as u32 + 0x130, 12);
+                    let have = [0, 4, 8].map(|n| f32::from_le_bytes(words[n..n + 4].try_into().unwrap()));
+                    let got = [car.marker_phase, car.view_opacity[0], car.view_opacity[1]];
+                    if have != got {
+                        report.note(&format!("in the views[{i}]: {got:?} {have:?}"), &mut kinds);
+                    }
+                }
                 report.races += u32::from(!raced);
                 if !raced {
                     let line = lockstep::race_line(world);
@@ -732,6 +746,7 @@ mod linux {
             for force in &game.host().state().forced {
                 if let (Force::Way(laps, speed), Some(world)) = (*force, game.world()) {
                     original.place(world, laps, speed);
+                    recording.ways.push((report.passes as u32, laps, speed));
                 }
             }
             if let Some(dice) = &mut jitter {

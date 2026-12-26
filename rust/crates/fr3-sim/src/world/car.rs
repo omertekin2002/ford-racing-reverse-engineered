@@ -186,6 +186,9 @@ original! {
         marker_phase: f32 = 0.0,
         /// Opacity in the two views as the last tick published it (0x515290), 0..=1.
         view_opacity: [f32; 2] = [1.0; 2],
+        /// The opacity of the second view in the picture before (render object +0x72), when pictures are made between the ticks. See
+        /// [`crate::effects::parts::opacity_byte`].
+        opacity_drawn: f32 = 1.0,
         /// Name of the driver of a car of another computer (+0x1b8, UTF-16 there). It hangs over the car in a network race. Only `multiplayer` sets it.
         network_name: String = String::new(),
     }

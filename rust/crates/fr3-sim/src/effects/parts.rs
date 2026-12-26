@@ -137,7 +137,10 @@ fn spoiler(w: &mut World, car: CarId, dt: f32) {
 
 /// 0x5152f0: the opacity byte that the render object got when it was drawn last. The original sets it for both views one after the other, also when there
 /// is only one player: it is always that of the second view, which no camera of a single player fades.
+///
+/// A tick that draws comes here before its cameras have published the opacity anew, so what is published belongs to the picture before.
 pub fn opacity_byte(w: &World, car: CarId) -> u8 {
-    let o = w.cars[car.i()].view_opacity[1];
+    let c = &w.cars[car.i()];
+    let o = if w.draws { c.view_opacity[1] } else { c.opacity_drawn };
     if o < 1.0 { (r(o) * 255.0f32).to_i32() as u8 } else { 255 }
 }

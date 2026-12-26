@@ -279,7 +279,7 @@ i.e. at the **rear wheels**, velocity 0:
 
 ### 4.5 Exhaust smoke 0x4dca60
 
-Once per frame per car (from `car_visual_update`): only in play, |speed| < 10 m/s, car model visible with opacity byte > 128 (0x5152f0 sets it for both views in turn, also with one player: it is always that of the **second** view, so the fading near the camera of a single player does not count), car data +0x80 != 0; otherwise the emitters are off. One EXHAUST emitter per exhaust point (count car data +0x21c, points +0x25c, emitters +0x2f4..; `EXHAUST` names in the car file):
+Once per frame per car (from `car_visual_update`): only in play, |speed| < 10 m/s, car model visible with opacity byte > 128 (0x5152f0 sets it for both views in turn, also with one player: it is always that of the **second** view, so the fading near the camera of a single player does not count; the cars are posed before the byte is set, so it is the byte of the **picture before**: a car that fades in smokes one picture later), car data +0x80 != 0; otherwise the emitters are off. One EXHAUST emitter per exhaust point (count car data +0x21c, points +0x25c, emitters +0x2f4..; `EXHAUST` names in the car file):
 
     q = engine rpm / MAX_RPM;  position and forward axis e = exhaust point * car matrix
     velocity = e * 4 * (MODEL+0x94 > 0.5 ? 1 : q);  velocity += car velocity;  velocity.y = 1 - q

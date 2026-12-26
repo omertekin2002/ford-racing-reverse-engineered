@@ -6,7 +6,7 @@ use fr3_api::draw::RaceDraw;
 use fr3_api::ui2d::DrawList;
 use fr3_audio::original::RaceSetup;
 use fr3_audio::original::music::List;
-use fr3_base::{r, vec3};
+use fr3_base::vec3;
 use fr3_career::race_setup;
 use fr3_career::race_setup::Flow;
 use fr3_input::Context as Keys;
@@ -252,7 +252,8 @@ impl Game {
         live.tick(|w| self.online.game.after_ticks(w));
         let w = &mut live.world;
         self.tick_dt = w.clock.tick_dt;
-        self.unseen = (r(self.unseen) + w.clock.tick_dt).s();
+        // P:ba99 with SSE, which rounds to the nearest
+        self.unseen += w.clock.tick_dt;
         self.new_step = true;
         // 0x4d3610: a change of the view stays in the profile, and does not count as a change of the settings
         if let Some(p) = self.career.profile_mut().filter(|_| w.clock.attract_demo == 0) {
