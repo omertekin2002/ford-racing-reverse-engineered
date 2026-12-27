@@ -108,31 +108,60 @@ fn near(name: &str, a: f64, b: f64, got: Real, want: (f64, f32), off: &mut u32) 
     assert_eq!(got.s().to_bits(), want.1.to_bits(), "{name} {a:e} {b:e}, stored");
 }
 
+/// The angles of [`angles_close_to_nothing`].
+fn small_angles() -> impl Iterator<Item = f64> {
+    (-200..-10).flat_map(|e: i32| {
+        [1.0, 1.3, 1.999].map(|m| f64::from(m * 2f32.powi(e.max(-126))) * 2f64.powi((e + 126).min(0)))
+    })
+}
+
+/// Sine and cosine of an angle by this processor.
+fn sine_and_cosine(a: f64) -> [(f64, f32); 2] {
+    [x87!(a, 0.0, "fsin", "fstp st(1)"), x87!(a, 0.0, "fcos", "fstp st(1)")]
+}
+
 /// Below 2^-68 the cosine is exactly 1, above it is chopped to the number before: seen in the volume of an engine whose load died away.
+///
+/// Processors do not agree on this: some chop the cosine of every angle but 0. The port follows the Intel processor that all recordings of the original
+/// were made on, so its results are the reference (`data/x87_small_angles.txt`: per angle the bits of sine and cosine, as f64 and as f32), and on Intel
+/// processors they must still be what the hardware gives. `FR3_WRITE_X87=1` writes the file.
 #[test]
 fn angles_close_to_nothing() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/x87_small_angles.txt");
+    let intel = is_intel();
+    if std::env::var_os("FR3_WRITE_X87").is_some() {
+        assert!(intel, "the reference is an Intel processor");
+        let text: String = small_angles()
+            .map(|a| {
+                let [s, c] = sine_and_cosine(a).map(|(d, s)| format!("{:016x} {:08x}", d.to_bits(), s.to_bits()));
+                format!("{s} {c}\n")
+            })
+            .collect();
+        std::fs::write(path, text).unwrap();
+    }
+    let text = std::fs::read_to_string(path).unwrap();
+    assert_eq!(text.lines().count(), small_angles().count());
     let mut off = 0;
-    for e in -200..-10 {
-        for m in [1.0, 1.3, 1.999] {
-            let a = f64::from(m * 2f32.powi(e.max(-126))) * 2f64.powi((e + 126).min(0));
-            near(
-                "sin",
-                a,
-                0.0,
-                Real::new(a).sin(),
-                x87!(a, 0.0, "fsin", "fstp st(1)"),
-                &mut off,
-            );
-            near(
-                "cos",
-                a,
-                0.0,
-                Real::new(a).cos(),
-                x87!(a, 0.0, "fcos", "fstp st(1)"),
-                &mut off,
+    for (a, line) in small_angles().zip(text.lines()) {
+        let words: Vec<_> = line.split(' ').map(|w| u64::from_str_radix(w, 16).unwrap()).collect();
+        let recorded = |i: usize| (f64::from_bits(words[i]), f32::from_bits(words[i + 1] as u32));
+        near("sin", a, 0.0, Real::new(a).sin(), recorded(0), &mut off);
+        near("cos", a, 0.0, Real::new(a).cos(), recorded(2), &mut off);
+        if intel {
+            let bits = |(d, s): (f64, f32)| (d.to_bits(), s.to_bits());
+            let here = sine_and_cosine(a).map(bits);
+            assert_eq!(
+                here,
+                [recorded(0), recorded(2)].map(bits),
+                "{a:e}: this processor and the recorded one"
             );
         }
     }
+}
+
+fn is_intel() -> bool {
+    let id = std::arch::x86_64::__cpuid(0);
+    [id.ebx, id.edx, id.ecx].map(u32::to_le_bytes).concat() == b"GenuineIntel"
 }
 
 #[test]
