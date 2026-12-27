@@ -3,9 +3,10 @@
 //! `FR3_SESSIONS` names another file.
 
 use super::*;
+use crate::machine::Machine;
 use crate::search::Search;
 use crate::session::Attributes;
-use crate::socket::Socket;
+use crate::socket::{GAME_PORT, Socket};
 use fr3_base::rng::Lcg;
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -296,4 +297,125 @@ fn reports_are_forgotten_with_the_race() {
     game.forget_race();
     let m = &game.members[0];
     assert_eq!((m.reported, m.times, m.reports), (false, [0.0; 2], Default::default()));
+}
+
+fn nothing() -> Database {
+    Database {
+        cars: vec![[0, 0, 0, 1]],
+        tracks: HashMap::new(),
+        random: Lcg(0),
+        busy: false,
+    }
+}
+
+const STRANGER: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(10, 0, 0, 9), 4000);
+
+/// A computer that says what it likes to a host.
+struct Stranger {
+    lan: Lan,
+    host: Game,
+    database: Database,
+    machine: Machine,
+}
+
+impl Stranger {
+    fn new() -> Self {
+        let (mut lan, mut host, database) = (Lan::default(), Game::default(), nothing());
+        let offer = Offer {
+            places: [6, 0, 0, 0],
+            ..Offer::default()
+        };
+        host.create(&mut lan, offer, "host", &database).unwrap();
+        Self {
+            lan,
+            host,
+            database,
+            machine: Machine::new(),
+        }
+    }
+
+    /// Both computers for some passes, until all parts have come.
+    fn passes(&mut self, count: usize) {
+        for _ in 0..count {
+            self.machine.put_in_order();
+            let mut out = Vec::new();
+            let mut send = |data: &[u8]| {
+                out.push((STRANGER, data.to_vec()));
+                true
+            };
+            self.machine.flush(&mut send);
+            self.machine.resend(0.1, &mut send);
+            // also without anything to say: what has come is acknowledged
+            self.machine.send_now(wire::kind::ALIVE, &mut send);
+            (self.lan.0.borrow_mut().arrived.entry(GAME_PORT).or_default()).extend(out);
+            self.host.network_update(0.1);
+            self.host.update(0.1, None, &mut self.database);
+            for (_, data) in self.lan.0.borrow_mut().sent.drain(..) {
+                self.machine.arrive(wire::Datagram::from_bytes(&data).unwrap());
+            }
+        }
+    }
+}
+
+/// The original counts the header twice when it hands on JOIN and LEAVE (0x431960, 0x431b50) and reads behind its buffer of 32768 bytes when the message fills it.
+#[test]
+fn messages_as_long_as_the_buffer() {
+    let mut s = Stranger::new();
+    s.machine.post(true, wire::kind::JOIN, &[0; 0x8000 - HEADER], true);
+    s.passes(20);
+    assert_eq!(s.host.members().len(), 2, "let in");
+    let id = s.host.members().iter().find(|m| !m.host).unwrap().id;
+    let mut message = [0; 0x8000 - HEADER];
+    wire::put(&mut message, 0, id as u32);
+    s.machine.post(true, wire::kind::LEAVE, &message, true);
+    s.passes(20);
+    assert_eq!(s.host.members().len(), 1, "gone");
+}
+
+/// Messages without sense, of a computer that is let in and of one that is not, and to a computer that joins.
+#[test]
+fn messages_without_sense() {
+    let mut random = Lcg(1);
+    let mut below = |n: usize| (random.draw() as usize >> 4) % n;
+    for round in 0..60 {
+        let mut s = Stranger::new();
+        if round % 2 == 0 {
+            s.machine.post(true, wire::kind::JOIN, &[0; wire::RECORD], true);
+            s.passes(4);
+        }
+        for _ in 0..40 {
+            let length = [0, 4, 30, 0xac, 0x300, 0x2000][below(6)];
+            let mut message: Vec<u8> = (0..below(length + 1)).map(|_| below(256) as u8).collect();
+            let system = below(2) == 0;
+            if !system && message.len() >= MESSAGE {
+                (message[4], message[5]) = (below(16) as u8, below(4) as u8);
+                let rest = message.len() - MESSAGE;
+                message[6..8].copy_from_slice(&(rest as u16).to_le_bytes());
+            }
+            s.machine.post(system, below(17) as u8, &message, below(4) != 0);
+            s.passes(1);
+        }
+    }
+    // datagrams with any header, to a host and to a computer that joins
+    for _ in 0..60 {
+        let mut s = Stranger::new();
+        let (mut lan, mut guest) = (Lan::default(), Game::default());
+        guest.join_address(&mut lan, "10.0.0.9", "guest");
+        for _ in 0..200 {
+            let mut data: Vec<u8> = (0..HEADER + below(wire::PART + 1)).map(|_| below(256) as u8).collect();
+            let (slot, length) = ([below(32), 0xfff][below(2)], data.len() - HEADER);
+            data[0x10..0x12].copy_from_slice(&((slot << 1 | below(2)) as u16).to_le_bytes());
+            data[0x12..0x14].copy_from_slice(&(length as u16).to_le_bytes());
+            data[0x14] = below(17) as u8;
+            if below(8) != 0 {
+                (data[0x15], data[0x16], data[0x17]) = (below(3) as u8, 0, 1);
+            }
+            (s.lan.0.borrow_mut().arrived.entry(GAME_PORT).or_default()).push_back((STRANGER, data.clone()));
+            (lan.0.borrow_mut().arrived.entry(0).or_default()).push_back((STRANGER, data));
+            s.host.network_update(0.1);
+            s.host.update(0.1, None, &mut s.database);
+            guest.network_update(0.1);
+            guest.update(0.1, None, &mut s.database);
+        }
+    }
 }

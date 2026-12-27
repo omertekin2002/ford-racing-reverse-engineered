@@ -588,8 +588,7 @@ impl Session {
             if self.by_id(id).is_none() {
                 return;
             }
-            // the length of the header is counted twice
-            self.post_to_joined(kind::LEAVE, &message[..length]);
+            self.post_to_joined(kind::LEAVE, handed_on(message, length));
             self.drop_players(from);
         } else {
             if id == self.machines[&self.own].id {
@@ -617,7 +616,7 @@ impl Session {
         let id = (1..=0xff).find(|id| self.by_id(*id).is_none()).unwrap_or(-1);
         self.edit(from).id = id;
         wire::put(message, 4, id as u32);
-        self.post_to_joined(kind::JOINED, &message[..length]);
+        self.post_to_joined(kind::JOINED, handed_on(message, length));
         // 0x434490
         let joined = self.remote.iter().filter(|h| self.machines[h].stage == Stage::Joined);
         let members: Vec<_> = [&self.own].into_iter().chain(joined).copied().collect();
@@ -709,6 +708,12 @@ fn write_record(record: &mut [u8], machine: &Machine) {
         wire::put(place, 4, player.words[1]);
         wire::put_name(place, 8, &player.name);
     }
+}
+
+/// What the host tells the others of a message that begins at `message`. The original counts the header twice (0x431960, 0x431b50) and so hands on 24 bytes
+/// more than have come; after a message that fills the buffer it reads what lies behind it, here the message ends with the buffer.
+fn handed_on(message: &[u8], length: usize) -> &[u8] {
+    &message[..length.min(message.len())]
 }
 
 /// 0x434520.
