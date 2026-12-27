@@ -27,7 +27,7 @@ at the original. Code and tests went together. The new tests compare with data f
 | `tests/sound_packs.rs` | sound banks cut down for packs | unit tests of `fr3-play/src/files/packs.rs`; packs now hold the files unchanged |
 | `tests/warm_up.rs` | warming up the old renderer | nothing |
 | `web/play.mjs`, `cup.mjs`, `cup-save.mjs`, `audio-jank.mjs`, `audio-tap.mjs` | the browser build | `web/smoke.mjs` (one way through menus, race, pause, reload with the saved driver, and the sound while the page is blocked) and `web/compare.mjs` (scripts of the original: drivers, pause menu, split screen, options, a cup with its films). **The modes other than RACING are not played in a browser by a script** |
-| `web/bench.mjs`, `load-profile.mjs`, `menu-profile.mjs` | speed | nothing; no bench of the new browser build exists yet |
+| `web/bench.mjs`, `load-profile.mjs`, `menu-profile.mjs`; `tests/js/rust-bench.test.mjs` (in the root of the repository) | speed; options and sums of that bench | nothing; no bench of the new browser build exists yet |
 
 ## fr3-render
 
