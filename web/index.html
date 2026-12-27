@@ -13,6 +13,7 @@
     <section class="intro">
       <h1>Ford Racing 3 Shuffle</h1>
       <p><b>Play</b> runs the independent TypeScript + WebGL2 engine directly against the Ford Racing 3 Shuffle game files, streaming only the cars and tracks you select on demand. Works best in desktop Chrome, Edge or Firefox with a keyboard.</p>
+      <p class="links">On a Mac you can also <a href="#mac">download the Rust version</a>, a rebuild of the whole PC game.</p>
       <p class="links">The research edition documents the files of the 2004 PC demo, not the Shuffle build Play runs: <a href="research/">Explore findings</a> · <a href="downloads/fr3-research-latest.zip">Download the research packet</a> (ZIP)</p>
       <aside id="rights-notice" class="rights" aria-label="Rights notice">
         <p>Unofficial fan project, not affiliated with the rights holders. Ford Racing 3 © 2004 Empire Interactive Europe Ltd.
@@ -34,8 +35,17 @@
       </div>
       <progress id="progress" max="100" value="0" hidden aria-label="Game loading progress"></progress>
     </section>
+    <section class="help" id="mac">
+      <h2>Download for Mac</h2>
+      <p><a href="https://github.com/omertekin2002/ford-racing-reverse-engineered/releases/download/rust-v0.1.0/fr3-play-macos-universal.tar.gz">Download the Rust version for Mac</a> (about 620 MB, Apple silicon and Intel). It is a rebuild of the PC game made from its machine code, with the career, cups, challenges, all 11 modes and split screen, and is separate from the browser version above.</p>
+      <ol>
+        <li>Open the downloaded file to unpack it, and keep everything in its folder together.</li>
+        <li>Open <b>fr3-play</b>. The app is not signed by Apple, so macOS blocks it the first time.</li>
+        <li>Go to System Settings &gt; Privacy &amp; Security, press <b>Open Anyway</b> and confirm.</li>
+      </ol>
+    </section>
     <section class="help">
-      <h2>Controls</h2>
+      <h2>Controls in the browser</h2>
       <dl>
         <dt>Arrow keys / WASD</dt><dd>Drive and steer (arrows navigate menus)</dd>
         <dt>Enter / C</dt><dd>Confirm, change camera</dd>

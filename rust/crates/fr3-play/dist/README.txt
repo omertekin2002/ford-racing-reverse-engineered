@@ -8,7 +8,7 @@ the original game's files, which base.pak and the track-*.pak and car-*.pak pack
 Run
   Linux:   ./fr3-play           (needs Vulkan or OpenGL drivers, X11 or Wayland, libxkbcommon-x11 on X11, libudev for pads,
                                  and libasound2 for sound; without a sound device it plays silent)
-  macOS:   ./fr3-play           (Metal; the first launch may need right-click > Open, as the binary is unsigned)
+  macOS:   ./fr3-play           (Metal; not signed by Apple: when macOS blocks the first launch, press Open Anyway in System Settings > Privacy & Security)
   Windows: fr3-play.exe         (DirectX 12, Vulkan or OpenGL)
 
 Keys
