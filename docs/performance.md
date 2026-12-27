@@ -46,8 +46,8 @@ npm --prefix engine run bench -- --tracks TMONZA     # one track
 npm --prefix engine run bench -- --all               # all 125 installed tracks
 ```
 
-The Rust browser build has its own bench, `rust/crates/fr3-play/web/bench.mjs`, with the same default tracks and
-warm-up; see "Benching the browser build" in `rust/README.md`.
+The Rust build is a port of the original program. Its figures come from
+`rust/crates/fr3-play/tests/soak.rs` ([rust/README.md](../rust/README.md#long-runs)).
 
 For each track the benchmark serves the site from `127.0.0.1` and opens
 `native.html` in a fresh headless Chromium context. It launches a Quick Race on

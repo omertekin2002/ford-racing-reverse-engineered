@@ -714,5 +714,68 @@ pub fn parse_3dobjdb<'a>(bytes: &'a [u8], bininfo: Option<&BinInfo<'_>>) -> Resu
     })
 }
 
+/// A camera stored in a model: the TV cameras beside a track and those of `GENERIC_CAR` (`camera.md` 7.1).
+#[derive(Clone, Debug, PartialEq)]
+pub struct StoredCamera<'a> {
+    /// What it is for: `CAMERA` or `CAR_<role>` beside a track, `FRONT`, `ROOF` ... on a car. A name of
+    /// [`BinInfo::cameras`].
+    pub role: &'a str,
+    /// The words w0..=w21 of its record. w1..=w14 are +0x1c..=+0x50 and w15..=w21 +0..=+0x18 in the original's memory.
+    pub words: [u32; 22],
+    /// Animation curves: channel (0..=2 position, 3..=5 rotation, 6 focal length) and keys (time, value, in x, in y, out x,
+    /// out y). Empty for a camera that stands still.
+    pub curves: Vec<(u8, Vec<[f32; 6]>)>,
+    /// Triangles (x0, z0, x1, z1, x2, z2) of the area in which the car is filmed by it.
+    pub volume: Vec<[f32; 6]>,
+}
+
+impl<'a> SceneDatabase<'a> {
+    /// The cameras of a model in the order of its list, as 0x4e3660 walks them. A track keeps them in
+    /// `<TRACK>_OBJECTS`.
+    pub fn stored_cameras(&self, names: &BinInfo<'a>, shape: &str) -> Vec<StoredCamera<'a>> {
+        let Some(root) = names.shapes.iter().position(|s| s.eq_ignore_ascii_case(shape)) else {
+            return Vec::new();
+        };
+        let floats = |f: F32s<'_>, from: usize| f.get(from).unwrap_or(0.0);
+        (0..self.roots[root].references.len())
+            .filter_map(|i| {
+                let [role, record] = self.roots[root].references.get(i)?;
+                let record = self.named_records.get(record as usize)?;
+                let words = std::array::from_fn(|w| {
+                    let b = &record.fields[4 * w..4 * w + 4];
+                    u32::from_le_bytes([b[0], b[1], b[2], b[3]])
+                });
+                let curves = self.animation_groups.get(words[0] as usize).map(|bands| {
+                    let keys = |b: &SceneRangeBand<'_>| {
+                        let key = |r: &SceneRange<'_>| {
+                            let [x, y] = r.trailing_words.map(f32::from_bits);
+                            [
+                                floats(r.values, 0),
+                                floats(r.values, 1),
+                                floats(r.values, 2),
+                                floats(r.values, 3),
+                                x,
+                                y,
+                            ]
+                        };
+                        b.ranges.iter().map(key).collect()
+                    };
+                    bands.iter().map(|b| (b.option1, keys(b))).collect()
+                });
+                let volume = self.boundary_groups.get(record.identifier as usize).map(|group| {
+                    let triangle = |b: &ScenePlanarBoundary<'_>| std::array::from_fn(|k| floats(b.points, k));
+                    group.iter().map(triangle).collect()
+                });
+                Some(StoredCamera {
+                    role: names.cameras.get(role as usize).copied().unwrap_or(""),
+                    words,
+                    curves: curves.unwrap_or_default(),
+                    volume: volume.unwrap_or_default(),
+                })
+            })
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests;

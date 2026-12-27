@@ -4,7 +4,7 @@
 //! A collection is a 16-byte header (`count`, `year`, `creation_meta`, `reserved`), `count` 16-byte directory
 //! entries (a `u32` offset relative to the payload base, then a 12-byte NUL-padded name) and, from the payload base
 //! (the end of the directory rounded up to 128 bytes), one span per entry. A span is a 0x80-byte entry header and
-//! the first plane's pixels, DXT3 blocks or BGR + inverted alpha, sometimes followed by extra bytes. Integers are
+//! the first plane's pixels, DXT3 blocks or RGB + inverted alpha, sometimes followed by extra bytes. Integers are
 //! little-endian `u32`s.
 //!
 //! [`parse_pcg`] borrows from its input: each entry's payload is a slice of it, and so is its name when the name
@@ -28,8 +28,8 @@ const SHORT_NAME_UNITS: usize = 8;
 pub enum PcgEncoding {
     /// Selector 1: BC2 blocks, 16 bytes per 4×4 texels (edge blocks cropped).
     Dxt3,
-    /// Selector 0: 4 bytes per pixel, B, G, R and inverted alpha.
-    RawBgrInva,
+    /// Selector 0: 4 bytes per pixel, R, G, B and inverted alpha.
+    RawRgbInva,
 }
 
 impl PcgEncoding {
@@ -37,7 +37,7 @@ impl PcgEncoding {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Dxt3 => "dxt3",
-            Self::RawBgrInva => "raw-bgr-inva",
+            Self::RawRgbInva => "raw-rgb-inva",
         }
     }
 }
@@ -72,7 +72,7 @@ pub struct PcgEntry<'a> {
     pub declared_payload_bytes: u32,
     /// The bytes in the span after the payload.
     pub extra_bytes: usize,
-    /// The first plane's pixels: DXT3 blocks or BGR + inverted alpha.
+    /// The first plane's pixels: DXT3 blocks or RGB + inverted alpha.
     pub payload: &'a [u8],
 }
 
@@ -295,7 +295,7 @@ pub fn parse_pcg(bytes: &[u8]) -> Result<PcgCollection<'_>, Error> {
         let (width, height) = (u128::from(stored_width), u128::from(stored_height));
         let (encoding, computed) = match encoding_selector {
             1 => (PcgEncoding::Dxt3, 16 * width.div_ceil(4) * height.div_ceil(4)),
-            0 => (PcgEncoding::RawBgrInva, 4 * width * height),
+            0 => (PcgEncoding::RawRgbInva, 4 * width * height),
             selector => {
                 return Err(Error::UnsupportedEncoding {
                     name: name.into_owned(),
@@ -353,9 +353,9 @@ pub fn parse_pcg(bytes: &[u8]) -> Result<PcgCollection<'_>, Error> {
 
 /// Decodes an entry to tightly packed RGBA8 at its stored dimensions, like `decodePcgEntryRgba`.
 ///
-/// DXT3 entries go through [`dxt::decode_dxt3`]. Raw entries swap B and R and invert alpha; like TypeScript, a
-/// payload that isn't whole pixels (which [`parse_pcg`] never returns) gives an output as long as the payload,
-/// with 0 where a missing byte would have gone.
+/// DXT3 entries go through [`dxt::decode_dxt3`]. Raw entries hold R, G, B and 255 - alpha (the TypeScript engine took them
+/// for B, G, R: its title cars are blue, the original's red). Bytes after the last whole pixel, which [`parse_pcg`] never
+/// returns, are dropped.
 pub fn decode_pcg_entry_rgba(entry: &PcgEntry<'_>) -> Result<Vec<u8>, Error> {
     match entry.encoding {
         PcgEncoding::Dxt3 => Ok(dxt::decode_dxt3(
@@ -363,17 +363,9 @@ pub fn decode_pcg_entry_rgba(entry: &PcgEntry<'_>) -> Result<Vec<u8>, Error> {
             entry.stored_width,
             entry.stored_height,
         )?),
-        PcgEncoding::RawBgrInva => {
-            let (pixels, rest) = entry.payload.as_chunks::<4>();
-            let mut rgba: Vec<u8> = pixels.iter().flat_map(|&[b, g, r, a]| [r, g, b, 255 - a]).collect();
-            // `out[i] = src[i + 2]` with `src[i + 2]` undefined stores 0, and writes past the end are dropped.
-            match *rest {
-                [_] => rgba.push(0),
-                [_, g] => rgba.extend([0, g]),
-                [b, g, r] => rgba.extend([r, g, b]),
-                _ => {}
-            }
-            Ok(rgba)
+        PcgEncoding::RawRgbInva => {
+            let (pixels, _) = entry.payload.as_chunks::<4>();
+            Ok(pixels.iter().flat_map(|&[r, g, b, a]| [r, g, b, 255 - a]).collect())
         }
     }
 }
@@ -386,17 +378,82 @@ fn short_name(name: &str) -> impl Iterator<Item = u16> + '_ {
 /// Finds an entry like `findPcgEntry`: the first whose name matches case-insensitively, or else the first whose
 /// name's first 8 UTF-16 code units match the target's, both lowercased.
 pub fn find_pcg_entry<'c, 'a>(collection: &'c PcgCollection<'a>, name: &str) -> Option<&'c PcgEntry<'a>> {
-    let target = name.to_lowercase();
-    let names: Vec<String> = collection
-        .entries
-        .iter()
-        .map(|entry| entry.name.to_lowercase())
-        .collect();
-    let index = names
-        .iter()
-        .position(|name| *name == target)
-        .or_else(|| names.iter().position(|name| short_name(name).eq(short_name(&target))))?;
+    let index = find_name(collection.entries.iter().map(|entry| &*entry.name), name)?;
     collection.entries.get(index)
+}
+
+/// The rule of [`find_pcg_entry`]: the place of a name among those of a collection.
+pub fn find_name<'n>(names: impl Iterator<Item = &'n str>, name: &str) -> Option<usize> {
+    let target = name.to_lowercase();
+    let names: Vec<String> = names.map(str::to_lowercase).collect();
+    (names.iter().position(|name| *name == target))
+        .or_else(|| names.iter().position(|name| short_name(name).eq(short_name(&target))))
+}
+
+/// The head of a collection, that is what stands before its pictures: for a reader that does not want to have all of them in memory.
+#[derive(Clone, Debug)]
+pub struct Head {
+    bytes: Vec<u8>,
+}
+
+impl Head {
+    /// Bytes of the head of a collection with these first 16 bytes.
+    pub fn len_of(start: &[u8]) -> Option<usize> {
+        let count = u32_at(start, 0)? as usize;
+        Some((16 + 16 * count).next_multiple_of(128))
+    }
+
+    /// The head of a collection; what follows it in `bytes` is left out.
+    pub fn new(mut bytes: Vec<u8>) -> Option<Self> {
+        let len = Self::len_of(&bytes).filter(|&len| len <= bytes.len())?;
+        bytes.truncate(len);
+        Some(Self { bytes })
+    }
+
+    fn records(&self) -> impl Iterator<Item = &[u8; 16]> {
+        let count = u32_at(&self.bytes, 0).unwrap_or(0) as usize;
+        self.bytes[16..].as_chunks::<16>().0.iter().take(count)
+    }
+
+    /// Where the entries begin in the collection, in the order of the directory.
+    pub fn offsets(&self) -> impl Iterator<Item = usize> {
+        self.records()
+            .map(|r| self.bytes.len() + u32::from_le_bytes([r[0], r[1], r[2], r[3]]) as usize)
+    }
+
+    /// Their names.
+    pub fn names(&self) -> Vec<Cow<'_, str>> {
+        self.records()
+            .map(|r| decode_windows_1252(r[4..].split(|&byte| byte == 0).next().unwrap_or(&[])))
+            .collect()
+    }
+
+    /// A collection with one of the entries; `span` are its bytes up to the next one.
+    pub fn with_one(&self, index: usize, span: &[u8]) -> Option<Vec<u8>> {
+        let record = self.records().nth(index)?;
+        let mut out = 1u32.to_le_bytes().to_vec();
+        out.extend(&self.bytes[4..16]);
+        out.extend([0; 4]);
+        out.extend(&record[4..]);
+        out.resize(128, 0);
+        out.extend(span);
+        Some(out)
+    }
+
+    /// The collection without pixels: `headers` are the first [`Head::ENTRY`] bytes of each entry.
+    pub fn with_headers<'h>(&self, headers: impl Iterator<Item = &'h [u8]>) -> Vec<u8> {
+        let mut out = self.bytes.clone();
+        for (i, header) in headers.enumerate() {
+            let offset = (out.len() - self.bytes.len()) as u32;
+            out[16 + 16 * i..20 + 16 * i].copy_from_slice(&offset.to_le_bytes());
+            out.extend(header);
+            out.resize(self.bytes.len() + (i + 1) * Self::ENTRY, 0);
+        }
+        out
+    }
+
+    /// Bytes before the pixels of an entry.
+    pub const ENTRY: usize = ENTRY_HEADER_BYTES as usize;
 }
 
 /// What JavaScript's `String.prototype.trim` strips: `WhiteSpace` and `LineTerminator`, which differ from

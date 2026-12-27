@@ -87,6 +87,60 @@ fn inflate_zlib(stream: &[u8], limit: usize) -> Result<(Vec<u8>, usize), Error> 
     }
 }
 
+/// Reads a wrapped resource piece by piece: for one that is much larger than what is wanted of it. A copy goes on from the same place, so a place that
+/// was reached once can be read from again.
+#[derive(Clone)]
+pub struct Unpacker {
+    state: Box<DecompressorOxide>,
+    /// Place in the packed bytes.
+    at: usize,
+    /// The unpacked bytes before the next one, which the stream refers to.
+    window: Vec<u8>,
+    done: bool,
+}
+
+/// How far back a zlib stream refers.
+const WINDOW: usize = 32 * 1024;
+
+impl Unpacker {
+    /// At the start of a resource; `None` when it has no wrapper.
+    pub fn new(bytes: &[u8]) -> Option<Self> {
+        has_fr3_wrapper(bytes).then(|| Self {
+            state: Box::default(),
+            at: 4,
+            window: Vec::new(),
+            done: false,
+        })
+    }
+
+    /// The next `size` bytes, fewer at the end of the resource. `bytes` is the resource of [`Unpacker::new`].
+    pub fn read(&mut self, bytes: &[u8], size: usize) -> Result<Vec<u8>, Error> {
+        const FLAGS: u32 =
+            TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_COMPUTE_ADLER32 | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
+        let before = self.window.len();
+        let mut output = std::mem::take(&mut self.window);
+        output.resize(before + size, 0);
+        let mut end = before;
+        while end < output.len() && !self.done {
+            let rest = bytes.get(self.at..).unwrap_or_default();
+            let (status, read, written) = decompress(&mut self.state, rest, &mut output, end, FLAGS);
+            self.at += read;
+            end += written;
+            match status {
+                TINFLStatus::Done => self.done = true,
+                TINFLStatus::HasMoreOutput => {}
+                TINFLStatus::NeedsMoreInput | TINFLStatus::FailedCannotMakeProgress => return Err(Error::Truncated),
+                TINFLStatus::Adler32Mismatch => return Err(Error::Adler32Mismatch),
+                _ => return Err(Error::CorruptDeflate),
+            }
+        }
+        output.truncate(end);
+        self.window = output[end.saturating_sub(WINDOW)..].to_vec();
+        output.drain(..before);
+        Ok(output)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,6 +158,34 @@ mod tests {
         let mut data = "FR3 Shuffle trailing junk regression payload ".repeat(64).into_bytes();
         data.extend(0..=255u8);
         data
+    }
+
+    #[test]
+    fn pieces_are_those_of_the_whole() {
+        let data: Vec<u8> = (0..300_000u32)
+            .map(|i| (i.wrapping_mul(i) >> 7) as u8 & if i % 5000 < 2500 { 3 } else { 0xff })
+            .collect();
+        let packed = packet(data.len(), &compress_to_vec_zlib(&data, 6), &[]);
+        let mut reader = Unpacker::new(&packed).unwrap();
+        let mut places = Vec::new();
+        let mut at = 0;
+        for size in [16, 5, 40_000, 0, 1, 100_000, 60_000, 99_978, 10] {
+            places.push((at, size, reader.clone()));
+            let piece = reader.read(&packed, size).unwrap();
+            assert_eq!(piece, data[at..(at + size).min(data.len())]);
+            at = (at + size).min(data.len());
+        }
+        assert_eq!(at, data.len());
+        for (at, size, mut reader) in places.into_iter().rev() {
+            let piece = reader.read(&packed, size).unwrap();
+            assert_eq!(piece, data[at..(at + size).min(data.len())]);
+        }
+        assert!(Unpacker::new(b"no wrapper at all").is_none());
+        let cut = &packed[..packed.len() / 2];
+        assert!(matches!(
+            Unpacker::new(cut).unwrap().read(cut, data.len()),
+            Err(Error::Truncated)
+        ));
     }
 
     #[test]

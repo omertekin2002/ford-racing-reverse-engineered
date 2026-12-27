@@ -1,0 +1,12 @@
+[
+{"what": "update", "mode": 1, "tick": 328, "sounds": ["play 5", "say 65 0"], "messages": [], "records": []},
+{"what": "update", "mode": 1, "tick": 603, "sounds": ["balance 3", "menu music"], "messages": [], "records": [[29, 6, 4564]]},
+{"what": "update", "mode": 2, "tick": 328, "sounds": ["play 13"], "messages": [], "records": []},
+{"what": "update", "mode": 2, "tick": 602, "sounds": ["play 13"], "messages": [], "records": []},
+{"what": "update", "mode": 2, "tick": 900, "sounds": ["balance 3", "menu music"], "messages": [], "records": []},
+{"what": "update", "mode": 3, "tick": 392, "sounds": ["say 51 0"], "messages": [], "records": []},
+{"what": "update", "mode": 3, "tick": 608, "sounds": ["say 50 0"], "messages": [], "records": []},
+{"what": "update", "mode": 3, "tick": 880, "sounds": ["balance 3", "menu music"], "messages": [], "records": [[29, 6, 4598]]},
+{"what": "update", "mode": 5, "tick": 273, "sounds": ["balance 3", "menu music"], "messages": ["banner 0 229"], "records": [[29, 6, 0]]},
+{"what": "update", "mode": 11, "tick": 328, "sounds": ["play 5", "balance 3", "menu music"], "messages": [], "records": [[29, 6, 4598]]}
+]

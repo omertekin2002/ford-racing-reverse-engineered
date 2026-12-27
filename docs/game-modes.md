@@ -15,9 +15,10 @@ plays them.
 | `OVERTAKE` | `MODEICON\OVERT.PSD` | `TXT_GAMEMODE_OVERTAKE`, `TXT_GAMEMODE_OVERTAKE_DES` | 6 | none: time limit |
 | `DRAFTING` | `MODEICON\CATCH.PSD` | `TXT_GAME_MODE_DRAFTING`, `TXT_GAME_MODE_DRAFTING_RACE_DES` | 6 | none: clock |
 
-The other modes (`DUEL` and the locked ones) are not implemented yet. Every
-mode above plays in both builds, the TypeScript one and the Rust `fr3-play`,
-and in cups (see [Drafting](#drafting) and [Cups](#cups)).
+This document is about the TypeScript engine, where the other modes (`DUEL` and
+the locked ones) are not implemented. The Rust `fr3-play` is a port of the
+original and plays all 11 ([docs/original](original/)). Every mode above plays
+in cups (see [Drafting](#drafting) and [Cups](#cups)).
 
 ## Quick Race
 
@@ -312,7 +313,7 @@ reading of the sources above. The code is in `engine/src/game/raceManager.ts`
   rivals race at normal power.
 - **Blocking (#253).** `OTMOD` (the race's `aiMod`) sets how hard each rival
   defends its place against the player (`overtakeBlock` in
-  `engine/src/game/aiDriver.ts`, `overtake_block` in the Rust port). While the
+  `engine/src/game/aiDriver.ts`). While the
   player closes from behind, the rival moves its lane toward the player's
   (`overtakeBlockLane`): 0 changes nothing, 1 is full strength, above 1 blocks
   fully over more of the approach, and below 0 moves the rival a clearance out
@@ -393,8 +394,7 @@ track (`docs/race-sweep.md` has the results).
   tracks: fourteen reverse tracks (`ENGAR` first, then the other England,
   Japan, Pacific, Alaska and oval reverse tracks) appear twice, each time with
   the same rows. The shared parser, `parseTrackGroupValues`,
-  rejects a repeated track, and still does for every other file (the Rust
-  `fr3-formats` corpus test records `DRTIME.DAT` as its one failure). Only the
+  rejects a repeated track, and still does for every other file. Only the
   DRAFTING loader passes `identicalDuplicateTracks`, which drops a repeat whose
   rows match row for row and still rejects one that differs.
 - **The modifiers are offsets.** `AI_DRAFTING_POWER_MODIFIER` (-0.05) and
@@ -480,22 +480,8 @@ reading of the sources above. The code is in `engine/src/game/raceManager.ts`
   is unlocked in both builds. A round scores from the race's final standings:
   the rivals still racing in their order, then the caught ones in the last
   places, the first caught last (see [Cups](#cups)).
-- **The Rust build.** The rules above (the `DRTIME`/`DRMOD` tables, the clock
-  and its extensions, the slipstream bars, contacts and catches) are ported to
-  `fr3-physics` (`RaceMode::Drafting`, `drafting_rules`, `RaceManager`), and
-  `fr3-formats` loads the two tables with the same `identicalDuplicateTracks`
-  check. `fr3-play` plays the mode (`PLAYABLE_MODES`): CMODE offers it as
-  `BUTTON6`, ROPT fixes 5 opponents and shows LAPS as `-`, `?mode=DRAFTING`
-  and `--mode DRAFTING` start it, and `?cup=COMPETITION10&round=2` (or 4)
-  races a cup round. Its session loads `DRTIME`/`DRMOD`, builds the race with
-  `drafting_rules` for the player car's group and the difficulty, races the
-  rivals at the rules' power, and reports every car-to-car impulse to the race
-  (`report_contact`), as the sweep does. Its HUD (`hud.rs`) shows the clock in
-  place of the position, `VEHICLES LEFT` in place of the lap, the followed
-  rival's bar with its name (gold while following), and the `CAUGHT` and
-  `TIME EXTENSION!` callouts for 2 s after a catch; the finish banner reads
-  YOU WIN or YOU LOSE, and RCRES shows the rows above (`TimedResult` in
-  `ui/menu.rs`).
+- **The Rust build** does not share these choices: it is a port of the original
+  program ([modes-special.md](original/modes-special.md)).
 
 ### Checking it
 
@@ -508,20 +494,6 @@ and the race sweep's DRAFTING mode. `engine/tests/app.test.ts` and
 `engine/tests/menuHud.test.ts` cover CMODE, ROPT and RCRES in every installed
 language. `npm --prefix engine run race-sweep -- --mode DRAFTING` races every
 installed track ([race-sweep.md](race-sweep.md#drafting-257) has the results).
-
-In Rust, the `fr3-physics` unit tests cover the table fallbacks, the
-constructor's errors, the grid, following, refills and held contacts, catches,
-the win and the loss. `engine/scripts/rust-oracle-race-rules.ts` plays DRAFTING
-scenarios (with a chasing player and reported contacts) and, with `--races`,
-real DRAFTING races, which `race_oracle.rs` replays bit for bit;
-`rust-oracle-ai.ts`'s `--races` sweeps include DRAFTING for `ai_oracle.rs`, and
-`rust-oracle-sound.ts` checks the `DRTIME`/`DRMOD` parse, with fuzzed repeated
-tracks, against `fr3-formats`. In `fr3-play`, `tests/race.rs` holds the player
-in a rival's slipstream, rams it (the contact refills its bar by a quarter
-through `report_contact`) and catches it, `tests/drafting_menu.rs` checks CMODE,
-ROPT and the RCRES rows, `rust-oracle-field.ts` writes DRAFTING's five-rival
-fields for `field_oracle.rs`, and `bench.mjs --mode DRAFTING` (or `--cup
-COMPETITION10 --round 2`) races it in the browser build.
 
 ## Cups
 
@@ -616,66 +588,9 @@ runs cups.
 
 ### The Rust build
 
-The Rust build (`rust/crates/fr3-play`) shares every choice above rather than
-making its own: `fr3_play::cup` (`rust/crates/fr3-play/src/cup.rs`) ports
-`cupSession.ts`, with the same points table, row matching, `restore` errors and
-tie-breaks, and `tests/cup_oracle.rs` replays every `COMP.DAT` cup and seeded,
-fuzzed seasons from `engine/scripts/rust-oracle-cup.ts` with no differences
-allowed. Like the TypeScript build it plays all 14 cups (`COMPETITION10`'s
-DRAFTING rounds included). Its cup screens are ported from the TypeScript
-build's (`rust/crates/fr3-play/src/ui/menu.rs`): GAMEF's SHUFFLE COMPETITION
-opens CMPSL, then CMPDS, each round, RCRES, CMPR, ERND and, after the last
-round, ENDC, with the same layout fixes, locked cups, controls and Esc rules
-as above, and `tests/cup_menu.rs` drives a whole cup through them. A cup round
-launched from CMPDS races exactly what `?cup=COMPETITIONn&round=k` in the page
-(or `--cup COMPETITIONn --round k` natively) races: the round's car, fixed
-field, track, laps, mode and difficulty. It saves cup progress as this
-build does (`fr3_play::cup_progress`, a port of `cupProgress.ts`): the same
-`fr3.cupProgress.v1` value, written after each round but the last, kept and
-removed on the same events, and checked the same way on loading, so a save
-written by either build resumes in the other. In the browser it is kept in
-`localStorage` under that key. Natively it is the file `cup-progress.json` in
-the per-user data directory (`$XDG_DATA_HOME/fr3-play`, else
-`~/.local/share/fr3-play`; `~/Library/Application Support/fr3-play` on macOS;
-`%APPDATA%\fr3-play` on Windows), or in `--save-dir DIR`. It is written to a
-temporary file that is then renamed over the save, so a crash cannot leave
-half of one. `tests/cup_oracle.rs` checks that the Rust writer writes every
-fuzzed season's save byte for byte as `saveCupProgress` does, and that the
-parser accepts or refuses each save the oracle lists exactly as
-`parseCupProgress` does: the seasons' saves, every kind of bad save below,
-and valid saves written in other ways. The JSON reader is stricter in three
-corners neither build writes: a lone UTF-16 surrogate escape, a number beyond
-the double range, or nesting deeper than 128 levels anywhere in the value
-makes the save ignored. If storage is missing, blocked or full, or the
-directory cannot be written (one log line natively), the cup is still kept in
-memory: CMPSL resumes it until the game is closed or the page reloaded. Only
-rewards remain. The Rust build is never research evidence: its cup rules are
-the same reimplementation choices.
-  The confirmation prompts (`TXT_COMPETITION_CONFIRM_*`) are not shown.
-- **Bad or missing saves.** A save with an unknown version, a cup that is
-  not in `COMP.DAT` or cannot be played, no round raced or none left, an id
-  outside the cup's field, an entrant placed twice, more places than the
-  field, or JSON that does not parse is ignored and removed. If the browser's
-  storage is missing, blocked or full, cups play as they did before saving
-  existed: nothing is kept once the cup is left.
-- **No retries.** A cup round's RCRES only continues to the standings. RCEND
-  (RETRY / EXIT) is not shown, so a round cannot be replayed for more points.
-  RESTART in the pause menu still restarts the round before it finishes.
-- **Not in this build.** VIEW REPLAY on ERND is greyed out and cannot be
-  selected. SAVE GAME is greyed out too, because the cup saves itself after
-  every round. CMPDS's rewards rows and VIEW LEADERBOARD are hidden.
-  `REWARD.DAT` unlocks, prize money, trophies, driver profiles and save slots,
-  and the `CMPIN`/`RNDIN` intro movies are later work.
-- **Layout set by code.** `CMPSL.UI` writes `COMP_ICON_6`'s position without
-  the leading `:`, so the parser skips it and the icon would sit on top of cup
-  1. The engine places it at the coordinates those lines give. CMPDS's table
-  rows use font 2, the headers' font; the lists name no font, so they would
-  otherwise use the wide font 0. A row still wider than the name column is cut
-  at the end with "..." ("THE FISHING TOWN (REVERSE), STANDAR..."), since the
-  game strings have no shorter forms. The place column is right-aligned against
-  the points column. The laurels on CMPDS and ENDC hold the cup's CMPSL icon,
-  which is round and transparent. The `CUPS\` pictures are opaque 60×44
-  photos and are not shown.
+The Rust build is a port of the original program and shares none of the choices
+above: [progression.md](original/progression.md),
+[race-flow.md](original/race-flow.md).
 
 ### Checking it
 

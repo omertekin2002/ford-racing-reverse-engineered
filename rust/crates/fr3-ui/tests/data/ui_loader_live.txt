@@ -1,0 +1,563 @@
+= live cars that are still loading | car 1 flow 2 mode 1 cars 60,0 last 0 help 1 level 1 catch 1 net 0 |  | 640 480
+> open 2
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3cb60b61
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3cb60b61
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3cb60b61
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3cb60b61
+table -
+> pass 3c888889 enter
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3cb60b61
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3cb60b61
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3cb60b61
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3cb60b61
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3cb60b61
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3cb60b61
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3cb60b61
+table -
+> pass 3c888889
+table 41200000
+> pass 3c888889
+table 41113332
+> pass 3c888889
+table 41026664
+> pass 3c888889
+table 40e7332d
+> pass 3cb60b61
+table 40bfbbb4
+> pass 3c888889
+table 40a22219
+> pass 3c888889
+table 4084887e
+> pass 3c888889
+table 404dddc6
+> pass 3c888889
+table 4012aa90
+> pass 3cb60b61
+table 3f87773d
+> pass 3c888889
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3cb60b61
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3cb60b61
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3cb60b61
+table 3f400000
+> pass 3c888889 right
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889 right
+table -
+> pass 3c888889
+table -
+> pass 3cb60b61
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3cb60b61
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table 41200000
+> pass 3cb60b61
+table 410c4443
+> pass 3c888889
+table 40faeeeb
+> pass 3c888889
+table 40dd5550
+> pass 3c888889 c
+table 40bfbbb5
+> pass 3c888889
+table 40a2221a
+> pass 3c888889
+table 4084887f
+> pass 3cb60b61
+table 403a220c
+> pass 3c888889
+table 3ffdddad
+> pass 3c888889
+table 3f877742
+> pass 3c888889
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3cb60b61
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3c888889 right
+table -
+> pass 3cb60b61
+table -
+> pass 3c888889 right
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3cb60b61
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3cb60b61
+table -
+> pass 3c888889
+table 41200000
+> pass 3c888889
+table 41113332
+> pass 3c888889
+table 41026664
+> pass 3c888889
+table 40e7332d
+> pass 3cb60b61
+table 40bfbbb4
+> pass 3c888889
+table 40a22219
+> pass 3c888889
+table 4084887e
+> pass 3c888889
+table 404dddc6
+> pass 3c888889
+table 4012aa90
+> pass 3cb60b61
+table 3f87773d
+> pass 3c888889 right
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3cb60b61
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889 right
+table -
+> pass 3c888889
+table -
+> pass 3cb60b61
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3cb60b61
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table 41200000
+> pass 3c888889
+table 41113332
+> pass 3c888889
+table 41026664
+> pass 3cb60b61
+table 40dd554f
+> pass 3c888889 right
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3cb60b61
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table 41200000
+> pass 3c888889 c
+table 41113332
+> pass 3cb60b61
+table 40faeeeb
+> pass 3c888889
+table 40dd5550
+> pass 3c888889
+table 40bfbbb5
+> pass 3c888889
+table 40a2221a
+> pass 3c888889 right
+table -
+> pass 3c888889
+table -
+> pass 3cb60b61
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3cb60b61
+table -
+> pass 3c888889 c
+table -
+> pass 3c888889
+table 41200000
+> pass 3c888889
+table 41113332
+> pass 3c888889 c
+table 41026664
+> pass 3c888889
+table 40e7332d
+> pass 3c888889
+table 40c99992
+> pass 3cb60b61
+table 40a22219
+> pass 3c888889
+table 4084887e
+> pass 3c888889
+table 404dddc6
+> pass 3c888889
+table 4012aa90
+> pass 3c888889
+table 3faeeeb5
+> pass 3cb60b61
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3cb60b61
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3cb60b61
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3cb60b61
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3cb60b61
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3c888889 right
+table -
+> pass 3c888889 right
+table -
+> pass 3c888889 right
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3cb60b61
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3cb60b61
+table -
+> pass 3c888889
+table 41200000
+> pass 3c888889
+table 41113332
+> pass 3c888889
+table 41026664
+> pass 3c888889
+table 40e7332d
+> pass 3cb60b61
+table 40bfbbb4
+> pass 3c888889
+table 40a22219
+> pass 3c888889
+table 4084887e
+> pass 3c888889
+table 404dddc6
+> pass 3c888889
+table 4012aa90
+> pass 3cb60b61
+table 3f87773d
+> pass 3c888889
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3cb60b61
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3c888889
+table 3f400000
+> pass 3c888889 left
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889 right
+table -
+> pass 3cb60b61
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3cb60b61
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table 41200000
+> pass 3c888889
+table 41113332
+> pass 3cb60b61
+table 40faeeeb
+> pass 3c888889 back
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3cb60b61
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3cb60b61
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3cb60b61
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3c888889
+table -
+> pass 3cb60b61
+table -
+trophy 10
+trophy 10
+trophy 10

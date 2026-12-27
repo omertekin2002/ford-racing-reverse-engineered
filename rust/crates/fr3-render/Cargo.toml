@@ -1,15 +1,27 @@
 [package]
 name = "fr3-render"
 version = "0.1.0"
-description = "The race renderer for the Ford Racing 3 engine rewrite: the XBX scene compiled into GPU batches (a port of sceneRenderer.ts's compileModelGeometry and mergeStaticBatches) and drawn with wgpu on Vulkan, Metal, DX12, WebGPU or WebGL2."
+description = "The renderer of Ford Racing 3: the passes of the original's Direct3D 9 renderer on wgpu (Vulkan, Metal, DX12, WebGPU or WebGL2)."
 edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+fr3-api = { path = "../fr3-api" }
+fr3-base = { path = "../fr3-base" }
 fr3-formats = { path = "../fr3-formats" }
 wgpu = "31"
 bytemuck = { version = "1", features = ["derive"] }
-glam = "0.30"
 
 [dev-dependencies]
+fr3-career = { path = "../fr3-career" }
+fr3-input = { path = "../fr3-input" }
+fr3-ui = { path = "../fr3-ui" }
+fr3-sim = { path = "../fr3-sim" }
 fr3-vfs = { path = "../fr3-vfs" }
+png = "0.18"
+pollster = "0.4"
+serde_json = "1"
+wgpu = { version = "31", features = ["noop"] }
+
+[lints.cargo]
+unused_dependencies = "allow"

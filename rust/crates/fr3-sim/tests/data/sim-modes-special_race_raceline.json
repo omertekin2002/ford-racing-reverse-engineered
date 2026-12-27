@@ -1,0 +1,6 @@
+[
+{"what": "update", "mode": 7, "tick": 0, "sounds": [], "messages": [], "records": []},
+{"what": "update", "mode": 7, "tick": 60, "sounds": [], "messages": [], "records": []},
+{"what": "update", "mode": 7, "tick": 120, "sounds": [], "messages": [], "records": []},
+{"what": "update", "mode": 7, "tick": 486, "sounds": ["feedback 0 0", "balance 3", "menu music"], "messages": [], "records": []}
+]

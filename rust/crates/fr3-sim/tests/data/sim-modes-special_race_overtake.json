@@ -1,0 +1,7 @@
+[
+{"what": "update", "mode": 4, "tick": 95, "sounds": [], "messages": [], "records": []},
+{"what": "update", "mode": 4, "tick": 155, "sounds": [], "messages": [], "records": []},
+{"what": "update", "mode": 4, "tick": 215, "sounds": [], "messages": [], "records": []},
+{"what": "update", "mode": 4, "tick": 387, "sounds": ["play 10"], "messages": ["banner 0 <31b> -3 <30f>"], "records": []},
+{"what": "update", "mode": 4, "tick": 447, "sounds": [], "messages": [], "records": []}
+]

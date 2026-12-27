@@ -122,6 +122,8 @@ pub struct TextureArchive<'a> {
     pub supplementary_palettes256: &'a [[u8; PALETTE256_BYTES]],
     /// File order, which is also texture selector order. Names can repeat across liveries.
     pub textures: Vec<TextureRecord<'a>>,
+    /// Number of records the header declares. The original (0x4420e0) reads no others.
+    pub declared: usize,
 }
 
 /// Why an archive could not be parsed or a mip decoded. The messages match TypeScript's.
@@ -424,6 +426,7 @@ pub fn parse_textures_dxt(bytes: &[u8]) -> Result<TextureArchive<'_>, Error> {
         palettes16,
         supplementary_palettes256,
         textures,
+        declared: count as usize,
     })
 }
 
@@ -497,15 +500,6 @@ pub fn decode_dxt1(data: &[u8], width: u32, height: u32) -> Result<Vec<u8>, Erro
 /// Decodes BC2 blocks (4-bit explicit alpha) to RGBA8, like `decodeDxt3`.
 pub fn decode_dxt3(data: &[u8], width: u32, height: u32) -> Result<Vec<u8>, Error> {
     decode_blocks(data, width, height, true)
-}
-
-/// Converts little-endian A8R8G8B8 words from BGRA byte order into RGBA, like `decodeA8R8G8B8`.
-/// [`decode_texture_mip`] doesn't use it: `Storage::A8R8G8B8` payloads are R8G8B8T8.
-pub fn decode_a8r8g8b8(data: &[u8]) -> Result<Vec<u8>, Error> {
-    let (pixels, []) = data.as_chunks::<4>() else {
-        return Err(Error::InvalidPayloadSize("A8R8G8B8"));
-    };
-    Ok(pixels.iter().flat_map(|&[b, g, r, a]| [r, g, b, a]).collect())
 }
 
 /// Expands 24-bit RGB payloads (`fr3.exe` 0x424640) into opaque RGBA, like `decodeR8G8B8`.

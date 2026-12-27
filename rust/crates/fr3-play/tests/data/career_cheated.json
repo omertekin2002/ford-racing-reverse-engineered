@@ -1,0 +1,138 @@
+{
+  "chapters": [
+    [
+      "cheat",
+      506,
+      4000218218,
+      2916305098,
+      0
+    ],
+    [
+      "details",
+      2304,
+      1709514375,
+      2916305098,
+      0
+    ],
+    [
+      "look 9",
+      2738,
+      4185286342,
+      3920118472,
+      0
+    ],
+    [
+      "themes",
+      3419,
+      3969641574,
+      3920118472,
+      0
+    ],
+    [
+      "challenge FR100 hard f1",
+      4521,
+      285491704,
+      3795359638,
+      1
+    ],
+    [
+      "cup 13 f2 f1 f2",
+      7369,
+      1439283223,
+      3997046996,
+      4
+    ],
+    [
+      "details",
+      9120,
+      3640432961,
+      3997046996,
+      4
+    ],
+    [
+      "drivers Up,Return",
+      9399,
+      149784104,
+      3278045391,
+      4
+    ],
+    [
+      "details",
+      11223,
+      2274115056,
+      3278045391,
+      4
+    ],
+    [
+      "drivers c,Left,Return,B,Return,Return",
+      11827,
+      4202088967,
+      2573846304,
+      4
+    ],
+    [
+      "details",
+      13652,
+      4123112188,
+      2573846304,
+      4
+    ],
+    [
+      "look 3",
+      14092,
+      1891353337,
+      2024675970,
+      4
+    ],
+    [
+      "cup 3 f1 f2 f1",
+      17397,
+      2121387077,
+      2896498696,
+      7
+    ],
+    [
+      "cheat",
+      17803,
+      3358726941,
+      4249205520,
+      7
+    ],
+    [
+      "cup 1 f4 f4 f4",
+      20705,
+      1820119312,
+      3112304925,
+      10
+    ],
+    [
+      "challenge INDIGO easy f1",
+      21906,
+      3963872579,
+      2225292340,
+      11
+    ],
+    [
+      "save",
+      22065,
+      4220498021,
+      2225292340,
+      11
+    ]
+  ],
+  "plan": "cheat\ndetails\nlook 9\nthemes\nchallenge FR100 hard f1\ncup 13 f2 f1 f2\ndetails\ndrivers Up,Return\ndetails\ndrivers c,Left,Return,B,Return,Return\ndetails\nlook 3\ncup 3 f1 f2 f1\ncheat\ncup 1 f4 f4 f4\nchallenge INDIGO easy f1\nsave\n",
+  "races": [
+    "ENGCR mode 6 laps 2 5:RS200_EVOLUTIONK 4:GT90H 3:MUSTANG_GTRC 2:FR500B 1:SHELBY_GR1K 0:FR100K",
+    "OVAL1F mode 2 laps 16 5:FOCUS_AIR_FORCEK 4:TAURUS_STOCK_AH 3:FR500E 2:FR100K 1:INDIGOB 0:FR500K",
+    "JAPBF mode 1 laps 6 5:FOCUS_AIR_FORCEK 4:TAURUS_STOCK_AH 3:FR500E 2:FR100K 1:INDIGOE 0:FR500K",
+    "OVAL2F mode 7 laps 8 5:FOCUS_AIR_FORCEK 4:TAURUS_STOCK_AH 3:FR500E 2:FR100K 1:INDIGOE 0:FR500K",
+    "PACAF mode 1 laps 3 5:F150_2004K 4:BRONCO_66H 3:2001_ESCAPEK 2:EXPEDITION_98K 1:EXPLORERK 0:F150K",
+    "ALASBF mode 3 laps 3 5:F150_2004K 4:BRONCO_66H 3:2001_ESCAPEK 2:EXPEDITION_98K 1:EXPLORERE 0:F150K",
+    "PACBF mode 1 laps 2 5:F150_2004K 4:BRONCO_66H 3:2001_ESCAPEK 2:EXPEDITION_98K 1:EXPLORERH 0:F150K",
+    "JAPBF mode 1 laps 2 5:MUSTANG_68E 4:ESCORT_RS2000_73E 3:GT70K 2:49_COUPE_CLASSICE 1:GALAXY_64B 0:RANCH_1975H",
+    "ENGAF mode 1 laps 2 5:MUSTANG_68E 4:ESCORT_RS2000_73E 3:GT70K 2:49_COUPE_CLASSICE 1:GALAXY_64B 0:RANCH_1975H",
+    "OVAL1F mode 1 laps 3 5:MUSTANG_68E 4:ESCORT_RS2000_73E 3:GT70K 2:49_COUPE_CLASSICE 1:GALAXY_64B 0:RANCH_1975H",
+    "TOVAL1F mode 7 laps 6 5:INDIGOE 4:INDIGOB 3:INDIGOH 2:INDIGOE 1:INDIGOB 0:INDIGOK"
+  ],
+  "seed": 104047701
+}

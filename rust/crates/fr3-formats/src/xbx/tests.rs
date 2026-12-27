@@ -80,13 +80,18 @@ fn fixture() -> (Vec<u8>, Vec<u8>) {
 
 #[test]
 fn strips_alternate_winding_across_degenerate_triples() {
-    assert_eq!(expand_triangle_strip(&[0, 1, 2, 1, 3, 4]), [0, 1, 2, 2, 1, 3, 1, 4, 3]);
-    assert_eq!(expand_triangle_strip(&[0, 1]), [0u16; 0]);
-    assert_eq!(expand_triangle_strip(&[]), [0u16; 0]);
+    let expand = |strip: &[u16]| {
+        let mut indices = Vec::new();
+        append_strip_triangles(strip, &mut indices);
+        indices
+    };
+    assert_eq!(expand(&[0, 1, 2, 1, 3, 4]), [0, 1, 2, 2, 1, 3, 1, 4, 3]);
+    assert_eq!(expand(&[0, 1]), [0u16; 0]);
+    assert_eq!(expand(&[]), [0u16; 0]);
     // Triangles 0 (even) and 3 (odd) survive; 1 and 2 repeat an index.
-    assert_eq!(expand_triangle_strip(&[0, 1, 2, 2, 3, 4]), [0, 1, 2, 2, 4, 3]);
-    assert_eq!(expand_triangle_strip(&[5, 5, 5]), [0u16; 0]);
-    assert_eq!(expand_triangle_strip(&[0, 1, 0]), [0u16; 0]);
+    assert_eq!(expand(&[0, 1, 2, 2, 3, 4]), [0, 1, 2, 2, 4, 3]);
+    assert_eq!(expand(&[5, 5, 5]), [0u16; 0]);
+    assert_eq!(expand(&[0, 1, 0]), [0u16; 0]);
 }
 
 #[test]

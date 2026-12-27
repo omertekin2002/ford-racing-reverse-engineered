@@ -95,7 +95,7 @@ fn error(bytes: &[u8]) -> String {
 }
 
 #[test]
-fn parses_and_decodes_the_typescript_synthetic_collection() {
+fn parses_and_decodes_a_synthetic_collection() {
     let bytes = synthetic();
     let pcg = parse_pcg(&bytes).unwrap();
     assert_eq!(
@@ -134,11 +134,11 @@ fn parses_and_decodes_the_typescript_synthetic_collection() {
     let raw = find_pcg_entry(&pcg, "rawimg").unwrap();
     assert_eq!(
         (raw.offset, raw.span_size, raw.encoding.as_str()),
-        (272, 144, "raw-bgr-inva")
+        (272, 144, "raw-rgb-inva")
     );
     assert_eq!(raw.payload, &bytes[400..416]);
     let rgba = decode_pcg_entry_rgba(raw).unwrap();
-    assert_eq!(rgba[..8], [30, 20, 10, 200, 0, 0, 0, 255]);
+    assert_eq!(rgba[..8], [10, 20, 30, 200, 0, 0, 0, 255]);
 }
 
 #[test]
@@ -304,14 +304,14 @@ fn names_stop_at_the_first_nul_and_decode_as_windows_1252() {
 }
 
 #[test]
-fn decodes_raw_entries_as_bgr_and_inverted_alpha() {
+fn decodes_raw_entries_as_rgb_and_inverted_alpha() {
     let entry = |payload: &'static [u8]| PcgEntry {
         name: Cow::Borrowed("raw"),
         offset: 0,
         span_size: 0,
         palette_selector: 0,
         encoding_selector: 0,
-        encoding: PcgEncoding::RawBgrInva,
+        encoding: PcgEncoding::RawRgbInva,
         stored_width: 2,
         stored_height: 1,
         logical_width: 2,
@@ -324,11 +324,8 @@ fn decodes_raw_entries_as_bgr_and_inverted_alpha() {
         payload,
     };
     let rgba = |payload: &'static [u8]| decode_pcg_entry_rgba(&entry(payload)).unwrap();
-    assert_eq!(rgba(&[1, 2, 3, 0, 4, 5, 6, 255]), [3, 2, 1, 255, 6, 5, 4, 0]);
-    // What TypeScript's loop leaves for payloads that aren't whole pixels.
-    assert_eq!(rgba(&[1, 2, 3, 4, 9]), [3, 2, 1, 251, 0]);
-    assert_eq!(rgba(&[1, 2, 3, 4, 9, 8]), [3, 2, 1, 251, 0, 8]);
-    assert_eq!(rgba(&[1, 2, 3, 4, 9, 8, 7]), [3, 2, 1, 251, 7, 8, 9]);
+    assert_eq!(rgba(&[1, 2, 3, 0, 4, 5, 6, 255]), [1, 2, 3, 255, 4, 5, 6, 0]);
+    assert_eq!(rgba(&[1, 2, 3, 4, 9]), [1, 2, 3, 251]);
     assert_eq!(rgba(&[]), [] as [u8; 0]);
 
     // DXT3 entries go through the DXT decoder and its checks.

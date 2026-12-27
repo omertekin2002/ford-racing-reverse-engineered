@@ -1,0 +1,1243 @@
+new
+step 1 1 
+set
+step 1 0 0
+step 0 0 0
+drop 0
+step 1 1 x
+set
+step 1 0 x0
+set
+drop 2
+step 1 0 x0x
+step 1 0 x0x
+step 1 0 x0x
+set
+set
+step 1 0 x0x00
+file
+step 1 0 x0x000
+step 1 0 x0x000
+set
+file
+drop 6
+step 1 0 x0x000x0
+step 1 0 x1x000x0
+step 1 0 x1x000x0
+step 1 0 x1x000x0
+step 1 0 x1x000x0
+step 0 0 x1x000x0
+new
+step 1 1 
+step 0 1 
+step 0 1 
+set
+step 1 0 0
+step 1 0 0
+step 1 0 0
+step 1 0 0
+set
+drop 0
+set
+step 1 0 x00
+step 1 0 x00
+step 1 0 x00
+step 1 0 x00
+step 1 0 x00
+set
+new
+step 1 1 
+step 1 1 
+step 1 1 
+file
+step 1 1 1
+set
+step 1 0 10
+step 0 0 10
+step 1 0 10
+file
+set
+new
+file
+step 1 1 1
+step 1 1 1
+step 1 1 1
+step 0 1 1
+step 1 1 1
+step 1 1 1
+step 1 1 1
+step 1 1 1
+step 1 1 1
+step 1 1 1
+step 1 1 1
+set
+step 1 0 10
+step 1 0 10
+step 1 0 10
+set
+drop 1
+set
+drop 2
+step 1 0 1xx0
+set
+step 0 0 1xx00
+step 1 0 1xx00
+set
+step 1 0 1xx000
+step 1 0 1xx000
+step 1 0 1xx000
+step 1 0 1xx000
+step 0 0 1xx000
+step 1 0 1xx000
+step 1 0 1xx100
+step 1 0 1xx100
+step 1 0 1xx100
+drop 4
+step 1 0 1xx1x0
+step 1 0 1xx1x0
+step 1 0 1xx1x0
+step 1 0 1xx1x0
+set
+set
+file
+step 1 0 1xx1x0000
+step 1 0 1xx1x0000
+step 0 0 1xx1x0000
+new
+step 1 1 
+file
+step 1 1 1
+step 1 1 1
+step 0 1 1
+step 1 1 1
+step 1 1 1
+step 1 1 1
+step 0 1 1
+step 1 1 1
+step 1 1 1
+file
+set
+file
+new
+step 1 1 
+step 0 1 
+step 1 1 
+step 1 1 
+set
+step 1 0 0
+step 0 0 0
+step 1 0 0
+step 1 0 0
+drop 0
+step 1 1 x
+step 1 1 x
+step 1 1 x
+step 1 1 x
+step 1 1 x
+step 1 1 x
+step 1 1 x
+file
+step 1 1 x1
+step 1 1 x1
+step 1 1 x1
+set
+step 1 0 x10
+set
+step 1 0 x100
+step 1 0 x100
+step 1 0 x100
+file
+set
+set
+step 1 0 x100000
+step 1 0 x100000
+step 0 0 x100000
+step 1 0 x100000
+step 1 0 x110000
+step 1 0 x110000
+step 0 0 x110000
+new
+step 1 1 
+set
+step 1 0 0
+drop 0
+step 1 1 x
+file
+step 1 1 x1
+set
+step 0 0 x10
+step 1 0 x10
+step 1 0 x10
+file
+step 1 0 x100
+step 1 0 x100
+step 1 0 x100
+set
+step 1 0 x1000
+set
+step 1 0 x10000
+step 1 0 x11000
+new
+step 1 1 
+step 1 1 
+step 1 1 
+set
+step 0 0 0
+step 1 0 0
+set
+step 1 0 00
+step 1 0 00
+set
+step 1 0 000
+set
+step 1 0 0000
+step 1 0 0000
+step 1 0 0000
+step 1 0 1000
+step 1 0 1000
+step 1 0 1000
+set
+step 1 0 10000
+file
+file
+file
+drop 4
+new
+step 1 1 
+step 1 1 
+file
+step 1 1 1
+set
+step 0 0 10
+step 1 0 10
+step 1 0 10
+step 1 0 10
+step 1 0 10
+step 1 0 10
+step 1 0 10
+step 1 0 10
+step 1 1 11
+set
+set
+set
+step 1 0 11000
+file
+set
+step 1 0 1100000
+step 1 0 1100000
+drop 2
+set
+file
+step 1 0 11x000000
+drop 4
+set
+step 1 0 11x0x00000
+step 1 0 11x0x00000
+step 1 0 11x0x00000
+file
+step 1 0 11x0x000000
+step 1 0 11x0x000000
+file
+step 1 0 11x0x0000000
+file
+step 1 0 11x0x00000000
+step 1 0 11x0x00000000
+step 1 0 11x1x00000000
+step 1 0 11x1x00000000
+set
+step 1 0 11x1x100000000
+step 1 0 11x1x100000000
+new
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+set
+set
+step 1 0 00
+step 1 0 00
+step 1 0 00
+step 1 0 00
+set
+step 1 0 000
+step 1 0 000
+step 1 0 000
+step 1 0 000
+set
+drop 1
+drop 3
+step 1 0 1x0x
+step 1 0 1x0x
+step 1 0 1x0x
+step 1 0 1x0x
+set
+drop 2
+step 1 0 1xxx0
+step 1 0 1xxx0
+step 1 0 1xxx0
+step 1 0 1xxx0
+step 1 0 1xxx0
+set
+step 1 0 1xxx00
+step 0 0 1xxx00
+set
+step 1 0 1xxx000
+step 1 0 1xxx000
+step 0 0 1xxx000
+set
+file
+step 1 0 1xxx00000
+step 1 0 1xxx10000
+step 1 0 1xxx10000
+set
+step 1 0 1xxx100000
+step 1 0 1xxx100000
+file
+step 1 0 1xxx1000000
+step 1 0 1xxx1000000
+step 1 0 1xxx1000000
+file
+step 1 0 1xxx10000000
+new
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+set
+step 1 0 0
+step 1 0 0
+drop 0
+file
+step 0 0 x0
+step 1 0 x0
+step 0 1 x1
+step 1 1 x1
+step 1 1 x1
+step 1 1 x1
+step 1 1 x1
+step 1 1 x1
+step 1 1 x1
+step 1 1 x1
+step 1 1 x1
+step 1 1 x1
+step 1 1 x1
+step 1 1 x1
+file
+file
+step 1 0 x110
+step 1 0 x110
+new
+set
+file
+set
+step 1 0 000
+step 1 0 000
+set
+step 1 0 0000
+step 1 0 0000
+drop 0
+step 1 0 x000
+step 1 0 x000
+step 1 0 x100
+step 1 0 x100
+step 1 0 x100
+step 1 0 x100
+step 1 0 x100
+step 1 0 x100
+step 1 0 x100
+step 0 0 x100
+step 1 0 x100
+step 0 0 x100
+step 1 0 x100
+step 1 0 x110
+step 1 0 x110
+step 1 0 x110
+step 1 0 x110
+step 1 0 x110
+set
+step 1 0 x1100
+step 1 0 x1100
+step 1 0 x1100
+drop 3
+step 1 0 x11x0
+set
+step 1 0 x11x00
+new
+step 1 1 
+set
+step 0 0 0
+drop 0
+step 1 1 x
+step 1 1 x
+step 1 1 x
+set
+step 1 0 x0
+step 1 0 x0
+step 0 0 x0
+step 1 0 x0
+step 1 0 x0
+set
+step 1 0 x00
+set
+step 1 0 x000
+step 1 0 x000
+step 1 0 x100
+step 1 0 x100
+step 1 0 x100
+step 1 0 x100
+step 1 0 x100
+step 0 0 x100
+set
+set
+step 1 0 x10000
+step 1 0 x10000
+step 1 0 x10000
+step 1 0 x10000
+file
+file
+new
+file
+step 1 1 1
+set
+step 1 0 10
+step 1 0 10
+file
+set
+step 1 0 1000
+step 1 0 1000
+step 1 0 1000
+step 1 0 1000
+set
+step 1 0 10000
+step 1 0 10000
+step 1 0 11000
+step 1 0 11000
+drop 3
+set
+set
+set
+step 1 0 111x0000
+new
+set
+step 1 0 0
+step 0 0 0
+set
+step 1 0 00
+step 1 0 00
+step 1 0 00
+step 0 0 00
+set
+step 1 0 000
+step 1 0 000
+step 1 0 000
+step 1 0 100
+set
+step 1 0 1000
+step 1 0 1000
+step 1 0 1000
+drop 2
+step 1 0 10x0
+step 1 0 10x0
+step 1 0 10x0
+step 1 0 10x0
+step 1 0 10x0
+file
+step 1 0 10x00
+set
+step 1 0 11x000
+step 0 0 11x000
+step 1 0 11x000
+set
+step 1 0 11x0000
+step 1 0 11x0000
+set
+step 1 0 11x00000
+step 1 0 11x00000
+step 1 0 11x00000
+drop 3
+step 1 0 11xx0000
+step 1 0 11xx1000
+step 1 0 11xx1000
+step 0 0 11xx1000
+set
+step 1 0 11xx10000
+step 0 0 11xx10000
+file
+step 1 0 11xx100000
+file
+step 1 0 11xx1000000
+step 1 0 11xx1000000
+step 1 0 11xx1000000
+step 1 0 11xx1000000
+step 1 0 11xx1100000
+new
+set
+drop 0
+set
+step 0 0 x0
+step 1 0 x0
+step 1 0 x0
+step 1 0 x0
+set
+step 1 0 x00
+step 1 0 x00
+step 1 0 x00
+step 1 0 x00
+step 1 0 x00
+step 1 0 x00
+step 1 0 x10
+step 1 0 x10
+step 1 0 x10
+step 1 0 x10
+step 1 0 x10
+step 0 0 x10
+step 1 0 x10
+set
+set
+step 1 0 x1000
+step 1 0 x1000
+set
+file
+step 1 0 x100000
+step 0 0 x100000
+step 1 0 x100000
+step 1 0 x110000
+new
+step 1 1 
+step 1 1 
+step 1 1 
+set
+step 0 0 0
+step 1 0 0
+step 1 0 0
+step 1 0 0
+step 1 0 0
+step 1 0 0
+step 1 0 0
+step 1 0 0
+drop 0
+step 1 1 x
+step 1 1 x
+step 1 1 x
+file
+step 1 1 x1
+step 1 1 x1
+step 1 1 x1
+new
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+file
+step 1 1 1
+set
+step 1 0 10
+step 1 0 10
+set
+step 1 0 100
+step 1 0 100
+step 1 0 100
+step 1 0 100
+step 1 0 100
+step 0 0 100
+step 1 0 100
+file
+step 1 0 1100
+step 0 0 1100
+file
+step 0 0 11000
+set
+step 1 0 110000
+file
+step 1 0 1100000
+step 1 0 1100000
+step 0 0 1100000
+drop 2
+step 1 0 11x0000
+step 1 0 11x1000
+step 1 0 11x1000
+step 1 0 11x1100
+step 1 0 11x1100
+new
+set
+step 0 0 0
+step 1 0 0
+step 1 0 0
+drop 0
+step 1 1 x
+step 1 1 x
+set
+step 1 0 x0
+step 1 0 x0
+step 0 0 x0
+step 0 0 x0
+step 1 0 x0
+step 1 0 x0
+step 1 0 x0
+step 1 0 x0
+set
+step 1 0 x00
+set
+set
+step 1 0 x1000
+step 1 0 x1000
+step 1 0 x1000
+set
+step 1 0 x10000
+file
+file
+step 1 0 x1000000
+step 1 0 x1000000
+file
+step 1 0 x10000000
+step 0 0 x10000000
+file
+step 1 0 x100000000
+step 1 0 x100000000
+step 1 0 x100000000
+step 1 0 x110000000
+set
+file
+file
+file
+file
+new
+set
+step 1 0 0
+file
+step 1 0 00
+step 1 0 00
+step 1 0 00
+step 1 0 00
+step 0 0 00
+step 1 0 00
+step 1 0 00
+step 0 0 00
+set
+step 1 0 000
+step 1 0 100
+step 1 0 100
+step 0 0 110
+step 1 0 110
+set
+step 1 0 1100
+step 0 0 1100
+step 1 0 1100
+step 1 0 1100
+set
+step 1 0 11000
+step 1 0 11000
+step 1 0 11000
+step 1 0 11000
+drop 4
+step 1 0 1100x
+step 1 0 1110x
+step 1 0 1110x
+step 1 0 1110x
+step 1 0 1110x
+file
+set
+set
+step 1 0 1110x000
+step 1 0 1110x000
+set
+file
+step 1 0 1110x00000
+file
+file
+step 1 0 1110x0000000
+file
+step 1 0 1110x00000000
+step 1 0 1110x00000000
+step 1 0 1111x00000000
+step 1 0 1111x00000000
+set
+step 1 0 1111x100000000
+step 1 0 1111x100000000
+step 1 0 1111x100000000
+file
+file
+step 1 0 1111x10000000000
+new
+step 1 1 
+step 0 1 
+set
+step 0 0 0
+step 1 0 0
+step 1 0 0
+step 1 0 0
+set
+step 1 0 00
+step 1 0 00
+step 1 0 00
+step 1 0 00
+step 1 0 10
+step 1 0 10
+step 1 0 10
+step 1 0 10
+step 1 0 10
+step 1 0 10
+step 1 0 10
+step 1 0 10
+step 0 0 10
+set
+step 1 0 100
+step 1 0 110
+step 1 0 110
+step 1 0 110
+step 1 0 110
+set
+step 1 0 1100
+new
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 0 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 0 1 
+file
+step 1 1 1
+file
+new
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+set
+step 1 0 0
+step 1 0 0
+step 1 0 0
+set
+step 1 0 00
+step 0 0 00
+step 1 0 00
+step 1 0 00
+drop 0
+step 1 0 x0
+step 1 0 x0
+step 1 0 x0
+step 1 0 x0
+step 1 0 x0
+new
+step 1 1 
+set
+step 1 0 0
+step 1 0 0
+step 1 0 0
+set
+step 0 0 00
+set
+drop 0
+file
+step 0 0 x000
+step 1 0 x000
+step 1 0 x000
+step 1 0 x000
+step 1 0 x000
+step 1 0 x000
+step 1 0 x000
+step 1 0 x000
+step 1 0 x000
+step 1 0 x000
+set
+set
+file
+step 1 0 x100000
+step 1 0 x100000
+new
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+set
+step 1 0 0
+step 1 0 0
+step 1 0 0
+step 1 0 0
+step 1 0 0
+step 1 0 0
+step 1 0 0
+set
+step 1 0 00
+step 1 0 10
+step 1 0 10
+new
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+set
+step 1 0 0
+step 1 0 0
+step 1 0 0
+step 1 0 0
+set
+step 1 0 00
+step 1 0 00
+file
+step 1 0 000
+drop 1
+step 1 0 0x0
+step 1 0 1x0
+step 1 0 1x0
+step 1 1 1x1
+step 1 1 1x1
+step 1 1 1x1
+step 1 1 1x1
+step 1 1 1x1
+step 1 1 1x1
+step 1 1 1x1
+step 1 1 1x1
+step 1 1 1x1
+set
+step 1 0 1x10
+step 1 0 1x10
+step 1 0 1x10
+step 0 0 1x10
+new
+file
+step 1 1 1
+set
+set
+step 0 0 100
+step 1 0 100
+step 1 0 100
+set
+drop 3
+step 1 0 100x
+step 1 0 100x
+step 1 0 100x
+step 1 0 100x
+step 1 0 100x
+new
+set
+step 1 0 0
+step 1 0 0
+step 1 0 0
+step 1 0 0
+step 1 0 0
+file
+step 1 0 00
+step 1 0 00
+step 1 0 00
+step 1 0 10
+step 1 0 10
+set
+set
+step 1 0 1100
+step 1 0 1100
+step 1 0 1100
+step 1 0 1100
+step 1 0 1100
+step 1 0 1100
+set
+step 1 0 11000
+file
+step 1 0 110000
+step 1 0 110000
+step 1 0 110000
+step 1 0 111000
+step 1 0 111000
+step 1 0 111000
+set
+set
+step 1 0 11100000
+step 1 0 11100000
+step 1 0 11100000
+step 1 0 11100000
+step 1 0 11100000
+file
+step 1 0 111000000
+step 1 0 111000000
+file
+step 1 0 1111000000
+set
+step 1 0 11110000000
+step 1 0 11110000000
+file
+new
+set
+step 1 0 0
+step 1 0 0
+set
+step 1 0 00
+step 1 0 00
+set
+step 1 0 000
+step 1 0 000
+set
+step 1 0 0000
+step 0 0 0000
+drop 0
+step 1 0 x000
+set
+step 1 0 x0000
+file
+step 1 0 x00000
+file
+step 1 0 x000000
+file
+step 1 0 x0000000
+step 1 0 x0000000
+file
+step 1 0 x00000000
+step 1 0 x00000000
+step 1 0 x00000000
+step 0 0 x10000000
+step 1 0 x10000000
+step 1 0 x10000000
+step 1 0 x10000000
+step 1 0 x10000000
+step 0 0 x10000000
+step 1 0 x10000000
+step 1 0 x10000000
+step 1 0 x10000000
+step 1 0 x10000000
+step 1 0 x10000000
+step 1 0 x11000000
+file
+step 1 0 x110000000
+step 1 0 x110000000
+set
+step 0 0 x1100000000
+set
+step 1 0 x11000000000
+step 1 0 x11000000000
+step 1 0 x11000000000
+step 1 0 x11000000000
+step 1 0 x11000000000
+step 0 0 x11000000000
+new
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+set
+step 1 0 0
+drop 0
+step 1 1 x
+step 1 1 x
+file
+file
+file
+step 1 0 x100
+step 1 0 x100
+step 1 0 x110
+set
+step 1 0 x1100
+set
+step 1 0 x11100
+file
+step 1 0 x111000
+step 1 0 x111000
+set
+step 1 0 x1110000
+step 1 0 x1110000
+drop 4
+step 0 0 x111x000
+step 1 0 x111x000
+step 1 0 x111x000
+new
+step 0 1 
+step 1 1 
+set
+step 1 0 0
+step 1 0 0
+step 1 0 0
+step 0 0 0
+step 1 0 0
+step 1 0 0
+set
+step 1 0 00
+file
+new
+step 1 1 
+step 1 1 
+step 0 1 
+set
+step 1 0 0
+step 1 0 0
+step 1 0 0
+step 1 0 0
+set
+step 1 0 00
+file
+step 1 0 000
+step 1 0 000
+step 1 0 000
+step 1 0 100
+step 1 0 100
+step 0 0 100
+step 1 0 100
+step 1 0 100
+file
+new
+set
+step 1 0 0
+step 1 0 0
+step 0 0 0
+step 1 0 0
+set
+step 1 0 00
+drop 0
+step 1 0 x0
+file
+step 1 0 x00
+step 1 0 x00
+step 1 0 x00
+set
+step 1 0 x000
+step 1 0 x000
+set
+step 1 0 x0000
+file
+step 1 0 x00000
+step 0 0 x00000
+step 1 0 x00000
+set
+new
+step 1 1 
+step 0 1 
+step 1 1 
+step 1 1 
+set
+step 1 0 0
+step 1 0 0
+step 1 0 0
+set
+set
+step 1 0 000
+file
+step 0 0 0000
+drop 1
+set
+file
+step 1 0 0x0000
+file
+set
+file
+step 1 0 0x0000000
+file
+step 1 0 0x00000000
+file
+step 1 0 1x000000000
+step 1 0 1x000000000
+step 0 0 1x000000000
+step 1 0 1x000000000
+step 1 0 1x000000000
+step 1 0 1x000000000
+step 1 0 1x000000000
+set
+step 1 0 1x0000000000
+step 0 0 1x0000000000
+file
+step 1 0 1x00000000000
+step 1 0 1x10000000000
+step 0 0 1x10000000000
+set
+step 1 0 1x100000000000
+step 0 0 1x110000000000
+step 1 0 1x110000000000
+step 1 0 1x110000000000
+step 1 0 1x110000000000
+step 1 0 1x110000000000
+file
+step 1 0 1x1100000000000
+file
+step 1 0 1x11000000000000
+step 1 0 1x11000000000000
+step 1 0 1x11000000000000
+step 1 0 1x11000000000000
+file
+step 1 0 1x111000000000000
+new
+step 1 1 
+step 1 1 
+set
+set
+step 1 0 00
+drop 0
+set
+step 1 0 x00
+file
+step 0 0 x000
+step 1 0 x000
+step 1 0 x000
+new
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+set
+set
+file
+step 1 0 000
+step 1 0 000
+step 1 0 000
+step 1 0 000
+set
+step 0 0 0000
+set
+step 1 0 00000
+step 1 0 00000
+step 1 0 00000
+file
+file
+file
+file
+drop 0
+step 1 0 x00000000
+step 1 0 x00000000
+step 0 0 x00000000
+step 1 0 x00000000
+step 1 0 x00000000
+set
+file
+file
+new
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+step 1 1 
+set
+step 1 0 0
+step 0 0 0
+step 0 0 0
+file
+step 1 0 00
+step 1 0 00
+step 1 0 00
+set
+set
+step 1 0 0000
+step 1 0 0000
+step 1 0 0000
+step 1 0 0000
+step 0 0 1000
+step 0 0 1000
+step 1 0 1000
+set
+drop 4
+step 1 0 1100x
+new
+set
+step 0 0 0
+step 1 0 0
+step 1 0 0
+step 1 0 0
+set
+step 1 0 00
+set
+step 0 0 000
+set
+step 1 0 0000
+step 1 0 0000
+step 1 0 0000
+step 1 0 1000
+step 1 0 1000
+step 1 0 1000
+set
+step 0 0 10000
+step 1 0 10000
+step 1 0 10000
+step 1 0 10000
+drop 2
+step 1 0 10x00
+step 0 0 10x00
+drop 3
+step 0 0 10xx0
+set
+step 1 0 10xx00
+step 1 0 10xx00
+step 1 0 10xx00
+step 1 0 11xx00
+step 1 0 11xx00
+step 1 0 11xx00
+set
+set
+drop 6
+step 1 0 11xx00x0
+step 1 0 11xx00x0
+step 0 0 11xx00x0
+step 1 0 11xx00x0
+step 0 0 11xx00x0
+step 1 0 11xx00x0
+new
+file
+step 0 1 1
+step 1 1 1
+set
+step 1 0 10
+step 0 0 10
+step 1 0 10
+file
+step 1 0 100
+step 1 0 100
+file
+step 1 0 1000
+step 0 0 1000
+step 1 0 1000
+step 1 0 1000
+new
+step 1 1 
+step 1 1 
+set
+set
+set
+file
+step 1 0 0000
+step 1 0 0000
+step 1 0 0000
+file
+step 1 0 00000
+step 1 0 00000
+set
+file
+step 1 0 0000000
+step 1 0 0000000
+step 1 0 0000000
+step 1 0 1000000
+set
+file
+drop 1
+step 0 0 1x0000000
+set
+file
+step 1 0 1x000000000
+step 0 0 1x000000000
+step 1 0 1x000000000

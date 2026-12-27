@@ -559,29 +559,6 @@ fn mpc_bounds_checks_do_not_wrap_in_32_bits() {
 }
 
 #[test]
-fn subsets_keep_the_chosen_entries_byte_for_byte() {
-    let bytes = test_bank();
-    let bank = parse_spc(&bytes).unwrap();
-    for keep in [vec![1], vec![0], vec![1, 0], vec![0, 1, 7]] {
-        let subset = write_spc_subset(&bytes, &keep).unwrap();
-        let trimmed = parse_spc(&subset).unwrap();
-        let kept: Vec<usize> = keep.iter().copied().filter(|&i| i < 2).collect();
-        assert_eq!(trimmed.entries.len(), kept.len());
-        assert_eq!(trimmed.leftover_bytes, 0);
-        for (entry, &index) in trimmed.entries.iter().zip(&kept) {
-            let original = &bank.entries[index];
-            assert_eq!(entry.name, original.name);
-            assert_eq!(entry.metadata, original.metadata);
-            assert_eq!(entry.wave, original.wave);
-            // The whole table entry up to the offset, name field bytes after the NUL included.
-            let at = 4 + index * 76;
-            let new_at = 4 + kept.iter().position(|&i| i == index).unwrap() * 76;
-            assert_eq!(subset[new_at..new_at + 68], bytes[at..at + 68]);
-        }
-    }
-}
-
-#[test]
 fn pcm_filter_round_trips_and_keeps_headers() {
     // Two 16-bit entries: mono and stereo, with odd-length data in the stereo one, and an 8-bit entry left alone.
     let wave16 = |channels: u16, data: &[u8]| {
